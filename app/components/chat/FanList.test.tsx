@@ -101,9 +101,11 @@ function serveChats(list: OFChatItem[] | (() => OFChatItem[])) {
   });
 }
 
-function serveFolders(lists: Array<{ id: number; name: string; pinned: boolean }>) {
+function serveFolders(lists: Array<{ id: number; name: string; pinned: boolean; canPin?: boolean }>) {
   routeRelay("/api/of/v2/chats/folders", () => ({
-    list: lists.map((l) => ({ id: l.id, name: l.name, type: "custom", isPinnedToChat: l.pinned, usersCount: 5 })),
+    list: lists.map((l) => ({
+      id: l.id, name: l.name, type: "custom", isPinnedToChat: l.pinned, usersCount: 5, ...(l.canPin === false ? { canPinnedToChat: false } : {}),
+    })),
     hasMore: false,
   }));
 }
@@ -224,6 +226,8 @@ const PRE_RESTYLE_URLS = [
   "/api/of/v2/users/me",
 ];
 const UNREAD_WARM_URLS = [
+  "/admin/messages/100000001/200000001?limit=30",
+  "/admin/messages/100000001/200000002?limit=30",
   "/api/of/v2/chats/200000001/messages?limit=30&order=desc&peek=1",
   "/api/of/v2/chats/200000002/messages?limit=30&order=desc&peek=1",
 ];
@@ -850,7 +854,10 @@ describe("FanList", () => {
     expect(relayGet.mock.calls.filter(([path]) => path.startsWith("/api/of/v2/chats/folders"))).toEqual([]);
   });
 
-  it.each(["fansly", "privacy"])("a %s Creator keeps All, Owe reply and Unread, never reads its folders, and its New menu offers only Post", async (platform) => {
+  it.each([
+    ["fansly", "Not yet checked on Fansly"],
+    ["privacy", "Not yet checked on privacy.com.br"],
+  ])("a %s Creator keeps All, Owe reply and Unread, never reads its folders, and its New menu greys Mass message", async (platform, why) => {
     const user = userEvent.setup();
     ACCOUNTS = [{ ...CREATOR_ACCOUNT, platform }];
     serveFolders([{ id: 700000001, name: "Fixture Folder", pinned: true }]);
@@ -864,7 +871,24 @@ describe("FanList", () => {
     expect(relayGet.mock.calls.filter(([path]) => path.startsWith("/api/of/v2/chats/folders"))).toEqual([]);
 
     await user.click(within(header()).getByRole("button", { name: "New" }));
-    expect(within(newMenu()).getAllByText(/\S/, { selector: "button, a" }).map((e) => e.textContent)).toEqual(["Post"]);
+    expect(within(newMenu()).getAllByText(/\S/, { selector: "button, a" }).map((e) => e.textContent)).toEqual(["Mass message", "Post"]);
+    const mass = within(newMenu()).getByRole("button", { name: "Mass message" });
+    expect([mass.hasAttribute("disabled"), mass.getAttribute("title")]).toEqual([true, why]);
+    await user.click(mass);
+    expect(screen.queryByRole("heading", { name: "New mass message" })).toBeNull();
+  });
+
+  it("a Fanvue Creator shows its unpinnable lists as chips with no pencil, and a chip reads with list_id", async () => {
+    const user = userEvent.setup();
+    ACCOUNTS = [{ ...CREATOR_ACCOUNT, platform: "fanvue" }];
+    serveFolders([{ id: 700000001, name: "Fixture Folder", pinned: false, canPin: false }]);
+    serveChats(CHATS);
+    renderFanList();
+    await rowOf("Fixture Fan Three");
+
+    await user.click(await screen.findByRole("button", { name: "Folder Fixture Folder" }));
+    expect(within(filterRow()).queryByRole("button", { name: "Pin lists as chips" })).toBeNull();
+    await vi.waitFor(() => expect(chatRequests().map(([p]) => p).some((p) => String(p).includes("list_id=700000001"))).toBe(true));
   });
 
   it("a Creator switch that hides the active chip shows All, and no list request carries the hidden filter", async () => {
@@ -887,7 +911,7 @@ describe("FanList", () => {
     expect(screen.queryByRole("button", { name: /^Pinned/ })).toBeNull();
   });
 
-  it("All Models in Fansly mode shows no gated chip and no mass row", async () => {
+  it("All Models in Fansly mode shows no gated chip and a greyed mass row", async () => {
     const user = userEvent.setup();
     setPlatform("fansly");
     scopeKind = "all";
@@ -897,7 +921,75 @@ describe("FanList", () => {
     const chips = within(await screen.findByRole("group", { name: "Fan List filters" })).getAllByRole("button");
     expect(chips.map((b) => (b.textContent ?? "").replace(/\s*\d+$/, ""))).toEqual(["All", "Owe reply", "Unread"]);
     await user.click(within(header()).getByRole("button", { name: "New" }));
-    expect(within(newMenu()).getAllByText(/\S/, { selector: "button, a" }).map((e) => e.textContent)).toEqual(["Post"]);
+    expect(within(newMenu()).getAllByText(/\S/, { selector: "button, a" }).map((e) => e.textContent)).toEqual(["Mass message", "Post"]);
+    expect(within(newMenu()).getByRole("button", { name: "Mass message" })).toHaveAttribute("title", "Not yet checked on Fansly");
+    expect(within(newMenu()).getByRole("button", { name: "Mass message" })).toBeDisabled();
+  });
+
+  it.each([
+    ["onlyfans", false, undefined],
+    ["fanvue", true, "Not yet checked on Fanvue"],
+  ] as const)("her own scope offers no Mass message until the roster says her Platform, then %s decides it", async (platform, off, reason) => {
+    const user = userEvent.setup();
+    let release!: () => void;
+    const answered = new Promise<void>((r) => { release = r; });
+    routeRelay("/admin/accounts", () => answered.then(() => ({ accounts: [{ ...CREATOR_ACCOUNT, platform }], active_account_id: null })));
+    serveChats([]);
+    renderFanList();
+    await user.click(within(header()).getByRole("button", { name: "New" }));
+    expect(within(newMenu()).queryByRole("button", { name: "Mass message" })).toBeNull();
+
+    await act(async () => release());
+    const mass = await within(newMenu()).findByRole("button", { name: "Mass message" });
+    expect([mass.hasAttribute("disabled"), mass.getAttribute("title") ?? undefined]).toEqual([off, reason]);
+  });
+
+  describe("New menu on Fanvue", () => {
+    async function massRow(queryClient: QueryClient) {
+      await vi.waitFor(() => expect(queryClient.getQueryState(["accounts", "anon"])?.status).toBe("success"));
+      await userEvent.click(within(header()).getByRole("button", { name: "New" }));
+      return within(newMenu()).getByRole("button", { name: "Mass message" });
+    }
+
+    it.each([
+      ["her own scope", "one", [{ platform: "fanvue" }]],
+      ["All Models of Fanvue Creators", "all", [{ platform: "fanvue" }, { platform: "fanvue" }]],
+    ] as const)("%s greys Mass message with the reason and opens nothing", async (_n, kind, rows) => {
+      if (kind === "all") scopeKind = "all";
+      ACCOUNTS = rows.map((r, i) => ({ ...[CREATOR_ACCOUNT, OTHER_ACCOUNT][i], ...r }));
+      serveChats([]);
+      const { queryClient } = renderFanList({}, { allPlatforms: true });
+      const mass = await massRow(queryClient);
+      expect([mass.hasAttribute("disabled"), mass.getAttribute("title")]).toEqual([true, "Not yet checked on Fanvue"]);
+      await userEvent.click(mass);
+      expect(screen.queryByRole("heading", { name: "New mass message" })).toBeNull();
+    });
+
+    it("a Fanvue Creator with a Live-check mass grant shows Mass message live; All Models shows it when any Creator can", async () => {
+      scopeKind = "all";
+      ACCOUNTS = [{ ...CREATOR_ACCOUNT, platform: "fanvue", live_check: ["send_mass_message"] }, { ...OTHER_ACCOUNT, platform: "fanvue" }];
+      serveChats([]);
+      const { queryClient } = renderFanList({}, { allPlatforms: true });
+      const mass = await massRow(queryClient);
+      expect(mass).toBeEnabled();
+      expect(mass).not.toHaveAttribute("title");
+    });
+  });
+
+  describe("a Fanvue Creator's load error names Fanvue", () => {
+    it.each([
+      ["a 501 refusal", () => new RelayError(501, { ok: false, error: "fanvue", detail: "platform_lacks:search_chat" }, "platform_lacks:search_chat"), "Fanvue has no in-thread message search"],
+      ["a dead grant", () => new RelayError(502, { detail: { error: "reauth_required", message: "Reconnect Fanvue" } }, "Reconnect Fanvue"), "Reconnect Fanvue"],
+      ["Insufficient scopes prose", () => new Error("upstream 403: Insufficient scopes"), "Reconnect Fanvue"],
+      ["a timeout", () => new Error("upstream timeout: x"), "Fanvue timed out."],
+    ] as const)("%s", async (_n, fail, want) => {
+      ACCOUNTS = [{ ...CREATOR_ACCOUNT, platform: "fanvue" }];
+      routeRelay("/api/of/v2/chats?", () => Promise.reject(fail()));
+      const { container } = renderFanList();
+      expect(await screen.findByText(want)).toBeInTheDocument();
+      expect(container.textContent).not.toContain("OnlyFans");
+      expect(container.textContent).not.toContain("platform_lacks");
+    });
   });
 
   describe("New menu with Fansly Creators in scope", () => {
@@ -1590,6 +1682,7 @@ describe("FanList", () => {
 
     fireEvent.pointerDown(screen.getByRole("button", { name: /Fixture Fan Three/ }));
     await vi.waitFor(() => expect(requested().filter((path) => path.includes(fanIds[2]) && !path.includes(fanIds[0])).length).toBeGreaterThan(0));
+    expect(requested()).toContain(`/admin/messages/${ACCOUNT_ID}/${fanIds[2]}?limit=30`);
   });
 
   function serveUnreadFans(name: string, firstId: number, n: number, { restrictFirst = false } = {}) {
@@ -2495,6 +2588,22 @@ describe("FanList", () => {
       expect(await screen.findByText("OnlyFans is busy, try again.")).toBeInTheDocument();
       expect(shownFans()).toHaveLength(3);
       expect(screen.getByRole("button", { name: "Load more conversations" })).toBeInTheDocument();
+    });
+
+    it("a busy Fanvue on a next page keeps the rows and names Fanvue", async () => {
+      ACCOUNTS = [{ ...CREATOR_ACCOUNT, platform: "fanvue" }];
+      routeRelay("/api/of/v2/chats?", (path) => {
+        if (offsetOf(path) > 0) throw new RelayError(429, { detail: "busy" });
+        return { list: CHATS, hasMore: true };
+      });
+      const user = userEvent.setup();
+      const { container } = renderFanList();
+      await rowOf("Fixture Fan Three");
+      await user.click(screen.getByRole("button", { name: "Load more conversations" }));
+
+      expect(await screen.findByText("Fanvue is busy, try again.")).toBeInTheDocument();
+      expect(container.textContent).not.toContain("OnlyFans");
+      expect(shownFans()).toHaveLength(3);
     });
 
     it("Owe reply with no match after the scan cap offers one page per click", async () => {

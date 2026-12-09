@@ -2,7 +2,7 @@
 
 
 import {
-  infiniteQueryOptions, keepPreviousData, useInfiniteQuery, useQuery, useQueryClient, type QueryClient,
+  infiniteQueryOptions, keepPreviousData, useInfiniteQuery, useQuery, useQueryClient, type InfiniteData, type QueryClient,
 } from "@tanstack/react-query";
 
 import type { TagFolderPayload } from "@/components/vault/tagFolderForm";
@@ -713,6 +713,17 @@ export function useMirrorItems(opts: MirrorItemsOpts) {
   };
 }
 
+export function patchMirrorItem(qc: QueryClient, accountId: string, id: number, ai: Record<string, unknown>) {
+  qc.setQueriesData({ queryKey: mirrorItemsKey(accountId) }, (d: unknown) => {
+    if (!d || typeof d !== "object" || !("pages" in d)) return d;
+    const inf = d as InfiniteData<MirrorResp>;
+    return {
+      ...inf,
+      pages: inf.pages.map((p) => ({ ...p, list: p.list.map((m) => (m.id === id ? { ...m, _ai: { ...m._ai, ...ai } } : m)) })),
+    };
+  });
+  return qc.invalidateQueries({ queryKey: mirrorItemsKey(accountId) });
+}
 
 export interface DupeMember {
   media_id: number;

@@ -44,12 +44,16 @@ WS_SINCE: dict[str, float] = {}
 
 
 REFUSED: set[str] = set()
+PLATFORM_REFUSED: set[str] = set()
 
 
 async def _steps(aid):
     STEPS.append((aid, time.monotonic(), of_call_counter.caller_kind()))
     if aid in REFUSED:
         raise HTTPException(503, {"error": "bad_session"})
+    if aid in PLATFORM_REFUSED:
+        from fanvue_backend import FanvueBlocked
+        raise FanvueBlocked("list_chats")
     await asyncio.sleep(STEP_S)
 
 
@@ -166,6 +170,23 @@ async def case_refused_read_is_one_line():
     assert any(m.startswith("app_open_warm_skipped account=%s" % P1A) for m in msgs), msgs
     assert not any("app_open_warm_failed" in m for m in msgs) and not any(r.exc_info for r in records), msgs
     assert sorted(_warmed_ids()) == sorted(a for a in LIVE if a != P1A), PUBLISHED
+
+
+async def case_platform_refused_warm_is_one_line_without_a_traceback():
+    records: list[logging.LogRecord] = []
+    h = logging.Handler(); h.emit = records.append
+    lg = logging.getLogger("of-relay.app_open_warm"); lg.addHandler(h); old = lg.level; lg.setLevel(logging.INFO)
+    PLATFORM_REFUSED.add(P1A)
+    try:
+        with _patched():
+            await aow.start(("user", "u1"), [P1A, P1B], leased_first=set())
+            await _drain()
+    finally:
+        PLATFORM_REFUSED.discard(P1A); lg.removeHandler(h); lg.setLevel(old)
+    mine = [r for r in records if P1A in r.getMessage()]
+    assert [r.getMessage() for r in mine] == [
+        f"app_open_warm_refused account={P1A} proxy={mine[0].args[1]} reason=not_built:list_chats"], mine
+    assert not any(r.exc_info for r in records), [r.getMessage() for r in records]
 
 
 async def case_reuse():

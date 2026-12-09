@@ -65,11 +65,10 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
         of_post_id, sent_text = slot.of_post_id, _advertised(slot.text)
 
     backend = platforms.for_account(str(account_id)).backend
-    read_errors = (OFAPIError,) if backend is None else (OFAPIError, backend.APIError)
     client = await asyncio.to_thread(ax._make_client, str(account_id))
     try:
         now = await asyncio.to_thread(client.get_post, of_post_id)
-    except read_errors as e:
+    except platforms.API_ERRORS as e:
         gone = isinstance(e, OFAPIError) and post_is_gone(e)
         if not gone:
             log.warning("s4s_check: slot %s read failed, inconclusive", slot_id, exc_info=True)

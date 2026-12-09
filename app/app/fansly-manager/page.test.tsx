@@ -20,7 +20,7 @@ vi.mock("@/components/shell/useIsChatterOnly", () => ({ useIsChatterOnly: () => 
 import Page from "./page";
 
 beforeEach(() => {
-  flags = { ...NO_FLAGS, fansly_manager: true };
+  flags = { ...NO_FLAGS, fansly_manager: true, fanvue_manager: true };
   granted = null;
   chatterOnly = false;
   nav.search = "";
@@ -58,7 +58,7 @@ describe("/fansly-manager", () => {
   });
 
   it("with the flag off nothing is visible: not available, no landing", () => {
-    flags = NO_FLAGS;
+    flags = { ...NO_FLAGS, fanvue_manager: true };
     render(<Page />);
     expect(screen.getByText("Fansly Manager is not available.")).toBeInTheDocument();
     expect(nav.replace).not.toHaveBeenCalled();

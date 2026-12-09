@@ -38,7 +38,7 @@ from db.models import (
     AutomationRule, Blacklist, Fan, LifecycleMessageClaim, SubscriberCrawl, SubscriberSnapshot,
 )
 import platforms
-from side_effect_gate import PLATFORM_LACKS_PREFIX
+from side_effect_gate import burst_refusal, burst_run_reason, native_automation_skip, reads_native_automations
 
 log = logging.getLogger("of-relay.automation.lifecycle_messages")
 
@@ -163,7 +163,7 @@ RENEW_SNAPSHOT_MAX_AGE = timedelta(days=1)
 async def renew_off_fan_ids(account_id, fan_ids, now: datetime) -> set[int]:
     ids = {int(i) for i in fan_ids}
     crawl = await _last_crawl(account_id)
-    if not ids or crawl is None or now - crawl > RENEW_SNAPSHOT_MAX_AGE:
+    if not ids or crawl is None or now - crawl > RENEW_SNAPSHOT_MAX_AGE or platforms.renewal_withheld(account_id):
         return set()
     async with get_session() as s:
         rows = (await s.execute(
@@ -203,8 +203,8 @@ async def _refresh_roster(account_id: str, client, *, now: datetime,
         except (KeyError, TypeError, ValueError):
             continue
     # A short crawl would turn every fan past it into an expired one.
-    allows_empty = platforms.for_account(account_id).confirms_empty_active_roster
-    if truncated or (not listed and (rows or not allows_empty)):
+    platform = platforms.for_account(account_id)
+    if truncated or (not listed and (rows or not platform.confirms_empty_active_roster)):
         log.warning("lifecycle roster crawl unusable account=%s rows=%s truncated=%s",
                     account_id, len(listed), truncated)
         return {"roster": "truncated" if truncated else "empty"}
@@ -235,6 +235,10 @@ async def _refresh_roster(account_id: str, client, *, now: datetime,
                 row.resubscribed_at = sub
                 returned += 1
             row.subscribe_at, row.expired_at, row.renew_on, row.seen_at = sub, exp, renew_on, now
+        if platform.absence_ends_subscription and last is not None:
+            for fid, row in existing.items():
+                if fid not in listed and row.seen_at == last and (row.expired_at is None or row.expired_at > now):
+                    row.expired_at = now
         await s.execute(
             sqlite_insert(SubscriberCrawl).values(account_id=str(account_id), crawled_at=now)
             .on_conflict_do_update(index_elements=[SubscriberCrawl.account_id],
@@ -358,6 +362,13 @@ async def _rest(account_id: str, fan_id: int) -> None:
         await s.commit()
 
 
+async def _native_skip(account_id: str, kind: str, fans: set[int]) -> str | None:
+    if not reads_native_automations(account_id):
+        return None
+    client = await asyncio.to_thread(ax._make_client, account_id)
+    return await native_automation_skip(account_id, client, kind, exempt_fans=fans)
+
+
 def _skip(reason: str) -> dict:
     return {"status": "skipped", "reason": reason, "sent": 0}
 
@@ -477,6 +488,8 @@ async def run_follow_up(account_id: str, kind: str, job: dict, *,
             or await is_hard_skipped(account_id, fid)
             or fid not in await _audiences.filter_candidates(account_id, [fid], kind=kind)):
         return _skip("gated")
+    if refused := burst_refusal(account_id, fid):
+        return _skip(refused)
 
     if await ax.fan_on_cooldown(account_id, fid) or \
             not await ax.acquire_fan_lease(account_id, fid, kind):
@@ -573,7 +586,10 @@ async def sweep(kind: str, account_id: str, payload: dict) -> dict:
     if isinstance(payload.get("follow_up"), dict):
         if refused := lifecycle_refusal(account_id, kind):
             return _skip(refused)
-        return await run_follow_up(account_id, kind, payload["follow_up"])
+        job = payload["follow_up"]
+        if native := await _native_skip(account_id, kind, coerce_ids([job.get("fan_id")])):
+            return _skip(native)
+        return await run_follow_up(account_id, kind, job)
     cfg = await _live_rule(account_id, kind)
     if cfg is None or cfg.get("enabled") is not True:
         return _skip("disabled")
@@ -582,9 +598,8 @@ async def sweep(kind: str, account_id: str, payload: dict) -> dict:
     messages = messages_of(cfg)
     if not messages:
         return _skip("no_text")
-    discount_reason = f"{PLATFORM_LACKS_PREFIX}set_subscription_discount"
-    discount_refused = kind in DISCOUNT_KINDS and platforms.refusal_for_account(
-        account_id, "set_subscription_discount")
+    discount_reason = platforms.lacks_reason(account_id, "set_subscription_discount") if kind in DISCOUNT_KINDS else None
+    discount_refused = discount_reason is not None
     if discount_refused and all(m["discount"] is not None for m in messages):
         return _skip(discount_reason)
     enabled_at = _parse_iso(cfg.get("enabled_at"))
@@ -605,12 +620,16 @@ async def sweep(kind: str, account_id: str, payload: dict) -> dict:
     stats: dict = {}
 
     client = None
+    if kind != BIRTHDAY and reads_native_automations(account_id):
+        client = await asyncio.to_thread(ax._make_client, account_id)
+        if native := await native_automation_skip(account_id, client, kind, exempt_fans=forced):
+            return _skip(native)
     if forced:
         events = {fid: f"{_FORCED}{now.date().isoformat()}" for fid in forced}
     elif kind == BIRTHDAY:
         events = await _birthday_events(account_id, now)
     else:
-        client = await asyncio.to_thread(ax._make_client, account_id)
+        client = client or await asyncio.to_thread(ax._make_client, account_id)
         stats.update(await refresh_roster(account_id, client, now=now))
         events = await _roster_events(account_id, kind, hours=hours, since=since, now=now)
 
@@ -648,6 +667,7 @@ async def sweep(kind: str, account_id: str, payload: dict) -> dict:
     held = await extras.withheld(account_id, media, price_cents, [p[0] for p in plans])
     sent = no_id = errors = busy = unreachable = capped = attempted = owners_sent = 0
     refused = discounted = follow_errors = 0
+    burst_refused = None
     follows: Counter = Counter()
     if plans and client is None:
         client = await asyncio.to_thread(ax._make_client, account_id)
@@ -656,6 +676,10 @@ async def sweep(kind: str, account_id: str, payload: dict) -> dict:
         if attempted >= _LIMIT:
             capped = len(plans) - i
             break
+        parts = [] if fid in owned else [{"media_files": media, "price": price_cents / 100 if media else 0}]
+        if reason := burst_refusal(account_id, fid, parts):
+            burst_refused = reason
+            continue
         if await ax.fan_on_cooldown(account_id, fid):
             skipped += 1
             continue
@@ -667,7 +691,9 @@ async def sweep(kind: str, account_id: str, payload: dict) -> dict:
                 continue
             attempted += 1
             message = messages[idx]
-            if kind == EXPIRED:
+            if kind == EXPIRED and (follow_refused := platforms.lacks_reason(account_id, "follow_user")):
+                follows[follow_refused] += 1
+            elif kind == EXPIRED:
                 try:
                     follows[await _follow_first(client, account_id, fid)] += 1
                 except Exception:  # noqa: BLE001
@@ -761,7 +787,7 @@ async def sweep(kind: str, account_id: str, payload: dict) -> dict:
     out = {"status": "ok", "sent": sent, "no_id": no_id, "errors": errors,
            "unreachable": unreachable, "busy": busy, "skipped": skipped,
            "capped": capped, "candidates": len(events), "owners_sent_free": owners_sent,
-           **stats, **audience_stats}
+           **stats, **audience_stats, **burst_run_reason(burst_refused, sent)}
     if kind == EXPIRED:
         out.update(refused_expired=refused, follow_outcomes=dict(follows),
                    follow_errors=follow_errors)

@@ -12,7 +12,6 @@ import platforms
 from automation_registry import register
 from db.engine import get_session
 from db.models import Fan, FollowLog, FollowPingState, Message
-from side_effect_gate import PLATFORM_LACKS_PREFIX
 from smart_list_rules import rules_refusal
 from ._knobs import bool_knob
 from ._skiplist import load_hard_skip_ids
@@ -26,7 +25,6 @@ _DEFAULT_PING_GAP_DAYS = 14
 _HEADROOM_FACTOR = 5
 _NOTIFY_OUTCOMES = ("followed", "refollowed", "pinged")
 _EXAMINED_OUTCOMES = ("already_following", "paid_profile", "no_price")
-_EXPIRED_REFUSAL = f"{PLATFORM_LACKS_PREFIX}recent_expired_subscribers"
 
 
 def _headroom(cap: int) -> int:
@@ -409,8 +407,8 @@ def select_follow_pool(merged: list[int], *, hard_skip: set[int],
 
 
 async def _source_refusal(account_id: str, sources: list[str], targets: dict) -> str | None:
-    if "expired" in sources and platforms.refusal_for_account(str(account_id), "recent_expired_subscribers"):
-        return _EXPIRED_REFUSAL
+    if "expired" in sources and (reason := platforms.lacks_reason(str(account_id), "recent_expired_subscribers")):
+        return reason
     if "smart_list" not in sources or targets.get("smart_list_id") is None:
         return None
     rules = await _owned_rules(targets["smart_list_id"], account_id)

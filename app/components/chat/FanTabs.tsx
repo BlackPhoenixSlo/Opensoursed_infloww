@@ -114,7 +114,7 @@ export function FanTabs({ activeKey, creatorId = null, onActivate, onClosed }: {
   const closeTab = useFanTabsCloseRule({ activeKey, creatorId, onClosed, onClosedHere: focusAfterClose });
 
   return (
-    <div ref={stripRef} role="tablist" aria-label="Fan tabs strip" tabIndex={-1} className={cn(G.strip, "flex flex-1 min-w-0 items-end overflow-x-auto")}>
+    <div ref={stripRef} role="tablist" aria-label="Fan tabs strip" tabIndex={-1} className={cn(G.strip, "relative flex flex-1 min-w-0 items-end overflow-x-auto")}>
       {tabs.map((t) => {
         const key = fanTabKey(t.accountId, t.fanId);
         const active = key === activeKey;

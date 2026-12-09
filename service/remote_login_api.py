@@ -78,6 +78,10 @@ def _resolve_proxy(choice: str, label: str) -> tuple[str, str]:
 def _login_platform(key: str) -> str:
     if key not in platforms.KEYS:
         raise HTTPException(status_code=400, detail=f"unknown platform (expected one of {platforms.KEYS})")
+    try:
+        remote_login.driver(key)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
     return key
 
 

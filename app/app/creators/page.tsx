@@ -1,7 +1,7 @@
 "use client";
 
 
-import { Suspense, useCallback, useEffect, useState, type ComponentProps } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState, type ComponentProps } from "react";
 import { useSearchParams } from "next/navigation";
 
 import MirrorFreshnessBanner from "@/components/setup/MirrorFreshnessBanner";
@@ -9,6 +9,10 @@ import AccountsTable from "@/components/setup/AccountsTable";
 import AddCreatorModal, {
   AddCreatorButton, DESKTOP_ONLY_LINE, relinkSection, type SectionKey,
 } from "@/components/setup/AddCreatorModal";
+import { addCreatorKey } from "@/components/setup/addCreatorWizard";
+import {
+  takeConsentWindowMark, takeLinkContext, takePendingLinkContext, type LinkContext, type Resume,
+} from "@/components/setup/fanvueConnect";
 import { useExtensionProbe } from "@/components/setup/useExtensionProbe";
 import { InflowwPageHeader } from "@/components/ui/infloww";
 import KeysCard from "@/components/setup/KeysCard";
@@ -19,23 +23,29 @@ import { EXTRA_LABEL, EXTRAS_OVERFLOW_LABEL } from "@/lib/openinflowwwwExtras";
 export default function SetupPage() {
   const { user: me } = useUser();
   const extInstalled = useExtensionProbe();
-  const [adding, setAdding] = useState<Pick<ComponentProps<typeof AddCreatorModal>, "at" | "draft" | "linkAnother" | "accountId"> | null>(null);
+  const [adding, setAdding] = useState<Pick<ComponentProps<typeof AddCreatorModal>, "at" | "draft" | "linkAnother" | "accountId" | "fanvueResume" | "linkContext"> | null>(null);
   const openAt = useCallback((at: SectionKey) => setAdding({ at }), []);
+  const resumeFanvue = useCallback(
+    (fanvueResume: Resume, linkContext?: LinkContext) => setAdding({ fanvueResume, linkContext }), [],
+  );
   return (
     <div className="flex flex-col bg-hb-bg md:h-[calc(100dvh-var(--shell-top,3.5rem))]">
       <InflowwPageHeader title="Manage creators" actions={<AddCreatorButton onClick={() => setAdding({})} />} />
       <Suspense fallback={null}>
         <RelinkParam open={openAt} />
+        <FanvueReturnParam open={resumeFanvue} />
       </Suspense>
       {adding && (
         <AddCreatorModal
-          key={adding.at ?? adding.draft?.id ?? (adding.linkAnother ? "another" : "add")}
+          key={addCreatorKey(adding)}
           extInstalled={extInstalled}
           onClose={() => setAdding(null)}
           at={adding.at}
           draft={adding.draft}
           linkAnother={adding.linkAnother}
           accountId={adding.accountId}
+          fanvueResume={adding.fanvueResume}
+          linkContext={adding.linkContext}
         />
       )}
 
@@ -61,15 +71,40 @@ export default function SetupPage() {
   );
 }
 
+function dropParams(...names: string[]) {
+  const url = new URL(window.location.href);
+  for (const n of names) url.searchParams.delete(n);
+  window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
+}
+
 function RelinkParam({ open }: { open: (at: SectionKey) => void }) {
   const at = useSearchParams().get("relink");
   useEffect(() => {
     if (at === null) return;
-    const url = new URL(window.location.href);
-    url.searchParams.delete("relink");
-    window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
+    dropParams("relink");
     const section = relinkSection(at);
     if (section) open(section);
   }, [at, open]);
+  return null;
+}
+
+function FanvueReturnParam({ open }: { open: (resume: Resume, context?: LinkContext) => void }) {
+  const params = useSearchParams();
+  const linkId = params.get("fanvue_link");
+  const error = params.get("fanvue_link_error");
+  const read = useRef<string | null>(null);
+  useEffect(() => {
+    const key = `${linkId}|${error}`;
+    if ((linkId === null && error === null) || read.current === key) return;
+    read.current = key;
+    dropParams("fanvue_link", "fanvue_link_error");
+    const popup = takeConsentWindowMark();
+    const context = linkId ? takeLinkContext(linkId) : popup ? undefined : takePendingLinkContext();
+    if (popup && !context) {
+      window.close();
+      if (window.closed) return;
+    }
+    open(linkId ? { linkId } : { error: error || "expired" }, context);
+  }, [linkId, error, open]);
   return null;
 }

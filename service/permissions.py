@@ -226,7 +226,8 @@ PAGE_MAP: dict[str, tuple[str, tuple[str, ...]]] = {
         "/api/of/v2/trials/chart", "/api/of/v2/campaigns/chart", "/api/of/v2/stories/chart",
         "/api/of/v2/streams/chart", "/api/of/v2/streams/viewers", "/api/of/v2/stories/viewers",
         "/api/of/v2/posts/stats", "/api/of/v2/posts/buyers", "/api/of/v2/posts/tips", "/api/of/v2/posts/likes",
-        "/api/of/v2/promotions/claims", "/api/of/v2/trials/claims", "/api/of/v2/campaigns/claimers")),
+        "/api/of/v2/promotions/claims", "/api/of/v2/trials/claims", "/api/of/v2/campaigns/claimers",
+        "/api/of/v2/insights")),
     "/of-manager/bank": ("Bank", (_ME, "/api/of/v2/payouts/balances", "/api/of/v2/payouts/check-receive")),
     "/of-manager/profile": ("My profile", (
         _ME, "/api/of/v2/users/", "/api/of/v2/posts", "/api/of/v2/labels", "/api/of/v2/posts/likes",
@@ -337,7 +338,22 @@ PAGE_MAP: dict[str, tuple[str, tuple[str, ...]]] = {
     "/employees/shifts": ("Shift schedule", ("/admin/shifts", "/admin/stats/shift-sales", _BATCH_REASSIGN)),
 }
 
+FANVUE_PAGES: dict[str, tuple[str, tuple[str, ...]]] = {
+    "/fanvue-manager/messages": ("Fanvue messages", (_ME, "/api/of/v2/chats")),
+    "/fanvue-manager/vault": ("Fanvue vault", (_ME, "/api/of/v2/vault/media", "/api/of/v2/vault/lists")),
+    "/fanvue-manager/lists": ("Fanvue lists", (_ME, "/api/of/v2/lists", "/api/of/v2/subscribers")),
+    "/fanvue-manager/insights": ("Fanvue insights", (
+        _ME, "/api/of/v2/earnings", "/api/of/v2/payouts/stats", _SUBS_CHART,
+        "/api/of/v2/subscriptions/subscribers/top", "/api/of/v2/insights")),
+    "/fanvue-manager/queue": ("Fanvue queue", (
+        _ME, "/api/of/v2/schedules", "/api/of/v2/schedules/later", "/api/of/v2/messages/queue")),
+    "/fanvue-manager/notifications": ("Fanvue notifications", (_ME,)),
+    "/fanvue-manager/tracking-links": ("Fanvue tracking links", ("/admin/of-tracking-links",)),
+}
+PAGE_MAP.update(FANVUE_PAGES)
+
 UNMAPPED: dict[str, str] = {
+    "/webhooks/fanvue": "Fanvue webhook deliveries, HMAC-signed, no session",
     "/": "the Relay's root answer, no Creator data",
     "/auth": "sign-in (owners and employees), the owner session, 2FA and log out other sessions",
     "/chatter": "chatter sign-in, session, its Creators and folder access",
@@ -427,6 +443,7 @@ READ_ONLY_GRANTS: dict[str, frozenset[str]] = {
                               "/admin/saved-replies/fan-sent"}),
     "/of-manager/home": frozenset({"/api/of/v2/lists"}),
     "/growth/tracking-links": frozenset({"/api/of/v2/lists"}),
+    **{href: frozenset(prefixes) for href, (_, prefixes) in FANVUE_PAGES.items()},
 }
 
 

@@ -17,7 +17,7 @@ from db.engine import get_session
 from db.models import PriorityMassRecipient, PriorityMassRun, ScheduledJob, SensitiveWord
 from employees import agency_contexts, json_object, resolve_outbound_employee_id
 from of_coerce import cents_or_zero
-from side_effect_gate import raise_if_refused
+from side_effect_gate import raise_if_refused, refuse_if_platform_lacks
 
 log = logging.getLogger("of-relay.priority_mass_api")
 
@@ -156,12 +156,13 @@ async def create_run(request: Request) -> dict[str, Any]:
         if await route_creator(request) != aid:
             raise HTTPException(400, detail={"error": "account_conflict"})
     assert_account_owned(aid)
+    refuse_if_platform_lacks(aid, "send_message", "priority mass")
     media_json = json.dumps(v["media"])
     row = PriorityMassRun(
         account_id=aid, status=pm.RESOLVING, text=v["text"], media_json=media_json,
         previews_json=json.dumps(v["previews"]), price_cents=v["price_cents"],
         locked_text=v["locked_text"], audience_json=json.dumps(v["audience"]))
-    raise_if_refused(await pm.refusal(row), "priority mass")
+    raise_if_refused(await pm.refusal(row), "priority mass", account_id=row.account_id)
     if v["text"]:
         if sensitive_hits(v["text"], await _sensitive_words(aid)):
             raise HTTPException(422, SENSITIVE_BLOCK_MESSAGE)
@@ -223,6 +224,7 @@ async def resume_run(run_id: int, request: Request) -> dict[str, Any]:
     row = await _get_run(run_id, request)
     if row.status not in pm.LIVE:
         raise HTTPException(409, f"the run is {row.status}")
-    raise_if_refused(await pm.refusal(row), "priority mass")
+    refuse_if_platform_lacks(row.account_id, "send_message", "priority mass")
+    raise_if_refused(await pm.refusal(row), "priority mass", account_id=row.account_id)
     await pm.ensure_leg(row.account_id, row.id, include_running=True)
     return (await _public([row]))[0]

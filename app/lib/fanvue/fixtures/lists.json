@@ -1,0 +1,85 @@
+{
+  "list": [
+    {
+      "id": 700000000300001,
+      "type": "custom",
+      "name": "VIP whales",
+      "usersCount": 6,
+      "canUpdate": true,
+      "canDelete": true,
+      "canAddUsers": true,
+      "canManageUsers": true
+    },
+    {
+      "id": 700000000300002,
+      "type": "custom",
+      "name": "Big tippers",
+      "usersCount": 5,
+      "canUpdate": true,
+      "canDelete": true,
+      "canAddUsers": true,
+      "canManageUsers": true
+    },
+    {
+      "id": 700000000300003,
+      "type": "custom",
+      "name": "Custom buyers",
+      "usersCount": 4,
+      "canUpdate": true,
+      "canDelete": true,
+      "canAddUsers": true,
+      "canManageUsers": true
+    },
+    {
+      "id": 700000000300004,
+      "type": "custom",
+      "name": "New this week",
+      "usersCount": 3,
+      "canUpdate": true,
+      "canDelete": true,
+      "canAddUsers": true,
+      "canManageUsers": true
+    },
+    {
+      "id": 700000000300005,
+      "type": "smart",
+      "name": "Subscribers",
+      "usersCount": 12,
+      "canUpdate": false,
+      "canDelete": false,
+      "canAddUsers": false,
+      "canManageUsers": false
+    },
+    {
+      "id": 700000000300006,
+      "type": "smart",
+      "name": "Auto-renewing",
+      "usersCount": 7,
+      "canUpdate": false,
+      "canDelete": false,
+      "canAddUsers": false,
+      "canManageUsers": false
+    },
+    {
+      "id": 700000000300007,
+      "type": "smart",
+      "name": "Expired",
+      "usersCount": 3,
+      "canUpdate": false,
+      "canDelete": false,
+      "canAddUsers": false,
+      "canManageUsers": false
+    },
+    {
+      "id": 700000000300008,
+      "type": "smart",
+      "name": "Muted",
+      "usersCount": 0,
+      "canUpdate": false,
+      "canDelete": false,
+      "canAddUsers": false,
+      "canManageUsers": false
+    }
+  ],
+  "hasMore": false
+}

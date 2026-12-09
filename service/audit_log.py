@@ -42,7 +42,9 @@ _AUDIT_SKIP_PREFIXES = (
 # (by name) would keep; each tool's own inner request is the audited write. The MCP sign-in (mcp_oauth): its
 # form bodies (code, code_verifier, CSRF value) are not JSON, so `_safe_snapshot` would store them
 # as plain text; the token's mint is its own audited inner request.
-_AUDIT_SKIP_PATHS = frozenset({"/admin/mcp", "/auth/oauth/register", "/auth/oauth/authorize", "/auth/oauth/token"})
+_AUDIT_SKIP_PATHS = frozenset({"/admin/mcp", "/auth/oauth/register", "/auth/oauth/authorize", "/auth/oauth/token",
+                               "/webhooks/fanvue"})
+_AUDIT_NO_BODY_PREFIXES = ("/admin/fanvue/",)
 # Note: do NOT include "/" here — every absolute path starts with "/", so
 # `startswith("/")` would silently skip every endpoint. The root path is
 # handled by the static-UI mount which only serves GET anyway.
@@ -81,7 +83,7 @@ async def audit_middleware(request: Request, call_next):
 
     body_bytes = b""
     binary_payload_snapshot: str | None = None
-    if should_audit:
+    if should_audit and not path.startswith(_AUDIT_NO_BODY_PREFIXES):
         ctype = request.headers.get("content-type", "")
         if ctype.startswith(("multipart/", "application/octet-stream")):
             binary_payload_snapshot = (

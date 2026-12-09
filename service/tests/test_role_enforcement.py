@@ -125,12 +125,13 @@ class _FakeOF:
 
 def _with_fake_of(fn):
     fake = _FakeOF()
-    original = server._get_client
+    original = server._get_client, server._current_aid
     server._get_client = lambda *_a, **_k: fake
+    server._current_aid = lambda: IDS["creator_a"]
     try:
         fn(fake)
     finally:
-        server._get_client = original
+        server._get_client, server._current_aid = original
 
 
 def _db(query):
@@ -728,6 +729,8 @@ SHARED_ONLY = {
     "/employees": "its writes are owner-only; it reads vault lists for folder access",
     "/share-for-share/settings": "its S4S profiles and the rail's requests are the other S4S pages' too",
     "/of-manager/collections": "its lists, labels, fans and user lookups are other pages' too; bookmarks are Bookmarks'",
+    "/of-manager/queue": "Fanvue queue reads its every prefix; its writes stay Queue's",
+    **{h: "a Fanvue page only reads prefixes an OnlyFans page also grants" for h in permissions.FANVUE_PAGES},
 }
 
 
@@ -1392,7 +1395,9 @@ _LINK = re.compile(r'\{\s*label:\s*"([^"]+)",\s*href:\s*"([^"]+)"([^}]*)\}')
 
 
 def _nav_pages(nav_ts: str) -> dict[str, str]:
-    return {href: label for label, href, rest in _LINK.findall(_onlyfans_nav(nav_ts))
+    sidebar = _onlyfans_nav(nav_ts)
+    sidebar += nav_ts.split("export const FANVUE_PAGES = [", 1)[1].split("] as const;", 1)[0]
+    return {href: label for label, href, rest in _LINK.findall(sidebar)
             if not re.search(r"\blegacy:\s*true\b|\bpermission:", rest)}
 
 
@@ -1407,7 +1412,7 @@ def _drift(nav_ts: str) -> list[str]:
 
 def case_the_page_map_follows_the_nav():
     nav_ts = _nav_text()
-    assert len(_nav_pages(nav_ts)) == 50
+    assert len(_nav_pages(nav_ts)) == 57
     assert _drift(nav_ts) == []
 
 
@@ -1748,9 +1753,9 @@ def _statistics_family(paths: list[str], also: tuple[str, ...] = ()) -> None:
 
 def case_statistics_earnings_posts_and_subscriber_charts_are_statistics_reads():
     _statistics_family([f"/api/of/v2/earnings/chart?{_D}&filter=tips_count,tips_amount",
-                        f"/api/of/v2/posts/chart?{_D}&by=views"])
+                        f"/api/of/v2/posts/chart?{_D}&by=views"], also=("/fanvue-manager/insights",))
     _statistics_family([f"/api/of/v2/subscriptions/subscribers/chart?{_D}&by=renew"],
-                       also=("/", "/analytics/creator-reports"))
+                       also=("/", "/analytics/creator-reports", "/fanvue-manager/insights"))
 
 
 def case_statistics_chargebacks_list_is_statistics_and_statements():
@@ -1782,7 +1787,7 @@ def case_statistics_message_tabs_buyers_and_chart():
 def case_statistics_fans_tabs():
     _statistics_family([f"/api/of/v2/subscriptions/subscribers/latest?{_D}&by=new",
                         f"/api/of/v2/subscriptions/subscribers/top?{_D}&by=tips",
-                        f"/api/of/v2/fans-activity/list?{_D}&format=hours"])
+                        f"/api/of/v2/fans-activity/list?{_D}&format=hours"], also=("/fanvue-manager/insights",))
 
 
 def case_statistics_stream_and_story_lists():

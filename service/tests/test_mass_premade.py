@@ -248,7 +248,14 @@ async def case_paid_empty_folder_not_sent():
     assert fake.send_calls[0].get("media_files") in (None, []), fake.send_calls[0]
 
 
+def case_boot_payload_parks_an_out_of_range_leg_without_raising():
+    for leg in ("unsend_after_hours", "resend_after_hours"):
+        assert mp.boot_send_payload({"messages": [{"text": "hi", leg: 10**400}]}) is None, leg
+    assert mp.boot_send_payload({"messages": [{"text": "hi"}]}) is not None
+
+
 _harness.run(
+    case_boot_payload_parks_an_out_of_range_leg_without_raising,
     case_send_and_schedule_unsend,
     case_resend_chain,
     case_no_resend_when_zero,

@@ -34,8 +34,11 @@ const read = (id: number) => ({ ...unread(id), hasUnread: false, unreadMessagesC
 const unreads = (...ids: number[]) => ids.map((id) => unread(id));
 
 let serveMessages: (path: string, signal?: AbortSignal) => unknown;
+const isSeed = (path: unknown) => String(path).startsWith("/admin/messages/");
+const ofCalls = () => relayGet.mock.calls.filter(([path]) => !isSeed(path));
+const seedFans = () => relayGet.mock.calls.filter(([path]) => isSeed(path)).map(([path]) => String(path).split("?")[0]);
 function messageCalls() {
-  return relayGet.mock.calls.map((c) => ({
+  return ofCalls().map((c) => ({
     aid: (c[1] as { accountId: string }).accountId,
     fanId: Number(String(c[0]).split("/")[5]),
     priority: (c[1] as { priority?: string }).priority,
@@ -72,7 +75,8 @@ beforeEach(() => {
   client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
   serveMessages = async () => ({ list: [], hasMore: false });
   relayGet.mockReset();
-  relayGet.mockImplementation(async (path: string, _ctx: unknown, signal?: AbortSignal) => serveMessages(path, signal));
+  relayGet.mockImplementation(async (path: string, _ctx: unknown, signal?: AbortSignal) =>
+    (isSeed(path) ? { messages: [], limit: 30, next_before_id: null } : serveMessages(path, signal)));
   idleRequests = 0;
   vi.stubGlobal("requestIdleCallback", (cb: IdleRequestCallback) => {
     idleRequests += 1;
@@ -104,7 +108,15 @@ describe("useUnreadMessagesPrefetch: the first tier", () => {
     await settle();
     expect(messageCalls()).toEqual([1, 3, 4].map((fanId) => ({ aid: "acct-a", fanId, priority: "background" })));
     expect(client.getQueryData(["messages", "acct-a", 1])).toEqual([]);
-    expect(relayGet.mock.calls.every(([path]) => String(path).endsWith("&peek=1"))).toBe(true);
+    expect(ofCalls().every(([path]) => String(path).endsWith("&peek=1"))).toBe(true);
+  });
+
+  it("reads the first tier's local seeds at once, not behind the serial OF chain", async () => {
+    serveMessages = () => new Promise(() => {});
+    renderWarm(unreads(1, 2, 3, 4));
+    await until("tier 1 seeds", () => seedFans().length === 3);
+    expect(messageCalls()).toHaveLength(1);
+    expect(seedFans()).toEqual([1, 2, 3].map((f) => `/admin/messages/acct-a/${f}`));
   });
 
   it("warms nothing until ready", async () => {
@@ -193,7 +205,7 @@ describe("useUnreadMessagesPrefetch: the idle tiers", () => {
     await until("tier 1", () => messageCalls().length === 3);
     await settle(PREFETCH_QUIET_MS + 100);
     await until("tier 2 reading fan 4", () => messageCalls().length === 4);
-    return { h, signal: relayGet.mock.calls[3][2] as AbortSignal };
+    return { h, signal: ofCalls()[3][2] as AbortSignal };
   }
 
   it("warms the next 2 and the 2 after each only after a quiet window, and nothing past them, every warm a peek", async () => {
@@ -214,7 +226,7 @@ describe("useUnreadMessagesPrefetch: the idle tiers", () => {
     await settle(10 * PREFETCH_QUIET_MS);
     expect(warmedFans()).toEqual([1, 2, 3, 4, 5, 6, 7]);
     expect(messageCalls().every((c) => c.priority === "background")).toBe(true);
-    expect(relayGet.mock.calls.every(([path]) => String(path).endsWith("&peek=1"))).toBe(true);
+    expect(ofCalls().every(([path]) => String(path).endsWith("&peek=1"))).toBe(true);
   });
 
   it("one tier keeps the warm to the first: no quiet window, no listener", async () => {
@@ -355,7 +367,7 @@ describe("useUnreadMessagesPrefetch: the idle tiers", () => {
     await settle();
     await act(async () => { fan4.land(); });
     await until("fan 9 in flight", () => messageCalls().length === 5);
-    const fan9Signal = relayGet.mock.calls[4][2] as AbortSignal;
+    const fan9Signal = ofCalls()[4][2] as AbortSignal;
 
     userInput("keydown");
     await settle();

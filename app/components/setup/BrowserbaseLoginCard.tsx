@@ -14,16 +14,20 @@ import {
 import { OtpCodeForm } from "@/components/setup/RemoteLoginOtp";
 import { useReportBusy } from "@/components/setup/useReportBusy";
 import { BRAND_NAME } from "@/lib/brand";
-import { DEFAULT_PLATFORM, PLATFORM_NAME, platformRow, type AccountPlatform, type Platform, type PlatformRow } from "@/lib/platform";
+import { DEFAULT_PLATFORM, PLATFORM_NAME, platformRow, type AccountPlatform, type PlatformRow } from "@/lib/platform";
 
 export type { RemoteLoginStatus };
 
 const BB_FORM_ID = "browser-login-form";
-const LOGIN_ID: Record<Platform, { label: string; type: "email" | "text" }> = {
+type PasswordRow = Exclude<PlatformRow, { loginDefault: "consent" }>;
+
+const LOGIN_ID: Record<PasswordRow["key"], { label: string; type: "email" | "text" }> = {
   onlyfans: { label: "email", type: "email" },
   fansly: { label: "username or email", type: "text" },
   privacy: { label: "email or CPF", type: "text" },
 };
+
+export const consentLine = (label: string) => `${label} links by consent, not a password.`;
 
 const LOST = "the relay lost this login (it restarted, or the login expired). Try again.";
 const isLost = (e: unknown) => e instanceof RelayError && e.status === 404;
@@ -50,12 +54,13 @@ interface CardProps {
 export default function BrowserbaseLoginCard({ platform = DEFAULT_PLATFORM, ...props }: CardProps & { platform?: AccountPlatform }) {
   const row = platformRow(platform);
   if (!row) return <IfHelp className="mt-0 text-[14px] leading-[22px]">{PLATFORM_NAME[platform]}</IfHelp>;
+  if (row.loginDefault === "consent") return <IfHelp className="mt-0 text-[14px] leading-[22px]">{consentLine(row.label)}</IfHelp>;
   return <LoginCard {...props} row={row} />;
 }
 
 function LoginCard({
   onLinked, initialNickname = "", keepProxy = false, active = true, onBusy, row, expectedAccountId, cellAccountId,
-}: CardProps & { row: PlatformRow }) {
+}: CardProps & { row: PasswordRow }) {
   const platform = row.key;
   const site = row.label;
   const loginId = LOGIN_ID[platform];

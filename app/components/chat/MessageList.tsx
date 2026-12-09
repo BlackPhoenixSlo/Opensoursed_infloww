@@ -8,6 +8,9 @@ import { type FanId } from "@/lib/fanId";
 import type { RetryOpts } from "@/lib/sendStash";
 import { cn } from "@/lib/utils";
 import { useEffectiveTranslateMode, useHideOriginal, useTranslateTarget } from "@/hooks/useTranslateMode";
+import { useCanOrFallback } from "@/hooks/useCan";
+import { useAccountRow } from "@/hooks/useAccountRow";
+import { accountPlatform, platformRow } from "@/lib/platform";
 import { type BubbleTranslation } from "@/hooks/useTranslations";
 import { useFanLanguage } from "@/lib/fanLanguage";
 import { pickEagerMediaIds } from "@/components/chat/MediaTile";
@@ -54,9 +57,11 @@ function replyCard(found: OFMessage): ReplyTo {
   return card;
 }
 
+export type ThreadControlMarks = { thread: string; translate: string };
+
 export interface MessageListProps {
   messages: OFMessage[];
-  ownerUserId: number | null;
+  ownerUserId: number | string | null;
   accountId: string | null;
   fanId?: FanId | null;
   isLoading: boolean;
@@ -67,12 +72,14 @@ export interface MessageListProps {
   olderFailed?: boolean;
   headSettled?: boolean;
   onLoadOlder: () => void;
-  onRetry: (tempId: number, opts?: RetryOpts) => void;
+  onRetry?: (tempId: number, opts?: RetryOpts) => void;
   onDiscard?: (tempId: number) => void;
   onCancelScheduled?: (jobId: number) => void;
   onToggleLike?: (msg: OFMessage) => void;
+  likeOff?: string;
   onQuoteReply?: (msg: OFMessage) => void;
   onTogglePin?: (msg: OFMessage) => void;
+  pinOff?: string;
   onUnsend?: (msg: OFMessage) => void;
   onSaveAsScript?: (msg: OFMessage) => void;
   highlightId?: number | string | null;
@@ -82,6 +89,7 @@ export interface MessageListProps {
   fanOnline?: boolean;
   creatorAvatar?: string | null;
   currentEmployeeName?: string | null;
+  controlMarks?: ThreadControlMarks;
   translations?: ThreadTranslations;
 }
 
@@ -89,11 +97,15 @@ export function MessageList(props: MessageListProps) {
   const {
     messages, ownerUserId, accountId, fanId, isLoading, isError, error,
     hasOlder, loadingOlder, olderFailed = false, headSettled = false, onLoadOlder, onDiscard, onCancelScheduled,
-    onToggleLike, onQuoteReply, onTogglePin, onUnsend, onSaveAsScript,
+    onToggleLike, likeOff, onQuoteReply, onTogglePin, pinOff, onUnsend, onSaveAsScript,
     highlightId, lastReadByPeerId,
-    attribution, currentEmployeeName, fanAvatar, fanOnline = false, creatorAvatar, translations,
+    attribution, currentEmployeeName, fanAvatar, fanOnline = false, creatorAvatar, translations, controlMarks,
   } = props;
 
+  const row = useAccountRow(accountId);
+  const platform = row ? accountPlatform(row) : null;
+  const textLock = useCanOrFallback(accountId, "locked_text");
+  const loadErrorCopy = { platform, notFound: `This fan's ${platformRow(platform)?.label ?? "OnlyFans"} account no longer exists.` };
   const { on: translateOn, allowed: translateAllowed } = useEffectiveTranslateMode(accountId);
   const [fanLanguage] = useFanLanguage(accountId, fanId ?? null);
   const [target] = useTranslateTarget();
@@ -107,7 +119,7 @@ export function MessageList(props: MessageListProps) {
   const handlersRef = useRef(props);
   useLayoutEffect(() => { handlersRef.current = props; });
   const stable = useMemo(() => ({
-    onRetry: (tempId: number, opts?: RetryOpts) => handlersRef.current.onRetry(tempId, opts),
+    onRetry: (tempId: number, opts?: RetryOpts) => handlersRef.current.onRetry?.(tempId, opts),
     onDiscard: (tempId: number) => handlersRef.current.onDiscard?.(tempId),
     onCancelScheduled: (jobId: number) => handlersRef.current.onCancelScheduled?.(jobId),
     onToggleLike: (m: OFMessage) => handlersRef.current.onToggleLike?.(m),
@@ -148,7 +160,7 @@ export function MessageList(props: MessageListProps) {
   if (isError && messages.length === 0) {
     return (
       <div className="flex-1 min-h-0 grid place-items-center p-8 text-center text-sm text-err">
-        {describeLoadError(error, "This fan's OnlyFans account no longer exists.")}
+        {describeLoadError(error, loadErrorCopy)}
       </div>
     );
   }
@@ -204,7 +216,7 @@ export function MessageList(props: MessageListProps) {
 
   return (
     <div className="flex-1 min-h-0 min-w-0 relative">
-      {autoPinActive && (
+      {autoPinActive && !headSettled && (
         <div className={cn(MP.ours.MessageList.autoPin, "pointer-events-none absolute z-10",
                            "bg-[var(--inf-chip,var(--color-bg-elev-2))] text-[var(--inf-chip-text,var(--color-fg))]")}>
           ↓ Jumping to latest…
@@ -214,6 +226,7 @@ export function MessageList(props: MessageListProps) {
         <button
           type="button"
           onClick={jumpToLatest}
+          data-oi-control={controlMarks?.thread}
           className={cn(MP.ours.MessageList.latest, "absolute z-10 bg-accent text-[var(--inf-on-accent,var(--color-bg))] shadow-md hover:opacity-90")}
           title="Scroll to the latest message"
         >
@@ -232,7 +245,7 @@ export function MessageList(props: MessageListProps) {
           className={cn(MP.ours.MessageList.notice, "sticky z-20 bg-err/10 text-err",
                         "border-err/30 backdrop-blur-sm")}
         >
-          {describeLoadError(error, "This fan's OnlyFans account no longer exists.")}{" "}
+          {describeLoadError(error, loadErrorCopy)}{" "}
           <span className="text-fg-dim">Showing the last messages we saved.</span>
         </div>
       )}
@@ -242,6 +255,7 @@ export function MessageList(props: MessageListProps) {
           <button
             type="button"
             onClick={() => { if (!loadingOlder) onLoadOlder(); }}
+            data-oi-control={controlMarks?.thread}
             disabled={loadingOlder}
             className={cn(
               MP.messageList.loadOlder, "border-border bg-bg-elev-1/40",
@@ -288,8 +302,10 @@ export function MessageList(props: MessageListProps) {
             onDiscard={onDiscard && stable.onDiscard}
             onCancelScheduled={onCancelScheduled && stable.onCancelScheduled}
             onToggleLike={onToggleLike && stable.onToggleLike}
+            likeOff={likeOff}
             onQuoteReply={onQuoteReply && stable.onQuoteReply}
             onTogglePin={onTogglePin && stable.onTogglePin}
+            pinOff={pinOff}
             onUnsend={onUnsend && stable.onUnsend}
             onSaveAsScript={onSaveAsScript && stable.onSaveAsScript}
             onJumpTo={jumpToMessage}
@@ -309,6 +325,8 @@ export function MessageList(props: MessageListProps) {
             runLast={runLast.has(m)}
             avatarUrl={(isOutgoing || isOptimisticOutgoing ? creatorAvatar : fanAvatar) ?? null}
             fanOnline={fanOnline}
+            textLock={textLock}
+            controlMarks={controlMarks}
           />
         );
         if (!showDateSep) return [...lines.nodes, bubble];

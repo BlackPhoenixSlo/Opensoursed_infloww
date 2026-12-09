@@ -102,8 +102,8 @@ export const useScopeHydrated = (): boolean => useContext(ScopeHydratedContext);
 
 export function useEventScopeOverride(scope: EventScope): void {
   const setEventScopeOverride = useContext(EventOverrideContext);
-  if (!setEventScopeOverride) throw new Error("useEventScopeOverride must be used inside <ScopeProvider>");
   useEffect(() => {
+    if (!setEventScopeOverride) return;
     setEventScopeOverride(scope);
     return () => setEventScopeOverride(null);
   }, [scope, setEventScopeOverride]);

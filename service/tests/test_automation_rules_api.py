@@ -18,8 +18,8 @@ from sqlalchemy import select  # noqa: E402
 import automation_rules_api as api  # noqa: E402 — module under test
 from automations import _customs  # noqa: E402 — the customs floor the catalog must mirror
 from automation_rules_api import (  # noqa: E402
-    KindSwitch, RuleCreate, RulePatch, _validate_payload_for_kind, create_rule,
-    delete_rule, ensure_kind_rule, list_kinds, list_rules, run_now, switch_kind,
+    EnqueueBody, KindSwitch, RuleCreate, RulePatch, _validate_payload_for_kind, create_rule,
+    delete_rule, enqueue_one_shot, ensure_kind_rule, list_kinds, list_rules, run_now, switch_kind,
     update_rule,
 )
 from db.engine import get_session  # noqa: E402
@@ -895,6 +895,58 @@ async def case_next_due_ignores_one_shot_runs_of_the_kind():
 
 
 
+async def case_ready_made_mass_refuses_on_fanvue_before_any_write():
+    from unittest.mock import patch
+    import accounts
+    from starlette.requests import Request
+    fv, fs = "acc_ar_rm_fanvue", "acc_ar_rm_fansly"
+    for a in (fv, fs):
+        await _seed_account(a)
+    async with get_session() as s:
+        rule = AutomationRule(account_id=fv, name="Evening tease", kind="mass_premade",
+                              trigger_json='{"every_seconds": 86400}', steps_json="{}", is_enabled=True)
+        s.add(rule)
+        await s.flush()
+        rid = rule.id
+    req = Request({"type": "http", "headers": []})
+
+    async def rows():
+        async with get_session() as s:
+            rules = (await s.execute(select(AutomationRule.id, AutomationRule.is_enabled).where(
+                AutomationRule.account_id == fv))).all()
+            jobs = (await s.execute(select(ScheduledJob.id).where(ScheduledJob.account_id == fv))).all()
+            return sorted(rules), len(jobs)
+
+    async def refused(call):
+        before = await rows()
+        try:
+            await call
+        except HTTPException as e:
+            assert (e.status_code, e.detail) == (501, "not_built:unproven_kind"), e.detail
+            assert await rows() == before, (before, await rows())
+            return
+        raise AssertionError("not refused")
+
+    platform_of = {fv: "fanvue", fs: "fansly"}
+    with patch.object(accounts, "get_platform", lambda aid: platform_of.get(aid, "onlyfans")):
+        await refused(create_rule(RuleCreate(account_id=fv, kind="mass_premade", every_seconds=3600, payload={})))
+        await refused(create_rule(RuleCreate(account_id=fv, kind="mass_premade", every_seconds=3600,
+                                             payload={}, is_enabled=False)))
+        await refused(run_now(rid, req))
+        await refused(enqueue_one_shot(req, EnqueueBody(account_id=fv, kind="mass_premade")))
+        await refused(switch_kind(KindSwitch(account_id=fv, kind="mass_premade", enable=True)))
+
+        off = await update_rule(rid, RulePatch(is_enabled=False))
+        assert off["is_enabled"] is False, off
+        await refused(update_rule(rid, RulePatch(is_enabled=True)))
+        renamed = await update_rule(rid, RulePatch(name="Night tease"))
+        assert renamed["name"] == "Night tease" and renamed["is_enabled"] is False, renamed
+        await switch_kind(KindSwitch(account_id=fv, kind="mass_premade", enable=False))
+
+        made = await create_rule(RuleCreate(account_id=fs, kind="mass_premade", every_seconds=3600, payload={}))
+        assert made["kind"] == "mass_premade" and made["is_enabled"] is True, made
+
+
 _harness.run(
     case_create_then_list,
     case_list_counts_smart_message_sends,
@@ -916,4 +968,5 @@ _harness.run(
     case_switch_create_uses_catalog_defaults,
     case_switch_kind_route,
     case_next_due_ignores_one_shot_runs_of_the_kind,
+    case_ready_made_mass_refuses_on_fanvue_before_any_write,
 )

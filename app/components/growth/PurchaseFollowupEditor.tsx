@@ -5,10 +5,12 @@ import { useId, useReducer } from "react";
 
 import { IfHelp, IfLabel, IfLearn, IfSwitch, IfTextArea, SaveRow, saveVerdict } from "@/components/ui/infloww";
 import { EditorFooter } from "@/components/ui/ifModal";
+import { useAccountPlatform } from "@/hooks/useCan";
 import {
   usePurchaseFollowupConfig, useSavePurchaseFollowupConfig, type PurchaseFollowupConfig,
 } from "@/hooks/usePurchaseFollowupConfig";
 
+import { NativeAutomationNotice } from "./LifecycleMessageEditor";
 import { buildPayload, initPurchase, purchaseIssues, purchaseReducer, type PurchaseAction } from "./purchaseFollowupForm";
 import { SmartMessageFields } from "./SmartMessageFields";
 
@@ -29,6 +31,7 @@ function Form({ accountId, initial, onTouched }: {
   accountId: string; initial: PurchaseFollowupConfig; onTouched: () => void;
 }) {
   const formId = useId();
+  const platform = useAccountPlatform(accountId);
   const save = useSavePurchaseFollowupConfig(accountId);
   const [draft, rawDispatch] = useReducer(purchaseReducer, undefined, () => initPurchase(initial, PURCHASE_TEMPLATE));
   const dispatch = (a: PurchaseAction) => { onTouched(); rawDispatch(a); };
@@ -54,6 +57,7 @@ function Form({ accountId, initial, onTouched }: {
           the owner can turn it on.
         </>} />
       </div>
+      <NativeAutomationNotice platform={platform} trigger="purchase_followup" />
       <IfSwitch label="On" checked={enabled} onChange={(on) => dispatch({ type: "setEnabled", on })} />
       <div>
         <IfLabel htmlFor="pf-text">Message</IfLabel>

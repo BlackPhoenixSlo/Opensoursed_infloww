@@ -51,8 +51,9 @@ PROMPT = "Fixture translator prompt, never shown to a chatter"
 ALL_OPT_IN = ["/growth/auto-funnel", "/growth/auto-mass", "/growth/auto-post", "/growth/auto-reply",
               "/growth/auto-story", "/growth/gen-info"]
 
-FLAGS_DEFAULT = {"fansly_manager": True, "leak_tracker": False, "privacy_manager": True}
+FLAGS_DEFAULT = {"fansly_manager": True, "fanvue_manager": True, "leak_tracker": False, "privacy_manager": True}
 FANSLY_OFF = {**FLAGS_DEFAULT, "fansly_manager": False}
+FANVUE_OFF = {**FLAGS_DEFAULT, "fanvue_manager": False}
 PRIVACY_OFF = {**FLAGS_DEFAULT, "privacy_manager": False}
 NO_LAYOUT = {"creator_cols": None}
 
@@ -198,7 +199,8 @@ def case_two_agency_chatter_follows_the_creator_in_scope():
     assert _applied(CHATTER_AB, "creator_a") == {
         "preferences": AGENCY_A_PREFS,
         "messaging": {"ai_translation": False},
-        "permissions": {"enforced": True, "pages": ["/", "/analytics/employee-reports", "/growth/get-to-know-fans",
+        "permissions": {"enforced": True, "pages": ["/", "/analytics/employee-reports", "/fanvue-manager/messages",
+                                                    "/fanvue-manager/notifications", "/growth/get-to-know-fans",
                                                     "/growth/scripts", "/messages-pro", "/of-manager/messages",
                                                     "/of-manager/notifications"],
                         "scope": "self", "opt_in": [],
@@ -311,6 +313,21 @@ def case_fansly_manager_is_on_unless_the_agency_stored_it_false():
         _put(OWNER_B, "flags", {})
 
 
+def case_fanvue_manager_is_on_unless_the_agency_stored_it_false_and_merges_as_and():
+    _put(OWNER_A, "flags", {"fanvue_manager": False})
+    try:
+        assert _applied(OWNER_A)["flags"] == FANVUE_OFF
+        assert _applied(CHATTER_A)["flags"] == FANVUE_OFF
+        assert _applied(CHATTER_AB, "creator_a")["flags"] == FANVUE_OFF
+        assert _applied(OWNER_B)["flags"] == FLAGS_DEFAULT
+        assert _applied(CHATTER_AB, "creator_b")["flags"] == FLAGS_DEFAULT
+        assert _applied(CHATTER_AB)["flags"] == FANVUE_OFF
+        _put(OWNER_A, "flags", {"fanvue_manager": True})
+        assert _applied(CHATTER_AB)["flags"] == FLAGS_DEFAULT
+    finally:
+        _put(OWNER_A, "flags", {})
+
+
 def case_privacy_manager_is_on_unless_the_agency_stored_it_false():
     _put(OWNER_A, "flags", {"privacy_manager": False})
     try:
@@ -327,7 +344,8 @@ def case_privacy_manager_is_on_unless_the_agency_stored_it_false():
 
 
 def case_a_stored_invalid_flag_reads_as_missing():
-    fx.store_blob(IDS["agency_a_owner"], "flags", {"fansly_manager": "yes", "leak_tracker": "no", "privacy_manager": "no"})
+    fx.store_blob(IDS["agency_a_owner"], "flags", {"fansly_manager": "yes", "fanvue_manager": "no", "leak_tracker": "no",
+                                                   "privacy_manager": "no"})
     try:
         assert _applied(OWNER_A)["flags"] == FLAGS_DEFAULT
     finally:
@@ -444,7 +462,6 @@ def case_full_iso_bounds_are_unchanged_by_the_report_zone():
 TRANSLATE = "/admin/translate"
 TURNED_OFF = {"detail": "Turned off by your organization"}
 CREATOR_OFF = {"detail": "Translation is off for this Creator"}
-NOT_YOURS = {"detail": "not your account"}
 _provider_calls: list[str] = []
 
 
@@ -564,7 +581,8 @@ def case_creator_switch_off_refuses_owner_and_chatter_and_applied_reads_false():
 
 
 def case_translate_refuses_another_agencys_creator_even_with_its_switch_on():
-    _refused(_translate(OWNER_B, "gate hola catorce", "creator_a"), NOT_YOURS)
+    r = _translate(OWNER_B, "gate hola catorce", "creator_a")
+    assert r.status_code == 403 and _provider_calls == [], f"{r.status_code} {r.text}"
     r = _translate(CHATTER_B, "gate hola quince", "creator_a")
     assert r.status_code == 403 and _provider_calls == [], f"{r.status_code} {r.text}"
     with _patched_provider():

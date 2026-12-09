@@ -14,6 +14,7 @@ from fastapi.responses import JSONResponse
 import gdrive
 import read_flip
 import relay_host
+import side_effect_gate
 import vault_ai_api
 import vault_cache
 import vault_import_decide
@@ -177,6 +178,8 @@ async def of_vault_upload_batch(
     from automation_executor import of_write_paced
     aid = relay_host.current_aid()
     assert_account_owned(aid)
+    side_effect_gate.refuse_up_front(
+        aid, "materialize_via_message" if fan_username or fan_id else "materialize_to_vault", "vault import")
     if fan_username or fan_id:
         import send_ops
         if send_ops.legacy_front():
@@ -338,6 +341,8 @@ async def of_vault_upload_batch_append(
     assert_account_owned(aid)
     state = (vault_upload.read_state(run_id)
              if re.fullmatch(r"[\w.-]+", run_id or "") else None)
+    side_effect_gate.refuse_up_front(aid, "materialize_via_message" if (state or {}).get("fan_id")
+                                     else "materialize_to_vault", "vault import")
     if state is None or str(state.get("account_id")) != str(aid):
         raise HTTPException(status_code=404, detail="no such import for this account")
     if state.get("fan_id"):

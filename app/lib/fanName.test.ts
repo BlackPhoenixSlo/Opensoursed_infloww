@@ -10,6 +10,7 @@ describe("fanName", () => {
     ["OF displayName beats our nickname", [{ customNickname: "Pat" }, { displayName: "Patrick" }], 1, "Patrick"],
     ["field order wins over source order", [{ name: "Easton" }, { customNickname: "Patrick" }], 1, "Patrick"],
     ["first source wins within a field", [{ name: "Cache" }, { name: "Row" }], 1, "Cache"],
+    ["deep link with no profile: the chat list row names the fan", [{}, null, {}, { name: "QP", username: "quartz_fan" }], 1, "QP"],
     ["username when no name", [{ username: "u397401819" }], 397401819, "u397401819"],
     ["blank fields skipped", [{ displayName: "", customNickname: null, name: "Danny" }], 1, "Danny"],
     ["entities decoded", [{ name: "Tom &amp; Jerry" }], 1, "Tom & Jerry"],

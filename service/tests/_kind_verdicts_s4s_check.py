@@ -6,7 +6,11 @@ from stateful_fake import _Response
 VERDICTS = {
     "fansly": {"s4s_check": {"text_baseline": "error:inconclusive", "empty_baseline": "error:inconclusive"}},
     "onlyfans": {"s4s_check": {"text_baseline": "same", "empty_baseline": "same"}},
-    "privacy": {"s4s_check": {"text_baseline": "error:inconclusive", "empty_baseline": "error:inconclusive"}},
+    "fanvue": {
+        "s4s_check": {"text_baseline": "gated:not_built:get_post", "empty_baseline": "gated:not_built:get_post"},
+    },
+    "privacy": {"s4s_check": {"text_baseline": "gated:platform_lacks:get_post",
+                              "empty_baseline": "gated:platform_lacks:get_post"}},
 }
 
 PAYLOADS = {"s4s_check": {"text_baseline": {}, "empty_baseline": {}}}

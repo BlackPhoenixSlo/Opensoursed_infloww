@@ -7,6 +7,7 @@ import type { QueryClient } from "@tanstack/react-query";
 
 import type * as RelayModule from "@/lib/relay";
 import type { RelayContext, VaultMedia } from "@/lib/relay";
+import { chatterAccountsQuery } from "@/lib/chatterAccounts";
 import { makeTestQueryClient, renderWithProviders } from "@/test-utils";
 import type { ComposerApi, ComposerProps, SendArgs } from "./Composer";
 import { clearRefusedOffers } from "./refusedOffers";
@@ -151,9 +152,12 @@ export async function renderComposer(props: Partial<ComposerProps> = {}, client?
   const { Composer } = await import("./Composer");
   const onSend = vi.fn<(args: SendArgs) => Promise<void>>(() => Promise.resolve());
   const api: React.MutableRefObject<ComposerApi | null> = { current: null };
+  const accountId = props.accountId ?? "acct-1";
+  const qc = client ?? makeTestQueryClient();
+  if (!client) qc.setQueryData(chatterAccountsQuery.queryKey, [{ account_id: accountId, platform: "onlyfans" }]);
   const utils = renderWithProviders(
-    <Composer accountId="acct-1" fanId={HARNESS_FAN} onSend={onSend} composerApiRef={api} {...props} />,
-    client,
+    <Composer accountId={accountId} fanId={HARNESS_FAN} onSend={onSend} composerApiRef={api} {...props} />,
+    qc,
   );
   return { ...utils, onSend, api };
 }

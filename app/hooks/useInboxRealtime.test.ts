@@ -39,6 +39,12 @@ describe("resolveChatTarget", () => {
     expect(t).toMatchObject({ accountId: "100", fanId: 777, isOutbound: false, fromId: 777 });
   });
 
+  it("accepts a Fanvue outbound event with a UUID sender", () => {
+    const accountId = "00000000-0000-4000-8000-000000000001";
+    const e = { __account_id: accountId, api2_chat_message: { id: 20, fromUser: { id: accountId }, toUser: { id: 777 } } };
+    expect(resolveChatTarget(e)).toMatchObject({ accountId, fanId: 777, isOutbound: true });
+  });
+
   it("outbound with __fan_id → targets the recipient, not the sender", () => {
     const t = resolveChatTarget({
       __account_id: "100",
@@ -78,6 +84,16 @@ describe("resolveChatTarget", () => {
     });
     expect(t).toMatchObject({ accountId: "100", fanId: 337, isOutbound: true, fromId: 100 });
     expect(t?.msg.fromUser).toEqual({ id: 100 });
+  });
+
+  it("Fanvue echo on a UUID account → outbound to the fan alias, msg stamped with the Creator UUID", () => {
+    const uuid = "0000000a-0000-4000-8000-000000000001";
+    const t = resolveChatTarget({
+      __account_id: uuid,
+      api2_chat_message: { id: 1_773_230_400_000_500, text: "hi", chatUserId: 100_000_000_000_001, toUser: { id: 100_000_000_000_001 } },
+    });
+    expect(t).toMatchObject({ accountId: uuid, fanId: 100_000_000_000_001, isOutbound: true, fromId: uuid });
+    expect(t?.msg.fromUser).toEqual({ id: uuid });
   });
 
   it("echo without a valid chatUserId or a mass copy → null", () => {

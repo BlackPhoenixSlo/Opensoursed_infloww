@@ -53,6 +53,7 @@ export function GroupPane({
   });
 
   const handle = useChatMessages({ accountId, fanId, enabled: true });
+  const platform = useAccountPlatform(accountId);
 
   const chat: OFChatItem = useMemo(
     () => ({
@@ -191,7 +192,7 @@ export function GroupPane({
         )}
         {handle.isError && (
           <div className="text-[11px] text-err text-center py-4">
-            {describeLoadError(handle.error as Error, goneText(platformName))}
+            {describeLoadError(handle.error as Error, { platform, notFound: goneText(platformName) })}
           </div>
         )}
         {!handle.isLoading && !handle.isError && messages.length === 0 && (

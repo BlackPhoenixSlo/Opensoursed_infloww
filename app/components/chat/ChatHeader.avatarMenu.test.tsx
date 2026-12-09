@@ -2,8 +2,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const platform = vi.hoisted(() => ({ current: "onlyfans" as "onlyfans" | "fansly" }));
 vi.mock("@/hooks/useCan", async () => {
   const { can } = await import("@/lib/platform");
+  const { capabilityPresentation } = await import("@/lib/capabilityPresentation");
   const useCan = (_: unknown, cap: Parameters<typeof can>[1]) => can(platform.current, cap);
-  return { useCan, useCanOrFallback: useCan, useAccountPlatform: () => platform.current };
+  return {
+    useCan,
+    useCanOrFallback: useCan,
+    useCapability: (_: unknown, cap: Parameters<typeof can>[1]) => capabilityPresentation(platform.current, cap),
+    useAccountPlatform: (id: string | null | undefined) => (id ? platform.current : null),
+  };
 });
 import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";

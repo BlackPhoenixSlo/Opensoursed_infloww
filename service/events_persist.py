@@ -21,6 +21,8 @@ _persist_worker_task: asyncio.Task | None = None
 _persist_drops = 0
 _persist_dm_drops = 0
 _persist_inflight = 0
+_inflight_items: list[ed.PersistItem] = []
+_early: dict[asyncio.Task, dict] = {}
 
 
 class _Lanes:
@@ -95,8 +97,19 @@ def enqueue(account_id: str | None, event_type: str | None, persistable: dict, e
         from event_transcoder import transcode as _transcode
         rows = ed.persist_plan([ed.PersistItem(account_id, event_type, persistable, event)])
         if rows:
-            asyncio.create_task(_persist_batch(rows))
-        asyncio.create_task(_transcode(event, prior))
+            asyncio.create_task(persist_batch(rows))
+        task = asyncio.create_task(_transcode(event, prior))
+        _early[task] = event
+        task.add_done_callback(lambda t: _early.pop(t, None))
+
+
+def queued_message_ids(account_id: str) -> set:
+    items = list(_inflight_items)
+    if _persist_queue is not None:
+        items += [it for _seq, it in (*_persist_queue.dms, *_persist_queue.rest)]
+    evs = [it.event for it in items if str(it.account_id) == str(account_id)]
+    evs += [ev for ev in _early.values() if str(ev.get("__account_id")) == str(account_id)]
+    return {r[2].get("id") for ev in evs if (r := td.route(ev)) is not None and r[0] == "chat_message"}
 
 
 def _scrape_dropped_dm(account_id: str | None, event: dict) -> None:
@@ -111,7 +124,12 @@ def _scrape_dropped_dm(account_id: str | None, event: dict) -> None:
 DM_DROPPED_SOURCE = "dm_dropped"
 
 
-async def _persist_batch(rows: list[dict]) -> None:
+async def persist_strict(rows: list[dict]) -> None:
+    if rows:
+        await insert_events(rows)
+
+
+async def persist_batch(rows: list[dict]) -> None:
     if not rows:
         return
     try:
@@ -143,7 +161,7 @@ def _drain_batch(first: ed.PersistItem) -> list[ed.PersistItem]:
 
 async def _persist_worker_loop() -> None:
     # Each transcode queues its write before its first await, so the writer gets them in queue order, inbox rows first; one consumer keeps each account's events ordered.
-    global _persist_inflight
+    global _persist_inflight, _inflight_items
     assert _persist_queue is not None
     from event_transcoder import transcode as _transcode
     while True:
@@ -151,7 +169,7 @@ async def _persist_worker_loop() -> None:
             first = await _persist_queue.get()
         except asyncio.CancelledError:
             return
-        batch = _drain_batch(first)
+        batch = _inflight_items = _drain_batch(first)
         _persist_inflight = len(batch)
         rows = ed.persist_plan(batch)
 
@@ -164,8 +182,11 @@ async def _persist_worker_loop() -> None:
                 write_telemetry.drop("transcode_exception")
             _persist_inflight -= 1
 
-        with write_telemetry.writer("persist"):
-            await asyncio.gather(_persist_batch(rows), *(_one(it.event, it.prior) for it in batch))
+        try:
+            with write_telemetry.writer("persist"):
+                await asyncio.gather(persist_batch(rows), *(_one(it.event, it.prior) for it in batch))
+        finally:
+            _inflight_items = []
 
 
 def start_persist_worker() -> bool:

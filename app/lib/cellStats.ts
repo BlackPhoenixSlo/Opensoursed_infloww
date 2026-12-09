@@ -24,6 +24,12 @@ export function acrossCells<T>(path: string, merge: (parts: T[]) => T,
   ).then(merge);
 }
 
+export interface RevenueRow {
+  day?: string | null; kind: string | null; total_cents: number; count: number;
+  net_cents?: number; net_missing_count?: number; fee_cents?: number; vat_cents?: number; by_kind?: RevenueRow[];
+}
+export interface RevenueResp { rows: RevenueRow[]; history_missing_days?: unknown[] }
+
 export type RevenueSubtotal = Subtotal & { net_cents?: number };
 
 export function acrossCellsPartial<T extends object>(path: string, merge: (parts: T[]) => T,

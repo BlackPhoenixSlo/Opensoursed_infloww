@@ -9,9 +9,9 @@
  * dot only. It opens a list of the platforms, each with a check on the active
  * one, its logo, its name and a pink chip (`HBChip signal:"stop"`) counting
  * its unread, "99+" past 99. Infloww always lists OnlyFans and Fansly, then mym
- * and Fanvue behind feature flags (@11128150) an agency with them sees. We have
- * no mym or Fanvue yet, so they follow as disabled rows with a "Coming soon"
- * chip in place of the count: nothing to pick, no backend.
+ * and Fanvue behind feature flags (@11128150) an agency with them sees. Fanvue
+ * is a table row whose pages are the Fanvue Manager; we have no mym yet, so it
+ * follows as a disabled "Coming soon" row: nothing to pick, no backend.
  *
  * Infloww's OnlyFans count is the unread messages summed over its creators
  * (`useOnlyfansNotification`, @11123200), Fansly's the Fansly store's unread
@@ -23,13 +23,15 @@
  * the other platform shows, as it does for a switch from another window.
  */
 
-import { useContext, useMemo } from "react";
+import { useContext, useMemo, type ReactNode } from "react";
+import { usePathname } from "next/navigation";
 import { Check, ChevronDown, ChevronUp } from "lucide-react";
 
 import { useOutsideClose } from "@/components/ui/Menu";
 import { useAccounts } from "@/hooks/useAccounts";
 import { useRosterCounts, type RosterCount } from "@/hooks/useRosterCounts";
 import { rosterUnreadText } from "@/lib/format";
+import { isFanvuePath } from "@/lib/nav";
 import {
   DEFAULT_PLATFORM, AllPlatformsContext, PLATFORMS, PLATFORM_NAME, accountPlatform, isPlatform, platformRow, setPlatform, usePlatform,
   type Platform,
@@ -77,27 +79,36 @@ export function CreatorPlatformBadge({ account, always = false }: { account: Pic
   );
 }
 
-/** Infloww's two flagged platforms, listed disabled. Their marks are drawn after
- *  Infloww's rows (mym's white wordmark, Fanvue's green tile), not its paths. */
-const COMING_SOON = [
-  {
-    name: "mym",
-    logo: (
-      <svg aria-hidden data-testid="platform-logo-mym" viewBox="0 0 24 24" className="w-6 h-6 shrink-0">
-        <text x="12" y="15" textAnchor="middle" fontSize="9" fontWeight="700" fill="currentColor">mym</text>
-      </svg>
-    ),
-  },
-  {
-    name: "Fanvue",
-    logo: (
-      <svg aria-hidden data-testid="platform-logo-fanvue" viewBox="0 0 24 24" className="w-6 h-6 shrink-0">
-        <rect x="2" y="2" width="20" height="20" rx="4" fill="#6CE57A" />
-        <path d="M7 17.5c1.6-5 4.6-8.3 10-9.5-2.4 1.4-3.9 2.9-4.7 4.5H16c-1.5 1.1-3.4 1.7-5.4 1.8L9.2 17.5z" fill="#fff" />
-      </svg>
-    ),
-  },
-] as const;
+/** Infloww's flagged mym, listed disabled. Its mark is drawn after Infloww's row (white wordmark), not its paths. */
+const MYM = {
+  name: "mym",
+  logo: (
+    <svg aria-hidden data-testid="platform-logo-mym" viewBox="0 0 24 24" className="w-6 h-6 shrink-0">
+      <text x="12" y="15" textAnchor="middle" fontSize="9" fontWeight="700" fill="currentColor">mym</text>
+    </svg>
+  ),
+};
+
+const ROW = "flex items-center gap-3 h-10 px-2 rounded-lg text-[14px] font-medium transition-colors";
+const rowTone = (checked: boolean) => (checked ? "bg-nav-hover text-nav-fg-active" : "text-nav-fg hover:bg-nav-hover");
+
+function ComingSoonRow({ name, logo }: { name: string; logo: ReactNode }) {
+  return (
+    <button
+      type="button"
+      role="menuitem"
+      disabled
+      aria-disabled
+      title={`${name} is coming soon`}
+      className={cn(ROW, "text-nav-fg opacity-50 cursor-not-allowed")}
+    >
+      <Check aria-hidden className="w-4 h-4 shrink-0 invisible" />
+      {logo}
+      <span className="flex-1 text-left">{name}</span>
+      <span className="h-5 px-1.5 rounded-full bg-nav-surface text-[12px] leading-5 whitespace-nowrap">Coming soon</span>
+    </button>
+  );
+}
 
 export interface PlatformUnread { count: number }
 
@@ -125,9 +136,10 @@ export function usePlatformUnread(): Record<Platform, PlatformUnread> {
 export default function PlatformSwitcher({ collapsed = false }: { collapsed?: boolean }) {
   const platform = usePlatform();
   const unread = usePlatformUnread();
+  const shown: Platform = isFanvuePath(usePathname() ?? "/") ? "fanvue" : platform;
   const { open, setOpen, ref } = useOutsideClose();
   const anyUnread = PLATFORMS.some(({ key }) => unread[key].count > 0);
-  const name = PLATFORM_NAME[platform];
+  const name = PLATFORM_NAME[shown];
 
   const pick = (p: Platform) => {
     setOpen(false);
@@ -150,7 +162,7 @@ export default function PlatformSwitcher({ collapsed = false }: { collapsed?: bo
           collapsed ? "w-12 justify-center" : "w-full px-4",
         )}
       >
-        <PlatformLogo platform={platform} />
+        <PlatformLogo platform={shown} />
         {!collapsed && (
           <>
             <span className="flex-1 text-left text-[16px] font-medium text-nav-fg-active">{name}</span>
@@ -176,14 +188,11 @@ export default function PlatformSwitcher({ collapsed = false }: { collapsed?: bo
               key={p}
               type="button"
               role="menuitemradio"
-              aria-checked={p === platform}
+              aria-checked={p === shown}
               onClick={() => pick(p)}
-              className={cn(
-                "flex items-center gap-3 h-10 px-2 rounded-lg text-[14px] font-medium transition-colors",
-                p === platform ? "bg-nav-hover text-nav-fg-active" : "text-nav-fg hover:bg-nav-hover",
-              )}
+              className={cn(ROW, rowTone(p === shown))}
             >
-              <Check aria-hidden className={cn("w-4 h-4 shrink-0", p !== platform && "invisible")} />
+              <Check aria-hidden className={cn("w-4 h-4 shrink-0", p !== shown && "invisible")} />
               <PlatformLogo platform={p} className="w-6 h-6" />
               <span className="flex-1 text-left">{PLATFORM_NAME[p]}</span>
               {unread[p].count > 0 && (
@@ -196,22 +205,7 @@ export default function PlatformSwitcher({ collapsed = false }: { collapsed?: bo
               )}
             </button>
           ))}
-          {COMING_SOON.map((p) => (
-            <button
-              key={p.name}
-              type="button"
-              role="menuitem"
-              disabled
-              aria-disabled
-              title={`${p.name} is coming soon`}
-              className="flex items-center gap-3 h-10 px-2 rounded-lg text-[14px] font-medium text-nav-fg opacity-50 cursor-not-allowed"
-            >
-              <Check aria-hidden className="w-4 h-4 shrink-0 invisible" />
-              {p.logo}
-              <span className="flex-1 text-left">{p.name}</span>
-              <span className="h-5 px-1.5 rounded-full bg-nav-surface text-[12px] leading-5 whitespace-nowrap">Coming soon</span>
-            </button>
-          ))}
+          <ComingSoonRow name={MYM.name} logo={MYM.logo} />
         </div>
       )}
     </div>

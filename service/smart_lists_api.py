@@ -294,13 +294,14 @@ async def _owned_row(s, list_id: int) -> SmartList:
 
 
 def _refuse_rules(account_id: str, rules: dict) -> None:
-    raise_if_refused(rules_refusal(platforms.for_account(str(account_id)), rules), "smart list rules")
+    raise_if_refused(rules_refusal(platforms.for_account(str(account_id)), rules), "smart list rules",
+                     account_id=str(account_id))
 
 
 def _refuse_sync(account_id: str, rules: dict) -> None:
     from automations.smart_list_sync import sync_refusal
     _refuse_rules(account_id, rules)
-    raise_if_refused(sync_refusal(str(account_id)), "smart list sync")
+    raise_if_refused(sync_refusal(str(account_id)), "smart list sync", account_id=str(account_id))
 
 
 async def _queue_sync(s, account_id: str) -> None:
@@ -411,7 +412,8 @@ async def delete_smart_list(list_id: int, delete_of_list: bool = Query(False)) -
         account_id, of_list_id = row.account_id, row.of_list_id
         queued = bool(delete_of_list and of_list_id)
         if queued:
-            raise_if_refused(delete_list_ungranted(account_id, of_list_id), "delete list")
+            raise_if_refused(delete_list_ungranted(account_id, of_list_id), "delete list",
+                             account_id=account_id)
             stmt = (update(SmartList).where(SmartList.id == list_id, _NOT_SYNCING)
                     .values(sync_state=DELETING, is_active=False,
                             name=f"{row.name} (deleting #{list_id})"))

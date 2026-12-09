@@ -14,6 +14,9 @@ from datetime import datetime, timedelta  # noqa: E402
 from sqlalchemy import select, text  # noqa: E402
 
 import _agency_fixtures as fx  # noqa: E402
+import accounts as account_registry  # noqa: E402
+import transaction_ingest  # noqa: E402
+from db.backfills import backfill_relink_ppv_messages  # noqa: E402
 from db.engine import get_session  # noqa: E402
 from db.models import Account, Employee, Message, Transaction, UserAccount  # noqa: E402
 from transaction_ingest import _link_ppv_message, relink_orphan_ppvs  # noqa: E402
@@ -395,6 +398,43 @@ async def case_panel_lists_orphan_ppv() -> None:
     _ok("case_panel_lists_orphan_ppv")
 
 
+async def case_fanvue_orphan_never_linked_by_price_and_time() -> None:
+    await _seed_base()
+    fv, fv_fan, fv_msg = "00000000-0000-4000-8000-0000000074f1", 100_000_000_000_211, 1781956500000500
+    account_registry.save_meta(fv, {"id": fv, "platform": "fanvue"})
+    of_fan = 211
+    async with get_session() as s:
+        s.add(Account(id=fv, nickname="Fanvue"))
+        await s.flush()
+        s.add(Message(account_id=fv, fan_id=fv_fan, message_id=fv_msg, direction="out", body="x",
+                      media_count=0, price_cents=3100, sent_by_employee_id=BILL,
+                      created_at=SALE - timedelta(minutes=5), ingested_at=SALE))
+        fv_tx = Transaction(account_id=fv, fan_id=fv_fan, kind="ppv_message", amount_cents=3100,
+                            currency="USD", occurred_at=SALE, status="cleared")
+        s.add(fv_tx)
+        s.add(_msg(of_fan, 21101, SALE - timedelta(minutes=5), BILL, price_cents=3100))
+        of_tx = _tx(of_fan, cents=3100)
+        s.add(of_tx)
+        await s.flush()
+        fv_id, of_id = fv_tx.id, of_tx.id
+
+    tick = await transaction_ingest.run_one_tick(fv)
+    assert tick["error"] == "no_session", tick
+    assert (await _tx_state(fv_id))[0] is None, "a Fanvue tick linked by guess"
+
+    sweep = await relink_orphan_ppvs(account_id=fv, limit=200)
+    assert sweep["linked"] == 0 and sweep["examined"] == 0, sweep
+
+    scoped = await backfill_relink_ppv_messages.run(apply=True, account_id=fv, since_days=None)
+    assert scoped["linked"] == 0 and scoped["journal_entries"] == 0, scoped
+    assert (await _tx_state(fv_id))[0] is None, "the scoped backfill linked a Fanvue sale by guess"
+
+    every = await backfill_relink_ppv_messages.run(apply=True, account_id=None, since_days=None)
+    assert (await _tx_state(fv_id))[0] is None, "the all-accounts backfill linked a Fanvue sale by guess"
+    assert (await _tx_state(of_id))[0] == 21101, every
+    _ok("case_fanvue_orphan_never_linked_by_price_and_time")
+
+
 async def main() -> None:
     await case_race_paid_message_still_links()
     await case_automation_keeps_its_own_sale()
@@ -407,6 +447,7 @@ async def main() -> None:
     await case_view_orphan_ppv_visibility_and_manual_assign()
     await case_per_employee_endpoint()
     await case_panel_lists_orphan_ppv()
+    await case_fanvue_orphan_never_linked_by_price_and_time()
     print("ALL PASS — test_ppv_link_attribution")
 
 

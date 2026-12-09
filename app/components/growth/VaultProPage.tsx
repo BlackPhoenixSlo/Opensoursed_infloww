@@ -15,8 +15,7 @@ import VaultMediaToolbar from "@/components/vault/VaultMediaToolbar";
 import { VaultTour, useVaultTour, type VaultTourStep } from "@/components/vault/VaultTour";
 import { EXTRA_LABEL, EXTRAS_OVERFLOW_LABEL } from "@/lib/openinflowwwwExtras";
 import { Skeleton } from "@/components/ui/Skeleton";
-import { useAccountPlatform } from "@/hooks/useCan";
-import { copyPlatformName } from "@/lib/platform";
+import { accountPlatform, copyPlatformName } from "@/lib/platform";
 
 const LEARN_HREF = "https://help.infloww.com/en/articles/9346888-vault-pro";
 
@@ -59,7 +58,7 @@ function VaultHeader({ onAddMedia, onExtras }: {
   onExtras?: () => void;
 }) {
   const { accountId, account, sessionLost, ready } = useVaultAccount();
-  const platform = copyPlatformName(useAccountPlatform(accountId));
+  const platform = copyPlatformName(account ? accountPlatform(account) : null);
   const noCreator = ready ? NO_CREATOR : LOADING_CREATORS;
   return (
     <div className="shrink-0">

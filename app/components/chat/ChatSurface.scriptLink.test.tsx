@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("@/hooks/useCan", async () => {
   const { can } = await import("@/lib/platform");
+  const { capabilityPresentation } = await import("@/lib/capabilityPresentation");
   return {
+    useCapability: (_: unknown, cap: Parameters<typeof can>[1]) => capabilityPresentation("onlyfans", cap),
     useCan: (_: unknown, cap: Parameters<typeof can>[1]) => can("onlyfans", cap),
     useCanOrFallback: (_: unknown, cap: Parameters<typeof can>[1]) => can("onlyfans", cap),
     useAccountPlatform: (id: string | null | undefined) => (id ? "onlyfans" : null),

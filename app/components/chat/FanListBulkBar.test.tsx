@@ -124,6 +124,16 @@ describe("FanListBulkBar", () => {
     expect(invalidatedKeys(cb.invalidate)).toContainEqual(["fan-lists", ACCOUNT_ID]);
   });
 
+  it("a partial bulk add keeps only the unconfirmed Fans picked", async () => {
+    const user = userEvent.setup();
+    const cb = renderBar();
+    relayPost.mockResolvedValueOnce({ "900000001": [READ.withUser.id] });
+    await user.click(bar().getByRole("button", { name: /Add to lists/ }));
+    await user.click(within(screen.getByRole("region", { name: "Add to lists" })).getByRole("button", { name: "Fixture VIPs" }));
+    expect(await bar().findByText(/Added 1 of 2 to "Fixture VIPs"; 1 not confirmed, still selected/)).toBeInTheDocument();
+    expect(cb.onPickOnly).toHaveBeenCalledWith([UNREAD]);
+  });
+
   it("All Models (no scoped Creator) does not offer Add to lists", () => {
     renderBar({ listsAccountId: null });
     expect(bar().queryByRole("button", { name: /Add to lists/ })).toBeNull();

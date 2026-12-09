@@ -40,6 +40,7 @@ from ._common import (
 )
 from .names import fan_address
 from db.engine import get_session
+from side_effect_gate import burst_refusal, burst_run_reason
 from db.models import (
     AccountAiConfig,
     Blacklist,
@@ -594,6 +595,7 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
     sent = 0
     skipped_locked = 0
     skipped_cooldown = 0
+    burst_refused = None
     errors = 0
     cap_hit = False
     key_error = None
@@ -608,6 +610,9 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
 
     for fan in eligible:
         fid = fan["fan_id"]
+        if reason := burst_refusal(account_id, fid):
+            burst_refused = reason
+            continue
         times = msg_times.get(fid, {"in": None, "out": None})
         e, effects = decide(state.get(fid) or Entry(),
                             Seen(now, times["in"], times["out"], fid in guard_ids), thresholds)
@@ -686,7 +691,7 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
                 if mid is None:
                     client_for_vault = await asyncio.to_thread(ax._make_client, account_id)
                     mid = await asyncio.to_thread(_bot_folder_media_id, client_for_vault, hour)
-                if mid is not None:
+                if mid is not None and not burst_refusal(account_id, fid, [{"media_files": [mid]}]):
                     media_files = [mid]
 
             client = await asyncio.to_thread(ax._make_client, account_id)
@@ -782,5 +787,6 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
         "dry_run": dry_run,
         "model": model,
         **({"key_error": key_error} if key_error else {}),
+        **burst_run_reason(burst_refused, sent),
     }
 

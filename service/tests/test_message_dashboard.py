@@ -14,7 +14,7 @@ from fastapi import HTTPException  # noqa: E402
 import mass_broadcast_cache  # noqa: E402
 from attribution import mass_placeholder_message_id  # noqa: E402
 from db.engine import get_session  # noqa: E402
-from db.models import Account, MassBroadcastCache, MassRun, Message, Transaction  # noqa: E402
+from db.models import Account, Employee, MassBroadcastCache, MassRun, Message, Transaction  # noqa: E402
 from messages import list_paid_messages  # noqa: E402
 
 _NOW = datetime(2026, 10, 1, 12, 0, 0)
@@ -70,13 +70,20 @@ async def case_text_price_unsent_filters():
 async def case_sender_type_splits_employee_from_automation():
     aid = "md_sender"
     await _seed_account(aid)
-    await _add(aid, 1, 201, ago=timedelta(hours=1), body="typed")
+    async with get_session() as s:
+        emp = Employee(display_name="Ann")
+        s.add(emp)
+        await s.flush()
+        emp_id = emp.id
+    await _add(aid, 1, 201, ago=timedelta(hours=1), body="typed", sent_by_employee_id=emp_id)
     await _add(aid, 2, 202, ago=timedelta(hours=2), body="bot", automation_kind="autoreply")
     await _add(aid, 3, 203, ago=timedelta(hours=3), body="fan says hi", direction="in")
+    await _add(aid, 4, 204, ago=timedelta(hours=4), body="typed on OF")
 
     assert _ids(await _fetch(aid, sender_type="employee")) == {201}
     assert _ids(await _fetch(aid, sender_type="automation")) == {202}
-    assert _ids(await _fetch(aid)) == {201, 202, 203}
+    assert _ids(await _fetch(aid, sender_type="crm")) == {201, 202}
+    assert _ids(await _fetch(aid)) == {201, 202, 203, 204}
 
 
 async def _add_run(aid: str, *, run_id: int, queue_id: int, ago: timedelta,

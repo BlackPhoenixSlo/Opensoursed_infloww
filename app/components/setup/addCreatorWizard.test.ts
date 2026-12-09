@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import { act, renderHook } from "@testing-library/react";
 
 import {
-  buildAccountPayload, canBack, canClose, canNext, canPickPlatform, initialWizard, profileName, useWizardReducer, wizardReducer,
-  type LinkedStep, type WizardAction, type WizardState, type WizardStep,
+  addCreatorKey, buildAccountPayload, canBack, canClose, canNext, canPickPlatform, initialWizard, methodChoices, profileName, useWizardReducer,
+  wizardReducer, type LinkedStep, type Method, type WizardAction, type WizardState, type WizardStep,
 } from "@/components/setup/addCreatorWizard";
 import type { AccountDetails } from "@/components/setup/creatorFlow";
 import { PLATFORMS, platformRow, type Platform } from "@/lib/platform";
@@ -24,8 +24,32 @@ const OK = { type: "submitOk" } as const;
 const ERR = { type: "submitErr" } as const;
 const LINKED = { type: "linked", accountId: "of-1", account: ACCOUNT, platform: "onlyfans" } as const;
 const IDLE = { login: false, extension: false, paste: false, proxy: false };
-const method = (value: "browser" | "extension") => ({ type: "setField", field: "method", value }) as const;
+const method = (value: Method) => ({ type: "setField", field: "method", value }) as const;
 const platform = (value: Platform) => ({ type: "setField", field: "platform", value }) as const;
+
+describe("addCreatorKey: a new entry, account or resumed link remounts the modal", () => {
+  const BLANK = { fresh: false, details: { name: "", gender: "" as const } };
+  const keys: [string, Parameters<typeof addCreatorKey>[0]][] = [
+    ["Add creator", {}],
+    ["Fanvue Relink for account A", { at: "fanvue", accountId: "A" }],
+    ["Fanvue Relink for account B", { at: "fanvue", accountId: "B" }],
+    ["OnlyFans Relink for account A", { at: "browserbase", accountId: "A" }],
+    ["draft d1", { draft: { id: "d1" } }],
+    ["link another", { linkAnother: { creator: BELLA, linked: [] } }],
+    ["return of link L1", { fanvueResume: { linkId: "L1" } }],
+    ["return of link L2", { fanvueResume: { linkId: "L2" } }],
+    ["return of link L1 for a pinned Relink", { fanvueResume: { linkId: "L1" }, linkContext: { ...BLANK, accountId: "A" } }],
+    ["error return", { fanvueResume: { error: "expired" } }],
+    ["error return for a pinned Relink", { fanvueResume: { error: "expired" }, linkContext: { ...BLANK, accountId: "A" } }],
+  ];
+  it("every entry has its own key", () => {
+    const all = keys.map(([, a]) => addCreatorKey(a));
+    expect(new Set(all).size).toBe(keys.length);
+  });
+  it("the same entry keeps its key", () => {
+    expect(addCreatorKey({ at: "fanvue", accountId: "A" })).toBe(addCreatorKey({ at: "fanvue", accountId: "A" }));
+  });
+});
 
 describe("initialWizard", () => {
   it("header Add creator starts with details", () => {
@@ -40,6 +64,7 @@ describe("initialWizard", () => {
     ["recovery, Fansly, Browser login", { recovery: "fansly", method: "browser" }, "fansly", "browser", true],
     ["recovery, Fansly, paste session", { recovery: "fansly", method: "extension" }, "fansly", "extension", true],
     ["recovery, Fansly, no method: the paste session", { recovery: "fansly" }, "fansly", "extension", true],
+    ["Relink, Fanvue: the consent card", { recovery: "fanvue" }, "fanvue", "consent", true],
   ])("%s: existing creators start at sign-in", (_, props, plat, m, recovery) => {
     const s = initialWizard(props);
     expect(s.step).toEqual(LOGIN);
@@ -49,20 +74,35 @@ describe("initialWizard", () => {
     [[], PLATFORMS[0].key],
     [["onlyfans"], "fansly"],
     [["fansly"], "onlyfans"],
-    [["onlyfans", "fansly"], "privacy"],
-    [["onlyfans", "fansly", "privacy"], PLATFORMS[0].key],
+    [["onlyfans", "fansly"], "fanvue"],
+    [["onlyfans", "fansly", "fanvue"], "privacy"],
+    [["onlyfans", "fansly", "fanvue", "privacy"], PLATFORMS[0].key],
   ])("Link another with %j linked defaults to the first unlinked table key, %s", (linked, plat) => {
     expect(initialWizard({ linkAnother: { creator: BELLA, linked } }).platform).toBe(plat);
   });
-  it.each<[Platform, "browser" | "extension"]>([
+  it.each<[Platform, Method]>([
     ["onlyfans", "browser"],
     ["fansly", "extension"],
+    ["fanvue", "consent"],
     ["privacy", "extension"],
   ])("%s defaults to its row's loginDefault, %s, on entry and on pick", (key, expected) => {
     expect(platformRow(key)?.loginDefault).toBe(expected);
     expect(initialWizard({ recovery: key }).method).toBe(expected);
     const other = PLATFORMS.find((r) => r.key !== key)!.key;
     expect(run(on({ kind: "platform" }, { platform: other, method: "browser" }), platform(key)).method).toBe(expected);
+  });
+  it.each<[string, boolean, string | undefined]>([
+    ["a new Creator", true, undefined],
+    ["a draft", false, "d1"],
+  ])("a same-window consent return of %s resumes at its sign-in with its details", (_, fresh, draftId) => {
+    const s = initialWizard({ consent: { platform: "fanvue", context: { details: BELLA, draftId, fresh } } });
+    expect(s).toMatchObject({ step: LOGIN, platform: "fanvue", method: "consent", recovery: false, fresh, details: BELLA, draftId });
+  });
+  it.each<[string, Parameters<typeof initialWizard>[0]]>([
+    ["a Relink's context", { consent: { platform: "fanvue", context: { details: BELLA, fresh: false, accountId: "fv-1" } } }],
+    ["no context", { consent: { platform: "fanvue" } }],
+  ])("a consent return with %s opens the Relink layout", (_, props) => {
+    expect(initialWizard(props)).toMatchObject({ step: LOGIN, platform: "fanvue", method: "consent", recovery: true, fresh: false });
   });
   it("a draft's details (with its id) are the Creator, and its id the draftId", () => {
     const draft = { ...BELLA, id: "d1", created_at: "t" };
@@ -116,14 +156,23 @@ describe("new creator setup", () => {
 });
 
 describe("method (the two choices)", () => {
-  it.each<[string, WizardState, "browser" | "extension", "browser" | "extension"]>([
+  it.each<[string, WizardState, Method, Method]>([
     ["Browser login to Extension", on(LOGIN), "extension", "extension"],
     ["Extension back to Browser login", on(LOGIN, { method: "extension" }), "browser", "browser"],
     ["Fansly: paste session to Browser login", on(LOGIN, { platform: "fansly", method: "extension" }), "browser", "browser"],
     ["Fansly: Browser login back to the paste session", on(LOGIN, { platform: "fansly", method: "browser" }), "extension", "extension"],
     ["off the sign-in: refused", on(ACC, { method: "browser" }), "extension", "browser"],
+    ["Fanvue: consent to Browser login refused", on(LOGIN, { platform: "fanvue", method: "consent" }), "browser", "consent"],
+    ["OnlyFans: Browser login to consent refused", on(LOGIN), "consent", "browser"],
   ])("%s", (_, s, value, expected) => {
     expect(run(s, method(value)).method).toBe(expected);
+  });
+  it.each<[Platform, readonly Method[]]>([
+    ["onlyfans", ["browser", "extension"]],
+    ["fansly", ["browser", "extension"]],
+    ["fanvue", ["consent"]],
+  ])("%s offers %j", (key, want) => {
+    expect(methodChoices(key)).toEqual(want);
   });
   it("an unchanged method returns the same state (refused)", () => {
     const s = on(LOGIN);
@@ -290,6 +339,23 @@ describe("buildAccountPayload", () => {
   ])("nickname: %s", (_, typed, fallback, expected) => {
     const step = { ...ACC, account: { ...ACCOUNT, nickname: typed } };
     expect(buildAccountPayload(on(step), step, roster, fallback).details.nickname).toBe(expected);
+  });
+});
+
+describe("resumeUsed (a Fanvue return is read once)", () => {
+  const resumed = initialWizard({ consent: { platform: "fanvue", context: { details: BELLA, fresh: true }, resume: { linkId: "L1" } } });
+  it.each<[string, WizardState, boolean]>([
+    ["a resumed wizard drops its return", resumed, true],
+    ["a wizard with no return stays as is", on(LOGIN), false],
+  ])("%s", (_name, s, changes) => {
+    const after = wizardReducer(s, { type: "resumeUsed" });
+    expect(after.resume).toBeUndefined();
+    expect(after !== s).toBe(changes);
+    expect(after.step).toEqual(s.step);
+  });
+  it("the return lives in the wizard state", () => {
+    expect(resumed.resume).toEqual({ linkId: "L1" });
+    expect(run(resumed, { type: "back" }, { type: "platformNext" }).resume).toEqual({ linkId: "L1" });
   });
 });
 

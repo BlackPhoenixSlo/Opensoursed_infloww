@@ -8,7 +8,8 @@ import type { OFMessage } from "@/lib/relay";
 import type { RunLabel } from "./MessageList";
 import { cn } from "@/lib/utils";
 import { MP } from "@/lib/messagesPro";
-import { MENU, MENU_ITEM, MENU_ROW } from "./MenuParts";
+import { GreyMenuRow, MENU, MENU_ITEM, MENU_ROW } from "./MenuParts";
+import { NotWiredNote, useGreyTap } from "./NotWired";
 import type { BubbleTranslationView } from "./bubbleTranslationView";
 import { useMenuDismiss } from "./useMenuDismiss";
 import { fmtPrice } from "@/lib/format";
@@ -35,8 +36,8 @@ export function fmtSent(iso?: string): string {
 
 export function BubbleActions({
   msg, side, canPin, canReply, canLike, canUnsend,
-  onTogglePin, onQuoteReply, onToggleLike, onUnsend, onSaveAsScript, details,
-  translation, onToggleTranslate, translateTo, className,
+  onTogglePin, pinOff, onQuoteReply, onToggleLike, likeOff, onUnsend, onSaveAsScript, details,
+  translation, onToggleTranslate, translateTo, translateMark, className,
 }: {
   msg: OFMessage;
   side: "left" | "right";
@@ -45,14 +46,17 @@ export function BubbleActions({
   canLike: boolean;
   canUnsend: boolean;
   onTogglePin?: (msg: OFMessage) => void;
+  pinOff?: string;
   onQuoteReply?: (msg: OFMessage) => void;
   onToggleLike?: (msg: OFMessage) => void;
+  likeOff?: string;
   onUnsend?: (msg: OFMessage) => void;
   onSaveAsScript?: (msg: OFMessage) => void;
   details?: MessageDetailsInfo;
   translation: BubbleTranslationView;
   onToggleTranslate?: (next: boolean) => void;
   translateTo: string;
+  translateMark?: string;
   className?: string;
 }) {
   const [panel, setPanel] = useState<"menu" | "details" | null>(null);
@@ -60,6 +64,8 @@ export function BubbleActions({
   const menuRef = useRef<HTMLDivElement | null>(null);
   const closeMenu = useCallback(() => setPanel(null), []);
   useMenuDismiss(menuRef, panel !== null, closeMenu);
+  const pinTap = useGreyTap(pinOff);
+  const likeTap = useGreyTap(likeOff);
 
   const incoming = side === "left";
   const hasMenu = !incoming && (canReply || canPin || canUnsend || !!onSaveAsScript || !!details);
@@ -67,22 +73,25 @@ export function BubbleActions({
   if (!any) return null;
 
   const pin = (
-    <button
-      type="button"
-      onClick={() => onTogglePin!(msg)}
-      className={cn(ACTION, msg.isPinned ? PRESSED : GREY)}
-      aria-label={msg.isPinned ? "Unpin" : "Pin"}
-      aria-pressed={!!msg.isPinned}
-      title={msg.isPinned ? "Unpin from chat" : "Pin to chat"}
-    >
-      <Pin aria-hidden className={ICON} />
-    </button>
+    <span className="relative flex shrink-0">
+      <button
+        type="button"
+        {...(pinTap.props ?? { onClick: () => onTogglePin!(msg), title: msg.isPinned ? "Unpin from chat" : "Pin to chat" })}
+        className={cn(ACTION, msg.isPinned ? PRESSED : GREY, pinOff && "opacity-40 cursor-not-allowed")}
+        aria-label={msg.isPinned ? "Unpin" : "Pin"}
+        aria-pressed={!!msg.isPinned}
+      >
+        <Pin aria-hidden className={ICON} />
+      </button>
+      <NotWiredNote open={pinTap.open} className="top-full left-1/2 -translate-x-1/2 mt-1">{pinOff}</NotWiredNote>
+    </span>
   );
   const translated = translation.kind === "shown";
   const translate = onToggleTranslate && (
     <button
       type="button"
       onClick={() => onToggleTranslate(!translated)}
+      data-oi-control={translateMark}
       className={cn(ACTION, translated ? PRESSED : GREY)}
       aria-label={translated ? "Show original" : "Translate"}
       aria-pressed={translated}
@@ -124,16 +133,21 @@ export function BubbleActions({
             </button>
           )}
           {canLike && (
-            <button
-              type="button"
-              onClick={() => onToggleLike!(msg)}
-              className={cn(ACTION, msg.isLiked ? "text-[var(--inf-liked,var(--color-err))]" : GREY)}
-              aria-label={msg.isLiked ? "Unlike" : "Like"}
-              aria-pressed={!!msg.isLiked}
-              title={msg.isLiked ? "Unlike" : "Like (or double-click bubble)"}
-            >
-              <Heart aria-hidden className={cn(ICON, msg.isLiked && "fill-current")} />
-            </button>
+            <span className="relative flex shrink-0">
+              <button
+                type="button"
+                {...(likeTap.props ?? {
+                  onClick: () => onToggleLike!(msg),
+                  title: msg.isLiked ? "Unlike" : "Like (or double-click bubble)",
+                })}
+                className={cn(ACTION, msg.isLiked ? "text-[var(--inf-liked,var(--color-err))]" : GREY, likeOff && "opacity-40 cursor-not-allowed")}
+                aria-label={msg.isLiked ? "Unlike" : "Like"}
+                aria-pressed={!!msg.isLiked}
+              >
+                <Heart aria-hidden className={cn(ICON, msg.isLiked && "fill-current")} />
+              </button>
+              <NotWiredNote open={likeTap.open} className="top-full left-1/2 -translate-x-1/2 mt-1">{likeOff}</NotWiredNote>
+            </span>
           )}
           {translate}
         </>
@@ -161,13 +175,17 @@ export function BubbleActions({
                       Reply
                     </button>
                   )}
-                  {canPin && (
+                  {canPin && (pinOff ? (
+                    <GreyMenuRow reason={pinOff} role="menuitem" className={ITEM}>
+                      {msg.isPinned ? "Unpin" : "Pin"}
+                    </GreyMenuRow>
+                  ) : (
                     <button type="button" role="menuitem" className={ITEM}
                             title={msg.isPinned ? "Unpin from chat" : "Pin to chat"}
                             onClick={() => pick(onTogglePin!)}>
                       {msg.isPinned ? "Unpin" : "Pin"}
                     </button>
-                  )}
+                  ))}
                   {onSaveAsScript && (
                     <button type="button" role="menuitem" className={ITEM}
                             title="Save this message (text, media and price) to Scripts"

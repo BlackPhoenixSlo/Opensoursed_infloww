@@ -5,7 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 
 import { EmojiPickerButton, insertAtCursor } from "@/components/chat/EmojiBar";
 import {
-  canSubmit, outcomeOf, planSubmit, QUICK_REPLY_EMPTY, quickReplyReducer, type SendEnded,
+  canSubmit, outcomeOf, planSubmit, QUICK_REPLY_EMPTY, quickReplyReducer, type QuickReplyOutcome, type SendEnded,
 } from "@/components/quickReply";
 import { useChatMessages } from "@/hooks/useChatMessages";
 import { useSendMessage } from "@/hooks/useSendMessage";
@@ -16,34 +16,23 @@ import { ReplyBar } from "./NotificationReplyBar";
 
 export { EmojiPickerButton };
 
-export function QuickReplyField({ accountId, fanId, name, initialText = "", autoFocus, trailing }: {
-  accountId: string;
-  fanId: FanId;
-  name: string;
+export function useQuickReply({ accountId, fanId, fromUserId, fromUserName, thread = true, initialText = "" }: {
+  accountId: string; fanId: FanId; fromUserId?: number | string; fromUserName: string; thread?: boolean;
   initialText?: string;
-  autoFocus?: boolean;
-  trailing?: ReactNode;
 }) {
   const [state, dispatch] = useReducer(quickReplyReducer, initialText, (text) => ({ ...QUICK_REPLY_EMPTY, text }));
-  const inputRef = useRef<HTMLInputElement | null>(null);
-  const handle = useChatMessages({ accountId, fanId });
-  const meQ = useQuery(ofMeQuery(accountId));
-  const sender = useSendMessage({
-    accountId, fanId, hookHandle: handle,
-    fromUserId: meQ.data?.id,
-    fromUserName: meQ.data?.name ?? meQ.data?.username ?? "you",
-  });
+  const handle = useChatMessages({ accountId, fanId, enabled: thread });
+  const sender = useSendMessage({ accountId, fanId, hookHandle: handle, fromUserId, fromUserName });
 
   const id = state.failed?.tempId;
   const readFailedBubble = () => id == null ? undefined : handle.data?.find((m) => m._tempId === id);
   const uncertain = Boolean(state.failed?.uncertain || readFailedBubble()?._failedUncertain);
 
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
+  const submit = async (): Promise<QuickReplyOutcome | null> => {
     const entry = id == null ? undefined : sendStash.get(id);
     const bubble = readFailedBubble();
     const uncertainNow = Boolean(uncertain || bubble?._failedUncertain || entry?.uncertain);
-    if (!canSubmit(state, uncertainNow)) return;
+    if (!canSubmit(state, uncertainNow)) return null;
     // A failed send keeps its bubble; resending retries or replaces it: one bubble, one send per message.
     const plan = planSubmit(state, {
       stashed: entry !== undefined,
@@ -51,7 +40,10 @@ export function QuickReplyField({ accountId, fanId, name, initialText = "", auto
       pending: !!bubble?._pending,
       uncertain: uncertainNow,
     });
-    if (plan.kind === "done" || plan.kind === "busy") return dispatch({ type: plan.kind });
+    if (plan.kind === "done" || plan.kind === "busy") {
+      dispatch({ type: plan.kind });
+      return null;
+    }
     dispatch({ type: "submit" });
     let ended: SendEnded;
     let tempId: number | undefined = plan.kind === "retry" ? plan.tempId : undefined;
@@ -67,7 +59,31 @@ export function QuickReplyField({ accountId, fanId, name, initialText = "", auto
     } catch (error) {
       ended = { error };
     }
-    dispatch({ type: "settled", outcome: outcomeOf(ended), tempId });
+    const outcome = outcomeOf(ended);
+    dispatch({ type: "settled", outcome, tempId });
+    return outcome;
+  };
+
+  return { state, dispatch, submit, uncertain };
+}
+
+export function QuickReplyField({ accountId, fanId, name, initialText = "", autoFocus, trailing }: {
+  accountId: string;
+  fanId: FanId;
+  name: string;
+  initialText?: string;
+  autoFocus?: boolean;
+  trailing?: ReactNode;
+}) {
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const meQ = useQuery(ofMeQuery(accountId));
+  const { state, dispatch, submit, uncertain } = useQuickReply({
+    accountId, fanId, fromUserId: meQ.data?.id, fromUserName: meQ.data?.name ?? meQ.data?.username ?? "you",
+    initialText,
+  });
+  const onSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    void submit();
   };
 
   const { text, sending, outcome } = state;
@@ -80,7 +96,7 @@ export function QuickReplyField({ accountId, fanId, name, initialText = "", auto
       name={name}
       value={text}
       onChange={(t) => dispatch({ type: "type", text: t })}
-      onSubmit={submit}
+      onSubmit={onSubmit}
       canSend={canSubmit(state, uncertain)}
       disabled={sending}
       inputRef={inputRef}

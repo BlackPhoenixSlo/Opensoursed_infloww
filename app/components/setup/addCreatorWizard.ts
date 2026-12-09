@@ -2,11 +2,12 @@
 import { useCallback, useRef, useState } from "react";
 
 import type { AccountDetails, useSaveAccountDetails } from "@/components/setup/creatorFlow";
+import type { LinkContext, Resume } from "@/components/setup/fanvueConnect";
 import type { CreatorDetails } from "@/lib/creatorProfiles";
-import { PLATFORMS, platformRow, type Platform } from "@/lib/platform";
+import { PLATFORMS, platformRow, type LoginMethod, type Platform } from "@/lib/platformTable";
 import type { Employee } from "@/lib/relay";
 
-export type Method = "browser" | "extension";
+export type Method = LoginMethod;
 
 export type LinkedStep = { kind: "linked"; accountId: string; account: AccountDetails; busy: boolean };
 
@@ -22,6 +23,7 @@ export interface WizardState {
   platform: Platform;
   method: Method;
   busy: Record<BusySource, boolean>;
+  resume?: Resume;
 }
 
 export type BusySource = "login" | "extension" | "paste" | "proxy";
@@ -40,29 +42,54 @@ export type WizardAction =
   | { type: "submitStart" }
   | { type: "submitOk" }
   | { type: "submitErr" }
-  | { type: "busy"; source: BusySource; value: boolean };
+  | { type: "busy"; source: BusySource; value: boolean }
+  | { type: "resumeUsed" };
 
 const defaultMethod = (p: Platform): Method => platformRow(p).loginDefault;
 
-export function initialWizard({ recovery, method, draft, linkAnother }: {
+export function methodChoices(p: Platform): readonly Method[] {
+  const login = platformRow(p).loginDefault;
+  switch (login) {
+    case "browser":
+    case "extension":
+      return ["browser", "extension"];
+    case "consent":
+      return ["consent"];
+  }
+}
+
+export function addCreatorKey(a: {
+  at?: string; draft?: { id: string }; linkAnother?: unknown; accountId?: string; fanvueResume?: Resume; linkContext?: LinkContext;
+}): string {
+  const entry = a.at ?? (a.draft ? `draft:${a.draft.id}` : a.linkAnother ? "another" : a.fanvueResume ? "fanvue-return" : "add");
+  const r = a.fanvueResume;
+  const resume = !r ? "" : "linkId" in r ? `link:${r.linkId}` : `error:${r.error}`;
+  return [entry, a.accountId ?? a.linkContext?.accountId ?? "", resume].join("|");
+}
+
+export function initialWizard({ recovery: relink, method, draft, linkAnother, consent }: {
   recovery?: Platform;
   method?: Method;
   draft?: CreatorDetails & { id: string };
   linkAnother?: { creator: CreatorDetails; linked: readonly Platform[] };
+  consent?: { platform: Platform; context?: LinkContext; resume?: Resume };
 }): WizardState {
+  const resume = consent?.context?.accountId === undefined ? consent?.context : undefined;
+  const recovery = relink ?? (consent && !resume ? consent.platform : undefined);
   const taken = linkAnother?.linked ?? [];
-  const platform = recovery ?? (PLATFORMS.find((p) => !taken.includes(p.key)) ?? PLATFORMS[0]).key;
-  const fresh = !recovery && !draft && !linkAnother;
+  const platform = recovery ?? consent?.platform ?? (PLATFORMS.find((p) => !taken.includes(p.key)) ?? PLATFORMS[0]).key;
+  const fresh = resume ? resume.fresh : !recovery && !draft && !linkAnother;
   return {
-    step: fresh ? { kind: "details" } : { kind: "login" },
+    step: fresh && !resume ? { kind: "details" } : { kind: "login" },
     fresh,
     recovery: !!recovery,
-    details: draft ?? linkAnother?.creator ?? { name: "", gender: "" },
-    draftId: draft?.id,
+    details: draft ?? linkAnother?.creator ?? resume?.details ?? { name: "", gender: "" },
+    draftId: draft?.id ?? resume?.draftId,
     taken,
     platform,
     method: method ?? defaultMethod(platform),
     busy: IDLE,
+    ...(consent?.resume && { resume: consent.resume }),
   };
 }
 
@@ -87,7 +114,8 @@ function setField(state: WizardState, action: Extract<WizardAction, { type: "set
   const { step } = state;
   switch (action.field) {
     case "method":
-      if (step.kind !== "login" || signInBusy(state) || state.method === action.value) return state;
+      if (step.kind !== "login" || signInBusy(state) || state.method === action.value
+          || !methodChoices(state.platform).includes(action.value)) return state;
       return { ...state, method: action.value };
     case "platform":
       if (state.platform === action.value || !canPickPlatform(state, action.value)) return state;
@@ -131,6 +159,8 @@ export function wizardReducer(state: WizardState, action: WizardAction): WizardS
     case "busy":
       return state.busy[action.source] === action.value ? state
         : { ...state, busy: { ...state.busy, [action.source]: action.value } };
+    case "resumeUsed":
+      return state.resume ? { ...state, resume: undefined } : state;
   }
 }
 

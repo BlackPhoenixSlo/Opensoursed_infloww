@@ -222,23 +222,47 @@ def _for(sub: _Sub, frame: ew.Frame) -> ew.Frame | None:
 
 
 
-async def handle_event(event: dict) -> None:
-    account_id = event.get("__account_id") if isinstance(event, dict) else None
-    event_type = ed.first_key(event)
-    if event_type in ed.BROADCAST_TYPES:
-        return
-    write_telemetry.frame(account_id, event_type, event)
+STATS: dict[str, Any] = {"received": 0, "by_type": {}, "by_account": {}, "started_at": None, "last_event_ts": None}
 
+
+def _count(event: Any, account_id: Any) -> None:
+    STATS["received"] += 1
+    STATS["last_event_ts"] = time.time()
+    if isinstance(event, dict):
+        for k in event:
+            if not k.startswith("__"):
+                STATS["by_type"][k] = STATS["by_type"].get(k, 0) + 1
+        if account_id:
+            STATS["by_account"][account_id] = STATS["by_account"].get(account_id, 0) + 1
+
+
+def _admit(event: dict, account_id: Any, event_type: str | None) -> bool:
+    if event_type in ed.BROADCAST_TYPES:
+        return False
+    _count(event, account_id)
+    write_telemetry.frame(account_id, event_type, event)
     if ed.is_feed_noise(event, account_id):
-        return
+        return False
     counter = td.counter_of(event)
     if counter is not None and account_id is not None:
         import unread_total  # noqa: PLC0415 — lazy: unread_total → shared_refresher → events
         unread_total.observe_counter(account_id, counter, int(time.time() * 1000))
+    return True
+
+
+async def handle_event(event: dict) -> None:
+    account_id = event.get("__account_id") if isinstance(event, dict) else None
+    event_type = ed.first_key(event)
+    if not _admit(event, account_id, event_type):
+        return
     if event_type == "typing":
         await _forward_typing(account_id, event.get("typing"))
 
     persistable = {k: v for k, v in event.items() if not k.startswith("__")} if isinstance(event, dict) else {}
+
+    if isinstance(event, dict) and event.get(td.REPLAY):
+        events_persist.enqueue(account_id, event_type, persistable, event)
+        return
 
     # Update message readers before fan-out so a refetch sees the event
     relay_hooks.fire_inbound_message(account_id, event_type, event)
@@ -284,6 +308,37 @@ def bump_inbound(account_id: Any, event: dict, prior: Any) -> None:
 def bump_head(account_id: str, lm: dict) -> None:
     event = {"api2_chat_message": lm, "__account_id": account_id}
     bump_inbound(account_id, event, event_transcoder.patch_inbox_at_receipt(account_id, event))
+
+
+async def handle_strict(event: dict, claim: Callable[[], bool], *, retry: bool = False) -> bool:
+    task = asyncio.create_task(_strict(event, claim, retry=retry))
+    _publishing.add(task)
+    task.add_done_callback(_strict_done)
+    return await asyncio.shield(task)
+
+
+_publishing: set[asyncio.Task] = set()
+
+
+def _strict_done(task: asyncio.Task) -> None:
+    _publishing.discard(task)
+    if not task.cancelled() and (e := task.exception()) is not None:
+        log.error("strict publish failed", exc_info=e)
+
+
+async def _strict(event: dict, claim: Callable[[], bool], *, retry: bool) -> bool:
+    account_id = event.get("__account_id")
+    event_type = ed.first_key(event)
+    if not _admit(event, account_id, event_type):
+        return False
+    event_transcoder.drop_unsent_thread_pages(account_id, event)
+    if not await event_transcoder.transcode_strict(event, claim, retry=retry):
+        return False
+    persistable = {k: v for k, v in event.items() if not k.startswith("__")}
+    await events_persist.persist_strict(ed.persist_plan([ed.PersistItem(account_id, event_type, persistable, event)]))
+    await broadcast(event)
+    relay_hooks.fire_inbound_message(account_id, event_type, event)
+    return True
 
 
 async def broadcast(event: dict) -> int:

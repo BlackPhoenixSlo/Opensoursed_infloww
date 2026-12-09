@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import logging
 import os
 import re
@@ -13,7 +14,9 @@ import admission
 import of_promos
 import platforms
 import relay_cache
+import side_effect_gate
 from relay_host import account_ttl as _account_ttl
+from relay_host import current_aid as _current_aid
 from relay_host import get_client as _get_client
 from relay_host import load_client as _load_client
 from relay_host import priority_lane_background as _priority_lane_background
@@ -133,6 +136,35 @@ def of_chargebacks(start: str | None = Query(None), end: str | None = Query(None
     """Statements › Chargebacks list: {list, marker} (no hasMore; a full page means more)."""
     return _proxy(lambda: _get_client().chargebacks(
         start=start, end=end, limit=limit, offset=offset, marker=marker))
+
+def _fanvue_only(name: str, what: str) -> None:
+    aid = _current_aid()
+    if not platforms.for_account(aid).serves_insights:
+        side_effect_gate.raise_if_refused(side_effect_gate.PLATFORM_LACKS_PREFIX + name, what, account_id=aid)
+
+
+@router.get("/api/of/v2/insights/fan-retention")
+@_account_ttl("insights", 120)
+def of_fan_retention(periods: int = Query(6, ge=1, le=12, description="Most recent weekly snapshots")):
+    """Fanvue fan retention: weekly snapshots, money in dollars. 501 on OnlyFans and Fansly."""
+    _fanvue_only("fan_retention_summary", "fan retention")
+    return _proxy(lambda: _get_client().fan_retention_summary(periods=periods))
+
+
+@router.get("/api/of/v2/insights/spending")
+@_account_ttl("insights", 60)
+def of_spending(start: str | None = Query(None), end: str | None = Query(None),
+                cursor: str | None = Query(None, max_length=4096)):
+    """Fanvue refunds and chargebacks: {list, nextCursor, hasMore}, dollars. 501 on OnlyFans and Fansly."""
+    _fanvue_only("spending", "spending")
+    upstream = None
+    if cursor:
+        try:
+            upstream = base64.b64decode(cursor + "=" * (-len(cursor) % 4), altchars=b"-_", validate=True).decode()
+        except ValueError:
+            raise HTTPException(status_code=400, detail="cursor: not a Relay spending cursor") from None
+    return _proxy(lambda: _get_client().spending(start=start, end=end, cursor=upstream))
+
 
 @router.get("/api/of/v2/users/me/stats/top/{kind}")
 @_account_ttl("me_stats", 120)

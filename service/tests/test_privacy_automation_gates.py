@@ -282,15 +282,15 @@ async def _mirror_employee() -> None:
 
 def case_composer_and_block_routes_answer_501_with_no_request_or_row():
     asyncio.run(_mirror_employee())
-    for path, body, stub in ((f"/api/of/v2/chats/{FAN}/messages", {"text": "hi"}, "send_message"),
-                             (f"/api/of/v2/users/{FAN}/block", None, "block_user")):
+    for path, body, calls in ((f"/api/of/v2/chats/{FAN}/messages", {"text": "hi"}, ["send_message"]),
+                              (f"/api/of/v2/users/{FAN}/block", None, [])):
         spy = _Spy()
         with _unset():
             before = _row_counts()
             r = _call("POST", path, spy, json=body)
             delta = _delta(before)
         assert r.status_code == 501, (path, r.status_code, r.text)
-        assert (delta, spy.calls) == ({}, [stub]), (path, delta, spy.calls)
+        assert (delta, spy.calls) == ({}, calls), (path, delta, spy.calls)
 
 
 def case_send_ops_refuses_every_capability_kind_before_a_claim():
@@ -313,6 +313,7 @@ def case_burst_refuses_the_blocked_send():
 
 async def case_kind_write_method_kinds_skip_before_client_load_or_write():
     for kind, method in run_decide.KIND_WRITE_METHOD.items():
+        method = platforms.KIND_NEEDS.get(kind, method)
         result, delta, calls = await _run(kind, {})
         assert (result["status"], result.get("reason")) == ("skipped", f"platform_lacks:{method}"), (kind, result)
         assert (delta, calls) == ({"automation_runs": 1}, []), (kind, delta, calls)

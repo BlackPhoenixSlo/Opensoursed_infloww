@@ -14,13 +14,15 @@ from sqlalchemy import case, delete, func, select, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 import automation_executor as ax
+import fanvue_backend
 import platforms
 from automations.scrape_chats_decide import history_plan, hold_ascending, inbound_since, new_unread_marker
 from automation_executor import _media_ids, _parse_iso, _strip_html, _to_cents
 from automation_registry import register
 from db import of_writer
 from db.engine import get_session
-from db.models import Chat, Fan, Message, ScrapeHistory, SkipList, Transaction, is_paid_ratchet, raw_json_merge
+from db.models import (CHAT_REV_BUMP, Chat, Fan, Message, ScrapeHistory, SkipList, Transaction, is_paid_ratchet,
+                       raw_json_merge)
 import of_call_counter
 import of_pacing
 from of_shapes import slim_frame
@@ -107,7 +109,8 @@ async def _upsert_message(
     is_paid = m.get("isOpened") if price_cents > 0 else None
     sender_name = (from_user.get("name") or from_user.get("username") or "")[:255]
     body = m.get("text") or ""
-    raw = slim_frame(m, inbound=direction == "in")
+    raw = slim_frame(m, inbound=direction == "in",
+                     queue_flag=platforms.for_account(account_id).unsends_mass_by_record)
 
     updates = {
         "body": body,
@@ -325,6 +328,7 @@ async def _upsert_chat_and_history(
                     "last_message_id": newest_id,
                     "last_message_at": newest_at,
                     "last_message_preview": newest_text,
+                    "rev": CHAT_REV_BUMP,
                 },
                 where=((Chat.last_message_at.is_(None)) | (Chat.last_message_at <= newest_at)) if head else (
                     (Chat.last_message_id.is_(None))
@@ -606,7 +610,7 @@ async def _scrape_one_chat(
         if collected:
             after_id = max((int(m["id"]) for m in oldest), default=0)
             before_id = min(int(m["id"]) for m in collected)
-            if after_id + 1 < before_id:
+            if after_id + 1 < before_id and platforms.for_account(account_id).adjacent_message_ids:
                 gap = (after_id, before_id)
         seen_ids = {int(m["id"]) for m in collected if m.get("id") is not None}
         for m in oldest:
@@ -699,6 +703,16 @@ class _Target(NamedTuple):
 async def _automation_scrape_chats(
     account_id: str, payload: dict, *, run_id: int
 ) -> dict:
+    full = not (payload.get("chat_ids") or payload.get("fan_ids"))
+    token = fanvue_backend.PRIORITY.set(fanvue_backend.P3) if full else None
+    try:
+        return await _scrape_chats(account_id, payload, run_id=run_id)
+    finally:
+        if token is not None:
+            fanvue_backend.PRIORITY.reset(token)
+
+
+async def _scrape_chats(account_id: str, payload: dict, *, run_id: int) -> dict:
     client = await asyncio.to_thread(ax._make_client, account_id)
     own_user_id = client.user_id
 

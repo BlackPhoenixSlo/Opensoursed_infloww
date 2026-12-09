@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 let pathname = "/";
+let onlyfansUnread = 0;
 vi.mock("next/navigation", () => ({ usePathname: () => pathname, useSearchParams: () => new URLSearchParams() }));
 vi.mock("@/contexts/UserContext", () => ({ useUser: () => ({ user: { username: "owner" }, logout: vi.fn() }) }));
 vi.mock("@/contexts/ChatterContext", () => ({ useChatter: () => ({ chatter: null, logout: vi.fn() }) }));
@@ -20,7 +21,7 @@ vi.mock("@/lib/appliedSettings", () => ({
 }));
 vi.mock("@/components/shell/PlatformSwitcher", () => ({
   default: () => null,
-  usePlatformUnread: () => ({ onlyfans: { count: 0 }, fansly: { count: 0 } }),
+  usePlatformUnread: () => ({ onlyfans: { count: onlyfansUnread }, fansly: { count: 0 } }),
 }));
 vi.mock("@/components/shell/PlatformGate", () => ({ default: () => null, PlatformSync: () => null }));
 
@@ -32,6 +33,7 @@ import { settled } from "@/test-utils";
 
 beforeEach(() => {
   pathname = "/";
+  onlyfansUnread = 0;
   window.matchMedia = vi.fn().mockReturnValue({
     matches: false,
     addEventListener: vi.fn(),
@@ -53,6 +55,13 @@ describe("AppShell drawer below lg", () => {
     expect(toggle()).toHaveAttribute("aria-expanded", "true");
 
     fireEvent.keyDown(dialog, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it.each(["/", "/fanvue-manager/messages"])("on %s the phone drawer starts closed", (path) => {
+    pathname = path;
+    render(<AppShell>page</AppShell>);
+    expect(toggle()).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
@@ -192,12 +201,21 @@ describe("AppShell on Messages Pro: a window of its own (ADR-0002)", () => {
     open.mockRestore();
   });
 
-  it("the Messages Pro row carries the platform's unread chip, at 0 too, and a button opening one more window", () => {
+  it("the Messages Pro row carries the platform's unread chip, none at 0", () => {
+    desktop();
+    onlyfansUnread = 3;
+    const { container, unmount } = render(<AppShell>page</AppShell>);
+    expect(container.querySelector('#app-sidebar [aria-label="3 unread"]')).toHaveTextContent("3");
+    unmount();
+    onlyfansUnread = 0;
+    const again = render(<AppShell>page</AppShell>);
+    expect(again.container.querySelector('#app-sidebar [aria-label$=" unread"]')).toBeNull();
+  });
+
+  it("the Messages Pro row has a button opening one more window", () => {
     desktop();
     const open = vi.spyOn(window, "open").mockReturnValue(null);
-    const { container } = render(<AppShell>page</AppShell>);
-    const sidebar = container.querySelector("#app-sidebar") as HTMLElement;
-    expect(sidebar.querySelector('[aria-label="0 unread"]')).toHaveTextContent("0");
+    render(<AppShell>page</AppShell>);
     const extra = screen.getByRole("button", { name: "Open another Messages Pro window" });
     expect(extra.closest("a")).toBeNull();
     fireEvent.click(extra);

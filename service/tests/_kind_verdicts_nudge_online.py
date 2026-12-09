@@ -14,25 +14,36 @@ from db.models import NudgeState
 from side_effect_gate import LIVE_CHECK_ENV
 
 VERDICTS = {
-    "fansly": {"nudge_online": {"run": "same",
+    "fansly": {"nudge_online": {"run": "same", "forced": "same",
                                 "incomplete": "gated:platform_lacks:subscribers:incomplete"},
                "nudge_online_fire": {"run": "same", "granted": "same"}},
-    "onlyfans": {"nudge_online": {"run": "same", "incomplete": "same"},
+    "onlyfans": {"nudge_online": {"run": "same", "forced": "same", "incomplete": "same"},
                  "nudge_online_fire": {"run": "same", "granted": "same"}},
-    "privacy": {"nudge_online": {"run": "gated:platform_lacks:send_message",
-                                 "incomplete": "gated:platform_lacks:send_message"},
+    "fanvue": {
+        "nudge_online": {
+            "run": "gated:not_built:iter_online_subscribers",
+            "forced": "gated:not_built:iter_online_subscribers",
+            "incomplete": "gated:not_built:iter_online_subscribers",
+        },
+        "nudge_online_fire": {"run": "same", "granted": "same"},
+    },
+    "privacy": {"nudge_online": {"run": "gated:platform_lacks:iter_online_subscribers",
+                                 "forced": "gated:platform_lacks:iter_online_subscribers",
+                                 "incomplete": "gated:platform_lacks:iter_online_subscribers"},
                 "nudge_online_fire": {"run": "gated:platform_lacks:send_message",
                                       "granted": "gated:platform_lacks:send_message"}},
 }
 
 _FIRE = {"fan_id": FAN, "with_image": False}
-PAYLOADS = {"nudge_online": {"run": {}, "incomplete": {}}, "nudge_online_fire": {"run": _FIRE, "granted": _FIRE}}
+PAYLOADS = {"nudge_online": {"run": {}, "forced": {"test_fan": int(FAN), "test_force": True}, "incomplete": {}}, "nudge_online_fire": {"run": _FIRE, "granted": _FIRE}}
 
 SAME_EFFECTS = {
-    "fansly": {"nudge_online": {"run": ("job:nudge_online_fire", "table:nudge_state")},
+    "fanvue": {"nudge_online_fire": dict.fromkeys(("run", "granted"), (
+        "POST /v1/chats/{uuid}/message", "table:chats", "table:messages", "table:nudge_state"))},
+    "fansly": {"nudge_online": dict.fromkeys(("run", "forced"), ("job:nudge_online_fire", "table:nudge_state")),
                "nudge_online_fire": dict.fromkeys(("run", "granted"), (
                    "POST /message", "table:chats", "table:messages", "table:nudge_state"))},
-    "onlyfans": {"nudge_online": dict.fromkeys(("run", "incomplete"), ("job:nudge_online_fire", "table:nudge_state")),
+    "onlyfans": {"nudge_online": dict.fromkeys(("run", "forced", "incomplete"), ("job:nudge_online_fire", "table:nudge_state")),
                  "nudge_online_fire": dict.fromkeys(("run", "granted"), (
                      "send_message", "table:chats", "table:messages", "table:nudge_state"))},
 }
@@ -63,7 +74,7 @@ async def hold_latch(aid: str, job_id: int) -> None:
                         .values(pending_job_id=job_id))
 
 
-SEEDS = {("nudge_online", b): _rows(_NUDGE_CFG, _seen(1, timedelta(days=1))) for b in ("run", "incomplete")} | {
+SEEDS = {("nudge_online", b): _rows(_NUDGE_CFG, _seen(1, timedelta(days=1))) for b in ("run", "forced", "incomplete")} | {
     ("nudge_online_fire", b): _rows(_NUDGE_CFG, _rule("nudge_online"), _seen(int(FAN), timedelta(0)))
     for b in ("run", "granted")}
 

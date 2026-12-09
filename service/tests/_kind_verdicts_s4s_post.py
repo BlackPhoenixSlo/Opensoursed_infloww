@@ -5,6 +5,9 @@ from _kind_verdict_seeds import _s4s
 VERDICTS = {
     "fansly": {"s4s_post": {"run": "same", "media": "gated:platform_lacks:create_post:media"}},
     "onlyfans": {"s4s_post": {"run": "same", "media": "same"}},
+    "fanvue": {
+        "s4s_post": {"run": "gated:not_built:unproven_kind", "media": "gated:not_built:unproven_kind"},
+    },
     "privacy": {"s4s_post": {"run": "gated:platform_lacks:create_post", "media": "gated:platform_lacks:create_post"}},
 }
 

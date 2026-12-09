@@ -212,6 +212,14 @@ services:
       # automatic promo creates. Unset = none here (test, shadow, demo and copied stacks).
       # After a failover run service/scripts/promo_keep_restamp.py --apply on the new box.
       PROMO_CREATE_HOST_ID: "${PROMO_CREATE_HOST_ID:-}"
+      # Fanvue grant keyring (ADR-0086); blank = unset, so the relay uses service/secrets/fanvue_token_key.
+      FANVUE_TOKEN_KEY: "${FANVUE_TOKEN_KEY:-}"
+      FANVUE_TOKEN_PREVIOUS_KEYS: "${FANVUE_TOKEN_PREVIOUS_KEYS:-}"
+      # Fanvue app (Connect with Fanvue). Keys may live in Setup › Keys instead; redirect list = the
+      # app's redirect URIs, comma-separated; unset = every link start is refused.
+      FANVUE_CLIENT_ID: "${FANVUE_CLIENT_ID:-}"
+      FANVUE_CLIENT_SECRET: "${FANVUE_CLIENT_SECRET:-}"
+      FANVUE_REDIRECT_URIS: "${FANVUE_REDIRECT_URIS:-}"
       # Setup › "Try Browserbase login" (service/remote_login.py). Unset = the
       # card's start call fails with "BROWSERBASE_API_KEY is not set".
       BROWSERBASE_API_KEY: "${BROWSERBASE_API_KEY:-}"

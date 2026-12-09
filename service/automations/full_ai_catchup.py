@@ -78,6 +78,7 @@ async def run_pass(account_id: str) -> dict | None:
     import account_health
     import chats_page
     import of_pacing
+    import read_flip
     import runtime_switches
 
     from automations import full_ai_live, full_ai_owner_io
@@ -92,13 +93,14 @@ async def run_pass(account_id: str) -> dict | None:
     if await account_health.is_session_dead(aid):
         return {"skipped": "session_dead"}
     client = await full_ai_live.catchup_client(aid)
+    fence = await read_flip.capture(aid)
     page = await of_pacing.walk(aid, SOURCE, lambda: asyncio.to_thread(
         chats_page.assemble_chats_page, client, limit=CHATS, offset=0, order="recent"))
     picks = waiting(page.rows, now)
     claimed = await full_ai_owner_io.claimed_ids(aid, [c["withUser"]["id"] for c in picks], client=client)
     picks = [c for c in picks if int(c["withUser"]["id"]) in claimed]
     picks.sort(key=lambda c: int(c["withUser"]["id"]))
-    _, missing, _ = await open_catchup.sync(aid, picks, SOURCE)
+    _, missing, _ = await open_catchup.sync(aid, picks, SOURCE, fence=fence)
     res = await full_ai_live.catchup_queue(
         aid, [int(c["withUser"]["id"]) for c in picks], max_age_s=MAX_AGE_S, cap=CHATS,
         late=set(missing), not_before=datetime.utcnow() + timedelta(seconds=SCRAPE_GRACE_S))

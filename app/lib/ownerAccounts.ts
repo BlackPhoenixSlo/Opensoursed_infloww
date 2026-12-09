@@ -11,6 +11,7 @@ export interface AccountsResp {
   accounts: RosterAccount[];
   active_account_id: string | null;
   watchers?: WatcherAccount[];
+  staleAccounts?: string[];
 }
 
 type CellRoster = AccountsResp & { cellRoster: { scope: string; answers: Record<string, AccountsResp> } };
@@ -39,7 +40,8 @@ async function cellsRoster(ctx?: QueryFunctionContext): Promise<AccountsResp> {
 
   function merge(results: CellResult<AccountsResp>[]): CellRoster {
     const answers = { ...prior };
-    for (const r of results) if (r.ok) answers[r.cell] = r.value;
+    const heard = new Set<string>();
+    for (const r of results) if (r.ok) { answers[r.cell] = r.value; heard.add(r.cell); }
     const granted = new Set(m.accounts.map((a) => a.account_id));
     const byId = new Map<string, RosterAccount>();
     const watchers = new Map<string, WatcherAccount>();
@@ -55,7 +57,8 @@ async function cellsRoster(ctx?: QueryFunctionContext): Promise<AccountsResp> {
         ...(!answers[a.cell] ? { rosterPending: true } : {}),
       });
     }
-    return { accounts: [...byId.values()], watchers: [...watchers.values()], active_account_id: active, cellRoster: { scope, answers } };
+    const staleAccounts = m.accounts.flatMap((a) => heard.has(a.cell) ? [] : [a.account_id]);
+    return { accounts: [...byId.values()], watchers: [...watchers.values()], active_account_id: active, staleAccounts, cellRoster: { scope, answers } };
   }
 }
 

@@ -212,6 +212,8 @@ def case_fan_refusal_stops_the_run():
 
 
 class _FanSelf:
+    account_id = "8800001"
+
     def __init__(self, send_media, chat_media=None, read_error=None, hash_hit=None):
         self.sent: list = []
         self.reads: list = []
@@ -251,6 +253,17 @@ def case_fan_send_polls_the_chat_for_the_id():
                                                      poll_interval_s=0)
     assert res["vault_id"] == 556 and res["still_transcoding"] is True, res
     assert s.reads[0]["before_id"] == 78, s.reads
+
+
+def case_fan_send_never_reads_id_plus_one_where_message_ids_are_not_adjacent():
+    import platforms
+    from unittest.mock import patch
+    s = _FanSelf([], chat_media=[{"id": 556}], hash_hit={"id": 558})
+    with patch.object(platforms, "for_account", lambda aid: platforms.FANVUE):
+        res = of_client.OFClient.materialize_via_message(
+            s, [{"processId": "p"}], 31337, dedupe_key="k", size=16, poll_interval_s=0)
+    assert s.reads == [], s.reads
+    assert res["vault_id"] == 558 and res["message_id"] == 77, res
 
 
 def case_fan_send_poll_is_bounded():

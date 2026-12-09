@@ -3,11 +3,16 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import Enum
 from types import ModuleType
+from typing import Any, Mapping
 
 import accounts
 import fansly_backend
+import fanvue_backend
 import privacy_backend
-from side_effect_gate import PLATFORM_LACKS_PREFIX, PLATFORM_UNKNOWN_PREFIX, refusal
+from automation_registry import canonical_kind
+from of_client import OFAPIError, OFDeniedError
+from side_effect_gate import (NOT_BUILT_PREFIX, PLATFORM_LACKS_PREFIX, PLATFORM_UNKNOWN_PREFIX, WRITE_REFUSED_STATUS,
+                              method_reason, refusal)
 
 
 class Lack(str, Enum):
@@ -44,15 +49,47 @@ class Platform:
     bind_login_proxy: bool = True
     list_page: int | None = None
     confirms_empty_active_roster: bool = False
+    absence_ends_subscription: bool = False
     retry_unconfirmed_list_adds: bool = False
     mass_walk_flags_need_walk: bool = False
     manual_mass_fan_hold: bool = False
+    open_kinds: frozenset[str] | None = None
+    refusal_detail_is_reason: bool = False
+    dead_session_probe: bool = True
+    creator_id_is_uuid: bool = False
+    caches_vault_reads: bool = True
+    serves_insights: bool = False
+    claimers_gated_by_count: bool = True
+    relinks_sales_by_price: bool = True
+    hooks_once_per_message: bool = False
+    unread_follows_api: bool = False
+    send_reads_chat: bool = False
+    consent_relink: bool = False
+    fenced_delete: bool = False
+    binds_op_body: bool = False
+    own_list_audience: bool = False
+    unsends_mass_by_record: bool = False
+    adjacent_message_ids: bool = True
+    lacks_live_window: bool = False
+    counts_folder_adds: bool = False
+    floors_refresh: bool = False
+    poller_sweeps_chats: bool = False
+    names_unreadable_folder: bool = False
+    restricts_chats: bool = True
+    pins_lead_wall: bool = False
+    promo_create_replaces: bool = False
+    strict_promo_terms: bool = False
+    spend_from_ledger: bool = False
     pushes_fan_nickname: bool = False
     usd_ledger: bool = True
     lang: str = "en"
     of_word_list: bool = True
     prompt_label: str = "OnlyFans"
     offplatform_rivals: bool = False
+
+    @property
+    def allowlists_kinds(self) -> bool:
+        return self.open_kinds is not None
 
     @property
     def list_member_limit(self) -> int | None:
@@ -87,12 +124,35 @@ FANSLY = Platform("fansly", "Fansly", fansly_backend.SESSION_FILENAME, fansly_ba
                   list_page=fansly_backend.Shim.LIST_PAGE, confirms_empty_active_roster=True,
                   retry_unconfirmed_list_adds=True, mass_walk_flags_need_walk=True,
                   manual_mass_fan_hold=True)
+FANVUE = Platform("fanvue", "Fanvue", fanvue_backend.SESSION_FILENAME, fanvue_backend,
+                  frozenset(Lack) - {Lack.NEAR_SCHEDULE_MEDIA, Lack.PURCHASE_LINKAGE, Lack.REFERRALS,
+                                    Lack.TIP_LEDGER, Lack.THREAD_PEEK}, login="",
+                  bind_login_proxy=False, free_follow=False, list_page=fanvue_backend.Shim.LIST_PAGE,
+                  confirms_empty_active_roster=False, absence_ends_subscription=True, retry_unconfirmed_list_adds=True,
+                  mass_walk_flags_need_walk=True, manual_mass_fan_hold=True, names_unreadable_folder=True,
+                  open_kinds=frozenset({"scheduled_send", "full_ai_chat", "unsend_messages",
+                                        "send_mass_message", "smart_list_sync", "apply_profiles",
+                                        "auto_follow", "scrape_chats", "scrape_fan", "s4s_check",
+                                        "nudge_online",
+                                        "welcome_chatter_for_info", "birthday_message", "send_followup",
+                                        "nudge_online_fire", "reply_mass_funnel", "promo_reactivate", "autoreply",
+                                        "priority_mass", "send_welcome", "purchase_followup", "customs_watch",
+                                        "expiry_message", "expired_message", "resubscribe_message"}),
+                  refusal_detail_is_reason=True, dead_session_probe=False, creator_id_is_uuid=True,
+                  caches_vault_reads=False, serves_insights=True, claimers_gated_by_count=False,
+                  relinks_sales_by_price=False, hooks_once_per_message=True,
+                  unread_follows_api=True, send_reads_chat=True, consent_relink=True,
+                  fenced_delete=True, binds_op_body=True, own_list_audience=True,
+                  unsends_mass_by_record=True, adjacent_message_ids=False, lacks_live_window=True,
+                  counts_folder_adds=True, floors_refresh=True, poller_sweeps_chats=True, restricts_chats=False,
+                  pins_lead_wall=True, promo_create_replaces=True,
+                  strict_promo_terms=True, spend_from_ledger=True)
 PRIVACY = Platform("privacy", "privacy.com.br", privacy_backend.SESSION_FILENAME, privacy_backend,
                    frozenset(Lack), login="remote_login_privacy", bind_login_proxy=False,
                    usd_ledger=False, lang="pt", of_word_list=False, prompt_label="privacy.com.br",
                    offplatform_rivals=True)
 
-ALL: tuple[Platform, ...] = (ONLYFANS, FANSLY, PRIVACY)
+ALL: tuple[Platform, ...] = (ONLYFANS, FANSLY, FANVUE, PRIVACY)
 KEYS: tuple[str, ...] = tuple(p.key for p in ALL)
 SESSION_FILES: tuple[str, ...] = tuple(p.session_file for p in ALL)
 
@@ -132,6 +192,48 @@ def unknown_refusal(aid: str) -> str | None:
     return unknown_reason(p.key) if isinstance(p, UnknownPlatform) else None
 
 
+UNPROVEN_KIND = f"{NOT_BUILT_PREFIX}unproven_kind"
+
+
+KIND_NEEDS: dict[str, str] = {"auto_follow": "follow_user", "s4s_check": "get_post",
+                              "nudge_online": "iter_online_subscribers"}
+WALL_KIND_NEEDS: dict[str, str] = {"auto_posts": "create_post", "auto_stories": "post_story_from_url"}
+
+
+def kind_refusal(aid: str, kind: str) -> str | None:
+    kind = canonical_kind(kind)
+    p = for_account(aid)
+    needs = lacks_reason(aid, KIND_NEEDS[kind]) if kind in KIND_NEEDS else None
+    if not p.allowlists_kinds:
+        return needs
+    if kind in WALL_KIND_NEEDS and (reason := lacks_reason(aid, WALL_KIND_NEEDS[kind])):
+        return reason
+    if kind not in p.open_kinds:
+        return UNPROVEN_KIND
+    return needs
+
+
+def job_refusal(aid: str, kind: str) -> str | None:
+    return unknown_refusal(aid) or kind_refusal(aid, kind)
+
+
+SWEEP_LACKS: dict[str, Lack] = {"purchase_followup": Lack.PURCHASE_LINKAGE, "customs_watch": Lack.TIP_LEDGER,
+                                "expiry_message": Lack.RENEWAL_STATE, "expired_message": Lack.LAPSE_DETECTION,
+                                "resubscribe_message": Lack.RETURN_DETECTION}
+
+
+def sweep_refusal(aid: str, kind: str) -> str | None:
+    if reason := job_refusal(aid, kind):
+        return reason
+    lack = SWEEP_LACKS.get(canonical_kind(kind))
+    return lack_refusal(aid, lack) if lack is not None and for_account(aid).allowlists_kinds else None
+
+
+def renewal_withheld(aid: str) -> bool:
+    hook = getattr(for_account(aid).backend, "renewal_withheld", None)
+    return bool(hook and hook(aid))
+
+
 def usd_ledger(aid: str) -> bool:
     return for_account(aid).usd_ledger
 
@@ -157,9 +259,52 @@ def refusal_for_account(aid: str, name: str) -> str | None:
 
 def lacks_reason(aid: str, name: str) -> str | None:
     if reason := refusal_for_account(aid, name):
-        return reason if reason.startswith(PLATFORM_UNKNOWN_PREFIX) else f"{PLATFORM_LACKS_PREFIX}{name}"
+        backend = for_account(aid).backend
+        return reason if reason.startswith(PLATFORM_UNKNOWN_PREFIX) or backend is None else method_reason(backend.Shim, name)
     return None
 
 
 def backends() -> tuple[ModuleType, ...]:
     return tuple(p.backend for p in ALL if p.backend is not None)
+
+
+def backend_errors(backend: ModuleType) -> tuple[type[Exception], ...]:
+    return getattr(backend, "ERRORS", (backend.APIError,))
+
+
+API_ERRORS: tuple[type[Exception], ...] = (OFAPIError, *(cls for b in backends() for cls in backend_errors(b)))
+PRE_SEND_REFUSALS: tuple[type[Exception], ...] = tuple(
+    cls for b in backends() for cls in getattr(b, "PRE_SEND_REFUSALS", ()))
+
+
+def promo_terms_refusal(account_id: str, terms: Mapping[str, Any]) -> str | None:
+    check = getattr(for_account(account_id).backend, "promo_terms_refusal", None)
+    return check(terms) if check else None
+
+
+def pre_send_refused(exc: BaseException) -> bool:
+    return isinstance(exc, PRE_SEND_REFUSALS) or any(
+        hook(exc) for backend in backends() if (hook := getattr(backend, "pre_send_refused", None)))
+
+
+def set_admission_priority(account_id: str, workload: str):
+    admit = getattr(for_account(account_id).backend, "set_admission_priority", None)
+    return admit(workload) if admit else None
+
+
+def rejected_write(exc: BaseException) -> tuple[str, float | None] | None:
+    return next((hit for b in backends() if hasattr(b, "rejected") and (hit := b.rejected(exc))), None)
+
+
+def shapes_own_error(exc: BaseException) -> ModuleType | None:
+    return next((b for b in backends() if hasattr(b, "http_error") and isinstance(exc, backend_errors(b))), None)
+
+
+def _of_status(exc: BaseException) -> int | None:
+    return getattr(getattr(exc, "response", None), "status_code", None) if isinstance(exc, OFAPIError) else None
+
+
+def write_refused(exc: BaseException) -> bool:
+    if any(b.write_refused(exc) for b in backends()):
+        return True
+    return not isinstance(exc, OFDeniedError) and _of_status(exc) in WRITE_REFUSED_STATUS

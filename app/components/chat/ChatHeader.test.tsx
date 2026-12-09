@@ -1,9 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
-const platform = vi.hoisted(() => ({ current: "onlyfans" as "onlyfans" | "fansly" | "privacy" }));
+const platform = vi.hoisted(() => ({ current: "onlyfans" as "onlyfans" | "fansly" | "fanvue" | "privacy" | "unknown" | null, show: false }));
 vi.mock("@/hooks/useCan", async () => {
   const { can } = await import("@/lib/platform");
+  const { capabilityPresentation } = await import("@/lib/capabilityPresentation");
   const useCan = (_: unknown, cap: Parameters<typeof can>[1]) => can(platform.current, cap);
-  return { useCan, useCanOrFallback: useCan, useAccountPlatform: () => platform.current };
+  return {
+    useCan,
+    useCanOrFallback: useCan,
+    useCapability: (_: unknown, cap: Parameters<typeof can>[1]) =>
+      platform.show ? { mode: "show" } : platform.current ? capabilityPresentation(platform.current, cap) : { mode: "hide", kind: "unknown", reason: "" },
+    useAccountPlatform: (id: string | null | undefined) => (id ? platform.current : null),
+  };
 });
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -50,6 +57,7 @@ import { makeTestQueryClient, renderWithProviders } from "@/test-utils";
 import { MP } from "@/lib/messagesPro";
 import { CHAT_MUTE, ChatHeader } from "./ChatHeader";
 import { NOT_WIRED } from "./NotWired";
+import { setPlatform } from "@/lib/platform";
 
 const ACCOUNT_ID = "100000001";
 const FAN_ID = 200000001;
@@ -125,27 +133,131 @@ afterEach(() => {
   vi.unstubAllGlobals();
   confirm.mockRestore();
   platform.current = "onlyfans";
+  platform.show = false;
   for (const fn of windowListeners.splice(0)) window.removeEventListener("keydown", fn);
 });
 
+describe("ChatHeader grey controls by Platform", () => {
+  it.each([
+    ["fansly", {
+      find: "Fansly has no in-thread message search", restrict: "Fansly has no restrict",
+      block: "Fansly can block but not unblock from this app yet", offers: "Fansly has no per-fan subscription discount",
+    }],
+    ["fanvue", {
+      find: "Fanvue has no in-thread message search", restrict: "Fanvue has no restrict",
+      block: "Not yet checked on Fanvue", offers: "Not yet checked on Fanvue",
+    }],
+  ] as const)("%s: Find, Restrict, Block and Special offers stay on screen, greyed with the reason; a tap shows it; nothing fires", async (p, why) => {
+    platform.current = p;
+    const user = userEvent.setup();
+    renderHeader();
+    const find = screen.getByRole("button", { name: /Find/ });
+    expect(find).toHaveAttribute("aria-disabled", "true");
+    expect(find).toHaveAttribute("title", why.find);
+    await user.click(find);
+    expect(screen.getByText(why.find)).toHaveAttribute("role", "status");
+    expect(find).not.toHaveAttribute("aria-expanded");
+
+    const kebab = await openKebab(user);
+    const restrict = within(kebab).getByRole("button", { name: /Restrict/ });
+    const block = within(kebab).getByRole("button", { name: /Block/ });
+    expect([restrict, block].map((b) => [b.getAttribute("aria-disabled"), b.getAttribute("title")]))
+      .toEqual([["true", why.restrict], ["true", why.block]]);
+    expect([restrict, block].map((b) => b.getAttribute("data-oi-reason"))).toEqual(["platform_lacks:restrict", "not_built:block"]);
+    await user.click(restrict);
+    expect(within(kebab).getByText(why.restrict)).toHaveAttribute("role", "status");
+    expect(screen.queryByText(why.find)).toBeNull();
+    await user.click(block);
+    expect(within(kebab).getByText(why.block)).toHaveAttribute("role", "status");
+    expect(within(kebab).queryByText(why.restrict)).toBeNull();
+    expect(confirm).not.toHaveBeenCalled();
+    await user.keyboard("{Escape}");
+
+    await user.click(screen.getByTitle("Avatar menu"));
+    const avatar = await screen.findByRole("menu", { name: "Avatar menu" });
+    const offers = within(avatar).getByRole("button", { name: /Special offers/ });
+    expect(offers).toBeDisabled();
+    expect(offers).toHaveAttribute("title", why.offers);
+    await user.click(offers);
+    expect(within(avatar).getByRole("button", { name: /Special offers/ })).toBe(offers);
+    expect(relayGet.mock.calls.some(([path]) => String(path).includes("paid") || String(path).includes("/me"))).toBe(false);
+    expect([relayPost, relayDelete].map((f) => f.mock.calls.length)).toEqual([0, 0]);
+  });
+
+  it("onlyfans: Find, Restrict, Block and Special offers are live", async () => {
+    const user = userEvent.setup();
+    renderHeader();
+    expect(screen.getByRole("button", { name: /Find/ })).toBeEnabled();
+    expect(screen.getByRole("button", { name: /Find/ })).toHaveAttribute("title", "Search this conversation");
+    const kebab = await openKebab(user);
+    for (const b of [within(kebab).getByRole("button", { name: /Restrict/ }), within(kebab).getByRole("button", { name: /Block/ })]) {
+      expect(b).toBeEnabled();
+      expect(b).not.toHaveAttribute("title");
+    }
+  });
+});
+
+describe("ChatHeader chat delete and hide by Platform", () => {
+  it.each([
+    ["fansly", "Fansly has no chat delete"],
+    ["fanvue", "Fanvue has no chat delete"],
+  ] as const)("%s: Hide chats and Delete conversation stay on screen, disabled, with the reason; nothing fires", async (p, why) => {
+    platform.current = p;
+    const user = userEvent.setup();
+    renderHeader();
+    const kebab = await openKebab(user);
+    const rows = [/Hide chats$/, /Delete conversation$/].map((name) => within(kebab).getByRole("button", { name }));
+    expect(rows.map((b) => [b.getAttribute("aria-disabled"), b.getAttribute("title")])).toEqual([["true", why], ["true", why]]);
+    for (const b of rows) await user.click(b);
+    expect(within(kebab).getAllByRole("status").at(-1)).toHaveTextContent(why);
+    expect(confirm).not.toHaveBeenCalled();
+    expect([relayPost, relayDelete].map((f) => f.mock.calls.length)).toEqual([0, 0]);
+  });
+
+  it("onlyfans: Hide chats hides and Delete conversation asks first", async () => {
+    const user = userEvent.setup();
+    renderHeader();
+    const kebab = await openKebab(user);
+    const hide = within(kebab).getByRole("button", { name: /Hide chats$/ });
+    const del = within(kebab).getByRole("button", { name: /Delete conversation$/ });
+    for (const b of [hide, del]) {
+      expect(b).toBeEnabled();
+      expect(b).not.toHaveAttribute("title");
+    }
+    await user.click(del);
+    expect(confirm).toHaveBeenCalledTimes(1);
+    await user.click(hide);
+    await waitFor(() => expect(relayPost).toHaveBeenCalledWith(`/api/of/v2/chats/${FAN_ID}/hide`, undefined, { accountId: ACCOUNT_ID }));
+  });
+});
+
 describe("ChatHeader on a Creator whose Platform lacks the Capabilities", () => {
-  it.each(["fansly", "privacy"] as const)("%s renders no Gallery, Find, Restrict, Block, Mark as unread, Special offers or Add to lists", async (p) => {
+  it.each(["fansly", "privacy"] as const)("%s renders no Gallery, Mark as unread or Add to lists", async (p) => {
     platform.current = p;
     const user = userEvent.setup();
     renderHeader();
     expect(screen.queryByRole("button", { name: /Gallery/ })).toBeNull();
-    expect(screen.queryByRole("button", { name: /Find/ })).toBeNull();
 
-    const kebab = await openKebab(user);
-    expect(within(kebab).queryByRole("button", { name: /Restrict|Block/ })).toBeNull();
+    await openKebab(user);
     await user.click(extrasRow());
     expect(within(submenu()!).queryByRole("button", { name: "Mark as unread" })).toBeNull();
     await user.keyboard("{Escape}{Escape}");
 
     await user.click(screen.getByTitle("Avatar menu"));
     const avatar = await screen.findByRole("menu", { name: "Avatar menu" });
-    expect(within(avatar).queryByRole("button", { name: /Special offers/ })).toBeNull();
     expect(within(avatar).queryByRole("button", { name: "Add to lists ▸" })).toBeNull();
+  });
+});
+
+describe("ChatHeader on a Fanvue Creator", () => {
+  it("offers Mark as unread and makes the shared mark-as-read DELETE", async () => {
+    platform.current = "fanvue";
+    const user = userEvent.setup();
+    renderHeader();
+    const box = await openExtras(user);
+    await user.click(within(box).getByRole("button", { name: "Mark as unread" }));
+    await waitFor(() => expect(relayDelete).toHaveBeenCalledWith(
+      `/api/of/v2/chats/${FAN_ID}/mark-as-read`, { accountId: ACCOUNT_ID }));
   });
 });
 
@@ -659,13 +771,14 @@ describe("ChatHeader", () => {
       expect(within(sheet).queryByText(/upstream 502/)).not.toBeInTheDocument();
     });
 
-    it('star and pin are Not wired: aria-disabled, titled "not wired: <excuse>", a click shows the excuse and calls no relay route', async () => {
+    it("star and pin are Not wired: aria-disabled, titled with the excuse, code in data-oi-reason, a click shows the excuse and calls no relay route", async () => {
       const user = userEvent.setup();
       renderHeader();
-      for (const [name, why] of [["Priority", NOT_WIRED.priority], ["Pinned chat", NOT_WIRED.pin]] as const) {
+      for (const [name, why, code] of [["Priority", NOT_WIRED.priority, "not_built:priority"], ["Pinned chat", NOT_WIRED.pin, "not_built:pin"]] as const) {
         const button = screen.getByRole("button", { name });
         expect(button).toHaveAttribute("aria-disabled", "true");
-        expect(button).toHaveAttribute("title", `not wired: ${why}`);
+        expect(button).toHaveAttribute("title", why);
+        expect(button).toHaveAttribute("data-oi-reason", code);
         const gets = relayGet.mock.calls.length;
         await user.click(button);
         expect(screen.getByText(why)).toHaveAttribute("role", "status");
@@ -673,6 +786,54 @@ describe("ChatHeader", () => {
       }
       expect(relayPost).not.toHaveBeenCalled();
       expect(relayDelete).not.toHaveBeenCalled();
+    });
+
+    it("the Priority note opens from the star's left edge so it stays on a 390 px phone", async () => {
+      const user = userEvent.setup();
+      renderHeader();
+      await user.click(screen.getByRole("button", { name: "Priority" }));
+      expect(screen.getByRole("status")).toHaveClass("left-0");
+      expect(screen.getByRole("status")).not.toHaveClass("-translate-x-1/2");
+    });
+
+    it("on a Fanvue Creator the Pinned chat excuse names Fanvue, not OnlyFans", async () => {
+      platform.current = "fanvue";
+      const user = userEvent.setup();
+      renderHeader();
+      const button = screen.getByRole("button", { name: "Pinned chat" });
+      expect(button.getAttribute("title")).toMatch(/route to Fanvue/);
+      await user.click(button);
+      expect(screen.getByRole("status")).toHaveTextContent("Pinning a chat needs a route to Fanvue we don't have");
+      expect(screen.getByRole("status")).not.toHaveTextContent("OnlyFans");
+    });
+
+    it.each([["fanvue", "fanvue"], ["unresolved row, Fanvue sidebar", null]] as const)(
+      "%s: Priority and Pinned chat name Fanvue, never OnlyFans", async (_n, p) => {
+        platform.current = p;
+        setPlatform("fanvue");
+        try {
+          const user = userEvent.setup();
+          renderHeader();
+          for (const [name, text] of [["Priority", "Starring a fan needs a route to Fanvue"], ["Pinned chat", "Pinning a chat needs a route to Fanvue"]] as const) {
+            const button = screen.getByRole("button", { name });
+            expect(button.getAttribute("title")).toContain(text);
+            expect(button.getAttribute("title")).not.toContain("OnlyFans");
+            await user.click(button);
+            expect(screen.getByRole("status")).toHaveTextContent(text);
+            expect(screen.getByRole("status")).not.toHaveTextContent("OnlyFans");
+          }
+        } finally {
+          setPlatform("onlyfans");
+        }
+      });
+
+    it("an unresolved row on the OnlyFans sidebar keeps the OnlyFans copy", () => {
+      platform.current = null;
+      renderHeader();
+      expect(screen.getByRole("button", { name: "Priority" })).toHaveAttribute("title", NOT_WIRED.priority);
+      expect(screen.getByRole("button", { name: "Priority" })).toHaveAttribute("data-oi-reason", "not_built:priority");
+      expect(screen.getByRole("button", { name: "Pinned chat" })).toHaveAttribute("title", NOT_WIRED.pin);
+      expect(screen.getByRole("button", { name: "Pinned chat" })).toHaveAttribute("data-oi-reason", "not_built:pin");
     });
 
     it("a mute that succeeds is a mutation keyed [CHAT_MUTE, account, fan] in the query client's cache", async () => {
@@ -983,5 +1144,91 @@ describe("ChatHeader", () => {
       expect(await within(menu).findByText("✗ Could not copy the chat link")).toBeInTheDocument();
       expect(within(menu).queryByText(/write refused|Chat link copied/)).toBeNull();
     });
+  });
+});
+
+describe("ChatActionsMenu names the Creator's Platform (ticket 71)", () => {
+  let writeText: MockInstance<Clipboard["writeText"]> | undefined;
+  afterEach(() => writeText?.mockRestore());
+
+  it.each([
+    ["onlyfans", "OnlyFans", "https://onlyfans.com/fixturefanone"],
+    ["fansly", "Fansly", "https://fansly.com/fixturefanone"],
+    ["fanvue", "Fanvue", "https://fanvue.com/fixturefanone"],
+  ] as const)("%s: restrict, block and delete confirmations and status lines say %s; Copy profile link writes %s", async (p, label, url) => {
+    platform.current = p;
+    platform.show = true;
+    const user = userEvent.setup();
+    serve({ [`/api/of/v2/users/${FAN_ID}`]: { id: FAN_ID } });
+    relayPost.mockResolvedValue({ hidden: true });
+    confirm.mockReturnValue(true);
+    writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+    renderHeader();
+    const menu = await openKebab(user);
+
+    await user.click(within(menu).getByRole("button", { name: /Restrict$/ }));
+    expect(await within(menu).findByText(`✓ restricted on ${label} · chat hidden`)).toBeInTheDocument();
+    await user.click(within(menu).getByRole("button", { name: /\bBlock$/ }));
+    expect(await within(menu).findByText(`✓ Blocked on ${label}`)).toBeInTheDocument();
+    await user.click(within(menu).getByRole("button", { name: /Delete conversation$/ }));
+    await waitFor(() => expect(relayDelete).toHaveBeenCalledTimes(1));
+    expect(confirm.mock.calls.map(([q]) => q)).toEqual([
+      `Restrict this Fan on ${label}? The chat is hidden, and the Fan is sent nothing.`,
+      `Block this Fan on ${label}?`,
+      `Delete conversation? This clears the messages on ${label} and cannot be undone.`,
+    ]);
+
+    await user.click(within(menu).getByRole("button", { name: /Copy profile link$/ }));
+    expect(writeText).toHaveBeenLastCalledWith(url);
+    expect(await within(menu).findByText(/Profile link copied/)).toBeInTheDocument();
+  });
+
+  it.each([["onlyfans", "OnlyFans"], ["fansly", "Fansly"], ["fanvue", "Fanvue"]] as const)("%s: Lift restrict and Unblock ask and report with %s", async (p, label) => {
+    platform.current = p;
+    platform.show = true;
+    const user = userEvent.setup();
+    serve({ [`/api/of/v2/users/${FAN_ID}`]: { id: FAN_ID, isRestricted: true, isBlocked: true } });
+    confirm.mockReturnValue(true);
+    renderHeader();
+    const menu = await openKebab(user);
+    await user.click(await within(menu).findByRole("button", { name: /Lift restrict$/ }));
+    expect(await within(menu).findByText(`✓ ${label} restrict lifted`)).toBeInTheDocument();
+    await user.click(await within(menu).findByRole("button", { name: /Unblock$/ }));
+    expect(await within(menu).findByText(`✓ Unblocked on ${label}`)).toBeInTheDocument();
+    expect(confirm.mock.calls.map(([q]) => q)).toEqual([`Lift this Fan's restrict on ${label}?`, `Unblock this Fan on ${label}?`]);
+  });
+
+  it.each([["unresolved", null], ["unregistered", "unknown"]] as const)("while the Creator's Platform is %s, Copy profile link is disabled and Delete names no Platform", async (_n, p) => {
+    platform.current = p;
+    platform.show = true;
+    const user = userEvent.setup();
+    serve();
+    writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+    renderHeader();
+    const menu = await openKebab(user);
+    const link = within(menu).getByRole("button", { name: /Copy profile link$/ });
+    expect(link).toBeDisabled();
+    await user.click(link);
+    expect(writeText).not.toHaveBeenCalled();
+    await user.click(within(menu).getByRole("button", { name: /Delete conversation$/ }));
+    expect(confirm).toHaveBeenCalledWith("Delete conversation? This clears the messages on the Creator's platform and cannot be undone.");
+  });
+
+  it("while the Creator's Platform is unresolved, Lift restrict and Unblock still read as sentences", async () => {
+    platform.current = null;
+    platform.show = true;
+    const user = userEvent.setup();
+    serve({ [`/api/of/v2/users/${FAN_ID}`]: { id: FAN_ID, isRestricted: true, isBlocked: true } });
+    confirm.mockReturnValue(true);
+    renderHeader();
+    const menu = await openKebab(user);
+    await user.click(await within(menu).findByRole("button", { name: /Lift restrict$/ }));
+    expect(await within(menu).findByText("✓ Restrict lifted")).toBeInTheDocument();
+    await user.click(await within(menu).findByRole("button", { name: /Unblock$/ }));
+    expect(await within(menu).findByText("✓ Unblocked on the Creator's platform")).toBeInTheDocument();
+    expect(confirm.mock.calls.map(([q]) => q)).toEqual([
+      "Lift this Fan's restrict on the Creator's platform?",
+      "Unblock this Fan on the Creator's platform?",
+    ]);
   });
 });

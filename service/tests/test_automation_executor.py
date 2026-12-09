@@ -1486,6 +1486,30 @@ async def case_scrape_fansly_keeps_both_ends():
     assert hist.history_deferred_at is None and hist.last_message_id == 150
 
 
+async def case_scrape_reports_no_gap_between_consecutive_id_aliases_on_fanvue():
+    from automations import scrape_chats as sc
+    aid = "acc_long"
+    await _seed_account(aid)
+    aliases = [(1_764_000_000_000 + i) * 1000 for i in range(1, 21)]
+    real = (ax.account_registry.get_platform, sc._PAGE_SLEEP_S)
+    sc._PAGE_SLEEP_S = 0
+    try:
+        for fan, key, want in ((5920, "onlyfans", (aliases[-1], aliases[9], aliases[10])),
+                               (5921, "fanvue", (aliases[-1], None, None))):
+            ax.account_registry.get_platform = lambda account_id, key=key: key
+            await _read_chat(aid, fan)
+            msgs = [_of_msg(mid, i % 2 == 0, f"m{i}", f"2026-06-08T00:00:{i:02d}+00:00", fan_id=fan)
+                    for i, mid in enumerate(aliases, 1)]
+            fake = PagedFakeClient(fan, msgs)
+            await sc._scrape_one_chat(aid, OWN_ID, fake, fan, None, page_size=10, max_pages=2,
+                                      recent_cap=10, oldest_cap=10)
+            assert {o for o, _b, _off in fake.calls} == {"desc", "asc"}, (key, fake.calls)
+            assert await _gap(aid, fan) == want, (key, await _gap(aid, fan))
+            assert await _stored_ids(aid, fan) == aliases, key
+    finally:
+        ax.account_registry.get_platform, sc._PAGE_SLEEP_S = real
+
+
 async def case_scrape_short_unread_chat_is_read_whole_and_not_deferred():
     aid, fan = "acc_peek", 5895
     fake = PeekRecordingClient(fan, _fan_msgs(fan, 10), unread=2)
@@ -2705,6 +2729,7 @@ _harness.run(
     case_scrape_dm_after_the_sweep_list_defers,
     case_scrape_click_mid_scrape_stays_read,
     case_scrape_fansly_keeps_both_ends,
+    case_scrape_reports_no_gap_between_consecutive_id_aliases_on_fanvue,
     case_scrape_short_unread_chat_is_read_whole_and_not_deferred,
     case_history_deferred_at_self_heals_on_init_db,
     case_fan_lease_acquire_block_steal,

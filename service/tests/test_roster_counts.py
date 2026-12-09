@@ -145,13 +145,13 @@ async def case_reconcile_pulls_of_read_state_into_local():
                         "text": "ttyl", "createdAt": "2026-06-21T12:06:00+00:00"},
     }]
 
-    n = await reconcile_chats_from_of(AID2, of_payload[:2])
+    n = await reconcile_chats_from_of(AID2, of_payload[:2], None)
     assert n == 2, n
     async with get_session() as s:
         assert (await s.get(Chat, (AID2, 10))).unread_count == 0, "OF-read chat zeroed"
         assert (await s.get(Chat, (AID2, 11))).unread_count == 2, "OF-unread mirrored"
 
-    await reconcile_chats_from_of(AID_NUM, of_for_num)
+    await reconcile_chats_from_of(AID_NUM, of_for_num, None)
     async with get_session() as s:
         ch = await s.get(Chat, (AID_NUM, 12))
         assert ch.unread_count == 0 and ch.last_message_id == 1201, ch.last_message_id
@@ -179,8 +179,8 @@ async def case_reconcile_runs_in_the_of_writer_never_backwards():
     of_writer.start()
     try:
         assert of_writer.running()
-        n = await asyncio.gather(reconcile_chats_from_of(A, page(20, 2001, 3)),
-                                 reconcile_chats_from_of(B, page(21, 2101, 1)))
+        n = await asyncio.gather(reconcile_chats_from_of(A, page(20, 2001, 3), None),
+                                 reconcile_chats_from_of(B, page(21, 2101, 1), None))
         assert n == [1, 1], n
     finally:
         await of_writer.stop()

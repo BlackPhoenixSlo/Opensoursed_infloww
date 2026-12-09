@@ -331,11 +331,11 @@ async def _link_ppv_message(
     )
     if msg is None:
         return False
-    _apply_link(tx, msg, occurred_at, stamp_paid=stamp_paid)
+    apply_purchase_link(tx, msg, occurred_at, stamp_paid=stamp_paid)
     return True
 
 
-def _apply_link(tx: Any, msg: Message, occurred_at: datetime, *,
+def apply_purchase_link(tx: Any, msg: Message, occurred_at: datetime, *,
                 stamp_paid: bool) -> None:
     """Point `tx` at `msg`; with `stamp_paid`, also mark `msg` paid at `occurred_at`."""
     if stamp_paid:
@@ -564,7 +564,9 @@ async def relink_orphan_ppvs(
     q = q.limit(limit)
 
     async with get_session() as s:
-        rows = (await s.execute(q)).all()
+        page = (await s.execute(q)).all()
+        by_price = {aid: platforms.for_account(aid).relinks_sales_by_price for aid in {r[1] for r in page}}
+        rows = [r for r in page if by_price[r[1]]]
         dry = await _relink_pass(s, rows, dry_run=True, stamp_paid=stamp_paid)
     outcomes, journal = dry["outcomes"], dry["journal"]
     if not dry_run and journal:
@@ -583,8 +585,8 @@ async def relink_orphan_ppvs(
     counts = Counter(outcomes.values())
     stats.update({k: counts[k] for k in _RELINK_OUTCOMES}, examined=len(rows), journal=journal)
 
-    if len(rows) == limit and not newest_first and rows:
-        last = rows[-1]
+    if len(page) == limit and not newest_first and page:
+        last = page[-1]
         stats["next_after"] = (last.occurred_at.isoformat(), int(last.id))
     return stats
 
@@ -629,7 +631,7 @@ async def _relink_pass(s, rows, *, dry_run: bool, stamp_paid: bool) -> dict[str,
         else:
             try:
                 async with s.begin_nested():
-                    _apply_link(tx, msg, occ, stamp_paid=stamp_paid)
+                    apply_purchase_link(tx, msg, occ, stamp_paid=stamp_paid)
                     await s.flush()
             except IntegrityError:
                 outcomes[tx_id] = "conflict_skipped"
@@ -712,7 +714,7 @@ async def ledger_txn(label: str = "ledger"):
     """One ledger write transaction: `of_writer.immediate()` (BEGIN IMMEDIATE,
     the lock up front) with an ORM session on its connection, its writes
     labelled `label` in write_telemetry (`ledger`: the page writer;
-    `ledger-relink`: the relink sweep; `ledger-chargebacks`: the disputes poll).
+    `ledger-relink`: relink sweep; `ledger-chargebacks`: disputes; `ledger-fanvue`: Fanvue lane).
     Flushed on success; the COMMIT / ROLLBACK is immediate()'s."""
     with write_telemetry.writer(label):
         async with of_writer.immediate() as conn:
@@ -1362,9 +1364,9 @@ async def run_one_tick(account_id: str, *, mode: str = "refresh") -> dict:
         async with _tick_locks[account_id]:
             r = await backend.revenue_tick(account_id)
         # The seam is where the translation to OF's tick dict belongs: `pages`
-        # and `rows_patched` are OF-ledger concepts the Fansly lane has no
-        # honest value for, and the clock is held here.
-        return _tick_result(t0, inserted=r.rows_inserted, error=r.error)
+        # is an OF-ledger concept no Backend lane has an honest value for, and
+        # the clock is held here.
+        return _tick_result(t0, inserted=r.rows_inserted, patched=r.rows_patched, error=r.error)
     lock = _tick_locks[account_id]
     async with lock:
         t0 = time.monotonic()

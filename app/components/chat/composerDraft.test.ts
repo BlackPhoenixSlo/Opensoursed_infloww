@@ -23,6 +23,7 @@ const run = (s: ComposerDraft, ...as: DraftAction[]) => as.reduce(composerDraft,
 const NOW = new Date("2026-10-29T12:00:00").getTime();
 const LATER = "2026-10-29T13:00";
 const EARLIER = "2026-10-29T11:00";
+const ABLE = { lockedText: true, taggedUsers: true } as const;
 const ctx = (over: Partial<SendCtx> = {}): SendCtx => ({
   text: "hey", chatCanSend: true, uploading: false, uploadFailed: false, now: NOW, ...over,
 });
@@ -79,7 +80,7 @@ describe("composerDraft", () => {
   it("sent clears lockedText, so the next PPV is not text-locked (it used to leak)", () => {
     const next = run(FULL, { type: "sent" }, { type: "setPrice", raw: "5" });
     expect(next.lockedText).toBe(false);
-    expect(buildSendArgs(next, { text: "again", now: NOW }).lockedText).toBe(false);
+    expect(buildSendArgs(next, { text: "again", now: NOW, caps: ABLE }).lockedText).toBe(false);
   });
 
   it("restore puts the pre-send snapshot back, lockedText and the Script step included", () => {
@@ -223,7 +224,39 @@ describe("buildSendArgs", () => {
     ["Timed delay wins over the schedule", { scheduleOpen: true, scheduleAt: LATER }, { delayMinutes: 5 },
       { text: "hey", scheduledAt: new Date(NOW + 5 * 60_000).toISOString() }],
   ])("%s", (_name, over, opts, want) => {
-    expect(buildSendArgs(draft(over), { text: "hey", now: NOW, ...opts })).toEqual(want);
+    expect(buildSendArgs(draft(over), { text: "hey", now: NOW, caps: ABLE, ...opts })).toEqual(want);
+  });
+
+  const lockedTagged = draft({
+    price: "12", lockedText: true, attached: [media(1), media(2)], previewCount: 1,
+    taggedCreators: [tag(7)], pickedGifs: [gif("g1")],
+  });
+  it.each<[string, { lockedText: boolean; taggedUsers: boolean }, ReturnType<typeof buildSendArgs>]>([
+    ["able: lock and tags kept", ABLE,
+      { text: "hey", price: 12, lockedText: true, previews: [1], attached: [media(1), media(2)], taggedUsers: [7], giphyId: "g1" }],
+    ["no locked text: price, previews, media, tags and the GIF stay, lock dropped", { lockedText: false, taggedUsers: true },
+      { text: "hey", price: 12, previews: [1], attached: [media(1), media(2)], taggedUsers: [7], giphyId: "g1" }],
+    ["no tagged users: tags dropped, lock kept", { lockedText: true, taggedUsers: false },
+      { text: "hey", price: 12, lockedText: true, previews: [1], attached: [media(1), media(2)], giphyId: "g1" }],
+    ["neither: a priced message with previews and the GIF id", { lockedText: false, taggedUsers: false },
+      { text: "hey", price: 12, previews: [1], attached: [media(1), media(2)], giphyId: "g1" }],
+  ])("caps: %s", (_n, caps, want) => {
+    expect(buildSendArgs(lockedTagged, { text: "hey", now: NOW, caps })).toEqual(want);
+  });
+
+  it("a lacked field is dropped from a scheduled send too, and the draft object is left as is", () => {
+    const d = draft({ price: "9", lockedText: true, taggedCreators: [tag(3)], scheduleOpen: true, scheduleAt: LATER });
+    const args = buildSendArgs(d, { text: "hey", now: NOW, caps: { lockedText: false, taggedUsers: false } });
+    expect(args).toEqual({ text: "hey", price: 9, scheduledAt: new Date(LATER).toISOString() });
+    expect([d.lockedText, d.taggedCreators]).toEqual([true, [tag(3)]]);
+    expect(buildSendArgs(d, { text: "hey", now: NOW, caps: ABLE })).toMatchObject({ lockedText: true, taggedUsers: [3] });
+  });
+
+  it.each([ABLE, { lockedText: false, taggedUsers: false }])("a GIF id is kept on send and schedule whatever the caps (%o)", (caps) => {
+    const d = draft({ pickedGifs: [gif("g1"), gif("g2")] });
+    expect(buildSendArgs(d, { text: "", now: NOW, caps })).toEqual({ text: "", giphyId: "g1" });
+    expect(buildSendArgs({ ...d, scheduleOpen: true, scheduleAt: LATER }, { text: "", now: NOW, caps }))
+      .toEqual({ text: "", giphyId: "g1", scheduledAt: new Date(LATER).toISOString() });
   });
 });
 
@@ -243,7 +276,7 @@ describe("buildSendArgs: the Script link (savedReplyId)", () => {
   const picked = (over: Partial<PickedTemplate>) =>
     run(EMPTY_DRAFT, { type: "pickTemplate", t: tpl(over), allowRich: false });
   const link = (d: ComposerDraft, opts: { delayMinutes?: number } = {}) =>
-    buildSendArgs(d, { text: "hey", now: NOW, ...opts }).savedReplyId;
+    buildSendArgs(d, { text: "hey", now: NOW, caps: ABLE, ...opts }).savedReplyId;
   it.each<[string, ComposerDraft, { delayMinutes?: number }, number | undefined]>([
     ["a picked Script", picked({ replyId: 7 }), {}, 7],
     ["a Sequence Option", picked({ replyId: 8, scriptId: "Promo", scriptStep: 2 }), {}, 8],
@@ -333,7 +366,7 @@ describe("a formatted script's markup (rich)", () => {
     ["OF formatted sends markup", false, HTML],
     ["plainOnly (Fansly, a translation) sends plain", true, "Hey babe"],
   ])("buildSendArgs: %s", (_n, plainOnly, want) =>
-    expect(buildSendArgs(draft({ rich: R }), { text: "Hey babe", now: NOW, plainOnly }).text).toBe(want));
+    expect(buildSendArgs(draft({ rich: R }), { text: "Hey babe", now: NOW, plainOnly, caps: ABLE }).text).toBe(want));
 
   const d = draft({ rich: { html: HTML, plain: "Hey babe" } });
   it.each<[string, string, string | null]>([
@@ -342,7 +375,7 @@ describe("a formatted script's markup (rich)", () => {
     ["edited falls back to plain", "Hey babe!", null],
   ])("send: %s", (_n, text, want) => {
     expect(richText(d, text)).toBe(want);
-    expect(buildSendArgs(d, { text, now: NOW }).text).toBe(want ?? text);
+    expect(buildSendArgs(d, { text, now: NOW, caps: ABLE }).text).toBe(want ?? text);
   });
   it("no rich on a typed message", () => expect(richText(EMPTY_DRAFT, "x")).toBeNull());
   it("a draft holding a script's markup is not empty", () => expect(isEmptyDraft(d)).toBe(false));

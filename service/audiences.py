@@ -18,9 +18,10 @@ from db.models import (
 import of_pacing
 import of_paging
 import platforms
+from relay_shim import ListGone
 from send_tripwire import CellHeld
 from fans import _NON_REVENUE_STATUSES
-from side_effect_gate import PLATFORM_LACKS_PREFIX
+from side_effect_gate import PLATFORM_LACKS_PREFIX, REFUSAL_PREFIXES
 
 log = logging.getLogger("of-relay.audiences")
 
@@ -266,7 +267,7 @@ def audience_refusal(account_id: str, user_lists, excluded) -> str | None:
     names = {str(n).strip().lower() for g in (user_lists, excluded) for n in (g or ())}
     if "following" not in names:
         return None
-    return f"{PLATFORM_LACKS_PREFIX}following" if platforms.refusal_for_account(account_id, "following") else None
+    return platforms.lacks_reason(account_id, "following")
 
 
 async def _read_list_members(client, names: list[str], what: str, *, account_id: str) -> set[int]:
@@ -532,10 +533,10 @@ LIST_INCOMPLETE = f"{PLATFORM_LACKS_PREFIX}list_users_in:incomplete"
 
 
 def lacks_reason(e: Exception) -> str | None:
-    if isinstance(e, of_paging.ListGone):
+    if isinstance(e, ListGone):
         return f"{PLATFORM_LACKS_PREFIX}list_users_in:unknown_list"
     reason = getattr(e, "reason", None)
-    return reason if isinstance(reason, str) and reason.startswith(PLATFORM_LACKS_PREFIX) else None
+    return reason if isinstance(reason, str) and reason.startswith(REFUSAL_PREFIXES) else None
 
 
 def _crawl_until_cut(crawls, one_page: bool) -> tuple[list[set[int]], list[str]]:

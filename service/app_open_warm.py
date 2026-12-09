@@ -18,6 +18,7 @@ import transaction_ingest
 import view_lease
 from env_knob import env_float
 from fastapi import HTTPException
+from side_effect_gate import REFUSAL_PREFIXES
 
 log = logging.getLogger("of-relay.app_open_warm")
 
@@ -186,8 +187,11 @@ async def _run(aid: str, job: _Job, label: str) -> bool:
         raise
     except HTTPException as exc:
         log.info("app_open_warm_skipped account=%s proxy=%s status=%s", aid, label, exc.status_code)
-    except Exception:
-        log.warning("app_open_warm_failed account=%s proxy=%s", aid, label, exc_info=True)
+    except Exception as exc:
+        if isinstance(reason := getattr(exc, "reason", None), str) and reason.startswith(REFUSAL_PREFIXES):
+            log.info("app_open_warm_refused account=%s proxy=%s reason=%s", aid, label, reason)
+        else:
+            log.warning("app_open_warm_failed account=%s proxy=%s", aid, label, exc_info=True)
     finally:
         _pending.discard(aid)
         (_warmed_at if ok else _failed_at)[aid] = _clock()

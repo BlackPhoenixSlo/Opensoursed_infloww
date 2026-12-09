@@ -8,6 +8,15 @@ export function sameUserId(
   return String(a) === String(b);
 }
 
+export function unconfirmedIds<T extends FanId>(
+  out: Record<string, FanId[]> | null | undefined,
+  listId: string,
+  ids: readonly T[],
+): T[] | null {
+  const echoed = out?.[listId];
+  return Array.isArray(echoed) ? ids.filter((u) => !echoed.some((e) => sameUserId(e, u))) : null;
+}
+
 export function compareFanIds(a: FanId | null | undefined, b: FanId | null | undefined): number {
   // Ids are opaque, no leading zeros: length-first then lexical equals numeric order; never subtract (strings give NaN).
   const sa = a == null ? "" : String(a);

@@ -57,7 +57,7 @@ _FAN_FACING_KINDS: tuple[str, ...] = (
     "welcome_chatter_for_info",
 )
 
-_DEAD_TX_STATUSES = ("chargedback", "refund_pending")
+_DEAD_TX_STATUSES = ("chargedback", "refunded", "refund_pending")
 
 _FULL_AI_KIND = "full_ai_chat"
 _JOB_STATUSES = ("pending", "running", "done", "error", "cancelled")

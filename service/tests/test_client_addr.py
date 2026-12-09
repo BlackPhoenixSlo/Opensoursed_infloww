@@ -159,8 +159,8 @@ def case_a_relay_answer_without_its_own_cache_header_is_no_store():
         assert r.headers.get("cache-control") == "no-store", (path, r.status_code, dict(r.headers))
     import img_api
     url = "https://cdn2.onlyfans.com/files/e/ee/edge/source.jpg?Signature=e"
-    img_api._img_cache_write(url, "image/jpeg", b"x")
-    assert img_api._serve_if_cached(url, "HIT").headers["cache-control"].startswith("private, max-age=604800")
+    img_api._img_cache_write(url, "image/jpeg", b"x", "acct-edge")
+    assert img_api._serve_if_cached(url, "HIT", "acct-edge").headers["cache-control"].startswith("private, max-age=604800")
 
 
 _harness.run()

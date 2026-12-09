@@ -8,6 +8,7 @@ import { useActionAllowed } from "@/components/shell/useGrantedPages";
 import { useAccounts } from "@/hooks/useAccounts";
 import { useAllChatFolders } from "@/hooks/useChatFolders";
 import { isUnreadChat } from "@/lib/chatUnread";
+import { unconfirmedIds, type FanId } from "@/lib/fanId";
 import { accountPlatform, copyPlatformName, type AccountPlatform } from "@/lib/platform";
 import { relay, type AccountMeta, type OFChatItem } from "@/lib/relay";
 import { MP } from "@/lib/messagesPro";
@@ -84,11 +85,17 @@ export function FanListBulkBar({
   const addToList = (listId: string, name: string) => run(async () => {
     if (!listsAccountId) return;
     try {
-      await relay.post("/api/of/v2/lists/users", { [listId]: picked.map((c) => c.withUser.id) }, { accountId: listsAccountId });
+      const out = await relay.post<Record<string, FanId[]> | null>(
+        "/api/of/v2/lists/users", { [listId]: picked.map((c) => c.withUser.id) }, { accountId: listsAccountId });
       qc.invalidateQueries({ queryKey: ["chat-folders", listsAccountId] });
       qc.invalidateQueries({ queryKey: ["fan-lists", listsAccountId] });
       qc.invalidateQueries({ queryKey: ["chats"] });
-      flash(true, `Added ${plural(count, "Fan")} to "${name}"`);
+      const unconfirmed = unconfirmedIds(out, listId, picked.map((c) => c.withUser.id)) ?? [];
+      const missed = picked.filter((c) => unconfirmed.includes(c.withUser.id));
+      if (missed.length > 0) onPickOnly(missed);
+      flash(missed.length === 0, missed.length === 0
+        ? `Added ${plural(count, "Fan")} to "${name}"`
+        : `Added ${count - missed.length} of ${count} to "${name}"; ${missed.length} not confirmed, still selected`);
     } catch (e) {
       flash(false, (e as Error).message || "Couldn't add to that list");
     }

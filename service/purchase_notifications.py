@@ -222,7 +222,7 @@ async def _broadcast_purchase(account_id: str, p: dict[str, Any]) -> bool:
     return reached > 0
 
 
-async def _announce_vault_history(account_id: str, fan_id: int) -> None:
+async def announce_vault_history(account_id: str, fan_id: int) -> None:
     try:
         from events import broadcast as _sse_broadcast, js_safe_id
         await _sse_broadcast({
@@ -277,7 +277,7 @@ async def _apply_chat(account_id: str, n: Any, out: dict[str, int],
         price_cents=parsed["amount_cents"], context="notif_chat")
     out["stamped"] += stamped
     if stamped:
-        await _announce_vault_history(account_id, parsed["fan_id"])
+        await announce_vault_history(account_id, parsed["fan_id"])
     if key.notif_id is not None and (
         flipped or stamped
         or await _message_paid(account_id, parsed["fan_id"],
@@ -303,7 +303,7 @@ async def _apply_post(account_id: str, client: Any, n: Any,
         context="notif_post")
     out["stamped"] += res["stamped"]
     if res["stamped"]:
-        await _announce_vault_history(account_id, post["fan_id"])
+        await announce_vault_history(account_id, post["fan_id"])
     if key.notif_id is not None and res["resolved"]:
         _remember(_DONE_NOTIFS, key)
 

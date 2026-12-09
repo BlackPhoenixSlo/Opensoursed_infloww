@@ -51,14 +51,15 @@ def case_edit_post_route_forwards_every_field():
     async def _not_paid(_req, _price):
         return None
 
-    orig = server._get_client, server._refuse_paid_post_on_paid_page
+    orig = server._get_client, server._refuse_paid_post_on_paid_page, server._resolve_account_id
     server._get_client = lambda: _Fake()
+    server._resolve_account_id = lambda _req: "of-edit"
     server._refuse_paid_post_on_paid_page = _not_paid
     try:
         body = server._CreatePostBody(text="Synthetic post", media_files=[11], posted_at=AT, label_ids=[3])
         out = asyncio.run(server.of_save_queued_post(55, None, body))
     finally:
-        server._get_client, server._refuse_paid_post_on_paid_page = orig
+        server._get_client, server._refuse_paid_post_on_paid_page, server._resolve_account_id = orig
     assert out == {"id": 55}, out
     (post_id, text, kw), = calls
     assert (post_id, text) == (55, "Synthetic post")

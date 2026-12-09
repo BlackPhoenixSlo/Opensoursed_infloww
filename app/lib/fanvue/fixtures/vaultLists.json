@@ -1,0 +1,29 @@
+{
+  "list": [
+    {
+      "id": 700000000400001,
+      "type": "custom",
+      "name": "Beach day",
+      "hasMedia": true
+    },
+    {
+      "id": 700000000400002,
+      "type": "custom",
+      "name": "Behind the scenes",
+      "hasMedia": true
+    },
+    {
+      "id": 700000000400003,
+      "type": "custom",
+      "name": "Outfits",
+      "hasMedia": true
+    },
+    {
+      "id": 700000000400004,
+      "type": "custom",
+      "name": "Best sellers",
+      "hasMedia": true
+    }
+  ],
+  "hasMore": false
+}

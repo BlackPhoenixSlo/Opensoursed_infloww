@@ -3,10 +3,11 @@ import { describe, expect, it } from "vitest";
 import type { PickedTemplate } from "@/components/chat/TemplatePicker";
 import type { FanOutResult } from "@/components/compose/fanOut";
 import {
-  buildPostBody, initPostForm, postComposerReducer, postFieldAction, postPrice, validatePost,
+  buildPostBody, initPostForm, postComposerReducer, postFieldAction, postPrice, postsRefusal, validatePost,
   type PostAction, type PostForm,
 } from "@/components/compose/postComposerReducer";
 import type { VaultMedia } from "@/lib/relay";
+import { CAPABILITY_HIDDEN_UNRESOLVED, CAPS_PENDING_REASON, accountPresentation } from "@/lib/capabilityPresentation";
 
 const run = (s: PostForm, ...actions: PostAction[]) => actions.reduce(postComposerReducer, s);
 const media = (id: number) => ({ id, type: "photo" }) as VaultMedia;
@@ -141,7 +142,37 @@ describe("validatePost — the one check (button, mutation)", () => {
     ["6501 plain characters", { text: "x".repeat(6501) }, 2, false, "Text is over 6500 characters"],
     ["6500 formatted characters fit", { text: `<p><em>${"x".repeat(6500)}</em></p>` }, 2, false, null],
   ])("%s", (_n, over, broadcastCount, paidPage, want) => {
-    expect(validatePost(form(over), { broadcastCount, paidPage })).toBe(want);
+    expect(validatePost(form(over), { broadcastCount, paidPage, postsRefusal: null })).toBe(want);
+  });
+});
+
+describe("postsRefusal — a Creator that can't post holds the Post button with the screen reason", () => {
+  const FV = "Not yet checked on Fanvue";
+  const row = (platform: string) => ({ platform, live_check: [] });
+  const single = (platform: string) => accountPresentation(row(platform), "posts");
+  it.each<[string, Partial<PostForm>, ReturnType<typeof single>, ReturnType<typeof row>[], string | null]>([
+    ["OnlyFans Creator", {}, single("onlyfans"), [], null],
+    ["Fansly Creator keeps posts", {}, single("fansly"), [], null],
+    ["Fanvue Creator", {}, single("fanvue"), [], FV],
+    ["unresolved Creator holds while it loads", {}, CAPABILITY_HIDDEN_UNRESOLVED, [], CAPS_PENDING_REASON],
+    ["no Creator picked: Pick an account wins", { accountId: null }, single("fanvue"), [], null],
+    ["all models, all Fanvue", { allModels: true, accountId: null }, single("onlyfans"), [row("fanvue"), row("fanvue")], FV],
+    ["all models, one can post: the rest are skipped", { allModels: true, accountId: null }, single("fanvue"), [row("fanvue"), row("fansly")], null],
+    ["all models, none included: noTargets wins", { allModels: true, accountId: null }, single("fanvue"), [], null],
+  ])("%s", (_n, over, p, included, want) => {
+    expect(postsRefusal(form(over), p, included)).toBe(want);
+  });
+
+  it.each<[string, Partial<PostForm>, number, string]>([
+    ["single Creator", {}, 2, FV],
+    ["all models outranks no-targets", { allModels: true, accountId: null }, 0, FV],
+  ])("validatePost returns the refusal first: %s", (_n, over, broadcastCount, want) => {
+    expect(validatePost(form({ ...over, text: "" }), { broadcastCount, paidPage: false, postsRefusal: want })).toBe(want);
+  });
+
+  it("Pick an account still outranks the refusal", () => {
+    const f = form({ accountId: null });
+    expect(validatePost(f, { broadcastCount: 2, paidPage: false, postsRefusal: postsRefusal(f, single("fanvue"), []) })).toBe("Pick an account");
   });
 });
 
@@ -184,7 +215,7 @@ describe("buildPostBody — the one body", () => {
     ["price typed before the page was known", form({ price: "9", previewCount: 1, attached: [media(4)] })],
   ])("subscription page, %s → valid and free; a normal page keeps the price", (_n, f) => {
     expect(f.price).not.toBe("");
-    expect(validatePost(f, { broadcastCount: 2, paidPage: true })).toBeNull();
+    expect(validatePost(f, { broadcastCount: 2, paidPage: true, postsRefusal: null })).toBeNull();
     expect(buildPostBody(f, true)).toMatchObject({ price: 0 });
     expect(buildPostBody(f, true)).not.toHaveProperty("previews");
     expect(buildPostBody(f, false).price).toBeGreaterThan(0);

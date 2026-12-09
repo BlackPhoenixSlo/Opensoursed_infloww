@@ -1,7 +1,7 @@
 "use client";
 
 
-import { useLayoutEffect, useRef, type HTMLAttributes, type RefObject } from "react";
+import { useCallback, useLayoutEffect, useRef, useState, type HTMLAttributes, type RefObject } from "react";
 import { ArrowUpDown, EyeOff, Plus, UserX } from "lucide-react";
 
 import { CreatorPlatformBadge } from "@/components/shell/PlatformSwitcher";
@@ -30,6 +30,25 @@ import { stripLayout, TAB_MAX_PX, useStripWidth, type Density } from "./stripLay
 const G = MP.creatorTabs;
 const O = MP.ours.CreatorTabs;
 const DROP_MARK = { before: O.dropMarkBefore, after: O.dropMarkAfter } as const;
+const MORE_FADE = "[mask-image:linear-gradient(to_right,#000_calc(100%_-_3rem),transparent)]";
+
+function useMoreToRight(count: number) {
+  const ref = useRef<HTMLDivElement | null>(null);
+  const [more, setMore] = useState(false);
+  const measure = useCallback(() => {
+    const el = ref.current;
+    if (el) setMore(el.scrollLeft < el.scrollWidth - el.clientWidth - 1);
+  }, []);
+  useLayoutEffect(() => {
+    measure();
+    const el = ref.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [measure, count]);
+  return { ref, more, measure };
+}
 
 function creatorWindowHref(accountId: string): string {
   return `/messages-pro?account=${encodeURIComponent(accountId)}`;
@@ -58,8 +77,8 @@ export function CreatorTabs({ twoRows }: { twoRows: boolean }) {
   const { scope, setScope } = useScope();
   const { warm, hoverThen, clearHover } = useCreatorWarmUp();
   const activeId = scope.kind === "model" ? scope.accountId : null;
-  const stripRef = useRef<HTMLDivElement | null>(null);
-  const { density, rows, columns } = stripLayout(useStripWidth(stripRef), open.length, twoRows);
+  const strip = useMoreToRight(open.length);
+  const { density, rows, columns } = stripLayout(useStripWidth(strip.ref), open.length, twoRows);
 
   const tabRefs = useRef(new Map<string, HTMLButtonElement>());
   const addRef = useRef<HTMLButtonElement | null>(null);
@@ -105,12 +124,16 @@ export function CreatorTabs({ twoRows }: { twoRows: boolean }) {
         <AddCreator open={open} closed={store.closed} addRef={addRef} onPick={reopenTab} />
         <SortTabs sort={sort} onSort={setSort} />
       </div>
-      <div ref={stripRef} role="tablist" aria-label="Creator tabs" data-density={density} data-rows={rows}
+      <div ref={strip.ref} role="tablist" aria-label="Creator tabs" data-density={density} data-rows={rows}
+        data-more={strip.more || undefined}
+        onScroll={strip.measure}
+        onWheel={(e) => { if (e.deltaY && !e.deltaX) e.currentTarget.scrollLeft += e.deltaY; }}
         style={{
           flexBasis: open.length * TAB_MAX_PX,
           gridTemplateColumns: `repeat(${columns}, minmax(${CREATOR_TAB_DENSITY[density].track}, ${TAB_MAX_PX}px))`,
         }}
-        className={cn(G.strip, "grid items-end grow-0 shrink min-w-0 overflow-x-auto no-scrollbar", rows === 2 && O.twoRowStrip)}
+        className={cn(G.strip, "relative grid items-end grow-0 shrink min-w-0 overflow-x-auto no-scrollbar",
+          rows === 2 && O.twoRowStrip, strip.more && MORE_FADE)}
       >
         {open.map((a, idx) => {
           const from = drag.draggingIndex;

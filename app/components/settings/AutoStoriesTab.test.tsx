@@ -19,6 +19,12 @@ vi.mock("@/hooks/useAccounts", async (importOriginal) => {
     useAccounts: () => ({ isLoading: false }),
   };
 });
+const rowLoading = vi.hoisted(() => ({ on: false }));
+vi.mock("@/hooks/useAccountRow", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/hooks/useAccountRow")>();
+  const useAccountRow = (id: string | null) => (rowLoading.on ? undefined : id ? creators.list.find((a) => a.id === id) ?? null : null);
+  return { ...actual, useAccountRow, useAccountCan: (id: string | null, cap: never) => actual.rowCan(useAccountRow(id) as never, cap) };
+});
 vi.mock("@/hooks/useVaultMedia", () => ({
   useVaultListsRevalidated: () => ({ isLoading: false, isFetching: false, refresh: vi.fn(), data: { list: [{ id: 5, name: "Teasers", photosCount: 3 }] } }),
 }));
@@ -29,6 +35,7 @@ import { AgentBridgeProvider, createAgentBridge } from "@/components/assistant/a
 import { DO_FLOWS } from "@/components/assistant/doFlows";
 import { relay } from "@/lib/relay";
 import { renderWithProviders } from "@/test-utils";
+import { CAPS_PENDING_REASON } from "@/lib/capabilityPresentation";
 
 const get = relay.get as unknown as Mock;
 const patch = relay.patch as unknown as Mock;
@@ -257,6 +264,121 @@ describe("Auto Story on the help bot's agent bridge (D13)", () => {
     await act(async () => { res = await editor.save(); });
     expect(res).toMatchObject({ ok: false, reason: expect.stringContaining("already set up") });
     expect(post).not.toHaveBeenCalled();
+  });
+});
+
+describe("Auto Story on a Creator without stories", () => {
+  const post = () => relay.post as unknown as Mock;
+  const as = (platform: string) => { creators.list = [{ ...creators.list[0], platform } as typeof creators.list[0]]; };
+  afterEach(() => {
+    rowLoading.on = false;
+    creators.list = [{ id: "acc-a", nickname: "Creator A", has_session: true }];
+  });
+
+  it("while the Creator's platform loads, the switch keeps its value but Save, the switch and Run now hold", async () => {
+    rowLoading.on = true;
+    mockRules([RULE]);
+    renderWithProviders(<AutoStoriesTab />);
+    await seeded();
+    const bar = screen.getByRole("banner");
+    const sw = within(bar).getByRole("switch", { name: "Auto Story" });
+    expect(sw).toHaveAttribute("aria-checked", "true");
+    for (const el of [sw, within(bar).getByRole("button", { name: "Save" })]) {
+      expect(el).toHaveAttribute("aria-disabled", "true");
+      expect(el).toHaveAttribute("title", CAPS_PENDING_REASON);
+      expect(el).toHaveAttribute("data-oi-reason", "caps_pending:stories");
+      fireEvent.click(el);
+    }
+    fireEvent.click(within(bar).getByRole("button", { name: "More actions" }));
+    expect(screen.getByRole("menuitem", { name: "Run now" })).toHaveAttribute("aria-disabled", "true");
+    expect(patch).not.toHaveBeenCalled();
+    expect(post()).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["fansly", "Fansly has no stories", "platform_lacks:stories"],
+    ["fanvue", "Not yet checked on Fanvue", "not_built:stories"],
+  ])("%s: a paused rule's switch, Run now and Save grey with %j + code and fire nothing", async (platform, reason, code) => {
+    as(platform);
+    mockRules([{ ...RULE, is_enabled: false }]);
+    renderWithProviders(<AutoStoriesTab />);
+    await seeded();
+    const bar = screen.getByRole("banner");
+    const sw = within(bar).getByRole("switch", { name: "Auto Story" });
+    await waitFor(() => expect(sw).toHaveAttribute("title", reason));
+    expect(sw).toHaveAttribute("aria-disabled", "true");
+    expect(sw).toHaveAttribute("data-oi-reason", code);
+    fireEvent.click(sw);
+    expect(screen.getByRole("status")).toHaveTextContent(reason);
+    expect(sw).toHaveAttribute("aria-checked", "false");
+    fireEvent.click(within(bar).getByRole("button", { name: "More actions" }));
+    const run = screen.getByRole("menuitem", { name: "Run now" });
+    expect(run).toHaveAttribute("aria-disabled", "true");
+    expect(run).toHaveAttribute("title", reason);
+    expect(run).toHaveAttribute("data-oi-reason", code);
+    fireEvent.click(run);
+    expect(screen.getByRole("status")).toHaveTextContent(reason);
+    const save = within(bar).getByRole("button", { name: "Save" });
+    expect(save).toHaveAttribute("aria-disabled", "true");
+    expect(save).toHaveAttribute("data-oi-reason", code);
+    fireEvent.click(save);
+    expect(screen.getByRole("status")).toHaveTextContent(reason);
+    expect(patch).not.toHaveBeenCalled();
+    expect(post()).not.toHaveBeenCalled();
+    expect(del).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["fansly", "Fansly has no stories"],
+    ["fanvue", "Not yet checked on Fanvue"],
+  ])("%s, no rule yet: the switch shows off and Save greys with %j; nothing is created", async (platform, reason) => {
+    as(platform);
+    mockRules([]);
+    renderWithProviders(<AutoStoriesTab />);
+    const bar = screen.getByRole("banner");
+    const sw = within(bar).getByRole("switch", { name: "Auto Story" });
+    await waitFor(() => expect(sw).toHaveAttribute("title", reason));
+    expect(sw).toHaveAttribute("aria-disabled", "true");
+    expect(sw).toHaveAttribute("aria-checked", "false");
+    fireEvent.click(screen.getByRole("combobox", { name: "Vault folder" }));
+    fireEvent.click(screen.getByRole("option", { name: /Teasers/ }));
+    const save = within(bar).getByRole("button", { name: "Save" });
+    expect(save).toHaveAttribute("title", reason);
+    fireEvent.click(save);
+    expect(screen.getByRole("status")).toHaveTextContent(reason);
+    expect(screen.queryByText(/Pick a vault folder/)).toBeNull();
+    expect(post()).not.toHaveBeenCalled();
+  });
+
+  it("Fanvue: an enabled rule can still be switched off", async () => {
+    as("fanvue");
+    mockRules([RULE]);
+    renderWithProviders(<AutoStoriesTab />);
+    await seeded();
+    const sw = within(screen.getByRole("banner")).getByRole("switch", { name: "Auto Story" });
+    await waitFor(() => expect(sw).not.toBeDisabled());
+    fireEvent.click(sw);
+    await waitFor(() => expect(patch).toHaveBeenCalledWith("/admin/automation-rules/7", { is_enabled: false }, { cellAccountId: "acc-a" }));
+    expect(sw).toHaveAttribute("aria-disabled", "true");
+    expect(sw).toHaveAttribute("title", "Not yet checked on Fanvue");
+  });
+
+  it("OnlyFans: the switch and Run now carry no reason", async () => {
+    as("onlyfans");
+    mockRules([{ ...RULE, is_enabled: false }]);
+    renderWithProviders(<AutoStoriesTab />);
+    await seeded();
+    const bar = screen.getByRole("banner");
+    const sw = within(bar).getByRole("switch", { name: "Auto Story" });
+    await waitFor(() => expect(sw).not.toBeDisabled());
+    expect(sw).not.toHaveAttribute("title");
+    expect(sw).not.toHaveAttribute("data-oi-reason");
+    expect(within(bar).getByRole("button", { name: "Save" })).not.toHaveAttribute("aria-disabled");
+    fireEvent.click(within(bar).getByRole("button", { name: "More actions" }));
+    const run = screen.getByRole("menuitem", { name: "Run now" });
+    expect(run).not.toBeDisabled();
+    expect(run).not.toHaveAttribute("aria-disabled");
+    expect(run).not.toHaveAttribute("data-oi-reason");
   });
 });
 

@@ -254,8 +254,7 @@ async def case_scheduled_resubmit_uses_one_wire_op():
             if fallback:
                 platform = SimpleNamespace(
                     lacks={server.platforms.Lack.SERVER_SCHEDULE},
-                    backend=SimpleNamespace(check_sendable=lambda **_: None,
-                                            Shim=SimpleNamespace(send_refusal=lambda _: None, send_message=lambda **_: None)))
+                    backend=SimpleNamespace(check_sendable=lambda **_: None, Shim=SimpleNamespace(send_refusal=lambda _: None, send_message=lambda *_a, **_k: None)))
                 with patch.object(server.platforms, "for_account", return_value=platform):
                     for _ in range(2):
                         await server.of_schedule_message(fan, req, server._ScheduleMessageBody(text="once", scheduled_date=at))
@@ -269,6 +268,28 @@ async def case_scheduled_resubmit_uses_one_wire_op():
             assert await ax.run_once(cell.AID, "scheduled_send", job_only=True) == {
                 "status": "skipped", "reason": "no_job"}
         assert len(http.accepts) == 1, (fallback, http.calls)
+
+
+async def case_an_of_native_schedule_keeps_lax_ids_and_its_pre_gif_claim_digest():
+    import send_ops
+    import server
+    from types import SimpleNamespace
+
+    cell = _send_kill_cell
+    await cell._seed()
+    seen = []
+
+    def dispatch(*args, **_kw):
+        seen.append(args[5])
+        return SimpleNamespace(result={})
+
+    body = server._ScheduleMessageBody.model_validate({"text": "t", "scheduled_date": "2000-01-01T12:00:00Z", "price": 5,
+                                                       "media_files": ["7", 8], "previews": ["7"]})
+    with patch.object(send_ops, "anchor", return_value="a"), patch.object(send_ops, "dispatch", dispatch):
+        await server.of_schedule_message(next(cell._fans), cell.request({"x-op-id": "gif-digest"}), body)
+    old = ("text", "scheduled_date", "price", "locked_text", "media_files", "previews", "tagged_users")
+    assert (body.media_files, body.previews) == ([7, 8], [7])
+    assert seen == [send_ops.digest({k: getattr(body, k) for k in old})], seen
 
 
 async def case_cancelled_schedule_resubmit_cannot_deliver():
@@ -290,8 +311,7 @@ async def case_cancelled_schedule_resubmit_cannot_deliver():
             if fallback:
                 platform = SimpleNamespace(
                     lacks={server.platforms.Lack.SERVER_SCHEDULE},
-                    backend=SimpleNamespace(check_sendable=lambda **_: None,
-                                            Shim=SimpleNamespace(send_refusal=lambda _: None, send_message=lambda **_: None)))
+                    backend=SimpleNamespace(check_sendable=lambda **_: None, Shim=SimpleNamespace(send_refusal=lambda _: None, send_message=lambda *_a, **_k: None)))
                 with patch.object(server.platforms, "for_account", return_value=platform):
                     first, second = await asyncio.gather(*(server.of_schedule_message(
                         fan, req, server._ScheduleMessageBody(text="once", scheduled_date=at)) for _ in range(2)))
@@ -506,7 +526,8 @@ if __name__ == "__main__":
                  case_async_update_probe_waits_for_the_durable_marker, case_na_snapshot_tracks_new_account_tables,
                  case_cell_mode_composer_send_goes_out_once, case_cell_mode_closing_ppv_goes_out_once,
                  case_cell_mode_manual_sends_go_out_once, case_cell_mode_lapsed_permit_writes_paused,
-                 case_scheduled_resubmit_uses_one_wire_op, case_cancelled_schedule_resubmit_cannot_deliver,
+                 case_scheduled_resubmit_uses_one_wire_op, case_an_of_native_schedule_keeps_lax_ids_and_its_pre_gif_claim_digest,
+                 case_cancelled_schedule_resubmit_cannot_deliver,
                  case_resubmit_after_cancel_schedules_again,
                  case_cancelled_wire_and_stale_claim_are_held,
                  case_explicit_broadcast_excludes_held_fan, case_paid_online_broadcast_excludes_held_fan,

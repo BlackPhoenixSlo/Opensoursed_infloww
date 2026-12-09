@@ -47,6 +47,8 @@ PUBLIC = {
     "/share/{key}/data": ("public", "share", "share link; the Front door sends it to Control, which proxies to the Cell "
                                             "holding the key"),
     "/img/by-hash/{h}": ("cell_local", "none", "content-addressed image cache on this Relay"),
+    "/webhooks/fanvue": ("closed", "none", "Fanvue webhook deliveries land on a single-box Relay only; the signed "
+                                           "body names its Creator by uuid, with no Cell routing yet"),
 }
 EXPLICIT_TARGET = {
     "DELETE /admin/proxies/{label}": "removes a proxy from the explicitly selected Relay",
@@ -113,6 +115,7 @@ JOBS = {
     "shared-refresher": ("model", "db", "per-Creator shared fetch refresher"),
     "badge-reads": ("model", "registry", "per-Creator unread badge"),
     "full-ai-catchup-boot": ("model", "db", "per-Creator Full AI catch-up after boot"),
+    "fanvue-webhook-replay": ("model", "db", "per-Creator Fanvue webhook replay after boot; single-box Relay only"),
     "vault-collect": ("model", "registry", "per-Creator vault collect"),
     "link-figures-prewarm": ("model", "registry", "per-Creator link figures"),
     "proxy-health-probe": ("cell_local", "none", "probes this Relay's proxies"),

@@ -19,8 +19,8 @@ describe("pushPrefs", () => {
   });
 
   it("the body carries the types and the platform switches", () => {
-    expect(pushBody(s({ platforms: { onlyfans: true, fansly: false, privacy: true } }))).toEqual({
-      types: ["purchases", "tip"], platforms: { onlyfans: true, fansly: false, privacy: true },
+    expect(pushBody(s({ platforms: { onlyfans: true, fansly: false, fanvue: false, privacy: true } }))).toEqual({
+      types: ["purchases", "tip"], platforms: { onlyfans: true, fansly: false, fanvue: false, privacy: true },
     });
   });
 });

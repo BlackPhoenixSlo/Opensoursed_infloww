@@ -71,6 +71,7 @@ export default function CreatorFilterBar({ value, onChange, employees, connWired
         type="text"
         aria-label="Creator name"
         placeholder="Creator name"
+        title="Press Enter to search"
         maxLength={50}
         value={draft}
         onChange={(e) => setDraft(e.target.value)}

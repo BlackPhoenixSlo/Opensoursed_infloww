@@ -71,7 +71,7 @@ export function FolderCounts({ f }: { f: VaultTypeCounts }) {
   return (
     <div className="flex items-center gap-0.5 text-xs text-muted">
       {shown.length === 0
-        ? "empty"
+        ? untypedText(f)
         : shown.map(([kind, icon, n], i) => (
             <span key={kind} className="flex items-center gap-0.5">
               {i > 0 && <span aria-hidden>·</span>}
@@ -89,7 +89,12 @@ function countsText(f: VaultTypeCounts): string {
   const parts = ([
     [f.photosCount, "photo"], [f.videosCount, "video"], [f.audiosCount, "audio"], [f.gifsCount, "GIF"],
   ] as const).filter(([n]) => (n ?? 0) > 0).map(([n, w]) => `${n} ${w}${n === 1 || w === "audio" ? "" : "s"}`);
-  return parts.length ? parts.join(" · ") : "empty";
+  return parts.length ? parts.join(" · ") : untypedText(f);
+}
+
+function untypedText(f: VaultTypeCounts): string {
+  const n = f.mediaCount ?? 0;
+  return n > 0 ? `${n} item${n === 1 ? "" : "s"}` : "empty";
 }
 
 function RailModal({ title, children, confirm, onCancel }: {

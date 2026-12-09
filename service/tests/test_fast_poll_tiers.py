@@ -16,6 +16,7 @@ import purchase_poll as pp  # noqa: E402
 import transaction_ingest as ti  # noqa: E402
 import view_lease  # noqa: E402
 from db.engine import get_session  # noqa: E402
+from revenue_tick import TickResult  # noqa: E402
 from db.models import Account, AutomationRule, Chatter, ChatterUser, User, UserAccount  # noqa: E402
 
 AUTO, FUNNEL, FU, QUIET, OLD, OFF, LEASED, IDLE, F_SELL, F_IDLE = (f"88{i:02d}" for i in range(10))
@@ -72,7 +73,7 @@ async def _patched(fake_tick, live=ACCOUNTS, stagger=0.0, concurrency=5):
     async def _fansly_tick(aid):
         FANSLY_TICKS.append(aid)
         ORDER.append(aid)
-        return types.SimpleNamespace(rows_inserted=0, error=None)
+        return TickResult(rows_inserted=0)
 
     saved = {(m, k): getattr(m, k) for m, k in ((pp, "run_fast_tick"), (pp, "boot_grace"), (ti, "_is_paused"),
                                                 (pp, "_FAST_POLL_STAGGER_S"), (pp, "_FAST_POLL_CONCURRENCY"))}

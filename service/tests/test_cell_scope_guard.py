@@ -84,6 +84,15 @@ def case_closed_row_and_untagged_fanin_are_refused():
         cell_mode.FANIN), "each Phase 01 fan-in has a fanin row"
 
 
+def case_fanvue_link_is_closed_on_cells():
+    for method, path, kw in (("POST", "/admin/fanvue/link/start", {"json": {"expected_account_id": OWNED}}),
+                             ("GET", "/admin/fanvue/oauth/callback", {"params": {"state": "s", "code": "c"}}),
+                             ("GET", "/admin/fanvue/link/abc", {})):
+        assert _DOC["routes"][f"{method} {path.replace('/abc', '/{link_id}')}"]["scope"] == "closed", path
+        r = client.request(method, path, follow_redirects=False, **kw)
+        assert r.status_code == 403 and _error(r) == "cell_scope_closed", (path, r.status_code, r.text[:300])
+
+
 def case_proxy_delete_routes_to_explicit_cell():
     registry = proxy_registry.REGISTRY_PATH
     proxy_registry.REGISTRY_PATH = _placement.parent / "proxies.json"

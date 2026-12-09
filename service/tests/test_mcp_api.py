@@ -172,7 +172,7 @@ def case_anonymous_predicate() -> None:
                                ("POST", mcp_api.PATH + "/x", False), ("POST", "/admin/accounts", False)):
         assert mcp_api.anonymous_surface(method, path) is want, (method, path)
     oauth = {mcp_oauth.REGISTER_PATH, mcp_oauth.AUTHORIZE_PATH, mcp_oauth.TOKEN_PATH}
-    assert audit_log._AUDIT_SKIP_PATHS == {mcp_api.PATH} | oauth
+    assert audit_log._AUDIT_SKIP_PATHS == {mcp_api.PATH, "/webhooks/fanvue"} | oauth
     assert ANON.request("PATCH", mcp_api.PATH).status_code == 401
 
 

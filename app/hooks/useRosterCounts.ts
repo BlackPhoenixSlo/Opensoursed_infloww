@@ -2,7 +2,7 @@
 
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 
 import { eventBus } from "@/lib/events";
 import { relay } from "@/lib/relay";
@@ -36,7 +36,9 @@ export interface RosterCountsResp {
 }
 
 // sinceOf: when the read behind each answered count started; a +1 received before it is already in that count.
-type RosterCountsCache = Merged<RosterCountsResp> & { sinceOf?: Record<string, number> };
+type RosterCountsCache = Merged<RosterCountsResp> & { started?: number; sinceOf?: Record<string, number> };
+
+let fetchSeq = 0;
 
 const startedAt = (counts: Record<string, RosterCount> | undefined, since: number) =>
   Object.fromEntries(Object.keys(counts ?? {}).map((id) => [id, since]));
@@ -84,14 +86,15 @@ export function useRosterCountsRead() {
     queryKey: rosterCountsKey(principalId),
     queryFn: async () => {
       const path = "/admin/accounts/roster-counts";
+      const started = ++fetchSeq;
       const since = Date.now();
       if (!cellMode()) {
         const value = await relay.get<RosterCountsResp>(path);
-        return { value, missing: [], sinceOf: startedAt(value?.counts, since) };
+        return { value, missing: [], started, sinceOf: startedAt(value?.counts, since) };
       }
       const parts = await perCreatorCell((cellId) => relay.get<RosterCountsResp>(path, { cellId }));
       const value = mergeRosterCounts(parts.flatMap((part) => part.ok ? [part.value] : []));
-      return { value, missing: missingCells(parts), sinceOf: startedAt(value.counts, since) };
+      return { value, missing: missingCells(parts), started, sinceOf: startedAt(value.counts, since) };
     },
     enabled: !!user || !!chatter,
     // eslint-disable-next-line local/no-fixed-polling -- owner 2026-12-06: fixed 30 s baseline; the Relay serves it from held data, no OF call
@@ -119,29 +122,63 @@ export function useRosterCountsRead() {
 }
 
 const inFlightRefresh = new Map<string, Promise<void>>();
+const queuedRefresh = new Map<string, Promise<void>>();
 
 export function resetRosterCountsModuleState() {
   inFlightRefresh.clear();
+  queuedRefresh.clear();
 }
 
 export interface RosterCountActions {
-  refreshOne: (accountId: string) => Promise<void>;
+  refreshOne: (accountId: string, opts?: { fallbackToAll?: boolean; queue?: boolean }) => Promise<void>;
+}
+
+function fetchSettled(qc: QueryClient, queryKey: readonly unknown[]): Promise<void> {
+  const query = qc.getQueryCache().find({ queryKey, exact: true });
+  if (query?.state.fetchStatus !== "fetching") return Promise.resolve();
+  return new Promise((resolve) => {
+    const off = qc.getQueryCache().subscribe(() => {
+      if (query.state.fetchStatus === "fetching") return;
+      off();
+      resolve();
+    });
+  });
 }
 
 export function useRosterCountActions(): RosterCountActions {
   const qc = useQueryClient();
   const principalId = usePrincipalId();
 
-  const refreshOne = useCallback<RosterCountActions["refreshOne"]>(
-    async (accountId) => {
+  const refreshOne: RosterCountActions["refreshOne"] = useCallback<RosterCountActions["refreshOne"]>(
+    async (accountId, opts = {}): Promise<void> => {
       if (!accountId) return;
+      const { fallbackToAll = true, queue = false } = opts;
       const cacheKey = `${principalId}:${accountId}`;
       const pending = inFlightRefresh.get(cacheKey);
-      if (pending) return pending;
+      if (pending && !queue) return pending;
+      if (pending) {
+        const again: Promise<void> = queuedRefresh.get(cacheKey) ?? pending.then(() => {
+          queuedRefresh.delete(cacheKey);
+          return refreshOne(accountId, opts);
+        });
+        queuedRefresh.set(cacheKey, again);
+        return again;
+      }
+      const queryKey = rosterCountsKey(principalId);
+      const merge = (fresh: RosterCount, started: number, since: number) => qc.setQueryData<RosterCountsCache>(queryKey, (old) => {
+        if (!old && cellMode()) return undefined;
+        if (queue && (old?.started ?? 0) > started) return undefined;
+        return {
+          ...old,
+          value: { ...old?.value, counts: { ...old?.value.counts, [accountId]: fresh } },
+          missing: old?.missing ?? [],
+          sinceOf: { ...old?.sinceOf, [accountId]: since },
+        };
+      });
       const run = (async () => {
+        const started = ++fetchSeq;
         // A full read in flight may have been served before the bust: cancel so it cannot land after it.
-        const queryKey = rosterCountsKey(principalId);
-        await qc.cancelQueries({ queryKey });
+        if (!queue) await qc.cancelQueries({ queryKey });
         try {
           const since = Date.now();
           const resp = await relay.get<RosterCountsResp>(
@@ -149,27 +186,16 @@ export function useRosterCountActions(): RosterCountActions {
           );
           const fresh = resp?.counts?.[accountId];
           if (fresh) {
-            qc.setQueryData<RosterCountsCache>(queryKey, (old) => {
-              if (!old && cellMode()) return undefined;
-              return {
-                ...old,
-                value: { ...old?.value, counts: { ...old?.value.counts, [accountId]: fresh } },
-                missing: old?.missing ?? [],
-                sinceOf: { ...old?.sinceOf, [accountId]: since },
-              };
-            });
+            merge(fresh, started, since);
+            if (queue) void fetchSettled(qc, queryKey).then(() => merge(fresh, started, since));
           }
         } catch {
         } finally {
-          if (cellMode() && !qc.getQueryData(queryKey)) void qc.invalidateQueries({ queryKey });
+          if (fallbackToAll && cellMode() && !qc.getQueryData(queryKey)) void qc.invalidateQueries({ queryKey });
         }
-      })();
+      })().finally(() => inFlightRefresh.delete(cacheKey));
       inFlightRefresh.set(cacheKey, run);
-      try {
-        await run;
-      } finally {
-        inFlightRefresh.delete(cacheKey);
-      }
+      return run;
     },
     [qc, principalId],
   );

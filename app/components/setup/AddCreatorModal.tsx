@@ -8,11 +8,13 @@ import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "
 import LinkedCreatorProxy from "./LinkedCreatorProxy";
 import PasteCurlCard from "@/components/setup/PasteCurlCard";
 import {
-  buildAccountPayload, canBack, canClose, canNext, canPickPlatform, signInBusy, profileName, useWizardReducer, type Method,
+  buildAccountPayload, canBack, canClose, canNext, canPickPlatform, methodChoices, signInBusy, profileName, useWizardReducer, type Method,
   type BusySource, type WizardState,
 } from "@/components/setup/addCreatorWizard";
 import { PLATFORMS, PLATFORM_NAME, hasSession, platformRow, type Platform, type PlatformRow } from "@/lib/platform";
 import BrowserbaseLoginCard from "@/components/setup/BrowserbaseLoginCard";
+import FanvueConnectCard from "@/components/setup/FanvueConnectCard";
+import type { LinkContext, Resume } from "@/components/setup/fanvueConnect";
 import FanslyPasteSessionCard, { FANSLY_T } from "@/components/setup/FanslyPasteSessionCard";
 import PrivacyPasteSessionCard from "@/components/setup/PrivacyPasteSessionCard";
 import {
@@ -38,6 +40,7 @@ const SECTIONS = {
   browserbase: { id: "add-creator-browserbase", name: "Browserbase login", platform: "onlyfans", method: "browser" },
   fansly: { id: "add-creator-fansly", name: "Fansly paste session", platform: "fansly", method: "extension" },
   fanslyBrowser: { id: "add-creator-fansly-browser", name: "Fansly browser login", platform: "fansly", method: "browser" },
+  fanvue: { id: "add-creator-fanvue", name: "Fanvue consent", platform: "fanvue", method: "consent" },
   privacy: { id: "add-creator-privacy", name: "privacy.com.br paste session", platform: "privacy", method: "extension" },
   privacyBrowser: {
     id: "add-creator-privacy-browser", name: "privacy.com.br browser login", platform: "privacy", method: "browser",
@@ -56,6 +59,7 @@ const PASTE_LINKER = { pinsAccount: true, modalSubmit: true, recovery: false };
 export const LINKERS: Record<Relink, { pinsAccount: boolean; modalSubmit: boolean; recovery: boolean }> = {
   browserbase: { pinsAccount: false, modalSubmit: false, recovery: true },
   fansly: PASTE_LINKER,
+  fanvue: { pinsAccount: true, modalSubmit: false, recovery: false },
   privacy: PASTE_LINKER,
 };
 
@@ -73,7 +77,7 @@ function Section({ k, hidden, children }: { k: SectionKey; hidden?: boolean; chi
 
 export const ROW_LINK_TITLE = T.linkCreatorAccount;
 
-const METHODS: { method: Method; title: string; sub: string; icon: typeof Globe; tag?: string }[] = [
+const METHODS: { method: Exclude<Method, "consent">; title: string; sub: string; icon: typeof Globe; tag?: string }[] = [
   {
     method: "browser", title: "Browser login", icon: Globe, tag: "Recommended",
     sub: "Sign in with the creator's email and password. No extension, works on a phone too.",
@@ -86,9 +90,11 @@ const METHODS: { method: Method; title: string; sub: string; icon: typeof Globe;
 
 function MethodChoice({ state, onChange }: { state: WizardState; onChange: (m: Method) => void }) {
   const { loginDefault } = platformRow(state.platform);
+  const choices = methodChoices(state.platform);
+  if (choices.length < 2) return null;
   return (
     <div role="radiogroup" aria-label="Login method" className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-      {METHODS.map(({ method, title, sub, icon: Icon, tag }) => {
+      {METHODS.filter(({ method }) => choices.includes(method)).map(({ method, title, sub, icon: Icon, tag }) => {
         const on = state.method === method;
         return (
           <label
@@ -116,19 +122,23 @@ function MethodChoice({ state, onChange }: { state: WizardState; onChange: (m: M
   );
 }
 
-export default function AddCreatorModal({ extInstalled, onClose, at, draft, linkAnother, accountId }: {
+export default function AddCreatorModal({ extInstalled, onClose, at, draft, linkAnother, accountId: pinnedId, fanvueResume, linkContext }: {
   extInstalled: boolean | null;
   onClose: () => void;
   at?: SectionKey;
   draft?: DraftCreator;
   linkAnother?: { creator: CreatorDetails; linked: Platform[] };
   accountId?: string;
+  fanvueResume?: Resume;
+  linkContext?: LinkContext;
 }) {
+  const accountId = pinnedId ?? linkContext?.accountId;
   const profiles = useCreatorProfiles();
   const roster = useRoster();
   const save = useSaveAccountDetails(profiles);
   const [state, dispatch] = useWizardReducer({
     recovery: at && SECTIONS[at].platform, method: at && SECTIONS[at].method, draft, linkAnother,
+    consent: fanvueResume && { platform: "fanvue", context: linkContext, resume: fanvueResume },
   });
   const { step, details, platform, method, recovery, fresh } = state;
   // dispatch says whether the wizard took the action: a save runs only on a taken submitStart, so a double-click saves once
@@ -224,6 +234,15 @@ export default function AddCreatorModal({ extInstalled, onClose, at, draft, link
       </>
     ),
     fansly: sessionPasteLogin("fanslyBrowser", "fansly", FanslyPasteSessionCard),
+    fanvue: (r, on) => (
+      <Section k="fanvue" hidden={!on}>
+        <FanvueConnectCard
+          onLinked={linked(r.key)} expectedAccountId={pin(r)} onBusy={reportBusy.login} resume={state.resume}
+          onResumeUsed={() => dispatch({ type: "resumeUsed" })}
+          context={{ fresh, details, draftId: state.draftId, accountId: pin(r) }}
+        />
+      </Section>
+    ),
     privacy: sessionPasteLogin("privacyBrowser", "privacy", PrivacyPasteSessionCard),
   };
 
@@ -279,7 +298,8 @@ export default function AddCreatorModal({ extInstalled, onClose, at, draft, link
         </>
       );
       break;
-    case "login":
+    case "login": {
+      const others = PLATFORMS.filter(({ key }) => key !== platform && canPickPlatform(state, key));
       body = (
         <div className="space-y-6">
           {fresh && (
@@ -287,15 +307,19 @@ export default function AddCreatorModal({ extInstalled, onClose, at, draft, link
           )}
           <MethodChoice state={state} onChange={(value) => dispatch({ type: "setField", field: "method", value })} />
           {PLATFORMS.map((r) => <Fragment key={r.key}>{loginCards[r.relink](r, r.key === platform)}</Fragment>)}
-          {PLATFORMS.filter(({ key }) => key !== platform && canPickPlatform(state, key)).map(({ key, label }) => (
-            <button
-              key={key} type="button" onClick={() => dispatch({ type: "setField", field: "platform", value: key })}
-              className="inline-flex items-center gap-1.5 text-[13px] text-accent hover:text-accent-hover"
-            >
-              <PlatformLogo platform={key} className="h-3.5 w-3.5" />
-              {`Link ${/^[aeiou]/i.test(label) ? "an" : "a"} ${label} account instead`}
-            </button>
-          ))}
+          {others.length > 0 && (
+            <div className="flex flex-wrap gap-x-5 gap-y-2">
+              {others.map(({ key, label }) => (
+                <button
+                  key={key} type="button" onClick={() => dispatch({ type: "setField", field: "platform", value: key })}
+                  className="inline-flex items-center gap-1.5 text-[13px] text-accent hover:text-accent-hover"
+                >
+                  <PlatformLogo platform={key} className="h-3.5 w-3.5" />
+                  {`Link ${/^[aeiou]/i.test(label) ? "an" : "a"} ${label} account instead`}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       );
       footer = (
@@ -308,6 +332,7 @@ export default function AddCreatorModal({ extInstalled, onClose, at, draft, link
         </>
       );
       break;
+    }
     case "linked":
       body = (
         <div className="space-y-6">

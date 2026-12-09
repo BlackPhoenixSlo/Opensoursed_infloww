@@ -74,10 +74,10 @@ describe("the page a /fansly-manager URL shows", () => {
 });
 
 describe("firstFanslyPage", () => {
-  const on = { ...NO_FLAGS, fansly_manager: true };
+  const on = { ...NO_FLAGS, fansly_manager: true, fanvue_manager: true };
   it("flag off: none", () => {
     expect(firstFanslyPage({ chatterOnly: false, grantedPages: null })).toBeNull();
-    expect(firstFanslyPage({ chatterOnly: false, grantedPages: null, flags: NO_FLAGS })).toBeNull();
+    expect(firstFanslyPage({ chatterOnly: false, grantedPages: null, flags: { ...NO_FLAGS, fanvue_manager: true } })).toBeNull();
   });
 
   it("an owner lands on Homepage", () => {

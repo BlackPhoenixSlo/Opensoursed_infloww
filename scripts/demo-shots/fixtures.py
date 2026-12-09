@@ -19,6 +19,10 @@ class AssetRef(str):
     pass
 
 
+def scoped_account(path: str, q: dict[str, list[str]], header: str | None) -> str | None:
+    return (q.get("account_id") or [header])[0] if path.startswith("/admin/") else header
+
+
 class Fixtures:
     def __init__(self, d: Dataset):
         self.d = d

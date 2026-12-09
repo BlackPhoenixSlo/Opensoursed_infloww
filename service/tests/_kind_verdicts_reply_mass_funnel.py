@@ -15,6 +15,8 @@ VERDICTS = {
                                      "locked": "gated:platform_lacks:locked_text"}},
     "onlyfans": {"reply_mass_funnel": {"idle": "noop:no_active_funnel_runs", "landed": "same", "walk": "same",
                                        "locked": "same"}},
+    "fanvue": {"reply_mass_funnel": {"idle": "noop:no_active_funnel_runs", "landed": "same", "walk": "same",
+                                     "locked": "gated:platform_lacks:locked_text"}},
     "privacy": {"reply_mass_funnel": {"idle": "noop:no_active_funnel_runs", "landed": "same",
                                       "walk": "gated:platform_lacks:send_message",
                                       "locked": "gated:platform_lacks:send_message"}},
@@ -23,6 +25,9 @@ VERDICTS = {
 PAYLOADS = {"reply_mass_funnel": {"idle": {}, "landed": {}, "walk": {}, "locked": {}}}
 
 SAME_EFFECTS = {
+    "fanvue": {"reply_mass_funnel": {"landed": ("table:funnel_state",),
+                                     "walk": ("POST /v1/chats/{uuid}/message", "table:chats", "table:fans",
+                                              "table:funnel_state", "table:messages")}},
     "fansly": {"reply_mass_funnel": {"landed": ("table:funnel_state",),
                                      "walk": ("POST /message", "table:chats", "table:fans", "table:funnel_state",
                                               "table:messages")}},

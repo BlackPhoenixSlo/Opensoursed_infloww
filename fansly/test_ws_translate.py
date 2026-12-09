@@ -5,6 +5,7 @@ import json
 import sys
 import threading
 
+import _service_path  # noqa: F401
 import fansly_shim as shim
 from fansly_ws import FanslyWebSocket
 

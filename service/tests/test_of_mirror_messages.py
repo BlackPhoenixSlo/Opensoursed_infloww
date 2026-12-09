@@ -267,12 +267,13 @@ def case_chat_media_type_tabs_are_a_path_segment():
 
 def case_chat_media_kind_route_calls_the_client():
     c = _get_client_recorder()
-    orig = server._get_client
+    orig = server._get_client, server._current_aid
     server._get_client = lambda: c
+    server._current_aid = lambda: "8231"
     try:
         assert server.of_chat_media_kind(FAN, "videos", limit=20, last_id=None, skip_users="all", opened=None, purchased=1, from_user=1001) == {"list": [], "hasMore": False}
     finally:
-        server._get_client = orig
+        server._get_client, server._current_aid = orig
     assert c.got == [(f"{API}/chats/{FAN}/media/videos", {"limit": 20, "skip_users": "all", "purchased": 1, "from_user": 1001})], c.got
 
 
@@ -305,14 +306,15 @@ def case_chat_header_menu_paths():
 
 def case_chat_header_menu_routes_call_the_client():
     c = _client()
-    orig = server._get_client
+    orig = server._get_client, server._current_aid
     server._get_client = lambda: c
+    server._current_aid = lambda: "8231"
     try:
         server.of_set_subscription_discount(FAN, server._DiscountBody(discount=20, period=2))
         server._DiscountBody(discount=0, period=1)
         server._DiscountBody(discount=60, period=12)
     finally:
-        server._get_client = orig
+        server._get_client, server._current_aid = orig
     assert c.sent == [
         ("PUT", f"{API}/subscriptions/{FAN}/discount", {"discount": 20, "period": 2}),
     ], c.sent

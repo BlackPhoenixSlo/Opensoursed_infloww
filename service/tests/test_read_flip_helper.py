@@ -23,7 +23,7 @@ AID, FAN = "acct-flip", 4242
 def _recorded():
     local, busted, published = [], [], []
 
-    async def _local(account_id, *, fan_id, value, at=None):
+    async def _local(account_id, *, fan_id, value, at=None, **_guards):
         local.append((account_id, fan_id, value))
 
     orig = (read_flip.set_local_unread, relay_cache.invalidate, events.publish)

@@ -27,7 +27,8 @@ export function previewText(c: OFChatItem): string {
   const lm = c.lastMessage;
   if (!lm) return "";
   // Same sameUserId compare as the awaiting-reply dot, or the two disagree on Fansly rows.
-  const prefix = sameUserId(lm.fromUser?.id, c.__accountId) ? "you: " : "";
+  const mine = sameUserId(lm.fromUser?.id, c.__accountId);
+  const prefix = mine && lm._sendState === "failed" ? "not sent: " : mine ? "you: " : "";
   const m = marker(lm);
   const mk = m ? `${m} ` : "";
   if (lm.text) return prefix + mk + ofPreviewText(lm.text);

@@ -3,7 +3,9 @@ import { OF_TEXT_MAX, TEXT_TOO_LONG } from "@/lib/ofRichText";
 import { plainLength } from "@/lib/ofRichTextEditor";
 import { PLAIN_MODE, type RichMode } from "@/lib/ofRichMode";
 import { localDatetimeToIso } from "@/lib/scheduleHistory";
-import type { TaggedCreatorChoice, VaultMedia } from "@/lib/relay";
+import type { AccountMeta, TaggedCreatorChoice, VaultMedia } from "@/lib/relay";
+import { accountPresentation, refusalOf, scopePresentation, type Presentation } from "@/lib/capabilityPresentation";
+import { accountPlatform } from "@/lib/platform";
 import { isAccountSwitch } from "@/components/audience/audienceReducer";
 
 import { fanOutLocked, fanOutReducer, initFanOut, noTargetsReason, type FanOutAction, type FanOutState } from "./fanOut";
@@ -92,12 +94,23 @@ function sent(f: PostForm, paidPage: boolean) {
   };
 }
 
+type CapRow = Pick<AccountMeta, "platform" | "live_check">;
+
+export const canPost = (a: CapRow) => accountPresentation(a, "posts").mode === "show";
+
+export function postsRefusal(f: Pick<PostForm, "allModels" | "accountId">, single: Presentation, included: readonly CapRow[]): string | null {
+  if (!f.allModels) return f.accountId ? refusalOf(single) : null;
+  return included.length === 0 ? null : refusalOf(scopePresentation(included, [accountPlatform(included[0])], "posts"));
+}
+
 export interface PostCtx {
   broadcastCount: number;
   paidPage: boolean;
+  postsRefusal: string | null;
 }
 
 export function validatePost(f: PostForm, ctx: PostCtx): string | null {
+  if (ctx.postsRefusal) return ctx.postsRefusal;
   if (f.allModels) {
     if (ctx.broadcastCount === 0) return noTargetsReason(f.results);
   } else if (!f.accountId) {

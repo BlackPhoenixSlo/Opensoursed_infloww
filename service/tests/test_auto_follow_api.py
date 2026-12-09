@@ -10,6 +10,7 @@ os.environ["ALLOW_ANONYMOUS_ADMIN"] = "1"
 
 import json  # noqa: E402
 from datetime import datetime, timedelta  # noqa: E402
+from unittest.mock import patch  # noqa: E402
 
 from fastapi import HTTPException  # noqa: E402
 from sqlalchemy import select  # noqa: E402
@@ -120,6 +121,67 @@ async def case_switch_keeps_an_existing_rules_payload() -> None:
         rule = (await s.execute(select(AutomationRule).where(
             AutomationRule.account_id == aid))).scalar_one()
     assert rule.is_enabled and json.loads(rule.steps_json) == mine, rule.steps_json
+
+
+async def case_switch_refuses_turning_on_follow_for_a_fanvue_creator_before_any_write() -> None:
+    aid = _aid()
+    await _seed_account(aid)
+    with patch("accounts.get_platform", lambda a: "fanvue" if a == aid else None):
+        try:
+            await rules_api.switch_kind(rules_api.KindSwitch(account_id=aid, kind="auto_follow", enable=True))
+            raise AssertionError("a Fanvue Creator cannot turn on auto-follow")
+        except HTTPException as e:
+            assert (e.status_code, e.detail) == (501, "platform_lacks:follow_user"), (e.status_code, e.detail)
+        async with get_session() as s:
+            rules = (await s.execute(select(AutomationRule).where(AutomationRule.account_id == aid))).all()
+        assert rules == [], rules
+        out = await rules_api.switch_kind(rules_api.KindSwitch(account_id=aid, kind="auto_follow", enable=False))
+        assert out["enable"] is False, out
+
+
+async def case_create_and_patch_refuse_enabling_follow_for_a_fanvue_creator() -> None:
+    aid = _aid()
+    await _seed_account(aid)
+    with patch("accounts.get_platform", lambda a: "fanvue" if a == aid else None):
+        try:
+            await rules_api.create_rule(rules_api.RuleCreate(account_id=aid, kind="auto_follow"))
+            raise AssertionError("create cannot turn on auto-follow on Fanvue")
+        except HTTPException as e:
+            assert (e.status_code, e.detail) == (501, "platform_lacks:follow_user"), (e.status_code, e.detail)
+        off = await rules_api.create_rule(rules_api.RuleCreate(account_id=aid, kind="auto_follow", is_enabled=False))
+        try:
+            await rules_api.update_rule(off["id"], rules_api.RulePatch(is_enabled=True, name="renamed"))
+            raise AssertionError("patch cannot turn on auto-follow on Fanvue")
+        except HTTPException as e:
+            assert (e.status_code, e.detail) == (501, "platform_lacks:follow_user"), (e.status_code, e.detail)
+        async with get_session() as s:
+            rules = (await s.execute(select(AutomationRule).where(AutomationRule.account_id == aid))).scalars().all()
+        assert [(r.is_enabled, r.name) for r in rules] == [(False, off["name"])], rules
+
+
+async def case_switch_refuses_not_built_kinds_on_fanvue_before_any_write() -> None:
+    aid = _aid()
+    await _seed_account(aid)
+    with patch("accounts.get_platform", lambda a: "fanvue" if a == aid else None):
+        for kind, reason in (("gen_info", "not_built:unproven_kind"), ("s4s_check", "not_built:get_post"),
+                             ("nudge_online", "not_built:iter_online_subscribers")):
+            try:
+                await rules_api.switch_kind(rules_api.KindSwitch(account_id=aid, kind=kind, enable=True))
+                raise AssertionError(f"{kind} cannot be turned on for a Fanvue Creator")
+            except HTTPException as e:
+                assert (e.status_code, e.detail) == (501, reason), (kind, e.status_code, e.detail)
+        async with get_session() as s:
+            rules = (await s.execute(select(AutomationRule).where(AutomationRule.account_id == aid))).all()
+        assert rules == [], rules
+
+
+async def case_switch_turns_on_follow_s4s_and_nudge_for_a_fansly_creator() -> None:
+    aid = _aid()
+    await _seed_account(aid)
+    with patch("accounts.get_platform", lambda a: "fansly" if a == aid else None):
+        for kind in ("auto_follow", "s4s_check", "nudge_online"):
+            out = await rules_api.switch_kind(rules_api.KindSwitch(account_id=aid, kind=kind, enable=True))
+            assert out["action"] == "created", (kind, out)
 
 
 async def case_records_sort_and_range() -> None:

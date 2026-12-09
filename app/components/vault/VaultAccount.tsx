@@ -5,7 +5,8 @@ import {
   createContext, useCallback, useContext, useEffect, useMemo, useState,
 } from "react";
 
-import { useAccounts, useActiveAccounts } from "@/hooks/useAccounts";
+import { useAccounts, usePlatformAccounts } from "@/hooks/useAccounts";
+import { foreignCreator, usePlatform } from "@/lib/platform";
 import type { AccountMeta } from "@/lib/relay";
 
 const STORE_KEY = "vault.accountId";
@@ -30,11 +31,12 @@ function remembered(): string | null {
 }
 
 export function VaultAccountProvider({ children }: { children: React.ReactNode }) {
-  const accounts = useActiveAccounts();
+  const accounts = usePlatformAccounts();
   const all = useAccounts().data?.accounts;
+  const platform = usePlatform();
   const [accountId, setId] = useState<string | null>(null);
 
-  const known = accountId != null && (all ?? []).some((a) => a.id === accountId);
+  const known = accountId != null && (all ?? []).some((a) => a.id === accountId) && !foreignCreator(all, accountId, platform);
   const pickable = accountId != null && accounts.some((a) => a.id === accountId);
   const sessionLost = known && !pickable;
 

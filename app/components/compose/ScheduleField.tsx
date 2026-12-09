@@ -17,12 +17,13 @@ import {
 } from "@/lib/scheduleHistory";
 
 export function ScheduleField({
-  scope, value, onChange, label = "Schedule",
+  scope, value, onChange, label = "Schedule", blocked,
 }: {
   scope: string | null;
   value: string;
   onChange: (next: string) => void;
   label?: string;
+  blocked?: string;
 }) {
   const [history, setHistory] = useState<HistoryEntry[]>(() => loadHistory(scope));
   // A same-tab storage event is not guaranteed after the parent's recordSchedule, so re-read on mount and scope change.
@@ -31,15 +32,18 @@ export function ScheduleField({
   const prediction = useMemo(() => predictNext(history), [history]);
 
   const id = useId();
+  const helpId = useId();
   return (
-    <div>
+    <div title={blocked} aria-disabled={blocked ? true : undefined} className={cn(blocked && "opacity-60")}>
       <IfLabel htmlFor={id}>{label}</IfLabel>
       <div className="flex items-center gap-3">
         <IfDateInput
           id={id}
           type="datetime-local"
           value={value}
+          disabled={!!blocked}
           onChange={(e) => onChange(e.target.value)}
+          aria-describedby={helpId}
           className={cn(IF_FIELD, "h-8 min-w-0 flex-1 px-[11px] outline-none focus:border-accent max-md:text-base")}
         />
         {value && (
@@ -48,8 +52,8 @@ export function ScheduleField({
           </IfButton>
         )}
       </div>
-      <IfHelp>Optional: leave empty to send now.</IfHelp>
-      {prediction && (
+      <IfHelp id={helpId}>{blocked ?? "Optional: leave empty to send now."}</IfHelp>
+      {prediction && !blocked && (
         <IfButton
           icon={Clock}
           onClick={() => onChange(prediction.value)}

@@ -177,43 +177,33 @@ describe("MassMessageComposer — the button and the send read one check", () =>
 });
 
 describe("CreateMessage", () => {
-  it("a cold Fansly page with the OnlyFans sidebar never POSTs a broadcast", async () => {
+  it("a cold Fansly page offers no mass card until the roster arrives, then greys it and never POSTs", async () => {
     const client = makeTestQueryClient();
     const fansly = { id: "900539700124344320", nickname: "Nova", color: "#fff", platform: "fansly" };
-    vi.spyOn(window, "confirm").mockReturnValue(true);
-    const onClose = vi.fn();
-    const popup = render(<CreateMessage open accountId={fansly.id} onClose={onClose} />, client);
-    fireEvent.click(screen.getByRole("button", { name: /OF mass message/ }));
-    fireEvent.click(screen.getByRole("button", { name: "Next" }));
-    popup.rerender(<CreateMessage open={false} accountId={fansly.id} onClose={onClose} />);
-    await screen.findByPlaceholderText("What's the broadcast?");
-    typeText("keep this draft");
-    await act(async () => { fireEvent.click(broadcast()); });
-    expect(postSpy.mock.calls).toEqual([]);
-    expect(broadcast()).toBeDisabled();
+    render(<CreateMessage open accountId={fansly.id} onClose={vi.fn()} />, client);
+    expect(screen.queryByRole("button", { name: /OF mass message/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Priority mass message/ })).toBeNull();
 
-    await waitFor(() => expect(client.getQueryState(rosterKey)?.status).toBe("success"));
     await act(async () => { seedRoster(client, [BASE[0], fansly]); });
-    await waitFor(() => {
-      expect(screen.getByPlaceholderText("What's the broadcast?")).toHaveValue("keep this draft");
-      expect(screen.queryByRole("checkbox", { name: /Broadcast from ALL models/ })).toBeNull();
-    });
-    fireEvent.click(broadcast());
-    expect(broadcast()).toBeDisabled();
+    const card = await screen.findByRole("button", { name: /OF mass message/ });
+    expect(card).toBeDisabled();
+    expect(screen.queryByRole("button", { name: /Priority mass message/ })).toBeNull();
+    fireEvent.click(card);
+    expect(screen.getByRole("button", { name: "Next" })).toBeDisabled();
     expect(postSpy).not.toHaveBeenCalled();
   });
 
-  it("shows all three cards on a cold OnlyFans page and opens the page Creator as sender", async () => {
+  it("shows all three cards once a cold OnlyFans page's roster arrives and opens the page Creator as sender", async () => {
     fixtures.accounts = [BASE[1], BASE[0]];
     const onClose = vi.fn();
     const popup = render(<CreateMessage open accountId="acct1" onClose={onClose} />);
-    expect(screen.getByRole("button", { name: /Priority mass message/i })).toBeVisible();
+    expect(screen.queryByRole("button", { name: /Priority mass message/i })).toBeNull();
+    await act(async () => { seedRoster(popup.queryClient, fixtures.accounts); });
+    expect(await screen.findByRole("button", { name: /Priority mass message/i })).toBeVisible();
     expect(screen.getByRole("button", { name: /Message online fans/ })).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: /OF mass message/ }));
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
     popup.rerender(<CreateMessage open={false} accountId="acct1" onClose={onClose} />);
-    await waitFor(() => expect(popup.queryClient.getQueryState(rosterKey)?.status).toBe("success"));
-    await act(async () => { seedRoster(popup.queryClient, fixtures.accounts); });
     await waitFor(() => expect(screen.getByLabelText("Post as")).toHaveValue("acct1"));
   });
 });
@@ -462,6 +452,23 @@ describe("MassMessageComposer — only massSenders send", () => {
   });
 });
 
+describe("MassMessageComposer — Fanvue lacks scheduled mass", () => {
+  const VUE: Fixture = { id: "fv1", nickname: "Vue", color: "#fff", platform: "fanvue", live_check: ["send_mass_message"] };
+  const WHY = "Fanvue picks a scheduled mass's recipients again at send time, after our audience check";
+
+  it("greys Schedule with the reason; Broadcast stays on", async () => {
+    setPlatform("fanvue");
+    fixtures.accounts = [VUE];
+    renderWithRoster(<MassMessageComposer onClose={() => {}} />);
+    typeText("hello");
+    await waitFor(() => expect(broadcast().getAttribute("title")).toBeNull());
+    const field = screen.getByLabelText("Schedule");
+    expect(field).toBeDisabled();
+    expect(field.closest("[aria-disabled]")?.getAttribute("title")).toBe(WHY);
+    expect(screen.getByText(WHY)).toBeInTheDocument();
+  });
+});
+
 describe("MassMessageComposer — a granted Fansly Creator gets only the controls her grants cover", () => {
   const VIP = { id: "501", name: "VIP", type: "custom", usersCount: 3 };
   const MASSDM = { id: "502", name: "MASSDMEXCLUDE", type: "custom", usersCount: 2 };
@@ -499,15 +506,28 @@ describe("MassMessageComposer — a granted Fansly Creator gets only the control
   });
 
   it.each<[string, LiveCheckMethod[], boolean, string | null]>([
-    ["send only: no schedule field, Broadcast on", ["send_mass_message"], false, null],
+    ["send only: no schedule field while scheduling is unproven, Broadcast on", ["send_mass_message"], false, null],
     ["schedule only: the schedule field, Broadcast says why", ["schedule_mass_message"], true,
       "Schedule it: this Creator's Live check covers scheduling only"],
     ["both: the schedule field, Broadcast on", ["send_mass_message", "schedule_mass_message"], true, null],
-  ])("%s", async (_n, grants, field, reason) => {
+  ])("%s", async (_n, grants, open, reason) => {
     onFansly(nova(...grants));
     typeText("hello");
     await waitFor(() => expect(broadcast().getAttribute("title")).toBe(reason));
-    expect(!!screen.queryByLabelText("Schedule")).toBe(field);
+    if (!open) return expect(screen.queryByLabelText("Schedule")).toBeNull();
+    expect(screen.getByLabelText("Schedule")).toBeEnabled();
+  });
+
+  it("a date set before the grant went stays clearable, never settable", async () => {
+    setPlatform("fansly");
+    fixtures.accounts = [nova("send_mass_message", "schedule_mass_message")];
+    const { queryClient } = renderWithRoster(<MassMessageComposer onClose={() => {}} />);
+    fireEvent.change(screen.getByLabelText("Schedule"), { target: { value: "2031-01-02T10:00" } });
+    await act(async () => { seedRoster(queryClient, [nova("send_mass_message")]); });
+    await waitFor(() => expect(screen.getByLabelText("Schedule")).toBeDisabled());
+    expect(screen.getByText("Not yet checked on Fansly")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+    await waitFor(() => expect(screen.queryByLabelText("Schedule")).toBeNull());
   });
 
   it("the standing exclude list is not seeded: the body carries no excluded_user_lists", async () => {
@@ -533,7 +553,7 @@ describe("MassMessageComposer — a granted Fansly Creator gets only the control
     }
   });
 
-  it("a Branch refusal shows its reason", async () => {
+  it("a Branch refusal reads plainly", async () => {
     vi.spyOn(window, "confirm").mockReturnValue(true);
     const reason = "platform_lacks:send_mass_message:price";
     postSpy.mockImplementationOnce(async () => { throw new RelayError(501, { detail: reason }, reason); });
@@ -542,7 +562,7 @@ describe("MassMessageComposer — a granted Fansly Creator gets only the control
     typePrice("5");
     await waitFor(() => expect(broadcast()).toBeEnabled());
     fireEvent.click(broadcast());
-    await waitFor(() => expect(screen.getByRole("status").textContent).toBe(reason));
+    await waitFor(() => expect(screen.getByRole("status").textContent).toBe("Fansly doesn't support this"));
     expect(postSpy).toHaveBeenCalledTimes(1);
   });
 
@@ -554,6 +574,7 @@ describe("MassMessageComposer — a granted Fansly Creator gets only the control
     fireEvent.change(screen.getByLabelText("Post as"), { target: { value: "fs2" } });
     await waitFor(() => expect(screen.getByRole("button", { name: /^Schedule$/ }).getAttribute("title")).toBe(MASS_NO_SCHEDULE));
     expect(screen.getByLabelText("Schedule")).toHaveValue("2099-01-01T10:00");
+    expect(screen.getByLabelText("Schedule")).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: "Clear" }));
     await waitFor(() => expect(broadcast()).toBeEnabled());
     expect(screen.queryByLabelText("Schedule")).toBeNull();

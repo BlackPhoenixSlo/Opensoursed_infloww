@@ -63,7 +63,7 @@ export interface PaidMessagesCursor {
 export type PaidStatus = "paid" | "unpaid" | "all";
 export type MessageType = "paid" | "free" | "all";
 export type MessageDirection = "out" | "in" | "any";
-export type SenderType = "any" | "employee" | "automation";
+export type SenderType = "any" | "crm" | "employee" | "automation";
 export type MessageKind = "all" | "direct" | "mass";
 
 export interface UsePaidMessagesParams extends ReportQueryParams {

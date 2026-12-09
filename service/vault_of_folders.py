@@ -10,6 +10,7 @@ from fastapi import APIRouter, Body, HTTPException, Query
 from sqlalchemy import delete, func, select, update
 
 import automation_executor as ax
+import platforms
 import relay_host
 from side_effect_gate import refuse_if_platform_lacks
 import vault_cache
@@ -587,6 +588,21 @@ async def _reject_foreign_media(account_id: str, media_ids: list[int]) -> None:
         })
 
 
+async def _folder_write(account_id: str, error: str, fn: Any, *args: Any) -> Any:
+    try:
+        return await asyncio.to_thread(fn, *args)
+    except Exception as e:  # noqa: BLE001
+        if (platforms.for_account(account_id).refusal_detail_is_reason and isinstance(e, platforms.API_ERRORS)
+                and getattr(e, "status_code", None) == 501):
+            raise
+        raise HTTPException(status_code=502, detail={"error": error, "detail": str(e)[:300]}) from e
+
+
+def _added(account_id: str, got: Any, media_ids: list[int]) -> int:
+    n = got.get("added") if isinstance(got, dict) else None
+    return n if isinstance(n, int) and platforms.for_account(account_id).counts_folder_adds else len(media_ids)
+
+
 @of_router.post("/admin/vault-ai/of-folders")
 async def create_of_folder(payload: dict = Body(...)) -> dict[str, Any]:
     """Create a REAL OF vault folder (POST /vault/lists) and optionally add the
@@ -601,16 +617,13 @@ async def create_of_folder(payload: dict = Body(...)) -> dict[str, Any]:
     media_ids = [int(x) for x in (payload.get("media_ids") or []) if str(x).lstrip("-").isdigit()]
     await _reject_foreign_media(account_id, media_ids)
     client = await asyncio.to_thread(ax._make_client, account_id)
-    try:
-        folder = await asyncio.to_thread(client.create_vault_list, name[:120])
-    except Exception as e:  # noqa: BLE001
-        raise HTTPException(status_code=502, detail={"error": "of_create_failed", "detail": str(e)[:300]})
+    folder = await _folder_write(account_id, "of_create_failed", client.create_vault_list, name[:120])
     fid = folder.get("id")
     added = 0
     if media_ids and fid:
         try:
-            await asyncio.to_thread(client.add_media_to_vault_list, fid, media_ids)
-            added = len(media_ids)
+            got = await asyncio.to_thread(client.add_media_to_vault_list, fid, media_ids)
+            added = _added(account_id, got, media_ids)
         except Exception:  # noqa: BLE001
             log.warning("of add-media after create failed folder=%s", fid, exc_info=True)
     try:
@@ -632,15 +645,12 @@ async def add_to_of_folder(list_id: int, payload: dict = Body(...)) -> dict[str,
         raise HTTPException(status_code=400, detail={"error": "media_ids_required"})
     await _reject_foreign_media(account_id, media_ids)
     client = await asyncio.to_thread(ax._make_client, account_id)
-    try:
-        await asyncio.to_thread(client.add_media_to_vault_list, list_id, media_ids)
-    except Exception as e:  # noqa: BLE001
-        raise HTTPException(status_code=502, detail={"error": "of_add_failed", "detail": str(e)[:300]})
+    got = await _folder_write(account_id, "of_add_failed", client.add_media_to_vault_list, list_id, media_ids)
     try:
         await vault_cache.invalidate(account_id)
     except Exception:  # noqa: BLE001
         pass
-    return {"account_id": account_id, "list_id": list_id, "added": len(media_ids)}
+    return {"account_id": account_id, "list_id": list_id, "added": _added(account_id, got, media_ids)}
 
 
 @of_router.post("/admin/vault-ai/of-folders/{list_id}/remove")
@@ -656,10 +666,7 @@ async def remove_from_of_folder(list_id: int, payload: dict = Body(...)) -> dict
         raise HTTPException(status_code=400, detail={"error": "media_ids_required"})
     await _reject_foreign_media(account_id, media_ids)
     client = await asyncio.to_thread(ax._make_client, account_id)
-    try:
-        await asyncio.to_thread(client.remove_media_from_vault_list, list_id, media_ids)
-    except Exception as e:  # noqa: BLE001
-        raise HTTPException(status_code=502, detail={"error": "of_remove_failed", "detail": str(e)[:300]})
+    await _folder_write(account_id, "of_remove_failed", client.remove_media_from_vault_list, list_id, media_ids)
     try:
         await vault_cache.invalidate(account_id)
     except Exception:  # noqa: BLE001
@@ -678,10 +685,7 @@ async def rename_of_folder(list_id: int, payload: dict = Body(...)) -> dict[str,
     if not name:
         raise HTTPException(status_code=400, detail={"error": "name_required"})
     client = await asyncio.to_thread(ax._make_client, account_id)
-    try:
-        await asyncio.to_thread(client.rename_vault_list, list_id, name[:120])
-    except Exception as e:  # noqa: BLE001
-        raise HTTPException(status_code=502, detail={"error": "of_rename_failed", "detail": str(e)[:300]})
+    await _folder_write(account_id, "of_rename_failed", client.rename_vault_list, list_id, name[:120])
     try:
         await vault_cache.invalidate(account_id)
     except Exception:  # noqa: BLE001
@@ -699,10 +703,7 @@ async def delete_of_folder(
     from vault_ai_api import assert_folder_visible
     await assert_folder_visible(account_id, list_id)
     client = await asyncio.to_thread(ax._make_client, account_id)
-    try:
-        await asyncio.to_thread(client.delete_vault_list, list_id, clear_media)
-    except Exception as e:  # noqa: BLE001
-        raise HTTPException(status_code=502, detail={"error": "of_delete_failed", "detail": str(e)[:300]})
+    await _folder_write(account_id, "of_delete_failed", client.delete_vault_list, list_id, clear_media)
     async with get_session() as s:
         await s.execute(delete(VaultFolderItem).where(
             VaultFolderItem.account_id == account_id, VaultFolderItem.folder_id == list_id))

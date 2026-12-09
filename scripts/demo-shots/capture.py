@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -37,9 +38,13 @@ STORYBOARD_FRAMES = 12
 DESKTOP = {"width": 1280, "height": 800}
 PHONE = {"width": 390, "height": 844}
 LAUNCH_ARGS = ["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost"]
+LOOPBACK = frozenset({"127.0.0.1", "localhost", "::1"})
+RELAY_WRITES = re.compile(r"(?:POST /api/of/v2/chats(?:/\d+)?|DELETE /api/of/v2/chats/\d+)/mark-as-read")
+RELAY_SENDS = re.compile(r"POST /api/of/v2/chats/\d+/messages")
 RELAY_PREFIXES = ("/admin", "/api", "/auth", "/chatter", "/img", "/events", "/ws", "/health")
 FONT_HOSTS = ("fonts.googleapis.com", "fonts.gstatic.com")
 ASSET_HOST = urlsplit(dataset.ASSET_ORIGIN).hostname
+PLACEHOLDER_TLD = ".example"
 PASSWORD = "demo-shots-throwaway"
 
 INIT_JS = """
@@ -60,8 +65,14 @@ def relay_bound(p: str) -> bool:
     return any(p == x or p.startswith(x + "/") for x in RELAY_PREFIXES)
 
 
+def placeholder_host(host: str | None) -> bool:
+    return (host or "").endswith(PLACEHOLDER_TLD)
+
+
 def asset_file(url: str) -> Path | None:
     u = urlsplit(url)
+    if placeholder_host(u.hostname):
+        return ASSETS / ("avatars/fan-01.jpg" if "avatar" in u.path else "media/media-05.jpg")
     if u.hostname != ASSET_HOST:
         return None
     f = (ASSETS / u.path.lstrip("/")).resolve()
@@ -79,8 +90,12 @@ def scrub_frame(path: Path, index: int) -> bytes:
 
 
 class Router:
-    def __init__(self, fx: Fixtures, origins: tuple[str, ...] = (APP, RELAY)):
+    def __init__(self, fx: Fixtures, on_answer=None, relay_accounts: frozenset[str] = frozenset(),
+                 send_accounts: frozenset[str] = frozenset(), origins: tuple[str, ...] = (APP, RELAY)):
         self.fx = fx
+        self.on_answer = on_answer
+        self.relay_accounts = relay_accounts
+        self.send_accounts = send_accounts & relay_accounts
         self.origins = origins
         self.unmatched: list[str] = []
         self.unmatched_writes: list[str] = []
@@ -92,11 +107,15 @@ class Router:
         status, headers, body = serve_range(f, route.request.headers.get("range"))
         return route.fulfill(status=status, body=body, headers={**headers, "Cache-Control": "max-age=3600"})
 
+    def _answered(self, request, p: str, status: int | None, body, matched: bool):
+        if self.on_answer and p.startswith(("/api", "/admin")):
+            self.on_answer(request, status, body, matched)
+
     def handle(self, route, request):
         u = urlsplit(request.url)
         if u.scheme in ("data", "blob"):
             return route.continue_()
-        if u.hostname == ASSET_HOST:
+        if u.hostname == ASSET_HOST or placeholder_host(u.hostname):
             return self._file(route, asset_file(request.url))
         if u.hostname in FONT_HOSTS:
             return route.fulfill(status=200, body="", content_type="text/css")
@@ -109,6 +128,8 @@ class Router:
         q = parse_qs(u.query)
         if p == "/img" or p.startswith("/img/"):
             asset = asset_file((q.get("u") or [""])[0])
+            if asset is None and (q.get("account_id") or [""])[0] in self.relay_accounts:
+                return route.continue_()
             if p == "/img/scrub":
                 try:
                     index = int(q.get("i", [""])[0])
@@ -129,9 +150,22 @@ class Router:
         if p == "/events" or p.startswith("/ws"):
             return route.abort() if p.startswith("/ws") else route.continue_()
         account = request.headers.get("x-account-id")
+        if request.method == "GET" and (account in self.relay_accounts if account else
+                                        any(a in v for a in self.relay_accounts for v in q.values())):
+            return route.continue_()
+        if (account in self.relay_accounts and u.hostname in LOOPBACK and q.get("account_id", [account]) == [account]
+                and (RELAY_WRITES.fullmatch(f"{request.method} {p}")
+                     or account in self.send_accounts and RELAY_SENDS.fullmatch(f"{request.method} {p}"))):
+            return route.continue_()
         body = self.fx.answer(request.method, p, q, account)
+        if self.relay_accounts and p == "/health" and q.get("all_accounts"):
+            live = [r for r in route.fetch().json().get("accounts", []) if r.get("account_id") in self.relay_accounts]
+            rows = [r for r in body["accounts"] if r["account_id"] not in self.relay_accounts] + live
+            body = {**body, "ok": all(r.get("ok") for r in rows), "accounts": rows}
         if isinstance(body, AssetRef):
-            return self._file(route, asset_file(body))
+            f = asset_file(body)
+            self._answered(request, p, 200 if f else 404, None, True)
+            return self._file(route, f)
         if p == "/admin/automation-rules" and request.method == "GET" and isinstance(body, dict):
             res = route.fetch()
             real = (res.json() or {}).get("rules", []) if res.ok else []
@@ -141,11 +175,14 @@ class Router:
             res = route.fetch()
             body = self.fx.with_watch(body, res.json() if res.ok else {})
         if body is not None:
+            self._answered(request, p, 200, body, True)
             return route.fulfill(status=200, content_type="application/json", body=json.dumps(body))
         if p.startswith("/api/"):
             (self.unmatched if request.method == "GET" else self.unmatched_writes).append(
                 f"{request.method} {p}{'?' + u.query if u.query else ''}")
+            self._answered(request, p, 200, None, False)
             return route.fulfill(status=200, content_type="application/json", body="{}")
+        self._answered(request, p, None, None, True)
         return route.continue_()
 
     def ws(self, ws):

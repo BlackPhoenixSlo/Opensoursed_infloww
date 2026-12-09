@@ -26,7 +26,8 @@ from db.engine import get_session
 from db.models import Blacklist, Fan, PriorityMassRecipient, PriorityMassRun, ScheduledJob
 from of_client import OFSessionRetired
 from side_effect_gate import (
-    is_live_check_name, live_check, live_check_ungranted, numeric_list_id, send_refusal, write_refusal,
+    burst_refusal, is_live_check_name, live_check, live_check_ungranted, numeric_list_id, send_refusal,
+    write_refusal,
 )
 
 log = logging.getLogger("of-relay.automation.priority_mass")
@@ -171,7 +172,8 @@ def _platform_refusal(platform: platforms.Platform, run: PriorityMassRun) -> str
     from audiences import audience_refusal
     aud = json.loads(run.audience_json or "{}")
     cotag = bool(platform.backend and media_cotag.would_cotag(run.account_id, _ids(run.media_json)))
-    return (audience_refusal(run.account_id, aud.get("user_lists"), aud.get("excluded_user_lists"))
+    return (platforms.kind_refusal(run.account_id, KIND)
+            or audience_refusal(run.account_id, aud.get("user_lists"), aud.get("excluded_user_lists"))
             or send_refusal(platform, {"locked_text": bool(run.locked_text and run.price_cents > 0)},
                             would_cotag=cotag)
             or (live_check_ungranted(run.account_id, KIND) if _gated(platform, run) else None))
@@ -311,6 +313,10 @@ async def _leg(run: PriorityMassRun, gated: bool) -> dict:
             break
         if fans.get(fid) is not None and should_skip_muted_creator(fans[fid]):
             await _set_recipient(rid, fid, SKIPPED, reason="muted_creator", only_from=PENDING)
+            stats["skipped"] += 1
+            continue
+        if refused := burst_refusal(aid, fid, [{"media_files": media, "price": price, "previews": previews}]):
+            await _set_recipient(rid, fid, SKIPPED, reason=refused, only_from=PENDING)
             stats["skipped"] += 1
             continue
         if await _status(rid) != RUNNING:

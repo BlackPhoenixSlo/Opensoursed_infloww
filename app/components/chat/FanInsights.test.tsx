@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-const platform = vi.hoisted(() => ({ current: "onlyfans" as "onlyfans" | "fansly" }));
+const platform = vi.hoisted(() => ({ current: "onlyfans" as "onlyfans" | "fansly" | "fanvue" }));
 vi.mock("@/hooks/useCan", async () => {
   const { can } = await import("@/lib/platform");
   return {
@@ -320,6 +320,28 @@ describe("Fan insights edits", () => {
       await user.tab();
 
       expect(await screen.findByText(/^Saved locally, but OnlyFans rejected/)).toBeTruthy();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("on Fanvue names Fanvue, caps the nickname at 30 and says Fanvue rejected a refused nickname", async () => {
+    platform.current = "fanvue";
+    const user = userEvent.setup();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      relayPut.mockRejectedValue(new Error("platform_lacks:note_length"));
+      renderInsights();
+      await waitFor(() => expect(nick().value).toBe("Old Nick"));
+      expect(nick().maxLength).toBe(30);
+      expect(screen.getByRole("img", { name: /^Synced with Fanvue/ })).toBeTruthy();
+
+      await user.clear(nick());
+      await user.type(nick(), "N".repeat(31));
+      expect(nick().value).toHaveLength(30);
+      await user.tab();
+
+      expect(await screen.findByText(/^Saved locally, but Fanvue rejected the nickname change/)).toBeTruthy();
     } finally {
       warn.mockRestore();
     }
@@ -657,6 +679,13 @@ describe("Fan insights Spending behavior", () => {
     for (const gone of ["Lifetime spend", "Tips", "Messages", "Last purchase"]) {
       expect(within(pane).queryByText(gone)).toBeNull();
     }
+  });
+
+  it("the Spending behavior header names the fan beside its title, and the region keeps its plain name", () => {
+    renderInsights();
+    const block = screen.getByRole("region", { name: "Spending behavior" });
+    const head = within(block).getByRole("heading", { level: 3 }).parentElement!;
+    expect(within(head).getByText("Old Nick")).toHaveAttribute("title", "Old Nick");
   });
 
   it("on a sparse Fan, Last spend and Tip's Avg read —", () => {

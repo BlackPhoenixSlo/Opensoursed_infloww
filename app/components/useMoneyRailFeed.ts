@@ -56,6 +56,7 @@ export interface ReplyState {
   unread: boolean;
   byBot: boolean;
   stale: boolean;
+  sendState: "pending" | "failed" | null;
 }
 
 export function lastOutboundOf(
@@ -117,11 +118,12 @@ export function replyStateOf(
   return {
     text,
     outbound,
-    seen: outbound && !stale && lastRead != null && lm.id != null && compareFanIds(lastRead, lm.id) >= 0,
+    seen: outbound && !stale && !lm._sendState && lastRead != null && lm.id != null && compareFanIds(lastRead, lm.id) >= 0,
     unread: !outbound && ((cached?.unreadMessagesCount ?? detail?.unreadMessagesCount ?? 0) > 0
       || !!(cached?.hasUnread ?? detail?.hasUnread)),
     byBot,
     stale,
+    sendState: outbound ? lm._sendState ?? null : null,
   };
 }
 

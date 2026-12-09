@@ -5,20 +5,26 @@ import { useState } from "react";
 
 import { ROW } from "@/components/automations/automationPage";
 import { IfButton, IfModal } from "@/components/ui/infloww";
-import { useAccountPlatform } from "@/hooks/useCan";
+import { useActiveAccounts } from "@/hooks/useAccounts";
 import { useFullAiMode, useSetFullAiMode, type FullAiMode } from "@/hooks/useFullAiMode";
-import { copyPlatformName } from "@/lib/platform";
+import { accountPlatform, copyPlatformName } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 
-export const liveConfirm = (platform: string) => `Replies will be sent to fans on ${platform}.`;
+export function useLiveTarget(accountId: string): { creator: string; platform: string } {
+  const a = useActiveAccounts().find((x) => x.id === accountId);
+  return { creator: a?.nickname || a?.name || accountId, platform: copyPlatformName(accountPlatform(a ?? {})) };
+}
 
-const MODE_LABEL: Record<FullAiMode, string> = { off: "Off", live: "Live", shadow: "Shadow (records only)" };
+export const liveConfirm = (platform: string, creator?: string) =>
+  `Replies will be sent to ${creator ? `${creator}'s fans` : "fans"} on ${platform}.`;
+
+export const MODE_LABEL: Record<FullAiMode, string> = { off: "Off", live: "Live", shadow: "Shadow (records only)" };
 
 export function FullAiModeControl({ accountId }: { accountId: string }) {
   const modeQ = useFullAiMode(accountId);
   const setMode = useSetFullAiMode(accountId);
   const [confirming, setConfirming] = useState(false);
-  const platform = copyPlatformName(useAccountPlatform(accountId));
+  const target = useLiveTarget(accountId);
   const m = modeQ.data;
   const blocked = (m?.blockers.length ?? 0) > 0;
 
@@ -52,7 +58,7 @@ export function FullAiModeControl({ accountId }: { accountId: string }) {
         )}
       </div>
       {confirming && (
-        <IfModal width={416} title="Go Live?" onClose={() => setConfirming(false)}
+        <IfModal width={416} title={`Go Live on ${target.creator}?`} onClose={() => setConfirming(false)}
           footer={(
             <>
               <IfButton onClick={() => setConfirming(false)}>Cancel</IfButton>
@@ -62,7 +68,7 @@ export function FullAiModeControl({ accountId }: { accountId: string }) {
               </IfButton>
             </>
           )}>
-          <p className="text-fg-dim">{liveConfirm(platform)}</p>
+          <p className="text-fg-dim">{liveConfirm(target.platform, target.creator)}</p>
         </IfModal>
       )}
     </div>

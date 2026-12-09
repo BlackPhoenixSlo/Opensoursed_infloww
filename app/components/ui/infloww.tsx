@@ -2,7 +2,7 @@
 
 
 import {
-  forwardRef, useCallback, useId, useRef, useState, useSyncExternalStore,
+  forwardRef, useCallback, useEffect, useId, useRef, useState, useSyncExternalStore,
   type ButtonHTMLAttributes, type HTMLAttributes, type InputHTMLAttributes, type LabelHTMLAttributes, type TextareaHTMLAttributes, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from "react";
@@ -34,7 +34,7 @@ function UtcLabel({ zone }: { zone: string | null }) {
 }
 
 export function InflowwPageHeader({
-  title, utc, extra, extraRow, actions, children, weight = "semibold", onBack, className,
+  title, utc, extra, extraRow, actions, children, weight = "semibold", onBack, backControl, className,
 }: {
   title: ReactNode;
   utc?: string | null;
@@ -44,6 +44,7 @@ export function InflowwPageHeader({
   children?: ReactNode;
   weight?: "semibold" | "medium";
   onBack?: () => void;
+  backControl?: string;
   className?: string;
 }) {
   const right = actions || children;
@@ -53,7 +54,7 @@ export function InflowwPageHeader({
       <div className={cn("flex min-w-0 items-center gap-6", extraRow && "max-sm:contents")}>
         <div className="flex min-w-0 items-center gap-3">
           {onBack && (
-            <button type="button" aria-label="Back" onClick={onBack}
+            <button type="button" aria-label="Back" onClick={onBack} data-oi-control={backControl}
               className="-ml-1 grid h-6 w-6 shrink-0 place-items-center text-fg-dim hover:text-accent">
               <ChevronLeft className="h-5 w-5" aria-hidden />
             </button>
@@ -292,7 +293,7 @@ export function IfHelp({ className, children, ...rest }: HTMLAttributes<HTMLDivE
   return <div {...rest} className={cn("mt-1 text-[12px] text-muted", className)}>{children}</div>;
 }
 
-export function IfRangePicker({ from = "", to = "", onChange, id, disabled, title, className }: {
+export function IfRangePicker({ from = "", to = "", onChange, id, disabled, title, className, control }: {
   from?: string;
   to?: string;
   onChange?: (range: { from: string; to: string }) => void;
@@ -300,6 +301,7 @@ export function IfRangePicker({ from = "", to = "", onChange, id, disabled, titl
   disabled?: boolean;
   title?: string;
   className?: string;
+  control?: string;
 }) {
   const [focused, setFocused] = useState<"from" | "to" | null>(null);
   const field = (v: string) => cn(
@@ -315,6 +317,7 @@ export function IfRangePicker({ from = "", to = "", onChange, id, disabled, titl
     value: v,
     disabled,
     title,
+    "data-oi-control": control,
     placeholder: which === "from" ? "Start date" : "End date",
     onFocus: () => setFocused(which),
     onBlur: () => setFocused(null),
@@ -334,19 +337,38 @@ export function IfRangePicker({ from = "", to = "", onChange, id, disabled, titl
   );
 }
 
-export function IfSegmented<T extends string>({ options, value, onChange, "aria-label": ariaLabel, className }: {
+export type SegmentMeta = {
+  "aria-disabled"?: boolean | "true" | "false";
+  "aria-describedby"?: string;
+  title?: string;
+  onClick?: (e: ReactMouseEvent<HTMLButtonElement>) => void;
+  [data: `data-${string}`]: string | undefined;
+};
+
+function segmentMeta(m: SegmentMeta | undefined) {
+  if (!m) return {};
+  const data = Object.fromEntries(Object.entries(m).filter(([k, v]) => k.startsWith("data-") && typeof v === "string"));
+  return { ...data, "aria-disabled": m["aria-disabled"], "aria-describedby": m["aria-describedby"], title: m.title };
+}
+
+export function IfSegmented<T extends string>({ options, value, onChange, "aria-label": ariaLabel, className, optionProps }: {
   options: IfOption<T>[];
   value: T;
   onChange: (value: T) => void;
   "aria-label"?: string;
   className?: string;
+  optionProps?: SegmentMeta;
 }) {
+  const meta = segmentMeta(optionProps);
   return (
     <div role="radiogroup" aria-label={ariaLabel}
       className={cn("inline-flex rounded-[4px] border border-border bg-bg-elev-1 p-1", className)}>
       {options.map((o) => (
-        <button key={o.value} type="button" role="radio" aria-checked={o.value === value} disabled={o.disabled}
-          onClick={() => onChange(o.value)}
+        <button key={o.value} {...meta} type="button" role="radio" aria-checked={o.value === value} disabled={o.disabled}
+          onClick={(e) => {
+            optionProps?.onClick?.(e);
+            if (!e.defaultPrevented) onChange(o.value);
+          }}
           className={cn(
             "h-6 whitespace-nowrap rounded-[4px] px-5 text-[12px] transition-colors disabled:opacity-50",
             o.value === value ? "bg-bg-elev-2 text-accent" : "text-fg-dim hover:text-fg",
@@ -370,6 +392,23 @@ export function IfTabs<T extends string>({ tabs, value, onChange, extra, idPrefi
 }) {
   const listRef = useRef<HTMLDivElement>(null);
   const stop = tabs.some((t) => t.value === value) ? value : tabs[0]?.value;
+  useEffect(() => {
+    const list = listRef.current;
+    const tab = list?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
+    if (!list || !tab) return;
+    const reveal = () => {
+      const l = list.getBoundingClientRect();
+      const t = tab.getBoundingClientRect();
+      if (t.left < l.left) list.scrollLeft -= l.left - t.left;
+      else if (t.right > l.right) list.scrollLeft += t.right - l.right;
+    };
+    reveal();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(reveal);
+    ro.observe(list);
+    for (const el of Array.from(list.children)) ro.observe(el);
+    return () => ro.disconnect();
+  }, [value]);
   const onKey = (e: ReactKeyboardEvent<HTMLDivElement>) => {
     const btns = Array.from(listRef.current?.querySelectorAll<HTMLButtonElement>('[role="tab"]:not(:disabled)') ?? []);
     const at = btns.indexOf(document.activeElement as HTMLButtonElement);
@@ -410,21 +449,30 @@ export function IfTabs<T extends string>({ tabs, value, onChange, extra, idPrefi
   );
 }
 
-export function IfSwitch({ id, checked, onChange, label, loading, disabled, "aria-label": ariaLabel, className }: {
+export type IfSwitchGrey = {
+  "aria-disabled": "true";
+  title: string;
+  "data-oi-reason": string;
+  onClick: (e: ReactMouseEvent) => void;
+};
+
+export function IfSwitch({ id, checked, onChange, label, loading, disabled, grey, "aria-label": ariaLabel, className, title }: {
   id?: string;
+  title?: string;
   checked: boolean;
   onChange: (checked: boolean) => void;
   label?: ReactNode;
   loading?: boolean;
   disabled?: boolean;
+  grey?: IfSwitchGrey | null;
   "aria-label"?: string;
   className?: string;
 }) {
-  const off = disabled || loading;
+  const off = disabled || loading || !!grey;
   return (
-    <button id={id} type="button" role="switch" aria-checked={checked} aria-label={ariaLabel} aria-busy={loading || undefined}
-      disabled={off} onClick={() => onChange(!checked)}
-      className={cn("inline-flex items-center gap-4 text-left disabled:cursor-not-allowed", className)}>
+    <button id={id} type="button" role="switch" aria-checked={checked} aria-label={ariaLabel} aria-busy={loading || undefined} title={title}
+      disabled={off && !grey} onClick={() => onChange(!checked)} {...grey}
+      className={cn("inline-flex items-center gap-4 text-left disabled:cursor-not-allowed", grey && "cursor-not-allowed", className)}>
       <span aria-hidden className={cn(
         "relative h-[22px] w-11 shrink-0 rounded-full transition-colors",
         checked ? "bg-[#2d74ff]" : "bg-white/25 [html[data-theme=light]_&]:bg-black/25",
@@ -486,7 +534,7 @@ function CreatorAvatar({ account }: { account: AccountMeta }) {
 const ALL_CREATORS = "";
 
 export function IfCreatorSelect({
-  accounts, value, onChange, onAll, allLabel, allTitle, watchers, chips, details, searchable, disabled, className,
+  accounts, value, onChange, onAll, allLabel, allTitle, watchers, chips, details, searchable, disabled, className, placeholder = "No creators",
 }: {
   accounts: AccountMeta[];
   value: string | null | undefined;
@@ -500,6 +548,7 @@ export function IfCreatorSelect({
   searchable?: boolean;
   disabled?: boolean;
   className?: string;
+  placeholder?: string;
 }) {
   const byId = new Map(accounts.map((a) => [a.id, a]));
   const all: IfOption[] = onAll
@@ -544,7 +593,7 @@ export function IfCreatorSelect({
       searchable={searchable}
       disabled={disabled}
       ariaLabel="Creator"
-      placeholder="No creators"
+      placeholder={placeholder}
       className={cn("w-[160px]", className)}
       triggerClassName="h-8 rounded-md bg-[#1e1e1e] px-2 text-[14px] text-fg [html[data-theme=light]_&]:bg-bg-elev-1"
       menuClassName="border border-border bg-panel"
@@ -556,7 +605,7 @@ export function IfCreatorSelect({
             <CreatorAvatar account={a} />
             <span className="truncate">{creatorName(a)}</span>
           </span>
-        ) : "No creators";
+        ) : placeholder;
       }}
     />
   );

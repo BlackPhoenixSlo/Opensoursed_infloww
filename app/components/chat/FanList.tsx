@@ -21,6 +21,7 @@ import {
 import { useUnreadMessagesPrefetch } from "@/hooks/useUnreadMessagesPrefetch";
 import { useTrailingDebounce } from "@/hooks/useTrailingDebounce";
 import { prefetchChatMessages } from "@/hooks/useChatMessages";
+import { seedQueryOptions } from "@/hooks/useChatMessagesLocal";
 import { fetchAllVaultLists } from "@/hooks/useVaultMedia";
 import { ofUserNameKey, useOFUserNameMap, type OFUserName } from "@/hooks/useOFUser";
 import { useRecentChatsLocal } from "@/hooks/useRecentChatsLocal";
@@ -40,12 +41,12 @@ import { useCompactMedia } from "@/hooks/useCompactMedia";
 import { useChatSortMode } from "@/hooks/useChatSortMode";
 import { useDeferredMount } from "@/hooks/useDeferredMount";
 import { useFanActivity } from "@/hooks/useLastPurchases";
-import { useAllChatFolders, useChatFolders } from "@/hooks/useChatFolders";
+import { pinnable, useAllChatFolders, useChatFolders } from "@/hooks/useChatFolders";
 import { useAccountPlatform } from "@/hooks/useCan";
 import { useScope } from "@/contexts/ScopeContext";
 import { useIsChatterOnly } from "@/components/shell/useIsChatterOnly";
 import { MP } from "@/lib/messagesPro";
-import { accountPlatform, can, useFallbackPlatform } from "@/lib/platform";
+import { accountPlatform, can, platformRow, useFallbackPlatform } from "@/lib/platform";
 import { ofMeQuery } from "@/lib/ofMe";
 import { CHATS_PAGE } from "@/lib/screenBundle";
 import { cn } from "@/lib/utils";
@@ -155,8 +156,8 @@ export function FanList({
   const scopeRows = useCallback((rows: OFChatItem[]) =>
     inbox.inGroup ? rows.filter(inbox.inGroup) : rows, [inbox.inGroup]);
   const pinnedFolders = useChatFolders(foldersReady ? singleAcctId : null).data ?? [];
-  // The pencil ("Pin lists as chips") shows once the Creator has any OF list (mj:3067); same fetch.
-  const hasLists = !!useAllChatFolders(foldersReady ? singleAcctId : null).data?.length;
+  // The pencil ("Pin lists as chips") shows once the Creator has any pinnable list (mj:3067); same fetch.
+  const hasLists = !!useAllChatFolders(foldersReady ? singleAcctId : null).data?.some(pinnable);
   // "Unread with tips" is OF's per-Creator filter, offered only while the
   // Creator has tips on (as OF's own chats list gates it, ofMirrorChats.ts).
   const tipsEnabled = useQuery({
@@ -211,6 +212,7 @@ export function FanList({
   const PREFETCH_DWELL_MS = 120;
   const prefetchMessages = useCallback((aid: string, fid: FanId, user = false) => {
     if (!aid || !fid) return;
+    void qc.prefetchQuery(seedQueryOptions(aid, fid));
     void prefetchChatMessages(qc, aid, fid, { yieldOnOpen: false, user, staleTime: warmWindowMs });
   }, [qc, warmWindowMs]);
   // Vault prefetch on hover. TanStack treats prefetchQuery as a no-op
@@ -745,6 +747,7 @@ export function FanList({
       ? null
       : () => void loadMore("loadmore");
   // Rows stay on screen: a refused deep page or a busy OnlyFans is a line under them, not the error banner.
+  const scopePlatform = scopePlatforms.length === 1 ? scopePlatforms[0] : null;
   const softError = q.isError && rows.length > 0 && (isDeepRefused(q.error) || isRateLimited(q.error));
 
   return (
@@ -829,7 +832,7 @@ export function FanList({
       >
         {q.isError && !softError && (
           <div className="p-4 text-xs text-err">
-            {describeLoadError(q.error as Error)}
+            {describeLoadError(q.error as Error, { platform: scopePlatform })}
           </div>
         )}
         {inbox.failed.size > 0 && (
@@ -895,7 +898,7 @@ export function FanList({
         })}
         {softError && !q.isFetching && (
           <p role="status" className="px-4 pt-2 text-xs text-fg-dim">
-            {isDeepRefused(q.error) ? "Reload to load older chats." : "OnlyFans is busy, try again."}
+            {isDeepRefused(q.error) ? "Reload to load older chats." : `${platformRow(scopePlatform)?.label ?? "OnlyFans"} is busy, try again.`}
           </p>
         )}
         <div

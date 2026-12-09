@@ -603,9 +603,7 @@ async def _claim_audit(d: Decision, facts: TurnFacts, reply: dict, writer: str, 
                 return redo
     if is_ride(pick):       # no photos: only her bubbles claiming no media and no price ship
         reply["offer_dropped"] = "claim"
-        none = replace(pick, media=(), previews=(), subject="anything",
-                       facts={"kinds": {}, "description": ""})
-        kept = [x for x in parts if full_ai_sell.claim_ok(x, none) and full_ai_sell.price_ok(x, None)]
+        kept = [x for x in parts if full_ai_sell.claims_no_offer(x)]
         if not kept:
             reply["dropped_reason"] = "claim"
         return kept

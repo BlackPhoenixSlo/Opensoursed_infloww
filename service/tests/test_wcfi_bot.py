@@ -482,6 +482,7 @@ async def case_under_18_words_pause_flag_and_say_nothing():
 async def case_not_a_dick_pic_gets_a_normal_reply():
     aid, fid = "acc_bot9", _bot_fan(9900)
     fake, fakes = await _opened(aid, fid, "not_dick_pic")
+    fakes.fields = pic_rating.blank_fields()
     mid = await _say(aid, fid, "my dog lol", pic=True)
     await _tick(aid)
     assert _texts(fake)[-1] == CHAT, fake.sent

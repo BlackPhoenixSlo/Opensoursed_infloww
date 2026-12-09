@@ -1,13 +1,14 @@
 "use client";
 
 
-import { useAccountPlatform, useCanOrFallback } from "@/hooks/useCan";
+import { useAccountPlatform, useCapability } from "@/hooks/useCan";
 import { createContext, useContext, useState, type ReactNode } from "react";
 
 import { LazyMassMessageComposer } from "@/components/compose/LazyMassMessageComposer";
 import { IfButton, IfModal } from "@/components/ui/infloww";
 import { ExtraTag } from "@/components/ui/primitives";
 import { EXTRA_LABEL } from "@/lib/openinflowwwwExtras";
+import type { Presentation } from "@/lib/capabilityPresentation";
 import { can, useFallbackPlatform } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 
@@ -25,14 +26,14 @@ export default function CreateMessage({
   automatedMessageCards?: ReactNode;
 }) {
   const [composer, setComposer] = useState<{ mode: ComposerMode; accountId: string | null } | null>(null);
-  const massAllowed = useCanOrFallback(accountId, "mass_message");
+  const massP = useCapability(accountId, "mass_message", { fallback: !accountId });
   const fallback = useFallbackPlatform();
   const platformMass = can(useAccountPlatform(accountId) ?? fallback, "mass_message");
   return (
     <>
       {open && (
         <CreateMessagePopUp
-          massAllowed={massAllowed}
+          massP={massP}
           platformMass={platformMass}
           automatedMessageCards={automatedMessageCards}
           onClose={onClose}
@@ -125,9 +126,9 @@ function PopUpSection({ id, title, children }: { id: string; title: string; chil
 }
 
 function CreateMessagePopUp({
-  automatedMessageCards, massAllowed, platformMass, onClose, onNext,
+  automatedMessageCards, massP, platformMass, onClose, onNext,
 }: {
-  massAllowed: boolean;
+  massP: Presentation;
   platformMass: boolean;
   automatedMessageCards?: ReactNode;
   onClose: () => void;
@@ -136,6 +137,8 @@ function CreateMessagePopUp({
   const [pick, setPick] = useState<Pick | { key: ComposerMode; mode: ComposerMode } | null>(null);
   const picked = pick?.key ?? null;
   const pickMode = (mode: ComposerMode) => setPick({ key: mode, mode });
+  const massAllowed = massP.mode === "show";
+  const massOff = massP.mode === "grey" ? massP.reason : undefined;
   const next = pick && ("mode" in pick ? (massAllowed ? () => onNext(pick.mode) : null) : pick.next);
   const pickAutomated = (p: Pick) => setPick({ key: p.key, next: () => { onClose(); p.next(); } });
   return (
@@ -151,13 +154,16 @@ function CreateMessagePopUp({
       )}
     >
       <div className="space-y-6">
-        {massAllowed && (
+        {(massAllowed || massOff) && (
           <PopUpSection id="sm-create-mass" title={SM.popUpMass.label}>
-            {platformMass && (
+            {massAllowed && platformMass && (
               <PopUpCard title={SM.cardPriority.label} desc={SM.cardPriority.desc} picked={picked === "priority"} onPick={() => pickMode("priority")} />
             )}
-            <PopUpCard title={SM.cardOf.label} desc={SM.cardOf.desc} picked={picked === "standard"} onPick={() => pickMode("standard")} />
-            {platformMass && (
+            <PopUpCard
+              title={SM.cardOf.label} desc={SM.cardOf.desc} picked={picked === "standard"}
+              onPick={() => pickMode("standard")} disabled={!massAllowed} refusal={massOff}
+            />
+            {massAllowed && platformMass && (
               <PopUpCard title="Message online fans" picked={picked === "online"} onPick={() => pickMode("online")} extra />
             )}
           </PopUpSection>

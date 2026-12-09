@@ -13,11 +13,13 @@ from pydantic import BaseModel, Field
 
 import of_pacing
 import platforms
+from accounts import UUID_SHAPE
 import tx_rollup
 from auth import assert_account_owned
 from of_coerce import cents_or_zero
 from of_client import OFAPIError
 from relay_host import load_client as _load_client
+from side_effect_gate import refuse_if_platform_lacks
 
 log = logging.getLogger("of-relay.vault_sends")
 router = APIRouter()
@@ -162,10 +164,13 @@ def _parse_of_iso(s: Any) -> datetime | None:
         return None
 
 
-def _session_user_id(account_id: str, client: Any) -> int | None:
-    if platforms.Lack.WALL_MEDIA in platforms.for_account(account_id).lacks:
+def _session_user_id(account_id: str, client: Any) -> int | str | None:
+    platform = platforms.for_account(account_id)
+    if platforms.Lack.WALL_MEDIA in platform.lacks:
         return None
     s = str(client.user_id)
+    if platform.creator_id_is_uuid:
+        return s if UUID_SHAPE.fullmatch(s) else None
     if not (s.isascii() and s.isdigit()):
         return None
     n = int(s)
@@ -215,6 +220,7 @@ async def admin_vault_wall_media(
     client = _load_client(account_id)
     my_id = _session_user_id(account_id, client)
     if my_id is None:
+        refuse_if_platform_lacks(account_id, "list_posts", "wall media")
         raise HTTPException(status_code=500, detail="Could not resolve current user id from /users/me")
 
     async with get_session() as s:
@@ -254,6 +260,7 @@ async def admin_vault_wall_media(
     page_oldest_ts: datetime | None = None
     hit_known_top = False
     of_has_more = False
+    pins_lead = platforms.for_account(account_id).pins_lead_wall
     failed: Exception | None = None
     for _ in range(pages):
         if await request.is_disconnected():
@@ -277,12 +284,13 @@ async def admin_vault_wall_media(
         for post in posts:
             pid = post.get("id")
             posted_at = _parse_of_iso(post.get("postedAt") or post.get("postedAtPrecise"))
-            if posted_at and (page_newest_ts is None or posted_at > page_newest_ts):
+            pinned = pins_lead and bool(post.get("isPinned"))
+            if posted_at and not pinned and (page_newest_ts is None or posted_at > page_newest_ts):
                 page_newest_ts = posted_at
-            if posted_at and (page_oldest_ts is None or posted_at < page_oldest_ts):
+            if posted_at and not pinned and (page_oldest_ts is None or posted_at < page_oldest_ts):
                 page_oldest_ts = posted_at
             if mode == "refresh" and stop_forward_at and posted_at and posted_at <= stop_forward_at:
-                hit_known_top = True
+                hit_known_top = hit_known_top or not pinned
                 continue
             try:
                 post_price_cents = int(round(float(post.get("price") or 0) * 100))

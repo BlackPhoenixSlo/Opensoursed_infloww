@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import Literal, assert_never
 
 from automation_registry import canonical_kind, kind_family
-from side_effect_gate import PLATFORM_LACKS_PREFIX, PLATFORM_UNKNOWN_PREFIX
+from side_effect_gate import NATIVE_AUTOMATION_PREFIX, PLATFORM_UNKNOWN_PREFIX, REFUSAL_PREFIXES
 
 JOB_RETRY = "retry"
 FOLLOWUP_MARK = "_followup"
@@ -162,7 +162,7 @@ def outcome(kind: RunKind, guard_status: str | None, err: str | None = None, *,
             if guard_status == "skipped":
                 return "skipped", "done", "sensitive_words"
             if isinstance(plugin_reason, str) and plugin_reason.startswith(
-                    (PLATFORM_LACKS_PREFIX, PLATFORM_UNKNOWN_PREFIX)):
+                    (*REFUSAL_PREFIXES, PLATFORM_UNKNOWN_PREFIX, NATIVE_AUTOMATION_PREFIX)):
                 return "skipped", "done", plugin_reason
             if plugin_status == "error" and plugin_reason == INCONCLUSIVE:
                 return "error", "done", plugin_reason

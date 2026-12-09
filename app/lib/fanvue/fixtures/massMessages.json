@@ -1,0 +1,70 @@
+{
+  "list": [
+    {
+      "id": "700000000500201",
+      "text": "Good morning! New week, new set dropping tonight. Who's ready?",
+      "scheduledDate": "2026-11-16T14:00:00.123Z",
+      "price": 0,
+      "mediaCount": 0,
+      "media": [],
+      "userLists": [
+        "700000000300005"
+      ]
+    },
+    {
+      "id": "700000000500202",
+      "text": "Sunset set from the beach, only for my VIPs",
+      "scheduledDate": "2026-11-17T14:00:00.123Z",
+      "price": 18,
+      "mediaCount": 1,
+      "media": [
+        {
+          "id": 700000000200003
+        }
+      ],
+      "userLists": [
+        "700000000300001"
+      ]
+    },
+    {
+      "id": "700000000500203",
+      "text": "Going live tonight at 9, come hang out with me",
+      "scheduledDate": "2026-11-18T14:00:00.123Z",
+      "price": 0,
+      "mediaCount": 0,
+      "media": [],
+      "userLists": [
+        "700000000300005"
+      ]
+    },
+    {
+      "id": "700000000500204",
+      "text": "Thank you for an amazing weekend, here's a little gift",
+      "date": "2026-11-15T12:30:00.000Z",
+      "price": 0,
+      "mediaCount": 0,
+      "media": [],
+      "userLists": [
+        "700000000300005"
+      ],
+      "isCanceled": false,
+      "canUnsend": true,
+      "sentCount": 128
+    },
+    {
+      "id": "700000000500205",
+      "text": "Flash sale ends at midnight",
+      "date": "2026-11-12T18:00:00.000Z",
+      "price": 12,
+      "mediaCount": 0,
+      "media": [],
+      "userLists": [
+        "700000000300001"
+      ],
+      "isCanceled": true,
+      "canUnsend": false,
+      "sentCount": 40
+    }
+  ],
+  "hasMore": false
+}

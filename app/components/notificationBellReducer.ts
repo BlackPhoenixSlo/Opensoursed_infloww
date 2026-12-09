@@ -1,4 +1,4 @@
-import { accountCan } from "@/lib/platform";
+import { accountCan } from "@/lib/platformTable";
 import { ALL_FILTER, type FilterId, type NotifTypeKey } from "@/lib/notifSettings";
 import type { AccountMeta } from "@/lib/relay";
 

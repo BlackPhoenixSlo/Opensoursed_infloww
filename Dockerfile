@@ -73,6 +73,10 @@ COPY service/ service/
 # sessions/session.json (a live auth token) — see .dockerignore.
 COPY fansly/fansly_client.py fansly/fansly_shim.py fansly/fansly_signer.py \
      fansly/fansly_vault.py fansly/fansly_ws.py fansly/
+COPY fanvue/fanvue_chats.py fanvue/fanvue_client.py fanvue/fanvue_dm.py fanvue/fanvue_earnings.py fanvue/fanvue_grant.py \
+     fanvue/fanvue_ids.py fanvue/fanvue_lists.py fanvue/fanvue_mass.py fanvue/fanvue_notes.py fanvue/fanvue_poll.py \
+     fanvue/fanvue_promos.py \
+     fanvue/fanvue_shim.py fanvue/fanvue_subscribers.py fanvue/fanvue_vault.py fanvue/fanvue_webhook.py fanvue/
 COPY privacy/privacy_client.py privacy/privacy_shim.py privacy/privacy_ws.py \
      privacy/fixture_guard.py privacy/secret_mask.py privacy/
 

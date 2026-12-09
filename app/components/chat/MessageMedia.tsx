@@ -34,6 +34,7 @@ export function MediaStrip({ msg, locked, accountId, fanId, isOutgoing, eagerMed
   const blurCls = blurImageClass(blurMode);
   const fanVaultQ = useFanVaultHistory(accountId, fanId, isOutgoing && fanId != null);
   const isPPV = !!msg.price && msg.price > 0;
+  const paid = isPPV && !!msg.isOpened;
   const previewIds = msg.previews ?? [];
   const refusedIds = msg._failedMediaIds ?? [];
   const priceLabel = msg.price != null ? ppvPriceLabel(msg.price) : "";
@@ -68,9 +69,8 @@ export function MediaStrip({ msg, locked, accountId, fanId, isOutgoing, eagerMed
           const full = proxyImage(fullRaw, accountId);
           const box = mediaTileBox(compactMedia, m.width, m.height);
           const fanEntry = m.id != null ? fanVaultQ.data?.by_media[String(m.id)] : undefined;
-          // Assert BOUGHT only once the vault query resolved, else a free tile flashes a badge in.
-          const wasBought = fanVaultQ.isSuccess && fanEntry?.was_purchased === true;
           const inPreviews = previewIds.some((pv) => sameUserId(pv, m.id));
+          const wasBought = isPPV ? paid && !inPreviews : fanVaultQ.isSuccess && fanEntry?.was_purchased === true;
           const showBadge = isOutgoing && (wasBought || isPPV);
           const badge = (
             showBadge ? (

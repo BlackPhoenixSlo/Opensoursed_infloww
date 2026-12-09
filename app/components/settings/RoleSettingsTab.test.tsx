@@ -4,7 +4,7 @@ import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/re
 import { jsonRes, renderWithProviders } from "@/test-utils";
 import { UserProvider } from "@/contexts/UserContext";
 import RoleSettingsTab from "@/components/settings/RoleSettingsTab";
-import { SIDEBAR } from "@/lib/nav";
+import { FANVUE_PAGES, SIDEBAR } from "@/lib/nav";
 import { CARD_PERMISSIONS, REVENUE_CARD_KEYS } from "@/lib/dashboardCards";
 import { PAGE_ACTIONS } from "@/lib/permissionActions";
 
@@ -27,6 +27,7 @@ for (const n of SIDEBAR) {
   if ("divider" in n) continue;
   for (const l of "children" in n ? n.children : [n]) if (!l.permission) HREFS.push(l.href);
 }
+HREFS.push(...FANVUE_PAGES.map((p) => p.href));
 const pages = (allowed: boolean) => Object.fromEntries(HREFS.map((h) => [h, allowed]));
 const actions = (allowed: boolean) => Object.fromEntries(Object.keys(PAGE_ACTIONS).map((k) => [k, allowed]));
 const cards = (allowed: boolean) => Object.fromEntries(Object.keys(CARD_PERMISSIONS).map((k) => [k, allowed]));
@@ -35,7 +36,10 @@ const MY_AUTOMATIONS = ["/growth/auto-post", "/growth/auto-story", "/growth/auto
 const builtIn = () => ({ ...pages(true), ...Object.fromEntries(MY_AUTOMATIONS.map((h) => [h, false])) });
 const OWNER = { id: "owner", name: "Owner", description: "", permissions: builtIn(), scope: "all" };
 const ADMIN = { id: "admin", name: "Admin", description: "", permissions: builtIn(), scope: "all" };
-const only = (hrefs: string[]) => ({ ...pages(false), ...Object.fromEntries(hrefs.map((h) => [h, true])) });
+const only = (hrefs: string[]) => ({
+  ...pages(false),
+  ...Object.fromEntries([...hrefs, ...FANVUE_PAGES.filter((p) => hrefs.includes(p.of)).map((p) => p.href)].map((h) => [h, true])),
+});
 const CHATTING = [
   "/messages-pro", "/of-manager/messages", "/of-manager/notifications", "/growth/scripts", "/growth/get-to-know-fans",
 ];

@@ -22,7 +22,7 @@ export interface RunLabel {
   receipt: "delivered" | "seen" | null;
 }
 
-export function messageRuns(messages: OFMessage[], ownerUserId: number | null, labels: RunLabel[]): OFMessage[][] {
+export function messageRuns(messages: OFMessage[], ownerUserId: number | string | null, labels: RunLabel[]): OFMessage[][] {
   const runs: OFMessage[][] = [];
   let prev: string | null = null;
   messages.forEach((m, i) => {
@@ -34,7 +34,7 @@ export function messageRuns(messages: OFMessage[], ownerUserId: number | null, l
   return runs;
 }
 
-function runKey(m: OFMessage, ownerUserId: number | null, label: RunLabel): string {
+function runKey(m: OFMessage, ownerUserId: number | string | null, label: RunLabel): string {
   const side = (m._tempId ?? 0) < 0 ? "right" : resolveSide(m, ownerUserId);
   const d = new Date(m.createdAt ?? "");
   const minute = Number.isNaN(d.getTime()) ? "" : `${localDateKey(m.createdAt!)}-${d.getHours()}-${d.getMinutes()}`;
@@ -42,12 +42,13 @@ function runKey(m: OFMessage, ownerUserId: number | null, label: RunLabel): stri
 }
 
 export function QuoteCard({
-  replyTo, side, ownerUserId, onClick,
+  replyTo, side, ownerUserId, onClick, control,
 }: {
   replyTo: NonNullable<OFMessage["replyToMessage"]>;
   side: "left" | "right";
-  ownerUserId: number | null;
+  ownerUserId: number | string | null;
   onClick: () => void;
+  control?: string;
 }) {
   const fromOwner =
     ownerUserId != null && replyTo.fromUser?.id === ownerUserId;
@@ -64,6 +65,7 @@ export function QuoteCard({
     <button
       type="button"
       onClick={onClick}
+      data-oi-control={control}
       className={cn(
         MP.ours.MessageList.quote, "block w-full text-left",
         side === "right"
@@ -85,7 +87,7 @@ export function QuoteCard({
 // Never wait on the async owner id: seeded rows carry _side from the direction column, optimistic sends (tempId < 0) are ours.
 export function resolveSide(
   m: OFMessage,
-  ownerUserId: number | null,
+  ownerUserId: number | string | null,
 ): "left" | "right" {
   const explicit = (m as { _side?: "left" | "right" })._side;
   if (explicit === "left" || explicit === "right") return explicit;

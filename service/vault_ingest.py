@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Iterable
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 
 import vault_mirror
 import vault_stills
@@ -15,11 +15,7 @@ log = logging.getLogger("of-relay.vault_ingest")
 
 async def has_live_mirror(account_id: str) -> bool:
     async with get_session() as s:
-        return bool(await s.scalar(
-            select(func.count()).select_from(VaultItem)
-            .where(VaultItem.account_id == account_id,
-                   VaultItem.removed_at.is_(None))
-        ))
+        return bool(await s.scalar(select(vault_mirror.live_exists(account_id))))
 
 
 async def ingest_ids(account_id: str, media_ids: Iterable[Any], client: Any) -> int:
@@ -61,3 +57,16 @@ async def ingest_ids(account_id: str, media_ids: Iterable[Any], client: Any) -> 
         return 0
     log.info("mirror ingest: account=%s landed=%d", account_id, len(rows))
     return len(rows)
+
+
+async def seed_upload(account_id: str, result: Any) -> None:
+    if not isinstance(result, dict) or not result.get("ready") or result.get("hidden"):
+        return
+    vid = str(result.get("vault_id") or "")
+    m = next((x for x in (result.get("media"), result.get("existing"))
+              if isinstance(x, dict) and vid in (str(x.get("id")), str(x.get("mediaId")))), None)
+    if not vid.isdigit() or m is None:
+        return
+    async with get_session() as s:
+        await s.execute(vault_mirror.seed_stmt(vault_mirror.row_values(account_id, {**m, "id": int(vid)})))
+        await s.commit()

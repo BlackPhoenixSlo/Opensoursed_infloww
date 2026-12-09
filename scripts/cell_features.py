@@ -87,6 +87,8 @@ RULES: list[tuple[str, str | None, str, list[str], list[str], list[str]]] = [
      "(ticket 141).", ["/admin/login/remote/queue"], [], []),
     ("Remote login", "partial", "Logging in again a Creator already in the roster works. Logging in a new Creator is "
      "refused until ticket 141.", ["/admin/login/remote"], [], []),
+    ("Fanvue Creator link", "off", "Connect with Fanvue is refused on Cells: Fanvue Creators link on a single-box "
+     "Relay only.", ["/admin/fanvue", "/webhooks/fanvue"], ["fanvue-webhook-replay"], []),
     ("Translate", None, "Translating a message works; each Cell keeps its own translation cache.", ["/admin/translate"],
      [], []),
     ("Leak tracker", None,
@@ -187,7 +189,7 @@ RULES: list[tuple[str, str | None, str, list[str], list[str], list[str]]] = [
     ("Stats and reports per Creator", None, "Works per Creator, as today.",
      ["/admin/stats", "/admin/reports", "/admin/tips-list", "/admin/top-tippers", "/api/of/v2/payouts",
       "/api/of/v2/earnings", "/api/of/v2/payments", "/api/of/v2/streaks", "/api/of/v2/fans-activity",
-      "/api/of/v2/init", "/api/of/v2/users/me/stats", "/api/of/v2/users/me/profile/stats"],
+      "/api/of/v2/init", "/api/of/v2/users/me/stats", "/api/of/v2/users/me/profile/stats", "/api/of/v2/insights"],
      ["of-stats-daily"], []),
     ("Sales ingest", None, "Works per Creator, as today.", ["/admin/ingest", "/admin/roster"],
      ["tx-ingest-supervisor", "tx-ingest-fast-poll"], []),

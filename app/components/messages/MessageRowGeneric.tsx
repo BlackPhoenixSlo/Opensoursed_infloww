@@ -36,6 +36,8 @@ const AUTOMATION_LABELS: Record<string, string> = {
   gen_info: "Profiler",
   ai_chatter: "AI Chatter",
   ai_upseller: "AI Upseller",
+  full_ai_chat: "Full AI",
+  full_ai_live: "Full AI",
 };
 
 export function automationLabel(kind?: string | null): string | null {

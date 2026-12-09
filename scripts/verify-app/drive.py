@@ -1,9 +1,15 @@
 #!/usr/bin/env python3
 """Drive the real app (relay + Next) for verification. Usage: see .claude/skills/verify-app/SKILL.md.
 
-    drive.py up [--fansly] [--privacy]  start a throwaway stack (scripts/demo-shots/run.sh serve), seed
+    drive.py up [--fansly|--fanvue-fixtures] [--fanvue] [--privacy]
+                                     start a throwaway stack (scripts/demo-shots/run.sh serve), seed
                                      Northstar Studio, start the browser daemon; prints the run id
                                      --fansly: a 21st Creator, Nova Reyes on Fansly (demo-shots/fansly_nova.py)
+                                     --fanvue: a Fanvue Creator served by the Fanvue fake through the Relay
+                                     (demo-shots/fanvue_demo.py reads it: creator-id, fan-name, calls)
+                                     --fanvue-fixtures: a 21st Creator on Fanvue answered from
+                                     app/lib/fanvue/fixtures/*.json (verify-app/fanvue_creator.py); prints the
+                                     `fanvue` block (account, views)
                                      --privacy: refuse without app/public/privacy-mirror/pages, print the
                                      Privacy Manager URLs; seed one privacy.com.br Creator answered by the
                                      real Shim over privacy/fixtures (demo-shots/privacy_creator.py)
@@ -24,14 +30,22 @@
     drive.py wait --text "Saved"
     drive.py snapshot [--path name.yml]                 ARIA tree of the page, written to the evidence dir
     drive.py screenshot --path name.png [--phone [--tap BUTTON]...] [--theme light|dark]
-                                                        --phone: same URL, same session, 390x844; JSON carries
-                                                        frame_theme (the Privacy Manager frame's, else null)
+                                                        --phone: same URL, same session, 390x844
+                                                        --theme dark: fresh context, dark theme, same URL
+                                                        JSON carries frame_theme (the Privacy Manager frame's,
+                                                        else null)
+    drive.py first-paint ROUTE [--theme dark] [--path f.json]
+                                                        screencast ROUTE in a fresh context (Playwright pipe, no
+                                                        debugging port); fails on a light/flash frame or no frames
     drive.py db "select ..."                            read-only SQL on the run's temp DB
-    drive.py api /admin/...                             GET as the active session (status + body or redirect Location)
+    drive.py api [--account ID] [--post JSON] /admin/...
+                                                        GET (or POST JSON) as the active session (status + body or
+                                                        redirect Location)
     drive.py of-writes                                  POST/PUT/DELETE the app sent to /api/of/* (never left the box)
     drive.py sse [--type TYPE] [--json ENVELOPE]         queue a mocked Relay event for the next /events connection
     drive.py inbox-msg --account <id> --text "x"        a live message lands in the Relay's chats window
     drive.py reads [--match vault/lists]                chat, inbox bundle and /img media GETs (--match filters recorded URLs)
+    drive.py reads --account ID [--match S]             every /api and /admin GET for that account, with its answer
     drive.py visibility hidden|visible                  emulated tab hide/return
     drive.py viewport phone|desktop                     resize the live page, state kept (screenshot --phone reloads)
     drive.py down                                       stop what `up` started; evidence stays
@@ -39,7 +53,8 @@
 Every command prints one JSON object and appends it to <evidence>/log.jsonl.
 Run selection: --run <id>, else $VERIFY_APP_RUN, else the newest run.
 Nothing leaves the machine: the browser resolves only localhost, /api/of/* is answered from
-scripts/demo-shots/fixtures.py for browser traffic, and the relay and next have network guards.
+scripts/demo-shots/fixtures.py for browser traffic (--fanvue: the Fanvue Creator's reads and writes go to the relay,
+whose Fanvue fake answers them), and the relay and next have network guards.
 The api command bypasses browser routing, so it refuses /api/of routes and never follows redirects.
 """
 from __future__ import annotations
@@ -66,6 +81,8 @@ PY = ROOT / "venv/bin/python"
 sys.path.insert(0, str(ROOT / "privacy"))
 from secret_mask import mask_data, mask_text  # noqa: E402
 ROLES = {"owner": 0, "manager": 1, "chatter": 4}
+LIGHT = 0.4
+FLASH = 0.1
 PRIVACY_TREE = ROOT / "app/public/privacy-mirror/pages"
 PRIVACY_PAGES = ROOT / "app/lib/privacy-mirror-pages.ts"
 PRIVACY_FRAME = "/privacy-mirror/pages/"
@@ -161,6 +178,16 @@ def cmd_up(a):
         env["VERIFY_APP_FANSLY_NOW"] = datetime.now(timezone.utc).replace(second=0, microsecond=0).isoformat()
     else:
         env.pop("VERIFY_APP_FANSLY_NOW", None)
+    env.pop("VERIFY_APP_FANVUE", None)
+    if a.fanvue_fixtures:
+        env["VERIFY_APP_FANVUE"] = "1"
+    if a.fanvue or a.fanvue_fixtures:
+        env.pop("NEXT_PUBLIC_FANVUE_FIXTURES", None)
+    env["DEMO_SHOTS_KEEP_RELAY_LOG"] = str(run / "relay.log")
+    if a.fanvue:
+        env["VERIFY_APP_FANVUE_FAKE"] = "1"
+    else:
+        env.pop("VERIFY_APP_FANVUE_FAKE", None)
     if a.privacy:
         env["VERIFY_APP_PRIVACY"] = "1"
     else:
@@ -221,6 +248,8 @@ def cmd_up(a):
     out({"ok": True, "run": rid, "evidence": str(run), "app": s["app"], "relay": s["relay"], "db": s["db"],
          "logins": s["logins"], "thread": s["thread"],
          **({"fansly_thread": s["fansly_thread"]} if "fansly_thread" in s else {}),
+         **({"fanvue": s["fanvue"]} if "fanvue" in s else {}),
+         **({"fanvue_creator": s["fanvue_creator"]} if "fanvue_creator" in s else {}),
          **({"privacy_thread": s["privacy_thread"]} if "privacy_thread" in s else {}),
          **({"privacy": privacy_urls(s["app"])} if a.privacy else {}),
          "next": f"export VERIFY_APP_RUN={rid}; scripts/verify-app/drive.py doctor"}, run)
@@ -406,6 +435,42 @@ def navigation_error(page, response) -> dict | None:
     return None
 
 
+def paint_verdict(theme: str, lums: list[float], steady: float) -> tuple[bool, str]:
+    if not lums:
+        return False, "no frame after first paint"
+    if theme == "dark":
+        bad = [x for x in lums if x >= LIGHT or x > steady + FLASH]
+        if bad:
+            return False, (f"light paint: {len(bad)} of {len(lums)} frames (max {max(lums):.3f}, "
+                           f"steady {steady:.3f})")
+    else:
+        bad = [x for x in lums if x < steady - FLASH]
+        if bad:
+            return False, (f"dark paint: {len(bad)} of {len(lums)} frames (min {min(lums):.3f}, "
+                           f"steady {steady:.3f})")
+    return True, f"{len(lums)} frames within the {theme} steady state"
+
+
+def route_mismatch(app: str, route: str, final: str) -> str | None:
+    want, got = urlsplit(app + route), urlsplit(final)
+    if (got.scheme, got.netloc, got.path) != (want.scheme, want.netloc, want.path):
+        return f"navigated to {got.path or '/'} instead of {want.path}"
+    have = parse_qs(got.query)
+    missing = {k: v for k, v in parse_qs(want.query).items() if have.get(k) != v}
+    return f"query changed: {sorted(missing)} not kept" if missing else None
+
+
+def luminance(png: bytes) -> float:
+    import io
+    from PIL import Image, ImageStat
+    r, g, b = ImageStat.Stat(Image.open(io.BytesIO(png)).convert("RGB")).mean
+    return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255
+
+
+def public_read(row: dict) -> dict:
+    return {k: v for k, v in row.items() if k != "path" and not k.startswith("_")}
+
+
 def daemon(rid: str):
     run = RUNS / rid
     s = state(run)
@@ -417,47 +482,82 @@ def daemon(rid: str):
     from playwright.sync_api import Error as PwError, sync_playwright
     import dataset
     from capture import DESKTOP, LAUNCH_ARGS, PASSWORD, PHONE, Router
-    from fixtures import Fixtures
+    from fixtures import Fixtures, scoped_account
     from seed import Api, seed
 
     app = s["app"]
     d = dataset.build()
+    relay_accounts = frozenset()
+    if os.environ.get("VERIFY_APP_FANVUE_FAKE"):
+        import fanvue_demo
+        relay_accounts = frozenset({fanvue_demo.add(d, Path(s["tmp"]))})
+        save_state(run, fanvue_creator=next(iter(relay_accounts)))
     if os.environ.get("VERIFY_APP_FANSLY_NOW"):
         import fansly_nova
         fansly_nova.add(d)
-        router = Router(fansly_nova.FanslyFixtures(d))
+        fx = fansly_nova.FanslyFixtures(d)
         save_state(run, fansly_thread=fansly_nova.THREAD)
+    elif os.environ.get("VERIFY_APP_FANVUE"):
+        import fanvue_creator as fanvue
+        fanvue.add(d)
+        fx = fanvue.FanvueFixtures(d)
+        save_state(run, fanvue={"account": fanvue.ACCOUNT, "creator": fanvue.NAME, "views": fanvue.VIEWS})
     elif os.environ.get("VERIFY_APP_PRIVACY"):
         import privacy_creator
         privacy_creator.add(d)
-        router = Router(privacy_creator.PrivacyFixtures(d))
+        fx = privacy_creator.PrivacyFixtures(d)
         save_state(run, privacy_thread=privacy_creator.THREAD)
     else:
-        router = Router(Fixtures(d))
+        fx = Fixtures(d)
     of_writes: list[dict] = []
-    plain_handle = router.handle
-
     sse_queue: list[tuple[str, dict]] = []
     sse_on = {"on": False}
     reads: list[dict] = []
+    send_accounts = relay_accounts
+    relay_accounts |= {a for a in os.environ.get("VERIFY_APP_RELAY_ACCOUNTS", "").split(",") if a}
+
+    def on_answer(request, status, body, matched):
+        if request.method != "GET":
+            return
+        path = request.url.split("?", 1)[0].split("/", 3)[-1]
+        query = parse_qs(urlsplit(request.url).query)
+        bundle = {"cursor": query.get("cursor", ["0"])[0]} if path == "admin/screens/inbox" else {}
+        reads.append({"t": datetime.now(timezone.utc).isoformat(timespec="seconds"), "path": path,
+                      "url": request.url.split("/", 3)[-1], "account": request.headers.get("x-account-id"),
+                      "caller": request.headers.get("x-list-caller"), "intent": request.headers.get("x-list-intent"),
+                      **bundle, "_account": scoped_account("/" + path, query, request.headers.get("x-account-id")),
+                      "_extra": not (path.startswith("api/") or path == "admin/screens/inbox"),
+                      "_answer": {"status": status, "matched": matched,
+                                  "body": None if body is None else json.dumps(body, default=str)[:2000]}})
+    router = Router(fx, on_answer=on_answer, relay_accounts=relay_accounts, send_accounts=send_accounts)
+    plain_handle = router.handle
 
     def handle_route(route, request):
         path = request.url.split("?", 1)[0].split("/", 3)[-1]
+        header = request.headers.get("x-account-id")
+        query = (parse_qs(urlsplit(request.url).query).get("account_id") or [None])[0]
+        if request.method == "GET" and path == "img":
+            reads.append({"t": datetime.now(timezone.utc).isoformat(timespec="seconds"), "path": path,
+                          "url": request.url.split("/", 3)[-1], "account": header, "caller": None, "intent": None,
+                          "_account": query, "_extra": False, "_answer": None})
+        if request.method != "GET" and path.startswith("api/"):
+            of_writes.append({"t": datetime.now(timezone.utc).isoformat(timespec="seconds"), "method": request.method,
+                              "path": "/" + path, "url": request.url.split("/", 3)[-1],
+                              "account": header, "op": request.headers.get("x-op-id"),
+                              "body": (request.post_data or "")[:4000]})
+        if (path.startswith("api/") and header in relay_accounts) or (
+                request.method == "GET" and path.startswith("admin/") and query in relay_accounts):
+            res = route.fetch()
+            try:
+                body = res.json()
+            except ValueError:
+                body = res.text()[:2000]
+            on_answer(request, res.status, body, True)
+            return route.fulfill(response=res)
         if sse_on["on"] and request.method == "GET" and path.rstrip("/").endswith("events"):
             body = "retry: 500\n\n" + "".join(f"event: {t}\ndata: {json.dumps(e)}\n\n" for t, e in sse_queue)
             sse_queue.clear()
             return route.fulfill(status=200, headers={"content-type": "text/event-stream"}, body=body)
-        if request.method != "GET" and path.startswith("api/"):
-            of_writes.append({"t": datetime.now(timezone.utc).isoformat(timespec="seconds"), "method": request.method,
-                              "path": "/" + path, "url": request.url.split("/", 3)[-1],
-                              "account": request.headers.get("x-account-id"), "body": (request.post_data or "")[:4000]})
-        elif request.method == "GET" and (path.startswith("api/") or path in ("admin/screens/inbox", "img")):
-            bundle = ({"cursor": parse_qs(urlsplit(request.url).query).get("cursor", ["0"])[0]}
-                      if path == "admin/screens/inbox" else {})
-            reads.append({"t": datetime.now(timezone.utc).isoformat(timespec="seconds"), "path": path,
-                          "url": request.url.split("/", 3)[-1], "account": request.headers.get("x-account-id"),
-                          "caller": request.headers.get("x-list-caller"), "intent": request.headers.get("x-list-intent"),
-                          **bundle})
         return plain_handle(route, request)
     pw = sync_playwright().start()
     browser = pw.chromium.launch(args=LAUNCH_ARGS)
@@ -467,6 +567,14 @@ def daemon(rid: str):
         raise SystemExit(f"register -> {r.status} {r.text()[:200]}")
     seed(d, db=Path(s["tmp"]) / "relay.db", sessions=Path(s["tmp"]) / "sessions", user_id=r.json()["user_id"],
          api=Api(boot.request, app))
+    if os.environ.get("VERIFY_APP_FANVUE_FAKE"):
+        now = dataset.ts(datetime.now(timezone.utc))
+        with sqlite3.connect(Path(s["tmp"]) / "relay.db") as con:
+            for a in sorted(relay_accounts):
+                con.execute("INSERT OR IGNORE INTO accounts(id, nickname, color, is_active_default, created_at, "
+                            "last_used_at) VALUES (?,?,?,0,?,?)", (a, "Nova Rae (Fanvue fake)", "#14b8a6", now, now))
+                con.execute("INSERT OR IGNORE INTO user_accounts(user_id, account_id, created_at) VALUES (?,?,?)",
+                            (r.json()["user_id"], a, now))
     if os.environ.get("VERIFY_APP_FANSLY_NOW"):
         fansly_nova.seed_db(Path(s["tmp"]) / "relay.db", d, r.json()["user_id"],
                             d.employees[ROLES["chatter"]]["username"])
@@ -489,11 +597,12 @@ def daemon(rid: str):
     ctxs: dict = {}
     cur = {"role": "owner"}
 
-    def new_context(storage_state, phone: bool = False):
+    def new_context(storage_state, phone: bool = False, theme: str = "light", scheme: str | None = None):
         c = browser.new_context(viewport=PHONE if phone else DESKTOP, device_scale_factor=2 if phone else 1,
                                     is_mobile=phone, has_touch=phone, service_workers="block",
-                                    storage_state=storage_state, timezone_id="UTC", locale="en-US")
-        c.add_init_script("try{if(window.top===window)localStorage.setItem('chatterly:theme','light')}catch(e){}")
+                                    storage_state=storage_state, timezone_id="UTC", locale="en-US",
+                                    **({"color_scheme": scheme} if scheme else {}))
+        c.add_init_script(f"try{{if(window.top===window)localStorage.setItem('chatterly:theme',{json.dumps(theme)})}}catch(e){{}}")
         if os.environ.get("VERIFY_APP_INIT_JS"):
             c.add_init_script(os.environ["VERIFY_APP_INIT_JS"])
         c.route("**/*", handle_route)
@@ -657,15 +766,17 @@ def daemon(rid: str):
             return {"ok": True, "url": p.url, "path": str(path), "lines": text.count("\n") + 1}
         if cmd == "screenshot":
             path = Path(q["path"])
-            if not q.get("phone"):
-                theme = apply_theme(p, q.get("theme"))
+            theme = q.get("theme")
+            if not q.get("phone") and theme != "dark":
+                frame = apply_theme(p, theme)
                 p.screenshot(path=str(path), full_page=bool(q.get("full")))
                 return {"ok": True, "url": p.url, "path": str(path), "viewport": p.viewport_size,
-                        "frame_theme": theme}
+                        "frame_theme": frame}
             desktop_url = p.url
-            phone = new_context(p.context.storage_state(), phone=True)
+            fresh = new_context(p.context.storage_state(), phone=bool(q.get("phone")), theme=theme or "light",
+                                scheme="dark" if theme == "dark" else None)
             try:
-                target = phone.new_page()
+                target = fresh.new_page()
                 response = target.goto(desktop_url, wait_until="domcontentloaded", timeout=180_000)
                 if error := navigation_error(target, response):
                     return error
@@ -677,14 +788,16 @@ def daemon(rid: str):
                     settle(target)
                 target.wait_for_timeout(800)
                 if urlsplit(target.url).path != urlsplit(desktop_url).path:
-                    return {"ok": False, "error": "phone navigated away from the desktop path",
-                            "url": target.url, "desktop_url": desktop_url}
-                theme = apply_theme(target, q.get("theme"))
+                    return {"ok": False, "error": f"{'phone' if q.get('phone') else theme} context navigated "
+                            "away from the desktop path", "url": target.url, "desktop_url": desktop_url}
+                frame = apply_theme(target, theme)
                 target.screenshot(path=str(path), full_page=bool(q.get("full")))
                 return {"ok": True, "url": target.url, "path": str(path), "viewport": target.viewport_size,
-                        "frame_theme": theme}
+                        **({"theme": theme} if theme == "dark" else {}), "frame_theme": frame}
             finally:
-                phone.close()
+                fresh.close()
+        if cmd == "first-paint":
+            return first_paint(q)
         if cmd == "sse":
             sse_on["on"] = True
             if q.get("json"):
@@ -702,9 +815,13 @@ def daemon(rid: str):
             rows.insert(0, r)
             return {"ok": True, "fan": r["withUser"]["id"], "text": q["text"]}
         if cmd == "reads":
-            m = q.get("match")
-            hits = [{k: v for k, v in r.items() if k != "path"} for r in reads
-                    if (m in r["url"] if m else r["path"].rstrip("/") in ("api/of/v2/chats", "admin/screens/inbox"))]
+            m, acc = q.get("match"), q.get("account")
+            if acc:
+                hits = [{**public_read(r), "answer": r.get("_answer")} for r in reads
+                        if acc in (r["_account"] or "").split(",") and (not m or m in r["url"])]
+            else:
+                hits = [public_read(r) for r in reads if not r["_extra"] and (
+                    m in r["url"] if m else r["path"].rstrip("/") in ("api/of/v2/chats", "admin/screens/inbox"))]
             return {"ok": True, "count": len(hits), "reads": hits[-q.get("last", 50):]}
         if cmd == "viewport":
             p.set_viewport_size(PHONE if q["size"] == "phone" else DESKTOP)
@@ -720,7 +837,10 @@ def daemon(rid: str):
         if cmd == "of-writes":
             return {"ok": True, "count": len(of_writes), "writes": of_writes[-q.get("last", 20):]}
         if cmd == "api":
-            res = ctx_for(cur["role"])[0].request.get(api_url(app, q["route"]), max_redirects=0)
+            req, url = ctx_for(cur["role"])[0].request, api_url(app, q["route"])
+            headers = {"x-account-id": q["account"]} if q.get("account") else None
+            res = (req.post(url, data=json.loads(q["post"]), max_redirects=0, headers=headers) if q.get("post")
+                   else req.get(url, max_redirects=0, headers=headers))
             if 300 <= res.status < 400:
                 return {"ok": res.ok, "status": res.status, "route": q["route"],
                         "location": res.headers.get("location")}
@@ -730,6 +850,54 @@ def daemon(rid: str):
                 body = res.text()[:2000]
             return {"ok": res.ok, "status": res.status, "route": q["route"], "body": body}
         raise ValueError(f"unknown command {cmd!r}; see `drive.py --help`")
+
+    def first_paint(q: dict) -> dict:
+        import base64
+        theme = q.get("theme", "dark")
+        scheme = "light" if theme == "dark" else "dark"
+        path = Path(q.get("path") or run / f"first-paint-{theme}-{int(time.time())}.json")
+        fresh = new_context(page().context.storage_state(), theme=theme, scheme=scheme)
+
+        def wrote(res: dict) -> dict:
+            path.write_text(json.dumps({**res, "path": str(path)}, indent=1))
+            return {**res, "path": str(path)}
+        try:
+            target = fresh.new_page()
+            cdp = fresh.new_cdp_session(target)
+            frames: list[tuple[float, bytes]] = []
+
+            def on_frame(ev):
+                frames.append((ev["metadata"]["timestamp"], base64.b64decode(ev["data"])))
+                cdp.send("Page.screencastFrameAck", {"sessionId": ev["sessionId"]})
+            cdp.on("Page.screencastFrame", on_frame)
+            cdp.send("Page.startScreencast", {"format": "png", "maxWidth": 640, "maxHeight": 400,
+                                              "everyNthFrame": 1})
+            response = target.goto(app + q["route"], wait_until="domcontentloaded", timeout=180_000)
+            if error := navigation_error(target, response):
+                return wrote({**error, "verdict": "fail", "route": q["route"]})
+            settle(target)
+            if wrong := route_mismatch(app, q["route"], target.url):
+                return wrote({"ok": False, "verdict": "fail", "error": wrong, "route": q["route"], "url": target.url})
+            target.wait_for_timeout(1000)
+            steady = luminance(target.screenshot())
+            cdp.send("Page.stopScreencast")
+            target.wait_for_timeout(300)
+            cdp.detach()
+            if wrong := route_mismatch(app, q["route"], target.url):
+                return wrote({"ok": False, "verdict": "fail", "error": wrong, "route": q["route"], "url": target.url})
+            painted = target.evaluate("""() => { const e = performance.getEntriesByType('paint');
+                const fp = e.find(x => x.name === 'first-paint') || e.find(x => x.name === 'first-contentful-paint');
+                return fp ? performance.timeOrigin + fp.startTime : null; }""")
+            lums = [luminance(png) for ts, png in frames if painted is not None and ts * 1000 >= painted]
+            ok, reason = paint_verdict(theme, lums, steady)
+            res = {"ok": ok, "verdict": "pass" if ok else "fail", "reason": reason, "route": q["route"],
+                   "url": target.url, "theme": theme, "color_scheme": scheme, "first_paint": painted,
+                   "frames": len(frames), "considered": len(lums),
+                   "min": round(min(lums), 3) if lums else None, "max": round(max(lums), 3) if lums else None,
+                   "steady": round(steady, 3)}
+            return wrote(res)
+        finally:
+            fresh.close()
 
     class H(BaseHTTPRequestHandler):
         def log_message(self, *a):  # noqa: D401
@@ -793,9 +961,13 @@ def main():
 
     p = sp("up", cmd_up, "start stack + seed + browser daemon")
     p.add_argument("--timeout", type=int, default=600)
-    p.add_argument("--fansly", action="store_true", help="seed a 21st Creator on Fansly (Nova Reyes)")
-    p.add_argument("--privacy", action="store_true",
-                   help="refuse without the generated privacy.com.br tree; print the Privacy Manager URLs")
+    platform = p.add_mutually_exclusive_group()
+    platform.add_argument("--fansly", action="store_true", help="seed a 21st Creator on Fansly (Nova Reyes)")
+    platform.add_argument("--fanvue-fixtures", action="store_true",
+                          help="seed a 21st Creator on Fanvue answered from shared samples (fanvue_creator.py)")
+    platform.add_argument("--privacy", action="store_true",
+                          help="refuse without the generated privacy.com.br tree; print the Privacy Manager URLs")
+    p.add_argument("--fanvue", action="store_true", help="add a Fanvue Creator served by the Fanvue fake")
     sp("down", cmd_down, "stop this run's processes; evidence stays")
     sp("doctor", cmd_doctor, "read-only health check")
     p = sp("db", cmd_db, "read-only SQL on the temp DB")
@@ -835,10 +1007,20 @@ def main():
     p.add_argument("--path", required=True)
     p.add_argument("--phone", action="store_true", default=None)
     p.add_argument("--full", action="store_true", default=None)
-    p.add_argument("--text", help="with --phone: wait for this text first")
+    p.add_argument("--text", help="with --phone or --theme dark: wait for this text first")
     p.add_argument("--tap", action="append", help="with --phone: click this button (exact name) first; repeatable")
-    p.add_argument("--theme", choices=["light", "dark"], help="switch the app theme first (frame follows)")
-    sp("api", cmd_browser, "GET a relay route as the active session").add_argument("route")
+    p.add_argument("--theme", choices=["light", "dark"],
+                   help="light: switch the app theme in place; dark: fresh context with the dark theme at the "
+                   "current URL")
+    p = sp("first-paint", cmd_browser, "screencast ROUTE from navigation to steady state; fail on a light or "
+           "flash frame or no frames")
+    p.add_argument("route")
+    p.add_argument("--theme", choices=["light", "dark"], default="dark")
+    p.add_argument("--path", help="JSON verdict file (default first-paint-<theme>-<ts>.json in the evidence dir)")
+    p = sp("api", cmd_browser, "GET (or --post JSON) a relay route as the active session")
+    p.add_argument("route")
+    p.add_argument("--account", help="send X-Account-Id: ID")
+    p.add_argument("--post", help="POST this JSON body instead of a GET")
     p = sp("sse", cmd_browser, "queue one event for the page's next /events connect (the Relay stream, mocked)")
     p.add_argument("--type", default="api2_chat_message")
     p.add_argument("--json", help="the envelope; omit to only switch the mock on")
@@ -851,6 +1033,7 @@ def main():
     p = sp("reads", cmd_browser, "chat, inbox bundle and /img media GETs with times; --match filters recorded URLs")
     p.add_argument("--last", type=int, default=50)
     p.add_argument("--match")
+    p.add_argument("--account", help="every /api and /admin GET for this account (header or account_id), with answers")
     sp("visibility", cmd_browser, "emulate tab hide/return (visibilitychange; focus on visible)"
        ).add_argument("state", choices=["hidden", "visible"])
     sp("viewport", cmd_browser, "resize the live page (keeps its state; width only, not a touch device)"

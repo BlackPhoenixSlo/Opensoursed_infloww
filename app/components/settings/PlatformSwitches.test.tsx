@@ -37,7 +37,7 @@ describe("PlatformSwitches", () => {
     expect(sw("Synchronize platform display settings", "OnlyFans").getAttribute("aria-checked")).toBe("false");
 
     fireEvent.click(sw("Platform notifications", "Fansly"));
-    expect(readNotifSettings().platforms).toEqual({ onlyfans: true, fansly: false, privacy: true });
+    expect(readNotifSettings().platforms).toEqual({ onlyfans: true, fansly: false, fanvue: true, privacy: true });
     expect(sw("Platform notifications", "Fansly").getAttribute("aria-checked")).toBe("false");
   });
 

@@ -273,7 +273,7 @@ async def case_list_chats_reconciles_only_fresh_reads():
         reads.append(1)
         return {"list": [_row(1), _row(2)], "hasMore": False}
 
-    async def _reconcile(account_id, chats):
+    async def _reconcile(account_id, chats, _fence):
         reconciled.append((account_id, len(chats)))
         return 0
     orig = (server._resolve_account_id, server._get_client,

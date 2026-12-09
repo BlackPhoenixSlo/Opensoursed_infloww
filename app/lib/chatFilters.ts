@@ -1,4 +1,4 @@
-import { can, type Capability, type AccountPlatform } from "@/lib/platform";
+import { can, type Capability, type AccountPlatform } from "@/lib/platformTable";
 
 export type ChatListFilter = "unread" | "pinned" | "priority" | "who_tipped" | "unread_tips";
 

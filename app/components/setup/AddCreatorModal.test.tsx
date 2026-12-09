@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
-import { cleanup, screen } from "@testing-library/react";
+import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 
 import { renderWithProviders } from "@/test-utils";
 
@@ -8,9 +8,9 @@ vi.mock("@/lib/relay", async (importOriginal) => ({
   relay: { get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), delete: vi.fn() },
 }));
 
-import AddCreatorModal, { type SectionKey } from "@/components/setup/AddCreatorModal";
+import AddCreatorModal, { LINKERS, type SectionKey } from "@/components/setup/AddCreatorModal";
 import { platformRow, type Platform } from "@/lib/platform";
-import { relay } from "@/lib/relay";
+import { relay, RelayError } from "@/lib/relay";
 
 beforeEach(() => {
   (relay.get as unknown as Mock).mockReset().mockResolvedValue({});
@@ -29,6 +29,84 @@ describe("AddCreatorModal submit target", () => {
     expect(submits.map((b) => b.getAttribute("form"))).toEqual([formId]);
     expect(platformRow(key)?.extensionFormId).toBe(formId);
     expect(document.getElementById(formId)?.tagName).toBe("FORM");
+  });
+});
+
+describe("AddCreatorModal Fanvue", () => {
+  const FV = "00000000-0000-4000-8000-000000000001";
+  const consentOnly = (dialog: HTMLElement) => {
+    expect(within(dialog).getByRole("button", { name: "Connect with Fanvue" })).toBeInTheDocument();
+    expect(within(dialog).queryByRole("radiogroup", { name: "Login method" })).toBeNull();
+    const section = dialog.querySelector("#add-creator-fanvue") as HTMLElement;
+    expect(section.hidden).toBe(false);
+    expect(section.querySelector('input[type="password"]')).toBeNull();
+    expect(section.textContent).not.toMatch(/Browser login|extension/i);
+  };
+
+  it("a new creator who picks Fanvue sees the consent card as the only method", () => {
+    renderWithProviders(<AddCreatorModal extInstalled={null} onClose={() => {}} />);
+    const dialog = screen.getByRole("dialog");
+    fireEvent.change(within(dialog).getAllByRole("textbox")[0], { target: { value: "Bella" } });
+    fireEvent.change(within(dialog).getByRole("combobox"), { target: { value: "Female" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Next" }));
+    fireEvent.click(within(dialog).getByRole("radio", { name: "Fanvue" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Next" }));
+    consentOnly(dialog);
+  });
+
+  it("a Fanvue Relink opens the same card, pinned to the creator", () => {
+    expect(LINKERS.fanvue.pinsAccount).toBe(true);
+    (relay.post as unknown as Mock).mockReset().mockReturnValue(new Promise(() => {}));
+    vi.spyOn(window, "open").mockReturnValue({ location: { href: "" }, opener: null, close: vi.fn() } as unknown as Window);
+    renderWithProviders(<AddCreatorModal extInstalled={null} at="fanvue" accountId={FV} onClose={() => {}} />);
+    const dialog = screen.getByRole("dialog");
+    consentOnly(dialog);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Connect with Fanvue" }));
+    expect(relay.post).toHaveBeenCalledWith("/admin/fanvue/link/start", { expected_account_id: FV }, undefined, expect.anything());
+  });
+
+  it("Start over drops the consent return, so Back then Next shows an idle card", async () => {
+    (relay.get as unknown as Mock).mockImplementation((path: string) =>
+      path.startsWith("/admin/fanvue/link/") ? new Promise(() => {}) : Promise.resolve({}));
+    renderWithProviders(
+      <AddCreatorModal
+        extInstalled={null} onClose={() => {}} fanvueResume={{ linkId: "L1" }}
+        linkContext={{ fresh: true, details: { name: "Bella", gender: "Female" } }}
+      />,
+    );
+    const dialog = screen.getByRole("dialog");
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Start over" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Back" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Next" }));
+    expect(within(dialog).getByRole("button", { name: "Connect with Fanvue" })).toBeEnabled();
+    expect(within(dialog).queryByRole("button", { name: "Start over" })).toBeNull();
+    expect(within(dialog).queryByText(/Approve on Fanvue/)).toBeNull();
+  });
+
+  it("a failed retry after a failed return, then Back and Next, shows an idle card, never the old link", async () => {
+    const get = (relay.get as unknown as Mock).mockImplementation((path: string) =>
+      path.startsWith("/admin/fanvue/link/") ? Promise.reject(new RelayError(404, { detail: "gone" })) : Promise.resolve({}));
+    (relay.post as unknown as Mock).mockReset().mockRejectedValue(new RelayError(500, { detail: "boom" }, "start_broke"));
+    vi.spyOn(window, "open").mockReturnValue({ location: { href: "" }, opener: null, closed: false, close: vi.fn() } as unknown as Window);
+    renderWithProviders(
+      <AddCreatorModal
+        extInstalled={null} onClose={() => {}} fanvueResume={{ linkId: "L1" }}
+        linkContext={{ fresh: true, details: { name: "Bella", gender: "Female" } }}
+      />,
+    );
+    const dialog = screen.getByRole("dialog");
+    expect(await within(dialog).findByText("The Fanvue link expired. Try again.", undefined, { timeout: 3000 })).toBeInTheDocument();
+    const oldPolls = get.mock.calls.filter(([p]) => p === "/admin/fanvue/link/L1").length;
+    fireEvent.click(within(dialog).getByRole("button", { name: "Connect with Fanvue" }));
+    expect(await within(dialog).findByText("Fanvue link failed (start_broke).")).toBeInTheDocument();
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Back" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Next" }));
+    expect(within(dialog).getByRole("button", { name: "Connect with Fanvue" })).toBeEnabled();
+    expect(within(dialog).queryByRole("alert")).toBeNull();
+    expect(within(dialog).queryByText(/Approve on Fanvue/)).toBeNull();
+    await new Promise((r) => setTimeout(r, 1700));
+    expect(get.mock.calls.filter(([p]) => p === "/admin/fanvue/link/L1")).toHaveLength(oldPolls);
+    vi.restoreAllMocks();
   });
 });
 

@@ -1,0 +1,36 @@
+{
+  "earning": {
+    "date": "2026-12-06T00:53:36.288Z",
+    "gross": 300,
+    "net": 255,
+    "total": 433,
+    "currency": "EUR",
+    "source": "message",
+    "tipContext": null,
+    "transactionOrderId": "FVE-20261206-5434",
+    "transactionOrderStatus": "pendingBalance",
+    "messageUuid": "c7b047bc-8ed4-4e5c-9817-c63d87b7f372",
+    "messageType": "SINGLE_RECIPIENT",
+    "postUuid": null,
+    "experienceUuid": null,
+    "reversedTransactionOrderId": null,
+    "user": {
+      "uuid": "472dd675-d8a2-4740-8cdd-63e64c5552f9"
+    }
+  },
+  "shape": {
+    "source": "message",
+    "tipContext": null,
+    "experienceUuid": null
+  },
+  "receipt": {
+    "fan_charged_cents": 433,
+    "creator_gross_cents": 300,
+    "creator_net_cents": 255
+  },
+  "proof": {
+    "date": "2026-12-06",
+    "relay_sha": "de7317a94f",
+    "budget_running_total_cents": 433
+  }
+}

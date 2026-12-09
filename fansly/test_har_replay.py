@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 from urllib.parse import urlsplit, parse_qs
 
+import _service_path  # noqa: F401
 import fansly_client as fc
 import fansly_shim as fs
 import fansly_signer as signer

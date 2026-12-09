@@ -18,9 +18,13 @@ import {
 import { useAutomationRuns } from "@/hooks/useStats";
 import { RuleTable } from "@/components/automations/RuleTable";
 import { ReadyMadeRuleEditor } from "@/components/automations/ReadyMadeRuleEditor";
-import { KIND_COPY } from "@/components/automations/readyMadeContent";
+import { KIND_CAP, KIND_COPY } from "@/components/automations/readyMadeContent";
 import type { Kind } from "@/components/compose/payloadRules";
 import { useAgentPanel } from "@/components/assistant/agentBridge";
+import { useCapability } from "@/hooks/useCan";
+import { capHold, type CapHold } from "@/lib/capabilityPresentation";
+import { NotWiredNote, useGreyTap } from "@/components/chat/NotWired";
+import { cn } from "@/lib/utils";
 
 const EMPTY_HELP: Record<Kind, React.ReactNode> = {
   auto_posts: "A rule publishes one post on its schedule, and can delete it after the hours you set.",
@@ -31,6 +35,26 @@ const EMPTY_HELP: Record<Kind, React.ReactNode> = {
     </>
   ),
 };
+
+function NewButton({ id, held, disabled, onClick, className, children }: {
+  id?: string;
+  held: CapHold | null;
+  disabled?: boolean;
+  onClick: () => void;
+  className?: string;
+  children: React.ReactNode;
+}) {
+  const tap = useGreyTap(held?.reason, held?.code);
+  return (
+    <span className="relative inline-flex">
+      <IfButton id={id} variant="primary" icon={Plus} onClick={onClick} disabled={disabled} {...tap.props}
+        className={cn(className, held && "cursor-not-allowed opacity-50")}>
+        {children}
+      </IfButton>
+      <NotWiredNote open={tap.open} className="right-0 top-full mt-1">{held?.reason}</NotWiredNote>
+    </span>
+  );
+}
 
 export default function ReadyMadePanel({ only }: { only: Kind }) {
   const creator = useAutomationCreator();
@@ -88,9 +112,11 @@ export default function ReadyMadePanel({ only }: { only: Kind }) {
   }
 
   const runs = runsQ.data?.runs ?? [];
-  const startNew = () => setEditor("new");
-  useAgentPanel(only, accountId, startNew);
   const copy = KIND_COPY[only];
+  const capP = useCapability(accountId, KIND_CAP[only]);
+  const held = capHold(capP, KIND_CAP[only]);
+  const startNew = () => { if (!held) setEditor("new"); };
+  useAgentPanel(only, accountId, startNew);
 
   return (
     <PageFrame
@@ -99,9 +125,9 @@ export default function ReadyMadePanel({ only }: { only: Kind }) {
       actions={(
         <>
           <IfLearn tip={copy.blurb}><span className="max-sm:sr-only">Learn</span></IfLearn>
-          <IfButton id={`rm-${only}-new`} variant="primary" icon={Plus} onClick={startNew} disabled={!accountId} className="max-sm:px-2.5">
+          <NewButton id={`rm-${only}-new`} held={accountId ? held : null} onClick={startNew} disabled={!accountId} className="max-sm:px-2.5">
             <span className="max-sm:sr-only">{copy.button}</span>
-          </IfButton>
+          </NewButton>
         </>
       )}
     >
@@ -114,8 +140,9 @@ export default function ReadyMadePanel({ only }: { only: Kind }) {
           error={rulesQ.isError ? (rulesQ.error as Error)?.message || "Failed to load saved definitions" : null}
           empty={`No ${copy.plural} yet`}
           emptyHelp={EMPTY_HELP[only]}
-          emptyAction={<IfButton variant="primary" icon={Plus} onClick={startNew}>{copy.button}</IfButton>}
+          emptyAction={<NewButton held={held} onClick={startNew}>{copy.button}</NewButton>}
           busy={{ toggle: updateM.isPending, run: runM.isPending, remove: deleteM.isPending }}
+          held={held}
           rowErr={rowErr}
           onToggle={toggle}
           onRun={runNow}
@@ -130,6 +157,7 @@ export default function ReadyMadePanel({ only }: { only: Kind }) {
           accountId={accountId}
           editing={editing}
           onClose={closeEditor}
+          held={held}
         />
       )}
       {deleting && (

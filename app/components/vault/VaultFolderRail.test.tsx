@@ -15,7 +15,7 @@ vi.mock("@/lib/relay", async (orig) => {
   return { ...mod, relay: { ...mod.relay, post: h.post } };
 });
 
-import VaultFolderRail from "@/components/vault/VaultFolderRail";
+import VaultFolderRail, { FolderCounts } from "@/components/vault/VaultFolderRail";
 import { loadFolderSort } from "@/components/vault/vaultFolderSort";
 
 const AID = "1000001";
@@ -109,6 +109,20 @@ describe("VaultFolderRail sort", () => {
     qc.setQueryData<VaultListsResp>(vaultListsKey(AID), { list: FOLDERS });
     setup(qc);
     expect(qc.getQueryState(vaultListsKey(AID))?.isInvalidated).toBe(true);
+  });
+});
+
+describe("FolderCounts", () => {
+  afterEach(cleanup);
+  it.each([
+    [{ photosCount: 2, mediaCount: 5 }, "2"],
+    [{ mediaCount: 4 }, "4 items"],
+    [{ mediaCount: 1 }, "1 item"],
+    [{ mediaCount: 0 }, "empty"],
+    [{}, "empty"],
+  ])("%j → %s", (f, want) => {
+    renderWithProviders(<FolderCounts f={f} />);
+    expect(screen.getByText(want)).toBeTruthy();
   });
 });
 

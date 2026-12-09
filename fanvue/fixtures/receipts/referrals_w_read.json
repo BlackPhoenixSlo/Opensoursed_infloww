@@ -1,0 +1,74 @@
+{
+  "read": {
+    "upstream": "one GET /v1/insights/earnings per Relay read, each one page (no nextCursor followed); method/host/path/status from the Relay's upstream call log, query from the shim (the log keeps none)",
+    "calls": [
+      {
+        "at": "2026-12-06T02:05:09Z",
+        "method": "POST",
+        "host": "auth.fanvue.com",
+        "path": "/oauth2/token",
+        "status": 200,
+        "for": "token refresh"
+      },
+      {
+        "at": "2026-12-06T02:05:09Z",
+        "method": "GET",
+        "host": "api.fanvue.com",
+        "path": "/v1/insights/earnings",
+        "query": "size=50&source=referral",
+        "status": 200,
+        "for": "GET /api/of/v2/payouts/referrals/chart (no window)"
+      },
+      {
+        "at": "2026-12-06T02:05:09Z",
+        "method": "GET",
+        "host": "api.fanvue.com",
+        "path": "/v1/insights/earnings",
+        "query": "size=50&source=referral&startDate=2026-09-01T00:00:00.000Z&endDate=2026-12-07T00:00:00.000Z",
+        "status": 200,
+        "for": "GET /api/of/v2/payouts/referrals/chart?start=2026-09-01&end=2026-12-06"
+      },
+      {
+        "at": "2026-12-06T02:05:09Z",
+        "method": "GET",
+        "host": "api.fanvue.com",
+        "path": "/v1/insights/earnings",
+        "query": "size=50&source=referral&startDate=2026-09-01T00:00:00.000Z&endDate=2026-12-07T00:00:00.000Z",
+        "status": 200,
+        "for": "GET /admin/stats/referrals?from=2026-09-01&to=2026-12-06&account_id=<sandbox creator>"
+      }
+    ],
+    "status": 200,
+    "referral_rows": 0,
+    "relay": {
+      "GET /api/of/v2/payouts/referrals/chart (no window)": {
+        "total": 0.0,
+        "delta": null,
+        "chartAmount": [],
+        "chartCount": []
+      },
+      "GET /api/of/v2/payouts/referrals/chart?start=2026-09-01&end=2026-12-06": {
+        "total": 0.0,
+        "delta": null,
+        "days": 97,
+        "nonzero_days": 0
+      },
+      "GET /admin/stats/referrals?from=2026-09-01&to=2026-12-06&account_id=<sandbox creator>": {
+        "rows": [
+          {
+            "account_id": "<sandbox creator>",
+            "total_cents": 0,
+            "days": 97,
+            "nonzero_days": 0
+          }
+        ],
+        "unavailable": []
+      }
+    },
+    "lack": "REFERRALS narrowed in the running Relay (the t92-lift platforms.py hunk, in-tree, reverted after)"
+  },
+  "proof": {
+    "date": "2026-12-06",
+    "relay_sha": "eb6e84e3ac"
+  }
+}

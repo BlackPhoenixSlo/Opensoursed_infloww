@@ -59,7 +59,7 @@ def _read(account_id: str, client: Any) -> list[dict]:
 
 
 async def sync(
-    aid: str, rows: list[dict], source: str, *, keep_newer_unread: bool = False,
+    aid: str, rows: list[dict], source: str, *, fence: Any = None, keep_newer_unread: bool = False,
 ) -> tuple[set[tuple[int, int]], list[int], int]:
     import messages
     import webhook_dispatch
@@ -67,7 +67,7 @@ async def sync(
     have = await stored(aid, rows)
     missing = decide.missing(rows, have)
     if rows:
-        await messages.reconcile_chats_from_of(aid, rows, keep_newer_unread=keep_newer_unread)
+        await messages.reconcile_chats_from_of(aid, rows, fence, keep_newer_unread=keep_newer_unread)
     saved = 0
     for fan in missing:
         saved += await webhook_dispatch.enqueue_fan_scrape(aid, fan, source, peek_only=True)

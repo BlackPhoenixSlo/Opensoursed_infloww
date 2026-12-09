@@ -17,6 +17,8 @@ import type { AutomationRunRow } from "@/hooks/useStats";
 import { splitInterval } from "@/components/automations/ruleInterval";
 import { summarize } from "@/components/automations/readyMadeContent";
 import type { Kind } from "@/components/compose/payloadRules";
+import { NotWiredNote, useGreyTap } from "@/components/chat/NotWired";
+import type { CapHold } from "@/lib/capabilityPresentation";
 
 function timeUntil(iso: string | null): string | null {
   if (!iso) return null;
@@ -44,14 +46,19 @@ function scheduleText(secs: number | null): string {
 
 const LINK = "text-accent hover:text-accent-hover disabled:cursor-not-allowed disabled:opacity-50";
 
-function RowMenu({ rule, busy, onRun, onEdit, onToggle, onDelete }: {
+export type RuleHold = CapHold | null;
+
+function RowMenu({ rule, busy, held, onHeldTap, onRun, onEdit, onToggle, onDelete }: {
   rule: AutomationRule;
   busy: { toggle: boolean; run: boolean; remove: boolean };
+  held: RuleHold;
+  onHeldTap: () => void;
   onRun: () => void;
   onEdit: () => void;
   onToggle: () => void;
   onDelete: () => void;
 }) {
+  const grey = held ? { code: held.code, onTap: onHeldTap } : undefined;
   return (
     <Menu align="right" position="flip" panelClassName="z-20 w-36" itemClassName="text-[14px] text-fg disabled:opacity-50"
       trigger={(p) => (
@@ -61,16 +68,45 @@ function RowMenu({ rule, busy, onRun, onEdit, onToggle, onDelete }: {
         </button>
       )}
       items={[
-        { key: "run", label: "Run now", disabled: busy.run, onClick: onRun },
+        { key: "run", label: "Run now", disabled: busy.run, grey, title: held?.reason, onClick: onRun },
         { key: "edit", label: "Edit", disabled: false, onClick: onEdit },
-        { key: "toggle", label: rule.is_enabled ? "Pause" : "Resume", disabled: busy.toggle, onClick: onToggle },
+        { key: "toggle", label: rule.is_enabled ? "Pause" : "Resume", disabled: busy.toggle,
+          grey: rule.is_enabled ? undefined : grey, title: rule.is_enabled ? undefined : held?.reason, onClick: onToggle },
         { key: "delete", label: "Delete", disabled: busy.remove, danger: true, onClick: onDelete },
       ]} />
   );
 }
 
+function RunNow({ busy, held, onRun }: { busy: boolean; held: RuleHold; onRun: () => void }) {
+  const tap = useGreyTap(held?.reason, held?.code);
+  return (
+    <span className="relative inline-flex">
+      <button type="button" className={cn(LINK, held && "cursor-not-allowed opacity-50")} disabled={busy} onClick={onRun} {...tap.props}>
+        Run now
+      </button>
+      <NotWiredNote open={tap.open} className="right-full top-1/2 mr-2 -translate-y-1/2">{held?.reason}</NotWiredNote>
+    </span>
+  );
+}
+
+function RuleSwitch({ name, on, busy, held, onChange }: {
+  name: string;
+  on: boolean;
+  busy: boolean;
+  held: RuleHold;
+  onChange: () => void;
+}) {
+  const tap = useGreyTap(held?.reason, held?.code);
+  return (
+    <span className="relative inline-flex">
+      <IfSwitch aria-label={`Enabled: ${name}`} checked={on} disabled={busy} grey={tap.props} onChange={onChange} />
+      <NotWiredNote open={tap.open} className="left-0 top-full mt-1">{held?.reason}</NotWiredNote>
+    </span>
+  );
+}
+
 export function RuleTable({
-  kind, rules, runs, loading, error, empty, emptyHelp, emptyAction, busy, rowErr, onToggle, onRun, onEdit, onDelete,
+  kind, rules, runs, loading, error, empty, emptyHelp, emptyAction, busy, held = null, rowErr, onToggle, onRun, onEdit, onDelete,
 }: {
   kind: Kind;
   rules: AutomationRule[];
@@ -81,6 +117,7 @@ export function RuleTable({
   emptyHelp?: React.ReactNode;
   emptyAction?: React.ReactNode;
   busy: { toggle: boolean; run: boolean; remove: boolean };
+  held?: RuleHold;
   rowErr: { id: number; msg: string } | null;
   onToggle: (r: AutomationRule) => void;
   onRun: (r: AutomationRule) => void;
@@ -88,6 +125,8 @@ export function RuleTable({
   onDelete: (r: AutomationRule) => void;
 }) {
   const [open, setOpen] = useState<Set<number>>(() => new Set());
+  const menuTap = useGreyTap(held?.reason, held?.code);
+  const [tapRow, setTapRow] = useState<number | null>(null);
   const flip = (id: number) => setOpen((s) => {
     const next = new Set(s);
     if (next.has(id)) next.delete(id); else next.add(id);
@@ -152,6 +191,8 @@ export function RuleTable({
                       {next && (r.has_pending_job ? next : <span>Next run {next}</span>)}
                       {!next && r.every_seconds ? <span>{scheduleText(r.every_seconds)}</span> : null}
                     </div>
+                    <NotWiredNote open={menuTap.open && tapRow === r.id}
+                      className="static mt-1 ml-7 block w-auto max-w-[240px] sm:hidden">{held?.reason}</NotWiredNote>
                     {r.last_run?.error_text && (
                       <div className="mt-1 whitespace-pre-wrap break-words pl-7 text-[12px] text-err">{r.last_run.error_text}</div>
                     )}
@@ -159,7 +200,7 @@ export function RuleTable({
                   </td>
                   <td className={cn(IF_TABLE.td, "max-sm:hidden")}>
                     <span className="flex items-center gap-3">
-                      <IfSwitch aria-label={`Enabled: ${r.name}`} checked={r.is_enabled} disabled={busy.toggle}
+                      <RuleSwitch name={r.name} on={r.is_enabled} busy={busy.toggle} held={r.is_enabled ? null : held}
                         onChange={() => onToggle(r)} />
                       <StatusPill status={status} />
                     </span>
@@ -170,11 +211,12 @@ export function RuleTable({
                   </td>
                   <td className={cn(IF_TABLE.td, IF_TABLE.fixedRight, "z-[1] w-[220px] whitespace-nowrap max-sm:w-12 max-sm:px-2 max-sm:align-top", IF_TABLE.unpinPhone)}>
                     <span className="inline-flex gap-4 max-sm:hidden">
-                      <button type="button" className={LINK} disabled={busy.run} onClick={() => onRun(r)}>Run now</button>
+                      <RunNow busy={busy.run} held={held} onRun={() => onRun(r)} />
                       <button type="button" className={LINK} onClick={() => onEdit(r)}>Edit</button>
                       <button type="button" className={LINK} disabled={busy.remove} onClick={() => onDelete(r)}>Delete</button>
                     </span>
-                    <span className="sm:hidden"><RowMenu rule={r} busy={busy} onRun={() => onRun(r)} onEdit={() => onEdit(r)}
+                    <span className="sm:hidden"><RowMenu rule={r} busy={busy} held={held}
+                      onHeldTap={() => { setTapRow(r.id); menuTap.show(); }} onRun={() => onRun(r)} onEdit={() => onEdit(r)}
                       onToggle={() => onToggle(r)} onDelete={() => onDelete(r)} /></span>
                   </td>
                 </tr>

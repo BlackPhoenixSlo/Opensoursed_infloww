@@ -96,3 +96,20 @@ describe("useMassSend op ids", () => {
     expect(dispatch).not.toHaveBeenCalledWith(expect.objectContaining({ type: "opMinted" }));
   });
 });
+
+it.each([
+  ["not_built:send_mass_message:list_kind", "Not available on Fanvue yet"],
+  ["platform_lacks:schedule_mass_message", "Fanvue doesn't support this"],
+  ["platform_lacks:dynamic_lists", "Fanvue won't let us read one of the lists you picked, so nothing was sent. Pick other lists and try again."],
+  ["Fan blocked you", "Fan blocked you"],
+])("a Fanvue refusal %s reads as %s", async (code, want) => {
+  postSpy.mockImplementation(async () => { throw new Error(code); });
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={makeTestQueryClient()}>{children}</QueryClientProvider>
+  );
+  const { result } = renderHook(() => useMassSend({
+    form: { ...initMassForm("fv1", "fanvue"), text: "hi" }, dispatch: vi.fn(), online: false, invalid: null,
+    employeeId: 1, onClose: vi.fn(), isEligible: () => true,
+  }), { wrapper });
+  await expect(act(() => result.current.mutateAsync(["fv1"]))).rejects.toThrow(want);
+});

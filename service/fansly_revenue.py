@@ -17,7 +17,8 @@ from sqlalchemy import select
 
 import fansly_backend
 from db.engine import get_session
-from db.models import Transaction, TransactionScanHistory
+from db.models import Transaction
+from revenue_tick import TickResult, mark_scanned
 from fansly_client import FanslyAPIError
 from fansly_shim import _BANKING_SET
 
@@ -63,11 +64,6 @@ def _fan_id(raw: Any) -> int | None:
     return v if v > 0 else None
 
 
-class TickResult(NamedTuple):
-    rows_inserted: int
-    error: str | None = None
-
-
 class Sale(NamedTuple):
     provider_id: str
     fan_id: int
@@ -103,22 +99,6 @@ def _bump_lifetime_fn():
     from transaction_ingest import _bump_lifetime
     return _bump_lifetime
 
-
-
-async def _mark_scanned(account_id: str, *, inserted: int) -> None:
-    # Don't clear paused_until here: that disabled the failure backoff; an expiring backoff clears it, as on OF.
-    async with get_session() as s:
-        row = await s.get(TransactionScanHistory, account_id)
-        if row is None:
-            row = TransactionScanHistory(account_id=account_id)
-            s.add(row)
-        row.last_scan_at = datetime.utcnow()
-        row.fully_backfilled = False
-        row.current_status = "ok"
-        row.consecutive_failures = 0
-        row.last_error = None
-        row.rows_inserted_total = (row.rows_inserted_total or 0) + inserted
-        row.updated_at = datetime.utcnow()
 
 
 async def run_one_tick(account_id: str) -> TickResult:
@@ -158,7 +138,7 @@ async def run_one_tick(account_id: str) -> TickResult:
         log.log(level, "fansly_revenue_unbanked_seen account=%s counts=%s",
                 account_id, json.dumps(seen, sort_keys=True))
     if not sales:
-        await _mark_scanned(account_id, inserted=0)
+        await mark_scanned(account_id, inserted=0)
         return TickResult(rows_inserted=0)
 
     banked: list[Sale] = []
@@ -197,7 +177,7 @@ async def run_one_tick(account_id: str) -> TickResult:
             log.info("fansly_revenue_banked account=%s fan=%s cents=%d notif=%s",
                      account_id, sale.fan_id, sale.amount_cents, sale.provider_id)
 
-    await _mark_scanned(account_id, inserted=inserted)
+    await mark_scanned(account_id, inserted=inserted)
     await _announce(account_id, banked)
     return TickResult(rows_inserted=inserted)
 

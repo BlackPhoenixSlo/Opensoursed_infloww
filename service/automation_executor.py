@@ -10,6 +10,7 @@ from datetime import datetime
 from typing import Any, Awaitable, Callable, TYPE_CHECKING, assert_never
 
 from sqlalchemy import case, func, literal, or_, select, text, update
+from sqlalchemy.exc import SQLAlchemyError
 
 from db.engine import get_session
 from db.models import (
@@ -19,6 +20,7 @@ from db.models import (
     AutomationRule,
     AutomationRun,
     MASS_RUN_INTERRUPTED,
+    MASS_RUN_OK,
     MASS_RUN_RUNNING,
     MassRun,
     ScheduledJob,
@@ -395,7 +397,7 @@ async def _materialize_due_rules(notes: _HoldNotes | None = None) -> int:
         ).scalars().all()
         held = _held_accounts(((r.account_id, r.kind) for r in rules), notes) if _CELLS else frozenset()
         for rule in rules:
-            if str(rule.account_id) in held:
+            if str(rule.account_id) in held or platforms.sweep_refusal(str(rule.account_id), rule.kind):
                 continue
             if get_automation(rule.kind) is None:
                 failed = rule.kind in failed_plugins()
@@ -541,6 +543,12 @@ async def _probe_dead_sessions() -> None:
         if _CELLS:
             aids = cell_mode.owned_only(aids)
         for aid in aids:
+            platform = platforms.for_account(aid)
+            if not platform.dead_session_probe:
+                clear = getattr(platform.backend, "clear_key_loss", None)
+                if clear is not None and await clear(aid):
+                    log.info("account_session_recovered account=%s via=key-restored — automations resume", aid)
+                continue
             await account_health.stamp_probe(aid)
             try:
                 # Evict, don't bypass the pool: a fresh-client probe would clear the flag while runs keep the stale pooled client, fail, and re-flag forever.
@@ -655,9 +663,9 @@ async def run_once(
         payload = payload or {}
 
         run_id = await _open_run(account_id, kind)
-        if gated := platforms.unknown_refusal(account_id) or (
+        if refused := platforms.job_refusal(account_id, kind) or (
                 (method := run_decide.write_method(kind)) and write_refusal(account_id, method)):
-            status, job_status, reason = run_decide.outcome("ok", None, plugin_reason=gated)
+            status, job_status, reason = run_decide.outcome("ok", None, plugin_reason=refused)
             stats = {"status": status, "reason": reason}
             await _finalize_run(run_id, status, stats, None, job_id=job_id, job_status=job_status)
             log.info("automation_run_skipped account=%s kind=%s run_id=%s job=%s reason=%s",
@@ -672,6 +680,7 @@ async def run_once(
         from automations._wordfilter import OutboundWordsBlocked
         guard = await _outbound_guard(account_id)
         guard_token = OUTBOUND_TEXT_GUARD.set(guard)
+        reset_admission = platforms.set_admission_priority(account_id, "automation")
         try:
             ran = "ok"
             try:
@@ -737,7 +746,8 @@ async def run_once(
             dead_reason = account_health.is_session_dead_error(e)
             if dead_reason:
                 try:
-                    if await account_health.mark_session_dead(account_id, dead_reason):
+                    if await account_health.mark_session_dead(account_id, dead_reason,
+                                                              current=account_health.still_current(e)):
                         log.warning(
                             "account_session_dead account=%s kind=%s reason=%s — "
                             "pausing this account's automations until the session probe recovers",
@@ -759,6 +769,8 @@ async def run_once(
             OUTBOUND_TEXT_GUARD.reset(guard_token)
             _RUN_WRITE.reset(write_token)
             _current_rule_id.reset(rule_token)
+            if reset_admission is not None:
+                reset_admission()
             _current_job_id.reset(job_token)
 
 
@@ -817,14 +829,36 @@ async def _interrupt_orphan_mass_runs(s, now: datetime) -> list[int]:
     return ids
 
 
+async def _heal_stranded_broadcasts(s) -> list[tuple[str, str, int]]:
+    from automations.send_mass_message import heal_stranded_runs
+
+    try:
+        async with s.begin_nested():
+            return await heal_stranded_runs(s, cell_mode.owned_set())
+    except SQLAlchemyError:
+        log.warning("mass_runs_heal_failed", exc_info=True)
+        return []
+
+
 async def _reconcile_orphans() -> None:
+    from automations.send_mass_message import job_op_id
+
     now = datetime.utcnow()
     running = (ScheduledJob.status == "running", *_owned_only(ScheduledJob.account_id))
+    one_shot = (*running, ScheduledJob.kind.in_(run_decide.one_shot_family()))
     async with get_session() as s:
+        healed = await _heal_stranded_broadcasts(s)
+        ops = {j.id: (j.account_id, op) for j in (await s.scalars(select(ScheduledJob).where(*one_shot))).all()
+               if (op := job_op_id(j.account_id, j.id, canonical_kind(j.kind),
+                                   run_decide.parse_payload(j.payload_json)))}
+        delivered = await send_ops.jobs_with_run(s, ops, MASS_RUN_OK)
+        if delivered:
+            await s.execute(update(ScheduledJob).where(ScheduledJob.id.in_(delivered)).values(status="done"))
+            await s.execute(update(AutomationRun).where(AutomationRun.id.in_([r for r in delivered.values() if r]),
+                                                        AutomationRun.status == "running")
+                            .values(status="ok", completed_at=now))
         parked = await s.execute(
-            update(ScheduledJob)
-            .where(*running, ScheduledJob.kind.in_(run_decide.one_shot_family()))
-            .values(status="error", last_error=run_decide.ORPHAN_REASON)
+            update(ScheduledJob).where(*one_shot).values(status="error", last_error=run_decide.ORPHAN_REASON)
         )
         jobs = await s.execute(update(ScheduledJob).where(*running).values(status="pending"))
         runs = await s.execute(
@@ -834,6 +868,9 @@ async def _reconcile_orphans() -> None:
                     error_text="interrupted (relay restart)")
         )
         masses = await _interrupt_orphan_mass_runs(s, now)
+    if healed or delivered:
+        log.warning("mass_runs_healed ids=%s completed_jobs=%s (ledger holds the receipt)",
+                    [run for _a, _o, run in healed], sorted(delivered))
     if masses:
         log.warning("mass_runs_interrupted ids=%s (may have sent; not resent)", masses)
     log.info("reconciled_orphans requeued_jobs=%s parked_jobs=%s interrupted_runs=%s "

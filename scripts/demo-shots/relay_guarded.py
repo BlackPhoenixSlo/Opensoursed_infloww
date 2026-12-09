@@ -34,14 +34,20 @@ _import_legacy.PROXIES_FILE = TMP / "proxies.json"
 import proxies as _proxies  # noqa: E402
 _proxies.REGISTRY_PATH = _import_legacy.PROXIES_FILE
 
-import _run_ui_safe  # noqa: E402,F401  (sets CHATTERLY_TEST_MODE, neuters loops)
+if os.environ.get("VERIFY_APP_FANVUE_FAKE"):
+    import server  # noqa: E402  (supervisors on: background sweeps meet the Fanvue Shim's refusals)
+else:
+    from _run_ui_safe import server  # noqa: E402  (sets CHATTERLY_TEST_MODE, neuters loops)
 if os.environ.get("VERIFY_APP_FANSLY_NOW"):
     import fansly_relay  # noqa: E402
     fansly_relay.install(os.environ["VERIFY_APP_FANSLY_NOW"])
+if os.environ.get("VERIFY_APP_FANVUE_FAKE"):
+    import fanvue_relay  # noqa: E402
+    fanvue_relay.install(TMP)
 if os.environ.get("VERIFY_APP_PRIVACY"):
     import privacy_creator  # noqa: E402
     privacy_creator.install_relay()
 import uvicorn  # noqa: E402
 
-uvicorn.run(_run_ui_safe.server.app, host="127.0.0.1", port=int(os.environ["DEMO_SHOTS_RELAY_PORT"]),
-            loop="asyncio", log_level="warning")
+uvicorn.run(server.app, host="127.0.0.1", port=int(os.environ["DEMO_SHOTS_RELAY_PORT"]),
+            loop="asyncio", log_level=os.environ.get("DEMO_SHOTS_RELAY_LOG_LEVEL", "warning"))

@@ -15,6 +15,7 @@ from automation_rules_api import ensure_kind_rule
 from db.engine import get_session
 from db.models import AccountAiConfig
 import permissions
+import platforms
 
 log = logging.getLogger("of-relay.nudge_config_api")
 
@@ -209,6 +210,8 @@ async def preview_nudge(body: _PreviewBody = Body(...)) -> dict[str, Any]:
     the nudge line, honoring its text/image toggles — for a chosen
     fan (or a sample) at a chosen hour and day. NO send, NO state write."""
     assert_account_owned(body.account_id)
+    if reason := platforms.kind_refusal(body.account_id, "nudge_online"):
+        raise HTTPException(501, reason)
     cfg = await _effective_cfg(body.account_id, body.config)
     from automations.nudge_online import preview_compose
     res = await preview_compose(body.account_id, cfg, fan_id=body.fan_id, hour=body.hour,

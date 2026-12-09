@@ -22,6 +22,7 @@ from automations._common import (
 )
 from automations.names import resolve_fan_name
 from db.engine import get_session
+from side_effect_gate import burst_refusal, burst_run_reason, native_automation_skip, reads_native_automations
 from db.models import (
     AutomationRule, Blacklist, Fan, Message, PurchaseFollowupClaim, PurchaseNotice,
     Transaction,
@@ -236,6 +237,11 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
         return _skip(outside)
     if refused := platforms.lack_refusal(account_id, platforms.Lack.PURCHASE_LINKAGE):
         return _skip(refused)
+    client = None
+    if reads_native_automations(account_id):
+        client = await asyncio.to_thread(ax._make_client, account_id)
+        if native := await native_automation_skip(account_id, client, KIND):
+            return _skip(native)
     media, price_cents = extras.media_and_price(cfg)
     unsend_after = extras.unsend_minutes(cfg)
     once = extras.frequency(cfg, STORED_FREQUENCY) == "once"
@@ -292,13 +298,19 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
         if await _claim(account_id, fid, pending, silent=True):
             folded += 1
     sent = no_id = errors = busy = unreachable = capped = attempted = 0
+    burst_refused = None
     # Before any claim: a client that cannot be built leaves every purchase for the next sweep.
-    client = await asyncio.to_thread(ax._make_client, account_id) if plans else None
+    if client is None and plans:
+        client = await asyncio.to_thread(ax._make_client, account_id)
     address = await load_fan_address(account_id) if plans else ""
     for i, (fid, pending) in enumerate(plans):
         if attempted >= _LIMIT:
             capped = len(plans) - i
             break
+        parts = [] if fid in owned else [{"media_files": media, "price": price_cents / 100 if media else 0}]
+        if reason := burst_refusal(account_id, fid, parts):
+            burst_refused = reason
+            continue
         if await ax.fan_on_cooldown(account_id, fid):
             skipped += 1
             continue
@@ -371,4 +383,4 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
     return {"status": "ok", "sent": sent, "no_id": no_id, "errors": errors,
             "unreachable": unreachable, "busy": busy, "skipped": skipped,
             "capped": capped, "folded": folded, "candidates": len(bought),
-            "owners_sent_free": owners_sent, **audience_stats}
+            "owners_sent_free": owners_sent, **audience_stats, **burst_run_reason(burst_refused, sent)}

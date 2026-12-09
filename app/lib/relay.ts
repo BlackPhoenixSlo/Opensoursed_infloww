@@ -11,6 +11,8 @@ import { accountOf, routeOf } from "@/lib/cellRoute";
 import { fetchRenewing } from "@/lib/actorRenew";
 import { relayAnswered, relayUnreachable } from "@/lib/relayUpdating";
 import type { GiphyResponse } from "./relayTypes";
+import { detailText, isPlatformLacks, namesPlatform } from "@/lib/refusalDetail";
+import { platformRow, type AccountPlatform } from "@/lib/platformTable";
 export type * from "./relayTypes";
 export { SALARY_FREQUENCIES, toChoice } from "./relayTypes";
 
@@ -160,16 +162,39 @@ async function parseResponse<T>(r: Response): Promise<T> {
   return body as T;
 }
 
+export interface LoadErrorOptions {
+  notFound?: string;
+  platformLabel?: string;
+  platform?: AccountPlatform | null;
+}
+
+function reauthMessage(error: unknown, platformLabel: string): string | null {
+  const body = error instanceof RelayError ? error.body : null;
+  if (!body || typeof body !== "object" || !("detail" in body)) return null;
+  const { detail } = body;
+  if (!detail || typeof detail !== "object" || !("error" in detail) || detail.error !== "reauth_required") return null;
+  return "message" in detail && typeof detail.message === "string" && detail.message
+    ? detail.message : `Reconnect ${platformLabel}`;
+}
+
 export function describeLoadError(
   error: { message?: string } | null | undefined,
-  notFound = "OnlyFans no longer has this.",
+  { notFound, platform, platformLabel = platformRow(platform)?.label ?? "OnlyFans" }: LoadErrorOptions = {},
 ): string {
   const raw = error?.message || "";
-  if (isRateLimited(error)) return "OnlyFans is busy. Try again shortly.";
-  if (/User not found/i.test(raw) || /upstream 404/.test(raw)) return notFound;
-  if (/proxy_unreachable|network/i.test(raw)) return "Can't reach OnlyFans right now.";
-  if (/timeout/i.test(raw)) return "OnlyFans timed out.";
-  if (/upstream 401|upstream 403/.test(raw)) return "This account's OnlyFans session expired.";
+  const reauth = reauthMessage(error, platformLabel);
+  if (reauth) return reauth;
+  if (namesPlatform(platform)) {
+    if (/Insufficient scopes/.test(raw)) return `Reconnect ${platformLabel}`;
+    const refused = isPlatformLacks(error) ? detailText(error, platform) : null;
+    if (refused) return refused;
+    if (/^upstream 5\d\d: /.test(raw)) return `${platformLabel} had a problem loading this. Try again shortly.`;
+  }
+  if (isRateLimited(error)) return `${platformLabel} is busy. Try again shortly.`;
+  if (/User not found/i.test(raw) || /upstream 404/.test(raw)) return notFound ?? `${platformLabel} no longer has this.`;
+  if (/proxy_unreachable|network/i.test(raw)) return `Can't reach ${platformLabel} right now.`;
+  if (/timeout/i.test(raw)) return `${platformLabel} timed out.`;
+  if (/upstream 401|upstream 403/.test(raw)) return `This account's ${platformLabel} session expired.`;
   const said = /^upstream \S+: \{.*?"message":"([^"]+)"/.exec(raw)?.[1];
   return `Couldn't refresh: ${said || raw || "unknown error"}`;
 }
@@ -217,8 +242,12 @@ export function isUnknownAccount(error: unknown): boolean {
     isUnknownDetail((error.body as { detail?: unknown } | null)?.detail);
 }
 
+export function queryRetry(failures: number, error: unknown): boolean {
+  return failures < 1 && !isPlatformLacks(error);
+}
+
 export function chatListRetry(failures: number, error: unknown): boolean {
-  return failures < 1 && !isDeepRefused(error) && !isRateLimited(error) && !isUnknownAccount(error);
+  return failures < 1 && !isDeepRefused(error) && !isRateLimited(error) && !isUnknownAccount(error) && !isPlatformLacks(error);
 }
 
 export const STALE_CELL_GEN_EVENT = "infloww:stale-cell-gen";

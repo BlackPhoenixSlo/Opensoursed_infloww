@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { compareFanIds, fanIdFromParam, isValidFanId, lastMessageFromFan, sameUserId, type FanId } from "@/lib/fanId";
+import { compareFanIds, fanIdFromParam, isValidFanId, lastMessageFromFan, sameUserId, unconfirmedIds, type FanId } from "@/lib/fanId";
 
 const FANSLY_ME = "700237824869654528";
 const FANSLY_FAN = "500365665494917120";
@@ -139,5 +139,21 @@ describe("isValidFanId", () => {
     for (const bad of [2 ** 53, 1.5, NaN, Infinity]) expect(isValidFanId(bad)).toBe(false);
     expect(isValidFanId(7)).toBe(true);
     expect(isValidFanId(String(2 ** 53))).toBe(true);
+  });
+});
+
+describe("unconfirmedIds", () => {
+  it("Fansly echoes string snowflakes: only the ones missing stay unconfirmed", () => {
+    expect(unconfirmedIds({ "77": [FANSLY_FAN] }, "77", [FANSLY_FAN, FANSLY_ME])).toEqual([FANSLY_ME]);
+  });
+
+  it("OF echoes the list's full number array: a string pick still matches", () => {
+    expect(unconfirmedIds({ "31": [OF_FAN, OF_ME, 5] }, "31", [String(OF_FAN), OF_ME])).toEqual([]);
+    expect(unconfirmedIds({ "31": [OF_ME] }, "31", [OF_FAN, OF_ME])).toEqual([OF_FAN]);
+  });
+
+  it("no array under the list's key answers null, not a guess", () => {
+    expect(unconfirmedIds(null, "31", [OF_FAN])).toBeNull();
+    expect(unconfirmedIds({ "32": [OF_FAN] }, "31", [OF_FAN])).toBeNull();
   });
 });

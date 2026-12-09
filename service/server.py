@@ -8,7 +8,8 @@ import sys
 import threading
 from pathlib import Path
 from collections.abc import Awaitable, Callable
-from typing import Annotated, Any, Literal, NamedTuple
+from typing import Annotated, Any, Literal, NamedTuple, Protocol
+from urllib.parse import unquote as _unquote, urlsplit as _urlsplit
 
 import json
 
@@ -29,7 +30,8 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from starlette.middleware.gzip import DEFAULT_EXCLUDED_CONTENT_TYPES as _GZIP_SKIP
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.middleware.gzip import GZipMiddleware
-from pydantic import BaseModel, BeforeValidator, Field, field_validator
+from pydantic import (BaseModel, BeforeValidator, ConfigDict, Field, PrivateAttr, TypeAdapter, ValidationError,
+                      field_validator, model_validator)
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -71,13 +73,15 @@ from script_links import positive_reply_id  # noqa: E402
 from of_rich_text import MARKUP_MAX, is_of_html, sanitize_of_html  # noqa: E402
 import client_pool  # noqa: E402 — the relay's one OFClient pool
 import platforms  # noqa: E402
-from fansly_backend import APIError as FanslyAPIError  # noqa: E402
+import relay_shim  # noqa: E402
+from relay_shim import ListGone, LiveCheckRefused  # noqa: E402
 from curl_cffi import requests as curl_requests  # noqa: E402  # proxy/network error types
 from requests.exceptions import RequestException  # noqa: E402
 
 from db import account_purge  # noqa: E402
 from db import init_db as db_init  # noqa: E402
 from db.repo import ensure_user_account_link, sync_from_disk as _sync_db_from_disk  # noqa: E402
+import events as _sse_events  # noqa: E402
 from events import (  # noqa: E402
     handle_event as _sse_handle_event,
     is_app_tab,
@@ -116,7 +120,6 @@ import chat_window  # noqa: E402
 import relay_cache  # noqa: E402  # in-process TTL cache for hot-path OF endpoints (Stage C will wire call-sites)
 import of_consent  # noqa: E402
 import of_promos  # noqa: E402  # `to_cents`, OF's dollars to our cents
-import of_paging  # noqa: E402
 import of_pacing  # noqa: E402  # background walks: the per-Creator pacer, 429 retry, busy signal
 import online_ids  # noqa: E402
 import of_call_counter  # noqa: E402  # every OF call counted (Caller kind, path, Creator, status), to a file
@@ -168,6 +171,7 @@ from of_tracking_api import router as _of_tracking_router  # noqa: E402
 from link_metrics import router as _link_metrics_router  # noqa: E402
 from promotions_api import router as _promotions_router  # noqa: E402
 from promotions_api import (IN_FLIGHT as _PROMO_IN_FLIGHT,  # noqa: E402
+                            refuse_unknown_terms as _promo_refuse_unknown_terms,
                             reserve_manual as _promo_reserve_manual,
                             untick_kept_promo as _untick_kept_promo)
 import promo_create_guard  # noqa: E402
@@ -204,12 +208,16 @@ from leak_tracker_api import router as _leak_tracker_router  # noqa: E402
 from account_security_api import router as _account_security_router  # noqa: E402
 import fleet_api  # noqa: E402  # cross-shard login lookup, fleet installs only
 from remote_login_api import router as _remote_login_router  # noqa: E402 — served Browserbase login
+from fanvue_link_api import CALLBACK_PATH as _FANVUE_CALLBACK, anonymous_surface as _fanvue_link_anonymous  # noqa: E402
+from fanvue_link_api import router as _fanvue_link_router  # noqa: E402
+import fanvue_webhook_api as _fanvue_webhook_api  # noqa: E402
 from auth import (  # noqa: E402
     router as _auth_router,
     admin_router as _auth_admin_router,
     impersonate_router as _auth_impersonate_router,
     session_middleware as _auth_session_middleware,
     get_request_user as _get_request_user,
+    split_account_ids,
     require_master as _require_master,
     self_revoke_surface as _self_revoke_surface,
     assert_account_owned,
@@ -332,21 +340,44 @@ import vault_sweep as _vault_sweep  # noqa: E402  (the sweep-stop handler below)
 # _proxy() maps only OFAPIError: a Backend's API error would otherwise be a generic 500 with its message lost.
 def _backend_api_error_handler(key: str):
     async def handle(request, exc):  # noqa: ANN001
+        if (mapped := await backend_http_error(request, exc)) is not None:
+            status, content, headers = mapped
+            return JSONResponse(status_code=status, headers=headers, content=content)
         return JSONResponse(status_code=getattr(exc, "status_code", None) or 502,
                             content={"ok": False, "error": key, "detail": str(exc)})
     return handle
 
 
+async def backend_http_error(request: Request, exc: BaseException) -> tuple[int, dict, dict[str, str]] | None:
+    backend = platforms.shapes_own_error(exc)
+    if backend is None:
+        return None
+    if account_health.is_session_dead_error(exc):
+        try:
+            aid = _resolve_account_id(request)
+        except HTTPException:
+            aid = None
+        if aid:
+            await flag_dead_session(aid, exc, via=request.url.path, client=None)
+    return backend.http_error(exc)
+
+
 for _p in platforms.ALL:
     if _p.backend is not None:
-        app.add_exception_handler(_p.backend.APIError, _backend_api_error_handler(_p.key))
+        for _cls in platforms.backend_errors(_p.backend):
+            app.add_exception_handler(_cls, _backend_api_error_handler(_p.key))
 
 
-@app.exception_handler(of_paging.ListGone)
-async def _list_gone_handler(request: Request, exc: of_paging.ListGone):
+@app.exception_handler(ListGone)
+async def _list_gone_handler(request: Request, exc: ListGone):
     return JSONResponse(status_code=501,
                         content={"ok": False, "error": platforms.for_account(_current_aid()).key,
                                  "detail": str(exc)})
+
+
+@app.exception_handler(LiveCheckRefused)
+async def _live_check_refused_handler(request: Request, exc: LiveCheckRefused):
+    return JSONResponse(status_code=501, content={"detail": exc.reason})
 
 
 @app.exception_handler(_llm_client.LLMKeyError)
@@ -451,6 +482,8 @@ app.include_router(_auth_router)
 # The sign-in form, personal 2FA, the sign-in 2FA step and Log out other sessions (/auth/sign-in, /auth/2fa/*, /auth/sessions/*).
 app.include_router(_account_security_router)
 app.include_router(_remote_login_router)
+app.include_router(_fanvue_link_router)
+app.include_router(_fanvue_webhook_api.router)
 app.include_router(_auth_admin_router)
 app.include_router(_auth_impersonate_router)
 if fleet_api.enabled():
@@ -537,7 +570,13 @@ _UNAUTHENTICATED_PATHS = frozenset({
     lane_config_api.PATH,
     lane_config_api.PAGE_PATH,
     lane_config_api.RESTART_PATH,
+    # Fanvue signs each delivery with an HMAC; the handler verifies it on the raw body.
+    _fanvue_webhook_api.PATH,
 })
+
+
+def _account_candidate(value: str) -> str:
+    return value.lower() if account_registry.UUID_SHAPE.fullmatch(value) else value
 
 
 async def _account_isolation_middleware(request: Request, call_next):
@@ -561,6 +600,8 @@ async def _account_isolation_middleware(request: Request, call_next):
             return await call_next(request)
         if mcp_api.anonymous_surface(request.method, path):
             return await call_next(request)
+        if _fanvue_link_anonymous(request.method, path):
+            return await call_next(request)
         if _CELL_BOOT and (refusal := actor_token.refused(path, "actor_missing")):
             return refusal
         return Response("sign in required", status_code=401)
@@ -568,13 +609,11 @@ async def _account_isolation_middleware(request: Request, call_next):
     if _self_revoke_surface(request.method, path):
         return await call_next(request)
 
-    candidates: set[str] = set()
-    qaid = request.query_params.get("account_id")
-    if qaid:
-        candidates.add(qaid)
+    named = split_account_ids(request.headers.get("x-account-id"), *request.query_params.getlist("account_id"))
+    candidates = {_account_candidate(v) for v in named if v}
     for seg in path.split("/"):
-        if seg.isdigit() and 5 <= len(seg) <= 12:
-            candidates.add(seg)
+        if (seg.isdigit() and 5 <= len(seg) <= 12) or account_registry.UUID_SHAPE.fullmatch(seg):
+            candidates.add(_account_candidate(seg))
     if not candidates:
         return await call_next(request)
 
@@ -582,7 +621,8 @@ async def _account_isolation_middleware(request: Request, call_next):
     # A Creator a data Cell doesn't own is route_guard's 409 not_owner: the app reloads Placement on it, not on 403.
     stray = set()
     if _CELL_BOOT and cell_mode.cells_on() and not cell_mode.is_control():
-        stray = {v for v in (qaid, cell_mode.account_path_param(request)) if v} - cell_mode.owned_ids()
+        stray = {_account_candidate(v) for v in (*named, cell_mode.account_path_param(request)) if v} \
+            - cell_mode.owned_ids()
     if any(account_registry.is_account(c) for c in candidates - allowed_ids - stray):
         if _leak_tracker_api.owns(path):
             return _leak_tracker_api.hidden()
@@ -666,9 +706,18 @@ _request_ctx: ContextVar[Request | None] = ContextVar("of_relay_request", defaul
 @_http_hooks.add
 async def _account_context(request: Request, call_next):
     token = _request_ctx.set(request)
+    claims: list[Callable[[], None]] = []
+    claimed = _refresh_claims.set(claims)
+    ok = False
     try:
-        return await call_next(request)
+        response = await call_next(request)
+        ok = response.status_code < 400
+        return response
     finally:
+        if not ok:
+            for release in claims:
+                release()
+        _refresh_claims.reset(claimed)
         _request_ctx.reset(token)
 
 
@@ -785,7 +834,7 @@ threading.Thread(target=_api_log_writer, name="api-access-log", daemon=True).sta
 # Daemon writer dies at exit: flush what is queued so the last requests are logged.
 atexit.register(lambda: _api_log_write([]))
 
-# A share link's URL carries its secret: no log keeps it.
+# A share link's path and the OAuth callback's query (code, state) carry secrets: no log keeps them.
 _SHARE_SECRET = re.compile(r"(/share/[^./?\s]*)\.[^/?\s]*")
 
 
@@ -793,16 +842,33 @@ def redact_share_secret(text: str) -> str:
     return _SHARE_SECRET.sub(r"\1.<secret>", text)
 
 
-class _RedactShareSecret(logging.Filter):
+def _is_callback(path: str) -> bool:
+    return _unquote(path).rstrip("/").lower() == _FANVUE_CALLBACK
+
+
+def redact_url(target: str) -> str:
+    target = redact_share_secret(target)
+    head, sep, _ = target.partition("?")
+    return head if sep and _is_callback(head if head.startswith("/") else _urlsplit(head).path) else target
+
+
+def _redact_arg(arg: object) -> object:
+    if isinstance(arg, (str, httpx.URL)):
+        return redact_url(str(arg))
+    if isinstance(arg, dict) and arg.get("query_string") and _is_callback(str(arg.get("path") or "")):
+        return {**arg, "query_string": b""}
+    return arg
+
+
+class _RedactUrlSecrets(logging.Filter):
     def filter(self, record: logging.LogRecord) -> bool:
         if isinstance(record.args, tuple):
-            record.args = tuple(redact_share_secret(str(a)) if isinstance(a, (str, httpx.URL)) else a
-                                for a in record.args)
+            record.args = tuple(_redact_arg(a) for a in record.args)
         return True
 
 
-logging.getLogger("uvicorn.access").addFilter(_RedactShareSecret())
-logging.getLogger("httpx").addFilter(_RedactShareSecret())
+for _uvicorn_log in ("uvicorn.access", "uvicorn.asgi", "uvicorn.error", "httpx"):
+    logging.getLogger(_uvicorn_log).addFilter(_RedactUrlSecrets())
 
 from request_log import RequestLog as _RequestLog  # noqa: E402
 app.add_middleware(_RequestLog, redact=redact_share_secret)
@@ -845,6 +911,14 @@ if _LEGACY:
 
 
 @_http_hooks.add
+async def _stray_fanvue_callback(request: Request, call_next):
+    path = request.scope["path"]
+    if path != _FANVUE_CALLBACK and _is_callback(path):
+        return Response(status_code=404)
+    return await call_next(request)
+
+
+@_http_hooks.add
 async def _api_access_log(request: Request, call_next):
     started = _time_mod.monotonic()
     response = None
@@ -871,7 +945,7 @@ async def _api_access_log(request: Request, call_next):
             head, tail = url.split("&t=", 1)
             rest = tail.split("&", 1)[1] if "&" in tail else ""
             url = head + (("&" + rest) if rest else "")
-        url = redact_share_secret(url)
+        url = redact_url(url)
         ts = datetime.utcnow().isoformat(timespec="milliseconds") + "Z"
         line = f"{ts} {request.method:6s} {status} {ms:5d}ms {url}\n"
         try:
@@ -907,7 +981,7 @@ async def record_unhandled_error(request: Request, exc: Exception) -> None:
                 kind=type(exc).__name__[:64],
                 message=_scrub(str(exc))[:4096],
                 stack=stack,
-                url=str(request.url)[:1024],
+                url=redact_url(str(request.url))[:1024],
                 account_id=account_id,
                 employee_id=employee_id,
                 user_agent=(request.headers.get("user-agent") or "")[:512] or None,
@@ -936,7 +1010,8 @@ async def _persist_unhandled_errors(request: Request, call_next):
                    or request.query_params.get("account_id"))
             if dead_reason and aid:
                 _invalidate_client(aid)
-                if await account_health.mark_session_dead(aid, dead_reason):
+                if await account_health.mark_session_dead(aid, dead_reason,
+                                                          current=account_health.still_current(exc)):
                     log.warning(
                         "account_session_dead account=%s via=%s — automations "
                         "paused until the session recovers",
@@ -952,26 +1027,7 @@ import deploy_notice  # noqa: E402
 _http_hooks.add(deploy_notice.deploy_notice_hook)
 
 
-_event_stats: dict[str, Any] = {
-    "received": 0,
-    "by_type": {},
-    "by_account": {},
-    "started_at": None,
-    "last_event_ts": None,
-}
-
 async def _broadcast_event(event: dict) -> None:
-    _event_stats["received"] += 1
-    _event_stats["last_event_ts"] = _time_mod.time()
-    if isinstance(event, dict):
-        for k in event:
-            if k.startswith("__"):
-                continue
-            _event_stats["by_type"][k] = _event_stats["by_type"].get(k, 0) + 1
-        aid = event.get("__account_id")
-        if aid:
-            _event_stats["by_account"][aid] = _event_stats["by_account"].get(aid, 0) + 1
-
     try:
         await _sse_handle_event(event)
     except Exception:
@@ -1056,7 +1112,7 @@ async def _ws_pump_for_account(account_id: str) -> bool:
         except SessionDead as e:
             # OF rejected the session (e.g. 2FA): pause the account; the supervisor starts no pump while flagged, until a re-login or the recovery probe clears it.
             _invalidate_client(account_id)
-            if await account_health.mark_session_dead(account_id, e.reason):
+            if await account_health.mark_session_dead(account_id, e.reason, current=e.current):
                 log.warning("account_session_dead account=%s via=ws-pump reason=%s — automations "
                             "paused until the session recovers", account_id, e.reason)
             log.info("ws-pump[%s]: parked, the session is dead (%s)", account_id, e.reason)
@@ -1265,7 +1321,7 @@ async def _start_event_pumps() -> None:
     _main_loop = asyncio.get_running_loop()
     from of_session_registry import Registry
     Registry.instance()
-    _event_stats["started_at"] = _time_mod.time()
+    _sse_events.STATS["started_at"] = _time_mod.time()
 
     try:
         _sync_proxy_pool()
@@ -1313,6 +1369,8 @@ async def _start_event_pumps() -> None:
         await db_init()
         log.info("db ready (DATABASE_URL=%s)", _redact(os.environ.get("DATABASE_URL", "(default)")))
         _spawn_bg(tracking_stats.classify_old_rows_background(sync_database_url()), "tracking-click-classify")
+        if not _CELL_BOOT:
+            _spawn_bg(_fanvue_webhook_api.replay_unapplied(datetime.utcnow()), "fanvue-webhook-replay")
     except Exception:
         log.exception("db_init failed — relay will run but SSE/inbox writes will error")
     import send_ops
@@ -1414,6 +1472,12 @@ async def _start_event_pumps() -> None:
     except Exception:
         log.critical("BOOKMARKS PAGE MIGRATION FAILED: stored roles granting Collections are refused "
                      "Bookmarks; it retries on the next start", exc_info=True)
+    try:
+        n = await settings_api.migrate_fanvue_pages_once()
+        log.info("fanvue pages: %d stored role(s) given the Fanvue pages of their OnlyFans pages", n)
+    except Exception:
+        log.critical("FANVUE PAGES MIGRATION FAILED: stored roles hide the Fanvue Manager links their "
+                     "OnlyFans pages showed; it retries on the next start", exc_info=True)
 
     try:
         import ultra_run
@@ -1541,6 +1605,11 @@ async def _promo_fence_notices() -> None:
 
 
 @app.on_event("shutdown")
+async def _stop_mark_all_walks() -> None:
+    read_flip.stop_walks()
+
+
+@app.on_event("shutdown")
 async def _stop_push() -> None:
     import push_send
     with contextlib.suppress(Exception):
@@ -1615,16 +1684,29 @@ _proxy_clients: ContextVar[list[OFClient] | None] = ContextVar("proxy_clients", 
 
 def _load_client(account_id: str) -> OFClient:
     try:
-        backend = platforms.require_account(account_id).backend
-        if backend is not None:
-            return backend.get_client(account_id)
-        c = client_pool.get(account_id)
+        platform = platforms.require_account(account_id)
+    except platforms.UnknownPlatformKey as e:
+        raise HTTPException(status_code=501, detail=e.reason) from None
+    backend = platform.backend
+    if backend is None:
+        c = _session_client(account_id, client_pool.get)
         seen = _proxy_clients.get()
         if seen is not None:
             seen.append(c)
         return c
-    except platforms.UnknownPlatformKey as e:
-        raise HTTPException(status_code=501, detail=e.reason) from None
+    if not platform.refusal_detail_is_reason:
+        return _session_client(account_id, backend.get_client)
+    try:
+        return _session_client(account_id, backend.get_client)
+    except Exception as e:
+        def failed(error: Exception = e) -> Any:
+            raise error
+        return side_effect_gate.GatedClient(backend.Shim, failed, account_id)
+
+
+def _session_client(account_id: str, load: Callable[[str], Any]) -> Any:
+    try:
+        return load(account_id)
     except (FileNotFoundError, ValueError, KeyError) as e:
         error, message = next(v for t, v in (
             (FileNotFoundError, ("no_session", str(e))),
@@ -1707,14 +1789,26 @@ def _resolve_account_id(request: Request | None) -> str:
     return aid
 
 
+def _gate_request_account(request: Request) -> str | None:
+    if _get_request_user() is None and _get_request_chatter() is None:
+        return None
+    return _resolve_account_id(request)
+
+
 def _current_aid() -> str:
     return _resolve_account_id(_request_ctx.get())
+
+
+def _refuse_unknown_chat(platform: platforms.Platform, aid: str, chat_id: int) -> None:
+    if check := getattr(platform.backend, "check_fan", None):
+        check(aid, chat_id)
 
 
 def _get_client(request: Request | None = None) -> OFClient:
     if request is None:
         request = _request_ctx.get()
-    return _load_client(_resolve_account_id(request))
+    aid = _resolve_account_id(request)
+    return side_effect_gate.gated_client(aid, lambda: _load_client(aid))
 
 
 def _invalidate_client(account_id: str | None = None, only: OFClient | None = None) -> bool:
@@ -1746,14 +1840,15 @@ def _kick_mark_session_dead(account_id: str, reason: str, via: str) -> None:
 
 
 async def flag_dead_session(account_id: str, exc: BaseException, via: str, client: OFClient | None) -> bool:
-    reason = account_health.is_session_dead_error(exc)
+    reason, met = account_health.is_session_dead_error(exc), exc
     if not reason and exc.__cause__ is not None:
-        reason = account_health.is_session_dead_error(exc.__cause__)
+        reason, met = account_health.is_session_dead_error(exc.__cause__), exc.__cause__
     issued = getattr(exc, "of_client", None) or getattr(exc.__cause__, "of_client", None) or client
     if not reason or _invalidate_client(account_id, only=issued) is False:
         return False
     try:
-        if await account_health.mark_session_dead(account_id, reason):
+        if await account_health.mark_session_dead(account_id, reason,
+                                                  current=account_health.still_current(met)):
             log.warning("account_session_dead account=%s via=%s reason=%s — automations "
                         "paused until the session recovers", account_id, via, reason)
     except Exception:  # noqa: BLE001
@@ -2096,7 +2191,6 @@ async def _bg_admission(request: Request | None = None, *, own: bool = False):
         lease.close()
 
 
-relay_coalesce.priority_class = lambda: "background" if _current_priority() == "background" else "user"
 relay_coalesce.admission = lambda own=False: _bg_admission(own=own)
 
 
@@ -2117,6 +2211,49 @@ def _current_priority() -> str:
     if req is None:
         return "background" if _bg_reads_aid.get() is not None else "user"
     return _request_priority(req)
+
+
+_TRUE_QUERY = frozenset({"1", "true", "t", "yes", "y", "on"})
+
+
+def _mount_revalidate(req: Request | None) -> bool:
+    params = getattr(req, "query_params", None)
+    return (params is not None and (params.get("refresh") or "").lower() in _TRUE_QUERY
+            and req.method == "GET" and "x-priority" not in req.headers)
+
+
+def _floor_revalidate() -> bool:
+    req = _request_ctx.get()
+    if not _mount_revalidate(req):
+        return False
+    try:
+        return platforms.for_account(_resolve_account_id(req)).floors_refresh
+    except HTTPException:
+        return False
+
+
+relay_coalesce.priority_class = lambda: (
+    "background" if _current_priority() == "background" or _floor_revalidate() else "user")
+
+_refresh_claims: ContextVar[list[Callable[[], None]] | None] = ContextVar("refresh_claims", default=None)
+
+
+def _refresh_honoured(aid: str, refresh: bool) -> bool:
+    if not refresh:
+        return False
+    backend = platforms.for_account(aid).backend
+    honour = getattr(backend, "refresh_honoured", None)
+    if honour is None:
+        return True
+    req = _request_ctx.get()
+    path = req.url.path if req is not None else ""
+    at = honour(aid, path)
+    if at is None:
+        return False
+    claims = _refresh_claims.get()
+    if claims is not None:
+        claims.append(functools.partial(backend.refresh_forget, aid, path, at))
+    return True
 
 
 def _list_header(name: str) -> str | None:
@@ -2206,7 +2343,8 @@ class _SendRetryExpired(of_pacing.SendDispatchExpired, OFDispatchRefused):
     pass
 
 
-def _proxy(call, *, client: OFClient | None = None, send: bool = False, started: float | None = None):
+def _proxy(call, *, client: OFClient | None = None, send: bool = False, started: float | None = None,
+           write: bool = False):
     send_deadline = (started or _time_mod.monotonic()) + of_pacing.SEND_BUDGET_S if send else None
     aid: str | None = None
     token = None
@@ -2215,6 +2353,9 @@ def _proxy(call, *, client: OFClient | None = None, send: bool = False, started:
     req = _request_ctx.get()
     background = _current_priority() == "background"
     priority = of_pacing.BACKGROUND if background else of_pacing.USER_READ
+    revalidate = not background and not write and _floor_revalidate()
+    low = (background or revalidate) and not write
+    reset_admission = None
     try:
         if req is not None:
             try:
@@ -2223,8 +2364,11 @@ def _proxy(call, *, client: OFClient | None = None, send: bool = False, started:
                 aid = None
             if not background:
                 token = INTERACTIVE_READ.set(True)
+        dispatch_aid = aid or _bg_reads_aid.get()
+        if dispatch_aid:
+            reset_admission = platforms.set_admission_priority(dispatch_aid, "background" if low else "user")
         def _attempt():
-            with _priority_lane(aid):
+            with _priority_lane(aid, "background") if revalidate else _priority_lane(aid):
                 t_call = _time_mod.monotonic()
                 try:
                     return call()
@@ -2318,6 +2462,8 @@ def _proxy(call, *, client: OFClient | None = None, send: bool = False, started:
     finally:
         if token is not None:
             INTERACTIVE_READ.reset(token)
+        if reset_admission is not None:
+            reset_admission()
         _proxy_clients.reset(loaded_token)
 
 
@@ -2424,7 +2570,7 @@ _health_probes_running: set[asyncio.Task] = set()
 def _probe_account_blocking(aid: str) -> dict[str, Any]:
     try:
         c = _load_client(aid)
-        me = c.me()
+        me = _identity(c)
         # An Inflowwww proxy's label, host and credentials never leave the relay.
         pool = proxy_registry.is_pool(proxy_registry.get_by_label(c.proxy_label or ""))
         row = {"ok": True, "user_id": me.get("id"), "name": me.get("name"),
@@ -2497,7 +2643,7 @@ def _health_one(request: Request):
     # An Inflowwww proxy's label, host and credentials never leave the relay.
     pool = proxy_registry.is_pool(proxy_registry.get_by_label(client.proxy_label or ""))
     try:
-        me = client.me()
+        me = _identity(client)
     except OFAPIError as e:
         r = e.response
         return JSONResponse(status_code=502, content={
@@ -2551,6 +2697,10 @@ def _clamp_health_all(snapshot: dict[str, Any], allowed: frozenset[str] | None) 
 
 _ME_TTL_S = 60.0
 _ME_MAX_AGE_MAX_S = 1800
+
+
+def _identity(c: Any) -> dict[str, Any]:
+    return c.identity() if hasattr(c, "identity") else c.me()
 
 
 def _users_me_read() -> dict[str, Any]:
@@ -2797,6 +2947,7 @@ def _assemble_chats_page(
 
 
 _CHATS_429_HOLD = chats_page.ThrottleHold()
+_SETTLE_WAIT_S = 2.0
 
 
 async def _cached_or_held_on_429(namespace: str, aid: str, extras: tuple, **kw: Any) -> tuple[Any, bool]:
@@ -2823,6 +2974,7 @@ async def list_chats(
     refresh: bool = Query(False, alias="refresh"),
 ) -> dict[str, Any]:
     aid = _current_aid()
+    refresh = _refresh_honoured(aid, refresh)
     q = query or search
     list_key = (limit, offset, order, filter, list_id, q)
     coalesce_key = ("list_chats", aid, *list_key)
@@ -2847,9 +2999,11 @@ async def list_chats(
                 return {**value, "fetched_at": int(_time_mod.time() * 1000)}
             return value
         async def _upstream():
+            # Inside the coalesced flight: every waiter reconciles under the fence of the fetch it shares.
+            fence = await read_flip.capture(aid) if plain_view else None
             try:
                 with of_pacing.read_budget(of_pacing.LIST_READ_BUDGET_S):
-                    return await asyncio.to_thread(_proxy, _read)
+                    return await asyncio.to_thread(_proxy, _read), fence
             except HTTPException as e:
                 wait = of_pacing.retry_after(e)
                 if wait is not None:
@@ -2857,16 +3011,18 @@ async def list_chats(
                     log.info("list_chats 429 hold account=%s offset=%s caller=%s for %.1fs", aid, offset,
                              chats_page.list_caller(_list_header("x-list-caller")), secs)
                 raise
-        value = await relay_coalesce.coalesce(coalesce_key, _upstream)
+        value, fence = await relay_coalesce.coalesce(coalesce_key, _upstream)
         # Reconcile the local `chats` mirror from a FRESH OF read only: a cached value is a stale SWR window or WS-patched, not OF's read state.
         if value and plain_view:
             chats = value.get("list") or value.get("chats") or []
             if chats:
                 from messages import reconcile_chats_from_of
-                asyncio.create_task(
-                    reconcile_chats_from_of(aid, chats),
+                settle = asyncio.create_task(
+                    reconcile_chats_from_of(aid, chats, fence),
                     name=f"reconcile-chats-{aid}",
                 )
+                if read_flip.follows_api(aid):
+                    await asyncio.wait({settle}, timeout=_SETTLE_WAIT_S)
         return value
     held_before = chat_window.held_window(aid) if is_badge_window else None
     with _of_read_timing("chats", aid) as t:
@@ -2897,7 +3053,7 @@ async def list_chats(
 async def _chat_rows_out(aid: str, resp: dict[str, Any]) -> dict[str, Any]:
     scanned = len(resp.get("list") or resp.get("chats") or [])
     resp = split_inbox.filter_rows({**resp, "scanned": scanned}, await split_inbox.chatter_inbox_filter(aid))
-    return await _annotate_chat_rows(aid, resp)
+    return await _annotate_chat_rows(aid, await read_flip.mirror_unread(aid, resp))
 
 
 async def held_chats(limit: int, offset: int, order: str) -> dict[str, Any] | None:
@@ -2980,6 +3136,7 @@ async def chat_folders(
     does. `to_thread` copies the context, so `_get_client()` still resolves the
     same account inside the worker."""
     aid = _current_aid()
+    refresh = _refresh_honoured(aid, refresh)
     coalesce_key = ("chat_folders", aid, limit, offset)
 
     async def _fetch():
@@ -2995,7 +3152,10 @@ async def chat_folders(
 
 def _invalidate_chat_folders() -> None:
     try:
-        relay_cache.invalidate("chat_folders", _current_aid())
+        aid = _current_aid()
+        relay_cache.invalidate("chat_folders", aid)
+        if platforms.for_account(aid).floors_refresh:
+            relay_cache.invalidate("list_chats", aid)
     except Exception:  # noqa: BLE001
         log.debug("chat_folders invalidation skipped", exc_info=True)
 
@@ -3054,7 +3214,7 @@ async def get_messages(
             payload, held = await _cached_or_held_on_429(
                 "get_messages_tail", aid, (chat_id, before_id, limit),
                 ttl_seconds=300.0, fetcher=functools.partial(relay_coalesce.coalesce, coalesce_key, _fetch),
-                bypass=refresh,
+                bypass=_refresh_honoured(aid, refresh),
             )
             _timing_post_start()
         # Stamp stays awaited (the response needs it); persist is a write on the shared SQLite writer nothing here reads back, so fire-and-forget. Same list object: stamp mutates, persist reads.
@@ -3139,9 +3299,9 @@ def _proxy_message_write(fn: Callable[[], Any]) -> Any:
 
 
 def _platform_call(name: str, what: str) -> Callable[..., Any]:
-    client = _get_client()
-    side_effect_gate.raise_if_refused(side_effect_gate.refusal(client, name), what)
-    return getattr(client, name)
+    aid = _current_aid()
+    side_effect_gate.raise_if_refused(platforms.lacks_reason(aid, name), what, account_id=aid)
+    return getattr(_get_client(), name)
 
 
 # Static /users/list before the dynamic /users/{...}, else FastAPI matches 'list' as a username.
@@ -3287,7 +3447,20 @@ async def _sync_of_user_overlay(
 
 
 
-class SendMessageBody(BaseModel):
+class _DmIds(BaseModel):
+    _lax_ids: bool = PrivateAttr(False)
+
+    @model_validator(mode="wrap")
+    @classmethod
+    def _note_lax_ids(cls, data: Any, handler: Any) -> Any:
+        model = handler(data)
+        if isinstance(data, dict):
+            ids = [*(data.get("media_files") or ()), *(data.get("previews") or ())]
+            model._lax_ids = any(not isinstance(m, dict) and type(m) is not int for m in ids)
+        return model
+
+
+class SendMessageBody(_DmIds):
     text: str = Field(..., max_length=MARKUP_MAX, description="Message body. Plain text or HTML. At most of_rich_text.MARKUP_MAX (422).")
     locked_text: bool = Field(False, description="Lock the text behind the PPV price.")
     price: float = Field(0, ge=0, description="PPV price; 0 = free message.")
@@ -3328,9 +3501,15 @@ _RESALE_MESSAGES = {
 }
 
 
-def _refuse_send(account_id: str, body: BaseModel) -> platforms.Platform:
+def _routes_dms(platform: platforms.Platform) -> bool:
+    return platform.backend is not None and hasattr(platform.backend.Shim, "dm_method")
+
+
+def _refuse_send(account_id: str, body: _DmIds, fan_id: int) -> platforms.Platform:
     platform = platforms.for_account(account_id)
-    if reason := side_effect_gate.send_refusal(platform, body.model_dump()):
+    if body._lax_ids and _routes_dms(platform):
+        raise HTTPException(status_code=422, detail="media_files and previews take integer ids or {id} objects")
+    if reason := side_effect_gate.dm_refusal(account_id, fan_id, body.model_dump()):
         raise HTTPException(status_code=501, detail=reason)
     return platform
 
@@ -3338,7 +3517,10 @@ def _refuse_send(account_id: str, body: BaseModel) -> platforms.Platform:
 async def _reject_if_resale(account_id: str, fan_id: int, body: SendMessageBody) -> None:
     if body.price <= 0:
         return
-    vault_ids = [m for m in body.media_files if isinstance(m, int) and m > 0]
+    if _routes_dms(platforms.for_account(account_id)):
+        vault_ids = [i for m in body.media_files if (i := relay_shim.vault_id(m))]
+    else:
+        vault_ids = [m for m in body.media_files if isinstance(m, int) and m > 0]
     if not vault_ids:
         return
     try:
@@ -3380,7 +3562,15 @@ async def send_message(
     of outbound rows."""
     started = _time_mod.monotonic()
     account_id = _resolve_account_id(request)
-    _refuse_send(account_id, body)
+    side_effect_gate.raise_if_refused(side_effect_gate.live_check_fan(account_id, "send_message", chat_id),
+                                      "send message", account_id=account_id)
+    p = _refuse_send(account_id, body, chat_id)
+    routed = side_effect_gate.dm_method(p, body.model_dump())
+    ledger = routed != "send_message"
+    _refuse_unknown_chat(p, account_id, chat_id)
+    import send_ops
+    if ledger and body.price > 0 and not request.headers.get("x-op-id", "").strip():
+        raise send_ops.SendRefused(409, "no_anchor")
     # Read BEFORE _proxy: its lambda has no request scope.
     from employees import resolve_outbound_employee_id
     employee_id = await resolve_outbound_employee_id(request, account_id)
@@ -3407,7 +3597,7 @@ async def send_message(
         )
         # Fansly shim, demo FakeOF and slop's offline client answer send_message only.
         if not isinstance(_proxy(_get_client), SendsMixin):
-            return _proxy(lambda: _get_client().send_message(chat_id, **fields))
+            return _proxy(lambda: _get_client().send_message(chat_id, **fields), write=True)
         prepared_chat_id, path, payload, retry_plan = _proxy(
             lambda: _get_client().prepare_message(chat_id, **fields, accept_consent=body.accept_consent))
         try:
@@ -3417,15 +3607,15 @@ async def send_message(
             of_consent.tag_refusal(exc.detail, payload)
             raise
 
-    import send_ops
     try:
-        anchor = send_ops.anchor(request, "composer")
+        anchor = send_ops.anchor(request, "composer", ledger=ledger)
         if anchor:
             platform = account_registry.get_platform(account_id)
             result, replay = await asyncio.to_thread(
                 send_ops.dispatch, platform, account_id,
                 send_ops.op_id(platform, account_id, "composer", str(chat_id), anchor),
-                "composer", str(chat_id), send_ops.digest(body.model_dump(exclude={"saved_reply_id", "accept_consent"})), send)
+                "composer", str(chat_id), send_ops.digest(body.model_dump(exclude={"saved_reply_id", "accept_consent"})),
+                send, ledger=ledger)
             if replay:
                 return send_ops.manual_json(result, explicit_reconciliation=True)
         else:
@@ -3513,7 +3703,8 @@ async def of_notifications(
     not per-employee (OF serves this off the session, and nothing on this
     path reads X-Employee-Id), so it satisfies relay_coalesce's rules.
     """
-    return await _notifications_read(_current_aid(), limit, offset, type, related_user, refresh)
+    aid = _current_aid()
+    return await _notifications_read(aid, limit, offset, type, related_user, _refresh_honoured(aid, refresh))
 
 
 async def _notifications_read(aid: str, limit: int, offset: int, type: str | None, related_user: int | None,
@@ -3542,6 +3733,7 @@ async def of_notifications_count(
     staring at). Invalidated by the same event set as BC3.
     """
     aid = _current_aid()
+    refresh = _refresh_honoured(aid, refresh)
     coalesce_key = ("notifications_count", aid)
     async def _fetch():
         return await relay_coalesce.coalesce(coalesce_key, lambda: asyncio.to_thread(
@@ -3700,6 +3892,7 @@ async def of_my_settings(
     """
     aid = _current_aid()
     side_effect_gate.refuse_if_platform_lacks(aid, "my_settings", "account settings")
+    refresh = _refresh_honoured(aid, refresh)
     coalesce_key = ("my_settings", aid)
     async def _fetch():
         return await relay_coalesce.coalesce(coalesce_key, lambda: asyncio.to_thread(
@@ -3838,6 +4031,7 @@ async def of_tagged_friend_users(
     entries — OF's response shape differs per substring.
     """
     aid = _current_aid()
+    refresh = _refresh_honoured(aid, refresh)
     coalesce_key = ("tagged_friend_users", aid, search, limit, offset, filter, sort, skip_users)
     async def _fetch():
         return await relay_coalesce.coalesce(coalesce_key, lambda: asyncio.to_thread(
@@ -3931,10 +4125,12 @@ def of_subscribers(
 ):
     """Fans subscribed to me. `type` filters by subscription state.
     `online=1` adds OF's `filter[online]=1` (the "Subscribers · online" list)."""
-    return _proxy(lambda: _get_client().subscribers(
-        type=type, limit=limit, offset=offset,
-        online=(bool(online) if online is not None else None),
-    ))
+    def read():
+        page = _get_client().subscribers(type=type, limit=limit, offset=offset,
+                                         online=(bool(online) if online is not None else None))
+        shown = getattr(platforms.for_account(aid := _current_aid()).backend, "shown_subscribers", None)
+        return shown(aid, page) if shown else page
+    return _proxy(read)
 
 
 
@@ -4017,6 +4213,7 @@ def _listing_ids(payload: Any) -> list[Any] | None:
 
 async def _vault_read(aid: str, key: str, *, refresh: bool, revalidate: bool,
                       fetch: Callable[[], Awaitable[Any]], first_page: bool = False) -> Any:
+    refresh = _refresh_honoured(aid, refresh)
 
     async def _fetch_put(compare: Any) -> Any:
         t0 = datetime.utcnow()
@@ -4036,6 +4233,8 @@ async def _vault_read(aid: str, key: str, *, refresh: bool, revalidate: bool,
                 old = await vault_cache.get(aid, key) if first_page else None
                 return await _fetch_put(old)
             return await relay_coalesce.coalesce(("vault_revalidate", aid, key), _revalidate)
+    if platforms.for_account(aid).floors_refresh:
+        return await relay_coalesce.coalesce(("vault_read", aid, key), lambda: _fetch_put(None))
     return await _fetch_put(None)
 
 
@@ -4088,6 +4287,8 @@ async def of_vault_media(
             ),
         )
 
+    if not platforms.for_account(aid).caches_vault_reads:
+        return await _fetch()
     return await _vault_read(aid, key, refresh=refresh, revalidate=revalidate, fetch=_fetch,
                              first_page=offset == 0)
 
@@ -4109,7 +4310,8 @@ async def of_vault_media_by_id(media_id: int) -> dict[str, Any]:
     assert_account_owned(aid)
     await vault_ai_api.assert_media_visible(aid, media_id)
     key = f"media-by-id:{media_id}"
-    cached = await vault_cache.get(aid, key)
+    cache = platforms.for_account(aid).caches_vault_reads
+    cached = await vault_cache.get(aid, key) if cache else None
     if cached is not None:
         return cached
 
@@ -4120,7 +4322,8 @@ async def of_vault_media_by_id(media_id: int) -> dict[str, Any]:
             fetched = await asyncio.to_thread(
                 _proxy, lambda: _get_client().vault_media_by_id(media_id),
             )
-        await vault_cache.put(aid, key, fetched, started_at=t0)
+        if cache:
+            await vault_cache.put(aid, key, fetched, started_at=t0)
         return fetched
 
     # Keyed on the account too: a bare media id would share a response across accounts.
@@ -4455,7 +4658,11 @@ async def _mass_rows(aid: str, days_back: int, limit: int, **extra: Any) -> dict
             **(cache.last_walk(aid, days_back, limit) or {})}
 
 
-def _mass_history_upstream_error(exc: OFAPIError | FanslyAPIError | RequestException) -> HTTPException:
+class _UpstreamError(Protocol):
+    response: Any
+
+
+def _mass_history_upstream_error(exc: _UpstreamError) -> HTTPException:
     response = exc.response
     return HTTPException(
         status_code=502,
@@ -4465,10 +4672,12 @@ def _mass_history_upstream_error(exc: OFAPIError | FanslyAPIError | RequestExcep
 
 
 async def _mass_history_snapshot(aid: str, days_back: int, limit: int,
-                                 exc: OFAPIError | FanslyAPIError | RequestException, **extra: Any) -> dict:
+                                 exc: Exception, **extra: Any) -> dict:
     import mass_broadcast_cache as cache
     rows = await _mass_rows(aid, days_back, limit, **extra)
     if not (rows["items"] or "hasMore" in rows or await cache.has_snapshot(aid)):
+        if platforms.shapes_own_error(exc):
+            raise exc
         raise _mass_history_upstream_error(exc) from exc
     return {**rows, "hasMore": True, "incomplete": True}
 
@@ -4495,7 +4704,7 @@ async def admin_mass_messages_list(
         if await cache.walk_is_stale(aid, days_back, limit):
             try:
                 await _walk_mass_history(aid, days_back, limit)
-            except (OFAPIError, FanslyAPIError, RequestException) as e:
+            except (*platforms.API_ERRORS, RequestException) as e:
                 return await _mass_history_snapshot(aid, days_back, limit, e)
     elif await cache.is_stale(aid):
         try:
@@ -4521,10 +4730,10 @@ async def admin_mass_messages_refresh(
     side_effect_gate.refuse_if_platform_lacks(aid, "mass_message_history", "mass message history")
     try:
         written = await _walk_mass_history(aid, days_back, limit)
-    except (OFAPIError, FanslyAPIError, RequestException) as e:
+    except (*platforms.API_ERRORS, RequestException) as e:
         if platforms.for_account(aid).mass_walk_flags_need_walk:
             return await _mass_history_snapshot(aid, days_back, limit, e, written=0)
-        if isinstance(e, RequestException):
+        if isinstance(e, RequestException) or platforms.shapes_own_error(e):
             raise
         raise _mass_history_upstream_error(e) from e
     return await _mass_rows(aid, days_back, limit, written=written)
@@ -4537,7 +4746,7 @@ class _TextBody(BaseModel):
 class _NameBody(BaseModel):
     name: str = Field(..., min_length=1)
 
-class _ScheduleMessageBody(BaseModel):
+class _ScheduleMessageBody(_DmIds):
     text: str
     scheduled_date: str = Field(..., description="ISO 8601, e.g. 2026-06-01T18:00:00+00:00")
     price: float = Field(0, ge=0)
@@ -4545,8 +4754,9 @@ class _ScheduleMessageBody(BaseModel):
     media_files: list[int | dict] = Field(default_factory=list)
     previews: list[int] = Field(default_factory=list)
     tagged_users: list[int] = Field(default_factory=list)
+    giphy_id: str | None = None
 
-class _ScheduledSendBody(BaseModel):
+class _ScheduledSendBody(_DmIds):
     """Near-term (≤15 min) deferred 1:1 send, fired by OUR executor (the
     `scheduled_send` automation), not OF's queue. Survives reload + is shared
     cross-chatter because it's a DB row, not an in-browser timer."""
@@ -4596,6 +4806,13 @@ class _UnsendMessageBody(BaseModel):
     withUserId: int | None = None
 
 
+def _unsend_on_client(message_id: int, with_user_id: int | None) -> Any:
+    client = _get_client()
+    if side_effect_gate.classify(client, "unsend_message")[0] != "built":
+        side_effect_gate.refuse_if_fan_lacks(_current_aid(), "unsend_message", with_user_id, "unsend message")
+    return client.unsend_message(message_id, with_user_id=with_user_id)
+
+
 @app.delete("/api/of/v2/messages/{message_id}")
 async def of_unsend_message(request: Request, message_id: int):
     """Unsend (delete) a chat message. Works inside OF's edit window only.
@@ -4612,8 +4829,7 @@ async def of_unsend_message(request: Request, message_id: int):
                 with_user_id = int(parsed["withUserId"])
     except Exception:
         with_user_id = None
-    resp = await asyncio.to_thread(
-        _proxy_message_write, lambda: _get_client().unsend_message(message_id, with_user_id=with_user_id))
+    resp = await asyncio.to_thread(_proxy_message_write, lambda: _unsend_on_client(message_id, with_user_id))
     # Mirror OF's take-down onto our row, else the DB seed repaints it as an empty locked shell; best-effort, and only on `success: true` (a 2xx refusal leaves the row live).
     _bust_chat_detail(None, with_user_id)
     if not (isinstance(resp, dict) and resp.get("success") is True):
@@ -4694,10 +4910,15 @@ def _read_not_landed(result: Any) -> HTTPException:
 @app.post("/api/of/v2/chats/mark-as-read")
 async def of_mark_all_chats_read():
     """Mark EVERY chat as read (bulk no-arg endpoint). The local unread clears only for what the platform took
-    (read_flip.after_write); anything less answers 502 (`_read_not_landed`)."""
+    (read_flip.after_write); anything less answers 502 (`_read_not_landed`). Where unread follows the platform
+    API (Fanvue) the walk runs in the background and answers at once: each landed batch clears locally, and a
+    chat it missed comes back through the next chat read."""
     aid = _current_aid()
     if await split_inbox.chatter_inbox_filter(aid) is not None:
         raise HTTPException(409, "Mark chats individually for a split inbox")
+    if platforms.for_account(aid).unread_follows_api:
+        read_flip.mark_all_in_background(aid, _get_client().mark_all_chats_read)
+        return {"success": True, "background": True}
     result, at = await read_flip.write(aid, None, lambda: _proxy(lambda: _get_client().mark_all_chats_read()))
     if not await read_flip.after_write(aid, None, 0, result, at=at):
         raise _read_not_landed(result)
@@ -4793,6 +5014,24 @@ async def of_automation_restrict_status(fan_id: int, request: Request) -> dict:
     return await automation_restrict_status(account_id, fan_id)
 
 
+def _chat_media_from_user(raw: str | None) -> int | str | None:
+    if raw is None:
+        return None
+    aid = _current_aid()
+    if platforms.for_account(aid).creator_id_is_uuid:
+        if raw != aid:
+            raise HTTPException(status_code=422, detail="from_user: only the creator's own id on Fanvue")
+        return raw
+    try:
+        return _INT.validate_python(raw)
+    except ValidationError as e:
+        raise RequestValidationError([{**err, "loc": ("query", "from_user")}
+                                      for err in e.errors(include_url=False)]) from None
+
+
+_INT = TypeAdapter(int)
+
+
 @app.get("/api/of/v2/chats/{chat_id}/media")
 def of_chat_media(
     chat_id: int,
@@ -4802,7 +5041,7 @@ def of_chat_media(
     skip_users: str | None = Query(None, description="Set to 'all' to drop the per-message fromUser blob (matches OF's purchased-tab call)."),
     opened: int | None = Query(None, ge=0, le=1, description="opened=1 filters to messages the fan has VIEWED (includes free)."),
     purchased: int | None = Query(None, ge=0, le=1, description="purchased=1 filters to PPVs the fan actually paid for (OF's Purchased tab)."),
-    from_user: int | None = Query(None, description="Filter to messages from one specific user; pair with purchased=1 + the creator's user id to get only outbound paid messages (the canonical Sales feed)."),
+    from_user: str | None = Query(None, description="Filter to messages from one specific user; pair with purchased=1 + the creator's user id to get only outbound paid messages (the canonical Sales feed)."),
 ):
     """Only messages in this chat that contain media.
 
@@ -4811,6 +5050,7 @@ def of_chat_media(
     in the web UI) and is the canonical source for the fan-drawer Sales
     section. `opened=1` is a different filter — items the fan has
     viewed, including free messages — kept for the "any viewed" case."""
+    who = _chat_media_from_user(from_user)
     return _proxy(lambda: _platform_call("chat_media", "chat media")(
         chat_id,
         limit=limit,
@@ -4819,7 +5059,7 @@ def of_chat_media(
         skip_users=skip_users,
         opened=opened,
         purchased=purchased,
-        from_user=from_user,
+        from_user=who,
     ))
 
 @app.get("/api/of/v2/chats/{chat_id}/media/{kind}")
@@ -4831,11 +5071,12 @@ def of_chat_media_kind(
     skip_users: str | None = Query(None),
     opened: int | None = Query(None, ge=0, le=1),
     purchased: int | None = Query(None, ge=0, le=1),
-    from_user: int | None = Query(None),
+    from_user: str | None = Query(None),
 ):
     """One type of this chat's media: OF web's gallery Photos / Videos / Audio
     tabs, which put the type in the PATH (/chats/{id}/media/photos), not the
     query. Same params and `{list, hasMore, nextLastId}` page as /media."""
+    who = _chat_media_from_user(from_user)
     return _proxy(lambda: _platform_call("chat_media", "chat media")(
         chat_id,
         limit=limit,
@@ -4843,7 +5084,7 @@ def of_chat_media_kind(
         skip_users=skip_users,
         opened=opened,
         purchased=purchased,
-        from_user=from_user,
+        from_user=who,
         kind=kind,
     ))
 
@@ -4863,7 +5104,7 @@ def _block_user(user_id: int):
     if not side_effect_gate.is_live_check_name(platforms.for_account(aid), "block_user"):
         return _platform_call("block_user", "block user")(user_id)
     side_effect_gate.raise_if_refused(
-        side_effect_gate.live_check(aid, "block_user", frozenset({str(user_id)})), "block user")
+        side_effect_gate.live_check(aid, "block_user", frozenset({str(user_id)})), "block user", account_id=aid)
     return _get_client().block_user(user_id)
 
 
@@ -5075,6 +5316,7 @@ def of_edit_bundle(bundle_id: int, body: _BundleEditBody = Body(...)):
 
 
 class _PromoBody(BaseModel):
+    model_config = ConfigDict(extra="allow")
     # OF promos are a % discount off the sub (a free trial is 100), not an absolute price.
     discount: int = Field(..., ge=1, le=100)
     subscribe_counts: int = Field(..., ge=0)
@@ -5088,12 +5330,17 @@ class _PromoBody(BaseModel):
 async def of_create_promo(body: _PromoBody = Body(...)):
     """Create a promo campaign, under the Creator's create reservation like every create
     (promotions_api.reserve_manual: 409 while another is open)."""
-    side_effect_gate.raise_if_refused(promo_create_guard.promotion_type_refusal(_current_aid()), "promotions")
+    aid = _current_aid()
+    side_effect_gate.refuse_if_platform_lacks(aid, "create_promo", "promotions")
+    side_effect_gate.raise_if_refused(promo_create_guard.promotion_type_refusal(aid), "promotions", account_id=aid)
+    _promo_refuse_unknown_terms(aid, body)
     if isinstance(body.type, list) and (not body.type or not set(body.type) <= {"all", "expired"}):
         raise HTTPException(status_code=422, detail='type: a list of "all" and/or "expired"')
     terms = {"discount": body.discount, "subscribe_counts": body.subscribe_counts,
              "subscribe_days": body.subscribe_days, "message": body.message, "type": body.type,
              "finish_days": body.finish_days}
+    side_effect_gate.raise_if_refused(promo_create_guard.promotion_type_refusal(aid, terms), "promotions",
+                                      account_id=aid)
     res = await _promo_reserve_manual(_current_aid(), "manual_raw", terms, body.resolve_open)
     sent = await promo_create_guard.send(res, {}, _get_client, terms, wrap=_proxy)
     if sent.outcome is None:
@@ -5440,7 +5687,9 @@ async def of_schedule_message(chat_id: int, request: Request,
     the ≤15-min route uses, fired through the shim's real `send_message`). The OF
     path is untouched."""
     account_id = _resolve_account_id(request)
-    platform = _refuse_send(account_id, body)
+    platform = _refuse_send(account_id, body, chat_id)
+    if reason := side_effect_gate.fan_refusal(account_id, "send_message", chat_id):
+        raise HTTPException(status_code=501, detail=reason)
     if platforms.Lack.SERVER_SCHEDULE in platform.lacks:
         # Delegated to check_sendable, never re-implemented: hand copies drifted and re-opened the hole where a send fails silently at fire time.
         try:
@@ -5448,6 +5697,7 @@ async def of_schedule_message(chat_id: int, request: Request,
                                             previews=body.previews)
         except platform.backend.APIError as e:
             raise HTTPException(status_code=400, detail=str(e)) from e
+        _refuse_unknown_chat(platform, account_id, chat_id)
         return await _enqueue_scheduled(request, account_id, body, fan_id=chat_id,
                                         run_at_iso=body.scheduled_date, giphy_id=None)
     def send():
@@ -5465,7 +5715,7 @@ async def of_schedule_message(chat_id: int, request: Request,
         outcome = await asyncio.to_thread(
             send_ops.dispatch, name, account_id,
             send_ops.op_id(name, account_id, "native_schedule", str(chat_id), anchor),
-            "native_schedule", str(chat_id), send_ops.digest(body.model_dump()), send)
+            "native_schedule", str(chat_id), send_ops.digest(body.model_dump(exclude={"giphy_id"})), send)
         return send_ops.manual_json(outcome.result)
     send_ops.check_permit()
     return await asyncio.to_thread(send)
@@ -5523,7 +5773,9 @@ async def create_scheduled_send(request: Request, body: _ScheduledSendBody = Bod
     `scheduled_jobs` row the executor will fire at `run_at`."""
     account_id = _resolve_account_id(request)
     # Fail here while the chatter still sees the composer: the shim refuses PPV price and media at FIRE time, into a retry loop nobody sees.
-    p = _refuse_send(account_id, body)
+    p = _refuse_send(account_id, body, body.fan_id)
+    if reason := side_effect_gate.fan_refusal(account_id, "send_message", body.fan_id):
+        raise HTTPException(status_code=501, detail=reason)
     if platforms.Lack.NEAR_SCHEDULE_MEDIA in p.lacks and (body.media_files or body.price > 0):
         raise HTTPException(
             status_code=400,
@@ -5531,6 +5783,7 @@ async def create_scheduled_send(request: Request, body: _ScheduledSendBody = Bod
                    f"PPV price and media attachments aren't wired on the {p.label} "
                    "path yet.",
         )
+    _refuse_unknown_chat(p, account_id, body.fan_id)
     return await _enqueue_scheduled(request, account_id, body, fan_id=body.fan_id,
                                     run_at_iso=body.run_at, giphy_id=body.giphy_id)
 
@@ -5625,6 +5878,7 @@ async def _refuse_paid_post_on_paid_page(request: Request, price: float | int | 
 
 @app.post("/api/of/v2/posts")
 async def of_create_post(request: Request, body: _CreatePostBody = Body(...)):
+    side_effect_gate.refuse_up_front(_resolve_account_id(request), "create_post", "create post", body.model_dump())
     await _refuse_paid_post_on_paid_page(request, body.price)
     return await asyncio.to_thread(_proxy, lambda: _get_client().create_post(
         text=body.text, media_files=body.media_files,
@@ -5641,6 +5895,7 @@ async def of_create_post(request: Request, body: _CreatePostBody = Body(...)):
 
 @app.put("/api/of/v2/posts/{post_id}")
 async def of_edit_post(post_id: int, request: Request, body: _EditPostBody = Body(...)):
+    side_effect_gate.refuse_up_front(_resolve_account_id(request), "edit_post", "edit post")
     await _refuse_paid_post_on_paid_page(request, body.price)
     return await asyncio.to_thread(_proxy, lambda: _get_client().edit_post(
         post_id, text=body.text, price=body.price, media_files=body.media_files,
@@ -5654,6 +5909,7 @@ async def of_save_queued_post(post_id: int, request: Request, body: _CreatePostB
     `posted_at` reschedules, `save_for_later` keeps it saved for later.
     A route of its own, not PUT /posts/{id}: a relay without it answers 404
     instead of sending a partial body that drops the schedule."""
+    side_effect_gate.refuse_up_front(_resolve_account_id(request), "save_queued_post", "save queued post")
     await _refuse_paid_post_on_paid_page(request, body.price)
     return await asyncio.to_thread(_proxy, lambda: _get_client().save_queued_post(
         post_id, body.text, tagged_users=body.tagged_users,
@@ -5715,15 +5971,14 @@ def of_rename_list(list_id: ListId, body: _NameBody = Body(...)):
 
 def _delete_list(list_id: ListId):
     aid = _current_aid()
-    side_effect_gate.raise_if_refused(side_effect_gate.delete_list_ungranted(aid, list_id), "delete list")
+    side_effect_gate.raise_if_refused(side_effect_gate.delete_list_ungranted(aid, list_id), "delete list",
+                                      account_id=aid)
     client = _get_client()
-    page = platforms.for_account(aid).list_page
     try:
-        why = side_effect_gate.delete_list_refusal(
-            aid, list_id, client, lambda: of_paging.list_audience(client, list_id, list_page=page))
-    except of_paging.ListGone:
+        why = side_effect_gate.delete_list_refusal(aid, list_id, client)
+    except ListGone:
         why = "platform_lacks:delete_list"
-    side_effect_gate.raise_if_refused(why, "delete list")
+    side_effect_gate.raise_if_refused(why, "delete list", account_id=aid)
     return client.delete_list(list_id)
 
 
@@ -5876,8 +6131,11 @@ async def of_upload_media(file: UploadFile = File(...)):
     # Off the loop: blocking curl for seconds stalled every other request and caused 'database is locked'. to_thread copies the contextvars `_proxy` and `_get_client` read.
     result = await asyncio.to_thread(_upload)
     try:
-        aid = _current_aid()
-        await vault_cache.invalidate(aid)
+        await vault_ingest.seed_upload(_current_aid(), result)
+    except Exception as e:  # noqa: BLE001 — the mirror seed must never block the upload response
+        log.warning("vault: seed-on-upload failed: %s", e)
+    try:
+        await vault_cache.invalidate(_current_aid())
     except Exception as e:  # noqa: BLE001 — cache invalidation must never block the upload response
         log.warning("vault_cache: invalidate-on-upload failed: %s", e)
     return result
@@ -5894,6 +6152,7 @@ PROFILE_IMAGE_MAX = 5 * 1024 * 1024
 async def of_upload_profile_image(request: Request):
     """POST /api/of/v2/users/me/profile-image — upload a cover (`kind` header) or avatar image; answers the upload item."""
     import tempfile, shutil
+    side_effect_gate.refuse_up_front(_resolve_account_id(request), "update_profile", "profile image")
     length = request.headers.get("content-length")
     if length and length.isdigit() and int(length) > PROFILE_IMAGE_MAX + 64 * 1024:
         raise HTTPException(status_code=413, detail="image over 5 MB")
@@ -6089,7 +6348,7 @@ def event_stats() -> dict[str, Any]:
         for aid, t in _account_pumps.items()
     }
     return {
-        **_event_stats,
+        **_sse_events.STATS,
         "pumps": pumps,
         "pumps_running": sum(1 for p in pumps.values() if p["running"]),
         "supervisor_running": (_supervisor_task is not None and not _supervisor_task.done()),

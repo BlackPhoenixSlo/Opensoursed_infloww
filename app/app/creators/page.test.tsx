@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
-import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { StrictMode } from "react";
 
 import { renderWithProviders } from "@/test-utils";
 import { EXTRA_LABEL, EXTRAS_OVERFLOW_LABEL } from "@/lib/openinflowwwwExtras";
@@ -22,6 +23,7 @@ vi.mock("next/navigation", () => ({
 }));
 
 import Page from "@/app/creators/page";
+import { markConsentWindow, saveLinkContext } from "@/components/setup/fanvueConnect";
 import { relay, RelayError } from "@/lib/relay";
 const relayGet = relay.get as unknown as Mock;
 const relayPut = relay.put as unknown as Mock;
@@ -199,7 +201,7 @@ describe("/creators — the filter bar narrows the table", () => {
     expect(search()).toHaveAttribute("maxLength", "50");
     const opts = (name: string) => within(filter(name)).getAllByRole("option").map((o) => o.textContent);
     const searchable = (name: string) => [...(listOf(filter(name))?.querySelectorAll("option") ?? [])].map((o) => o.value);
-    expect(opts("Platform")).toEqual(["Platform", "OnlyFans", "Fansly", "privacy.com.br"]);
+    expect(opts("Platform")).toEqual(["Platform", "OnlyFans", "Fansly", "Fanvue", "privacy.com.br"]);
     expect(opts("Connectivity status")).toEqual([
       "Connectivity status", "Connected", "Disconnected", "Not connected", "Pending connection", "2FA required",
     ]);
@@ -255,6 +257,7 @@ describe("/creators — the filter bar narrows the table", () => {
     renderWithProviders(<Page />);
     await waitFor(() => expect(connCell("Alpha")).toHaveTextContent("Connected"));
     expect(names()).toEqual(ALL);
+    expect(search()).toHaveAttribute("title", "Press Enter to search");
 
     fireEvent.change(search(), { target: { value: "rav" } });
     expect(names()).toEqual(ALL);
@@ -1136,6 +1139,127 @@ describe("/creators — the row's ⋮ menu", () => {
     } finally {
       window.history.replaceState(null, "", "/");
     }
+  });
+
+  describe("a Fanvue consent return to /creators", () => {
+    const FV = "00000000-0000-4000-8000-000000000001";
+    let closes: boolean;
+    const closedDesc = Object.getOwnPropertyDescriptor(window, "closed");
+    beforeEach(() => {
+      closes = false;
+      let closed = false;
+      vi.spyOn(window, "close").mockImplementation(() => { if (closes) closed = true; });
+      Object.defineProperty(window, "closed", { configurable: true, get: () => closed });
+    });
+    afterEach(() => {
+      vi.restoreAllMocks();
+      sessionStorage.clear();
+      if (closedDesc) Object.defineProperty(window, "closed", closedDesc);
+      else delete (window as { closed?: boolean }).closed;
+      window.history.replaceState(null, "", "/");
+    });
+    const land = (query: string) => {
+      fleet();
+      window.history.replaceState(null, "", `/creators${query}`);
+      renderWithProviders(<Page />);
+    };
+
+    it("in the desktop consent window closes it and opens no second modal", async () => {
+      closes = true;
+      markConsentWindow(window);
+      land("?fanvue_link=L9");
+      await waitFor(() => expect(window.close).toHaveBeenCalled());
+      await waitFor(() => expect(connCell("Charlie")).toHaveTextContent("Disconnected"));
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(window.location.search).toBe("");
+    });
+
+    it.each<[string, string, string]>([
+      ["a link id polls that link", "?fanvue_link=L9", "Approve on Fanvue's page, then come back here."],
+      ["an error reads it", "?fanvue_link_error=principal_mismatch", "This Fanvue link was started by another user."],
+    ])("in iOS standalone (the window stays open) with %s, in the Fanvue card, once", async (_name, query, text) => {
+      land(query);
+      const d = await screen.findByRole("dialog", { name: "Link creator account" });
+      expect(within(d).getByRole("button", { name: "Connect with Fanvue" })).toBeInTheDocument();
+      expect(within(d).getByText(text)).toBeInTheDocument();
+      expect(window.location.search).toBe("");
+      expect(window.close).not.toHaveBeenCalled();
+    });
+
+    it("a script-opened tab holding the same-window context never closes and resumes Add creator", async () => {
+      closes = true;
+      markConsentWindow(window);
+      saveLinkContext("L9", { fresh: true, details: { name: "Bella", gender: "Female" } });
+      land("?fanvue_link=L9");
+      expect(await screen.findByRole("dialog", { name: "Add creator" })).toBeInTheDocument();
+      expect(window.close).not.toHaveBeenCalled();
+    });
+
+    it("a consent window's error-only return closes it, even with a stale same-window try copied from its opener", async () => {
+      closes = true;
+      saveLinkContext("L0", { fresh: true, details: { name: "Bella", gender: "Female" } });
+      markConsentWindow(window);
+      land("?fanvue_link_error=principal_mismatch");
+      await waitFor(() => expect(window.close).toHaveBeenCalled());
+      await waitFor(() => expect(connCell("Charlie")).toHaveTextContent("Disconnected"));
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    it("a tab not marked as the consent window never closes", async () => {
+      closes = true;
+      land("?fanvue_link=L9");
+      expect(await screen.findByRole("dialog", { name: "Link creator account" })).toBeInTheDocument();
+      expect(window.close).not.toHaveBeenCalled();
+    });
+
+    it("an error-only same-window return keeps the new Creator's details", async () => {
+      saveLinkContext("L9", { fresh: true, details: { name: "Bella", gender: "Female" } });
+      land("?fanvue_link_error=session_expired");
+      const d = await screen.findByRole("dialog", { name: "Add creator" });
+      expect(within(d).getByText("Your session expired during the Fanvue link. Sign in and try again.")).toBeInTheDocument();
+      expect(within(d).getByText(/Link Fanvue account/i)).toBeInTheDocument();
+    });
+
+    it("an error-only same-window return of a pinned Relink retries against the same creator", async () => {
+      (relay.post as unknown as Mock).mockReset().mockReturnValue(new Promise(() => {}));
+      vi.spyOn(window, "open").mockReturnValue({ location: { href: "" }, opener: null, closed: false, close: vi.fn() } as unknown as Window);
+      saveLinkContext("L9", { fresh: false, details: { name: "", gender: "" }, accountId: FV });
+      land("?fanvue_link_error=expired");
+      const d = await screen.findByRole("dialog", { name: "Link creator account" });
+      expect(within(d).getByText("The Fanvue link expired. Try again.")).toBeInTheDocument();
+      fireEvent.click(within(d).getByRole("button", { name: "Connect with Fanvue" }));
+      expect(relay.post).toHaveBeenCalledWith("/admin/fanvue/link/start", { expected_account_id: FV }, undefined, expect.anything());
+    });
+
+    it("a new Creator's return resumes Add creator with the details typed before consent", async () => {
+      saveLinkContext("L9", { fresh: true, details: { name: "Bella", gender: "Female" } });
+      land("?fanvue_link=L9");
+      const d = await screen.findByRole("dialog", { name: "Add creator" });
+      expect(within(d).getByRole("button", { name: "Connect with Fanvue" })).toBeInTheDocument();
+      expect(within(d).getByText(/Link Fanvue account/i)).toBeInTheDocument();
+    });
+
+    it("under StrictMode's double effect the return is read once and still resumes Add creator", async () => {
+      saveLinkContext("L9", { fresh: true, details: { name: "Bella", gender: "Female" } });
+      fleet();
+      window.history.replaceState(null, "", "/creators?fanvue_link=L9");
+      renderWithProviders(<StrictMode><Page /></StrictMode>);
+      expect(await screen.findByRole("dialog", { name: "Add creator" })).toBeInTheDocument();
+      await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+      expect(screen.getAllByRole("dialog").map((d) => d.getAttribute("aria-label") ?? d.textContent?.slice(0, 20))).toHaveLength(1);
+      expect(screen.queryByRole("dialog", { name: "Link creator account" })).toBeNull();
+    });
+
+    it("a Relink's return stays pinned to the creator", async () => {
+      (relay.post as unknown as Mock).mockReset().mockReturnValue(new Promise(() => {}));
+      vi.spyOn(window, "open").mockReturnValue({ location: { href: "" }, opener: null, closed: false, close: vi.fn() } as unknown as Window);
+      saveLinkContext("L9", { fresh: false, details: { name: "", gender: "" }, accountId: FV });
+      land("?fanvue_link=L9");
+      const d = await screen.findByRole("dialog", { name: "Link creator account" });
+      fireEvent.click(within(d).getByRole("button", { name: "Start over" }));
+      fireEvent.click(within(d).getByRole("button", { name: "Connect with Fanvue" }));
+      expect(relay.post).toHaveBeenCalledWith("/admin/fanvue/link/start", { expected_account_id: FV }, undefined, expect.anything());
+    });
   });
 
   it("a re-link's linked step shows the proxy the relay has the account on, not No proxy", async () => {

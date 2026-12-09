@@ -2,12 +2,14 @@
 
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { usePathname, useSearchParams } from "next/navigation";
+import { useEffect, useId, useRef, useState, type ReactElement } from "react";
 import { createPortal } from "react-dom";
 import { ChevronDown } from "lucide-react";
 
+import { NotWiredNote, useNotWiredNote } from "@/components/chat/NotWired";
 import PlatformSwitcher, { usePlatformUnread } from "@/components/shell/PlatformSwitcher";
+import { withCreator } from "@/lib/creatorHref";
 import { rosterUnreadText } from "@/lib/format";
 import { Share04Line } from "@/components/shell/inflowwIcons";
 import { useGrantedPages } from "@/components/shell/useGrantedPages";
@@ -19,6 +21,7 @@ import {
   SIDEBAR_FOOTER,
   drawnSidebar,
   isDivider,
+  isFanvuePath,
   isGroup,
   isPopoutRoute,
   onPopoutClick,
@@ -46,6 +49,38 @@ function activeHref(pathname: string, links: NavLink[]): string | null {
   return best;
 }
 
+type GreyedLinkProps = {
+  "aria-disabled": "true";
+  title: string;
+  "data-oi-reason": string;
+  "aria-describedby": string;
+  onClick: (e: React.MouseEvent) => void;
+  onKeyDown: (e: React.KeyboardEvent) => void;
+};
+
+function GreyedNav({ reason, text, children }: { reason: string; text: string; children: (p: GreyedLinkProps) => ReactElement }) {
+  const note = useNotWiredNote();
+  const descId = useId();
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key !== "Enter" && e.key !== " ") return;
+    e.preventDefault();
+    e.stopPropagation();
+    note.show();
+  };
+  return (
+    <span role="none" className="relative flex flex-col">
+      {children({ "aria-disabled": "true", title: text, "data-oi-reason": reason, "aria-describedby": descId, onClick: note.onClick, onKeyDown })}
+      <span id={descId} className="sr-only">{text}</span>
+      <NotWiredNote open={note.open} className="top-full left-0 mt-1">{text}</NotWiredNote>
+    </span>
+  );
+}
+
+function useManagerHref(pathname: string) {
+  const creator = useSearchParams()?.get("creator") ?? null;
+  return (to: string) => (isFanvuePath(to) && isFanvuePath(pathname) ? withCreator(to, creator) : to);
+}
+
 function flatten(nodes: NavNode[]): NavLink[] {
   return nodes.flatMap((n) => (isDivider(n) ? [] : isGroup(n) ? n.children : [n]));
 }
@@ -68,12 +103,13 @@ export default function Sidebar({
   const platform = usePlatform();
   const native = useNativeShellConfirmed();
   const unread = usePlatformUnread()[platform];
-  const nodes = drawnSidebar(sidebarFor(platform), filter);
+  const nodes = drawnSidebar(sidebarFor(platform, pathname), filter);
   const footer = visibleLinks(SIDEBAR_FOOTER, filter);
   const active = activeHref(sidebarHref(pathname, filter.grantedPages), [...flatten(nodes), ...footer]);
   const where = `${platform} ${active}`;
   const [choice, setChoice] = useState<{ label: string | null; where: string } | null>(null);
   const openGroup = choice?.where === where ? choice.label : undefined;
+  const carry = useManagerHref(pathname);
   const navRef = useRef<HTMLElement>(null);
   useEffect(() => {
     navRef.current?.querySelector<HTMLElement>('[aria-current="page"]')?.scrollIntoView?.({ block: "nearest" });
@@ -86,26 +122,32 @@ export default function Sidebar({
       if (isPopoutRoute(l.href)) onPopoutClick(e, l.href);
       onNavigate?.();
     };
+    const greyed = (render: (g: Partial<GreyedLinkProps>) => ReactElement) =>
+      l.greyed ? <GreyedNav key={l.href} {...l.greyed}>{render}</GreyedNav> : render({});
     if (collapsed) {
-      return (
+      return greyed((g) => (
         <Link
           key={l.href}
-          href={l.href}
+          href={carry(l.href)}
           onClick={onClick}
+          data-oi-control={l.control}
           title={l.label}
+          {...g}
           aria-label={l.label}
           aria-current={active === l.href ? "page" : undefined}
           className={cn(ROW, "w-9 justify-center shrink-0", active === l.href ? ROW_ACTIVE : ROW_IDLE)}
         >
           {Icon && <Icon aria-hidden className="w-5 h-5 shrink-0" />}
         </Link>
-      );
+      ));
     }
-    const row = (
+    const row = greyed((g) => (
       <Link
         key={l.href}
-        href={l.href}
+        href={carry(l.href)}
         onClick={onClick}
+        data-oi-control={l.control}
+        {...g}
         aria-current={active === l.href ? "page" : undefined}
         className={cn(
           ROW,
@@ -119,18 +161,20 @@ export default function Sidebar({
         {Icon && <Icon aria-hidden className="w-5 h-5 shrink-0" />}
         <span className="truncate">{l.label}</span>
       </Link>
-    );
+    ));
     if (!l.popout) return row;
     return (
       <div key={l.href} className="relative flex flex-col">
         {row}
         <div className="absolute right-3 inset-y-0 flex items-center gap-2 pointer-events-none">
-          <span
-            aria-label={`${unread.count} unread`}
-            className="min-w-4 h-4 px-1 rounded-full bg-pink text-white text-[12px] leading-4 text-center"
-          >
-            {rosterUnreadText(unread.count)}
-          </span>
+          {unread.count > 0 && (
+            <span
+              aria-label={`${unread.count} unread`}
+              className="min-w-4 h-4 px-1 rounded-full bg-pink text-white text-[12px] leading-4 text-center"
+            >
+              {rosterUnreadText(unread.count)}
+            </span>
+          )}
           {!native && <button
             type="button"
             onClick={() => {
@@ -167,7 +211,7 @@ export default function Sidebar({
         {nodes.map((n, i) => {
           if (isDivider(n)) return <div key={`d${i}`} className="shrink-0 self-stretch h-px bg-nav-surface my-2" />;
           if (!isGroup(n)) return link(n);
-          if (collapsed) return <RailGroup key={n.label} group={n} active={active} onNavigate={onNavigate} />;
+          if (collapsed) return <RailGroup key={n.label} group={n} active={active} onNavigate={onNavigate} carry={carry} />;
           const holdsActive = n.children.some((c) => c.href === active);
           const open = openGroup === undefined ? holdsActive : openGroup === n.label;
           const Icon = n.icon;
@@ -207,7 +251,9 @@ const FLYOUT_DELAY_MS = 100;
 const flyoutMinTop = () => parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--chrome-top")) || 52;
 const FLYOUT_MAX_HEIGHT = 400;
 
-function RailGroup({ group, active, onNavigate }: { group: NavGroup; active: string | null; onNavigate?: () => void }) {
+function RailGroup({ group, active, onNavigate, carry }: {
+  group: NavGroup; active: string | null; onNavigate?: () => void; carry: ReturnType<typeof useManagerHref>;
+}) {
   const Icon = group.icon;
   const holdsActive = group.children.some((c) => c.href === active);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -269,21 +315,26 @@ function RailGroup({ group, active, onNavigate }: { group: NavGroup; active: str
             style={{ top: pos.top, left: pos.left, maxHeight: pos.maxHeight }}
             className="fixed z-50 min-w-[180px] overflow-y-auto flex flex-col gap-2 p-2 rounded-lg border border-nav-surface bg-chrome shadow-lg"
           >
-            {group.children.map((c) => (
-              <Link
-                key={c.href}
-                href={c.href}
-                role="menuitem"
-                onClick={() => {
-                  hide();
-                  onNavigate?.();
-                }}
-                aria-current={active === c.href ? "page" : undefined}
-                className={cn(ROW, "shrink-0 px-3 whitespace-nowrap", active === c.href ? ROW_ACTIVE : ROW_IDLE)}
-              >
-                {c.label}
-              </Link>
-            ))}
+            {group.children.map((c) => {
+              const item = (g: Partial<GreyedLinkProps>) => (
+                <Link
+                  key={c.href}
+                  href={carry(c.href)}
+                  role="menuitem"
+                  data-oi-control={c.control}
+                  onClick={() => {
+                    hide();
+                    onNavigate?.();
+                  }}
+                  {...g}
+                  aria-current={active === c.href ? "page" : undefined}
+                  className={cn(ROW, "shrink-0 px-3 whitespace-nowrap", active === c.href ? ROW_ACTIVE : ROW_IDLE)}
+                >
+                  {c.label}
+                </Link>
+              );
+              return c.greyed ? <GreyedNav key={c.href} {...c.greyed}>{item}</GreyedNav> : item({});
+            })}
           </div>,
           document.body,
         )}

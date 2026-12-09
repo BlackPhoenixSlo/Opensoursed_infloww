@@ -11,7 +11,7 @@ import send_ops
 from attribution import write_outbound_attribution
 from automation_registry import register
 from job_queue import send_anchor
-from side_effect_gate import send_refusal
+from side_effect_gate import dm_refusal, fan_refusal
 
 log = logging.getLogger("of-relay.automation.scheduled_send")
 
@@ -32,7 +32,8 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
     auto_tag = str(payload.get("send_purpose") or "") != "manual"
     platform = platforms.for_account(account_id)
     would_cotag = bool(platform.backend and auto_tag and media_cotag.would_cotag(account_id, media_files))
-    refused = send_refusal(platform, payload, would_cotag=would_cotag)
+    refused = (dm_refusal(account_id, fan_id, payload, would_cotag=would_cotag)
+               or fan_refusal(account_id, "send_message", fan_id))
     if refused:
         log.info("scheduled_send refused account=%s fan=%s (%s)", account_id, fan_id, refused)
         return {"status": "skipped", "reason": refused, "fan_id": fan_id}

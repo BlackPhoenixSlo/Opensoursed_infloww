@@ -6,7 +6,7 @@ import logging
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 
-from sqlalchemy import and_, func, or_, select, update
+from sqlalchemy import and_, func, or_, select, true, update
 
 import automation_executor as ax
 from automation_registry import register
@@ -17,10 +17,11 @@ from messages import (
     mark_unsent,
 )
 import platforms
+from relay_shim import LiveCheckRefused
 import send_ops
+import side_effect_gate
 from job_queue import current_job_id
 from send_tripwire import CellHeld
-from side_effect_gate import PLATFORM_LACKS_PREFIX
 
 UNSENT_REASON = "automation:unsend_messages"
 
@@ -154,7 +155,7 @@ def mass_targets(rows) -> list[dict]:
     return out
 
 
-async def _sweep_targets(account_id: str, plan: SweepPlan) -> list[dict]:
+async def _sweep_targets(account_id: str, plan: SweepPlan, fans: frozenset[str] | None = None) -> list[dict]:
     text_hours = plan.text_hours
     media_hours = plan.media_hours
     now = datetime.utcnow()
@@ -182,6 +183,7 @@ async def _sweep_targets(account_id: str, plan: SweepPlan) -> list[dict]:
                     Message.mass_run_id.is_(None),
                     Message.created_at >= window_floor,
                     or_(text_clause, media_clause),
+                    true() if fans is None else Message.fan_id.in_([int(f) for f in fans]),
                 )
                 .order_by(Message.created_at)
                 .limit(_MAX_SWEEP)
@@ -352,6 +354,12 @@ async def _flip_mass_unsent(account_id: str, mass_run_id: int | None) -> int:
                                        reason=UNSENT_REASON)
 
 
+async def _queue_run_ids(account_id: str, queue_id: int) -> list[int]:
+    async with get_session() as s:
+        return list((await s.execute(select(MassRun.id).where(
+            MassRun.account_id == account_id, MassRun.queue_id == int(queue_id)).order_by(MassRun.id))).scalars())
+
+
 async def _flip_queue_copies(account_id: str, queue_id: int | None) -> int:
     if queue_id is None:
         return 0
@@ -468,9 +476,16 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
                      "of its revenue >4h after send)", plan.price_floored_from,
                      _MIN_MASS_PRICE_HOURS)
 
-    refused = {}
+    chat_fans = (side_effect_gate.live_check_fans(account_id, "unsend_message")
+                 if side_effect_gate.live_check_gated(account_id, "unsend_message") else None)
+    chat_reason = platforms.lacks_reason(account_id, "unsend_message")
+    kept = [t for t in targets if chat_fans is None or t["kind"] != "chat" or str(t["fan_id"]) in chat_fans]
+    dropped, targets = len(kept) < len(targets), kept
+    chat_ok = (not chat_reason if chat_fans is None else
+               any(t["kind"] == "chat" for t in targets) or (plan is not None and bool(chat_fans)))
+    refused = {} if chat_ok or "chat" not in requested else {"chat": chat_reason}
     for kind, capabilities in (
-        ("mass", ("unsend_mass_message", "mass_message_history")),
+        ("mass", ("unsend_mass_message", *(("mass_message_history",) if plan is not None else ()))),
         ("chat", ("unsend_message",)),
         ("post", ("delete_post",)),
         ("story", ("delete_story",)),
@@ -478,22 +493,22 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
     ):
         if kind in requested:
             for capability in capabilities:
-                if platforms.refusal_for_account(account_id, capability):
-                    refused[kind] = f"{PLATFORM_LACKS_PREFIX}{capability}"
+                if reason := side_effect_gate.hard_lacks(account_id, capability):
+                    refused[kind] = reason
                     break
 
     allowed = requested - refused.keys()
     wants_mass = "mass" in allowed
     skipped = {}
-    if refused:
+    if refused or dropped:
         targets = [t for t in targets if t["kind"] in allowed]
-        skipped["target_skips"] = refused
+        skipped["target_skips"] = {**({"chat": chat_reason} if dropped else {}), **refused}
         if not allowed:
             skipped.update(status="skipped", reason=next(iter(refused.values())))
 
     if plan is not None:
         if plan.per_chat and "chat" in allowed:
-            targets += await _sweep_targets(account_id, plan)
+            targets += await _sweep_targets(account_id, plan, chat_fans)
         if wants_mass:
             if not payload.get("dry_run"):
                 client = await asyncio.to_thread(ax._make_client, account_id)
@@ -528,11 +543,22 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
     failed = 0
     rows_flipped = 0
     failed_posts: list[dict] = []
+    mass_refused = 0
     for i, t in enumerate(targets):
         try:
             if t["kind"] == "mass":
-                await asyncio.to_thread(client.unsend_mass_message, t["queue_id"])
-                flipped = await _flip_mass_unsent(account_id, t.get("mass_run_id"))
+                try:
+                    await asyncio.to_thread(client.unsend_mass_message, t["queue_id"])
+                except LiveCheckRefused as e:
+                    skipped.setdefault("target_skips", {})["mass"] = e.reason
+                    mass_refused += 1
+                    continue
+                if platforms.for_account(account_id).unsends_mass_by_record:
+                    runs = await _queue_run_ids(account_id, t["queue_id"])
+                    t = {**t, "mass_run_id": runs[0] if runs else None}
+                    flipped = await mark_mass_runs_unsent(account_id, runs, reason=UNSENT_REASON) if runs else 0
+                else:
+                    flipped = await _flip_mass_unsent(account_id, t.get("mass_run_id"))
                 copies_flipped += await _flip_queue_copies(
                     account_id, t.get("queue_id"))
                 if t.get("from_cache"):
@@ -595,6 +621,8 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
             )
 
     post_retry_job_id = await _retry_failed_posts(account_id, failed_posts, payload)
+    if mass_refused and mass_refused == len(targets):
+        skipped.update(status="skipped", reason=skipped["target_skips"]["mass"])
 
     return {
         "targets": len(targets),

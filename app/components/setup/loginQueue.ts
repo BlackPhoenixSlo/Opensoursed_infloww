@@ -1,6 +1,6 @@
 import { loginCount } from "@/lib/loginPaste";
 import { stateText, TERMINAL, type RemoteLoginState } from "@/components/setup/remoteLogin";
-import { DEFAULT_PLATFORM, PLATFORM_NAME } from "@/lib/platform";
+import { DEFAULT_PLATFORM, PLATFORM_NAME } from "@/lib/platformTable";
 
 export type EntryState = "waiting" | RemoteLoginState;
 

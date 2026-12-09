@@ -36,6 +36,7 @@ _v: dict[str, int] = {}
 _shown: dict[str, dict] = {}
 _cause: dict[str, str] = {}
 _amber: dict[str, tuple[int, int | None]] = {}
+_NONE_RESTRICTED = (decide.Restricted(0, False, 0), 0)
 _UNSEEDED = {**decide.slot(decide.State(), None, None, 0), **decide.amber_slot(None)}
 
 
@@ -48,8 +49,12 @@ def _up_since(aid: str) -> int | None:
     return None if t is None else int(time.time() * 1000 - (time.monotonic() - t) * 1000)
 
 
+def _restricted(aid: str) -> tuple[decide.Restricted, int] | None:
+    return _r.get(aid) or (None if platforms.for_account(aid).restricts_chats else _NONE_RESTRICTED)
+
+
 def _slot(aid: str) -> dict:
-    restricted, now = _r.get(aid), _clock()
+    restricted, now = _restricted(aid), _clock()
     return {**decide.slot(_held.get(aid, decide.State()), restricted[0] if restricted is not None else None,
                           _up_since(aid), now, _cause.get(aid)),
             **decide.amber_slot(_amber.get(aid))}
@@ -273,14 +278,14 @@ def badge_versions(account_ids: frozenset[str]) -> dict[str, int]:
 def restricted_unknown(account_id: str) -> bool:
     aid = str(account_id)
     with _lock:
-        known = aid in _r
+        known = _restricted(aid) is not None
     return ENABLED and not known and not _lacks(aid)
 
 
 def window_due(account_id: str) -> bool:
     aid = str(account_id)
     with _lock:
-        return _held.get(aid, decide.State()).due is not None or aid not in _r
+        return _held.get(aid, decide.State()).due is not None or _restricted(aid) is None
 
 
 async def window_read(account_id: str) -> Any:

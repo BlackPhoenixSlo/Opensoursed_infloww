@@ -13,6 +13,7 @@ from attribution import write_outbound_attribution
 from automation_registry import register
 from db.engine import get_session
 from db.models import Fan, Message, NudgeState
+from side_effect_gate import burst_refusal
 from job_queue import send_anchor
 from ._common import bool_knob, send_dropping_bad_media
 from ._send_failure import revive_outcome
@@ -123,6 +124,10 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
             await _clear_pending(account_id, fan_id)
             return {"sent": 0, "skipped": f"audience:{why}"}
 
+    if refused := burst_refusal(account_id, fan_id):
+        await _clear_pending(account_id, fan_id)
+        return {"sent": 0, "skipped": refused}
+
     if not await ax.acquire_fan_lease(account_id, fan_id, "nudge_online_fire"):
         await _clear_pending(account_id, fan_id)
         return {"sent": 0, "skipped": "locked"}
@@ -141,6 +146,8 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
         anchor = send_anchor(payload)
         for part, m in enumerate(msgs):
             text, media = m["text"], m["media"]
+            if media and burst_refusal(account_id, fan_id, [{"media_files": media}]):
+                media = []
             # This sender clears its latch and never retries, so a refused attachment must still deliver the text.
             outcome = await send_ops.automated(
                 account_id, "nudge", fan_id, anchor,

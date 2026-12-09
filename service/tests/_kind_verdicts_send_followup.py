@@ -9,6 +9,7 @@ from _kind_verdict_seeds import OFStandIn, _fan, _out, _rows, threadless
 VERDICTS = {
     "fansly": {"send_followup": {"run": "same", "no_group": "same"}},
     "onlyfans": {"send_followup": {"run": "same", "no_group": "same"}},
+    "fanvue": {"send_followup": {"run": "same", "no_group": "same"}},
     "privacy": {"send_followup": {"run": "gated:platform_lacks:send_message",
                                   "no_group": "gated:platform_lacks:send_message"}},
 }
@@ -20,6 +21,7 @@ SAME_EFFECTS = {
     "fansly": {"send_followup": {"run": ("POST /message", *_TABLES),
                                  "no_group": ("POST /group", "POST /message", *_TABLES)}},
     "onlyfans": {"send_followup": dict.fromkeys(("run", "no_group"), ("send_message", *_TABLES))},
+    "fanvue": {"send_followup": dict.fromkeys(("run", "no_group"), ("POST /v1/chats/{uuid}/message", *_TABLES))},
 }
 
 _PAYING = _rows(_fan(lifetime_spend_cents=500), _out(timedelta(hours=30)))

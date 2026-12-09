@@ -19,7 +19,7 @@ from automations import full_ai_catchup as cu  # noqa: E402
 from automations import full_ai_config  # noqa: E402
 from automations.full_ai_config import DEFAULTS  # noqa: E402
 from db.engine import get_session  # noqa: E402
-from db.models import AccountAiConfig, AiDecision, AutomationRule, FunnelState, MassRun, Message, ScheduledJob  # noqa: E402
+from db.models import CHAT_REV_BUMP, AccountAiConfig, AiDecision, AutomationRule, Chat, FunnelState, MassRun, Message, ScheduledJob  # noqa: E402
 
 
 class ChatsOF(FakeOF):
@@ -474,6 +474,35 @@ async def case_race_with_inbound_hook_one_send():
         assert sent and of.sent == sent, (sent, of.sent)
     (row,) = await _rows(aid)
     assert (row.status, row.trigger_key) == ("sent", str(mid)), row
+
+
+async def case_a_chat_write_during_the_walk_is_not_overwritten_by_its_stale_unread():
+    import read_flip
+    aid, fan, mid = "fa_cu_fence", 1301, 71301
+    await seed_live(aid)
+    async with get_session() as s:
+        s.add(Chat(account_id=aid, fan_id=fan, unread_count=0, last_message_id=mid))
+    loop = asyncio.get_running_loop()
+
+    async def dm_lands():
+        async with get_session() as s:
+            await s.execute(update(Chat).where(Chat.account_id == aid, Chat.fan_id == fan)
+                            .values(unread_count=2, rev=CHAT_REV_BUMP))
+
+    class Walk(ChatsOF):
+        def list_chats(self, **kw):
+            out = super().list_chats(**kw)
+            asyncio.run_coroutine_threadsafe(dm_lands(), loop).result(10)
+            return out
+    real = read_flip.follows_api
+    read_flip.follows_api = lambda a: str(a) == aid or real(a)
+    try:
+        with world(fake=Walk([_chat(fan, mid, _ago(30))])):
+            await cu.run_pass(aid)
+    finally:
+        read_flip.follows_api = real
+    async with get_session() as s:
+        assert (await s.get(Chat, (aid, fan))).unread_count == 2
 
 
 _harness.run()

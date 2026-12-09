@@ -1,0 +1,368 @@
+{
+  "list": [
+    {
+      "id": 700000000200001,
+      "type": "photo",
+      "isReady": true,
+      "canView": true,
+      "hasError": false,
+      "createdAt": "2026-11-14T12:00:00.123Z",
+      "files": {
+        "thumb": {
+          "url": "https://demo-assets.invalid/media/media-03.jpg",
+          "width": 300,
+          "height": 300
+        },
+        "squarePreview": {
+          "url": "https://demo-assets.invalid/media/media-03.jpg",
+          "width": 480,
+          "height": 480
+        },
+        "preview": {
+          "url": "https://demo-assets.invalid/media/media-03.jpg",
+          "width": 1080,
+          "height": 1350
+        },
+        "full": {
+          "url": "https://demo-assets.invalid/media/media-03.jpg",
+          "width": 1080,
+          "height": 1350
+        }
+      }
+    },
+    {
+      "id": 700000000200002,
+      "type": "photo",
+      "isReady": true,
+      "canView": true,
+      "hasError": false,
+      "createdAt": "2026-11-13T12:00:00.123Z",
+      "files": {
+        "thumb": {
+          "url": "https://demo-assets.invalid/media/media-07.jpg",
+          "width": 300,
+          "height": 300
+        },
+        "squarePreview": {
+          "url": "https://demo-assets.invalid/media/media-07.jpg",
+          "width": 480,
+          "height": 480
+        },
+        "preview": {
+          "url": "https://demo-assets.invalid/media/media-07.jpg",
+          "width": 1080,
+          "height": 1350
+        },
+        "full": {
+          "url": "https://demo-assets.invalid/media/media-07.jpg",
+          "width": 1080,
+          "height": 1350
+        }
+      }
+    },
+    {
+      "id": 700000000200003,
+      "type": "photo",
+      "isReady": true,
+      "canView": true,
+      "hasError": false,
+      "createdAt": "2026-11-12T12:00:00.123Z",
+      "files": {
+        "thumb": {
+          "url": "https://demo-assets.invalid/media/media-11.jpg",
+          "width": 300,
+          "height": 300
+        },
+        "squarePreview": {
+          "url": "https://demo-assets.invalid/media/media-11.jpg",
+          "width": 480,
+          "height": 480
+        },
+        "preview": {
+          "url": "https://demo-assets.invalid/media/media-11.jpg",
+          "width": 1080,
+          "height": 1350
+        },
+        "full": {
+          "url": "https://demo-assets.invalid/media/media-11.jpg",
+          "width": 1080,
+          "height": 1350
+        }
+      }
+    },
+    {
+      "id": 700000000200004,
+      "type": "video",
+      "isReady": true,
+      "canView": true,
+      "hasError": false,
+      "createdAt": "2026-11-11T12:00:00.123Z",
+      "duration": 33,
+      "files": {
+        "thumb": {
+          "url": "https://demo-assets.invalid/media/media-14.jpg",
+          "width": 300,
+          "height": 300
+        },
+        "squarePreview": {
+          "url": "https://demo-assets.invalid/media/media-14.jpg",
+          "width": 480,
+          "height": 480
+        },
+        "preview": {
+          "url": "https://demo-assets.invalid/media/media-14.jpg",
+          "width": 1080,
+          "height": 1350
+        },
+        "full": {
+          "url": "https://demo-assets.invalid/media/media-14.jpg",
+          "width": 1080,
+          "height": 1350
+        }
+      }
+    },
+    {
+      "id": 700000000200005,
+      "type": "photo",
+      "isReady": true,
+      "canView": true,
+      "hasError": false,
+      "createdAt": "2026-11-10T12:00:00.123Z",
+      "files": {
+        "thumb": {
+          "url": "https://demo-assets.invalid/media/media-18.jpg",
+          "width": 300,
+          "height": 300
+        },
+        "squarePreview": {
+          "url": "https://demo-assets.invalid/media/media-18.jpg",
+          "width": 480,
+          "height": 480
+        },
+        "preview": {
+          "url": "https://demo-assets.invalid/media/media-18.jpg",
+          "width": 1080,
+          "height": 1350
+        },
+        "full": {
+          "url": "https://demo-assets.invalid/media/media-18.jpg",
+          "width": 1080,
+          "height": 1350
+        }
+      }
+    },
+    {
+      "id": 700000000200006,
+      "type": "photo",
+      "isReady": true,
+      "canView": true,
+      "hasError": false,
+      "createdAt": "2026-11-09T12:00:00.123Z",
+      "files": {
+        "thumb": {
+          "url": "https://demo-assets.invalid/media/media-22.jpg",
+          "width": 300,
+          "height": 300
+        },
+        "squarePreview": {
+          "url": "https://demo-assets.invalid/media/media-22.jpg",
+          "width": 480,
+          "height": 480
+        },
+        "preview": {
+          "url": "https://demo-assets.invalid/media/media-22.jpg",
+          "width": 1080,
+          "height": 1350
+        },
+        "full": {
+          "url": "https://demo-assets.invalid/media/media-22.jpg",
+          "width": 1080,
+          "height": 1350
+        }
+      }
+    },
+    {
+      "id": 700000000200007,
+      "type": "photo",
+      "isReady": true,
+      "canView": true,
+      "hasError": false,
+      "createdAt": "2026-11-08T12:00:00.123Z",
+      "files": {
+        "thumb": {
+          "url": "https://demo-assets.invalid/media/media-25.jpg",
+          "width": 300,
+          "height": 300
+        },
+        "squarePreview": {
+          "url": "https://demo-assets.invalid/media/media-25.jpg",
+          "width": 480,
+          "height": 480
+        },
+        "preview": {
+          "url": "https://demo-assets.invalid/media/media-25.jpg",
+          "width": 1080,
+          "height": 1350
+        },
+        "full": {
+          "url": "https://demo-assets.invalid/media/media-25.jpg",
+          "width": 1080,
+          "height": 1350
+        }
+      }
+    },
+    {
+      "id": 700000000200008,
+      "type": "video",
+      "isReady": true,
+      "canView": true,
+      "hasError": false,
+      "createdAt": "2026-11-07T12:00:00.123Z",
+      "duration": 37,
+      "files": {
+        "thumb": {
+          "url": "https://demo-assets.invalid/media/media-29.jpg",
+          "width": 300,
+          "height": 300
+        },
+        "squarePreview": {
+          "url": "https://demo-assets.invalid/media/media-29.jpg",
+          "width": 480,
+          "height": 480
+        },
+        "preview": {
+          "url": "https://demo-assets.invalid/media/media-29.jpg",
+          "width": 1080,
+          "height": 1350
+        },
+        "full": {
+          "url": "https://demo-assets.invalid/media/media-29.jpg",
+          "width": 1080,
+          "height": 1350
+        }
+      }
+    },
+    {
+      "id": 700000000200009,
+      "type": "photo",
+      "isReady": true,
+      "canView": true,
+      "hasError": false,
+      "createdAt": "2026-11-06T12:00:00.123Z",
+      "files": {
+        "thumb": {
+          "url": "https://demo-assets.invalid/media/media-31.jpg",
+          "width": 300,
+          "height": 300
+        },
+        "squarePreview": {
+          "url": "https://demo-assets.invalid/media/media-31.jpg",
+          "width": 480,
+          "height": 480
+        },
+        "preview": {
+          "url": "https://demo-assets.invalid/media/media-31.jpg",
+          "width": 1080,
+          "height": 1350
+        },
+        "full": {
+          "url": "https://demo-assets.invalid/media/media-31.jpg",
+          "width": 1080,
+          "height": 1350
+        }
+      }
+    },
+    {
+      "id": 700000000200010,
+      "type": "photo",
+      "isReady": true,
+      "canView": true,
+      "hasError": false,
+      "createdAt": "2026-11-05T12:00:00.123Z",
+      "files": {
+        "thumb": {
+          "url": "https://demo-assets.invalid/media/media-34.jpg",
+          "width": 300,
+          "height": 300
+        },
+        "squarePreview": {
+          "url": "https://demo-assets.invalid/media/media-34.jpg",
+          "width": 480,
+          "height": 480
+        },
+        "preview": {
+          "url": "https://demo-assets.invalid/media/media-34.jpg",
+          "width": 1080,
+          "height": 1350
+        },
+        "full": {
+          "url": "https://demo-assets.invalid/media/media-34.jpg",
+          "width": 1080,
+          "height": 1350
+        }
+      }
+    },
+    {
+      "id": 700000000200011,
+      "type": "photo",
+      "isReady": true,
+      "canView": true,
+      "hasError": false,
+      "createdAt": "2026-11-04T12:00:00.123Z",
+      "files": {
+        "thumb": {
+          "url": "https://demo-assets.invalid/media/media-37.jpg",
+          "width": 300,
+          "height": 300
+        },
+        "squarePreview": {
+          "url": "https://demo-assets.invalid/media/media-37.jpg",
+          "width": 480,
+          "height": 480
+        },
+        "preview": {
+          "url": "https://demo-assets.invalid/media/media-37.jpg",
+          "width": 1080,
+          "height": 1350
+        },
+        "full": {
+          "url": "https://demo-assets.invalid/media/media-37.jpg",
+          "width": 1080,
+          "height": 1350
+        }
+      }
+    },
+    {
+      "id": 700000000200012,
+      "type": "video",
+      "isReady": true,
+      "canView": true,
+      "hasError": false,
+      "createdAt": "2026-11-03T12:00:00.123Z",
+      "duration": 41,
+      "files": {
+        "thumb": {
+          "url": "https://demo-assets.invalid/media/media-40.jpg",
+          "width": 300,
+          "height": 300
+        },
+        "squarePreview": {
+          "url": "https://demo-assets.invalid/media/media-40.jpg",
+          "width": 480,
+          "height": 480
+        },
+        "preview": {
+          "url": "https://demo-assets.invalid/media/media-40.jpg",
+          "width": 1080,
+          "height": 1350
+        },
+        "full": {
+          "url": "https://demo-assets.invalid/media/media-40.jpg",
+          "width": 1080,
+          "height": 1350
+        }
+      }
+    }
+  ],
+  "hasMore": false
+}

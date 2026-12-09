@@ -4,30 +4,40 @@ import _harness
 
 _harness.bootstrap()
 
+import contextlib  # noqa: E402
 import json  # noqa: E402
+from unittest.mock import patch  # noqa: E402
 from datetime import datetime, timedelta  # noqa: E402
 
 from sqlalchemy import select  # noqa: E402
 
+import platforms  # noqa: E402
+import send_ops  # noqa: E402
 import messages  # noqa: E402 — the re-exporting module callers use
 from db.engine import get_session  # noqa: E402
-from db.models import Account, MassRun, Message  # noqa: E402
-from messages_unsent import unsent_targets  # noqa: E402
+from db.models import Account, Employee, MassRun, Message  # noqa: E402
+from messages_unsent import QueueProof, unsent_targets  # noqa: E402
+from send_ops import MassRecord  # noqa: E402
 
 QID = 555
 RUN = 7
 SENT = datetime(2026, 10, 1, 12, 0, 0)
 BOUGHT = SENT + timedelta(minutes=5)
 FRAME = json.dumps({"queueId": QID, "isFromQueue": True})
+DM_FRAME = json.dumps({"id": 1, "text": "hi babe", "isFromQueue": False})
+BROADCAST_FRAME = json.dumps({"id": 1, "text": "hi babe", "isFromQueue": True})
+CHATTER = 4242
+AUTOMATION = 4243
+REPLY_TO_OURS = json.dumps({"id": 1, "replyToMessage": {"id": 9, "queueId": QID, "isFromQueue": True}})
 
 
-def R(fan_id, message_id, body=None, created_at=None, raw_json=None):
-    return (fan_id, message_id, body, created_at, raw_json)
+def R(fan_id, message_id, body=None, created_at=None, raw_json=None, sent_by=None, kind=None, media=None):
+    return (fan_id, message_id, body, created_at, raw_json, sent_by, kind, media)
 
 
-def _check(table, *, body=None, sent_at=None):
+def _check(table, *, body=None, sent_at=None, proof=None):
     for name, row, want in table:
-        got = unsent_targets(QID, [row], body=body, sent_at=sent_at)
+        got = unsent_targets(QID, [row], body=body, sent_at=sent_at, proof=proof)
         assert (got == [(row[0], row[1])]) is want, (name, got, want)
 
 
@@ -58,7 +68,25 @@ def case_copy_with_other_body():
          R(1, 9, body="hi babe", created_at=at, raw_json=json.dumps({"queueId": QID + 1})), False),
         ("same body in window, malformed frame",
          R(1, 10, body="hi babe", created_at=at, raw_json='{"queueId": 555'), True),
+        ("DM frame carrying our queueId", R(1, 14, raw_json=json.dumps({"queueId": QID, "isFromQueue": False})), True),
     ], body="hi babe", sent_at=SENT)
+    every_fan = QueueProof(MassRecord(frozenset({"1", "2"}), frozenset()), [(QID, SENT)])
+    for name, row, on_main, on_fanvue in (
+        ("same body in window, platform says DM", R(1, 11, "hi babe", at, DM_FRAME), True, False),
+        ("same body in window, Fanvue BROADCAST (no queueId)", R(1, 12, "hi babe", at, BROADCAST_FRAME), True, True),
+        ("same body in window, frame silent on queue", R(1, 13, "hi babe", at, json.dumps({"id": 1})), True, False),
+        ("chatter same text", R(2, 1, "hi babe", at, BROADCAST_FRAME, sent_by=CHATTER), True, False),
+        ("Automation employee same text", R(2, 2, "hi babe", at, BROADCAST_FRAME, sent_by=AUTOMATION), True, False),
+        ("automation kind same text", R(2, 3, "hi babe", at, BROADCAST_FRAME, kind="autoreply"), True, False),
+        ("attributed, other queue's id", R(2, 4, "hi babe", at, json.dumps({"queueId": QID + 1, "isFromQueue": True}),
+                                          sent_by=CHATTER), False, False),
+        ("attributed, our queueId only in replyToMessage", R(2, 5, "hi babe", at, REPLY_TO_OURS, sent_by=CHATTER),
+         True, False),
+        ("unattributed, our queueId only in replyToMessage", R(2, 6, "other", at, REPLY_TO_OURS), False, False),
+        ("attributed, our top-level queueId", R(2, 7, None, at, FRAME, kind="mass_premade"), True, True),
+    ):
+        _check([(name, row, on_main)], body="hi babe", sent_at=SENT)
+        _check([(name, row, on_fanvue)], body="hi babe", sent_at=SENT, proof=every_fan)
     _check([("body match, no sent_at", R(1, 6, body="hi babe", created_at=SENT), False)],
            body="hi babe", sent_at=None)
     _check([("media-only blast", R(1, 7, body="", created_at=SENT), False)],
@@ -98,6 +126,23 @@ TABLE = [
     ("bought queueId copy", 15, 115, dict(raw_json=FRAME, purchased_at=BOUGHT), None),
     ("bought body copy", 16, 116, dict(body="hi babe", purchased_at=BOUGHT), None),
     ("funnel follow-up copy", 17, 117, dict(raw_json=FRAME, funnel_step=2), None),
+    ("same-text DM, platform DM frame", 30, 130, dict(body="hi babe", minutes=5, raw_json=DM_FRAME), "copies"),
+    ("same-text DM, our automation send", 31, 131, dict(body="hi babe", minutes=5, automation_kind="autoreply"),
+     "copies"),
+    ("same-text DM, our chatter send", 32, 132, dict(body="hi babe", minutes=5, sent_by_employee_id=CHATTER),
+     "copies"),
+    ("own send carrying our queueId", 33, 133,
+     dict(body="hi babe", raw_json=FRAME, automation_kind="mass_premade"), "copies"),
+    ("Fanvue BROADCAST copy", 34, 134, dict(body="hi babe", minutes=2, raw_json=BROADCAST_FRAME), "copies"),
+    ("same-text DM, Automation employee send", 35, 135,
+     dict(body="hi babe", minutes=3, sent_by_employee_id=AUTOMATION), "copies"),
+    ("same-text chatter DM, OF frame of another queue", 36, 136,
+     dict(body="hi babe", minutes=4, sent_by_employee_id=CHATTER,
+          raw_json=json.dumps({"queueId": QID + 7, "isFromQueue": True})), None),
+    ("same-text chatter reply quoting our blast", 37, 137,
+     dict(body="hi babe", minutes=6, sent_by_employee_id=CHATTER, raw_json=REPLY_TO_OURS), "copies"),
+    ("Fanvue poll-only DM head", 38, 138,
+     dict(body="hi babe", minutes=7, raw_json=json.dumps({"isFromQueue": False})), "copies"),
     ("single, that fan", 20, 900, dict(body="dm"), "single_fan"),
     ("single, same id other fan", 21, 900, dict(body="dm"), None),
     ("single, other id same fan", 20, 901, dict(body="dm"), None),
@@ -111,6 +156,8 @@ TABLE = [
 async def case_shells_table():
     async with get_session() as s:
         s.add(Account(id=AID))
+        s.add(Employee(id=CHATTER, display_name="Chatter", is_active=True))
+        s.add(Employee(id=AUTOMATION, display_name="Automation", is_active=False))
         s.add(MassRun(id=RUN, account_id=AID, queue_id=QID, body="hi babe", sent_at=SENT))
         s.add(MassRun(id=RUN + 1, account_id=AID, queue_id=QID + 1, body="x", sent_at=SENT))
     async with get_session() as s:
@@ -140,6 +187,55 @@ async def case_shells_table():
     got_n = {**returned, "copies": copies}
     assert got_n == want_n, (got_n, want_n)
     assert stamped == 1, stamped
+
+
+async def case_fanvue_queue_unsend_uses_explicit_or_unique_matching_queue_evidence():
+    for ambiguous in (False, True):
+        aid = f"00000000-0000-4000-8000-00000000000{int(ambiguous) + 1}"
+        async with get_session() as s:
+            s.add(Account(id=aid))
+            s.add(MassRun(account_id=aid, queue_id=QID, body="same offer", sent_at=SENT,
+                          audience_filter=json.dumps({"user_lists": [5]})))
+            if ambiguous:
+                s.add(MassRun(account_id=aid, queue_id=QID + 1, body="same offer", sent_at=SENT))
+            for fan, raw in [(1, FRAME), (2, BROADCAST_FRAME)]:
+                s.add(Message(account_id=aid, fan_id=fan, message_id=fan, direction="out",
+                              body="same offer", raw_json=raw, created_at=SENT))
+        send_ops.install(f"sqlite:///{_harness.DB_PATH}")
+        with contextlib.closing(send_ops._connect()) as db:
+            db.execute("INSERT INTO send_ops (account, op_id, kind, target, digest, state, upstream_id, result,"
+                       " created_at, updated_at) VALUES (?, 'op', 'manual_mass_send', 'list', 'd', 'sent', ?, ?,"
+                       " '2026-01-01', '2026-01-01')", (aid, str(QID), json.dumps({"recipients": ["2"]})))
+        with patch.object(platforms, "for_account", return_value=platforms.FANVUE):
+            assert await messages.mark_queue_unsent(aid, QID) == (1 if ambiguous else 2)
+        async with get_session() as s:
+            rows = (await s.execute(select(Message.fan_id, Message.is_unsent)
+                                    .where(Message.account_id == aid).order_by(Message.fan_id))).all()
+        assert rows == [(1, True), (2, not ambiguous)], rows
+
+
+def case_a_recorded_broadcast_matches_only_its_recipients_and_media_only_copies_by_media():
+    at, runs = SENT + timedelta(seconds=5), [(QID, SENT)]
+    said = MassRecord(frozenset({"1"}), frozenset())
+    shown = MassRecord(frozenset({"1"}), frozenset({70, 71}))
+    for name, row, body, record, want in (
+        ("recipient, same body", R(1, 1, "hi babe", at, BROADCAST_FRAME), "hi babe", said, True),
+        ("outside the recipients", R(2, 1, "hi babe", at, BROADCAST_FRAME), "hi babe", said, False),
+        ("no recorded recipients", R(1, 2, "hi babe", at, BROADCAST_FRAME), "hi babe", None, False),
+        ("media-only, same media", R(1, 3, "", at, BROADCAST_FRAME, media="[71, 70]"), "", shown, True),
+        ("media-only, other media", R(1, 4, "", at, BROADCAST_FRAME, media="[70]"), "", shown, False),
+        ("media-only, outside", R(2, 2, "", at, BROADCAST_FRAME, media="[70, 71]"), "", shown, False),
+        ("media-only, no media recorded", R(1, 5, "", at, BROADCAST_FRAME, media="[70, 71]"), "", said, False),
+        ("media-only, no record", R(1, 6, "", at, BROADCAST_FRAME, media="[70, 71]"), "", None, False),
+    ):
+        got = unsent_targets(QID, [row], body=body, sent_at=SENT, proof=QueueProof(record, runs))
+        assert (got == [(row[0], row[1])]) is want, (name, got, want)
+    two = [(QID, SENT), (QID + 1, SENT + timedelta(seconds=2))]
+    for name, row, body in (
+        ("same body, a second blast in the window", R(1, 7, "hi babe", at, BROADCAST_FRAME), "hi babe"),
+        ("media-only, a second media-only blast in the window", R(1, 8, "", at, BROADCAST_FRAME, media="[70, 71]"), ""),
+    ):
+        assert unsent_targets(QID, [row], body=body, sent_at=SENT, proof=QueueProof(shown, two)) == [], name
 
 
 if __name__ == "__main__":

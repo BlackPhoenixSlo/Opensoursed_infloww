@@ -7,6 +7,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { cn } from "@/lib/utils";
 import { MP } from "@/lib/messagesPro";
 import { type VaultMedia } from "@/lib/relay";
+import { plainReason } from "@/lib/sendFailure";
 import { type FanId } from "@/lib/fanId";
 import { isImeComposing } from "@/lib/ime";
 import { readChatRich, useChatDraft, writeChatRich } from "@/lib/chatDrafts";
@@ -31,7 +32,8 @@ import { isOfHtml, OF_TEXT_MAX, ofPreviewText } from "@/lib/ofRichText";
 import { editorPlain } from "@/lib/ofRichTextEditor";
 import { PLAIN_MODE, richMode } from "@/lib/ofRichMode";
 import { OfRichTextEditor, type OfRichTextEditorHandle } from "@/components/ui/OfRichTextEditor";
-import { useCanOrFallback } from "@/hooks/useCan";
+import { useCanOrFallback, useCapability } from "@/hooks/useCan";
+import { refusalOf, type Presentation } from "@/lib/capabilityPresentation";
 import { TagCreatorsPicker, TaggedCreatorChips, type TaggedCreatorChoice } from "./TagCreatorsPicker";
 import {
   EMPTY_DRAFT, PLACEHOLDER_REASON, afterRefusedSchedule, buildSendArgs, richFromEditor, richText, canBeFreePreview, canSend, composerDraft, isEmptyLiveDraft,
@@ -94,6 +96,7 @@ export interface ComposerProps {
 }
 
 
+
 const IDLE: OutboundSendStatus = { kind: "idle" };
 
 export function Composer({
@@ -106,6 +109,10 @@ export function Composer({
   const [slashClosedFor, setSlashClosedFor] = useState<string | null>(null);
   const slashQuery = /^\/\S*$/.test(text) && text !== slashClosedFor ? text.slice(1) : null;
   const allowRich = useCanOrFallback(accountId, "rich_text");
+  const lockCap = useCapability(accountId, "locked_text", { fallback: true });
+  const tagCap = useCapability(accountId, "tagged_users", { fallback: true });
+  const gifCap = useCapability(accountId, "gif_search", { fallback: true });
+  const offReason = (p: Presentation) => refusalOf(p) ?? undefined;
   const [draft, act] = useReducer(composerDraft, null, () => {
     const rich = allowRich ? readChatRich(accountId, fanId) : null;
     return { ...EMPTY_DRAFT, rich, mode: richMode(PLAIN_MODE, { type: "loaded", formatted: !!rich, allowed: allowRich }) };
@@ -119,7 +126,8 @@ export function Composer({
   }, [allowRich, accountId, fanId, draft.rich]);
   const richHtml = richText(draft, text);
   const { price, priceOpen, lockedText, attached, scheduleOpen, scheduleAt, taggedCreators, pickedGifs } = draft;
-  const [gifPickerOpen, setGifPickerOpen] = useState(false);
+  const [gifPickerWanted, setGifPickerOpen] = useState(false);
+  const gifPickerOpen = gifPickerWanted && gifCap.mode === "show";
   const previews = useBlobPreviews(attached);
   const setTags = (tags: TaggedCreatorChoice[]) => act({ type: "setTags", tags });
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -157,6 +165,7 @@ export function Composer({
     text, allowRich, accountId, fanId, quoteId: quoted?.messageId, target, sendTranslated,
     language: outbound.target ?? detected,
     uploadIds: uploads.chips.filter((chip) => chip.status === "uploading").map((chip) => chip.key),
+    caps: { lockedText: lockCap.mode === "show", taggedUsers: tagCap.mode === "show" },
   });
   const liveRef = useRef<{ intent: typeof intent; fullDraft: typeof fullDraft; sendCtx: typeof sendCtx } | null>(null);
   useLayoutEffect(() => {
@@ -225,6 +234,7 @@ export function Composer({
     if (outSend.kind === "failed" || outSend.kind === "detect-failed") setOutSend(IDLE);
     const args = buildSendArgs(draft, {
       text: body, delayMinutes: opts?.delayMinutes, now, plainOnly: !allowRich || !!preview,
+      caps: { lockedText: lockCap.mode === "show", taggedUsers: tagCap.mode === "show" },
     });
     if (hasScriptPlaceholder(args.text)) {
       showToast(PLACEHOLDER_REASON);
@@ -293,7 +303,7 @@ export function Composer({
     } catch (err) {
       // An immediate send carries its failure on the red bubble (with retry); only scheduled paths reject here.
       if (!args.scheduledAt) throw err;
-      const why = err instanceof Error && err.message ? err.message : "unknown error";
+      const why = plainReason(err instanceof Error && err.message ? err.message : undefined) ?? "unknown error";
       if (afterRefusedSchedule(liveRef.current?.fullDraft ?? null) === "restore") {
         putBack(refused);
         showToast(`⚠ Not scheduled — ${why}`);
@@ -692,6 +702,7 @@ export function Composer({
               open={gifPickerOpen}
               onToggle={() => setGifPickerOpen(!gifPickerOpen)}
               disabled={disabled}
+              offReason={offReason(gifCap)}
               messagesPro
             />
           }
@@ -701,6 +712,7 @@ export function Composer({
               selected={taggedCreators}
               onChange={setTags}
               disabled={disabled}
+              offReason={offReason(tagCap)}
               messagesPro
             />
           }
@@ -743,6 +755,7 @@ export function Composer({
               onAt={(at) => act({ type: "schedule", at })}
               onClear={clearPpvRow}
               disabled={disabled}
+              lockOffReason={offReason(lockCap)}
             >
               {attached.length > 0 && (
                 <FreePreviews

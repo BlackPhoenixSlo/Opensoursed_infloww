@@ -286,6 +286,8 @@ def _session_dead_notice(account_id: str, name: str, reason: str, since: datetim
         text = (f"{name} needs a 2FA code on {label}: sign in to {name}'s {label} account again "
                 f"with Browserbase login to resume")
         data["href"] = f"/creators?relink={p.key}"
+    elif p.consent_relink:
+        text = f"{name} lost its {p.label} connection: reconnect {p.label} to resume"
     else:
         why = "has no captured session" if reason == "no_session" else f"was logged out of {label}"
         text = f"{name} {why}: relink the creator to resume"

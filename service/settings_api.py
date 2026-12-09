@@ -23,8 +23,8 @@ from permissions import (
     _role, data_scope, denied_actions, denied_cards, enforced, granted_pages, narrowest_scope, opt_in_granted,
 )
 from settings_schema import (
-    CHATTING_PAGES, DEFAULT_ON_FLAGS, FLAGS, TABS, version_rows, versions, applied_blob, blob_at,
-    parse_blob, read_blob,
+    CHATTING_PAGES, DEFAULT_ON_FLAGS, FANVUE_PAGE_OF, FLAGS, TABS, version_rows, versions, applied_blob,
+    blob_at, parse_blob, read_blob, with_fanvue,
 )
 from vault import fresh_filter_enabled
 
@@ -77,15 +77,15 @@ def _parse_effective(value: str | None) -> datetime:
 ROLE_PRESETS: tuple[dict[str, Any], ...] = (
     {"id": "manager", "name": "Manager", "scope": "all",
      "description": "Runs the team: employees, creators and shifts, and chats too.",
-     "pages": ("/", *CHATTING_PAGES, "/growth/smart-messages", "/of-manager/home", "/of-manager/vault",
-               "/creators", "/creators/proxy", "/employees", "/employees/shifts",
-               "/analytics/creator-reports", "/analytics/employee-reports",
-               "/analytics/message-dashboard", "/analytics/sales-records")},
+     "pages": with_fanvue(("/", *CHATTING_PAGES, "/growth/smart-messages", "/of-manager/home",
+                           "/of-manager/vault", "/creators", "/creators/proxy", "/employees", "/employees/shifts",
+                           "/analytics/creator-reports", "/analytics/employee-reports",
+                           "/analytics/message-dashboard", "/analytics/sales-records"))},
     {"id": "va", "name": "VA", "scope": "self",
      "description": "Content: vault, posts and the queue. No chatting, no money.",
-     "pages": ("/of-manager/home", "/of-manager/new-post", "/of-manager/vault", "/of-manager/queue",
-               "/of-manager/collections", "/of-manager/collections/bookmarks/all", "/of-manager/profile",
-               "/growth/vault-pro", "/growth/auto-post", "/growth/auto-story")},
+     "pages": with_fanvue(("/of-manager/home", "/of-manager/new-post", "/of-manager/vault", "/of-manager/queue",
+                           "/of-manager/collections", "/of-manager/collections/bookmarks/all",
+                           "/of-manager/profile", "/growth/vault-pro", "/growth/auto-post", "/growth/auto-story"))},
 )
 _PRESETS_MARKER = "role-presets"
 
@@ -113,6 +113,7 @@ async def ensure_role_presets(agency_user_id: str) -> None:
 
 _ENFORCE_DEFAULT_MIGRATION = "20261019_roles_enforce_default"
 _BOOKMARKS_PAGE_MIGRATION = "20261020_bookmarks_page"
+_FANVUE_PAGES_MIGRATION = "20261205_fanvue_pages"
 _COLLECTIONS, _BOOKMARKS = "/of-manager/collections", "/of-manager/collections/bookmarks/all"
 
 
@@ -169,7 +170,15 @@ async def migrate_role_enforcement_once() -> int:
 
 
 async def migrate_bookmarks_page_once() -> int:
-    marker = {"n": _BOOKMARKS_PAGE_MIGRATION}
+    return await _widen_roles_once(_BOOKMARKS_PAGE_MIGRATION, {_BOOKMARKS: _COLLECTIONS})
+
+
+async def migrate_fanvue_pages_once() -> int:
+    return await _widen_roles_once(_FANVUE_PAGES_MIGRATION, FANVUE_PAGE_OF)
+
+
+async def _widen_roles_once(name: str, implied_by: dict[str, str]) -> int:
+    marker = {"n": name}
     async with get_session() as s:
         await s.execute(text(_DATA_MIGRATIONS_DDL))
         if (await s.execute(text("SELECT 1 FROM data_migrations WHERE name = :n"), marker)).first():
@@ -183,9 +192,11 @@ async def migrate_bookmarks_page_once() -> int:
             n = 0
             for role in roles if isinstance(roles, list) else []:
                 perms = role.get("permissions") if isinstance(role, dict) else None
-                if isinstance(perms, dict) and perms.get(_COLLECTIONS) is True and _BOOKMARKS not in perms:
-                    perms[_BOOKMARKS] = True
-                    n += 1
+                if not isinstance(perms, dict):
+                    continue
+                added = [page for page, src in implied_by.items() if perms.get(src) is True and page not in perms]
+                perms.update(dict.fromkeys(added, True))
+                n += bool(added)
             if n:
                 await write_blob(s, agency, "roles", blob)
             widened += n
@@ -278,7 +289,7 @@ async def get_applied(request: Request) -> dict[str, Any]:
     `denied_actions` the `<page>#<action>` Function permissions its role denies
     (`permissions.denied_actions`), `denied_cards` the Dashboard cards it
     hides (`permissions.denied_cards`). `flags` holds every `settings_schema.FLAGS`
-    name: a `settings_schema.DEFAULT_ON_FLAGS` name (`fansly_manager`, `privacy_manager`) true unless the Agency
+    name: a `settings_schema.DEFAULT_ON_FLAGS` name (`fansly_manager`, `fanvue_manager`, `privacy_manager`) true unless the Agency
     stored it false, any other false unless stored true, except `leak_tracker`, true unless
     stored false (and only where `leak_tracker.page_on` lets the session in).
     `vault.fresh_filter` is present when the host enables it. 401 signed out.

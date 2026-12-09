@@ -16,7 +16,7 @@ vi.mock("next/navigation", () => ({
 
 import {
   EmptyState, HB_TABLE, HbButton, HbFilter, HbModal, HbPager, HbSelect, IF_TABLE, IfBody, IfButton, IfCard, IfHelp,
-  IfCreatorSelect, IfFilterFold, IfInput, IfLearn, IfModal, IfPager, IfRangePicker, IfSegmented, IfSelect, IfSwitch,
+  IfCreatorSelect, IfFilterFold, IfInput, IfLearn, IfModal, IfPager, IfRangePicker, IfSegmented, IfSelect, IfSwitch, type SegmentMeta,
   IfTabs, InflowwPageHeader, countActiveFilters, saveVerdict, useCreatorParam,
 } from "./infloww";
 import { PageFrame } from "@/components/shell/PageFrame";
@@ -383,6 +383,52 @@ describe("IfTabs", () => {
     expect(create).toBeInTheDocument();
   });
 
+  it.each([
+    ["off the right edge", 900, 1000, 400],
+    ["off the left edge", -150, -50, -50],
+    ["already visible", 100, 200, null],
+  ])("scrolls the selected tab into the strip when it is %s", (_n, left, right, want) => {
+    const rect = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      const r = this.getAttribute("role") === "tablist" ? { left: 0, right: 700 } : this.getAttribute("aria-selected") === "true" ? { left, right } : { left: 0, right: 0 };
+      return { ...r, top: 0, bottom: 0, width: r.right - r.left, height: 0, x: r.left, y: 0, toJSON: () => r } as DOMRect;
+    });
+    const scroll = vi.spyOn(HTMLElement.prototype, "scrollLeft", "set");
+    const at = vi.spyOn(HTMLElement.prototype, "scrollLeft", "get").mockReturnValue(100);
+    try {
+      render(<IfTabs tabs={TABS} value="drafts" onChange={() => {}} />);
+      if (want === null) expect(scroll).not.toHaveBeenCalled();
+      else expect(scroll).toHaveBeenCalledWith(want);
+    } finally {
+      for (const s of [rect, scroll, at]) s.mockRestore();
+    }
+  });
+
+  it("scrolls the selected tab back into view when the strip shrinks after mount", () => {
+    const strip = { right: 700 };
+    const rect = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      const r = this.getAttribute("role") === "tablist" ? { left: 0, right: strip.right } : this.getAttribute("aria-selected") === "true" ? { left: 600, right: 680 } : { left: 0, right: 0 };
+      return { ...r, top: 0, bottom: 0, width: r.right - r.left, height: 0, x: r.left, y: 0, toJSON: () => r } as DOMRect;
+    });
+    const scroll = vi.spyOn(HTMLElement.prototype, "scrollLeft", "set");
+    let onResize = () => {};
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(cb: () => void) { onResize = cb; }
+      observe() {}
+      disconnect() {}
+    });
+    try {
+      render(<IfTabs tabs={TABS} value="drafts" onChange={() => {}} />);
+      expect(scroll).not.toHaveBeenCalled();
+      strip.right = 640;
+      onResize();
+      expect(scroll).toHaveBeenCalledWith(40);
+    } finally {
+      rect.mockRestore();
+      scroll.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("idPrefix ties each tab to its panel id", () => {
     render(<IfTabs idPrefix="sm" tabs={TABS} value="auto" onChange={() => {}} />);
     const [auto, manual] = screen.getAllByRole("tab");
@@ -400,6 +446,45 @@ describe("IfSegmented", () => {
     expect(screen.getByRole("radio", { name: "This week" })).toHaveAttribute("aria-checked", "true");
     expect(screen.getByRole("radio", { name: "This week" })).toHaveClass("text-accent", "bg-bg-elev-2");
     await userEvent.click(screen.getByRole("radio", { name: "Today" }));
+    expect(onChange).toHaveBeenCalledWith("today");
+  });
+
+  const opts = [{ value: "today", label: "Today" }, { value: "week", label: "This week" }];
+
+  it("optionProps puts only metadata on every radio and cannot replace role, checked or selection", async () => {
+    const onChange = vi.fn();
+    const hostile = {
+      "aria-disabled": "true", "aria-describedby": "why", title: "Not yet", "data-oi-control": "x#y",
+      role: "button", "aria-checked": "mixed", checked: true, className: "evil", onKeyDown: vi.fn(),
+    } as unknown as SegmentMeta;
+    render(<><span id="why">Not yet</span><IfSegmented aria-label="Period" value="week" onChange={onChange} options={opts} optionProps={hostile} /></>);
+    const radios = screen.getAllByRole("radio");
+    expect(radios).toHaveLength(2);
+    for (const r of radios) {
+      expect(r).toHaveAttribute("aria-disabled", "true");
+      expect(r).toHaveAttribute("title", "Not yet");
+      expect(r).toHaveAttribute("data-oi-control", "x#y");
+      expect(r).toHaveAccessibleDescription("Not yet");
+      expect(r).not.toHaveAttribute("checked");
+      expect(r).not.toHaveClass("evil");
+    }
+    expect(radios.map((r) => r.getAttribute("aria-checked"))).toEqual(["false", "true"]);
+    await userEvent.click(radios[0]);
+    expect(onChange).toHaveBeenCalledWith("today");
+  });
+
+  it("a click handler in optionProps runs first; preventDefault stops the pick, otherwise it still selects", async () => {
+    const onChange = vi.fn();
+    const seen: string[] = [];
+    const { rerender } = render(<IfSegmented aria-label="Period" value="week" onChange={onChange} options={opts}
+      optionProps={{ onClick: (e) => { seen.push(e.currentTarget.textContent ?? ""); e.preventDefault(); } }} />);
+    await userEvent.click(screen.getByRole("radio", { name: "Today" }));
+    expect(seen).toEqual(["Today"]);
+    expect(onChange).not.toHaveBeenCalled();
+    rerender(<IfSegmented aria-label="Period" value="week" onChange={onChange} options={opts}
+      optionProps={{ onClick: () => seen.push("plain") }} />);
+    await userEvent.click(screen.getByRole("radio", { name: "Today" }));
+    expect(seen).toEqual(["Today", "plain"]);
     expect(onChange).toHaveBeenCalledWith("today");
   });
 });
@@ -423,6 +508,20 @@ describe("IfSwitch", () => {
   it("is disabled while loading", () => {
     render(<IfSwitch aria-label="Sync" checked loading onChange={() => {}} />);
     expect(screen.getByRole("switch", { name: "Sync" })).toBeDisabled();
+  });
+
+  it("greys without native disabled so a tap reaches the grey handler, never onChange", async () => {
+    const onChange = vi.fn();
+    const onClick = vi.fn();
+    render(<IfSwitch aria-label="Follow" checked={false} disabled onChange={onChange}
+      grey={{ "aria-disabled": "true", title: "no follow", "data-oi-reason": "no follow", onClick }} />);
+    const sw = screen.getByRole("switch", { name: "Follow" });
+    expect(sw).not.toBeDisabled();
+    expect(sw).toHaveAttribute("aria-disabled", "true");
+    expect(sw).toHaveAttribute("data-oi-reason", "no follow");
+    await userEvent.click(sw);
+    expect(onClick).toHaveBeenCalledTimes(1);
+    expect(onChange).not.toHaveBeenCalled();
   });
 });
 

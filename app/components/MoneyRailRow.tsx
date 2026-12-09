@@ -104,8 +104,10 @@ export function Row({
 
 // Orange dot = thread still wants a HUMAN: stays lit when only an automation answered.
 function ReplyLine({ reply }: { reply: ReplyState }) {
-  const { text, outbound, seen, unread, byBot } = reply;
-  const tick = (
+  const { text, outbound, seen, unread, byBot, sendState } = reply;
+  const tick = sendState === "failed" ? (
+    <span className="shrink-0 text-err" title="Not sent">failed</span>
+  ) : sendState === "pending" ? null : (
     <span
       className={cn("shrink-0", seen ? "text-info" : "text-fg-dim")}
       title={seen ? "Seen by the fan" : "Delivered — not opened yet"}

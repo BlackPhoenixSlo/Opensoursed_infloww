@@ -13,7 +13,9 @@ type MirrorFlag = (typeof MIRROR_FLAGS)[number];
 export function useFlags(): FeatureFlags | undefined {
   const q = useAppliedSettings();
   if (q.isPending || q.isPlaceholderData) return undefined;
-  const flags = q.data?.flags ?? NO_FLAGS;
+  const stored = q.data?.flags;
+  const flags: FeatureFlags = !stored ? NO_FLAGS
+    : stored.fanvue_manager === undefined ? { ...stored, fanvue_manager: true } : stored as FeatureFlags;
   const absent = mirrorAbsent();
   const off = MIRROR_FLAGS.filter((f) => flags[f] && (q.isError || absent[f]));
   if (off.length === 0) return flags;

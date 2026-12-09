@@ -1,3 +1,4 @@
+import { DEFAULT_PLATFORM, platformRow, type AccountPlatform } from "@/lib/platformTable";
 import { fanSources } from "@/lib/fanName";
 
 export type FormField = "nick" | "notes" | "tags" | "bot";
@@ -11,7 +12,7 @@ export interface FanDrawerForm extends Values {
 export type Action =
   | { type: "adopt"; nick: string; notes: string; tags: string; bot?: string }
   | { type: "edit"; field: FormField; value: string }
-  | { type: "ofWriteFailed"; field: "nick" | "notes" }
+  | { type: "ofWriteFailed"; field: "nick" | "notes"; site?: string; code?: string }
   | { type: "clearError" };
 
 export const INITIAL_FORM: FanDrawerForm = {
@@ -20,10 +21,11 @@ export const INITIAL_FORM: FanDrawerForm = {
   ofWriteError: null,
 };
 
-const OF_WRITE_ERROR: Record<"nick" | "notes", string> = {
-  nick: "Saved locally, but OnlyFans rejected the nickname change — it may revert on the next sync.",
-  notes: "Saved locally, but OnlyFans rejected the note change — it may revert on the next sync.",
-};
+const OF_WRITE_ERROR: Record<"nick" | "notes", string> = { nick: "nickname", notes: "note" };
+const ofWriteError = (field: "nick" | "notes", site: string = platformRow(DEFAULT_PLATFORM).label, code?: string) =>
+  field === "notes" && code === "note_block_twice"
+    ? `This fan's ${site} note already holds our team-notes block twice. Fix it on ${site}, then save again.`
+    : `Saved locally, but ${site} rejected the ${OF_WRITE_ERROR[field]} change — it may revert on the next sync.`;
 
 export function fanDrawerFormReducer(state: FanDrawerForm, action: Action): FanDrawerForm {
   switch (action.type) {
@@ -45,7 +47,7 @@ export function fanDrawerFormReducer(state: FanDrawerForm, action: Action): FanD
     case "edit":
       return { ...state, [action.field]: action.value };
     case "ofWriteFailed":
-      return { ...state, ofWriteError: OF_WRITE_ERROR[action.field] };
+      return { ...state, ofWriteError: ofWriteError(action.field, action.site, action.code) };
     case "clearError":
       return state.ofWriteError === null ? state : { ...state, ofWriteError: null };
   }
@@ -77,12 +79,12 @@ export function nickPatch(nick: string, saved: string): { custom_nickname: strin
 }
 
 export function botPatch(
-  bot: string, saved: string, nickBefore: string, platform: string | null, ofNickLoaded: boolean,
+  bot: string, saved: string, nickBefore: string, platform: AccountPlatform | null, ofNickLoaded: boolean,
 ): { nickname_for_bot: string | null; custom_nickname_if_empty?: string } | null {
   const next = bot.trim();
   if (next === saved.trim()) return null;
   const patch = { nickname_for_bot: next || null };
-  return next && platform === "onlyfans" && ofNickLoaded && !nickBefore.trim() ? { ...patch, custom_nickname_if_empty: next } : patch;
+  return next && platformRow(platform)?.copiesBotNickname && ofNickLoaded && !nickBefore.trim() ? { ...patch, custom_nickname_if_empty: next } : patch;
 }
 
 export function ofNickToPush(

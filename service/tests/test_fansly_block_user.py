@@ -105,10 +105,10 @@ def _refusals():
     real = side_effect_gate.raise_if_refused
     seen: list[str] = []
 
-    def spy(reason, what):
+    def spy(reason, what, **kw):
         if reason is not None:
             seen.append(reason)
-        real(reason, what)
+        real(reason, what, **kw)
 
     with patch.object(side_effect_gate, "raise_if_refused", spy):
         yield seen
@@ -159,7 +159,7 @@ def case_unblock_on_fansly_stays_blocked_with_no_request_even_under_a_grant():
         with _grant(grant), _client(shim), _refusals() as seen:
             r = _unblock(FANSLY_AID)
         assert r.status_code == 501 and r.json()["detail"] == "unblock user: not on this platform", (grant, r.text)
-        assert seen == [side_effect_gate.refusal(FanslyShimClient, "unblock_user")] and seen[0], (grant, seen)
+        assert seen == ["platform_lacks:unblock_user"], (grant, seen)
         assert shim.calls == [], (grant, shim.calls)
 
 

@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 
-from fansly_backend import ListGone as ListGone
+import relay_shim
 from side_effect_gate import ListAudience
 
 log = logging.getLogger("of-relay.of_paging")
@@ -117,12 +118,15 @@ def _one_page_member_ids(client, list_id, page: int) -> tuple[set[int], bool]:
     return ids, not complete
 
 
-def list_audience(client, list_id, *, list_page: int | None) -> ListAudience:
+def list_audience(client, list_id, *, list_page: int | None,
+                  reraise: Callable[[Exception], bool] | None = None) -> ListAudience:
     try:
         ids, cut = list_member_ids(client, list_id, list_page=list_page)
-    except ListGone:
+    except relay_shim.ListGone:
         raise
     except Exception as e:  # noqa: BLE001 — an unreadable list is an incomplete audience
+        if reraise is not None and reraise(e):
+            raise
         log.info("list_audience list=%s: members unreadable (%s)", list_id, e)
         return ListAudience(str(list_id), frozenset(), False)
     return ListAudience(str(list_id), frozenset(str(i) for i in ids), not cut)

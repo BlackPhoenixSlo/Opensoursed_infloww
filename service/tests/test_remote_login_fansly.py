@@ -130,7 +130,7 @@ def case_every_platform_names_a_login_driver_with_the_whole_interface():
 
     members = [m for m in rl.LoginDriver.__dict__ if not m.startswith("_")] + list(
         typing.get_type_hints(rl.LoginDriver))
-    for p in platforms.ALL:
+    for p in (p for p in platforms.ALL if p.login):
         missing = [m for m in members if not hasattr(rl.driver(p.key), m)]
         assert not missing, (p.key, missing)
     assert rl.driver(platforms.ONLYFANS.key) is ofl and ofl.SITE == "OnlyFans"
@@ -204,8 +204,9 @@ def case_start_route_passes_the_expected_account_to_both_drivers():
         seen.append(kw)
         return _job(platform=kw["platform"])
 
+    password_keys = [p.key for p in platforms.ALL if p.login]
     with _patched(rl, start_login=_start):
-        for platform in platforms.KEYS:
+        for platform in password_keys:
             r = client.post("/admin/login/remote/start", json={
                 "email": USER, "password": PASSWORD, "backend": "browserbase", "proxy": "none",
                 "platform": platform, "expected_account_id": ACCOUNT_ID,
@@ -216,7 +217,7 @@ def case_start_route_passes_the_expected_account_to_both_drivers():
             "email": USER, "password": PASSWORD, "backend": "browserbase", "expected_account_id": 123,
         })
         assert r.status_code == 422 and PASSWORD not in r.text, r.text
-        assert len(seen) == len(platforms.KEYS)
+        assert len(seen) == len(password_keys)
 
 
 def case_conflict_key_is_platform_and_email():

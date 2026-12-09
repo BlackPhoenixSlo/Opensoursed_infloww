@@ -69,6 +69,25 @@ KNOWN: dict[str, dict] = {
                  "→ APIs & Services → Credentials with the Drive API enabled, and "
                  "restrict it to the Drive API."),
     },
+    "FANVUE_CLIENT_ID": {
+        "label": "Fanvue app client ID",
+        "group": "Fanvue app",
+        "secret": False,
+        "help": "The client ID of this Relay's Fanvue app (fanvue.com → developer area). With the client "
+                "secret set, Add Creator → Fanvue's \"Connect with Fanvue\" works; blank = the card says the "
+                "Fanvue app is not configured.",
+    },
+    "FANVUE_CLIENT_SECRET": {
+        "label": "Fanvue app client secret",
+        "group": "Fanvue app",
+        "help": "The client secret of the same Fanvue app; Fanvue shows it once when the app is created.",
+    },
+    "FANVUE_WEBHOOK_SECRET": {
+        "label": "Fanvue webhook signing secret",
+        "group": "Fanvue app",
+        "help": "Signing secrets for Fanvue webhook deliveries, comma separated while one rotates. "
+                "Blank: every signed delivery is refused.",
+    },
     "ADMIN_PASSWORD": {
         "label": "Founder password",
         "group": "Access",

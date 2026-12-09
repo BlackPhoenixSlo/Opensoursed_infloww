@@ -7,6 +7,7 @@ import { Plus, PlusCircle, X } from "lucide-react";
 import { Badge, ExtraTag } from "@/components/ui/primitives";
 import { EmptyState, IF_TABLE, IfButton, IfInput, IfModal } from "@/components/ui/infloww";
 import { errMsg, useIfConfirm } from "@/components/growth/_bits";
+import { NotWiredNote, useGreyTap } from "@/components/chat/NotWired";
 import {
   useSmartListsPage, useCreateSmartList, useUpdateSmartList, useDeleteSmartList,
   useSetSmartListActive, usePreviewSmartList,
@@ -14,13 +15,15 @@ import {
   type SmartScope, type SmartTimeframe,
 } from "@/hooks/useSmartLists";
 import {
-  ENUM_VALUES, FIELD_DEFS, buildRules, defOf, fieldLabel, initEditor, opsFor, rulesReducer, rulesValid, saveRefusal, validateRule,
+  ENUM_VALUES, FIELD_DEFS, buildRules, defOf, failureOf, fieldHolds, fieldLabel, initEditor, opsFor, rulesHold, rulesReducer, rulesValid,
+  saveRefusal, validateRule, type FieldHold, type FieldHolds,
 } from "@/components/growth/smartListEditorState";
 import { cn } from "@/lib/utils";
 import { GrowthRailFrame } from "@/components/growth/GrowthFrame";
 import { useGrowthCreator } from "@/hooks/useAccounts";
+import { useAccountPlatform, useCapability } from "@/hooks/useCan";
+import { DEFAULT_PLATFORM, platformRow, type AccountPlatform } from "@/lib/platformTable";
 import { TableSkeleton } from "@/components/ui/Skeleton";
-import { useAccountPlatform } from "@/hooks/useCan";
 import { copyPlatformName, aOrAn } from "@/lib/platform";
 
 export const smartListsAbout = (platform: string) =>
@@ -135,7 +138,6 @@ export default function SmartListsTab({ accountId, accountsLoading = false }: {
   accountId: string | null;
   accountsLoading?: boolean;
 }) {
-  const platform = copyPlatformName(useAccountPlatform(accountId));
   const pageQ = useSmartListsPage(accountId);
   const createM = useCreateSmartList(accountId);
   const updateM = useUpdateSmartList(accountId);
@@ -143,11 +145,16 @@ export default function SmartListsTab({ accountId, accountsLoading = false }: {
   const activeM = useSetSmartListActive(accountId);
   const confirm = useIfConfirm();
   const alsoOf = useRef(false);
+  const platform = useAccountPlatform(accountId);
+  const platformName = copyPlatformName(platform);
+  const renewal = useCapability(accountId, "renewal_state");
+  const holds = fieldHolds(renewal.mode === "grey", platform);
+  const listHost = platformRow(platform ?? DEFAULT_PLATFORM)?.label;
 
   const [draft, setDraft] = useState<Draft | null>(null);
   const [showPresets, setShowPresets] = useState(false);
   const [search, setSearch] = useState("");
-  const [actionErr, setActionErr] = useState<string | null>(null);
+  const [actionErr, setActionErr] = useState<{ message: string; code: string | null } | null>(null);
 
   const lists = pageQ.data?.lists ?? [];
   const maxActive = pageQ.data?.max_active ?? 0;
@@ -161,7 +168,7 @@ export default function SmartListsTab({ accountId, accountsLoading = false }: {
   async function act(fn: () => Promise<unknown>) {
     setActionErr(null);
     try { await fn(); }
-    catch (e) { setActionErr(errMsg(e, "Something went wrong. Try again")); }
+    catch (e) { setActionErr(failureOf(e, "Something went wrong. Try again", platform)); }
   }
 
   async function remove(l: SmartList) {
@@ -169,11 +176,11 @@ export default function SmartListsTab({ accountId, accountsLoading = false }: {
     const body: ReactNode = (
       <div className="space-y-3">
         <p>&quot;{l.name}&quot; will be deleted. Messages already sent are not affected.</p>
-        {l.of_list_id != null && (
+        {l.of_list_id != null && listHost && (
           <label className="flex items-center gap-2 text-[14px] text-fg">
             <input type="checkbox" className="h-4 w-4 accent-accent"
               onChange={(e) => { alsoOf.current = e.target.checked; }} />
-            {deleteOfListLabel(platform)}
+            {deleteOfListLabel(listHost)}
           </label>
         )}
       </div>
@@ -198,9 +205,9 @@ export default function SmartListsTab({ accountId, accountsLoading = false }: {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-end gap-4">
-        {maxActive > 0 && lists.length > 0 && (
+        {maxActive > 0 && lists.length > 0 && listHost && (
           <span className="mr-auto flex items-center gap-2 text-[12px] text-fg-dim">
-            {syncingText(activeCount, maxActive, platform)} <ExtraTag />
+            {syncingText(activeCount, maxActive, listHost)} <ExtraTag />
           </span>
         )}
         <IfInput search aria-label="Search list name" placeholder="Search list name" value={search}
@@ -217,15 +224,8 @@ export default function SmartListsTab({ accountId, accountsLoading = false }: {
               <div className="text-[12px] text-fg-dim">{g}</div>
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                 {PRESETS.filter((p) => p.group === g).map((p) => (
-                  <button
-                    key={p.name}
-                    type="button"
-                    onClick={() => { open(null, p.name, p.rules); setShowPresets(false); }}
-                    className="rounded-md border border-border px-3 py-2 text-left hover:border-accent"
-                  >
-                    <div className="text-[14px] font-medium text-fg">{p.name}</div>
-                    <div className="text-[12px] text-fg-dim">{p.hint}</div>
-                  </button>
+                  <PresetCard key={p.name} preset={p} hold={rulesHold(p.rules.rules, holds)}
+                    onPick={() => { open(null, p.name, p.rules); setShowPresets(false); }} />
                 ))}
               </div>
             </div>
@@ -233,7 +233,9 @@ export default function SmartListsTab({ accountId, accountsLoading = false }: {
         </div>
       )}
 
-      {actionErr && <div role="alert" className="text-[12px] text-err">{actionErr}</div>}
+      {actionErr && (
+        <div role="alert" data-oi-reason={actionErr.code ?? undefined} className="text-[12px] text-err">{actionErr.message}</div>
+      )}
 
       <div>
       <div className="overflow-x-auto">
@@ -249,6 +251,7 @@ export default function SmartListsTab({ accountId, accountsLoading = false }: {
             {!body && shown.map((l) => {
               const locked = l.sync_state === "syncing";
               const full = !l.is_active && maxActive > 0 && activeCount >= maxActive;
+              const held = rulesHold(l.rules.rules ?? [], holds);
               return (
                 <tr key={l.id} className={IF_TABLE.row}>
                   <td className={cn(IF_TABLE.td, "font-medium")}>
@@ -262,20 +265,17 @@ export default function SmartListsTab({ accountId, accountsLoading = false }: {
                       <span className="block text-[12px] font-normal text-err">{l.sync_error}</span>
                     )}
                   </td>
-                  <td className={cn(IF_TABLE.td, "text-fg-dim")}>{summarize(l.rules, platform)}</td>
-                  <td className={IF_TABLE.td}>{includesExpired(l.rules) ? "Yes" : "No"}</td>
+                  <td className={cn(IF_TABLE.td, "text-fg-dim")}>{summarize(l.rules, platformName)}</td>
+                  <td className={IF_TABLE.td} title={held?.reason} data-oi-reason={held?.code}>
+                    {held ? "-" : includesExpired(l.rules) ? "Yes" : "No"}
+                  </td>
                   <td className={IF_TABLE.td}>{l.is_active && l.member_count != null ? l.member_count : "-"}</td>
                   <td className={cn(IF_TABLE.td, IF_TABLE.fixedRight)}>
                     <span className="flex items-center gap-4">
-                      <IfButton
-                        variant="link"
-                        aria-label={`${l.is_active ? "Stop syncing" : "Sync"} ${l.name}`}
+                      <SyncButton l={l} hold={l.is_active ? null : held}
                         title={full ? `A maximum of ${maxActive} smart lists can sync` : undefined}
                         disabled={activeM.isPending || locked || full}
-                        onClick={() => void act(() => activeM.mutateAsync({ id: l.id, active: !l.is_active }))}
-                      >
-                        {l.is_active ? "Stop sync" : "Sync"}
-                      </IfButton>
+                        onClick={() => void act(() => activeM.mutateAsync({ id: l.id, active: !l.is_active }))} />
                       <IfButton variant="link" aria-label={`Edit ${l.name}`} disabled={locked} onClick={() => open(l)}>Edit</IfButton>
                       <IfButton variant="link" aria-label={`Delete ${l.name}`} disabled={locked || deleteM.isPending} onClick={() => void remove(l)}>Delete</IfButton>
                     </span>
@@ -293,6 +293,8 @@ export default function SmartListsTab({ accountId, accountsLoading = false }: {
         <SmartListEditor
           key={draft.key}
           accountId={accountId}
+          platform={platform}
+          holds={holds}
           editing={draft.editing}
           initialName={draft.name}
           initialRules={draft.rules}
@@ -309,28 +311,66 @@ export default function SmartListsTab({ accountId, accountsLoading = false }: {
   );
 }
 
+function SyncButton({ l, hold, title, disabled, onClick }: {
+  l: SmartList; hold: FieldHold | null; title?: string; disabled: boolean; onClick: () => void;
+}) {
+  const tap = useGreyTap(hold?.reason, hold?.code);
+  return (
+    <span className="relative inline-flex">
+      <IfButton variant="link" aria-label={`${l.is_active ? "Stop syncing" : "Sync"} ${l.name}`} title={title}
+        disabled={disabled} onClick={onClick} {...tap.props} className={cn(hold && "cursor-not-allowed opacity-50")}>
+        {l.is_active ? "Stop sync" : "Sync"}
+      </IfButton>
+      <NotWiredNote open={tap.open} className="right-full top-1/2 mr-2 -translate-y-1/2">{hold?.reason}</NotWiredNote>
+    </span>
+  );
+}
+
+function PresetCard({ preset, hold, onPick }: { preset: Preset; hold: FieldHold | null; onPick: () => void }) {
+  const tap = useGreyTap(hold?.reason, hold?.code);
+  return (
+    <span className="relative flex">
+      <button
+        type="button"
+        onClick={onPick}
+        {...tap.props}
+        className={cn("w-full rounded-md border border-border px-3 py-2 text-left",
+          hold ? "cursor-not-allowed opacity-50" : "hover:border-accent")}
+      >
+        <div className="text-[14px] font-medium text-fg">{preset.name}</div>
+        <div className="text-[12px] text-fg-dim">{preset.hint}</div>
+      </button>
+      <NotWiredNote open={tap.open} className="left-0 top-full mt-1">{hold?.reason}</NotWiredNote>
+    </span>
+  );
+}
+
 function SmartListEditor({
-  accountId, editing, initialName, initialRules, onClose, onSave,
+  accountId, platform, holds, editing, initialName, initialRules, onClose, onSave,
 }: {
   accountId: string;
+  platform: AccountPlatform | null;
+  holds: FieldHolds;
   editing: SmartList | null;
   initialName: string;
   initialRules: SmartRules | null;
   onClose: () => void;
   onSave: (name: string, rules: SmartRules) => Promise<void>;
 }) {
-  const platform = copyPlatformName(useAccountPlatform(accountId));
+  const platformName = copyPlatformName(platform);
   const previewM = usePreviewSmartList(accountId);
   const [st, dispatch] = useReducer(rulesReducer, null, () => initEditor(initialName, initialRules));
   const { name, nameErr, match, rows, err } = st;
   const [busy, setBusy] = useState(false);
   const valid = rulesValid(st);
+  const hold = rulesHold(rows, holds);
+  const previewTap = useGreyTap(hold?.reason, hold?.code);
 
   async function doPreview() {
     const rev = st.rev;
     dispatch({ type: "start" });
     try { dispatch({ type: "previewed", rev, data: await previewM.mutateAsync(buildRules(st)) }); }
-    catch (e) { dispatch({ type: "previewFailed", rev, message: errMsg(e, "Preview failed") }); }
+    catch (e) { dispatch({ type: "previewFailed", rev, ...failureOf(e, "Preview failed", platform) }); }
   }
 
   async function save() {
@@ -341,7 +381,7 @@ function SmartListEditor({
     try { await onSave(name.trim(), buildRules(st)); }
     catch (e) {
       dispatch({ type: "saveFailed",
-        message: errMsg(e, editing ? "Unable to save smart list. Try again" : "Unable to create smart list. Try again") });
+        ...failureOf(e, editing ? "Unable to save smart list. Try again" : "Unable to create smart list. Try again", platform) });
     }
     finally { setBusy(false); }
   }
@@ -397,9 +437,14 @@ function SmartListEditor({
                 >
                   {GROUPS.map((g) => (
                     <optgroup key={g} label={g}>
-                      {FIELD_DEFS.filter((f) => f.group === g).map((f) => (
-                        <option key={f.field} value={f.field}>{fieldLabel(f, platform)}</option>
-                      ))}
+                      {FIELD_DEFS.filter((f) => f.group === g).map((f) => {
+                        const h = holds[f.field];
+                        return (
+                          <option key={f.field} value={f.field} disabled={!!h} title={h?.reason} data-oi-reason={h?.code}>
+                            {h ? h.reason : fieldLabel(f, platformName)}
+                          </option>
+                        );
+                      })}
                     </optgroup>
                   ))}
                 </select>
@@ -466,9 +511,13 @@ function SmartListEditor({
         </div>
 
         <div className="flex flex-wrap items-center gap-3 border-t border-border pt-4">
-          <IfButton onClick={() => void doPreview()} disabled={previewM.isPending || !valid}>
-            {previewM.isPending ? "Counting…" : "Preview count"}
-          </IfButton>
+          <span className="relative inline-flex">
+            <IfButton onClick={() => void doPreview()} disabled={previewM.isPending || !valid} {...previewTap.props}
+              className={cn(hold && "cursor-not-allowed opacity-50")}>
+              {previewM.isPending ? "Counting…" : "Preview count"}
+            </IfButton>
+            <NotWiredNote open={previewTap.open} className="bottom-full left-0 mb-1">{hold?.reason}</NotWiredNote>
+          </span>
           <ExtraTag />
           {st.preview && (
             <span className="text-[14px] text-fg">
@@ -483,7 +532,7 @@ function SmartListEditor({
             {st.preview.count > 8 && " …"}
           </div>
         )}
-        {err && <div role="alert" className="text-[12px] text-err">{err}</div>}
+        {err && <div role="alert" data-oi-reason={st.errCode ?? undefined} className="text-[12px] text-err">{err}</div>}
       </div>
     </IfModal>
   );

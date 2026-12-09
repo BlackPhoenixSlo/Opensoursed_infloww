@@ -200,13 +200,13 @@ def case_perflog_recent_is_master_only():
 
 def case_server_error_attribution():
     _seed([])
-    for hdr in (A, B):
-        try:
-            OWNER_A.get("/admin/__errors_scope_boom", headers={"X-Account-Id": hdr})
-        except RuntimeError:
-            pass
+    try:
+        OWNER_A.get("/admin/__errors_scope_boom", headers={"X-Account-Id": A})
+    except RuntimeError:
+        pass
+    assert OWNER_A.get("/admin/__errors_scope_boom", headers={"X-Account-Id": B}).status_code == 403
     got = sorted((e.account_id or "") for e in _stored() if e.source == "server")
-    assert got == ["", A], got
+    assert got == [A], got
     assert _seen(OWNER_B) == set(), "a 500 naming Agency B's Creator never reaches B"
 
 

@@ -45,7 +45,7 @@ import asyncio
 import json
 import logging
 from dataclasses import dataclass, replace
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any, Awaitable, Callable
 
 from sqlalchemy import delete, func, or_, select, true, update
@@ -53,16 +53,17 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 import automation_executor as ax
 import dm_rate
+import platforms
 import read_flip
 import run_decide
 import run_slot
 import send_ops
 from env_knob import env_float
-from side_effect_gate import burst_refusal
+from side_effect_gate import burst_refusal, dm_refusal, part_droppable
 from attribution import write_outbound_attribution
 from automations import (
     _info_jev, cat_stickers, full_ai_chat, full_ai_look, full_ai_owned, full_ai_owner_io, full_ai_photo,
-    full_ai_ppv, full_ai_rerate, full_ai_settle, full_ai_test, full_ai_turn, pic_rating,
+    full_ai_ppv, full_ai_rerate, full_ai_sell, full_ai_settle, full_ai_test, full_ai_turn, pic_rating,
 )
 from automations import _router_jev as router
 from automations import full_ai_offer_details
@@ -70,6 +71,7 @@ from automations._inbound import TURN_NEUTRAL_KINDS
 from automations.full_ai_decide import SALT_VER, arm_of
 from automations.full_ai_look import Look
 from automations.full_ai_scene import saved_scene, scene_words
+from automations._fan_notes import mark_note_unpushed
 from automations._send_failure import quarantine_if_undeliverable, skip_unreachable_fan
 from automations._style_flags import load_fan_address
 from automations._typing_hold import (
@@ -340,6 +342,7 @@ async def _write_facts(s, account_id: str, fan_id: int, updates: dict[str, str])
         account_id=str(account_id), fan_id=int(fan_id), grok_facts_updated_at=now, updated_at=now,
         **updates).on_conflict_do_update(index_elements=["account_id", "fan_id"],
                                          set_={**updates, "grok_facts_updated_at": now, "updated_at": now}))
+    await mark_note_unpushed(s, account_id, fan_id, updates)
 
 
 @dataclass
@@ -439,12 +442,45 @@ def _kind(bubble: dict) -> str:
     return "ppv" if "ppv" in bubble else "gif" if "gif" in bubble else "text"
 
 
+def _send_kwargs(bubble: dict) -> dict | None:
+    kind = _kind(bubble)
+    return (full_ai_ppv.paid_kwargs(bubble["ppv"]) if kind == "ppv"
+            else {"giphy_id": bubble["gif"]} if kind == "gif" else None)
+
+
 async def _drop_offer(row: dict, why: str) -> None:
     row["reply_json"]["offer_dropped"] = why
     row.update(full_ai_ppv.OFFER_NULL)
     if row.get("id") is not None:
         async with get_session() as s:
             await s.execute(update(AiDecision).where(AiDecision.id == row["id"]).values(**full_ai_ppv.OFFER_NULL))
+
+
+def _routes_parts(aid: str) -> bool:
+    backend = platforms.for_account(aid).backend
+    return backend is not None and hasattr(backend.Shim, "dm_method")
+
+
+async def _drop_unsendable(aid: str, fan: int, row: dict) -> str | None:
+    reply, platform, why = row["reply_json"], platforms.for_account(aid), None
+    kept, offer_gone = [], False
+    for part in reply["parts"]:
+        kw = _send_kwargs(part)
+        refused = dm_refusal(aid, fan, kw) if kw is not None else None
+        if not part_droppable(platform, refused):
+            kept.append(part)
+            continue
+        why = why or refused
+        reply.setdefault("unsent", []).append({"kind": _kind(part), "reason": refused})
+        if "ppv" in part:
+            await _drop_offer(row, refused)
+            offer_gone = True
+    if offer_gone:
+        promising = [p for p in kept if not full_ai_sell.claims_no_offer(p.get("text") or "")]
+        reply.setdefault("unsent", []).extend({"kind": "text", "reason": "claim"} for _p in promising)
+        kept = [p for p in kept if p not in promising]
+    reply["parts"] = kept
+    return why
 
 
 async def _after_burst(aid: str, fan: int, at: tuple[datetime, int], client, landed: int) -> None:
@@ -458,6 +494,10 @@ async def _after_burst(aid: str, fan: int, at: tuple[datetime, int], client, lan
             return
         if not landed:
             return
+        if platforms.for_account(aid).send_reads_chat:
+            if (sent_at := await _sent_ms(aid, fan)) is not None:
+                read_flip.after_reply(aid, fan, sent_at)
+            return
         read, read_at = await read_flip.write(aid, fan, lambda: client.mark_chat_read(fan), only_if_unread=True)
     except Exception:  # noqa: BLE001 — the burst stands; the badge is cosmetic
         log.warning("full_ai_live after-burst failed account=%s fan=%s", aid, fan, exc_info=True)
@@ -466,6 +506,13 @@ async def _after_burst(aid: str, fan: int, at: tuple[datetime, int], client, lan
         await read_flip.after_write(aid, fan, 0, read, at=read_at)
     except Exception:  # noqa: BLE001
         log.warning("full_ai_live read flip failed account=%s fan=%s", aid, fan, exc_info=True)
+
+
+async def _sent_ms(aid: str, fan: int) -> int | None:
+    async with get_session() as s:
+        at = (await s.execute(select(func.max(Message.created_at)).where(
+            Message.account_id == aid, Message.fan_id == fan, Message.direction == "out"))).scalar_one_or_none()
+    return None if at is None else int(at.replace(tzinfo=timezone.utc).timestamp() * 1000)
 
 
 def _io(account_id: str, fan_id: int, anchor: Message, client, state: _Run,
@@ -483,11 +530,22 @@ def _io(account_id: str, fan_id: int, anchor: Message, client, state: _Run,
         reply, landed, unknown, stop = row["reply_json"], 0, False, None
         rating = reply.get("rerate")
         ledger_anchor = full_ai_rerate.send_anchor(int(rating["pic_id"])) if rating else None
+        checked: list[tuple[int, dict]] = []
+        refused = None
+        if not _routes_parts(aid):
+            checked = [(i, full_ai_ppv.paid_kwargs(p["ppv"])) for i, p in enumerate(reply["parts"]) if "ppv" in p][:1]
+            refused = burst_refusal(aid, fan, [kw for _i, kw in checked]) if checked else None
+        elif (refused := burst_refusal(aid, fan)) is None:
+            unbuilt = await _drop_unsendable(aid, fan, row)
+            checked = [(i, kw) for i, part in enumerate(reply["parts"]) if (kw := _send_kwargs(part)) is not None]
+            refused = (burst_refusal(aid, fan, [kw for _i, kw in checked]) if checked
+                       else None if reply["parts"] else unbuilt)
         ppv = next((part for part in reply["parts"] if "ppv" in part), None)
-        if ppv is not None and (refused := burst_refusal(aid, fan, [full_ai_ppv.paid_kwargs(ppv["ppv"])])):
+        if refused:
+            index = checked[0][0] if checked else 0
             log.info("full_ai_live_stood_down account=%s fan=%s anchor=%s check=platform reason=%s index=%d",
-                     aid, fan, at[1], refused, reply["parts"].index(ppv))
-            reply["stood_down"] = {"check": "platform", "reason": refused, "index": reply["parts"].index(ppv)}
+                     aid, fan, at[1], refused, index)
+            reply["stood_down"] = {"check": "platform", "reason": refused, "index": index}
             reply["typo_state"] = dict(typo_state or {})
             reply["fan_info"] = dict(loaded or {})
             row.update(full_ai_ppv.OFFER_NULL, status=refused)

@@ -282,6 +282,11 @@ bought rows flip; no other row moves.
 Golden refresh (2026-11-27, support chat): adds the 4 /admin/support/* rows (support_api.py, in the schema)
 and the 11 /support* hub rows (support_hub.py, out of the schema) right after /admin/assistant/history; no
 other row moves.
+Golden refresh (2026-12-02, Fanvue chat media): GET /api/of/v2/chats/{chat_id}/media and its /{kind} twin take
+`from_user` as a string (a Fanvue Creator UUID; OnlyFans and Fansly still need an integer, else 422); no row
+moves.
+Golden refresh (2026-12-02, Fanvue insights): adds GET /api/of/v2/insights/fan-retention and
+/api/of/v2/insights/spending (cursor ≤ 512, of_stats_api.py) after GET /api/of/v2/payouts/chargebacks; no row moves.
 """
 from __future__ import annotations
 

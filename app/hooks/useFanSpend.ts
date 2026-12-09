@@ -2,13 +2,13 @@
 
 
 import { useCallback, useMemo } from "react";
-import { useQueries, useQueryClient } from "@tanstack/react-query";
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { relay, type OFChatItem } from "@/lib/relay";
 import { compareFanIds, type FanId } from "@/lib/fanId";
 
 export interface FanSpend {
-  spend_cents: number;
+  spend_cents: number | null;
   expired_at: string | null;
   subscription_status: string | null;
   last_purchase_at: string | null;
@@ -17,7 +17,7 @@ export interface FanSpend {
 
 export interface SpendBatchResp {
   spend: Record<string, {
-    spend_cents: number;
+    spend_cents: number | null;
     last_purchase_at: string | null;
     subscription_status: string | null;
     expired_at: string | null;
@@ -144,4 +144,14 @@ export function useFanSpendBatch(
 
 export function useFanSpend(rows: OFChatItem[]): { spend: Map<string, FanSpend>; loaded: boolean } {
   return useFanSpendBatch(rows, { staleTime: DAY_MS, persist: true });
+}
+
+export function useFanSpendEntry(accountId: string, fanId: FanId, enabled: boolean) {
+  const id = String(fanId);
+  return useQuery({
+    ...spendBatchQuery({ accountId, key: id }),
+    enabled,
+    staleTime: 60_000,
+    select: (resp: SpendBatchResp) => resp.spend?.[id] ?? null,
+  });
 }

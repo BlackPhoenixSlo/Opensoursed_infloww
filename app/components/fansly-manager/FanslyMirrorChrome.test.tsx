@@ -37,7 +37,7 @@ const meFor = (init?: RequestInit) => new Headers(init?.headers).get("X-Account-
 let meStatus: Record<string, number> = {};
 let fetchMock: ReturnType<typeof vi.fn>;
 beforeEach(() => {
-  flags = { ...NO_FLAGS, fansly_manager: true };
+  flags = { ...NO_FLAGS, fansly_manager: true, fanvue_manager: true };
   granted = null;
   status = "ok";
   accounts = [acct("of1", "Olive OF", "onlyfans"), acct("fa", "Ava nick"), acct("fb", "Bea nick")];
@@ -90,7 +90,7 @@ describe("FanslyMirrorChrome", () => {
   });
 
   it("with the flag off a mirror URL is not available, has no frame and reads nothing", () => {
-    flags = NO_FLAGS;
+    flags = { ...NO_FLAGS, fanvue_manager: true };
     const { container } = chrome();
     expect(screen.getByText("Homepage is not available.")).toBeInTheDocument();
     expect(container.querySelector("iframe")).toBeNull();

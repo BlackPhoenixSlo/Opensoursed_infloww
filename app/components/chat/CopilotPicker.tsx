@@ -29,9 +29,10 @@ export interface CopilotPickerProps {
   accountId: string | null;
   fanId: FanId | null;
   onPick: (text: string) => void;
+  control?: string;
 }
 
-export function CopilotPicker({ accountId, fanId, onPick }: CopilotPickerProps) {
+export function CopilotPicker({ accountId, fanId, onPick, control }: CopilotPickerProps) {
   const [open, setOpen] = useState(false);
   const [mode, setMode] = useState<CopilotMode | null>(null);
   const [suggestions, setSuggestions] = useState<string[]>([]);
@@ -78,6 +79,7 @@ export function CopilotPicker({ accountId, fanId, onPick }: CopilotPickerProps) 
     <div ref={rootRef} className="relative">
       <button
         type="button"
+        data-oi-control={control}
         disabled={fanId == null}
         onClick={() => setOpen((o) => !o)}
         aria-expanded={open}
@@ -98,6 +100,7 @@ export function CopilotPicker({ accountId, fanId, onPick }: CopilotPickerProps) 
               <button
                 key={m.id}
                 type="button"
+                data-oi-control={control}
                 aria-pressed={mode === m.id}
                 disabled={loading}
                 onClick={() => pickMode(m.id)}
@@ -123,6 +126,7 @@ export function CopilotPicker({ accountId, fanId, onPick }: CopilotPickerProps) 
               <button
                 key={`${i}:${s}`}
                 type="button"
+                data-oi-control={control}
                 onClick={() => {
                   onPick(s);
                   setOpen(false);
@@ -138,6 +142,7 @@ export function CopilotPicker({ accountId, fanId, onPick }: CopilotPickerProps) 
             <div className="mt-2 flex justify-end">
               <button
                 type="button"
+                data-oi-control={control}
                 onClick={() => void generate(mode, suggestions)}
                 className="flex items-center gap-1 px-2 py-1 rounded text-fg-dim hover:text-fg hover:bg-bg-elev-1"
               >

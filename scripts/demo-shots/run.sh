@@ -100,6 +100,7 @@ cleanup() {
     if [ "$code" = 0 ]; then code=1; fi
     exit "$code"
   fi
+  if [ -n "${DEMO_SHOTS_KEEP_RELAY_LOG:-}" ] && [ -f "$TMP/relay.log" ]; then cp "$TMP/relay.log" "$DEMO_SHOTS_KEEP_RELAY_LOG"; fi
   [ -n "$TMP" ] && rm -rf "$TMP"
   exit "$code"
 }
@@ -117,15 +118,20 @@ ss = [socket.socket() for _ in range(3)]
 for s in ss: s.bind(("127.0.0.1", 0))
 print(*[s.getsockname()[1] for s in ss])
 for s in ss: s.close()')
+APP_PORT="${DEMO_SHOTS_APP_PORT:-$APP_PORT}"
 RELAY="http://127.0.0.1:$RELAY_PORT"
 APP="http://127.0.0.1:$APP_PORT"
 DEAD_PROXY="http://127.0.0.1:$CLOSED_PORT"
+
+TEST_MODE=1
+if [ -n "${VERIFY_APP_FANVUE_FAKE:-}" ]; then TEST_MODE=0; fi
 
 set -m
 
 env -u OPENINFLOWW_LEGACY_AUTOMATIONS \
   DATABASE_URL="sqlite+aiosqlite:///$TMP/relay.db" CHATTERLY_DB_URL="sqlite:///$TMP/relay.db" \
-  CHATTERLY_TEST_MODE=1 SHARE_TOKEN= \
+  CHATTERLY_TEST_MODE="$TEST_MODE" SHARE_TOKEN= IMG_CACHE_DIR="$TMP/img-cache" STORYBOARD_DIR="$TMP/storyboard" \
+  VAULT_THUMB_DIR="$TMP/vault-thumbs" VAULT_POSTER_DIR="$TMP/vault-posters" VAULT_IMAGE_DIR="$TMP/vault-images" \
   SESSION_SECRET=demo-shots-session-not-for-prod CHATTER_SESSION_SECRET=demo-shots-chatter-not-for-prod \
   ADMIN_PASSWORD=demo-shots-admin-not-for-prod DEEPSEEK_API_KEY=demo-shots-fake \
   DEEPINFRA_API_KEY=demo-shots-fake GOOGLE_DRIVE_API_KEY=demo-shots-fake \

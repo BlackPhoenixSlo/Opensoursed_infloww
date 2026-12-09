@@ -212,6 +212,7 @@ def _ticks() -> dict:
         "boot:seed-funnels": seed_defaults_once,
         "boot:role-enforcement": settings_api.migrate_role_enforcement_once,
         "boot:bookmarks-page": settings_api.migrate_bookmarks_page_once,
+        "boot:fanvue-pages": settings_api.migrate_fanvue_pages_once,
         "boot:ultra-recover": ultra_run.recover,
     }
 

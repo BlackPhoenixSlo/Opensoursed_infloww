@@ -8,8 +8,9 @@ import { useUngroupedPlatformAccounts } from "@/hooks/useAccounts";
 import { useAccountRow } from "@/hooks/useAccountRow";
 import { useAccountPlatform, useCanOrFallback } from "@/hooks/useCan";
 import {
-  UNKNOWN_PLATFORM, accountPlatform, can, canMethod, isPlatform, useFallbackPlatform, type LiveCheckMethod,
+  METHOD_CAPABILITY, UNKNOWN_PLATFORM, accountPlatform, can, canMethod, isPlatform, useFallbackPlatform, type LiveCheckMethod,
 } from "@/lib/platform";
+import { CAPABILITY_HIDDEN_UNRESOLVED, accountPresentation, refusalOf } from "@/lib/capabilityPresentation";
 import { ONLINE_REFETCH_MS, onlineCountLabel, useOnlineSubscribers } from "@/hooks/useOnlineSubscribers";
 import { useAllModelsInclude } from "@/hooks/useAllModelsInclude";
 import { useSmartLists } from "@/hooks/useSmartLists";
@@ -42,7 +43,7 @@ import { ScheduleField } from "./ScheduleField";
 import { useMassSend } from "./useMassSend";
 import { isAudienceSeed, useTouched } from "./useTouched";
 import {
-  confirmPrompt, effectivePrice, fieldAction, gifNote, initMassForm, massMessageReducer, validateMass,
+  confirmPrompt, effectivePrice, fieldAction, gifNote, initMassForm, MASS_NO_SCHEDULE, massMessageReducer, validateMass,
   type MassAction, type MassField, type MassForm,
 } from "./massMessageReducer";
 import { fmtPrice } from "@/lib/format";
@@ -114,7 +115,10 @@ export function MassMessageComposer({
   const accountMaySend = useCanOrFallback(accountId, "mass_message");
   const accountRow = useAccountRow(accountId);
   const nativeMass = can(form.platform, "mass_message");
-  const granted = (method: LiveCheckMethod) => nativeMass || canMethod(accountRow, method);
+  const granted = (method: LiveCheckMethod) => can(form.platform, METHOD_CAPABILITY[method]) || canMethod(accountRow, method);
+  const scheduleGap = granted("schedule_mass_message") ? null
+    : accountRow ? accountPresentation(accountRow, "scheduled_mass") : CAPABILITY_HIDDEN_UNRESOLVED;
+  const scheduleBlocked = scheduleGap && refusalOf(scheduleGap);
 
   // The standing MASSDMEXCLUDE list is pre-selected into exclude so mass sends skip it by default; the operator can untick it.
   useEffect(() => {
@@ -329,11 +333,12 @@ export function MassMessageComposer({
             </div>
           )}
 
-          {(granted("schedule_mass_message") || !!schedule) && (
+          {(!scheduleBlocked || !!schedule || (scheduleGap?.mode === "grey" && scheduleGap.kind === "lacks")) && (
             <ScheduleField
               scope={allModels ? "all-models" : accountId}
               value={schedule}
               onChange={set("schedule")}
+              blocked={scheduleBlocked ?? undefined}
             />
           )}
 

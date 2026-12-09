@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { AutomationRule } from "@/hooks/useAutomations";
 import {
-  autoStoriesReducer, buildPayload, buildTrigger, canSubmit, DEFAULT_FORM, ruleToForm, sameForm, saveGap,
+  autoStoriesReducer, buildPayload, buildTrigger, canSubmit, DEFAULT_FORM, ruleToForm, sameForm, saveGap, storiesGate,
   type AutoStoriesAction, type FormState,
 } from "./autoStoriesForm";
 
@@ -83,5 +83,20 @@ describe("ruleToForm / sameForm", () => {
     ["a pool added", { ...DEFAULT_FORM, mediaIds: [1] }, false],
   ])("%s", (_name, form, same) => {
     expect(sameForm(DEFAULT_FORM, form)).toBe(same);
+  });
+});
+
+describe("storiesGate", () => {
+  const NO = "Not yet checked on Fanvue";
+  const WAIT = "Still checking";
+  it.each<[string, boolean, boolean, string | null, boolean, ReturnType<typeof storiesGate>]>([
+    ["can post: form wins", true, false, null, false, { enabled: true, switchOff: null, saveOff: null }],
+    ["can post, form off", false, true, null, false, { enabled: false, switchOff: null, saveOff: null }],
+    ["can't, no rule: shown off, Save greyed", true, false, NO, false, { enabled: false, switchOff: NO, saveOff: NO }],
+    ["can't, rule on: may still switch off, Save greyed", true, true, NO, false, { enabled: true, switchOff: null, saveOff: NO }],
+    ["can't, rule switched off: greys", false, true, NO, false, { enabled: false, switchOff: NO, saveOff: NO }],
+    ["pending: keeps the form value, holds switch and Save", true, false, WAIT, true, { enabled: true, switchOff: WAIT, saveOff: WAIT }],
+  ])("%s", (_n, formOn, ruleOn, off, pending, want) => {
+    expect(storiesGate(formOn, ruleOn, off, pending)).toEqual(want);
   });
 });

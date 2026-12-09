@@ -27,6 +27,7 @@ from db.engine import get_session  # noqa: E402
 from db.models import Account, Fan, User, UserAccount  # noqa: E402
 from fansly_client import FanslySession  # noqa: E402
 import fansly_shim  # noqa: E402
+import relay_shim  # noqa: E402
 import side_effect_gate  # noqa: E402
 from fansly_shim import FanslyShimClient  # noqa: E402
 from side_effect_gate import refusal  # noqa: E402
@@ -61,7 +62,7 @@ class _FakeOF:
         return {k: list(v) for k, v in body.items()}
 
 
-async def _record_local(account_id, *, fan_id, value, at=None):
+async def _record_local(account_id, *, fan_id, value, at=None, **_guards):
     _local.append((account_id, fan_id, value))
 
 server._resolve_account_id = lambda _req=None: _AID  # type: ignore[assignment]
@@ -86,12 +87,14 @@ async def _astatus(coro) -> int:
 
 
 def case_fansly_pin_unpin_answer_501():
+    _on("fansly")
     with patch.object(server, "_get_client", return_value=_shim):
         assert _status(lambda: server.of_pin_message(77, FAN)) == 501
         assert _status(lambda: server.of_unpin_message(77, FAN)) == 501
 
 
 async def case_fansly_mark_unread_answers_501_and_flips_nothing_locally():
+    _on("fansly")
     with patch.object(server, "_get_client", return_value=_shim):
         _local.clear()
         assert await _astatus(server.of_mark_chat_unread(FAN)) == 501
@@ -99,6 +102,7 @@ async def case_fansly_mark_unread_answers_501_and_flips_nothing_locally():
 
 
 async def case_of_client_still_reaches_the_writes():
+    _on("onlyfans")
     fake = _FakeOF()
     with patch.object(server, "_get_client", return_value=fake):
         _local.clear()
@@ -144,15 +148,15 @@ def case_marker_recorder_records_marked_calls_only_when_set():
 
     calls()
     seen: list[str] = []
-    token = fansly_shim.marker_calls.set(seen)
+    token = relay_shim.marker_calls.set(seen)
     try:
         calls()
     finally:
-        fansly_shim.marker_calls.reset(token)
+        relay_shim.marker_calls.reset(token)
     assert seen == ["hide_vault_media", "unblock_user"], seen
     calls()
     assert seen == ["hide_vault_media", "unblock_user"], seen
-    assert fansly_shim.marker_calls.get() is None
+    assert relay_shim.marker_calls.get() is None
 
 
 
@@ -730,10 +734,10 @@ def _smart_list_refusals(module: str = "smart_lists_api"):
 
     seen: list[str] = []
 
-    def spy(reason, what):
+    def spy(reason, what, **kw):
         if reason is not None:
             seen.append(reason)
-        side_effect_gate.raise_if_refused(reason, what)
+        side_effect_gate.raise_if_refused(reason, what, **kw)
 
     with patch.object(importlib.import_module(module), "raise_if_refused", spy):
         yield seen

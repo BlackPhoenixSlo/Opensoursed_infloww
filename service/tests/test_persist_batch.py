@@ -33,7 +33,7 @@ async def _run_worker(items, *, insert=None):
         transcoded.append(ev)
 
     persisted: list[int] = []
-    real_persist = events_persist._persist_batch
+    real_persist = events_persist.persist_batch
 
     async def _persist(rows):
         await real_persist(rows)
@@ -41,7 +41,7 @@ async def _run_worker(items, *, insert=None):
 
     orig_t = event_transcoder.transcode
     events_persist.insert_events, event_transcoder.transcode = _insert, _transcode
-    events_persist._persist_batch = _persist
+    events_persist.persist_batch = _persist
     events_persist._persist_queue = events_persist._Lanes(10_000)
     try:
         for ev in items:
@@ -60,7 +60,7 @@ async def _run_worker(items, *, insert=None):
             pass
     finally:
         events_persist.insert_events, event_transcoder.transcode = real_insert, orig_t
-        events_persist._persist_batch = real_persist
+        events_persist.persist_batch = real_persist
         events_persist._persist_queue = None
     return calls, transcoded
 
@@ -370,6 +370,63 @@ async def case_provider_id_dedups_instead_of_failing():
     await insert_events([row, dict(row)])
     await insert_events([dict(row)])
     assert await _inbox(acct) == ["x"], "a re-delivery must be skipped, not duplicated"
+
+
+async def _until(cond) -> None:
+    for _ in range(300):
+        if cond():
+            return
+        await asyncio.sleep(0.01)
+    raise AssertionError("condition never held")
+
+
+async def case_queued_ids_cover_the_queue_and_the_batch_in_flight_and_clear_on_cancel_and_restart():
+    gate = asyncio.Event()
+
+    async def _slow(_ev, _prior=None):
+        await gate.wait()
+
+    orig_t = event_transcoder.transcode
+    event_transcoder.transcode = _slow
+    events_persist._persist_queue = events_persist._Lanes(10)
+    try:
+        _enqueue(dm(11))
+        assert events_persist.queued_message_ids(A) == {11} and events_persist.queued_message_ids(B) == set()
+        task = asyncio.create_task(events_persist._persist_worker_loop())
+        await _until(lambda: events_persist._inflight_items)
+        assert events_persist._persist_queue.empty() and events_persist.queued_message_ids(A) == {11}
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        assert events_persist._inflight_items == [] and events_persist.queued_message_ids(A) == set()
+        gate.set()
+        task = asyncio.create_task(events_persist._persist_worker_loop())
+        _enqueue(dm(12))
+        await _until(lambda: events_persist._persist_queue.empty() and not events_persist._inflight_items)
+        assert events_persist.queued_message_ids(A) == set()
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+    finally:
+        event_transcoder.transcode = orig_t
+        events_persist._persist_queue = None
+
+
+async def case_queued_ids_cover_a_transcode_started_before_the_worker():
+    gate = asyncio.Event()
+
+    async def _slow(_ev, _prior=None):
+        await gate.wait()
+
+    orig_t = event_transcoder.transcode
+    event_transcoder.transcode = _slow
+    try:
+        assert events_persist._persist_queue is None
+        _enqueue(dm(13))
+        assert events_persist.queued_message_ids(A) == {13} and events_persist.queued_message_ids(B) == set()
+        gate.set()
+        await _until(lambda: not events_persist._early)
+        assert events_persist.queued_message_ids(A) == set()
+    finally:
+        event_transcoder.transcode = orig_t
 
 
 with tempfile.TemporaryDirectory() as registry:

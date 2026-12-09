@@ -351,6 +351,8 @@ export function composerView(d: ComposerDraft, ctx: ViewCtx) {
   };
 }
 
+export type SendCaps = { lockedText: boolean; taggedUsers: boolean };
+
 interface SendIntentContext {
   text: string;
   allowRich: boolean;
@@ -361,11 +363,14 @@ interface SendIntentContext {
   target: string | null;
   sendTranslated: boolean;
   uploadIds: readonly string[];
+  caps?: SendCaps;
 }
 
 export function sendIntent(draft: ComposerDraft, ctx: SendIntentContext) {
   const text = ctx.text.trim();
-  const args = buildSendArgs(draft, { text, now: 0, plainOnly: !ctx.allowRich });
+  const args = buildSendArgs(draft, {
+    text, now: 0, plainOnly: !ctx.allowRich, caps: ctx.caps ?? { lockedText: true, taggedUsers: true },
+  });
   return {
     text,
     markup: args.text,
@@ -399,19 +404,19 @@ export function isExpired(args: Pick<SendArgs, "scheduledAt">, now: number): boo
 
 export function buildSendArgs(
   d: ComposerDraft,
-  opts: { text: string; delayMinutes?: number; now: number; plainOnly?: boolean },
+  opts: { text: string; delayMinutes?: number; now: number; plainOnly?: boolean; caps: SendCaps },
 ): SendArgs {
   // plainOnly: a Fansly account, or a translation sent in the draft's place, never sends OF markup
   const args: SendArgs = { text: (!opts.plainOnly && richText(d, opts.text)) || opts.text };
   const price = paidPrice(d);
   if (price != null) {
     args.price = price;
-    args.lockedText = d.lockedText;
+    if (opts.caps.lockedText) args.lockedText = d.lockedText;
     const free = effectivePreviewCount(d);
     if (free > 0) args.previews = freePreviewIds(d);
   }
   if (d.attached.length > 0) args.attached = d.attached;
-  if (d.taggedCreators.length > 0) args.taggedUsers = d.taggedCreators.map((c) => c.id);
+  if (opts.caps.taggedUsers && d.taggedCreators.length > 0) args.taggedUsers = d.taggedCreators.map((c) => c.id);
   const { first: gif } = gifPlan(d.pickedGifs);
   if (gif) args.giphyId = gif.id;
   if (opts.delayMinutes && opts.delayMinutes > 0) {

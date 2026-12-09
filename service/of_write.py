@@ -107,11 +107,15 @@ async def of_write_paced(account_id, fn, *, min_gap_s: float = _OF_WRITE_GAP_S,
 
 def _may_have_sent(e: BaseException) -> bool:
     # curl_cffi raises every curl 28 phase, even connect, as plain Timeout; a canceled worker call keeps running: both may have sent. Dropped connections, 5xx and unknown failures may have sent; refusals, couldn't-connect and OF 4xx did not.
+    from platforms import pre_send_refused
+    from relay_shim import LiveCheckRefused
+
     current: BaseException | None = e
     for _ in range(32):
         if current is None:
             break
-        if proxy_refused(current) or isinstance(current, (OFDeniedError, UnclaimedSend, CellHeld)):
+        if proxy_refused(current) or pre_send_refused(current) or isinstance(
+                current, (OFDeniedError, UnclaimedSend, CellHeld, LiveCheckRefused)):
             return False
         if isinstance(current, curl_exc.ConnectionError) and getattr(current, "code", None) == CurlECode.COULDNT_CONNECT:
             return False

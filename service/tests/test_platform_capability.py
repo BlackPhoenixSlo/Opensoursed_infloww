@@ -31,6 +31,16 @@ UNREACHED: dict[str, dict[str, str]] = {
         "request": "httpx client (toolbox relay calls), not a Platform client",
         "unread_chat_fan_ids": "audiences.resolve_mass_audience only, whose callers are mass sends Fansly refuses first (02f)",
     },
+    "fanvue_backend": {
+        "_proxy_ip": "of_ws.OFWebSocket only; Fanvue's Live connection is the Backend's idle one",
+        "close_signed_sessions": "client_pool holds OFClient only; Backend modules pool their own Shims",
+        "get": "httpx clients (translate, DoH), not a Platform client",
+        "post": "httpx client (llm_client), not a Platform client",
+        "get_json": "OnlyFans purchases poll; Backend accounts take revenue_tick first (purchase_poll, transaction_ingest)",
+        "session_path": "set on a fresh OFClient inside OFClient.from_account",
+        "request": "httpx client (toolbox relay calls), not a Platform client",
+        "unread_chat_fan_ids": "audiences.resolve_mass_audience only, whose callers are mass sends Fanvue refuses first",
+    },
     "privacy_backend": {
         "_proxy_ip": "of_ws.OFWebSocket only; privacy.com.br runs its own Live poller",
         "close_signed_sessions": "client_pool holds OFClient only; a privacy.com.br Backend pools its own Shims",
@@ -191,7 +201,8 @@ def case_fansly_counts_hold_the_lists_phase_verdicts():
         "list_users_in": "built", "rename_list": "built", "unblock_user": "blocked", "unsend_mass_message": "blocked",
         "engagement_messages": "built", "mass_message_history": "built", "scheduled_messages": "built",
         **dict.fromkeys(lifted, "built")}
-    assert surface.get("unsend_mass_message") == {"automations/unsend_messages.py"}, surface.get("unsend_mass_message")
+    assert surface.get("unsend_mass_message") == {"automations/unsend_messages.py", "mass_queue_api.py"}, \
+        surface.get("unsend_mass_message")
     assert {"list_users_in", "rename_list", "block_user", "unblock_user"} <= routes, routes
     assert verdict_counts(shim, surface) == FANSLY_COUNTS, verdict_counts(shim, surface)
 

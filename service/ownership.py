@@ -266,12 +266,8 @@ async def media_for_post(
 ) -> list[int]:
     # Live GET first: wall_media keeps the FIRST-seen post_id, so a post re-using media is incomplete there and stamping the subset leaves media re-sellable.
     key = (str(account_id), int(post_id))
-    cached = _post_media_cache.get(key)
-    if cached is not None:
-        ids, at = cached
-        ttl = _POST_MEDIA_TTL_OK if ids else _POST_MEDIA_TTL_MISS
-        if datetime.utcnow() - at < ttl:
-            return list(ids or [])
+    if (hit := _post_media_fresh(key)) is not None:
+        return hit
     live: list[int] = []
     if client is not None:
         try:
@@ -305,6 +301,18 @@ async def media_for_post(
         return out
     _cache_post_media(key, None)
     return []
+
+
+def _post_media_fresh(key: tuple[str, int]) -> list[int] | None:
+    cached = _post_media_cache.get(key)
+    if cached is None:
+        return None
+    ids, at = cached
+    return list(ids or []) if datetime.utcnow() - at < (_POST_MEDIA_TTL_OK if ids else _POST_MEDIA_TTL_MISS) else None
+
+
+def post_media_cached(account_id: str, post_id: int) -> bool:
+    return _post_media_fresh((str(account_id), int(post_id))) is not None
 
 
 def _cache_post_media(key: tuple[str, int], ids: list[int] | None) -> None:

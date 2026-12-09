@@ -25,10 +25,11 @@ type Draft = {
   purchased: PaidStatus;
   status: "all" | "unsent";
   source: SenderType;
+  showAll: boolean;
 };
 
 const EMPTY: Draft = {
-  q: "", sender: "", creator: "", sentTo: "", minPrice: "", maxPrice: "", purchased: "all", status: "all", source: "any",
+  q: "", sender: "", creator: "", sentTo: "", minPrice: "", maxPrice: "", purchased: "all", status: "all", source: "crm", showAll: false,
 };
 
 const NOT_WIRED = "not wired";
@@ -46,7 +47,7 @@ const STATUS: IfOption<"all" | "sent" | "unsent">[] = [
   { value: "unsent", label: "Unsent" },
 ];
 const SOURCE: IfOption<SenderType | "copilot">[] = [
-  { value: "any", label: "AI & Employee" },
+  { value: "crm", label: "AI & Employee" },
   { value: "copilot", label: <span title={NOT_WIRED}>AI Copilot</span>, text: "AI Copilot", disabled: true },
   { value: "automation", label: "AI chatbot" },
   { value: "employee", label: "Employee" },
@@ -81,7 +82,7 @@ function toParams(d: Draft, kind: MessageKind): DashboardParams {
     status: purchased,
     type: purchased === "all" ? "all" : "paid",
     unsent_only: d.status === "unsent",
-    sender_type: d.source,
+    sender_type: d.showAll && d.source === "crm" ? "any" : d.source,
     kind,
   };
 }
@@ -175,7 +176,7 @@ export default function MessageDashboardForm({ kind, fanId, onSearch, range }: {
         <Field label="Source">
           <IfSelect value={draft.source} options={SOURCE}
             onChange={(v) => { if (v !== "copilot") set({ source: v }); }}
-            aria-label="Source" className={field(draft.source === "any")} />
+            aria-label="Source" className={field(draft.source === "crm")} />
         </Field>
         <Field label="Type">
           <span title={NOT_WIRED} className="inline-block">
@@ -184,6 +185,16 @@ export default function MessageDashboardForm({ kind, fanId, onSearch, range }: {
           </span>
         </Field>
         <div className="mb-4 flex items-center gap-2">
+          <label className="mr-2 flex items-center gap-1.5 text-[14px] text-fg"
+            title="Off: only messages sent through the CRM. On: also messages sent on OnlyFans or other tools">
+            <input type="checkbox" checked={draft.showAll} disabled={draft.source !== "crm"}
+              onChange={(e) => {
+                const next = { ...draft, showAll: e.target.checked };
+                setDraft(next);
+                onSearch(toParams(next, kind));
+              }} />
+            Show all messages
+          </label>
           <IfButton onClick={reset}>Reset</IfButton>
           <IfButton type="submit" variant="primary">Search</IfButton>
         </div>

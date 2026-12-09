@@ -11,6 +11,7 @@ import platforms
 import runtime_switches
 from auth import get_request_token, get_request_user
 from chatters import get_request_chatter
+from side_effect_gate import PLATFORM_LACKS_PREFIX
 
 log = logging.getLogger("of-relay.live-window")
 
@@ -21,6 +22,7 @@ RATE_MAX = 6
 RATE_WINDOW_S = 60.0
 _NO_STORE = {"Cache-Control": "no-store", "Pragma": "no-cache"}
 _OF_DOMAIN = "onlyfans.com"
+LIVE_WINDOW_LACK = f"{PLATFORM_LACKS_PREFIX}live_window"
 
 _reads: dict[str, deque[float]] = defaultdict(deque)
 
@@ -99,6 +101,8 @@ async def live_window_session(request: Request):
     if get_request_token() is not None:
         raise HTTPException(status_code=403, detail="Go live needs a signed-in person, not an access token")
     aid = (request.headers.get("x-account-id") or "").strip()
+    if aid in allowed and platforms.for_account(aid).lacks_live_window:
+        raise HTTPException(status_code=501, detail=LIVE_WINDOW_LACK)
     if not aid.isdigit():
         raise HTTPException(status_code=400, detail="X-Account-Id required")
     if aid not in allowed:

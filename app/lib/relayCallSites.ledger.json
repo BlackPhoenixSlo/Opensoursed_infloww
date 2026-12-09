@@ -214,5 +214,13 @@
   "lib/viewLease.ts post /admin/view-lease": {
     "class": "cross",
     "why": "env-unset branch only; cell mode posts once per Creator with { accountId }"
+  },
+  "components/setup/FanvueConnectCard.tsx get /admin/fanvue/link/1": {
+    "class": "feature", "feature": "Fanvue Creator link",
+    "why": "Fanvue link runs on a single-box Relay only; Cells refuse it"
+  },
+  "components/setup/FanvueConnectCard.tsx post /admin/fanvue/link/start": {
+    "class": "feature", "feature": "Fanvue Creator link",
+    "why": "Fanvue link runs on a single-box Relay only; Cells refuse it"
   }
 }

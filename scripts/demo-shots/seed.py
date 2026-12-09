@@ -64,6 +64,16 @@ def seed(d: Dataset, *, db: Path, sessions: Path, user_id: str, api: Api) -> dic
     return emp_ids
 
 
+def session_files(c: dict, now: datetime) -> dict[str, str]:
+    platform = c.get("platform")
+    if platform == "fansly":
+        return {"fansly_session.json": json.dumps(c["fansly_session"])}
+    if platform == "privacy":
+        return {"privacy_session.json": json.dumps(c["privacy_session"])}
+    session = "fanvue_session.json" if platform == "fanvue" else "session_demo.json"
+    return {session: "{}", "latest.json": json.dumps({"session": session, "ts": iso(now)})}
+
+
 def _accounts(con, d: Dataset, sessions: Path, user_id: str) -> None:
     acc_dir = sessions / "accounts"
     acc_dir.mkdir(parents=True, exist_ok=True)
@@ -74,16 +84,14 @@ def _accounts(con, d: Dataset, sessions: Path, user_id: str) -> None:
             "id": c["id"], "nickname": c["nickname"], "color": c["color"], "incogniton_profile_id": None,
             "platform": c.get("platform", "onlyfans"), "name": c["name"], "created_at": iso(c["created_at"]),
             "last_used_at": iso(d.now - timedelta(minutes=3 + 11 * i))}))
-        if c.get("platform") == "fansly":
-            (a / "fansly_session.json").write_text(json.dumps(c["fansly_session"]))
-        elif c.get("platform") == "privacy":
-            (a / "privacy_session.json").write_text(json.dumps(c["privacy_session"]))
-        else:
-            (a / "session_demo.json").write_text("{}")
-            (a / "latest.json").write_text(json.dumps({"session": "session_demo.json", "ts": iso(d.now)}))
-        con.execute("INSERT INTO accounts(id, nickname, color, is_active_default, created_at, last_used_at) "
-                    "VALUES (?,?,?,?,?,?)", (c["id"], c["nickname"], c["color"], 1 if i == 0 else 0,
-                                             ts(c["created_at"]), ts(d.now)))
+        if not (c.get("platform") == "fanvue" and (a / "fanvue_session.json").exists()):
+            for name, text in session_files(c, d.now).items():
+                (a / name).write_text(text)
+        row = (c["nickname"], c["color"], 1 if i == 0 else 0, ts(c["created_at"]), ts(d.now), c["id"])
+        if not con.execute("UPDATE accounts SET nickname=?, color=?, is_active_default=?, created_at=?, last_used_at=? "
+                           "WHERE id=?", row).rowcount:
+            con.execute("INSERT INTO accounts(nickname, color, is_active_default, created_at, last_used_at, id) "
+                        "VALUES (?,?,?,?,?,?)", row)
         con.execute("INSERT INTO user_accounts(user_id, account_id, created_at) VALUES (?,?,?)",
                     (user_id, c["id"], ts(c["created_at"])))
     (sessions / "active.json").write_text(json.dumps({"active_account_id": d.creators[0]["id"]}))

@@ -307,7 +307,7 @@ async def window_figures(account_ids: list[str] | None, start: datetime, end: da
             row["of_renewals"] = whole["renewals"]
         if whole.get("visitors") and "new_subs" in whole:
             row["of_new_sub_conversion_pct"] = round(100 * whole["new_subs"] / whole["visitors"], 2)
-        if r.renew_on is not None:
+        if r.renew_on is not None and not platforms.renewal_withheld(r.account_id):
             row["of_renew_on"] = int(r.renew_on)
             if r.active_fans:
                 row["of_renew_on_pct"] = round(100 * r.renew_on / r.active_fans, 2)

@@ -18,6 +18,13 @@ VERDICTS = {
         "auto_follow": {"run": "same", "expired": "same", "refused_list": "same", "full_pool": "same",
                         "chat_list": "same"},
     },
+    "fanvue": {
+        "auto_follow": {
+            "run": "gated:platform_lacks:follow_user", "expired": "gated:platform_lacks:follow_user",
+            "refused_list": "gated:platform_lacks:follow_user",
+            "full_pool": "gated:platform_lacks:follow_user", "chat_list": "gated:platform_lacks:follow_user",
+        },
+    },
     "privacy": {"auto_follow": {"run": "gated:platform_lacks:follow_user",
                                 "expired": "gated:platform_lacks:follow_user",
                                 "refused_list": "gated:platform_lacks:follow_user",

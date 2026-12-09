@@ -449,11 +449,10 @@ def case_an_unauthenticated_caller_gets_401_even_with_anonymous_admin():
 
 def case_another_agencys_creator_id_is_404_and_its_rows_never_appear():
     b = IDS["creator_b"]
-    _get(OWNER_A, f"account_id={b}", status=403)
-    for query in (f"account_id={b}&account_id={C1}", "account_id=999999999", f"account_id={b}&account_id={C1}"
-                  "&format=csv"):
-        r = _get(OWNER_A, query, status=404)
-        assert r.json() == {"detail": "creator not found"}, r.text
+    for query in (f"account_id={b}", f"account_id={b}&account_id={C1}", f"account_id={b}&account_id={C1}&format=csv"):
+        _get(OWNER_A, query, status=403)
+    r = _get(OWNER_A, "account_id=999999999", status=404)
+    assert r.json() == {"detail": "creator not found"}, r.text
     assert T_B not in _ids(OWNER_A, f"from={DAY}&to={DAY}&limit=500")
     b_rows = set(_ids(OWNER_B, f"from={DAY}&to={DAY}&limit=500"))
     assert T_B in b_rows and not (b_rows & (set(ORDER) | CA_ALL | {T_C2})), b_rows

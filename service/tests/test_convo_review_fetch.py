@@ -175,6 +175,7 @@ def test_add_revenue():
     _tx(c, 1, "subscription", 7777)
     _tx(c, 2, "ppv_message", 300, status="chargedback")
     _tx(c, 2, "tip", 100, status="refund_pending")
+    _tx(c, 2, "tip", 50, status="refunded")
     _tx(c, 9, "tip", 100)
     c.execute("INSERT INTO transactions (account_id, fan_id, kind, amount_cents, status) "
               "VALUES ('a', NULL, 'tip', 5, 'cleared')")
@@ -183,7 +184,7 @@ def test_add_revenue():
     a1, a2, a3 = st["a:1"], st["a:2"], st["a:3"]
     assert (a1["revenue_cents"], a1["buys"], a1["tips"], a1["chargebacks"]) == (1750, 2, 1, 0)
     assert a1["signals"] == {}
-    assert (a2["revenue_cents"], a2["chargebacks"], a2["signals"]) == (0, 2, {"chargeback": 2})
+    assert (a2["revenue_cents"], a2["chargebacks"], a2["signals"]) == (0, 3, {"chargeback": 3})
     assert a3["revenue_cents"] == 0 and "a:9" not in st
 
 

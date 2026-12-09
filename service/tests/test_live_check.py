@@ -21,7 +21,7 @@ import platforms  # noqa: E402
 import side_effect_gate as gate  # noqa: E402
 from db.engine import get_session  # noqa: E402
 from db.models import Account  # noqa: E402
-from fansly_shim import marker_calls, platform_live_check  # noqa: E402
+from relay_shim import marker_calls, platform_live_check  # noqa: E402
 from side_effect_gate import FanTarget, ListAudience, ListTarget  # noqa: E402
 
 AID, OTHER = "acc_live", "acc_other"

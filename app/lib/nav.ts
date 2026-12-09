@@ -63,6 +63,7 @@ import {
   Images,
   Info,
   KeyRound,
+  Leaf,
   MessageCircle,
   MessagesSquare,
   RectangleEllipsis,
@@ -86,8 +87,9 @@ import {
   UserSquareLine,
 } from "@/components/shell/inflowwIcons";
 import type { FeatureFlag, FeatureFlags } from "@/lib/appliedSettings";
+import { fanvueControl, greyOf, type ControlId, type ControlStatus } from "@/lib/fanvueControls";
 import type { FanId } from "@/lib/fanId";
-import type { Platform } from "@/lib/platform";
+import { DEFAULT_PLATFORM, PLATFORMS, platformRow, type Platform } from "@/lib/platformTable";
 import { BRAND_NAME } from "@/lib/brand";
 import { NAV_LINK_SLOTS, POPOUT_MODE_ROUTES } from "@/lib/chatSlots";
 import { inNativeShell } from "@/lib/nativeShell";
@@ -105,6 +107,9 @@ export interface NavLink {
   tabOf?: string;
   hidden?: boolean;
   notOptIn?: boolean;
+  control?: ControlId;
+  greyed?: { reason: string; text: string };
+  anyOf?: readonly string[];
 }
 
 export interface NavGroup {
@@ -296,6 +301,64 @@ export const FANSLY_NAV: NavNode[] = [
   FULL_AI_GROUP,
 ];
 
+export const AUTOMATION_PAGES = [
+  "/full-ai-chatter", "/growth/auto-mass", "/growth/auto-post", "/growth/auto-story", "/growth/auto-funnel", "/growth/gen-info",
+] as const;
+
+const FANVUE_BASE = "/fanvue-manager";
+
+export const FANVUE_PAGES = [
+  { label: "Fanvue messages", href: "/fanvue-manager/messages", of: "/of-manager/messages" },
+  { label: "Fanvue vault", href: "/fanvue-manager/vault", of: "/of-manager/vault" },
+  { label: "Fanvue lists", href: "/fanvue-manager/lists", of: "/of-manager/collections" },
+  { label: "Fanvue insights", href: "/fanvue-manager/insights", of: "/of-manager/statistics" },
+  { label: "Fanvue queue", href: "/fanvue-manager/queue", of: "/of-manager/queue" },
+  { label: "Fanvue notifications", href: "/fanvue-manager/notifications", of: "/of-manager/notifications" },
+  { label: "Fanvue tracking links", href: "/fanvue-manager/tracking-links", of: "/growth/tracking-links" },
+] as const;
+
+const FANVUE_ENTRIES: NavLink[] = [
+  { label: "Home", href: `${FANVUE_BASE}/home`, flag: "fanvue_manager", permission: "/of-manager/home", control: "nav#/home" },
+  { label: "Profile", href: `${FANVUE_BASE}/profile`, flag: "fanvue_manager", permission: "/of-manager/profile", control: "nav#/{username}" },
+  { label: "Create", href: `${FANVUE_BASE}/create`, flag: "fanvue_manager", permission: "/of-manager/new-post", control: "nav#/create" },
+  { label: "Messages", href: `${FANVUE_BASE}/messages`, flag: "fanvue_manager", permission: "/fanvue-manager/messages", control: "nav#/messages" },
+  { label: "Insights", href: `${FANVUE_BASE}/insights`, flag: "fanvue_manager", permission: "/fanvue-manager/insights", control: "nav#/insights" },
+  { label: "Vault", href: `${FANVUE_BASE}/vault`, flag: "fanvue_manager", permission: "/fanvue-manager/vault", control: "nav#/vault" },
+  { label: "Queue", href: `${FANVUE_BASE}/queue`, flag: "fanvue_manager", permission: "/fanvue-manager/queue", control: "nav#/queue" },
+  { label: "Mass messages", href: `${FANVUE_BASE}/mass-messages`, flag: "fanvue_manager", permission: "/of-manager/messages", control: "nav#/mass-messages" },
+  { label: "Lists", href: `${FANVUE_BASE}/lists`, flag: "fanvue_manager", permission: "/fanvue-manager/lists", control: "nav#/lists" },
+  { label: "Notifications", href: `${FANVUE_BASE}/notifications/all`, flag: "fanvue_manager", permission: "/fanvue-manager/notifications", control: "nav#/notifications/{type}" },
+  { label: "Tracking links", href: `${FANVUE_BASE}/tracking-links`, flag: "fanvue_manager", permission: "/fanvue-manager/tracking-links", control: "nav#/tracking-links" },
+  { label: "Earnings", href: `${FANVUE_BASE}/settings/payouts/earnings-and-payouts`, flag: "fanvue_manager", permission: "/of-manager/statements", control: "nav#/settings/payouts/earnings-and-payouts" },
+  { label: "Settings", href: `${FANVUE_BASE}/settings`, flag: "fanvue_manager", permission: "/of-manager/settings", control: "nav#/settings" },
+  { label: "My AI", href: `${FANVUE_BASE}/my-ai`, flag: "fanvue_manager", permission: "/of-manager/messages", control: "nav#/my-ai" },
+  { label: "My Automations", href: `${FANVUE_BASE}/automations`, flag: "fanvue_manager", anyOf: AUTOMATION_PAGES, control: "nav#/automations" },
+];
+
+export function withControls(links: NavLink[], resolve: (id: ControlId) => ControlStatus = fanvueControl): NavLink[] {
+  return links.flatMap((l) => {
+    if (!l.control) return [l];
+    const st = resolve(l.control);
+    if (st.status === "hidden") return [];
+    const greyed = greyOf(st);
+    return [greyed ? { ...l, greyed } : l];
+  });
+}
+
+export const FANVUE_NAV: NavNode[] = [
+  {
+    label: "Fanvue Manager",
+    icon: Leaf,
+    children: withControls(FANVUE_ENTRIES),
+  },
+  { label: "Scripts", href: "/growth/scripts", icon: ScrollText },
+  { label: "Message pro", href: "/messages-pro", icon: MessagesSquare, popout: true },
+  { label: "Vault pro", href: "/growth/vault-pro", icon: Images, chatterHidden: true },
+];
+
+export const isFanvuePath = (pathname: string): boolean =>
+  pathname === FANVUE_BASE || pathname.startsWith(`${FANVUE_BASE}/`);
+
 export const PRIVACY_MANAGER_GROUP: NavGroup = {
   label: "Privacy Manager",
   icon: ShieldCheck,
@@ -316,12 +379,13 @@ export const PRIVACY_MANAGER_GROUP: NavGroup = {
 
 export const PRIVACY_NAV: NavNode[] = [PRIVACY_MANAGER_GROUP, ...BUILT_PAGES, FULL_AI_GROUP];
 
-export const PLATFORM_NAV: Record<Platform, NavNode[]> = { onlyfans: ONLYFANS_NAV, fansly: FANSLY_NAV, privacy: PRIVACY_NAV };
+export const PLATFORM_NAV: Record<Platform, NavNode[]> = { onlyfans: ONLYFANS_NAV, fansly: FANSLY_NAV, fanvue: FANVUE_NAV, privacy: PRIVACY_NAV };
 
 export const SIDEBAR: NavNode[] = [...ONLYFANS_NAV, { divider: true }, ...COMMON_NAV];
 
-export function sidebarFor(platform: Platform): NavNode[] {
-  return platform === "onlyfans" ? SIDEBAR : [...PLATFORM_NAV[platform], { divider: true }, ...COMMON_NAV];
+export function sidebarFor(platform: Platform, pathname = ""): NavNode[] {
+  const owner = PLATFORMS.find((p) => p.managerPath && under(pathname, p.managerPath))?.key ?? platform;
+  return owner === DEFAULT_PLATFORM ? SIDEBAR : [...PLATFORM_NAV[owner], { divider: true }, ...COMMON_NAV];
 }
 
 const navHrefs = (nodes: NavNode[]): string[] =>
@@ -342,10 +406,12 @@ export function platformOfPath(pathname: string): Platform | null {
 /**
  * Where switching to `platform` lands: its first page, as Infloww's
  * `getFirstMenu` (@10736265), skipping a popout and a flagged page so a
- * switch never lands on "not available" or opens a window (ours; Infloww's
- * first Fansly page is the embedded fansly.com Homepage).
+ * switch never lands on "not available" or opens a window, bar Fanvue's Manager
+ * Home (ours; Infloww's first Fansly page is the embedded fansly.com Homepage).
  */
 export function firstPage(platform: Platform): string {
+  const { managerPath } = platformRow(platform);
+  if (managerPath) return `${managerPath}/home`;
   const links = sidebarFor(platform).flatMap((n) => (isDivider(n) ? [] : isGroup(n) ? n.children : [n]));
   return (links.find((l) => !l.popout && !l.flag) ?? links[0]).href;
 }
@@ -389,14 +455,15 @@ export function isPermissionPage(l: NavLink): boolean {
   return !l.permission;
 }
 
-export const PERMISSION_PAGES: ReadonlySet<string> = new Set(
-  SIDEBAR.flatMap((n) =>
+export const PERMISSION_PAGES: ReadonlySet<string> = new Set([
+  ...SIDEBAR.flatMap((n) =>
     isDivider(n) ? [] : (isGroup(n) ? n.children : [n]).filter(isPermissionPage).map((l) => l.href),
   ),
-);
+  ...FANVUE_PAGES.map((p) => p.href),
+]);
 
 const PERMISSION_OF: ReadonlyMap<string, string> = new Map([
-  ...[...SIDEBAR, ...FANSLY_NAV, ...PRIVACY_NAV].flatMap((n) => (isDivider(n) ? [] : isGroup(n) ? n.children : [n]))
+  ...[...SIDEBAR, ...FANSLY_NAV, ...FANVUE_NAV, ...PRIVACY_NAV].flatMap((n) => (isDivider(n) ? [] : isGroup(n) ? n.children : [n]))
     .flatMap((l) => (l.permission ? [[l.href, l.permission] as const] : [])),
   ["/privacy-manager/settings/refer", "/of-manager/statements"],
 ]);
@@ -431,12 +498,13 @@ export function sessionGrantedPages(
 }
 
 function keep(
-  n: { chatterHidden?: boolean; masterOnly?: boolean; href?: string; flag?: FeatureFlag; permission?: string; tabOf?: string },
+  n: { chatterHidden?: boolean; masterOnly?: boolean; href?: string; flag?: FeatureFlag; permission?: string; tabOf?: string; anyOf?: readonly string[] },
   f: NavFilter,
 ): boolean {
   if (n.tabOf && (!f.grantedPages || f.grantedPages.has(n.tabOf))) return false;
   if (n.masterOnly && (!f.master || f.chatterOnly)) return false;
   if (n.flag && !f.flags?.[n.flag]) return false;
+  if (n.anyOf && !n.anyOf.some((h) => { const l = findNavLink(h); return !!l && keep(l, f); })) return false;
   if (n.chatterHidden && f.chatterOnly) return false;
   if (f.chatterOnly && n.href && CHATTER_OPT_IN_PAGES.has(n.href) && !f.grantedPages?.has(n.href)) return false;
   if (n.href && FLAG_PAGES.has(n.href)) return true;
@@ -499,7 +567,7 @@ export function drawnSidebar(nodes: NavNode[], f: NavFilter): NavNode[] {
 export function allNavLinks(): NavLink[] {
   const links: NavLink[] = [];
   const seen = new Set<string>();
-  for (const n of [...SIDEBAR, ...FANSLY_NAV, ...PRIVACY_NAV]) {
+  for (const n of [...SIDEBAR, ...FANSLY_NAV, ...FANVUE_NAV, ...PRIVACY_NAV]) {
     for (const l of isDivider(n) ? [] : isGroup(n) ? n.children : [n]) {
       if (seen.has(l.href)) continue;
       seen.add(l.href);

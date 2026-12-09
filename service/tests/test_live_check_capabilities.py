@@ -32,6 +32,7 @@ import server  # noqa: E402
 NOVA, DARK, OFA, WATCH, FOREIGN = (
     "900539700124344320", "900539700124344330", "312110001", "900539700124344340", "900539700124344350")
 FAN = "900539700124344321"
+VUE = "00000000-0000-4000-8000-0000000f1100"
 MINE = (NOVA, DARK, OFA, WATCH)
 
 account_registry.save_meta(NOVA, {"id": NOVA, "nickname": "Nova", "platform": "fansly"})
@@ -40,6 +41,7 @@ account_registry.save_meta(OFA, {"id": OFA, "nickname": "Ava"})
 account_registry.save_meta(WATCH, {"id": WATCH, "nickname": "Watch", "platform": "fansly",
                                    "role": account_registry.ROLE_WATCHER})
 account_registry.save_meta(FOREIGN, {"id": FOREIGN, "nickname": "Else", "platform": "fansly"})
+account_registry.save_meta(VUE, {"id": VUE, "nickname": "Vue", "platform": "fanvue"})
 
 
 async def _setup() -> None:
@@ -101,6 +103,10 @@ def case_row_field_table():
         ("every UI-held method, sorted",
          ",".join(_grant(NOVA, m) for m in (
              "send_mass_message", "schedule_mass_message", "cancel_scheduled_mass_message")), NOVA, ["cancel_scheduled_mass_message", "schedule_mass_message", "send_mass_message"]),
+        ("Fanvue: a schedule or cancel grant the Shim refuses drops, send stays",
+         ",".join(_grant(VUE, m) for m in (
+             "send_mass_message", "schedule_mass_message", "cancel_scheduled_mass_message")), VUE, ["send_mass_message"]),
+        ("Fanvue schedule grant alone", _grant(VUE, "schedule_mass_message"), VUE, []),
         ("bare UI-held entry is inert", f"{NOVA}:send_mass_message", NOVA, []),
         ("OnlyFans account with a mass grant", _grant(OFA, "send_mass_message"), OFA, []),
         ("bare entry is inert", f"{NOVA}:priority_mass", NOVA, []),

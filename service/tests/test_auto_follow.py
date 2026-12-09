@@ -644,6 +644,34 @@ async def case_fansly_follow_is_free_so_the_gate_reads_nothing():
         ax.account_registry.get_platform = real_platform  # type: ignore[assignment]
 
 
+async def case_fanvue_refuses_at_kind_level_before_any_client_or_profile_read():
+    import json
+    from sqlalchemy import select
+    from db.models import AutomationRun
+    aid = "00000000-0000-4000-8000-0000000af053"
+    await _seed(aid, n_fans=2)
+    fake = _use_fake()
+    made: list[str] = []
+    reads: list[int] = []
+    fake.get_user = lambda uid: (reads.append(int(uid)), {"subscribePrice": 0})[1]
+    ax._make_client = lambda account_id: (made.append(account_id), fake)[1]  # type: ignore[attr-defined]
+    real_platform = ax.account_registry.get_platform
+    ax.account_registry.get_platform = lambda a: "fanvue" if a == aid else "onlyfans"  # type: ignore[assignment]
+    try:
+        for dry_run, targets in ((True, {}), (False, {}), (False, {"source": "expired"})):
+            res = await run_once(aid, "auto_follow",
+                                 payload={"action": "follow", "dry_run": dry_run, "targets": targets})
+            assert (res["status"], res["reason"]) == ("skipped", "platform_lacks:follow_user"), res
+            async with get_session() as s:
+                row = (await s.execute(select(AutomationRun).where(AutomationRun.account_id == aid)
+                                       .order_by(AutomationRun.id.desc()).limit(1))).scalar_one()
+            stats = json.loads(row.stats_json)
+            assert (row.status, stats["reason"]) == ("skipped", "platform_lacks:follow_user"), (row.status, stats)
+        assert (made, reads, fake.followed) == ([], [], []), (made, reads, fake.followed)
+    finally:
+        ax.account_registry.get_platform = real_platform  # type: ignore[assignment]
+
+
 async def case_money_gate_defaults_on():
     aid = "af_gate_default"
     await _seed(aid, n_fans=2)
@@ -812,6 +840,7 @@ _harness.run(
     case_money_gate_off_follows_blind_no_reads,
     case_money_gate_off_dry_run_admits_it_cannot_preview,
     case_fansly_follow_is_free_so_the_gate_reads_nothing,
+    case_fanvue_refuses_at_kind_level_before_any_client_or_profile_read,
     case_money_gate_defaults_on,
     case_dry_run_preview_reports_the_pool_it_is_not_draining,
     case_dry_run_preview_names_a_spent_pool,

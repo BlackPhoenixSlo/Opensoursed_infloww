@@ -7,8 +7,11 @@ import { useQueryClient } from "@tanstack/react-query";
 import { isGatewayDown, relay, RelayError, sendTransportOutcome, type OFMedia, type OFMessage, type SendMessageBody, type VaultMedia } from "@/lib/relay";
 import { type FanId } from "@/lib/fanId";
 import { relayNow } from "@/lib/ageClock";
-import { bumpAfterSend, patchChatCaches, type SentMessage } from "@/lib/chatsCache";
-import { parseSendFailure, UNCERTAIN, type SendFailure } from "@/lib/sendFailure";
+import { bumpAfterSend, patchChatCaches, settleSentRow, type SentMessage } from "@/lib/chatsCache";
+import { parseSendFailure, plainReason, UNCERTAIN, type SendFailure } from "@/lib/sendFailure";
+import { detailText, isPlatformLacks, namesLack, namesPlatform } from "@/lib/refusalDetail";
+import { accountPlatform } from "@/lib/platformTable";
+import { cachedAccountRow, useRosterRef } from "@/hooks/useAccountRow";
 import { useEmployee } from "@/contexts/EmployeeContext";
 import { uploadErrorText, uploadToVault, type PendingUpload } from "@/hooks/useComposerUploads";
 import { sendStash, type RetryOpts, type ScriptSendStep, type SendInput, type StashEntry } from "@/lib/sendStash";
@@ -163,6 +166,7 @@ export function useSendMessage(opts: UseSendMessageOpts) {
   const employeeId = currentEmployee?.id ?? null;
 
   const [inflight, setInflight] = useState(0);
+  const roster = useRosterRef();
 
   const report = useCallback((ending: Promise<SendSettled | undefined>) => {
     void ending.then(
@@ -200,9 +204,11 @@ export function useSendMessage(opts: UseSendMessageOpts) {
         if (!("id" in server)) {
           if (server.status !== "reconciled") throw new Error("Message send returned no receipt");
           dropLocal(tempId);
+          settleChatList(qc, capturedAccountId, capturedFanId, tempId, { id: null });
           void qc.invalidateQueries({ queryKey: ["messages", capturedAccountId, capturedFanId] });
         } else {
           reconcileLocal(tempId, server);
+          settleChatList(qc, capturedAccountId, capturedFanId, tempId, { id: server.id });
           recordVaultSends(qc, capturedAccountId, capturedFanId, server, body.price ?? 0);
         }
         qc.invalidateQueries({ queryKey: ["msg-attribution", capturedAccountId, capturedFanId] });
@@ -219,17 +225,27 @@ export function useSendMessage(opts: UseSendMessageOpts) {
         const { outcome, status } = classifySendError(err, isGatewayDown(err, { includeBare500: true }));
         sendPerfFailed(perf, outcome, status);
         let failure: SendFailure;
+        let fanvueLacks = false;
         if (err instanceof RelayError) {
           console.warn("[send] failed", { status: err.status, body: err.body, message: err.message });
           const parsed = parseSendFailure(err.body);
-          failure = { ...parsed, reason: parsed.reason ?? `HTTP ${err.status}` };
+          let reason = plainReason(parsed.reason, err.status);
+          if (isPlatformLacks(err)) {
+            const row = cachedAccountRow(qc, roster(), capturedAccountId);
+            const platform = row ? accountPlatform(row) : null;
+            fanvueLacks = platform === "fanvue" && namesLack(err);
+            reason = namesPlatform(platform) ? detailText(err, platform) ?? reason
+              : parsed.reason ?? detailText(err) ?? reason;
+          }
+          failure = { ...parsed, reason };
         } else {
           console.warn("[send] failed", err);
           failure = { reason: (err as Error)?.message };
         }
-        if (transport) failure = { ...UNCERTAIN };
+        if (transport && !fanvueLacks) failure = { ...UNCERTAIN };
         if (transport === "updating") failure.updating = true;
         failLocal(tempId, failure);
+        settleChatList(qc, capturedAccountId, capturedFanId, tempId, "failed");
         return failure;
       } finally {
         clearTimeout(queueTimer);
@@ -238,7 +254,7 @@ export function useSendMessage(opts: UseSendMessageOpts) {
         setInflight((n) => n - 1);
       }
     },
-    [dropLocal, failLocal, reconcileLocal, qc, employeeId],
+    [dropLocal, failLocal, reconcileLocal, qc, employeeId, roster],
   );
 
   const optimisticMessage = useCallback(
@@ -283,6 +299,7 @@ export function useSendMessage(opts: UseSendMessageOpts) {
         const failure: SendFailure = { reason: uploadErrorText(raw) };
         sendPerfFailed(perf, "upload_failed");
         failLocal(tempId, failure);
+        settleChatList(qc, capturedAccountId, capturedFanId, tempId, "failed");
         return { sent: false, failure };
       }
       const attached = [...(input.attached ?? []), ...entry.files.flatMap((f) => f.media ?? [])];
@@ -294,7 +311,7 @@ export function useSendMessage(opts: UseSendMessageOpts) {
       if (failure?.uncertain) entry.uncertain = true;
       return failure ? { sent: false, failure } : { sent: true };
     },
-    [appendLocal, dropLocal, failLocal, doSend, optimisticMessage],
+    [appendLocal, dropLocal, failLocal, doSend, optimisticMessage, qc],
   );
 
   const sendNow = useCallback(
@@ -321,6 +338,7 @@ export function useSendMessage(opts: UseSendMessageOpts) {
         text: input.text,
         mediaCount: optimisticMedia.length,
         price: input.price ?? 0,
+        tempId,
       });
       const sending = trackScriptSend(capturedAccountId, capturedFanId, rest.script, () =>
         sendAfterUploads(tempId, entry, uploads.map((u) => u.done), capturedAccountId, capturedFanId, perf));
@@ -487,4 +505,11 @@ export function patchChatListAfterSend(
 ): void {
   const nowIso = new Date(relayNow()).toISOString();
   patchChatCaches(qc, accountId, (data, { key }) => bumpAfterSend(key, data, accountId, fanId, msg, nowIso));
+}
+
+function settleChatList(
+  qc: ReturnType<typeof useQueryClient>, accountId: string, fanId: FanId, tempId: number,
+  outcome: Parameters<typeof settleSentRow>[4],
+): void {
+  patchChatCaches(qc, accountId, (data) => settleSentRow(data, accountId, fanId, tempId, outcome));
 }

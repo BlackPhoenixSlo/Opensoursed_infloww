@@ -1,5 +1,4 @@
 import { sessionDroppedText } from "@/components/growth/VaultProPage";
-import { copyPlatformName, type Platform } from "@/lib/platform";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
@@ -54,6 +53,7 @@ import VaultProPage from "@/components/growth/VaultProPage";
 import { VaultDownloadProvider } from "@/components/vault/VaultDownloadPanel";
 import { relay } from "@/lib/relay";
 import { EXTRA_LABEL, EXTRAS_OVERFLOW_LABEL } from "@/lib/openinflowwwwExtras";
+import { copyPlatformName, PLATFORM_KEY, resetPlatformForTests, setPlatform, type Platform } from "@/lib/platform";
 import { renderWithProviders } from "@/test-utils";
 import { DOWNLOAD_OFF, SHARE_MODE_OFF } from "@/components/vault/vaultDownloadReducer";
 
@@ -92,7 +92,8 @@ const ALL = { photosCount: 7, videosCount: 5, gifsCount: 2, audiosCount: 1, medi
 const ALL_NO_VIDEO = { ...ALL, videosCount: 0, audiosCount: 0 };
 let listsAll: typeof ALL | undefined = ALL;
 
-let roster: Array<typeof A> = [A, B];
+const FV = { id: "f1c7a5e0-0000-4000-8000-000000000001", nickname: "Fanvue Fiona", has_session: true, platform: "fanvue" };
+let roster: Array<typeof A & { platform?: string }> = [A, B];
 
 beforeEach(() => {
   dlRun.sink = undefined;
@@ -1024,6 +1025,53 @@ describe("Vault pro on a Fansly Creator", () => {
       expect(!!within(overflow()).queryByRole("button", { name: "Duplicates" })).toBe(shown);
     },
   );
+});
+
+describe("Vault pro lists the picked Platform's Creators", () => {
+  const vaultReads = () => relayGet.mock.calls
+    .filter(([p]) => String(p).startsWith("/api/of/v2/vault/lists"))
+    .map(([, ctx]) => (ctx as { accountId?: string } | undefined)?.accountId);
+  const names = () => within(column()).getAllByRole("button").map((b) => b.textContent ?? "");
+  afterEach(() => {
+    window.localStorage.removeItem(PLATFORM_KEY);
+    resetPlatformForTests();
+  });
+
+  it("with Fanvue picked: only the Fanvue Creator, picked over a remembered OnlyFans one, and its vault read", async () => {
+    roster = [A, B, FV];
+    window.localStorage.setItem("vault.accountId", A.id);
+    window.localStorage.setItem(PLATFORM_KEY, "fanvue");
+    resetPlatformForTests();
+    await mount();
+    expect(creatorRow("Fanvue Fiona")).toHaveAttribute("aria-current", "true");
+    expect(names().some((n) => /Creator A|Creator B/.test(n))).toBe(false);
+    expect(new Set(vaultReads())).toEqual(new Set([FV.id]));
+    expect(screen.queryByText(/session has dropped/)).toBeNull();
+  });
+
+  it("in OnlyFans mode the Fanvue Creator is not listed; switching to Fanvue re-picks it instead of calling the OnlyFans pick lost", async () => {
+    roster = [A, B, FV];
+    await mount();
+    expect(creatorRow("Creator A")).toHaveAttribute("aria-current", "true");
+    expect(names().some((n) => n.includes("Fanvue Fiona"))).toBe(false);
+    relayGet.mockClear();
+    act(() => setPlatform("fanvue"));
+    await waitFor(() => expect(creatorRow("Fanvue Fiona")).toHaveAttribute("aria-current", "true"));
+    await waitFor(() => expect(vaultReads()).toContain(FV.id));
+    expect(vaultReads()).not.toContain(A.id);
+    expect(screen.queryByText(/session has dropped/)).toBeNull();
+  });
+
+  it("a dropped Fanvue session names Fanvue, not OnlyFans", async () => {
+    roster = [FV];
+    window.localStorage.setItem(PLATFORM_KEY, "fanvue");
+    resetPlatformForTests();
+    const { queryClient } = renderWithProviders(<Page />);
+    await waitFor(() => expect(within(rail()).getByText("Folder one")).toBeTruthy());
+    roster = [{ ...FV, has_session: false }];
+    await act(async () => { await queryClient.invalidateQueries({ queryKey: ["accounts"] }); });
+    expect(await screen.findByText(/^Fanvue Fiona's Fanvue session has dropped/)).toBeTruthy();
+  });
 });
 
 describe("Vault Pro copy names the Creator's platform", () => {

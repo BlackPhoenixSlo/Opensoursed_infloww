@@ -14,6 +14,13 @@ VERDICTS = {
         "cells": "gated:platform_lacks:send_mass_message:cell_mode"}},
     "onlyfans": {"mass_premade": {"drip": "same", "folder": "same", "ungranted": "same", "guarded": "same",
                                   "cells": "same"}},
+    "fanvue": {
+        "mass_premade": {
+            "drip": "gated:not_built:unproven_kind", "folder": "gated:not_built:unproven_kind",
+            "ungranted": "gated:not_built:unproven_kind", "guarded": "gated:not_built:unproven_kind",
+            "cells": "gated:not_built:unproven_kind",
+        },
+    },
     "privacy": {"mass_premade": {"drip": "gated:platform_lacks:send_mass_message",
                                  "folder": "gated:platform_lacks:send_mass_message",
                                  "ungranted": "gated:platform_lacks:send_mass_message",

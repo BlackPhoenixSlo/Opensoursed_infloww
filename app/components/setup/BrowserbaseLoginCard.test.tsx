@@ -149,7 +149,7 @@ describe("BrowserbaseLoginCard", () => {
   it("asks for the 2FA code on the card, keeps the live view, and posts the code to the job's otp route", async () => {
     current = job({ state: "otp", message: "OnlyFans asks for the 2FA code", live_view_url: "https://www.browserbase.com/devtools-fullscreen/x" });
     start();
-    expect(await screen.findByText("OnlyFans is asking for the 2FA code. Enter it below (or in the live view).")).toBeInTheDocument();
+    expect(await screen.findByText("OnlyFans is asking for the 2FA code. Enter it within about 4 minutes, below or in the live view.")).toBeInTheDocument();
     const field = screen.getByLabelText("2FA code");
     expect(field).toHaveFocus();
     expect(field).toHaveAttribute("inputmode", "numeric");
@@ -440,7 +440,7 @@ describe("BrowserbaseLoginCard, Fansly", () => {
     expect(await screen.findByText("Fansly is showing a verification check. Solve it in the live view.")).toBeInTheDocument();
     current = job({ state: "otp", message: "Fansly didn't accept that code (or hasn't answered yet) — try again", live_view_url: "https://www.browserbase.com/devtools-fullscreen/x" });
     await act(async () => { await client.refetchQueries({ queryKey: ["remote-login", "job1"] }); });
-    expect(await screen.findByText("Fansly is asking for the 2FA code. Enter it below (or in the live view).")).toBeInTheDocument();
+    expect(await screen.findByText("Fansly is asking for the 2FA code. Enter it within about 4 minutes, below or in the live view.")).toBeInTheDocument();
     expect(screen.getByRole("alert")).toHaveTextContent("Fansly didn't accept that code (or hasn't answered yet). Check it and try again.");
     fireEvent.change(screen.getByLabelText("2FA code"), { target: { value: "123456" } });
     relayPost.mockImplementation(() => Promise.resolve(job({ state: "otp", message: "checking the 2FA code" })));

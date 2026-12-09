@@ -6,13 +6,19 @@ import _harness
 _harness.bootstrap()
 
 from types import SimpleNamespace  # noqa: E402
+from unittest.mock import patch  # noqa: E402
 
 from curl_cffi import requests as curl  # noqa: E402
 from curl_cffi.const import CurlECode  # noqa: E402
 from fastapi import HTTPException  # noqa: E402
 
+import fanvue_backend  # noqa: E402
+import of_pacing  # noqa: E402
 import of_upload  # noqa: E402
 import of_write  # noqa: E402
+import platforms  # noqa: E402
+import proxies  # noqa: E402
+import relay_shim  # noqa: E402
 import server  # noqa: E402
 from of_client import OFAPIError, OFClient, OFDeniedError, OFDeactivatedError  # noqa: E402
 
@@ -68,9 +74,44 @@ def case_may_have_sent_table():
         (_via_proxy(curl.exceptions.ConnectionError("couldn't connect", code=CurlECode.COULDNT_CONNECT)), False),
         (curl.exceptions.ConnectionError("couldn't connect", code=CurlECode.COULDNT_CONNECT), False),
         (curl.exceptions.Timeout("curl 28 in any phase"), True),
+        (fanvue_backend.FanvueMediaNotReady("GET", "/v1/media/{uuid}", 200, "media_processing"), False),
+        (fanvue_backend.FanvueRateLimited("POST", "/v1/chats/messages/mass", None, "admission"), False),
+        (fanvue_backend.FanvueRefused("message_price"), False),
+        (relay_shim.BroadcastPreparationFailed("audience check failed"), True),
+        (of_pacing.SendDispatchExpired(), True),
+        (proxies.NoProxyRefused("1", "send"), True),
+        (proxies.EgressRefused("no route"), True),
+        (relay_shim.LiveCheckRefused("platform_lacks:send_message"), False),
+        (relay_shim.LiveCheckRefused("live_check:send_media_message"), False),
+        (fanvue_backend.FanvueUnavailable("POST", "/v1/chats/{uuid}/message", 503), True),
     ]
     for e, want in rows:
         assert of_write._may_have_sent(e) is want, (repr(e), want)
+
+
+def case_pre_wire_consults_the_backend_refusal_registry():
+    class LocalRefusal(Exception):
+        pass
+
+    with patch.object(platforms, "PRE_SEND_REFUSALS", (LocalRefusal,)):
+        assert of_write._may_have_sent(LocalRefusal()) is False
+
+
+async def case_a_tracked_write_keeps_mains_disposition_for_of_proxy_refusals():
+    from run_decide import RunWrites
+
+    rows = [(proxies.NoProxyRefused("1", "send"), "unanswered"), (proxies.EgressRefused("no route"), "unanswered"),
+            (fanvue_backend.FanvueRateLimited("POST", "/v1/chats/messages/mass", None, "admission"), "none")]
+    for err, want in rows:
+        cell = RunWrites()
+
+        def fail(err=err):
+            raise err
+        try:
+            await of_write._tracked(fail, cell)()
+        except type(err):
+            pass
+        assert cell.state == want, (repr(err), cell.state)
 
 
 def _raised(make):

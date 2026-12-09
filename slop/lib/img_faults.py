@@ -25,13 +25,13 @@ NO_OFFHOST = "img: no off-host curl_cffi target (server-offhost.jsonl has no cur
 def _cache_never_hits() -> None:
     import img_api
 
-    img_api._img_cache_lookup = lambda u: None
+    img_api._img_cache_lookup = lambda u, account: None
 
 
 def _key_keeps_signature() -> None:
     import img_api
 
-    img_api._img_cache_key = lambda u: hashlib.sha1(u.encode("utf-8")).hexdigest()
+    img_api._img_cache_key = lambda u, account: hashlib.sha1(f"{account}\0{u}".encode("utf-8")).hexdigest()
 
 
 def _lane_unbounded() -> None:

@@ -101,7 +101,7 @@ describe("previewIdsFor / canBeFreePreview — the one free-preview rule", () =>
     ["a claim and a bad id among them", [v(0, claim), v(4), v(-1), v(5)], 3],
     ["a claim on a real id", [v(7, claim), v(8)], 2],
   ])("buildSendArgs' previews == previewIdsFor: %s", (_n, attached, count) => {
-    const args = buildSendArgs({ ...EMPTY_DRAFT, attached, price: "10", previewCount: count }, { text: "x", now: 0 });
+    const args = buildSendArgs({ ...EMPTY_DRAFT, attached, price: "10", previewCount: count }, { text: "x", now: 0, caps: { lockedText: true, taggedUsers: true } });
     expect(args.previews).toEqual(previewIdsFor(attached, count, 10));
   });
 });

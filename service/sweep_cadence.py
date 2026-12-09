@@ -9,6 +9,7 @@ from sqlalchemy import select, update
 
 import account_health
 import accounts as account_registry
+import platforms
 from automation_registry import kind_family
 from db.engine import get_session
 from db.models import AutomationRun, ScheduledJob
@@ -54,7 +55,9 @@ async def _live_ids() -> list[str]:
     off = await account_health.deactivated_ids()
     dead = await account_health.dead_session_map()
     return [m["id"] for m in account_registry.list_accounts()
-            if m.get("has_session") and m["id"] not in off and m["id"] not in dead]
+            if m.get("has_session") and m["id"] not in off and m["id"] not in dead
+            and platforms.kind_refusal(m["id"], KIND) is None
+            and not platforms.for_account(m["id"]).poller_sweeps_chats]
 
 
 async def tick() -> dict:

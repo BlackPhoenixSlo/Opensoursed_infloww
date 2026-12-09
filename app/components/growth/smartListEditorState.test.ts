@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  EMPTY_RULE, buildRules, initEditor, rulesReducer, rulesValid, saveRefusal, validateRule,
-  type Action, type EditorState, type RuleUI,
+  EMPTY_RULE, buildRules, failureOf, fieldHolds, initEditor, rulesHold, rulesReducer, rulesValid, saveRefusal, validateRule,
+  type Action, type EditorState, type FieldHolds, type RuleUI,
 } from "@/components/growth/smartListEditorState";
-import type { SmartPreview } from "@/hooks/useSmartLists";
+import type { SmartField, SmartPreview } from "@/hooks/useSmartLists";
+import type { AccountPlatform } from "@/lib/platformTable";
+import { RelayError } from "@/lib/relay";
 
 const P: SmartPreview = { count: 7, total_fans: 50, sample: [] };
 const between = (value: string, value2: string): RuleUI => ({ ...EMPTY_RULE, op: "between", value, value2 });
@@ -54,10 +56,13 @@ describe("rulesReducer", () => {
   });
 
   it.each<[string, Action, Partial<EditorState> | "same"]>([
-    ["a preview error of the rules on screen shows", { type: "previewFailed", rev: 1, message: "x" }, { err: "x" }],
+    ["a preview error of the rules on screen shows", { type: "previewFailed", rev: 1, message: "x" }, { err: "x", errCode: null }],
+    ["a preview refusal keeps its code", { type: "previewFailed", rev: 1, message: "x", code: "platform_lacks:y" },
+      { err: "x", errCode: "platform_lacks:y" }],
     ["a preview error of older rules is dropped", { type: "previewFailed", rev: 0, message: "x" }, "same"],
     ["preview or save start clears the error", { type: "start" }, { err: null }],
-    ["a save error shows", { type: "saveFailed", message: "x" }, { err: "x" }],
+    ["a save error shows", { type: "saveFailed", message: "x" }, { err: "x", errCode: null }],
+    ["a save refusal keeps its code", { type: "saveFailed", message: "x", code: "not_built:y" }, { err: "x", errCode: "not_built:y" }],
     ["a preview answer clears the error", { type: "previewed", rev: 1, data: P }, { preview: P, err: null }],
   ])("%s", (_, action, want) => {
     const s0 = { ...rulesReducer(initEditor("", null), { type: "add" }), err: "old" };
@@ -123,5 +128,63 @@ describe("rulesValid / saveRefusal / buildRules", () => {
     const s = initEditor("Low", { match: "all", rules: [{ field: "lifetime_spend", op: "between", value: [100, 9999] }] });
     expect(s.rows[0]).toMatchObject({ op: "between", value: "1", value2: "99.99" });
     expect(rulesValid(s)).toBe(true);
+  });
+});
+
+const RENEWAL = "platform_lacks:renewal_state";
+
+describe("fieldHolds / rulesHold", () => {
+  it.each<[string, boolean, AccountPlatform | null, FieldHolds]>([
+    ["available renewal state holds nothing", false, "onlyfans", {}],
+    ["renewal state held on Fanvue", true, "fanvue", {
+      renew: { code: RENEWAL, reason: "Auto-renew: not on Fanvue" },
+      expires_at: { code: RENEWAL, reason: "Subscription expires: not on Fanvue" },
+    }],
+    ["renewal state held on Fansly", true, "fansly", {
+      renew: { code: RENEWAL, reason: "Auto-renew: not on Fansly" },
+      expires_at: { code: RENEWAL, reason: "Subscription expires: not on Fansly" },
+    }],
+    ["renewal state held, platform unknown", true, null, {
+      renew: { code: RENEWAL, reason: "Auto-renew: not on this platform" },
+      expires_at: { code: RENEWAL, reason: "Subscription expires: not on this platform" },
+    }],
+  ])("%s", (_, renewalHeld, platform, want) => {
+    expect(fieldHolds(renewalHeld, platform)).toEqual(want);
+  });
+
+  const held = fieldHolds(true, "fanvue");
+  it.each<[string, SmartField[], string | null]>([
+    ["no rows", [], null],
+    ["free fields only", ["status", "tag"], null],
+    ["the first held field names the reason", ["status", "expires_at", "renew"], "Subscription expires: not on Fanvue"],
+    ["auto-renew alone", ["renew"], "Auto-renew: not on Fanvue"],
+  ])("rulesHold: %s", (_, fields, want) => {
+    expect(rulesHold(fields.map((field) => ({ field })), held)?.reason ?? null).toBe(want);
+  });
+
+  it("nothing held: no row is held", () => {
+    expect(rulesHold([{ field: "renew" }, { field: "expires_at" }], {})).toBeNull();
+  });
+});
+
+describe("failureOf: refusals read as plain prose, code kept apart", () => {
+  const bare = (detail: unknown, status = 501) => new RelayError(status, { detail }, typeof detail === "string" ? detail : "x");
+  it.each<[string, unknown, AccountPlatform | null, { message: string; code: string | null }]>([
+    ["renewal lack on Fanvue", bare(RENEWAL), "fanvue", { message: "Subscription renewal: not on Fanvue", code: RENEWAL }],
+    ["renewal lack on OnlyFans", bare(RENEWAL), "onlyfans", { message: "Subscription renewal: not on this platform", code: RENEWAL }],
+    ["renewal lack, no platform", bare(RENEWAL), null, { message: "Subscription renewal: not on this platform", code: RENEWAL }],
+    ["suffixed lack", bare("platform_lacks:subscribers:paid_start"), null,
+      { message: "subscribers: not on this platform", code: "platform_lacks:subscribers:paid_start" }],
+    ["not built", bare("not_built:subscribers_type"), "onlyfans",
+      { message: "subscribers type: not on this platform", code: "not_built:subscribers_type" }],
+    ["unknown platform", bare("platform_unknown:myfans"), null,
+      { message: "This Creator's platform isn't recognised", code: "platform_unknown:myfans" }],
+    ["route prose on Fansly", bare("smart list rules: not on this platform"), "fansly",
+      { message: "smart list rules: not on Fansly", code: null }],
+    ["plain relay text", bare("smart list not found", 404), "fanvue", { message: "smart list not found", code: null }],
+    ["no detail", new RelayError(500, {}, ""), "fanvue", { message: "relay 500", code: null }],
+    ["a network error", new Error("offline"), "fanvue", { message: "offline", code: null }],
+  ])("%s", (_, err, platform, want) => {
+    expect(failureOf(err, "Preview failed", platform)).toEqual(want);
   });
 });

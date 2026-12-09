@@ -19,6 +19,7 @@ export interface FanInsights {
     reversed_cents: number;
     currency: string | null;
   };
+  total_spend_cents?: number | null;
   ppv_recent: {
     count: number;
     bought: number;

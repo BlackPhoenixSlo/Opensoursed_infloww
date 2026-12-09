@@ -10,6 +10,7 @@ VERDICTS = {
     "fansly": {"promo_reactivate": {"run": "gated:platform_lacks:promotions",
                                     "recheck": "gated:platform_lacks:promotions"}},
     "onlyfans": {"promo_reactivate": {"run": "same", "recheck": "same"}},
+    "fanvue": {"promo_reactivate": {"run": "gated:not_built:promotions", "recheck": "gated:not_built:promotions"}},
     "privacy": {"promo_reactivate": {"run": "gated:platform_lacks:promotions",
                                      "recheck": "gated:platform_lacks:promotions"}},
 }

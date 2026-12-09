@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  botPatch, effectiveFields, fanDrawerFormReducer, INITIAL_FORM, nickPatch, notesPatch, ofNickToPush, tagsPatch, type Action,
-  type FanDrawerForm,
+  botPatch, effectiveFields, fanDrawerFormReducer, INITIAL_FORM, nickPatch, notesPatch, ofNickToPush, tagsPatch,
+  type Action, type FanDrawerForm,
 } from "./fanDrawerForm";
 
 const run = (actions: Action[], from: FanDrawerForm = INITIAL_FORM) => actions.reduce(fanDrawerFormReducer, from);
@@ -32,11 +32,15 @@ describe("fanDrawerFormReducer", () => {
     expect(fanDrawerFormReducer(s, adopt("Ann", "n", "t"))).toBe(s);
   });
 
-  it.each<["nick" | "notes", string]>([
+  it.each<["nick" | "notes", string, string?, string?]>([
     ["nick", "Saved locally, but OnlyFans rejected the nickname change — it may revert on the next sync."],
     ["notes", "Saved locally, but OnlyFans rejected the note change — it may revert on the next sync."],
-  ])("ofWriteFailed %s sets its error; clearError clears it", (field, text) => {
-    const failed = run([{ type: "ofWriteFailed", field }]);
+    ["nick", "Saved locally, but Fanvue rejected the nickname change — it may revert on the next sync.", "Fanvue"],
+    ["notes", "This fan's Fanvue note already holds our team-notes block twice. Fix it on Fanvue, then save again.", "Fanvue", "note_block_twice"],
+    ["nick", "Saved locally, but Fanvue rejected the nickname change — it may revert on the next sync.", "Fanvue", "note_block_twice"],
+    ["notes", "Saved locally, but Fanvue rejected the note change — it may revert on the next sync.", "Fanvue", "other"],
+  ])("ofWriteFailed %s sets its error; clearError clears it", (field, text, site, code) => {
+    const failed = run([{ type: "ofWriteFailed", field, site, code }]);
     expect(failed.ofWriteError).toBe(text);
     expect(fanDrawerFormReducer(failed, { type: "clearError" }).ofWriteError).toBeNull();
   });
@@ -103,7 +107,7 @@ describe("bot nickname", () => {
     expect(botPatch(bot, saved, "", "onlyfans", false)).toEqual(want);
   });
 
-  it.each([
+  it.each<[string, Parameters<typeof botPatch>[3], boolean, ReturnType<typeof botPatch>]>([
     ["", "onlyfans", true, { nickname_for_bot: "T-man", custom_nickname_if_empty: "T-man" }],
     ["", "onlyfans", false, { nickname_for_bot: "T-man" }],
     ["", "fansly", true, { nickname_for_bot: "T-man" }],

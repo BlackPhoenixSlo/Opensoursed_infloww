@@ -60,6 +60,9 @@ def counter_of(event: Any) -> int | None:
 
 
 
+# A Shim re-sends a frame whose row never committed: its receipt side effects ran with the first delivery.
+REPLAY = "__replay"
+
 QUEUE_RING_MAX = 32
 # Only the FINISH frame's total is trustworthy: the first update carries -1.
 QUEUE_MIN_RECIPIENTS = 5

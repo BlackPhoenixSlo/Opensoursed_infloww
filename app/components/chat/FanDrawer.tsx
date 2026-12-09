@@ -1,7 +1,7 @@
 "use client";
 
 
-import { Fragment, useCallback, useEffect, useId, useMemo, useReducer, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useId, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
 import { useFan } from "@/hooks/useFan";
@@ -13,7 +13,12 @@ import { useFanActivity } from "@/hooks/useLastPurchases";
 import { useFanPpvHistory } from "@/hooks/useFanPpvHistory";
 import { useFanChatMedia } from "@/hooks/useFanChatMedia";
 import { useAccountPlatform, useCan } from "@/hooks/useCan";
+import { errorCode } from "@/lib/refusalText";
+import { DEFAULT_PLATFORM, PLATFORM_NAME, platformRow } from "@/lib/platform";
 import { useFanInsights } from "@/hooks/useFanInsights";
+import { useFanSpendEntry } from "@/hooks/useFanSpend";
+import { findFanChatRow } from "@/hooks/useInboxRealtime";
+import { fmtCents } from "@/lib/messageFormat";
 import { currencySign, fmtPrice, minorDigits, money } from "@/lib/format";
 import { relay, SALARY_FREQUENCIES, type OFChatItem } from "@/lib/relay";
 import { proxyImage } from "@/lib/mediaUrl";
@@ -26,11 +31,12 @@ import { cn, fmtRelTime, interpretSubStatus } from "@/lib/utils";
 import { fanName, fanSources } from "@/lib/fanName";
 import { FanOnlineDot } from "./OnlineDot";
 import { PersonaClaims } from "./PersonaClaims";
-import { storedSpendCents } from "./totalSpend";
+import { drawerSpend, storedSpendCents } from "./totalSpend";
 import { useInsightsBlocks, type InsightsBlockId } from "./useInsightsBlocks";
 import { type PickedTemplate } from "./TemplatePicker";
 import {
-  botPatch, effectiveFields, fanDrawerFormReducer, INITIAL_FORM, nickPatch, notesPatch, ofNickToPush, tagsPatch,
+  botPatch, effectiveFields, fanDrawerFormReducer, INITIAL_FORM, nickPatch, notesPatch, ofNickToPush,
+  tagsPatch,
 } from "./fanDrawerForm";
 import {
   fmtSummDollars, ledgerHasMore, PPV_LEDGER_MAX, PPV_WINDOW, ppvStats, ppvTimeline, salesSummary,
@@ -46,7 +52,7 @@ import {
 } from "./FanDrawerParts";
 
 export function FanDrawer({
-  open, onClose, accountId, fanId, chat,
+  open, onClose, accountId, fanId, chat, name,
   pinned = false,
   onComposeWith,
   focusNotesRequest,
@@ -57,6 +63,7 @@ export function FanDrawer({
   accountId: string;
   fanId: FanId;
   chat: OFChatItem;
+  name?: string;
   pinned?: boolean;
   onComposeWith?: (t: PickedTemplate) => void;
   focusNotesRequest?: number;
@@ -131,6 +138,13 @@ export function FanDrawer({
   const [tab, setTab] = useState<InsightsTab>("insights");
   const { open: addOpen, setOpen: setAddOpen, ref: addRef } = useOutsideClose();
   const platform = useAccountPlatform(accountId);
+  const site = PLATFORM_NAME[platform ?? DEFAULT_PLATFORM];
+  const spendFromLedger = platformRow(platform)?.spendFromLedger ?? false;
+  const ledgerEntry = useFanSpendEntry(accountId, fanId, open && spendFromLedger).data;
+  const subscribeChats = useCallback((cb: () => void) => qc.getQueryCache().subscribe(cb), [qc]);
+  const listHandle = useSyncExternalStore(
+    subscribeChats, () => findFanChatRow(qc, accountId, fanId)?.withUser.username || null, () => null,
+  );
   const blocks = useInsightsBlocks(canMedia ? null : "unsoldPpvs");
   const drag = useReorder(blocks.shown, blocks.reorder, (id) => id);
   const uid = useId();
@@ -185,7 +199,7 @@ export function FanDrawer({
 
   if (!open) return null;
 
-  const displayName = fanName(fanSources(chat.withUser, profile, fan), fanId);
+  const displayName = fanName([...fanSources(chat.withUser, profile, fan), { name }], fanId);
 
   // OF signs CDN URLs for the account's egress IP: go through the relay's /img
   const avatar = proxyImage(chat.withUser.avatar || fan?.avatar_url, accountId) || null;
@@ -196,15 +210,20 @@ export function FanDrawer({
     sub?.expiredAt ?? null,
   );
   const fanLists = (ofUserQ.data?.listsStates ?? []).filter((l) => l.hasUser && l.name);
-  // Max of three: OF's totalSumm briefly reads 0; the recent and stored fallbacks keep known spend showing.
-  const spendCents = Math.max(
-    typeof sub?.totalSumm === "number" ? Math.round(sub.totalSumm * 100) : 0,
-    recentSpend,
-    storedSpendCents(fan),
-  );
+  // Largest wins: OF's totalSumm briefly reads 0; the recent and stored fallbacks keep known spend showing; insights carries Fanvue's banked total, fresher than the 24 h fan record.
+  const { cents: spendCents, last: ledgerLast } = drawerSpend(spendFromLedger, {
+    ofTotalDollars: sub?.totalSumm,
+    recentCents: recentSpend,
+    storedCents: storedSpendCents(fan),
+    insightsCents: insights?.total_spend_cents,
+    recentLast: null,
+    ledgerLast: ledgerEntry?.last_purchase_at,
+  });
+  const handle = chat.withUser.username || listHandle || fan?.of_username;
   const summ = ppvHistoryQ.data?.summary;
-  const spendText = totalSpendText(spendCents, summ, currency);
+  const spendText = spendFromLedger ? (spendCents ? fmtCents(spendCents) : "—") : totalSpendText(spendCents, summ, currency);
   const lastSpend = summ?.last ?? null;
+  const lastSpendAt = spendFromLedger ? ledgerLast : lastSpend?.at;
   const lastSpendDetail = spendDetail(lastSpend, currency, "amount");
   const highestSpend = summ?.highest ?? null;
   const tipAvg = tipAvgCents(summ);
@@ -262,6 +281,7 @@ export function FanDrawer({
       <InsightsBlock
         card={card("spending")}
         title={BLOCK_TITLE.spending}
+        titleNote={displayName}
         trail={
           <>
             <hr className={RULE} />
@@ -289,7 +309,7 @@ export function FanDrawer({
               <div className={cn(MP.insights.spendSplit, "border-border min-w-0")}>
                 <dt className={cn(MP.insights.spendLabel, "text-fg-dim")}>Last spend</dt>
                 <dd>
-                  <span className={cn(MP.insights.spendSub, "block")}>{fmtRelTime(lastSpend?.at)}</span>
+                  <span className={cn(MP.insights.spendSub, "block")}>{fmtRelTime(lastSpendAt)}</span>
                   {lastSpendDetail && (
                     <span className={cn(MP.insights.metricAvg, "block text-fg-dim truncate")}>{lastSpendDetail}</span>
                   )}
@@ -304,7 +324,7 @@ export function FanDrawer({
           term="PPV"
           value={
             <>
-              <span className={MP.insights.metricValue}>{fmtSummDollars(sub?.messagesSumm, summ?.messages_cents, currency)}</span> Total
+              <span className={MP.insights.metricValue}>{fmtSummDollars(spendFromLedger ? undefined : sub?.messagesSumm, summ?.messages_cents, currency)}</span> Total
               <br />
               <span className={cn(MP.insights.metricAvg, "text-fg-dim")}>{summ?.count ? money(summ.avg_cents, currency) : "—"} Avg</span>
             </>
@@ -314,7 +334,7 @@ export function FanDrawer({
           term="Tip"
           value={
             <>
-              <span className={MP.insights.metricValue}>{fmtSummDollars(sub?.tipsSumm, summ?.tips_cents, currency)}</span> Total
+              <span className={MP.insights.metricValue}>{fmtSummDollars(spendFromLedger ? undefined : sub?.tipsSumm, summ?.tips_cents, currency)}</span> Total
               <br />
               <span className={cn(MP.insights.metricAvg, "text-fg-dim")}>{tipAvg != null ? money(tipAvg, currency) : "—"} Avg</span>
             </>
@@ -389,7 +409,7 @@ export function FanDrawer({
           term={
             <>
               <label htmlFor={`${uid}-nickname`}>Nickname</label>
-              <InfoIcon title="Synced with OnlyFans. Saving updates OF's per-fan custom name and our local mirror." />
+              <InfoIcon title={`Synced with ${site}. Saving updates ${site}'s per-fan custom name and our local mirror.`} />
             </>
           }
           value={
@@ -399,6 +419,7 @@ export function FanDrawer({
                 id={`${uid}-nickname`}
                 type="text"
                 value={form.nick}
+                maxLength={platformRow(platform)?.nicknameMax}
                 onChange={(e) => dispatch({ type: "edit", field: "nick", value: e.target.value })}
                 onFocus={refreshBeforeEdit}
                 onBlur={() => {
@@ -408,7 +429,7 @@ export function FanDrawer({
                   update.mutate(patch);
                   void writeOFCustomName(accountId, fanId, patch.custom_nickname ?? "").catch((err) => {
                     console.warn("[fan-drawer] OF custom-name write failed", err);
-                    dispatch({ type: "ofWriteFailed", field: "nick" });
+                    dispatch({ type: "ofWriteFailed", field: "nick", site });
                   });
                 }}
                 placeholder={chat.withUser.name ?? fan.of_display_name ?? ""}
@@ -590,7 +611,7 @@ export function FanDrawer({
           <textarea
             ref={notesRef}
             aria-label="Fan notes"
-            title="Synced with OnlyFans' private note. Anything the AI should know later goes here."
+            title={`Synced with ${site}'s private note. Anything the AI should know later goes here.`}
             value={form.notes}
             onChange={(e) => dispatch({ type: "edit", field: "notes", value: e.target.value })}
             onFocus={refreshBeforeEdit}
@@ -601,7 +622,7 @@ export function FanDrawer({
               update.mutate(patch);
               void writeOFNotice(accountId, fanId, form.notes).catch((err) => {
                 console.warn("[fan-drawer] OF notice write failed", err);
-                dispatch({ type: "ofWriteFailed", field: "notes" });
+                dispatch({ type: "ofWriteFailed", field: "notes", site, code: errorCode(err) ?? undefined });
               });
             }}
             placeholder={`loves bondage, German, paid ${currencyPrefix}500 last week…`}
@@ -636,11 +657,11 @@ export function FanDrawer({
             </div>
             <div className="min-w-0 flex-1">
               <div className="text-sm font-semibold truncate">{displayName}</div>
-              <div className={cn(MP.ours.FanDrawer.extrasHandle, "text-fg-dim truncate")}>
-                @{chat.withUser.username || fan.of_username || fanId}
-              </div>
+              {handle && (
+                <div className={cn(MP.ours.FanDrawer.extrasHandle, "text-fg-dim truncate")}>@{handle}</div>
+              )}
               <div className={cn(MP.ours.FanDrawer.extrasMeta, "text-fg-dim")}>
-                {accountLabel} · id {fanId}
+                {accountLabel}{platformRow(platform)?.aliasFanIds ? null : ` · id ${fanId}`}
               </div>
             </div>
           </div>

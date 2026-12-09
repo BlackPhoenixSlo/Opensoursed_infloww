@@ -46,7 +46,13 @@ def peek(account_id: str) -> OFClient | None:
 
 # `only`: evict only while the pool still holds that exact client, so a failure on an already-replaced client can't retire the fresh one. `is None`, not truthiness: a falsy typo must not dump every account's client.
 # Under _LOCK: a build that read the old proxy before a registry write would otherwise land after the pop and pin the old route.
-def evict(account_id: str | None = None, *, only: OFClient | None = None) -> bool:
+def evict(account_id: str | None = None, *, only: object | None = None) -> bool:
+    owner = next((b for b in platforms.backends() if only is not None and isinstance(only, b.Shim)), None)
+    if owner is not None:
+        if not owner.drop(account_id, only=only):
+            return False
+        relay_coalesce.forget(account_id)
+        return True
     with _LOCK:
         if account_id is None:
             retired = list(_POOL.values())

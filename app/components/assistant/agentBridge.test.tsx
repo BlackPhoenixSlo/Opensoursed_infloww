@@ -16,7 +16,8 @@ vi.mock("@/hooks/useAccounts", async (importOriginal) => {
 
 import ReadyMadePanel from "@/components/automations/ReadyMadePanel";
 import { relay } from "@/lib/relay";
-import { renderWithProviders } from "@/test-utils";
+import { chatterAccountsQuery } from "@/lib/chatterAccounts";
+import { makeTestQueryClient, renderWithProviders } from "@/test-utils";
 import { AgentBridgeProvider, createAgentBridge, type AgentBridge } from "./agentBridge";
 import { DO_FLOWS, type MassPremadeSlots } from "./doFlows";
 
@@ -36,7 +37,9 @@ beforeEach(() => {
   get.mockImplementation((path: string) => Promise.resolve(
     path.startsWith("/admin/automation-rules") ? { rules: [] } : path.startsWith("/admin/stats/automation-runs") ? { runs: [] } : {}));
   post.mockResolvedValue({ id: 9 });
-  renderWithProviders(<AgentBridgeProvider bridge={bridge}><ReadyMadePanel only="mass_premade" /></AgentBridgeProvider>);
+  const client = makeTestQueryClient();
+  client.setQueryData(chatterAccountsQuery.queryKey, [{ account_id: "acc-a", nickname: "Creator A", platform: "onlyfans" }]);
+  renderWithProviders(<AgentBridgeProvider bridge={bridge}><ReadyMadePanel only="mass_premade" /></AgentBridgeProvider>, client);
 });
 afterEach(() => {
   cleanup();

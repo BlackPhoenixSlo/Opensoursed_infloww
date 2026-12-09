@@ -3,16 +3,26 @@ import { copyPlatformName, type Platform } from "@/lib/platform";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createElement } from "react";
-import { afterEach, describe, expect, it, vi, type Mock } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 
 vi.mock("@/lib/relay", async (importOriginal) => {
   const mod = await importOriginal<typeof import("@/lib/relay")>();
   return { ...mod, relay: { ...mod.relay, get: vi.fn(), put: vi.fn() } };
 });
 
+const platformOf = vi.hoisted(() => ({ current: "onlyfans" as string | null }));
+vi.mock("@/hooks/useCan", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/hooks/useCan")>(),
+  useAccountPlatform: () => platformOf.current,
+}));
+
 import { relay } from "@/lib/relay";
 
+import type { LifecycleKind } from "@/hooks/useLifecycleMessageConfig";
+
+import { DelayedWelcomeEditor } from "./DelayedWelcomeEditor";
 import LifecycleMessageEditor from "./LifecycleMessageEditor";
+import PurchaseFollowupEditor from "./PurchaseFollowupEditor";
 import { badDelay, cleanFollowUps } from "./lifecycleForm";
 
 const WEEK = 7 * 24 * 60;
@@ -64,24 +74,36 @@ describe("LifecycleMessageEditor feeds the GET refusal into the switch", () => {
   const get = relay.get as unknown as Mock;
   const put = relay.put as unknown as Mock;
   const EXTRAS = { media_ids: [], price_cents: 0, starts_at: null, ends_at: null, unsend_minutes: 0, frequency: "once" };
-  const config = (enabled: boolean) => ({ enabled, text: "hi", hours: 24, messages: [], ...EXTRAS });
-  const serve = (enabled: boolean, refusal: string | null, buyers: object = { window_days: 7, buyers: [] }) => get.mockImplementation((p: string) => {
+  const config = (enabled: boolean, discounted = false) => ({ enabled, text: "hi", hours: 24,
+    messages: discounted ? [{ variants: ["hi"], follow_ups: [], discount: { percent: 10, months: 1 } }] : [], ...EXTRAS });
+  const serve = (enabled: boolean, refusal: string | null, discounted = false, buyers: object = { window_days: 7, buyers: [] }) => get.mockImplementation((p: string) => {
     if (p.startsWith("/admin/lifecycle-message-config/buyers")) return Promise.resolve(buyers);
     if (p.startsWith("/admin/lifecycle-message-config")) {
-      return Promise.resolve({ account_id: "acc", kind: "expiry_message", config: config(enabled), defaults: config(false), refusal });
+      return Promise.resolve({ account_id: "acc", kind: "expiry_message", config: config(enabled, discounted), defaults: config(false), refusal });
     }
     return Promise.resolve({ subscribePrice: 9.99 });
   });
-  const mount = () => render(createElement(QueryClientProvider,
+  const mount = (kind: LifecycleKind = "expiry_message") => render(createElement(QueryClientProvider,
     { client: new QueryClient({ defaultOptions: { queries: { retry: false } } }) },
-    createElement(LifecycleMessageEditor, { accountId: "acc", kind: "expiry_message", onTouched: () => {} })));
-  afterEach(() => { cleanup(); vi.clearAllMocks(); });
+    createElement(LifecycleMessageEditor, { accountId: "acc", kind, onTouched: () => {} })));
+  afterEach(() => { cleanup(); vi.clearAllMocks(); platformOf.current = "onlyfans"; });
 
   it("Fansly, off: the switch is disabled with not on this platform", async () => {
     serve(false, "platform_lacks:renewal_state");
     mount();
     expect(await screen.findByText("Nearing expiry: not on this platform")).toBeTruthy();
     expect((screen.getByRole("switch", { name: "On" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it.each<[string, boolean, string | null, boolean]>([
+    ["refused, off: the discount switch is greyed", false, "platform_lacks:renewal_state", true],
+    ["refused, stored on: it can still be switched off", true, "platform_lacks:renewal_state", false],
+    ["no refusal: the discount switch is live", false, null, false],
+  ])("%s", async (_, discounted, refusal, disabled) => {
+    serve(false, refusal, discounted);
+    mount();
+    const sw = await screen.findByRole("switch", { name: "Give a renewal discount of" }) as HTMLButtonElement;
+    expect(sw.disabled).toBe(disabled);
   });
 
   it("Fansly, stored on: switched off it saves off", async () => {
@@ -100,7 +122,7 @@ describe("LifecycleMessageEditor feeds the GET refusal into the switch", () => {
   it("Buyers: a EUR Creator's spend reads in EUR", async () => {
     const buyer = { fan_id: 1, username: "f", name: "Fan", message: 1, sent_at: "2026-11-01T00:00:00",
       spent_cents: 20011, purchases: 1, last_purchase_at: "2026-11-02T00:00:00" };
-    serve(false, null, { window_days: 7, buyers: [buyer], currency: "EUR" });
+    serve(false, null, false, { window_days: 7, buyers: [buyer], currency: "EUR" });
     mount();
     expect(await screen.findByText("€200.11")).toBeTruthy();
   });
@@ -111,6 +133,78 @@ describe("LifecycleMessageEditor feeds the GET refusal into the switch", () => {
     const sw = await screen.findByRole("switch", { name: "On" }) as HTMLButtonElement;
     expect(sw.disabled).toBe(false);
     expect(screen.queryByText(/not on this platform/)).toBeNull();
+  });
+
+  const NOTICE = /this one skips for that fan/;
+
+  it("Fanvue, native trigger: the notice shows and the switch still turns on and saves", async () => {
+    platformOf.current = "fanvue";
+    serve(false, null);
+    put.mockResolvedValue({});
+    mount();
+    expect(await screen.findByRole("status")).toHaveProperty("textContent",
+      "If Fanvue's own expiry message is on, this one skips for that fan.");
+    const sw = screen.getByRole("switch", { name: "On" }) as HTMLButtonElement;
+    expect(sw.disabled).toBe(false);
+    fireEvent.click(sw);
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Save" })); });
+    await waitFor(() => expect(put).toHaveBeenCalledTimes(1));
+    expect(put.mock.calls[0][1]).toMatchObject({ kind: "expiry_message", config: { enabled: true } });
+  });
+
+  it("Fanvue, native trigger with a platform refusal: no notice beside the refused switch", async () => {
+    platformOf.current = "fanvue";
+    serve(false, "platform_lacks:renewal_state");
+    mount();
+    await screen.findByText("Nearing expiry: not on Fanvue");
+    expect(screen.queryByText(NOTICE)).toBeNull();
+  });
+
+  it("Fanvue, trigger with no native answer (expired): no notice", async () => {
+    platformOf.current = "fanvue";
+    serve(false, null);
+    mount("expired_message");
+    await screen.findByRole("switch", { name: "On" });
+    expect(screen.queryByText(NOTICE)).toBeNull();
+  });
+
+  it("OnlyFans, native-on-Fanvue trigger: no notice", async () => {
+    serve(false, null);
+    mount();
+    await screen.findByRole("switch", { name: "On" });
+    expect(screen.queryByText(NOTICE)).toBeNull();
+  });
+});
+
+describe("the purchase editor shows the notice; the welcome editor keeps only its own refusal", () => {
+  const get = relay.get as unknown as Mock;
+  const EXTRAS = { media_ids: [], price_cents: 0, starts_at: null, ends_at: null, unsend_minutes: 0 };
+  beforeEach(() => get.mockImplementation((p: unknown) => {
+    if (typeof p !== "string") return Promise.resolve({});
+    if (p.startsWith("/admin/automation-rules")) return Promise.resolve({ rules: [] });
+    if (p.startsWith("/admin/purchase-followup-config")) {
+      const c = { enabled: false, text: "Thanks", ...EXTRAS, frequency: "every", delay_range: [1, 3] };
+      return Promise.resolve({ account_id: "acc", defaults: c, config: c });
+    }
+    return Promise.resolve({});
+  }));
+  const mount = (el: ReturnType<typeof createElement>) => render(createElement(QueryClientProvider,
+    { client: new QueryClient({ defaultOptions: { queries: { retry: false } } }) }, el));
+  afterEach(() => { cleanup(); vi.clearAllMocks(); platformOf.current = "onlyfans"; });
+
+  it.each([
+    ["fanvue", 1, "If Fanvue's own purchase message is on, this one skips for that fan."],
+    ["onlyfans", 0, null],
+  ] as const)("%s", async (platform, welcome, purchase) => {
+    platformOf.current = platform;
+    mount(createElement(DelayedWelcomeEditor, { accountId: "acc", onTouched: () => {} }));
+    await screen.findByRole("switch", { name: "Enabled" });
+    expect(screen.queryAllByText(/own welcome message is on, this one skips/)).toHaveLength(welcome);
+    expect(screen.queryByRole("status")).toBeNull();
+    cleanup();
+    mount(createElement(PurchaseFollowupEditor, { accountId: "acc", onTouched: () => {} }));
+    await screen.findByRole("button", { name: "Save" });
+    expect(screen.queryByRole("status")?.textContent ?? null).toBe(purchase);
   });
 });
 

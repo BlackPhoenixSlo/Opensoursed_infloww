@@ -137,9 +137,10 @@ def case_route_forwards_every_field():
     async def _not_paid(_req, _price):
         return None
 
-    orig = server._get_client, server._refuse_paid_post_on_paid_page
+    orig = server._get_client, server._refuse_paid_post_on_paid_page, server._resolve_account_id
     server._get_client = lambda: _Fake()
     server._refuse_paid_post_on_paid_page = _not_paid
+    server._resolve_account_id = lambda _req: "8803301"
     try:
         body = server._CreatePostBody(
             text="Synthetic post", save_for_later=True, expire_days=3,
@@ -147,7 +148,7 @@ def case_route_forwards_every_field():
             voting_due=7, voting_correct_index=1, label_ids=[11])
         out = asyncio.run(server.of_create_post(None, body))
     finally:
-        server._get_client, server._refuse_paid_post_on_paid_page = orig
+        server._get_client, server._refuse_paid_post_on_paid_page, server._resolve_account_id = orig
     assert out == {"id": 9}, out
     kw, = calls
     want = {"save_for_later": True, "expire_days": 3, "fund_raising_target": 25,

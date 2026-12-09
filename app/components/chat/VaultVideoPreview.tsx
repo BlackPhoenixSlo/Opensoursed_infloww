@@ -39,13 +39,13 @@ export function isDrmOnlyVideo(m: VaultMedia): boolean {
   return isDrmVideo(m) && !progressiveVideoSrc(m);
 }
 
-type VaultVideoPreviewProps = { media: VaultMedia; accountId: string | null; onClose: () => void };
+type VaultVideoPreviewProps = { media: VaultMedia; accountId: string | null; onClose: () => void; control?: string };
 
 export function VaultVideoPreview(props: VaultVideoPreviewProps) {
   return <VaultVideoPreviewPlayer key={`${props.accountId}:${props.media.id}`} {...props} />;
 }
 
-function VaultVideoPreviewPlayer({ media, accountId, onClose }: VaultVideoPreviewProps) {
+function VaultVideoPreviewPlayer({ media, accountId, onClose, control }: VaultVideoPreviewProps) {
   const rawSrc = progressiveVideoSrc(media);
   const drmOnly = isDrmOnlyVideo(media);
   const drmFrames = videoPosterFrames(media);
@@ -88,7 +88,7 @@ function VaultVideoPreviewPlayer({ media, accountId, onClose }: VaultVideoPrevie
   const showError = !videoProps.src;
   return (
     // `fixed`, not `absolute`: reused outside the picker's portal (/vault), where absolute sizes to the wrong ancestor.
-    <div ref={boxRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Video preview" className="fixed inset-0 z-50 flex items-center justify-center">
+    <div ref={boxRef} data-oi-control={control} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Video preview" className="fixed inset-0 z-50 flex items-center justify-center">
       <button
         type="button"
         aria-label="Close preview"

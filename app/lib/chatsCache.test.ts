@@ -4,7 +4,7 @@ import { QueryClient } from "@tanstack/react-query";
 import {
   applyReadFlip, applyReply, badgeUnreadView, bumpAfterSend, bumpChatPages, commitChatPages, completeUnreadView, decodeChatsKey,
   fanRowMatcher, freshestFanRow, isUnreadList, JOURNAL_MS, preserveChatRows, patchChatCaches, keyHoldsAccount, viewAdmits, UNREAD_VIEW_MAX_AGE_MS, parseReadFlip, parseReply, parseRestrictFlip, patchFanRows, readElsewhere,
-  applyRestrictFlip, restrictedRow, type ChatPage, type ChatPages, type StampedPage,
+  applyRestrictFlip, restrictedRow, settleSentRow, type ChatPage, type ChatPages, type StampedPage,
   type Reply, type SentMessage,
 } from "@/lib/chatsCache";
 import type { FanId } from "@/lib/fanId";
@@ -163,6 +163,34 @@ describe("bumpAfterSend", () => {
     const out = bumpAfterSend(UNF, data([old]), "a1", 9, msg, now);
     const lm = out.pages[0].rows[0].lastMessage!;
     expect(lm).toEqual({ id: 5, text: "hi", fromUser: { id: "a1", name: "Me" }, createdAt: now, mediaCount: 0, isFree: true, price: 0 });
+  });
+});
+
+describe("settleSentRow", () => {
+  const msg: SentMessage = { fromUserId: "a1", fromUserName: "Me", text: "hi", mediaCount: 0, price: 0, tempId: -7 };
+  const now = "2026-10-30T00:00:00.000Z";
+  const UNF = ["chats", "model", "a1", null, null, null, 30];
+  const bumped = () => bumpAfterSend(UNF, { pages: pagesOf([row("a1", 9, 5)]), pageParams: [0] }, "a1", 9, msg, now);
+  const lm = (d: ChatPages) => d.pages[0].rows[0].lastMessage!;
+
+  it("an optimistic bump is pending until the relay answers", () => {
+    expect(lm(bumped())).toMatchObject({ id: 5, _tempId: -7, _sendState: "pending" });
+  });
+  it.each([
+    ["refused: marked failed, text kept", "failed", { id: 5, text: "hi", _tempId: -7, _sendState: "failed" }],
+    ["sent: takes the real id, send state dropped", { id: 88 }, { id: 88, text: "hi" }],
+    ["reconciled without receipt: state dropped, id kept", { id: null }, { id: 5, text: "hi" }],
+  ] as const)("%s", (_n, outcome, want) => {
+    const out = lm(settleSentRow(bumped(), "a1", 9, -7, outcome as never));
+    expect(out).toMatchObject(want);
+    if (outcome !== "failed") expect(out).not.toHaveProperty("_sendState");
+  });
+  it.each([
+    ["another send's temp id", -8, 9],
+    ["another fan", -7, 10],
+  ])("%s: untouched", (_n, tempId, fanId) => {
+    const d = bumped();
+    expect(settleSentRow(d, "a1", fanId, tempId, "failed")).toBe(d);
   });
 });
 

@@ -3,13 +3,18 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 
 import { resolveSmartLists } from "@/hooks/useSmartLists";
 import { newOpId } from "@/lib/opId";
+import { PLATFORM_NAME } from "@/lib/platformTable";
 import { relay } from "@/lib/relay";
 import { recordSchedule } from "@/lib/scheduleHistory";
+import { plainReason } from "@/lib/sendFailure";
 
 import { massFanOutRound } from "./massFanOut";
 import {
   buildMassBody, gifOnlyForm, type GifFailure, type MassAction, type MassForm, type MassResolved,
 } from "./massMessageReducer";
+
+const listGap = (platform: string) =>
+  `${platform} won't let us read one of the lists you picked, so nothing was sent. Pick other lists and try again.`;
 
 export function useMassSend({
   form, dispatch, online, invalid, employeeId, onClose, isEligible,
@@ -31,7 +36,13 @@ export function useMassSend({
       "/api/of/v2/messages/queue",
       body,
       { accountId: forAccountId, employeeId, opId, opPart },
-    );
+    ).catch((e: unknown) => {
+      if (!(e instanceof Error)) throw e;
+      const platform = PLATFORM_NAME[form.platform];
+      e.message = e.message === "platform_lacks:dynamic_lists"
+        ? listGap(platform) : plainReason(e.message, undefined, platform) ?? e.message;
+      throw e;
+    });
     if (schedule) recordSchedule(forAccountId, schedule);
     return resp;
   }

@@ -1,0 +1,1297 @@
+{
+  "GET /admin/fans/{creator}/spend-batch + /admin/fans/{creator}/{fan}/insights ($20 banked pending)": {
+    "insights spend_30d_cents": 2000,
+    "insights total_spend_cents": 2000,
+    "spend-batch spend_cents": 2000
+  },
+  "GET /admin/fans/{creator}/spend-batch + /admin/fans/{creator}/{fan}/insights (nothing banked)": {
+    "insights spend_30d_cents": 0,
+    "insights total_spend_cents": null,
+    "spend-batch spend_cents": null
+  },
+  "GET /api/of/v2/chats/folders?limit=50": {
+    "hasMore": false,
+    "list": [
+      {
+        "canAddUsers": true,
+        "canDelete": true,
+        "canManageUsers": true,
+        "canPinnedToChat": false,
+        "canUpdate": true,
+        "id": 100000000000011,
+        "isPinnedToChat": false,
+        "name": "VIP whales",
+        "type": "custom",
+        "usersCount": 2
+      },
+      {
+        "canAddUsers": true,
+        "canDelete": true,
+        "canManageUsers": true,
+        "canPinnedToChat": false,
+        "canUpdate": true,
+        "id": 100000000000013,
+        "isPinnedToChat": false,
+        "name": "Do not message",
+        "type": "custom",
+        "usersCount": 1
+      }
+    ]
+  },
+  "GET /api/of/v2/chats/{chat_id}": {
+    "hasUnreadMessages": true,
+    "isMutedNotifications": false,
+    "lastMessage": {
+      "createdAt": "2026-11-20T10:03:00.000Z",
+      "fromUser": {
+        "id": "00000000-0000-4000-8000-000a00000001"
+      },
+      "id": 1795168980000500,
+      "isFree": true,
+      "isFromQueue": true,
+      "mediaCount": 0,
+      "price": 0,
+      "text": "broadcast 63"
+    },
+    "unreadMessagesCount": 36,
+    "withUser": {
+      "avatar": null,
+      "id": 100000000000001,
+      "isOnline": false,
+      "name": "Orchid Wanderer",
+      "username": "orchid_fan"
+    }
+  },
+  "GET /api/of/v2/chats/{chat_id}/media?from_user={creator}": {
+    "hasMore": false,
+    "list": [
+      {
+        "createdAt": "2026-11-20T10:00:00.000Z",
+        "fromUser": {
+          "id": "00000000-0000-4000-8000-000a00000001"
+        },
+        "id": 1795168800000500,
+        "isFree": false,
+        "isOpened": true,
+        "media": [
+          {
+            "files": {
+              "full": {
+                "url": "https://media.fanvue.com/fake/2.jpg"
+              },
+              "preview": {
+                "url": "https://media.fanvue.com/fake/2.jpg"
+              },
+              "squarePreview": {
+                "url": "https://media.fanvue.com/fake/2.jpg"
+              },
+              "thumb": {
+                "url": "https://media.fanvue.com/fake/2.jpg"
+              }
+            },
+            "id": 100000000000003,
+            "type": "photo"
+          },
+          {
+            "files": {
+              "full": {
+                "url": "https://media.fanvue.com/fake/1.jpg"
+              },
+              "preview": {
+                "url": "https://media.fanvue.com/fake/1.jpg"
+              },
+              "squarePreview": {
+                "url": "https://media.fanvue.com/fake/1.jpg"
+              },
+              "thumb": {
+                "url": "https://media.fanvue.com/fake/1.jpg"
+              }
+            },
+            "id": 100000000000004,
+            "type": "photo"
+          }
+        ],
+        "mediaCount": 2,
+        "price": 15.0,
+        "text": ""
+      }
+    ],
+    "nextLastId": null
+  },
+  "GET /api/of/v2/chats/{chat_id}/messages?limit=10&before_id": {
+    "hasMore": true,
+    "list": [
+      {
+        "createdAt": "2026-11-20T09:54:00.000Z",
+        "fromUser": {
+          "id": 100000000000001,
+          "username": "orchid_fan"
+        },
+        "id": 1795168440000499,
+        "isFree": true,
+        "isFromQueue": false,
+        "isOpened": true,
+        "isTip": false,
+        "media": [],
+        "mediaCount": 0,
+        "previews": [],
+        "price": 0,
+        "text": "message 53"
+      },
+      {
+        "createdAt": "2026-11-20T09:52:00.000Z",
+        "fromUser": {
+          "id": 100000000000001,
+          "username": "orchid_fan"
+        },
+        "id": 1795168320000500,
+        "isFree": true,
+        "isFromQueue": false,
+        "isOpened": true,
+        "isTip": false,
+        "media": [],
+        "mediaCount": 0,
+        "previews": [],
+        "price": 0,
+        "text": "message 52"
+      },
+      {
+        "createdAt": "2026-11-20T09:51:00.000Z",
+        "fromUser": {
+          "id": "00000000-0000-4000-8000-000a00000001",
+          "username": "nova_rae"
+        },
+        "id": 1795168260000500,
+        "isFree": true,
+        "isFromQueue": false,
+        "isOpened": true,
+        "isTip": false,
+        "media": [],
+        "mediaCount": 0,
+        "previews": [],
+        "price": 0,
+        "text": "message 51"
+      },
+      {
+        "createdAt": "2026-11-20T09:50:00.000Z",
+        "fromUser": {
+          "id": 100000000000001,
+          "username": "orchid_fan"
+        },
+        "id": 1795168200000500,
+        "isFree": true,
+        "isFromQueue": false,
+        "isOpened": true,
+        "isTip": false,
+        "media": [],
+        "mediaCount": 0,
+        "previews": [],
+        "price": 0,
+        "text": "message 50"
+      },
+      {
+        "createdAt": "2026-11-20T09:49:00.000Z",
+        "fromUser": {
+          "id": "00000000-0000-4000-8000-000a00000001",
+          "username": "nova_rae"
+        },
+        "id": 1795168140000500,
+        "isFree": true,
+        "isFromQueue": true,
+        "isOpened": true,
+        "isTip": false,
+        "media": [],
+        "mediaCount": 0,
+        "previews": [],
+        "price": 0,
+        "text": "broadcast 49"
+      },
+      {
+        "createdAt": "2026-11-20T09:48:00.000Z",
+        "fromUser": {
+          "id": "00000000-0000-4000-8000-000a00000001",
+          "username": "nova_rae"
+        },
+        "id": 1795168080000500,
+        "isFree": true,
+        "isFromQueue": false,
+        "isOpened": true,
+        "isTip": false,
+        "media": [],
+        "mediaCount": 0,
+        "previews": [],
+        "price": 0,
+        "text": "message 48"
+      },
+      {
+        "createdAt": "2026-11-20T09:47:00.000Z",
+        "fromUser": {
+          "id": 100000000000001,
+          "username": "orchid_fan"
+        },
+        "id": 1795168020000500,
+        "isFree": true,
+        "isFromQueue": false,
+        "isOpened": true,
+        "isTip": false,
+        "media": [],
+        "mediaCount": 0,
+        "previews": [],
+        "price": 0,
+        "text": "message 47"
+      },
+      {
+        "createdAt": "2026-11-20T09:46:00.000Z",
+        "fromUser": {
+          "id": 100000000000001,
+          "username": "orchid_fan"
+        },
+        "id": 1795167960000500,
+        "isFree": true,
+        "isFromQueue": false,
+        "isOpened": true,
+        "isTip": false,
+        "media": [],
+        "mediaCount": 0,
+        "previews": [],
+        "price": 0,
+        "text": "message 46"
+      },
+      {
+        "createdAt": "2026-11-20T09:45:00.000Z",
+        "fromUser": {
+          "id": "00000000-0000-4000-8000-000a00000001",
+          "username": "nova_rae"
+        },
+        "id": 1795167900000500,
+        "isFree": true,
+        "isFromQueue": false,
+        "isOpened": true,
+        "isTip": false,
+        "media": [],
+        "mediaCount": 0,
+        "previews": [],
+        "price": 0,
+        "text": "message 45"
+      },
+      {
+        "createdAt": "2026-11-20T09:44:00.000Z",
+        "fromUser": {
+          "id": 100000000000001,
+          "username": "orchid_fan"
+        },
+        "id": 1795167840000500,
+        "isFree": true,
+        "isFromQueue": false,
+        "isOpened": true,
+        "isTip": false,
+        "media": [],
+        "mediaCount": 0,
+        "previews": [],
+        "price": 0,
+        "text": "message 44"
+      }
+    ]
+  },
+  "GET /api/of/v2/chats/{chat_id}/messages?limit=10&peek=true": {
+    "hasMore": true,
+    "list": [
+      {
+        "createdAt": "2026-11-20T10:03:00.000Z",
+        "fromUser": {
+          "id": "00000000-0000-4000-8000-000a00000001",
+          "username": "nova_rae"
+        },
+        "id": 1795168980000500,
+        "isFree": true,
+        "isFromQueue": true,
+        "isOpened": true,
+        "isTip": false,
+        "media": [],
+        "mediaCount": 0,
+        "previews": [],
+        "price": 0,
+        "text": "broadcast 63"
+      },
+      {
+        "createdAt": "2026-11-20T10:02:00.000Z",
+        "fromUser": {
+          "id": 100000000000001,
+          "username": "orchid_fan"
+        },
+        "id": 1795168920000500,
+        "isFree": true,
+        "isFromQueue": false,
+        "isOpened": true,
+        "isTip": false,
+        "media": [],
+        "mediaCount": 0,
+        "previews": [],
+        "price": 0,
+        "text": "message 62"
+      },
+      {
+        "createdAt": "2026-11-20T10:01:00.000Z",
+        "fromUser": {
+          "id": 100000000000001,
+          "username": "orchid_fan"
+        },
+        "id": 1795168860000500,
+        "isFree": true,
+        "isFromQueue": false,
+        "isOpened": true,
+        "isTip": false,
+        "media": [
+          {
+            "files": {
+              "full": {
+                "url": "https://media.fanvue.com/fake/3.jpg"
+              },
+              "preview": {
+                "url": "https://media.fanvue.com/fake/3.jpg"
+              },
+              "squarePreview": {
+                "url": "https://media.fanvue.com/fake/3.jpg"
+              },
+              "thumb": {
+                "url": "https://media.fanvue.com/fake/3.jpg"
+              }
+            },
+            "height": null,
+            "id": 100000000000002,
+            "type": "photo",
+            "width": null
+          }
+        ],
+        "mediaCount": 1,
+        "previews": [],
+        "price": 0,
+        "text": "message 61"
+      },
+      {
+        "createdAt": "2026-11-20T10:00:00.000Z",
+        "fromUser": {
+          "id": "00000000-0000-4000-8000-000a00000001",
+          "username": "nova_rae"
+        },
+        "id": 1795168800000500,
+        "isFree": true,
+        "isFromQueue": false,
+        "isOpened": true,
+        "isTip": false,
+        "media": [
+          {
+            "files": {
+              "full": {
+                "url": "https://media.fanvue.com/fake/2.jpg"
+              },
+              "preview": {
+                "url": "https://media.fanvue.com/fake/2.jpg"
+              },
+              "squarePreview": {
+                "url": "https://media.fanvue.com/fake/2.jpg"
+              },
+              "thumb": {
+                "url": "https://media.fanvue.com/fake/2.jpg"
+              }
+            },
+            "height": null,
+            "id": 100000000000003,
+            "type": "photo",
+            "width": null
+          },
+          {
+            "files": {
+              "full": {
+                "url": "https://media.fanvue.com/fake/1.jpg"
+              },
+              "preview": {
+                "url": "https://media.fanvue.com/fake/1.jpg"
+              },
+              "squarePreview": {
+                "url": "https://media.fanvue.com/fake/1.jpg"
+              },
+              "thumb": {
+                "url": "https://media.fanvue.com/fake/1.jpg"
+              }
+            },
+            "height": null,
+            "id": 100000000000004,
+            "type": "photo",
+            "width": null
+          }
+        ],
+        "mediaCount": 2,
+        "previews": [],
+        "price": 0,
+        "text": "message 60"
+      },
+      {
+        "createdAt": "2026-11-20T09:59:00.000Z",
+        "fromUser": {
+          "id": 100000000000001,
+          "username": "orchid_fan"
+        },
+        "id": 1795168740000500,
+        "isFree": true,
+        "isFromQueue": false,
+        "isOpened": true,
+        "isTip": false,
+        "media": [],
+        "mediaCount": 0,
+        "previews": [],
+        "price": 0,
+        "text": "message 59"
+      },
+      {
+        "createdAt": "2026-11-20T09:58:00.000Z",
+        "fromUser": {
+          "id": 100000000000001,
+          "username": "orchid_fan"
+        },
+        "id": 1795168680000500,
+        "isFree": true,
+        "isFromQueue": false,
+        "isOpened": true,
+        "isTip": false,
+        "media": [],
+        "mediaCount": 0,
+        "previews": [],
+        "price": 0,
+        "text": "message 58"
+      },
+      {
+        "createdAt": "2026-11-20T09:57:00.000Z",
+        "fromUser": {
+          "id": "00000000-0000-4000-8000-000a00000001",
+          "username": "nova_rae"
+        },
+        "id": 1795168620000500,
+        "isFree": true,
+        "isFromQueue": false,
+        "isOpened": true,
+        "isTip": false,
+        "media": [],
+        "mediaCount": 0,
+        "previews": [],
+        "price": 0,
+        "text": "message 57"
+      },
+      {
+        "createdAt": "2026-11-20T09:56:00.000Z",
+        "fromUser": {
+          "id": "00000000-0000-4000-8000-000a00000001",
+          "username": "nova_rae"
+        },
+        "id": 1795168560000500,
+        "isFree": true,
+        "isFromQueue": true,
+        "isOpened": true,
+        "isTip": false,
+        "media": [],
+        "mediaCount": 0,
+        "previews": [],
+        "price": 0,
+        "text": "broadcast 56"
+      },
+      {
+        "createdAt": "2026-11-20T09:55:00.000Z",
+        "fromUser": {
+          "id": 100000000000001,
+          "username": "orchid_fan"
+        },
+        "id": 1795168500000500,
+        "isFree": true,
+        "isFromQueue": false,
+        "isOpened": true,
+        "isTip": false,
+        "media": [],
+        "mediaCount": 0,
+        "previews": [],
+        "price": 0,
+        "text": "message 55"
+      },
+      {
+        "createdAt": "2026-11-20T09:54:00.000Z",
+        "fromUser": {
+          "id": "00000000-0000-4000-8000-000a00000001",
+          "username": "nova_rae"
+        },
+        "id": 1795168440000500,
+        "isFree": true,
+        "isFromQueue": false,
+        "isOpened": true,
+        "isTip": false,
+        "media": [],
+        "mediaCount": 0,
+        "previews": [],
+        "price": 0,
+        "text": "message 54"
+      }
+    ]
+  },
+  "GET /api/of/v2/chats?limit=10": {
+    "hasMore": false,
+    "list": [
+      {
+        "hasUnreadMessages": true,
+        "isMutedNotifications": false,
+        "lastMessage": {
+          "createdAt": "2026-11-20T12:01:00.000Z",
+          "fromUser": {
+            "id": "00000000-0000-4000-8000-000a00000001"
+          },
+          "id": 1795176060000500,
+          "isFree": true,
+          "isFromQueue": false,
+          "mediaCount": 0,
+          "price": 0,
+          "text": "hi QP"
+        },
+        "unreadMessagesCount": 1,
+        "withUser": {
+          "avatar": null,
+          "id": 100000000000000,
+          "isOnline": false,
+          "name": "QP",
+          "username": "quartz_fan"
+        }
+      },
+      {
+        "hasUnreadMessages": true,
+        "isMutedNotifications": false,
+        "lastMessage": {
+          "createdAt": "2026-11-20T10:03:00.000Z",
+          "fromUser": {
+            "id": "00000000-0000-4000-8000-000a00000001"
+          },
+          "id": 1795168980000500,
+          "isFree": true,
+          "isFromQueue": true,
+          "mediaCount": 0,
+          "price": 0,
+          "text": "broadcast 63"
+        },
+        "unreadMessagesCount": 36,
+        "withUser": {
+          "avatar": null,
+          "id": 100000000000001,
+          "isOnline": false,
+          "name": "Orchid Wanderer",
+          "username": "orchid_fan"
+        }
+      }
+    ],
+    "scanned": 2
+  },
+  "GET /api/of/v2/lists/{list_id}": {
+    "canAddUsers": true,
+    "canDelete": true,
+    "canManageUsers": true,
+    "canUpdate": true,
+    "id": 100000000000011,
+    "name": "VIP whales",
+    "type": "custom",
+    "usersCount": 2
+  },
+  "GET /api/of/v2/lists/{list_id}/users?limit=20": [
+    {
+      "id": 100000000000001,
+      "name": "Orchid Wanderer",
+      "username": "orchid_fan"
+    },
+    {
+      "id": 100000000000000,
+      "name": "Quartz Pilot",
+      "username": "quartz_fan"
+    }
+  ],
+  "GET /api/of/v2/lists?limit=20": {
+    "hasMore": false,
+    "list": [
+      {
+        "canAddUsers": true,
+        "canDelete": true,
+        "canManageUsers": true,
+        "canUpdate": true,
+        "id": 100000000000011,
+        "name": "VIP whales",
+        "type": "custom",
+        "usersCount": 2
+      },
+      {
+        "canAddUsers": true,
+        "canDelete": true,
+        "canManageUsers": true,
+        "canUpdate": true,
+        "id": 100000000000013,
+        "name": "Do not message",
+        "type": "custom",
+        "usersCount": 1
+      },
+      {
+        "canAddUsers": false,
+        "canDelete": false,
+        "canManageUsers": false,
+        "canUpdate": false,
+        "id": 100000000000010,
+        "name": "Subscribers",
+        "type": "smart",
+        "usersCount": 2
+      },
+      {
+        "canAddUsers": false,
+        "canDelete": false,
+        "canManageUsers": false,
+        "canUpdate": false,
+        "id": 100000000000020,
+        "name": "Auto-renewing",
+        "type": "smart",
+        "usersCount": 0
+      },
+      {
+        "canAddUsers": false,
+        "canDelete": false,
+        "canManageUsers": false,
+        "canUpdate": false,
+        "id": 100000000000021,
+        "name": "Non-renewing",
+        "type": "smart",
+        "usersCount": 1
+      },
+      {
+        "canAddUsers": false,
+        "canDelete": false,
+        "canManageUsers": false,
+        "canUpdate": false,
+        "id": 100000000000022,
+        "name": "Followers",
+        "type": "smart",
+        "usersCount": 0
+      },
+      {
+        "canAddUsers": false,
+        "canDelete": false,
+        "canManageUsers": false,
+        "canUpdate": false,
+        "id": 100000000000023,
+        "name": "Free trial subscribers",
+        "type": "smart",
+        "usersCount": 0
+      },
+      {
+        "canAddUsers": false,
+        "canDelete": false,
+        "canManageUsers": false,
+        "canUpdate": false,
+        "id": 100000000000024,
+        "name": "Expired subscribers",
+        "type": "smart",
+        "usersCount": 0
+      },
+      {
+        "canAddUsers": false,
+        "canDelete": false,
+        "canManageUsers": false,
+        "canUpdate": false,
+        "id": 100000000000025,
+        "name": "Spent more than $50",
+        "type": "smart",
+        "usersCount": 0
+      },
+      {
+        "canAddUsers": false,
+        "canDelete": false,
+        "canManageUsers": false,
+        "canUpdate": false,
+        "id": 100000000000026,
+        "name": "Muted",
+        "type": "smart",
+        "usersCount": 0
+      },
+      {
+        "canAddUsers": false,
+        "canDelete": false,
+        "canManageUsers": false,
+        "canUpdate": false,
+        "id": 100000000000027,
+        "name": "Creators",
+        "type": "smart",
+        "usersCount": 0
+      },
+      {
+        "canAddUsers": false,
+        "canDelete": false,
+        "canManageUsers": false,
+        "canUpdate": false,
+        "id": 100000000000012,
+        "name": "Big spenders",
+        "type": "smart",
+        "usersCount": 1
+      }
+    ]
+  },
+  "GET /api/of/v2/messages/queue?limit=10": {
+    "hasMore": false,
+    "list": [
+      {
+        "excludedLists": [],
+        "id": "100000000000005",
+        "isFree": false,
+        "media": [
+          {
+            "id": 100000000000009
+          }
+        ],
+        "mediaCount": 1,
+        "price": 5.0,
+        "scheduledDate": "2099-03-12T09:00:00.000Z",
+        "text": "scheduled mass",
+        "userLists": [
+          "100000000000010"
+        ]
+      },
+      {
+        "excludedLists": [
+          "100000000000013"
+        ],
+        "id": "100000000000006",
+        "isFree": true,
+        "media": [],
+        "mediaCount": 0,
+        "price": 0.0,
+        "scheduledDate": "2099-03-31T23:30:00.000Z",
+        "text": "month edge mass",
+        "userLists": [
+          "100000000000011",
+          "100000000000012"
+        ]
+      }
+    ]
+  },
+  "GET /api/of/v2/messages/queue?limit=10 (after our own sent mass)": {
+    "hasMore": false,
+    "list": [
+      {
+        "excludedLists": [],
+        "id": "100000000000005",
+        "isFree": false,
+        "media": [
+          {
+            "id": 100000000000009
+          }
+        ],
+        "mediaCount": 1,
+        "price": 5.0,
+        "scheduledDate": "2099-03-12T09:00:00.000Z",
+        "text": "scheduled mass",
+        "userLists": [
+          "100000000000010"
+        ]
+      },
+      {
+        "excludedLists": [
+          "100000000000013"
+        ],
+        "id": "100000000000006",
+        "isFree": true,
+        "media": [],
+        "mediaCount": 0,
+        "price": 0.0,
+        "scheduledDate": "2099-03-31T23:30:00.000Z",
+        "text": "month edge mass",
+        "userLists": [
+          "100000000000011",
+          "100000000000012"
+        ]
+      },
+      {
+        "canUnsend": false,
+        "date": "2026-11-20T10:00:01.000Z",
+        "excludedLists": [],
+        "id": "100000000000028",
+        "isCanceled": false,
+        "isFree": true,
+        "media": [],
+        "mediaCount": 0,
+        "price": 0.0,
+        "rawText": "sent mass",
+        "responseType": "message",
+        "sentCount": 1,
+        "text": "sent mass",
+        "userLists": [
+          "100000000000010"
+        ],
+        "viewedCount": 0
+      }
+    ]
+  },
+  "GET /api/of/v2/schedules/later/chat?limit=50": {
+    "detail": "platform_lacks:schedules_later_chat",
+    "status": 501
+  },
+  "GET /api/of/v2/schedules/later/post?limit=50": {
+    "hasMore": false,
+    "list": [
+      {
+        "createdDateTime": "2026-11-20T11:00:00.000Z",
+        "entity": {
+          "id": 100000000000008,
+          "isMediaReady": true,
+          "isPinned": false,
+          "isPublishedWithPeriod": true,
+          "mediaCount": 0,
+          "postedAt": "2026-11-20T11:00:00.000Z",
+          "price": 0.0,
+          "rawText": "draft post",
+          "responseType": "post",
+          "scheduledAt": null,
+          "text": "draft post"
+        },
+        "id": 100000000000008,
+        "publishDateTime": null,
+        "type": "post"
+      }
+    ],
+    "syncInProcess": false
+  },
+  "GET /api/of/v2/schedules?publish_date=2099-03-01&publish_date_end=2099-03-31&time_zone=Europe/Ljubljana": {
+    "hasMore": false,
+    "list": [
+      {
+        "createdDateTime": "2026-11-20T09:00:00.000Z",
+        "entity": {
+          "id": 100000000000007,
+          "isMediaReady": true,
+          "isPinned": false,
+          "isPublishedWithPeriod": false,
+          "mediaCount": 2,
+          "postedAt": "2026-11-20T09:00:00.000Z",
+          "price": 10.0,
+          "rawText": "scheduled post",
+          "responseType": "post",
+          "scheduledAt": "2099-03-10T17:00:00.000Z",
+          "text": "scheduled post"
+        },
+        "id": 100000000000007,
+        "publishDateTime": "2099-03-10T17:00:00.000Z",
+        "type": "post"
+      },
+      {
+        "createdDateTime": "2026-11-20T11:00:00.000Z",
+        "entity": {
+          "id": 100000000000005,
+          "isFree": false,
+          "isFromQueue": true,
+          "isMediaReady": true,
+          "mediaCount": 1,
+          "price": 5.0,
+          "queueId": 100000000000005,
+          "rawText": "scheduled mass",
+          "responseType": "message",
+          "scheduledAt": "2099-03-12T09:00:00.000Z",
+          "text": "scheduled mass"
+        },
+        "id": 100000000000005,
+        "publishDateTime": "2099-03-12T09:00:00.000Z",
+        "type": "chat"
+      }
+    ]
+  },
+  "GET /api/of/v2/subscribers?type=active&limit=10": {
+    "hasMore": false,
+    "list": [
+      {
+        "avatar": null,
+        "id": 100000000000000,
+        "name": "Quartz Pilot",
+        "subscribedOnData": {
+          "expiredAt": null,
+          "renewedAt": null,
+          "subscribeAt": "2026-11-28T09:00:00.000Z"
+        },
+        "username": "quartz_fan"
+      },
+      {
+        "avatar": null,
+        "id": 100000000000001,
+        "name": "Orchid Wanderer",
+        "subscribedOnData": {
+          "expiredAt": null,
+          "renewedAt": null,
+          "subscribeAt": "2026-11-20T09:00:00.000Z"
+        },
+        "username": "orchid_fan"
+      }
+    ]
+  },
+  "GET /api/of/v2/users/me": {
+    "about": "Nova Rae bio",
+    "avatar": null,
+    "header": null,
+    "id": "00000000-0000-4000-8000-000a00000001",
+    "isPerformer": true,
+    "name": "Nova Rae",
+    "subscribePrice": 9.99,
+    "subscribersCount": 3,
+    "username": "nova_rae"
+  },
+  "GET /api/of/v2/users/notifications/count": {
+    "account_health": 0,
+    "all": 4,
+    "at_risk": 0,
+    "commented": 1,
+    "favorited": 0,
+    "followed": 0,
+    "poll": 0,
+    "promotion": 1,
+    "purchases": 0,
+    "subscribed": 0,
+    "tip": 2
+  },
+  "GET /api/of/v2/users/notifications/money?types=purchases,tip&limit=10": {
+    "purchases": {
+      "hasMore": false,
+      "list": [
+        {
+          "createdAt": "2026-11-05T18:00:00.000Z",
+          "id": 3353379217044681,
+          "isRead": true,
+          "text": "Quartz Pilot purchased your content for $20.00",
+          "type": "purchases",
+          "user": {
+            "avatar": null,
+            "id": 100000000000000,
+            "name": "Quartz Pilot",
+            "username": "quartz_fan"
+          }
+        }
+      ]
+    },
+    "tip": {
+      "hasMore": false,
+      "list": [
+        {
+          "createdAt": "2026-11-02T12:00:00.000Z",
+          "id": 187203704578428,
+          "isRead": false,
+          "text": "Quartz Pilot sent you a $5.00 tip",
+          "type": "tip",
+          "user": {
+            "avatar": null,
+            "id": 100000000000000,
+            "name": "Quartz Pilot",
+            "username": "quartz_fan"
+          }
+        },
+        {
+          "createdAt": "2026-10-28T14:00:00.000Z",
+          "id": 1391876350288523,
+          "isRead": false,
+          "text": "Orchid Wanderer sent you a $3.00 tip",
+          "type": "tip",
+          "user": {
+            "avatar": null,
+            "id": 100000000000001,
+            "name": "Orchid Wanderer",
+            "username": "orchid_fan"
+          }
+        }
+      ]
+    }
+  },
+  "GET /api/of/v2/users/notifications?limit=20": {
+    "hasMore": false,
+    "list": [
+      {
+        "createdAt": "2026-11-20T14:00:00.000Z",
+        "id": 2578343376931297,
+        "isRead": false,
+        "text": "Orchid Wanderer commented on your post: love it",
+        "type": "commented",
+        "user": {
+          "avatar": null,
+          "id": 100000000000001,
+          "name": "Orchid Wanderer",
+          "username": "orchid_fan"
+        }
+      },
+      {
+        "createdAt": "2026-11-20T13:59:00.000Z",
+        "id": 2556591071688683,
+        "isRead": true,
+        "text": "Orchid Wanderer liked your post",
+        "type": "favorited",
+        "user": {
+          "avatar": null,
+          "id": 100000000000001,
+          "name": "Orchid Wanderer",
+          "username": "orchid_fan"
+        }
+      },
+      {
+        "createdAt": "2026-11-20T13:57:00.000Z",
+        "id": 1426176799197549,
+        "isRead": true,
+        "text": "Quartz Pilot subscribed",
+        "type": "subscribed",
+        "user": {
+          "avatar": null,
+          "id": 100000000000000,
+          "name": "Quartz Pilot",
+          "username": "quartz_fan"
+        }
+      },
+      {
+        "createdAt": "2026-11-20T13:55:00.000Z",
+        "id": 2018786678675798,
+        "isRead": true,
+        "text": "Quartz Pilot followed you",
+        "type": "followed",
+        "user": {
+          "avatar": null,
+          "id": 100000000000000,
+          "name": "Quartz Pilot",
+          "username": "quartz_fan"
+        }
+      },
+      {
+        "createdAt": "2026-11-20T13:54:00.000Z",
+        "id": 4314350740898616,
+        "isRead": false,
+        "text": "Promotion",
+        "type": "promotion",
+        "user": null
+      },
+      {
+        "createdAt": "2026-11-20T13:53:00.000Z",
+        "id": 623906993846924,
+        "isRead": true,
+        "text": "Promotion payment",
+        "type": "promotion",
+        "user": null
+      },
+      {
+        "createdAt": "2026-11-20T13:52:00.000Z",
+        "id": 4428502970433740,
+        "isRead": true,
+        "text": "Account health update",
+        "type": "account_health",
+        "user": null
+      },
+      {
+        "createdAt": "2026-11-20T13:51:00.000Z",
+        "id": 402447281410320,
+        "isRead": true,
+        "text": "Poll update",
+        "type": "poll",
+        "user": null
+      },
+      {
+        "createdAt": "2026-11-20T13:50:00.000Z",
+        "id": 4110488984040687,
+        "isRead": true,
+        "text": "Fan at risk",
+        "type": "at_risk",
+        "user": null
+      },
+      {
+        "createdAt": "2026-11-05T18:00:00.000Z",
+        "id": 3353379217044681,
+        "isRead": true,
+        "text": "Quartz Pilot purchased your content for $20.00",
+        "type": "purchases",
+        "user": {
+          "avatar": null,
+          "id": 100000000000000,
+          "name": "Quartz Pilot",
+          "username": "quartz_fan"
+        }
+      },
+      {
+        "createdAt": "2026-11-02T12:00:00.000Z",
+        "id": 187203704578428,
+        "isRead": false,
+        "text": "Quartz Pilot sent you a $5.00 tip",
+        "type": "tip",
+        "user": {
+          "avatar": null,
+          "id": 100000000000000,
+          "name": "Quartz Pilot",
+          "username": "quartz_fan"
+        }
+      },
+      {
+        "createdAt": "2026-10-28T14:00:00.000Z",
+        "id": 1391876350288523,
+        "isRead": false,
+        "text": "Orchid Wanderer sent you a $3.00 tip",
+        "type": "tip",
+        "user": {
+          "avatar": null,
+          "id": 100000000000001,
+          "name": "Orchid Wanderer",
+          "username": "orchid_fan"
+        }
+      }
+    ]
+  },
+  "GET /api/of/v2/vault/lists?limit=10": {
+    "hasMore": false,
+    "list": [
+      {
+        "hasMedia": true,
+        "id": 100000000000017,
+        "mediaCount": 4,
+        "name": "Beach day",
+        "type": "custom"
+      },
+      {
+        "hasMedia": true,
+        "id": 100000000000018,
+        "mediaCount": 1,
+        "name": "Outfits",
+        "type": "custom"
+      },
+      {
+        "hasMedia": false,
+        "id": 100000000000019,
+        "mediaCount": 0,
+        "name": "Empty shoot",
+        "type": "custom"
+      }
+    ]
+  },
+  "GET /api/of/v2/vault/media/{media_id}": {
+    "canView": true,
+    "createdAt": "2026-11-19T09:00:00.000Z",
+    "files": {
+      "full": {
+        "height": 1350,
+        "url": "https://media.fanvue.com/fake/vault/00000001/main.jpg",
+        "width": 1080
+      },
+      "preview": {
+        "height": 1350,
+        "url": "https://media.fanvue.com/fake/vault/00000001/main.jpg",
+        "width": 1080
+      },
+      "squarePreview": {
+        "height": 480,
+        "url": "https://media.fanvue.com/fake/vault/00000001/thumbnail_gallery.jpg",
+        "width": 480
+      },
+      "thumb": {
+        "height": 300,
+        "url": "https://media.fanvue.com/fake/vault/00000001/thumbnail.jpg",
+        "width": 300
+      }
+    },
+    "hasError": false,
+    "id": 100000000000014,
+    "isReady": true,
+    "type": "photo"
+  },
+  "GET /api/of/v2/vault/media?limit=24": {
+    "hasMore": false,
+    "list": [
+      {
+        "canView": true,
+        "createdAt": "2026-11-19T09:00:00.000Z",
+        "files": {
+          "full": {
+            "height": 1350,
+            "url": "https://media.fanvue.com/fake/vault/00000001/main.jpg",
+            "width": 1080
+          },
+          "preview": {
+            "height": 1350,
+            "url": "https://media.fanvue.com/fake/vault/00000001/main.jpg",
+            "width": 1080
+          },
+          "squarePreview": {
+            "height": 480,
+            "url": "https://media.fanvue.com/fake/vault/00000001/thumbnail_gallery.jpg",
+            "width": 480
+          },
+          "thumb": {
+            "height": 300,
+            "url": "https://media.fanvue.com/fake/vault/00000001/thumbnail.jpg",
+            "width": 300
+          }
+        },
+        "hasError": false,
+        "id": 100000000000014,
+        "isReady": true,
+        "type": "photo"
+      },
+      {
+        "canView": true,
+        "createdAt": "2026-11-18T09:00:00.000Z",
+        "files": {
+          "full": {
+            "height": 1350,
+            "url": "https://media.fanvue.com/fake/vault/00000002/main.jpg",
+            "width": 1080
+          },
+          "preview": {
+            "height": 1350,
+            "url": "https://media.fanvue.com/fake/vault/00000002/main.jpg",
+            "width": 1080
+          },
+          "squarePreview": {
+            "height": 480,
+            "url": "https://media.fanvue.com/fake/vault/00000002/thumbnail_gallery.jpg",
+            "width": 480
+          },
+          "thumb": {
+            "height": 300,
+            "url": "https://media.fanvue.com/fake/vault/00000002/thumbnail.jpg",
+            "width": 300
+          }
+        },
+        "hasError": false,
+        "id": 100000000000015,
+        "isReady": true,
+        "type": "photo"
+      },
+      {
+        "canView": true,
+        "createdAt": "2026-11-17T09:00:00.000Z",
+        "duration": 33,
+        "files": {
+          "full": {
+            "height": 1350,
+            "url": "https://media.fanvue.com/fake/vault/00000003/main.jpg",
+            "width": 1080
+          },
+          "preview": {
+            "height": 1350,
+            "url": "https://media.fanvue.com/fake/vault/00000003/main.jpg",
+            "width": 1080
+          },
+          "squarePreview": {
+            "height": 480,
+            "url": "https://media.fanvue.com/fake/vault/00000003/thumbnail_gallery.jpg",
+            "width": 480
+          },
+          "thumb": {
+            "height": 300,
+            "url": "https://media.fanvue.com/fake/vault/00000003/thumbnail.jpg",
+            "width": 300
+          }
+        },
+        "hasError": false,
+        "id": 100000000000016,
+        "isReady": true,
+        "type": "video"
+      }
+    ]
+  },
+  "GET /img?u={media url}": {
+    "bytes": 323,
+    "content-type": "image/jpeg",
+    "sha256": "aa757b75e505dc87",
+    "status": 200
+  }
+}

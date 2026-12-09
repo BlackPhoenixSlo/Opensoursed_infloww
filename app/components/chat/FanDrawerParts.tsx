@@ -243,9 +243,10 @@ export type BlockCard = {
 };
 
 export function InsightsBlock({
-  title, plainTitle, lead, children, trail, card,
+  title, titleNote, plainTitle, lead, children, trail, card,
 }: {
   title: string;
+  titleNote?: string;
   plainTitle?: boolean;
   lead?: React.ReactNode;
   children?: React.ReactNode;
@@ -301,6 +302,7 @@ export function InsightsBlock({
         {plainTitle
           ? <span id={`${id}-title`} className={cn(MP.insights.blockTitle, "flex-1 min-w-0")}>{title}</span>
           : <h3 id={`${id}-title`} className={cn(MP.insights.blockTitle, "flex-1 min-w-0")}>{title}</h3>}
+        {titleNote && <span title={titleNote} className="min-w-0 max-w-9/20 truncate text-xs text-fg-dim">{titleNote}</span>}
         {card && (
           <button
             type="button"

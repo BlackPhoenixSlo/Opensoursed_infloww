@@ -24,7 +24,7 @@ from relay_host import (
 )
 
 import side_effect_gate
-from side_effect_gate import PLATFORM_LACKS_PREFIX, raise_if_refused, refuse_if_platform_lacks
+from side_effect_gate import raise_if_refused, refuse_if_platform_lacks
 
 log = logging.getLogger("of-relay")
 
@@ -280,13 +280,27 @@ async def _resolve_audience(aid: str, body: _MassScheduleBody) -> dict:
         raise HTTPException(422, str(e))
 
 
+def _mass_drops(aid: str, body: _MassScheduleBody) -> list[str]:
+    return list(body.excluded_user_lists) if "exclude_lists" in side_effect_gate.broadcast_allowed(aid) else []
+
+
 async def _fansly_broadcast_gate(aid: str, body: _MassScheduleBody, method: str) -> dict:
+    from audiences import AudienceRefusal
+
     resolved = await _resolve_audience(aid, body)
-    audience = await asyncio.to_thread(side_effect_gate.broadcast_audience, _get_client(), aid, body.user_lists[0])
-    if body.require_recipients and audience is not None and audience.complete and not audience.member_ids:
+    try:
+        audience = await asyncio.to_thread(side_effect_gate.broadcast_audience, _get_client(), aid,
+                                           body.user_lists[0])
+        dropped = [await asyncio.to_thread(side_effect_gate.broadcast_audience, _get_client(), aid, x)
+                   for x in _mass_drops(aid, body)]
+    except AudienceRefusal as e:
+        raise HTTPException(status_code=501, detail=e.reason) from e
+    if (body.require_recipients and all(a is not None and a.complete for a in (audience, *dropped))
+            and not side_effect_gate.net_members(audience, dropped)):
         raise HTTPException(422, mass_queue_decide.nobody_left_refusal(0, 0))
     if reason := side_effect_gate.broadcast_audience_refusal(aid, audience, resolved["excluded_users"],
-                                                             method=method, require_recipients=False):
+                                                             method=method, require_recipients=False,
+                                                             excluded_lists=dropped):
         raise HTTPException(status_code=501, detail=reason)
     return resolved
 
@@ -317,16 +331,26 @@ async def of_send_or_schedule_mass(
     else:
         refuse_if_platform_lacks(aid, "send_mass_message", "mass message")
     if body.expired_over_days:
-        raise_if_refused(platforms.lack_refusal(aid, platforms.Lack.LAPSE_DETECTION), "'Expired over' filter")
+        raise_if_refused(platforms.lack_refusal(aid, platforms.Lack.LAPSE_DETECTION), "'Expired over' filter",
+                         account_id=aid)
     claim = None
     key = _send_key(aid, body)
     kind = "manual_mass_schedule" if body.is_later() else "manual_mass_send"
     anchor = send_ops.anchor(request, kind, ledger=fansly)
+    try:
+        wire = (side_effect_gate.bound_mass_body(aid, body.text, body.user_lists,
+                                                 excluded_user_lists=_mass_drops(aid, body), price=body.price,
+                                                 media_files=body.media_files, previews=body.previews)
+                if method == "send_mass_message" else None)
+    except side_effect_gate.WireRefused as e:
+        raise HTTPException(status_code=501, detail=e.reason) from e
+    if wire is not None and not anchor:
+        raise send_ops.SendRefused(409, "no_anchor", kind=kind)
     if anchor or fansly:
         import accounts
         platform = accounts.get_platform(aid)
         op = send_ops.op_id(platform, aid, kind, "mass", anchor or uuid4().hex, send_ops.part(request.headers))
-        dig = send_ops.digest(body.model_dump())
+        dig = send_ops.digest(body.model_dump() if wire is None else wire)
         if fansly:
             if anchor and (replay := send_ops.completed(aid, op, dig)):
                 return send_ops.manual_json(replay.result)
@@ -425,6 +449,7 @@ async def _send_or_schedule_mass(request: Request, body: _MassScheduleBody,
     _held = (_exclude_list_held(_aid, body.excluded_users, claim) if fansly_audience is None and mass_queue_decide.needs_exclude_list(
         body.excluded_users, body.user_lists, body.online_only, body.filters) else contextlib.nullcontext())
     fansly = fansly_audience is not None
+    drops = _mass_drops(_aid, raw_body) if fansly else []
 
     async with _held as auto_lid:
         if auto_lid is not None and auto_lid not in (body.excluded_user_lists or []):
@@ -432,7 +457,7 @@ async def _send_or_schedule_mass(request: Request, body: _MassScheduleBody,
         client = _get_client()
         if fansly and (reason := await asyncio.to_thread(side_effect_gate.broadcast_reread, client, _aid,
                                                          body.user_lists[0], body.excluded_users, method=method,
-                                                         require_recipients=False)):
+                                                         require_recipients=False, excluded_lists=drops)):
             raise HTTPException(status_code=501, detail=reason)
         account_id, employee_id, mass_run_id = await _open_mass_run(
             request,
@@ -466,8 +491,8 @@ async def _send_or_schedule_mass(request: Request, body: _MassScheduleBody,
             del shared["excluded_users"], shared["excluded_user_lists"]
             before_broadcast = side_effect_gate.before_broadcast(
                 client, _aid, body.user_lists[0], lambda: _resolve_audience(_aid, raw_body),
-                method=method, require_recipients=body.require_recipients)
-            extra = dict(_before_broadcast=before_broadcast)
+                method=method, require_recipients=body.require_recipients, excluded_lists=drops)
+            extra = dict(_before_broadcast=before_broadcast, excluded_user_lists=drops)
             if _later:
                 extra.update(scheduled_date=body.scheduled_date, save_for_later=body.save_for_later)
         elif _later:
@@ -587,8 +612,8 @@ def of_edit_queued_message(queue_id: int, body: _EditQueuedMessageBody = Body(..
 
 async def _cancel_listed_post(account_id: str, queue_id: int) -> Any:
     import mass_broadcast_cache as cache
-    refused = HTTPException(501, f"{PLATFORM_LACKS_PREFIX}unsend_mass_message")
-    if await cache.is_cached(account_id, queue_id):
+    refused = HTTPException(501, platforms.lacks_reason(account_id, "unsend_mass_message"))
+    if platforms.refusal_for_account(account_id, "cancel_scheduled") or await cache.is_cached(account_id, queue_id):
         raise refused
     client = await asyncio.to_thread(_get_client)
     listed = await asyncio.to_thread(_proxy, lambda: client.schedules())
@@ -627,11 +652,16 @@ async def of_cancel_scheduled(request: Request, queue_id: int,
     if reason := platforms.unknown_refusal(account_id):
         raise HTTPException(501, reason)
     if type_ == "chat":
+        if platforms.refusal_for_account(account_id, "cancel_scheduled_mass_message"):
+            raise HTTPException(501, platforms.lacks_reason(account_id, "cancel_scheduled_mass_message"))
         if side_effect_gate.broadcast_gated(account_id):
             resp = await _cancel_scheduled_broadcast(queue_id)
         else:
             client = await asyncio.to_thread(_get_client)
             resp = await asyncio.to_thread(_proxy, lambda: client.cancel_scheduled_mass_message(queue_id))
+    elif platforms.for_account(account_id).unsends_mass_by_record:
+        client = await asyncio.to_thread(_get_client)
+        resp = await asyncio.to_thread(_proxy, lambda: client.unsend_mass_message(queue_id))
     elif platforms.refusal_for_account(account_id, "unsend_mass_message"):
         return await _cancel_listed_post(account_id, queue_id)
     else:

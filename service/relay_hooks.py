@@ -32,7 +32,28 @@ def import_wirings() -> list[ModuleType]:
     return [importlib.import_module(p.stem) for p in sorted(Path(__file__).parent.glob("*_wiring.py"))]
 
 
+FIRED_KEPT = 4096
+inbound_fired: dict[str, dict[Any, None]] = {}
+_outbound_fired: dict[str, dict[Any, None]] = {}
+
+
+def first_per_message(fired: dict[str, dict[Any, None]], account_id: Any, message_id: Any) -> bool:
+    import platforms
+    from accounts import UUID_SHAPE
+    if not UUID_SHAPE.fullmatch(str(account_id)) or not platforms.for_account(str(account_id)).hooks_once_per_message:
+        return True
+    seen = fired.setdefault(str(account_id), {})
+    if message_id in seen:
+        return False
+    seen[message_id] = None
+    if len(seen) > FIRED_KEPT:
+        del seen[next(iter(seen))]
+    return True
+
+
 def fire_outbound_sent(account_id: str, fan_id: int, message_id: int, created_at: datetime) -> None:
+    if not first_per_message(_outbound_fired, account_id, (fan_id, message_id)):
+        return
     for hook in outbound_sent:
         hook(account_id, fan_id, message_id, created_at)
 

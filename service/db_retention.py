@@ -24,6 +24,8 @@ _FULL_AI_TEST_RETAIN_S = int(os.environ.get("FULL_AI_TEST_RETAIN_S", str(7 * 24 
 # Non-test ledger rows are never deleted (ADR-0034), only their bulky JSON NULLed; never a `sending` row nor the newest row of its (account, fan, mode), which the live loader folds. A tease-priced row keeps `{"chat_tease": {"cents": N}}` (full_ai_test.is_tease, teases_sent_of).
 _FULL_AI_JSON_RETAIN_S = int(os.environ.get("FULL_AI_JSON_RETAIN_S", str(90 * 24 * 60 * 60)))
 _FULL_AI_JSON_BATCH = int(os.environ.get("FULL_AI_JSON_BATCH", "2000"))
+# Applied rows only (applied_at NULL never matches). Must stay above Fanvue's retry window so a redelivered id still dedupes.
+_FANVUE_WEBHOOK_RETAIN_S = int(os.environ.get("FANVUE_WEBHOOK_EVENTS_RETAIN_S", str(7 * 24 * 60 * 60)))
 _TEASE_KEEP = ("CASE WHEN json_valid({c}) AND json_extract({c}, '$.chat_tease.cents') IS NOT NULL"
                " THEN json_object('chat_tease', json_object('cents', json_extract({c}, '$.chat_tease.cents'))) END")
 _FULL_AI_JSON_NULL = (
@@ -38,7 +40,7 @@ _AUDIT_EVICT_INTERVAL_S = int(os.environ.get("AUDIT_EVICT_INTERVAL_S", str(24 * 
 
 async def evict_audit_logs_once() -> dict[str, int]:
     from db.engine import get_session
-    from db.models import Action, AiDecision, AutomationRun, GrokCall, ScheduledJob
+    from db.models import Action, AiDecision, AutomationRun, FanvueWebhookEvent, GrokCall, ScheduledJob
     from sqlalchemy import delete as sa_delete
 
     now = datetime.utcnow()
@@ -49,6 +51,7 @@ async def evict_audit_logs_once() -> dict[str, int]:
          ScheduledJob.status.in_(("done", "error"))),
         (Action, Action.at, _ACTIONS_RETAIN_S, None),
         (AiDecision, AiDecision.created_at, _FULL_AI_TEST_RETAIN_S, AiDecision.mode == "test"),
+        (FanvueWebhookEvent, FanvueWebhookEvent.applied_at, _FANVUE_WEBHOOK_RETAIN_S, None),
     ]
     out: dict[str, int] = {}
     for model, col, retain_s, extra in plan:

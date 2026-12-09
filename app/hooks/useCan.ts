@@ -2,6 +2,8 @@
 
 import { accountPlatform, can, useFallbackPlatform, type Capability, type AccountPlatform } from "@/lib/platform";
 
+import { accountPresentation, capabilityPresentation, CAPABILITY_HIDDEN_UNRESOLVED, type Presentation } from "@/lib/capabilityPresentation";
+
 import { rowCan, useAccountCan, useAccountRow } from "./useAccountRow";
 
 export function useAccountPlatform(accountId: string | null | undefined): AccountPlatform | null {
@@ -24,4 +26,16 @@ export function canOrFallback(
   row: ReturnType<typeof useAccountRow>, fallback: AccountPlatform, cap: Capability,
 ): boolean {
   return row === undefined ? can(fallback, cap) : !!rowCan(row, cap);
+}
+
+export type CapabilityUse = { fallback?: boolean };
+
+export function useCapability(
+  accountId: string | null | undefined, cap: Capability, opts?: CapabilityUse,
+): Presentation {
+  const fallback = useFallbackPlatform();
+  const row = useAccountRow(accountId);
+  if (row) return accountPresentation(row, cap);
+  const unresolved = !accountId || row === undefined;
+  return unresolved && opts?.fallback ? capabilityPresentation(fallback, cap) : CAPABILITY_HIDDEN_UNRESOLVED;
 }

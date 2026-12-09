@@ -33,7 +33,8 @@ from db.models import (  # noqa: E402
     ScheduledJob, SmartList, SubscriberCrawl, SubscriberSnapshot, WelcomeSent,
 )
 from _kind_verdict_seeds import FAN as _OWN_FAN, OWN_MESSAGE as _OWN_MID  # noqa: E402
-from fansly_shim import FanslyShimClient, marker_calls  # noqa: E402
+from fansly_shim import FanslyShimClient  # noqa: E402
+from relay_shim import marker_calls  # noqa: E402
 from side_effect_gate import branch_refusal  # noqa: E402
 from stateful_fake import StatefulFansly  # noqa: E402
 

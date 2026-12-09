@@ -3,7 +3,7 @@ import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 
 import { renderWithProviders } from "@/test-utils";
 import PermissionEditor, { optInNote, PAGE_HREFS, permissionTabs, type PermissionRole } from "@/components/settings/PermissionEditor";
-import { SIDEBAR, type NavGroup, type NavNode } from "@/lib/nav";
+import { FANVUE_PAGES, SIDEBAR, type NavGroup, type NavNode } from "@/lib/nav";
 import { CARD_PERMISSIONS, pageCards } from "@/lib/dashboardCards";
 import { PAGE_ACTIONS } from "@/lib/permissionActions";
 
@@ -12,6 +12,7 @@ for (const n of SIDEBAR) {
   if ("divider" in n) continue;
   for (const l of "children" in n ? n.children : [n]) if (!l.permission) ALL.push(l.href);
 }
+ALL.push(...FANVUE_PAGES.map((p) => p.href));
 const groupOf = (nodes: NavNode[], label: string) =>
   nodes.find((n): n is NavGroup => "children" in n && n.label === label)!;
 const childHrefs = (label: string) => groupOf(SIDEBAR, label).children.filter((c) => !c.permission).map((c) => c.href);
@@ -53,19 +54,32 @@ describe("PermissionEditor", () => {
     expect(notes[0].getAttribute("title")).toBe("Inflowwww extra");
   });
 
-  it("offers exactly the tabs Operations, Growth and OF Manager", () => {
+  it("offers exactly the tabs Operations, Growth, OF Manager and Fanvue Manager", () => {
     renderEditor();
-    expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Operations", "Growth", "OF Manager"]);
+    expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Operations", "Growth", "OF Manager", "Fanvue Manager"]);
+  });
+
+  it("lists the read-only Fanvue pages on Fanvue Manager with no Function switches, and saves a tick", () => {
+    const { onSave } = renderEditor();
+    expect(hrefsOn("Fanvue Manager")).toEqual(FANVUE_PAGES.map((p) => p.href));
+    expect(screen.getAllByRole("checkbox")).toHaveLength(FANVUE_PAGES.length);
+    fireEvent.click(screen.getByRole("checkbox", { name: "Fanvue messages" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    const saved = onSave.mock.calls[0][0].permissions;
+    expect(saved["/fanvue-manager/messages"]).toBe(true);
+    expect(saved["/fanvue-manager/insights"]).toBe(false);
+    expect(saved["/of-manager/messages"]).toBe(false);
   });
 
   it("lists every SIDEBAR page exactly once across the tabs, Growth and OF Manager holding exactly their groups' children", () => {
     renderEditor();
     const growth = hrefsOn("Growth");
     const ofManager = hrefsOn("OF Manager");
+    const fanvue = hrefsOn("Fanvue Manager");
     const operations = hrefsOn("Operations");
     expect(growth).toEqual(childHrefs("Growth"));
     expect(ofManager).toEqual(childHrefs("OF Manager"));
-    const union = [...operations, ...growth, ...ofManager];
+    const union = [...operations, ...growth, ...ofManager, ...fanvue];
     expect(union).toHaveLength(ALL.length);
     expect([...union].sort()).toEqual([...ALL].sort());
     const titles = within(screen.getByRole("tabpanel")).getAllByRole("heading").map((h) => h.textContent);

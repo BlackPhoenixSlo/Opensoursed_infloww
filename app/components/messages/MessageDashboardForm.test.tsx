@@ -88,6 +88,7 @@ describe("MessageDashboardForm", () => {
     await userEvent.click(screen.getByRole("button", { name: "Search" }));
     expect(onSearch.mock.calls[0][0]).toMatchObject({ fan_id: "7", fan_query: "" });
     expect(initialParams("direct", 7)).toMatchObject({ fan_id: "7" });
+    expect(initialParams("mass")).toMatchObject({ sender_type: "crm" });
   });
 
   it("maps Source AI chatbot to automation sends", async () => {
@@ -125,5 +126,16 @@ describe("MessageDashboardForm", () => {
 
     await userEvent.click(screen.getByRole("combobox", { name: "Status" }));
     expect(screen.getByRole("option", { name: "Sent" })).toHaveAttribute("aria-disabled", "true");
+  });
+
+  it("Show all messages is off by default and drops the CRM-only filter at once when ticked", async () => {
+    const onSearch = vi.fn();
+    renderWithProviders(<MessageDashboardForm kind="direct" onSearch={onSearch} />);
+    const box = screen.getByRole("checkbox", { name: "Show all messages" });
+    expect(box).not.toBeChecked();
+    await userEvent.click(box);
+    expect(onSearch).toHaveBeenLastCalledWith({ ...initialParams("direct"), sender_type: "any" });
+    await userEvent.click(box);
+    expect(onSearch).toHaveBeenLastCalledWith(initialParams("direct"));
   });
 });

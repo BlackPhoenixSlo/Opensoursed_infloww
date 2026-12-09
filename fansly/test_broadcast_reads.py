@@ -6,6 +6,7 @@ import logging
 import sys
 from pathlib import Path
 
+import _service_path  # noqa: F401
 import fansly_shim as shim
 from fansly_client import FanslyAPIError
 from stateful_fake import StatefulFansly, Unmodelled

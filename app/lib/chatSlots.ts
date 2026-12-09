@@ -32,6 +32,8 @@ export interface SourceStep {
   text: string;
 }
 
+export interface RelayRoute { method: "GET" | "POST"; path: string }
+
 export interface ScriptSourceSlot {
   owns: (scriptId: string | null | undefined) => boolean;
   searchPrefix: string;
@@ -43,7 +45,10 @@ export interface ScriptSourceSlot {
     skip: (scriptId: string, step: number) => void;
     markSent: (scriptId: string, step: number) => void;
   };
-  StepAction?: ComponentType<{ accountId: string; fanId: FanId; replyAt: string | null; onDraft: (text: string) => void }>;
+  StepAction?: ComponentType<{
+    accountId: string; fanId: FanId; replyAt: string | null; onDraft: (text: string) => void; control?: string;
+  }>;
+  stepRoutes?: readonly RelayRoute[];
 }
 
 export const SCRIPT_SOURCE: ScriptSourceSlot | null = PLUGINS.find((p) => p.scriptSource)?.scriptSource ?? null;

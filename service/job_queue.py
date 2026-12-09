@@ -200,10 +200,10 @@ def current_job_id() -> int | None:
     return _current_job_id.get()
 
 
-def send_anchor(payload: dict) -> str:
+def send_anchor(payload: dict, job_id: int | None = None) -> str:
     if payload.get("send_anchor"):
         return str(payload["send_anchor"])
-    jid = _current_job_id.get()
+    jid = _current_job_id.get() if job_id is None else job_id
     return f"job:{jid}" if jid is not None else ""
 
 

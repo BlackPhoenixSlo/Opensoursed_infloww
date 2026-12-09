@@ -189,7 +189,7 @@ describe("the roster-counts cache holds the Relay's answer, nothing of the tab's
     const server = { counts: { a: { unread: 0, owe_reply: 0 } } };
     await answer(FULL, server);
     await waitFor(() => expect(read.result.current.counts).toEqual(server.counts));
-    expect(qc.getQueryData(KEY)).toEqual({ value: server, missing: [], sinceOf: { a: expect.any(Number) } });
+    expect(qc.getQueryData(KEY)).toMatchObject({ value: server, missing: [], sinceOf: { a: expect.any(Number) } });
   });
 
   it("two concurrent refreshOne for one Creator: one ?bust=, only that Creator written as answered", async () => {
@@ -203,6 +203,21 @@ describe("the roster-counts cache holds the Relay's answer, nothing of the tab's
     await act(async () => { await both; });
     expect(calls(BUST("a"))).toBe(1);
     expect(qc.getQueryData<Merged<RosterCountsResp>>(KEY)?.value.counts).toEqual({ a: { unread: 1, owe_reply: 2 }, b: other });
+  });
+
+  it("queued refreshOne calls during an in-flight bust add one follow-up bust; only that Creator is written", async () => {
+    const qc = qcOf();
+    const other = { unread: 7, owe_reply: 0 };
+    qc.setQueryData(KEY, { value: { counts: { a: { unread: 4, owe_reply: 1 }, b: other } }, missing: [] });
+    const r = actions(qc);
+    const queued = { queue: true };
+    let all!: Promise<unknown>;
+    act(() => { all = Promise.all([r.current.refreshOne("a", queued), r.current.refreshOne("a", queued), r.current.refreshOne("a", queued)]); });
+    await answer(BUST("a"), { counts: { a: { unread: 1, owe_reply: 2 }, b: { unread: 0, owe_reply: 0 } } });
+    await answer(BUST("a"), { counts: { a: { unread: 0, owe_reply: 2 }, b: { unread: 0, owe_reply: 0 } } });
+    await act(async () => { await all; });
+    expect(calls(BUST("a"))).toBe(2);
+    expect(qc.getQueryData<Merged<RosterCountsResp>>(KEY)?.value.counts).toEqual({ a: { unread: 0, owe_reply: 2 }, b: other });
   });
 
   it("no client cooldown: a refreshOne right after one landed busts again (the Relay's Hover cooldown is the budget)", async () => {
@@ -230,7 +245,7 @@ describe("the roster-counts cache holds the Relay's answer, nothing of the tab's
     expect(qc.getQueryData(KEY)).toBe(held);
   });
 
-  it("a cold Cell bust leaves the roster unsettled until the restarted fan-out answers", async () => {
+  it("a cold Cell acknowledgement bust never cancels the mounted fan-out and lands on top of its older answer", async () => {
     vi.spyOn(cellFlag, "cellMode").mockReturnValue(true);
     vi.spyOn(cellMap, "perCreatorCell").mockImplementation(async (read) => [
       { cell: "s02", control: false, ok: true, value: await read("s02") },
@@ -241,16 +256,53 @@ describe("the roster-counts cache holds the Relay's answer, nothing of the tab's
     await waitFor(() => expect(calls(FULL)).toBe(1));
     const r = actions(qc);
     let p!: Promise<void>;
-    act(() => { p = r.current.refreshOne("a"); });
+    act(() => { p = r.current.refreshOne("a", { fallbackToAll: false, queue: true }); });
     await answer(BUST("a"), { counts: { a: { unread: 3, owe_reply: 0 } } });
     await act(async () => { await p; });
     expect(qc.getQueryData(KEY)).toBeUndefined();
     expect(read.result.current.settled).toBe(false);
-    await waitFor(() => expect(calls(FULL)).toBe(2));
-    await answer(FULL, { counts: { a: { unread: 0, owe_reply: 0 } } });
+    await answer(FULL, { counts: { a: { unread: 0, owe_reply: 0 }, b: { unread: 4, owe_reply: 1 } } });
     const counts = { a: { unread: 3, owe_reply: 0 }, b: { unread: 4, owe_reply: 1 } };
-    await answer(FULL, { counts });
     await waitFor(() => expect(read.result.current).toMatchObject({ counts, settled: true }));
+    expect(calls(FULL)).toBe(1);
+  });
+
+  it("an acknowledgement bust never overwrites a full read that started after it", async () => {
+    const qc = qcOf();
+    const read = renderHook(() => useRosterCountsRead(), { wrapper: wrap(qc) });
+    await answer(FULL, { counts: { a: { unread: 4, owe_reply: 0 } } });
+    await waitFor(() => expect(read.result.current.counts.a).toEqual({ unread: 4, owe_reply: 0 }));
+    const r = actions(qc);
+    let p!: Promise<void>;
+    act(() => { p = r.current.refreshOne("a", { fallbackToAll: false, queue: true }); });
+    await waitFor(() => expect(calls(BUST("a"))).toBe(1));
+    act(() => { void qc.refetchQueries({ queryKey: KEY }); });
+    await waitFor(() => expect(calls(FULL)).toBe(2));
+    await answer(BUST("a"), { counts: { a: { unread: 1, owe_reply: 0 } } });
+    await act(async () => { await p; });
+    await answer(FULL, { counts: { a: { unread: 0, owe_reply: 0 } } });
+    await act(async () => { await new Promise((res) => setTimeout(res, 10)); });
+    expect(read.result.current.counts.a).toEqual({ unread: 0, owe_reply: 0 });
+    expect(calls(FULL)).toBe(2);
+  });
+
+  it("an OnlyFans/Fansly bust cancels the in-flight full read and holds its answer, as on main", async () => {
+    const qc = qcOf();
+    const read = renderHook(() => useRosterCountsRead(), { wrapper: wrap(qc) });
+    await answer(FULL, { counts: { a: { unread: 4, owe_reply: 0 } } });
+    await waitFor(() => expect(read.result.current.counts.a).toEqual({ unread: 4, owe_reply: 0 }));
+    act(() => { void qc.refetchQueries({ queryKey: KEY }); });
+    await waitFor(() => expect(calls(FULL)).toBe(2));
+    const r = actions(qc);
+    let p!: Promise<void>;
+    act(() => { p = r.current.refreshOne("a"); });
+    await waitFor(() => expect(calls(BUST("a"))).toBe(1));
+    expect(qc.getQueryState(KEY)?.fetchStatus).toBe("idle");
+    await answer(BUST("a"), { counts: { a: { unread: 1, owe_reply: 0 } } });
+    await act(async () => { await p; });
+    await answer(FULL, { counts: { a: { unread: 0, owe_reply: 0 } } });
+    await act(async () => { await new Promise((res) => setTimeout(res, 10)); });
+    expect(read.result.current.counts.a).toEqual({ unread: 1, owe_reply: 0 });
   });
 
   it("marks cached counts unknown when the Cell map refresh fails", async () => {

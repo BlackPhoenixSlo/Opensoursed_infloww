@@ -6,6 +6,7 @@ import threading
 from pathlib import Path
 from urllib.parse import urlsplit
 
+import _service_path  # noqa: F401
 from fansly_client import FanslyAPIError, FanslySession
 from fansly_shim import FanslyShimClient, check_sendable, of_messages_page
 

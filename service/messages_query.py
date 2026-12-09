@@ -164,8 +164,12 @@ def _apply_dashboard_filters(
         q = q.where(Message.price_cents <= max_price_cents)
     if unsent_only:
         q = q.where(Message.is_unsent.is_(True))
-    if sender_type == "employee":
-        q = q.where(Message.direction == "out", Message.automation_kind.is_(None))
+    if sender_type == "crm":
+        q = q.where(Message.direction == "out", or_(
+            Message.sent_by_employee_id.is_not(None), Message.automation_kind.is_not(None)))
+    elif sender_type == "employee":
+        q = q.where(Message.direction == "out", Message.sent_by_employee_id.is_not(None),
+                    Message.automation_kind.is_(None))
     elif sender_type == "automation":
         q = q.where(Message.direction == "out", Message.automation_kind.is_not(None))
     return q

@@ -1,12 +1,12 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import re
 from datetime import datetime, timedelta
+from typing import Literal, NamedTuple
 
-from sqlalchemy import select
+from sqlalchemy import and_, exists, func, literal, or_, select, true
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 import automation_executor as ax
@@ -16,6 +16,7 @@ from db.engine import get_session
 from db.models import Blacklist, Fan, FanProfile
 from of_client import OFClient
 from ._common import build_facts_note, coerce_ids
+from ._fan_notes import NOTE_FACT_COLS
 from .names import strip_spend_tier
 
 log = logging.getLogger("of-relay.automation.apply_profiles")
@@ -24,12 +25,18 @@ log = logging.getLogger("of-relay.automation.apply_profiles")
 _NOTES_MAX = 200
 _COOLDOWN = timedelta(hours=24)
 _DEFAULT_LIMIT = 500
+_CHUNK = 500
+_STOP_AFTER_FAILED = 3
 
 _OF_PUSH_SUPPORTED = True
 
+Outcome = Literal["ok", "refused", "failed"]
+_OK: Outcome = "ok"
+_REFUSED: Outcome = "refused"
+_FAILED: Outcome = "failed"
+
 _SLASH_RE = re.compile(r"/{2,}")
 _WS_RE = re.compile(r"\s+")
-
 
 
 def _clean_nickname(s: str | None) -> str:
@@ -50,85 +57,117 @@ def _within_cooldown(last_applied_at: datetime | None, now: datetime) -> bool:
     return (now - last_applied_at) < _COOLDOWN
 
 
-def _is_up_to_date(prof: "_Prof", target_nick: str, target_notes: str,
-                   now: datetime) -> bool:
-    return (
-        (prof.last_applied_nickname or "") == target_nick
-        and (prof.last_applied_notes or "") == target_notes
-        and _within_cooldown(prof.last_applied_at, now)
-    )
+def _is_due(stamp: str | None, target: str, last_applied_at: datetime | None, now: datetime) -> bool:
+    return (stamp or "") != target or not _within_cooldown(last_applied_at, now)
 
+
+class _Plan(NamedTuple):
+    skip: str | None
+    nick: str = ""
+    notes: str = ""
+    nick_due: bool = False
+    note_due: bool = False
+
+
+def _plan(prof: "_Prof", force_ids: set[int], now: datetime) -> _Plan:
+    target_nick = _clean_nickname(prof.nickname)
+    target_notes = _facts_note(prof)
+    if not target_nick and not target_notes:
+        return _Plan("empty")
+    forced = prof.fan_id in force_ids
+    nick_due = forced or _is_due(prof.last_applied_nickname, target_nick, prof.last_applied_at, now)
+    note_due = forced or _is_due(prof.last_applied_notes, target_notes, prof.last_applied_at, now)
+    if not nick_due and not note_due:
+        return _Plan("cooldown")
+    return _Plan(None, target_nick, target_notes, nick_due, note_due)
+
+
+_FACT_COLS = tuple(getattr(Fan, c) for c in NOTE_FACT_COLS)
 
 
 class _Prof:
-    __slots__ = ("fan_id", "nickname", "short_bio", "q1", "q2", "q3", "tease1",
-                 "tease2", "tease3", "applied_notes", "last_applied_at",
+    __slots__ = ("fan_id", "nickname", "short_bio", "last_applied_at",
                  "last_applied_nickname", "last_applied_notes", "facts")
 
-    def __init__(self, row: FanProfile):
+    def __init__(self, row: FanProfile, fan) -> None:
         self.fan_id = int(row.fan_id)
         self.nickname = row.nickname
         self.short_bio = row.short_bio or ""
-        self.q1, self.q2, self.q3 = row.q1, row.q2, row.q3
-        self.tease1, self.tease2, self.tease3 = row.tease1, row.tease2, row.tease3
-        self.applied_notes = row.applied_notes
         self.last_applied_at = row.last_applied_at
         self.last_applied_nickname = row.last_applied_nickname
         self.last_applied_notes = row.last_applied_notes
-        self.facts: dict[str, str] = {}
+        self.facts = {
+            "job": (fan.occupation or "").strip(),
+            "hobbies": (fan.hobbies or "").strip(),
+            "relationship": (fan.relationship_status or "").strip(),
+            "fetishes": (fan.fetishes or "").strip(),
+            "recent_events": (fan.recent_events or "").strip(),
+        }
 
 
-async def _load_blacklist() -> set[int]:
-    async with get_session() as s:
-        rows = (await s.execute(select(Blacklist.fan_id))).all()
-    return {int(r[0]) for r in rows}
+def _filled(col):
+    return func.trim(func.coalesce(col, "")) != ""
 
 
-async def _load_profiles(account_id: str, limit: int) -> list[_Prof]:
+def _maybe_due_where(account_id: str, force_ids: set[int], now: datetime):
+    at = FanProfile.last_applied_at
+    has_text = or_(_filled(FanProfile.nickname), _filled(FanProfile.short_bio),
+                   *(_filled(c) for c in _FACT_COLS[:-1]),
+                   func.trim(func.coalesce(Fan.recent_events, "")).not_in(("", "[]")))
+    due = or_(at.is_(None), at <= now - _COOLDOWN,
+              FanProfile.last_applied_nickname.is_(None), FanProfile.last_applied_notes.is_(None),
+              FanProfile.last_generated_at > at, FanProfile.fan_id.in_(sorted(force_ids)))
+    # at < now: rows this run stamped (a failed part stays NULL) must not come back in a later page.
+    return and_(FanProfile.account_id == account_id,
+                ~exists().where(Blacklist.fan_id == FanProfile.fan_id),
+                has_text, or_(at.is_(None), at < now), due)
+
+
+def _after(cursor: tuple[datetime | None, int] | None):
+    if cursor is None:
+        return true()
+    at, fan_id = cursor
+    col = FanProfile.last_applied_at
+    if at is None:
+        return or_(col.is_not(None), FanProfile.fan_id > fan_id)
+    return or_(col > at, and_(col == at, FanProfile.fan_id > fan_id))
+
+
+def _from_profiles(stmt):
+    return stmt.select_from(FanProfile).outerjoin(
+        Fan, and_(Fan.account_id == FanProfile.account_id, Fan.fan_id == FanProfile.fan_id))
+
+
+async def _candidates(account_id: str, force_ids: set[int], now: datetime,
+                      cursor: tuple[datetime | None, int] | None, n: int) -> list[_Prof]:
     async with get_session() as s:
         rows = (await s.execute(
-            select(FanProfile)
-            .where(FanProfile.account_id == account_id)
-            .order_by(FanProfile.fan_id)
-            .limit(limit)
-        )).scalars().all()
-        profs = [_Prof(r) for r in rows]
-        if profs:
-            frows = (await s.execute(
-                select(
-                    Fan.fan_id, Fan.real_name, Fan.his_age, Fan.home_city,
-                    Fan.home_country, Fan.occupation, Fan.hobbies,
-                    Fan.relationship_status, Fan.fetishes, Fan.recent_events,
-                ).where(
-                    Fan.account_id == account_id,
-                    Fan.fan_id.in_([p.fan_id for p in profs]),
-                )
-            )).all()
-            by_id = {int(r.fan_id): r for r in frows}
-            for p in profs:
-                r = by_id.get(p.fan_id)
-                if r is not None:
-                    p.facts = {
-                        "age": (r.his_age or "").strip(),
-                        "job": (r.occupation or "").strip(),
-                        "city": (r.home_city or "").strip(),
-                        "country": (r.home_country or "").strip(),
-                        "hobbies": (r.hobbies or "").strip(),
-                        "relationship": (r.relationship_status or "").strip(),
-                        "fetishes": (r.fetishes or "").strip(),
-                        "recent_events": (r.recent_events or "").strip(),
-                    }
-    return profs
+            _from_profiles(select(FanProfile, *_FACT_COLS))
+            .where(_maybe_due_where(account_id, force_ids, now), _after(cursor))
+            .order_by(FanProfile.last_applied_at.asc().nulls_first(), FanProfile.fan_id)
+            .limit(n)
+        )).all()
+    return [_Prof(r[0], r) for r in rows]
+
+
+async def _count_after(account_id: str, force_ids: set[int], now: datetime,
+                       cursor: tuple[datetime | None, int] | None, cap: int) -> int:
+    rows = (_from_profiles(select(literal(1)))
+            .where(_maybe_due_where(account_id, force_ids, now), _after(cursor))
+            .limit(cap).subquery())
+    async with get_session() as s:
+        return int((await s.execute(select(func.count()).select_from(rows))).scalar_one())
 
 
 async def _apply(account_id: str, fan_id: int, target_nick: str,
-                 target_notes: str, now: datetime) -> None:
-    prof_set: dict = {
-        "notes_applied_successfully": bool(target_notes),
-        "last_applied_at": now,
-        "last_applied_nickname": target_nick or None,
-        "last_applied_notes": target_notes or None,
-    }
+                 target_notes: str, now: datetime, *, nick: Outcome | None,
+                 note: Outcome | None) -> None:
+    prof_set: dict = {"last_applied_at": now}
+    if nick is not None:
+        prof_set["last_applied_nickname"] = None if nick == _FAILED else target_nick
+    if note is not None:
+        prof_set["last_applied_notes"] = None if note == _FAILED else target_notes
+        prof_set["notes_applied_successfully"] = bool(target_notes) and note == _OK
     # applied_notes is sticky: an empty target never clears a previously chosen note.
     if target_notes:
         prof_set["applied_notes"] = target_notes
@@ -157,22 +196,35 @@ async def _apply(account_id: str, fan_id: int, target_nick: str,
         )
 
 
-# displayName works for any fan, notice only for subscribers (404 otherwise): separate calls so a 404 can't swallow the nickname write.
-async def _push_to_of(client: OFClient, fan_id: int, nick: str, notes: str) -> tuple[bool, bool]:
-    nick_ok = note_ok = False
-    if nick:
-        try:
-            await asyncio.to_thread(client.set_fan_custom_name, fan_id, nick)
-            nick_ok = True
-        except Exception:
-            log.warning("apply_profiles_push_nick_failed fan=%s", fan_id, exc_info=True)
-    if notes:
-        try:
-            await asyncio.to_thread(client.set_fan_note, fan_id, notes)
-            note_ok = True
-        except Exception as e:
-            log.info("apply_profiles_push_note_skipped fan=%s (%s)", fan_id, type(e).__name__)
-    return nick_ok, note_ok
+async def _push_one(fn, fan_id: int, value: str | None, what: str) -> Outcome | None:
+    if value is None:
+        return None
+    if not value:
+        return _OK
+    try:
+        await asyncio.to_thread(fn, fan_id, value)
+        return _OK
+    except Exception as e:
+        if platforms.write_refused(e):
+            log.info("apply_profiles_push_%s_skipped fan=%s (%s)", what, fan_id, type(e).__name__)
+            return _REFUSED
+        log.warning("apply_profiles_push_%s_failed fan=%s", what, fan_id, exc_info=True)
+        return _FAILED
+
+
+def _offline(value: str | None) -> Outcome | None:
+    return None if value is None else _FAILED if value else _OK
+
+
+# None = part not due. displayName works for any fan, notice only for subscribers (404 otherwise): separate calls so a 404 can't swallow the nickname write.
+async def _push_to_of(client: OFClient | None, fan_id: int, nick: str | None,
+                      notes: str | None) -> tuple[Outcome | None, Outcome | None]:
+    if client is None:
+        return _offline(nick), _offline(notes)
+    nk = await _push_one(client.set_fan_custom_name, fan_id, nick, "nick")
+    if nk == _FAILED:
+        return nk, None
+    return nk, await _push_one(client.set_fan_note, fan_id, notes, "note")
 
 
 async def _write_mirror(account_id: str, fan_id: int, *, nick: str, notes: str,
@@ -192,7 +244,6 @@ async def _write_mirror(account_id: str, fan_id: int, *, nick: str, notes: str,
         )
 
 
-
 @register("apply_profiles")
 async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
     if reason := platforms.unknown_refusal(account_id):
@@ -203,7 +254,6 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
 
     push_requested = bool(payload.get("push_to_of"))
     of_client_obj = None
-    # Never pretend a value reached OnlyFans: without a session, stay DB-only.
     if push_requested and _OF_PUSH_SUPPORTED:
         try:
             if platforms.for_account(str(account_id)).backend is None:
@@ -211,54 +261,68 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
             else:
                 of_client_obj = await asyncio.to_thread(ax._make_client, str(account_id))
         except Exception:
-            log.warning("apply_profiles push_to_of: no OF session for %s — DB only",
-                        account_id)
+            log.warning("apply_profiles push_to_of: no client for %s", account_id, exc_info=True)
     pushed_to_of = of_client_obj is not None
 
     now = datetime.utcnow()
-    blacklist = await _load_blacklist()
-    profiles = await _load_profiles(account_id, limit)
 
+    seen = 0
+    taken = 0
     applied = 0
-    skipped_cooldown = 0
-    skipped_blacklist = 0
-    skipped_empty = 0
+    skips = {"empty": 0, "cooldown": 0}
     errors = 0
+    refused = 0
+    failed = 0
+    failed_in_a_row = 0
+    not_reached = 0
     pushed_nick = 0
     pushed_note = 0
 
-    for prof in profiles:
-        if prof.fan_id in blacklist:
-            skipped_blacklist += 1
-            continue
-
-        target_nick = _clean_nickname(prof.nickname)
-        target_notes = _facts_note(prof)
-        if not target_nick and not target_notes:
-            skipped_empty += 1
-            continue
-
-        if prof.fan_id not in force_ids and _is_up_to_date(
-            prof, target_nick, target_notes, now
-        ):
-            skipped_cooldown += 1
-            continue
-
-        try:
-            await _apply(account_id, prof.fan_id, target_nick, target_notes, now)
-            applied += 1
+    cursor: tuple[datetime | None, int] | None = None
+    stopped = False
+    while taken < limit and not stopped:
+        want = min(_CHUNK, limit - taken)
+        page = await _candidates(account_id, force_ids, now, cursor, want)
+        for prof in page:
+            cursor = (prof.last_applied_at, prof.fan_id)
+            seen += 1
+            plan = _plan(prof, force_ids, now)
+            if plan.skip:
+                skips[plan.skip] += 1
+                continue
+            taken += 1
+            nk: Outcome | None = _OK if plan.nick_due else None
+            nt: Outcome | None = _OK if plan.note_due else None
+            try:
+                if push_requested:
+                    nk, nt = await _push_to_of(of_client_obj, prof.fan_id,
+                                               plan.nick if plan.nick_due else None,
+                                               plan.notes if plan.note_due else None)
+                await _apply(account_id, prof.fan_id, plan.nick, plan.notes, now, nick=nk, note=nt)
+                if of_client_obj is not None:
+                    nick_ok = bool(plan.nick) and nk == _OK
+                    note_ok = bool(plan.notes) and nt == _OK
+                    pushed_nick += int(nick_ok)
+                    pushed_note += int(note_ok)
+                    await _write_mirror(account_id, prof.fan_id,
+                                        nick=plan.nick if nick_ok else "",
+                                        notes=plan.notes if note_ok else "", now=now)
+                applied += int(_FAILED not in (nk, nt))
+            except Exception:
+                errors += 1
+                log.warning("apply_profiles_apply_failed account=%s fan=%s",
+                            account_id, prof.fan_id, exc_info=True)
             if of_client_obj is not None:
-                nk, nt = await _push_to_of(of_client_obj, prof.fan_id,
-                                           target_nick, target_notes)
-                pushed_nick += int(nk)
-                pushed_note += int(nt)
-                await _write_mirror(account_id, prof.fan_id,
-                                    nick=target_nick if nk else "",
-                                    notes=target_notes if nt else "", now=now)
-        except Exception:
-            errors += 1
-            log.warning("apply_profiles_apply_failed account=%s fan=%s",
-                        account_id, prof.fan_id, exc_info=True)
+                refused += int(_REFUSED in (nk, nt))
+                failed += int(_FAILED in (nk, nt))
+                failed_in_a_row = failed_in_a_row + 1 if _FAILED in (nk, nt) else 0
+                if failed_in_a_row >= _STOP_AFTER_FAILED:
+                    stopped = True
+                    break
+        if len(page) < want:
+            break
+    if stopped and taken < limit:
+        not_reached = await _count_after(account_id, force_ids, now, cursor, limit - taken)
 
     if pushed_nick or pushed_note:
         try:
@@ -268,12 +332,16 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
             log.debug("apply_profiles relay_cache invalidate skipped", exc_info=True)
 
     return {
-        "profiles_seen": len(profiles),
+        **({"status": "partial"} if failed or not_reached or errors else {}),
+        **({"reason": "no_client"} if push_requested and of_client_obj is None else {}),
+        "profiles_seen": seen,
         "applied": applied,
-        "skipped_cooldown": skipped_cooldown,
-        "skipped_blacklist": skipped_blacklist,
-        "skipped_empty": skipped_empty,
+        "skipped_cooldown": skips["cooldown"],
+        "skipped_empty": skips["empty"],
         "errors": errors,
+        "refused": refused,
+        "failed": failed,
+        "not_reached": not_reached,
         "pushed_to_of": pushed_to_of,
         "pushed_nick": pushed_nick,
         "pushed_note": pushed_note,

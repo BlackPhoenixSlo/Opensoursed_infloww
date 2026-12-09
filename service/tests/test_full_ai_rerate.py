@@ -53,7 +53,8 @@ class Fakes:
         async def judge(_aid, _image, *, fan_id, words):
             self.reads.append(words)
             self.jev.append(NEW_DESC)
-            return pic_rating.Judged(pic_rating.PicRead(NEW_DESC, dict(FIELDS), pic_rating.READ_MODEL),
+            return pic_rating.Judged(pic_rating.PicRead(NEW_DESC, dict(FIELDS), pic_rating.READ_MODEL,
+                                                        image="data:image/jpeg;base64,TURNED"),
                                     self.bucket, {self.bucket: 0.9} if self.bucket else None)
 
         pic_rating.keys_ready, pic_rating.fetch_image, pic_rating.judge = keys, fetch, judge
@@ -349,6 +350,9 @@ async def case_nonsending_turns_reuse_the_same_photo_verdict():
         _, _, second, _ = await _turn(aid, fan, mid + 1, fakes=fakes, jev=promo, rid=rid, new_dm=False)
         assert first.status == second.status == "no_send", (first.status, second.status)
         assert len(fakes.reads) == 1, (bucket, fakes.reads)
+        if bucket == "big":
+            cached = _st(await get_fan(aid, fan))["rerate_verdicts"][str(mid)]["read"]
+            assert "image" not in cached and cached["desc"] == NEW_DESC, cached
 
 
 async def case_seen_in_the_opener_lane_is_also_seen_by_full_ai():

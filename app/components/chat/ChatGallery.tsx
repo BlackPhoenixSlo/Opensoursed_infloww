@@ -9,6 +9,8 @@ import { cn } from "@/lib/utils";
 import { fmtPrice } from "@/lib/format";
 import { proxyImage } from "@/lib/mediaUrl";
 import { describeLoadError } from "@/lib/relay";
+import { platformRow } from "@/lib/platformTable";
+import { useAccountPlatform } from "@/hooks/useCan";
 import { MP } from "@/lib/messagesPro";
 import type { FanId } from "@/lib/fanId";
 import { blurImageClass, useBlurMode } from "@/hooks/useBlurMode";
@@ -46,6 +48,7 @@ export function ChatGallery({ accountId, fanId, onClose }: {
   onClose: () => void;
 }) {
   const palette = useInflowwPalette();
+  const platform = useAccountPlatform(accountId);
   const q = useFanChatMedia(accountId, fanId, { purchased: false, creatorOnly: false, limit: 30 });
   const tiles = toTiles(q.data?.pages.flatMap((p) => p.list) ?? []);
   const refresh = () => { void q.refetch(); };
@@ -63,7 +66,7 @@ export function ChatGallery({ accountId, fanId, onClose }: {
   const errorNotice = (withRefresh: boolean) => (
     <div role="alert" className={cn(O.notice, "flex flex-col items-start border-dashed border-border text-fg-dim")}>
       <p><b className="font-semibold text-fg">Gallery unavailable</b><br />
-        {describeLoadError(q.error, "This chat no longer exists on OnlyFans.")}</p>
+        {describeLoadError(q.error, { platform, notFound: `This chat no longer exists on ${platformRow(platform)?.label ?? "OnlyFans"}.` })}</p>
       {withRefresh && refreshButton}
     </div>
   );

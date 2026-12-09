@@ -17,8 +17,8 @@ from db.of_writer import immediate_session
 from route_wire import parse_utc, wire as _wire
 from s4s_common import (OPEN, VERBS, Refuse, _json_object, _owner_context, daily_full, next_status,
                         partner_refusal, request_refusal)
-from platforms import unknown_refusal
 import s4s_cells
+from side_effect_gate import refuse_if_job_refused
 from s4s_media import partner_media_refusal, snapshot
 from side_effect_gate import write_refusal
 
@@ -359,7 +359,8 @@ async def _transition(raw_id: str, verb: str) -> dict[str, Any]:
         if verb == "accept":
             posters = (r.to_account_id, r.from_account_id)
             for poster in posters:
-                if reason := unknown_refusal(poster) or write_refusal(poster, "create_post"):
+                refuse_if_job_refused(poster, "s4s_post")
+                if reason := write_refusal(poster, "create_post"):
                     raise HTTPException(status_code=501, detail=reason)
             for poster in posters:
                 if reason := partner_media_refusal(r, poster):

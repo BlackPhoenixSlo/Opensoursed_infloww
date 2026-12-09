@@ -25,6 +25,8 @@ import server  # noqa: E402 — after _harness (DB) + the store dirs are bound
 import img_api  # noqa: E402
 
 _CAP = 4
+_ACCT = "acct-1"
+server._gate_request_account = lambda request: _ACCT
 
 
 class _Meter:
@@ -141,7 +143,7 @@ def case_the_cap_is_not_a_queue():
 
 def case_a_cache_hit_takes_no_slot():
     warm = _url("warm")
-    img_api._img_cache_write(warm, "image/jpeg", b"already-here")
+    img_api._img_cache_write(warm, "image/jpeg", b"already-here", _ACCT)
 
     held = [admission.IMG_FETCH.enter('saturate') for _ in range(_CAP)]
     assert all(held), "could not saturate the gate; the rest of this case is meaningless"
@@ -270,7 +272,7 @@ def case_an_aborted_stream_releases_its_slot():
         gc.collect()
     assert busy_mid == 1, f"the slot was not held while streaming: busy={busy_mid}"
     assert lane.busy == 0 and lane.free() == 1, f"an aborted stream leaked its slot: busy={lane.busy}"
-    assert img_api._img_cache_lookup(u) is None, "a half-read body was cached"
+    assert img_api._img_cache_lookup(u, _ACCT) is None, "a half-read body was cached"
 
 
 def case_a_full_lane_answers_503():

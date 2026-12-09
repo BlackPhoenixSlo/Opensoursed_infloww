@@ -18,6 +18,8 @@ import {
 import { PremadeFields } from "@/components/compose/PremadeFields";
 import { useTouched } from "@/components/compose/useTouched";
 import { useAgentEditor, type SaveResult } from "@/components/assistant/agentBridge";
+import type { RuleHold } from "@/components/automations/RuleTable";
+import { useGreyTap } from "@/components/chat/NotWired";
 import { cn } from "@/lib/utils";
 
 export function ReadyMadeRuleEditor({
@@ -25,13 +27,17 @@ export function ReadyMadeRuleEditor({
   accountId,
   editing,
   onClose,
+  held = null,
 }: {
   kind: Kind;
   accountId: string;
   editing: AutomationRule | null;
   onClose: () => void;
+  held?: RuleHold;
 }) {
   const isEdit = editing !== null;
+  const enableHeld = !!held && !editing?.is_enabled;
+  const enableTap = useGreyTap(enableHeld ? held.reason : undefined, held?.code);
   const createM = useCreateRule(accountId);
   const updateM = useUpdateRule(accountId);
 
@@ -187,7 +193,9 @@ export function ReadyMadeRuleEditor({
 
         <div className="grid gap-6 border-t border-border pt-4 sm:grid-cols-2">
           <div>
-            <IfSwitch id={ids.enabled} label="Enabled" checked={s.enabled} onChange={(enabled) => field({ enabled })} />
+            <IfSwitch id={ids.enabled} label="Enabled" checked={s.enabled} grey={enableTap.props}
+              onChange={(enabled) => field({ enabled })} />
+            {enableHeld && held?.reason && <IfHelp>{held.reason}</IfHelp>}
           </div>
           <div>
             <IfSwitch id={ids.dryRun} label="Dry run" checked={s.dryRun} onChange={(dryRun) => field({ dryRun })} />

@@ -12,13 +12,14 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from db import of_writer, write_telemetry
 from db.engine import get_session
-from db.models import Chat, Fan, Message, Transaction, is_paid_ratchet, raw_json_merge
+from db.models import CHAT_REV_BUMP, Chat, Fan, Message, Transaction, is_paid_ratchet, raw_json_merge
 from automations._common import source_self_heal_set
 import chat_window
 import event_transcode_decide as td
 import unread_total_decide as utd
 from events_decide import InboxRowUnpatched, PriorInboxRow, can_stub_chat_view
 import relay_cache
+from jsonsafe import load_dict
 from of_shapes import slim_frame
 
 # An outbound echo is the only signal for sends made outside our endpoint (OF web, other device); debounced so bursts don't keep caches cold.
@@ -57,7 +58,7 @@ async def transcode(event: dict, prior: PriorInboxRow = InboxRowUnpatched.VALUE)
     try:
         match lane:
             case "chat_message":
-                await _transcode_chat_message(account_id, payload, prior)
+                await _transcode_chat_message(account_id, payload, prior, replay=bool(event.get(td.REPLAY)))
             case "ppv":
                 await _transcode_ppv_unlock(account_id, event_type, payload)
             case "toast":
@@ -70,6 +71,13 @@ async def transcode(event: dict, prior: PriorInboxRow = InboxRowUnpatched.VALUE)
     except Exception:
         log.exception("transcode failed (account=%s type=%s)", account_id, event_type)
         write_telemetry.drop("transcode_exception")
+
+
+async def transcode_strict(event: dict, claim: Callable[[], bool], *, retry: bool = False) -> bool:
+    r = td.route(event)
+    if r is None or r[0] != "chat_message":
+        raise ValueError(f"transcode_strict takes chat messages only, got {td.first_key(event)}")
+    return await _transcode_chat_message(event.get("__account_id"), r[2], claim=claim, retry=retry)
 
 
 def _record_queue_frame(account_id: Any, event_type: str, payload: Any) -> None:
@@ -182,15 +190,19 @@ def _bust_outbound_lists(aid: str) -> None:
         _pending_window_bust[aid] = loop.call_later(delay, _drop_echo_window, aid)
 
 
-async def _transcode_chat_message(account_id: str | None, m: dict, prior: PriorInboxRow = InboxRowUnpatched.VALUE) -> None:
+async def _transcode_chat_message(account_id: str | None, m: dict, prior: PriorInboxRow = InboxRowUnpatched.VALUE,
+                                  replay: bool = False, claim: Callable[[], bool] | None = None,
+                                  retry: bool = False) -> bool:
     plan = td.dm_plan(account_id, m, datetime.utcnow())
     if isinstance(plan, td.Echo):
+        if claim is not None:
+            return await _store_echo(str(account_id), plan, m, datetime.utcnow(), strict=True) and claim()
         await _transcode_echo(str(account_id), plan, m)
-        return
+        return False
     if isinstance(plan, td.Skip):
         log.debug("chat_message missing message_id/fan_id/account_id: %s",
                   {"id": plan.message_id, "fan_id": plan.fan_id, "account_id": account_id})
-        return
+        return False
 
     if isinstance(plan, td.Outbound):
         # The echo names no recipient and the send handler owns outbound persistence: only bust caches here.
@@ -199,7 +211,7 @@ async def _transcode_chat_message(account_id: str | None, m: dict, prior: PriorI
         _bust_outbound_lists(aid_out)
         log.debug("skipping outbound chat_message %s — will be written at send time",
                   plan.message_id)
-        return
+        return False
 
     aid_s, fan_id, message_id = plan.msg["account_id"], plan.msg["fan_id"], plan.msg["message_id"]
     is_new = await of_writer.write(_write_dms, (plan, slim_frame(m, inbound=True)), key=(aid_s, fan_id))
@@ -210,10 +222,12 @@ async def _transcode_chat_message(account_id: str | None, m: dict, prior: PriorI
     )
 
     if is_new is not False:
+        import read_flip
         import unread_total
+        read_flip.on_dm(aid_s, fan_id, message_id)
         created = plan.msg["created_at"]
         unread_total.on_dm_in(aid_s, fan_id, int(created.replace(tzinfo=timezone.utc).timestamp() * 1000), prior)
-    if prior is InboxRowUnpatched.VALUE:
+    if prior is InboxRowUnpatched.VALUE and not replay:
         relay_cache.patch("list_chats", aid_s, _inbox_patcher(fan_id, m))
     try:
         relay_cache.invalidate("get_chat", aid_s, match=lambda ex, c=int(fan_id): ex == (c,))
@@ -222,6 +236,11 @@ async def _transcode_chat_message(account_id: str | None, m: dict, prior: PriorI
     if td.money_bust(m):
         relay_cache.invalidate_money_feeds(aid_s)
     relay_cache.invalidate("roster_count", aid_s)
+    import relay_hooks
+    if claim is not None and not ((is_new is True or retry) and claim()):
+        return False
+    if not relay_hooks.first_per_message(relay_hooks.inbound_fired, aid_s, message_id):
+        return True
 
     # The image hook owns its words and hands off itself: firing the words hook too would queue two jobs for one photo.
     if plan.image:
@@ -250,6 +269,7 @@ async def _transcode_chat_message(account_id: str | None, m: dict, prior: PriorI
             )
         except Exception:
             log.debug("tip dispatch hook failed", exc_info=True)
+    return True
 
 
 _deferred_echoes: set[asyncio.Task] = set()
@@ -275,22 +295,29 @@ async def _wait_for_attribution(aid: str, echo: td.Echo, m: dict, now: datetime)
     await _store_echo(aid, echo, m, now, deferred=True)
 
 
-async def _store_echo(aid: str, echo: td.Echo, m: dict, now: datetime, *, deferred: bool = False) -> None:
+async def _store_echo(aid: str, echo: td.Echo, m: dict, now: datetime, *, deferred: bool = False,
+                      strict: bool = False) -> bool:
+    import platforms
     try:
         row = td.echo_row(aid, m, echo, now)
-        new = row is not None and await of_writer.write(_write_echo, (row, slim_frame(m, inbound=False), deferred),
+        raw = slim_frame(m, inbound=False, queue_flag=platforms.for_account(aid).unsends_mass_by_record)
+        new = row is not None and await of_writer.write(_write_echo, (row, raw, deferred),
                                                         key=("echo", aid, echo.fan_id))
     except Exception:
+        if strict:
+            raise
         log.exception("creator_echo_failed account=%s fan=%s msg=%s", aid, echo.fan_id, echo.message_id)
         new = False
     if new:
-        relay_cache.patch("list_chats", aid, _inbox_patcher(echo.fan_id, {**m, "fromUser": {"id": _int_or_none(aid)}},
+        creator = aid if platforms.for_account(aid).creator_id_is_uuid else _int_or_none(aid)
+        relay_cache.patch("list_chats", aid, _inbox_patcher(echo.fan_id, {**m, "fromUser": {"id": creator}},
                                                             outbound=True, created_at=row["created_at"]))
         import relay_hooks
         relay_hooks.fire_outbound_sent(aid, echo.fan_id, echo.message_id, row["created_at"])
         log.info("creator_echo_stored account=%s fan=%s msg=%s priced=%d", aid, echo.fan_id, echo.message_id,
                  row["price_cents"] > 0)
     relay_cache.invalidate("get_chat", aid, match=lambda ex, c=echo.fan_id: ex == (c,))
+    return bool(new)
 
 
 async def _write_echo(conn, items: list) -> list:
@@ -300,7 +327,16 @@ async def _write_echo(conn, items: list) -> list:
         res = await conn.execute(sqlite_insert(Message).values(**row, raw_json=raw_json).on_conflict_do_nothing(
             index_elements=["account_id", "fan_id", "message_id"]))
         new.append(bool(res.rowcount))
-        if res.rowcount:
+        if not res.rowcount:
+            key = (Message.account_id == row["account_id"], Message.fan_id == row["fan_id"],
+                   Message.message_id == row["message_id"])
+            await conn.execute(update(Message).where(*key, Message.raw_json.is_(None)).values(raw_json=raw_json))
+            if load_dict(raw_json).get("isFromQueue") is False:
+                unmarked = case((func.json_valid(Message.raw_json) == 1, (func.json_type(Message.raw_json) == "object")
+                                 & func.json_extract(Message.raw_json, "$.isFromQueue").is_(None)), else_=False)
+                await conn.execute(update(Message).where(*key, unmarked).values(
+                    raw_json=func.json_set(Message.raw_json, "$.isFromQueue", func.json("false"))))
+        else:
             mid, at = row["message_id"], row["created_at"]
             preview = {
                 "last_message_id": mid,
@@ -312,7 +348,8 @@ async def _write_echo(conn, items: list) -> list:
                     account_id=row["account_id"], fan_id=row["fan_id"], **preview, unread_count=0,
                 ).on_conflict_do_update(
                     index_elements=["account_id", "fan_id"],
-                    set_=preview if deferred else {**preview, "unread_count": 0},
+                    set_={**preview, "rev": CHAT_REV_BUMP} if deferred
+                    else {**preview, "unread_count": 0, "rev": CHAT_REV_BUMP},
                     where=(
                         Chat.last_message_at.is_(None)
                         | (Chat.last_message_at < at)
@@ -387,6 +424,7 @@ async def _write_dms(conn, items: list) -> list:
             "last_message_at": case((fwd, created_at), else_=Chat.last_message_at),
             "last_message_preview": case((fwd, preview), else_=Chat.last_message_preview),
             "unread_count": Chat.unread_count + n_new,
+            "rev": CHAT_REV_BUMP if n_new else case((fwd, CHAT_REV_BUMP), else_=Chat.rev),
         },
     ))
 

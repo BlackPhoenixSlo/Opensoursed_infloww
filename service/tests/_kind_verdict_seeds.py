@@ -2,16 +2,17 @@ from __future__ import annotations
 
 import contextlib
 import json
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
+from uuid import uuid4
 
 import llm_client
 import tenant_keys
 from _full_ai_fixtures import QUIET, FakeInfoJev, FakeJev, QuietHeatJev
 from automations import _heat_jev, _info_jev, _router_jev
-from db.engine import get_session
+from db.engine import get_session, null_pool_sync_engine
 from db.models import (
-    Account, AccountAiConfig, AutomationRule, Fan, FanProfile, FunnelState, MassBroadcastCache, MassMessageFunnel,
+    Account, AccountAiConfig, AutomationRule, Fan, FanProfile, FanvueId, FunnelState, MassBroadcastCache, MassMessageFunnel,
     MassRun, Message, MessageMedia, NudgeState, Post, S4SMedia, S4SProfile, S4SRequest, S4SSlot,
     SmartList, SubscriberSnapshot, User, UserAccount,
 )
@@ -22,12 +23,23 @@ LAPSED = 900000000000000007
 OWN_MESSAGE = "900000000000000302"
 CAST = 7101
 AUDIENCE_LIST = 702
-PLATFORM_MESSAGE = {"fansly": 900000000000000303, "onlyfans": 8_700_303, "privacy": 900000000000000303}
+PLATFORM_MESSAGE = {"fansly": 900000000000000303, "onlyfans": 8_700_303, "fanvue": 1_600_000_000_000_303,
+                   "privacy": 900000000000000303}
 
 HOST = "kind-verdicts"
 LLM_REPLY = "hey you, tell me more"
 SPANISH_REPLY = "¿estás dormida? cuéntame más"
 LLM_JSON = {"nickname": "Tom/Gym", "short_bio": "likes the gym", "hobbies": "gym"}
+
+
+def fanvue_list(alias: int, *, exists: bool = True):
+    def shape(fake, aid: str) -> None:
+        key = str(uuid4())
+        if exists:
+            fake.add_custom_list(aid, key, "Audience", datetime.now(timezone.utc), tuple(fake.creators[aid].fans))
+        with null_pool_sync_engine().begin() as con:
+            con.execute(FanvueId.__table__.insert().values(account_id=aid, kind="list", uuid=key, alias=alias))
+    return shape
 
 
 class _Download:
@@ -448,6 +460,7 @@ SEEDS = {
                                                    _in(timedelta(hours=1))),
     ("unsend_messages", "mass"): _seed_broadcast_cache,
     ("unsend_messages", "chat"): _seed_own_message,
+    ("unsend_messages", "granted"): _seed_own_message,
 }
 
 

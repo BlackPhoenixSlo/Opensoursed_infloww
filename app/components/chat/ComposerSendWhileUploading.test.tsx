@@ -12,7 +12,9 @@ vi.mock("@/lib/events", () => ({
   eventBus: { isConnected: () => false, onStateChange: () => () => {}, on: () => () => {} },
 }));
 
-import { observerStub, relayPost, resetComposerHarness, routeRelay } from "./composerTestHarness";
+import { observerStub, pickSendAt, relayPost, resetComposerHarness, routeRelay } from "./composerTestHarness";
+import { chatterAccountsQuery } from "@/lib/chatterAccounts";
+import type { ChatterFlatAccountDTO } from "@/contexts/ChatterContext";
 import { relay, RelayError, type OFMessage, type VaultUploadResp } from "@/lib/relay";
 import { renderWithProviders } from "@/test-utils";
 import { useChatMessages } from "@/hooks/useChatMessages";
@@ -442,6 +444,7 @@ describe("Send while a file uploads", () => {
       })),
       pagination: { total_count: 2, offset: 0 },
     }));
+    client.setQueryData(chatterAccountsQuery.queryKey, [{ account_id: ACCT, platform: "onlyfans" } as ChatterFlatAccountDTO]);
     const user = userEvent.setup();
     const pending = queueUploads();
     renderChat();
@@ -504,6 +507,94 @@ describe("Send while a file uploads", () => {
     expect(sends()[0][1]).toMatchObject({ text: "step one", giphy_id: "gif-synthetic-1", saved_reply_id: 32 });
     expect(sends()[1][1]).toMatchObject({ giphy_id: "gif-synthetic-2" });
     expect(sends()[1][1]).not.toHaveProperty("saved_reply_id");
+  });
+});
+
+describe("relay body by the Creator's Platform", () => {
+  const paidTagged: PickedTemplate = {
+    source: "local", text: "locked tagged", displayText: "locked tagged", mediaCount: 1, price: 12, lockedText: true,
+    isWelcome: false, media: [{ id: 31, type: "photo" }], previews: [], taggedUsers: [77],
+  };
+  const scheduled = () => relayPost.mock.calls.filter((c) => String(c[0]) === "/api/of/v2/scheduled-sends");
+
+  it.each([
+    ["onlyfans", { locked_text: true, tagged_users: [77] }],
+    ["fanvue", { locked_text: false, tagged_users: [] }],
+  ] as const)("%s: send and schedule carry lock and tags only where the Platform has them", async (platform, want) => {
+    client.setQueryData(chatterAccountsQuery.queryKey, [{ account_id: ACCT, platform } as ChatterFlatAccountDTO]);
+    const user = userEvent.setup();
+    renderChat();
+
+    act(() => api.current!.applyTemplate(paidTagged));
+    await user.click(sendButton());
+    await waitFor(() => expect(sends()).toHaveLength(1));
+    const sent = sends()[0][1] as Record<string, unknown>;
+    expect(sent).toMatchObject({ price: 12, media_files: [31], locked_text: want.locked_text });
+    expect(sent.tagged_users ?? []).toEqual(want.tagged_users);
+
+    act(() => api.current!.applyTemplate(paidTagged));
+    await pickSendAt(user, 5);
+    await user.type(textbox(), "{Enter}");
+    await waitFor(() => expect(scheduled()).toHaveLength(1));
+    const queued = scheduled()[0][1] as Record<string, unknown>;
+    expect(queued).toMatchObject({ price: 12, locked_text: want.locked_text });
+    expect(queued.tagged_users ?? []).toEqual(want.tagged_users);
+  });
+
+  it.each([
+    ["lock text alone", { ...paidTagged, taggedUsers: [] }, { locked_text: true, tagged_users: [] }],
+    ["tags alone", { ...paidTagged, lockedText: false }, { locked_text: false, tagged_users: [77] }],
+  ])("sends %s while the OnlyFans roster loads", async (_n, template, want) => {
+    const user = userEvent.setup();
+    renderChat();
+    act(() => api.current!.applyTemplate(template));
+    await user.click(sendButton());
+    await waitFor(() => expect(sends()).toHaveLength(1));
+    const sent = sends()[0][1] as Record<string, unknown>;
+    expect(sent).toMatchObject({ price: 12, media_files: [31], locked_text: want.locked_text });
+    expect(sent.tagged_users ?? []).toEqual(want.tagged_users);
+  });
+
+  it("an upload sent while the roster loads goes out with the OnlyFans lock and tags once its file lands", async () => {
+    const user = userEvent.setup();
+    const pending = queueUploads();
+    renderChat();
+    act(() => api.current!.applyTemplate(paidTagged));
+    await user.upload(fileInput(), png("a.png"));
+    await user.click(sendButton());
+    await waitFor(() => expect(messages()).toHaveLength(1));
+    pending[0].resolve(ok(42));
+    await waitFor(() => expect(sends()).toHaveLength(1));
+    const sent = sends()[0][1] as Record<string, unknown>;
+    expect(sent).toMatchObject({ price: 12, media_files: [31, 42], locked_text: true });
+    expect(sent.tagged_users).toEqual([77]);
+  });
+
+  it.each([
+    ["onlyfans", { locked_text: true, tagged_users: [77] }],
+    ["fanvue", { locked_text: false, tagged_users: [] }],
+  ] as const)("%s: an upload and its Retry carry the resolved platform's body", async (platform, want) => {
+    const user = userEvent.setup();
+    const pending = queueUploads();
+    renderChat();
+
+    act(() => api.current!.applyTemplate(paidTagged));
+    await user.upload(fileInput(), png("a.png"));
+    expect(uploadFile).toHaveBeenCalledTimes(1);
+
+    act(() => client.setQueryData(chatterAccountsQuery.queryKey, [{ account_id: ACCT, platform } as ChatterFlatAccountDTO]));
+    await user.click(sendButton());
+    pending[0].reject(new Error("upstream 500"));
+    await waitFor(() => expect(messages()[0]).toMatchObject({ _failed: true }));
+    expect(sends()).toHaveLength(0);
+
+    await user.click(screen.getByRole("button", { name: "failed — retry" }));
+    await waitFor(() => expect(uploadFile).toHaveBeenCalledTimes(2));
+    pending[1].resolve(ok(42));
+    await waitFor(() => expect(sends()).toHaveLength(1));
+    const sent = sends()[0][1] as Record<string, unknown>;
+    expect(sent).toMatchObject({ price: 12, media_files: [31, 42], locked_text: want.locked_text });
+    expect(sent.tagged_users ?? []).toEqual(want.tagged_users);
   });
 });
 

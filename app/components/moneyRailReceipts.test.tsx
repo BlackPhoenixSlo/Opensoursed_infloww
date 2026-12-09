@@ -71,3 +71,18 @@ describe("seen (read receipt ✓✓)", () => {
     expect(replyStateOf(ofChat as never, { lastReadMessageId: OF_MSG - 1 } as never, OF_ACCT)?.seen).toBe(false);
   });
 });
+
+describe("send state", () => {
+  const sending = (state: "pending" | "failed") =>
+    chat({ lastMessage: { ...chat().lastMessage, _tempId: -1, _sendState: state } });
+  it.each([
+    ["refused send: failed, never seen", "failed", "failed"],
+    ["in flight: pending, never seen", "pending", "pending"],
+  ] as const)("%s", (_n, state, want) => {
+    const st = replyStateOf(sending(state) as never, { lastReadMessageId: MSG } as never, ACCT);
+    expect(st).toMatchObject({ outbound: true, seen: false, sendState: want });
+  });
+  it("a settled outbound has no send state", () => {
+    expect(replyStateOf(chat() as never, null, ACCT)?.sendState).toBeNull();
+  });
+});

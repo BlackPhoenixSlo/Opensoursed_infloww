@@ -373,6 +373,8 @@ async def _window_fold_inputs(aid: str) -> tuple[frozenset[int], dict | None, li
     resp = held_window(aid)
     if resp is None:
         return exclude, None, None, 0
+    import read_flip
+    resp = await read_flip.mirror_unread(aid, resp)
     return exclude, resp, unread_total_decide.window_rows(resp), resp.get("fetched_at") or 0
 
 
@@ -792,6 +794,15 @@ async def _leaving_platform(account_id: str, user_id: str, *, placeholder: bool)
     raise HTTPException(status_code=404, detail=f"unknown account {account_id!r}")
 
 
+async def _fenced_delete(account_id: str) -> bool:
+    import platforms
+
+    p = platforms.for_account(account_id)
+    if not p.fenced_delete:
+        return True
+    return await asyncio.to_thread(p.backend.delete, account_id, p.backend.grant_fence(account_id))
+
+
 @router.delete("/admin/accounts/{account_id}")
 async def admin_accounts_remove(account_id: str) -> dict[str, Any]:
     user = _get_request_user()
@@ -807,8 +818,16 @@ async def admin_accounts_remove(account_id: str) -> dict[str, Any]:
     else:
         async with account_purge.write_guard(account_id, require_registered=False):
             platform = await _leaving_platform(account_id, user.id, placeholder=False)
+            if not await _fenced_delete(account_id):
+                return {"ok": False}
             leave = await left_creators.begin(account_id, platform, user.id)
     await leave.finish()
+    if platform == "fanvue":
+        import fanvue_webhook_api
+        try:
+            await fanvue_webhook_api.forget(account_id)
+        except Exception as e:  # noqa: BLE001
+            log.warning("fanvue webhook: forget-on-delete failed for %s: %s", account_id, e)
     _kick_db_sync(f"accounts-delete-{account_id}")
     return {"ok": True}
 

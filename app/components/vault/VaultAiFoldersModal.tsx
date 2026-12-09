@@ -39,7 +39,13 @@ const TIER_STYLE: Record<string, string> = {
   hardcore: "border-err/50 bg-err/10 text-err",
 };
 
-function FolderCard({
+export function multiFolderIds(folders: readonly AiFolder[]): Set<number> {
+  const seen = new Map<number, number>();
+  for (const f of folders) for (const it of f.items) seen.set(it.media_id, (seen.get(it.media_id) ?? 0) + 1);
+  return new Set([...seen].filter(([, n]) => n > 1).map(([m]) => m));
+}
+
+export function FolderCard({
   accountId,
   folder,
   multi,
@@ -165,11 +171,7 @@ export default function VaultAiFoldersModal({
   const fresh = plan.isPlaceholderData ? undefined : plan.data;
   const topicsOn = topicsUsable(jev);
 
-  const seen = new Map<number, number>();
-  for (const f of fresh?.folders ?? []) {
-    for (const it of f.items) seen.set(it.media_id, (seen.get(it.media_id) ?? 0) + 1);
-  }
-  const multi = new Set([...seen.entries()].filter(([, n]) => n > 1).map(([m]) => m));
+  const multi = multiFolderIds(fresh?.folders ?? []);
 
   const applyM = useMutation({
     mutationFn: (opts: ReturnType<typeof buildPayload>) => applyAiFolders(accountId, opts),

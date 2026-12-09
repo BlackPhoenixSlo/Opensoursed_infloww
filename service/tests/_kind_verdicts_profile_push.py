@@ -14,6 +14,13 @@ VERDICTS = {
     "onlyfans": {"apply_profiles": {"local": "same", "push": "same"},
                  "gen_info": {"local": "same", "push": "same"},
                  "process_old_fans": {"local": "same", "push": "same"}},
+    "fanvue": {
+        "apply_profiles": {"local": "same", "push": "same"},
+        "gen_info": {"local": "gated:not_built:unproven_kind", "push": "gated:not_built:unproven_kind"},
+        "process_old_fans": {
+            "local": "gated:not_built:unproven_kind", "push": "gated:not_built:unproven_kind",
+        },
+    },
     "privacy": {"apply_profiles": {"local": "same", "push": "same"},
                 "gen_info": {"local": "same", "push": "same"},
                 "process_old_fans": {"local": "same", "push": "same"}},
@@ -27,6 +34,11 @@ PAYLOADS = {
 }
 
 SAME_EFFECTS = {
+    "fanvue": {
+        "apply_profiles": {"local": ("table:fan_profiles", "table:fans"),
+                           "push": ("PATCH /v1/chats/{uuid}", "PUT /v1/chats/{uuid}/notes", "table:fan_profiles",
+                                    "table:fans")},
+    },
     "fansly": {
         "apply_profiles": {"local": ("table:fan_profiles", "table:fans"),
                            "push": ("POST /notes", "table:fan_profiles", "table:fans")},
@@ -70,6 +82,31 @@ def answers_notes(fake) -> None:
     def answer(method, url, path, params, query, body):
         if (method, path) == ("POST", "/notes"):
             return _Response({"success": True, "response": {"id": fake.mint(), **body}})
+        return dispatch(method, url, path, params, query, body)
+    fake._dispatch = answer
+
+
+_FANSLY_NOTE_TYPES = {"nick": 12002, "note": 12000}
+
+
+class _Down:
+    status_code, text = 503, "{}"
+
+    def json(self):
+        return {"success": False, "error": {"code": 503}}
+
+
+class _Refused(_Down):
+    status_code = 200
+
+
+def fansly_push_down(fake, parts: tuple[str, ...], *, refused: bool = False) -> None:
+    answers_notes(fake)
+    dispatch, down = fake._dispatch, {_FANSLY_NOTE_TYPES[p] for p in parts}
+
+    def answer(method, url, path, params, query, body):
+        if (method, path) == ("POST", "/notes") and body["contentType"] in down:
+            return _Refused() if refused else _Down()
         return dispatch(method, url, path, params, query, body)
     fake._dispatch = answer
 

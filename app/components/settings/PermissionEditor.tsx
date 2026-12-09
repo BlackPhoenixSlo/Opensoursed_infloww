@@ -3,7 +3,7 @@
 
 import { useState, type ReactNode } from "react";
 
-import { isDivider, isGroup, isPermissionPage, PERMISSION_PAGES, SIDEBAR, type NavNode } from "@/lib/nav";
+import { FANVUE_PAGES, isDivider, isGroup, isPermissionPage, PERMISSION_PAGES, SIDEBAR, type NavNode } from "@/lib/nav";
 import { IF_BTN_PRIMARY, RADIO, RadioGroup, Section, SettingsPanel, TABLE_ROW } from "@/components/settings/SettingsPanel";
 import { IfTabs } from "@/components/ui/infloww";
 import { CARD_PERMISSIONS, pageCards } from "@/lib/dashboardCards";
@@ -21,7 +21,7 @@ export interface PermissionRole {
   disabled?: boolean;
 }
 
-const TABS = ["Operations", "Growth", "OF Manager"] as const;
+const TABS = ["Operations", "Growth", "OF Manager", "Fanvue Manager"] as const;
 type PermissionTab = (typeof TABS)[number];
 interface PageGroup {
   title: string;
@@ -34,7 +34,10 @@ export const optInNote = (except: string[]) =>
 
 export function permissionTabs(sidebar: NavNode[] = SIDEBAR): { tab: PermissionTab; groups: PageGroup[] }[] {
   const general: PageGroup = { title: "General", pages: [] };
-  const groups: Record<PermissionTab, PageGroup[]> = { Operations: [general], Growth: [], "OF Manager": [] };
+  const groups: Record<PermissionTab, PageGroup[]> = {
+    Operations: [general], Growth: [], "OF Manager": [],
+    "Fanvue Manager": [{ title: "Fanvue Manager", pages: FANVUE_PAGES.map(({ label, href }) => ({ label, href })) }],
+  };
   for (const n of sidebar) {
     if (isDivider(n)) continue;
     if (!isGroup(n)) {

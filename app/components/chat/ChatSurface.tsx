@@ -16,7 +16,7 @@ import { useSendMessage, type SendStatus } from "@/hooks/useSendMessage";
 import { useLikeMessage } from "@/hooks/useLikeMessage";
 import { useTogglePinMessage } from "@/hooks/useTogglePinMessage";
 import { useChatPinned } from "@/hooks/useChatPinned";
-import { useCan } from "@/hooks/useCan";
+import { useCan, useCapability } from "@/hooks/useCan";
 import { setVaultHistory, vaultHistoryKey, type FanVaultHistoryResp } from "@/hooks/useFanVaultHistory";
 import { useUnsendMessage } from "@/hooks/useUnsendMessage";
 import { useCreateSavedReply } from "@/hooks/useSavedReplies";
@@ -250,6 +250,7 @@ export function ChatSurface({
     onSettled: settleSend,
   });
   const liker = useLikeMessage(accountId, fanId);
+  const likeP = useCapability(accountId, "like_message");
   const pinner = useTogglePinMessage(accountId, fanId);
   const unsender = useUnsendMessage(accountId, fanId);
 
@@ -413,6 +414,7 @@ export function ChatSurface({
   // The backlog filter stays as the fallback for the moment before the fetch
   // resolves, and for any account where the call fails.
   const canPin = useCan(accountId, "pin_message");
+  const pinP = useCapability(accountId, "pin_message");
   const pinnedQ = useChatPinned(accountId, fanId);
   const pinnedMessages = useMemo(
     () => (pinnedQ.data?.length ? pinnedQ.data
@@ -448,8 +450,8 @@ export function ChatSurface({
     return () => clearTimeout(t);
   }, [accountId, fanId, ownerUserId, mergedMessages, attributionMap, attributionAt, qc, attributionRecheck]);
 
-  const fanUsername = chat.withUser.username || profile?.username || fanQ.data?.of_username;
-  const headerName = fanName([{ customNickname: fanQ.data?.custom_nickname }, profile, chat.withUser], chat.withUser.id);
+  const fanUsername = chat.withUser.username || profile?.username || liveChat?.withUser.username || fanQ.data?.of_username;
+  const headerName = fanName([{ customNickname: fanQ.data?.custom_nickname }, profile, chat.withUser, liveChat?.withUser], chat.withUser.id);
 
   return (
     <div className="relative flex flex-1 h-full min-h-0 min-w-0 bg-bg overflow-hidden">
@@ -513,9 +515,11 @@ export function ChatSurface({
             cancelScheduled.mutate({ jobId, accountId, fanId });
           }
         }}
-        onToggleLike={(msg) => liker.toggle(msg)}
+        onToggleLike={likeP.mode === "show" ? (msg) => liker.toggle(msg) : undefined}
+        likeOff={likeP.mode === "grey" ? likeP.reason : undefined}
         onQuoteReply={onQuoteReply}
         onTogglePin={canPin ? (msg) => pinner.toggle(msg) : undefined}
+        pinOff={pinP.mode === "grey" ? pinP.reason : undefined}
         onUnsend={unsend.onUnsend}
         onSaveAsScript={handleSaveAsScript}
         highlightId={highlightId}
@@ -612,6 +616,7 @@ export function ChatSurface({
           accountId={accountId}
           fanId={fanId}
           chat={chat}
+          name={headerName}
           onComposeWith={(t) => composerApiRef.current?.applyTemplate(t)}
           focusNotesRequest={drawer.notesRequest}
           focusNicknameRequest={drawer.nicknameRequest}
@@ -626,6 +631,7 @@ export function ChatSurface({
           accountId={accountId}
           fanId={fanId}
           chat={chat}
+          name={headerName}
           onComposeWith={(t) => composerApiRef.current?.applyTemplate(t)}
           focusNotesRequest={drawer.notesRequest}
           focusNicknameRequest={drawer.nicknameRequest}

@@ -21,6 +21,8 @@ import server  # noqa: E402 — after _harness (DB) + IMG_CACHE_DIR are bound
 
 _harness.bootstrap()
 CLIENT = _harness.make_client()
+ACCT = "acct-1"
+server._gate_request_account = lambda request: ACCT
 
 CLIP = bytes(range(256)) * 400
 PATH = "https://cdn2.onlyfans.com/files/g/ab/gif_clip.mp4"
@@ -84,7 +86,7 @@ def _get(rng: str | None = None, sig: str = "s1"):
 
 
 def _on_disk() -> bool:
-    return img_api._img_cache_lookup(_u()) is not None
+    return img_api._img_cache_lookup(_u(), ACCT) is not None
 
 
 def case_miss_fetches_once_then_disk():
@@ -105,7 +107,7 @@ def case_miss_fetches_once_then_disk():
 def case_ranges_off_disk():
     cdn = _Cdn()
     _rig(cdn)
-    img_api._img_cache_write(_u(), "video/mp4", CLIP)
+    img_api._img_cache_write(_u(), "video/mp4", CLIP, ACCT)
     n = len(CLIP)
     video_free = admission.VIDEO_STREAM.free()
     for rng, a, b in (("bytes=0-", 0, n - 1), ("bytes=1000-", 1000, n - 1), ("bytes=10-19", 10, 19),

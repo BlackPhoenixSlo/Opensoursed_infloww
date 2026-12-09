@@ -1,6 +1,8 @@
 import { type ClassValue, clsx } from "clsx";
 import { twMerge } from "tailwind-merge";
 
+import { parseUtc } from "./format";
+
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
@@ -17,9 +19,8 @@ export function decodeHtmlEntities(s: string | null | undefined): string {
 }
 
 export function fmtRelTime(iso: string | null | undefined): string {
-  if (!iso) return "—";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "—";
+  const d = parseUtc(iso);
+  if (!d) return "—";
   const diffMs = d.getTime() - Date.now();
   const future = diffMs > 0;
   const sec = Math.floor(Math.abs(diffMs) / 1000);

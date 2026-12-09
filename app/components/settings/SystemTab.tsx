@@ -11,10 +11,14 @@ import {
   FieldSelect, LoadError, Section, SettingsPanel, SettingsTable, Switch, TABLE_CELL, TABLE_ROW,
 } from "@/components/settings/SettingsPanel";
 import { useUser } from "@/contexts/UserContext";
+import { useAccountPlatform } from "@/hooks/useCan";
 import { MissingCells } from "@/components/ui/MissingCells";
 import { perRelay } from "@/lib/cellMap";
-import { relay } from "@/lib/relay";
+import { ownerAccountsQuery } from "@/lib/ownerAccounts";
+import { relay, type AccountMeta } from "@/lib/relay";
 import { mergeAutomations, mergeRuns, partsOf, type Answer, type Merged } from "@/lib/relayParts";
+import { platformRow, type AccountPlatform } from "@/lib/platformTable";
+import { platformRefusalText } from "@/lib/refusalDetail";
 import { cn } from "@/lib/utils";
 
 interface AutomationState {
@@ -82,6 +86,63 @@ const BAD = "text-[var(--if-danger)] font-medium";
 const ON = "text-[var(--if-accent)]";
 const BTN =
   "h-8 px-3 rounded-[var(--if-input-radius)] border border-[var(--if-line)] text-[length:var(--if-fs)] text-[var(--if-fg)] hover:border-[var(--if-accent)] disabled:opacity-50";
+
+export function runDetail(r: { status: string; stats_json: string | null; error_text: string | null }): string {
+  if (r.error_text) return r.error_text;
+  if (r.status !== "skipped" || !r.stats_json) return "";
+  try {
+    const reason = (JSON.parse(r.stats_json) as { reason?: unknown } | null)?.reason;
+    return typeof reason === "string" ? reason : "";
+  } catch {
+    return "";
+  }
+}
+
+function words(code: string): string {
+  return code.replaceAll("_", " ").replaceAll(":", " ").trim();
+}
+
+export function runReasonText(code: string, platform?: AccountPlatform | null): string {
+  if (!/^[a-z0-9_:]+$/.test(code)) return code;
+  const site = platformRow(platform)?.label;
+  const [head, ...rest] = code.split(":");
+  const tail = rest.join(":");
+  if (head === "partial" && tail) return `Stopped partway: ${runReasonText(tail, platform)}`;
+  if (head === "native_automation") {
+    const own = site ? `${site}'s own` : "the platform's own";
+    return tail === "unknown" || !tail
+      ? `Skipped: couldn't check whether ${own} automation is on`
+      : `Skipped: ${own} "${words(tail)}" automation is on and already sends this`;
+  }
+  if (head === "platform_lacks" && tail) {
+    const shown = platformRefusalText(code, platform);
+    return shown === code ? `${words(tail)}: not on ${site ?? "this platform"}` : shown;
+  }
+  if (head === "not_built" && tail) return `${words(tail)}: not built yet`;
+  const plain = words(code);
+  return plain.charAt(0).toUpperCase() + plain.slice(1);
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function accountText(
+  id: string | null, rows: readonly Pick<AccountMeta, "id" | "nickname" | "name">[] | undefined,
+): string {
+  if (!id) return "—";
+  const a = rows?.find((r) => r.id === id);
+  return a?.nickname || a?.name || (UUID.test(id) ? `Creator …${id.slice(-8)}` : id);
+}
+
+function AccountCell({ id }: { id: string | null }) {
+  const { user } = useUser();
+  const rows = useQuery({ ...ownerAccountsQuery(user?.user_id), enabled: !!user }).data?.accounts;
+  return <td className={TABLE_CELL} title={id ?? undefined}>{accountText(id, rows)}</td>;
+}
+
+function RunReasonText({ code, accountId }: { code: string; accountId: string | null }) {
+  const platform = useAccountPlatform(accountId);
+  return <span data-oi-reason={code} title={code}>{runReasonText(code, platform)}</span>;
+}
 
 function when(iso: string | null): string {
   if (!iso) return "—";
@@ -381,19 +442,31 @@ function RunsSection() {
       </div>
       <LoadError error={q.error} />
       <MissingCells cells={q.data?.missing ?? []} className="mb-3" />
-      <SettingsTable columns={["Started", ...cellCol, "Account", "Kind", "Status", "Error"]} small>
-        {runs.map((r) => (
-          <tr key={`${r.cell ?? ""}:${r.id}`} className={TABLE_ROW}>
-            <td className={TABLE_CELL}>{when(r.started_at)}</td>
-            {tagged && <td className={TABLE_CELL}>{r.cell}</td>}
-            <td className={TABLE_CELL}>{r.account_id ?? "—"}</td>
-            <td className={TABLE_CELL}>{r.kind}</td>
-            <td className={cn(TABLE_CELL, r.status === "error" && BAD)}>{r.status}</td>
-            <td className={cn(TABLE_CELL, "max-w-[28rem] truncate")} title={r.error_text ?? undefined}>
-              {r.error_text ?? ""}
-            </td>
-          </tr>
-        ))}
+      <SettingsTable columns={["Started", ...cellCol, "Account", "Kind", "Status", { label: "Error / reason", className: "max-md:hidden" }]} small>
+        {runs.flatMap((r) => {
+          const key = `${r.cell ?? ""}:${r.id}`;
+          const detail = runDetail(r);
+          const reason = detail ? <RunReasonText code={detail} accountId={r.account_id} /> : null;
+          return [
+            <tr key={key} className={cn(TABLE_ROW, detail && "max-md:border-b-0")}>
+              <td className={TABLE_CELL}>{when(r.started_at)}</td>
+              {tagged && <td className={TABLE_CELL}>{r.cell}</td>}
+              <AccountCell id={r.account_id} />
+              <td className={TABLE_CELL}>{r.kind}</td>
+              <td className={cn(TABLE_CELL, r.status === "error" && BAD)}>{r.status}</td>
+              <td data-testid="run-reason-cell" className={cn(TABLE_CELL, "whitespace-normal break-words max-md:hidden")}>{reason}</td>
+            </tr>,
+            detail ? (
+              <tr key={`${key}:reason`} className={cn(TABLE_ROW, "md:hidden")}>
+                <td colSpan={5 + cellCol.length} className="px-[var(--if-row-px)] pb-3">
+                  <div data-testid="run-reason-stacked" className="sticky left-0 max-w-[calc(100vw-2rem)] whitespace-normal break-words">
+                    {reason}
+                  </div>
+                </td>
+              </tr>
+            ) : null,
+          ];
+        })}
       </SettingsTable>
       {q.data && runs.length === 0 && <p className={cn("mt-2", DIM)}>No runs match.</p>}
 
@@ -405,11 +478,11 @@ function RunsSection() {
           <tr key={`${j.cell ?? ""}:${j.id}`} className={TABLE_ROW}>
             <td className={TABLE_CELL}>{when(j.run_at)}</td>
             {tagged && <td className={TABLE_CELL}>{j.cell}</td>}
-            <td className={TABLE_CELL}>{j.account_id}</td>
+            <AccountCell id={j.account_id} />
             <td className={TABLE_CELL}>{j.kind}</td>
             <td className={cn(TABLE_CELL, j.status !== "pending" && BAD)}>{j.status}</td>
             <td className={TABLE_CELL}>{j.attempts}</td>
-            <td className={cn(TABLE_CELL, "max-w-[28rem] truncate")} title={j.last_error ?? undefined}>
+            <td data-testid="job-error-cell" className={cn(TABLE_CELL, "whitespace-normal break-words")}>
               {j.last_error ?? ""}
             </td>
           </tr>

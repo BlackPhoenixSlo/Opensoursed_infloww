@@ -36,6 +36,7 @@ export default function VaultItemModal({
   onSaved,
   onDeleted,
   describeSlot,
+  control,
 }: {
   media: Tile;
   accountId: string;
@@ -49,6 +50,7 @@ export default function VaultItemModal({
   onSaved: (updated: Record<string, unknown>) => void;
   onDeleted?: () => void;
   describeSlot: ReactNode;
+  control?: string;
 }) {
   const boxRef = useRef<HTMLDivElement>(null);
   const dirtyRef = useRef(false);
@@ -86,6 +88,7 @@ export default function VaultItemModal({
 
   return (
     <div
+      data-oi-control={control}
       className="fixed inset-x-0 top-[var(--vvt,0px)] z-50 h-[var(--vvh,100dvh)] flex items-center justify-center bg-black/70 md:p-6"
       onPointerDown={(e) => {
         // pointerdown, not click: a text selection dragged out of a field onto the backdrop must not close it.
@@ -94,6 +97,7 @@ export default function VaultItemModal({
     >
       <div
         ref={boxRef}
+        data-oi-control={control}
         role="dialog"
         aria-modal="true"
         aria-label={`Media #${media.id}`}

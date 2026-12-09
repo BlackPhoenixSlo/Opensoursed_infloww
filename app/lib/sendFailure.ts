@@ -11,9 +11,20 @@ export const UNCERTAIN_REASON = "May have sent — check the chat before sending
 export const UNCERTAIN: SendFailure = { reason: UNCERTAIN_REASON, uncertain: true };
 export const PAUSED_REASON = "Nothing went out. Try again in a minute.";
 export const PAUSED: SendFailure = { reason: PAUSED_REASON, paused: true };
+export const notYetReason = (platform = "this platform") => `Not available on ${platform} yet`;
+export const lacksReason = (platform = "This platform") => `${platform} doesn't support this`;
+export const NOT_YET_REASON = notYetReason();
+
+export function plainReason(reason: string | undefined, status?: number, platform?: string): string | undefined {
+  if (reason?.startsWith("platform_lacks:")) return lacksReason(platform);
+  if (reason?.startsWith("not_built:") || (!reason && status === 501)) return notYetReason(platform);
+  return reason ?? (status ? `HTTP ${status}` : undefined);
+}
 
 // A refused item is not a duration ceiling near 5:00: videos over 300s were delivered (measured); OF's vault API exposes no cause.
 export function parseSendFailure(body: unknown): SendFailure {
+  const rawDetail = (body as { detail?: unknown })?.detail;
+  if (typeof rawDetail === "string" && /^(not_built|platform_lacks):/.test(rawDetail)) return { reason: plainReason(rawDetail) };
   const detail = (body as {
     detail?: { message?: unknown; owned_media?: unknown; upstream_body?: unknown; upstream_status?: unknown; op_state?: unknown; error?: unknown; consent_retryable?: unknown };
   })?.detail;

@@ -1,6 +1,8 @@
+import type { AccountPlatform } from "@/lib/platformTable";
 import { ApiKeyError, RelayError } from "@/lib/relay";
+import { detailText } from "@/lib/refusalDetail";
 
-export const WHOLE_VAULT = "Ask the owner: this needs access to the whole vault.";
+export { WHOLE_VAULT } from "@/lib/refusalDetail";
 export const GENERIC_REFUSAL = "The relay could not do that. Try again in a minute.";
 
 function objectDetail(err: unknown): Record<string, unknown> | null {
@@ -15,19 +17,8 @@ export function errorCode(err: unknown): string | null {
   return typeof code === "string" ? code : null;
 }
 
-export function refusalText(err: unknown): string {
+export function refusalText(err: unknown, platform?: AccountPlatform | null): string {
   if (err instanceof ApiKeyError) return `${err.payload.message} ${err.payload.fix}`;
-  if (err instanceof RelayError) {
-    const body = err.body as { detail?: unknown } | null | undefined;
-    const raw = body && typeof body === "object" ? body.detail : undefined;
-    if (typeof raw === "string" && raw.trim()) return raw;
-    const d = objectDetail(err);
-    if (d) {
-      if (typeof d.blocked_reason === "string" && d.blocked_reason.trim()) return d.blocked_reason;
-      if (d.error === "folder_not_allowed") return WHOLE_VAULT;
-      if (typeof d.message === "string" && d.message.trim()) return d.message;
-    }
-    return GENERIC_REFUSAL;
-  }
+  if (err instanceof RelayError) return detailText(err, platform) ?? GENERIC_REFUSAL;
   return "Could not reach the relay.";
 }

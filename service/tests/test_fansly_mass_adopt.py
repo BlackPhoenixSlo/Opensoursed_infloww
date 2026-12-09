@@ -75,7 +75,7 @@ async def case_fansly_mass_placeholder_adopted_by_snowflake_copy():
 
     real_id = int(client.send_message(fan, CAPTION)["id"])
     assert real_id > 9 * 10**17, ("the fake mints Fansly snowflakes", real_id)
-    await messages.reconcile_chats_from_of(aid, client.list_chats(limit=10)["list"])
+    await messages.reconcile_chats_from_of(aid, client.list_chats(limit=10)["list"], None)
 
     async with get_session() as s:
         outs = (await s.execute(select(Message).where(

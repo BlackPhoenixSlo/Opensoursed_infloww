@@ -8,7 +8,7 @@ import automation_executor as ax
 from automation_registry import register
 from automations._pools import has_media_source, pick_media, pick_text
 import side_effect_gate
-from side_effect_gate import PLATFORM_LACKS_PREFIX
+from side_effect_gate import REFUSAL_PREFIXES
 
 log = logging.getLogger("of-relay.automation.mass_premade")
 
@@ -110,7 +110,7 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
         return {"status": "skipped", "reason": "replayed", "replayed": True}
     if res.get("status") not in (None, "ok"):
         reason = res.get("reason")
-        if (fansly and reason == "fan_held") or str(reason or "").startswith(PLATFORM_LACKS_PREFIX):
+        if (fansly and reason == "fan_held") or str(reason or "").startswith(REFUSAL_PREFIXES):
             return {"status": "skipped", "reason": reason}
         log.warning("mass_premade: send not sent (%s) — draining rest", res.get("reason"))
         remaining = await _drip_rest(account_id, rest)
@@ -182,13 +182,22 @@ async def _dry_refusal(account_id: str, send_payload: dict, run_id: int) -> dict
     return dry if dry.get("status") not in (None, "ok") else None
 
 
+def _send_attrs(payload: dict) -> dict:
+    return {"automation_kind": "mass_premade", **({"send_anchor": payload["send_anchor"]}
+                                                 if payload.get("send_anchor") else {})}
+
+
 def _send_payload(spec: dict, payload: dict, text: str) -> dict:
-    out = {k: spec[k] for k in _SEND_KEYS if k in spec}
-    out["text"] = text
-    out["automation_kind"] = "mass_premade"
-    if payload.get("send_anchor"):
-        out["send_anchor"] = payload["send_anchor"]
-    return out
+    return {**{k: spec[k] for k in _SEND_KEYS if k in spec}, "text": text, **_send_attrs(payload)}
+
+
+def boot_send_payload(payload: dict) -> dict | None:
+    messages = payload.get("messages")
+    if not isinstance(messages, list) or len(messages) != 1 or not isinstance(spec := messages[0], dict):
+        return None
+    if any(isinstance(spec.get(k), (int, float)) and spec[k] > 0 for k in ("unsend_after_hours", "resend_after_hours")):
+        return None
+    return _send_attrs(payload)
 
 
 async def _drip_rest(account_id: str, rest: list) -> int:

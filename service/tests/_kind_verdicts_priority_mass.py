@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 
-from _kind_verdict_seeds import AUDIENCE_LIST, FAN, _payload_id
+from _kind_verdict_seeds import AUDIENCE_LIST, FAN, _payload_id, fanvue_list
 from db.models import PriorityMassRun
 
 VERDICTS = {
@@ -14,6 +14,11 @@ VERDICTS = {
     "onlyfans": {
         "priority_mass": {"list": "same", "fans": "same", "following": "same"},
     },
+    "fanvue": {
+        "priority_mass": {"list": "same",
+                          "fans": "gated:platform_lacks:priority_mass",
+                          "following": "gated:platform_lacks:following"},
+    },
     "privacy": {"priority_mass": {"list": "gated:platform_lacks:priority_mass", "fans": "gated:platform_lacks:priority_mass",
                                   "following": "gated:platform_lacks:following"}},
 }
@@ -24,6 +29,7 @@ _SENT = ("job:priority_mass", "send_message", "table:chats", "table:fans", "tabl
          "table:priority_mass_recipients", "table:priority_mass_runs")
 
 SAME_EFFECTS = {"fansly": {"priority_mass": {"list": ("POST /message", *_SENT[:1], *_SENT[2:])}},
+                "fanvue": {"priority_mass": {"list": ("POST /v1/chats/{uuid}/message", *_SENT[:1], *_SENT[2:])}},
                 "onlyfans": {"priority_mass": dict.fromkeys(("list", "fans", "following"), _SENT)}}
 
 
@@ -39,6 +45,7 @@ def _fansly_audience(fake) -> None:
 
 
 FAKE_STATE = {("priority_mass", "list"): _fansly_audience}
+FANVUE_FAKE_STATE = {("priority_mass", "list"): fanvue_list(AUDIENCE_LIST)}
 
 SEEDS = {
     ("priority_mass", "list"): priority_run(AUDIENCE_LIST),

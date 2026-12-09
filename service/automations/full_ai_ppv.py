@@ -9,6 +9,7 @@ from sqlalchemy import select, update
 
 import automation_executor as ax
 import send_ops
+import side_effect_gate
 from attribution import write_outbound_attribution
 from automations._send_failure import (
     revive_outcome,
@@ -194,11 +195,15 @@ async def _land(client, *, row_id, account_id, fan_id, text, cents, media, since
             schedule_recheck_rejected_media(account_id, client, media, log=log)
         return Sent(CLEAR, int(msg_id) if msg_id else None, dropped)
     if over_message_id is not None and direct:
-        try:
-            await asyncio.to_thread(client.unsend_message, int(over_message_id), int(fan_id))
-            log.info("full_ai_ppv_unsent_over account=%s fan=%s old=%s new=%s", account_id, fan_id,
-                     over_message_id, msg_id)
-        except Exception:       # noqa: BLE001 — best effort: the new PPV stands
-            log.warning("full_ai_ppv_unsend_failed account=%s fan=%s old=%s", account_id, fan_id,
-                        over_message_id, exc_info=True)
+        if refused := side_effect_gate.live_check_fan(account_id, "unsend_message", int(fan_id)):
+            log.info("full_ai_ppv_unsend_refused account=%s fan=%s old=%s reason=%s", account_id, fan_id,
+                     over_message_id, refused)
+        else:
+            try:
+                await asyncio.to_thread(client.unsend_message, int(over_message_id), int(fan_id))
+                log.info("full_ai_ppv_unsent_over account=%s fan=%s old=%s new=%s", account_id, fan_id,
+                         over_message_id, msg_id)
+            except Exception:       # noqa: BLE001 — best effort: the new PPV stands
+                log.warning("full_ai_ppv_unsend_failed account=%s fan=%s old=%s", account_id, fan_id,
+                            over_message_id, exc_info=True)
     return Sent(SENT, int(msg_id), None)

@@ -100,7 +100,7 @@ TABLES = {
     "chats": ("account_id",
         "hidden_locally",
         "account_id fan_id last_message_id last_message_at last_message_preview unread_count is_pinned "
-        "is_priority list_ids preview_updated_at"),
+        "is_priority list_ids preview_updated_at rev"),
     "chatter_account_access": ("",
         "chatter_id user_id account_id created_at",
         ""),
@@ -188,6 +188,12 @@ TABLES = {
         "total_likes last_message_received_at last_message_sent_at last_online_at subscribed_at "
         "subscription_expires_at subscription_status is_followed "
         "is_muted joined_date of_gone_at source raw_json created_at updated_at"),
+    "fanvue_ids": ("account_id",
+        "account_id kind uuid alias tombstoned_at note_block",
+        ""),
+    "fanvue_webhook_events": ("account_id",
+        "event_id account_id type raw received_at applied_at",
+        ""),
     "follow_log": ("account_id",
         "id account_id fan_id followed_at",
         ""),
@@ -272,6 +278,7 @@ TABLES = {
         "automation_kind started_at completed_at status discovery_closed_at body sent_at unsent_at "
         "recipients_json crawl_outcome",
         ""),
+    "mass_send_proofs": ("", "", "account op_id recipients"),
     "message_media": ("",
         "",
         "account_id fan_id message_id media_id type width height thumb_url source_url duration_ms ingested_at "
@@ -395,7 +402,7 @@ TABLES = {
     "send_ops": ("",
         "",
         "account op_id kind target digest epoch data_gen state upstream_id result attempts created_at updated_at "
-        "resolved_by resolved_at"),
+        "resolved_by resolved_at mass_run_id job_id automation_run_id"),
     "sensitive_words": ("",
         "id agency_user_id word word_key created_at",
         ""),
@@ -582,7 +589,8 @@ def _table_query(con, table, link, own, live, bare):
         marks = ",".join("?" * len(bare))
         where = " WHERE " + " OR ".join(f"{e} IN ({marks})" for e in exprs)
         args = sorted(bare) * len(exprs)
-    sel = ", ".join(exprs + [f"t.{_q(c)}" for c in key + values])
+    newest = {("fanvue_ids", "note_block"): """CASE WHEN json_valid(t."note_block") THEN t."note_block" ->> '$[0]' ELSE t."note_block" END"""}
+    sel = ", ".join(exprs + [newest.get((table, c), f"t.{_q(c)}") for c in key + values])
     order = ", ".join(f"t.{_q(c)}" for c in key)
     sql = f"SELECT {sel} FROM {_q(table)} t{join}{where} ORDER BY {order}"
     return sql, args, len(exprs), len(key), [table, key, values]

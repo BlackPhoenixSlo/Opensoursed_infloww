@@ -42,7 +42,7 @@ const TILE_TIP: Record<Channel | "total", string> = {
   subscriptions: "New subscriptions and renewals in this period.",
   tips: "Tips fans sent in chat and on posts in this period.",
   posts: "Paid post unlocks in this period.",
-  referrals: "Earnings from OnlyFans creator referrals in this period.",
+  referrals: "Earnings from creator referrals in this period.",
   messages: "Paid message unlocks and paid customs sold in chat in this period.",
   chargebacks: "Sales in this period that fans later charged back or refunded, shown below zero. Already left out of Total earnings.",
 };

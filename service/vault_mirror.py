@@ -100,3 +100,19 @@ def upsert_stmt(vals: dict[str, Any]):
         .on_conflict_do_update(index_elements=["account_id", "media_id"],
                                set_={k: vals[k] for k in refresh})
     )
+
+
+def live_exists(account_id: str):
+    return (select(VaultItem.media_id)
+            .where(VaultItem.account_id == account_id, VaultItem.removed_at.is_(None))
+            .exists())
+
+
+def seed_stmt(vals: dict[str, Any]):
+    cols = list(vals)
+    row = select(*(literal(vals[c], type_=VaultItem.__table__.c[c].type) for c in cols))
+    return (
+        sqlite_insert(VaultItem)
+        .from_select(cols, row.where(live_exists(vals["account_id"])))
+        .on_conflict_do_nothing(index_elements=["account_id", "media_id"])
+    )

@@ -169,6 +169,42 @@ const fanListReads = (accountId: string) =>
     path.startsWith("/api/of/v2/chats?") && ctx?.accountId === accountId);
 
 describe("CreatorTabs", () => {
+  it("scrolls inside itself and contains its sr-only text, so a long strip never widens the page", async () => {
+    renderStrip();
+    const zed = await screen.findByRole("tab", { name: "Zed Creator 3 unread" });
+    const list = screen.getByRole("tablist", { name: "Creator tabs" });
+    expect(list.className).toMatch(/(^| )relative( |$)/);
+    expect(list.className).toContain("overflow-x-auto");
+    expect(list.className).toContain("min-w-0");
+    expect(within(zed).getByText("unread").className).toContain("sr-only");
+  });
+
+  it("a vertical mouse wheel scrolls the strip sideways, so the last tab is reachable without a trackpad", async () => {
+    renderStrip();
+    await screen.findByRole("tab", { name: "Zed Creator 3 unread" });
+    const list = screen.getByRole("tablist", { name: "Creator tabs" });
+    fireEvent.wheel(list, { deltaY: 120 });
+    expect(list.scrollLeft).toBe(120);
+    fireEvent.wheel(list, { deltaX: 30, deltaY: 5 });
+    expect(list.scrollLeft).toBe(120);
+  });
+
+  it("fades the strip's right edge only while tabs overflow past it", async () => {
+    renderStrip();
+    await screen.findByRole("tab", { name: "Zed Creator 3 unread" });
+    const list = screen.getByRole("tablist", { name: "Creator tabs" });
+    expect(list.dataset.more).toBeUndefined();
+    Object.defineProperty(list, "scrollWidth", { configurable: true, value: 900 });
+    Object.defineProperty(list, "clientWidth", { configurable: true, value: 400 });
+    fireEvent.scroll(list);
+    expect(list.dataset.more).toBe("true");
+    expect(list.className).toContain("mask-image");
+    list.scrollLeft = 500;
+    fireEvent.scroll(list);
+    expect(list.dataset.more).toBeUndefined();
+    expect(list.className).not.toContain("mask-image");
+  });
+
   it("shows one tab per session-bearing Creator, with its name and unread badge, in the relay's order", async () => {
     renderStrip();
     // The badge reads once the roster counts land.

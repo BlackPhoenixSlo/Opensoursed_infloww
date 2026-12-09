@@ -44,6 +44,21 @@ def case_priority_is_background_only_inside_the_context():
     assert server._current_priority() == "user", "the context must not leak past its exit"
 
 
+def case_a_header_less_refresh_off_fanvue_stays_in_the_user_class():
+    from starlette.requests import Request
+    req = Request({"type": "http", "method": "GET", "path": "/api/of/v2/chats", "query_string": b"refresh=true",
+                   "headers": []})
+    orig = server.account_registry.get_active_account_id
+    server.account_registry.get_active_account_id = lambda: "acct-of-mount"
+    token = server._request_ctx.set(req)
+    try:
+        assert not server.platforms.for_account("acct-of-mount").floors_refresh
+        assert relay_coalesce.priority_class() == "user", "an OF mount refresh must keep sharing user flights"
+    finally:
+        server._request_ctx.reset(token)
+        server.account_registry.get_active_account_id = orig
+
+
 async def case_read_coalesces_in_the_background_class_and_passes_admission():
     _reset()
     aid = "acct-r2"

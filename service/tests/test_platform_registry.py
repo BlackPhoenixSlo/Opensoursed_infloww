@@ -9,6 +9,7 @@ from pathlib import Path  # noqa: E402
 
 import accounts  # noqa: E402
 import fansly_backend  # noqa: E402
+import fanvue_backend  # noqa: E402
 import platforms  # noqa: E402
 import privacy_backend  # noqa: E402
 
@@ -66,12 +67,12 @@ def case_for_account_reads_get_platform_at_call_time():
 
 
 def case_keys_and_session_files():
-    assert platforms.ALL == (platforms.ONLYFANS, platforms.FANSLY, platforms.PRIVACY), platforms.ALL
-    assert platforms.KEYS == ("onlyfans", "fansly", "privacy"), platforms.KEYS
-    assert platforms.SESSION_FILES == ("latest.json", "fansly_session.json", "privacy_session.json"), \
-        platforms.SESSION_FILES
-    assert (platforms.ONLYFANS.label, platforms.FANSLY.label, platforms.PRIVACY.label) == (
-        "OF", "Fansly", "privacy.com.br")
+    assert platforms.ALL == (platforms.ONLYFANS, platforms.FANSLY, platforms.FANVUE, platforms.PRIVACY), platforms.ALL
+    assert platforms.KEYS == ("onlyfans", "fansly", "fanvue", "privacy"), platforms.KEYS
+    assert platforms.SESSION_FILES == ("latest.json", "fansly_session.json", "fanvue_session.json",
+                                       "privacy_session.json"), platforms.SESSION_FILES
+    assert (platforms.ONLYFANS.label, platforms.FANSLY.label, platforms.FANVUE.label, platforms.PRIVACY.label) == (
+        "OF", "Fansly", "Fanvue", "privacy.com.br")
 
 
 def case_privacy_entry_names_its_backend_login_and_proxy_choice():
@@ -80,9 +81,9 @@ def case_privacy_entry_names_its_backend_login_and_proxy_choice():
         privacy_backend, "remote_login_privacy", False, False), p
 
 
-def case_backends_are_fansly_and_privacy():
+def case_backends_are_fansly_fanvue_and_privacy():
     assert platforms.ONLYFANS.backend is None
-    assert platforms.backends() == (fansly_backend, privacy_backend), platforms.backends()
+    assert platforms.backends() == (fansly_backend, fanvue_backend, privacy_backend), platforms.backends()
 
 
 CONTRACT = ("get_client", "drop", "ws", "revenue_tick", "check_sendable", "APIError", "Shim")
@@ -115,7 +116,7 @@ def case_free_follow_only_on_fansly():
 
 _SERVICE = Path(__file__).resolve().parents[1]
 ALLOWED = {
-    "platforms.py", "accounts.py", "fansly_backend.py", "fansly_revenue.py", "remote_login_fansly.py",
+    "platforms.py", "accounts.py", "fansly_backend.py", "fanvue_backend.py", "fanvue_webhook_api.py", "fansly_revenue.py", "remote_login_fansly.py",
     "privacy_backend.py", "privacy_revenue.py", "remote_login_privacy.py",
     "accounts_admin_api.py",
     "automations/_outbound_guard.py",

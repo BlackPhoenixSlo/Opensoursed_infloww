@@ -1,0 +1,53 @@
+{
+  "list": [
+    {
+      "id": 700000000300001,
+      "type": "custom",
+      "name": "VIP whales",
+      "usersCount": 6,
+      "canUpdate": true,
+      "canDelete": true,
+      "canAddUsers": true,
+      "canManageUsers": true,
+      "isPinnedToChat": false,
+      "canPinnedToChat": false
+    },
+    {
+      "id": 700000000300002,
+      "type": "custom",
+      "name": "Big tippers",
+      "usersCount": 5,
+      "canUpdate": true,
+      "canDelete": true,
+      "canAddUsers": true,
+      "canManageUsers": true,
+      "isPinnedToChat": false,
+      "canPinnedToChat": false
+    },
+    {
+      "id": 700000000300003,
+      "type": "custom",
+      "name": "Custom buyers",
+      "usersCount": 4,
+      "canUpdate": true,
+      "canDelete": true,
+      "canAddUsers": true,
+      "canManageUsers": true,
+      "isPinnedToChat": false,
+      "canPinnedToChat": false
+    },
+    {
+      "id": 700000000300004,
+      "type": "custom",
+      "name": "New this week",
+      "usersCount": 3,
+      "canUpdate": true,
+      "canDelete": true,
+      "canAddUsers": true,
+      "canManageUsers": true,
+      "isPinnedToChat": false,
+      "canPinnedToChat": false
+    }
+  ],
+  "hasMore": false
+}

@@ -15,6 +15,7 @@ from sqlalchemy import (
     ForeignKeyConstraint,
     Index,
     Integer,
+    LargeBinary,
     MetaData,
     Numeric,
     String,
@@ -580,10 +581,15 @@ class Chat(Base):
     hidden_locally: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     list_ids: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
     preview_updated_at: Mapped[datetime | None] = mapped_column(DateTime)
+    rev: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="0", default=0)
 
     __table_args__ = (
         Index("ix_chats_last_msg", "last_message_at"),
     )
+
+
+# Every write that moves unread/head/time/preview sets rev=CHAT_REV_BUMP itself. Not onupdate: on_conflict_do_update skips onupdate, and pin/hide/list writes must not move rev.
+CHAT_REV_BUMP = Chat.rev + 1
 
 
 class VaultItem(Base):
@@ -2882,6 +2888,40 @@ class AiDecision(Base):
         Index("uq_ai_decisions_offer_message", "account_id", "offer_message_id", unique=True,
               sqlite_where=text("offer_message_id IS NOT NULL"),
               postgresql_where=text("offer_message_id IS NOT NULL")),
+    )
+
+
+class FanvueId(Base):
+    __tablename__ = "fanvue_ids"
+
+    account_id: Mapped[str] = mapped_column(Text, nullable=False)
+    kind: Mapped[str] = mapped_column(Text, nullable=False)
+    uuid: Mapped[str] = mapped_column(Text, nullable=False)
+    alias: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    tombstoned_at: Mapped[datetime | None] = mapped_column(DateTime)
+    note_block: Mapped[str | None] = mapped_column(Text)
+
+    __table_args__ = (
+        UniqueConstraint("account_id", "kind", "uuid", name="uq_fanvue_ids_uuid"),
+        UniqueConstraint("account_id", "kind", "alias", name="uq_fanvue_ids_kind_alias"),
+        UniqueConstraint("account_id", "alias", name="uq_fanvue_ids_alias"),
+    )
+    __mapper_args__ = {"primary_key": ["account_id", "kind", "uuid"]}
+
+
+class FanvueWebhookEvent(Base):
+    __tablename__ = "fanvue_webhook_events"
+
+    event_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    account_id: Mapped[str] = mapped_column(Text, nullable=False)
+    type: Mapped[str] = mapped_column(Text, nullable=False)
+    raw: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    received_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    applied_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+    __table_args__ = (
+        Index("ix_fanvue_webhook_unapplied", "account_id", "received_at",
+              sqlite_where=text("applied_at IS NULL"), postgresql_where=text("applied_at IS NULL")),
     )
 
 

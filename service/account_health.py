@@ -5,6 +5,7 @@ import json
 import logging
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from typing import Callable
 
 from sqlalchemy import select, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
@@ -15,11 +16,14 @@ from db.models import AccountHealth
 log = logging.getLogger("of-relay.account-health")
 
 
-# Strict: only wrong_user (301), otp_required (101) and no_session flag an account; transient 429/5xx must never pause a healthy one.
+# Strict: only wrong_user (301), otp_required (101), no_session and a dead Fanvue grant flag an account; transient 429/5xx must never pause a healthy one.
 # 101 = OF re-inits auth and never retries; 105 is a per-request step-up, not session death.
 def is_session_dead_error(exc: BaseException) -> str | None:
+    from fanvue_backend import FanvueAuthDead, safe_code, superseded
     from of_client import OFAPIError
 
+    if isinstance(exc, FanvueAuthDead):
+        return None if superseded(exc) else safe_code(exc.code) or "reauth_required"
     if isinstance(exc, OFAPIError) and "Wrong user" in str(exc):
         return "wrong_user"
     if isinstance(exc, OFAPIError) and _wants_otp(exc):
@@ -27,6 +31,12 @@ def is_session_dead_error(exc: BaseException) -> str | None:
     if isinstance(exc, FileNotFoundError) and "no captured session" in str(exc):
         return "no_session"
     return None
+
+
+def still_current(exc: BaseException | None) -> Callable[[], bool] | None:
+    from fanvue_backend import FanvueAuthDead, superseded
+
+    return (lambda: not superseded(exc)) if isinstance(exc, FanvueAuthDead) else None
 
 
 def _wants_otp(exc: BaseException) -> bool:
@@ -63,17 +73,20 @@ async def is_session_dead(account_id: str) -> bool:
     return dead_at is not None
 
 
-async def mark_session_dead(account_id: str, reason: str) -> bool:
+async def mark_session_dead(account_id: str, reason: str, *, current: Callable[[], bool] | None = None) -> bool:
     # Shielded: later callers' claims match nothing, so a cancelled winner would leave the episode untold.
-    return await asyncio.shield(_claim_session_dead(account_id, reason))
+    return await asyncio.shield(_claim_session_dead(account_id, reason, current or (lambda: True)))
 
 
 # First statement is a write so the txn holds SQLite's write lock; the conditional UPDATE then matches exactly one caller.
-async def _claim_session_dead(account_id: str, reason: str) -> bool:
+async def _claim_session_dead(account_id: str, reason: str, current: Callable[[], bool]) -> bool:
     now = datetime.utcnow()
     async with get_session() as s:
         await s.execute(sqlite_insert(AccountHealth).values(account_id=account_id)
                         .on_conflict_do_nothing(index_elements=["account_id"]))
+        if not current():
+            await s.rollback()
+            return False
         # While dead, the first reason stays: it is the one the owner was told.
         newly = (await s.execute(
             update(AccountHealth)
@@ -82,24 +95,23 @@ async def _claim_session_dead(account_id: str, reason: str) -> bool:
         )).rowcount == 1
         if newly:
             _announce(s, "session_dead", account_id, dead=True, reason=reason)
-    if newly:
+    if newly and current():
         from notifications_api import notify_session_dead
         await notify_session_dead(account_id, reason, now)
     return newly
 
 
-async def clear_session_dead(account_id: str) -> bool:
+async def clear_session_dead(account_id: str, *, reasons: frozenset[str] | None = None) -> bool:
     async with get_session() as s:
-        row = (await s.execute(
-            select(AccountHealth).where(AccountHealth.account_id == account_id)
-        )).scalar_one_or_none()
-        if row is None or row.session_dead_at is None:
-            return False
-        row.session_dead_at = None
-        row.session_dead_reason = None
-        row.last_probe_at = None
-        _announce(s, "session_dead", account_id, dead=False, reason=None)
-    return True
+        only = () if reasons is None else (AccountHealth.session_dead_reason.in_(reasons),)
+        cleared = (await s.execute(
+            update(AccountHealth)
+            .where(AccountHealth.account_id == account_id, AccountHealth.session_dead_at.is_not(None), *only)
+            .values(session_dead_at=None, session_dead_reason=None, last_probe_at=None)
+        )).rowcount == 1
+        if cleared:
+            _announce(s, "session_dead", account_id, dead=False, reason=None)
+    return cleared
 
 
 def _announce(s, event_type: str, account_id: str, **fields: object) -> None:

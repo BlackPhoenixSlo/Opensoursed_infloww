@@ -24,14 +24,16 @@ import { MediaStrip } from "./MessageMedia";
 import { OnlineDot } from "./OnlineDot";
 import { bubbleTranslationView, translationHintForSide } from "./bubbleTranslationView";
 import { QuoteCard, TranslatableText } from "./messageListParts";
+import type { ThreadControlMarks } from "./MessageList";
 
 export const Bubble = memo(function Bubble({
   msg, replyTo, isOutgoing, isOptimisticOutgoing, accountId, fanId, ownerUserId,
   onRetry, onDiscard, onCancelScheduled,
-  onToggleLike, onQuoteReply, onTogglePin, onUnsend, onSaveAsScript, onJumpTo,
+  onToggleLike, likeOff, onQuoteReply, onTogglePin, pinOff, onUnsend, onSaveAsScript, onJumpTo,
   highlighted, isRealOutgoing, seenByPeer,
   target, hideOriginal, fanLanguage,
   eagerMediaIds, employeeLabel, unattributed, threadTranslate, threadTranslation, translateAllowed, runFirst, runLast, avatarUrl, fanOnline,
+  controlMarks, textLock = true,
 }: {
   msg: OFMessage;
   replyTo: OFMessage["replyToMessage"] | null;
@@ -39,13 +41,15 @@ export const Bubble = memo(function Bubble({
   isOptimisticOutgoing: boolean;
   accountId: string | null;
   fanId: FanId | null;
-  ownerUserId: number | null;
+  ownerUserId: number | string | null;
   onRetry: (tempId: number, opts?: RetryOpts) => void;
   onDiscard?: (tempId: number) => void;
   onCancelScheduled?: (tempId: number) => void;
   onToggleLike?: (msg: OFMessage) => void;
+  likeOff?: string;
   onQuoteReply?: (msg: OFMessage) => void;
   onTogglePin?: (msg: OFMessage) => void;
+  pinOff?: string;
   onUnsend?: (msg: OFMessage) => void;
   onSaveAsScript?: (msg: OFMessage) => void;
   onJumpTo?: (messageId: number | string) => void;
@@ -65,6 +69,8 @@ export const Bubble = memo(function Bubble({
   runLast: boolean;
   avatarUrl: string | null;
   fanOnline: boolean;
+  controlMarks?: ThreadControlMarks;
+  textLock?: boolean;
 }) {
   const side = isOutgoing || isOptimisticOutgoing ? "right" : "left";
   const bubbleRef = useRef<HTMLDivElement | null>(null);
@@ -94,10 +100,10 @@ export const Bubble = memo(function Bubble({
   const pending = !!msg._pending && !failed;
   const scheduled = !!msg._isFutureScheduled;
   // OF only lets you like the other party's messages.
-  const canLike = !!onToggleLike && !isOutgoing && !isOptimisticOutgoing && !scheduled;
+  const canLike = (!!onToggleLike || !!likeOff) && !isOutgoing && !isOptimisticOutgoing && !scheduled;
   const canReply = !!onQuoteReply && !scheduled && !failed && !pending;
   const numericIdForPin = typeof msg.id === "number" ? msg.id : Number(msg.id);
-  const canPin = !!onTogglePin && !scheduled && !failed && !pending
+  const canPin = (!!onTogglePin || !!pinOff) && !scheduled && !failed && !pending
     && Number.isFinite(numericIdForPin) && numericIdForPin > 0;
   // OF enforces the ~24h unsend window upstream; a 4xx is surfaced, not gated here.
   const canUnsend = !!onUnsend && (isOutgoing || isOptimisticOutgoing)
@@ -105,8 +111,8 @@ export const Bubble = memo(function Bubble({
     && Number.isFinite(numericIdForPin) && numericIdForPin > 0;
 
   function onBubbleDoubleClick() {
-    if (!canLike) return;
-    onToggleLike!(msg);
+    if (!canLike || likeOff) return;
+    onToggleLike?.(msg);
   }
 
   const isPPV = !!msg.price && msg.price > 0;
@@ -126,13 +132,14 @@ export const Bubble = memo(function Bubble({
     <BubbleActions
       msg={msg} side={side}
       canPin={canPin} canReply={canReply} canLike={canLike} canUnsend={canUnsend}
-      onTogglePin={onTogglePin} onQuoteReply={onQuoteReply} onToggleLike={onToggleLike}
+      onTogglePin={onTogglePin} pinOff={pinOff} onQuoteReply={onQuoteReply} onToggleLike={onToggleLike} likeOff={likeOff}
       onUnsend={onUnsend}
       onSaveAsScript={ours && scriptDraftHasContent(msg) ? onSaveAsScript : undefined}
-      details={ours ? { sentBy: employeeLabel ?? null, receipt: timeRow.receipt, unlocked } : undefined}
+      details={ours && !controlMarks ? { sentBy: employeeLabel ?? null, receipt: timeRow.receipt, unlocked } : undefined}
       translation={translation}
       onToggleTranslate={strippedText && translateAllowed && translation.kind !== "same" ? toggleTranslate : undefined}
       translateTo={languageName(target)}
+      translateMark={controlMarks?.translate}
       className={timeRoom}
     />
   );
@@ -198,13 +205,14 @@ export const Bubble = memo(function Bubble({
               side={side}
               ownerUserId={ownerUserId}
               onClick={() => onJumpTo?.(replyTo.id)}
+              control={controlMarks?.thread}
             />
           )}
           {msg.text && (
             <TranslatableText
               raw={msg.text} translation={translation} hideOriginal={hideOriginal} side={side}
               textClassName={isPPV ? MP.messageList.ppvTitle : undefined}
-              lead={(isOutgoing || isOptimisticOutgoing) && isPPV && (
+              lead={(isOutgoing || isOptimisticOutgoing) && isPPV && textLock && (
                 <span
                   className={cn(
                     MP.ours.MessageList.textBadge, "text-white shadow self-center",
@@ -226,6 +234,7 @@ export const Bubble = memo(function Bubble({
               href={giphyUrl(msg.giphyId)}
               target="_blank"
               rel="noreferrer"
+              data-oi-control={controlMarks?.thread}
               className={cn(
                 "block overflow-hidden",
                 MP.ours.MessageList.gif,

@@ -1,0 +1,77 @@
+{
+  "list": [
+    {
+      "id": 700000000600001,
+      "type": "tip",
+      "createdAt": "2026-11-15T11:15:00.678Z",
+      "isRead": false,
+      "user": {
+        "id": 700000000000001,
+        "name": "Marcus D.",
+        "username": "marcus_tx",
+        "avatar": "https://demo-assets.invalid/avatars/fan-07.jpg"
+      }
+    },
+    {
+      "id": 700000000600002,
+      "type": "subscribed",
+      "createdAt": "2026-11-15T08:02:00.233Z",
+      "isRead": false,
+      "user": {
+        "id": 700000000000002,
+        "name": "Owen K.",
+        "username": "owenk88",
+        "avatar": "https://demo-assets.invalid/avatars/fan-03.jpg"
+      }
+    },
+    {
+      "id": 700000000600003,
+      "type": "purchases",
+      "createdAt": "2026-11-14T21:47:00.788Z",
+      "isRead": true,
+      "user": {
+        "id": 700000000000003,
+        "name": "Theo R.",
+        "username": "theo_uk",
+        "avatar": "https://demo-assets.invalid/avatars/fan-12.jpg"
+      }
+    },
+    {
+      "id": 700000000600004,
+      "type": "commented",
+      "createdAt": "2026-11-14T15:30:00.123Z",
+      "isRead": true,
+      "user": {
+        "id": 700000000000004,
+        "name": "Rafael M.",
+        "username": "rafael_mtl",
+        "avatar": "https://demo-assets.invalid/avatars/fan-21.jpg"
+      }
+    },
+    {
+      "id": 700000000600005,
+      "type": "tip",
+      "createdAt": "2026-11-13T19:12:00.678Z",
+      "isRead": true,
+      "user": {
+        "id": 700000000000005,
+        "name": "Jake W.",
+        "username": "jakew92",
+        "avatar": "https://demo-assets.invalid/avatars/fan-05.jpg"
+      }
+    },
+    {
+      "id": 700000000600006,
+      "type": "subscribed",
+      "createdAt": "2026-11-12T10:05:00.233Z",
+      "isRead": true,
+      "user": {
+        "id": 700000000000006,
+        "name": "Henry B.",
+        "username": "henry_real",
+        "avatar": "https://demo-assets.invalid/avatars/fan-16.jpg"
+      }
+    }
+  ],
+  "hasMore": false
+}

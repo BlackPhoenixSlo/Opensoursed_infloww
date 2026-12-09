@@ -10,13 +10,14 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 
 import { cn } from "@/lib/utils";
 import { useAccountLabel } from "@/hooks/useAccounts";
-import { useCan } from "@/hooks/useCan";
+import { useAccountPlatform, useCan, useCapability } from "@/hooks/useCan";
 import { useCachedOFUser } from "@/hooks/useOFUser";
 import { relay, type OFChatItem, type OFUserMini } from "@/lib/relay";
 import type { FanId } from "@/lib/fanId";
 import { useFanTyping } from "@/lib/fanTyping";
 import { fmtAgo } from "@/lib/format";
 import { MP } from "@/lib/messagesPro";
+import { type AccountPlatform, useFallbackPlatform } from "@/lib/platform";
 
 import { ChatActionsMenu } from "./ChatActionsMenu";
 import { FanAvatarMenu } from "./AvatarMenu";
@@ -27,7 +28,7 @@ import { ICON_BUTTON } from "./MenuParts";
 import { OpenInNewTabButton } from "./FanTabs";
 import { newestSeen, type Seen } from "./isFanOnline";
 import { useFanOnline } from "./OnlineDot";
-import { NotWiredButton, type NotWiredKey } from "./NotWired";
+import { NotWiredButton, NotWiredNote, useGreyTap, type NotWiredKey } from "./NotWired";
 import { useMenuDismiss } from "./useMenuDismiss";
 
 const RIGHT_ICON_COLOUR = "text-fg-dim hover:text-fg hover:bg-bg-elev-1";
@@ -70,7 +71,12 @@ export function ChatHeader({
   useMenuDismiss(avatarRef, avatarOpen, useCallback(() => setAvatarOpen(false), []));
   const [galleryOpen, setGalleryOpen] = useState(false);
   const canGallery = useCan(accountId, "chat_media");
-  const canFind = useCan(accountId, "chat_search");
+  const findP = useCapability(accountId, "chat_search");
+  const findOff = findP.mode === "grey" ? findP.reason : undefined;
+  const findTap = useGreyTap(findOff);
+  const platform = useAccountPlatform(accountId);
+  const fallbackPlatform = useFallbackPlatform();
+  const headerPlatform = platform ?? fallbackPlatform;
   // The Fan's OF user from the cache only, as the Thread reads it: no request
   // of the header's own. It gives the presence line and the verified badge
   // (OF's `isVerified`, on the cached user or the chat row, as the Clone reads
@@ -183,7 +189,7 @@ export function ChatHeader({
           )}
         >
           <Divider />
-          <NotWiredIcon label="Priority" icon={Star} why="priority" />
+          <NotWiredIcon label="Priority" icon={Star} why="priority" platform={headerPlatform} notePlace="top-full left-0 mt-1" />
           <Divider />
           <button
             type="button"
@@ -212,7 +218,7 @@ export function ChatHeader({
             <FileText aria-hidden className={MP.chatHeader.lineIcon} />
           </button>
           <Divider />
-          <NotWiredIcon label="Pinned chat" icon={Pin} why="pin" />
+          <NotWiredIcon label="Pinned chat" icon={Pin} why="pin" platform={headerPlatform} />
           {canGallery && (
             <>
               <Divider />
@@ -228,23 +234,25 @@ export function ChatHeader({
               </button>
             </>
           )}
-          {canFind && (
+          {findP.mode !== "hide" && (
             <>
               <Divider />
-              <button
-                type="button"
-                onClick={onToggleFind}
-                aria-expanded={findOpen}
-                className={cn(
-                  LABEL_BUTTON,
-                  "flex-none",
-                  findOpen ? "text-[var(--inf-accent-text,var(--color-accent))]" : "text-fg-dim hover:text-fg",
-                )}
-                title="Search this conversation"
-              >
-                <Search aria-hidden className={MP.chatHeader.labelIcon} />
-                <span className={MP.chatHeader.labelText}>Find</span>
-              </button>
+              <span className="relative flex flex-none">
+                <button
+                  type="button"
+                  {...(findTap.props ?? { onClick: onToggleFind, "aria-expanded": findOpen, title: "Search this conversation" })}
+                  className={cn(
+                    LABEL_BUTTON,
+                    "flex-none",
+                    findOff ? "text-fg-dim opacity-40 cursor-not-allowed"
+                      : findOpen ? "text-[var(--inf-accent-text,var(--color-accent))]" : "text-fg-dim hover:text-fg",
+                  )}
+                >
+                  <Search aria-hidden className={MP.chatHeader.labelIcon} />
+                  <span className={MP.chatHeader.labelText}>Find</span>
+                </button>
+                <NotWiredNote open={findTap.open} className="top-full right-0 mt-1">{findOff}</NotWiredNote>
+              </span>
             </>
           )}
         </div>
@@ -295,9 +303,11 @@ function useChatMute(accountId: string, fanId: FanId, chat: OFChatItem) {
 }
 
 // No relay route sets Priority or pins a chat.
-function NotWiredIcon({ label, icon: Icon, why }: { label: string; icon: LucideIcon; why: NotWiredKey }) {
+function NotWiredIcon({ label, icon: Icon, why, platform, notePlace = "top-full left-1/2 -translate-x-1/2 mt-1" }: {
+  label: string; icon: LucideIcon; why: NotWiredKey; platform?: AccountPlatform; notePlace?: string;
+}) {
   return (
-    <NotWiredButton why={why} label={label} className={cn(LINE_ICON, "text-fg-dim")}>
+    <NotWiredButton why={why} platform={platform} label={label} className={cn(LINE_ICON, "text-fg-dim")} notePlace={notePlace}>
       <Icon aria-hidden className={MP.chatHeader.lineIcon} />
     </NotWiredButton>
   );

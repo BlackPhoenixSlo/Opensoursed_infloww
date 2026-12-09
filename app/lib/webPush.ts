@@ -411,13 +411,23 @@ export function testPush(delayS: number): Promise<TestPushResult> {
   return relay.post<TestPushResult>("/push/test", { id: state.id, delay_s: delayS });
 }
 
-export function iosTab(): boolean {
-  if (typeof navigator === "undefined" || inNativeShell()) return false;
+function iosApp(): { ios: boolean; installed: boolean } {
+  if (typeof navigator === "undefined" || inNativeShell()) return { ios: false, installed: false };
   const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
     (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
   const installed = (navigator as { standalone?: boolean }).standalone === true ||
     (typeof matchMedia === "function" && matchMedia("(display-mode: standalone)").matches);
+  return { ios, installed };
+}
+
+export function iosTab(): boolean {
+  const { ios, installed } = iosApp();
   return ios && !installed;
+}
+
+export function iosStandalone(): boolean {
+  const { ios, installed } = iosApp();
+  return ios && installed;
 }
 
 function onWorkerMessage(handle: (d: { type?: unknown; href?: unknown; payload?: unknown }, e: MessageEvent) => void): () => void {

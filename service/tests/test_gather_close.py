@@ -29,18 +29,19 @@ from _gc_fixtures import (  # noqa: E402
 async def case_ledger_only_buyer_is_content_payer():
     aid = "acc_ledger1"
     await _seed_account(aid)
-    for fid in (71, 72, 73, 74):
+    for fid in (71, 72, 73, 74, 75):
         await _seed_fan(aid, fid)
     await _seed_tx(aid, 71, "ppv_message", status="pending")
     await _seed_tx(aid, 72, "subscription", cents=600, status="cleared")
     await _seed_tx(aid, 72, "rebill", cents=600, status="cleared")
     await _seed_tx(aid, 73, "ppv_message", status="chargedback")
+    await _seed_tx(aid, 75, "tip", status="refunded")
     async with get_session() as s:
         s.add(Message(account_id=aid, fan_id=74, message_id=74900,
                       direction="out", body="unlock me", is_paid=True,
                       price_cents=500, created_at=_T0))
 
-    got = await content_payer_fans(aid, [71, 72, 73, 74])
+    got = await content_payer_fans(aid, [71, 72, 73, 74, 75])
     assert got == {71, 74}, got
 
 

@@ -248,7 +248,9 @@ def running() -> int:
 def driver(platform: str) -> LoginDriver:
     if platform not in platforms.KEYS:
         raise ValueError(f"unknown platform {platform!r} (expected one of {platforms.KEYS})")
-    return importlib.import_module(platforms.get(platform).login)
+    if not (login := platforms.get(platform).login):
+        raise ValueError(f"{platform} links by consent")
+    return importlib.import_module(login)
 
 
 def _register(job: RemoteLoginJob) -> None:

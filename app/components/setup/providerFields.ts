@@ -54,6 +54,7 @@ export const KEY_URLS: Record<string, string> = {
   nanogpt: "https://nano-gpt.com/api",
   openrouter: "https://openrouter.ai/settings/keys",
   google: "https://console.cloud.google.com/apis/credentials",
+  fanvue: "https://api.fanvue.com/docs/get-started/build-your-first-app",
 };
 
 const SERVER_KEY_PROVIDER: Record<string, string> = {
@@ -64,6 +65,9 @@ const SERVER_KEY_PROVIDER: Record<string, string> = {
   HELP_ASSISTANT_DEEPSEEK_KEY: "deepseek",
   HELP_ASSISTANT_ANTHROPIC_KEY: "anthropic",
   GOOGLE_DRIVE_API_KEY: "google",
+  FANVUE_CLIENT_ID: "fanvue",
+  FANVUE_CLIENT_SECRET: "fanvue",
+  FANVUE_WEBHOOK_SECRET: "fanvue",
 };
 
 export function keyUrl(name: string): string | null {

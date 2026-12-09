@@ -1,0 +1,45 @@
+{
+  "rows": [
+    {
+      "day": "2026-11-26",
+      "kind": null,
+      "total_cents": 9500,
+      "count": 6,
+      "net_cents": 6000,
+      "net_missing_count": 1,
+      "fee_cents": 1500,
+      "vat_cents": 0,
+      "by_kind": [
+        { "kind": "ppv_message", "total_cents": 7500, "count": 5, "net_cents": 6000, "net_missing_count": 0 },
+        { "kind": "ppv_post", "total_cents": 2000, "count": 1, "net_cents": 0, "net_missing_count": 1 }
+      ]
+    },
+    {
+      "day": "2026-11-28",
+      "kind": null,
+      "total_cents": 5994,
+      "count": 6,
+      "net_cents": 4795,
+      "net_missing_count": 0,
+      "fee_cents": 1199,
+      "vat_cents": 0,
+      "by_kind": [
+        { "kind": "rebill", "total_cents": 5994, "count": 6, "net_cents": 4795, "net_missing_count": 0 }
+      ]
+    },
+    {
+      "day": "2026-11-29",
+      "kind": null,
+      "total_cents": 16488,
+      "count": 19,
+      "net_cents": 13190,
+      "net_missing_count": 0,
+      "fee_cents": 3298,
+      "vat_cents": 0,
+      "by_kind": [
+        { "kind": "subscription", "total_cents": 11988, "count": 12, "net_cents": 9590, "net_missing_count": 0 },
+        { "kind": "tip", "total_cents": 4500, "count": 7, "net_cents": 3600, "net_missing_count": 0 }
+      ]
+    }
+  ]
+}

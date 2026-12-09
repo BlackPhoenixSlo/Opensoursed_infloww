@@ -11,7 +11,7 @@ These are separate edits, each owned by a step below:
 - capture route (`service/accounts_admin_api.py`, Fansly's is `POST /admin/session/fansly`)
 - `/img` host allowlist (`service/img_api.py`)
 - login extension host matches and interceptor (`loginExtensionMulti/manifest.json`, `fansly_interceptor.js`, `fansly_bridge.js`)
-- the app Platform table (`PLATFORMS` in `app/lib/platform.ts`)
+- the app Platform table (`PLATFORMS` in `app/lib/platformTable.ts`)
 - the `Dockerfile` runtime-file `COPY` list (Fansly's names five `fansly/*.py` files; never the whole folder)
 
 ## Registry contract
@@ -97,6 +97,49 @@ Fields whose names lie. Fansly's cost was here, not in the build. Each site's re
 - **Copy:** the `fansly/` layout (client, signer, Shim, websocket, capture tooling) and `service/fansly_backend.py` as the Backend module template, plus the Platform markers (`platform_unsupported` / `platform_blocked` / `platform_live_check` in `fansly/fansly_shim.py`; a `returns=` may not be callable or report a success). One whole Shim per Platform; never split into shared parts (ADR-0053).
 - **Import:** `service/of_shapes.py` readers, the outbound word guard (`_guard_outbound` in `service/of_client.py`; Fansly's local copy also flattens its HTML and stays local).
 
+## API-only variant
+
+A Platform with an official API and OAuth consent (Fanvue, ADR-0085) has no signer, capture rig or login extension. Its steps:
+
+| Step | Becomes |
+|---|---|
+| 0–3 Triage, accounts, signer, capture loop | the provider's API docs plus a fake answering them (`fanvue/fake_fanvue*.py`); real-provider proof only on a sandbox Creator after consent |
+| 5 Websocket | signed webhook plus a poll pump, one persisted row per message |
+| 7 Session capture | consent link: authorize → callback → encrypted grant file (ADR-0086); identity read before anything is written |
+| 10 Paid capture | money from the provider's earnings feed only (ADR-0089) |
+
+Steps 4, 6, 8 and 9 are unchanged.
+
+## Decided
+
+| Item | Decision |
+|---|---|
+| Account-id prefixing | no prefix: a Fanvue Creator's account id is its bare lowercase UUID (ADR-0087) |
+
+## Fanvue
+
+Trap rows (`docs/fanvue-read-surface.md` holds the route table):
+
+- **Id width** — UUIDs never leave the Shim; every other Fanvue id leaves as a numeric Id alias under 2^53 (messages in [1.5e15, 5e15)), mapped back through the Alias map (ADR-0088).
+- **Money units** — every amount is an integer of USD cents; the row's `currency` is informational and never converts or skips a row (ADR-0089). Three amounts per sale: `gross` is the Creator's price (the ledger's `amount_cents`), `net` the Creator's cut after Fanvue fees (`net_cents`), `total` what the fan's card paid (gross plus fan tax and fee, kept in `raw_json`).
+- **Time units** — every date is an ISO 8601 UTC string (`2026-06-09T08:39:33Z` in the docs samples; the parser also takes fractions and offsets); no epoch ints. The earnings window's `startDate`/`endDate` are ISO UTC too.
+- **Purchase visibility** — the earnings feed shows every sale as its own row with `transactionOrderId`, `messageUuid`/`postUuid` and the buyer's UUID. A refund or chargeback is its own negative row naming the sale in `reversedTransactionOrderId`; the original is never rewritten. `earnings/summary` leaves reversals out of every figure, and `top-spenders` counts gross of them (a refunded sale stays in).
+
+Proofs (Phase 04 fills the money, time and purchase-visibility rows). Each money Lack lifts only with its record in `fanvue/fixtures/receipts/` and its row here, date and relay sha filled (`service/tests/test_fanvue_receipts.py` holds the Lack → record table); a kind joins `fanvue_revenue.BANKING_SOURCES` only with its `<kind>.json` receipt fixture:
+
+| Lack | Proof (fixture or W-read record) | Date | Relay sha |
+|---|---|---|---|
+| PURCHASE_LINKAGE | `ppv_message.json` (chat PPV $3, sandbox Creator; banked 300/255, linked to the Relay's send) | 2026-12-06 | de7317a94f |
+| REFERRALS | `referrals_w_read.json` (W read of the sandbox Creator's `source=referral` earnings through the Relay's referrals chart and tile: 0 rows, $0) | 2026-12-06 | eb6e84e3ac |
+| TIP_LEDGER | `tip.json` (chat gift €3.00, sandbox Fan → sandbox Creator; banked 324/276 USD, linked to Fanvue's own TIP message, no extra row) | 2026-12-06 | 72310530fe |
+| — (Banking kind `ppv_post`, no Lack) | `ppv_post.json` (post unlock $3, sandbox Fan → sandbox Creator, one freshly uploaded image the Fan never had; banked 300/255, linked by `postUuid`, post read stamped 1/1 media owned) | 2026-12-06 | 8aac6a42c0 |
+
+Still held on Fanvue (2026-12-06): RENEWAL_STATE (no auto-renew sitting; rebill join unobserved, recheck from 2027-01-06), LAPSE_DETECTION and RETURN_DETECTION (no clean empty roster or return observed); each lifts with its record and row above.
+
+Mass message stays held (`send_mass_message` Lack plus its live-check grant). Lift precondition: Fanvue resolves `includedLists` list IDs at delivery, not at the POST, so the members the Relay checks and pins under a grant cannot bind who receives it; a fan added to the list in between still gets the message. Lift only once the API takes an explicit recipient set or a list snapshot.
+
+`tip_post` stays out of the Banking set until a post tip is bought from a post the owner made by hand (the Relay cannot create posts); it is the optional proof item, dropped first under the $30 cap (spec story 43.4), and `tip_post.json` needs `tipContext: post`.
+
 ## Parked until site #2's capture
 
-Signer, socket envelope, money codes, its Lacks flags, account-id prefixing, popup layout. Decide each from that site's capture, not from Fansly's.
+Signer, socket envelope, money codes, its Lacks flags, popup layout. Decide each from that site's capture, not from Fansly's.

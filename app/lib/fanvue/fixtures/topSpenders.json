@@ -1,0 +1,50 @@
+{
+  "users": [
+    {
+      "id": 700000000000001,
+      "name": "Marcus D.",
+      "username": "marcus_tx",
+      "avatar": "https://demo-assets.invalid/avatars/fan-07.jpg",
+      "subscribedOnData": {
+        "totalSumm": 146.98
+      }
+    },
+    {
+      "id": 700000000000002,
+      "name": "Owen K.",
+      "username": "owenk88",
+      "avatar": "https://demo-assets.invalid/avatars/fan-03.jpg",
+      "subscribedOnData": {
+        "totalSumm": 92.99
+      }
+    },
+    {
+      "id": 700000000000003,
+      "name": "Theo R.",
+      "username": "theo_uk",
+      "avatar": "https://demo-assets.invalid/avatars/fan-12.jpg",
+      "subscribedOnData": {
+        "totalSumm": 67.98
+      }
+    },
+    {
+      "id": 700000000000004,
+      "name": "Rafael M.",
+      "username": "rafael_mtl",
+      "avatar": "https://demo-assets.invalid/avatars/fan-21.jpg",
+      "subscribedOnData": {
+        "totalSumm": 52.99
+      }
+    },
+    {
+      "id": 700000000000005,
+      "name": "Jake W.",
+      "username": "jakew92",
+      "avatar": "https://demo-assets.invalid/avatars/fan-05.jpg",
+      "subscribedOnData": {
+        "totalSumm": 29.99
+      }
+    }
+  ],
+  "hasMore": false
+}

@@ -1,0 +1,744 @@
+{
+  "GET /admin/of-tracking-links/{link_id}/fans?account_id={creator}": {
+    "counted_from": "2026-10-26T12:00:00Z",
+    "currency": "USD",
+    "fans": [
+      {
+        "also_claimed_by": [],
+        "fan_id": 100000000000000,
+        "messages_cents": 0,
+        "messages_net_cents": 0,
+        "name": "QP",
+        "net_missing_count": 0,
+        "other_cents": 0,
+        "other_net_cents": 0,
+        "posts_cents": 0,
+        "posts_net_cents": 0,
+        "streams_cents": 0,
+        "streams_net_cents": 0,
+        "subs_cents": 0,
+        "subs_net_cents": 0,
+        "tips_cents": 0,
+        "tips_net_cents": 0,
+        "total_cents": 0,
+        "total_net_cents": 0,
+        "username": "quartz_fan"
+      },
+      {
+        "also_claimed_by": [],
+        "fan_id": 100000000000001,
+        "messages_cents": 0,
+        "messages_net_cents": 0,
+        "name": "Orchid Wanderer",
+        "net_missing_count": 0,
+        "other_cents": 0,
+        "other_net_cents": 0,
+        "posts_cents": 0,
+        "posts_net_cents": 0,
+        "streams_cents": 0,
+        "streams_net_cents": 0,
+        "subs_cents": 0,
+        "subs_net_cents": 0,
+        "tips_cents": 0,
+        "tips_net_cents": 0,
+        "total_cents": 0,
+        "total_net_cents": 0,
+        "username": "orchid_fan"
+      }
+    ],
+    "pending": 0
+  },
+  "GET /admin/of-tracking-links?account_id={creator}": {
+    "links": [
+      {
+        "clicks": 1284,
+        "code": null,
+        "created_at": "2026-10-26T12:00:00.000Z",
+        "end_date": null,
+        "id": 100000000000011,
+        "is_deleted": false,
+        "link_source": null,
+        "list_id": null,
+        "list_name": null,
+        "name": "Instagram bio",
+        "promo_cost_cents": null,
+        "source": "fanvue",
+        "subscribers": 2,
+        "tags": [],
+        "url": "fv-1001",
+        "url_verified": true
+      },
+      {
+        "clicks": 563,
+        "code": null,
+        "created_at": "2026-10-06T12:00:00.000Z",
+        "end_date": null,
+        "id": 100000000000012,
+        "is_deleted": false,
+        "link_source": null,
+        "list_id": null,
+        "list_name": null,
+        "name": "TikTok bio",
+        "promo_cost_cents": null,
+        "source": "fanvue",
+        "subscribers": 0,
+        "tags": [],
+        "url": "fv-1002",
+        "url_verified": true
+      }
+    ],
+    "of_available": true,
+    "sources": [],
+    "tags": [],
+    "url_verified": true,
+    "username": "nova_rae"
+  },
+  "GET /api/of/v2/earnings/chart?start=2026-11-02 00:00:00&end=2026-11-05 23:59:59": {
+    "chat_messages": {
+      "chartAmount": [
+        {
+          "count": 0.0,
+          "date": "2026-11-02T00:00:00.000Z"
+        },
+        {
+          "count": 19.99,
+          "date": "2026-11-03T00:00:00.000Z"
+        },
+        {
+          "count": 0.0,
+          "date": "2026-11-04T00:00:00.000Z"
+        },
+        {
+          "count": 16.0,
+          "date": "2026-11-05T00:00:00.000Z"
+        }
+      ],
+      "chartCount": [
+        {
+          "count": 0,
+          "date": "2026-11-02T00:00:00.000Z"
+        },
+        {
+          "count": 2,
+          "date": "2026-11-03T00:00:00.000Z"
+        },
+        {
+          "count": 0,
+          "date": "2026-11-04T00:00:00.000Z"
+        },
+        {
+          "count": 1,
+          "date": "2026-11-05T00:00:00.000Z"
+        }
+      ],
+      "delta": null,
+      "gross": 44.99,
+      "total": 35.99
+    },
+    "post": {
+      "chartAmount": [
+        {
+          "count": 0.0,
+          "date": "2026-11-02T00:00:00.000Z"
+        },
+        {
+          "count": 0.0,
+          "date": "2026-11-03T00:00:00.000Z"
+        },
+        {
+          "count": 8.0,
+          "date": "2026-11-04T00:00:00.000Z"
+        },
+        {
+          "count": 0.0,
+          "date": "2026-11-05T00:00:00.000Z"
+        }
+      ],
+      "chartCount": [
+        {
+          "count": 0,
+          "date": "2026-11-02T00:00:00.000Z"
+        },
+        {
+          "count": 0,
+          "date": "2026-11-03T00:00:00.000Z"
+        },
+        {
+          "count": 1,
+          "date": "2026-11-04T00:00:00.000Z"
+        },
+        {
+          "count": 0,
+          "date": "2026-11-05T00:00:00.000Z"
+        }
+      ],
+      "delta": null,
+      "gross": 10.0,
+      "total": 8.0
+    },
+    "subscribes": {
+      "chartAmount": [
+        {
+          "count": 7.99,
+          "date": "2026-11-02T00:00:00.000Z"
+        },
+        {
+          "count": 0.0,
+          "date": "2026-11-03T00:00:00.000Z"
+        },
+        {
+          "count": 7.99,
+          "date": "2026-11-04T00:00:00.000Z"
+        },
+        {
+          "count": 0.0,
+          "date": "2026-11-05T00:00:00.000Z"
+        }
+      ],
+      "chartCount": [
+        {
+          "count": 1,
+          "date": "2026-11-02T00:00:00.000Z"
+        },
+        {
+          "count": 0,
+          "date": "2026-11-03T00:00:00.000Z"
+        },
+        {
+          "count": 1,
+          "date": "2026-11-04T00:00:00.000Z"
+        },
+        {
+          "count": 0,
+          "date": "2026-11-05T00:00:00.000Z"
+        }
+      ],
+      "delta": null,
+      "gross": 19.98,
+      "total": 15.98
+    },
+    "tips": {
+      "chartAmount": [
+        {
+          "count": 4.0,
+          "date": "2026-11-02T00:00:00.000Z"
+        },
+        {
+          "count": 0.0,
+          "date": "2026-11-03T00:00:00.000Z"
+        },
+        {
+          "count": 0.0,
+          "date": "2026-11-04T00:00:00.000Z"
+        },
+        {
+          "count": 0.0,
+          "date": "2026-11-05T00:00:00.000Z"
+        }
+      ],
+      "chartCount": [
+        {
+          "count": 1,
+          "date": "2026-11-02T00:00:00.000Z"
+        },
+        {
+          "count": 0,
+          "date": "2026-11-03T00:00:00.000Z"
+        },
+        {
+          "count": 0,
+          "date": "2026-11-04T00:00:00.000Z"
+        },
+        {
+          "count": 0,
+          "date": "2026-11-05T00:00:00.000Z"
+        }
+      ],
+      "delta": null,
+      "gross": 5.0,
+      "total": 4.0
+    },
+    "total": {
+      "chartAmount": [
+        {
+          "count": 11.99,
+          "date": "2026-11-02T00:00:00.000Z"
+        },
+        {
+          "count": 19.99,
+          "date": "2026-11-03T00:00:00.000Z"
+        },
+        {
+          "count": 15.99,
+          "date": "2026-11-04T00:00:00.000Z"
+        },
+        {
+          "count": 16.0,
+          "date": "2026-11-05T00:00:00.000Z"
+        }
+      ],
+      "chartCount": [
+        {
+          "count": 2,
+          "date": "2026-11-02T00:00:00.000Z"
+        },
+        {
+          "count": 2,
+          "date": "2026-11-03T00:00:00.000Z"
+        },
+        {
+          "count": 2,
+          "date": "2026-11-04T00:00:00.000Z"
+        },
+        {
+          "count": 1,
+          "date": "2026-11-05T00:00:00.000Z"
+        }
+      ],
+      "delta": null,
+      "gross": 79.97,
+      "total": 63.97
+    }
+  },
+  "GET /api/of/v2/insights/fan-retention?periods=2": {
+    "snapshots": [
+      {
+        "freeActiveFansCount": 0,
+        "freeChurnedFansCount": 0,
+        "freeFanChurnRate": 0,
+        "freeNewFansCount": 0,
+        "freeReactivatedFansCount": 0,
+        "freeRetainedFansCount": 0,
+        "freeToPaidConversionCount": 0,
+        "ltvSimple": 45.67,
+        "ltvWeighted": 50.01,
+        "paidActiveFansCount": 14,
+        "paidChurnedFansCount": 0,
+        "paidFanChurnRate": 0.125,
+        "paidFanNrr": 0,
+        "paidNewFansCount": 0,
+        "paidReactivatedFansCount": 0,
+        "paidReactivationRate": 0,
+        "paidRetainedFansCount": 0,
+        "periodStart": "2026-11-23T00:00:00.000Z",
+        "prevPaidActiveFansCount": 0,
+        "revenueCurrent": 123.45,
+        "revenueLost": 17.5,
+        "revenueNewFans": 30.0,
+        "revenuePrevious": 98.0,
+        "revenueReactivatedFans": 12.95,
+        "revenueRetained": 80.5,
+        "totalActiveFansCount": 0,
+        "totalUniqueFans": 0,
+        "weeklyAvgCommentsPerPost": 0,
+        "weeklyAvgLikesPerPost": 0,
+        "weeklyAvgMediaPerPost": 0,
+        "weeklyAvgResponseTimeHours": 0,
+        "weeklyBroadcastMessagesSent": 0,
+        "weeklyFanResponseRate": 0,
+        "weeklyFansRespondedCount": 0,
+        "weeklyFreePosts": 0,
+        "weeklyPctPostsWithMedia": 0,
+        "weeklyPctRespondedWithin12h": 0,
+        "weeklyPctRespondedWithin1h": 0,
+        "weeklyPctRespondedWithin4h": 0,
+        "weeklyPostCount": 0,
+        "weeklyPostingDays": 0,
+        "weeklyPpvPosts": 0,
+        "weeklySingleMessagesSent": 0,
+        "weeklySubscriberOnlyPosts": 0,
+        "weeklyUniqueFansMessaged": 0
+      },
+      {
+        "freeActiveFansCount": 0,
+        "freeChurnedFansCount": 0,
+        "freeFanChurnRate": 0,
+        "freeNewFansCount": 0,
+        "freeReactivatedFansCount": 0,
+        "freeRetainedFansCount": 0,
+        "freeToPaidConversionCount": 0,
+        "ltvSimple": 44.0,
+        "ltvWeighted": 0.0,
+        "paidActiveFansCount": 12,
+        "paidChurnedFansCount": 0,
+        "paidFanChurnRate": 0,
+        "paidFanNrr": 0,
+        "paidNewFansCount": 0,
+        "paidReactivatedFansCount": 0,
+        "paidReactivationRate": 0,
+        "paidRetainedFansCount": 0,
+        "periodStart": "2026-11-16T00:00:00.000Z",
+        "prevPaidActiveFansCount": 0,
+        "revenueCurrent": 98.0,
+        "revenueLost": 0.0,
+        "revenueNewFans": 0.0,
+        "revenuePrevious": 0.0,
+        "revenueReactivatedFans": 0.0,
+        "revenueRetained": 0.0,
+        "totalActiveFansCount": 0,
+        "totalUniqueFans": 0,
+        "weeklyAvgCommentsPerPost": 0,
+        "weeklyAvgLikesPerPost": 0,
+        "weeklyAvgMediaPerPost": 0,
+        "weeklyAvgResponseTimeHours": 0,
+        "weeklyBroadcastMessagesSent": 0,
+        "weeklyFanResponseRate": 0,
+        "weeklyFansRespondedCount": 0,
+        "weeklyFreePosts": 0,
+        "weeklyPctPostsWithMedia": 0,
+        "weeklyPctRespondedWithin12h": 0,
+        "weeklyPctRespondedWithin1h": 0,
+        "weeklyPctRespondedWithin4h": 0,
+        "weeklyPostCount": 0,
+        "weeklyPostingDays": 0,
+        "weeklyPpvPosts": 0,
+        "weeklySingleMessagesSent": 0,
+        "weeklySubscriberOnlyPosts": 0,
+        "weeklyUniqueFansMessaged": 0
+      }
+    ]
+  },
+  "GET /api/of/v2/insights/spending?start=2026-11-01 00:00:00&end=2026-11-30 23:59:59": {
+    "hasMore": false,
+    "list": [
+      {
+        "currency": "USD",
+        "date": "2026-11-06T09:00:00.000Z",
+        "gross": -9.99,
+        "net": -7.99,
+        "postId": 100000000000010,
+        "source": "chargeback",
+        "total": -10.99,
+        "user": {
+          "id": 100000000000000,
+          "name": "QP",
+          "username": "quartz_fan"
+        }
+      },
+      {
+        "currency": "USD",
+        "date": "2026-11-05T11:00:00.000Z",
+        "gross": -15.0,
+        "net": -12.0,
+        "postId": null,
+        "source": "refund",
+        "total": -16.5,
+        "user": {
+          "id": 100000000000001,
+          "name": "Orchid Wanderer",
+          "username": "orchid_fan"
+        }
+      }
+    ],
+    "nextCursor": null
+  },
+  "GET /api/of/v2/payouts/referrals/chart?start=2026-11-02 00:00:00&end=2026-11-05 23:59:59 (REFERRALS lifted)": {
+    "chartAmount": [
+      {
+        "count": 0.0,
+        "date": "2026-11-02T00:00:00.000Z"
+      },
+      {
+        "count": 0.0,
+        "date": "2026-11-03T00:00:00.000Z"
+      },
+      {
+        "count": 2.5,
+        "date": "2026-11-04T00:00:00.000Z"
+      },
+      {
+        "count": 0.0,
+        "date": "2026-11-05T00:00:00.000Z"
+      }
+    ],
+    "chartCount": [
+      {
+        "count": 0,
+        "date": "2026-11-02T00:00:00.000Z"
+      },
+      {
+        "count": 0,
+        "date": "2026-11-03T00:00:00.000Z"
+      },
+      {
+        "count": 1,
+        "date": "2026-11-04T00:00:00.000Z"
+      },
+      {
+        "count": 0,
+        "date": "2026-11-05T00:00:00.000Z"
+      }
+    ],
+    "delta": null,
+    "total": 2.5
+  },
+  "GET /api/of/v2/payouts/stats?startDate=2026-10-01&endDate=2026-11-30": {
+    "list": {
+      "months": {
+        "1790812800": {
+          "subscribes": [
+            {
+              "gross": 3.0,
+              "net": 2.4,
+              "time": 1792454400
+            }
+          ],
+          "total_gross": 3.0,
+          "total_net": 2.4
+        },
+        "1793491200": {
+          "chat_messages": [
+            {
+              "gross": 24.99,
+              "net": 19.99,
+              "time": 1793664000
+            },
+            {
+              "gross": 20.0,
+              "net": 16.0,
+              "time": 1793836800
+            },
+            {
+              "gross": 40.0,
+              "net": 32.0,
+              "time": 1793923200
+            }
+          ],
+          "post": [
+            {
+              "gross": 10.0,
+              "net": 8.0,
+              "time": 1793750400
+            }
+          ],
+          "subscribes": [
+            {
+              "gross": 9.99,
+              "net": 7.99,
+              "time": 1793577600
+            },
+            {
+              "gross": 9.99,
+              "net": 7.99,
+              "time": 1793750400
+            }
+          ],
+          "tips": [
+            {
+              "gross": 5.0,
+              "net": 4.0,
+              "time": 1793577600
+            }
+          ],
+          "total_gross": 119.97,
+          "total_net": 95.97
+        }
+      },
+      "total": {
+        "all": {
+          "total_gross": 122.97,
+          "total_net": 98.37
+        },
+        "chat_messages": {
+          "total_gross": 84.99,
+          "total_net": 67.99
+        },
+        "post": {
+          "total_gross": 10.0,
+          "total_net": 8.0
+        },
+        "subscribes": {
+          "total_gross": 22.98,
+          "total_net": 18.38
+        },
+        "tips": {
+          "total_gross": 5.0,
+          "total_net": 4.0
+        }
+      }
+    }
+  },
+  "GET /api/of/v2/payouts/transactions?limit=50&offset=0 (PURCHASE_LINKAGE lifted; banked: subscription, ppv_message, ppv_post)": {
+    "hasMore": false,
+    "list": [
+      {
+        "amount": 20.0,
+        "createdAt": "2026-11-05T18:00:00+00:00",
+        "currency": "USD",
+        "description": "Message from QP",
+        "fee": 4.0,
+        "id": "order-8",
+        "net": 16.0,
+        "status": "done",
+        "user": {
+          "id": 100000000000000,
+          "name": "QP",
+          "username": "quartz_fan"
+        }
+      },
+      {
+        "amount": 10.0,
+        "createdAt": "2026-11-04T08:00:00+00:00",
+        "currency": "USD",
+        "description": "Post purchase by Orchid Wanderer",
+        "fee": 2.0,
+        "id": "order-6",
+        "net": 8.0,
+        "status": "done",
+        "user": {
+          "id": 100000000000001,
+          "name": "Orchid Wanderer",
+          "username": "orchid_fan"
+        }
+      },
+      {
+        "amount": 15.0,
+        "createdAt": "2026-11-03T09:00:00+00:00",
+        "currency": "USD",
+        "description": "Message from Orchid Wanderer",
+        "fee": 3.0,
+        "id": "order-4",
+        "net": 12.0,
+        "status": "done",
+        "user": {
+          "id": 100000000000001,
+          "name": "Orchid Wanderer",
+          "username": "orchid_fan"
+        }
+      },
+      {
+        "amount": 9.99,
+        "createdAt": "2026-11-02T10:00:00+00:00",
+        "currency": "USD",
+        "description": "Subscription from Orchid Wanderer",
+        "fee": 2.0,
+        "id": "order-2",
+        "net": 7.99,
+        "status": "done",
+        "user": {
+          "id": 100000000000001,
+          "name": "Orchid Wanderer",
+          "username": "orchid_fan"
+        }
+      }
+    ]
+  },
+  "GET /api/of/v2/subscriptions/subscribers/chart?start=2026-11-02 00:00:00&end=2026-11-05 23:59:59": {
+    "delta": null,
+    "subscribers": 4,
+    "subscribes": [
+      {
+        "count": 1,
+        "date": "2026-11-02T00:00:00.000Z"
+      },
+      {
+        "count": 0,
+        "date": "2026-11-03T00:00:00.000Z"
+      },
+      {
+        "count": 2,
+        "date": "2026-11-04T00:00:00.000Z"
+      },
+      {
+        "count": 1,
+        "date": "2026-11-05T00:00:00.000Z"
+      }
+    ],
+    "total": null
+  },
+  "GET /api/of/v2/subscriptions/subscribers/top?by=total&start=2026-11-02 00:00:00&end=2026-11-05 23:59:59": {
+    "hasMore": true,
+    "users": [
+      {
+        "avatar": null,
+        "id": 100000000000001,
+        "name": "Orchid Wanderer",
+        "subscribedOnData": {
+          "totalSumm": 49.99
+        },
+        "username": "orchid_fan"
+      },
+      {
+        "avatar": null,
+        "id": 100000000000000,
+        "name": "QP",
+        "subscribedOnData": {
+          "totalSumm": 25.0
+        },
+        "username": "quartz_fan"
+      },
+      {
+        "avatar": null,
+        "id": 100000000000002,
+        "name": "Spender 1",
+        "subscribedOnData": {
+          "totalSumm": 10.5
+        },
+        "username": "spender_1"
+      },
+      {
+        "avatar": null,
+        "id": 100000000000003,
+        "name": "Spender 2",
+        "subscribedOnData": {
+          "totalSumm": 10.0
+        },
+        "username": "spender_2"
+      },
+      {
+        "avatar": null,
+        "id": 100000000000004,
+        "name": "Spender 3",
+        "subscribedOnData": {
+          "totalSumm": 9.5
+        },
+        "username": "spender_3"
+      },
+      {
+        "avatar": null,
+        "id": 100000000000005,
+        "name": "Spender 4",
+        "subscribedOnData": {
+          "totalSumm": 9.0
+        },
+        "username": "spender_4"
+      },
+      {
+        "avatar": null,
+        "id": 100000000000006,
+        "name": "Spender 5",
+        "subscribedOnData": {
+          "totalSumm": 8.5
+        },
+        "username": "spender_5"
+      },
+      {
+        "avatar": null,
+        "id": 100000000000007,
+        "name": "Spender 6",
+        "subscribedOnData": {
+          "totalSumm": 8.0
+        },
+        "username": "spender_6"
+      },
+      {
+        "avatar": null,
+        "id": 100000000000008,
+        "name": "Spender 7",
+        "subscribedOnData": {
+          "totalSumm": 7.5
+        },
+        "username": "spender_7"
+      },
+      {
+        "avatar": null,
+        "id": 100000000000009,
+        "name": "Spender 8",
+        "subscribedOnData": {
+          "totalSumm": 7.0
+        },
+        "username": "spender_8"
+      }
+    ]
+  }
+}

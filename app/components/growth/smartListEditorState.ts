@@ -1,6 +1,9 @@
 import type {
   SmartField, SmartOp, SmartPreview, SmartRule, SmartRules, SmartScope, SmartTimeframe,
 } from "@/hooks/useSmartLists";
+import { errText } from "@/lib/errText";
+import type { AccountPlatform } from "@/lib/platformTable";
+import { plainRefusal, platformRefusalText } from "@/lib/refusalDetail";
 
 export type Kind = "money" | "days" | "date" | "enum" | "tag";
 
@@ -40,6 +43,32 @@ export const ENUM_VALUES: Partial<Record<SmartField, string[]>> = {
 };
 
 const NUMERIC_OPS: SmartOp[] = [">=", "<=", ">", "<", "==", "!=", "between"];
+
+export type FieldHold = { reason: string; code: string };
+export type FieldHolds = Partial<Record<SmartField, FieldHold>>;
+
+const FIELD_LACK: Partial<Record<SmartField, string>> = {
+  renew: "platform_lacks:renewal_state",
+  expires_at: "platform_lacks:renewal_state",
+};
+
+export function fieldHolds(renewalHeld: boolean, platform: AccountPlatform | null): FieldHolds {
+  if (!renewalHeld) return {};
+  const out: FieldHolds = {};
+  for (const f of FIELD_DEFS) {
+    const code = FIELD_LACK[f.field];
+    if (code) out[f.field] = { code, reason: platformRefusalText(`${f.label}: not on this platform`, platform) };
+  }
+  return out;
+}
+
+export const rulesHold = (rows: readonly { field: SmartField }[], holds: FieldHolds): FieldHold | null =>
+  rows.map((r) => holds[r.field]).find((h) => h !== undefined) ?? null;
+
+export function failureOf(e: unknown, fallback: string, platform: AccountPlatform | null): { message: string; code: string | null } {
+  const r = plainRefusal(e, platform);
+  return r ? { message: r.text, code: r.code } : { message: errText(e, fallback), code: null };
+}
 
 export const lifetimeSpendLabel = (platform: string) => `Lifetime spend (${platform} total)`;
 
@@ -135,6 +164,7 @@ export interface EditorState {
   rev: number;
   preview: SmartPreview | null;
   err: string | null;
+  errCode: string | null;
 }
 
 export type Action =
@@ -146,21 +176,21 @@ export type Action =
   | { type: "add" }
   | { type: "remove"; i: number }
   | { type: "previewed"; rev: number; data: SmartPreview }
-  | { type: "previewFailed"; rev: number; message: string }
+  | { type: "previewFailed"; rev: number; message: string; code?: string | null }
   | { type: "start" }
-  | { type: "saveFailed"; message: string };
+  | { type: "saveFailed"; message: string; code?: string | null };
 
 export function initEditor(name: string, rules: SmartRules | null): EditorState {
   return {
     name, nameErr: false,
     match: rules?.match ?? "all",
     rows: rules?.rules?.length ? rules.rules.map(toUI) : [{ ...EMPTY_RULE }],
-    rev: 0, preview: null, err: null,
+    rev: 0, preview: null, err: null, errCode: null,
   };
 }
 
 const edited = (s: EditorState, patch: Partial<Pick<EditorState, "rows" | "match">>): EditorState =>
-  ({ ...s, ...patch, rev: s.rev + 1, preview: null, err: null });
+  ({ ...s, ...patch, rev: s.rev + 1, preview: null, err: null, errCode: null });
 
 export function rulesReducer(s: EditorState, a: Action): EditorState {
   switch (a.type) {
@@ -181,13 +211,13 @@ export function rulesReducer(s: EditorState, a: Action): EditorState {
     case "remove":
       return edited(s, { rows: s.rows.filter((_, j) => j !== a.i) });
     case "previewed":
-      return a.rev === s.rev ? { ...s, preview: a.data, err: null } : s;
+      return a.rev === s.rev ? { ...s, preview: a.data, err: null, errCode: null } : s;
     case "previewFailed":
-      return a.rev === s.rev ? { ...s, err: a.message } : s;
+      return a.rev === s.rev ? { ...s, err: a.message, errCode: a.code ?? null } : s;
     case "start":
-      return s.err === null ? s : { ...s, err: null };
+      return s.err === null ? s : { ...s, err: null, errCode: null };
     case "saveFailed":
-      return { ...s, err: a.message };
+      return { ...s, err: a.message, errCode: a.code ?? null };
   }
 }
 

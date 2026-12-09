@@ -3,9 +3,11 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import shutil
 import threading
 import time
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -19,6 +21,8 @@ _CELLS = bool(os.environ.get("OI_CELL_MAP"))
 
 log = logging.getLogger("of-relay.accounts")
 _lock = threading.Lock()
+
+UUID_SHAPE = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 
 _COLORS = ["#7C5CFF", "#22C55E", "#F59E0B", "#EF4444", "#06B6D4",
            "#EC4899", "#84CC16", "#A855F7", "#0EA5E9", "#F97316"]
@@ -48,11 +52,20 @@ def _validate_account_id(account_id: str) -> str:
     if (raw is None or len(raw) > 255 or b"\x00" in raw
             or aid in ("", ".", "..") or "/" in aid or "\\" in aid):
         raise NotAnAccountId(f"not an account id: {aid[:40]!r}")
+    if "-" in aid and _uuid_form(aid) not in (None, aid):
+        raise NotAnAccountId(f"not a canonical uuid account id: {aid[:40]!r}")
     return aid
 
 
 def account_dir(account_id: str) -> Path:
     return ACCOUNTS_DIR / _validate_account_id(account_id)
+
+
+def _uuid_form(aid: str) -> str | None:
+    try:
+        return str(uuid.UUID(aid))
+    except ValueError:
+        return None
 
 
 def _account_path(account_id: str, *parts: str) -> Path | None:

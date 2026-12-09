@@ -8,6 +8,7 @@ import { MP } from "@/lib/messagesPro";
 import { cn } from "@/lib/utils";
 import { fmtPrice } from "@/lib/format";
 import { IfDateInput } from "@/components/ui/ifDateInput";
+import { NotWiredNote, useGreyTap } from "./NotWired";
 
 const FIELD_BOX = cn(
   MP.ppvRow.input,
@@ -26,13 +27,15 @@ export interface PpvRowProps {
   onAt: (value: string) => void;
   onClear: () => void;
   disabled?: boolean;
+  lockOffReason?: string;
   children?: ReactNode;
 }
 
 export function PpvRow({
-  price, onPrice, lockText, onLockText, scheduleOn, at, onAt, onClear, disabled, children,
+  price, onPrice, lockText, onLockText, scheduleOn, at, onAt, onClear, disabled, lockOffReason, children,
 }: PpvRowProps) {
   const paid = Number(price);
+  const lockTap = useGreyTap(lockOffReason);
   return (
     <div
       role="group"
@@ -56,16 +59,24 @@ export function PpvRow({
           className="min-w-0 flex-1 focus:outline-none placeholder:text-muted"
         />
       </label>
-      <label className={cn(MP.ppvRow.group, "flex items-center cursor-pointer select-none")}>
-        <input
-          type="checkbox"
-          checked={lockText}
-          onChange={(e) => onLockText(e.target.checked)}
-          disabled={disabled}
-          className="accent-accent"
-        />
-        lock text
-      </label>
+      <span className="relative flex">
+        <label
+          title={lockOffReason}
+          className={cn(MP.ppvRow.group, "flex items-center select-none", lockOffReason ? "opacity-40 cursor-not-allowed" : "cursor-pointer")}
+        >
+          <input
+            type="checkbox"
+            checked={lockText}
+            onChange={(e) => { if (!lockOffReason) onLockText(e.target.checked); }}
+            disabled={disabled && !lockOffReason}
+            {...lockTap.props}
+            {...(lockTap.props && { onClick: lockTap.show })}
+            className="accent-accent"
+          />
+          lock text
+        </label>
+        <NotWiredNote open={lockTap.open} className="bottom-full left-1/2 -translate-x-1/2 mb-1">{lockOffReason}</NotWiredNote>
+      </span>
       {children}
       {scheduleOn && (
         <span className="flex items-center gap-1.5">

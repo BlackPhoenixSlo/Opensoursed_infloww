@@ -116,7 +116,7 @@ async def _screen_photo(account_id: str, fan_id: int, f: Fan, prev: dict, m, wor
             entries = fan_state(f, pic_rating.STATE_KEY).get("rerate_verdicts") or {}
             entry = {"at": now.isoformat(), "tries": tries}
             if isinstance(verdict, pic_rating.Rate) and j.read is not None:
-                entry.update(read=asdict(j.read), bucket=verdict.bucket)
+                entry.update(read={k: v for k, v in asdict(j.read).items() if k != "image"}, bucket=verdict.bucket)
             return {pic_rating.STATE_KEY: {"rerate_verdicts": {**entries, str(pic_id): entry}}}
         await pic_rating.update_state(account_id, fan_id, patch)
     if isinstance(verdict, pic_rating.Rate) and j.read is not None:

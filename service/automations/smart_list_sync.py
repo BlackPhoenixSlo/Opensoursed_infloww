@@ -14,8 +14,8 @@ from automation_registry import register
 from db.engine import get_session
 from db.models import SmartList
 from of_client import OFAPIError
-from of_paging import ListGone, list_audience
-from side_effect_gate import PLATFORM_LACKS_PREFIX, delete_list_checked, delete_list_refusal, delete_list_ungranted
+from relay_shim import ListGone
+from side_effect_gate import delete_list_checked, delete_list_refusal, delete_list_ungranted
 from smart_list_rules import requires_active_subscription, rules_refusal
 
 log = logging.getLogger("of-relay.automation.smart_list_sync")
@@ -32,8 +32,8 @@ SYNC_METHODS = ("list_users_in", "add_users_to_lists", "remove_user_from_list", 
 
 def sync_refusal(account_id: str) -> str | None:
     for name in SYNC_METHODS:
-        if platforms.refusal_for_account(account_id, name):
-            return f"{PLATFORM_LACKS_PREFIX}{name}"
+        if reason := platforms.lacks_reason(account_id, name):
+            return reason
     return None
 
 
@@ -240,9 +240,8 @@ async def _finish_tombstone(run: _Run, list_id: int, of_list_id: int | None, hel
     if of_list_id is not None:
         if run.budget <= 0:
             return False
-        read_members = partial(list_audience, run.client, of_list_id, list_page=run.platform.list_page)
         try:
-            args = (run.account_id, of_list_id, run.client, read_members)
+            args = (run.account_id, of_list_id, run.client)
             why = await asyncio.to_thread(delete_list_refusal, *args)
             if why is None:
                 why = await run.write(partial(delete_list_checked, *args))

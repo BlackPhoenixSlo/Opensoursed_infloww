@@ -1,15 +1,18 @@
 import { sendKey, withRetainedOp } from "@/lib/opId";
 import { fanSentKey } from "@/hooks/useSavedReplies";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, renderHook } from "@testing-library/react";
+import { act, cleanup, render as renderUi, renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 import { scriptSendBlock, useSendMessage } from "@/hooks/useSendMessage";
 import { rosterCountsKey, resetRosterCountsModuleState } from "@/hooks/useRosterCounts";
-import { relay, RelayError, sendTransportOutcome, type OFChatItem, type VaultMedia } from "@/lib/relay";
+import { relay, RelayError, sendTransportOutcome, type OFChatItem, type OFMessage, type VaultMedia } from "@/lib/relay";
+import { failMsg } from "@/lib/threadCache";
+import { BubbleStatusRow } from "@/components/chat/BubbleMeta";
 import { sendStash } from "@/lib/sendStash";
 import { UNCERTAIN_REASON } from "@/lib/sendFailure";
+import { chatterAccountsQuery } from "@/lib/chatterAccounts";
 
 vi.mock("@/lib/relay", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/lib/relay")>(),
@@ -423,6 +426,58 @@ describe("useSendMessage sends one X-Op-Id per action", () => {
     const [first, second] = opIds();
     expect(first).toBeTruthy();
     expect(second).toBe(first);
+  });
+
+  it.each([
+    ["platform_lacks:tagged_users", "Fanvue has no tagged users"],
+  ] as const)("a 501 on a Fanvue Creator's send reads %s as %s", async (detail, want) => {
+    client.setQueryData(chatterAccountsQuery.queryKey, [{ account_id: ACCT, platform: "fanvue" }]);
+    const handle = stubHandle();
+    const result = render(handle);
+    vi.mocked(relay.post).mockRejectedValueOnce(new RelayError(501, { detail }));
+    await act(async () => { await result.current.send({ text: "x" }); });
+    expect(handle.failLocal).toHaveBeenCalledWith(expect.any(Number), expect.objectContaining({ reason: want }));
+  });
+
+  it.each([
+    ["fanvue", "platform_lacks:tagged_users", false],
+    ["fanvue", undefined, true],
+    ["fanvue", "locked text: not on this platform", true],
+    ["onlyfans", undefined, true],
+    ["onlyfans", "platform_lacks:tagged_users", true],
+    ["fansly", "platform_lacks:locked_text", true],
+    ["fansly", "locked text: not on this platform", true],
+    [null, "platform_lacks:x", true],
+  ] as const)("a 501 on a %s Creator's send with %s settles uncertain=%s and Retry follows it", async (platform, detail, uncertain) => {
+    if (platform) client.setQueryData(chatterAccountsQuery.queryKey, [{ account_id: ACCT, platform }]);
+    const roster = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(JSON.stringify([{ account_id: ACCT, platform: "fanvue" }]), { status: 200 }));
+    const handle = stubHandle();
+    const result = render(handle);
+    vi.mocked(relay.post).mockRejectedValueOnce(new RelayError(501, { detail }));
+    let tempId = 0;
+    await act(async () => { tempId = (await result.current.send({ text: "x" }))!.tempId; });
+    expect(roster).not.toHaveBeenCalled();
+    const failure = vi.mocked(handle.failLocal).mock.calls[0][1];
+    expect(Boolean(failure?.uncertain)).toBe(uncertain);
+    const msg = failMsg([{ id: tempId, _tempId: tempId, text: "x" } as OFMessage], tempId, failure)[0];
+    const view = renderUi(
+      <BubbleStatusRow msg={msg} side="right" scheduled={false} pending={false} failed onRetry={() => {}} />);
+    expect(view.queryByRole("button", { name: /retry/ }) !== null).toBe(!uncertain);
+    view.unmount();
+    vi.mocked(relay.post).mockClear();
+    await act(async () => { await result.current.retry(tempId); });
+    expect(vi.mocked(relay.post).mock.calls.length).toBe(uncertain ? 0 : 1);
+    roster.mockRestore();
+  });
+
+  it("a platform_lacks detail on a non-501 status still names the Platform", async () => {
+    client.setQueryData(chatterAccountsQuery.queryKey, [{ account_id: ACCT, platform: "fanvue" }]);
+    const handle = stubHandle();
+    const result = render(handle);
+    vi.mocked(relay.post).mockRejectedValueOnce(new RelayError(422, { detail: "platform_lacks:tagged_users" }));
+    await act(async () => { await result.current.send({ text: "x" }); });
+    expect(handle.failLocal).toHaveBeenCalledWith(expect.any(Number), expect.objectContaining({ reason: "Fanvue has no tagged users" }));
   });
 
   it.each([

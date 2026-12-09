@@ -1,12 +1,16 @@
 "use client";
 
 
+import { accountPlatform, platformRow } from "@/lib/platformTable";
+
 import { useEffect, useMemo, useRef } from "react";
 import { hashKey, useQueryClient, type QueryClient } from "@tanstack/react-query";
 
+import { invalidateFanvueChat } from "@/components/fanvue-manager/chatRead";
 import { vaultHistoryKey } from "@/hooks/useFanVaultHistory";
 import { refreshFanSent } from "@/hooks/useSavedReplies";
 import { eventBus, type EventEnvelope } from "@/lib/events";
+import { useRosterCountActions } from "@/hooks/useRosterCounts";
 import { useActiveAccounts } from "@/hooks/useAccounts";
 import { ofUserFullKey } from "@/hooks/useOFUser";
 import { useRosterRef } from "@/hooks/useAccountRow";
@@ -16,7 +20,7 @@ import { scheduledSendsKey } from "@/hooks/useServerScheduledSends";
 import type { OFChatItem, OFMessage } from "@/lib/relay";
 import { isValidFanId, sameUserId, type FanId } from "@/lib/fanId";
 import {
-  applyReply, bumpChatPages, fanRowMatcher, freshestFanRow, decodeChatsKey, viewAdmits, parseReply, patchChatCaches, rowNewerThan,
+  applyReply, bumpChatPages, fanRowMatcher, freshestFanRow, decodeChatsKey, viewAdmits, parseReadFlip, parseReply, patchChatCaches, rowNewerThan,
   type ChatPages,
   type Reply,
 } from "@/lib/chatsCache";
@@ -113,17 +117,31 @@ export function useInboxRealtime() {
   const roster = useRosterRef();
 
   const accounts = useActiveAccounts();
+  const { refreshOne } = useRosterCountActions();
   const allowedAccountIds = useMemo(
-    () => new Set(accounts.map((a) => String(a.id))),
+    () => new Map(accounts.map((a) => [String(a.id), platformRow(accountPlatform(a))])),
     [accounts],
   );
   const allowedRef = useRef(allowedAccountIds);
   allowedRef.current = allowedAccountIds;
 
   useEffect(() => {
+    const badgeTimers = new Map<string, ReturnType<typeof setTimeout>>();
+    const offRead = eventBus.on("chat_read_changed", (env: EventEnvelope) => {
+      const accountId = env.__account_id;
+      const flip = parseReadFlip(env.chat_read_changed);
+      if (!accountId || !flip || !allowedRef.current.get(accountId)?.managerPath) return;
+      invalidateFanvueChat(qc, accountId, flip.fanId, "inactive");
+      clearTimeout(badgeTimers.get(accountId));
+      badgeTimers.set(accountId, setTimeout(() => {
+        badgeTimers.delete(accountId);
+        void refreshOne(accountId, { fallbackToAll: false, queue: true });
+      }, 250));
+    });
     const names = fanNameBatcher(qc, roster, (aid) => allowedRef.current.has(aid));
 
     const offMsg = eventBus.on("api2_chat_message", (env: EventEnvelope) => {
+      const row = allowedRef.current.get(String(env.__account_id));
       const target = resolveChatTarget(env as unknown as ChatMessageEvent);
       if (!target) return;
       const { accountId, fanId, isOutbound, msg, fromId } = target;
@@ -132,6 +150,8 @@ export function useInboxRealtime() {
       // The SSE all-scope carries other owners' models; drop them once the roster is known (empty = still loading).
       const allowed = allowedRef.current;
       if (allowed.size > 0 && !allowed.has(accountId)) return;
+
+      if (row?.managerPath) invalidateFanvueChat(qc, accountId, fanId, "inactive");
 
       const owned = allowedRef.current.has(accountId);
       const priorRow = owned ? findFanChatRow(qc, accountId, fanId) : null;
@@ -262,6 +282,7 @@ export function useInboxRealtime() {
       if (!accountId || !isValidFanId(id) || !isValidFanId(fanId)) return;
       const allowed = allowedRef.current;
       if (allowed.size > 0 && !allowed.has(accountId)) return;
+      if (allowed.get(accountId)?.managerPath) invalidateFanvueChat(qc, accountId, fanId, "inactive");
       tombstoneMessage(accountId, id);
       const isFan = fanRowMatcher(accountId, fanId);
       const matches = (row: OFChatItem) => isFan(row) && sameUserId(row.lastMessage?.id, id);
@@ -277,6 +298,10 @@ export function useInboxRealtime() {
       }).forEach((q) => patchQueryData<OFMessage[]>(qc, q.queryKey, (prev) => prev && evictMessage(prev, id)));
     });
 
-    return () => { names.clear(); offMsg(); offReply(); offTx(); offVault(); offDeleted(); };
-  }, [qc, roster]);
+    return () => {
+      names.clear();
+      badgeTimers.forEach((timer) => clearTimeout(timer));
+      offRead(); offMsg(); offReply(); offTx(); offVault(); offDeleted();
+    };
+  }, [qc, roster, refreshOne]);
 }

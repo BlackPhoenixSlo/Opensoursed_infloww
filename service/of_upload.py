@@ -500,7 +500,9 @@ class UploadMixin:
             return media[0]["id"], media[0].get("isReady") is False
 
         vault_id, transcoding = ids_of(resp if isinstance(resp, dict) else {})
-        for _ in range(polls if msg_id is not None else 0):
+        import platforms
+        reads = polls if msg_id is not None and platforms.for_account(self.account_id).adjacent_message_ids else 0
+        for _ in range(reads):
             if vault_id is not None:
                 break
             _time.sleep(poll_interval_s)

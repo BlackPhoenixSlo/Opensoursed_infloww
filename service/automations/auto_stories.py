@@ -8,7 +8,6 @@ import automation_executor as ax
 import send_tripwire
 import media_cotag
 import platforms
-from side_effect_gate import PLATFORM_LACKS_PREFIX
 from automation_registry import register
 from ._common import bool_knob
 from automations._pools import has_media_source, pick_media
@@ -53,8 +52,8 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
     with `media_count` (falls back to `per_run`) sampled per fire. The legacy
     single-folder shape (`folder_id`) still works — it maps onto the pool's
     `media_folder_id`."""
-    if platforms.refusal_for_account(account_id, "post_story_from_url"):
-        return {"status": "skipped", "reason": f"{PLATFORM_LACKS_PREFIX}post_story_from_url"}
+    if reason := platforms.lacks_reason(account_id, "post_story_from_url"):
+        return {"status": "skipped", "reason": reason}
     payload = payload or {}
     if not payload.get("dry_run"):
         send_tripwire.check("create_story")

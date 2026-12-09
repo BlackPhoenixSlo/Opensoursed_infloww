@@ -22,7 +22,7 @@ vi.mock("@/hooks/useAccounts", () => ({
 
 let fetchMock: ReturnType<typeof vi.fn>;
 beforeEach(() => {
-  flags = { ...NO_FLAGS, fansly_manager: true };
+  flags = { ...NO_FLAGS, fansly_manager: true, fanvue_manager: true };
   fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     const method = init?.method ?? "GET";
     if (url === "/api/of/v2/users/notifications/count") return jsonRes({ all: 3, tips: 1 });
@@ -58,7 +58,7 @@ describe("FanslyManagerPage", () => {
   });
 
   it("with the flag off a direct visit is not available and reads nothing", () => {
-    flags = NO_FLAGS;
+    flags = { ...NO_FLAGS, fanvue_manager: true };
     renderWithProviders(<FanslyManagerPage link={findNavLink("/fansly-manager/notifications")!} />);
     expect(screen.getByText("Notifications is not available.")).toBeInTheDocument();
     expect(fetchMock).not.toHaveBeenCalled();

@@ -14,6 +14,8 @@ import { relay, type OFChatItem } from "@/lib/relay";
 import { commitChatPages } from "@/lib/chatsCache";
 import { shareChatPages } from "@/hooks/useChatList";
 import { flipCachedReadState } from "@/hooks/useAccountStateEvents";
+import { chatterAccountsQuery } from "@/lib/chatterAccounts";
+import { patchChatListAfterSend } from "@/hooks/useSendMessage";
 import { MARK_MAX_AGE_MS, useMarkChatRead } from "./useMarkChatRead";
 
 type Page = { rows: OFChatItem[]; hasMore: boolean };
@@ -302,5 +304,46 @@ describe("useMarkChatRead", () => {
     renderHook(() => useMarkChatRead({ accountId: "acct-a", fanId: 7, markRead: "onOpen" }), { wrapper });
     await waitFor(() => expect(ofReads()).toHaveLength(2));
     expect(post).toHaveBeenCalledWith("/api/of/v2/chats/7/mark-as-read", undefined, { accountId: "acct-a" });
+  });
+
+  it.each([
+    ["onlyfans", ["/admin/messages/acct-a/7/mark-read", "/api/of/v2/chats/7/mark-as-read"]],
+    ["fansly", ["/admin/messages/acct-a/7/mark-read", "/api/of/v2/chats/7/mark-as-read"]],
+    ["fanvue", []],
+    ["not yet loaded", []],
+  ] as const)("a Focus send on a %s Creator posts %j", async (platform, paths) => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    if (platform !== "not yet loaded") client.setQueryData(chatterAccountsQuery.queryKey, [{ account_id: "acct-a", platform }]);
+    client.setQueryData(KEY, { pages: [{ rows: [unread], hasMore: false }], pageParams: [0] });
+    const post = relay.post as unknown as ReturnType<typeof vi.fn>;
+    post.mockReset();
+    post.mockImplementation(async () => ({ cleared: true }));
+    const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+
+    const focus = renderHook(() => useMarkChatRead({ accountId: "acct-a", fanId: 7, markRead: "afterFirstSend" }), { wrapper });
+    focus.result.current("sent");
+    await new Promise((r) => setTimeout(r, 20));
+    expect(post.mock.calls.map(([p]) => p)).toEqual(paths);
+    const row = client.getQueryData<InfiniteData<Page>>(KEY)!.pages[0].rows[0];
+    expect(row.unreadMessagesCount).toBe(paths.length ? 0 : 2);
+  });
+
+  it.each([
+    ["before", -60_000, 0],
+    ["after", 60_000, 2],
+  ] as const)("a Fanvue send clears only a badge from %s it, through the send's own list bump", async (_when, offset, left) => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(chatterAccountsQuery.queryKey, [{ account_id: "acct-a", platform: "fanvue" }]);
+    const dm = { ...unread, lastMessage: { id: 70, text: "hey", createdAt: new Date(Date.now() + offset).toISOString() } } as OFChatItem;
+    client.setQueryData(KEY, { pages: [{ rows: [dm], hasMore: false }], pageParams: [0] });
+    const post = relay.post as unknown as ReturnType<typeof vi.fn>;
+    post.mockReset();
+    const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+
+    patchChatListAfterSend(client, "acct-a", 7, { fromUserId: "acct-a", fromUserName: "", text: "back", mediaCount: 0, price: 0 });
+    renderHook(() => useMarkChatRead({ accountId: "acct-a", fanId: 7, markRead: "afterFirstSend" }), { wrapper }).result.current("sent");
+    await new Promise((r) => setTimeout(r, 20));
+    expect(post).not.toHaveBeenCalled();
+    expect(client.getQueryData<InfiniteData<Page>>(KEY)!.pages[0].rows[0].unreadMessagesCount).toBe(left);
   });
 });

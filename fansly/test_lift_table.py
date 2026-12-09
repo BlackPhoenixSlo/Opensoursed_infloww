@@ -78,8 +78,8 @@ def _report(problems: list[str]) -> None:
 
 
 def case_a_each_reason_in_exactly_one_row_and_the_set_equals_every_refusal():
-    rows = lift.table_rows(PARITY.read_text())
-    _report(lift.failures(rows, lift.expected_reasons(platforms.FANSLY, tuple(platforms.Lack), lift.kind_verdicts())))
+    hosted = (platforms.FANSLY, platforms.FANVUE)
+    _report(lift.platform_failures(hosted, {"fansly": PARITY.read_text()}, tuple(platforms.Lack), lift.kind_verdicts())["fansly"])
 
 
 def case_b_every_lifted_by_parses_and_resolves_in_capture_todo():

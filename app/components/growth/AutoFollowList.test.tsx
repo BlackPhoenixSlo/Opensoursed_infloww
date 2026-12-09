@@ -96,6 +96,12 @@ describe("AutoFollowList", () => {
     for (const el of pinned) expect(el.className).toMatch(/sticky.*after:shadow-\[|after:shadow-\[.*sticky/);
   });
 
+  it("pads the desktop page bottom so the last row's switch scrolls clear of the Help launcher", async () => {
+    mount();
+    await waitFor(() => expect(screen.getByText("42")).toBeTruthy());
+    expect(screen.getByRole("table").closest(".space-y-4")?.className).toContain("md:pb-24");
+  });
+
   it("formats the follow time as MMMM DD, YYYY hh:mm A", () => {
     expect(formatFollowedAt(null)).toBe("-");
     expect(formatFollowedAt("2026-10-18T09:05:00")).toMatch(/^[A-Z][a-z]+ \d\d, \d{4} \d\d:\d\d (AM|PM)$/);
@@ -140,6 +146,59 @@ describe("AutoFollowList", () => {
     render(<QueryClientProvider client={client}><AutoFollowList accounts={[]} accountsLoading /></QueryClientProvider>);
     expect(screen.queryByText("No data")).toBeNull();
     expect(document.querySelectorAll("tbody [data-loading]").length).toBeGreaterThan(0);
+  });
+
+  it("greys a Fanvue Creator's row and switch with Fanvue's reason, and touches the Relay for nothing", async () => {
+    mount([...ACCOUNTS, { id: "fv", nickname: "Nova", has_session: true, platform: "fanvue" } as AccountMeta]);
+    const sw = await screen.findByRole("switch", { name: "Auto-follow Nova" });
+    await waitFor(() => expect(screen.getByText("42")).toBeTruthy());
+    const row = screen.getByTestId("af-row-fv");
+    expect(sw.getAttribute("aria-disabled")).toBe("true");
+    expect(sw.getAttribute("title")).toBe("Fanvue has no follow");
+    expect(sw.getAttribute("data-oi-reason")).toBe("Fanvue has no follow");
+    expect(row.getAttribute("aria-disabled")).toBe("true");
+    expect(row.getAttribute("title")).toBe("Fanvue has no follow");
+    expect(screen.queryByRole("status")).toBeNull();
+    fireEvent.click(sw);
+    expect(screen.getByRole("status").textContent).toBe("Fanvue has no follow");
+    expect(sw.getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(row);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(screen.queryByText("Details")).toBeNull();
+    expect(relayPost).not.toHaveBeenCalled();
+    expect(relayGet.mock.calls.filter((c) => /\/users\/(?!me$)|auto-follow\/records/.test(String(c[0])))).toEqual([]);
+
+    const live = screen.getByRole("switch", { name: "Auto-follow Alice" });
+    expect(live.hasAttribute("disabled")).toBe(false);
+    expect(live.hasAttribute("aria-disabled")).toBe(false);
+    expect(live.closest("[title]")).toBeNull();
+    expect(screen.getByTestId("af-row-a1").hasAttribute("aria-disabled")).toBe(false);
+  });
+
+  it("lets a Fanvue Creator's already-on switch turn off, and only off", async () => {
+    const stats = { rows: [{ ...STATS.rows[1], account_id: "fv", on: true }] };
+    relayGet.mockImplementation((path: string) =>
+      Promise.resolve(String(path).startsWith("/admin/auto-follow/stats") ? stats : {}));
+    mount([{ id: "fv", nickname: "Nova", has_session: true, platform: "fanvue" } as AccountMeta]);
+    const sw = await screen.findByRole("switch", { name: "Auto-follow Nova" });
+    await waitFor(() => expect(sw.hasAttribute("disabled")).toBe(false));
+    const row = screen.getByTestId("af-row-fv");
+    expect(row.getAttribute("title")).toBe("Fanvue has no follow");
+    expect(row.hasAttribute("aria-disabled")).toBe(false);
+    fireEvent.click(row);
+    expect(screen.queryByText("Details")).toBeNull();
+    fireEvent.click(sw);
+    await waitFor(() => expect(relayPost).toHaveBeenCalledWith(
+      "/admin/automation-rules/switch", { account_id: "fv", kind: "auto_follow", enable: false }, { cellAccountId: "fv" }));
+  });
+
+  it("keeps a Fansly Creator's row and switch live", async () => {
+    mount([{ id: "fs", nickname: "Fay", has_session: true, platform: "fansly" } as AccountMeta]);
+    const sw = await screen.findByRole("switch", { name: "Auto-follow Fay" });
+    await waitFor(() => expect(sw.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(sw);
+    await waitFor(() => expect(relayPost).toHaveBeenCalledWith(
+      "/admin/automation-rules/switch", { account_id: "fs", kind: "auto_follow", enable: true }, { cellAccountId: "fs" }));
   });
 
   it("a row click opens the details view of the fans followed, sortable", async () => {

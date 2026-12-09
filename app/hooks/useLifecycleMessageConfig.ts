@@ -4,15 +4,13 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import type { SmartExtras } from "@/components/growth/SmartMessageFields";
+import type { LifecycleKind } from "@/lib/platform";
 import { relay, type RelayContext } from "@/lib/relay";
 
 const KEY = "lifecycle-message-config";
 const BG_CTX: RelayContext = { priority: "background" };
 
-const LIFECYCLE_KINDS = [
-  "expiry_message", "expired_message", "resubscribe_message", "birthday_message",
-] as const;
-export type LifecycleKind = (typeof LIFECYCLE_KINDS)[number];
+export type { LifecycleKind };
 
 export interface LifecycleFollowUp {
   text: string;

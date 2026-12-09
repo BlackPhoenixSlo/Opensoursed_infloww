@@ -18,6 +18,7 @@ from starlette.concurrency import run_in_threadpool
 
 import admission
 import cdn_resign
+import fanvue_backend
 import img_clip
 import privacy_backend
 from of_client import DEFAULT_TIMEOUT_S, IMPERSONATE, OF_CDN_SUFFIXES
@@ -25,6 +26,7 @@ from relay_host import get_request_client as _get_client
 from relay_host import load_client as _load_client
 from relay_host import periodic as _periodic
 from relay_host import priority_lane_background as _priority_lane_background
+from relay_host import gate_request_account as _gate_request_account
 
 log = logging.getLogger("of-relay")
 
@@ -38,6 +40,7 @@ cache_router = APIRouter()
 _ALLOWED_CDN_SUFFIXES = (
     *OF_CDN_SUFFIXES,
     ".fansly.com",
+    ".fanvue.com",
 )
 
 # Unsigned static hosts (desktop sends them direct too) go out the relay's own WAN to save proxy bandwidth; signed cdn*.onlyfans.com stays on the account's proxy.
@@ -77,7 +80,7 @@ def _img_hash_remember(account_id: str, u: str) -> str:
     return h
 
 
-# Keyed on host+path (signature stripped) so re-signed URLs hit and accounts share bytes, unless a scope (credentialed media) is given; whole objects only, never a partial.
+# Keyed on account+host+path (signature stripped) so re-signed URLs hit, but one account never serves another's bytes; unsigned static hosts are public, so one shared key; a scope (credentialed media) narrows it further; whole objects only, never a partial.
 _IMG_CACHE_DIR = Path(os.environ.get("IMG_CACHE_DIR", "/tmp/of-relay-img-cache"))
 _IMG_CACHE_MAX_BYTES = int(os.environ.get("IMG_CACHE_MAX_BYTES", str(2 * 1024 * 1024)))
 _IMG_CACHE_TTL_S = int(os.environ.get("IMG_CACHE_TTL_S", str(7 * 24 * 60 * 60)))
@@ -97,10 +100,15 @@ _img_cache_skipped_too_big: int = 0
 _img_cache_write_errors: int = 0
 
 
-def _img_cache_key(u: str, scope: str = "") -> str:
+def _img_cache_key(u: str, account: str | None, scope: str = "") -> str | None:
     from urllib.parse import urlparse as _urlparse
     parsed = _urlparse(u)
-    base = (parsed.hostname or "").lower() + (parsed.path or "")
+    host = (parsed.hostname or "").lower()
+    base = host + (parsed.path or "")
+    if not (_DIRECT_CDN_HOST.fullmatch(host) or host in privacy_backend.PUBLIC_MEDIA_HOSTS):
+        if not account:
+            return None
+        base = f"{account}\0{base}"
     if scope:
         base = f"{scope}\0{base}"
     return hashlib.sha1(base.encode("utf-8")).hexdigest()
@@ -115,8 +123,10 @@ def _img_cache_paths(h: str) -> tuple[Path, Path]:
     return sub / f"{h}.bin", sub / f"{h}.ct"
 
 
-def _img_cache_lookup(u: str, scope: str = "") -> tuple[Path, str] | None:
-    h = _img_cache_key(u, scope)
+def _img_cache_lookup(u: str, account: str | None, scope: str = "") -> tuple[Path, str] | None:
+    h = _img_cache_key(u, account, scope)
+    if h is None:
+        return None
     bin_p, ct_p = _img_cache_paths(h)
     if not bin_p.is_file() or not ct_p.is_file():
         return None
@@ -141,9 +151,11 @@ def _img_cache_touch(bin_p: Path, ct_p: Path) -> None:
         pass
 
 
-def _img_cache_write(u: str, content_type: str, data: bytes, scope: str = "") -> bool:
+def _img_cache_write(u: str, content_type: str, data: bytes, account: str | None, scope: str = "") -> bool:
     global _img_cache_writes, _img_cache_write_errors
-    h = _img_cache_key(u, scope)
+    h = _img_cache_key(u, account, scope)
+    if h is None:
+        return False
     bin_p, ct_p = _img_cache_paths(h)
     try:
         bin_p.parent.mkdir(parents=True, exist_ok=True)
@@ -286,7 +298,9 @@ def _pin_one_media_blocking(account_id: str, media_id: str, urls: list[str]) -> 
             continue
         if not any(host.endswith(s) for s in _ALLOWED_CDN_SUFFIXES):
             continue
-        seen.setdefault(_img_cache_key(u), u)
+        k = _img_cache_key(u, account_id)
+        if k is not None:
+            seen.setdefault(k, u)
         if len(seen) >= _IMG_PIN_MAX_URLS:
             break
     if not seen:
@@ -297,7 +311,7 @@ def _pin_one_media_blocking(account_id: str, media_id: str, urls: list[str]) -> 
         return
     pinned: set[str] = set()
     for k, u in seen.items():
-        if _img_cache_lookup(u) is not None:
+        if _img_cache_lookup(u, account_id) is not None:
             pinned.add(k)
             _img_pins_skipped_existing += 1
             continue
@@ -311,7 +325,7 @@ def _pin_one_media_blocking(account_id: str, media_id: str, urls: list[str]) -> 
             if not (0 < len(data) <= _IMG_CACHE_MAX_BYTES):
                 continue
             ct = r.headers.get("Content-Type", "application/octet-stream")
-            if _img_cache_write(u, ct, data):
+            if _img_cache_write(u, ct, data, account_id):
                 pinned.add(k)
                 _img_pins_fetched += 1
         except Exception:
@@ -401,17 +415,20 @@ async def proxy_image(
 
     range_hdr = request.headers.get("range") or request.headers.get("Range")
 
+    direct = bool(_DIRECT_CDN_HOST.fullmatch(host))
+    account = None if direct else await run_in_threadpool(_gate_request_account, request)
     client = None
     scope = ""
     if privacy:
         client = await run_in_threadpool(_get_client, request)
         if not isinstance(client, privacy_backend.Shim):
             raise HTTPException(status_code=400, detail="host not allowed for this account")
+        account = client.account_id
         if host == privacy_backend.AUTH_HOST:
             scope = f"{client.account_id}?{parsed.query}"
 
     global _img_cache_hits, _img_cache_misses
-    cached = await run_in_threadpool(_serve_if_cached, u, "HIT", scope)
+    cached = await run_in_threadpool(_serve_if_cached, u, "HIT", account, scope)
     if cached is not None:
         _img_cache_hits += 1
         return cached
@@ -449,7 +466,7 @@ async def proxy_image(
     r = None
     try:
         # Re-read inside the slot: a herd of tiles on one media all miss and queue, and would each pay an OF round-trip for bytes the first waiter wrote.
-        cached = await run_in_threadpool(_serve_if_cached, u, "COLLAPSED", scope)
+        cached = await run_in_threadpool(_serve_if_cached, u, "COLLAPSED", account, scope)
         if cached is not None:
             global _img_cache_collapsed
             _img_cache_collapsed += 1
@@ -462,20 +479,27 @@ async def proxy_image(
         except HTTPException:
             raise
         except Exception as e:
+            if isinstance(client, fanvue_backend.Shim):
+                raise HTTPException(status_code=502, detail=fanvue_backend.UNREACHABLE) from e
             raise HTTPException(status_code=502, detail=f"upstream fetch failed: {e}")
         if r.status_code not in (200, 206):
             raise HTTPException(status_code=r.status_code, detail="upstream non-2xx")
         clip = img_clip.small_clip(r) if range_hdr else None
         if clip is not None:
             stale, r = r, None
-            resp = await run_in_threadpool(
-                _cache_clip, stale, clip, u,
-                lambda: fetch_sync(fetch_u), scope)
+            try:
+                resp = await run_in_threadpool(
+                    _cache_clip, stale, clip, u,
+                    lambda: fetch_sync(fetch_u), account, scope)
+            except HTTPException as e:
+                if isinstance(client, fanvue_backend.Shim) and str(e.detail).startswith("upstream fetch failed"):
+                    raise HTTPException(status_code=502, detail=fanvue_backend.UNREACHABLE) from e
+                raise
             held.exit()
             return resp
         return _stream_upstream(
             r, u, held, range_hdr,
-            account_id_hdr=request.headers.get("x-account-id") or "", scope=scope)
+            account_id_hdr=request.headers.get("x-account-id") or "", account=account, scope=scope)
     except BaseException:
         try:
             # Default executor, NOT the anyio pool: a token-needing close while the slot is held is a deadlock cycle; closing a streamed response joins its thread, a cancelled frame cannot await.
@@ -485,10 +509,11 @@ async def proxy_image(
         raise
 
 
-def _cache_clip(r: Any, clip: img_clip.Clip, u: str, refetch: Callable[[], Any], scope: str = "") -> Response:
+def _cache_clip(r: Any, clip: img_clip.Clip, u: str, refetch: Callable[[], Any], account: str | None,
+                scope: str = "") -> Response:
     data, ct = img_clip.read(r, clip, refetch)
-    if _img_cache_write(u, ct, data, scope):
-        hit = _serve_if_cached(u, "FILLED", scope)
+    if _img_cache_write(u, ct, data, account, scope):
+        hit = _serve_if_cached(u, "FILLED", account, scope)
         if hit is not None:
             return hit
     return Response(data, media_type=ct, headers={"Cache-Control": _cache_control(scope), "X-Img-Cache": "MISS"})
@@ -504,14 +529,14 @@ def _close_then_exit(r: Any, held: admission.Lane) -> None:
         held.exit()
 
 
-def _serve_if_cached(u: str, label: str, scope: str = "") -> FileResponse | None:
-    hit = _img_cache_lookup(u, scope)
+def _serve_if_cached(u: str, label: str, account: str | None, scope: str = "") -> FileResponse | None:
+    hit = _img_cache_lookup(u, account, scope)
     return None if hit is None else _serve_cached(hit, u, label=label, scope=scope)
 
 
 def _serve_cached(hit: tuple[Path, str], u: str, *, label: str, scope: str = "") -> FileResponse:
     bin_p, ct_cached = hit
-    _img_cache_touch(*_img_cache_paths(_img_cache_key(u, scope)))
+    _img_cache_touch(bin_p, bin_p.with_suffix(".ct"))
     return FileResponse(
         str(bin_p),
         media_type=ct_cached,
@@ -524,7 +549,7 @@ def _serve_cached(hit: tuple[Path, str], u: str, *, label: str, scope: str = "")
 
 def _stream_upstream(r: Any, u: str, held: admission.Lane,
                      range_hdr: str | None, *,
-                     account_id_hdr: str, scope: str = "") -> StreamingResponse:
+                     account_id_hdr: str, account: str | None, scope: str = "") -> StreamingResponse:
     ct = r.headers.get("Content-Type", "application/octet-stream")
     out_headers = {"Cache-Control": _cache_control(scope)}
     if account_id_hdr:
@@ -599,7 +624,7 @@ def _stream_upstream(r: Any, u: str, held: admission.Lane,
                 pass
             if completed and not aborted and local_buf is not None and len(local_buf) > 0:
                 try:
-                    _img_cache_write(u, ct, bytes(local_buf), scope)
+                    _img_cache_write(u, ct, bytes(local_buf), account, scope)
                 except Exception:
                     log.warning("img cache write failed (u=%s)", u[:120], exc_info=True)
             held.exit()

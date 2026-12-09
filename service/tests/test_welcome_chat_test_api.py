@@ -772,7 +772,7 @@ class _Rate:
     def __init__(self, bucket: str | None = "big", keys: bool = True, probs: dict[str, float] | None = None,
                  fields: dict | None = None):
         self.bucket, self.keys, self.probs = bucket, keys, probs
-        self.fields = fields or (pic_rating.blank_fields() if bucket == "unclear" else FIELDS)
+        self.fields = fields or (pic_rating.blank_fields() if bucket in pic_rating.TRUST_READ else FIELDS)
         self.judged: list[tuple[str, str]] = []
         self.described: list[str] = []
 

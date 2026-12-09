@@ -3,8 +3,9 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+import _service_path  # noqa: F401
 from fansly_client import API_BASE
-from fansly_shim import ListGone
+from relay_shim import ListGone
 from stateful_fake import ROUTES, StatefulFansly, Unmodelled
 
 HERE = Path(__file__).resolve().parent

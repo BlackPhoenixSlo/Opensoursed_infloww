@@ -226,7 +226,7 @@ def case_audience_refusal_table():
         ("custom list on OnlyFans", "onlyfans", ["123"], [456], None),
         ("empty", "fansly", [], [], None),
         ("None lists", "fansly", None, None, None),
-        ("following on an Unknown platform", "myspace", ["following"], None, lacks),
+        ("following on an Unknown platform", "myspace", ["following"], None, "platform_unknown:myspace"),
         ("custom list on an Unknown platform", "myspace", ["123"], None, None),
     ]
     bad = []

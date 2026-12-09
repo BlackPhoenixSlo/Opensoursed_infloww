@@ -9,16 +9,19 @@ import asyncio  # noqa: E402
 import contextlib  # noqa: E402
 import json  # noqa: E402
 import logging  # noqa: E402
+import os  # noqa: E402
 import threading  # noqa: E402
 import time  # noqa: E402
 from datetime import datetime  # noqa: E402
 from itertools import count  # noqa: E402
+from unittest.mock import patch  # noqa: E402
 
 from sqlalchemy import select, update  # noqa: E402
 
 from _of_fixtures import FakeOF, PpvFailOF  # noqa: E402
 import audience_include  # noqa: E402
 import ownership  # noqa: E402
+import side_effect_gate  # noqa: E402
 from automations import _send_failure, full_ai_ppv, full_ai_test  # noqa: E402
 from automations.full_ai_ppv import CLEAR, SENT, UNCONFIRMED, send_outcome, send_priced  # noqa: E402
 from automations.full_ai_sell import Pick  # noqa: E402
@@ -327,6 +330,22 @@ async def case_haggle_unsends_old():
         assert (await _row(rid2)).offer_message_id == out.message_id
         assert len([v for v in await _vault(fan) if v.message_id == out.message_id]) == len(LOCKED)
 
+
+
+async def case_haggle_on_a_live_check_platform_unsends_only_for_a_granted_fan():
+    for granted in (False, True):
+        rid, fan, ppv = await _reserve(_pick())
+        old = await _send(FakeOF(), rid, fan, ppv)
+        rid2, _, ppv2 = await _reserve(_pick(1200))
+        async with get_session() as s:
+            await s.execute(update(AiDecision).where(AiDecision.id == rid2).values(fan_id=fan))
+        fake = UnsendOF()
+        env = f"{A}:unsend_message:fan={fan if granted else fan + 1}"
+        with patch.object(side_effect_gate, "live_check_gated", lambda *_: True), \
+                patch.dict(os.environ, {side_effect_gate.LIVE_CHECK_ENV: env}):
+            out = await _send(fake, rid2, fan, ppv2, over_message_id=old.message_id)
+        assert out.outcome == SENT, out
+        assert fake.unsent == ([(old.message_id, fan)] if granted else []), (granted, fake.unsent)
 
 async def case_cancel_after_of_call():
     rid, fan, ppv = await _reserve(_pick())

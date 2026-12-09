@@ -5,7 +5,7 @@ from datetime import datetime
 from typing import Any
 
 from fastapi import APIRouter, Body, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 
@@ -19,6 +19,7 @@ from db.engine import get_session
 from db.models import PromoCampaign, PromoCreateReservation, PromoKeepState
 from isotime import iso_plain
 import of_pacing
+import platforms
 import promo_create_guard
 import runtime_switches
 from of_mirror import delete_mirrored, merge_mirrors
@@ -26,7 +27,7 @@ from of_promos import fetch_of_promos, promo_type_body, promo_type_store
 from permissions import require_opt_in_kind
 from promo_create_guard import NO_EXPECT, PREEMPT_SWITCH, Reservation
 from promo_keep_decide import BUDGET_DAY, BUDGET_HOUR, create_hold, preempt_applies
-from side_effect_gate import PLATFORM_LACKS_PREFIX, raise_if_refused
+from side_effect_gate import REFUSAL_PREFIXES, raise_if_refused, refuse_if_platform_lacks
 
 log = logging.getLogger("of-relay.promotions_api")
 
@@ -206,8 +207,8 @@ async def _reservation(rid: int | None) -> PromoCreateReservation | None:
 
 
 async def _refused(account_id: str, got: promo_create_guard.Refused) -> None:
-    if got.reason.startswith(PLATFORM_LACKS_PREFIX):
-        raise_if_refused(got.reason, "promotions")
+    if got.reason.startswith(REFUSAL_PREFIXES):
+        raise_if_refused(got.reason, "promotions", account_id=account_id)
     if got.reason == "keep_running_moved":
         raise await _moved_now(account_id)
     if got.reason == "create_landed":
@@ -334,7 +335,14 @@ async def list_promotions(account_id: str = Query(...)) -> dict[str, Any]:
             "metrics_updated_at": figures["updated_at"], "metrics_refreshing": figures["refreshing"]}
 
 
+def refuse_unknown_terms(account_id: str, body: BaseModel) -> None:
+    p = platforms.for_account(account_id)
+    if body.model_extra and p.strict_promo_terms:
+        raise HTTPException(422, f"{p.label} promotions take no {', '.join(sorted(body.model_extra))}")
+
+
 class _CreateBody(BaseModel):
+    model_config = ConfigDict(extra="allow")
     account_id: str
     name: str
     discount: int = Field(50, ge=1, le=100)
@@ -353,7 +361,10 @@ class _CreateBody(BaseModel):
 @router.post("/admin/promotions")
 async def create_promotion(body: _CreateBody = Body(...)) -> dict[str, Any]:
     assert_account_owned(body.account_id)
-    raise_if_refused(promo_create_guard.promotion_type_refusal(body.account_id), "promotions")
+    refuse_if_platform_lacks(body.account_id, "create_promo", "promotions")
+    raise_if_refused(promo_create_guard.promotion_type_refusal(body.account_id), "promotions",
+                     account_id=body.account_id)
+    refuse_unknown_terms(body.account_id, body)
     name = (body.name or "").strip()
     if not name:
         raise HTTPException(422, "name is required")
@@ -366,7 +377,7 @@ async def create_promotion(body: _CreateBody = Body(...)) -> dict[str, Any]:
     counts = max(0, min(int(body.subscribe_counts), 100000))
     days = max(0, min(int(body.subscribe_days), 3650))
     # 100%-off IS a free trial: OF sets price=0 and honours subscribeDays but rejects < 1, so it needs a real duration.
-    if discount >= 100:
+    if discount >= 100 and not platforms.for_account(body.account_id).strict_promo_terms:
         days = max(1, days)
     # Checked at reserve and again at the sending CAS: a Takeover the operator did not see never happens.
     expect = (body.expect_taken_from if body.auto_reactivate
@@ -380,6 +391,8 @@ async def create_promotion(body: _CreateBody = Body(...)) -> dict[str, Any]:
              "message": body.message or "", "type": promo_type_body(promo_type),
              **({} if body.finish_days is None else {"finish_days": int(body.finish_days)}),
              "mirror": {"name": name, "promo_type": promo_type}}
+    raise_if_refused(promo_create_guard.promotion_type_refusal(body.account_id, terms), "promotions",
+                     account_id=body.account_id)
     pre = None
     if body.auto_reactivate:
         items = await fetch_of_promos(body.account_id, need_ids=set(), max_pages=1)
@@ -392,6 +405,10 @@ async def create_promotion(body: _CreateBody = Body(...)) -> dict[str, Any]:
         raise HTTPException(409, {"reason": "create_in_flight", "message": IN_FLIGHT})
     if sent.error is not None:
         raise_if_free_page_denied(sent.error, "promotions")
+        refused = getattr(sent.error, "reason", None)
+        if (isinstance(refused, str) and refused.startswith(REFUSAL_PREFIXES)
+                and platforms.for_account(body.account_id).refusal_detail_is_reason):
+            raise_if_refused(refused, "promotions", account_id=body.account_id)
         maybe = (" — it may still have gone through: it shows here once OnlyFans lists it"
                  if sent.outcome.state == "unknown" else "")
         raise HTTPException(502, f"OnlyFans promotion create failed (session/API){maybe}: "

@@ -5,8 +5,9 @@ import { useCallback, useEffect, useRef } from "react";
 
 import type { SendStatus } from "@/hooks/useSendMessage";
 import { flipCachedReadState, optimisticRead } from "@/hooks/useAccountStateEvents";
+import { useAccountPlatform } from "@/hooks/useCan";
 import { rosterHasRow, useRosterRef, waitAccountRow } from "@/hooks/useAccountRow";
-import { canAccount } from "@/lib/platform";
+import { canAccount, platformRow } from "@/lib/platform";
 import { relayNow } from "@/lib/ageClock";
 import {
   patchChatCaches, patchFanRows,
@@ -91,9 +92,10 @@ export function useMarkChatRead({ accountId, fanId, markRead }: {
   }, [markRead, accountId, fanId, mark]);
 
   const markedRef = useRef(markRead === "onOpen");
+  const row = platformRow(useAccountPlatform(accountId));
   return useCallback((status: SendStatus) => {
-    if (status !== "sent" || markedRef.current) return;
+    if (status !== "sent" || markedRef.current || !row) return;
     markedRef.current = true;
-    mark();
-  }, [mark]);
+    if (!row.sendReadsChat) mark();
+  }, [mark, row]);
 }

@@ -4,11 +4,12 @@ import type { ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 let pathname = "/";
+let search = "";
 const push = vi.fn();
 vi.mock("next/navigation", () => ({
   usePathname: () => pathname,
   useRouter: () => ({ push, replace: vi.fn(), prefetch: vi.fn() }),
-  useSearchParams: () => new URLSearchParams(),
+  useSearchParams: () => new URLSearchParams(search),
 }));
 vi.mock("@/lib/relay", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/relay")>()),
@@ -27,7 +28,7 @@ vi.mock("@/contexts/ChatterContext", () => ({
 }));
 let counts: Record<string, { unread: number; owe_reply: number }> = {};
 vi.mock("@/hooks/useRosterCounts", () => ({ useRosterCounts: () => counts }));
-const resolvedSettings = { data: { flags: { fansly_manager: true, leak_tracker: false, privacy_manager: false } } };
+const resolvedSettings = { data: { flags: { fansly_manager: true, leak_tracker: false, privacy_manager: false } as { fansly_manager: boolean; leak_tracker: boolean; privacy_manager: boolean; fanvue_manager?: boolean } } };
 let settings: { data?: typeof resolvedSettings.data; isPlaceholderData?: boolean; isError?: boolean };
 vi.mock("@/lib/appliedSettings", () => ({ useAppliedSettings: () => settings }));
 // ScopeProvider pushes its scope to the SSE bus.
@@ -43,7 +44,7 @@ import { relay } from "@/lib/relay";
 
 const relayGet = relay.get as unknown as Mock;
 
-type Acct = { id: string; nickname?: string; platform?: "onlyfans" | "fansly" | "privacy" | null; has_session?: boolean; session_dead_at?: string };
+type Acct = { id: string; nickname?: string; platform?: "onlyfans" | "fansly" | "fanvue" | "privacy" | null; has_session?: boolean; session_dead_at?: string };
 let accounts: Acct[];
 let client: QueryClient;
 
@@ -65,6 +66,7 @@ beforeEach(() => {
   window.localStorage.clear();
   resetPlatformForTests();
   pathname = "/";
+  search = "";
   chatterOnly = false;
   push.mockReset();
   counts = {};
@@ -103,14 +105,14 @@ describe("PlatformSwitcher", () => {
   const trigger = () => screen.getByRole("button", { name: /OnlyFans|Fansly/ });
   const row = (name: string) => screen.getByRole("menuitemradio", { name: new RegExp(`^${name}`) });
 
-  it("lists OnlyFans and Fansly, checks the active one, and counts each platform's unread", async () => {
+  it("lists OnlyFans, Fansly and Fanvue, checks the active one, and counts each platform's unread", async () => {
     counts = { "of-1": { unread: 3, owe_reply: 0 }, "of-2": { unread: 2, owe_reply: 1 }, "fy-1": { unread: 120, owe_reply: 0 }, "fy-2": { unread: 9, owe_reply: 0 } };
     render(<Providers><PlatformSwitcher /></Providers>);
     await waitFor(() => expect(screen.getByTestId("platform-unread-dot")).toBeInTheDocument());
     expect(trigger()).toHaveTextContent("OnlyFans");
     fireEvent.click(trigger());
     const menu = screen.getByRole("menu", { name: "Platform" });
-    expect(within(menu).getAllByRole("menuitemradio").map((r) => r.textContent)).toEqual(["OnlyFans5", "Fansly99+", "privacy.com.br"]);
+    expect(within(menu).getAllByRole("menuitemradio").map((r) => r.textContent)).toEqual(["OnlyFans5", "Fansly99+", "Fanvue", "privacy.com.br"]);
     expect(row("OnlyFans")).toHaveAttribute("aria-checked", "true");
     expect(row("Fansly")).toHaveAttribute("aria-checked", "false");
   });
@@ -134,23 +136,73 @@ describe("PlatformSwitcher", () => {
     expect(within(nav).queryByRole("link", { name: "Dashboard" })).toBeNull();
   });
 
-  it("lists mym and Fanvue after them as disabled Coming soon rows that pick nothing", async () => {
+  it("lists mym after them as a disabled Coming soon row that picks nothing", async () => {
     render(<Providers><PlatformSwitcher /></Providers>);
     fireEvent.click(trigger());
     const menu = screen.getByRole("menu", { name: "Platform" });
     const soon = within(menu).getAllByRole("menuitem");
-    // Each row's name, then its chip (mym's wordmark is SVG text, so not the row's textContent).
-    expect(soon.map((r) => [...r.querySelectorAll("span")].map((s) => s.textContent))).toEqual([
-      ["mym", "Coming soon"],
-      ["Fanvue", "Coming soon"],
-    ]);
-    for (const r of soon) expect(r).toBeDisabled();
+    expect(soon.map((r) => [...r.querySelectorAll("span")].map((s) => s.textContent))).toEqual([["mym", "Coming soon"]]);
+    expect(soon[0]).toBeDisabled();
     expect(within(soon[0]).getByTestId("platform-logo-mym")).toBeInTheDocument();
-    expect(within(soon[1]).getByTestId("platform-logo-fanvue")).toBeInTheDocument();
-    fireEvent.click(soon[1]);
+    fireEvent.click(soon[0]);
     expect(screen.getByRole("menu", { name: "Platform" })).toBeInTheDocument();
     expect(window.localStorage.getItem(PLATFORM_KEY)).toBeNull();
+    expect(push).not.toHaveBeenCalled();
     expect(trigger()).toHaveTextContent("OnlyFans");
+  });
+
+  it("Fanvue is a platform pick with the green tile and no unread chip; picking it stores Fanvue and PlatformSync opens the Manager", async () => {
+    render(<Providers><PlatformSync /><PlatformSwitcher /><Probe /></Providers>);
+    await waitFor(() => expect(relayGet).toHaveBeenCalledWith("/admin/accounts"));
+    fireEvent.click(trigger());
+    const fanvue = row("Fanvue");
+    expect(fanvue).toHaveAttribute("aria-checked", "false");
+    expect(fanvue.textContent).toBe("Fanvue");
+    expect(within(fanvue).getByTestId("platform-logo-fanvue").querySelector("path")).toHaveAttribute("fill", "#6CE57A");
+    fireEvent.click(fanvue);
+    expect(window.localStorage.getItem(PLATFORM_KEY)).toBe("fanvue");
+    expect(push).toHaveBeenCalledTimes(1);
+    expect(push).toHaveBeenCalledWith("/fanvue-manager/home");
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+
+  describe("on a Fanvue Manager path", () => {
+    const fanvueTrigger = () => screen.getByRole("button", { name: /Fanvue/ });
+    beforeEach(() => { pathname = "/fanvue-manager/home"; });
+
+    it.each(["onlyfans", "fansly"] as const)("the trigger shows the Fanvue tile and name, and the menu ticks Fanvue alone (stored %s)", (stored) => {
+      window.localStorage.setItem(PLATFORM_KEY, stored);
+      render(<Providers><PlatformSwitcher /></Providers>);
+      expect(fanvueTrigger()).toHaveTextContent("Fanvue");
+      expect(within(fanvueTrigger()).getByTestId("platform-logo-fanvue")).toBeInTheDocument();
+      fireEvent.click(fanvueTrigger());
+      expect(row("Fanvue")).toHaveAttribute("aria-checked", "true");
+      expect(row("OnlyFans")).toHaveAttribute("aria-checked", "false");
+      expect(row("Fansly")).toHaveAttribute("aria-checked", "false");
+      expect(window.localStorage.getItem(PLATFORM_KEY)).toBe(stored);
+    });
+
+    it("the rail names Fanvue for screen readers", () => {
+      render(<Providers><PlatformSwitcher collapsed /></Providers>);
+      expect(screen.getByRole("button", { name: "Platform: Fanvue" })).toBeInTheDocument();
+    });
+
+    it.each<["onlyfans" | "fansly", "OnlyFans" | "Fansly", string]>([
+      ["onlyfans", "OnlyFans", "/"],
+      ["onlyfans", "Fansly", "/growth/scripts"],
+      ["fansly", "Fansly", "/growth/scripts"],
+      ["fansly", "OnlyFans", "/"],
+    ])("stored %s, picking %s opens that Platform's first page", async (stored, pick, first) => {
+      window.localStorage.setItem(PLATFORM_KEY, stored);
+      render(<Providers><PlatformSync /><PlatformSwitcher /><Probe /></Providers>);
+      await waitFor(() => expect(relayGet).toHaveBeenCalledWith("/admin/accounts"));
+      fireEvent.click(fanvueTrigger());
+      fireEvent.click(row(pick));
+      expect(push).toHaveBeenCalledTimes(1);
+      expect(push).toHaveBeenCalledWith(first);
+      expect(window.localStorage.getItem(PLATFORM_KEY)).toBe(pick === "OnlyFans" ? "onlyfans" : "fansly");
+      expect(screen.queryByRole("menu")).toBeNull();
+    });
   });
 
   it.each([
@@ -171,7 +223,7 @@ describe("PlatformSwitcher", () => {
 
   it("counts an account with an unregistered platform (mym) on no platform", () => {
     const out = platformUnread([{ id: "x-1", platform: "mym", has_session: true }], { "x-1": { unread: 4, owe_reply: 0 } });
-    expect(out).toEqual({ onlyfans: { count: 0 }, fansly: { count: 0 }, privacy: { count: 0 } });
+    expect(out).toEqual({ onlyfans: { count: 0 }, fansly: { count: 0 }, fanvue: { count: 0 }, privacy: { count: 0 } });
   });
 
   it.each<[string, string, string | null, string]>([
@@ -401,6 +453,88 @@ describe("Sidebar per platform", () => {
     }
   });
 
+  it.each([
+    ["the section itself", "/fanvue-manager/home"],
+    ["a path under it", "/fanvue-manager/home/x"],
+  ])("on a Fanvue Manager path, in either stored Platform: the Fanvue Manager group, a divider and the common groups, highlighting %s", (_, path) => {
+    pathname = path;
+    for (const stored of ["onlyfans", "fansly"] as const) {
+      window.localStorage.setItem(PLATFORM_KEY, stored);
+      resetPlatformForTests();
+      const { unmount } = render(<Providers><Sidebar /></Providers>);
+      const nav = screen.getByRole("navigation", { name: "Main" });
+      expect(within(nav).getAllByRole("button").map((b) => b.textContent).filter(Boolean)).toEqual(["Fanvue Manager", "Creators", "Employees"]);
+      expect(within(nav).getAllByRole("link").map((l) => l.textContent)).toEqual(expect.arrayContaining(["Scripts", "Message pro", "Vault pro"]));
+      const home = within(nav).getByRole("link", { name: "Home" });
+      expect(home).toHaveAttribute("href", "/fanvue-manager/home");
+      expect(home).toHaveAttribute("aria-current", "page");
+      expect(home).toHaveAttribute("data-oi-control", "nav#/home");
+      expect(within(nav).queryByRole("link", { name: "Dashboard" })).toBeNull();
+      expect(within(nav).queryByRole("button", { name: "Fansly Manager" })).toBeNull();
+      unmount();
+    }
+  });
+
+  it("with fanvue_manager off, a Fanvue Manager path draws no Fanvue entry", () => {
+    settings = { data: { flags: { ...resolvedSettings.data.flags, fanvue_manager: false } } };
+    pathname = "/fanvue-manager/home";
+    render(<Providers><Sidebar /></Providers>);
+    const nav = screen.getByRole("navigation", { name: "Main" });
+    expect(within(nav).queryByRole("button", { name: "Fanvue Manager" })).toBeNull();
+    expect(within(nav).getByRole("button", { name: "Creators" })).toBeInTheDocument();
+  });
+
+  describe("carries the open Fanvue Creator", () => {
+    beforeEach(() => {
+      pathname = "/fanvue-manager/home";
+      search = "creator=fv-b";
+    });
+
+    it("expanded: every Manager link keeps ?creator=, and a query-only replace updates the hrefs on the next render", () => {
+      const { rerender } = render(<Providers><Sidebar /></Providers>);
+      const nav = screen.getByRole("navigation", { name: "Main" });
+      expect(within(nav).getByRole("link", { name: "Home" })).toHaveAttribute("href", "/fanvue-manager/home?creator=fv-b");
+      const hub = () => within(nav).getByRole("link", { name: "My Automations" });
+      expect(hub()).toHaveAttribute("href", "/fanvue-manager/automations?creator=fv-b");
+      search = "creator=fv-a";
+      rerender(<Providers><Sidebar /></Providers>);
+      expect(hub()).toHaveAttribute("href", "/fanvue-manager/automations?creator=fv-a");
+    });
+
+    it("rail: the group menu items keep ?creator=", () => {
+      render(<Providers><Sidebar collapsed /></Providers>);
+      fireEvent.click(screen.getByRole("button", { name: "Fanvue Manager" }));
+      expect(screen.getByRole("menuitem", { name: "My Automations" })).toHaveAttribute("href", "/fanvue-manager/automations?creator=fv-b");
+      expect(screen.getByRole("menuitem", { name: "Vault" })).toHaveAttribute("href", "/fanvue-manager/vault?creator=fv-b");
+    });
+
+    it.each([
+      ...(["expanded", "rail"] as const).flatMap((layout) => (["Create", "My AI"] as const).flatMap((label) =>
+        (["click", "Enter", "Space"] as const).map((how) => [layout, label, how] as const))),
+    ])("%s: greyed %s carries its reason as description and %s shows the note without navigating", (layout, label, how) => {
+      render(<Providers><Sidebar collapsed={layout === "rail"} /></Providers>);
+      if (layout === "rail") fireEvent.click(screen.getByRole("button", { name: "Fanvue Manager" }));
+      const el = layout === "rail" ? screen.getByRole("menuitem", { name: label }) : screen.getByRole("link", { name: label });
+      expect(el.getAttribute("data-oi-reason")).toMatch(label === "Create" ? /^not wired: read-only for now$/ : /^platform_lacks:my_ai; /);
+      const reason = el.getAttribute("title") ?? "";
+      expect(reason).toMatch(label === "Create" ? /^Read-only for now$/ : /^Fanvue's official API doesn't offer this · /);
+      expect(el).toHaveAttribute("aria-disabled", "true");
+      expect(el).toHaveAccessibleDescription(reason);
+      expect(screen.queryByRole("status")).toBeNull();
+      const went = how === "click" ? fireEvent.click(el) : fireEvent.keyDown(el, { key: how === "Enter" ? "Enter" : " " });
+      expect(went).toBe(false);
+      expect(screen.getByRole("status")).toHaveTextContent(label === "Create" ? /^Read-only for now$/ : /^Fanvue's official API doesn't offer this · /);
+      expect(push).not.toHaveBeenCalled();
+      if (layout === "rail") expect(screen.getByRole("menu", { name: "Fanvue Manager" })).toBeInTheDocument();
+    });
+
+    it("off a Manager path, nothing is carried", () => {
+      pathname = "/growth/scripts";
+      render(<Providers><Sidebar /></Providers>);
+      expect(screen.getByRole("link", { name: "Scripts" })).toHaveAttribute("href", "/growth/scripts");
+    });
+  });
+
   it("privacy.com.br draws the built pages and Full AI Chat; opening one keeps privacy.com.br", async () => {
     window.localStorage.setItem(PLATFORM_KEY, "privacy");
     pathname = "/full-ai-chatter";
@@ -432,6 +566,49 @@ describe("Sidebar per platform", () => {
     expect(screen.getByRole("button", { name: "Platform: Fansly" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Fansly Manager" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Vault pro" })).toBeInTheDocument();
+  });
+});
+
+describe.each(["/growth/auto-mass"])("PlatformSync on %s opened for a Creator", (page) => {
+  beforeEach(() => {
+    accounts = [...accounts, { id: "fv-a", platform: "fanvue", has_session: true }];
+    window.localStorage.setItem(PLATFORM_KEY, "fansly");
+    window.localStorage.setItem("chatterly:scope", "model:fy-1");
+    pathname = page;
+  });
+  const settle = async () => {
+    await waitFor(() => expect(relayGet).toHaveBeenCalledWith("/admin/accounts"));
+    await act(async () => { await client.refetchQueries({ queryKey: ["accounts"] }); });
+  };
+
+  it("from Fansly with a scoped Creator, a Fanvue ?creator= keeps the Platform and the scope", async () => {
+    search = "creator=fv-a";
+    render(<Providers><PlatformSync /><Probe /></Providers>);
+    await settle();
+    expect(probe()).toBe("fansly fy-1");
+    expect(window.localStorage.getItem(PLATFORM_KEY)).toBe("fansly");
+    expect(push).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["no ?creator=", ""],
+    ["an OnlyFans ?creator=", "creator=of-1"],
+    ["a Fansly ?creator=", "creator=fy-1"],
+    ["an unknown ?creator=", "creator=nobody"],
+  ])("with %s the page still switches to OnlyFans", async (_, q) => {
+    search = q;
+    render(<Providers><PlatformSync /><Probe /></Providers>);
+    await waitFor(() => expect(probe()).toBe("onlyfans all"));
+  });
+
+  it.each([["an OnlyFans ?creator=", "creator=of-1"], ["no ?creator=", ""]])("a query-only navigation from a Fanvue ?creator= to %s switches to OnlyFans", async (_, q) => {
+    search = "creator=fv-a";
+    const { rerender } = render(<Providers><PlatformSync /><Probe /></Providers>);
+    await settle();
+    expect(probe()).toBe("fansly fy-1");
+    search = q;
+    rerender(<Providers><PlatformSync /><Probe /></Providers>);
+    await waitFor(() => expect(probe()).toBe("onlyfans all"));
   });
 });
 

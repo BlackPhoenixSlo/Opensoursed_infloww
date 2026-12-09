@@ -138,12 +138,14 @@ async def _serve(outer: Request, read: Read, sem: asyncio.Semaphore, focus: str 
                 return _Done(read, value=value, refreshing=True) if value is not None else _Done(read, status=504)
             last = _LAST.get(_read_key(read)) if read.reuse else None
             if last is not None and time.time() - last[0] <= STALE_MAX_S:
-                _keep(asyncio.ensure_future(_shared(read, inner)))
+                _keep(asyncio.ensure_future(_refresh(srv, read, inner)))
                 return _Done(read, value=last[1], refreshing=True)
             return _Done(read, value=await _shared(read, inner))
         except HTTPException as e:
             return _Done(read, status=e.status_code, detail=e.detail)
         except Exception as e:  # noqa: BLE001  one Creator's bug must not sink the screen
+            if (mapped := await srv.backend_http_error(inner, e)) is not None:
+                return _Done(read, status=mapped[0], detail=mapped[1].get("detail"))
             log.exception("screen read failed read=%s account=%s", read.name, read.aid)
             if read.record_errors and not isinstance(e, DbTimeout):
                 await srv.record_unhandled_error(inner, e)
@@ -185,6 +187,13 @@ async def _shared(read: Read, inner: StarletteRequest) -> Any:
                 asyncio.get_running_loop().call_later(SHARE_S, drop)
         task.add_done_callback(_forget)
     return await asyncio.shield(task)
+
+
+async def _refresh(srv: Any, read: Read, inner: StarletteRequest) -> None:
+    try:
+        await _shared(read, inner)
+    except Exception as e:  # noqa: BLE001
+        await srv.backend_http_error(inner, e)
 
 
 def _keep(task: asyncio.Task) -> None:

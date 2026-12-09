@@ -19,12 +19,16 @@ _harness.bootstrap()
 
 import asyncio  # noqa: E402
 import itertools  # noqa: E402
+import json  # noqa: E402
 import time  # noqa: E402
+from dataclasses import replace  # noqa: E402
 from datetime import datetime, timedelta  # noqa: E402
+from unittest.mock import patch  # noqa: E402
 
 import attribution  # noqa: E402
 import employees  # noqa: E402
 import event_transcoder as et  # noqa: E402
+import platforms  # noqa: E402
 import relay_cache  # noqa: E402
 import relay_hooks  # noqa: E402
 import sends_inflight  # noqa: E402
@@ -43,6 +47,11 @@ async def _seed() -> None:
     async with get_session() as s:
         if await s.get(Account, _AID) is None:
             s.add(Account(id=_AID))
+
+
+def _marks_dms():
+    real = platforms.for_account
+    return patch.object(platforms, "for_account", lambda aid: replace(real(aid), unsends_mass_by_record=True))
 
 
 def _echo(fan: int, mid: int, **kw) -> dict:
@@ -112,6 +121,53 @@ async def case_stored_row_keeps_attribution():
     assert await _chat(fan) is None, "no preview move"
     assert _hooked == []
 
+
+async def case_a_stored_row_gains_raw_json_only_when_it_had_none():
+    await _seed()
+    fan, bare, of_row = next(_fans), next(_ids), next(_ids)
+    async with get_session() as s:
+        for mid, raw in ((bare, None), (of_row, '{"queueId": 7, "isFromQueue": true}')):
+            s.add(Message(account_id=_AID, fan_id=fan, message_id=mid, direction="out", body="ours",
+                          sender_name="", media_ids="[]", media_count=0, price_cents=0, is_tip=False,
+                          automation_kind="followup", created_at=datetime(2026, 11, 23, 7, 19, 9), raw_json=raw))
+    _hooked.clear()
+    with _marks_dms():
+        for mid in (bare, of_row):
+            await et.transcode(_echo(fan, mid, text="<p>OF text</p>"))
+    filled, kept = await _row(fan, bare), await _row(fan, of_row)
+    assert json.loads(filled.raw_json) == {"isFromQueue": False}, filled.raw_json
+    assert kept.raw_json == '{"queueId": 7, "isFromQueue": true}', kept.raw_json
+    for row in (filled, kept):
+        assert (row.body, row.automation_kind, row.is_unsent) == ("ours", "followup", False), row
+    assert await _chat(fan) is None and _hooked == []
+
+
+async def case_a_stored_frame_gains_only_the_dm_marker_and_only_from_a_dm_echo():
+    await _seed()
+    fan = next(_fans)
+    framed = '{"queueId": 7, "text": "a", "media": [1]}'
+    seeds = {"dm": framed, "untyped": framed, "true": '{"queueId": 7, "isFromQueue": true}', "bad": "not json",
+             "list": "[1]"}
+    ids = {name: next(_ids) for name in seeds}
+    async with get_session() as s:
+        for name, raw in seeds.items():
+            s.add(Message(account_id=_AID, fan_id=fan, message_id=ids[name], direction="out", body="ours",
+                          sender_name="", media_ids="[]", media_count=0, price_cents=0, is_tip=False,
+                          automation_kind="followup", created_at=datetime(2026, 11, 23, 7, 19, 9), raw_json=raw))
+    _hooked.clear()
+    with _marks_dms():
+        for name, mid in ids.items():
+            echo = _echo(fan, mid)
+            if name == "untyped":
+                del echo["api2_chat_message"]["isFromQueue"]
+            await et.transcode(echo)
+    rows = {name: await _row(fan, mid) for name, mid in ids.items()}
+    assert json.loads(rows["dm"].raw_json) == {**json.loads(framed), "isFromQueue": False}, rows["dm"].raw_json
+    for name in ("untyped", "true", "bad", "list"):
+        assert rows[name].raw_json == seeds[name], (name, rows[name].raw_json)
+    for row in rows.values():
+        assert (row.body, row.automation_kind, row.is_unsent) == ("ours", "followup", False), row
+    assert await _chat(fan) is None and _hooked == []
 
 async def case_queue_copy_writes_nothing():
     await _seed()

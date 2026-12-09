@@ -7,7 +7,7 @@ import { fanListChips } from "./fanListChips";
 import { FanListFilters } from "./FanListFilters";
 
 const ALL = { kind: "builtin", key: "all" } as const;
-const chipsFor = (platform: "onlyfans" | "fansly", tipsEnabled = false) =>
+const chipsFor = (platform: "onlyfans" | "fansly" | "fanvue", tipsEnabled = false) =>
   fanListChips({ platforms: [platform], tipsEnabled, pinnedFolderIds: [], active: ALL }).chips;
 
 function renderFilters(props: Partial<Parameters<typeof FanListFilters>[0]> = {}) {
@@ -360,8 +360,8 @@ describe("FanListFilters", () => {
     expect(screen.getByRole("button", { name: "Unread with tips 3" })).toHaveAttribute("aria-pressed", "true");
   });
 
-  it("a Fansly scope keeps All, Owe reply and Unread, with no Pinned, With Tips, Unread with tips or Priority", () => {
-    renderFilters({ chips: chipsFor("fansly", true) });
+  it.each(["fansly", "fanvue"] as const)("a %s scope keeps All, Owe reply and Unread, with no Pinned, With Tips, Unread with tips or Priority", (p) => {
+    renderFilters({ chips: chipsFor(p, true) });
     const chips = within(screen.getByRole("group", { name: "Fan List filters" })).getAllByRole("button").map((b) => b.textContent);
     expect(chips).toEqual(["All", "Owe reply", "Unread"]);
   });

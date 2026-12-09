@@ -4,14 +4,14 @@ from datetime import datetime, timezone
 from typing import overload
 
 
-def parse_iso(s: object) -> datetime | None:
+def parse_iso(s: object, *, utc: bool = True) -> datetime | None:
     if not isinstance(s, str) or not s.strip():
         return None
     try:
         dt = datetime.fromisoformat(s.strip().replace("Z", "+00:00"))
     except ValueError:
         return None
-    if dt.tzinfo is not None:
+    if utc and dt.tzinfo is not None:
         dt = dt.astimezone(timezone.utc)
     return dt.replace(tzinfo=None)
 

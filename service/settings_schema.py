@@ -16,6 +16,21 @@ Check = Callable[[Any], "str | None"]
 
 VERSION = 1
 MAX_ROLES = 100
+FANVUE_PAGE_OF: dict[str, str] = {
+    "/fanvue-manager/messages": "/of-manager/messages",
+    "/fanvue-manager/vault": "/of-manager/vault",
+    "/fanvue-manager/lists": "/of-manager/collections",
+    "/fanvue-manager/insights": "/of-manager/statistics",
+    "/fanvue-manager/queue": "/of-manager/queue",
+    "/fanvue-manager/notifications": "/of-manager/notifications",
+    "/fanvue-manager/tracking-links": "/growth/tracking-links",
+}
+
+
+def with_fanvue(pages: tuple[str, ...]) -> tuple[str, ...]:
+    return (*pages, *(fv for fv, of in FANVUE_PAGE_OF.items() if of in pages))
+
+
 ROLE_SCOPES = ("all", "subordinates", "team", "self")
 CHATTING_PAGES = ("/messages-pro", "/of-manager/messages", "/of-manager/notifications", "/growth/scripts",
                   "/growth/get-to-know-fans")
@@ -29,18 +44,20 @@ CARD_KEYS: dict[str, str] = {f"/#card-{card}": label for card, (label, _, _) in 
 REVENUE_CARD_KEYS: tuple[str, ...] = tuple(f"/#card-{c}" for c, (_, _, money) in DASHBOARD_CARDS.items() if money)
 BUILT_IN_ROLE_DEFAULTS: dict[str, dict[str, Any]] = {
     "team-leader": {"name": "Team Leader", "scope": "subordinates",
-                    "pages": ("/", *CHATTING_PAGES, "/growth/smart-messages", "/of-manager/home",
-                              "/of-manager/vault", "/creators", "/creators/proxy", "/creators/leaks",
-                              "/employees", "/employees/shifts", "/analytics/creator-reports",
-                              "/analytics/employee-reports", "/analytics/message-dashboard",
-                              "/analytics/sales-records")},
-    "chatter": {"name": "Chatter", "scope": "team", "pages": ("/", *CHATTING_PAGES, "/analytics/employee-reports"),
+                    "pages": with_fanvue(("/", *CHATTING_PAGES, "/growth/smart-messages", "/of-manager/home",
+                                          "/of-manager/vault", "/creators", "/creators/proxy", "/creators/leaks",
+                                          "/employees", "/employees/shifts", "/analytics/creator-reports",
+                                          "/analytics/employee-reports", "/analytics/message-dashboard",
+                                          "/analytics/sales-records"))},
+    "chatter": {"name": "Chatter", "scope": "team",
+                "pages": with_fanvue(("/", *CHATTING_PAGES, "/analytics/employee-reports")),
                 "denied": (*REVENUE_CARD_KEYS, "/analytics/employee-reports#reassign-sales",
                            "/analytics/employee-reports#manage-report-data", "/analytics/employee-reports#export")},
     "creator": {"name": "Creator", "scope": "self",
-                "pages": ("/of-manager/home", "/of-manager/new-post", "/of-manager/vault", "/of-manager/queue",
-                          "/of-manager/collections", "/of-manager/collections/bookmarks/all",
-                          "/of-manager/profile", "/of-manager/release-forms", "/growth/vault-pro")},
+                "pages": with_fanvue(("/of-manager/home", "/of-manager/new-post", "/of-manager/vault",
+                                      "/of-manager/queue", "/of-manager/collections",
+                                      "/of-manager/collections/bookmarks/all", "/of-manager/profile",
+                                      "/of-manager/release-forms", "/growth/vault-pro"))},
 }
 BUILT_IN_ROLE_IDS = frozenset({"owner", "admin", *BUILT_IN_ROLE_DEFAULTS})
 
@@ -241,8 +258,8 @@ def _roles(raw: dict[str, Any], errors: list[Error]) -> dict[str, Any]:
     return out
 
 
-FLAGS = ("fansly_manager", "leak_tracker", "privacy_manager")
-DEFAULT_ON_FLAGS = frozenset({"fansly_manager", "privacy_manager"})
+FLAGS = ("fansly_manager", "fanvue_manager", "leak_tracker", "privacy_manager")
+DEFAULT_ON_FLAGS = frozenset({"fansly_manager", "fanvue_manager", "privacy_manager"})
 
 
 def _flags(raw: dict[str, Any], errors: list[Error]) -> dict[str, Any]:

@@ -13,9 +13,18 @@ vi.mock("@/contexts/ScopeContext", () => {
   const all = { scope: { kind: "all" } };
   return { useScope: () => all };
 });
-vi.mock("@/hooks/useAccounts", () => {
-  const accounts = ["acct1", "acct2", "acct3"].map((id) => ({ id, nickname: id.toUpperCase(), color: "#fff" }));
-  return { useActiveAccounts: () => accounts, useUngroupedPlatformAccounts: () => accounts, ownerAccountsQuery: (u?: string) => ({ queryKey: ["accounts", u ?? "anon"], queryFn: async () => ({ accounts }) }) };
+const roster = vi.hoisted(() => {
+  const base = () => ["acct1", "acct2", "acct3"].map((id) => ({ id, nickname: id.toUpperCase(), color: "#fff", platform: "onlyfans" }));
+  return { base, list: base() };
+});
+vi.mock("@/hooks/useAccounts", () => ({
+  useActiveAccounts: () => roster.list, usePlatformAccounts: () => roster.list, useUngroupedPlatformAccounts: () => roster.list,
+  ownerAccountsQuery: (u?: string) => ({ queryKey: ["accounts", u ?? "anon"], queryFn: async () => ({ accounts: roster.list }) }),
+}));
+vi.mock("@/hooks/useAccountRow", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/hooks/useAccountRow")>();
+  const useAccountRow = (id: string | null) => (id ? roster.list.find((a) => a.id === id) ?? null : null);
+  return { ...actual, useAccountRow, useAccountCan: (id: string | null, cap: never) => actual.rowCan(useAccountRow(id) as never, cap) };
 });
 vi.mock("@/hooks/useAllModelsInclude", () => {
   const include = { isIncluded: (id: string) => id !== "acct3", toggle: () => {} };
@@ -34,6 +43,7 @@ afterEach(() => {
   postSpy.mockReset();
   postSpy.mockImplementation(async () => ({}));
   vi.restoreAllMocks();
+  roster.list = roster.base();
 });
 
 const TEXT = "What's on your feed today?";
@@ -211,5 +221,56 @@ describe("PostComposer — Escape never drops a typed draft", () => {
     fireEvent.click(screen.getByRole("button", { name: "Tag a creator" }));
     escape();
     expect(onClose).not.toHaveBeenCalled();
+  });
+});
+
+describe("PostComposer — a Creator that can't post holds Post with the reason", () => {
+  const FV = "Not yet checked on Fanvue";
+  const on = (platforms: Record<string, string>) => {
+    roster.list = roster.base().map((a) => ({ ...a, platform: platforms[a.id] ?? a.platform }));
+  };
+
+  it.each([
+    ["fanvue", FV],
+    ["fansly", null],
+    ["onlyfans", null],
+  ])("single %s Creator → %j", async (platform, want) => {
+    on({ acct1: platform, acct2: platform, acct3: platform });
+    renderWithProviders(<PostComposer open onClose={() => {}} />);
+    fireEvent.change(screen.getByPlaceholderText(TEXT), { target: { value: "hello" } });
+    const btn = screen.getByRole("button", { name: /^Post$/ });
+    await waitFor(() => expect(btn.getAttribute("title")).toBe(want));
+    expect(btn).toHaveProperty("disabled", want !== null);
+    fireEvent.click(btn);
+    if (want) expect(postSpy).not.toHaveBeenCalled();
+  });
+
+  it("all models, every included Creator on Fanvue: Post greys with the reason and sends nothing", async () => {
+    on({ acct1: "fanvue", acct2: "fanvue" });
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
+    renderWithProviders(<PostComposer open onClose={() => {}} />);
+    fireEvent.change(screen.getByPlaceholderText(TEXT), { target: { value: "hello" } });
+    fireEvent.click(screen.getByLabelText(/Post from ALL models/));
+    const btn = screen.getByRole("button", { name: /^Post$/ });
+    await waitFor(() => expect(btn.getAttribute("title")).toBe(FV));
+    expect(btn).toHaveProperty("disabled", true);
+    fireEvent.click(btn);
+    expect(confirmSpy).not.toHaveBeenCalled();
+    expect(postSpy).not.toHaveBeenCalled();
+  });
+
+  it("all models, one Fanvue Creator among them: it's skipped, the rest post", async () => {
+    on({ acct1: "fanvue", acct2: "fansly" });
+    const onClose = vi.fn();
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
+    renderWithProviders(<PostComposer open onClose={onClose} />);
+    fireEvent.change(screen.getByPlaceholderText(TEXT), { target: { value: "hello" } });
+    fireEvent.click(screen.getByLabelText(/Post from ALL models/));
+    const btn = screen.getByRole("button", { name: /^Post$/ });
+    await waitFor(() => expect(btn).toHaveProperty("disabled", false));
+    fireEvent.click(btn);
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(confirmSpy).toHaveBeenCalledWith("Post from 1 model?");
+    expect(posted().map((p) => p[0])).toEqual(["acct2"]);
   });
 });

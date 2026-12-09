@@ -2,7 +2,8 @@
 
 import { useEffect } from "react";
 
-import { useAllChatFolders, usePinChatFolder } from "@/hooks/useChatFolders";
+import { useAccountPlatform } from "@/hooks/useCan";
+import { pinnable, useAllChatFolders, usePinChatFolder } from "@/hooks/useChatFolders";
 import { MP } from "@/lib/messagesPro";
 import { describeLoadError } from "@/lib/relay";
 import { cn } from "@/lib/utils";
@@ -12,7 +13,8 @@ export function FolderPicker({
 }: { accountId: string; onClose: () => void }) {
   const all = useAllChatFolders(accountId);
   const pin = usePinChatFolder(accountId);
-  const rows = all.data ?? [];
+  const platform = useAccountPlatform(accountId);
+  const rows = (all.data ?? []).filter(pinnable);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
@@ -35,7 +37,7 @@ export function FolderPicker({
           )}
           {all.isError && (
             <div className="p-4 text-xs text-err">
-              {describeLoadError(all.error as Error)}
+              {describeLoadError(all.error as Error, { platform })}
             </div>
           )}
           {!all.isFetching && rows.length === 0 && !all.isError && (

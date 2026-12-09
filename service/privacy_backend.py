@@ -14,6 +14,7 @@ from urllib.parse import urljoin, urlsplit
 
 import accounts as account_registry
 from atomic_json import write_atomic
+from side_effect_gate import WRITE_REFUSED_STATUS
 
 _HERE = Path(__file__).resolve().parent
 _PRIVACY_PKG = _HERE.parent / "privacy"
@@ -21,7 +22,7 @@ if str(_PRIVACY_PKG) not in sys.path:
     sys.path.insert(0, str(_PRIVACY_PKG))
 
 from privacy_client import API_BASE, PrivacyAPIError, PrivacySession  # noqa: E402
-from privacy_shim import PrivacyShimClient  # noqa: E402
+from privacy_shim import PrivacyBlocked, PrivacyShimClient, PrivacyUnsupported  # noqa: E402
 from privacy_shim import check_sendable  # noqa: E402,F401
 from privacy_ws import PrivacyWebSocket  # noqa: E402
 
@@ -39,6 +40,7 @@ SESSION_FILENAME = "privacy_session.json"
 # Exact names from privacy/RECIPES.md `Media hosts:`; the API host gets the Bearer, so only its captured media routes are fetchable.
 MEDIA_HOSTS = frozenset({"image.privacy.com.br", "service.privacy.com.br", "cdn.privacy.com.br"})
 AUTH_HOST = urlsplit(API_BASE).hostname
+PUBLIC_MEDIA_HOSTS = MEDIA_HOSTS - {AUTH_HOST}
 _AUTH_MEDIA_PATH = re.compile(r"/media/(?:avatar|cover|image/chat/view)/[A-Za-z0-9_-]+")
 MAX_MEDIA_REDIRECTS = 3
 _REDIRECTS = (301, 302, 303, 307, 308)
@@ -103,6 +105,11 @@ def drop(account_id: str | None = None) -> None:
         else:
             _pool.pop(account_id, None)
         _stop_sockets_on_evicted_clients()
+
+
+def write_refused(exc: BaseException) -> bool:
+    return isinstance(exc, (PrivacyUnsupported, PrivacyBlocked)) or (
+        isinstance(exc, PrivacyAPIError) and exc.status_code in WRITE_REFUSED_STATUS)
 
 
 def ws(client: PrivacyShimClient) -> PrivacyWebSocket:

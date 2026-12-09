@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
-const platform = vi.hoisted(() => ({ current: "onlyfans" as "onlyfans" | "fansly" | null }));
+const platform = vi.hoisted(() => ({ current: "onlyfans" as "onlyfans" | "fansly" | "fanvue" | null }));
 vi.mock("@/contexts/UserContext", async (orig) => ({
   ...(await orig<typeof import("@/contexts/UserContext")>()),
   useOptionalUser: () => ({ user: { user_id: "owner-A" }, loading: false }),
@@ -220,8 +220,8 @@ describe("a formatted script in the chat composer", () => {
     expect(aa()).toHaveAttribute("aria-pressed", "false");
   });
 
-  it("Fansly: no Aa, no toolbar, and a picked formatted script goes in as its plain text", async () => {
-    platform.current = "fansly";
+  it.each(["fansly", "fanvue"] as const)("%s: no Aa, no toolbar, and a picked formatted script goes in as its plain text", async (p) => {
+    platform.current = p;
     await mount(7);
     expect(aa()).toBeNull();
     await pick();

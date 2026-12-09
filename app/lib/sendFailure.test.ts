@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { PAUSED_REASON, parseSendFailure, UNCERTAIN_REASON } from "./sendFailure";
+import { lacksReason, NOT_YET_REASON, PAUSED_REASON, parseSendFailure, plainReason, UNCERTAIN_REASON } from "./sendFailure";
 
 function relayBody(upstream: unknown) {
   return { detail: { upstream_status: 400, upstream_body: JSON.stringify(upstream) } };
@@ -91,5 +91,29 @@ describe("parseSendFailure", () => {
   it("a definite refusal is not uncertain", () => {
     expect(parseSendFailure(relayBody(OF_400)).uncertain).toBeUndefined();
     expect(parseSendFailure({ detail: { error: "stale_cell_gen" } }).uncertain).toBeUndefined();
+  });
+});
+
+describe("plainReason", () => {
+  it.each([
+    ["not_built:send_message", undefined, undefined, NOT_YET_REASON],
+    ["platform_lacks:schedule_message", undefined, undefined, lacksReason()],
+    [undefined, 501, undefined, NOT_YET_REASON],
+    ["not_built:send_mass_message:list_kind", 501, "Fanvue", "Not available on Fanvue yet"],
+    ["platform_lacks:schedule_mass_message", 501, "Fanvue", "Fanvue doesn't support this"],
+    [undefined, 502, "Fanvue", "HTTP 502"],
+    ["Fan blocked you", 400, undefined, "Fan blocked you"],
+    [undefined, undefined, undefined, undefined],
+  ])("%s / %s / %s → %s", (reason, status, platform, want) => {
+    expect(plainReason(reason, status, platform)).toBe(want);
+  });
+
+  it("a string detail from a refused send reads plainly", () => {
+    expect(parseSendFailure({ detail: "not_built:send_message" })).toEqual({ reason: NOT_YET_REASON });
+    expect(parseSendFailure({ detail: "platform_lacks:send_message" })).toEqual({ reason: lacksReason() });
+  });
+
+  it("any other string detail keeps the old fallthrough", () => {
+    expect(parseSendFailure({ detail: "Not Found" })).toEqual({});
   });
 });

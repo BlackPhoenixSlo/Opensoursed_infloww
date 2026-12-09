@@ -13,7 +13,7 @@ import { discountShown } from "@/lib/fanDiscount";
 import { useOFUser, type OFSubscribedOnData } from "@/hooks/useOFUser";
 import { useAllChatFolders, type ChatFolder } from "@/hooks/useChatFolders";
 import { usePaidPage } from "@/hooks/usePaidPage";
-import { useCan } from "@/hooks/useCan";
+import { useCan, useCapability } from "@/hooks/useCan";
 import { DiscountSubmenu } from "./DiscountSubmenu";
 import { MENU, MENU_ROW, MenuStatusLine, useMenuStatus } from "./MenuParts";
 
@@ -32,7 +32,8 @@ export function FanAvatarMenu({ id, accountId, fanId }: { id: string; accountId:
   const sub = fan?.subscribedOnData;
   useAllChatFolders(accountId);
   const listsShown = useCan(accountId, "filter_folders");
-  const offersShown = useCan(accountId, "discount");
+  const offersP = useCapability(accountId, "discount");
+  const offersShown = offersP.mode === "show";
   const { subscribePrice: price } = usePaidPage(offersShown ? accountId : null);
   const loaded = !!fan && price !== null;
   const canDiscount = offersShown && loaded && discountShown(fan, price);
@@ -73,6 +74,11 @@ export function FanAvatarMenu({ id, accountId, fanId }: { id: string; accountId:
             <span>Earnings</span>
             <span className="ml-auto text-fg-dim">{earnings(sub)}</span>
           </div>
+          {offersP.mode === "grey" && (
+            <button type="button" disabled title={offersP.reason} className={cn(MENU_ROW, "text-fg-dim opacity-40 cursor-not-allowed")}>
+              Special offers ▸
+            </button>
+          )}
           {offersShown && (
             <button
               type="button"

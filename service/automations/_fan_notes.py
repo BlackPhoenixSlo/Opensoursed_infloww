@@ -8,8 +8,9 @@ import re
 from datetime import datetime
 
 from db.engine import get_session
-from db.models import Fan
+from db.models import Fan, FanProfile
 from of_rich_text import is_of_html
+from sqlalchemy import update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 log = logging.getLogger("of-relay.automation.common")
@@ -81,6 +82,17 @@ def build_rich_note(bullet_points: str | None, short_bio: str = "",
     if bio and bio not in bp:
         parts.append(bio)
     return "\n\n".join(parts)[:cap]
+
+
+NOTE_FACT_COLS = ("occupation", "hobbies", "relationship_status", "fetishes", "recent_events")
+
+
+async def mark_note_unpushed(s, account_id: str, fan_id: int, changed) -> None:
+    if not set(changed) & set(NOTE_FACT_COLS):
+        return
+    await s.execute(update(FanProfile).where(
+        FanProfile.account_id == str(account_id), FanProfile.fan_id == int(fan_id),
+    ).values(last_applied_notes=None))
 
 
 def facts_from_fan(f: Fan) -> dict:

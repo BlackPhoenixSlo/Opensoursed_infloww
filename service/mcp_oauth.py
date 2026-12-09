@@ -25,6 +25,7 @@ import settings_api
 import token_auth
 import toolbox
 from brand import BRAND_NAME
+from capped_body import capped_body
 from db.engine import get_session
 
 router = APIRouter()
@@ -224,7 +225,7 @@ async def authorization_server(request: Request) -> Response:
 @router.post(REGISTER_PATH, include_in_schema=False)
 async def register(request: Request) -> Response:
     login_throttle.take_client_register(request)
-    raw = await mcp_api.capped_body(request, MAX_FORM)
+    raw = await capped_body(request, MAX_FORM)
     try:
         meta = json.loads(raw) if raw is not None else None
     except (ValueError, UnicodeDecodeError, RecursionError):
@@ -397,7 +398,7 @@ async def authorize_decision(request: Request) -> Response:
     origin = request.headers.get("origin")
     if origin is not None and _origin_host(origin) != _request_host(request):
         return _error_page(STALE_FORM, 403)
-    f = _form(await mcp_api.capped_body(request, MAX_FORM))
+    f = _form(await capped_body(request, MAX_FORM))
     if f is None:
         return _error_page(STALE_FORM)
     found = _client_and_redirect(f.get("client_id"), f.get("redirect_uri"))
@@ -432,7 +433,7 @@ def pkce_ok(verifier: str, challenge: str) -> bool:
 @router.post(TOKEN_PATH, include_in_schema=False)
 async def token(request: Request) -> Response:
     _purge(_clock())
-    f = _form(await mcp_api.capped_body(request, MAX_FORM))
+    f = _form(await capped_body(request, MAX_FORM))
     if f is None:
         return _oauth_error("invalid_request", "a form-encoded body, each parameter once")
     if f.get("grant_type") != "authorization_code":

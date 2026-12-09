@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import base64
+import io
 import json
 import logging
 import math
 import re
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from enum import Enum
 from typing import Any
@@ -24,7 +25,7 @@ from jsonsafe import load_dict
 from llm_client import LLMCapExceeded, LLMConfigError, LLMError
 from of_coerce import json_list
 from of_shapes import still_url
-from vision import download_frames, is_refusal, shrink_data_url
+from vision import download_frames, img_data_url, is_refusal, shrink_data_url
 
 from . import _jev, _language, wcfi_decide
 from ._bubbles import _strip_html
@@ -56,6 +57,7 @@ SCORES = {"huge": 10, "big": 9, "nice": 8.5, "cute": 8}
 _NOT_PHOTO = ("video", "gif", "audio")
 READ_MODEL = "qwen3-vl-235b"
 UNCLEAR = "unclear"
+TRUST_READ = (UNCLEAR, "not_dick_pic")
 FALLBACK = "nice"
 FIELDS: dict[str, tuple[str, ...]] = {
     "length_band": ("<5in", "5-6in", "6-7in", "7-8in", "8in+"),
@@ -76,6 +78,7 @@ READ_PROMPT = (
     '{"description": "1-3 plain sentences she can react to: what it is (a dick pic, his body, a face '
     'selfie, an outfit, a screenshot, a place, an object), how explicit, the standout details, and anything '
     'awkward (another person in frame, a ring, clearly not him, a child)", '
+    '"upside_down": true|false (true if the photo is upside down), '
     '"length_band": "<5in|5-6in|6-7in|7-8in|8in+|unclear", "girth": "thin|average|thick|unclear", '
     '"circumcised": "cut|uncut|unclear", "state": "hard|semi|soft|unclear", '
     '"balls": "shaved|trimmed|hairy|not_visible|unclear", "pubes": "shaved|trimmed|natural|not_visible|unclear", '
@@ -85,7 +88,7 @@ READ_PROMPT = (
     "can lie flat along his belly or thigh, be partly covered by underwear or a hand, or sit in dark pubic hair. "
     "A drawing or painting of a penis counts: describe what it shows. Length is a rough estimate against "
     "something in frame (his hand, a phone); with nothing to judge it by it is \"unclear\". No penis in the "
-    "photo: every field but photo_quality is \"unclear\"."
+    "photo: every field but upside_down and photo_quality is \"unclear\"."
 )
 
 _UNDER_18 = re.compile(r"\b1[67]\b")
@@ -221,7 +224,7 @@ def saw_penis(fields: dict[str, Any] | None) -> bool:
 
 
 def settle(bucket: str, probs: dict[str, float] | None, fields: dict[str, Any] | None) -> str:
-    if bucket != UNCLEAR or not saw_penis(fields):
+    if bucket not in TRUST_READ or not saw_penis(fields):
         return bucket
     probs = probs or {}
     best = max(FLATTERING, key=lambda b: probs.get(b, 0.0))
@@ -254,20 +257,25 @@ def _json_obj(text: str) -> dict | None:
     return obj if isinstance(obj, dict) else None
 
 
-def parse_read(raw: str) -> tuple[str, dict[str, Any]]:
+def _parse(raw: str) -> tuple[str, dict[str, Any], bool]:
     text = (raw or "").strip()
     try:
         obj = _json_obj(text)
     except RecursionError:
-        return "", blank_fields()
+        return "", blank_fields(), False
     if obj is None:
-        return "", blank_fields()
+        return "", blank_fields(), False
     desc = obj.get("description")
     if not isinstance(desc, str) or not desc.strip() or is_refusal(desc.strip()):
-        return "", blank_fields()
+        return "", blank_fields(), False
     fields: dict[str, Any] = {k: _field(obj.get(k), allowed) for k, allowed in FIELDS.items()}
     fields["stands_out"] = _stands_out(obj.get("stands_out"))
-    return desc.strip()[:inbound_describe._DESC_CLIP], fields
+    return desc.strip()[:inbound_describe._DESC_CLIP], fields, str(obj.get("upside_down")).lower() == "true"
+
+
+def parse_read(raw: str) -> tuple[str, dict[str, Any]]:
+    desc, fields, _ = _parse(raw)
+    return desc, fields
 
 
 def details(fields: dict[str, Any] | None) -> list[str]:
@@ -377,6 +385,8 @@ class PicRead:
     desc: str
     fields: dict[str, Any]
     model: str
+    flipped: bool = False
+    image: str | None = field(default=None, repr=False, compare=False)
 
 
 @dataclass(frozen=True)
@@ -473,6 +483,19 @@ async def classify(account_id: str, image: bytes, desc: str, words: str) -> tupl
 
 def image_bytes(data_url: str) -> bytes:
     return base64.b64decode(data_url.partition(",")[2])
+
+
+def flip(data_url: str) -> str | None:
+    try:
+        from PIL import Image, ImageOps
+        with Image.open(io.BytesIO(image_bytes(data_url))) as im:
+            turned = ImageOps.exif_transpose(im).convert("RGB").rotate(180)
+        buf = io.BytesIO()
+        turned.save(buf, format="JPEG", quality=90)
+        return img_data_url(buf.getvalue())
+    except Exception:  # noqa: BLE001
+        log.warning("welcome rate flip failed", exc_info=True)
+        return None
 
 
 def _turn_row(row) -> bool:
@@ -603,9 +626,8 @@ async def flag_fan(s, account_id: str, fan_id: int, now: datetime, *,
         .on_conflict_do_nothing(index_elements=["account_id", "fan_id"]))
 
 
-async def read_pic(account_id: str, image: str, *, fan_id: int | None, words: str,
-                   purpose: str = inbound_describe.PURPOSE) -> PicRead | None:
-    prompt = READ_PROMPT + (f"\n\nWhat he wrote with it:\n{words.strip()[:400]}" if words.strip() else "")
+async def _read_235b(account_id: str, image: str, prompt: str, *, fan_id: int | None,
+                     purpose: str) -> tuple[PicRead, bool] | None:
     content = [{"type": "text", "text": prompt}, {"type": "image_url", "image_url": {"url": image}}]
     try:
         res = await run_slot.freed(llm_client.chat(
@@ -616,11 +638,28 @@ async def read_pic(account_id: str, image: str, *, fan_id: int | None, words: st
         raise
     except LLMError:
         log.warning("welcome rate 235B read failed account=%s", account_id, exc_info=True)
-        raw = ""
-    if not is_refusal(raw):
-        desc, fields = parse_read(raw)
-        if desc:
-            return PicRead(desc, fields, READ_MODEL)
+        return None
+    if is_refusal(raw):
+        return None
+    desc, fields, upside_down = _parse(raw)
+    return (PicRead(desc, fields, READ_MODEL), upside_down) if desc else None
+
+
+async def read_pic(account_id: str, image: str, *, fan_id: int | None, words: str,
+                   purpose: str = inbound_describe.PURPOSE) -> PicRead | None:
+    prompt = READ_PROMPT + (f"\n\nWhat he wrote with it:\n{words.strip()[:400]}" if words.strip() else "")
+    first = await _read_235b(account_id, image, prompt, fan_id=fan_id, purpose=purpose)
+    if first is not None:
+        read, upside_down = first
+        if (upside_down or not saw_penis(read.fields)) and (turned := flip(image)):
+            try:
+                again = await _read_235b(account_id, turned, prompt, fan_id=fan_id, purpose=purpose)
+            except Exception:  # noqa: BLE001
+                log.warning("welcome rate turned read failed account=%s", account_id, exc_info=True)
+                again = None
+            if again is not None and saw_penis(again[0].fields):
+                return PicRead(again[0].desc, again[0].fields, READ_MODEL, flipped=True, image=turned)
+        return read
     desc, model = await inbound_describe.describe_images(account_id, [image], fan_id=fan_id, his_words=words,
                                                          purpose=purpose)
     return PicRead(desc, blank_fields(), model or "") if desc else None
@@ -636,7 +675,7 @@ async def judge(account_id: str, image: str, *, fan_id: int | None, words: str,
     if read is None:
         return Judged()
     try:
-        bucket, probs = await run_slot.freed(classify(account_id, image_bytes(image), read.desc, words),
+        bucket, probs = await run_slot.freed(classify(account_id, image_bytes(read.image or image), read.desc, words),
                                              budget_s=INLINE_MAX_S)
     except GateError as e:
         log.info("welcome rate jev skipped account=%s: %s", account_id, e)

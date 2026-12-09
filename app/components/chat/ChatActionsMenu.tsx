@@ -5,17 +5,19 @@ import { useCallback, useId, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { useActionAllowed } from "@/components/shell/useGrantedPages";
-import { useAccountPlatform, useCan } from "@/hooks/useCan";
+import { useAccountPlatform, useCan, useCapability } from "@/hooks/useCan";
+import { platformRow, profileUrl } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 import { MP } from "@/lib/messagesPro";
 import { EXTRAS_OVERFLOW_LABEL } from "@/lib/openinflowwwwExtras";
+import { capHold, type CapHold } from "@/lib/capabilityPresentation";
 import { copyPlatformName } from "@/lib/platform";
 import { copyText } from "@/lib/clipboard";
 import { relay, type OFChatItem } from "@/lib/relay";
 import type { FanId } from "@/lib/fanId";
 import { ofUserFullKey, useOFUser, type OFUser } from "@/hooks/useOFUser";
 import { ChatHeaderExtras } from "./ChatHeaderExtras";
-import { MENU_BOX, MENU_ITEM, MenuStatusLine, NotWiredMenuRow, useMenuStatus } from "./MenuParts";
+import { GreyMenuRow, MENU_BOX, MENU_ITEM, MenuStatusLine, NotWiredMenuRow, useMenuStatus } from "./MenuParts";
 import { MessageStatsRows } from "./MessageStatsLink";
 import { useMenuDismiss } from "./useMenuDismiss";
 import { ifConfirm } from "@/components/ui/ifConfirm";
@@ -39,10 +41,15 @@ export function ChatActionsMenu({
   const qc = useQueryClient();
   const canDelete = useActionAllowed("delete-chat");
   const canBlock = useActionAllowed("block-fan");
-  const platformRestrict = useCan(accountId, "restrict");
-  const platformBlock = useCan(accountId, "block");
+  const restrictP = useCapability(accountId, "restrict");
+  const blockP = useCapability(accountId, "block");
+  const restrictOff = capHold(restrictP, "restrict");
+  const blockOff = capHold(blockP, "block");
+  const deleteP = useCapability(accountId, "delete_chat", { fallback: true });
+  const deleteOff = capHold(deleteP, "delete_chat");
   const massHistory = useCan(accountId, "mass_history");
-  const platformName = copyPlatformName(useAccountPlatform(accountId));
+  const row = platformRow(useAccountPlatform(accountId));
+  const on = row?.label ?? "the Creator's platform";
   const { status, flash } = useMenuStatus();
   const ref = useRef<HTMLDivElement | null>(null);
   const [extrasOpen, setExtrasOpen] = useState(false);
@@ -110,9 +117,9 @@ export function ChatActionsMenu({
       qc.invalidateQueries({ queryKey: ["automation-restrict"] });
       qc.invalidateQueries({ queryKey: ["of-restricted-list", accountId] });
       if (isRestricted) {
-        flash(true, "OnlyFans restrict lifted");
+        flash(true, row ? `${row.label} restrict lifted` : "Restrict lifted");
       } else {
-        const parts = ["restricted on OnlyFans"];
+        const parts = [`restricted on ${on}`];
         if (data?.hidden) parts.push("chat hidden");
         flash(true, parts.join(" · "));
       }
@@ -133,7 +140,7 @@ export function ChatActionsMenu({
       const key = ofUserFullKey(accountId, fanId);
       qc.setQueryData<OFUser>(key, (old) => (old ? { ...old, isBlocked: !blocked } : old));
       qc.invalidateQueries({ queryKey: key, exact: true });
-      flash(true, blocked ? "Unblocked on OnlyFans" : "Blocked on OnlyFans");
+      flash(true, blocked ? `Unblocked on ${on}` : `Blocked on ${on}`);
     },
     onError: (e: Error) => flash(false, e.message),
   });
@@ -143,6 +150,7 @@ export function ChatActionsMenu({
     flash(ok, ok ? `${what[0].toUpperCase()}${what.slice(1)} copied` : `Could not copy the ${what}`);
   }
   const username = chat.withUser?.username || ofUser.data?.username || "";
+  const profileLink = row && username ? profileUrl(row, username) : undefined;
 
   return (
     <div
@@ -151,25 +159,27 @@ export function ChatActionsMenu({
     >
       <div role="menu" aria-label="More actions" className={cn(MENU_BOX, MP.ours.ChatActionsMenu.box)}>
         {/* Not gated on OF's canRestrict: thin creator rows often omit it. */}
-        {canBlock && platformRestrict && (
+        {canBlock && restrictP.mode !== "hide" && (
           <Item
             label={isRestricted ? "Lift restrict" : "Restrict"}
             disabled={toggleOfRestrict.isPending}
+            off={restrictOff}
             onClick={async () => {
               const ask = isRestricted
-                ? "Lift the OnlyFans restrict on this Fan?"
-                : "Restrict this Fan on OnlyFans? The chat is hidden, and the Fan is sent nothing.";
+                ? `Lift this Fan's restrict on ${on}?`
+                : `Restrict this Fan on ${on}? The chat is hidden, and the Fan is sent nothing.`;
               if (await ifConfirm(ask, { danger: !isRestricted })) toggleOfRestrict.mutate();
             }}
             icon={isRestricted ? "🔓" : "🛑"}
           />
         )}
-        {canBlock && platformBlock && (
+        {canBlock && blockP.mode !== "hide" && (
           <Item
             label={blocked ? "Unblock" : "Block"}
             disabled={toggleBlock.isPending}
+            off={blockOff}
             onClick={async () => {
-              const ask = blocked ? "Unblock this Fan on OnlyFans?" : "Block this Fan on OnlyFans?";
+              const ask = blocked ? `Unblock this Fan on ${on}?` : `Block this Fan on ${on}?`;
               if (await ifConfirm(ask, { danger: !blocked })) toggleBlock.mutate();
             }}
             icon={blocked ? "✅" : "🚫"}
@@ -180,18 +190,22 @@ export function ChatActionsMenu({
           <span className={cn(MP.ours.ChatActionsMenu.rowIcon, "text-center")}>🚩</span>
           <span>Report</span>
         </NotWiredMenuRow>
-        <Item
-          label="Hide chats"
-          disabled={hideChat.isPending}
-          onClick={() => hideChat.mutate()}
-          icon="🙈"
-        />
-        {canDelete && (
+        {deleteP.mode !== "hide" && (
+          <Item
+            label="Hide chats"
+            disabled={hideChat.isPending}
+            off={deleteOff}
+            onClick={() => hideChat.mutate()}
+            icon="🙈"
+          />
+        )}
+        {canDelete && deleteP.mode !== "hide" && (
           <Item
             label="Delete conversation"
             disabled={deleteChat.isPending}
+            off={deleteOff}
             onClick={async () => {
-              if (await ifConfirm(deleteChatAsk(platformName), { danger: true })) {
+              if (await ifConfirm(deleteChatAsk(on), { danger: true })) {
                 deleteChat.mutate();
               }
             }}
@@ -221,8 +235,8 @@ export function ChatActionsMenu({
         />
         <Item
           label="Copy profile link"
-          disabled={!username}
-          onClick={() => void copy(`https://onlyfans.com/${username}`, "profile link")}
+          disabled={!profileLink}
+          onClick={() => profileLink && void copy(profileLink, "profile link")}
           icon="👤"
         />
         <Item
@@ -263,8 +277,15 @@ export function ChatActionsMenu({
 }
 
 function Item({
-  label, onClick, disabled, icon,
-}: { label: string; onClick: () => void; disabled?: boolean; icon?: string }) {
+  label, onClick, disabled, off, icon,
+}: { label: string; onClick: () => void; disabled?: boolean; off?: CapHold | null; icon?: string }) {
+  const body = (
+    <>
+      <span className={cn(MP.ours.ChatActionsMenu.rowIcon, "text-center")}>{icon}</span>
+      <span>{label}</span>
+    </>
+  );
+  if (off) return <GreyMenuRow reason={off.reason} code={off.code} className={MENU_ITEM}>{body}</GreyMenuRow>;
   return (
     <button
       type="button"
@@ -272,8 +293,7 @@ function Item({
       onClick={onClick}
       className={cn(MENU_ITEM, "disabled:opacity-50")}
     >
-      <span className={cn(MP.ours.ChatActionsMenu.rowIcon, "text-center")}>{icon}</span>
-      <span>{label}</span>
+      {body}
     </button>
   );
 }

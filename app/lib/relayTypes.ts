@@ -215,6 +215,8 @@ export interface OFChatItem {
     isTip?: boolean;
     lockedText?: boolean;
     isOpened?: boolean;
+    _tempId?: number;
+    _sendState?: "pending" | "failed";
   };
   hasUnread?: boolean;
   unreadMessagesCount?: number;
@@ -429,10 +431,11 @@ export interface VaultList {
   photosCount?: number;
   gifsCount?: number;
   audiosCount?: number;
+  mediaCount?: number;
   medias?: { id?: number | string; type?: string; url?: string | null }[] | null;
 }
 
-export type VaultTypeCounts = Pick<VaultList, "photosCount" | "videosCount" | "gifsCount" | "audiosCount">;
+export type VaultTypeCounts = Pick<VaultList, "photosCount" | "videosCount" | "gifsCount" | "audiosCount" | "mediaCount">;
 
 export interface VaultListsResp {
   list: VaultList[];

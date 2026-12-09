@@ -24,7 +24,8 @@ import smart_message_extras as extras
 from attribution import write_outbound_attribution
 from audiences import contact_guard_excludes, resolve_window_hours
 from automation_registry import register
-from side_effect_gate import burst_refusal, burst_run_reason
+from side_effect_gate import (burst_refusal, burst_run_reason, native_automation_skip, part_refusal,
+                              reads_native_automations)
 from ._knobs import bool_knob, test_mode
 from ._send_failure import revive_outcome, send_dropping_bad_media, skip_unreachable_fan
 from ._skiplist import load_hard_skip_ids
@@ -618,6 +619,16 @@ class _Candidates(NamedTuple):
     skipped: Counter[send_welcome_decide.Reason]
 
 
+_AUDIENCES = {True: ("followed", "subscribed"), False: ("subscribed",)}
+
+
+def _fan_ids(raw) -> tuple[int, ...]:
+    try:
+        return (int(raw),) if raw is not None else ()
+    except (TypeError, ValueError):
+        return ()
+
+
 async def _source_subs(client, payload: dict, *, limit: int,
                        delay: list[int] | None, follows: bool = False) -> list[dict]:
     test_fan = payload.get("test_fan")
@@ -625,7 +636,7 @@ async def _source_subs(client, payload: dict, *, limit: int,
         nm = payload.get("test_name") or ""
         return [{"id": int(test_fan), "username": nm or None, "name": nm or None}]
     subs: list[dict] = []
-    for kind in ("followed", "subscribed") if follows else ("subscribed",):
+    for kind in _AUDIENCES[follows]:
         subs.extend(await _read_typed(client, kind, limit=limit, delay=delay))
     return subs
 
@@ -791,19 +802,20 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
     after_of_welcome = bool_knob(payload, "after_of_welcome", False)
     if after_of_welcome and (reason := platforms.lacks_reason(account_id, "my_settings")):
         return {"status": "skipped", "reason": reason, "welcomes_sent": 0}
+    audiences = _AUDIENCES[follow_is_free(account_id)]
     if isinstance(payload.get("follow_up"), dict):
-        return await run_follow_up(account_id, "send_welcome", payload["follow_up"],
-                                   attribution_kind="welcome")
-    _wv = (await load_voice_blocks(account_id)).voice
+        job = payload["follow_up"]
+        if reads_native_automations(account_id):
+            client = await asyncio.to_thread(ax._make_client, account_id)
+            if native := await native_automation_skip(account_id, client, "send_welcome", audiences,
+                                                      exempt_fans=_fan_ids(job.get("fan_id"))):
+                return {"status": "skipped", "reason": native, "welcomes_sent": 0}
+        return await run_follow_up(account_id, "send_welcome", job, attribution_kind="welcome")
     dry_run = bool_knob(payload, "dry_run", False)
     with_image = bool_knob(payload, "with_image", True)
     limit = int(payload.get("limit") or _DEFAULT_NOTIF_LIMIT)
     max_welcomes = int(payload.get("max_welcomes") or _DEFAULT_MAX_WELCOMES)
 
-    cfg = await _load_ai_config(account_id)
-    strip_emoji_on = await load_strip_emojis(account_id)
-    typing_wpm = await load_typing_wpm(account_id)
-    typing_on = await load_typing_indicator(account_id)
     # Absent stays False on purpose (editor saves stamp the catalog's True): a True read default would turn every legacy rule clock-only.
     time_only = bool_knob(payload, "time_only", False)
     skip_time_bubble = bool_knob(payload, "skip_time_bubble", False)
@@ -815,7 +827,19 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
     outside = None if payload.get("test_fan") else extras.window_skip(payload, datetime.utcnow())
     if outside:
         return {"status": "skipped", "reason": outside, "welcomes_sent": 0}
-    follow_back = bool_knob(payload, "follow_back", _FOLLOW_BACK_DEFAULT)
+    if media_ids and (refused := part_refusal(account_id, {"media_files": media_ids, "price": price_cents / 100})):
+        return {"status": "skipped", "reason": refused, "welcomes_sent": 0}
+    client = await asyncio.to_thread(ax._make_client, account_id)
+    if native := await native_automation_skip(account_id, client, "send_welcome", audiences,
+                                              exempt_fans=_fan_ids(payload.get("test_fan"))):
+        return {"status": "skipped", "reason": native, "welcomes_sent": 0}
+    _wv = (await load_voice_blocks(account_id)).voice
+    cfg = await _load_ai_config(account_id)
+    strip_emoji_on = await load_strip_emojis(account_id)
+    typing_wpm = await load_typing_wpm(account_id)
+    typing_on = await load_typing_indicator(account_id)
+    follow_back = (bool_knob(payload, "follow_back", _FOLLOW_BACK_DEFAULT)
+                   and platforms.lacks_reason(account_id, "follow_user") is None)
     follow_back_gate = bool_knob(payload, "follow_back_gate", _FOLLOW_BACK_GATE_DEFAULT)
     human_pace = _on_unless_off(payload, "human_pace")
     paced = human_pace and not payload.get("test_fan")
@@ -826,7 +850,6 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
     follow_ups = tuple(follow_ups_of(payload.get("follow_ups")))
     run_started = time.monotonic()
 
-    client = await asyncio.to_thread(ax._make_client, account_id)
     of_welcome = await _of_welcome_on(client, account_id) if after_of_welcome else None
 
     hour = _model_hour(_clock_hours(cfg))

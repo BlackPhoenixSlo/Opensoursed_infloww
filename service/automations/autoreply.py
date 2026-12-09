@@ -408,6 +408,8 @@ async def _audience(account_id: str, cfg: dict, cands: list, now: datetime):
                             exc_info=True)
             if members is None:
                 stats.setdefault("folder_error", "read")
+                if platforms.for_account(account_id).names_unreadable_folder:
+                    refused = refused or "folder_unreadable"
                 pool = set()
             else:
                 pool &= members

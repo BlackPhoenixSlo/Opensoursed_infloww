@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import copy as _copy
-import functools as _functools
 import time
 import json as _json
 import os as _os
@@ -11,7 +9,6 @@ from collections import OrderedDict
 from collections.abc import Callable, Mapping, Set as AbstractSet
 import logging
 from concurrent.futures import ThreadPoolExecutor, wait
-from contextvars import ContextVar
 from datetime import datetime, timezone
 from typing import Any, TypedDict
 
@@ -19,31 +16,22 @@ import requests
 
 from fansly_client import MEDIA_BASE, FanslyAPIError, FanslyClient
 from fansly_vault import VaultMixin
+import relay_shim
 
 log = logging.getLogger("of-relay.fansly.shim")
-
-
-class ListGone(LookupError):
-    pass
 
 
 def _guard_outbound(text):
     # Same floor every OFClient send passes: an automation on a Fansly account can't dodge the sensitive-word guard
     try:
-        from of_client import _guard_outbound as guard
-        from of_rich_text import has_html, of_plain
+        guard = relay_shim.outbound_guard()
     except ImportError:
         return text
-    text = guard(text)
-    return of_plain(text) if has_html(text) else text
+    return relay_shim.plain_text(guard(text))
 
 # Peak memory = this x Fansly's server-chosen partSize (20 MiB) regardless of file size; separate from OnlyFans' env var (5 MiB parts)
 _UPLOAD_PART_CONCURRENCY = int(_os.environ.get("FANSLY_UPLOAD_PART_CONCURRENCY") or 4)
 _UPLOAD_HASH_CHUNK = 1024 * 1024
-
-
-_UNSUPPORTED_LOGGED: set[str] = set()
-_RAISE = object()
 
 
 class FanslyUnsupported(FanslyAPIError):
@@ -54,7 +42,7 @@ class FanslyUnsupported(FanslyAPIError):
         self.reason = reason
 
 
-class FanslyBroadcastPreparationFailed(FanslyAPIError):
+class FanslyBroadcastPreparationFailed(FanslyAPIError, relay_shim.BroadcastPreparationFailed):
     pass
 
 
@@ -66,58 +54,10 @@ class FanslyBlocked(FanslyAPIError):
     status_code = 501
 
 
-marker_calls: ContextVar[list[str] | None] = ContextVar("marker_calls", default=None)
-
-
-def _record_marker_call(name: str) -> None:
-    calls = marker_calls.get()
-    if calls is not None:
-        calls.append(name)
-
-
-def _check_returns(returns: Any) -> None:
-    if returns is _RAISE:
-        return
-    if callable(returns):
-        raise TypeError(f"marker returns= must be a plain value, not callable {returns!r}")
-    if isinstance(returns, Mapping) and returns.get("success"):
-        raise TypeError(f"marker returns= must not report a success: {returns!r}")
-
-
-def _refusing_marker(attr: str, error_cls: type[FanslyAPIError], log_fn, phrase: str):
-    def marker(reason: str, returns: Any = _RAISE):
-        _check_returns(returns)
-
-        def decorate(fn):
-            @_functools.wraps(fn)
-            def wrapper(*_args: Any, **_kwargs: Any) -> Any:
-                _record_marker_call(fn.__name__)
-                if fn.__name__ not in _UNSUPPORTED_LOGGED:
-                    _UNSUPPORTED_LOGGED.add(fn.__name__)
-                    log_fn("fansly: %s %s — %s", fn.__name__, phrase, reason)
-                if returns is _RAISE:
-                    raise error_cls(f"{fn.__name__}: {reason}")
-                return _copy.deepcopy(returns)
-            setattr(wrapper, attr, reason)
-            return wrapper
-        return decorate
-    marker.__name__ = marker.__qualname__ = attr
-    return marker
-
-
-platform_unsupported = _refusing_marker("platform_unsupported", FanslyUnsupported, log.info, "is a no-op")
-platform_blocked = _refusing_marker("platform_blocked", FanslyBlocked, log.warning, "is not wired yet")
-
-
-def platform_live_check(reason: str):
-    def decorate(fn):
-        @_functools.wraps(fn)
-        def wrapper(*args: Any, **kwargs: Any) -> Any:
-            _record_marker_call(fn.__name__)
-            return fn(*args, **kwargs)
-        wrapper.platform_live_check = reason
-        return wrapper
-    return decorate
+platform_unsupported = relay_shim.refusing_marker(
+    "platform_unsupported", lambda name, why: FanslyUnsupported(f"{name}: {why}"), log.info, "fansly", "is a no-op")
+platform_blocked = relay_shim.refusing_marker(
+    "platform_blocked", lambda name, why: FanslyBlocked(f"{name}: {why}"), log.warning, "fansly", "is not wired yet")
 
 
 # 1 USD == 1000 units, anchored on /orders/products wallet names ("$5 Wallet Balance" -> 5000): guessing cents undercharges PPVs 10x
@@ -2046,7 +1986,7 @@ class FanslyShimClient(VaultMixin, FanslyClient):
                                     "only one 50-row first page of a created list was observed",
                                     reason="platform_lacks:list_users_in")
         if lid not in self._account_list_ids():
-            raise ListGone(f"list {lid} is not on Fansly")
+            raise relay_shim.ListGone(f"list {lid} is not on Fansly")
         rows = self._request("GET", "/lists/itemsnew", params={"listId": lid, "limit": "50", "sortMode": "3"})
         if not isinstance(rows, list) or not all(
                 isinstance(r, dict) and r.get("type") == 1 and isinstance(r.get("id"), str) and r["id"].isdigit()
@@ -2071,7 +2011,7 @@ class FanslyShimClient(VaultMixin, FanslyClient):
             raise FanslyUnsupported(f"delete_list({lid!r}): platform_lacks:delete_list (not a Creator list)",
                                     reason="platform_lacks:delete_list")
         if lid not in self._account_list_ids():
-            raise ListGone(f"list {lid} is not on Fansly")
+            raise relay_shim.ListGone(f"list {lid} is not on Fansly")
         out = self._request("POST", "/lists/remove", json_body={"listId": lid})
         if out is not None:
             raise FanslyAPIError(f"POST /lists/remove answered {type(out).__name__}, not null")

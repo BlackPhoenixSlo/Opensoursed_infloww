@@ -34,7 +34,7 @@ import Link from "next/link";
 import { useReducer, useState } from "react";
 
 import { ROW, SwitchRow } from "@/components/automations/automationPage";
-import { FullAiModeControl } from "@/components/automations/FullAiModeControl";
+import { FullAiModeControl, useLiveTarget } from "@/components/automations/FullAiModeControl";
 import {
   captionLabel, chatSwitch, draftDiffLine, humanStyle, humanStylePatch, infoQuestionsLabel, layersOff, sellSwitches, speedLabel,
   styleLayers, gifPct, gifPctPatch, sellSwitchPatch, settingRows, toggleWriterPatch,
@@ -61,7 +61,7 @@ export function FullAiSettings({ state, cfg, accountId }: {
   state: TestChatState; cfg: FullAiConfigApi; accountId: string;
 }) {
   const [jsonOpen, setJsonOpen] = useState(false);
-  const platform = copyPlatformName(useAccountPlatform(accountId));
+  const { platform } = useLiveTarget(accountId);
   const draft = state.draft;
   const editable = canEdit(state);
   const off = !editable;

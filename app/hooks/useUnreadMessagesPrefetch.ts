@@ -9,6 +9,7 @@ import type { FanId } from "@/lib/fanId";
 import { onIdle, onUserInput, USER_INPUT_EVENTS } from "@/lib/idle";
 import type { OFChatItem, OFMessage } from "@/lib/relay";
 import { prefetchChatMessages } from "./useChatMessages";
+import { seedQueryOptions } from "./useChatMessagesLocal";
 
 export const UNREAD_PREFETCH_TIERS: readonly number[] = [3, 2, 2];
 export const UNREAD_WARM_REUSE_MS = 20_000;
@@ -91,6 +92,8 @@ export function useUnreadMessagesPrefetch(
     if (!ready) return;
     for (const w of latest.current.firstTier) {
       if (!claim(qc, tried.current, w)) continue;
+      // staleTime 0: a seed cached before this message arrived lacks it
+      void qc.prefetchQuery({ ...seedQueryOptions(w.aid, w.fid), staleTime: 0 });
       chain.current = chain.current.then(() => prefetchChatMessages(qc, w.aid, w.fid));
     }
   }, [ready, signature, qc]);

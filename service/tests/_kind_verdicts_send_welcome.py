@@ -3,13 +3,15 @@ from __future__ import annotations
 import contextlib
 import copy
 import json
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
+from uuid import uuid4
 from unittest.mock import patch
 
 import requests
 from stateful_fake import StatefulFansly
 
 from _kind_verdict_seeds import FAN, OFStandIn
+from fake_fanvue import _uuid
 
 OTHER_FAN = "900000000000000003"
 OTHER_PROFILE = ("ASSUMPTION: GET /account answers the second fan with the groups listing's account row "
@@ -22,6 +24,9 @@ VERDICTS = {
                                 "paid": "gated:platform_lacks:tagged_users"}},
     "onlyfans": {"send_welcome": {"run": "same", "follow": "same", "both": "same", "partial": "same",
                                   "toggle": "same", "paid": "same"}},
+    "fanvue": {"send_welcome": {"run": "same", "follow": "same", "both": "same", "partial": "same",
+                                "toggle": "gated:platform_lacks:my_settings",
+                                "paid": "gated:platform_lacks:tagged_users"}},
     "privacy": {"send_welcome": {"run": "gated:platform_lacks:send_message",
                                  "follow": "gated:platform_lacks:send_message",
                                  "both": "gated:platform_lacks:send_message",
@@ -39,6 +44,8 @@ _ONE_WELCOME = ("POST /account/900000000000000002/followers", "POST /message", "
                 "table:follow_log", "table:follow_ping_state", "table:messages", "table:welcome_sent")
 SAME_EFFECTS = {
     "fansly": {"send_welcome": dict.fromkeys(("run", "follow", "both", "partial"), _ONE_WELCOME)},
+    "fanvue": {"send_welcome": dict.fromkeys(("run", "follow", "both", "partial"), (
+        "POST /v1/chats/{uuid}/message", "table:chats", "table:fans", "table:messages", "table:welcome_sent"))},
     "onlyfans": {"send_welcome": dict.fromkeys(("run", "follow", "both", "partial", "paid"), (
         "follow_user", "send_message", "table:chats", "table:fans", "table:follow_log", "table:follow_ping_state",
         "table:messages", "table:welcome_sent")) | {"toggle": (
@@ -97,6 +104,27 @@ def _of_feed(*fans: str):
 
 
 WORLDS = {("send_welcome", "both"): _of_feed(FAN, FAN), ("send_welcome", "partial"): _of_feed(FAN, OTHER_FAN)}
+
+def _fanvue_notified(*codes: int):
+    def shape(fake, aid: str) -> None:
+        for code in codes:
+            for fan in fake.creators[aid].fans:
+                fake.add_notification(aid, str(uuid4()), datetime.now(timezone.utc), code, originator=fan)
+    return shape
+
+
+def _fanvue_partial(fake, aid: str) -> None:
+    other = _uuid(0xF, 0x903)
+    fake.add_fan(aid, other, "other", "Other")
+    now = datetime.now(timezone.utc)
+    for fan in fake.creators[aid].fans:
+        fake.add_notification(aid, str(uuid4()), now - timedelta(minutes=1) if fan == other else now, 10,
+                              originator=fan)
+
+
+FANVUE_FAKE_STATE = {("send_welcome", b): _fanvue_notified(10) for b in ("run", "toggle", "paid")} | {
+    ("send_welcome", b): _fanvue_notified(12, 10) for b in ("follow", "both")} | {
+    ("send_welcome", "partial"): _fanvue_partial}
 
 SEEDS: dict = {}
 

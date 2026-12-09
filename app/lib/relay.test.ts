@@ -4,9 +4,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   nextGen, API_KEY_ERROR_EVENT, ApiKeyError, RelayError, STALE_CELL_GEN_EVENT, chatListRetry, describeLoadError, isDeepRefused,
-  isRateLimited, isUnknownAccount, prefetchScreenBundle, relay, relayFile, request, resetCellGens,
+  isRateLimited, isUnknownAccount, prefetchScreenBundle, queryRetry, relay, relayFile, request, resetCellGens,
   type ApiKeyErrorPayload,
 } from "@/lib/relay";
+import { isPlatformLacks } from "@/lib/refusalDetail";
 import { resetInline, seedInline } from "@/lib/inlineBoot";
 import { ACTOR_RENEW_MS, resetActorRenewal } from "@/lib/actorRenew";
 import { BUNDLE_TIMEOUT_MS, resetScreenBundles, useScreen } from "@/lib/screenBundle";
@@ -19,7 +20,7 @@ const err = (m: string) => new Error(m);
 describe("describeLoadError", () => {
   it("reads the real 404 body a deleted fan produces", () => {
     const raw = 'upstream 404: {"error":{"code":0,"message":"User not found"}}';
-    const out = describeLoadError(err(raw), "This fan's OnlyFans account no longer exists.");
+    const out = describeLoadError(err(raw), { notFound: "This fan's OnlyFans account no longer exists." });
     expect(out).toBe("This fan's OnlyFans account no longer exists.");
     expect(out).not.toContain('{"error"');
     expect(out).not.toContain("upstream");
@@ -39,7 +40,7 @@ describe("describeLoadError", () => {
 
   it("never claims a transient failure is permanent", () => {
     for (const m of ["upstream timeout: x", "upstream 401: x", "upstream network: x"]) {
-      expect(describeLoadError(err(m), "GONE")).not.toBe("GONE");
+      expect(describeLoadError(err(m), { notFound: "GONE" })).not.toBe("GONE");
     }
   });
 
@@ -56,7 +57,7 @@ describe("describeLoadError", () => {
     ['upstream 500: {"error":{"code":0,"message":"Something broke"}}', "Couldn't refresh: Something broke"],
     ["upstream 4290: x", "Couldn't refresh: upstream 4290: x"],
   ])("%s -> %s (never the raw JSON)", (raw, want) => {
-    const out = describeLoadError(err(raw), "GONE");
+    const out = describeLoadError(err(raw), { notFound: "GONE" });
     expect(out).toBe(want);
     expect(out).not.toContain("{");
   });
@@ -110,6 +111,78 @@ describe("parseResponse › API-key errors", () => {
     expect(err.payload).toEqual(KEY_PAYLOAD);
     expect(err.message).toBe(KEY_PAYLOAD.message);
     expect(seen).toEqual([KEY_PAYLOAD]);
+  });
+
+  it("reads a Fanvue dead grant's reauth_required as the server's message, else Reconnect {Platform}", async () => {
+    answer(502, { detail: { error: "reauth_required", message: "Reconnect Fanvue" } });
+    const err = await relay.get("/api/of/v2/chats?limit=10").catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(RelayError);
+    expect(describeLoadError(err as RelayError, { platformLabel: "Fanvue" })).toBe("Reconnect Fanvue");
+    expect(describeLoadError(err as RelayError)).toBe("Reconnect Fanvue");
+    answer(502, { detail: { error: "reauth_required" } });
+    const bare = await relay.get("/api/of/v2/chats?limit=10").catch((e: unknown) => e);
+    expect(describeLoadError(bare as RelayError, { notFound: "GONE", platformLabel: "Fanvue" })).toBe("Reconnect Fanvue");
+    expect(describeLoadError(bare as RelayError)).toBe("Reconnect OnlyFans");
+  });
+
+  it("names the Platform in the load errors, OnlyFans when none is given", async () => {
+    answer(503, { detail: { upstream_status: 429, upstream_body: "rate_limited" } });
+    const busy = await relay.get("/api/of/v2/chats?limit=10").catch((e: unknown) => e) as RelayError;
+    expect(describeLoadError(busy, { platformLabel: "Fanvue" })).toBe("Fanvue is busy. Try again shortly.");
+    expect(describeLoadError(busy)).toBe("OnlyFans is busy. Try again shortly.");
+    answer(404, { detail: { upstream_status: 404, upstream_body: "unknown_alias" } });
+    const gone = await relay.get("/api/of/v2/chats/1/messages").catch((e: unknown) => e) as RelayError;
+    expect(describeLoadError(gone, { platformLabel: "Fanvue" })).toBe("Fanvue no longer has this.");
+    expect(describeLoadError(gone)).toBe("OnlyFans no longer has this.");
+    expect(describeLoadError(err("upstream 401: x"), { platformLabel: "Fanvue" })).toBe("This account's Fanvue session expired.");
+    expect(describeLoadError(err("upstream timeout: x"), { platformLabel: "Fanvue" })).toBe("Fanvue timed out.");
+    expect(describeLoadError(err("upstream 401: x"), { platform: "fanvue" })).toBe("This account's Fanvue session expired.");
+    expect(describeLoadError(err("upstream timeout: x"), { platform: "fansly" })).toBe("Fansly timed out.");
+  });
+
+  it("reads a 501 as the refusal text for the Creator's Platform, in both body forms", async () => {
+    answer(501, { detail: "platform_lacks:pin_message" });
+    const lacks = await relay.get("/api/of/v2/chats/1/pinned").catch((e: unknown) => e) as RelayError;
+    expect(describeLoadError(lacks, { platform: "fanvue" })).toBe("Fanvue has no message pinning");
+    expect(describeLoadError(lacks)).toBe("Couldn't refresh: platform_lacks:pin_message");
+    expect(describeLoadError(lacks, { platform: "onlyfans" })).toBe("Couldn't refresh: platform_lacks:pin_message");
+    answer(501, { ok: false, error: "fanvue", detail: "platform_lacks:made_up_method" });
+    const shim = await relay.get("/api/of/v2/chats?limit=10").catch((e: unknown) => e) as RelayError;
+    expect(describeLoadError(shim, { platform: "fanvue" })).toBe("made up method: not on Fanvue");
+    answer(501, { detail: "chat search: not on this platform" });
+    const prose = await relay.get("/api/of/v2/chats/1/search").catch((e: unknown) => e) as RelayError;
+    expect(describeLoadError(prose, { platform: "fanvue", notFound: "GONE" })).toBe("chat search: not on Fanvue");
+    expect(describeLoadError(prose)).toBe("Couldn't refresh: chat search: not on this platform");
+    answer(501, { detail: { blocked_reason: "Fanvue has no message pinning", error: "platform_lacks" } });
+    const blocked = await relay.get("/api/of/v2/chats/1/pinned").catch((e: unknown) => e) as RelayError;
+    expect(describeLoadError(blocked, { platform: "fanvue" })).toBe("Fanvue has no message pinning");
+    answer(501, null);
+    const bare = await relay.get("/api/of/v2/chats/1/pinned").catch((e: unknown) => e) as RelayError;
+    expect(describeLoadError(bare, { platform: "fanvue" })).toMatch(/^Couldn't refresh: /);
+  });
+
+  it("names the Platform on a generic upstream 5xx for non-OnlyFans Creators; OnlyFans copy unchanged", () => {
+    expect(describeLoadError(err("upstream 500: upstream_error"), { platform: "fanvue" })).toBe("Fanvue had a problem loading this. Try again shortly.");
+    expect(describeLoadError(err("upstream 503: unavailable"), { platform: "fansly" })).toBe("Fansly had a problem loading this. Try again shortly.");
+    expect(describeLoadError(err("upstream 500: upstream_error"))).toBe("Couldn't refresh: upstream 500: upstream_error");
+    expect(describeLoadError(err("upstream 500: upstream_error"), { platform: "onlyfans" })).toBe("Couldn't refresh: upstream 500: upstream_error");
+  });
+
+  it("reads Fanvue's Insufficient scopes prose as Reconnect {Platform}, never a session expiry", () => {
+    expect(describeLoadError(err("upstream 403: Insufficient scopes"), { platform: "fanvue" })).toBe("Reconnect Fanvue");
+    expect(describeLoadError(err("upstream 403: Insufficient scopes"))).toBe("This account's OnlyFans session expired.");
+    expect(describeLoadError(err("upstream 403: Insufficient scopes"), { platform: "onlyfans" })).toBe("This account's OnlyFans session expired.");
+    expect(describeLoadError(err("upstream 403: Access denied"))).toBe("This account's OnlyFans session expired.");
+  });
+
+  it.each<[string, unknown, boolean]>([
+    ["501 refusal", new RelayError(501, { detail: "platform_lacks:search_chat" }, "platform_lacks:search_chat"), true],
+    ["501 prose", new RelayError(501, { detail: "x: not on this platform" }, "x: not on this platform"), true],
+    ["platform_lacks detail on a 4xx", new RelayError(422, { detail: "platform_lacks:locked_text" }, "platform_lacks:locked_text"), true],
+    ["other 502", new RelayError(502, {}), false],
+    ["plain Error", err("platform_lacks:x"), false],
+  ])("isPlatformLacks: %s → %s", (_n, e, want) => {
+    expect(isPlatformLacks(e)).toBe(want);
   });
 
   it("leaves every other error a plain RelayError, with no toast", async () => {
@@ -307,10 +380,22 @@ describe("chat-list caller and intent", () => {
     ["other error, second failure", new RelayError(502, {}), 1, false, false],
     ["unknown account", new RelayError(404, { detail: { error: "unknown_account", message: "Unknown account_id '1'" } }), 0, false, false],
     ["other 404", new RelayError(404, { detail: "Not Found" }), 0, false, true],
+    ["501 platform refusal, first failure", new RelayError(501, { detail: "platform_lacks:x" }, "platform_lacks:x"), 0, false, false],
+    ["body-less 501, first failure", new RelayError(501, null), 0, false, false],
   ])("%s: deep refused %s, retried %s", (name, e, failures, deep, retried) => {
     expect(isDeepRefused(e)).toBe(deep);
     expect(isUnknownAccount(e)).toBe(name === "unknown account");
     expect(chatListRetry(failures, e)).toBe(retried);
+  });
+
+  it.each<[string, unknown, number, boolean]>([
+    ["Fanvue not_built 501 (users/list)", new RelayError(501, { detail: "not_built:list_users" }, "not_built:list_users"), 0, false],
+    ["platform_lacks refusal", new RelayError(400, { detail: "platform_lacks:x" }, "platform_lacks:x"), 0, false],
+    ["503 bad_session, first failure", new RelayError(503, { detail: { error: "bad_session" } }), 0, true],
+    ["503 bad_session, second failure", new RelayError(503, { detail: { error: "bad_session" } }), 1, false],
+    ["network error, first failure", new Error("network"), 0, true],
+  ])("default query retry: %s -> retried %s", (_name, e, failures, retried) => {
+    expect(queryRetry(failures, e)).toBe(retried);
   });
 });
 

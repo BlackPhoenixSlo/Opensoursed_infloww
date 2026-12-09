@@ -13,6 +13,7 @@ from auth import assert_account_owned, clamp_account_filter
 from automation_catalog import (  # noqa: F401
     _CATALOG, _CREATE_PAYLOAD, _WIDGET_FOR_TYPE, _decorate_knob, _kind_catalog,
 )
+import platforms
 from automation_registry import canonical_kind, is_registered, kind_family
 from db.engine import get_session
 from db.models import AutomationRule, AutomationRun, Message, ScheduledJob
@@ -455,6 +456,15 @@ def _refuse_config_route_kind(kind: str, *, turning_off: bool = False) -> None:
         raise HTTPException(409, "full_ai_chat is set at /admin/full-ai/mode")
 
 
+_SCREEN_HELD_KINDS = frozenset({"mass_premade", *platforms.WALL_KIND_NEEDS})
+
+
+def _refuse_platform_lack(account_id: str, kind: str) -> None:
+    if platforms.for_account(account_id).allowlists_kinds and (
+            reason := platforms.sweep_refusal(account_id, kind)):
+        raise HTTPException(501, reason)
+
+
 @router.post("/admin/automation-rules/switch")
 async def switch_kind(body: KindSwitch = Body(...)) -> dict[str, Any]:
     """Turn an automation KIND on or off for an account, in one write.
@@ -470,6 +480,8 @@ async def switch_kind(body: KindSwitch = Body(...)) -> dict[str, Any]:
     if not is_registered(kind):
         raise HTTPException(422, f"unknown automation kind {body.kind!r}")
     await require_opt_in_kind(kind, body.account_id)
+    if body.enable:
+        _refuse_platform_lack(body.account_id, kind)
     _refuse_config_route_kind(kind, turning_off=not body.enable)
     async with get_session() as s:
         action = await ensure_kind_rule(s, body.account_id, kind, enable=body.enable)
@@ -487,6 +499,8 @@ async def create_rule(body: RuleCreate = Body(...)) -> dict[str, Any]:
     if not is_registered(kind):
         raise HTTPException(422, f"unknown automation kind {body.kind!r}")
     await require_opt_in_kind(kind, body.account_id)
+    if body.is_enabled or kind in _SCREEN_HELD_KINDS:
+        _refuse_platform_lack(body.account_id, kind)
     _refuse_config_route_kind(kind)
     trigger = (_validate_trigger(body.trigger) if body.trigger is not None
                else {"every_seconds": _validate_every(body.every_seconds)})
@@ -528,6 +542,8 @@ async def _load_owned(s, rule_id: int) -> AutomationRule:
 async def update_rule(rule_id: int, body: RulePatch = Body(...)) -> dict[str, Any]:
     async with get_session() as s:
         rule = await _load_owned(s, rule_id)
+        if body.is_enabled and not rule.is_enabled:
+            _refuse_platform_lack(rule.account_id, rule.kind)
         _refuse_config_route_kind(rule.kind, turning_off=body.is_enabled is False and all(
             getattr(body, f) is None for f in RulePatch.model_fields if f != "is_enabled"))
         if body.name is not None:
@@ -582,6 +598,7 @@ async def run_now(rule_id: int, request: Request) -> dict[str, Any]:
     async with get_session() as s:
         rule = await _load_owned(s, rule_id)
         account_id, kind = rule.account_id, canonical_kind(rule.kind)
+        _refuse_platform_lack(account_id, kind)
         payload = _payload_of(rule)
 
     job_id = await enqueue_job(account_id, kind, payload=payload, rule_id=rule_id,
@@ -622,6 +639,7 @@ async def enqueue_one_shot(
     kind = canonical_kind(body.kind)
     if not is_registered(kind):
         raise HTTPException(422, f"unknown automation kind {body.kind!r}")
+    _refuse_platform_lack(body.account_id, kind)
     await require_opt_in_kind(kind, body.account_id)
     payload = _validate_payload_for_kind(kind, body.payload)
     employee_id = await _acting_employee(request, body.account_id)

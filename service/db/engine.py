@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import AsyncIterator
 
 from dotenv import load_dotenv
-from sqlalchemy import create_engine, event
+from sqlalchemy import Engine, create_engine, event
 from sqlalchemy import exc as sqla_exc
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
@@ -127,6 +127,19 @@ def _set_sqlite_pragmas(dbapi_conn, _connection_record) -> None:
     cur.execute("PRAGMA mmap_size=268435456")
     cur.execute("PRAGMA temp_store=MEMORY")
     cur.close()
+
+
+def null_pool_sync_engine() -> Engine:
+    from sqlalchemy import create_engine
+    from sqlalchemy.pool import NullPool
+
+    sync_url = sync_database_url()
+    sqlite = sync_url.startswith("sqlite")
+    made = create_engine(sync_url, poolclass=NullPool,
+                         connect_args={"check_same_thread": False} if sqlite else {})
+    if sqlite:
+        event.listen(made, "connect", _set_sqlite_pragmas)
+    return made
 
 
 def _make_engine(url: str, pooled: bool) -> AsyncEngine:

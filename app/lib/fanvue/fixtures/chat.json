@@ -1,0 +1,20 @@
+{
+  "withUser": {
+    "id": 700000000000001,
+    "name": "Marcus D.",
+    "username": "marcus_tx",
+    "avatar": "https://demo-assets.invalid/avatars/fan-07.jpg",
+    "isOnline": true
+  },
+  "lastMessage": {
+    "id": 1794741780974777,
+    "text": "ok that sunset set was unreal, any more from that day?",
+    "fromUser": {
+      "id": 700000000000001
+    },
+    "createdAt": "2026-11-15T11:23:00.974Z",
+    "mediaCount": 0
+  },
+  "hasUnreadMessages": true,
+  "unreadMessagesCount": 1
+}

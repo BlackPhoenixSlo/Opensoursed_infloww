@@ -18,6 +18,7 @@ vi.mock("@/hooks/useAccounts", async (importOriginal) => {
 import ReadyMadePanel from "@/components/automations/ReadyMadePanel";
 import { fullAiConfigKey } from "@/hooks/useFullAiConfig";
 import { relay, RelayError } from "@/lib/relay";
+import { chatterAccountsQuery } from "@/lib/chatterAccounts";
 import { makeTestQueryClient, renderWithProviders } from "@/test-utils";
 import { AgentBridgeProvider, createAgentBridge } from "./agentBridge";
 import type { DoDraft, MassPremadeSlots } from "./doFlows";
@@ -59,7 +60,9 @@ afterEach(() => {
 
 describe("useDoRunner under StrictMode", () => {
   it.each(["start", "skipAnimation"] as const)("%s: fills the real editor and saves it OFF despite registration churn", async (type) => {
-    renderWithProviders(<StrictMode><Harness /></StrictMode>);
+    const client = makeTestQueryClient();
+    client.setQueryData(chatterAccountsQuery.queryKey, [{ account_id: "acc-a", nickname: "Creator A", platform: "onlyfans" }]);
+    renderWithProviders(<StrictMode><Harness /></StrictMode>, client);
     await waitFor(() => expect(document.getElementById("rm-mass_premade-new")).toBeTruthy());
     act(() => probe.send({ type }));
     await waitFor(() => expect(probe.run.phase).not.toBe("running"), { timeout: 15_000 });

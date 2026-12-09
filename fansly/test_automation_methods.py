@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import sys
 
+import _service_path  # noqa: F401
 from fansly_client import FanslyAPIError, FanslySession
 from fansly_shim import FanslyShimClient, FanslyUnsupported
 

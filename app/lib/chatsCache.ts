@@ -124,6 +124,7 @@ export interface SentMessage {
   text: string;
   mediaCount: number;
   price: number;
+  tempId?: number;
 }
 
 function repliedRow(target: OFChatItem, msg: SentMessage, id: number | string, createdAt: string): OFChatItem {
@@ -139,8 +140,28 @@ function repliedRow(target: OFChatItem, msg: SentMessage, id: number | string, c
       mediaCount: msg.mediaCount,
       isFree: msg.price === 0,
       price: msg.price,
+      ...(msg.tempId != null ? { _tempId: msg.tempId, _sendState: "pending" as const } : {}),
     },
   };
+}
+
+export function settleSentRow(
+  data: ChatPages, accountId: string, fanId: FanId, tempId: number, outcome: "failed" | { id: number | string | null },
+): ChatPages {
+  const isRow = fanRowMatcher(accountId, fanId);
+  let changed = false;
+  const pages = data.pages.map((p) => {
+    const rows = p.rows.map((r) => {
+      const lm = r.lastMessage;
+      if (!isRow(r) || !lm || lm._tempId !== tempId) return r;
+      changed = true;
+      if (outcome === "failed") return { ...r, lastMessage: { ...lm, _sendState: "failed" as const } };
+      const { _tempId: _t, _sendState: _s, ...rest } = lm;
+      return { ...r, lastMessage: outcome.id == null ? rest : { ...rest, id: outcome.id as number } };
+    });
+    return rows.some((r, i) => r !== p.rows[i]) ? { ...p, rows } : p;
+  });
+  return changed ? { ...data, pages } : data;
 }
 
 export function bumpAfterSend(

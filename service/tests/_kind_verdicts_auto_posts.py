@@ -3,6 +3,9 @@ from __future__ import annotations
 VERDICTS = {
     "fansly": {"auto_posts": {"run": "same", "media": "gated:platform_lacks:create_post:media"}},
     "onlyfans": {"auto_posts": {"run": "same", "media": "same"}},
+    "fanvue": {
+        "auto_posts": {"run": "gated:platform_lacks:create_post", "media": "gated:platform_lacks:create_post"},
+    },
     "privacy": {"auto_posts": {"run": "gated:platform_lacks:create_post", "media": "gated:platform_lacks:create_post"}},
 }
 

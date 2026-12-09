@@ -13,11 +13,18 @@ vi.mock("@/hooks/useAccounts", async (importOriginal) => {
   const mod = await importOriginal<typeof import("@/hooks/useAccounts")>();
   return { ...mod, useActiveAccounts: () => accounts.list, useAccounts: () => ({ isLoading: false }) };
 });
+const rowLoading = vi.hoisted(() => ({ on: false }));
+vi.mock("@/hooks/useAccountRow", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/hooks/useAccountRow")>();
+  const useAccountRow = (id: string | null) => (rowLoading.on ? undefined : id ? accounts.list.find((a) => a.id === id) ?? null : null);
+  return { ...actual, useAccountRow, useAccountCan: (id: string | null, cap: never) => actual.rowCan(useAccountRow(id) as never, cap) };
+});
 
 import ReadyMadePanel from "@/components/automations/ReadyMadePanel";
 import { resetCellFlagForTests } from "@/lib/cellFlag";
 import { relay } from "@/lib/relay";
 import { renderWithProviders } from "@/test-utils";
+import { CAPS_PENDING_REASON } from "@/lib/capabilityPresentation";
 
 const get = relay.get as unknown as Mock;
 const del = relay.delete as unknown as Mock;
@@ -176,5 +183,83 @@ describe("Auto Post (ReadyMadePanel only=auto_posts)", () => {
     expect(screen.getByRole("link", { name: "Connect a creator" })).toHaveAttribute("href", "/creators");
     expect(screen.getByRole("button", { name: "New auto post" })).toBeDisabled();
     expect(screen.queryByRole("table")).toBeNull();
+  });
+});
+
+describe("Auto Post on a Creator that can't post", () => {
+  const post = () => relay.post as unknown as Mock;
+  const FV = "Not yet checked on Fanvue";
+
+  it("Fanvue: New, Run now and turning a rule on grey with the reason and fire nothing; turning one off still works", async () => {
+    accounts.list = [{ id: "acc-a", nickname: "Creator A", has_session: true, platform: "fanvue" } as typeof accounts.list[0]];
+    renderWithProviders(<ReadyMadePanel only="auto_posts" />);
+    await screen.findByText("Morning feed");
+    const add = screen.getByRole("button", { name: "New auto post" });
+    expect(add).toHaveAttribute("aria-disabled", "true");
+    expect(add).toHaveAttribute("title", FV);
+    expect(add).toHaveAttribute("data-oi-reason", "not_built:posts");
+    fireEvent.click(add);
+    expect(screen.getByRole("status")).toHaveTextContent(FV);
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    for (const run of screen.getAllByRole("button", { name: "Run now" })) {
+      expect(run).toHaveAttribute("aria-disabled", "true");
+      expect(run).toHaveAttribute("title", FV);
+      expect(run).toHaveAttribute("data-oi-reason", "not_built:posts");
+      fireEvent.click(run);
+      expect(screen.getByRole("status")).toHaveTextContent(FV);
+    }
+    const off = screen.getByRole("switch", { name: "Enabled: Night feed" });
+    expect(off).toHaveAttribute("aria-disabled", "true");
+    expect(off).toHaveAttribute("title", FV);
+    expect(off).toHaveAttribute("data-oi-reason", "not_built:posts");
+    fireEvent.click(off);
+    expect(post()).not.toHaveBeenCalled();
+    expect(patch).not.toHaveBeenCalled();
+
+    const on = screen.getByRole("switch", { name: "Enabled: Morning feed" });
+    expect(on).not.toBeDisabled();
+    expect(on).not.toHaveAttribute("aria-disabled");
+    expect(on).not.toHaveAttribute("title");
+    fireEvent.click(on);
+    await waitFor(() => expect(patch).toHaveBeenCalledTimes(1));
+    expect(patch.mock.calls[0][1]).toEqual({ is_enabled: false });
+  });
+
+  it("Fanvue: the editor's Enabled switch can't turn a paused rule on", async () => {
+    accounts.list = [{ id: "acc-a", nickname: "Creator A", has_session: true, platform: "fanvue" } as typeof accounts.list[0]];
+    renderWithProviders(<ReadyMadePanel only="auto_posts" />);
+    await screen.findByText("Night feed");
+    fireEvent.click(within(screen.getByText("Night feed").closest("tr")!).getByRole("button", { name: "Edit" }));
+    const sw = within(screen.getByRole("dialog")).getByRole("switch", { name: "Enabled" });
+    expect(sw).toHaveAttribute("aria-disabled", "true");
+    expect(sw).toHaveAttribute("title", FV);
+    fireEvent.click(sw);
+    expect(sw).toHaveAttribute("aria-checked", "false");
+  });
+
+  it("while the Creator's platform loads, New, Run now and turning a rule on hold with the pending reason", async () => {
+    rowLoading.on = true;
+    try {
+      renderWithProviders(<ReadyMadePanel only="auto_posts" />);
+      await screen.findByText("Morning feed");
+      const add = screen.getByRole("button", { name: "New auto post" });
+      expect(add).toHaveAttribute("aria-disabled", "true");
+      expect(add).toHaveAttribute("title", CAPS_PENDING_REASON);
+      for (const run of screen.getAllByRole("button", { name: "Run now" })) expect(run).toHaveAttribute("aria-disabled", "true");
+      expect(screen.getByRole("switch", { name: "Enabled: Night feed" })).toHaveAttribute("aria-disabled", "true");
+    } finally {
+      rowLoading.on = false;
+    }
+  });
+
+  it.each(["fansly", "onlyfans"])("%s: New, Run now and the switches stay live", async (platform) => {
+    accounts.list = [{ id: "acc-a", nickname: "Creator A", has_session: true, platform } as typeof accounts.list[0]];
+    renderWithProviders(<ReadyMadePanel only="auto_posts" />);
+    await screen.findByText("Morning feed");
+    expect(screen.getByRole("button", { name: "New auto post" })).not.toBeDisabled();
+    for (const run of screen.getAllByRole("button", { name: "Run now" })) expect(run).not.toBeDisabled();
+    expect(screen.getByRole("switch", { name: "Enabled: Night feed" })).not.toBeDisabled();
+    expect(screen.getByRole("button", { name: "New auto post" })).not.toHaveAttribute("title");
   });
 });

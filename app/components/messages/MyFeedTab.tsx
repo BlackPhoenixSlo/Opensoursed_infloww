@@ -12,6 +12,8 @@ import InfiniteListFooter from "@/components/messages/InfiniteListFooter";
 import ModelSelect, { usePickedModel } from "@/components/messages/ModelSelect";
 import { PostComposer } from "@/components/compose/PostComposer";
 import { useMyFeed, type FeedMediaType, type OFPost } from "@/hooks/usePosts";
+import { useCapability } from "@/hooks/useCan";
+import { refusalOf } from "@/lib/capabilityPresentation";
 import { relay } from "@/lib/relay";
 import { TableSkeleton } from "@/components/ui/Skeleton";
 
@@ -32,6 +34,7 @@ export default function MyFeedTab() {
   const [type, setType] = useState<FeedMediaType>("all");
   const [newPostOpen, setNewPostOpen] = useState(false);
   const [editingPost, setEditingPost] = useState<OFPost | null>(null);
+  const postsOff = refusalOf(useCapability(accountId, "posts"));
 
   const q = useMyFeed(accountId, type);
   const posts = useMemo(
@@ -95,7 +98,10 @@ export default function MyFeedTab() {
           >
             {q.isFetching ? "Loading…" : "Refresh"}
           </IfButton>
-          <IfButton variant="primary" icon={Plus} onClick={() => setNewPostOpen(true)}>
+          <IfButton
+            variant="primary" icon={Plus} onClick={() => setNewPostOpen(true)}
+            disabled={!!postsOff} title={postsOff ?? undefined}
+          >
             New post
           </IfButton>
         </div>
@@ -135,6 +141,7 @@ export default function MyFeedTab() {
               onDelete={(id) => del.mutate(id)}
               deleting={del.isPending && del.variables === p.id}
               onEdit={(post) => setEditingPost(post)}
+              editOff={postsOff}
               onTogglePin={(post) => pin.mutate(post)}
               pinning={pin.isPending && pin.variables?.id === p.id}
             />

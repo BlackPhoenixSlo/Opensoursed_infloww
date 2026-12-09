@@ -144,7 +144,8 @@ describe("Full AI Chat page", () => {
     expect(modeButton("Off").disabled).toBe(true);
     await act(async () => { fireEvent.click(modeButton("Live")); });
     const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByText("Replies will be sent to fans on OnlyFans.")).toBeTruthy();
+    expect(within(dialog).getByText("Go Live on Creator A?")).toBeTruthy();
+    expect(within(dialog).getByText("Replies will be sent to Creator A's fans on OnlyFans.")).toBeTruthy();
     await act(async () => { fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" })); });
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(modePuts()).toEqual([]);
@@ -156,6 +157,20 @@ describe("Full AI Chat page", () => {
     await waitFor(() => expect(modeNow()).toBe("Live"));
     expect(modeButton("Live").getAttribute("aria-pressed")).toBe("true");
     expect(relayPost).not.toHaveBeenCalled();
+  });
+
+  it("names the picked creator and its platform before going Live", async () => {
+    accounts.list = [{ id: "acc-a", nickname: "Creator A", has_session: true },
+      { id: "fv-1", nickname: "Nova", platform: "fanvue", has_session: true }] as typeof accounts.list;
+    window.history.replaceState(null, "", "/full-ai-chatter?creator=fv-1");
+    mount([]);
+    await waitFor(() => expect(modeButton("Live").disabled).toBe(false));
+    expect(screen.getByText("Live: replies to the fans on its Fans list on Fanvue. Off: sends nothing.")).toBeTruthy();
+    await act(async () => { fireEvent.click(modeButton("Live")); });
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("Go Live on Nova?")).toBeTruthy();
+    expect(within(dialog).getByText("Replies will be sent to Nova's fans on Fanvue.")).toBeTruthy();
+    window.history.replaceState(null, "", "/");
   });
 
   it("reads a legacy rule as Shadow (records only); Off writes off with no confirm", async () => {

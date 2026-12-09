@@ -6,7 +6,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useScope } from "@/contexts/ScopeContext";
 import { relay, type RelayContext } from "@/lib/relay";
-import { fanIdFromParam, sameUserId, type FanId } from "@/lib/fanId";
+import { fanIdFromParam, unconfirmedIds, type FanId } from "@/lib/fanId";
 import { mirrorQuery, rowsOf } from "@/lib/ofMirrorData";
 import { USER_LISTS, usersListPath } from "@/lib/ofMirrorDataQueries";
 import { FANS_EXPIRED, LIST_POSTS, LIST_TABS, usersLabel } from "@/lib/ofMirrorDataLists";
@@ -520,9 +520,8 @@ export async function addListUsers(id: string, names: string[], ctx: RelayContex
     return fid;
   });
   const out = await relay.post<Record<string, FanId[]>>("/api/of/v2/lists/users", { [id]: ids }, ctx);
-  const now = out?.[id] ?? [];
   // OF's own check: every id sent comes back under the list's key.
-  if (!ids.every((u) => now.some((e) => sameUserId(e, u)))) throw new Error("OnlyFans did not add every user");
+  if ((unconfirmedIds(out, id, ids) ?? ids).length > 0) throw new Error("OnlyFans did not add every user");
   return ids.length;
 }
 

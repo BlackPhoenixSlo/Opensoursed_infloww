@@ -33,7 +33,8 @@ from automations import auto_follow, lifecycle_messages as lm, smart_list_sync a
 from db.engine import get_session  # noqa: E402
 from db.models import Account, AutomationRun, Fan, SmartList, SubscriberSnapshot, User, UserAccount  # noqa: E402
 import fansly_backend  # noqa: E402
-from fansly_shim import FanslyShimClient, platform_live_check, platform_unsupported  # noqa: E402
+from fansly_shim import FanslyShimClient, platform_unsupported  # noqa: E402
+from relay_shim import platform_live_check  # noqa: E402
 
 http = _harness.make_client()
 
@@ -132,10 +133,10 @@ def _refusals():
     real = side_effect_gate.raise_if_refused
     seen: list[str] = []
 
-    def spy(reason, what):
+    def spy(reason, what, **kw):
         if reason is not None:
             seen.append(reason)
-        real(reason, what)
+        real(reason, what, **kw)
 
     with patch.object(side_effect_gate, "raise_if_refused", spy), \
             patch.object(smart_lists_api, "raise_if_refused", spy):
@@ -223,13 +224,13 @@ class _UnsupportedShim(_Shim):
         raise AssertionError("refused delete_list ran")
 
 
-def case_route_on_a_platform_whose_delete_is_not_a_live_check_refuses_with_its_marker_reason():
+def case_route_on_a_platform_whose_delete_is_not_a_live_check_refuses_with_its_lacks_reason():
     shim = _UnsupportedShim([PROOF])
     with patch.object(fansly_backend, "Shim", _UnsupportedShim), _grant(PROOF_GRANT), \
             _clients(shim) as made, _refusals() as seen:
         r = _route(FANSLY_AID)
     assert r.status_code == 501 and r.json()["detail"] == "delete list: not on this platform", r.text
-    assert seen == ["no list delete here"] and made == ["route"] and shim.calls == [], (seen, made, shim.calls)
+    assert seen == ["platform_lacks:delete_list"] and made == ["route"] and shim.calls == [], (seen, made, shim.calls)
 
 
 async def _smart_list(aid: str, *, state: str | None = None, of_list_id=int(LIST)) -> int:

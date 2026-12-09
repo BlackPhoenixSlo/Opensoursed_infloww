@@ -15,7 +15,7 @@ import { SEND_TRANSLATE_TIMEOUT_MS } from "./outboundSend";
 export type ThreadTranslations = Record<"left" | "right", Map<string, BubbleTranslation | null>>;
 
 export function useThreadTranslations(
-  messages: OFMessage[], ownerUserId: number | null, enabled: boolean,
+  messages: OFMessage[], ownerUserId: number | string | null, enabled: boolean,
   accountId: string | null, fanId: FanId | null, hint: string | null, target: string,
 ): ThreadTranslations {
   const texts = useMemo(() => {
@@ -33,7 +33,7 @@ export function useThreadTranslations(
 }
 
 export function useDetectedFanLanguage(
-  messages: OFMessage[], ownerUserId: number | null, accountId: string, fanId: FanId,
+  messages: OFMessage[], ownerUserId: number | string | null, accountId: string, fanId: FanId,
 ) {
   const { on: reading } = useEffectiveTranslateMode(accountId);
   const [sendTranslated] = useSendTranslated(accountId);

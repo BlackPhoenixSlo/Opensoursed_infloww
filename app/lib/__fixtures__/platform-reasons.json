@@ -1,0 +1,831 @@
+{
+  "broadcast": {
+    "fansly": [
+      "platform_lacks:schedule_mass_message:audience_lists",
+      "platform_lacks:schedule_mass_message:autofence",
+      "platform_lacks:schedule_mass_message:exclude_lists",
+      "platform_lacks:schedule_mass_message:extras",
+      "platform_lacks:schedule_mass_message:filters",
+      "platform_lacks:schedule_mass_message:funnel",
+      "platform_lacks:schedule_mass_message:media",
+      "platform_lacks:schedule_mass_message:recipients",
+      "platform_lacks:schedule_mass_message:save_for_later",
+      "platform_lacks:schedule_mass_message:scheduled_date",
+      "platform_lacks:send_mass_message:audience_lists",
+      "platform_lacks:send_mass_message:autofence",
+      "platform_lacks:send_mass_message:exclude_lists",
+      "platform_lacks:send_mass_message:extras",
+      "platform_lacks:send_mass_message:filters",
+      "platform_lacks:send_mass_message:funnel",
+      "platform_lacks:send_mass_message:media",
+      "platform_lacks:send_mass_message:recipients",
+      "platform_lacks:unsend_mass_message"
+    ],
+    "fanvue": [
+      "platform_lacks:schedule_mass_message:audience_lists",
+      "platform_lacks:schedule_mass_message:autofence",
+      "platform_lacks:schedule_mass_message:extras",
+      "platform_lacks:schedule_mass_message:filters",
+      "platform_lacks:schedule_mass_message:funnel",
+      "platform_lacks:schedule_mass_message:recipients",
+      "platform_lacks:schedule_mass_message:save_for_later",
+      "platform_lacks:schedule_mass_message:scheduled_date",
+      "platform_lacks:send_mass_message:audience_lists",
+      "platform_lacks:send_mass_message:autofence",
+      "platform_lacks:send_mass_message:extras",
+      "platform_lacks:send_mass_message:filters",
+      "platform_lacks:send_mass_message:funnel",
+      "platform_lacks:send_mass_message:media",
+      "platform_lacks:send_mass_message:recipients"
+    ],
+    "privacy": [
+      "platform_lacks:schedule_mass_message:audience_lists",
+      "platform_lacks:schedule_mass_message:autofence",
+      "platform_lacks:schedule_mass_message:exclude_lists",
+      "platform_lacks:schedule_mass_message:extras",
+      "platform_lacks:schedule_mass_message:filters",
+      "platform_lacks:schedule_mass_message:funnel",
+      "platform_lacks:schedule_mass_message:media",
+      "platform_lacks:schedule_mass_message:recipients",
+      "platform_lacks:schedule_mass_message:save_for_later",
+      "platform_lacks:schedule_mass_message:scheduled_date",
+      "platform_lacks:send_mass_message:audience_lists",
+      "platform_lacks:send_mass_message:autofence",
+      "platform_lacks:send_mass_message:exclude_lists",
+      "platform_lacks:send_mass_message:extras",
+      "platform_lacks:send_mass_message:filters",
+      "platform_lacks:send_mass_message:funnel",
+      "platform_lacks:send_mass_message:media",
+      "platform_lacks:send_mass_message:recipients",
+      "platform_lacks:unsend_mass_message"
+    ]
+  },
+  "map": {
+    "accept_consent": [
+      "accept_consent"
+    ],
+    "block": [
+      "block_user",
+      "unblock_user"
+    ],
+    "chat_media": [
+      "chat_media"
+    ],
+    "chat_search": [
+      "search_chat"
+    ],
+    "delete_chat": [
+      "delete_chat",
+      "hide_chat"
+    ],
+    "discount": [
+      "set_subscription_discount"
+    ],
+    "fan_activity": [
+      "transactions"
+    ],
+    "fan_profile": [
+      "get_user"
+    ],
+    "follow": [
+      "follow_user",
+      "unfollow_user"
+    ],
+    "gif_search": [
+      "gif_search",
+      "gif_trending"
+    ],
+    "like_message": [
+      "like_message"
+    ],
+    "locked_text": [
+      "locked_text"
+    ],
+    "mark_read": [
+      "mark_chat_read"
+    ],
+    "mark_unread": [
+      "mark_chat_unread"
+    ],
+    "mass_history": [
+      "mass_message_history",
+      "engagement_messages"
+    ],
+    "mass_message": [
+      "send_mass_message",
+      "mass_message_history",
+      "unsend_mass_message"
+    ],
+    "native_templates": [
+      "message_templates"
+    ],
+    "native_welcome": [
+      "my_settings"
+    ],
+    "notifications": [
+      "notifications"
+    ],
+    "notifications_read": [
+      "notifications_read"
+    ],
+    "pin_message": [
+      "pin_message",
+      "unpin_message",
+      "get_pinned_messages"
+    ],
+    "posts": [
+      "create_post"
+    ],
+    "ready_made_mass": [
+      "mass_premade"
+    ],
+    "restrict": [
+      "restrict_user",
+      "unrestrict_user"
+    ],
+    "scheduled_mass": [
+      "schedule_mass_message",
+      "cancel_scheduled_mass_message"
+    ],
+    "send": [
+      "send_message"
+    ],
+    "stories": [
+      "create_story",
+      "post_story",
+      "post_story_from_url"
+    ],
+    "subscriber_chart": [
+      "subscribers_chart"
+    ],
+    "tagged_users": [
+      "tagged_users"
+    ],
+    "vault_remove": [
+      "hide_vault_media"
+    ]
+  },
+  "platforms": {
+    "fansly": {
+      "accept_consent": {
+        "kind": "lacks",
+        "relay": [
+          "platform_lacks:accept_consent"
+        ]
+      },
+      "block": {
+        "kind": "unproven",
+        "relay": [
+          "platform_lacks:unblock_user"
+        ]
+      },
+      "chat_media": {
+        "kind": "unproven",
+        "relay": [
+          "platform_lacks:chat_media"
+        ]
+      },
+      "chat_search": {
+        "kind": "lacks",
+        "relay": [
+          "platform_lacks:search_chat"
+        ]
+      },
+      "delete_chat": {
+        "kind": "lacks",
+        "relay": [
+          "platform_lacks:delete_chat",
+          "platform_lacks:hide_chat"
+        ]
+      },
+      "discount": {
+        "kind": "lacks",
+        "relay": [
+          "platform_lacks:set_subscription_discount"
+        ]
+      },
+      "fan_activity": {
+        "kind": "unproven",
+        "relay": [
+          "platform_lacks:transactions"
+        ]
+      },
+      "fan_profile": {
+        "kind": "can",
+        "relay": []
+      },
+      "filter_folders": {
+        "kind": "lacks",
+        "relay": []
+      },
+      "filter_priority": {
+        "kind": "lacks",
+        "relay": []
+      },
+      "filter_tips": {
+        "kind": "lacks",
+        "relay": []
+      },
+      "follow": {
+        "kind": "can",
+        "relay": []
+      },
+      "gif_search": {
+        "kind": "can",
+        "relay": []
+      },
+      "like_message": {
+        "kind": "can",
+        "relay": []
+      },
+      "locked_text": {
+        "kind": "lacks",
+        "relay": [
+          "platform_lacks:locked_text"
+        ]
+      },
+      "mark_read": {
+        "kind": "can",
+        "relay": []
+      },
+      "mark_unread": {
+        "kind": "lacks",
+        "relay": [
+          "platform_lacks:mark_chat_unread"
+        ]
+      },
+      "mass_history": {
+        "kind": "can",
+        "relay": []
+      },
+      "mass_message": {
+        "kind": "unproven",
+        "relay": [
+          "platform_lacks:unsend_mass_message"
+        ]
+      },
+      "native_templates": {
+        "kind": "lacks",
+        "relay": [
+          "platform_lacks:message_templates"
+        ]
+      },
+      "native_welcome": {
+        "kind": "lacks",
+        "relay": [
+          "platform_lacks:my_settings"
+        ]
+      },
+      "notifications": {
+        "kind": "can",
+        "relay": []
+      },
+      "notifications_read": {
+        "kind": "unproven",
+        "relay": [
+          "platform_lacks:notifications_read"
+        ]
+      },
+      "online_subscribers": {
+        "kind": "lacks",
+        "relay": []
+      },
+      "pin_message": {
+        "kind": "lacks",
+        "relay": [
+          "platform_lacks:pin_message",
+          "platform_lacks:unpin_message",
+          "platform_lacks:get_pinned_messages"
+        ]
+      },
+      "posts": {
+        "kind": "can",
+        "relay": []
+      },
+      "ready_made_mass": {
+        "kind": "can",
+        "relay": []
+      },
+      "renewal_state": {
+        "kind": "lacks",
+        "relay": []
+      },
+      "restrict": {
+        "kind": "lacks",
+        "relay": [
+          "platform_lacks:restrict_user",
+          "platform_lacks:unrestrict_user"
+        ]
+      },
+      "rich_text": {
+        "kind": "lacks",
+        "relay": []
+      },
+      "scheduled_mass": {
+        "kind": "unproven",
+        "relay": [
+          "platform_lacks:schedule_mass_message",
+          "platform_lacks:cancel_scheduled_mass_message"
+        ]
+      },
+      "send": {
+        "kind": "can",
+        "relay": []
+      },
+      "stories": {
+        "kind": "lacks",
+        "relay": [
+          "platform_lacks:create_story",
+          "platform_lacks:post_story",
+          "platform_lacks:post_story_from_url"
+        ]
+      },
+      "subscriber_chart": {
+        "kind": "lacks",
+        "relay": [
+          "platform_lacks:subscribers_chart"
+        ]
+      },
+      "tagged_users": {
+        "kind": "lacks",
+        "relay": [
+          "platform_lacks:tagged_users"
+        ]
+      },
+      "vault_remove": {
+        "kind": "lacks",
+        "relay": [
+          "platform_lacks:hide_vault_media"
+        ]
+      }
+    },
+    "fanvue": {
+      "accept_consent": {
+        "kind": "lacks",
+        "relay": [
+          "platform_lacks:accept_consent"
+        ]
+      },
+      "block": {
+        "kind": "unproven",
+        "relay": [
+          "not_built:block_user",
+          "not_built:unblock_user"
+        ]
+      },
+      "chat_media": {
+        "kind": "can",
+        "relay": []
+      },
+      "chat_search": {
+        "kind": "lacks",
+        "relay": [
+          "platform_lacks:search_chat"
+        ]
+      },
+      "delete_chat": {
+        "kind": "lacks",
+        "relay": [
+          "platform_lacks:delete_chat",
+          "platform_lacks:hide_chat"
+        ]
+      },
+      "discount": {
+        "kind": "unproven",
+        "relay": [
+          "not_built:set_subscription_discount"
+        ]
+      },
+      "fan_activity": {
+        "kind": "can",
+        "relay": []
+      },
+      "fan_profile": {
+        "kind": "unproven",
+        "relay": [
+          "not_built:get_user"
+        ]
+      },
+      "filter_folders": {
+        "kind": "can",
+        "relay": []
+      },
+      "filter_priority": {
+        "kind": "lacks",
+        "relay": []
+      },
+      "filter_tips": {
+        "kind": "lacks",
+        "relay": []
+      },
+      "follow": {
+        "kind": "lacks",
+        "relay": [
+          "platform_lacks:follow_user",
+          "platform_lacks:unfollow_user"
+        ]
+      },
+      "gif_search": {
+        "kind": "lacks",
+        "relay": [
+          "platform_lacks:gif_search",
+          "platform_lacks:gif_trending"
+        ]
+      },
+      "like_message": {
+        "kind": "lacks",
+        "relay": [
+          "platform_lacks:like_message"
+        ]
+      },
+      "locked_text": {
+        "kind": "lacks",
+        "relay": [
+          "platform_lacks:locked_text"
+        ]
+      },
+      "mark_read": {
+        "kind": "can",
+        "relay": []
+      },
+      "mark_unread": {
+        "kind": "can",
+        "relay": []
+      },
+      "mass_history": {
+        "kind": "unproven",
+        "relay": [
+          "not_built:mass_message_history",
+          "not_built:engagement_messages"
+        ]
+      },
+      "mass_message": {
+        "kind": "unproven",
+        "relay": [
+          "platform_lacks:send_mass_message",
+          "not_built:mass_message_history",
+          "platform_lacks:unsend_mass_message"
+        ]
+      },
+      "native_templates": {
+        "kind": "unproven",
+        "relay": [
+          "not_built:message_templates"
+        ]
+      },
+      "native_welcome": {
+        "kind": "lacks",
+        "relay": [
+          "platform_lacks:my_settings"
+        ]
+      },
+      "notifications": {
+        "kind": "can",
+        "relay": []
+      },
+      "notifications_read": {
+        "kind": "lacks",
+        "relay": [
+          "platform_lacks:notifications_read"
+        ]
+      },
+      "online_subscribers": {
+        "kind": "lacks",
+        "relay": []
+      },
+      "pin_message": {
+        "kind": "lacks",
+        "relay": [
+          "platform_lacks:pin_message",
+          "platform_lacks:unpin_message",
+          "platform_lacks:get_pinned_messages"
+        ]
+      },
+      "posts": {
+        "kind": "unproven",
+        "relay": [
+          "platform_lacks:create_post"
+        ]
+      },
+      "ready_made_mass": {
+        "kind": "unproven",
+        "relay": [
+          "not_built:unproven_kind"
+        ]
+      },
+      "renewal_state": {
+        "kind": "lacks",
+        "relay": []
+      },
+      "restrict": {
+        "kind": "lacks",
+        "relay": [
+          "platform_lacks:restrict_user",
+          "platform_lacks:unrestrict_user"
+        ]
+      },
+      "rich_text": {
+        "kind": "lacks",
+        "relay": []
+      },
+      "scheduled_mass": {
+        "kind": "lacks",
+        "relay": [
+          "platform_lacks:schedule_mass_message",
+          "not_built:cancel_scheduled_mass_message"
+        ]
+      },
+      "send": {
+        "kind": "can",
+        "relay": []
+      },
+      "stories": {
+        "kind": "unproven",
+        "relay": [
+          "not_built:create_story",
+          "not_built:post_story",
+          "not_built:post_story_from_url"
+        ]
+      },
+      "subscriber_chart": {
+        "kind": "can",
+        "relay": []
+      },
+      "tagged_users": {
+        "kind": "lacks",
+        "relay": [
+          "platform_lacks:tagged_users"
+        ]
+      },
+      "vault_remove": {
+        "kind": "unproven",
+        "relay": [
+          "not_built:hide_vault_media"
+        ]
+      }
+    },
+    "privacy": {
+      "accept_consent": {
+        "kind": "lacks",
+        "relay": [
+          "platform_lacks:accept_consent"
+        ]
+      },
+      "block": {
+        "kind": "unproven",
+        "relay": [
+          "platform_lacks:block_user",
+          "platform_lacks:unblock_user"
+        ]
+      },
+      "chat_media": {
+        "kind": "unproven",
+        "relay": [
+          "platform_lacks:chat_media"
+        ]
+      },
+      "chat_search": {
+        "kind": "unproven",
+        "relay": [
+          "platform_lacks:search_chat"
+        ]
+      },
+      "delete_chat": {
+        "kind": "unproven",
+        "relay": [
+          "platform_lacks:delete_chat",
+          "platform_lacks:hide_chat"
+        ]
+      },
+      "discount": {
+        "kind": "unproven",
+        "relay": [
+          "platform_lacks:set_subscription_discount"
+        ]
+      },
+      "fan_activity": {
+        "kind": "unproven",
+        "relay": [
+          "platform_lacks:transactions"
+        ]
+      },
+      "fan_profile": {
+        "kind": "unproven",
+        "relay": [
+          "platform_lacks:get_user"
+        ]
+      },
+      "filter_folders": {
+        "kind": "lacks",
+        "relay": []
+      },
+      "filter_priority": {
+        "kind": "lacks",
+        "relay": []
+      },
+      "filter_tips": {
+        "kind": "lacks",
+        "relay": []
+      },
+      "follow": {
+        "kind": "lacks",
+        "relay": [
+          "platform_lacks:follow_user",
+          "platform_lacks:unfollow_user"
+        ]
+      },
+      "gif_search": {
+        "kind": "unproven",
+        "relay": [
+          "platform_lacks:gif_search",
+          "platform_lacks:gif_trending"
+        ]
+      },
+      "like_message": {
+        "kind": "unproven",
+        "relay": [
+          "platform_lacks:like_message"
+        ]
+      },
+      "locked_text": {
+        "kind": "lacks",
+        "relay": [
+          "platform_lacks:locked_text"
+        ]
+      },
+      "mark_read": {
+        "kind": "unproven",
+        "relay": [
+          "platform_lacks:mark_chat_read"
+        ]
+      },
+      "mark_unread": {
+        "kind": "unproven",
+        "relay": [
+          "platform_lacks:mark_chat_unread"
+        ]
+      },
+      "mass_history": {
+        "kind": "unproven",
+        "relay": [
+          "platform_lacks:mass_message_history",
+          "platform_lacks:engagement_messages"
+        ]
+      },
+      "mass_message": {
+        "kind": "unproven",
+        "relay": [
+          "platform_lacks:send_mass_message",
+          "platform_lacks:mass_message_history",
+          "platform_lacks:unsend_mass_message"
+        ]
+      },
+      "native_templates": {
+        "kind": "unproven",
+        "relay": [
+          "platform_lacks:message_templates"
+        ]
+      },
+      "native_welcome": {
+        "kind": "unproven",
+        "relay": [
+          "platform_lacks:my_settings"
+        ]
+      },
+      "notifications": {
+        "kind": "unproven",
+        "relay": [
+          "platform_lacks:notifications"
+        ]
+      },
+      "notifications_read": {
+        "kind": "unproven",
+        "relay": [
+          "platform_lacks:notifications_read"
+        ]
+      },
+      "online_subscribers": {
+        "kind": "lacks",
+        "relay": []
+      },
+      "pin_message": {
+        "kind": "unproven",
+        "relay": [
+          "platform_lacks:pin_message",
+          "platform_lacks:unpin_message",
+          "platform_lacks:get_pinned_messages"
+        ]
+      },
+      "posts": {
+        "kind": "unproven",
+        "relay": [
+          "platform_lacks:create_post"
+        ]
+      },
+      "ready_made_mass": {
+        "kind": "unproven",
+        "relay": [
+          "platform_lacks:send_mass_message"
+        ]
+      },
+      "renewal_state": {
+        "kind": "lacks",
+        "relay": []
+      },
+      "restrict": {
+        "kind": "unproven",
+        "relay": [
+          "platform_lacks:restrict_user",
+          "platform_lacks:unrestrict_user"
+        ]
+      },
+      "rich_text": {
+        "kind": "lacks",
+        "relay": []
+      },
+      "scheduled_mass": {
+        "kind": "unproven",
+        "relay": [
+          "platform_lacks:schedule_mass_message",
+          "platform_lacks:cancel_scheduled_mass_message"
+        ]
+      },
+      "send": {
+        "kind": "unproven",
+        "relay": [
+          "platform_lacks:send_message"
+        ]
+      },
+      "stories": {
+        "kind": "unproven",
+        "relay": [
+          "platform_lacks:create_story",
+          "platform_lacks:post_story",
+          "platform_lacks:post_story_from_url"
+        ]
+      },
+      "subscriber_chart": {
+        "kind": "unproven",
+        "relay": [
+          "platform_lacks:subscribers_chart"
+        ]
+      },
+      "tagged_users": {
+        "kind": "lacks",
+        "relay": [
+          "platform_lacks:tagged_users"
+        ]
+      },
+      "vault_remove": {
+        "kind": "unproven",
+        "relay": [
+          "platform_lacks:hide_vault_media"
+        ]
+      }
+    }
+  },
+  "refusal_caps": {
+    "accept_consent": "accept_consent",
+    "block_user": "block",
+    "cancel_scheduled_mass_message": "scheduled_mass",
+    "chat_media": "chat_media",
+    "create_post": "posts",
+    "create_story": "stories",
+    "delete_chat": "delete_chat",
+    "engagement_messages": "mass_history",
+    "follow_user": "follow",
+    "get_pinned_messages": "pin_message",
+    "get_user": "fan_profile",
+    "gif_search": "gif_search",
+    "gif_trending": "gif_search",
+    "hide_chat": "delete_chat",
+    "hide_vault_media": "vault_remove",
+    "like_message": "like_message",
+    "locked_text": "locked_text",
+    "mark_chat_read": "mark_read",
+    "mark_chat_unread": "mark_unread",
+    "mass_message_history": "mass_history",
+    "mass_premade": "ready_made_mass",
+    "message_templates": "native_templates",
+    "my_settings": "native_welcome",
+    "notifications": "notifications",
+    "notifications_read": "notifications_read",
+    "pin_message": "pin_message",
+    "post_story": "stories",
+    "post_story_from_url": "stories",
+    "restrict_user": "restrict",
+    "schedule_mass_message": "scheduled_mass",
+    "search_chat": "chat_search",
+    "send_mass_message": "mass_message",
+    "send_message": "send",
+    "set_subscription_discount": "discount",
+    "subscribers_chart": "subscriber_chart",
+    "tagged_users": "tagged_users",
+    "transactions": "fan_activity",
+    "unblock_user": "block",
+    "unfollow_user": "follow",
+    "unpin_message": "pin_message",
+    "unrestrict_user": "restrict",
+    "unsend_mass_message": "mass_message"
+  }
+}

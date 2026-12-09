@@ -54,7 +54,7 @@ from ._inbound import (
     TurnHandoff,
     MSG_CLIP, TURN_NEUTRAL_KINDS, _REACTION_TAG, inbound_is_words,
 )
-from ._fan_notes import build_facts_note, facts_from_fan, push_nick_and_notes
+from ._fan_notes import build_facts_note, facts_from_fan, mark_note_unpushed, push_nick_and_notes
 from .names import build_structured_nickname, durable_fan_name, resolve_fan_name
 from ._knobs import coerce_ids, test_mode
 from ._intent import content_payer_fans
@@ -732,6 +732,7 @@ async def _save_extracted_facts(account_id: str, fan_id: int, updates: dict) -> 
                 set_={**updates, "grok_facts_updated_at": now, "updated_at": now},
             )
         )
+        await mark_note_unpushed(s, account_id, fan_id, updates)
 
 
 async def _extract_and_fill(account_id: str, fan_id: int, f: Fan,

@@ -112,7 +112,7 @@ async def content_payer_fans(account_id: str, fan_ids) -> set[int]:
                 Transaction.fan_id.in_(ids),
                 Transaction.kind.in_(("ppv_message", "ppv_post", "tip")),
                 # 'pending' means payout not cleared, not unpaid: exclude only statuses where money went back.
-                Transaction.status.notin_(("chargedback", "refund_pending")),
+                Transaction.status.notin_(("chargedback", "refunded", "refund_pending")),
             )
         )).all()
     return {int(r[0]) for r in rows} | {int(r[0]) for r in ledger}

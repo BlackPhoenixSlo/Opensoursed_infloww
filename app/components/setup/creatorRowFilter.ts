@@ -1,5 +1,5 @@
 import type { CreatorFilters } from "@/components/setup/CreatorFilterBar";
-import { accountPlatform } from "@/lib/platform";
+import { accountPlatform } from "@/lib/platformTable";
 import type { Employee } from "@/lib/relay";
 
 export interface RowFilter {

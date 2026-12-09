@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "r
 
 import { cn } from "@/lib/utils";
 import { TOOLBAR_ICON } from "./ComposerToolbar";
+import { NotWiredNote, useGreyTap } from "./NotWired";
 import {
   gifSearch, gifTrending,
   type GiphyItem, type GiphyResponse,
@@ -165,28 +166,36 @@ export function GifPickerStrip({
 }
 
 export function GifPickerButton({
-  open, onToggle, disabled, messagesPro,
+  open, onToggle, disabled, messagesPro, offReason,
 }: {
   open: boolean;
   onToggle: () => void;
   disabled?: boolean;
   messagesPro?: boolean;
+  offReason?: string;
 }) {
+  const offTap = useGreyTap(offReason);
   if (messagesPro) {
     return (
-      <button
-        type="button"
-        disabled={disabled}
-        onClick={onToggle}
-        aria-label="GIF"
-        title="Send a GIF"
-        className={cn(TOOLBAR_ICON, open ? "text-[var(--inf-accent-text,var(--color-accent))]" : "text-fg-dim hover:text-fg")}
-      >
-        <svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.4} aria-hidden>
-          <rect x="3" y="6" width="18" height="12" rx="2" />
-          <text x="12" y="15" fontSize="7" fontWeight="700" textAnchor="middle" fill="currentColor" stroke="none">GIF</text>
-        </svg>
-      </button>
+      <span className="relative inline-flex">
+        <button
+          type="button"
+          disabled={disabled && !offReason}
+          aria-label="GIF"
+          {...(offTap.props ?? { onClick: onToggle, title: "Send a GIF" })}
+          className={cn(
+            TOOLBAR_ICON,
+            offReason && "opacity-40 cursor-not-allowed",
+            open ? "text-[var(--inf-accent-text,var(--color-accent))]" : "text-fg-dim hover:text-fg",
+          )}
+        >
+          <svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.4} aria-hidden>
+            <rect x="3" y="6" width="18" height="12" rx="2" />
+            <text x="12" y="15" fontSize="7" fontWeight="700" textAnchor="middle" fill="currentColor" stroke="none">GIF</text>
+          </svg>
+        </button>
+        <NotWiredNote open={offTap.open} className="bottom-full left-1/2 -translate-x-1/2 mb-1">{offReason}</NotWiredNote>
+      </span>
     );
   }
   return (

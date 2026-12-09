@@ -40,6 +40,14 @@ describe("ChatActionsMenu message statistics follow mass_history on the real ros
   );
 });
 
+it("shows Hide chats during a cold OnlyFans roster load", () => {
+  renderWithProviders(
+    <ChatActionsMenu accountId="c1" fanId={FAN_ID} chat={CHAT} onClosed={vi.fn()} muted={false}
+                     mutePending={false} onToggleMute={vi.fn(async () => {})} />,
+  );
+  expect(screen.getByRole("button", { name: /Hide chats/ })).toBeEnabled();
+});
+
 describe("Delete conversation confirm names the Creator's platform", () => {
   it.each<[Platform, string]>([
     ["onlyfans", "Delete conversation? This clears the messages on OnlyFans and cannot be undone."],

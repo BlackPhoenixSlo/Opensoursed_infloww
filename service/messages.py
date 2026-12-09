@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import logging
 from datetime import datetime, timedelta
-from typing import Any, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from sqlalchemy import and_, false, func, literal, or_, select, update
@@ -13,14 +14,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 import csv_export
 import platforms
 from db.engine import get_session
-from db.models import Account, Chat, Employee, Fan, MassRun, Message, MessageMedia, Transaction
+from db.models import CHAT_REV_BUMP, Account, Chat, Employee, Fan, MassRun, Message, MessageMedia, Transaction
 from events import js_safe_id
+from isotime import parse_iso
 from attribution_backfill import TRACKED_STATUSES
 from stats import _parse_date
 from auth import assert_account_owned, assert_employee_filter_owned, clamp_account_filter
 from agency_context import read_agency_user_id
 from stats_window import report_scope_ids
 from of_coerce import json_list
+from jsonsafe import dump_capped
 from of_shapes import DIM_KEYS, media_urls
 from side_effect_gate import raise_if_refused
 from messages_query import (  # noqa: F401 — some re-exported (tests: messages._collapsed_mass_rows)
@@ -31,6 +34,9 @@ from messages_unsent import (  # noqa: F401 — re-exported (server, automations
     _queue_body_and_stamp, _queue_id_of, mark_mass_runs_unsent,
     mark_queue_copies_unsent, mark_queue_unsent, mark_unsent,
 )
+
+if TYPE_CHECKING:
+    from read_flip import Fence
 
 
 log = logging.getLogger("of-relay.messages")
@@ -344,7 +350,8 @@ async def list_paid_messages(
     Message dashboard filters (Infloww's): `q` searches the message text,
     `min_price_cents`/`max_price_cents` bound the price, `unsent_only` keeps
     the unsent, `sender_type=employee|automation` splits hand-sent from
-    automation-sent, `kind=direct|mass` is the Direct vs mass tab (mass =
+    automation-sent (`crm` = either; rows sent outside the CRM have neither),
+    `kind=direct|mass` is the Direct vs mass tab (mass =
     rows on a `mass_run`; an OF-native blast only counts once
     POST /admin/messages/detect-mass has tagged it). JSON rows carry
     `reply_seconds` (see `_build_messages_query`) and the unsent fields; mass
@@ -361,8 +368,8 @@ async def list_paid_messages(
         raise HTTPException(status_code=400, detail="q must be 2-200 chars")
     if (min_price_cents or 0) < 0 or (max_price_cents or 0) < 0:
         raise HTTPException(status_code=400, detail="prices must be >= 0")
-    if sender_type not in ("any", "employee", "automation"):
-        raise HTTPException(status_code=400, detail="sender_type must be any|employee|automation")
+    if sender_type not in ("any", "crm", "employee", "automation"):
+        raise HTTPException(status_code=400, detail="sender_type must be any|crm|employee|automation")
     if kind not in ("all", "direct", "mass"):
         raise HTTPException(status_code=400, detail="kind must be all|direct|mass")
     filters = dict(
@@ -590,33 +597,30 @@ async def _mass_runs_for(s: AsyncSession, account_id: str, rows: list,
             {r.queue_id: r for r in found if r.queue_id in queue_ids})
 
 
-def _iso(v: Any) -> datetime | None:
-    if not isinstance(v, str) or not v:
-        return None
-    try:
-        return datetime.fromisoformat(v.replace("Z", "+00:00")).replace(tzinfo=None)
-    except ValueError:
-        return None
-
-
-async def reconcile_chats_from_of(account_id: str, of_chats: list[dict], *, keep_newer_unread: bool = False) -> int:
-    # OF's unreadMessagesCount is the read-state truth, set unconditionally; the last message only advances forward so a concurrent WS write isn't clobbered.
-    # keep_newer_unread: a DM stored after OF built this snapshot is not in its count; that chat keeps ours.
+async def reconcile_chats_from_of(account_id: str, of_chats: list[dict], fence: Fence | None = None, *,
+                                  keep_newer_unread: bool = False) -> int:
+    # OF's unreadMessagesCount is read-state truth; a fence (read_flip.capture, pre-fetch) lets read_flip settle unread+head, else keep_newer_unread keeps ours for a DM stored after OF's snapshot.
     from db import of_writer  # noqa: PLC0415
+    import read_flip  # noqa: PLC0415
     try:
-        return await of_writer.write(_reconcile_chats, (str(account_id), of_chats, keep_newer_unread))
+        n, adopted = await of_writer.write(_reconcile_chats, (str(account_id), of_chats, fence, keep_newer_unread))
     except Exception:
         log.warning("reconcile_chats_from_of(%s) failed — best-effort", account_id,
                     exc_info=True)
         return 0
+    if fence is not None:
+        await read_flip.follow_platform_unread(str(account_id), of_chats,
+                                               dataclasses.replace(fence, revs={**fence.revs, **adopted}), "inbox")
+    return n
 
 
 async def _reconcile_chats(conn, items: list) -> list:
     from attribution import adopt_thread_placeholders, synthetic_msg_id_clause
+    from read_flip import Head
 
     out = []
-    for own, of_chats, keep_newer in items:
-        msgs, unread, guarded, last, outbound = [], [], [], [], []
+    for own, of_chats, fence, keep_newer in items:
+        msgs, rows, outbound = [], [], []
         for c in of_chats:
             fan_id = (c.get("withUser") or {}).get("id")
             if fan_id is None:
@@ -630,23 +634,23 @@ async def _reconcile_chats(conn, items: list) -> list:
                 direction = "out" if str(from_id) == own else "in"
                 msgs.append(dict(account_id=own, fan_id=fan_id, message_id=int(lm_id),
                                  direction=direction, body=(lm.get("text") or ""),
-                                 created_at=_iso(lm.get("createdAt")) or datetime.utcnow()))
+                                 created_at=parse_iso(lm.get("createdAt"), utc=False) or datetime.utcnow(),
+                                 raw_json=dump_capped(lm) if isinstance(lm.get("isFromQueue"), bool) else None))
                 # Fastest place we see OF's real id for an un-echoed optimistic send (scrape is hours behind).
                 if direction == "out":
                     outbound.append(fan_id)
-            n = int(c.get("unreadMessagesCount") or 0)
-            if lm_id is not None:
-                head = dict(account_id=own, fan_id=fan_id, last_message_id=int(lm_id),
-                            last_message_at=_iso(lm.get("createdAt")),
-                            last_message_preview=(lm.get("text") or "")[:120])
-                last.append(head)
-                if keep_newer:
-                    guarded.append({**head, "unread_count": n})
-                    continue
-            unread.append(dict(account_id=own, fan_id=fan_id, unread_count=n))
+            head = Head.from_row(c)
+            rows.append(dict(account_id=own, fan_id=fan_id, unread_count=int(c.get("unreadMessagesCount") or 0),
+                             **(head._asdict() if head else dict.fromkeys(Head._fields))))
         if msgs:
             await conn.execute(sqlite_insert(Message).on_conflict_do_nothing(
                 index_elements=["account_id", "fan_id", "message_id"]), msgs)
+        if outbound and fence is not None:
+            # The Message insert above holds the write lock, so these revs stay current until commit.
+            now = dict((await conn.execute(select(Chat.fan_id, Chat.rev).where(
+                Chat.account_id == own, Chat.fan_id.in_(outbound)))).all())
+            outbound = [f for f in outbound if f in fence.revs and now.get(f) == fence.revs[f]]
+        adopted: dict[int, int] = {}
         if outbound:
             s = AsyncSession(bind=conn, expire_on_commit=False)
             try:
@@ -655,36 +659,48 @@ async def _reconcile_chats(conn, items: list) -> list:
                 await s.flush()
             finally:
                 await s.close()
-        if unread:
-            ins = sqlite_insert(Chat)
-            await conn.execute(ins.on_conflict_do_update(
-                index_elements=["account_id", "fan_id"],
-                set_={"unread_count": ins.excluded.unread_count}), unread)
-        if guarded:
-            ins = sqlite_insert(Chat)
-            ex = ins.excluded
-            synthetic = synthetic_msg_id_clause(Chat.last_message_id)
-            await conn.execute(ins.on_conflict_do_update(
-                index_elements=["account_id", "fan_id"],
-                set_={"unread_count": ex.unread_count},
-                where=or_(Chat.last_message_id.is_(None),
-                          ~synthetic & (Chat.last_message_id <= ex.last_message_id),
-                          synthetic & or_(Chat.last_message_at.is_(None),
-                                          Chat.last_message_at <= ex.last_message_at))), guarded)
-        if last:
-            ins = sqlite_insert(Chat)
-            ex = ins.excluded
-            newer = Chat.last_message_id < ex.last_message_id
-            if keep_newer:
+            if fence is not None:
+                # Adoption is this fetch's own write: the follow below runs from the rev it left, not a stranger's.
+                adopted = dict((await conn.execute(select(Chat.fan_id, Chat.rev).where(
+                    Chat.account_id == own, Chat.fan_id.in_(outbound)))).all())
+        if rows and fence is not None:
+            await conn.execute(sqlite_insert(Chat).on_conflict_do_nothing(index_elements=["account_id", "fan_id"]),
+                               rows)
+        elif rows:
+            guarded = [r for r in rows if keep_newer and r["last_message_id"] is not None]
+            unread = [{k: r[k] for k in ("account_id", "fan_id", "unread_count")}
+                      for r in rows if not (keep_newer and r["last_message_id"] is not None)]
+            if unread:
+                ins = sqlite_insert(Chat)
+                await conn.execute(ins.on_conflict_do_update(
+                    index_elements=["account_id", "fan_id"],
+                    set_={"unread_count": ins.excluded.unread_count, "rev": CHAT_REV_BUMP}), unread)
+            if guarded:
+                ins = sqlite_insert(Chat)
+                ex = ins.excluded
                 synthetic = synthetic_msg_id_clause(Chat.last_message_id)
-                newer = or_(~synthetic & newer,
-                            synthetic & or_(Chat.last_message_at.is_(None), Chat.last_message_at < ex.last_message_at))
-            await conn.execute(ins.on_conflict_do_update(
-                index_elements=["account_id", "fan_id"],
-                set_={"last_message_id": ex.last_message_id, "last_message_at": ex.last_message_at,
-                      "last_message_preview": ex.last_message_preview},
-                where=or_(Chat.last_message_id.is_(None), newer)), last)
-        out.append(len(unread) + len(guarded))
+                await conn.execute(ins.on_conflict_do_update(
+                    index_elements=["account_id", "fan_id"],
+                    set_={"unread_count": ex.unread_count, "rev": CHAT_REV_BUMP},
+                    where=or_(Chat.last_message_id.is_(None),
+                              ~synthetic & (Chat.last_message_id <= ex.last_message_id),
+                              synthetic & or_(Chat.last_message_at.is_(None),
+                                              Chat.last_message_at <= ex.last_message_at))), guarded)
+            last = [r for r in rows if r["last_message_id"] is not None]
+            if last:
+                ins = sqlite_insert(Chat)
+                ex = ins.excluded
+                newer = Chat.last_message_id < ex.last_message_id
+                if keep_newer:
+                    synthetic = synthetic_msg_id_clause(Chat.last_message_id)
+                    newer = or_(~synthetic & newer,
+                                synthetic & or_(Chat.last_message_at.is_(None), Chat.last_message_at < ex.last_message_at))
+                await conn.execute(ins.on_conflict_do_update(
+                    index_elements=["account_id", "fan_id"],
+                    set_={"last_message_id": ex.last_message_id, "last_message_at": ex.last_message_at,
+                          "last_message_preview": ex.last_message_preview, "rev": CHAT_REV_BUMP},
+                    where=or_(Chat.last_message_id.is_(None), newer)), last)
+        out.append((len(rows), adopted))
     return out
 
 
@@ -722,7 +738,7 @@ async def _clear_unread(conn, items: list) -> list:
         res = await conn.execute(
             update(Chat)
             .where(Chat.account_id == account_id, Chat.fan_id == fan_id, Chat.unread_count > 0)
-            .values(unread_count=0)
+            .values(unread_count=0, rev=CHAT_REV_BUMP)
         )
         out.append((res.rowcount or 0) > 0)
     return out
@@ -848,7 +864,8 @@ async def rescrape_chat_now(account_id: str, fan_id: int) -> dict[str, Any]:
     returns ok=true."""
     assert_account_owned(account_id)
     if platforms.unknown_refusal(account_id) is None:
-        raise_if_refused(platforms.lack_refusal(account_id, platforms.Lack.THREAD_PEEK), "Chat history refresh")
+        raise_if_refused(platforms.lack_refusal(account_id, platforms.Lack.THREAD_PEEK), "Chat history refresh",
+                         account_id=account_id)
     task = _get_or_start_chat_pull(account_id, fan_id, new_max_chunks=_PULL_MAX_CHUNKS)
     done, _ = await asyncio.wait({task}, timeout=_PULL_WAIT_S)
     if not done:

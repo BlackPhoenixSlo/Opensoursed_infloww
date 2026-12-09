@@ -8,9 +8,9 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-_FANSLY = str(Path(__file__).resolve().parents[2] / "fansly")
-if _FANSLY not in sys.path:
-    sys.path.append(_FANSLY)
+for _dir in ("fansly", "service"):
+    if (_path := str(Path(__file__).resolve().parents[2] / _dir)) not in sys.path:
+        sys.path.append(_path)
 
 from dataset import Dataset, asset, ts  # noqa: E402
 from fansly_client import FanslyAPIError, FanslySession  # noqa: E402

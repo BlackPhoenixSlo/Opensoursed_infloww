@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 
 import type { LifecycleMessageConfig } from "@/hooks/useLifecycleMessageConfig";
+import { PLATFORMS, UNKNOWN_PLATFORM, type AccountPlatform, type LifecycleTrigger } from "@/lib/platform";
 
 import {
-  buildPayload, canSubmit, initLifecycle, lifecycleIssues, lifecycleReducer, lifecycleRefusal,
+  buildPayload, canSubmit, initLifecycle, lifecycleIssues, lifecycleReducer, lifecycleRefusal, lockedOn, nativeAutomationNotice, nativeUncheckedCopy,
   type LifecycleAction, type LifecycleDraft, type LifecycleRules,
 } from "./lifecycleForm";
+import { welcomePlatformCopy } from "./delayedWelcomeForm";
 
 const EXAMPLE = "Default script";
 const CONFIG: LifecycleMessageConfig = {
@@ -108,6 +110,23 @@ describe("a Platform that lacks the Trigger: refused on, always switchable off",
     expect(lifecycleRefusal("Nearing expiry", platform, free)).toBe(shown);
   });
 
+  it.each<[AccountPlatform | null, string]>([
+    ["fanvue", "Nearing expiry: not on Fanvue"],
+    ["fansly", "Nearing expiry: not on Fansly"],
+    ["onlyfans", "Nearing expiry: not on this platform"],
+    [null, "Nearing expiry: not on this platform"],
+  ])("the refusal names %s", (platform, shown) => {
+    expect(lifecycleRefusal("Nearing expiry", LACKS, null, platform)).toBe(shown);
+  });
+
+  it.each<[string | null, boolean, boolean]>([
+    ["refused", false, true],
+    ["refused", true, false],
+    [null, false, false],
+  ])("lockedOn(%s, on=%s) → %s", (refusal, on, want) => {
+    expect(lockedOn(refusal, on)).toBe(want);
+  });
+
   it.each<[string, LifecycleAction[], LifecycleMessageConfig, LifecycleRules, unknown]>([
     ["refusal on: switching on cannot be saved", [{ type: "setEnabled", on: true }], cfg(), NOT_HERE, null],
     ["stored on: switched off it saves", [{ type: "setEnabled", on: false }], cfg({ enabled: true, text: "old" }), NOT_HERE,
@@ -126,5 +145,39 @@ describe("a Platform that lacks the Trigger: refused on, always switchable off",
     const s = run([], DISCOUNTED);
     expect(lifecycleIssues(s, NOT_HERE).refused).toBe(true);
     expect(buildPayload(s, NOT_HERE)).toBeNull();
+  });
+});
+
+describe("nativeAutomationNotice", () => {
+  const TRIGGERS: LifecycleTrigger[] = [
+    "expiry_message", "expired_message", "resubscribe_message", "birthday_message", "purchase_followup",
+  ];
+  const FANVUE: Partial<Record<LifecycleTrigger, string>> = {
+    expiry_message: "If Fanvue's own expiry message is on, this one skips for that fan.",
+    resubscribe_message: "If Fanvue's own resubscribe message is on, this one skips for that fan.",
+    purchase_followup: "If Fanvue's own purchase message is on, this one skips for that fan.",
+  };
+  const PLATFORMS_ALL: (AccountPlatform | null)[] = [...PLATFORMS.map((p) => p.key), UNKNOWN_PLATFORM, null];
+  const cases = PLATFORMS_ALL.flatMap((p) => TRIGGERS.map((t) => [p, t, p === "fanvue" ? FANVUE[t] ?? null : null] as const));
+
+  it.each(cases)("%s %s -> %j", (platform, trigger, want) => {
+    expect(nativeAutomationNotice(platform, trigger)).toBe(want);
+  });
+
+  it("only Fanvue lists native triggers, the four its Relay skips on", () => {
+    expect(Object.fromEntries(PLATFORMS.map((p) => [p.key, [...p.nativeTriggers]]))).toEqual({
+      onlyfans: [], fansly: [], fanvue: ["send_welcome", "expiry_message", "resubscribe_message", "purchase_followup"],
+      privacy: [],
+    });
+  });
+
+  it("the welcome refusal and the lifecycle notice are one sentence: skips where listed, unchecked elsewhere", () => {
+    expect(welcomePlatformCopy("fanvue").refusal).toBe(nativeUncheckedCopy("fanvue", "send_welcome"));
+    expect(nativeUncheckedCopy("fanvue", "send_welcome")).toBe(
+      "If Fanvue's own welcome message is on, this one skips for that fan.");
+    expect(nativeUncheckedCopy("fansly", "send_welcome")).toBe(
+      "Fansly's own welcome message can't be checked — turn it off in Fansly, or both will send.");
+    expect(nativeUncheckedCopy("fanvue", "expired_message")).toBe(
+      "Fanvue's own expired message can't be checked — turn it off in Fanvue, or both will send.");
   });
 });

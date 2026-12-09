@@ -3,16 +3,23 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import {
-  CAPABILITIES, LIVE_CHECK_LIGHTS, canMethod, scopeCan, PLATFORMS, PLATFORM_KEY, PLATFORM_NAME, accountCan, accountPlatform, aOrAn, can, canAccount, copyPlatformName,
-  getPlatform, liveCheck, platformRow, resetPlatformForTests, type AccountPlatform, type Capability, type LiveCheckMethod, type Platform,
+  CAPABILITIES, LIVE_CHECK_LIGHTS, METHOD_CAPABILITY, canMethod, scopeCan, PLATFORMS, PLATFORM_KEY, PLATFORM_NAME, accountCan, accountPlatform, aOrAn, can, canAccount, copyPlatformName, creatorIdIsUuid,
+  getPlatform, liveCheck, platformRow, profileUrl, resetPlatformForTests, type AccountPlatform, type Capability, type LiveCheckMethod, type Platform,
 } from "@/lib/platform";
 
-const FANSLY_CAN: Capability[] = ["mass_history", "notifications", "mark_read", "fan_profile", "send"];
+const FANSLY_CAN: Capability[] = [
+  "mass_history", "like_message", "gif_search", "follow", "ready_made_mass", "posts", "notifications", "mark_read",
+  "fan_profile", "send",
+];
+const FANVUE_CAN: Capability[] = [
+  "chat_media", "subscriber_chart", "mark_unread", "filter_folders", "fan_activity", "notifications", "mark_read", "send",
+];
 
 describe("can", () => {
   const rows: [Platform | null, Capability, boolean][] = [
     ...CAPABILITIES.map((c) => ["onlyfans", c, true] as [Platform, Capability, boolean]),
     ...CAPABILITIES.map((c) => ["fansly", c, FANSLY_CAN.includes(c)] as [Platform, Capability, boolean]),
+    ...CAPABILITIES.map((c) => ["fanvue", c, FANVUE_CAN.includes(c)] as [Platform, Capability, boolean]),
     ...CAPABILITIES.map((c) => ["privacy", c, false] as [Platform, Capability, boolean]),
     ...CAPABILITIES.map((c) => [null, c, false] as [null, Capability, boolean]),
   ];
@@ -21,8 +28,55 @@ describe("can", () => {
   });
 
   it("lists the expected capability and refusal totals", () => {
-    expect(CAPABILITIES).toHaveLength(25);
-    expect(PLATFORMS.map((p) => [p.key, p.lacks.length])).toEqual([["onlyfans", 0], ["fansly", 20], ["privacy", 25]]);
+    expect(CAPABILITIES).toHaveLength(37);
+    expect(PLATFORMS.map((p) => [p.key, p.lacks.length])).toEqual([["onlyfans", 0], ["fansly", 27], ["fanvue", 29], ["privacy", 37]]);
+  });
+
+  it("every row's Unproven capabilities are a subset of its lacks", () => {
+    for (const p of PLATFORMS) {
+      const lacks: readonly Capability[] = p.lacks;
+      expect(p.unproven.filter((c) => !lacks.includes(c)), p.key).toEqual([]);
+    }
+  });
+
+  it.each<[Platform, Capability[]]>([
+    ["onlyfans", []],
+    ["fansly", ["block", "chat_media", "mass_message", "scheduled_mass", "notifications_read", "fan_activity"]],
+    ["fanvue", ["block", "vault_remove", "mass_message", "mass_history", "discount", "native_templates",
+      "ready_made_mass", "posts", "stories", "fan_profile"]],
+    ["privacy", [
+      "pin_message", "mark_unread", "restrict", "block", "chat_search", "chat_media", "vault_remove", "mass_message",
+      "scheduled_mass", "mass_history", "discount", "native_templates", "notifications_read", "subscriber_chart",
+      "fan_activity", "native_welcome", "like_message", "delete_chat", "gif_search", "ready_made_mass", "posts", "stories",
+      "notifications", "mark_read", "fan_profile", "send",
+    ]],
+  ])("%s Unproven capabilities", (key, want) => {
+    expect([...platformRow(key).unproven]).toEqual(want);
+  });
+});
+
+describe("the Fanvue row", () => {
+  it("links by consent: no extension form, no session prompt, no login proxy, profile on fanvue.com", () => {
+    expect(platformRow("fanvue")).toMatchObject({
+      label: "Fanvue", relink: "fanvue", loginDefault: "consent", extensionFormId: "", sessionPrompt: "none", bindsProxy: false,
+      profileHost: "fanvue.com",
+    });
+    expect(platformRow("fanvue").logo.length).toBeGreaterThan(0);
+  });
+});
+
+describe("profileUrl", () => {
+  it.each<[Platform, string, string]>([
+    ["onlyfans", "fixturefan", "https://onlyfans.com/fixturefan"],
+    ["fansly", "fixturefan", "https://fansly.com/fixturefan"],
+    ["fanvue", "fixturefan", "https://fanvue.com/fixturefan"],
+    ["fanvue", "a b/c", "https://fanvue.com/a%20b%2Fc"],
+  ])("%s %s → %s", (key, username, want) => {
+    expect(profileUrl(platformRow(key), username)).toBe(want);
+  });
+
+  it("OnlyFans keeps no profile host, so Add Creator shows no handle prefix for it", () => {
+    expect(platformRow("onlyfans").profileHost).toBeNull();
   });
 });
 
@@ -44,7 +98,7 @@ describe("accountCan", () => {
 describe("Platform names and keys read from the table", () => {
   it("PLATFORM_NAME is each row's label, and the unregistered key is Unknown platform", () => {
     expect(PLATFORM_NAME).toEqual({
-      onlyfans: "OnlyFans", fansly: "Fansly", privacy: "privacy.com.br", unknown: "Unknown platform",
+      onlyfans: "OnlyFans", fansly: "Fansly", fanvue: "Fanvue", privacy: "privacy.com.br", unknown: "Unknown platform",
     });
   });
 
@@ -57,6 +111,7 @@ describe("Platform names and keys read from the table", () => {
     ["onlyfans", { platform: "onlyfans" }, "onlyfans"],
     ["fansly", { platform: "fansly" }, "fansly"],
     ["fansly, as the Relay normalises it", { platform: " Fansly " }, "fansly"],
+    ["fanvue", { platform: "fanvue" }, "fanvue"],
   ])("accountPlatform: %s platform", (_, a, want) => {
     expect(accountPlatform(a)).toBe(want);
   });
@@ -66,7 +121,7 @@ describe("Platform names and keys read from the table", () => {
     expect(PLATFORM_NAME[p]).toBe("Unknown platform");
     expect(CAPABILITIES.filter((c) => can(p, c))).toEqual([]);
     expect(platformRow(p)).toBeUndefined();
-    expect(PLATFORMS.map((r) => r.key)).toEqual(["onlyfans", "fansly", "privacy"]);
+    expect(PLATFORMS.map((r) => r.key)).toEqual(["onlyfans", "fansly", "fanvue", "privacy"]);
   });
 
   it("an account with an unregistered key is refused every Capability", () => {
@@ -90,10 +145,10 @@ describe("Platform names and keys read from the table", () => {
 type BranchAllow = Record<string, { hits: number; reason: string }>;
 
 const PLATFORM_BRANCH_ALLOW: BranchAllow = {
-  "lib/nav.ts": { hits: 1, reason: "OnlyFans uses the default sidebar layout" },
-  "chat/fanDrawerForm.ts": { hits: 1, reason: "single-platform gate: only OnlyFans has a custom-name write; Fansly keeps the bot name local" },
   "stats/ChatExport.tsx": { hits: 1, reason: "single-platform gate: chat export lists OnlyFans Creators only (owner D4)" },
   "fansly-manager/FanslyManagerPage.tsx": { hits: 1, reason: "mirror-owned single-platform gate" },
+  "lib/fanvueManagerRoute.ts": { hits: 1, reason: "Manager-owned single-platform gate, like FanslyManagerPage" },
+  "hooks/useSendMessage.ts": { hits: 1, reason: "only Fanvue's platform_lacks 501 proves nothing was sent; OF/Fansly 501 stays uncertain as on main" },
   "growth/PromotionTab.tsx": { hits: 1, reason: "promo `source` field (made on OnlyFans vs here), not a Creator's Platform" },
   "setup/privacyLogin.ts": { hits: 1, reason: "the pasted extension blob's own `platform` field, not a Creator's Platform" },
 };
@@ -163,7 +218,8 @@ describe("Platform-branch scan: components read the row, never a literal Platfor
 describe("Live-check grants light a lacked Capability for the granted Creator only", () => {
   it("LIVE_CHECK_LIGHTS is the three-entry literal", () => {
     expect(LIVE_CHECK_LIGHTS).toEqual({
-      send_mass_message: "mass_message", schedule_mass_message: "mass_message", cancel_scheduled_mass_message: null,
+      send_mass_message: ["mass_message"], schedule_mass_message: ["mass_message", "scheduled_mass"],
+      cancel_scheduled_mass_message: [],
     });
   });
 
@@ -186,9 +242,18 @@ describe("Live-check grants light a lacked Capability for the granted Creator on
     expect(canAccount({ platform: "fansly", live_check }, "mass_message")).toBe(want);
   });
 
+  it.each<[string, string[] | undefined, boolean]>([
+    ["no grant", undefined, false],
+    ["send grant", ["send_mass_message"], false],
+    ["schedule grant", ["schedule_mass_message"], true],
+    ["cancel-only grant", ["cancel_scheduled_mass_message"], false],
+  ])("a Fansly Creator with %s → scheduled_mass %s", (_n, live_check, want) => {
+    expect(canAccount({ platform: "fansly", live_check }, "scheduled_mass")).toBe(want);
+  });
+
   it("a grant touches no other Capability", () => {
     const granted = { platform: "fansly", live_check: ["send_mass_message", "schedule_mass_message", "cancel_scheduled_mass_message"] satisfies LiveCheckMethod[] };
-    expect(CAPABILITIES.filter((c) => canAccount(granted, c) && !FANSLY_CAN.includes(c))).toEqual(["mass_message"]);
+    expect(CAPABILITIES.filter((c) => canAccount(granted, c) && !FANSLY_CAN.includes(c))).toEqual(["mass_message", "scheduled_mass"]);
   });
 
   it("another Fansly Creator without the field stays dark", () => {
@@ -201,6 +266,12 @@ describe("Live-check grants light a lacked Capability for the granted Creator on
     for (const live_check of grants) {
       expect(CAPABILITIES.filter((c) => !canAccount({ platform: "onlyfans", live_check }, c))).toEqual([]);
     }
+  });
+
+  it("scheduled mass: OnlyFans has it, Fansly holds it for a Live check, Fanvue lacks it", () => {
+    expect([can("onlyfans", "scheduled_mass"), can("fansly", "scheduled_mass"), can("fanvue", "scheduled_mass")]).toEqual([true, false, false]);
+    expect(platformRow("fansly").unproven).toContain("scheduled_mass");
+    expect(platformRow("fanvue").unproven).not.toContain("scheduled_mass");
   });
 
   it("can(platform, cap) is unchanged: Fansly still lacks mass_message", () => {
@@ -216,6 +287,18 @@ it.each([
   ["missing", null, false],
 ] satisfies [string, Parameters<typeof canMethod>[0], boolean][])("canMethod covers a %s sender", (_label, row, expected) => {
   expect(canMethod(row, "schedule_mass_message")).toBe(expected);
+});
+
+it.each([
+  ["send_mass_message", "mass_message"], ["schedule_mass_message", "scheduled_mass"], ["cancel_scheduled_mass_message", "scheduled_mass"],
+] satisfies [LiveCheckMethod, Capability][])("%s reads the native %s Capability", (method, cap) => {
+  expect(METHOD_CAPABILITY[method]).toBe(cap);
+});
+
+it("a Fanvue send grant does not reach scheduling or cancel", () => {
+  const row = { platform: "fanvue", live_check: ["send_mass_message"] satisfies LiveCheckMethod[] };
+  expect([canMethod(row, "send_mass_message"), canMethod(row, "schedule_mass_message"), canMethod(row, "cancel_scheduled_mass_message")])
+    .toEqual([true, false, false]);
 });
 
 it.each([
@@ -238,5 +321,15 @@ describe("copyPlatformName", () => {
 describe("aOrAn", () => {
   it.each([["OnlyFans", "an OnlyFans"], ["privacy.com.br", "a privacy.com.br"]])("%s", (name, want) => {
     expect(aOrAn(name)).toBe(want);
+  });
+});
+
+describe("creatorIdIsUuid", () => {
+  it.each([
+    ["fanvue", { platform: "fanvue" }, true], ["onlyfans", { platform: "onlyfans" }, false],
+    ["fansly", { platform: "fansly" }, false], ["blank (OnlyFans)", { platform: "" }, false],
+    ["unknown", { platform: "nope" }, false], ["no row", undefined, false],
+  ])("%s", (_n, row, want) => {
+    expect(creatorIdIsUuid(row)).toBe(want);
   });
 });

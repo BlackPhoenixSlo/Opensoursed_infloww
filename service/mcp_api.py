@@ -20,6 +20,7 @@ import ultra_decide as ud
 import ultra_run
 import ultra_schema as us
 from brand import BRAND_NAME
+from capped_body import capped_body
 from login_paste import LOGINS_PAGE
 from toolbox_args import Args
 
@@ -371,18 +372,6 @@ async def _run_builtin(b: Builtin, args: dict[str, Any] | None, creds: toolbox.C
     except td.ArgsError as e:
         return td.error(422, {"detail": "invalid arguments", "errors": e.errors})
     return await b.run(creds, parsed)
-
-
-async def capped_body(request: Request, cap: int) -> bytes | None:
-    cl = request.headers.get("content-length")
-    if cl is not None and cl.isdigit() and int(cl) > cap:
-        return None
-    buf = bytearray()
-    async for chunk in request.stream():
-        buf += chunk
-        if len(buf) > cap:
-            return None
-    return bytes(buf)
 
 
 def _tool_result(out: dict[str, Any]) -> dict[str, Any]:

@@ -10,6 +10,9 @@ const LIVE_PATH = "/my/streaming";
 const LOGIN_PATH = "/";
 const STORAGES = ["cookies", "localstorage", "indexdb", "serviceworkers", "cachestorage"];
 const AUTH_COOKIE = "sess";
+const CREATOR_ID = /^[A-Za-z0-9-]{1,64}$/;
+const LACKS_PREFIX = "platform_lacks:";
+const GO_LIVE_LACKS = "Go live isn't available for this Creator: its platform's official API doesn't offer it.";
 
 function livePartition(creatorId) {
   const id = creatorId == null ? "" : String(creatorId);
@@ -137,6 +140,8 @@ async function openOfLiveWindow(deps, opts) {
 
 // Only an OK answer with `{"session": null}` is sign-in mode (never a scripted login: it stalls on OF's anti-bot check); every other answer, any 503 included, is refused with its status.
 function goLiveSeed(status, body) {
+  const detail = body && typeof body === "object" ? body.detail : undefined;
+  if (status === 501 && typeof detail === "string" && detail.startsWith(LACKS_PREFIX)) return { lacks: true };
   if (status < 200 || status > 299) return { refuse: status || 0 };
   const s = body && typeof body === "object" && "session" in body ? body.session : undefined;
   if (s === null) return { signIn: true };
@@ -150,11 +155,7 @@ function createGoLive(deps) {
   const warn = deps.warn || (() => {});
   return async function openGoLive(rawId) {
     const creatorId = typeof rawId === "string" ? rawId.trim() : "";
-    try {
-      livePartition(creatorId);
-    } catch {
-      return { ok: false, error: "Select a model to go live." };
-    }
+    if (!CREATOR_ID.test(creatorId)) return { ok: false, error: "Select a model to go live." };
     const open = windows.get(creatorId);
     if (open && !open.isDestroyed()) {
       deps.focusWindow(open);
@@ -166,11 +167,12 @@ function createGoLive(deps) {
       let seed;
       try {
         const resp = await deps.fetchSession(creatorId);
-        const ok = resp.status >= 200 && resp.status <= 299;
-        seed = goLiveSeed(resp.status, ok ? await resp.json().catch(() => null) : null);
+        const read = (resp.status >= 200 && resp.status <= 299) || resp.status === 501;
+        seed = goLiveSeed(resp.status, read ? await resp.json().catch(() => null) : null);
       } catch {
         return { ok: false, error: goLiveRefusal(0) };
       }
+      if (seed.lacks) return { ok: false, error: GO_LIVE_LACKS };
       if ("refuse" in seed) return { ok: false, error: goLiveRefusal(seed.refuse) };
       const base = { creatorId, platform: deps.platform, chromeMajor: deps.chromeMajor };
       const win = await openOfLiveWindow(
@@ -197,6 +199,7 @@ module.exports = {
   OF_ORIGIN,
   LIVE_PATH,
   LOGIN_PATH,
+  GO_LIVE_LACKS,
   livePartition,
   isOfOrigin,
   allowPermission,

@@ -15,8 +15,8 @@ vi.mock("@/lib/rqPersister", async (orig) => {
 
 import { loadFolderSort, saveFolderSort } from "@/components/vault/vaultFolderSort";
 import {
-  OF_SEARCH_MS, describeAllBody, hideDuplicates, invalidateVaultGrid, mirrorItemsKey, ofSearchEnabled, sortOfFolders,
-  useOfSearch,
+  OF_SEARCH_MS, describeAllBody, hideDuplicates, invalidateVaultGrid, mirrorItemsKey, ofSearchEnabled, patchMirrorItem,
+  sortOfFolders, useOfSearch,
 } from "@/hooks/useVaultCache";
 
 
@@ -220,5 +220,27 @@ describe("describeAllBody", () => {
   ])("limit %s -> %s", (limit, want) => {
     expect(describeAllBody({ restage: true, limit })).toEqual(
       { force: false, restage: true, prompt_version: "v2", limit: want });
+  });
+});
+
+describe("patchMirrorItem", () => {
+  it("patches the item's _ai in mirror pages only, leaves a tag-facet entry under the same prefix alone, then invalidates", async () => {
+    const qc = new QueryClient();
+    const pagesKey = [...mirrorItemsKey(AID), "all", "newest", "", null, null, ""];
+    const facetsKey = [...mirrorItemsKey(AID), "tag-facets", "all", "", null, ""];
+    const facets = { tags: [{ tag: "a", count: 1 }] };
+    qc.setQueryData(pagesKey, {
+      pageParams: [0],
+      pages: [{ hasMore: false, source: "x", list: [{ id: 1, type: "photo", _ai: { tags: ["a"], description: "d" } }, { id: 2, type: "photo" }] }],
+    });
+    qc.setQueryData(facetsKey, facets);
+    const inv = vi.spyOn(qc, "invalidateQueries");
+    await expect(patchMirrorItem(qc, AID, 1, { tags: ["a", "b"] })).resolves.toBeUndefined();
+    expect(qc.getQueryData(pagesKey)).toEqual({
+      pageParams: [0],
+      pages: [{ hasMore: false, source: "x", list: [{ id: 1, type: "photo", _ai: { tags: ["a", "b"], description: "d" } }, { id: 2, type: "photo" }] }],
+    });
+    expect(qc.getQueryData(facetsKey)).toBe(facets);
+    expect(inv).toHaveBeenCalledWith({ queryKey: mirrorItemsKey(AID) });
   });
 });

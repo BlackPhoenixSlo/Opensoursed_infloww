@@ -9,10 +9,11 @@ from typing import Any
 
 from fastapi import APIRouter, Body, Query
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import func, select, update
+from sqlalchemy import case, func, or_, select, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from automations._fan_notes import NOTE_FACT_COLS, mark_note_unpushed
 from db import account_purge
 from db.engine import get_session
 from db.models import (
@@ -20,13 +21,16 @@ from db.models import (
 )
 from automations.names import fan_address, resolve_fan_name
 from auth import assert_account_owned
+from attribution_backfill import TRACKED_STATUSES
 from geo_timezones import resolve_timezone_for_place
+import platforms
 import relay_hooks
 import tx_rollup
 from of_coerce import json_list
 
 # Gross-paid, not settled-only: OF holds new PPV pending ~7 days, so settled-only hides a fresh purchase
 _NON_REVENUE_STATUSES = ("chargedback", "refunded", "failed")
+_REVERSED_STATUSES = ("chargedback", "refunded")
 
 
 @asynccontextmanager
@@ -325,6 +329,47 @@ async def fans_by_ids(
     return {"fans": out}
 
 
+_PARTLY_REFUNDED = Transaction.raw_json.like('%"partialRefunds"%')
+
+
+def refund_adjusted_cents():
+    raw = case((func.json_valid(Transaction.raw_json), Transaction.raw_json), else_="{}")
+    refunds = func.json_each(raw, "$.partialRefunds").table_valued("value")
+    refunded = select(func.coalesce(func.sum(refunds.c.value), 0)).scalar_subquery()
+    return case((_PARTLY_REFUNDED, func.max(0, Transaction.amount_cents - refunded)), else_=Transaction.amount_cents)
+
+
+async def ledger_spend_cents(s: AsyncSession, account_id: str, fan_ids: list[int],
+                             platform_totals: dict[int, int | None]) -> dict[int, int | None]:
+    tracked = Transaction.status.in_(TRACKED_STATUSES)
+    adjusted = or_(_PARTLY_REFUNDED, Transaction.status.in_(_REVERSED_STATUSES))
+    rows = (await s.execute(
+        select(Transaction.fan_id, func.sum(case((tracked, refund_adjusted_cents()))),
+               func.max(case((adjusted, 1), else_=0)))
+        .where(Transaction.account_id == account_id, Transaction.fan_id.in_(fan_ids))
+        .group_by(Transaction.fan_id)
+    )).all()
+    banked = {fid: (cents, bool(adj)) for fid, cents, adj in rows}
+    out: dict[int, int | None] = {}
+    for fid in fan_ids:
+        cents, adj = banked.get(fid, (None, False))
+        if adj:
+            out[fid] = int(cents) if cents is not None else (0 if platform_totals.get(fid) is not None else None)
+            continue
+        known = [int(c) for c in (cents, platform_totals.get(fid)) if c is not None]
+        out[fid] = max(known) if known else None
+    return out
+
+
+def _empty_spend_entry(spend_cents: int | None = 0) -> dict[str, Any]:
+    return {
+        "spend_cents": spend_cents,
+        "last_purchase_at": None,
+        "subscription_status": None,
+        "expired_at": None,
+    }
+
+
 @router.get("/admin/fans/{account_id}/spend-batch")
 async def fans_spend_batch(
     account_id: str,
@@ -362,10 +407,13 @@ async def fans_spend_batch(
             )
             .where(Fan.account_id == account_id, Fan.fan_id.in_(parsed))
         )).all()
+        ledger: dict[int, int | None] | None = None
+        if platforms.for_account(account_id).spend_from_ledger:
+            ledger = await ledger_spend_cents(s, account_id, parsed, {})
         for fid, cents, sub_status, sub_expires in rows:
             out[str(fid)] = {
-                "spend_cents": int(cents or 0),
-                "last_purchase_at": None,
+                **_empty_spend_entry(),
+                "spend_cents": ledger[int(fid)] if ledger is not None else int(cents or 0),
                 "subscription_status": sub_status,
                 "expired_at": sub_expires.isoformat() if sub_expires else None,
             }
@@ -383,12 +431,7 @@ async def fans_spend_batch(
         )).all():
             if fid is None:
                 continue
-            entry = out.setdefault(str(fid), {
-                "spend_cents": 0,
-                "last_purchase_at": None,
-                "subscription_status": None,
-                "expired_at": None,
-            })
+            entry = out.setdefault(str(fid), _empty_spend_entry(ledger.get(int(fid)) if ledger is not None else 0))
             entry["last_purchase_at"] = ts.isoformat() if ts else None
             if ledger_spend:
                 entry["spend_cents"] = int(cents or 0)
@@ -611,6 +654,7 @@ async def _apply_fan_update(s: AsyncSession, f: Fan, payload: dict[str, Any]) ->
     if "nickname_for_bot" in payload:
         bot = (payload["nickname_for_bot"] or "").strip() or None
         payload = {**payload, "nickname_for_bot": bot}
+    before = {k: getattr(f, k) for k in NOTE_FACT_COLS}
     for k, v in payload.items():
         if k == "tags":
             f.tags = json.dumps(v or [])
@@ -633,6 +677,7 @@ async def _apply_fan_update(s: AsyncSession, f: Fan, payload: dict[str, Any]) ->
             Fan.account_id == f.account_id, Fan.fan_id == f.fan_id,
             func.coalesce(func.trim(Fan.custom_nickname), "") == "",
         ).values(custom_nickname=copy_nick))
+    await mark_note_unpushed(s, f.account_id, f.fan_id, [k for k, v in before.items() if getattr(f, k) != v])
     await s.commit()
     await s.refresh(f)
     row = _with_persona_claims(_row_to_dict(f), f)

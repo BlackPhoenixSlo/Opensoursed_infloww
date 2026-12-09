@@ -25,33 +25,34 @@ _HOST_PATH = "https://cdn2.onlyfans.com/files/a/ab/abc123deadbeef/source.jpg"
 _URL_SIG_A = _HOST_PATH + "?Policy=AAA&Signature=sig-one&Key-Pair-Id=K1"
 _URL_SIG_B = _HOST_PATH + "?Policy=BBB&Signature=sig-two&Key-Pair-Id=K2"
 _URL_SIG_C = _HOST_PATH + "?Expires=999&Signature=sig-three"
+_ACCT = "acct-1"
 
 
 def case_resigned_url_shares_entry():
-    img_api._img_cache_write(_URL_SIG_A, "image/jpeg", b"the-image-bytes")
-    hit = img_api._img_cache_lookup(_URL_SIG_B)
+    img_api._img_cache_write(_URL_SIG_A, "image/jpeg", b"the-image-bytes", _ACCT)
+    hit = img_api._img_cache_lookup(_URL_SIG_B, _ACCT)
     assert hit is not None, "re-signed URL missed the cache (key not signature-stripped)"
     bin_p, ct = hit
     assert ct == "image/jpeg", f"content-type lost: {ct!r}"
     assert bin_p.read_bytes() == b"the-image-bytes", "served bytes differ from written bytes"
-    keys = {img_api._img_cache_key(u) for u in (_URL_SIG_A, _URL_SIG_B, _URL_SIG_C)}
+    keys = {img_api._img_cache_key(u, _ACCT) for u in (_URL_SIG_A, _URL_SIG_B, _URL_SIG_C)}
     assert len(keys) == 1, f"signatures produced different keys: {keys}"
 
 
-def case_key_is_account_agnostic():
-    k_a = img_api._img_cache_key(_URL_SIG_A)
-    k_b = img_api._img_cache_key(_URL_SIG_B)
-    assert k_a == k_b, "cache key must not depend on which account/signature fetched it"
+def case_key_is_signature_agnostic():
+    k_a = img_api._img_cache_key(_URL_SIG_A, _ACCT)
+    k_b = img_api._img_cache_key(_URL_SIG_B, _ACCT)
+    assert k_a == k_b, "cache key must not depend on which signature fetched it"
     other = "https://cdn2.onlyfans.com/files/z/zz/other/source.jpg?Signature=x"
-    assert img_api._img_cache_key(other) != k_a, "distinct assets collided on one key"
+    assert img_api._img_cache_key(other, _ACCT) != k_a, "distinct assets collided on one key"
 
 
 def case_send_to_many_writes_once():
     url = "https://cdn2.onlyfans.com/files/m/mm/mass-shared/source.jpg?Signature=s0"
     for i in range(100):
         signed = url.replace("s0", f"s{i}")
-        img_api._img_cache_write(signed, "image/jpeg", b"shared-bytes")
-    h = img_api._img_cache_key(url)
+        img_api._img_cache_write(signed, "image/jpeg", b"shared-bytes", _ACCT)
+    h = img_api._img_cache_key(url, _ACCT)
     bin_p, _ = img_api._img_cache_paths(h)
     sub = bin_p.parent
     bins = [p for p in sub.iterdir() if p.name == bin_p.name]
@@ -61,8 +62,8 @@ def case_send_to_many_writes_once():
 
 def case_touch_keeps_hot_entry_warm():
     url = "https://cdn2.onlyfans.com/files/h/hh/hot-asset/source.jpg?Signature=hot"
-    img_api._img_cache_write(url, "image/jpeg", b"hot")
-    h = img_api._img_cache_key(url)
+    img_api._img_cache_write(url, "image/jpeg", b"hot", _ACCT)
+    h = img_api._img_cache_key(url, _ACCT)
     bin_p, ct_p = img_api._img_cache_paths(h)
     import time as _t
     aged = _t.time() - (img_api._IMG_CACHE_TTL_S - 1)
@@ -77,8 +78,8 @@ def case_touch_keeps_hot_entry_warm():
 
 def case_cold_entry_still_evicts():
     url = "https://cdn2.onlyfans.com/files/c/cc/cold-asset/source.jpg?Signature=cold"
-    img_api._img_cache_write(url, "image/jpeg", b"cold")
-    h = img_api._img_cache_key(url)
+    img_api._img_cache_write(url, "image/jpeg", b"cold", _ACCT)
+    h = img_api._img_cache_key(url, _ACCT)
     bin_p, ct_p = img_api._img_cache_paths(h)
     import time as _t
     expired = _t.time() - (img_api._IMG_CACHE_TTL_S + 60)
@@ -94,8 +95,8 @@ def case_over_budget_evicts_the_oldest():
     urls = [f"https://cdn2.onlyfans.com/files/b/bb/budget-{i}/clip.mp4?Signature=b" for i in range(3)]
     paths = []
     for i, url in enumerate(urls):
-        img_api._img_cache_write(url, "video/mp4", b"x" * 1000)
-        bin_p, ct_p = img_api._img_cache_paths(img_api._img_cache_key(url))
+        img_api._img_cache_write(url, "video/mp4", b"x" * 1000, _ACCT)
+        bin_p, ct_p = img_api._img_cache_paths(img_api._img_cache_key(url, _ACCT))
         os.utime(bin_p, (now - 3000 + i, now - 3000 + i))
         paths.append((bin_p, ct_p))
     total = sum(p.stat().st_size for p in _CACHE_DIR.rglob("*.bin"))
@@ -119,10 +120,24 @@ def case_unsend_is_cache_free():
 
 def case_a_served_image_is_private_so_no_cdn_keeps_it():
     url = "https://cdn2.onlyfans.com/files/p/pp/private-asset/source.jpg?Signature=p"
-    img_api._img_cache_write(url, "image/jpeg", b"mine")
-    cc = img_api._serve_if_cached(url, "HIT").headers["cache-control"]
+    img_api._img_cache_write(url, "image/jpeg", b"mine", _ACCT)
+    cc = img_api._serve_if_cached(url, "HIT", _ACCT).headers["cache-control"]
     assert cc.startswith("private, max-age=604800"), cc
     assert "public" not in cc, cc
+
+
+def case_a_pinned_static_host_image_is_served_from_cache():
+    url = "https://static2.onlyfans.com/files/s/ss/pinned-static/source.jpg"
+    upstream = SimpleNamespace(status_code=200, content=b"pinned-bytes", headers={"Content-Type": "image/jpeg"})
+    real = img_api._load_client, img_api._DIRECT_HTTP
+    img_api._load_client = lambda aid: SimpleNamespace(timeout_s=5, http=SimpleNamespace(get=lambda *a, **k: upstream))
+    img_api._DIRECT_HTTP = SimpleNamespace(get=lambda *a, **k: (_ for _ in ()).throw(AssertionError("refetched")))
+    try:
+        img_api._pin_one_media_blocking("acct-1", "m-static", [url])
+        r = _harness.make_client().get("/img", params={"u": url}, headers={"X-Account-Id": "acct-1"})
+    finally:
+        img_api._load_client, img_api._DIRECT_HTTP = real
+    assert (r.status_code, r.headers.get("x-img-cache"), r.content) == (200, "HIT", b"pinned-bytes"), r.headers
 
 
 def case_resign_preserves_chat_media_and_skips_hidden_vault_media():
@@ -159,8 +174,8 @@ def case_resign_preserves_chat_media_and_skips_hidden_vault_media():
             close=lambda: None,
         )
         with patch.object(img_api, "_get_client", return_value=client), patch.object(
-            img_api.cdn_resign, "resign", return_value=fresh
-        ) as resign:
+            img_api, "_gate_request_account", return_value=account_id
+        ), patch.object(img_api.cdn_resign, "resign", return_value=fresh) as resign:
             r = actor.get("/img", params={"account_id": account_id, "media_id": mid, "u": url})
             assert r.status_code == status, (path, r.status_code, r.text)
             if refresh:
@@ -173,9 +188,10 @@ def case_resign_preserves_chat_media_and_skips_hidden_vault_media():
 
 _harness.run(
     case_resign_preserves_chat_media_and_skips_hidden_vault_media,
+    case_a_pinned_static_host_image_is_served_from_cache,
     case_a_served_image_is_private_so_no_cdn_keeps_it,
     case_resigned_url_shares_entry,
-    case_key_is_account_agnostic,
+    case_key_is_signature_agnostic,
     case_send_to_many_writes_once,
     case_touch_keeps_hot_entry_warm,
     case_cold_entry_still_evicts,

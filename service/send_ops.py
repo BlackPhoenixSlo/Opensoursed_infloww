@@ -8,6 +8,7 @@ import logging
 import os
 import sqlite3
 import time
+from collections.abc import Iterable
 from enum import Enum
 from typing import Any, Awaitable, Callable, NamedTuple, TypeVar
 
@@ -22,8 +23,11 @@ DDL = """CREATE TABLE IF NOT EXISTS send_ops (
   epoch INTEGER, data_gen INTEGER,
   state TEXT NOT NULL CHECK (state IN ('claimed','sent','refused','uncertain','resolved_sent','resolved_not_sent')),
   upstream_id TEXT, result TEXT, attempts INTEGER NOT NULL DEFAULT 0,
-  created_at TEXT NOT NULL, updated_at TEXT NOT NULL, resolved_by TEXT, resolved_at TEXT,
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL, resolved_by TEXT, resolved_at TEXT, mass_run_id INTEGER,
+  job_id INTEGER, automation_run_id INTEGER,
   PRIMARY KEY (account, op_id))"""
+PROOF_DDL = """CREATE TABLE IF NOT EXISTS mass_send_proofs (
+  account TEXT NOT NULL, op_id TEXT NOT NULL, recipients TEXT, PRIMARY KEY (account, op_id))"""
 _NOW = "strftime('%Y-%m-%d %H:%M:%f','now')"
 _ADVANCE = f"max({_NOW}, strftime('%Y-%m-%d %H:%M:%f', updated_at, '+0.001 seconds'))"
 T = TypeVar("T")
@@ -41,8 +45,11 @@ MANUAL = frozenset({"composer", "manual_mass_send", "manual_mass_schedule", "nat
 FEED = frozenset({"feed_post"})
 QUEUE = frozenset({"manual_mass_send", "manual_mass_schedule", "native_schedule", "mass_job", "mass_premade"}) | FEED
 _HELD = "state IN ('uncertain','claimed')"
+_KEY_UNDER_24H_RETENTION = "-23 hours"
 _UNCONFIRMED = f"({_HELD} AND (state='uncertain' OR updated_at <= datetime('now','-1 hour')))"
 _HELD_IDX = f"CREATE INDEX IF NOT EXISTS send_ops_held ON send_ops (account, target) WHERE {_HELD}"
+_UPSTREAM_IDX = "CREATE INDEX IF NOT EXISTS send_ops_upstream ON send_ops (account, upstream_id)"
+SENT_STATES = ("sent", "resolved_sent")
 MANUAL_MASS = frozenset({"manual_mass_send", "manual_mass_schedule"})
 
 _path: str | None = None
@@ -81,6 +88,8 @@ def op_id(platform: str, account: str, kind: str, target: str, anchor: str, part
 
 
 def digest(body: Any) -> str:
+    if isinstance(body, bytes):
+        return hashlib.sha256(body).hexdigest()
     return hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":"), default=str).encode()).hexdigest()
 
 
@@ -98,7 +107,13 @@ def install(sync_url: str) -> int:
     try:
         with contextlib.closing(_connect()) as db:
             db.execute(DDL)
+            have = {c[1] for c in db.execute("PRAGMA table_info(send_ops)")}
+            for col in ("mass_run_id", "job_id", "automation_run_id"):
+                if col not in have:
+                    db.execute(f"ALTER TABLE send_ops ADD COLUMN {col} INTEGER")
+            db.execute(PROOF_DDL)
             db.execute(_HELD_IDX)
+            db.execute(_UPSTREAM_IDX)
             db.execute("DROP INDEX IF EXISTS send_ops_uncertain")
             return db.execute(f"UPDATE send_ops SET state='uncertain', updated_at={_ADVANCE}"
                               " WHERE state='claimed'").rowcount
@@ -115,13 +130,16 @@ def _owner_epoch(platform: str, account: str) -> int:
     return int(epoch)
 
 
-def _capable(account: str, kind: str) -> None:
+def _capable(account: str, kind: str, target: str) -> None:
     import side_effect_gate as gate
-    from platforms import refusal_for_account
+    from platforms import lacks_reason, refusal_for_account
     method = CAPABILITY[kind]
-    if (why := refusal_for_account(account, method)) is not None and not (
-            gate.live_check_gated(account, method) and not gate.live_check_ungranted(account, method)):
-        raise SendRefused(501, "capability", reason=why)
+    if (why := refusal_for_account(account, method)) is not None and (
+            not gate.live_check_gated(account, method)
+            or gate.live_check_ungranted(account, method, gate.fan_target(method, target))):
+        refused = SendRefused(501, "capability", reason=why)
+        refused.detail = gate.refusal_detail(lacks_reason(account, method), account, refused.detail)
+        raise refused
 
 
 def paused() -> bool:
@@ -223,9 +241,14 @@ def _claim(platform: str, account: str, op: str, kind: str, target: str, dig: st
             db.execute("BEGIN IMMEDIATE")
             if hold := cell_hold.blocking(cell_hold.holds(db), platform, account, kind not in MANUAL or in_run()):
                 raise send_tripwire.CellHeld(hold)
-            row = db.execute("SELECT state, digest, result FROM send_ops WHERE account=? AND op_id=?",
-                             (account, op)).fetchone()
+            row = db.execute("SELECT state, digest, result, created_at <= strftime('%Y-%m-%d %H:%M:%f', 'now', ?)"
+                             " FROM send_ops WHERE account=? AND op_id=?", (_KEY_UNDER_24H_RETENTION, account, op)).fetchone()
             again = row is not None and row[0] in ("refused", "resolved_not_sent")
+            if again and platforms.get(platform).binds_op_body and (
+                    reason := "op_conflict" if row[1] != dig else
+                    "op_key_expired" if row[0] == "resolved_not_sent" and row[3] else None):
+                db.execute("ROLLBACK")
+                raise SendRefused(409, reason, op_id=op)
             if row is None or again:
                 import restore_reconcile
                 restore_reconcile.refuse_queue(platform, kind, db)
@@ -242,6 +265,10 @@ def _claim(platform: str, account: str, op: str, kind: str, target: str, dig: st
             elif again:
                 db.execute(f"UPDATE send_ops SET state='claimed', digest=?, epoch=?, updated_at={_ADVANCE}"
                            " WHERE account=? AND op_id=?", (dig, epoch, account, op))
+                if row[0] == "resolved_not_sent" and platforms.get(platform).unsends_mass_by_record \
+                        and CAPABILITY.get(kind) == "send_mass_message":
+                    db.execute("INSERT OR IGNORE INTO mass_send_proofs (account, op_id, recipients) VALUES (?,?,NULL)",
+                               (account, op))
             db.execute("COMMIT")
         except sqlite3.Error as e:
             with contextlib.suppress(sqlite3.Error):
@@ -249,7 +276,7 @@ def _claim(platform: str, account: str, op: str, kind: str, target: str, dig: st
             raise SendRefused(503, "claim_failed", op_id=op) from e
     if row is None or again:
         return None
-    state, have, result = row
+    state, have, result, _ = row
     if have != dig:
         raise SendRefused(409, "op_conflict", op_id=op)
     if state in ("sent", "resolved_sent"):
@@ -267,6 +294,84 @@ def completed(account: str, op: str, dig: str) -> Sent | None:
     if row is None:
         return None
     return _replayed_send(*row)
+
+
+def pin_mass_proof(account: str, op: str, recipients: frozenset[str] | None) -> frozenset[str] | None:
+    proof = None if recipients is None else json.dumps(sorted(recipients))
+    with contextlib.closing(_connect()) as db:
+        db.execute("INSERT OR IGNORE INTO mass_send_proofs (account, op_id, recipients) VALUES (?,?,?)",
+                   (str(account), op, proof))
+        (first,) = db.execute("SELECT recipients FROM mass_send_proofs WHERE account=? AND op_id=?",
+                              (str(account), op)).fetchone()
+    return recipients if proof is not None and first == proof else None
+
+
+def _digits(x: Any) -> bool:
+    return isinstance(x, str) and x.isascii() and x.isdigit()
+
+
+def _sent_shape(audience_filter: str | None, result: str | None) -> tuple[str, frozenset[str]] | None:
+    lists, sent = json.loads(audience_filter or "{}"), json.loads(result or "{}")
+    if not isinstance(lists, dict) or not isinstance(sent, dict):
+        return None
+    lists, recipients = lists.get("user_lists"), sent.get("recipients")
+    if not isinstance(lists, list) or len(lists) != 1 or not isinstance(recipients, list):
+        return None
+    only = str(lists[0]) if type(lists[0]) is int else lists[0]
+    if not _digits(only) or not all(map(_digits, recipients)):
+        return None
+    return only, frozenset(recipients)
+
+
+def mass_ledger(account: str, queue_ids: Iterable[Any]) -> dict[int, list[tuple[str | None, str, str | None]]]:
+    ids = sorted({int(q) for q in queue_ids})
+    kinds = sorted(k for k, m in CAPABILITY.items() if m == "send_mass_message")
+    out: dict[int, list[tuple[str | None, str, str | None]]] = {q: [] for q in ids}
+    if ids:
+        with contextlib.closing(_connect()) as db:
+            for q, *row in db.execute(
+                    "SELECT m.queue_id, m.audience_filter, s.state, s.result FROM mass_runs m JOIN send_ops s"
+                    " ON s.account = m.account_id AND s.upstream_id = CAST(m.queue_id AS TEXT)"
+                    f" WHERE m.account_id = ? AND m.queue_id IN ({','.join('?' * len(ids))})"
+                    f" AND s.kind IN ({','.join('?' * len(kinds))}) ORDER BY s.updated_at DESC, s.op_id",
+                    (str(account), *ids, *kinds)):
+                out[q].append(tuple(row))
+    return out
+
+
+def sent_proof(rows: list[tuple[str | None, str, str | None]]) -> tuple[str, frozenset[str]] | None:
+    try:
+        seen = {_sent_shape(a, r) for a, _, r in rows}
+    except (TypeError, ValueError):
+        return None
+    if len(seen) != 1 or None in seen or any(st not in SENT_STATES for _, st, _ in rows):
+        return None
+    return next(iter(seen))
+
+
+def sent_mass_audience(account: str, queue_id: Any) -> tuple[str, frozenset[str]] | None:
+    try:
+        return sent_proof(mass_ledger(account, [queue_id])[int(queue_id)])
+    except (sqlite3.Error, TypeError, ValueError):
+        return None
+
+
+class MassRecord(NamedTuple):
+    recipients: frozenset[str]
+    media: frozenset[int]
+
+
+def sent_mass_record(account: str, queue_id: Any) -> MassRecord | None:
+    try:
+        rows = mass_ledger(account, [queue_id])[int(queue_id)]
+        proof = sent_proof(rows)
+        media = json.loads(rows[0][2]).get("media") if proof is not None else None
+    except (sqlite3.Error, TypeError, ValueError, AttributeError):
+        return None
+    if proof is None:
+        return None
+    ok = isinstance(media, list) and all(type(m) is int for m in media)
+    return MassRecord(proof[1], frozenset(media) if ok else frozenset())
 
 
 def record_uncertain(db: sqlite3.Connection, platform: str, account: str, kind: str, target: str,
@@ -306,12 +411,13 @@ def pre_wire(e: BaseException | None) -> bool:
     import of_pacing
     import proxies
     from audiences import lacks_reason
-    from fansly_shim import FanslyBroadcastPreparationFailed
+    from platforms import pre_send_refused
     from of_client import OFDeniedError
-    known = (OFDeniedError, FanslyBroadcastPreparationFailed, of_pacing.SendDispatchExpired,
-             send_tripwire.UnclaimedSend, proxies.NoProxyRefused,
-             proxies.EgressRefused)
-    return any(isinstance(cause, known) or lacks_reason(cause) for cause in _causes(e))
+    from relay_shim import BroadcastPreparationFailed
+    known = (OFDeniedError, BroadcastPreparationFailed, of_pacing.SendDispatchExpired,
+             send_tripwire.UnclaimedSend, proxies.NoProxyRefused, proxies.EgressRefused)
+    return any(isinstance(cause, known) or lacks_reason(cause) or pre_send_refused(cause)
+               for cause in _causes(e))
 
 
 def surely_unsent(e: BaseException) -> bool:
@@ -344,8 +450,8 @@ def part(headers) -> int:
 class Claim:
     __slots__ = ("account", "op", "budget", "wire_state", "result")
 
-    def __init__(self, account: str, op: str):
-        self.account, self.op, self.budget = account, op, send_tripwire.Budget(op, check_permit)
+    def __init__(self, account: str, op: str, dig: str | None = None):
+        self.account, self.op, self.budget = account, op, send_tripwire.Budget(op, check_permit, dig)
         self.wire_state, self.result = "unsent", None
 
     def _failed(self, e: Exception) -> Exception:
@@ -395,6 +501,16 @@ class Claim:
     def done(self, result: Any) -> None:
         _finish(self.account, self.op, "sent", self.budget, result)
 
+    async def bind_run(self, session, run_id: int, *, job_id: int | None, automation_run_id: int | None) -> None:
+        from sqlalchemy import text
+
+        updated = await session.execute(text(
+            "UPDATE send_ops SET mass_run_id=:run, job_id=:job, automation_run_id=:arun"
+            " WHERE account=:account AND op_id=:op AND state='claimed'"
+        ), {"run": run_id, "job": job_id, "arun": automation_run_id, "account": self.account, "op": self.op})
+        if updated.rowcount != 1:
+            raise SendRefused(503, "claim_failed", op_id=self.op)
+
     def abort(self) -> None:
         if self.wire_state == "ok":
             self.done(self.result)
@@ -406,12 +522,12 @@ def begin(platform: str, account: str, op: str, kind: str, target: str, dig: str
           *, ledger: bool = False) -> Claim | Sent:
     account, target = str(account), str(target)
     epoch = None if not cells() and (ledger or kind in MANUAL and legacy_front()) else _owner_epoch(platform, account)
-    _capable(account, kind)
+    _capable(account, kind, target)
     check_permit()
     if (replay := _claim(platform, account, op, kind, target, dig, epoch)) is not None:
         log.info("send_ops: replay %s op=%s account=%s target=%s", kind, op, account, target)
         return replay
-    return Claim(account, op)
+    return Claim(account, op, dig)
 
 
 def dispatch(platform: str, account: str, op: str, kind: str, target: str, dig: str,
@@ -507,6 +623,49 @@ def _automated_op(account: str, kind: str, target: Any, anchor: Any, part: int,
     platform, anchor, target = accounts.get_platform(account), str(anchor), str(target)
     return (platform, op_id(platform, account, kind, target, anchor, part), target,
             digest({"kind": kind, "anchor": anchor, "part": part} if body is None else body))
+
+
+def automated_op_id(account: str, kind: str, target: Any, anchor: Any) -> str:
+    return _automated_op(str(account), kind, target, anchor, 0, None)[1]
+
+
+async def sent_broadcast_run(session, account: str, kind: str, anchor: str, body: Any) -> int | None:
+    from sqlalchemy import text
+
+    _, op, _, dig = _automated_op(account, kind, "mass", anchor, 0, body)
+    return (await session.execute(text(
+        "SELECT mass_run_id FROM send_ops"
+        " WHERE account=:account AND op_id=:op AND digest=:digest AND state IN ('sent','resolved_sent')"),
+        {"account": account, "op": op, "digest": dig})).scalar()
+
+
+async def stranded_broadcasts(session, statuses: Iterable[str]) -> list[tuple[str, str, int, Any, str]]:
+    from sqlalchemy import bindparam, text
+
+    if _path is None:
+        return []
+    rows = await session.execute(text(
+        "SELECT s.account, s.op_id, s.mass_run_id, s.result, s.updated_at FROM send_ops s JOIN mass_runs m"
+        " ON m.id = s.mass_run_id AND m.account_id = s.account"
+        " WHERE s.state = 'sent' AND s.result IS NOT NULL AND m.status IN :statuses"
+        " AND s.updated_at >= strftime('%Y-%m-%d %H:%M:%f', 'now', :since) ORDER BY s.mass_run_id"
+    ).bindparams(bindparam("statuses", expanding=True)),
+        {"statuses": list(statuses), "since": _KEY_UNDER_24H_RETENTION})
+    return [(account, op, run, json.loads(result), at) for account, op, run, result, at in rows]
+
+
+async def jobs_with_run(session, ops: dict[int, tuple[str, str]], status: str) -> dict[int, int | None]:
+    from sqlalchemy import bindparam, text
+
+    if _path is None or not ops:
+        return {}
+    rows = await session.execute(text(
+        "SELECT s.account, s.op_id, s.job_id, s.automation_run_id FROM send_ops s"
+        " JOIN mass_runs m ON m.id = s.mass_run_id AND m.account_id = s.account"
+        " WHERE s.op_id IN :ops AND s.job_id IN :jobs AND m.status = :status"
+    ).bindparams(bindparam("ops", expanding=True), bindparam("jobs", expanding=True)),
+        {"ops": sorted({op for _a, op in ops.values()}), "jobs": sorted(ops), "status": status})
+    return {job: arun for account, op, job, arun in rows if ops.get(job) == (account, op)}
 
 
 def completed_automated(account: str, kind: str, target: str, anchor: str, *, body: Any) -> Sent | None:

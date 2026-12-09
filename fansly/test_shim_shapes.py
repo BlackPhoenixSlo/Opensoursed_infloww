@@ -7,7 +7,9 @@ import types
 from contextlib import contextmanager
 from pathlib import Path
 
+import _service_path  # noqa: F401
 import fansly_shim as shim
+from relay_shim import ListGone
 
 HERE = Path(__file__).resolve().parent
 READS = HERE / "fixtures" / "reads.json"
@@ -732,7 +734,7 @@ def main() -> int:
     try:
         gone.delete_list(missing_id)
         fails.append("list-delete: unknown numeric list must raise ListGone")
-    except shim.ListGone as exc:
+    except ListGone as exc:
         check(str(exc) == f"list {missing_id} is not on Fansly" and gone.calls == [inventory],
               f"list-delete: unknown numeric list, got {exc}, {gone.calls}", fails)
     except shim.FanslyUnsupported as exc:
@@ -792,7 +794,7 @@ def main() -> int:
     try:
         gone.list_users_in(lid)
         fails.append("list-read: a list absent from /lists/account must raise, never read empty")
-    except shim.ListGone as e:
+    except ListGone as e:
         check(gone.calls == [lists_read],
               f"list-read: an unknown list refuses after the account read, got {e} {gone.calls}", fails)
     for label, answer in (("a null", None), ("a dict", {"list": [{"id": lid}]}),

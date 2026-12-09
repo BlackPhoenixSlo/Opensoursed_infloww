@@ -16,7 +16,7 @@ import {
   useUpdateSavedReply,
 } from "@/hooks/useSavedReplies";
 import { isSourceScript } from "@/lib/chatSlots";
-import type { SavedReply, VaultMedia } from "@/lib/relay";
+import type { AccountMeta, SavedReply, VaultMedia } from "@/lib/relay";
 import { ifConfirm } from "@/components/ui/ifConfirm";
 
 function localMediaToVault(r: SavedReply): VaultMedia[] {

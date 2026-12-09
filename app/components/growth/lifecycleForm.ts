@@ -1,4 +1,6 @@
 import type { LifecycleMessage, LifecycleMessageConfig } from "@/hooks/useLifecycleMessageConfig";
+import { PLATFORM_NAME, isPlatform, platformRow, type AccountPlatform, type LifecycleTrigger, type NativeTrigger, type Platform } from "@/lib/platformTable";
+import { platformRefusalText } from "@/lib/refusalDetail";
 
 import { collectExtras, extrasDraft, type ExtrasDraft } from "./SmartMessageFields";
 
@@ -81,8 +83,38 @@ export interface LifecycleRules {
   refusal: string | null;
 }
 
-export function lifecycleRefusal(title: string, platformRefusal: string | null, freeRefusal: string | null): string | null {
-  return platformRefusal ? `${title}: not on this platform` : freeRefusal;
+export function lifecycleRefusal(
+  title: string, platformRefusal: string | null, freeRefusal: string | null, platform: AccountPlatform | null = null,
+): string | null {
+  return platformRefusal ? platformRefusalText(`${title}: not on this platform`, platform) : freeRefusal;
+}
+
+export const lockedOn = (refusal: string | null, on: boolean): boolean => !!refusal && !on;
+
+export const platformPossessive = (platform: Platform): string => {
+  const name = PLATFORM_NAME[platform];
+  return name.endsWith("s") ? `${name}'` : `${name}'s`;
+};
+
+const skipsFor = (platform: Platform, trigger: NativeTrigger): boolean =>
+  platformRow(platform).nativeTriggers.some((t) => t === trigger);
+
+export const nativeUncheckedCopy = (platform: Platform, trigger: NativeTrigger): string =>
+  skipsFor(platform, trigger)
+    ? `If ${platformPossessive(platform)} own ${TRIGGER_MESSAGE[trigger]} is on, this one skips for that fan.`
+    : `${platformPossessive(platform)} own ${TRIGGER_MESSAGE[trigger]} can't be checked — turn it off in ${PLATFORM_NAME[platform]}, or both will send.`;
+
+const TRIGGER_MESSAGE: Record<NativeTrigger, string> = {
+  send_welcome: "welcome message",
+  expiry_message: "expiry message",
+  expired_message: "expired message",
+  resubscribe_message: "resubscribe message",
+  birthday_message: "birthday message",
+  purchase_followup: "purchase message",
+};
+
+export function nativeAutomationNotice(platform: AccountPlatform | null, trigger: LifecycleTrigger): string | null {
+  return isPlatform(platform) && skipsFor(platform, trigger) ? nativeUncheckedCopy(platform, trigger) : null;
 }
 
 const collect = (s: LifecycleDraft) => collectExtras(s.extras, { frequency: true });

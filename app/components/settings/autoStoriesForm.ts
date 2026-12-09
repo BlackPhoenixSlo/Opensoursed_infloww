@@ -109,3 +109,8 @@ export function sameForm(a: FormState, b: FormState): boolean {
     && a.everyHours === b.everyHours && a.perRun === b.perRun && a.hoursToLive === b.hoursToLive
     && a.removeVaultDupe === b.removeVaultDupe && a.maxRuns === b.maxRuns && a.enabled === b.enabled;
 }
+
+export function storiesGate(formOn: boolean, ruleOn: boolean, off: string | null, pending: boolean) {
+  const enabled = formOn && (!off || pending || ruleOn);
+  return { enabled, switchOff: off && (pending || !enabled) ? off : null, saveOff: off };
+}

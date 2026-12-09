@@ -11,16 +11,24 @@ VERDICTS = {
         "fold": "gated:platform_lacks:purchase_linkage",
     }},
     "onlyfans": {"purchase_followup": {"run": "same", "fold": "same"}},
+    "fanvue": {"purchase_followup": {"run": "same", "fold": "same"}},
     "privacy": {"purchase_followup": {"run": "gated:platform_lacks:purchase_linkage",
                                       "fold": "gated:platform_lacks:purchase_linkage"}},
 }
 
 PAYLOADS = {"purchase_followup": {"run": {}, "fold": {}}}
 
-SAME_EFFECTS = {"onlyfans": {"purchase_followup": {
-    "run": ("send_message", "table:chats", "table:fans", "table:messages", "table:purchase_followup_claims"),
-    "fold": ("table:purchase_followup_claims",),
-}}}
+SAME_EFFECTS = {
+    "onlyfans": {"purchase_followup": {
+        "run": ("send_message", "table:chats", "table:fans", "table:messages", "table:purchase_followup_claims"),
+        "fold": ("table:purchase_followup_claims",),
+    }},
+    "fanvue": {"purchase_followup": {
+        "run": ("POST /v1/chats/{uuid}/message", "table:chats", "table:fans", "table:messages",
+                "table:purchase_followup_claims"),
+        "fold": ("table:purchase_followup_claims",),
+    }},
+}
 
 
 def _thanked(aid, platform):

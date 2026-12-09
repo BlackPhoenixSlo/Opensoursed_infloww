@@ -24,10 +24,13 @@ import {
   useRunRuleNow,
 } from "@/hooks/useAutomations";
 import { cn } from "@/lib/utils";
+import { useCapability } from "@/hooks/useCan";
+import { capHold, capsPending } from "@/lib/capabilityPresentation";
+import { NotWiredNote, useGreyTap } from "@/components/chat/NotWired";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { IF_DATE_FIELD, IfDateInput } from "@/components/ui/ifDateInput";
 import {
-  autoStoriesReducer, buildPayload, buildTrigger, DEFAULT_FORM, ruleToForm, sameForm, saveGap, type AutoStoriesAction, type FormState,
+  autoStoriesReducer, buildPayload, buildTrigger, DEFAULT_FORM, ruleToForm, sameForm, saveGap, storiesGate, type AutoStoriesAction, type FormState,
 } from "./autoStoriesForm";
 import { useAccountPlatform } from "@/hooks/useCan";
 import { copyPlatformName } from "@/lib/platform";
@@ -79,6 +82,13 @@ export default function AutoStoriesTab() {
   const deleteM = useDeleteRule(accountId);
   const switchM = useUpdateRule(accountId);
   const runM = useRunRuleNow(accountId);
+  const storiesP = useCapability(accountId, "stories");
+  const hold = capHold(storiesP, "stories");
+  const off = hold?.reason ?? null;
+  const gate = storiesGate(form.enabled, !!rule?.is_enabled, off, capsPending(storiesP));
+  const switchTap = useGreyTap(gate.switchOff ?? undefined, hold?.code);
+  const saveTap = useGreyTap(gate.saveOff ?? undefined, hold?.code);
+  const runTap = useGreyTap(off ?? undefined, hold?.code);
   const busy = createM.isPending || updateM.isPending || deleteM.isPending;
 
   const [err, setErr] = useState<string | null>(null);
@@ -118,13 +128,13 @@ export default function AutoStoriesTab() {
       if (rule) {
         await updateM.mutateAsync({
           id: rule.id, trigger: buildTrigger(form, tzOffsetMinutes()),
-          payload: buildPayload(form), is_enabled: form.enabled,
+          payload: buildPayload(form), is_enabled: gate.enabled,
         });
       } else {
         await createM.mutateAsync({
           account_id: accountId, kind: "auto_stories",
           name: "Auto stories", trigger: buildTrigger(form, tzOffsetMinutes()),
-          payload: buildPayload(form), is_enabled: form.enabled,
+          payload: buildPayload(form), is_enabled: gate.enabled,
         });
       }
     } catch (e) {
@@ -136,6 +146,7 @@ export default function AutoStoriesTab() {
     if (!accountId) return { ok: false, reason: "No creator picked — nothing was saved." };
     if (rule) return { ok: false, reason: "Auto Story is already set up for this creator — nothing was saved." };
     if (busy) return { ok: false, reason: "Already saving" };
+    if (gate.saveOff) return { ok: false, reason: gate.saveOff };
     setErr(null);
     const gap = saveGap(form);
     if (gap) { setErr(gap); return { ok: false, reason: gap }; }
@@ -166,21 +177,33 @@ export default function AutoStoriesTab() {
   const actions = (
     <span className="flex items-center gap-3 sm:gap-4">
       {LEARN}
-      <HeaderSwitch id="story-enabled" label={TITLE} checked={form.enabled} loading={switchM.isPending}
-        disabled={busy || !rulesReady} status={rule ? undefined : "Not saved"} onChange={flip} />
-      <Menu align="right" menuLabel="More actions" panelClassName="z-50 w-44" itemClassName="text-[14px] text-fg disabled:opacity-60"
+      <span className="relative inline-flex">
+        <HeaderSwitch id="story-enabled" label={TITLE} checked={gate.enabled} loading={switchM.isPending}
+          disabled={busy || !rulesReady} grey={switchTap.props}
+          status={rule ? undefined : "Not saved"} onChange={flip} />
+        <NotWiredNote open={switchTap.open} className="right-0 top-full mt-1">{gate.switchOff}</NotWiredNote>
+      </span>
+      <span className="relative inline-flex">
+        <Menu align="right" menuLabel="More actions" panelClassName="z-50 w-44" itemClassName="text-[14px] text-fg disabled:opacity-60"
         trigger={(p) => <IfButton icon={MoreHorizontal} aria-label="More actions" title="More actions" {...p}
           className="w-8 px-0 [&>svg]:h-4 [&>svg]:w-4" />}
         items={[
           { label: runM.isPending ? "Posting…" : "Run now", onClick: runNow, disabled: !rule || runM.isPending,
-            title: rule ? "Post one batch now (bypasses the schedule)" : "Save this automation first" },
+            grey: rule && hold ? { code: hold.code, onTap: runTap.show } : undefined,
+            title: off ?? (rule ? "Post one batch now (bypasses the schedule)" : "Save this automation first") },
           { label: "Edit raw JSON", onClick: () => setEditingJson(true), disabled: !rule,
             title: rule ? "Edit the raw JSON payload for this rule" : "Save this automation once, then edit its raw JSON" },
           { label: "Delete", onClick: () => setDeleting(true), disabled: !rule || deleteM.isPending, danger: true },
         ]} />
-      <IfButton id="story-save" variant="primary" onClick={save} disabled={busy || switchM.isPending || !rulesReady} className="min-w-[64px]">
-        {createM.isPending || updateM.isPending ? "Saving…" : "Save"}
-      </IfButton>
+        <NotWiredNote open={runTap.open} className="right-0 top-full mt-1">{off}</NotWiredNote>
+      </span>
+      <span className="relative inline-flex">
+        <IfButton id="story-save" variant="primary" onClick={save} disabled={busy || switchM.isPending || !rulesReady}
+          {...saveTap.props} className={cn("min-w-[64px]", gate.saveOff && "cursor-not-allowed opacity-50")}>
+          {createM.isPending || updateM.isPending ? "Saving…" : "Save"}
+        </IfButton>
+        <NotWiredNote open={saveTap.open} className="right-0 top-full mt-1">{gate.saveOff}</NotWiredNote>
+      </span>
     </span>
   );
 

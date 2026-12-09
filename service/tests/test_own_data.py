@@ -84,7 +84,7 @@ def case_real_schema_is_fully_classified_and_matches_cell_scope_tables():
     runtime = {"cell_meta", "agency_copy_gate", "agency_copy_sections", "agency_copy_missing_owners",
                "agency_copy_repair", "agency_copy_policy",
                "agency_copy_version", "creator_reservations", "creator_links", "creator_handoff_ops", "send_ops", "cell_holds",
-               "employee_floor", "employee_floor_reports", "reconcile_peeks",
+               "employee_floor", "employee_floor_reports", "reconcile_peeks", "mass_send_proofs",
                "employee_activity_reports", "activity_snapshot_cells",
                "public_keys", "public_key_conflicts"}
     assert set(own_data.TABLES) == live | runtime and live == set(_SCOPE), set(own_data.TABLES) ^ live ^ set(_SCOPE)
@@ -238,6 +238,40 @@ def case_checksum_uses_platform_from_session_metadata():
     assert set(sums) == {f"fansly:{BIG}", f"?:{A}", f"?:{B}"}
     assert sums[f"fansly:{BIG}"] == own_data.checksum(path, BIG)
 
+
+def case_fanvue_creator_export_holds_its_alias_map_rows():
+    fv = "00000000-0000-4000-8000-000000000001"
+    path = _seeded()
+    con = sqlite3.connect(str(path))
+    _ins(con, "accounts", id=fv)
+    con.commit()
+    con.close()
+    sessions = path.parent / "accounts"
+    (sessions / fv).mkdir(parents=True)
+    (sessions / fv / "meta.json").write_text(json.dumps({"platform": "fanvue"}))
+    empty = own_data.checksums(path, session_accounts=sessions)
+    _edit(path, "INSERT INTO fanvue_ids (account_id, kind, uuid, alias) VALUES (?, 'fan', ?, ?)",
+          fv, "00000000-0000-4000-8000-0000000000aa", 100_000_000_000_000)
+    mapped = own_data.checksums(path, session_accounts=sessions)
+    assert mapped[f"fanvue:{fv}"] != empty[f"fanvue:{fv}"], "alias map row missing from the export"
+    assert {k: v for k, v in mapped.items() if k != f"fanvue:{fv}"} == \
+        {k: v for k, v in empty.items() if k != f"fanvue:{fv}"}
+    _edit(path, "INSERT INTO fanvue_webhook_events (event_id, account_id, type, raw, received_at) "
+          "VALUES ('e1', ?, 'message.received', x'7b7d', '2026-12-01 00:00:00')", fv)
+    assert own_data.checksums(path, session_accounts=sessions)[f"fanvue:{fv}"] != mapped[f"fanvue:{fv}"]
+
+
+
+def case_a_pending_note_pointer_sums_as_its_newest_block():
+    path = _seeded()
+    new, old = "\n\n[team notes]\nv2\n[/team notes]", "\n\n[team notes]\nv1\n[/team notes]"
+    _edit(path, "INSERT INTO fanvue_ids (account_id, kind, uuid, alias, note_block) VALUES (?, 'fan', 'u1', 1, ?)",
+          A, json.dumps([new, old]))
+    pending = _sums(path, A)
+    _edit(path, "UPDATE fanvue_ids SET note_block = ? WHERE account_id = ?", new, A)
+    assert _sums(path, A) == pending
+    _edit(path, "UPDATE fanvue_ids SET note_block = ? WHERE account_id = ?", old, A)
+    assert _sums(path, A) != pending
 
 def case_older_db_missing_tables_and_columns_is_skipped():
     path = _seeded()

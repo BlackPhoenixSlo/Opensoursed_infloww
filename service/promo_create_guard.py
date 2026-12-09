@@ -115,7 +115,7 @@ def _causes(error: BaseException) -> list[BaseException]:
 
 # Fired before the request left the box (proxy refused tunnel, DNS, TCP connect): safe to treat as not_sent.
 def _pre_send(e: BaseException) -> bool:
-    return (proxy_refused(e) or isinstance(e, curl_exc.DNSError)
+    return (proxy_refused(e) or isinstance(e, (curl_exc.DNSError, *platforms.PRE_SEND_REFUSALS))
             or (isinstance(e, curl_exc.ConnectionError)
                 and getattr(e, "code", None) == CurlECode.COULDNT_CONNECT))
 
@@ -132,6 +132,8 @@ def outcome_of(res: Any = None, error: BaseException | None = None) -> Outcome:
             return Outcome("failed", error_class="not_sent")
         if account_health.is_session_dead_error(error):
             return Outcome("failed", error_class="session_dead")
+        if hit := next((h for e in chain if (h := platforms.rejected_write(e))), None):
+            return Outcome("failed", error_class=hit[0], retry_after_s=hit[1])
         status, body, header = of_pacing.upstream(error) if isinstance(error, OFAPIError) else (None, "", None)
         if isinstance(status, int) and 400 <= status < 500:
             text = f"{body} {error}"
@@ -236,8 +238,9 @@ async def _recheck(s, res: Reservation, want: Mapping[str, Any], now: datetime) 
     return None
 
 
-def promotion_type_refusal(account_id: str) -> str | None:
-    return platforms.lack_refusal(str(account_id), platforms.Lack.PROMOTION_TYPE)
+def promotion_type_refusal(account_id: str, terms: Mapping[str, Any] | None = None) -> str | None:
+    return (platforms.lack_refusal(str(account_id), platforms.Lack.PROMOTION_TYPE)
+            or (platforms.promo_terms_refusal(str(account_id), terms) if terms is not None else None))
 
 
 async def reserve(account_id: str, campaign_id: int | None, source: str, terms: dict,
@@ -248,7 +251,7 @@ async def reserve(account_id: str, campaign_id: int | None, source: str, terms: 
                   expect_kept: Any = NO_EXPECT, timed_end: datetime | None = None,
                   unless_landed: int | None = None) -> Reservation | Refused:
     aid = str(account_id)
-    if why := promotion_type_refusal(aid):
+    if why := promotion_type_refusal(aid, terms):
         return Refused(why)
     ids = None if pre_ids is None else tuple(sorted({int(i) for i in pre_ids}))
     R = PromoCreateReservation
@@ -422,6 +425,11 @@ async def _adopt_manual(s, res: Reservation, item: dict, now: datetime) -> None:
     await s.flush()
     await s.execute(update(PromoCreateReservation).where(PromoCreateReservation.id == res.id)
                     .values(campaign_id=row.id))
+    if platforms.for_account(res.account_id).promo_create_replaces:
+        await s.execute(update(PromoCampaign).where(
+            PromoCampaign.account_id == res.account_id, PromoCampaign.promo_type == row.promo_type,
+            PromoCampaign.status == "active", PromoCampaign.id != row.id)
+            .values(status="finished", auto_reactivate=False))
 
 
 async def _backoff(s, res: Reservation, outcome: Outcome, now: datetime) -> tuple[datetime, str | None]:
@@ -542,6 +550,7 @@ async def reconcile(account_id: str, items: Sequence[dict] | None) -> int:
         held = set((await s.execute(select(R.of_promo_id).where(
             R.account_id == aid, R.of_promo_id.is_not(None)))).scalars().all())
     settled = 0
+    blind = items is None and platforms.for_account(aid).promo_create_replaces
     for r in open_rows:
         res = reservation_of(r)
         if r.state == "pending":
@@ -549,16 +558,17 @@ async def reconcile(account_id: str, items: Sequence[dict] | None) -> int:
             if now - r.created_at > grace:
                 settled += await settle(res, Outcome("failed", error_class="not_sent"), only=("pending",))
             continue
-        if items is None or (r.state == "sending" and now - (r.sent_at or r.created_at) <= grace):
+        if (items is None and not blind) or (r.state == "sending" and now - (r.sent_at or r.created_at) <= grace):
             continue
-        # A negative read never settles a sent row failed: OF may list a create late.
-        found = [p for p in items if _candidate(r, p, held, now)]
-        if len(found) == 1:
-            settled += await settle(res, Outcome("created", item=found[0]))
-            continue
-        async with get_session() as s:
-            await s.execute(update(R).where(R.id == r.id, R.state.in_(OPEN))
-                            .values(reconcile_reads=R.reconcile_reads + 1))
+        if items is not None:
+            # A negative read never settles a sent row failed: OF may list a create late.
+            found = [p for p in items if _candidate(r, p, held, now)]
+            if len(found) == 1:
+                settled += await settle(res, Outcome("created", item=found[0]))
+                continue
+            async with get_session() as s:
+                await s.execute(update(R).where(R.id == r.id, R.state.in_(OPEN))
+                                .values(reconcile_reads=R.reconcile_reads + 1))
         if now - (r.sent_at or r.created_at) >= timedelta(seconds=UNKNOWN_OFF_S):
             settled += await settle(res, Outcome("lost"), only=(r.state,))
     if items is not None:

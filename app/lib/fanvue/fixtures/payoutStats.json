@@ -1,0 +1,36 @@
+{
+  "list": {
+    "months": {
+      "1790812800": {
+        "total_net": 99.92,
+        "total_gross": 124.9
+      },
+      "1793491200": {
+        "total_net": 207.9,
+        "total_gross": 259.88
+      }
+    },
+    "total": {
+      "all": {
+        "total_net": 307.82,
+        "total_gross": 384.78
+      },
+      "subscribes": {
+        "total_net": 151.82,
+        "total_gross": 189.78
+      },
+      "tips": {
+        "total_net": 56,
+        "total_gross": 70
+      },
+      "chat_messages": {
+        "total_net": 76,
+        "total_gross": 95
+      },
+      "post": {
+        "total_net": 24,
+        "total_gross": 30
+      }
+    }
+  }
+}

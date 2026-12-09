@@ -380,6 +380,63 @@ An optional, read-only re-check on a local Relay in test mode with a temp DB, si
 _Avoid_: live test, Live proof (the OF mirror's live writes), prod check
 ASSUMPTION: "never gate" because the plan's Phase 3 gates name only Mock-stack runs and the live re-check is "optional" (rung 2 reading); overturned if the owner wants 0 Broken controls shown live too.
 
+### Fanvue Manager
+
+**Fanvue Manager**:
+The app's Fanvue creator area under `/fanvue-manager/`: an original UI of Manager pages built from the app's own components, reading the Official API through the Relay. It is not a Mirror: it holds no captured Fanvue markup, CSS, font or icon (ADR-0080).
+_Avoid_: Fanvue mirror, Fanvue Manager Mirror (the superseded scrubbed-copy plan), Fanvue copy, Fanvue clone
+
+**Manager page**:
+One Fanvue Manager page, standing for one In-scope route and laid out with the app's components and design tokens rather than Fanvue's.
+_Avoid_: Mirror page, State page, Built page (the Fansly Manager's four hand-built pages), Fanvue page (Fanvue's own)
+ASSUMPTION: a Manager page's path is `/fanvue-manager` plus its In-scope route, as the OF and Fansly Managers keep their Platform's paths (rung 3); overturned if the specs choose a flatter route map.
+
+**In-scope route**:
+One of the 110 Fanvue routes the Fanvue Manager plan keeps (`docs/fanvue-mirror-routes.md`); the list decides which Manager pages exist, never how they look. The 57 out-of-scope routes get no Manager page.
+_Avoid_: mirror route, plan row (a capture plan row, a page or a State), page URL (136 of them, rewrites and concrete values included)
+
+**Tracer page**:
+One of the five Manager pages built first: home, messages with an open chat, insights, vault, and settings account.
+_Avoid_: tracer bullet (a ticket), pilot page, MVP page
+
+**Official API**:
+Fanvue's public OAuth API at `api.fanvue.com`, the Fanvue Manager's only data source; its public docs are the only view of Fanvue this effort takes.
+_Avoid_: Fanvue API on its own, web app API (the cookie-only `www.fanvue.com/api/` the logged-in site calls, barred by Fanvue's API policy §5.1.10), MCP server
+
+**Read surface**:
+The Relay reads the Fanvue Manager uses: the typed OF-shaped `/api/of/v2/*` and `/admin/*` routes the Fanvue Shim answers (contract `docs/fanvue-read-surface.md`, Relay ticket 12); Manager pages see it only through the typed `FanvueReads` interface. There is no Fanvue-only passthrough: a read with no typed route is a Lack.
+_Avoid_: API client, SDK, fetch layer, Shim (the Relay-side half), passthrough
+
+**Fixture provider**:
+The synthetic, no-network `FanvueReads` implementation in OF-shaped responses with made-up identities; the Fanvue Manager's only data in vitest and dev until the Relay's Read surface lands.
+_Avoid_: mock on its own, Stateful fake (the Relay-side Fansly stand-in), Nova (the demo FixtureShim), Mock stack (the Fansly click work's dev server)
+
+**Control status**:
+The one status every control on every Manager page, nav entries included, carries: `wired` (backed by a Read surface read), `greyed` (shown disabled with a reason) or `hidden` (not rendered, only where no disabled state makes sense) (ADR-0081).
+_Avoid_: coverage (Grade's half), capability status, disabled (the plan's word for greyed), show/grey/hide (Capability presentation's modes), Verdict, Inert control (the Fansly mirror's silent one)
+
+**Lacks reason**:
+The reason a greyed control shows because the Official API cannot back its Capability; the same text as the Relay's `platform_lacks:` refusal for it. A greyed write that Inflowwww has not built yet is Not wired instead.
+_Avoid_: not-yet reason, Not-yet title (the OF mirror's), gap message, Not wired (the Relay has no endpoint yet)
+ASSUMPTION: this read-only effort's write controls are Not wired (rung 3: the glossary's state for "the Relay has no endpoint for it"), where the plan says disabled "not yet"; overturned if the owner wants the OF mirror's Not-yet title text on them.
+
+**Capability presentation**:
+The pure lookup `capabilityPresentation(platform, cap)` beside the Platform table that turns a Capability a Platform lacks into a mode (show, grey or hide) and its Lacks reason; shared by every Platform, built by Relay ticket 11.
+_Avoid_: capability registry, presentation table, `useCan` (yes or no only)
+
+**Control table**:
+The app's pure, static table naming every Manager page control with its Control status and reason, derived from the Gap table through Capability presentation; a test fails on any control without a status.
+_Avoid_: capability registry (the plan's word; Platform registry is the Relay's), control list, Inert list (the Fansly Click sweep's), Lift table, Platform table
+
+**Gap table**:
+Section B of `.scratch/fanvue-manager-ui/api-gap.md`: each product feature against the Official API endpoint that backs it, with its gap and grade (full, partial, none); the Control table's input.
+_Avoid_: parity table, coverage table, Triage scorecard, Verdict table
+
+- **Fanvue Shim** (`FanvueShimClient`, one whole Shim per Platform, ADR-0053): Relay ticket 03 on `feat/fanvue-relay`
+- **Id alias** (BigInteger stand-in for a Fanvue fan, message or media UUID; a Creator's account id stays the raw lowercase UUID): Relay tickets 07 and 09
+- **`fanvue_manager`** (the per-Platform flag over the Fanvue Manager nav and Platform switch entry, on unless an Agency stores it false): `.scratch/fanvue-manager-ui/PLAN.md` Phase 2
+ASSUMPTION: the flag is named `fanvue_manager` after `fansly_manager` (`app/lib/appliedSettings.ts:18`, rung 3); overturned if the specs name it otherwise.
+
 ### Settings layout
 
 - **Settings tab**, **Settings header**, **Tab area**, **Tab list**, **Panel**, **Panel header**, **Panel section** (avoid: section on its own): `docs/spec/settings-tabs/phase-00-shell-tokens-blob.md`
@@ -1393,7 +1450,7 @@ The contract test that holds every registered Backend module's Shim against ever
 _Avoid_: parity test, shim test, coverage test, Drift test
 
 **Drift test**:
-The Relay-side test that reads the Platform table and fails unless each Capability is in a Platform's `lacks` exactly when every Shim method it maps to is missing or marked.
+The Relay-side test that reads the Platform table and fails unless each Capability is in a Platform's `lacks` exactly when any Shim method it maps to is missing or marked.
 _Avoid_: sync test, snapshot test, Capability test (Shim against callers)
 
 **Combined Messages Pro**:
@@ -1527,7 +1584,7 @@ A build ticket that needs a signed-in Sandbox account or what one recorded: a Ca
 _Avoid_: live ticket, blocked ticket (a Blocked method is the Shim's), login ticket
 
 **Sandbox account**:
-One of the owner's own MYM creator or fan accounts made for this work, which captures, Live checks and Proof purchases may fill freely. No write during the build touches any other account.
+One of the owner's own MYM or Fanvue creator or fan accounts made for this work, which captures, Live checks and Proof purchases may fill freely. No write during the build touches any other account.
 _Avoid_: test account, real account, owner account, demo account
 
 **Agency API**:
@@ -1560,6 +1617,101 @@ _Avoid_: base currency, reference currency (MYM's subscription setting), convert
 - **Mirror recipe** (steps 0-6 a Platform's creator-UI mirror takes; avoid: Platform recipe, the Relay's 11 steps): `docs/platform-mirror-recipe.md`
 - **MYM session file** (`mym_session.json`, one per Creator, schema v1, refreshed in place; avoid: token store, snapshot): ADR-0082
 - **`SessionDeadError`** (a Dead session's typed, platform-neutral error: `refresh_rejected`, `wrong_user`, `no_session`; avoid: an OnlyFans-worded notice): `.scratch/mym-relay/issues/02`
+
+### Fanvue
+
+**Consent link**:
+The one way a Fanvue Creator is linked or relinked: the "Connect with Fanvue" card sends the user to Fanvue's consent page in their own browser, and the Relay's callback proves the Creator and saves the Fanvue grant. Fanvue has no password login, Browserbase driver, capture route or extension host (ADR-0085).
+_Avoid_: login, remote login, Capture login (MYM's), session capture, MCP consent route (MYM's), OAuth flow
+
+**Fanvue app**:
+The API-only OAuth app the operator registers on fanvue.com/dev, one per stack, whose client id and secret live in Setup → Keys. Every Fanvue grant is pinned to the app that issued it.
+_Avoid_: client (the Shim's HTTP client), integration, dev app, MCP client
+
+**Fanvue grant**:
+What one Creator's consent gives the Fanvue app: an access token and a single-use rotating refresh token, stored encrypted as that Creator's `fanvue_session.json` with its issuing app and a generation (ADR-0086). Only creator consent makes one; an agency-member grant is phase 2.
+_Avoid_: grant on its own (Live-check grant, Employee grants, Grant age), token store, session, session snapshot, MYM session file
+
+**Relink**:
+A new Consent link for a Fanvue Creator the Agency already owns; it writes the grant's next generation, so anything holding an older one is discarded. Only a Relink clears a Dead grant.
+_Avoid_: re-login, re-auth, refresh (the grant's own token rotation)
+
+**Dead grant**:
+A Fanvue grant whose refresh chain is gone (`invalid_grant`, a second 401, an unknown key or failed decrypt). Its Creator reads `reauth_required` until a Relink; the recovery probe never clears it.
+_Avoid_: Dead session (OnlyFans's, which the probe clears), expired token, revoked app, App config error
+
+**Fanvue web route**:
+Fanvue's logged-in web app (tRPC on the next-auth session cookie, Pusher realtime). Fanvue's API policy §5.1.10 bars using it, so it is a documented fallback, never built (ADR-0085).
+_Avoid_: web signer (nothing to sign), web Shim, tRPC Shim, Fanvue API (the official `api.fanvue.com`)
+
+**Id alias**:
+The BIGINT a Shim gives shared code in place of one of its Platform's UUIDs, unique per Creator and id kind, never guessed back. A Fanvue message's alias follows its send time (ADR-0088).
+_Avoid_: surrogate (ADR-0084's word for the same thing), hash id, fake id
+ASSUMPTION: "Id alias" over ADR-0084's "surrogate integer", because the Fanvue plan and its code (`to_alias`) say alias (rung 2); overturned if the MYM build keeps "surrogate", then one word is picked for both.
+
+**Alias map**:
+A Fanvue Creator's `fanvue_ids` rows (kind, uuid, Id alias), owned by the Fanvue Shim and moved, pruned and exported with that Creator's data. A lost row re-keys a Fan.
+_Avoid_: id map, lookup table, cache
+
+**Admission**:
+The one budget inside the Fanvue client that each Fanvue call passes exactly once: 200 points per 60 s and 6 in flight per app and Creator, plus the creator-route and per-endpoint keys Fanvue counts separately.
+_Avoid_: rate limiter, pacing (`of_pacing`, OnlyFans's), throttle, quota, Backoff ladder (the purchases feed's)
+
+**Admission share**:
+The slice of a 60 s Admission window reserved for one priority: P0 a human click, P1 automation sends, P2 the Fanvue poller, P3 revenue, backfill, sweeps and mount revalidates. A priority may borrow a lower one's unused share; P3 never borrows.
+_Avoid_: quota, tier, Lane (a 1:1 automation), Claim cap
+ASSUMPTION: shares 70/60/40/30 (issue 04 §7, rung 5); overturned by the spec's mixed-load trace.
+
+**Fanvue poller**:
+A Fanvue Creator's Live connection: a 10 s chat-list read, a batch read of the chats that changed, the unread list every 60 s and a rotating sweep of the rest, slowing when idle and to 5 min once the Webhook handoff holds. It never marks a chat read.
+_Avoid_: websocket, Shared refresher (Relay-wide), Purchases poll, Chat-list resync (MYM's), MYM Live connection
+
+**Chat cursor**:
+A Fanvue chat's own (last message uuid, sentAt) mark, moved only after all its pages are applied. There is no account-wide cursor.
+_Avoid_: Peek cursor (OnlyFans's), high-water mark (MYM's), max id
+
+**Webhook event**:
+One signed Fanvue delivery, stored in `fanvue_webhook_events` and committed before the 200, marked applied only once its write commits, replayed at boot if not. A money event only wakes the revenue tick.
+_Avoid_: webhook on its own, push, frame
+
+**Webhook handoff**:
+The point at which a Creator's webhook subscription counts as healthy: a verified-delivery overlap with the Fanvue poller plus a reconcile against a poll checkpoint. Any miss returns the poller to 10 s.
+_Avoid_: cutover, switch, migration
+
+**Earnings feed**:
+Fanvue's `/v1/insights/earnings`, the only source of Fanvue money rows, each upserted on its `transactionOrderId` (ADR-0089).
+_Avoid_: revenue webhook, payment event, notification feed (Fansly's money source)
+
+**Reversal**:
+A Fanvue earnings row undoing an earlier sale (refund or chargeback). It moves the original to refunded or chargedback and lowers lifetime spend once; it is never banked as its own row (ADR-0089).
+_Avoid_: refund row, negative transaction, earnings deduction (a Fanvue source of its own, unbanked)
+
+**Native automation**:
+One of Fanvue's own automated-message triggers (new subscriber, new follower, new free trial, …), which Fanvue fires itself and the API can read. While one is on, our automation for the same audience skips with `native_automation:<trigger>` and warns.
+_Avoid_: Native welcome (Fansly's, unreadable, warns only), auto-message
+The owner's reversal keeps all AI on Fanvue as on OnlyFans, so the native-trigger skip covers welcome, expiry, resubscribe and purchase messages (Phase 02).
+
+**Capability mode**:
+Whether a control whose Capability the Creator's Platform lacks is greyed with a reason or hidden, set once per Capability in `CAP_MODE`, the same on every Platform: action buttons grey, passive panels and filters hide (ADR-0056, amended).
+_Avoid_: per-Platform grey, disabled state, Not-yet control (the OF Manager's)
+
+**Unproven capability**:
+A Capability a Platform probably has whose methods are still Blocked or Live-check methods; its reason reads "Not yet checked on {Platform}", against "{Platform} has no …" for one it lacks.
+_Avoid_: pending, beta, Blocked method (the Shim's), lacking
+
+**Fanvue read surface**:
+The typed `/api/of/v2/*` and `/admin/*` routes the Fanvue Manager reads with `X-Account-Id` set to the Creator's UUID, served by the Fanvue Shim and listed in `docs/fanvue-read-surface.md`. There is no raw passthrough to Fanvue.
+_Avoid_: passthrough, proxy, API client, Mirror
+
+- **Fanvue API policy** (`legal.fanvue.com/api-policy.md`; §5.1.10 web route ban, §5.1.7 "Connect with Fanvue", §10.2.2 tokens at rest): `.scratch/fanvue-relay/research/evidence/legal_api-policy.md`
+- **Creator route** (`/v1/creators/{own uuid}/…`, the creator-keyed twin of a `/v1` path, counted on its own Admission key; avoid: twin route): `.scratch/fanvue-relay/issues/04` §7
+- **App config error** (`invalid_client` or a grant's app id not matching the stack's Fanvue app; marks no grant dead): `.scratch/fanvue-relay/issues/05` §1
+- **Fanvue fake** (the Fanvue Stateful fake: a POST batch or profiles read is a read, a GET with `markAsRead=true` is a write): `.scratch/fanvue-relay/issues/04` §2
+- **Fanvue-native message** (a Native automation's or another app's send; it arrives as an ordinary Echo outbound row, untagged, Phase 02 Out of Scope): `.scratch/fanvue-relay/issues/10` §4
+- **Tombstone** (`message.deleted` marks an Id alias unsent, and a later create stays unsent; avoid: Leak watch tombstone): `.scratch/fanvue-relay/issues/08` §3
+- **Unbanked source** (a Fanvue earnings source the Seen-code counter counts and nothing banks until its own Proof purchase): `.scratch/fanvue-relay/issues/08` §4
+- **Reason-parity fixture** (JSON fixture holding the app's refusal reasons equal to the Relay's Fanvue and Fansly refusal strings): `.scratch/fanvue-relay/issues/11` §3
+- **Fanvue Manager** (the Manager thread's original UI under `/fanvue-manager/*` on our components, reading the Fanvue read surface; avoid: Fanvue mirror, OF Manager): `.scratch/fanvue-relay/issues/12`
 
 ### Cell mode
 

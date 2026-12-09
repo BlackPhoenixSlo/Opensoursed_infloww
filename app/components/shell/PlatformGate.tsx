@@ -1,13 +1,13 @@
 "use client";
 
 
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { useScope, useScopeHydrated } from "@/contexts/ScopeContext";
 import { useAccounts } from "@/hooks/useAccounts";
 import { lazyModule, useLazyModule } from "@/lib/lazyModule";
-import { firstPage, isPlatformPage, platformOfPath } from "@/lib/nav";
+import { AUTOMATION_PAGES, firstPage, isPlatformPage, platformOfPath } from "@/lib/nav";
 import {
   accountPlatform, foreignCreator, getPlatform, hasSession, onPlatformChange, platformRow, setPlatform, usePlatform,
   type Platform,
@@ -17,6 +17,8 @@ const loadAddCreatorModal = () => import("@/components/setup/AddCreatorModal").t
 type AddCreatorModalType = Awaited<ReturnType<typeof loadAddCreatorModal>>;
 // Lazy: the Add creator flow (~47 KB) is only needed after "Log in"; not next/dynamic, whose Suspense reveal shows a blank ~300 ms.
 const creatorFlow = lazyModule(() => import("@/components/setup/creatorFlow"));
+
+const CREATOR_PAGES: readonly string[] = AUTOMATION_PAGES;
 
 export const LOAD_FAILED_LINE = "Couldn't load the login — reload the page.";
 
@@ -43,10 +45,23 @@ export function PlatformSync() {
     [router],
   );
 
+  const loaded = isSuccess && !isPlaceholderData ? accounts : undefined;
+  const creator = useSearchParams()?.get("creator") ?? null;
+  const synced = useRef<string | null>(null);
   useEffect(() => {
+    const at = `${pathname}?${creator ?? ""}`;
+    if (synced.current === at) return;
     const owner = platformOfPath(pathname);
-    if (owner && owner !== getPlatform()) setPlatform(owner);
-  }, [pathname]);
+    const waits = !!owner && owner !== getPlatform() && !!creator && CREATOR_PAGES.includes(pathname);
+    if (waits && !loaded) return;
+    synced.current = at;
+    if (!owner || owner === getPlatform()) return;
+    if (waits) {
+      const a = loaded!.find((x) => x.id === creator);
+      if (a && platformRow(accountPlatform(a))?.managerPath) return;
+    }
+    setPlatform(owner);
+  }, [pathname, creator, loaded]);
 
   useEffect(() => {
     const now = getPlatform();

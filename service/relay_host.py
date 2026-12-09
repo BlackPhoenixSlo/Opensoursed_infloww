@@ -113,6 +113,10 @@ def resolve_account_id(request):
     return live_server()._resolve_account_id(request)
 
 
+def gate_request_account(request) -> str | None:
+    return live_server()._gate_request_account(request)
+
+
 def current_aid() -> str:
     return live_server()._current_aid()
 

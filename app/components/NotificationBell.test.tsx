@@ -534,9 +534,9 @@ describe("NotificationBell (Messages Pro, All Models)", () => {
     expect(screen.getByRole("status")).toHaveTextContent("1 of 4 Creators failed");
   });
 
-  it("a Fansly Creator: opening sends no mark-read", async () => {
+  it.each(["fansly", "fanvue"])("a %s Creator: opening sends no mark-read", async (p) => {
     scope.accountId = "acc-f";
-    scope.accounts = [{ id: "acc-f", nickname: "Fansly One", platform: "fansly" }];
+    scope.accounts = [{ id: "acc-f", nickname: "Other One", platform: p }];
     armRead("acc-f");
     relayGet.mockResolvedValue({ list: [] });
     renderBell(<NotificationBell variant="messages-pro" classNames={PRO} />);
@@ -583,9 +583,9 @@ describe("NotificationBell (Messages Pro, All Models)", () => {
     expect(screen.queryByRole("status")).toBeNull();
   });
 
-  it("Fansly-only scope: no Mark all read button", async () => {
+  it.each([["fansly", "fansly"], ["fanvue", "fanvue"], ["fansly", "fanvue"]])("%s + %s scope: no Mark all read button", async (a, b) => {
     setup(
-      [{ id: "acc-f", nickname: "Fan", platform: "fansly" }, { id: "acc-g", nickname: "Gan", platform: "fansly" }],
+      [{ id: "acc-f", nickname: "Fan", platform: a }, { id: "acc-g", nickname: "Gan", platform: b }],
       [["acc-f", 5]],
     );
     await userEvent.click(button());

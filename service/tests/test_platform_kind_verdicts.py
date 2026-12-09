@@ -8,18 +8,21 @@ _harness.bootstrap()
 import base64  # noqa: E402
 import collections  # noqa: E402
 import contextlib  # noqa: E402
+import dataclasses  # noqa: E402
 import importlib  # noqa: E402
 import json  # noqa: E402
 import os  # noqa: E402
+import re  # noqa: E402
 
 os.environ.pop("OI_CELL_MAP", None)
 import sqlite3  # noqa: E402
 import sys  # noqa: E402
 import tempfile  # noqa: E402
 from collections.abc import Callable  # noqa: E402
-from datetime import datetime, timedelta  # noqa: E402
+from datetime import datetime, timedelta, timezone  # noqa: E402
 from itertools import count  # noqa: E402
 from pathlib import Path  # noqa: E402
+from types import SimpleNamespace  # noqa: E402
 from typing import NamedTuple  # noqa: E402
 from unittest.mock import patch  # noqa: E402
 
@@ -31,6 +34,7 @@ import accounts as account_registry  # noqa: E402
 import automation_executor as ax  # noqa: E402
 import automation_registry  # noqa: E402
 import fansly_shim  # noqa: E402
+import relay_shim  # noqa: E402
 import llm_client  # noqa: E402
 import platforms  # noqa: E402
 import privacy_backend  # noqa: E402
@@ -42,29 +46,43 @@ import tenant_keys  # noqa: E402
 import test_platform_lift_table as lift_table  # noqa: E402
 import webhook_dispatch  # noqa: E402
 from _kind_verdict_seeds import (  # noqa: E402
-    CHAT_RULES, FAKE_STATE, FAN, HOST, LAPSED, LLM_REPLY, PLATFORM_MESSAGE, SEEDS, WORLDS, ListsOF, OFStandIn, _NUDGE_CFG, _ai, _fan,
+    CHAT_RULES, FAKE_STATE, FAN, HOST, LAPSED, LLM_REPLY, OWN_MESSAGE, PLATFORM_MESSAGE, SEEDS, WORLDS, ListsOF, OFStandIn, _NUDGE_CFG, _ai, _fan,
     _in, _lists, _out, _rows, _rule, _seen,
     canned_llm, fan_groups, fan_ids, fansly_list, _s4s, no_key, session_for, tagged_lists, threadless,
 )
+from _kind_verdicts_profile_push import fansly_push_down  # noqa: E402
 from _kind_verdicts_autoreply import BANNED, LEAK_REPLY, WireOF, typing_on  # noqa: E402
+from _kind_verdicts_full_ai_chat import _fan_state, _fanvue_full_ai, _offered, _unread_fanvue_turn  # noqa: E402
 from _kind_verdicts_lifecycle import ONE_SEND  # noqa: E402
+from _kind_verdicts_lifecycle import (  # noqa: E402
+    _LAPSE_LIFTED, _LAPSE_LIFTED_SAME_EFFECTS, _LIFTED as _LIFECYCLE_LIFTED,
+    _LIFTED_SAME_EFFECTS as _LIFECYCLE_LIFTED_EFFECTS, _RETURN_LIFTED, _RETURN_LIFTED_SAME_EFFECTS,
+    lapse_detection_lifted, lapse_return_lifted, renewal_state_lifted,
+)
 from _kind_verdicts_nudge_online import nudge_grant, online_beside  # noqa: E402
 from _kind_verdicts_purchase_followup import _thanked  # noqa: E402
+from _kind_verdicts_smart_list_sync import (  # noqa: E402
+    _RENEWAL_LIFTED as _SMART_LIST_RENEWAL_LIFTED, _RENEWAL_LIFTED_SAME_EFFECTS as _SMART_LIST_RENEWAL_EFFECTS,
+)
 from _kind_verdicts_send_welcome import OTHER_FAN, LostReply  # noqa: E402
 from _kind_verdicts_reply_mass_funnel import _walking  # noqa: E402
 from _kind_verdicts_s4s_check import EMPTY_POST, IDLESS_POST, POST_ERROR, answers_post  # noqa: E402
 from _kind_verdicts_priority_mass import priority_run  # noqa: E402
-from automations import _voice, customs_watch, lifecycle_messages, purchase_followup  # noqa: E402
+from automations import _voice, customs_watch, full_ai_test, full_ai_turn, lifecycle_messages, purchase_followup, send_welcome  # noqa: E402
 from of_client import OFAPIError, OFClient  # noqa: E402
 from db.engine import get_session  # noqa: E402
 from db.models import (  # noqa: E402
-    Account, AccountAiConfig, AiDecision, AutomationRun, Fan, FanProfile, FollowupState, FunnelState, MassRun, Message, NudgeState, PriorityMassRecipient, PriorityMassRun, PurchaseFollowupClaim, S4SMedia, S4SSlot,
+    Account, AccountAiConfig, AiDecision, AutomationRun, Fan, FanProfile, FanvueId, FollowupState, FunnelState, MassRun, Message, NudgeState, PriorityMassRecipient, PriorityMassRun, PurchaseFollowupClaim, S4SMedia, S4SSlot,
     ScheduledJob, SkipList, SmartList, WelcomeSent,
 )
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "fansly"))
 from stateful_fake import StatefulFansly  # noqa: E402
 from privacy_client import API_BASE as PRIVACY_API, PrivacySession  # noqa: E402
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "fanvue"))
+import fanvue_ids  # noqa: E402
+from fake_fanvue import FakeFanvue, _uuid  # noqa: E402
 
 _TMP = tempfile.TemporaryDirectory(prefix="platform_kind_verdicts_")
 account_registry.SESSIONS_DIR = Path(_TMP.name)
@@ -80,7 +98,7 @@ KIND_VERDICTS = {
                            "locked": "gated:platform_lacks:locked_text"},
         "scrape_chats": {"sweep": "same"},
         "scrape_fan": {"run": "same"},
-        "unsend_messages": {"mass": "gated:platform_lacks:unsend_mass_message", "chat": "same"},
+        "unsend_messages": {"mass": "gated:platform_lacks:unsend_mass_message", "chat": "same", "granted": "same"},
         "welcome_chatter_for_info": {"run": "same", "spanish": "same"},
     },
     "onlyfans": {
@@ -88,7 +106,18 @@ KIND_VERDICTS = {
         "scheduled_send": {"text": "same", "tags": "same", "locked": "same"},
         "scrape_chats": {"sweep": "same"},
         "scrape_fan": {"run": "same"},
-        "unsend_messages": {"mass": "same", "chat": "same"},
+        "unsend_messages": {"mass": "same", "chat": "same", "granted": "same"},
+        "welcome_chatter_for_info": {"run": "same", "spanish": "same"},
+    },
+    "fanvue": {
+        "auto_stories": {"story": "gated:not_built:post_story_from_url"},
+        "scheduled_send": {"text": "same",
+                           "tags": "gated:platform_lacks:tagged_users",
+                           "locked": "gated:platform_lacks:locked_text"},
+        "scrape_chats": {"sweep": "same"},
+        "scrape_fan": {"run": "same"},
+        "unsend_messages": {"mass": "gated:not_built:mass_message_history",
+                            "chat": "gated:platform_lacks:unsend_message", "granted": "same"},
         "welcome_chatter_for_info": {"run": "same", "spanish": "same"},
     },
     "privacy": {"auto_stories": {"story": "gated:platform_lacks:post_story_from_url"},
@@ -98,7 +127,8 @@ KIND_VERDICTS = {
                 "scrape_chats": {"sweep": "same"},
                 "scrape_fan": {"run": "same"},
                 "unsend_messages": {"mass": "gated:platform_lacks:unsend_mass_message",
-                                    "chat": "gated:platform_lacks:unsend_message"},
+                                    "chat": "gated:platform_lacks:unsend_message",
+                                    "granted": "gated:platform_lacks:unsend_message"},
                 "welcome_chatter_for_info": {"run": "gated:platform_lacks:send_message",
                                              "spanish": "gated:platform_lacks:send_message"}},
 }
@@ -112,7 +142,8 @@ PAYLOADS = {
     },
     "scrape_chats": {"sweep": {}},
     "scrape_fan": {"run": {"fan_ids": [FAN]}},
-    "unsend_messages": {"mass": {"policy": {"mass_text_hours": 8}}, "chat": {"policy": {"text_hours": 1}}},
+    "unsend_messages": {"mass": {"policy": {"mass_text_hours": 8}}, "chat": {"policy": {"text_hours": 1}},
+                        "granted": {"policy": {"text_hours": 1}}},
     "welcome_chatter_for_info": {"run": {}, "spanish": {}},
 }
 
@@ -123,7 +154,8 @@ SAME_EFFECTS = {
         "scheduled_send": {"text": ("POST /message", "table:chats", "table:fans", "table:messages")},
         "scrape_chats": {"sweep": ("table:chats", "table:fans", "table:messages", "table:scrape_history")},
         "scrape_fan": {"run": ("table:chats", "table:fans", "table:messages", "table:scrape_history")},
-        "unsend_messages": {"chat": ("POST /message/delete", "table:actions", "table:messages")},
+        "unsend_messages": dict.fromkeys(("chat", "granted"), ("POST /message/delete", "table:actions",
+                                                               "table:messages")),
         "welcome_chatter_for_info": dict.fromkeys(("run", "spanish"), (
             "POST /message/ack", "POST /message×2", "table:chats", "table:fans", "table:messages")),
     },
@@ -135,9 +167,21 @@ SAME_EFFECTS = {
         "scrape_chats": {"sweep": ("table:chats", "table:fans", "table:messages", "table:scrape_history")},
         "scrape_fan": {"run": ("table:chats", "table:fans", "table:messages", "table:scrape_history")},
         "unsend_messages": {"mass": ("cancel_scheduled", "table:actions", "table:mass_broadcast_cache"),
-                            "chat": ("table:actions", "table:messages", "unsend_message")},
+                            "chat": ("table:actions", "table:messages", "unsend_message"),
+                            "granted": ("table:actions", "table:messages", "unsend_message")},
         "welcome_chatter_for_info": dict.fromkeys(("run", "spanish"), (
             "mark_chat_read", "send_message×2", "table:chats", "table:fans", "table:messages")),
+    },
+    "fanvue": {
+        "scheduled_send": {"text": ("POST /v1/chats/{uuid}/message", "table:chats", "table:fans",
+                                    "table:messages")},
+        "scrape_chats": {"sweep": ("table:chats", "table:fans", "table:messages", "table:scrape_history")},
+        "scrape_fan": {"run": ("table:chats", "table:fans", "table:messages", "table:scrape_history")},
+        "unsend_messages": {"granted": ("DELETE /v1/chats/{uuid}/messages/{uuid}", "table:actions",
+                                        "table:messages")},
+        "welcome_chatter_for_info": dict.fromkeys(("run", "spanish"), (
+            "PATCH /v1/chats/{uuid}", "POST /v1/chats/{uuid}/message×2", "table:chats", "table:fans",
+            "table:messages")),
     },
     "privacy": {"scrape_chats": {"sweep": ("table:chats", "table:fans", "table:messages", "table:scrape_history")},
                 "scrape_fan": {"run": ("table:scrape_history",)}},
@@ -151,7 +195,24 @@ DECLARED_WRITES: dict[str, dict] = {}
 
 JOB_SEEDS: dict = {}
 
-MARKER_ALLOWLIST: dict[str, dict[str, str]] = {}
+WORLDS[("unsend_messages", "granted")] = lambda aid: patch.dict(
+    os.environ, {gate.LIVE_CHECK_ENV: f"{aid}:unsend_message:fan={FAN}"})
+def _fan_wrote(fake, aid) -> None:
+    fake.add_message(aid, _FANVUE_FAN, _uuid(0xE, 0x303), datetime.now(timezone.utc) - timedelta(hours=1),
+                     from_creator=False, text="synthetic hello")
+
+
+FANVUE_FAKE_STATE = {("unsend_messages", "granted"): lambda fake, aid: fake.add_message(
+    aid, _FANVUE_FAN, _FANVUE_OWN_MESSAGE, datetime.now(timezone.utc) - timedelta(hours=2), from_creator=True,
+    text="synthetic reply"),
+    ("scrape_chats", "sweep"): _fan_wrote, ("scrape_fan", "run"): _fan_wrote}
+
+MARKER_ALLOWLIST: dict[str, dict[str, str]] = {
+    "unsend_messages": {"unsend_message": "a granted Fanvue unsend passes the Live-check marker, which only calls through"},
+    **{k: {"send_media_message": "a Fan granted send_media_message gets the media through the Live-check marker, which "
+                                 "only calls through"}
+       for k in ("nudge_online_fire", "send_followup", "birthday_message", "priority_mass")},
+}
 
 BOOKKEEPING = {
     "automation_runs": "the run row the executor opens and finalises",
@@ -159,6 +220,7 @@ BOOKKEEPING = {
     "grok_calls": "the model-call ledger; a model reply is spend, not an effect",
     "grok_daily_cost": "the model-spend counter",
     "fan_lease": "the per-fan send lock; the send it guards is the effect",
+    "fanvue_ids": "the Fanvue Id alias map; the row an alias names is the effect",
 }
 
 ERROR_STATUS = "error"
@@ -187,9 +249,10 @@ _PLATFORM_TABLES = {
     "PARTIAL_RUNS": PARTIAL_RUNS, "DECLARED_WRITES": DECLARED_WRITES,
 }
 _FLAT_TABLES = {
-    "PAYLOADS": PAYLOADS, "SEEDS": SEEDS, "FAKE_STATE": FAKE_STATE, "WORLDS": WORLDS,
+    "PAYLOADS": PAYLOADS, "SEEDS": SEEDS, "FAKE_STATE": FAKE_STATE, "FANVUE_FAKE_STATE": FANVUE_FAKE_STATE,
+    "WORLDS": WORLDS,
     "JOB_SEEDS": JOB_SEEDS, "MARKER_ALLOWLIST": MARKER_ALLOWLIST, "TYPING_SENDERS": TYPING_SENDERS,
-    "PAID_REFUSALS": PAID_REFUSALS,
+    "PAID_REFUSALS": PAID_REFUSALS, "FANVUE_FAKE_STATE": FANVUE_FAKE_STATE,
 }
 _FIXTURE_CONSTANTS = {
     "BANNED", "EMPTY_POST", "FOLDER", "IDLESS_POST", "KINDS", "LEAK_REPLY", "LOST_REPLY",
@@ -215,8 +278,13 @@ for _path in sorted(Path(__file__).parent.glob("_kind_verdicts_*.py")):
         _merged.extend(_mods)
 
 _ACCOUNT_IDS = count(88_220_001)
+_FANVUE_FAN = _uuid(0xF, 0x900)
+_FANVUE_OWN_MESSAGE = _uuid(0xE, 0x302)
+_UUID_PART = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+_UUID_IDS = count(1)
 _REAL_PACED = ax.of_write_paced
 _REAL_MAKE_CLIENT = ax._make_client
+_REAL_GUARD = ax._outbound_guard
 
 
 async def _unpaced(account_id, fn, **kw):
@@ -301,9 +369,13 @@ async def observe(platform: str, kind: str, branch: str, *, job_kind: str | None
 
 
 async def _account(platform: str, seed=None) -> str:
-    aid = str(next(_ACCOUNT_IDS))
+    aid = (f"00000000-0000-4000-8000-{next(_UUID_IDS):012x}" if platform == "fanvue"
+           else str(next(_ACCOUNT_IDS)))
     async with get_session() as s:
         s.add(Account(id=aid, nickname=aid))
+        if platform == "fanvue":
+            s.add(FanvueId(account_id=aid, kind="fan", uuid=_FANVUE_FAN, alias=int(FAN)))
+            s.add(FanvueId(account_id=aid, kind="message", uuid=_FANVUE_OWN_MESSAGE, alias=int(OWN_MESSAGE)))
     if seed:
         await seed(aid, platform)
     return aid
@@ -316,7 +388,7 @@ def _fansly_fake(_aid: str, kind: str, branch: str) -> StatefulFansly:
     return fake
 
 
-def _fansly_effects(fake: StatefulFansly) -> tuple[set[str], str, list[str]]:
+def _fansly_effects(fake: StatefulFansly, _aid: str) -> tuple[set[str], str, list[str]]:
     recipients = [str(fake.groups.get(body["groupId"], {}).get("partnerAccountId"))
                   for method, path, body, _query in fake.calls if (method, path) == ("POST", "/message")]
     return {f"{m} {p}" for m, p, _b, _q in fake.calls if m != "GET"}, "POST /message", recipients
@@ -359,31 +431,51 @@ class _PrivacyAnswer(NamedTuple):
         return self.body
 
 
-def _privacy_effects(fake: PrivacyStandIn) -> tuple[set[str], str, list[str]]:
+def _privacy_effects(fake: PrivacyStandIn, _aid: str) -> tuple[set[str], str, list[str]]:
     return {f"{m} {p}" for m, p in fake.calls if m != "GET"}, "POST /chat/messages", []
 
 
-def _of_effects(fake: OFStandIn) -> tuple[set[str], str, list[str]]:
+def _of_effects(fake: OFStandIn, _aid: str) -> tuple[set[str], str, list[str]]:
     return {c for c in fake.calls if c in OFStandIn.WRITES}, "send_message", fake.send_recipients
+
+
+def _fanvue_seat(fake: FakeFanvue, aid: str, kind: str, branch: str) -> FakeFanvue:
+    if aid not in fake.creators:
+        fake.add_creator(aid, "creator", "Creator", "creator@example.invalid")
+        fake.add_fan(aid, _FANVUE_FAN, "fan", "Fan")
+        if shape := FANVUE_FAKE_STATE.get((kind, branch)):
+            shape(fake, aid)
+    return fake
+
+
+def _fanvue_effects(fake: FakeFanvue, aid: str) -> tuple[set[str], str, list[str]]:
+    wrote = [c for c in fake.calls if fake.effect(c) == "write"]
+    send_effect = "POST /v1/chats/{uuid}/message"
+    recipients = [str(fanvue_ids.lookup(aid, "fan", p.split("/")[3])) for m, p, _b, _q in fake.calls
+                  if f"{m} {_UUID_PART.sub('{uuid}', p)}" == send_effect]
+    return {f"{m} {_UUID_PART.sub('{uuid}', p)}" for m, p, _b, _q in wrote}, send_effect, recipients
 
 
 class Fake(NamedTuple):
     build: Callable[[str, str, str], object]
-    client: Callable[[object], object]
-    effects: Callable[[object], tuple[set[str], str, list[str]]]
+    client: Callable[[object, str], object]
+    effects: Callable[[object, str], tuple[set[str], str, list[str]]]
 
 
 FAKES: dict[str, Fake] = {
-    "onlyfans": Fake(lambda aid, _kind, _branch: OFStandIn(aid), lambda fake: fake, _of_effects),
-    "fansly": Fake(_fansly_fake, lambda fake: fake.client(), _fansly_effects),
-    "privacy": Fake(lambda aid, _kind, _branch: PrivacyStandIn(aid), lambda fake: fake.client(), _privacy_effects),
+    "onlyfans": Fake(lambda aid, _kind, _branch: OFStandIn(aid), lambda fake, _aid: fake, _of_effects),
+    "fansly": Fake(_fansly_fake, lambda fake, _aid: fake.client(), _fansly_effects),
+    "fanvue": Fake(lambda aid, kind, branch: _fanvue_seat(FakeFanvue(), aid, kind, branch),
+                   lambda fake, aid: fake.client(aid), _fanvue_effects),
+    "privacy": Fake(lambda aid, _kind, _branch: PrivacyStandIn(aid), lambda fake, _aid: fake.client(),
+                    _privacy_effects),
 }
 
 
 async def _drive(platform: str, kind: str, branch: str, *, job_kind: str | None = None, aid: str | None = None,
                  fake=None, world=None, extra: dict | None = None, job_id: int | None = None,
                  recipients_ok: frozenset[str] | None = None,
-                 job_status: str = "done") -> tuple[tuple, "StatefulFansly | OFStandIn", str]:
+                 job_status: str = "done") -> tuple[tuple, "StatefulFansly | OFStandIn | FakeFanvue", str]:
     if aid is None:
         aid = await _account(platform)
         if seed := SEEDS.get((kind, branch)):
@@ -393,9 +485,11 @@ async def _drive(platform: str, kind: str, branch: str, *, job_kind: str | None 
         account_registry.save_meta(aid, {"id": aid, "nickname": aid, "platform": platform})
     if fake is None:
         fake = kit.build(aid, kind, branch)
+    elif platform == "fanvue":
+        _fanvue_seat(fake, aid, kind, branch)
 
     def factory(_aid):
-        return kit.client(fake)
+        return kit.client(fake, _aid)
     if job_id is None:
         async with get_session() as s:
             job = ScheduledJob(account_id=aid, kind=job_kind or kind,
@@ -408,20 +502,28 @@ async def _drive(platform: str, kind: str, branch: str, *, job_kind: str | None 
             await job_seed(aid, job_id)
     before = _tables()
     markers: list[str] = []
-    token = fansly_shim.marker_calls.set(markers)
-    ax._make_client, ax.of_write_paced = factory, _unpaced
+    token = relay_shim.marker_calls.set(markers)
+    words: list[str] = []
+
+    async def word_list(a):
+        words.append(a)
+        return await _REAL_GUARD(a)
+    ax._make_client, ax.of_write_paced, ax._outbound_guard = factory, _unpaced, word_list
     try:
         with patch.object(llm_client, "_fire", canned_llm()), \
                 patch.object(OFClient, "from_account", session_for(platform, fake)), \
                 patch.dict("os.environ", {promo_create_guard.HOST_ENV: HOST}), \
                 patch.object(tenant_keys, "typesafe_key_for", no_key), \
                 (world or WORLDS.get((kind, branch), contextlib.nullcontext))(aid):
+            kind_refused = platforms.kind_refusal(aid, job_kind or kind)
             result = await ax.run_once(aid, job_kind or kind)
     finally:
-        ax._make_client, ax.of_write_paced = _REAL_MAKE_CLIENT, _REAL_PACED
-        fansly_shim.marker_calls.reset(token)
+        ax._make_client, ax.of_write_paced, ax._outbound_guard = _REAL_MAKE_CLIENT, _REAL_PACED, _REAL_GUARD
+        relay_shim.marker_calls.reset(token)
     after = _tables()
     where = f"{platform}/{kind}/{branch}"
+    if kind_refused:
+        assert not words and not fake.calls, f"{where}: a kind-level refusal loaded {words} or called {fake.calls}"
     uncited = [u.removesuffix(UNCITED) for u in fake.unmodelled if u.endswith(UNCITED)]
     assert len(uncited) == len(fake.unmodelled), f"{where}: unmodelled provider calls {fake.unmodelled}"
     assert not (bad := unlisted_marker_calls(kind, markers, MARKER_ALLOWLIST)), f"{where}: marked calls {bad}"
@@ -430,7 +532,13 @@ async def _drive(platform: str, kind: str, branch: str, *, job_kind: str | None 
                                .order_by(AutomationRun.id.desc()).limit(1))).scalar_one()
         claimed = await s.get(ScheduledJob, job_id)
     assert claimed.status == job_status or run.status == ERROR_STATUS, f"{where}: job {claimed.status} ({result})"
-    writes, send_effect, recipients = kit.effects(fake)
+    if platform == "fanvue":
+        wrote = [c for c in fake.calls if fake.effect(c) == "write"]
+        assert kind in platforms.FANVUE.open_kinds or wrote == fake.calls, f"{where}: the Fanvue fake saw {fake.calls}"
+        verdict = KIND_VERDICTS["fanvue"].get(kind, {}).get(branch, "")
+        refusing = verdict.startswith("gated:") and branch not in PARTIAL_RUNS.get("fanvue", {}).get(kind, {})
+        assert not (refusing and fake.calls), f"{where}: a refusing kind called Fanvue {fake.calls}"
+    writes, send_effect, recipients = kit.effects(fake, aid)
     allowed = recipients_ok or {str(LAPSED) if kind == "expired_message" else FAN}
     assert all(recipient in allowed for recipient in recipients), (where, allowed, recipients)
     if len(recipients) > 1:
@@ -462,6 +570,24 @@ def case_every_registered_kind_has_a_verdict_on_every_platform():
     assert set(KIND_VERDICTS) == {p.key for p in platforms.ALL}, set(KIND_VERDICTS)
     assert set(FAKES) == set(KIND_VERDICTS), set(FAKES) ^ set(KIND_VERDICTS)
 
+
+def case_fanvue_open_kinds_are_exactly_the_kinds_with_a_row_past_unproven_and_none_is_owned():
+    rows = KIND_VERDICTS["fanvue"]
+    unproven = "gated:not_built:unproven_kind"
+    walled = {"gated:platform_lacks:create_post", "gated:not_built:post_story_from_url"}
+    past = {k for k, b in rows.items() if any(v != unproven and v not in walled for v in b.values())}
+    assert past == set(platforms.FANVUE.open_kinds), past ^ set(platforms.FANVUE.open_kinds)
+    assert not [(k, b) for k, bs in rows.items() for b, v in bs.items() if v.startswith("owner:")]
+    for kind in ("auto_stories", "auto_posts", "s4s_post"):
+        assert kind not in platforms.FANVUE.open_kinds and set(rows[kind].values()) <= {unproven, *walled}, kind
+
+
+
+def case_the_fanvue_fake_counts_a_thread_read_that_does_not_say_mark_as_read_false_as_a_write():
+    thread = f"/v1/chats/{_FANVUE_FAN}/messages"
+    got = [FakeFanvue().effect(("GET", thread, None, q)) for q in ({}, {"markAsRead": "true"}, {"markAsRead": "false"})]
+    assert got == ["write", "write", "read"], got
+    assert FakeFanvue().effect(("GET", "/v1/chats", None, {})) == "read"
 
 def case_inventory_drift_names_a_kind_without_a_row_and_a_row_without_a_kind():
     assert inventory_drift({"fansly": {"a": {}, "b": {}}}, ["a", "b"]) == []
@@ -576,7 +702,8 @@ async def case_a_send_swapped_for_reads_and_an_error_row_turns_the_harness_red()
             s.add(MassRun(account_id=aid, automation_kind="scheduled_send", status=ERROR_STATUS))
         return {}
 
-    for platform in (p for p, kinds in KIND_VERDICTS.items() if kinds["scheduled_send"]["text"] == "same"):
+    for platform in (p for p, kinds in KIND_VERDICTS.items()
+                     if kinds["scheduled_send"]["text"] == "same" and platforms.require(p).open_kinds is None):
         with patch.dict(automation_registry._REGISTRY, {"scheduled_send": reads_only}):
             got = await observe(platform, "scheduled_send", "text")
         assert got == ("ok", None, (), None), (platform, got)
@@ -828,8 +955,9 @@ def _customs_reads():
 
 
 async def case_fansly_customs_watch_refuses_before_any_read_and_keeps_the_owed_flag():
-    table = [("fansly", ("skipped", "platform_lacks:tip_ledger", (), None), False, False),
-             ("onlyfans", ("ok", None, ("table:fans",), None), True, True)]
+    refused, cleared_ok = ("skipped", "platform_lacks:tip_ledger", (), None), ("ok", None, ("table:fans",), None)
+    table = [("fansly", refused, False, False), ("onlyfans", cleared_ok, True, True),
+             ("fanvue", cleared_ok, True, True)]
     for platform, want, read, cleared in table:
         with _customs_reads() as reads:
             got, fake, aid = await _drive(platform, "customs_watch", "owed")
@@ -847,7 +975,8 @@ async def case_an_inbound_tip_on_fansly_enqueues_no_customs_watch_job_and_reads_
     async def counted(aid):
         flags_read.append(aid)
         return await real(aid)
-    for platform, want_jobs, reads_flags in (("fansly", [], False), ("onlyfans", ["customs_watch"], True)):
+    table = (("fansly", [], False), ("onlyfans", ["customs_watch"], True), ("fanvue", ["customs_watch"], True))
+    for platform, want_jobs, reads_flags in table:
         aid = await _account(platform, _rows(_fan(), _rule("customs_watch")))
         account_registry.save_meta(aid, {"id": aid, "nickname": aid, "platform": platform})
         flags_read.clear()
@@ -856,6 +985,52 @@ async def case_an_inbound_tip_on_fansly_enqueues_no_customs_watch_job_and_reads_
         async with get_session() as s:
             jobs = list((await s.execute(select(ScheduledJob.kind).where(ScheduledJob.account_id == aid))).scalars())
         assert (jobs, flags_read) == (want_jobs, [aid] if reads_flags else []), (platform, jobs, flags_read)
+
+
+def _overlay(base: dict, lifted: dict) -> dict:
+    return {kind: {**base.get(kind, {}), **branches} for kind, branches in lifted.items()}
+
+
+async def case_with_renewal_state_lifted_fanvue_expiry_message_and_the_renew_rule_read_as_their_gates_give():
+    lifted = {**_LIFECYCLE_LIFTED, **_SMART_LIST_RENEWAL_LIFTED}
+    effects = {**_LIFECYCLE_LIFTED_EFFECTS, **_SMART_LIST_RENEWAL_EFFECTS}
+    with renewal_state_lifted(), patch.dict(KIND_VERDICTS["fanvue"], _overlay(KIND_VERDICTS["fanvue"], lifted)), \
+            patch.dict(SAME_EFFECTS, {"fanvue": {**SAME_EFFECTS["fanvue"], **_overlay(SAME_EFFECTS["fanvue"], effects)}}):
+        got = {(k, b): await observe("fanvue", k, b) for k, branches in lifted.items() for b in branches}
+        want = {key: expected_run("fanvue", *key) for key in got}
+    assert got == want, {key: (v, want[key]) for key, v in got.items() if v != want[key]}
+
+
+async def _lifted_rows(lifted: dict, effects: dict) -> tuple[dict, dict]:
+    with patch.dict(KIND_VERDICTS["fanvue"], _overlay(KIND_VERDICTS["fanvue"], lifted)), \
+            patch.dict(SAME_EFFECTS, {"fanvue": {**SAME_EFFECTS["fanvue"], **_overlay(SAME_EFFECTS["fanvue"], effects)}}):
+        got = {(k, b): await observe("fanvue", k, b) for k, branches in lifted.items() for b in branches}
+        want = {key: expected_run("fanvue", *key) for key in got}
+    return got, want
+
+
+async def case_with_lapse_detection_lifted_fanvue_expired_message_reads_as_its_gate_gives():
+    with lapse_detection_lifted():
+        got, want = await _lifted_rows(_LAPSE_LIFTED, _LAPSE_LIFTED_SAME_EFFECTS)
+        assert (await observe("fanvue", "resubscribe_message", "run"))[1] == "platform_lacks:return_detection"
+    assert got == want, {key: (v, want[key]) for key, v in got.items() if v != want[key]}
+
+
+async def case_with_return_detection_lifted_on_the_lapse_fanvue_resubscribe_message_reads_as_its_gate_gives():
+    with lapse_return_lifted():
+        got, want = await _lifted_rows({**_LAPSE_LIFTED, **_RETURN_LIFTED},
+                                       {**_LAPSE_LIFTED_SAME_EFFECTS, **_RETURN_LIFTED_SAME_EFFECTS})
+    assert got == want, {key: (v, want[key]) for key, v in got.items() if v != want[key]}
+
+
+async def case_with_all_six_money_lacks_narrowed_fanvue_sub_start_stays_refused():
+    six = {platforms.Lack.TIP_LEDGER, platforms.Lack.PURCHASE_LINKAGE, platforms.Lack.RENEWAL_STATE,
+           platforms.Lack.LAPSE_DETECTION, platforms.Lack.RETURN_DETECTION, platforms.Lack.REFERRALS}
+    fv = dataclasses.replace(platforms.FANVUE, lacks=platforms.FANVUE.lacks - six, confirms_empty_active_roster=True)
+    with patch.dict(platforms._BY_KEY, {"fanvue": fv}), patch.object(platforms, "FANVUE", fv):
+        got = await observe("fanvue", "smart_list_sync", "sub_start")
+    assert KIND_VERDICTS["fanvue"]["smart_list_sync"]["sub_start"] == "gated:platform_lacks:subscribers:paid_start"
+    assert got == expected_run("fanvue", "smart_list_sync", "sub_start"), got
 
 
 _PURCHASE_LINKAGE = ("skipped", "platform_lacks:purchase_linkage", (), None)
@@ -895,6 +1070,7 @@ async def case_purchase_linkage_refuses_after_the_config_reasons_and_before_any_
         ("fansly", (unpaid,), {}, {}, _PURCHASE_LINKAGE, [], []),
         ("fansly", thanked, {}, {}, _PURCHASE_LINKAGE, [], []),
         ("fansly", (paid,), {}, dry, _PURCHASE_LINKAGE, [], []),
+        ("fanvue", (paid,), {"enabled": False}, {}, ("ok", "disabled", (), None), [], []),
         ("onlyfans", (paid,), {}, {}, ("ok", None, sent, None), [*reads, "_claim"], ["send_message"]),
         ("onlyfans", (unpaid,), {}, {}, ("ok", None, (), None), reads, []),
         ("onlyfans", thanked, {}, {}, ("ok", None, ("table:purchase_followup_claims",), None), [*reads, "_claim"], []),
@@ -909,7 +1085,8 @@ async def case_purchase_linkage_refuses_after_the_config_reasons_and_before_any_
 
 async def case_cell_mode_purchase_followup_on_a_cell_that_does_not_own_the_creator_sends_nothing():
     for platform, want, job in (("fansly", ("skipped", "platform_lacks:purchase_linkage"), "done"),
-                                ("onlyfans", ("skipped", "not_owner"), "pending")):
+                                ("onlyfans", ("skipped", "not_owner"), "pending"),
+                                ("fanvue", ("skipped", "not_owner"), "pending")):
         with _purchase_probe(), patch.dict(os.environ, {"OI_CELL_MAP": "/nonexistent/placement.json"}):
             got, fake, aid = await _drive(platform, "purchase_followup", "run", job_status=job)
         assert (got[:2], _sends(platform, fake)) == (want, []), (platform, got, fake.calls)
@@ -919,9 +1096,38 @@ async def case_cell_mode_purchase_followup_on_a_cell_that_does_not_own_the_creat
 
 
 def _sends(platform: str, fake, since: int = 0) -> list:
+    if platform == "fanvue":
+        return [c for c in fake.calls[since:] if c[0] == "POST" and c[1].rstrip("/").endswith("/message")]
     if platform == "fansly":
         return [c for c in fake.calls[since:] if c[0] == "POST" and c[1].rstrip("/").endswith("/message")]
     return [c for c in fake.calls[since:] if c == "send_message"]
+
+
+_NATIVE_READ = ("GET", "/v1/creators/{aid}/chats/automated-messages")
+_FANVUE_SEND = ("POST", f"/v1/chats/{_FANVUE_FAN}/message")
+
+
+async def case_fanvue_purchase_followup_reads_as_its_send_gate_gives():
+    paid = _out(timedelta(hours=2), price_cents=500, is_paid=True, purchased_at=datetime.utcnow() - timedelta(hours=1))
+    unpaid = _out(timedelta(hours=2))
+    reads = ["_purchases", "_claimed", "_thanked_recently"]
+    sent = SAME_EFFECTS["fanvue"]["purchase_followup"]["run"]
+    table = [
+        ((paid,), {}, ("ok", None, sent, None), [*reads, "_claim"], [_NATIVE_READ, _FANVUE_SEND]),
+        ((unpaid,), {}, ("ok", None, (), None), reads, [_NATIVE_READ]),
+        ((paid, _thanked), {}, ("ok", None, ("table:purchase_followup_claims",), None), [*reads, "_claim"],
+         [_NATIVE_READ]),
+        ((paid,), {"dry_run": True}, ("ok", None, (), None), reads, [_NATIVE_READ]),
+    ]
+    for branch in PAYLOADS["purchase_followup"]:
+        got = await observe("fanvue", "purchase_followup", branch)
+        assert got == expected_run("fanvue", "purchase_followup", branch), (branch, got)
+    for rows, extra, want, steps, calls in table:
+        aid = await _account("fanvue", _rows(_fan(), _rule("purchase_followup", text="thanks babe"), *rows))
+        with _purchase_probe() as touched:
+            got, fake, _aid = await _drive("fanvue", "purchase_followup", "run", aid=aid, extra=extra)
+        wire = [(m, p.replace(aid, "{aid}")) for m, p, _b, _q in fake.calls]
+        assert (got, touched, wire) == (want, steps, calls), (extra, got, touched, wire)
 
 
 def _wire(platform: str, fake) -> list[tuple]:
@@ -1207,6 +1413,73 @@ async def case_a_fansly_profile_push_reaches_the_backend_client_and_builds_no_on
         assert got == expected_run("onlyfans", kind, "push"), (kind, got)
         assert pushed == (True, 1, 1), (kind, pushed)
         assert {"set_fan_custom_name", "set_fan_note"} <= set(of.calls), (kind, of.calls)
+
+
+_OF_SETTERS = {"nick": "set_fan_custom_name", "note": "set_fan_note"}
+
+
+def _of_answers(status: int):
+    def answer(_self, _fan_id, _value):
+        raise OFAPIError(f"{status} for push", response=SimpleNamespace(status_code=status))
+    return answer
+
+
+def _profile_push_down(platform: str, parts: tuple[str, ...], status: int = 503):
+    if platform == "fansly":
+        fake = StatefulFansly()
+        fansly_push_down(fake, parts, refused=status != 503)
+        return fake, None
+    if platform == "fanvue":
+        fake = FakeFanvue()
+        for part in parts:
+            fake.fail(status, {"error": "x"}, path=f"/v1/chats/{_FANVUE_FAN}" + ("/notes" if part == "note" else ""))
+        return fake, None
+
+    def world(_aid):
+        stack = contextlib.ExitStack()
+        for part in parts:
+            stack.enter_context(patch.object(OFStandIn, _OF_SETTERS[part], _of_answers(status)))
+        return stack
+    return None, world
+
+
+async def _profile_after(aid: str) -> tuple:
+    async with get_session() as s:
+        prof = (await s.execute(select(FanProfile).where(FanProfile.account_id == aid))).scalar_one()
+        run = (await s.execute(select(AutomationRun).where(AutomationRun.account_id == aid)
+                               .order_by(AutomationRun.id.desc()).limit(1))).scalar_one()
+    st = json.loads(run.stats_json)
+    notes = None if prof.last_applied_notes is None else prof.last_applied_notes == prof.applied_notes
+    return ((prof.last_applied_at is not None, prof.last_applied_nickname, notes, prof.notes_applied_successfully),
+            (st["applied"], st["skipped_cooldown"], st["failed"], st["pushed_nick"], st["pushed_note"]))
+
+
+async def case_a_failed_profile_push_stays_due_and_the_next_run_retries_only_that_part_on_every_platform():
+    stamped = (True, "Tom/Gym", True, True)
+    cases = {("nick",): ((True, None, None, False), (0, 0, 1, 0, 0), (1, 0, 0, 1, 1)),
+             ("note",): ((True, "Tom/Gym", None, False), (0, 0, 1, 1, 0), (1, 0, 0, 0, 1))}
+    for platform in ("onlyfans", "fansly", "fanvue"):
+        for down, (first, first_stats, retry_stats) in cases.items():
+            where = (platform, down)
+            fake, world = _profile_push_down(platform, down)
+            _got, fake, aid = await _drive(platform, "apply_profiles", "push", fake=fake, world=world)
+            assert await _profile_after(aid) == (first, first_stats), where
+            again = fake if platform == "fanvue" else None
+            await _drive(platform, "apply_profiles", "push", aid=aid, fake=again)
+            assert await _profile_after(aid) == (stamped, retry_stats), where
+            await _drive(platform, "apply_profiles", "push", aid=aid, fake=again)
+            assert await _profile_after(aid) == (stamped, (0, 0, 0, 0, 0)), where
+
+
+async def case_a_refused_note_keeps_the_cooldown_on_every_platform():
+    refused = (True, "Tom/Gym", True, False)
+    for platform in ("onlyfans", "fansly", "fanvue"):
+        fake, world = _profile_push_down(platform, ("note",), 404)
+        _got, fake, aid = await _drive(platform, "apply_profiles", "push", fake=fake, world=world)
+        assert await _profile_after(aid) == (refused, (1, 0, 0, 1, 0)), platform
+        again = fake if platform == "fanvue" else None
+        await _drive(platform, "apply_profiles", "push", aid=aid, fake=again)
+        assert await _profile_after(aid) == (refused, (0, 0, 0, 0, 0)), platform
 
 
 _MEDIA = "platform_lacks:create_post:media"
@@ -1917,6 +2190,18 @@ async def case_a_refused_full_ai_ppv_burst_holds_types_and_commits_no_typo_and_o
                 assert holds and typos and typos != _PRIOR_TYPOS, (branch, seen, typos)
 
 
+async def case_only_a_part_routing_platform_prechecks_every_full_ai_part():
+    from automations import full_ai_live
+    for platform in ("fansly", "onlyfans"):
+        aid, extra = await _seeded(platform, "full_ai_chat", "live")
+        with patch.object(full_ai_live, "_drop_unsendable", side_effect=AssertionError(platform)):
+            got, _fake, _aid = await _drive(platform, "full_ai_chat", "live", aid=aid, extra=extra)
+        assert got == expected_run(platform, "full_ai_chat", "live"), (platform, got)
+    aid = await _account("fanvue")
+    account_registry.save_meta(aid, {"id": aid, "nickname": aid, "platform": "fanvue"})
+    assert full_ai_live._routes_parts(aid) is True
+
+
 async def case_two_sends_change_the_effect_signature():
     async def send(aid, _payload, *, run_id):
         client = ax._make_client(aid)
@@ -1930,6 +2215,414 @@ async def case_two_sends_change_the_effect_signature():
             for count in (1, 2):
                 effects.append((await observe(platform, "scheduled_send", "text"))[2])
         assert effects == [(effect,), (f"{effect}×2",)], (platform, effects)
+
+
+def _send_ops_rows(aid: str) -> int:
+    con = sqlite3.connect(_harness.DB_PATH)
+    try:
+        return con.execute("SELECT COUNT(*) FROM send_ops WHERE account=?", (aid,)).fetchone()[0]
+    finally:
+        con.close()
+
+
+async def _fanvue_turn(inner=None) -> tuple:
+    aid, fake, seen = await _account("fanvue"), FakeFanvue(), []
+    extra = await _unread_fanvue_turn(aid)
+    with patch.dict(os.environ, {gate.LIVE_CHECK_ENV: ""}):
+        got, _fake, _aid = await _drive("fanvue", "full_ai_chat", "live", aid=aid, fake=fake, extra=extra,
+                                        world=_fanvue_full_ai(fake, seen, inner))
+    return got, aid, fake, seen
+
+
+async def case_an_ungranted_fanvue_full_ai_turn_runs_the_shared_chain_lands_one_echo_per_part_and_its_send_reads_the_chat():
+    got, aid, fake, seen = await _fanvue_turn()
+    typed_effects = {*SAME_EFFECTS["fanvue"]["full_ai_chat"]["live"], "POST /v1/chats/{uuid}/typing"}
+    assert got == ("ok", None, tuple(sorted(typed_effects)), None), got
+    unread, rows = await _fan_state(aid)
+    assert unread == 0 and len(rows) == 1 and rows[0].status == "sent", (unread, [r.status for r in rows])
+    parts = json.loads(rows[0].reply_json)["parts"]
+    order = [name for name, _at in seen]
+    assert order == ["finalize_draft", "shape_parts", "apply_typo_throttle", *["hold_with_typing"] * len(parts),
+                     "read_flip.after_reply"], order
+    assert json.loads(rows[0].reply_json)["typo_state"], rows[0].reply_json
+    wire = [(m, _UUID_PART.sub("{uuid}", p)) for m, p, _b, _q in fake.calls]
+    sends = [i for i, c in enumerate(wire) if c == ("POST", "/v1/chats/{uuid}/message")]
+    typed = [i for i, c in enumerate(wire) if c == ("POST", "/v1/chats/{uuid}/typing")]
+    holds = [at for name, at in seen if name == "hold_with_typing"]
+    assert len(sends) == len(parts) and all(h <= s for h, s in zip(holds, sends)), (holds, sends, wire)
+    assert all(s < h for s, h in zip(sends, holds[1:])), (holds, sends)
+    assert typed and holds[0] <= typed[0] < sends[0], (typed, holds, sends)
+    assert {p for m, p, _b, _q in fake.calls if m == "POST"} == {
+        f"/v1/chats/{_FANVUE_FAN}/typing", f"/v1/chats/{_FANVUE_FAN}/message"}, fake.calls
+    assert not any(str(q.get("markAsRead", "")).lower() == "true" for _m, _p, _b, q in fake.calls), fake.calls
+    out = [m for m in fake.creators[aid].messages[_FANVUE_FAN] if m["sender"] == aid]
+    assert [m["text"] for m in out] == [p["text"] for p in parts], (out, parts)
+    assert [fanvue_ids.to_uuid(aid, "message", p["message_id"]) for p in parts] == [m["uuid"] for m in out], parts
+    async with get_session() as s:
+        echoed = (await s.execute(select(Message.message_id).where(
+            Message.account_id == aid, Message.fan_id == int(FAN), Message.direction == "out"))).scalars().all()
+    assert sorted(echoed) == sorted([PLATFORM_MESSAGE["fanvue"], *(p["message_id"] for p in parts)]), (echoed, parts)
+    assert [m for m in fake.creators[aid].messages[_FANVUE_FAN] if m["sender"] != aid][0]["isRead"] is True
+    assert ("PATCH", "/v1/chats/{uuid}") not in wire[sends[0]:], wire
+
+
+async def case_a_fanvue_full_ai_turn_with_only_a_sticker_reads_and_types_sends_or_claims_nothing():
+    gif = {"gif": "g-cat-1", "tag": "cat"}
+    with patch.object(full_ai_turn, "_gif_part", lambda raw, _facts, _offered=True: ("", gif)):
+        got, aid, fake, seen = await _fanvue_turn()
+    unread, rows = await _fan_state(aid)
+    assert got[:3] == ("skipped", _UNSENT_WHY["gif"], ("table:ai_decisions",)), got
+    assert [r.status for r in rows] == [_UNSENT_WHY["gif"]] and unread == 1, [r.status for r in rows]
+    assert ([c for c in fake.calls if fake.effect(c) != "read"], _send_ops_rows(aid)) == ([], 0), fake.calls
+    assert not {"hold_with_typing", "read_flip.write", "read_flip.after_reply"} & {n for n, _at in seen}, seen
+    assert json.loads(rows[0].reply_json)["unsent"] == [{"kind": "gif", "reason": _UNSENT_WHY["gif"]}]
+
+
+_UNSENT_WHY = {"gif": "platform_lacks:gif_lookup", "ppv": "platform_lacks:send_media_message"}
+
+
+def _text_first(row: AiDecision, fake: FakeFanvue, unsent: str) -> list[dict]:
+    reply = json.loads(row.reply_json)
+    posted = [b for m, p, b, _q in fake.calls if m == "POST" and p.endswith("/message")]
+    assert row.status == "sent" and reply["unsent"] == [{"kind": unsent, "reason": _UNSENT_WHY[unsent]}], reply
+    assert reply["parts"] and all(set(p) == {"text", "message_id"} for p in reply["parts"]), reply["parts"]
+    assert [b["text"] for b in posted] == [p["text"] for p in reply["parts"]], (posted, reply["parts"])
+    assert all(set(b) == {"text"} for b in posted), posted
+    assert (row.offer_item_ref, row.offer_price_cents, row.offer_media_json) == (None, None, None), row
+    return reply
+
+
+async def case_a_fanvue_full_ai_turn_drops_its_gif_and_sends_the_text():
+    gif = {"gif": "g-cat-1", "tag": "cat"}
+    with patch.object(full_ai_turn, "_gif_part", lambda raw, _facts, _offered=True: (raw, gif)):
+        got, aid, fake, seen = await _fanvue_turn()
+    unread, rows = await _fan_state(aid)
+    assert got == ("ok", None, tuple(sorted({*SAME_EFFECTS["fanvue"]["full_ai_chat"]["live"],
+                                             "POST /v1/chats/{uuid}/typing"})), None), got
+    assert unread == 0 and len(rows) == 1, rows
+    reply = _text_first(rows[0], fake, "gif")
+    assert "offer_dropped" not in reply, reply
+    assert [n for n, _at in seen].count("hold_with_typing") == len(reply["parts"]), seen
+
+
+async def case_an_unbuilt_ppv_takes_its_whole_bubble_and_every_bubble_promising_it_along():
+    from automations import full_ai_live
+    ppv = {"ref": 711, "price_cents": 1500, "media": [711], "previews": []}
+    ungranted = "platform_lacks:send_media_message"
+    for platform, parts, left, why, granted, price in (
+            ("fanvue", ["hi", "look"], ["hi"], ungranted, False, 1500),
+            ("fanvue", ["look"], [], ungranted, False, 1500),
+            ("fanvue", ["hi", "unlock my $15 vid", "got 3 pics 4 u", "look"], ["hi"], ungranted, False, 1500),
+            ("fanvue", ["this vid is all yours", "look"], [], ungranted, False, 1500),
+            ("fanvue", ["hi", "unlock my $2 vid", "look"], ["hi"], "platform_lacks:message_price", True, 200),
+            ("fanvue", ["hi", "unlock my $15 vid", "look"], ["hi", "unlock my $15 vid", "look"], None, True, 1500),
+            ("onlyfans", ["hi", "unlock my $15 vid", "look"], ["hi", "unlock my $15 vid", "look"], None, False, 1500)):
+        aid = await _account(platform)
+        media = ppv["media"]
+        if platform == "fanvue":
+            account_registry.save_meta(aid, {"id": aid, "nickname": aid, "platform": platform})
+            media = [fanvue_ids.to_alias(aid, "media", "00000000-0000-4000-8000-000000000711")]
+        row = {"reply_json": {"parts": [*({"text": t} for t in parts[:-1]),
+                                        {"text": parts[-1], "ppv": {**ppv, "media": media, "price_cents": price}}]}}
+        grant = f"{aid}:send_media_message:fan={FAN}" if granted else ""
+        with patch.dict(os.environ, {gate.LIVE_CHECK_ENV: grant}):
+            assert await full_ai_live._drop_unsendable(aid, int(FAN), row) == why, (platform, parts)
+        assert [p["text"] for p in row["reply_json"]["parts"]] == left, (platform, parts, row)
+        assert ("offer_dropped" in row["reply_json"]) == (why is not None), (platform, parts, row)
+
+
+async def case_a_fanvue_full_ai_turn_drops_its_ppv_bubble_unoffered_and_sends_the_other_text():
+    got, aid, fake, _seen = await _fanvue_turn(_offered("ppv"))
+    _unread, rows = await _fan_state(aid)
+    typed_effects = {*SAME_EFFECTS["fanvue"]["full_ai_chat"]["ppv"], "POST /v1/chats/{uuid}/typing"}
+    assert got == ("ok", None, tuple(sorted(typed_effects)), None) and len(rows) == 1, got
+    reply = _text_first(rows[0], fake, "ppv")
+    assert reply["offer_dropped"] == _UNSENT_WHY["ppv"], reply
+
+
+def _ppv_after(texts: list[str]):
+    def world(aid):
+        with _offered("ppv")(aid):
+            real = full_ai_test.send
+            with patch.object(full_ai_test, "send",
+                              lambda row, parts, pick=None, **kw: real(row, [*texts, *parts[-1:]], pick, **kw)):
+                yield
+    return contextlib.contextmanager(world)
+
+
+async def case_a_fanvue_full_ai_turn_never_posts_a_bubble_promising_its_dropped_ppv():
+    got, aid, fake, _seen = await _fanvue_turn(_ppv_after(["hey you", "my new vid is $15 for u"]))
+    _unread, rows = await _fan_state(aid)
+    posted = [b["text"] for m, p, b, _q in fake.calls if m == "POST" and p.endswith("/message")]
+    assert got[:2] == ("ok", None) and posted == ["hey you"], (got, posted)
+    reply = json.loads(rows[0].reply_json)
+    assert reply["unsent"] == [{"kind": "ppv", "reason": _UNSENT_WHY["ppv"]}, {"kind": "text", "reason": "claim"}]
+    assert [p["text"] for p in reply["parts"]] == ["hey you"] and rows[0].offer_item_ref is None, reply
+
+
+@contextlib.contextmanager
+def _lone_ppv(aid):
+    with _offered("ppv")(aid):
+        real = full_ai_test.send
+        with patch.object(full_ai_test, "send", lambda row, parts, pick=None, **kw: real(row, parts[-1:], pick, **kw)):
+            yield
+
+
+async def case_a_fanvue_full_ai_turn_whose_only_bubble_rides_a_ppv_sends_nothing_and_skips():
+    got, aid, fake, seen = await _fanvue_turn(_lone_ppv)
+    unread, rows = await _fan_state(aid)
+    assert got[:3] == ("skipped", _UNSENT_WHY["ppv"], ("table:ai_decisions",)), got
+    assert [r.status for r in rows] == [_UNSENT_WHY["ppv"]] and unread == 1, [r.status for r in rows]
+    assert ([c for c in fake.calls if fake.effect(c) != "read"], _send_ops_rows(aid)) == ([], 0), fake.calls
+    assert "hold_with_typing" not in {n for n, _at in seen}, seen
+    reply = json.loads(rows[0].reply_json)
+    assert reply["unsent"] == [{"kind": "ppv", "reason": _UNSENT_WHY["ppv"]}] and reply["parts"] == [], reply
+    assert rows[0].offer_item_ref is None, rows[0].offer_item_ref
+
+
+_PHOTO = _uuid(0x3, 0x712)
+_UNGRANTED_MEDIA = "platform_lacks:send_media_message"
+
+
+def _photo_world(kind: str, photo: int):
+    from automations import nudge_online_fire, send_followup
+    if kind == "nudge_online_fire":
+        async def compose(*_a, **_k):
+            return [{"text": "u up?", "media": [photo], "idx": 1}], "night"
+        return patch.object(nudge_online_fire, "_compose_messages", compose)
+    if kind == "send_followup":
+        return patch.object(send_followup, "_slot_image_id", lambda *_a: photo)
+    if kind == "birthday_message":
+        return patch.object(lifecycle_messages.extras, "media_and_price", lambda _cfg: ([photo], 1500))
+    return contextlib.nullcontext()
+
+
+async def _photo_drive(kind: str, branch: str, grant: str) -> tuple[tuple, FakeFanvue, str, dict | None]:
+    from _kind_verdict_seeds import AUDIENCE_LIST
+    aid, fake = await _account("fanvue"), FakeFanvue()
+    account_registry.save_meta(aid, {"id": aid, "nickname": aid, "platform": "fanvue"})
+    fake.add_creator(aid, "creator", "Creator", "creator@example.invalid")
+    fake.add_fan(aid, _FANVUE_FAN, "fan", "Fan")
+    if shape := FANVUE_FAKE_STATE.get((kind, branch)):
+        shape(fake, aid)
+    fake.add_vault_media(aid, _PHOTO, datetime.now(timezone.utc) - timedelta(days=1))
+    photo = fanvue_ids.to_alias(aid, "media", _PHOTO)
+    seed = (priority_run(AUDIENCE_LIST, media_json=json.dumps([photo]), price_cents=1500)
+            if kind == "priority_mass" else SEEDS[(kind, branch)])
+    extra = {**(await seed(aid, "fanvue") or {}), **({"with_image": True} if kind == "send_followup" else {})}
+    env = {gate.LIVE_CHECK_ENV: grant.format(aid=aid), "OF_COTAG_ENABLED": "0"}
+    with patch.dict(os.environ, env), _photo_world(kind, photo):
+        got, _fake, _aid = await _drive("fanvue", kind, branch, aid=aid, fake=fake, extra=extra)
+    return got, fake, aid, extra
+
+
+async def case_a_fanvue_media_send_reaches_only_its_granted_fan_text_only_senders_keep_the_text():
+    text_kept = {("nudge_online_fire", "run"), ("send_followup", "run")}
+    for kind, branch in (*text_kept, ("birthday_message", "run"), ("priority_mass", "list")):
+        for grant, granted in (("", False), ("{aid}:send_media_message:fan=4242", False),
+                               (f"{{aid}}:send_media_message:fan={FAN}", True)):
+            got, fake, aid, extra = await _photo_drive(kind, branch, grant)
+            posts = [b for m, p, b, _q in fake.calls if m == "POST" and p.endswith("/message")]
+            where = (kind, grant, got, posts)
+            if granted:
+                assert [b.get("mediaUuids") for b in posts] == [[_PHOTO]], where
+            elif (kind, branch) in text_kept:
+                assert len(posts) == 1 and "mediaUuids" not in posts[0], where
+            else:
+                assert ([c for c in fake.calls if fake.effect(c) == "write"], _send_ops_rows(aid)) == ([], 0), where
+                assert _UNGRANTED_MEDIA in repr(got) or kind == "priority_mass", where
+                if kind == "priority_mass":
+                    async with get_session() as s:
+                        rows = (await s.execute(select(PriorityMassRecipient).where(
+                            PriorityMassRecipient.run_id == extra["run_id"]))).scalars().all()
+                    assert [(r.status, r.reason) for r in rows] == [("skipped", _UNGRANTED_MEDIA)], where
+
+
+def _text_held():
+    shim = platforms.FANVUE.backend.Shim
+    send = shim.send_message
+
+    def held(*a, **k):
+        return send(*a, **k)
+    held.platform_live_check = "send_message held for this case"
+    return patch.object(shim, "send_message", held)
+
+
+async def case_while_fanvue_text_is_held_the_per_fan_text_gate_skips_every_fan_but_the_granted_one():
+    for kind in ("nudge_online_fire", "send_followup"):
+        for grant, granted in (("", False), ("{aid}:send_message:fan=4242", False),
+                               (f"{{aid}}:send_message:fan={FAN},{{aid}}:send_media_message:fan={FAN}", True)):
+            with _text_held():
+                got, fake, aid, _extra = await _photo_drive(kind, "run", grant)
+            writes = [c for c in fake.calls if fake.effect(c) == "write"]
+            where = (kind, grant, got, writes)
+            if granted:
+                assert [b.get("mediaUuids") for m, p, b, _q in writes if p.endswith("/message")] == [[_PHOTO]], where
+            else:
+                assert (writes, _send_ops_rows(aid)) == ([], 0), where
+                assert "send_message" in repr(got) or kind == "nudge_online_fire", where
+
+
+_NATIVE_PATH = "/v1/creators/{aid}/chats/automated-messages"
+_NATIVE_HELD = {"expiry_message": platforms.Lack.RENEWAL_STATE, "resubscribe_message": platforms.Lack.RETURN_DETECTION,
+                "purchase_followup": platforms.Lack.PURCHASE_LINKAGE}
+_NATIVE_SITES = {"send_welcome": send_welcome, "expiry_message": lifecycle_messages,
+                 "resubscribe_message": lifecycle_messages, "purchase_followup": purchase_followup}
+
+
+@contextlib.contextmanager
+def _fanvue_opened(kind: str):
+    lack = _NATIVE_HELD.get(kind)
+    fv = dataclasses.replace(platforms.FANVUE, open_kinds=platforms.FANVUE.open_kinds | {kind},
+                             lacks=platforms.FANVUE.lacks - {lack})
+    with patch.dict(platforms._BY_KEY, {"fanvue": fv}), patch.object(platforms, "FANVUE", fv), \
+            patch.dict(KIND_VERDICTS["fanvue"], {kind: {"run": "same"}}):
+        yield
+
+
+def _native(*triggers: str, fail: tuple | None = None):
+    def world(fake):
+        @contextlib.contextmanager
+        def on(aid):
+            fake.set_native(aid, *triggers)
+            if fail:
+                fake.fail(*fail, path=_NATIVE_PATH.format(aid=aid), times=10)
+            yield
+        return on
+    return world
+
+
+async def _native_drive(kind: str, world, *, gate_off: bool = False, extra: dict | None = None):
+    fake = FakeFanvue()
+    aid = await _account("fanvue", SEEDS.get((kind, "run")))
+    async def _off(*_a, **_k):
+        return None
+    skip = patch.object(_NATIVE_SITES[kind], "native_automation_skip", _off) if gate_off else contextlib.nullcontext()
+    with _fanvue_opened(kind), skip:
+        got, fake, aid = await _drive("fanvue", kind, "run", aid=aid, fake=fake, world=world(fake), extra=extra)
+    return got, [c[:2] for c in fake.calls], aid
+
+
+_NATIVE_ON = [("send_welcome", "new_subscriber"), ("send_welcome", "new_free_trial"),
+              ("resubscribe_message", "re_subscribed"), ("expiry_message", "subscription_canceled"),
+              ("expiry_message", "free_trial_ending"), ("purchase_followup", "new_purchase")]
+
+
+async def case_an_enabled_fanvue_native_trigger_skips_its_kind_after_one_trigger_read_with_zero_effects():
+    for kind, trigger in _NATIVE_ON:
+        got, calls, aid = await _native_drive(kind, _native(trigger))
+        want = (("skipped", f"native_automation:{trigger}", (), None), [("GET", _NATIVE_PATH.format(aid=aid))])
+        assert (got, calls) == want, (kind, trigger, got, calls)
+
+
+async def case_with_its_trigger_off_each_kind_runs_exactly_as_without_the_native_check():
+    others = {"send_welcome": ("new_follower", "renewed", "first_message_reply"),
+              "resubscribe_message": ("new_subscriber", "renewed"),
+              "expiry_message": ("re_subscribed", "renewed"), "purchase_followup": ("new_subscriber",)}
+    for kind in _NATIVE_SITES:
+        base, base_calls, _aid = await _native_drive(kind, _native(), gate_off=True)
+        assert "native_automation" not in repr(base), (kind, base)
+        for triggers in ((), others[kind]):
+            got, calls, aid = await _native_drive(kind, _native(*triggers))
+            read = ("GET", _NATIVE_PATH.format(aid=aid))
+            assert (got, [c for c in calls if c != read], calls.count(read)) == (base, base_calls, 1), \
+                (kind, triggers, got, base, calls)
+    welcomed, _calls, _aid = await _native_drive("send_welcome", _native("new_follower"))
+    assert welcomed == ("ok", None, SAME_EFFECTS["fanvue"]["send_welcome"]["run"], None), welcomed
+
+
+async def case_an_unreadable_trigger_list_skips_as_unknown_with_zero_effects():
+    fails = [(500, {"error": "boom"}), (403, {"error": "Insufficient scopes"}), (200, {"data": "nope"}),
+             (200, {"data": [{"trigger": "new_subscriber", "enabled": "yes"}]}), (200, [])]
+    for kind in _NATIVE_SITES:
+        for fail in fails:
+            got, calls, aid = await _native_drive(kind, _native(fail=fail))
+            assert got == ("skipped", "native_automation:unknown", (), None), (kind, fail, got)
+            assert {m for m, _p in calls} == {"GET"} and {p for _m, p in calls} == {_NATIVE_PATH.format(aid=aid)}, \
+                (kind, fail, calls)
+
+
+_ALL_ON = _native("new_subscriber", "new_free_trial", "re_subscribed", "subscription_canceled")
+_EXEMPT = (("send_welcome", {"test_fan": int(FAN)}), ("expiry_message", {"force_ids": [int(FAN)]}),
+           ("resubscribe_message", {"force_ids": [int(FAN)]}))
+
+
+async def case_a_test_fan_or_forced_send_skips_the_native_check_only_for_a_live_check_granted_fan():
+    for kind, extra in _EXEMPT:
+        got, calls, aid = await _native_drive(kind, _ALL_ON, extra=extra)
+        assert got[:2] == ("skipped", f"native_automation:{_NATIVE_ON_FIRST[kind]}") \
+            and calls == [("GET", _NATIVE_PATH.format(aid=aid))], (kind, got, calls)
+    for kind, extra in _EXEMPT:
+        fake = FakeFanvue()
+        aid = await _account("fanvue", SEEDS.get((kind, "run")))
+        grant = {gate.LIVE_CHECK_ENV: f"{aid}:send_message:fan={FAN}"}
+        with _fanvue_opened(kind), patch.dict(os.environ, grant):
+            got, fake, aid = await _drive("fanvue", kind, "run", aid=aid, fake=fake, world=_ALL_ON(fake), extra=extra)
+        calls = [c[:2] for c in fake.calls]
+        assert "native_automation" not in repr(got) and ("GET", _NATIVE_PATH.format(aid=aid)) not in calls, \
+            (kind, got, calls)
+
+
+_NATIVE_ON_FIRST = {"send_welcome": "new_subscriber", "expiry_message": "subscription_canceled",
+                    "resubscribe_message": "re_subscribed"}
+_FOLLOW_UP = {"follow_up": {"fan_id": int(FAN), "steps": [{"text": "still there?", "delay_minutes": 5}],
+                            "anchor": None, "event": "ev", "step": 1, "tries": 1}}
+
+
+async def case_a_queued_follow_up_or_busy_retry_skips_once_its_trigger_is_turned_on():
+    for kind, trigger in _NATIVE_ON_FIRST.items():
+        got, calls, aid = await _native_drive(kind, _native(trigger), extra=_FOLLOW_UP)
+        assert (got, calls) == (("skipped", f"native_automation:{trigger}", (), None),
+                                [("GET", _NATIVE_PATH.format(aid=aid))]), (kind, got, calls)
+        off, calls, aid = await _native_drive(kind, _native(), extra=_FOLLOW_UP)
+        assert "native_automation" not in repr(off) and calls.count(("GET", _NATIVE_PATH.format(aid=aid))) == 1, \
+            (kind, off, calls)
+
+
+async def case_a_shim_without_a_native_trigger_read_never_skips_and_unmapped_kinds_never_read():
+    import threading
+
+    class Reads:
+        def __init__(self, on):
+            self.on, self.reads, self.threads = on, 0, set()
+
+        def native_triggers(self):
+            self.reads += 1
+            self.threads.add(threading.get_ident())
+            return self.on
+    class AnyAttr:
+        def __getattr__(self, name):
+            raise AssertionError(name)
+    for stand_in in (object(), AnyAttr()):
+        assert await gate.native_automation_skip("1", stand_in, "send_welcome", ("subscribed",)) is None
+    aid = await _account("fanvue")
+    account_registry.save_meta(aid, {"id": aid, "nickname": aid, "platform": "fanvue"})
+    for kind, audiences in (("birthday_message", (None,)), ("send_welcome", (None,)), ("expired_message", (None,))):
+        client = Reads(frozenset({"new_subscriber", "subscription_canceled"}))
+        assert (await gate.native_automation_skip(aid, client, kind, audiences), client.reads) == (None, 0), kind
+    client = Reads(frozenset({"new_follower"}))
+    assert await gate.native_automation_skip("1", client, "send_welcome", ("followed",)) is None
+    assert client.reads == 0
+    assert (await gate.native_automation_skip(aid, client, "send_welcome", ("followed", "subscribed")),
+            client.reads) == ("native_automation:new_follower", 1)
+    assert threading.get_ident() not in client.threads, "the trigger read must run off the event loop"
+    assert gate.reads_native_automations("1") is False
+
+    class Fails:
+        def __init__(self, exc):
+            self.exc = exc
+
+        def native_triggers(self):
+            raise self.exc
+    assert await gate.native_automation_skip(aid, Fails(RuntimeError("x")), "send_welcome", ("subscribed",)) == \
+        "native_automation:unknown"
+    try:
+        await gate.native_automation_skip(aid, Fails(FileNotFoundError("no captured session")), "send_welcome",
+                                          ("subscribed",))
+    except FileNotFoundError:
+        pass
+    else:
+        raise AssertionError("a dead session must surface, not skip as unknown")
 
 
 _harness.run()

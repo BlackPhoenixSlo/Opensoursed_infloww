@@ -67,7 +67,7 @@ export const DEFAULT_NOTIF_SETTINGS: NotifSettings = {
     favorited: false,
   },
   osPing: true,
-  platforms: { onlyfans: true, fansly: true, privacy: true },
+  platforms: { onlyfans: true, fansly: true, fanvue: true, privacy: true },
   sounds: {
     sale: { on: true, sound: "s1" },
     reminder: { on: true, sound: "s1" },

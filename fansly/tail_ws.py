@@ -9,6 +9,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import _service_path  # noqa: E402,F401
 
 from fansly_client import FanslySession       # noqa: E402
 from fansly_shim import FanslyShimClient      # noqa: E402

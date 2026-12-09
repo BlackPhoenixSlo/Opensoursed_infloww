@@ -7,7 +7,9 @@ _harness.bootstrap()
 
 import importlib  # noqa: E402
 import json  # noqa: E402
+import tempfile  # noqa: E402
 from datetime import datetime, timedelta  # noqa: E402
+from pathlib import Path  # noqa: E402
 
 from sqlalchemy import select  # noqa: E402
 
@@ -18,6 +20,8 @@ from db.engine import get_session  # noqa: E402
 from db.models import Account, AutomationRun, Employee, ScheduledJob  # noqa: E402
 from sweep_cadence import OpenJob, plan  # noqa: E402
 
+_TMP = tempfile.TemporaryDirectory(prefix="sweep_cadence_")
+account_registry.ACCOUNTS_DIR = Path(_TMP.name) / "accounts"
 _SESSIONS: dict[str, bool] = {}
 account_registry.list_accounts = lambda include_watchers=False: [
     {"id": a, "has_session": has} for a, has in _SESSIONS.items()]
@@ -111,6 +115,15 @@ async def case_never_swept_gets_one_at_once_and_dead_or_off_get_none():
     assert len(_open_sweeps(await _jobs(live))) == 1
     for aid in (off, dead, bare):
         assert await _jobs(aid) == [], aid
+
+
+async def case_a_creator_whose_poller_sweeps_its_chats_gets_no_cadence_job():
+    fanvue, of = "00000000-0000-4000-8000-0000000005c1", "sc_kind_of"
+    account_registry.save_meta(fanvue, {"id": fanvue, "platform": "fanvue"})
+    await _accounts(fanvue, of)
+    await sweep_cadence.tick()
+    assert await _jobs(fanvue) == []
+    assert len(_open_sweeps(await _jobs(of))) == 1
 
 
 async def _parked(aid: str, *, last_error: str, ago_s: float = 60) -> None:

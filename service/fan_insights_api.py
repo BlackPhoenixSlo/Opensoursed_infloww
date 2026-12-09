@@ -6,12 +6,14 @@ from typing import Any
 from fastapi import APIRouter
 from sqlalchemy import case, func, select
 
+import accounts
 import tx_rollup
 from auth import assert_account_owned, require_actor_account_ids
 from db.engine import get_session
 from db.models import Message, Transaction
+import platforms
 # Never-landed or taken-back money is excluded; cleared and pending are spend.
-from fans import _NON_REVENUE_STATUSES as _NON_REVENUE
+from fans import _NON_REVENUE_STATUSES as _NON_REVENUE, ledger_spend_cents, refund_adjusted_cents
 
 router = APIRouter()
 
@@ -54,14 +56,22 @@ def chargeback_label(pct: float | None) -> str | None:
     return "Low"
 
 
-async def _spending_power(s, fan_id: int, org: tuple, currency: str | None) -> dict[str, Any]:
+def _ledger_ids(account_ids: frozenset[str] | None) -> frozenset[str]:
+    return frozenset(a for a in (accounts.account_ids() if account_ids is None else account_ids)
+                     if platforms.for_account(a).spend_from_ledger)
+
+
+async def _spending_power(s, fan_id: int, org: tuple, currency: str | None,
+                          ledger_ids: frozenset[str] = frozenset()) -> dict[str, Any]:
     mine = population = above = 0
     has_history = True
     if currency == tx_rollup.USD:
         since = datetime.utcnow() - _SPEND_WINDOW
         spend = (
             select(Transaction.fan_id.label("fan_id"),
-                   func.sum(Transaction.amount_cents).label("cents"))
+                   func.sum(case((Transaction.account_id.in_(ledger_ids), refund_adjusted_cents()),
+                                 else_=Transaction.amount_cents) if ledger_ids else Transaction.amount_cents)
+                   .label("cents"))
             # refund_pending is still spend here: pending sales always count.
             .where(*org, Transaction.fan_id.is_not(None), Transaction.amount_cents > 0,
                    Transaction.currency == tx_rollup.USD, Transaction.status.notin_(_NON_REVENUE), Transaction.occurred_at >= since)
@@ -124,11 +134,16 @@ async def _ppv_recent(s, account_id: str, fan_id: int) -> dict[str, Any]:
 @router.get("/admin/fans/{account_id}/{fan_id}/insights")
 async def fan_insights(account_id: str, fan_id: int) -> dict[str, Any]:
     assert_account_owned(account_id)
-    org = _org_filter(require_actor_account_ids())
+    actor = require_actor_account_ids()
+    org = _org_filter(actor)
     async with get_session() as s:
         currency = (await tx_rollup.ledger(s, [account_id])).of(account_id)
-        return {
-            "spending_power": await _spending_power(s, fan_id, org, currency),
+        ledger = platforms.for_account(account_id).spend_from_ledger
+        out: dict[str, Any] = {
+            "spending_power": await _spending_power(s, fan_id, org, currency, _ledger_ids(actor)),
             "chargeback_risk": await _chargeback_risk(s, fan_id, org, currency),
             "ppv_recent": {**await _ppv_recent(s, account_id, fan_id), "currency": currency},
         }
+        if ledger:
+            out["total_spend_cents"] = (await ledger_spend_cents(s, account_id, [fan_id], {}))[fan_id]
+        return out

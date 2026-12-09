@@ -38,7 +38,7 @@ def _platforms(by_aid: dict[str, str]):
 def case_platform_fields() -> None:
     got = {p.key: (p.lang, p.of_word_list, p.prompt_label) for p in platforms.ALL}
     assert got == {"onlyfans": ("en", True, "OnlyFans"), "fansly": ("en", True, "OnlyFans"),
-                   "privacy": ("pt", False, "privacy.com.br")}, got
+                   "fanvue": ("en", True, "OnlyFans"), "privacy": ("pt", False, "privacy.com.br")}, got
 
 
 def case_guardrail_named_by_platform() -> None:

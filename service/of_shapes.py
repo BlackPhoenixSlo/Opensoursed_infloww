@@ -74,7 +74,7 @@ def _as_id(v) -> int | None:
     return None
 
 
-def queue_id(frame: dict) -> int | None:
+def queue_id(frame: dict | None) -> int | None:
     qid = frame.get("queueId") if isinstance(frame, dict) else None
     if isinstance(qid, bool) or qid is None:
         return None
@@ -97,10 +97,12 @@ _MAX_URL = 4096
 
 
 # messages.raw_json keeps only what its readers parse (queue_id, giphy_dm_id, reply_to_id, inbound_describe stills), forever: a full frame later nulled left an in-page hole SQLite never reuses.
-def slim_frame(m: dict, *, inbound: bool) -> str | None:
+def slim_frame(m: dict, *, inbound: bool, queue_flag: bool = False) -> str | None:
     if not isinstance(m, dict):
         return None
     out: dict = {}
+    if queue_flag and isinstance(m.get("isFromQueue"), bool):
+        out["isFromQueue"] = m["isFromQueue"]
     if queue_id(m) is not None:
         out["queueId"] = m["queueId"]
     if giphy_dm_id(m) is not None:

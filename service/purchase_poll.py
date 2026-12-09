@@ -28,7 +28,7 @@ async def run_fast_tick(account_id: str) -> dict:
     if backend is not None:
         async with ti._tick_locks[account_id]:
             r = await backend.revenue_tick(account_id)
-        return {"rows_inserted": r.rows_inserted, "rows_patched": 0,
+        return {"rows_inserted": r.rows_inserted, "rows_patched": r.rows_patched,
                 "error": r.error}
     client = ti._client_for(account_id)
     if client is None:

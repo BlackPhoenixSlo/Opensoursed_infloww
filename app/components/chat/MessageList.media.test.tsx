@@ -313,3 +313,23 @@ describe("MessageList fan-history crash guard", () => {
     expect(container.querySelector("a[href]")).toBeTruthy();
   });
 });
+
+describe("MessageList BOUGHT chip on a tile we sent", () => {
+  it.each([
+    ["unpaid PPV, vault says the item was bought elsewhere", { price: 12, isPaid: false }, false],
+    ["ledger isPaid alone is no BOUGHT, vault silent", { price: 12, isPaid: true }, false],
+    ["opened PPV", { price: 12, isOpened: true }, true],
+    ["free send, vault says bought", {}, true],
+  ] as [string, { price?: number; isPaid?: boolean; isOpened?: boolean }, boolean][])("%s", async (_k, over, bought) => {
+    routeRelay("/admin/vault/fan-history", () => ({ by_media: over.isPaid ? {} : { "601": { was_purchased: true } } }));
+    const { container } = renderWithProviders(
+      <MessageList {...baseProps} ownerUserId={555} fanId={42}
+                   messages={[msg({ id: 4, text: "set", fromUser: { id: 555 }, media: [photo(601)], ...over })]} />,
+    );
+    await waitFor(() =>
+      expect(relayGet.mock.calls.some((c) => String(c[0]).includes("/admin/vault/fan-history"))).toBe(true));
+    await new Promise((r) => setTimeout(r, 0));
+    await waitFor(() => expect(container.textContent!.includes("BOUGHT")).toBe(bought));
+    if (over.price) expect(container.textContent).toContain(over.isOpened || over.isPaid ? "$12 · paid" : "$12 · not paid");
+  });
+});

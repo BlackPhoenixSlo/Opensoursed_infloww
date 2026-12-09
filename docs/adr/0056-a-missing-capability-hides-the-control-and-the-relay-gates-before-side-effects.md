@@ -6,6 +6,8 @@ Fansly's Shim answers many OnlyFans methods with stubs, and three Relay paths tu
 
 ASSUMPTION: hide, never disable-with-reason, even for moderation controls (rung 2, owner's words); overturned if the owner wants Block visible on Fansly.
 
+Amended for the hide-only rule (2026-11-30, `.scratch/fanvue-relay/issues/11`; owner for Fanvue: "gray out stuff we don't have in the ui or hide it outright"): grey or hide is now a Capability mode, set once per Capability in `CAP_MODE` and the same on every Platform. Action buttons grey with a reason, passive panels, filters and reads hide; Fansly's pin, restrict, block, chat search and discount turn grey in their own PR. The gate rule stands: neither greying nor hiding is the guard.
+
 ## Considered Options
 
 - **Disable with a reason, as the OF Manager's Not-yet title does.** Rejected: the owner asked for features that can be used, not a list of ones that cannot.

@@ -10,7 +10,7 @@ from automations import autoreply, send_welcome, welcome_chatter_for_info
 from db.models import SensitiveWord, User, UserAccount, UserLlmKey
 from fansly_ws import FanslyWebSocket
 from of_sends import SendsMixin
-from _kind_verdict_seeds import AUDIENCE_LIST, FAN, OFStandIn, _ai, _fan, _in, _rows, fan_ids, llm_says
+from _kind_verdict_seeds import AUDIENCE_LIST, FAN, OFStandIn, _ai, _fan, _in, _rows, fan_ids, fanvue_list, llm_says
 
 FOLDER = "900000000000000704"
 
@@ -18,6 +18,7 @@ VERDICTS = {
     "fansly": {"autoreply": {"run": "same", "folder": "gated:platform_lacks:list_users_in:incomplete",
                              "gone_folder": "gated:platform_lacks:list_users_in:unknown_list", "leak": "same"}},
     "onlyfans": {"autoreply": {"run": "same", "folder": "same", "gone_folder": "same", "leak": "same"}},
+    "fanvue": {"autoreply": {"run": "same", "folder": "same", "gone_folder": "noop:folder_unreadable", "leak": "same"}},
     "privacy": {"autoreply": {"run": "gated:platform_lacks:send_message",
                               "folder": "gated:platform_lacks:send_message",
                               "gone_folder": "gated:platform_lacks:send_message",
@@ -34,6 +35,10 @@ SAME_EFFECTS = {
     "onlyfans": {"autoreply": {**dict.fromkeys(("run", "folder", "gone_folder"), (
         "send_message×2", "table:autoreply_state", "table:chats", "table:fans", "table:messages")),
         "leak": ("send_message", "table:autoreply_state", "table:chats", "table:fans", "table:messages")}},
+    "fanvue": {"autoreply": {**dict.fromkeys(("run", "folder"), (
+        "POST /v1/chats/{uuid}/message×2", "table:autoreply_state", "table:chats", "table:fans", "table:messages")),
+        "leak": ("POST /v1/chats/{uuid}/message", "table:autoreply_state", "table:chats", "table:fans",
+                 "table:messages")}},
 }
 
 
@@ -64,6 +69,8 @@ SEEDS = {
 }
 
 FAKE_STATE = {("autoreply", "folder"): _full_folder}
+FANVUE_FAKE_STATE = {("autoreply", "folder"): fanvue_list(AUDIENCE_LIST),
+                     ("autoreply", "gone_folder"): fanvue_list(AUDIENCE_LIST, exists=False)}
 
 WORLDS = {("autoreply", "leak"): llm_says(LEAK_REPLY)}
 

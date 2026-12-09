@@ -1,4 +1,4 @@
-import { accountPlatform, canAccount, isPlatform, type Platform } from "@/lib/platform";
+import { accountPlatform, canAccount, isPlatform, type Platform } from "@/lib/platformTable";
 import type { AccountMeta } from "@/lib/relay";
 
 import { includedTargets } from "./fanOut";

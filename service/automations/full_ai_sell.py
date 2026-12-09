@@ -770,6 +770,14 @@ def claim_ok(text: str, pick: Pick) -> bool:
     return named <= allowed
 
 
+_NO_OFFER = Pick(ref=0, media=(), previews=(), price_cents=0, list_cents=0, subject="anything", format="photo",
+                 lane="", facts={"kinds": {}, "description": ""})
+
+
+def claims_no_offer(text: str) -> bool:
+    return claim_ok(text, _NO_OFFER) and price_ok(text, None)
+
+
 def discloses(text: str, pick: Pick) -> bool:
     asked = pick.facts.get("asked")
     if not asked:

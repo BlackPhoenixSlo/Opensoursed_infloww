@@ -4,6 +4,7 @@ import json
 from typing import Any
 
 PAYLOAD_CAP = 64 * 1024
+_STUB_KEEPS = ("id", "queueId", "isFromQueue")
 
 
 # bool("false") is True: would turn a money-sending flag on from a raw-JSON edit or key=value stamp
@@ -21,7 +22,11 @@ def dump_capped(payload: Any, *, limit: int = PAYLOAD_CAP) -> str:
         return json.dumps({"_dropped": "unserializable"})
     if len(text) <= limit:
         return text
-    return json.dumps({"_dropped": "oversize", "_bytes": len(text)})
+    stub: dict[str, Any] = {"_dropped": "oversize", "_bytes": len(text)}
+    if isinstance(payload, dict):
+        stub |= {k: v for k in _STUB_KEEPS if isinstance(v := payload.get(k), (bool, int))
+                 or (isinstance(v, str) and len(v) <= 64)}
+    return json.dumps(stub)
 
 
 def load_json(raw: Any, fallback: Any) -> Any:

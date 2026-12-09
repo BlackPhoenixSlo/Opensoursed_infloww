@@ -11,7 +11,8 @@ vi.mock("@/lib/relay", async (importOriginal) => {
 });
 
 import SmartListsTab, { includesExpired } from "@/components/growth/SmartListsTab";
-import { relay } from "@/lib/relay";
+import { chatterAccountsQuery } from "@/lib/chatterAccounts";
+import { relay, RelayError } from "@/lib/relay";
 
 const get = relay.get as unknown as Mock;
 const post = relay.post as unknown as Mock;
@@ -24,23 +25,42 @@ const LISTS = [
     rules: { match: "all", rules: [{ field: "status", op: "==", value: "active" }] } },
 ];
 
+const RENEWAL = "platform_lacks:renewal_state";
+
 let lists: unknown[] = [];
+let expiryRefusal: string | null = null;
+let maxActive: number | undefined;
 let client: QueryClient;
 beforeEach(() => {
   client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 }, mutations: { retry: false } } });
   [get, post, del].forEach((m) => m.mockReset());
   lists = LISTS;
-  get.mockImplementation((path: string) =>
-    Promise.resolve(path.startsWith("/admin/smart-lists") ? { lists } : {}));
+  expiryRefusal = null;
+  maxActive = undefined;
+  get.mockImplementation((path: string) => Promise.resolve(
+    path.startsWith("/admin/smart-lists") ? { lists, max_active: maxActive }
+      : path.startsWith("/admin/lifecycle-message-config?") ? { refusal: expiryRefusal } : {}));
   post.mockResolvedValue({ id: 3 });
   del.mockResolvedValue({});
 });
 afterEach(() => cleanup());
 
+const onFanvue = () => {
+  client.setQueryData(chatterAccountsQuery.queryKey, [{ account_id: "a1", platform: "fanvue" }]);
+  expiryRefusal = RENEWAL;
+};
+
 const mount = (accountId: string | null = "a1") =>
   render(<QueryClientProvider client={client}><SmartListsTab accountId={accountId} /></QueryClientProvider>);
 
 describe("SmartListsTab", () => {
+  it("loads an OnlyFans smart list without a lifecycle config request", async () => {
+    client.setQueryData(chatterAccountsQuery.queryKey, [{ account_id: "a1", platform: "onlyfans" }]);
+    mount();
+    await screen.findByText("Whales");
+    expect(get).not.toHaveBeenCalledWith(expect.stringContaining("lifecycle-message-config"), expect.anything());
+  });
+
   it("draws Infloww's table: List name, Criteria, Incl. expired, Fans, Actions", async () => {
     mount();
     await screen.findByText("Whales");
@@ -164,6 +184,166 @@ describe("SmartListsTab", () => {
     expect(includesExpired({ match: "all", rules: [spend, active] })).toBe(false);
     expect(includesExpired({ match: "any", rules: [spend, active] })).toBe(true);
     expect(includesExpired({ match: "any", rules: [active] })).toBe(false);
+  });
+
+  it.each<[string, string | null, string | null]>([
+    ["Fanvue", "fanvue", "0 / 10 lists syncing to Fanvue"],
+    ["Fansly", "fansly", "0 / 10 lists syncing to Fansly"],
+    ["OnlyFans", "onlyfans", "0 / 10 lists syncing to OnlyFans"],
+    ["an unknown platform hides the line", "myfans", null],
+  ])("the sync header names the platform: %s", async (_, platform, want) => {
+    client.setQueryData(chatterAccountsQuery.queryKey, [{ account_id: "a1", platform }]);
+    maxActive = 10;
+    mount();
+    await screen.findByText("Whales");
+    const line = screen.queryByText(/lists syncing to/);
+    expect(line?.textContent?.replace("Inflowwww extra", "").trim() ?? null).toBe(want);
+  });
+
+  describe("a refusal from the relay", () => {
+    const refuse = (detail: string) => post.mockImplementation((path: string) =>
+      path === "/admin/smart-lists/preview" ? Promise.reject(new RelayError(501, { detail }, detail)) : Promise.resolve({ id: 3 }));
+
+    it.each<[string, string, boolean, string]>([
+      ["renewal lack on Fanvue", RENEWAL, true, "Subscription renewal: not on Fanvue"],
+      ["renewal lack, platform unknown", RENEWAL, false, "Subscription renewal: not on this platform"],
+      ["not built", "not_built:subscribers_type", false, "subscribers type: not on this platform"],
+    ])("Preview count: %s reads as prose, the code rides in data-oi-reason", async (_n, code, fanvue, text) => {
+      if (fanvue) client.setQueryData(chatterAccountsQuery.queryKey, [{ account_id: "a1", platform: "fanvue" }]);
+      refuse(code);
+      mount();
+      await screen.findByText("Whales");
+      fireEvent.click(screen.getByRole("button", { name: "Create list" }));
+      const dlg = screen.getByRole("dialog", { name: "Create smart list" });
+      fireEvent.click(within(dlg).getByRole("button", { name: "Preview count" }));
+      const alert = await within(dlg).findByRole("alert");
+      expect(alert.textContent).toBe(text);
+      expect(alert).toHaveAttribute("data-oi-reason", code);
+      expect(dlg.textContent).not.toContain(code);
+    });
+
+    it("prose from the relay shows as is, with no data-oi-reason", async () => {
+      refuse("smart list rules: not on this platform");
+      mount();
+      await screen.findByText("Whales");
+      fireEvent.click(screen.getByRole("button", { name: "Create list" }));
+      const dlg = screen.getByRole("dialog", { name: "Create smart list" });
+      fireEvent.click(within(dlg).getByRole("button", { name: "Preview count" }));
+      const alert = await within(dlg).findByRole("alert");
+      expect(alert.textContent).toBe("smart list rules: not on this platform");
+      expect(alert).not.toHaveAttribute("data-oi-reason");
+    });
+  });
+
+  describe("renewal state held by the relay", () => {
+    const openPresets = async () => {
+      mount();
+      await screen.findByText("Whales");
+      expect(get).not.toHaveBeenCalledWith(expect.stringContaining("kind=expiry_message"), expect.anything());
+      fireEvent.click(screen.getByRole("button", { name: "Presets" }));
+    };
+    const card = (name: string) => screen.getByText(name).closest("button")!;
+
+    it.each<[string, string | null]>([
+      ["Expiring soon", "Subscription expires: not on Fanvue"],
+      ["Recently expired", "Subscription expires: not on Fanvue"],
+      ["Non-spenders", null],
+      ["New fans", null],
+    ])("preset %s greyed: %s", async (name, reason) => {
+      onFanvue();
+      await openPresets();
+      const el = card(name);
+      await waitFor(() => expect(el.getAttribute("aria-disabled")).toBe(reason ? "true" : null));
+      expect(el.getAttribute("title")).toBe(reason);
+      expect(el.getAttribute("data-oi-reason")).toBe(reason ? RENEWAL : null);
+    });
+
+    it("a tap on a greyed preset shows the reason and opens no dialog", async () => {
+      onFanvue();
+      await openPresets();
+      await waitFor(() => expect(card("Expiring soon")).toHaveAttribute("aria-disabled", "true"));
+      fireEvent.click(card("Expiring soon"));
+      expect(screen.getByRole("status").textContent).toBe("Subscription expires: not on Fanvue");
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    it("the field menu greys Auto-renew and Subscription expires with the reason and code", async () => {
+      onFanvue();
+      mount();
+      await screen.findByText("Whales");
+      expect(get).not.toHaveBeenCalledWith(expect.stringContaining("kind=expiry_message"), expect.anything());
+      fireEvent.click(screen.getByRole("button", { name: "Create list" }));
+      const dlg = screen.getByRole("dialog", { name: "Create smart list" });
+      const options = () => Array.from(within(dlg).getByRole("combobox", { name: "Condition" }).querySelectorAll("option"));
+      await waitFor(() => expect(options().filter((o) => o.disabled).map((o) => [o.value, o.textContent, o.title, o.dataset.oiReason]))
+        .toEqual([
+          ["renew", "Auto-renew: not on Fanvue", "Auto-renew: not on Fanvue", RENEWAL],
+          ["expires_at", "Subscription expires: not on Fanvue", "Subscription expires: not on Fanvue", RENEWAL],
+        ]));
+      expect(options().filter((o) => !o.disabled).every((o) => o.dataset.oiReason === undefined)).toBe(true);
+    });
+
+    it("an edited list that uses a held field: Preview count is greyed, a tap shows the reason and asks nothing", async () => {
+      onFanvue();
+      lists = [{ ...LISTS[0], id: 9, name: "Renewers", rules: { match: "all", rules: [{ field: "renew", op: "==", value: "on" }] } }];
+      mount();
+      await screen.findByText("Renewers");
+      expect(get).not.toHaveBeenCalledWith(expect.stringContaining("kind=expiry_message"), expect.anything());
+      fireEvent.click(screen.getByRole("button", { name: "Edit Renewers" }));
+      const dlg = screen.getByRole("dialog", { name: "Edit smart list" });
+      const preview = within(dlg).getByRole("button", { name: "Preview count" });
+      await waitFor(() => expect(preview).toHaveAttribute("aria-disabled", "true"));
+      expect(preview).toHaveAttribute("data-oi-reason", RENEWAL);
+      fireEvent.click(preview);
+      const note = within(dlg).getByRole("status");
+      expect(note.textContent).toBe("Auto-renew: not on Fanvue");
+      expect(note.className).toContain("bottom-full");
+      expect(post).not.toHaveBeenCalled();
+    });
+
+    const RENEWERS = { ...LISTS[0], id: 9, name: "Renewers", rules: { match: "all", rules: [{ field: "renew", op: "==", value: "on" }] } };
+
+    it("a held list: Sync is greyed with the reason, Incl. expired reads -, a free list is untouched", async () => {
+      onFanvue();
+      lists = [RENEWERS, LISTS[1]];
+      mount();
+      await screen.findByText("Renewers");
+      const sync = screen.getByRole("button", { name: "Sync Renewers" });
+      await waitFor(() => expect(sync).toHaveAttribute("aria-disabled", "true"));
+      expect(sync).toHaveAttribute("data-oi-reason", RENEWAL);
+      const cells = within(screen.getByText("Renewers").closest("tr")!).getAllByRole("cell");
+      expect(cells[2].textContent?.trim()).toBe("-");
+      expect(cells[2]).toHaveAttribute("title", "Auto-renew: not on Fanvue");
+      fireEvent.click(sync);
+      expect(screen.getByRole("status").textContent).toBe("Auto-renew: not on Fanvue");
+      expect(screen.getByRole("status").className).toContain("right-full");
+      expect(post).not.toHaveBeenCalled();
+      expect(screen.getByRole("button", { name: "Sync Active only" })).not.toHaveAttribute("aria-disabled");
+      expect(within(screen.getByText("Active only").closest("tr")!).getAllByRole("cell")[2].textContent).toBe("No");
+    });
+
+    it("a held list already syncing can still be stopped", async () => {
+      onFanvue();
+      lists = [{ ...RENEWERS, is_active: true, of_list_id: 5, sync_state: "ok", sync_error: null, synced_at: null, member_count: 3 }];
+      mount();
+      await screen.findByText("Renewers");
+      await waitFor(() => expect(within(screen.getByText("Renewers").closest("tr")!).getAllByRole("cell")[2].textContent?.trim()).toBe("-"));
+      const stop = screen.getByRole("button", { name: "Stop syncing Renewers" });
+      expect(stop).not.toHaveAttribute("aria-disabled");
+      fireEvent.click(stop);
+      await waitFor(() => expect(post).toHaveBeenCalledWith("/admin/smart-lists/9/deactivate", {}, { cellAccountId: "a1" }));
+    });
+
+    it("not held: Expiring soon opens and Preview count is live", async () => {
+      post.mockResolvedValue({ count: 1, total_fans: 2, sample: [] });
+      await openPresets();
+      fireEvent.click(card("Expiring soon"));
+      const dlg = screen.getByRole("dialog", { name: "Create smart list" });
+      const preview = within(dlg).getByRole("button", { name: "Preview count" });
+      expect(preview).not.toHaveAttribute("aria-disabled");
+      fireEvent.click(preview);
+      await waitFor(() => expect(post).toHaveBeenCalledWith("/admin/smart-lists/preview", expect.anything(), expect.anything()));
+    });
   });
 });
 

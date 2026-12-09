@@ -4,8 +4,10 @@ import { Users } from "lucide-react";
 vi.mock("@/lib/plugins.generated.register", () => ({ PLUGINS: [] }));
 
 import {
+  AUTOMATION_PAGES,
   CHATTER_OPT_IN_PAGES,
   FANSLY_NAV,
+  FANVUE_NAV,
   PERMISSION_PAGES,
   PLATFORM_NAV,
   PRIVACY_MANAGER_GROUP,
@@ -20,6 +22,8 @@ import {
   firstPage,
   hasCreatorColumn,
   isDivider,
+  isFanvuePath,
+  withControls,
   isGroup,
   isPlatformPage,
   onPopoutClick,
@@ -31,8 +35,11 @@ import {
   sidebarHref,
   visibleLinks,
   visibleSidebar,
+  type NavLink,
   type NavNode,
 } from "@/lib/nav";
+import { controlReason, controlText, fanvueControl, type ControlId } from "@/lib/fanvueControls";
+import { fanvueLookup } from "@/lib/fanvueManagerRoute";
 import { NO_FLAGS } from "@/lib/featureFlags";
 import { mirrorPageOfHref } from "@/lib/of-mirror-route";
 import { PRIVACY_MIRROR_SECTIONS } from "@/lib/privacy-mirror-pages";
@@ -308,7 +315,7 @@ describe("session sidebars (Owner, Team Leader, Chatter)", () => {
 });
 
 describe("Leak tracker item (leak-tracker phase-01, story 8)", () => {
-  const LEAKS = { ...NO_FLAGS, leak_tracker: true };
+  const LEAKS = { ...NO_FLAGS, leak_tracker: true, fanvue_manager: true };
   const employee = (pages: string[] | null, flags = LEAKS) =>
     ({ chatterOnly: true, grantedPages: sessionGrantedPages(true, { pages }), flags });
   const creators = (f: Parameters<typeof drawnSidebar>[1]) =>
@@ -407,7 +414,7 @@ describe("platform nav map (Infloww's fanslyMenu, index.9f50f370.js @10699639)",
     ["Tracking Links", "/fansly-manager/tracking-links", "/of-manager/statistics"],
     ["Settings", "/fansly-manager/settings", "/of-manager/settings"],
   ];
-  const on = { ...NO_FLAGS, fansly_manager: true };
+  const on = { ...NO_FLAGS, fansly_manager: true, fanvue_manager: true };
   const managerLabels = (f: Parameters<typeof visibleSidebar>[1]) => {
     const group = visibleSidebar(sidebarFor("fansly"), f).find((n) => isGroup(n) && n.label === "Fansly Manager");
     return group && isGroup(group) ? group.children.map((c) => c.label) : [];
@@ -507,7 +514,9 @@ describe("platform nav map (Infloww's fanslyMenu, index.9f50f370.js @10699639)",
       for (const href of hrefs) expect([p, null], `${p} ${href}`).toContain(platformOfPath(href));
     }
     for (const href of ["/full-ai-chatter", "/ai-rules"]) {
-      for (const p of Object.keys(PLATFORM_NAV) as (keyof typeof PLATFORM_NAV)[]) expect(isPlatformPage(p, href)).toBe(true);
+      for (const p of Object.keys(PLATFORM_NAV) as (keyof typeof PLATFORM_NAV)[]) {
+        expect(isPlatformPage(p, href), `${p} ${href}`).toBe(p !== "fanvue");
+      }
     }
   });
 
@@ -525,8 +534,8 @@ describe("platform nav map (Infloww's fanslyMenu, index.9f50f370.js @10699639)",
       { label: "Lit", href: "/lit" },
     ];
     expect(outline(visibleSidebar(nodes, OWNER))).toEqual(["Lit"]);
-    expect(outline(visibleSidebar(nodes, { ...OWNER, flags: NO_FLAGS }))).toEqual(["Lit"]);
-    expect(outline(visibleSidebar(nodes, { ...OWNER, flags: { ...NO_FLAGS, fansly_manager: true } }))).toEqual([
+    expect(outline(visibleSidebar(nodes, { ...OWNER, flags: { ...NO_FLAGS, fanvue_manager: true } }))).toEqual(["Lit"]);
+    expect(outline(visibleSidebar(nodes, { ...OWNER, flags: { ...NO_FLAGS, fansly_manager: true, fanvue_manager: true } }))).toEqual([
       "Dark", "Group: Dark child", "Lit",
     ]);
   });
@@ -790,5 +799,172 @@ describe("hasCreatorColumn", () => {
     expect(hasCreatorColumn("/of-manager/home")).toBe(true);
     expect(hasCreatorColumn("/messages-pro")).toBe(false);
     expect(hasCreatorColumn("/of-managerx")).toBe(false);
+  });
+});
+
+describe("Fanvue Manager nav (fanvue-manager-ui phase-02)", () => {
+  it.each([
+    [{ status: "wired" } as const, { greyed: undefined }],
+    [{ status: "greyed", kind: "lacks", reason: "platform_lacks:x" } as const, { greyed: { reason: "platform_lacks:x", text: "Fanvue's official API doesn't offer this" } }],
+    [{ status: "greyed", kind: "not_wired", reason: "read-only for now", park: "writes" } as const, { greyed: { reason: "not wired: read-only for now", text: "Read-only for now" } }],
+    [{ status: "hidden", reason: "fan side" } as const, null],
+  ])("an entry whose nav# row is %o renders %o", (st, want) => {
+    const [out] = withControls([{ label: "X", href: "/fanvue-manager/x", control: "nav#/home" }], () => st);
+    if (want === null) expect(out).toBeUndefined();
+    else expect(out?.greyed).toEqual(want.greyed);
+  });
+
+  const FANVUE_MANAGER: [string, string, string][] = [
+    ["Home", "/fanvue-manager/home", "/of-manager/home"],
+    ["Profile", "/fanvue-manager/profile", "/of-manager/profile"],
+    ["Create", "/fanvue-manager/create", "/of-manager/new-post"],
+    ["Messages", "/fanvue-manager/messages", "/fanvue-manager/messages"],
+    ["Insights", "/fanvue-manager/insights", "/fanvue-manager/insights"],
+    ["Vault", "/fanvue-manager/vault", "/fanvue-manager/vault"],
+    ["Queue", "/fanvue-manager/queue", "/fanvue-manager/queue"],
+    ["Mass messages", "/fanvue-manager/mass-messages", "/of-manager/messages"],
+    ["Lists", "/fanvue-manager/lists", "/fanvue-manager/lists"],
+    ["Notifications", "/fanvue-manager/notifications/all", "/fanvue-manager/notifications"],
+    ["Tracking links", "/fanvue-manager/tracking-links", "/fanvue-manager/tracking-links"],
+    ["Earnings", "/fanvue-manager/settings/payouts/earnings-and-payouts", "/of-manager/statements"],
+    ["Settings", "/fanvue-manager/settings", "/of-manager/settings"],
+    ["My AI", "/fanvue-manager/my-ai", "/of-manager/messages"],
+  ];
+  const navRow = (href: string) => {
+    const [section, ...path] = href.slice("/fanvue-manager/".length).split("/");
+    return `nav#${fanvueLookup(section, path)!.row.pattern}`;
+  };
+  const on = { fansly_manager: true, fanvue_manager: true, leak_tracker: false, privacy_manager: false };
+  const off = { ...on, fanvue_manager: false };
+  const entries = (f: Parameters<typeof visibleSidebar>[1], pathname = "/fanvue-manager/home") => {
+    const group = visibleSidebar(sidebarFor("onlyfans", pathname), f).find((n) => isGroup(n) && n.label === "Fanvue Manager");
+    return group && isGroup(group) ? group.children.map((c) => c.label) : [];
+  };
+
+  it.each([
+    ["/fanvue-manager", true],
+    ["/fanvue-manager/home", true],
+    ["/fanvue-manager/messages/x", true],
+    ["/fanvue-managerx", false],
+    ["/fansly-manager/home", false],
+    ["/", false],
+  ])("isFanvuePath(%s) → %s", (path, want) => {
+    expect(isFanvuePath(path)).toBe(want);
+  });
+
+  it.each(["onlyfans", "fansly"] as const)("on a Fanvue path in %s mode: the Fanvue Manager group, the divider, Creators and Employees", (platform) => {
+    expect(outline(visibleSidebar(sidebarFor(platform, "/fanvue-manager/home"), { ...OWNER, flags: on }))).toEqual([
+      "Fanvue Manager: Home / Profile / Create / Messages / Insights / Vault / Queue / Mass messages / Lists / Notifications / Tracking links / Earnings / Settings / My AI / My Automations",
+      "Scripts",
+      "Message pro",
+      "Vault pro",
+      "—",
+      "Creators: Manage creators / Custom proxy",
+      "Employees: Manage employees / Shift schedule",
+    ]);
+    expect(sidebarFor(platform, "/fanvue-manager")).toEqual(sidebarFor(platform, "/fanvue-manager/home"));
+  });
+
+  it("off a Fanvue path the sidebar is the stored Platform's, with no Fanvue entry", () => {
+    expect(sidebarFor("onlyfans", "/of-manager/home")).toBe(SIDEBAR);
+    expect(outline(visibleSidebar(sidebarFor("fansly", "/growth/scripts"), { ...OWNER, flags: on }))[0]).toMatch(/^Fansly Manager:/);
+    expect(outline(SIDEBAR).join()).not.toMatch(/Fanvue/);
+  });
+
+  it("with fanvue_manager off, pending or absent, every Fanvue entry is hidden", () => {
+    expect(entries({ ...OWNER, flags: off })).toEqual([]);
+    expect(entries(OWNER)).toEqual([]);
+    expect(entries({ ...OWNER, flags: on })).toEqual(["Home", "Profile", "Create", "Messages", "Insights", "Vault", "Queue", "Mass messages", "Lists", "Notifications", "Tracking links", "Earnings", "Settings", "My AI", "My Automations"]);
+  });
+
+  it("each entry has the Contracts href and label, the fanvue_manager flag, its read-only Fanvue page or OnlyFans counterpart's Permission page and its nav# row", () => {
+    const links = FANVUE_NAV.flatMap((n) => (isGroup(n) ? n.children : [])).filter((l) => !l.anyOf);
+    expect(links.map((l) => [l.label, l.href, l.permission])).toEqual(FANVUE_MANAGER);
+    for (const [label, href, permission] of FANVUE_MANAGER) {
+      const link = findNavLink(href);
+      expect(link).toMatchObject({ label, flag: "fanvue_manager", permission, control: navRow(href) });
+      expect(PERMISSION_PAGES.has(permission)).toBe(true);
+      expect(PERMISSION_PAGES.has(href)).toBe(href === permission);
+      expect(fanvueControl(link!.control!).status).not.toBe("hidden");
+    }
+  });
+
+  it("Create and My AI are greyed with their nav# row reasons; My AI's warns its chatbot may reply alongside ours", () => {
+    const links = FANVUE_NAV.flatMap((n) => (isDivider(n) ? [] : isGroup(n) ? n.children : [n]));
+    for (const href of ["/fanvue-manager/create", "/fanvue-manager/my-ai"]) {
+      const l = links.find((x) => x.href === href);
+      const st = fanvueControl(`nav#${href.slice("/fanvue-manager".length)}` as ControlId);
+      expect(l?.greyed, href).toEqual({ reason: controlReason(st), text: controlText(st) });
+    }
+    expect(links.find((x) => x.href === "/fanvue-manager/my-ai")?.greyed?.reason).toMatch(/^platform_lacks:my_ai; .*may still reply to fans alongside our AI/);
+  });
+
+  it.each<[string, Set<string> | null, boolean, boolean]>([
+    ["an owner", null, false, true],
+    ["a chatter opted in to Auto Mass", new Set(["/growth/auto-mass"]), true, true],
+    ["a chatter granted only Full AI Chat, which hides from chatters", new Set(["/full-ai-chatter"]), true, false],
+    ["a chatter with none of the six pages", new Set(["/of-manager/home"]), true, false],
+    ["an owner role granting none of the six pages", new Set(["/of-manager/home"]), false, false],
+  ])("My Automations shows only while one of its links does: %s", (_, grantedPages, chatterOnly, shown) => {
+    const link = findNavLink("/fanvue-manager/automations")!;
+    expect(link).toMatchObject({ label: "My Automations", control: "nav#/automations", anyOf: AUTOMATION_PAGES });
+    expect(link.permission).toBeUndefined();
+    const f = { chatterOnly, grantedPages, flags: on };
+    expect(entries(f).includes("My Automations")).toBe(shown);
+    const children = visibleLinks(AUTOMATION_PAGES.map((h) => findNavLink(h)!), f);
+    expect(children.length > 0).toBe(shown);
+    expect(deniedPage("/fanvue-manager/automations", grantedPages)).toBeNull();
+  });
+
+  it("a role denying an entry's Permission page hides it and denies its URL and every URL under it", () => {
+    for (const [label, href, permission] of FANVUE_MANAGER) {
+      const granted = new Set([...PERMISSION_PAGES].filter((p) => p !== permission));
+      expect(entries({ chatterOnly: true, grantedPages: granted, flags: on })).not.toContain(label);
+      expect(entries({ chatterOnly: true, grantedPages: new Set([permission]), flags: on })).toContain(label);
+      for (const path of [href, `${href}/x`, `${href}/x/y`]) {
+        expect(deniedPage(path, granted)).toBe(permission);
+        expect(deniedPage(path, new Set([permission]))).toBeNull();
+        expect(deniedPage(path, null)).toBeNull();
+      }
+    }
+    expect(deniedPage("/fanvue-manager/homex", new Set(["/messages-pro"]))).toBeNull();
+  });
+
+  it("a role holding only Fanvue messages sees Fanvue Messages, not the OnlyFans pages or the other Fanvue pages", () => {
+    const f = { chatterOnly: true, grantedPages: new Set(["/fanvue-manager/messages"]), flags: on };
+    expect(entries(f)).toEqual(["Messages"]);
+    expect(deniedPage("/fanvue-manager/insights", f.grantedPages)).toBe("/fanvue-manager/insights");
+    expect(deniedPage("/fanvue-manager/notifications/tips", f.grantedPages)).toBe("/fanvue-manager/notifications");
+    expect(deniedPage("/of-manager/messages", f.grantedPages)).toBe("/of-manager/messages");
+    expect(deniedPage("/fanvue-manager/messages/123", f.grantedPages)).toBeNull();
+  });
+
+  it("Fanvue's rail ends with OnlyFans' Scripts, Message pro and Vault pro, unflagged, as Fansly's does", () => {
+    const tail = (nodes: NavNode[]) => nodes.filter((n): n is NavLink => !isDivider(n) && !isGroup(n));
+    expect(tail(FANVUE_NAV)).toEqual(tail(FANSLY_NAV));
+    expect(tail(FANVUE_NAV).map((l) => [l.label, l.href, l.flag])).toEqual([
+      ["Scripts", "/growth/scripts", undefined],
+      ["Message pro", "/messages-pro", undefined],
+      ["Vault pro", "/growth/vault-pro", undefined],
+    ]);
+    expect(outline(visibleSidebar(sidebarFor("fanvue", "/messages-pro"), { ...OWNER, flags: off }))).toEqual([
+      "Scripts", "Message pro", "Vault pro", "—",
+      "Creators: Manage creators / Custom proxy",
+      "Employees: Manage employees / Shift schedule",
+    ]);
+    expect(outline(visibleSidebar(sidebarFor("fanvue", "/growth/vault-pro"), { chatterOnly: true, grantedPages: null, flags: on }))).not.toContain("Vault pro");
+    for (const p of ["/growth/scripts", "/messages-pro", "/growth/vault-pro"]) {
+      expect(isPlatformPage("fanvue", p)).toBe(true);
+      expect(platformOfPath(p)).toBeNull();
+    }
+  });
+
+  it("platformOfPath gives a Fanvue Manager page to Fanvue; firstPage(fanvue) is its Home", () => {
+    expect(platformOfPath("/fanvue-manager/home")).toBe("fanvue");
+    expect(platformOfPath("/fanvue-manager/messages")).toBe("fanvue");
+    expect(platformOfPath("/growth/auto-mass")).toBe("onlyfans");
+    expect(firstPage("fanvue")).toBe("/fanvue-manager/home");
+    expect(firstPage("onlyfans")).toBe("/");
+    expect(firstPage("fansly")).toBe("/growth/scripts");
   });
 });

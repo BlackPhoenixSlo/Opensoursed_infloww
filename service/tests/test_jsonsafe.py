@@ -72,6 +72,12 @@ async def case_capped_dump_never_stores_a_fragment():
     assert len(out) < 100, "the stub must be small, not a trimmed payload"
     assert load_dict(out) == got, "and it must round-trip through the reader"
 
+    frame = {"id": 9, "queueId": 4, "isFromQueue": False, "fromUser": {"id": 1}, "text": "x" * PAYLOAD_CAP}
+    got = json.loads(dump_capped(frame))
+    assert got == {"_dropped": "oversize", "_bytes": got["_bytes"], "id": 9, "queueId": 4, "isFromQueue": False}, got
+    got = json.loads(dump_capped({"id": "y" * 65, "queueId": {"n": 1}, "text": "x" * PAYLOAD_CAP}))
+    assert set(got) == {"_dropped", "_bytes"}, "a long or nested id is not kept"
+
     class Exploding:
         def __repr__(self): raise RuntimeError("boom")
     got = load_dict(dump_capped({"bad": Exploding()}))

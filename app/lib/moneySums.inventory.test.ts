@@ -13,6 +13,8 @@ const SUM_SITES: Record<string, [number, keyof typeof DISPOSITIONS]> = {
   "components/assistant/MarkerCards.tsx": [1, "subtotals"],
   "components/chat/composerDraft.ts": [1, "creator"],
   "components/fansly-manager/FanslyEarnings.tsx": [1, "of"],
+  "components/fanvue-manager/insightsView.ts": [2, "creator"],
+  "components/fanvue-manager/trackingLinksView.ts": [1, "creator"],
   "components/growth/OfferClaimers.tsx": [1, "of"],
   "components/growth/TrackingDashboard.tsx": [2, "of"],
   "components/growth/TrackingLinkDetails.tsx": [1, "of"],
@@ -31,6 +33,7 @@ const SUM_SITES: Record<string, [number, keyof typeof DISPOSITIONS]> = {
   "lib/cellMerges.ts": [1, "subtotals"],
   "lib/cellReads.ts": [1, "cells"],
   "lib/cellStats.ts": [1, "cells"],
+  "lib/fanvueFixtures.ts": [1, "creator"],
   "lib/format.ts": [1, "subtotals"],
 };
 

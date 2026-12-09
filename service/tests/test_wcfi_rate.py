@@ -486,6 +486,7 @@ async def case_unclear_asks_once_for_a_clearer_pic_and_only_a_newer_one_counts()
 
 
 PAINTING = {"unclear": 0.61, "not_dick_pic": 0.2, "cute": 0.08, "nice": 0.05}
+MEASURED = {"not_dick_pic": 0.57, "unclear": 0.27, "nice": 0.05, "cute": 0.07}
 
 
 async def case_unclear_top_but_the_read_saw_a_penis_rates_the_likeliest_flattering_bucket():
@@ -522,7 +523,11 @@ def case_settle_rows():
             ("unclear", {"unclear": 0.9}, seen, pic_rating.FALLBACK),
             ("unclear", None, seen, pic_rating.FALLBACK),
             ("unclear", {}, None, "unclear"),
-            ("not_dick_pic", PAINTING, seen, "not_dick_pic"),
+            ("not_dick_pic", PAINTING, seen, "cute"),
+            ("not_dick_pic", MEASURED, seen, "cute"),
+            ("not_dick_pic", {"not_dick_pic": 0.97}, seen, pic_rating.FALLBACK),
+            ("not_dick_pic", MEASURED, pic_rating.blank_fields(), "not_dick_pic"),
+            ("other_person", MEASURED, seen, "other_person"),
             ("other_person", PAINTING, seen, "other_person"),
             ("nice", PAINTING, seen, "nice")]:
         assert pic_rating.settle(bucket, probs, fields) == want, (bucket, probs, fields)
@@ -575,6 +580,130 @@ async def case_read_pic_uses_235b_and_falls_back_to_the_describe():
         assert calls == [pic_rating.READ_MODEL, "describe"], (mode, calls)
 
 
+def _upside_down_jpeg() -> str:
+    from PIL import Image
+    im = Image.new("RGB", (64, 64), (255, 255, 255))
+    im.paste((0, 0, 0), (0, 0, 64, 32))
+    buf = io.BytesIO()
+    im.save(buf, "JPEG")
+    return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
+
+
+def _turned(image: bytes) -> bool:
+    from PIL import Image
+    with Image.open(io.BytesIO(image)) as im:
+        return im.convert("L").getpixel((32, 8)) > 128
+
+
+SOFT = {"description": "a close-up dick pic, soft penis held in hand, face in background", "state": "soft",
+        "upside_down": False}
+FACE = {"description": "a face selfie, not a dick pic", "upside_down": False}
+
+
+class Reads:
+    def __init__(self, as_sent: dict, turned: dict | Exception, top: str = "not_dick_pic"):
+        self.replies = {False: as_sent, True: turned}
+        self.top = top
+        self.calls: list[bool] = []
+        self.jev: list[tuple[bool, str]] = []
+
+    def install(self) -> "Reads":
+        prev = llm_client.chat
+
+        async def chat(**kw):
+            if kw.get("model") != pic_rating.READ_MODEL:
+                return await prev(**kw)
+            turned = _turned(pic_rating.image_bytes(kw["messages"][0]["content"][1]["image_url"]["url"]))
+            self.calls.append(turned)
+            if isinstance(reply := self.replies[turned], Exception):
+                raise reply
+            return SimpleNamespace(content=json.dumps(reply), call_id=1)
+
+        async def classify(_aid, image, desc, words):
+            self.jev.append((_turned(image), desc))
+            return self.top, MEASURED
+
+        async def frames(_client, urls):
+            return [_upside_down_jpeg()]
+        llm_client.chat, pic_rating.classify, pic_rating.read_pic = chat, classify, REAL_READ
+        pic_rating.download_frames = frames
+        return self
+
+
+async def case_an_upside_down_read_is_redone_on_the_turned_pic_and_jev_sees_the_turned_pic():
+    r = Reads({**SOFT, "description": "a blurry upside-down pic", "state": "semi", "upside_down": True},
+              {**SOFT, "state": "hard"}).install()
+    j = await pic_rating.judge("acc_x", _upside_down_jpeg(), fan_id=1, words="")
+    assert r.calls == [False, True] and j.read.flipped and j.read.fields["state"] == "hard", (r.calls, j)
+    assert r.jev == [(True, SOFT["description"])] and j.bucket == "cute", (r.jev, j)
+
+
+async def case_a_read_that_sees_a_penis_upright_is_not_redone_and_beats_a_not_dick_pic_jev():
+    r = Reads(SOFT, FACE).install()
+    j = await pic_rating.judge("acc_x", _upside_down_jpeg(), fan_id=1, words="")
+    assert r.calls == [False] and not j.read.flipped and r.jev == [(False, SOFT["description"])], (r.calls, r.jev)
+    assert j.bucket == "cute" and j.probs == MEASURED, j
+
+
+async def case_other_person_top_blocks_the_rating_even_when_the_read_saw_a_penis():
+    r = Reads(SOFT, FACE, top="other_person").install()
+    j = await pic_rating.judge("acc_x", _upside_down_jpeg(), fan_id=1, words="")
+    assert r.calls == [False] and j.bucket == "other_person", (r.calls, j)
+
+
+async def case_an_upside_down_read_keeps_the_first_read_when_the_turned_one_sees_no_penis():
+    r = Reads({**SOFT, "upside_down": True}, FACE).install()
+    j = await pic_rating.judge("acc_x", _upside_down_jpeg(), fan_id=1, words="")
+    assert r.calls == [False, True] and not j.read.flipped and j.read.desc == SOFT["description"], (r.calls, j)
+    assert r.jev == [(False, SOFT["description"])] and j.bucket == "cute", (r.jev, j)
+
+
+async def case_a_turned_read_that_hits_the_spend_cap_keeps_the_first_read():
+    r = Reads({**SOFT, "upside_down": True}, llm_client.LLMCapExceeded("acc_x", 100, 101)).install()
+    j = await pic_rating.judge("acc_x", _upside_down_jpeg(), fan_id=1, words="")
+    assert r.calls == [False, True] and j.read.desc == SOFT["description"] and not j.read.flipped, (r.calls, j)
+    assert r.jev == [(False, SOFT["description"])] and j.bucket == "cute", (r.jev, j)
+
+
+async def case_jev_gets_the_exact_turned_image_the_read_used():
+    r = Reads(FACE, SOFT).install()
+    real, made = pic_rating.flip, []
+
+    def once(image):
+        made.append(image)
+        return real(image) if len(made) == 1 else None
+    pic_rating.flip = once
+    try:
+        j = await pic_rating.judge("acc_x", _upside_down_jpeg(), fan_id=1, words="")
+    finally:
+        pic_rating.flip = real
+    assert len(made) == 1 and j.read.flipped and _turned(pic_rating.image_bytes(j.read.image)), (made, j)
+    assert r.jev == [(True, SOFT["description"])] and j.bucket == "cute", (r.jev, j)
+
+
+async def case_no_penis_as_sent_but_one_turned_around_is_rated():
+    aid, fid = "acc_rate_flip1", 8191
+    fake, fakes = await _entered(aid, fid)
+    r = Reads(FACE, SOFT).install()
+    await _say(aid, fid, "rate it", pic=True)
+    await _tick(aid)
+    st = await _st(aid, fid)
+    assert r.calls == [False, True] and r.jev == [(True, SOFT["description"])], (r.calls, r.jev)
+    assert st["rating"]["bucket"] == "cute" and st["rating"]["fields"]["state"] == "soft", st
+    assert RATING in _texts(fake), fake.sent
+
+
+async def case_no_penis_either_way_gets_a_normal_reply():
+    aid, fid = "acc_rate_flip2", 8192
+    fake, fakes = await _entered(aid, fid)
+    r = Reads(FACE, {**FACE, "description": "an upside-down face selfie"}).install()
+    await _say(aid, fid, "my face lol", pic=True)
+    await _tick(aid)
+    st = await _st(aid, fid)
+    assert r.calls == [False, True] and r.jev == [(False, FACE["description"])], (r.calls, r.jev)
+    assert _texts(fake)[-1] == CHAT and "rating" not in st and not st.get("reask_at"), (fake.sent, st)
+
+
 def case_parse_read_rows():
     blank = pic_rating.blank_fields()
     for raw, want_desc, want in [
@@ -585,6 +714,7 @@ def case_parse_read_rows():
         ('here: {"description": "y", "length_band": "8in+", "photo_quality": "poor"} ok', "y",
          {**blank, "length_band": "8in+", "photo_quality": "poor"}),
         ('{"description": "z", "stands_out": ["none", "piercing"]}', "z", {**blank, "stands_out": ["piercing"]}),
+        ('{"description": "w", "upside_down": true, "state": "hard"}', "w", {**blank, "state": "hard"}),
         ('{broken', "", blank),
         ('{"a":' + '[' * 50000 + ']' * 50000 + '}', "", blank),
     ]:
@@ -606,7 +736,7 @@ def case_details_never_claim_an_unclear_or_unflattering_field():
 async def case_not_a_dick_pic_gets_a_normal_reply_once():
     aid, fid = "acc_rate9", 8109
     fake, fakes = await _entered(aid, fid)
-    fakes.bucket = "not_dick_pic"
+    fakes.bucket, fakes.fields = "not_dick_pic", pic_rating.blank_fields()
     mid = await _say(aid, fid, "my dog lol", pic=True)
     await _tick(aid)
     assert _texts(fake)[-1] == CHAT and len(fake.sent) == 2, fake.sent

@@ -1,0 +1,48 @@
+{
+  "list": [
+    {
+      "date": "2026-11-20T15:42:10.000Z",
+      "gross": -24.99,
+      "net": -19.99,
+      "total": -27.49,
+      "currency": "USD",
+      "source": "chargeback",
+      "postId": 700000000500002,
+      "user": {
+        "id": 700000000000002,
+        "name": "Owen K.",
+        "username": "owenk88"
+      }
+    },
+    {
+      "date": "2026-11-12T09:05:31.000Z",
+      "gross": -9.99,
+      "net": -7.99,
+      "total": -10.99,
+      "currency": "USD",
+      "source": "refund",
+      "postId": null,
+      "user": {
+        "id": 700000000000004,
+        "name": "Rafael M.",
+        "username": "rafael_mtl"
+      }
+    },
+    {
+      "date": "2026-11-03T21:17:48.000Z",
+      "gross": -15,
+      "net": -12,
+      "total": -16.5,
+      "currency": "USD",
+      "source": "refund",
+      "postId": null,
+      "user": {
+        "id": 700000000000001,
+        "name": "Marcus D.",
+        "username": "marcus_tx"
+      }
+    }
+  ],
+  "nextCursor": null,
+  "hasMore": false
+}

@@ -17,7 +17,10 @@ import { copyPlatformName, type Platform } from "@/lib/platform";
 import { withdrawnLines } from "@/lib/withdrawnLines";
 import { Composer } from "@/components/chat/Composer";
 import { quoteFromMessage, type QuotedReply } from "@/components/chat/ReplyStrip";
-import type { OFMessage } from "@/lib/relay";
+import { RelayError, type OFMessage } from "@/lib/relay";
+import { QueryClient } from "@tanstack/react-query";
+import { chatterAccountsQuery } from "@/lib/chatterAccounts";
+import type { ChatterFlatAccountDTO } from "@/contexts/ChatterContext";
 import type { FanId } from "@/lib/fanId";
 
 const INCOMING = "bg-[var(--inf-bubble-in,var(--color-bg-elev-1))]";
@@ -134,6 +137,17 @@ describe("MessageList PPV price line in the card", () => {
     expect(bubbleBox(container, 31).textContent).toContain("$29.99 · paid");
     expect(container.textContent).not.toContain("not paid");
     expect(container.textContent).not.toMatch(/unlock for/i);
+  });
+
+  it.each([["fanvue", false], ["onlyfans", true]])("%s: a paid PPV with text shows the FREE text-lock chip → %s", (platform, chip) => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(chatterAccountsQuery.queryKey, [{ account_id: "acct1", platform }] as ChatterFlatAccountDTO[]);
+    const { container } = renderWithProviders(
+      <MessageList {...baseProps} messages={[sent({ price: 12, text: "for you", isOpened: true })]} ownerUserId={555} />, client,
+    );
+    const box = bubbleBox(container, 31);
+    expect(box.textContent).toContain("$12 · paid");
+    expect(box.textContent!.includes("FREE")).toBe(chip);
   });
 });
 
@@ -525,6 +539,21 @@ describe("MessageList Bubble action row", () => {
     fireEvent.doubleClick(bubbleBox(container, 70));
     expect(h.onToggleLike).toHaveBeenCalledTimes(2);
     expect(relayPost).not.toHaveBeenCalled();
+  });
+
+  it("likeOff greys Like with the reason, a tap shows it as a note, and neither a click nor a bubble double-click likes", () => {
+    const h = handlers();
+    const plain = msg({ id: 74, text: "no likes here", fromUser: { id: 42 } });
+    const { container } = renderWithProviders(
+      <MessageList {...baseProps} messages={[plain]} ownerUserId={555} {...h} likeOff="Fanvue has no message likes" />,
+    );
+    const like = within(actionsOf(container, 74)!).getByRole("button", { name: "Like" });
+    expect([like.getAttribute("aria-disabled"), like.getAttribute("title")]).toEqual(["true", "Fanvue has no message likes"]);
+    expect(within(actionsOf(container, 74)!).queryByRole("status")).toBeNull();
+    fireEvent.click(like);
+    expect(within(actionsOf(container, 74)!).getByRole("status").textContent).toBe("Fanvue has no message likes");
+    fireEvent.doubleClick(bubbleBox(container, 74));
+    expect(h.onToggleLike).not.toHaveBeenCalled();
   });
 
   it("a Fan's tip shows no Reward control: its row is Pin, Reply, Like and Translate (Tip reward vetoed by the human 2026-10-15)", () => {
@@ -979,6 +1008,13 @@ describe("MessageList Date dividers, run avatars and the Jump chip", () => {
     expect(chip.getAttribute("title")).toBeNull();
   });
 
+  it("'↓ Jumping to latest…' is gone once the thread head has settled", () => {
+    const { queryByText } = renderWithProviders(
+      <MessageList {...baseProps} ownerUserId={555} headSettled messages={[msg({ id: 121, text: "hi" })]} />,
+    );
+    expect(queryByText("↓ Jumping to latest…")).toBeNull();
+  });
+
   it("a settled thread that fits its pane drops '↓ Jumping to latest…' without waiting out the backstop", async () => {
     const { queryByText } = renderWithProviders(
       <MessageList {...baseProps} hasOlder={false} headSettled ownerUserId={555} messages={[msg({ id: 120, text: "hi" })]} />,
@@ -1075,5 +1111,33 @@ describe("MessageList withdrawn-message lines", () => {
     } finally {
       vi.unstubAllEnvs();
     }
+  });
+});
+
+describe("a Fanvue Creator's load error names Fanvue", () => {
+  const fanvueClient = () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(chatterAccountsQuery.queryKey, [{ account_id: "acct1", platform: "fanvue" }] as ChatterFlatAccountDTO[]);
+    return client;
+  };
+
+  it.each([
+    ["a 404 with nothing cached", new Error("upstream 404: x"), [], "This fan's Fanvue account no longer exists."],
+    ["a 404 over cached history", new Error("upstream 404: x"), [msg({ id: 1, text: "cached line" })], "This fan's Fanvue account no longer exists."],
+    ["a 501 refusal", new RelayError(501, { detail: "platform_lacks:pin_message" }, "platform_lacks:pin_message"), [], "Fanvue has no message pinning"],
+    ["a session expiry", new Error("upstream 401: x"), [], "This account's Fanvue session expired."],
+  ] as const)("%s", (_n, error, messages, want) => {
+    const { container } = renderWithProviders(
+      <MessageList {...baseProps} isError error={error} messages={[...messages]} ownerUserId={555} />, fanvueClient(),
+    );
+    expect(container.textContent).toContain(want);
+    expect(container.textContent).not.toContain("OnlyFans");
+  });
+
+  it("an OnlyFans Creator's copy is unchanged", () => {
+    const { container } = renderWithProviders(
+      <MessageList {...baseProps} isError error={new Error("upstream 404: x")} messages={[]} ownerUserId={555} />,
+    );
+    expect(container.textContent).toContain("This fan's OnlyFans account no longer exists.");
   });
 });

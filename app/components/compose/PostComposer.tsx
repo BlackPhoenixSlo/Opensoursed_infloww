@@ -19,15 +19,15 @@ import { IfButton, IfHelp, IfInput, IfLabel, IfModal } from "@/components/ui/inf
 import { sanitizePriceInput } from "@/lib/priceInput";
 
 import { MediaTray } from "./MediaTray";
-import { useCanOrFallback } from "@/hooks/useCan";
+import { useCanOrFallback, useCapability } from "@/hooks/useCan";
 import { AaButton, ComposeTextBox, type ComposeTextBoxHandle } from "./ComposeTextBox";
 import { ScheduleField } from "./ScheduleField";
 import { FanOutResults, FanOutStatus } from "./FanOutResults";
 import { IncludeModelsChips } from "./IncludeModelsChips";
-import { fanOutLocked, includedTargets, runFanOut } from "./fanOut";
+import { fanOutLocked, fanOutTargets, runFanOut } from "./fanOut";
 import { isAudienceSeed, useTouched } from "./useTouched";
 import {
-  buildPostBody, initPostForm, postComposerReducer, postFieldAction, postPrice, sendAccount, validatePost,
+  buildPostBody, canPost, initPostForm, postComposerReducer, postFieldAction, postPrice, postsRefusal, sendAccount, validatePost,
   type PostField, type PostForm,
 } from "./postComposerReducer";
 import { fmtPrice } from "@/lib/format";
@@ -62,9 +62,13 @@ export function PostComposer({
   const allowRich = useCanOrFallback(allModels ? activeAccounts[0]?.id : accountId, "rich_text");
   const { isPaidPage } = usePaidPage(accountId);
 
-  const { targets } = includedTargets(activeAccounts, isIncluded, results);
+  const postsP = useCapability(accountId, "posts");
+  const included = activeAccounts.filter((a) => isIncluded(a.id));
+  const targets = fanOutTargets(results, included.filter(canPost).map((a) => a.id));
 
-  const invalid = validatePost(form, { broadcastCount: targets.length, paidPage: isPaidPage });
+  const invalid = validatePost(form, {
+    broadcastCount: targets.length, paidPage: isPaidPage, postsRefusal: postsRefusal(form, postsP, included),
+  });
 
   function posted() {
     qc.invalidateQueries({ queryKey: ["wall-media"] });

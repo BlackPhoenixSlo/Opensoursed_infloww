@@ -480,6 +480,48 @@ async def case_a_roster_read_error_without_a_lack_is_still_an_error():
     assert [fid for fid, _seen in states] == [1] and jobs == [], (states, jobs)
 
 
+async def case_fanvue_refuses_every_entry_and_the_preview_before_any_read_or_write():
+    from fastapi import HTTPException
+    import accounts
+    import nudge_config_api
+    aid = "00000000-0000-4000-8000-0000000af054"
+    await _seed_cfg(aid)
+    fake = _use_fake([_online(20001, "Ed")])
+    touched: list[str] = []
+    ax._make_client = lambda account_id: (touched.append("client"), fake)[1]  # type: ignore[attr-defined]
+    real = (accounts.get_platform, nudge_online._load_nudge_config, nudge_online._compose_messages,
+            nudge_config_api._effective_cfg, ax._outbound_guard, nudge_config_api.assert_account_owned)
+
+    def spy(name, fn):
+        async def wrapped(*a, **kw):
+            touched.append(name)
+            return await fn(*a, **kw)
+        return wrapped
+    accounts.get_platform = lambda a: "fanvue" if a == aid else real[0](a)
+    nudge_online._load_nudge_config = spy("config", real[1])
+    nudge_online._compose_messages = spy("fan_and_profile", real[2])
+    nudge_config_api._effective_cfg = spy("config", real[3])
+    ax._outbound_guard = spy("word_list", real[4])
+    nudge_config_api.assert_account_owned = lambda a: None
+    want = "not_built:iter_online_subscribers"
+    try:
+        for payload in ({"test_fan": 20001, "test_force": True}, {"test_fan": 20001}, {}):
+            res = await run_once(aid, "nudge_online", payload=payload)
+            assert (res["status"], res["reason"]) == ("skipped", want), (payload, res)
+        try:
+            await nudge_config_api.preview_nudge(nudge_config_api._PreviewBody(account_id=aid, config={}, fan_id=20001))
+            refused = None
+        except HTTPException as e:
+            refused = (e.status_code, e.detail)
+        assert refused == (501, want), refused
+    finally:
+        (accounts.get_platform, nudge_online._load_nudge_config, nudge_online._compose_messages,
+         nudge_config_api._effective_cfg, ax._outbound_guard, nudge_config_api.assert_account_owned) = real
+    async with get_session() as s:
+        states = (await s.execute(select(NudgeState).where(NudgeState.account_id == aid))).scalars().all()
+    assert (touched, states, await _jobs(aid, "nudge_online_fire")) == ([], [], []), (touched, states)
+
+
 async def case_the_scan_fills_the_online_fans_list():
     import online_ids
     import relay_cache
@@ -537,4 +579,5 @@ _harness.run(
     case_preview_picks_the_asked_day,
     case_incomplete_roster_skips_before_any_last_seen_or_enqueue,
     case_a_roster_read_error_without_a_lack_is_still_an_error,
+    case_fanvue_refuses_every_entry_and_the_preview_before_any_read_or_write,
 )

@@ -16,7 +16,7 @@ from sqlalchemy import select  # noqa: E402
 import _agency_fixtures as fx  # noqa: E402
 import of_live_window  # noqa: E402
 from db.engine import get_session  # noqa: E402
-from db.models import Action  # noqa: E402
+from db.models import Account, Action, UserAccount  # noqa: E402
 from of_cookie_events import cookie_from_row  # noqa: E402
 
 _IDS = fx.seed_two_agencies()
@@ -235,6 +235,53 @@ def case_only_an_onlyfans_creator_goes_live():
         assert r.status_code == want, (key, r.status_code, r.text)
         if want == 409:
             assert r.json()["detail"] == "Go live is for OnlyFans Creators", r.text
+
+V = "0a0a0a0a-0000-4000-8000-000000000001"
+
+
+def _own_fanvue_creator() -> None:
+    import accounts
+
+    async def _add():
+        async with get_session() as s:
+            if await s.get(Account, V) is None:
+                s.add(Account(id=V, nickname="Nova", color="#aaaaaa"))
+                s.add(UserAccount(user_id=_IDS["agency_a_owner"], account_id=V))
+    asyncio.run(_add())
+    accounts.save_meta(V, {"id": V, "platform": "fanvue"})
+
+
+def case_a_fanvue_creator_answers_the_platform_lack_before_the_digits_check():
+    _own_fanvue_creator()
+    owner = fx.login_owner("agency_a_owner")
+    lack = (501, "platform_lacks:live_window")
+    with _switch("1"):
+        r = _post(owner, V)
+        assert (r.status_code, r.json()["detail"]) == lack, r.text
+        assert _post(fx.login_owner("agency_b_owner"), V).status_code == 403
+    with _switch("1"), _platform(A, "fanvue"):
+        r = _post(owner, A)
+        assert (r.status_code, r.json()["detail"]) == lack, r.text
+    with _switch("1"):
+        assert _post(owner, A).status_code == 200
+
+
+def case_the_go_live_lack_follows_its_own_registry_flag():
+    import dataclasses
+
+    import platforms
+    owner = fx.login_owner("agency_a_owner")
+    real = platforms.for_account
+    for plat, want in ((dataclasses.replace(platforms.FANVUE, lacks_live_window=False), 409),
+                       (dataclasses.replace(platforms.FANSLY, refusal_detail_is_reason=True), 409),
+                       (dataclasses.replace(platforms.FANSLY, lacks_live_window=True), 501)):
+        platforms.for_account = lambda _aid, p=plat: p
+        try:
+            with _switch("1"):
+                assert _post(owner, A).status_code == want, (plat.key, want)
+        finally:
+            platforms.for_account = real
+
 
 def case_get_is_not_the_session():
     owner = fx.login_owner("agency_a_owner")

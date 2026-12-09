@@ -20,8 +20,13 @@ service/token.json
 **/*.db
 **/*.db-*
 **/*.db.*
+.env
 **/.env
 **/.env.*
+**/*.env
+# service/.env stays: llm_providers reads provider keys from it. The Fanvue token key never goes there.
+!service/.env
+**/docker-compose*.y*ml
 .claude/
 .run_public/
 venv/
@@ -85,6 +90,22 @@ fansly/*
 !fansly/fansly_signer.py
 !fansly/fansly_vault.py
 !fansly/fansly_ws.py
+fanvue/*
+!fanvue/fanvue_chats.py
+!fanvue/fanvue_client.py
+!fanvue/fanvue_dm.py
+!fanvue/fanvue_earnings.py
+!fanvue/fanvue_grant.py
+!fanvue/fanvue_ids.py
+!fanvue/fanvue_lists.py
+!fanvue/fanvue_mass.py
+!fanvue/fanvue_notes.py
+!fanvue/fanvue_poll.py
+!fanvue/fanvue_promos.py
+!fanvue/fanvue_shim.py
+!fanvue/fanvue_subscribers.py
+!fanvue/fanvue_vault.py
+!fanvue/fanvue_webhook.py
 privacy/*
 !privacy/privacy_client.py
 !privacy/privacy_shim.py

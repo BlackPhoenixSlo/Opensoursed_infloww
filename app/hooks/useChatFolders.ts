@@ -28,8 +28,10 @@ interface FoldersResp {
 const FOLDERS_KEY = (accountId: string | null) =>
   ["chat-folders", accountId ?? "", "all"] as const;
 
-const selectPinned = (rows: ChatFolder[]): ChatFolder[] =>
-  rows.filter((f) => f.isPinnedToChat);
+export const pinnable = (f: ChatFolder): boolean => f.canPinnedToChat !== false;
+
+export const selectPinned = (rows: ChatFolder[]): ChatFolder[] =>
+  rows.filter((f) => f.isPinnedToChat || !pinnable(f));
 
 function useFolders(
   accountId: string | null,

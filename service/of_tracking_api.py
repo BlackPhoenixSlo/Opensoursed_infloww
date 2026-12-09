@@ -12,8 +12,10 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
 import automation_executor as ax
+import fanvue_backend
 import link_share_api
 import of_pacing
+import platforms
 import tx_rollup
 from attribution_backfill import TRACKED_STATUSES
 from auth import assert_account_owned
@@ -40,14 +42,14 @@ def _serialize(c: dict, username: str | None) -> dict:
         "id": c.get("id"),
         "code": code,
         "name": c.get("campaignName") or "",
-        "url": _campaign_url(username, code),
+        "url": c.get("url") or _campaign_url(username, code),
         "url_verified": _URL_VERIFIED,
         "clicks": safe_int(c.get("countTransitions")),
         "subscribers": safe_int(c.get("countSubscribers")),
         "created_at": c.get("createdAt"),
         "end_date": c.get("endDate"),
         "is_deleted": bool(c.get("isDeleted")),
-        "source": "onlyfans",
+        "source": c.get("source") or "onlyfans",
     }
 
 
@@ -113,6 +115,8 @@ async def list_of_tracking_links(account_id: str = Query(...)) -> dict[str, Any]
     try:
         client, username = await _client_and_username(account_id)
         rows = await asyncio.to_thread(_read_all, client)
+    except fanvue_backend.ERRORS:
+        raise
     except Exception:
         log.info("of-tracking list failed account=%s", account_id, exc_info=True)
         return {"links": [], "username": None, "url_verified": _URL_VERIFIED,
@@ -218,9 +222,13 @@ def _fetch_claimers(client, campaign_id: int) -> list[dict]:
     return fans
 
 
-def _claim_due(key: tuple[str, int], subs: int) -> bool:
+def _has_claimers(account_id: str, c: dict) -> bool:
+    return not platforms.for_account(account_id).claimers_gated_by_count or safe_int(c.get("countSubscribers")) > 0
+
+
+def _claim_due(key: tuple[str, int], c: dict) -> bool:
     failed_at = _CLAIMERS_FAILED.get(key)
-    return subs > 0 and (failed_at is None or time.monotonic() - failed_at >= _CLAIMERS_FAIL_TTL)
+    return _has_claimers(key[0], c) and (failed_at is None or time.monotonic() - failed_at >= _CLAIMERS_FAIL_TTL)
 
 
 def _claim_record(key: tuple[str, int], subs: int, fans: list[dict] | None, now: float) -> None:
@@ -234,7 +242,7 @@ def _claim_record(key: tuple[str, int], subs: int, fans: list[dict] | None, now:
 def _walk_due(account_id: str, c: dict, now: float) -> bool:
     cid, subs = safe_int(c.get("id")), safe_int(c.get("countSubscribers"))
     key = (account_id, cid)
-    if not cid or not _claim_due(key, subs) or key in _CLAIMERS_WALKING:
+    if not cid or not _claim_due(key, c) or key in _CLAIMERS_WALKING:
         return False
     hit = _CLAIMERS_CACHE.get(key)
     if hit is None:
@@ -372,15 +380,14 @@ def _gather(account_id: str, campaigns: list[dict], ledger_since: datetime | Non
         if _ended_before_ledger(c, ledger_since):
             ended.add(cid)
             continue
-        subs = safe_int(c.get("countSubscribers"))
-        if subs <= 0:
+        if not _has_claimers(account_id, c):
             fans_by[cid] = []
             continue
         key = (account_id, cid)
         hit = _CLAIMERS_CACHE.get(key)
         if hit is not None:
             fans_by[cid] = hit[2]
-        elif _claim_due(key, subs):
+        elif _claim_due(key, c):
             pending.add(cid)
         else:
             unknown.add(cid)
@@ -481,7 +488,7 @@ def _read_moved(client, account_id: str, moved: list[dict]) -> dict[tuple[str, i
     for c in moved:
         cid, subs = safe_int(c.get("id")), safe_int(c.get("countSubscribers"))
         key = (account_id, cid)
-        if not cid or _parse_of_time(c.get("createdAt")) is None or not _claim_due(key, subs):
+        if not cid or _parse_of_time(c.get("createdAt")) is None or not _claim_due(key, c):
             continue
         try:
             out[key] = (subs, _fetch_claimers(client, cid))
@@ -535,6 +542,8 @@ async def of_tracking_links_earnings(account_id: str = Query(...)) -> dict[str, 
     assert_account_owned(account_id)
     try:
         got = await _compute(account_id)
+    except fanvue_backend.ERRORS:
+        raise
     except Exception:
         log.info("of-tracking earnings failed account=%s", account_id, exc_info=True)
         got = None
@@ -596,6 +605,8 @@ async def of_tracking_link_fans(campaign_id: int, account_id: str = Query(...)) 
     assert_account_owned(account_id)
     try:
         got = await _compute(account_id, first=campaign_id)
+    except fanvue_backend.ERRORS:
+        raise
     except Exception:
         log.info("of-tracking fans failed account=%s id=%s", account_id, campaign_id, exc_info=True)
         got = None

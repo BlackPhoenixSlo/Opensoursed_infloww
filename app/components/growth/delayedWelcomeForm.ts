@@ -1,8 +1,8 @@
 import { unsaved, withSent, type Saved, type SentState } from "@/components/automations/sentDraft";
 import type { AutomationRule, RuleDraft, RulePatch } from "@/hooks/useAutomations";
-import { PLATFORM_NAME, can, isPlatform, type AccountPlatform, type Platform } from "@/lib/platform";
+import { can, isPlatform, type AccountPlatform } from "@/lib/platformTable";
 
-import { badDelay, cleanFollowUps, type FollowUpDraft } from "./lifecycleForm";
+import { badDelay, cleanFollowUps, nativeUncheckedCopy, platformPossessive, type FollowUpDraft } from "./lifecycleForm";
 import { collectExtras, extrasDraft, extrasOfPayload, type ExtrasDraft } from "./SmartMessageFields";
 
 const WELCOME_DEFAULT_EVERY_S = 300;
@@ -95,11 +95,6 @@ export function welcomeReducer(s: WelcomeState, a: WelcomeAction): WelcomeState 
 
 const collect = (s: WelcomeDraft) => collectExtras(s.extras, { delay: true });
 
-export const platformPossessive = (platform: Platform): string => {
-  const name = PLATFORM_NAME[platform];
-  return name.endsWith("s") ? `${name}'` : `${name}'s`;
-};
-
 export type WelcomeRules = { refusal: "native_welcome_unavailable" | "unknown_platform" | null };
 
 export function welcomeRules(platform: AccountPlatform): WelcomeRules {
@@ -113,8 +108,8 @@ export function welcomePlatformCopy(platform: AccountPlatform) {
   const owner = known ? platformPossessive(platform) : "The platform's";
   const refusal = rules.refusal === "unknown_platform"
     ? "This Creator's platform isn't recognised, so its own welcome message can't be checked."
-    : rules.refusal === "native_welcome_unavailable"
-      ? `${owner} own welcome message can't be checked — turn it off in ${PLATFORM_NAME[platform]}, or both will send.`
+    : rules.refusal === "native_welcome_unavailable" && isPlatform(platform)
+      ? nativeUncheckedCopy(platform, "send_welcome")
       : null;
   return {
     refusal,

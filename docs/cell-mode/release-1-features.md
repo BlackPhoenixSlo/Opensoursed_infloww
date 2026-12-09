@@ -4,9 +4,9 @@ Draft. Not signed yet.
 
 Release 1 splits the agency's Creators across several Relays (Cells).
 Most of the app works as today.
-2 parts are switched off and 13 work with a gap.
+3 parts are switched off and 13 work with a gap.
 
-## Switched off (2)
+## Switched off (3)
 
 **Send vault media to a fan (upload)**
 Uploads that need a temporary feed post are refused until posts have send ids. Uploads linked to a fan use a send id for the message.
@@ -15,6 +15,11 @@ Uploads that need a temporary feed post are refused until posts have send ids. U
 Pasting many logins at once is off: the list names new Creators, who have no Cell yet (ticket 141).
 
 4 app call sites wait on this.
+
+**Fanvue Creator link**
+Connect with Fanvue is refused on Cells: Fanvue Creators link on a single-box Relay only.
+
+2 app call sites wait on this.
 
 ## Works with a gap (13)
 
@@ -110,7 +115,7 @@ Control finds the Clock event's time on each Creator; each Creator's Cell moves 
 
 Say "yes, Release 1 features signed" in the build chat.
 We record your name, the date and the table's fingerprint
-(short form: `2c772e8100579f0c`).
+(short form: `ffbb6f70875d8321`).
 Any change to the table needs a new yes.
 
 ## What is in each part
@@ -136,6 +141,16 @@ Generated from `service/cell_features.json` by
 - `GET /admin/login/remote/queue/{queue_id}`
 - `POST /admin/login/remote/queue`
 - `POST /admin/login/remote/queue/{queue_id}/cancel`
+
+</details>
+
+<details><summary>Fanvue Creator link (off; 4 routes, 1 job)</summary>
+
+- `GET /admin/fanvue/link/{link_id}`
+- `GET /admin/fanvue/oauth/callback`
+- `POST /admin/fanvue/link/start`
+- `POST /webhooks/fanvue`
+- `fanvue-webhook-replay`
 
 </details>
 
@@ -1014,7 +1029,7 @@ Generated from `service/cell_features.json` by
 
 </details>
 
-<details><summary>Stats and reports per Creator (works; 48 routes, 1 job)</summary>
+<details><summary>Stats and reports per Creator (works; 50 routes, 1 job)</summary>
 
 - `GET /admin/reports/catalogue`
 - `GET /admin/reports/files/{file_id}`
@@ -1037,6 +1052,8 @@ Generated from `service/cell_features.json` by
 - `GET /api/of/v2/earnings/chart`
 - `GET /api/of/v2/fans-activity/list`
 - `GET /api/of/v2/init`
+- `GET /api/of/v2/insights/fan-retention`
+- `GET /api/of/v2/insights/spending`
 - `GET /api/of/v2/payments/referrals/balance`
 - `GET /api/of/v2/payouts/balances`
 - `GET /api/of/v2/payouts/chargebacks`

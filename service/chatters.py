@@ -669,6 +669,7 @@ _CHATTER_BLOCKED_ADMIN_PREFIXES: tuple[str, ...] = (
     "/admin/proxy-pool",
     "/admin/session",
     "/admin/login",
+    "/admin/fanvue",
     "/admin/rev",
     "/admin/audit",
     "/admin/secrets",

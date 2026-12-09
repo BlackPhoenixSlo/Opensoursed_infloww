@@ -101,10 +101,10 @@ def _refusals():
     real = side_effect_gate.raise_if_refused
     seen: list[str] = []
 
-    def spy(reason, what):
+    def spy(reason, what, **kw):
         if reason is not None:
             seen.append(reason)
-        real(reason, what)
+        real(reason, what, **kw)
 
     with patch.object(side_effect_gate, "raise_if_refused", spy), \
             patch.object(promotions_api, "raise_if_refused", spy):

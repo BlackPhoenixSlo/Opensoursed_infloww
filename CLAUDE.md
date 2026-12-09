@@ -9,7 +9,7 @@
 
 # Test loop
 - pytest suites (`slop/lib`, `scripts/proxy-health`): `venv/bin/python scripts/run_tests_parallel.py --pytest <dir> -j 8` (one file per process: slop/lib 56–60→23 s, proxy-health 14→10 s, same pass counts, measured 11-20), not plain `pytest <dir>`.
-- Full suite: laptop only, always via `~/.aso-suite/turn.sh <ticket>` from worktree root (queue; 1 slot while 5-min load >= 32, else 2); never a bare `scripts/run-tests.sh`. Blacksmith is banned for good (owner 2026-11-29): no testboxes, no Blacksmith runners.
+- Full suite: always via `~/.aso-suite/turn.sh <ticket>` from worktree root (queue; runs on the build box, never on the laptop); never a bare `scripts/run-tests.sh`. Blacksmith is banned for good (owner 2026-11-29): no testboxes, no Blacksmith runners.
 - Iterating on app code: `cd app && pnpm exec vitest related --run <changed files>` (only tests importing them: 12–26 s vs ~70 s full, measured 11-17). Before PR: full suite via `turn.sh <ticket>` (app-only: `turn.sh <ticket> pnpm -C app test:run`; never a bare `pnpm test:run`, owner 2026-12-08: unqueued app runs overloaded the laptop) — related never replaces it.
 
 # Review

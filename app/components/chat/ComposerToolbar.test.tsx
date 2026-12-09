@@ -75,7 +75,7 @@ describe("Composer toolbar: the three rows", () => {
   });
 
   it('the textbox is row 2: after "Composer buttons" and before "Composer toolbar"', async () => {
-    await renderComposer();
+    await renderComposer({}, ownerCache());
 
     const row1 = screen.getByRole("toolbar", { name: "Composer buttons" });
     const row3 = screen.getByRole("toolbar", { name: "Composer toolbar" });
@@ -88,7 +88,7 @@ describe("Composer toolbar: the three rows", () => {
     await renderComposer({
       quoted: { messageId: 1, preview: "Synthetic quote", authorName: "fan" },
       canSend: false, cannotSendReason: "Fan unsubscribed",
-    });
+    }, ownerCache());
 
     await user.click(screen.getByRole("button", { name: "PPV" }));
     const row1 = screen.getByRole("toolbar", { name: "Composer buttons" });
@@ -104,7 +104,7 @@ describe("Composer toolbar: the three rows", () => {
   });
 
   it("AI, Scripts and PPV keep their names, and each label is screen-reader text only below a 480px Thread", async () => {
-    await renderComposer({ fanId: 501 });
+    await renderComposer({ fanId: 501 }, ownerCache());
 
     const row1 = within(screen.getByRole("toolbar", { name: "Composer buttons" }));
     for (const name of ["AI", "Scripts", "PPV"]) {
@@ -117,7 +117,7 @@ describe("Composer toolbar: the three rows", () => {
   });
 
   it("below md GIF stays hidden in row 3; the @ tag button shows at every width", async () => {
-    await renderComposer();
+    await renderComposer({}, ownerCache());
 
     const wrapper = screen.getByRole("button", { name: "GIF" }).closest(".hidden");
     expect(wrapper?.className.split(/\s+/)).toEqual(expect.arrayContaining(["hidden", "md:contents"]));
@@ -126,7 +126,7 @@ describe("Composer toolbar: the three rows", () => {
 
   it("a blocked chat shows the reason and Send is disabled", async () => {
     const user = userEvent.setup();
-    await renderComposer({ canSend: false, cannotSendReason: "Fan unsubscribed" });
+    await renderComposer({ canSend: false, cannotSendReason: "Fan unsubscribed" }, ownerCache());
 
     expect(screen.getByText(/Fan unsubscribed/)).toBeInTheDocument();
     await user.type(textbox(), "hi");
@@ -135,7 +135,7 @@ describe("Composer toolbar: the three rows", () => {
 
   it("Send is disabled for an empty draft, enabled after typing, and its title is the keyboard hint", async () => {
     const user = userEvent.setup();
-    await renderComposer();
+    await renderComposer({}, ownerCache());
 
     const send = screen.getByRole("button", { name: "Send" });
     expect(send).toBeDisabled();
@@ -151,7 +151,7 @@ describe("Composer toolbar: the three rows", () => {
 describe("Composer toolbar: Upload, @ and Aa", () => {
   it("Vault opens the Vault picker", async () => {
     const user = userEvent.setup();
-    await renderComposer();
+    await renderComposer({}, ownerCache());
 
     expect(screen.queryByRole("dialog", { name: "Vault picker stub" })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Vault" }));
@@ -160,7 +160,7 @@ describe("Composer toolbar: Upload, @ and Aa", () => {
 
   it('Upload, titled "Upload from computer", opens the file chooser and not the Vault picker', async () => {
     const user = userEvent.setup();
-    await renderComposer();
+    await renderComposer({}, ownerCache());
     const click = vi.spyOn(HTMLInputElement.prototype, "click");
 
     const upload = screen.getByRole("button", { name: "Upload" });
@@ -178,7 +178,7 @@ describe("Composer toolbar: Upload, @ and Aa", () => {
   });
 
   it('the @ icon is "Tag other Creators", there is no separate tag icon and no "Mention this fan" (TODO.md A5)', async () => {
-    await renderComposer();
+    await renderComposer({}, ownerCache());
 
     const toolbar = screen.getByRole("toolbar", { name: "Composer toolbar" });
     const tag = within(toolbar).getByRole("button", { name: "Tag other Creators" });
@@ -205,7 +205,7 @@ describe("Composer toolbar: Upload, @ and Aa", () => {
   });
 
   it("the AI pill is Infloww's teal-grey with a bot glyph, the Scripts pill its grey, and emoji a line smiley (page-parity 07 CP9, CP10)", async () => {
-    await renderComposer();
+    await renderComposer({}, ownerCache());
 
     const row1 = within(screen.getByRole("toolbar", { name: "Composer buttons" }));
     const ai = row1.getByRole("button", { name: "AI" });
@@ -259,7 +259,7 @@ describe("Composer toolbar: Translate", () => {
 describe("Composer toolbar: keyboard", () => {
   it("Enter sends", async () => {
     const user = userEvent.setup();
-    const { onSend } = await renderComposer();
+    const { onSend } = await renderComposer({}, ownerCache());
 
     await user.type(textbox(), "hi{Enter}");
 
@@ -269,7 +269,7 @@ describe("Composer toolbar: keyboard", () => {
 
   it("Shift+Enter inserts a newline and does not send", async () => {
     const user = userEvent.setup();
-    const { onSend } = await renderComposer();
+    const { onSend } = await renderComposer({}, ownerCache());
 
     await user.type(textbox(), "a{Shift>}{Enter}{/Shift}b");
 
@@ -288,7 +288,7 @@ describe("Composer toolbar: GIF and tags", () => {
       pagination: { total_count: 1, offset: 0 },
     }));
     const user = userEvent.setup();
-    const { onSend } = await renderComposer();
+    const { onSend } = await renderComposer({}, ownerCache());
 
     await user.click(screen.getByRole("button", { name: "GIF" }));
     await user.click(await screen.findByRole("button", { name: "Synthetic wave" }));
@@ -311,7 +311,7 @@ describe("Composer toolbar: GIF and tags", () => {
 
   it("one tagged Creator sends taggedUsers", async () => {
     const user = userEvent.setup();
-    const { onSend } = await renderComposer();
+    const { onSend } = await renderComposer({}, ownerCache());
 
     const popover = await pickCreator(user);
     await user.click(popover.getByRole("button", { name: "Add" }));
@@ -324,7 +324,7 @@ describe("Composer toolbar: GIF and tags", () => {
 
   it('"Tag other Creators" stages picks until "Add", which shows the chip and closes the popover', async () => {
     const user = userEvent.setup();
-    await renderComposer();
+    await renderComposer({}, ownerCache());
 
     const popover = await pickCreator(user);
     expect(popover.getByText("Tag other Creators")).toBeInTheDocument();
@@ -338,7 +338,7 @@ describe("Composer toolbar: GIF and tags", () => {
 
   it('a pick without "Add" is not sent', async () => {
     const user = userEvent.setup();
-    const { onSend } = await renderComposer();
+    const { onSend } = await renderComposer({}, ownerCache());
 
     await pickCreator(user);
     await user.type(textbox(), "hi");
@@ -350,7 +350,7 @@ describe("Composer toolbar: GIF and tags", () => {
 
   it('"More" › "Add a tag" › "Release form" is disabled, titled "not wired: <excuse>"', async () => {
     const user = userEvent.setup();
-    await renderComposer();
+    await renderComposer({}, ownerCache());
 
     await user.click(screen.getByRole("button", { name: "Tag other Creators" }));
     const popover = within(screen.getByRole("region", { name: "Tag other Creators" }));
@@ -380,7 +380,7 @@ describe('Composer toolbar: "Scripts"', () => {
       list: [step(1, "Synthetic opener"), step(2, "Synthetic follow-up")],
     }));
     const user = userEvent.setup();
-    const { onSend } = await renderComposer({ fanId: 501 });
+    const { onSend } = await renderComposer({ fanId: 501 }, ownerCache());
 
     await user.click(screen.getByRole("button", { name: "Scripts" }));
     await pickScript(user, /Synthetic opener/);
@@ -409,7 +409,7 @@ describe('Composer toolbar: "Scripts"', () => {
       }],
     }));
     const user = userEvent.setup();
-    const { onSend } = await renderComposer({ fanId: 501 });
+    const { onSend } = await renderComposer({ fanId: 501 }, ownerCache());
 
     await user.click(screen.getByRole("button", { name: "Scripts" }));
     await user.dblClick(await screen.findByRole("button", { name: /Synthetic opener/ }));
@@ -530,7 +530,7 @@ describe('Composer toolbar: "Scripts"', () => {
       ],
     }));
     const user = userEvent.setup();
-    const { onSend } = await renderComposer({ fanId: 501 });
+    const { onSend } = await renderComposer({ fanId: 501 }, ownerCache());
 
     await user.click(screen.getByRole("button", { name: "Scripts" }));
     await pickScript(user, /Synthetic opener/);
@@ -563,7 +563,7 @@ describe('Composer toolbar: "/" + keyword searches Scripts', () => {
   it('"/opener" lists only the matching Script with focus kept in the textbox; Enter loads its text, price and media without a send, and Send then carries what a "Scripts" pick and Send carry', async () => {
     routeScripts();
     const user = userEvent.setup();
-    const pill = await renderComposer({ fanId: 501 });
+    const pill = await renderComposer({ fanId: 501 }, ownerCache());
     await user.click(screen.getByRole("button", { name: "Scripts" }));
     await pickScript(user, /Synthetic opener/);
     await user.click(screen.getByRole("button", { name: "Send" }));
@@ -574,7 +574,7 @@ describe('Composer toolbar: "/" + keyword searches Scripts', () => {
     resetComposerHarness();
 
     routeScripts();
-    const { onSend } = await renderComposer({ fanId: 501 });
+    const { onSend } = await renderComposer({ fanId: 501 }, ownerCache());
     await user.type(textbox(), "/opener");
 
     expect(await screen.findByRole("button", { name: /Synthetic opener/ })).toBeInTheDocument();
@@ -599,7 +599,7 @@ describe('Composer toolbar: "/" + keyword searches Scripts', () => {
   it('"/" alone lists every Script', async () => {
     routeScripts();
     const user = userEvent.setup();
-    await renderComposer({ fanId: 501 });
+    await renderComposer({ fanId: 501 }, ownerCache());
 
     await user.type(textbox(), "/");
 
@@ -610,7 +610,7 @@ describe('Composer toolbar: "/" + keyword searches Scripts', () => {
   it("Escape closes the list until the draft changes, and closes only the list", async () => {
     routeScripts();
     const user = userEvent.setup();
-    await renderComposer({ fanId: 501 });
+    await renderComposer({ fanId: 501 }, ownerCache());
     await user.type(textbox(), "/synth");
     await screen.findByText("Synthetic opener");
     const windowEscape = vi.fn((e: KeyboardEvent) => { if (e.key === "Escape") return e.key; });
@@ -631,7 +631,7 @@ describe('Composer toolbar: "/" + keyword searches Scripts', () => {
   it('Enter with no match sends nothing; Send still sends the "/word" draft as typed', async () => {
     routeScripts();
     const user = userEvent.setup();
-    const { onSend } = await renderComposer({ fanId: 501 });
+    const { onSend } = await renderComposer({ fanId: 501 }, ownerCache());
     await user.type(textbox(), "/nomatch");
     expect(await screen.findByText("No data")).toBeInTheDocument();
 
@@ -648,7 +648,7 @@ describe('Composer toolbar: "/" + keyword searches Scripts', () => {
   it('with "/opener" as the draft, Enter on a focused Send sends "/opener" as typed and loads no Script', async () => {
     routeScripts();
     const user = userEvent.setup();
-    const { onSend } = await renderComposer({ fanId: 501 });
+    const { onSend } = await renderComposer({ fanId: 501 }, ownerCache());
     await user.type(textbox(), "/opener");
     await screen.findByRole("button", { name: /Synthetic opener/ });
 
@@ -664,7 +664,7 @@ describe('Composer toolbar: "/" + keyword searches Scripts', () => {
   it('a draft not starting with "/" opens no list and sends on Enter; Shift+Enter still adds a newline', async () => {
     routeScripts();
     const user = userEvent.setup();
-    const { onSend } = await renderComposer({ fanId: 501 });
+    const { onSend } = await renderComposer({ fanId: 501 }, ownerCache());
 
     await user.type(textbox(), "/opener{Shift>}{Enter}{/Shift}x");
     expect(textbox().value).toBe("/opener\nx");
@@ -682,14 +682,14 @@ describe('Composer toolbar: "/" + keyword searches Scripts', () => {
 
 describe("Composer toolbar: what the \"+\" Extras overflow held (TODO.md A2, A3)", () => {
   it('there is no "+" overflow', async () => {
-    await renderComposer();
+    await renderComposer({}, ownerCache());
 
     expect(screen.queryByRole("button", { name: "Inflowwww extras" })).not.toBeInTheDocument();
   });
 
   it("attaching media opens the PPV row with its price and shows free previews inline, enabled only with a price > 0", async () => {
     const user = userEvent.setup();
-    await renderComposer();
+    await renderComposer({}, ownerCache());
     const ppvRow = () => screen.queryByRole("group", { name: "PPV row" });
 
     expect(ppvRow()).not.toBeInTheDocument();
@@ -712,7 +712,7 @@ describe("Composer toolbar: what the \"+\" Extras overflow held (TODO.md A2, A3)
 
   it("without media there is no free previews stepper", async () => {
     const user = userEvent.setup();
-    await renderComposer();
+    await renderComposer({}, ownerCache());
 
     await user.click(screen.getByRole("button", { name: "PPV" }));
     await user.type(screen.getByRole("textbox", { name: "PPV price" }), "5");
@@ -721,7 +721,7 @@ describe("Composer toolbar: what the \"+\" Extras overflow held (TODO.md A2, A3)
 
   it("price 0 on attached media sends it for free (A3)", async () => {
     const user = userEvent.setup();
-    const { onSend } = await renderComposer();
+    const { onSend } = await renderComposer({}, ownerCache());
 
     await user.click(screen.getByRole("button", { name: "Vault" }));
     await user.click(await screen.findByRole("button", { name: "Confirm fixture media" }));
@@ -739,7 +739,7 @@ describe("Composer toolbar: what the \"+\" Extras overflow held (TODO.md A2, A3)
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-10-13T10:00:00.000Z"));
     const user = userEvent.setup();
-    const { onSend } = await renderComposer();
+    const { onSend } = await renderComposer({}, ownerCache());
 
     await user.type(textbox(), "hi");
     await pickSendAt(user, 15);
@@ -755,7 +755,7 @@ describe("Composer toolbar: what the \"+\" Extras overflow held (TODO.md A2, A3)
 
   it("a quick emoji inserts itself into the draft", async () => {
     const user = userEvent.setup();
-    await renderComposer();
+    await renderComposer({}, ownerCache());
 
     await user.type(textbox(), "hi");
     const quick = within(screen.getByRole("group", { name: "Quick emojis" })).getAllByRole("button");
@@ -770,7 +770,7 @@ describe("Composer toolbar: popover placement", () => {
 
   it("⚙'s panel carries popStart's classes: its left edge on ⚙'s, 8px above (C13)", async () => {
     const user = userEvent.setup();
-    await renderComposer();
+    await renderComposer({}, ownerCache());
 
     await user.click(screen.getByRole("button", { name: "Emoji favourites" }));
     const panel = classes(screen.getByRole("region", { name: "Emoji favourites" }));
@@ -781,7 +781,7 @@ describe("Composer toolbar: popover placement", () => {
 
   it("⏱ keeps the shared pop: their right edge on the trigger's, 8px above", async () => {
     const user = userEvent.setup();
-    await renderComposer();
+    await renderComposer({}, ownerCache());
 
     for (const name of ["Timed message"]) {
       await user.click(screen.getByRole("button", { name }));
@@ -796,7 +796,7 @@ describe("Composer toolbar: popover placement", () => {
 describe("Composer toolbar: emoji favourites", () => {
   it("⚙ starts from the quick emojis; Save makes the picks the quick emoji row, which persists (TODO.md A1)", async () => {
     const user = userEvent.setup();
-    await renderComposer();
+    await renderComposer({}, ownerCache());
     const quickRow = () =>
       within(screen.getByRole("group", { name: "Quick emojis" })).getAllByRole("button").map((b) => b.textContent);
     const defaults = quickRow();
@@ -815,7 +815,7 @@ describe("Composer toolbar: emoji favourites", () => {
     expect(JSON.parse(localStorage.getItem("chatterly:emoji_favourites") ?? "null")).toEqual(saved);
 
     cleanup();
-    await renderComposer();
+    await renderComposer({}, ownerCache());
     await waitFor(() => expect(quickRow()).toEqual(saved));
     await user.click(within(screen.getByRole("group", { name: "Quick emojis" })).getAllByRole("button")[8]);
     expect(textbox().value).toBe(extra.textContent);
@@ -835,7 +835,7 @@ describe("Composer toolbar: emoji favourites", () => {
 
     it("at 40/40 the 41st toggle is disabled, and removing one frees it", async () => {
       const user = userEvent.setup();
-      await renderComposer();
+      await renderComposer({}, ownerCache());
 
       const { editor, toggles } = await pickForty(user);
 
@@ -849,7 +849,7 @@ describe("Composer toolbar: emoji favourites", () => {
 
     it('"Save" writes the 40 favourites in pick order and closes the editor; "Cancel" discards', async () => {
       const user = userEvent.setup();
-      await renderComposer();
+      await renderComposer({}, ownerCache());
 
       const { editor, picked } = await pickForty(user);
       await user.click(editor.getByRole("button", { name: "Save" }));
@@ -867,7 +867,7 @@ describe("Composer toolbar: emoji favourites", () => {
 
     it('reopening the emoji picker shows "Favourites" first', async () => {
       const user = userEvent.setup();
-      await renderComposer();
+      await renderComposer({}, ownerCache());
       const picker = screen.getByRole("button", { name: "Emoji picker" });
 
       await user.click(picker);

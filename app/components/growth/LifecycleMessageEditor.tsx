@@ -10,16 +10,18 @@ import {
   useLifecycleMessageBuyers, useLifecycleMessageConfig, useSaveLifecycleMessageConfig,
   type LifecycleKind, type LifecycleMessageConfig,
 } from "@/hooks/useLifecycleMessageConfig";
+import { useAccountPlatform } from "@/hooks/useCan";
 import { useFreePageRefusal } from "@/hooks/usePaidPage";
 import { fmtCents, money } from "@/lib/format";
+import type { AccountPlatform, LifecycleTrigger } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 
 import {
-  FOLLOW_UP_DELAY_MAX as DELAY_MAX, MAX_VARIANTS, TEXT_MAX, badDelay, badMonths, buildPayload, initLifecycle, lifecycleIssues, lifecycleReducer, lifecycleRefusal,
+  FOLLOW_UP_DELAY_MAX as DELAY_MAX, MAX_VARIANTS, TEXT_MAX, badDelay, badMonths, buildPayload, initLifecycle, lifecycleIssues, lifecycleReducer, lifecycleRefusal, lockedOn,
+  nativeAutomationNotice,
   type FollowUpDraft, type LifecycleAction, type MessageDraft,
 } from "./lifecycleForm";
 import { SmartMessageFields } from "./SmartMessageFields";
-import { useAccountPlatform } from "@/hooks/useCan";
 import { copyPlatformName } from "@/lib/platform";
 
 const MAX_MESSAGES = 10;
@@ -78,6 +80,11 @@ export default function LifecycleMessageEditor({ accountId, kind, onTouched }: {
     onTouched={onTouched} />;
 }
 
+export function NativeAutomationNotice({ platform, trigger }: { platform: AccountPlatform | null; trigger: LifecycleTrigger }) {
+  const notice = nativeAutomationNotice(platform, trigger);
+  return notice ? <p role="status" className="rounded-md border border-warn/40 bg-warn/10 px-3 py-2 text-fg">{notice}</p> : null;
+}
+
 export function FollowUpsField({ id, steps, onChange }: {
   id: string; steps: FollowUpDraft[]; onChange: (s: FollowUpDraft[]) => void;
 }) {
@@ -128,10 +135,11 @@ function Form({ accountId, kind, initial, platformRefusal, onTouched }: {
 }) {
   const formId = useId();
   const copy = LIFECYCLE_COPY[kind];
-  const platform = copyPlatformName(useAccountPlatform(accountId));
   const save = useSaveLifecycleMessageConfig(accountId, kind);
   const freeRefusal = useFreePageRefusal(accountId);
-  const refusal = lifecycleRefusal(copy.title, platformRefusal, PAID_ONLY_KINDS.has(kind) ? freeRefusal : null);
+  const platform = useAccountPlatform(accountId);
+  const platformName = copyPlatformName(platform);
+  const refusal = lifecycleRefusal(copy.title, platformRefusal, PAID_ONLY_KINDS.has(kind) ? freeRefusal : null, platform);
   const [draft, rawDispatch] = useReducer(lifecycleReducer, undefined, () => initLifecycle(initial, copy.example));
   const dispatch = (a: LifecycleAction) => { onTouched(); rawDispatch(a); };
   const { enabled, messages, hours, extras } = draft;
@@ -156,11 +164,12 @@ function Form({ accountId, kind, initial, platformRefusal, onTouched }: {
           <IfLearn tip={<>
             {copy.blurb} Fans whose moment came before you turned this on are not chased. Skip-listed, paused and
             blacklisted fans are left out. Use {"{name}"} for the fan&apos;s name. Only the owner can turn it on.
-            {kind === "expired_message" && expiredNote(platform)}
+            {kind === "expired_message" && expiredNote(platformName)}
           </>} />
         </div>
+        {!platformRefusal && <NativeAutomationNotice platform={platform} trigger={kind} />}
         {/* Refused (free page or a Platform that lacks it): it can be switched off, never on. */}
-        <IfSwitch label="On" checked={enabled} disabled={!!refusal && !enabled} onChange={(on) => dispatch({ type: "setEnabled", on })} />
+        <IfSwitch label="On" checked={enabled} disabled={lockedOn(refusal, enabled)} onChange={(on) => dispatch({ type: "setEnabled", on })} />
         {refusal && <p className="text-warn">{refusal}</p>}
         {copy.hours && (
           <div className="flex flex-wrap items-center gap-2">
@@ -199,7 +208,7 @@ function Form({ accountId, kind, initial, platformRefusal, onTouched }: {
             <FollowUpsField id={`${id}-${i}-fu`} steps={m.followUps} onChange={(followUps) => setMessage(i, { followUps })} />
             {kind === "expiry_message" && (
               <div className="flex flex-wrap items-center gap-2">
-                <IfSwitch label="Give a renewal discount of" checked={!!m.discount}
+                <IfSwitch label="Give a renewal discount of" checked={!!m.discount} disabled={lockedOn(refusal, !!m.discount)}
                   onChange={(on) => setMessage(i, { discount: on ? { percent: 10, months: "1" } : null })} />
                 <IfNativeSelect
                   aria-label="Discount percent"

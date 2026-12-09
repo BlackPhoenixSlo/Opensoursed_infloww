@@ -12,7 +12,7 @@
  * rule's, and the Test chat's): each Turn's Route, Heat and the Route table row.
  *
  * The Mode control (Off / Live, `FullAiModeControl` over GET / PUT /admin/full-ai/mode, ticket 74): Live asks to
- * confirm, then replies go to the Fans on its Fans list on OnlyFans; Off drops the queued replies. A legacy rule with
+ * confirm, then replies go to the Fans on its Fans list on its platform; Off drops the queued replies. A legacy rule with
  * no Mode reads "Shadow (records only)". Only the owner may write it (permissions.OPT_IN_KINDS).
  * The Test chat and the config share one reducer (`fullAiTestChat.ts`), held here through `useFullAiTestChat` (the
  * turns; its `config` = `useFullAiConfig`, the config reads and writes). Below, today's rows (`useFullAiToday`): counts

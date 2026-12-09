@@ -16,7 +16,7 @@ import privacy_backend
 from attribution_backfill import REVERSED_STATUSES
 from db.engine import get_session
 from db.models import Transaction, TransactionScanHistory
-from fansly_revenue import TickResult, _mark_scanned
+from revenue_tick import TickResult, mark_scanned
 
 log = logging.getLogger("of-relay.privacy_revenue")
 
@@ -274,7 +274,7 @@ async def run_one_tick(account_id: str) -> TickResult:
     sales = kept
     if not sales:
         _log_seen(account_id, seen)
-        await _mark_scanned(account_id, inserted=0)
+        await mark_scanned(account_id, inserted=0)
         return TickResult(rows_inserted=0)
 
     known = await _known(account_id, sales)
@@ -342,7 +342,7 @@ async def run_one_tick(account_id: str) -> TickResult:
                      account_id, fan_id, sale.kind, sale.amount_cents, sale.currency, sale.status, sale.provider_id)
 
     _log_seen(account_id, seen)
-    await _mark_scanned(account_id, inserted=inserted)
+    await mark_scanned(account_id, inserted=inserted)
     await _announce(account_id, banked, reason="insert", capped=True)
     await _announce(account_id, flipped, reason="status_flip", capped=False)
     return TickResult(rows_inserted=inserted)

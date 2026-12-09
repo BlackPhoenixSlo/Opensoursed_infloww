@@ -1,0 +1,53 @@
+{
+  "list": [
+    {
+      "id": 700000000500001,
+      "type": "chat",
+      "publishDateTime": "2026-11-16T13:00:00.123Z",
+      "createdDateTime": "2026-11-15T11:00:00.123Z",
+      "entity": {
+        "id": 700000000500001,
+        "text": "Weekend plans? I've got a little something for you later...",
+        "mediaCount": 0,
+        "scheduledAt": "2026-11-16T13:00:00.123Z"
+      }
+    },
+    {
+      "id": 700000000500002,
+      "type": "post",
+      "publishDateTime": "2026-11-17T13:00:00.123Z",
+      "createdDateTime": "2026-11-15T10:00:00.123Z",
+      "entity": {
+        "id": 700000000500002,
+        "text": "Golden hour is my favorite hour",
+        "mediaCount": 1,
+        "scheduledAt": "2026-11-17T13:00:00.123Z"
+      }
+    },
+    {
+      "id": 700000000500003,
+      "type": "chat",
+      "publishDateTime": "2026-11-18T13:00:00.123Z",
+      "createdDateTime": "2026-11-15T09:00:00.123Z",
+      "entity": {
+        "id": 700000000500003,
+        "text": "Did you get a chance to open what I sent you? I made it with you in mind",
+        "mediaCount": 0,
+        "scheduledAt": "2026-11-18T13:00:00.123Z"
+      }
+    },
+    {
+      "id": 700000000500004,
+      "type": "post",
+      "publishDateTime": "2026-11-19T13:00:00.123Z",
+      "createdDateTime": "2026-11-15T08:00:00.123Z",
+      "entity": {
+        "id": 700000000500004,
+        "text": "Throwback to the beach trip, part 2",
+        "mediaCount": 1,
+        "scheduledAt": "2026-11-19T13:00:00.123Z"
+      }
+    }
+  ],
+  "hasMore": false
+}

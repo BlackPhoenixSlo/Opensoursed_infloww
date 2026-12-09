@@ -10,6 +10,7 @@ const {
   openOfLiveWindow,
   goLiveRefusal,
   goLiveSeed,
+  GO_LIVE_LACKS,
   createGoLive,
 } = require("../lib/of-live-window");
 
@@ -338,8 +339,32 @@ test("open flow: each refusal status gets its plain message and no window", asyn
   assert.deepEqual(await net.openGoLive("1001"), { ok: false, error: goLiveRefusal(0) });
 });
 
+test("goLiveSeed: a 501 platform_lacks answer is the platform's lack; any other 501 is refused", () => {
+  assert.deepEqual(goLiveSeed(501, { detail: "platform_lacks:live_window" }), { lacks: true });
+  for (const body of [{ detail: "not_built:x" }, { detail: { error: "platform_lacks:x" } }, null, "platform_lacks:x"]) {
+    assert.deepEqual(goLiveSeed(501, body), { refuse: 501 }, JSON.stringify(body));
+  }
+  assert.deepEqual(goLiveSeed(503, { detail: "platform_lacks:live_window" }), { refuse: 503 });
+});
+
+const UUID = "00000000-0000-4000-8000-000a00000001";
+
+test("open flow: a UUID Creator reaches the Relay and its platform lack is shown in plain words, no window", async () => {
+  const t = flow({ status: 501, body: { detail: "platform_lacks:live_window" } });
+  assert.deepEqual(await t.openGoLive(UUID), { ok: false, error: GO_LIVE_LACKS });
+  assert.deepEqual(t.calls, [UUID]);
+  assert.equal(t.f.windows.length, 0);
+  assert.doesNotMatch(GO_LIVE_LACKS, /platform_lacks|live_window/);
+});
+
+test("open flow: a seed for a non-numeric Creator still opens no OnlyFans window", async () => {
+  const t = flow(SEEDED);
+  assert.deepEqual(await t.openGoLive(UUID), { ok: false, error: goLiveRefusal(0) });
+  assert.equal(t.f.windows.length, 0);
+});
+
 test("open flow: a bad Creator id is refused without a Relay read", async () => {
-  for (const id of ["", "  ", "abc", "1/2", null, 42, undefined]) {
+  for (const id of ["", "  ", "a b", "1/2", "../x", "x".repeat(65), null, 42, undefined]) {
     const t = flow(SEEDED);
     const r = await t.openGoLive(id);
     assert.equal(r.ok, false, String(id));

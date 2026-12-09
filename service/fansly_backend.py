@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import accounts as account_registry
+from side_effect_gate import WRITE_REFUSED_STATUS
 
 _HERE = Path(__file__).resolve().parent
 _FANSLY_PKG = _HERE.parent / "fansly"
@@ -16,13 +17,12 @@ if str(_FANSLY_PKG) not in sys.path:
 
 from fansly_client import FanslyAPIError as APIError  # noqa: E402,F401
 from fansly_client import FanslySession  # noqa: E402
-from fansly_shim import FanslyShimClient  # noqa: E402
-from fansly_shim import ListGone as ListGone  # noqa: E402
+from fansly_shim import FanslyBlocked, FanslyShimClient, FanslyUnsupported  # noqa: E402
 from fansly_shim import check_sendable  # noqa: E402,F401
 from fansly_ws import FanslyWebSocket  # noqa: E402
 
 if TYPE_CHECKING:
-    from fansly_revenue import TickResult
+    from revenue_tick import TickResult
 
 log = logging.getLogger("of-relay")
 
@@ -141,7 +141,7 @@ def save(session: dict, me: dict, *, nickname: str | None, make_active: bool) ->
     return session_file
 
 
-def drop(account_id: str | None = None) -> None:
+def drop(account_id: str | None = None, *, only: FanslyShimClient | None = None) -> bool:
     """Evict a cached client (e.g. after a fresh capture is written).
 
     `None` evicts every account, matching client_pool.evict — which is what
@@ -149,8 +149,32 @@ def drop(account_id: str | None = None) -> None:
     with _lock:
         if account_id is None:
             _pool.clear()
+        elif only is not None and _pool.get(account_id) not in (None, only):
+            return False
         else:
             _pool.pop(account_id, None)
+    return True
+
+
+def _status(exc: APIError) -> int | None:
+    return getattr(getattr(exc, "response", None), "status_code", None)
+
+
+def _json_body(response) -> bool:
+    try:
+        response.json()
+    except ValueError:
+        return False
+    return True
+
+
+def write_refused(exc: BaseException) -> bool:
+    if isinstance(exc, (FanslyUnsupported, FanslyBlocked)):
+        return True
+    if not isinstance(exc, APIError):
+        return False
+    status = _status(exc)
+    return status in WRITE_REFUSED_STATUS or (isinstance(status, int) and status < 300 and _json_body(exc.response))
 
 
 def ws(client: FanslyShimClient) -> FanslyWebSocket:

@@ -12,7 +12,7 @@ import { proxyImage } from "@/lib/mediaUrl";
 import { anchorPanel, type PopoverCoords } from "@/lib/anchorPanel";
 import { useInflowwPalette } from "./InflowwPalette";
 import { POP_HEAD, POP_PRIMARY, POP_ROW, TOOLBAR_ICON } from "./ComposerToolbar";
-import { notWiredTitle } from "./NotWired";
+import { NotWiredNote, notWiredTitle, useGreyTap } from "./NotWired";
 
 const PAGE = 20;
 const DEBOUNCE_MS = 250;
@@ -25,12 +25,15 @@ export interface TagCreatorsPickerProps {
   onChange: (next: TaggedCreatorChoice[]) => void;
   disabled?: boolean;
   messagesPro?: boolean;
+  offReason?: string;
 }
 
 // OF 400s userTags ids not on the tagged-friend list: the picker is the contract, never free-typed ids.
 export function TagCreatorsPicker({
-  accountId, selected, onChange, disabled, messagesPro,
+  accountId, selected, onChange, disabled: busy, messagesPro, offReason,
 }: TagCreatorsPickerProps) {
+  const disabled = busy || !!offReason;
+  const offTap = useGreyTap(offReason);
   const palette = useInflowwPalette();
   const [open, setOpen] = useState(false);
   const [staged, setStaged] = useState<TaggedCreatorChoice[]>([]);
@@ -44,6 +47,10 @@ export function TagCreatorsPicker({
   const popRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [coords, setCoords] = useState<PopoverCoords | null>(null);
+
+  useEffect(() => {
+    if (offReason) setOpen(false);
+  }, [offReason]);
 
   useEffect(() => {
     const id = window.setTimeout(() => setDebounced(rawSearch.trim()), DEBOUNCE_MS);
@@ -123,12 +130,12 @@ export function TagCreatorsPicker({
       <button
         ref={buttonRef}
         type="button"
-        onClick={toggleOpen}
-        disabled={disabled || !accountId}
+        disabled={(busy || !accountId) && !offReason}
         aria-label={messagesPro ? "Tag other Creators" : undefined}
-        title={messagesPro ? "Tag other Creators" : "Tag other creators in this message"}
+        {...(offTap.props ?? { onClick: toggleOpen, title: messagesPro ? "Tag other Creators" : "Tag other creators in this message" })}
         className={messagesPro ? cn(
           TOOLBAR_ICON,
+          offReason && "opacity-40 cursor-not-allowed",
           open || selected.length > 0 ? "text-[var(--inf-accent-text,var(--color-accent))]" : "text-fg-dim hover:text-fg",
         ) : cn(
           "w-8 h-8 grid place-items-center rounded-md border text-sm font-semibold",
@@ -144,6 +151,7 @@ export function TagCreatorsPicker({
           )}
         </>}
       </button>
+      <NotWiredNote open={offTap.open} className="bottom-full left-1/2 -translate-x-1/2 mb-1">{offReason}</NotWiredNote>
       {/* Portal: the host modal's overflow clip chopped the popover. */}
       {open && coords && typeof document !== "undefined" && createPortal(
         <div

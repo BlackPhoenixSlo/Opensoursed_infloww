@@ -12,7 +12,7 @@ import { usePrincipalId } from "@/hooks/useEmployeeKey";
 import { zoneOffsetNow } from "@/lib/creatorClock";
 import { browserTimeZone, type WeekStart } from "@/lib/shifts";
 
-export type FeatureFlag = "fansly_manager" | "leak_tracker" | "privacy_manager";
+export type FeatureFlag = "fansly_manager" | "fanvue_manager" | "leak_tracker" | "privacy_manager";
 export type FeatureFlags = Record<FeatureFlag, boolean>;
 
 export interface AppliedSettings {
@@ -23,7 +23,7 @@ export interface AppliedSettings {
     enforced: boolean; pages: string[] | null; scope: "all" | "self"; opt_in?: string[]; denied_actions?: string[];
     denied_cards?: string[];
   };
-  flags: FeatureFlags;
+  flags: Omit<FeatureFlags, "fanvue_manager"> & { fanvue_manager?: boolean };
   vault?: { fresh_filter?: boolean };
   reports?: { creator_cols: string[] | null };
 }

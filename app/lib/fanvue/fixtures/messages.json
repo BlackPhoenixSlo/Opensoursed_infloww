@@ -1,0 +1,95 @@
+{
+  "list": [
+    {
+      "id": 1794741000493777,
+      "text": "you're the sweetest, thank you babe",
+      "fromUser": {
+        "id": "f1c7a5e0-0000-4000-8000-000000000001",
+        "username": "serenaholt"
+      },
+      "createdAt": "2026-11-15T11:10:00.493Z"
+    },
+    {
+      "id": 1794740100158777,
+      "text": "sending a little something to say thanks",
+      "fromUser": {
+        "id": 700000000000001,
+        "username": "marcus_tx"
+      },
+      "createdAt": "2026-11-15T10:55:00.158Z"
+    },
+    {
+      "id": 1794739200603777,
+      "text": "told you! so glad you liked it",
+      "fromUser": {
+        "id": "f1c7a5e0-0000-4000-8000-000000000001",
+        "username": "serenaholt"
+      },
+      "createdAt": "2026-11-15T10:40:00.603Z"
+    },
+    {
+      "id": 1794738300048777,
+      "text": "unlocked it, wow. you weren't kidding",
+      "fromUser": {
+        "id": 700000000000001,
+        "username": "marcus_tx"
+      },
+      "createdAt": "2026-11-15T10:25:00.048Z"
+    },
+    {
+      "id": 1794737400493777,
+      "text": "Sunset set from today, just for you",
+      "fromUser": {
+        "id": "f1c7a5e0-0000-4000-8000-000000000001",
+        "username": "serenaholt"
+      },
+      "createdAt": "2026-11-15T10:10:00.493Z"
+    },
+    {
+      "id": 1794736500158777,
+      "text": "that sounds amazing, save some for me?",
+      "fromUser": {
+        "id": 700000000000001,
+        "username": "marcus_tx"
+      },
+      "createdAt": "2026-11-15T09:55:00.158Z"
+    },
+    {
+      "id": 1794735600603777,
+      "text": "shooting a sunset set later, the beach is calling",
+      "fromUser": {
+        "id": "f1c7a5e0-0000-4000-8000-000000000001",
+        "username": "serenaholt"
+      },
+      "createdAt": "2026-11-15T09:40:00.603Z"
+    },
+    {
+      "id": 1794734700048777,
+      "text": "haha fair. what are you up to today?",
+      "fromUser": {
+        "id": 700000000000001,
+        "username": "marcus_tx"
+      },
+      "createdAt": "2026-11-15T09:25:00.048Z"
+    },
+    {
+      "id": 1794733800493777,
+      "text": "morning! aww thank you, coffee first then I'm all yours",
+      "fromUser": {
+        "id": "f1c7a5e0-0000-4000-8000-000000000001",
+        "username": "serenaholt"
+      },
+      "createdAt": "2026-11-15T09:10:00.493Z"
+    },
+    {
+      "id": 1794732900158777,
+      "text": "good morning! just saw your new post, you look amazing",
+      "fromUser": {
+        "id": 700000000000001,
+        "username": "marcus_tx"
+      },
+      "createdAt": "2026-11-15T08:55:00.158Z"
+    }
+  ],
+  "hasMore": false
+}

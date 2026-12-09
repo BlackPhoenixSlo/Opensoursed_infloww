@@ -23,7 +23,7 @@ import { leaveServer, listenNotificationClicks } from "@/lib/webPush";
 import { createIdbPersister, LEGACY_LOCALSTORAGE_KEY, persistQueryClientLazily } from "@/lib/rqPersister";
 import { onScreenRefreshed } from "@/lib/screenBundle";
 import { THREAD_KEEP, trimThread } from "@/lib/threadCache";
-import { STALE_CELL_GEN_EVENT, chatListRetry, type OFMessage } from "@/lib/relay";
+import { STALE_CELL_GEN_EVENT, chatListRetry, queryRetry, type OFMessage } from "@/lib/relay";
 
 // Bump when the persisted cache shape changes, else old snapshots render as garbage.
 const CACHE_BUSTER = "v3.4";
@@ -83,7 +83,7 @@ export default function Providers({ children }: { children: React.ReactNode }) {
           staleTime: 3 * 24 * 60 * 60 * 1000,
           gcTime:    7 * 24 * 60 * 60 * 1000,
           refetchOnWindowFocus: false,
-          retry: 1,
+          retry: queryRetry,
         },
         mutations: {
           retry: 0,

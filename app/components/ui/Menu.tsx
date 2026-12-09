@@ -18,6 +18,7 @@ export type MenuItem = {
   disabled?: boolean;
   title?: string;
   danger?: boolean;
+  grey?: { code: string; onTap: () => void };
 };
 
 export type MenuTriggerProps = {
@@ -137,18 +138,22 @@ export function Menu({
               key={item.key ?? String(item.label)}
               type="button"
               role="menuitem"
-              disabled={item.disabled}
+              disabled={item.disabled && !item.grey}
+              aria-disabled={item.grey ? "true" : undefined}
+              data-oi-reason={item.grey?.code}
               title={item.title}
               onClick={() => {
                 close();
-                item.onClick?.();
+                if (item.grey) item.grey.onTap();
+                else item.onClick?.();
               }}
               className={cn(
                 MENU_ITEM,
-                !item.disabled && "hover:bg-bg-elev-1",
+                !item.disabled && !item.grey && "hover:bg-bg-elev-1",
                 itemClassName,
                 item.danger && "text-err",
-                item.disabled && "text-fg-dim cursor-not-allowed",
+                (item.disabled || item.grey) && "text-fg-dim cursor-not-allowed",
+                item.grey && "opacity-50",
               )}
             >
               {item.label}

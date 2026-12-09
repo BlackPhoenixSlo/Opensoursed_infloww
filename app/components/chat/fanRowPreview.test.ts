@@ -23,6 +23,8 @@ describe("fanRowPreview: the last message", () => {
     ["free media only", { isFree: true, mediaCount: 1 }, "you: 📎 1 media", "📎 free media"],
     ["free text + media: no marker", { text: "pic", isFree: true, mediaCount: 1 }, "you: pic", undefined],
     ["fan's text", { text: "hi", fromUser: { id: 9 } }, "hi", undefined],
+    ["our send was refused", { text: "hey", isFree: true, _sendState: "failed" }, "not sent: hey", undefined],
+    ["our send still pending", { text: "hey", isFree: true, _sendState: "pending" }, "you: hey", undefined],
   ] as const)("%s", (_n, lm, text, title) => {
     const c = chat(lm as Partial<LM>);
     expect(previewText(c)).toBe(text);

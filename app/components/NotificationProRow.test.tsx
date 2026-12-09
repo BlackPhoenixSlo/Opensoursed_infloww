@@ -56,7 +56,7 @@ describe("ProRow", () => {
     expect(relayGet).not.toHaveBeenCalled();
 
     fireEvent.change(line, { target: { value: "h" } });
-    await waitFor(() => expect(chatReads).toHaveBeenCalledWith({ accountId: "a1", fanId: 7 }));
+    await waitFor(() => expect(chatReads).toHaveBeenCalledWith({ accountId: "a1", fanId: 7, enabled: true }));
     expect(screen.getByLabelText("Reply to Ann")).toHaveFocus();
   });
 

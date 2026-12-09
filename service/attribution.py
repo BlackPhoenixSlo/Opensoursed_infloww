@@ -23,7 +23,7 @@ from attribution_pair import (  # noqa: F401
     pair_placeholders,
 )
 from db.engine import get_session
-from db.models import Chat, Message, Transaction
+from db.models import CHAT_REV_BUMP, Chat, Message, Transaction
 
 log = logging.getLogger("of-relay.attribution")
 
@@ -57,12 +57,13 @@ async def _advance_chat_preview(
         )
         .on_conflict_do_update(
             index_elements=["account_id", "fan_id"],
+            # Reply clears unread; the forward-only WHERE keeps the unread of a fan message that landed after our send.
             set_={
                 "last_message_id": int(message_id),
                 "last_message_at": created_at,
                 "last_message_preview": preview,
-                # Reply clears unread; the forward-only WHERE keeps the unread of a fan message that landed after our send.
                 "unread_count": 0,
+                "rev": CHAT_REV_BUMP,
             },
             where=(
                 (Chat.last_message_at.is_(None))
@@ -474,6 +475,7 @@ async def adopt_thread_placeholders(s, *, account_id: str, fan_id: int) -> int:
                     last_message_id=int(real.message_id),
                     last_message_at=real.created_at,
                     last_message_preview=_preview_text(real.body),
+                    rev=CHAT_REV_BUMP,
                 )
             )
             await s.delete(ph)

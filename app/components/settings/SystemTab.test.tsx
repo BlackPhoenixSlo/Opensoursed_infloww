@@ -8,7 +8,7 @@ const notFound = vi.fn(() => {
 });
 vi.mock("next/navigation", () => ({ notFound: () => notFound() }));
 let session: { user: { username: string; is_admin?: boolean } | null; loading: boolean };
-vi.mock("@/contexts/UserContext", () => ({ useUser: () => session }));
+vi.mock("@/contexts/UserContext", () => ({ useUser: () => session, useOptionalUser: () => session }));
 
 const sw = <T extends Record<string, unknown>>(over: T) => ({
   label: "x", effect: "does x", minimum: null, maximum: null, env_raw: null, env_value: null, override: null,
@@ -23,12 +23,16 @@ const ENV = sw({ env: "STYLE_FORCE_OFF", kind: "bool", default: false, fallback:
                  env_raw: "1", env_value: true, source: "env", active: true });
 const ALL = [W7, CAP, ENV];
 let loaded = true;
+let runs: unknown[] = [];
+let jobs: unknown[] = [];
+let roster: unknown[] = [];
 
 const get = vi.fn((path: string) =>
   Promise.resolve(path.startsWith("/admin/system/automations")
     ? { accounts: [], mismatch_count: 0 }
     : path.startsWith("/admin/system/switches") ? { switches: ALL, loaded }
-    : path.startsWith("/admin/system/runs") ? { runs: [], jobs: [] } : { keys: {} }),
+    : path.startsWith("/admin/system/runs") ? { runs, jobs }
+    : path === "/admin/accounts" ? { accounts: roster, active_account_id: null } : { keys: {} }),
 );
 type Body = { value: unknown; admin_password?: string };
 const put = vi.fn((path: string, body: Body) => {
@@ -46,13 +50,16 @@ vi.mock("@/lib/relay", () => ({
 vi.mock("@/components/setup/KeysCard", () => ({ default: () => <p>house keys</p> }));
 vi.mock("@/components/setup/ManagedAgencyKeysCard", () => ({ default: () => <p>agency keys</p> }));
 
-import SystemTab from "@/components/settings/SystemTab";
+import SystemTab, { accountText, runDetail, runReasonText } from "@/components/settings/SystemTab";
 
 beforeEach(() => {
   notFound.mockClear();
   get.mockClear();
   put.mockClear();
   loaded = true;
+  runs = [];
+  jobs = [];
+  roster = [];
 });
 
 const master = (password: string | null = "pw") => {
@@ -161,5 +168,93 @@ describe("SystemTab", () => {
     loaded = false;
     master();
     expect(await screen.findByText(/could not read its saved overrides/)).toBeInTheDocument();
+  });
+});
+
+describe("runDetail", () => {
+  it.each([
+    [{ status: "skipped", stats_json: '{"reason":"native_automation:new_subscriber"}', error_text: null },
+      "native_automation:new_subscriber"],
+    [{ status: "ok", stats_json: '{"reason":"x"}', error_text: null }, ""],
+    [{ status: "error", stats_json: null, error_text: "boom" }, "boom"],
+    [{ status: "skipped", stats_json: "not json", error_text: null }, ""],
+    [{ status: "skipped", stats_json: '{"reason":3}', error_text: null }, ""],
+    [{ status: "skipped", stats_json: "null", error_text: null }, ""],
+  ])("%j → %s", (row, want) => expect(runDetail(row)).toBe(want));
+});
+
+describe("runReasonText", () => {
+  it.each<[string, string | null, string]>([
+    ["native_automation:new_subscriber", "fanvue", 'Skipped: Fanvue\'s own "new subscriber" automation is on and already sends this'],
+    ["native_automation:new_subscriber", null, 'Skipped: the platform\'s own "new subscriber" automation is on and already sends this'],
+    ["native_automation:unknown", "fanvue", "Skipped: couldn't check whether Fanvue's own automation is on"],
+    ["partial:native_automation:new_follower", "fanvue", 'Stopped partway: Skipped: Fanvue\'s own "new follower" automation is on and already sends this'],
+    ["platform_lacks:made_up_thing", "fanvue", "made up thing: not on Fanvue"],
+    ["platform_lacks:made_up_thing", null, "made up thing: not on this platform"],
+    ["not_built:renewal_state", null, "renewal state: not built yet"],
+    ["audience_empty", null, "Audience empty"],
+    ["Proxy refused the connection", null, "Proxy refused the connection"],
+  ])("%s on %s → %s", (code, platform, want) => {
+    const out = runReasonText(code, platform as never);
+    expect(out).toBe(want);
+    if (out !== code) expect(out).not.toMatch(/[a-z]_[a-z]|^\w+:\w/);
+  });
+});
+
+describe("Run log reason", () => {
+  it("shows plain words, keeps the code in data-oi-reason, and stacks a phone line", async () => {
+    runs = [{ id: 1, account_id: "acc-1", kind: "send_welcome", status: "skipped", started_at: "2026-12-05T21:01:38",
+      completed_at: null, stats_json: '{"reason":"native_automation:new_subscriber"}', error_text: null }];
+    master();
+    const shown = await screen.findAllByText('Skipped: the platform\'s own "new subscriber" automation is on and already sends this');
+    expect(shown).toHaveLength(2);
+    for (const el of shown) expect(el).toHaveAttribute("data-oi-reason", "native_automation:new_subscriber");
+    expect(screen.queryByText("native_automation:new_subscriber")).toBeNull();
+    const stacked = screen.getByTestId("run-reason-stacked");
+    expect(stacked.className).toContain("whitespace-normal");
+    expect(stacked.closest("tr")?.className).toContain("md:hidden");
+    const cell = screen.getByTestId("run-reason-cell");
+    expect(cell.className).toContain("whitespace-normal");
+    expect(cell.className).not.toMatch(/(^| )(truncate|whitespace-nowrap)( |$)/);
+    expect(screen.getByRole("columnheader", { name: "Error / reason" }).className).toContain("max-md:hidden");
+  });
+
+  it("a job's Last error wraps in full instead of being cut", async () => {
+    jobs = [{ id: 7, account_id: "acc-1", kind: "send_welcome", status: "failed", run_at: "2026-12-05T21:01:38",
+      attempts: 3, rule_id: null, last_error: "Proxy refused the connection after three attempts on every lane" }];
+    master();
+    const cell = await screen.findByTestId("job-error-cell");
+    expect(cell).toHaveTextContent("Proxy refused the connection after three attempts on every lane");
+    expect(cell.className).toContain("whitespace-normal");
+    expect(cell.className).not.toMatch(/(^| )(truncate|whitespace-nowrap)( |$)/);
+  });
+});
+
+const FV = "00000000-0000-4000-8000-000a00000001";
+
+describe("accountText", () => {
+  it.each<[string, string | null, { id: string; nickname?: string | null; name?: string | null }[] | undefined, string]>([
+    ["no account", null, undefined, "—"],
+    ["nickname wins", FV, [{ id: FV, nickname: "Violet", name: "violet_fv" }], "Violet"],
+    ["platform name next", FV, [{ id: FV, nickname: null, name: "violet_fv" }], "violet_fv"],
+    ["unknown uuid shortens", FV, [], "Creator …00000001"],
+    ["roster not loaded", FV, undefined, "Creator …00000001"],
+    ["OnlyFans id stays", "800000781", [], "800000781"],
+  ])("%s", (_n, id, rows, want) => {
+    expect(accountText(id, rows)).toBe(want);
+  });
+});
+
+describe("Run log Account column", () => {
+  it("names a Fanvue Creator instead of its uuid, keeping the id in the title", async () => {
+    roster = [{ id: FV, nickname: null, name: "Violet", platform: "fanvue", is_active: true, proxy_down: false }];
+    runs = [{ id: 1, account_id: FV, kind: "send_welcome", status: "ok", started_at: null,
+      completed_at: null, stats_json: null, error_text: null }];
+    jobs = [{ id: 7, account_id: FV, kind: "send_welcome", status: "failed", run_at: null,
+      attempts: 3, rule_id: null, last_error: null }];
+    master();
+    await waitFor(() => expect(screen.getAllByText("Violet")).toHaveLength(2));
+    for (const el of screen.getAllByText("Violet")) expect(el).toHaveAttribute("title", FV);
+    expect(screen.queryByText(FV)).toBeNull();
   });
 });

@@ -20,6 +20,7 @@ interface PostCardProps {
   onDelete?: (postId: number) => void;
   deleting?: boolean;
   onEdit?: (post: OFPost) => void;
+  editOff?: string | null;
   onTogglePin?: (post: OFPost) => void;
   pinning?: boolean;
   rank?: number;
@@ -31,6 +32,7 @@ export function PostCard({
   onDelete,
   deleting,
   onEdit,
+  editOff,
   onTogglePin,
   pinning,
   rank,
@@ -79,7 +81,7 @@ export function PostCard({
               </IfButton>
             )}
             {onEdit && (
-              <IfButton variant="link" onClick={() => onEdit(post)}>Edit</IfButton>
+              <IfButton variant="link" onClick={() => onEdit(post)} disabled={!!editOff} title={editOff ?? undefined}>Edit</IfButton>
             )}
             {onDelete && (
               <DeleteControl deleting={!!deleting} onConfirm={() => onDelete(post.id)} />

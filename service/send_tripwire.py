@@ -11,10 +11,10 @@ T = TypeVar("T")
 
 class Budget:
     """One Send claim's wire budget: one attempt, a second only after a full 4xx or a refusal before any tunnel."""
-    __slots__ = ("op_id", "sent", "open", "last", "_check_permit")
+    __slots__ = ("op_id", "digest", "sent", "open", "last", "_check_permit")
 
-    def __init__(self, op_id: str, check_permit: Callable[[], None]):
-        self.op_id = op_id
+    def __init__(self, op_id: str, check_permit: Callable[[], None], digest: str | None = None):
+        self.op_id, self.digest = op_id, digest
         self._check_permit = check_permit
         self.sent = 0
         self.open = True

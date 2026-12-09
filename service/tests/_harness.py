@@ -41,6 +41,7 @@ _HERMETIC_KEYS = ("ANTHROPIC_API_KEY", "HELP_ASSISTANT_ANTHROPIC_KEY")
 for _k in _HERMETIC_KEYS:
     os.environ.setdefault(_k, "")
 os.environ.setdefault("VAPID_KEY_FILE", str(Path(tempfile.gettempdir()) / f"vapid_test_{uuid.uuid4().hex}.pem"))
+os.environ.setdefault("FANVUE_TOKEN_KEY_FILE", str(Path(tempfile.gettempdir()) / f"fanvue_key_test_{uuid.uuid4().hex}"))
 os.environ.setdefault("APNS_CONFIG_FILE", str(Path(tempfile.gettempdir()) / f"apns_test_{uuid.uuid4().hex}.json"))
 
 

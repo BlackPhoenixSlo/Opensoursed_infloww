@@ -36,6 +36,9 @@ import server  # noqa: E402
 _MINE = "8000149"
 _THEIRS = "800000075"
 _NOT_AN_ACCOUNT = "8675309"
+_MINE_UUID = "00000000-0000-4000-8000-0000000000a1"
+_THEIRS_UUID = "00000000-0000-4000-8000-0000000000b2"
+_THEIRS_ALIAS = "1500000000000001"
 
 
 def _sandbox_accounts() -> None:
@@ -46,20 +49,22 @@ def _sandbox_accounts() -> None:
         (account_registry.ACCOUNTS_DIR / aid).mkdir(parents=True)
 
 
-async def _gate(path: str, query: bytes = b"", *, signed_in: bool = True) -> Response:
+async def _gate(path: str, query: bytes = b"", *, signed_in: bool = True,
+                method: str = "GET", handler_status: int = 200,
+                headers: list[tuple[bytes, bytes]] | None = None) -> Response:
     from starlette.requests import Request
 
     request = Request({
-        "type": "http", "method": "GET", "path": path, "raw_path": path.encode(),
-        "query_string": query, "headers": [], "scheme": "http",
+        "type": "http", "method": method, "path": path, "raw_path": path.encode(),
+        "query_string": query, "headers": headers or [], "scheme": "http",
         "server": ("test", 80), "client": ("test", 1),
     })
 
     async def _call_next(_req):
-        return Response("allowed through", status_code=200)
+        return Response("allowed through", status_code=handler_status)
 
     token = auth._request_user.set(
-        auth.AuthedUser(id_="u1", username="friend", account_ids=frozenset({_MINE}))
+        auth.AuthedUser(id_="u1", username="friend", account_ids=frozenset({_MINE, _MINE_UUID}))
         if signed_in else None
     )
     try:
@@ -300,7 +305,91 @@ async def main() -> None:
     assert res.status_code == 200, \
         f"case15: the gate 401'd a signed-in owner: {res.status_code}"
 
+    for aid in (_MINE_UUID, _THEIRS_UUID, _THEIRS_ALIAS):
+        (account_registry.ACCOUNTS_DIR / aid).mkdir()
+
+    for method in ("GET", "DELETE"):
+        for theirs in (_THEIRS_UUID, _THEIRS_UUID.upper()):
+            for path in (f"/admin/vault/{theirs}/items", f"/admin/accounts/{theirs}"):
+                res = await _gate(path, method=method)
+                assert res.status_code == 403, \
+                    f"case16: foreign Creator UUID {method} {path} was allowed: {res.status_code}"
+        for mine in (_MINE_UUID, _MINE_UUID.upper()):
+            res = await _gate(f"/admin/accounts/{mine}", method=method)
+            assert res.status_code == 200, \
+                f"case17: own Creator UUID {method} {mine} was blocked: {res.status_code}"
+
+    for bad in (_THEIRS_UUID.upper(), "{" + _THEIRS_UUID + "}"):
+        def _no_disk(self, *a, **kw):
+            raise AssertionError(f"case18: {bad!r} touched disk at {self}")
+
+        with patch.object(Path, "stat", _no_disk):
+            try:
+                account_registry.account_dir(bad)
+            except account_registry.NotAnAccountId:
+                pass
+            else:
+                raise AssertionError(f"case18: non-canonical UUID {bad!r} named an account dir")
+            assert account_registry.is_account(bad) is False, \
+                f"case18: non-canonical UUID {bad!r} resolved to an account"
+
+    for method in ("GET", "DELETE"):
+        res = await _gate(f"/api/of/v2/chats/{_THEIRS_UUID}", method=method, handler_status=501)
+        assert res.status_code == 403, \
+            f"case19: a foreign UUID {method} reached the Platform check: {res.status_code}"
+
+    res = await _gate(f"/api/of/v2/chats/{_THEIRS_ALIAS}/messages")
+    assert res.status_code == 200, \
+        f"case20: a 16-digit Id alias was treated as an account id: {res.status_code}"
+
+    for theirs in (_THEIRS_UUID, _THEIRS_UUID.upper()):
+        res = await _gate("/admin/of-tracking-links", urlencode({"account_id": theirs}).encode())
+        assert res.status_code == 403, \
+            f"case16b: foreign Creator UUID {theirs} via ?account_id= was allowed: {res.status_code}"
+    res = await _gate("/admin/of-tracking-links", urlencode({"account_id": _MINE_UUID.upper()}).encode())
+    assert res.status_code == 200, f"case17b: own upper-case UUID via ?account_id= was blocked: {res.status_code}"
+
+    for header in (_THEIRS_UUID, _THEIRS_UUID.upper(), _THEIRS, f"{_MINE_UUID},{_THEIRS_UUID}"):
+        res = await _gate("/api/of/v2/chats", method="POST", handler_status=409,
+                          headers=[(b"x-account-id", header.encode())])
+        assert res.status_code == 403, \
+            f"case21: foreign Creator {header!r} via X-Account-Id was allowed: {res.status_code}"
+    for header in (_MINE_UUID, _MINE_UUID.upper(), _MINE):
+        res = await _gate("/api/of/v2/chats", method="POST", headers=[(b"x-account-id", header.encode())])
+        assert res.status_code == 200, \
+            f"case21: own Creator {header!r} via X-Account-Id was blocked: {res.status_code}"
+
+    await _live_app_cases()
+
     print("[account_isolation_gate] all cases passed")
+
+
+async def _live_app_cases() -> None:
+    import _harness
+    import account_health
+
+    user = auth.AuthedUser(id_="u1", username="friend", account_ids=frozenset({_MINE, _MINE_UUID}))
+
+    async def _deactivated(_aid):
+        return True
+
+    client = _harness.make_client()
+    with (patch.object(server, "_get_request_user", lambda: user),
+          patch.object(account_health, "is_deactivated", _deactivated)):
+        res = client.post("/api/of/v2/chats/1/messages", json={"text": "x"},
+                          headers={"X-Account-Id": _THEIRS_UUID.upper()})
+        assert res.status_code == 403, \
+            f"case22: live app told a stranger a foreign Creator is deactivated: {res.status_code} {res.text}"
+        res = client.post("/api/of/v2/chats/1/messages", json={"text": "x"},
+                          headers={"X-Account-Id": _MINE_UUID})
+        assert res.status_code == 409, \
+            f"case22: live app skipped the write guard for an own Creator: {res.status_code} {res.text}"
+        res = client.get("/admin/of-tracking-links", params={"account_id": _THEIRS_UUID.upper()})
+        assert res.status_code == 403, \
+            f"case23: live app let a foreign Creator UUID through ?account_id=: {res.status_code} {res.text}"
+        res = client.get("/admin/of-tracking-links", params={"account_id": f"{_MINE_UUID},{_THEIRS_UUID.upper()}"})
+        assert res.status_code == 403, \
+            f"case23: live app let a foreign Creator UUID through a comma ?account_id= list: {res.status_code} {res.text}"
 
 
 if __name__ == "__main__":

@@ -7,6 +7,9 @@ import {
 } from "@/components/compose/payloadRules";
 import { SYSTEM_AUDIENCES } from "@/components/audience/fanLists";
 import type { Payload } from "@/lib/rulePayload";
+import type { Capability } from "@/lib/platform";
+
+export const KIND_CAP: Record<Kind, Capability> = { auto_posts: "posts", mass_premade: "ready_made_mass" };
 
 export const KIND_COPY: Record<Kind, {
   title: string;

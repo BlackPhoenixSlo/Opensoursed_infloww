@@ -259,6 +259,7 @@ async def case_fansly_pump_builds_the_backend_live_connection():
 def _third_backend(drops: list):
     mod = types.ModuleType("third_backend")
     mod.drop = lambda aid=None: drops.append(("third", aid))
+    mod.Shim = type("ThirdShim", (), {})
     return platforms.Platform("third", "Third", "third_session.json", mod, frozenset(), "remote_login_third")
 
 
@@ -451,7 +452,8 @@ def _one_flag_platform(key: str, lacks, client: _ProbeClient, *, free_follow: bo
     mod = types.ModuleType(f"{key}_backend")
     mod.APIError = type("APIError", (Exception,), {})
     mod.check_sendable = lambda **kw: None
-    mod.Shim = type("Shim", (), {"send_refusal": staticmethod(lambda asked: None)})
+    mod.Shim = type("Shim", (), {"send_refusal": staticmethod(lambda asked: None),
+                                 "send_message": lambda self, *a, **k: None})
     mod.get_client = lambda aid: client
     mod.drop = lambda aid=None: None
     return platforms.Platform(key, key.title(), f"{key}_session.json", mod, frozenset(lacks),
@@ -488,7 +490,7 @@ async def _wall_media_on(client: _ProbeClient) -> bool:
     _login()
     r = http.get("/admin/vault/wall-media", params={"account_id": AID, "force": "true"},
                  headers={"X-Account-Id": AID})
-    if r.status_code == 500:
+    if r.status_code in (500, 501):
         assert client.calls == [], client.calls
         return False
     assert r.status_code == 200 and client.calls == ["user_posts"], (r.status_code, r.text, client.calls)

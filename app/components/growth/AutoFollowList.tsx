@@ -11,6 +11,7 @@ import {
   countActiveFilters, type IfOption,
 } from "@/components/ui/infloww";
 import { AccountAvatarPicture } from "@/components/ui/AccountAvatarPicture";
+import { NotWiredNote, useGreyTap } from "@/components/chat/NotWired";
 import { errMsg } from "@/components/growth/_bits";
 import { PIN_SHADOW } from "@/components/growth/LinksListFrame";
 import {
@@ -19,6 +20,7 @@ import {
 } from "@/hooks/useAutoFollowList";
 import { useAccounts, useActiveAccounts } from "@/hooks/useAccounts";
 import { type AccountMeta } from "@/lib/relay";
+import { accountPresentation } from "@/lib/capabilityPresentation";
 import { cn } from "@/lib/utils";
 import { onPopoutClick } from "@/lib/nav";
 import { fmtAgo, fmtCents } from "@/lib/format";
@@ -102,7 +104,7 @@ export default function AutoFollowList({ accounts, accountsLoading = false }: {
   }
 
   return (
-    <div className="space-y-4 p-4">
+    <div className="space-y-4 p-4 md:pb-24">
       <p className="hidden text-[14px] text-fg-dim md:block">Automatically follow fans whose subscriptions have expired</p>
       <div className="flex flex-wrap items-center gap-1 rounded-lg bg-[#b8981a15] px-3 py-2 text-[12px] text-[#b8991a]">
         <StickyNote aria-hidden className="h-4 w-4 shrink-0" />
@@ -154,10 +156,13 @@ export default function AutoFollowList({ accounts, accountsLoading = false }: {
             {rows.map(({ account, s }) => {
               const on = !!s?.on;
               const label = account.nickname || account.id;
+              const follow = accountPresentation(account, "follow");
+              const gap = follow.mode === "show" ? null : follow.reason;
               return (
-                <tr key={account.id} data-testid={`af-row-${account.id}`}
-                  className={cn(IF_TABLE.row, "cursor-pointer hover:bg-bg-elev-2")}
-                  onClick={() => setDetails(account.id)}>
+                <tr key={account.id} data-testid={`af-row-${account.id}`} title={gap ?? undefined}
+                  aria-disabled={gap && !on ? true : undefined}
+                  className={cn(IF_TABLE.row, gap ? "cursor-not-allowed text-fg-dim" : "cursor-pointer hover:bg-bg-elev-2")}
+                  onClick={gap ? undefined : () => setDetails(account.id)}>
                   <td className={IF_TABLE.td}>
                     <span className="flex items-center gap-2">
                       <span className="relative block size-8 shrink-0 overflow-hidden rounded-full">
@@ -175,7 +180,7 @@ export default function AutoFollowList({ accounts, accountsLoading = false }: {
                     <LastFollowed iso={s?.last_followed_at ?? null} />
                   </td>
                   <td className={cn(IF_TABLE.td, PIN_SHADOW, "sticky right-0 bg-bg")} onClick={(e) => e.stopPropagation()}>
-                    <IfSwitch aria-label={`Auto-follow ${label}`} checked={on}
+                    <RowSwitch label={label} on={on} offReason={gap && !on ? gap : undefined}
                       disabled={sw.isPending || stats.isLoading}
                       onChange={(enable) => sw.mutate({ accountId: account.id, enable })} />
                   </td>
@@ -186,6 +191,22 @@ export default function AutoFollowList({ accounts, accountsLoading = false }: {
         </table>
       </div>
     </div>
+  );
+}
+
+function RowSwitch({ label, on, offReason, disabled, onChange }: {
+  label: string;
+  on: boolean;
+  offReason?: string;
+  disabled: boolean;
+  onChange: (enable: boolean) => void;
+}) {
+  const tap = useGreyTap(offReason);
+  return (
+    <span className="relative inline-flex">
+      <IfSwitch aria-label={`Auto-follow ${label}`} checked={on} disabled={disabled} grey={tap.props} onChange={onChange} />
+      <NotWiredNote open={tap.open} className="right-full top-1/2 mr-2 -translate-y-1/2">{offReason}</NotWiredNote>
+    </span>
   );
 }
 

@@ -653,11 +653,17 @@ describe("the Create message pop-up's Automated messages section (ticket 42)", (
     expect(screen.getByRole("dialog", { name: title })).toHaveAttribute("data-account", B.id);
   });
 
-  it("hides all broadcast cards on a Fansly Creator's page", async () => {
+  it("greys OF mass message with the reason and drops Priority and online on a Fansly Creator's page", async () => {
     await mount("/growth/smart-messages", { fanslyB: true });
     await pickCreator(B.nickname);
     await openPopUp();
-    expect(within(popUp()).queryByRole("button", { name: /mass message|Message online fans/i })).toBeNull();
+    const card = within(popUp()).getByRole("button", { name: /OF mass message/ });
+    expect(card).toBeDisabled();
+    expect(card).toHaveAttribute("title", "Not yet checked on Fansly");
+    expect(within(popUp()).queryByRole("button", { name: /Priority mass message|Message online fans/i })).toBeNull();
+    const calls = relayCalls();
+    await act(async () => { fireEvent.click(card); });
+    expect(relayCalls()).toEqual(calls);
     expect(nextButton()).toBeDisabled();
   });
 
