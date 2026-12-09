@@ -583,4 +583,50 @@ def case_bad_later_campaigns_page_is_unavailable_not_partial():
     assert d["of_available"] is False and d["links"] == [], d
 
 
+class _Resp429:
+    status_code = 429
+    headers: dict = {}
+    def __init__(self, text): self.text = text
+
+
+def _throttle_page2(f, text):
+    real, hit = f.tracking_links, []
+    def flaky(**kw):
+        if kw["offset"] and not hit:
+            hit.append(1)
+            from of_client import OFAPIError
+            raise OFAPIError("429", response=_Resp429(text))
+        return real(**kw)
+    f.tracking_links = flaky
+
+
+def case_list_retries_once_when_of_asks_to_wait_a_second():
+    f = _use(FakeOF(page_cap=10))
+    for i in range(13):
+        f.seed(name=f"L{i}")
+    _throttle_page2(f, '{"error":{"message":"Too many requests. Please allow 1 seconds."}}')
+    slept, real_sleep = [], of_tracking_api.time.sleep
+    of_tracking_api.time.sleep = slept.append
+    try:
+        d = _list()
+    finally:
+        of_tracking_api.time.sleep = real_sleep
+    assert d["of_available"] is True and len(d["links"]) == 13, d
+    assert slept == [1.0], slept
+
+
+def case_list_long_of_wait_still_fails_fast():
+    f = _use(FakeOF(page_cap=10))
+    for i in range(13):
+        f.seed(name=f"L{i}")
+    _throttle_page2(f, '{"error":{"message":"Too many requests. Please allow 30 seconds."}}')
+    slept, real_sleep = [], of_tracking_api.time.sleep
+    of_tracking_api.time.sleep = slept.append
+    try:
+        d = _list()
+    finally:
+        of_tracking_api.time.sleep = real_sleep
+    assert d["of_available"] is False and slept == [], (d, slept)
+
+
 _harness.run()

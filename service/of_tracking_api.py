@@ -65,6 +65,20 @@ async def _client_and_username(account_id: str):
 # /campaigns pages ({list, hasMore}); a bare read returns only the first page.
 _PAGE = 100
 _MAX_PAGES = 50
+_LIST_RETRY_MAX_S = 3.0
+
+
+# The list and earnings routes read these pages at the same moment; OF answers page 2 "allow 1 seconds".
+def _list_page(client, offset: int):
+    read = lambda: client.tracking_links(limit=_PAGE, offset=offset, with_deleted=True)
+    try:
+        return read()
+    except Exception as e:
+        wait = of_pacing.retry_after(e)
+        if wait is None or wait > _LIST_RETRY_MAX_S:
+            raise
+        time.sleep(wait)
+        return read()
 
 
 def _read_all(client) -> list[dict] | None:
@@ -72,7 +86,7 @@ def _read_all(client) -> list[dict] | None:
     seen: set = set()
     offset = 0
     for _ in range(_MAX_PAGES):
-        raw = client.tracking_links(limit=_PAGE, offset=offset, with_deleted=True)
+        raw = _list_page(client, offset)
         rows = raw.get("list", raw) if isinstance(raw, dict) else raw
         if not isinstance(rows, list):
             return None
