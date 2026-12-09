@@ -6,7 +6,7 @@ import { useQuery, useQueryClient, type Query, type QueryClient } from "@tanstac
 
 import { useAccountCan } from "@/hooks/useAccountRow";
 import { relay, type OFUserMini } from "@/lib/relay";
-import { type FanId } from "@/lib/fanId";
+import { fanIdFromParam, type FanId } from "@/lib/fanId";
 import type { DiscountFan } from "@/lib/fanDiscount";
 
 export const OF_USER_STALE_MS = 5 * 60_000;
@@ -102,8 +102,9 @@ interface UserListResp { [id: string]: OFUserMini & {
   avatarThumbs?: { c50?: string; c144?: string };
 } }
 
+// Privacy ids arrive as "10000001" from the shim and 10000001 from the relay: one key per fan.
 export function ofUserNameKey(accountId: string, fanId: FanId) {
-  return ["of-user", accountId, fanId];
+  return ["of-user", accountId, fanIdFromParam(String(fanId)) ?? fanId];
 }
 
 export function mergeOFUserName(

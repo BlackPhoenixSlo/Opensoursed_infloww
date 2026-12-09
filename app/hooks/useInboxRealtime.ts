@@ -25,9 +25,9 @@ import { evictMessage, insertByCreatedAt, insertMsg, tombstoneMessage, toUtcIso 
 interface ChatMessagePayload {
   id: number;
   text?: string;
-  fromUser?: { id: number; name?: string; username?: string; avatar?: string; displayName?: string | null };
-  toUser?: { id: number };
-  chatUserId?: number;
+  fromUser?: { id: FanId; name?: string; username?: string; avatar?: string; displayName?: string | null };
+  toUser?: { id: FanId };
+  chatUserId?: FanId;
   isFromQueue?: boolean;
   createdAt?: string;
   mediaCount?: number;
@@ -50,7 +50,12 @@ export interface ChatTarget {
   fanId: FanId;
   isOutbound: boolean;
   msg: ChatMessagePayload;
-  fromId: number;
+  fromId: FanId;
+}
+
+function creatorIdOf(accountId: string): FanId {
+  const n = Number(accountId);
+  return Number.isSafeInteger(n) && String(n) === accountId ? n : accountId;
 }
 
 export function resolveChatTarget(e: ChatMessageEvent): ChatTarget | null {
@@ -59,15 +64,13 @@ export function resolveChatTarget(e: ChatMessageEvent): ChatTarget | null {
   if (!accountId || !msg) return null;
   if (!msg.fromUser) {
     const fanId = msg.chatUserId;
-    // Only the Creator's own account id is numeric here; fan ids stay opaque (a Fansly snowflake truncates through Number).
-    const fromId = Number(accountId);
-    if (msg.isFromQueue || !isValidFanId(fanId) || !Number.isSafeInteger(fromId)) return null;
+    if (msg.isFromQueue || !isValidFanId(fanId)) return null;
+    const fromId = creatorIdOf(accountId);
     return { accountId, fanId, isOutbound: true, msg: { ...msg, fromUser: { id: fromId } }, fromId };
   }
-  const fromUser = msg.fromUser;
-  const fromId = fromUser.id;
-  if (!isValidFanId(fromId)) return null;
+  const fromId = msg.fromUser.id;
   const isOutbound = sameUserId(fromId, accountId);
+  if (!isOutbound && !isValidFanId(fromId)) return null;
   const fanId = isOutbound ? (e.__fan_id ?? msg.toUser?.id ?? null) : fromId;
   if (!isValidFanId(fanId)) return null;
   return { accountId, fanId, isOutbound, msg, fromId };

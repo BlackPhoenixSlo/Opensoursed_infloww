@@ -13,8 +13,9 @@ import { MP } from "@/lib/messagesPro";
 import { cellFailure, creatorList } from "@/lib/cellWrites";
 import { cn } from "@/lib/utils";
 import { useInflowwPalette } from "./InflowwPalette";
+import { InboxSegments } from "./InboxSegments";
 import {
-  allowedGroups, buildEdits, chatterGroupOf, fanGroupOf, GROUP_COUNTS, initialForm, scopeChatters, shownGroupCount,
+  buildEdits, fanGroupOf, GROUP_COUNTS, homeGroupOf, initialForm, lockedChatters, pinnedFans, shownGroupCount,
   splitInboxFormReducer, widestGroupCount, type Stored,
 } from "./splitInboxForm";
 
@@ -97,15 +98,19 @@ function SplitInboxForm({
   const nameOf = (id: string) => accounts.find((a) => a.id === id)?.nickname || undefined;
   const { rows: roster } = useRoster({ includeDisabled: false });
   const accountIds = useMemo(() => [...stored.keys()], [stored]);
-  const chatters = useMemo(() => scopeChatters(roster, accountIds), [roster, accountIds]);
+  const [search, setSearch] = useState("");
   const headingId = useId();
   const reassignId = useId();
   const model = scope === "model" ? stored.get(accountIds[0]) : undefined;
   const groupCount = shownGroupCount(form, stored);
   const widest = widestGroupCount(form, stored);
-  const groups = GROUP_COUNTS.slice(0, widest);
+  const pinned = model ? pinnedFans(form, model) : [];
+  const needle = search.trim().toLowerCase();
+  const shownFans = fans.filter((f) => f.accountId === accountIds[0] && (!needle || f.name.toLowerCase().includes(needle)));
+  const locks = lockedChatters(form, stored);
+  const chatterName = (id: string) => roster.find((e) => String(e.chatter_id) === id)?.display_name || id;
   const submit = () => {
-    const edits = buildEdits(form, accountIds, scope);
+    const edits = buildEdits(form, accountIds, scope, model);
     if (edits) {
       save.mutate(edits, {
         onSuccess: onClose,
@@ -135,32 +140,52 @@ function SplitInboxForm({
       </section>
       {model && widest > 1 && (
         <section aria-labelledby={reassignId} className="mt-4 flex flex-col gap-2">
-          <h3 id={reassignId} className="text-sm font-medium">Reassign fans to different groups</h3>
+          <div className="flex items-center justify-between gap-3">
+            <h3 id={reassignId} className="text-sm font-medium">Reassign fans to different groups</h3>
+            {pinned.length > 0 && (
+              <IfButton
+                variant="link"
+                onClick={() => dispatch({ type: "resetFans", stored: Object.keys(model.assignments) })}
+                disabled={save.isPending}
+              >
+                Reset {pinned.length} moved {pinned.length === 1 ? "fan" : "fans"}
+              </IfButton>
+            )}
+          </div>
+          <input
+            type="search"
+            aria-label="Search fans"
+            placeholder="Search fans"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            className={SELECT_CLASS}
+          />
           <ul className="max-h-64 overflow-y-auto flex flex-col gap-2">
-            {fans.filter((f) => f.accountId === accountIds[0]).map((f) => (
-              <li key={String(f.id)} className="flex items-center justify-between gap-3">
-                <span className="min-w-0 truncate text-sm">{f.name}</span>
-                <select
-                  aria-label={f.name}
-                  value={fanGroupOf(form, model, f.id)}
-                  onChange={(e) => dispatch({ type: "moveFan", fanId: String(f.id), group: Number(e.target.value) })}
-                  disabled={save.isPending}
-                  className={SELECT_CLASS}
-                >
-                  {groups.map((n) => <option key={n} value={n}>Inbox {n}</option>)}
-                </select>
-              </li>
-            ))}
+            {shownFans.map((f) => {
+              const current = fanGroupOf(form, model, f.id);
+              return (
+                <li key={String(f.id)} className="flex items-center justify-between gap-3">
+                  <span className="flex min-w-0 items-center gap-1.5 text-sm">
+                    <span className="truncate">{f.name}</span>
+                    {current !== homeGroupOf(form, model, f.id) && (
+                      <span role="img" aria-label="moved" title="Moved from its default inbox" className="size-1.5 shrink-0 rounded-full bg-accent" />
+                    )}
+                  </span>
+                  <InboxSegments
+                    label={f.name} value={current} groups={widest} disabled={save.isPending}
+                    onPick={(g) => { if (g != null) dispatch({ type: "moveFan", fanId: String(f.id), group: g }); }}
+                  />
+                </li>
+              );
+            })}
           </ul>
         </section>
       )}
-      {widest > 1 && (
-        <ChatterGroupsSection
-          rows={chatters.map((c) => ({
-            ...c, value: chatterGroupOf(form, stored, c), groups: allowedGroups(form, stored, c),
-          }))}
+      {locks.length > 0 && (
+        <LockedChatters
+          rows={locks.map((l) => ({ ...l, name: chatterName(l.id) }))}
           disabled={save.isPending}
-          onBind={(chatterId, group) => dispatch({ type: "bindChatter", chatterId, group })}
+          onRemove={(chatterId) => dispatch({ type: "unbindChatter", chatterId })}
         />
       )}
       {save.error instanceof SplitInboxWriteError ? (
@@ -188,31 +213,23 @@ function SplitInboxForm({
   );
 }
 
-function ChatterGroupsSection({ rows, disabled, onBind }: {
-  rows: readonly { id: string; name: string; value: number | null | "mixed"; groups: readonly number[] }[];
+function LockedChatters({ rows, disabled, onRemove }: {
+  rows: readonly { id: string; name: string; group: number | "mixed" }[];
   disabled: boolean;
-  onBind: (id: string, group: number | null) => void;
+  onRemove: (id: string) => void;
 }) {
   const headingId = useId();
-  if (!rows.length) return null;
   return (
     <section aria-labelledby={headingId} className="mt-4 flex flex-col gap-2">
-      <h3 id={headingId} className="text-sm font-medium">Chatters</h3>
+      <h3 id={headingId} className="text-sm font-medium">Locked chatters</h3>
       <ul className="max-h-48 overflow-y-auto flex flex-col gap-2">
-        {rows.map(({ id, name, value, groups }) => (
+        {rows.map(({ id, name, group }) => (
           <li key={id} className="flex items-center justify-between gap-3">
             <span className="min-w-0 truncate text-sm">{name}</span>
-            <select
-              aria-label={name}
-              value={value ?? ""}
-              onChange={(e) => onBind(id, e.target.value === "" ? null : Number(e.target.value))}
-              disabled={disabled}
-              className={SELECT_CLASS}
-            >
-              <option value="">All</option>
-              {value === "mixed" && <option value="mixed" disabled>Mixed</option>}
-              {groups.map((n) => <option key={n} value={n}>Inbox {n}</option>)}
-            </select>
+            <span className="flex shrink-0 items-center gap-2 text-sm text-fg-dim">
+              {group === "mixed" ? "Mixed" : `Inbox ${group}`}
+              <IfButton onClick={() => onRemove(id)} disabled={disabled} aria-label={`Remove lock for ${name}`}>Remove</IfButton>
+            </span>
           </li>
         ))}
       </ul>

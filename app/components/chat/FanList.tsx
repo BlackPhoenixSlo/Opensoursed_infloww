@@ -365,14 +365,14 @@ export function FanList({
   // Owe reply and a group narrow the loaded rows client-side, so each pages
   // on until OWE_REPLY_TARGET rows match, OWE_REPLY_SCAN_CAP rows are
   // scanned, the remaining Creators are exhausted, or the query errors.
-  const fillActive = oweReplyActive || inbox.group != null;
+  const fillActive = oweReplyActive || inbox.inGroup != null;
   const scanCapped = q.scanned >= OWE_REPLY_SCAN_CAP ||
     (q.pages?.length ?? 0) >= Math.ceil(OWE_REPLY_SCAN_CAP / CHATS_PAGE);
   const fillDone = !fillActive || rows.length >= OWE_REPLY_TARGET || scanCapped || !q.hasMore || q.isError;
   // The fill has finished its bounded walk: no other loader pages past it.
   const fillExhausted = fillActive && fillDone;
   // A group still filling is not an empty group.
-  const groupFilling = inbox.group != null && !fillDone;
+  const groupFilling = inbox.inGroup != null && !fillDone;
 
   // True only when we're rendering local-DB seed in place of real data.
   // Used to (a) display seed rows in the list, and (b) prevent Work
@@ -764,8 +764,13 @@ export function FanList({
           showInboxSelector={shownCreators.length > 0 || (!chatterOnly && splitTargets.length > 0)}
           groupCount={inbox.groupCount}
           group={inbox.group}
+          groupCustom={inbox.custom}
           groupLocked={inbox.locked}
           onGroupChange={inbox.setGroup}
+          inboxModels={shownCreators.length > 1
+            ? inbox.models.map((m) => ({ ...m, name: accountById.get(m.accountId)?.nickname || m.accountId }))
+            : null}
+          onModelGroupChange={inbox.setModelGroup}
           onOpenSplitInbox={chatterOnly ? null : () => setSplitInboxOpen(true)}
           fetching={q.isFetching}
           onRefresh={refreshInbox}

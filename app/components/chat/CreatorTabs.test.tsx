@@ -179,6 +179,7 @@ describe("CreatorTabs", () => {
 
     expect(strip().getAllByRole("tab")).toEqual([zed, amy, max]);
     expectDomOrder([zed, amy, max]);
+    expectDomOrder([screen.getByRole("button", { name: "Add a Creator" }), screen.getByRole("button", { name: "Sort creator tabs" }), zed]);
     expect(strip().queryByRole("tab", { name: /Nia Creator/ })).toBeNull();
     // The avatar falls back to the Creator's first two letters, as the Clone's.
     expect(within(zed).getByText("ZE")).toBeInTheDocument();

@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import type { QueryClient } from "@tanstack/react-query";
 
 import { relay } from "@/lib/relay";
-import { isValidFanId, type FanId } from "@/lib/fanId";
+import { isValidFanId, sameUserId, type FanId } from "@/lib/fanId";
 import type { NotificationUser } from "@/lib/moneyRailStorage";
 import { mergeOFUserName, ofUserNameKey, type OFUserName } from "@/hooks/useOFUser";
 import { findFanChatRow, toUtcIso, type ChatTarget } from "@/hooks/useInboxRealtime";
@@ -132,13 +132,34 @@ export function knownFanUser(
   };
 }
 
+function withFanTab(href: string | null, name: string): string | null {
+  if (!href) return href;
+  const u = new URL(href, "http://link.invalid");
+  u.searchParams.set(FAN_TAB_PARAM, name);
+  return u.pathname + u.search;
+}
+
 export function namedArrival(qc: QueryClient, a: Arrival): Arrival {
   if (a.user.id == null) return a;
   const user = knownFanUser(qc, a.accountId, a.user.id, a.user);
-  if (!a.href || !user.name || user.name === a.user.name) return { ...a, user };
-  const u = new URL(a.href, "http://link.invalid");
-  u.searchParams.set(FAN_TAB_PARAM, user.name);
-  return { ...a, user, href: u.pathname + u.search };
+  if (!user.name || user.name === a.user.name) return { ...a, user };
+  return { ...a, user, href: withFanTab(a.href, user.name) };
+}
+
+export function nameLateToasts(qc: QueryClient): () => void {
+  return qc.getQueryCache().subscribe((e) => {
+    const [head, aid, fanId] = e.query.queryKey;
+    if (e.type !== "updated" || head !== "of-user" || e.query.queryKey.length !== 3 || typeof aid !== "string") return;
+    const nameless = currentToasts.filter((t) =>
+      !t.user?.name && t.user?.id != null && t.accountId === aid && sameUserId(t.user.id, fanId as FanId));
+    if (!nameless.length) return;
+    queueMicrotask(() => {
+      for (const t of nameless) {
+        const user = knownFanUser(qc, aid, t.user!.id!, t.user!);
+        if (user.name) patchToast(aid, t.id, { user, href: withFanTab(t.href, user.name) });
+      }
+    });
+  });
 }
 
 const resolvedIdByUsername = new Map<string, FanId>();

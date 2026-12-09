@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useMemo, useSyncExternalStore, type ReactNode } from "react";
 
 import { useScope, type Scope } from "@/contexts/ScopeContext";
 import { useAccounts, useUngroupedPlatformAccounts } from "@/hooks/useAccounts";
@@ -29,11 +29,7 @@ export function ModelGroupProvider({ children }: { children: ReactNode }) {
   const saved = activeModelGroup(store);
   const roster = useUngroupedPlatformAccounts(true);
   const rosterPending = useAccounts().isPending;
-  const [revealed, setRevealed] = useState<{ storageKey: string | null; groupId: string } | null>(null);
   const { scope, setScope } = useScope();
-  useEffect(() => {
-    if (scope.kind === "model") setRevealed(null);
-  }, [scope.kind]);
 
   const update = useCallback((change: (prev: ModelGroups) => ModelGroups) => {
     if (storageKey === null) return;
@@ -43,7 +39,6 @@ export function ModelGroupProvider({ children }: { children: ReactNode }) {
   }, [storageKey]);
 
   const activate = useCallback((group: ModelGroup | null) => {
-    setRevealed(null);
     if (!fits(group, scope)) setScope({ kind: "all" });
   }, [scope, setScope]);
 
@@ -62,16 +57,7 @@ export function ModelGroupProvider({ children }: { children: ReactNode }) {
   }, [activate, update]);
   const remove = useCallback((id: string) => update((s) => withoutModelGroup(s, id)), [update]);
 
-  const reveal = useCallback((accountId: string) => {
-    if (desktop && scope.kind === "all" && saved && !fits(saved, { kind: "model", accountId })) {
-      setRevealed({ storageKey, groupId: saved.id });
-    }
-  }, [desktop, scope.kind, saved, storageKey]);
-
-  const active = desktop && saved
-    && !(revealed?.storageKey === storageKey && revealed.groupId === saved.id)
-    && fits(saved, scope)
-    ? saved : null;
+  const active = desktop && saved && fits(saved, scope) ? saved : null;
   const savedIds = useMemo(() => active ? new Set(active.accountIds) : null, [active]);
   const ids = useMemo(() => savedIds === null || rosterPending
     ? savedIds
@@ -80,8 +66,8 @@ export function ModelGroupProvider({ children }: { children: ReactNode }) {
   const includes = useMemo(() => ids === null ? everyCreator : (id: string) => id === scopedId || ids.has(id), [ids, scopedId]);
   const empty = !rosterPending && ids?.size === 0;
   const handle = useMemo<ModelGroupsHandle>(() => ({
-    groups: store.groups, active, roster, rosterPending, empty, includes, ready: storageKey !== null, pick, save, remove, reveal,
-  }), [store, active, roster, rosterPending, empty, includes, storageKey, pick, save, remove, reveal]);
+    groups: store.groups, active, roster, rosterPending, empty, includes, ready: storageKey !== null, pick, save, remove,
+  }), [store, active, roster, rosterPending, empty, includes, storageKey, pick, save, remove]);
 
   return <ModelGroupsContext.Provider value={handle}>{children}</ModelGroupsContext.Provider>;
 }

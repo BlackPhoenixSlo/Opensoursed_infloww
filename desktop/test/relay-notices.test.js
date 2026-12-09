@@ -2,7 +2,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { DEFAULT_SETTINGS, parseSettings, shouldPing, noticesFor, SeenKeys } = require("../lib/relay-notices");
+const { DEFAULT_SETTINGS, parseSettings, shouldPing, noticesFor, freshDm, SeenKeys } = require("../lib/relay-notices");
 
 const path = require("node:path");
 const fs = require("node:fs");
@@ -61,4 +61,25 @@ test("seen keys dedupe and stay bounded", () => {
   seen.claim("b");
   seen.claim("c");
   assert.equal(seen.claim("a"), true);
+});
+
+test("freshDm: DM alerts and badge only within 5 min of the source time; missing = stale", () => {
+  const now = Date.parse("2026-12-09T12:00:00Z");
+  const dm = (createdAt) => ({ __account_id: 1, api2_chat_message: { id: 1, createdAt } });
+  const rows = [
+    ["zoned now", dm("2026-12-09T12:00:00Z"), true],
+    ["zone-less UTC 4 min old", dm("2026-12-09 11:56:00.123456"), true],
+    ["offset zone 4 min old", dm("2026-12-09T13:56:00+02:00"), true],
+    ["6 min old", dm("2026-12-09T11:54:00Z"), false],
+    ["years old", dm("2021-03-01T10:00:00Z"), false],
+    ["6 min ahead", dm("2026-12-09T12:06:00Z"), false],
+    ["missing", dm(undefined), false],
+    ["blank", dm("  "), false],
+    ["garbage", dm("not a date"), false],
+    ["number", dm(now), false],
+    ["no message", { __account_id: 1 }, false],
+  ];
+  for (const [name, env, want] of rows) assert.equal(freshDm("api2_chat_message", env, now), want, name);
+  assert.equal(freshDm("purchase_notified", { purchase_notified: {} }, now), true, "purchases are never aged out");
+  assert.equal(freshDm("toasts", { toasts: [] }, now), true);
 });

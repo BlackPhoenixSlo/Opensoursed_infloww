@@ -112,6 +112,7 @@ async def _boot(browsers, svc) -> None:
     await push_send.stop()
     push_scope.clear()
     push_send._platforms.clear()
+    push_send._marks = None
     push_send._n.clear()
     push_send._lat_ms.clear()
     push_send._disabled = None
@@ -142,7 +143,8 @@ def purchase(nid, aid=A, fan=4242, cents=1500):
 
 
 def dm(mid, aid=A, tip=False, fan=4242):
-    m = {"id": mid, "fromUser": {"id": fan, "name": "Tom"}, "toUser": {"id": int(aid)}, "text": f"msg {mid}"}
+    m = {"id": mid, "fromUser": {"id": fan, "name": "Tom"}, "toUser": {"id": int(aid)}, "text": f"msg {mid}",
+         "createdAt": datetime.utcnow().isoformat()}
     if tip:
         m.update(isTip=True, tipAmount=5)
     return {"api2_chat_message": m, "__account_id": aid}
@@ -276,6 +278,122 @@ def test_send_time_recheck():
         assert [p["tag"] for p in b.got] == [f"{A}:m1", f"{A}:9500"], b.got
         assert push_send.stats()["skipped"] == 1
         await push_send.stop()
+    asyncio.run(go())
+
+
+def test_stale_or_undated_dm_never_pushes():
+    async def go():
+        b = Browser(OWNER_A)
+        await _boot([b], PushService([b]))
+        old, undated, garbage = dm(1101), dm(1102), dm(1103)
+        old["api2_chat_message"]["createdAt"] = (datetime.utcnow() - timedelta(minutes=6)).isoformat()
+        del undated["api2_chat_message"]["createdAt"]
+        garbage["api2_chat_message"]["createdAt"] = "not a time"
+        for f in (old, undated, garbage):
+            await events.broadcast(f)
+        await events.broadcast(purchase(9150))
+        await events.broadcast(dm(1104))
+        await _settle(lambda: len(b.got) >= 2)
+        assert [p["tag"] for p in b.got] == [f"{A}:9150", f"{A}:m1104"], b.got
+        assert push_send.stats()["stale"] == 3, push_send.stats()
+        await push_send.stop()
+    asyncio.run(go())
+
+
+def test_platform_read_failure_is_not_onlyfans():
+    async def go():
+        b = Browser(OWNER_A)
+        await _boot([b], PushService([b]))
+        meta = registry.ACCOUNTS_DIR / A / "meta.json"
+        good = meta.read_text()
+        for bad in ("{not json", "[]"):
+            meta.write_text(bad)
+            try:
+                await events.broadcast(purchase(9160))
+                await _settle()
+            finally:
+                meta.write_text(good)
+            assert b.got == [] and A not in push_send._platforms, (bad, b.got, push_send._platforms)
+        await events.broadcast(purchase(9161))
+        await _settle(lambda: bool(b.got))
+        assert [p["tag"] for p in b.got] == [f"{A}:9161"], b.got
+        assert push_send._platforms[A][1] == "onlyfans"
+        await push_send.stop()
+    asyncio.run(go())
+
+
+def test_platform_legacy_meta_without_key_is_onlyfans():
+    async def go():
+        b = Browser(OWNER_A)
+        await _boot([b], PushService([b]))
+        meta = registry.ACCOUNTS_DIR / A / "meta.json"
+        good = meta.read_text()
+        meta.write_text(json.dumps({"id": A}))
+        try:
+            await events.broadcast(purchase(9170))
+            await _settle(lambda: bool(b.got))
+        finally:
+            meta.write_text(good)
+        assert [p["tag"] for p in b.got] == [f"{A}:9170"] and push_send._platforms[A][1] == "onlyfans", b.got
+        await push_send.stop()
+    asyncio.run(go())
+
+
+def test_dm_that_ages_out_before_a_retry_is_dropped():
+    async def go():
+        b = Browser(OWNER_A)
+        aged = []
+
+        def status(_b, n):
+            if n == 1:
+                aged.append(pd.DM_FRESH_S)
+                pd.DM_FRESH_S = 1
+                return 503
+            return 201
+        svc = PushService([b], status=status)
+        await _boot([b], svc)
+        f = dm(1301)
+        f["api2_chat_message"]["createdAt"] = (datetime.utcnow() - timedelta(seconds=2)).isoformat()
+        try:
+            await events.broadcast(f)
+            await _settle(lambda: push_send.stats()["stale"] == 1, t=5.0)
+        finally:
+            pd.DM_FRESH_S = aged[0] if aged else pd.DM_FRESH_S
+        assert svc.n == 1 and b.got == [], (svc.n, b.got)
+        assert push_send.stats()["stale"] == 1, push_send.stats()
+        await events.broadcast(purchase(9180))
+        await _settle(lambda: bool(b.got))
+        assert [p["tag"] for p in b.got] == [f"{A}:9180"], "a purchase is never aged out"
+        await push_send.stop()
+    asyncio.run(go())
+
+
+def test_group_change_while_queued_follows_current_binding():
+    import split_inbox
+
+    async def go():
+        gate = asyncio.Event()
+
+        async def hold(n):
+            if n == 1:
+                await gate.wait()
+        ca = Browser(CHATTER_A, "chatter")
+        svc = PushService([ca], delay=hold)
+        pid = ca.row.principal_id
+        split_inbox.remember(A, {"group_count": 2, "assignments": {}, "chatter_groups": {pid: 2}})
+        try:
+            await _boot([ca], svc)
+            await events.broadcast(dm(1201, fan=4243))
+            await events.broadcast(dm(1202, fan=4245))
+            await _settle(lambda: svc.n == 1 and push_send.stats()["queued"] == 1)
+            split_inbox.remember(A, {"group_count": 2, "assignments": {}, "chatter_groups": {pid: 1}})
+            gate.set()
+            await _settle()
+            assert [p["tag"] for p in ca.got] == [f"{A}:m1201"], ca.got
+            assert push_send.stats()["skipped"] == 1, push_send.stats()
+        finally:
+            split_inbox._configs.pop(A, None)
+            await push_send.stop()
     asyncio.run(go())
 
 
@@ -589,6 +707,49 @@ def test_title_is_the_chat_list_name():
         assert got[f"{A}:m805"]["title"] == "Tom", got
         assert got[f"{A}:9102"]["title"] == "Live & local" and "fanTab=Live+%26+local" in got[f"{A}:9102"]["href"], got
         await push_send.stop()
+    asyncio.run(go())
+
+
+def test_cold_fansly_privacy_names_from_the_account_fan_row():
+    from db.models import Fan
+    snow = "900038385793998848"
+
+    async def go():
+        b = Browser(OWNER_A)
+        await _boot([b], PushService([b]))
+        async with get_session() as s:
+            await s.execute(delete(Fan).where(Fan.fan_id.in_([int(snow), 10000001])))
+            s.add(Fan(account_id=A, fan_id=int(snow), of_display_name="Snow Fan"))
+            s.add(Fan(account_id=A, fan_id=10000001, of_username="joao_p"))
+            s.add(Fan(account_id=B, fan_id=10000001, of_display_name="Other Creator's fan"))
+        for mid, fan in ((901, snow), (902, "10000001")):
+            frame = dm(mid, fan=fan)
+            frame["api2_chat_message"]["fromUser"] = {"id": fan}
+            await events.broadcast(frame)
+        await _settle(lambda: len(b.got) >= 2)
+        got = {p["tag"]: p for p in b.got}
+        assert got[f"{A}:m901"]["title"] == "Snow Fan" and f"/{snow}?" in got[f"{A}:m901"]["href"], got
+        assert got[f"{A}:m902"]["title"] == "joao_p", got
+        await push_send.stop()
+    asyncio.run(go())
+
+
+def test_platform_mark_only_when_creator_names_clash():
+    async def go():
+        b = Browser(OWNER_A)
+        await _boot([b], PushService([b]))
+        await events.broadcast(dm(911))
+        await _settle(lambda: len(b.got) >= 1)
+        assert b.got[0]["title"] == "Tom", b.got
+        registry.save_meta(B, {"id": B, "nickname": f"c{A}", "platform": "fansly"})
+        push_send._marks = None
+        try:
+            await events.broadcast(dm(912))
+            await _settle(lambda: len(b.got) >= 2)
+            assert b.got[1]["title"] == f"Tom · c{A} · OnlyFans", b.got
+        finally:
+            registry.save_meta(B, {"id": B, "nickname": f"c{B}", "platform": "onlyfans"})
+            await push_send.stop()
     asyncio.run(go())
 
 

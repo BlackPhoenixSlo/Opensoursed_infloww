@@ -5,16 +5,17 @@ import { useEffect, useMemo } from "react";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 
 import {
-  arbitrateMsgNotif, canPop, clearMsgNotif, msgNotifVisible, ownMsgNotifScreen, type MsgNotifArrival,
+  arbitrateMsgNotif, canPop, clearMsgNotif, creatorLabels, msgNotifVisible, ownMsgNotifScreen, type MsgNotifArrival,
 } from "@/components/chat/msgNotif";
 import { dmArrival, knownFanUser, namedArrival } from "@/components/toastStore";
 import { useActiveAccounts } from "@/hooks/useAccounts";
+import { useNotificationSettings } from "@/hooks/useNotificationSettings";
 import { resolveChatTarget, type ChatMessageEvent } from "@/hooks/useInboxRealtime";
+import { alertFresh } from "@/lib/alertFresh";
 import { eventBus, type EventEnvelope } from "@/lib/events";
 import { fanIdFromParam, sameUserId, type FanId } from "@/lib/fanId";
+import { accountPlatform, isPlatform } from "@/lib/platform";
 import { createStoredValue } from "@/lib/storageSync";
-
-const STALE_MS = 5 * 60_000;
 
 export const { read: readMsgNotifOn, use: useMsgNotifOn } = createStoredValue<boolean>(
   "chatterly:msg-notif:v1",
@@ -32,17 +33,21 @@ function chatOpen(qc: QueryClient, aid: string, fanId: FanId): boolean {
 const allowAll = () => true;
 
 export function useMsgNotif({
-  allows: picked = allowAll, scopeKey, group,
-}: { allows?: (aid: string, fanId: FanId) => boolean; scopeKey?: string; group?: number | null } = {}): void {
+  allows: picked = allowAll, scopeKey, pickKey,
+}: { allows?: (aid: string, fanId: FanId) => boolean; scopeKey?: string; pickKey?: string } = {}): void {
   const [on] = useMsgNotifOn();
   const qc = useQueryClient();
   const active = useActiveAccounts();
-  const creatorOf = useMemo(
-    () => new Map(active.map((a) => [a.id, a.nickname || a.name || a.id])),
-    [active],
-  );
+  const { settings } = useNotificationSettings();
+  const creatorOf = useMemo(() => {
+    const labels = creatorLabels(active);
+    return new Map(active.flatMap((a) => {
+      const p = accountPlatform(a);
+      return isPlatform(p) && settings.platforms[p] ? [[a.id, labels.get(a.id) ?? a.id] as const] : [];
+    }));
+  }, [active, settings.platforms]);
 
-  useEffect(() => clearMsgNotif, [scopeKey, group]);
+  useEffect(() => clearMsgNotif, [scopeKey, pickKey]);
 
   useEffect(() => {
     if (!on) return;
@@ -59,18 +64,19 @@ export function useMsgNotif({
       eventBus.on("api2_chat_message", (env: EventEnvelope) => {
         const target = resolveChatTarget(env as unknown as ChatMessageEvent);
         if (!target || target.isOutbound || target.msg.id == null) return;
+        if (!alertFresh(target.msg.createdAt)) return;
         const a = namedArrival(qc, dmArrival(target));
-        if (Math.abs(Date.now() - a.createdMs) > STALE_MS) return;
         pop({
           aid: target.accountId, messageId: String(target.msg.id), fanId: target.fanId,
           user: a.user, text: a.text, typeKey: a.typeKey ?? "message", hasText: true,
         });
       }),
       eventBus.on("chat_bumped", (env: EventEnvelope) => {
-        const b = env.chat_bumped as { fan_id?: unknown; message_id?: unknown } | undefined;
+        const b = env.chat_bumped as { fan_id?: unknown; message_id?: unknown; created_at?: unknown } | undefined;
         const aid = env.__account_id;
         const fanId = typeof b?.fan_id === "string" ? fanIdFromParam(b.fan_id) : null;
         if (!aid || fanId == null || typeof b?.message_id !== "string" || !b.message_id) return;
+        if (!alertFresh(b.created_at)) return;
         pop({
           aid, messageId: b.message_id, fanId,
           user: knownFanUser(qc, aid, fanId, { id: fanId }),

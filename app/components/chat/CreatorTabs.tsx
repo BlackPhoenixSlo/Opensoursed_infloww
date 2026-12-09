@@ -101,6 +101,10 @@ export function CreatorTabs({ twoRows }: { twoRows: boolean }) {
   return (
     <>
       {missing?.length > 0 && <MissingCells cells={missing} />}
+      <div data-testid="mp-tab-tools" className={cn("self-center flex items-center", twoRows && O.tabToolsStacked)}>
+        <AddCreator open={open} closed={store.closed} addRef={addRef} onPick={reopenTab} />
+        <SortTabs sort={sort} onSort={setSort} />
+      </div>
       <div ref={stripRef} role="tablist" aria-label="Creator tabs" data-density={density} data-rows={rows}
         style={{
           flexBasis: open.length * TAB_MAX_PX,
@@ -153,10 +157,6 @@ export function CreatorTabs({ twoRows }: { twoRows: boolean }) {
             : "No creators on this relay"}
         </span>
       )}
-      <div data-testid="mp-tab-tools" className={cn("self-center flex items-center", twoRows && O.tabToolsStacked)}>
-        <AddCreator open={open} closed={store.closed} addRef={addRef} onPick={reopenTab} />
-        <SortTabs sort={sort} onSort={setSort} />
-      </div>
     </>
   );
 }

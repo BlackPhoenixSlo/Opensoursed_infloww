@@ -22,16 +22,17 @@ OWNER = "owner-b"
 BOUND = "ch-bound"
 
 
-def dm(aid: str, fan: int, mid: int = 1) -> dict:
-    return {"api2_chat_message": {"id": mid, "fromUser": {"id": fan}, "text": "hi"}, "__account_id": aid}
+def dm(aid: str, fan: int, mid: int = 1, **msg) -> dict:
+    return {"api2_chat_message": {"id": mid, "fromUser": {"id": fan}, "text": "hi", **msg}, "__account_id": aid}
 
 
 def out(aid: str) -> dict:
     return {"api2_chat_message": {"id": 2, "fromUser": {"id": int(aid)}, "text": "yo"}, "__account_id": aid}
 
 
-def bumped(fan: int, mid: int = 1, was=None, aid: str = A) -> dict:
-    return {"chat_bumped": {"fan_id": str(fan), "message_id": str(mid), "was_unread": was}, "__account_id": aid}
+def bumped(fan: int, mid: int = 1, was=None, aid: str = A, at: str | None = None) -> dict:
+    return {"chat_bumped": {"fan_id": str(fan), "message_id": str(mid), "was_unread": was, "created_at": at},
+            "__account_id": aid}
 
 
 @contextmanager
@@ -92,6 +93,10 @@ def case_bump_frame_table():
         (dm(A, 5), None, frozenset(), bumped(5, was=None)),
         (dm(A, 5), row(0), frozenset(), bumped(5, was=False)),
         (dm(A, 5), row(2), frozenset(), bumped(5, was=True)),
+        (dm(A, 5, createdAt="2026-12-09T12:00:00+00:00"), None, frozenset(),
+         bumped(5, at="2026-12-09T12:00:00+00:00")),
+        (dm(A, 5, createdAt=""), None, frozenset(), bumped(5)),
+        (dm(A, 5, createdAt=1765281600), None, frozenset(), bumped(5)),
         (dm(A, 5), ed.InboxRowUnpatched.VALUE, frozenset(), bumped(5, was=None)),
         (dm(A, 5), None, frozenset({5}), None),
         (dm(A, 5), row(0, canSendMessage=False), frozenset(), None),

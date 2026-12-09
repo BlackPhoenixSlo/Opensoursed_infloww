@@ -129,6 +129,57 @@ describe("FanListFilters", () => {
     expect(chosen.onGroupChange).toHaveBeenCalledWith(null);
   });
 
+  it("with several models, \"Custom\" opens a per-model list: each model picks its own inbox, a model the owner set is locked, an unsplit one says so", async () => {
+    const user = userEvent.setup();
+    const onModelGroupChange = vi.fn();
+    const { onGroupChange } = renderFilters({
+      groupCount: 2, groupCustom: true, onModelGroupChange,
+      inboxModels: [
+        { accountId: "a", name: "Ann", groupCount: 2, pick: 1, locked: false },
+        { accountId: "b", name: "Bea", groupCount: 3, pick: 2, locked: true },
+        { accountId: "c", name: "Cat", groupCount: 1, pick: null, locked: false },
+      ],
+    });
+    await user.click(within(filterRow()).getByRole("button", { name: "Custom" }));
+    const menu = screen.getByRole("region", { name: "Inboxes" });
+    const custom = within(menu).getByRole("button", { name: "Custom" });
+    expect(custom).toHaveAttribute("aria-expanded", "true");
+    const perModel = within(menu).getByRole("list", { name: "Inbox per model" });
+
+    const ann = within(perModel).getByRole("group", { name: "Ann" });
+    expect(within(ann).getAllByRole("button").map((b) => b.textContent)).toEqual(["All", "1", "2"]);
+    expect(within(ann).getByRole("button", { name: "1" })).toHaveAttribute("aria-pressed", "true");
+    await user.click(within(ann).getByRole("button", { name: "2" }));
+    expect(onModelGroupChange).toHaveBeenCalledWith("a", 2);
+    await user.click(within(ann).getByRole("button", { name: "All" }));
+    expect(onModelGroupChange).toHaveBeenLastCalledWith("a", null);
+
+    const bea = within(perModel).getByRole("group", { name: "Bea" });
+    expect(within(bea).getAllByRole("button").map((b) => b.textContent)).toEqual(["All", "1", "2", "3"]);
+    expect(within(bea).getAllByRole("button").every((b) => (b as HTMLButtonElement).disabled)).toBe(true);
+    expect(within(perModel).getByLabelText("Set by the owner")).toBeInTheDocument();
+    expect(within(perModel).getByText("Not split")).toBeInTheDocument();
+    expect(onGroupChange).not.toHaveBeenCalled();
+
+    await user.click(custom);
+    expect(within(menu).queryByRole("list", { name: "Inbox per model" })).not.toBeInTheDocument();
+  });
+
+  it("offers no \"Custom\" with one model or without a per-model list", async () => {
+    const user = userEvent.setup();
+    renderFilters({
+      groupCount: 2, onModelGroupChange: vi.fn(),
+      inboxModels: [{ accountId: "a", name: "Ann", groupCount: 2, pick: null, locked: false }],
+    });
+    await user.click(within(filterRow()).getByRole("button", { name: "All inboxes" }));
+    expect(within(screen.getByRole("region", { name: "Inboxes" })).queryByRole("button", { name: "Custom" })).not.toBeInTheDocument();
+    cleanup();
+
+    renderFilters({ groupCount: 2, inboxModels: null });
+    await user.click(within(filterRow()).getByRole("button", { name: "All inboxes" }));
+    expect(within(screen.getByRole("region", { name: "Inboxes" })).queryByRole("button", { name: "Custom" })).not.toBeInTheDocument();
+  });
+
   it("hides the \"All inboxes\" selector when it is not to be shown (no Creators)", () => {
     renderFilters({ showInboxSelector: false });
 

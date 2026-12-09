@@ -18,7 +18,7 @@ export const OURS = {
   CreatorTabs: {
     dropMarkBefore: "inset-shadow-[2px_0_0]",
     dropMarkAfter: "inset-shadow-[-2px_0_0]",
-    pickerPlace: "right-0 mt-1 z-30",
+    pickerPlace: "left-0 mt-1 z-30",
     tabToolsStacked: "flex-col gap-1",
     liveMark: "absolute -bottom-px -right-px size-1.5 rounded-full ring-1",
     rowTab: "h-8.5 rounded-[7px] border-b",

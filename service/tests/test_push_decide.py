@@ -32,6 +32,29 @@ def test_should_push_matrix():
     assert pd.should_push(_sub(), N, acc, "onlyfans", seen, pd.DEDUPE_TTL_S + 1), "TTL lapsed"
 
 
+def test_dm_fresh_table():
+    now = 1_765_281_600.0
+    dm = lambda **m: {"api2_chat_message": {"id": 1, **m}, "__account_id": "1"}
+    rows = [
+        (dm(createdAt="2025-12-09T12:00:00+00:00"), True),
+        (dm(createdAt="2025-12-09T11:56:00Z"), True),
+        (dm(createdAt="2025-12-09 11:58:00.123456"), True),
+        (dm(createdAt="2025-12-09T13:00:00+01:00"), True),
+        (dm(createdAt="2025-12-09T11:54:59+00:00"), False),
+        (dm(createdAt="2025-12-09T12:06:00+00:00"), False),
+        (dm(), False),
+        (dm(createdAt=None), False),
+        (dm(createdAt=""), False),
+        (dm(createdAt="yesterday"), False),
+        (dm(createdAt=now), False),
+        ({"api2_chat_message": None, "__account_id": "1"}, False),
+        ({"purchase_notified": {"notif_id": "9"}, "__account_id": "1"}, True),
+        ({"toasts": [], "__account_id": "1"}, True),
+    ]
+    got = [pd.dm_fresh(f, now) for f, _ in rows]
+    assert got == [w for _, w in rows], list(zip(got, rows))
+
+
 def test_outcome_table():
     table = {None: "retry", 200: "ok", 201: "ok", 202: "ok", 400: "fail", 403: "fail", 404: "prune",
              410: "prune", 413: "fail", 429: "retry", 500: "retry", 503: "retry"}

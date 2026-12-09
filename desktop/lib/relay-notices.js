@@ -156,6 +156,18 @@ function noticesFor(type, env, brand = DEFAULT_BRAND) {
   return [];
 }
 
+const ALERT_FRESH_MS = 5 * 60_000;
+
+function freshDm(type, env, now = Date.now()) {
+  if (type !== "api2_chat_message") return true;
+  const raw = env && env.api2_chat_message && env.api2_chat_message.createdAt;
+  if (typeof raw !== "string" || !raw.trim()) return false;
+  const s = raw.trim();
+  const zoned = /[zZ]$/.test(s) || /[+-]\d{2}:?\d{2}$/.test(s);
+  const ms = Date.parse(zoned ? s : `${s.replace(" ", "T").replace(/(\.\d{3})\d+$/, "$1")}Z`);
+  return Number.isFinite(ms) && Math.abs(now - ms) <= ALERT_FRESH_MS;
+}
+
 class SeenKeys {
   constructor(max = 1000) {
     this.max = max;
@@ -170,4 +182,4 @@ class SeenKeys {
   }
 }
 
-module.exports = { DEFAULT_BRAND, DEFAULT_SETTINGS, SETTINGS_KEY, parseSettings, shouldPing, noticesFor, SeenKeys };
+module.exports = { DEFAULT_BRAND, DEFAULT_SETTINGS, SETTINGS_KEY, parseSettings, shouldPing, noticesFor, freshDm, SeenKeys };

@@ -31,6 +31,7 @@ import {
   pushToast,
   MISS_TTL_MS,
   namedArrival,
+  nameLateToasts,
   resolveUsernameId,
   seedName,
   toastArrival,
@@ -367,6 +368,63 @@ describe("namedArrival: the name the chat list shows", () => {
     expect(qc.getQueryData(ofUserNameKey("acc", 5))).toMatchObject({ name: "Danny", username: "u5", avatar: "a.jpg" });
     seedName(qc, "acc", 5, { name: "Dan" });
     expect(qc.getQueryData(ofUserNameKey("acc", 5))).toMatchObject({ name: "Dan", username: "u5" });
+  });
+});
+
+describe("cold Fansly / Privacy names come from the exact account's rows", () => {
+  const SNOW = "900038385793998848";
+  const dmFrom = (accountId: string, fanId: string | number): ChatTarget => ({
+    accountId, fanId, isOutbound: false, fromId: fanId, msg: { id: 7, text: "oi", fromUser: { id: fanId } },
+  });
+  const chats = (rows: { aid: string; id: string | number; name: string }[]) => ({
+    pages: [{ rows: rows.map((r) => ({ __accountId: r.aid, withUser: { id: r.id, name: r.name }, lastMessage: null })) }],
+    pageParams: [0],
+  });
+
+  it("Fansly snowflake: the chat-list row's name, id kept as a string", () => {
+    const qc = new QueryClient();
+    qc.setQueryData(["chats", "all", "fansly-a"], chats([{ aid: "fansly-a", id: SNOW, name: "Snow Fan" }]));
+    const a = namedArrival(qc, dmArrival(dmFrom("fansly-a", SNOW), 9_000));
+    expect(a.user).toMatchObject({ id: SNOW, name: "Snow Fan" });
+    expect(a.href).toContain(`/${SNOW}?`);
+  });
+
+  it("Privacy: the fan row merged under the numeric id names the string-id frame", () => {
+    const qc = new QueryClient();
+    qc.setQueryData(ofUserNameKey("priv-a", 10000001), { id: 10000001, name: "Joao" });
+    expect(namedArrival(qc, dmArrival(dmFrom("priv-a", "10000001"), 9_000)).user.name).toBe("Joao");
+  });
+
+  it("same fan id on two accounts: each gets its own name", () => {
+    const qc = new QueryClient();
+    qc.setQueryData(["chats", "all", "a,b"], chats([
+      { aid: "a", id: SNOW, name: "On A" }, { aid: "b", id: SNOW, name: "On B" },
+    ]));
+    qc.setQueryData(ofUserNameKey("b", 10000001), { id: 10000001, name: "Priv B" });
+    expect(namedArrival(qc, dmArrival(dmFrom("a", SNOW))).user.name).toBe("On A");
+    expect(namedArrival(qc, dmArrival(dmFrom("b", SNOW))).user.name).toBe("On B");
+    expect(namedArrival(qc, dmArrival(dmFrom("a", "10000001"))).user.name).toBeUndefined();
+    expect(namedArrival(qc, dmArrival(dmFrom("b", "10000001"))).user.name).toBe("Priv B");
+  });
+
+  it("a fan row landing after the toast names that account's card only", async () => {
+    const qc = new QueryClient();
+    const off = nameLateToasts(qc);
+    const now = Date.now();
+    for (const aid of ["priv-a", "priv-b"]) {
+      const a = namedArrival(qc, dmArrival(dmFrom(aid, "10000001"), now));
+      pushToast(toast(aid, a.id, { user: a.user, href: a.href, expiresAt: now + TOAST_TTL_MS }));
+    }
+    const { result } = renderHook(() => useToastStack());
+    act(() => { qc.setQueryData(ofUserNameKey("priv-a", 10000001), { id: 10000001, name: "Joao" }); });
+    await act(async () => { await Promise.resolve(); });
+    const card = (aid: string) => result.current.find((t) => t.accountId === aid && t.id === "m7");
+    expect(card("priv-a")?.user).toMatchObject({ id: "10000001", name: "Joao" });
+    expect(card("priv-a")?.href).toContain("fanTab=Joao");
+    expect(card("priv-b")?.user?.name).toBeUndefined();
+    off();
+    dismissToast("priv-a", "m7");
+    dismissToast("priv-b", "m7");
   });
 });
 

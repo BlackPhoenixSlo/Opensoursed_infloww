@@ -25,7 +25,6 @@ export interface ModelGroupsHandle {
   pick: (id: string | null) => void;
   save: (group: ModelGroup, options: { activate: boolean }) => void;
   remove: (id: string) => void;
-  reveal: (accountId: string) => void;
 }
 
 export const ModelGroupsContext = createContext<ModelGroupsHandle | null>(null);

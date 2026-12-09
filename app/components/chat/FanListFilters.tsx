@@ -1,7 +1,8 @@
 "use client";
 
 
-import { ChevronDown, ListFilter, Mail, Pencil, RotateCw, Settings } from "lucide-react";
+import { useState } from "react";
+import { ChevronDown, ListFilter, Lock, Mail, Pencil, RotateCw, Settings } from "lucide-react";
 import type { BlurMode } from "@/hooks/useBlurMode";
 import type { ChatFolder } from "@/hooks/useChatFolders";
 import type { ChatSortMode } from "@/hooks/useChatSortMode";
@@ -9,6 +10,7 @@ import { MP } from "@/lib/messagesPro";
 import { extraTitle } from "@/lib/openinflowwwwExtras";
 import { cn } from "@/lib/utils";
 import { ExtraMenuRow } from "./ExtraMenuRow";
+import { InboxSegments } from "./InboxSegments";
 import type { FanListChipSet } from "./fanListChips";
 import { MENU, MENU_ITEM } from "./MenuParts";
 import { useFanListMenu } from "./useFanListMenu";
@@ -76,7 +78,8 @@ type GearSettings = {
 export function FanListFilters({
   active, onActiveChange, unreadCount, unreadAge, activeCount, oweReplyCount,
   pinnedFolders, hasLists, onOpenFolderPicker,
-  showInboxSelector, groupCount, group, groupLocked = false, onGroupChange, onOpenSplitInbox,
+  showInboxSelector, groupCount, group, groupCustom = false, groupLocked = false, onGroupChange,
+  inboxModels = null, onModelGroupChange, onOpenSplitInbox,
   fetching, onRefresh, sortMode, onSortModeChange, chips, ...gear
 }: {
   active: ActiveChip;
@@ -91,8 +94,11 @@ export function FanListFilters({
   showInboxSelector: boolean;
   groupCount: number;
   group: number | null;
+  groupCustom?: boolean;
   groupLocked?: boolean;
   onGroupChange: (group: number | null) => void;
+  inboxModels?: readonly InboxPickRow[] | null;
+  onModelGroupChange?: (accountId: string, group: number | null) => void;
   onOpenSplitInbox: (() => void) | null;
   fetching: boolean;
   onRefresh: () => void;
@@ -105,8 +111,11 @@ export function FanListFilters({
           <InboxSelector
             groupCount={groupCount}
             group={group}
+            custom={groupCustom}
             locked={groupLocked}
             onGroupChange={onGroupChange}
+            models={inboxModels}
+            onModelGroupChange={onModelGroupChange}
             onOpenSettings={onOpenSplitInbox}
           />
         )}
@@ -181,18 +190,28 @@ export function FanListFilters({
   );
 }
 
+export interface InboxPickRow {
+  accountId: string;
+  name: string;
+  groupCount: number | null;
+  pick: number | null;
+  locked: boolean;
+}
+
 function InboxSelector({
-  groupCount, group, locked, onGroupChange, onOpenSettings,
+  groupCount, group, custom, locked, onGroupChange, models, onModelGroupChange, onOpenSettings,
 }: {
   groupCount: number;
   group: number | null;
+  custom: boolean;
   locked: boolean;
   onGroupChange: (group: number | null) => void;
+  models: readonly InboxPickRow[] | null;
+  onModelGroupChange?: (accountId: string, group: number | null) => void;
   onOpenSettings: (() => void) | null;
 }) {
   const { open, setOpen, ref, triggerProps, menuProps } = useFanListMenu<HTMLDivElement>();
-  const groups = groupCount > 1 ? Array.from({ length: groupCount }, (_, i) => i + 1) : [];
-  const choose = (next: number | null) => { setOpen(false); onGroupChange(next); };
+  const label = custom ? "Custom" : group == null ? "All inboxes" : `Inbox ${group}`;
   return (
     <div ref={ref} className="relative flex-1">
       <button
@@ -203,36 +222,87 @@ function InboxSelector({
         className={cn(G.inbox, "w-full flex items-center text-left border-border text-fg hover:border-border-light")}
       >
         <Mail className={cn(G.inboxIcon, "shrink-0 text-fg-dim")} />
-        <span className="truncate">{group == null ? "All inboxes" : `Inbox ${group}`}</span>
+        <span className="truncate">{label}</span>
         <ChevronDown className="size-3.5 shrink-0 ml-auto text-fg-dim" />
       </button>
       {open && (
-        <section {...menuProps} aria-label="Inboxes" className={cn(MENU, O.menuPlaceStart)}>
-          <div role="group" aria-label="Inbox groups">
-            <button type="button" onClick={() => choose(null)} className={MENU_ITEM}>
-              All inboxes
-            </button>
-            {groups.map((g) => (
-              <button key={g} type="button" onClick={() => choose(g)} className={MENU_ITEM}>
-                Inbox {g}
-              </button>
-            ))}
-          </div>
-          {onOpenSettings && (
-            <>
-              <MenuDivider />
-              <button
-                type="button"
-                onClick={() => { setOpen(false); onOpenSettings(); }}
-                className={MENU_ITEM}
-              >
-                Split Inbox settings
-              </button>
-            </>
-          )}
-        </section>
+        <InboxMenu
+          menuProps={menuProps}
+          groupCount={groupCount}
+          custom={custom}
+          models={models && models.length > 1 && onModelGroupChange ? models : null}
+          close={() => setOpen(false)}
+          onGroupChange={onGroupChange}
+          onModelGroupChange={onModelGroupChange}
+          onOpenSettings={onOpenSettings}
+        />
       )}
     </div>
+  );
+}
+
+function InboxMenu({
+  menuProps, groupCount, custom, models, close, onGroupChange, onModelGroupChange, onOpenSettings,
+}: {
+  menuProps: { id: string };
+  groupCount: number;
+  custom: boolean;
+  models: readonly InboxPickRow[] | null;
+  close: () => void;
+  onGroupChange: (group: number | null) => void;
+  onModelGroupChange?: (accountId: string, group: number | null) => void;
+  onOpenSettings: (() => void) | null;
+}) {
+  const [showCustom, setShowCustom] = useState(custom);
+  const groups = groupCount > 1 ? Array.from({ length: groupCount }, (_, i) => i + 1) : [];
+  const choose = (next: number | null) => { close(); onGroupChange(next); };
+  return (
+    <section {...menuProps} aria-label="Inboxes" className={cn(MENU, O.menuPlaceStart)}>
+      <div role="group" aria-label="Inbox groups">
+        <button type="button" onClick={() => choose(null)} className={MENU_ITEM}>
+          All inboxes
+        </button>
+        {groups.map((g) => (
+          <button key={g} type="button" onClick={() => choose(g)} className={MENU_ITEM}>
+            Inbox {g}
+          </button>
+        ))}
+        {models && groups.length > 0 && (
+          <button type="button" aria-expanded={showCustom} onClick={() => setShowCustom((v) => !v)} className={MENU_ITEM}>
+            Custom
+            <ChevronDown className={cn("size-3.5 shrink-0 ml-auto text-fg-dim", showCustom && "rotate-180")} />
+          </button>
+        )}
+      </div>
+      {models && showCustom && onModelGroupChange && (
+        <ul aria-label="Inbox per model" className="flex flex-col gap-1 px-2.5 py-1">
+          {models.map((m) => (
+            <li key={m.accountId} className="flex items-center justify-between gap-3">
+              <span className="min-w-0 truncate">{m.name}</span>
+              {m.groupCount == null ? <span className="text-xs text-fg-dim">Loading…</span>
+                : m.groupCount <= 1 ? <span className="text-xs text-fg-dim">Not split</span>
+                  : (
+                    <span className="flex shrink-0 items-center gap-1">
+                      {m.locked && <Lock aria-label="Set by the owner" className="size-3.5 text-fg-dim" />}
+                      <InboxSegments
+                        label={m.name} value={m.pick} groups={m.groupCount} withAll disabled={m.locked}
+                        onPick={(g) => onModelGroupChange(m.accountId, g)}
+                      />
+                    </span>
+                  )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {onOpenSettings && (
+        <>
+          <MenuDivider />
+          <button type="button" onClick={() => { close(); onOpenSettings(); }} className={MENU_ITEM}>
+            Split Inbox settings
+          </button>
+        </>
+      )}
+    </section>
   );
 }
 

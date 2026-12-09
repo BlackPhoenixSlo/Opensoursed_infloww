@@ -23,6 +23,7 @@ let mockPicked: (accountId: string, fanId?: string | number | null) => boolean =
 let pushNotice: ((raw: unknown) => boolean) | null = null;
 const mockPlayAlertOnce = vi.fn();
 const mockOsNotify = vi.fn(async () => {});
+const nowIso = () => new Date().toISOString();
 
 function settingsWith(over: {
   toastMessage: boolean;
@@ -61,7 +62,7 @@ async function loadComponent(
     allowsDisplayedInbox: (aid: string, fanId?: string | number | null) => mockPicked(aid, fanId),
     useInboxNotificationPick: () => ({
       allows: (aid: string, fanId: string | number) => mockPicked(aid, fanId),
-      scopeKey: "100", group: mockGroup,
+      scopeKey: "100", pickKey: `100:${mockGroup ?? ""}`,
     }),
   }));
 
@@ -174,7 +175,7 @@ describe("NotificationToaster — inbound api2_chat_message bubble", () => {
 
     fire("api2_chat_message", {
       __account_id: "100",
-      api2_chat_message: { id: 1001, text: "hey from case1", fromUser: { id: 777, name: "Flinty" } },
+      api2_chat_message: { createdAt: nowIso(), id: 1001, text: "hey from case1", fromUser: { id: 777, name: "Flinty" } },
     });
 
     const card = findToastByText(container, "hey from case1");
@@ -192,7 +193,7 @@ describe("NotificationToaster — inbound api2_chat_message bubble", () => {
 
     fire("api2_chat_message", {
       __account_id: "101",
-      api2_chat_message: { id: 1002, text: "plain case2", fromUser: { id: 778, name: "Plainy" } },
+      api2_chat_message: { createdAt: nowIso(), id: 1002, text: "plain case2", fromUser: { id: 778, name: "Plainy" } },
     });
 
     const card = findToastByText(container, "plain case2");
@@ -211,7 +212,7 @@ describe("NotificationToaster — inbound api2_chat_message bubble", () => {
     fire("api2_chat_message", {
       __account_id: "102",
       __fan_id: 779,
-      api2_chat_message: { id: 1003, text: "outbound case3", fromUser: { id: 102, name: "Me" } },
+      api2_chat_message: { createdAt: nowIso(), id: 1003, text: "outbound case3", fromUser: { id: 102, name: "Me" } },
     });
 
     expect(findToastByText(container, "outbound case3")).toBeNull();
@@ -226,7 +227,7 @@ describe("NotificationToaster — inbound api2_chat_message bubble", () => {
 
     fire("api2_chat_message", {
       __account_id: "103",
-      api2_chat_message: { id: 1004, text: "history case4", fromUser: { id: 780, name: "Histy" } },
+      api2_chat_message: { createdAt: nowIso(), id: 1004, text: "history case4", fromUser: { id: 780, name: "Histy" } },
     });
 
     expect(findToastByText(container, "history case4")).toBeNull();
@@ -241,6 +242,22 @@ describe("NotificationToaster — inbound api2_chat_message bubble", () => {
     expect(window.localStorage.getItem("chatterly:notif-history:v1")).toContain("m1004");
   });
 
+  it.each([
+    ["undated", undefined, false],
+    ["unparseable", "not a time", false],
+    ["6 min old", new Date(Date.now() - 6 * 60_000).toISOString(), false],
+    ["1 min old", new Date(Date.now() - 60_000).toISOString(), true],
+  ])("%s DM → history mirrored, toast only when fresh", async (_label, createdAt, toasts) => {
+    const Comp = await loadComponent();
+    const { container } = renderToaster(Comp);
+    fire("api2_chat_message", {
+      __account_id: "100",
+      api2_chat_message: { createdAt, id: 1090, text: "replayed head", fromUser: { id: 792, name: "Old" } },
+    });
+    expect(findToastByText(container, "replayed head") != null).toBe(toasts);
+    expect((readNotifHistory()["100"] ?? []).some((e) => e.id === "m1090")).toBe(true);
+  });
+
   it("a Fan outside the picked inbox group → NO toast, NO OS ping, history still mirrored", async () => {
     mockAccountId = "104";
     mockSettings = settingsWith({ toastMessage: true, bubbleMessage: false });
@@ -250,11 +267,11 @@ describe("NotificationToaster — inbound api2_chat_message bubble", () => {
       const { container } = renderToaster(Comp);
       fire("api2_chat_message", {
         __account_id: "104",
-        api2_chat_message: { id: 1005, text: "other inbox", fromUser: { id: 781, name: "Othy" } },
+        api2_chat_message: { createdAt: nowIso(), id: 1005, text: "other inbox", fromUser: { id: 781, name: "Othy" } },
       });
       fire("api2_chat_message", {
         __account_id: "104",
-        api2_chat_message: { id: 1006, text: "my inbox", fromUser: { id: 782, name: "Mine" } },
+        api2_chat_message: { createdAt: nowIso(), id: 1006, text: "my inbox", fromUser: { id: 782, name: "Mine" } },
       });
       expect(findToastByText(container, "other inbox")).toBeNull();
       expect(findToastByText(container, "my inbox")).not.toBeNull();
@@ -307,11 +324,11 @@ describe("NotificationToaster — inbound api2_chat_message bubble", () => {
 
     fire("api2_chat_message", {
       __account_id: "107",
-      api2_chat_message: { id: 1070, text: "anyone?", fromUser: { id: 790, name: "Waity" } },
+      api2_chat_message: { createdAt: nowIso(), id: 1070, text: "anyone?", fromUser: { id: 790, name: "Waity" } },
     });
     fire("api2_chat_message", {
       __account_id: "107",
-      api2_chat_message: { id: 1071, text: "me too", fromUser: { id: 791, name: "Other" } },
+      api2_chat_message: { createdAt: nowIso(), id: 1071, text: "me too", fromUser: { id: 791, name: "Other" } },
     });
     fire("chat_responded", { __account_id: "107", chat_responded: { fan_id: 790, by: "Kingsley" } });
 
@@ -327,7 +344,7 @@ describe("NotificationToaster — inbound api2_chat_message bubble", () => {
 
     fire("api2_chat_message", {
       __account_id: "999",
-      api2_chat_message: { id: 1005, text: "scope case5", fromUser: { id: 781, name: "Stranger" } },
+      api2_chat_message: { createdAt: nowIso(), id: 1005, text: "scope case5", fromUser: { id: 781, name: "Stranger" } },
     });
 
     expect(findToastByText(container, "scope case5")).toBeNull();
@@ -344,7 +361,7 @@ describe("NotificationToaster — inbound api2_chat_message bubble", () => {
 
     fire("api2_chat_message", {
       __account_id: "105",
-      api2_chat_message: { id: 1006, text: "", mediaCount: 2, fromUser: { id: 782, name: "Media" } },
+      api2_chat_message: { createdAt: nowIso(), id: 1006, text: "", mediaCount: 2, fromUser: { id: 782, name: "Media" } },
     });
 
     const card = findToastByText(container, "Sent you media");
@@ -525,7 +542,7 @@ describe("NotificationToaster — arrivals seed the money lists, never refetch t
       });
       fire("api2_chat_message", {
         __account_id: "702",
-        api2_chat_message: { id: 7004, text: "hi", fromUser: { id: 773, name: "Dm" } },
+        api2_chat_message: { createdAt: nowIso(), id: 7004, text: "hi", fromUser: { id: 773, name: "Dm" } },
       });
 
       expect(qc.getQueryData(["notif-list", "702", "tip"])).toBeUndefined();
@@ -893,7 +910,7 @@ describe("NotificationToaster — platform switcher", () => {
     await waitFor(() => {
       fire("api2_chat_message", {
         __account_id: "of-200",
-        api2_chat_message: { id: 2001, text: "of dm in fansly mode", fromUser: { id: 790, name: "OfFan" } },
+        api2_chat_message: { createdAt: nowIso(), id: 2001, text: "of dm in fansly mode", fromUser: { id: 790, name: "OfFan" } },
       });
       expect(findToastByText(container, "of dm in fansly mode")).not.toBeNull();
     });
@@ -903,7 +920,7 @@ describe("NotificationToaster — platform switcher", () => {
 describe("NotificationToaster — Web Push", () => {
   const dm = (id: number, text: string) => ({
     __account_id: "900",
-    api2_chat_message: { id, text, fromUser: { id: 777, name: "Pushy" } },
+    api2_chat_message: { createdAt: nowIso(), id, text, fromUser: { id: 777, name: "Pushy" } },
   });
   const notice = (id: number, text: string) => ({
     v: 1, tag: `900:m${id}`, title: "Pushy", body: text,
@@ -1057,9 +1074,9 @@ describe("Msg notif on Messages Pro / Focus", () => {
     };
   }
   const bump = (mid: string, fan = "777") =>
-    fire("chat_bumped", { __account_id: "100", chat_bumped: { fan_id: fan, message_id: mid, was_unread: false } });
+    fire("chat_bumped", { __account_id: "100", chat_bumped: { fan_id: fan, message_id: mid, was_unread: false, created_at: nowIso() } });
   const msg = (mid: number, text: string, fan = 777) => fire("api2_chat_message", {
-    __account_id: "100", api2_chat_message: { id: mid, text, fromUser: { id: fan, name: "Flinty" } },
+    __account_id: "100", api2_chat_message: { createdAt: nowIso(), id: mid, text, fromUser: { id: fan, name: "Flinty" } },
   });
   const cards = (c: HTMLElement) => Array.from(c.querySelectorAll<HTMLElement>('[data-testid="msg-notif-toast"]'));
 
@@ -1091,7 +1108,7 @@ describe("Msg notif on Messages Pro / Focus", () => {
       qc.setQueryData(["of-user", "100", 777], { id: 777, name: "Easton", customNickname: "Patrick" });
       if (badgeFirst) bump("5010");
       fire("api2_chat_message", {
-        __account_id: "100", api2_chat_message: { id: 5010, text: "yo", fromUser: { id: 777, name: "Easton" } },
+        __account_id: "100", api2_chat_message: { createdAt: nowIso(), id: 5010, text: "yo", fromUser: { id: 777, name: "Easton" } },
       });
       expect(cards(container)).toHaveLength(1);
       expect(cards(container)[0].textContent).toContain("Patrick");
@@ -1169,6 +1186,33 @@ describe("Msg notif on Messages Pro / Focus", () => {
     expect(cards(container)[0].textContent).not.toContain("+1 more");
     expect(cards(container)[0].closest("a")?.getAttribute("href")).toContain("778");
     mockPicked = () => true;
+  });
+
+  it.each([
+    ["message undated", () => fire("api2_chat_message", {
+      __account_id: "100", api2_chat_message: { id: 5030, text: "old head", fromUser: { id: 777, name: "Flinty" } } })],
+    ["message 6 min old", () => fire("api2_chat_message", {
+      __account_id: "100", api2_chat_message: { id: 5031, text: "old head", fromUser: { id: 777, name: "Flinty" },
+        createdAt: new Date(Date.now() - 6 * 60_000).toISOString() } })],
+    ["badge without created_at", () => fire("chat_bumped", {
+      __account_id: "100", chat_bumped: { fan_id: "777", message_id: "5032", was_unread: false } })],
+    ["badge 6 min old", () => fire("chat_bumped", {
+      __account_id: "100", chat_bumped: { fan_id: "777", message_id: "5033", was_unread: false,
+        created_at: new Date(Date.now() - 6 * 60_000).toISOString() } })],
+  ])("%s → no red toast", async (_label, send) => {
+    const { container } = renderToaster(await loadScreen());
+    send();
+    expect(cards(container)).toHaveLength(0);
+  });
+
+  it("an account whose platform switch is off → no red toast; others still pop", async () => {
+    mockActive = [{ id: "100", platform: "fansly", has_session: true }, { id: "101", platform: "onlyfans", has_session: true }];
+    mockSettings = { ...mockSettings, platforms: { ...DEFAULT_NOTIF_SETTINGS.platforms, fansly: false } };
+    const { container } = renderToaster(await loadScreen());
+    bump("5040");
+    expect(cards(container)).toHaveLength(0);
+    fire("chat_bumped", { __account_id: "101", chat_bumped: { fan_id: "777", message_id: "5041", created_at: nowIso() } });
+    expect(cards(container)).toHaveLength(1);
   });
 
   it("busy creator collapses into +N more", async () => {

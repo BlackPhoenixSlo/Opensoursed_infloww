@@ -3,6 +3,8 @@ import {
   type Arrival,
 } from "@/components/toastStore";
 import type { FanId } from "@/lib/fanId";
+import { PLATFORM_NAME, accountPlatform } from "@/lib/platform";
+import type { AccountMeta } from "@/lib/relayTypes";
 import type { NotificationUser } from "@/lib/moneyRailStorage";
 import { notificationHref } from "@/lib/notificationLink";
 import type { NotifSettings, NotifTypeKey } from "@/lib/notifSettings";
@@ -85,6 +87,16 @@ export function msgNotifReducer(s: MsgNotifState, a: Action): MsgNotifState {
 
 export function canPop(g: { visible: boolean; chatOpen: boolean }): boolean {
   return g.visible && !g.chatOpen;
+}
+
+export function creatorLabels(accounts: readonly Pick<AccountMeta, "id" | "nickname" | "name" | "platform">[]): Map<string, string> {
+  const nameOf = (a: (typeof accounts)[number]) => a.nickname || a.name || a.id;
+  const count = new Map<string, number>();
+  for (const a of accounts) count.set(nameOf(a), (count.get(nameOf(a)) ?? 0) + 1);
+  return new Map(accounts.map((a) => {
+    const name = nameOf(a);
+    return [a.id, (count.get(name) ?? 0) > 1 ? `${name} · ${PLATFORM_NAME[accountPlatform(a)]}` : name];
+  }));
 }
 
 export function moreLabel(creator: string, more: number): string {

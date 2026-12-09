@@ -655,6 +655,37 @@ def test_native_employee_filtering_matches_browser():
     asyncio.run(go())
 
 
+def test_group_change_during_native_mint_sends_nothing():
+    async def go():
+        fake = Fake()
+        fake.entered, fake.gate = asyncio.Event(), asyncio.Event()
+        posted: list[str] = []
+        mint = fake.send
+
+        async def send(*a):
+            sent = await mint(*a)
+            if push_native.fenced():
+                posted.append(a[2]["tag"])
+            return sent
+        fake.send = send
+        row = _row(CHATTER_A, "chatter", types=("purchases",))
+        split_inbox.remember(A, {"group_count": 2, "assignments": {}, "chatter_groups": {IDS["chatter_a"]: 1}})
+        try:
+            with installed("apns", fake):
+                await _boot([row])
+                await events.broadcast(purchase(5251))
+                await asyncio.wait_for(fake.entered.wait(), 3)
+                split_inbox.remember(A, {"group_count": 2, "assignments": {}, "chatter_groups": {IDS["chatter_a"]: 2}})
+                fake.gate.set()
+                await _settle()
+            assert len(fake.calls) == 1 and posted == [], (fake.calls, posted)
+            assert push_send.stats()["skipped"] == 1, push_send.stats()
+        finally:
+            split_inbox.remember(A, split_inbox.unset())
+            await push_send.stop()
+    asyncio.run(go())
+
+
 def test_410_prunes_and_429_retries_twice_at_30s_then_fails():
     async def go():
         gone, busy = _row(OWNER_A), _row(OWNER_A)

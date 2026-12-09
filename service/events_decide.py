@@ -123,7 +123,9 @@ def bump_frame(account_id: Any, event: Any, prior: Any, restricted: frozenset = 
     if excluded_from_badges(fan, row, restricted):
         return None
     was = None if row is None else int(row.get("unreadMessagesCount") or 0) > 0
-    return {"chat_bumped": {"fan_id": str(fan), "message_id": str(m.get("id")), "was_unread": was},
+    at = m.get("createdAt")
+    return {"chat_bumped": {"fan_id": str(fan), "message_id": str(m.get("id")), "was_unread": was,
+                            "created_at": at if isinstance(at, str) and at else None},
             "__account_id": str(account_id)}
 
 

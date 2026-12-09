@@ -9,7 +9,7 @@ import logging
 import os
 import time
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, NamedTuple
@@ -67,6 +67,7 @@ _db_warned = False
 _fan_name_warn_at = float("-inf")
 _disabled: str | None = None
 _platforms: dict[str, tuple[float, str]] = {}
+_marks: tuple[float, dict[str, str]] | None = None
 _lat_ms: collections.deque = collections.deque(maxlen=1000)
 _n = collections.Counter()
 HOSTS = pd.parse_hosts(os.environ.get("PUSH_ENDPOINT_HOSTS"))
@@ -110,6 +111,7 @@ class _Job(NamedTuple):
     durable: bool
     bound: Binding
     seen: pd.Seen
+    src_s: float | None = None
 
 
 def _binding(sub: Sub) -> Binding:
@@ -142,17 +144,39 @@ def _spawn(coro: Any, bag: set) -> asyncio.Task:
 
 
 
-async def _platform(aid: str) -> str:
+async def _platform(aid: str) -> str | None:
     hit = _platforms.get(aid)
     now = time.monotonic()
     if hit is None or now - hit[0] > PLATFORM_TTL_S:
         import accounts
         try:
-            hit = (now, await asyncio.to_thread(accounts.get_platform, aid))
+            meta = await asyncio.to_thread(accounts.load_meta, aid, strict=True)
+            hit = (now, (meta or {}).get("platform") or "onlyfans")
         except Exception:
-            hit = (now, "onlyfans")
+            log.warning("push platform read failed account=%s", aid, exc_info=True)
+            return None
         _platforms[aid] = hit
     return hit[1]
+
+
+async def _creator_marks() -> dict[str, str]:
+    global _marks
+    now = time.monotonic()
+    if _marks is None or now - _marks[0] > PLATFORM_TTL_S:
+        import account_health
+        import accounts
+        import platforms
+        try:
+            off = await account_health.deactivated_ids()
+            rows = await asyncio.to_thread(accounts.list_accounts)
+            label = {p.key: "OnlyFans" if p is platforms.ONLYFANS else p.label for p in platforms.ALL}
+            _marks = (now, pn.creator_marks([
+                (a["id"], a.get("nickname") or a.get("name") or a["id"], label.get(a.get("platform"), a.get("platform")))
+                for a in rows if a.get("has_session") and a["id"] not in off]))
+        except Exception:
+            log.warning("push creator names read failed", exc_info=True)
+            _marks = (now, {})
+    return _marks[1]
 
 
 async def _scope(sub: Sub) -> frozenset | None | bool:
@@ -192,8 +216,15 @@ async def _dispatch() -> None:
             notices = pn.notices_for(frame)
             if not notices:
                 continue
+            if not pd.dm_fresh(frame, time.time()):
+                _n["stale"] += 1
+                continue
+            marks = await _creator_marks()
+            notices = [replace(n, creator=marks.get(n.account_id)) for n in notices]
             durable = "purchase_notified" in frame
+            src_s = pd.dm_at(frame) if "api2_chat_message" in frame else None
             plat = {n.account_id: await _platform(n.account_id) for n in notices}
+            notices = [n for n in notices if plat[n.account_id] is not None]
             if any(n.fan_id is not None for n in notices):
                 await split_inbox.warm({n.account_id for n in notices})
             for sub in list(_subs.values()):
@@ -222,7 +253,7 @@ async def _dispatch() -> None:
                                 _n["skipped"] += 1
                                 continue
                         sub.seen.add(n.tag, now)
-                        _to_worker(_Job(t0, sub.id, n, 0, durable, bound, sub.seen))
+                        _to_worker(_Job(t0, sub.id, n, 0, durable, bound, sub.seen, src_s))
         except Exception:
             log.exception("push dispatch failed")
 
@@ -245,19 +276,23 @@ async def _deliver(sub: Sub, job: _Job) -> None:
     n = job.notice
     accounts = await _scope(sub)
     plat = await _platform(n.account_id)
+    if n.fan_id is not None and sub.kind == "chatter":
+        await split_inbox.warm({n.account_id})
     if (sub := _current(sub.id, job.bound)) is None:
         return _skip(job)
     if accounts is None:
         await prune(sub.id, "dead session", job.bound)
         return
-    if accounts is False or not pd.should_push(sub, n, accounts, plat, None):
+    if accounts is False or plat is None or not _in_group(sub, n) or not pd.should_push(sub, n, accounts, plat, None):
         return _skip(job)
     if _off(sub):
         return _skip(job, "off_native")
+    if not _job_fresh(job):
+        return _skip(job, "stale")
     stale = []
 
     def fence() -> bool:
-        if _current(sub.id, job.bound) is None:
+        if _current(sub.id, job.bound) is None or not _in_group(sub, n) or not _job_fresh(job):
             stale.append(True)
         return not stale
     sent = await _send(sub, n, fence)
@@ -278,6 +313,10 @@ async def _deliver(sub: Sub, job: _Job) -> None:
     else:
         _release(job)
         await _settle(sub, sent, verdict)
+
+
+def _job_fresh(job: _Job) -> bool:
+    return job.src_s is None or pd.fresh_at(job.src_s, time.time())
 
 
 async def _retry_later(delay: float, job: _Job) -> None:
@@ -646,7 +685,7 @@ def stats() -> dict:
     lat = sorted(_lat_ms)
     return {"disabled": _disabled, "subs": len(_subs),
             **{k: _n[k] for k in ("sent", "pruned", "dropped", "failed", "forbidden", "retries", "skipped",
-                                  "off_hosts", "off_native")},
+                                  "off_hosts", "off_native", "stale")},
             "native": {p: {k: _n[f"{p}:{k}"] for k in ("sent", "failed", "pruned")} for p in push_native.PROVIDERS},
             "inbox": _inbox.qsize() if _inbox is not None else 0,
             "queued": sum(q.qsize() for q in _workers), "retry_pending": len(_retries),

@@ -1,10 +1,10 @@
 import { QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { afterEach, expect, it, onTestFinished, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { ModelGroupProvider, useModelGroups } from "@/contexts/ModelGroupContext";
-import { useInboxGroup } from "@/components/chat/useInboxGroup";
+import { pickEveryModel, useInboxGroup } from "@/components/chat/useInboxGroup";
 import { resetCellFlagForTests } from "@/lib/cellFlag";
 import { inboxGroupStorageKey } from "@/lib/inboxGroupPicks";
 import { modelGroupStorageKey } from "@/lib/modelGroups";
@@ -77,23 +77,63 @@ it("a pending group member supplies the split roster and both ping gates", async
   expect(allowsDisplayedInbox("10", "3")).toBe(false);
 });
 
-it("uses the displayed combined inbox instead of the toaster's platform-only scope", () => {
+it("the combined inbox gates each Creator by its own pick", () => {
   const storageKey = inboxGroupStorageKey("employee");
   localStorage.setItem(storageKey, JSON.stringify({ "10": 1 }));
   const inbox = renderHook(() => useInboxGroup(["10", "20"]));
   try {
-    expect(inbox.result.current.inGroup).toBeNull();
-    expect(allowsDisplayedInbox("10", "2")).toBe(true);
-    inbox.unmount();
-    const picked = renderHook(() => useInboxGroup(["10"]));
+    expect(inbox.result.current.custom).toBe(true);
     expect(allowsDisplayedInbox("10", "2")).toBe(false);
-    expect(allowsDisplayedInbox("10", null)).toBe(true);
-    picked.unmount();
+    expect(allowsDisplayedInbox("10", "4")).toBe(true);
+    expect(allowsDisplayedInbox("20", "2")).toBe(true);
+    inbox.unmount();
     expect(allowsDisplayedInbox("10", "2")).toBe(true);
   } finally {
     inbox.unmount();
     localStorage.removeItem(storageKey);
   }
+});
+
+it("moves a legacy all-key onto its Creators, then writes per Creator", async () => {
+  const storageKey = inboxGroupStorageKey("employee");
+  localStorage.setItem(storageKey, JSON.stringify({ "10,20": 2 }));
+  const { result } = renderHook(() => useInboxGroup(["10", "20"]));
+  try {
+    await waitFor(() => expect(JSON.parse(localStorage.getItem(storageKey)!)).toEqual({ "10": 2, "20": 2 }));
+    expect(result.current.group).toBe(2);
+    act(() => result.current.setModelGroup("10", 1));
+    expect(result.current.custom).toBe(true);
+    act(() => result.current.setGroup(2));
+    expect(JSON.parse(localStorage.getItem(storageKey)!)).toEqual({ "10": 2, "20": 2 });
+    expect(result.current.group).toBe(2);
+    act(() => result.current.setModelGroup("20", null));
+    expect(JSON.parse(localStorage.getItem(storageKey)!)).toEqual({ "10": 2 });
+    act(() => result.current.setGroup(null));
+    expect(localStorage.getItem(storageKey)).toBeNull();
+  } finally {
+    localStorage.removeItem(storageKey);
+  }
+});
+
+it("clears a stale pick for that Creator only", async () => {
+  const storageKey = inboxGroupStorageKey("employee");
+  localStorage.setItem(storageKey, JSON.stringify({ "10": 3, "20": 1 }));
+  renderHook(() => useInboxGroup(["10", "20"]));
+  try {
+    await waitFor(() => expect(JSON.parse(localStorage.getItem(storageKey)!)).toEqual({ "20": 1 }));
+  } finally {
+    localStorage.removeItem(storageKey);
+  }
+});
+
+describe("pickEveryModel", () => {
+  const m = (accountId: string, groupCount: number | null, locked = false) => ({ accountId, groupCount, pick: null, locked });
+  it.each<[string, number | null, Record<string, number | null>]>([
+    ["Inbox 2 on every Creator that has one; others back to All; locked untouched", 2, { a: 2, b: null, d: 2 }],
+    ["All clears every unlocked Creator", null, { a: null, b: null, d: null }],
+  ])("%s", (_name, group, want) => {
+    expect(pickEveryModel([m("a", 3), m("b", 1), m("c", 3, true), m("d", null)], group)).toEqual(want);
+  });
 });
 
 it.each<[string, string[] | null, boolean, boolean]>([

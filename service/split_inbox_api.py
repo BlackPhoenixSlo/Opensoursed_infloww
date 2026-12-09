@@ -83,7 +83,7 @@ class _EditBody(BaseModel):
     account_ids: list[Annotated[StrictStr, StringConstraints(min_length=1)]] = Field(min_length=1)
     group_count: _Group | None = None
     chatter_groups: dict[str, _Group | None] = {}
-    assignments: dict[str, _Group] | None = None
+    assignments: dict[str, _Group | None] | None = None
     as_default: bool = False
 
 

@@ -54,9 +54,16 @@ const countSelect = async () =>
   within((await screen.findByRole("dialog", { name: "Split Inbox settings" })))
     .findByRole("combobox", { name: "Choose the number of groups" });
 
-const fanSelect = (name: string) =>
-  within(screen.getByRole("region", { name: "Reassign fans to different groups" })).getByRole("combobox", { name });
-const optionsOf = (select: HTMLElement) => within(select).getAllByRole("option").map((o) => o.textContent);
+const fansRegion = () => screen.getByRole("region", { name: "Reassign fans to different groups" });
+const fanRow = (name: string) => within(fansRegion()).getByRole("group", { name });
+const fanGroups = (name: string) => within(fanRow(name)).getAllByRole("button").map((b) => b.textContent);
+const fanPicked = (name: string) =>
+  within(fanRow(name)).getAllByRole("button").find((b) => b.getAttribute("aria-pressed") === "true")?.textContent;
+const fanMoved = (name: string) => within(fanRow(name).closest("li")!).queryByRole("img", { name: "moved" }) !== null;
+const fansListed = () => within(fansRegion()).getAllByRole("group").map((g) => g.getAttribute("aria-label"));
+const tapFan = (user: ReturnType<typeof userEvent.setup>, name: string, group: number) =>
+  user.click(within(fanRow(name)).getByRole("button", { name: String(group) }));
+const locksRegion = () => screen.queryByRole("region", { name: "Locked chatters" });
 
 beforeEach(() => {
   stored = STORED;
@@ -177,26 +184,26 @@ describe("SplitInbox", () => {
   it("a 409 shows the relay's error and reloads the form on the current split, so Save again uses it", async () => {
     const user = userEvent.setup();
     rosterMock.rows = ROSTER;
+    stored = { ...STORED, chatter_groups: { "c-b": 3 } };
     const conflict = "Split Inbox changed elsewhere: Inbox 3 no longer exists. Review the settings and save again.";
     relayMock.patch.mockRejectedValueOnce(new RelayError(409, { detail: conflict }, conflict)).mockResolvedValueOnce({ configs: {} });
     renderWithProviders(<Host />);
     await countSelect();
-    const chatterB = () => within(screen.getByRole("region", { name: "Chatters" }))
-      .getByRole("combobox", { name: "Fixture Chatter B" });
-    await user.selectOptions(chatterB(), "Inbox 3");
-    await user.selectOptions(fanSelect("Fixture Fan Two"), "Inbox 3");
+    await user.click(within(locksRegion()!).getByRole("button", { name: "Remove lock for Fixture Chatter B" }));
+    await tapFan(user, "Fixture Fan Two", 3);
     stored = { group_count: 2, assignments: {} };
     await user.click(screen.getByRole("button", { name: "Save" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent(conflict);
     await vi.waitFor(() => expect(screen.getByRole("combobox", { name: "Choose the number of groups" })).toHaveValue("2"));
-    expect(optionsOf(chatterB())).toEqual(["All", "Inbox 1", "Inbox 2"]);
-    expect(chatterB()).toHaveValue("");
-    await user.selectOptions(chatterB(), "Inbox 2");
+    expect(fanGroups("Fixture Fan Two")).toEqual(["1", "2"]);
+    expect(fanPicked("Fixture Fan Two")).toBe("1");
+    expect(locksRegion()).toBeNull();
+    await tapFan(user, "Fixture Fan Two", 2);
     await user.click(screen.getByRole("button", { name: "Save" }));
     expect(relayMock.patch.mock.calls).toEqual([
-      ["/admin/split-inbox", { account_ids: [ACCOUNT_ID], chatter_groups: { "c-b": 3 }, assignments: { "200000002": 3 } }],
-      ["/admin/split-inbox", { account_ids: [ACCOUNT_ID], chatter_groups: { "c-b": 2 } }],
+      ["/admin/split-inbox", { account_ids: [ACCOUNT_ID], chatter_groups: { "c-b": null }, assignments: { "200000002": 3 } }],
+      ["/admin/split-inbox", { account_ids: [ACCOUNT_ID], assignments: { "200000002": 2 } }],
     ]);
     await vi.waitFor(() => expect(dialog()).not.toBeInTheDocument());
   });
@@ -208,8 +215,7 @@ describe("SplitInbox", () => {
     const { rerender } = renderWithProviders(host([ACCOUNT_ID], FANS));
     await countSelect();
     rerender(host([OTHER_ID], [...other, ...FANS.slice(0, 1)]));
-    const region = screen.getByRole("region", { name: "Reassign fans to different groups" });
-    expect(within(region).getAllByRole("combobox").map((s) => s.getAttribute("aria-label"))).toEqual(["Fixture Fan One"]);
+    expect(fansListed()).toEqual(["Fixture Fan One"]);
   });
 
   it("reassigning one Fan sends only that Fan's move", async () => {
@@ -221,21 +227,18 @@ describe("SplitInbox", () => {
     expect(screen.queryByRole("region", { name: "Reassign fans to different groups" })).not.toBeInTheDocument();
 
     await user.selectOptions(count, "4");
-    const region = screen.getByRole("region", { name: "Reassign fans to different groups" });
-    expect(within(region).getAllByRole("combobox").map((s) => s.getAttribute("aria-label")))
-      .toEqual(["Fixture Fan One", "Fixture Fan Two", "Fixture Fan Three"]);
-    expect(optionsOf(fanSelect("Fixture Fan Two"))).toEqual(["Inbox 1", "Inbox 2", "Inbox 3", "Inbox 4"]);
-    expect(fanSelect("Fixture Fan One")).toHaveValue("2");
+    expect(fansListed()).toEqual(["Fixture Fan One", "Fixture Fan Two", "Fixture Fan Three"]);
+    expect(fanGroups("Fixture Fan Two")).toEqual(["1", "2", "3", "4"]);
+    expect(fanPicked("Fixture Fan One")).toBe("2");
+    expect(fanPicked("Fixture Fan Two")).toBe("3");
 
-    const shown = (fanSelect("Fixture Fan Two") as HTMLSelectElement).value;
-    const moveTo = shown === "1" ? "2" : "1";
-    await user.selectOptions(fanSelect("Fixture Fan Two"), `Inbox ${moveTo}`);
-    expect(fanSelect("Fixture Fan Two")).toHaveValue(moveTo);
+    await tapFan(user, "Fixture Fan Two", 1);
+    expect(fanPicked("Fixture Fan Two")).toBe("1");
     await user.click(screen.getByRole("button", { name: "Save" }));
 
     expect(relayMock.patch).toHaveBeenCalledTimes(1);
     expect(relayMock.patch).toHaveBeenCalledWith("/admin/split-inbox", {
-      account_ids: [ACCOUNT_ID], group_count: 4, assignments: { "200000002": Number(moveTo) },
+      account_ids: [ACCOUNT_ID], group_count: 4, assignments: { "200000002": 1 },
     });
     await vi.waitFor(() => expect(dialog()).not.toBeInTheDocument());
   });
@@ -246,35 +249,87 @@ describe("SplitInbox", () => {
     relayMock.patch.mockResolvedValue({ configs: {} });
     renderWithProviders(<Host />);
     await user.selectOptions(await countSelect(), "2");
-    expect(optionsOf(fanSelect("Fixture Fan Two"))).toEqual(["Inbox 1", "Inbox 2"]);
+    expect(fanGroups("Fixture Fan Two")).toEqual(["1", "2"]);
     await user.click(screen.getByRole("button", { name: "Save" }));
 
     expect(relayMock.patch).toHaveBeenCalledTimes(1);
     expect(relayMock.patch).toHaveBeenCalledWith("/admin/split-inbox", { account_ids: [ACCOUNT_ID], group_count: 2 });
   });
 
-  it("lists the chatters who see this Creator; binding one sends it, \"All\" sends an unbind", async () => {
+  it("tapping a Fan's home inbox unpins it; the moved dot and the Reset count follow", async () => {
+    const user = userEvent.setup();
+    relayMock.patch.mockResolvedValue({ configs: {} });
+    renderWithProviders(<Host />);
+    await countSelect();
+    expect([fanMoved("Fixture Fan One"), fanMoved("Fixture Fan Two")]).toEqual([true, false]);
+    expect(screen.getByRole("button", { name: "Reset 1 moved fan" })).toBeVisible();
+
+    await tapFan(user, "Fixture Fan Two", 1);
+    expect(fanMoved("Fixture Fan Two")).toBe(true);
+    expect(screen.getByRole("button", { name: "Reset 2 moved fans" })).toBeVisible();
+    await tapFan(user, "Fixture Fan One", 1);
+    expect(fanMoved("Fixture Fan One")).toBe(false);
+    expect(screen.getByRole("button", { name: "Reset 1 moved fan" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(relayMock.patch).toHaveBeenCalledWith("/admin/split-inbox", {
+      account_ids: [ACCOUNT_ID], assignments: { "200000001": null, "200000002": 1 },
+    });
+  });
+
+  it("Reset sends every moved Fan home, listed or not, and then hides", async () => {
+    const user = userEvent.setup();
+    stored = { group_count: 3, assignments: { "200000001": 2, "200000098": 3 } };
+    relayMock.patch.mockResolvedValue({ configs: {} });
+    renderWithProviders(<Host />);
+    await countSelect();
+    await tapFan(user, "Fixture Fan Three", 1);
+    await user.click(screen.getByRole("button", { name: "Reset 3 moved fans" }));
+    expect(screen.queryByRole("button", { name: /^Reset/ })).toBeNull();
+    expect([fanPicked("Fixture Fan One"), fanPicked("Fixture Fan Three")]).toEqual(["1", "3"]);
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(relayMock.patch).toHaveBeenCalledWith("/admin/split-inbox", {
+      account_ids: [ACCOUNT_ID], assignments: { "200000001": null, "200000098": null },
+    });
+  });
+
+  it("the search box narrows the Fan list by name", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<Host />);
+    await countSelect();
+    await user.type(within(fansRegion()).getByRole("searchbox", { name: "Search fans" }), "tWo");
+    expect(fansListed()).toEqual(["Fixture Fan Two"]);
+    await user.clear(within(fansRegion()).getByRole("searchbox", { name: "Search fans" }));
+    expect(fansListed()).toHaveLength(3);
+  });
+
+  it("no binds: no chatter list at all", async () => {
+    rosterMock.rows = ROSTER;
+    renderWithProviders(<Host />);
+    await countSelect();
+    expect(locksRegion()).toBeNull();
+    expect(screen.queryByRole("region", { name: "Chatters" })).toBeNull();
+    expect(screen.queryByText("Fixture Chatter A")).toBeNull();
+  });
+
+  it("Locked chatters lists each stored bind with its inbox; Remove sends an unbind", async () => {
     const user = userEvent.setup();
     rosterMock.rows = ROSTER;
     stored = { ...STORED, chatter_groups: { "c-b": 3 } };
     relayMock.patch.mockResolvedValue({ configs: {} });
     renderWithProviders(<Host />);
     await countSelect();
-    const region = screen.getByRole("region", { name: "Chatters" });
-    expect(within(region).getAllByRole("combobox").map((c) => c.getAttribute("aria-label")))
-      .toEqual(["Fixture Chatter A", "Fixture Chatter B"]);
-    const a = within(region).getByRole("combobox", { name: "Fixture Chatter A" });
-    const b = within(region).getByRole("combobox", { name: "Fixture Chatter B" });
-    expect(optionsOf(a)).toEqual(["All", "Inbox 1", "Inbox 2", "Inbox 3"]);
-    expect(a).toHaveValue("");
-    expect(b).toHaveValue("3");
-
-    await user.selectOptions(a, "Inbox 1");
-    await user.selectOptions(b, "All");
+    const rows = within(locksRegion()!).getAllByRole("listitem");
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toHaveTextContent("Fixture Chatter B");
+    expect(rows[0]).toHaveTextContent("Inbox 3");
+    await user.click(within(rows[0]).getByRole("button", { name: "Remove lock for Fixture Chatter B" }));
+    expect(locksRegion()).toBeNull();
     await user.click(screen.getByRole("button", { name: "Save" }));
 
     expect(relayMock.patch).toHaveBeenCalledWith("/admin/split-inbox", {
-      account_ids: [ACCOUNT_ID], chatter_groups: { "c-a": 1, "c-b": null },
+      account_ids: [ACCOUNT_ID], chatter_groups: { "c-b": null },
     });
   });
 
@@ -297,7 +352,7 @@ describe("SplitInbox", () => {
       });
     });
 
-    it("applies to every Creator: mixed count, no reassign section, chatters across Creators with Mixed", async () => {
+    it("applies to every Creator: mixed count, no reassign section or Reset, locks across Creators with Mixed", async () => {
       rosterMock.rows = ROSTER;
       renderWithProviders(<AllHost />);
       const count = await countSelect();
@@ -305,15 +360,9 @@ describe("SplitInbox", () => {
       expect(screen.getByText("Applies to all 2 models and new ones")).toBeInTheDocument();
       expect(screen.getByText("Move single fans from a model's own tab.")).toBeInTheDocument();
       expect(screen.queryByRole("region", { name: "Reassign fans to different groups" })).not.toBeInTheDocument();
-      const region = screen.getByRole("region", { name: "Chatters" });
-      expect(within(region).getAllByRole("combobox").map((c) => c.getAttribute("aria-label")))
-        .toEqual(["Fixture Chatter A", "Fixture Chatter B", "Fixture Chatter X"]);
-      const a = within(region).getByRole("combobox", { name: "Fixture Chatter A" });
-      expect(a).toHaveValue("mixed");
-      expect(optionsOf(a)).toEqual(["All", "Mixed", "Inbox 1", "Inbox 2"]);
-      expect(within(a).getByRole("option", { name: "Mixed" })).toBeDisabled();
-      expect(within(region).getByRole("combobox", { name: "Fixture Chatter B" })).toHaveValue("");
-      expect(within(region).getByRole("combobox", { name: "Fixture Chatter X" })).toHaveValue("1");
+      expect(screen.queryByRole("button", { name: /^Reset/ })).toBeNull();
+      const rows = within(locksRegion()!).getAllByRole("listitem");
+      expect(rows.map((r) => r.textContent)).toEqual(["Fixture Chatter AMixedRemove", "Fixture Chatter XInbox 1Remove"]);
     });
 
     it("closes on no-op Save without a PATCH", async () => {
@@ -331,14 +380,11 @@ describe("SplitInbox", () => {
       relayMock.patch.mockResolvedValue({ configs: {} });
       renderWithProviders(<AllHost />);
       await user.selectOptions(await countSelect(), "2");
-      await user.selectOptions(
-        within(screen.getByRole("region", { name: "Chatters" })).getByRole("combobox", { name: "Fixture Chatter B" }),
-        "Inbox 2",
-      );
+      await user.click(within(locksRegion()!).getByRole("button", { name: "Remove lock for Fixture Chatter X" }));
       await user.click(screen.getByRole("button", { name: "Save" }));
 
       expect(relayMock.patch.mock.calls).toEqual([
-        ["/admin/split-inbox", { account_ids: IDS, group_count: 2, chatter_groups: { "c-b": 2 }, as_default: true }],
+        ["/admin/split-inbox", { account_ids: IDS, group_count: 2, chatter_groups: { "c-x": null }, as_default: true }],
       ]);
       await vi.waitFor(() => expect(dialog()).not.toBeInTheDocument());
     });

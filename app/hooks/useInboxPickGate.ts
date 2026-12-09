@@ -9,7 +9,9 @@ import { useEmployeeKey } from "@/hooks/useEmployeeKey";
 import { useSplitInboxes } from "@/hooks/useSplitInbox";
 import { cellMode } from "@/lib/cellFlag";
 import type { FanId } from "@/lib/fanId";
-import { INBOX_GROUP_EVENT, inboxGroupStorageKey, parseInboxGroupPicks, type InboxGroupPicks } from "@/lib/inboxGroupPicks";
+import {
+  INBOX_GROUP_EVENT, inboxGroupStorageKey, migrateLegacyPicks, parseInboxGroupPicks, type InboxGroupPicks,
+} from "@/lib/inboxGroupPicks";
 import { effectiveInboxScope } from "@/lib/splitInbox";
 import { readStored, subscribeToStorage } from "@/lib/storageSync";
 
@@ -47,11 +49,13 @@ export function useEffectiveInbox(accountIds: readonly string[], transient?: Inb
   const employeeKey = useEmployeeKey();
   const storageKey = employeeKey === null ? null : inboxGroupStorageKey(employeeKey);
   const raw = useSyncExternalStore(subscribe, () => readStored(storageKey), () => null);
-  const picks = useMemo(() => storageKey === null && transient ? transient : readInboxPicks(storageKey, raw), [storageKey, transient, raw]);
+  const picks = useMemo(
+    () => storageKey === null && transient ? transient : migrateLegacyPicks(readInboxPicks(storageKey, raw)),
+    [storageKey, transient, raw],
+  );
   const { splits } = useSplitInboxes(accountIds);
-  const scopeKey = accountIds.join(",");
-  const scope = useMemo(() => effectiveInboxScope(splits, picks, scopeKey), [splits, picks, scopeKey]);
-  return { scope, scopeKey, storageKey };
+  const scope = useMemo(() => effectiveInboxScope(splits, picks), [splits, picks]);
+  return { scope, scopeKey: accountIds.join(","), storageKey };
 }
 
 function useModelGroupPickGate(ids: readonly string[], of: PickGate | null): ModelGroupPickGate {
@@ -69,6 +73,6 @@ export function useDisplayedInboxPickGate(ids: readonly string[], of: PickGate |
 
 export function useInboxNotificationPick() {
   const ids = useInboxCreators();
-  const { scopeKey, scope: { of, group } } = useEffectiveInbox(ids);
-  return { allows: useModelGroupPickGate(ids, of), scopeKey, group };
+  const { scopeKey, scope: { of, pickKey } } = useEffectiveInbox(ids);
+  return { allows: useModelGroupPickGate(ids, of), scopeKey, pickKey };
 }

@@ -48,6 +48,19 @@ async def case_publish_db_message_outbound_shape():
     assert m["price"] == 3.0, m["price"]
 
 
+async def case_publish_db_message_snowflake_ids_stay_strings():
+    acct, fan, mid = "900345678901234569", 700845678901234567, 500745678901234561
+    q = await events.subscribe("all")
+    try:
+        await events.publish_db_message(account_id=acct, fan_id=fan, message_id=mid, created_at=_NOW)
+        evs = await _drain(q)
+    finally:
+        await events.unsubscribe("all", q)
+    e = evs[0]
+    m = e["api2_chat_message"]
+    assert (m["id"], m["fromUser"]["id"], m["toUser"]["id"], e["__fan_id"]) == (str(mid), acct, str(fan), str(fan)), e
+
+
 async def case_worker_write_emits_live():
     q = await events.subscribe("model:606")
     try:
@@ -178,6 +191,7 @@ async def case_recent_seed_carries_muted_flag():
 
 _harness.run(
     case_publish_db_message_outbound_shape,
+    case_publish_db_message_snowflake_ids_stay_strings,
     case_worker_write_emits_live,
     case_human_path_is_silent_by_default,
     case_mass_optimistic_emits_per_recipient,

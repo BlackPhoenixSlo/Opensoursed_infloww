@@ -181,13 +181,18 @@ function serveSavableSplit(group_count: number, assignments: Record<string, numb
   let stored = { group_count, assignments };
   routeRelay("/admin/split-inbox?", () => ({ account_id: ACCOUNT_ID, config: stored }));
   return vi.mocked(relay.patch).mockReset().mockImplementation(async (_path, body) => {
-    const edits = body as { group_count?: number; assignments?: Record<string, number> };
+    const edits = body as { group_count?: number; assignments?: Record<string, number | null> };
     const group_count = edits.group_count ?? stored.group_count;
     const merged = { ...stored.assignments, ...edits.assignments };
-    stored = { group_count, assignments: Object.fromEntries(Object.entries(merged).filter(([, g]) => g <= group_count)) };
+    stored = {
+      group_count,
+      assignments: Object.fromEntries(Object.entries(merged).flatMap(([f, g]) => (g != null && g <= group_count ? [[f, g]] : []))),
+    };
     return { configs: { [ACCOUNT_ID]: stored } };
   });
 }
+const fanGroupLabels = (region: HTMLElement) =>
+  within(region).getAllByRole("group").map((g) => g.getAttribute("aria-label"));
 async function saveSplit(user: ReturnType<typeof userEvent.setup>) {
   await user.click(screen.getByRole("button", { name: "Save" }));
   await vi.waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
@@ -1868,9 +1873,10 @@ describe("FanList", () => {
       const user = userEvent.setup();
       const { rerender } = renderFanList();
       await rowOf("Fixture Fan Four");
-      await chooseInbox(user, "Inbox 2");
+      expect(within(filterRow()).getByRole("button", { name: "Custom" })).toBeInTheDocument();
+      await chooseInbox(user, "Inbox 2", "Custom");
       await vi.waitFor(() => expect(JSON.parse(localStorage.getItem(key)!)).toEqual({
-        [`${ACCOUNT_ID},${OTHER_ACCOUNT.id}`]: 2, [ACCOUNT_ID]: 2, [OTHER_ACCOUNT.id]: 2,
+        [ACCOUNT_ID]: 2, [OTHER_ACCOUNT.id]: 2,
       }));
 
       scopeKind = "model";
@@ -1906,8 +1912,15 @@ describe("FanList", () => {
       await chooseInbox(user, "Inbox 2", "Inbox 1");
       await vi.waitFor(() => expect(shownFans().sort())
         .toEqual(["Fixture Fan Four", "Fixture Fan Three", "Fixture Fan Two"]));
-      await chooseInbox(user, "Inbox 3", "Inbox 2");
-      await vi.waitFor(() => expect(shownFans()).toEqual([]));
+      await user.click(within(filterRow()).getByRole("button", { name: "Inbox 2" }));
+      const menu = screen.getByRole("region", { name: "Inboxes" });
+      expect(within(menu).queryByRole("button", { name: "Inbox 3" })).not.toBeInTheDocument();
+      await user.click(within(menu).getByRole("button", { name: "Custom" }));
+      const perModel = within(menu).getByRole("list", { name: "Inbox per model" });
+      await user.click(within(within(perModel).getByRole("group", { name: "Other Creator" }))
+        .getByRole("button", { name: "3" }));
+      await vi.waitFor(() => expect(shownFans().sort()).toEqual(["Fixture Fan Three", "Fixture Fan Two"]));
+      expect(screen.getByTitle("Choose which inbox to show (Split Inbox)")).toHaveTextContent("Custom");
     });
 
     it("reports the Creator held by a failed split read when an inbox is picked", async () => {
@@ -2097,13 +2110,12 @@ describe("FanList", () => {
 
     await chooseInbox(user, "Split Inbox settings");
     const reassign = await screen.findByRole("region", { name: "Reassign fans to different groups" });
-    expect(within(reassign).getAllByRole("combobox").map((s) => s.getAttribute("aria-label")))
-      .toEqual(["Fixture Fan One", "Fixture Fan Two", "Fixture Fan Three"]);
-    await user.selectOptions(within(reassign).getByRole("combobox", { name: "Fixture Fan One" }), "Inbox 2");
+    expect(fanGroupLabels(reassign)).toEqual(["Fixture Fan One", "Fixture Fan Two", "Fixture Fan Three"]);
+    await user.click(within(within(reassign).getByRole("group", { name: "Fixture Fan One" })).getByRole("button", { name: "2" }));
     await saveSplit(user);
     expect(patch).toHaveBeenCalledTimes(1);
     expect(patch).toHaveBeenCalledWith("/admin/split-inbox", {
-      account_ids: [ACCOUNT_ID], assignments: { [FANS[0].id]: 2 },
+      account_ids: [ACCOUNT_ID], assignments: { [FANS[0].id]: null },
     });
 
     await chooseInbox(user, "Inbox 2");
@@ -2111,6 +2123,70 @@ describe("FanList", () => {
     await chooseInbox(user, "Inbox 1", "Inbox 2");
     expect(await screen.findByText("No conversations found")).toBeInTheDocument();
     expect(shownFans()).toEqual([]);
+  });
+
+  it("a Custom pick for one Creator survives its own view, a dialog save + reset there, and a pick in another Creator's view", async () => {
+    employeeHydrated = true;
+    scopeKind = "all";
+    ACCOUNTS = [CREATOR_ACCOUNT, OTHER_ACCOUNT];
+    const stored: Record<string, { group_count: number; assignments: Record<string, number> }> = {
+      [ACCOUNT_ID]: { group_count: 2, assignments: { [FANS[0].id]: 1 } },
+      [OTHER_ACCOUNT.id]: { group_count: 2, assignments: {} },
+    };
+    routeRelay("/admin/split-inbox?", (path) => {
+      const aid = new URLSearchParams(path.split("?")[1]).get("account_id")!;
+      return { account_id: aid, config: stored[aid] };
+    });
+    vi.mocked(relay.patch).mockReset().mockImplementation(async (_path, body) => {
+      const edits = body as { account_ids: string[]; assignments?: Record<string, number | null> };
+      const configs = Object.fromEntries(edits.account_ids.map((aid) => {
+        const merged = { ...stored[aid].assignments, ...edits.assignments };
+        stored[aid] = {
+          ...stored[aid],
+          assignments: Object.fromEntries(Object.entries(merged).flatMap(([f, g]) => (g == null ? [] : [[f, g]]))),
+        };
+        return [aid, stored[aid]];
+      }));
+      return { configs };
+    });
+    routeRelay("/api/of/v2/chats?", (path, ctx) => ({
+      list: (new URLSearchParams(path.split("?")[1]).get("offset") ?? "0") !== "0" ? []
+        : ctx?.accountId === OTHER_ACCOUNT.id ? [answered(FAN_FOUR, 30), answered(FAN_FIVE, 40)] : CHATS,
+      hasMore: false,
+    }));
+    const key = "chatterly:inboxGroup:anon";
+    const user = userEvent.setup();
+    const { rerender } = renderFanList();
+    await rowOf("Fixture Fan Five");
+
+    await user.click(within(filterRow()).getByRole("button", { name: "All inboxes" }));
+    const menu = screen.getByRole("region", { name: "Inboxes" });
+    await user.click(within(menu).getByRole("button", { name: "Custom" }));
+    await user.click(within(within(menu).getByRole("group", { name: "Test Creator" })).getByRole("button", { name: "1" }));
+    await vi.waitFor(() => expect(JSON.parse(localStorage.getItem(key)!)).toEqual({ [ACCOUNT_ID]: 1 }));
+    await user.keyboard("{Escape}");
+
+    scopeKind = "model";
+    scopeCreator = ACCOUNT_ID;
+    rerender(<FanList selected={null} onSelect={vi.fn()} />);
+    expect(await within(filterRow()).findByRole("button", { name: "Inbox 1" })).toBeInTheDocument();
+
+    await chooseInbox(user, "Split Inbox settings", "Inbox 1");
+    let reassign = await screen.findByRole("region", { name: "Reassign fans to different groups" });
+    await user.click(within(within(reassign).getByRole("group", { name: "Fixture Fan Two" })).getByRole("button", { name: "2" }));
+    await saveSplit(user);
+    await chooseInbox(user, "Split Inbox settings", "Inbox 1");
+    reassign = await screen.findByRole("region", { name: "Reassign fans to different groups" });
+    await user.click(within(reassign).getByRole("button", { name: /^Reset \d+ moved fans?$/ }));
+    await saveSplit(user);
+    expect(await within(filterRow()).findByRole("button", { name: "Inbox 1" })).toBeInTheDocument();
+    expect(JSON.parse(localStorage.getItem(key)!)).toEqual({ [ACCOUNT_ID]: 1 });
+
+    scopeCreator = OTHER_ACCOUNT.id;
+    rerender(<FanList selected={null} onSelect={vi.fn()} />);
+    await rowOf("Fixture Fan Five");
+    await chooseInbox(user, "Inbox 2");
+    await vi.waitFor(() => expect(JSON.parse(localStorage.getItem(key)!)).toEqual({ [ACCOUNT_ID]: 1, [OTHER_ACCOUNT.id]: 2 }));
   });
 
   it("with \"Inbox 3\" selected, saving a count of 2 returns the selector to \"All inboxes\", and \"Inbox 1\" and \"Inbox 2\" between them show every loaded Fan exactly once", async () => {
@@ -2160,8 +2236,7 @@ describe("FanList", () => {
     await vi.waitFor(() => expect(shownFans()).toEqual(["Fixture Fan Two", "Fixture Fan Three"]));
     await chooseInbox(user, "Split Inbox settings", "Inbox 2");
     const reassign = await screen.findByRole("region", { name: "Reassign fans to different groups" });
-    expect(within(reassign).getAllByRole("combobox").map((s) => s.getAttribute("aria-label")))
-      .toEqual(["Fixture Fan One", "Fixture Fan Two", "Fixture Fan Three"]);
+    expect(fanGroupLabels(reassign)).toEqual(["Fixture Fan One", "Fixture Fan Two", "Fixture Fan Three"]);
   });
 
   it("once a saved count of 2 has reset \"Inbox 3\" to \"All inboxes\", saving 3 again leaves the selector on \"All inboxes\"", async () => {

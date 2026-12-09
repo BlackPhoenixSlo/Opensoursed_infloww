@@ -2,6 +2,7 @@
 
 
 import { useEffect } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 
 import { moreLabel } from "@/components/chat/msgNotif";
 import { FanOnlineDot, ONLINE_DOT_TOP_RIGHT } from "@/components/chat/OnlineDot";
@@ -19,6 +20,7 @@ import { dispatchNotifCleared } from "@/lib/notifSettings";
 import {
   TOAST_TTL_MS,
   dismissToast,
+  nameLateToasts,
   pushToast,
   useToastStack,
   type Toast,
@@ -121,6 +123,8 @@ function ToastCard({ t }: { t: Toast }) {
 
 function ToastStack() {
   const toasts = useToastStack();
+  const qc = useQueryClient();
+  useEffect(() => nameLateToasts(qc), [qc]);
   if (toasts.length === 0) return null;
   return (
     <div className="fixed top-[var(--chrome-top)] left-2 right-2 sm:left-auto sm:right-3 z-[60] flex flex-col gap-2 pointer-events-none [&>*:nth-child(n+3)]:hidden sm:[&>*:nth-child(n+3)]:block">

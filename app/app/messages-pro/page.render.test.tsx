@@ -314,7 +314,7 @@ describe("the Messages Pro page", () => {
     await userEvent.click(screen.getByRole("button", { name: "Scope to Other Creator" }));
     expect(threadText()).toBeNull();
   });
-  it("Home, the Creator tabs, Add a Creator, SFW, Online Fans and Notifications, in document order on the index route and the Deep link route; Home links to the inbox root, not the app; no roster", async () => {
+  it("Home, Add a Creator, the Creator tabs, SFW, Online Fans and Notifications, in document order on the index route and the Deep link route; Home links to the inbox root, not the app; no roster", async () => {
     window.localStorage.setItem("chatterly:scope", `model:${ACCOUNT_ID}`);
 
     async function expectChromeInOrder(scoped: string) {
@@ -326,9 +326,9 @@ describe("the Messages Pro page", () => {
       const other = header.getByRole("tab", { name: "Other Creator 5 unread" });
       expect(header.getAllByRole("tab")).toEqual([test, other]);
       expectDomOrder([
+        header.getByRole("button", { name: "Add a Creator" }),
         test,
         other,
-        header.getByRole("button", { name: "Add a Creator" }),
         header.getByRole("switch", { name: "SFW" }),
         home,
         screen.getByRole("button", { name: "Online Fans" }),
@@ -1239,13 +1239,13 @@ describe("Messages Pro model groups", () => {
   const stored = () => parseModelGroups(window.localStorage.getItem(GROUP_KEY));
   const header = () => within(screen.getByRole("region", { name: "Window header" }));
 
-  it("the active group names the split button and narrows the Creator tabs and the All Models inbox; All Models in the menu lifts it", async () => {
+  it("the active group names the split button and narrows only the All Models inbox, every Creator tab stays; All Models in the menu lifts it", async () => {
     window.localStorage.setItem("chatterly:scope", "all");
     saveGroup([OTHER_ACCOUNT_ID]);
     renderPage("/messages-pro");
     await creatorTab(/^Other Creator/);
     await vi.waitFor(() => expect(listedFans()).toContain("Fixture Fan Four"));
-    expect(header().queryByRole("tab", { name: /^Test Creator/ })).toBeNull();
+    expect(await creatorTab(/^Test Creator/)).toBeInTheDocument();
     expect(rowsOf(FANS[0])).toEqual([]);
     const pick = header().getByRole("button", { name: "Night" });
     expect(pick).toHaveAttribute("aria-pressed", "true");
@@ -1264,13 +1264,14 @@ describe("Messages Pro model groups", () => {
     expect(stored()).toEqual({ groups: [{ id: "g1", name: "Night", accountIds: [OTHER_ACCOUNT_ID] }], active: null });
   });
 
-  it("a group with no available members stays selected and has no Creator tabs", async () => {
+  it("a group with no available members stays selected with an empty inbox and every Creator tab", async () => {
     window.localStorage.setItem("chatterly:scope", "all");
     saveGroup(["100000999"]);
     renderPage("/messages-pro");
     expect(await header().findByRole("button", { name: "Night" })).toHaveAttribute("aria-pressed", "true");
     expect(await screen.findByText("No conversations found")).toBeInTheDocument();
-    expect(header().queryAllByRole("tab")).toEqual([]);
+    expect(await creatorTab(/^Test Creator/)).toBeInTheDocument();
+    expect(await creatorTab(/^Other Creator/)).toBeInTheDocument();
     expect(listedFans()).toEqual([]);
   });
 
@@ -1391,6 +1392,21 @@ describe("Messages Pro model groups", () => {
     expect(header().getByRole("button", { name: "Night" })).toHaveAttribute("aria-pressed", "true");
   });
 
+  it("a notification for a Creator outside the group opens that Creator's tab; All Models then shows the group again", async () => {
+    window.localStorage.setItem("chatterly:scope", "all");
+    vi.stubGlobal("open", vi.fn());
+    saveGroup([ACCOUNT_ID]);
+    renderPage("/messages-pro");
+    await vi.waitFor(() => expect(listedFans()).toContain("Fixture Fan One"));
+    act(() => openNotification(`/messages-pro/${OTHER_ACCOUNT_ID}/200000004?fanTab=Fixture+Fan+Four`));
+    await vi.waitFor(() => expect(threadText()).toBe(`Creator ${OTHER_ACCOUNT_ID}, Fan 200000004`));
+    expect(await creatorTab(/^Other Creator/)).toHaveAttribute("aria-selected", "true");
+    await userEvent.click(header().getByRole("button", { name: "All Models" }));
+    expect(header().getByRole("button", { name: "Night" })).toHaveAttribute("aria-pressed", "true");
+    await vi.waitFor(() => expect(listedFans()).not.toContain("Fixture Fan Four"));
+    expect(await creatorTab(/^Other Creator/)).toBeInTheDocument();
+  });
+
   it("New group saves the name and the ticked Creators, and picks the group", async () => {
     window.localStorage.setItem("chatterly:scope", "all");
     renderPage("/messages-pro");
@@ -1407,8 +1423,9 @@ describe("Messages Pro model groups", () => {
     const { groups, active } = stored();
     expect(groups).toEqual([{ id: expect.any(String), name: "Day", accountIds: [ACCOUNT_ID] }]);
     expect(active).toBe(groups[0].id);
-    await vi.waitFor(() => expect(header().queryByRole("tab", { name: /^Other Creator/ })).toBeNull());
     expect(header().getByRole("button", { name: "Day" })).toHaveAttribute("aria-pressed", "true");
+    await vi.waitFor(() => expect(listedFans()).not.toContain("Fixture Fan Four"));
+    expect(await creatorTab(/^Other Creator/)).toBeInTheDocument();
   });
 
   it("Escape discards the group draft and returns focus to the caret", async () => {
@@ -1504,7 +1521,7 @@ describe("Messages Pro model groups", () => {
     renderPage(`/messages-pro/${ACCOUNT_ID}/200000002`);
     expect(await creatorTab(/^Test Creator/)).toBeInTheDocument();
     expect(stored().active).toBe("g1");
-    expect(header().queryByRole("tab", { name: /^Other Creator/ })).toBeNull();
+    expect(await creatorTab(/^Other Creator/)).toBeInTheDocument();
   });
 });
 

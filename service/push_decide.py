@@ -4,11 +4,13 @@ import ipaddress
 import time
 import zlib
 from collections import OrderedDict
+from datetime import timezone
 from email.utils import parsedate_to_datetime
-from typing import Any, Literal, NamedTuple, Optional
+from typing import Any, Literal, Mapping, NamedTuple, Optional
 from urllib.parse import urlsplit
 
 import events_decide as ed
+from isotime import parse_iso
 
 DEDUPE_MAX = 4096
 # Longer than the 2 h purchase re-offer; a bad timestamp re-offers forever.
@@ -17,6 +19,7 @@ TTL_S = 14400
 RETRY_DELAYS_S = (1.0, 4.0)
 RETRY_AFTER_MAX_S = 30.0
 ENDPOINT_MAX = 2048
+DM_FRESH_S = 300
 KEY_MAX = 1024
 DEFAULT_HOSTS = ("fcm.googleapis.com", "updates.push.services.mozilla.com", "web.push.apple.com",
                  "*.push.apple.com", "*.notify.windows.com")
@@ -36,6 +39,20 @@ def should_push(sub: Any, notice: Any, accounts: Optional[frozenset], platform: 
     if accounts is None or not ed.sees("all", accounts, notice.account_id):
         return False
     return wanted(sub, notice, platform) and (seen is None or not seen.has(notice.tag, now))
+
+
+def dm_at(frame: Mapping) -> float | None:
+    msg = frame.get("api2_chat_message")
+    at = parse_iso(msg.get("createdAt")) if isinstance(msg, Mapping) else None
+    return None if at is None else at.replace(tzinfo=timezone.utc).timestamp()
+
+
+def fresh_at(at: float | None, now: float) -> bool:
+    return at is not None and abs(now - at) <= DM_FRESH_S
+
+
+def dm_fresh(frame: Mapping, now: float) -> bool:
+    return "api2_chat_message" not in frame or fresh_at(dm_at(frame), now)
 
 
 def wanted(sub: Any, notice: Any, platform: str) -> bool:

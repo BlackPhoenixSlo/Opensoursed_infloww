@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { inboxGroupStorageKey, parseInboxGroupPicks, pickScopeKeys, withInboxGroup, withInboxGroups } from "./inboxGroupPicks";
+import { inboxGroupStorageKey, migrateLegacyPicks, parseInboxGroupPicks, withInboxGroup, withInboxGroups } from "./inboxGroupPicks";
 
 describe("parseInboxGroupPicks", () => {
   it.each([
@@ -32,26 +32,34 @@ describe("withInboxGroup", () => {
   });
 });
 
-describe("pickScopeKeys", () => {
+describe("withInboxGroups", () => {
+  const picks = { a: 1, b: 2, c: 3 };
   it.each([
-    ["", [], [""]],
-    ["a", ["a"], ["a"]],
-    ["a,b", ["a", "b"], ["a,b", "a", "b"]],
-  ] as const)("uses the saved scopes for %s", (key, accounts, want) => {
-    expect(pickScopeKeys(key, accounts)).toEqual(want);
+    ["sets each account", { a: 2, d: 1 }, { a: 2, b: 2, c: 3, d: 1 }],
+    ["null drops an account", { a: null, b: null }, { c: 3 }],
+    ["mixed", { a: null, c: 1 }, { b: 2, c: 1 }],
+  ] as const)("%s", (_, updates, want) => {
+    expect(withInboxGroups(picks, updates)).toEqual(want);
+  });
+  it("returns the same object when nothing changes", () => {
+    expect(withInboxGroups(picks, { a: 1, d: null })).toBe(picks);
+    expect(withInboxGroups(picks, {})).toBe(picks);
   });
 });
 
-describe("withInboxGroups", () => {
-  const picks = { a: 1, "a,b": 1, c: 3 };
-  it.each([
-    ["sets every scope", ["a,b", "a", "b"], 2, { a: 2, "a,b": 2, b: 2, c: 3 }],
-    ["null drops every scope", ["a,b", "a", "b"], null, { c: 3 }],
-  ] as const)("%s", (_, keys, group, want) => {
-    expect(withInboxGroups(picks, keys, group)).toEqual(want);
+describe("migrateLegacyPicks", () => {
+  it.each<[string, Record<string, number>, Record<string, number>]>([
+    ["legacy all-key fills accounts with no pick, then goes", { "a,b,c": 2 }, { a: 2, b: 2, c: 2 }],
+    ["any account's own pick means the user picked per account since: the all-key just goes", { "a,b": 2, a: 1 }, { a: 1 }],
+    ["a pick cleared in one account's view is not brought back", { "a,b": 2, b: 2 }, { b: 2 }],
+    ["two legacy keys: the first fills, both go", { "a,b": 2, "b,c": 3 }, { a: 2, b: 2, c: 3 }],
+    ["empty ids in a legacy key are skipped", { ",a": 1 }, { a: 1 }],
+  ])("%s", (_, picks, want) => {
+    expect(migrateLegacyPicks(picks)).toEqual(want);
   });
-  it("returns the same object when nothing changes", () => {
-    expect(withInboxGroups(picks, ["a", "a,b"], 1)).toBe(picks);
+  it("returns the same object with no legacy key", () => {
+    const picks = { a: 1 };
+    expect(migrateLegacyPicks(picks)).toBe(picks);
   });
 });
 

@@ -52,7 +52,7 @@ export interface SplitInboxEdits {
   account_ids: string[];
   group_count?: number;
   chatter_groups?: Record<string, number | null>;
-  assignments?: Record<string, number>;
+  assignments?: Record<string, number | null>;
   as_default?: boolean;
 }
 
@@ -94,41 +94,60 @@ export function inboxGate(
   return { of, pending, failed };
 }
 
+export interface InboxModel {
+  accountId: string;
+  groupCount: number | null;
+  pick: number | null;
+  locked: boolean;
+}
+
 export interface InboxScope {
   groupCount: number;
-  locked: number | null;
+  locked: boolean;
+  group: number | null;
+  custom: boolean;
+  models: readonly InboxModel[];
   of: ((accountId: string, fanId: FanId) => boolean) | null;
   allLoaded: boolean;
   pending: ReadonlySet<string>;
   failed: ReadonlySet<string>;
+  invalid: Readonly<Record<string, number>>;
+  pickKey: string;
 }
 
-export function inboxScope(splits: ReadonlyMap<string, SplitRead>, picked: number | null): InboxScope {
-  const loaded = [...splits.values()].flatMap((s) => (s.status === "success" ? [s.config] : []));
-  const groupCount = Math.max(1, ...loaded.map((c) => c.group_count));
-  const locks = [...splits].map(([aid, s]) =>
-    [aid, lockedGroup(s.status === "success" ? s.config : null, s.myGroup)] as const);
-  const first = locks[0]?.[1] ?? null;
-  const locked = locks.every(([, g]) => g === first) ? first : null;
-  const selected = locked ?? picked;
-  const picks: Record<string, number | null> = {};
-  for (const [aid, lock] of locks) {
-    const group = selected ?? lock;
-    if (group != null) picks[aid] = lock == null || lock === group ? group : null;
-  }
+export function effectiveInboxScope(
+  splits: ReadonlyMap<string, SplitRead>, stored: Readonly<Record<string, number>>,
+): InboxScope {
+  const invalid: Record<string, number> = {};
+  const models = [...splits].map(([accountId, s]): InboxModel => {
+    const config = s.status === "success" ? s.config : null;
+    const lock = lockedGroup(config, s.myGroup);
+    const saved = Object.hasOwn(stored, accountId) ? stored[accountId] : null;
+    const stale = config != null && saved != null && (saved > config.group_count || config.group_count <= 1);
+    if (stale) invalid[accountId] = saved;
+    return { accountId, groupCount: config?.group_count ?? null, pick: lock ?? (stale ? null : saved), locked: lock != null };
+  });
+  const split = models.filter((m) => m.groupCount == null || m.groupCount > 1);
+  const picks = Object.fromEntries(split.flatMap((m) => (m.pick == null ? [] : [[m.accountId, m.pick]])));
   const gate = inboxGate(picks, splits);
   const of = Object.keys(picks).length === 0
     ? null
     : (aid: string, fanId: FanId) => splits.has(aid) && gate.of(aid, fanId) === "in";
-  return { groupCount, locked, of, allLoaded: loaded.length === splits.size, pending: gate.pending, failed: gate.failed };
-}
-
-export function effectiveInboxScope(
-  splits: ReadonlyMap<string, SplitRead>, stored: Readonly<Record<string, number>>, scopeKey: string,
-) {
-  const picked = Object.hasOwn(stored, scopeKey) ? stored[scopeKey] : null;
-  let scope = inboxScope(splits, picked);
-  const invalid = scope.allLoaded && picked != null && picked > scope.groupCount ? picked : null;
-  if (invalid != null) scope = inboxScope(splits, null);
-  return { ...scope, group: scope.locked ?? (invalid == null ? picked : null), invalid };
+  const shown = new Set(split.map((m) => m.pick));
+  const loaded = models.flatMap((m) => (m.groupCount == null ? [] : [m.groupCount]));
+  const free = split.some((m) => !m.locked) ? split.filter((m) => !m.locked) : split;
+  const splitCounts = free.flatMap((m) => (m.groupCount == null || m.groupCount <= 1 ? [] : [m.groupCount]));
+  return {
+    groupCount: splitCounts.length === 0 ? 1 : Math.min(...splitCounts),
+    locked: split.length > 0 && split.every((m) => m.locked),
+    group: shown.size === 1 ? [...shown][0] : null,
+    custom: shown.size > 1,
+    models,
+    of,
+    allLoaded: loaded.length === splits.size,
+    pending: gate.pending,
+    failed: gate.failed,
+    invalid,
+    pickKey: models.map((m) => `${m.accountId}:${m.pick ?? ""}`).join(","),
+  };
 }

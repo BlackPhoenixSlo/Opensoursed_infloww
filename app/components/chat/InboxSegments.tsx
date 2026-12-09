@@ -1,0 +1,34 @@
+"use client";
+
+import { cn } from "@/lib/utils";
+
+export function InboxSegments({ label, value, groups, withAll = false, disabled = false, onPick }: {
+  label: string;
+  value: number | null;
+  groups: number;
+  withAll?: boolean;
+  disabled?: boolean;
+  onPick: (group: number | null) => void;
+}) {
+  const options = [...(withAll ? [null] : []), ...Array.from({ length: groups }, (_, i) => i + 1)];
+  return (
+    <div role="group" aria-label={label} className="inline-flex shrink-0 overflow-hidden rounded-md border border-border">
+      {options.map((g) => (
+        <button
+          key={g ?? "all"}
+          type="button"
+          aria-pressed={value === g}
+          disabled={disabled}
+          title={g == null ? "All inboxes" : `Inbox ${g}`}
+          onClick={() => onPick(g)}
+          className={cn(
+            "h-9 min-w-9 px-2 text-xs border-l border-border first:border-l-0 md:h-7 md:min-w-7 disabled:opacity-60",
+            value === g ? "bg-accent text-white" : "text-fg hover:bg-bg-elev-1",
+          )}
+        >
+          {g ?? "All"}
+        </button>
+      ))}
+    </div>
+  );
+}

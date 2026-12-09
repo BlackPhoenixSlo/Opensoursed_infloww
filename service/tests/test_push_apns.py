@@ -3,6 +3,7 @@ import sys, pathlib; sys.path.insert(0, str(pathlib.Path(__file__).resolve().par
 import _harness  # noqa: E402  (first: temp DB)
 
 import asyncio  # noqa: E402
+from datetime import datetime, timezone  # noqa: E402
 import atexit  # noqa: E402
 import base64  # noqa: E402
 import contextlib  # noqa: E402
@@ -814,7 +815,8 @@ async def _settle(cond, t=3.0) -> None:
 
 def dm(mid: int) -> dict:
     return {"api2_chat_message": {"id": mid, "fromUser": {"id": 4242, "name": "Tom", "username": "tom"},
-                                  "text": f"hello {mid}"}, "__account_id": A}
+                                  "text": f"hello {mid}", "createdAt": datetime.now(timezone.utc).isoformat()},
+            "__account_id": A}
 
 
 def test_end_to_end_front_door_with_fake_apns():

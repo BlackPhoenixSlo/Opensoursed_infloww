@@ -26,6 +26,7 @@ class Notice:
     raw_type: str = ""
     fan_id: Any = None
     sender: Mapping[str, Any] | None = None
+    creator: str | None = None
 
     @property
     def tag(self) -> str:
@@ -291,11 +292,19 @@ def notices_for(frame: Mapping[str, Any]) -> list[Notice]:
 
 def payload(n: Notice) -> dict[str, Any]:
     href = n.href if n.href is None or len(n.href) <= HREF_MAX else None
-    out = {"v": 1, "tag": n.tag, "title": _cap(n.title, TITLE_MAX), "body": _cap(n.body), "href": href,
+    title = f"{n.title} · {n.creator}" if n.creator else n.title
+    out = {"v": 1, "tag": n.tag, "title": _cap(title, TITLE_MAX), "body": _cap(n.body), "href": href,
            "type": n.raw_type, "account_id": n.account_id, "icon": ICON}
     if not n.account_id:
         del out["account_id"]
     return out
+
+
+def creator_marks(creators: list[tuple[str, str, str]]) -> dict[str, str]:
+    seen: dict[str, int] = {}
+    for _aid, name, _plat in creators:
+        seen[name] = seen.get(name, 0) + 1
+    return {aid: f"{name} · {plat}" for aid, name, plat in creators if seen[name] > 1}
 
 
 def urgency(n: Notice) -> str:

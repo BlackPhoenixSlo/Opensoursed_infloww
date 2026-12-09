@@ -3,7 +3,7 @@
 
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 
-import { useAccounts, usePlatformAccounts } from "@/hooks/useAccounts";
+import { useAccounts, useUngroupedPlatformAccounts } from "@/hooks/useAccounts";
 import { useCreatorFreshnessState } from "@/hooks/useCreatorFreshness";
 import { useEmployeeKey } from "@/hooks/useEmployeeKey";
 import { useRosterCountsRead } from "@/hooks/useRosterCounts";
@@ -148,7 +148,7 @@ export function useTwoRows() {
 
 export function useCreatorTabs(): CreatorTabsStore {
   const accountsSettled = !useAccounts().isPending;
-  const creators = usePlatformAccounts(undefined, cellMode());
+  const creators = useUngroupedPlatformAccounts(cellMode());
   const { saved, update, storageKey } = useSavedTabs();
 
   // Read from query status, not data: a chatter session has data while still pending.

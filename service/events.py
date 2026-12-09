@@ -467,7 +467,7 @@ async def publish_db_message(
 ) -> None:
     try:
         try:
-            of_uid: object = int(account_id)
+            of_uid: object = js_safe_id(int(account_id))
         except (TypeError, ValueError):
             of_uid = account_id
         # Naive datetimes are UTC: tag 'Z' so consumers don't render them in the viewer's zone
@@ -479,17 +479,17 @@ async def publish_db_message(
             created = created_at or None
         event = {
             "api2_chat_message": {
-                "id": int(message_id),
+                "id": js_safe_id(int(message_id)),
                 "text": body or "",
                 "fromUser": {"id": of_uid, "name": sender_name or ""},
-                "toUser": {"id": int(fan_id)},
+                "toUser": {"id": js_safe_id(int(fan_id))},
                 "createdAt": created,
                 "mediaCount": int(media_count or 0),
                 "media": media or [],
                 "price": (price_cents or 0) / 100.0,
             },
             "__account_id": str(account_id),
-            "__fan_id": int(fan_id),
+            "__fan_id": js_safe_id(int(fan_id)),
         }
         await broadcast(event)
     except Exception:

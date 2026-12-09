@@ -549,6 +549,17 @@ def case_patch_merges_only_the_edits_into_each_stored_config():
     _put_to(owner, ACCOUNT, UNSET)
 
 
+def case_patch_null_assignment_removes_the_move():
+    owner = _owner()
+    _put_to(owner, ACCOUNT, {"group_count": 3, "assignments": {"701": 2, "702": 3}, "chatter_groups": {}})
+    r = _patch(owner, account_ids=[ACCOUNT], assignments={"701": None, "703": 1, "704": None})
+    assert r.status_code == 200, (r.status_code, r.text)
+    want = {"group_count": 3, "assignments": {"702": 3, "703": 1}, "chatter_groups": {}}
+    assert r.json() == {"configs": {ACCOUNT: want}}, r.json()
+    assert json.loads(asyncio.run(_stored())) == want
+    _put_to(owner, ACCOUNT, UNSET)
+
+
 def case_patch_count_for_every_account_drops_only_what_falls_out_of_range():
     owner = _owner()
     _put_to(owner, ACCOUNT, {"group_count": 3, "assignments": {"701": 2, "702": 3}, "chatter_groups": {CHATTER_ID: 3}})
@@ -577,7 +588,6 @@ def case_a_refused_patch_writes_nothing():
         ({"account_ids": [ACCOUNT], "group_count": True}, 422),
         ({"account_ids": [ACCOUNT], "chatter_groups": {CHATTER_ID: "2"}}, 422),
         ({"account_ids": [ACCOUNT], "chatter_groups": [1]}, 422),
-        ({"account_ids": [ACCOUNT], "assignments": {"701": None}}, 422),
         ({"account_ids": [ACCOUNT], "chatter_groups": {CHATTER_ID: 0}}, 422),
         ({"account_ids": [ACCOUNT], "assignments": {"701": -1}}, 422),
         ({"account_ids": [ACCOUNT], "assignments": {"701": 10}}, 422),

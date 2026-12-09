@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  groupOf, inboxGate, inboxScope, lockedGroup, effectiveInboxScope, splitInboxKey, type InboxSplit, type SplitRead,
+  groupOf, inboxGate, lockedGroup, effectiveInboxScope, splitInboxKey, type InboxSplit, type SplitInboxConfig, type SplitRead,
 } from "./splitInbox";
 
 const config = { group_count: 2, assignments: { f1: 1, f2: 2, f3: 1 } };
@@ -103,69 +103,75 @@ it("one cache key for every reader", () => {
   expect(splitInboxKey("a")).toEqual(["split-inbox", "a"]);
 });
 
-describe("inboxScope", () => {
+describe("effectiveInboxScope", () => {
   const b = { group_count: 3, assignments: { f1: 3, f2: 1 } };
-  const loaded = (cfg: typeof config | typeof b, myGroup: number | null = null): SplitRead =>
+  const c = { group_count: 1, assignments: {} };
+  const loaded = (cfg: SplitInboxConfig, myGroup: number | null = null): SplitRead =>
     ({ status: "success", config: cfg, myGroup });
   const none: SplitRead = { status: "pending", myGroup: null };
   it("reports pending and failed Creators while filtering a picked group", () => {
-    const scope = inboxScope(new Map([["a", loaded(config)], ["b", none], ["c", { status: "error", myGroup: null }]]), 1);
+    const scope = effectiveInboxScope(
+      new Map([["a", loaded(config)], ["b", none], ["c", { status: "error", myGroup: null }]]), { a: 1, b: 1, c: 1 });
     expect([...scope.pending]).toEqual(["b"]);
     expect([...scope.failed]).toEqual(["c"]);
     expect(scope.of?.("b", "f1")).toBe(false);
     expect(scope.of?.("c", "f1")).toBe(false);
   });
 
-  it.each<[string, [string, SplitRead][], number | null, {
-    count: number; locked: number | null; in: string[] | "no filter"; allLoaded: boolean;
+  it.each<[string, [string, SplitRead][], Record<string, number>, {
+    count?: number; locked?: boolean; group: number | null; custom?: boolean; in: string[] | "no filter";
+    allLoaded?: boolean; invalid?: Record<string, number>;
   }]>([
-    ["no Creators", [], null, { count: 1, locked: null, in: "no filter", allLoaded: true }],
-    ["one Creator, no pick", [["a", loaded(config)]], null, { count: 2, locked: null, in: "no filter", allLoaded: true }],
-    ["one Creator, group 2: rows of a Creator outside the scope are out", [["a", loaded(config)]], 2,
-      { count: 2, locked: null, in: ["a:f2"], allLoaded: true }],
-    ["one Creator locked: rows of a Creator outside the scope are out", [["a", loaded(config, 1)]], null,
-      { count: 2, locked: 1, in: ["a:f1", "a:f3"], allLoaded: true }],
-    ["count is the largest", [["a", loaded(config)], ["b", loaded(b)]], null,
-      { count: 3, locked: null, in: "no filter", allLoaded: true }],
-    ["group 1 of each Creator", [["a", loaded(config)], ["b", loaded(b)]], 1,
-      { count: 3, locked: null, in: ["a:f1", "a:f3", "b:f2"], allLoaded: true }],
-    ["group above a Creator's count: none of its Fans", [["a", loaded(config)], ["b", loaded(b)]], 3,
-      { count: 3, locked: null, in: ["b:f1"], allLoaded: true }],
-    ["a Creator not loaded: none of its Fans while picked", [["a", loaded(config)], ["b", none]], 1,
-      { count: 2, locked: null, in: ["a:f1", "a:f3"], allLoaded: false }],
-    ["a Creator not loaded, no pick: no filter", [["a", loaded(config)], ["b", none]], null,
-      { count: 2, locked: null, in: "no filter", allLoaded: false }],
-    ["same lock everywhere: locked", [["a", loaded(config, 2)], ["b", loaded(b, 2)]], null,
-      { count: 3, locked: 2, in: ["a:f2"], allLoaded: true }],
-    ["unanimous lock overrides an earlier pick", [["a", loaded(config, 2)], ["b", loaded(b, 2)]], 1,
-      { count: 3, locked: 2, in: ["a:f2"], allLoaded: true }],
-    ["one Creator locked, other unpicked: only its Fans narrowed", [["a", loaded(config, 2)], ["b", loaded(b)]], null,
-      { count: 3, locked: null, in: ["a:f2", "b:f1", "b:f2"], allLoaded: true }],
-    ["conflicting lock excludes its Creator", [["a", loaded(config, 2)], ["b", loaded(b)]], 1,
-      { count: 3, locked: null, in: ["b:f2"], allLoaded: true }],
-    ["different locks: not locked", [["a", loaded(config, 1)], ["b", loaded(b, 2)]], null,
-      { count: 3, locked: null, in: ["a:f1", "a:f3"], allLoaded: true }],
-  ])("%s", (_name, splits, picked, want) => {
-    const scope = inboxScope(new Map(splits), picked);
-    expect(scope.groupCount).toBe(want.count);
-    expect(scope.locked).toBe(want.locked);
-    expect(scope.allLoaded).toBe(want.allLoaded);
+    ["no Creators", [], {}, { count: 1, group: null, in: "no filter" }],
+    ["one Creator, no pick", [["a", loaded(config)]], {}, { count: 2, group: null, in: "no filter" }],
+    ["one Creator, group 2: rows of a Creator outside the scope are out", [["a", loaded(config)]], { a: 2 },
+      { count: 2, group: 2, in: ["a:f2"] }],
+    ["one Creator locked", [["a", loaded(config, 1)]], {}, { count: 2, locked: true, group: 1, in: ["a:f1", "a:f3"] }],
+    ["a lock wins over the Creator's pick", [["a", loaded(config, 1)]], { a: 2 },
+      { count: 2, locked: true, group: 1, in: ["a:f1", "a:f3"] }],
+    ["count is the smallest split one", [["a", loaded(config)], ["b", loaded(b)]], {}, { count: 2, group: null, in: "no filter" }],
+    ["one Creator picked: Custom, the other shows whole", [["a", loaded(config)], ["b", loaded(b)]], { a: 1 },
+      { count: 2, group: null, custom: true, in: ["a:f1", "a:f3", "b:f1", "b:f2"] }],
+    ["every Creator on Inbox 1", [["a", loaded(config)], ["b", loaded(b)]], { a: 1, b: 1 },
+      { count: 2, group: 1, in: ["a:f1", "a:f3", "b:f2"] }],
+    ["each Creator its own group: Custom", [["a", loaded(config)], ["b", loaded(b)]], { a: 1, b: 3 },
+      { count: 2, group: null, custom: true, in: ["a:f1", "a:f3", "b:f1"] }],
+    ["a pick above one Creator's count is stale there only", [["a", loaded(config)], ["b", loaded(b)]], { a: 3, b: 3 },
+      { count: 2, group: null, custom: true, in: ["a:f1", "a:f2", "a:f3", "b:f1"], invalid: { a: 3 } }],
+    ["a Creator not loaded: none of its Fans while picked", [["a", loaded(config)], ["b", none]], { a: 1, b: 1 },
+      { count: 2, group: 1, in: ["a:f1", "a:f3"], allLoaded: false }],
+    ["a Creator not loaded, no pick: no filter", [["a", loaded(config)], ["b", none]], {},
+      { count: 2, group: null, in: "no filter", allLoaded: false }],
+    ["an unsplit Creator's pick neither filters nor labels, and is cleared", [["a", loaded(config)], ["c", loaded(c)]],
+      { a: 2, c: 1 }, { count: 2, group: 2, in: ["a:f2"], invalid: { c: 1 } }],
+    ["an unsplit Creator's pick alone: no filter", [["a", loaded(config)], ["c", loaded(c)]], { c: 1 },
+      { count: 2, group: null, in: "no filter", invalid: { c: 1 } }],
+    ["same lock everywhere: locked", [["a", loaded(config, 2)], ["b", loaded(b, 2)]], {},
+      { count: 2, locked: true, group: 2, in: ["a:f2"] }],
+    ["different locks: locked, Custom", [["a", loaded(config, 1)], ["b", loaded(b, 2)]], {},
+      { count: 2, locked: true, group: null, custom: true, in: ["a:f1", "a:f3"] }],
+    ["one Creator locked, other picked: each by its own; the lock does not cap the other's count",
+      [["a", loaded(config, 2)], ["b", loaded(b)]], { b: 1 },
+      { count: 3, group: null, custom: true, in: ["a:f2", "b:f2"] }],
+  ])("%s", (_name, splits, stored, want) => {
+    const scope = effectiveInboxScope(new Map(splits), stored);
+    expect(scope.groupCount).toBe(want.count ?? 1);
+    expect(scope.locked).toBe(want.locked ?? false);
+    expect(scope.group).toBe(want.group);
+    expect(scope.custom).toBe(want.custom ?? false);
+    expect(scope.allLoaded).toBe(want.allLoaded ?? true);
+    expect(scope.invalid).toEqual(want.invalid ?? {});
     if (want.in === "no filter") expect(scope.of).toBeNull();
     else expect(FANS.filter(([a, f]) => scope.of!(a, f)).map(([a, f]) => `${a}:${f}`)).toEqual(want.in);
   });
-});
 
-describe("effectiveInboxScope", () => {
-  const split: SplitRead = { status: "success", config: { group_count: 2, assignments: { f1: 1, f2: 2 } }, myGroup: null };
-  it.each([
-    [{ a: 1 }, "a,b", null],
-    [{ a: 1, "a,b": 2 }, "a,b", 2],
-    [{ a: 1 }, "a", 1],
-    [{ "a,b": 3 }, "a,b", null],
-  ] as const)("resolves picks %j for scope %s", (picks, key, group) => {
-    const splits = new Map(key.split(",").map((id) => [id, split]));
-    const out = effectiveInboxScope(splits, picks, key);
-    expect(out.group).toBe(group);
-    expect(out.of?.("a", "f2") ?? true).toBe(group !== 1);
+  it("lists every Creator with its own count, pick and lock, and keys the picks", () => {
+    const scope = effectiveInboxScope(new Map([["a", loaded(config, 2)], ["b", loaded(b)], ["c", none]]), { b: 3, c: 1 });
+    expect(scope.models).toEqual([
+      { accountId: "a", groupCount: 2, pick: 2, locked: true },
+      { accountId: "b", groupCount: 3, pick: 3, locked: false },
+      { accountId: "c", groupCount: null, pick: 1, locked: false },
+    ]);
+    expect(scope.pickKey).toBe("a:2,b:3,c:1");
   });
 });

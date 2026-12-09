@@ -63,7 +63,7 @@ export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {
   const { pickAll } = usePickAllModels();
   const { scope, setScope } = useScope();
   const scopeCreatorId = scope.kind === "model" ? scope.accountId : null;
-  const { includes: isMember, reveal: revealCreator, roster, rosterPending } = useModelGroups()!;
+  const { includes: isMember, roster, rosterPending } = useModelGroups()!;
   const selected = selection && (linkState === "settling" ||
     (isMember(selection.accountId) && (scopeCreatorId === null || scopeCreatorId === selection.accountId)))
     ? selection : null;
@@ -107,11 +107,11 @@ export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {
 
   const { open: openFanTab, close: closeFanTab, employeeKey: fanTabsEmployeeKey } = useFanTabs();
   const handleOpenNotificationFan = useCallback((tab: FanTab) => {
-    revealCreator(tab.accountId);
+    if (!isMember(tab.accountId)) setScope({ kind: "model", accountId: tab.accountId });
     const result = fanTabsEmployeeKey === null ? null : openFanTab(tab);
     handleActivateTab(tab);
     return result;
-  }, [revealCreator, fanTabsEmployeeKey, openFanTab, handleActivateTab]);
+  }, [isMember, setScope, fanTabsEmployeeKey, openFanTab, handleActivateTab]);
   const refreshMoney = useCallback(({ accountId, fanId }: { accountId: string; fanId: FanId }) => {
     void qc.invalidateQueries({ queryKey: ["messages", accountId, fanId] });
     void qc.invalidateQueries({ queryKey: ["fan-chat-media", accountId, fanId], exact: false });

@@ -24,7 +24,7 @@ vi.mock("@/lib/events", () => ({
 vi.mock("@/hooks/useAccounts", () => ({ useActiveAccounts: () => [{ id: "900539700124344320" }, { id: "500" }] }));
 vi.mock("@/lib/relay", () => ({ relay: { get: vi.fn(), post: vi.fn() } }));
 
-import { insertByCreatedAt, resolveChatTarget, toUtcIso, useInboxRealtime } from "./useInboxRealtime";
+import { insertByCreatedAt, resolveChatTarget, toUtcIso, useInboxRealtime, type ChatMessageEvent } from "./useInboxRealtime";
 
 const row = (id: number, createdAt: string): OFMessage =>
   ({ id, createdAt }) as unknown as OFMessage;
@@ -80,10 +80,31 @@ describe("resolveChatTarget", () => {
     expect(t?.msg.fromUser).toEqual({ id: 100 });
   });
 
-  it("echo without a valid chatUserId, a non-numeric account, or a mass copy → null", () => {
-    expect(resolveChatTarget({ __account_id: "100", api2_chat_message: { id: 12, chatUserId: "x" as unknown as number } })).toBeNull();
-    expect(resolveChatTarget({ __account_id: "abc", api2_chat_message: { id: 13, chatUserId: 337 } })).toBeNull();
+  it("echo without a valid chatUserId or a mass copy → null", () => {
+    expect(resolveChatTarget({ __account_id: "100", api2_chat_message: { id: 12, chatUserId: "x" } })).toBeNull();
     expect(resolveChatTarget({ __account_id: "100", api2_chat_message: { id: 14, chatUserId: 337, isFromQueue: true } })).toBeNull();
+  });
+
+  const SNOW = "500345678901234567";
+  const UUID = "3f2c9a8e-1b7d-4c55-9a0e-6d2b1f7c8e41";
+  it.each([
+    ["OF inbound", { __account_id: "100", api2_chat_message: { id: 1, fromUser: { id: 777 } } }, { accountId: "100", fanId: 777, isOutbound: false, fromId: 777 }],
+    ["OF echo", { __account_id: "100", api2_chat_message: { id: 2, chatUserId: 337 } }, { accountId: "100", fanId: 337, isOutbound: true, fromId: 100 }],
+    ["Fansly inbound snowflake fan", { __account_id: SNOW, api2_chat_message: { id: 3, fromUser: { id: "700045678901234567" } } }, { accountId: SNOW, fanId: "700045678901234567", isOutbound: false, fromId: "700045678901234567" }],
+    ["Fansly echo keeps snowflake Creator id lossless", { __account_id: SNOW, api2_chat_message: { id: 4, chatUserId: "700045678901234567" } }, { accountId: SNOW, fanId: "700045678901234567", isOutbound: true, fromId: SNOW }],
+    ["Fansly outbound with snowflake fromUser", { __account_id: SNOW, __fan_id: "700045678901234567", api2_chat_message: { id: 5, fromUser: { id: SNOW } } }, { fanId: "700045678901234567", isOutbound: true, fromId: SNOW }],
+    ["UUID Creator echo", { __account_id: UUID, api2_chat_message: { id: 6, chatUserId: 42 } }, { accountId: UUID, fanId: 42, isOutbound: true, fromId: UUID }],
+    ["UUID outbound echo with fromUser", { __account_id: UUID, __fan_id: 42, api2_chat_message: { id: 7, fromUser: { id: UUID } } }, { accountId: UUID, fanId: 42, isOutbound: true, fromId: UUID }],
+    ["UUID Creator inbound numeric fan", { __account_id: UUID, api2_chat_message: { id: 8, fromUser: { id: 42 } } }, { accountId: UUID, fanId: 42, isOutbound: false }],
+  ] as const)("%s", (_n, frame, want) => {
+    const t = resolveChatTarget(frame as ChatMessageEvent);
+    expect(t).toMatchObject(want);
+    if (want.isOutbound) expect(t?.msg.fromUser?.id).toBe(want.fromId ?? t?.fromId);
+  });
+
+  it("non-digit fromId that is not the Creator → null", () => {
+    expect(resolveChatTarget({ __account_id: UUID, api2_chat_message: { id: 9, fromUser: { id: "9b1d-other-uuid" } } })).toBeNull();
+    expect(resolveChatTarget({ __account_id: "100", api2_chat_message: { id: 10, fromUser: { id: SNOW + "x" } } })).toBeNull();
   });
 
   it("non-numeric fromUser id → null", () => {

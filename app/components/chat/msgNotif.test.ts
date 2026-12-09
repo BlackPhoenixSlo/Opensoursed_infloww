@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  INITIAL_MSG_NOTIF, RATE_MAX, RATE_WINDOW_MS, SEEN_MAX, canPop, moreLabel, msgNotifReducer, type Action, type MsgNotifState,
+  INITIAL_MSG_NOTIF, RATE_MAX, RATE_WINDOW_MS, SEEN_MAX, canPop, creatorLabels, moreLabel, msgNotifReducer, type Action, type MsgNotifState,
   type Outcome,
 } from "./msgNotif";
 
@@ -73,5 +73,19 @@ describe("canPop", () => {
 describe("moreLabel", () => {
   it.each<[number, string]>([[0, "Ava"], [3, "Ava · +3 more"]])("%i", (more, want) => {
     expect(moreLabel("Ava", more)).toBe(want);
+  });
+});
+
+describe("creatorLabels", () => {
+  const isa = { id: "1", nickname: "Nora Rae", platform: "onlyfans" };
+  it.each([
+    ["unique names: no mark", [isa, { id: "2", name: "Ava", platform: "fansly" }], { 1: "Nora Rae", 2: "Ava" }],
+    ["shared display name: platform mark", [isa, { id: "2", name: "Nora Rae", platform: "fansly" }],
+      { 1: "Nora Rae · OnlyFans", 2: "Nora Rae · Fansly" }],
+    ["nickname beats name", [isa, { id: "2", nickname: "Isa P", name: "Nora Rae", platform: "privacy" }],
+      { 1: "Nora Rae", 2: "Isa P" }],
+    ["no name: the id", [{ id: "3" }], { 3: "3" }],
+  ] as const)("%s", (_l, accounts, want) => {
+    expect(Object.fromEntries(creatorLabels(accounts))).toEqual(want);
   });
 });

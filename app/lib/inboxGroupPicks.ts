@@ -29,10 +29,18 @@ export function withInboxGroup(picks: InboxGroupPicks, scopeKey: string, group: 
   return picks[scopeKey] === group ? picks : { ...picks, [scopeKey]: group };
 }
 
-export function pickScopeKeys(scopeKey: string, accountIds: readonly string[]): readonly string[] {
-  return accountIds.length > 1 ? [scopeKey, ...accountIds] : [scopeKey];
+export function withInboxGroups(picks: InboxGroupPicks, updates: Readonly<Record<string, number | null>>): InboxGroupPicks {
+  return Object.entries(updates).reduce((cur, [key, group]) => withInboxGroup(cur, key, group), picks);
 }
 
-export function withInboxGroups(picks: InboxGroupPicks, scopeKeys: readonly string[], group: number | null): InboxGroupPicks {
-  return scopeKeys.reduce((cur, key) => withInboxGroup(cur, key, group), picks);
+export function migrateLegacyPicks(picks: InboxGroupPicks): InboxGroupPicks {
+  const legacy = Object.keys(picks).filter((key) => key.includes(","));
+  if (!legacy.length) return picks;
+  const next: Record<string, number> = { ...picks };
+  for (const key of legacy) {
+    const ids = key.split(",").filter(Boolean);
+    if (!ids.some((aid) => Object.hasOwn(picks, aid))) for (const aid of ids) next[aid] ??= picks[key];
+    delete next[key];
+  }
+  return next;
 }

@@ -73,6 +73,16 @@ def test_body_cap_and_payload():
     assert pn.urgency(tip) == "high"
 
 
+def test_creator_marks_only_for_shared_names():
+    rows = [("1", "Nora Rae", "OnlyFans"), ("2", "Nora Rae", "Fansly"), ("3", "Ava", "Fansly")]
+    assert pn.creator_marks(rows) == {"1": "Nora Rae · OnlyFans", "2": "Nora Rae · Fansly"}
+    assert pn.creator_marks(rows[1:]) == {}
+    n = pn.notices_for(CASES[0]["frame"])[0]
+    assert pn.payload(n)["title"] == n.title
+    from dataclasses import replace
+    assert pn.payload(replace(n, creator="Nora Rae · Fansly"))["title"] == f"{n.title} · Nora Rae · Fansly"
+
+
 def test_fmt_price():
     assert [pn.fmt_price(c) for c in (700, 750, 123456, None)] == ["$7", "$7.50", "$1,234.56", "—"]
 

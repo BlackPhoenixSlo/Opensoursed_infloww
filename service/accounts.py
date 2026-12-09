@@ -154,14 +154,18 @@ def _initialise_account_from_sessions(account_id: str) -> None:
 
 
 
-def load_meta(account_id: str) -> dict[str, Any] | None:
+def load_meta(account_id: str, *, strict: bool = False) -> dict[str, Any] | None:
     p = _account_path(account_id, "meta.json")
     if p is None or not p.exists():
         return None
     try:
         meta = json.loads(p.read_text())
     except Exception:
+        if strict:
+            raise
         return None
+    if strict and not isinstance(meta, dict):
+        raise ValueError(f"meta.json of {account_id} is not an object")
     return meta if isinstance(meta, dict) else None
 
 

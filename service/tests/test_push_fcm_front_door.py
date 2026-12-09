@@ -1,4 +1,5 @@
 import asyncio
+from datetime import datetime, timezone
 import json
 import os
 import pathlib
@@ -120,7 +121,8 @@ async def _sent(sub_id) -> list:
 
 
 def dm(mid, tip=False, fan=4242):
-    m = {"id": mid, "fromUser": {"id": fan, "name": "Tom"}, "toUser": {"id": int(A)}, "text": f"msg {mid}"}
+    m = {"id": mid, "fromUser": {"id": fan, "name": "Tom"}, "toUser": {"id": int(A)}, "text": f"msg {mid}",
+         "createdAt": datetime.now(timezone.utc).isoformat()}
     if tip:
         m.update(isTip=True, tipAmount=5)
     return {"api2_chat_message": m, "__account_id": A}
