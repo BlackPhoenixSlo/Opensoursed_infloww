@@ -43,6 +43,13 @@ describe("start with a welcome", () => {
     expect(view(s)).toEqual({ shown: ["hey bb"], seen: false, typing: false });
     expect(canSendNow(s)).toBe(true);
   });
+  it("no typing dots while the welcome loads, and its typing time never plays", () => {
+    const s0 = run(initPlayback(), { type: "start", chatId: "c1", welcome: "hey" });
+    expect(view(s0)).toEqual({ shown: [], seen: false, typing: false });
+    const s = run(s0, result(s0, reply(["hey bb"], { typing_s: [2.4] })));
+    expect(view(s)).toEqual({ shown: ["hey bb"], seen: false, typing: false });
+    expect(waitMs(s)).toBeNull();
+  });
 });
 
 describe("beatsOf", () => {

@@ -1,6 +1,6 @@
 import { type QueryClient } from "@tanstack/react-query";
 
-import { ifAlert, ifConfirm } from "@/components/ui/ifConfirm";
+import { ifAlert, ifConfirm, ifPrompt } from "@/components/ui/ifConfirm";
 import {
   addToOfFolder,
   answerCollect,
@@ -143,13 +143,15 @@ export async function addSelectedToFolder(listId: FanId, d: ManageDeps) {
 export async function newFolderWithSelection(d: ManageDeps) {
   const { accountId, busy, selected } = d;
   if (busy.get()) return;
-  const name = window.prompt("New OF folder name:");
+  const name = await ifPrompt("New OF folder name:", { confirmLabel: "Create" });
   if (!name?.trim()) return;
   busy.set("creating OF folder…");
   try {
     await createOfFolder(accountId, name.trim(), [...selected]);
     d.clearSelection();
     d.refreshAll();
+  } catch (e) {
+    await ifAlert(`Couldn't create the OF folder: ${e instanceof Error ? e.message : String(e)}`);
   } finally {
     busy.set("");
   }

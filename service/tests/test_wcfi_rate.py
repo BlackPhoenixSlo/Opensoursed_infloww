@@ -1787,11 +1787,69 @@ def case_description_loses_skin_ethnicity_and_age_but_keeps_the_rest():
         ("a minor blur, hard dick", "a minor blur, hard dick", False),
         ("a minor in a bedroom", "a minor in a bedroom", True),
         ("he could be a minor, face selfie", "he could be a minor, face selfie", True),
+        ("hard dick, a toddler's toy on the floor", "hard dick, a toddler's toy on the floor", True),
+        ("a baby in the background", "a baby in the background", True),
+        ("a little girl in frame", "a little girl in frame", True),
+        ("an underaged-looking guy", "an underaged-looking guy", True),
+        ("selfie with his son", "selfie with his son", True),
+        ("an adolescent in a hoodie", "an adolescent in a hoodie", True),
+        ("hard dick covered in baby oil", "hard dick covered in baby oil", False),
+        ("hard dick in baby blue boxers", "hard dick in baby blue boxers", False),
+        ("baby-pink briefs, semi", "baby-pink briefs, semi", False),
+        ("a bottle of baby lotion by his hard dick", "a bottle of baby lotion by his hard dick", False),
+        ("baby smooth shaved balls", "baby smooth shaved balls", False),
+        ("a baby-faced guy, hard dick", "a baby-faced guy, hard dick", False),
+        ("a baby on the bed", "a baby on the bed", True),
+        ("babies in the photo frame behind him", "babies in the photo frame behind him", True),
+        ("a baby blanket and a baby, hard dick", "a baby blanket and a baby, hard dick", True),
+        ("a selfie with his boyfriend, hard dick", "a selfie with his boyfriend, hard dick", False),
+        ("a person posing, hard dick", "a person posing, hard dick", False),
     ]
     for desc, clean, young in rows:
         r = pic_rating.read_of(desc, {}, pic_rating.READ_MODEL, raw={"description": desc})
         assert r.desc == clean and r.raw["description"] == clean, (desc, r.desc)
         assert pic_rating.minor_read(r) is young, (desc, young)
+
+
+def case_minor_in_frame_and_na_age_reads_fail_closed():
+    assert '"minor_in_frame": "yes|no" (' in pic_rating.READ_PROMPT
+    adult = {"face_visible": "no", "face_and_dick_same_photo": "no", "looks_adult": "n/a"}
+    for i, (extra, minor) in enumerate([({}, False), ({"minor_in_frame": "no"}, False),
+                                        ({"minor_in_frame": "yes"}, True), ({"minor_in_frame": "unclear"}, True),
+                                        ({"minor_in_frame": "YES "}, True), ({"minor_in_frame": 1}, True)]):
+        face = pic_rating.face_of({**adult, "looks_adult": "yes", **extra})
+        assert pic_rating.minor_read(pic_rating.read_of("a hard dick", {}, pic_rating.READ_MODEL, face=face)) is minor, i
+    penis = {**pic_rating.blank_fields(), "state": "hard"}
+    for i, (face, fields, want) in enumerate([(adult, {}, True), (adult, penis, True),
+                                              ({**adult, "face_visible": "yes"}, {}, False),
+                                              ({**adult, "face_visible": "yes"}, penis, False),
+                                              ({**adult, "looks_adult": "yes"}, penis, True)]):
+        read = pic_rating.read_of("d", fields, pic_rating.READ_MODEL, face=face)
+        assert pic_rating.age_read(read) is want, (i, want)
+
+
+def case_screened_reads_both_stored_verdict_shapes():
+    g = pic_rating.GATE
+    rows = [(["big", "d", {}, {}, g], True), (["big", "d", {}, {}], False), (["big", "d", {}, {}, "old"], False),
+            (["not_dick_pic", "", None, {}], True), ([], False), ({"read": {}, "gate": g}, True),
+            ({"read": {}}, False), ({"tries": 1}, False), (None, False)]
+    for v, want in rows:
+        assert pic_rating.screened(v) is want, (v, want)
+
+
+def case_a_stored_unscrubbed_desc_is_scrubbed_for_the_writer_and_the_fan_card():
+    import fans
+    old = {"bucket": "big", "score": 9, "desc": "a 25 year old Latino man with dark skin, hard veiny penis",
+           "fields": {}, "at": "2026-11-01T00:00:00"}
+    raw = json.dumps({pic_rating.STATE_KEY: {"rating": old, "history": [{**old, "at": "2026-10-01T00:00:00"}]}})
+    shown = [fans._pic_rating(raw)["desc"], *(r["desc"] for r in (lambda j: [j["rating"], *j["history"]])(
+        fans._pic_rating_json(raw)))]
+    prompt = pic_rating.rating_messages("p", "g", "big", "a hard dick", "", prev=old)[1]["content"]
+    prompt2 = pic_rating.rating_messages("p", "g", "big", "a hard dick", "",
+                                         prev=pic_rating.last_rating(json.loads(raw)))[1]["content"]
+    for text in (*shown, prompt, prompt2):
+        assert "Latino" not in text and "25 year" not in text and "dark skin" not in text, text
+    assert all("hard veiny penis" in t for t in (*shown, prompt)), shown
 
 
 async def case_forbidden_details_in_the_description_never_reach_the_writer_or_the_record():

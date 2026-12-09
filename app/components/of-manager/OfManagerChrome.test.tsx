@@ -4,8 +4,11 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-libra
 import userEvent from "@testing-library/user-event";
 
 vi.mock("@/lib/events", () => ({ eventBus: { setScope: vi.fn(), on: () => () => {}, onStateChange: () => () => {}, onStreamState: () => () => {} } }));
-const nav = vi.hoisted(() => ({ path: "/of-manager/home", search: "", replace: vi.fn() }));
-vi.mock("next/navigation", () => ({ usePathname: () => nav.path, useSearchParams: () => new URLSearchParams(nav.search), useRouter: () => ({ replace: nav.replace, push: vi.fn() }) }));
+const nav = vi.hoisted(() => {
+  const replace = vi.fn();
+  return { path: "/of-manager/home", search: "", replace, router: { replace, push: vi.fn() } };
+});
+vi.mock("next/navigation", () => ({ usePathname: () => nav.path, useSearchParams: () => new URLSearchParams(nav.search), useRouter: () => nav.router }));
 vi.mock("@/components/chat/FanDrawer", () => ({
   FanDrawer: (p: { pinned?: boolean; accountId: string; fanId: number | string; chat: { withUser: { id: number | string; name?: string } }; onClose: () => void }) => (
     <aside aria-label="Fan insights" data-pinned={String(!!p.pinned)} data-account={p.accountId} data-fan={String(p.fanId)}>
@@ -535,6 +538,17 @@ describe("OfManagerChrome Fan insights", () => {
     ui();
     expect(screen.getByRole("complementary", { name: "Fan insights" })).toHaveAttribute("data-pinned", "false");
     expect(nav.replace).toHaveBeenCalledWith("/of-manager/messages/chat?chat=42", { scroll: false });
+  });
+
+  it("?fan_info=1 on a phone: closing the sheet before the param drops keeps it closed", () => {
+    media.desktop = false;
+    chatPage("?chat=42&fan_info=1");
+    localStorage.setItem("chatterly:scope", "model:1");
+    window.history.replaceState({}, "", "/of-manager/messages/chat?chat=42&fan_info=1");
+    ui();
+    expect(screen.getByRole("complementary", { name: "Fan insights" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Close insights" }));
+    expect(screen.queryByRole("complementary", { name: "Fan insights" })).toBeNull();
   });
 
   it("the header toggle hides and shows the column and keeps the choice", () => {

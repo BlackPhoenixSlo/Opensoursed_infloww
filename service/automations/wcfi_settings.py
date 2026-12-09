@@ -47,7 +47,7 @@ RATE_UNCLEAR_LINE = "mm its kinda hard to see babe 🙈 send me a clearer one an
 BOT_OPENER_LINES = ("hahahah im a bot", "send me a dic pic and im gonna rate it", "bet bots cant do that lololo")
 BOT_RATED_LINES = ("hahah ok im a bot 🤖", "u already got rated tho",
                    "send me one with ur face AND ur dick in it and ill rate the whole package 😏")
-BOT_OPENER_PCT = 50
+BOT_OPENER_PCT = 0
 WELCOME_LINE = "Hey bb thanks for the sub, what brought you here?? 😄"
 GIF_FIRST_BY = 7
 GIF_ONLY_PCT = 5

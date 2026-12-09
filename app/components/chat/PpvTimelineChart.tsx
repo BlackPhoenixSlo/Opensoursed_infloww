@@ -9,7 +9,7 @@ import { proxyImage } from "@/lib/mediaUrl";
 import { MP } from "@/lib/messagesPro";
 import { cn } from "@/lib/utils";
 import {
-  chartGeometry, chartStatus, fmtChartDate, PPV_PER_PAGE, type LightboxMedia, type MediaCounts, type PpvPoint, type PriceRange,
+  chartGeometry, chartStatus, fmtChartDate, PPV_PER_PAGE, type LightboxMedia, type MediaCounts, type PpvPoint,
 } from "./fanDrawerSales";
 
 const pct = (n: number) => `${n}%`;
@@ -30,10 +30,9 @@ function countsText(c: MediaCounts): string {
 }
 
 export function PpvTimelineChart({
-  points, priceRange, currency, accountId, compact = false, loading, failed, onRetry, hasOlder, fetching, onOlder, onOpenMedia,
+  points, currency, accountId, compact = false, loading, failed, onRetry, hasOlder, fetching, onOlder, onOpenMedia,
 }: {
   points: PpvPoint[];
-  priceRange: PriceRange | null;
   currency: string | null;
   accountId: string;
   compact?: boolean;
@@ -69,7 +68,7 @@ export function PpvTimelineChart({
   }, [points.length, perPage]);
 
   const status = chartStatus({ empty, loading, failed, hasOlder });
-  const showRange = !empty || !!priceRange;
+  const prices = points.map((p) => p.priceCents);
   const geo = chartGeometry(points, { perPage, padTop: compact ? LABEL_ROOM.compact : LABEL_ROOM.full });
   const plot = cn(compact ? MP.ours.FanDrawer.ppvChartPlotCompact : MP.ours.FanDrawer.ppvChartPlot, "relative");
   const onScroll = () => {
@@ -80,11 +79,11 @@ export function PpvTimelineChart({
 
   return (
     <figure role="group" aria-label="PPV timeline" className="min-w-0">
-      {(showRange || hasOlder) && (
+      {(!empty || hasOlder) && (
         <figcaption className={cn(MP.ours.FanDrawer.ppvChartHead, "flex flex-wrap justify-end text-fg-dim")}>
-          {showRange && <>
-            <span>Max: <b className="text-fg">{money(priceRange?.max, currency)}</b></span>
-            <span>Min: <b className="text-fg">{money(priceRange?.min, currency)}</b></span>
+          {!empty && <>
+            <span>Max: <b className="text-fg">{money(Math.max(...prices), currency)}</b></span>
+            <span>Min: <b className="text-fg">{money(Math.min(...prices), currency)}</b></span>
           </>}
           {hasOlder && (
             <button type="button" onClick={onOlder} disabled={fetching} className="underline disabled:opacity-50">Older</button>
@@ -153,7 +152,7 @@ export function PpvTimelineChart({
                 const at = geo.points[i];
                 const thumb = p.thumbs[0];
                 const price = currency ? fmtMoney(p.priceCents, currency) : "—";
-                const tip = [`${p.bought ? "Bought" : "Locked"} ${price}`, countsText(p.counts), p.text].filter(Boolean).join("\n");
+                const tip = [`Bought ${price}`, countsText(p.counts), p.text].filter(Boolean).join("\n");
                 return (
                   <div key={p.key} style={{ left: pct(at.xPct), top: pct(at.yPct) }} className="absolute" title={tip}>
                     <span className={cn(MP.ours.FanDrawer.ppvChartPoint, "absolute block bg-white border-[var(--inf-glyph-stroke,var(--color-accent))]")} />
@@ -177,10 +176,9 @@ export function PpvTimelineChart({
                         </button>
                       )}
                       <span className={cn(
-                        MP.ours.FanDrawer.ppvChartPill, "whitespace-nowrap text-white",
-                        p.bought ? "bg-[var(--inf-ppv-bought,var(--color-ok))]" : "bg-[var(--inf-ppv-locked,var(--color-err))]",
+                        MP.ours.FanDrawer.ppvChartPill, "whitespace-nowrap text-white bg-[var(--inf-ppv-bought,var(--color-ok))]",
                       )}>
-                        <span className="sr-only">{p.bought ? "Bought" : "Locked"}, {fmtChartDate(p.at)}, </span>{price}
+                        <span className="sr-only">Bought, {fmtChartDate(p.at)}, </span>{price}
                       </span>
                     </span>
                   </div>

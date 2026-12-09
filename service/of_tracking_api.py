@@ -4,7 +4,7 @@ import asyncio
 import contextvars
 import logging
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from typing import Any
 
 from fastapi import APIRouter, Body, HTTPException, Query
@@ -15,14 +15,13 @@ import automation_executor as ax
 import fanvue_backend
 import link_share_api
 import of_pacing
-import platforms
 import tx_rollup
 from attribution_backfill import TRACKED_STATUSES
 from auth import assert_account_owned
 from db.engine import get_session
-from db.models import LinkClaimer, LinkMeta, Transaction, TransactionScanHistory
-from of_coerce import cents_or_none
+from db.models import Transaction, TransactionScanHistory
 from of_promos import safe_int
+import of_tracking_claimers as otc
 from transaction_ingest_decide import BACKFILL_GIVEN_UP, BACKFILL_PARTIAL, BACKFILL_STALLED
 
 log = logging.getLogger("of-relay.of_tracking_api")
@@ -143,46 +142,13 @@ _BUCKET = {
 }
 _BUCKETS = ("subs", "posts", "messages", "streams", "tips", "other")
 
-_KIND = "campaign"
-# Fanvue's claimers carry no count to compare, so its links are re-read on this clock instead.
-_CLAIMERS_TTL = 2 * 3600.0
-_CLAIMERS_FAIL_TTL = 5 * 60.0
-_CLAIMERS_HELD_FAIL_TTL = 6 * 3600.0
-_CLAIMERS_PAGE = 100
-_CLAIMERS_PAGE_SLEEP_S = 0.4
-_CLAIMERS_MAX_PAGES = 400
-_CLAIMERS_REWALK_MIN_S = 10 * 60.0
-_AUDIT_AFTER = timedelta(days=7)
 _CLAIM_GRACE = timedelta(minutes=5)
-_CLAIM_BACK = timedelta(days=400)
-_LIFETIME_TTL = 3600.0
 _LIFETIME_MAX_IDS = 50
-_LIFETIME_CHUNK = 20
 _POP_EVERY = 5
-
-
-class _Claimers:
-    __slots__ = ("count", "fans", "walked_at", "checked_at")
-
-    def __init__(self, count: int, fans: list[dict], walked_at: datetime, checked_at: datetime) -> None:
-        self.count = count
-        self.fans = fans
-        self.walked_at = walked_at
-        self.checked_at = checked_at
-
-
-_CLAIMERS_CACHE: dict[str, dict[int, _Claimers]] = {}
-_CLAIMERS_FAILED: dict[tuple[str, int], float] = {}
-_AUDIT_DUE: set[tuple[str, int]] = set()
-_LIFETIME_AT: dict[tuple[str, int], tuple[float, datetime]] = {}
-_LIFETIME_MISS: dict[tuple[str, int], float] = {}
 
 _COMPUTED_TTL = 60.0
 _COMPUTED: dict[str, tuple[float, int, "_Computed"]] = {}
 _GEN: dict[str, int] = {}
-_LOCKS: dict[str, asyncio.Lock] = {}
-# One background OF walk per account at a time; Growth routes never take it (no paced page or sleep holds _LOCKS).
-_WALK_LOCKS: dict[str, asyncio.Lock] = {}
 _TASKS: set[asyncio.Task] = set()
 
 
@@ -216,14 +182,6 @@ def _invalidate(account_id: str) -> None:
         _READING.pop((account_id, walking), None)
 
 
-def _lock(account_id: str) -> asyncio.Lock:
-    return _LOCKS.setdefault(account_id, asyncio.Lock())
-
-
-def walk_lock(account_id: str) -> asyncio.Lock:
-    return _WALK_LOCKS.setdefault(account_id, asyncio.Lock())
-
-
 async def _read_campaigns(account_id: str) -> list[dict] | None:
     client = await asyncio.to_thread(ax._make_client, account_id)
     return await asyncio.to_thread(_read_all, client, account_id)
@@ -243,203 +201,6 @@ async def _campaigns(account_id: str) -> list[dict] | None:
         fut = _READING[key] = asyncio.ensure_future(_read_campaigns(account_id))
         fut.add_done_callback(lambda f: _read_done(key, f))
     return await asyncio.shield(fut)
-
-
-def _parse_of_time(v: Any) -> datetime | None:
-    if not v or not isinstance(v, str):
-        return None
-    try:
-        d = datetime.fromisoformat(v.replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    # OF endDate comes zoneless but is UTC (measured on a UTC+2 creator).
-    return d.astimezone(timezone.utc).replace(tzinfo=None) if d.tzinfo else d
-
-
-# OF dates no claim; subscribedByExpireDate is the fan's first subscribe + 10 years (UTC, measured within 1 s).
-def _claim_time(u: dict, created: datetime | None) -> datetime | None:
-    exp = _parse_of_time(u.get("subscribedByExpireDate"))
-    if exp is None or created is None:
-        return None
-    try:
-        at = exp.replace(year=exp.year - 10)
-    except ValueError:
-        at = exp.replace(year=exp.year - 10, day=28)
-    return at if created - _CLAIM_BACK <= at <= datetime.utcnow() + timedelta(days=1) else None
-
-
-def _claimer_page(client, campaign_id: int, limit: int, offset: int) -> tuple[list, bool]:
-    raw = client.campaign_claimers(campaign_id, limit=limit, offset=offset)
-    rows = raw.get("list") if isinstance(raw, dict) else None
-    if not isinstance(rows, list):
-        raise ValueError(f"claimers {campaign_id}: unexpected payload")
-    return rows, bool(raw.get("hasMore"))
-
-
-def _claimer(u: Any, created: datetime | None) -> dict | None:
-    fid = safe_int(u.get("id")) if isinstance(u, dict) else 0
-    if not fid:
-        return None
-    return {"fan_id": fid, "name": u.get("name") or u.get("displayName") or "",
-            "username": u.get("username") or "", "subscribe_at": _claim_time(u, created), "lifetime": None}
-
-
-def _fetch_claimers(client, campaign_id: int, created: datetime | None = None) -> tuple[list[dict], bool]:
-    fans: list[dict] = []
-    seen: set[int] = set()
-    offset = 0
-    for page in range(_CLAIMERS_MAX_PAGES):
-        if page:
-            time.sleep(_CLAIMERS_PAGE_SLEEP_S)
-        rows, more = _claimer_page(client, campaign_id, _CLAIMERS_PAGE, offset)
-        fresh = 0
-        for u in rows:
-            f = _claimer(u, created)
-            if f is None or f["fan_id"] in seen:
-                continue
-            seen.add(f["fan_id"])
-            fans.append(f)
-            fresh += 1
-        if not more:
-            return fans, True
-        if not rows or fresh == 0:
-            break
-        offset += len(rows)
-    return fans, False
-
-
-# Claimers come newest claim first: Δ new subscribers are Δ unseen ids at the top. Anything else → None (full walk).
-def _top_up(client, campaign_id: int, created: datetime | None, known: set[int], delta: int) -> list[dict] | None:
-    new: list[dict] = []
-    seen: set[int] = set()
-    offset = 0
-    for page in range(-(-delta // _CLAIMERS_PAGE) + 2):
-        if page:
-            time.sleep(_CLAIMERS_PAGE_SLEEP_S)
-        rows, more = _claimer_page(client, campaign_id, min(_CLAIMERS_PAGE, delta + 5), offset)
-        for u in rows:
-            f = _claimer(u, created)
-            if f is None or f["fan_id"] in seen:
-                continue
-            seen.add(f["fan_id"])
-            if f["fan_id"] not in known:
-                new.append(f)
-        if len(new) >= delta:
-            return new if len(new) == delta else None
-        if not more or not rows:
-            return None
-        offset += len(rows)
-    return None
-
-
-def _has_claimers(account_id: str, c: dict) -> bool:
-    return not platforms.for_account(account_id).claimers_gated_by_count or safe_int(c.get("countSubscribers")) > 0
-
-
-def _backed_off(key: tuple[str, int]) -> bool:
-    return _CLAIMERS_FAILED.get(key, 0.0) > time.monotonic()
-
-
-def _view(account_id: str) -> dict[int, _Claimers]:
-    return _CLAIMERS_CACHE.get(account_id) or {}
-
-
-def _walk_mode(account_id: str, c: dict, now: datetime, forced: bool = False) -> str | None:
-    cid, subs = safe_int(c.get("id")), safe_int(c.get("countSubscribers"))
-    key = (account_id, cid)
-    if not cid or _backed_off(key) or not _has_claimers(account_id, c):
-        return None
-    e = _view(account_id).get(cid)
-    if e is None:
-        return "full"
-    if c.get("isDeleted"):
-        return None
-    if subs < e.count or (key in _AUDIT_DUE and now - e.walked_at >= _AUDIT_AFTER):
-        return "full"
-    since = (now - e.checked_at).total_seconds()
-    if since < _CLAIMERS_REWALK_MIN_S and not forced:
-        return None
-    if subs > e.count:
-        return "topup"
-    if not platforms.for_account(account_id).claimers_gated_by_count and since >= _CLAIMERS_TTL:
-        return "full"
-    return None
-
-
-def _fan_of(r: LinkClaimer) -> dict:
-    return {"fan_id": int(r.fan_id), "name": r.name or "", "username": r.username or "",
-            "subscribe_at": r.subscribe_at, "lifetime_net_cents": r.lifetime_total_cents}
-
-
-async def _read_view(account_id: str, cid: int | None = None) -> dict[int, _Claimers]:
-    mq = select(LinkMeta).where(LinkMeta.account_id == account_id, LinkMeta.kind == _KIND,
-                                LinkMeta.walked_at.is_not(None))
-    cq = select(LinkClaimer).where(LinkClaimer.account_id == account_id, LinkClaimer.kind == _KIND)
-    if cid is not None:
-        mq, cq = mq.where(LinkMeta.of_id == cid), cq.where(LinkClaimer.of_id == cid)
-    async with get_session() as s:
-        metas = (await s.execute(mq)).scalars().all()
-        rows = (await s.execute(cq.order_by(LinkClaimer.id))).scalars().all()
-    view = {int(m.of_id): _Claimers(m.claim_count or 0, [], m.walked_at, m.checked_at or m.walked_at)
-            for m in metas}
-    for r in rows:
-        e = view.get(int(r.of_id))
-        if e is not None:
-            e.fans.append(_fan_of(r))
-    return view
-
-
-# Callers hold _lock(account_id): loads and per-link reloads never interleave.
-async def _load(account_id: str) -> dict[int, _Claimers]:
-    view = _CLAIMERS_CACHE.get(account_id)
-    if view is None:
-        view = _CLAIMERS_CACHE[account_id] = await _read_view(account_id)
-    return view
-
-
-def _fail(key: tuple[str, int], held: bool) -> None:
-    _CLAIMERS_FAILED[key] = time.monotonic() + (_CLAIMERS_HELD_FAIL_TTL if held else _CLAIMERS_FAIL_TTL)
-
-
-async def _reconcile(account_id: str, client, c: dict, mode: str) -> None:
-    from link_metrics import _store_walk
-    cid, subs = safe_int(c.get("id")), safe_int(c.get("countSubscribers"))
-    created = _parse_of_time(c.get("createdAt"))
-    key = (account_id, cid)
-    e = _view(account_id).get(cid)
-    known = {f["fan_id"] for f in e.fans} if e else set()
-    fans = None
-    if mode == "topup" and e is not None:
-        try:
-            fans = await asyncio.to_thread(_top_up, client, cid, created, known, subs - e.count)
-        except Exception:
-            log.info("of-tracking claimers top-up failed account=%s id=%s", account_id, cid, exc_info=True)
-        if fans is None:
-            log.info("of-tracking claimers top-up → full walk account=%s id=%s", account_id, cid)
-    full = fans is None
-    complete = True
-    if full:
-        try:
-            fans, complete = await asyncio.to_thread(_fetch_claimers, client, cid, created)
-        except Exception:
-            log.info("of-tracking claimers failed account=%s id=%s", account_id, cid, exc_info=True)
-            _fail(key, e is not None)
-            return
-        if not complete:
-            log.info("of-tracking claimers walk cut short account=%s id=%s got=%s", account_id, cid, len(fans))
-        else:
-            missing = sum(1 for f in fans if f["fan_id"] not in known) - max(0, subs - e.count) if e else 0
-            if missing > 0:
-                log.info("tracking_audit_diff account=%s id=%s missing=%s", account_id, cid, missing)
-            _AUDIT_DUE.discard(key)
-    async with _lock(account_id):
-        await _store_walk(account_id, _KIND, cid, fans, subs, None, full=full, record=complete)
-        view = await _load(account_id)
-        view.update(await _read_view(account_id, cid))
-    if complete:
-        _CLAIMERS_FAILED.pop(key, None)
-    else:
-        _fail(key, e is not None)
 
 
 def _spawn(coro) -> None:
@@ -498,7 +259,7 @@ def _next_due(account_id: str, w: _Walk) -> tuple[dict, str] | None:
     while w.queue:
         c = w.queue.pop(0)
         cid = safe_int(c.get("id"))
-        mode = _walk_mode(account_id, c, now, cid in w.forced)
+        mode = otc.walk_mode(account_id, c, now, cid in w.forced)
         if mode is not None:
             return c, mode
         if cid in w.forced:
@@ -513,10 +274,10 @@ async def _walk_claimers(account_id: str) -> int:
     while w.queue or unsynced:
         if not w.queue:
             unsynced = 0
-            async with walk_lock(account_id):
+            async with otc.walk_lock(account_id):
                 await _sync_lists(account_id, client, w.campaigns)
             continue
-        async with walk_lock(account_id):
+        async with otc.walk_lock(account_id):
             due = _next_due(account_id, w)
             if due is None:
                 continue
@@ -528,9 +289,9 @@ async def _walk_claimers(account_id: str) -> int:
                     client = client or await asyncio.to_thread(ax._make_client, account_id)
                 except Exception:
                     log.info("of-tracking claimers client failed account=%s id=%s", account_id, cid, exc_info=True)
-                    _fail((account_id, cid), cid in _view(account_id))
+                    await otc.walk_failed(account_id, cid)
                 else:
-                    await _reconcile(account_id, client, c, mode)
+                    await otc.reconcile(account_id, client, c, mode)
             finally:
                 if forced:
                     w.release(cid)
@@ -555,17 +316,18 @@ async def _settle_shares(account_id: str) -> None:
 class _Computed:
 
     def __init__(self, campaigns: list[dict], fans_by: dict[int, list[dict]], unknown: set[int], pending: set[int],
-                 ended: set[int], ledger_since: datetime | None, currency: str | None):
+                 refreshing: set[int], ended: set[int], ledger_since: datetime | None, currency: str | None,
+                 incomplete: bool):
         self.campaigns = campaigns
         self.fans_by = fans_by
         self.unknown = unknown
         self.pending = pending
-        self.refreshing: set[int] = set()
+        self.refreshing = refreshing
         self.ended = ended
         self.spend: dict[tuple[int, int], dict] = {}
         self.ledger_since: datetime | None = ledger_since
         self.currency: str | None = currency
-        self.incomplete = False
+        self.incomplete = incomplete
         self.claimed_by: dict[int, list[int]] = {}
         for cid, fans in fans_by.items():
             if cid in ended:
@@ -588,25 +350,25 @@ def _coverage(got: _Computed) -> dict[str, Any]:
 
 
 def _ended_before_ledger(c: dict, ledger_since: datetime | None) -> bool:
-    end = _parse_of_time(c.get("endDate"))
+    end = otc.parse_of_time(c.get("endDate"))
     return end is not None and ledger_since is not None and end < ledger_since
 
 
 def _gather(account_id: str, campaigns: list[dict], ledger_since: datetime | None,
-            currency: str | None) -> tuple[_Computed, list[dict]]:
+            currency: str | None, incomplete: bool) -> tuple[_Computed, list[dict]]:
     fans_by: dict[int, list[dict]] = {}
     unknown: set[int] = set()
     pending: set[int] = set()
     refreshing: set[int] = set()
     ended: set[int] = set()
     due: list[dict] = []
-    view = _view(account_id)
+    view = otc.view(account_id)
     now = datetime.utcnow()
     for c in campaigns:
         cid = safe_int(c.get("id"))
         if not cid:
             continue
-        if _parse_of_time(c.get("createdAt")) is None:
+        if otc.parse_of_time(c.get("createdAt")) is None:
             unknown.add(cid)
             continue
         e = view.get(cid)
@@ -615,25 +377,23 @@ def _gather(account_id: str, campaigns: list[dict], ledger_since: datetime | Non
             if e is not None:
                 fans_by[cid] = e.fans
             continue
-        if e is None and not _has_claimers(account_id, c):
+        if e is None and not otc.has_claimers(account_id, c):
             fans_by[cid] = []
             continue
         if e is not None:
             fans_by[cid] = e.fans
-        elif not _backed_off((account_id, cid)):
+        elif not otc.backed_off((account_id, cid)):
             pending.add(cid)
         else:
             unknown.add(cid)
-        mode = _walk_mode(account_id, c, now)
+        mode = otc.walk_mode(account_id, c, now)
         if mode is not None:
             due.append(c)
             if mode == "topup":
                 refreshing.add(cid)
     due.sort(key=lambda c: (safe_int(c.get("id")) in view, bool(c.get("isDeleted")),
-                            -_parse_of_time(c.get("createdAt")).timestamp()))
-    got = _Computed(campaigns, fans_by, unknown, pending, ended, ledger_since, currency)
-    got.refreshing = refreshing
-    return got, due
+                            -otc.parse_of_time(c.get("createdAt")).timestamp()))
+    return _Computed(campaigns, fans_by, unknown, pending, refreshing, ended, ledger_since, currency, incomplete), due
 
 
 # Given-up still sets fully_backfilled, so the status decides; Fanvue/Privacy scans never set fully_backfilled ("ok" = done).
@@ -661,7 +421,7 @@ def _claim_start(f: dict, created: datetime) -> datetime:
 
 
 async def _spend(account_id: str, campaigns: list[dict], fans_by: dict[int, list[dict]]):
-    window = {safe_int(c.get("id")): (_parse_of_time(c.get("createdAt")), _parse_of_time(c.get("endDate")))
+    window = {safe_int(c.get("id")): (otc.parse_of_time(c.get("createdAt")), otc.parse_of_time(c.get("endDate")))
               for c in campaigns}
     claims: dict[int, list[tuple[datetime, int, datetime | None]]] = {}
     for cid, fans in fans_by.items():
@@ -720,11 +480,10 @@ async def _compute(account_id: str, first: int | None = None) -> _Computed | Non
         campaigns = hit[2].campaigns if hit else await _campaigns(account_id)
         if campaigns is None:
             return None
-        async with _lock(account_id):
-            await _load(account_id)
+        async with otc.lock(account_id):
+            await otc.load(account_id)
             currency, since, incomplete = await _ledger_head(account_id)
-            got, due = _gather(account_id, campaigns, since, currency)
-            got.incomplete = incomplete
+            got, due = _gather(account_id, campaigns, since, currency, incomplete)
             got.spend = await _spend(account_id, campaigns, got.fans_by)
         if _GEN.get(account_id, 0) == gen:
             _COMPUTED[account_id] = (listed_at, gen, got)
@@ -742,20 +501,20 @@ async def _sync_lists(account_id: str, client, campaigns: list[dict]) -> None:
 
 
 async def prewarm(account_id: str, lists: set[int] | None) -> bool:
-    async with walk_lock(account_id):
+    async with otc.walk_lock(account_id):
         campaigns = await _campaigns(account_id)
         if campaigns is None:
             return False
-        async with _lock(account_id):
-            view = await _load(account_id)
+        async with otc.lock(account_id):
+            view = await otc.load(account_id)
         now = datetime.utcnow()
         moved = [c for c in campaigns if safe_int(c.get("id")) in view
-                 and (lists is None or safe_int(c.get("id")) in lists) and _walk_mode(account_id, c, now, True)]
+                 and (lists is None or safe_int(c.get("id")) in lists) and otc.walk_mode(account_id, c, now, True)]
     if moved:
         w = _schedule(account_id, moved, campaigns, None, forced=True)
         if w is not None:
             await w.forced_done.wait()
-    async with walk_lock(account_id):
+    async with otc.walk_lock(account_id):
         await _sync_lists(account_id, None, campaigns)
     return True
 
@@ -843,11 +602,7 @@ async def of_tracking_link_fans(campaign_id: int, account_id: str = Query(...)) 
     counted, `fans` is empty; until all are, the split may still move. Search
     and paging are client-side."""
     assert_account_owned(account_id)
-    key = (account_id, campaign_id)
-    async with _lock(account_id):
-        e = (await _load(account_id)).get(campaign_id)
-    if e is not None and datetime.utcnow() - e.walked_at >= _AUDIT_AFTER:
-        _AUDIT_DUE.add(key)
+    await otc.flag_audit(account_id, campaign_id)
     try:
         got = await _compute(account_id, first=campaign_id)
     except fanvue_backend.ERRORS:
@@ -860,7 +615,7 @@ async def of_tracking_link_fans(campaign_id: int, account_id: str = Query(...)) 
     link = next((c for c in got.campaigns if safe_int(c.get("id")) == campaign_id), None)
     if link is None:
         raise HTTPException(404, "tracking link not found")
-    if key in _AUDIT_DUE:
+    if otc.audit_due(account_id, campaign_id):
         _schedule(account_id, [link], got.campaigns, None)
     if campaign_id in got.fans_by:
         claimers = got.fans_by[campaign_id]
@@ -876,7 +631,7 @@ async def of_tracking_link_fans(campaign_id: int, account_id: str = Query(...)) 
         fans.append({"fan_id": f["fan_id"], "name": f["name"], "username": f["username"], **row,
                      "also_claimed_by": others, "lifetime_net_cents": f.get("lifetime_net_cents")})
     fans.sort(key=lambda r: (-(r["total_cents"] or 0), r["fan_id"]))
-    created = _parse_of_time(link.get("createdAt"))
+    created = otc.parse_of_time(link.get("createdAt"))
     since = max(created, got.ledger_since) if created and got.ledger_since else created
     return {"fans": fans, "counted_from": _iso(since), "currency": got.currency,
             "pending": len(got.pending | got.refreshing), "counting": campaign_id in got.pending,
@@ -894,8 +649,6 @@ async def of_tracking_link_lifetime(campaign_id: int, account_id: str = Query(..
     value kept. A failed call or a missing totalSumm keeps the stored value and
     the id is asked again next time. `as_of` is the oldest real OF read among
     the asked ids. Bad ids: 400."""
-    from fans import ledger_net_by_fan
-    from link_metrics import _LIFETIME, _SUMM
     assert_account_owned(account_id)
     raw = [x.strip() for x in fan_ids.split(",") if x.strip()]
     if any(not (x.isascii() and x.isdigit()) or len(x) > 19 for x in raw):
@@ -903,62 +656,9 @@ async def of_tracking_link_lifetime(campaign_id: int, account_id: str = Query(..
     ids = list(dict.fromkeys(i for i in map(int, raw) if i > 0))
     if len(ids) > _LIFETIME_MAX_IDS:
         raise HTTPException(422, f"at most {_LIFETIME_MAX_IDS} fan_ids")
-    async with get_session() as s:
-        stored = {int(r.fan_id): r.lifetime_total_cents for r in (await s.execute(select(LinkClaimer).where(
-            LinkClaimer.account_id == account_id, LinkClaimer.kind == _KIND, LinkClaimer.of_id == campaign_id,
-            LinkClaimer.fan_id.in_(ids)))).scalars().all()} if ids else {}
-    mono = time.monotonic()
-
-    def fresh(fid: int) -> bool:
-        hit = _LIFETIME_AT.get((account_id, fid))
-        return (hit is not None and mono - hit[0] < _LIFETIME_TTL) or \
-            mono - _LIFETIME_MISS.get((account_id, fid), -_LIFETIME_TTL) < _LIFETIME_TTL
-
-    stale = [f for f in stored if not fresh(f)]
-    read: dict[int, dict[str, int | None]] = {}
-    client = None
-    for at in range(0, len(stale), _LIFETIME_CHUNK):
-        chunk = stale[at:at + _LIFETIME_CHUNK]
-        try:
-            client = client or await asyncio.to_thread(ax._make_client, account_id)
-            got = await asyncio.to_thread(client.list_users, chunk, view="x")
-        except Exception:
-            log.info("of-tracking lifetime read failed account=%s id=%s", account_id, campaign_id, exc_info=True)
-            continue
-        if not isinstance(got, dict):
-            continue
-        for fid in chunk:
-            u = got.get(str(fid))
-            if not isinstance(u, dict):
-                _LIFETIME_MISS[(account_id, fid)] = mono
-                continue
-            d = u.get("subscribedOnData")
-            d = d if isinstance(d, dict) else {}
-            figs = {k: cents_or_none(d.get(s)) for k, s in _SUMM.items()}
-            if figs["total"] is not None:
-                read[fid] = figs
-    async with get_session() as s:
-        if read:
-            for r in (await s.execute(select(LinkClaimer).where(
-                    LinkClaimer.account_id == account_id, LinkClaimer.kind == _KIND,
-                    LinkClaimer.fan_id.in_(list(read))))).scalars().all():
-                for k in _LIFETIME:
-                    if read[int(r.fan_id)][k] is not None:
-                        setattr(r, f"lifetime_{k}_cents", read[int(r.fan_id)][k])
-        ledger = await ledger_net_by_fan(s, account_id, list(stored))
-    if read:
-        for e in _view(account_id).values():
-            for f in e.fans:
-                if f["fan_id"] in read:
-                    f["lifetime_net_cents"] = read[f["fan_id"]]["total"]
-        wall = datetime.utcnow()
-        for fid in read:
-            _LIFETIME_AT[(account_id, fid)] = (mono, wall)
-            stored[fid] = read[fid]["total"]
-    seen = [hit[1] for f in stored if (hit := _LIFETIME_AT.get((account_id, f))) is not None]
-    out = {f: max((v for v in (stored.get(f), ledger.get(f)) if v is not None), default=None) for f in ids}
+    out, as_of = await otc.read_lifetime(account_id, campaign_id, ids)
     return {"fans": {str(f): {"lifetime_net_cents": v} for f, v in out.items()},
-            "as_of": _iso(min(seen)) if seen else None}
+            "as_of": _iso(as_of)}
 
 
 class _MetaFields(BaseModel):

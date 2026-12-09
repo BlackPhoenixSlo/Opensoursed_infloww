@@ -98,7 +98,9 @@ READ_PROMPT = (
     '"face_and_dick_same_photo": "yes|no" (his face and his penis are both in this one photo), '
     '"looks_adult": "yes|unsure|no|n/a" (does the person clearly look 18 or older; n/a with no person in it), '
     '"expression": "smile|neutral|serious|playful|unclear", "beard": "none|stubble|beard|unclear", '
-    '"hair": "short|long|bald|covered|unclear"}\n'
+    '"hair": "short|long|bald|covered|unclear", '
+    '"minor_in_frame": "yes|no" (yes if anyone in the photo, him included, is or may be under 18; '
+    'no otherwise, including when nobody else is in it; never unclear)}\n'
     "Never name or identify anyone, and never mention visible text, what a tattoo shows, skin colour, "
     "ethnicity or where the photo was taken. No face in the photo: expression, beard and hair are \"unclear\".\n"
     "Use \"unclear\" whenever you cannot tell; never guess. Look closely before deciding there is no penis: it "
@@ -109,8 +111,11 @@ READ_PROMPT = (
 )
 
 _UNDER_18 = re.compile(r"\b1[67]\b")
-_CHILD = re.compile(r"\b(?:child(?:ren)?|teen(?:ager|age)?s?|boys?|kids?|minors|(?:a|be|possibly|likely) minor(?=\s*(?:$|[,.;:!?)]|(?:in|on|with|at|and|or|who|holding|standing|sitting|posing)\b))|underage|school ?boys?|"
-                    r"young[- ]looking)\b", re.I)
+_CHILD = re.compile(r"\b(?:child(?:ren)?|teen(?:ager|age)?s?|preteens?|boys?|kids?|minors|toddlers?|infants?|"
+                    r"bab(?:y|ies)(?![- ](?:oil|wipes?|powder|lotion|blue|pink|smooth|soft|faced?)\b)|"
+                    r"little girls?|adolescents?|juveniles?|youths?|sons?|"
+                    r"(?:a|be|possibly|likely) minor(?=\s*(?:$|[,.;:!?)]|(?:in|on|with|at|and|or|who|holding|standing|"
+                    r"sitting|posing)\b))|underage[d]?|school ?boys?|young[- ]looking)\b", re.I)
 _AGE = re.compile(r"\b(?:age[d]?\s+(\d{1,2})|(\d{1,2})[\s-]*(?:years?|yrs?|y/?o)(?:[\s-]*old)?)\b"
                   r"|\b(?:in (?:his|their) )?(?:early|mid|late)[- ]?\d0s\b|\bin (?:his|their) \d0s\b", re.I)
 _SKIN = re.compile(
@@ -284,7 +289,10 @@ def settle(bucket: str, probs: dict[str, float] | None, fields: dict[str, Any] |
 def face_of(obj: Any) -> dict[str, str] | None:
     if not isinstance(obj, dict):
         return None
-    return {k: _field(obj.get(k), allowed) for k, allowed in FACE_FIELDS.items()}
+    face = {k: _field(obj.get(k), allowed) for k, allowed in FACE_FIELDS.items()}
+    if "minor_in_frame" in obj:
+        face["minor_in_frame"] = _field(obj["minor_in_frame"], ("yes", "no"))
+    return face
 
 
 def blank_fields() -> dict[str, Any]:
@@ -377,7 +385,7 @@ def ratings_of(fan: Fan | dict | None) -> list[dict[str, Any]]:
         for r in [st.get("rating"), *(st.get("history") or [])]:
             if _rated(r) and (k := (str(r.get("at")), r["bucket"], str(r.get("desc")))) not in seen:
                 seen.add(k)
-                out.append(r)
+                out.append({**r, "desc": scrub(r["desc"])} if isinstance(r.get("desc"), str) else r)
     return sorted(out, key=lambda r: str(r.get("at") or ""), reverse=True)
 
 
@@ -504,17 +512,22 @@ def minor_read(read: PicRead | None) -> bool:
     face = read.face or {}
     adult = face.get("looks_adult")
     return (adult == "no" or adult == "unsure" and face.get("face_visible") == "yes" or read.young
+            or face.get("minor_in_frame", "no") != "no"
             or young_desc(read.desc))
 
 
-def gated(verdict: list) -> bool:
-    return verdict[0] not in FLATTERING or len(verdict) > 4 and verdict[4] == GATE
+def screened(v: Any) -> bool:
+    if isinstance(v, dict):
+        return v.get("gate") == GATE
+    return isinstance(v, list) and bool(v) and (v[0] not in FLATTERING or len(v) > 4 and v[4] == GATE)
 
 
 def age_read(read: PicRead | None) -> bool:
     face = read.face if read is not None else None
-    return bool(face) and face.get("looks_adult") in FACE_FIELDS["looks_adult"] \
-        and face.get("face_visible") in FACE_FIELDS["face_visible"]
+    if not face or face.get("looks_adult") not in FACE_FIELDS["looks_adult"] \
+            or face.get("face_visible") not in FACE_FIELDS["face_visible"]:
+        return False
+    return face["looks_adult"] != "n/a" or face["face_visible"] == "no"
 
 
 def age_gate(read: PicRead | None, account_id: str, fan_id: int | None) -> bool:
@@ -568,7 +581,7 @@ def rating_view(record: dict) -> dict:
         if "stands_out" in raw:
             fields["stands_out"] = _stands_out(raw["stands_out"])
     desc = record.get("desc")
-    return {"bucket": record.get("bucket"), "desc": str(desc)[:DESC_KEEP] if desc is not None else None,
+    return {"bucket": record.get("bucket"), "desc": scrub(str(desc))[:DESC_KEEP] if desc is not None else None,
             "score": score if type(score) in (float, int) else None, "fields": fields or None}
 
 
@@ -604,7 +617,7 @@ def rating_messages(persona: str, guardrail: str, bucket: str, desc: str, words:
         pf = prev.get("fields") if isinstance(prev.get("fields"), dict) else None
         user = RERATE_USER.format(
             **common, prev_score=f"{score:g}" if isinstance(score, (int, float)) else SCORES[prev["bucket"]],
-            prev_desc=str(prev.get("desc") or "")[:DESC_KEEP] or "(none)",
+            prev_desc=scrub(str(prev.get("desc") or ""))[:DESC_KEEP] or "(none)",
             prev_details=", ".join(details(pf)) or "(none)", changes=", ".join(changes(pf, fields)) or "(nothing)")
     if looks := face_words(face):
         user += PACKAGE_USER.format(face=", ".join(looks))

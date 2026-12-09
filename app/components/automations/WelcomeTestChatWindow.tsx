@@ -1,11 +1,11 @@
 "use client";
 
-import { Images, Paperclip, X } from "lucide-react";
+import { Images, Paperclip, Pencil, X } from "lucide-react";
 import { useEffect, useReducer, useRef, useState, type ChangeEvent, type KeyboardEvent } from "react";
 
 import { PHOTO_TYPES, readPhoto } from "@/components/automations/FullAiTestChatWindows";
 import {
-  botLine, buildTurnPayload, canAttach, canBuy, endLine, fanCardRows, FAN_NAME_MAX, FAN_TEXT_MAX, gifLine, latestRating, nameLocked, paceLine, photoStep as isPhotoStep,
+  botLine, buildTurnPayload, canAttach, canBuy, chatTitle, endLine, fanCardRows, FAN_NAME_MAX, FAN_TEXT_MAX, gifLine, latestRating, nextPick, paceLine, photoStep as isPhotoStep,
   pickLine, progressLine, rateLine, settingsLine,
   type Bubble, type ClosingPpv, type TurnResponse, type WelcomeTestState,
 } from "@/components/automations/welcomeTestChat";
@@ -69,21 +69,23 @@ export function WelcomeTestChat({ accountId, media, tuning = null, unsaved = fal
   };
   const fileRef = useRef<HTMLInputElement>(null);
   const [pickError, setPickError] = useState<string | null>(null);
+  const attachFrom = (load: () => Promise<string>) => {
+    const token = nextPick(state);
+    dispatch({ type: "picking" });
+    load().then((photo) => { setPickError(null); dispatch({ type: "attach", photo, ...token }); },
+      (err: Error) => setPickError(err.message));
+  };
   const onPick = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = "";
-    if (!file) return;
-    readPhoto(file).then((photo) => { setPickError(null); dispatch({ type: "attach", photo }); },
-      (err: Error) => setPickError(err.message));
+    if (file) attachFrom(() => readPhoto(file));
   };
   const [picsOpen, setPicsOpen] = useState(false);
   const onPreset = (p: TestPic) => {
     setPicsOpen(false);
-    const pick = state.picking + 1, chatId = state.chatId;
-    dispatch({ type: "picking" });
-    loadTestPic(p).then((photo) => { setPickError(null); dispatch({ type: "attach", photo, chatId, pick }); },
-      (err: Error) => setPickError(err.message));
+    attachFrom(() => loadTestPic(p));
   };
+  const onName = (name: string) => dispatch({ type: "fan_name", name });
   const started = state.chatId !== null;
   const progress = progressLine(state);
   const end = endLine(state);
@@ -106,7 +108,7 @@ export function WelcomeTestChat({ accountId, media, tuning = null, unsaved = fal
           </IfButton>
         </div>
       </div>
-      <FanCard state={state} onName={(name) => dispatch({ type: "fan_name", name })} />
+      <FanCard state={state} onName={onName} />
       {started && (
         <div className={cn(G.meta, "text-fg-dim")}>
           {progress && <span className="text-muted">{progress}</span>}
@@ -117,45 +119,48 @@ export function WelcomeTestChat({ accountId, media, tuning = null, unsaved = fal
           <JsonBlock label="Rating JSON" value={state.ratingJson} testId="rating-json" className="mt-1" />
         </div>
       )}
-      <div className={cn(G.window, "border-border")}>
-        {!started && (
-          <p className={cn(G.empty, "m-auto text-muted")}>
-            {welcome.trim() ? "Press Start: the chat opens with the welcome message, then it is your turn." : "Press Start: the AI opens the chat."}
-          </p>
-        )}
-        {state.messages.slice(0, state.shown).map((b, i) => (
-          <div key={i}>
-            {b.ppv ? <ClosingBubble ppv={b.ppv} accountId={accountId} media={media} /> : <ChatBubble bubble={b} />}
-            {b.ppv && !("pct" in b.ppv) && (
-              <p data-testid="close-pick" className={cn(G.meta, "text-right text-muted")}>{pickLine(b.ppv)}</p>
-            )}
-            {state.turns[i] && (
-              <p data-testid="pace" className={cn(G.meta, "text-right text-muted")}>{paceLine(state.turns[i])}</p>
-            )}
-            {state.turns[i] && gifLine(state.turns[i]) && (
-              <p data-testid="gif-verdict" className={cn(G.meta, "text-right text-muted")}>{gifLine(state.turns[i])}</p>
-            )}
-          </div>
-        ))}
-        {seenShown(state) && <p data-testid="seen" className={cn(G.meta, "text-muted")}>Seen</p>}
-        {typingShown(state) && <Dots />}
-        {busy && (
-          <div className="flex justify-end">
-            <IfButton onClick={() => dispatch({ type: "skip" })}>Skip wait</IfButton>
-          </div>
-        )}
-        {ended?.ppv && <ClosingBubble ppv={ended.ppv} accountId={accountId} media={media} />}
-        {ended?.ppv && (
-          <p data-testid="close-pick" className={cn(G.meta, "text-right text-muted")}>{pickLine(ended.ppv)}</p>
-        )}
-        {end && !busy && <p role="status" className={cn(G.endLine, "text-muted")}>{end}</p>}
-        {state.error && (
-          <div className="flex items-center gap-2 text-xs text-err">
-            <span role="alert">{state.error}</span>
-            <IfButton onClick={() => dispatch({ type: "retry" })}>Retry</IfButton>
-          </div>
-        )}
-        <div ref={endRef} />
+      <div className={cn(G.frame, "border-border")}>
+        <TestChatHeader state={state} onName={onName} />
+        <div className={G.window}>
+          {!started && (
+            <p className={cn(G.empty, "m-auto text-muted")}>
+              {welcome.trim() ? "Press Start: the chat opens with the welcome message, then it is your turn." : "Press Start: the AI opens the chat."}
+            </p>
+          )}
+          {state.messages.slice(0, state.shown).map((b, i) => (
+            <div key={i}>
+              {b.ppv ? <ClosingBubble ppv={b.ppv} accountId={accountId} media={media} /> : <ChatBubble bubble={b} />}
+              {b.ppv && !("pct" in b.ppv) && (
+                <p data-testid="close-pick" className={cn(G.meta, "text-right text-muted")}>{pickLine(b.ppv)}</p>
+              )}
+              {state.turns[i] && (
+                <p data-testid="pace" className={cn(G.meta, "text-right text-muted")}>{paceLine(state.turns[i])}</p>
+              )}
+              {state.turns[i] && gifLine(state.turns[i]) && (
+                <p data-testid="gif-verdict" className={cn(G.meta, "text-right text-muted")}>{gifLine(state.turns[i])}</p>
+              )}
+            </div>
+          ))}
+          {seenShown(state) && <p data-testid="seen" className={cn(G.meta, "text-muted")}>Seen</p>}
+          {typingShown(state) && <Dots />}
+          {busy && (
+            <div className="flex justify-end">
+              <IfButton onClick={() => dispatch({ type: "skip" })}>Skip wait</IfButton>
+            </div>
+          )}
+          {ended?.ppv && <ClosingBubble ppv={ended.ppv} accountId={accountId} media={media} />}
+          {ended?.ppv && (
+            <p data-testid="close-pick" className={cn(G.meta, "text-right text-muted")}>{pickLine(ended.ppv)}</p>
+          )}
+          {end && !busy && <p role="status" className={cn(G.endLine, "text-muted")}>{end}</p>}
+          {state.error && (
+            <div className="flex items-center gap-2 text-xs text-err">
+              <span role="alert">{state.error}</span>
+              <IfButton onClick={() => dispatch({ type: "retry" })}>Retry</IfButton>
+            </div>
+          )}
+          <div ref={endRef} />
+        </div>
       </div>
       {started && !state.ended && (photoStep || state.photo || pickError) && (
         <div className="flex flex-wrap items-center gap-2">
@@ -204,7 +209,6 @@ export function WelcomeTestChat({ accountId, media, tuning = null, unsaved = fal
 
 function FanCard({ state, onName }: { state: WelcomeTestState; onName: (name: string) => void }) {
   const rating = latestRating(state);
-  const locked = nameLocked(state);
   return (
     <div data-testid="fan-card">
       <InsightsBlock title="Fan" trail={rating?.bucket ? (
@@ -217,9 +221,8 @@ function FanCard({ state, onName }: { state: WelcomeTestState; onName: (name: st
           term={<label htmlFor="wtc-fan-name" title="His OnlyFans display name; the AI sees it like a live fan's">OF name</label>}
           value={
             <NickEdit>
-              <input id="wtc-fan-name" type="text" value={state.fanName} maxLength={FAN_NAME_MAX} disabled={locked}
-                title={locked ? "Locked while the chat runs; New chat or an ended chat unlocks it" : undefined}
-                onChange={(e) => onName(e.target.value)} className={cn(INLINE_EDIT, locked && "text-fg-dim")} />
+              <input id="wtc-fan-name" type="text" value={state.fanName} maxLength={FAN_NAME_MAX}
+                onChange={(e) => onName(e.target.value)} className={INLINE_EDIT} />
             </NickEdit>
           }
         />
@@ -229,6 +232,40 @@ function FanCard({ state, onName }: { state: WelcomeTestState; onName: (name: st
         ))}
       </InsightsBlock>
     </div>
+  );
+}
+
+function TestChatHeader({ state, onName }: { state: WelcomeTestState; onName: (name: string) => void }) {
+  const [renaming, setRenaming] = useState(false);
+  const title = chatTitle(state);
+  const done = () => setRenaming(false);
+  return (
+    <header data-testid="test-chat-header" className={cn(MP.chatHeader.bar,
+      "grid content-center items-center border-[var(--inf-rule,var(--color-border))] bg-[var(--inf-pane,var(--color-panel))]")}>
+      <span aria-hidden className={cn(MP.fanList.avatar, MP.messageList.avatarIn,
+        "col-start-1 row-start-1 row-end-3 grid place-items-center bg-[var(--inf-fan-avatar,var(--color-bg-elev-1))] text-fg")}>
+        {title.trim().charAt(0).toUpperCase()}
+      </span>
+      <div className={cn(MP.chatHeader.nameRow, "col-start-2 col-end-5 row-start-1 flex min-w-0 items-center")}>
+        {renaming ? (
+          <input aria-label="Rename fan" type="text" autoFocus value={state.fanName} maxLength={FAN_NAME_MAX}
+            onChange={(e) => onName(e.target.value)} onBlur={done}
+            onKeyDown={(e) => { if (e.key === "Enter" || e.key === "Escape") done(); }}
+            className={cn(MP.chatHeader.name, INLINE_EDIT, "text-left")} />
+        ) : (
+          <>
+            <span data-testid="header-name" className={cn(MP.chatHeader.name, "min-w-0 truncate")} title={title}>{title}</span>
+            <button type="button" onClick={() => setRenaming(true)} title="Edit OF name" aria-label="Edit OF name"
+              className="flex-none text-fg-dim hover:text-fg">
+              <Pencil aria-hidden className={MP.chatHeader.editName} />
+            </button>
+          </>
+        )}
+      </div>
+      <span className={cn(MP.chatHeader.status, "col-start-2 col-end-5 row-start-2 flex min-w-0 items-center truncate text-fg-dim")}>
+        OF name {state.fanName.trim() || "—"}
+      </span>
+    </header>
   );
 }
 

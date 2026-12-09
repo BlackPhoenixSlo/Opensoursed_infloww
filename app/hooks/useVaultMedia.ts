@@ -302,7 +302,7 @@ export function vaultMediaQuery(
       const offset = (pageParam as number) ?? 0;
       const opId = perfOpId("vault.media");
       perfLog(opId, "vault.media", "requested", {
-        accountId, type, listId, offset, phase: offset === 0 ? "initial" : "page",
+        accountId, type, hasList: listId != null, offset, phase: offset === 0 ? "initial" : "page",
       });
       try {
         const r = await relay.get<VaultMediaResp>(

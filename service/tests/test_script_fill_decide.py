@@ -632,6 +632,10 @@ def case_pricing_table():
          {3: 5000, 5: 5000, 7: 3000}, "new price between descending Fixed: held at the earlier one"),
         ({3: ("1/1, ppv", "", 250, ())}, "ok", None, {3: 5000}, "Fixed in (0, $3) on an empty Step: repriced"),
         ({3: ("1/1, ppv", "", 25000, ())}, "ok", None, {3: 5000}, "Fixed over $200 on an empty Step: repriced"),
+        ({3: ("1/2, ppv", "", 25000, (5,)), 7: ("2/2, ppv", "", 0, ())}, "ok", None, {7: 5000},
+         "kept Option's Fixed over $200: no floor for later Steps"),
+        ({3: ("1/2, ppv", "", 0, ()), 7: ("2/2, ppv", "", 250, (5,))}, "ok", None, {3: 5000},
+         "kept Option's Fixed under $3: no cap for earlier Steps"),
     ]
     for steps, want_status, want_conflict, want_prices, why in rows:
         status, conflict, prices = _priced(steps)
@@ -697,6 +701,8 @@ def case_template_prices():
             assert {s: prices[s] for s in want_prices} == want_prices, (why, prices)
     ignored = _opts(_plan(_seq(S1), WHITE, template_prices={3: 200}))[3]
     assert "template_price" not in ignored["flags"], ignored
+    clash = _opts(_plan(_seq({**S1, 7: ("3/3, ppv", "", 2000, ())}), WHITE, template_prices={3: 2500}))[3]
+    assert "template_price" not in clash["flags"], ("template over a later Fixed: not flagged", clash)
     base = _plan(_seq(S1), WHITE)["fingerprint"]
     assert _plan(_seq(S1), WHITE, template_prices={3: 2500})["fingerprint"] != base
     assert _plan(_seq(S1), WHITE, template_prices={3: 200})["fingerprint"] == base

@@ -475,9 +475,9 @@ def _set_prices(opts: list[dict[str, Any]], slice_cents: Mapping[int, int]) -> d
     price = {o["id"]: o["price_cents"] for o in paid}
     out: dict[int, int] = {}
     for step in sorted({o["step"] for o in paid}):
-        lo = max((price[o["id"]] for o in paid if o["step"] < step and price[o["id"]] > 0), default=0)
+        lo = max((price[o["id"]] for o in paid if o["step"] < step and _in_range(price[o["id"]])), default=0)
         caps = (o["bound"] if o["bound"] is not None else o["hint"] for o in paid if o["step"] > step)
-        hi = max(lo, min((c for c in caps if c is not None), default=MAX_PRICE_CENTS))
+        hi = max(lo, min((c for c in caps if c is not None and _in_range(c)), default=MAX_PRICE_CENTS))
         for o in paid:
             if o["step"] != step or o["id"] not in slice_cents:
                 continue
@@ -485,6 +485,7 @@ def _set_prices(opts: list[dict[str, Any]], slice_cents: Mapping[int, int]) -> d
                 cents = o["bound"]
             elif o["hint"] is not None and lo <= o["hint"] <= hi:
                 cents = o["hint"]
+                o["flags"].append("template_price")
             else:
                 cents = slice_cents[o["id"]]
                 if lo and cents <= lo:
@@ -521,7 +522,6 @@ def _option_list(run: list[Mapping[str, Any]], rl: Mapping[int, dict[str, Any]],
         hint = None
         if new_unpriced and quote is None and _in_range(template.get(step, 0)):
             hint = template[step]
-            flags.append("template_price")
         out.append({"id": rid, "step": step, "option": seen[step], "role": role["role"], "wants": role["wants"],
                     "text": str(r.get("text") or ""),
                     "count": role["count"], "keep": keep, "media": media, "previews": previews,

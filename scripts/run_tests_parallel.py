@@ -5,6 +5,7 @@ import argparse
 import fnmatch
 import json
 import os
+import queue
 import signal
 import subprocess
 import sys
@@ -17,7 +18,8 @@ from pathlib import Path
 SERIAL: dict[str, str] = {
     "test_chats_recent_stall.py": "times a 100-load herd against a relay subprocess; parallel neighbours skew it",
 }
-CELL_PROBE_DIR = Path(__file__).resolve().parents[1] / "service" / "tests" / "_cell_probe"
+REPO = Path(__file__).resolve().parents[1]
+CELL_PROBE_DIR = REPO / "service" / "tests" / "_cell_probe"
 RUN_FILE = "_run.json"
 
 
@@ -60,6 +62,40 @@ def discover_scripts(directory: Path) -> list[Path]:
     return sorted(directory.glob("test_*.py"))
 
 
+def times_path(tests_dir: Path, pytest: bool) -> Path:
+    d = tests_dir.resolve()
+    rel = d.relative_to(REPO) if d.is_relative_to(REPO) else d
+    key = "__".join(p for p in rel.parts if p != "/") + ("-pytest" if pytest else "")
+    base = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
+    return base / "oi-test-times" / f"{key}.tsv"
+
+
+def load_times(path: Path) -> dict[str, float]:
+    times: dict[str, float] = {}
+    try:
+        for line in path.read_text().splitlines():
+            secs, name = line.split("\t")
+            times[name] = float(secs)
+    except (OSError, ValueError):
+        return {}
+    return times
+
+
+def save_times(path: Path, new: dict[str, float]) -> None:
+    merged = {**load_times(path), **new}
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+        tmp.write_text("".join(f"{merged[n]:.1f}\t{n}\n" for n in sorted(merged)))
+        tmp.replace(path)
+    except OSError:
+        pass
+
+
+def longest_first(scripts: list[Path], times: dict[str, float]) -> list[Path]:
+    return sorted(scripts, key=lambda s: -times.get(s.name, float("inf")))
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("tests_dir", type=Path)
@@ -90,26 +126,26 @@ def main() -> int:
         for stale in Path(out).glob("*.jsonl"):
             stale.unlink()
         (Path(out) / "_scripts.txt").write_text("".join(s.stem + "\n" for s in scripts))
-    par = [s for s in scripts if s.name not in SERIAL]
+    cache = times_path(a.tests_dir, a.pytest)
+    times = load_times(cache)
+    par = longest_first([s for s in scripts if s.name not in SERIAL], times)
     ser = [s for s in scripts if s.name in SERIAL]
-    print(f"{len(scripts)} scripts: {len(par)} at -j {a.j}, {len(ser)} serial, timeout {a.timeout:.0f} s")
+    print(f"{len(scripts)} scripts: {len(par)} at -j {a.j}, {len(ser)} serial, timeout {a.timeout:.0f} s, "
+          f"{'longest first' if times else 'no timing cache'} ({cache})")
 
     results: dict[Path, tuple[int, float, bytes, bool]] = {}
-    done = threading.Condition()
+    finished: queue.Queue[Path] = queue.Queue()
 
     def job(s: Path) -> None:
-        r = _run(py, s, a.timeout, a.pytest)
-        with done:
-            results[s] = r
-            done.notify_all()
+        results[s] = _run(py, s, a.timeout, a.pytest)
+        finished.put(s)
 
     t0, w0 = time.monotonic(), time.time()
-    order = par + ser
+    order = sorted(par) + ser
 
     def printer() -> None:
-        for s in order:
-            with done:
-                done.wait_for(lambda: s in results)
+        for _ in order:
+            s = finished.get()
             rc, dt, out, to = results[s]
             sys.stdout.write(f"▶ {s.name}\n")
             sys.stdout.flush()
@@ -139,6 +175,7 @@ def main() -> int:
         sys.stdout.flush()
         os._exit(130)
     pt.join()
+    save_times(cache, {s.name: results[s][1] for s in order})
     wall = time.monotonic() - t0
     slept = (time.time() - w0) - wall
 

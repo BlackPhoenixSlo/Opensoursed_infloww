@@ -58,6 +58,11 @@ const SCRIPT: IfOption<"all" | "with" | "without">[] = [
   { value: "without", label: "No Script" },
 ];
 
+function patchDraft(d: Draft, patch: Partial<Draft>): Draft {
+  const next = { ...d, ...patch };
+  return next.source === "crm" ? next : { ...next, showAll: false };
+}
+
 export function sentToFor(fanId: FanId | null | undefined): string {
   return fanId != null ? `#${fanId}` : "";
 }
@@ -98,7 +103,7 @@ export default function MessageDashboardForm({ kind, fanId, onSearch, range }: {
   range?: ReactNode;
 }) {
   const [draft, setDraft] = useState<Draft>(() => ({ ...EMPTY, sentTo: sentToFor(fanId) }));
-  const set = (patch: Partial<Draft>) => setDraft((d) => ({ ...d, ...patch }));
+  const set = (patch: Partial<Draft>) => setDraft((d) => patchDraft(d, patch));
   const accounts = useReportAccounts();
   const { rows: employees } = useRoster({ includeDisabled: false, includeChatterMirrors: true });
 

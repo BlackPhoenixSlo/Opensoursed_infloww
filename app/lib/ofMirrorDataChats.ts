@@ -3,7 +3,7 @@
 
 import type { OFChatItem, OFMedia, OFMessage } from "@/lib/relay";
 import { stillUrl } from "@/lib/ofMedia";
-import { fanInfoHref } from "@/lib/ofMirrorChrome";
+import { chatRowHref, fanInfoHref } from "@/lib/ofMirrorChrome";
 import { basePage, keepQuery } from "@/lib/ofMirrorRow";
 import { NOT_YET } from "@/lib/ofMirrorWrites";
 import { applyWith, attachmentIcons, chatHref, dollars, fillIcons, icon, setIconName, GALLERY_PAGE, PINNED_PAGE, type ThreadMessage } from "@/lib/ofMirrorThread";
@@ -46,7 +46,7 @@ export function applyChats(doc: Document, chats: OFChatItem[], open: string | nu
       x.textContent = nameOf(u);
     }
     for (const x of el.querySelectorAll(".g-user-username")) x.textContent = ` @${handleOf(u)} `;
-    el.querySelector(".b-chats__item__link")?.setAttribute("href", `/of-manager/messages/chat?chat=${encodeURIComponent(String(u.id))}${listQuery ? `&${listQuery}` : ""}`);
+    el.querySelector(".b-chats__item__link")?.setAttribute("href", chatRowHref(u.id, listQuery));
     const content = el.querySelector(".b-chats__item__last-message__content");
     if (content) {
       const span = (content.firstElementChild?.cloneNode(false) as HTMLElement | undefined) ?? doc.createElement("span");

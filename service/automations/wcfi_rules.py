@@ -110,7 +110,7 @@ def _flags(cfg) -> dict[str, dict[str, Any]]:
                               "default": f"{d.rate_discount_pct}%"},
         "bot_opener_pct": {"key": "bot_opener_pct", "label": "Bot opener " + (
             f"{s.bot_opener_pct}% of new fans + fans who ask if they're talking to a bot"
-            if cfg.rate_keys and not cfg.bot_blocked
+            if wcfi_bot.bot_allowed(cfg)
             else "off (persona or guardrail forbids admitting AI)" if cfg.bot_blocked
             else "off (no Qwen/Jev key)"), "default": f"{d.bot_opener_pct}%"},
         "bot_opener_lines": {"key": "bot_opener_lines", "label": f"Bot lines {len(s.bot_opener_lines)}",
@@ -352,7 +352,7 @@ def nodes(cfg) -> list[dict[str, Any]]:
                               ["no photo", "normal welcome chat, then the closing PPV"],
                               ["rated here", "the rate step after the closing PPV never asks; a new photo there is "
                                "re-rated, no discount PPV"]],
-                      f"{_WT}:arm_of"),
+                      f"{_WT}:pick"),
                _list("Lines (one bubble each, sent as written: no rewrite, typos or emoji strip)",
                      s.bot_opener_lines, f"{_WS}:BOT_OPENER_LINES", doc="NEW-184"),
                _list("Rated-fan lines (a rated fan who asks if he's talking to a bot; empty = off)",

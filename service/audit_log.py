@@ -5,7 +5,6 @@ import logging
 from datetime import datetime
 
 from fastapi import Request
-from sqlalchemy.exc import OperationalError
 
 import notifications_api
 import request_failures
@@ -38,6 +37,7 @@ _AUDIT_SKIP_PREFIXES = (
     "/admin/support/",
     "/support/",
     "/database/",
+    "/admin/perflog/",
 )
 # Exact paths skipped (not prefixes: a new route under one stays audited). The MCP host route
 # (mcp_api.PATH): its body may carry tool args with secrets under any name, which `_safe_snapshot`
@@ -51,7 +51,7 @@ _AUDIT_NO_BODY_PREFIXES = ("/admin/fanvue/",)
 # `startswith("/")` would silently skip every endpoint. The root path is
 # handled by the static-UI mount which only serves GET anyway.
 
-BACKGROUND_WRITES = (("POST", "/admin/perflog/"), ("POST", "/admin/errors"))
+BACKGROUND_WRITES = request_failures.BACKGROUND_WRITES
 
 AUDIT_ACCOUNT = "audit_account_id"
 
@@ -239,20 +239,26 @@ def _tee_detail(response, done) -> None:
 
 async def _note_failure(request: Request, response, status: int, detail: str | None) -> None:
     import employees
-    from chatters import current_actor
+    from chatters import current_actor, get_request_chatter, owned_account
     try:
         method, path = request.method, request.url.path
-        if (path in _AUDIT_SKIP_PATHS or path.startswith(employees._AUDIT_SKIP_PREFIXES)
-                or any(method == m and path.startswith(p) for m, p in BACKGROUND_WRITES)):
+        actor = current_actor()
+        if not request_failures.wanted(method, path, status, has_actor=actor is not None):
             return
-        if not request_failures.wanted(method, status, has_actor=current_actor() is not None):
-            return
-        account_id = _request_account(request)
-        emp_id = await _existing_employee_id(request, account_id)
+        account_id = owned_account(actor, _request_account(request))
+        user = get_request_user()
+        chatter = get_request_chatter() if user is None else None
+        who: request_failures.FailureActor | None = None
+        if user is not None:
+            who = request_failures.FailureActor(None, f"{employees.OWNER_KEY_PREFIX}{user.id}", (user.id,))
+        elif chatter is not None:
+            noted = employees.remembered_chatter_employee(request, chatter, account_id)
+            who = request_failures.FailureActor(noted, chatter.id, tuple(sorted(chatter.owner_user_ids)))
+        route = request_failures.route_key(request.scope)
 
         def done(d: str | None) -> None:
             try:
-                request_failures.record(emp_id, account_id, method, path, status, d)
+                request_failures.record(who, account_id, method, route, status, d)
             except Exception:
                 log.exception("request failure record failed (path=%s)", path)
         if response is None or not _json_body_small(response):
@@ -263,31 +269,8 @@ async def _note_failure(request: Request, response, status: int, detail: str | N
             _tee_detail(response, done)
         else:
             done(None)
-    except OperationalError as exc:
-        if "no such table" not in str(exc):
-            log.exception("request failure record failed (path=%s)", request.url.path)
     except Exception:
         log.exception("request failure record failed (path=%s)", request.url.path)
-
-
-async def _existing_employee_id(request: Request, account_id: str | None) -> int | None:
-    import employees
-    from chatters import get_request_chatter
-    user = get_request_user()
-    chatter = get_request_chatter() if user is None else None
-    if user is None and chatter is None:
-        return None
-    if chatter is not None:
-        noted = employees.remembered_chatter_employee(request, chatter, account_id)
-        if noted is not None:
-            return noted
-    async with get_session() as s:
-        if user is not None:
-            return await employees.mirror_id(s, f"{employees.OWNER_KEY_PREFIX}{user.id}", user.id)
-        owners = sorted(chatter.owner_user_ids)
-        if account_id and len(owners) > 1:
-            owners = await employees._sorted_holder_owner_ids(s, account_id, owners) or owners
-        return await employees.mirror_id(s, chatter.id, owners[0]) if owners else None
 
 
 async def _write_action(

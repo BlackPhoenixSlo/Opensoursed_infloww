@@ -1202,7 +1202,8 @@ def _snapshot_of(c: _Candidate, f: Fan | None, *, now: datetime, handoff: bool,
                  listed: bool, mid_funnel: bool, forced: bool, promo_spam: bool,
                  content_payer: bool, max_fan_messages: int,
                  closing_set: bool, settings: Settings = DEFAULTS,
-                 rate: wcfi_decide.RateSnap | None = None, graduation_listed: bool = False) -> wcfi_decide.FanSnapshot:
+                 rate: wcfi_decide.RateSnap | None = None, graduation_listed: bool = False,
+                 bot_allowed: bool) -> wcfi_decide.FanSnapshot:
     paused = muted = gather_done = closing_due = False
     if f is not None:
         asked = wcfi_decide.asked_topics(f)
@@ -1216,7 +1217,7 @@ def _snapshot_of(c: _Candidate, f: Fan | None, *, now: datetime, handoff: bool,
         promo_spam=promo_spam, content_payer=content_payer, gather_done=gather_done,
         fan_msg_n=c.fan_msg_n, max_fan_messages=max_fan_messages, closing_due=closing_due, rate=rate,
         graduation_listed=graduation_listed, opener_pending=wcfi_bot.replay_due(f),
-        rated_bot=wcfi_bot.rated_lane(f, c, settings.bot_rated_lines))
+        rated_bot=wcfi_bot.rated_lane(f, c, settings.bot_rated_lines, allowed=bot_allowed))
 
 
 
@@ -1722,12 +1723,7 @@ def gif_sent(f: Fan | None) -> bool:
 
 
 def _fan_turn_text(c: _Candidate) -> str:
-    words: list[str] = []
-    for d, body in reversed(c.messages):
-        if d != "in":
-            break
-        words.append(body or "")
-    return " ".join(reversed(words))
+    return " ".join(wcfi_bot.turn_texts(wcfi_bot.his_turn(c)))
 
 
 def gif_blocked(t: _Turn, opener, rating: bool) -> str | None:
@@ -1755,15 +1751,14 @@ def forced_gif(*, reply_n: int, fan_id: int, first_by: int, only_pct: int, sent:
     return None
 
 
-def _turn_gif_mode(t: _Turn, opener, *, rating: bool | None = None) -> tuple[str, str]:
+def _turn_gif_mode(t: _Turn, opener) -> tuple[str, str]:
     from . import _info_jev as ij
     cfg, info = t.cfg, t.info
     if not cfg.sticker_cfg.enabled:
         return "skip", "account GIFs off"
     if not cfg.settings.gifs_on:
         return "skip", "GIFs off"
-    if rating is None:
-        rating = t.c.rate is not None or wcfi_bot.lane_open(t.f)
+    rating = t.c.rate is not None or wcfi_bot.waiting_for_rating(t.f)
     if gif_blocked(t, opener, rating) is None:
         s = cfg.settings
         forced = forced_gif(reply_n=int(t.f.turn_counter or 0) + 1, fan_id=t.c.fan_id,
@@ -2224,7 +2219,7 @@ async def _turn(cfg: _RunConfig, c: _Candidate, fan_row: Fan | None,
             t.out.kind = "no_anchor"
             return t.out
         if not c.closing_cut:
-            t.arm = await wcfi_bot.arm_of(t)
+            t.arm = (await wcfi_bot.pick(t))[0]
         bot_rate = c.rate is None and wcfi_bot.lane_open(t.f)
         if c.rate is not None or bot_rate or t.arm == wcfi_bot.BOT:
             key = wcfi_bot.STATE_KEY if bot_rate else pic_rating.STATE_KEY
@@ -2254,7 +2249,8 @@ async def _turn(cfg: _RunConfig, c: _Candidate, fan_row: Fan | None,
             return t.out
         asked = wcfi_decide.asked_topics(t.f)
         finished, opener = _gather_lane(t, asked)
-        rated_lane = t.f.gather_close_at is not None and (t.arm == wcfi_bot.BOT or wcfi_bot.asked_rated(t.f))
+        rated_lane = t.f.gather_close_at is not None and wcfi_bot.rated_lane(
+            t.f, c, cfg.settings.bot_rated_lines, allowed=wcfi_bot.bot_allowed(cfg))
         if finished and c.rate is None and not rated_lane:
             await _turn_finish_lane(t)
             return t.out
@@ -2418,7 +2414,7 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
             mid_funnel=fan_id in cfg.mid_funnel_fans, forced=fan_id in cfg.force_ids,
             promo_spam=fan_id in cfg.promo_spam, content_payer=fan_id in content_payers,
             max_fan_messages=cfg.max_fan_messages, closing_set=_closing_set(cfg),
-            settings=cfg.settings,
+            settings=cfg.settings, bot_allowed=wcfi_bot.bot_allowed(cfg),
             rate=wcfi_rate.snap_for_fan(fans.get(fan_id), rate_reads.get(fan_id), now=now,
                                    content_payer=fan_id in content_payers, on=rate_set,
                                    after=cfg.settings.rate_after_exchanges)))

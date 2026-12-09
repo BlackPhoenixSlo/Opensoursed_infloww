@@ -200,7 +200,8 @@ describe("Welcome chat", () => {
     fireEvent.change(await screen.findByRole("textbox", { name: "OF name" }), { target: { value: "Dave" } });
     fireEvent.click(await screen.findByRole("button", { name: "Start" }));
     expect(await screen.findByText("whats ur name?")).toBeInTheDocument();
-    expect(screen.getByRole("textbox", { name: "OF name" })).toBeDisabled();
+    expect(screen.getByRole("textbox", { name: "OF name" })).not.toBeDisabled();
+    expect(screen.getByTestId("header-name")).toHaveTextContent("Dave");
     const [, first] = relayPost.mock.calls.find(([p]) => p === TURN)!;
     expect(first).toMatchObject({ account_id: ACC, messages: [], fan_state: {} });
 
@@ -217,7 +218,31 @@ describe("Welcome chat", () => {
     expect(screen.getByTestId("card-name")).toHaveTextContent("Mike");
     expect(screen.getByTestId("card-city")).toHaveTextContent("—");
     expect(first.fan_name).toBe("Dave");
-    expect(screen.getByRole("textbox", { name: "OF name" })).not.toBeDisabled();
+  });
+
+  it("Test chat: the card pencil focuses the OF name; the header pencil renames; the header shows the nickname", async () => {
+    serve("Name: Mia", true);
+    const TURN = "/admin/welcome-chatter/test/turn";
+    relayPost.mockImplementation(async (path: string) => (path === TURN
+      ? { done: false, parts: ["hey"], typing_s: [0], fan_state: {}, facts: {}, nickname: "✅Dave 25", fan_msg_n: 0, cutoff: 3 }
+      : { ...RULE, is_enabled: false }));
+    renderWithProviders(<GetToKnowFansPage />, makeTestQueryClient());
+
+    const field = await screen.findByRole("textbox", { name: "OF name" });
+    fireEvent.click(screen.getByTestId("fan-card").querySelector("dd svg")!);
+    expect(field).toHaveFocus();
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit OF name" }));
+    const rename = screen.getByRole("textbox", { name: "Rename fan" });
+    expect(rename).toHaveFocus();
+    fireEvent.change(rename, { target: { value: "Dave" } });
+    fireEvent.keyDown(rename, { key: "Enter" });
+    expect(screen.getByTestId("header-name")).toHaveTextContent("Dave");
+    expect(field).toHaveValue("Dave");
+
+    fireEvent.click(screen.getByRole("button", { name: "Start" }));
+    await waitFor(() => expect(screen.getByTestId("header-name")).toHaveTextContent("✅Dave 25"));
+    expect(screen.getByRole("button", { name: "Edit OF name" })).toBeInTheDocument();
   });
 
   it("Test chat: a failed turn shows the error and Retry", async () => {

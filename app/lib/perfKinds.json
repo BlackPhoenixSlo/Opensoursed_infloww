@@ -1,0 +1,105 @@
+{
+  "global": {"docId": "uuid", "seq": "int"},
+  "phases": ["requested", "delivered", "painted", "later", "error", "open", "waiting", "start", "done"],
+  "routes": [
+    "admin", "ai-rules", "analytics", "chatter-login", "creators", "employees", "fansly-manager", "fanvue-manager",
+    "focus", "full-ai-chatter", "group", "growth", "help-center", "login", "messages-pro", "notifications",
+    "of-manager", "privacy-manager", "settings", "share", "share-for-share", "ultra"
+  ],
+  "errName": {
+    "unknown_account": "unknown account_id|unknown_account",
+    "rate_limited": "\\b429\\b",
+    "timeout": "timed? ?out",
+    "aborted": "abort",
+    "network": "failed to fetch|load failed|networkerror",
+    "server": "\\b5\\d\\d\\b"
+  },
+  "kinds": {
+    "tab": {
+      "isRootTab": "bool",
+      "route": "route",
+      "navType": ["navigate", "reload", "back_forward", "prerender"],
+      "domContentLoadedMs": "num",
+      "loadEventEndMs": "num",
+      "responseEndMs": "num"
+    },
+    "chat.list": {
+      "scope": ["all", "model"],
+      "phase": ["initial", "page"],
+      "filter": ["unread", "pinned", "priority", "who_tipped", "unread_tips"],
+      "hasList": "bool",
+      "offset": "int",
+      "limit": "int",
+      "accountCount": "int",
+      "count": "int",
+      "hasMore": "bool",
+      "failed": "int",
+      "fromSeed": "bool"
+    },
+    "chat.messages": {
+      "accountId": "account",
+      "phase": ["initial", "older"],
+      "limit": "int",
+      "count": "int",
+      "hasMore": "bool",
+      "progressed": "bool",
+      "ofSettled": "bool",
+      "aborted": "bool",
+      "timedOut": "bool"
+    },
+    "chat.send": {
+      "accountId": "account",
+      "hasMedia": "bool",
+      "retry": "bool",
+      "uploadWaitMs": "num",
+      "postMs": "num",
+      "totalMs": "num",
+      "outcome": ["cancelled", "upload_failed", "rejected", "transport", "updating"],
+      "status": "int"
+    },
+    "vault.open": {
+      "accountId": "account",
+      "itemCount": "int",
+      "hadError": "bool"
+    },
+    "vault.lists": {
+      "accountId": "account",
+      "count": "int"
+    },
+    "vault.media": {
+      "accountId": "account",
+      "type": ["all", "photo", "video", "gif", "audio"],
+      "hasList": "bool",
+      "offset": "int",
+      "phase": ["initial", "page"],
+      "count": "int",
+      "hasMore": "bool",
+      "aborted": "bool"
+    },
+    "wall.media": {
+      "accountId": "account",
+      "count": "int",
+      "new": "int",
+      "mode": ["first", "backfill", "refresh"],
+      "hasMore": "bool",
+      "backfilled": "bool"
+    },
+    "wait.inbox.grey": {
+      "accountId": "account",
+      "fgMs": "num",
+      "falseEmpty": "bool"
+    },
+    "chat.open": {
+      "accountId": "account",
+      "fgMs": "num",
+      "empty": "bool"
+    },
+    "interaction.slow": {
+      "name": [
+        "button", "link", "checkbox", "radio", "switch", "tab", "menuitem", "option", "combobox", "listbox",
+        "textbox", "searchbox", "slider", "spinbutton", "gridcell", "row", "treeitem", "dialog", "menu", "img"
+      ],
+      "count": "int"
+    }
+  }
+}

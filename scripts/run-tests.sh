@@ -30,7 +30,7 @@ echo "──────── Cell scope ────────"
 "$CPY" "$ROOT/scripts/cell_scope_check.py" || fail=1
 
 echo "──────── Scripts (scripts/tests) ────────"
-"$CPY" -m pytest -q "$ROOT/scripts/tests/test_alerting.py" "$ROOT/scripts/tests/test_dm_peak_rates.py" "$ROOT/scripts/tests/test_laptop_guards.py" "$ROOT/scripts/verify-app/test_verify_app_fanvue.py" || fail=1
+"$CPY" -m pytest -q "$ROOT/scripts/tests/test_alerting.py" "$ROOT/scripts/tests/test_dm_peak_rates.py" "$ROOT/scripts/tests/test_laptop_guards.py" "$ROOT/scripts/tests/test_run_tests_parallel.py" "$ROOT/scripts/verify-app/test_verify_app_fanvue.py" || fail=1
 
 backend() {
   echo "──────── Backend (service/tests/*.py) ────────"
@@ -67,13 +67,28 @@ if [ -n "$PATTERN" ]; then
   backend || fail=1
 else
   LOGS="$(mktemp -d "${TMPDIR:-/tmp}/run-tests.XXXXXX")"
-  trap 'kill $(jobs -p) 2>/dev/null; rm -rf "$LOGS"' EXIT
+  PGIDS=""
+  abort() {
+    trap - INT TERM HUP
+    for p in $PGIDS; do kill -INT -- "-$p" 2>/dev/null; done
+    ( sleep 15; for p in $PGIDS; do kill -KILL -- "-$p" 2>/dev/null; done ) & dog=$!
+    wait $PGIDS 2>/dev/null
+    kill "$dog" 2>/dev/null
+    for p in $PGIDS; do kill -KILL -- "-$p" 2>/dev/null; done
+    for g in backend frontend; do cat "$LOGS/$g.log" 2>/dev/null; done
+    echo "❌ ABORTED ($1)"; exit 130
+  }
+  trap 'rm -rf "$LOGS"' EXIT
+  trap 'abort INT' INT; trap 'abort TERM' TERM; trap 'abort HUP' HUP
   t0=$SECONDS
   echo "──────── Backend + frontend in parallel (output printed when each group ends) ────────"
+  set -m
   for g in backend frontend; do
-    ( "$g" >"$LOGS/$g.log" 2>&1; rc=$?; echo "$rc" >"$LOGS/$g.rc"
-      echo "… $g done in $((SECONDS - t0)) s (exit $rc)" ) &
+    ( trap 'exit 130' INT; "$g" >"$LOGS/$g.log" 2>&1; rc=$?; echo "$rc" >"$LOGS/$g.rc"
+      echo "… $g done in $((SECONDS - t0)) s (exit $rc)" ) </dev/null &
+    PGIDS="$PGIDS $!"
   done
+  set +m
   wait
   for g in backend frontend; do
     cat "$LOGS/$g.log"

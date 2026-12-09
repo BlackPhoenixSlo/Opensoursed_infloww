@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+import uuid
 
 
 class Chatters:
@@ -197,14 +198,14 @@ class Crowd:
                 return
 
     async def _perflog(self, m: Member) -> None:
-        tab, n = f"slop-{m.username}", 0
+        tab, n = str(uuid.UUID(int=self.rng.getrandbits(128))), 0
         if await self._wait(self.rng.uniform(0, self.perflog_s)):
             return
         while True:
             n += 1
             try:
                 await m.http.post("/admin/perflog/ingest", json={"tabId": tab, "events": [
-                    {"opId": f"{tab}-{n}", "kind": "chat.open", "phase": "done", "ts": time.time() * 1000,
+                    {"opId": f"chat.open:{n}:{tab[:4]}", "kind": "chat.open", "phase": "done", "ts": time.time() * 1000,
                      "tabId": tab, "meta": {"opens": m.opens}}]})
             except Exception as e:  # noqa: BLE001
                 m.errors.append(f"perflog: {type(e).__name__}")

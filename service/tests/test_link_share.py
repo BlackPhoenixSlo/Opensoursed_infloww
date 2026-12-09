@@ -15,6 +15,7 @@ import automation_executor as ax  # noqa: E402
 import link_metrics as lm  # noqa: E402
 import link_share_api as lsa  # noqa: E402
 import of_tracking_api as ot  # noqa: E402
+import of_tracking_claimers as otc  # noqa: E402
 from db.engine import get_session  # noqa: E402
 from db.models import LinkShare, Transaction  # noqa: E402
 
@@ -67,7 +68,7 @@ def _use() -> FakeOF:
     f = FakeOF()
     ax._make_client = lambda account_id: f  # type: ignore[attr-defined]
     ot._COMPUTED.clear()
-    ot._CLAIMERS_CACHE.clear()
+    otc._CLAIMERS_CACHE.clear()
     ot._WALKS.clear()
     while _ot_spawned:
         _ot_spawned.pop().close()

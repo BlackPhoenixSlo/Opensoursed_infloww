@@ -4,7 +4,7 @@
 import { usePathname } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 
-import { DASH, money, share } from "@/components/growth/linkMetrics";
+import { DASH, PRE_LEDGER_HINT, coverageText, money, share } from "@/components/growth/linkMetrics";
 import { EmptyState } from "@/components/ui/infloww";
 import { cn } from "@/lib/utils";
 
@@ -45,14 +45,7 @@ const TH = "px-3 py-2 text-left font-medium text-fg-dim whitespace-nowrap";
 const TD = "px-3 py-2 border-t border-border whitespace-nowrap tabular-nums";
 const count = (n: number | null | undefined) => (n == null ? DASH : n.toLocaleString());
 const day = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString() : DASH);
-const PRE_LEDGER = "Ended before our earnings history starts";
-
-function coverageNote(links: Row[]): string | null {
-  const c = links.find((l) => l.coverage)?.coverage;
-  if (!c || (!c.since && !c.incomplete)) return null;
-  const since = c.since ? `Earnings since ${day(c.since)}` : "Earnings";
-  return c.incomplete ? `${since} (incomplete)` : since;
-}
+const coverageNote = (links: Row[]) => coverageText(links.find((l) => l.coverage)?.coverage, day);
 
 export default function ShareReport() {
   const key = (usePathname() ?? "").split("/")[2] ?? "";
@@ -115,7 +108,7 @@ export default function ShareReport() {
                 <td className={TD}>{count(trial ? l.clicks : l.subscribers)}</td>
                 {d.include_earnings && (
                   <>
-                    <td className={TD} title={l.pre_ledger ? PRE_LEDGER : undefined}>
+                    <td className={TD} title={l.pre_ledger ? PRE_LEDGER_HINT : undefined}>
                       {l.earnings_cents == null || l.pre_ledger ? DASH : money(l.earnings_cents)}
                     </td>
                     <td className={TD}>{count(l.fans_who_spent)}</td>

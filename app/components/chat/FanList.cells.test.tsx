@@ -49,6 +49,7 @@ let downDeadAt: string | null = null;
 let s03DelayMs = 0;
 let downLate = false;
 let heldUnread = false;
+let upEmpty = false;
 let scope: Scope;
 let meta: HTMLMetaElement;
 
@@ -74,6 +75,7 @@ beforeEach(() => {
   s03DelayMs = 0;
   downLate = false;
   heldUnread = false;
+  upEmpty = false;
   scope = { kind: "all" };
   const late = <T,>(ctx: { cellId?: string | null } | undefined, reply: () => T) => ctx?.cellId === "s03" && s03DelayMs
     ? new Promise<T>((resolve) => setTimeout(() => resolve(reply()), s03DelayMs)) : reply();
@@ -87,6 +89,7 @@ beforeEach(() => {
     const answers = ids.map((id) => {
       if (downFails && id === DOWN.id) return { accountId: id, read: "chats", status: 502, detail: "Wrong user." };
       if (downLate && id === DOWN.id) return { accountId: id, read: "chats", status: 504, detail: { upstream_status: "bundle_deadline" } };
+      if (upEmpty && id === UP.id) return { accountId: id, read: "chats", body: { list: [], hasMore: false } };
       const row = id === UP.id ? chat(id, 200000001, "Fan On Up") : chat(id, 200000002, "Fan On Down");
       return { accountId: id, read: "chats", refreshing: heldUnread && id === DOWN.id,
         body: { list: [heldUnread ? { ...row, hasUnread: true, unreadMessagesCount: 1 } : row], hasMore: false } };
@@ -222,7 +225,25 @@ it("All inbox Unread: every Creator's read answered by its Cell with a 502 (prox
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: /^Unread/ })); });
   expect(await screen.findByText(/Not loaded right now: Nova Down, Nova Up\./)).toBeInTheDocument();
   expect(screen.queryByText(/Cell down/)).toBeNull();
+  expect(screen.queryByText(/No conversations found/)).toBeNull();
 });
+
+it("All inbox: 0 rows while a Creator is 'Still loading' shows the loading line, never 'No conversations found'", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    s03Down = false;
+    downLate = true;
+    upEmpty = true;
+    const empty = everShown(/No conversations found/);
+    renderWithProviders(<FanList selected={null} onSelect={vi.fn()} />, new QueryClient({ defaultOptions: { queries: { retry: false } } }));
+    expect(await screen.findByText(/Still loading: Nova Down/, undefined, { timeout: 4_000 })).toBeInTheDocument();
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+    expect(screen.getByText(/Still loading: Nova Down/)).toBeInTheDocument();
+    expect(empty()).toBe(false);
+  } finally {
+    vi.useRealTimers();
+  }
+}, 15_000);
 
 it("All inbox: switching to Unread while a Creator is 'Still loading' on All never flashes 'Not loaded'", async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });

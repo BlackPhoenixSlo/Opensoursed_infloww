@@ -103,7 +103,7 @@ async def _screen_photo(account_id: str, fan_id: int, f: Fan, prev: dict, m, wor
                         client, cache: dict) -> Rerate | None:
     pic_id = int(m.message_id)
     cached = cache.get("read")
-    if cached and cache.get("gate") == pic_rating.GATE:
+    if cached and pic_rating.screened(cache):
         return Rerate(pic_id, cache["bucket"], pic_rating.PicRead(**cached), words, prev, cache.get("probs"))
     now = datetime.utcnow()
     last = pic_rating.parse_iso(cache.get("at"))

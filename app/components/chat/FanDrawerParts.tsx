@@ -163,11 +163,16 @@ export function InsightsHead({ uid, tab, setTab, blocks, onClose, addOpen, setAd
 }
 
 export function NickEdit({ children }: { children: React.ReactNode }) {
+  const focusField = (e: React.MouseEvent<SVGSVGElement>) => {
+    const field = e.currentTarget.parentElement?.querySelector<HTMLInputElement | HTMLSelectElement>("input, select");
+    field?.focus();
+    if (field instanceof HTMLInputElement) field.select();
+  };
   return (
     <span className={cn(MP.insights.nickEdit, "flex items-center justify-end")}>
       {children}
-      <svg aria-hidden viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"
-           className={cn(MP.insights.pencil, "shrink-0 text-fg-dim")}>
+      <svg aria-hidden viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" onClick={focusField}
+           className={cn(MP.insights.pencil, "shrink-0 cursor-pointer text-fg-dim hover:text-fg")}>
         <path d="M14 4l6 6L8 22H2v-6z" />
       </svg>
     </span>

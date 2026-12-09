@@ -50,7 +50,7 @@ describe("PPV chart thumbs follow blur mode", () => {
     if (mode !== "off") window.localStorage.setItem("chatterly:blur-mode", mode);
     const points = ppvTimeline([item], [], [], 2);
     const { container } = render(
-      <PpvTimelineChart points={points} priceRange={null} currency="USD" accountId="a1"
+      <PpvTimelineChart points={points} currency="USD" accountId="a1"
         loading={false} failed={false} hasOlder={false} fetching={false}
         onRetry={() => {}} onOlder={() => {}} onOpenMedia={() => {}} />,
     );

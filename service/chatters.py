@@ -767,6 +767,10 @@ def current_actor() -> "CurrentActor | None":
     return None
 
 
+def owned_account(actor: "CurrentActor | None", account_id: str | None) -> str | None:
+    return account_id if account_id is not None and actor is not None and account_id in actor.account_ids else None
+
+
 def assert_owner() -> "CurrentActor":
     actor = current_actor()
     if actor is None:

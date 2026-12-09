@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 
-import { IfConfirmHost, ifAlert, ifConfirm } from "./ifConfirm";
+import { IfConfirmHost, ifAlert, ifConfirm, ifPrompt } from "./ifConfirm";
 
 afterEach(() => {
   cleanup();
@@ -61,6 +61,35 @@ describe("ifConfirm with the host mounted", () => {
     expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "OK" }));
     await expect(second).resolves.toBeUndefined();
+  });
+});
+
+describe("ifPrompt with the host mounted", () => {
+  it("never calls window.prompt: prefilled, typed text resolves on Enter or the button, Cancel resolves null", async () => {
+    const native = vi.spyOn(window, "prompt");
+    render(<IfConfirmHost />);
+    let answer!: Promise<string | null>;
+    act(() => { answer = ifPrompt("Save as script. Title:", { defaultValue: "Hi", confirmLabel: "Save" }); });
+    const input = await screen.findByRole("textbox", { name: "Save as script. Title:" });
+    expect(input).toHaveValue("Hi");
+    expect(input).toHaveFocus();
+    fireEvent.change(input, { target: { value: "Morning tease" } });
+    fireEvent.submit(input.closest("form")!);
+    await expect(answer).resolves.toBe("Morning tease");
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    act(() => { answer = ifPrompt("New OF folder name:", { confirmLabel: "Create" }); });
+    const next = await screen.findByRole("textbox", { name: "New OF folder name:" });
+    expect(next).toHaveValue("");
+    fireEvent.change(next, { target: { value: "Beach" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create" }));
+    await expect(answer).resolves.toBe("Beach");
+
+    act(() => { answer = ifPrompt("Name?"); });
+    await screen.findByRole("dialog");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await expect(answer).resolves.toBeNull();
+    expect(native).not.toHaveBeenCalled();
   });
 });
 

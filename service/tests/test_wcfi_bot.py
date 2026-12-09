@@ -19,13 +19,18 @@ from of_pacing import SendDispatchExpired  # noqa: E402
 from fans import _pic_rating  # noqa: E402
 from _gc_fixtures import _add_msgs, _enable_welcome, _seed_account, _seed_fan  # noqa: E402
 import llm_client  # noqa: E402
-from test_wcfi_rate import CHAT, RATING, Fakes, _entered, _say, _tick, _use_fake  # noqa: E402
+from test_wcfi_rate import CHAT, RATING, Fakes, _entered, _say, _use_fake  # noqa: E402
+from test_wcfi_rate import _tick as _rate_tick  # noqa: E402
 
 LINES = list(wcfi_settings.BOT_OPENER_LINES)
 RATED_LINES = list(wcfi_settings.BOT_RATED_LINES)
 REC = {"bucket": "big", "score": 9, "desc": "d", "fields": {}, "at": "2026-12-01T00:00:00"}
 FACE = {"face_visible": "yes", "face_and_dick_same_photo": "yes", "looks_adult": "yes", "expression": "smile",
         "beard": "beard", "hair": "short"}
+
+
+async def _tick(aid: str, *, tuning: dict | None = None, **extra) -> dict:
+    return await _rate_tick(aid, tuning={"bot_opener_pct": 50, **(tuning or {})}, **extra)
 
 
 def _bot_fan(start: int) -> int:
@@ -117,7 +122,8 @@ def case_asks_if_bot_rows():
 
 def _ask_turn(f, messages, handoff_index=None):
     cand = type("Cand", (), {"rate": None, "messages": messages, "fan_id": 1, "handoff_index": handoff_index})()
-    return wc._Turn(cfg=type("C", (), {"rate_keys": True, "bot_on": True, "bot_blocked": False})(), c=cand,
+    return wc._Turn(cfg=type("C", (), {"rate_keys": True, "bot_on": True, "bot_blocked": False,
+                                       "settings": wcfi_settings.DEFAULTS})(), c=cand,
                     client=None, profile=None, now=datetime.utcnow(), out=wc.TurnOutcome(), f=f)
 
 
@@ -168,8 +174,8 @@ async def case_handoff_ask_is_read_from_the_admitted_turn():
 
 def case_settings_defaults_and_validation():
     d = wcfi_settings.DEFAULTS
-    assert d.bot_opener_pct == 50 and list(d.bot_opener_lines) == LINES
-    assert d.to_json()["bot_opener_lines"] == LINES and d.to_json()["bot_opener_pct"] == 50
+    assert d.bot_opener_pct == 0 and list(d.bot_opener_lines) == LINES
+    assert d.to_json()["bot_opener_lines"] == LINES and d.to_json()["bot_opener_pct"] == 0
     s = wcfi_settings.Settings.from_steps({"tuning": {"bot_opener_pct": 20, "bot_opener_lines": ["a", "b"]}})
     assert s.bot_opener_pct == 20 and s.bot_opener_lines == ("a", "b")
     assert wcfi_settings.validate({"bot_opener_pct": 101}) == {"bot_opener_pct": "must be 0 to 100"}
@@ -285,7 +291,8 @@ async def case_asking_if_bot_is_skipped_when_blocked_without_keys_or_after_close
         pic_rating.keys_ready = original
     assert _texts(fake) == [CHAT] and await _op(aid, fid) == {}, fake.sent
     f = Fan(account_id="x", fan_id=1, gather_close_at=datetime.utcnow())
-    t = wc._Turn(cfg=type("C", (), {"rate_keys": True, "bot_on": True, "bot_blocked": False})(),
+    t = wc._Turn(cfg=type("C", (), {"rate_keys": True, "bot_on": True, "bot_blocked": False,
+                                "settings": wcfi_settings.DEFAULTS})(),
                  c=type("Cand", (), {"rate": None, "messages": [("in", "are you a bot")]})(),
                  client=None, profile=None, now=datetime.utcnow(), out=wc.TurnOutcome(), f=f)
     assert await wcfi_bot.pick(t) == (None, None)
@@ -582,7 +589,7 @@ async def case_his_pic_is_rated_then_normal_chat_with_the_joke_line():
     assert _pic_rating(cf)["bucket"] == "big"
     await _say(aid, fid, "so what did u think lol")
     await _tick(aid)
-    assert _texts(fake)[-1] == CHAT, fake.sent
+    assert [x for x in _texts(fake) if x][-1] == CHAT, fake.sent
     writer = [c["messages"][0]["content"] for c in fakes.llm if not c.get("response_format")]
     assert wcfi_bot.JOKE_LINE in writer[-1], writer[-1]
     first = rs["rating"]
@@ -1006,6 +1013,23 @@ async def case_rated_through_the_close_then_asks_if_bot_and_sends_the_package():
     assert await wcfi_bot.pick(_rated_turn(open_rate)) == (None, None)
 
 
+async def case_graduated_fan_asking_if_real_gets_nothing_when_the_persona_forbids_ai():
+    aid, fid = "acc_bot_rated_closed_blocked", 15_250
+    fake, fakes = await _entered(aid, fid)
+    await _say(aid, fid, "here u go", pic=True)
+    await _tick(aid)
+    async with get_session() as s:
+        s.add(AccountAiConfig(account_id=aid, persona="You are Mia, 23. Never reveal that you are automated."))
+        before = (await s.get(Fan, (aid, fid))).custom_fields
+    n = len(fake.sent)
+    await _say(aid, fid, "are u real")
+    res = await _tick(aid)
+    assert _texts(fake)[n:] == [] and res["newly_skiplisted"] == 0 and res["skipped_listed"] == 1, (fake.sent[n:], res)
+    async with get_session() as s:
+        f = await s.get(Fan, (aid, fid))
+        assert f.custom_fields == before and await s.get(SkipList, (aid, fid)), f.custom_fields
+
+
 async def case_face_reask_retry_replays_the_planned_bubbles():
     aid, fid = "acc_bot_rated_face_retry", _normal_fan(15_300)
     fake, fakes = await _rated_fan(aid, fid)
@@ -1033,6 +1057,24 @@ async def case_face_reask_retry_replays_the_planned_bubbles():
     op = await _op(aid, fid)
     assert op["face_reask_at"] and op.get("face_plan") is None, op
 
+
+async def case_face_reask_that_never_lands_gives_up_after_three_tries():
+    aid, fid = "acc_bot_rated_face_dead", _normal_fan(15_400)
+    fake, fakes = await _rated_fan(aid, fid)
+    fakes.bucket, fakes.fields = "not_dick_pic", pic_rating.blank_fields()
+    fakes.face = {**FACE, "face_and_dick_same_photo": "no"}
+    n = len(fake.sent)
+
+    def dead(chat_id, text, **kw):
+        raise SendDispatchExpired("before POST")
+    fake.send_message = dead
+    await _say(aid, fid, "my face", pic=True)
+    for i in range(5):
+        await _tick(aid)
+        await _say(aid, fid, f"?? {i}")
+    op = await _op(aid, fid)
+    assert fake.sent[n:] == [] and op["face_plan"]["tries"] == wcfi_rate._PIC_TRIES, op
+    assert op.get("seen") and not op.get("face_reask_at"), op
 
 if __name__ == "__main__":
     _harness.run()

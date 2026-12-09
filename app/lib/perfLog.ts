@@ -2,8 +2,9 @@
 
 import { cellMode } from "@/lib/cellFlag";
 import { currentCellMap } from "@/lib/cellMap";
+import { perfMeta, perfPhaseOk } from "@/lib/perfKinds";
 
-export type PerfPhase = "requested" | "delivered" | "painted" | "later" | "error" | "open";
+export type PerfPhase = "requested" | "delivered" | "painted" | "later" | "error" | "open" | "waiting";
 
 export interface PerfEvent {
   opId: string;
@@ -31,6 +32,7 @@ const lastSeenByOp = new Map<string, number>();
 const TAB_ID_KEY = "chatterly:perf-tab-id";
 const TAB_OPENED_KEY = "chatterly:perf-tab-opened-at";
 const PARENT_TAB_ID_KEY = "chatterly:perf-parent-tab-id";
+const CONSOLE_KEY = "chatterly:perf-console";
 
 function readSession(k: string): string | null {
   if (typeof window === "undefined") return null;
@@ -90,9 +92,16 @@ function shortTab(id: string): string {
   return id === "ssr" ? "ssr" : id.slice(0, 6);
 }
 
+function consoleOn(): boolean {
+  try { return window.localStorage.getItem(CONSOLE_KEY) != null; } catch { return false; }
+}
+
 
 function emit(evt: PerfEvent): void {
+  if (!perfPhaseOk(evt.phase)) return;
   if (evt.tabId == null) evt.tabId = TAB_CTX.tabId;
+  evt.meta = perfMeta(evt.kind, evt.meta);
+  queueForIngest({ ...evt, meta: evt.meta && { ...evt.meta } });
   buffer.push(evt);
   if (buffer.length > BUFFER_MAX) buffer.splice(0, buffer.length - BUFFER_MAX);
 
@@ -104,7 +113,7 @@ function emit(evt: PerfEvent): void {
   const totalMs = first != null ? evt.ts - first : 0;
   const stepMs = last != null ? evt.ts - last : 0;
 
-  if (typeof window !== "undefined") {
+  if (typeof window !== "undefined" && consoleOn()) {
     // eslint-disable-next-line no-console
     console.info(
       `[perf] ${evt.kind} ${evt.phase} +${stepMs}ms Σ${totalMs}ms id=${evt.opId} tab=${shortTab(evt.tabId)}`,
@@ -114,7 +123,6 @@ function emit(evt: PerfEvent): void {
   for (const s of subs) {
     try { s(evt); } catch { }
   }
-  queueForIngest(evt);
 }
 
 function nowMs(): number {
@@ -211,7 +219,7 @@ function buildIngestBody(events: PerfEvent[]): string {
       phase: e.phase,
       ts: e.ts,
       tabId: e.tabId ?? TAB_CTX.tabId,
-      meta: e.meta,
+      meta: perfMeta(e.kind, e.meta),
     })),
   });
 }
@@ -222,30 +230,24 @@ function ingestUrl(): string | null {
   return control ? `${INGEST_URL}?cell=${encodeURIComponent(control)}` : null;
 }
 
-function flushNow(useBeacon = false): void {
+function flushNow(): void {
   if (ingestDisabled) {
     pendingForIngest.length = 0;
     return;
   }
   if (pendingForIngest.length === 0) return;
-  // splice, not slice: a racing unload beacon must never double-send.
+  // splice, not slice: a racing unload flush must never double-send.
   const batch = pendingForIngest.splice(0);
   const url = ingestUrl();
-  if (!url) return;
-  const body = buildIngestBody(batch);
+  if (!url || typeof fetch !== "function") return;
   try {
-    if (useBeacon && typeof navigator !== "undefined" && typeof navigator.sendBeacon === "function") {
-      const blob = new Blob([body], { type: "application/json" });
-      const ok = navigator.sendBeacon(url, blob);
-      if (ok) return;
-    }
-    if (typeof fetch !== "function") return;
     void fetch(url, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body,
+      body: buildIngestBody(batch),
       keepalive: true,
       credentials: "same-origin",
+      referrerPolicy: "no-referrer",
     }).catch(() => { });
   } catch { }
 }
@@ -254,7 +256,7 @@ function queueForIngest(evt: PerfEvent): void {
   if (ingestDisabled) return;
   pendingForIngest.push(evt);
   if (pendingForIngest.length >= FLUSH_MAX) {
-    queueMicrotask(() => flushNow(false));
+    queueMicrotask(() => flushNow());
   }
 }
 
@@ -292,18 +294,17 @@ if (typeof window !== "undefined" && TAB_CTX.tabId !== "ssr") {
       tabId: TAB_CTX.tabId,
       parentTabId: TAB_CTX.parentTabId,
       isRootTab: TAB_CTX.isRootTab,
-      route: window.location.pathname + window.location.search,
-      referrer: document.referrer || null,
+      route: window.location.pathname,
       ...navMeta,
     },
   });
 
   if (flushTimer == null) {
-    flushTimer = setInterval(() => flushNow(false), FLUSH_INTERVAL_MS);
+    flushTimer = setInterval(() => flushNow(), FLUSH_INTERVAL_MS);
   }
 
-  window.addEventListener("pagehide", () => flushNow(true), { capture: true });
+  window.addEventListener("pagehide", () => flushNow(), { capture: true });
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "hidden") flushNow(true);
+    if (document.visibilityState === "hidden") flushNow();
   }, { capture: true });
 }

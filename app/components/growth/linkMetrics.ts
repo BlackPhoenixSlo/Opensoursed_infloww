@@ -32,6 +32,16 @@ export const count = (n: number) => n.toLocaleString("en-US");
 // Marks a net figure that leaves out transactions OnlyFans has no net for yet.
 export const PARTIAL = " *";
 
+export const PRE_LEDGER_HINT = "Ended before our earnings history starts";
+
+export function coverageText(
+  c: { since: string | null; incomplete: boolean } | undefined, fmtDay: (iso: string) => string, what = "Earnings",
+): string | null {
+  if (!c || (!c.since && !c.incomplete)) return null;
+  const since = c.since ? `${what} since ${fmtDay(c.since)}` : what;
+  return c.incomplete ? `${since} (incomplete)` : since;
+}
+
 const hasCost = (cost: number | null | undefined): cost is number => cost != null && cost > 0;
 
 export function profitCents(earnings: number | null | undefined, cost: number | null | undefined): number | null {

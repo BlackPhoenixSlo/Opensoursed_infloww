@@ -39,6 +39,7 @@ import platforms  # noqa: E402
 import relay_cache  # noqa: E402
 from _fanvue_test_clock import SkippedSleep  # noqa: E402
 import of_tracking_api  # noqa: E402
+import of_tracking_claimers  # noqa: E402
 from db.engine import get_session  # noqa: E402
 from db.models import Account, LinkClaimer, LinkMeta, Transaction, User, UserAccount  # noqa: E402
 from sqlalchemy import delete  # noqa: E402
@@ -341,8 +342,8 @@ def case_spending_wraps_fanvues_continuation_cursor_so_no_raw_uuid_leaves():
 
 def _fresh_tracking() -> None:
     of_tracking_api._COMPUTED.clear()
-    of_tracking_api._CLAIMERS_CACHE.clear()
-    of_tracking_api._CLAIMERS_FAILED.clear()
+    of_tracking_claimers._CLAIMERS_CACHE.clear()
+    of_tracking_claimers._CLAIMERS_FAILED.clear()
     of_tracking_api._WALKS.clear()
 
     async def wipe():

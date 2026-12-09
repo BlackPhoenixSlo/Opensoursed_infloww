@@ -37,7 +37,7 @@ payouts 11), none to a click. The walks paged as fast as OF answered.
       made from a real request; the Promotions page) / its monotonic time (vault_collect) /
       one in the last USER_WINDOW_S (10 s):
       link_prewarm.prewarm_all skips that Creator this pass and walks it the next; no waiting.
-      No walk holds the lock the Growth page's reads take (of_tracking_api._LOCKS) across an
+      No walk holds the lock the Growth page's reads take (of_tracking_claimers._LOCKS) across an
       OF call or a pause.
 
 The pacer is ONE per Creator, shared by every job: a background GET leaves PAGE_GAP_S

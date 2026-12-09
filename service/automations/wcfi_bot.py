@@ -66,13 +66,17 @@ def his_turn(c) -> list[tuple[str, str]]:
     return list(c.messages) if end is None else list(c.messages[:end + 1])
 
 
-def asks_if_bot(messages) -> bool:
+def turn_texts(messages) -> list[str]:
     turn: list[str] = []
     for d, text in reversed(list(messages)):
         if d != "in":
             break
         turn.append(text or "")
-    return bool(_ASK_BOT.search("\n".join(reversed(turn)).replace("\u2019", "'")))
+    return turn[::-1]
+
+
+def asks_if_bot(messages) -> bool:
+    return bool(_ASK_BOT.search("\n".join(turn_texts(messages)).replace("\u2019", "'")))
 
 
 def forbids_ai(*texts: str | None) -> bool:
@@ -126,7 +130,7 @@ def close_settled(f) -> bool:
         return True
     rate = wcfi_rate.state_of(f)
     return (bool(rate.get("done_at")) and not rate.get("discount_sending_at") and not pic_rating.flagged(f)
-            and getattr(f, "gather_close_sending_at", None) is None
+            and f.gather_close_sending_at is None
             and not fan_state(f, wcfi_offers.PENDING_KEY).get("ppv"))
 
 
@@ -137,19 +141,31 @@ def rated_ask_due(f, c, lines) -> bool:
 
 
 def rated_ask(t: _Turn) -> bool:
-    return rated_ask_due(t.f, t.c, getattr(getattr(t.cfg, "settings", None), "bot_rated_lines", ()))
+    return rated_ask_due(t.f, t.c, t.cfg.settings.bot_rated_lines)
 
 
 def asked_rated(f) -> bool:
     return state_of(f).get("trigger") == ASKED_RATED
 
 
-def rated_lane(f: Fan | None, c, lines) -> bool:
-    return f is not None and (rated_ask_due(f, c, lines) or asked_rated(f) and (lane_open(f) or pending(f)))
+def bot_allowed(cfg) -> bool:
+    return bool(cfg.rate_keys and not cfg.bot_blocked)
 
 
-async def arm_of(t: _Turn, *, welcome_recorded: bool | None = None) -> str | None:
-    return (await pick(t, welcome_recorded=welcome_recorded))[0]
+def _rated_alive(f) -> bool:
+    st = state_of(f)
+    at = pic_rating.parse_iso(st.get("asked_rated_at"))
+    return (st.get("trigger") == ASKED_RATED and st.get("arm") == BOT and not st.get("done_at")
+            and at is not None and datetime.utcnow() - at <= wcfi_rate.TTL
+            and not pic_rating.flagged(f) and close_settled(f))
+
+
+def _rated_open(f, c, lines) -> bool:
+    return rated_ask_due(f, c, lines) or _rated_alive(f)
+
+
+def rated_lane(f: Fan | None, c, lines, *, allowed: bool) -> bool:
+    return f is not None and allowed and _rated_open(f, c, lines)
 
 
 async def pick(t: _Turn, *, welcome_recorded: bool | None = None) -> tuple[str | None, str | None]:
@@ -157,8 +173,7 @@ async def pick(t: _Turn, *, welcome_recorded: bool | None = None) -> tuple[str |
     if t.c.rate is not None:
         return None, None
     st = state_of(t.f)
-    if t.f.gather_close_at is not None and not (
-            rated_ask(t) or asked_rated(t.f) and pending(t.f) and close_settled(t.f)):
+    if t.f.gather_close_at is not None and not _rated_open(t.f, t.c, cfg.settings.bot_rated_lines):
         return None, None
     if st.get("arm") == BOT and pending(t.f):
         legacy_without_ledger = not st.get("lines") and not send_ops.cells()
@@ -215,12 +230,11 @@ async def delivered(t: _Turn) -> None:
 
 def lane_open(f: Fan | None) -> bool:
     st = state_of(f)
+    if f is None or not st.get("sent_at"):
+        return False
     if st.get("trigger") == ASKED_RATED:
-        at = pic_rating.parse_iso(st.get("asked_rated_at"))
-        if at is None or datetime.utcnow() - at > wcfi_rate.TTL:
-            return False
-    return bool(f is not None and (f.gather_close_at is None or st.get("trigger") == ASKED_RATED and close_settled(f))
-                and st.get("arm") == BOT and st.get("sent_at") and not st.get("done_at"))
+        return _rated_alive(f)
+    return f.gather_close_at is None and st.get("arm") == BOT and not st.get("done_at")
 
 
 def replay_due(f: Fan | None) -> bool:
@@ -253,8 +267,21 @@ def photo_kind(bucket: str | None, face: dict[str, Any] | None) -> str | None:
     return "face" if face.get("visible") == "yes" else None
 
 
-async def _face_only(t: _Turn, pic_id: int, words: str, face: dict[str, Any]) -> bool:
-    if state_of(t.f).get("face_reask_at"):
+def package_plan(bucket: str | None, face: dict[str, Any] | None, face_reasked: bool) -> tuple[str | None, str | None]:
+    kind = photo_kind(bucket, face)
+    if kind == "face":
+        return kind, "face_only" if face_reasked else "face_reask"
+    return kind, None
+
+
+def package_extra(extra: dict[str, Any] | None, kind: str | None, face: dict[str, Any] | None) -> dict[str, Any]:
+    if kind is None:
+        return dict(extra or {})
+    return {**(extra or {}), "kind": kind, **({"face": face} if face else {})}
+
+
+async def _face_only(t: _Turn, pic_id: int, words: str, face: dict[str, Any], step: str) -> bool:
+    if step == "face_only":
         if not t.cfg.dry_run:
             await wcfi_rate.save_keys(t, lambda fan: {STATE_KEY: {
                 **pic_rating.seen_patch(fan, pic_id, STATE_KEY), "done_at": pic_rating.now_iso(),
@@ -266,17 +293,19 @@ async def _face_only(t: _Turn, pic_id: int, words: str, face: dict[str, Any]) ->
         return True
     plan = state_of(t.f).get("face_plan") or {}
     if plan.get("pic_id") == str(pic_id) and plan.get("parts"):
-        parts = list(plan["parts"])
+        parts, tries = list(plan["parts"]), int(plan.get("tries") or 0)
     else:
         reask = state_of(t.f).get("face_reask_line") or next(reversed(t.cfg.settings.bot_rated_lines), None)
-        parts = [*await wcfi_rate.write_face(t, face, words), *([reask] if reask else [])]
+        parts, tries = [*await wcfi_rate.write_face(t, face, words), *([reask] if reask else [])], 0
         if not parts:
             return False
-        await wcfi_rate.save(t, {"face_plan": {"pic_id": str(pic_id), "parts": parts}}, STATE_KEY)
-    await wcfi_rate._send_and_stamp(
+    await wcfi_rate.save(t, {"face_plan": {"pic_id": str(pic_id), "parts": parts, "tries": tries + 1}}, STATE_KEY)
+    sent = await wcfi_rate._send_and_stamp(
         t, parts, f"wcfi_bot_face:{t.c.fan_id}:{pic_id}",
         lambda fan, now: {STATE_KEY: {**pic_rating.seen_patch(fan, pic_id, STATE_KEY), "face_reask_at": now,
                                       "reask_at": now, "face_plan": None}}, ledger=True)
+    if not sent and tries + 1 >= wcfi_rate._PIC_TRIES:
+        await wcfi_rate._seen(t, pic_id, "send_failed", STATE_KEY)
     if t.sent_ok:
         t.out.kind = "face_reask"
     return True
@@ -294,11 +323,11 @@ async def rate_step(t: _Turn) -> bool:
     if package and wcfi_rate.replay_of(state_of(t.f)) is None:
         pid, words, bucket, _desc, _fields, extra = pic
         face = (extra or {}).get("face")
-        kind = photo_kind(bucket, face)
-        if kind == "face":
-            return await _face_only(t, pid, words, face)
+        kind, step = package_plan(bucket, face, bool(state_of(t.f).get("face_reask_at")))
+        if step is not None:
+            return await _face_only(t, pid, words, face, step)
         if kind is not None:
-            pic = (*pic[:5], {**(extra or {}), "kind": kind})
+            pic = (*pic[:5], package_extra(extra, kind, face))
     if not t.cfg.dry_run and not state_of(t.f).get("pic_at"):
         await wcfi_rate.save(t, {"pic_at": pic_rating.now_iso()}, STATE_KEY)
     done = await wcfi_rate.rate_pic(t, *pic, key=STATE_KEY, rerate=package)

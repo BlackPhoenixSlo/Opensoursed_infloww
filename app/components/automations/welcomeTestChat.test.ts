@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  automationWelcome, botLine, buildTurnPayload, canAttach, canBuy, canSend, endLine, fanCardRows, FAN_NAME_MAX, FAN_TEXT_MAX, gifLine, initWelcomeTest, latestRating, paceLine, pickLine,
+  automationWelcome, botLine, buildTurnPayload, canAttach, canBuy, canSend, chatTitle, endLine, fanCardRows, FAN_NAME_MAX, FAN_TEXT_MAX, gifLine, initWelcomeTest, latestRating, nextPick, paceLine, pickLine,
   progressLine, rateLine, settingsLine, welcomeTestReducer,
   type Part, type RateView, type TurnMeta, type TurnResponse, type WelcomeTestAction, type WelcomeTestState,
 } from "./welcomeTestChat";
@@ -238,6 +238,7 @@ const inStep = () => {
   return run(s0, result(s0, reply([], { closing_ppv: PPV, rate: RATE, fan_state: { rate: { close_n: 3, asked_n: null } } })));
 };
 const sent = (s: WelcomeTestState, ...a: WelcomeTestAction[]) => run(s, ...a);
+const pic = (s: WelcomeTestState, photo = PIC) => run(s, { type: "picking" }, { type: "attach", photo, ...nextPick(s) });
 
 describe("rate step", () => {
   it("a close with the step on keeps the chat going: the PPV lands inline and the step shows", () => {
@@ -257,12 +258,12 @@ describe("rate step", () => {
     ["in flight", () => run(inStep(), typed("x"), { type: "send" }), false],
   ])("canAttach %s → %s", (_n, mk, want) => {
     expect(canAttach(mk())).toBe(want);
-    const s = run(mk(), { type: "attach", photo: PIC });
+    const s = pic(mk());
     expect(s.photo).toBe(want ? PIC : null);
   });
 
   it("a photo-only turn sends the photo once; the transcript never carries it", () => {
-    const s1 = sent(inStep(), { type: "attach", photo: PIC }, { type: "send" });
+    const s1 = sent(pic(inStep()), { type: "send" });
     expect(s1.messages.at(-1)).toEqual({ dir: "in", text: "", photo: PIC });
     const body = buildTurnPayload(s1, "acc");
     expect(body?.photo).toBe(PIC);
@@ -273,7 +274,7 @@ describe("rate step", () => {
   });
 
   it("an unclear pic shows the clearer-pic ask and Jev's odds", () => {
-    const s1 = sent(inStep(), { type: "attach", photo: PIC }, { type: "send" });
+    const s1 = sent(pic(inStep()), { type: "send" });
     const rate = { ...RATE, step: "reask" as const, bucket: "unclear", probs: { unclear: 0.6, nice: 0.3 } };
     const s2 = run(s1, result(s1, reply(["send a clearer one"], { rate })));
     expect(rateLine(s2)).toBe(
@@ -281,21 +282,24 @@ describe("rate step", () => {
   });
 
   it("a preset pick attaches only if it is still the latest pick in the same chat", () => {
-    const tok = (s: WelcomeTestState) => s.picking + 1;
     const s0 = inStep();
-    const p1 = tok(s0);
+    const p1 = nextPick(s0).pick;
+    expect(nextPick(s0)).toEqual({ chatId: "c1", pick: s0.picking + 1 });
     const s1 = run(s0, { type: "picking" });
     expect(run(s1, { type: "attach", photo: PIC, chatId: "c1", pick: p1 }).photo).toBe(PIC);
     const s2 = run(s1, { type: "picking" });
     expect(run(s2, { type: "attach", photo: PIC, chatId: "c1", pick: p1 }).photo).toBeNull();
-    expect(run(s1, { type: "attach", photo: "data:image/jpeg;base64,BB" }, { type: "attach", photo: PIC, chatId: "c1", pick: p1 }).photo)
+    expect(run(pic(s1, "data:image/jpeg;base64,BB"), { type: "attach", photo: PIC, chatId: "c1", pick: p1 }).photo)
       .toBe("data:image/jpeg;base64,BB");
     const other = run(s1, { type: "start", chatId: "c2" });
     expect(run(other, { type: "attach", photo: PIC, chatId: "c1", pick: other.picking }).photo).toBeNull();
+    const token = nextPick(s0);
+    const restarted = run(s0, { type: "picking" }, { type: "start", chatId: "c2" });
+    expect(run(restarted, { type: "attach", photo: PIC, ...token }).photo).toBeNull();
   });
 
   it("detach drops the attached photo", () => {
-    const s = run(inStep(), { type: "attach", photo: PIC }, { type: "detach" });
+    const s = run(pic(inStep()), { type: "detach" });
     expect(s.photo).toBeNull();
     expect(canSend(s)).toBe(false);
   });
@@ -311,7 +315,7 @@ describe("rate step", () => {
 
   it("a rating ends with the rating bubble then the discount PPV", () => {
     const disc = { text: "ok u get 60% off", price_cents: 600, media_ids: [11], pct: 60 };
-    const s1 = sent(inStep(), { type: "attach", photo: PIC }, typed("here"), { type: "send" });
+    const s1 = sent(pic(inStep()), typed("here"), { type: "send" });
     const r = { ...closed(null), reason: "rated", parts: ["wow\n9/10"],
       rate: { ...RATE, step: "rate", bucket: "big", desc: "a penis", discount_ppv: disc } } as TurnResponse;
     const s2 = run(s1, result(s1, r));
@@ -362,14 +366,14 @@ describe("bot opener", () => {
   });
 
   it("once rated the line shows the Jev bucket and the photo button stays for a re-rate", () => {
-    const s1 = run(botSent(), { type: "attach", photo: PIC }, { type: "send" });
+    const s1 = run(pic(botSent()), { type: "send" });
     const s2 = run(s1, result(s1, reply(["wow\n9/10"], {
       fan_state: { turn_counter: 3, bot: { asked_n: 3, rated: true } },
       bot: { step: "rated", bucket: "big", desc: "a penis" },
     })));
     expect(botLine(s2)).toBe("Bot opener: rated his pic · Jev: big · saw: a penis");
     expect(canAttach(s2)).toBe(true);
-    const s3 = run(s2, { type: "attach", photo: PIC }, { type: "send" });
+    const s3 = run(pic(s2), { type: "send" });
     expect(buildTurnPayload(s3, "acc")?.photo).toBe(PIC);
     const s4 = run(s3, result(s3, reply(["ooo u want another rate 😏\n9/10"], {
       fan_state: { turn_counter: 4, bot: { asked_n: 3, rated: true } },
@@ -387,7 +391,7 @@ describe("bot opener", () => {
     })));
     expect(botLine(s1)).toBe("Bot opener: already rated, sent the rated-fan lines, waiting for a face + dick pic");
     expect(canAttach(s1)).toBe(true);
-    const s2 = run(s1, { type: "attach", photo: PIC }, { type: "send" });
+    const s2 = run(pic(s1), { type: "send" });
     const s3 = run(s2, result(s2, reply(["wow\n9/10"], {
       fan_state: { turn_counter: 3, bot: rated },
       bot: { step: "rerated", bucket: "big", desc: "a statue", kind: "package" },
@@ -396,7 +400,7 @@ describe("bot opener", () => {
   });
 
   it("the rating JSON stays after the bot view clears and a re-rate replaces it; New chat drops it", () => {
-    const s1 = run(botSent(), { type: "attach", photo: PIC }, { type: "send" });
+    const s1 = run(pic(botSent()), { type: "send" });
     const first = { verdict: "rated", jev: { probs: { big: 0.8 } } };
     const fan_state = { turn_counter: 3, bot: { asked_n: 3, rated: true } };
     const s2 = run(s1, result(s1, reply(["wow"], { fan_state, bot: { step: "rated", bucket: "big", desc: "a", json: first } })));
@@ -405,7 +409,7 @@ describe("bot opener", () => {
     const s4 = run(s3, result(s3, reply(["hehe"], { fan_state })));
     expect(s4.bot).toBeNull();
     expect(s4.ratingJson).toEqual(first);
-    const s5 = run(s4, { type: "attach", photo: PIC }, { type: "send" });
+    const s5 = run(pic(s4), { type: "send" });
     const again = { verdict: "rerated", changes: ["looks thicker"] };
     const s6 = run(s5, result(s5, reply(["again"], { fan_state, bot: { step: "rerated", bucket: "big", desc: "b", json: again } })));
     expect(s6.ratingJson).toEqual(again);
@@ -430,10 +434,28 @@ describe("fan card", () => {
     ["default", [], "Mike"],
     ["edited before Start", [named("Dave")], "Dave"],
     ["capped", [named("x".repeat(99))], "x".repeat(FAN_NAME_MAX)],
-    ["locked once started", [start, named("Dave")], "Mike"],
+    ["renamed mid-chat", [start, named("Dave")], "Dave"],
     ["kept on New chat", [named("Dave"), start, { type: "start", chatId: "c2" }], "Dave"],
   ])("fan name: %s", (_, actions, want) => {
     expect(run(initWelcomeTest(), ...actions).fanName).toBe(want);
+  });
+  it("a mid-chat rename goes out on the next turn", () => {
+    const s = run(opened(), named("Dave"), typed("hi"), { type: "send" });
+    expect(buildTurnPayload(s, "acc")).toMatchObject({ fan_name: "Dave" });
+  });
+  const nicked = () => {
+    const s = run(initWelcomeTest(), start);
+    return run(s, result(s, reply(["hey"], { nickname: "✅Mike 25" })));
+  };
+  it.each<[string, () => WelcomeTestState, string]>([
+    ["OF name before Start", () => initWelcomeTest(), "Mike"],
+    ["follows the typed OF name", () => run(initWelcomeTest(), named(" Dave ")), "Dave"],
+    ["blank name", () => run(initWelcomeTest(), named("  ")), "Fan"],
+    ["server nickname once a turn lands", nicked, "✅Mike 25"],
+    ["rename drops the stale nickname", () => run(nicked(), named("Dave")), "Dave"],
+    ["New chat falls back to the OF name", () => run(nicked(), { type: "start", chatId: "c2" }), "Mike"],
+  ])("chat title: %s", (_, make, want) => {
+    expect(chatTitle(make())).toBe(want);
   });
   it("editable again after the chat ended; blank name is not sent", () => {
     const s = run(initWelcomeTest(), start);

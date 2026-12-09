@@ -2,11 +2,15 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
+import re
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Body, Query, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 import proxies as proxy_registry
@@ -94,7 +98,7 @@ async def owned_attribution(
     account_id: str | None, employee_id: int | None,
 ) -> tuple[str | None, int | None]:
     from auth import get_request_user
-    from chatters import current_actor, get_request_chatter
+    from chatters import current_actor, get_request_chatter, owned_account
     from db.engine import get_session
     from db.models import Employee
     import employees
@@ -102,8 +106,7 @@ async def owned_attribution(
     if actor is None:
         return None, None
     user = get_request_user()
-    if account_id is not None and account_id not in actor.account_ids:
-        account_id = None
+    account_id = owned_account(actor, account_id)
     if employee_id is not None and not (user is not None and user.is_admin):
         async with get_session() as s:
             mine = (await s.execute(_employee_ids_of(actor).where(Employee.id == employee_id))).first()
@@ -112,10 +115,10 @@ async def owned_attribution(
         employee_id = await employees.get_owner_employee_id(user)
     elif employee_id is None:
         chatter = get_request_chatter()
-        owners = sorted(chatter.owner_user_ids) if chatter is not None else []
-        if len(owners) == 1:
+        if chatter is not None:
             async with get_session() as s:
-                employee_id = await employees.mirror_id(s, chatter.id, owners[0])
+                employee_id = await employees.existing_employee_id(
+                    s, chatter.id, chatter.owner_user_ids, account_id)
     return (account_id[:64] if account_id else None), employee_id
 
 
@@ -222,6 +225,98 @@ _PERFLOG_RETAIN_S = int(os.environ.get("PERFLOG_RETAIN_S", str(7 * 24 * 60 * 60)
 _PERFLOG_EVICT_INTERVAL_S = 60 * 60
 _PERFLOG_BATCH_MAX = 500
 _PERFLOG_META_MAX_BYTES = 4 * 1024
+_PERF_KINDS = json.loads(Path(__file__).resolve().with_name("perf_kinds.json").read_text())
+_PERFLOG_KIND = re.compile(r"[a-z][a-z0-9_.]{0,63}")
+_PERFLOG_PHASES = frozenset(_PERF_KINDS["phases"])
+_PERFLOG_TAB_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|t-\d{1,16}-[a-z0-9]{0,8}")
+_PERFLOG_OP_ID = re.compile(r"[a-z][a-z0-9_.]{0,63}:\d{1,12}:[a-z0-9]{0,8}")
+_PERFLOG_ROUTES = frozenset(_PERF_KINDS["routes"])
+_PERFLOG_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}")
+_PERFLOG_ERR_NAMES = tuple((name, re.compile(rx, re.I)) for name, rx in _PERF_KINDS["errName"].items())
+_PERFLOG_ERR_VALUES = frozenset({n for n, _ in _PERFLOG_ERR_NAMES} | {"other"})
+
+
+def perflog_err_name(message: Any) -> str:
+    if isinstance(message, str):
+        for name, rx in _PERFLOG_ERR_NAMES:
+            if rx.search(message):
+                return name
+    return "other"
+
+
+def _perflog_route(route: Any) -> str | None:
+    if not isinstance(route, str) or not route.startswith("/"):
+        return None
+    segs = route.split("?", 1)[0].split("#", 1)[0].split("/")[1:]
+    if segs == [""]:
+        return "/"
+    head = segs[0] if segs[0] in _PERFLOG_ROUTES else "{id}"
+    return "/" + "/".join([head] + ["{id}"] * (len(segs) - 1))
+
+
+def _perflog_int(v: Any) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool) and abs(v) < 2 ** 53
+
+
+def _perflog_fits(spec: Any, v: Any, visible: frozenset[str]) -> bool:
+    if v is None:
+        return True
+    if isinstance(spec, list):
+        return isinstance(v, str) and v in spec
+    if spec == "bool":
+        return isinstance(v, bool)
+    if spec == "int":
+        return _perflog_int(v)
+    if spec == "num":
+        return _perflog_int(v) or (isinstance(v, float) and math.isfinite(v))
+    if spec == "id":
+        return _perflog_int(v) or (isinstance(v, str) and bool(_PERFLOG_ID.fullmatch(v)))
+    if spec == "uuid":
+        return isinstance(v, str) and bool(_PERFLOG_TAB_ID.fullmatch(v))
+    if spec == "account":
+        return isinstance(v, str) and v in visible
+    if spec == "route":
+        return isinstance(v, str)
+    return False
+
+
+def perflog_clean_meta(kind: str, meta: dict[str, Any], visible: frozenset[str] = frozenset()) -> dict[str, Any]:
+    allowed = _PERF_KINDS["kinds"].get(kind)
+    if allowed is None:
+        return {}
+    clean = {}
+    for k, v in meta.items():
+        spec = allowed.get(k, _PERF_KINDS["global"].get(k))
+        if spec is None:
+            continue
+        if spec == "route":
+            v = _perflog_route(v)
+        if _perflog_fits(spec, v, visible):
+            clean[k] = v
+    if "message" in meta or "errName" in meta:
+        name, sent = perflog_err_name(meta.get("message")), meta.get("errName")
+        if name == "other" and isinstance(sent, str) and sent in _PERFLOG_ERR_VALUES:
+            name = sent
+        clean = {"errName": name, **clean}
+    return clean
+
+
+def perflog_meta_json(kind: str, meta: dict[str, Any], visible: frozenset[str] = frozenset()) -> str:
+    out: dict[str, Any] = {}
+    size = 2
+    for k, v in perflog_clean_meta(kind, meta, visible).items():
+        part = len(json.dumps({k: v}, separators=(",", ":"))) - 2 + (1 if out else 0)
+        if size + part <= _PERFLOG_META_MAX_BYTES:
+            out[k] = v
+            size += part
+    return json.dumps(out, separators=(",", ":"))
+
+
+def _perflog_meta(raw: str | None) -> Any:
+    try:
+        return json.loads(raw) if raw else None
+    except ValueError:
+        return None
 
 
 class _PerfLogEventBody(BaseModel):
@@ -242,11 +337,11 @@ class _PerfLogIngestBody(BaseModel):
 
 
 @router.post("/admin/perflog/ingest")
-async def admin_perflog_ingest(request: Request, body: _PerfLogIngestBody = Body(...)) -> dict[str, Any]:
-    """Persist a batch of client-side perf events. Never raises — if we
-    can't write we still 200 so the client's flush loop doesn't error-on-
-    error. Sent via `navigator.sendBeacon` on page unload, plain
-    `fetch(..., keepalive: true)` otherwise.
+async def admin_perflog_ingest(request: Request, body: _PerfLogIngestBody = Body(...)) -> Any:
+    """Persist a batch of client-side perf events, meta cut to the
+    `perf_kinds.json` allowlist (unregistered kind: row kept, meta `{}`); an event whose ids or names are not the shapes
+    app/lib/perfLog.ts builds is dropped. A failed write answers 503. Sent via
+    `fetch(..., keepalive: true, referrerPolicy: "no-referrer")`; the client ignores the answer.
 
     Rows carry the session's own employee (`owned_attribution`) and, per
     event, `meta.accountId` when the actor may see that Creator."""
@@ -263,35 +358,36 @@ async def admin_perflog_ingest(request: Request, body: _PerfLogIngestBody = Body
         account_id, employee_id = await owned_attribution(
             body.accountId or h_account, body.employeeId if body.employeeId is not None else h_employee)
         actor = current_actor()
-        visible = actor.account_ids if actor is not None else ()
+        visible = frozenset(actor.account_ids) if actor is not None else frozenset()
+        parent = body.parentTabId if body.parentTabId and _PERFLOG_TAB_ID.fullmatch(body.parentTabId) else None
+        inserted = 0
         async with get_session() as s:
             for e in events:
+                tab_id = e.tabId or body.tabId
+                if not (_PERFLOG_TAB_ID.fullmatch(tab_id) and (e.opId == tab_id or _PERFLOG_OP_ID.fullmatch(e.opId))
+                        and _PERFLOG_KIND.fullmatch(e.kind) and e.phase in _PERFLOG_PHASES):
+                    continue
                 event_account = e.meta.get("accountId") if isinstance(e.meta, dict) else None
                 if not (isinstance(event_account, str) and event_account in visible):
                     event_account = account_id
-                meta_str: str | None = None
-                if e.meta is not None:
-                    try:
-                        meta_str = json.dumps(e.meta, default=str)[:_PERFLOG_META_MAX_BYTES]
-                    except (TypeError, ValueError):
-                        meta_str = None
-                tab_id = (e.tabId or body.tabId)[:64]
+                inserted += 1
                 s.add(PerfEventRow(
                     tab_id=tab_id,
-                    parent_tab_id=body.parentTabId[:64] if body.parentTabId else None,
-                    op_id=(e.opId or "")[:128],
-                    kind=(e.kind or "")[:64],
-                    phase=(e.phase or "")[:32],
+                    parent_tab_id=parent,
+                    op_id=e.opId,
+                    kind=e.kind,
+                    phase=e.phase,
                     client_ts_ms=int(e.ts),
                     employee_id=employee_id,
                     account_id=event_account[:64] if event_account else None,
-                    meta_json=meta_str,
+                    meta_json=perflog_meta_json(e.kind, e.meta or {}, visible)
+                    if e.meta is not None or e.kind not in _PERF_KINDS["kinds"] else None,
                 ))
             await s.commit()
-        return {"ok": True, "inserted": len(events)}
+        return {"ok": True, "inserted": inserted}
     except Exception:
         log.exception("perflog ingest failed")
-        return {"ok": False}
+        return JSONResponse({"ok": False}, status_code=503)
 
 
 @router.get("/admin/perflog/recent")
@@ -338,7 +434,7 @@ async def admin_perflog_recent(
                     "received_at": r.received_at.isoformat() + "Z",
                     "employee_id": r.employee_id,
                     "account_id": r.account_id,
-                    "meta": json.loads(r.meta_json) if r.meta_json else None,
+                    "meta": _perflog_meta(r.meta_json),
                 }
                 for r in rows
             ],

@@ -51,7 +51,7 @@ the Sequence cannot be filled and what to fix. Nothing fills itself after a desc
 26. (Dropped 2026-12-09: prices never refuse a Fill, so there are no price lines.)
 27. As an owner, I want `already_filled` to say "Every step already has its content." (or, when a free Option is `free_unfilled`, "Every paid step already has its content. No photo left is safe to send free, so the free steps stay empty.", W30 F46), so that a re-press is explained, not silent.
 28. As an owner, I want a `reserved` answer to get its own line, so that a server-side refusal is never a blank dialog.
-29. As an owner, I want no dollar estimate or total in the dialog (a price-rule line may quote that step's own saved price, story 26), so that it never shows an estimate the plan does not return.
+29. As an owner, I want no dollar estimate or total in the dialog, so that it never shows an estimate the plan does not return.
 30. As an owner, I want an answer for another Creator or Sequence never to open a dialog or a notice over the one I am looking at, and a late `ok` only to refresh the cards, so that late answers cannot mislead me.
 31. Cut in plan review (SH-5): a Fill that lands after I moved to another Sequence leaves no notice anywhere; its cards refresh and its Undo list is dropped.
 32. As the owner, I want slop proof on the guarded stack: one-press Fill, DB read-back, the picker's fake send carrying media, free previews and PPV price, a second Creator with a same-named Sequence untouched, the describe offer settling without auto-fill, a blocked offer and a refused start each showing the cap sentence, and Undo restoring the cards, so that the feature is proven on the real path.

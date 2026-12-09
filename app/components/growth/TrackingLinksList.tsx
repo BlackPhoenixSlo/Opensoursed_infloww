@@ -11,7 +11,7 @@ import LinksListFrame, {
   RowActions, Switch, Unreachable, dateOnly, unreachableText, downloadCsv, readTime, useFrameFilters, useSessionGone,
 } from "@/components/growth/LinksListFrame";
 import { createdDay } from "@/components/growth/frameDates";
-import { PARTIAL, TIPS, costPer, count, cvr, money, per, profitCents, roi, share } from "@/components/growth/linkMetrics";
+import { PARTIAL, PRE_LEDGER_HINT, TIPS, costPer, coverageText, count, cvr, money, per, profitCents, roi, share } from "@/components/growth/linkMetrics";
 import { CreateLinkModal } from "@/components/growth/CreateLinkModal";
 import { LinkDetails } from "@/components/growth/TrackingLinkDetails";
 import {
@@ -36,13 +36,6 @@ type Col = {
 export const partialHint = (platform: string) =>
   `Partial: some transactions have no net figure from ${platform} yet, so net is understated`;
 export const lastReadText = (platform: string, at: string) => `Last read from ${platform} at ${at}`;
-export const PRE_LEDGER_HINT = "Ended before our earnings history starts";
-
-export function coverageText(c: EarningsCoverage | undefined, tz: string | null): string | null {
-  if (!c || (!c.since && !c.incomplete)) return null;
-  const since = c.since ? `Earnings since ${dateOnly(c.since, tz)}` : "Earnings";
-  return c.incomplete ? `${since} (incomplete)` : since;
-}
 
 export function useLinks(accountId: string | null, net: boolean) {
   const q = useOfTrackingLinks(accountId);
@@ -138,7 +131,7 @@ export type TabProps = {
 };
 
 export function CoverageNote({ coverage, tz }: { coverage: EarningsCoverage | undefined; tz: string | null }) {
-  const text = coverageText(coverage, tz);
+  const text = coverageText(coverage, (d) => dateOnly(d, tz));
   return text ? <span className="text-sm text-fg-dim">{text}</span> : null;
 }
 

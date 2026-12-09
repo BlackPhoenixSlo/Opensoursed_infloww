@@ -18,6 +18,7 @@ import automation_executor as ax  # noqa: E402
 import link_share_api  # noqa: E402
 import of_pacing  # noqa: E402
 import of_tracking_api  # noqa: E402
+import of_tracking_claimers  # noqa: E402
 from db.engine import get_session  # noqa: E402
 from db.models import Account, LinkClaimer, LinkMeta, Transaction  # noqa: E402
 from sqlalchemy import delete, select  # noqa: E402
@@ -42,6 +43,7 @@ class FakeOF:
         self._code = 4
         self.store: dict[int, dict] = {}
         self._next_id = 3_600_000
+        self.always_more = False
 
     def me(self):
         return {"id": 999, "username": self._username}
@@ -67,7 +69,7 @@ class FakeOF:
         page = ids[offset:offset + n]
         return {"list": [{"id": i, "name": f"Fan {i}", "username": f"u{i}",
                           "subscribedByExpireDate": self.dates.get(i)} for i in page],
-                "hasMore": offset + len(page) < len(ids), "marker": 1792340782}
+                "hasMore": self.always_more or offset + len(page) < len(ids), "marker": 1792340782}
 
     def list_users(self, user_ids, *, view="m"):
         self.user_calls.append([int(u) for u in user_ids])
@@ -117,19 +119,19 @@ def _fresh():
 
 
 def _restart():
-    of_tracking_api._CLAIMERS_CACHE.clear()
-    of_tracking_api._CLAIMERS_FAILED.clear()
+    of_tracking_claimers._CLAIMERS_CACHE.clear()
+    of_tracking_claimers._CLAIMERS_FAILED.clear()
     of_tracking_api._COMPUTED.clear()
     of_tracking_api._WALKS.clear()
     of_tracking_api._READING.clear()
-    of_tracking_api._AUDIT_DUE.clear()
-    of_tracking_api._LIFETIME_AT.clear()
-    of_tracking_api._LIFETIME_MISS.clear()
+    of_tracking_claimers._AUDIT_DUE.clear()
+    of_tracking_claimers._LIFETIME_AT.clear()
+    of_tracking_claimers._LIFETIME_MISS.clear()
     while _spawned:
         _spawned.pop().close()
 
 
-of_tracking_api._CLAIMERS_PAGE_SLEEP_S = 0
+of_tracking_claimers._CLAIMERS_PAGE_SLEEP_S = 0
 _spawned: list = []
 _real_walk_spawn = of_tracking_api._spawn
 of_tracking_api._spawn = _spawned.append
@@ -200,11 +202,11 @@ def _walked_before(aid, cids, count=0, ago=timedelta(days=1)):
                 s.add(LinkMeta(account_id=aid, kind="campaign", of_id=cid, claim_count=count, walked_at=old,
                                checked_at=old))
     asyncio.run(go())
-    of_tracking_api._CLAIMERS_CACHE.pop(aid, None)
+    of_tracking_claimers._CLAIMERS_CACHE.pop(aid, None)
 
 
 def _age(aid, cid, by_s):
-    e = of_tracking_api._CLAIMERS_CACHE[aid][cid]
+    e = of_tracking_claimers._CLAIMERS_CACHE[aid][cid]
     e.checked_at -= timedelta(seconds=by_s)
     e.walked_at -= timedelta(seconds=by_s)
     of_tracking_api._COMPUTED.clear()
@@ -395,7 +397,7 @@ def case_claimers_page_and_cache_until_subs_move():
     d, by = _earnings(aid, settle=False)
     assert by[a]["fans_counted"] == 23 and d["pending"] == 0, "subs moved: the old claimers serve meanwhile"
     assert not _spawned, "walked under the re-walk floor ago: not re-walked yet"
-    _age(aid, a, of_tracking_api._CLAIMERS_REWALK_MIN_S)
+    _age(aid, a, of_tracking_claimers._CLAIMERS_REWALK_MIN_S)
     d, by = _earnings(aid, settle=False)
     assert by[a]["fans_counted"] == 23 and d["pending"] == 1 and len(_spawned) == 1, (by[a], d)
     assert _fans(aid, a)["pending"] == 1, "Details keeps polling while the top-up runs"
@@ -539,7 +541,7 @@ def case_link_ended_before_the_ledger_is_never_walked():
     got = _fans(aid, early)
     assert got["fans"] == [] and got["pending"] == 0 and got["counting"] is False, got
     now = datetime.utcnow()
-    of_tracking_api._CLAIMERS_CACHE.setdefault(aid, {})[early] = of_tracking_api._Claimers(3, [
+    of_tracking_claimers._CLAIMERS_CACHE.setdefault(aid, {})[early] = of_tracking_claimers._Claimers(3, [
         {"fan_id": i, "name": f"Fan {i}", "username": f"u{i}", "subscribe_at": None, "lifetime_net_cents": None}
         for i in (1, 2, 3)], now, now)
     of_tracking_api._COMPUTED.clear()
@@ -560,7 +562,7 @@ def case_walk_lock_is_free_between_links():
     walk = _spawned.pop()
 
     async def go():
-        lock = of_tracking_api.walk_lock(aid)
+        lock = of_tracking_claimers.walk_lock(aid)
         task = asyncio.create_task(walk)
         while not lock.locked():
             await asyncio.sleep(0)
@@ -570,7 +572,7 @@ def case_walk_lock_is_free_between_links():
         return seen
     seen = asyncio.run(go())
     assert seen == 1 and len(f.claimer_calls) == 3, (seen, f.claimer_calls)
-    of_tracking_api._WALK_LOCKS.pop(aid, None)
+    of_tracking_claimers._WALK_LOCKS.pop(aid, None)
 
 
 def case_shares_are_not_refreshed_while_pending():
@@ -603,7 +605,7 @@ def case_details_bump_while_the_walk_waits_on_the_lock():
     campaigns = list(f.store.values())
 
     async def go():
-        lock = of_tracking_api.walk_lock(aid)
+        lock = of_tracking_claimers.walk_lock(aid)
         await lock.acquire()
         task = asyncio.create_task(walk)
         for _ in range(5):
@@ -613,7 +615,7 @@ def case_details_bump_while_the_walk_waits_on_the_lock():
         await task
     asyncio.run(go())
     assert [x[0] for x in f.claimer_calls] == [c, a, b], f.claimer_calls
-    of_tracking_api._WALK_LOCKS.pop(aid, None)
+    of_tracking_claimers._WALK_LOCKS.pop(aid, None)
 
 
 def case_an_older_snapshot_is_not_republished_after_a_walk_drops_it():
@@ -624,7 +626,7 @@ def case_an_older_snapshot_is_not_republished_after_a_walk_drops_it():
 
     async def racing(*args):
         now = datetime.utcnow()
-        of_tracking_api._CLAIMERS_CACHE[aid][a] = of_tracking_api._Claimers(
+        of_tracking_claimers._CLAIMERS_CACHE[aid][a] = of_tracking_claimers._Claimers(
             1, [{"fan_id": 1, "name": "", "username": "", "subscribe_at": None}], now, now)
         of_tracking_api._invalidate(aid)
         return await real(*args)
@@ -792,6 +794,15 @@ def case_walk_that_cannot_build_a_client_marks_its_links_failed():
     d, by = _earnings(aid, settle=False)
     assert d["pending"] == 0 and by[a]["earnings_cents"] is None, (d, by[a])
     assert not _spawned, "failed links back off; no walk respawned on every poll"
+    until = of_tracking_claimers._CLAIMERS_FAILED[(aid, a)] - of_tracking_api.time.monotonic()
+    assert until > of_tracking_claimers._CLAIMERS_HELD_FAIL_TTL - 60, until
+    _restart()
+    _d, by = _earnings(aid)
+    assert by[a]["fans_counted"] is None and not f.claimer_calls, ("backoff survives a restart", f.claimer_calls)
+    _fail_age(aid, a, of_tracking_claimers._CLAIMERS_HELD_FAIL_TTL + 60)
+    _restart()
+    _d, by = _earnings(aid)
+    assert by[a]["fans_counted"] == 1, by[a]
 
 
 def case_link_queued_during_the_final_list_sync_is_walked():
@@ -827,7 +838,7 @@ def case_prewarm_frees_the_walk_lock_between_moved_links():
         settled.append(account_id)
 
     async def go():
-        lock = of_tracking_api.walk_lock(aid)
+        lock = of_tracking_claimers.walk_lock(aid)
         task = asyncio.create_task(of_tracking_api.prewarm(aid, None))
         while not f.claimer_calls:
             await asyncio.sleep(0)
@@ -840,10 +851,10 @@ def case_prewarm_frees_the_walk_lock_between_moved_links():
         with _live_walks():
             seen = asyncio.run(go())
     finally:
-        of_tracking_api._WALK_LOCKS.pop(aid, None)
+        of_tracking_claimers._WALK_LOCKS.pop(aid, None)
         of_tracking_api._settle_shares = real_settle
     assert seen == 1 and sorted(c[0] for c in f.claimer_calls) == ids, (seen, f.claimer_calls)
-    assert all(of_tracking_api._CLAIMERS_CACHE[aid][cid].count == 1 for cid in ids)
+    assert all(of_tracking_claimers._CLAIMERS_CACHE[aid][cid].count == 1 for cid in ids)
     assert aid not in of_tracking_api._WALKS and not _spawned
     assert settled == [], "prewarm's own walk leaves the shares to the next page read"
 
@@ -876,10 +887,10 @@ def case_prewarm_waits_for_its_links_not_the_routes_walk():
     try:
         at_return = asyncio.run(go())
     finally:
-        of_tracking_api._WALK_LOCKS.pop(aid, None)
+        of_tracking_claimers._WALK_LOCKS.pop(aid, None)
     assert moved in at_return and len([c for c in at_return if c in route]) <= 2, at_return
     assert sorted(c[0] for c in f.claimer_calls) == sorted(route + [moved]), f.claimer_calls
-    assert of_tracking_api._CLAIMERS_CACHE[aid][moved].count == 1 and aid not in of_tracking_api._WALKS
+    assert of_tracking_claimers._CLAIMERS_CACHE[aid][moved].count == 1 and aid not in of_tracking_api._WALKS
 
 
 def case_forced_prewarm_walks_a_moved_link_checked_minutes_ago_before_the_list_sync():
@@ -898,10 +909,10 @@ def case_forced_prewarm_walks_a_moved_link_checked_minutes_ago_before_the_list_s
             assert asyncio.run(of_tracking_api.prewarm(aid, None)) is True
     finally:
         of_tracking_api._sync_lists = real
-        of_tracking_api._WALK_LOCKS.pop(aid, None)
+        of_tracking_claimers._WALK_LOCKS.pop(aid, None)
     assert [c[0] for c in f.claimer_calls] == [moved], "forced skips the 10-minute rewalk gate"
     assert order and order[0][1] == 1, ("walked before the first list sync", order)
-    assert of_tracking_api._CLAIMERS_CACHE[aid][moved].count == 1
+    assert of_tracking_claimers._CLAIMERS_CACHE[aid][moved].count == 1
 
 
 def _blocking_reads(f, walking: bool):
@@ -959,8 +970,8 @@ def case_create_or_delete_drops_the_list_read_in_flight():
     assert late in {c["id"] for c in got.campaigns}, "the 30 s list cache never outlives a create"
 
 
-def _later(aid, by_s=of_tracking_api._CLAIMERS_REWALK_MIN_S):
-    for cid in list(of_tracking_api._CLAIMERS_CACHE.get(aid, {})):
+def _later(aid, by_s=of_tracking_claimers._CLAIMERS_REWALK_MIN_S):
+    for cid in list(of_tracking_claimers._CLAIMERS_CACHE.get(aid, {})):
         _age(aid, cid, by_s)
 
 
@@ -977,7 +988,7 @@ def case_count_growth_tops_up_from_the_newest_claim_only():
     _d, by = _earnings(aid)
     assert by[a]["fans_counted"] == 253 and f.claimer_calls == [(a, 8, 0)], (by[a], f.claimer_calls)
     f.claimer_calls.clear()
-    _later(aid, 3 * of_tracking_api._CLAIMERS_TTL)
+    _later(aid, 3 * of_tracking_claimers._CLAIMERS_TTL)
     _earnings(aid)
     assert not f.claimer_calls and not _spawned, "count unchanged: no claimer read, however old"
 
@@ -1039,8 +1050,8 @@ def case_failed_rewalk_keeps_the_last_good_set_and_backs_off_six_hours():
     _later(aid)
     _d, by = _earnings(aid)
     assert by[a]["fans_counted"] == 1, by[a]
-    until = of_tracking_api._CLAIMERS_FAILED[(aid, a)] - of_tracking_api.time.monotonic()
-    assert until > of_tracking_api._CLAIMERS_HELD_FAIL_TTL - 60, until
+    until = of_tracking_claimers._CLAIMERS_FAILED[(aid, a)] - of_tracking_api.time.monotonic()
+    assert until > of_tracking_claimers._CLAIMERS_HELD_FAIL_TTL - 60, until
     f.claimer_calls.clear()
     of_tracking_api._COMPUTED.clear()
     _earnings(aid)
@@ -1159,11 +1170,11 @@ def _lifetime(aid, a, ids):
 
 
 def _age_lifetime():
-    for k in list(of_tracking_api._LIFETIME_AT):
-        mono, wall = of_tracking_api._LIFETIME_AT[k]
-        of_tracking_api._LIFETIME_AT[k] = (mono - of_tracking_api._LIFETIME_TTL, wall)
-    for k in list(of_tracking_api._LIFETIME_MISS):
-        of_tracking_api._LIFETIME_MISS[k] -= of_tracking_api._LIFETIME_TTL
+    for k in list(of_tracking_claimers._LIFETIME_AT):
+        mono, wall = of_tracking_claimers._LIFETIME_AT[k]
+        of_tracking_claimers._LIFETIME_AT[k] = (mono - of_tracking_claimers._LIFETIME_TTL, wall)
+    for k in list(of_tracking_claimers._LIFETIME_MISS):
+        of_tracking_claimers._LIFETIME_MISS[k] -= of_tracking_claimers._LIFETIME_TTL
 
 
 def case_lifetime_reads_stale_ids_once_an_hour_and_stores_them():
@@ -1286,7 +1297,7 @@ def case_lifetime_fan_ids_bad_values_are_400_never_500():
         assert code != 400 or not f.user_calls, ids
 
 
-def case_cut_short_full_walk_stores_rows_but_records_no_count_and_backs_off():
+def case_cut_short_full_walk_stores_rows_but_records_no_count_and_backs_off_six_hours_across_restart():
     aid = _acct()
     for how in ("duplicate-only page", "page cap"):
         f = _use(FakeOF(page_cap=10))
@@ -1294,22 +1305,39 @@ def case_cut_short_full_walk_stores_rows_but_records_no_count_and_backs_off():
         if how == "duplicate-only page":
             f.claimers[a] = list(range(1, 11)) * 3
         else:
-            of_tracking_api._CLAIMERS_MAX_PAGES, cap = 2, of_tracking_api._CLAIMERS_MAX_PAGES
+            of_tracking_claimers._CLAIMERS_MAX_PAGES, cap = 2, of_tracking_claimers._CLAIMERS_MAX_PAGES
         try:
             d, by = _earnings(aid)
         finally:
             if how == "page cap":
-                of_tracking_api._CLAIMERS_MAX_PAGES = cap
+                of_tracking_claimers._CLAIMERS_MAX_PAGES = cap
         assert by[a]["fans_counted"] is None and d["pending"] == 0, (how, by[a], d)
-        assert (aid, a) in of_tracking_api._CLAIMERS_FAILED and a not in of_tracking_api._CLAIMERS_CACHE[aid], how
+        assert (aid, a) in of_tracking_claimers._CLAIMERS_FAILED and a not in of_tracking_claimers._CLAIMERS_CACHE[aid], how
         stored = asyncio.run(_claimer_ids(aid, a))
         assert stored == (set(range(1, 11)) if how == "duplicate-only page" else set(range(1, 21))), (how, stored)
+        until = of_tracking_claimers._CLAIMERS_FAILED[(aid, a)] - of_tracking_api.time.monotonic()
+        assert until > of_tracking_claimers._CLAIMERS_HELD_FAIL_TTL - 60, (how, until)
         f.claimers[a] = list(range(1, 31))
         f.claimer_calls.clear()
+        for _ in range(2):
+            _d, by = _earnings(aid)
+            assert by[a]["fans_counted"] is None and not f.claimer_calls, (how, f.claimer_calls)
+            _restart()
+        _fail_age(aid, a, of_tracking_claimers._CLAIMERS_HELD_FAIL_TTL + 60)
         _restart()
         _d, by = _earnings(aid)
         assert by[a]["fans_counted"] == 30 and [c[2] for c in f.claimer_calls] == [0, 10, 20], (how, by[a])
         _fresh()
+
+
+def _fail_age(aid, cid, by_s):
+    async def go():
+        async with get_session() as s:
+            m = (await s.execute(select(LinkMeta).where(
+                LinkMeta.account_id == aid, LinkMeta.kind == "campaign", LinkMeta.of_id == cid))).scalar_one()
+            assert m.walked_at is None and m.checked_at is not None, (m.walked_at, m.checked_at)
+            m.checked_at -= timedelta(seconds=by_s)
+    asyncio.run(go())
 
 
 async def _claimer_ids(aid, cid):
@@ -1351,6 +1379,72 @@ def case_pre_ledger_details_rows_and_figures_are_null():
     for x in got["fans"]:
         money = {k: v for k, v in x.items() if k.endswith("_cents") and k != "lifetime_net_cents"}
         assert money and all(v is None for v in money.values()) and x["net_missing_count"] is None, x
+
+
+def case_empty_last_page_with_has_more_ends_a_complete_walk():
+    aid = _acct()
+    f = _use(FakeOF(page_cap=10))
+    a = f.seed(name="IG", created_at="2026-09-01T00:00:00+00:00", fans=list(range(1, 21)))
+    f.always_more = True
+    _d, by = _earnings(aid)
+    assert by[a]["fans_counted"] == 20 and [c[2] for c in f.claimer_calls] == [0, 10, 20], (by[a], f.claimer_calls)
+    assert (aid, a) not in of_tracking_claimers._CLAIMERS_FAILED
+
+
+def case_top_up_keeps_extra_claims_that_landed_at_the_head_since_the_count():
+    aid = _acct()
+    f = _use(FakeOF(page_cap=10))
+    a = f.seed(name="IG", created_at="2026-09-01T00:00:00+00:00", fans=list(range(1, 31)))
+    _earnings(aid)
+    f.claimers[a][:0] = [903, 902, 901]
+    f.store[a]["countSubscribers"] = 32
+    f.claimer_calls.clear()
+    _later(aid)
+    _d, by = _earnings(aid)
+    assert f.claimer_calls == [(a, 7, 0)] and by[a]["fans_counted"] == 33, (f.claimer_calls, by[a])
+
+
+def case_top_up_that_raises_backs_off_without_a_full_walk():
+    aid = _acct()
+    f = _use(FakeOF())
+    a = f.seed(name="IG", created_at="2026-09-01T00:00:00+00:00", fans=[1])
+    _earnings(aid)
+    f.claimers[a].insert(0, 2)
+    f.store[a]["countSubscribers"] = 2
+    f.claimers_fail.add(a)
+    f.claimer_calls.clear()
+    _later(aid)
+    _d, by = _earnings(aid)
+    assert len(f.claimer_calls) == 1 and by[a]["fans_counted"] == 1, (f.claimer_calls, by[a])
+    until = of_tracking_claimers._CLAIMERS_FAILED[(aid, a)] - of_tracking_api.time.monotonic()
+    assert until > of_tracking_claimers._CLAIMERS_HELD_FAIL_TTL - 60, until
+
+
+def case_count_drop_waits_the_rewalk_interval():
+    aid = _acct()
+    f = _use(FakeOF())
+    a = f.seed(name="IG", created_at="2026-09-01T00:00:00+00:00", fans=[3, 2, 1])
+    _earnings(aid)
+    f.claimers[a] = [3, 1]
+    f.store[a]["countSubscribers"] = 2
+    f.claimer_calls.clear()
+    of_tracking_api._COMPUTED.clear()
+    _earnings(aid)
+    assert not f.claimer_calls, f.claimer_calls
+    _later(aid)
+    _earnings(aid)
+    assert [c[2] for c in f.claimer_calls] == [0], f.claimer_calls
+
+
+def case_lifetime_memo_is_capped_oldest_out():
+    keep, of_tracking_claimers._LIFETIME_KEEP = of_tracking_claimers._LIFETIME_KEEP, 3
+    try:
+        d: dict = {}
+        for k in (1, 2, 3, 1, 4):
+            of_tracking_claimers._remember(d, k, k)
+        assert list(d) == [3, 1, 4], d
+    finally:
+        of_tracking_claimers._LIFETIME_KEEP = keep
 
 
 _harness.run()

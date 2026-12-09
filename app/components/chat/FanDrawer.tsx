@@ -40,7 +40,7 @@ import {
 } from "./fanDrawerForm";
 import {
   fmtSummDollars, ledgerHasMore, PPV_LEDGER_MAX, PPV_WINDOW, ppvStats, ppvTimeline, salesSummary,
-  boughtChart, shouldPageUnsold, spendDetail, timelineWindow, tipAvgCents, totalSpendText, unsoldOf, type LightboxMedia,
+  shouldPageUnsold, spendDetail, timelineWindow, tipAvgCents, totalSpendText, unsoldOf, type LightboxMedia,
 } from "./fanDrawerSales";
 import { MediaLightbox, PpvSalesSection, UnsoldPpvsSection } from "./FanDrawerSalesView";
 import { PpvTimelineChart } from "./PpvTimelineChart";
@@ -115,7 +115,7 @@ export function FanDrawer({
   }, [open, canMedia, allPageCount, unsoldCount, allHasMore, allFetching, allFailed, allNextPage]);
   const chartPoints = useMemo(() => timelineWindow(points, allMedia, !!allHasMore), [points, allMedia, allHasMore]);
   const stats = useMemo(() => ppvStats(chartPoints), [chartPoints]);
-  const bought = useMemo(() => boughtChart(chartPoints), [chartPoints]);
+  const bought = useMemo(() => chartPoints.filter((p) => p.bought), [chartPoints]);
 
   const qc = useQueryClient();
   const refreshChatMedia = () => {
@@ -247,8 +247,7 @@ export function FanDrawer({
   const ledgerFailed = ppvHistoryQ.isError && salesLimit > PPV_WINDOW;
   const chart = (compact: boolean) => (
     <PpvTimelineChart
-      points={bought.points}
-      priceRange={bought.range}
+      points={bought}
       currency={currency}
       accountId={accountId}
       compact={compact}

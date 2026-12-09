@@ -62,6 +62,7 @@ export function playbackReducer(s: PlaybackState, a: PlaybackAction): PlaybackSt
   if (a.type === "start") return { ...n, shown: n.messages.length, beats: [], phase: "idle" };
   if (a.type === "result") {
     const from = s.messages.length;
+    if (openingWelcome(s)) return { ...n, shown: n.messages.length, beats: [], phase: "idle" };
     return settle({ ...n, shown: from, beats: beatsOf(n.messages.slice(from), a.result), phase: "idle" });
   }
   return settle({ ...n, shown: s.shown, beats: s.beats, phase: s.phase });
@@ -78,6 +79,8 @@ export function seenShown(s: PlaybackState): boolean {
   return last?.dir === "in" && (s.inFlight || s.phase === "seen");
 }
 
+const openingWelcome = (s: PlaybackState) => s.welcome !== null && s.messages.length === 0;
+
 export function typingShown(s: PlaybackState): boolean {
-  return s.phase === "typing" || (s.inFlight && !seenShown(s));
+  return s.phase === "typing" || (s.inFlight && !seenShown(s) && !openingWelcome(s));
 }

@@ -158,7 +158,7 @@ def case_tracking_link_claims_never_move_a_fans_traffic_link():
         ("trial", 74, 1, 1000), (None, None, 1, 200)], traffic
 
 
-def case_drawer_lifetime_net_sums_ledger_net_and_reads_null_if_any_row_lacks_it():
+def case_drawer_lifetime_net_sums_ledger_net_and_reads_null_if_any_row_lacks_it_or_none_exist():
     C8 = _creator("5600028")
     _add(Fan(account_id=C8, fan_id=40), Fan(account_id=C8, fan_id=41), Fan(account_id=C8, fan_id=42))
     at = datetime(2026, 3, 12, 9, 0)
@@ -168,7 +168,7 @@ def case_drawer_lifetime_net_sums_ledger_net_and_reads_null_if_any_row_lacks_it(
     _sale(C8, 41, "tip", 1000, at, net=800)
     _sale(C8, 41, "tip", 500, at)
     got = {f: _get(f"/admin/fans/{C8}/{f}").json()["lifetime_net_cents"] for f in (40, 41, 42)}
-    assert got == {40: 1200, 41: None, 42: 0}, got
+    assert got == {40: 1200, 41: None, 42: None}, got
 
 
 def case_growth_counts_new_and_renewed_fans_per_report_zone_day():

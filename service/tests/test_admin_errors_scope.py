@@ -175,6 +175,11 @@ def case_post_attribution():
     assert r.json()["ok"], r.text
     assert {e.message: (e.account_id, e.employee_id) for e in _stored()}["two"] == (None, None)
     assert "two" not in _seen(OWNER_A) | _seen(OWNER_B) and "two" in _seen(MASTER)
+    mirror_ab = _mirror("chatter_ab", "agency_a_owner")
+    r = CHATTER_AB.post(PATH, json={"message": "two-on-a"}, headers={"X-Account-Id": A})
+    assert r.json()["ok"], r.text
+    got = {e.message: (e.account_id, e.employee_id) for e in _stored()}["two-on-a"]
+    assert got == (A, mirror_ab), "multi-owner chatter on a Creator: that Creator's holder's mirror"
 
 
 async def _boom():

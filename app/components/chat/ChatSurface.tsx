@@ -55,7 +55,7 @@ import { backfillMemo, chatKey, recordBackfilled } from "./chatOpenDedupe";
 import { attributionAsks, noteAsks, type Asked } from "./attributionRefresh";
 import { useJumpToMessage } from "./useJumpToMessage";
 import { useMarkChatRead } from "./useMarkChatRead";
-import { ifAlert } from "@/components/ui/ifConfirm";
+import { ifAlert, ifPrompt } from "@/components/ui/ifConfirm";
 
 export type { QuotedReply };
 
@@ -259,7 +259,7 @@ export function ChatSurface({
   const { mutateAsync: createScript } = useCreateSavedReply(accountId);
   const handleSaveAsScript = useCallback(async (msg: OFMessage) => {
     const draft = scriptDraftFromMessage(msg);
-    const title = window.prompt("Save as script. Title:", draft.title ?? "");
+    const title = await ifPrompt("Save as script. Title:", { defaultValue: draft.title ?? "", confirmLabel: "Save" });
     if (title === null) return;
     try {
       await createScript({ ...draft, title: title.trim() || null });

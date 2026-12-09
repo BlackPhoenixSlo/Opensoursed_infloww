@@ -25,6 +25,7 @@ from dataclasses import replace  # noqa: E402
 from datetime import datetime, timedelta  # noqa: E402
 from unittest.mock import patch  # noqa: E402
 
+import _send_kill_cell as kc  # noqa: E402
 import attribution  # noqa: E402
 import employees  # noqa: E402
 import event_transcoder as et  # noqa: E402
@@ -32,6 +33,7 @@ import platforms  # noqa: E402
 import relay_cache  # noqa: E402
 import relay_hooks  # noqa: E402
 import sends_inflight  # noqa: E402
+import server  # noqa: E402
 from db.engine import get_session  # noqa: E402
 from db.models import Account, Chat, Employee, Fan, Message  # noqa: E402
 from sqlalchemy import select  # noqa: E402
@@ -353,6 +355,30 @@ async def case_echo_first_still_rests_the_fan():
     async with get_session() as s:
         f = await s.get(Fan, (_AID, fan))
     assert f is not None and f.automation_paused_until and f.automation_paused_until > datetime.utcnow(), f
+
+
+async def case_crm_send_through_the_route_stamps_the_chatter_once_and_its_echo_keeps_it():
+    async with get_session() as s:
+        if await s.get(Account, kc.AID) is None:
+            s.add(Account(id=kc.AID, nickname=kc.AID))
+        person = Employee(display_name="chatter-crm", is_active=True)
+        s.add(person)
+        await s.flush()
+        person_id = person.id
+    fan, http = next(_fans), kc.FakeHttp()
+    req = kc.request({"x-employee-id": str(person_id)})
+    with kc.cells(on=False), kc.route(req, kc.client(http)), \
+            patch.object(server.account_registry, "get_account", lambda aid: {"id": aid, "nickname": aid}):
+        sent = await server.send_message(req, fan, server.SendMessageBody(text="on it", media_files=[11]))
+    echo = _echo(fan, sent["id"], text="on it", media=[{"id": 11, "type": "photo", "canView": True}])
+    await et.transcode({**echo, "__account_id": kc.AID})
+    async with get_session() as s:
+        rows = (await s.execute(select(Message).where(
+            Message.account_id == kc.AID, Message.fan_id == fan))).scalars().all()
+    assert len(rows) == 1 and rows[0].message_id == sent["id"], rows
+    row = rows[0]
+    assert row.direction == "out" and row.sent_by_employee_id == person_id and row.mass_run_id is None, row
+    assert row.automation_kind is None, row
 
 
 _harness.run()

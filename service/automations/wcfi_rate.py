@@ -434,7 +434,7 @@ async def screen_pending(t: _Turn, anchor: datetime | None, key: str, *,
         for i, photo in enumerate(photos):
             attachment = f"{r.message_id}:{i}:{photo.get('id', '')}"
             verdict = verdicts.get(attachment)
-            if isinstance(verdict, list) and not pic_rating.gated(verdict):
+            if isinstance(verdict, list) and not pic_rating.screened(verdict):
                 verdict = None
             if verdict is None or isinstance(verdict, dict):
                 if not t.cfg.rate_keys or checked >= _PICS_PER_PASS or _resting(verdict, t.now):
@@ -550,56 +550,47 @@ async def _reask(t: _Turn, pic_id: int, key: str) -> str:
     return "reasked"
 
 
-async def write_rating(t: _Turn, bucket: str, desc: str, words: str, *, fields: dict[str, Any] | None = None,
-                       purpose: str | None = None, lang: str | None = None,
-                       prev: dict[str, Any] | None = None, face: dict[str, Any] | None = None) -> list[str] | None:
+async def _write(t: _Turn, what: str, messages, descs: list[str], *, purpose: str | None, lang: str | None,
+                 multiline: bool) -> list[str] | None:
     cfg = t.cfg
     purpose = purpose or wc._PURPOSE
     lang = lang or _language.resolve_language(cfg.account_lang, getattr(t.f, "language", None))
     try:
         res = await freed_chat(
-            budget_s=INLINE_MAX_S, model=cfg.model,
-            messages=pic_rating.rating_messages(cfg.persona, cfg.guardrail, bucket, desc, words, lang, fields, prev,
-                                                face),
+            budget_s=INLINE_MAX_S, model=cfg.model, messages=messages(lang),
             purpose=purpose, account_id=cfg.account_id, fan_id=t.c.fan_id,
             temperature=cfg.settings.reply_temperature)
     except (run_slot.SlotLost, LLMCapExceeded, LLMKeyError):
         raise
     except Exception:
-        log.warning("welcome rate writer failed account=%s fan=%s", cfg.account_id, t.c.fan_id, exc_info=True)
+        log.warning("welcome %s writer failed account=%s fan=%s", what, cfg.account_id, t.c.fan_id, exc_info=True)
         return None
     raw, _ = await wc._turn_tag_and_finalize(t, (res.content or "").strip(), "skip", lang, purpose=purpose)
-    descs = [desc, str((prev or {}).get("desc") or "")]
     if not pic_rating.leaks(raw, descs):
-        parts = await wc._turn_shape(t, raw, lang, None, multiline=True)
+        parts = await wc._turn_shape(t, raw, lang, None, multiline=multiline)
         if not parts or not pic_rating.leaks("\n".join(parts), descs):
             return parts
     t.out.kind = "rate_leak"
-    log.warning("welcome rate writer echoed its input, dropped account=%s fan=%s", cfg.account_id, t.c.fan_id)
+    log.warning("welcome %s writer echoed its input, dropped account=%s fan=%s", what, cfg.account_id, t.c.fan_id)
     return None
+
+
+async def write_rating(t: _Turn, bucket: str, desc: str, words: str, *, fields: dict[str, Any] | None = None,
+                       purpose: str | None = None, lang: str | None = None,
+                       prev: dict[str, Any] | None = None, face: dict[str, Any] | None = None) -> list[str] | None:
+    cfg = t.cfg
+    return await _write(
+        t, "rate", lambda lang: pic_rating.rating_messages(cfg.persona, cfg.guardrail, bucket, desc, words, lang,
+                                                          fields, prev, face),
+        [desc, str((prev or {}).get("desc") or "")], purpose=purpose, lang=lang, multiline=True)
 
 
 async def write_face(t: _Turn, face: dict[str, Any] | None, words: str, *, purpose: str | None = None,
                      lang: str | None = None) -> list[str]:
     cfg = t.cfg
-    purpose = purpose or wc._PURPOSE
-    lang = lang or _language.resolve_language(cfg.account_lang, getattr(t.f, "language", None))
-    try:
-        res = await freed_chat(
-            budget_s=INLINE_MAX_S, model=cfg.model,
-            messages=pic_rating.face_messages(cfg.persona, cfg.guardrail, face, words, lang),
-            purpose=purpose, account_id=cfg.account_id, fan_id=t.c.fan_id,
-            temperature=cfg.settings.reply_temperature)
-    except (run_slot.SlotLost, LLMCapExceeded, LLMKeyError):
-        raise
-    except Exception:
-        log.warning("welcome face line writer failed account=%s fan=%s", cfg.account_id, t.c.fan_id, exc_info=True)
-        return []
-    raw, _ = await wc._turn_tag_and_finalize(t, (res.content or "").strip(), "skip", lang, purpose=purpose)
-    if pic_rating.leaks(raw, []):
-        return []
-    parts = await wc._turn_shape(t, raw, lang, None) or []
-    return [] if pic_rating.leaks("\n".join(parts), []) else parts
+    return await _write(
+        t, "face line", lambda lang: pic_rating.face_messages(cfg.persona, cfg.guardrail, face, words, lang),
+        [], purpose=purpose, lang=lang, multiline=False) or []
 
 
 async def _paid(account_id: str, st: dict) -> bool:

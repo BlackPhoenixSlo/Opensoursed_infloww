@@ -145,10 +145,10 @@ function Chrome({ children }: { children: React.ReactNode }) {
   const insightsOn = desktop ? pinnedOn : sheet;
   const pinned = !!insights && desktop && pinnedOn;
   const canInfo = !!insights;
-  if (wantInfo && canInfo && !desktop && !sheet) setSheet(true);
   useEffect(() => {
     if (!wantInfo || !canInfo) return;
     if (desktop) showInsights(true);
+    else setSheet(true);
     const url = new URL(window.location.href);
     url.searchParams.delete(FAN_INFO_PARAM);
     router.replace(`${url.pathname}${url.search}${url.hash}`, { scroll: false });

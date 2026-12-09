@@ -1,4 +1,5 @@
-import { PRE_LEDGER_HINT, lastReadText, partialHint } from "@/components/growth/TrackingLinksList";
+import { lastReadText, partialHint } from "@/components/growth/TrackingLinksList";
+import { PRE_LEDGER_HINT } from "@/components/growth/linkMetrics";
 import { LIFETIME_TIP } from "@/components/growth/TrackingLinkDetails";
 import { partialTitle } from "@/components/growth/TrackingDashboard";
 import { listHelp, promoCostNote } from "@/components/growth/LinkMetaFields";
@@ -1349,7 +1350,7 @@ describe("earnings: claimers x the ledger", () => {
     expect(total[1]).toBe("$44");
   });
 
-  it("Details Lifetime: reads the page's fans from the lifetime endpoint, falls back to the stored figure, — when none", async () => {
+  it("Details Lifetime: reads the page's fans from the lifetime endpoint, — while it loads (never the OF-only stored figure) and when none", async () => {
     fansResult = {
       fans: [
         fanRow(11, "Alice", { tips: 500 }, { lifetime_net_cents: 1000 }),
@@ -1366,7 +1367,7 @@ describe("earnings: claimers x the ledger", () => {
     const t = within(details).getByRole("table", { name: "Link fans" });
     await waitFor(() => expect(within(t).getByText("Alice")).toBeTruthy());
     const life = (name: string) => within(within(t).getByText(name).closest("tr") as HTMLElement).getAllByRole("cell")[2].textContent;
-    expect([life("Alice"), life("Bob"), life("Cara")]).toEqual(["$10", "$20", "—"]);
+    expect([life("Alice"), life("Bob"), life("Cara")]).toEqual(["—", "—", "—"]);
     expect(relayGet).toHaveBeenCalledWith(`/admin/of-tracking-links/1/lifetime?account_id=${A.id}&fan_ids=11,12,13`);
     await act(async () => { answer({ fans: { "11": { lifetime_net_cents: 12345 }, "12": { lifetime_net_cents: null } }, as_of: "2026-12-09T00:00:00Z" }); });
     await waitFor(() => expect(life("Alice")).toBe("$123"));

@@ -478,7 +478,7 @@ async def _script_name(s: AsyncSession, f: Fan) -> str:
 
 
 async def ledger_net_cents(s: AsyncSession, account_id: str, fan_id: int) -> int | None:
-    return (await ledger_net_by_fan(s, account_id, [fan_id])).get(fan_id, 0)
+    return (await ledger_net_by_fan(s, account_id, [fan_id])).get(fan_id)
 
 
 async def ledger_net_by_fan(s: AsyncSession, account_id: str, fan_ids: list[int]) -> dict[int, int | None]:

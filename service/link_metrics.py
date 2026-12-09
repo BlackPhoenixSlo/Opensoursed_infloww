@@ -19,8 +19,10 @@ from db.models import LinkClaimer, LinkMeta, PromoCampaign, PromoListSetting, Tr
 from isotime import iso_z
 import of_pacing
 import tx_rollup
+from of_coerce import cents_or_none
 from of_promos import safe_int, to_cents
-from of_tracking_api import _BUCKET, _MetaFields, _blank, _parse_of_time, walk_lock
+from of_tracking_api import _BUCKET, _MetaFields, _blank
+from of_tracking_claimers import parse_of_time, walk_lock
 
 log = logging.getLogger("of-relay.link_metrics")
 
@@ -54,19 +56,22 @@ def _now() -> datetime:
 
 
 
-def _parse_claimer(u: dict) -> dict | None:
-    fid = safe_int(u.get("id"))
+def lifetime_cents(u: Any, cents=cents_or_none) -> dict[str, int | None] | None:
+    d = u.get("subscribedOnData") if isinstance(u, dict) else None
+    return {k: cents(d.get(s)) for k, s in _SUMM.items()} if isinstance(d, dict) else None
+
+
+def parse_claimer(u: Any, subscribe_at: datetime | None, lifetime: dict | None = None) -> dict | None:
+    fid = safe_int(u.get("id")) if isinstance(u, dict) else 0
     if not fid:
         return None
+    return {"fan_id": fid, "name": u.get("name") or u.get("displayName") or "",
+            "username": u.get("username") or "", "subscribe_at": subscribe_at, "lifetime": lifetime}
+
+
+def _subscribe_at(u: dict) -> datetime | None:
     d = u.get("subscribedOnData")
-    d = d if isinstance(d, dict) else None
-    return {
-        "fan_id": fid,
-        "name": u.get("name") or u.get("displayName") or "",
-        "username": u.get("username") or "",
-        "subscribe_at": _parse_of_time(d.get("subscribeAt")) if d else None,
-        "lifetime": {k: to_cents(d.get(s)) for k, s in _SUMM.items()} if d else None,
-    }
+    return parse_of_time(d.get("subscribeAt")) if isinstance(d, dict) else None
 
 
 # Neither a short page nor hasMore ends the walk (OF returned 9 fans at offset 0, 10 at offset 10, hasMore true; hasMore can be true on an empty page).
@@ -84,7 +89,7 @@ def walk(client, kind: str, of_id: int, expected: int | None) -> list[dict]:
         if not isinstance(rows, list):
             raise ValueError(f"{kind} claimers {of_id}: unexpected payload")
         for u in rows:
-            f = _parse_claimer(u) if isinstance(u, dict) else None
+            f = parse_claimer(u, _subscribe_at(u), lifetime_cents(u, to_cents)) if isinstance(u, dict) else None
             if f and f["fan_id"] not in seen:
                 seen.add(f["fan_id"])
                 fans.append(f)
@@ -96,37 +101,54 @@ def walk(client, kind: str, of_id: int, expected: int | None) -> list[dict]:
     return fans
 
 
-async def _store_walk(account_id: str, kind: str, of_id: int, fans: list[dict],
-                      count: int | None, campaign_id: int | None, full: bool = True, record: bool = True) -> None:
+def store_lifetime(row: LinkClaimer, figs: dict[str, int | None]) -> None:
+    for k in _LIFETIME:
+        if figs[k] is not None:
+            setattr(row, f"lifetime_{k}_cents", figs[k])
+
+
+async def upsert_claimers(s, account_id: str, kind: str, of_id: int, fans: list[dict]) -> None:
     # subscribe_at is kept from first sight and never moved later (OF's current subscribeAt is its only date per fan).
     now = _now()
+    have = {c.fan_id: c for c in (await s.execute(
+        select(LinkClaimer).where(LinkClaimer.account_id == account_id,
+                                  LinkClaimer.kind == kind, LinkClaimer.of_id == of_id)
+    )).scalars().all()}
+    for f in fans:
+        row = have.get(f["fan_id"])
+        if row is None:
+            row = LinkClaimer(account_id=account_id, kind=kind, of_id=of_id, fan_id=f["fan_id"],
+                              first_seen_at=now, subscribe_at=f["subscribe_at"])
+            s.add(row)
+        elif f["subscribe_at"] and (row.subscribe_at is None or f["subscribe_at"] < row.subscribe_at):
+            row.subscribe_at = f["subscribe_at"]
+        row.name = f["name"] or row.name
+        row.username = f["username"] or row.username
+        if f["lifetime"] is not None:
+            store_lifetime(row, f["lifetime"])
+
+
+async def mark_checked(s, account_id: str, kind: str, of_id: int, count: int,
+                       campaign_id: int | None = None) -> LinkMeta:
+    meta = await meta_row(s, account_id, kind, of_id)
+    meta.claim_count = count
+    meta.checked_at = _now()
+    if campaign_id is not None:
+        meta.campaign_id = campaign_id
+    return meta
+
+
+async def mark_walked(s, account_id: str, kind: str, of_id: int, count: int,
+                      campaign_id: int | None = None) -> None:
+    meta = await mark_checked(s, account_id, kind, of_id, count, campaign_id)
+    meta.walked_at = meta.checked_at
+
+
+async def _store_walk(account_id: str, kind: str, of_id: int, fans: list[dict],
+                      count: int | None, campaign_id: int | None) -> None:
     async with get_session() as s:
-        have = {c.fan_id: c for c in (await s.execute(
-            select(LinkClaimer).where(LinkClaimer.account_id == account_id,
-                                      LinkClaimer.kind == kind, LinkClaimer.of_id == of_id)
-        )).scalars().all()}
-        for f in fans:
-            row = have.get(f["fan_id"])
-            if row is None:
-                row = LinkClaimer(account_id=account_id, kind=kind, of_id=of_id, fan_id=f["fan_id"],
-                                  first_seen_at=now, subscribe_at=f["subscribe_at"])
-                s.add(row)
-            elif f["subscribe_at"] and (row.subscribe_at is None or f["subscribe_at"] < row.subscribe_at):
-                row.subscribe_at = f["subscribe_at"]
-            row.name = f["name"] or row.name
-            row.username = f["username"] or row.username
-            if f["lifetime"] is not None:
-                for k in _LIFETIME:
-                    setattr(row, f"lifetime_{k}_cents", f["lifetime"][k])
-        if not record:
-            return
-        meta = await meta_row(s, account_id, kind, of_id)
-        meta.claim_count = count if count is not None else len(fans)
-        if full:
-            meta.walked_at = now
-        meta.checked_at = now
-        if campaign_id is not None:
-            meta.campaign_id = campaign_id
+        await upsert_claimers(s, account_id, kind, of_id, fans)
+        await mark_walked(s, account_id, kind, of_id, count if count is not None else len(fans), campaign_id)
 
 
 async def meta_row(s, account_id: str, kind: str, of_id: int) -> LinkMeta:

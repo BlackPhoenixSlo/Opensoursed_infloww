@@ -187,7 +187,7 @@ async function fetchPage(
 
   const opId = perfOpId("chat.list");
   perfLog(opId, "chat.list", "requested", {
-    scope: scope.kind, offset, limit, filter, listId, query,
+    scope: scope.kind, offset, limit, filter, hasList: !!listId, query,
     phase: offset === 0 ? "initial" : "page",
     accountCount: scope.kind === "all" ? readFrom.length : 1,
   });

@@ -217,4 +217,17 @@ describe("the busy line", () => {
     expect(h.createOfFolder).toHaveBeenCalledWith("1000001", "Beach", [4]);
     prompt.mockRestore();
   });
+
+  it("a failed folder create tells the user and keeps the selection", async () => {
+    const prompt = vi.spyOn(window, "prompt").mockReturnValue("Beach");
+    const alert = vi.spyOn(window, "alert").mockImplementation(() => {});
+    h.createOfFolder.mockRejectedValueOnce(new Error("relay 500"));
+    const { d } = deps([4]);
+    await newFolderWithSelection(d);
+    expect(alert).toHaveBeenCalledWith("Couldn't create the OF folder: relay 500");
+    expect(d.clearSelection).not.toHaveBeenCalled();
+    expect(d.busy.get()).toBe("");
+    prompt.mockRestore();
+    alert.mockRestore();
+  });
 });

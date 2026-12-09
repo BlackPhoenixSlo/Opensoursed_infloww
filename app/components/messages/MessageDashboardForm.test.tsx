@@ -138,4 +138,15 @@ describe("MessageDashboardForm", () => {
     await userEvent.click(box);
     expect(onSearch).toHaveBeenLastCalledWith(initialParams("direct"));
   });
+
+  it("leaving AI & Employee clears Show all messages, so coming back is CRM-only again", async () => {
+    const onSearch = vi.fn();
+    renderWithProviders(<MessageDashboardForm kind="direct" onSearch={onSearch} />);
+    await userEvent.click(screen.getByRole("checkbox", { name: "Show all messages" }));
+    await pick("Source", "Employee");
+    await pick("Source", "AI & Employee");
+    expect(screen.getByRole("checkbox", { name: "Show all messages" })).not.toBeChecked();
+    await userEvent.click(screen.getByRole("button", { name: "Search" }));
+    expect(onSearch).toHaveBeenLastCalledWith(initialParams("direct"));
+  });
 });

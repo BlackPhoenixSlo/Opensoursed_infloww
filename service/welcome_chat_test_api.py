@@ -253,15 +253,15 @@ async def _pic_turn(body: TestTurn, t, reasked: bool, words: str, *, package: bo
         dump["verdict"] = "flagged"
         return "flagged", [], seen
     face = pic_rating.face_view(j.read)
-    kind = wcfi_bot.photo_kind(j.bucket if j.read else None, face) if package else None
+    kind, step = wcfi_bot.package_plan(j.bucket if j.read else None, face, face_reasked) if package else (None, None)
     if package:
         dump.update(kind=kind, face=face)
         seen.update(kind=kind, face=face)
     lang = _language.resolve_language(cfg.account_lang, None)
-    if kind == "face":
-        if face_reasked:
-            dump["verdict"] = "face_only"
-            return "face_only", [], seen
+    if step == "face_only":
+        dump["verdict"] = "face_only"
+        return "face_only", [], seen
+    if step == "face_reask":
         reask = list(cfg.settings.bot_rated_lines[-1:])
         parts = [*await wcfi_rate.write_face(t, face, words, purpose=PURPOSE, lang=lang), *reask]
         dump.update(verdict="face_reask", reply=parts)
@@ -279,9 +279,7 @@ async def _pic_turn(body: TestTurn, t, reasked: bool, words: str, *, package: bo
     dump["timings_s"]["write"] = round(time.monotonic() - t1, 2)
     if not parts:
         raise HTTPException(status_code=502, detail=f"The rating was dropped ({t.out.kind}). Retry.")
-    extra = pic_rating.record_extra(j.probs, j.read.raw)
-    if kind:
-        extra |= {"kind": kind, **({"face": face} if face else {})}
+    extra = wcfi_bot.package_extra(pic_rating.record_extra(j.probs, j.read.raw), kind, face)
     rec = pic_rating.rating_record(verdict.bucket, j.read.desc, j.read.fields, datetime.utcnow().isoformat(), extra)
     pic_rating.apply_patches(t.f, pic_rating.rating_patch(t.f, rec))
     prev_fields = (verdict.prev or {}).get("fields")
@@ -353,11 +351,11 @@ async def _run(body: TestTurn) -> dict[str, Any]:
         text_times = iter(turn["pace"]["typing_s"])
         gif_delay = turn["gif"]["delay_s"] or 0
         out["typing_s"] = [next(text_times, 0) if isinstance(p, str) else gif_delay for p in parts]
-    elif parts:
+    elif parts and (body.messages or not body.welcome):
         wpm = await load_typing_wpm(body.account_id)
         out["typing_s"] = [round(typing_delay_seconds(p, wpm), 2) if isinstance(p, str) else 0.0 for p in parts]
     else:
-        out["typing_s"] = []
+        out["typing_s"] = [0.0] * len(parts)
     return out
 
 
@@ -415,7 +413,7 @@ async def _turn_of(body: TestTurn, fan_id: int) -> dict[str, Any]:
                                     for m in body.messages])
     words = pic_rating.turn_words(turn)
     snap = _rate_snap(body, t, rs) if rs is not None else None
-    action = wcfi_decide.rate_action(snap) if snap is not None else None
+    action = c.rate = wcfi_decide.rate_action(snap) if snap is not None else None
     arm, signal = (None, None) if rs is not None else await wcfi_bot.pick(t, welcome_recorded=True)
     bot_skip = None if arm is not None else signal
     if pic_rating.minor_before_rating(turn, due=action in ("ask", "rate") or (bot is not None and body.photo)
@@ -465,7 +463,7 @@ async def _turn_of(body: TestTurn, fan_id: int) -> dict[str, Any]:
     if bot_skip:
         bot_view = {"step": bot_skip, "bucket": None, "desc": None}
     elif arm == wcfi_bot.BOT and signal == wcfi_bot.ASKED_RATED:
-        bot = BotState(asked_n=len(body.messages), rated=True, rated_ask=True)
+        bot = BotState(asked_n=len(body.messages), rated_ask=True)
         bot_view = {"step": "rated_ask", "bucket": None, "desc": None, "trigger": wcfi_bot.ASKED_RATED}
         return reply(rs, bot, rate, bot_view, cfg.settings.bot_rated_lines)
     elif arm == wcfi_bot.BOT:
@@ -477,7 +475,7 @@ async def _turn_of(body: TestTurn, fan_id: int) -> dict[str, Any]:
     lang = _language.resolve_language(cfg.account_lang, None)
     if gif_state is not None:
         put_fan_state(f, wc.GIF_KEY, {"sent_at": gif_state.at.isoformat()})
-    gif_mode, gif_why = wc._turn_gif_mode(t, opener, rating=rs is not None or (bot is not None and not bot.rated))
+    gif_mode, gif_why = wc._turn_gif_mode(t, opener)
     gen = await wc._turn_generate(t, asked, opener, lang, gif_mode, purpose=PURPOSE)
     if gen is None:
         raise HTTPException(status_code=502, detail="The AI reply failed. Retry.")

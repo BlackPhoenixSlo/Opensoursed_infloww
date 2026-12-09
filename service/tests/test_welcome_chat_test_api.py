@@ -1058,7 +1058,7 @@ def _chat_of(arm: str) -> str:
 
 
 def case_bot_arm_chat_gets_the_lines_like_live():
-    _rule({**PPV, "max_fan_messages": 10})
+    _rule({**PPV, "max_fan_messages": 10, "tuning": {"bot_opener_pct": 50}})
     with _Rate():
         r, llm = _post(_body(OPENED, chat_id=_chat_of(wcfi_bot.BOT)))
     got = r.json()
@@ -1077,6 +1077,7 @@ def case_seeded_welcome_is_rendered_like_live():
     got = r.json()
     assert r.status_code == 200 and got["parts"] == ["hey Mike thanks for the sub"] and not got["done"], got
     assert llm.writer_systems() == [] and got["fan_msg_n"] == 0, llm.calls
+    assert got["typing_s"] == [0.0], "the welcome is a mass message, it lands with no typing time"
     r, _ = _post({**_body(), "welcome": "hey {NAME}"})
     assert "{" not in r.json()["parts"][0], r.json()
 
@@ -1234,7 +1235,7 @@ def case_rate_json_carries_the_raw_read_and_every_jev_odd():
 
 
 def case_rated_before_the_bot_arm_and_the_ask_never_come():
-    _rule({**PPV, "max_fan_messages": 10})
+    _rule({**PPV, "max_fan_messages": 10, "tuning": {"bot_opener_pct": 50}})
     old = {"bucket": "cute", "score": 8, "desc": "x", "at": "2026-01-01T00:00:00", "fields": {}}
     with _Rate():
         got = _post(_body(OPENED, fan_state={"ratings": [old]}, chat_id=_chat_of(wcfi_bot.BOT)))[0].json()
@@ -1267,7 +1268,7 @@ def _rated_ask():
         got = _post(_body(ASKED, fan_state={"ratings": [OLD]}))[0].json()
     assert got["parts"] == RATED_LINES and got["bot"]["step"] == "rated_ask", got
     bot = got["fan_state"]["bot"]
-    assert bot == {"asked_n": 2, "rated": True, "reasked": False, **BOT_NEW, "rated_ask": True}, bot
+    assert bot == {"asked_n": 2, "rated": False, "reasked": False, **BOT_NEW, "rated_ask": True}, bot
     return [*ASKED, *(("out", x) for x in RATED_LINES)], bot
 
 
@@ -1280,6 +1281,15 @@ def case_rated_fan_asking_if_bot_gets_the_rated_lines_once():
     with _Rate():
         got = _post(_body(ASKED, fan_state={"ratings": [OLD]}))[0].json()
     assert got["parts"] == [REPLY] and got["bot"] is None, got
+
+
+def case_rated_ask_waiting_for_the_package_pic_forces_no_gif():
+    msgs, bot = _rated_ask()
+    k = wc.first_gif_turn(api.test_fan_id("welcome:c1"), 7)
+    with _Rate():
+        got = _post(_body([*msgs, ("in", "lol ur funny")], fan_state={"bot": bot, "ratings": [OLD], "turn_counter": k - 1}),
+                    FakeLLM(reply="omg stop"))[0].json()
+    assert got["parts"] == ["omg stop"] and got["turn"]["gif"]["mode"] == "skip", got
 
 
 def case_rated_ask_package_pic_is_rerated_with_kind_and_face():

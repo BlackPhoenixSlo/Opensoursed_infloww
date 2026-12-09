@@ -18,6 +18,7 @@ import automation_executor as ax  # noqa: E402
 import link_metrics as lm  # noqa: E402
 import link_prewarm as lp  # noqa: E402
 import of_tracking_api  # noqa: E402
+import of_tracking_claimers  # noqa: E402
 from db.engine import get_session  # noqa: E402
 from db.models import Account, LinkClaimer, LinkMeta, PromoCampaign, Transaction  # noqa: E402
 
@@ -122,13 +123,13 @@ def _use(fake=None):
     lm._LIST_QUEUED.clear()
     lm._LIST_FAILED_AT.clear()
     of_tracking_api._WALKS.clear()
-    of_tracking_api._CLAIMERS_FAILED.clear()
+    of_tracking_claimers._CLAIMERS_FAILED.clear()
     _drop_spawned()
     return fake
 
 
-def _ota_later(aid, by_s=of_tracking_api._CLAIMERS_REWALK_MIN_S):
-    for e in of_tracking_api._CLAIMERS_CACHE.get(aid, {}).values():
+def _ota_later(aid, by_s=of_tracking_claimers._CLAIMERS_REWALK_MIN_S):
+    for e in of_tracking_claimers._CLAIMERS_CACHE.get(aid, {}).values():
         e.checked_at -= timedelta(seconds=by_s)
         e.walked_at -= timedelta(seconds=by_s)
     of_tracking_api._COMPUTED.clear()
@@ -382,7 +383,7 @@ def case_refresh_waits_for_the_account_lock():
         await task
         assert len(f.claim_calls) == 1
     asyncio.run(go())
-    of_tracking_api._WALK_LOCKS.pop(aid, None)
+    of_tracking_claimers._WALK_LOCKS.pop(aid, None)
 
 
 def case_details_while_locked_returns_cache_flagged():
@@ -395,7 +396,7 @@ def case_details_while_locked_returns_cache_flagged():
     asyncio.run(hold())
     d = _fans(aid, "trial", 52, count=1)
     assert d["refreshing"] is True and d["fans"] == [] and f.claim_calls == []
-    of_tracking_api._WALK_LOCKS.pop(aid, None)
+    of_tracking_claimers._WALK_LOCKS.pop(aid, None)
     d = _fans(aid, "trial", 52, count=1)
     assert [x["fan_id"] for x in d["fans"]] == [870_101], "unlocked: walked on demand"
 
@@ -794,7 +795,7 @@ def case_list_of_error_stops_the_pass_and_backs_off():
         async with lm.walk_lock(aid):
             return await lm.sync_lists(aid, "trial", None, {211: 1, 212: 1})
     assert asyncio.run(sync2()) == 2 and [c[2] for c in f.list_calls[-2:]] == [211, 212], f.list_calls
-    of_tracking_api._WALK_LOCKS.pop(aid, None)
+    of_tracking_claimers._WALK_LOCKS.pop(aid, None)
 
 
 def case_list_on_a_tracking_link_follows_its_subscribers():
@@ -815,7 +816,7 @@ def case_list_on_a_tracking_link_follows_its_subscribers():
     aid = _acct()
     f = _use(Track())
     of_tracking_api._COMPUTED.clear()
-    of_tracking_api._CLAIMERS_CACHE.clear()
+    of_tracking_claimers._CLAIMERS_CACHE.clear()
     _put(account_id=aid, kind="campaign", of_id=4343, list_id="900021", list_name="IG fans")
     _run_spawned()
     assert f.list_calls == [("900021", "campaign", 4343)], "the save's first add"
@@ -1113,7 +1114,7 @@ def case_promo_list_is_per_account():
         async with lm.walk_lock(b):
             return await lm.sync_lists(b, "promo", FakeOF(), {301: 5})
     assert asyncio.run(sync()) == 0, "b's pass never reads a's setting"
-    of_tracking_api._WALK_LOCKS.pop(b, None)
+    of_tracking_claimers._WALK_LOCKS.pop(b, None)
     fa, fb = FakeOF(), FakeOF()
     for fk in (fa, fb):
         fk.list_calls = []
@@ -1170,7 +1171,7 @@ def case_stale_rewalk_not_while_locked_or_backed_off():
     asyncio.run(hold())
     d = _fans(aid, "trial", 231, count=1)
     assert d["refreshing"] is False and not _spawned and len(f.claim_calls) == 1, "a walk holds the lock: no second"
-    of_tracking_api._WALK_LOCKS.pop(aid, None)
+    of_tracking_claimers._WALK_LOCKS.pop(aid, None)
     import time
     lm._FAILED_AT[(aid, "trial")] = time.monotonic()
     d = _fans(aid, "trial", 231, count=1)
@@ -1209,7 +1210,7 @@ def case_accounts_never_mix():
         async with lm.walk_lock(a2):
             return await lm.sync_lists(a2, "trial", f, {111: 9})
     assert asyncio.run(sync()) == 0 and len(f.list_calls) == 1, "a2's pass never adds a1's links"
-    of_tracking_api._WALK_LOCKS.pop(a2, None)
+    of_tracking_claimers._WALK_LOCKS.pop(a2, None)
     seen = []
     real = lm.assert_account_owned
     lm.assert_account_owned = seen.append
@@ -1249,7 +1250,7 @@ def case_prewarm_reads_every_kind_and_the_page_opens_from_cache():
     f = _use(Track())
     f.campaign_calls = []
     of_tracking_api._COMPUTED.clear()
-    of_tracking_api._CLAIMERS_CACHE.clear()
+    of_tracking_claimers._CLAIMERS_CACHE.clear()
     f.trial(121, [_fan(950_002)])
     f.promo(122, [_fan(950_003)])
 
@@ -1274,7 +1275,7 @@ def case_prewarm_reads_every_kind_and_the_page_opens_from_cache():
     assert f.campaign_calls == [] and len(_spawned) == 1, "the read only schedules the claimers walk"
     _run_spawned()
     assert f.campaign_calls == [4545], f.campaign_calls
-    _ota_later(aid, 3 * of_tracking_api._CLAIMERS_TTL)
+    _ota_later(aid, 3 * of_tracking_claimers._CLAIMERS_TTL)
     f.claim_calls.clear()
     f.campaign_calls.clear()
     with _live_walks():
@@ -1284,14 +1285,14 @@ def case_prewarm_reads_every_kind_and_the_page_opens_from_cache():
     with _live_walks():
         asyncio.run(lp.prewarm(aid))
     assert f.campaign_calls == [4545], f.campaign_calls
-    assert {x["fan_id"] for x in of_tracking_api._CLAIMERS_CACHE[aid][4545].fans} == {950_001, 950_002}
+    assert {x["fan_id"] for x in of_tracking_claimers._CLAIMERS_CACHE[aid][4545].fans} == {950_001, 950_002}
     f.count("trial", 121, 2)
     lm._FAILED_AT[(aid, "trial")] = time.monotonic()
     with _live_walks():
         asyncio.run(lp.prewarm(aid))
     assert not [c for c in f.claim_calls if c[0] == "trial"], f.claim_calls
     of_tracking_api._COMPUTED.clear()
-    of_tracking_api._CLAIMERS_CACHE.clear()
+    of_tracking_claimers._CLAIMERS_CACHE.clear()
     _scope(None)
 
 
@@ -1307,7 +1308,7 @@ def case_walks_never_hold_the_growth_lock_across_an_of_call():
         during: list = []
 
         def _note(self, what):
-            lk, wl = ota._LOCKS.get(self.aid), ota._WALK_LOCKS.get(self.aid)
+            lk, wl = of_tracking_claimers._LOCKS.get(self.aid), of_tracking_claimers._WALK_LOCKS.get(self.aid)
             held.append((what, bool(lk and lk.locked()), bool(wl and wl.locked())))
 
         def tracking_links(self, *, limit=None, offset=0, with_deleted=False):
@@ -1319,7 +1320,7 @@ def case_walks_never_hold_the_growth_lock_across_an_of_call():
             self._note("claimers")
             c = {"id": 4646, "createdAt": _of_time(_T0), "countSubscribers": self.subs}
             if self.probe:
-                self.during.append(ota._gather(self.aid, [c], None, None)[0].fans_by[4646])
+                self.during.append(ota._gather(self.aid, [c], None, None, False)[0].fans_by[4646])
             return {"list": [{"id": 960_000 + self.subs}][offset:], "hasMore": False}
 
         def offer_claims(self, offer_id, kind, *, limit=20, offset=0):
@@ -1331,10 +1332,10 @@ def case_walks_never_hold_the_growth_lock_across_an_of_call():
     f.trial(131, [_fan(960_101)])
     f.promo(132, [_fan(960_102)])
     ota._COMPUTED.clear()
-    ota._CLAIMERS_CACHE.clear()
+    of_tracking_claimers._CLAIMERS_CACHE.clear()
     asyncio.run(ota._compute(aid))
     _run_spawned()
-    assert ota._CLAIMERS_CACHE[aid][4646].fans[0]["fan_id"] == 960_001
+    assert of_tracking_claimers._CLAIMERS_CACHE[aid][4646].fans[0]["fan_id"] == 960_001
     assert [h[1:] for h in held if h[0] == "claimers"] == [(False, True)], f"Growth walk: {held}"
     held.clear()
     f.probe = True
@@ -1350,19 +1351,19 @@ def case_walks_never_hold_the_growth_lock_across_an_of_call():
     assert not [h for h in held if h[1]], f"_LOCKS held across an OF call: {held}"
     assert all(wl for _w, _l, wl in held if _w in ("campaigns", "claimers", "trial")), held
     assert [x[0]["fan_id"] for x in f.during] == [960_001], ("mid-walk, the cached fans", f.during)
-    assert {x["fan_id"] for x in ota._CLAIMERS_CACHE[aid][4646].fans} == {960_001, 960_002}, "merged after the walk"
+    assert {x["fan_id"] for x in of_tracking_claimers._CLAIMERS_CACHE[aid][4646].fans} == {960_001, 960_002}, "merged after the walk"
     assert aid not in ota._WALKS, "nothing left walking"
 
     async def earnings_while_walking():
-        async with ota.walk_lock(aid):
+        async with of_tracking_claimers.walk_lock(aid):
             return await asyncio.wait_for(ota._compute(aid), 2)
     got = asyncio.run(earnings_while_walking())
     assert got is not None, "the earnings read never waits on a walk"
     assert {x["fan_id"] for x in got.fans_by[4646]} == {960_001, 960_002}, "re-derived with the merged fans"
     ota._COMPUTED.clear()
-    ota._CLAIMERS_CACHE.clear()
-    ota._WALK_LOCKS.pop(aid, None)
-    ota._LOCKS.pop(aid, None)
+    of_tracking_claimers._CLAIMERS_CACHE.clear()
+    of_tracking_claimers._WALK_LOCKS.pop(aid, None)
+    of_tracking_claimers._LOCKS.pop(aid, None)
 
 
 class _Growth(FakeOF):
@@ -1418,7 +1419,7 @@ def case_prewarm_list_sync_skips_a_creator_without_a_list():
     shown, synced = _acct(), _acct()
     f = _use(_Growth())
     ota._COMPUTED.clear()
-    ota._CLAIMERS_CACHE.clear()
+    of_tracking_claimers._CLAIMERS_CACHE.clear()
     f.subs = {5151: 1}
     f.trial(151, [_fan(951_001)])
     f.promo(152, [_fan(951_002), _fan(951_003)])
@@ -1444,7 +1445,7 @@ def case_prewarm_list_sync_skips_a_creator_without_a_list():
     finally:
         _scope(None)
     ota._COMPUTED.clear()
-    ota._CLAIMERS_CACHE.clear()
+    of_tracking_claimers._CLAIMERS_CACHE.clear()
 
 
 def case_prewarm_list_sync_walks_only_list_links_and_a_page_read_refreshes_the_rest():
@@ -1453,7 +1454,7 @@ def case_prewarm_list_sync_walks_only_list_links_and_a_page_read_refreshes_the_r
     aid = _acct()
     f = _use(_Growth())
     ota._COMPUTED.clear()
-    ota._CLAIMERS_CACHE.clear()
+    of_tracking_claimers._CLAIMERS_CACHE.clear()
     f.subs = {6161: 1, 6262: 1}
     f.trial(161, [_fan(961_001)])
     f.trial(162, [_fan(961_002)])
@@ -1478,14 +1479,14 @@ def case_prewarm_list_sync_walks_only_list_links_and_a_page_read_refreshes_the_r
     assert sorted(f.list_calls) == [("900091", "trial", 161), ("900092", "campaign", 6161)], f.list_calls
     assert _meta(aid, "trial", 161).checked_at is not None and len(_claimers(aid, "trial", 161)) == 2
     assert _meta(aid, "trial", 162) is None, "the display-only trial: never walked, never marked checked"
-    assert ota._CLAIMERS_CACHE[aid][6262].count == 1, "the display-only tracking link keeps its old read"
+    assert of_tracking_claimers._CLAIMERS_CACHE[aid][6262].count == 1, "the display-only tracking link keeps its old read"
     d, by = _trials(aid)
     assert d["metrics_refreshing"] is True and _spawned, "its page read starts the refresh"
     _run_spawned()
     assert ("trial", 162) in {c[:2] for c in f.claim_calls} and _meta(aid, "trial", 162).checked_at is not None
     assert by[161]["list_id"] == "900091"
     ota._COMPUTED.clear()
-    ota._CLAIMERS_CACHE.clear()
+    of_tracking_claimers._CLAIMERS_CACHE.clear()
 
 
 def case_links_of_promos_folds_earlier_rearms_into_their_campaign():

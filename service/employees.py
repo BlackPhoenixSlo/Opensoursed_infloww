@@ -5,6 +5,7 @@ import logging
 import os
 import re
 from datetime import datetime, timedelta, timezone
+from collections.abc import Iterable
 from typing import Any, Literal, NamedTuple
 
 from fastapi import APIRouter, Body, HTTPException, Query, Request
@@ -732,9 +733,9 @@ async def list_audit(
     that whole UTC day); 422 when unreadable. Each row carries `label`, the
     action's name for people (audit_labels.action_label), or null.
 
-    The app's own background writes (`BACKGROUND_WRITES`: perf-log flushes,
-    error reports) are left out unless `include_background=true`; they are
-    still recorded. `kind` keeps only actions of that group of
+    The app's own background writes (`BACKGROUND_WRITES`: error reports) are
+    left out unless `include_background=true`; perf-log flushes are never
+    recorded. `kind` keeps only actions of that group of
     audit_labels rows (`named`: any labelled action). Filtered in SQL, so a
     page is a page of what is shown.
 
@@ -993,6 +994,14 @@ async def mirror_id(s, chatter_id: str, owner_user_id: str) -> int | None:
             Employee.user_id == owner_user_id,
         ).order_by(Employee.id).limit(1)
     )).scalars().first()
+
+
+async def existing_employee_id(s, chatter_key: str, owner_user_ids: Iterable[str],
+                               account_id: str | None) -> int | None:
+    owners = sorted(owner_user_ids)
+    if len(owners) > 1:
+        owners = await _sorted_holder_owner_ids(s, account_id, owners) if account_id else []
+    return await mirror_id(s, chatter_key, owners[0]) if owners else None
 
 
 async def get_or_create_mirror_employee(

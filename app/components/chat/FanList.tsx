@@ -855,7 +855,8 @@ export function FanList({
         )}
         {q.unknownAccount && <FanListEmpty text={CREATOR_UNKNOWN_LINE} />}
         {!q.isError && !q.unknownAccount && rows.length === 0 && (q.isFetched || q.gated) && !groupFilling &&
-          inbox.failed.size === 0 && inbox.pending.size === 0 && <FanListEmpty />}
+          inbox.failed.size === 0 && inbox.pending.size === 0 && greyCreators.length === 0 && loadingCreators.length === 0 &&
+          <FanListEmpty />}
         {/* Skeleton rows during the cold first fetch — only when we have
          *  NO seed rows to render in their place. With the local-DB seed
          *  populated, `displayRows` already paints clickable placeholders

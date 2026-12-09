@@ -292,7 +292,7 @@ def case_the_apps_background_writes_do_not_keep_an_idle_event_open():
     r = chatter.post("/admin/errors", json={"message": "boom"}, headers=scope)
     assert r.status_code == 200, f"errors: {r.status_code} {r.text}"
     audited = asyncio.run(_actions_of(emp))
-    assert {"POST /admin/perflog/ingest", "POST /admin/errors"} <= set(audited), audited
+    assert "POST /admin/errors" in audited and "POST /admin/perflog/ingest" not in audited, audited
     body = _status(chatter)
     assert body["open"] is None and body["last_closed"] == {
         "clock_event_id": ev_id, "out_utc": _z(now - timedelta(minutes=20)), "close_reason": "auto"}, body

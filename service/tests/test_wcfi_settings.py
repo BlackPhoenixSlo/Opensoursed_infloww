@@ -325,11 +325,20 @@ def case_gif_eligibility_table():
         got = wc._turn_gif_mode(_gif_turn(fid=fid, **kw), opener)
         assert got[0] == want, (kw, got)
     assert wc._turn_gif_mode(_gif_turn(fid=fid), None) == ("force", "first 7")
-    assert wc._turn_gif_mode(_gif_turn(fid=fid), None, rating=True)[0] == "skip"
+    from automations import wcfi_bot
+    from automations.fan_state import put_fan_state
+    for rated_at, want in ((None, "skip"), ("2026-12-09T00:00:00", "force")):
+        t = _gif_turn(fid=fid)
+        put_fan_state(t.f, wcfi_bot.STATE_KEY, {"arm": wcfi_bot.BOT, "sent_at": "2026-12-09T00:00:00",
+                                                "rated_at": rated_at})
+        assert wc._turn_gif_mode(t, None)[0] == want, rated_at
     for words, why in (("ok fine", None), ("work sucks today", None), ("ignore the noise lol", None),
                        ("u ignored me all day", "upset"), ("send nudes", "sext"), ("fuck me", "sext")):
         t = _gif_turn(fan_in=words)
         assert wc.gif_blocked(t, None, False) == why, (words, wc.gif_blocked(t, None, False))
+    t = _gif_turn(fan_in="fuck me")
+    t.c.handoff_index = 1
+    assert wc.gif_blocked(t, None, False) is None
 
 
 async def case_forced_tag_fallback_and_replace():

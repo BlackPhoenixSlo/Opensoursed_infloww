@@ -9,6 +9,7 @@ import {
   ACT, LEAD, Pager, TD, TH, TipHead, dateOnly, downloadCsv, useReportTz, DEFAULT_PAGE_SIZE, type PageSize,
 } from "@/components/growth/LinksListFrame";
 import { fmtCents, money } from "@/lib/format";
+import { coverageText } from "@/components/growth/linkMetrics";
 import { usePagedFilters } from "@/hooks/pagedFilters";
 import { useOfTrackingFans, useOfTrackingLifetime, type OfTrackingFan, type OfTrackingLink } from "@/hooks/useGrowth";
 import { useActionAllowed } from "@/components/shell/useGrantedPages";
@@ -57,12 +58,11 @@ export function LinkDetails({ accountId, link, net, onBack }: {
   const shown = matched.slice((current - 1) * pageSize, current * pageSize);
   const span = cols.length + 2;
   const lq = useOfTrackingLifetime(accountId, link.id, shown.map((f) => f.fan_id));
-  const lifetime = (f: OfTrackingFan): number | null => {
-    const fresh = lq.data?.fans?.[String(f.fan_id)];
-    return fresh ? fresh.lifetime_net_cents : f.lifetime_net_cents ?? null;
-  };
-  const since = q.data?.coverage?.since ?? q.data?.counted_from;
-  const incomplete = q.data?.coverage?.incomplete ? " (incomplete)" : "";
+  const lifetime = (f: OfTrackingFan): number | null => lq.data?.fans?.[String(f.fan_id)]?.lifetime_net_cents ?? null;
+  const ledgerLine = coverageText(
+    { since: q.data?.coverage?.since ?? q.data?.counted_from ?? null, incomplete: !!q.data?.coverage?.incomplete },
+    (d) => dateOnly(d, reportTz), "Spend from our ledger",
+  ) ?? "Spend from our ledger";
   const [first, ...rest] = cols;
   const moneyOrDash = (c: number | null) => (c == null ? "—" : money(c, cur, fmtCents));
   const fanCell = (f: OfTrackingFan, c: (typeof cols)[number]) => (
@@ -108,9 +108,7 @@ export function LinkDetails({ accountId, link, net, onBack }: {
         )}
         <span className="flex items-center gap-2 text-sm text-fg-dim">
           <Info size={16} aria-hidden className="shrink-0" />
-          {since
-            ? <>Spend from our ledger since {dateOnly(since, reportTz)}{incomplete}</>
-            : <>Spend from our ledger{incomplete}</>}
+          {ledgerLine}
           ; a fan who came through several links is split between them by time.
           <ExtraTag />
         </span>

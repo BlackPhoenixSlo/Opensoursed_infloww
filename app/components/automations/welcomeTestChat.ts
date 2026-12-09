@@ -90,7 +90,7 @@ export type WelcomeTestAction =
   | { type: "edit"; text: string }
   | { type: "send" }
   | { type: "picking" }
-  | { type: "attach"; photo: string; chatId?: string | null; pick?: number }
+  | { type: "attach"; photo: string; chatId: string | null; pick: number }
   | { type: "detach" }
   | { type: "bought" }
   | { type: "fan_name"; name: string }
@@ -114,7 +114,7 @@ export const botWaiting = (s: WelcomeTestState): boolean => {
   return !!b && !b.rated && !inRateStep(s);
 };
 
-export const nameLocked = (s: WelcomeTestState): boolean => s.chatId !== null && !s.ended;
+export const chatTitle = (s: WelcomeTestState): string => s.nickname || s.fanName.trim() || "Fan";
 
 export const photoStep = (s: WelcomeTestState): boolean => inRateStep(s) || s.fanState.bot != null;
 
@@ -133,6 +133,10 @@ const isCurrent = (s: WelcomeTestState, a: { chatId: string; seq: number }) =>
 const bubbleOf = (p: Part): Bubble =>
   typeof p === "string" ? { dir: "out", text: p } : { dir: "out", text: "", gif: p.gif, tag: p.tag };
 
+export function nextPick(s: WelcomeTestState): { chatId: string | null; pick: number } {
+  return { chatId: s.chatId, pick: s.picking + 1 };
+}
+
 export function welcomeTestReducer(s: WelcomeTestState, a: WelcomeTestAction): WelcomeTestState {
   switch (a.type) {
     case "start": {
@@ -140,7 +144,7 @@ export function welcomeTestReducer(s: WelcomeTestState, a: WelcomeTestAction): W
       return { ...initWelcomeTest(), fanName: s.fanName, chatId: a.chatId, seq: s.seq + 1, picking: s.picking + 1, welcome, inFlight: true };
     }
     case "fan_name":
-      return nameLocked(s) ? s : { ...s, fanName: a.name.slice(0, FAN_NAME_MAX) };
+      return { ...s, fanName: a.name.slice(0, FAN_NAME_MAX), nickname: "" };
     case "edit":
       return { ...s, text: a.text };
     case "send": {
@@ -151,7 +155,7 @@ export function welcomeTestReducer(s: WelcomeTestState, a: WelcomeTestAction): W
     case "picking":
       return { ...s, picking: s.picking + 1 };
     case "attach":
-      if (a.pick !== undefined && (a.pick !== s.picking || a.chatId !== s.chatId)) return s;
+      if (a.pick !== s.picking || a.chatId !== s.chatId) return s;
       return canAttach(s) ? { ...s, photo: a.photo, picking: s.picking + 1 } : s;
     case "detach":
       return { ...s, photo: null };

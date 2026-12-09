@@ -12,7 +12,7 @@ TABLE = [
     ("PUT", "/admin/employees/7/setup", 299, "PUT /admin/employees/7/setup"),
     ("DELETE", "/admin/employees/7", 200, "DELETE /admin/employees/7"),
     ("POST", "/api/of/v2/chats/1/messages", 201, "POST /api/of/v2/chats/1/messages"),
-    ("POST", "/admin/perflog/flush", 200, "POST /admin/perflog/flush"),
+    ("POST", "/admin/perflog/flush", 200, None),
     ("POST", "/admin/errors", 200, "POST /admin/errors"),
     ("GET", "/admin/employees", 200, None),
     ("HEAD", "/admin/employees", 200, None),
@@ -39,7 +39,8 @@ TABLE = [
 def case_table():
     bad = []
     rows = list(TABLE)
-    rows += [(m, p + "x", 200, f"{m} {p}x") for m, p in BACKGROUND_WRITES]
+    rows += [(m, p + "x", 200, f"{m} {p}x") for m, p in BACKGROUND_WRITES
+             if not p.startswith(_AUDIT_SKIP_PREFIXES)]
     rows += [(m, p, 200, None) for p in _AUDIT_SKIP_PREFIXES for m in ("POST", "PATCH", "PUT", "DELETE")]
     for method, path, status, want in rows:
         got = audit_decision(method, path, status, should_audit=audited(method, path, _AUDIT_SKIP_PREFIXES))
