@@ -47,6 +47,14 @@ describe("MediaStrip", () => {
     expect(getByText("video")).toBeTruthy();
   });
 
+  it("with a placeholder: media without a thumb and failed thumbs show it instead of the type label", () => {
+    const { container, queryByText } = render(<MediaStrip media={media} accountId="acc-a" placeholder="data:image/svg+xml,x" />);
+    expect(srcs(container)).toEqual([proxyImage("https://cdn.example/t1.jpg", "acc-a", 1), "data:image/svg+xml,x"]);
+    fireEvent.error(container.querySelector('[data-media-id="1"] img')!);
+    expect(srcs(container)).toEqual(["data:image/svg+xml,x", "data:image/svg+xml,x"]);
+    expect(queryByText("video")).toBeNull();
+  });
+
   it("resets the fallback when the source changes for the same media id", () => {
     const strip = (mirror: "live" | "stored") => <MediaStrip media={media.slice(0, 1)} accountId="acc-a" mirror={mirror} />;
     const { container, rerender } = render(strip("live"));

@@ -19,12 +19,18 @@ def _registry() -> None:
     proxies.upsert({"label": "spare", "scheme": "http", "host": "198.51.100.2", "port": 8080})
     proxies.assign_account("hu-1", "101")
     proxies.assign_account("hu-1", "102")
+    _restart()
+    proxy_health.verify_pick = lambda p, **_: True
+
+
+def _restart() -> None:
     proxy_health._state.clear()
     proxy_health._watchers.clear()
     proxy_health._tele.clear()
     proxy_health._moves.clear()
     proxy_health._recent_stalls.clear()
-    proxy_health.verify_pick = lambda p, **_: True
+    proxy_health._speed.clear()
+    proxy_health._speed_pass_at = None
 
 
 _CLOCK = [0.0]
@@ -109,11 +115,7 @@ def _pool(n: int = 3, tier_break: int | None = None) -> list[str]:
     labels = [p["label"] for p in proxies.pool_entries()]
     for i, aid in enumerate(("1", "2", "3", "4", "5", "6")):
         proxies.assign_account(labels[i % n], aid)
-    proxy_health._state.clear()
-    proxy_health._watchers.clear()
-    proxy_health._tele.clear()
-    proxy_health._moves.clear()
-    proxy_health._recent_stalls.clear()
+    _restart()
     proxy_health.verify_pick = _REAL_VERIFY
     return labels
 
@@ -125,6 +127,10 @@ def _on(label: str) -> list[str]:
 def _bad(label: str, due: bool = False) -> None:
     proxy_health._state[label] = {**proxy_health_decide.blank(), "down": True, "bad_reason": "down",
                                   "rechecks_failed": proxy_health_decide.FAILOVER_AFTER_RECHECKS if due else 0}
+
+
+def _recently_bad(label: str, ago: float = 60.0) -> None:
+    proxy_health._state[label] = {**proxy_health_decide.blank(), "recovered_at": proxy_health._now() - ago}
 
 
 def _spread_refusals(label: str, ok: int, refused: int, buckets: int = proxy_health_decide.FLAP_BUCKETS) -> None:
@@ -154,3 +160,24 @@ class _Lines:
 
     def __exit__(self, *_):
         proxy_health.log.removeHandler(self._h)
+
+
+CLEAN = {"small_ms": 120, "mbit": 80.0, "bytes": 1_000_200}
+
+
+class _Speed:
+    def __init__(self, script: dict[str, list[dict]] | None = None, default: dict = CLEAN):
+        self.script, self.probed, self.default = {k: list(v) for k, v in (script or {}).items()}, [], default
+
+    def __enter__(self):
+        self._real = proxy_health._speed_one
+
+        def _one(p, deadline):
+            self.probed.append(p["label"])
+            left = self.script.get(p["label"])
+            return dict(left.pop(0) if left else self.default)
+        proxy_health._speed_one = _one
+        return self
+
+    def __exit__(self, *_):
+        proxy_health._speed_one = self._real

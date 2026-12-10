@@ -10,9 +10,10 @@ import threading
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import AbstractSet, Any, Callable
+from typing import AbstractSet, Any, Callable, Mapping
 
 from brand import BRAND_NAME
+from speed_probe import QUALITY_KINDS
 
 HERE = Path(__file__).resolve().parent
 REGISTRY_PATH = HERE / "proxies.json"
@@ -542,6 +543,35 @@ def record_verification(label: str, *, ip: str | None, geo: str | None,
         save(data)
 
 
+def quality_marks(data: dict[str, Any] | None = None) -> dict[str, str]:
+    data = load() if data is None else data
+    return {p["label"]: p["quality"] for p in data.get("proxies", [])
+            if is_pool(p) and p.get("label") and p.get("quality") in QUALITY_KINDS}
+
+
+def set_quality_marks(changes: Mapping[str, str | None]) -> dict[str, str | None]:
+    with _lock:
+        data = _load_for_write()
+        stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        applied: dict[str, str | None] = {}
+        for p in data["proxies"]:
+            label = p.get("label")
+            if not is_pool(p) or label not in changes:
+                continue
+            kind = changes[label]
+            if kind in QUALITY_KINDS:
+                if p.get("quality") != kind:
+                    p.update(quality=kind, quality_since=stamp)
+                    applied[label] = kind
+            elif "quality" in p or "quality_since" in p:
+                p.pop("quality", None)
+                p.pop("quality_since", None)
+                applied[label] = None
+        if applied:
+            save(data)
+        return applied
+
+
 
 POOL_ENV = "INFLOWW_PROXIES"
 POOL_CLEAR = "none"
@@ -809,6 +839,7 @@ def assign_pool(account_id: str, *, bad: set[str], dead: set[str], due: set[str]
 def failover_pool(label: str, *, bad: set[str], geo: Geo, verify: Verify,
                   deactivated: frozenset[str], hold: Callable[[], bool] = lambda: False,
                   braked: frozenset[str] = frozenset(), avoid: AbstractSet[str] = frozenset(),
+                  keep: Callable[[str, str], bool] = lambda _aid, _to: True,
                   rng: random.Random | None = None) -> list[str] | None:
     rng = rng or random
     data = load()
@@ -836,7 +867,7 @@ def failover_pool(label: str, *, bad: set[str], geo: Geo, verify: Verify,
         if not is_pool(source) or hold():
             return None
         moved = [aid for aid in _ids_on(source)
-                 if aid in plan and is_pool(by_label.get(plan[aid]))]
+                 if aid in plan and is_pool(by_label.get(plan[aid])) and keep(aid, plan[aid])]
         if not moved:
             return []
         for aid in moved:

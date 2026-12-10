@@ -348,6 +348,39 @@ proxies. Recovery timestamps are in memory and reset on restart. Measured on AE 
 logout within 72 h of any move; the caps sit just past that envelope, so the line where swaps start
 costing sessions is not measured (guess: OnlyFans does not tie a session to its IP within that rate).
 
+Quality mark, ON by default (`PROXY_QUALITY_MARK`, `=0` off; compose forwards it to the relay): a Pool
+proxy entry in `proxies.json` may carry `quality` (`dead`, `rotating` or `slow`) and `quality_since` (UTC,
+set when the mark appears or changes kind). Speed pass: inside the rebalance loop, right after the
+rebalance step, at most every `PROXY_SLOW_INTERVAL_S` (default 1800 s, floor 600 s; unset, bad or `<= 0`
+reads as 1800), the relay runs the sweep's Speed probe (`service/speed_probe.py`: 2× Cloudflare
+`__down?bytes=100` + 1× 1 MB) through every Pool proxy holding Creators, every marked one (the recheck)
+and up to 12 idle ones (least recently probed first); down proxies and custom proxies are skipped; 4
+workers, one 120 s deadline. Per proxy, worst first: a transport or proxy error (connect, CONNECT/auth
+refusal, timeout) marks `dead`; an exit IP that changed within the probe or since this relay's previous
+probe of it (same family only, kept hashed in memory) marks `rotating`; under 8 Mbit/s or over 1500 ms
+marks `slow`; a clean probe clears the mark. An HTTP status from Cloudflare (429, 403, 5xx) or a probe cut
+by the deadline sets and clears nothing, and when 4+ probes finished and more than half read `dead`, no
+`dead` mark is set (the probe's own path is down, `shared_failure=1`). `proxies.json` is written once per
+pass and only when a mark changed; a mark write reconnects nobody. Picks: failover and attach skip
+`dead`-marked proxies (attach's never-lose-a-login fallback may still bind one; an outage failover with
+no other target retries once with them tried last, log `proxy <label>: no target outside excluded
+labels, retrying with them avoided`) and try `rotating`/`slow` ones last within their tier, beside the
+recently bad ones; the rebalance never moves anyone onto any marked proxy. Quality move: a bound Pool
+proxy read `rotating` or `slow` on two passes in a row (this one included) has its Creators moved through
+the failover path, same move brake, deactivated Creators left, only onto a proxy that answers the
+reachability probe and then probes at least 20 Mbit/s, at most 600 ms, same exit (at most 3 target
+probes per source). No such target, more than half the pass's finished probes rotating or slow (`herd=1`),
+or 3 sources already moved this pass: nobody moves, the next pass retries. A `dead` mark never moves
+anyone by this path (outages stay the failover's). Streaks and previous exits live in memory only (a
+restart costs one pass). Off, or `PROXY_REBALANCE_INTERVAL_S=0`: no passes, every pick ignores marks,
+marks already in the file stay. Relay log (labels only, never host, credentials or exit IP): `proxy speed
+pass: probed=<n> dead=<d> rotating=<r> slow=<s> capped=<c> mb=<m>[ shared_failure=1][ herd=1]` (`mb` =
+megabytes the pass downloaded), `proxy quality: <label> marked <kind> (<mbit>Mbit/<ms>ms | <error class>
+| exit_changed)`, `proxy quality: <label> mark cleared`, `proxy quality move: moved <account> <from> ->
+<to> (<slow|rotating>)` (the sweep files it as info beside rebalance moves and `proxy_swaps` counts it),
+`proxy quality move: <label> nobody moved (<reason>)`. The Proxy-health digest's `proxy_speed` line adds
+` marked=<N>`: probed rows (bound plus the 12-row idle sample) whose proxy carries any mark.
+
 Not done, on purpose: no fail-back, no per-call rotation, no automatic replacement of a
 proxy that stays dead (replace its env entry; the sync rebinds its Creators).
 

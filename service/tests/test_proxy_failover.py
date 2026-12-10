@@ -13,7 +13,8 @@ import proxy_health  # noqa: E402
 import proxy_health_decide  # noqa: E402
 import proxy_probe  # noqa: E402
 from _proxy_health_fixtures import (  # noqa: E402
-    DOWN_PROBES, _Events, _Lines, _Watch, _advance, _bad, _fail, _herd_guard, _on, _pool, _spread_refusals)
+    DOWN_PROBES, _Events, _Lines, _Watch, _advance, _bad, _fail, _herd_guard, _on, _pool, _recently_bad,
+    _spread_refusals)
 
 D = len(DOWN_PROBES)
 
@@ -506,10 +507,6 @@ def _replay_turns(window: float = 1800.0, hours: float = 6.0, tick: float = 20.0
             longest = max(longest, sat)
             _advance(tick)
     return longest, path
-
-
-def _recently_bad(label: str, ago: float = 60.0) -> None:
-    proxy_health._state[label] = {**proxy_health_decide.blank(), "recovered_at": proxy_health._now() - ago}
 
 
 def _refusing_due(label: str) -> None:

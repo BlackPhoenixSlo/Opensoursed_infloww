@@ -13,7 +13,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 
-from sqlalchemy import select, tuple_, update
+from sqlalchemy import select, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 import automation_executor as ax
@@ -77,6 +77,7 @@ from . import pic_rating, wcfi_rate
 from . import wcfi_bot
 from . import _reply_shape
 from . import _welcome_pace
+from . import _turn_watch
 from ._wordfilter import (
     banned_hit_summary, load_banned_words,
 )
@@ -1948,27 +1949,16 @@ class _TurnLost(Exception):
 
 
 async def _turn_loss(t: _Turn) -> _TurnLoss | None:
-    key = tuple_(Message.created_at, Message.message_id)
-    async with get_session() as s:
-        rows = select(Message.message_id).where(
-            Message.account_id == t.cfg.account_id, Message.fan_id == t.c.fan_id,
-            Message.is_unsent.is_(False)).limit(1)
-        operator = rows.where(Message.direction == "out", Message.automation_kind.is_(None),
-                              Message.mass_run_id.is_(None))
-        if t.sent_ids:
-            operator = operator.where(Message.message_id.notin_(t.sent_ids))
-        if t.c.last_operator_key is not None:
-            operator = operator.where(key > t.c.last_operator_key)
-        inbound = rows.where(Message.direction == "in")
-        if t.c.last_in_key is not None:
-            inbound = inbound.where(key > t.c.last_in_key)
-            operator = operator.where(key > t.c.last_in_key)
-        operator_replied, fan_replied = (await s.execute(select(operator.exists(), inbound.exists()))).one()
-        if operator_replied:
-            return "operator_replied"
-        if t.cfg.rule_id is not None and not await job_queue.rule_is_live(s, t.cfg.rule_id):
-            return "rule_disabled"
-    if fan_replied:
+    ev = await _turn_watch.probe(t.cfg.account_id, t.c.fan_id, t.c.last_in_key, None, t.sent_ids,
+                                 operator_after=t.c.last_operator_key)
+    verdict = _turn_watch.decide("hold", ev, _turn_watch.WELCOME, 0)
+    if verdict == _turn_watch.YIELD:
+        return "operator_replied"
+    if t.cfg.rule_id is not None:
+        async with get_session() as s:
+            if not await job_queue.rule_is_live(s, t.cfg.rule_id):
+                return "rule_disabled"
+    if verdict == _turn_watch.REPLAN:
         return "double_text"
     return None
 
@@ -1985,32 +1975,9 @@ async def _turn_bump(t: _Turn) -> None:
 
 
 async def _hold_turn(t: _Turn, delay: float, quiet: float) -> None:
-    pending: asyncio.Task[_TurnLoss | None] | None = None
-    loss = None
-    next_poll = float("-inf")
-
-    def cut() -> bool:
-        nonlocal pending, loss, next_poll
-        if pending is not None:
-            if not pending.done():
-                return False
-            loss = pending.result()
-            pending = None
-            if loss is not None:
-                return True
-        now = time.monotonic()
-        if now >= next_poll:
-            next_poll = now + 2.0
-            pending = asyncio.create_task(_turn_loss(t))
-        return False
-
-    try:
-        await hold_with_typing(t.cfg.account_id, t.c.fan_id, quiet + delay,
-                               typing_indicator=t.cfg.typing_indicator, quiet_s=quiet, cut=cut)
-    finally:
-        if pending is not None:
-            pending.cancel()
-            await asyncio.gather(pending, return_exceptions=True)
+    loss = await _turn_watch.watch_hold(
+        hold_with_typing, t.cfg.account_id, t.c.fan_id, delay, quiet, check=lambda: _turn_loss(t),
+        typing_indicator=t.cfg.typing_indicator, clock=lambda: time.monotonic())
     if loss is not None:
         raise _TurnLost(loss)
 

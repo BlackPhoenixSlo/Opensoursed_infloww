@@ -1,6 +1,11 @@
 import { type VaultMedia } from "@/lib/relayTypes";
 import { resolveShareToken } from "@/lib/shareToken";
 
+export const MEDIA_PLACEHOLDER = `data:image/svg+xml,${encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><rect width="40" height="40" fill="#4b5058"/>'
+  + '<circle cx="27" cy="13" r="4" fill="#9aa0a8"/><path d="M5 33l11-13 7 8 4-4 8 9z" fill="#9aa0a8"/></svg>',
+)}`;
+
 // OF signs CDN urls for the account's egress IP (AWS:SourceIp /32), so the browser 403s; /img fetches via the account's client.
 export function proxyImage(
   url: string | null | undefined,

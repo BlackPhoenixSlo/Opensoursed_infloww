@@ -1,9 +1,11 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { ChevronRight } from "lucide-react";
+import { useId, useState, type ReactNode } from "react";
 
-import { FormBlock } from "@/components/automations/automationPage";
+import { FormBlock, ROW, SwitchRow } from "@/components/automations/automationPage";
 import { IfButton, IfInput, IfTextArea } from "@/components/ui/infloww";
+import { cn } from "@/lib/utils";
 
 import {
   EMPTY_OK_LISTS, isDefault, knobFieldId, wordingEdited, KIND_LABELS, LOCATION_LINES, QUESTION_LABELS,
@@ -14,9 +16,15 @@ import {
 const NUMBER = "w-24";
 const HINT = "text-[12px] text-muted";
 
-export function focusKnob(key: string) {
+export function focusKnob(key: string, retry = true) {
   const el = document.getElementById(knobFieldId(key));
   if (!el) return;
+  const closed = el.closest<HTMLElement>("[data-more-settings][hidden]");
+  if (closed) {
+    document.querySelector<HTMLElement>(`[aria-controls="${closed.id}"]`)?.click();
+    if (retry) requestAnimationFrame(() => focusKnob(key, false));
+    return;
+  }
   el.scrollIntoView?.({ behavior: "smooth", block: "center" });
   const target = el.matches("input, textarea, button") ? el : el.querySelector<HTMLElement>("input, textarea, button");
   target?.focus({ preventScroll: true });
@@ -52,8 +60,81 @@ function NumField({ k, label, hint, step, ...p }: Props & { k: NumKey; label: st
   );
 }
 
-export function FlowLimitFields(p: Props) {
-  return <NumField {...p} k="max_turns" label="Max replies" hint="our replies before it ends even if info is missing" />;
+function NumRow({ k, label, hint, ...p }: Props & { k: NumKey; label: string; hint: ReactNode }) {
+  const [lo, hi] = p.meta.limits[k];
+  return (
+    <div className={ROW}>
+      <div className="flex min-h-14 items-center justify-between gap-4 py-2">
+        <div className="min-w-0">
+          <div className="text-[14px] text-fg">{label}</div>
+          <div className="mt-0.5 text-[12px] text-muted">
+            {hint} ({lo} to {hi}, default {p.defaults[k]}) <Reset {...p} field={k} label={label} />
+          </div>
+        </div>
+        <IfInput id={knobFieldId(k)} type="number" aria-label={label} className={NUMBER} min={lo} max={hi} step={1}
+          value={p.d[k]} onChange={(e) => p.edit({ type: "num", k, v: e.target.value })} />
+      </div>
+    </div>
+  );
+}
+
+function KnobSwitch({ field, label, hint, checked, onChange, children, ...p }: Props & {
+  field: TuningField; label: string; hint: string; checked: boolean; onChange: (on: boolean) => void; children?: ReactNode;
+}) {
+  return (
+    <div id={knobFieldId(field)}>
+      <SwitchRow label={label} checked={checked} onChange={onChange}
+        hint={<>{hint} <Reset {...p} field={field} label={label} /></>}>
+        {children}
+      </SwitchRow>
+    </div>
+  );
+}
+
+export function ImportantSettings({ fromAutomation, ...p }: Props & { fromAutomation: string | null }) {
+  const { d, edit } = p;
+  return (
+    <FormBlock title="Important settings">
+      <div className={cn(ROW, "py-3")}>
+        <TextField {...p} k="welcome_line" label="Welcome message"
+          hint="the first bubble of the Test chat, like the welcome he replies to live" />
+        {fromAutomation && (
+          <p data-testid="welcome-source" className={cn(HINT, "mt-1")}>
+            The Welcome message automation is on with its own message, so the Test chat starts with its first one:
+            &quot;{fromAutomation}&quot;
+          </p>
+        )}
+      </div>
+      <KnobSwitch {...p} field="rate_pic" label="Rate his pic" hint="offer to rate his dick pic after the closing PPV"
+        checked={d.rate_pic} onChange={(on) => edit({ type: "rate_pic", on })}>
+        <NumField {...p} k="rate_discount_pct" label="Discount %" hint="off the closing PPV price, never under $3" />
+      </KnobSwitch>
+      <NumRow {...p} k="max_turns" label="Max replies" hint="our replies before it ends even if info is missing" />
+      <NumRow {...p} k="bot_opener_pct" label="Bot opener %"
+        hint="share of new fans whose first reply is the bot opener lines; 0 = off" />
+      <KnobSwitch {...p} field="gifs_on" label="GIFs" hint="reaction GIFs when Jev says one fits"
+        checked={d.gifs_on} onChange={(on) => edit({ type: "switch", k: "gifs_on", on })} />
+      <KnobSwitch {...p} field="emojis_on" label="Emojis" hint="off = emojis are removed from every reply"
+        checked={d.emojis_on} onChange={(on) => edit({ type: "switch", k: "emojis_on", on })} />
+      <KnobSwitch {...p} field="pace_on" label="Human timing" hint="waits and types like a person before each bubble"
+        checked={d.pace_on} onChange={(on) => edit({ type: "pace_on", on })} />
+    </FormBlock>
+  );
+}
+
+export function MoreSettings({ children }: { children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  return (
+    <>
+      <button type="button" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}
+        className="inline-flex items-center gap-1 text-[13px] text-accent hover:text-accent-hover">
+        <ChevronRight aria-hidden className={cn("h-3.5 w-3.5 transition-transform", open && "rotate-90")} />
+        {open ? "Show less" : "Show more settings"}
+      </button>
+      <div id={id} data-more-settings hidden={!open} className="space-y-8">{children}</div>
+    </>
+  );
 }
 
 export function QuestionsBlock(p: Props) {
@@ -167,12 +248,6 @@ export function PaceBlock(p: Props) {
   const max = p.meta.limits.think_max;
   return (
     <FormBlock title="Reply timing">
-      <label className="flex items-center gap-2 text-[14px] text-fg">
-        <input id={knobFieldId("pace_on")} type="checkbox" checked={d.pace_on} aria-label="Human timing"
-          onChange={(e) => edit({ type: "pace_on", on: e.target.checked })} />
-        <span>Human timing</span>
-        <Reset {...p} field="pace_on" label="human timing" />
-      </label>
       <p className={HINT}>
         The chat is marked seen right away. Before the first bubble it waits as long as reading his message plus
         thinking takes, minus the time the AI already spent, then types each bubble. If he texts again before a
@@ -202,26 +277,16 @@ export function PaceBlock(p: Props) {
   );
 }
 
-function SwitchPct({ k, pk, label, pctLabel, hint, ...p }: Props & {
-  k: SwitchKey; pk: PctKey; label: string; pctLabel: string; hint: string;
-}) {
+function PctField({ k, pk, pctLabel, hint, ...p }: Props & { k: SwitchKey; pk: PctKey; pctLabel: string; hint: string }) {
   const { d, edit } = p;
   return (
-    <div className="space-y-1">
-      <label className="flex items-center gap-2 text-[14px] text-fg">
-        <input id={knobFieldId(k)} type="checkbox" checked={d[k]} aria-label={label}
-          onChange={(e) => edit({ type: "switch", k, on: e.target.checked })} />
-        <span>{label}</span>
-        <Reset {...p} field={k} label={label} />
-      </label>
-      <label className="flex flex-wrap items-center gap-2 text-[14px] text-fg">
-        <span className={d[k] ? undefined : "text-muted"}>{pctLabel}</span>
-        <IfInput id={knobFieldId(pk)} type="number" aria-label={pctLabel} className={NUMBER} min={0} max={100} step={1}
-          placeholder="all" disabled={!d[k]} value={d[pk]} onChange={(e) => edit({ type: "pct", k: pk, v: e.target.value })} />
-        <span className={HINT}>{hint}</span>
-        <Reset {...p} field={pk} label={pctLabel} />
-      </label>
-    </div>
+    <label className="flex flex-wrap items-center gap-2 text-[14px] text-fg">
+      <span className={d[k] ? undefined : "text-muted"}>{pctLabel}</span>
+      <IfInput id={knobFieldId(pk)} type="number" aria-label={pctLabel} className={NUMBER} min={0} max={100} step={1}
+        placeholder="all" disabled={!d[k]} value={d[pk]} onChange={(e) => edit({ type: "pct", k: pk, v: e.target.value })} />
+      <span className={HINT}>{hint}</span>
+      <Reset {...p} field={pk} label={pctLabel} />
+    </label>
   );
 }
 
@@ -236,21 +301,6 @@ function TextField({ k, label, hint, ...p }: Props & { k: TextKey; label: string
       <IfTextArea id={knobFieldId(k)} rows={2} aria-label={label} value={p.d[k]} maxLength={p.meta.limits.text_max}
         onChange={(e) => p.edit({ type: "text", k, v: e.target.value })} />
     </div>
-  );
-}
-
-export function WelcomeLineBlock({ fromAutomation, ...p }: Props & { fromAutomation: string | null }) {
-  return (
-    <FormBlock title="Welcome message">
-      <TextField {...p} k="welcome_line" label="Welcome message"
-        hint="the first bubble of the Test chat, like the welcome he replies to live" />
-      {fromAutomation && (
-        <p data-testid="welcome-source" className={HINT}>
-          The Welcome message automation is on with its own message, so the Test chat starts with its first one:
-          &quot;{fromAutomation}&quot;
-        </p>
-      )}
-    </FormBlock>
   );
 }
 
@@ -272,13 +322,13 @@ function LadderField(p: Props) {
 export function GifEmojiBlock(p: Props) {
   return (
     <FormBlock title="GIFs and emojis">
-      <SwitchPct {...p} k="gifs_on" pk="gif_pct" label="GIFs" pctLabel="GIF %"
+      <PctField {...p} k="gifs_on" pk="gif_pct" pctLabel="GIF %"
         hint="Jev scores how well a reaction GIF fits each reply; the GIF ladder below decides when one goes out. GIF % = share of those that really send. Empty = all." />
       <LadderField {...p} />
       <NumField {...p} k="gif_only_pct" label="GIF-only %"
         hint="from GIF #2, share of ladder GIFs sent alone instead of after the text; 0 = off" />
       <p className={HINT}>Never on a rating step, the closing PPV, or when he is upset, sad or mid-sext.</p>
-      <SwitchPct {...p} k="emojis_on" pk="emoji_pct" label="Emojis" pctLabel="Emoji %"
+      <PctField {...p} k="emojis_on" pk="emoji_pct" pctLabel="Emoji %"
         hint="Share of replies that keep their emojis; the rest have them removed. Empty = all." />
       <p className={HINT}>The creator&apos;s account-wide sticker and strip-emoji settings still win: off there is off here.</p>
     </FormBlock>
@@ -286,15 +336,8 @@ export function GifEmojiBlock(p: Props) {
 }
 
 export function RatePicBlock(p: Props) {
-  const { d, edit } = p;
   return (
     <FormBlock title="Rate his pic">
-      <label className="flex items-center gap-2 text-[14px] text-fg">
-        <input id={knobFieldId("rate_pic")} type="checkbox" checked={d.rate_pic} aria-label="Rate his pic"
-          onChange={(e) => edit({ type: "rate_pic", on: e.target.checked })} />
-        <span>Offer to rate his dick pic after the closing PPV</span>
-        <Reset {...p} field="rate_pic" label="rate his pic" />
-      </label>
       <p className={HINT}>
         After the closing PPV he stays in this chat. If he buys, it ends. If he doesn&apos;t, it asks for a pic once.
         A pic is read by Qwen and checked by Jev: a dick pic gets a flattering rating, then the closing media again at
@@ -304,7 +347,6 @@ export function RatePicBlock(p: Props) {
       </p>
       <NumField {...p} k="rate_after_exchanges" label="Ask after"
         hint="his messages after the PPV without a buy; as many again after the ask with no pic ends it" />
-      <NumField {...p} k="rate_discount_pct" label="Discount %" hint="off the closing PPV price, never under $3" />
       <TextField {...p} k="rate_ask_line" label="Ask line" hint="sent as written" />
       <TextField {...p} k="rate_discount_caption" label="Discount caption" hint="{pct} becomes the real % off" />
       <TextField {...p} k="rate_unclear_line" label="Clearer-pic line" hint="sent once when the pic is too dark or blurry to rate" />
@@ -316,8 +358,6 @@ export function BotOpenerBlock(p: Props) {
   return (
     <LinesBlock {...p} list="bot_opener_lines" title="Bot opener" item="Bot opener line"
       hint="Sent as written, one bubble each, no rewrite, typos or emoji changes. A photo he sends after them is rated like in Rate his pic (no discount PPV); then the normal chat goes on.">
-      <NumField {...p} k="bot_opener_pct" label="Bot opener %"
-        hint="share of new fans whose first reply is these lines; the rest get the normal reply; 0 = off" />
       <p className={HINT}>
         Also sent, once, to any fan who asks if he's talking to a bot, AI or a real person, whatever the %. Off for everyone when the
         persona says never to admit being AI, or without the creator&apos;s Qwen and Jev keys. The results card

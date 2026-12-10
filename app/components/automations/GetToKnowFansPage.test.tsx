@@ -14,6 +14,7 @@ vi.mock("@/components/automations/automationPage", async (importOriginal) => ({
 }));
 
 import GetToKnowFansPage from "@/components/automations/GetToKnowFansPage";
+import { MEDIA_PLACEHOLDER } from "@/lib/mediaUrl";
 import { relay } from "@/lib/relay";
 import { makeTestQueryClient, renderWithProviders } from "@/test-utils";
 
@@ -209,6 +210,7 @@ describe("Welcome chat", () => {
     fireEvent.change(box, { target: { value: "im mike" } });
     fireEvent.keyDown(box, { key: "Enter" });
     expect(await screen.findByTestId("ppv")).toHaveTextContent("a lil gift");
+    expect(screen.getByTestId("ppv").querySelector('[data-media-id="11"] img')).toHaveAttribute("src", MEDIA_PLACEHOLDER);
     expect(screen.getByText("Chat ended — your team takes over")).toBeInTheDocument();
     expect(screen.queryByRole("textbox", { name: "Fan message" })).toBeNull();
     const second = relayPost.mock.calls.filter(([p]) => p === TURN)[1][1];
@@ -259,7 +261,12 @@ describe("Welcome chat", () => {
   it("settings: a question moved + turned off saves as tuning, and the graph loads from the account's Cell", async () => {
     serve("Name: Mia", true, true);
     renderWithProviders(<GetToKnowFansPage />, makeTestQueryClient());
-    fireEvent.click(await screen.findByRole("button", { name: "Move Job up" }));
+    const more = await screen.findByRole("button", { name: "Show more settings" });
+    expect(more).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("button", { name: "Move Job up" })).toBeNull();
+    fireEvent.click(more);
+    expect(more).toHaveAccessibleName("Show less");
+    fireEvent.click(screen.getByRole("button", { name: "Move Job up" }));
     fireEvent.click(screen.getByRole("checkbox", { name: "Ask Name" }));
     fireEvent.change(screen.getByRole("spinbutton", { name: "Temperature" }), { target: { value: "0.5" } });
     fireEvent.click(screen.getAllByRole("button", { name: "Save" })[0]);
@@ -273,7 +280,8 @@ describe("Welcome chat", () => {
   it("settings: reply timing off + a think range save as tuning", async () => {
     serve("Name: Mia", true, true);
     renderWithProviders(<GetToKnowFansPage />, makeTestQueryClient());
-    fireEvent.click(await screen.findByRole("checkbox", { name: "Human timing" }));
+    fireEvent.click(await screen.findByRole("switch", { name: "Human timing" }));
+    fireEvent.click(screen.getByRole("button", { name: "Show more settings" }));
     fireEvent.change(screen.getByRole("spinbutton", { name: "Complex (needs thought) think to" }), { target: { value: "20" } });
     fireEvent.change(screen.getByRole("spinbutton", { name: "Read speed" }), { target: { value: "300" } });
     fireEvent.click(screen.getAllByRole("button", { name: "Save" })[0]);
@@ -285,7 +293,8 @@ describe("Welcome chat", () => {
   it("settings: GIFs off + an emoji % save as tuning; the GIF % box greys out", async () => {
     serve("Name: Mia", true, true);
     renderWithProviders(<GetToKnowFansPage />, makeTestQueryClient());
-    fireEvent.click(await screen.findByRole("checkbox", { name: "GIFs" }));
+    fireEvent.click(await screen.findByRole("switch", { name: "GIFs" }));
+    fireEvent.click(screen.getByRole("button", { name: "Show more settings" }));
     expect(screen.getByRole("spinbutton", { name: "GIF %" })).toBeDisabled();
     fireEvent.change(screen.getByRole("spinbutton", { name: "Emoji %" }), { target: { value: "40" } });
     fireEvent.click(screen.getAllByRole("button", { name: "Save" })[0]);
@@ -355,6 +364,7 @@ describe("Welcome chat", () => {
     });
     renderWithProviders(<GetToKnowFansPage />, makeTestQueryClient());
     fireEvent.change(await screen.findByRole("spinbutton", { name: "Bot opener %" }), { target: { value: "30" } });
+    fireEvent.click(screen.getByRole("button", { name: "Show more settings" }));
     fireEvent.change(screen.getByRole("textbox", { name: "Bot opener line 2" }), { target: { value: "rate it pls" } });
     fireEvent.click(screen.getAllByRole("button", { name: "Save" })[0]);
     await waitFor(() => expect(relayPatch).toHaveBeenCalledTimes(1));

@@ -603,6 +603,36 @@ A chat holding only our mass messages and no fan reply; its deep history backfil
 _Avoid_: dead chat, cold chat, empty chat
 
 
+### Pool proxy speed
+
+**Pool proxy**:
+A `proxies.json` entry with `pool` set, filled from `INFLOWW_PROXIES`, that the Relay itself binds, fails over and rebalances Creators across; a custom proxy an operator set for one Creator is never moved (ADR-0030).
+_Avoid_: shared proxy, IPRoyal proxy (one provider of several)
+
+**Speed probe**:
+One timed download through a proxy (`service/speed_probe.py`, the one copy the Relay and the Proxy-health sweep both run), giving a Speed level, or an error or changed exit IP that says nothing about speed.
+_Avoid_: speed test, proxy check, verify (the reachability probe failover already runs)
+
+**Speed level**:
+A successful Speed probe's grade: `ok` (≥ 20 Mbit/s and ≤ 600 ms), `watch`, or `alert` (< 8 Mbit/s or > 1500 ms).
+_Avoid_: fast/slow on their own, healthy, good
+
+**Quality mark**:
+A Pool proxy's `quality` (`dead`, `rotating` or `slow`) plus `quality_since` in `proxies.json`, set by the Speed pass: `dead` on a transport or proxy error (an HTTP status from the speed endpoint is no evidence), `rotating` on a changed exit IP (within a probe or since the previous pass), `slow` on an `alert` Speed level; any clean probe clears it, a cut-short (`cap`) probe is no evidence. `dead` keeps the proxy out of attach and failover picks; `rotating` and `slow` send it to the back of every pick; the rebalance avoids all three (ADR-0098).
+_Avoid_: slow flag, bad (ADR-0030's confirmed outage), down, health
+
+**Speed pass**:
+One run of Speed probes over the Pool proxies holding Creators, the Quality-marked ones and a rotating few idle ones, inside the rebalance loop at most every `PROXY_SLOW_INTERVAL_S`.
+_Avoid_: speed sweep (the Proxy-health sweep is the 4-hourly job), speed tick, scan
+
+**Quality move**:
+Moving every Creator off a Pool proxy marked `rotating` or `slow` on two Speed passes in a row, through the failover move path, onto a Pool proxy that answers and probes `ok` (ADR-0098).
+_Avoid_: speed failover, Failover (Cell mode's), rebalance (ADR-0078's spread of stacked Creators)
+
+**Cross-Cell hold**:
+A Pool proxy entry another Relay on the same Box holds for any bound Creator, published in `PROXY_HOLDS_DIR` as a hashed key of the identity its Pool label hashes (scheme, user, host, port; never the password); picks prefer unheld proxies, so two Cells share one only when nothing unheld answers or two picks race within seconds (the nightly job then fixes it).
+_Avoid_: Cell hold (taken), collision (the nightly after-the-fact fix), lock
+
 ### Shared Creator freshness
 
 **Open-tab Creator**:

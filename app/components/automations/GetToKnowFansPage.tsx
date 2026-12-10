@@ -19,8 +19,8 @@ import { ClosingResults, OfferRows } from "@/components/automations/WelcomeOffer
 import { automationWelcome } from "@/components/automations/welcomeTestChat";
 import { WelcomeTestChat } from "@/components/automations/WelcomeTestChatWindow";
 import {
-  BotOpenerBlock, FlowLimitFields, focusKnob, GifEmojiBlock, PaceBlock, QuestionsBlock, RatePicBlock,
-  RatedBotLinesBlock, ReplyBlock, StyleBlocks, WelcomeLineBlock,
+  BotOpenerBlock, focusKnob, GifEmojiBlock, ImportantSettings, MoreSettings, PaceBlock, QuestionsBlock, RatePicBlock,
+  RatedBotLinesBlock, ReplyBlock, StyleBlocks,
 } from "@/components/automations/WelcomeTuningForm";
 import { useOptionalChatter } from "@/contexts/ChatterContext";
 import { useOptionalUser } from "@/contexts/UserContext";
@@ -158,7 +158,6 @@ function RuleSettings({ accountId, rule, meta, welcomeFrom }: {
           />
           <span className="text-[12px] text-muted">fan messages if his info is still not gathered</span>
         </label>
-        {tuningProps && <FlowLimitFields {...tuningProps} />}
 
         <div id={knobFieldId("closing_ppv")} className="space-y-2">
           <div className="text-[14px] text-fg">Closing PPV</div>
@@ -207,15 +206,17 @@ function RuleSettings({ accountId, rule, meta, welcomeFrom }: {
 
       {tuningProps && (
         <>
-          <WelcomeLineBlock {...tuningProps} fromAutomation={welcomeFrom} />
-          <QuestionsBlock {...tuningProps} />
-          <StyleBlocks {...tuningProps} />
-          <ReplyBlock {...tuningProps} />
-          <GifEmojiBlock {...tuningProps} />
-          <PaceBlock {...tuningProps} />
-          <RatePicBlock {...tuningProps} />
-          <BotOpenerBlock {...tuningProps} />
-          <RatedBotLinesBlock {...tuningProps} />
+          <ImportantSettings {...tuningProps} fromAutomation={welcomeFrom} />
+          <MoreSettings>
+            <QuestionsBlock {...tuningProps} />
+            <StyleBlocks {...tuningProps} />
+            <ReplyBlock {...tuningProps} />
+            <GifEmojiBlock {...tuningProps} />
+            <PaceBlock {...tuningProps} />
+            <RatePicBlock {...tuningProps} />
+            <BotOpenerBlock {...tuningProps} />
+            <RatedBotLinesBlock {...tuningProps} />
+          </MoreSettings>
         </>
       )}
 

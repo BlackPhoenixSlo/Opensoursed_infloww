@@ -19,6 +19,7 @@ import { PPV_BORDER, PPV_FILL, ppvPriceLabel } from "@/components/chat/PpvStatus
 import { MediaStrip } from "@/components/settings/MediaStrip";
 import { IfButton, IfTextArea } from "@/components/ui/infloww";
 import { JsonBlock } from "@/components/ui/JsonBlock";
+import { MEDIA_PLACEHOLDER } from "@/lib/mediaUrl";
 import { MP } from "@/lib/messagesPro";
 import { giphyUrl } from "@/lib/ofMedia";
 import { relay } from "@/lib/relay";
@@ -269,18 +270,23 @@ function TestChatHeader({ state, onName }: { state: WelcomeTestState; onName: (n
   );
 }
 
+function GifBubble({ gif, tag }: { gif: string; tag?: string }) {
+  const [failed, setFailed] = useState(false);
+  const src = failed ? MEDIA_PLACEHOLDER : giphyUrl(gif);
+  return (
+    <div className="flex justify-end">
+      <div data-testid="ai-gif" className={cn("block overflow-hidden", MP.ours.MessageList.gif, MP.ours.MessageList.gifWidthCompact)}>
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={src} alt={`GIF ${tag}`} loading="lazy" className="h-auto w-full object-cover"
+          onError={() => setFailed(true)} />
+      </div>
+    </div>
+  );
+}
+
 function ChatBubble({ bubble }: { bubble: Bubble }) {
   const fan = bubble.dir === "in";
-  if (bubble.gif) {
-    return (
-      <div className="flex justify-end">
-        <div data-testid="ai-gif" className={cn("block overflow-hidden", MP.ours.MessageList.gif, MP.ours.MessageList.gifWidthCompact)}>
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={giphyUrl(bubble.gif)} alt={`GIF ${bubble.tag}`} loading="lazy" className="h-auto w-full object-cover" />
-        </div>
-      </div>
-    );
-  }
+  if (bubble.gif) return <GifBubble gif={bubble.gif} tag={bubble.tag} />;
   return (
     <div className={cn("flex", fan ? "justify-start" : "justify-end")}>
       <div data-testid={fan ? "fan-bubble" : "ai-bubble"} className={cn(G.bubbleWidth, "whitespace-pre-wrap break-words",
@@ -295,13 +301,13 @@ function ChatBubble({ bubble }: { bubble: Bubble }) {
 }
 
 function ClosingBubble({ ppv, accountId, media }: { ppv: ClosingPpv; accountId: string; media: VaultMedia[] }) {
-  const strip = ppv.media_ids.map((id) => media.find((m) => m.id === id) ?? { id });
+  const strip = ppv.media_ids.length ? ppv.media_ids.map((id) => media.find((m) => m.id === id) ?? { id }) : [{ id: 0 }];
   return (
     <div className="flex justify-end">
       <div data-testid="ppv" className={cn("flex flex-col whitespace-pre-wrap break-words text-white", MP.messageList.ppv,
         PPV_BORDER, PPV_FILL)}>
         <span className={MP.messageList.ppvTitle}>{ppv.text}</span>
-        <MediaStrip media={strip} accountId={accountId} />
+        <MediaStrip media={strip} accountId={accountId} placeholder={MEDIA_PLACEHOLDER} />
         <div className={MP.messageList.paidTag}>{ppvPriceLabel(ppv.price_cents / 100)}</div>
       </div>
     </div>

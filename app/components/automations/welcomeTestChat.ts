@@ -102,7 +102,7 @@ export const FAN_TEXT_MAX = 2000;
 export const FAN_NAME_MAX = 60;
 
 export const initWelcomeTest = (): WelcomeTestState => ({
-  chatId: null, seq: 0, messages: [], fanState: {}, facts: {}, fanName: "Mike", nickname: "", turns: {}, fanMsgN: 0, cutoff: null, text: "",
+  chatId: null, seq: 0, messages: [], fanState: {}, facts: {}, fanName: "JerkKing6767", nickname: "", turns: {}, fanMsgN: 0, cutoff: null, text: "",
   inFlight: false, error: null, ended: null, rate: null, photo: null, turnPhoto: null, buying: false,
   bot: null, ratingJson: null, welcome: null, picking: 0,
 });

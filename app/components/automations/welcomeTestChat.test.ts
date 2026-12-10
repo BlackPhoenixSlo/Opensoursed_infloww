@@ -25,13 +25,13 @@ describe("welcomeTestReducer", () => {
   it("start opens a fresh chat in flight with no messages (the AI speaks first)", () => {
     const s = run(initWelcomeTest(), typed("x"), start);
     expect(s).toMatchObject({ chatId: "c1", messages: [], inFlight: true, text: "", seq: 1, ended: null });
-    expect(buildTurnPayload(s, "acc")).toEqual({ account_id: "acc", chat_id: "c1", messages: [], fan_state: {}, fan_name: "Mike" });
+    expect(buildTurnPayload(s, "acc")).toEqual({ account_id: "acc", chat_id: "c1", messages: [], fan_state: {}, fan_name: "JerkKing6767" });
   });
 
   it("start with a welcome asks the service to render it, the rendered line is our first bubble; his reply sends both", () => {
     const s0 = run(initWelcomeTest(), typed("x"), { type: "start", chatId: "c1", welcome: "  hey {name} " });
     expect(s0).toMatchObject({ chatId: "c1", messages: [], inFlight: true, text: "", seq: 1 });
-    expect(buildTurnPayload(s0, "acc")).toMatchObject({ messages: [], welcome: "hey {name}", fan_name: "Mike" });
+    expect(buildTurnPayload(s0, "acc")).toMatchObject({ messages: [], welcome: "hey {name}", fan_name: "JerkKing6767" });
     const s = run(s0, result(s0, reply(["hey Mike"], { fan_state: {} })));
     expect(s).toMatchObject({ messages: [{ dir: "out", text: "hey Mike" }], inFlight: false });
     expect(canSend(run(s, typed("hi")))).toBe(true);
@@ -433,7 +433,7 @@ describe("bot opener", () => {
 describe("fan card", () => {
   const named = (name: string): WelcomeTestAction => ({ type: "fan_name", name });
   it.each<[string, WelcomeTestAction[], string]>([
-    ["default", [], "Mike"],
+    ["default", [], "JerkKing6767"],
     ["edited before Start", [named("Dave")], "Dave"],
     ["capped", [named("x".repeat(99))], "x".repeat(FAN_NAME_MAX)],
     ["renamed mid-chat", [start, named("Dave")], "Dave"],
@@ -450,12 +450,12 @@ describe("fan card", () => {
     return run(s, result(s, reply(["hey"], { nickname: "✅Mike 25" })));
   };
   it.each<[string, () => WelcomeTestState, string]>([
-    ["OF name before Start", () => initWelcomeTest(), "Mike"],
+    ["OF name before Start", () => initWelcomeTest(), "JerkKing6767"],
     ["follows the typed OF name", () => run(initWelcomeTest(), named(" Dave ")), "Dave"],
     ["blank name", () => run(initWelcomeTest(), named("  ")), "Fan"],
     ["server nickname once a turn lands", nicked, "✅Mike 25"],
     ["rename drops the stale nickname", () => run(nicked(), named("Dave")), "Dave"],
-    ["New chat falls back to the OF name", () => run(nicked(), { type: "start", chatId: "c2" }), "Mike"],
+    ["New chat falls back to the OF name", () => run(nicked(), { type: "start", chatId: "c2" }), "JerkKing6767"],
   ])("chat title: %s", (_, make, want) => {
     expect(chatTitle(make())).toBe(want);
   });

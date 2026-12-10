@@ -573,7 +573,7 @@ def case_rebalance_moves_once_only_when_all_is_calm():
 def case_rebalance_env():
     env = proxy_health.REBALANCE_INTERVAL_ENV
     for raw, want in [(None, 600.0), ("", 600.0), ("0", 0.0), ("-1", 0.0), ("60", 600.0), ("900", 900.0),
-                      ("x", 600.0)]:
+                      ("x", 600.0), ("inf", 600.0), ("nan", 600.0), ("1e309", 600.0)]:
         os.environ.pop(env, None)
         if raw is not None:
             os.environ[env] = raw

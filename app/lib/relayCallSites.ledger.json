@@ -3,7 +3,7 @@
     "class": "cross",
     "why": "env-unset or one picked Creator; Cell mode with no Creator pages per Cell (cellReads.pagedAcrossCells)"
   },
-  "components/assistant/AssistantWidget.tsx file /admin/reports/run": {
+  "components/assistant/AssistantProvider.tsx file /admin/reports/run": {
     "class": "cross",
     "why": "report export spans the picked Creators"
   },
