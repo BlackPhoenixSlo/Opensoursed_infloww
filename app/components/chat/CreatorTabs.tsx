@@ -2,7 +2,7 @@
 
 
 import { useCallback, useLayoutEffect, useRef, useState, type HTMLAttributes, type RefObject } from "react";
-import { ArrowUpDown, EyeOff, Plus, UserX } from "lucide-react";
+import { ArrowUpDown, EyeOff, UserX } from "lucide-react";
 
 import { CreatorPlatformBadge } from "@/components/shell/PlatformSwitcher";
 import { MissingCells } from "@/components/ui/MissingCells";
@@ -20,6 +20,7 @@ import type { LiveMark } from "./dataAge";
 import { MENU, MENU_ITEM } from "./MenuParts";
 import { OpenInNewWindowMenu } from "./OpenInNewWindowMenu";
 import { amberTitle, type AmberCircle } from "./amberCircle";
+import { CreatorList, MarkDot } from "./CreatorList";
 import { circleTitle, type RedCircle } from "./redCircle";
 import { OweMiniBadge, UnreadMiniBadge } from "./UnreadMiniBadge";
 import { useCreatorTabs, useShownCreatorTabs, type CreatorSort, type CreatorTabsStore } from "./useCreatorTabs";
@@ -52,15 +53,6 @@ function useMoreToRight(count: number) {
 
 function creatorWindowHref(accountId: string): string {
   return `/messages-pro?account=${encodeURIComponent(accountId)}`;
-}
-
-function MarkDot({ mark }: { mark: LiveMark }) {
-  return (
-    <span
-      data-live-mark={mark.kind}
-      className={cn(O.liveMark, "ring-[var(--inf-tab,var(--color-panel))]", mark.kind === "dead" ? "bg-err" : "bg-warn")}
-    />
-  );
 }
 
 function MarkWords({ mark }: { mark: LiveMark | null }) {
@@ -121,7 +113,6 @@ export function CreatorTabs({ twoRows }: { twoRows: boolean }) {
     <>
       {missing?.length > 0 && <MissingCells cells={missing} />}
       <div data-testid="mp-tab-tools" className={cn("self-center flex items-center", twoRows && O.tabToolsStacked)}>
-        <AddCreator open={open} closed={store.closed} addRef={addRef} onPick={reopenTab} />
         <SortTabs sort={sort} onSort={setSort} />
       </div>
       <div ref={strip.ref} role="tablist" aria-label="Creator tabs" data-density={density} data-rows={rows}
@@ -173,6 +164,14 @@ export function CreatorTabs({ twoRows }: { twoRows: boolean }) {
           );
         })}
       </div>
+      <CreatorList
+        rows={[
+          ...open.map((account) => ({ account, opened: true, circle: circles[account.id], amber: ambers[account.id] })),
+          ...store.closed.map((account) => ({ account, opened: false, circle: circles[account.id], amber: ambers[account.id] })),
+        ]}
+        addRef={addRef}
+        onPick={reopenTab}
+      />
       {ready && open.length === 0 && (
         <span className={cn(G.empty, "whitespace-nowrap text-fg-dim")}>
           {store.closed.length > 0
@@ -292,66 +291,6 @@ function CreatorTab({
         {!active && <span aria-hidden className={cn(G.sep, "absolute bg-[var(--inf-rule,var(--color-border))]")} />}
       </div>
     </OpenInNewWindowMenu>
-  );
-}
-
-function AddCreator({
-  open, closed, addRef, onPick,
-}: {
-  open: AccountMeta[];
-  closed: CreatorTabsStore["closed"];
-  addRef: RefObject<HTMLButtonElement | null>;
-  onPick: (accountId: string) => void;
-}) {
-  const { open: menuOpen, setOpen, ref, triggerProps, menuProps } = useFanListMenu<HTMLDivElement>();
-  const rows = [
-    ...open.map((account) => ({ account, meta: "open" })),
-    ...closed.map((account) => ({ account, meta: "add" })),
-  ];
-  return (
-    <div ref={ref} className="relative self-center flex-none">
-      <button
-        ref={addRef}
-        type="button"
-        {...triggerProps}
-        aria-label="Add a Creator"
-        title="Add a Creator"
-        className={cn(MP.windowHeader.addCreator, "grid place-items-center text-fg-dim hover:text-fg hover:bg-bg-elev-1")}
-      >
-        <Plus aria-hidden className={MP.windowHeader.addCreatorIcon} />
-      </button>
-      {menuOpen && (
-        <section
-          {...menuProps}
-          aria-label="Creator picker"
-          className={cn(MENU, O.pickerPlace)}
-        >
-          <div className={cn(MP.menu.head, "uppercase text-fg-dim")}>Creators on this relay ({rows.length})</div>
-          {rows.map(({ account, meta }) => (
-            <PickerRow key={account.id} account={account} meta={meta} onPick={() => { setOpen(false); onPick(account.id); }} />
-          ))}
-        </section>
-      )}
-    </div>
-  );
-}
-
-function PickerRow({ account, meta, onPick }: { account: AccountMeta; meta: string; onPick: () => void }) {
-  const mark = useLiveMark(account);
-  return (
-    <button type="button" onClick={onPick} title={mark?.title} className={MENU_ITEM}>
-      <span aria-hidden className="relative flex flex-none">
-        <span className={cn(MP.menu.avatar, "overflow-hidden flex-none")}>
-          <AccountAvatarPicture account={account} letters={2} initialClassName="" />
-        </span>
-        {mark && <MarkDot mark={mark} />}
-      </span>
-      <span className="min-w-0 truncate">{account.nickname || account.id}</span>
-      <CreatorPlatformBadge account={account} always />
-      {" "}
-      <span className={cn(MP.menu.meta, "ml-auto flex-none text-fg-dim")}>{meta}</span>
-      <MarkWords mark={mark} />
-    </button>
   );
 }
 

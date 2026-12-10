@@ -4,40 +4,14 @@ import { useEffect, useState, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
 
 import { lazyModule, useLazyModule } from "@/lib/lazyModule";
-import { DownloadCtx, VAULT_PRO_PATH, type VaultDownload } from "./vaultDownloadContext";
+import { DownloadCtx, initialDownloadState, VAULT_PRO_PATH, type VaultDownload } from "./vaultDownloadContext";
 
 const panelMod = lazyModule(() => import("./VaultDownloadPanel"));
 
 const NOOP = () => {};
 
 const IDLE_DOWNLOAD: VaultDownload = {
-  state: {
-    phase: "idle",
-    mode: null,
-    label: "",
-    accountId: "",
-    creator: "",
-    folder: null,
-    savedAt: null,
-    items: [],
-    directAllowed: true,
-    directStrikes: 0,
-    sink: "folder",
-    batches: [],
-    links: "none",
-    runError: "",
-    note: "",
-    picking: false,
-    pickFor: "",
-    claim: 0,
-    attempt: 0,
-    jobId: 0,
-    retryOf: null,
-    seq: 0,
-    jobs: [],
-    paused: false,
-    finished: [],
-  },
+  state: initialDownloadState,
   sink: null,
   start: async () => false,
   cancel: NOOP,

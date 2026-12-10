@@ -15,6 +15,7 @@ vi.mock("@/lib/relay", async (orig) =>
 vi.mock("@/lib/perfLog");
 vi.mock("@/lib/events", async () => (await import("./composerTestHarness")).mockEventsModule());
 vi.mock("@/hooks/useDeferredMount", () => ({ useDeferredMount: () => true }));
+vi.mock("@/hooks/useHeldFor", () => ({ useHeldFor: (active: boolean) => active }));
 vi.mock("@/contexts/ScopeContext", () => ({
   useScope: () => ({ scope, setScope: vi.fn(), accountId: scope.kind === "model" ? scope.accountId : null, eventScope: "all" }),
 }));

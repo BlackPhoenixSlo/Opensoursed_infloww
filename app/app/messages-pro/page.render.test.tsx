@@ -314,7 +314,7 @@ describe("the Messages Pro page", () => {
     await userEvent.click(screen.getByRole("button", { name: "Scope to Other Creator" }));
     expect(threadText()).toBeNull();
   });
-  it("Home, Add a Creator, the Creator tabs, SFW, Online Fans and Notifications, in document order on the index route and the Deep link route; Home links to the inbox root, not the app; no roster", async () => {
+  it("Home, the Creator tabs, Add a Creator, SFW, Online Fans and Notifications, in document order on the index route and the Deep link route; Home links to the inbox root, not the app; no roster", async () => {
     window.localStorage.setItem("chatterly:scope", `model:${ACCOUNT_ID}`);
 
     async function expectChromeInOrder(scoped: string) {
@@ -326,9 +326,9 @@ describe("the Messages Pro page", () => {
       const other = header.getByRole("tab", { name: "Other Creator 5 unread" });
       expect(header.getAllByRole("tab")).toEqual([test, other]);
       expectDomOrder([
-        header.getByRole("button", { name: "Add a Creator" }),
         test,
         other,
+        header.getByRole("button", { name: "Add a Creator" }),
         header.getByRole("switch", { name: "SFW" }),
         home,
         screen.getByRole("button", { name: "Online Fans" }),

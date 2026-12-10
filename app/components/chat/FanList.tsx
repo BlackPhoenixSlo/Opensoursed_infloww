@@ -44,6 +44,7 @@ import { useBlurMode } from "@/hooks/useBlurMode";
 import { useCompactMedia } from "@/hooks/useCompactMedia";
 import { useChatSortMode } from "@/hooks/useChatSortMode";
 import { useDeferredMount } from "@/hooks/useDeferredMount";
+import { useHeldFor } from "@/hooks/useHeldFor";
 import { useFanActivity } from "@/hooks/useLastPurchases";
 import { pinnable, useAllChatFolders, useChatFolders } from "@/hooks/useChatFolders";
 import { useAccountPlatform } from "@/hooks/useCan";
@@ -755,8 +756,11 @@ export function FanList({
   // Rows stay on screen: a refused deep page or a busy OnlyFans is a line under them, not the error banner.
   const scopePlatform = scopePlatforms.length === 1 ? scopePlatforms[0] : null;
   const softError = q.isError && rows.length > 0 && (isDeepRefused(q.error) || isRateLimited(q.error));
+  // A no-data refetch resets isError to false, so hold on the last settled outcome or each retry restarts the 2 s wait.
+  const errorHeld = useHeldFor(q.errorUpdatedAt > q.dataUpdatedAt && !softError, 2000);
+  const groupsFailHeld = useHeldFor(inbox.failed.size > 0, 2000);
   const listState = inboxListState({
-    rows: rows.length, isError: q.isError, unknownAccount: q.unknownAccount, gated: q.gated,
+    rows: rows.length, isError: q.isError, errorHeld, groupsFailHeld, unknownAccount: q.unknownAccount, gated: q.gated,
     fetched: q.isFetched, fetching: q.isFetching, fetchedLive: q.fetchedLive, fromSeed: isFromSeed,
     groupFilling, groupsFailed: inbox.failed.size, groupsPending: inbox.pending.size,
     waits: { grey: greyCreators.length, loading: loadingCreators.length, cellDown: cellDownIds.length },
@@ -843,13 +847,13 @@ export function FanList({
           q.isFetching && q.isPlaceholderData && "opacity-60",
         )}
       >
-        {q.isError && !softError && (
-          <div className="p-4 text-xs text-err">
+        {errorHeld && q.isError && !softError && (
+          <div className="p-4 text-xs text-warn">
             {describeLoadError(q.error as Error, { platform: scopePlatform })}
           </div>
         )}
-        {inbox.failed.size > 0 && (
-          <p role="alert" className="p-4 text-xs text-err">Could not load inbox groups for {inbox.failed.size} {inbox.failed.size === 1 ? "model" : "models"}.</p>
+        {groupsFailHeld && (
+          <p role="alert" className="p-4 text-xs text-warn">Could not load inbox groups for {inbox.failed.size} {inbox.failed.size === 1 ? "model" : "models"}.</p>
         )}
         <CellDownNote className="mx-4 my-2" />
         <PerfNotice className="mx-4 my-2" />

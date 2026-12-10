@@ -20,7 +20,7 @@ import {
 import {
   batchLabel, canRetry, countText, holdsFiles, initialDownloadState, isBusy, outcomeParts, panelTitle, progressText,
   queues, readyBatch, retryable, summarize, unsaved, vaultDownloadReducer,
-  type Action, type DlJobArgs, type DlSink, type DlState,
+  type Action, type DlJobArgs,
 } from "@/components/vault/vaultDownloadReducer";
 
 const noSubscribe = () => () => {};

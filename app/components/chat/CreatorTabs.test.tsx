@@ -215,7 +215,7 @@ describe("CreatorTabs", () => {
 
     expect(strip().getAllByRole("tab")).toEqual([zed, amy, max]);
     expectDomOrder([zed, amy, max]);
-    expectDomOrder([screen.getByRole("button", { name: "Add a Creator" }), screen.getByRole("button", { name: "Sort creator tabs" }), zed]);
+    expectDomOrder([screen.getByRole("button", { name: "Sort creator tabs" }), zed, amy, max, screen.getByRole("button", { name: "Add a Creator" })]);
     expect(strip().queryByRole("tab", { name: /Nia Creator/ })).toBeNull();
     // The avatar falls back to the Creator's first two letters, as the Clone's.
     expect(within(zed).getByText("ZE")).toBeInTheDocument();
@@ -435,7 +435,7 @@ describe("CreatorTabs", () => {
     expect(strip().queryAllByRole("tab")).toHaveLength(0);
   });
 
-  it("\"+ Add a Creator\" lists each Creator as open or add; picking a closed one reopens it in place and activates it", async () => {
+  it("\"+ Add a Creator\" opens the Creator list, A–Z, open ones tagged Opened; picking a closed one reopens it in place and activates it", async () => {
     renderStrip();
     await screen.findByRole("tab", { name: "Zed Creator 3 unread" });
     await userEvent.click(closeButton("Amy Creator"));
@@ -443,15 +443,16 @@ describe("CreatorTabs", () => {
 
     await userEvent.click(addCreator());
     const rows = within(picker()!).getAllByRole("button");
-    // Every session-bearing Creator, Nia (no session) left out.
-    expect(rows.map((r) => r.textContent)).toEqual([
-      "ZEZed Creator open",
-      "MAMax Creator open",
-      "AMAmy Creator add",
+    // Every session-bearing Creator, Nia (no session) left out; closed Amy keeps her unread badge.
+    expect(rows.map((r) => [r.textContent?.match(/[A-Z][a-z]+ Creator/)?.[0], within(r).queryByText("Opened") !== null])).toEqual([
+      ["Amy Creator", false],
+      ["Max Creator", true],
+      ["Zed Creator", true],
     ]);
-    expect(within(rows[2]).getByText("add")).toBeInTheDocument();
+    expect(rows[0]).toHaveTextContent("9+");
+    expect(screen.getByRole("button", { name: "Creator list" })).toHaveAttribute("aria-expanded", "true");
 
-    await userEvent.click(within(picker()!).getByRole("button", { name: "Amy Creator add" }));
+    await userEvent.click(rows[0]);
     expect(picker()).toBeNull();
     // Back in the relay's position, between Zed and Max, and active.
     const tabs = strip().getAllByRole("tab");
@@ -474,7 +475,7 @@ describe("CreatorTabs", () => {
     await userEvent.click(addCreator());
     expect(picker()).not.toBeNull();
     // A press inside it leaves it open.
-    fireEvent.pointerDown(within(picker()!).getByText("Creators on this relay (3)"));
+    fireEvent.pointerDown(within(picker()!).getByText("My Creator list"));
     expect(picker()).not.toBeNull();
     await userEvent.keyboard("{Escape}");
     expect(picker()).toBeNull();
@@ -483,6 +484,21 @@ describe("CreatorTabs", () => {
     expect(picker()).not.toBeNull();
     fireEvent.pointerDown(document.body);
     expect(picker()).toBeNull();
+
+    await userEvent.click(addCreator());
+    await userEvent.click(screen.getByRole("button", { name: "Close Creator list" }));
+    expect(picker()).toBeNull();
+  });
+
+  it("the Creator list search filters by name and says when nothing matches", async () => {
+    renderStrip();
+    await screen.findByRole("tab", { name: "Zed Creator 3 unread" });
+    await userEvent.click(addCreator());
+    await userEvent.type(screen.getByRole("searchbox", { name: "Search by Creator name" }), "ZE");
+    expect(within(picker()!).getAllByRole("button").map((r) => r.textContent?.match(/[A-Z][a-z]+ Creator/)?.[0])).toEqual(["Zed Creator"]);
+    await userEvent.type(screen.getByRole("searchbox", { name: "Search by Creator name" }), "x");
+    expect(within(picker()!).queryAllByRole("button")).toHaveLength(0);
+    expect(within(picker()!).getByText("No Creator matches “ZEx”")).toBeInTheDocument();
   });
 
   /* ── remembered per Employee (ticket 68) ───────────────────────────── */
@@ -716,7 +732,7 @@ describe("CreatorTabs", () => {
     expect(stored(tabsKey(EMP_A.id))).toEqual({ order: [MAX, AMY, ZED], closed: [AMY] });
 
     await userEvent.click(addCreator());
-    await userEvent.click(within(picker()!).getByRole("button", { name: "Amy Creator add" }));
+    await userEvent.click(within(picker()!).getByRole("button", { name: /^Amy Creator/ }));
     expect(tabNames()).toEqual(["Max Creator", "Amy Creator", "Zed Creator"]);
   });
 
@@ -845,13 +861,14 @@ describe("CreatorTabs: the live mark", () => {
     await screen.findByRole("tab", { name: "Zed Creator 3 unread no live connection" });
     await userEvent.click(screen.getByRole("button", { name: "Add a Creator" }));
     const picker = within(screen.getByRole("region", { name: "Creator picker" }));
-    const z = picker.getByRole("button", { name: "Zed Creator open no live connection" });
+    const z = picker.getByRole("button", { name: /^Zed Creator.* Opened no live connection$/ });
     expect(mark(z)).toBe("down");
     expect(z).toHaveAttribute("title", DOWN_3);
-    const a = picker.getByRole("button", { name: "Amy Creator add disconnected" });
+    const a = picker.getByRole("button", { name: /^Amy Creator.* disconnected$/ });
+    expect(within(a).queryByText("Opened")).toBeNull();
     expect(mark(a)).toBe("dead");
     expect(a).toHaveAttribute("title", "Disconnected");
-    const m = picker.getByRole("button", { name: "Max Creator open" });
+    const m = picker.getByRole("button", { name: /^Max Creator.* Opened$/ });
     expect(mark(m)).toBeNull();
     expect(m).not.toHaveAttribute("title");
   });

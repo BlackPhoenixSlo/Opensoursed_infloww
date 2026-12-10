@@ -23,6 +23,7 @@ vi.mock("@/lib/relay", async (orig) =>
 vi.mock("@/lib/perfLog");
 vi.mock("@/lib/events", async () => (await import("./composerTestHarness")).mockEventsModule());
 vi.mock("@/hooks/useDeferredMount", () => ({ useDeferredMount: () => true }));
+vi.mock("@/hooks/useHeldFor", () => ({ useHeldFor: (active: boolean) => active }));
 const rowRenders = vi.hoisted(() => new Map<string, number>());
 vi.mock("@/lib/chatDrafts", async (orig) => {
   const real = await orig<typeof import("@/lib/chatDrafts")>();

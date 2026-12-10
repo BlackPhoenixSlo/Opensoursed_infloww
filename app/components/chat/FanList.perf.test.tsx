@@ -21,6 +21,7 @@ vi.mock("@/lib/relay", async (orig) =>
 vi.mock("@/lib/perfLog");
 vi.mock("@/lib/events", async () => (await import("./composerTestHarness")).mockEventsModule());
 const deferral = vi.hoisted(() => ({ ready: true, real: false }));
+vi.mock("@/hooks/useHeldFor", () => ({ useHeldFor: (active: boolean) => active }));
 vi.mock("@/hooks/useDeferredMount", async (orig) => {
   const actual = await orig<typeof import("@/hooks/useDeferredMount")>();
   return { useDeferredMount: (ms?: number, floorMs?: number) => deferral.real ? actual.useDeferredMount(ms, floorMs) : deferral.ready };
