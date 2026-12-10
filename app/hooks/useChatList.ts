@@ -140,11 +140,11 @@ export function listPaintKey(
   return `chat.list:${scopeKey}:${filter ?? ""}:${listId ?? ""}:${query ?? ""}`;
 }
 
-type ScannedChatsResponse = OFChatsResp & { scanned?: number; split_version?: string };
+type ScannedChatsResponse = OFChatsResp & { scanned?: number; split_version?: string; localChecked?: true };
 
 function readChatPage(resp: ScannedChatsResponse, accountId: string, qc: QueryClient, roster: RosterSourceLike) {
   const rows = normalizeChats(resp, accountId);
-  void enrichWithUsers(rows, accountId, qc, roster).catch(() => {});
+  void enrichWithUsers(rows, accountId, qc, roster, !!resp.localChecked).catch(() => {});
   return { rows, hasMore: !!resp.hasMore, scanned: resp.scanned ?? rows.length, splitVersion: resp.split_version };
 }
 

@@ -630,7 +630,7 @@ Moving every Creator off a Pool proxy marked `rotating` or `slow` on two Speed p
 _Avoid_: speed failover, Failover (Cell mode's), rebalance (ADR-0078's spread of stacked Creators)
 
 **Cross-Cell hold**:
-A Pool proxy entry another Relay on the same Box holds for any bound Creator, published in `PROXY_HOLDS_DIR` as a hashed key of the identity its Pool label hashes (scheme, user, host, port; never the password); picks prefer unheld proxies, so two Cells share one only when nothing unheld answers or two picks race within seconds (the nightly job then fixes it).
+Planned (docs/spec/phase-02-cross-cell-holds.md), not shipped: a Pool proxy entry another Relay on the same Box holds for any bound Creator, published in `PROXY_HOLDS_DIR` as a hashed key of the identity its Pool label hashes (scheme, user, host, port; never the password); picks prefer unheld proxies, so two Cells share one only when nothing unheld answers or two picks race within seconds (the nightly job then fixes it).
 _Avoid_: Cell hold (taken), collision (the nightly after-the-fact fix), lock
 
 ### Shared Creator freshness

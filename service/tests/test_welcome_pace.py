@@ -470,7 +470,7 @@ async def case_unresolvable_sticker_counts_one_attempt():
     aid, fid = "pace_unresolved_sticker", 8124
     await _seed(aid, fid, [("in", "good night babe")])
     of = FakeOF()
-    with _seams("STICKER: sleepy", _info()), patch.object(wc, "_turn_gif_mode", return_value=("solo", "test")), \
+    with _seams("STICKER: sleepy", _info()), patch.object(wc, "_turn_gif_mode", return_value=("force", "test")), \
             patch.object(wc.cat_stickers, "pick_gif", return_value=None):
         out = await _turn(aid, fid, of)
     assert out.kind == "sticker_failed" and not of.sent

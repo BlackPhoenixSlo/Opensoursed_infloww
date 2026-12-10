@@ -18,6 +18,7 @@ CAP_S = 60
 WATCH_MBIT, WATCH_MS = 20, 600
 ALERT_MBIT, ALERT_MS = 8, 1500
 QUALITY_KINDS = ("dead", "rotating", "slow")
+SOFT_KINDS = ("rotating", "slow")
 
 
 class HttpStatus(Exception):
@@ -108,26 +109,26 @@ def quality(result: dict, prev_exit: str | None = None) -> str | None:
     return "slow" if level(result) == "alert" else "clean"
 
 
-def _is_free(p: dict, ids_on) -> bool:
+def is_free(p: dict, ids_on) -> bool:
     return bool(p.get("pool")) and not ids_on(p) and not p.get("user_id") and not p.get("assigned_session")
 
 
 def free_pool(entries: list[dict], ids_on) -> list[dict]:
-    free = [p for p in entries if _is_free(p, ids_on)]
+    free = [p for p in entries if is_free(p, ids_on)]
     return random.Random(FREE_SEED).sample(free, min(FREE_SAMPLE, len(free)))
 
 
 def pool_counts(entries: list[dict], ids_on) -> dict:
     bound = sum(bool(ids_on(p)) for p in entries)
-    free = sum(_is_free(p, ids_on) for p in entries)
+    free = sum(is_free(p, ids_on) for p in entries)
     return {"total": len(entries), "bound": bound, "free": free, "other": len(entries) - bound - free}
 
 
-def probe_many(jobs: list, probe, *, workers: int, cap_s: float) -> list[dict]:
-    deadline = time.monotonic() + cap_s
+def probe_many(jobs: list, probe, *, workers: int, cap_s: float, clock=time.monotonic) -> list[dict]:
+    deadline = clock() + cap_s
     ex = ThreadPoolExecutor(workers)
     futs = [ex.submit(probe, job, deadline) for job in jobs]
-    wait(futs, timeout=max(0.0, deadline - time.monotonic()) + 1)
+    wait(futs, timeout=max(0.0, deadline - clock()) + 1)
     ex.shutdown(wait=False, cancel_futures=True)
     return [f.result() if f.done() and not f.cancelled() and f.exception() is None else {"error": "cap", "bytes": 0}
             for f in futs]

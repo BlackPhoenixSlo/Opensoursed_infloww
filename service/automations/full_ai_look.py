@@ -5,16 +5,17 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any, Awaitable, Callable
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 import run_slot
-from automations import full_ai_owned, full_ai_owner, full_ai_owner_io, full_ai_settle
+from automations import _turn_watch, full_ai_owned, full_ai_owner, full_ai_owner_io, full_ai_settle
 from db.engine import get_session
 from db.models import AiDecision, Message
 
 log = logging.getLogger("of-relay.automation.full_ai_live")
 
 MODE = "live"
+KIND = "full_ai_chat"
 
 
 @dataclass(frozen=True)
@@ -63,12 +64,48 @@ def overtaken(look: Look) -> str | None:
     return "overtaken" if look.sent == 0 and newest is not None and tuple(newest) > tuple(look.anchor) else None
 
 
+def kind(bubble: dict) -> str:
+    return "ppv" if "ppv" in bubble else "gif" if "gif" in bubble else "text"
+
+
+def _ours(look: Look) -> list[int]:
+    return [int(p["message_id"]) for p in ((look.row or {}).get("reply_json") or {}).get("parts") or ()
+            if isinstance(p, dict) and p.get("message_id")]
+
+
+async def _burst(look: Look) -> _turn_watch.Events | None:
+    if look.sent == 0:
+        return None
+    ids = _ours(look)
+    began = None
+    if ids:
+        async with get_session() as s:
+            began = (await s.execute(select(func.min(Message.created_at)).where(
+                Message.account_id == look.account_id, Message.fan_id == look.fan_id,
+                Message.message_id.in_(ids)))).scalar_one_or_none()
+    return await _turn_watch.probe(look.account_id, look.fan_id, look.anchor, KIND, ids,
+                                   purchase_after=began or look.anchor[0])
+
+
+# Owner: after he speaks mid-burst only text bubbles go; a tip or purchase stops the burst.
+def mid_burst(look: Look) -> str | None:
+    ev = look.facts.get("mid_burst")
+    if ev is None:
+        return None
+    newest = look.facts.get("overtaken")
+    spoke = ev.fan_count or (newest is not None and tuple(newest) > tuple(look.anchor))
+    verdict = _turn_watch.decide("burst", replace(ev, fan_count=int(spoke), operator=False), _turn_watch.FULL_AI, 0)
+    if verdict == _turn_watch.REPLAN:
+        return "fan_money" if ev.fan_money else "purchased"
+    if verdict == _turn_watch.FINISH and kind(look.bubble or {}) != "text":
+        return "fan_spoke"
+    return None
+
+
 async def _owner(look: Look) -> full_ai_owner.OwnerFacts:
-    read = look.of_read and look.client is not None and (look.sent == 0 or "ppv" in (look.bubble or {}))
-    ours = {int(p["message_id"]) for p in ((look.row or {}).get("reply_json") or {}).get("parts") or ()
-            if isinstance(p, dict) and p.get("message_id")}
+    read = look.of_read and look.client is not None and (look.sent == 0 or kind(look.bubble or {}) != "text")
     return await full_ai_owner_io.load(look.account_id, look.fan_id, look.anchor[0], client=look.client,
-                                       live_read=read, ours=ours, cached=not look.of_read)
+                                       live_read=read, ours=set(_ours(look)), cached=not look.of_read)
 
 
 def _owned_by(look: Look, mine) -> str | None:
@@ -120,6 +157,7 @@ LAST_LOOK: list[tuple[str, Loader | None, Check]] = [
     ("human_yield", None, human_yield),
     ("overtaken", _newest_inbound, overtaken),
     ("offer_valid", _offer_facts, offer_valid),
+    ("mid_burst", _burst, mid_burst),
 ]
 
 

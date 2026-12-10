@@ -352,11 +352,11 @@ async def _run(body: TestTurn) -> dict[str, Any]:
         text_times = iter(turn["pace"]["typing_s"])
         gif_delay = turn["gif"]["delay_s"] or 0
         out["typing_s"] = [next(text_times, 0) if isinstance(p, str) else gif_delay for p in parts]
-    elif parts and (body.messages or not body.welcome):
+    elif parts:
         wpm = await load_typing_wpm(body.account_id)
         out["typing_s"] = [round(typing_delay_seconds(p, wpm), 2) if isinstance(p, str) else 0.0 for p in parts]
     else:
-        out["typing_s"] = [0.0] * len(parts)
+        out["typing_s"] = []
     return out
 
 

@@ -15,15 +15,16 @@ vi.mock("@/lib/events", () => ({
 }));
 vi.mock("@/lib/perfLog", () => ({
   perfOpId: () => "op",
-  perfLog: () => {},
-  perfDelivered: () => {},
-  perfError: () => {},
+  perfLog: vi.fn(),
+  perfDelivered: vi.fn(),
+  perfError: vi.fn(),
   perfPaintPending: () => {},
   perfPaintOnce: () => {},
 }));
 
 import { relay } from "@/lib/relay";
 const relayGet = relay.get as unknown as Mock;
+import { perfDelivered, perfError, perfLog } from "@/lib/perfLog";
 
 const ACCT = "acct1";
 const FAN = 42;
@@ -58,6 +59,9 @@ const heldUntilAborted = (signal?: AbortSignal) => new Promise((_r, reject) => {
 beforeEach(() => {
   client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
   relayGet.mockReset();
+  vi.mocked(perfLog).mockClear();
+  vi.mocked(perfDelivered).mockClear();
+  vi.mocked(perfError).mockClear();
 });
 afterEach(() => { cleanup(); });
 
@@ -160,6 +164,45 @@ describe("useChatMessages merge-on-poll", () => {
     await act(async () => { await result.current.refetch(); });
 
     expect(ids(client.getQueryData(KEY))).toEqual(["3", "4", "5"]);
+  });
+});
+
+describe("chat.messages perf phase: initial only for a cold open", () => {
+  const phases = () => ({
+    requested: vi.mocked(perfLog).mock.calls.map((c) => (c[3] as { phase?: string }).phase),
+    delivered: vi.mocked(perfDelivered).mock.calls.map((c) => (c[2] as { phase?: string }).phase),
+    error: vi.mocked(perfError).mock.calls.map((c) => (c[2] as { phase?: string }).phase),
+  });
+
+  it.each([
+    ["an empty cache", false, "initial"],
+    ["a cache holding the thread", true, "refresh"],
+  ])("%s logs requested + delivered as %s", async (_label, warm, want) => {
+    if (warm) client.setQueryData(KEY, [msg(3)], { updatedAt: 0 });
+    relayGet.mockResolvedValue(resp([msg(5), msg(4)], true));
+    renderHook(() => useChatMessages({ accountId: ACCT, fanId: FAN }), { wrapper });
+    await waitFor(() => expect(perfDelivered).toHaveBeenCalled());
+    expect(phases()).toEqual({ requested: [want], delivered: [want], error: [] });
+  });
+
+  it.each([
+    ["an empty cache", false, "initial"],
+    ["a cache holding the thread", true, "refresh"],
+  ])("a failed read on %s logs its error as %s", async (_label, warm, want) => {
+    if (warm) client.setQueryData(KEY, [msg(3)], { updatedAt: 0 });
+    relayGet.mockRejectedValue(new Error("boom"));
+    renderHook(() => useChatMessages({ accountId: ACCT, fanId: FAN }), { wrapper });
+    await waitFor(() => expect(perfError).toHaveBeenCalled());
+    expect(phases()).toEqual({ requested: [want], delivered: [], error: [want] });
+  });
+
+  it("a poll after the cold open logs refresh", async () => {
+    relayGet.mockResolvedValue(resp([msg(5), msg(4)], true));
+    const { result } = renderHook(() => useChatMessages({ accountId: ACCT, fanId: FAN }), { wrapper });
+    await waitFor(() => expect(perfDelivered).toHaveBeenCalledTimes(1));
+    await act(async () => { await result.current.refetch(); });
+    expect(phases().requested).toEqual(["initial", "refresh"]);
+    expect(phases().delivered).toEqual(["initial", "refresh"]);
   });
 });
 

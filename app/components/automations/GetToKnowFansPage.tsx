@@ -114,6 +114,7 @@ function RuleSettings({ accountId, rule, meta, welcomeFrom }: {
   const [state, dispatch] = useReducer(gtkfReducer, initial);
   const [picking, setPicking] = useState(false);
   const [saves, setSaves] = useState(0);
+  const [moreOpen, setMoreOpen] = useState(false);
   const user = useOptionalUser()?.user;
   const chatter = useOptionalChatter()?.chatter;
   const chatterOnly = !user && !!chatter;
@@ -207,7 +208,7 @@ function RuleSettings({ accountId, rule, meta, welcomeFrom }: {
       {tuningProps ? (
         <>
           <ImportantSettings {...tuningProps} fromAutomation={welcomeFrom} />
-          <MoreSettings>
+          <MoreSettings open={moreOpen} setOpen={setMoreOpen}>
             <QuestionsBlock {...tuningProps} />
             <StyleBlocks {...tuningProps} />
             <ReplyBlock {...tuningProps} />
@@ -231,7 +232,7 @@ function RuleSettings({ accountId, rule, meta, welcomeFrom }: {
         <p className="text-[12px] text-muted">
           How one turn runs, with the saved settings. Click a card for its prompts; an edit chip jumps to its setting.
         </p>
-        <AiRulesDiagram load={loadRules} loadKey={`${accountId}:${saves}`} onFlag={focusKnob}
+        <AiRulesDiagram load={loadRules} loadKey={`${accountId}:${saves}`} onFlag={(key) => focusKnob(key, () => setMoreOpen(true))}
           boxClassName="h-[70dvh] min-h-[360px]" />
       </FormBlock>
 

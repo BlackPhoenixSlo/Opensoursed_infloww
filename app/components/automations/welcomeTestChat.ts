@@ -3,7 +3,8 @@ import { type PicFields, type PicRatingView, probsLine } from "@/lib/picRating";
 export type Dir = "in" | "out";
 export interface Bubble { dir: Dir; text: string; gif?: string; tag?: string; photo?: string; ppv?: ClosingPpv }
 export type Part = string | { gif: string; tag: string };
-export interface GifMeta { mode: string; why: string; tag: string | null; delay_s?: number | null }
+export type GifMode = "skip" | "held" | "force" | "force_solo";
+export interface GifMeta { mode: GifMode; why: string; tag: string | null; delay_s?: number | null }
 export interface ClosingPpv {
   text: string; price_cents: number; media_ids: number[]; offer?: string | null; why?: string;
   bundle?: { photos: number; videos: number } | null;
@@ -322,10 +323,9 @@ export function paceLine(t: TurnMeta): string {
 export function gifLine(t: TurnMeta): string | null {
   if (!t.gif) return null;
   const { mode, why, tag, delay_s: delay } = t.gif;
-  const verdict = mode === "allow" ? "GIF offered" : mode === "solo" ? "GIF alone"
-    : mode === "force" ? "GIF sent" : mode === "force_solo" ? "GIF replaces text"
-    : why.startsWith("#") ? "GIF held" : "no GIF";
+  const verdict = mode === "force" ? "GIF sent" : mode === "force_solo" ? "GIF replaces text"
+    : mode === "held" ? "GIF held" : "no GIF";
   const after = delay == null ? "" : ` after ${sec(delay)}`;
-  const sent = mode === "skip" ? "" : !tag ? " · writer added none" : mode === "force" ? ` · ${tag}${after}` : ` · sent ${tag}${after}`;
+  const sent = mode === "skip" || mode === "held" ? "" : !tag ? " · writer added none" : mode === "force" ? ` · ${tag}${after}` : ` · sent ${tag}${after}`;
   return `${verdict} (${why})${sent}`;
 }

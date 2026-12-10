@@ -59,6 +59,19 @@ def case_table():
         _set(None)
 
 
+def case_a_bad_value_warns_once_and_still_falls_back():
+    grab = _Grab()
+    env_knob.log.addHandler(grab)
+    try:
+        for raw in ("typo", "typo", "typo2", "typo"):
+            _set(raw)
+            assert env_knob.env_float(KEY, 30.0) == 30.0, raw
+        assert [ln.split("value=")[1].split()[0] for ln in grab.lines] == ["'typo'", "'typo2'"], grab.lines
+    finally:
+        env_knob.log.removeHandler(grab)
+        _set(None)
+
+
 def case_view_lease_ttl():
     import view_lease
     old = os.environ.get("VIEW_LEASE_TTL_S")

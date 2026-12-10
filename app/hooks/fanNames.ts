@@ -28,20 +28,21 @@ export async function enrichWithUsers(
   accountId: string,
   qc: QueryClient,
   roster: RosterSourceLike,
+  skipByIds = false,
 ): Promise<OFChatItem[]> {
   const now = Date.now();
   const missingIds: FanId[] = [];
   for (const c of chats) {
     const u = c.withUser;
     if (!u.id) continue;
-    if (u.localEnriched && (u.name || u.username)) {
+    if (u.localEnriched) {
       if (unenriched([u.id], accountId, now, qc).length) mergeLocalIdentity(qc, accountId, u, now);
     } else {
       missingIds.push(u.id);
     }
   }
   if (!missingIds.length) return chats;
-  const byId = await enrichFanIds(missingIds, accountId, qc, roster);
+  const byId = await enrichIds(missingIds, accountId, qc, roster, skipByIds);
   return byId.size ? chats.map((c) => {
     const u = byId.get(c.withUser.id);
     return u ? { ...c, withUser: { ...c.withUser, ...u } } : c;
@@ -61,11 +62,16 @@ function mergeLocalIdentity(qc: QueryClient, accountId: string, profile: OFUserM
 
 const enriching = new WeakMap<QueryClient, Set<string>>();
 
-export async function enrichFanIds(
+export function enrichFanIds(fanIds: readonly FanId[], accountId: string, qc: QueryClient, roster: RosterSourceLike) {
+  return enrichIds(fanIds, accountId, qc, roster, false);
+}
+
+async function enrichIds(
   fanIds: readonly FanId[],
   accountId: string,
   qc: QueryClient,
   roster: RosterSourceLike,
+  skipByIds: boolean,
 ) {
   const now = Date.now();
   const active = enriching.get(qc) ?? new Set<string>();
@@ -75,13 +81,15 @@ export async function enrichFanIds(
     .filter((id) => !active.has(key(id)));
   for (const id of ids) active.add(key(id));
   try {
-    return await fetchFanNames(ids, accountId, qc, roster, now);
+    return await fetchFanNames(ids, accountId, qc, roster, now, skipByIds);
   } finally {
     for (const id of ids) active.delete(key(id));
   }
 }
 
-async function fetchFanNames(ids: FanId[], accountId: string, qc: QueryClient, roster: RosterSourceLike, now: number) {
+async function fetchFanNames(
+  ids: FanId[], accountId: string, qc: QueryClient, roster: RosterSourceLike, now: number, skipByIds: boolean,
+) {
   const byId = new Map<FanId, {
     id: FanId;
     name?: string;
@@ -97,35 +105,37 @@ async function fetchFanNames(ids: FanId[], accountId: string, qc: QueryClient, r
   if (!ids.length) return byId;
 
   const unanswered = new Set<FanId>();
-  try {
-    const qs = new URLSearchParams();
-    qs.set("ids", ids.join(","));
-    const local = await relay.get<{
-      fans: Record<string, {
-        id: number;
-        name: string | null;
-        username: string | null;
-        avatar: string | null;
-        customNickname: string | null;
-      }>;
-    }>(`/admin/fans/${accountId}/by-ids?${qs.toString()}`);
-    for (const [k, f] of Object.entries(local.fans || {})) {
-      const nid = fanIdFromParam(k);
-      if (nid == null) continue;
-      if (!f.name && !f.username) continue;
-      const profile = {
-        id: nid,
-        name: f.name ?? undefined,
-        username: f.username ?? undefined,
-        avatar: f.avatar ?? null,
-        customNickname: f.customNickname ?? null,
-      };
-      byId.set(nid, profile);
-      mergeLocalIdentity(qc, accountId, profile, now);
+  if (!skipByIds) {
+    try {
+      const qs = new URLSearchParams();
+      qs.set("ids", ids.join(","));
+      const local = await relay.get<{
+        fans: Record<string, {
+          id: number;
+          name: string | null;
+          username: string | null;
+          avatar: string | null;
+          customNickname: string | null;
+        }>;
+      }>(`/admin/fans/${accountId}/by-ids?${qs.toString()}`);
+      for (const [k, f] of Object.entries(local.fans || {})) {
+        const nid = fanIdFromParam(k);
+        if (nid == null) continue;
+        if (!f.name && !f.username) continue;
+        const profile = {
+          id: nid,
+          name: f.name ?? undefined,
+          username: f.username ?? undefined,
+          avatar: f.avatar ?? null,
+          customNickname: f.customNickname ?? null,
+        };
+        byId.set(nid, profile);
+        mergeLocalIdentity(qc, accountId, profile, now);
+      }
+    } catch (err) {
+      console.warn("[chats] local fans/by-ids failed", err);
+      for (const id of ids) unanswered.add(id);
     }
-  } catch (err) {
-    console.warn("[chats] local fans/by-ids failed", err);
-    for (const id of ids) unanswered.add(id);
   }
 
   const missing = ids.filter((id) => !byId.has(id));

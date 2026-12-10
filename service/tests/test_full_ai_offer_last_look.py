@@ -117,7 +117,10 @@ async def case_owned_after_bubble_1():
 async def case_unrelated_purchase():
     aid, fan, mid = "fa_ol_other", 1102, 11201
     _res, w, row = await _turn(aid, fan, mid, of=_buys_after_first(aid, fan, (4242,)))
-    _sent(row, w)
+    reply = _reply(row)
+    assert reply["cut"] == {"check": "mid_burst", "reason": "purchased", "index": 1}, reply.get("cut")
+    assert reply["offer_dropped"] == "stood_down" and (row.status, w.of.calls) == ("sent", 1), reply
+    assert all(getattr(row, c) is None for c in OFFER_COLS)
 
 
 async def case_preview_owned():

@@ -11,7 +11,7 @@ from automations import _jev
 from automations._welcome_pace import KINDS
 from automations._markers import strip_asked
 from automations._router_jev import GateError, line_text
-from automations._router_jev import QUESTIONS as ROUTER_QUESTIONS, THRESHOLDS as ROUTER_THRESHOLDS
+from automations._router_jev import QUESTIONS as ROUTER_QUESTIONS
 from automations._textutil import nonempty
 from automations.welcome_chatter_for_info import (
     _EXTRACT_FIELDS, _extract_messages, _load_persona, _questions_still_needed, _recent_ask_pattern,
@@ -144,8 +144,6 @@ GIF_ALONE = _q(
     "one-word ok or thanks",
     "He asks her something, tells her something she should answer in words, or writes more than a quick "
     "reaction")
-GIF_FITS_MIN = ROUTER_THRESHOLDS["gif_fits"]
-GIF_ALONE_MIN = 0.7
 GIF_QS = {"gif_fits": GIF_FITS, "gif_alone": GIF_ALONE}
 
 
@@ -183,12 +181,6 @@ class Info(NamedTuple):
     kind: str | None = None
     gif_fits: float | None = None
     gif_alone: float | None = None
-
-
-def gif_verdict(info: Info | None) -> str:
-    if info is None or info.gif_fits is None or info.gif_fits < GIF_FITS_MIN:
-        return "skip"
-    return "solo" if (info.gif_alone or 0.0) >= GIF_ALONE_MIN else "allow"
 
 
 def _gif_probs(res: Any) -> tuple[float | None, float | None]:

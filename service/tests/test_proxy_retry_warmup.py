@@ -21,6 +21,7 @@ def _bare_client(http):
     c.timeout_s = 5
     c._x_hash = None
     c._x_hash_lock = threading.Lock()
+    c._x_hash_flight = None
     c.proxy_label = "dc"
     c.proxy_url = "http://u:p@host:1234"
     c.http = http
@@ -201,6 +202,12 @@ def case_xhash_waiter_bounded_by_own_policy():
     assert c._ensure_x_hash() == "HASHVAL"
 
 
+def case_waiter_budget_covers_leader_worst_case():
+    for policy, want in ((of_client.FULL_RETRY, 31.0), (of_client.INTERACTIVE_RETRY, 10.2)):
+        got = of_client.retry_budget_s(policy, 5)
+        assert abs(got - want) < 1e-9, (policy, got)
+
+
 def _run(*cases):
     for fn in cases:
         fn()
@@ -217,4 +224,5 @@ if __name__ == "__main__":
         case_xhash_concurrent_coalesces,
         case_xhash_waiters_share_leader_failure,
         case_xhash_waiter_bounded_by_own_policy,
+        case_waiter_budget_covers_leader_worst_case,
     )

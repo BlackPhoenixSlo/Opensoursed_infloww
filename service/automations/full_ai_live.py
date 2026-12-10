@@ -13,7 +13,7 @@ ordered check list, runs as the pre-look before the Router and again before each
 reason stands the Turn down. Each bubble goes out through its kind's `BUBBLE_SENDERS` entry, on the
 account's write gate (`ax.of_write_paced`); once the gate grants the write, `full_ai_look.gate` re-runs
 the switch, owner and anchor slots (DB only) right before the POST. A DM he sent before her first bubble stands the
-Turn down (`overtaken`, also off the OF read); one during the burst lets it finish (ticket 66), keeps
+Turn down (`overtaken`, also off the OF read); one mid-burst lets only text bubbles finish (`mid_burst`), keeps
 his read badge and queues his job, whose `load` takes the DMs that landed mid-burst as its Turn.
 
   live_rule(account_id)              id of the enabled full_ai_chat rule in Mode live, else None
@@ -83,7 +83,7 @@ from db.models import AiDecision, AutomationRule, Fan, FanLease, Message, Schedu
 
 log = logging.getLogger("of-relay.automation.full_ai_live")
 
-MODE, KIND, TRIGGER_KIND = full_ai_look.MODE, "full_ai_chat", "inbound"
+MODE, KIND, TRIGGER_KIND = full_ai_look.MODE, full_ai_look.KIND, "inbound"
 SEND_PURPOSE = "gated"                 # audience_include.AUDIENCE_SENDER_CLASSIFICATION["full_ai_live"]
 COOLDOWN_S = 10                        # after a send; never shortens a longer pause
 # `fans` columns the loader reads as `fan_info` (empty ones left out); `record` writes back only
@@ -194,10 +194,9 @@ async def _scrape_pending(account_id: str, fan_id: int) -> bool:
 
 
 def _settle_until(turn: list[Message]) -> datetime | None:
-    ev = _turn_watch.Events(datetime.utcnow(), len(turn), turn[0].created_at, turn[-1].created_at,
-                            fan_money=False, fan_words=False, operator=False, turn_unsent=False, ours_unsent=False)
-    verdict = _turn_watch.decide("settle", ev, _turn_watch.FULL_AI, 0)
-    return ev.now + timedelta(seconds=verdict.s) if isinstance(verdict, _turn_watch.Wait) else None
+    now = datetime.utcnow()
+    left = _turn_watch.settle_wait(turn[0].created_at, turn[-1].created_at, now, _turn_watch.FULL_AI)
+    return now + timedelta(seconds=left) if left > 0 else None
 
 
 async def _busy(account_id: str, payload: dict) -> dict:
@@ -223,8 +222,7 @@ class _Settle:
     until: datetime
 
 
-async def load(account_id: str, fan_id: int, client, *,
-               settle: bool = False) -> full_ai_turn.TurnFacts | _Flagged | _Settle | None:
+async def load(account_id: str, fan_id: int, client) -> full_ai_turn.TurnFacts | _Flagged | _Settle | None:
     aid, fan = str(account_id), int(fan_id)
     cfg = await full_ai_turn.stored_config(aid)
     side = cfg["checkpoint"]
@@ -250,7 +248,7 @@ async def load(account_id: str, fan_id: int, client, *,
                 AiDecision.account_id == aid, AiDecision.fan_id == fan, AiDecision.mode == MODE,
                 AiDecision.trigger_key == str(anchor.message_id)))).first() is not None:
             return None
-        if settle and (until := _settle_until(turn)) is not None:
+        if (until := _settle_until(turn)) is not None:
             return _Settle(until)
         rows = list((await s.execute(select(AiDecision).where(
             AiDecision.account_id == aid, AiDecision.fan_id == fan, AiDecision.mode == MODE)
@@ -453,8 +451,7 @@ BUBBLE_SENDERS: dict[str, Callable[[Any, Look], Awaitable[dict]]] = {
 }
 
 
-def _kind(bubble: dict) -> str:
-    return "ppv" if "ppv" in bubble else "gif" if "gif" in bubble else "text"
+_kind = full_ai_look.kind
 
 
 def _send_kwargs(bubble: dict) -> dict | None:
@@ -920,7 +917,7 @@ async def _run(account_id: str, payload: dict) -> dict:
     try:
         client = await asyncio.to_thread(ax._make_client, aid)
         await full_ai_settle.settle_pull(aid, fan)      # 05: purchases settle before the folds read
-        facts = await load(aid, fan, client, settle=True)
+        facts = await load(aid, fan, client)
         if isinstance(facts, _Settle):
             await _queue(aid, payload, facts.until)
             return {"skipped": "settle"}

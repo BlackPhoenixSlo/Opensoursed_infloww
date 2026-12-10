@@ -38,7 +38,7 @@ const TUNING_KNOB = { key: "tuning", type: "json", hint: "",
     rate_pic: true, rate_after_exchanges: 2, rate_discount_pct: 60, rate_ask_line: "send a pic",
     rate_discount_caption: "{pct}% off", rate_unclear_line: "clearer pls", bot_opener_pct: 50, gif_ladder: [0.7, 0.8, 0.9], gif_only_pct: 5, bot_opener_lines: ["im a bot", "rate it"], bot_rated_lines: ["rated already", "face too"], welcome_line: "hey bb" },
   limits: { max_turns: [1, 60], reply_temperature: [0, 1.5], reply_max_chars: [100, 1000], history_tail: [1, 40],
-    read_wpm: [60, 1000], rate_after_exchanges: [1, 10], rate_discount_pct: [10, 90], bot_opener_pct: [0, 100], gif_only_pct: [0, 100], variants_max: 8, text_max: 300, think_max: 60, kinds: ["simple", "standard", "complex", "sensitive"] } };
+    read_wpm: [60, 1000], rate_after_exchanges: [1, 10], rate_discount_pct: [10, 90], bot_opener_pct: [0, 100], gif_only_pct: [0, 100], variants_max: 8, text_max: 300, think_max: 60, ladder_max: 5, kinds: ["simple", "standard", "complex", "sensitive"] } };
 const RULES_GRAPH = { mode: "welcome", versions: {}, edges: [],
   nodes: [{ id: "goal", title: "Pick the goal", group: "reply", summary: "", blocks: [],
     flags: [{ key: "questions", label: "Questions", default: null }] }] };

@@ -219,13 +219,9 @@ def case_pct_hit_is_seeded():
     assert 0.25 < sum(hits) / len(hits) < 0.35, sum(hits)
 
 
-def case_gif_verdict_table():
+def case_turn_gif_mode_table():
     from automations import _info_jev as ij
     info = lambda fits, alone: ij.Info({}, None, [], "simple", fits, alone)  # noqa: E731
-    assert (ij.GIF_FITS_MIN, ij.GIF_ALONE_MIN) == (0.6, 0.7)
-    for got, want in ((None, "skip"), (info(None, None), "skip"), (info(0.59, 0.99), "skip"),
-                      (info(0.6, 0.69), "allow"), (info(0.9, None), "allow"), (info(0.6, 0.7), "solo")):
-        assert ij.gif_verdict(got) == want, (got, want)
     def mode(info, opener=None, on=True, tuning=None, fan=1):
         cfg = SimpleNamespace(account_id="gifmode", sticker_cfg=SimpleNamespace(enabled=on, gap_min=0.0),
                               settings=Settings.from_steps({"tuning": tuning or {}}))
@@ -234,9 +230,9 @@ def case_gif_verdict_table():
                                               messages=[("in", "lol")]))
         return wc._turn_gif_mode(t, opener)[0]
     yes = info(0.9, 0.1)
-    assert mode(yes) == "force" and mode(info(0.69, 0.9)) == "skip"
+    assert mode(yes) == "force" and mode(info(0.69, 0.9)) == "held"
     assert mode(yes, opener=object()) == mode(yes, on=False) == mode(None) == "skip"
-    assert mode(yes, tuning={"gifs_on": False}) == mode(yes, tuning={"gif_pct": 0}) == "skip"
+    assert mode(yes, tuning={"gifs_on": False}) == "skip" and mode(yes, tuning={"gif_pct": 0}) == "held"
     assert mode(ij.Info({}, None, [], "sensitive", 0.9, 0.9)) == "skip"
     kept = sum(mode(yes, tuning={"gif_pct": 40}, fan=i) == "force" for i in range(1000))
     assert 330 < kept < 470, kept
@@ -276,12 +272,12 @@ def case_ladder_gif_table():
     f = lambda sent, fits, ladder=(0.7, 0.8, 0.9), n=3, pct=0: wc.ladder_gif(  # noqa: E731
         sent_n=sent, ladder=ladder, fits=fits, fan_id=7, reply_n=n, only_pct=pct)
     rows = [
-        ((0, 0.69), ("skip", "#1 needs 0.70, fits 0.69")),
+        ((0, 0.69), ("held", "#1 needs 0.70, fits 0.69")),
         ((0, 0.7), ("force", "#1, Jev fits 0.70 ≥ 0.70")),
         ((0, 0.91), ("force", "#1, Jev fits 0.91 ≥ 0.70")),
-        ((1, 0.78), ("skip", "#2 needs 0.80, fits 0.78")),
+        ((1, 0.78), ("held", "#2 needs 0.80, fits 0.78")),
         ((1, 0.83), ("force", "#2, Jev fits 0.83 ≥ 0.80")),
-        ((2, 0.89), ("skip", "#3 needs 0.90, fits 0.89")),
+        ((2, 0.89), ("held", "#3 needs 0.90, fits 0.89")),
         ((2, 0.95), ("force", "#3, Jev fits 0.95 ≥ 0.90")),
         ((3, 0.99), ("skip", "ladder done, 3 sent")),
         ((0, None), ("skip", "no Jev")),
@@ -296,7 +292,6 @@ def case_ladder_gif_table():
                == "force_solo" for n in range(2, 4002))
     assert 120 < hits < 290, hits
     assert wc.gif_mode_when_asking("force_solo", ["name"]) == "force"
-    assert wc.gif_mode_when_asking("solo", ["name"]) == "allow"
     assert wc.gif_mode_when_asking("force_solo", []) == "force_solo"
 
 
@@ -337,9 +332,9 @@ def case_gif_eligibility_table():
         ({"tuning": {"gifs_on": False}}, None, "skip"),
         ({"enabled": False}, None, "skip"),
         ({"fits": None}, None, "skip"),
-        ({"fits": 0.6}, None, "skip"),
+        ({"fits": 0.6}, None, "held"),
         ({"sent": 1, "tuning": {"gif_only_pct": 0}}, None, "force"),
-        ({"sent": 1, "fits": 0.79}, None, "skip"),
+        ({"sent": 1, "fits": 0.79}, None, "held"),
         ({"sent": 1, "tuning": {"gif_only_pct": 100}}, None, "force_solo"),
         ({"sent": 1, "tuning": {"gif_only_pct": 100}, "fan_in": "wtf"}, None, "skip"),
         ({"sent": 1, "tuning": {"gif_only_pct": 100}, "fan_in": "what do u do for fun?"}, None, "force"),
@@ -386,7 +381,7 @@ async def case_forced_tag_fallback_and_replace():
         ("haha same\nSTICKER: nonsense", "force", "her", ("haha same", "flirty")),
         ("haha same", "force_solo", "her", ("", "flirty")),
         ("haha same\nSTICKER: laugh", "force_solo", "her", ("", "laugh")),
-        ("haha same", "allow", "her", ("haha same", None)),
+        ("haha same\nSTICKER: laugh", "held", "her", ("haha same", None)),
         ("haha same\nSTICKER: laugh", "skip", "her", ("haha same", None)),
     ]
     with patch.object(wc, "finalize_draft", fin):
@@ -397,7 +392,7 @@ async def case_forced_tag_fallback_and_replace():
         wc.cat_stickers.mark_sent("gifcad", 1, tag="laugh", gif_id="x")
         assert await wc._turn_tag_and_finalize(turn(), "ok\nSTICKER: laugh", "force") == ("ok", "laugh"), \
             "a forced GIF keeps a repeat tag"
-        assert await wc._turn_tag_and_finalize(turn(), "ok\nSTICKER: laugh", "allow") == ("ok", None)
+        assert await wc._turn_tag_and_finalize(turn(), "ok\nSTICKER: laugh", "skip") == ("ok", None)
         wc.cat_stickers.restore("gifcad", 1, None)
 
 

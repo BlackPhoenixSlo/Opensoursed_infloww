@@ -23,7 +23,8 @@ import account_health  # noqa: E402
 import proxies  # noqa: E402
 import proxy_health  # noqa: E402
 import proxy_holds  # noqa: E402
-from _proxy_health_fixtures import _CLOCK, _Lines, _Speed, _Watch, _advance, _bad, _on, _pool  # noqa: E402
+import proxy_quality  # noqa: E402
+from _proxy_health_fixtures import _CLOCK, _Lines, _Speed, _Watch, _advance, _bad, _clock, _on, _pool  # noqa: E402
 
 proxy_health.log.setLevel(logging.INFO)
 
@@ -328,7 +329,7 @@ def case_failover_moves_off_a_held_target_and_retries_onto_it_when_nothing_else_
 
 def _pass():
     _advance(1800)
-    return proxy_health.speed_pass()
+    return proxy_quality.speed_pass(clock=_clock)
 
 
 def case_quality_move_lands_on_an_unheld_target_and_moves_nobody_when_only_held_answers():
@@ -420,7 +421,7 @@ def _own_file():
 
 def _run_loop(period, sleeps=3, on_sleep=lambda n: None, speed_s=0.0):
     slept, events = [], []
-    real = (proxy_health.asyncio, proxy_health.rebalance, proxy_health.speed_pass, proxy_health._monotonic)
+    real = (proxy_health.asyncio, proxy_health.rebalance, proxy_quality.speed_pass, proxy_health._monotonic)
 
     async def sleep(s):
         slept.append(s)
@@ -437,7 +438,7 @@ def _run_loop(period, sleeps=3, on_sleep=lambda n: None, speed_s=0.0):
         events.append("speed")
         _advance(speed_s)
     proxy_health.asyncio = types.SimpleNamespace(sleep=sleep, to_thread=asyncio.to_thread)
-    proxy_health.rebalance, proxy_health.speed_pass = rebalance, speed
+    proxy_health.rebalance, proxy_quality.speed_pass = rebalance, speed
     proxy_health._monotonic = lambda: _CLOCK[0]
     try:
         with _Env(**{proxy_health.REBALANCE_INTERVAL_ENV: period}), _Watch():
@@ -447,7 +448,7 @@ def _run_loop(period, sleeps=3, on_sleep=lambda n: None, speed_s=0.0):
             except _Stop:
                 pass
     finally:
-        proxy_health.asyncio, proxy_health.rebalance, proxy_health.speed_pass, proxy_health._monotonic = real
+        proxy_health.asyncio, proxy_health.rebalance, proxy_quality.speed_pass, proxy_health._monotonic = real
     return t0, slept, events
 
 

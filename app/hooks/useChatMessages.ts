@@ -158,12 +158,12 @@ export function useChatMessages({
     queryFn: async ({ signal }) => {
       if (!accountId || fanId == null) return [];
       const opId = perfOpId("chat.messages");
+      const cold = (qc.getQueryData<OFMessage[]>(queryKey) || []).length === 0;
+      const phase = cold ? "initial" : "refresh";
       perfLog(opId, "chat.messages", "requested", {
-        accountId, fanId, phase: "initial", limit: PAGE_SIZE,
+        accountId, fanId, phase, limit: PAGE_SIZE,
       });
-      if ((qc.getQueryData<OFMessage[]>(queryKey) || []).length === 0) {
-        perfPaintPending(messagesPaintKey(accountId, fanId), opId);
-      }
+      if (cold) perfPaintPending(messagesPaintKey(accountId, fanId), opId);
       try {
         const { list, hasMore: more, cursor } = await fetchHeadPage(accountId, fanId, { signal, peek });
         if (chatRef.current === `${accountId}:${fanId}`) {
@@ -171,14 +171,14 @@ export function useChatMessages({
           dispatchPager({ type: "head", hasMore: more, settled: oldestCursorRef.current != null || !more });
         }
         perfDelivered(opId, "chat.messages", {
-          count: list.length, hasMore: more, phase: "initial",
+          count: list.length, hasMore: more, phase,
         });
         // Refetch overwrites the cache: merge the fresh page so load-older pages and optimistic rows survive
         const prev = qc.getQueryData<OFMessage[]>(queryKey) || [];
         return dropTombstoned(accountId, mergeTopPage(prev, list));
       } catch (err) {
         perfError(opId, "chat.messages", {
-          message: (err as Error)?.message, aborted: signal?.aborted, phase: "initial",
+          message: (err as Error)?.message, aborted: signal?.aborted, phase,
         });
         throw err;
       }

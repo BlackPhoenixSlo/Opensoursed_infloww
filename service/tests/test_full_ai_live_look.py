@@ -72,7 +72,7 @@ def _at(name: str) -> int:
 
 
 async def case_last_look_order():
-    names = ["off_switch", "fans_list", "who_owns", "human_yield", "overtaken", "offer_valid"]
+    names = ["off_switch", "fans_list", "who_owns", "human_yield", "overtaken", "offer_valid", "mid_burst"]
     assert [n for n, _l, _c in full_ai_look.LAST_LOOK] == names
     aid, fan, mid = "fa_lk_order", 701, 9101
     rid = await seed_live(aid)

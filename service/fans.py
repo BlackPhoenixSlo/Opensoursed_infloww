@@ -309,6 +309,8 @@ async def load_fan_identities(account_id: str, fan_ids: set[int]) -> dict[int, d
             .where(Fan.account_id == account_id, Fan.fan_id.in_(fan_ids))
         )).all()
     for fid, uname, dname, avatar, nickname in rows:
+        if not (dname or uname):
+            continue
         out[int(fid)] = {
             "id": int(fid),
             "name": dname,

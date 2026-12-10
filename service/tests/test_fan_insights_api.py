@@ -32,7 +32,7 @@ async def _tx(account_id, fan_id, cents, *, status="cleared", days_ago=1, kind="
         s.add(Transaction(account_id=account_id, fan_id=fan_id, kind=kind, amount_cents=cents,
                           occurred_at=datetime.utcnow() - timedelta(days=days_ago), status=status))
         await s.commit()
-    fan_insights_api._SPEND_CACHE.clear()
+    fan_insights_api.reset_spend_cache()
 
 
 async def _ppv(fan_id, message_id, cents, *, paid, direction="out", unsent=False, minutes_ago=0):
@@ -174,7 +174,7 @@ async def case_salary_fields_patch():
         raise AssertionError(f"accepted {bad}")
 
 
-async def case_own_spend_live_while_rank_cached():
+async def case_new_sale_refreshes_cached_rank():
     before = (await _as_org(lambda: fan_insights(_A, 80102))())["spending_power"]
     async with get_session() as s:
         s.add(Transaction(account_id=_A, fan_id=80102, kind="tip", amount_cents=100_000,
@@ -184,9 +184,35 @@ async def case_own_spend_live_while_rank_cached():
         await s.commit()
     after = (await _as_org(lambda: fan_insights(_A, 80102))())["spending_power"]
     assert after["spend_30d_cents"] == before["spend_30d_cents"] + 100_000, (before, after)
-    assert (after["population"], after["label"]) == (before["population"], "Top 5%"), (before, after)
-    fan_insights_api._SPEND_CACHE.clear()
-    fresh = (await _as_org(lambda: fan_insights(_A, 80102))())["spending_power"]
-    assert fresh["population"] == before["population"] + 2, fresh
+    assert (after["population"], after["label"]) == (before["population"] + 2, "Top 5%"), (before, after)
+
+
+async def case_refund_never_ranks_a_fan_below_himself():
+    rank, fan = "fi_rank", 81100
+    async with get_session() as s:
+        if await s.get(Account, rank) is None:
+            s.add(Account(id=rank))
+            await s.commit()
+    for i in range(19):
+        await _tx(rank, 81000 + i, 100 + 100 * i)
+    await _tx(rank, fan, 2000)
+    async with get_session() as s:
+        big = Transaction(account_id=rank, fan_id=fan, kind="tip", amount_cents=1000,
+                          occurred_at=datetime.utcnow(), status="cleared")
+        s.add(big)
+        await s.commit()
+        big_id = big.id
+
+    async def ask():
+        tok = auth._request_user.set(auth.AuthedUser("u-fr", "fr_owner", frozenset({rank})))
+        try:
+            return (await fan_insights(rank, fan))["spending_power"]
+        finally:
+            auth._request_user.reset(tok)
+    assert await ask() == {"label": "Top 5%", "spend_30d_cents": 3000, "population": 20}
+    async with get_session() as s:
+        (await s.get(Transaction, big_id)).status = "refunded"
+        await s.commit()
+    assert await ask() == {"label": "Top 5%", "spend_30d_cents": 2000, "population": 20}
 
 _harness.run()

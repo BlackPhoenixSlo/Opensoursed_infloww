@@ -12,7 +12,7 @@ from sqlalchemy import update  # noqa: E402
 
 from _full_ai_live_helpers import (  # noqa: E402
     DEEPSEEK, LINE, NANO, QUIET, FakeInfoJev, dm_turn, extract_says, fan_row, get_fan, her_reply,
-    live_rows, reply, seed_live,
+    live_rows, load_settled, reply, seed_live,
 )
 from automations import _info_jev, full_ai_live, full_ai_test  # noqa: E402
 from automations.full_ai_config import DEFAULTS  # noqa: E402
@@ -141,7 +141,7 @@ async def case_typo_state_carried():
     await _seed_row(aid, fan, "6060", {"parts": [{"text": "omg"}, {"text": "*fix"}], "typo_state": typo})
     await her_reply(aid, fan, 6060, at=datetime.utcnow() - timedelta(minutes=5))
     await _msg_in(aid, fan, 6061)
-    got = await full_ai_live.load(aid, fan, None)
+    got = await load_settled(aid, fan)
     assert got.typo_state == typo, got.typo_state
     await dm_turn(aid, fan, 6062, "haha ok")
     r = (await live_rows(aid, fan))[-1]
@@ -163,22 +163,22 @@ async def case_newest_row_any_status():
     await _seed_row(aid, fan, "6071", {"asked": {"occupation": 2}, "typo_state": {"a": 2}}, status="no_send",
                     at=datetime.utcnow() - timedelta(minutes=8))
     await _msg_in(aid, fan, 6072)
-    got = await full_ai_live.load(aid, fan, None)
+    got = await load_settled(aid, fan)
     assert got.asked == {"occupation": 2} and got.typo_state == {"a": 2}, (got.asked, got.typo_state)
     await _seed_row(aid, fan, "6073", {"asked": {"occupation": 3}, "typo_state": {"a": 3}}, status="failed",
                     at=datetime.utcnow() - timedelta(minutes=1))
-    got = await full_ai_live.load(aid, fan, None)
+    got = await load_settled(aid, fan)
     assert got.asked == {"occupation": 3} and got.typo_state == {"a": 3}, (got.asked, got.typo_state)
     async with get_session() as s:
         s.add(AiDecision(account_id=aid, fan_id=fan, mode="shadow", trigger_kind="inbound", trigger_key="6074",
                          route="chat", heat=0, route_row="chat", question_version="v", status="planned",
                          reply_json=json.dumps({"asked": {"x": 9}}), jev_json="{}"))
-    got = await full_ai_live.load(aid, fan, None)
+    got = await load_settled(aid, fan)
     assert got.asked == {"occupation": 3}, got.asked
     await _seed_row(aid, fan, "6075", {}, at=datetime.utcnow())
     async with get_session() as s:
         await s.execute(update(AiDecision).where(AiDecision.trigger_key == "6075").values(reply_json=None))
-    got = await full_ai_live.load(aid, fan, None)
+    got = await load_settled(aid, fan)
     assert got.asked == {} and got.typo_state == {}, got.asked
 
 
@@ -206,19 +206,19 @@ async def case_he_likes_from_fans():
     await seed_live(aid, {"he_likes": True})
     await fan_row(aid, fan, fetishes="feet, stockings")
     await _msg_in(aid, fan, 6091)
-    got = await full_ai_live.load(aid, fan, None)
+    got = await load_settled(aid, fan)
     assert got.state["he_likes"] == "feet, stockings", got.state
     _res, _f, jevs, _i, _fw = await dm_turn(aid, fan, 6092, "hey")
     assert jevs.calls[0]["state"]["he_likes"] == "feet, stockings", jevs.calls[0]["state"]
     aid2, fan2 = "fa_facts_likes0", 610
     await seed_live(aid2, {"he_likes": True})
     await _msg_in(aid2, fan2, 6101)
-    got = await full_ai_live.load(aid2, fan2, None)
+    got = await load_settled(aid2, fan2)
     assert got.state["he_likes"] == full_ai_test.NO_LIKES == "nothing stored yet", got.state
     aid3, fan3 = "fa_facts_likes_off", 611
     await seed_live(aid3, {"he_likes": False})
     await _msg_in(aid3, fan3, 6111)
-    assert "he_likes" not in (await full_ai_live.load(aid3, fan3, None)).state
+    assert "he_likes" not in (await load_settled(aid3, fan3)).state
 
 
 _harness.run()

@@ -8,7 +8,7 @@ import os
 import random
 import threading
 import time
-from typing import Any, Callable, Mapping
+from typing import Any, Callable
 
 import account_health
 import proxies
@@ -16,6 +16,7 @@ import proxy_health_decide as ph
 import proxy_holds
 import proxy_probe
 import speed_probe
+from env_knob import env_float
 
 log = logging.getLogger("of-relay.proxy-health")
 
@@ -511,14 +512,21 @@ def _failover(label: str) -> list[str]:
     if stay:
         log.warning("proxy %s: %d Creator(s) stay, moved too recently: %s", label, len(stay), stay)
     unusable, excluded = unusable_labels(reasons), excluded_labels()
+    failed: set[str] = set()
+
+    def verify(p: dict[str, Any], **kw: Any) -> bool:
+        ok = verify_pick(p, **kw)
+        if not ok:
+            failed.add(p.get("label") or "")
+        return ok
 
     def attempt(bad: set[str], avoid: frozenset[str]) -> list[str] | None:
-        return proxies.failover_pool(label, bad=bad, geo=last_geo, verify=verify_pick, deactivated=deactivated,
+        return proxies.failover_pool(label, bad=bad, geo=last_geo, verify=verify, deactivated=deactivated,
                                      braked=held, avoid=avoid, hold=lambda: _failover_held(label))
     moved = attempt(unusable | excluded, avoid_labels())
     if moved == [] and excluded - (unusable := unusable_labels(bad_reasons())):
         log.warning("proxy %s: no target outside excluded labels, retrying with them avoided", label)
-        moved = attempt(unusable, avoid_labels() | excluded)
+        moved = attempt(unusable | failed, avoid_labels() | excluded)
     if moved is None:
         return []
     note_moves([aid for aid in moved if aid not in deactivated])
@@ -590,13 +598,7 @@ REBALANCE_TIERS_ENV = "PROXY_REBALANCE_TIERS"
 
 
 def rebalance_interval_s() -> float:
-    raw = (os.environ.get(REBALANCE_INTERVAL_ENV) or "").strip()
-    try:
-        v = float(raw) if raw else REBALANCE_INTERVAL_S
-    except ValueError:
-        return REBALANCE_INTERVAL_S
-    if not math.isfinite(v):
-        return REBALANCE_INTERVAL_S
+    v = env_float(REBALANCE_INTERVAL_ENV, REBALANCE_INTERVAL_S)
     return 0.0 if v <= 0 else max(v, REBALANCE_INTERVAL_S)
 
 
@@ -626,208 +628,28 @@ def rebalance(since: float) -> tuple[str, str, str] | None:
 
 
 QUALITY_MARK_ENV = "PROXY_QUALITY_MARK"
-SLOW_INTERVAL_ENV = "PROXY_SLOW_INTERVAL_S"
-SLOW_INTERVAL_S = 1800.0
-_MIN_SLOW_INTERVAL_S = 600.0
-SPEED_WORKERS = 4
-SPEED_CAP_S = 120
-SPEED_ROTATE = 12
-SHARED_FAILURE_MIN = 4
-MOVE_AFTER_PASSES = 2
-TARGET_SPEED_PROBES = 3
-MOVE_SOURCES_PER_PASS = 3
-
-_speed: dict[str, dict[str, Any]] = {}
-_speed_pass_at: float | None = None
 
 
 def quality_mark_on() -> bool:
     return (os.environ.get(QUALITY_MARK_ENV) or "").strip() != "0"
 
 
-def slow_interval_s() -> float:
-    try:
-        v = float((os.environ.get(SLOW_INTERVAL_ENV) or "").strip() or 0)
-    except ValueError:
-        return SLOW_INTERVAL_S
-    return SLOW_INTERVAL_S if not math.isfinite(v) or v <= 0 else max(v, _MIN_SLOW_INTERVAL_S)
-
-
-def _marks_live() -> bool:
+def marks_live() -> bool:
     return quality_mark_on() and rebalance_interval_s() > 0
 
 
-def excluded_labels(overlay: Mapping[str, str | None] | None = None, *, strict: bool = False) -> frozenset[str]:
+def excluded_labels() -> frozenset[str]:
     held = proxy_holds.foreign_labels()
-    if not _marks_live():
+    if not marks_live():
         return held
-    marks = proxies.quality_marks()
-    for label, kind in (overlay or {}).items():
-        if kind == "clean":
-            marks.pop(label, None)
-        elif kind in proxies.QUALITY_KINDS:
-            marks[label] = kind
-    kinds = proxies.QUALITY_KINDS if strict else ("dead",)
-    return held | {label for label, kind in marks.items() if kind in kinds}
+    return held | {label for label, kind in proxies.quality_marks().items() if kind == "dead"}
 
 
 def avoid_labels() -> frozenset[str]:
-    if not _marks_live():
+    if not marks_live():
         return recently_bad_labels()
     return recently_bad_labels() | {label for label, kind in proxies.quality_marks().items()
-                                    if kind in ("rotating", "slow")}
-
-
-def _speed_one(p: dict[str, Any], deadline: float) -> dict[str, Any]:
-    from curl_cffi import requests as curl_requests
-    with curl_requests.Session() as s:
-        return speed_probe.probe_one(lambda url, routes, timeout: speed_probe.curl_get(s, url, routes, timeout),
-                                     proxies.proxies_dict_for_requests(p), deadline, p.get("verified_ip"))
-
-
-def _speed_jobs(data: dict[str, Any], marks: dict[str, str]) -> list[dict[str, Any]]:
-    down = down_labels()
-    pool = [p for p in data.get("proxies", []) if proxies.is_pool(p) and p.get("label") and p["label"] not in down]
-    bound = [p for p in pool if proxies._ids_on(p)]
-    marked = [p for p in pool if p["label"] in marks and not proxies._ids_on(p)]
-    idle = [p for p in pool if p["label"] not in marks and not proxies._ids_on(p)
-            and not p.get("user_id") and not p.get("assigned_session")]
-    idle.sort(key=lambda p: (_speed.get(p["label"]) or {}).get("at", float("-inf")))
-    return bound + marked + idle[:SPEED_ROTATE]
-
-
-def _why(kind: str, r: dict[str, Any]) -> str:
-    if kind == "dead":
-        return str(r.get("error"))
-    if kind == "rotating":
-        return "exit_changed"
-    return f"{r.get('mbit')}Mbit/{r.get('small_ms')}ms"
-
-
-def _read(label: str, r: dict[str, Any]) -> str | None:
-    st = _speed.setdefault(label, {"streak": 0})
-    kind = speed_probe.quality(r, st.get("exit"))
-    if r.get("exit_id"):
-        st["exit"] = r["exit_id"]
-    return kind
-
-
-def _quality_move(label: str, kind: str, seen: dict[str, tuple[dict[str, Any], str | None]],
-                  deadline: float, passed: set[str]) -> tuple[list[str], int]:
-    deactivated = account_health.write_gate_snapshot()
-    budget, spent, gated = [TARGET_SPEED_PROBES], [0], []
-
-    def target_ok(p: dict[str, Any]) -> bool:
-        if p["label"] in passed:
-            return True
-        left = deadline - time.monotonic()
-        if left < 1 or budget[0] <= 0:
-            return False
-        if not verify_pick(p, timeout_s=min(15, int(left)), region=False) or deadline - time.monotonic() < 1:
-            return False
-        budget[0] -= 1
-        r = _speed_one(p, deadline)
-        spent[0] += r.get("bytes") or 0
-        kind = _read(p["label"], r)
-        if kind in ("clean", "slow", "rotating"):
-            seen[p["label"]] = (r, kind)
-        if kind == "clean" and speed_probe.level(r) == "ok":
-            passed.add(p["label"])
-        return p["label"] in passed
-
-    def keep(aid: str, to: str) -> bool:
-        if aid in held_ids() | account_health.write_gate_snapshot():
-            gated.append(True)
-            return False
-        if to in unusable_labels(bad_reasons()):
-            gated.append(False)
-            return False
-        return True
-    moved = proxies.failover_pool(label, bad=unusable_labels(bad_reasons())
-                                  | excluded_labels({lb: k for lb, (_r, k) in seen.items()}, strict=True),
-                                  geo=last_geo, verify=target_ok, deactivated=deactivated,
-                                  braked=held_ids() | deactivated, avoid=recently_bad_labels(),
-                                  hold=lambda: label in down_labels(), keep=keep)
-    if not moved:
-        why = ("source down" if moved is None and label in down_labels()
-               else "all held or deactivated" if moved is None or (gated and all(gated)) else "no ok target")
-        log.info("proxy quality move: %s nobody moved (%s)", label, why)
-        return [], spent[0]
-    note_moves(moved)
-    data = proxies.load()
-    for aid in moved:
-        log.info("proxy quality move: moved %s %s -> %s (%s)", aid, label,
-                 (proxies._pool_entry_of(data, aid) or {}).get("label"), kind)
-    return moved, spent[0]
-
-
-def speed_pass() -> dict[str, Any] | None:
-    global _speed_pass_at
-    now = _now()
-    if not _marks_live() or (_speed_pass_at is not None and now - _speed_pass_at < slow_interval_s()):
-        return None
-    _speed_pass_at = now
-    data = proxies.load()
-    marks = proxies.quality_marks(data)
-    jobs = _speed_jobs(data, marks)
-
-    def one(p: dict[str, Any], deadline: float) -> dict[str, Any]:
-        if p["label"] in down_labels():
-            return {"error": "cap", "bytes": 0}
-        if time.monotonic() < deadline:
-            _speed.setdefault(p["label"], {"streak": 0})["at"] = now
-        return _speed_one(p, deadline)
-    deadline = time.monotonic() + SPEED_CAP_S
-    results = speed_probe.probe_many(jobs, one, workers=SPEED_WORKERS, cap_s=SPEED_CAP_S)
-    readings = [_read(p["label"], r) for p, r in zip(jobs, results)]
-    finished = sum(r.get("error") != "cap" for r in results)
-    shared = finished >= SHARED_FAILURE_MIN and readings.count("dead") * 2 > finished
-    if shared:
-        readings = [None if k == "dead" else k for k in readings]
-    seen = {p["label"]: (r, kind) for p, r, kind in zip(jobs, results, readings)}
-    for p, kind in zip(jobs, readings):
-        if kind is not None:
-            st = _speed[p["label"]]
-            st["streak"] = st["streak"] + 1 if kind in ("rotating", "slow") else 0
-    bad_reads = readings.count("rotating") + readings.count("slow")
-    herd = bad_reads * 2 > finished
-    moved: list[str] = []
-    sources, passed = 0, set()
-    spent = sum(r.get("bytes") or 0 for r in results)
-    for p, kind in ([] if herd else zip(jobs, readings)):
-        if kind not in ("rotating", "slow") or not proxies._ids_on(p) or _speed[p["label"]]["streak"] < MOVE_AFTER_PASSES:
-            continue
-        if sources >= MOVE_SOURCES_PER_PASS:
-            log.info("proxy quality move: %s nobody moved (pass cap)", p["label"])
-            continue
-        got, mb = _quality_move(p["label"], kind, seen, deadline, passed)
-        spent += mb
-        if got:
-            moved += got
-            sources += 1
-    changes: dict[str, str | None] = {}
-    why: dict[str, str] = {}
-    for label, (r, kind) in seen.items():
-        if kind is None:
-            continue
-        new = None if kind == "clean" else kind
-        if marks.get(label) != new:
-            changes[label] = new
-            if new:
-                why[label] = _why(new, r)
-    out = {"probed": len(jobs), "dead": readings.count("dead"), "rotating": readings.count("rotating"),
-           "slow": readings.count("slow"), "capped": len(results) - finished, "moved": len(moved),
-           "mb": round(spent / 1e6, 1)}
-    log.info("proxy speed pass: probed=%d dead=%d rotating=%d slow=%d capped=%d mb=%s%s%s", out["probed"],
-             out["dead"], out["rotating"], out["slow"], out["capped"], out["mb"],
-             " shared_failure=1" if shared else "", " herd=1" if herd else "")
-    applied = proxies.set_quality_marks(changes) if changes else {}
-    for label, new in applied.items():
-        if new:
-            log.info("proxy quality: %s marked %s (%s)", label, new, why[label])
-        else:
-            log.info("proxy quality: %s mark cleared", label)
-    return out
+                                    if kind in speed_probe.SOFT_KINDS}
 
 
 _holds_lock = threading.Lock()
@@ -851,12 +673,16 @@ async def _publish_holds() -> None:
 
 
 async def _rebalance_pass(since: float) -> float:
+    import proxy_quality
     start = _now()
     try:
         await asyncio.to_thread(rebalance, since)
-        await asyncio.to_thread(speed_pass)
     except Exception:
         log.warning("proxy rebalance pass failed", exc_info=True)
+    try:
+        await asyncio.to_thread(proxy_quality.speed_pass)
+    except Exception:
+        log.warning("proxy speed pass failed", exc_info=True)
     return start
 
 

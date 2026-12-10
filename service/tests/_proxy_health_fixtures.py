@@ -10,6 +10,7 @@ import proxies
 import proxy_health
 import proxy_health_decide
 import proxy_probe
+import proxy_quality
 
 
 def _registry() -> None:
@@ -29,8 +30,8 @@ def _restart() -> None:
     proxy_health._tele.clear()
     proxy_health._moves.clear()
     proxy_health._recent_stalls.clear()
-    proxy_health._speed.clear()
-    proxy_health._speed_pass_at = None
+    proxy_quality._speed.clear()
+    proxy_quality._speed_pass_at = None
 
 
 _CLOCK = [0.0]
@@ -165,19 +166,27 @@ class _Lines:
 CLEAN = {"small_ms": 120, "mbit": 80.0, "bytes": 1_000_200}
 
 
+def _clock() -> float:
+    return _CLOCK[0]
+
+
 class _Speed:
-    def __init__(self, script: dict[str, list[dict]] | None = None, default: dict = CLEAN):
+    def __init__(self, script: dict[str, list[dict]] | None = None, default: dict = CLEAN, before=None):
         self.script, self.probed, self.default = {k: list(v) for k, v in (script or {}).items()}, [], default
+        self.before = before
 
     def __enter__(self):
-        self._real = proxy_health._speed_one
+        self._real = proxy_quality._speed_one
 
         def _one(p, deadline):
+            got = self.before(p, deadline) if self.before else None
             self.probed.append(p["label"])
+            if got is not None:
+                return got
             left = self.script.get(p["label"])
             return dict(left.pop(0) if left else self.default)
-        proxy_health._speed_one = _one
+        proxy_quality._speed_one = _one
         return self
 
     def __exit__(self, *_):
-        proxy_health._speed_one = self._real
+        proxy_quality._speed_one = self._real

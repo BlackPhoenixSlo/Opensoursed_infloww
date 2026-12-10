@@ -3084,7 +3084,8 @@ async def list_chats(
         if held is not None and held is resp and held is not held_before and unread_total.ENABLED:
             async def _fold() -> None:
                 try:
-                    me = getattr(await asyncio.to_thread(_get_client), "user_id", None)
+                    client = client_pool.peek(aid) or await asyncio.to_thread(_get_client)
+                    me = getattr(client, "user_id", None)
                     if me is not None:
                         await accounts_admin_api.fold_held_roster_window(aid, str(me))
                 except Exception:
@@ -3145,7 +3146,7 @@ async def _annotate_chat_rows(aid: str, resp: dict[str, Any]) -> dict[str, Any]:
         except (TypeError, ValueError):
             fid = None
         stamp: dict[str, Any] = {}
-        if fid is not None and (ident := identities.get(fid)) is not None and (ident["name"] or ident["username"]):
+        if fid is not None and (ident := identities.get(fid)) is not None:
             for k in ("name", "username", "avatar"):
                 if ident[k]:
                     stamp[k] = ident[k]
@@ -3163,8 +3164,8 @@ async def _annotate_chat_rows(aid: str, resp: dict[str, Any]) -> dict[str, Any]:
         stamped = stamped or bool(stamp)
         out_rows.append({**ch, "withUser": {**wu, **stamp}} if stamp else ch)
     if not stamped:
-        return resp
-    return {**resp, rows_key: out_rows}
+        return {**resp, "localChecked": True} if ids else resp
+    return {**resp, rows_key: out_rows, "localChecked": True}
 
 
 for _wiring in relay_hooks.import_wirings():

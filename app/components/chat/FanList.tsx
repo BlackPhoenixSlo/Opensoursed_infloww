@@ -64,6 +64,7 @@ import { excludedFromBadges, isUnreadChat } from "@/lib/chatUnread";
 import { sessionConnectivity } from "@/lib/sessionConnectivity";
 import { FanListBulkBar } from "./FanListBulkBar";
 import { fanListChips } from "./fanListChips";
+import { inboxListState } from "./inboxListState";
 import { FanListFilters, type ActiveChip } from "./FanListFilters";
 import { FanListHeader } from "./FanListHeader";
 import { FanListEmpty, FanListSkeleton, LoadMoreConversations, ShowMoreRows } from "./FanListStates";
@@ -109,12 +110,14 @@ export interface FanListSelection {
 export function splitWaits(
   grey: Iterable<string>, loading: Iterable<string>,
   accountById: ReadonlyMap<string, { platform?: string | null; session_dead_at?: unknown }>, down: ReadonlySet<string>,
-): [string[], string[], string[], string[]] {
-  const cellDown = (id: string) => down.has(downKey(accountById.get(id)?.platform, id));
-  const lost = (id: string) => cellDown(id) || !!accountById.get(id)?.session_dead_at;
-  const [g, l] = [[...grey], [...loading]].map((ids) => ids.filter((id) => !lost(id)));
-  const gone = [...grey, ...loading].filter(lost).sort();
-  return [g, l, gone, gone.filter(cellDown)];
+): { grey: string[]; loading: string[]; lost: string[]; cellDown: string[] } {
+  const isDown = (id: string) => down.has(downKey(accountById.get(id)?.platform, id));
+  const isLost = (id: string) => isDown(id) || !!accountById.get(id)?.session_dead_at;
+  const lost = [...grey, ...loading].filter(isLost).sort();
+  return {
+    grey: [...grey].filter((id) => !isLost(id)), loading: [...loading].filter((id) => !isLost(id)),
+    lost, cellDown: lost.filter(isDown),
+  };
 }
 
 export function FanList({
@@ -493,7 +496,8 @@ export function FanList({
     : `Inbox · ${BRAND_NAME}`;
   useDocumentTitle(inboxTabTitle, setTabTitle);
 
-  const { spend: spendMap, loaded: spendLoaded } = useFanSpend(rows);
+  const { spend: spendMap, loaded } = useFanSpend(foldersReady ? rows : []);
+  const spendLoaded = foldersReady && loaded;
   // One transactions feed per active account in scope. Memoized to avoid
   // re-triggering useQueries when row order changes but account set doesn't.
   const purchaseAccountIds = useMemo(() => {
@@ -706,7 +710,8 @@ export function FanList({
   }, [accountById]);
   const { grey, loading } = q;
   const down = useDownAccounts();
-  const [greyIds, loadingIds, lostIds, cellDownIds] = useMemo(() => splitWaits(grey, loading, accountById, down), [grey, loading, down, accountById]);
+  const { grey: greyIds, loading: loadingIds, lost: lostIds, cellDown: cellDownIds } =
+    useMemo(() => splitWaits(grey, loading, accountById, down), [grey, loading, down, accountById]);
   const [greyCreators, loadingCreators] = useMemo(() => [greyIds, loadingIds].map((ids) => ids
     .map((id) => accountChips.get(id)?.name ?? id).sort()), [greyIds, loadingIds, accountChips]);
   const greyOwner = useVisibleWait(useMemo(() => hidden ? null : [...greyIds, ...loadingIds].sort(), [hidden, greyIds, loadingIds]), lostIds);
@@ -726,6 +731,12 @@ export function FanList({
   // Rows stay on screen: a refused deep page or a busy OnlyFans is a line under them, not the error banner.
   const scopePlatform = scopePlatforms.length === 1 ? scopePlatforms[0] : null;
   const softError = q.isError && rows.length > 0 && (isDeepRefused(q.error) || isRateLimited(q.error));
+  const listState = inboxListState({
+    rows: rows.length, isError: q.isError, unknownAccount: q.unknownAccount, gated: q.gated,
+    fetched: q.isFetched, fetching: q.isFetching, fetchedLive: q.fetchedLive, fromSeed: isFromSeed,
+    groupFilling, groupsFailed: inbox.failed.size, groupsPending: inbox.pending.size,
+    waits: { grey: greyCreators.length, loading: loadingCreators.length, cellDown: cellDownIds.length },
+  });
 
   return (
     <div className="flex flex-col h-full min-h-0 bg-[var(--inf-pane,var(--color-panel))]">
@@ -831,14 +842,8 @@ export function FanList({
           <p role="status" className="p-4 text-xs text-fg-dim">Loading inbox groups…</p>
         )}
         {q.unknownAccount && <FanListEmpty text={CREATOR_UNKNOWN_LINE} />}
-        {!q.isError && !q.unknownAccount && rows.length === 0 && ((q.isFetched && !q.isFetching) || q.gated) && !groupFilling &&
-          inbox.failed.size === 0 && inbox.pending.size === 0 && greyCreators.length === 0 && loadingCreators.length === 0 && cellDownIds.length === 0 &&
-          <FanListEmpty owner={greyOwner} />}
-        {/* Skeleton rows during the cold first fetch — only when we have
-         *  NO seed rows to render in their place. With the local-DB seed
-         *  populated, `displayRows` already paints clickable placeholders
-         *  and skeletons would just flash in front of them. */}
-        {!q.isError && rows.length === 0 && (!q.isFetched || q.isFetching) && !q.gated && !isFromSeed && <FanListSkeleton />}
+        {listState === "empty" && <FanListEmpty owner={greyOwner} />}
+        {listState === "skeleton" && <FanListSkeleton />}
         {renderedRows.map((c) => {
           const accountId = chatAccountOf(c, singleAcctId) ?? "";
           const key = `${accountId}:${c.withUser.id}`;

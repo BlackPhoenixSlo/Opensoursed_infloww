@@ -45,7 +45,7 @@ from sqlalchemy import delete, select  # noqa: E402
 import purchase_notifications as pn  # noqa: E402
 import transaction_ingest as ti  # noqa: E402
 from _full_ai_fixtures import QUIET  # noqa: E402
-from _full_ai_live_helpers import NANO, dm_turn, live_rows, reply, seed_live  # noqa: E402
+from _full_ai_live_helpers import NANO, dm_turn, live_rows, load_settled, reply, seed_live  # noqa: E402
 from _of_fixtures import VaultOF  # noqa: E402
 from automations import full_ai_live, full_ai_owned, full_ai_test, full_ai_writers  # noqa: E402
 from db.engine import get_session  # noqa: E402
@@ -268,7 +268,7 @@ async def _peek(fan: int, mid: int, text: str):
     from _full_ai_fixtures import _msg
     await _msg(A, fan, mid, "in", text, datetime.utcnow())
     try:
-        return await full_ai_live.load(A, fan, None)
+        return await load_settled(A, fan)
     finally:
         async with get_session() as s:
             await s.execute(Message.__table__.delete().where(Message.account_id == A, Message.fan_id == fan,

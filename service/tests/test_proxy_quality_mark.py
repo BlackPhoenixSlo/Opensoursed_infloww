@@ -9,14 +9,14 @@ import logging  # noqa: E402
 import os  # noqa: E402
 import random  # noqa: E402
 import re  # noqa: E402
-import time  # noqa: E402
 import types  # noqa: E402
 
 import proxies  # noqa: E402
 import proxy_health  # noqa: E402
 import proxy_health_decide  # noqa: E402
+import proxy_quality  # noqa: E402
 from _proxy_health_fixtures import (  # noqa: E402
-    CLEAN, _Lines, _recently_bad, _Speed, _Watch, _advance, _bad, _on, _pool, _restart)
+    CLEAN, _CLOCK, _Lines, _clock, _recently_bad, _Speed, _Watch, _advance, _bad, _on, _pool, _restart)
 import proxy_probe  # noqa: E402
 
 proxy_health.log.setLevel(logging.INFO)
@@ -28,7 +28,7 @@ def _file() -> dict:
 
 def _pass():
     _advance(1800)
-    return proxy_health.speed_pass()
+    return proxy_quality.speed_pass(clock=_clock)
 
 
 def slow(mbit=6.5, ms=480, n=1_000_200):
@@ -160,32 +160,26 @@ def case_an_exit_that_changes_between_passes_marks_rotating_and_a_restart_forget
 
 def case_a_proxy_that_goes_down_in_the_queue_is_not_probed():
     labels = _pool(5)
-    with _Watch(), _Speed({lb: [slow()] for lb in labels}) as sp:
-        fake = proxy_health._speed_one
 
-        def first(p, deadline):
-            if p["label"] == labels[0]:
-                _bad(labels[4])
-            return fake(p, deadline)
-        proxy_health._speed_one = first
-        real = proxy_health.SPEED_WORKERS
-        proxy_health.SPEED_WORKERS = 1
+    def first(p, _deadline):
+        if p["label"] == labels[0]:
+            _bad(labels[4])
+    with _Watch(), _Speed({lb: [slow()] for lb in labels}, before=first) as sp:
+        real = proxy_quality.SPEED_WORKERS
+        proxy_quality.SPEED_WORKERS = 1
         try:
             _pass()
         finally:
-            proxy_health.SPEED_WORKERS = real
+            proxy_quality.SPEED_WORKERS = real
     assert labels[4] not in sp.probed and labels[4] not in proxies.quality_marks(), sp.probed
 
 
 def case_the_pass_line_survives_a_failed_mark_write():
     (a,) = _pool(1)
-    with _Watch(), _Speed({a: [slow()]}), _Lines() as lines:
-        fake = proxy_health._speed_one
 
-        def corrupt(p, deadline):
-            proxies.REGISTRY_PATH.write_text("{not json")
-            return fake(p, deadline)
-        proxy_health._speed_one = corrupt
+    def corrupt(_p, _deadline):
+        proxies.REGISTRY_PATH.write_text("{not json")
+    with _Watch(), _Speed({a: [slow()]}, before=corrupt), _Lines() as lines:
         try:
             _pass()
         except proxies.RegistryUnreadable:
@@ -193,50 +187,31 @@ def case_the_pass_line_survives_a_failed_mark_write():
     assert any(ln.startswith("proxy speed pass: probed=1 ") and " mb=1.0" in ln for ln in lines), lines
 
 
-def case_capped_jobs_that_never_started_stay_first_in_line():
-    for hog_s in (2.0, 0.5):
-        labels = _pool(20)
-        bound = set(labels[:6])
-        real_cap = proxy_health.SPEED_CAP_S
-        proxy_health.SPEED_CAP_S = 0.2
-        try:
-            with _Watch(), _Speed() as sp:
-                fake = proxy_health._speed_one
+def case_jobs_started_past_the_deadline_stay_first_in_line():
+    labels = _pool(20)
+    bound = set(labels[:6])
 
-                def hog(p, deadline):
-                    if p["label"] not in bound and time.monotonic() >= deadline:
-                        sp.probed.append(p["label"])
-                        return {"error": "cap", "bytes": 0}
-                    if p["label"] in bound:
-                        time.sleep(hog_s)
-                    return fake(p, deadline)
-                proxy_health._speed_one = hog
-                out = _pass()
-                late = set(sp.probed) - bound
-                if hog_s > 1:
-                    assert out["capped"] == 18 and not late, (out, sp.probed)
-                else:
-                    assert late, "some idle jobs must start after the deadline"
-                time.sleep(0.5)
-                proxy_health._speed_one = fake
-                sp.probed.clear()
-                proxy_health.SPEED_CAP_S = real_cap
-                _pass()
-        finally:
-            proxy_health.SPEED_CAP_S = real_cap
-        assert set(sp.probed) - bound == set(labels[6:18]), (hog_s, sorted(set(sp.probed) - bound))
+    def hog(p, deadline):
+        if p["label"] in bound:
+            _CLOCK[0] = max(_CLOCK[0], deadline)
+        elif _clock() >= deadline:
+            return {"error": "cap", "bytes": 0}
+    with _Watch(), _Speed(before=hog) as sp:
+        out = _pass()
+        assert out["capped"] == 12 and set(sp.probed) - bound == set(labels[6:18]), (out, sp.probed)
+        sp.before = None
+        sp.probed.clear()
+        _pass()
+    assert set(sp.probed) - bound == set(labels[6:18]), sorted(set(sp.probed) - bound)
 
 
 def case_an_entry_removed_mid_pass_logs_no_mark():
     a, b, c = _pool()
-    with _Watch(), _Speed({a: [slow()], b: [slow()]}), _Lines() as lines:
-        fake = proxy_health._speed_one
 
-        def remove_a(p, deadline):
-            if p["label"] == a:
-                proxies.remove(a)
-            return fake(p, deadline)
-        proxy_health._speed_one = remove_a
+    def remove_a(p, _deadline):
+        if p["label"] == a:
+            proxies.remove(a)
+    with _Watch(), _Speed({a: [slow()], b: [slow()]}, before=remove_a), _Lines() as lines:
         _pass()
     assert proxies.quality_marks() == {b: "slow"}
     assert f"proxy quality: {b} marked slow (6.5Mbit/480ms)" in lines, lines
@@ -315,24 +290,24 @@ def case_pool_sync_rewrite_keeps_the_mark_and_marks_survive_a_reload():
 def case_slow_interval_parsing():
     for raw, want in ((None, 1800), ("", 1800), ("soon", 1800), ("0", 1800), ("-5", 1800), ("nan", 1800), ("inf", 1800), ("-inf", 1800), ("1", 600),
                       ("599", 600), ("600", 600), ("3600", 3600)):
-        os.environ.pop(proxy_health.SLOW_INTERVAL_ENV, None)
+        os.environ.pop(proxy_quality.SLOW_INTERVAL_ENV, None)
         if raw is not None:
-            os.environ[proxy_health.SLOW_INTERVAL_ENV] = raw
+            os.environ[proxy_quality.SLOW_INTERVAL_ENV] = raw
         try:
-            assert proxy_health.slow_interval_s() == want, (raw, proxy_health.slow_interval_s())
+            assert proxy_quality.slow_interval_s() == want, (raw, proxy_quality.slow_interval_s())
         finally:
-            os.environ.pop(proxy_health.SLOW_INTERVAL_ENV, None)
+            os.environ.pop(proxy_quality.SLOW_INTERVAL_ENV, None)
 
 
 def case_speed_pass_waits_out_the_interval():
     _pool()
     with _Watch(), _Speed() as sp:
-        assert proxy_health.speed_pass() is not None
+        assert proxy_quality.speed_pass(clock=_clock) is not None
         n = len(sp.probed)
         _advance(1799)
-        assert proxy_health.speed_pass() is None and len(sp.probed) == n
+        assert proxy_quality.speed_pass(clock=_clock) is None and len(sp.probed) == n
         _advance(1)
-        assert proxy_health.speed_pass() is not None and len(sp.probed) == 2 * n
+        assert proxy_quality.speed_pass(clock=_clock) is not None and len(sp.probed) == 2 * n
 
 
 def case_switched_off_or_moves_off_runs_no_pass():
@@ -340,7 +315,7 @@ def case_switched_off_or_moves_off_runs_no_pass():
     for env in ({proxy_health.QUALITY_MARK_ENV: "0"}, {proxy_health.REBALANCE_INTERVAL_ENV: "0"}):
         _restart()
         with _Env(**env), _Watch(), _Speed(default=slow()) as sp:
-            assert proxy_health.speed_pass() is None
+            assert proxy_quality.speed_pass(clock=_clock) is None
         assert sp.probed == [] and proxies.quality_marks() == {}, (env, sp.probed)
     with _Env(**{proxy_health.REBALANCE_INTERVAL_ENV: "0"}), _Watch(), _Speed(default=slow()) as sp:
         asyncio.run(asyncio.wait_for(proxy_health.rebalance_loop(), 1))
@@ -388,22 +363,15 @@ def case_pass_line_counts_megabytes_and_logs_labels_only():
     assert not any(s in text for s in ("pool-", ".invalid", "900", "puser", "hunter2pw")), lines
 
 
-def case_excluded_labels_reads_dead_marks_strict_all_kinds_overlay_on_top():
+def case_excluded_labels_reads_dead_marks_and_avoid_labels_the_soft_ones():
     a, b, c, d = _pool(4)
     proxies.set_quality_marks({a: "dead", b: "rotating", c: "slow"})
     _recently_bad(d)
     assert proxy_health.excluded_labels() == {a}
-    assert proxy_health.excluded_labels(strict=True) == {a, b, c}
-    assert proxy_health.excluded_labels({d: "slow"}, strict=True) == {a, b, c, d}
-    assert proxy_health.excluded_labels({d: "dead"}) == {a, d}
-    assert proxy_health.excluded_labels({c: "clean", a: "clean"}, strict=True) == {b}
-    assert proxy_health.excluded_labels({b: None, a: None}, strict=True) == {a, b, c}
-    assert proxy_health.excluded_labels({b: "dead"}) == {a, b}
     assert proxy_health.avoid_labels() == {b, c, d}
     for env in ({proxy_health.QUALITY_MARK_ENV: "0"}, {proxy_health.REBALANCE_INTERVAL_ENV: "0"}):
         with _Env(**env):
             assert proxy_health.excluded_labels() == frozenset(), env
-            assert proxy_health.excluded_labels({d: "dead"}, strict=True) == frozenset(), env
             assert proxy_health.avoid_labels() == {d}, env
     assert proxies.quality_marks() == {a: "dead", b: "rotating", c: "slow"}
 
@@ -505,6 +473,16 @@ def case_outage_retry_rereads_health_so_a_target_that_went_down_is_not_probed_ag
         proxy_probe.probe_of = probe
         proxy_health._failover(a)
     assert w.probed.count(c) == 1 and b in w.probed, w.probed
+
+
+def case_outage_retry_probes_only_the_demoted_labels_not_those_that_just_failed():
+    a, b, c = _pool()
+    proxies.set_quality_marks({b: "dead"})
+    _bad(a, due=True)
+    with _Watch(dead={c}) as w, _Lines() as lines:
+        moved = proxy_health._failover(a)
+    assert w.probed == [c, b] and sorted(moved) == ["1", "4"] and _on(b) == ["1", "2", "4", "5"], (w.probed, moved)
+    assert any("retrying" in ln for ln in lines), lines
 
 
 
@@ -764,26 +742,24 @@ def case_a_target_going_down_while_the_next_is_probed_takes_nobody_and_its_mover
     labels = _pool(8)
     a = labels[0]
     proxies.assign_account(a, "7")
-    with _Watch() as w, _Speed({a: [slow(), slow(), slow()]}), _Lines() as lines:
+    with _Watch() as w, _Speed({a: [slow(), slow(), slow()]}) as sp, _Lines() as lines:
         _pass()
-        fake = proxy_health._speed_one
 
-        def probe(p, deadline):
+        def probe(p, _deadline):
             if len(w.probed) == 2 and p["label"] == w.probed[1]:
                 _bad(w.probed[0])
-            return fake(p, deadline)
-        proxy_health._speed_one = probe
+        sp.before = probe
         _pass()
         t1, t2 = w.probed
         assert _on(a) == ["1"] and _on(t1) == [] and _on(t2) == ["7"], (_on(a), _on(t1), _on(t2))
         assert _moved_line("7", a, "slow") in lines and not any(" moved 1 " in ln for ln in lines), lines
-        proxy_health._speed_one = fake
+        sp.before = None
         _pass()
     assert _on(a) == [] and _on(t1) == [] and _moved_line("1", a, "slow") in lines, lines
 
 
-def case_an_inconclusive_or_dead_target_probe_keeps_the_clean_job_reading():
-    for target in (err("cap"), err("http_429"), err("ProxyError")):
+def case_an_inconclusive_target_probe_keeps_the_clean_job_reading_and_a_dead_one_marks_it():
+    for target, want in ((err("cap"), None), (err("http_429"), None), (err("ProxyError"), "dead")):
         a, b, c = _pool()
         with _Watch(dead={c}) as w, _Speed({a: [slow(), slow()], b: [CLEAN, CLEAN, target]}) as sp, \
                 _Lines() as lines:
@@ -791,7 +767,7 @@ def case_an_inconclusive_or_dead_target_probe_keeps_the_clean_job_reading():
             proxies.set_quality_marks({b: "slow"})
             _pass()
         assert sp.probed.count(b) == 3 and sorted(w.probed) == sorted([b, c]), (target, sp.probed, w.probed)
-        assert proxies.quality_marks() == {a: "slow"}, (target, proxies.quality_marks())
+        assert proxies.quality_marks() == {a: "slow", **({b: want} if want else {})}, (target, proxies.quality_marks())
         assert _on(a) == ["1", "4"] and f"proxy quality move: {a} nobody moved (no ok target)" in lines, lines
 
 
@@ -799,15 +775,13 @@ def case_a_creator_braked_during_the_target_probe_stays():
     labels = _pool(8)
     a = labels[0]
     proxies.assign_account(a, "7")
-    with _Watch() as w, _Speed({a: [slow(), slow()]}), _Lines() as lines:
+    with _Watch() as w, _Speed({a: [slow(), slow()]}) as sp, _Lines() as lines:
         _pass()
-        fake = proxy_health._speed_one
 
-        def probe(p, deadline):
+        def probe(p, _deadline):
             if p["label"] in w.probed:
                 proxy_health.note_moves(["7"] * proxy_health_decide.MOVES_PER_DAY)
-            return fake(p, deadline)
-        proxy_health._speed_one = probe
+        sp.before = probe
         _pass()
     assert _on(a) == ["7"] and _moved_line("1", a, "slow") in lines, lines
     assert not any(" moved 7 " in ln for ln in lines), lines
@@ -821,15 +795,13 @@ def case_a_creator_deactivated_during_the_target_probe_stays():
         a = labels[0]
         proxies.assign_account(a, "7")
         try:
-            with _Watch() as w, _Speed({a: [slow(), slow()]}), _Lines() as lines:
+            with _Watch() as w, _Speed({a: [slow(), slow()]}) as sp, _Lines() as lines:
                 _pass()
-                fake = proxy_health._speed_one
 
-                def probe(p, deadline):
+                def probe(p, _deadline):
                     if p["label"] in w.probed:
                         account_health._writes_off = off
-                    return fake(p, deadline)
-                proxy_health._speed_one = probe
+                sp.before = probe
                 _pass()
         finally:
             account_health._writes_off = real
@@ -840,75 +812,29 @@ def case_a_creator_deactivated_during_the_target_probe_stays():
 
 
 def case_target_check_respects_the_pass_deadline():
-    labels = _pool(8)
-    a, idle = labels[0], labels[7]
-    real_cap = proxy_health.SPEED_CAP_S
-    try:
-        with _Watch() as w, _Speed({a: [slow(), slow()]}) as sp, _Lines() as lines:
-            _pass()
-            proxy_health.SPEED_CAP_S = 0.3
-            fake = proxy_health._speed_one
-
-            def hog(p, deadline):
-                if p["label"] == idle:
-                    time.sleep(max(0.0, deadline - time.monotonic()) + 0.05)
-                return fake(p, deadline)
-            proxy_health._speed_one = hog
-            _pass()
-            proxy_health._speed_one = fake
-        assert _on(a) == ["1"] and w.probed == [] and len(sp.probed) == 16, (w.probed, sp.probed)
-        assert f"proxy quality move: {a} nobody moved (no ok target)" in lines, lines
-        labels = _pool(8)
-        a = labels[0]
-        with _Watch() as w, _Speed({a: [slow(), slow()]}) as sp:
-            _pass()
-            proxy_health.SPEED_CAP_S = 0.5
-            _pass()
-        assert _on(a) == ["1"] and w.probed == [] and len(sp.probed) == 16, (w.probed, sp.probed)
-        labels = _pool(8)
-        a = labels[0]
-        with _Watch() as w, _Speed({a: [slow(), slow()]}) as sp:
-            _pass()
-            proxy_health.SPEED_CAP_S = 1.2
-            real = proxy_probe.probe_of
-            start = time.monotonic()
-
-            def slow_probe(p, timeout_s=15):
-                time.sleep(max(0.0, start + 1.3 - time.monotonic()))
-                return real(p, timeout_s)
-            proxy_probe.probe_of = slow_probe
-            _pass()
-        assert _on(a) == ["1"] and len(w.probed) == 1 and len(sp.probed) == 16, (w.probed, sp.probed)
-        labels = _pool(8)
-        a = labels[0]
-        with _Watch() as w, _Speed({a: [slow(), slow()]}) as sp:
-            _pass()
-            proxy_health.SPEED_CAP_S = 1.6
-            real = proxy_probe.probe_of
-            start = time.monotonic()
-
-            def short_probe(p, timeout_s=15):
-                time.sleep(max(0.0, start + 1.0 - time.monotonic()))
-                return real(p, timeout_s)
-            proxy_probe.probe_of = short_probe
-            _pass()
-        assert _on(a) == ["1"] and len(w.probed) == 1 and len(sp.probed) == 16, (w.probed, sp.probed)
+    for left, verify_s, want in ((0.5, 0.0, []), (1.5, 1.0, [1]), (5.5, 0.0, [5]), (30.0, 0.0, [15])):
         labels = _pool(8)
         a = labels[0]
         timeouts = []
-        with _Watch() as w, _Speed({a: [slow(), slow()]}):
+        with _Watch() as w, _Speed({a: [slow(), slow()]}) as sp, _Lines() as lines:
+            _pass()
+
+            def near_end(_p, deadline):
+                _CLOCK[0] = deadline - left
+            sp.before = near_end
             real = proxy_probe.probe_of
 
             def probe(p, timeout_s=15):
                 timeouts.append(timeout_s)
+                _CLOCK[0] += verify_s
                 return real(p, timeout_s)
             proxy_probe.probe_of = probe
             _pass()
-            proxy_health.SPEED_CAP_S = 5
-            _pass()
-        assert _on(a) == [] and timeouts and all(1 <= t <= 5 for t in timeouts) and w.traced == [], (timeouts, w.traced)
-    finally:
-        proxy_health.SPEED_CAP_S = real_cap
+        assert timeouts == want and len(sp.probed) == 16 + (left > 5) and w.traced == [], (left, timeouts, sp.probed)
+        if left > 5:
+            assert _on(a) == [], (left, _on(a))
+        else:
+            assert _on(a) == ["1"] and f"proxy quality move: {a} nobody moved (no ok target)" in lines, (left, lines)
 
 
 def case_herd_of_slow_readings_moves_nobody_but_exactly_half_still_moves():

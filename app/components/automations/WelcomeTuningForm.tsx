@@ -1,7 +1,8 @@
 "use client";
 
 import { ChevronRight } from "lucide-react";
-import { useId, useState, type ReactNode } from "react";
+import { useId, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 
 import { FormBlock, ROW, SwitchRow } from "@/components/automations/automationPage";
 import { IfButton, IfInput, IfTextArea } from "@/components/ui/infloww";
@@ -16,15 +17,10 @@ import {
 const NUMBER = "w-24";
 const HINT = "text-[12px] text-muted";
 
-export function focusKnob(key: string, retry = true) {
+export function focusKnob(key: string, openMore: () => void) {
   const el = document.getElementById(knobFieldId(key));
   if (!el) return;
-  const closed = el.closest<HTMLElement>("[data-more-settings][hidden]");
-  if (closed) {
-    document.querySelector<HTMLElement>(`[aria-controls="${closed.id}"]`)?.click();
-    if (retry) requestAnimationFrame(() => focusKnob(key, false));
-    return;
-  }
+  if (el.closest("[hidden]")) flushSync(openMore);
   el.scrollIntoView?.({ behavior: "smooth", block: "center" });
   const target = el.matches("input, textarea, button") ? el : el.querySelector<HTMLElement>("input, textarea, button");
   target?.focus({ preventScroll: true });
@@ -47,34 +43,35 @@ function Reset({ field, label, ...p }: Props & { field: TuningField; label: stri
   );
 }
 
-function NumField({ k, label, hint, step, ...p }: Props & { k: NumKey; label: string; hint: ReactNode; step?: number }) {
+function NumField({ k, label, hint, step, row, ...p }: Props & {
+  k: NumKey; label: string; hint: ReactNode; step?: number; row?: boolean;
+}) {
   const [lo, hi] = p.meta.limits[k];
+  const input = (
+    <IfInput id={knobFieldId(k)} type="number" aria-label={label} className={NUMBER} min={lo} max={hi} step={step ?? 1}
+      value={p.d[k]} onChange={(e) => p.edit({ type: "num", k, v: e.target.value })} />
+  );
+  const range = <>{hint} ({lo} to {hi}, default {p.defaults[k]})</>;
+  if (row) {
+    return (
+      <div className={ROW}>
+        <div className="flex min-h-14 items-center justify-between gap-4 py-2">
+          <div className="min-w-0">
+            <div className="text-[14px] text-fg">{label}</div>
+            <div className="mt-0.5 text-[12px] text-muted">{range} <Reset {...p} field={k} label={label} /></div>
+          </div>
+          {input}
+        </div>
+      </div>
+    );
+  }
   return (
     <label className="flex flex-wrap items-center gap-2 text-[14px] text-fg">
       <span>{label}</span>
-      <IfInput id={knobFieldId(k)} type="number" aria-label={label} className={NUMBER} min={lo} max={hi} step={step ?? 1}
-        value={p.d[k]} onChange={(e) => p.edit({ type: "num", k, v: e.target.value })} />
-      <span className={HINT}>{hint} ({lo} to {hi}, default {p.defaults[k]})</span>
+      {input}
+      <span className={HINT}>{range}</span>
       <Reset {...p} field={k} label={label} />
     </label>
-  );
-}
-
-function NumRow({ k, label, hint, ...p }: Props & { k: NumKey; label: string; hint: ReactNode }) {
-  const [lo, hi] = p.meta.limits[k];
-  return (
-    <div className={ROW}>
-      <div className="flex min-h-14 items-center justify-between gap-4 py-2">
-        <div className="min-w-0">
-          <div className="text-[14px] text-fg">{label}</div>
-          <div className="mt-0.5 text-[12px] text-muted">
-            {hint} ({lo} to {hi}, default {p.defaults[k]}) <Reset {...p} field={k} label={label} />
-          </div>
-        </div>
-        <IfInput id={knobFieldId(k)} type="number" aria-label={label} className={NUMBER} min={lo} max={hi} step={1}
-          value={p.d[k]} onChange={(e) => p.edit({ type: "num", k, v: e.target.value })} />
-      </div>
-    </div>
   );
 }
 
@@ -109,9 +106,9 @@ export function ImportantSettings({ fromAutomation, ...p }: Props & { fromAutoma
         checked={d.rate_pic} onChange={(on) => edit({ type: "rate_pic", on })}>
         <NumField {...p} k="rate_discount_pct" label="Discount %" hint="off the closing PPV price, never under $3" />
       </KnobSwitch>
-      <NumRow {...p} k="max_turns" label="Max replies" hint="our replies before it ends even if info is missing" />
-      <NumRow {...p} k="bot_opener_pct" label="Bot opener %"
-        hint="share of new fans whose first reply is the bot opener lines; 0 = off" />
+      <NumField {...p} row k="max_turns" label="Max replies" hint="our replies before it ends even if info is missing" />
+      <NumField {...p} row k="bot_opener_pct" label="Bot opener %"
+        hint="share of new fans whose first reply is the bot opener lines; 0 = only when he asks if it's a bot" />
       <KnobSwitch {...p} field="gifs_on" label="GIFs" hint="reaction GIFs when Jev says one fits"
         checked={d.gifs_on} onChange={(on) => edit({ type: "switch", k: "gifs_on", on })} />
       <KnobSwitch {...p} field="emojis_on" label="Emojis" hint="off = emojis are removed from every reply"
@@ -122,8 +119,9 @@ export function ImportantSettings({ fromAutomation, ...p }: Props & { fromAutoma
   );
 }
 
-export function MoreSettings({ children }: { children: ReactNode }) {
-  const [open, setOpen] = useState(false);
+export function MoreSettings({ open, setOpen, children }: {
+  open: boolean; setOpen: (open: boolean) => void; children: ReactNode;
+}) {
   const id = useId();
   return (
     <>
@@ -132,7 +130,7 @@ export function MoreSettings({ children }: { children: ReactNode }) {
         <ChevronRight aria-hidden className={cn("h-3.5 w-3.5 transition-transform", open && "rotate-90")} />
         {open ? "Show less" : "Show more settings"}
       </button>
-      <div id={id} data-more-settings hidden={!open} className="space-y-8">{children}</div>
+      <div id={id} hidden={!open} className="space-y-8">{children}</div>
     </>
   );
 }

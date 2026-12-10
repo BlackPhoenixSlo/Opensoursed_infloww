@@ -37,11 +37,14 @@ async def _snapshot(rows, *, seen_at):
         await s.commit()
 
 
-async def case_nothing_stored_returns_same_object():
+async def case_nothing_stored_copies_only_the_envelope():
     await _reset()
     page = _page(1, 2)
-    assert await server._annotate_chat_rows(AID, page) is page
+    out = await server._annotate_chat_rows(AID, page)
+    assert out["list"] is page["list"] and out["localChecked"] is True, out
+    assert "localChecked" not in page
     assert await server._annotate_chat_rows(AID, {}) == {}
+    assert await server._annotate_chat_rows(AID, {"list": []}) == {"list": []}
 
 
 async def case_owed_custom_stamps_needs_human_on_a_copy():
@@ -81,7 +84,7 @@ async def case_stale_crawl_vouches_for_nothing():
     now = datetime.utcnow()
     await _snapshot([(31, False, now + timedelta(days=3))], seen_at=now - timedelta(days=2))
     page = _page(31)
-    assert await server._annotate_chat_rows(AID, page) is page
+    assert (await server._annotate_chat_rows(AID, page))["list"] is page["list"]
 
 
 async def case_non_numeric_ids_are_skipped():
@@ -140,6 +143,19 @@ async def case_local_fan_identities_are_stamped_on_a_copy():
         "id": 63, "name": "OF Name", "username": "only_u", "localEnriched": True,
     }, out
     assert page["list"][0]["withUser"] == {"id": 61}
+    assert out["localChecked"] is True
+
+
+async def case_nameless_local_row_is_no_identity():
+    await _reset()
+    async with get_session() as s:
+        s.add(Fan(account_id=AID, fan_id=81, of_display_name=None, of_username=None, avatar_url="https://cdn.example/b.jpg"))
+        await s.commit()
+    from fans import load_fan_identities
+    assert await load_fan_identities(AID, {81}) == {}
+    page = _page(81)
+    out = await server._annotate_chat_rows(AID, page)
+    assert out["list"] is page["list"] and out["localChecked"] is True, out
 
 
 async def case_stored_name_beats_stale_of_row_name():
@@ -154,7 +170,7 @@ async def case_stored_name_beats_stale_of_row_name():
 
 
 _harness.run(
-    case_nothing_stored_returns_same_object,
+    case_nothing_stored_copies_only_the_envelope,
     case_owed_custom_stamps_needs_human_on_a_copy,
     case_last_crawl_renew_off_stamps_auto_renew_off,
     case_stale_crawl_vouches_for_nothing,
@@ -162,4 +178,5 @@ _harness.run(
     case_chats_key_and_every_signal_in_one_copy,
     case_local_fan_identities_are_stamped_on_a_copy,
     case_stored_name_beats_stale_of_row_name,
+    case_nameless_local_row_is_no_identity,
 )

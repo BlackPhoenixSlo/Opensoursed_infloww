@@ -39,7 +39,7 @@ export interface TuningJson {
 export interface TuningMeta {
   defaults: TuningJson;
   limits: Record<NumKey, [number, number]> & {
-    variants_max: number; text_max: number; think_max: number; kinds: string[]; ladder_max?: number;
+    variants_max: number; text_max: number; think_max: number; kinds: string[]; ladder_max: number;
   };
 }
 
@@ -128,18 +128,14 @@ const pair = (v: unknown): [number, number] | null =>
   Array.isArray(v) && v.length === 2 && v.every((x) => typeof x === "number" && Number.isFinite(x))
     ? [v[0] as number, v[1] as number] : null;
 
-export const LADDER_MAX = 5;
-const ladderMax = (meta: TuningMeta) => meta.limits.ladder_max ?? LADDER_MAX;
+const ladderNums = (v: string) => v.split(/[\s,]+/).filter(Boolean).map(Number);
+const ladderOk = (v: unknown, max: number): v is number[] => Array.isArray(v) && v.length >= 1 && v.length <= max
+  && v.every((x) => typeof x === "number" && Number.isFinite(x) && x >= 0 && x <= 1);
 
-export function parseLadder(v: string, max = LADDER_MAX): number[] | null {
-  const parts = v.split(/[\s,]+/).filter(Boolean);
-  const xs = parts.map(Number);
-  return xs.length >= 1 && xs.length <= max && xs.every((x) => Number.isFinite(x) && x >= 0 && x <= 1) ? xs : null;
+export function parseLadder(v: string, max: number): number[] | null {
+  const xs = ladderNums(v);
+  return ladderOk(xs, max) ? xs : null;
 }
-
-const ladderOk = (v: unknown): v is number[] =>
-  Array.isArray(v) && v.length >= 1 && v.every((x) => typeof x === "number" && Number.isFinite(x) && x >= 0 && x <= 1);
-const ladderDraft = (v: unknown, fallback: number[]) => (ladderOk(v) ? v : fallback).join(", ");
 
 const pctOk = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= 100;
 const pctDraft = (v: unknown, fallback: unknown) => (pctOk(v) ? String(v) : pctOk(fallback) ? String(fallback) : "");
@@ -186,7 +182,7 @@ export function draftOf(stored: unknown, meta: TuningMeta, legacyHistoryTail?: u
     breather_variants: [...(strings(t.breather_variants) ?? d.breather_variants)],
     gifs_on: bool(t.gifs_on, d.gifs_on),
     gif_pct: pctDraft(t.gif_pct, d.gif_pct),
-    gif_ladder: ladderDraft(t.gif_ladder, d.gif_ladder),
+    gif_ladder: (ladderOk(t.gif_ladder, meta.limits.ladder_max) ? t.gif_ladder : d.gif_ladder).join(", "),
     gif_only_pct: String(num(t.gif_only_pct, d.gif_only_pct)),
     emojis_on: bool(t.emojis_on, d.emojis_on),
     emoji_pct: pctDraft(t.emoji_pct, d.emoji_pct),
@@ -268,7 +264,7 @@ const thinkNums = (t: TuningDraft["think_s"]) =>
 export function isDefault(d: TuningDraft, defaults: TuningDraft, field: TuningField): boolean {
   if (NUM_KEYS.includes(field as NumKey)) return Number(d[field as NumKey]) === Number(defaults[field as NumKey]);
   if (field === "think_s") return sameJson(thinkNums(d.think_s), thinkNums(defaults.think_s));
-  if (field === "gif_ladder") return sameJson(parseLadder(d.gif_ladder, 99), parseLadder(defaults.gif_ladder, 99));
+  if (field === "gif_ladder") return sameJson(ladderNums(d.gif_ladder), ladderNums(defaults.gif_ladder));
   if (PCT_KEYS.includes(field as PctKey)) return pctValue(d[field as PctKey]) === pctValue(defaults[field as PctKey]);
   return sameJson(d[field], defaults[field]);
 }
@@ -317,8 +313,8 @@ export function tuningErrors(d: TuningDraft, meta: TuningMeta): Partial<Record<T
   for (const k of PCT_KEYS) {
     if (d[k].trim() !== "" && !ranged(d[k], [0, 100], true)) out[k] = `${LABELS[k]}: empty or a whole number 0 to 100.`;
   }
-  if (!parseLadder(d.gif_ladder, ladderMax(meta))) {
-    out.gif_ladder = `${LABELS.gif_ladder}: 1 to ${ladderMax(meta)} numbers from 0 to 1, comma separated.`;
+  if (!parseLadder(d.gif_ladder, meta.limits.ladder_max)) {
+    out.gif_ladder = `${LABELS.gif_ladder}: 1 to ${meta.limits.ladder_max} numbers from 0 to 1, comma separated.`;
   }
   if (!d.questions.some((q) => q.on)) out.questions = "Questions: turn at least one on.";
   else if (!d.questions.every((q) => q.wording.every(lineOk))) {
@@ -340,7 +336,7 @@ export function buildTuning(d: TuningDraft, meta: TuningMeta): Partial<TuningJso
   for (const k of PCT_KEYS) if (!isDefault(d, def, k)) out[k] = pctValue(d[k]);
   if (d.rate_pic !== def.rate_pic) out.rate_pic = d.rate_pic;
   for (const k of TEXT_KEYS) if (d[k].trim() !== def[k]) out[k] = d[k].trim();
-  const ladder = parseLadder(d.gif_ladder, ladderMax(meta));
+  const ladder = parseLadder(d.gif_ladder, meta.limits.ladder_max);
   if (ladder && !isDefault(d, def, "gif_ladder")) out.gif_ladder = ladder;
   if (!isDefault(d, def, "think_s")) out.think_s = thinkNums(d.think_s) as TuningJson["think_s"];
   if (!isDefault(d, def, "questions")) {

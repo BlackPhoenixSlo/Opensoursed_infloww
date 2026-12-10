@@ -415,7 +415,7 @@ export function FanDrawer({
             </>
           }
           value={
-            <NickEdit>
+            <NickEdit fieldId={`${uid}-nickname`}>
               <input
                 ref={nicknameRef}
                 id={`${uid}-nickname`}
@@ -448,7 +448,7 @@ export function FanDrawer({
             </>
           }
           value={
-            <NickEdit>
+            <NickEdit fieldId={`${uid}-bot-nickname`}>
               <input
                 id={`${uid}-bot-nickname`}
                 data-testid="fan-bot-nickname"
@@ -480,7 +480,7 @@ export function FanDrawer({
         <InsightsRow
           term={<label htmlFor={`${uid}-tags`} title="Comma-separated. Saves on blur.">Tags</label>}
           value={
-            <NickEdit>
+            <NickEdit fieldId={`${uid}-tags`}>
               <input
                 id={`${uid}-tags`}
                 type="text"
@@ -503,7 +503,7 @@ export function FanDrawer({
             </label>
           }
           value={
-            <NickEdit>
+            <NickEdit fieldId={`${uid}-language`}>
               <select
                 id={`${uid}-language`}
                 value={fan.language ?? ""}
@@ -553,7 +553,7 @@ export function FanDrawer({
         <InsightsRow
           term={<label htmlFor={`${uid}-salary-frequency`}>Salary frequency</label>}
           value={
-            <NickEdit>
+            <NickEdit fieldId={`${uid}-salary-frequency`}>
               <select
                 id={`${uid}-salary-frequency`}
                 value={fan.salary_frequency ?? ""}

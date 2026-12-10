@@ -498,7 +498,7 @@ def _build_messages(persona: str, f: Fan, c: _Candidate,
 
     style_extra = ((STYLE_3LINE,) * 2 + (STYLE_BRIEF,) * 2) if style_on else ()
     style = rng.choice(settings.style_variants + style_extra)
-    if sticker_mode in ("solo", "force_solo"):
+    if sticker_mode == "force_solo":
         style = ("if a CAT STICKER below fits his last message, reply with ONLY "
                  "the STICKER line, no text. text only if truly none fits. "
                  "Never write this instruction out as the message.")
@@ -1740,22 +1740,25 @@ def gif_blocked(t: _Turn, opener, rating: bool) -> str | None:
     return None
 
 
+GifMode = Literal["skip", "held", "force", "force_solo"]
+
+
 def ladder_gif(*, sent_n: int, ladder: tuple[float, ...], fits: float | None, fan_id: int,
-               reply_n: int, only_pct: int) -> tuple[str, str]:
+               reply_n: int, only_pct: int) -> tuple[GifMode, str]:
     if sent_n >= len(ladder):
         return "skip", f"ladder done, {sent_n} sent"
     n, need = sent_n + 1, ladder[sent_n]
     if fits is None:
         return "skip", "no Jev"
     if fits < need:
-        return "skip", f"#{n} needs {need:.2f}, fits {fits:.2f}"
+        return "held", f"#{n} needs {need:.2f}, fits {fits:.2f}"
     why = f"#{n}, Jev fits {fits:.2f} ≥ {need:.2f}"
     if sent_n and wcfi_settings.pct_hit(only_pct, f"gifonly:{fan_id}:{reply_n}"):
         return "force_solo", why
     return "force", why
 
 
-def _turn_gif_mode(t: _Turn, opener) -> tuple[str, str]:
+def _turn_gif_mode(t: _Turn, opener) -> tuple[GifMode, str]:
     cfg, info, s = t.cfg, t.info, t.cfg.settings
     if not cfg.sticker_cfg.enabled:
         return "skip", "account GIFs off"
@@ -1767,21 +1770,21 @@ def _turn_gif_mode(t: _Turn, opener) -> tuple[str, str]:
     mode, why = ladder_gif(sent_n=gif_count(t.f), ladder=s.gif_ladder,
                            fits=None if info is None else info.gif_fits, fan_id=t.c.fan_id,
                            reply_n=int(t.f.turn_counter or 0) + 1, only_pct=s.gif_only_pct)
-    if mode == "skip":
+    if mode in ("skip", "held"):
         return mode, why
     if cat_stickers.cooldown_active(cfg.account_id, t.c.fan_id, gap_min=cfg.sticker_cfg.gap_min):
-        return "skip", f"{why}, gap"
+        return "held", f"{why}, gap"
     if not wcfi_settings.pct_hit(s.gif_pct, f"gifpct:{_turn_seed(t)}"):
-        return "skip", f"{why}, {s.gif_pct}% roll lost"
+        return "held", f"{why}, {s.gif_pct}% roll lost"
     if mode == "force_solo" and "?" in _fan_turn_text(t.c):
         return "force", why
     return mode, why
 
 
-def gif_mode_when_asking(mode: str, presented) -> str:
+def gif_mode_when_asking(mode: GifMode, presented) -> GifMode:
     if not presented:
         return mode
-    return {"solo": "allow", "force_solo": "force"}.get(mode, mode)
+    return "force" if mode == "force_solo" else mode
 
 
 def _marker_only(raw: str) -> str | None:
@@ -1848,21 +1851,15 @@ async def _turn_tag_and_finalize(t: _Turn, raw: str, sticker_mode: str, fan_lang
                                  purpose: str = _PURPOSE):
     cfg, account_id, fan_id = t.cfg, t.cfg.account_id, t.c.fan_id
     raw, sticker_tag = cat_stickers.parse_marker(raw)
-    if sticker_mode == "skip":
+    if sticker_mode not in cat_stickers.FORCED:
         sticker_tag = None
-    if sticker_mode in cat_stickers.FORCED:
+    else:
         if not cat_stickers.has_gifs(sticker_tag, cfg.voice_blocks.voice):
             log.info("welcome_chatter_for_info forced gif without a usable tag, using %s account=%s fan=%s",
                      cat_stickers.FALLBACK_TAG, account_id, fan_id)
             sticker_tag = cat_stickers.FALLBACK_TAG
         if sticker_mode == "force_solo":
             raw = ""
-    elif sticker_tag is not None:
-        sticker_tag = cat_stickers.keep_tag(
-            account_id, fan_id, sticker_tag, has_text=bool(raw))
-        if sticker_tag is None:
-            log.info("welcome_chatter_for_info sticker tag repeat dropped account=%s "
-                     "fan=%s", account_id, fan_id)
     s = cfg.settings
     strip_emoji_on = (cfg.strip_emoji_on or not s.emojis_on
                       or not wcfi_settings.pct_hit(s.emoji_pct, f"emojipct:{_turn_seed(t)}"))

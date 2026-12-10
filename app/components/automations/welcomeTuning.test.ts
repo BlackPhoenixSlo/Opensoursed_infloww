@@ -22,7 +22,7 @@ const DEFAULTS: TuningJson = {
 const META = tuningMetaOf({ default: DEFAULTS, limits: {
   max_turns: [1, 60], reply_temperature: [0, 1.5], reply_max_chars: [100, 1000], history_tail: [1, 40],
   read_wpm: [60, 1000], rate_after_exchanges: [1, 10], rate_discount_pct: [10, 90], bot_opener_pct: [0, 100], gif_only_pct: [0, 100], variants_max: 3, text_max: 20,
-  think_max: 60,
+  think_max: 60, ladder_max: 5,
   kinds: ["simple", "standard", "complex", "sensitive"] } })!;
 const D0 = defaultDraft(META);
 const run = (...as: TuningAction[]) => as.reduce(tuningReducer, D0);

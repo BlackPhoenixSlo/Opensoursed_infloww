@@ -55,6 +55,13 @@ describe("MediaStrip", () => {
     expect(queryByText("video")).toBeNull();
   });
 
+  it("empty media draws one placeholder tile only when a placeholder is given", () => {
+    const { container, rerender } = render(<MediaStrip media={[]} accountId="acc-a" placeholder="data:image/svg+xml,x" />);
+    expect(srcs(container)).toEqual(["data:image/svg+xml,x"]);
+    rerender(<MediaStrip media={[]} accountId="acc-a" />);
+    expect(container.querySelectorAll("img")).toHaveLength(0);
+  });
+
   it("resets the fallback when the source changes for the same media id", () => {
     const strip = (mirror: "live" | "stored") => <MediaStrip media={media.slice(0, 1)} accountId="acc-a" mirror={mirror} />;
     const { container, rerender } = render(strip("live"));

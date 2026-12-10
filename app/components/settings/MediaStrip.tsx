@@ -49,10 +49,11 @@ export function MediaStrip({
 }) {
   const [blur] = useBlurMode();
   const blurClass = blurImageClass(blur);
+  const tiles = !media.length && placeholder ? [{ id: 0 }] : media;
   return (
     <div className="flex items-center gap-1.5 mt-2 flex-wrap">
-      {media.slice(0, 6).map((m) => {
-        if (m.type === "audio") {
+      {tiles.slice(0, 6).map((m) => {
+        if (m.type === "audio" || !media.length) {
           return <MediaTile key={m.id} media={m} primary="" fallback="" blurClass={blurClass} placeholder={placeholder} />;
         }
         const fallback = proxyMediaThumb(m, accountId, m.id);

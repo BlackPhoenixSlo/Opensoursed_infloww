@@ -38,7 +38,7 @@
     },
     "chat.messages": {
       "accountId": "account",
-      "phase": ["initial", "older"],
+      "phase": ["initial", "older", "refresh"],
       "limit": "int",
       "count": "int",
       "hasMore": "bool",

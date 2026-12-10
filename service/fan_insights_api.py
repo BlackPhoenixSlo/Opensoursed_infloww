@@ -30,7 +30,38 @@ _TIERS = ((0.01, "Top 1%"), (0.05, "Top 5%"), (0.10, "Top 10%"),
 _PPV_WINDOW = 30
 _SPEND_CACHE_TTL_S = 30.0
 _SPEND_CACHE_MAX = 64
-_SPEND_CACHE: OrderedDict[tuple, tuple[float, list[int]]] = OrderedDict()
+
+
+_SpendDist = tuple[list[int], dict[int, int]]
+
+
+class _VersionedTtlLru:
+    def __init__(self, ttl_s: float, max_keys: int):
+        self._ttl, self._max = ttl_s, max_keys
+        self._d: OrderedDict[tuple, tuple[float, int | None, _SpendDist]] = OrderedDict()
+
+    def get(self, key: tuple, version: int | None) -> _SpendDist | None:
+        hit = self._d.get(key)
+        if hit is None or hit[1] != version or time.monotonic() - hit[0] >= self._ttl:
+            return None
+        self._d.move_to_end(key)
+        return hit[2]
+
+    def put(self, key: tuple, version: int | None, value: _SpendDist) -> None:
+        self._d[key] = (time.monotonic(), version, value)
+        self._d.move_to_end(key)
+        while len(self._d) > self._max:
+            self._d.popitem(last=False)
+
+    def clear(self) -> None:
+        self._d.clear()
+
+
+_SPEND_CACHE = _VersionedTtlLru(_SPEND_CACHE_TTL_S, _SPEND_CACHE_MAX)
+
+
+def reset_spend_cache() -> None:
+    _SPEND_CACHE.clear()
 
 
 def _org_filter(account_ids: frozenset[str] | None):
@@ -81,20 +112,18 @@ async def _spending_power(s, fan_id: int, actor: frozenset[str] | None, currency
                        Transaction.occurred_at >= datetime.utcnow() - _SPEND_WINDOW)
         mine = int((await s.execute(select(cents).where(*spend_where, Transaction.fan_id == fan_id))).scalar() or 0)
         key = (None if actor is None else tuple(sorted(actor)), tuple(sorted(ledger_ids)))
-        now = time.monotonic()
-        hit = _SPEND_CACHE.get(key)
-        if hit is not None and now - hit[0] < _SPEND_CACHE_TTL_S:
-            _SPEND_CACHE.move_to_end(key)
-            sorted_cents = hit[1]
-        else:
-            rows = (await s.execute(select(cents).where(*spend_where).group_by(Transaction.fan_id))).scalars().all()
-            sorted_cents = sorted(int(c or 0) for c in rows)
-            _SPEND_CACHE[key] = (now, sorted_cents)
-            _SPEND_CACHE.move_to_end(key)
-            while len(_SPEND_CACHE) > _SPEND_CACHE_MAX:
-                _SPEND_CACHE.popitem(last=False)
+        version = (await s.execute(select(func.max(Transaction.id)).where(*org))).scalar()
+        dist = _SPEND_CACHE.get(key, version)
+        if dist is None:
+            rows = (await s.execute(
+                select(Transaction.fan_id, cents).where(*spend_where).group_by(Transaction.fan_id))).all()
+            by_fan = {int(fid): int(c or 0) for fid, c in rows}
+            dist = (sorted(by_fan.values()), by_fan)
+            _SPEND_CACHE.put(key, version, dist)
+        sorted_cents, by_fan = dist
         population = len(sorted_cents)
-        above = population - bisect_right(sorted_cents, mine)
+        own_stale_total_above = by_fan.get(fan_id, 0) > mine
+        above = population - bisect_right(sorted_cents, mine) - own_stale_total_above
         has_history = mine > 0 or (await s.execute(
             select(Transaction.id)
             .where(*org, Transaction.fan_id == fan_id, Transaction.amount_cents > 0,

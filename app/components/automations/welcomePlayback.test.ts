@@ -12,7 +12,7 @@ const pace = (over: Partial<TurnMeta["pace"]> = {}): TurnMeta["pace"] => ({
 });
 const meta = (p = pace(), gifDelay: number | null = null): TurnMeta => ({
   pace: p, jev: null, extract_ran: false, asked: null,
-  ...(gifDelay === null ? {} : { gif: { mode: "allow", why: "", tag: "laugh", delay_s: gifDelay } }),
+  ...(gifDelay === null ? {} : { gif: { mode: "force", why: "", tag: "laugh", delay_s: gifDelay } }),
 });
 const reply = (parts: Part[], over: Partial<Extract<TurnResponse, { done: false }>> = {}): TurnResponse =>
   ({ done: false, parts, fan_state: {}, facts: {}, fan_msg_n: 0, cutoff: 10, typing_s: over.turn?.pace.typing_s ?? [], ...over } as TurnResponse);

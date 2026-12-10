@@ -221,7 +221,7 @@ function FanCard({ state, onName }: { state: WelcomeTestState; onName: (name: st
         <InsightsRow
           term={<label htmlFor="wtc-fan-name" title="His OnlyFans display name; the AI sees it like a live fan's">OF name</label>}
           value={
-            <NickEdit>
+            <NickEdit fieldId="wtc-fan-name">
               <input id="wtc-fan-name" type="text" value={state.fanName} maxLength={FAN_NAME_MAX}
                 onChange={(e) => onName(e.target.value)} className={INLINE_EDIT} />
             </NickEdit>
@@ -301,7 +301,7 @@ function ChatBubble({ bubble }: { bubble: Bubble }) {
 }
 
 function ClosingBubble({ ppv, accountId, media }: { ppv: ClosingPpv; accountId: string; media: VaultMedia[] }) {
-  const strip = ppv.media_ids.length ? ppv.media_ids.map((id) => media.find((m) => m.id === id) ?? { id }) : [{ id: 0 }];
+  const strip = ppv.media_ids.map((id) => media.find((m) => m.id === id) ?? { id });
   return (
     <div className="flex justify-end">
       <div data-testid="ppv" className={cn("flex flex-col whitespace-pre-wrap break-words text-white", MP.messageList.ppv,

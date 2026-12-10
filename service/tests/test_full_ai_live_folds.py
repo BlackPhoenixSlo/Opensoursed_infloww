@@ -10,9 +10,9 @@ from dataclasses import replace  # noqa: E402
 from datetime import datetime, timedelta  # noqa: E402
 
 from _full_ai_fixtures import _msg  # noqa: E402
-from _full_ai_live_helpers import NANO, dm_turn, live_rows, seed_live  # noqa: E402
+from _full_ai_live_helpers import NANO, dm_turn, live_rows, load_settled, seed_live  # noqa: E402
 from automations import _router_jev as router  # noqa: E402
-from automations import full_ai_live, full_ai_test  # noqa: E402
+from automations import full_ai_test  # noqa: E402
 from automations.full_ai_config import merged  # noqa: E402
 from automations.full_ai_writers import spend_line  # noqa: E402
 from db.engine import get_session  # noqa: E402
@@ -67,7 +67,7 @@ async def _rows_in(aid: str, fan: int, mode: str, specs: list[dict], *, pair: st
 
 async def _load(aid: str, fan: int, mid: int, *, at: datetime | None = None):
     await _msg(aid, fan, mid, "in", "so what now", at or NOW())
-    return await full_ai_live.load(aid, fan, None)
+    return await load_settled(aid, fan)
 
 
 def _piece(t):

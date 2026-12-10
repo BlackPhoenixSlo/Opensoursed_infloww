@@ -200,18 +200,14 @@ describe("GIF parts", () => {
   });
   it.each<[string, TurnMeta["gif"], string | null]>([
     ["old backend", undefined, null],
-    ["offered, sent", { mode: "allow", why: "Jev fits 0.90, alone 0.10", tag: "laugh" }, "GIF offered (Jev fits 0.90, alone 0.10) · sent laugh"],
-    ["alone", { mode: "solo", why: "Jev fits 0.90, alone 0.95", tag: "sleepy" }, "GIF alone (Jev fits 0.90, alone 0.95) · sent sleepy"],
-    ["with delay", { mode: "solo", why: "Jev fits 0.90, alone 0.95", tag: "sleepy", delay_s: 3.48 },
-      "GIF alone (Jev fits 0.90, alone 0.95) · sent sleepy after 3.5s"],
-    ["solo on an ask turn", { mode: "allow", why: "Jev fits 0.90, alone 0.95, asks a question", tag: "laugh", delay_s: null },
-      "GIF offered (Jev fits 0.90, alone 0.95, asks a question) · sent laugh"],
-    ["writer added none", { mode: "allow", why: "Jev fits 0.70, alone 0.10", tag: null },
-      "GIF offered (Jev fits 0.70, alone 0.10) · writer added none"],
+    ["forced with delay", { mode: "force", why: "#1, Jev fits 0.90 ≥ 0.70", tag: "sleepy", delay_s: 3.48 },
+      "GIF sent (#1, Jev fits 0.90 ≥ 0.70) · sleepy after 3.5s"],
+    ["forced, writer added none", { mode: "force", why: "#1, Jev fits 0.90 ≥ 0.70", tag: null },
+      "GIF sent (#1, Jev fits 0.90 ≥ 0.70) · writer added none"],
     ["skipped", { mode: "skip", why: "GIFs off", tag: null }, "no GIF (GIFs off)"],
     ["ladder GIF sent", { mode: "force", why: "#2, Jev fits 0.83 ≥ 0.80", tag: "flirty", delay_s: 2.04 },
       "GIF sent (#2, Jev fits 0.83 ≥ 0.80) · flirty after 2s"],
-    ["ladder GIF held", { mode: "skip", why: "#2 needs 0.80, fits 0.74", tag: null }, "GIF held (#2 needs 0.80, fits 0.74)"],
+    ["ladder GIF held", { mode: "held", why: "#2 needs 0.80, fits 0.74", tag: null }, "GIF held (#2 needs 0.80, fits 0.74)"],
     ["ladder done", { mode: "skip", why: "ladder done, 3 sent", tag: null }, "no GIF (ladder done, 3 sent)"],
     ["GIF replaces text", { mode: "force_solo", why: "5%", tag: "laugh" }, "GIF replaces text (5%) · sent laugh"],
   ])("gifLine: %s", (_n, gif, want) => {

@@ -141,6 +141,11 @@ def retry_step(policy: RetryPolicy, attempt: int, exc_kind: ExcKind, proxied: bo
     return Raise(False)
 
 
+def retry_budget_s(policy: RetryPolicy, timeout_s: float) -> float:
+    steps = (retry_step(policy, a, "proxy", True, rng=lambda: 1.0) for a in range(policy.tries))
+    return policy.tries * timeout_s + sum(s.pause for s in steps if isinstance(s, Retry))
+
+
 CF_COOKIES = frozenset({"__cf_bm", "_cfuvid", "cf_clearance"})
 # Held by every in-place session_*.json rewrite; a capture writes a NEW file.
 _SESSION_WRITE_LOCK = threading.Lock()
@@ -382,7 +387,6 @@ class _Transport:
     SIGNED_WAIT_S = DEFAULT_TIMEOUT_S * FULL_RETRY.tries
     _signed_slots: threading.BoundedSemaphore | None = None
     _signed_retired: bool = False
-    _x_hash_flight: Future | None = None
 
     def __init__(self, session_dict: dict, *, proxies: dict | None = None,
                  proxy_label: str | None = None,
@@ -420,6 +424,7 @@ class _Transport:
 
         self._x_hash: str | None = None
         self._x_hash_lock = threading.Lock()
+        self._x_hash_flight: Future | None = None
 
     @contextmanager
     def _signed_slot(self):
@@ -521,7 +526,7 @@ class _Transport:
             if lead:
                 flight = self._x_hash_flight = Future()
         if not lead:
-            budget = policy.tries * self.timeout_s + sum(policy.pause_s * 2 ** a for a in range(policy.tries - 1))
+            budget = retry_budget_s(policy, self.timeout_s)
             if not wait([flight], timeout=budget).done:
                 raise requests.exceptions.Timeout(f"x-hash fetch in flight did not finish within {budget:.1f}s")
             return flight.result()

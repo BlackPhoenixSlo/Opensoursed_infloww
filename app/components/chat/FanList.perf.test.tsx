@@ -9,7 +9,7 @@ import { forgetCellMap } from "@/lib/cellMap";
 import { perfFgNow, perfIngestOff, perfLog, perfOpId } from "@/lib/perfLog";
 import { chatOpenStart, resetVisibleWaitForTests, useVisibleWait } from "@/hooks/useVisibleWait";
 import { renderWithProviders } from "@/test-utils";
-import { observerStub, resetComposerHarness, routeRelay } from "./composerTestHarness";
+import { observerStub, relayGet, resetComposerHarness, routeRelay } from "./composerTestHarness";
 import { FanList, splitWaits } from "./FanList";
 import { FanListEmpty } from "./FanListStates";
 import { MessageList } from "./MessageList";
@@ -19,7 +19,8 @@ vi.mock("@/lib/relay", async (orig) =>
   (await import("./composerTestHarness")).mockRelayModule(await orig()));
 vi.mock("@/lib/perfLog");
 vi.mock("@/lib/events", async () => (await import("./composerTestHarness")).mockEventsModule());
-vi.mock("@/hooks/useDeferredMount", () => ({ useDeferredMount: () => true }));
+const deferral = vi.hoisted(() => ({ ready: true }));
+vi.mock("@/hooks/useDeferredMount", () => ({ useDeferredMount: () => deferral.ready }));
 vi.mock("@/contexts/ScopeContext", () => ({
   useScope: () => ({ scope, setScope: vi.fn(), accountId: scope.kind === "model" ? scope.accountId : null, eventScope: "all" }),
 }));
@@ -84,6 +85,7 @@ beforeEach(() => {
   downLate = false;
   downFails = false;
   upEmpty = false;
+  deferral.ready = true;
   scope = { kind: "all" };
   routeRelay("/auth/cells", () => MAP);
   const late = <T,>(ctx: { cellId?: string | null } | undefined, reply: () => T) => ctx?.cellId === "s03" && s03DelayMs
@@ -125,7 +127,7 @@ it.each([
   }
 }, 15_000);
 
-it("cached zero-row page refetching: loading, never 'No conversations found' or falseEmpty; settled empty shows the text", async () => {
+it("restored zero-row page refetching: loading, never 'No conversations found' or falseEmpty; settled empty shows the text", async () => {
   meta.remove();
   resetCellFlagForTests();
   vi.useFakeTimers({ shouldAdvanceTime: true });
@@ -138,6 +140,10 @@ it("cached zero-row page refetching: loading, never 'No conversations found' or 
     renderWithProviders(<FanList selected={null} onSelect={vi.fn()} />, qc);
     expect(await screen.findByText(/No conversations found/, undefined, { timeout: 4_000 })).toBeInTheDocument();
     filled = true;
+    qc.getQueryCache().findAll({ queryKey: ["chats"] }).forEach((query) => {
+      const data = query.state.data as { pages: { session?: string }[] } | undefined;
+      data?.pages.forEach((page) => { page.session = "restored"; });
+    });
     const empty = everShown(/No conversations found/);
     await act(async () => { void qc.invalidateQueries({ queryKey: ["chats"] }); await vi.advanceTimersByTimeAsync(50); });
     expect(screen.queryByText(/No conversations found/)).toBeNull();
@@ -150,6 +156,35 @@ it("cached zero-row page refetching: loading, never 'No conversations found' or 
     vi.useRealTimers();
   }
 }, 20_000);
+
+it("fetched zero-row page refetching in the background keeps 'No conversations found', no skeleton flicker", async () => {
+  meta.remove();
+  resetCellFlagForTests();
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    let calls = 0;
+    routeRelay("/api/of/v2/chats?", () => ++calls > 1
+      ? new Promise((resolve) => setTimeout(() => resolve({ list: [], hasMore: false }), 3_000))
+      : { list: [], hasMore: false });
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    renderWithProviders(<FanList selected={null} onSelect={vi.fn()} />, qc);
+    expect(await screen.findByText(/No conversations found/, undefined, { timeout: 4_000 })).toBeInTheDocument();
+    await act(async () => { void qc.invalidateQueries({ queryKey: ["chats"] }); await vi.advanceTimersByTimeAsync(50); });
+    expect(calls).toBe(2);
+    expect(screen.getByText(/No conversations found/)).toBeInTheDocument();
+    expect(screen.queryByRole("list", { name: "Loading conversations" })).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+}, 20_000);
+
+it("spend chips wait for the deferred mount: no /spend-batch while the first rows land", async () => {
+  deferral.ready = false;
+  renderWithProviders(<FanList selected={null} onSelect={vi.fn()} />, new QueryClient({ defaultOptions: { queries: { retry: false } } }));
+  await screen.findByText("Fan On Up", undefined, { timeout: 4_000 });
+  await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+  expect(relayGet.mock.calls.filter(([p]) => String(p).includes("/spend-batch"))).toEqual([]);
+});
 
 it("grey cleared: the Creator's span ends with its foreground time", async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
@@ -332,9 +367,9 @@ it("a replacing inbox keeps a still-grey Creator's span; it ends once when the C
 });
 
 it.each([
-  ["live", {}, false, [["a"], ["b"], [], []]],
-  ["session dead", { session_dead_at: "2026-12-09T00:00:00Z" }, false, [[], ["b"], ["a"], []]],
-  ["Cell down", {}, true, [[], ["b"], ["a"], ["a"]]],
+  ["live", {}, false, { grey: ["a"], loading: ["b"], lost: [], cellDown: [] }],
+  ["session dead", { session_dead_at: "2026-12-09T00:00:00Z" }, false, { grey: [], loading: ["b"], lost: ["a"], cellDown: [] }],
+  ["Cell down", {}, true, { grey: [], loading: ["b"], lost: ["a"], cellDown: ["a"] }],
 ] as const)("splitWaits: a %s Creator leaving grey lands in lost", (_n, extra, cellDown, want) => {
   const accounts = new Map([["a", { platform: "onlyfans", ...extra }], ["b", { platform: "onlyfans" }]]);
   expect(splitWaits(["a"], ["b"], accounts, new Set(cellDown ? ["onlyfans:a"] : []))).toEqual(want);

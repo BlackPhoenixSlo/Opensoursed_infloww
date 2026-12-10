@@ -36,6 +36,7 @@ def _dead_client(x_hash="HASH"):
     c.timeout_s = 5
     c._x_hash = x_hash
     c._x_hash_lock = threading.Lock()
+    c._x_hash_flight = None
     c.proxy_label = None
     c.proxy_url = "http://u:p@host:1234"
     c._signed_headers = lambda url: {}

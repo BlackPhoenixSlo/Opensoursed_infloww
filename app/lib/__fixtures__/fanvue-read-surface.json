@@ -582,6 +582,7 @@
         }
       }
     ],
+    "localChecked": true,
     "scanned": 2
   },
   "GET /api/of/v2/lists/{list_id}": {

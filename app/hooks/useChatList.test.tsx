@@ -1084,6 +1084,22 @@ describe("unenriched", () => {
       id: 7, name: "Alice", username: "alice7", avatar: "https://a/7.jpg", customNickname: "VIP",
     });
   });
+
+  it("a page the relay already checked locally skips /admin/fans/by-ids for its unnamed rows", async () => {
+    const { enrichWithUsers } = await import("./fanNames");
+    const withRoster = () => {
+      const qc = new QueryClient();
+      qc.setQueryDefaults(["chatter", "self", "accounts"], { gcTime: Infinity });
+      qc.setQueryData(["chatter", "self", "accounts"], [{ account_id: "checked-acct", platform: "privacy" }]);
+      return qc;
+    };
+    const chats = [{ ...row(8, "2026-08-25T10:00:00Z"), __accountId: "checked-acct" }];
+    const byIds = () => relayGet.mock.calls.filter((c) => String(c[0]).startsWith("/admin/fans/checked-acct/by-ids")).length;
+    await enrichWithUsers(chats, "checked-acct", withRoster(), CHATTER, true);
+    expect(byIds()).toBe(0);
+    await enrichWithUsers(chats, "checked-acct", withRoster(), CHATTER);
+    expect(byIds()).toBe(1);
+  });
 });
 
 it("uses the cleared display name from the profile in the inbox row", async () => {

@@ -10,7 +10,7 @@ from datetime import datetime, timedelta  # noqa: E402
 
 from _full_ai_fixtures import _msg  # noqa: E402
 from _full_ai_fixtures import QUIET  # noqa: E402
-from _full_ai_live_helpers import FakeJev, dm_turn, her_reply, live_rows, reply, seed_live  # noqa: E402
+from _full_ai_live_helpers import FakeJev, dm_turn, her_reply, live_rows, load_settled, reply, seed_live  # noqa: E402
 from automations import full_ai_live  # noqa: E402
 from automations.full_ai_offer_details import resolve_offer  # noqa: E402
 from db.engine import get_session  # noqa: E402
@@ -39,7 +39,7 @@ async def _offer_row(aid: str, fan: int, key: int, *, price: int, ago_h: float, 
 
 async def _load(aid: str, fan: int, mid: int, text: str, raw: dict | None = None):
     await _msg(aid, fan, mid, "in", text, NOW(), raw_json=json.dumps(raw) if raw is not None else None)
-    facts = await full_ai_live.load(aid, fan, None)
+    facts = await load_settled(aid, fan)
     assert facts is not None and facts.offer_ask is not None
     return facts.offer_ask
 
@@ -103,7 +103,7 @@ async def _tease(aid: str, fan: int, key: int) -> int:
 
 async def _next_tease(aid: str, fan: int, mid: int):
     await _msg(aid, fan, mid, "in", "so?", NOW())
-    facts = await full_ai_live.load(aid, fan, None)
+    facts = await load_settled(aid, fan)
     assert facts is not None
     return facts.tease
 

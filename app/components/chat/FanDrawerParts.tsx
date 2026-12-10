@@ -162,9 +162,9 @@ export function InsightsHead({ uid, tab, setTab, blocks, onClose, addOpen, setAd
   );
 }
 
-export function NickEdit({ children }: { children: React.ReactNode }) {
-  const focusField = (e: React.MouseEvent<SVGSVGElement>) => {
-    const field = e.currentTarget.parentElement?.querySelector<HTMLInputElement | HTMLSelectElement>("input, select");
+export function NickEdit({ fieldId, children }: { fieldId: string; children: React.ReactNode }) {
+  const focusField = () => {
+    const field = document.getElementById(fieldId);
     field?.focus();
     if (field instanceof HTMLInputElement) field.select();
   };
@@ -206,7 +206,7 @@ export function BlurEdit({ id, saved, type = "text", pattern, inputMode, maxLeng
     className: INLINE_EDIT,
   };
   return (
-    <NickEdit>
+    <NickEdit fieldId={id}>
       {type === "date" ? <IfDateInput type="date" {...field} /> : <input type="text" {...field} />}
     </NickEdit>
   );

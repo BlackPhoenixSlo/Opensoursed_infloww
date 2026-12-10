@@ -55,6 +55,10 @@ GO, REPLAN, FINISH, YIELD = "go", "replan", "finish", "yield"
 Verdict = Literal["go", "replan", "finish", "yield"] | Wait
 
 
+def settle_wait(first: datetime, newest: datetime, now: datetime, policy: Policy) -> float:
+    return min(policy.quiet_s - (now - newest).total_seconds(), policy.cap_s - (now - first).total_seconds())
+
+
 def decide(phase: Phase, events: Events, policy: Policy, replans: int) -> Verdict:
     if events.operator:
         return YIELD
@@ -65,10 +69,7 @@ def decide(phase: Phase, events: Events, policy: Policy, replans: int) -> Verdic
             return REPLAN
         if events.fan_newest_at is None:
             return GO
-        quiet_left = policy.quiet_s - (events.now - events.fan_newest_at).total_seconds()
-        first = events.fan_first_at or events.fan_newest_at
-        cap_left = policy.cap_s - (events.now - first).total_seconds()
-        left = min(quiet_left, cap_left)
+        left = settle_wait(events.fan_first_at or events.fan_newest_at, events.fan_newest_at, events.now, policy)
         return GO if left <= 0 else Wait(left)
     if events.last_worded_unsent or events.fan_money or events.purchased:
         return REPLAN
