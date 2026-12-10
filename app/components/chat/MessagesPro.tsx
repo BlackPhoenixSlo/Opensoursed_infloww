@@ -107,16 +107,13 @@ export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {
   }, [deepLink, selected]);
   useEffect(() => chatOpenAbandon, []);
 
-  const listRows = useRef<readonly OFChatItem[]>([]);
-  const warmNext = useMemo(() => notifyWarmer(qc), [qc]);
-  const warmAfterSend = useCallback(() => {
-    const next = nextUnread(listRows.current, selected);
-    if (next?.chat.lastMessage) warmNext({ accountId: next.accountId, fanId: next.fanId, msg: next.chat.lastMessage });
-  }, [selected, warmNext]);
-  const jumpAfterSend = useCallback(() => {
-    const next = nextUnread(listRows.current, selected);
-    if (next) handleSelect(next);
-  }, [selected, handleSelect]);
+  const sortedRows = useRef<readonly OFChatItem[]>([]);
+  const afterSend = useCallback((jump: boolean) => {
+    const next = nextUnread(sortedRows.current, selected);
+    if (!next) return;
+    if (jump) handleSelect(next);
+    else if (next.chat.lastMessage) notifyWarmer(qc)({ accountId: next.accountId, fanId: next.fanId, msg: next.chat.lastMessage });
+  }, [selected, handleSelect, qc]);
 
   const handleActivateTab = useCallback((tab: FanTab, timed = true) => {
     if (selected && selected.accountId === tab.accountId && sameUserId(selected.fanId, tab.fanId)) return;
@@ -321,7 +318,7 @@ export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {
               onPressEnd={desktop ? endPress : undefined}
               hidden={!desktop && !!selected}
               warmWindowMs={UNREAD_WARM_REUSE_MS}
-              rowsRef={listRows}
+              sortedRowsRef={sortedRows}
               actions={(rowAccountIds) => (
                 <FanListButtons
                   rowAccountIds={rowAccountIds}
@@ -342,8 +339,7 @@ export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {
             markHeld={!!press}
             prefetchWindowMs={UNREAD_WARM_REUSE_MS}
             onBack={backToList}
-            onSent={warmAfterSend}
-            onJump={jumpAfterSend}
+            afterSend={afterSend}
           />
         ) : (
           <ThreadEmptyState />

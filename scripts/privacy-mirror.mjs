@@ -14,7 +14,7 @@ import { install, printSummary } from "./privacy-mirror/output.mjs";
 import { NAV_SECTIONS, placeOf } from "./privacy-mirror/sections.mjs";
 import { PROSE_ATTRS, clearFields, collectPeople, countTemplates, dropIds, esc, fakeIds, fakeNumbers, hasCredential, scrubIdentity, shortNgIds, sitePath, makeSwap, ruleOf, scrubText } from "./privacy-mirror/scrub.mjs";
 
-import { htmlOf, parse } from "./privacy-mirror/dom.mjs";
+import { htmlOf, parse, withParsedCleanup } from "./privacy-mirror/dom.mjs";
 import { HTML_NS, SVG_NS, SAFE_NAME, URL_ATTR, GEOMETRY, attrKinds, elementKinds, isStyle, cssAnalyze, cssKinds } from "./privacy-mirror/markup-policy.mjs";
 import { attributeTextKinds, guard, isBadEncoding, selfTest } from "./privacy-mirror/guard.mjs";
 
@@ -22,29 +22,43 @@ const BLANK_PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const MANAGER = "/privacy-manager";
-const fail = (msg) => {
+class MirrorFail extends Error {}
+let _fail = (msg) => {
   console.error(`privacy-mirror: ${msg}`);
   process.exit(1);
 };
+const fail = (msg) => _fail(msg);
 
-const args = process.argv.slice(2);
-const flag = (name) => {
-  const i = args.indexOf(name);
-  if (i < 0) return undefined;
-  const v = args.splice(i, 2)[1];
-  if (!v) fail(`${name} needs a path`);
-  return path.resolve(v);
-};
-const CHECK = args.includes("--check") && args.splice(args.indexOf("--check"), 1).length > 0;
-const CAPTURE = flag("--capture") || path.join(os.homedir(), "Downloads/privacy-live-capture");
-const PLAN = flag("--plan") || path.join(REPO, "fansly/capture/mirror_plan.privacy.json");
-const OUT = flag("--out") || path.join(REPO, "app/public/privacy-mirror");
-const LIB = flag("--lib") || path.join(REPO, "app/lib");
-if (args.length) fail(`unknown argument ${args[0]}`);
-const STAGE = `${OUT}.tmp`;
-const OLD = `${OUT}.old`;
-const LIST = path.join(LIB, "privacy-mirror-pages.ts");
-const BUILD_TS = path.join(LIB, "privacy-mirror-build.ts");
+let CHECK = false;
+let CAPTURE = "";
+let PLAN = "";
+let OUT = "";
+let LIB = "";
+let STAGE = "";
+let OLD = "";
+let LIST = "";
+let BUILD_TS = "";
+
+function configure(argv) {
+  const args = [...argv];
+  const flag = (name) => {
+    const i = args.indexOf(name);
+    if (i < 0) return undefined;
+    const v = args.splice(i, 2)[1];
+    if (!v) fail(`${name} needs a path`);
+    return path.resolve(v);
+  };
+  CHECK = args.includes("--check") && args.splice(args.indexOf("--check"), 1).length > 0;
+  CAPTURE = flag("--capture") || path.join(os.homedir(), "Downloads/privacy-live-capture");
+  PLAN = flag("--plan") || path.join(REPO, "fansly/capture/mirror_plan.privacy.json");
+  OUT = flag("--out") || path.join(REPO, "app/public/privacy-mirror");
+  LIB = flag("--lib") || path.join(REPO, "app/lib");
+  if (args.length) fail(`unknown argument ${args[0]}`);
+  STAGE = `${OUT}.tmp`;
+  OLD = `${OUT}.old`;
+  LIST = path.join(LIB, "privacy-mirror-pages.ts");
+  BUILD_TS = path.join(LIB, "privacy-mirror-build.ts");
+}
 
 const sentence = (s) => s.charAt(0).toUpperCase() + s.slice(1).toLowerCase();
 const labelOf = (slug) => sentence(slug.replace(/[-/]+/g, " "));
@@ -351,7 +365,7 @@ const readJson = (file, what) => {
   }
 };
 
-function main() {
+function main(env = process.env) {
   if (fs.existsSync(OLD)) fail(`${path.basename(OLD)} exists from a killed swap; restore or remove it first`);
   const manifest = readJson(path.join(CAPTURE, "manifest.json"), "capture manifest.json");
   const plan = readJson(PLAN, "mirror plan");
@@ -471,10 +485,12 @@ function main() {
   }
   for (const s of sectionsOf(pages)) if (!pages.has(`${s}/`)) fail(`section ${s} has no root page`);
 
-  process.on("exit", () => {
-    if (!process.env.PRIVACY_MIRROR_KEEP_STAGE) fs.rmSync(STAGE, { recursive: true, force: true });
+  const cleanupStage = () => {
+    if (!env.PRIVACY_MIRROR_KEEP_STAGE) fs.rmSync(STAGE, { recursive: true, force: true });
     for (const f of [LIST, BUILD_TS]) fs.rmSync(`${f}.tmp`, { force: true });
-  });
+  };
+  process.on("exit", cleanupStage);
+  try {
   fs.rmSync(STAGE, { recursive: true, force: true });
   const parsed = [];
   const unreadable = [];
@@ -643,12 +659,60 @@ function main() {
   install({ stage: STAGE, out: OUT, old: OLD, files: [[LIST, list], [BUILD_TS, buildTs]] });
 
   printSummary({ pages: [...pages.values()], build, unhashed, redirected: redirects.size, prose: [...openers.values()].filter((o) => !o).length, people: people.size, sections: sectionsOf(pages), stats, hidden: hides.lines, canvases, counts, entries });
+  } finally {
+    process.off("exit", cleanupStage);
+    cleanupStage();
+  }
 }
 
-try {
-  selfTest(fail);
-  if (CHECK) check();
-  else main();
-} catch (e) {
-  fail(`cannot parse or classify the tree (${e?.name || "error"})`);
+let selfTested = false;
+
+export function runCli(argv = process.argv.slice(2), env = process.env) {
+  const out = [];
+  const err = [];
+  const prevLog = console.log;
+  const prevErr = console.error;
+  const prevFail = _fail;
+  let status = 0;
+  console.log = (...a) => out.push(a.map(String).join(" "));
+  console.error = (...a) => err.push(a.map(String).join(" "));
+  _fail = (msg) => {
+    err.push(`privacy-mirror: ${msg}`);
+    throw new MirrorFail(msg);
+  };
+  try {
+    withParsedCleanup(() => {
+      configure(argv);
+      if (!selfTested) {
+        selfTest(fail);
+        selfTested = true;
+      }
+      if (CHECK) check();
+      else main(env);
+    });
+  } catch (e) {
+    status = 1;
+    if (!(e instanceof MirrorFail)) err.push(`privacy-mirror: cannot parse or classify the tree (${e?.name || "error"})`);
+  } finally {
+    console.log = prevLog;
+    console.error = prevErr;
+    _fail = prevFail;
+  }
+  return { status, stdout: out.length ? `${out.join("\n")}\n` : "", stderr: err.length ? `${err.join("\n")}\n` : "" };
+}
+
+const isMain = () => {
+  if (!process.argv[1]) return false;
+  try {
+    return fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+  }
+};
+
+if (isMain()) {
+  const r = runCli();
+  if (r.stdout) process.stdout.write(r.stdout);
+  if (r.stderr) process.stderr.write(r.stderr);
+  process.exitCode = r.status;
 }

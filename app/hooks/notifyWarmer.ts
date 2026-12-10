@@ -10,6 +10,7 @@ export interface Notified {
   accountId: string;
   fanId: FanId;
   msg: { id: OFMessage["id"]; media?: OFMessage["media"] };
+  patchedIn?: boolean;
 }
 
 const warmers = new WeakMap<QueryClient, (n: Notified) => void>();
@@ -26,7 +27,7 @@ export function notifyWarmer(qc: QueryClient): (n: Notified) => void {
 function makeWarmer(qc: QueryClient): (n: Notified) => void {
   let burst: BurstLog = new Map();
   const claims = new Set<string>();
-  return ({ accountId, fanId, msg }) => {
+  return ({ accountId, fanId, msg, patchedIn }) => {
     const thread = qc.getQueryCache().find<OFMessage[]>({ queryKey: ["messages", accountId, fanId], exact: true });
     const thumbs = newestThumbs([msg], accountId, 6);
     const key = warmClaimKey(accountId, fanId, msg.id);
@@ -34,7 +35,7 @@ function makeWarmer(qc: QueryClient): (n: Notified) => void {
       hidden: document.hidden,
       open: (thread?.getObserversCount() ?? 0) > 0,
       busy: thread?.state.fetchStatus === "fetching",
-      cached: thread?.state.data !== undefined,
+      cached: !!thread?.state.data && (patchedIn || thread.state.data.some((m) => String(m.id) === String(msg.id))),
       failed: thread?.state.status === "error",
       thumbs: thumbs.length > 0,
       claimed: claims.has(key),
@@ -45,6 +46,7 @@ function makeWarmer(qc: QueryClient): (n: Notified) => void {
     burst = r.log;
     if (!r.admitted) return;
     addClaim(claims, key);
+    if (thread?.state.data) void qc.invalidateQueries({ queryKey: thread.queryKey, exact: true, refetchType: "none" });
     void warmThread(qc, accountId, fanId);
   };
 }

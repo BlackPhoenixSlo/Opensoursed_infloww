@@ -4,10 +4,17 @@ from __future__ import annotations
 import asyncio
 import atexit
 import contextlib
+import fcntl
+import hashlib
 import os
+import shutil
+import sqlite3
 import sys
 import tempfile
+import threading
+import time
 import uuid
+import weakref
 from pathlib import Path
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -46,12 +53,244 @@ os.environ.setdefault("FANVUE_TOKEN_KEY_FILE", str(Path(tempfile.gettempdir()) /
 os.environ.setdefault("APNS_CONFIG_FILE", str(Path(tempfile.gettempdir()) / f"apns_test_{uuid.uuid4().hex}.json"))
 
 
+_ANCHOR_CONN: sqlite3.Connection | None = None
+_ANCHOR_KEY: tuple[int, int] | None = None
+_LOOP_POOL = None
+
+
+def _db_file_key() -> tuple[int, int] | None:
+    try:
+        st = DB_PATH.stat()
+        return (st.st_dev, st.st_ino)
+    except OSError:
+        return None
+
+
+def _close_anchor() -> None:
+    global _ANCHOR_CONN, _ANCHOR_KEY
+    if _ANCHOR_CONN is not None:
+        try:
+            _ANCHOR_CONN.close()
+        except Exception:
+            pass
+        _ANCHOR_CONN = None
+        _ANCHOR_KEY = None
+
+
+def _close_dead_record(record) -> None:
+    try:
+        drv = getattr(record.dbapi_connection, "_connection", None)
+        if drv is not None:
+            raw_sql = getattr(drv, "_connection", None)
+            drv._stop_running()
+            if drv.is_alive():
+                drv.join(timeout=2.0)
+            if raw_sql is not None:
+                raw_sql.close()
+            drv._connection = None
+    except Exception:
+        pass
+    finally:
+        record.dbapi_connection = None
+
+
+async def _close_live_record(record) -> None:
+    try:
+        drv = getattr(record.dbapi_connection, "_connection", None)
+        if drv is not None:
+            await drv.close()
+    except Exception:
+        pass
+    finally:
+        record.dbapi_connection = None
+
+
+def _running_loop():
+    try:
+        return asyncio.get_running_loop()
+    except RuntimeError:
+        return None
+
+
+def _make_loop_pool(old_pool):
+    from sqlalchemy.pool import Pool
+
+    class _LoopPool(Pool):
+        def __init__(self, creator, **kw):
+            super().__init__(creator, **kw)
+            self._mu = threading.Lock()
+            self._idle: dict[int, tuple[weakref.ref, list]] = {}
+
+        def _purge_dead(self) -> None:
+            dead = []
+            with self._mu:
+                for lid, (lref, recs) in list(self._idle.items()):
+                    lp = lref()
+                    if lp is None or lp.is_closed():
+                        dead.extend(recs)
+                        del self._idle[lid]
+            for rec in dead:
+                _close_dead_record(rec)
+
+        def _do_get(self):
+            if _ANCHOR_KEY is not None and _db_file_key() != _ANCHOR_KEY:
+                self.dispose()
+            self._purge_dead()
+            loop = _running_loop()
+            if loop is not None:
+                lid = id(loop)
+                with self._mu:
+                    entry = self._idle.get(lid)
+                    if entry and entry[1]:
+                        return entry[1].pop()
+            return self._create_connection()
+
+        def _do_return_conn(self, record) -> None:
+            loop = _running_loop()
+            if loop is None or loop.is_closed():
+                _close_dead_record(record)
+                return
+            lid = id(loop)
+            with self._mu:
+                entry = self._idle.get(lid)
+                if entry is None or entry[0]() is not loop:
+                    self._idle[lid] = (weakref.ref(loop), [record])
+                    return
+                if len(entry[1]) < 4:
+                    entry[1].append(record)
+                    return
+            record.close()
+
+        async def dispose_current_loop(self) -> None:
+            loop = _running_loop()
+            if loop is None:
+                return
+            with self._mu:
+                entry = self._idle.pop(id(loop), None)
+            if entry:
+                for rec in entry[1]:
+                    await _close_live_record(rec)
+
+        def dispose(self) -> None:
+            with self._mu:
+                entries = list(self._idle.values())
+                self._idle.clear()
+            for _lref, recs in entries:
+                for rec in recs:
+                    _close_dead_record(rec)
+            _close_anchor()
+
+        def recreate(self):
+            global _LOOP_POOL
+            new_pool = _LoopPool(
+                self._creator,
+                echo=self.echo,
+                logging_name=self._orig_logging_name,
+                reset_on_return=self._reset_on_return,
+                pre_ping=self._pre_ping,
+                _dispatch=self.dispatch,
+                dialect=self._dialect,
+            )
+            _LOOP_POOL = new_pool
+            return new_pool
+
+        def status(self) -> str:
+            return "_LoopPool"
+
+    return _LoopPool(
+        old_pool._creator,
+        echo=old_pool.echo,
+        logging_name=old_pool._orig_logging_name,
+        reset_on_return=old_pool._reset_on_return,
+        pre_ping=old_pool._pre_ping,
+        _dispatch=old_pool.dispatch,
+        dialect=old_pool._dialect,
+    )
+
+
+def _schema_key() -> str:
+    import aiosqlite
+    import sqlalchemy
+
+    h = hashlib.sha256(f"{sqlite3.sqlite_version}:{sqlalchemy.__version__}:{aiosqlite.__version__}".encode())
+    roots = (
+        _SERVICE / "db",
+        _SERVICE / "tx_rollup.py",
+        _SERVICE / "creator_links.py",
+        _SERVICE / "vault_mirror.py",
+        _SERVICE / "runtime_switches.py",
+    )
+    paths: list[Path] = []
+    for p in roots:
+        if p.is_dir():
+            paths.extend(sorted(p.rglob("*.py")))
+        elif p.is_file():
+            paths.append(p)
+    for p in paths:
+        h.update(str(p.relative_to(_SERVICE)).encode())
+        h.update(b"\0")
+        h.update(p.read_bytes())
+        h.update(b"\0")
+    return h.hexdigest()[:16]
+
+
+def _prune_old_templates(tmp_dir: Path, keep_name: str) -> None:
+    cutoff = time.time() - 7200
+    for p in tmp_dir.glob("chatterly_tpl_*"):
+        if p.name in (keep_name, f"{keep_name}.lock") or p.stem == Path(keep_name).stem:
+            continue
+        with contextlib.suppress(OSError):
+            if p.stat().st_mtime < cutoff:
+                p.unlink(missing_ok=True)
+
+
+def _teardown_harness() -> None:
+    if _LOOP_POOL is not None:
+        _LOOP_POOL.dispose()
+    _close_anchor()
+
+
+def _init_from_template(init_db, creator_links) -> None:
+    default_url = f"sqlite+aiosqlite:///{DB_PATH}"
+    if (os.environ.get("DATABASE_URL") != default_url or DB_PATH.exists()
+            or os.environ.get("CHATTERLY_NO_TEMPLATE_DB") == "1"):
+        asyncio.run(init_db())
+        creator_links.install(os.environ["CHATTERLY_DB_URL"])
+        return
+    tpl = Path(tempfile.gettempdir()) / f"chatterly_tpl_{_schema_key()}.db"
+    if tpl.exists():
+        shutil.copyfile(tpl, DB_PATH)
+        import db.models  # noqa: F401
+        return
+    lock_path = tpl.with_suffix(".lock")
+    with open(lock_path, "wb") as lf:
+        fcntl.flock(lf, fcntl.LOCK_EX)
+        if tpl.exists():
+            shutil.copyfile(tpl, DB_PATH)
+            import db.models  # noqa: F401
+            return
+        _prune_old_templates(tpl.parent, tpl.name)
+        asyncio.run(init_db())
+        creator_links.install(os.environ["CHATTERLY_DB_URL"])
+        with contextlib.closing(sqlite3.connect(DB_PATH, timeout=30, isolation_level=None)) as con:
+            con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        tmp = tpl.with_name(f"{tpl.name}.{os.getpid()}.tmp")
+        try:
+            shutil.copyfile(DB_PATH, tmp)
+            os.replace(tmp, tpl)
+        except OSError:
+            tmp.unlink(missing_ok=True)
+
+
 def bootstrap() -> None:
-    from db.engine import init_db  # noqa: E402 — env already bound above
+    global _ANCHOR_CONN, _ANCHOR_KEY, _LOOP_POOL
+    from db.engine import engine as async_engine, init_db  # noqa: E402 — env already bound above
+    from sqlalchemy.pool import NullPool
 
     try:
         import secrets_store
         _store_dir = Path(tempfile.mkdtemp(prefix="harness_secrets_"))
+        atexit.register(shutil.rmtree, _store_dir, True)
         secrets_store._DIR = _store_dir
         secrets_store._PATH = _store_dir / "secrets.json"
         secrets_store._CACHE = None
@@ -69,11 +308,27 @@ def bootstrap() -> None:
         return _file_backed(env_name)
     llm_providers._api_key = _api_key
 
-    asyncio.run(init_db())
     import creator_links
-    creator_links.install(os.environ["CHATTERLY_DB_URL"])
+    _init_from_template(init_db, creator_links)
+    no_pool = os.environ.get("CHATTERLY_DB_NO_LOOP_POOL") == "1"
+    if (not no_pool and os.environ.get("DATABASE_URL") == f"sqlite+aiosqlite:///{DB_PATH}"
+            and _ANCHOR_CONN is None):
+        _ANCHOR_CONN = sqlite3.connect(DB_PATH, timeout=30, isolation_level=None)
+        _ANCHOR_CONN.execute("PRAGMA busy_timeout=30000")
+        _ANCHOR_CONN.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone()
+        _ANCHOR_KEY = _db_file_key()
+    if not no_pool and isinstance(async_engine.sync_engine.pool, NullPool):
+        _LOOP_POOL = _make_loop_pool(async_engine.sync_engine.pool)
+        async_engine.sync_engine.pool = _LOOP_POOL
+    atexit.register(_teardown_harness)
     import runtime_switches
-    asyncio.run(runtime_switches.load())
+    async def _load_switches():
+        try:
+            await runtime_switches.load()
+        finally:
+            if _LOOP_POOL is not None:
+                await _LOOP_POOL.dispose_current_loop()
+    asyncio.run(_load_switches())
 
 
 def reports_see_db_accounts() -> None:
@@ -214,6 +469,13 @@ def run(*cases) -> None:
             print("Add them, or call run() with no arguments to collect them automatically.")
             sys.exit(1)
 
+    async def _run_async(coro):
+        try:
+            return await coro
+        finally:
+            if _LOOP_POOL is not None:
+                await _LOOP_POOL.dispose_current_loop()
+
     failures: list[tuple[str, str]] = []
     for case in cases:
         name = getattr(case, "__name__", repr(case))
@@ -221,7 +483,7 @@ def run(*cases) -> None:
         try:
             result = case()
             if asyncio.iscoroutine(result):
-                asyncio.run(result)
+                asyncio.run(_run_async(result))
         except AssertionError as exc:
             if reason is not None:
                 print(f"[xfail] {name} — {reason}")

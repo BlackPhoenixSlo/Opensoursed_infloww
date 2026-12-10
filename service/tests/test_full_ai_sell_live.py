@@ -42,6 +42,7 @@ from datetime import datetime, timedelta  # noqa: E402
 
 from sqlalchemy import delete, select  # noqa: E402
 
+import dm_rate  # noqa: E402
 import purchase_notifications as pn  # noqa: E402
 import transaction_ingest as ti  # noqa: E402
 from _full_ai_fixtures import QUIET  # noqa: E402
@@ -144,6 +145,7 @@ _LIVE = {"rule": None}
 
 
 def _live_on():
+    dm_rate._reset()
     if _LIVE["rule"] is None:
         _LIVE["rule"] = R(seed_live(A, CFG, exists=True))
 

@@ -366,9 +366,44 @@ SENDERS = {
 }
 
 
+_BASE_MODULES: dict[str, ast.Module] | None = None
+_BASE_SUMMARY: dict[str, list[tuple[str, bool, frozenset[str]]]] = {}
+
+
+def _module_summary(tree: ast.Module) -> list[tuple[str, bool, frozenset[str]]]:
+    out = []
+    for name, fn in _units(tree):
+        direct = False
+        helpers: set[str] = set()
+        for n in ast.walk(fn):
+            if isinstance(n, ast.Attribute):
+                if n.attr in _WIRE:
+                    direct = True
+                elif n.attr in _HELPERS:
+                    helpers.add(n.attr)
+            elif isinstance(n, ast.Name):
+                if n.id in _HELPERS:
+                    helpers.add(n.id)
+            elif isinstance(n, ast.Call) and (
+                (_named(n.func) == "getattr" and len(n.args) > 1 and _const(n.args[1]) in _WIRE)
+                or _queues_scheduled_send(n)
+            ):
+                direct = True
+        if direct or helpers:
+            out.append((name, direct, frozenset(helpers)))
+    return out
+
+
 def _modules() -> dict[str, ast.Module]:
-    return {p.relative_to(SERVICE).as_posix(): ast.parse(p.read_text(encoding="utf-8"))
-            for p in sorted(SERVICE.rglob("*.py")) if "tests" not in p.relative_to(SERVICE).parts}
+    global _BASE_MODULES
+    if _BASE_MODULES is None:
+        base = {p.relative_to(SERVICE).as_posix(): ast.parse(p.read_text(encoding="utf-8"))
+                for p in sorted(SERVICE.rglob("*.py")) if "tests" not in p.relative_to(SERVICE).parts}
+        for path, tree in base.items():
+            _dealias(tree)
+            _BASE_SUMMARY[path] = _module_summary(tree)
+        _BASE_MODULES = base
+    return dict(_BASE_MODULES)
 
 
 _RAISES = frozenset({"refuse_if_fan_lacks"})
@@ -439,12 +474,17 @@ def _dealias(tree: ast.Module) -> None:
 
 
 def senders(modules: dict[str, ast.Module]) -> set[str]:
-    for tree in modules.values():
-        _dealias(tree)
+    summaries: list[tuple[str, list[tuple[str, bool, frozenset[str]]]]] = []
+    for path, tree in modules.items():
+        if _BASE_MODULES is not None and tree is _BASE_MODULES.get(path):
+            summaries.append((path, _BASE_SUMMARY[path]))
+        else:
+            _dealias(tree)
+            summaries.append((path, _module_summary(tree)))
     reach = set(_WIRE)
     while True:
-        hits = {f"{path}:{name}" for path, tree in modules.items() for name, fn in _units(tree)
-                if any(_sink(n, reach) for n in ast.walk(fn))}
+        hits = {f"{path}:{name}" for path, units in summaries for name, direct, helpers in units
+                if direct or (helpers & reach)}
         if (grown := reach | ({_fn(h) for h in hits} & _HELPERS)) == reach:
             return {h for h in hits if _fn(h) not in _HELPERS}
         reach = grown

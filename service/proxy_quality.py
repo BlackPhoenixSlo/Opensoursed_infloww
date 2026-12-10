@@ -23,6 +23,7 @@ SHARED_FAILURE_MIN = 4
 MOVE_AFTER_PASSES = 2
 TARGET_SPEED_PROBES = 3
 MOVE_SOURCES_PER_PASS = 3
+MOVE_KINDS = (*speed_probe.SOFT_KINDS, "watch")
 
 _speed: dict[str, dict[str, Any]] = {}
 _speed_pass_at: float | None = None
@@ -115,7 +116,9 @@ def _quality_move(label: str, kind: str, seen: dict[str, tuple[dict[str, Any], s
             refused.append("target down")
             return False
         return True
-    bad = proxy_health.unusable_labels(proxy_health.bad_reasons()) | proxy_holds.foreign_labels() | _marked_now(seen)
+    sluggish = {lb for lb, (r, k) in seen.items() if k == "clean" and speed_probe.level(r) != "ok"}
+    bad = (proxy_health.unusable_labels(proxy_health.bad_reasons()) | proxy_holds.foreign_labels()
+           | _marked_now(seen) | sluggish)
     moved = proxies.failover_pool(label, bad=bad, geo=proxy_health.last_geo, verify=target_ok, deactivated=deactivated,
                                   braked=proxy_health.held_ids() | deactivated,
                                   avoid=proxy_health.recently_bad_labels(),
@@ -156,17 +159,18 @@ def speed_pass(clock: Callable[[], float] = time.monotonic) -> dict[str, Any] | 
     if shared:
         readings = [None if k == "dead" else k for k in readings]
     seen = {p["label"]: (r, kind) for p, r, kind in zip(jobs, results, readings)}
-    for p, kind in zip(jobs, readings):
+    movable = ["watch" if k == "clean" and speed_probe.level(r) == "watch" else k for k, r in zip(readings, results)]
+    for p, kind in zip(jobs, movable):
         if kind is not None:
             st = _speed[p["label"]]
-            st["streak"] = st["streak"] + 1 if kind in speed_probe.SOFT_KINDS else 0
+            st["streak"] = st["streak"] + 1 if kind in MOVE_KINDS else 0
     bad_reads = sum(k in speed_probe.SOFT_KINDS for k in readings)
     herd = bad_reads * 2 > finished
     moved: list[str] = []
     sources, passed = 0, set()
     spent = sum(r.get("bytes") or 0 for r in results)
-    for p, kind in ([] if herd else zip(jobs, readings)):
-        if (kind not in speed_probe.SOFT_KINDS or not proxies._ids_on(p)
+    for p, kind in ([] if herd else zip(jobs, movable)):
+        if (kind not in MOVE_KINDS or not proxies._ids_on(p)
                 or _speed[p["label"]]["streak"] < MOVE_AFTER_PASSES):
             continue
         if sources >= MOVE_SOURCES_PER_PASS:

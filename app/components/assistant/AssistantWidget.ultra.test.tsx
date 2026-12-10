@@ -69,6 +69,7 @@ async function openPanel() {
   renderWithProviders(<PageCreatorProvider><AssistantProvider><AssistantWidget /></AssistantProvider></PageCreatorProvider>);
   const bubble = await screen.findByRole("button", { name: "Help assistant" });
   if (bubble.getAttribute("aria-expanded") !== "true") await userEvent.click(bubble);
+  await screen.findByRole("button", { name: "Close help" });
 }
 async function poll(ms: number) {
   await act(async () => {});

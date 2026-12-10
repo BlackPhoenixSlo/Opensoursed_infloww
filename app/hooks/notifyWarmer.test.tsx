@@ -275,9 +275,24 @@ describe("notifyWarmer after a send (the next unread row's lastMessage)", () => 
   });
 
   it("already warm (the unread prefetch's first tier cached it): no read", async () => {
-    client.setQueryData(["messages", A, 62], [{ id: 901, text: "hey", fromUser: { id: 62 }, createdAt: AT }]);
+    client.setQueryData(["messages", A, 62], [{ id: 901, text: "hey", fromUser: { id: 62 }, createdAt: AT }],
+      { updatedAt: Date.parse(AT) - 60_000 });
     notifyWarmer(client)(next(62, 901));
     await flush();
     expect(reads()).toEqual([]);
+  });
+
+  it("cached but stale (lacks the row's lastMessage): one peek read", async () => {
+    client.setQueryData(["messages", A, 67], [{ id: 1, text: "old", fromUser: { id: 67 }, createdAt: "2026-12-10T09:00:00.000Z" }],
+      { updatedAt: Date.parse(AT) - 60_000 });
+    notifyWarmer(client)(next(67, 903));
+    await waitFor(() => expect(client.getQueryState(["messages", A, 67])?.fetchStatus).toBe("idle"));
+    expect(reads()).toEqual([{ aid: A, fan: 67, priority: "background", peek: true }]);
+  });
+
+  it("fresh cache lacking the row's lastMessage: still one peek read", async () => {
+    client.setQueryData(["messages", A, 68], [{ id: 1, text: "old", fromUser: { id: 68 }, createdAt: "2026-12-10T09:00:00.000Z" }]);
+    notifyWarmer(client)(next(68, 904));
+    await waitFor(() => expect(reads()).toEqual([{ aid: A, fan: 68, priority: "background", peek: true }]));
   });
 });

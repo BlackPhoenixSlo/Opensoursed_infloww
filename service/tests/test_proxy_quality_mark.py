@@ -854,6 +854,57 @@ def case_herd_of_slow_readings_moves_nobody_but_exactly_half_still_moves():
     assert _on(a) == [] and _on(b) == [] and not any("herd" in ln for ln in lines), lines
 
 
+def watch(mbit=11.5, ms=426, n=1_000_200):
+    return {"small_ms": ms, "mbit": mbit, "bytes": n}
+
+
+def case_two_watch_passes_in_a_row_move_onto_an_ok_target_without_marking_the_source():
+    labels = _pool(8)
+    a = labels[0]
+    with _Watch(), _Speed({a: [watch(), watch()]}), _Lines() as lines:
+        _pass()
+        assert _on(a) == ["1"] and not any("quality move" in ln for ln in lines), lines
+        out = _pass()
+    assert _on(a) == [] and out["moved"] == 1 and _moved_line("1", a, "watch") in lines, lines
+    assert proxies.get_for_account("1")["label"] in labels[6:]
+    assert proxies.quality_marks() == {} and a not in proxy_health.avoid_labels()
+    assert "proxy speed pass: probed=8 dead=0 rotating=0 slow=0 capped=0 mb=9.0" in lines, lines
+
+
+def case_one_watch_pass_or_a_clean_one_between_moves_nobody():
+    labels = _pool(8)
+    a = labels[0]
+    with _Watch(), _Speed({a: [watch(), CLEAN, watch(), {**CLEAN, "small_ms": 601}]}), _Lines() as lines:
+        _pass()
+        assert _on(a) == ["1"]
+        _pass()
+        _pass()
+        assert _on(a) == ["1"] and not any("quality move" in ln for ln in lines), lines
+        _pass()
+    assert _on(a) == [] and _moved_line("1", a, "watch") in lines, lines
+
+
+def case_watch_with_no_ok_target_moves_nobody_and_marks_nothing():
+    a, *rest = _pool(5)
+    with _Watch() as w, _Speed({lb: [CLEAN, CLEAN, watch()] for lb in rest} | {a: [watch(), watch()]}), \
+            _Lines() as lines:
+        _pass()
+        out = _pass()
+    assert _on(a) == ["1", "6"] and out["moved"] == 0, out
+    assert f"proxy quality move: {a} nobody moved (no ok target)" in lines and len(w.probed) == 3, lines
+    assert proxies.quality_marks() == {}
+
+
+def case_watch_readings_never_trip_the_herd():
+    a, b, c, d = _pool(4)
+    with _Watch() as w, _Speed({lb: [watch()] * 3 for lb in (a, b, c)}), _Lines() as lines:
+        _pass()
+        out = _pass()
+    assert (_on(a), _on(b), _on(c), out["moved"]) == ([], [], [], 5), (out, lines)
+    assert sorted(_on(d)) == ["1", "2", "3", "4", "5", "6"] and w.probed == [d], w.probed
+    assert not any("herd" in ln for ln in lines) and proxies.quality_marks() == {}, lines
+
+
 def case_one_pass_moves_off_at_most_three_sources_and_the_fourth_waits():
     labels = _pool(8)
     src = labels[:4]

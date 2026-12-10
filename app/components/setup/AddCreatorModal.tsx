@@ -1,9 +1,14 @@
 "use client";
 
 
-import { Globe, Puzzle, User, UserPlus } from "lucide-react";
+import { Globe, Puzzle, User } from "lucide-react";
 import Link from "next/link";
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+
+import {
+  AddCreatorButton, DESKTOP_ONLY_LINE, SECTIONS, relinkSection, type SectionKey,
+} from "./addCreatorMeta";
+export { AddCreatorButton, DESKTOP_ONLY_LINE, relinkSection, type SectionKey };
 
 import LinkedCreatorProxy from "./LinkedCreatorProxy";
 import PasteCurlCard from "@/components/setup/PasteCurlCard";
@@ -23,7 +28,7 @@ import {
 } from "@/components/setup/creatorFlow";
 import { attachDefaultProxy } from "@/components/setup/proxyApi";
 import { PlatformLogo } from "@/components/shell/PlatformSwitcher";
-import { HbButton, IfButton, IfModal } from "@/components/ui/infloww";
+import { IfButton, IfModal } from "@/components/ui/infloww";
 import { pickAvatarUrl, useAccountAvatar } from "@/hooks/useAccountAvatar";
 import { useCreatorProfiles, type CreatorDetails, type DraftCreator } from "@/lib/creatorProfiles";
 import { LOGINS_PAGE } from "@/lib/loginPaste";
@@ -31,26 +36,8 @@ import { proxyImage } from "@/lib/mediaUrl";
 import { textAvatar } from "@/lib/ofMirrorAvatar";
 import { cn } from "@/lib/utils";
 
-export const DESKTOP_ONLY_LINE = "The extension and keys are desktop-only. On a phone, link a creator with Browser login.";
 const MOBILE_PASTE_LINE = "The extension needs desktop Chrome. On a phone, use Browser login.";
 const mobileSessionLine = (label: string) => `The ${label} paste session is desktop-only. On a phone, use Browser login.`;
-
-const SECTIONS = {
-  paste: { id: "add-creator-paste-curl", name: "Extension", platform: "onlyfans", method: "extension" },
-  browserbase: { id: "add-creator-browserbase", name: "Browserbase login", platform: "onlyfans", method: "browser" },
-  fansly: { id: "add-creator-fansly", name: "Fansly paste session", platform: "fansly", method: "extension" },
-  fanslyBrowser: { id: "add-creator-fansly-browser", name: "Fansly browser login", platform: "fansly", method: "browser" },
-  fanvue: { id: "add-creator-fanvue", name: "Fanvue consent", platform: "fanvue", method: "consent" },
-  privacy: { id: "add-creator-privacy", name: "privacy.com.br paste session", platform: "privacy", method: "extension" },
-  privacyBrowser: {
-    id: "add-creator-privacy-browser", name: "privacy.com.br browser login", platform: "privacy", method: "browser",
-  },
-} as const;
-export type SectionKey = keyof typeof SECTIONS;
-
-export const relinkSection = (platform: string | null): SectionKey | undefined =>
-  platform === "browserbase" ? platform
-    : (Object.keys(SECTIONS) as SectionKey[]).find((k) => SECTIONS[k].platform === platform && SECTIONS[k].method === "browser");
 
 type Relink = PlatformRow["relink"];
 
@@ -426,8 +413,4 @@ export function AccountChip({ accountId, name, username, avatar, sub }: {
       </span>
     </div>
   );
-}
-
-export function AddCreatorButton({ onClick }: { onClick: () => void }) {
-  return <HbButton size="lg" icon={UserPlus} onClick={onClick} className="px-3">Add creator</HbButton>;
 }

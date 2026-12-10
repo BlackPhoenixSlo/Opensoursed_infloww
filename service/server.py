@@ -82,6 +82,7 @@ from db import account_purge  # noqa: E402
 from db import init_db as db_init  # noqa: E402
 from db.repo import ensure_user_account_link, sync_from_disk as _sync_db_from_disk  # noqa: E402
 import events as _sse_events  # noqa: E402
+import sse_gzip as _sse_gzip  # noqa: E402
 from events import (  # noqa: E402
     handle_event as _sse_handle_event,
     is_app_tab,
@@ -6389,14 +6390,20 @@ async def sse_events(
                                           account_registry.is_watcher) if scope != "badges" else frozenset()
     if legacy:
         log.info("view_lease_legacy_stream creators=%d", len(legacy))
+    stream = view_lease.legacy_held(body, legacy) if legacy else body
+    headers = {
+        "Cache-Control": "no-cache, no-transform",
+        "X-Accel-Buffering": "no",
+        "Connection": "keep-alive",
+        "Vary": "Accept-Encoding",
+    }
+    if _sse_gzip.accepts_gzip(request.headers.get("accept-encoding")):
+        stream = _sse_gzip.gzip_stream(stream)
+        headers["Content-Encoding"] = "gzip"
     return StreamingResponse(
-        view_lease.legacy_held(body, legacy) if legacy else body,
+        stream,
         media_type="text/event-stream",
-        headers={
-            "Cache-Control": "no-cache, no-transform",
-            "X-Accel-Buffering": "no",
-            "Connection": "keep-alive",
-        },
+        headers=headers,
     )
 
 

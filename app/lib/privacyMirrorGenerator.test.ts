@@ -1,20 +1,23 @@
+// @vitest-environment node
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import zlib from "node:zlib";
 
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
-
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+
+import { createMirrorCliRunner } from "@/lib/mirrorCliRunner";
 
 vi.setConfig({ testTimeout: 30_000 });
 
 const REPO = path.join(__dirname, "../..");
 const SCRIPT = path.join(REPO, "scripts/privacy-mirror.mjs");
 const FIX = path.join(__dirname, "__fixtures__/privacy-mirror");
+const runner = createMirrorCliRunner(pathToFileURL(SCRIPT).href);
+afterAll(() => runner.close());
 
 type Manifest = { complete: boolean; audit: { passed: boolean; sessions: { id: string; verdict: string }[] }; entries: { id: string; file: string; sha256: { file: string } }[] };
 
@@ -31,7 +34,7 @@ function setup() {
   const out = path.join(root, "out", "privacy-mirror");
   const lib = path.join(root, "lib");
   const plan = path.join(capture, "mirror_plan.json");
-  const run = (extra: string[] = []) => spawnSync(process.execPath, [SCRIPT, ...extra], { encoding: "utf8" });
+  const run = (extra: string[] = []) => runner.run(extra);
   const generate = () => run(["--capture", capture, "--plan", plan, "--out", out, "--lib", lib]);
   const check = () => run(["--check", "--out", out, "--lib", lib]);
   const setManifest = (edit: (m: Manifest) => void) => {
@@ -126,6 +129,21 @@ const PAGES = [
 ];
 
 describe("privacy-mirror generator on the synthetic capture", () => {
+  it("runs as a standalone CLI subprocess for generate, --check and unknown args", () => {
+    const t = setup();
+    const g = spawnSync(process.execPath, [SCRIPT, "--capture", t.capture, "--plan", path.join(t.capture, "mirror_plan.json"), "--out", t.out, "--lib", t.lib], { encoding: "utf8" });
+    expect(g.status).toBe(0);
+    expect(g.stderr).toBe("");
+    expect(g.stdout).toMatch(/^privacy-mirror: 6 pages written/);
+    const c = spawnSync(process.execPath, [SCRIPT, "--check", "--out", t.out, "--lib", t.lib], { encoding: "utf8" });
+    expect(c.status).toBe(0);
+    expect(c.stderr).toBe("");
+    expect(c.stdout).toMatch(/^privacy-mirror --check: 6 pages match the table; no leak found$/m);
+    const bad = spawnSync(process.execPath, [SCRIPT, "--bogus"], { encoding: "utf8" });
+    expect(bad.status).toBe(1);
+    expect(bad.stderr).toMatch(/unknown argument --bogus/);
+  });
+
   it("writes one page per captured entry, NOTICE, the pages table and the build, and --check passes", () => {
     const t = setup();
     const r = t.generate();
@@ -1161,7 +1179,6 @@ describe("privacy-mirror Identity swap on the synthetic capture", () => {
   });
 });
 
-const run = promisify(execFile);
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
 
 const PLANTED: [string, string, string][] = [
@@ -1349,10 +1366,7 @@ describe("privacy-mirror Leak guard on a planted-leak tree", () => {
       fs.cpSync(path.join(base, "lib"), path.join(root, "lib"), { recursive: true });
       const file = path.join(root, "out/privacy-mirror/pages/home/index.html");
       fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace('<main class="feed">', `<main class="feed">${markup}`));
-      return await run(process.execPath, [SCRIPT, "--check", "--out", path.join(root, "out/privacy-mirror"), "--lib", path.join(root, "lib")], { encoding: "utf8" }).then(
-        (r) => ({ status: 0, stderr: r.stderr, stdout: r.stdout }),
-        (e) => ({ status: e.code as number, stderr: e.stderr as string, stdout: e.stdout as string }),
-      );
+      return await runner.runAsync(["--check", "--out", path.join(root, "out/privacy-mirror"), "--lib", path.join(root, "lib")]);
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }
@@ -1371,10 +1385,7 @@ describe("privacy-mirror Leak guard on a planted-leak tree", () => {
       const file = path.join(root, "out/privacy-mirror/static/fixturebuild01", name);
       fs.mkdirSync(path.dirname(file), { recursive: true });
       fs.writeFileSync(file, Buffer.concat([Buffer.from(head, "latin1"), Buffer.from("synthetic")]));
-      const r = await run(process.execPath, [SCRIPT, "--check", "--out", path.join(root, "out/privacy-mirror"), "--lib", path.join(root, "lib")], { encoding: "utf8" }).then(
-        () => ({ status: 0, stderr: "" }),
-        (e) => ({ status: e.code as number, stderr: e.stderr as string }),
-      );
+      const r = await runner.runAsync(["--check", "--out", path.join(root, "out/privacy-mirror"), "--lib", path.join(root, "lib")]);
       expect(r.status).toBe(1);
       expect(r.stderr.split("\n")).toContain(`  static/fixturebuild01/${name}: file-type`);
     } finally {

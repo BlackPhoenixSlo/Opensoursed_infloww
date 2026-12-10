@@ -29,7 +29,7 @@ describe("AssistantWidget without its answer renderer", () => {
     relayPost.mockResolvedValue({ answer: "Growth → **Auto Post**.", error: null, id: 1 });
     renderWithProviders(<PageCreatorProvider><AssistantProvider><AssistantWidget /></AssistantProvider></PageCreatorProvider>);
     await userEvent.click(await screen.findByRole("button", { name: "Help assistant" }));
-    expect(screen.getByText(/No account connected yet/)).toBeTruthy();
+    expect(await screen.findByText(/No account connected yet/)).toBeTruthy();
     await userEvent.type(screen.getByPlaceholderText("Ask a question…"), "autopost?");
     await userEvent.click(screen.getByRole("button", { name: "Ask" }));
     await waitFor(() => expect(screen.getByText("Growth → **Auto Post**.")).toBeTruthy());

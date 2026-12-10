@@ -40,28 +40,28 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("AuthGate on /login", () => {
-  it("signed out: the bare form, not the shell", () => {
+  it("signed out: the bare form, not the shell", async () => {
     mockPath = "/login";
     mockUser = me({ user: null, boot: "settled" });
     render(<AuthGate><div>SHELL</div></AuthGate>);
     expect(screen.queryByText("SHELL")).toBeNull();
-    expect(document.querySelector('button[type="submit"]')?.textContent).toBe("Login");
+    expect((await screen.findByRole("button", { name: "Login" })).getAttribute("type")).toBe("submit");
   });
 
-  it("signed in: still the bare form, not the shell", () => {
+  it("signed in: still the bare form, not the shell", async () => {
     mockPath = "/login";
     mockUser = me({ user: { user_id: "u1", username: "owner" }, boot: "settled" });
     render(<AuthGate><div>SHELL</div></AuthGate>);
     expect(screen.queryByText("SHELL")).toBeNull();
-    expect(document.querySelector('button[type="submit"]')?.textContent).toBe("Login");
+    expect((await screen.findByRole("button", { name: "Login" })).getAttribute("type")).toBe("submit");
   });
 
-  it("still loading: the bare form, no flash of the shell", () => {
+  it("still loading: the bare form, no flash of the shell", async () => {
     mockPath = "/login";
     mockUser = me({ user: null, boot: "probing" });
     render(<AuthGate><div>SHELL</div></AuthGate>);
     expect(screen.queryByText("SHELL")).toBeNull();
-    expect(document.querySelector('button[type="submit"]')?.textContent).toBe("Login");
+    expect((await screen.findByRole("button", { name: "Login" })).getAttribute("type")).toBe("submit");
   });
 });
 
@@ -134,7 +134,7 @@ describe("AuthGate with a banner: the sign-in form at once", () => {
     ["blocked", "probing", "Proxy blocked (403)"],
     ["slow", "probing", "Relay not answering"],
     ["slow", "unreachable", "Relay not answering"],
-  ])("%s (%s): the form under a status banner, even while the chatter probe runs", (banner, boot, text) => {
+  ])("%s (%s): the form under a status banner, even while the chatter probe runs", async (banner, boot, text) => {
     mockPath = "/";
     mockUser = me({ user: null, boot, banner });
     mockChatter = { chatter: null, loading: true };
@@ -142,15 +142,16 @@ describe("AuthGate with a banner: the sign-in form at once", () => {
     const el = document.querySelector("[data-auth-blocked]")!;
     expect(el.getAttribute("role")).toBe("status");
     expect(el.textContent).toBe(`${text}—Retry`);
-    expect(document.querySelector('button[type="submit"]')?.textContent).toBe("Login");
+    expect((await screen.findByRole("button", { name: "Login" })).getAttribute("type")).toBe("submit");
     expect(document.querySelector("[data-auth-unreachable]")).toBeNull();
     expect(screen.queryByText("SHELL")).toBeNull();
   });
 
-  it("Retry re-probes the user only and the form stays mounted (typed username kept) as the banner goes", () => {
+  it("Retry re-probes the user only and the form stays mounted (typed username kept) as the banner goes", async () => {
     mockPath = "/";
     mockUser = me({ user: null, boot: "unreachable", banner: "blocked" });
     const { rerender } = render(<AuthGate><div>SHELL</div></AuthGate>);
+    await screen.findByRole("button", { name: "Login" });
     fireEvent.change(usernameInput(), { target: { value: "typed.name" } });
     screen.getByRole("button", { name: "Retry" }).click();
     expect(mockRetry).toHaveBeenCalledTimes(1);
@@ -212,6 +213,7 @@ describe("AuthGate signed out on an Ultra plan page (an MCP client's open_url)",
     try {
       render(<AuthGate><div>SHELL</div></AuthGate>);
       expect(screen.queryByText("SHELL")).toBeNull();
+      await screen.findByRole("button", { name: "Login" });
       fireEvent.change(document.querySelector('input[autocomplete="username"]')!, { target: { value: "ann" } });
       fireEvent.change(document.querySelector('input[type="password"]')!, { target: { value: "secret-pw" } });
       fireEvent.submit(document.querySelector("form")!);

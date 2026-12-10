@@ -129,7 +129,7 @@ async def _reserve(pick: Pick, *, route: str = "sell_now") -> tuple[int, int, di
 
 async def _send(fake, rid: int, fan: int, ppv: dict, **kw):
     kw.setdefault("send_purpose", "gated")
-    kw.setdefault("min_gap_s", 2.0)
+    kw.setdefault("min_gap_s", 0.0)
     return await send_priced(fake, row_id=rid, account_id=A, fan_id=fan,
                              text="this one is just for u", ppv=ppv, **kw)
 

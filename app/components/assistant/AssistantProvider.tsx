@@ -22,15 +22,15 @@ import {
   type AskResponse, type AssistantCore, type Focus, type HistoryRow, type ThreadSummary, type Turn,
 } from "./assistantReducer";
 import { AgentBridgeProvider, createAgentBridge } from "./agentBridge";
-import { AgentCursor } from "./AgentCursor";
 import { type DoCallbacks } from "./DoMode";
 import { type DoDraft } from "./doFlows";
 import { exportRunBody } from "./doExport";
 import { editApplyBody, editResultsOf } from "./massEdit";
 import { doOfferOf, doRunReducer, draftFrom, initialDoRun, previousOf, type DoOffer, type DoRun } from "./doRunReducer";
-import { useDoRunner } from "./useDoRunner";
 import { canOpenChats, commandLinks, confirmation, openablePages, prepass, type PrepassHit } from "./prepass";
 import { NO_SUPPORT, SUPPORT_POLL_MS, supportStatusOf, type SupportStatus } from "./supportReducer";
+
+const doRunnerHost = lazyModule(() => import("./DoRunnerHost"));
 
 const OPEN_KEY = "chatterly:assistant_open";
 
@@ -186,7 +186,7 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
   }, [wantCaps, accountId, employeeId, capsKey]);
   const doOffer = doOfferOf(capsOf && capsOf.key === capsKey ? capsOf.body : null, isUser);
   const navigate = useCallback((href: string) => router.push(href), [router]);
-  const cursor = useDoRunner({ run: doRun, dispatch: doDispatch, bridge, navigate, employeeId });
+  const runnerMod = useLazyModule(doRunnerHost, doRun.phase !== "off");
   const editDraft = doRun.phase === "running" && doRun.draft.flow === "mass_edit" ? doRun.draft : null;
   const applied = useRef<DoDraft | null>(null);
   useEffect(() => {
@@ -320,7 +320,15 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
   return (
     <AssistantContext.Provider value={value}>
       <AgentBridgeProvider bridge={bridge}>{children}</AgentBridgeProvider>
-      {cursor && <AgentCursor cursor={cursor} />}
+      {doRun.phase !== "off" && runnerMod && (
+        <runnerMod.DoRunnerHost
+          run={doRun}
+          dispatch={doDispatch}
+          bridge={bridge}
+          navigate={navigate}
+          employeeId={employeeId}
+        />
+      )}
     </AssistantContext.Provider>
   );
 }

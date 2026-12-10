@@ -376,7 +376,7 @@ describe("/creators — Add creator: Browser login first, Extension second", () 
     const add = within(screen.getByRole("banner")).getByRole("button", { name: "Add creator" });
     expect(screen.queryByRole("dialog")).toBeNull();
     fireEvent.click(add);
-    const d = screen.getByRole("dialog", { name: "Add creator" });
+    const d = await screen.findByRole("dialog", { name: "Add creator" });
     expect(within(d).queryByRole("radiogroup", { name: "Login method" })).toBeNull();
     enterLogin();
     const group = within(d).getByRole("radiogroup", { name: "Login method" });

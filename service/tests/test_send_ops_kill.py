@@ -15,6 +15,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 from send_site_inventory import inventory  # noqa: E402
 
 import accounts  # noqa: E402
+import of_write  # noqa: E402
+
+of_write.of_write_paced.__kwdefaults__["min_gap_s"] = 0.0
 import _send_kill as sk  # noqa: E402
 import _send_kill_anchors  # noqa: E402
 import _send_kill_held

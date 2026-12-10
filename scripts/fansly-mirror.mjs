@@ -16,7 +16,7 @@ import { STATIC_URL, baseOf, needlesOf, pathOfUrl, peopleOf } from "./fansly-mir
 import { install, printSummary } from "./fansly-mirror/output.mjs";
 import { MONEY, PROSE_ATTRS, clearFields, dropIds, esc, fakeMoney, hasCredential, scrubIdentity, fanslyPath, makeSwap, ruleOf, scrubText } from "./fansly-mirror/scrub.mjs";
 
-import { parse } from "./fansly-mirror/dom.mjs";
+import { parse, withParsedCleanup } from "./fansly-mirror/dom.mjs";
 import { HTML_NS, SVG_NS, SAFE_NAME, URL_ATTR, GEOMETRY, attrKinds, elementKinds, isReadableAttr, isStyle, cssAnalyze, cssKinds } from "./fansly-mirror/markup-policy.mjs";
 import { attributeTextKinds, guard, isBadEncoding, selfTest } from "./fansly-mirror/guard.mjs";
 
@@ -27,29 +27,43 @@ const MANAGER = "/fansly-manager";
 const SECTIONS = ["home", "profile", "vault", "messages", "creator", "statistics", "tracking-links", "subscriptions", "bookmarks", "settings", "scheduled", "lists", "notifications"];
 const SECTION_INDEX = { statistics: "overview", settings: "account" };
 const BUILT_PATHS = new Set(["/fansly-manager/scheduled", "/fansly-manager/lists", "/fansly-manager/notifications", "/fansly-manager/earning-statistics"]);
-const fail = (msg) => {
+class MirrorFail extends Error {}
+let _fail = (msg) => {
   console.error(`fansly-mirror: ${msg}`);
   process.exit(1);
 };
+const fail = (msg) => _fail(msg);
 
-const args = process.argv.slice(2);
-const flag = (name) => {
-  const i = args.indexOf(name);
-  if (i < 0) return undefined;
-  const v = args.splice(i, 2)[1];
-  if (!v) fail(`${name} needs a path`);
-  return path.resolve(v);
-};
-const CHECK = args.includes("--check") && args.splice(args.indexOf("--check"), 1).length > 0;
-const CAPTURE = flag("--capture") || path.join(os.homedir(), "Downloads/fansly-live-capture");
-const PLAN = flag("--plan") || path.join(REPO, "fansly/capture/mirror_plan.json");
-const OUT = flag("--out") || path.join(REPO, "app/public/fansly-mirror");
-const LIB = flag("--lib") || path.join(REPO, "app/lib");
-if (args.length) fail(`unknown argument ${args[0]}`);
-const STAGE = `${OUT}.tmp`;
-const OLD = `${OUT}.old`;
-const LIST = path.join(LIB, "fansly-mirror-pages.ts");
-const BUILD_TS = path.join(LIB, "fansly-mirror-build.ts");
+let CHECK = false;
+let CAPTURE = "";
+let PLAN = "";
+let OUT = "";
+let LIB = "";
+let STAGE = "";
+let OLD = "";
+let LIST = "";
+let BUILD_TS = "";
+
+function configure(argv) {
+  const args = [...argv];
+  const flag = (name) => {
+    const i = args.indexOf(name);
+    if (i < 0) return undefined;
+    const v = args.splice(i, 2)[1];
+    if (!v) fail(`${name} needs a path`);
+    return path.resolve(v);
+  };
+  CHECK = args.includes("--check") && args.splice(args.indexOf("--check"), 1).length > 0;
+  CAPTURE = flag("--capture") || path.join(os.homedir(), "Downloads/fansly-live-capture");
+  PLAN = flag("--plan") || path.join(REPO, "fansly/capture/mirror_plan.json");
+  OUT = flag("--out") || path.join(REPO, "app/public/fansly-mirror");
+  LIB = flag("--lib") || path.join(REPO, "app/lib");
+  if (args.length) fail(`unknown argument ${args[0]}`);
+  STAGE = `${OUT}.tmp`;
+  OLD = `${OUT}.old`;
+  LIST = path.join(LIB, "fansly-mirror-pages.ts");
+  BUILD_TS = path.join(LIB, "fansly-mirror-build.ts");
+}
 
 const sentence = (s) => s.charAt(0).toUpperCase() + s.slice(1).toLowerCase();
 const labelOf = (slug) => sentence(slug.replace(/[-/]+/g, " "));
@@ -342,7 +356,7 @@ const readJson = (file, what) => {
   }
 };
 
-function main() {
+function main(env = process.env) {
   if (fs.existsSync(OLD)) fail(`${path.basename(OLD)} exists from a killed swap; restore or remove it first`);
   const manifest = readJson(path.join(CAPTURE, "manifest.json"), "capture manifest.json");
   const plan = readJson(PLAN, "mirror plan");
@@ -422,10 +436,12 @@ function main() {
   }
   for (const s of SECTIONS) if (![...pages.values()].some((p) => p.section === s && p.sub === (SECTION_INDEX[s] || ""))) fail(`section ${s} has no root page`);
 
-  process.on("exit", () => {
-    if (!process.env.FANSLY_MIRROR_KEEP_STAGE) fs.rmSync(STAGE, { recursive: true, force: true });
+  const cleanupStage = () => {
+    if (!env.FANSLY_MIRROR_KEEP_STAGE) fs.rmSync(STAGE, { recursive: true, force: true });
     for (const f of [LIST, BUILD_TS]) fs.rmSync(`${f}.tmp`, { force: true });
-  });
+  };
+  process.on("exit", cleanupStage);
+  try {
   fs.rmSync(STAGE, { recursive: true, force: true });
   const parsed = [];
   const unreadable = [];
@@ -546,12 +562,60 @@ function main() {
   install({ stage: STAGE, out: OUT, old: OLD, files: [[LIST, list], [BUILD_TS, buildTs]] });
 
   printSummary({ pages: [...pages.values()], build, people: people.size, sections: SECTIONS, stats, hidden: hides.lines, canvases, dropped, entries, unwired: [...ctx.unwired].sort() });
+  } finally {
+    process.off("exit", cleanupStage);
+    cleanupStage();
+  }
 }
 
-try {
-  selfTest(fail);
-  if (CHECK) check();
-  else main();
-} catch (e) {
-  fail(`cannot parse or classify the tree (${e?.name || "error"})`);
+let selfTested = false;
+
+export function runCli(argv = process.argv.slice(2), env = process.env) {
+  const out = [];
+  const err = [];
+  const prevLog = console.log;
+  const prevErr = console.error;
+  const prevFail = _fail;
+  let status = 0;
+  console.log = (...a) => out.push(a.map(String).join(" "));
+  console.error = (...a) => err.push(a.map(String).join(" "));
+  _fail = (msg) => {
+    err.push(`fansly-mirror: ${msg}`);
+    throw new MirrorFail(msg);
+  };
+  try {
+    withParsedCleanup(() => {
+      configure(argv);
+      if (!selfTested) {
+        selfTest(fail);
+        selfTested = true;
+      }
+      if (CHECK) check();
+      else main(env);
+    });
+  } catch (e) {
+    status = 1;
+    if (!(e instanceof MirrorFail)) err.push(`fansly-mirror: cannot parse or classify the tree (${e?.name || "error"})`);
+  } finally {
+    console.log = prevLog;
+    console.error = prevErr;
+    _fail = prevFail;
+  }
+  return { status, stdout: out.length ? `${out.join("\n")}\n` : "", stderr: err.length ? `${err.join("\n")}\n` : "" };
+}
+
+const isMain = () => {
+  if (!process.argv[1]) return false;
+  try {
+    return fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+  }
+};
+
+if (isMain()) {
+  const r = runCli();
+  if (r.stdout) process.stdout.write(r.stdout);
+  if (r.stderr) process.stderr.write(r.stderr);
+  process.exitCode = r.status;
 }

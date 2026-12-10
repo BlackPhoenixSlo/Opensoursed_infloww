@@ -76,10 +76,20 @@ async def case_the_pump_flags_the_account_and_exits() -> None:
     await account_health.clear_session_dead(DEAD)
     clients: list[_Client] = []
     orig = server._load_client
+    orig_decide = of_ws.of_ws_decide.decide
+
+    def _fast_decide(state, ev):
+        nxt, eff = orig_decide(state, ev)
+        if isinstance(eff, of_ws.of_ws_decide.Wait):
+            eff = of_ws.of_ws_decide.Wait(0, eff.retry)
+        return nxt, eff
+
     server._load_client = lambda aid: clients.append(_Client(aid, OFAPIError(OTP_ERR))) or clients[-1]
+    of_ws.of_ws_decide.decide = _fast_decide
     try:
         parked = await asyncio.wait_for(server._ws_pump_for_account(DEAD), timeout=10)
     finally:
+        of_ws.of_ws_decide.decide = orig_decide
         server._load_client = orig
     assert parked is True, "a parked exit tells the supervisor's backoff it parked"
     assert [c.me_calls for c in clients] == [1] * 4, [c.me_calls for c in clients]
@@ -159,7 +169,7 @@ async def case_a_cancelled_pump_leaves_no_orphaned_read() -> None:
     async def serve(conn) -> None:
         await conn.recv()
         await conn.send('{"connected":true,"v":"5.4.0"}')
-        await asyncio.sleep(30)
+        await conn.wait_closed()
 
     srv = await websockets.serve(serve, "127.0.0.1", 0)
     port = srv.sockets[0].getsockname()[1]

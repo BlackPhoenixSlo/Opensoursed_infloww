@@ -24,6 +24,7 @@
  */
 
 import { useState } from "react";
+import dynamic from "next/dynamic";
 import { useRouter, useSearchParams } from "next/navigation";
 
 import { useUser } from "@/contexts/UserContext";
@@ -31,8 +32,9 @@ import { useHidesDesktopDownload } from "@/hooks/useHidesDesktopDownload";
 import { useInNativeShell } from "@/lib/nativeShell";
 import { SITE_URL } from "@/lib/site";
 import { errorCode, signIn, TwoFactorRequired, type TwoFactorChallenge } from "@/lib/twoFactor";
-import TwoFactorStep from "@/components/auth/TwoFactorStep";
 import { nextHref as pickNext } from "@/components/auth/nextPath";
+
+const TwoFactorStep = dynamic(() => import("@/components/auth/TwoFactorStep"));
 import {
   Badges, Bang, EyeIcon, EyeOffIcon, HINT, INPUT, INPUT_LOGIN, Logo, Notice, PINK, PINK_TEXT, UNDERLINE, WRAP,
 } from "@/components/auth/SiteLook";

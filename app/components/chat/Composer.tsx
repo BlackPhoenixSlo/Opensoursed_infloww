@@ -84,8 +84,7 @@ export interface ComposerProps {
   onAdvance?: (dir: 1 | -1) => void;
   onHoldChange?: (held: boolean) => void;
   enterAdvances?: boolean;
-  onSent?: () => void;
-  onJump?: () => void;
+  afterSend?: (jump: boolean) => void;
   detectedLanguage?: string | null;
   detecting?: boolean;
   detectionFailed?: boolean;
@@ -100,7 +99,7 @@ export function Composer({
   accountId, fanId, fanSpokeLastAt = null, fanName = null, onSend, disabled, inflight = 0, placeholder,
   canSend: chatCanSend = true, cannotSendReason,
   quoted, onClearQuoted,
-  composerApiRef, onAdvance, onHoldChange, enterAdvances, onSent, onJump, detectedLanguage: detected = null, detecting = false, detectionFailed = false, scriptName = null,
+  composerApiRef, onAdvance, onHoldChange, enterAdvances, afterSend, detectedLanguage: detected = null, detecting = false, detectionFailed = false, scriptName = null,
 }: ComposerProps) {
   const [text, setText] = useChatDraft(accountId, fanId);
   const [slashClosedFor, setSlashClosedFor] = useState<string | null>(null);
@@ -290,10 +289,11 @@ export function Composer({
     }
     focusInput();
     const sending = (async () => onSend(script ? { ...args, script } : args))();
-    const go = opts?.advance ? () => onAdvance?.(1) : opts?.jump ? onJump : undefined;
+    const go = opts?.next === "advance" ? () => onAdvance?.(1)
+      : opts?.next === "jump" && afterSend ? () => afterSend(true) : undefined;
     try {
       if (go) queue.advanceAfter(sending, !!args.scheduledAt, go);
-      else onSent?.();
+      else afterSend?.(false);
     } catch (err) {
       console.error(err);
     }
@@ -342,7 +342,7 @@ export function Composer({
   function onKeyDown(e: React.KeyboardEvent<HTMLElement>) {
     // An IME's Enter picks its candidate: no key here sends or moves on.
     if (isImeComposing(e)) return;
-    if (e.key === "Enter" && !e.shiftKey && slashQuery !== null) {
+    if (e.key === "Enter" && ((!e.shiftKey && slashQuery !== null) || (e.repeat && (!e.shiftKey || e.ctrlKey || e.metaKey)))) {
       e.preventDefault();
       return;
     }
@@ -350,13 +350,13 @@ export function Composer({
     if (outboundTranslationKey(e, outbound, editText, (t) => sendTranslation(t, advance))) return;
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
-      submit({ advance, jump: e.altKey && !e.ctrlKey && !e.metaKey });
+      submit({ next: advance ? "advance" : e.altKey && !e.ctrlKey && !e.metaKey ? "jump" : undefined });
     }
     queue.arrowKey(e, text === "" && !quoted);
   }
 
   function sendTranslation(translated: string, advance = false) {
-    submit({ advance }, { kind: "preview", text: translated });
+    submit({ next: advance ? "advance" : undefined }, { kind: "preview", text: translated });
   }
 
   function editText(next: string) {
@@ -734,8 +734,8 @@ export function Composer({
           onCalendar={() => act({ type: "schedule", open: !scheduleOpen })}
           onSend={() => submit()}
           onClear={quoted || !isEmptyLiveDraft(fullDraft) ? clearDraft : undefined}
-          onSendNext={onAdvance ? () => submit({ advance: true }) : undefined}
-          jumpKey={!!onJump}
+          onSendNext={onAdvance ? () => submit({ next: "advance" }) : undefined}
+          jumpKey={!!afterSend}
           accountId={accountId}
           onToggleOutbound={outbound.available ? outbound.toggle : undefined}
           outboundOpen={outbound.open}

@@ -2,13 +2,17 @@
 
 
 import { Suspense, useCallback, useEffect, useRef, useState, type ComponentProps } from "react";
+import dynamic from "next/dynamic";
 import { useSearchParams } from "next/navigation";
 
 import MirrorFreshnessBanner from "@/components/setup/MirrorFreshnessBanner";
 import AccountsTable from "@/components/setup/AccountsTable";
-import AddCreatorModal, {
+import type AddCreatorModalType from "@/components/setup/AddCreatorModal";
+import {
   AddCreatorButton, DESKTOP_ONLY_LINE, relinkSection, type SectionKey,
-} from "@/components/setup/AddCreatorModal";
+} from "@/components/setup/addCreatorMeta";
+
+const AddCreatorModal = dynamic(() => import("@/components/setup/AddCreatorModal"));
 import { addCreatorKey } from "@/components/setup/addCreatorWizard";
 import {
   takeConsentWindowMark, takeLinkContext, takePendingLinkContext, type LinkContext, type Resume,
@@ -23,7 +27,7 @@ import { EXTRA_LABEL, EXTRAS_OVERFLOW_LABEL } from "@/lib/openinflowwwwExtras";
 export default function SetupPage() {
   const { user: me } = useUser();
   const extInstalled = useExtensionProbe();
-  const [adding, setAdding] = useState<Pick<ComponentProps<typeof AddCreatorModal>, "at" | "draft" | "linkAnother" | "accountId" | "fanvueResume" | "linkContext"> | null>(null);
+  const [adding, setAdding] = useState<Pick<ComponentProps<typeof AddCreatorModalType>, "at" | "draft" | "linkAnother" | "accountId" | "fanvueResume" | "linkContext"> | null>(null);
   const openAt = useCallback((at: SectionKey) => setAdding({ at }), []);
   const resumeFanvue = useCallback(
     (fanvueResume: Resume, linkContext?: LinkContext) => setAdding({ fanvueResume, linkContext }), [],

@@ -3,11 +3,26 @@ import { createRequire } from "node:module";
 const require = createRequire(new URL("../../app/package.json", import.meta.url));
 let jsdom;
 let decoder;
+let tracked = null;
+
+export function withParsedCleanup(fn) {
+  const opened = [];
+  const prev = tracked;
+  tracked = opened;
+  try {
+    return fn();
+  } finally {
+    tracked = prev;
+    for (const dom of opened) dom.window.close();
+  }
+}
 
 export function parse(raw, opts = {}) {
   jsdom ??= require("jsdom");
   const { JSDOM, VirtualConsole } = jsdom;
-  return new JSDOM(raw, { virtualConsole: new VirtualConsole(), ...opts });
+  const dom = new JSDOM(raw, { virtualConsole: new VirtualConsole(), ...opts });
+  tracked?.push(dom);
+  return dom;
 }
 
 export function decodedViews(value) {
@@ -20,7 +35,10 @@ export function decodedViews(value) {
       }
     });
     if (!/&(?:#|[a-z])/i.test(url)) return url;
-    decoder ??= parse("").window.document.createElement("textarea");
+    if (!decoder) {
+      jsdom ??= require("jsdom");
+      decoder = new jsdom.JSDOM("", { virtualConsole: new jsdom.VirtualConsole() }).window.document.createElement("textarea");
+    }
     decoder.innerHTML = url.replaceAll("<", "&lt;");
     return decoder.textContent;
   };

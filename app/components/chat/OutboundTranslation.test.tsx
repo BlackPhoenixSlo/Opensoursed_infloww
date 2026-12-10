@@ -220,6 +220,18 @@ describe("OutboundTranslation", () => {
     expect(again.onSend.mock.calls[0][0]).toEqual({ text: "[es] bye" });
   });
 
+  it("a held Ctrl+Shift+Enter never sends the translation that lands while it repeats", async () => {
+    localStorage.setItem(fanLanguageKey("acct-1", FAN), "es");
+    const user = userEvent.setup();
+    const { onSend } = await renderComposer({ fanId: FAN });
+    await user.type(textbox(), "bye");
+    await waitFor(() => expect(screen.getByText("[es] bye")).toBeInTheDocument(), SETTLE);
+    fireEvent.keyDown(textbox(), { key: "Enter", ctrlKey: true, shiftKey: true, repeat: true });
+    fireEvent.keyDown(textbox(), { key: "Enter", metaKey: true, shiftKey: true, repeat: true });
+    expect(onSend).not.toHaveBeenCalled();
+    expect(textbox().value).toBe("bye");
+  });
+
   it("while the strip is open, Ctrl+Enter with no translation ready sends nothing (never the untranslated draft)", async () => {
     localStorage.setItem(fanLanguageKey("acct-1", FAN), "es");
     relayPost.mockImplementation((path: string) => (path === "/admin/translate" ? new Promise(() => {}) : Promise.resolve({})));

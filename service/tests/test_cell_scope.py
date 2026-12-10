@@ -2,6 +2,8 @@
 
 import _harness
 
+import contextlib  # noqa: E402
+import io  # noqa: E402
 import json  # noqa: E402
 import os  # noqa: E402
 import sys  # noqa: E402
@@ -26,6 +28,18 @@ def _run(*args, **env):
     p = subprocess.run([sys.executable, str(_SCAN), *args], cwd=_REPO, env=e, capture_output=True, text=True,
                        timeout=600)
     return p.returncode, p.stdout + p.stderr
+
+
+def _run_inproc(*args):
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+        try:
+            rc = scan.main(list(args))
+        except SystemExit as exc:
+            rc = exc.code if isinstance(exc.code, int) else 1
+            if not isinstance(exc.code, int) and exc.code:
+                buf.write(f"{exc.code}\n")
+    return rc, buf.getvalue()
 
 
 def _copy(doc) -> Path:
@@ -150,13 +164,13 @@ def case_fold_probe_takes_the_block_and_record_run_dirs():
         (root / m / "test_cell_scope.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
     out = root / "scope.json"
     out.write_text(scan.dump(_DOC))
-    rc, log = _run("--fold-probe", str(root / "block"), str(root / "record"), "--out", str(out))
+    rc, log = _run_inproc("--fold-probe", str(root / "block"), str(root / "record"), "--out", str(out))
     assert rc == 0, log[-2000:]
     doc = json.loads(out.read_text())
     assert doc["tables"]["shifts"]["writers"] == [
         {"op": "DELETE", "label": "job:x", "site": "shifts_api.py:drop", "modes": ["block", "record"]}]
     assert doc["tables"]["users"]["writers"][0]["modes"] == ["record"]
-    rc, log = _run("--check", "--out", str(out))
+    rc, log = _run_inproc("--check", "--out", str(out))
     assert rc == 1 and "stale: tables shifts (writers changed)" in log, log[-2000:]
 
 
@@ -178,7 +192,7 @@ def case_check_is_red_on_a_stale_or_invalid_row():
     doc["routes"]["GET /api/of/__gone"] = dict(doc["routes"]["GET /livez"])
     doc["tables"]["users"]["hint"] = {"rule": "edited"}
     doc["jobs"]["pump-supervisor"]["why"] = " "
-    rc, log = _run("--check", "--out", str(_copy(doc)))
+    rc, log = _run_inproc("--check", "--out", str(_copy(doc)))
     assert rc == 1, log[-2000:]
     for line in ("stale: routes GET /api/of/__gone (gone)", "stale: tables users (hint changed)",
                  "invalid: jobs pump-supervisor: no why"):
@@ -194,7 +208,7 @@ def case_regenerate_keeps_decided_fields():
     doc["routes"][shift_sales]["why"] = "owner: use last-good Cell sales"
     doc["tables"]["creator_links"]["why"] = "owner: preserve per-DB counters"
     out = _copy(doc)
-    rc, log = _run("--out", str(out))
+    rc, log = _run_inproc("--out", str(out))
     assert rc == 0, log[-2000:]
     regenerated = json.loads(out.read_text())
     routes = regenerated["routes"]
@@ -234,7 +248,7 @@ def _problems(doc, scope, kinds, page=None):
 
 
 def case_feature_table_is_green_and_its_page_is_current():
-    rc, log = _run("--features", "--check")
+    rc, log = _run_inproc("--features", "--check")
     assert rc == 0, f"feature table drifted; rerun scripts/cell_scope_scan.py --features:\n{log[-3000:]}"
     doc, scope, kinds = _features()
     assert set(doc) == feat.DOC_KEYS

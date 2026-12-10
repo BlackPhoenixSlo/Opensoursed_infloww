@@ -31,7 +31,10 @@ account_registry.ACCOUNTS_DIR = Path(_TMP.name) / "accounts"
 account_registry.ACTIVE_FILE = Path(_TMP.name) / "active.json"
 account_registry.MIGRATED_MARKER = Path(_TMP.name) / ".migrated"
 
+import automation_executor as ax  # noqa: E402
 import fanvue_backend  # noqa: E402
+
+ax.of_write_paced.__kwdefaults__["min_gap_s"] = 0.0
 import platforms  # noqa: E402
 import smart_list_rules  # noqa: E402
 from _fanvue_test_clock import SkippedSleep  # noqa: E402

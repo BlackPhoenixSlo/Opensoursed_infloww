@@ -181,7 +181,7 @@ export function useInboxRealtime() {
         invalidateFanRevenue(qc, accountId, fanId);
       }
 
-      if (!isStale && !isOutbound && owned) warmNotified({ accountId, fanId, msg: candidate });
+      if (!isStale && !isOutbound && owned) warmNotified({ accountId, fanId, msg: candidate, patchedIn: true });
       const threadKey = ["messages", accountId, fanId];
       const thread = qc.getQueryCache().get<OFMessage[]>(hashKey(threadKey));
       const onScreen = !!thread?.isActive() && !(typeof document !== "undefined" && document.hidden);

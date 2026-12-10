@@ -124,10 +124,10 @@ export function splitWaits(
 }
 
 export function FanList({
-  selected, onSelect, onPressEnd, setTabTitle = true, actions, warmWindowMs, hidden = false, rowsRef,
+  selected, onSelect, onPressEnd, setTabTitle = true, actions, warmWindowMs, hidden = false, sortedRowsRef,
 }: {
   selected: FanListSelection | null;
-  rowsRef?: { current: readonly OFChatItem[] };
+  sortedRowsRef?: { current: readonly OFChatItem[] };
   hidden?: boolean;
   onSelect: (sel: FanListSelection, start?: OpenStart) => void;
   onPressEnd?: (commit: boolean) => void;
@@ -566,7 +566,7 @@ export function FanList({
   const sortLoaded = sortMode === "recent" || (spendLoaded && activityLoaded);
   const prefetchRows = sortedDisplayRows.filter((row) => q.settled(chatAccountOf(row, singleAcctId)));
   useUnreadMessagesPrefetch(prefetchRows, q.fetchedLive && sortLoaded);
-  useEffect(() => { if (rowsRef) rowsRef.current = prefetchRows; });
+  useEffect(() => { if (sortedRowsRef) sortedRowsRef.current = sortedDisplayRows; });
   // The rows drawn: the first `renderCap` (ROW_RENDER_STEP).
   const renderedRows = sortedDisplayRows.length > paging.renderCap ? sortedDisplayRows.slice(0, paging.renderCap) : sortedDisplayRows;
   useIdleChunkPreload(renderedRows.length > 0);

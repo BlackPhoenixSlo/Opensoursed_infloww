@@ -3,7 +3,7 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { stillUrl } from "./ofMedia";
+import { newestThumbs, stillUrl } from "./ofMedia";
 import type { OFMedia } from "@/lib/relay";
 
 interface FixtureCase {
@@ -40,4 +40,16 @@ describe("stillUrl — shared fixture with of_shapes.still_url", () => {
       expect(stillUrl(media)).toBe(expected);
     });
   }
+});
+
+describe("newestThumbs", () => {
+  it("skips voice notes: an mp3 never takes an image preload slot", () => {
+    const msgs = [{ media: [
+      { id: 1, type: "photo", files: { thumb: { url: "https://cdn.example/a.jpg" } } },
+      { id: 2, type: "audio", files: { source: { url: "https://cdn.example/v.mp3" } } },
+    ] as OFMedia[] }];
+    const urls = newestThumbs(msgs, "acc1", 6);
+    expect(urls).toHaveLength(1);
+    expect(urls[0]).toContain("a.jpg");
+  });
 });

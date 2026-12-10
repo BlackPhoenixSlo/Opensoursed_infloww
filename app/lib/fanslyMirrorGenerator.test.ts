@@ -1,42 +1,51 @@
+// @vitest-environment node
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { FANSLY_MIRROR_BUILT } from "@/lib/fansly-mirror-pages";
 import { FANSLY_NAV, isGroup } from "@/lib/nav";
 
+import { createMirrorCliRunner } from "@/lib/mirrorCliRunner";
+
 vi.setConfig({ testTimeout: 30_000 });
 
 const SCRIPT = path.join(__dirname, "../../scripts/fansly-mirror.mjs");
 const FIX = path.join(__dirname, "__fixtures__/fansly-mirror");
+const runner = createMirrorCliRunner(pathToFileURL(SCRIPT).href);
+afterAll(() => runner.close());
 
 const temps: string[] = [];
 afterEach(() => {
   for (const t of temps.splice(0)) fs.rmSync(t, { recursive: true, force: true });
 });
 
-function setup() {
+function setup(track = true) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "fansly-mirror-"));
-  temps.push(root);
+  if (track) temps.push(root);
   const capture = path.join(root, "capture");
   fs.cpSync(path.join(FIX, "capture"), capture, { recursive: true });
   const out = path.join(root, "out", "fansly-mirror");
   const lib = path.join(root, "lib");
   const plan = path.join(capture, "mirror_plan.json");
   const run = (extra: string[] = [], env: Record<string, string> = {}) =>
-    spawnSync(process.execPath, [SCRIPT, ...extra], { encoding: "utf8", env: { ...process.env, ...env } });
+    runner.run(extra, { ...process.env, ...env });
+  const runAsync = (extra: string[] = [], env: Record<string, string> = {}) =>
+    runner.runAsync(extra, { ...process.env, ...env });
   const check = (o = out, l = lib) => run(["--check", "--out", o, "--lib", l]);
+  const checkAsync = (o = out, l = lib) => runAsync(["--check", "--out", o, "--lib", l]);
   const manifest = () => JSON.parse(fs.readFileSync(path.join(capture, "manifest.json"), "utf8"));
   const setManifest = (edit: (m: any) => void) => {
     const m = manifest();
     edit(m);
     fs.writeFileSync(path.join(capture, "manifest.json"), JSON.stringify(m));
   };
-  const generate = (env: Record<string, string> = {}) => {
+  const rehashManifest = () => {
     const m = manifest();
     if (Array.isArray(m.entries)) setManifest((m) => {
       for (const entry of m.entries) {
@@ -47,7 +56,14 @@ function setup() {
         }
       }
     });
+  };
+  const generate = (env: Record<string, string> = {}) => {
+    rehashManifest();
     return run(["--capture", capture, "--plan", plan, "--out", out, "--lib", lib], env);
+  };
+  const generateAsync = (env: Record<string, string> = {}) => {
+    rehashManifest();
+    return runAsync(["--capture", capture, "--plan", plan, "--out", out, "--lib", lib], env);
   };
   const setPlan = (edit: (p: any[]) => void) => {
     const p = JSON.parse(fs.readFileSync(plan, "utf8"));
@@ -55,7 +71,7 @@ function setup() {
     fs.writeFileSync(plan, JSON.stringify(p));
   };
   const page = (rel: string) => fs.readFileSync(path.join(out, "pages", rel), "utf8");
-  return { root, capture, out, lib, plan, run, generate, check, setManifest, setPlan, page };
+  return { root, capture, out, lib, plan, run, runAsync, generate, generateAsync, check, checkAsync, setManifest, setPlan, page };
 }
 
 function filesUnder(dir: string, prefix = ""): string[] {
@@ -95,6 +111,21 @@ const assetsIn = (dir: string) => {
 const BOOT = '<script>try{if(parent!==window)if(parent.document.documentElement.getAttribute("data-theme")!=="light")document.documentElement.classList.remove("bright-theme")}catch(e){}</script>';
 
 describe("fansly-mirror generator on the clean fixture capture", () => {
+  it("runs as a standalone CLI subprocess for generate, --check and unknown args", () => {
+    const t = setup();
+    const g = spawnSync(process.execPath, [SCRIPT, "--capture", t.capture, "--plan", t.plan, "--out", t.out, "--lib", t.lib], { encoding: "utf8" });
+    expect(g.status).toBe(0);
+    expect(g.stderr).toBe("");
+    expect(g.stdout).toMatch(/^fansly-mirror: \d+ pages written/);
+    const c = spawnSync(process.execPath, [SCRIPT, "--check", "--out", t.out, "--lib", t.lib], { encoding: "utf8" });
+    expect(c.status).toBe(0);
+    expect(c.stderr).toBe("");
+    expect(c.stdout).toMatch(/^fansly-mirror --check: \d+ pages match the table; no leak found$/m);
+    const bad = spawnSync(process.execPath, [SCRIPT, "--bogus"], { encoding: "utf8" });
+    expect(bad.status).toBe(1);
+    expect(bad.stderr).toMatch(/unknown argument --bogus/);
+  });
+
   it("refuses a page replaced after the audit manifest was written", () => {
     const t = setup();
     fs.appendFileSync(path.join(t.capture, "pages/home.html"), "\n");
@@ -1033,19 +1064,23 @@ describe("fansly-mirror payloads from every review round", () => {
   });
   afterAll(() => fs.rmSync(clean.root, { recursive: true, force: true }));
 
-  it.each(PAYLOADS)("$name is absent from the generated mirror or fails the generator with a kind", ({ html, marker, utf16 }) => {
-    const t = setup();
-    const settings = path.join(t.capture, "pages/settings/account.html");
-    writePage(settings, fs.readFileSync(settings, "utf8").replace("<h1>Account</h1>", `<h1>Account</h1>${html}`), utf16);
-    const r = t.generate();
-    if (r.status === 0) {
-      for (const f of filesUnder(t.out)) expect(fs.readFileSync(path.join(t.out, f), "latin1"), f).not.toMatch(marker);
-      expect(t.check().status).toBe(0);
-    } else {
-      expect(r.status).toBe(1);
-      expect(r.stderr).toMatch(/^  pages\/settings\/account\.html: [\w-]+$/m);
-      expect(r.stderr).not.toMatch(marker);
-      expect(fs.existsSync(t.out)).toBe(false);
+  it.concurrent.each(PAYLOADS)("$name is absent from the generated mirror or fails the generator with a kind", async ({ html, marker, utf16 }) => {
+    const t = setup(false);
+    try {
+      const settings = path.join(t.capture, "pages/settings/account.html");
+      writePage(settings, fs.readFileSync(settings, "utf8").replace("<h1>Account</h1>", `<h1>Account</h1>${html}`), utf16);
+      const r = await t.generateAsync();
+      if (r.status === 0) {
+        for (const f of filesUnder(t.out)) expect(fs.readFileSync(path.join(t.out, f), "latin1"), f).not.toMatch(marker);
+        expect((await t.checkAsync()).status).toBe(0);
+      } else {
+        expect(r.status).toBe(1);
+        expect(r.stderr).toMatch(/^  pages\/settings\/account\.html: [\w-]+$/m);
+        expect(r.stderr).not.toMatch(marker);
+        expect(fs.existsSync(t.out)).toBe(false);
+      }
+    } finally {
+      fs.rmSync(t.root, { recursive: true, force: true });
     }
   });
 
@@ -1069,22 +1104,28 @@ describe("fansly-mirror payloads from every review round", () => {
     expect(t.check().status).toBe(0);
   });
 
-  it.each(PAYLOADS.filter((p) => !p.capture))("$name planted in a clean output fails --check with its kinds", ({ html, marker, kinds, utf16, plant, stderr }) => {
-    const t = setup();
-    fs.cpSync(clean.out, t.out, { recursive: true });
-    fs.cpSync(clean.lib, t.lib, { recursive: true });
-    if (plant) {
-      const file = path.join(t.out, "static/fixturebuild01", plant);
-      fs.mkdirSync(path.dirname(file), { recursive: true });
-      fs.writeFileSync(file, "");
+  it.concurrent.each(PAYLOADS.filter((p) => !p.capture))("$name planted in a clean output fails --check with its kinds", async ({ html, marker, kinds, utf16, plant, stderr }) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "fansly-planted-"));
+    try {
+      const out = path.join(root, "out", "fansly-mirror");
+      const lib = path.join(root, "lib");
+      fs.cpSync(clean.out, out, { recursive: true });
+      fs.cpSync(clean.lib, lib, { recursive: true });
+      if (plant) {
+        const file = path.join(out, "static/fixturebuild01", plant);
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, "");
+      }
+      const home = path.join(out, "pages/home/index.html");
+      writePage(home, fs.readFileSync(home, "utf8").replace("</body>", `${html}</body>`), utf16);
+      const r = await runner.runAsync(["--check", "--out", out, "--lib", lib]);
+      expect(r.status).toBe(1);
+      for (const k of kinds ?? []) expect(r.stderr).toMatch(new RegExp(`^  pages/home/index\\.html: ${k}$`, "m"));
+      if (stderr) expect(r.stderr).toMatch(stderr);
+      expect(r.stderr).not.toMatch(marker);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
     }
-    const home = path.join(t.out, "pages/home/index.html");
-    writePage(home, fs.readFileSync(home, "utf8").replace("</body>", `${html}</body>`), utf16);
-    const r = t.check();
-    expect(r.status).toBe(1);
-    for (const k of kinds ?? []) expect(r.stderr).toMatch(new RegExp(`^  pages/home/index\\.html: ${k}$`, "m"));
-    if (stderr) expect(r.stderr).toMatch(stderr);
-    expect(r.stderr).not.toMatch(marker);
   });
 });
 

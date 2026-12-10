@@ -68,7 +68,7 @@ export type { QuotedReply };
 
 export function ChatSurface({
   accountId, fanId, chat, insightsOpenAtStart, onBack,
-  markRead = "onOpen", markHeld, prefetchWindowMs, onSendStart, onSendSettled, onAdvance, onHoldChange, enterAdvances, onSent, onJump,
+  markRead = "onOpen", markHeld, prefetchWindowMs, onSendStart, onSendSettled, onAdvance, onHoldChange, enterAdvances, afterSend,
 }: {
   accountId: string;
   fanId: number | string;
@@ -83,8 +83,7 @@ export function ChatSurface({
   onAdvance?: (dir: 1 | -1) => void;
   onHoldChange?: (held: boolean) => void;
   enterAdvances?: boolean;
-  onSent?: () => void;
-  onJump?: () => void;
+  afterSend?: (jump: boolean) => void;
 }) {
   const { current: currentEmployee } = useEmployee();
   const qc = useQueryClient();
@@ -560,8 +559,7 @@ export function ChatSurface({
         onAdvance={onAdvance}
         onHoldChange={onHoldChange}
         enterAdvances={enterAdvances}
-        onSent={onSent}
-        onJump={onJump}
+        afterSend={afterSend}
         detectedLanguage={detectedLanguage}
         detecting={detecting}
         detectionFailed={detectionFailed}

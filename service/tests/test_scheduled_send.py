@@ -19,6 +19,7 @@ assert scheduled_send is not None
 
 # `_use_fake` never restores _make_client; the Fansly case needs the genuine one, not the previous case's fake.
 _REAL_MAKE_CLIENT = ax._make_client
+ax.of_write_paced.__kwdefaults__["min_gap_s"] = 0.0
 
 OWN_ID = "555"
 EMP_ID = 42
@@ -398,10 +399,13 @@ def case_cancel_while_send_out_parks():
     job_id = asyncio.run(_enqueue_due({
         "fan_id": 4545, "text": "cancelled while out", "sent_by_employee_id": EMP_ID,
         "send_purpose": "manual"}))
-    try:
-        asyncio.run(_cancel_once(fake.out.is_set))
-    finally:
-        release.set()
+    async def _run_cancel():
+        try:
+            await _cancel_once(fake.out.is_set)
+        finally:
+            release.set()
+
+    asyncio.run(_run_cancel())
     job = asyncio.run(_job_row(job_id))
     assert job.status == "error", f"job {job.status}: OF may have taken it"
     assert "may have sent" in (job.last_error or ""), job.last_error

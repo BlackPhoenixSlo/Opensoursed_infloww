@@ -376,10 +376,11 @@ pass and only when a mark changed; a mark write reconnects nobody. Picks: failov
 no other target retries once with them tried last, log `proxy <label>: no target outside excluded
 labels, retrying with them avoided`) and try `rotating`/`slow` ones last within their tier, beside the
 recently bad ones; the rebalance never moves anyone onto any marked proxy. Quality move: a bound Pool
-proxy read `rotating` or `slow` on two passes in a row (this one included) has its Creators moved through
+proxy read `rotating`, `slow` or sluggish (clean but under 20 Mbit/s or over 600 ms; never marked, never
+counts toward `herd`) on two passes in a row (this one included) has its Creators moved through
 the failover path, same move brake, deactivated Creators left, only onto a proxy that answers the
 reachability probe and then probes at least 20 Mbit/s, at most 600 ms, same exit (at most 3 target
-probes per source). No such target, more than half the pass's finished probes rotating or slow (`herd=1`),
+probes per source; a proxy read sluggish this pass is never a target). No such target, more than half the pass's finished probes rotating or slow (`herd=1`),
 or 3 sources already moved this pass: nobody moves, the next pass retries. A `dead` mark never moves
 anyone by this path (outages stay the failover's). Streaks and previous exits live in memory only (a
 restart costs one pass). Off, or `PROXY_REBALANCE_INTERVAL_S=0`: no passes, every pick ignores marks,
@@ -387,7 +388,7 @@ marks already in the file stay. Relay log (labels only, never host, credentials 
 pass: probed=<n> dead=<d> rotating=<r> slow=<s> capped=<c> mb=<m>[ shared_failure=1][ herd=1]` (`mb` =
 megabytes the pass downloaded), `proxy quality: <label> marked <kind> (<mbit>Mbit/<ms>ms | <error class>
 | exit_changed)`, `proxy quality: <label> mark cleared`, `proxy quality move: moved <account> <from> ->
-<to> (<slow|rotating>)` (the sweep files it as info beside rebalance moves and `proxy_swaps` counts it),
+<to> (<slow|rotating|watch>)` (the sweep files it as info beside rebalance moves and `proxy_swaps` counts it),
 `proxy quality move: <label> nobody moved (<reason>)`. The Proxy-health digest's `proxy_speed` line adds
 ` marked=<N>`: probed rows (bound plus the 12-row idle sample) whose proxy carries any mark.
 

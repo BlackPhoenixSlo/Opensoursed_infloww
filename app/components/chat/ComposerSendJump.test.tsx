@@ -23,8 +23,9 @@ async function renderJumpComposer(props: { jump?: boolean; fanId?: number } = {}
   const log: string[] = [];
   const onSent = vi.fn(() => { log.push("warm"); });
   const onJump = vi.fn(() => { log.push("jump"); });
+  const afterSend = (jump: boolean) => (jump ? onJump() : onSent());
   const r = await renderComposer({
-    onSent, ...(props.fanId ? { fanId: props.fanId } : {}), ...(props.jump === false ? {} : { onJump }),
+    ...(props.fanId ? { fanId: props.fanId } : {}), ...(props.jump === false ? {} : { afterSend }),
   });
   r.onSend.mockImplementation(async (args) => { log.push(`send ${args.text}`); });
   return { ...r, onSent, onJump, log };
@@ -53,12 +54,26 @@ describe("Composer: Alt+Enter sends, then the next unread", () => {
     expect(onSend.mock.calls[0][0].text).toBe("hi");
   });
 
-  it("without a jump target Alt+Enter sends like Enter and warms", async () => {
+  it("a held Enter sends once: auto-repeat never sends or jumps", async () => {
+    const { onSend, onJump, onSent } = await renderJumpComposer();
+    fireEvent.change(textbox(), { target: { value: "hi" } });
+    fireEvent.keyDown(textbox(), { key: "Enter", altKey: true, repeat: true });
+    fireEvent.keyDown(textbox(), { key: "Enter", repeat: true });
+    fireEvent.keyDown(textbox(), { key: "Enter", ctrlKey: true, repeat: true });
+    await Promise.resolve();
+    expect(onSend).not.toHaveBeenCalled();
+    expect(onJump).not.toHaveBeenCalled();
+    expect(onSent).not.toHaveBeenCalled();
+    expect(textbox().value).toBe("hi");
+  });
+
+  it("without an after-send target Alt+Enter sends like Enter", async () => {
     const user = userEvent.setup();
-    const { log } = await renderJumpComposer({ jump: false });
+    const { log, onSend } = await renderJumpComposer({ jump: false });
     await user.type(textbox(), "hi");
     await user.keyboard("{Alt>}{Enter}{/Alt}");
-    await waitFor(() => expect(log).toEqual(["send hi", "warm"]));
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+    expect(log).toEqual(["send hi"]);
   });
 
   it("an IME's Alt+Enter, an empty composer and the open \"/\" list send nothing and stay", async () => {
@@ -115,7 +130,7 @@ describe("Composer: Alt+Enter sends, then the next unread", () => {
   it("a throwing warm leaves a scheduled send scheduled: no draft restore, no double-send", async () => {
     const user = userEvent.setup();
     const logged = vi.spyOn(console, "error").mockImplementation(() => {});
-    const { onSend, onSent } = await renderJumpComposer({ jump: false });
+    const { onSend, onSent } = await renderJumpComposer();
     onSent.mockImplementation(() => { throw new Error("warm broke"); });
     await user.type(textbox(), "later");
     await pickSendAt(user, 5);

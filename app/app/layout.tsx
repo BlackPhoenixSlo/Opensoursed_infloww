@@ -17,7 +17,7 @@ import { MoneyRail } from "@/components/MoneyRail";
 import { AssistantLauncher, AssistantProvider } from "@/components/assistant/AssistantProvider";
 import { DeepLinkTarget } from "@/components/DeepLinkTarget";
 import { PageCreatorProvider } from "@/contexts/PageCreatorContext";
-import { VaultDownloadProvider } from "@/components/vault/VaultDownloadPanel";
+import { VaultDownloadHost } from "@/components/vault/VaultDownloadHost";
 
 import { BRAND_ICONS, BRAND_NAME } from "@/lib/brand";
 import { CHUNK_ERROR_BOOT_SCRIPT } from "@/lib/chunkReloadScript";
@@ -130,7 +130,7 @@ export default async function RootLayout({
           <AuthGate signedIn={signedIn}>
             <PageCreatorProvider>
               <AssistantProvider>
-                <VaultDownloadProvider>
+                <VaultDownloadHost>
                   <ImpersonationBanner />
                   <AppShell>{children}</AppShell>
                   <NotificationToaster />
@@ -141,7 +141,7 @@ export default async function RootLayout({
                   <MoneyRail />
                   <AssistantLauncher />
                   <DeepLinkTarget />
-                </VaultDownloadProvider>
+                </VaultDownloadHost>
               </AssistantProvider>
             </PageCreatorProvider>
           </AuthGate>

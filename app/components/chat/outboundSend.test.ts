@@ -30,7 +30,7 @@ describe("sendPlan", () => {
     ["auto off", { ...detected, target: null }, "hello", undefined, original],
     ["Send in English while detecting", { ...detected, target: null, detecting: true }, "hello", { english: true }, original],
     ["auto on with text", { ...detected, target: "de" }, "hello", undefined, { kind: "translate", target: "de" }],
-    ["auto on, scheduled", { ...detected, target: "de" }, "hello", { delayMinutes: 5, advance: true }, { kind: "translate", target: "de" }],
+    ["auto on, scheduled", { ...detected, target: "de" }, "hello", { delayMinutes: 5, next: "advance" }, { kind: "translate", target: "de" }],
     ["over the translate limit", { ...detected, target: "de" }, "x".repeat(TRANSLATE_MAX + 1), undefined, { kind: "blocked", why: "too-long" }],
     ["at the translate limit", { ...detected, target: "de" }, ` ${"x".repeat(TRANSLATE_MAX)} `, undefined, { kind: "translate", target: "de" }],
   ])("%s", (_name, state, text, opts, want) => {

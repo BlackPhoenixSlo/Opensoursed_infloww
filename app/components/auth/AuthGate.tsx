@@ -39,13 +39,13 @@ import { usePathname } from "next/navigation";
 import { useUser } from "@/contexts/UserContext";
 import { gateScreen } from "@/contexts/userSessionReducer";
 import { useChatter } from "@/contexts/ChatterContext";
-import Landing from "@/components/auth/Landing";
 import BootSkeleton from "@/components/shell/BootSkeleton";
 import { EmptyState } from "@/components/ui/infloww";
 import type { AuthBanner } from "@/contexts/userSessionReducer";
 import { prefetchScreenBundle } from "@/lib/relay";
 import { bootScreen, cookieValue } from "@/lib/screenEntry";
 
+const Landing = dynamic(() => import("@/components/auth/Landing"));
 const ChatterLogin = dynamic(() => import("@/components/auth/ChatterLogin"));
 const ShareReport = dynamic(() => import("@/components/growth/ShareReport"));
 

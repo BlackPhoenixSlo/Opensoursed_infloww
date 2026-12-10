@@ -3,12 +3,15 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { createContext, useCallback, useContext, useEffect, useReducer, useRef, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useEffect, useReducer, useRef, useSyncExternalStore, type ReactNode } from "react";
 
 import { Download, FolderOpen, X } from "lucide-react";
 
 import { useAccounts } from "@/hooks/useAccounts";
 import { cn } from "@/lib/utils";
+import { DownloadCtx, useVaultDownloadContext, VAULT_PRO_PATH, type VaultDownload } from "./vaultDownloadContext";
+
+export { useVaultDownloadContext, VAULT_PRO_PATH, type VaultDownload };
 
 import {
   askWrite, canWrite, downloadSink, linksFor, linksShareFiles, pickRoot, runQueue, shareFiles, showSavedFolder,
@@ -21,22 +24,6 @@ import {
 } from "@/components/vault/vaultDownloadReducer";
 
 const noSubscribe = () => () => {};
-export const VAULT_PRO_PATH = "/growth/vault-pro";
-
-export interface VaultDownload {
-  state: DlState;
-  sink: DlSink | null;
-  start: (a: DlJobArgs) => Promise<boolean>;
-  cancel: () => void;
-  clearQueue: () => void;
-  resume: () => void;
-  retryFailed: () => void;
-  close: (discard?: boolean) => void;
-  saveBatch: (index: number) => void;
-  saveLinks: () => void;
-  openFolder: () => void;
-  keepAccounts: (ids: readonly string[]) => void;
-}
 
 export function useVaultDownload(): VaultDownload {
   const [state, dispatch] = useReducer(vaultDownloadReducer, initialDownloadState);
@@ -220,9 +207,7 @@ export function useVaultDownload(): VaultDownload {
            saveBatch, saveLinks, openFolder, keepAccounts };
 }
 
-const DownloadCtx = createContext<VaultDownload | null>(null);
-
-export function VaultDownloadProvider({ children }: { children: ReactNode }) {
+function useSyncedVaultDownload(): VaultDownload {
   const dl = useVaultDownload();
   const q = useAccounts();
   const keep = dl.keepAccounts;
@@ -231,18 +216,24 @@ export function VaultDownloadProvider({ children }: { children: ReactNode }) {
     if (!data) return;
     keep([...(data.accounts ?? []).map((a) => a.id), ...(data.watchers ?? []).map((a) => a.id)]);
   }, [keep, data]);
+  return dl;
+}
+
+export function VaultDownloadMount({ onReady }: { onReady: (dl: VaultDownload) => void }) {
+  const dl = useSyncedVaultDownload();
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- propagate only when download state/sink changes
+  useEffect(() => { onReady(dl); }, [onReady, dl.state, dl.sink]);
+  return <VaultDownloadPanel dl={dl} />;
+}
+
+export function VaultDownloadProvider({ children }: { children: ReactNode }) {
+  const dl = useSyncedVaultDownload();
   return (
     <DownloadCtx.Provider value={dl}>
       {children}
       <VaultDownloadPanel dl={dl} />
     </DownloadCtx.Provider>
   );
-}
-
-export function useVaultDownloadContext(): VaultDownload {
-  const dl = useContext(DownloadCtx);
-  if (!dl) throw new Error("useVaultDownloadContext: no VaultDownloadProvider above this component");
-  return dl;
 }
 
 function mb(n: number): string {
