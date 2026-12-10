@@ -1,22 +1,25 @@
 from __future__ import annotations
 
+import asyncio
 import logging
-from datetime import datetime, timedelta
 from typing import Any, Awaitable, Callable, Iterable
 
-from sqlalchemy import or_, select, union_all
+from sqlalchemy import select, union_all
 
 from db.engine import get_session
 from db.models import Message
 from events import js_safe_id
+from messages import row_to_dict, seed_where
 
 log = logging.getLogger(__name__)
 
 HEAD_CHATS = 15
 HEAD_MESSAGES = 4
+HEADS_WAIT_S = 0.3
 
-_COLS = (Message.account_id, Message.fan_id, Message.message_id, Message.direction, Message.sender_name,
-         Message.body, Message.media_count, Message.price_cents, Message.is_tip, Message.is_paid, Message.created_at)
+_COLS = tuple(c for c in Message.__table__.c if c.key not in ("raw_json", "image_desc"))
+_HEAD_KEYS = ("message_id", "direction", "sender_name", "body", "media_count", "price_cents", "is_tip", "is_paid",
+              "created_at")
 
 
 def _fan_id(ch: dict) -> int | None:
@@ -45,31 +48,18 @@ def top_unread(rows: Iterable[tuple[str, dict]], k: int = HEAD_CHATS) -> list[tu
 
 
 def _row(r: Any) -> dict[str, Any]:
-    return {
-        "message_id": js_safe_id(r.message_id),
-        "direction": r.direction,
-        "sender_name": r.sender_name,
-        "body": r.body,
-        "media_count": r.media_count,
-        "price_cents": r.price_cents,
-        "is_tip": r.is_tip,
-        "is_paid": r.is_paid,
-        "created_at": r.created_at.isoformat() if r.created_at else None,
-    }
+    d = row_to_dict(r)
+    return {k: d[k] for k in _HEAD_KEYS}
 
 
 async def load(pairs: list[tuple[str, int]], per_chat: int = HEAD_MESSAGES) -> dict[tuple[str, int], list[dict]]:
     if not pairs:
         return {}
-    from attribution import _MASS_PLACEHOLDER_BASE
-    from transaction_ingest import _TIP_MSG_ID_BASE
-    floor = datetime.utcnow() - timedelta(hours=1)
+    where = seed_where()
     parts = [
         select(*_COLS)
         .where(Message.account_id == aid, Message.fan_id == fid)
-        .where(or_(Message.message_id < _MASS_PLACEHOLDER_BASE, Message.message_id >= _TIP_MSG_ID_BASE,
-                   Message.created_at >= floor))
-        .where(Message.is_unsent.is_(False))
+        .where(*where)
         .order_by(Message.created_at.desc(), Message.message_id.desc())
         .limit(per_chat)
         .subquery()
@@ -105,26 +95,28 @@ def _rows_of(resp: Any) -> list:
     return (resp.get("list") or resp.get("chats") or []) if isinstance(resp, dict) else []
 
 
-async def with_heads(aid: str, resp: dict[str, Any]) -> dict[str, Any]:
+async def with_heads(aid: str, resp: dict[str, Any], wait_s: float = HEADS_WAIT_S) -> dict[str, Any]:
+    answers = [{"accountId": aid, "read": "chats", "body": resp}]
+    await bounded(answers, wait_s)
+    return answers[0]["body"]
+
+
+async def bounded(answers: list[dict], wait_s: float,
+                  fetch: Callable[[list[tuple[str, int]]], Awaitable[dict]] | None = None) -> None:
     try:
-        if aid not in await readable([aid]):
-            return resp
-        pairs = top_unread((aid, ch) for ch in _rows_of(resp))
-        got = _heads_for(aid, pairs, await load(pairs))
-    except Exception:
-        log.warning("thread heads skipped account=%s", aid, exc_info=True)
-        return resp
-    return {**resp, "threadHeads": got} if got else resp
+        await asyncio.wait_for(screen_heads(answers, fetch), wait_s)
+    except asyncio.TimeoutError:
+        log.info("thread heads skipped: past %.2fs", wait_s)
 
 
 async def screen_heads(answers: list[dict],
-                       fetch: Callable[[list[tuple[str, int]]], Awaitable[dict]] = load) -> None:
+                       fetch: Callable[[list[tuple[str, int]]], Awaitable[dict]] | None = None) -> None:
     chats = [i for i, a in enumerate(answers) if a.get("read") == "chats" and isinstance(a.get("body"), dict)]
     try:
         ok = await readable(answers[i]["accountId"] for i in chats)
         chats = [i for i in chats if answers[i]["accountId"] in ok]
         pairs = top_unread((answers[i]["accountId"], ch) for i in chats for ch in _rows_of(answers[i]["body"]))
-        heads = await fetch(pairs) if pairs else {}
+        heads = await (fetch or load)(pairs) if pairs else {}
     except Exception:
         log.warning("thread heads skipped for the inbox screen", exc_info=True)
         return

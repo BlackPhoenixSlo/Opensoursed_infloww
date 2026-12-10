@@ -58,11 +58,12 @@ function queueOf(qc: QC): Map<string, Mark> {
   return q;
 }
 
-export function useMarkChatRead({ accountId, fanId, markRead, platformReady }: {
+export function useMarkChatRead({ accountId, fanId, markRead, platformReady, held = false }: {
   accountId: string;
   fanId: FanId;
   markRead: "onOpen" | "afterFirstSend";
   platformReady: boolean;
+  held?: boolean;
 }) {
   const qc = useQueryClient();
   const roster = useRosterRef();
@@ -111,14 +112,14 @@ export function useMarkChatRead({ accountId, fanId, markRead, platformReady }: {
 
   const openKey = useRef<string | null>(null);
   useEffect(() => {
-    if (markRead !== "onOpen") return;
+    if (markRead !== "onOpen" || held) return;
     const key = `${accountId}:${fanId}`;
     // StrictMode re-runs this effect: one pair per open.
     if (openKey.current === key) return;
     openKey.current = key;
     // Local marker fires even when OF thinks it read (not gated on hasUnread); the OF marker fires on every open, a warm page can be stale.
     mark();
-  }, [markRead, accountId, fanId, mark]);
+  }, [markRead, accountId, fanId, mark, held]);
 
   const markedRef = useRef(markRead === "onOpen");
   const row = platformRow(useAccountPlatform(accountId));

@@ -201,6 +201,21 @@ def case_reader_ignores_hostile_files_without_raising_or_blocking():
         assert proxy_holds.foreign_keys() == {k[0]}, proxy_holds.foreign_keys()
 
 
+def case_a_broken_foreign_file_warns_once_by_name_and_a_stale_one_stays_silent():
+    k = f"{1:x}" * 16
+    with _Holds() as h, _HoldLog() as lines:
+        h.put("torn.json", '{"v": 1, "keys": ["' + k)
+        h.put("bad.json", {"v": 1, "keys": ["secret-XYZ"]})
+        h.put("old.json", "not json", age_s=25 * 3600)
+        assert proxy_holds.foreign_keys() == frozenset()
+        assert proxy_holds.foreign_keys() == frozenset()
+    msgs = sorted(m for _, m in lines)
+    assert [lv for lv, _ in lines] == [logging.WARNING] * 2, lines
+    assert "'bad.json'" in msgs[0] and "(schema)" in msgs[0], msgs
+    assert "'torn.json'" in msgs[1] and "JSONDecodeError" in msgs[1], msgs
+    assert not any(s in m for m in msgs for s in (k, "secret", "old.json")), msgs
+
+
 def case_writer_never_follows_a_planted_temp_symlink():
     with _Holds() as h:
         victim = ROOT / "victim.txt"

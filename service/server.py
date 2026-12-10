@@ -3095,7 +3095,7 @@ async def list_chats(
             rows_out, _ = await asyncio.gather(_chat_rows_out(aid, resp), _fold())
         else:
             rows_out = await _chat_rows_out(aid, resp)
-    return await thread_heads.with_heads(aid, rows_out) if heads and offset == 0 else rows_out
+    return await thread_heads.with_heads(aid, rows_out) if heads and offset == 0 and plain_view else rows_out
 
 
 async def _chat_rows_out(aid: str, resp: dict[str, Any]) -> dict[str, Any]:

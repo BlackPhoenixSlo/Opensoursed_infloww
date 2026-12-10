@@ -68,6 +68,7 @@ from automations._prompt_rules import (
     onplatform_guardrail,
 )
 from automations._router_jev import line_text
+from automations._turn_thread import turn_thread
 from automations.full_ai_config import style_layers
 from automations.full_ai_mode import full
 from automations.full_ai_offer_details import OfferFacts
@@ -529,10 +530,9 @@ def spend_line(spent, tips=(), currency: str | None = tx_rollup.USD) -> str | No
 
 
 def thread_lines(rows: list, tail: int = _HISTORY_TAIL) -> str:
-    """OLD-AIC-21's conversation lines: the last `tail` rows, oldest first, "FAN: …" (his) / "YOU: …"
-    (hers) over `line_text`, a row with no text dropped (`_chat_user`, `full_ai_caption`). Pure."""
-    lines = [(m.direction, line_text(m)) for m in rows[-tail:]]
-    return "\n".join(f"{'FAN' if d == 'in' else 'YOU'}: {b}" for d, b in lines if b)
+    """OLD-AIC-21's conversation lines: the last `tail` rows over `line_text` through `turn_thread`
+    (`_chat_user`, `full_ai_caption`). Pure."""
+    return turn_thread((m.direction, line_text(m)) for m in rows[-tail:])
 
 
 def _chat_user(f: SimpleNamespace, rows: list, spent: list, tips=(), currency: str | None = tx_rollup.USD) -> str:

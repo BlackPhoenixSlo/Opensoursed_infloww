@@ -766,7 +766,9 @@ def _pick_pool(candidates: list[dict[str, Any]], data: dict[str, Any], aid: str,
     # A band, not the exact fastest: concurrent failovers/logins would otherwise all herd onto one IP.
     cut = max(min(m for _, _, m in tied) * SPEED_BAND, FAST_ENOUGH_MS)
     fast = [p for p, raw, _ in tied if raw is not None and raw <= min(cut, SLOW_MS)]
-    return rng.choice(fast or [p for p, _, m in tied if m <= cut])
+    if len(fast) >= 2:
+        return rng.choice(fast)
+    return rng.choice([p for p, raw, _ in tied if raw is None or raw <= min(cut, SLOW_MS)] or [p for p, _, m in tied if m <= cut])
 
 
 def _pick_answering(candidates: list[dict[str, Any]], data: dict[str, Any], aid: str,

@@ -196,6 +196,20 @@ describe("chat.messages perf phase: initial only for a cold open", () => {
     expect(phases()).toEqual({ requested: [want], delivered: [], error: [want] });
   });
 
+  it.each([
+    ["a partial-seed head row", () => client.setQueryData(KEY, [{ ...msg(3), _head: true as const }], { updatedAt: 0 })],
+    ["a full-seed row copied in", () => {
+      client.setQueryData(["messages-local-seed", ACCT, FAN, 50], { messages: [{ message_id: 3 }], partial: false });
+      client.setQueryData(KEY, [msg(3)], { updatedAt: 0 });
+    }],
+  ])("a cache holding only %s is still a cold open", async (_label, prime) => {
+    prime();
+    relayGet.mockResolvedValue(resp([msg(5), msg(4)], true));
+    renderHook(() => useChatMessages({ accountId: ACCT, fanId: FAN }), { wrapper });
+    await waitFor(() => expect(perfDelivered).toHaveBeenCalled());
+    expect(phases().requested).toEqual(["initial"]);
+  });
+
   it("a poll after the cold open logs refresh", async () => {
     relayGet.mockResolvedValue(resp([msg(5), msg(4)], true));
     const { result } = renderHook(() => useChatMessages({ accountId: ACCT, fanId: FAN }), { wrapper });

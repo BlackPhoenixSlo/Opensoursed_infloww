@@ -22,7 +22,7 @@ import { inNativeShell, install as installNativeShell, leaveTarget, navigateToSe
 import { leaveServer, listenNotificationClicks } from "@/lib/webPush";
 import { createIdbPersister, LEGACY_LOCALSTORAGE_KEY, persistQueryClientLazily } from "@/lib/rqPersister";
 import { onScreenRefreshed } from "@/lib/screenBundle";
-import { shouldPersistKey, snapshotOptions, trimRestored } from "@/lib/persistPolicy";
+import { snapshotOptions, trimRestored } from "@/lib/persistPolicy";
 import { STALE_CELL_GEN_EVENT, chatListRetry, queryRetry } from "@/lib/relay";
 
 // Bump when the persisted cache shape changes, else old snapshots render as garbage.
@@ -30,8 +30,6 @@ const CACHE_BUSTER = "v3.4";
 // snapshot cap: 30d so a two-week vacation does not drop everything; persistPolicy's per-query window sets freshness
 const PERSIST_MAX_AGE = 30 * 24 * 60 * 60 * 1000;
 const PERSIST_THROTTLE_MS = 4_000;
-
-export { shouldPersistKey };
 
 function DropWatcherScope() {
   const watchers = useWatcherAccounts();

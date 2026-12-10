@@ -78,26 +78,36 @@ def _reject(token: str) -> None:
     raise ValueError(token)
 
 
+class _Bad(Exception):
+    pass
+
+
 def _keys_in(path: Path, now: float) -> set[str]:
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
         try:
             st = os.fstat(fd)
-            if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_BYTES or now - st.st_mtime >= STALE_S:
+            if not stat.S_ISREG(st.st_mode):
+                raise _Bad("not-regular")
+            if now - st.st_mtime >= STALE_S:
                 return set()
+            if st.st_size > MAX_BYTES:
+                raise _Bad("oversize")
             raw = os.read(fd, MAX_BYTES + 1)
         finally:
             os.close(fd)
         if len(raw) > MAX_BYTES:
-            return set()
+            raise _Bad("oversize")
         doc = json.loads(raw.decode("utf-8"), parse_constant=_reject)
-    except Exception:
-        return set()
-    if not isinstance(doc, dict) or type(doc.get("v")) is not int or doc["v"] != VERSION \
-            or not isinstance(doc.get("keys"), list):
-        return set()
-    keys = doc["keys"]
-    if not all(isinstance(k, str) and _KEY_RE.fullmatch(k) for k in keys):
+        if not isinstance(doc, dict) or type(doc.get("v")) is not int or doc["v"] != VERSION \
+                or not isinstance(doc.get("keys"), list):
+            raise _Bad("schema")
+        keys = doc["keys"]
+        if not all(isinstance(k, str) and _KEY_RE.fullmatch(k) for k in keys):
+            raise _Bad("schema")
+    except Exception as e:
+        _warn_once(f"file:{path.name}", "proxy holds: ignoring %r in PROXY_HOLDS_DIR (%s)", path.name,
+                   e.args[0] if isinstance(e, _Bad) else type(e).__name__)
         return set()
     return set(keys)
 

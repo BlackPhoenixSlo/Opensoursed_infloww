@@ -10,7 +10,7 @@ from automations import funnel_decide as fd  # noqa: E402
 from automations import funnel_run_decide as frd  # noqa: E402
 from automations.funnel_decide import (  # noqa: E402
     Block, Blocked, Branch, Checked, Complete, Convert, Due, Entry, Facts, Generate, Save,
-    Script, Sent, Unreachable, Wait, decide,
+    Script, Sent, Unreachable, Wait, Yielded, decide,
 )
 
 N = datetime(2026, 10, 30, 12, 0, 0)
@@ -213,6 +213,9 @@ def case_blocked_unreachable_table():
          [Save(), Block()]),
         ("unreachable on a branchy step: done, no route taken",
          P0, Unreachable(N), script(BRANCHY), replace(P0, status="done"), [Save(), Complete()]),
+        ("operator spoke: done/chatter, never requeued",
+         replace(P0, current_step=1), Yielded(N), script(LINEAR),
+         replace(P0, current_step=1, status="done", last_error="chatter"), [Save(), Complete()]),
     ])
 
 

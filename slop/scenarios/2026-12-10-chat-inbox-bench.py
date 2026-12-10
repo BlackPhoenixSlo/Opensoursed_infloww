@@ -16,7 +16,7 @@ One desktop context (1600x1000), after one untimed warm-up of `/` and a cold rel
            one on the wire; no background read for a while -> reload /messages-pro to retrigger the warm (<= RELOADS)
   quiet    network DRAIN_MS quiet, no background read outstanding; then `sends` more (warm-off leg), quiet again
   chats    3 unread, 2 read (A), 1 other Creator (B), clicked: chat.open = its newest message painted by the real
-           thread (first = first chat paint); first paint = it visible incl. row preview; thread = second-newest
+           thread (first = first chat paint); first paint incl. row preview; thread = 2nd-newest; *_page = in-page
   vault    the composer's Vault button: vault paint = the picker's first tile
   page-2   wheel the Fan List to its bottom: page-2 wait = from reaching the bottom to the first row of a Fan not
            listed after the sends (0 if one was already there); press: 3 cold read B/C chats, down/90 ms/up, from down
@@ -33,7 +33,7 @@ Checks (pure verdicts in lib/chat_inbox_bench.py, each forced red in lib/test_ch
           + SEND_QUEUE_SLACK_MS)
   C_COLD  first inbox paint and first chat paint vs `--set baseline=a.json,b.json` (bench.json of 2 back-to-back main
           runs, same host): each <= median + max(spread, min(COLD_FLOOR_MS, 25 % median)); none: skipped, capture_only
-  C_MEASURED  every flow produced its number (notified+deep too), >= `sends` warm-on sends overlapped a background read
+  C_MEASURED  every flow (deep unless deep_unread=0, presses) gave a non-negative number, >= `sends` warm-on overlapped
   C_BUDGET  the run finished inside `budget_s` (BUDGET_S); past it the browser flow stops, only this check is recorded
 """
 from __future__ import annotations
@@ -52,7 +52,7 @@ from slop.actors import fan_dm
 from slop.actors.ui import LAUNCH_ARGS, track
 from slop.lib.chat_inbox_bench import (PEEK_ID, THREAD_ROUTE, cold_verdict, count_429, nonpeek_heads, of_calls,
                                        overlaps, page2_new, queue_ms, queued_sends, send_verdict, sent_ok,
-                                       too_soon)
+                                       too_soon, unmeasured)
 from slop.lib.net import Meter, emulate
 from slop.lib.wan import WanEdge
 from slop.seed import agency, fans, of_sessions, threads
@@ -97,7 +97,7 @@ C_PEEK = "no OF thread head GET without the peek id for a Fan the bench did not 
 C_429 = "OF answered no 429"
 C_SEND = "send time warm-on vs warm-off within 10 %, none queued behind a background read"
 C_COLD = "no cold-paint regression (first inbox paint, first chat paint)"
-C_MEASURED = "every flow measured (inbox, 6 chat opens, vault paint, notified open, page-2 wait)"
+C_MEASURED = "every flow measured (inbox, 6 chat opens, vault paint, notified open, page-2 wait, deep, presses)"
 C_BUDGET = "bench finished inside its wall-clock budget"
 
 SEND_JS = """async ([fan, aid, text, timeoutMs]) => {
@@ -114,25 +114,6 @@ SEND_JS = """async ([fan, aid, text, timeoutMs]) => {
   const t1 = performance.now();
   return {status, start: performance.timeOrigin + t, end: performance.timeOrigin + t1, ms: t1 - t};
 }"""
-CACHE_JS = """([aid, fan]) => { const el = document.querySelector('[data-chat-row]');
-  const k = el && Object.keys(el).find(k => k.startsWith('__reactFiber$')); let f = k && el[k], qc = null;
-  while (f && !qc) { const c = f.memoizedProps && f.memoizedProps.client; if (c && c.getQueryCache) qc = c; f = f.return; }
-  if (!qc) return {err: 'no query client'};
-  const all = qc.getQueryCache().getAll(), same = (q) => String(q.queryKey[1]) === String(aid) && String(q.queryKey[2]) === String(fan);
-  const view = (q) => { const d = q.state.data; return {key: JSON.stringify(q.queryKey), n: d ? (d.messages || d).length : null,
-    partial: !!(d && d.partial), at: q.state.dataUpdatedAt, status: q.state.status, fetch: q.state.fetchStatus,
-    obs: q.getObserversCount()}; };
-  const row = all.filter(q => q.queryKey[0] === 'chats').flatMap(q => ((q.state.data || {}).pages || [])
-    .flatMap(p => p.rows || [])).find(r => String(r.withUser && r.withUser.id) === String(fan));
-  return {seed: all.filter(q => q.queryKey[0] === 'messages-local-seed' && same(q)).map(view),
-    msgs: all.filter(q => q.queryKey[0] === 'messages' && same(q)).map(view),
-    partial_seeds: all.filter(q => q.queryKey[0] === 'messages-local-seed' && q.state.data && q.state.data.partial).length,
-    row_id_type: row ? typeof row.withUser.id : null, row_last_id: row && row.lastMessage ? row.lastMessage.id : null,
-    row_unread: row ? row.unreadMessagesCount : null, now: Date.now()}; }"""
-INBOX_JS = """async (fan) => { const r = await fetch('/admin/screens/inbox?cursor=0', {credentials: 'same-origin'});
-  const b = await r.json(); return (b.answers || []).filter(a => a.read === 'chats' && a.body).map(a => ({account: a.accountId,
-    heads: (a.body.threadHeads || []).length, has: (a.body.threadHeads || []).some(h => String(h.fan_id) === String(fan)),
-    unread: ((a.body.list || []).filter(c => c.unreadMessagesCount > 0)).length})); }"""
 ROWS_JS = """(mode) => { const rows = [...document.querySelectorAll('[data-chat-row]')]; let el = rows[0] && rows[0].parentElement;
   while (el && !/(auto|scroll)/.test(getComputedStyle(el).overflowY)) el = el.parentElement;
   const handles = rows.map(x => [...x.querySelectorAll('span')].find(s => s.textContent.startsWith('@')))
@@ -218,6 +199,22 @@ async def _quiet(page, meter, live: dict, timeout_ms: int) -> int:
             await asyncio.sleep(0.1)
 
 
+ROWS_SEEN_JS = """(() => { const seen = {}; window.__rowsSeen = seen;
+  const now = () => performance.timeOrigin + performance.now();
+  const mark = () => { for (const el of document.querySelectorAll('[data-msg-id],[data-preview-msg-id]')) {
+    const real = el.hasAttribute('data-msg-id');
+    const id = (real ? 'm' : 'p') + el.getAttribute(real ? 'data-msg-id' : 'data-preview-msg-id');
+    if (!(id in seen)) seen[id] = now(); } };
+  const start = () => { window.__rowsObs = new MutationObserver(mark); window.__rowsObs.observe(document.documentElement,
+    {subtree: true, childList: true, attributes: true, attributeFilter: ['data-msg-id', 'data-preview-msg-id']}); };
+  if (document.documentElement) start(); else document.addEventListener('readystatechange', start, {once: true}); })()"""
+ROWS_READ_JS = "ids => ids.map(i => (window.__rowsSeen || {})[i] ?? null)"
+
+
+def _since(seen: float | None, t0_ms: float) -> int | None:
+    return None if seen is None else round(seen - t0_ms)
+
+
 def _paint_sel(newest) -> str:
     return f'[data-msg-id="{newest}"], [data-preview-msg-id="{newest}"]'
 
@@ -278,6 +275,7 @@ async def run(ctx) -> None:  # noqa: C901  one flow, its checks in order
     t_run = time.monotonic()
     await agency.seed(ctx.world)
     cs, chats, msgs, targets, sink, notify_pool, deep = _world(ctx)
+    d_target = deep[DEEP_RANK - 4] if len(deep) > DEEP_RANK - 4 else None
     fake = ctx.of_wire
     fake.latency_s = ctx.param("of_ms", OF_MS) / 1000
     fake.chats.update(chats)
@@ -308,6 +306,7 @@ async def run(ctx) -> None:  # noqa: C901  one flow, its checks in order
                 track(ctx, bctx)
                 await bctx.add_cookies([{"name": c.name, "value": c.value, "url": edge.url,
                                          "expires": time.time() + 86400} for c in ctx.owner.c.cookies.jar])
+                await bctx.add_init_script(ROWS_SEEN_JS)
                 page = await bctx.new_page()
                 live: dict = {}
 
@@ -382,29 +381,30 @@ async def run(ctx) -> None:  # noqa: C901  one flow, its checks in order
                 bench["sends"] = {"warm_on": [{**s, "queue_ms": qm} for s, qm in zip(warm_on, queue[:len(warm_on)])],
                                   "warm_off": [{**s, "queue_ms": qm} for s, qm in zip(warm_off, queue[len(warm_on):])]}
                 page1 = set((await page.evaluate(ROWS_JS, ""))["handles"])
-                probe: dict = {}
-                if len(deep) >= DEEP_RANK - 3:
-                    pd = deep[DEEP_RANK - 4]
-                    probe["after_inbox"] = await page.evaluate(CACHE_JS, [pd["account_id"], pd["fan"]])
 
                 opens = []
                 for i, t in enumerate(targets):
                     row = rows.filter(has=page.get_by_text(f"@{t['username']}", exact=True)).first
                     first: list[asyncio.Task] = []
 
-                    async def click(row=row, key=(t["account_id"], t["fan"]), newest=t["newest"],
-                                    second=t["second"]) -> None:
+                    t0_ms = [0.0]
+
+                    async def click(row=row, key=(t["account_id"], t["fan"]), newest=t["newest"]) -> None:
                         clicks.setdefault(key, time.time())
                         first.append(asyncio.create_task(_visible_ms(page, _paint_sel(newest), time.time(), timeout_ms)))
-                        if second is not None:
-                            first.append(asyncio.create_task(
-                                _visible_ms(page, f'[data-msg-id="{second}"]', time.time(), timeout_ms)))
+                        t0_ms[0] = time.time() * 1000
                         await row.click()
                     name = f"chat-{i + 1}-{t['kind']}"
                     await timed(name, click, f'[data-msg-id="{t["newest"]}"]')
                     flows[name]["first_paint_ms"] = await first[0]
-                    flows[name]["thread_ms"] = await first[1] if len(first) > 1 else None
+                    m_new, p_new, m_sec = await page.evaluate(
+                        ROWS_READ_JS, [f"m{t['newest']}", f"p{t['newest']}", f"m{t['second']}"])
+                    firsts = [x for x in (m_new, p_new) if x is not None]
+                    flows[name] |= {"real_page_ms": _since(m_new, t0_ms[0]),
+                                    "first_page_ms": _since(min(firsts), t0_ms[0]) if firsts else None,
+                                    "thread_ms": _since(m_sec, t0_ms[0]) if t["second"] is not None else None}
                     opens.append({"kind": t["kind"], **flows[name]})
+                await page.evaluate("() => window.__rowsObs && window.__rowsObs.disconnect()")
                 bench["chat_open"] = opens
 
                 async def vault():
@@ -493,43 +493,34 @@ async def run(ctx) -> None:  # noqa: C901  one flow, its checks in order
                 bench["next_unread"] = nu
                 ctx.note(f"next unread after a send (ms): Alt+Enter {nu.get('next-alt')} / click {nu.get('next-click')}"
                          + (f" error {nu['error']}" if "error" in nu else ""))
-                if len(deep) >= DEEP_RANK - 3:
-                    d = deep[DEEP_RANK - 4]
+                if d_target is not None:
+                    d = d_target
                     dk: dict = {"account_id": d["account_id"], "fan": d["fan"], "rank": DEEP_RANK}
                     try:
                         d_row = rows.filter(has=page.get_by_text(f"@{d['username']}", exact=True)).first
                         await d_row.wait_for(timeout=timeout_ms)
                         await page.mouse.move(0, 0)
                         await meter.settled(page, "body", timeout_ms=timeout_ms)
-                        probe["before_click"] = await page.evaluate(CACHE_JS, [d["account_id"], d["fan"]])
-                        probe["server_inbox"] = await page.evaluate(INBOX_JS, d["fan"])
-                        d_reqs: list = []
-                        page.on("request", lambda req: str(d["fan"]) in req.url and d_reqs.append(
-                            (round(time.time() * 1000), req.url.split("://", 1)[-1].split("/", 1)[-1][:160])))
                         d_tasks: list[asyncio.Task] = []
 
                         async def click_deep() -> None:
                             t_d = time.time()
                             clicks.setdefault((d["account_id"], d["fan"]), t_d)
                             d_tasks.extend(asyncio.create_task(_visible_ms(page, sel, t_d, timeout_ms)) for sel in (
-                                _paint_sel(d["newest"]),
-                                f'[data-msg-id="{d["second"]}"]' if d["second"] is not None else "body",
-                                f'[data-msg-id="{d["newest"]}"]'))
+                                _paint_sel(d["newest"]), f'[data-msg-id="{d["newest"]}"]',
+                                *((f'[data-msg-id="{d["second"]}"]',) if d["second"] is not None else ())))
                             await d_row.click()
-                            await page.wait_for_timeout(50)
-                            probe["after_click"] = await page.evaluate(CACHE_JS, [d["account_id"], d["fan"]])
                         r = await timed("deep", click_deep, f'[data-msg-id="{d["newest"]}"]')
                         t_d = clicks[(d["account_id"], d["fan"])]
                         dk |= {"bubble_ms": r.get("key_ms"), "first_paint_ms": await d_tasks[0],
-                               "thread_ms": await d_tasks[1], "real_ms": await d_tasks[2],
+                               "real_ms": await d_tasks[1], "thread_ms": await d_tasks[2] if len(d_tasks) > 2 else None,
                                "ready_ms": r.get("settled_ms"),
-                               "reqs": [(ts - round(t_d * 1000), u) for ts, u in d_reqs],
                                "of_calls": r.get("of_calls"),
                                "warm_read": any(x["start"] < t_d and x["account"] == str(d["account_id"])
                                                 and x["path"].endswith(f"/chats/{d['fan']}/messages") for x in bg)}
                     except Exception as e:  # noqa: BLE001
                         dk["error"] = repr(e)[:300]
-                    bench["deep"] = dk | {"probe": probe}
+                    bench["deep"] = dk
                     ctx.note(f"deep unread (rank {DEEP_RANK}) cold open (ms): real bubble {dk.get('bubble_ms')} / "
                              f"thread {dk.get('thread_ms')} / ready {dk.get('ready_ms')} / first paint "
                              f"{dk.get('first_paint_ms')} / warmed {dk.get('warm_read')}"
@@ -593,8 +584,9 @@ async def run(ctx) -> None:  # noqa: C901  one flow, its checks in order
     by_kind = {k: [o["key_ms"] for o in opens if o["kind"] == k] for k in ("unread", "read", "other")}
     first_by_kind = {k: [o["first_paint_ms"] for o in opens if o["kind"] == k] for k in ("unread", "read", "other")}
     thread_by_kind = {k: [o.get("thread_ms") for o in opens if o["kind"] == k] for k in ("unread", "read", "other")}
+    real_page_by_kind = {k: [o.get("real_page_ms") for o in opens if o["kind"] == k] for k in ("unread", "read", "other")}
     bench |= {"cold": cold, "flows": flows, "chat_open_ms": by_kind, "chat_first_paint_ms": first_by_kind,
-              "chat_thread_ms": thread_by_kind,
+              "chat_thread_ms": thread_by_kind, "chat_real_page_ms": real_page_by_kind,
               "vault_paint_ms": flows.get("vault", {}).get("key_ms"), "page2_wait_ms": flows["page-2"]["wait_ms"],
               "notified_open_ms": flows.get("notified", {}).get("key_ms"),
               "press_open_ms": [p["open_ms"] for p in bench.get("press", [])],
@@ -622,10 +614,20 @@ async def run(ctx) -> None:  # noqa: C901  one flow, its checks in order
     ok_cold, cd = cold_verdict(cold, _baselines(ctx.param("baseline", "")), floor_ms=COLD_FLOOR_MS)
     bench["cold_verdict"] = cd
     ctx.check(C_COLD, ok_cold, **cd)
-    missing = [k for k, v in (("inbox", cold["inbox_paint_ms"]), *((f"chat-{i + 1}", o["key_ms"])
-               for i, o in enumerate(opens)), ("vault", bench["vault_paint_ms"]),
-               ("notified", bench["notified_open_ms"]), ("page-2", bench["page2_wait_ms"]),
-               *((("deep", bench["deep"].get("bubble_ms")),) if "deep" in bench else ())) if v is None]
+    chat_keys = ("key_ms", "first_paint_ms", "first_page_ms", "real_page_ms", "thread_ms")
+    deep_keys = ("bubble_ms", "first_paint_ms", "real_ms", "thread_ms")
+    presses = bench.get("press", [])
+    missing = unmeasured([
+        ("inbox", cold["inbox_paint_ms"]),
+        *((f"chat-{i + 1}.{k}", o.get(k)) for i, o in enumerate(opens) for k in chat_keys
+          if k != "thread_ms" or targets[i]["second"] is not None),
+        ("vault", bench["vault_paint_ms"]), ("notified", bench["notified_open_ms"]),
+        ("page-2", bench["page2_wait_ms"]),
+        *((f"deep.{k}", bench.get("deep", {}).get(k)) for k in deep_keys if ctx.param("deep_unread", DEEP_UNREAD)
+          and (k != "thread_ms" or d_target is None or d_target["second"] is not None)),
+        *((f"press-{i + 1}.{k}", p.get(k)) for i, p in enumerate(presses) for k in ("open_ms", "first_paint_ms")),
+        *((("press", None),) if len(presses) < PRESSES else ()),
+    ])
     need = ctx.param("sends", SENDS)
     ctx.check(C_MEASURED, len(opens) == len(targets) and not missing and len(burst) >= need, missing=missing,
               overlapped_sends=len(burst), need=need, reloads=flows["sends-on"]["reloads"])

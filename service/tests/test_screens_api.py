@@ -799,6 +799,9 @@ def case_inbox_carries_thread_heads_for_the_top_unread():
     assert heads(route) == list(range(15)), route.get("threadHeads")
     assert route["threadHeads"][0]["messages"][0]["body"] == "hey"
     assert "threadHeads" not in _get(OWNER_A, "/api/of/v2/chats", A1, limit=10, offset=10, order="recent")[1]
+    for view in ({"query": "fixture"}, {"filter": "unread"}, {"list_id": "7"}):
+        other = _get(OWNER_A, "/api/of/v2/chats", A1, limit=25, offset=0, order="recent", **view)[1]
+        assert other["list"] and "threadHeads" not in other, (view, other.get("threadHeads"))
     assert "threadHeads" not in _inbox(OWNER_A, cursor=25)["chats"].get(A1, {})
 
 
@@ -828,7 +831,11 @@ def case_late_thread_heads_are_skipped_not_waited_for():
         t0 = time.monotonic()
         got = _inbox(OWNER_A, deadline_ms=500)
         took = time.monotonic() - t0
+        t0 = time.monotonic()
+        route = _get(OWNER_A, "/api/of/v2/chats", A1, limit=25, offset=0, order="recent", refresh=1)[1]
+        route_took = time.monotonic() - t0
     assert took < 2.0, took
     assert got["chats"][A1]["list"] and "threadHeads" not in got["chats"][A1]
+    assert route_took < 2.0 and route["list"] and "threadHeads" not in route, route_took
 
 _harness.run()

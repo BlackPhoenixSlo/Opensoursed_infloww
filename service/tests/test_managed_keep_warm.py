@@ -1,6 +1,7 @@
 import _harness  # noqa: F401  (first: temp DB + sys.path)
 
 import os
+import socket
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -270,6 +271,57 @@ def case_live_client_keeps_its_handle_between_requests():
         assert session._slots == [slot] and slot.curl is handle
     finally:
         session.drain()
+
+
+def case_failed_stream_never_resets_a_handle_another_lease_took():
+    reg = _quiet_registry()
+    session = ManagedSession(registry=reg)
+    dead = socket.socket()
+    dead.bind(("127.0.0.1", 0))
+    dead_url = f"http://127.0.0.1:{dead.getsockname()[1]}/x"
+    dead.close()
+    reserved, go, out, resets = threading.Event(), threading.Event(), [], []
+    worker = threading.Thread(target=lambda: out.append(session.get(URL + "/b").status_code))
+    real_finish, real_reset = of_managed_session.StreamState.finish, Curl.reset
+
+    def finish(state):
+        real_finish(state)
+        if not worker.is_alive() and not out:
+            worker.start()
+            assert reserved.wait(5)
+
+    def hold(s, generation):
+        if threading.current_thread() is worker:
+            reserved.set()
+            go.wait(5)
+
+    def reset(c):
+        if reserved.is_set() and not go.is_set():
+            resets.append(c)
+        return real_reset(c)
+
+    try:
+        session.get(URL + "/warm")
+        (slot,) = session._slots
+        reg.hooks["reserved"] = hold
+        with patch.object(of_managed_session.StreamState, "finish", finish), patch.object(Curl, "reset", reset):
+            try:
+                session.get(dead_url, stream=True)
+            except Exception:
+                pass
+            else:
+                raise AssertionError("dead stream did not fail")
+            assert resets == [], "failed stream reset a handle another lease owns"
+            assert slot.active == 1 and slot.state == "LEASED" and not slot.pins, vars(slot)
+            go.set()
+            worker.join(5)
+        assert out == [200], out
+        assert session._slots == [slot] and not slot.active and not slot.pins and slot.state == "IDLE", vars(slot)
+    finally:
+        go.set()
+        reg.hooks.pop("reserved", None)
+        session.drain()
+        reg.shutdown()
 
 
 _harness.run()

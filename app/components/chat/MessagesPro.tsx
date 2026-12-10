@@ -9,7 +9,7 @@ import { FanListButtons } from "@/components/chat/FanListButtons";
 import { LazyChatSurface, preloadChatSurface } from "@/components/chat/LazyChatSurface";
 import { FanTabsRow } from "@/components/chat/FanTabsRow";
 import { InflowwPalette } from "@/components/chat/InflowwPalette";
-import { initialMessagesProSelection, messagesProSelectionReducer } from "@/components/chat/messagesProSelection";
+import { initialMessagesProSelection, messagesProSelectionReducer, pressRevert } from "@/components/chat/messagesProSelection";
 import { FAN_TABS_FULL_LABEL, fanTabKey, useFanTabs, useFanTabsCloseRule, type FanTab } from "@/components/chat/useFanTabs";
 import { ThreadEmptyState } from "@/components/chat/ThreadEmptyState";
 import { MsgNotifSwitch } from "@/components/chat/MsgNotifSwitch";
@@ -57,11 +57,12 @@ export interface MessagesProDeepLink {
 
 export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {}) {
   useEffect(preloadChatSurface, []);
-  const [{ selected: selection, linkState }, dispatchSelection] = useReducer(
+  const [selState, dispatchSelection] = useReducer(
     messagesProSelectionReducer,
     deepLink,
     (link) => initialMessagesProSelection(link ? { ...link, chat: deepLinkChat(link, undefined) } : null),
   );
+  const { selected: selection, linkState, press } = selState;
   const arrival = linkState ? deepLink : undefined;
   const desktop = useIsDesktop();
   const qc = useQueryClient();
@@ -94,6 +95,7 @@ export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {
   );
 
   const handleSelect = useCallback((sel: FanListSelection, start: OpenStart | null = "click") => {
+    const msg = new URL(window.location.href).searchParams.get("msg");
     if (deepLink && !(sel.accountId === deepLink.accountId && sameUserId(sel.fanId, deepLink.fanId))) {
       // drop `msg` before the next Thread mounts: its effect would page back through up to six live OF calls
       stripSearchParam("msg");
@@ -101,7 +103,7 @@ export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {
     if (start && !(selected && selected.accountId === sel.accountId && sameUserId(selected.fanId, sel.fanId))) {
       chatOpenStart(sel.accountId, sel.fanId, start);
     }
-    dispatchSelection({ type: "select", sel });
+    dispatchSelection(start === "press" ? { type: "press", sel, msg } : { type: "select", sel });
   }, [deepLink, selected]);
   useEffect(() => chatOpenAbandon, []);
 
@@ -171,11 +173,12 @@ export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {
     chatOpenAbandon();
     dispatchSelection({ type: "clear" });
   }, []);
-  const revertPress = useCallback((prev: FanListSelection | null) => {
-    if (prev && selection && prev.accountId === selection.accountId && sameUserId(prev.fanId, selection.fanId)) return;
-    chatOpenAbandon();
-    dispatchSelection(prev ? { type: "select", sel: prev } : { type: "clear" });
-  }, [selection]);
+  const endPress = useCallback((commit: boolean) => {
+    const back = commit ? null : pressRevert(selState);
+    if (back?.msg) setSearchParam("msg", back.msg);
+    if (back) chatOpenAbandon();
+    dispatchSelection({ type: "pressEnd", commit });
+  }, [selState]);
   const backToList = useChatBackEntry(!desktop, selected !== null, clearSelection);
 
   const handleClosedTab = useCallback((next: FanTab | null) => {
@@ -315,7 +318,7 @@ export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {
             <FanList
               selected={selected}
               onSelect={handleSelect}
-              onPressRevert={desktop ? revertPress : undefined}
+              onPressEnd={desktop ? endPress : undefined}
               hidden={!desktop && !!selected}
               warmWindowMs={UNREAD_WARM_REUSE_MS}
               rowsRef={listRows}
@@ -336,6 +339,7 @@ export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {
             fanId={selected.fanId}
             chat={arrivalChat || selected.chat}
             insightsOpenAtStart={!arrival}
+            markHeld={!!press}
             prefetchWindowMs={UNREAD_WARM_REUSE_MS}
             onBack={backToList}
             onSent={warmAfterSend}
@@ -350,9 +354,14 @@ export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {
 }
 
 function stripSearchParam(name: string) {
+  setSearchParam(name, null);
+}
+
+function setSearchParam(name: string, value: string | null) {
   const url = new URL(window.location.href);
-  if (!url.searchParams.has(name)) return;
-  url.searchParams.delete(name);
+  if (url.searchParams.get(name) === value) return;
+  if (value === null) url.searchParams.delete(name);
+  else url.searchParams.set(name, value);
   const qs = url.searchParams.toString();
   // not window.history.state: Next's patched replaceState skips its router sync for state with `__NA`, and the param gets written back
   window.history.replaceState(keepChatEntry(), "", url.pathname + (qs ? `?${qs}` : "") + url.hash);

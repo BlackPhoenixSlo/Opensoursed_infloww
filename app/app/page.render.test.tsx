@@ -32,7 +32,7 @@ import { CHARGEBACKS_UNAVAILABLE, REFERRALS_UNAVAILABLE, TOTAL_PARTIAL } from "@
 import { TILE_ICON } from "@/components/home/tileIcons";
 import { periodWindow, type Period } from "@/lib/dateRange";
 import { EXTRA_LABEL } from "@/lib/openinflowwwwExtras";
-import { shouldPersistKey } from "@/components/providers";
+import { shouldPersistKey } from "@/lib/persistPolicy";
 
 const HONOLULU = "Pacific/Honolulu";
 const WEDNESDAY = "2026-10-14T12:00:00Z";

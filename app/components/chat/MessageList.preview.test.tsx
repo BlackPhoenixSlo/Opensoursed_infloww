@@ -59,4 +59,19 @@ describe("MessageList frame-1 preview", () => {
     const side = (root: HTMLElement) => root.querySelector("[data-msg-avatar]")?.getAttribute("data-msg-avatar");
     expect([side(container), side(real.container)]).toEqual(["creator", "creator"]);
   });
+
+  it("a page-0 head row is provisional like the preview: no real id, no actions, until the live page replaces it", () => {
+    const props = {
+      ...baseProps, fanId: FAN, ownerUserId: 555, isLoading: false, fetchSettled: true, hasRealHistory: true,
+      onToggleLike: vi.fn(), onQuoteReply: vi.fn(), onTogglePin: vi.fn(),
+    };
+    const head = { ...last, _head: true as const };
+    const { container, rerender } = renderWithProviders(<MessageList {...props} messages={[head]} />);
+    expect(container.querySelector('[data-preview-msg-id="9"]')).not.toBeNull();
+    expect(container.querySelector("[data-msg-id]")).toBeNull();
+    expect(container.querySelector("button")).toBeNull();
+    rerender(<MessageList {...props} messages={[last]} />);
+    expect(container.querySelector('[data-msg-id="9"]')).not.toBeNull();
+    expect(container.querySelector("button")).not.toBeNull();
+  });
 });

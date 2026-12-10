@@ -67,6 +67,7 @@ from ._send_failure import quarantine_if_undeliverable, skip_unreachable_fan
 from ._model_pick import resolve_model
 from ._skiplist import load_promo_spam_ids, should_skip_muted_creator
 from ._bubbles import _TRAIL_EMOJI_RE, _history_text, _strip_html
+from ._turn_thread import turn_thread
 from . import wcfi_decide
 from . import wcfi_bundle
 from . import wcfi_offers
@@ -170,7 +171,7 @@ class _Candidate:
     __slots__ = ("fan_id", "fan_msg_n", "last_dir", "last_body", "messages",
                  "last_in_body", "last_in_id", "last_in_key", "last_operator_key", "run_first_at",
                  "turn", "close_reason", "close_msg_n", "tease_n", "last_worded_index",
-                 "handoff_index", "rate", "turn_photo", "offer", "cap_hit", "nudge_pct")
+                 "handoff_index", "rate", "turn_photo", "offer", "cap_hit", "nudge_pct", "sent_idx")
 
     def __init__(self, fan_id: int):
         self.fan_id = fan_id
@@ -192,6 +193,7 @@ class _Candidate:
         # next message). Errs toward silence, the safe direction for a rescue.
         self.turn = TurnHandoff()
         self.messages: list[tuple[str, str]] = []
+        self.sent_idx: set[int] = set()
         self.close_reason: wcfi_decide.CloseReason | None = None
         self.close_msg_n: int | None = None
         self.tease_n: int | None = None
@@ -232,6 +234,8 @@ async def _gather(account_id: str,
             text = f"{text} {tag}" if text else tag
         c.messages.append((direction, text))
         own = message_id in landed_ids
+        if own:
+            c.sent_idx.add(len(c.messages) - 1)
         answers_him = not own and not (direction == "out"
                                        and automation_kind in TURN_NEUTRAL_KINDS)
         if answers_him:
@@ -466,9 +470,9 @@ def _build_messages(persona: str, f: Fan, c: _Candidate,
     personal_block = ("\n" + "\n".join(personal_lines)) if personal_lines else ""
 
     history = c.messages[-history_tail:]
-    convo = "\n".join(
-        f"{'FAN' if d == 'in' else 'YOU'}: {b}" for d, b in history if b
-    )
+    start = len(c.messages) - len(history)
+    convo = turn_thread(history, already_sent={i - start for i in c.sent_idx if i >= start},
+                        replan_from=min(c.sent_idx) - start if c.sent_idx else None)
 
     fan_run: list[str] = []
     for d, b in reversed(history):
@@ -2468,7 +2472,7 @@ async def _turn(cfg: _RunConfig, c: _Candidate, fan_row: Fan | None,
         if isinstance(e, run_slot.SlotLost):
             raise
         if e.kind == "double_text" and not cfg.dry_run:
-            requeue_kwargs = {"landed_ids": t.sent_ids, "replans": cfg.replans + 1}
+            requeue_kwargs = {"landed_ids": cfg.landed_ids | t.sent_ids, "replans": cfg.replans + 1}
         return t.out
     finally:
         expiry = await _turn_release(t)

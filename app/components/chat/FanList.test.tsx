@@ -1714,7 +1714,7 @@ describe("FanList", () => {
     it("a primary mouse press selects once; the click that follows adds nothing", async () => {
       serveChats(CHATS);
       const onSelect = vi.fn();
-      renderFanList({ onSelect, onPressRevert: vi.fn() });
+      renderFanList({ onSelect, onPressEnd: vi.fn() });
       const row = await rowOf("Fixture Fan Three");
       fireEvent.pointerDown(row, mouse);
       expect(onSelect).toHaveBeenCalledTimes(1);
@@ -1727,15 +1727,15 @@ describe("FanList", () => {
     it("a sloppy press released on the row still opens once, no revert", async () => {
       serveChats(CHATS);
       const onSelect = vi.fn();
-      const onPressRevert = vi.fn();
-      renderFanList({ onSelect, onPressRevert });
+      const onPressEnd = vi.fn();
+      renderFanList({ onSelect, onPressEnd });
       const row = await rowOf("Fixture Fan Three");
       fireEvent.pointerDown(row, mouse);
       fireEvent.pointerMove(window, { ...mouse, clientX: 60 });
       fireEvent.pointerUp(row, { ...mouse, clientX: 60 });
       fireEvent.click(row, { detail: 1 });
       expect(onSelect).toHaveBeenCalledTimes(1);
-      expect(onPressRevert).not.toHaveBeenCalled();
+      expect(onPressEnd.mock.calls).toEqual([[true]]);
     });
 
     it.each([
@@ -1744,14 +1744,13 @@ describe("FanList", () => {
     ])("%s hands back the old selection once", async (_name, end) => {
       serveChats(CHATS);
       const onSelect = vi.fn();
-      const onPressRevert = vi.fn();
-      renderFanList({ onSelect, onPressRevert });
+      const onPressEnd = vi.fn();
+      renderFanList({ onSelect, onPressEnd });
       const row = await rowOf("Fixture Fan Three");
       fireEvent.pointerDown(row, mouse);
       end();
       fireEvent.pointerUp(document.body, mouse);
-      expect(onPressRevert).toHaveBeenCalledTimes(1);
-      expect(onPressRevert).toHaveBeenCalledWith(null);
+      expect(onPressEnd.mock.calls).toEqual([[false]]);
       expect(onSelect).toHaveBeenCalledTimes(1);
     });
 
@@ -1763,7 +1762,7 @@ describe("FanList", () => {
     ])("%s press does not select; the click does", async (_name, init) => {
       serveChats(CHATS);
       const onSelect = vi.fn();
-      renderFanList({ onSelect, onPressRevert: vi.fn() });
+      renderFanList({ onSelect, onPressEnd: vi.fn() });
       const row = await rowOf("Fixture Fan Three");
       fireEvent.pointerDown(row, init);
       expect(onSelect).not.toHaveBeenCalled();
@@ -1773,7 +1772,7 @@ describe("FanList", () => {
       expect(fanIdOf(onSelect.mock.calls[0])).toBe(FANS[2].id);
     });
 
-    it("without onPressRevert a press only warms; the click selects", async () => {
+    it("without onPressEnd a press only warms; the click selects", async () => {
       serveChats(CHATS);
       const onSelect = vi.fn();
       renderFanList({ onSelect });

@@ -3,7 +3,8 @@ import importlib
 import pytest
 
 from slop.lib.chat_inbox_bench import (PEEK_ID, cold_verdict, count_429, nonpeek_heads, of_calls, overlaps,
-                                       page2_new, queue_ms, queued_sends, send_verdict, sent_ok, too_soon)
+                                       page2_new, queue_ms, queued_sends, send_verdict, sent_ok, too_soon,
+                                       unmeasured)
 
 THREAD = "GET /api2/v2/chats/{id}/messages"
 
@@ -135,6 +136,16 @@ def test_cold_verdict(cur, base, ok, mode):
 ])
 def test_page2_new(handles, want):
     assert page2_new(handles, {"u1", "u2"}, {"u5"}) == want
+
+
+@pytest.mark.parametrize("named,want", [
+    ([("a", 0), ("b", 12.5)], []),
+    ([("a", None), ("b", 3)], ["a"]),
+    ([("a", -4), ("b", 3)], ["a"]),
+    ([], []),
+])
+def test_unmeasured_none_or_negative_fails(named, want):
+    assert unmeasured(named) == want
 
 
 def test_bench_scenario_loads_its_slow_connections_helpers():

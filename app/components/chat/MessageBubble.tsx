@@ -100,15 +100,16 @@ export const Bubble = memo(function Bubble({
   const failed = !!msg._failed;
   const pending = !!msg._pending && !failed;
   const scheduled = !!msg._isFutureScheduled;
+  const provisional = preview || !!msg._head;
   // OF only lets you like the other party's messages.
-  const canLike = (!!onToggleLike || !!likeOff) && !isOutgoing && !isOptimisticOutgoing && !scheduled;
-  const canReply = !!onQuoteReply && !scheduled && !failed && !pending;
+  const canLike = (!!onToggleLike || !!likeOff) && !isOutgoing && !isOptimisticOutgoing && !scheduled && !provisional;
+  const canReply = !!onQuoteReply && !scheduled && !failed && !pending && !provisional;
   const numericIdForPin = typeof msg.id === "number" ? msg.id : Number(msg.id);
-  const canPin = (!!onTogglePin || !!pinOff) && !scheduled && !failed && !pending
+  const canPin = (!!onTogglePin || !!pinOff) && !scheduled && !failed && !pending && !provisional
     && Number.isFinite(numericIdForPin) && numericIdForPin > 0;
   // OF enforces the ~24h unsend window upstream; a 4xx is surfaced, not gated here.
   const canUnsend = !!onUnsend && (isOutgoing || isOptimisticOutgoing)
-    && !scheduled && !failed && !pending
+    && !scheduled && !failed && !pending && !provisional
     && Number.isFinite(numericIdForPin) && numericIdForPin > 0;
 
   function onBubbleDoubleClick() {
@@ -129,7 +130,7 @@ export const Bubble = memo(function Bubble({
   } as const;
   const timeRoom = runLast && timeRowShows(timeRow) ? MP.messageList.timeRoom : undefined;
 
-  const actions = !pending && !failed && !scheduled && (
+  const actions = !provisional && !pending && !failed && !scheduled && (
     <BubbleActions
       msg={msg} side={side}
       canPin={canPin} canReply={canReply} canLike={canLike} canUnsend={canUnsend}
@@ -183,8 +184,8 @@ export const Bubble = memo(function Bubble({
       <div className={cn("flex flex-col relative min-w-0", MP.messageList.bubbleColumn, MP.ours.MessageList.column)}>
         <div
           onDoubleClick={onBubbleDoubleClick}
-          data-msg-id={preview ? undefined : String(msg.id)}
-          data-preview-msg-id={preview ? String(msg.id) : undefined}
+          data-msg-id={provisional ? undefined : String(msg.id)}
+          data-preview-msg-id={provisional ? String(msg.id) : undefined}
           className={cn(
             "relative whitespace-pre-wrap break-words",
             isPPV

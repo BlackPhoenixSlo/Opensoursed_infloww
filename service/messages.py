@@ -43,7 +43,7 @@ log = logging.getLogger("of-relay.messages")
 router = APIRouter()
 
 
-def _row_to_dict(
+def row_to_dict(
     m: Message, media: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     return {
@@ -446,6 +446,22 @@ async def list_paid_messages(
     return _page([_paid_row(r, body_cap) for r in rows], mass_rows, limit)
 
 
+def seed_where() -> tuple[Any, ...]:
+    from attribution import _MASS_PLACEHOLDER_BASE
+    from transaction_ingest import _TIP_MSG_ID_BASE
+    placeholder_floor = datetime.utcnow() - timedelta(hours=1)
+    return (
+        # Age cutoff only for the mass-placeholder band [5e15, 6e15); tip rows (>=6e15) are permanent synthetic history, never age out.
+        or_(
+            Message.message_id < _MASS_PLACEHOLDER_BASE,
+            Message.message_id >= _TIP_MSG_ID_BASE,
+            Message.created_at >= placeholder_floor,
+        ),
+        # Unsent bubble is gone from OF; the seed has no media, so it would repaint as an empty locked shell.
+        Message.is_unsent.is_(False),
+    )
+
+
 @router.get("/admin/messages/{account_id}/{fan_id}")
 async def list_messages(
     account_id: str,
@@ -467,21 +483,11 @@ async def list_messages(
     client's fresh-page merge can't retire it. The chat UI is this endpoint's
     only consumer, and the OF fetch is the truth for anything older."""
     assert_account_owned(account_id)
-    from attribution import _MASS_PLACEHOLDER_BASE
-    from transaction_ingest import _TIP_MSG_ID_BASE
-    placeholder_floor = datetime.utcnow() - timedelta(hours=1)
     async with get_session() as s:
         q = (
             select(Message)
             .where(Message.account_id == account_id, Message.fan_id == fan_id)
-            # Age cutoff only for the mass-placeholder band [5e15, 6e15); tip rows (>=6e15) are permanent synthetic history, never age out.
-            .where(or_(
-                Message.message_id < _MASS_PLACEHOLDER_BASE,
-                Message.message_id >= _TIP_MSG_ID_BASE,
-                Message.created_at >= placeholder_floor,
-            ))
-            # Unsent bubble is gone from OF; the seed has no media, so it would repaint as an empty locked shell.
-            .where(Message.is_unsent.is_(False))
+            .where(*seed_where())
             .order_by(Message.message_id.desc())
             .limit(limit)
         )
@@ -491,7 +497,7 @@ async def list_messages(
         media_by_msg = await _load_media_for_messages(
             s, account_id, fan_id, [m.message_id for m in rows]
         )
-        items = [_row_to_dict(m, media_by_msg.get(m.message_id, [])) for m in rows]
+        items = [row_to_dict(m, media_by_msg.get(m.message_id, [])) for m in rows]
         next_before = items[-1]["message_id"] if len(items) == limit else None
         return {
             "messages": items,

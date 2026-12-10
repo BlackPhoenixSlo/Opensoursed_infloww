@@ -337,6 +337,7 @@ class _OfCand:
     last_in_text = "hey you"
     last_dir = "in"
     msg_ids: list[int] = []
+    sent_idx: set[int] = set()
     reply_ctx = None
 
 

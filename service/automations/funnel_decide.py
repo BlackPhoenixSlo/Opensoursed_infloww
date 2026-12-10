@@ -75,7 +75,12 @@ class Sent:
     facts: Facts
 
 
-Event = Due | Checked | Blocked | Unreachable | Sent
+@dataclass(frozen=True)
+class Yielded:
+    now: datetime
+
+
+Event = Due | Checked | Blocked | Unreachable | Sent | Yielded
 
 
 
@@ -207,6 +212,8 @@ def decide(e: Entry, ev: Event, s: Script) -> tuple[Entry, list[Effect]]:
 
     if isinstance(ev, Unreachable):
         return replace(e, status="done"), [Save(), Complete()]
+    if isinstance(ev, Yielded):
+        return replace(e, status="done", last_error="chatter"), [Save(), Complete()]
 
     step = s.steps[c]
     is_ppv = step.get("type") == "paid_ppv"

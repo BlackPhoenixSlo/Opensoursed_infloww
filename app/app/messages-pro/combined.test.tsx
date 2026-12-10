@@ -369,8 +369,8 @@ describe("Combined Messages Pro", () => {
       const list = () => within(document.querySelector<HTMLElement>('[data-mp-pane="fan-list"]')!);
       await userEvent.click(await list().findByText(OF_FAN.name));
       await vi.waitFor(() => expect(seen.map((e) => e.phase)).toEqual(["start"]));
-      await userEvent.click(screen.getByRole("link", { name: "Home" }));
       hold = false;
+      await userEvent.click(screen.getByRole("link", { name: "Home" }));
       await userEvent.click(await list().findByText(OF_FAN.name));
       await vi.waitFor(() => expect(seen.map((e) => e.phase)).toEqual(["start", "error", "start", "done"]));
       expect(seen[1].opId).toBe(seen[0].opId);
@@ -421,6 +421,27 @@ describe("Combined Messages Pro", () => {
     } finally {
       off();
     }
+  });
+
+  it.each([
+    ["pointercancel", () => fireEvent.pointerCancel(window, { pointerType: "mouse" })],
+    ["release off the row", () => fireEvent.pointerUp(document.body, { pointerType: "mouse", button: 0 })],
+  ])("desktop: a press undone by %s marks nothing read; a committed press marks once", async (_n, undo) => {
+    renderRoute("/messages-pro");
+    const row = (await within(document.querySelector<HTMLElement>('[data-mp-pane="fan-list"]')!).findByText(OF_FAN.name)).closest("button")!;
+    const marks = () => relayPost.mock.calls.map(([path]) => String(path)).filter((path) => /mark-(as-)?read$/.test(path));
+    fireEvent.pointerDown(row, { pointerType: "mouse", button: 0 });
+    await vi.waitFor(() => expect(document.querySelector("[data-composer-area]")).not.toBeNull());
+    undo();
+    await act(() => new Promise((r) => setTimeout(r, 600)));
+    expect(document.querySelector("[data-composer-area]")).toBeNull();
+    expect(marks()).toEqual([]);
+    fireEvent.pointerDown(row, { pointerType: "mouse", button: 0 });
+    fireEvent.pointerUp(row, { pointerType: "mouse", button: 0 });
+    fireEvent.click(row, { detail: 1 });
+    await vi.waitFor(() => expect(marks()).toEqual([
+      `/admin/messages/${OF_ID}/${OF_FAN.id}/mark-read`, `/api/of/v2/chats/${OF_FAN.id}/mark-as-read`,
+    ]));
   });
 
   it("desktop: a press-opened chat takes focus into its composer, from the fan search box and between chats", async () => {

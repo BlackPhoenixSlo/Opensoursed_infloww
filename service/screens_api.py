@@ -366,12 +366,8 @@ async def _thread_heads(request: Request, answers: list[dict], until: float, foc
         read = Read("threadHeads", None, "/admin/messages", {"pairs": pairs}, lambda: thread_heads.load(pairs))
         return _shared(read, _inner_request(request, read.path, {}, None, focus))
     left = until - time.monotonic()
-    if left <= 0:
-        return
-    try:
-        await asyncio.wait_for(thread_heads.screen_heads(answers, fetch), left)
-    except asyncio.TimeoutError:
-        log.info("thread heads skipped: past the inbox deadline")
+    if left > 0:
+        await thread_heads.bounded(answers, left, fetch)
 
 
 @router.get("/admin/screens/inbox")

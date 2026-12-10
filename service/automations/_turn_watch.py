@@ -9,6 +9,7 @@ from typing import Literal, TypeVar
 
 from sqlalchemy import and_, case, false, func, literal, or_, select, tuple_, union_all
 
+from automations._human_outbound import CopyRules, manual_outbound_since
 from db.engine import get_session
 from db.models import Message
 
@@ -147,6 +148,23 @@ async def probe(account_id: str, fan_id: int, anchor_key: Key | None, own_kind: 
     last_gone = gone_w is not None and (live_w is None or gone_w >= live_w)
     return Events(datetime.utcnow(), int(n), _dt(first), _dt(newest), bool(money), bool(words),
                   bool(op), bool(t_unsent), bool(o_unsent), bool(paid), last_gone)
+
+
+async def newest_in(account_id: str, fan_id: int) -> Key | None:
+    async with get_session() as s:
+        r = (await s.execute(
+            select(Message.created_at, Message.message_id)
+            .where(Message.account_id == account_id, Message.fan_id == fan_id, Message.direction == "in")
+            .order_by(Message.created_at.desc(), Message.message_id.desc()).limit(1))).first()
+    return None if r is None else (_dt(r[0]), int(r[1]))
+
+
+async def walk_loss(account_id: str, fan_id: int, in_key: Key | None, began: datetime, *,
+                    operator_since: datetime, rules: CopyRules) -> Verdict | None:
+    if await manual_outbound_since(account_id, fan_id, operator_since, rules):
+        return YIELD
+    ev = await probe(account_id, fan_id, in_key, None, (), purchase_after=began)
+    return REPLAN if ev.fan_count or ev.purchased else None
 
 
 def _dt(v) -> datetime | None:

@@ -36,7 +36,7 @@ export const FanRow = memo(function FanRow({
   chat: c, accountId, profile, totalSpendCents, spendCurrency, subscriptionStatus, expiredAt, lastPurchase,
   lastPpvPurchase, subscribedAt,
   selected: isSelected, oweDot, account, now,
-  onSelect, onPressSelect, onPressCancel, schedulePrefetch, cancelPrefetch, prefetchNow, selectedRowRef, picked, onTogglePick,
+  onSelect, onPressSelect, onPressEnd, schedulePrefetch, cancelPrefetch, prefetchNow, selectedRowRef, picked, onTogglePick,
   stale, avatarRing,
 }: {
   chat: OFChatItem;
@@ -55,7 +55,7 @@ export const FanRow = memo(function FanRow({
   now: number;
   onSelect: (sel: FanListSelection) => void;
   onPressSelect?: (sel: FanListSelection) => void;
-  onPressCancel?: () => void;
+  onPressEnd?: (commit: boolean) => void;
   schedulePrefetch: (accountId: string, fanId: FanId) => void;
   cancelPrefetch: () => void;
   prefetchNow: (accountId: string, fanId: FanId) => void;
@@ -94,12 +94,13 @@ export const FanRow = memo(function FanRow({
     if (step({ type: "down", pointerType: e.pointerType, button: e.button, mods }) !== "select") return;
     const el = e.currentTarget;
     const up = (ev: PointerEvent) => {
-      if (step({ type: "up", inside: ev.target instanceof Node && el.contains(ev.target) }) === "revert") onPressCancel?.();
-      else setTimeout(() => step({ type: "settle" }));
+      const commit = step({ type: "up", inside: ev.target instanceof Node && el.contains(ev.target) }) !== "revert";
+      onPressEnd?.(commit);
+      if (commit) setTimeout(() => step({ type: "settle" }));
       done();
     };
     const cancel = () => {
-      if (step({ type: "cancel" }) === "revert") onPressCancel?.();
+      if (step({ type: "cancel" }) === "revert") onPressEnd?.(false);
       done();
     };
     const done = () => {

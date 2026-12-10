@@ -113,3 +113,7 @@ def cold_verdict(cur: dict, baselines: list[dict], *, floor_ms: float, rel: floa
 
 def page2_new(handles: list[str], page1: set[str], skip: set[str]) -> list[str]:
     return [h for h in handles if h not in page1 and h not in skip]
+
+
+def unmeasured(named: list[tuple[str, float | None]]) -> list[str]:
+    return [k for k, v in named if v is None or v < 0]

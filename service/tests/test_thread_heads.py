@@ -4,10 +4,12 @@ import _harness  # noqa: F401 — MUST be first (binds temp DB before engine imp
 _harness.bootstrap()
 
 import json  # noqa: E402
+import os  # noqa: E402
 from datetime import datetime, timedelta  # noqa: E402
 
 from sqlalchemy import delete, event  # noqa: E402
 
+import messages  # noqa: E402
 import thread_heads  # noqa: E402
 from db.engine import engine, get_session  # noqa: E402
 from db.models import Account, Message  # noqa: E402
@@ -119,7 +121,7 @@ async def case_a_failed_read_leaves_the_page_alone():
     try:
         assert await thread_heads.with_heads(AID, page) is page
         answers = [{"accountId": AID, "read": "chats", "body": page}]
-        await thread_heads.screen_heads(answers)
+        await thread_heads.screen_heads(answers, fetch=boom)
         assert answers[0]["body"] is page
     finally:
         thread_heads.load = real
@@ -142,6 +144,24 @@ async def case_screen_heads_pick_the_top_unread_across_creators():
     assert [h["fan_id"] for h in answers[1]["body"]["threadHeads"]] == list(range(20, 10, -1))
     assert "threadHeads" not in a_body and answers[1]["body"]["list"] is a_body["list"]
     assert "body" not in answers[4] and answers[3]["body"] == {}
+
+
+async def case_heads_hide_what_the_seed_route_hides_and_match_its_rows():
+    await _reset(
+        _msg(7, 100, 0, direction="out", sender_name="Me", media_count=1, price_cents=900, is_paid=False),
+        _msg(7, 101, 1, is_unsent=True),
+        _msg(7, MASS_BASE + 1, 2),
+        _msg(7, TIP_BASE + 1, 3, is_tip=True, price_cents=500),
+    )
+    heads = (await thread_heads.load([(AID, 7)], per_chat=10))[(AID, 7)]
+    os.environ["ALLOW_ANONYMOUS_ADMIN"] = "1"
+    try:
+        seed = (await messages.list_messages(AID, 7, limit=50, before_id=None))["messages"]
+    finally:
+        os.environ.pop("ALLOW_ANONYMOUS_ADMIN")
+    assert {m["message_id"] for m in heads} == {m["message_id"] for m in seed} == {100, TIP_BASE + 1}
+    by_id = {m["message_id"]: m for m in seed}
+    assert all(h == {k: by_id[h["message_id"]][k] for k in h} for h in heads), (heads, seed)
 
 
 _harness.run()

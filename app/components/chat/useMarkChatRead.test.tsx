@@ -401,6 +401,36 @@ describe("useMarkChatRead", () => {
     }
   });
 
+  it.each([
+    ["a held open that unmounts marks nothing", false, []],
+    ["a held open marks once on release; unmount still flushes the deferred OF mark", true, [
+      "/admin/messages/acct-a/7/mark-read", "/api/of/v2/chats/7/mark-as-read",
+    ]],
+  ])("%s", async (_n, release, want) => {
+    const client = onlyFansClient();
+    client.setQueryData(KEY, { pages: [{ rows: [unread], hasMore: false }], pageParams: [0] });
+    const post = relay.post as unknown as ReturnType<typeof vi.fn>;
+    post.mockReset();
+    post.mockResolvedValue({ cleared: true });
+    const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+    const hook = renderHook(
+      ({ held }: { held: boolean }) => useMarkChatRead({ accountId: "acct-a", fanId: 7, markRead: "onOpen", platformReady: false, held }),
+      { wrapper, initialProps: { held: true } },
+    );
+    await act(async () => {});
+    expect(post).not.toHaveBeenCalled();
+    expect(client.getQueryData<InfiniteData<Page>>(KEY)!.pages[0].rows[0].hasUnread).toBe(true);
+    if (release) {
+      hook.rerender({ held: false });
+      hook.rerender({ held: false });
+      await act(async () => {});
+      expect(post.mock.calls.map(([p]) => p)).toEqual(["/admin/messages/acct-a/7/mark-read"]);
+    }
+    hook.unmount();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(post.mock.calls.map(([p]) => p)).toEqual(want);
+  });
+
   it("the thread never settles: the platform mark fires after 400 ms", async () => {
     vi.useFakeTimers();
     try {

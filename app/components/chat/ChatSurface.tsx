@@ -68,7 +68,7 @@ export type { QuotedReply };
 
 export function ChatSurface({
   accountId, fanId, chat, insightsOpenAtStart, onBack,
-  markRead = "onOpen", prefetchWindowMs, onSendStart, onSendSettled, onAdvance, onHoldChange, enterAdvances, onSent, onJump,
+  markRead = "onOpen", markHeld, prefetchWindowMs, onSendStart, onSendSettled, onAdvance, onHoldChange, enterAdvances, onSent, onJump,
 }: {
   accountId: string;
   fanId: number | string;
@@ -76,6 +76,7 @@ export function ChatSurface({
   insightsOpenAtStart: boolean;
   onBack?: () => void;
   markRead?: "onOpen" | "afterFirstSend";
+  markHeld?: boolean;
   prefetchWindowMs?: number;
   onSendStart?: () => void;
   onSendSettled?: (status: SendStatus) => void;
@@ -215,7 +216,7 @@ export function ChatSurface({
     }
   }, [qc, accountId, fanId, refreshRosterOne]);
 
-  const noteSettled = useMarkChatRead({ accountId, fanId, markRead, platformReady: handle.headSettled });
+  const noteSettled = useMarkChatRead({ accountId, fanId, markRead, platformReady: handle.headSettled, held: markHeld });
   const settleSend = useCallback((status: SendStatus) => {
     onSendSettled?.(status);
     noteSettled(status);

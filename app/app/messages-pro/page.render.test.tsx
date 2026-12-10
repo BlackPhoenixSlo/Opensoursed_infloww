@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { act, cleanup, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient } from "@tanstack/react-query";
 
@@ -1043,6 +1043,28 @@ describe("the Messages Pro page", () => {
     expect(fanTabNames()).toEqual(["Fixture Fan Two"]);
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ["messages", ACCOUNT_ID, 200000002] });
     expect(windowOpen).not.toHaveBeenCalled();
+  });
+
+  it("a press undone after a notification opened another Fan leaves the notification's Thread", async () => {
+    window.localStorage.setItem("chatterly:scope", `model:${ACCOUNT_ID}`);
+    renderPage("/messages-pro");
+    await vi.waitFor(() => expect(listedFans()).toContain("Fixture Fan Three"));
+    fireEvent.pointerDown(row(FANS[2]), { pointerType: "mouse", button: 0 });
+    expect(threadText()).toBe(`Creator ${ACCOUNT_ID}, Fan 200000003`);
+    act(() => openNotification(`/messages-pro/${ACCOUNT_ID}/200000002?fanTab=Fixture+Fan+Two`));
+    fireEvent.pointerCancel(window, { pointerType: "mouse" });
+    expect(threadText()).toBe(`Creator ${ACCOUNT_ID}, Fan 200000002`);
+  });
+
+  it("a press undone on a Deep link puts back its Fan and its msg anchor", async () => {
+    renderPage(`/messages-pro/${ACCOUNT_ID}/200000001?msg=555`);
+    await vi.waitFor(() => expect(threadText()).toBe(`Creator ${ACCOUNT_ID}, Fan 200000001`));
+    await vi.waitFor(() => expect(listedFans()).toContain("Fixture Fan Three"));
+    fireEvent.pointerDown(row(FANS[2]), { pointerType: "mouse", button: 0 });
+    expect(new URL(window.location.href).searchParams.get("msg")).toBeNull();
+    fireEvent.pointerUp(document.body, { pointerType: "mouse", button: 0 });
+    expect(threadText()).toBe(`Creator ${ACCOUNT_ID}, Fan 200000001`);
+    expect(new URL(window.location.href).searchParams.get("msg")).toBe("555");
   });
 
   it("at 100 Fan tabs a notification row still opens the Fan's Thread, adds no tab, and the panel says \"Fan tab limit reached (100)\"", async () => {

@@ -19,7 +19,6 @@ from of_session_registry import Registry, Slot, Life
 
 log = logging.getLogger("of-relay.of_managed_session")
 _SIGNATURE = inspect.signature(Session._request_once)
-_clock = time.monotonic
 FRESH_WRITE_IDLE_S = 25
 _TIMING_SEQ = itertools.count(1)
 _TIMING_INFO = (
@@ -172,6 +171,7 @@ class StreamState:
             slot.active = 0
             slot.pins += 1
             slot.state = "STREAMING"
+            session._managed_local.handed_off = True
             session.registry.event("pin", slot)
         session.registry.track_stream(self)
 
@@ -227,7 +227,7 @@ class StreamState:
                 session = self.session
                 session.registry.forget_stream(self)
                 self.session = None
-                if session._life.closed or session._drop_on_release:
+                if session.retiring:
                     session.registry.retire(self.slot, terminal=True)
                 session._maybe_shutdown_executor()
 
@@ -265,7 +265,6 @@ class ManagedSession(Session):
             raise Unsupported("custom Curl/debug/thread mode unsupported")
         self.registry = registry or Registry.instance()
         self._life = Life()
-        self._drop_on_release = False
         self._reject = None
         self._managed_local = threading.local()
         self._slots = []
@@ -294,6 +293,10 @@ class ManagedSession(Session):
             if self._executor is None:
                 self._executor = ThreadPoolExecutor(thread_name_prefix="managed-stream")
             return self._executor
+
+    @property
+    def retiring(self):
+        return self._life.closed or self._reject is not None
 
     @property
     def curl(self):
@@ -358,6 +361,7 @@ class ManagedSession(Session):
                     s.curl = c
             self._managed_local.lease = c
             self._managed_local.lease_slot = s
+            self._managed_local.handed_off = False
             # Mandatory for native multi-threaded use.
             c.setopt(CurlOpt.NOSIGNAL, 1)
             c.setopt(CurlOpt.MAXAGE_CONN, int(self.registry.age))
@@ -366,9 +370,7 @@ class ManagedSession(Session):
         finally:
             reset_error = None
             if c is not None:
-                with s.lock:
-                    held = s.active
-                if held:
+                if not getattr(self._managed_local, "handed_off", False):
                     reset_error = self._return_handle(s, c)
             else:
                 with s.lock:
@@ -377,7 +379,8 @@ class ManagedSession(Session):
                     self.registry.event("create_failed", s)
             self._managed_local.lease = None
             self._managed_local.lease_slot = None
-            if self._life.closed or self._drop_on_release:
+            self._managed_local.handed_off = False
+            if self.retiring:
                 self.registry.retire(s, terminal=True)
                 self._maybe_shutdown_executor()
             if c is not None and reset_error is not None:
@@ -432,8 +435,8 @@ class ManagedSession(Session):
             self._managed_local.request_url = urljoin(
                 self.base_url or "", values["url"]
             )
-            idle_s = None if s.transfer_end is None else _clock() - s.transfer_end
-            # libcurl silently replays a request whose reused socket the server already closed; never risk that for a write.
+            idle_s = None if s.transfer_end is None else time.monotonic() - s.transfer_end
+            # libcurl silently replays a request whose reused socket the server already closed; writes never reuse a socket idle >FRESH_WRITE_IDLE_S.
             if values["method"].upper() not in ("GET", "HEAD"):
                 c.setopt(CurlOpt.MAXAGE_CONN, FRESH_WRITE_IDLE_S)
             if values.get("stream"):
@@ -452,7 +455,7 @@ class ManagedSession(Session):
                 self._managed_local.timing = None
 
     def _transfer_ended(self, s, c, method, url, idle_s):
-        s.transfer_end = _clock()
+        s.transfer_end = time.monotonic()
         try:
             row = {k: c.getinfo(info) for k, info in _TIMING_INFO}
             row.update(
@@ -527,7 +530,6 @@ class ManagedSession(Session):
     def drop_connections(self, reject):
         with self._life.lock:
             self._reject = reject
-            self._drop_on_release = True
         for s in list(self._slots):
             self.registry.retire(s, terminal=True)
 

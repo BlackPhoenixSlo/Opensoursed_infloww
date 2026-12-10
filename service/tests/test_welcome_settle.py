@@ -244,6 +244,23 @@ async def case_double_text_requeue_counts_replans():
     assert len(wakes) == 1 and abs(wakes[0] - want) < 1.5, (wakes, want)
 
 
+async def case_second_replan_keeps_prior_landed_ids():
+    aid, fid = "settle_union", 8312
+    await _seed(aid, fid, [("out", "hey u", None), ("in", "hi", None)])
+    prior = fid * 1000
+
+    async def on_hold(n):
+        if n == 2:
+            await _add(aid, fid, 99)
+
+    of = FakeOF()
+    with _seams("heyy\nwhat u up to", holds=[], on_hold=on_hold):
+        out = await _turn(aid, fid, of, {"replans": 1, "landed_message_ids": [prior]})
+    assert out.kind == "double_text" and of.sent == ["heyy"], (out, of.sent)
+    (job,) = await _jobs(aid)
+    assert json.loads(job.payload_json)["landed_message_ids"] == [prior, of._id], job.payload_json
+
+
 async def case_purchase_mid_hold_replans():
     aid, fid = "settle_paid", 8307
     await _seed(aid, fid, [("out", "hey u", None), ("in", "hi", None)])

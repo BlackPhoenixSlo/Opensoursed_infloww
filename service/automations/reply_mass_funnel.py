@@ -116,9 +116,9 @@ import json
 import logging
 import random
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
-from typing import NamedTuple
+from typing import Awaitable, Callable, NamedTuple
 
 from sqlalchemy import or_, select, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
@@ -146,7 +146,10 @@ from ._wordfilter import (  # compliance word filter
     banned_hit_summary, filter_banned, load_banned_words,
 )
 from ._funnel_routing import step_number_index, strip_html
+from ._human_outbound import CopyRules
+from ._turn_thread import turn_thread
 from . import _language
+from . import _turn_watch
 from . import funnel_decide as fd  # the per-fan status machine (pure)
 from . import funnel_run_decide as frd  # run()'s tick tally + stats dict (pure)
 from . import send_marker_decide as smd  # the send-once marker's rules (pure)
@@ -739,10 +742,7 @@ async def _history_block(account_id: str, fan_id: int) -> str:
             .limit(_HISTORY_TAIL)
         )).all()
     rows = list(reversed(rows))  # oldest → newest
-    return "\n".join(
-        f"{'FAN' if d == 'in' else 'YOU'}: {strip_html(b)[:_MSG_CLIP]}"
-        for d, b in rows if strip_html(b)
-    )
+    return turn_thread((d, strip_html(b)[:_MSG_CLIP]) for d, b in rows)
 
 
 async def _step_texts(
@@ -809,12 +809,19 @@ class _Attempt:
     marked_at: datetime | None = None
 
 
+class _TurnLost(Exception):
+
+    def __init__(self, verdict: str):
+        super().__init__(verdict)
+        self.verdict = verdict
+
+
 async def _send_step(
     client, account_id: str, fan_id: int, mass_run_id: int, step: dict,
     texts: list[str], is_ppv: bool,
     *, attempt: _Attempt, anchor: str, media: list[int] | None = None, previews: list[int] | None = None,
     typing_wpm: float = 0.0, typing_indicator: bool = False,
-    strip_emoji_on: bool = False,
+    strip_emoji_on: bool = False, watch: Callable[[], Awaitable[str | None]],
 ) -> None:
     """Send the step's message(s) and persist each outbound row (tagged
     mass_run_id + funnel_step, emit_live for the WORKER→SSE bridge), counting into
@@ -846,15 +853,20 @@ async def _send_step(
         # Subsequent bubbles get a human pause first, then EVERY bubble holds for
         # the time it'd take to TYPE it — both waits show the live "...is typing"
         # bubble to the fan when the indicator is enabled.
-        if i > 0 and _STEP_GAP_S:
-            await hold_with_typing(account_id, fan_id, _jittered_gap(),
-                                   typing_indicator=typing_indicator)
-        await hold_with_typing(account_id, fan_id,
-                               typing_delay_seconds(text, typing_wpm),
-                               typing_indicator=typing_indicator)
+        holds = [_jittered_gap()] if i > 0 and _STEP_GAP_S else []
+        for seconds in [*holds, typing_delay_seconds(text, typing_wpm)]:
+            if loss := await _turn_watch.watch_hold(hold_with_typing, account_id, fan_id, seconds, 0.0,
+                                                    check=watch, typing_indicator=typing_indicator):
+                raise _TurnLost(loss)
         # The account's DM rate (OF_DM_PER_MIN): a full window waits like
         # a typing hold, the slot handed back (dm_rate).
         await dm_rate.turn(account_id, release_budget_s=INLINE_MAX_S)
+        try:
+            if loss := await watch():
+                raise _TurnLost(loss)
+        except BaseException:
+            dm_rate.release(account_id)
+            raise
 
         if attempt.marked_at is None:
             # Send once: the marker is committed before OF can take anything.
@@ -1095,7 +1107,8 @@ def _screen(t: _Tick, texts: list[str], is_ppv: bool, media: list[int],
 
 
 async def _send_once(t: _Tick, f: _Funnel, cs: FunnelState, entry: fd.Entry,
-                     texts: list[str], facts: fd.Facts, media: list[int], previews: list[int]) -> None:
+                     texts: list[str], facts: fd.Facts, media: list[int], previews: list[int],
+                     watch: Callable[[], Awaitable[str | None]]) -> None:
     """Screen, send (_send_step commits the marker before OF sees it), then the send-once
     bookkeeping. A lost slot re-raises after what landed is recorded."""
     fan_id, c = int(cs.fan_id), entry.current_step
@@ -1109,14 +1122,16 @@ async def _send_once(t: _Tick, f: _Funnel, cs: FunnelState, entry: fd.Entry,
         log.warning("reply_mass_funnel BLOCKED send account=%s fan=%s step=%s reasons=%s",
                     t.account_id, fan_id, c, problems)
         return
-    lost = err = None
+    lost = err = stopped = None
     attempt = _Attempt(facts)
     try:
         await _send_step(t.client, t.account_id, fan_id, f.a.mass_run_id, step, texts, is_ppv,
                          attempt=attempt, anchor=f"{f.a.mass_run_id}:{fan_id}:{c}:{entry.hops}",
                          media=media, previews=previews,
                          typing_wpm=t.typing_wpm, typing_indicator=t.typing_indicator,
-                         strip_emoji_on=t.strip_emoji_on)
+                         strip_emoji_on=t.strip_emoji_on, watch=watch)
+    except _TurnLost as e:
+        stopped = e.verdict
     except run_slot.SlotLost as e:
         lost = err = e  # not this fan's failure: stop the run (re-raised below)
     except Exception as e:
@@ -1138,6 +1153,9 @@ async def _send_once(t: _Tick, f: _Funnel, cs: FunnelState, entry: fd.Entry,
         case smd.SENT:
             # The step just sent picks the next one (a reply keyword, a purchase,
             # `default`, else +1); a routeless PPV hands off.
+            if stopped == _turn_watch.REPLAN:
+                fresh = await _facts(t, entry, fan_id, f.a)
+                facts = replace(fresh if fresh.replied else facts, bought=fresh.bought)
             entry, effects = fd.decide(entry, fd.Sent(t.now, facts), f.script)
             await _perform(t, cs, entry, effects)
             t.tally.advanced += 1
@@ -1152,7 +1170,10 @@ async def _send_once(t: _Tick, f: _Funnel, cs: FunnelState, entry: fd.Entry,
     if unreachable:   # its save drops any marker too
         entry, effects = fd.decide(entry, fd.Unreachable(t.now), f.script)
         await _perform(t, cs, entry, effects)
-    if err is None and out != smd.SENT:
+    if stopped == _turn_watch.YIELD and entry.status != "done":
+        entry, effects = fd.decide(entry, fd.Yielded(t.now), f.script)
+        await _perform(t, cs, entry, effects)
+    if err is None and out != smd.SENT and stopped is None:
         t.tally.errors += 1     # nothing went out (id-less / all emptied)
     if lost is not None:
         raise lost
@@ -1162,6 +1183,8 @@ async def _leased_step(t: _Tick, f: _Funnel, cs: FunnelState, entry: fd.Entry) -
     """The fan's lease is held: facts → Checked; on Generate compose and send once."""
     fan_id, c = int(cs.fan_id), entry.current_step
     step = f.script.steps[c]
+    in_key = await _turn_watch.newest_in(t.account_id, fan_id)
+    began = datetime.utcnow()
     facts = await _facts(t, entry, fan_id, f.a)
     # Offer taken (halt, or a `next.bought` branch), no reply yet (wait, or a spent
     # window's `next.ignored` branch), else send.
@@ -1179,7 +1202,12 @@ async def _leased_step(t: _Tick, f: _Funnel, cs: FunnelState, entry: fd.Entry) -
     if t.k.dry_run:
         t.tally.advanced += 1  # would-send; do NOT send or advance state
         return
-    await _send_once(t, f, cs, entry, texts, facts, media, previews)
+    rules = await CopyRules.load(t.account_id)
+
+    async def watch() -> str | None:
+        return await _turn_watch.walk_loss(t.account_id, fan_id, in_key, began,
+                                           operator_since=began, rules=rules)
+    await _send_once(t, f, cs, entry, texts, facts, media, previews, watch)
 
 
 async def _end_lease(t: _Tick, fan_id: int, sent_ok: bool) -> None:

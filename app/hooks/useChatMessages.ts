@@ -12,6 +12,7 @@ import { appendMsg, dropMsg, dropTombstoned, failMsg, reconcileMsg, THREAD_KEEP,
 import { perfDelivered, perfError, perfLog, perfOpId, perfPaintPending } from "@/lib/perfLog";
 import { newestThumbs, preloadImages } from "@/lib/ofMedia";
 import { asBackground, useYieldOnOpen } from "@/lib/yieldOnOpen";
+import { seedKey } from "./useChatMessagesLocal";
 
 import {
   canLoadOlder, hasOlder as pagerHasOlder, initialOlderPager, isLoadingOlder as pagerLoading, OLDER_TIMEOUT_MS,
@@ -165,7 +166,9 @@ export function useChatMessages({
     queryFn: async ({ signal }) => {
       if (!accountId || fanId == null) return [];
       const opId = perfOpId("chat.messages");
-      const cold = (qc.getQueryData<OFMessage[]>(queryKey) || []).length === 0;
+      const seeded = new Set(qc.getQueriesData<{ messages?: { message_id: number | string }[] }>({ queryKey: seedKey(accountId, fanId) })
+        .flatMap(([, d]) => d?.messages ?? []).map((r) => String(r.message_id)));
+      const cold = !(qc.getQueryData<OFMessage[]>(queryKey) || []).some((m) => !m._head && !seeded.has(String(m.id)));
       const phase = cold ? "initial" : "refresh";
       perfLog(opId, "chat.messages", "requested", {
         accountId, fanId, phase, limit: PAGE_SIZE,

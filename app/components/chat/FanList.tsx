@@ -123,13 +123,13 @@ export function splitWaits(
 }
 
 export function FanList({
-  selected, onSelect, onPressRevert, setTabTitle = true, actions, warmWindowMs, hidden = false, rowsRef,
+  selected, onSelect, onPressEnd, setTabTitle = true, actions, warmWindowMs, hidden = false, rowsRef,
 }: {
   selected: FanListSelection | null;
   rowsRef?: { current: readonly OFChatItem[] };
   hidden?: boolean;
   onSelect: (sel: FanListSelection, start?: OpenStart) => void;
-  onPressRevert?: (prev: FanListSelection | null) => void;
+  onPressEnd?: (commit: boolean) => void;
   /** When true (default) ChatList writes "(N) Inflowwww" into document.title
    *  based on the All-set attention count. Pages that want a different
    *  tab-title format (e.g. /group) opt out and set their own. */
@@ -278,14 +278,10 @@ export function FanList({
   const onSelectRef = useRef(onSelect);
   onSelectRef.current = onSelect;
   const selectRow = useCallback((sel: FanListSelection) => onSelectRef.current(sel), []);
-  const onPressRevertRef = useRef(onPressRevert);
-  onPressRevertRef.current = onPressRevert;
-  const pressPrevRef = useRef<FanListSelection | null>(null);
-  const pressSelectRow = useCallback((sel: FanListSelection) => {
-    pressPrevRef.current = selectedRef.current;
-    onSelectRef.current(sel, "press");
-  }, []);
-  const revertPress = useCallback(() => onPressRevertRef.current?.(pressPrevRef.current), []);
+  const onPressEndRef = useRef(onPressEnd);
+  onPressEndRef.current = onPressEnd;
+  const pressSelectRow = useCallback((sel: FanListSelection) => onSelectRef.current(sel, "press"), []);
+  const endPress = useCallback((commit: boolean) => onPressEndRef.current?.(commit), []);
   // Unmount cleanup: a pending prefetch timer would otherwise fire after
   // the component is gone (cheap but pointless network).
   useEffect(() => () => {
@@ -883,8 +879,8 @@ export function FanList({
                 : null}
               now={now}
               onSelect={selectRow}
-              onPressSelect={onPressRevert ? pressSelectRow : undefined}
-              onPressCancel={revertPress}
+              onPressSelect={onPressEnd ? pressSelectRow : undefined}
+              onPressEnd={endPress}
               schedulePrefetch={scheduleRowPrefetch}
               cancelPrefetch={cancelRowPrefetch}
               prefetchNow={pressRow}

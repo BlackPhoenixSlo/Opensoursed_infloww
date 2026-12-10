@@ -8,10 +8,7 @@ from concurrent.futures import ThreadPoolExecutor as _Pool
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from curl_cffi.const import CurlOpt
-
 import send_tripwire
-from of_managed_session import FRESH_WRITE_IDLE_S
 
 
 # DO NOT CHANGE: the vault dedupe key is the S3 multipart ETag, a function of part size; changing it silently voids every /vault/media/hash lookup. Throughput comes from _PART_CONCURRENCY.
@@ -297,8 +294,7 @@ class UploadMixin:
                 raise last or OFAPIError(f"S3 PUT part {n} failed")
 
             def _worker() -> None:
-                with _oc.requests.Session(impersonate=IMPERSONATE, proxies=dict(proxies),
-                                          curl_options={CurlOpt.MAXAGE_CONN: FRESH_WRITE_IDLE_S}) as sess:
+                with _oc.requests.Session(impersonate=IMPERSONATE, proxies=dict(proxies)) as sess:
                     while True:
                         try:
                             n = todo.get_nowait()

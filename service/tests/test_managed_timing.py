@@ -2,7 +2,9 @@ import _harness  # noqa: F401  (first: temp DB + sys.path)
 
 import os
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from types import SimpleNamespace
 from unittest.mock import patch
 
 for key in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
@@ -65,13 +67,15 @@ def _lease_boom(*_):
 
 def case_idle_is_per_handle_and_never_stale():
     registry, session = _session()
-    clock = _Clock(100.0)
+    base = time.monotonic()
+    clock = _Clock(base)
+    fake_time = SimpleNamespace(monotonic=clock, time=time.time, sleep=time.sleep)
     try:
-        with patch.object(of_managed_session, "_clock", clock):
+        with patch.object(of_managed_session, "time", fake_time):
             session.get(URL + "/a/1")
-            clock.now = 103.0
+            clock.now = base + 3
             session.upkeep()
-            clock.now = 107.5
+            clock.now = base + 7.5
             session.get(URL + "/a/2")
             out = []
             _stream(session, "/s/3", out)
@@ -84,7 +88,7 @@ def case_idle_is_per_handle_and_never_stale():
             else:
                 raise AssertionError("failed lease did not raise")
             registry.hooks.clear()
-            clock.now = 110.0
+            clock.now = base + 10
             session.get(URL + "/b/5")
         assert getattr(session._managed_local, "timing", None) is None
         cold, warm, streamed, last = rows = list(registry.timings)
