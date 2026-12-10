@@ -225,11 +225,11 @@ export function useCachedOFUser<T = OFUserName | null>(accountId: string, fanId:
   return useQuery<T>(cachedOFUserQuery<T>(accountId, fanId)).data;
 }
 
-export function useOFUser(accountId: string, fanId: FanId) {
+export function useOFUser(accountId: string, fanId: FanId, enabled = true) {
   const profile = useAccountCan(accountId, "fan_profile");
   return useQuery<OFUser>({
     ...ofUserQuery<OFUser>(accountId, fanId),
-    enabled: !!accountId && !!fanId,
+    enabled: enabled && !!accountId && !!fanId,
     subscribed: profile === true,
     refetchOnWindowFocus: true,
     // Don't restore refetchOnMount: it puts a live OF /users/{id} on the user lane at every open. No send path reads this; a stale copy is only late.

@@ -16,6 +16,10 @@ export function perfPhaseOk(phase: unknown): boolean {
   return typeof phase === "string" && PHASES.has(phase);
 }
 
+export function perfKindOk(kind: string): boolean {
+  return Object.hasOwn(KINDS, kind);
+}
+
 export function perfErrName(message: unknown): string {
   if (typeof message === "string") {
     for (const [name, rx] of ERR_NAMES) if (rx.test(message)) return name;

@@ -10,17 +10,14 @@ const S = (p: Partial<PickerState>): PickerState => ({ ...init, ...p });
 
 describe("emojiPickerReducer", () => {
   it.each<[string, PickerState, Parameters<typeof reduce>[1], Partial<PickerState>]>([
-    ["toggled opens", init, { type: "toggled" }, { open: true }],
-    ["toggled closes", S({ open: true }), { type: "toggled" }, { open: false }],
-    ["closed keeps tab + search", S({ open: true, tab: "food", search: "x" }), { type: "closed" }, { open: false, tab: "food", search: "x" }],
     ["opened resets search, loads recents",
-      S({ open: true, search: "cat", tab: "food" }), { type: "opened", recents: ["🐶"], favourites: [] },
+      S({ search: "cat", tab: "food" }), { type: "opened", recents: ["🐶"], favourites: [] },
       { search: "", recents: ["🐶"], tab: "food", favourites: [] }],
     ["opened with favourites selects the Favourites tab",
-      S({ open: true, tab: "food" }), { type: "opened", recents: [], favourites: ["⭐", "💋"] },
+      S({ tab: "food" }), { type: "opened", recents: [], favourites: ["⭐", "💋"] },
       { favourites: ["⭐", "💋"], tab: "favourites" }],
     ["opened with no favourites keeps the tab",
-      S({ open: true, tab: "food", favourites: ["⭐"] }), { type: "opened", recents: [], favourites: [] },
+      S({ tab: "food", favourites: ["⭐"] }), { type: "opened", recents: [], favourites: [] },
       { favourites: [], tab: "food" }],
     ["recentsRefreshed", S({ recents: ["a"] }), { type: "recentsRefreshed", recents: ["b", "a"] }, { recents: ["b", "a"] }],
     ["tabSet", init, { type: "tabSet", tab: "recents" }, { tab: "recents" }],
@@ -29,17 +26,8 @@ describe("emojiPickerReducer", () => {
     expect(reduce(state, action)).toMatchObject(want);
   });
 
-  it("tab persists across close and reopen", () => {
-    let s = reduce(init, { type: "toggled" });
-    s = reduce(s, { type: "tabSet", tab: "animals" });
-    s = reduce(s, { type: "closed" });
-    s = reduce(s, { type: "toggled" });
-    s = reduce(s, { type: "opened", recents: [], favourites: [] });
-    expect(s.tab).toBe("animals");
-  });
-
-  it("starts closed on the first category", () => {
-    expect(init).toEqual({ open: false, tab: CATEGORIES[0].id, search: "", recents: [], favourites: [] });
+  it("starts on the first category", () => {
+    expect(init).toEqual({ tab: CATEGORIES[0].id, search: "", recents: [], favourites: [] });
   });
 });
 

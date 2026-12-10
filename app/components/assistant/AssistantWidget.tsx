@@ -1,50 +1,28 @@
 "use client";
 
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
-import { usePathname, useRouter } from "next/navigation";
+import { useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { usePathname } from "next/navigation";
 import { ArrowUp, ChevronDown, ChevronLeft, ChevronRight, History, LifeBuoy, MousePointerClick, X } from "lucide-react";
 
 import { IfMark } from "@/components/auth/SiteLook";
 
-import { useOptionalChatter } from "@/contexts/ChatterContext";
-import { useEmployee } from "@/contexts/EmployeeContext";
-import { useOptionalUser } from "@/contexts/UserContext";
-import { useAppCreator } from "@/contexts/PageCreatorContext";
-import { useAccounts } from "@/hooks/useAccounts";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
-import { useTheme } from "@/hooks/useTheme";
-import { useFlags } from "@/components/shell/useFlags";
 import { useDragPress } from "@/components/useDragPress";
-import { relay, relayFile, type AccountMeta } from "@/lib/relay";
-import { saveBlob } from "@/lib/saveFile";
 import { cn } from "@/lib/utils";
 import { lazyModule, useLazyModule } from "@/lib/lazyModule";
-import { fanDeepLinkHref, isPopoutRoute, sessionGrantedPages } from "@/lib/nav";
-import { useAppliedSettings } from "@/lib/appliedSettings";
-import { isChatterOnly } from "@/lib/session";
+import { isPopoutRoute } from "@/lib/nav";
 import { BRAND_NAME } from "@/lib/brand";
-import {
-  appFocusOf, assistantReducer, canGeneralOf, HISTORY_LIMIT, historyFromRows, initialAssistantState,
-  cardFocus, sendFocusOf, settledFrom, settledFromError, threadsOf, turnsOf,
-  type AskResponse, type AssistantCore, type Focus, type HistoryRow, type ThreadSummary, type Turn,
-} from "./assistantReducer";
+import { cardFocus, type Focus, type Turn } from "./assistantReducer";
+import { HELP_PATH, useAssistant } from "./AssistantProvider";
 import { useBodyScrollLock } from "./useBodyScrollLock";
-import { AgentBridgeProvider, createAgentBridge } from "./agentBridge";
-import { AgentCursor } from "./AgentCursor";
-import { CARD, DoPill, DoThread, pillFor, type DoCallbacks } from "./DoMode";
-import { flowForHref, type DoDraft } from "./doFlows";
-import { exportRunBody } from "./doExport";
-import { editApplyBody, editResultsOf } from "./massEdit";
-import { doOfferOf, doRunReducer, draftFrom, initialDoRun, previousOf, type DoOffer, type DoRun } from "./doRunReducer";
-import { useDoRunner } from "./useDoRunner";
+import { CARD, DoPill, DoThread, pillFor } from "./DoMode";
+import { flowForHref } from "./doFlows";
+import { type DoRun } from "./doRunReducer";
 import { FocusLine } from "./FocusLine";
-import { canOpenChats, commandLinks, confirmation, openablePages, prepass, type PrepassHit } from "./prepass";
 import { ThreadList } from "./ThreadList";
 import { SupportButton, SupportPanel } from "./SupportPanel";
-import {
-  initialSupportEntry, NO_SUPPORT, SUPPORT_POLL_MS, supportEntryReducer, supportStatusOf, type SupportStatus,
-} from "./supportReducer";
+import { initialSupportEntry, supportEntryReducer } from "./supportReducer";
 import { UltraPanel, UltraToggle, useUltraMode } from "@/components/ultra/UltraPanel";
 import {
   DESK_CLEARANCE, DESK_OFFSET, TAB_WIDTH, initialLauncherState, launcherClearance, launcherDockReducer, launcherSpot, parseLauncherDock,
@@ -53,10 +31,7 @@ import {
 
 export type { Turn } from "./assistantReducer";
 
-const OPEN_KEY = "chatterly:assistant_open";
 export const LAUNCHER_KEY = "chatterly:assistant_launcher_v2";
-
-export const HELP_PATH = "/help-center";
 
 // Mirrors MAX_QUESTION_CHARS in service/assistant_api.py: past it pydantic 422s, the one failure the 200-always contract doesn't cover.
 const MAX_QUESTION_CHARS = 1000;
@@ -64,302 +39,6 @@ const MAX_QUESTION_CHARS = 1000;
 const NO_ACCOUNT_HINT =
   "No account connected yet — answers come from the manual. To connect one: Creators → Manage creators → Add creator.";
 const NO_ACCOUNT_CHATTER = "No creator assigned to you yet — ask your agency to share one, then ask here.";
-
-
-interface AssistantState extends Pick<AssistantCore, "hydrated" | "open" | "unread" | "active" | "held"> {
-  toggle: () => void;
-  ask: (question: string) => void;
-  command: (question: string) => PrepassHit | null;
-  accountId: Focus | undefined;
-  accounts: AccountMeta[];
-  rosterLoaded: boolean;
-  isUser: boolean;
-  canChat: boolean;
-  openPages: ReadonlySet<string>;
-  canGeneral: boolean;
-  appFocus: Focus;
-  shown: Turn[];
-  threads: ThreadSummary[];
-  pick: (focus: Focus) => void;
-  newChat: () => void;
-  openThread: (t: ThreadSummary) => void;
-  userName: string | null;
-  doOffer: DoOffer;
-  doRun: DoRun;
-  enterDo: () => void;
-  exitDo: () => void;
-  sendDo: (request: string) => void;
-  doFromQuestion: (question: string) => void;
-  doCallbacks: DoCallbacks;
-  support: SupportStatus;
-  principal: string | null;
-  markSupportRead: () => void;
-}
-
-// Not crypto.randomUUID: it needs a secure context and a phone on the LAN over http has none.
-const newThreadId = () => `t${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
-
-const AssistantContext = createContext<AssistantState | null>(null);
-const NO_ACCOUNTS: AccountMeta[] = [];
-
-export function AssistantProvider({ children }: { children: ReactNode }) {
-  const [state, dispatch] = useReducer(assistantReducer, initialAssistantState);
-  const { hydrated, open, history, turns, unread, active, held } = state;
-  const pathname = usePathname();
-  const router = useRouter();
-  const [doRun, doDispatch] = useReducer(doRunReducer, initialDoRun);
-  const [bridge] = useState(createAgentBridge);
-  const [capsOf, setCapsOf] = useState<{ key: string; body: { can_do?: unknown; reason?: unknown } | null } | null>(null);
-  const doThread = useRef<string | null>(null);
-  useEffect(() => { dispatch({ type: "route", onHelpPage: pathname === HELP_PATH }); }, [pathname]);
-  const nextId = useRef(0);
-
-  const accountsQ = useAccounts();
-  // Only fetched data is a roster: a chatter's loading query carries `accounts: []`, which would read as nothing connected.
-  const owned = accountsQ.dataUpdatedAt > 0 ? accountsQ.data?.accounts : undefined;
-  const { current } = useEmployee();
-  const employeeId = current?.id ?? null;
-  const user = useOptionalUser()?.user;
-  const chatter = useOptionalChatter()?.chatter;
-  const userName = user?.username ?? chatter?.username ?? null;
-  const principal = user?.user_id ?? (chatter?.chatter_id ? `chatter:${chatter.chatter_id}` : null);
-  useEffect(() => {
-    dispatch({ type: "principal", id: principal });
-    doDispatch({ type: "exit" });
-    doThread.current = null;
-  }, [principal]);
-
-  const appFocus = useAppCreator();
-  useEffect(() => { dispatch({ type: "scope", focus: appFocus }); }, [appFocus]);
-  const ids = useMemo(() => owned?.map((a) => a.id) ?? null, [owned]);
-  const isUser = !!user;
-  useEffect(() => { dispatch({ type: "roster", ids, isUser }); }, [ids, isUser]);
-  const accountId = sendFocusOf(state);
-
-  useEffect(() => {
-    let stored = false;
-    try {
-      stored = window.localStorage.getItem(OPEN_KEY) === "1";
-    } catch {
-    }
-    dispatch({ type: "hydrate", open: stored });
-  }, []);
-
-  useEffect(() => {
-    if (!hydrated) return;
-    // Never persist the pre-hydration default.
-    try { window.localStorage.setItem(OPEN_KEY, open ? "1" : "0"); } catch {}
-  }, [hydrated, open]);
-
-  const toggle = useCallback(() => dispatch({ type: "toggle" }), []);
-
-  const [supportBy, setSupportBy] = useState<Record<string, SupportStatus>>({});
-  const support = (principal && supportBy[principal]) || NO_SUPPORT;
-  const loadSupport = useCallback((who: string) => {
-    void Promise.resolve()
-      .then(() => relay.get<unknown>("/admin/support/unread"))
-      .then((body) => setSupportBy((cur) => ({ ...cur, [who]: supportStatusOf(body) })))
-      .catch(() => {});
-  }, []);
-  useEffect(() => {
-    if (hydrated && principal) loadSupport(principal);
-  }, [hydrated, principal, loadSupport]);
-  const supportOn = support.configured || !(principal && principal in supportBy);
-  useEffect(() => {
-    if (!supportOn || !principal) return;
-    const id = window.setInterval(() => {
-      if (document.visibilityState === "visible") loadSupport(principal);
-    }, SUPPORT_POLL_MS);
-    return () => window.clearInterval(id);
-  }, [supportOn, principal, loadSupport]);
-  const markSupportRead = useCallback(() => {
-    if (principal) setSupportBy((cur) => (cur[principal] ? { ...cur, [principal]: { ...cur[principal], unread: 0 } } : cur));
-  }, [principal]);
-
-  const wantHistory = hydrated && (open || state.onHelpPage) && state.historyStatus === "idle";
-  const asWho = state.principal;
-  useEffect(() => {
-    if (!wantHistory) return;
-    dispatch({ type: "history_requested" });
-    relay.get<{ turns: HistoryRow[] }>(`/admin/assistant/history?limit=${HISTORY_LIMIT}`)
-      .then((body) => dispatch({ type: "history_loaded", turns: historyFromRows(body), principal: asWho }))
-      .catch(() => dispatch({ type: "history_failed" }));
-  }, [wantHistory, asWho]);
-
-  const ask = useCallback(async (question: string, sentByDo = false) => {
-    if (accountId === undefined) return;
-    const id = nextId.current++;
-    const thread = active ?? newThreadId();
-    dispatch({ type: "asked", id, question, ts: new Date().toISOString(), thread, accountId, fromDo: sentByDo });
-    try {
-      // No `role` or history in the body: the server derives who is asking from the session and reads the thread's earlier turns itself.
-      const r = await relay.post<AskResponse>(
-        "/admin/assistant/ask",
-        accountId ? { question, account_id: accountId, thread_id: thread } : { question, thread_id: thread },
-        { accountId, employeeId },
-      );
-      dispatch(settledFrom(id, r));
-    } catch (e) {
-      dispatch(settledFromError(id, e));
-    }
-  }, [accountId, employeeId, active]);
-
-  const wantCaps = hydrated && (open || state.onHelpPage) && !!accountId;
-  const capsKey = `${principal ?? ""}|${accountId ?? ""}`;
-  useEffect(() => {
-    if (!wantCaps || !accountId) return;
-    let live = true;
-    relay.get<{ can_do?: unknown; reason?: unknown }>(`/admin/assistant/do-caps?account_id=${encodeURIComponent(accountId)}`, { accountId, employeeId })
-      .then((body) => { if (live) setCapsOf({ key: capsKey, body: body ?? null }); })
-      .catch(() => {});
-    return () => { live = false; };
-  }, [wantCaps, accountId, employeeId, capsKey]);
-  const doOffer = doOfferOf(capsOf && capsOf.key === capsKey ? capsOf.body : null, isUser);
-  const navigate = useCallback((href: string) => router.push(href), [router]);
-  const cursor = useDoRunner({ run: doRun, dispatch: doDispatch, bridge, navigate, employeeId });
-  const editDraft = doRun.phase === "running" && doRun.draft.flow === "mass_edit" ? doRun.draft : null;
-  const applied = useRef<DoDraft | null>(null);
-  useEffect(() => {
-    if (!editDraft || editDraft.flow !== "mass_edit" || !editDraft.slots || applied.current === editDraft) return;
-    // One apply POST per started draft.
-    applied.current = editDraft;
-    const { slots, account_id: acct } = editDraft;
-    relay.post<unknown>("/admin/assistant/edit/apply", editApplyBody(acct, slots), { accountId: acct, employeeId })
-      .then((r) => doDispatch({ type: "applied", results: editResultsOf(r, slots) }))
-      .catch((e: unknown) => doDispatch({ type: "fail", msg: e instanceof Error && e.message ? e.message : "The change didn't go through" }));
-  }, [editDraft, employeeId]);
-  const exportRun = doRun.phase === "running" && doRun.draft.flow === "report_export" ? doRun : null;
-  const exportKey = exportRun ? `${exportRun.id}|${exportRun.attempt}` : null;
-  const downloaded = useRef<string | null>(null);
-  useEffect(() => {
-    if (!exportRun || !exportKey || exportRun.draft.flow !== "report_export" || downloaded.current === exportKey) return;
-    // Keyed on plan id + attempt: Try again is a new attempt of the same draft object, so an object key would hang it.
-    downloaded.current = exportKey;
-    const slots = exportRun.draft.slots;
-    const body = exportRunBody(slots);
-    if (!slots || !body) { doDispatch({ type: "fail", msg: "Some names didn't match — fix them and ask again" }); return; }
-    relayFile("/admin/reports/run", { employeeId }, body)
-      .then(async ({ blob, name }) => {
-        const file = name || slots.filename;
-        await saveBlob(file, blob);
-        doDispatch({ type: "downloaded", file });
-      })
-      .catch((e: unknown) => doDispatch({ type: "fail", msg: e instanceof Error && e.message ? e.message : "The report didn't build" }));
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per (plan id, attempt), not per run object
-  }, [exportKey, employeeId]);
-  useEffect(() => { if (accountId !== undefined) doDispatch({ type: "focus", accountId }); }, [accountId]);
-  const enterDo = useCallback(() => doDispatch({ type: "enter" }), []);
-  const exitDo = useCallback(() => doDispatch({ type: "exit" }), []);
-  const sendDo = useCallback(async (request: string) => {
-    if (accountId === undefined) return;
-    const id = newThreadId();
-    const previous = previousOf(doRun);
-    const thread = previous && doThread.current ? doThread.current : (doThread.current = newThreadId());
-    doDispatch({ type: "draft", id, request, accountId });
-    try {
-      const r = await relay.post<DoDraft>(
-        "/admin/assistant/draft",
-        { request, ...(accountId ? { account_id: accountId } : {}), thread_id: thread, ...(previous ? { previous } : {}) },
-        { accountId, employeeId },
-      );
-      doDispatch({ type: "drafted", id, draft: draftFrom(r, accountId) });
-    } catch (e) {
-      const detail = e instanceof Error && e.message ? ` (${e.message})` : "";
-      doDispatch({ type: "fail", id, msg: `Couldn't reach the assistant${detail} — try again in a moment.` });
-    }
-  }, [accountId, employeeId, doRun]);
-  const doFromQuestion = useCallback((question: string) => {
-    doDispatch({ type: "enter" });
-    void sendDo(question);
-  }, [sendDo]);
-  const startRun = useCallback((type: "start" | "skipAnimation") => {
-    doDispatch({ type });
-    if (!open) dispatch({ type: "toggle" });
-  }, [open]);
-  const { theme, setTheme } = useTheme();
-  const appliedSettings = useAppliedSettings().data;
-  const flags = useFlags();
-  const chatterOnly = isChatterOnly(user, chatter);
-  const isMaster = user?.is_admin === true;
-  const navFilter = useMemo(() => ({
-    chatterOnly, grantedPages: sessionGrantedPages(chatterOnly, appliedSettings?.permissions), master: isMaster, flags,
-  }), [chatterOnly, appliedSettings?.permissions, flags, isMaster]);
-  const commandTargets = useMemo(() => commandLinks(navFilter), [navFilter]);
-  const openPages = useMemo(() => openablePages(navFilter), [navFilter]);
-  const command = useCallback((question: string): PrepassHit | null => {
-    const hit = prepass(question, commandTargets);
-    if (!hit) return null;
-    doDispatch({ type: "exit" });
-    const id = nextId.current++;
-    const focus = accountId ?? null;
-    dispatch({ type: "asked", id, question, ts: new Date().toISOString(), thread: active ?? newThreadId(), accountId: focus });
-    // A command is a confirmation line, never a server turn (rowId null), so nothing of it reaches the model's history.
-    const done = (answer: string) => dispatch({ type: "settled", id, answer, error: null, rowId: null });
-    if (hit.kind === "navigate") {
-      router.push(hit.href);
-      done(confirmation(hit));
-    } else if (hit.kind === "theme") {
-      const next = hit.theme === "toggle" ? (theme === "dark" ? "light" : "dark") : hit.theme;
-      setTheme(next);
-      done(confirmation(hit, next));
-    } else if (!focus) {
-      done(`Pick a model first — @${hit.handle}'s chat belongs to one model.`);
-    } else {
-      relay.get<{ id?: number | string | null }>(`/api/of/v2/users/${encodeURIComponent(hit.handle)}`, { accountId: focus, employeeId })
-        .then((u) => {
-          if (u?.id == null || u.id === "") throw new Error("no such fan");
-          router.push(fanDeepLinkHref(focus, u.id));
-          done(confirmation(hit));
-        })
-        .catch(() => done(`Couldn't find @${hit.handle} on this model.`));
-    }
-    return hit;
-  }, [commandTargets, accountId, active, router, theme, setTheme, employeeId]);
-
-  const doCallbacks = useMemo<DoCallbacks>(() => ({
-    start: () => startRun("start"),
-    skipAnimation: () => startRun("skipAnimation"),
-    cancel: () => doDispatch({ type: "reset" }),
-    stop: () => doDispatch({ type: "abort", reason: "Stopped" }),
-    askAsQuestion: (request: string) => { doDispatch({ type: "exit" }); void ask(request, true); },
-  }), [startRun, ask]);
-
-  const pick = useCallback((focus: Focus) => dispatch({ type: "pick", focus }), []);
-  const newChat = useCallback(() => dispatch({ type: "new_chat" }), []);
-  const openThread = useCallback(
-    (t: ThreadSummary) => dispatch({ type: "open_thread", thread: t.id, focus: t.focus }), []);
-
-  const shown = useMemo(() => turnsOf(active, history, turns), [active, history, turns]);
-  const threads = useMemo(() => threadsOf(history, turns), [history, turns]);
-  const rosterIds = state.roster.ids;
-  const accounts = useMemo(() => {
-    if (rosterIds === null) return NO_ACCOUNTS;
-    const meta = new Map((owned ?? []).map((a) => [a.id, a]));
-    return rosterIds.flatMap((id) => meta.get(id) ?? []);
-  }, [rosterIds, owned]);
-  const value: AssistantState = {
-    hydrated, open, unread, active, held, toggle, ask, command, accountId,
-    accounts, rosterLoaded: rosterIds !== null, isUser: state.roster.isUser, canChat: canOpenChats(commandTargets), openPages,
-    canGeneral: canGeneralOf(state.roster),
-    appFocus: appFocusOf(state),
-    shown, threads,
-    pick, newChat, openThread, userName,
-    doOffer, doRun, enterDo, exitDo, sendDo, doFromQuestion, doCallbacks,
-    support, principal, markSupportRead,
-  };
-  return (
-    <AssistantContext.Provider value={value}>
-      <AgentBridgeProvider bridge={bridge}>{children}</AgentBridgeProvider>
-      {cursor && <AgentCursor cursor={cursor} />}
-    </AssistantContext.Provider>
-  );
-}
-
-export function useAssistant(): AssistantState {
-  const v = useContext(AssistantContext);
-  if (!v) throw new Error("useAssistant needs an <AssistantProvider> above it");
-  return v;
-}
 
 
 function useClearance(c: Clearance | null) {

@@ -10,6 +10,7 @@ import { cn } from "@/lib/utils";
 import { useEffectiveTranslateMode, useHideOriginal, useTranslateTarget } from "@/hooks/useTranslateMode";
 import { useCanOrFallback } from "@/hooks/useCan";
 import { useAccountRow } from "@/hooks/useAccountRow";
+import { useChatOpenSettle } from "@/hooks/useVisibleWait";
 import { accountPlatform, platformRow } from "@/lib/platform";
 import { type BubbleTranslation } from "@/hooks/useTranslations";
 import { useFanLanguage } from "@/lib/fanLanguage";
@@ -67,6 +68,7 @@ export interface MessageListProps {
   isLoading: boolean;
   isError: boolean;
   error?: Error | null;
+  fetchSettled?: boolean;
   hasOlder: boolean;
   loadingOlder: boolean;
   olderFailed?: boolean;
@@ -95,7 +97,7 @@ export interface MessageListProps {
 
 export function MessageList(props: MessageListProps) {
   const {
-    messages, ownerUserId, accountId, fanId, isLoading, isError, error,
+    messages, ownerUserId, accountId, fanId, isLoading, isError, error, fetchSettled = false,
     hasOlder, loadingOlder, olderFailed = false, headSettled = false, onLoadOlder, onDiscard, onCancelScheduled,
     onToggleLike, likeOff, onQuoteReply, onTogglePin, pinOff, onUnsend, onSaveAsScript,
     highlightId, lastReadByPeerId,
@@ -146,6 +148,8 @@ export function MessageList(props: MessageListProps) {
     }
     return m;
   }, [messages]);
+
+  useChatOpenSettle(accountId, fanId, messages.length > 0 ? "painted" : isLoading ? "loading" : isError ? "error" : fetchSettled ? "empty" : "loading", error);
 
   if (isLoading && messages.length === 0) {
     return (

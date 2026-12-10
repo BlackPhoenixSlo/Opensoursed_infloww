@@ -22,6 +22,8 @@ import { useUnreadMessagesPrefetch } from "@/hooks/useUnreadMessagesPrefetch";
 import { useTrailingDebounce } from "@/hooks/useTrailingDebounce";
 import { prefetchChatMessages } from "@/hooks/useChatMessages";
 import { seedQueryOptions } from "@/hooks/useChatMessagesLocal";
+import { prefetchChatScreen } from "@/hooks/useChatScreen";
+import { usePrincipalId } from "@/hooks/useEmployeeKey";
 import { fetchAllVaultLists } from "@/hooks/useVaultMedia";
 import { ofUserNameKey, useOFUserNameMap, type OFUserName } from "@/hooks/useOFUser";
 import { useRecentChatsLocal } from "@/hooks/useRecentChatsLocal";
@@ -29,6 +31,7 @@ import { cellMode } from "@/lib/cellFlag";
 import { downKey, useDownAccounts } from "@/lib/cellMap";
 import CellDownNote from "@/components/cells/CellDownNote";
 import { perfPaintOnce } from "@/lib/perfLog";
+import { useVisibleWait } from "@/hooks/useVisibleWait";
 import { fromThisPage, useAccountLabel, useAccounts, usePlatformAccounts, useUngroupedPlatformAccounts } from "@/hooks/useAccounts";
 import { useCreatorFreshnessState } from "@/hooks/useCreatorFreshness";
 import type { CreatorFreshnessState } from "@/lib/creatorFreshness";
@@ -103,10 +106,20 @@ export interface FanListSelection {
   chat: OFChatItem;
 }
 
+export function splitWaits(
+  grey: Iterable<string>, loading: Iterable<string>,
+  accountById: ReadonlyMap<string, { platform?: string | null; session_dead_at?: unknown }>, down: ReadonlySet<string>,
+): [string[], string[], string[]] {
+  const lost = (id: string) => down.has(downKey(accountById.get(id)?.platform, id)) || !!accountById.get(id)?.session_dead_at;
+  const [g, l] = [[...grey], [...loading]].map((ids) => ids.filter((id) => !lost(id)));
+  return [g, l, [...grey, ...loading].filter(lost).sort()];
+}
+
 export function FanList({
-  selected, onSelect, setTabTitle = true, actions, warmWindowMs,
+  selected, onSelect, setTabTitle = true, actions, warmWindowMs, hidden = false,
 }: {
   selected: FanListSelection | null;
+  hidden?: boolean;
   onSelect: (sel: FanListSelection) => void;
   /** When true (default) ChatList writes "(N) Inflowwww" into document.title
    *  based on the All-set attention count. Pages that want a different
@@ -125,6 +138,7 @@ export function FanList({
   const agencyAccounts = useUngroupedPlatformAccounts();
   const creatorName = useAccountLabel(scope.kind === "model" ? scope.accountId : null);
   const qc = useQueryClient();
+  const principal = usePrincipalId();
   const [picked, setPicked] = useState<ActiveChip>({ kind: "builtin", key: "all" });
   // `typed` is the search box; `query` is the search the list runs, `typed`
   // trimmed once it rests SEARCH_DEBOUNCE_MS. Clearing the box applies at once.
@@ -137,15 +151,8 @@ export function FanList({
   const [blurMode, setBlurMode] = useBlurMode();
   const [compactMedia, setCompactMedia] = useCompactMedia();
   const [sortMode, setSortMode] = useChatSortMode();
-  // Defer non-critical decoration queries (spend, last purchase, folders)
-  // so they don't compete with /chats + enrichWithUsers for OF bandwidth
-  // and the relay thread pool on cold load. Two tiers so chips don't all
-  // pop in at once:
-  //   • foldersReady  (~2.5s) — folder list + activity (cheap, local DB)
-  //   • spendReady    (~5.5s) — /users/list view=x spend chips
-  //                              (heaviest OF call, lands last)
+  // Folder list + activity deferred so they don't compete with /chats + enrichWithUsers on cold load.
   const foldersReady = useDeferredMount(2500);
-  const spendReady = useDeferredMount(5500);
   // Pinned chat-folders (per single account). Unified mode hides them
   // because pinning is per-account on OF's side.
   const singleAcctId = scope.kind === "model" ? scope.accountId : null;
@@ -210,10 +217,10 @@ export function FanList({
   // that selection, so the list doesn't jump on every render.
   const scrolledSelectionRef = useRef<string | null>(null);
   const PREFETCH_DWELL_MS = 120;
-  const prefetchMessages = useCallback((aid: string, fid: FanId, user = false) => {
+  const prefetchMessages = useCallback((aid: string, fid: FanId) => {
     if (!aid || !fid) return;
     void qc.prefetchQuery(seedQueryOptions(aid, fid));
-    void prefetchChatMessages(qc, aid, fid, { yieldOnOpen: false, user, staleTime: warmWindowMs });
+    void prefetchChatMessages(qc, aid, fid, { yieldOnOpen: false, staleTime: warmWindowMs });
   }, [qc, warmWindowMs]);
   // Vault prefetch on hover. TanStack treats prefetchQuery as a no-op
   // when the query is still fresh (staleTime), so this is cheap to fire
@@ -242,19 +249,20 @@ export function FanList({
       staleTime: 60_000,
     }).catch(() => {});
   }, [qc]);
-  // Warm one Fan: the thread and the Vault. A press calls it at once (the
-  // tap IS the intent, so no dwell); hover and focus call it after the dwell.
-  const prefetchRowNow = useCallback((aid: string, fid: FanId, user = false) => {
-    prefetchMessages(aid, fid, user);
+  const prefetchRowNow = useCallback((aid: string, fid: FanId) => {
+    prefetchMessages(aid, fid);
     prefetchVault(aid);
   }, [prefetchMessages, prefetchVault]);
   // A press is the click's start: its thread read is the user's (the click joins it, so on the background lane it
   // would wait behind the Creator's own chat list and badges), and its Creator becomes the relay queue's focus
   // (app/lib/relaySchedule.ts), so the rest of that Creator's reads never wait behind other Creators'.
   const pressRow = useCallback((aid: string, fid: FanId) => {
+    if (!aid || !fid) return;
     setRelayFocus(aid);
-    prefetchRowNow(aid, fid, true);
-  }, [prefetchRowNow]);
+    prefetchChatScreen(qc, aid, principal, fid);
+    void prefetchChatMessages(qc, aid, fid, { yieldOnOpen: false, user: true, staleTime: warmWindowMs });
+    prefetchVault(aid);
+  }, [qc, principal, warmWindowMs, prefetchVault]);
   const scheduleRowPrefetch = useCallback((aid: string, fid: FanId) => {
     if (prefetchTimerRef.current != null) window.clearTimeout(prefetchTimerRef.current);
     prefetchTimerRef.current = window.setTimeout(() => {
@@ -509,15 +517,7 @@ export function FanList({
     : `Inbox · ${BRAND_NAME}`;
   useDocumentTitle(inboxTabTitle, setTabTitle);
 
-  // Deferred: pass empty inputs until the staggered ready flags flip,
-  // which short-circuits the inner useQueries fan-out and keeps the cold
-  // load free of these chip-population calls. Spend uses the later flag
-  // (5.5s) because it issues the heaviest OF call (/users/list view=x);
-  // activity uses the earlier flag (2.5s) — payouts is cheap and cached
-  // forever after first session.
-  const { spend: spendMap, loaded } = useFanSpend(spendReady ? rows : []);
-  // Spend has landed, not just the empty input the deferral passes.
-  const spendLoaded = spendReady && loaded;
+  const { spend: spendMap, loaded: spendLoaded } = useFanSpend(rows);
   // One transactions feed per active account in scope. Memoized to avoid
   // re-triggering useQueries when row order changes but account set doesn't.
   const purchaseAccountIds = useMemo(() => {
@@ -730,9 +730,10 @@ export function FanList({
   }, [accountById]);
   const { grey, loading } = q;
   const down = useDownAccounts();
-  const [greyCreators, loadingCreators] = useMemo(() => [grey, loading].map((ids) => [...ids]
-    .filter((id) => !down.has(downKey(accountById.get(id)?.platform, id)) && !accountById.get(id)?.session_dead_at)
-    .map((id) => accountChips.get(id)?.name ?? id).sort()), [grey, loading, down, accountById, accountChips]);
+  const [greyIds, loadingIds, lostIds] = useMemo(() => splitWaits(grey, loading, accountById, down), [grey, loading, down, accountById]);
+  const [greyCreators, loadingCreators] = useMemo(() => [greyIds, loadingIds].map((ids) => ids
+    .map((id) => accountChips.get(id)?.name ?? id).sort()), [greyIds, loadingIds, accountChips]);
+  const greyOwner = useVisibleWait(useMemo(() => hidden ? null : [...greyIds, ...loadingIds].sort(), [hidden, greyIds, loadingIds]), lostIds);
   const togglePick = useCallback((c: OFChatItem) => setPicks((prev) => {
     const next = new Set(prev);
     if (!next.delete(chatRowKey(c))) next.add(chatRowKey(c));
@@ -854,14 +855,14 @@ export function FanList({
           <p role="status" className="p-4 text-xs text-fg-dim">Loading inbox groups…</p>
         )}
         {q.unknownAccount && <FanListEmpty text={CREATOR_UNKNOWN_LINE} />}
-        {!q.isError && !q.unknownAccount && rows.length === 0 && (q.isFetched || q.gated) && !groupFilling &&
+        {!q.isError && !q.unknownAccount && rows.length === 0 && ((q.isFetched && !q.isFetching) || q.gated) && !groupFilling &&
           inbox.failed.size === 0 && inbox.pending.size === 0 && greyCreators.length === 0 && loadingCreators.length === 0 &&
-          <FanListEmpty />}
+          <FanListEmpty owner={greyOwner} />}
         {/* Skeleton rows during the cold first fetch — only when we have
          *  NO seed rows to render in their place. With the local-DB seed
          *  populated, `displayRows` already paints clickable placeholders
          *  and skeletons would just flash in front of them. */}
-        {!q.isError && rows.length === 0 && !q.isFetched && !q.gated && !isFromSeed && <FanListSkeleton />}
+        {!q.isError && rows.length === 0 && (!q.isFetched || q.isFetching) && !q.gated && !isFromSeed && <FanListSkeleton />}
         {renderedRows.map((c) => {
           const accountId = chatAccountOf(c, singleAcctId) ?? "";
           const key = `${accountId}:${c.withUser.id}`;

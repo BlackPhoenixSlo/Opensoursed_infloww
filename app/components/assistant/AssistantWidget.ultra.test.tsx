@@ -39,7 +39,8 @@ vi.mock("@/contexts/UserContext", () => ({ useOptionalUser: () => (signedIn.user
 import { RelayError } from "@/lib/relay";
 import { renderWithProviders } from "@/test-utils";
 import { PageCreatorProvider } from "@/contexts/PageCreatorContext";
-import { AssistantProvider, AssistantWidget } from "./AssistantWidget";
+import { AssistantProvider } from "./AssistantProvider";
+import { AssistantWidget } from "./AssistantWidget";
 import { ULTRA_KEY, ULTRA_PLAN_KEY } from "@/components/ultra/UltraPanel";
 import type { PlanStatus, PlanView, StepStatus } from "@/components/ultra/ultraRunReducer";
 

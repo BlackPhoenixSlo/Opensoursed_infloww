@@ -205,4 +205,74 @@ def case_evict_only():
     assert built == [stale, fresh]
 
 
+def case_parallel_build_across_accounts():
+    import threading
+    a, b = "acc_par_a", "acc_par_b"
+    barrier = threading.Barrier(2, timeout=2.0)
+    orig = client_pool.OFClient.from_account
+
+    def build(aid):
+        barrier.wait()
+        return _Fake(lambda c: None)
+
+    client_pool.OFClient.from_account = staticmethod(build)
+    client_pool.evict(a)
+    client_pool.evict(b)
+    errs: list[Exception] = []
+
+    def worker(aid):
+        try:
+            client_pool.get(aid)
+        except Exception as e:
+            errs.append(e)
+
+    try:
+        t1 = threading.Thread(target=worker, args=(a,))
+        t2 = threading.Thread(target=worker, args=(b,))
+        t1.start()
+        t2.start()
+        t1.join(3.0)
+        t2.join(3.0)
+        assert not errs, errs
+        assert a in client_pool._POOL and b in client_pool._POOL
+    finally:
+        client_pool.OFClient.from_account = orig
+        client_pool.evict(a)
+        client_pool.evict(b)
+
+
+def case_evict_during_build_drops_stale_client():
+    import threading
+    aid = "acc_evict_mid_build"
+    entered, release = threading.Event(), threading.Event()
+    built: list[_Fake] = []
+    orig = client_pool.OFClient.from_account
+
+    def build(_aid):
+        c = _Fake(lambda c: None)
+        built.append(c)
+        if len(built) == 1:
+            entered.set()
+            assert release.wait(2.0)
+        return c
+
+    client_pool.OFClient.from_account = staticmethod(build)
+    client_pool.evict(aid)
+    got: list[object] = []
+    try:
+        t = threading.Thread(target=lambda: got.append(client_pool.get(aid)))
+        t.start()
+        assert entered.wait(2.0)
+        client_pool.evict(aid)
+        release.set()
+        t.join(3.0)
+        assert len(built) == 2, built
+        stale, fresh = built
+        assert stale.retired and not fresh.retired
+        assert got == [fresh] and client_pool._POOL.get(aid) is fresh
+    finally:
+        client_pool.OFClient.from_account = orig
+        client_pool.evict(aid)
+
+
 _harness.run()

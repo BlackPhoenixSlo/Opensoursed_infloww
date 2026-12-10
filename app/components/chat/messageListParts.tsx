@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 
+import { sameUserId } from "@/lib/fanId";
 import type { OFMessage } from "@/lib/relay";
 import { cn } from "@/lib/utils";
 import { MP } from "@/lib/messagesPro";
@@ -50,8 +51,7 @@ export function QuoteCard({
   onClick: () => void;
   control?: string;
 }) {
-  const fromOwner =
-    ownerUserId != null && replyTo.fromUser?.id === ownerUserId;
+  const fromOwner = sameUserId(replyTo.fromUser?.id, ownerUserId);
   const author =
     fromOwner
       ? "You"
@@ -92,7 +92,7 @@ export function resolveSide(
   const explicit = (m as { _side?: "left" | "right" })._side;
   if (explicit === "left" || explicit === "right") return explicit;
   if ((m._tempId ?? 0) < 0) return "right";
-  return ownerUserId != null && m.fromUser?.id === ownerUserId ? "right" : "left";
+  return sameUserId(m.fromUser?.id, ownerUserId) ? "right" : "left";
 }
 
 export function TranslatableText({

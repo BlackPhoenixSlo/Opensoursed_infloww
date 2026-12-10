@@ -699,7 +699,8 @@ describe("the Messages Pro page", () => {
 
     await userEvent.click(button);
     expect(button).toHaveAttribute("aria-expanded", "true");
-    const fanRow = await popup().findByRole("button", { name: /^Fixture Fan Two/ });
+    const onlineDialog = within(await screen.findByRole("dialog", { name: "Online fans" }));
+    const fanRow = await onlineDialog.findByRole("button", { name: /^Fixture Fan Two/ });
     await vi.waitFor(() => expect(fanRow).toHaveTextContent("$15.59"));
     expect(popup().queryByText("Test Creator")).toBeNull();
     expect(popup().getByRole("button", { name: "Message all online fans" })).toBeInTheDocument();

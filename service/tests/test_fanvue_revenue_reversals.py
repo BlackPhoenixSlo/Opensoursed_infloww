@@ -524,8 +524,7 @@ async def case_partial_refunds_survive_replay_and_reduce_lifetime_spend_to_zero(
     async with get_session() as s:
         assert (await ledger_spend_cents(s, CLAMP, [fan], {}))[fan] == 499
         assert (await ledger_spend_cents(s, CLAMP, [fan], {fan: 999}))[fan] == 499
-        power = await fan_insights_api._spending_power(s, fan, fan_insights_api._org_filter(frozenset({CLAMP})), "USD",
-                                                     frozenset({CLAMP}))
+        power = await fan_insights_api._spending_power(s, fan, frozenset({CLAMP}), "USD")
         assert power["spend_30d_cents"] == 499, power
     _restart()
     await _tick(CLAMP)

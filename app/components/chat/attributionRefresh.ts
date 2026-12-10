@@ -1,20 +1,22 @@
+import { sameUserId, type FanId } from "@/lib/fanId";
+
 export const SKEW_MS = 2 * 60_000;
 export const LAG_MS = 5_000;
 
-type Msg = { id?: unknown; fromUser?: { id?: unknown } | null; _tempId?: number; createdAt?: string | null };
+type Msg = { id?: unknown; fromUser?: { id?: FanId } | null; _tempId?: number; createdAt?: string | null };
 
 export interface AskedEntry { firstAt: number; times: number }
 export type Asked = Map<string, AskedEntry>;
 
 // Relay never records OF-side sends; only outbound newer than the map counts, else every thread change re-fired a read.
 export function attributionAsks(
-  messages: readonly Msg[], ownerUserId: unknown, map: Record<string, unknown>, fetchedAt: number,
+  messages: readonly Msg[], ownerUserId: FanId | null, map: Record<string, unknown>, fetchedAt: number,
   asked: ReadonlyMap<string, AskedEntry>, now: number,
 ): { ask: string[]; recheckAt: number | null } {
   const ask: string[] = [];
   let recheckAt: number | null = null;
   for (const m of messages) {
-    if (m.fromUser?.id !== ownerUserId || (m._tempId ?? 0) < 0) continue;
+    if (!sameUserId(m.fromUser?.id, ownerUserId) || (m._tempId ?? 0) < 0) continue;
     const id = String(m.id ?? "");
     if (!/^\d+$/.test(id) || /^0+$/.test(id) || id in map) continue;
     const at = Date.parse(m.createdAt ?? "");

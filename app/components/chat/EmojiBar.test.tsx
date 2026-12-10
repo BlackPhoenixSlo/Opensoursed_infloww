@@ -2,7 +2,8 @@ import { useRef, useState } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
-import { EMOJI_LIST, EmojiPickerButton, EmojiQuickRow, QUICK_EMOJIS, insertAtCursor } from "./EmojiBar";
+import { EMOJI_LIST, EmojiQuickRow, QUICK_EMOJIS } from "./EmojiBar";
+import { EmojiPickerButton, insertAtCursor } from "./EmojiPickerButton";
 import { CATEGORIES } from "./emojiData";
 
 afterEach(() => window.localStorage.clear());
@@ -38,10 +39,10 @@ describe("EmojiBar", () => {
     expect(quickButtons()).toEqual([...QUICK_EMOJIS, ...QUICK_EMOJIS.slice(0, 5)]);
   });
 
-  it("search filters the picker by keyword", () => {
+  it("search filters the picker by keyword", async () => {
     render(<Harness />);
     openPicker();
-    fireEvent.change(search(), { target: { value: "eggplant" } });
+    fireEvent.change(await screen.findByPlaceholderText("Search emoji…"), { target: { value: "eggplant" } });
     expect(screen.getAllByRole("button", { name: "🍆" }).length).toBeGreaterThan(0);
     expect(screen.queryByRole("button", { name: "🐶" })).toBeNull();
     fireEvent.change(search(), { target: { value: "zzzzqq" } });
@@ -52,7 +53,7 @@ describe("EmojiBar", () => {
     render(<Harness initial="hello world" />);
     draft().setSelectionRange(0, 5);
     openPicker();
-    fireEvent.change(search(), { target: { value: "puppy" } });
+    fireEvent.change(await screen.findByPlaceholderText("Search emoji…"), { target: { value: "puppy" } });
     fireEvent.click(screen.getByRole("button", { name: "🐶" }));
     expect(draft().value).toBe("🐶 world");
     await waitFor(() => expect(draft().selectionStart).toBe("🐶".length));
@@ -63,32 +64,33 @@ describe("EmojiBar", () => {
     expect([quick[0], quick[8]]).toEqual(["🐶", "🐶"]);
   });
 
-  it("reopening keeps the tab and clears the search; recents tab shows the pick", () => {
+  it("reopening keeps the tab and clears the search; recents tab shows the pick", async () => {
     render(<Harness />);
     openPicker();
-    fireEvent.click(screen.getByTitle("animals"));
+    fireEvent.click(await screen.findByTitle("animals"));
     fireEvent.change(search(), { target: { value: "cat" } });
     openPicker();
     openPicker();
-    expect(search()).toHaveValue("");
+    expect(await screen.findByPlaceholderText("Search emoji…")).toHaveValue("");
     expect(screen.getByTitle("animals")).toHaveClass("bg-bg-elev-1");
     fireEvent.click(gridButtons().find((b) => b.textContent === "🐶")!);
     openPicker();
-    fireEvent.click(screen.getByTitle("Recent"));
+    fireEvent.click(await screen.findByTitle("Recent"));
     expect(gridButtons().map((b) => b.textContent)).toEqual(["🐶"]);
   });
 
-  it("Messages Pro opens on Favourites when some are saved", () => {
+  it("Messages Pro opens on Favourites when some are saved", async () => {
     window.localStorage.setItem("chatterly:emoji_favourites", JSON.stringify(["💋", "🔥"]));
     render(<Harness messagesPro />);
     openPicker();
-    expect(screen.getByLabelText("Favourites")).toHaveAttribute("aria-pressed", "true");
+    expect(await screen.findByLabelText("Favourites")).toHaveAttribute("aria-pressed", "true");
   });
 
-  it("outside Messages Pro there is no Favourites tab", () => {
+  it("outside Messages Pro there is no Favourites tab", async () => {
     window.localStorage.setItem("chatterly:emoji_favourites", JSON.stringify(["💋"]));
     render(<Harness />);
     openPicker();
+    await screen.findByPlaceholderText("Search emoji…");
     expect(screen.queryByLabelText("Favourites")).toBeNull();
   });
 });

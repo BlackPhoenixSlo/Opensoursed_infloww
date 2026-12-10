@@ -17,6 +17,9 @@ import { useLikeMessage } from "@/hooks/useLikeMessage";
 import { useTogglePinMessage } from "@/hooks/useTogglePinMessage";
 import { useChatPinned } from "@/hooks/useChatPinned";
 import { useCan, useCapability } from "@/hooks/useCan";
+import { ofProfileQuery } from "@/hooks/useAccountAvatar";
+import { PHONE, useIsDesktop } from "@/hooks/useIsDesktop";
+import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { setVaultHistory, vaultHistoryKey, type FanVaultHistoryResp } from "@/hooks/useFanVaultHistory";
 import { useUnsendMessage } from "@/hooks/useUnsendMessage";
 import { useCreateSavedReply } from "@/hooks/useSavedReplies";
@@ -33,7 +36,7 @@ import {
 } from "@/hooks/useServerScheduledSends";
 import { useEmployee } from "@/contexts/EmployeeContext";
 import { relay, type OFChatItem, type OFMessage } from "@/lib/relay";
-import { sameUserId } from "@/lib/fanId";
+import { sameUserId, type FanId } from "@/lib/fanId";
 import { perfPaintOnce } from "@/lib/perfLog";
 import { patchQueryData } from "@/lib/cacheWrite";
 import { errText } from "@/lib/errText";
@@ -42,9 +45,9 @@ import { useDetectedFanLanguage } from "./useDetectedFanLanguage";
 import { MessageList, newestReadPointer } from "./MessageList";
 import { useFanOnline } from "./OnlineDot";
 import type { Seen } from "./isFanOnline";
+import { lazyModule, useLazyModule } from "@/lib/lazyModule";
 import { Composer, type ComposerApi } from "./Composer";
-import { FanDrawer } from "./FanDrawer";
-import { ChatSearch } from "./ChatSearch";
+import { LazyFanDrawer } from "./LazyFanDrawer";
 import { ChatHeader } from "./ChatHeader";
 import { PinnedBar, PinnedPopover } from "./PinnedPanel";
 import { quoteFromMessage, type QuotedReply } from "./ReplyStrip";
@@ -57,29 +60,9 @@ import { useJumpToMessage } from "./useJumpToMessage";
 import { useMarkChatRead } from "./useMarkChatRead";
 import { ifAlert, ifPrompt } from "@/components/ui/ifConfirm";
 
+const chatSearchMod = lazyModule(() => import("./ChatSearch"));
+
 export type { QuotedReply };
-
-interface MeResp {
-  id: number;
-  name?: string;
-  username?: string;
-  avatar?: string | null;
-}
-
-// No synchronous OF user-id source: cached so the next open starts with bubbles on the right side before meQ lands.
-const ownerIdCacheKey = (accountId: string) => `of-owner:${accountId}`;
-
-export function readCachedOwnerId(accountId: string): number | null {
-  if (typeof window === "undefined") return null;
-  try {
-    const raw = window.localStorage.getItem(ownerIdCacheKey(accountId));
-    if (!raw) return null;
-    const n = Number(raw);
-    return Number.isFinite(n) && n > 0 ? n : null;
-  } catch {
-    return null;
-  }
-}
 
 export function ChatSurface({
   accountId, fanId, chat, insightsOpenAtStart, onBack,
@@ -113,6 +96,7 @@ export function ChatSurface({
   const drawerOpen = drawer.open;
   const [quoted, setQuoted] = useState<QuotedReply | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
+  const chatSearch = useLazyModule(chatSearchMod, searchOpen);
   const [pinnedOpen, setPinnedOpen] = useState(false);
   const composerApiRef = useRef<ComposerApi | null>(null);
   const threadRef = useRef<HTMLDivElement>(null);
@@ -121,29 +105,23 @@ export function ChatSurface({
     edgeGuard: OS_EDGE_PX, ignoreWhile: OPEN_DIALOG,
   });
 
-  const meQ = useQuery<MeResp>({
-    queryKey: ["of-me", accountId],
-    queryFn: () => relay.get<MeResp>("/api/of/v2/users/me", { accountId }),
-    staleTime: 60 * 60 * 1000,
-    refetchOnWindowFocus: false,
-  });
-
-  const [cachedOwnerId, setCachedOwnerId] = useState<number | null>(
-    () => readCachedOwnerId(accountId),
-  );
-  useEffect(() => {
-    const id = meQ.data?.id;
-    if (id == null) return;
-    setCachedOwnerId(id);
-    try {
-      window.localStorage.setItem(ownerIdCacheKey(accountId), String(id));
-    } catch { /* quota / privacy mode: async meQ still drives */ }
-  }, [accountId, meQ.data?.id]);
-  const ownerUserId = meQ.data?.id ?? cachedOwnerId;
+  const desktop = useIsDesktop();
+  const isPhone = useMediaQuery(PHONE);
 
   const handle = useChatMessages({
     accountId, fanId, enabled: true, prefetchWindowMs, peek: markRead === "afterFirstSend",
   });
+
+  const threadSettled = handle.headSettled || handle.isError;
+
+  const meQ = useQuery({
+    ...ofProfileQuery(accountId),
+    enabled: !!accountId && threadSettled,
+    staleTime: 60 * 60 * 1000,
+  });
+
+  // On every platform the Creator's own user id is the account id (fetchOwnProfile rejects any other).
+  const ownerUserId: FanId = accountId;
 
   // Separate cache key from ["messages"]: two queryFns on one key would race. Not gated on isPending: the messages cache is persisted, so ledger-synthesized TIP rows (render only via this seed) would go missing.
   const seedQ = useChatMessagesLocal({
@@ -196,7 +174,7 @@ export function ChatSurface({
   }, [accountId, fanId, handle.data, handle.headSettled]);
 
   const fanQ = useFan(accountId, fanId);
-  const nameConfig = useAccountConfig(accountId).data;
+  const nameConfig = useAccountConfig(fanQ.isFetched && !fanQ.data?.script_name ? accountId : null).data;
 
   const profile = useCachedOFUser<OFUserName & Seen>(accountId, fanId);
   const fanOnline = useFanOnline(accountId, fanId, chat, profile);
@@ -235,7 +213,7 @@ export function ChatSurface({
     }
   }, [qc, accountId, fanId, refreshRosterOne]);
 
-  const noteSettled = useMarkChatRead({ accountId, fanId, markRead });
+  const noteSettled = useMarkChatRead({ accountId, fanId, markRead, platformReady: handle.headSettled });
   const settleSend = useCallback((status: SendStatus) => {
     onSendSettled?.(status);
     noteSettled(status);
@@ -243,7 +221,7 @@ export function ChatSurface({
   const sender = useSendMessage({
     accountId,
     fanId,
-    fromUserId: meQ.data?.id,
+    fromUserId: ownerUserId,
     fromUserName: meQ.data?.name ?? meQ.data?.username ?? "you",
     hookHandle: handle,
     onStart: onSendStart,
@@ -295,8 +273,7 @@ export function ChatSurface({
   useEffect(() => {
     if (!accountId || fanId == null) return;
     const messages = handle.data ?? [];
-    const myId = meQ.data?.id;
-    if (!myId || messages.length === 0) return;
+    if (messages.length === 0) return;
 
     const candidates: Array<{
       message_id: string;
@@ -309,7 +286,7 @@ export function ChatSurface({
       // Text key: a Fansly id is a snowflake past 2^53; Number() collapsed distinct messages.
       const mid = String(m.id ?? "");
       if (!/^\d+$/.test(mid) || /^0+$/.test(mid)) continue;
-      if (!sameUserId(m.fromUser?.id, myId)) continue;
+      if (!sameUserId(m.fromUser?.id, ownerUserId)) continue;
       const mediaIds = (m.media ?? [])
         .map((x) => (typeof x.id === "number" ? x.id : Number(x.id)))
         .filter((n) => Number.isFinite(n) && n > 0);
@@ -351,7 +328,7 @@ export function ChatSurface({
         .finally(() => { memo.pending = undefined; });
     };
     void backfill();
-  }, [accountId, fanId, handle.data, meQ.data?.id, qc]);
+  }, [accountId, fanId, handle.data, ownerUserId, qc]);
 
   const [chatsCacheTick, setChatsCacheTick] = useState(0);
   useEffect(() => {
@@ -403,7 +380,7 @@ export function ChatSurface({
 
   const lastReal = handle.data?.[handle.data.length - 1];
   const { language: detectedLanguage, detecting, failed: detectionFailed, translations } = useDetectedFanLanguage(mergedMessages, ownerUserId, accountId, fanId);
-  const fanSpokeLastAt = lastReal && ownerUserId != null && !sameUserId(lastReal.fromUser?.id, ownerUserId)
+  const fanSpokeLastAt = lastReal && !sameUserId(lastReal.fromUser?.id, ownerUserId)
     ? lastReal.createdAt ?? null
     : null;
 
@@ -415,7 +392,7 @@ export function ChatSurface({
   // resolves, and for any account where the call fails.
   const canPin = useCan(accountId, "pin_message");
   const pinP = useCapability(accountId, "pin_message");
-  const pinnedQ = useChatPinned(accountId, fanId);
+  const pinnedQ = useChatPinned(accountId, fanId, !isPhone && threadSettled);
   const pinnedMessages = useMemo(
     () => (pinnedQ.data?.length ? pinnedQ.data
                                 : (handle.data ?? []).filter((m) => m.isPinned)),
@@ -435,7 +412,7 @@ export function ChatSurface({
   const attributionAt = attributionQ.dataUpdatedAt;
   const [attributionRecheck, setAttributionRecheck] = useState(0);
   useEffect(() => {
-    if (!accountId || fanId == null || ownerUserId == null) return;
+    if (!accountId || fanId == null) return;
     if (!attributionMap) return;
     const now = Date.now();
     const { ask, recheckAt } = attributionAsks(
@@ -466,8 +443,8 @@ export function ChatSurface({
         insightsOpen={drawerOpen} onToggleInsights={() => dispatchDrawer({ type: "toggle" })}
       />
 
-      {searchOpen && (
-        <ChatSearch
+      {searchOpen && chatSearch && (
+        <chatSearch.ChatSearch
           accountId={accountId}
           fanId={fanId}
           messages={mergedMessages}
@@ -503,6 +480,7 @@ export function ChatSurface({
         isLoading={handle.isLoading}
         isError={handle.isError}
         error={handle.error as Error | null}
+        fetchSettled={handle.status === "success" && handle.fetchStatus === "idle"}
         hasOlder={handle.hasOlder}
         loadingOlder={handle.isLoadingOlder}
         olderFailed={handle.olderFailed}
@@ -609,9 +587,10 @@ export function ChatSurface({
         cannotSendReason={liveChat?.canNotSendReason ?? null}
       />
 
-      {drawerOpen && (
-        <FanDrawer
+      {drawerOpen && !desktop && (
+        <LazyFanDrawer
           open={drawerOpen}
+          defer={!threadSettled}
           onClose={() => dispatchDrawer({ type: "close" })}
           accountId={accountId}
           fanId={fanId}
@@ -623,10 +602,11 @@ export function ChatSurface({
         />
       )}
       </div>
-      {drawerOpen && (
-        <FanDrawer
+      {drawerOpen && desktop && (
+        <LazyFanDrawer
           pinned
           open={drawerOpen}
+          defer={!threadSettled}
           onClose={() => dispatchDrawer({ type: "close" })}
           accountId={accountId}
           fanId={fanId}

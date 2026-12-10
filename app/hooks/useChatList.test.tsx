@@ -1067,6 +1067,23 @@ describe("unenriched", () => {
     expect(byIds()).toBe(2);
     expect(out[0].withUser.name).toBe("fan-1");
   });
+
+  it("skips /admin/fans/by-ids when server already stamped localEnriched identities", async () => {
+    const { enrichWithUsers } = await import("./fanNames");
+    const { ofUserNameKey } = await import("./useOFUser");
+    const qc = new QueryClient();
+    const chats = [{
+      ...row(7, "2026-08-25T10:00:00Z"),
+      withUser: { id: 7, name: "Alice", username: "alice7", avatar: "https://a/7.jpg", customNickname: "VIP", localEnriched: true },
+      __accountId: "enriched-acct",
+    }] as unknown as OFChatItem[];
+    relayGet.mockClear();
+    await enrichWithUsers(chats, "enriched-acct", qc, CHATTER);
+    expect(relayGet).not.toHaveBeenCalled();
+    expect(qc.getQueryData(ofUserNameKey("enriched-acct", 7))).toMatchObject({
+      id: 7, name: "Alice", username: "alice7", avatar: "https://a/7.jpg", customNickname: "VIP",
+    });
+  });
 });
 
 it("uses the cleared display name from the profile in the inbox row", async () => {

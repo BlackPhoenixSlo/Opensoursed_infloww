@@ -13,6 +13,23 @@ const DB_NAME = "chatterly-rq";
 const STORE = "snapshot";
 const KEY = "cache";
 export const LEGACY_LOCALSTORAGE_KEY = "chatterly-rq-cache";
+export const HAS_CACHE_KEY = "chatterly-rq-has-cache";
+
+function knownEmpty(): boolean {
+  try {
+    return window.localStorage.getItem(HAS_CACHE_KEY) === "0";
+  } catch {
+    return false;
+  }
+}
+
+function setHasCache(present: boolean): void {
+  if (typeof window === "undefined") return;
+  try {
+    if (present) window.localStorage.removeItem(HAS_CACHE_KEY);
+    else window.localStorage.setItem(HAS_CACHE_KEY, "0");
+  } catch { }
+}
 
 let dbPromise: Promise<IDBDatabase> | null = null;
 function openDb(): Promise<IDBDatabase> {
@@ -42,10 +59,14 @@ async function run<T>(mode: IDBTransactionMode, op: (s: IDBObjectStore) => IDBRe
 export function createIdbPersister(): Persister {
   return {
     async persistClient(client) {
-      await run("readwrite", (s) => s.put(JSON.stringify(client), KEY)).catch(() => {});
+      await run("readwrite", (s) => s.put(JSON.stringify(client), KEY))
+        .then(() => setHasCache(true))
+        .catch(() => {});
     },
     async restoreClient() {
+      if (knownEmpty()) return undefined;
       const raw = await run("readonly", (s) => s.get(KEY) as IDBRequest<string | undefined>);
+      if (!raw) setHasCache(false);
       return raw ? (JSON.parse(raw) as PersistedClient) : undefined;
     },
     removeClient: clearPersistedCache,
@@ -123,6 +144,7 @@ export async function clearPersistedCache(): Promise<void> {
   pendingSave?.();
   pendingSave = null;
   dirty = false;
+  setHasCache(false);
   if (typeof indexedDB === "undefined") return;
   try {
     await run("readwrite", (s) => s.delete(KEY));

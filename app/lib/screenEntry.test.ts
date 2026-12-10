@@ -12,6 +12,13 @@ const STALE_ENTRY = JSON.stringify({ tz: "Asia/Tokyo", weekStart: "sunday", grid
 describe("bootScreen: which screen a route opens", () => {
   it.each<[string, string, Screen | null]>([
     ["Messages Pro: the inbox bundle's first page", "/messages-pro", { kind: "inbox", cursor: 0 }],
+    ["Messages Pro with ?account=: none", "/messages-pro?account=193", null],
+    ["Chat deep link: the chat bundle", "/messages-pro/193/604",
+      { kind: "chat", accountId: "193", fanId: "604", lacks: ["savedReplies", "sensitiveWords", "settings"] }],
+    ["Chat deep link with share token: none", "/messages-pro/193/604?t=abc", null],
+    ["Chat deep link, Fansly snowflake fan id kept as spelled", "/messages-pro/193/9007199254740993123",
+      { kind: "chat", accountId: "193", fanId: "9007199254740993123", lacks: ["savedReplies", "sensitiveWords", "settings"] }],
+    ["Chat deep link, zero fan id: none", "/messages-pro/193/0", null],
     ["another page: none", "/creators", null],
     ["a Messages Pro sub-route: none", "/messages-pro/x", null],
   ])("%s", (_n, path, want) => {

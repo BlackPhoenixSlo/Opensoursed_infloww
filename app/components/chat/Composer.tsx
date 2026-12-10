@@ -22,7 +22,7 @@ import { useQueueKeys } from "@/hooks/useQueueKeys";
 
 import dynamic from "next/dynamic";
 
-import { EmojiPickerButton, insertAtCursor } from "./EmojiBar";
+import { EmojiPickerButton, insertAtCursor } from "./EmojiPickerButton";
 import { EmojiFavouritesButton, QuickEmojiRow } from "./EmojiFavourites";
 import { CopilotPicker } from "./CopilotPicker";
 import { GifPickerButton, GifPickerStrip } from "./GifPicker";

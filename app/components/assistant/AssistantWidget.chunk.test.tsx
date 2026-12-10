@@ -20,7 +20,8 @@ vi.mock("@/hooks/useAccounts", () => ({ useAccounts: () => OWNED }));
 vi.mock("@/contexts/UserContext", () => ({ useOptionalUser: () => ({ user: { username: "owner" } }) }));
 
 import { renderWithProviders } from "@/test-utils";
-import { AssistantProvider, AssistantWidget } from "./AssistantWidget";
+import { AssistantProvider } from "./AssistantProvider";
+import { AssistantWidget } from "./AssistantWidget";
 import { PageCreatorProvider } from "@/contexts/PageCreatorContext";
 
 describe("AssistantWidget without its answer renderer", () => {

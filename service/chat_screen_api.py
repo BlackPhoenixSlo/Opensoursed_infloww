@@ -12,6 +12,7 @@ from auth import assert_account_owned
 import relay_host
 import saved_replies_api
 import sensitive_words_api
+import settings_api
 import vault_sends_api
 import vault_stills
 from screens_api import DEADLINE_MAX_MS, DEADLINE_MS, Read, deadline_at, run_screen
@@ -22,7 +23,7 @@ router = APIRouter()
 SEED_PAGE = 30
 ATTRIBUTION_LIMIT = 200
 THUMBS = 6
-LACKS = ("savedReplies", "sensitiveWords")
+LACKS = ("savedReplies", "sensitiveWords", "settings")
 
 
 def thumbs(seed: Any, now: float | None = None) -> list[str]:
@@ -70,6 +71,9 @@ async def chat_screen(
         Read("scheduledSends", account, "/api/of/v2/scheduled-sends", {"fan_id": fan},
               lambda: srv.list_scheduled_sends(srv._request_ctx.get(), fan_id=fan)),
     ]
+    if "settings" in want:
+        reads.append(Read("settings", account, "/admin/settings/applied", {},
+                           lambda: settings_api.get_applied(srv._request_ctx.get())))
     if "savedReplies" in want:
         reads.append(Read("savedReplies", None, "/admin/saved-replies", {"account_id": account},
                            lambda: _saved_replies(account)))

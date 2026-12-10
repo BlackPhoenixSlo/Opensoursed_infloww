@@ -58,7 +58,8 @@ vi.mock("@/hooks/useAccounts", () => ({
 vi.mock("@/contexts/UserContext", () => ({ useOptionalUser: () => (signedIn.user ? { user: signedIn.user } : null) }));
 
 import { renderWithProviders } from "@/test-utils";
-import { AssistantProvider, AssistantWidget, LAUNCHER_KEY } from "./AssistantWidget";
+import { AssistantProvider } from "./AssistantProvider";
+import { AssistantWidget, LAUNCHER_KEY } from "./AssistantWidget";
 import { PageCreatorProvider, usePageCreator } from "@/contexts/PageCreatorContext";
 import { POPOUT_MODE_ROUTES } from "@/lib/chatSlots";
 

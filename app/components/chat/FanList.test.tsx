@@ -1680,9 +1680,13 @@ describe("FanList", () => {
     await vi.waitFor(() => expect(requested().filter((path) => fanIds.filter((id) => path.includes(id)).length === 1)).toEqual(UNREAD_WARM_URLS));
     expect(requested()).toEqual(LOAD_URLS);
 
+    const bundleSpy = vi.spyOn(await import("@/lib/relay"), "prefetchScreenBundle");
     fireEvent.pointerDown(screen.getByRole("button", { name: /Fixture Fan Three/ }));
     await vi.waitFor(() => expect(requested().filter((path) => path.includes(fanIds[2]) && !path.includes(fanIds[0])).length).toBeGreaterThan(0));
-    expect(requested()).toContain(`/admin/messages/${ACCOUNT_ID}/${fanIds[2]}?limit=30`);
+    expect(requested()).toContain(`/api/of/v2/chats/${fanIds[2]}/messages?limit=30&order=desc&peek=1`);
+    expect(requested()).not.toContain(`/admin/messages/${ACCOUNT_ID}/${fanIds[2]}?limit=30`);
+    expect(bundleSpy).toHaveBeenCalledWith(expect.objectContaining({ kind: "chat", accountId: ACCOUNT_ID, fanId: fanIds[2] }));
+    bundleSpy.mockRestore();
   });
 
   it("reuses the local seed a hover cached: a second hover and a press do not re-read it", async () => {

@@ -33,7 +33,8 @@ vi.mock("@/hooks/useAccounts", () => ({
 vi.mock("@/contexts/UserContext", () => ({ useOptionalUser: () => (signedIn.user ? { user: signedIn.user } : null) }));
 
 import { renderWithProviders } from "@/test-utils";
-import { AssistantProvider, AssistantWidget } from "./AssistantWidget";
+import { AssistantProvider } from "./AssistantProvider";
+import { AssistantWidget } from "./AssistantWidget";
 import { SUPPORT_EMPTY } from "./SupportPanel";
 import { SUPPORT_FALLBACK_ERROR, SUPPORT_POLL_MS, SUPPORT_THREAD_POLL_MS } from "./supportReducer";
 import { PageCreatorProvider } from "@/contexts/PageCreatorContext";

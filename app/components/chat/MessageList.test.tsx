@@ -56,9 +56,8 @@ describe("MessageList bubble alignment", () => {
     expect(inc.className).not.toContain("bg-accent");
   });
 
-  it("side-from-cache: a live row (no _side) aligns right on the FIRST render when the owner id is synchronous", () => {
-    window.localStorage.setItem("of-owner:acct1", "555");
-    const ownerUserId = Number(window.localStorage.getItem("of-owner:acct1"));
+  it("side-from-account: a live row (no _side) with a numeric fromUser.id aligns right when the owner id is the string account id", () => {
+    const ownerUserId = "555";
 
     const messages = [
       msg({ id: 10, text: "live outbound", fromUser: { id: 555 } }),
@@ -73,7 +72,7 @@ describe("MessageList bubble alignment", () => {
     expect(bubbleBox(container, 11).className).toContain(INCOMING);
   });
 
-  it("side-from-cache control: without an owner id, a live row defaults left (the old flash state)", () => {
+  it("side control: without an owner id, a live row defaults left (the old flash state)", () => {
     const messages = [msg({ id: 20, text: "live outbound", fromUser: { id: 555 } })];
 
     const { container } = renderWithProviders(

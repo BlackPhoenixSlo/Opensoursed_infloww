@@ -51,7 +51,7 @@ export interface FanActivity {
   lastPpvPurchase: Map<string, string>;
 }
 
-export function useFanActivity(accountIds: string[]): FanActivity & { loaded: boolean } {
+export function useFanActivity(accountIds: string[], enabled = true): FanActivity & { loaded: boolean } {
   const { data: roster } = useAccounts();
   const ids = useMemo(() => {
     if (roster == null) return [];
@@ -61,7 +61,7 @@ export function useFanActivity(accountIds: string[]): FanActivity & { loaded: bo
   const queries = useQueries({
     queries: ids.map((aid) => ({
       queryKey: ["last-purchases", aid] as const,
-      enabled: !!aid,
+      enabled: enabled && !!aid,
       staleTime: 24 * 60 * 60_000,
       gcTime: 24 * 60 * 60_000,
       refetchOnMount: (q: Query<TransactionRow[]>) => q.state.isInvalidated,

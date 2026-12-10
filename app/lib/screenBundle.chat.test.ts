@@ -33,8 +33,9 @@ describe("chat classify", () => {
     ["scheduled sends, the Creator's", "/api/of/v2/scheduled-sends?fan_id=42", "A1", { field: "scheduledSends", accountId: "A1" }],
     ["scheduled sends, unscoped", "/api/of/v2/scheduled-sends?fan_id=42", null, null],
     ["scheduled sends, another Creator", "/api/of/v2/scheduled-sends?fan_id=42", "B", null],
-    ["saved replies lacked", "/admin/saved-replies?account_id=A1", null, { field: "savedReplies" }],
+    ["saved replies lacked", "/admin/saved-replies?account_id=A1", null, { field: "savedReplies", once: true }],
     ["sensitive words not lacked", "/admin/sensitive-words?account_id=A1", null, null],
+    ["settings not lacked", "/admin/settings/applied", "A1", null],
     ["a Creator-scoped admin read", "/admin/fans/A1/42", "A1", null],
     ["a share token", "/admin/fans/A1/42?t=x", null, null],
   ])("%s", (_n, url, aid, want) => {
@@ -70,6 +71,30 @@ describe("chat outcome", () => {
     const get = vi.fn(async () => late);
     prefetchScreen(CHAT, get);
     expect(await screenJoin(screenRead("/admin/messages/A1/42?limit=30", null)!, get)).toEqual({ kind: "miss" });
+    expect(get).toHaveBeenCalledTimes(1);
+  });
+  it("settings: only when lacked, Creator-scoped, and answered once per bundle", async () => {
+    const S: Screen = { ...CHAT, lacks: ["settings"] };
+    expect(classify("/admin/settings/applied", "A1", S)).toMatchObject({ field: "settings", accountId: "A1", once: true });
+    expect(classify("/admin/settings/applied", null, S)).toBeNull();
+    renderHook(() => useScreen(S));
+    const settings = { flags: {} };
+    const get = vi.fn(async () => ({ answers: [{ accountId: "A1", read: "settings", body: settings }] }));
+    prefetchScreen(S, get);
+    expect(await screenJoin(screenRead("/admin/settings/applied", "A1")!, get)).toEqual({ kind: "body", body: settings });
+    expect(await screenJoin(screenRead("/admin/settings/applied", "A1")!, get)).toEqual({ kind: "miss" });
+  });
+  it("a once read is served once then misses; other reads join repeatedly", async () => {
+    expect(classify("/admin/fans/A1/42", null, CHAT)).not.toHaveProperty("once");
+    renderHook(() => useScreen(CHAT));
+    const get = vi.fn(async () => BODY);
+    prefetchScreen(CHAT, get);
+    const saved = () => screenJoin(screenRead("/admin/saved-replies?account_id=A1", null)!, get);
+    const fan = () => screenJoin(screenRead("/admin/fans/A1/42", null)!, get);
+    expect(await saved()).toEqual({ kind: "body", body: FIELDS.savedReplies });
+    expect(await saved()).toEqual({ kind: "miss" });
+    expect(await fan()).toEqual({ kind: "body", body: FIELDS.fan });
+    expect(await fan()).toEqual({ kind: "body", body: FIELDS.fan });
     expect(get).toHaveBeenCalledTimes(1);
   });
 });

@@ -270,12 +270,13 @@ async def init_db() -> None:
                 conn.exec_driver_sql("PRAGMA foreign_keys=ON")
                 conn.commit()
 
+        from .models import Base
         inspector = inspect(sync_engine)
         has_alembic = "alembic_version" in inspector.get_table_names()
+        legacy = bool(set(inspector.get_table_names()) & set(Base.metadata.tables))
         added: set[tuple[str, str]] = set()
 
         if not has_alembic:
-            from .models import Base
             Base.metadata.create_all(bind=sync_engine)
             with sync_engine.begin() as conn:
                 conn.execute(text(
@@ -286,8 +287,7 @@ async def init_db() -> None:
                 conn.execute(text(
                     "INSERT INTO alembic_version (version_num) VALUES ('0001_initial')"
                 ))
-        else:
-            from .models import Base
+        if has_alembic or legacy:
             Base.metadata.create_all(bind=sync_engine)
             inspector = inspect(sync_engine)
             # alembic upgrade is never run: only additive nullable (or defaulted) columns and indexes land here; create_all skips existing tables.

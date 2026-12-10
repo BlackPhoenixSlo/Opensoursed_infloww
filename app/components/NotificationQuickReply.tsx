@@ -3,7 +3,7 @@
 import { useReducer, useRef, type FormEvent, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 
-import { EmojiPickerButton, insertAtCursor } from "@/components/chat/EmojiBar";
+import { EmojiPickerButton, insertAtCursor } from "@/components/chat/EmojiPickerButton";
 import {
   canSubmit, outcomeOf, planSubmit, QUICK_REPLY_EMPTY, quickReplyReducer, type QuickReplyOutcome, type SendEnded,
 } from "@/components/quickReply";

@@ -9,10 +9,12 @@ import { LazyMassMessageComposer } from "@/components/compose/LazyMassMessageCom
 import { useScope } from "@/contexts/ScopeContext";
 import { useCanOrFallback } from "@/hooks/useCan";
 import { useOnlineCapableIds } from "@/hooks/useOnlineSubscribers";
+import { lazyModule, useLazyModule } from "@/lib/lazyModule";
 import { MP } from "@/lib/messagesPro";
 import { cn } from "@/lib/utils";
-import { OnlineFansPanel } from "./OnlineFansPanel";
 import type { FanTab } from "./useFanTabs";
+
+const onlineFansPanelMod = lazyModule(() => import("./OnlineFansPanel"));
 
 const G = MP.fanList;
 const PANEL = MP.ours.FanListButtons.panel;
@@ -33,6 +35,7 @@ export function FanListButtons({ rowAccountIds, onOpenFan, onOpenOnlineFan }: {
   const canReadOnline = useOnlineCapableIds(accountIds).length > 0;
   const canMessageAll = creatorId && canReadOnline && canMassMessage;
   const open = canReadOnline && shown === "online";
+  const onlinePanel = useLazyModule(onlineFansPanelMod, open);
 
   useEffect(() => {
     if (!open) return;
@@ -65,8 +68,8 @@ export function FanListButtons({ rowAccountIds, onOpenFan, onOpenOnlineFan }: {
           <Users aria-hidden className={G.buttonIcon} />
           Online Fans
         </button>}
-        {open && (
-          <OnlineFansPanel
+        {open && onlinePanel && (
+          <onlinePanel.OnlineFansPanel
             className={PANEL}
             accountIds={accountIds}
             showCreator={!creatorId}

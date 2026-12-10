@@ -229,16 +229,16 @@ def case_gif_verdict_table():
     def mode(info, opener=None, on=True, tuning=None, fan=1):
         cfg = SimpleNamespace(account_id="gifmode", sticker_cfg=SimpleNamespace(enabled=on, gap_min=0.0),
                               settings=Settings.from_steps({"tuning": tuning or {}}))
-        t = SimpleNamespace(cfg=cfg, info=info, f=_fan(custom_fields=None, gather_close_at=None),
+        t = SimpleNamespace(cfg=cfg, info=info, f=_fan(custom_fields=None, gather_close_at=None, turn_counter=2),
                             c=SimpleNamespace(fan_id=fan, last_in_id="9", last_body="lol", rate=None,
                                               messages=[("in", "lol")]))
         return wc._turn_gif_mode(t, opener)[0]
     yes = info(0.9, 0.1)
-    assert mode(yes) == "allow" and mode(info(0.9, 0.9)) == "solo"
+    assert mode(yes) == "force" and mode(info(0.69, 0.9)) == "skip"
     assert mode(yes, opener=object()) == mode(yes, on=False) == mode(None) == "skip"
     assert mode(yes, tuning={"gifs_on": False}) == mode(yes, tuning={"gif_pct": 0}) == "skip"
     assert mode(ij.Info({}, None, [], "sensitive", 0.9, 0.9)) == "skip"
-    kept = sum(mode(yes, tuning={"gif_pct": 40}, fan=i) == "allow" for i in range(1000))
+    kept = sum(mode(yes, tuning={"gif_pct": 40}, fan=i) == "force" for i in range(1000))
     assert 330 < kept < 470, kept
     res = SimpleNamespace(nouls={"gif_fits": SimpleNamespace(noul=0.7), "gif_alone": SimpleNamespace(noul=0.2)})
     assert ij._gif_probs(res) == (0.7, 0.2)
@@ -248,51 +248,75 @@ def case_gif_verdict_table():
         assert ij._gif_probs(SimpleNamespace(nouls=bad)) == (None, None), bad
 
 
-def case_gif_cadence_settings():
-    assert (DEFAULTS.gif_first_by, DEFAULTS.gif_only_pct) == (7, 5)
-    s = Settings.from_steps({"tuning": {"gif_first_by": 4, "gif_only_pct": 0}})
-    assert (s.gif_first_by, s.gif_only_pct) == (4, 0)
+def case_gif_ladder_settings():
+    assert (DEFAULTS.gif_ladder, DEFAULTS.gif_only_pct) == ((0.7, 0.8, 0.9), 5)
+    s = Settings.from_steps({"tuning": {"gif_ladder": [0.4, 0.6], "gif_only_pct": 0}})
+    assert (s.gif_ladder, s.gif_only_pct) == ((0.4, 0.6), 0)
     assert Settings.from_steps({"tuning": s.to_json()}) == s
-    clamped = Settings.from_steps({"tuning": {"gif_first_by": 1, "gif_only_pct": 300}})
-    assert (clamped.gif_first_by, clamped.gif_only_pct) == (2, 100), clamped
-    assert ws.validate({"gif_first_by": 1, "gif_only_pct": 2.5}) == {
-        "gif_first_by": "must be 2 to 30", "gif_only_pct": "must be a whole number"}
-    assert ws.limits_json()["gif_first_by"] == [2, 30]
+    for bad in ([], [0.5] * 6, [1.2], [-0.1], ["x"], 0.7, None, [True], [float("nan")]):
+        assert Settings.from_steps({"tuning": {"gif_ladder": bad}}).gif_ladder == DEFAULTS.gif_ladder, bad
+        if bad is not None:
+            assert "gif_ladder" in ws.validate({"gif_ladder": bad}), bad
+    assert ws.validate({"gif_ladder": [0.4, 0.8, 0.95]}) == {}
+    assert ws.limits_json()["ladder_max"] == 5 and "gif_first_by" not in ws.limits_json()
 
 
-def case_first_gif_turn_seeding():
-    picks = [wc.first_gif_turn(i, 7) for i in range(2000)]
-    assert picks == [wc.first_gif_turn(i, 7) for i in range(2000)], "seeded by fan id"
-    assert set(picks) == set(range(2, 8)), sorted(set(picks))
-    assert {wc.first_gif_turn(i, 2) for i in range(50)} == {2}
+def case_legacy_gif_first_by():
+    s = Settings.from_steps({"tuning": {"gif_first_by": 4, "gif_only_pct": 0}})
+    assert (s.gif_ladder, s.gif_only_pct) == (DEFAULTS.gif_ladder, 0), s
+    assert ws.validate({"gif_first_by": 4}) == {} == ws.validate({"gif_first_by": "junk"})
+    assert ws.canonical_steps({"turns": 3, "tuning": {"gif_first_by": 4, "gif_pct": 50}}) == {
+        "turns": 3, "tuning": {"gif_pct": 50}}
+    assert ws.canonical_steps({"history_tail": 9, "tuning": {"gif_first_by": 4}}) == {"tuning": {"history_tail": 9}}
+    plain = {"tuning": {"gif_pct": 50}}
+    assert ws.canonical_steps(plain) is plain
 
 
-def case_forced_gif_table():
-    fid = next(i for i in range(1000) if wc.first_gif_turn(i, 7) == 4)
-    f = lambda n, sent=False, by=7, pct=5: wc.forced_gif(  # noqa: E731
-        reply_n=n, fan_id=fid, first_by=by, only_pct=pct, sent=sent)
-    assert [f(n) for n in (1, 2, 3)] == [None, None, None]
-    assert [f(n) for n in (4, 5, 6, 7)] == [("force", "first 7")] * 4, "target and every later turn until sent"
-    assert f(5, sent=True) in (None, ("force_solo", "5%"))
-    assert f(5, sent=True, pct=0) is None and f(5, sent=True, pct=100) == ("force_solo", "100%")
-    assert f(8, pct=100) == ("force", "first 7") == f(30, pct=100), "first GIF stays due until one went out"
-    assert f(8, pct=0, sent=True) is None
-    assert wc.gif_mode_when_asking("force_solo", ["name"]) == "allow"
-    assert wc.gif_mode_when_asking("force_solo", []) == "force_solo"
-    hits = sum(wc.forced_gif(reply_n=n, fan_id=fid, first_by=7, only_pct=5, sent=True) is not None
-               for n in range(8, 4008))
+def case_ladder_gif_table():
+    f = lambda sent, fits, ladder=(0.7, 0.8, 0.9), n=3, pct=0: wc.ladder_gif(  # noqa: E731
+        sent_n=sent, ladder=ladder, fits=fits, fan_id=7, reply_n=n, only_pct=pct)
+    rows = [
+        ((0, 0.69), ("skip", "#1 needs 0.70, fits 0.69")),
+        ((0, 0.7), ("force", "#1, Jev fits 0.70 ≥ 0.70")),
+        ((0, 0.91), ("force", "#1, Jev fits 0.91 ≥ 0.70")),
+        ((1, 0.78), ("skip", "#2 needs 0.80, fits 0.78")),
+        ((1, 0.83), ("force", "#2, Jev fits 0.83 ≥ 0.80")),
+        ((2, 0.89), ("skip", "#3 needs 0.90, fits 0.89")),
+        ((2, 0.95), ("force", "#3, Jev fits 0.95 ≥ 0.90")),
+        ((3, 0.99), ("skip", "ladder done, 3 sent")),
+        ((0, None), ("skip", "no Jev")),
+        ((0, 0.45, (0.4,)), ("force", "#1, Jev fits 0.45 ≥ 0.40")),
+        ((1, 0.99, (0.4,)), ("skip", "ladder done, 1 sent")),
+    ]
+    for args, want in rows:
+        assert f(*args) == want, (args, f(*args))
+    assert f(0, 0.99, pct=100) == ("force", "#1, Jev fits 0.99 ≥ 0.70"), "first GIF never alone"
+    assert f(1, 0.99, pct=100)[0] == "force_solo"
+    hits = sum(wc.ladder_gif(sent_n=1, ladder=(0.1, 0.1), fits=0.9, fan_id=7, reply_n=n, only_pct=5)[0]
+               == "force_solo" for n in range(2, 4002))
     assert 120 < hits < 290, hits
-    assert all(wc.forced_gif(reply_n=n, fan_id=fid, first_by=7, only_pct=5, sent=True)
-               == wc.forced_gif(reply_n=n, fan_id=fid, first_by=7, only_pct=5, sent=True) for n in range(8, 200))
+    assert wc.gif_mode_when_asking("force_solo", ["name"]) == "force"
+    assert wc.gif_mode_when_asking("solo", ["name"]) == "allow"
+    assert wc.gif_mode_when_asking("force_solo", []) == "force_solo"
 
 
-def _gif_turn(*, fan_in="haha ok", kind="standard", rate=None, turns=3, sent=False, fid=1, tuning=None,
-              enabled=True, fits=None):
+def case_gif_count():
+    from automations.fan_state import put_fan_state
+    f = _fan(custom_fields=None)
+    assert wc.gif_count(f) == 0 and wc.gif_count(None) == 0
+    put_fan_state(f, wc.GIF_KEY, {"sent_at": "2026-12-09T00:00:00"})
+    assert wc.gif_count(f) == 1, "old state: sent_at only"
+    put_fan_state(f, wc.GIF_KEY, {"sent_at": "2026-12-09T00:00:00", "n": 2})
+    assert wc.gif_count(f) == 2
+
+
+def _gif_turn(*, fan_in="haha ok", kind="standard", rate=None, turns=3, sent=0, fid=1, tuning=None,
+              enabled=True, fits=0.95):
     from automations import _info_jev as ij
     from automations.fan_state import put_fan_state
     f = _fan(custom_fields=None, gather_close_at=None, turn_counter=turns)
     if sent:
-        put_fan_state(f, wc.GIF_KEY, {"sent_at": "2026-12-09T00:00:00"})
+        put_fan_state(f, wc.GIF_KEY, {"sent_at": "2026-12-09T00:00:00", "n": sent})
     cfg = SimpleNamespace(account_id="gifcad", sticker_cfg=SimpleNamespace(enabled=enabled, gap_min=0.0),
                           settings=Settings.from_steps({"tuning": tuning or {}}))
     return SimpleNamespace(cfg=cfg, info=ij.Info({}, None, [], kind, fits, None), f=f,
@@ -301,10 +325,10 @@ def _gif_turn(*, fan_in="haha ok", kind="standard", rate=None, turns=3, sent=Fal
 
 
 def case_gif_eligibility_table():
-    fid = next(i for i in range(1000) if wc.first_gif_turn(i, 7) == 3)
+    fid = 1
     rows = [
         ({}, None, "force"),
-        ({"turns": 1}, None, "skip"),
+        ({"turns": 0}, None, "force"),
         ({"fan_in": "this is a scam, i want a refund"}, None, "skip"),
         ({"fan_in": "ur making me so horny rn"}, None, "skip"),
         ({"kind": "sensitive"}, None, "skip"),
@@ -312,19 +336,22 @@ def case_gif_eligibility_table():
         ({}, object(), "skip"),
         ({"tuning": {"gifs_on": False}}, None, "skip"),
         ({"enabled": False}, None, "skip"),
-        ({"sent": True, "tuning": {"gif_only_pct": 0}}, None, "skip"),
-        ({"sent": True, "tuning": {"gif_only_pct": 100}}, None, "force_solo"),
-        ({"sent": True, "tuning": {"gif_only_pct": 100}, "fan_in": "wtf"}, None, "skip"),
-        ({"turns": 8, "tuning": {"gif_first_by": 9}}, None, "force"),
-        ({"turns": 7}, None, "force"),
-        ({"sent": True, "tuning": {"gif_only_pct": 100}, "fan_in": "what do u do for fun?"}, None, "skip"),
-        ({"fits": 0.9, "kind": "sensitive"}, None, "skip"),
-        ({"fits": 0.9, "rate": "chat"}, None, "allow"),
+        ({"fits": None}, None, "skip"),
+        ({"fits": 0.6}, None, "skip"),
+        ({"sent": 1, "tuning": {"gif_only_pct": 0}}, None, "force"),
+        ({"sent": 1, "fits": 0.79}, None, "skip"),
+        ({"sent": 1, "tuning": {"gif_only_pct": 100}}, None, "force_solo"),
+        ({"sent": 1, "tuning": {"gif_only_pct": 100}, "fan_in": "wtf"}, None, "skip"),
+        ({"sent": 1, "tuning": {"gif_only_pct": 100}, "fan_in": "what do u do for fun?"}, None, "force"),
+        ({"sent": 3}, None, "skip"),
+        ({"sent": 3, "tuning": {"gif_ladder": [0.5] * 4}}, None, "force"),
+        ({"fits": 0.45, "tuning": {"gif_ladder": [0.4]}}, None, "force"),
     ]
     for kw, opener, want in rows:
         got = wc._turn_gif_mode(_gif_turn(fid=fid, **kw), opener)
         assert got[0] == want, (kw, got)
-    assert wc._turn_gif_mode(_gif_turn(fid=fid), None) == ("force", "first 7")
+    assert wc._turn_gif_mode(_gif_turn(fid=fid), None) == ("force", "#1, Jev fits 0.95 ≥ 0.70")
+    assert wc._turn_gif_mode(_gif_turn(fid=fid, kind="sensitive"), None) == ("skip", "sensitive")
     from automations import wcfi_bot
     from automations.fan_state import put_fan_state
     for rated_at, want in ((None, "skip"), ("2026-12-09T00:00:00", "force")):

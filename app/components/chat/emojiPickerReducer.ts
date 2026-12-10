@@ -1,7 +1,6 @@
 import { ALL_ENTRIES, CATEGORIES } from "./emojiData";
 
 export interface PickerState {
-  open: boolean;
   tab: string;
   search: string;
   recents: string[];
@@ -9,15 +8,12 @@ export interface PickerState {
 }
 
 export type PickerAction =
-  | { type: "toggled" }
-  | { type: "closed" }
   | { type: "opened"; recents: string[]; favourites: string[] }
   | { type: "recentsRefreshed"; recents: string[] }
   | { type: "tabSet"; tab: string }
   | { type: "searchSet"; search: string };
 
 export const initialPickerState: PickerState = {
-  open: false,
   tab: CATEGORIES[0].id,
   search: "",
   recents: [],
@@ -26,10 +22,6 @@ export const initialPickerState: PickerState = {
 
 export function emojiPickerReducer(state: PickerState, action: PickerAction): PickerState {
   switch (action.type) {
-    case "toggled":
-      return { ...state, open: !state.open };
-    case "closed":
-      return { ...state, open: false };
     case "opened": {
       const { recents, favourites } = action;
       return { ...state, recents, favourites, search: "", tab: favourites.length ? "favourites" : state.tab };

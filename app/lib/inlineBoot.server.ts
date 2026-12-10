@@ -1,5 +1,5 @@
 import type { InlineAnswer, InlineData } from "@/lib/inlineBoot";
-import { BOOTED, inlineKey } from "@/lib/inlineBoot";
+import { inlineKey, isBootedPath } from "@/lib/inlineBoot";
 import { bundlePath } from "@/lib/screenKey";
 import { bootScreen, type CookieRead } from "@/lib/screenEntry";
 
@@ -8,11 +8,26 @@ export const INLINE_TIMEOUT_MS = 2_500;
 export function inlinePaths(pathAndSearch: string | null, cookie: CookieRead): string[] {
   if (!pathAndSearch) return [];
   const { pathname } = new URL(pathAndSearch, "http://x");
-  if (!BOOTED.has(pathname)) return [];
+  if (!isBootedPath(pathname)) return [];
   if (process.env.OI_CELL_MAP) return ["/auth/me", "/chatter/me"].map(inlineKey);
   const s = bootScreen(pathAndSearch, cookie);
-  return ["/auth/me", "/chatter/me", ...(pathname === "/" ? ["/admin/settings/applied"] : []), ...(s ? [bundlePath(s)] : [])]
-    .map(inlineKey);
+  if (pathname === "/") {
+    return ["/auth/me", "/chatter/me", "/admin/settings/applied", ...(s ? [bundlePath(s)] : [])].map(inlineKey);
+  }
+  if (pathname === "/messages-pro") {
+    return [
+      "/auth/me",
+      "/chatter/me",
+      "/admin/accounts",
+      "/admin/settings/applied",
+      "/admin/accounts/roster-counts",
+      ...(s ? ["/admin/chats/recent?limit=25", bundlePath(s)] : []),
+    ].map(inlineKey);
+  }
+  if (s?.kind === "chat") {
+    return ["/auth/me", "/chatter/me", "/admin/accounts", "/admin/settings/applied", bundlePath(s)].map(inlineKey);
+  }
+  return ["/auth/me", "/chatter/me"].map(inlineKey);
 }
 
 export function startInline(paths: string[], cookie: string | null, relayUrl: string): InlineData | null {

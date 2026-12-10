@@ -1,6 +1,7 @@
 "use client";
 
 
+import { useFalseEmptyTripwire } from "@/hooks/useVisibleWait";
 import { MP } from "@/lib/messagesPro";
 import { cn } from "@/lib/utils";
 
@@ -8,7 +9,10 @@ const G = MP.fanList;
 
 const SKELETON_ROWS = 6;
 
-export function FanListEmpty({ text = "No conversations found" }: { text?: string } = {}) {
+const NO_CHATS = "No conversations found";
+
+export function FanListEmpty({ text = NO_CHATS, owner }: { text?: string; owner?: string } = {}) {
+  useFalseEmptyTripwire(text === NO_CHATS ? owner : undefined);
   return <div className={cn(G.empty, "text-fg-dim")}>{text}</div>;
 }
 

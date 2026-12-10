@@ -1299,11 +1299,13 @@ async def _close_streams_on_term() -> None:
     import signal
     import events
     import automation_executor
+    import relay_events
     prev = signal.getsignal(signal.SIGTERM)
     if not callable(prev):
         return
 
     def _on_term(sig, frame):
+        relay_events.mark_term()
         events.close_streams()
         automation_executor.stop_claiming()
         prev(sig, frame)
@@ -1621,6 +1623,18 @@ async def _promo_fence_notices() -> None:
         await promo_create_guard.duplicate_notices()
     except Exception:
         log.exception("promo fence notices failed")
+
+
+@app.on_event("startup")
+async def _record_relay_boot() -> None:
+    import relay_events
+    relay_events.start("boot")
+
+
+@app.on_event("shutdown")
+async def _record_relay_stop() -> None:
+    import relay_events
+    await relay_events.record_stop()
 
 
 @app.on_event("shutdown")
@@ -3067,12 +3081,15 @@ async def list_chats(
             relay_cache.invalidate("roster_count", aid)
         held = chat_window.held_window(aid) if is_badge_window else None
         if held is not None and held is resp and held is not held_before and unread_total.ENABLED:
-            try:
-                me = getattr(await asyncio.to_thread(_get_client), "user_id", None)
-                if me is not None:
-                    await accounts_admin_api.fold_held_roster_window(aid, str(me))
-            except Exception:
-                log.warning("list_chats: fresh page-0 window not folded for %s", aid, exc_info=True)
+            async def _fold() -> None:
+                try:
+                    me = getattr(await asyncio.to_thread(_get_client), "user_id", None)
+                    if me is not None:
+                        await accounts_admin_api.fold_held_roster_window(aid, str(me))
+                except Exception:
+                    log.warning("list_chats: fresh page-0 window not folded for %s", aid, exc_info=True)
+            rows_out, _ = await asyncio.gather(_chat_rows_out(aid, resp), _fold())
+            return rows_out
         return await _chat_rows_out(aid, resp)
 
 
@@ -3105,13 +3122,19 @@ async def _annotate_chat_rows(aid: str, resp: dict[str, Any]) -> dict[str, Any]:
     registry: set[int] = set()
     owed: set[int] = set()
     renew_off: set[int] = set()
+    identities: dict[int, dict[str, Any]] = {}
     if ids:
         from automations._common import load_of_restricted_ids
         from automations._customs import owed_fan_ids
         from automations.lifecycle_messages import renew_off_fan_ids
-        registry = await load_of_restricted_ids(aid)
-        owed = await owed_fan_ids(aid) & ids
-        renew_off = await renew_off_fan_ids(aid, ids, datetime.utcnow())
+        from fans import load_fan_identities
+        registry, owed_all, renew_off, identities = await asyncio.gather(
+            load_of_restricted_ids(aid),
+            owed_fan_ids(aid),
+            renew_off_fan_ids(aid, ids, datetime.utcnow()),
+            load_fan_identities(aid, ids),
+        )
+        owed = owed_all & ids
     out_rows = []
     stamped = False
     for ch in resp.get(rows_key) or []:
@@ -3120,7 +3143,14 @@ async def _annotate_chat_rows(aid: str, resp: dict[str, Any]) -> dict[str, Any]:
             fid = int(wu.get("id"))
         except (TypeError, ValueError):
             fid = None
-        stamp = {}
+        stamp: dict[str, Any] = {}
+        if fid is not None and (ident := identities.get(fid)) is not None and (ident["name"] or ident["username"]):
+            for k in ("name", "username", "avatar"):
+                if ident[k]:
+                    stamp[k] = ident[k]
+            if ident["customNickname"] is not None:
+                stamp["customNickname"] = ident["customNickname"]
+            stamp["localEnriched"] = True
         if fid in registry:
             stamp["isRestricted"] = True
         if unread_total_decide.excluded_from_badges(wu.get("id"), ch, registry):

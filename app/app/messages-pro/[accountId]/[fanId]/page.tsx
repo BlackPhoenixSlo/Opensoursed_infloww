@@ -3,9 +3,13 @@
 
 import { use, useMemo } from "react";
 
+import * as chatSurfaceModule from "@/components/chat/ChatSurface";
+import { primeChatSurface } from "@/components/chat/LazyChatSurface";
 import { MessagesPro } from "@/components/chat/MessagesPro";
 import { ModelGroupProvider } from "@/contexts/ModelGroupContext";
 import { fanIdFromParam } from "@/lib/fanId";
+
+primeChatSurface(chatSurfaceModule);
 
 export default function DeepLinkPage({
   params,

@@ -23,7 +23,7 @@ import { currencySign, fmtPrice, minorDigits, money } from "@/lib/format";
 import { relay, SALARY_FREQUENCIES, type OFChatItem } from "@/lib/relay";
 import { proxyImage } from "@/lib/mediaUrl";
 import { type FanId } from "@/lib/fanId";
-import { MP } from "@/lib/messagesPro";
+import { MP, PINNED_INSIGHTS } from "@/lib/messagesPro";
 import { extraTitle } from "@/lib/openinflowwwwExtras";
 import { useReorder } from "@/hooks/useReorder";
 import { useOutsideClose } from "@/components/ui/Menu";
@@ -54,6 +54,7 @@ import {
 export function FanDrawer({
   open, onClose, accountId, fanId, chat, name,
   pinned = false,
+  defer = false,
   onComposeWith,
   focusNotesRequest,
   focusNicknameRequest,
@@ -65,17 +66,18 @@ export function FanDrawer({
   chat: OFChatItem;
   name?: string;
   pinned?: boolean;
+  defer?: boolean;
   onComposeWith?: (t: PickedTemplate) => void;
   focusNotesRequest?: number;
   focusNicknameRequest?: number;
 }) {
   const { data: fan, isLoading, update } = useFan(accountId, fanId);
   const accountLabel = useAccountLabel(accountId);
-  const ofUserQ = useOFUser(accountId, fanId);
+  const ofUserQ = useOFUser(accountId, fanId, open && !defer);
   const cachedProfile = useCachedOFUser(accountId, fanId);
   const profile = ofUserQ.isSuccess ? ofUserQ.data ?? null : cachedProfile ?? undefined;
   const lastPurchaseAccountIds = useMemo(() => [accountId], [accountId]);
-  const activity = useFanActivity(lastPurchaseAccountIds);
+  const activity = useFanActivity(lastPurchaseAccountIds, !defer);
   const recentSpend = activity.recentSpend.get(`${accountId}:${fanId}`) ?? 0;
   const [salesLimit, setSalesLimit] = useState(PPV_WINDOW);
   const ppvHistoryQ = useFanPpvHistory(accountId, fanId, salesLimit);
@@ -83,7 +85,7 @@ export function FanDrawer({
   const chatMediaQ = useFanChatMedia(accountId, fanId, {
     purchased: true,
     limit: 20,
-    enabled: open && (ppvHistoryQ.data?.items.length ?? 0) > 0,
+    enabled: open && !defer && (ppvHistoryQ.data?.items.length ?? 0) > 0,
   });
   const purchasedPages = chatMediaQ.isPlaceholderData ? undefined : chatMediaQ.data?.pages;
 
@@ -91,7 +93,7 @@ export function FanDrawer({
   const allMediaQ = useFanChatMedia(accountId, fanId, {
     purchased: false,
     limit: 20,
-    enabled: open,
+    enabled: open && !defer,
   });
   const allPages = allMediaQ.isPlaceholderData ? undefined : allMediaQ.data?.pages;
   const allMedia = useMemo(() => allPages?.flatMap((p) => p.list) ?? [], [allPages]);
@@ -234,7 +236,7 @@ export function FanDrawer({
     canMedia, mediaFailed, settled: !!allPages, stats, recent,
   });
   const priceRangeCurrency = !canMedia || mediaFailed ? recent?.currency ?? null : currency;
-  const chartLoading = (canMedia && allMediaQ.isLoading) || ppvHistoryQ.isLoading;
+  const chartLoading = defer || (canMedia && allMediaQ.isLoading) || ppvHistoryQ.isLoading;
   const olderPage = () => {
     if (canMedia && allHasMore && !allFetching) void allNextPage({ cancelRefetch: false });
   };
@@ -707,7 +709,7 @@ export function FanDrawer({
       data-mp-pane={pinned ? "insights" : undefined}
       className={
         pinned
-          ? cn(MP.panes.insights, "hidden lg:flex shrink-0 bg-[var(--inf-insights,var(--color-panel))] border-[var(--inf-rule,var(--color-border))] flex-col h-full")
+          ? cn(MP.panes.insights, PINNED_INSIGHTS)
           : cn(MP.ours.FanDrawer.slideOver, MP.ours.FanDrawer.pullFill, "sheet-right bg-[var(--inf-insights,var(--color-panel))] border-[var(--inf-rule,var(--color-border))] shadow-2xl pointer-events-auto flex flex-col after:bg-[var(--inf-insights,var(--color-panel))]")
       }
     >

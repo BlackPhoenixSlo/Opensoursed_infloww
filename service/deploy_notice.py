@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import time
+from datetime import datetime, timezone
 from ipaddress import ip_address
 
 from starlette.requests import Request
@@ -49,4 +50,8 @@ async def deploy_notice_hook(request: Request, call_next) -> Response:
         return JSONResponse({"detail": "in_s must be a number"}, status_code=422)
     if not 0 <= in_s <= 3600:
         return JSONResponse({"detail": "in_s must be 0..3600"}, status_code=422)
-    return JSONResponse(announce(in_s))
+    notice = announce(in_s)
+    import relay_events
+    utc = lambda ts: datetime.fromtimestamp(ts, timezone.utc).replace(tzinfo=None)
+    await relay_events.record("notice", at=utc(notice["set_at"]), deadline_at=utc(notice["deadline_ts"]))
+    return JSONResponse(notice)

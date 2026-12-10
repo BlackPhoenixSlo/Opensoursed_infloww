@@ -207,6 +207,7 @@ services:
       PROXY_MOVES_PER_HOUR: "${PROXY_MOVES_PER_HOUR:-}"
       PROXY_MOVES_PER_DAY: "${PROXY_MOVES_PER_DAY:-}"
       PROXY_AVOID_RECENT_BAD_S: "${PROXY_AVOID_RECENT_BAD_S:-}"
+      PERF_CAPTURE_OFF: "${PERF_CAPTURE_OFF:-}"
       # Keep running's Host fence (ADR-0041): this box's id, UNIQUE per box (never shared by
       # a failover pair). Ticking Keep running stamps it; only the box whose id matches makes
       # automatic promo creates. Unset = none here (test, shadow, demo and copied stacks).

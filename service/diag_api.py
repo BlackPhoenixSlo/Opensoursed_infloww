@@ -333,6 +333,7 @@ class _PerfLogIngestBody(BaseModel):
     parentTabId: str | None = None
     employeeId: int | None = None
     accountId: str | None = None
+    actor: str | None = None
     events: list[_PerfLogEventBody]
 
 
@@ -341,15 +342,19 @@ async def admin_perflog_ingest(request: Request, body: _PerfLogIngestBody = Body
     """Persist a batch of client-side perf events, meta cut to the
     `perf_kinds.json` allowlist (unregistered kind: row kept, meta `{}`); an event whose ids or names are not the shapes
     app/lib/perfLog.ts builds is dropped. A failed write answers 503. Sent via
-    `fetch(..., keepalive: true, referrerPolicy: "no-referrer")`; the client ignores the answer.
+    `fetch(..., referrerPolicy: "no-referrer")` (keepalive when the chunk fits the 64 KiB budget); 429/5xx re-queues, other 4xx drops.
 
-    Rows carry the session's own employee (`owned_attribution`) and, per
-    event, `meta.accountId` when the actor may see that Creator."""
+    Rows carry the session's own employee (`owned_attribution`), the signed-in
+    chatter's id (NULL for owner sessions) and, per event, `meta.accountId` when
+    the actor may see that Creator. `PERF_CAPTURE_OFF` set: nothing stored, answers ok.
+    `actor` is who was signed in when the events were emitted (`user:<id>`/`chatter:<id>`): a batch whose
+    actor is not the session's is dropped, so a sign-in change before the flush never files it under the
+    next chatter; no actor (old client, identity not yet known) takes the session's chatter."""
     from chatters import current_actor
     from db.engine import get_session
     from db.models import PerfEventRow
 
-    if not body.events:
+    if not body.events or os.environ.get("PERF_CAPTURE_OFF", "").strip().lower() in ("1", "true", "yes", "on"):
         return {"ok": True, "inserted": 0}
     events = body.events[:_PERFLOG_BATCH_MAX]
 
@@ -358,7 +363,10 @@ async def admin_perflog_ingest(request: Request, body: _PerfLogIngestBody = Body
         account_id, employee_id = await owned_attribution(
             body.accountId or h_account, body.employeeId if body.employeeId is not None else h_employee)
         actor = current_actor()
+        if body.actor is not None and body.actor != (f"{actor.kind}:{actor.id}" if actor is not None else None):
+            return {"ok": True, "inserted": 0}
         visible = frozenset(actor.account_ids) if actor is not None else frozenset()
+        chatter_id = actor.id if actor is not None and actor.kind == "chatter" else None
         parent = body.parentTabId if body.parentTabId and _PERFLOG_TAB_ID.fullmatch(body.parentTabId) else None
         inserted = 0
         async with get_session() as s:
@@ -379,6 +387,7 @@ async def admin_perflog_ingest(request: Request, body: _PerfLogIngestBody = Body
                     phase=e.phase,
                     client_ts_ms=int(e.ts),
                     employee_id=employee_id,
+                    chatter_id=chatter_id,
                     account_id=event_account[:64] if event_account else None,
                     meta_json=perflog_meta_json(e.kind, e.meta or {}, visible)
                     if e.meta is not None or e.kind not in _PERF_KINDS["kinds"] else None,

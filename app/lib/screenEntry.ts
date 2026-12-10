@@ -1,13 +1,32 @@
-import type { Screen } from "@/lib/screenKey";
+import { fanIdFromParam } from "@/lib/fanId";
+import { CHAT_LACKS, type Screen } from "@/lib/screenKey";
 
 const SCOPE_COOKIE = "chatterly_scope";
 const YEAR_S = 365 * 24 * 3600;
 
 export type CookieRead = (name: string) => string | undefined;
 
+export function parseChatDeepLinkPath(pathname: string): { accountId: string; fanId: string } | null {
+  const [lead, route, account, fan, ...rest] = pathname.split("/");
+  if (lead !== "" || route !== "messages-pro" || !account || account === "focus" || rest.length) return null;
+  const fanId = fanIdFromParam(fan);
+  if (fanId == null) return null;
+  try {
+    return { accountId: decodeURIComponent(account), fanId: String(fanId) };
+  } catch {
+    return null;
+  }
+}
+
 export function bootScreen(pathAndSearch: string, cookie: CookieRead): Screen | null {
   const u = new URL(pathAndSearch, "http://x");
-  if (u.pathname === "/messages-pro") return cookie(SCOPE_COOKIE) === "model" ? null : { kind: "inbox", cursor: 0 };
+  if (u.pathname === "/messages-pro") {
+    return cookie(SCOPE_COOKIE) === "model" || u.searchParams.has("account") ? null : { kind: "inbox", cursor: 0 };
+  }
+  if (!u.searchParams.has("t")) {
+    const chat = parseChatDeepLinkPath(u.pathname);
+    if (chat) return { kind: "chat", accountId: chat.accountId, fanId: chat.fanId, lacks: [...CHAT_LACKS] };
+  }
   return null;
 }
 

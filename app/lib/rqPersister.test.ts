@@ -3,7 +3,7 @@ import { QueryClient } from "@tanstack/react-query";
 import type { PersistedClient } from "@tanstack/react-query-persist-client";
 
 import {
-  clearPersistedCache, createIdbPersister, flushPersistedCache, persistQueryClientLazily,
+  clearPersistedCache, createIdbPersister, flushPersistedCache, HAS_CACHE_KEY, persistQueryClientLazily,
 } from "@/lib/rqPersister";
 
 const data = new Map<string, unknown>();
@@ -51,7 +51,7 @@ const snapshot = (n: number): PersistedClient => ({
 
 beforeAll(() => { stubIndexedDB(); vi.useFakeTimers(); });
 afterAll(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
-beforeEach(() => { data.clear(); puts.length = 0; });
+beforeEach(() => { data.clear(); puts.length = 0; window.localStorage.removeItem(HAS_CACHE_KEY); });
 
 const savedKeys = () =>
   (JSON.parse(puts.at(-1) as string) as PersistedClient).clientState.queries.map((q) => q.queryKey[0]);
@@ -122,10 +122,24 @@ describe("rqPersister", () => {
 
   it("restores the snapshot it wrote, and nothing once removed", async () => {
     const p = createIdbPersister();
+    const marker = () => window.localStorage.getItem(HAS_CACHE_KEY);
+    expect(await p.restoreClient()).toBeUndefined();
+    expect(marker()).toBe("0");
     await p.persistClient(snapshot(3));
+    expect(marker()).toBeNull();
 
     expect(await p.restoreClient()).toEqual(snapshot(3));
     await p.removeClient();
+    expect(marker()).toBe("0");
     expect(await p.restoreClient()).toBeUndefined();
+  });
+
+  it("a known-empty marker skips the IndexedDB read; an absent one still restores", async () => {
+    const p = createIdbPersister();
+    data.set("cache", JSON.stringify(snapshot(4)));
+    window.localStorage.setItem(HAS_CACHE_KEY, "0");
+    expect(await p.restoreClient()).toBeUndefined();
+    window.localStorage.removeItem(HAS_CACHE_KEY);
+    expect(await p.restoreClient()).toEqual(snapshot(4));
   });
 });

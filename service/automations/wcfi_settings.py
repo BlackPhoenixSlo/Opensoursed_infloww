@@ -49,20 +49,21 @@ BOT_RATED_LINES = ("hahah ok im a bot 🤖", "u already got rated tho",
                    "send me one with ur face AND ur dick in it and ill rate the whole package 😏")
 BOT_OPENER_PCT = 0
 WELCOME_LINE = "Hey bb thanks for the sub, what brought you here?? 😄"
-GIF_FIRST_BY = 7
+GIF_LADDER = (0.7, 0.8, 0.9)
+LADDER_MAX = 5
 GIF_ONLY_PCT = 5
 
 LIMITS: dict[str, tuple[float, float]] = {
     "max_turns": (1, 60), "reply_temperature": (0.0, 1.5), "reply_max_chars": (100, 1000),
     "history_tail": (1, 40), "read_wpm": (60, 1000),
     "rate_after_exchanges": (1, 10), "rate_discount_pct": (10, 90), "bot_opener_pct": (0, 100),
-    "gif_first_by": (2, 30), "gif_only_pct": (0, 100),
+    "gif_only_pct": (0, 100),
 }
 VARIANTS_MAX = 8
 TEXT_MAX = 300
 THINK_MAX_S = 60.0
 _INTS = ("max_turns", "reply_max_chars", "history_tail", "read_wpm", "rate_after_exchanges",
-         "rate_discount_pct", "bot_opener_pct", "gif_first_by", "gif_only_pct")
+         "rate_discount_pct", "bot_opener_pct", "gif_only_pct")
 _LISTS = ("style_variants", "breather_variants", "bot_opener_lines", "bot_rated_lines")
 _EMPTY_OK = ("bot_rated_lines",)
 _LINES = ("rate_ask_line", "rate_discount_caption", "rate_unclear_line", "welcome_line")
@@ -70,7 +71,8 @@ _SWITCHES = ("pace_on", "gifs_on", "emojis_on", "rate_pic")
 _PCTS = ("gif_pct", "emoji_pct")
 KEYS = ("max_turns", "questions", *_LISTS, "reply_temperature", "reply_max_chars", "history_tail",
         "read_wpm", "think_s", *_SWITCHES, *_PCTS, "rate_after_exchanges", "rate_discount_pct", *_LINES,
-        "bot_opener_pct", "gif_first_by", "gif_only_pct")
+        "bot_opener_pct", "gif_ladder", "gif_only_pct")
+_LEGACY = ("gif_first_by",)
 DEFAULT_THINK = tuple(wp.THINK_S[k] for k in wp.KINDS)
 
 
@@ -98,7 +100,7 @@ class Settings:
     think_s: tuple[tuple[float, float], ...] = DEFAULT_THINK
     gifs_on: bool = True
     gif_pct: int | None = None
-    gif_first_by: int = GIF_FIRST_BY
+    gif_ladder: tuple[float, ...] = GIF_LADDER
     gif_only_pct: int = GIF_ONLY_PCT
     emojis_on: bool = True
     emoji_pct: int | None = None
@@ -164,6 +166,8 @@ class Settings:
         for k in _LINES:
             if _text_ok(raw.get(k)):
                 kw[k] = raw[k].strip()
+        if _ladder_ok(raw.get("gif_ladder")):
+            kw["gif_ladder"] = tuple(float(x) for x in raw["gif_ladder"])
         think = raw.get("think_s")
         if isinstance(think, dict):
             kw["think_s"] = tuple(_think_pair(think.get(k), d) for k, d in zip(wp.KINDS, DEFAULT_THINK))
@@ -177,7 +181,7 @@ class Settings:
                 "history_tail": self.history_tail, "pace_on": self.pace_on, "read_wpm": self.read_wpm,
                 "think_s": {k: list(v) for k, v in self.think.items()},
                 "gifs_on": self.gifs_on, "gif_pct": self.gif_pct,
-                "gif_first_by": self.gif_first_by, "gif_only_pct": self.gif_only_pct,
+                "gif_ladder": list(self.gif_ladder), "gif_only_pct": self.gif_only_pct,
                 "emojis_on": self.emojis_on, "emoji_pct": self.emoji_pct, "rate_pic": self.rate_pic,
                 "rate_after_exchanges": self.rate_after_exchanges, "rate_discount_pct": self.rate_discount_pct,
                 "rate_ask_line": self.rate_ask_line, "rate_discount_caption": self.rate_discount_caption,
@@ -187,10 +191,13 @@ class Settings:
 
 
 def canonical_steps(steps: dict) -> dict:
-    if "history_tail" not in steps:
-        return steps
     tuning = steps.get("tuning")
-    tuning = tuning if isinstance(tuning, dict) else {}
+    legacy = isinstance(tuning, dict) and any(k in tuning for k in _LEGACY)
+    if "history_tail" not in steps and not legacy:
+        return steps
+    tuning = {k: v for k, v in tuning.items() if k not in _LEGACY} if isinstance(tuning, dict) else {}
+    if "history_tail" not in steps:
+        return {**steps, "tuning": tuning}
     return {**{k: v for k, v in steps.items() if k != "history_tail"},
             "tuning": {**tuning, "history_tail": Settings.from_steps(steps).history_tail}}
 
@@ -202,6 +209,11 @@ def _number(v: Any, *, integer: bool) -> bool:
     if isinstance(v, int):
         return not isinstance(v, bool)
     return isinstance(v, float) and math.isfinite(v) and (not integer or v.is_integer())
+
+
+def _ladder_ok(v: Any) -> bool:
+    return (isinstance(v, list) and 1 <= len(v) <= LADDER_MAX
+            and all(_number(x, integer=False) and 0 <= x <= 1 for x in v))
 
 
 def _pct_ok(v: Any) -> bool:
@@ -254,7 +266,7 @@ def validate(tuning: Any) -> dict[str, str]:
         return {"tuning": "must be an object"}
     errors: dict[str, str] = {}
     for k in tuning:
-        if k not in KEYS:
+        if k not in KEYS and k not in _LEGACY:
             errors[str(k)] = "unknown setting"
     for k in (*_INTS, "reply_temperature"):
         if k not in tuning:
@@ -289,6 +301,8 @@ def validate(tuning: Any) -> dict[str, str]:
             errors[k] = f"1 to {TEXT_MAX} characters"
     if "think_s" in tuning:
         errors.update(_think_errors(tuning["think_s"]))
+    if "gif_ladder" in tuning and not _ladder_ok(tuning["gif_ladder"]):
+        errors["gif_ladder"] = f"needs 1 to {LADDER_MAX} numbers, each 0 to 1"
     return errors
 
 
@@ -342,4 +356,5 @@ def error_detail(errors: dict[str, str]) -> dict[str, Any]:
 
 def limits_json() -> dict[str, Any]:
     return {**{k: list(v) for k, v in LIMITS.items()}, "variants_max": VARIANTS_MAX, "text_max": TEXT_MAX,
-            "think_max": THINK_MAX_S, "kinds": list(wp.KINDS)}
+            "think_max": THINK_MAX_S, "kinds": list(wp.KINDS),
+            "ladder_max": LADDER_MAX}

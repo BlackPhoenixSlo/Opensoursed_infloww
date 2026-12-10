@@ -9,12 +9,19 @@ const jar = (entry?: string, scope?: string) => (n: string) =>
 const STALE_ENTRY = JSON.stringify({ tz: "Asia/Tokyo", weekStart: "sunday", grid: true });
 const DASH_ONLY = ["/auth/me", "/chatter/me", "/admin/settings/applied"];
 
+const INBOX_LOCAL = ["/auth/me", "/chatter/me", "/admin/accounts", "/admin/settings/applied", "/admin/accounts/roster-counts"];
+
 describe("inlinePaths: what the browser would fetch first, per document", () => {
   it.each<[string, string | null, string | undefined, string[]]>([
     ["no tag (not a document load): none", null, undefined, []],
     ["another page: none", "/creators", undefined, []],
-    ["Messages Pro: the probes and the inbox bundle", "/messages-pro", undefined,
-      ["/auth/me", "/chatter/me", "/admin/screens/inbox?cursor=0"]],
+    ["Messages Pro: the probes, local seed/roster and the inbox bundle", "/messages-pro", undefined,
+      [...INBOX_LOCAL, "/admin/chats/recent?limit=25", "/admin/screens/inbox?cursor=0"]],
+    ["Chat deep link: probes, accounts, settings and the chat bundle, never an OF read", "/messages-pro/193/604", undefined,
+      ["/auth/me", "/chatter/me", "/admin/accounts", "/admin/settings/applied",
+        "/admin/screens/chat?account=193&fan=604&lacks=savedReplies%2CsensitiveWords%2Csettings"]],
+    ["Chat deep link with share token: probes only", "/messages-pro/193/604?t=tok", undefined,
+      ["/auth/me", "/chatter/me"]],
     ["Dashboard, no cookie: no bundle", "/", undefined, DASH_ONLY],
     ["Dashboard, a stale grid:true entry: no bundle", "/?window=month", STALE_ENTRY, DASH_ONLY],
     ["Dashboard, a junk entry: no bundle, no throw", "/", "{oops", DASH_ONLY],
@@ -22,7 +29,7 @@ describe("inlinePaths: what the browser would fetch first, per document", () => 
     expect(inlinePaths(path, jar(entry))).toEqual(want);
   });
 
-  it.each(["/messages-pro", "/"])("cell mode %s: control's two probes only, never a bundle", (path) => {
+  it.each(["/messages-pro", "/messages-pro/193/604", "/"])("cell mode %s: control's two probes only, never a bundle", (path) => {
     vi.stubEnv("OI_CELL_MAP", "/cells/placement.json");
     try {
       expect(inlinePaths(path, jar(undefined, "all"))).toEqual(["/auth/me", "/chatter/me"]);
@@ -31,9 +38,11 @@ describe("inlinePaths: what the browser would fetch first, per document", () => 
     }
   });
 
-  it("Messages Pro, one Creator saved in scope (its cookie): the probes only, no agency-wide inbox bundle", () => {
-    expect(inlinePaths("/messages-pro", jar(undefined, "model"))).toEqual(["/auth/me", "/chatter/me"]);
-    expect(inlinePaths("/messages-pro", jar(undefined, "all"))).toEqual(["/auth/me", "/chatter/me", "/admin/screens/inbox?cursor=0"]);
+  it("Messages Pro, one Creator saved in scope (its cookie): local boot only, no agency-wide inbox bundle", () => {
+    expect(inlinePaths("/messages-pro", jar(undefined, "model"))).toEqual(INBOX_LOCAL);
+    expect(inlinePaths("/messages-pro", jar(undefined, "all"))).toEqual([
+      ...INBOX_LOCAL, "/admin/chats/recent?limit=25", "/admin/screens/inbox?cursor=0",
+    ]);
   });
 });
 
@@ -132,6 +141,14 @@ describe("takeInline: the browser's first GET of each", () => {
     expect(await relay.get("/admin/settings/applied")).toEqual({ net: true });
     expect(await relay.get("/admin/accounts", { accountId: "9" })).toEqual({ net: true });
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("a chat bundle asked with other lacks than the inlined one goes to the network", async () => {
+    const fetchMock = vi.fn(() => Promise.resolve(new Response('{"net":true}', { status: 200 })));
+    vi.stubGlobal("fetch", fetchMock);
+    seedInline({ "/admin/screens/chat?account=193&fan=604&lacks=savedReplies%2CsensitiveWords%2Csettings": ok({ inline: true }) });
+    expect(await relay.get("/admin/screens/chat?account=193&fan=604&lacks=savedReplies", { intent: "explicit" })).toEqual({ net: true });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });
 

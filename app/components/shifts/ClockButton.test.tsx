@@ -7,7 +7,8 @@ let session: { user: { user_id: string; username: string } | null; chatter: { us
 vi.mock("@/contexts/UserContext", () => ({ useUser: () => ({ user: session.user, loading: false }) }));
 vi.mock("@/contexts/ChatterContext", () => ({ useChatter: () => ({ chatter: session.chatter }) }));
 
-import ClockButton, { ClockHeartbeat, useClockHeartbeat } from "@/components/shifts/ClockButton";
+import ClockButton from "@/components/shifts/ClockButton";
+import { ClockHeartbeat, useClockHeartbeat } from "@/components/shifts/ClockHeartbeat";
 import { onNotice } from "@/lib/notices";
 import { CLOCK_STATUS_KEY } from "@/lib/shifts";
 

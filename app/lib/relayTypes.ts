@@ -144,6 +144,7 @@ export interface OFUserMini {
   needsHuman?: boolean;
   autoRenewOff?: boolean;
   isVerified?: boolean;
+  localEnriched?: true;
 }
 
 // Absent from the captured session bundles (only the sender half is), so grepping the repo won't find `partnerSource`.

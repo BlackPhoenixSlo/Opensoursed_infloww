@@ -1,0 +1,39 @@
+import { describe, expect, it, vi } from "vitest";
+
+import { lazyModule, loadReducer, preloadQuietly, type LoadAction, type LoadState } from "./lazyModule";
+
+describe("loadReducer", () => {
+  it.each<[LoadState, LoadAction, LoadState]>([
+    [{ tick: 0, failed: false }, "landed", { tick: 1, failed: false }],
+    [{ tick: 0, failed: false }, "failed", { tick: 1, failed: true }],
+    [{ tick: 1, failed: true }, "retry", { tick: 2, failed: false }],
+  ])("%o + %s", (s, a, want) => expect(loadReducer(s, a)).toEqual(want));
+});
+
+describe("lazyModule", () => {
+  it("prime makes the module current without loading", () => {
+    const load = vi.fn(async () => ({ v: 1 }));
+    const m = lazyModule(load);
+    m.prime({ v: 2 });
+    expect(m.current).toEqual({ v: 2 });
+    void m.preload();
+    expect(load).not.toHaveBeenCalled();
+  });
+
+  it("a failed load is retried by the next preload", async () => {
+    const load = vi.fn().mockRejectedValueOnce(new Error("chunk")).mockResolvedValueOnce({ v: 1 });
+    const m = lazyModule(load);
+    await expect(m.preload()).rejects.toThrow("chunk");
+    await expect(m.preload()).resolves.toEqual({ v: 1 });
+    expect(load).toHaveBeenCalledTimes(2);
+  });
+
+  it("preloadQuietly swallows the failure", async () => {
+    const onUnhandled = vi.fn();
+    process.on("unhandledRejection", onUnhandled);
+    preloadQuietly(lazyModule(() => Promise.reject(new Error("chunk"))));
+    await new Promise((r) => setTimeout(r, 0));
+    process.off("unhandledRejection", onUnhandled);
+    expect(onUnhandled).not.toHaveBeenCalled();
+  });
+});

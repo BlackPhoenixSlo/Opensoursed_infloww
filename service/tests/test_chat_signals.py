@@ -114,6 +114,45 @@ async def case_chats_key_and_every_signal_in_one_copy():
         await set_of_restricted_skip(AID, 51, False)
 
 
+async def case_local_fan_identities_are_stamped_on_a_copy():
+    await _reset()
+    async with get_session() as s:
+        s.add(Fan(
+            account_id=AID, fan_id=61,
+            of_display_name="Local Name", of_username="local_u",
+            avatar_url="https://cdn.example/a.jpg", custom_nickname="Whale",
+        ))
+        await s.commit()
+        s.add(Fan(account_id=AID, fan_id=63, of_display_name=None, of_username="only_u"))
+        await s.commit()
+    page = {"list": [
+        {"withUser": {"id": 61}},
+        {"withUser": {"id": 62}},
+        {"withUser": {"id": 63, "name": "OF Name", "username": "stale_of_u"}},
+    ]}
+    out = await server._annotate_chat_rows(AID, page)
+    assert out["list"][0]["withUser"] == {
+        "id": 61, "name": "Local Name", "username": "local_u",
+        "avatar": "https://cdn.example/a.jpg", "customNickname": "Whale", "localEnriched": True,
+    }, out
+    assert out["list"][1] is page["list"][1]
+    assert out["list"][2]["withUser"] == {
+        "id": 63, "name": "OF Name", "username": "only_u", "localEnriched": True,
+    }, out
+    assert page["list"][0]["withUser"] == {"id": 61}
+
+
+async def case_stored_name_beats_stale_of_row_name():
+    await _reset()
+    async with get_session() as s:
+        s.add(Fan(account_id=AID, fan_id=71, of_display_name="Renamed", of_username="new_u"))
+        await s.commit()
+    page = {"list": [{"withUser": {"id": 71, "name": "Old OF Name", "username": "old_u"}}]}
+    out = await server._annotate_chat_rows(AID, page)
+    wu = out["list"][0]["withUser"]
+    assert (wu["name"], wu["username"], wu["localEnriched"]) == ("Renamed", "new_u", True), out
+
+
 _harness.run(
     case_nothing_stored_returns_same_object,
     case_owed_custom_stamps_needs_human_on_a_copy,
@@ -121,4 +160,6 @@ _harness.run(
     case_stale_crawl_vouches_for_nothing,
     case_non_numeric_ids_are_skipped,
     case_chats_key_and_every_signal_in_one_copy,
+    case_local_fan_identities_are_stamped_on_a_copy,
+    case_stored_name_beats_stale_of_row_name,
 )

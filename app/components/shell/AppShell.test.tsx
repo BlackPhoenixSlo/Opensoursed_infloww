@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 let pathname = "/";
 let onlyfansUnread = 0;
@@ -10,8 +10,8 @@ vi.mock("@/contexts/EmployeeContext", () => ({ useEmployee: () => ({ current: nu
 vi.mock("@/components/NotificationBell", () => ({ NotificationBell: () => null }));
 vi.mock("@/components/AgencyNotifications", () => ({ useAgencyUnread: () => null, useAgencyPinned: () => [], pinnedName: () => "", AgencyFeed: () => null }));
 vi.mock("@/components/ErrorBadge", () => ({ ErrorBadge: () => null }));
-vi.mock("@/components/shifts/ClockButton", () => ({
-  default: () => null,
+vi.mock("@/components/shifts/ClockButton", () => ({ default: () => null }));
+vi.mock("@/components/shifts/ClockHeartbeat", () => ({
   ClockHeartbeat: () => <span data-testid="clock-heartbeat" />,
 }));
 vi.mock("@/lib/appliedSettings", () => ({
@@ -26,10 +26,12 @@ vi.mock("@/components/shell/PlatformSwitcher", () => ({
 vi.mock("@/components/shell/PlatformGate", () => ({ default: () => null, PlatformSync: () => null }));
 
 import BootSkeleton from "@/components/shell/BootSkeleton";
-import AppShell from "@/components/shell/AppShell";
+import AppShell, { fullAppShell } from "@/components/shell/AppShell";
 import { useContext } from "react";
 import { AllPlatformsContext } from "@/lib/platform";
 import { settled } from "@/test-utils";
+
+beforeAll(async () => { await fullAppShell.preload(); });
 
 beforeEach(() => {
   pathname = "/";

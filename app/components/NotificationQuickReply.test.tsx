@@ -182,7 +182,7 @@ describe("QuickReplyField", () => {
     fireEvent.change(field(), { target: { value: "ab" } });
     field().setSelectionRange(1, 1);
     fireEvent.click(screen.getByRole("button", { name: "Emoji picker" }));
-    const pick = await waitFor(() => document.querySelector<HTMLButtonElement>('button[title^="Insert "]')!);
+    const [pick] = await screen.findAllByTitle(/^Insert /);
     const emoji = pick.textContent ?? "";
     fireEvent.click(pick);
     expect(field().value).toBe(`a${emoji}b`);

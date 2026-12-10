@@ -1694,11 +1694,13 @@ class PerfEventRow(Base):
     employee_id: Mapped[int | None] = mapped_column(Integer)
     account_id: Mapped[str | None] = mapped_column(String)
     meta_json: Mapped[str | None] = mapped_column(Text)
+    chatter_id: Mapped[str | None] = mapped_column(String)
 
     __table_args__ = (
         Index("ix_perf_events_received_at", "received_at"),
         Index("ix_perf_events_tab_kind", "tab_id", "kind"),
         Index("ix_perf_events_op", "op_id"),
+        Index("ix_perf_events_chatter", "chatter_id"),
     )
 
 
@@ -1719,6 +1721,20 @@ class RequestFailure(Base):
     __table_args__ = (
         Index("ix_request_failures_last_at", "last_at"),
         Index("ix_request_failures_account_last", "account_id", "last_at"),
+    )
+
+
+class RelayEvent(Base):
+    __tablename__ = "relay_events"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    kind: Mapped[str] = mapped_column(String(8), nullable=False)
+    deadline_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+    __table_args__ = (
+        Index("ix_relay_events_at", "at"),
+        CheckConstraint("kind IN ('notice','stop','boot')", name="kind"),
     )
 
 

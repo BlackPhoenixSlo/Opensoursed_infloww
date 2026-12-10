@@ -58,7 +58,7 @@ def _flat(env: dict) -> dict:
     out = {"errors": [], "thumbs": env["thumbs"], "asOf": env["asOf"]}
     for a in env["answers"]:
         assert ("body" in a) != ("status" in a), a
-        assert a["accountId"] == (A1 if a["read"] == "scheduledSends" else None), a
+        assert a["accountId"] == (A1 if a["read"] in ("scheduledSends", "settings") else None), a
         if "status" in a:
             out["errors"].append(a)
         else:
@@ -73,11 +73,12 @@ def _cf(exp: int) -> str:
 
 
 def case_the_open_reads_are_the_routes_bodies_in_one_call():
-    r = _chat(OWNER_A, lacks="savedReplies,sensitiveWords")
+    r = _chat(OWNER_A, lacks="savedReplies,sensitiveWords,settings")
     assert r.status_code == 200 and r.headers.get("cache-control") == "no-store", r.text
     got = _flat(r.json())
     assert got["errors"] == [], got["errors"]
     assert got["seed"] == _get(OWNER_A, f"/admin/messages/{A1}/{FAN}", limit=30)[1]
+    assert got["settings"] == _get(OWNER_A, "/admin/settings/applied", aid=A1)[1]
     assert got["fan"] == _get(OWNER_A, f"/admin/fans/{A1}/{FAN}")[1]
     assert got["attribution"] == _get(OWNER_A, f"/admin/messages/{A1}/{FAN}/attribution")[1]
     assert got["fanHistory"] == _get(OWNER_A, "/admin/vault/fan-history", account_id=A1, fan_id=FAN)[1]
@@ -108,7 +109,7 @@ def case_bundled_attribution_error_records_its_standalone_path():
 
 def case_lacks_names_the_lists_read_else_none():
     got = _flat(_chat(OWNER_A).json())
-    assert "savedReplies" not in got and "sensitiveWords" not in got, sorted(got)
+    assert "savedReplies" not in got and "sensitiveWords" not in got and "settings" not in got, sorted(got)
     got = _flat(_chat(OWNER_A, lacks="sensitiveWords,bogus").json())
     assert "sensitiveWords" in got and "savedReplies" not in got and "bogus" not in got, sorted(got)
 

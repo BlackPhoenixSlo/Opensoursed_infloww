@@ -323,8 +323,9 @@ export function gifLine(t: TurnMeta): string | null {
   if (!t.gif) return null;
   const { mode, why, tag, delay_s: delay } = t.gif;
   const verdict = mode === "allow" ? "GIF offered" : mode === "solo" ? "GIF alone"
-    : mode === "force" ? "GIF forced" : mode === "force_solo" ? "GIF replaces text" : "no GIF";
+    : mode === "force" ? "GIF sent" : mode === "force_solo" ? "GIF replaces text"
+    : why.startsWith("#") ? "GIF held" : "no GIF";
   const after = delay == null ? "" : ` after ${sec(delay)}`;
-  const sent = mode === "skip" ? "" : tag ? ` · sent ${tag}${after}` : " · writer added none";
+  const sent = mode === "skip" ? "" : !tag ? " · writer added none" : mode === "force" ? ` · ${tag}${after}` : ` · sent ${tag}${after}`;
   return `${verdict} (${why})${sent}`;
 }

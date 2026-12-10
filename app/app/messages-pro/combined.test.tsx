@@ -62,6 +62,7 @@ import { streamUp } from "@/components/chat/composerTestHarness";
 import { ScopeProvider } from "@/contexts/ScopeContext";
 import { usePlatformAccounts } from "@/hooks/useAccounts";
 import { eventBus } from "@/lib/events";
+import { perfLogSubscribe, type PerfEvent } from "@/lib/perfLog";
 import { resetPlatformForTests, setPlatform } from "@/lib/platform";
 import AppShell from "@/components/shell/AppShell";
 import MessagesProLayout from "./layout";
@@ -355,5 +356,50 @@ describe("Combined Messages Pro", () => {
     renderRoute("/", <ShellProbe />);
     const shell = within(await screen.findByRole("list", { name: "Shell creators" }));
     await vi.waitFor(() => expect(shell.getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Olive Fixture"]));
+  });
+
+  it("chat.open: a row click starts it, Home before the paint aborts it, the reopen gets its own span that settles painted", async () => {
+    const seen: PerfEvent[] = [];
+    const off = perfLogSubscribe((e) => { if (e.kind === "chat.open") seen.push(e); });
+    let hold = true;
+    relayGet.mockImplementation((path: string, opts?: { accountId?: string }) =>
+      hold && String(path).startsWith(`/api/of/v2/chats/${OF_FAN.id}/messages`) ? new Promise(() => {}) : fixture(path, opts));
+    try {
+      renderRoute("/messages-pro");
+      const list = () => within(document.querySelector<HTMLElement>('[data-mp-pane="fan-list"]')!);
+      await userEvent.click(await list().findByText(OF_FAN.name));
+      await vi.waitFor(() => expect(seen.map((e) => e.phase)).toEqual(["start"]));
+      await userEvent.click(screen.getByRole("link", { name: "Home" }));
+      hold = false;
+      await userEvent.click(await list().findByText(OF_FAN.name));
+      await vi.waitFor(() => expect(seen.map((e) => e.phase)).toEqual(["start", "error", "start", "done"]));
+      expect(seen[1].opId).toBe(seen[0].opId);
+      expect(seen[2].opId).not.toBe(seen[0].opId);
+      expect([seen[1].meta?.errName, seen[3].opId, seen[3].meta?.empty]).toEqual(["aborted", seen[2].opId, false]);
+    } finally {
+      off();
+    }
+  });
+
+  it("chat.open: a fan-tab click starts it; the auto-select after closing the open tab does not", async () => {
+    const seen: PerfEvent[] = [];
+    const off = perfLogSubscribe((e) => { if (e.kind === "chat.open") seen.push(e); });
+    window.localStorage.setItem("chatterly:fan-tabs:v1:anon", JSON.stringify([
+      { accountId: OF_ID, fanId: String(OF_FAN.id), name: OF_FAN.name },
+      { accountId: OF_ID, fanId: "200000099", name: "Fixture Fan Two" },
+    ]));
+    try {
+      renderRoute("/messages-pro");
+      const strip = () => within(screen.getByRole("tablist", { name: "Fan tabs strip" }));
+      await userEvent.click(await strip().findByRole("tab", { name: new RegExp(OF_FAN.name) }));
+      await vi.waitFor(() => expect(seen.map((e) => e.phase)).toEqual(["start", "done"]));
+      await userEvent.click(strip().getByRole("button", { name: `Close ${OF_FAN.name}` }));
+      await vi.waitFor(() => expect(strip().getByRole("tab", { name: /Fixture Fan Two/ })).toHaveAttribute("aria-selected", "true"));
+      await screen.findByText("No messages yet");
+      await act(() => new Promise((r) => setTimeout(r, 100)));
+      expect(seen.map((e) => e.phase)).toEqual(["start", "done"]);
+    } finally {
+      off();
+    }
   });
 });

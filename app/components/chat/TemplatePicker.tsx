@@ -13,7 +13,9 @@ import {
 } from "@/hooks/useSavedReplies";
 import { useTemplates } from "@/hooks/useTemplates";
 import { SCRIPT_SOURCE } from "@/lib/chatSlots";
+import { onIdle } from "@/lib/idle";
 import { isImeComposing } from "@/lib/ime";
+import { lazyModule, preloadQuietly, useLazyModule } from "@/lib/lazyModule";
 import { anchorPanel, type PopoverCoords } from "@/lib/anchorPanel";
 import type { FanId } from "@/lib/fanId";
 import { cn } from "@/lib/utils";
@@ -24,11 +26,12 @@ import { fmtPrice } from "@/lib/format";
 import { hasHtml, isOfHtml, ofPlainText, ofText } from "@/lib/ofRichText";
 import { OfRichText } from "./OfRichText";
 import { entriesWithStats } from "@/components/growth/scriptStats";
-import { ManageScripts, ScriptsPopover } from "./ScriptsPopover";
 import {
   fanSentView, INITIAL, markSentSequences, paneView, rankByQuery, runningSequence, scriptsPopoverReducer, slashSheet,
   sourceVisible, type PopoverItem,
 } from "./scriptsPopoverState";
+
+const scriptsPopoverMod = lazyModule(() => import("./ScriptsPopover"));
 
 export interface PickedTemplate {
   source: "of" | "local";
@@ -143,6 +146,11 @@ export function TemplatePicker({
   const open = pillOpen || slash;
   const live = open || surface === "manage";
   const wide = !!messagesPro;
+  const scriptsUi = useLazyModule(scriptsPopoverMod, live && (wide || surface === "manage"));
+  useEffect(() => {
+    if (!wide) return;
+    return onIdle(() => preloadQuietly(scriptsPopoverMod), 2000);
+  }, [wide]);
   const phone = useMediaQuery(PHONE);
   const sheet = phone && wide;
   const search = slash ? slashQuery : state.q;
@@ -296,7 +304,8 @@ export function TemplatePicker({
       close();
       return;
     }
-    if (!fromAnchor || e.key !== "Enter" || e.shiftKey) return;
+    const rowsShown = !wide || !!scriptsUi;
+    if (!fromAnchor || e.key !== "Enter" || e.shiftKey || !rowsShown) return;
     const first = wide ? rows[0] : items[0];
     if (first) pick(first.pick);
   });
@@ -368,8 +377,8 @@ export function TemplatePicker({
           className={cn(!wide && "w-80", "flex flex-col overflow-hidden bg-panel border border-border rounded-lg shadow-xl z-[100]",
             sheet && "border-x-0 border-b-0 rounded-b-none")}
         >
-          {wide ? (
-            <ScriptsPopover
+          {wide ? (scriptsUi && (
+            <scriptsUi.ScriptsPopover
               state={state}
               dispatch={dispatch}
               entries={shownEntries}
@@ -389,7 +398,7 @@ export function TemplatePicker({
               onPaneChange={cancelClick}
               onManage={openManage}
             />
-          ) : (<>
+          )) : (<>
             <div className="px-3 py-2 border-b border-border space-y-1.5">
               <input
                 ref={searchRef}
@@ -505,9 +514,9 @@ export function TemplatePicker({
         </div>,
         document.body,
       )}
-      {surface === "manage" && typeof document !== "undefined" && createPortal(
+      {surface === "manage" && scriptsUi && typeof document !== "undefined" && createPortal(
         <div style={palette}>
-          <ManageScripts
+          <scriptsUi.ManageScripts
             items={visibleByImageFilter}
             metas={metas}
             phone={phone}

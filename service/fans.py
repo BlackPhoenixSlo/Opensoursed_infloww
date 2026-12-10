@@ -296,6 +296,29 @@ class FanUpdateBody(BaseModel):
 
 
 
+async def load_fan_identities(account_id: str, fan_ids: set[int]) -> dict[int, dict[str, Any]]:
+    if not fan_ids:
+        return {}
+    out: dict[int, dict[str, Any]] = {}
+    async with get_session() as s:
+        rows = (await s.execute(
+            select(
+                Fan.fan_id, Fan.of_username, Fan.of_display_name,
+                Fan.avatar_url, Fan.custom_nickname,
+            )
+            .where(Fan.account_id == account_id, Fan.fan_id.in_(fan_ids))
+        )).all()
+    for fid, uname, dname, avatar, nickname in rows:
+        out[int(fid)] = {
+            "id": int(fid),
+            "name": dname,
+            "username": uname,
+            "avatar": avatar,
+            "customNickname": nickname,
+        }
+    return out
+
+
 # Route order: literal-third-segment routes before /{fan_id}, else "by-ids" fails int parsing and returns 422
 @router.get("/admin/fans/{account_id}/by-ids")
 async def fans_by_ids(
@@ -326,26 +349,8 @@ async def fans_by_ids(
             continue
     if not parsed:
         return {"fans": {}}
-    parsed = parsed[:200]
-
-    out: dict[str, dict[str, Any]] = {}
-    async with get_session() as s:
-        rows = (await s.execute(
-            select(
-                Fan.fan_id, Fan.of_username, Fan.of_display_name,
-                Fan.avatar_url, Fan.custom_nickname,
-            )
-            .where(Fan.account_id == account_id, Fan.fan_id.in_(parsed))
-        )).all()
-        for fid, uname, dname, avatar, nickname in rows:
-            out[str(fid)] = {
-                "id": int(fid),
-                "name": dname,
-                "username": uname,
-                "avatar": avatar,
-                "customNickname": nickname,
-            }
-    return {"fans": out}
+    identities = await load_fan_identities(account_id, set(parsed[:200]))
+    return {"fans": {str(fid): ident for fid, ident in identities.items()}}
 
 
 _PARTLY_REFUNDED = Transaction.raw_json.like('%"partialRefunds"%')

@@ -24,6 +24,7 @@ import relay_cache
 import relay_host
 import settings_api
 import side_effect_gate
+import split_inbox_api
 import stats_per_model
 
 log = logging.getLogger("of-relay.screens")
@@ -396,6 +397,10 @@ async def inbox_screen(
             reads.append(Read("notificationCounts", aid, "/api/of/v2/users/notifications/count", {},
                               lambda: srv.of_notifications_count(refresh=False)))
             reads.append(Read("chats", aid, path, params, chats))
+    if cursor == 0:
+        for aid in ids:
+            reads.append(Read("splitInbox", aid, "/admin/split-inbox", {"account_id": aid},
+                              lambda aid=aid: split_inbox_api.get_split_inbox(aid)))
     result = await run_screen(request, response, reads, until, focus, [*head, *refused])
     if cells:
         for i, answer in enumerate(result["answers"]):

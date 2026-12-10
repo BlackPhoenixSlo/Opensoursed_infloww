@@ -546,7 +546,7 @@ describe("the magic-number guard (spec D2 part 3; Seam 1 items 3 and 4)", () => 
                           "components/chat/MessagesPro.tsx", "app/messages-pro/page.tsx",
                           "components/chat/OpenInNewWindowMenu.tsx",
                           ...["FanList", "FanListHeader", "FanListFilters", "FanListStates", "FanRow",
-                              "SplitInbox", "FolderPicker"].map((m) => `components/chat/${m}.tsx`),
+                              "SplitInboxDialog", "FolderPicker"].map((m) => `components/chat/${m}.tsx`),
                           ...["Composer", "ComposerToolbar", "PpvRow", "TimedMessagePopover", "ReplyStrip"]
                             .map((m) => `components/chat/${m}.tsx`)]) {
       expect(SCOPE, `${member} is in scope`).toContain(member);

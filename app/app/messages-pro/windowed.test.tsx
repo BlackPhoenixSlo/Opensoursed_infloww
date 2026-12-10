@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
@@ -64,7 +64,7 @@ import { streamUp } from "@/components/chat/composerTestHarness";
 import { ScopeProvider } from "@/contexts/ScopeContext";
 import { EXTRAS_OVERFLOW_LABEL } from "@/lib/openinflowwwwExtras";
 import { eventBus } from "@/lib/events";
-import AppShell from "@/components/shell/AppShell";
+import AppShell, { fullAppShell } from "@/components/shell/AppShell";
 import MessagesProLayout from "./layout";
 import MessagesProPage from "./page";
 import DeepLinkPage from "./[accountId]/[fanId]/page";
@@ -207,6 +207,8 @@ class FakeEventSource {
   close() {}
 }
 Object.defineProperty(globalThis, "EventSource", { value: FakeEventSource, configurable: true, writable: true });
+
+beforeAll(async () => { await fullAppShell.preload(); });
 
 beforeEach(() => {
   nav.pathname = "/";
@@ -352,7 +354,7 @@ describe("the Messages Pro route", () => {
 
     await userEvent.click(toggle);
     expect(toggle).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByRole("complementary", { name: "Fan insights" })).toBeInTheDocument();
+    expect(await screen.findByRole("complementary", { name: "Fan insights" })).toBeInTheDocument();
     expectNoPinnedColumn();
 
     const home = within(screen.getByRole("region", { name: "Fan tabs" })).getByRole("link", { name: "Home" });
@@ -412,7 +414,7 @@ describe("the Messages Pro route", () => {
 
     await userEvent.click(toggle);
     expect(toggle).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByRole("complementary", { name: "Fan insights" })).toBeInTheDocument();
+    expect(await screen.findByRole("complementary", { name: "Fan insights" })).toBeInTheDocument();
 
     await userEvent.click(rowOf(FANS[1]));
     expect(await screen.findByText(PINNED_TEXT)).toBeInTheDocument();
@@ -456,6 +458,17 @@ describe("the Messages Pro route", () => {
 
     expect(await screen.findByText(THREAD_TEXT)).toBeInTheDocument();
     await vi.waitFor(() => expect(lookups()).toBe(reads));
+  });
+
+  it("Deep link never flashes all-models scope to FanList for unrelated Creators", async () => {
+    relayGet.mockImplementation(twoCreatorFixture);
+    renderRoute(`/messages-pro/${ACCOUNT_ID}/${FANS[0].id}`);
+    expect(await screen.findByText(THREAD_TEXT)).toBeInTheDocument();
+    await vi.waitFor(() => expect(screen.getByText(`Hello from ${FANS[0].name}`)).toBeInTheDocument());
+    const otherCalls = relayGet.mock.calls.filter(
+      ([p, opts]) => String(p).startsWith("/api/of/v2/chats") && (opts as { accountId?: string } | undefined)?.accountId === OTHER_ACCOUNT_ID,
+    );
+    expect(otherCalls).toHaveLength(0);
   });
 
   it("Deep link scope: the Fan List is the link's Creator's and the Fan selected, while the saved scope stays the other Creator", async () => {

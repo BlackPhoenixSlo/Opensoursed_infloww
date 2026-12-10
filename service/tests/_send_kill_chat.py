@@ -204,7 +204,14 @@ async def _wcfi_setup(aid: str, wire: Wire):
 
 
 async def _wcfi_tick(ctx):
-    await _run(ctx, "welcome_chatter_for_info", reply=_WCFI_REPLY)
+    from automations import _info_jev as ij, welcome_chatter_for_info as wc
+    fits = 0.75 if ctx.get("wcfi_ticked") else 0.5
+    ctx["wcfi_ticked"] = True
+
+    async def jev(*_a, **_kw):
+        return ij.Info({f: 0.1 for f in wc._EXTRACT_FIELDS}, None, [], "standard", fits)
+    with patch.object(wc, "_ask_jev", jev):
+        await _run(ctx, "welcome_chatter_for_info", reply=_WCFI_REPLY)
 
 
 _CLOSING = {"closing_ppv_text": "a little goodbye gift", "closing_ppv_media_ids": [501, 502],

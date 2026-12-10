@@ -14,7 +14,7 @@ import { IdleOverlay } from "@/components/IdleOverlay";
 import { ViewLeaseHeartbeat } from "@/components/ViewLeaseHeartbeat";
 import { ApiKeyToaster } from "@/components/ApiKeyToaster";
 import { MoneyRail } from "@/components/MoneyRail";
-import { AssistantProvider, AssistantWidget } from "@/components/assistant/AssistantWidget";
+import { AssistantLauncher, AssistantProvider } from "@/components/assistant/AssistantProvider";
 import { DeepLinkTarget } from "@/components/DeepLinkTarget";
 import { PageCreatorProvider } from "@/contexts/PageCreatorContext";
 import { VaultDownloadProvider } from "@/components/vault/VaultDownloadPanel";
@@ -139,7 +139,7 @@ export default async function RootLayout({
                   <ViewLeaseHeartbeat />
                   <ApiKeyToaster />
                   <MoneyRail />
-                  <AssistantWidget />
+                  <AssistantLauncher />
                   <DeepLinkTarget />
                 </VaultDownloadProvider>
               </AssistantProvider>

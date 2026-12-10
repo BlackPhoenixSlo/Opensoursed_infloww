@@ -21,7 +21,8 @@ const OWNED = { data: { accounts: [{ id: "1001", nickname: "Blake1", has_session
 vi.mock("@/hooks/useAccounts", () => ({ useAccounts: () => OWNED }));
 
 import { renderWithProviders } from "@/test-utils";
-import { AssistantProvider, AssistantWidget } from "./AssistantWidget";
+import { AssistantProvider } from "./AssistantProvider";
+import { AssistantWidget } from "./AssistantWidget";
 import { PageCreatorProvider } from "@/contexts/PageCreatorContext";
 import HelpCenterPage from "./HelpCenterPage";
 

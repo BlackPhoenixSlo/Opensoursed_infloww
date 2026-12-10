@@ -209,8 +209,10 @@ describe("GIF parts", () => {
     ["writer added none", { mode: "allow", why: "Jev fits 0.70, alone 0.10", tag: null },
       "GIF offered (Jev fits 0.70, alone 0.10) · writer added none"],
     ["skipped", { mode: "skip", why: "GIFs off", tag: null }, "no GIF (GIFs off)"],
-    ["forced first GIF", { mode: "force", why: "first 7", tag: "flirty", delay_s: 2.04 },
-      "GIF forced (first 7) · sent flirty after 2s"],
+    ["ladder GIF sent", { mode: "force", why: "#2, Jev fits 0.83 ≥ 0.80", tag: "flirty", delay_s: 2.04 },
+      "GIF sent (#2, Jev fits 0.83 ≥ 0.80) · flirty after 2s"],
+    ["ladder GIF held", { mode: "skip", why: "#2 needs 0.80, fits 0.74", tag: null }, "GIF held (#2 needs 0.80, fits 0.74)"],
+    ["ladder done", { mode: "skip", why: "ladder done, 3 sent", tag: null }, "no GIF (ladder done, 3 sent)"],
     ["GIF replaces text", { mode: "force_solo", why: "5%", tag: "laugh" }, "GIF replaces text (5%) · sent laugh"],
   ])("gifLine: %s", (_n, gif, want) => {
     expect(gifLine({ ...META, gif })).toBe(want);

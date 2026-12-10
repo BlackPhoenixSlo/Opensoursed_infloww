@@ -27,6 +27,7 @@ import { keptStorage } from "@/lib/chatSlots";
 import { forgetScope } from "@/lib/screenEntry";
 import { clearPersistedCache } from "@/lib/rqPersister";
 import { forgetPush } from "@/lib/webPush";
+import { setPerfIdentity } from "@/lib/perfIdentity";
 import { isTwoFactorChallenge, postAuthJSON, TwoFactorRequired, type TwoFactorChallenge } from "@/lib/twoFactor";
 
 import {
@@ -272,6 +273,8 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
   }, [queryClient, adoptAnswer]);
 
   const { user, boot, banner, formUp } = session;
+  const userId = user?.user_id ?? null;
+  useEffect(() => { setPerfIdentity("user", userId); }, [userId]);
   const value = useMemo<UserContextValue>(
     () => ({
       user, boot, banner, formUp, loading: boot === "probing" && !user, retry,

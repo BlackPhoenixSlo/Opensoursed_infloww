@@ -17,11 +17,11 @@ const DEFAULTS: TuningJson = {
   think_s: { simple: [0.2, 1], standard: [1, 3], complex: [3, 10], sensitive: [10, 30] },
   gifs_on: true, gif_pct: null, emojis_on: true, emoji_pct: null,
   rate_pic: true, rate_after_exchanges: 2, rate_discount_pct: 60, rate_ask_line: "send a pic",
-  rate_discount_caption: "{pct}% off", rate_unclear_line: "clearer pls", bot_opener_pct: 50, gif_first_by: 7, gif_only_pct: 5, bot_opener_lines: ["im a bot", "rate it"], bot_rated_lines: ["rated already", "face too"], welcome_line: "hey bb",
+  rate_discount_caption: "{pct}% off", rate_unclear_line: "clearer pls", bot_opener_pct: 50, gif_ladder: [0.7, 0.8, 0.9], gif_only_pct: 5, bot_opener_lines: ["im a bot", "rate it"], bot_rated_lines: ["rated already", "face too"], welcome_line: "hey bb",
 };
 const META = tuningMetaOf({ default: DEFAULTS, limits: {
   max_turns: [1, 60], reply_temperature: [0, 1.5], reply_max_chars: [100, 1000], history_tail: [1, 40],
-  read_wpm: [60, 1000], rate_after_exchanges: [1, 10], rate_discount_pct: [10, 90], bot_opener_pct: [0, 100], gif_first_by: [2, 30], gif_only_pct: [0, 100], variants_max: 3, text_max: 20,
+  read_wpm: [60, 1000], rate_after_exchanges: [1, 10], rate_discount_pct: [10, 90], bot_opener_pct: [0, 100], gif_only_pct: [0, 100], variants_max: 3, text_max: 20,
   think_max: 60,
   kinds: ["simple", "standard", "complex", "sensitive"] } })!;
 const D0 = defaultDraft(META);
@@ -55,8 +55,10 @@ describe("draftOf: stored tuning → form, anything off → default", () => {
     ["welcome message default", undefined, { welcome_line: "hey bb" }],
     ["welcome message stored", { welcome_line: "yo whats up" }, { welcome_line: "yo whats up" }],
     ["blank welcome message → default", { welcome_line: " " }, { welcome_line: "hey bb" }],
-    ["gif cadence defaults", undefined, { gif_first_by: "7", gif_only_pct: "5" }],
-    ["gif cadence stored", { gif_first_by: 4, gif_only_pct: 0 }, { gif_first_by: "4", gif_only_pct: "0" }],
+    ["gif cadence defaults", undefined, { gif_ladder: "0.7, 0.8, 0.9", gif_only_pct: "5" }],
+    ["gif cadence stored", { gif_ladder: [0.4], gif_only_pct: 0 }, { gif_ladder: "0.4", gif_only_pct: "0" }],
+    ["old gif_first_by ignored", { gif_first_by: 4 }, { gif_ladder: "0.7, 0.8, 0.9" }],
+    ["bad ladder → default", { gif_ladder: [2] }, { gif_ladder: "0.7, 0.8, 0.9" }],
     ["bot opener defaults", undefined, { bot_opener_pct: "50", bot_opener_lines: ["im a bot", "rate it"] }],
     ["bot opener stored", { bot_opener_pct: 0, bot_opener_lines: ["yo"] }, { bot_opener_pct: "0", bot_opener_lines: ["yo"] }],
     ["rated-fan lines default", undefined, { bot_rated_lines: ["rated already", "face too"] }],
@@ -149,7 +151,10 @@ describe("tuningErrors", () => {
     ["gif pct 0 and 100 ok", [{ type: "pct", k: "gif_pct", v: "0" }, { type: "pct", k: "emoji_pct", v: "100" }], null],
     ["gif pct over", [{ type: "pct", k: "gif_pct", v: "101" }], "GIF %: empty or a whole number 0 to 100."],
     ["emoji pct not whole", [{ type: "pct", k: "emoji_pct", v: "2.5" }], "Emoji %: empty or a whole number 0 to 100."],
-    ["first GIF by 1", [{ type: "num", k: "gif_first_by", v: "1" }], "First GIF by reply: 2 to 30."],
+    ["ladder over 1", [{ type: "ladder", v: "0.7, 1.2" }], "GIF ladder: 1 to 5 numbers from 0 to 1, comma separated."],
+    ["ladder empty", [{ type: "ladder", v: " " }], "GIF ladder: 1 to 5 numbers from 0 to 1, comma separated."],
+    ["ladder too long", [{ type: "ladder", v: ".1 .2 .3 .4 .5 .6" }], "GIF ladder: 1 to 5 numbers from 0 to 1, comma separated."],
+    ["ladder spaces ok", [{ type: "ladder", v: ".4 .9" }], null],
     ["GIF-only over", [{ type: "num", k: "gif_only_pct", v: "101" }], "GIF-only %: 0 to 100."],
     ["ask after 0", [{ type: "num", k: "rate_after_exchanges", v: "0" }], "Ask after: 1 to 10."],
     ["discount 95", [{ type: "num", k: "rate_discount_pct", v: "95" }], "Discount: 10 to 90."],
@@ -192,8 +197,10 @@ describe("buildTuning: only the changes", () => {
     ["think typed differently → nothing", [{ type: "think", kind: "simple", i: 1, v: "1.0" }], {}],
     ["gifs off, emojis 30%", [{ type: "switch", k: "gifs_on", on: false }, { type: "pct", k: "emoji_pct", v: "30" }],
       { gifs_on: false, emoji_pct: 30 }],
-    ["gif cadence", [{ type: "num", k: "gif_first_by", v: "4" }, { type: "num", k: "gif_only_pct", v: "0" }],
-      { gif_first_by: 4, gif_only_pct: 0 }],
+    ["gif cadence", [{ type: "ladder", v: "0.4" }, { type: "num", k: "gif_only_pct", v: "0" }],
+      { gif_ladder: [0.4], gif_only_pct: 0 }],
+    ["ladder typed differently → nothing", [{ type: "ladder", v: ".7 .8 .90" }], {}],
+    ["ladder reset", [{ type: "ladder", v: "0.5" }, { type: "reset", field: "gif_ladder", defaults: draftOf(undefined, META) }], {}],
     ["pct cleared back to empty → nothing", [{ type: "pct", k: "gif_pct", v: "5" }, { type: "pct", k: "gif_pct", v: "" }], {}],
   ])("%s", (_n, actions, want) => {
     expect(buildTuning(run(...actions), META)).toEqual(want);

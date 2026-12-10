@@ -4,6 +4,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import { useAccountAvatar, pickAvatarUrl, ownAvatar, fetchOwnProfile, type AccountAvatar } from "@/hooks/useAccountAvatar";
+import { useDeferredMount } from "@/hooks/useDeferredMount";
 import { type AccountMeta } from "@/lib/relay";
 
 export type AvatarAccount = Pick<AccountMeta, "id" | "nickname" | "color">;
@@ -14,9 +15,10 @@ import { cn } from "@/lib/utils";
 type PictureProps = { account: AvatarAccount; letters: 0 | 1 | 2; initialClassName: string };
 export type AvatarHealth = { profile?: AccountAvatar | null; settled: boolean };
 
-export function AccountAvatarPicture({ health, ...props }: PictureProps & { health?: AvatarHealth }) {
+export function AccountAvatarPicture({ health, deferMs = 0, ...props }: PictureProps & { health?: AvatarHealth; deferMs?: number }) {
   const verified = ownAvatar(health?.profile, props.account.id);
-  const q = useAccountAvatar(props.account.id, !health || (health.settled && !verified));
+  const ready = useDeferredMount(deferMs);
+  const q = useAccountAvatar(props.account.id, ready && (!health || (health.settled && !verified)));
   const rawUrl = pickAvatarUrl(verified ?? q.data);
   return <Picture key={JSON.stringify([props.account.id, rawUrl])} {...props} rawUrl={rawUrl} recoveryEnabled={!health || health.settled} />;
 }

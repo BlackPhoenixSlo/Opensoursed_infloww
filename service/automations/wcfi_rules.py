@@ -96,8 +96,8 @@ def _flags(cfg) -> dict[str, dict[str, Any]]:
         "think_s": {"key": "think_s", "label": "Think " + " / ".join(f"{lo:g}-{hi:g}" for lo, hi in s.think_s) + " s",
                     "default": " / ".join(f"{lo:g}-{hi:g}" for lo, hi in d.think_s) + " s"},
         "gifs_on": {"key": "gifs_on", "label": "GIFs " + _pct_label(s.gifs_on, s.gif_pct), "default": "on"},
-        "gif_first_by": {"key": "gif_first_by", "label": f"First GIF by reply {s.gif_first_by}" if s.gifs_on
-                         else "First GIF off", "default": d.gif_first_by},
+        "gif_ladder": {"key": "gif_ladder", "label": "GIF ladder " + _ladder(s.gif_ladder) if s.gifs_on
+                       else "GIF ladder off", "default": _ladder(d.gif_ladder)},
         "gif_only_pct": {"key": "gif_only_pct", "label": f"GIF-only {s.gif_only_pct}%" if s.gifs_on
                          else "GIF-only off", "default": f"{d.gif_only_pct}%"},
         "emojis_on": {"key": "emojis_on", "label": "Emojis " + _pct_label(s.emojis_on, s.emoji_pct), "default": "on"},
@@ -123,6 +123,10 @@ def _flags(cfg) -> dict[str, dict[str, Any]]:
 
 def _pct_label(on: bool, pct: int | None) -> str:
     return "off" if not on else "on" if pct is None else f"on, {pct}%"
+
+
+def _ladder(steps) -> str:
+    return " / ".join(f"{x:.2f}" for x in steps)
 
 
 def _sample(cfg) -> tuple[Fan, Any]:
@@ -396,15 +400,15 @@ def nodes(cfg) -> list[dict[str, Any]]:
                                ["history", f"last {s.history_tail} messages"]],
                       f"{_WC}:_turn_generate", doc="OLD-CORE-46"),
                _list("GIF cadence (with GIFs on)", [
-                   f"one reply from 2 to {s.gif_first_by}, picked per fan, MUST end with a STICKER line; "
-                   "if that reply can't take one, the next that can; no tag from the writer → "
-                   f"{cat_stickers.FALLBACK_TAG}",
-                   f"after the first GIF: {s.gif_only_pct}% of replies are the GIF alone, no text, only when "
+                   f"GIF #n goes out when Jev's GIF fit reaches step n of {_ladder(s.gif_ladder)}; "
+                   "that reply MUST end with a STICKER line; no tag from the writer → "
+                   f"{cat_stickers.FALLBACK_TAG}; no GIFs after the last step",
+                   f"from GIF #2: {s.gif_only_pct}% of them are the GIF alone, no text, only when "
                    "neither of you asked a question this turn",
-                   "never on: the first reply, a rating step, the closing PPV, Jev sensitive, "
+                   "never on: a rating step, the closing PPV, Jev sensitive, "
                    "him upset or mid-sext"], f"{_WC}:_turn_gif_mode")],
               [fl["style_variants"], fl["reply_temperature"], fl["history_tail"],
-               fl["gif_first_by"], fl["gif_only_pct"]]),
+               fl["gif_ladder"], fl["gif_only_pct"]]),
         _node("chain", "Reply chain", "write",
               "Every model reply goes through the one shared chain before he sees it.",
               [_list("Shared chain, in order", [

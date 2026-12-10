@@ -5,6 +5,7 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
 } from "react";
 import {
@@ -18,6 +19,7 @@ import { chatterAccountsQuery } from "@/lib/chatterAccounts";
 import type { Freshness } from "@/lib/creatorFreshness";
 import { takeInline } from "@/lib/inlineBoot";
 import { forgetPush } from "@/lib/webPush";
+import { setPerfIdentity } from "@/lib/perfIdentity";
 import { isTwoFactorChallenge, postAuthJSON, TwoFactorRequired, type TwoFactorChallenge } from "@/lib/twoFactor";
 
 export interface ChatterOwnerAccountDTO {
@@ -128,6 +130,8 @@ export function ChatterProvider({ children }: { children: React.ReactNode }) {
   const accounts = accountsQ.data ?? [];
   const chatter = meQ.data ?? null;
   const groupedAccounts = chatter?.owners ?? [];
+  const chatterId = chatter?.chatter_id ?? null;
+  useEffect(() => { setPerfIdentity("chatter", chatterId); }, [chatterId]);
 
   const reprobe = useCallback(() => {
     void queryClient.resetQueries({ queryKey: ["chatter", "self"], exact: true });

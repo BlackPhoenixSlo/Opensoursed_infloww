@@ -171,7 +171,7 @@ def case_turn_returns_the_timing_split():
     assert took < 10, f"the test route slept the hold ({took:.1f} s)"
     assert turn["jev"] == {"kind": "sensitive", "pick": "occupation", "fired": ["his_age"],
                            "gif_fits": None, "gif_alone": None}, turn
-    assert turn["gif"] == {"mode": "skip", "why": "no Jev", "tag": None, "delay_s": None}, turn
+    assert turn["gif"] == {"mode": "skip", "why": "sensitive", "tag": None, "delay_s": None}, turn
     assert turn["extract_ran"] is True and r.json()["facts"]["his_age"] == "31", turn
     assert turn["asked"] in (None, "job"), turn
 
@@ -368,7 +368,7 @@ def case_jev_gif_add_rides_after_text():
     assert got["parts"][0] == "omg ur funny" and got["parts"][1]["tag"] == "laugh", got["parts"]
     assert got["parts"][1]["gif"] in cat_stickers._CATALOG["laugh"][1], got["parts"]
     gif = got["turn"]["gif"]
-    assert {k: gif[k] for k in ("mode", "why", "tag")} == {"mode": "allow", "why": "Jev fits 0.90, alone 0.10",
+    assert {k: gif[k] for k in ("mode", "why", "tag")} == {"mode": "force", "why": "#1, Jev fits 0.90 ≥ 0.70",
                                                            "tag": "laugh"}, gif
     assert gif["delay_s"] == round(wc.gif_delay_s(api.test_fan_id("welcome:c1"),
                                                   got["parts"][1]["gif"]), 2) and 2 <= gif["delay_s"] <= 6, gif
@@ -377,18 +377,7 @@ def case_jev_gif_add_rides_after_text():
     assert got["turn"]["jev"]["gif_fits"] == 0.9, got["turn"]
     sys = llm.calls[-1]["messages"][0]["content"]
     assert "CAT STICKER" in sys and "reply with ONLY the STICKER line" not in sys, sys[-600:]
-
-
-def case_jev_gif_alone_is_solo():
-    _rule(PPV)
-    r, llm = _jev_post(FakeInfoJev(0.9, 0.7), "STICKER: laugh", msgs=(("out", "heyy"), ("in", "lol whats up?")))
-    got = r.json()
-    assert r.status_code == 200 and got["turn"]["gif"]["mode"] == "solo", r.text
-    assert len(got["parts"]) == 1 and got["parts"][0]["tag"] == "laugh", got["parts"]
-    assert got["turn"]["asked"] is None and "reply with ONLY the STICKER line" in llm.writer_systems()[-1]
-    delay = got["turn"]["gif"]["delay_s"]
-    assert 2 <= delay <= 6 and got["turn"]["pace"]["typing_s"] == [delay], got["turn"]
-    assert got["typing_s"] == [delay]
+    assert "MUST end with a STICKER line" in sys, sys[-600:]
 
 
 def case_jev_gif_alone_on_ask_turn_keeps_the_question():
@@ -397,8 +386,8 @@ def case_jev_gif_alone_on_ask_turn_keeps_the_question():
     r, llm = _jev_post(FakeInfoJev(0.9, 0.95), llm_replies)
     got = r.json()
     assert r.status_code == 200, r.text
-    assert got["turn"]["gif"]["mode"] == "allow", got["turn"]
-    assert got["turn"]["gif"]["why"] == "Jev fits 0.90, alone 0.95, asks a question", got["turn"]
+    assert got["turn"]["gif"]["mode"] == "force", got["turn"]
+    assert got["turn"]["gif"]["why"] == "#1, Jev fits 0.90 ≥ 0.70", got["turn"]
     first, retry = llm.writer_systems()
     assert "CAT STICKER" in first and "reply with ONLY the STICKER line" not in first
     assert "THIS message: if ANY sticker fits" not in first
@@ -416,39 +405,47 @@ def case_marker_only_retry_that_fails_keeps_the_gif():
     assert [p["tag"] for p in got["parts"]] == ["laugh"] and got["turn"]["asked"] is None, got
 
 
-def case_forced_first_gif_rides_after_text():
-    _rule(PPV)
-    k = wc.first_gif_turn(api.test_fan_id("welcome:c1"), 7)
-    msgs = (("out", "heyy"), ("in", "lol ur funny"))
-    r, llm = _post(_body(msgs, fan_state={"turn_counter": k - 1}), FakeLLM(reply="omg stop"))
-    got = r.json()
-    assert r.status_code == 200, r.text
-    assert got["parts"][0] == "omg stop" and got["parts"][1]["tag"] == cat_stickers.FALLBACK_TAG, got["parts"]
-    assert {k: got["turn"]["gif"][k] for k in ("mode", "why")} == {"mode": "force", "why": "first 7"}, got["turn"]
-    assert "MUST end with a STICKER line" in llm.writer_systems()[-1]
-    assert got["fan_state"]["gif"]["tag"] == cat_stickers.FALLBACK_TAG
-    r, _ = _post({**_body((*msgs, ("out", "omg stop"), ("in", "haha")), fan_state=got["fan_state"]),
-                  "tuning": {"gif_only_pct": 0}}, FakeLLM(reply="ok u win"))
-    assert r.json()["parts"] == ["ok u win"] and r.json()["turn"]["gif"]["mode"] == "skip", "never forced twice"
-    r, _ = _post({**_body((*msgs, ("out", "omg stop"), ("in", "haha")), fan_state=got["fan_state"]),
-                  "tuning": {"gif_only_pct": 100}}, FakeLLM(reply="ok u win"))
-    after = r.json()
-    assert after["parts"] == ["ok u win"], "we ask this turn: no GIF-only"
-    assert {k: after["turn"]["gif"][k] for k in ("mode", "why")} == {"mode": "allow", "why": "100%, asks a question"}
-    asked_3 = (("out", "omg stop, whats ur name?"), ("in", "tom"), ("out", "where u from?"), ("in", "ohio"),
-               ("out", "what do u do?"))
+def case_gif_ladder_across_turns():
     _rule({**PPV, "max_fan_messages": 20})
-    r, _ = _post({**_body((*msgs, *asked_3, ("in", "haha")), fan_state=got["fan_state"]),
-                  "tuning": {"gif_only_pct": 100}}, FakeLLM(reply="ok u win"))
-    after = r.json()
-    assert r.status_code == 200 and [p["tag"] for p in after["parts"]] == [cat_stickers.FALLBACK_TAG], after
-    assert {k: after["turn"]["gif"][k] for k in ("mode", "why")} == {"mode": "force_solo", "why": "100%"}
-    r, _ = _post({**_body((*msgs, *asked_3, ("in", "haha what about u?")), fan_state=got["fan_state"]),
-                  "tuning": {"gif_only_pct": 100}}, FakeLLM(reply="ok u win"))
-    assert r.json()["parts"] == ["ok u win"], "he asked us: no GIF-only"
-    r, _ = _post({**_body(msgs, fan_state={"turn_counter": k - 1}), "tuning": {"gifs_on": False}},
-                 FakeLLM(reply="omg stop"))
-    assert r.json()["parts"] == ["omg stop"] and r.json()["turn"]["gif"]["why"] == "GIFs off", r.json()
+    msgs = (("out", "heyy"), ("in", "lol ur funny"))
+
+    def turn(fits, st=None, tuning=None, more=(("in", "haha"),), reply="ok u win"):
+        tail = more if more[0][0] == "out" else (("out", "omg stop"), *more)
+        r, llm = _jev_post(FakeInfoJev(fits, 0.1), reply, tuning, msgs=(*msgs, *tail) if st else msgs, fan_state=st)
+        assert r.status_code == 200, r.text
+        return r.json(), llm
+
+    got, _ = turn(0.69)
+    assert got["parts"] == ["ok u win"] and got["fan_state"]["gif"] is None, got["parts"]
+    assert got["turn"]["gif"]["why"] == "#1 needs 0.70, fits 0.69", got["turn"]
+    got, llm = turn(0.91, reply="omg stop")
+    assert got["parts"][0] == "omg stop" and got["parts"][1]["tag"] == cat_stickers.FALLBACK_TAG, got["parts"]
+    assert {k: got["turn"]["gif"][k] for k in ("mode", "why")} == {"mode": "force", "why": "#1, Jev fits 0.91 ≥ 0.70"}
+    assert "MUST end with a STICKER line" in llm.writer_systems()[-1]
+    st = got["fan_state"]
+    assert st["gif"]["n"] == 1 and st["gif"]["tag"] == cat_stickers.FALLBACK_TAG, st["gif"]
+    held, _ = turn(0.78, st)
+    assert held["parts"] == ["ok u win"] and held["fan_state"]["gif"] == st["gif"], held
+    assert held["turn"]["gif"]["why"] == "#2 needs 0.80, fits 0.78", held["turn"]
+    two, _ = turn(0.83, st, {"gif_only_pct": 0})
+    assert two["parts"][0] == "ok u win" and two["fan_state"]["gif"]["n"] == 2, two
+    assert two["turn"]["gif"]["why"] == "#2, Jev fits 0.83 ≥ 0.80", two["turn"]
+    done, _ = turn(0.99, {**st, "gif": {**st["gif"], "n": 3}})
+    assert done["parts"] == ["ok u win"] and done["turn"]["gif"]["why"] == "ladder done, 3 sent", done["turn"]
+    low, _ = turn(0.45, tuning={"gif_ladder": [0.4]})
+    assert low["fan_state"]["gif"]["n"] == 1, "a one-step ladder from 0.40"
+    asking, _ = turn(0.9, st, {"gif_only_pct": 100})
+    assert asking["parts"][0] == "ok u win" and asking["turn"]["gif"]["mode"] == "force", "we ask: GIF after text"
+    asked_3 = (("out", "omg stop, whats ur name?"), ("in", "tom"), ("out", "where u from?"), ("in", "ohio"),
+               ("out", "what do u do?"), ("in", "haha"))
+    solo, _ = turn(0.9, st, {"gif_only_pct": 100}, more=asked_3)
+    assert [p["tag"] for p in solo["parts"]] == [cat_stickers.FALLBACK_TAG], solo["parts"]
+    assert {k: solo["turn"]["gif"][k] for k in ("mode", "why")} == {"mode": "force_solo",
+                                                                   "why": "#2, Jev fits 0.90 ≥ 0.80"}
+    he_asks, _ = turn(0.9, st, {"gif_only_pct": 100}, more=(*asked_3[:-1], ("in", "haha what about u?")))
+    assert he_asks["parts"][0] == "ok u win" and he_asks["turn"]["gif"]["mode"] == "force", "he asked: GIF after text"
+    off, _ = turn(0.99, tuning={"gifs_on": False})
+    assert off["parts"] == ["ok u win"] and off["turn"]["gif"]["why"] == "GIFs off", off
 
 
 def case_gif_state_carries_between_turns():
@@ -459,9 +456,9 @@ def case_gif_state_carries_between_turns():
     assert st["gif"]["tag"] == "laugh" and st["gif"]["id"] == first["gif"] and st["gif"]["at"], st
     assert (A, api.test_fan_id("welcome:c1")) not in cat_stickers._last_sent, "test chat leaves no process state"
     msgs = (("out", "heyy"), ("in", "lol ur funny"), ("out", "omg ur funny"), ("in", "haha"))
-    r, _ = _jev_post(FakeInfoJev(0.9, 0.1), "lol stop\nSTICKER: laugh", msgs=msgs, fan_state=st)
+    r, _ = _jev_post(FakeInfoJev(0.75, 0.1), "lol stop\nSTICKER: laugh", msgs=msgs, fan_state=st)
     got = r.json()
-    assert got["parts"] == ["lol stop"] and got["fan_state"]["gif"] == st["gif"], "same tag after text is dropped"
+    assert got["parts"] == ["lol stop"] and got["fan_state"]["gif"] == st["gif"], "no GIF #2 below 0.80"
     r, _ = _jev_post(FakeInfoJev(0.9, 0.1), "STICKER: laugh", msgs=(("out", "heyy"), ("in", "lol whats up?")),
                      fan_state=st)
     again = r.json()["parts"]
@@ -498,10 +495,10 @@ def case_test_turns_get_their_own_inbound_id():
 
 def case_jev_gif_force_skips():
     _rule(PPV)
-    for jev, tuning, why in ((FakeInfoJev(0.5, 0.9), None, "Jev fits 0.50, alone 0.90"),
+    for jev, tuning, why in ((FakeInfoJev(0.5, 0.9), None, "#1 needs 0.70, fits 0.50"),
                              (FakeInfoJev(0.9, 0.1, kind="sensitive"), None, "sensitive"),
                              (FakeInfoJev(0.9, 0.1), {"gifs_on": False}, "GIFs off"),
-                             (FakeInfoJev(0.9, 0.1), {"gif_pct": 0}, "Jev fits 0.90, alone 0.10, 0% roll lost")):
+                             (FakeInfoJev(0.9, 0.1), {"gif_pct": 0}, "#1, Jev fits 0.90 ≥ 0.70, 0% roll lost")):
         r, llm = _jev_post(jev, "omg ur funny\nSTICKER: laugh", tuning)
         got = r.json()
         assert r.status_code == 200 and got["parts"] == ["omg ur funny"], (why, r.text)
@@ -1285,11 +1282,11 @@ def case_rated_fan_asking_if_bot_gets_the_rated_lines_once():
 
 def case_rated_ask_waiting_for_the_package_pic_forces_no_gif():
     msgs, bot = _rated_ask()
-    k = wc.first_gif_turn(api.test_fan_id("welcome:c1"), 7)
     with _Rate():
-        got = _post(_body([*msgs, ("in", "lol ur funny")], fan_state={"bot": bot, "ratings": [OLD], "turn_counter": k - 1}),
+        got = _post(_body([*msgs, ("in", "lol ur funny")], fan_state={"bot": bot, "ratings": [OLD], "turn_counter": 3}),
                     FakeLLM(reply="omg stop"))[0].json()
-    assert got["parts"] == ["omg stop"] and got["turn"]["gif"]["mode"] == "skip", got
+    assert got["parts"] == ["omg stop"] and got["turn"]["gif"] == {"mode": "skip", "why": "rating", "tag": None,
+                                                                   "delay_s": None}, got
 
 
 def case_rated_ask_package_pic_is_rerated_with_kind_and_face():
@@ -1357,4 +1354,3 @@ def case_photo_without_a_fan_turn_cannot_call_a_model():
 
 if __name__ == "__main__":
     _harness.run()
-

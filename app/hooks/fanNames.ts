@@ -29,11 +29,34 @@ export async function enrichWithUsers(
   qc: QueryClient,
   roster: RosterSourceLike,
 ): Promise<OFChatItem[]> {
-  const byId = await enrichFanIds(chats.map((c) => c.withUser.id), accountId, qc, roster);
+  const now = Date.now();
+  const missingIds: FanId[] = [];
+  for (const c of chats) {
+    const u = c.withUser;
+    if (!u.id) continue;
+    if (u.localEnriched && (u.name || u.username)) {
+      if (unenriched([u.id], accountId, now, qc).length) mergeLocalIdentity(qc, accountId, u, now);
+    } else {
+      missingIds.push(u.id);
+    }
+  }
+  if (!missingIds.length) return chats;
+  const byId = await enrichFanIds(missingIds, accountId, qc, roster);
   return byId.size ? chats.map((c) => {
     const u = byId.get(c.withUser.id);
     return u ? { ...c, withUser: { ...c.withUser, ...u } } : c;
   }) : chats;
+}
+
+function mergeLocalIdentity(qc: QueryClient, accountId: string, profile: OFUserMini, now: number) {
+  mergeOFUserName(qc, accountId, profile.id, (prev) => ({
+    id: profile.id,
+    name: profile.name,
+    username: profile.username,
+    avatar: profile.avatar ?? null,
+    customNickname: profile.customNickname ?? prev?.customNickname ?? null,
+    enrichedAt: now,
+  }));
 }
 
 const enriching = new WeakMap<QueryClient, Set<string>>();
@@ -98,14 +121,7 @@ async function fetchFanNames(ids: FanId[], accountId: string, qc: QueryClient, r
         customNickname: f.customNickname ?? null,
       };
       byId.set(nid, profile);
-      mergeOFUserName(qc, accountId, nid, (prev) => ({
-        id: nid,
-        name: profile.name,
-        username: profile.username,
-        avatar: profile.avatar,
-        customNickname: profile.customNickname ?? prev?.customNickname ?? null,
-        enrichedAt: now,
-      }));
+      mergeLocalIdentity(qc, accountId, profile, now);
     }
   } catch (err) {
     console.warn("[chats] local fans/by-ids failed", err);

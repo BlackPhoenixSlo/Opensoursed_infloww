@@ -1714,12 +1714,10 @@ _SEXT_RE = re.compile(
     r"fuck (me|you|u)|fucking (you|u)|so hard|so wet|wet for|hard for|orgasm\w*|moan\w*)\b", re.IGNORECASE)
 
 
-def first_gif_turn(fan_id: int, first_by: int) -> int:
-    return random.Random(f"giffirst:{fan_id}").randint(2, max(2, first_by))
-
-
-def gif_sent(f: Fan | None) -> bool:
-    return bool(fan_state(f, GIF_KEY).get("sent_at"))
+def gif_count(f: Fan | None) -> int:
+    st = fan_state(f, GIF_KEY)
+    n = st.get("n")
+    return n if isinstance(n, int) and n >= 0 else int(bool(st.get("sent_at")))
 
 
 def _fan_turn_text(c: _Candidate) -> str:
@@ -1741,51 +1739,48 @@ def gif_blocked(t: _Turn, opener, rating: bool) -> str | None:
     return None
 
 
-def forced_gif(*, reply_n: int, fan_id: int, first_by: int, only_pct: int, sent: bool) -> tuple[str, str] | None:
-    if not sent:
-        if reply_n >= first_gif_turn(fan_id, first_by):
-            return "force", f"first {first_by}"
-        return None
-    if wcfi_settings.pct_hit(only_pct, f"gifonly:{fan_id}:{reply_n}"):
-        return "force_solo", f"{only_pct}%"
-    return None
+def ladder_gif(*, sent_n: int, ladder: tuple[float, ...], fits: float | None, fan_id: int,
+               reply_n: int, only_pct: int) -> tuple[str, str]:
+    if sent_n >= len(ladder):
+        return "skip", f"ladder done, {sent_n} sent"
+    n, need = sent_n + 1, ladder[sent_n]
+    if fits is None:
+        return "skip", "no Jev"
+    if fits < need:
+        return "skip", f"#{n} needs {need:.2f}, fits {fits:.2f}"
+    why = f"#{n}, Jev fits {fits:.2f} ≥ {need:.2f}"
+    if sent_n and wcfi_settings.pct_hit(only_pct, f"gifonly:{fan_id}:{reply_n}"):
+        return "force_solo", why
+    return "force", why
 
 
 def _turn_gif_mode(t: _Turn, opener) -> tuple[str, str]:
-    from . import _info_jev as ij
-    cfg, info = t.cfg, t.info
+    cfg, info, s = t.cfg, t.info, t.cfg.settings
     if not cfg.sticker_cfg.enabled:
         return "skip", "account GIFs off"
-    if not cfg.settings.gifs_on:
+    if not s.gifs_on:
         return "skip", "GIFs off"
     rating = t.c.rate is not None or wcfi_bot.waiting_for_rating(t.f)
-    if gif_blocked(t, opener, rating) is None:
-        s = cfg.settings
-        forced = forced_gif(reply_n=int(t.f.turn_counter or 0) + 1, fan_id=t.c.fan_id,
-                            first_by=s.gif_first_by, only_pct=s.gif_only_pct, sent=gif_sent(t.f))
-        if forced is not None and not (forced[0] == "force_solo" and (
-                "?" in _fan_turn_text(t.c)
-                or cat_stickers.cooldown_active(cfg.account_id, t.c.fan_id, gap_min=cfg.sticker_cfg.gap_min))):
-            return forced
-    if opener is not None:
-        return "skip", "opener"
-    if info is None or info.gif_fits is None:
-        return "skip", "no Jev"
-    if info.kind == "sensitive":
-        return "skip", "sensitive"
-    mode = ij.gif_verdict(info)
-    why = f"Jev fits {info.gif_fits:.2f}, alone {info.gif_alone or 0.0:.2f}"
+    if (blocked := gif_blocked(t, opener, rating)) is not None:
+        return "skip", blocked
+    mode, why = ladder_gif(sent_n=gif_count(t.f), ladder=s.gif_ladder,
+                           fits=None if info is None else info.gif_fits, fan_id=t.c.fan_id,
+                           reply_n=int(t.f.turn_counter or 0) + 1, only_pct=s.gif_only_pct)
     if mode == "skip":
         return mode, why
     if cat_stickers.cooldown_active(cfg.account_id, t.c.fan_id, gap_min=cfg.sticker_cfg.gap_min):
         return "skip", f"{why}, gap"
-    if not wcfi_settings.pct_hit(cfg.settings.gif_pct, f"gifpct:{_turn_seed(t)}"):
-        return "skip", f"{why}, {cfg.settings.gif_pct}% roll lost"
+    if not wcfi_settings.pct_hit(s.gif_pct, f"gifpct:{_turn_seed(t)}"):
+        return "skip", f"{why}, {s.gif_pct}% roll lost"
+    if mode == "force_solo" and "?" in _fan_turn_text(t.c):
+        return "force", why
     return mode, why
 
 
 def gif_mode_when_asking(mode: str, presented) -> str:
-    return "allow" if mode in ("solo", "force_solo") and presented else mode
+    if not presented:
+        return mode
+    return {"solo": "allow", "force_solo": "force"}.get(mode, mode)
 
 
 def _marker_only(raw: str) -> str | None:
@@ -2113,10 +2108,9 @@ async def _turn_send_sticker(t: _Turn, sticker_tag, parts: list[str]) -> bool:
         await _record_send(account_id, fan_id, s_msg_id, result, "")
     cat_stickers.mark_sent(account_id, fan_id,
                            tag=sticker_tag, gif_id=gid)
-    if not gif_sent(t.f):
-        mark = {"sent_at": t.now.isoformat()}
-        put_fan_state(t.f, GIF_KEY, mark)
-        await set_fan_state(account_id, fan_id, GIF_KEY, mark)
+    mark = {"sent_at": fan_state(t.f, GIF_KEY).get("sent_at") or t.now.isoformat(), "n": gif_count(t.f) + 1}
+    put_fan_state(t.f, GIF_KEY, mark)
+    await set_fan_state(account_id, fan_id, GIF_KEY, mark)
     t.sent_ok = True
     t.out.stickers_sent += 1
     log.info("welcome_chatter_for_info sticker sent account=%s fan=%s "

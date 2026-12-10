@@ -4,6 +4,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Pin } from "lucide-react";
 
+import { sameUserId, type FanId } from "@/lib/fanId";
 import { clockTime } from "@/lib/format";
 import { MP } from "@/lib/messagesPro";
 import { cn, decodeHtmlEntities } from "@/lib/utils";
@@ -43,7 +44,7 @@ export function PinnedBar({ pinned, open, onToggle }: PinnedBarProps) {
 
 interface PinnedPopoverProps {
   pinned: OFMessage[];
-  ownerUserId: number | null;
+  ownerUserId: FanId | null;
   open: boolean;
   onClose: () => void;
   onJumpTo: (messageId: number) => void;
@@ -135,7 +136,7 @@ export function PinnedPopover({
       </div>
       <div className="overflow-y-auto flex-1">
         {ordered.map((m) => {
-          const isOutgoing = ownerUserId != null && m.fromUser?.id === ownerUserId;
+          const isOutgoing = sameUserId(m.fromUser?.id, ownerUserId);
           const senderName = isOutgoing
             ? "You"
             : decodeHtmlEntities(m.fromUser?.name || m.fromUser?.username || "fan");

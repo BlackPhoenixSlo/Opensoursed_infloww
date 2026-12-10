@@ -4,7 +4,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { relay, type OFMessage } from "@/lib/relay";
-import { type FanId } from "@/lib/fanId";
+import { sameUserId, type FanId } from "@/lib/fanId";
 import { useCan } from "@/hooks/useCan";
 import { stripHtmlPreview } from "@/lib/htmlPreview";
 import { MP } from "@/lib/messagesPro";
@@ -16,7 +16,7 @@ export interface ChatSearchProps {
   accountId: string;
   fanId: FanId;
   messages: OFMessage[];
-  ownerUserId: number | null;
+  ownerUserId: FanId | null;
   hasOlder: boolean;
   loadingOlder: boolean;
   olderFailed?: boolean;
@@ -233,7 +233,7 @@ function ChatSearchPanel(props: ChatSearchProps) {
         <div className="max-h-64 overflow-y-auto rounded-md border border-border bg-bg divide-y divide-border">
           {ids.map((id) => {
             const msg = byId.get(id);
-            const outgoing = msg && ownerUserId != null && msg.fromUser?.id === ownerUserId;
+            const outgoing = msg && sameUserId(msg.fromUser?.id, ownerUserId);
             const preview = msg
               ? stripHtmlPreview(msg.text || (msg.mediaCount ? `(${msg.mediaCount} media)` : "(message)"), 160)
               : null;

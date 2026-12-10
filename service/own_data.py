@@ -312,7 +312,8 @@ TABLES = {
         ""),
     "perf_events": ("",
         "",
-        "id tab_id parent_tab_id op_id kind phase client_ts_ms received_at employee_id account_id meta_json"),
+        "id tab_id parent_tab_id op_id kind phase client_ts_ms received_at employee_id account_id meta_json "
+        "chatter_id"),
     "posts": ("account_id",
         "id account_id temp_id status text price_cents media_ids label_ids scheduled_for failed_reason "
         "excluded_list_ids created_by_employee_id created_at",
@@ -360,6 +361,7 @@ TABLES = {
     "public_key_conflicts": ("", "", "kind key"),
     "public_keys": ("", "", "kind key platform account_id confirmed"),
     "reconcile_peeks": ("", "", "platform account target data_gen peeked_at unmatched"),
+    "relay_events": ("", "", "id at kind deadline_at"),
     "request_failures": ("",
         "",
         "id first_at last_at employee_id account_id method path status count detail"),

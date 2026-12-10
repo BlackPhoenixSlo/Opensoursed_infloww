@@ -6,7 +6,7 @@ import { useIsRestoring, useQuery, useQueryClient } from "@tanstack/react-query"
 
 import { FanList, type FanListSelection } from "@/components/chat/FanList";
 import { FanListButtons } from "@/components/chat/FanListButtons";
-import { ChatSurface } from "@/components/chat/ChatSurface";
+import { LazyChatSurface, preloadChatSurface } from "@/components/chat/LazyChatSurface";
 import { FanTabsRow } from "@/components/chat/FanTabsRow";
 import { InflowwPalette } from "@/components/chat/InflowwPalette";
 import { initialMessagesProSelection, messagesProSelectionReducer } from "@/components/chat/messagesProSelection";
@@ -20,6 +20,7 @@ import { UNREAD_WARM_REUSE_MS } from "@/hooks/useUnreadMessagesPrefetch";
 import { useInboxNotificationPick } from "@/hooks/useInboxPickGate";
 import { useMsgNotif } from "@/hooks/useMsgNotif";
 import { ofUserFullKey, ofUserNameKey, ofUserNameQuery, ofUserQuery, type OFUserName } from "@/hooks/useOFUser";
+import { useFan } from "@/hooks/useFan";
 import { fetchAllVaultLists } from "@/hooks/useVaultMedia";
 import { usePlatformAccounts } from "@/hooks/useAccounts";
 import { rowCan, useAccountRows } from "@/hooks/useAccountRow";
@@ -28,14 +29,16 @@ import { useSfw } from "@/hooks/useBlurMode";
 import { useHotkeys } from "@/hooks/useHotkeys";
 import { keepChatEntry, useChatBackEntry } from "@/hooks/useChatBackEntry";
 import { useIsDesktop } from "@/hooks/useIsDesktop";
+import { chatOpenAbandon, chatOpenStart } from "@/hooks/useVisibleWait";
 import { useModelGroups } from "@/contexts/ModelGroupContext";
 import { usePageCreator } from "@/contexts/PageCreatorContext";
 import { useScope } from "@/contexts/ScopeContext";
 import { WINDOW_HEADER_ACTIONS } from "@/lib/chatUiSlots";
 import { MP } from "@/lib/messagesPro";
 import { FAN_TAB_PARAM, setFanTabOpener } from "@/lib/notificationLink";
+import { fanSources, pickFanName } from "@/lib/fanName";
 import { cn } from "@/lib/utils";
-import { relay, setRelayFocus, type OFChatItem, type OFUserMini } from "@/lib/relay";
+import { relay, setRelayFocus, type FanRecord, type OFChatItem, type OFUserMini } from "@/lib/relay";
 import { sameUserId, type FanId } from "@/lib/fanId";
 
 const TABS_FULL_NOTICE_MS = 8_000;
@@ -50,7 +53,8 @@ export interface MessagesProDeepLink {
 }
 
 export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {}) {
-  const [{ selected: selection, linkState }, dispatchSelection] = useReducer(
+  useEffect(preloadChatSurface, []);
+  const [{ selected: selection, linkState, listSeen }, dispatchSelection] = useReducer(
     messagesProSelectionReducer,
     deepLink,
     (link) => initialMessagesProSelection(link ? { ...link, chat: deepLinkChat(link, undefined) } : null),
@@ -75,25 +79,30 @@ export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {
     return () => setRelayFocus(null);
   }, [focusAccountId]);
 
+  const arrivalFanQ = useFan(deepLink?.accountId ?? null, deepLink?.fanId ?? null);
   const profileQ = useQuery({
     ...ofUserNameQuery(deepLink?.accountId ?? "", deepLink?.fanId ?? ""),
     enabled: !!deepLink && rowCan(accountRows(deepLink.accountId), "fan_profile") === true,
     refetchOnWindowFocus: false,
   });
   const arrivalChat = useMemo(
-    () => arrival && deepLinkChat(arrival, profileQ.data),
-    [arrival, profileQ.data],
+    () => arrival && deepLinkChat(arrival, profileQ.data, arrivalFanQ.data),
+    [arrival, profileQ.data, arrivalFanQ.data],
   );
 
-  const handleSelect = useCallback((sel: FanListSelection) => {
+  const handleSelect = useCallback((sel: FanListSelection, timed = true) => {
     if (deepLink && !(sel.accountId === deepLink.accountId && sameUserId(sel.fanId, deepLink.fanId))) {
       // drop `msg` before the next Thread mounts: its effect would page back through up to six live OF calls
       stripSearchParam("msg");
     }
+    if (timed && !(selected && selected.accountId === sel.accountId && sameUserId(selected.fanId, sel.fanId))) {
+      chatOpenStart(sel.accountId, sel.fanId);
+    }
     dispatchSelection({ type: "select", sel });
-  }, [deepLink]);
+  }, [deepLink, selected]);
+  useEffect(() => chatOpenAbandon, []);
 
-  const handleActivateTab = useCallback((tab: FanTab) => {
+  const handleActivateTab = useCallback((tab: FanTab, timed = true) => {
     if (selected && selected.accountId === tab.accountId && sameUserId(selected.fanId, tab.fanId)) return;
     if (scope.kind === "model" && scope.accountId !== tab.accountId) {
       setScope({ kind: "model", accountId: tab.accountId });
@@ -102,7 +111,7 @@ export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {
     handleSelect({
       ...link,
       chat: deepLinkChat(link, qc.getQueryData<OFUserName | null>(ofUserNameKey(tab.accountId, tab.fanId))),
-    });
+    }, timed);
   }, [selected, scope, setScope, handleSelect, qc]);
 
   const { open: openFanTab, close: closeFanTab, employeeKey: fanTabsEmployeeKey } = useFanTabs();
@@ -145,12 +154,13 @@ export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {
   }, [deepLink, fanTabsEmployeeKey, openFanTab]);
 
   const clearSelection = useCallback(() => {
+    chatOpenAbandon();
     dispatchSelection({ type: "clear" });
   }, []);
   const backToList = useChatBackEntry(!desktop, selected !== null, clearSelection);
 
   const handleClosedTab = useCallback((next: FanTab | null) => {
-    if (next) handleActivateTab(next);
+    if (next) handleActivateTab(next, false);
     else clearSelection();
   }, [handleActivateTab, clearSelection]);
 
@@ -290,6 +300,8 @@ export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {
     };
   }, [warmId, qc]);
 
+  const mountFanList = desktop || !selected || listSeen;
+
   return (
     <InflowwPalette className={cn(MP.panes.root, "h-chat flex flex-col overflow-hidden")}>
       {desktop && <WindowHeader actions={headerActions} accountId={focusAccountId} />}
@@ -304,25 +316,28 @@ export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {
         </div>
       )}
       <div className="flex-1 min-h-0 lg:flex">
-        <div data-mp-pane="fan-list" className={cn(
-          MP.panes.fanList, "min-h-0 h-full lg:block border-[var(--inf-rule,var(--color-border))]",
-          selected ? "hidden" : "block",
-        )}>
-          <FanList
-            selected={selected}
-            onSelect={handleSelect}
-            warmWindowMs={UNREAD_WARM_REUSE_MS}
-            actions={(rowAccountIds) => (
-              <FanListButtons
-                rowAccountIds={rowAccountIds}
-                onOpenFan={handleOpenNotificationFan}
-                onOpenOnlineFan={handleOpenOnlineFan}
-              />
-            )}
-          />
-        </div>
+        {mountFanList && (
+          <div data-mp-pane="fan-list" className={cn(
+            MP.panes.fanList, "min-h-0 h-full lg:block border-[var(--inf-rule,var(--color-border))]",
+            selected ? "hidden" : "block",
+          )}>
+            <FanList
+              selected={selected}
+              onSelect={handleSelect}
+              hidden={!desktop && !!selected}
+              warmWindowMs={UNREAD_WARM_REUSE_MS}
+              actions={(rowAccountIds) => (
+                <FanListButtons
+                  rowAccountIds={rowAccountIds}
+                  onOpenFan={handleOpenNotificationFan}
+                  onOpenOnlineFan={handleOpenOnlineFan}
+                />
+              )}
+            />
+          </div>
+        )}
         {selected ? (
-          <ChatSurface
+          <LazyChatSurface
             key={`${selected.accountId}:${selected.fanId}`}
             accountId={selected.accountId}
             fanId={selected.fanId}
@@ -348,11 +363,11 @@ function stripSearchParam(name: string) {
   window.history.replaceState(keepChatEntry(), "", url.pathname + (qs ? `?${qs}` : "") + url.hash);
 }
 
-function deepLinkChat(link: MessagesProDeepLink, profile: OFUserMini | null | undefined): OFChatItem {
+function deepLinkChat(link: MessagesProDeepLink, profile: OFUserMini | null | undefined, fan?: FanRecord): OFChatItem {
   return {
     withUser: {
       id: link.fanId,
-      name: profile?.name,
+      name: profile?.name ?? pickFanName(fanSources(undefined, undefined, fan)),
       username: profile?.username,
       avatar: profile?.avatar ?? null,
       customNickname: profile?.customNickname ?? null,

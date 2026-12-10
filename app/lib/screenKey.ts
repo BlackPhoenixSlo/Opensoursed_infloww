@@ -3,7 +3,8 @@ export type Screen =
   | { kind: "inbox"; cursor: number }
   | { kind: "chat"; accountId: string; fanId: string; lacks: ChatLack[] };
 
-export type ChatLack = "savedReplies" | "sensitiveWords";
+export const CHAT_LACKS = ["savedReplies", "sensitiveWords", "settings"] as const;
+export type ChatLack = typeof CHAT_LACKS[number];
 
 export function screenKey(s: Screen): string {
   if (s.kind === "chat") return `chat|${s.accountId}|${s.fanId}|${s.lacks.join(",")}`;

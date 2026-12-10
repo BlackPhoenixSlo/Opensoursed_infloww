@@ -6,7 +6,8 @@ import { Library } from "lucide-react";
 
 import { VaultPicker } from "@/components/chat/VaultPicker";
 import { TagCreatorsPicker, TaggedCreatorChips, type TaggedCreatorChoice } from "@/components/chat/TagCreatorsPicker";
-import { EmojiPickerButton, EmojiQuickRow, insertAtCursor } from "@/components/chat/EmojiBar";
+import { EmojiQuickRow } from "@/components/chat/EmojiBar";
+import { EmojiPickerButton, insertAtCursor } from "@/components/chat/EmojiPickerButton";
 import { GifPickerButton, GifPickerStrip, type PickedGif } from "@/components/chat/GifPicker";
 import { Input, Textarea } from "@/components/ui/primitives";
 import { IfButton } from "@/components/ui/infloww";

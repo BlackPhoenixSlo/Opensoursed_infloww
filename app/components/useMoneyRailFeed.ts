@@ -9,6 +9,7 @@ import { relay, type AccountMeta, type OFChatItem } from "@/lib/relay";
 import { compareFanIds, type FanId, sameUserId } from "@/lib/fanId";
 import { stripHtmlPreview } from "@/lib/htmlPreview";
 import type { AttributionEntry, AttributionResponse } from "@/hooks/useChatAttribution";
+import { useDeferredMount } from "@/hooks/useDeferredMount";
 import { useOfReadGate } from "@/hooks/useOfReadGate";
 import { gateOptions } from "@/lib/ofReadGate";
 import {
@@ -255,6 +256,7 @@ export function useMoneyRailFeed({
   }, []);
 
   // Not gated on open (a collapsed rail still renders live rows); keys match the bell's so both share one cache entry.
+  const feedReady = useDeferredMount(500, 2_500);
   const queryDefs = useMemo(
     () => targetAccountIds.flatMap((aid) => MONEY_TYPES.map((type) => ({ aid, type }))),
     [targetAccountIds],
@@ -263,7 +265,7 @@ export function useMoneyRailFeed({
     queries: queryDefs.map(({ aid, type }) => ({
       queryKey: ["notif-list", aid, type] as const,
       queryFn: ({ signal }) => readMoneyList(aid, type, signal),
-      enabled: hydrated,
+      enabled: hydrated && feedReady,
       staleTime: LIST_STALE_MS,
       refetchOnWindowFocus: true,
       // eslint-disable-next-line local/no-fixed-polling -- safety re-read of OF's feed for rows SSE missed (TODO verify: could be ssePoll)

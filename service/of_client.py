@@ -9,6 +9,7 @@ import sys
 import tempfile
 import threading
 import time
+from concurrent.futures import Future, wait
 from contextlib import contextmanager
 from pathlib import Path
 from contextvars import ContextVar
@@ -381,6 +382,7 @@ class _Transport:
     SIGNED_WAIT_S = DEFAULT_TIMEOUT_S * FULL_RETRY.tries
     _signed_slots: threading.BoundedSemaphore | None = None
     _signed_retired: bool = False
+    _x_hash_flight: Future | None = None
 
     def __init__(self, session_dict: dict, *, proxies: dict | None = None,
                  proxy_label: str | None = None,
@@ -417,6 +419,7 @@ class _Transport:
         self._signed_ok = bool(session_dict["signing"].get("signed_ok_at"))
 
         self._x_hash: str | None = None
+        self._x_hash_lock = threading.Lock()
 
     @contextmanager
     def _signed_slot(self):
@@ -511,17 +514,37 @@ class _Transport:
     def _ensure_x_hash(self, policy: RetryPolicy = FULL_RETRY) -> str:
         if self._x_hash:
             return self._x_hash
-        r = self._proxy_retry(lambda: self.http.get(
-            f"{HASH_BASE}/?u={self.user_id}",
-            headers={
-                "Accept": "application/json, text/plain, */*",
-                "Referer": "https://onlyfans.com/",
-                "User-Agent": self.user_agent,
-            },
-            timeout=self.timeout_s,
-        ), what="x-hash", policy=policy)
-        r.raise_for_status()
-        self._x_hash = r.text.strip()
+        with self._x_hash_lock:
+            if self._x_hash:
+                return self._x_hash
+            flight, lead = self._x_hash_flight, self._x_hash_flight is None
+            if lead:
+                flight = self._x_hash_flight = Future()
+        if not lead:
+            budget = policy.tries * self.timeout_s + sum(policy.pause_s * 2 ** a for a in range(policy.tries - 1))
+            if not wait([flight], timeout=budget).done:
+                raise requests.exceptions.Timeout(f"x-hash fetch in flight did not finish within {budget:.1f}s")
+            return flight.result()
+        try:
+            r = self._proxy_retry(lambda: self.http.get(
+                f"{HASH_BASE}/?u={self.user_id}",
+                headers={
+                    "Accept": "application/json, text/plain, */*",
+                    "Referer": "https://onlyfans.com/",
+                    "User-Agent": self.user_agent,
+                },
+                timeout=self.timeout_s,
+            ), what="x-hash", policy=policy)
+            r.raise_for_status()
+            self._x_hash = r.text.strip()
+        except BaseException as e:
+            with self._x_hash_lock:
+                self._x_hash_flight = None
+            flight.set_exception(e)
+            raise
+        with self._x_hash_lock:
+            self._x_hash_flight = None
+        flight.set_result(self._x_hash)
         return self._x_hash
 
 

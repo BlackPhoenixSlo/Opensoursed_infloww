@@ -1,11 +1,11 @@
 export type NumKey = "max_turns" | "reply_temperature" | "reply_max_chars" | "history_tail" | "read_wpm"
-  | "rate_after_exchanges" | "rate_discount_pct" | "bot_opener_pct" | "gif_first_by" | "gif_only_pct";
+  | "rate_after_exchanges" | "rate_discount_pct" | "bot_opener_pct" | "gif_only_pct";
 export type ListKey = "style_variants" | "breather_variants" | "bot_opener_lines" | "bot_rated_lines";
 export type TextKey = "rate_ask_line" | "rate_discount_caption" | "rate_unclear_line" | "welcome_line";
 export type SwitchKey = "gifs_on" | "emojis_on";
 export type PctKey = "gif_pct" | "emoji_pct";
 export type TuningField =
-  NumKey | ListKey | SwitchKey | PctKey | TextKey | "questions" | "pace_on" | "think_s" | "rate_pic";
+  NumKey | ListKey | SwitchKey | PctKey | TextKey | "questions" | "pace_on" | "think_s" | "rate_pic" | "gif_ladder";
 
 export interface QuestionJson { key: string; on?: boolean; wording?: string[] }
 export interface TuningJson {
@@ -21,7 +21,7 @@ export interface TuningJson {
   think_s: Record<string, [number, number]>;
   gifs_on: boolean;
   gif_pct: number | null;
-  gif_first_by: number;
+  gif_ladder: number[];
   gif_only_pct: number;
   emojis_on: boolean;
   emoji_pct: number | null;
@@ -38,7 +38,9 @@ export interface TuningJson {
 }
 export interface TuningMeta {
   defaults: TuningJson;
-  limits: Record<NumKey, [number, number]> & { variants_max: number; text_max: number; think_max: number; kinds: string[] };
+  limits: Record<NumKey, [number, number]> & {
+    variants_max: number; text_max: number; think_max: number; kinds: string[]; ladder_max?: number;
+  };
 }
 
 export interface QuestionDraft { key: string; on: boolean; wording: string[] }
@@ -55,7 +57,7 @@ export interface TuningDraft {
   breather_variants: string[];
   gifs_on: boolean;
   gif_pct: string;
-  gif_first_by: string;
+  gif_ladder: string;
   gif_only_pct: string;
   emojis_on: boolean;
   emoji_pct: string;
@@ -77,6 +79,7 @@ export type TuningAction =
   | { type: "pace_on"; on: boolean }
   | { type: "switch"; k: SwitchKey; on: boolean }
   | { type: "pct"; k: PctKey; v: string }
+  | { type: "ladder"; v: string }
   | { type: "rate_pic"; on: boolean }
   | { type: "think"; kind: string; i: 0 | 1; v: string }
   | { type: "q_on"; key: string; on: boolean }
@@ -89,7 +92,7 @@ export type TuningAction =
   | { type: "q_reset_wording"; key: string; defaults: TuningDraft };
 
 export const NUM_KEYS: NumKey[] = ["max_turns", "reply_temperature", "reply_max_chars", "history_tail", "read_wpm",
-  "rate_after_exchanges", "rate_discount_pct", "bot_opener_pct", "gif_first_by", "gif_only_pct"];
+  "rate_after_exchanges", "rate_discount_pct", "bot_opener_pct", "gif_only_pct"];
 export const LIST_KEYS: ListKey[] = ["style_variants", "breather_variants", "bot_opener_lines", "bot_rated_lines"];
 export const EMPTY_OK_LISTS: ListKey[] = ["bot_rated_lines"];
 const minLines = (k: ListKey) => (EMPTY_OK_LISTS.includes(k) ? 0 : 1);
@@ -124,6 +127,19 @@ const num = (v: unknown, fallback: number) => (typeof v === "number" && Number.i
 const pair = (v: unknown): [number, number] | null =>
   Array.isArray(v) && v.length === 2 && v.every((x) => typeof x === "number" && Number.isFinite(x))
     ? [v[0] as number, v[1] as number] : null;
+
+export const LADDER_MAX = 5;
+const ladderMax = (meta: TuningMeta) => meta.limits.ladder_max ?? LADDER_MAX;
+
+export function parseLadder(v: string, max = LADDER_MAX): number[] | null {
+  const parts = v.split(/[\s,]+/).filter(Boolean);
+  const xs = parts.map(Number);
+  return xs.length >= 1 && xs.length <= max && xs.every((x) => Number.isFinite(x) && x >= 0 && x <= 1) ? xs : null;
+}
+
+const ladderOk = (v: unknown): v is number[] =>
+  Array.isArray(v) && v.length >= 1 && v.every((x) => typeof x === "number" && Number.isFinite(x) && x >= 0 && x <= 1);
+const ladderDraft = (v: unknown, fallback: number[]) => (ladderOk(v) ? v : fallback).join(", ");
 
 const pctOk = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= 100;
 const pctDraft = (v: unknown, fallback: unknown) => (pctOk(v) ? String(v) : pctOk(fallback) ? String(fallback) : "");
@@ -170,7 +186,7 @@ export function draftOf(stored: unknown, meta: TuningMeta, legacyHistoryTail?: u
     breather_variants: [...(strings(t.breather_variants) ?? d.breather_variants)],
     gifs_on: bool(t.gifs_on, d.gifs_on),
     gif_pct: pctDraft(t.gif_pct, d.gif_pct),
-    gif_first_by: String(num(t.gif_first_by, d.gif_first_by)),
+    gif_ladder: ladderDraft(t.gif_ladder, d.gif_ladder),
     gif_only_pct: String(num(t.gif_only_pct, d.gif_only_pct)),
     emojis_on: bool(t.emojis_on, d.emojis_on),
     emoji_pct: pctDraft(t.emoji_pct, d.emoji_pct),
@@ -209,6 +225,8 @@ export function tuningReducer(d: TuningDraft, a: TuningAction): TuningDraft {
       return { ...d, [a.k]: a.on };
     case "pct":
       return { ...d, [a.k]: a.v };
+    case "ladder":
+      return { ...d, gif_ladder: a.v };
     case "rate_pic":
       return { ...d, rate_pic: a.on };
     case "think": {
@@ -250,6 +268,7 @@ const thinkNums = (t: TuningDraft["think_s"]) =>
 export function isDefault(d: TuningDraft, defaults: TuningDraft, field: TuningField): boolean {
   if (NUM_KEYS.includes(field as NumKey)) return Number(d[field as NumKey]) === Number(defaults[field as NumKey]);
   if (field === "think_s") return sameJson(thinkNums(d.think_s), thinkNums(defaults.think_s));
+  if (field === "gif_ladder") return sameJson(parseLadder(d.gif_ladder, 99), parseLadder(defaults.gif_ladder, 99));
   if (PCT_KEYS.includes(field as PctKey)) return pctValue(d[field as PctKey]) === pctValue(defaults[field as PctKey]);
   return sameJson(d[field], defaults[field]);
 }
@@ -268,7 +287,7 @@ const LABELS: Record<TuningField, string> = {
   max_turns: "Max replies", reply_temperature: "Temperature", reply_max_chars: "Max characters",
   history_tail: "History", read_wpm: "Read speed", pace_on: "Human timing", think_s: "Think time",
   style_variants: "Style lines", breather_variants: "Breather lines", questions: "Questions",
-  gifs_on: "GIFs", gif_pct: "GIF %", gif_first_by: "First GIF by reply", gif_only_pct: "GIF-only %", emojis_on: "Emojis", emoji_pct: "Emoji %",
+  gifs_on: "GIFs", gif_pct: "GIF %", gif_ladder: "GIF ladder", gif_only_pct: "GIF-only %", emojis_on: "Emojis", emoji_pct: "Emoji %",
   rate_pic: "Rate his pic", rate_after_exchanges: "Ask after", rate_discount_pct: "Discount",
   rate_ask_line: "Ask line", rate_discount_caption: "Discount caption", rate_unclear_line: "Clearer-pic line",
   bot_opener_pct: "Bot opener %", bot_opener_lines: "Bot opener lines",
@@ -298,6 +317,9 @@ export function tuningErrors(d: TuningDraft, meta: TuningMeta): Partial<Record<T
   for (const k of PCT_KEYS) {
     if (d[k].trim() !== "" && !ranged(d[k], [0, 100], true)) out[k] = `${LABELS[k]}: empty or a whole number 0 to 100.`;
   }
+  if (!parseLadder(d.gif_ladder, ladderMax(meta))) {
+    out.gif_ladder = `${LABELS.gif_ladder}: 1 to ${ladderMax(meta)} numbers from 0 to 1, comma separated.`;
+  }
   if (!d.questions.some((q) => q.on)) out.questions = "Questions: turn at least one on.";
   else if (!d.questions.every((q) => q.wording.every(lineOk))) {
     out.questions = `Questions: each line 1 to ${limits.text_max} characters.`;
@@ -318,6 +340,8 @@ export function buildTuning(d: TuningDraft, meta: TuningMeta): Partial<TuningJso
   for (const k of PCT_KEYS) if (!isDefault(d, def, k)) out[k] = pctValue(d[k]);
   if (d.rate_pic !== def.rate_pic) out.rate_pic = d.rate_pic;
   for (const k of TEXT_KEYS) if (d[k].trim() !== def[k]) out[k] = d[k].trim();
+  const ladder = parseLadder(d.gif_ladder, ladderMax(meta));
+  if (ladder && !isDefault(d, def, "gif_ladder")) out.gif_ladder = ladder;
   if (!isDefault(d, def, "think_s")) out.think_s = thinkNums(d.think_s) as TuningJson["think_s"];
   if (!isDefault(d, def, "questions")) {
     out.questions = d.questions.map((q) => {

@@ -254,16 +254,30 @@ export function WelcomeLineBlock({ fromAutomation, ...p }: Props & { fromAutomat
   );
 }
 
+function LadderField(p: Props) {
+  return (
+    <label className="flex flex-wrap items-center gap-2 text-[14px] text-fg">
+      <span>GIF ladder</span>
+      <IfInput id={knobFieldId("gif_ladder")} aria-label="GIF ladder" className="w-40" value={p.d.gif_ladder}
+        onChange={(e) => p.edit({ type: "ladder", v: e.target.value })} />
+      <span className={HINT}>
+        GIF #1 goes out when Jev&apos;s fit reaches the first number, #2 the second, and so on; none after the last.
+        One low number like 0.4 = one early GIF. (default {p.defaults.gif_ladder})
+      </span>
+      <Reset {...p} field="gif_ladder" label="GIF ladder" />
+    </label>
+  );
+}
+
 export function GifEmojiBlock(p: Props) {
   return (
     <FormBlock title="GIFs and emojis">
       <SwitchPct {...p} k="gifs_on" pk="gif_pct" label="GIFs" pctLabel="GIF %"
-        hint="Jev checks each reply: a reaction GIF fits (the writer may add one after the text), or a bare lol or goodnight (the GIF can be the whole reply). GIF % = share of those replies that get the GIF. Empty = all." />
-      <NumField {...p} k="gif_first_by" label="First GIF by reply"
-        hint="one reply from 2 up to this, picked per fan, gets a GIF after the text (or the next fitting one)" />
+        hint="Jev scores how well a reaction GIF fits each reply; the GIF ladder below decides when one goes out. GIF % = share of those that really send. Empty = all." />
+      <LadderField {...p} />
       <NumField {...p} k="gif_only_pct" label="GIF-only %"
-        hint="after the first GIF, share of replies that are a GIF instead of text; 0 = off" />
-      <p className={HINT}>Never on the first reply, a rating step, the closing PPV, or when he is upset, sad or mid-sext.</p>
+        hint="from GIF #2, share of ladder GIFs sent alone instead of after the text; 0 = off" />
+      <p className={HINT}>Never on a rating step, the closing PPV, or when he is upset, sad or mid-sext.</p>
       <SwitchPct {...p} k="emojis_on" pk="emoji_pct" label="Emojis" pctLabel="Emoji %"
         hint="Share of replies that keep their emojis; the rest have them removed. Empty = all." />
       <p className={HINT}>The creator&apos;s account-wide sticker and strip-emoji settings still win: off there is off here.</p>

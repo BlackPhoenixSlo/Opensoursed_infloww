@@ -66,11 +66,11 @@ def case_read_and_think_edges():
     assert 1.0 <= wp.think_seconds("nope", THINK, Random(0)) <= 3.0
 
 
-def _info(fired=(), pick=None, kind="standard", recent=None) -> ij.Info:
+def _info(fired=(), pick=None, kind="standard", recent=None, fits=None) -> ij.Info:
     stated = {f: (0.9 if f in fired else 0.1) for f in wc._EXTRACT_FIELDS}
     if recent is not None:
         stated["recent_events"] = recent
-    return ij.Info(stated, pick, list(fired), kind)
+    return ij.Info(stated, pick, list(fired), kind, fits)
 
 
 def _cand(msgs) -> wc._Candidate:
@@ -488,33 +488,48 @@ class GifOF(FakeOF):
         return super().send_message(chat_id, text, **kw)
 
 
-async def case_forced_first_gif_lands_after_the_text():
+async def case_ladder_gif_lands_after_the_text_and_counts():
     from automations.fan_state import fan_state
 
-    aid = "pace_forced_gif"
-    fid = next(i for i in range(8200, 9200) if wc.first_gif_turn(i, 7) == 3)
-    await _seed(aid, fid, [("out", "hey u"), ("in", "hi"), ("out", "whats ur name"), ("in", "im tom haha")],
-                turn_counter=2)
-    of = GifOF()
-    with _seams("cute name tom", _info()):
-        out = await _turn(aid, fid, of)
+    fid = 8200
+    msgs = [("out", "hey u"), ("in", "hi"), ("out", "whats ur name"), ("in", "im tom haha")]
+
+    async def run(aid, fits, **fan):
+        await _seed(aid, fid, msgs, **{"turn_counter": 2, **fan})
+        of = GifOF()
+        with _seams("cute name tom", _info(fits=fits)):
+            out = await _turn(aid, fid, of)
+        wc.cat_stickers.restore(aid, fid, None)
+        return out, of, fan_state(await _fan_row(aid, fid), wc.GIF_KEY)
+
+    out, of, st = await run("pace_ladder_held", 0.69)
+    assert out.kind == "sent" and out.stickers_sent == 0 and not of.gifs and not st, (out, of.sent)
+    out, of, first = await run("pace_ladder_1", 0.71)
     assert out.kind == "sent" and out.stickers_sent == 1, out
     assert of.sent[-1] == "" and of.sent[0] and of.gifs == [(len(of.sent) - 1, of.gifs[0][1])], of.sent
-    row = await _fan_row(aid, fid)
-    assert fan_state(row, wc.GIF_KEY).get("sent_at"), row.custom_fields
-    wc.cat_stickers.restore(aid, fid, None)
+    assert first.get("sent_at") and first.get("n") == 1, first
+    seen = json.dumps({wc.GIF_KEY: first})
+    out, _, st = await run("pace_ladder_2_held", 0.79, turn_counter=4, custom_fields=seen)
+    assert out.stickers_sent == 0 and st == first, (out, st)
+    out, _, second = await run("pace_ladder_2", 0.81, turn_counter=4, custom_fields=seen)
+    assert out.stickers_sent == 1 and second == {"sent_at": first["sent_at"], "n": 2}, (out, second)
+    done = json.dumps({wc.GIF_KEY: {**first, "n": 3}})
+    out, _, st = await run("pace_ladder_done", 0.99, turn_counter=6, custom_fields=done)
+    assert out.stickers_sent == 0 and st["n"] == 3, (out, st)
 
 
 async def case_gif_only_turn_drops_the_text():
     aid = "pace_gif_only"
     fid = 8300
-    n = next(k for k in range(8, 400) if wc.forced_gif(reply_n=k + 1, fan_id=fid, first_by=7, only_pct=5, sent=True))
+    n = next(k for k in range(8, 400) if wc.ladder_gif(sent_n=1, ladder=(0.7, 0.8), fits=0.9, fan_id=fid,
+                                                       reply_n=k + 1, only_pct=5)[0] == "force_solo")
     asked_3 = [("out", "whats ur name?"), ("in", "tom"), ("out", "where u from?"), ("in", "ohio"),
                ("out", "what do u do?")]
     gif_seen = json.dumps({wc.GIF_KEY: {"sent_at": "2026-12-01T00:00:00"}})
+    gif_info = _info(fits=0.9)
     await _seed(aid, fid, [*asked_3, ("in", "haha ok")], turn_counter=n, custom_fields=gif_seen)
     of = GifOF()
-    with _seams("lol same", _info()):
+    with _seams("lol same", gif_info):
         out = await _turn(aid, fid, of)
     assert out.kind == "sent" and out.stickers_sent == 1 and of.sent == [""] and len(of.gifs) == 1, (out, of.sent)
     wc.cat_stickers.restore(aid, fid, None)

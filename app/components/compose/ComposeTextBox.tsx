@@ -1,7 +1,7 @@
 "use client";
 
 import { forwardRef, useImperativeHandle, useRef } from "react";
-import { insertAtCursor } from "@/components/chat/EmojiBar";
+import { insertAtCursor } from "@/components/chat/EmojiPickerButton";
 import { IfTextArea } from "@/components/ui/infloww";
 import { OfRichTextEditor, type OfRichTextEditorHandle } from "@/components/ui/OfRichTextEditor";
 import { OF_TEXT_MAX } from "@/lib/ofRichText";

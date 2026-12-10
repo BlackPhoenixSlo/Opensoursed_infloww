@@ -9,6 +9,7 @@ import auth  # noqa: E402
 import chatters  # noqa: E402
 from db.engine import get_session  # noqa: E402
 from db.models import Account, Fan, Message, Transaction  # noqa: E402
+import fan_insights_api  # noqa: E402
 from fan_insights_api import chargeback_label, fan_insights, spending_power_label  # noqa: E402
 from fans import FanUpdateBody, get_fan, update_fan  # noqa: E402
 
@@ -31,6 +32,7 @@ async def _tx(account_id, fan_id, cents, *, status="cleared", days_ago=1, kind="
         s.add(Transaction(account_id=account_id, fan_id=fan_id, kind=kind, amount_cents=cents,
                           occurred_at=datetime.utcnow() - timedelta(days=days_ago), status=status))
         await s.commit()
+    fan_insights_api._SPEND_CACHE.clear()
 
 
 async def _ppv(fan_id, message_id, cents, *, paid, direction="out", unsent=False, minutes_ago=0):
@@ -171,5 +173,20 @@ async def case_salary_fields_patch():
             continue
         raise AssertionError(f"accepted {bad}")
 
+
+async def case_own_spend_live_while_rank_cached():
+    before = (await _as_org(lambda: fan_insights(_A, 80102))())["spending_power"]
+    async with get_session() as s:
+        s.add(Transaction(account_id=_A, fan_id=80102, kind="tip", amount_cents=100_000,
+                          occurred_at=datetime.utcnow(), status="cleared"))
+        s.add(Transaction(account_id=_A, fan_id=80200, kind="tip", amount_cents=100, occurred_at=datetime.utcnow(),
+                          status="cleared"))
+        await s.commit()
+    after = (await _as_org(lambda: fan_insights(_A, 80102))())["spending_power"]
+    assert after["spend_30d_cents"] == before["spend_30d_cents"] + 100_000, (before, after)
+    assert (after["population"], after["label"]) == (before["population"], "Top 5%"), (before, after)
+    fan_insights_api._SPEND_CACHE.clear()
+    fresh = (await _as_org(lambda: fan_insights(_A, 80102))())["spending_power"]
+    assert fresh["population"] == before["population"] + 2, fresh
 
 _harness.run()

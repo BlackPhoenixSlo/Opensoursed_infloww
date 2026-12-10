@@ -1,6 +1,6 @@
 import { act, render, screen } from "@testing-library/react";
 import { useEffect } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AppliedSettings } from "@/lib/appliedSettings";
 import { NO_FLAGS } from "@/lib/featureFlags";
@@ -30,7 +30,7 @@ vi.mock("@/lib/appliedSettings", async (importOriginal) => {
   };
 });
 
-import AppShell from "@/components/shell/AppShell";
+import AppShell, { fullAppShell } from "@/components/shell/AppShell";
 
 const fetchMock = vi.fn((_input?: RequestInfo | URL) => Promise.resolve(new Response("{}")));
 
@@ -56,6 +56,8 @@ const renderShell = () =>
       <EmployeeReportsProbe />
     </AppShell>,
   );
+
+beforeAll(async () => { await fullAppShell.preload(); });
 
 beforeEach(() => {
   pathname = "/analytics/employee-reports";

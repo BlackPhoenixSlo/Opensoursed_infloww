@@ -240,3 +240,5 @@ export const MP = {
   },
   ours: OURS,
 } as const;
+
+export const PINNED_INSIGHTS = "hidden lg:flex shrink-0 bg-[var(--inf-insights,var(--color-panel))] border-[var(--inf-rule,var(--color-border))] flex-col h-full";

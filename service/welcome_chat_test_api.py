@@ -52,6 +52,7 @@ class GifState(BaseModel):
     at: datetime
     tag: str | None = Field(None, max_length=40)
     id: str | None = Field(None, max_length=64)
+    n: int = Field(1, ge=1, le=MAX_MESSAGES)
 
 
 class RateState(BaseModel):
@@ -474,7 +475,7 @@ async def _turn_of(body: TestTurn, fan_id: int) -> dict[str, Any]:
         return reply(rs, bot, rate, bot_view, cfg.settings.bot_opener_lines)
     lang = _language.resolve_language(cfg.account_lang, None)
     if gif_state is not None:
-        put_fan_state(f, wc.GIF_KEY, {"sent_at": gif_state.at.isoformat()})
+        put_fan_state(f, wc.GIF_KEY, {"sent_at": gif_state.at.isoformat(), "n": gif_state.n})
     gif_mode, gif_why = wc._turn_gif_mode(t, opener)
     gen = await wc._turn_generate(t, asked, opener, lang, gif_mode, purpose=PURPOSE)
     if gen is None:
@@ -495,7 +496,7 @@ async def _turn_of(body: TestTurn, fan_id: int) -> dict[str, Any]:
     delay = None
     if gid:
         cat_stickers.mark_sent(aid, fan_id, now=t.now, tag=tag, gif_id=gid)
-        gif_state = GifState(at=t.now, tag=tag, id=gid)
+        gif_state = GifState(at=t.now, tag=tag, id=gid, n=wc.gif_count(f) + 1)
         delay = round(wc.gif_delay_s(fan_id, gid), 2)
     gif = {"mode": gif_mode, "why": gif_why, "tag": tag if gid else None, "delay_s": delay}
     return reply(rs, bot, rate, bot_view, [*parts, *([{"gif": gid, "tag": tag}] if gid else [])], turn=_turn_view(t, parts, target, gif))

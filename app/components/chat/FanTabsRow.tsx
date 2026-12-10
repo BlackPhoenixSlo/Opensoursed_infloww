@@ -19,7 +19,7 @@ export function FanTabsRow({ openFan, creatorId, onActivate, onClosed, onHome }:
 }) {
   return (
     <div role="region" aria-label="Fan tabs" className={cn(MP.fanTabs.bar, "flex items-end bg-[var(--inf-tabs-row,var(--color-bg))] border-[var(--inf-rule,var(--color-border))]")}>
-      <Link href="/messages-pro" onClick={onHome} className={cn(MP.windowHeader.home, "shrink-0 flex items-center justify-center bg-[var(--inf-pane,var(--color-panel))] text-fg")}>
+      <Link href="/messages-pro" prefetch={false} onClick={onHome} className={cn(MP.windowHeader.home, "shrink-0 flex items-center justify-center bg-[var(--inf-pane,var(--color-panel))] text-fg")}>
         <LayoutGrid aria-hidden className={cn(MP.windowHeader.homeIcon, "text-fg-dim")} />
         Home
       </Link>

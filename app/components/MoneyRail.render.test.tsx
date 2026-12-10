@@ -29,6 +29,9 @@ vi.mock("@/lib/relay", () => ({
 vi.mock("@/hooks/useAccounts", () => ({
   useActiveAccounts: () => accounts,
 }));
+vi.mock("@/hooks/useDeferredMount", () => ({
+  useDeferredMount: () => true,
+}));
 
 import { renderWithProviders } from "@/test-utils";
 import {

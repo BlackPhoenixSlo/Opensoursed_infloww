@@ -253,7 +253,7 @@ function CreatorTab({
         >
           <span className="relative flex flex-none">
             <span aria-hidden className={cn(G.avatar, "overflow-hidden flex-none")}>
-              <AccountAvatarPicture account={account} letters={2} initialClassName="" />
+              <AccountAvatarPicture account={account} letters={2} initialClassName="" deferMs={2500} />
             </span>
             {mark && <MarkDot mark={mark} />}
           </span>

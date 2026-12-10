@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+from bisect import bisect_right
+from collections import OrderedDict
 from datetime import datetime, timedelta
+import time
 from typing import Any
 
 from fastapi import APIRouter
@@ -25,6 +28,9 @@ _MIN_POPULATION = 20
 _TIERS = ((0.01, "Top 1%"), (0.05, "Top 5%"), (0.10, "Top 10%"),
           (0.25, "Top 25%"), (0.50, "Top 50%"))
 _PPV_WINDOW = 30
+_SPEND_CACHE_TTL_S = 30.0
+_SPEND_CACHE_MAX = 64
+_SPEND_CACHE: OrderedDict[tuple, tuple[float, list[int]]] = OrderedDict()
 
 
 def _org_filter(account_ids: frozenset[str] | None):
@@ -61,31 +67,34 @@ def _ledger_ids(account_ids: frozenset[str] | None) -> frozenset[str]:
                      if platforms.for_account(a).spend_from_ledger)
 
 
-async def _spending_power(s, fan_id: int, org: tuple, currency: str | None,
-                          ledger_ids: frozenset[str] = frozenset()) -> dict[str, Any]:
+async def _spending_power(s, fan_id: int, actor: frozenset[str] | None, currency: str | None) -> dict[str, Any]:
     mine = population = above = 0
     has_history = True
+    org = _org_filter(actor)
     if currency == tx_rollup.USD:
-        since = datetime.utcnow() - _SPEND_WINDOW
-        spend = (
-            select(Transaction.fan_id.label("fan_id"),
-                   func.sum(case((Transaction.account_id.in_(ledger_ids), refund_adjusted_cents()),
-                                 else_=Transaction.amount_cents) if ledger_ids else Transaction.amount_cents)
-                   .label("cents"))
-            # refund_pending is still spend here: pending sales always count.
-            .where(*org, Transaction.fan_id.is_not(None), Transaction.amount_cents > 0,
-                   Transaction.currency == tx_rollup.USD, Transaction.status.notin_(_NON_REVENUE), Transaction.occurred_at >= since)
-            .group_by(Transaction.fan_id)
-            .cte("spend")
-        )
-        mine_q = (select(func.coalesce(func.max(spend.c.cents), 0))
-                  .where(spend.c.fan_id == fan_id).correlate(None).scalar_subquery())
-        mine, population, above = (await s.execute(
-            select(mine_q, func.count(spend.c.fan_id),
-                   func.coalesce(func.sum(case((spend.c.cents > mine_q, 1), else_=0)), 0))
-            .select_from(spend)
-        )).one()
-        mine = int(mine or 0)
+        ledger_ids = _ledger_ids(actor)
+        cents = func.sum(case((Transaction.account_id.in_(ledger_ids), refund_adjusted_cents()),
+                              else_=Transaction.amount_cents) if ledger_ids else Transaction.amount_cents)
+        # refund_pending is still spend here: pending sales always count.
+        spend_where = (*org, Transaction.fan_id.is_not(None), Transaction.amount_cents > 0,
+                       Transaction.currency == tx_rollup.USD, Transaction.status.notin_(_NON_REVENUE),
+                       Transaction.occurred_at >= datetime.utcnow() - _SPEND_WINDOW)
+        mine = int((await s.execute(select(cents).where(*spend_where, Transaction.fan_id == fan_id))).scalar() or 0)
+        key = (None if actor is None else tuple(sorted(actor)), tuple(sorted(ledger_ids)))
+        now = time.monotonic()
+        hit = _SPEND_CACHE.get(key)
+        if hit is not None and now - hit[0] < _SPEND_CACHE_TTL_S:
+            _SPEND_CACHE.move_to_end(key)
+            sorted_cents = hit[1]
+        else:
+            rows = (await s.execute(select(cents).where(*spend_where).group_by(Transaction.fan_id))).scalars().all()
+            sorted_cents = sorted(int(c or 0) for c in rows)
+            _SPEND_CACHE[key] = (now, sorted_cents)
+            _SPEND_CACHE.move_to_end(key)
+            while len(_SPEND_CACHE) > _SPEND_CACHE_MAX:
+                _SPEND_CACHE.popitem(last=False)
+        population = len(sorted_cents)
+        above = population - bisect_right(sorted_cents, mine)
         has_history = mine > 0 or (await s.execute(
             select(Transaction.id)
             .where(*org, Transaction.fan_id == fan_id, Transaction.amount_cents > 0,
@@ -140,7 +149,7 @@ async def fan_insights(account_id: str, fan_id: int) -> dict[str, Any]:
         currency = (await tx_rollup.ledger(s, [account_id])).of(account_id)
         ledger = platforms.for_account(account_id).spend_from_ledger
         out: dict[str, Any] = {
-            "spending_power": await _spending_power(s, fan_id, org, currency, _ledger_ids(actor)),
+            "spending_power": await _spending_power(s, fan_id, actor, currency),
             "chargeback_risk": await _chargeback_risk(s, fan_id, org, currency),
             "ppv_recent": {**await _ppv_recent(s, account_id, fan_id), "currency": currency},
         }

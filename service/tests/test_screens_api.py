@@ -214,6 +214,7 @@ def case_owner_inbox_is_the_per_creator_routes_in_one_call():
     for aid in (A1, A2):
         assert got["notificationCounts"][aid] == _get(OWNER_A, "/api/of/v2/users/notifications/count", aid)[1]
         assert got["chats"][aid] == _get(OWNER_A, "/api/of/v2/chats", aid, limit=25, offset=0, order="recent")[1]
+        assert got["splitInbox"][aid] == _get(OWNER_A, "/admin/split-inbox", account_id=aid)[1]
     assert {a: got["chats"][a]["hasMore"] for a in (A1, A2)} == {A1: True, A2: False}, got["chats"]
     nxt = _inbox(OWNER_A, cursor=25)
     assert nxt["chats"][A1] == _get(OWNER_A, "/api/of/v2/chats", A1, limit=25, offset=25, order="recent")[1]

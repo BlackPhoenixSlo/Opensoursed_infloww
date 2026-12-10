@@ -1,10 +1,15 @@
+import { parseChatDeepLinkPath } from "@/lib/screenEntry";
+
 export type InlineAnswer = { status: number; body: string } | null;
 export type InlineData = Record<string, Promise<InlineAnswer>>;
 
 export const BOOT_PATH_HEADER = "x-chatterly-boot-path";
-export const BOOTED: ReadonlySet<string> = new Set(["/", "/messages-pro"]);
 export const INLINE_KEEP_MS = 10_000;
 const IGNORED = ["t", "focus"];
+
+export function isBootedPath(pathname: string): boolean {
+  return pathname === "/" || pathname === "/messages-pro" || parseChatDeepLinkPath(pathname) !== null;
+}
 
 let seeded: number | null = null;
 const answers = new Map<string, Promise<InlineAnswer>>();

@@ -50,6 +50,7 @@ function markPlatform(qc: QC, m: Mark): void {
 }
 
 export const MARK_MAX_AGE_MS = 60_000;
+const PLATFORM_DEFER_MAX_MS = 400;
 const marksAwaitingRoster = new WeakMap<QC, Map<string, Mark>>();
 function queueOf(qc: QC): Map<string, Mark> {
   let q = marksAwaitingRoster.get(qc);
@@ -57,13 +58,27 @@ function queueOf(qc: QC): Map<string, Mark> {
   return q;
 }
 
-export function useMarkChatRead({ accountId, fanId, markRead }: {
+export function useMarkChatRead({ accountId, fanId, markRead, platformReady }: {
   accountId: string;
   fanId: FanId;
   markRead: "onOpen" | "afterFirstSend";
+  platformReady: boolean;
 }) {
   const qc = useQueryClient();
   const roster = useRosterRef();
+  const platformReadyRef = useRef(platformReady);
+  const pendingPlatformRef = useRef<(() => void) | null>(null);
+
+  const flushPlatform = useCallback((key: string) => {
+    void waitAccountRow(qc, roster, accountId, rosterHasRow, MARK_MAX_AGE_MS).then((row) => {
+      const queue = queueOf(qc);
+      const m = queue.get(key);
+      queue.delete(key);
+      if (!m) return;
+      if (!row) console.warn("[mark-as-read] no roster row in time; platform mark skipped", accountId);
+      else if (canAccount(row, "mark_read")) markPlatform(qc, m);
+    });
+  }, [qc, roster, accountId]);
 
   const mark = useCallback(() => {
     const queue = queueOf(qc);
@@ -71,14 +86,28 @@ export function useMarkChatRead({ accountId, fanId, markRead }: {
     const waiting = queue.has(key);
     queue.set(key, markLocal(qc, accountId, fanId));
     if (waiting) return;
-    void waitAccountRow(qc, roster, accountId, rosterHasRow, MARK_MAX_AGE_MS).then((row) => {
-      const m = queue.get(key);
-      queue.delete(key);
-      if (!m) return;
-      if (!row) console.warn("[mark-as-read] no roster row in time; platform mark skipped", accountId);
-      else if (canAccount(row, "mark_read")) markPlatform(qc, m);
-    });
-  }, [qc, roster, accountId, fanId]);
+    if (platformReadyRef.current) {
+      flushPlatform(key);
+      return;
+    }
+    let fired = false;
+    const go = () => {
+      if (fired) return;
+      fired = true;
+      window.clearTimeout(timer);
+      if (pendingPlatformRef.current === go) pendingPlatformRef.current = null;
+      flushPlatform(key);
+    };
+    const timer = window.setTimeout(go, PLATFORM_DEFER_MAX_MS);
+    pendingPlatformRef.current = go;
+  }, [qc, accountId, fanId, flushPlatform]);
+
+  useEffect(() => {
+    platformReadyRef.current = platformReady;
+    if (platformReady) pendingPlatformRef.current?.();
+  }, [platformReady]);
+
+  useEffect(() => () => { pendingPlatformRef.current?.(); }, [accountId, fanId]);
 
   const openKey = useRef<string | null>(null);
   useEffect(() => {

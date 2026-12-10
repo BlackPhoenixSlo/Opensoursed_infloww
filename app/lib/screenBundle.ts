@@ -18,13 +18,14 @@ export type BundleGet = (path: string, timeoutMs: number) => Promise<unknown>;
 
 type Field =
   | "profile" | "subscriberCounts" | "newFans" | "perModel" | "accounts" | "settings"
-  | "notificationCounts" | "chats"
+  | "notificationCounts" | "chats" | "splitInbox"
   | "seed" | "fan" | "attribution" | "fanHistory" | "scheduledSends" | ChatLack;
 
 export type Read = {
   field: Field;
   accountId: string | null;
   since?: number;
+  once?: true;
 } & (
   | { starter: true; bundle: Screen }
   | { starter: false; bundle: Screen | null }
@@ -72,6 +73,12 @@ export function classify(url: string, accountId: string | null, screen: Screen):
   if (path === "/api/of/v2/users/notifications/count" && bare && accountId) {
     return { field: "notificationCounts", accountId, starter: false, bundle: null };
   }
+  if (path === "/admin/split-inbox" && !accountId) {
+    const aid = params.get("account_id");
+    if (aid && exactly(params, { account_id: aid })) {
+      return { field: "splitInbox", accountId: aid, starter: false, bundle: null };
+    }
+  }
   if (path === "/api/of/v2/chats") {
     const offset = Number(params.get("offset"));
     if (Number.isInteger(offset) && offset >= 0 && exactly(params, {
@@ -90,9 +97,13 @@ function classifyChat(
   const read = (field: Field, since?: number): Read => ({
     field, accountId, starter: false, bundle: screen, ...(since != null ? { since } : {}),
   });
+  const lacked = (field: ChatLack): Read | null =>
+    screen.lacks.includes(field) ? { ...read(field), once: true } : null;
   const thread = `/admin/messages/${encodeURIComponent(a)}/${f}`;
   if (accountId === a) {
-    return path === "/api/of/v2/scheduled-sends" && exactly(params, { fan_id: f }) ? read("scheduledSends") : null;
+    if (path === "/api/of/v2/scheduled-sends" && exactly(params, { fan_id: f })) return read("scheduledSends");
+    if (path === "/admin/settings/applied" && bare) return lacked("settings");
+    return null;
   }
   if (accountId) return null;
   if (path === thread && exactly(params, { limit: String(SEED_PAGE) })) return read("seed");
@@ -105,8 +116,8 @@ function classifyChat(
   if (path === `/admin/fans/${a}/${f}` && bare) return read("fan");
   if (path === "/admin/vault/fan-history" && exactly(params, { account_id: a, fan_id: f })) return read("fanHistory");
   const own = exactly(params, { account_id: a });
-  if (path === "/admin/saved-replies" && own && screen.lacks.includes("savedReplies")) return read("savedReplies");
-  if (path === "/admin/sensitive-words" && own && screen.lacks.includes("sensitiveWords")) return read("sensitiveWords");
+  if (path === "/admin/saved-replies" && own) return lacked("savedReplies");
+  if (path === "/admin/sensitive-words" && own) return lacked("sensitiveWords");
   return null;
 }
 
@@ -156,7 +167,7 @@ export function outcome(body: unknown, read: Read): Outcome {
 const open = new Map<string, Screen>();
 type Flight = {
   screen: Screen; key: string; done: number | null; p: Promise<unknown>; follow: Promise<unknown> | null;
-  fresh?: unknown; freshAt?: number;
+  fresh?: unknown; freshAt?: number; served: Set<string>;
 };
 const flights = new Map<string, Flight>();
 const bypass = new Set<string>();
@@ -201,7 +212,7 @@ export function abortable<T>(p: Promise<T>, signal?: AbortSignal | null): Promis
 function start(screen: Screen, get: BundleGet): Flight {
   const now = Date.now();
   for (const k of [...flights.keys()]) live(k, now);
-  const flight: Flight = { screen, key: screenKey(screen), done: null, p: Promise.resolve(null), follow: null };
+  const flight: Flight = { screen, key: screenKey(screen), done: null, p: Promise.resolve(null), follow: null, served: new Set() };
   flight.p = get(bundlePath(screen), BUNDLE_TIMEOUT_MS).catch(() => null).finally(() => { flight.done = Date.now(); });
   flights.set(flight.key, flight);
   return flight;
@@ -229,6 +240,10 @@ export async function screenJoin(read: Read, get: BundleGet, signal?: AbortSigna
   if (!f) {
     if (!read.starter) return MISS;
     f = start(read.bundle, get);
+  }
+  if (read.once) {
+    if (f.served.has(readId(read))) return MISS;
+    f.served.add(readId(read));
   }
   const body = await abortable(f.p, signal);
   const fresh = f.freshAt != null ? outcome(f.fresh, read) : MISS;

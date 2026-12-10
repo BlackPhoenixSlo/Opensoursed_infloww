@@ -48,7 +48,7 @@ describe("useMarkChatRead", () => {
     await waitFor(() => expect(client.getQueryState(KEY)?.fetchStatus).toBe("fetching"));
 
     const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
-    renderHook(() => useMarkChatRead({ accountId: "acct-a", fanId: 7, markRead: "onOpen" }), { wrapper });
+    renderHook(() => useMarkChatRead({ accountId: "acct-a", fanId: 7, markRead: "onOpen", platformReady: true }), { wrapper });
     const row = () => client.getQueryData<InfiniteData<Page>>(KEY)!.pages[0].rows[0];
     await waitFor(() => expect(row().hasUnread).toBe(false));
 
@@ -67,7 +67,7 @@ describe("useMarkChatRead", () => {
       return { cleared: true };
     });
     const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
-    renderHook(() => useMarkChatRead({ accountId: "acct-a", fanId: 7, markRead: "onOpen" }), { wrapper });
+    renderHook(() => useMarkChatRead({ accountId: "acct-a", fanId: 7, markRead: "onOpen", platformReady: true }), { wrapper });
     const row = () => client.getQueryData<InfiniteData<Page>>(KEY)!.pages[0].rows[0];
     await waitFor(() => expect(row().unreadMessagesCount).toBe(1));
     expect(row().hasUnread).toBe(true);
@@ -82,7 +82,7 @@ describe("useMarkChatRead", () => {
       path.endsWith("/mark-as-read") ? new Promise((_ok, reject) => { refuse = reject; }) : Promise.resolve({}),
     );
     const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
-    renderHook(() => useMarkChatRead({ accountId: "acct-a", fanId: 7, markRead: "onOpen" }), { wrapper });
+    renderHook(() => useMarkChatRead({ accountId: "acct-a", fanId: 7, markRead: "onOpen", platformReady: true }), { wrapper });
     const row = () => client.getQueryData<InfiniteData<Page>>(KEY)!.pages[0].rows[0];
     expect(row().unreadMessagesCount).toBe(0);
     await act(async () => {});
@@ -99,7 +99,7 @@ describe("useMarkChatRead", () => {
     post.mockReset();
     post.mockResolvedValue({});
     const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
-    renderHook(() => useMarkChatRead({ accountId: "acct-p", fanId: 9, markRead: "onOpen" }), { wrapper });
+    renderHook(() => useMarkChatRead({ accountId: "acct-p", fanId: 9, markRead: "onOpen", platformReady: true }), { wrapper });
     await act(async () => {});
     const paths = post.mock.calls.map(([p]) => p);
     expect(paths).toContain("/admin/messages/acct-p/9/mark-read");
@@ -112,7 +112,7 @@ describe("useMarkChatRead", () => {
     post.mockReset();
     post.mockResolvedValue({});
     const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
-    renderHook(() => useMarkChatRead({ accountId: "acct-p", fanId: 9, markRead: "onOpen" }), { wrapper });
+    renderHook(() => useMarkChatRead({ accountId: "acct-p", fanId: 9, markRead: "onOpen", platformReady: true }), { wrapper });
     const paths = () => post.mock.calls.map(([p]) => p);
     expect(paths()).toEqual(["/admin/messages/acct-p/9/mark-read"]);
     act(() => client.setQueryData(ACCOUNTS, [{ account_id: "acct-p", platform }]));
@@ -126,9 +126,9 @@ describe("useMarkChatRead", () => {
     post.mockReset();
     post.mockResolvedValue({});
     const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
-    const a = renderHook(() => useMarkChatRead({ accountId: "acct-p", fanId: 9, markRead: "onOpen" }), { wrapper });
+    const a = renderHook(() => useMarkChatRead({ accountId: "acct-p", fanId: 9, markRead: "onOpen", platformReady: true }), { wrapper });
     a.unmount();
-    const b = renderHook(() => useMarkChatRead({ accountId: "acct-q", fanId: 11, markRead: "onOpen" }), { wrapper });
+    const b = renderHook(() => useMarkChatRead({ accountId: "acct-q", fanId: 11, markRead: "onOpen", platformReady: true }), { wrapper });
     const ofReads = () => post.mock.calls.filter(([p]) => String(p).endsWith("/mark-as-read")).map(([p]) => String(p).split("/")[5]);
     expect(ofReads()).toEqual([]);
     act(() => client.setQueryData(ACCOUNTS, [{ account_id: "acct-p", platform: "onlyfans" }, { account_id: "acct-q", platform: bPlatform }]));
@@ -149,7 +149,7 @@ describe("useMarkChatRead", () => {
     const ofReads = () => post.mock.calls.filter(([p]) => String(p).endsWith("/mark-as-read"));
     const other = { id: "acct-x", platform: "onlyfans" };
     act(() => client.setQueryData(OWNER, { accounts: [other] }));
-    const { rerender } = renderHook(() => useMarkChatRead({ accountId: "acct-late", fanId: 5, markRead: "onOpen" }), { wrapper });
+    const { rerender } = renderHook(() => useMarkChatRead({ accountId: "acct-late", fanId: 5, markRead: "onOpen", platformReady: true }), { wrapper });
     await new Promise((r) => setTimeout(r, 20));
     expect(ofReads()).toEqual([]);
     act(() => client.setQueryData(OWNER, { accounts: [other, { id: "acct-late", platform }] }));
@@ -168,7 +168,7 @@ describe("useMarkChatRead", () => {
       post.mockReset();
       post.mockResolvedValue({});
       const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
-      renderHook(() => useMarkChatRead({ accountId: "acct-old", fanId: 3, markRead: "onOpen" }), { wrapper });
+      renderHook(() => useMarkChatRead({ accountId: "acct-old", fanId: 3, markRead: "onOpen", platformReady: true }), { wrapper });
       await act(async () => { await vi.advanceTimersByTimeAsync(after); });
       act(() => client.setQueryData(ACCOUNTS, [{ account_id: "acct-old", platform: "onlyfans" }]));
       await act(async () => { await vi.advanceTimersByTimeAsync(0); });
@@ -189,7 +189,7 @@ describe("useMarkChatRead", () => {
       post.mockReset();
       post.mockResolvedValue({});
       const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
-      renderHook(() => useMarkChatRead({ accountId: "acct-slow", fanId: 7, markRead: "onOpen" }), { wrapper });
+      renderHook(() => useMarkChatRead({ accountId: "acct-slow", fanId: 7, markRead: "onOpen", platformReady: true }), { wrapper });
       const row = () => client.getQueryData<InfiniteData<Page>>(key)!.pages[0].rows[0];
       expect(row().hasUnread).toBe(false);
       await act(async () => { await vi.advanceTimersByTimeAsync(MARK_MAX_AGE_MS + 1); });
@@ -211,7 +211,7 @@ describe("useMarkChatRead", () => {
     post.mockResolvedValue({});
     const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
     const ofReads = () => post.mock.calls.filter(([p]) => String(p).endsWith("/mark-as-read"));
-    const { rerender } = renderHook(() => useMarkChatRead({ accountId: "acct-o", fanId: 6, markRead: "onOpen" }), { wrapper });
+    const { rerender } = renderHook(() => useMarkChatRead({ accountId: "acct-o", fanId: 6, markRead: "onOpen", platformReady: true }), { wrapper });
     act(() => client.setQueryData(ACCOUNTS, [{ account_id: "acct-o", platform: "privacy" }]));
     if (rosterFirst) act(() => client.setQueryData(OWNER, { accounts: [{ id: "acct-o", platform: "onlyfans" }] }));
     await new Promise((r) => setTimeout(r, 20));
@@ -232,7 +232,7 @@ describe("useMarkChatRead", () => {
     post.mockReset();
     post.mockResolvedValue({});
     const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
-    renderHook(() => useMarkChatRead({ accountId: "acct-n", fanId: 4, markRead: "onOpen" }), { wrapper });
+    renderHook(() => useMarkChatRead({ accountId: "acct-n", fanId: 4, markRead: "onOpen", platformReady: true }), { wrapper });
     await waitFor(() => expect(post.mock.calls.map(([p]) => p)).toContain("/api/of/v2/chats/4/mark-as-read"));
   });
 
@@ -242,7 +242,7 @@ describe("useMarkChatRead", () => {
     post.mockImplementation(async () => ({ cleared: false }));
     const client = onlyFansClient();
     const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
-    renderHook(() => useMarkChatRead({ accountId: "acct-a", fanId: 7, markRead: "onOpen" }), { wrapper });
+    renderHook(() => useMarkChatRead({ accountId: "acct-a", fanId: 7, markRead: "onOpen", platformReady: true }), { wrapper });
     await waitFor(() => expect(post).toHaveBeenCalledWith("/api/of/v2/chats/7/mark-as-read", undefined, { accountId: "acct-a" }));
   });
 
@@ -256,7 +256,7 @@ describe("useMarkChatRead", () => {
     client.setQueryData(ROSTER, counts);
     const before = client.getQueryState(ROSTER)!.dataUpdatedAt;
     const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
-    const { rerender } = renderHook(() => useMarkChatRead({ accountId: "acct-a", fanId: 7, markRead: "onOpen" }), { wrapper });
+    const { rerender } = renderHook(() => useMarkChatRead({ accountId: "acct-a", fanId: 7, markRead: "onOpen", platformReady: true }), { wrapper });
     await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
     rerender();
     rerender();
@@ -277,7 +277,7 @@ describe("useMarkChatRead", () => {
       return { cleared: false };
     });
     const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
-    renderHook(() => useMarkChatRead({ accountId: "acct-a", fanId: 7, markRead: "onOpen" }), { wrapper });
+    renderHook(() => useMarkChatRead({ accountId: "acct-a", fanId: 7, markRead: "onOpen", platformReady: true }), { wrapper });
     await waitFor(() => expect(refused).toBe(true));
     await new Promise((r) => setTimeout(r, 20));
     const row = client.getQueryData<InfiniteData<Page>>(KEY)!.pages[0].rows[0];
@@ -293,7 +293,7 @@ describe("useMarkChatRead", () => {
     const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
     const ofReads = () => post.mock.calls.filter(([p]) => String(p).endsWith("/mark-as-read"));
 
-    const focus = renderHook(() => useMarkChatRead({ accountId: "acct-a", fanId: 7, markRead: "afterFirstSend" }), { wrapper });
+    const focus = renderHook(() => useMarkChatRead({ accountId: "acct-a", fanId: 7, markRead: "afterFirstSend", platformReady: true }), { wrapper });
     await new Promise((r) => setTimeout(r, 20));
     expect(post).not.toHaveBeenCalled();
     focus.result.current("failed");
@@ -301,7 +301,7 @@ describe("useMarkChatRead", () => {
     focus.result.current("sent");
     await waitFor(() => expect(ofReads()).toHaveLength(1));
 
-    renderHook(() => useMarkChatRead({ accountId: "acct-a", fanId: 7, markRead: "onOpen" }), { wrapper });
+    renderHook(() => useMarkChatRead({ accountId: "acct-a", fanId: 7, markRead: "onOpen", platformReady: true }), { wrapper });
     await waitFor(() => expect(ofReads()).toHaveLength(2));
     expect(post).toHaveBeenCalledWith("/api/of/v2/chats/7/mark-as-read", undefined, { accountId: "acct-a" });
   });
@@ -320,7 +320,7 @@ describe("useMarkChatRead", () => {
     post.mockImplementation(async () => ({ cleared: true }));
     const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
 
-    const focus = renderHook(() => useMarkChatRead({ accountId: "acct-a", fanId: 7, markRead: "afterFirstSend" }), { wrapper });
+    const focus = renderHook(() => useMarkChatRead({ accountId: "acct-a", fanId: 7, markRead: "afterFirstSend", platformReady: true }), { wrapper });
     focus.result.current("sent");
     await new Promise((r) => setTimeout(r, 20));
     expect(post.mock.calls.map(([p]) => p)).toEqual(paths);
@@ -341,9 +341,84 @@ describe("useMarkChatRead", () => {
     const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
 
     patchChatListAfterSend(client, "acct-a", 7, { fromUserId: "acct-a", fromUserName: "", text: "back", mediaCount: 0, price: 0 });
-    renderHook(() => useMarkChatRead({ accountId: "acct-a", fanId: 7, markRead: "afterFirstSend" }), { wrapper }).result.current("sent");
+    renderHook(() => useMarkChatRead({ accountId: "acct-a", fanId: 7, markRead: "afterFirstSend", platformReady: true }), { wrapper }).result.current("sent");
     await new Promise((r) => setTimeout(r, 20));
     expect(post).not.toHaveBeenCalled();
     expect(client.getQueryData<InfiniteData<Page>>(KEY)!.pages[0].rows[0].unreadMessagesCount).toBe(left);
+  });
+
+  it("defers the platform mark-as-read until platformReady flips while clearing local immediately", async () => {
+    const client = onlyFansClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(KEY, { pages: [{ rows: [unread], hasMore: false }], pageParams: [0] });
+    const post = relay.post as unknown as ReturnType<typeof vi.fn>;
+    post.mockReset();
+    post.mockResolvedValue({ cleared: true });
+    const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+
+    const hook = renderHook(
+      ({ ready }: { ready: boolean }) => useMarkChatRead({ accountId: "acct-a", fanId: 7, markRead: "onOpen", platformReady: ready }),
+      { wrapper, initialProps: { ready: false } },
+    );
+    await act(async () => {});
+    expect(post.mock.calls.map(([p]) => p)).toEqual(["/admin/messages/acct-a/7/mark-read"]);
+    expect(client.getQueryData<InfiniteData<Page>>(KEY)!.pages[0].rows[0].hasUnread).toBe(false);
+
+    hook.rerender({ ready: true });
+    await waitFor(() => expect(post.mock.calls.map(([p]) => p)).toEqual([
+      "/admin/messages/acct-a/7/mark-read",
+      "/api/of/v2/chats/7/mark-as-read",
+    ]));
+  });
+
+  it("switching chats before the thread settles flushes the old chat's mark under its own key and defers the new one", async () => {
+    vi.useFakeTimers();
+    try {
+      const client = onlyFansClient();
+      const post = relay.post as unknown as ReturnType<typeof vi.fn>;
+      post.mockReset();
+      post.mockResolvedValue({ cleared: true });
+      const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+      const ofMarks = () => post.mock.calls.map(([p]) => String(p)).filter((p) => p.endsWith("/mark-as-read"));
+      const hook = renderHook(
+        ({ fanId, ready }: { fanId: number; ready: boolean }) => useMarkChatRead({ accountId: "acct-a", fanId, markRead: "onOpen", platformReady: ready }),
+        { wrapper, initialProps: { fanId: 7, ready: false } },
+      );
+      await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+      expect(ofMarks()).toEqual([]);
+
+      hook.rerender({ fanId: 8, ready: false });
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      expect(ofMarks()).toEqual(["/api/of/v2/chats/7/mark-as-read"]);
+      expect(post).toHaveBeenCalledWith("/api/of/v2/chats/7/mark-as-read", undefined, { accountId: "acct-a" });
+
+      hook.rerender({ fanId: 8, ready: true });
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      expect(ofMarks()).toEqual(["/api/of/v2/chats/7/mark-as-read", "/api/of/v2/chats/8/mark-as-read"]);
+      await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+      expect(ofMarks()).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("the thread never settles: the platform mark fires after 400 ms", async () => {
+    vi.useFakeTimers();
+    try {
+      const client = onlyFansClient();
+      const post = relay.post as unknown as ReturnType<typeof vi.fn>;
+      post.mockReset();
+      post.mockResolvedValue({ cleared: true });
+      const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+      const ofMarks = () => post.mock.calls.map(([p]) => String(p)).filter((p) => p.endsWith("/mark-as-read"));
+      renderHook(() => useMarkChatRead({ accountId: "acct-a", fanId: 7, markRead: "onOpen", platformReady: false }), { wrapper });
+      await act(async () => { await vi.advanceTimersByTimeAsync(399); });
+      expect(ofMarks()).toEqual([]);
+      await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+      expect(ofMarks()).toEqual(["/api/of/v2/chats/7/mark-as-read"]);
+      await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+      expect(ofMarks()).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
