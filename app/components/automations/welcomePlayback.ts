@@ -1,5 +1,5 @@
 import {
-  canSend, initWelcomeTest, welcomeTestReducer,
+  initWelcomeTest, welcomeTestReducer,
   type Bubble, type TurnResponse, type WelcomeTestAction, type WelcomeTestState,
 } from "./welcomeTestChat";
 
@@ -13,8 +13,6 @@ export const initPlayback = (): PlaybackState => ({ ...initWelcomeTest(), shown:
 export const playing = (s: PlaybackState): boolean => s.beats.length > 0;
 
 const sellTail = (s: PlaybackState): boolean => s.messages.slice(s.shown).every((b) => b.sell);
-
-export const canSendNow = (s: PlaybackState): boolean => canSend(s) && (!playing(s) || sellTail(s));
 
 export function beatsOf(added: Bubble[], r: TurnResponse): Beat[] {
   const pace = r.done ? undefined : r.turn?.pace;
@@ -49,8 +47,6 @@ function settle(s: PlaybackState): PlaybackState {
   return beats.length ? { ...s, shown, beats, phase } : { ...s, shown: s.messages.length, beats, phase: "idle" };
 }
 
-const BLOCKED_WHILE_PLAYING = new Set<string>(["send", "bought"]);
-
 export function playbackReducer(s: PlaybackState, a: PlaybackAction): PlaybackState {
   switch (a.type) {
     case "next":
@@ -61,7 +57,7 @@ export function playbackReducer(s: PlaybackState, a: PlaybackAction): PlaybackSt
       return playing(s) ? { ...s, shown: s.messages.length, beats: [], phase: "idle" } : s;
   }
   let from = s;
-  if (playing(s) && BLOCKED_WHILE_PLAYING.has(a.type)) {
+  if (playing(s) && a.type === "bought") {
     if (!sellTail(s)) return s;
     from = { ...s, messages: s.messages.slice(0, s.shown), beats: [], phase: "idle" };
   }

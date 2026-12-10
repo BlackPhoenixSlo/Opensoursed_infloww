@@ -90,21 +90,21 @@ def _rejected(session):
     return False
 
 
-def case_idle_handle_survives_240s_and_is_swept_at_290s():
+def case_idle_handle_survives_359s_and_is_swept_at_360s():
     reg = _quiet_registry()
     clock = SimpleNamespace(now=1000.0)
     fake_time = SimpleNamespace(monotonic=lambda: clock.now, time=time.time)
     try:
-        assert reg.age == 290, reg.age
+        assert reg.age == 360, reg.age
         s = Slot(Life())
         s.curl = curl = _Curl()
         s.state, s.last = "IDLE", 1000.0
         reg.add(s)
         with patch.object(of_session_registry, "time", fake_time):
-            for idle in (120, 240, 289.9):
+            for idle in (120, 290, 359.9):
                 clock.now = 1000.0 + idle
                 assert not reg.retire(s) and s.curl is curl and not curl.closed, idle
-            clock.now = 1290.0
+            clock.now = 1360.0
             assert reg.retire(s) and s.curl is None and curl.closed
     finally:
         reg.stop_event.set()
@@ -125,7 +125,7 @@ def case_handles_never_reuse_a_connection_past_the_idle_age():
     try:
         with patch.object(Curl, "setopt", setopt):
             session.get(URL + "/a")
-        assert seen == [290], seen
+        assert seen == [360], seen
     finally:
         session.drain()
         reg.shutdown()
@@ -250,10 +250,10 @@ def case_stale_write_gets_a_fresh_socket_reads_stay_warm():
         with patch.object(of_managed_session, "FRESH_WRITE_IDLE_S", 1):
             session.get(URL + "/cold")
             time.sleep(1.5)
-            assert _ages_and_connects(session, "POST") == ([290, 1], 1)
-            assert _ages_and_connects(session, "POST") == ([290, 1], 0)
+            assert _ages_and_connects(session, "POST") == ([360, 1], 1)
+            assert _ages_and_connects(session, "POST") == ([360, 1], 0)
             time.sleep(1.5)
-            assert _ages_and_connects(session, "GET") == ([290], 0)
+            assert _ages_and_connects(session, "GET") == ([360], 0)
     finally:
         session.drain()
         reg.shutdown()

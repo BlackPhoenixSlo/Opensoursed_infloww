@@ -1,4 +1,4 @@
-{"openapi_sha1": "1ac9050a3901c3adaea118372e696a43e040f84f",
+{"openapi_sha1": "7a8481d49a06b7bf961bc261efed68bd4454cca6",
  "routes": [
   ["GET,HEAD", "/openapi.json", "openapi"],
   ["GET,HEAD", "/docs", "swagger_ui_html"],
@@ -435,6 +435,7 @@
   ["GET", "/admin/full-ai/mode", "full_ai_mode_read"],
   ["PUT", "/admin/full-ai/mode", "full_ai_mode_write"],
   ["POST", "/admin/full-ai/test/turn", "full_ai_test_turn"],
+  ["POST", "/admin/full-ai/test/unsend", "full_ai_test_unsend"],
   ["POST", "/admin/full-ai/test/photo", "full_ai_test_photo"],
   ["POST", "/admin/full-ai/test/settle", "full_ai_test_settle"],
   ["GET", "/admin/full-ai/test/session", "full_ai_test_session"],

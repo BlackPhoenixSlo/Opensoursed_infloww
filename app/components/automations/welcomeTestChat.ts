@@ -1,7 +1,7 @@
 import { type PicFields, type PicRatingView, probsLine } from "@/lib/picRating";
 
 export type Dir = "in" | "out";
-export interface Bubble { dir: Dir; text: string; gif?: string; tag?: string; photo?: string; ppv?: ClosingPpv; sell?: true }
+export interface Bubble { dir: Dir; text: string; gif?: string; tag?: string; photo?: string; ppv?: ClosingPpv; sell?: true; unsent?: true }
 export type Part = string | { gif: string; tag: string };
 export type GifMode = "skip" | "held" | "force" | "force_solo";
 export interface GifMeta { mode: GifMode; why: string; tag: string | null; delay_s?: number | null }
@@ -62,7 +62,7 @@ export type TurnResponse =
 export interface TurnPayload {
   account_id: string;
   chat_id: string;
-  messages: { dir: Dir; text: string }[];
+  messages: { dir: Dir; text: string; unsent?: true }[];
   fan_state: FanState;
   tuning?: Record<string, unknown>;
   photo?: string;
@@ -223,7 +223,7 @@ export const buildTurnPayload = (
   s: WelcomeTestState, accountId: string, tuning: Record<string, unknown> | null = null,
 ): TurnPayload | null =>
   s.chatId === null ? null : {
-    account_id: accountId, chat_id: s.chatId, messages: s.messages.map(({ dir, text }) => ({ dir, text })),
+    account_id: accountId, chat_id: s.chatId, messages: s.messages.map(({ dir, text, unsent }) => (unsent ? { dir, text, unsent } : { dir, text })),
     fan_state: s.fanState, ...(tuning ? { tuning } : {}), ...(s.turnPhoto ? { photo: s.turnPhoto } : {}),
     ...(s.buying ? { bought: true as const } : {}),
     ...(s.fanName.trim() ? { fan_name: s.fanName.trim() } : {}),

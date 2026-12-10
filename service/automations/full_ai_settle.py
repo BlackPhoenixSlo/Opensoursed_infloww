@@ -18,6 +18,8 @@ log = logging.getLogger("of-relay.full_ai_settle")
 # OF stamps the PPV within seconds of the attempt; a later same-price PPV (e.g. a mass copy) is another send.
 LINK_MAX_S = send_marker_decide.IN_FLIGHT_MAX_S
 OUTCOME = "bought"
+OFFER_COLS = ("offer_price_cents", "offer_list_cents", "offer_media_json", "offer_item_ref")
+OFFER_NULL = dict.fromkeys(OFFER_COLS)
 
 
 class Settle(NamedTuple):

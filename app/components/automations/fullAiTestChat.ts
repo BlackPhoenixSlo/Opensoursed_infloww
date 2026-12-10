@@ -1,4 +1,7 @@
 import { sameConfig, type ConfigBody, type FullAiConfig } from "@/components/automations/fullAiConfig";
+import {
+  buildPayload, canSubmit, canUnsend, nextPost, NO_LINES, turnLinesReducer, type LinePost, type Phase, type TurnLines,
+} from "@/components/automations/testChatTurn";
 import type { Route } from "@/hooks/useFullAiToday";
 import { errText } from "@/lib/errText";
 import { RelayError } from "@/lib/relay";
@@ -51,6 +54,10 @@ export interface TurnResponse {
   price?: { list_cents: number; jev_cents: number | null; error: string | null } | null;
   dropped_reason?: string | null;
   heat_check?: HeatCheck | null;
+  overtook?: number | null;
+  stood_down?: string | null;
+  cut?: { row_id: number; index: number } | null;
+  lead_rows?: SessionRow[];
 }
 
 export interface FanPhoto {
@@ -70,11 +77,13 @@ export interface Turn {
   photo?: FanPhoto | null;
   result: TurnResponse;
   settle?: Settle;
+  unsent?: boolean;
+  lead?: boolean;
 }
 export type Settle = { kind: "pending" | "done"; outcome: Outcome } | { kind: "failed"; error: string };
 export interface PendingTurn {
   n: number; text: string; photo?: FanPhoto; inFlight: boolean; error: string | null;
-  replyTo?: number;
+  replyTo?: number; overtakes?: boolean; replan?: boolean; lead?: string[];
 }
 export interface Describing { text: string; image: string; replyTo?: number }
 export interface SideState {
@@ -92,6 +101,7 @@ export interface TestChatState {
   photoError: string | null;
   replyTo: number | null;
   sides: Record<UiSide, SideState>;
+  lines: Record<UiSide, TurnLines>;
   checkpoint: FullAiConfig | null;
   previous: FullAiConfig | null;
   draft: FullAiConfig | null;
@@ -139,15 +149,19 @@ export type TestChatAction =
   | { type: "takeTheirs" }
   | { type: "settle"; side: UiSide; rowId: number; outcome: Outcome }
   | { type: "settled"; pair: string; side: UiSide; rowId: number; outcome: Outcome }
-  | { type: "settleFailed"; pair: string; side: UiSide; rowId: number; error: string };
+  | { type: "settleFailed"; pair: string; side: UiSide; rowId: number; error: string }
+  | { type: "unsend"; side: UiSide; n: number }
+  | { type: "unsent"; pair: string; side: UiSide; n: number; stoodDown: boolean; replan: boolean }
+  | { type: "unsendFailed"; pair: string; side: UiSide; error: string };
 
 const EMPTY_SIDE: SideState = { turns: [], pending: null, revealAt: null };
+const NO_SIDE_LINES: Record<UiSide, TurnLines> = { L: NO_LINES, R: NO_LINES };
 
 // L/R exist only in the page's code; every request says side: checkpoint | draft.
 export function initTestChat(pair: string, skipWait = false): TestChatState {
   return {
     pair, skipWait, text: "", photo: null, describing: null, photoError: null, replyTo: null,
-    sides: { L: EMPTY_SIDE, R: EMPTY_SIDE },
+    sides: { L: EMPTY_SIDE, R: EMPTY_SIDE }, lines: NO_SIDE_LINES,
     checkpoint: null, previous: null, draft: null, rev: 0,
     dirty: false, savingDraft: false, committing: false, stale: false, audienceSaving: 0, errors: [], conflict: null,
     held: null,
@@ -161,11 +175,38 @@ export function sendBlock(state: TestChatState): string | null {
   return state.dirty ? "Draft not saved: fix it or Reload" : null;
 }
 
-// A Turn is never cut in two: no side may owe a request or hide a reply.
+export const phaseOf = (s: SideState): Phase => (s.pending ? "thinking" : s.revealAt !== null ? "landing" : "idle");
+
+export const lastHidden = (s: SideState): boolean => s.revealAt !== null || Boolean(s.pending?.overtakes);
+
+// A text line may go while her reply is out or hidden; a photo still waits for both sides to be idle.
 export function canSend(state: TestChatState): boolean {
-  return (state.text.trim() !== "" || state.photo !== null) && state.describing === null
-    && sendBlock(state) === null && !state.committing
-    && UI_SIDES.every((s) => state.sides[s].pending === null && state.sides[s].revealAt === null);
+  if (state.describing !== null || sendBlock(state) !== null || state.committing) return false;
+  if (state.photo !== null) {
+    return UI_SIDES.every((s) => phaseOf(state.sides[s]) === "idle" && canUnsend(state.lines[s], "idle"));
+  }
+  return UI_SIDES.every((s) => canSubmit(state.text, state.lines[s]));
+}
+
+const isLine = (t: Turn) => t.text !== "" || Boolean(t.photo);
+
+function lineTurns(state: TestChatState, ui: UiSide, n: number): Record<UiSide, Turn> | null {
+  const k = state.sides[ui].turns.filter(isLine).findIndex((t) => t.n === n);
+  const L = state.sides.L.turns.filter(isLine)[k], R = state.sides.R.turns.filter(isLine)[k];
+  return k >= 0 && L && R ? { L, R } : null;
+}
+
+export function canUnsendLine(state: TestChatState, ui: UiSide, n: number): boolean {
+  const line = lineTurns(state, ui, n);
+  return state.describing === null && line !== null
+    && UI_SIDES.every((s) => !line[s].unsent && canUnsend(state.lines[s], phaseOf(state.sides[s])));
+}
+
+export interface UnsendPayload { account_id: string; pair: string; side: TestSide; n: number; hidden: boolean }
+
+export function buildUnsendPayload(state: TestChatState, ui: UiSide, accountId: string): UnsendPayload | null {
+  const n = state.lines[ui].unsending;
+  return n === null ? null : { account_id: accountId, pair: state.pair, side: SIDE_OF[ui], n, hidden: lastHidden(state.sides[ui]) };
 }
 
 export function canEdit(state: TestChatState): boolean {
@@ -187,18 +228,53 @@ export function canRollback(state: TestChatState): boolean {
   return canEdit(state) && state.previous !== null;
 }
 
-export interface TurnPayload { pair: string; side: TestSide; n: number; text: string; photo?: FanPhoto; reply_to_n?: number }
+export interface TurnPayload {
+  pair: string; side: TestSide; n: number; text: string; photo?: FanPhoto; reply_to_n?: number; overtakes?: true; replan?: true;
+  lead?: string[];
+}
 
 export function buildTurnPayload(state: TestChatState, ui: UiSide): TurnPayload | null {
   const p = state.sides[ui].pending;
   if (!p) return null;
   return { pair: state.pair, side: SIDE_OF[ui], n: p.n, text: p.text, ...(p.photo ? { photo: p.photo } : {}),
-    ...(p.replyTo ? { reply_to_n: p.replyTo } : {}) };
+    ...(p.replyTo ? { reply_to_n: p.replyTo } : {}), ...(p.lead?.length ? { lead: p.lead } : {}),
+    ...(p.overtakes ? { overtakes: true } : {}), ...(p.replan ? { replan: true } : {}) };
 }
 
-const owe = (s: SideState, text: string, photo?: FanPhoto, replyTo?: number | null): SideState =>
-  ({ ...s, pending: { n: s.turns.length + 1, text, ...(photo ? { photo } : {}), ...(replyTo ? { replyTo } : {}),
+const owe = (s: SideState, text: string, photo?: FanPhoto, replyTo?: number | null, post?: LinePost): SideState =>
+  ({ ...s, pending: { n: s.turns.length + 1 + (post?.lead.length ?? 0), text, ...(photo ? { photo } : {}),
+    ...(replyTo ? { replyTo } : {}), ...(post?.lead.length ? { lead: post.lead } : {}),
+    ...(post?.overtakes ? { overtakes: true } : {}), ...(post?.replan ? { replan: true } : {}),
     inFlight: true, error: null } });
+
+function drain(state: TestChatState, ui: UiSide): TestChatState {
+  const s = state.sides[ui], post = nextPost(state.lines[ui], phaseOf(s));
+  if (!post) return state;
+  return { ...state, sides: { ...state.sides, [ui]: owe(s, post.text, undefined, null, post) },
+    lines: { ...state.lines, [ui]: turnLinesReducer(state.lines[ui], { type: "take" }) } };
+}
+
+const stoodDown = (t: Turn, why: string): Turn =>
+  ({ ...t, result: { ...t.result, parts: [], offer: null, status: "no_send", stood_down: why } });
+
+const cutAt = (t: Turn, index: number): Turn =>
+  (index === 0 ? stoodDown(t, "mid_burst") : { ...t, result: { ...t.result, parts: t.result.parts.slice(0, index), offer: null } });
+
+function landed(turns: Turn[], r: TurnResponse): Turn[] {
+  const { overtook, cut } = r;
+  return turns.map((t) => (t.result.row_id === overtook ? stoodDown(t, "overtaken")
+    : cut && t.result.row_id === cut.row_id ? cutAt(t, cut.index) : t));
+}
+
+function sendText(state: TestChatState, text: string, r: number | null): TestChatState {
+  const sides = { ...state.sides }, lines = { ...state.lines };
+  for (const ui of UI_SIDES) {
+    const phase = phaseOf(state.sides[ui]), post = buildPayload(text, phase);
+    lines[ui] = turnLinesReducer(state.lines[ui], { type: "say", text, phase });
+    if (post) sides[ui] = owe(state.sides[ui], post.text, undefined, r, post);
+  }
+  return { ...state, text: "", photoError: null, replyTo: null, sides, lines };
+}
 
 const nextN = (state: TestChatState) => Math.min(...UI_SIDES.map((s) => state.sides[s].turns.length)) + 1;
 
@@ -251,8 +327,7 @@ export function testChatReducer(state: TestChatState, action: TestChatAction): T
         return { ...state, text: "", photo: null, photoError: null, replyTo: null,
           describing: { text, image: state.photo, ...(r ? { replyTo: r } : {}) } };
       }
-      return { ...state, text: "", photoError: null, replyTo: null,
-        sides: { L: owe(state.sides.L, text, undefined, r), R: owe(state.sides.R, text, undefined, r) } };
+      return sendText(state, text, r);
     }
     case "photoDescribed": {
       const d = state.describing;
@@ -271,11 +346,13 @@ export function testChatReducer(state: TestChatState, action: TestChatAction): T
       const s = state.sides[action.side];
       if (action.pair !== state.pair || s.pending?.n !== action.n) return state;
       const photo = action.result.photo ?? s.pending.photo;
-      return withSide(state, action.side, {
-        turns: [...s.turns, { n: action.n, text: s.pending.text, ...(photo ? { photo } : {}), result: action.result }],
+      const lead = sessionTurns({ rows: action.result.lead_rows ?? [] }, SIDE_OF[action.side]);
+      const turns = [...s.turns, ...lead, { n: action.n, text: s.pending.text, ...(photo ? { photo } : {}), result: action.result }];
+      return drain(withSide(state, action.side, {
+        turns: landed(turns, action.result),
         pending: null,
-        revealAt: state.skipWait ? null : action.now + action.result.wait_s * 1000,
-      });
+        revealAt: state.skipWait && !state.lines[action.side].queued.length ? null : action.now + action.result.wait_s * 1000,
+      }), action.side);
     }
     case "turnFailed": {
       const s = state.sides[action.side];
@@ -293,7 +370,7 @@ export function testChatReducer(state: TestChatState, action: TestChatAction): T
       const done = new Map(state.sides[action.side].turns.filter((t) => t.settle?.kind === "done")
         .map((t) => [t.result.row_id, t.settle]));
       const turns = action.turns.map((t) => (done.has(t.result.row_id) ? { ...t, settle: done.get(t.result.row_id) } : t));
-      return withSide(state, action.side, { turns, pending: null, revealAt: null });
+      return drain(withSide(state, action.side, { turns, pending: null, revealAt: null }), action.side);
     case "reveal": {
       const s = state.sides[action.side];
       if (s.revealAt === null || action.now < s.revealAt) return state;
@@ -307,7 +384,7 @@ export function testChatReducer(state: TestChatState, action: TestChatAction): T
     }
     case "newChat":
       return { ...state, pair: action.pair, text: "", photo: null, describing: null, photoError: null, replyTo: null,
-        sides: { L: EMPTY_SIDE, R: EMPTY_SIDE } };
+        sides: { L: EMPTY_SIDE, R: EMPTY_SIDE }, lines: NO_SIDE_LINES };
     case "loaded":
       return offerHeld(adopt(state, action.body));
     case "editDraft":
@@ -352,6 +429,27 @@ export function testChatReducer(state: TestChatState, action: TestChatAction): T
       if (action.pair !== state.pair) return state;
       return withTurn(state, action.side, action.rowId,
         (t) => (t.settle?.kind === "pending" ? { ...t, settle: { kind: "failed", error: action.error } } : t));
+    case "unsend": {
+      const line = lineTurns(state, action.side, action.n);
+      if (!line || !canUnsendLine(state, action.side, action.n)) return state;
+      const mark = (ui: UiSide) => turnLinesReducer(state.lines[ui], { type: "unsend", n: line[ui].n });
+      return { ...state, lines: { L: mark("L"), R: mark("R") } };
+    }
+    case "unsent": {
+      const s = state.sides[action.side], l = state.lines[action.side];
+      if (action.pair !== state.pair || l.unsending !== action.n) return state;
+      const last = s.turns.length - 1;
+      const turns = s.turns.map((t, i) => {
+        const gone = t.n === action.n ? { ...t, unsent: true } : t;
+        return action.stoodDown && i === last ? stoodDown(gone, "unsent") : gone;
+      });
+      const next = { ...state, lines: { ...state.lines, [action.side]: turnLinesReducer(l, { type: "unsent", replan: action.replan }) } };
+      return drain(withSide(next, action.side, { ...s, turns, revealAt: action.stoodDown ? null : s.revealAt }), action.side);
+    }
+    case "unsendFailed":
+      if (action.pair !== state.pair) return state;
+      return { ...state, lines: { ...state.lines,
+        [action.side]: turnLinesReducer(state.lines[action.side], { type: "unsendFailed", error: action.error }) } };
   }
 }
 
@@ -414,14 +512,18 @@ function adopt(state: TestChatState, { checkpoint, previous, draft, rev, errors 
     dirty: false, savingDraft: false, committing: false, stale: false, conflict: null };
 }
 
-export type SessionRow = Omit<TurnResponse, "dropped" | "wait_s" | "photo"> & {
+export type SessionRow = Omit<TurnResponse, "dropped" | "wait_s" | "photo" | "lead_rows" | "cut"> & {
   side: TestSide; n: number; text: string; wait_s: number | null; created_at: string; photo?: FanPhoto | null;
+  his_unsent?: boolean; replan?: boolean; lead?: boolean;
 };
 export interface SessionBody { rows: SessionRow[] }
 
 export function sessionTurns(body: SessionBody, side: TestSide): Turn[] {
-  return body.rows.filter((r) => r.side === side).map(({ side: _s, created_at: _c, n, text, wait_s, photo, ...rest }) => ({
-    n, text, ...(photo ? { photo } : {}), result: { ...rest, dropped: [], wait_s: wait_s ?? 0 },
+  return body.rows.filter((r) => r.side === side).map(({
+    side: _s, created_at: _c, n, text, wait_s, photo, his_unsent, replan: _r, lead, ...rest
+  }) => ({
+    n, text, ...(photo ? { photo } : {}), ...(his_unsent ? { unsent: true } : {}), ...(lead ? { lead: true } : {}),
+    result: { ...rest, dropped: [], wait_s: wait_s ?? 0 },
   }));
 }
 
@@ -480,7 +582,12 @@ export function heatTail(h: HeatCheck | null | undefined): string {
   return h.outcome === "over_sent" ? `${lvl} · over Heat, sent` : lvl;
 }
 
+const STOOD_WORDS: Record<string, string> = {
+  overtaken: "replanned: he wrote again", unsent: "no reply: he unsent his line", mid_burst: "no reply: he wrote again",
+};
+
 export function noReplyText(r: TurnResponse): string | null {
+  if (r.stood_down) return STOOD_WORDS[r.stood_down] ?? `no reply (${r.stood_down})`;
   if (r.status === "no_send") {
     return r.route_row === "says_under_18" ? "no reply (under 18)"
       : r.route_row === "promo" ? "no reply (promo)" : `no reply (${r.route_row})`;

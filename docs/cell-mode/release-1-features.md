@@ -115,7 +115,7 @@ Control finds the Clock event's time on each Creator; each Creator's Cell moves 
 
 Say "yes, Release 1 features signed" in the build chat.
 We record your name, the date and the table's fingerprint
-(short form: `11f11f28764ff14f`).
+(short form: `14c3971320282c30`).
 Any change to the table needs a new yes.
 
 ## What is in each part
@@ -784,7 +784,7 @@ Generated from `service/cell_features.json` by
 
 </details>
 
-<details><summary>Full AI (works; 15 routes, 2 jobs, 2 send kinds)</summary>
+<details><summary>Full AI (works; 16 routes, 2 jobs, 2 send kinds)</summary>
 
 - `GET /admin/full-ai/config`
 - `GET /admin/full-ai/mode`
@@ -797,6 +797,7 @@ Generated from `service/cell_features.json` by
 - `POST /admin/full-ai/test/photo`
 - `POST /admin/full-ai/test/settle`
 - `POST /admin/full-ai/test/turn`
+- `POST /admin/full-ai/test/unsend`
 - `PUT /admin/full-ai/config/audience`
 - `PUT /admin/full-ai/config/checkpoint`
 - `PUT /admin/full-ai/config/draft`

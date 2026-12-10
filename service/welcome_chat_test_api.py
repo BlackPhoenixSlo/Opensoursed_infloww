@@ -46,6 +46,7 @@ router = APIRouter()
 class Msg(BaseModel):
     dir: Literal["in", "out"]
     text: str = Field(max_length=2000)
+    unsent: bool = False
 
 
 class GifState(BaseModel):
@@ -356,7 +357,7 @@ def _rate_patch(rs: RateState) -> dict[str, Any]:
 def _rate_snap(body: TestTurn, t, rs: RateState) -> wcfi_decide.RateSnap:
     cfg = t.cfg
     anchor = rs.asked_n if rs.asked_n is not None else rs.close_n
-    turns = wcfi_decide.fan_turns(m.dir for m in body.messages[anchor:])
+    turns = wcfi_decide.fan_turns(m.dir for m in body.messages[anchor:] if not m.unsent)
     cap = 0 if t.c.nudge_pct is None else cfg.settings.haggle_max_nudges
     return wcfi_rate.snap_of(wcfi_rate.Read(turns=turns, pic_id=1 if body.photo else None, shown=rs.shown),
                              bought=body.bought, expired=not cfg.rate_on, discount_pending=False,
@@ -437,7 +438,8 @@ async def _turn_of(body: TestTurn, fan_id: int) -> dict[str, Any]:
     cfg = await _config(aid, steps, model, llm_capped=False)
     f = _fan_of(aid, fan_id, body.fan_state, body.fan_name)
     typo = dict(body.fan_state.typo)
-    c = _candidate(fan_id, body.messages, bool(body.photo))
+    kept = [m for m in body.messages if not m.unsent]
+    c = _candidate(fan_id, kept, bool(body.photo))
     t = wc._Turn(cfg, c, None, None, datetime.utcnow(), wc.TurnOutcome(), f)
     rs, bot = body.fan_state.rate, body.fan_state.bot
     settled = rs is not None and rs.discounts > 0
@@ -495,13 +497,16 @@ async def _turn_of(body: TestTurn, fan_id: int) -> dict[str, Any]:
         rate = _rate_view(cfg, rs, "chat")
         return reply(rs, bot, rate, bot_view, closing_ppv=_closing_view(ppv), sell=sell)
 
+    if body.messages and not body.bought and (not kept or kept[-1].dir != "in"):
+        return reply(rs, bot, rate, bot_view)
+
     if body.welcome and not body.messages:
         text = _custom_message(body.welcome, resolve_fan_name(f), strip_emoji_on=cfg.strip_emoji_on,
                                fallback=cfg.fan_address)
         return reply(rs, bot, rate, bot_view, [text] if text else [])
 
     turn = pic_rating.current_turn([SimpleNamespace(direction=m.dir, body=m.text, automation_kind=None, media_count=0)
-                                    for m in body.messages])
+                                    for m in kept])
     words = pic_rating.turn_words(turn)
     if open_rs is not None:
         put_fan_state(f, wcfi_offers.STATE_KEY, _close_of(open_rs))
@@ -516,7 +521,7 @@ async def _turn_of(body: TestTurn, fan_id: int) -> dict[str, Any]:
     rated_bot = settled and wcfi_bot.rated_lane(f, c, cfg.settings, allowed=wcfi_bot.bot_allowed(cfg),
                                                 keys=bool(cfg.rate_keys))
     rerate = settled and not rated_bot and bool(body.photo) and wcfi_rate.follow(f, wcfi_rate.state_of(f), t.now)
-    said = "\n".join(m.text for m in body.messages if m.dir == "in")
+    said = "\n".join(m.text for m in kept if m.dir == "in")
     closing = bool(c.close_reason or c.tease_n)
     due = (action in ("offer", "tease", "nudge", "ask", "rate") or (bot is not None and body.photo) or arm == wcfi_bot.BOT
            or rerate or closing)

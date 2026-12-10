@@ -5,10 +5,11 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useReducer, useRef, type Dispatch } from "react";
 
 import {
-  buildSettlePayload, buildTurnPayload, canSettle, initTestChat, SIDE_OF, sessionTurns, testChatReducer, UI_SIDES,
+  buildSettlePayload, buildTurnPayload, buildUnsendPayload, canSettle, initTestChat, SIDE_OF, sessionTurns, testChatReducer, UI_SIDES,
   type Describing, type FanPhoto, type Outcome, type PendingTurn, type SessionBody, type SettlePayload, type TestChatAction, type TestChatState,
-  type TurnPayload, type TurnResponse, type UiSide,
+  type TurnPayload, type TurnResponse, type UiSide, type UnsendPayload,
 } from "@/components/automations/fullAiTestChat";
+import type { TurnLines } from "@/components/automations/testChatTurn";
 import { useFullAiConfig } from "@/hooks/useFullAiConfig";
 import { fullAiTodayKey } from "@/hooks/useFullAiToday";
 import { relay, RelayError } from "@/lib/relay";
@@ -57,6 +58,16 @@ async function postPhoto(accountId: string, pair: string, d: Describing, dispatc
   }
 }
 
+async function postUnsend(ui: UiSide, body: UnsendPayload, dispatch: Dispatch<TestChatAction>) {
+  const { pair, n } = body;
+  try {
+    const r = await relay.post<{ stood_down: boolean; replan: boolean }>("/admin/full-ai/test/unsend", body, { accountId: body.account_id });
+    dispatch({ type: "unsent", pair, side: ui, n, stoodDown: r.stood_down, replan: r.replan });
+  } catch (e) {
+    dispatch({ type: "unsendFailed", pair, side: ui, error: message(e) });
+  }
+}
+
 function storedOutcome(e: unknown): Outcome | null {
   if (!(e instanceof RelayError && e.status === 409)) return null;
   const o = (e.body as { outcome?: unknown } | null)?.outcome;
@@ -86,7 +97,7 @@ function startSettle(
 
 export function useFullAiTestChat(accountId: string) {
   const [state, dispatch] = useReducer(testChatReducer, undefined, () => initTestChat(newPairId()));
-  const posted = useRef(new WeakSet<PendingTurn | Describing>());
+  const posted = useRef(new WeakSet<PendingTurn | Describing | TurnLines>());
   const { L, R } = state.sides;
   const qc = useQueryClient();
 
@@ -106,6 +117,15 @@ export function useFullAiTestChat(accountId: string) {
       void postTurn(accountId, ui, body, dispatch, () => void qc.invalidateQueries({ queryKey: fullAiTodayKey(accountId) }));
     }
   }, [accountId, state, qc]);
+
+  useEffect(() => {
+    for (const ui of UI_SIDES) {
+      const l = state.lines[ui];
+      if (l.unsending === null || posted.current.has(l)) continue;
+      posted.current.add(l);
+      void postUnsend(ui, buildUnsendPayload(state, ui, accountId)!, dispatch);
+    }
+  }, [accountId, state]);
 
   useEffect(() => {
     const timers: ReturnType<typeof setTimeout>[] = [];
@@ -129,9 +149,10 @@ export function useFullAiTestChat(accountId: string) {
   const retry = useCallback((side: UiSide) => dispatch({ type: "retry", side }), []);
   const toggleSkip = useCallback(() => dispatch({ type: "toggleSkip" }), []);
   const newChat = useCallback(() => dispatch({ type: "newChat", pair: newPairId() }), []);
+  const unsend = useCallback((side: UiSide, n: number) => dispatch({ type: "unsend", side, n }), []);
   const settle = (ui: UiSide, rowId: number, outcome: Outcome) => startSettle(state, accountId, ui, rowId, outcome, dispatch);
   const config = useFullAiConfig(accountId, state, dispatch);
-  return { state, config, edit, attach, detach, replyTo, clearReply, send, retry, toggleSkip, newChat, settle };
+  return { state, config, edit, attach, detach, replyTo, clearReply, send, retry, toggleSkip, newChat, settle, unsend };
 }
 
 export type FullAiTestChatApi = ReturnType<typeof useFullAiTestChat>;

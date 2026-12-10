@@ -2,9 +2,9 @@ import { describe, expect, it } from "vitest";
 
 import type { ConfigBody, FullAiConfig } from "./fullAiConfig";
 import {
-  buildSettlePayload, buildTurnPayload, canEdit, canRollback, canSave, canSend, canSettle, initTestChat, keepMineSave,
+  buildSettlePayload, buildTurnPayload, canEdit, canUnsendLine, lastHidden, canRollback, canSave, canSend, canSettle, initTestChat, keepMineSave,
   MEDIA_ONLY, photoCaption, ppvLine, replyLine, sendBlock, testChatReducer, type FanPhoto, type PpvLine, type Offer,
-  type TestChatAction, type TestChatState, type Turn, type TurnResponse, type UiSide, sessionTurns, noReplyText,
+  type TestChatAction, type TestChatState, type Turn, type TurnResponse, type UiSide, sessionTurns, noReplyText, type SessionRow,
   writersFailed, heatTail, type HeatCheck, mediaLine, type OfferItem, writeFailed, audienceFailed, type AudienceResult,
 } from "./fullAiTestChat";
 import { RelayError } from "@/lib/relay";
@@ -33,35 +33,112 @@ describe("send", () => {
     const s0 = run(initTestChat("p1"), typed(text));
     expect(testChatReducer(s0, { type: "send" })).toBe(s0);
   });
-  it("is ignored while canSend is false; his next line stays in the composer", () => {
-    const s = run(sent("one"), typed("two"));
+  it("is ignored while canSend is false (an unsend out); his next line stays in the composer", () => {
+    const s = run(sent("one"), result("L", 1), result("R", 1), { type: "unsend", side: "L", n: 1 }, typed("two"));
     expect(testChatReducer(s, { type: "send" })).toBe(s);
     expect(s.text).toBe("two");
   });
 });
 
-describe("canSend: a Fan line typed, and neither side in flight or unrevealed", () => {
+describe("canSend: a Fan line typed; a photo also needs both sides idle", () => {
   it.each<[string, TestChatAction[], boolean]>([
     ["fresh chat, nothing typed", [], false],
     ["fresh chat, blank typed", [typed("   ")], false],
     ["fresh chat, a line typed", [typed("hey")], true],
-    ["both in flight", [...say("hey")], false],
+    ["both in flight, nothing typed", [...say("hey")], false],
+    ["both in flight, a line typed", [...say("hey"), typed("more")], true],
     ["L answered and revealed, R in flight",
-      [...say("hey"), { type: "toggleSkip" }, result("L", 1)], false],
-    ["both answered, waiting to reveal", [...say("hey"), result("L", 1), result("R", 1)], false],
+      [...say("hey"), { type: "toggleSkip" }, result("L", 1), typed("more")], true],
+    ["both answered, waiting to reveal", [...say("hey"), result("L", 1), result("R", 1), typed("more")], true],
     ["both answered, L revealed, R waiting",
-      [...say("hey"), result("L", 1), result("R", 1), { type: "reveal", side: "L", now: 31_000 }], false],
+      [...say("hey"), result("L", 1), result("R", 1), { type: "reveal", side: "L", now: 31_000 }, typed("more")], true],
     ["both answered and revealed",
       [...say("hey"), result("L", 1), result("R", 1),
         { type: "reveal", side: "L", now: 31_000 }, { type: "reveal", side: "R", now: 31_000 }, typed("more")], true],
     ["both answered and revealed, nothing typed",
       [...say("hey"), result("L", 1), result("R", 1),
         { type: "reveal", side: "L", now: 31_000 }, { type: "reveal", side: "R", now: 31_000 }], false],
-    ["R failed (a retry is owed)",
+    ["R failed (a retry is owed), nothing typed",
       [...say("hey"), { type: "toggleSkip" }, result("L", 1),
         { type: "turnFailed", pair: "p1", side: "R", n: 1, error: "relay 503" }], false],
   ])("%s → %s", (_name, actions, want) => {
     expect(canSend(run(initTestChat("p1"), ...actions))).toBe(want);
+  });
+});
+
+describe("a burst: lines while her reply is out or hidden", () => {
+  const hidden = () => run(sent("hey"), result("L", 1, { row_id: 11 }), result("R", 1, { row_id: 21 }));
+  it("a line typed while her reply is hidden overtakes it", () => {
+    const s = run(hidden(), ...say("you there?"));
+    expect(s.sides.L.pending).toEqual({ n: 2, text: "you there?", overtakes: true, inFlight: true, error: null });
+    expect(buildTurnPayload(s, "R")).toEqual({ pair: "p1", side: "draft", n: 2, text: "you there?", overtakes: true });
+  });
+  it("overtook stands that reply down", () => {
+    const s = run(hidden(), ...say("you there?"), result("L", 2, { row_id: 12, overtook: 11 }));
+    expect(s.sides.L.turns.map((t) => [t.result.parts.length, t.result.stood_down ?? null]))
+      .toEqual([[0, "overtaken"], [1, null]]);
+    expect(noReplyText(s.sides.L.turns[0].result)).toBe("replanned: he wrote again");
+  });
+  it("a line typed while a request is out queues, then posts once it lands", () => {
+    const s = run(sent("hey"), ...say("two"));
+    expect([s.sides.L.pending?.text, s.lines.L.queued]).toEqual(["hey", ["two"]]);
+    const after = run(s, result("L", 1));
+    expect([after.sides.L.pending?.text, after.sides.L.pending?.overtakes, after.lines.L.queued]).toEqual(["two", true, []]);
+  });
+  it("a 3-line burst while a request is out posts once as one Turn; its lead rows land as unanswered Turns", () => {
+    const s = run(sent("hey"), ...say("one"), ...say("two"), ...say("three"), result("L", 1, { row_id: 11 }));
+    expect(s.sides.L.pending).toEqual(
+      { n: 4, text: "three", lead: ["one", "two"], overtakes: true, inFlight: true, error: null });
+    expect(buildTurnPayload(s, "L"))
+      .toEqual({ pair: "p1", side: "checkpoint", n: 4, text: "three", lead: ["one", "two"], overtakes: true });
+    const row = (n: number, text: string): SessionRow => ({ row_id: 11 + n, side: "checkpoint" as const, n, text, parts: [], lead: true,
+      route: "chat", heat: 1, route_row: "lead", writer: null, attempts: [], wait_s: null, status: "no_send",
+      fan_info: {}, offer: null, created_at: "2026-12-10T00:00:00Z" });
+    const done = run(s, result("L", 4, { row_id: 15, overtook: 11, lead_rows: [row(2, "one"), row(3, "two")] }));
+    expect(done.sides.L.turns.map((t) => [t.n, t.text, Boolean(t.lead), t.result.parts.length]))
+      .toEqual([[1, "hey", false, 0], [2, "one", true, 0], [3, "two", true, 0], [4, "three", false, 1]]);
+    expect([done.sides.L.pending, done.lines.L.queued]).toEqual([null, []]);
+  });
+  it("cut (his line at the replan cap): her hidden reply keeps its text, loses the PPV", () => {
+    const ppv: Partial<TurnResponse> = {
+      row_id: 11, parts: [{ text: "hm" }, { text: "look", ppv: { ref: 1, price_cents: 1500, media: [1], previews: [] } }],
+      offer: { kind: "offer", ref: 1, price_cents: 1500, list_cents: 1500, media: [1], previews: [], refusal: null } };
+    const s = run(sent("hey"), result("L", 1, ppv), ...say("more"), result("L", 2, { row_id: 12, cut: { row_id: 11, index: 1 } }));
+    expect([s.sides.L.turns[0].result.parts, s.sides.L.turns[0].result.offer]).toEqual([[{ text: "hm" }], null]);
+    const gone = run(sent("hey"), result("L", 1, ppv), ...say("more"), result("L", 2, { row_id: 12, cut: { row_id: 11, index: 0 } }));
+    expect(noReplyText(gone.sides.L.turns[0].result)).toBe("no reply: he wrote again");
+  });
+  it("unsend of his hidden line marks it; a replan Turn follows when he still has lines", () => {
+    const s = run(hidden(), { type: "unsend", side: "L", n: 1 });
+    expect([s.lines.L.unsending, s.lines.R.unsending]).toEqual([1, 1]);
+    const done = run(s, { type: "unsent", pair: "p1", side: "L", n: 1, stoodDown: true, replan: true });
+    expect([done.sides.L.turns[0].unsent, done.sides.L.turns[0].result.stood_down, done.sides.L.revealAt])
+      .toEqual([true, "unsent", null]);
+    expect(buildTurnPayload(done, "L")).toEqual({ pair: "p1", side: "checkpoint", n: 2, text: "", replan: true });
+  });
+  it("skip-wait: a line queued while her reply was out keeps it hidden and overtakes it", () => {
+    const ppv: Partial<TurnResponse> = { row_id: 11,
+      parts: [{ text: "look", ppv: { ref: 1, price_cents: 1500, media: [1], previews: [] } }] };
+    const s = run(initTestChat("p1"), { type: "toggleSkip" }, ...say("hey"), ...say("two"), result("L", 1, ppv));
+    expect([s.sides.L.pending?.text, s.sides.L.pending?.overtakes, lastHidden(s.sides.L)]).toEqual(["two", true, true]);
+    const done = run(s, result("L", 2, { row_id: 12, overtook: 11 }));
+    expect([done.sides.L.turns[0].result.stood_down, done.sides.L.revealAt, lastHidden(done.sides.L)])
+      .toEqual(["overtaken", null, false]);
+  });
+  it("unsend targets one line on each side even when a one-sided replan shifted that side's Turn numbers", () => {
+    const t = (n: number, text: string, row_id: number): Turn => ({ n, text, result: reply({ row_id }) });
+    const s = run(initTestChat("p1"),
+      { type: "sessionLoaded", pair: "p1", side: "L", turns: [t(1, "hey", 11), t(2, "", 12), t(3, "c", 13), t(4, "d", 14)] },
+      { type: "sessionLoaded", pair: "p1", side: "R", turns: [t(1, "hey", 21), t(2, "c", 22), t(3, "d", 23)] });
+    expect(canUnsendLine(s, "L", 2)).toBe(false);
+    const c = run(s, { type: "unsend", side: "L", n: 3 });
+    expect([c.lines.L.unsending, c.lines.R.unsending]).toEqual([3, 2]);
+    const d = run(s, { type: "unsend", side: "R", n: 3 });
+    expect([d.lines.L.unsending, d.lines.R.unsending]).toEqual([4, 3]);
+  });
+  it("unsend waits while a request is out", () => {
+    const s = run(hidden(), ...say("two"));
+    expect(testChatReducer(s, { type: "unsend", side: "L", n: 1 })).toBe(s);
   });
 });
 

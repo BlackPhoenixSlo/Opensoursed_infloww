@@ -1,6 +1,6 @@
 "use client";
 
-import { Images, Paperclip, Pencil, X } from "lucide-react";
+import { Images, Paperclip, Pencil, Undo2, X } from "lucide-react";
 import { useEffect, useReducer, useRef, useState, type ChangeEvent, type KeyboardEvent } from "react";
 
 import { PHOTO_TYPES, readPhoto } from "@/components/automations/FullAiTestChatWindows";
@@ -10,9 +10,8 @@ import {
   type Bubble, type ClosingPpv, type TurnResponse, type WelcomeTestState,
 } from "@/components/automations/welcomeTestChat";
 import { loadTestPic, picTitle, TEST_PICS, type TestPic } from "@/components/automations/welcomeTestPics";
-import {
-  canSendNow, initPlayback, playbackReducer, playing, seenShown, typingShown, waitMs,
-} from "@/components/automations/welcomePlayback";
+import { playing, seenShown, typingShown, waitMs } from "@/components/automations/welcomePlayback";
+import { canSendLine, canUnsendAt, initWelcomeTurn, welcomeTurnReducer } from "@/components/automations/welcomeTestTurn";
 import { INLINE_EDIT, InsightsBlock, InsightsRow, NickEdit } from "@/components/chat/FanDrawerParts";
 import { PicRatingGrid } from "@/components/chat/PicRatingGrid";
 import { PPV_BORDER, PPV_FILL, ppvPriceLabel } from "@/components/chat/PpvStatus";
@@ -33,7 +32,7 @@ const G = MP.ours.WelcomeTestChatWindow;
 export function WelcomeTestChat({ accountId, media, tuning = null, unsaved = false, welcome = "" }: {
   accountId: string; media: VaultMedia[]; tuning?: Record<string, unknown> | null; unsaved?: boolean; welcome?: string;
 }) {
-  const [state, dispatch] = useReducer(playbackReducer, undefined, initPlayback);
+  const [state, dispatch] = useReducer(welcomeTurnReducer, undefined, initWelcomeTurn);
   const fired = useRef(0);
   const endRef = useRef<HTMLDivElement>(null);
   const tuningRef = useRef(tuning);
@@ -132,7 +131,8 @@ export function WelcomeTestChat({ accountId, media, tuning = null, unsaved = fal
           )}
           {state.messages.slice(0, state.shown).map((b, i) => (
             <div key={i}>
-              {b.ppv ? <ClosingBubble ppv={b.ppv} accountId={accountId} media={media} /> : <ChatBubble bubble={b} />}
+              {b.ppv ? <ClosingBubble ppv={b.ppv} accountId={accountId} media={media} />
+                : <ChatBubble bubble={b} onUnsend={canUnsendAt(state, i) ? () => dispatch({ type: "unsend", n: i }) : undefined} />}
               {b.ppv && !("pct" in b.ppv) && (
                 <p data-testid="close-pick" className={cn(G.meta, "text-right text-muted")}>{pickLine(b.ppv)}</p>
               )}
@@ -146,6 +146,9 @@ export function WelcomeTestChat({ accountId, media, tuning = null, unsaved = fal
                 <p data-testid="gif-verdict" className={cn(G.meta, "text-right text-muted")}>{gifLine(state.turns[i])}</p>
               )}
             </div>
+          ))}
+          {state.lines.queued.map((text, i) => (
+            <ChatBubble key={`q${i}`} bubble={{ dir: "in", text }} />
           ))}
           {seenShown(state) && <p data-testid="seen" className={cn(G.meta, "text-muted")}>Seen</p>}
           {typingShown(state) && <Dots />}
@@ -202,7 +205,7 @@ export function WelcomeTestChat({ accountId, media, tuning = null, unsaved = fal
           <IfTextArea aria-label="Fan message" rows={2} placeholder="Type as the fan…" value={state.text}
             onChange={(e) => dispatch({ type: "edit", text: e.target.value })} onKeyDown={onKey} className="min-h-10"
             maxLength={FAN_TEXT_MAX} />
-          <IfButton variant="primary" size="lg" disabled={!canSendNow(state)} onClick={() => dispatch({ type: "send" })}>Send</IfButton>
+          <IfButton variant="primary" size="lg" disabled={!canSendLine(state)} onClick={() => dispatch({ type: "send" })}>Send</IfButton>
         </div>
       )}
     </section>
@@ -285,18 +288,20 @@ function GifBubble({ gif, tag }: { gif: string; tag?: string }) {
   );
 }
 
-function ChatBubble({ bubble }: { bubble: Bubble }) {
+function ChatBubble({ bubble, onUnsend }: { bubble: Bubble; onUnsend?: () => void }) {
   const fan = bubble.dir === "in";
   if (bubble.gif) return <GifBubble gif={bubble.gif} tag={bubble.tag} />;
   return (
-    <div className={cn("flex", fan ? "justify-start" : "justify-end")}>
+    <div className={cn("flex items-center gap-1", fan ? "justify-start" : "justify-end")}>
       <div data-testid={fan ? "fan-bubble" : "ai-bubble"} className={cn(G.bubbleWidth, "whitespace-pre-wrap break-words",
         MP.messageList.bubble, fan ? MP.messageList.bubbleTailIn : MP.messageList.bubbleTailOut,
-        fan ? "bg-[var(--inf-bubble-in,var(--color-bg-elev-1))] text-fg" : "bg-accent text-white")}>
+        fan ? "bg-[var(--inf-bubble-in,var(--color-bg-elev-1))] text-fg" : "bg-accent text-white", bubble.unsent && "line-through opacity-60")}>
         {/* eslint-disable-next-line @next/next/no-img-element */}
         {bubble.photo && <img src={bubble.photo} alt="His photo" className="mb-1 max-h-48 w-auto max-w-full rounded-md object-contain" />}
         {bubble.text}
+        {bubble.unsent && <span data-testid="unsent" className="block text-xs text-muted no-underline">Unsent</span>}
       </div>
+      {onUnsend && <IfButton icon={Undo2} aria-label="Unsend his line" title="Unsend" onClick={onUnsend} />}
     </div>
   );
 }

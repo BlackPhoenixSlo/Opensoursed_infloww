@@ -61,7 +61,7 @@ class Registry:
                 cls._instance = cls()
             return cls._instance
 
-    def __init__(self, age=290, interval=0.2):
+    def __init__(self, age=360, interval=0.2):
         self.age = age
         self.interval = interval
         self.lock = threading.Lock()

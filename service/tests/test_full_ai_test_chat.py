@@ -26,7 +26,7 @@ from automations._style_flags import STYLE_AUTOMATIONS, nonnative_flag_key, spac
 from automations.full_ai_config import DEFAULTS, turn_bound_s
 from automations.full_ai_decide import arm_of
 from db.engine import get_session
-from db.models import AccountAiConfig, Fan, Message
+from db.models import AccountAiConfig, AiDecision, Fan, Message
 
 
 def case_chat_turn_via_api():
@@ -579,6 +579,198 @@ def case_chain_turn_deadline():
         assert (got["status"], got["writer"]) == ("failed", None), got
         assert clock.t - fw.start <= bound, (clock.t - fw.start, bound)
         assert wall < 5.0, wall
+
+
+UNSEND = "/admin/full-ai/test/unsend"
+
+
+def _his(row) -> list[str]:
+    return json.loads(row.jev_json)["state"]["fan_new_messages"]
+
+
+def _unsend(pair: str, n: int, hidden: bool):
+    return OWNER_A.post(UNSEND, json={"account_id": A, "pair": pair, "side": "checkpoint", "n": n, "hidden": hidden})
+
+
+def case_line_while_reply_hidden_overtakes_it():
+    pair = "p-overtake"
+    r1, *_ = _post(OWNER_A, _body(pair, 1, "hey"), "ok:hii babe")
+    r2, *_ = _post(OWNER_A, {**_body(pair, 2, "wait, one more thing"), "overtakes": True}, "ok:tell me")
+    assert r1.status_code == 200 and r2.status_code == 200, (r1.text, r2.text)
+    assert r2.json()["overtook"] == r1.json()["row_id"], r2.json()
+    first, second = _rows(A, pair)
+    assert first.status == "no_send" and _reply(first)["stood_down"]["check"] == "overtaken", _reply(first)
+    assert first.offer_item_ref is None and first.offer_price_cents is None
+    assert _his(second) == ["hey", "wait, one more thing"], _his(second)
+    assert [m.direction for m in full_ai_test.test_thread([first, second])] == ["in", "in", "out"]
+    rows = OWNER_A.get(f"/admin/full-ai/test/session?account_id={A}&pair={pair}").json()["rows"]
+    assert (rows[0]["parts"], rows[0]["stood_down"], rows[0]["text"]) == ([], "overtaken", "hey"), rows[0]
+    r3, *_ = _post(OWNER_A, _body(pair, 3, "ok"), "ok:k")
+    assert "overtook" not in r3.json() and _rows(A, pair)[1].status == "sent", r3.json()
+
+
+def _plant_ppv(row_id: int, *, first: bool = False) -> None:
+    async def go():
+        async with get_session() as s:
+            r = await s.get(AiDecision, row_id)
+            reply = json.loads(r.reply_json)
+            reply["parts"] = [{"text": "hm"}, {"text": "look", "ppv": {"ref": "v1", "price_cents": 1500}},
+                              {"text": "after"}][first:]
+            r.reply_json = json.dumps(reply)
+            r.offer_price_cents = r.offer_list_cents = 1500
+            r.offer_media_json = json.dumps({"locked": [1], "previews": []})
+            r.offer_item_ref = json.dumps({"ref": "v1", "subject": "anything", "format": "photo", "lane": "L1",
+                                           "kind": "offer"})
+            await s.commit()
+    _db(go)
+
+
+def case_overtake_replan_cap():
+    pair = "p-overtake-cap"
+    got = [_post(OWNER_A, {**_body(pair, n, f"line {n}"), "overtakes": n > 1}, "ok:hm")[0].json() for n in range(1, 5)]
+    _plant_ppv(got[3]["row_id"])
+    fifth = {**_body(pair, 5, "line 5"), "overtakes": True}
+    _turn_fails(fifth)
+    got.append(_post(OWNER_A, fifth, "ok:hm")[0].json())
+    assert [("overtook" in g) for g in got] == [False, True, True, True, False], got
+    assert got[4]["cut"] == {"row_id": got[3]["row_id"], "index": 1}, got[4]
+    rows = _rows(A, pair)
+    assert [r.status for r in rows] == ["no_send"] * 3 + ["sent"] * 2
+    kept = rows[3]
+    assert _reply(kept)["offer_dropped"] == "stood_down" and _reply(kept)["cut"]["reason"] == "fan_spoke", _reply(kept)
+    assert (kept.offer_price_cents, kept.offer_list_cents, kept.offer_media_json, kept.offer_item_ref) == (None,) * 4
+    session = OWNER_A.get(f"/admin/full-ai/test/session?account_id={A}&pair={pair}").json()["rows"]
+    assert (session[3]["parts"], session[3]["offer"]) == ([{"text": "hm"}], None), session[3]
+    assert [m.body for m in full_ai_test.test_thread(rows[:4]) if m.direction == "out"] == ["hm"]
+
+
+def case_cap_retry_keeps_mid_burst_stand_down():
+    pair = "p-overtake-cap-0"
+    got = [_post(OWNER_A, {**_body(pair, n, f"line {n}"), "overtakes": n > 1}, "ok:hm")[0].json() for n in range(1, 5)]
+    _plant_ppv(got[3]["row_id"], first=True)
+    fifth = {**_body(pair, 5, "line 5"), "overtakes": True}
+    _turn_fails(fifth)
+    r, *_ = _post(OWNER_A, fifth, "ok:hm")
+    assert r.json()["cut"] == {"row_id": got[3]["row_id"], "index": 0}, r.text
+
+
+def _turn_fails(body: dict) -> None:
+    async def boom(_facts, _io=None):
+        raise RuntimeError("writer down")
+    saved, full_ai_turn.run_turn = full_ai_turn.run_turn, boom
+    try:
+        with _guarded(), contextlib.suppress(RuntimeError):
+            assert OWNER_A.post(TURN, json=body).status_code == 500
+    finally:
+        full_ai_turn.run_turn = saved
+
+
+def case_burst_retry_reports_the_stand_down():
+    pair = "p-burst-retry"
+    r1, *_ = _post(OWNER_A, _body(pair, 1, "hey"), "ok:hii")
+    body = {**_body(pair, 3, "two"), "lead": ["one"], "overtakes": True}
+    _turn_fails(body)
+    assert _reply(_rows(A, pair)[0])["stood_down"]["check"] == "overtaken"
+    r, *_ = _post(OWNER_A, body, "ok:both")
+    assert r.status_code == 200 and r.json()["overtook"] == r1.json()["row_id"], r.text
+
+
+def case_burst_lead_rows_are_not_decisions():
+    pair = "p-burst-ledger"
+
+    def total() -> int:
+        return sum(OWNER_A.get(f"/admin/full-ai/today?account_id={A}").json()["counts"].values())
+    before = total()
+    got = [_post(OWNER_A, _body(pair, 1, "line 1"), "ok:hm")[0].json()]
+    for n in (3, 5, 7):
+        got.append(_post(OWNER_A, {**_body(pair, n, f"line {n}"), "lead": [f"line {n - 1}"], "overtakes": True},
+                         "ok:hm")[0].json())
+    _plant_ppv(got[3]["row_id"])
+    got.append(_post(OWNER_A, {**_body(pair, 9, "line 9"), "lead": ["line 8"], "overtakes": True}, "ok:hm")[0].json())
+    assert [("overtook" in g) for g in got] == [False, True, True, True, False], got
+    assert got[4]["cut"] == {"row_id": got[3]["row_id"], "index": 1}, got[4]
+    assert total() - before == 5, total() - before
+
+
+def case_burst_reads_her_last_reply_not_his_lines():
+    pair = "p-burst-dare"
+    r1, *_ = _post(OWNER_A, _body(pair, 1, "hey"), "ok:hii")
+
+    async def go():
+        async with get_session() as s:
+            (await s.get(AiDecision, r1.json()["row_id"])).route = "ai_dare"
+            await s.commit()
+        single = await full_ai_test.fetch(A, pair, "checkpoint", "two", DEFAULTS)
+        await full_ai_test.store_lead(A, pair, "checkpoint", 3, ["one"])
+        return single, await full_ai_test.fetch(A, pair, "checkpoint", "two", DEFAULTS)
+    single, burst = _db(go)
+    assert single.dare_due and burst.dare_due, (single.dare_due, burst.dare_due)
+    assert burst.anchor_key.endswith(":3"), burst.anchor_key
+
+
+def case_burst_lines_one_turn():
+    pair = "p-burst"
+    _post(OWNER_A, _body(pair, 1, "hey"), "ok:hii")
+    r, fw, fj, _ = _post(OWNER_A, {**_body(pair, 4, "three"), "lead": ["one", "two"], "overtakes": True}, "ok:all of it")
+    assert r.status_code == 200, r.text
+    assert len(fj.calls) == 1 and len(fw.requests) == 1, (fj.calls, fw.requests)
+    first, *lead, turn = _rows(A, pair)
+    assert r.json()["overtook"] == first.id and first.status == "no_send"
+    assert [(x["n"], x["text"], x["lead"], x["parts"]) for x in r.json()["lead_rows"]] == [
+        (2, "one", True, []), (3, "two", True, [])], r.json()["lead_rows"]
+    assert [x.status for x in lead] == ["no_send", "no_send"] and turn.status == "sent"
+    assert _his(turn) == ["hey", "one", "two", "three"], _his(turn)
+    thread = full_ai_test.test_thread(_rows(A, pair))
+    assert [m.direction for m in thread] == ["in"] * 4 + ["out"], thread
+    rows = OWNER_A.get(f"/admin/full-ai/test/session?account_id={A}&pair={pair}").json()["rows"]
+    assert [x.get("lead", False) for x in rows] == [False, True, True, False], rows
+    for bad in ({**_body(pair, 2, "x"), "lead": ["a", "b"]}, {**_body(pair, 5, ""), "replan": True, "lead": ["a"]},
+                {**_body(pair, 5, "x"), "lead": [""]}):
+        assert OWNER_A.post(TURN, json=bad).status_code == 422, bad
+
+
+def case_unsend_hidden_line_rebuilds_turn_without_it():
+    pair = "p-unsend-hidden"
+    _post(OWNER_A, _body(pair, 1, "hey"), "ok:hii")
+    _post(OWNER_A, {**_body(pair, 2, "send me feet"), "overtakes": True}, "ok:maybe")
+    u = _unsend(pair, 2, True)
+    assert u.status_code == 200 and u.json() == {"stood_down": True, "replan": True}, u.text
+    _first, second = _rows(A, pair)
+    assert _reply(second)["his_unsent"] and _reply(second)["stood_down"]["check"] == "unsent", _reply(second)
+    assert second.status == "no_send"
+    bad = OWNER_A.post(TURN, json={**_body(pair, 3, "x"), "replan": True})
+    assert bad.status_code == 422, bad.text
+    r3, *_ = _post(OWNER_A, {**_body(pair, 3, ""), "replan": True}, "ok:hii again")
+    assert r3.status_code == 200 and r3.json()["status"] == "sent", r3.text
+    third = _rows(A, pair)[2]
+    assert _reply(third)["replan"] and _his(third) == ["hey"], (_reply(third), _his(third))
+    thread = full_ai_test.test_thread(_rows(A, pair))
+    assert [(m.direction, m.body) for m in thread if m.direction == "in"] == [("in", "hey")], thread
+    rows = OWNER_A.get(f"/admin/full-ai/test/session?account_id={A}&pair={pair}").json()["rows"]
+    assert (rows[1]["his_unsent"], rows[2]["text"], rows[2]["replan"]) == (True, "", True), rows
+
+
+def case_unsend_only_hidden_line_no_reply():
+    pair = "p-unsend-alone"
+    _post(OWNER_A, _body(pair, 1, "hey"), "ok:hii")
+    u = _unsend(pair, 1, True)
+    assert u.json() == {"stood_down": True, "replan": False}, u.text
+    replan = OWNER_A.post(TURN, json={**_body(pair, 2, ""), "replan": True})
+    assert replan.status_code == 409, replan.text
+
+
+def case_unsend_answered_line_is_ignored():
+    pair = "p-unsend-after"
+    r1, *_ = _post(OWNER_A, _body(pair, 1, "my ex is crazy"), "ok:aw")
+    u = _unsend(pair, 1, False)
+    assert u.json() == {"stood_down": False, "replan": False}, u.text
+    (row,) = _rows(A, pair)
+    assert row.status == "sent" and "stood_down" not in _reply(row) and _reply(row)["his_unsent"]
+    _post(OWNER_A, _body(pair, 2, "anyway hi"), "ok:hii")
+    thread = full_ai_test.test_thread(_rows(A, pair))
+    assert [m.body for m in thread if m.direction == "in"] == ["anyway hi"], thread
+    assert [m.body for m in thread if m.direction == "out"][0] == r1.json()["parts"][0]["text"]
+    assert _unsend(pair, 9, False).status_code == 404
 
 
 if __name__ == "__main__":

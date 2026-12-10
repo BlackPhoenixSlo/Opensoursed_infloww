@@ -1,15 +1,16 @@
 "use client";
 
 
-import { CornerUpLeft, Paperclip, X } from "lucide-react";
+import { CornerUpLeft, Paperclip, Undo2, X } from "lucide-react";
 import { useRef, useState, type ChangeEvent, type KeyboardEvent } from "react";
 
 import { configLine, writersLine, type ConfigLimits, type FullAiConfig } from "@/components/automations/fullAiConfig";
 import {
-  canSend, canSettle, factsLine, photoCaption, sendBlock, noReplyText, outcomesLine, writersFailed, ppvLine, mediaLine,
-  replyLine, type Describing, type FanPhoto, type Offer, type Outcome, type Part, type SideState, type Turn,
+  canSend, canSettle, canUnsendLine, factsLine, lastHidden, photoCaption, sendBlock, noReplyText, outcomesLine, writersFailed,
+  ppvLine, mediaLine, replyLine, type Describing, type FanPhoto, type Offer, type Outcome, type Part, type SideState, type Turn,
   type UiSide,
 } from "@/components/automations/fullAiTestChat";
+import type { TurnLines } from "@/components/automations/testChatTurn";
 import { PPV_BORDER, PPV_FILL, PpvStatusLine, ppvPriceLabel } from "@/components/chat/PpvStatus";
 import { MediaStrip } from "@/components/settings/MediaStrip";
 import { IfButton, IfSwitch, IfTabs, IfTextArea } from "@/components/ui/infloww";
@@ -42,10 +43,12 @@ const SUB: Record<UiSide, string> = { L: "what fans get", R: "test only" };
 
 type OnSettle = (rowId: number, outcome: Outcome) => void;
 type OnReply = (n: number) => void;
+type Unsend = { can: (n: number) => boolean; go: (n: number) => void };
 
 // File is not FullAiTestChat.tsx: on case-insensitive disks the import resolves to the reducer fullAiTestChat.ts (TS1149).
 export function FullAiTestChat({ chat, accountId }: { chat: FullAiTestChatApi; accountId: string }) {
-  const { state, edit, attach, detach, replyTo, clearReply, send, retry, toggleSkip, newChat, settle } = chat;
+  const { state, edit, attach, detach, replyTo, clearReply, send, retry, toggleSkip, newChat, settle, unsend } = chat;
+  const unsender = (ui: UiSide): Unsend => ({ can: (n) => canUnsendLine(state, ui, n), go: (n) => unsend(ui, n) });
   const blocked = sendBlock(state);
   const fileRef = useRef<HTMLInputElement>(null);
   const [pickError, setPickError] = useState<string | null>(null);
@@ -78,7 +81,8 @@ export function FullAiTestChat({ chat, accountId }: { chat: FullAiTestChatApi; a
       )}
       <div className={cn("grid gap-3", !phone && "grid-cols-2")}>
         {shown.map((ui) => (
-          <Window key={ui} ui={ui} side={state.sides[ui]} cfg={ui === "L" ? state.checkpoint : state.draft}
+          <Window key={ui} ui={ui} side={state.sides[ui]} lines={state.lines[ui]} unsend={unsender(ui)}
+            cfg={ui === "L" ? state.checkpoint : state.draft}
             limits={chat.config.limits} accountId={accountId}
             describing={state.describing} onRetry={() => retry(ui)} onSettle={(rowId, outcome) => settle(ui, rowId, outcome)}
             onReply={replyTo} />
@@ -112,11 +116,11 @@ export function FullAiTestChat({ chat, accountId }: { chat: FullAiTestChatApi; a
   );
 }
 
-function Window({ ui, side, cfg, limits, accountId, describing, onRetry, onSettle, onReply }: {
-  ui: UiSide; side: SideState; cfg: FullAiConfig | null; limits: ConfigLimits | null; accountId: string; describing: Describing | null;
-  onRetry: () => void; onSettle: OnSettle; onReply: OnReply;
+function Window({ ui, side, lines, unsend, cfg, limits, accountId, describing, onRetry, onSettle, onReply }: {
+  ui: UiSide; side: SideState; lines: TurnLines; unsend: Unsend; cfg: FullAiConfig | null; limits: ConfigLimits | null;
+  accountId: string; describing: Describing | null; onRetry: () => void; onSettle: OnSettle; onReply: OnReply;
 }) {
-  const hidden = side.revealAt !== null;
+  const hidden = lastHidden(side);
   const shownTurns = hidden ? side.turns.slice(0, -1) : side.turns;
   const last = shownTurns[shownTurns.length - 1];
   const waiting = hidden ? side.turns[side.turns.length - 1] : null;
@@ -132,11 +136,15 @@ function Window({ ui, side, cfg, limits, accountId, describing, onRetry, onSettl
         <div data-testid="facts" className="text-xs text-fg-dim">{factsLine(last?.result.fan_info)}</div>
       </div>
       <div className="flex flex-1 flex-col gap-2 overflow-y-auto p-3">
-        {shownTurns.map((t) => <Exchange key={t.n} turn={t} accountId={accountId} onSettle={onSettle} onReply={onReply} />)}
-        {waiting && <><His text={waiting.text} photo={waiting.photo} /><Dots /></>}
+        {shownTurns.map((t) => <Exchange key={t.n} turn={t} accountId={accountId} onSettle={onSettle} onReply={onReply}
+          unsend={unsend} />)}
+        {waiting && <><His text={waiting.text} photo={waiting.photo} unsent={waiting.unsent}
+          onUnsend={unsend.can(waiting.n) ? () => unsend.go(waiting.n) : undefined} /><Dots /></>}
         {describing && <><His text={describing.text} image={describing.image} />
           <p role="status" className="text-xs text-muted">Reading his photo…</p></>}
+        {p?.lead?.map((t, i) => <His key={`l${i}`} text={t} />)}
         {p && <His text={p.text} photo={p.photo} />}
+        {lines.queued.map((q, i) => <His key={`q${i}`} text={q} />)}
         {p?.inFlight && <Dots />}
         {p && !p.inFlight && (
           <div className="flex items-center gap-2 text-xs text-err">
@@ -144,27 +152,33 @@ function Window({ ui, side, cfg, limits, accountId, describing, onRetry, onSettl
             <IfButton onClick={onRetry}>Retry</IfButton>
           </div>
         )}
+        {lines.error && <p role="alert" className="text-xs text-err">Unsend failed: {lines.error}</p>}
       </div>
     </section>
   );
 }
 
-function Exchange({ turn, accountId, onSettle, onReply }: {
-  turn: Turn; accountId: string; onSettle: OnSettle; onReply: OnReply;
+function Exchange({ turn, accountId, onSettle, onReply, unsend }: {
+  turn: Turn; accountId: string; onSettle: OnSettle; onReply: OnReply; unsend: Unsend;
 }) {
   return (
     <>
-      <His text={turn.text} photo={turn.photo} />
-      <CreatorReply turn={turn} accountId={accountId} onSettle={onSettle} onReply={onReply} />
+      <His text={turn.text} photo={turn.photo} unsent={turn.unsent}
+        onUnsend={unsend.can(turn.n) ? () => unsend.go(turn.n) : undefined} />
+      {!turn.lead && <CreatorReply turn={turn} accountId={accountId} onSettle={onSettle} onReply={onReply} />}
     </>
   );
 }
 
-function His({ text, photo, image }: { text: string; photo?: FanPhoto | null; image?: string }) {
+function His({ text, photo, image, unsent, onUnsend }: {
+  text: string; photo?: FanPhoto | null; image?: string; unsent?: boolean; onUnsend?: () => void;
+}) {
   const src = photo?.thumb ?? image;
+  if (!text && !src) return null;
   return (
-    <div className="flex justify-start">
+    <div className="flex items-center justify-start gap-1">
       <div className={cn(MP.ours.FullAiTestChatWindows.bubbleWidth, "whitespace-pre-wrap break-words text-fg", MP.messageList.bubble,
+        unsent && "line-through opacity-60",
         MP.messageList.bubbleTailIn, "bg-[var(--inf-bubble-in,var(--color-bg-elev-1))]")}>
         <div className="flex flex-col gap-1">
           {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -173,8 +187,10 @@ function His({ text, photo, image }: { text: string; photo?: FanPhoto | null; im
           {photo && photo.read !== undefined && (
             <span data-testid="photo-caption" className="text-xs text-muted">{photoCaption(photo)}</span>
           )}
+          {unsent && <span data-testid="unsent" className="text-xs text-muted no-underline">Unsent</span>}
         </div>
       </div>
+      {onUnsend && <IfButton icon={Undo2} aria-label="Unsend his line" title="Unsend" onClick={onUnsend} />}
     </div>
   );
 }

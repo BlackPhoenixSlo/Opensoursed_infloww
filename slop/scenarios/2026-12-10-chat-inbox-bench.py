@@ -16,7 +16,8 @@ One desktop context (1600x1000), after one untimed warm-up of `/` and a cold rel
            one on the wire; no background read for a while -> reload /messages-pro to retrigger the warm (<= RELOADS)
   quiet    network DRAIN_MS quiet, no background read outstanding; then `sends` more (warm-off leg), quiet again
   chats    3 unread, 2 read (A), 1 other Creator (B), clicked: chat.open = its newest message painted by the real
-           thread (first one = first chat paint); first paint = that message visible, row preview bubble included
+           thread (first one = first chat paint); first paint = that message visible, row preview bubble included;
+           thread = second-newest painted (a preview can only show the newest)
   vault    the composer's Vault button: vault paint = the picker's first tile
   page-2   wheel the Fan List to its bottom: page-2 wait = from reaching the bottom to the first row of a Fan not
            listed after the sends (0 if one was already there); press: 3 cold read B/C chats, down/90 ms/up, from down
@@ -392,13 +393,18 @@ async def run(ctx) -> None:  # noqa: C901  one flow, its checks in order
                     row = rows.filter(has=page.get_by_text(f"@{t['username']}", exact=True)).first
                     first: list[asyncio.Task] = []
 
-                    async def click(row=row, key=(t["account_id"], t["fan"]), newest=t["newest"]) -> None:
+                    async def click(row=row, key=(t["account_id"], t["fan"]), newest=t["newest"],
+                                    second=t["second"]) -> None:
                         clicks.setdefault(key, time.time())
                         first.append(asyncio.create_task(_visible_ms(page, _paint_sel(newest), time.time(), timeout_ms)))
+                        if second is not None:
+                            first.append(asyncio.create_task(
+                                _visible_ms(page, f'[data-msg-id="{second}"]', time.time(), timeout_ms)))
                         await row.click()
                     name = f"chat-{i + 1}-{t['kind']}"
                     await timed(name, click, f'[data-msg-id="{t["newest"]}"]')
                     flows[name]["first_paint_ms"] = await first[0]
+                    flows[name]["thread_ms"] = await first[1] if len(first) > 1 else None
                     opens.append({"kind": t["kind"], **flows[name]})
                 bench["chat_open"] = opens
 
@@ -587,7 +593,9 @@ async def run(ctx) -> None:  # noqa: C901  one flow, its checks in order
     cold = {"inbox_paint_ms": flows["inbox"]["key_ms"], "chat_paint_ms": opens[0]["key_ms"] if opens else None}
     by_kind = {k: [o["key_ms"] for o in opens if o["kind"] == k] for k in ("unread", "read", "other")}
     first_by_kind = {k: [o["first_paint_ms"] for o in opens if o["kind"] == k] for k in ("unread", "read", "other")}
+    thread_by_kind = {k: [o.get("thread_ms") for o in opens if o["kind"] == k] for k in ("unread", "read", "other")}
     bench |= {"cold": cold, "flows": flows, "chat_open_ms": by_kind, "chat_first_paint_ms": first_by_kind,
+              "chat_thread_ms": thread_by_kind,
               "vault_paint_ms": flows.get("vault", {}).get("key_ms"), "page2_wait_ms": flows["page-2"]["wait_ms"],
               "notified_open_ms": flows.get("notified", {}).get("key_ms"),
               "press_open_ms": [p["open_ms"] for p in bench.get("press", [])],

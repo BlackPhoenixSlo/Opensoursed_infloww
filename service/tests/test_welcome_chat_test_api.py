@@ -1760,5 +1760,27 @@ def case_early_tease_with_only_a_gif_is_dropped_like_live():
     assert any(picked), picked
 
 
+
+def case_unsent_line_never_reaches_the_writer_and_counts_no_turn():
+    _rule(PPV)
+    body = _body([("out", "heyy"), ("in", "im from paris"), ("in", "lol ur funny")])
+    body["messages"][1]["unsent"] = True
+    r, llm = _post(body)
+    assert r.status_code == 200 and r.json()["parts"], r.text
+    assert "paris" not in _prompt(llm) and "lol ur funny" in _prompt(llm)
+    assert r.json()["fan_msg_n"] == 1, r.json()
+
+
+def case_turn_of_only_unsent_lines_gets_no_reply():
+    _rule(PPV)
+    body = _body([("out", "heyy"), ("in", "hey im mike"), ("out", "haha"), ("in", "oops"), ("in", "wrong chat")])
+    for m in body["messages"][3:]:
+        m["unsent"] = True
+    r, llm = _post(body)
+    assert r.status_code == 200, r.text
+    got = r.json()
+    assert got["done"] is False and got["parts"] == [] and got["typing_s"] == [] and not llm.calls, got
+    assert got["fan_msg_n"] == 1, got
+
 if __name__ == "__main__":
     _harness.run()

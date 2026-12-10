@@ -133,6 +133,7 @@ class TurnFacts:
     platform_label: str = "OnlyFans"
     fan_address: str = ""
     rerate: full_ai_rerate.Rerate | None = None
+    replan: bool = False
 
 
 @dataclass
@@ -843,6 +844,8 @@ async def run_turn(facts: TurnFacts, io: TurnIO | None = None) -> TurnResult:
         reply["fan_photo"] = facts.photo
     if facts.offer_ask.reply_to_n is not None:
         reply["reply_to_n"] = facts.offer_ask.reply_to_n     # the Test chat's Quote-reply mark
+    if facts.replan:
+        reply["replan"] = True
     d, jev_json, model, ms, error = await _route(facts, deadline)
     if (facts.rerate is not None and full_ai_rerate.overrides(d)
             and (draft := await _rerate(facts, facts.rerate, reply, deadline)) is not None):

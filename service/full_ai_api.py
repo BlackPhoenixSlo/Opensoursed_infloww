@@ -42,9 +42,11 @@ live, Shadow and Test chat Decision rows of today (`ai_decisions`, automations/f
       a failed or refused description is outcome "none" / "failed" and desc null. Stores
       nothing: the client sends it back as each side's turn `photo`. A duplicate POST (same image
       and text) while one runs shares its call and answer. Same gates as the turn.
-  POST /admin/full-ai/test/turn {account_id, pair, side: "checkpoint"|"draft", n, text, photo?}
+  POST /admin/full-ai/test/turn {account_id, pair, side: "checkpoint"|"draft", n, text, photo?, overtakes?, replan?, lead?}
       → {row_id, route, heat, route_row, dropped, parts, writer, attempts, wait_s, status, fan_info,
-         offer}
+         offer, overtook?, cut?: {row_id, index}, lead_rows?}   `lead`: his earlier burst lines, stored unanswered (route_row `lead`: no rule nor Today reads it)
+      `overtakes`: her still-hidden reply may be stood down by `_turn_watch.decide` (`overtook`) or, at the cap,
+      lose its media/PPV (`cut`); a retry reports the stored stand-down again. `replan` (no line): re-answer his lines after an unsend; none left is 409.
       `offer` (03b): `full_ai_test.offer_of` of the row: a sell_now Offer (priced), a tease's Pick
       (kind `tease`, price null) or a make_right Free item (kind `free`, price 0); null on any
       other Route, on a Refusal or a dropped PPV. The session read's rows carry it too. `caption`
@@ -61,6 +63,8 @@ live, Shadow and Test chat Decision rows of today (`ai_decisions`, automations/f
       answer and the session read's row.
   GET /admin/full-ai/test/session?account_id=&pair=
       → {rows: [...]} both sides' rows, oldest first.
+  POST /admin/full-ai/test/unsend {account_id, pair, side, n, hidden} → {stood_down, replan}   his line leaves
+      the thread; `hidden` runs `decide` on her unshown reply. 404 no such line, 409 a Turn runs.
   POST /admin/full-ai/test/settle {account_id, pair, side: "checkpoint"|"draft", row_id,
                                    outcome: "bought"|"declined"}
       → {row_id, outcome}   fake Buy / Decline (03b): that test row's `outcome`, `outcome_at`,
@@ -126,7 +130,7 @@ import json
 import logging
 import time
 from datetime import datetime, timezone
-from typing import Any, Callable, Literal, get_args
+from typing import Annotated, Any, Callable, Literal, get_args
 
 from fastapi import APIRouter, Body, HTTPException, Query
 from fastapi.responses import JSONResponse
@@ -188,7 +192,7 @@ async def full_ai_today(account_id: str = Query(...)) -> dict[str, Any]:
     assert_account_owned(account_id)
     since = await _since(account_id)
     today = (AiDecision.account_id == account_id, AiDecision.mode.in_((SHADOW, full_ai_test.MODE, full_ai_live.MODE)),
-             AiDecision.created_at >= since)
+             AiDecision.created_at >= since, AiDecision.route_row != full_ai_test.LEAD_ROW)
     async with get_session() as s:
         counts, jev_failed = dict.fromkeys(ROUTES, 0), 0
         for route, n, failed in (await s.execute(
@@ -314,10 +318,17 @@ class TestTurn(_TestSide):
     text: str = Field("", max_length=2000)
     photo: TestPhotoRead | None = None
     reply_to_n: int | None = Field(None, ge=1)
+    overtakes: bool = False
+    replan: bool = False
+    lead: list[Annotated[str, Field(min_length=1, max_length=2000)]] = Field(default_factory=list, max_length=20)
 
     @model_validator(mode="after")
     def _said_something(self):
-        if not self.text and self.photo is None:
+        if self.replan and (self.text or self.photo is not None or self.overtakes or self.lead):
+            raise ValueError("a replan Turn carries no line")
+        if len(self.lead) >= self.n:
+            raise ValueError("lead lines must fit before n")
+        if not self.text and self.photo is None and not self.replan:
             raise ValueError("text or photo is required")
         if self.reply_to_n is not None and self.reply_to_n >= self.n:
             raise ValueError("reply_to_n must be an earlier Turn")
@@ -349,9 +360,15 @@ async def full_ai_test_turn(body: TestTurn):
             await asyncio.sleep(0.2)
         return _conflict(None)
     _turns_running.add(claim)
+    over, lead = {}, []
     try:
+        if body.overtakes:
+            over = await full_ai_test.overtake(body.account_id, body.pair, body.side, body.n - len(body.lead),
+                                               bool(body.text or body.lead))
+        if body.lead:
+            lead = await full_ai_test.store_lead(body.account_id, body.pair, body.side, body.n, body.lead)
         facts = await full_ai_turn.load_turn_facts(
-            body.account_id, body.pair, body.text, "test", side=body.side,
+            body.account_id, body.pair, None if body.replan else body.text, "test", side=body.side,
             photo=body.photo.model_dump() if body.photo else None, reply_to_n=body.reply_to_n)
         full_ai_test.expect_n(facts, body.n)
         res = await full_ai_turn.run_turn(facts)
@@ -376,7 +393,27 @@ async def full_ai_test_turn(body: TestTurn):
         out["dropped_reason"] = res.dropped_reason
     if facts.photo is not None:
         out["photo"] = facts.photo
-    return out
+    if lead:
+        out["lead_rows"] = lead
+    return {**out, **over}
+
+
+class TestUnsend(_TestSide):
+    n: int = Field(ge=1)
+    hidden: bool = False
+
+
+@router.post("/admin/full-ai/test/unsend")
+async def full_ai_test_unsend(body: TestUnsend):
+    assert_account_owned(body.account_id)
+    await require_opt_in_kind("full_ai_chat", body.account_id)
+    if any(c[:3] == (body.account_id, body.pair, body.side) for c in _turns_running):
+        return _conflict(None)
+    try:
+        stood, replan = await full_ai_test.unsend(body.account_id, body.pair, body.side, body.n, body.hidden)
+    except full_ai_test.Unsettled as e:
+        return JSONResponse(status_code=404, content={"detail": e.reason})
+    return {"stood_down": stood, "replan": replan}
 
 
 _photos_running: dict[tuple[str, str, str], asyncio.Task] = {}
@@ -417,7 +454,7 @@ async def full_ai_test_photo(body: TestPhoto):
     on = any(cfg[side][full_ai_photo.KEY] for side in full_ai_test.SIDES)
     if not on and body.pair:
         for side in full_ai_test.SIDES:
-            if full_ai_test.looks_of(await full_ai_test.session_rows(body.account_id, body.pair, side)):
+            if full_ai_test.looks_of(full_ai_test.decided(await full_ai_test.session_rows(body.account_id, body.pair, side))):
                 on = True
                 break
     if not on:

@@ -17,7 +17,7 @@ from automations._send_failure import (
     send_dropping_bad_media, skip_unreachable_fan,
 )
 from automations._ppv_readback import sent_ppv
-from automations.full_ai_settle import record_vault_sends
+from automations.full_ai_settle import OFFER_COLS, OFFER_NULL, record_vault_sends
 from db.engine import get_session
 from db.models import AiDecision
 
@@ -25,8 +25,6 @@ log = logging.getLogger(__name__)
 
 KIND = "full_ai_chat"
 SENT, CLEAR, UNCONFIRMED = "SENT", "CLEAR", "UNCONFIRMED"
-OFFER_COLS = ("offer_price_cents", "offer_list_cents", "offer_media_json", "offer_item_ref")
-OFFER_NULL = dict.fromkeys(OFFER_COLS)
 
 
 class MaybeSent(Exception):

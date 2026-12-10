@@ -315,7 +315,7 @@ describe("Full AI Chat page", () => {
   });
 });
 
-type Body = { account_id: string; pair: string; side: "checkpoint" | "draft"; n: number; text: string };
+type Body = { account_id: string; pair: string; side: "checkpoint" | "draft"; n: number; text: string; overtakes?: boolean };
 const answer = (over: Record<string, unknown> = {}) => ({
   row_id: 11, route: "chat", heat: 2, route_row: "otherwise", dropped: [], parts: [{ text: "hey babe" }],
   writer: "euryale-v2.3", attempts: [{ writer: "euryale-v2.3", outcome: "ok", ms: 800 }], wait_s: 0,
@@ -334,6 +334,7 @@ const mountChat = (
     if (String(path) === "/admin/full-ai/test/turn") {
       try { return Promise.resolve(bySide[body.side](body)); } catch (e) { return Promise.reject(e); }
     }
+    if (String(path) === "/admin/full-ai/test/unsend") return Promise.resolve({ stood_down: true, replan: false });
     return Promise.resolve({ action: "created" });
   });
   relayGet.mockImplementation((path: string) => {
@@ -381,7 +382,7 @@ describe("Full AI Chat page › Test chat", () => {
     expect(turnCalls().slice(2).map((c) => (c[1] as Body).n)).toEqual([2, 2]);
   });
 
-  it("disables Send while a side is in flight and shows typing dots there", async () => {
+  it("keeps Send open while a side is in flight; his next line waits there, then overtakes the reply that lands", async () => {
     let finish: (v: unknown) => void = () => {};
     mountChat({ checkpoint: () => answer(), draft: () => new Promise((r) => { finish = r; }) });
     await screen.findByRole("region", { name: "Draft" });
@@ -389,14 +390,17 @@ describe("Full AI Chat page › Test chat", () => {
     await say("hey");
     expect(await win("Live settings").findByText("hey babe")).toBeTruthy();
     expect(win("Draft").getByRole("status", { name: "typing" })).toBeTruthy();
-    fireEvent.change(composer(), { target: { value: "more" } });
-    expect(sendBtn().disabled).toBe(true);
+    await say("more");
+    expect(win("Draft").getByText("more")).toBeTruthy();
+    expect(turnCalls().length).toBe(3);
     await act(async () => { finish(answer({ parts: [{ text: "late one" }] })); });
-    expect(await win("Draft").findByText("late one")).toBeTruthy();
-    await waitFor(() => expect(sendBtn().disabled).toBe(false));
+    await waitFor(() => expect(turnCalls().length).toBe(4));
+    expect(win("Draft").queryByText("late one")).toBeNull();
+    expect(turnCalls().map((c) => [(c[1] as Body).n, (c[1] as Body).side, Boolean((c[1] as Body).overtakes)]))
+      .toEqual([[1, "checkpoint", false], [1, "draft", false], [2, "checkpoint", false], [2, "draft", true]]);
   });
 
-  it("holds a reply back for its wait_s without skip-wait (typing dots, Send disabled)", async () => {
+  it("holds a reply back for its wait_s without skip-wait (typing dots, Send open for his next line)", async () => {
     mountChat({ checkpoint: () => answer({ wait_s: 90 }), draft: () => answer({ wait_s: 90 }) });
     await screen.findByRole("region", { name: "Live settings" });
     await say("hey");
@@ -404,9 +408,27 @@ describe("Full AI Chat page › Test chat", () => {
     await waitFor(() => expect(win("Live settings").getByRole("status", { name: "typing" })).toBeTruthy());
     expect(win("Live settings").queryByText("hey babe")).toBeNull();
     fireEvent.change(composer(), { target: { value: "more" } });
-    expect(sendBtn().disabled).toBe(true);
+    expect(sendBtn().disabled).toBe(false);
     skipWait();
     expect(await win("Live settings").findByText("hey babe")).toBeTruthy();
+  });
+
+  it("unsend of his only line while her reply is hidden: the reply never shows, the line reads Unsent", async () => {
+    mountChat({ checkpoint: () => answer({ wait_s: 90 }), draft: () => answer({ wait_s: 90, row_id: 21 }) });
+    await screen.findByRole("region", { name: "Live settings" });
+    await say("hey");
+    await waitFor(() => expect(win("Live settings").getAllByRole("button", { name: "Unsend his line" })).toHaveLength(1));
+    await act(async () => { fireEvent.click(win("Live settings").getByRole("button", { name: "Unsend his line" })); });
+    const calls = relayPost.mock.calls.filter((c) => String(c[0]) === "/admin/full-ai/test/unsend").map((c) => c[1]);
+    expect(calls).toEqual([
+      { account_id: expect.any(String), pair: expect.any(String), side: "checkpoint", n: 1, hidden: true },
+      { account_id: expect.any(String), pair: expect.any(String), side: "draft", n: 1, hidden: true },
+    ]);
+    expect(await win("Draft").findByTestId("unsent")).toBeTruthy();
+    expect(win("Live settings").getByText("no reply: he unsent his line")).toBeTruthy();
+    skipWait();
+    expect(win("Live settings").queryByText("hey babe")).toBeNull();
+    expect(turnCalls()).toHaveLength(2);
   });
 
   it("reveals a reply when its wait is over, without skip-wait", async () => {
