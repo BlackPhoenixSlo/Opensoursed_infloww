@@ -50,6 +50,7 @@ let s03DelayMs = 0;
 let downLate = false;
 let heldUnread = false;
 let upEmpty = false;
+let downEmpty = false;
 let scope: Scope;
 let meta: HTMLMetaElement;
 
@@ -76,6 +77,7 @@ beforeEach(() => {
   downLate = false;
   heldUnread = false;
   upEmpty = false;
+  downEmpty = false;
   scope = { kind: "all" };
   const late = <T,>(ctx: { cellId?: string | null } | undefined, reply: () => T) => ctx?.cellId === "s03" && s03DelayMs
     ? new Promise<T>((resolve) => setTimeout(() => resolve(reply()), s03DelayMs)) : reply();
@@ -89,7 +91,7 @@ beforeEach(() => {
     const answers = ids.map((id) => {
       if (downFails && id === DOWN.id) return { accountId: id, read: "chats", status: 502, detail: "Wrong user." };
       if (downLate && id === DOWN.id) return { accountId: id, read: "chats", status: 504, detail: { upstream_status: "bundle_deadline" } };
-      if (upEmpty && id === UP.id) return { accountId: id, read: "chats", body: { list: [], hasMore: false } };
+      if ((upEmpty && id === UP.id) || (downEmpty && id === DOWN.id)) return { accountId: id, read: "chats", body: { list: [], hasMore: false } };
       const row = id === UP.id ? chat(id, 200000001, "Fan On Up") : chat(id, 200000002, "Fan On Down");
       return { accountId: id, read: "chats", refreshing: heldUnread && id === DOWN.id,
         body: { list: [heldUnread ? { ...row, hasUnread: true, unreadMessagesCount: 1 } : row], hasMore: false } };
@@ -212,6 +214,7 @@ it("All inbox Unread: a Cell that stays down is probed with backoff, its chats n
     const calls = (part: string) => relayGet.mock.calls.filter(([p]) => p.includes(part)).length;
     expect([calls("filter=unread"), calls("/admin/automation-kinds")]).toEqual([2, 4]);
     expect(screen.getByText("Cell s02, Cell s03: Cell down")).toBeInTheDocument();
+    expect(screen.queryByText(/No conversations found/)).toBeNull();
   } finally {
     vi.useRealTimers();
   }
@@ -278,5 +281,25 @@ it("All inbox: chats past the bundle deadline are 'Still loading' while follow-u
     expect(screen.queryByText(/Still loading/)).toBeNull();
   } finally {
     vi.useRealTimers();
+  }
+}, 15_000);
+
+it.each([
+  ["Cell s03 down, the reachable Creator settled with 0 rows", false, true, null],
+  ["every Cell reachable, every Creator settled with 0 rows", true, false, null],
+  ["a dead Creator's read failed, the live one settled with 0 rows", true, false, "2026-12-02T21:14:18Z"],
+])("All inbox with 0 rows: %s → 'No conversations found' shown: %s", async (_n, shown, s03, deadAt) => {
+  s03Down = s03;
+  downFails = !!deadAt;
+  downDeadAt = deadAt;
+  upEmpty = true;
+  downEmpty = true;
+  const empty = everShown(/No conversations found/);
+  renderWithProviders(<FanList selected={null} onSelect={vi.fn()} />, new QueryClient({ defaultOptions: { queries: { retry: false } } }));
+  if (shown) expect(await screen.findByText(/No conversations found/, undefined, { timeout: 4_000 })).toBeInTheDocument();
+  else {
+    expect(await screen.findByText("Cell s03: Cell down", undefined, { timeout: 4_000 })).toBeInTheDocument();
+    await act(async () => { await new Promise((r) => setTimeout(r, 300)); });
+    expect(empty()).toBe(false);
   }
 }, 15_000);

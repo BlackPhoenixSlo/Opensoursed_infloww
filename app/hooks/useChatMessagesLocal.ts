@@ -121,6 +121,19 @@ export function mergeSeedIntoMessages(
   return orderThread(missing.length > 0 ? [...missing, ...prev] : prev);
 }
 
+export function hasRealHistory(
+  rows: readonly OFMessage[],
+  cachedAtOpen: ReadonlySet<string>,
+  seed: readonly OFMessage[],
+): boolean {
+  const seedIds = new Set(seed.map((m) => String(m.id)));
+  return rows.some((m) => {
+    if (m._isFutureScheduled || (m._tempId ?? 0) < 0 || (typeof m.id === "number" && m.id >= MASS_PLACEHOLDER_MIN)) return false;
+    const id = String(m.id);
+    return cachedAtOpen.has(id) || !seedIds.has(id);
+  });
+}
+
 export function mapRows(
   raw: LocalMessageRow[],
   accountId: string | null,

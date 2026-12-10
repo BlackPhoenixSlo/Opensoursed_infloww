@@ -8,7 +8,7 @@ import { fanName } from "@/lib/fanName";
 import { proxyImage } from "@/lib/mediaUrl";
 
 import { messagesPaintKey, useChatMessages } from "@/hooks/useChatMessages";
-import { fetchOlderSeed, mergeSeedIntoMessages, useChatMessagesLocal } from "@/hooks/useChatMessagesLocal";
+import { fetchOlderSeed, hasRealHistory, mergeSeedIntoMessages, useChatMessagesLocal } from "@/hooks/useChatMessagesLocal";
 import { useChatAttribution } from "@/hooks/useChatAttribution";
 import { useChatScreen } from "@/hooks/useChatScreen";
 import { OPEN_DIALOG, OS_EDGE_PX, useSwipe } from "@/hooks/useSwipe";
@@ -129,6 +129,9 @@ export function ChatSurface({
     accountId,
     fanId,
   });
+  const [cachedAtOpen] = useState(() => new Set(
+    (qc.getQueryData<OFMessage[]>(["messages", accountId, fanId]) ?? []).map((m) => String(m.id)),
+  ));
 
   // Once per open; the merge only adds missing rows so the OF fetch / realtime patcher stay authoritative (not `initialData`: it fights the patcher).
   const seedHydratedRef = useRef(false);
@@ -377,6 +380,10 @@ export function ChatSurface({
     if (scheduled.length === 0) return real;
     return [...real, ...scheduled.map((s) => scheduledToPseudoMessage(s, ownerUserId))];
   }, [handle.data, scheduledQ.data, ownerUserId]);
+  const realHistory = useMemo(
+    () => hasRealHistory(mergedMessages, cachedAtOpen, seedQ.rows),
+    [mergedMessages, cachedAtOpen, seedQ.rows],
+  );
 
   const lastReal = handle.data?.[handle.data.length - 1];
   const { language: detectedLanguage, detecting, failed: detectionFailed, translations } = useDetectedFanLanguage(mergedMessages, ownerUserId, accountId, fanId);
@@ -481,6 +488,7 @@ export function ChatSurface({
         isError={handle.isError}
         error={handle.error as Error | null}
         fetchSettled={handle.status === "success" && handle.fetchStatus === "idle"}
+        hasRealHistory={realHistory}
         hasOlder={handle.hasOlder}
         loadingOlder={handle.isLoadingOlder}
         olderFailed={handle.olderFailed}

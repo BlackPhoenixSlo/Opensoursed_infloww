@@ -2,7 +2,9 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/relay", () => ({ relay: { get: vi.fn() } }));
 
-import { fetchOlderSeed, mapRows, mergeSeedIntoMessages } from "@/hooks/useChatMessagesLocal";
+import { fetchOlderSeed, hasRealHistory, mapRows, mergeSeedIntoMessages } from "@/hooks/useChatMessagesLocal";
+import { MASS_PLACEHOLDER_END } from "@/hooks/useChatMessages";
+import { chatOpenState, type ThreadState } from "@/lib/perfSpans";
 import { relay, type OFMessage } from "@/lib/relay";
 
 function msg(over: Partial<OFMessage> & { id: number | string }): OFMessage {
@@ -157,5 +159,30 @@ describe("mapRows — is_paid → isPaid unlock signal", () => {
   it("maps an unpaid / null-paid PPV to isPaid=false", () => {
     expect(mapRows([ppvRow({ is_paid: null })], "acct1", 42, NOW)[0].isPaid).toBe(false);
     expect(mapRows([ppvRow({ is_paid: false })], "acct1", 42, NOW)[0].isPaid).toBe(false);
+  });
+});
+
+describe("chat.open settle: hasRealHistory → chatOpenState", () => {
+  const preview = msg({ id: 7_000_001, text: "hey" });
+  const scheduled = msg({ id: 1, _isFutureScheduled: true });
+  const tip = msg({ id: MASS_PLACEHOLDER_END + 5, isTip: true });
+  const optimistic = msg({ id: -1, _tempId: -1 });
+  const none = new Set<string>();
+  const state = (rows: OFMessage[], cached: Set<string>, seed: OFMessage[], over: { fetchSettled?: boolean; isError?: boolean } = {}) =>
+    chatOpenState({
+      hasRealHistory: hasRealHistory(rows, cached, seed), count: rows.length, isLoading: false,
+      isError: over.isError ?? false, fetchSettled: over.fetchSettled ?? false,
+    });
+  it.each<[string, OFMessage[], Set<string>, OFMessage[], { fetchSettled?: boolean; isError?: boolean }, ThreadState]>([
+    ["preview only, OF held", [preview], none, [preview], {}, "loading"],
+    ["preview + scheduled pseudo-row, OF held", [preview, scheduled], none, [preview], {}, "loading"],
+    ["preview + ledger TIP row, OF held", [tip, preview], none, [preview, tip], {}, "loading"],
+    ["preview + optimistic send, OF held", [preview, optimistic], none, [preview], {}, "loading"],
+    ["preview only, OF failed", [preview], none, [preview], { isError: true }, "error"],
+    ["preview only, OF page settled", [preview], none, [preview], { fetchSettled: true }, "painted"],
+    ["one real cached message (also in the seed)", [preview], new Set([String(preview.id)]), [preview], {}, "painted"],
+    ["OF's page landed beside the preview", [msg({ id: 8_000_001 }), preview], none, [preview], {}, "painted"],
+  ])("%s", (_n, rows, cached, seed, over, want) => {
+    expect(state(rows, cached, seed, over)).toBe(want);
   });
 });

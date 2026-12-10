@@ -279,6 +279,10 @@ const ingestDisabled =
   typeof window !== "undefined" &&
   Boolean((window as Window & { __perfLogNoIngest?: boolean }).__perfLogNoIngest);
 
+export function perfIngestOff(): boolean {
+  return ingestDisabled;
+}
+
 function wireEvent(e: PerfEvent): string {
   return JSON.stringify({
     opId: e.opId,

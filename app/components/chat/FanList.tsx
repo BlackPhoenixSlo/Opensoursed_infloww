@@ -109,10 +109,12 @@ export interface FanListSelection {
 export function splitWaits(
   grey: Iterable<string>, loading: Iterable<string>,
   accountById: ReadonlyMap<string, { platform?: string | null; session_dead_at?: unknown }>, down: ReadonlySet<string>,
-): [string[], string[], string[]] {
-  const lost = (id: string) => down.has(downKey(accountById.get(id)?.platform, id)) || !!accountById.get(id)?.session_dead_at;
+): [string[], string[], string[], string[]] {
+  const cellDown = (id: string) => down.has(downKey(accountById.get(id)?.platform, id));
+  const lost = (id: string) => cellDown(id) || !!accountById.get(id)?.session_dead_at;
   const [g, l] = [[...grey], [...loading]].map((ids) => ids.filter((id) => !lost(id)));
-  return [g, l, [...grey, ...loading].filter(lost).sort()];
+  const gone = [...grey, ...loading].filter(lost).sort();
+  return [g, l, gone, gone.filter(cellDown)];
 }
 
 export function FanList({
@@ -730,7 +732,7 @@ export function FanList({
   }, [accountById]);
   const { grey, loading } = q;
   const down = useDownAccounts();
-  const [greyIds, loadingIds, lostIds] = useMemo(() => splitWaits(grey, loading, accountById, down), [grey, loading, down, accountById]);
+  const [greyIds, loadingIds, lostIds, cellDownIds] = useMemo(() => splitWaits(grey, loading, accountById, down), [grey, loading, down, accountById]);
   const [greyCreators, loadingCreators] = useMemo(() => [greyIds, loadingIds].map((ids) => ids
     .map((id) => accountChips.get(id)?.name ?? id).sort()), [greyIds, loadingIds, accountChips]);
   const greyOwner = useVisibleWait(useMemo(() => hidden ? null : [...greyIds, ...loadingIds].sort(), [hidden, greyIds, loadingIds]), lostIds);
@@ -856,7 +858,7 @@ export function FanList({
         )}
         {q.unknownAccount && <FanListEmpty text={CREATOR_UNKNOWN_LINE} />}
         {!q.isError && !q.unknownAccount && rows.length === 0 && ((q.isFetched && !q.isFetching) || q.gated) && !groupFilling &&
-          inbox.failed.size === 0 && inbox.pending.size === 0 && greyCreators.length === 0 && loadingCreators.length === 0 &&
+          inbox.failed.size === 0 && inbox.pending.size === 0 && greyCreators.length === 0 && loadingCreators.length === 0 && cellDownIds.length === 0 &&
           <FanListEmpty owner={greyOwner} />}
         {/* Skeleton rows during the cold first fetch — only when we have
          *  NO seed rows to render in their place. With the local-DB seed

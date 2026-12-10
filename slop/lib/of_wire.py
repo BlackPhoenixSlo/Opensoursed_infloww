@@ -78,9 +78,11 @@ class FakeOF:
         self.otp: set[str] = set()
         self.fail: set[tuple[str, str]] = set()
         self.throttle: dict[tuple[str, str], int] = {}
-        # OF per-account rate limit; AE measured 76 unpaced by-id reads in 19 s, then 429; real budget is a guess
         self.min_gap: dict[tuple[str, str], float] = {}
         self._gap_last: dict[tuple[str, str], float] = {}
+        # guessed OF budget fitted to AE: 76 unpaced by-id reads in 19 s got 429, clicks never did
+        self.rate_window: dict[tuple[str, str], tuple[int, float]] = {}
+        self._window_hits: dict[tuple[str, str], list[float]] = {}
         self.status: dict[tuple[str, str], tuple] = {}
         self.consent: dict[str, str] = {}
         self.consent_signed: set[str] = set()
@@ -129,6 +131,18 @@ class FakeOF:
     @property
     def origin(self) -> str:
         return f"http://127.0.0.1:{self._srv.server_address[1]}"
+
+    def window_ok(self, key: tuple[str, str], now: float) -> bool:
+        limit = self.rate_window.get(key)
+        if not limit:
+            return True
+        n, span = limit
+        hits = [t for t in self._window_hits.get(key, ()) if now - t < span]
+        ok = len(hits) < n
+        if ok:
+            hits.append(now)
+        self._window_hits[key] = hits
+        return ok
 
     def __enter__(self) -> "FakeOF":
         self._srv = BoundedHTTPServer(("127.0.0.1", 0), self._handler())
@@ -309,6 +323,7 @@ class FakeOF:
                     too_soon = bool(gap) and last is not None and now - last < gap
                     if gap:
                         fake._gap_last[(uid, route)] = now
+                    too_soon = too_soon or not fake.window_ok((uid, route), now)
                 if too_soon:
                     return self._record(uid, route, 429, TOO_MANY_BODY)
                 with fake.lock:

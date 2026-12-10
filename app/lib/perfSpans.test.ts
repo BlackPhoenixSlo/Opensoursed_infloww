@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  CHAT_OPEN_KEY, chatOpenOf, nextCheckpointIn, spansInit, spansReduce, type SpanAction, type SpanRow, type SpansState,
+  CHAT_OPEN_KEY, chatOpenOf, chatOpenState, nextCheckpointIn, spansInit, spansReduce, type SpanAction, type SpanRow,
+  type SpansState, type ThreadState, type ThreadView,
 } from "./perfSpans";
 
 const run = (actions: SpanAction[], from: SpansState = spansInit()) => {
@@ -172,5 +173,23 @@ describe("nextCheckpointIn", () => {
     ["checkpointed spans drop out", [visible(["c1"], 0), { type: "tick", fg: 60_000 }], 60_000, null],
   ])("%s", (_n, actions, fg, want) => {
     expect(nextCheckpointIn(run(actions).state, fg)).toBe(want);
+  });
+});
+
+describe("chatOpenState", () => {
+  const t = (over: Partial<ThreadView>): ThreadView =>
+    ({ hasRealHistory: false, count: 0, isLoading: false, isError: false, fetchSettled: false, ...over });
+  it.each<[string, ThreadView, ThreadState]>([
+    ["cold, nothing yet", t({ isLoading: true }), "loading"],
+    ["preview/synthetic only, OF held", t({ count: 2 }), "loading"],
+    ["preview/synthetic only, OF page settled", t({ count: 1, fetchSettled: true }), "painted"],
+    ["preview/synthetic only, OF failed", t({ count: 1, isError: true }), "error"],
+    ["real history paints at once, even one message", t({ hasRealHistory: true, count: 1 }), "painted"],
+    ["real history beats a failed refetch", t({ hasRealHistory: true, count: 1, isError: true }), "painted"],
+    ["settled and really empty", t({ fetchSettled: true }), "empty"],
+    ["no rows, fetch still running", t({}), "loading"],
+    ["no rows, OF failed", t({ isError: true }), "error"],
+  ])("%s", (_n, view, want) => {
+    expect(chatOpenState(view)).toBe(want);
   });
 });

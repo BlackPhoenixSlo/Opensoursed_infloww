@@ -64,6 +64,18 @@ export function chatOpenOf(state: SpansState, view: string): string | null {
   return span?.view === view ? span.opId : null;
 }
 
+export type ThreadState = "loading" | "painted" | "empty" | "error";
+
+export interface ThreadView { hasRealHistory: boolean; count: number; isLoading: boolean; isError: boolean; fetchSettled: boolean }
+
+export function chatOpenState(t: ThreadView): ThreadState {
+  if (t.hasRealHistory) return "painted";
+  if (t.isLoading) return "loading";
+  if (t.isError) return "error";
+  if (!t.fetchSettled) return "loading";
+  return t.count > 0 ? "painted" : "empty";
+}
+
 export function nextCheckpointIn(state: SpansState, fg: number): number | null {
   const left = Object.values(state.open)
     .filter((s) => s.kind === "wait.inbox.grey" && !s.checkpointed)

@@ -6,7 +6,7 @@ import type { Scope } from "@/contexts/ScopeContext";
 import type { AccountMeta, OFChatItem } from "@/lib/relay";
 import { resetCellFlagForTests } from "@/lib/cellFlag";
 import { forgetCellMap } from "@/lib/cellMap";
-import { perfFgNow, perfLog, perfOpId } from "@/lib/perfLog";
+import { perfFgNow, perfIngestOff, perfLog, perfOpId } from "@/lib/perfLog";
 import { chatOpenStart, resetVisibleWaitForTests, useVisibleWait } from "@/hooks/useVisibleWait";
 import { renderWithProviders } from "@/test-utils";
 import { observerStub, resetComposerHarness, routeRelay } from "./composerTestHarness";
@@ -238,11 +238,36 @@ it("second open cancels the first chat.open; an empty thread settles the second 
   expect(JSON.stringify(rows("chat.open"))).not.toContain("200000002");
 });
 
-it("a cached thread settles chat.open after a paint, not in the commit", async () => {
+it("capture off (__perfLogNoIngest): span observers emit nothing", async () => {
+  vi.mocked(perfIngestOff).mockReturnValue(true);
+  try {
+    chatOpenStart(UP.id, 200000001);
+    renderWithProviders(thread({ accountId: UP.id, fanId: 200000001, messages: [msg({ id: 1, text: "a hi", fromUser: { id: 200000001 } })], fetchSettled: true }));
+    renderHook(() => useVisibleWait(["c1"]));
+    await frames();
+    expect(vi.mocked(perfLog).mock.calls).toEqual([]);
+  } finally {
+    vi.mocked(perfIngestOff).mockReturnValue(false);
+  }
+});
+
+it("a cached one-message thread settles chat.open after a paint, not in the commit", async () => {
   chatOpenStart(DOWN.id, 200000002);
-  renderWithProviders(thread({ messages: [msg({ id: 1, text: "cached hi", fromUser: { id: 200000002 } })], fetchSettled: true }));
+  renderWithProviders(thread({ messages: [msg({ id: 2, text: "cached hi", fromUser: { id: 200000002 } })], hasRealHistory: true }));
   expect(screen.getByText("cached hi")).toBeInTheDocument();
   expect(terminal()).toEqual([]);
+  await waitFor(() => expect(terminal().map((r) => [r.phase, r.meta?.empty])).toEqual([["done", false]]));
+});
+
+it("a seeded list preview alone does not settle chat.open: done waits for OF's page", async () => {
+  chatOpenStart(DOWN.id, 200000002);
+  const preview = msg({ id: 7, text: "preview hi", fromUser: { id: 200000002 } });
+  const view = renderWithProviders(thread({ messages: [preview] }));
+  expect(screen.getByText("preview hi")).toBeInTheDocument();
+  await frames();
+  await frames();
+  expect(terminal()).toEqual([]);
+  view.rerender(thread({ messages: [msg({ id: 6, text: "of hi", fromUser: { id: 200000002 } }), preview], fetchSettled: true }));
   await waitFor(() => expect(terminal().map((r) => [r.phase, r.meta?.empty])).toEqual([["done", false]]));
 });
 
@@ -307,9 +332,9 @@ it("a replacing inbox keeps a still-grey Creator's span; it ends once when the C
 });
 
 it.each([
-  ["live", {}, false, [["a"], ["b"], []]],
-  ["session dead", { session_dead_at: "2026-12-09T00:00:00Z" }, false, [[], ["b"], ["a"]]],
-  ["Cell down", {}, true, [[], ["b"], ["a"]]],
+  ["live", {}, false, [["a"], ["b"], [], []]],
+  ["session dead", { session_dead_at: "2026-12-09T00:00:00Z" }, false, [[], ["b"], ["a"], []]],
+  ["Cell down", {}, true, [[], ["b"], ["a"], ["a"]]],
 ] as const)("splitWaits: a %s Creator leaving grey lands in lost", (_n, extra, cellDown, want) => {
   const accounts = new Map([["a", { platform: "onlyfans", ...extra }], ["b", { platform: "onlyfans" }]]);
   expect(splitWaits(["a"], ["b"], accounts, new Set(cellDown ? ["onlyfans:a"] : []))).toEqual(want);

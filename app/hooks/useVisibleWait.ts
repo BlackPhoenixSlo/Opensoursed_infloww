@@ -4,9 +4,9 @@ import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from "reac
 
 import type { FanId } from "@/lib/fanId";
 import { perfErrName } from "@/lib/perfKinds";
-import { perfFgNow, perfLog, perfOpId } from "@/lib/perfLog";
+import { perfFgNow, perfIngestOff, perfLog, perfOpId } from "@/lib/perfLog";
 import {
-  CHAT_OPEN_KEY, chatOpenOf, nextCheckpointIn, spansInit, spansReduce, type SpanAction, type SpanRow,
+  CHAT_OPEN_KEY, chatOpenOf, nextCheckpointIn, spansInit, spansReduce, type SpanAction, type SpanRow, type ThreadState,
 } from "@/lib/perfSpans";
 
 let spans = spansInit();
@@ -28,6 +28,7 @@ function armCheckpoint(): void {
 }
 
 function dispatch(action: SpanAction): void {
+  if (perfIngestOff()) return;
   const chatOpen = spans.open[CHAT_OPEN_KEY];
   spans = spansReduce(spans, action);
   for (const r of spans.out) emit(r);
@@ -58,8 +59,6 @@ export function chatOpenStart(accountId: string, fanId: FanId): void {
 export function chatOpenAbandon(): void {
   dispatch({ type: "abandon", kind: "chat.open", fg: perfFgNow() });
 }
-
-export type ThreadState = "loading" | "painted" | "empty" | "error";
 
 function afterPaint(fn: () => void): () => void {
   let inner = 0;
