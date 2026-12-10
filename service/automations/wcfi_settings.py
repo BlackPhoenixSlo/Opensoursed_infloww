@@ -44,6 +44,8 @@ HISTORY_TAIL = 20
 RATE_ASK_LINE = "send me a pic of ur dick and ill rate it 😏"
 RATE_DISCOUNT_CAPTION = "ok u get {pct}% off cause i like ur dick 😈"
 RATE_UNCLEAR_LINE = "mm its kinda hard to see babe 🙈 send me a clearer one and ill rate it properly"
+RATE_NOPIC_CAPTION = "ok fine u get {pct}% off anyway 😈 still want that pic tho"
+RATE_REASK_LINE = "u still owe me that pic 👀 send it"
 BOT_OPENER_LINES = ("hahahah im a bot", "send me a dic pic and im gonna rate it", "bet bots cant do that lololo")
 BOT_RATED_LINES = ("hahah ok im a bot 🤖", "u already got rated tho",
                    "send me one with ur face AND ur dick in it and ill rate the whole package 😏")
@@ -67,7 +69,8 @@ LIMITS: dict[str, tuple[float, float]] = {
     "history_tail": (1, 40), "read_wpm": (60, 1000),
     "rate_after_exchanges": (1, 10), "rate_discount_pct": (10, 90), "bot_opener_pct": (0, 100),
     "gif_only_pct": (0, 100), "early_close_lead": (1, 9), "early_tease_turns": (0, 3),
-    "haggle_tease_pct": (0, 100), "haggle_max_nudges": (1, 5),
+    "haggle_tease_pct": (0, 100), "haggle_max_nudges": (1, 5), "rate_nopic_asks": (0, 5),
+    "rate_nopic_wait_min": (15, 1440),
     "sell_min": (1, SELL_CAP), "sell_max": (1, SELL_CAP), "sell_pct": (0, 100),
 }
 VARIANTS_MAX = 8
@@ -75,17 +78,20 @@ TEXT_MAX = 300
 THINK_MAX_S = 60.0
 _INTS = ("max_turns", "reply_max_chars", "history_tail", "read_wpm", "rate_after_exchanges",
          "rate_discount_pct", "bot_opener_pct", "gif_only_pct", "early_close_lead",
-         "early_tease_turns", "haggle_tease_pct", "haggle_max_nudges", "sell_min", "sell_max", "sell_pct")
+         "early_tease_turns", "haggle_tease_pct", "haggle_max_nudges", "sell_min", "sell_max", "sell_pct",
+         "rate_nopic_asks", "rate_nopic_wait_min")
 _LISTS = ("style_variants", "breather_variants", "bot_opener_lines", "bot_rated_lines")
 _EMPTY_OK = ("bot_rated_lines",)
-_LINES = ("rate_ask_line", "rate_discount_caption", "rate_unclear_line", "welcome_line")
+_LINES = ("rate_ask_line", "rate_discount_caption", "rate_unclear_line", "welcome_line", "rate_nopic_caption",
+          "rate_reask_line")
 _SWITCHES = ("pace_on", "gifs_on", "emojis_on", "rate_pic", "early_close", "haggle_nudge_on", "sell_on",
              "personal_caption_on")
 _PCTS = ("gif_pct", "emoji_pct")
 KEYS = ("max_turns", "questions", *_LISTS, "reply_temperature", "reply_max_chars", "history_tail",
         "read_wpm", "think_s", *_SWITCHES, *_PCTS, "rate_after_exchanges", "rate_discount_pct", *_LINES,
         "bot_opener_pct", "gif_ladder", "gif_only_pct", "early_close_lead", "early_tease_turns", "haggle_tease_pct",
-        "haggle_max_nudges", "sell_min", "sell_max", "sell_pct")
+        "haggle_max_nudges", "sell_min", "sell_max", "sell_pct", "rate_nopic_asks", "rate_nopic_wait_min",
+        "rate_nopic_caption", "rate_reask_line")
 _LEGACY = ("gif_first_by",)
 DEFAULT_THINK = tuple(wp.THINK_S[k] for k in wp.KINDS)
 
@@ -124,6 +130,10 @@ class Settings:
     rate_ask_line: str = RATE_ASK_LINE
     rate_discount_caption: str = RATE_DISCOUNT_CAPTION
     rate_unclear_line: str = RATE_UNCLEAR_LINE
+    rate_nopic_asks: int = 2
+    rate_nopic_wait_min: int = 120
+    rate_nopic_caption: str = RATE_NOPIC_CAPTION
+    rate_reask_line: str = RATE_REASK_LINE
     bot_opener_pct: int = BOT_OPENER_PCT
     bot_opener_lines: tuple[str, ...] = BOT_OPENER_LINES
     bot_rated_lines: tuple[str, ...] = BOT_RATED_LINES
@@ -213,7 +223,9 @@ class Settings:
                 "emojis_on": self.emojis_on, "emoji_pct": self.emoji_pct, "rate_pic": self.rate_pic,
                 "rate_after_exchanges": self.rate_after_exchanges, "rate_discount_pct": self.rate_discount_pct,
                 "rate_ask_line": self.rate_ask_line, "rate_discount_caption": self.rate_discount_caption,
-                "rate_unclear_line": self.rate_unclear_line,
+                "rate_unclear_line": self.rate_unclear_line, "rate_nopic_asks": self.rate_nopic_asks,
+                "rate_nopic_wait_min": self.rate_nopic_wait_min, "rate_nopic_caption": self.rate_nopic_caption,
+                "rate_reask_line": self.rate_reask_line,
                 "bot_opener_pct": self.bot_opener_pct, "bot_opener_lines": list(self.bot_opener_lines),
                 "bot_rated_lines": list(self.bot_rated_lines), "welcome_line": self.welcome_line,
                 "early_close": self.early_close, "early_close_lead": self.early_close_lead,

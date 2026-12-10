@@ -175,7 +175,10 @@ def main() -> int:
         sys.stdout.flush()
         os._exit(130)
     pt.join()
-    save_times(cache, {s.name: results[s][1] for s in order})
+    if not pat:
+        recorded = {s.name: results[s][1] for s in order if results[s][0] == 0 or results[s][3]}
+        if recorded:
+            save_times(cache, recorded)
     wall = time.monotonic() - t0
     slept = (time.time() - w0) - wall
 

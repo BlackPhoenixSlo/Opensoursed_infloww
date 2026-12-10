@@ -401,6 +401,10 @@ describe("rate step", () => {
       "Rate step: nudged him for his pic · nudge 1/2 · his turns 1/2 since the ask"],
     ["nudges off", { step: "chat", asked: true, turns: 1, trigger: "haggle", arm: "offer", nudges: 0, nudge_cap: 0 },
       "Rate step: asked, waiting for a pic · discount ask → rate offer · arm offer · his turns 1/2 since the ask"],
+    ["re-ask counts toward the no-pic discount", { step: "ask", asked: true, turns: 0, asks: 2, ask_cap: 2 },
+      "Rate step: asked for a pic · asks 2/2, then discount anyway · his turns 0/2 since the ask"],
+    ["no-pic discount sent", { step: "rated_nopic", asked: true, turns: 2, asks: 2, ask_cap: 2 },
+      "Rate step: no pic after the asks, discount PPV sent anyway — graduated · asks 2/2, then discount anyway · his turns 2/2 since the ask"],
     ["old backend: no haggle keys", { step: "offer", asked: true },
       "Rate step: offered a discount for his pic · his turns 0/2 since the ask"],
   ])("rate line: %s", (_n, over, want) => {
@@ -462,6 +466,16 @@ describe("bot opener", () => {
     expect(botLine(s)).toBe("Bot opener: sent the bot lines, waiting for a pic");
     expect(canAttach(s)).toBe(true);
     expect(canBuy(s)).toBe(false);
+  });
+
+  it("no pic after the package asks: the 2nd discount shows on the bot line", () => {
+    const s2 = run(botSent(), typed("nah"), { type: "send" });
+    const s3 = run(s2, result(s2, reply([], {
+      fan_state: { turn_counter: 3, bot: { asked_n: 3, rated_ask: true, pic_asks: 2, nopic: true } },
+      bot: { step: "rated_nopic", bucket: null, desc: null,
+             discount_ppv: { text: "x", price_cents: 600, media_ids: [1], pct: 60 } },
+    })));
+    expect(botLine(s3)).toBe("Bot opener: no pic after the asks, 2nd discount sent anyway · 2nd discount PPV sent ($6, 60% off)");
   });
 
   it("once rated the line shows the Jev bucket and the photo button stays for a re-rate", () => {

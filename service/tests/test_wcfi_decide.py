@@ -165,6 +165,35 @@ def case_rate_step_rows() -> None:
          RateStep("rerate")),
         ("replay still waits out a pause", {"pending": True}, {"his_turn": False, "paused": True}, Skip("paused")),
     ]
+    n2 = {"ask_cap": 2}
+    asked = {**n2, "ask_satisfied": True, "asks": 1}
+    rows += [
+        ("N=0: asked, two turns no pic graduates", {"ask_satisfied": True, "asks": 1, "turns": 2}, {}, RateStep("graduate")),
+        ("asked once, two turns no pic: re-ask", {**asked, "turns": 2}, {}, RateStep("reask")),
+        ("asked once, one turn: chat", {**asked, "turns": 1}, {}, RateStep("chat")),
+        ("asked twice, two turns no pic: no-pic discount", {**asked, "asks": 2, "turns": 2}, {}, RateStep("nopic")),
+        ("N=3 asked twice: third ask", {**asked, "ask_cap": 3, "asks": 2, "turns": 2}, {}, RateStep("reask")),
+        ("pic before the no-pic discount: rate", {**asked, "asks": 2, "turns": 2, "pic": True}, {}, RateStep("rate")),
+        ("nudge counts toward N: nudge first", {**asked, "nudge_cap": 2, "turns": 2}, {}, RateStep("nudge")),
+        ("nudge spent N: no-pic discount", {**asked, "asks": 2, "nudges": 1, "nudge_cap": 2, "turns": 2}, {},
+         RateStep("nopic")),
+        ("silent after the close: ask off-turn", {**n2, "silent": True}, {"his_turn": False}, RateStep("ask")),
+        ("silent after the ask: re-ask off-turn", {**asked, "silent": True}, {"his_turn": False}, RateStep("reask")),
+        ("silent after the re-ask: no-pic off-turn", {**asked, "asks": 2, "silent": True}, {"his_turn": False},
+         RateStep("nopic")),
+        ("silent N=5 still caps unprompted asks at 2", {**asked, "ask_cap": 5, "asks": 2, "silent": True},
+         {"his_turn": False}, RateStep("nopic")),
+        ("silent never nudges", {**asked, "nudge_cap": 2, "silent": True}, {"his_turn": False}, RateStep("reask")),
+        ("silent with the haggle offer: offer off-turn", {**n2, "silent": True, "haggle": "offer"}, {"his_turn": False},
+         RateStep("offer")),
+        ("silent tease waits for his turn", {**n2, "silent": True, "haggle": "tease"}, {"his_turn": False},
+         Skip("not_turn")),
+        ("not silent, we spoke last: waits", {**asked, "turns": 2}, {"his_turn": False}, Skip("not_turn")),
+        ("silent while paused", {**asked, "silent": True}, {"his_turn": False, "paused": True}, Skip("paused")),
+        ("silent but listed", {**asked, "silent": True}, {"his_turn": False, "listed": True}, Skip("listed")),
+        ("N=0 silent bit alone does nothing", {"ask_satisfied": True, "asks": 1, "silent": True}, {"his_turn": False},
+         Skip("not_turn")),
+    ]
     for name, rk, sk, want in rows:
         got = decide(replace(OK, rate=replace(R, **rk), **sk))
         assert got == want, (name, got, want)

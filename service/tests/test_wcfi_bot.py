@@ -14,7 +14,8 @@ from unittest.mock import patch  # noqa: E402
 from automations import pic_rating, wcfi_bot, wcfi_decide, wcfi_offers, wcfi_rate, wcfi_settings  # noqa: E402
 from automations import _info_jev as ij  # noqa: E402
 from automations import welcome_chatter_for_info as wc  # noqa: E402
-from automations.fan_state import fan_state  # noqa: E402
+from automations.fan_state import fan_state, put_fan_state  # noqa: E402
+from sqlalchemy import select, update  # noqa: E402
 from db.engine import get_session  # noqa: E402
 from db.models import AccountAiConfig, Fan, Message, SkipList, VaultItem, WelcomeSent  # noqa: E402
 import send_ops  # noqa: E402
@@ -1736,6 +1737,212 @@ async def case_discount_ask_with_an_incomplete_profile_makes_no_paid_call():
     await _tick(aid)
     assert _texts(fake)[n:] == DISC_LINES, fake.sent[n:]
     assert len(fakes.llm) == llm and len(QUIET_JEV) > jev, (fakes.llm[llm:], QUIET_JEV)
+
+
+REASK = wcfi_settings.RATE_REASK_LINE
+NOPIC2 = wcfi_settings.RATE_NOPIC_CAPTION.replace("{pct}", "60")
+
+
+async def _package_asked(aid: str, fid: int):
+    fake, fakes = await _closed_and_discounted(aid, fid)
+    n = len(fake.sent)
+    await _say(aid, fid, "can I get it for 3%")
+    await _tick(aid)
+    assert _texts(fake)[n:] == DISC_LINES, fake.sent[n:]
+    return fake, fakes
+
+
+async def _age_op(aid: str, fid: int, minutes: int = 180) -> None:
+    gap = timedelta(minutes=minutes)
+    async with get_session() as s:
+        for m in (await s.execute(select(Message).where(Message.account_id == aid, Message.fan_id == fid))).scalars():
+            m.created_at -= gap
+        f = await s.get(Fan, (aid, fid))
+        st = fan_state(f, wcfi_bot.STATE_KEY)
+        for k in ("asked_rated_at", "sent_at", "face_reask_at", "pic_reask_at"):
+            if at := pic_rating.parse_iso(st.get(k)):
+                st[k] = (at - gap).isoformat()
+        put_fan_state(f, wcfi_bot.STATE_KEY, st)
+
+
+@_jev_stubbed
+async def case_package_ask_ignored_twice_reasks_then_sends_the_second_discount_without_a_pic():
+    aid, fid = "acc_disc_nopic", 17_300
+    fake, fakes = await _package_asked(aid, fid)
+    for text in ("haha", "nah"):
+        await _say(aid, fid, text)
+        await _tick(aid)
+    assert _texts(fake)[-1] == REASK and _texts(fake).count(REASK) == 1, fake.sent
+    op = await _op(aid, fid)
+    assert op["pic_asks"] == 2 and op["pic_reask_at"] and not op.get("nopic_at"), op
+    for text in ("lol", "still no"):
+        await _say(aid, fid, text)
+        await _tick(aid)
+    disc = fake.sent[-1]
+    assert disc[1] == NOPIC2 and disc[2].get("price") == 6.0 and len(_ppvs(fake)) == 3, fake.sent
+    assert wcfi_rate.discounts(await _rated(aid, fid)) == 2
+    op = await _op(aid, fid)
+    assert op["nopic_at"] and not op.get("rated_at"), op
+    n = len(fake.sent)
+    for text in ("thanks", "another discount?"):
+        await _say(aid, fid, text)
+        await _tick(aid)
+    assert len(_ppvs(fake)) == 3 and REASK not in _texts(fake)[n:], fake.sent[n:]
+
+
+@_jev_stubbed
+async def case_silent_fan_after_the_package_ask_gets_reask_then_the_second_discount():
+    aid, fid = "acc_disc_nopic_quiet", 17_310
+    fake, fakes = await _package_asked(aid, fid)
+    n = len(fake.sent)
+    await _tick(aid)
+    assert len(fake.sent) == n, fake.sent[n:]
+    await _age_op(aid, fid)
+    await _tick(aid)
+    assert _texts(fake)[n:] == [REASK], fake.sent[n:]
+    await _tick(aid)
+    assert _texts(fake)[n:] == [REASK], fake.sent[n:]
+    await _age_op(aid, fid)
+    await _tick(aid)
+    assert _texts(fake)[n:] == [REASK, NOPIC2] and len(_ppvs(fake)) == 3, fake.sent[n:]
+    await _age_op(aid, fid)
+    await _tick(aid)
+    assert len(fake.sent) == n + 2, fake.sent[n:]
+
+
+@_jev_stubbed
+async def case_operator_after_the_package_ask_blocks_the_no_pic_second_discount():
+    aid, fid = "acc_disc_nopic_op", 17_320
+    fake, fakes = await _package_asked(aid, fid)
+    async with get_session() as s:
+        s.add(Message(account_id=aid, fan_id=fid, message_id=fid * 10_000 + 99, direction="out",
+                      body="hey its me for real", created_at=datetime.utcnow()))
+    n = len(fake.sent)
+    await _age_op(aid, fid)
+    await _tick(aid)
+    for text in ("haha", "nah", "lol", "still no"):
+        await _say(aid, fid, text)
+        await _tick(aid)
+    assert REASK not in _texts(fake)[n:] and len(_ppvs(fake)) == 2, fake.sent[n:]
+
+
+@_jev_stubbed
+async def case_pic_after_the_reask_gets_rated_and_the_normal_second_discount():
+    aid, fid = "acc_disc_nopic_pic", 17_330
+    fake, fakes = await _package_asked(aid, fid)
+    for text in ("haha", "nah"):
+        await _say(aid, fid, text)
+        await _tick(aid)
+    assert _texts(fake)[-1] == REASK, fake.sent
+    fakes.face = dict(FACE)
+    await _say(aid, fid, "fine", pic=True)
+    await _tick(aid)
+    assert _texts(fake)[-2] == RATING and _is_second(fake.sent[-1]) and len(_ppvs(fake)) == 3, fake.sent
+    assert not (await _op(aid, fid)).get("nopic_at")
+
+
+@_jev_stubbed
+async def case_no_pic_asks_zero_keeps_waiting_for_the_package_pic():
+    aid, fid = "acc_disc_nopic_off", 17_340
+    fake, fakes = await _package_asked(aid, fid)
+    n = len(fake.sent)
+    for text in ("haha", "nah", "lol", "still no"):
+        await _say(aid, fid, text)
+        await _tick(aid, tuning={"rate_nopic_asks": 0})
+    await _age_op(aid, fid)
+    await _tick(aid, tuning={"rate_nopic_asks": 0})
+    assert REASK not in _texts(fake)[n:] and len(_ppvs(fake)) == 2, fake.sent[n:]
+
+
+@_jev_stubbed
+async def case_minor_after_the_package_ask_gets_no_second_discount():
+    aid, fid = "acc_disc_nopic_minor", 17_350
+    fake, fakes = await _package_asked(aid, fid)
+    for text in ("haha", "nah", "lol", "im 16"):
+        await _say(aid, fid, text)
+        await _tick(aid)
+    assert len(_ppvs(fake)) == 2, fake.sent
+    async with get_session() as s:
+        assert pic_rating.flagged(await s.get(Fan, (aid, fid)))
+
+
+@_jev_stubbed
+async def case_a_purchase_landing_mid_send_stops_the_no_pic_reask():
+    aid, fid = "acc_disc_nopic_tip", 17_360
+    fake, fakes = await _package_asked(aid, fid)
+    await _say(aid, fid, "haha")
+    await _tick(aid)
+    real, tipped = wcfi_rate._operator_since, []
+
+    async def buy_first(t, since):
+        if not tipped:
+            tipped.append(1)
+            async with get_session() as s:
+                await s.execute(update(Message).where(Message.account_id == aid, Message.fan_id == fid,
+                                                      Message.direction == "out", Message.price_cents > 0)
+                                .values(is_paid=True))
+        return await real(t, since)
+    wcfi_rate._operator_since = buy_first
+    try:
+        await _say(aid, fid, "nah")
+        await _tick(aid)
+    finally:
+        wcfi_rate._operator_since = real
+    assert tipped and REASK not in _texts(fake) and len(_ppvs(fake)) == 2, fake.sent
+
+
+@_jev_stubbed
+async def case_a_landed_package_reask_whose_stamp_crashed_is_not_resent():
+    aid, fid = "acc_disc_nopic_crash", 17_370
+    fake, fakes = await _package_asked(aid, fid)
+    real = wcfi_rate.save_keys
+
+    async def crash(t, patches):
+        if "pic_asks" in (patches(t.f) if callable(patches) else patches).get(wcfi_bot.STATE_KEY, {}):
+            raise RuntimeError("worker died")
+        await real(t, patches)
+    await _say(aid, fid, "haha")
+    await _tick(aid)
+    wcfi_rate.save_keys = crash
+    try:
+        await _say(aid, fid, "nah")
+        await _rate_tick(aid, crash=True, tuning={"bot_opener_pct": 50})
+    finally:
+        wcfi_rate.save_keys = real
+    assert _texts(fake).count(REASK) == 1 and not (await _op(aid, fid)).get("pic_asks"), fake.sent
+    await _say(aid, fid, "lol")
+    await _tick(aid)
+    assert _texts(fake).count(REASK) == 1 and (await _op(aid, fid))["pic_asks"] == 2, fake.sent
+
+
+async def case_bot_question_after_a_no_pic_first_discount_gets_the_package_ask():
+    nopic = {"done_reason": "rated_nopic"}
+    t = _rated_turn(_disc_fan(rate=nopic, rated=False))
+    assert await wcfi_bot.pick(t) == (wcfi_bot.BOT, wcfi_bot.ASKED_RATED)
+    assert wcfi_bot.rated_ask_lines(t) == (wcfi_bot.DISCOUNT, DISC_LINES)
+    assert wcfi_bot.rated_lane(t.f, t.c, wcfi_settings.DEFAULTS, allowed=False, keys=True)
+    rated = _rated_turn(_disc_fan())
+    assert wcfi_bot.rated_ask(rated) and not wcfi_bot.discount_ask(rated)
+    assert not wcfi_bot.discount_ask(_rated_turn(_disc_fan(rate={"done_reason": "graduated"}, rated=False)))
+
+
+@_jev_stubbed
+async def case_a_capped_run_still_sends_the_canned_package_reask():
+    aid, fid = "acc_disc_nopic_cap", 17_380
+    fake, fakes = await _package_asked(aid, fid)
+    real = llm_client.cap_state
+
+    async def capped(*_a, **_k):
+        return {"capped": True}
+    await _say(aid, fid, "haha")
+    await _tick(aid)
+    llm_client.cap_state = capped
+    try:
+        await _say(aid, fid, "nah")
+        await _tick(aid, only_fan_ids=[fid])
+    finally:
+        llm_client.cap_state = real
+    assert _texts(fake)[-1] == REASK, fake.sent
 
 
 if __name__ == "__main__":

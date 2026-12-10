@@ -24,7 +24,7 @@ from automations._skiplist import (  # noqa: E402
 )
 from automations._router_jev import GateError  # noqa: E402
 from automations import welcome_chatter_for_info as wc  # noqa: E402
-from automations.fan_state import fan_state  # noqa: E402
+from automations.fan_state import fan_state, put_fan_state  # noqa: E402
 from db.engine import get_session  # noqa: E402
 from db.models import AutomationRule, Fan, Message, SkipList, VaultItem, VaultSend  # noqa: E402
 import automation_executor as ax  # noqa: E402
@@ -221,7 +221,24 @@ async def case_cutoff_close_enters_with_too_long():
     assert await _listed(aid, fid) is None
 
 
-async def case_chat_then_ask_once_then_no_pic_graduates():
+REASK = wcfi_settings.RATE_REASK_LINE
+NOPIC = wcfi_settings.RATE_NOPIC_CAPTION.replace("{pct}", "60")
+
+
+async def _age(aid: str, fid: int, minutes: int = 180) -> None:
+    gap = timedelta(minutes=minutes)
+    async with get_session() as s:
+        for m in (await s.execute(select(Message).where(Message.account_id == aid, Message.fan_id == fid))).scalars():
+            m.created_at -= gap
+        f = await s.get(Fan, (aid, fid))
+        st = fan_state(f, pic_rating.STATE_KEY)
+        for k in ("close_at", "rate_asked_at", "pic_reask_at"):
+            if at := pic_rating.parse_iso(st.get(k)):
+                st[k] = (at - gap).isoformat()
+        put_fan_state(f, pic_rating.STATE_KEY, st)
+
+
+async def case_chat_then_two_asks_then_no_pic_discount():
     aid, fid = "acc_rate3", 8103
     fake, fakes = await _entered(aid, fid)
     await _say(aid, fid, "thanks babe")
@@ -235,12 +252,123 @@ async def case_chat_then_ask_once_then_no_pic_graduates():
     await _tick(aid)
     assert _texts(fake)[-1] == CHAT and _texts(fake).count(ASK) == 1, fake.sent
     await _say(aid, fid, "nah")
-    n = len(fake.sent)
+    await _tick(aid)
+    assert _texts(fake)[-1] == REASK, fake.sent
+    st = await _st(aid, fid)
+    assert st["pic_asks"] == 2 and st["pic_reask_at"] and not st.get("reask_at"), st
+    await _say(aid, fid, "lol")
+    await _tick(aid)
+    assert _texts(fake)[-1] == CHAT and _texts(fake).count(REASK) == 1, fake.sent
+    await _say(aid, fid, "still no")
     res = await _tick(aid)
+    disc = fake.sent[-1]
+    assert disc[1] == NOPIC and disc[2].get("media_files") == [501, 502] and disc[2].get("price") == 6.0, fake.sent
+    assert res["newly_skiplisted"] == 1, res
+    st = await _st(aid, fid)
+    assert st["done_reason"] == "rated_nopic" and st["discount_at"] and not st.get("rated_at"), st
+    await _say(aid, fid, "ok")
+    n = len(fake.sent)
+    await _tick(aid)
+    assert len(fake.sent) == n and all(t != NOPIC for t in _texts(fake)[:-1]), fake.sent
+    assert fakes.jev == []
+
+
+async def case_nopic_asks_zero_keeps_graduating():
+    aid, fid = "acc_rate3z", 8113
+    off = {"tuning": {"rate_nopic_asks": 0}}
+    fake, fakes = await _entered(aid, fid)
+    for body in ("thanks babe", "what are u doing"):
+        await _say(aid, fid, body)
+        await _tick(aid, **off)
+    assert _texts(fake)[-1] == ASK, fake.sent
+    await _say(aid, fid, "haha no")
+    await _tick(aid, **off)
+    await _say(aid, fid, "nah")
+    n = len(fake.sent)
+    res = await _tick(aid, **off)
     assert len(fake.sent) == n and res["newly_skiplisted"] == 1, (fake.sent, res)
     assert (await _listed(aid, fid)).reason == "info"
     assert (await _st(aid, fid))["done_reason"] == "graduated"
-    assert fakes.jev == []
+    await _age(aid, fid)
+    await _tick(aid, **off)
+    assert len(fake.sent) == n, fake.sent
+
+
+async def case_silent_fan_gets_ask_reask_then_no_pic_discount():
+    aid, fid = "acc_rate_quiet", 8114
+    fake, _ = await _entered(aid, fid)
+    n = len(fake.sent)
+    await _tick(aid)
+    assert len(fake.sent) == n, fake.sent
+    await _age(aid, fid)
+    await _tick(aid)
+    assert _texts(fake)[n:] == [ASK], fake.sent
+    await _tick(aid)
+    assert _texts(fake)[n:] == [ASK], fake.sent
+    await _age(aid, fid)
+    await _tick(aid)
+    assert _texts(fake)[n:] == [ASK, REASK], fake.sent
+    await _age(aid, fid)
+    res = await _tick(aid)
+    assert _texts(fake)[n:] == [ASK, REASK, NOPIC] and res["newly_skiplisted"] == 1, (fake.sent, res)
+    assert (await _st(aid, fid))["done_reason"] == "rated_nopic"
+    await _age(aid, fid)
+    await _tick(aid)
+    assert len(fake.sent) == n + 3, fake.sent
+
+
+async def case_silent_after_an_operator_message_stays_quiet():
+    aid, fid = "acc_rate_quiet_op", 8115
+    fake, _ = await _entered(aid, fid)
+    await _age(aid, fid)
+    await _tick(aid)
+    assert _texts(fake)[-1] == ASK, fake.sent
+    async with get_session() as s:
+        s.add(Message(account_id=aid, fan_id=fid, message_id=fid * 10_000 + 99, direction="out",
+                      body="hey its me", created_at=datetime.utcnow()))
+    await _age(aid, fid)
+    n = len(fake.sent)
+    await _tick(aid)
+    assert len(fake.sent) == n, fake.sent
+    await _say(aid, fid, "hi")
+    await _say(aid, fid, "u there")
+    for body in ("hmm", "ok"):
+        await _tick(aid)
+        await _say(aid, fid, body)
+    await _tick(aid)
+    assert REASK not in _texts(fake) and NOPIC not in _texts(fake), fake.sent
+
+
+async def case_pic_after_the_reask_rates_with_the_normal_discount():
+    aid, fid = "acc_rate_reask_pic", 8116
+    fake, _ = await _entered(aid, fid)
+    await _age(aid, fid)
+    await _tick(aid)
+    await _age(aid, fid)
+    await _tick(aid)
+    assert _texts(fake)[-2:] == [ASK, REASK], fake.sent
+    await _say(aid, fid, "fine", pic=True)
+    res = await _tick(aid)
+    assert res["newly_skiplisted"] == 1, res
+    assert fake.sent[-1][1] == "ok u get 60% off cause i like ur dick 😈", fake.sent
+    st = await _st(aid, fid)
+    assert st["done_reason"] == "rated" and st["rated_at"], st
+
+
+async def case_minor_never_gets_the_no_pic_discount():
+    aid, fid = "acc_rate_quiet_minor", 8117
+    fake, _ = await _entered(aid, fid)
+    await _age(aid, fid)
+    await _tick(aid)
+    await _say(aid, fid, "im 16 lol")
+    await _tick(aid)
+    await _age(aid, fid)
+    await _tick(aid)
+    await _age(aid, fid)
+    await _tick(aid)
+    assert NOPIC not in _texts(fake) and not any(m[2].get("price") for m in fake.sent[1:]), fake.sent
+    async with get_session() as s:
+        assert pic_rating.flagged(await s.get(Fan, (aid, fid)))
 
 
 async def case_pic_before_ask_rates_then_discount_ppv():
@@ -1972,6 +2100,74 @@ async def case_forbidden_details_in_the_description_never_reach_the_writer_or_th
     for word in ("Hispanic", "olive skin", "31", "year old", "aged"):
         assert word not in writer and word not in st["rating"]["desc"] and word not in fakes.jev[0][0], word
     assert "hard veiny penis" in writer and "hard veiny penis" in st["rating"]["desc"], (writer, st["rating"])
+
+
+async def case_a_landed_reask_whose_stamp_crashed_is_not_resent():
+    aid, fid = "acc_rate_reask_crash", 8117
+    fake, _ = await _entered(aid, fid)
+    for body in ("thanks babe", "what are u doing", "haha no"):
+        await _say(aid, fid, body)
+        await _tick(aid)
+    assert _texts(fake).count(ASK) == 1, fake.sent
+    real = wcfi_rate.save_keys
+
+    async def crash(t, patches):
+        if (patches(t.f) if callable(patches) else patches).get(pic_rating.STATE_KEY, {}).get("pic_asks") == 2:
+            raise RuntimeError("worker died")
+        await real(t, patches)
+    wcfi_rate.save_keys = crash
+    try:
+        await _say(aid, fid, "nah")
+        await _tick(aid, crash=True)
+    finally:
+        wcfi_rate.save_keys = real
+    assert _texts(fake).count(REASK) == 1 and (await _st(aid, fid))["pic_asks"] == 1, fake.sent
+    await _say(aid, fid, "lol")
+    await _tick(aid)
+    assert _texts(fake).count(REASK) == 1 and (await _st(aid, fid))["pic_asks"] == 2, fake.sent
+
+
+async def case_a_no_pic_discount_that_landed_before_its_end_finishes_next_tick():
+    aid, fid = "acc_rate_nopic_end", 8118
+    fake, _ = await _entered(aid, fid)
+    for _ in range(2):
+        await _age(aid, fid)
+        await _tick(aid)
+    assert _texts(fake)[1:] == [ASK, REASK], fake.sent
+    real, calls = wcfi_rate._end, []
+
+    async def crash(t, kind):
+        calls.append(kind)
+        if len(calls) == 1:
+            raise RuntimeError("worker died")
+        await real(t, kind)
+    wcfi_rate._end = crash
+    try:
+        await _age(aid, fid)
+        await _tick(aid, crash=True)
+        assert calls == ["rated_nopic"] and not (await _st(aid, fid)).get("done_at"), calls
+        await _age(aid, fid)
+        await _tick(aid)
+    finally:
+        wcfi_rate._end = real
+    st = await _st(aid, fid)
+    assert st["done_reason"] == "rated_nopic" and _texts(fake).count(NOPIC) == 1, (st, fake.sent)
+    assert await _listed(aid, fid) is not None
+
+
+async def case_a_full_batch_of_turns_leaves_room_for_a_quiet_ask():
+    aid, quiet, busy = "acc_rate_quiet_share", 8119, (8120, 8121)
+    for fid in (quiet, *busy):
+        await _graduate_fan(aid, fid)
+    fake = _use_fake()
+    Fakes().install()
+    assert (await _tick(aid))["closing_ppvs_sent"] == 3
+    await _age(aid, quiet)
+    for fid in busy:
+        await _say(aid, fid, "thanks babe")
+    res = await _tick(aid, max_replies=2)
+    to = [(int(chat), text) for chat, text, _ in fake.sent[3:]]
+    assert res["replies_sent"] == 2 and (quiet, ASK) in to and len(to) == 2, (res, to)
 
 
 if __name__ == "__main__":

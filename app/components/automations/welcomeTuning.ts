@@ -1,9 +1,10 @@
 export type NumKey = "max_turns" | "reply_temperature" | "reply_max_chars" | "history_tail" | "read_wpm"
   | "rate_after_exchanges" | "rate_discount_pct" | "bot_opener_pct" | "gif_only_pct"
   | "early_close_lead" | "early_tease_turns" | "haggle_tease_pct" | "haggle_max_nudges"
-  | "sell_min" | "sell_max" | "sell_pct";
+  | "sell_min" | "sell_max" | "sell_pct" | "rate_nopic_asks" | "rate_nopic_wait_min";
 export type ListKey = "style_variants" | "breather_variants" | "bot_opener_lines" | "bot_rated_lines";
-export type TextKey = "rate_ask_line" | "rate_discount_caption" | "rate_unclear_line" | "welcome_line";
+export type TextKey = "rate_ask_line" | "rate_discount_caption" | "rate_unclear_line" | "welcome_line"
+  | "rate_nopic_caption" | "rate_reask_line";
 export type SwitchKey = "gifs_on" | "emojis_on" | "early_close" | "haggle_nudge_on" | "sell_on" | "personal_caption_on";
 export type PctKey = "gif_pct" | "emoji_pct";
 export type TuningField =
@@ -33,6 +34,10 @@ export interface TuningJson {
   rate_ask_line: string;
   rate_discount_caption: string;
   rate_unclear_line: string;
+  rate_nopic_asks: number;
+  rate_nopic_wait_min: number;
+  rate_nopic_caption: string;
+  rate_reask_line: string;
   bot_opener_pct: number;
   bot_opener_lines: string[];
   bot_rated_lines: string[];
@@ -80,6 +85,10 @@ export interface TuningDraft {
   rate_ask_line: string;
   rate_discount_caption: string;
   rate_unclear_line: string;
+  rate_nopic_asks: string;
+  rate_nopic_wait_min: string;
+  rate_nopic_caption: string;
+  rate_reask_line: string;
   bot_opener_pct: string;
   bot_opener_lines: string[];
   bot_rated_lines: string[];
@@ -117,14 +126,16 @@ export type TuningAction =
 
 export const NUM_KEYS: NumKey[] = ["max_turns", "reply_temperature", "reply_max_chars", "history_tail", "read_wpm",
   "rate_after_exchanges", "rate_discount_pct", "bot_opener_pct", "gif_only_pct", "early_close_lead",
-  "early_tease_turns", "haggle_tease_pct", "haggle_max_nudges", "sell_min", "sell_max", "sell_pct"];
+  "early_tease_turns", "haggle_tease_pct", "haggle_max_nudges", "sell_min", "sell_max", "sell_pct", "rate_nopic_asks",
+  "rate_nopic_wait_min"];
 export const LIST_KEYS: ListKey[] = ["style_variants", "breather_variants", "bot_opener_lines", "bot_rated_lines"];
 export const EMPTY_OK_LISTS: ListKey[] = ["bot_rated_lines"];
 const minLines = (k: ListKey) => (EMPTY_OK_LISTS.includes(k) ? 0 : 1);
 export const SWITCH_KEYS: SwitchKey[] = ["gifs_on", "emojis_on", "early_close", "haggle_nudge_on", "sell_on",
   "personal_caption_on"];
 export const PCT_KEYS: PctKey[] = ["gif_pct", "emoji_pct"];
-export const TEXT_KEYS: TextKey[] = ["rate_ask_line", "rate_discount_caption", "rate_unclear_line", "welcome_line"];
+export const TEXT_KEYS: TextKey[] = ["rate_ask_line", "rate_discount_caption", "rate_unclear_line", "welcome_line",
+  "rate_nopic_caption", "rate_reask_line"];
 
 export const QUESTION_LABELS: Record<string, string> = {
   name: "Name", age: "Age", location: "Where he lives", job: "Job", hobbies: "Hobbies",
@@ -218,6 +229,10 @@ export function draftOf(stored: unknown, meta: TuningMeta, legacyHistoryTail?: u
     rate_ask_line: text(t.rate_ask_line, d.rate_ask_line),
     rate_discount_caption: text(t.rate_discount_caption, d.rate_discount_caption),
     rate_unclear_line: text(t.rate_unclear_line, d.rate_unclear_line),
+    rate_nopic_asks: String(num(t.rate_nopic_asks, d.rate_nopic_asks)),
+    rate_nopic_wait_min: String(num(t.rate_nopic_wait_min, d.rate_nopic_wait_min)),
+    rate_nopic_caption: text(t.rate_nopic_caption, d.rate_nopic_caption),
+    rate_reask_line: text(t.rate_reask_line, d.rate_reask_line),
     bot_opener_pct: String(num(t.bot_opener_pct, d.bot_opener_pct)),
     bot_opener_lines: [...(strings(t.bot_opener_lines) ?? d.bot_opener_lines)],
     bot_rated_lines: [...(stringsOrEmpty(t.bot_rated_lines) ?? d.bot_rated_lines)],
@@ -323,6 +338,8 @@ const LABELS: Record<TuningField, string> = {
   gifs_on: "GIFs", gif_pct: "GIF %", gif_ladder: "GIF ladder", gif_only_pct: "GIF-only %", emojis_on: "Emojis", emoji_pct: "Emoji %",
   rate_pic: "Rate his pic", rate_after_exchanges: "Ask after", rate_discount_pct: "Discount",
   rate_ask_line: "Ask line", rate_discount_caption: "Discount caption", rate_unclear_line: "Clearer-pic line",
+  rate_nopic_asks: "Asks before discount anyway", rate_nopic_wait_min: "Silent wait", rate_nopic_caption: "No-pic caption",
+  rate_reask_line: "Ask-again line",
   bot_opener_pct: "Bot opener %", bot_opener_lines: "Bot opener lines",
   bot_rated_lines: "Rated-fan bot lines", welcome_line: "Welcome message",
   early_close: "Early close", early_close_lead: "Window opens", early_tease_turns: "Tease turns",

@@ -112,6 +112,10 @@ def _flags(cfg) -> dict[str, dict[str, Any]]:
                                  "default": d.rate_after_exchanges},
         "rate_discount_pct": {"key": "rate_discount_pct", "label": f"Discount {s.rate_discount_pct}%",
                               "default": f"{d.rate_discount_pct}%"},
+        "rate_nopic_asks": {"key": "rate_nopic_asks", "label": (
+            f"Discount anyway after {s.rate_nopic_asks} asks or {s.rate_nopic_wait_min} min quiet"
+            if s.rate_nopic_asks else "No pic, no discount"),
+            "default": f"{d.rate_nopic_asks} asks, {d.rate_nopic_wait_min} min"},
         "bot_opener_pct": {"key": "bot_opener_pct", "label": "Bot opener " + (
             f"{s.bot_opener_pct}% of new fans + fans who ask if they're talking to a bot"
             if wcfi_bot.bot_allowed(cfg)
@@ -328,7 +332,15 @@ def nodes(cfg) -> list[dict[str, Any]]:
                                 "dropped, no rating"],
                                ["it sent but the save failed", "the next tick resends nothing (send ledger) and saves "
                                 "the same rating"],
-                               [f"{s.rate_after_exchanges} more turns after the ask, no photo", "graduate"]],
+                               [f"{s.rate_after_exchanges} more turns after an ask, no photo, fewer than "
+                                f"{s.rate_nopic_asks} asks (haggle nudges count)", "the ask-again line"],
+                               [f"he went quiet {s.rate_nopic_wait_min} min after our last message (close, ask), "
+                                "no human reply since", "the ask, then the ask-again line, unprompted (at most 2)"],
+                               [f"{s.rate_nopic_asks} asks with no photo (or quiet after the 2nd), no human reply, "
+                                "not flagged / under 18", "the discount PPV anyway with the no-pic caption, then "
+                                "graduate; a pic before it lands is rated instead"],
+                               [f"{s.rate_after_exchanges} more turns after the ask, no photo, asks set to 0",
+                                "graduate"]],
                       f"{_WR}:step"),
                _text("Ask line", s.rate_ask_line, f"{_WS}:RATE_ASK_LINE"),
                _list("Haggle offer lines", list(HAGGLE_OFFER_LINES), f"{_WS}:HAGGLE_OFFER_LINES",
@@ -336,6 +348,8 @@ def nodes(cfg) -> list[dict[str, Any]]:
                _list("Content offer lines", list(CONTENT_OFFER_LINES), f"{_WS}:CONTENT_OFFER_LINES",
                      doc="NEW-183"),
                _text("Clearer-pic line", s.rate_unclear_line, f"{_WS}:RATE_UNCLEAR_LINE"),
+               _text("Ask-again line", s.rate_reask_line, f"{_WS}:RATE_REASK_LINE", doc="NEW-183"),
+               _text("No-pic discount caption", s.rate_nopic_caption, f"{_WS}:RATE_NOPIC_CAPTION", doc="NEW-183"),
                _text("Qwen 235B read", pr.READ_PROMPT, f"{_PR}:READ_PROMPT", doc="NEW-185"),
                _list("Jev: rate the pic (pick one)",
                      [pr.RATE_PIC["instructions"], *(f"{k}: {v}" for k, v in pr.RATE_PIC["criteria"].items())],
@@ -363,7 +377,7 @@ def nodes(cfg) -> list[dict[str, Any]]:
                                "after the rated-fan bot lines: kind (package / dick) and the face read (visible, same "
                                "photo, expression, beard, hair); the age read is never saved"],
                      f"{_PR}:rating_patch")],
-              [fl["rate_pic"], fl["rate_after_exchanges"], fl["rate_discount_pct"]]),
+              [fl["rate_pic"], fl["rate_after_exchanges"], fl["rate_discount_pct"], fl["rate_nopic_asks"]]),
         _node("bot_opener", "Bot opener (\"im a bot\" + rate)", "send",
               "His first message gets either these lines as written, or the normal reply; split per fan to see which "
               "sells better. A fan who asks if he's talking to a bot / AI / real person gets them once, "
@@ -387,6 +401,11 @@ def nodes(cfg) -> list[dict[str, Any]]:
                                "the package ask lines below once ({pct} = the 2nd discount PPV's real %), same lane "
                                "as the rated-fan lines; its package rating sends that PPV (max 2 ever); a photo "
                                "that turn is screened and re-rated first, no ask"],
+                              [f"no photo {s.rate_after_exchanges} turns after the package ask (or quiet "
+                               f"{s.rate_nopic_wait_min} min), fewer than {s.rate_nopic_asks} asks (the face re-ask "
+                               "counts), no human reply, not flagged / under 18", "the ask-again line"],
+                              [f"{s.rate_nopic_asks} package asks with no photo", "the 2nd discount PPV anyway with "
+                               "the no-pic caption; a pic before it lands is rated instead"],
                               ["a photo after the rated-fan lines", "face + dick in one photo, clearly adult: re-rated "
                                "against the last rating plus one line about his face (expression, beard, hair only), "
                                "no discount; dick only: re-rated; face only: one face line then the last rated-fan "

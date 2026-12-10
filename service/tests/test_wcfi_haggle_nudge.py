@@ -16,17 +16,17 @@ from automations import welcome_chatter_for_info as wc  # noqa: E402
 from db.engine import get_session  # noqa: E402
 from db.models import Fan, Message, ScheduledJob  # noqa: E402
 from sqlalchemy import select  # noqa: E402
-from test_wcfi_rate import CHAT, RATING, _entered, _listed, _say, _st  # noqa: E402
+from test_wcfi_rate import CHAT, NOPIC, RATING, _entered, _listed, _say, _st  # noqa: E402
 from test_wcfi_bot import CLOSE  # noqa: E402
 from test_wcfi_haggle import CONTENT, NUDGE_OFF, OFFER, S0, _offered, _texts, _tick, _unrated  # noqa: E402
 
 
-async def _requeue_tick(aid: str):
+async def _requeue_tick(aid: str, **extra):
     async with get_session() as s:
         job = (await s.execute(select(ScheduledJob).where(
             ScheduledJob.account_id == aid, ScheduledJob.kind == wc._PURPOSE,
             ScheduledJob.status == "pending"))).scalars().one()
-    return await _tick(aid, **{k: v for k, v in json.loads(job.payload_json).items() if k in wc._Carry.KEYS})
+    return await _tick(aid, **{k: v for k, v in json.loads(job.payload_json).items() if k in wc._Carry.KEYS}, **extra)
 
 
 def case_nudge_knobs_validate_and_clamp():
@@ -79,20 +79,35 @@ def _nudge_prompts(fakes, llm: int) -> list[str]:
             in kw["messages"][0]["content"]]
 
 
-async def case_no_pic_after_the_offer_gets_two_nudges_then_graduates():
+async def case_no_pic_after_the_offer_gets_one_nudge_then_the_no_pic_discount():
+    aid, fid = "acc_nudge1n", 18_431
+    fake, _, n, _ = await _offered(aid, fid)
+    n = len(fake.sent)
+    await _say(aid, fid, "lol no")
+    await _tick(aid)
+    assert _texts(fake)[n:] == [CHAT] and (await _st(aid, fid))["haggle_nudges"] == 1, fake.sent[n:]
+    await _say(aid, fid, "nah")
+    res = await _tick(aid)
+    st = await _st(aid, fid)
+    assert _texts(fake)[n:] == [CHAT, NOPIC] and fake.sent[-1][2].get("price") == 6.0, fake.sent[n:]
+    assert st["done_reason"] == "rated_nopic" and res["newly_skiplisted"] == 1, (st, res)
+
+
+async def case_no_pic_after_the_offer_gets_two_nudges_then_graduates_with_nopic_off():
     aid, fid = "acc_nudge1", 18_401
     fake, fakes, n, llm = await _offered(aid, fid)
     assert _texts(fake)[n:] == OFFER, fake.sent[n:]
     n = len(fake.sent)
+    off = {"tuning": {"haggle_tease_pct": 0, "rate_nopic_asks": 0}}
     for i, words in enumerate(("lol no", "nah"), 1):
         await _say(aid, fid, words)
-        res = await _tick(aid)
+        res = await _tick(aid, **off)
         assert _texts(fake)[n:] == [CHAT] * i and res["replies_sent"] == 1, (words, fake.sent[n:])
         assert (await _st(aid, fid))["haggle_nudges"] == i
     prompts = _nudge_prompts(fakes, llm)
     assert len(prompts) == 2 and all("60% off" in p for p in prompts), prompts
     await _say(aid, fid, "whatever")
-    await _tick(aid)
+    await _tick(aid, **off)
     st = await _st(aid, fid)
     assert _texts(fake)[n:] == [CHAT] * 2 and st["done_reason"] == "graduated" and st["haggle_nudges"] == 2, st
     assert (await _listed(aid, fid)).reason == "info"
@@ -223,7 +238,7 @@ async def case_nudges_off_gives_the_old_flow():
 async def case_max_nudges_knob_sets_the_cap():
     aid, fid = "acc_nudge8", 18_408
     fake, _, n, _ = await _offered(aid, fid)
-    tune = {"haggle_tease_pct": 0, "haggle_max_nudges": 1}
+    tune = {"haggle_tease_pct": 0, "haggle_max_nudges": 1, "rate_nopic_asks": 0}
     await _say(aid, fid, "lol no")
     await _tick(aid, tuning=tune)
     await _say(aid, fid, "nah")
@@ -364,11 +379,11 @@ async def case_double_text_between_nudge_bubbles_counts_the_nudge_once():
         return real_sync(account, kind, target, anchor, send, **kw)
     wc._hold_turn, wc.send_ops.automated_sync = double_text, spy
     try:
-        n = len(fake.sent)
+        n, off = len(fake.sent), {"tuning": {"haggle_tease_pct": 0, "rate_nopic_asks": 3}}
         await _say(aid, fid, "lol no")
-        await _tick(aid)
+        await _tick(aid, **off)
         assert _texts(fake)[n:] == ["lol no way"] and (await _st(aid, fid))["haggle_nudges"] == 1, fake.sent[n:]
-        await _requeue_tick(aid)
+        await _requeue_tick(aid, **off)
     finally:
         llm_client.chat, wc._hold_turn, wc.send_ops.automated_sync = real_chat, real_hold, real_sync
     k1, k2 = f"wcfi_haggle_nudge:{fid}:1", f"wcfi_haggle_nudge:{fid}:2"

@@ -14,7 +14,7 @@ Precedence (first match wins) — the order the loop has always checked:
   2. mid_funnel   reply_mass_funnel owns him                          (not forced)
      RateStep     in the rate step and he bought / it expired → graduate, any turn
   3. not_turn     we spoke last and no welcome handoff admits him     (even forced;
-                  a rated fan's discount still goes out)
+                  a rated fan's discount and a silent fan's pic ask / no-pic discount still go out)
   4. paused       automation_paused_until in the future               (even forced)
   5. muted        a muted creator we follow — HARD                    (even forced)
      RateStep     in the rate step (after the closing PPV): `rate_action`
@@ -40,7 +40,9 @@ Due = Literal["tease", "close"] | None
 CloseReason = Literal["too_long", "early_ask", "info"]
 HaggleArm = Literal["offer", "tease"]
 HaggleStep = HaggleArm | None
-RateAction = Literal["graduate", "finish", "rate", "rerate", "offer", "tease", "nudge", "ask", "chat"]
+RateAction = Literal["graduate", "finish", "rate", "rerate", "offer", "tease", "nudge", "ask", "reask", "nopic",
+                     "chat"]
+QUIET_STEPS: frozenset[RateAction] = frozenset({"ask", "offer", "reask", "nopic"})
 Reason = Literal["listed", "mid_funnel", "not_turn", "paused", "muted", "spam", "spent",
                  "too_long"]
 DURABLE: frozenset[Reason] = frozenset({"spent", "too_long"})  # run() writes skip_list
@@ -69,6 +71,9 @@ class RateSnap:
     haggle: HaggleStep = None
     nudges: int = 0
     nudge_cap: int = 0
+    asks: int = 0
+    ask_cap: int = 0
+    silent: bool = False
 
 
 @dataclass(frozen=True)
@@ -91,6 +96,7 @@ class FanSnapshot:
     rate: RateSnap | None = None
     opener_pending: bool = False
     rated_bot: bool = False
+    bot_quiet: bool = False
     early: Due = None
     early_n: int | None = None
 
@@ -147,8 +153,13 @@ def rate_action(r: RateSnap) -> RateAction:
         return "rate"
     if r.haggle and not r.ask_satisfied:
         return r.haggle
-    if r.ask_satisfied and r.nudges < r.nudge_cap:
+    nopic = r.ask_cap > 0 and r.asks > 0
+    if r.ask_satisfied and r.nudges < r.nudge_cap and not r.silent and (not nopic or r.asks < r.ask_cap):
         return "nudge"
+    if nopic and (r.turns >= r.after or r.silent):
+        return "reask" if r.asks < (min(r.ask_cap, 2) if r.silent else r.ask_cap) else "nopic"
+    if r.ask_cap > 0 and r.silent and not r.ask_satisfied:
+        return "ask"
     if r.turns >= r.after:
         return "graduate" if r.ask_satisfied else "ask"
     return "chat"
@@ -163,6 +174,10 @@ def fan_turns(dirs) -> int:
     return n
 
 
+def quiet_due(r: RateSnap | None) -> bool:
+    return r is not None and r.silent and rate_action(r) in QUIET_STEPS
+
+
 def decide(snap: FanSnapshot) -> Verdict:
     r = snap.rate
     bot = snap.rated_bot and (snap.graduation_listed or not snap.listed)
@@ -174,7 +189,8 @@ def decide(snap: FanSnapshot) -> Verdict:
         return RateStep("graduate")
     h = snap.handoff
     replay = snap.opener_pending or r is not None and r.pending
-    if not h and not snap.his_turn and not replay and not (r is not None and r.discount_pending):
+    if not h and not snap.his_turn and not replay and not (r is not None and r.discount_pending) and not quiet_due(r) \
+            and not (bot and snap.bot_quiet):
         return Skip("not_turn")
     if snap.paused:
         return Skip("paused", h)

@@ -107,6 +107,8 @@ export function ImportantSettings({ fromAutomation, ...p }: Props & { fromAutoma
       <KnobSwitch {...p} field="rate_pic" label="Rate his pic" hint="offer to rate his dick pic after the closing PPV"
         checked={d.rate_pic} onChange={(on) => edit({ type: "rate_pic", on })}>
         <NumField {...p} k="rate_discount_pct" label="Discount %" hint="off the closing PPV price, never under $3" />
+        <NumField {...p} k="rate_nopic_asks" label="Asks before discount anyway"
+          hint="pic asks with no pic before the discount goes out anyway; 0 = no pic, no discount" />
       </KnobSwitch>
       <NumField {...p} row k="max_turns" label="Max replies" hint="our replies before it ends even if info is missing" />
       <NumField {...p} row k="bot_opener_pct" label="Bot opener %"
@@ -339,7 +341,8 @@ export function RatePicBlock(p: Props) {
   return (
     <FormBlock title="Rate his pic">
       <p className={HINT}>
-        After the closing PPV he stays in this chat. If he buys, it ends. If he doesn&apos;t, it asks for a pic once.
+        After the closing PPV he stays in this chat. If he buys, it ends. If he doesn&apos;t, it asks for a pic; with no
+        pic after the set number of asks (or if he goes quiet) the discount goes out anyway.
         A pic is read by Qwen and checked by Jev: a dick pic gets a flattering rating, then the closing media again at
         a discount. Anything that could be a minor or is unclear gets no reply, the fan is paused and tagged
         &quot;check pic&quot; for a human. Needs the creator&apos;s Qwen (DeepInfra) and Jev keys and a closing PPV;
@@ -350,6 +353,11 @@ export function RatePicBlock(p: Props) {
       <TextField {...p} k="rate_ask_line" label="Ask line" hint="sent as written" />
       <TextField {...p} k="rate_discount_caption" label="Discount caption" hint="{pct} becomes the real % off" />
       <TextField {...p} k="rate_unclear_line" label="Clearer-pic line" hint="sent once when the pic is too dark or blurry to rate" />
+      <TextField {...p} k="rate_reask_line" label="Ask-again line" hint="asks for the pic again when he chats on without one" />
+      <TextField {...p} k="rate_nopic_caption" label="No-pic caption"
+        hint="caption of the discount sent with no pic; {pct} becomes the real % off" />
+      <NumField {...p} k="rate_nopic_wait_min" label="Silent wait (min)"
+        hint="if he goes quiet this long it asks again unprompted (at most twice), then sends the discount" />
     </FormBlock>
   );
 }

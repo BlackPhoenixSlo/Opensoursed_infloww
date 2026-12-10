@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 import random
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import func, select
@@ -14,6 +14,7 @@ from db.models import Fan, Message, WelcomeSent
 from jsonsafe import load_dict
 
 from . import pic_rating, wcfi_decide, wcfi_offers, wcfi_rate, wcfi_settings
+from ._inbound import TURN_NEUTRAL_KINDS
 from .fan_state import fan_state
 
 if TYPE_CHECKING:
@@ -28,7 +29,8 @@ ASKED = "asked"
 ASKED_RATED = "asked_rated"
 DISCOUNT = "discount"
 _REOPEN_CLEARS = ("sent_at", "msg_ids", "done_at", "done_reason", "rated_at", "pic_at", "reask_at",
-                  "pending_rating", "photo_verdicts", "discount_due", "face_reask_at", "face_plan")
+                  "pending_rating", "photo_verdicts", "discount_due", "face_reask_at", "face_plan", "pic_asks",
+                  "pic_reask_at", "nopic_at")
 _PREV_KEYS = ("arm", "at", "anchor", "trigger", "sent_at", "msg_ids", "done_at", "done_reason", "rated_at", "pic_at")
 JOKE_LINE = (
     "- your first reply to him joked \"im a bot\" and dared him to send a pic for you to rate. if bots come "
@@ -202,12 +204,14 @@ def close_settled(f) -> bool:
 
 def _rated_ask_ready(f, c) -> bool:
     return bool(f is not None and getattr(c, "rate", None) is None
-                and not state_of(f).get("asked_rated_at") and pic_rating.last_rating(f) is not None
+                and not state_of(f).get("asked_rated_at")
+                and (pic_rating.last_rating(f) is not None or wcfi_rate.state_of(f).get("done_reason") == "rated_nopic")
                 and not pic_rating.flagged(f) and close_settled(f))
 
 
 def rated_ask_due(f, c, lines) -> bool:
-    return bool(lines and _rated_ask_ready(f, c) and asks_if_bot(his_turn(c)))
+    return bool(lines and _rated_ask_ready(f, c) and pic_rating.last_rating(f) is not None
+                and asks_if_bot(his_turn(c)))
 
 
 def rated_ask(t: _Turn) -> bool:
@@ -217,7 +221,8 @@ def rated_ask(t: _Turn) -> bool:
 def discount_ask_due(f, c, settings) -> bool:
     return bool(_rated_ask_ready(f, c) and not getattr(c, "turn_photo", False)
                 and wcfi_rate.discounts(wcfi_rate.state_of(f)) == 1
-                and wcfi_rate.second_discount_open(f, settings) and haggle_due(his_turn(c)))
+                and wcfi_rate.second_discount_open(f, settings)
+                and (haggle_due(turn := his_turn(c)) or pic_rating.last_rating(f) is None and asks_if_bot(turn)))
 
 
 def discount_ask_lines(f, settings) -> list[str]:
@@ -262,7 +267,7 @@ def _rated_open(f, c, lines) -> bool:
 def rated_lane(f: Fan | None, c, settings, *, allowed: bool, keys: bool) -> bool:
     if f is None:
         return False
-    live = _rated_alive(f) or second_discount_due(f)
+    live = _rated_alive(f) or second_discount_due(f) or nopic_due(f)
     if keys and (discount_ask_due(f, c, settings) or _discount_lane(f) and live):
         return True
     return allowed and (rated_ask_due(f, c, settings.bot_rated_lines) or live)
@@ -352,8 +357,103 @@ def second_discount_due(f: Fan | None) -> bool:
             and bool(st.get("discount_due")))
 
 
+def nopic_due(f: Fan | None) -> bool:
+    st = state_of(f)
+    return (f is not None and st.get("trigger") == ASKED_RATED and bool(st.get("nopic_at")) and not st.get("rated_at")
+            and bool(st.get("discount_due")))
+
+
 def replay_due(f: Fan | None) -> bool:
-    return second_discount_due(f) or lane_open(f) and wcfi_rate.replay_of(state_of(f)) is not None
+    return second_discount_due(f) or nopic_due(f) or lane_open(f) and wcfi_rate.replay_of(state_of(f)) is not None
+
+
+def package_asks(st: dict) -> int:
+    return int(st.get("pic_asks") or 1) + bool(st.get("face_reask_at"))
+
+
+def _nopic_open(f, settings) -> bool:
+    st = state_of(f)
+    return (settings.rate_nopic_asks > 0 and _rated_alive(f) and bool(st.get("sent_at")) and not st.get("rated_at")
+            and not st.get("nopic_at") and wcfi_rate.second_discount_open(f, settings))
+
+
+def _last_ask_at(st: dict) -> datetime | None:
+    return max((x for k in ("sent_at", "face_reask_at", "pic_reask_at")
+                if (x := pic_rating.parse_iso(st.get(k))) is not None), default=None)
+
+
+async def nopic_snaps(account_id: str, fans: dict[int, Fan], now: datetime,
+                      settings) -> dict[int, wcfi_decide.RateSnap]:
+    by_fan = {fid: st for fid, f in fans.items() if _nopic_open(f, settings)
+              and pic_rating.parse_iso((st := state_of(f)).get("asked_rated_at")) is not None
+              and _last_ask_at(st) is not None}
+    if not by_fan:
+        return {}
+    async with get_session() as s:
+        rows = (await s.execute(
+            select(Message.fan_id, Message.direction, Message.created_at, Message.automation_kind, Message.mass_run_id)
+            .where(Message.account_id == str(account_id), Message.fan_id.in_(list(by_fan)),
+                   Message.is_unsent.is_(False),
+                   Message.created_at > min(pic_rating.parse_iso(st["asked_rated_at"]) for st in by_fan.values()))
+            .order_by(Message.fan_id, Message.created_at, Message.message_id))).all()
+    grouped: dict[int, list] = {}
+    for r in rows:
+        grouped.setdefault(int(r.fan_id), []).append(r)
+    wait, out = timedelta(minutes=settings.rate_nopic_wait_min), {}
+    for fid, st in by_fan.items():
+        asked, last = pic_rating.parse_iso(st["asked_rated_at"]), _last_ask_at(st)
+        mine = [r for r in grouped.get(fid, []) if r.created_at > asked]
+        if any(r.direction == "out" and r.automation_kind is None and r.mass_run_id is None for r in mine):
+            continue
+        after = [r for r in mine if r.created_at > last
+                 and not (r.direction == "out" and r.automation_kind in TURN_NEUTRAL_KINDS)]
+        quiet = wcfi_rate._quiet_at(mine, last)
+        out[fid] = nopic_snap(st, wcfi_decide.fan_turns(r.direction for r in after),
+                              quiet is not None and now - quiet >= wait, settings)
+    return out
+
+
+def nopic_snap(st: dict, turns: int, silent: bool, settings) -> wcfi_decide.RateSnap:
+    return wcfi_decide.RateSnap(
+        bought=False, expired=False, discount_pending=False, ask_satisfied=True, pic=False, turns=turns,
+        after=settings.rate_after_exchanges, asks=package_asks(st), ask_cap=settings.rate_nopic_asks, silent=silent)
+
+
+def nopic_action(snap: wcfi_decide.RateSnap | None) -> str | None:
+    action = wcfi_decide.rate_action(snap) if snap is not None else None
+    return action if action in ("reask", "nopic") else None
+
+
+async def _nopic_still(t: _Turn, n: int | None = None) -> bool:
+    fan = await wcfi_rate._fresh(t)
+    st = state_of(fan)
+    asked = pic_rating.parse_iso(st.get("asked_rated_at"))
+    return (fan is not None and st.get("trigger") == ASKED_RATED and not st.get("rated_at") and not st.get("done_at")
+            and (n is None or int(st.get("pic_asks") or 1) == n - 1) and not pic_rating.flagged(fan)
+            and not await wcfi_rate._operator_since(t, asked) and not await wcfi_rate._new_pic(t, fan, st, asked)
+            and not pic_rating.said_minor(fan, await wcfi_rate.his_words(t.cfg.account_id, t.c.fan_id))
+            and await wcfi_rate._not_bought(t))
+
+
+async def _nopic_step(t: _Turn) -> bool:
+    if t.cfg.dry_run:
+        t.out.kind, t.out.replies_sent = "dry_run", 1
+        return True
+    st = state_of(t.f)
+    if nopic_due(t.f) or t.c.bot_nopic == "nopic":
+        if not nopic_due(t.f):
+            await wcfi_rate.save(t, {"nopic_at": pic_rating.now_iso(), "discount_due": True}, STATE_KEY)
+        if await wcfi_rate.second_discount(t, await lane_anchor(t), still=lambda: _nopic_still(t)) and t.sent_ok:
+            t.out.kind = "rated_nopic"
+        return True
+    n = int(st.get("pic_asks") or 1) + 1
+    await wcfi_rate._send_and_stamp(
+        t, [t.cfg.settings.rate_reask_line], f"wcfi_bot_pic_ask:{t.c.fan_id}:{st.get('asked_rated_at')}:{n}",
+        lambda _fan, now: {STATE_KEY: {"pic_asks": n, "pic_reask_at": now}}, ledger=True, first_lands=True,
+        still=lambda: _nopic_still(t, n))
+    if t.sent_ok:
+        t.out.kind = "rate_pic_reasked"
+    return True
 
 
 def waiting_for_rating(f: Fan | None) -> bool:
@@ -382,13 +482,13 @@ async def rate_step(t: _Turn) -> bool:
         await wcfi_rate.second_discount(t, await lane_anchor(t))
         return True
     if not lane_open(t.f):
-        return False
+        return t.c.quiet
     package = asked_rated(t.f)
     ready, pic = await wcfi_rate.screen_pending(t, await lane_anchor(t), STATE_KEY, face=package)
     if not ready:
         return True
     if pic is None:
-        return False
+        return await _nopic_step(t) if t.c.bot_nopic or nopic_due(t.f) else t.c.quiet
     if package and wcfi_rate.replay_of(state_of(t.f)) is None:
         got = await wcfi_rate.package_step(t, pic, STATE_KEY, face_reask_line(t))
         if isinstance(got, bool):

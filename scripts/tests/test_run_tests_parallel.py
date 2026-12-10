@@ -57,3 +57,33 @@ def test_run_seeds_cache_then_starts_slowest_first(tmp_path):
     assert "longest first" in second.stdout
     assert second.stdout.index("▶ test_slow.py") < second.stdout.index("▶ test_fast.py")
     assert "2 files passed, 0 failed" in second.stdout
+
+
+def test_targeted_and_failed_runs_do_not_poison_cache(tmp_path):
+    tests = tmp_path / "t"
+    tests.mkdir()
+    (tests / "test_a.py").write_text("print('a ok')\n")
+    (tests / "test_b.py").write_text("print('b ok')\n")
+    cache_home = tmp_path / "cache"
+    cache = cache_home / "oi-test-times" / (
+        "__".join(p for p in tests.resolve().parts if p != "/") + ".tsv"
+    )
+    rtp.save_times(cache, {"test_a.py": 180.0, "test_b.py": 10.0})
+    env = {"XDG_CACHE_HOME": str(cache_home), "PATH": "/usr/bin:/bin"}
+
+    targeted = subprocess.run(
+        [sys.executable, str(RUNNER), str(tests), "test_a", "-j", "1"],
+        env=env, capture_output=True, text=True, timeout=60,
+    )
+    assert targeted.returncode == 0, targeted.stdout
+    assert rtp.load_times(cache) == {"test_a.py": 180.0, "test_b.py": 10.0}
+
+    (tests / "test_a.py").write_text("raise SystemExit(1)\n")
+    failed = subprocess.run(
+        [sys.executable, str(RUNNER), str(tests), "-j", "1"],
+        env=env, capture_output=True, text=True, timeout=60,
+    )
+    assert failed.returncode == 1
+    times = rtp.load_times(cache)
+    assert times["test_a.py"] == 180.0
+    assert times["test_b.py"] < 10.0

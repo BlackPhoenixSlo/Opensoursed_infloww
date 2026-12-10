@@ -219,6 +219,8 @@ def _schema_key() -> str:
         _SERVICE / "creator_links.py",
         _SERVICE / "vault_mirror.py",
         _SERVICE / "runtime_switches.py",
+        _SERVICE / "platforms.py",
+        _SERVICE / "automation_registry.py",
     )
     paths: list[Path] = []
     for p in roots:

@@ -820,7 +820,8 @@ def case_rules_route_renders_effective_settings():
     assert "ZZBREATHE" in str(nodes["goal"]["blocks"]), nodes["goal"]
     assert any(f["key"] == "reply_temperature" and "0.5" in f["label"] for f in nodes["reply"]["flags"])
     assert {f["key"] for f in nodes["done"]["flags"]} == {"max_fan_messages", "max_turns", "early_close"}
-    assert {f["key"] for f in nodes["rate"]["flags"]} == {"rate_pic", "rate_after_exchanges", "rate_discount_pct"}
+    assert {f["key"] for f in nodes["rate"]["flags"]} == {"rate_pic", "rate_after_exchanges", "rate_discount_pct",
+                                                         "rate_nopic_asks"}
     assert pic_rating.RATE_PIC["criteria"]["unclear"] in str(nodes["rate"]["blocks"])
     assert ("closing", "rate") in edges
     assert {("done", "bot_opener"), ("bot_opener", "rate")} <= edges, edges
@@ -836,7 +837,7 @@ RATING = "omg ok wow 😳\nthat's honestly so nice\nlove how thick it looks\n9/1
 MSGS5 = [("in", "hey there"), ("out", "hii"), ("in", "how are you doing"), ("out", "good u?"),
          ("in", "pretty good thanks")]
 STEP = {"close_n": 5, "price_cents": 1500, "media_ids": [11, 12]}
-HAGGLE0 = {"ask_trigger": None, "haggle_arm": None, "nudges": 0, "shown": False}
+HAGGLE0 = {"ask_trigger": None, "haggle_arm": None, "nudges": 0, "shown": False, "pic_asks": 0, "nopic": False}
 FIELDS = {"length_band": "unclear", "girth": "thick", "circumcised": "cut", "state": "hard", "balls": "shaved",
           "pubes": "trimmed", "photo_quality": "clear", "stands_out": ["veins"]}
 
@@ -921,14 +922,37 @@ def case_rate_chat_then_ask_then_no_pic():
     got = r.json()
     assert got["parts"] == ["send me a pic of ur dick and ill rate it 😏"], got
     assert llm.calls == [] and got["fan_state"]["rate"] == {**STEP, "asked_n": 9, "reasked": False, "discounts": 0,
-                                                             "quoted_cents": 0, "teased": None, **HAGGLE0}, got
+                                                             "quoted_cents": 0, "teased": None, **HAGGLE0,
+                                                             "pic_asks": 1}, got
     assert got["rate"]["asked"] is True and got["rate"]["turns"] == 0, got["rate"]
     assert got["typing_s"] == [0.0] and "turn" not in got, got
     msgs += [("out", got["parts"][0]), ("in", "haha no"), ("out", "aw"), ("in", "nah")]
+    _rule({**PPV, "tuning": {"rate_nopic_asks": 0}})
     with _Rate():
         r, _ = _post(_step(msgs, {**STEP, "asked_n": 9}))
     got = r.json()
     assert got["done"] is True and got["reason"] == "no_pic" and got["closing_ppv"] is None, got
+
+
+def case_rate_no_pic_after_two_asks_gets_the_discount_anyway():
+    _rule(PPV)
+    msgs = [*MSGS5, ("out", "a lil gift 😘"), ("in", "nice"), ("out", "hehe"), ("in", "so what else")]
+    with _Rate():
+        got = _post(_step(msgs, STEP))[0].json()
+    assert got["parts"] == [wcfi_settings.RATE_ASK_LINE] and got["fan_state"]["rate"]["pic_asks"] == 1, got
+    msgs += [("out", got["parts"][0]), ("in", "haha no"), ("out", "aw"), ("in", "nah")]
+    with _Rate():
+        got = _post(_step(msgs, got["fan_state"]["rate"]))[0].json()
+    assert got["done"] is False and got["parts"] == [wcfi_settings.RATE_REASK_LINE], got
+    assert got["fan_state"]["rate"]["pic_asks"] == 2 and got["fan_state"]["rate"]["asked_n"] == len(msgs), got
+    assert got["rate"]["asks"] == 2 and got["rate"]["ask_cap"] == 2, got["rate"]
+    msgs += [("out", got["parts"][0]), ("in", "lol"), ("out", "hm"), ("in", "nope")]
+    with _Rate():
+        got = _post(_step(msgs, got["fan_state"]["rate"]))[0].json()
+    disc = got["rate"]["discount_ppv"]
+    assert got["done"] is False and got["parts"] == [] and got["rate"]["step"] == "rated_nopic", got
+    assert disc["text"] == wcfi_settings.RATE_NOPIC_CAPTION.replace("{pct}", "60") and disc["price_cents"] == 600, disc
+    assert got["fan_state"]["rate"]["discounts"] == 1 and got["fan_state"]["rate"]["nopic"] is True, got
 
 
 def case_rate_haggle_gets_the_live_offer_lines():
@@ -1150,7 +1174,7 @@ def case_rated_fan_with_an_unclear_pic_is_never_reasked():
         assert (got.get("rate") or {}).get("step") != "reask" and not got["fan_state"]["rate"].get("reasked"), got
 
 
-BOT_NEW = {"rated_ask": False, "face_reasked": False, "done": False, "discount_ask": False}
+BOT_NEW = {"rated_ask": False, "face_reasked": False, "done": False, "discount_ask": False, "pic_asks": 0, "nopic": False}
 
 
 def case_bot_unclear_asks_once_for_a_clearer_pic():
@@ -1623,6 +1647,41 @@ def case_second_discount_gate_is_the_live_predicate_not_the_debug_dump():
             got = _post({**_body(msgs, fan_state=st), "photo": _jpeg()}, FakeLLM(reply=RATING))[0].json()
         assert got["bot"]["step"] == "rerated" and got["bot"].get("discount_ppv") == want, got["bot"]
 
+
+def case_package_ask_without_a_pic_reasks_then_sends_the_second_discount():
+    msgs, st = _discounted()
+    msgs = [*msgs, ("in", "any cheaper?")]
+    with _Rate():
+        got = _post(_body(msgs, fan_state=st))[0].json()
+    assert got["parts"] == DISCOUNT_LINES, got
+    msgs, st, seen = [*msgs, *(("out", x) for x in DISCOUNT_LINES)], got["fan_state"], []
+    for text in ("haha", "nah", "lol", "still no"):
+        msgs = [*msgs, ("in", text)]
+        with _Rate():
+            got = _post(_body(msgs, fan_state=st))[0].json()
+        st, seen = got["fan_state"], [*seen, (got["bot"] or {}).get("step")]
+        msgs = [*msgs, *(("out", x) for x in got["parts"])]
+    assert seen[1] == "rate_pic_reasked" and (wcfi_settings.RATE_REASK_LINE in [t for d, t in msgs if d == "out"]), seen
+    nopic = wcfi_settings.RATE_NOPIC_CAPTION.replace("{pct}", "60")
+    assert seen[3] == "rated_nopic" and got["bot"]["discount_ppv"] == {**DISC, "text": nopic}, got
+    assert got["fan_state"]["rate"]["discounts"] == 2 and got["fan_state"]["bot"]["nopic"] is True, got["fan_state"]
+
+
+def case_a_fan_who_bought_after_the_package_ask_gets_no_no_pic_reask_or_discount():
+    msgs, st = _discounted()
+    msgs = [*msgs, ("in", "any cheaper?")]
+    with _Rate():
+        got = _post(_body(msgs, fan_state=st))[0].json()
+    msgs, st, seen = [*msgs, *(("out", x) for x in DISCOUNT_LINES)], got["fan_state"], []
+    for text in ("haha", "nah", "lol", "still no"):
+        msgs = [*msgs, ("in", text)]
+        with _Rate():
+            got = _post({**_body(msgs, fan_state=st), "bought": True})[0].json()
+        st, seen = got["fan_state"], [*seen, (got["bot"] or {}).get("step")]
+        msgs = [*msgs, *(("out", x) for x in got["parts"])]
+    assert not {"rate_pic_reasked", "rated_nopic"} & set(seen), seen
+    assert wcfi_settings.RATE_REASK_LINE not in [t for d, t in msgs if d == "out"], msgs
+    assert got["fan_state"]["rate"]["discounts"] == 1, got["fan_state"]
 
 def case_discount_ask_face_only_reasks_with_the_discount_line():
     msgs, st = _discounted()

@@ -37,8 +37,9 @@ def _nudged(got, llm, n: int):
 
 def case_offer_arm_haggle_nudges_twice_then_ends_no_pic():
     _rule(PPV)
+    OFF = {**OFFER_ARM, "rate_nopic_asks": 0}
     msgs = [*HEAD, ("in", "gimme for 3$")]
-    got, llm = _turn(msgs, STEP, OFFER_ARM)
+    got, llm = _turn(msgs, STEP, OFF)
     assert got["parts"] == ["3$ no 😂", "but send me a pic of ur dick, if i like it u get 60% off 😏"], got
     assert llm.calls == [] and got["rate"]["step"] == "offer", got
     assert (got["rate"]["trigger"], got["rate"]["arm"], got["rate"]["nudges"]) == ("haggle", "offer", 0), got["rate"]
@@ -46,10 +47,10 @@ def case_offer_arm_haggle_nudges_twice_then_ends_no_pic():
     assert (rs["ask_trigger"], rs["haggle_arm"], rs["nudges"], rs["asked_n"]) == ("haggle", "offer", 0, 7), rs
     for n in (1, 2):
         msgs = _next(msgs, got, "lol no")
-        got, llm = _turn(msgs, got["fan_state"]["rate"], OFFER_ARM)
+        got, llm = _turn(msgs, got["fan_state"]["rate"], OFF)
         _nudged(got, llm, n)
         assert (got["rate"]["trigger"], got["rate"]["arm"]) == ("haggle", "offer"), got["rate"]
-    got, llm = _turn(_next(msgs, got, "nah"), got["fan_state"]["rate"], OFFER_ARM)
+    got, llm = _turn(_next(msgs, got, "nah"), got["fan_state"]["rate"], OFF)
     assert got["done"] is True and got["reason"] == "no_pic" and llm.writer_systems() == [], got
 
 
@@ -85,18 +86,19 @@ def case_content_ask_after_the_ppv_per_arm():
 
 def case_plain_ask_then_haggle_nudges_once_without_a_second_offer():
     _rule(PPV)
+    OFF = {**OFFER_ARM, "rate_nopic_asks": 0}
     msgs = [*HEAD, ("in", "nice"), ("out", "hehe"), ("in", "so what else"),
             ("out", "send me a pic of ur dick and ill rate it 😏"), ("in", "gimme for 3$")]
-    got, llm = _turn(msgs, {**STEP, "asked_n": 9}, OFFER_ARM)
+    got, llm = _turn(msgs, {**STEP, "asked_n": 9}, OFF)
     _nudged(got, llm, 1)
     assert got["rate"]["trigger"] is None and got["fan_state"]["rate"]["ask_trigger"] is None, got
-    got, llm = _turn(_next(msgs, got, "lol"), got["fan_state"]["rate"], OFFER_ARM)
+    got, llm = _turn(_next(msgs, got, "lol"), got["fan_state"]["rate"], OFF)
     assert got["done"] is True and got["reason"] == "no_pic", got
 
 
 def case_nudges_off_chats_on_then_ends_no_pic():
     _rule(PPV)
-    tune = {**OFFER_ARM, "haggle_nudge_on": False}
+    tune = {**OFFER_ARM, "haggle_nudge_on": False, "rate_nopic_asks": 0}
     msgs = [*HEAD, ("in", "gimme for 3$")]
     got, _ = _turn(msgs, STEP, tune)
     msgs = _next(msgs, got, "lol no")

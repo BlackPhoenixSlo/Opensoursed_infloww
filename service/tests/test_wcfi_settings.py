@@ -191,6 +191,21 @@ def case_pace_knobs():
     assert lim["read_wpm"] == [60, 1000] and lim["think_max"] == 60 and lim["kinds"] == list(wp.KINDS), lim
 
 
+def case_nopic_knobs():
+    assert (DEFAULTS.rate_nopic_asks, DEFAULTS.rate_nopic_wait_min) == (2, 120)
+    assert "{pct}" in DEFAULTS.rate_nopic_caption and DEFAULTS.rate_reask_line
+    s = Settings.from_steps({"tuning": {"rate_nopic_asks": 9, "rate_nopic_wait_min": 1,
+                                        "rate_nopic_caption": "x {pct}", "rate_reask_line": "again"}})
+    assert (s.rate_nopic_asks, s.rate_nopic_wait_min, s.rate_nopic_caption, s.rate_reask_line) == (5, 15, "x {pct}",
+                                                                                                   "again"), s
+    assert Settings.from_steps({"tuning": {"rate_nopic_asks": 0}}).rate_nopic_asks == 0
+    assert Settings.from_steps({"tuning": DEFAULTS.to_json()}) == DEFAULTS
+    assert ws.validate({"rate_nopic_asks": 6, "rate_nopic_wait_min": 10}) == {
+        "rate_nopic_asks": "must be 0 to 5", "rate_nopic_wait_min": "must be 15 to 1440"}
+    lim = ws.limits_json()
+    assert lim["rate_nopic_asks"] == [0, 5] and lim["rate_nopic_wait_min"] == [15, 1440], lim
+
+
 def case_gif_and_emoji_knobs():
     assert (DEFAULTS.gifs_on, DEFAULTS.gif_pct, DEFAULTS.emojis_on, DEFAULTS.emoji_pct) == (True, None, True, None)
     s = Settings.from_steps({"tuning": {"gifs_on": False, "gif_pct": 30, "emojis_on": False, "emoji_pct": 70.0}})

@@ -15,7 +15,7 @@ from automations import pic_rating, wcfi_bot, wcfi_decide, wcfi_offers, wcfi_rat
 from automations import welcome_chatter_for_info as wc  # noqa: E402
 from db.engine import get_session  # noqa: E402
 from db.models import Fan, Message  # noqa: E402
-from test_wcfi_rate import ASK, CHAT, RATING, _entered, _listed, _say, _st  # noqa: E402
+from test_wcfi_rate import ASK, CHAT, NOPIC, RATING, _entered, _listed, _say, _st  # noqa: E402
 from test_wcfi_rate import _tick as _rate_tick  # noqa: E402
 from test_wcfi_bot import CLOSE, _disc_fan, _rated_turn  # noqa: E402
 
@@ -228,7 +228,7 @@ async def case_offer_counts_as_the_ask():
     assert _texts(fake)[n:] == ["lol no 😂", OFFER[1]], fake.sent[n:]
     for words in ("lol", "what are u doing"):
         await _say(aid, fid, words)
-        await _tick(aid, tuning=NUDGE_OFF)
+        await _tick(aid, tuning={**NUDGE_OFF, "rate_nopic_asks": 0})
     assert ASK not in _texts(fake) and _texts(fake).count(OFFER[1]) == 1, fake.sent
     st = await _st(aid, fid)
     assert st["done_reason"] == "graduated" and not st.get("haggle_nudges"), st
@@ -250,7 +250,8 @@ async def case_haggle_after_the_ask_gets_no_second_offer():
     await _say(aid, fid, "lol ok")
     await _tick(aid)
     st = await _st(aid, fid)
-    assert fake.sent[n:] == [] and st["done_reason"] == "graduated" and st["haggle_nudges"] == 1, (fake.sent[n:], st)
+    assert _texts(fake)[n:] == [NOPIC] and st["done_reason"] == "rated_nopic" and st["haggle_nudges"] == 1, (
+        fake.sent[n:], st)
 
 
 async def case_bot_question_in_the_haggle_turn_skips_the_offer():

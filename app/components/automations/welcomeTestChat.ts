@@ -13,7 +13,8 @@ export interface SellView { arm: "sell" | "control" | "off"; n: number; parts: s
 export type FanState = Record<string, unknown> & { rate?: (Record<string, unknown> & { discounts?: number }) | null };
 export type Facts = Record<string, string | boolean>;
 export type EndReason = "gathered" | "cutoff" | "bought" | "rated" | "rerated" | "no_pic" | "flagged" | "graduated" | "early_ask";
-export type RateStep = "chat" | "ask" | "offer" | "tease" | "nudge" | "rate" | "reask" | "rated" | "graduate" | "finish";
+export type RateStep = "chat" | "ask" | "offer" | "tease" | "nudge" | "rate" | "reask" | "rated" | "graduate" | "finish"
+  | "nopic" | "rated_nopic";
 export type DiscountPpv = ClosingPpv & { pct: number };
 interface PicSeen {
   bucket: string | null; desc: string | null; score?: number | null; fields?: PicFields | null;
@@ -26,6 +27,8 @@ export interface RateView extends PicSeen {
   arm?: "offer" | "tease" | null;
   nudges?: number;
   nudge_cap?: number;
+  asks?: number;
+  ask_cap?: number;
   discount_ppv?: DiscountPpv | null;
 }
 
@@ -45,7 +48,7 @@ export interface TurnMeta {
 
 export interface BotView extends PicSeen {
   step: "opener" | "rate" | "rated" | "rerated" | "reask" | "blocked" | "no_keys" | "rated_ask" | "face_reask"
-    | "face_only" | "flagged";
+    | "face_only" | "flagged" | "rate_pic_reasked" | "rated_nopic";
   kind?: "package" | "dick" | "face" | null;
   discount_ppv?: DiscountPpv | null;
 }
@@ -255,6 +258,7 @@ const BOT_STEP: Record<BotView["step"], string> = {
   rated_ask: "already rated, sent the rated-fan lines, waiting for a face + dick pic",
   face_reask: "face only: a line about his face, then asked again", face_only: "face only again, chat goes on",
   flagged: "paused: the pic might show someone under 18",
+  rate_pic_reasked: "no pic yet, asked again", rated_nopic: "no pic after the asks, 2nd discount sent anyway",
 };
 
 const odds = (v: PicSeen): string[] => {
@@ -285,7 +289,8 @@ const STEP_LABEL: Record<RateStep, string> = {
   chat: "chatting", ask: "asked for a pic", offer: "offered a discount for his pic",
   tease: "teased, discount offer next", nudge: "nudged him for his pic", rate: "rating his pic", reask: "asked for a clearer pic",
   rated: "rated, discount PPV sent — graduated, only a bot or cheaper-price ask gets a reply",
-  graduate: "graduating", finish: "finishing",
+  graduate: "graduating", finish: "finishing", nopic: "no pic yet, discount anyway",
+  rated_nopic: "no pic after the asks, discount PPV sent anyway — graduated",
 };
 
 const TRIGGER_LABEL: Record<NonNullable<RateView["trigger"]>, string> = { haggle: "discount ask", content: "content ask" };
@@ -298,6 +303,7 @@ export function rateLine(s: WelcomeTestState): string | null {
   if (r.trigger) parts.push(`${TRIGGER_LABEL[r.trigger]} → rate offer`);
   if (r.arm) parts.push(`arm ${r.arm}`);
   if (r.nudge_cap) parts.push(`nudge ${r.nudges ?? 0}/${r.nudge_cap}`);
+  if (r.ask_cap) parts.push(`asks ${r.asks ?? 0}/${r.ask_cap}, then discount anyway`);
   parts.push(`his turns ${r.turns}/${r.after} ${r.asked ? "since the ask" : "since the PPV, no buy"}`);
   if (r.bucket) parts.push(`Jev: ${r.bucket}`, ...odds(r));
   else if (r.step === "rate") parts.push("Jev: no answer (not rated)");

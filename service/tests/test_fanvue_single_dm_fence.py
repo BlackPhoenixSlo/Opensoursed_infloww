@@ -370,27 +370,29 @@ _BASE_MODULES: dict[str, ast.Module] | None = None
 _BASE_SUMMARY: dict[str, list[tuple[str, bool, frozenset[str]]]] = {}
 
 
+def _sink_kind(n: ast.AST) -> str | None:
+    if isinstance(n, ast.Attribute):
+        if n.attr in _WIRE:
+            return "<direct>"
+        if n.attr in _HELPERS:
+            return n.attr
+    elif isinstance(n, ast.Name):
+        if n.id in _HELPERS:
+            return n.id
+    elif isinstance(n, ast.Call) and (
+        (_named(n.func) == "getattr" and len(n.args) > 1 and _const(n.args[1]) in _WIRE)
+        or _queues_scheduled_send(n)
+    ):
+        return "<direct>"
+    return None
+
+
 def _module_summary(tree: ast.Module) -> list[tuple[str, bool, frozenset[str]]]:
     out = []
     for name, fn in _units(tree):
-        direct = False
-        helpers: set[str] = set()
-        for n in ast.walk(fn):
-            if isinstance(n, ast.Attribute):
-                if n.attr in _WIRE:
-                    direct = True
-                elif n.attr in _HELPERS:
-                    helpers.add(n.attr)
-            elif isinstance(n, ast.Name):
-                if n.id in _HELPERS:
-                    helpers.add(n.id)
-            elif isinstance(n, ast.Call) and (
-                (_named(n.func) == "getattr" and len(n.args) > 1 and _const(n.args[1]) in _WIRE)
-                or _queues_scheduled_send(n)
-            ):
-                direct = True
-        if direct or helpers:
-            out.append((name, direct, frozenset(helpers)))
+        kinds = {k for n in ast.walk(fn) if (k := _sink_kind(n)) is not None}
+        if kinds:
+            out.append((name, "<direct>" in kinds, frozenset(kinds - {"<direct>"})))
     return out
 
 
@@ -442,13 +444,8 @@ def _queues_scheduled_send(node: ast.Call) -> bool:
 
 
 def _sink(n: ast.AST, reach: set[str]) -> bool:
-    if isinstance(n, ast.Attribute):
-        return n.attr in reach
-    if isinstance(n, ast.Name):
-        return n.id in reach - _WIRE
-    return isinstance(n, ast.Call) and (
-        (_named(n.func) == "getattr" and len(n.args) > 1 and _const(n.args[1]) in _WIRE)
-        or _queues_scheduled_send(n))
+    kind = _sink_kind(n)
+    return kind == "<direct>" or (kind is not None and kind in reach)
 
 
 def _fn(sender: str) -> str:
