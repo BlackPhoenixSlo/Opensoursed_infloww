@@ -10,6 +10,7 @@ import json  # noqa: E402
 import logging  # noqa: E402
 import os  # noqa: E402
 import random  # noqa: E402
+import unittest.mock  # noqa: E402
 import re  # noqa: E402
 import shutil  # noqa: E402
 import subprocess  # noqa: E402
@@ -366,7 +367,7 @@ def _rebalance_pool():
 
 def _rebalance_targets():
     targets = []
-    with _Watch():
+    with _Watch(), unittest.mock.patch.object(proxy_health, "fresh_ttfb", lambda _p: None):
         for seed in range(8):
             random.seed(seed)
             moved = proxy_health.rebalance(since=proxy_health._now() + 1)

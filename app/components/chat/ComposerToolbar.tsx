@@ -57,6 +57,7 @@ export interface ComposerToolbarProps {
   onSend: () => void;
   onClear?: () => void;
   onSendNext?: () => void;
+  jumpKey?: boolean;
   accountId: string | null;
   onToggleOutbound?: () => void;
   outboundOpen?: boolean;
@@ -66,7 +67,7 @@ export interface ComposerToolbarProps {
 export function ComposerToolbar({
   emoji, favourites, quick, input, ai, scripts, timed, gif, tag, children,
   vaultOn, ppvOpen, ppvHeld, vaultDisabled, scheduleOn, canSend, sendBlockedReason, sendLabel, sendShort, inflight, disabled,
-  onTogglePpv, onUploadFiles, onVault, onCalendar, onSend, onClear, onSendNext, accountId, onToggleOutbound, outboundOpen = false, aa,
+  onTogglePpv, onUploadFiles, onVault, onCalendar, onSend, onClear, onSendNext, jumpKey = false, accountId, onToggleOutbound, outboundOpen = false, aa,
 }: ComposerToolbarProps) {
   const fileRef = useRef<HTMLInputElement | null>(null);
   return (
@@ -220,7 +221,7 @@ export function ComposerToolbar({
             onClick={onSend}
             disabled={!canSend}
             aria-label={sendShort ? sendLabel : undefined}
-            title={sendBlockedReason || "Enter to send · Shift+Enter for newline"}
+            title={sendBlockedReason || `Enter to send · Shift+Enter for newline${jumpKey ? " · ⌥/Alt+Enter to send, then the next unread" : ""}`}
             className={cn(
               MP.composer.send,
               MP.ours.ComposerToolbar.send,

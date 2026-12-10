@@ -20,11 +20,15 @@ import tenant_keys  # noqa: E402
 from automation_executor import run_once  # noqa: E402
 from automations import _info_jev as ij, _voice  # noqa: E402
 from automations import wcfi_bundle as wb  # noqa: E402
-from automations import wcfi_offers as wo  # noqa: E402
+from automations import wcfi_offers as wo, wcfi_sell  # noqa: E402
 from automations.fan_state import fan_state  # noqa: E402
 from db.engine import get_session  # noqa: E402
 from db.models import Fan, Message, SkipList, VaultSend  # noqa: E402
+from automations import wcfi_caption  # noqa: E402
 from _gc_fixtures import _add_msgs, _enable_welcome, _patch_llm, _seed_account, _seed_fan, _use_fake  # noqa: E402
+
+patch.object(wcfi_sell, "plan", lambda t, ppv: wcfi_sell.SellPlan(wcfi_sell.OFF)).start()
+patch.object(wcfi_caption, "facts_head", lambda f, fan_id: None).start()
 
 OFFERS = [{"label": "feet", "ref": "vf:7", "caption": "my feet just for u 🙈"},
           {"label": "ass", "ref": "of:88", "caption": ""}]
@@ -167,11 +171,11 @@ async def case_folder_media_takes_any_photo_or_video_in_the_folder():
 
 
 def case_tally():
-    recs = [{"fan_id": 1, "offer": "feet", "price_cents": 9500, "msg_id": 1, "bundle": "25+7", "arm": "bundle"},
-            {"fan_id": 5, "offer": "feet", "price_cents": 9500, "msg_id": 5, "bundle": "25+7", "arm": "bundle"},
-            {"fan_id": 2, "offer": "feet", "price_cents": 14500, "msg_id": 2, "bundle": "25+7", "arm": "bundle"},
-            {"fan_id": 3, "offer": None, "price_cents": 9500, "msg_id": 3, "bundle": None, "arm": "standard"},
-            {"fan_id": 4, "offer": None, "price_cents": 9500, "msg_id": 4, "bundle": None, "arm": "standard"}]
+    recs = [{"fan_id": 1, "offer": "feet", "price_cents": 9500, "msg_id": 1, "bundle": "25+7", "arm": "bundle", "sell_arm": "sell"},
+            {"fan_id": 5, "offer": "feet", "price_cents": 9500, "msg_id": 5, "bundle": "25+7", "arm": "bundle", "sell_arm": "sell"},
+            {"fan_id": 2, "offer": "feet", "price_cents": 14500, "msg_id": 2, "bundle": "25+7", "arm": "bundle", "sell_arm": "sell"},
+            {"fan_id": 3, "offer": None, "price_cents": 9500, "msg_id": 3, "bundle": None, "arm": "standard", "sell_arm": "off"},
+            {"fan_id": 4, "offer": None, "price_cents": 9500, "msg_id": 4, "bundle": None, "arm": "standard", "sell_arm": "off"}]
     got = wo.tally(recs, {(1, 1), (3, 3), (2, 3)})
     assert (got["sent"], got["bought"]) == (5, 2), got
     arms = {g["key"]: g for g in got["price_arms"]}
@@ -185,7 +189,7 @@ def case_tally():
     bundles = {g["key"]: g for g in got["bundles"]}
     assert (bundles["25+7"]["sent"], bundles["25+7"]["bought"], bundles[None]["sent"]) == (3, 1, 2), bundles
     assert wo.tally([], set()) == {"sent": 0, "bought": 0, "arms": [], "price_arms": [], "offers": [],
-                                   "bundles": []}
+                                   "bundles": [], "sell_arms": []}
     assert [wo._arm_of(v) for v in ({"bundle": {"photos": 1, "videos": 1}}, {"offer": "feet"}, {}, {"arm": "x"},
                                     {"arm": "standard", "bundle": {"photos": 1, "videos": 1}})] == [
         "bundle", "offer", "standard", "standard", "standard"]
@@ -224,14 +228,25 @@ async def _seed_done(aid: str, fan_id: int, steps: dict, *, n: int = 1) -> None:
     await _add_msgs(aid, fan_id, [("in", "i really love feet") for _ in range(n)])
     async with get_session() as s:
         f = await s.get(Fan, (aid, fan_id))
-        f.real_name = "Jack"; f.his_age = "31"; f.home_city = "Austin"
-        f.home_country = "USA"; f.hobbies = "hiking"; f.occupation = "engineer"
-        f.likes_boobs = True; f.recent_events = '["a trip"]'; f.fetishes = "feet"
+        for k, v in {"real_name": "Jack", "his_age": "31", "home_city": "Austin", "home_country": "USA",
+                     "hobbies": "hiking", "occupation": "engineer", "likes_boobs": True,
+                     "recent_events": '["a trip"]', "fetishes": "feet"}.items():
+            setattr(f, k, v)
         f.questions_asked = json.dumps(
             ["name", "age", "location", "country_from_city", "city", "job", "hobbies", "boobs_ass", "recent_events"])
 
 
+async def _seed_folder_items(aid: str) -> None:
+    from db.models import VaultItem
+    async with get_session() as s:
+        for mid in {m for ids in FOLDERS.values() for m in ids}:
+            await s.merge(VaultItem(account_id=aid, media_id=mid, kind="photo", created_at=datetime(2026, 7, 1),
+                                    explicitness_tier="sfw", ai_fields_json=json.dumps({"people_count": 1}),
+                                    operator_overrides_json="{}"))
+
+
 async def _close(aid: str, fan_id: int, payload: dict, fake_jev: FakeOfferJev, folders=FOLDERS):
+    await _seed_folder_items(aid)
     fake = _use_fake()
     _patch_llm()
     k, c = _jev(fake_jev)
@@ -292,7 +307,7 @@ async def case_jev_down_retries_without_sending_or_graduating():
     res, fake = await _close(aid, fan, payload, FakeOfferJev(TimeoutError("slow")))
     assert not fake.sent and not res["newly_skiplisted"], (fake.sent, res)
     res, fake = await _close(aid, fan, payload, FakeOfferJev("none_clear"))
-    assert res["closing_ppvs_sent"] == 1 and fake.sent[0][1] == "standard gift", (fake.sent, res)
+    assert res["closing_ppvs_sent"] == 1 and fake.sent[0][1] == "my feet just for u 🙈", (fake.sent, res)
 
 
 async def case_jev_missing_offer_score_holds_the_close():
@@ -302,7 +317,7 @@ async def case_jev_missing_offer_score_holds_the_close():
     assert not fake.sent and not res["newly_skiplisted"], (fake.sent, res)
 
 
-async def case_jev_unsure_sends_standard():
+async def case_jev_unsure_ladders_from_the_first_offer():
     for i, jev in enumerate((FakeOfferJev("none_clear"),
                              FakeOfferJev("offer_1", 0.3))):
         aid, fan = f"acc_wo3_{i}", 8103
@@ -310,9 +325,10 @@ async def case_jev_unsure_sends_standard():
         res, fake = await _close(aid, fan, {**STANDARD, "closing_offers": OFFERS}, jev)
         assert res["closing_ppvs_sent"] == 1, res
         _, text, kw = fake.sent[0]
-        assert (text, kw["media_files"], kw["price"]) == ("standard gift", [501, 502], 15.0), fake.sent
+        assert text == "my feet just for u 🙈" and kw["price"] == 15.0, fake.sent
+        assert len(kw["media_files"]) == 3 and set(kw["media_files"]) <= set(FOLDERS["vf:7"]), fake.sent
         st = await _state(aid, fan)
-        assert st["offer"] is None and st["price_cents"] == 1500, st
+        assert st["offer"] == "feet" and st["price_cents"] == 1500, st
 
 
 async def case_folder_already_sent_falls_back_to_standard():
@@ -374,14 +390,16 @@ async def case_no_standard_and_no_clear_pick_sends_the_first_offer_with_items():
         assert (await s.get(SkipList, (aid, fan))).reason == "info"
 
 
-async def case_unpriced_undescribed_folder_items_go_at_the_closing_price():
+async def case_unpriced_folder_items_go_at_the_closing_price_and_undescribed_stay_out():
     from db.models import VaultFolder, VaultFolderItem, VaultItem
     aid, fan = "acc_wo10", 8110
     await _seed_done(aid, fan, {})
     async with get_session() as s:
         s.add(VaultFolder(id=7100, account_id=aid, name="feet", created_by="operator"))
-        for mid in (901, 902):
-            s.add(VaultItem(account_id=aid, media_id=mid, kind="photo", created_at=datetime(2026, 7, 1)))
+        for mid, fields in ((901, {"people_count": 1}), (902, None)):
+            s.add(VaultItem(account_id=aid, media_id=mid, kind="photo", created_at=datetime(2026, 7, 1),
+                            explicitness_tier="sfw" if fields else None,
+                            ai_fields_json=json.dumps(fields) if fields else None))
             s.add(VaultFolderItem(account_id=aid, folder_id=7100, media_id=mid))
     fake = _use_fake()
     _patch_llm()
@@ -392,7 +410,7 @@ async def case_unpriced_undescribed_folder_items_go_at_the_closing_price():
             "closing_prices": [145]})
     assert res["status"] == "ok" and res["closing_ppvs_sent"] == 1, res
     _, _, kw = fake.sent[0]
-    assert sorted(kw["media_files"]) == [901, 902] and kw["price"] == 15.0, fake.sent
+    assert sorted(kw["media_files"]) == [901] and kw["price"] == 15.0, fake.sent
 
 
 async def case_cutoff_close_runs_the_same_pick():
@@ -503,7 +521,7 @@ async def case_paid_is_matched_per_fan():
                           price_cents=9500, is_paid=paid, created_at=at))
         f = await s.get(Fan, (aid, 8141))
         f.custom_fields = json.dumps({wo.STATE_KEY: wo.close_record(offer="feet", price_cents=9500, msg_id=777,
-                                                                    at=at)})
+                                                                    at=at, close_reason="info", close_msg_n=10)})
     got = await wo.results(aid)
     assert (got["sent"], got["bought"]) == (1, 0), got
 
@@ -518,7 +536,7 @@ async def case_reconciled_send_is_counted_and_recovered():
         def send_message(self, *_a, **_kw):
             return send_ops.RECONCILED
     ppv = wc._ClosingPPV("t", [601], 9500, "feet", "")
-    assert await wc._send_closing_ppv(Reconciling(), aid, fan, ppv, dry_run=False, stamps=wc._CloseStamps(aid, fan)) == "already"
+    assert await wc._send_closing_ppv(Reconciling(), aid, fan, ppv, dry_run=False, stamps=wc._CloseStamps(aid, fan, reason="info", msg_n=10)) == "already"
     async with get_session() as s:
         f = await s.get(Fan, (aid, fan))
         assert f.gather_close_at is not None
@@ -577,10 +595,10 @@ async def case_retry_reuses_the_payload_held_with_the_anchor():
 
     async def dispatch(_aid, _fan, ppv, anchor, send):
         bodies.append(({"text": ppv.text, "media_ids": list(ppv.media_ids), "price_cents": ppv.price_cents}, anchor))
-        return await asyncio.to_thread(send)
+        return wc.send_ops.Sent(await asyncio.to_thread(send), False)
     fake = _use_fake()
     with patch.object(wc.send_ops, "cells", lambda: ["c1"]), patch.object(wc, "_dispatch_closing_ppv", dispatch):
-        assert await wc._send_closing_ppv(fake, aid, fan, held, dry_run=False, stamps=wc._CloseStamps(aid, fan)) == "sent"
+        assert await wc._send_closing_ppv(fake, aid, fan, held, dry_run=False, stamps=wc._CloseStamps(aid, fan, reason="info", msg_n=10)) == "sent"
     assert bodies == [({"text": "held caption", "media_ids": [603, 604], "price_cents": 14500}, at.isoformat())], bodies
     st = await _state(aid, fan)
     assert (st["offer"], st["price_cents"]) == ("feet", 14500), st
@@ -712,7 +730,7 @@ def case_bundle_pick_counts_order_and_short_pool():
     assert wb.pick([BIG["vf:7"]], nine, [], set(), 25, 7, "s") is None
     assert len(wb.pick([BIG["vf:7"]], nine, [], set(), 5, 7, "s").photos) == 5
     one_vid = {m: items[m] for m in [*FEET_P, FEET_V[0]]}
-    assert wb.pick([BIG["vf:7"]], one_vid, [], set(), 25, 7, "s") is None
+    assert wb.pick([BIG["vf:7"]], one_vid, [], set(), 25, 7, "s").videos == [FEET_V[0]]
     assert wb.pick([BIG["vf:7"]], one_vid, [], set(), 25, 0, "s").videos == []
     assert wb.pick([BIG["vf:7"]], one_vid, [], set(), 25, 1, "s").videos == [FEET_V[0]]
 
@@ -747,7 +765,7 @@ async def case_tease_items_reads_tier_solo_and_overrides():
                         removed_at=datetime(2026, 7, 2)))
     got = await wb.tease_items(aid, [1, 2, 3, 4, 5, 6, 7, 8, 20, 21, 22, 404])
     assert sorted(got) == [1, 2, 8], got
-    assert got[2] == wb.Tease("video", "a lil look number 2"), got
+    assert got[2] == wb.Tease("video", "a lil look number 2", "suggestive"), got
     assert await wb.tease_items("acc_other", [1, 2]) == {}
 
 
@@ -899,23 +917,19 @@ async def case_bundle_skips_owned_seen_and_sent():
     assert set(FEET_P[10:]) <= media and len(media & set(ASS_P)) == 5 and set(FEET_V[1:]) <= media, media
 
 
-async def case_short_pool_sends_standard_at_the_standard_price():
-    aid, fan = "acc_wb7", 8206
-    await _seed_done(aid, fan, {})
-    await _seed_tease(aid, {m: TEASE[m] for m in [*FEET_P[:9], *FEET_V]})
-    res, fake = await _close(aid, fan, {**STANDARD, "closing_offers": OFFERS}, FakeOfferJev("offer_1"), folders=BIG)
-    _, text, kw = fake.sent[0]
-    assert (text, kw["media_files"], kw["price"]) == ("standard gift", [501, 502], 15.0), fake.sent
-    st = await _state(aid, fan)
-    assert (st["offer"], st["price_cents"], st["bundle"]) == (None, 1500, None), st
-    aid, fan = "acc_wb8", 8207
-    await _seed_done(aid, fan, {})
-    await _seed_tease(aid, {m: TEASE[m] for m in [*FEET_P[:9], *FEET_V]})
-    res, fake = await _close(aid, fan, {"closing_offers": OFFERS}, FakeOfferJev("offer_1"), folders=BIG)
-    assert res["closing_ppvs_sent"] == 0 and fake.sent == [], fake.sent
-    async with get_session() as s:
-        assert (await s.get(SkipList, (aid, fan))).reason == "info"
-        assert (await s.get(Fan, (aid, fan))).gather_close_at is None
+async def case_short_pool_falls_to_the_offer_at_the_small_price():
+    for i, (payload, price) in enumerate((({**STANDARD, "closing_offers": OFFERS}, 1500),
+                                          ({"closing_offers": OFFERS}, 1000))):
+        aid, fan = f"acc_wb7_{i}", 8206
+        await _seed_done(aid, fan, {})
+        await _seed_tease(aid, {m: TEASE[m] for m in [*FEET_P[:9], *FEET_V]})
+        res, fake = await _close(aid, fan, payload, FakeOfferJev("offer_1"), folders=BIG)
+        assert res["closing_ppvs_sent"] == 1, (i, res)
+        _, text, kw = fake.sent[0]
+        assert text == "my feet just for u 🙈" and kw["price"] == price / 100, fake.sent
+        assert len(kw["media_files"]) == 3 and set(kw["media_files"]) <= set(BIG["vf:7"]), fake.sent
+        st = await _state(aid, fan)
+        assert (st["offer"], st["price_cents"], st["bundle"], st["arm"]) == ("feet", price, None, "offer"), st
 
 
 async def case_no_standard_and_no_clear_pick_bundles_from_the_first_offer():
@@ -942,7 +956,7 @@ async def case_held_bundle_survives_the_retry():
 
 
 
-async def case_failed_bundle_never_uses_the_folder_picker():
+async def case_failed_bundle_falls_to_the_folder_picker():
     calls = []
 
     async def picker(*a, **_kw):
@@ -950,16 +964,19 @@ async def case_failed_bundle_never_uses_the_folder_picker():
         return [601]
     aid, fan = "acc_wc1", 8301
     await _seed_done(aid, fan, {})
+    await _seed_tease(aid, {601: ("photo", "sfw")})
     with patch.object(wo, "offer_media", picker):
         res, fake = await _close(aid, fan, {"closing_offers": OFFERS}, FakeOfferJev("offer_1"), folders=BIG)
-    assert res["closing_ppvs_sent"] == 0 and fake.sent == [] and calls == [], (res, fake.sent, calls)
+    assert [(kw["media_files"], kw["price"]) for _, _, kw in fake.sent] == [([601], 10.0)], fake.sent
+    assert [c[2] for c in calls] == [("vf:7",)], calls
     aid, fan = "acc_wc2", 8302
     await _seed_done(aid, fan, {})
+    await _seed_tease(aid, {601: ("photo", "sfw")})
     with patch.object(wo, "offer_media", picker):
         res, fake = await _close(aid, fan, {**STANDARD, "closing_offers": OFFERS}, FakeOfferJev("none_clear"),
                                  folders=BIG)
-    assert fake.sent[0][2]["media_files"] == [501, 502] and calls == [], (fake.sent, calls)
-    assert (await _state(aid, fan))["arm"] == "standard"
+    assert fake.sent[0][2]["media_files"] == [601] and fake.sent[0][2]["price"] == 15.0, fake.sent
+    assert (await _state(aid, fan))["arm"] == "offer"
 
 
 async def _fails(aid: str, fan: int, payload: dict, err: Exception) -> tuple[dict, list[str]]:
@@ -1088,9 +1105,9 @@ async def case_close_record_stores_the_arm_and_the_media():
     res, fake = await _close(aid, fan, {**STANDARD, "closing_offers": OFFERS, "closing_prices": [15]},
                              FakeOfferJev("none_clear"))
     st = await _state(aid, fan)
-    assert (st["arm"], st["price_cents"], st["media_ids"]) == ("standard", 1500, [501, 502]), st
+    assert (st["arm"], st["price_cents"]) == ("offer", 1500) and set(st["media_ids"]) <= set(FOLDERS["vf:7"]), st
     got = await wo.results(aid)
-    assert got["price_arms"] == [] and [g["key"] for g in got["arms"]] == ["standard"], got
+    assert got["price_arms"] == [] and [g["key"] for g in got["arms"]] == ["offer"], got
 
 
 _harness.run()

@@ -91,6 +91,7 @@
     },
     "chat.open": {
       "accountId": "account",
+      "start": ["press", "click"],
       "fgMs": "num",
       "empty": "bool"
     },

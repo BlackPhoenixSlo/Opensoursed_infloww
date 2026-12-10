@@ -37,3 +37,18 @@ def test_rate_window_rolls():
     assert not fake.window_ok(key, 1.06)
     assert fake.window_ok(key, 1.25)
     assert fake.window_ok(("8", THREAD), 1.25)
+
+
+def test_no_rate_knobs_never_429():
+    with of_wire.FakeOF(latency_s=0.0) as fake:
+        fake.messages[AID] = {f: [] for f in range(1, 9)}
+        assert [_get(fake, f) for f in range(1, 9)] == [200] * 8
+
+
+def test_min_gap_429_spends_no_window_hit():
+    with of_wire.FakeOF(latency_s=0.0) as fake:
+        fake.messages[AID] = {f: [] for f in range(1, 9)}
+        fake.min_gap[(AID, THREAD)] = 60.0
+        fake.rate_window[(AID, THREAD)] = (5, 60.0)
+        assert [_get(fake, f) for f in range(1, 4)] == [200, 429, 429]
+        assert len(fake._window_hits[(AID, THREAD)]) == 1

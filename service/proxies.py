@@ -6,6 +6,7 @@ import logging
 import os
 import random
 import re
+import statistics
 import threading
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -718,6 +719,7 @@ def egress_identity(proxy_url: str | None, reg: Registry) -> str:
 
 Geo = Callable[[dict[str, Any]], str | None]
 Verify = Callable[[dict[str, Any]], bool]
+Speed = Callable[[dict[str, Any]], float | None]
 
 
 def _country(p: dict[str, Any] | None, geo: Geo) -> str | None:
@@ -738,9 +740,14 @@ def _loads(data: dict[str, Any], deactivated: frozenset[str],
     return key, used
 
 
+SPEED_BAND = 1.5
+FAST_ENOUGH_MS = 400
+SLOW_MS = 600
+
+
 def _pick_pool(candidates: list[dict[str, Any]], data: dict[str, Any], aid: str,
                rng: random.Random, *, like: dict[str, Any] | None, geo: Geo,
-               deactivated: frozenset[str]) -> dict[str, Any]:
+               deactivated: frozenset[str], speed: Speed = lambda _p: None) -> dict[str, Any]:
     key, used = _loads(data, deactivated, skip=aid)
     _, held = _loads(data, frozenset(), skip=aid)
     want_geo = _country(like, geo)
@@ -750,14 +757,23 @@ def _pick_pool(candidates: list[dict[str, Any]], data: dict[str, Any], aid: str,
     def rank(p: dict[str, Any]) -> tuple[int, int]:
         return used.get(key(p), 0), held.get(key(p), 0)
     least = min(map(rank, candidates))
-    return rng.choice([p for p in candidates if rank(p) == least])
+    ms = [speed(p) for p in candidates]
+    known = [m for m in ms if m is not None]
+    mid = statistics.median(known) if known else None
+    tied = [(p, m, mid if m is None else m) for p, m in zip(candidates, ms) if rank(p) == least]
+    if not known:
+        return rng.choice([p for p, _, _ in tied])
+    # A band, not the exact fastest: concurrent failovers/logins would otherwise all herd onto one IP.
+    cut = max(min(m for _, _, m in tied) * SPEED_BAND, FAST_ENOUGH_MS)
+    fast = [p for p, raw, _ in tied if raw is not None and raw <= min(cut, SLOW_MS)]
+    return rng.choice(fast or [p for p, _, m in tied if m <= cut])
 
 
 def _pick_answering(candidates: list[dict[str, Any]], data: dict[str, Any], aid: str,
                     rng: random.Random, *, like: dict[str, Any] | None, geo: Geo,
                     verify: Verify, checked: dict[str, bool], deactivated: frozenset[str],
                     probes: int | None = None, first_tier: int | None = None,
-                    avoid: AbstractSet[str] = frozenset()) -> dict[str, Any] | None:
+                    avoid: AbstractSet[str] = frozenset(), speed: Speed = lambda _p: None) -> dict[str, Any] | None:
     want_geo = _country(like, geo)
 
     for tier in _tiers(candidates, first_tier):
@@ -771,7 +787,7 @@ def _pick_answering(candidates: list[dict[str, Any]], data: dict[str, Any], aid:
                     left = [p for p in left if checked.get(p.get("label") or "")]
                 if not left or (spare and not any(_near(p, want_geo, geo) for p in left)):
                     break
-                pick = _pick_pool(left, data, aid, rng, like=like, geo=geo, deactivated=deactivated)
+                pick = _pick_pool(left, data, aid, rng, like=like, geo=geo, deactivated=deactivated, speed=speed)
                 label = pick.get("label") or ""
                 if label not in checked:
                     checked[label] = bool(verify(pick))
@@ -806,7 +822,7 @@ def _pool_entry_of(data: dict[str, Any], aid: str) -> dict[str, Any] | None:
 def assign_pool(account_id: str, *, bad: set[str], dead: set[str], due: set[str], geo: Geo, verify: Verify,
                 deactivated: frozenset[str], held: AbstractSet[str] = frozenset(),
                 hold: Callable[[str], bool] = lambda _label: False, braked: frozenset[str] = frozenset(),
-                avoid: AbstractSet[str] = frozenset(),
+                avoid: AbstractSet[str] = frozenset(), speed: Speed = lambda _p: None,
                 rng: random.Random | None = None) -> tuple[dict[str, Any], bool]:
     aid = str(account_id)
     rng = rng or random
@@ -821,7 +837,7 @@ def assign_pool(account_id: str, *, bad: set[str], dead: set[str], due: set[str]
     candidates = [p for p in pool if p.get("label") not in bad and p.get("label") != cur]
     checked: dict[str, bool] = {}
     pick = _pick_answering(candidates, data, aid, rng, avoid=avoid, like=current, geo=geo, verify=verify, checked=checked,
-                          deactivated=deactivated,
+                          deactivated=deactivated, speed=speed,
                           probes=ATTACH_PROBES, first_tier=_tier(current) if current else None)
     if pick is None:
         if current:
@@ -830,7 +846,7 @@ def assign_pool(account_id: str, *, bad: set[str], dead: set[str], due: set[str]
         alive = [p for p in pool if p.get("label") not in dead]
         usable = [p for p in alive if p.get("label") not in held]
         pick = _pick_pool(_tiers(untried or candidates or usable or alive or pool)[0], data, aid, rng,
-                          like=None, geo=geo, deactivated=deactivated)
+                          like=None, geo=geo, deactivated=deactivated, speed=speed)
     with _lock:
         data = _load_for_write()
         now = _pool_entry_of(data, aid)
@@ -845,7 +861,7 @@ def failover_pool(label: str, *, bad: set[str], geo: Geo, verify: Verify,
                   deactivated: frozenset[str], hold: Callable[[], bool] = lambda: False,
                   braked: frozenset[str] = frozenset(), avoid: AbstractSet[str] = frozenset(),
                   keep: Callable[[str, str], bool] = lambda _aid, _to: True,
-                  rng: random.Random | None = None) -> list[str] | None:
+                  speed: Speed = lambda _p: None, rng: random.Random | None = None) -> list[str] | None:
     rng = rng or random
     data = load()
     source = _by_label(data, label)
@@ -858,7 +874,7 @@ def failover_pool(label: str, *, bad: set[str], geo: Geo, verify: Verify,
     plan: dict[str, str] = {}
     for aid in movers:
         target = _pick_answering(healthy, data, aid, rng, avoid=avoid, like=source, geo=geo, verify=verify, checked=checked,
-                                deactivated=deactivated, first_tier=_tier(source))
+                                deactivated=deactivated, first_tier=_tier(source), speed=speed)
         if target is None:
             break
         plan[aid] = target["label"]
@@ -886,7 +902,7 @@ REBALANCE_PROBES = 2
 
 def rebalance_step(*, bad: set[str], due: set[str], geo: Geo, verify: Verify, deactivated: frozenset[str],
                    tiers: tuple[int, ...] = (0,), braked: frozenset[str] = frozenset(),
-                   avoid: AbstractSet[str] = frozenset(),
+                   avoid: AbstractSet[str] = frozenset(), speed: Speed = lambda _p: None,
                    rng: random.Random | None = None) -> tuple[str, str, str] | None:
     rng = rng or random
     data = load()
@@ -907,7 +923,7 @@ def rebalance_step(*, bad: set[str], due: set[str], geo: Geo, verify: Verify, de
         else:
             continue
         target = _pick_answering(idle, data, mover, rng, like=source, geo=geo, verify=verify, checked={},
-                                 deactivated=deactivated, probes=REBALANCE_PROBES)
+                                 deactivated=deactivated, probes=REBALANCE_PROBES, speed=speed)
         if target is None or not _near(target, want_geo, geo):
             continue
         src, dst = source["label"], target["label"]

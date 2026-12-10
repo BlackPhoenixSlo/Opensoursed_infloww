@@ -36,9 +36,12 @@ const TUNING_KNOB = { key: "tuning", type: "json", hint: "",
     style_variants: ["s1"], breather_variants: ["b1"], pace_on: true, read_wpm: 200,
     think_s: { simple: [0.2, 1], standard: [1, 3], complex: [3, 10], sensitive: [10, 30] },
     rate_pic: true, rate_after_exchanges: 2, rate_discount_pct: 60, rate_ask_line: "send a pic",
-    rate_discount_caption: "{pct}% off", rate_unclear_line: "clearer pls", bot_opener_pct: 50, gif_ladder: [0.7, 0.8, 0.9], gif_only_pct: 5, bot_opener_lines: ["im a bot", "rate it"], bot_rated_lines: ["rated already", "face too"], welcome_line: "hey bb" },
+    rate_discount_caption: "{pct}% off", rate_unclear_line: "clearer pls", bot_opener_pct: 50, gif_ladder: [0.7, 0.8, 0.9], gif_only_pct: 5, bot_opener_lines: ["im a bot", "rate it"], bot_rated_lines: ["rated already", "face too"], welcome_line: "hey bb",
+    early_close: true, early_close_lead: 2, early_tease_turns: 1,
+  haggle_tease_pct: 50, haggle_nudge_on: true, haggle_max_nudges: 2,
+    sell_on: true, sell_min: 2, sell_max: 7, sell_pct: 100, personal_caption_on: true },
   limits: { max_turns: [1, 60], reply_temperature: [0, 1.5], reply_max_chars: [100, 1000], history_tail: [1, 40],
-    read_wpm: [60, 1000], rate_after_exchanges: [1, 10], rate_discount_pct: [10, 90], bot_opener_pct: [0, 100], gif_only_pct: [0, 100], variants_max: 8, text_max: 300, think_max: 60, ladder_max: 5, kinds: ["simple", "standard", "complex", "sensitive"] } };
+    read_wpm: [60, 1000], rate_after_exchanges: [1, 10], rate_discount_pct: [10, 90], bot_opener_pct: [0, 100], gif_only_pct: [0, 100], early_close_lead: [1, 9], early_tease_turns: [0, 3], haggle_tease_pct: [0, 100], haggle_max_nudges: [1, 5], sell_min: [1, 10], sell_max: [1, 10], sell_pct: [0, 100], variants_max: 8, text_max: 300, think_max: 60, ladder_max: 5, kinds: ["simple", "standard", "complex", "sensitive"] } };
 const RULES_GRAPH = { mode: "welcome", versions: {}, edges: [],
   nodes: [{ id: "goal", title: "Pick the goal", group: "reply", summary: "", blocks: [],
     flags: [{ key: "questions", label: "Questions", default: null }] }] };
@@ -112,7 +115,8 @@ describe("Welcome chat", () => {
     const [path, body] = relayPost.mock.calls[0];
     expect(path).toBe("/admin/automation-rules");
     expect(body).toMatchObject({ account_id: ACC, kind: KIND, is_enabled: false, every_seconds: 60,
-      payload: { max_fan_messages: 9 } });
+      payload: { max_fan_messages: 9, closing_all_folders: true, closing_ppv_price_cents: 1000 } });
+    expect(screen.getByRole("switch", { name: "All folders" })).toBeChecked();
     expect(relayPatch).not.toHaveBeenCalled();
   });
 
@@ -293,6 +297,19 @@ describe("Welcome chat", () => {
       think_s: { simple: [0.2, 1], standard: [1, 3], complex: [3, 20], sensitive: [10, 30] } });
   });
 
+  it("settings: the Haggle block saves only the changed knobs; Reset drops one", async () => {
+    serve("Name: Mia", true, true);
+    renderWithProviders(<GetToKnowFansPage />, makeTestQueryClient());
+    fireEvent.click(await screen.findByRole("button", { name: "Show more settings" }));
+    fireEvent.change(screen.getByRole("spinbutton", { name: "Tease first %" }), { target: { value: "100" } });
+    fireEvent.click(screen.getByRole("checkbox", { name: "Nudges" }));
+    fireEvent.change(screen.getByRole("spinbutton", { name: "Max nudges" }), { target: { value: "4" } });
+    fireEvent.click(screen.getByRole("button", { name: "Reset Max nudges to default" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "Save" })[0]);
+    await waitFor(() => expect(relayPatch).toHaveBeenCalledTimes(1));
+    expect(relayPatch.mock.calls[0][1].payload.tuning).toEqual({ haggle_tease_pct: 100, haggle_nudge_on: false });
+  });
+
   it("settings: GIFs off + an emoji % save as tuning; the GIF % box greys out", async () => {
     serve("Name: Mia", true, true);
     renderWithProviders(<GetToKnowFansPage />, makeTestQueryClient());
@@ -305,7 +322,7 @@ describe("Welcome chat", () => {
     expect(relayPatch.mock.calls[0][1].payload.tuning).toEqual({ gifs_on: false, emoji_pct: 40 });
   });
 
-  it("offers: a row with two folders, bundle counts + price arms save on the rule; the results card shows per arm, offer and bundle", async () => {
+  it("folders: two chips, one exclusive nudity, All folders + Advanced bundle/prices save on the rule; the results card shows per arm, offer and bundle", async () => {
     serve("Name: Mia", true);
     const base = relayGet.getMockImplementation()!;
     relayGet.mockImplementation(async (path: string) => {
@@ -323,16 +340,21 @@ describe("Welcome chat", () => {
       return base(path);
     });
     renderWithProviders(<GetToKnowFansPage />, makeTestQueryClient());
-    fireEvent.click(await screen.findByRole("button", { name: "Add offer" }));
-    fireEvent.change(screen.getByRole("textbox", { name: "Offer 1 label" }), { target: { value: "feet" } });
-    const folder = screen.getByRole("combobox", { name: "Offer 1 folder" });
+    expect(await screen.findByRole("switch", { name: "All folders" })).not.toBeChecked();
+    expect(screen.queryByRole("textbox", { name: /label|Offer 1 caption/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /vault/i })).toBeNull();
+    const folder = screen.getByRole("combobox", { name: "Add a folder" });
     await within(folder).findByRole("option", { name: "Feet (12)" });
     expect(within(folder).getByRole("option", { name: "Ass (4)" })).toBeTruthy();
     fireEvent.change(folder, { target: { value: "vf:7" } });
     fireEvent.change(folder, { target: { value: "of:88" } });
-    const chips = screen.getByRole("list", { name: "Offer 1 folders" });
-    expect(within(chips).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Feet (12)×", "Ass (4)×"]);
+    const chips = screen.getByRole("list", { name: "Closing folders" });
+    expect(within(chips).getAllByRole("listitem").map((li) => li.textContent))
+      .toEqual(["Feetexclusive nudity×", "Assexclusive nudity×"]);
     expect(within(folder).queryByRole("option", { name: "Feet (12)" })).toBeNull();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Ass: exclusive nudity" }));
+    fireEvent.click(screen.getByRole("switch", { name: "All folders" }));
+    fireEvent.click(screen.getByText("Advanced"));
     expect(screen.getByRole("textbox", { name: "Closing PPV price arms" })).toHaveValue("95, 145");
     expect(screen.getByRole("spinbutton", { name: "Bundle photos" })).toHaveValue(25);
     fireEvent.change(screen.getByRole("spinbutton", { name: "Bundle videos" }), { target: { value: "5" } });
@@ -340,8 +362,9 @@ describe("Welcome chat", () => {
     fireEvent.click(screen.getAllByRole("button", { name: "Save" })[0]);
     await waitFor(() => expect(relayPatch).toHaveBeenCalledTimes(1));
     expect(relayPatch.mock.calls[0][1].payload).toMatchObject({
-      closing_offers: [{ label: "feet", refs: ["vf:7", "of:88"], caption: "" }], closing_prices: [95, 150],
-      bundle_photos: 25, bundle_videos: 5 });
+      closing_offers: [{ label: "Feet", refs: ["vf:7"], explicit: false }, { label: "Ass", refs: ["of:88"], explicit: true }],
+      closing_all_folders: true, closing_prices: [95, 150], bundle_photos: 25, bundle_videos: 5,
+      closing_ppv_price_cents: 1000 });
 
     const byOffer = await screen.findByRole("table", { name: "Results by offer" });
     expect(within(byOffer).getAllByRole("row").map((r) => r.textContent)).toEqual([
@@ -377,13 +400,33 @@ describe("Welcome chat", () => {
       "OpenerFans (n)Pics sentClosing boughtBuy rate$ per fan", "\"im a bot\" + rate43125%$5.00", "Normal reply2000%$0.00"]);
   });
 
-  it("offers: a row without a folder blocks Save with the reason", async () => {
+  it("legacy: a saved hand-picked set shows as the last fallback and Remove saves it empty", async () => {
     serve("Name: Mia", true);
+    const base = relayGet.getMockImplementation()!;
+    const media = Array.from({ length: 24 }, (_, n) => n + 1);
+    relayGet.mockImplementation(async (path: string) => path.startsWith("/admin/automation-rules")
+      ? { rules: [{ ...RULE, payload: { closing_ppv_media_ids: media } }] } : base(path));
     renderWithProviders(<GetToKnowFansPage />, makeTestQueryClient());
-    fireEvent.click(await screen.findByRole("button", { name: "Add offer" }));
-    fireEvent.change(screen.getByRole("textbox", { name: "Offer 1 label" }), { target: { value: "feet" } });
-    expect(await screen.findByText("Offer 1: pick a folder.")).toBeTruthy();
-    expect(screen.getAllByRole("button", { name: "Save" })[0]).toBeDisabled();
+    expect(await screen.findByTestId("legacy-set")).toHaveTextContent("old hand-picked set (24) = last fallback · Remove");
+    fireEvent.click(screen.getByRole("button", { name: "Remove old hand-picked set" }));
+    expect(screen.queryByTestId("legacy-set")).toBeNull();
+    fireEvent.click(screen.getAllByRole("button", { name: "Save" })[0]);
+    await waitFor(() => expect(relayPatch).toHaveBeenCalledTimes(1));
+    expect(relayPatch.mock.calls[0][1].payload).toMatchObject({ closing_ppv_media_ids: [], closing_all_folders: false });
+  });
+
+  it("saved offers sharing a folder each keep their own chip through removes", async () => {
+    serve("Name: Mia", true);
+    const base = relayGet.getMockImplementation()!;
+    const closing_offers = [{ label: "a", refs: ["vf:7"] }, { label: "b", refs: ["vf:7"] }, { label: "c", refs: ["of:9"] }];
+    relayGet.mockImplementation(async (path: string) => path.startsWith("/admin/automation-rules")
+      ? { rules: [{ ...RULE, payload: { closing_offers } }] } : base(path));
+    renderWithProviders(<GetToKnowFansPage />, makeTestQueryClient());
+    const labels = () => screen.getAllByTestId("offer-chip").map((li) => li.textContent);
+    fireEvent.click(await screen.findByRole("button", { name: "Remove a" }));
+    expect(labels()).toEqual(["bexclusive nudity×", "cexclusive nudity×"]);
+    fireEvent.click(screen.getByRole("button", { name: "Remove b" }));
+    expect(labels()).toEqual(["cexclusive nudity×"]);
   });
 
   it("Test chat shows each reply's timing split under it", async () => {

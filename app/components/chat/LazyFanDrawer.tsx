@@ -2,12 +2,11 @@
 
 import { useEffect, useState, type ComponentProps } from "react";
 
-import { lazyModule, useLazyModule } from "@/lib/lazyModule";
+import { useLazyModule } from "@/lib/lazyModule";
 import { MP, PINNED_INSIGHTS } from "@/lib/messagesPro";
 import { cn } from "@/lib/utils";
+import { fanDrawerMod } from "./chatChunks";
 import type { FanDrawer } from "./FanDrawer";
-
-const fanDrawerMod = lazyModule(() => import("./FanDrawer"));
 
 export function LazyFanDrawer(props: ComponentProps<typeof FanDrawer>) {
   const { pinned } = props;

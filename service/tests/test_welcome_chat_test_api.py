@@ -13,7 +13,7 @@ import time  # noqa: E402
 from datetime import datetime, timedelta
 from random import Random  # noqa: E402
 from types import SimpleNamespace  # noqa: E402
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from sqlalchemy import delete, func, select, text  # noqa: E402
 
@@ -26,7 +26,7 @@ import permissions  # noqa: E402
 import welcome_chat_test_api as api  # noqa: E402
 from automations import _info_jev as ij  # noqa: E402
 from automations import cat_stickers  # noqa: E402
-from automations import pic_rating, wcfi_bot, wcfi_settings  # noqa: E402
+from automations import pic_rating, wcfi_bot, wcfi_rate, wcfi_settings  # noqa: E402
 from automations import welcome_chatter_for_info as wc  # noqa: E402
 from db.engine import get_session  # noqa: E402
 from db.models import AccountAiConfig, AutomationRule, AutomationRun  # noqa: E402
@@ -219,12 +219,13 @@ def case_cutoff_closes_with_the_ppv():
     got = r.json()
     assert got["done"] is True and got["reason"] == "cutoff", got
     assert got["closing_ppv"] == {"text": "a lil gift 😘", "price_cents": 1500, "media_ids": [11, 12],
-                                  "offer": None, "why": "", "bundle": None}, got
+                                  "offer": None, "why": "no offers: standard", "bundle": None}, got
     assert llm.calls == [], llm.calls
 
 
 def case_cutoff_shows_the_offer_and_price_the_close_would_pick():
     from unittest.mock import patch
+    from automations import wcfi_bundle as wb
     from automations import wcfi_offers as wo
     _rule({**PPV, "closing_offers": [{"label": "feet", "ref": "vf:7", "caption": "feet for u"}],
            "closing_prices": [95, 145], "bundle_photos": 0, "bundle_videos": 0})
@@ -235,13 +236,16 @@ def case_cutoff_shows_the_offer_and_price_the_close_would_pick():
     async def no_dupes(_aid):
         return []
 
+    async def items(_aid, ids, _tiers=wb.TEASE_TIERS, _drops=None):
+        return {m: wb.Tease("photo", "") for m in ids}
+
     async def pick(thread, facts, labels, aid, *, timeout_s):
         assert labels == ["feet"] and thread[-1] == {"from": "fan", "text": "pretty good thanks"}, (labels, thread)
         return 0, "offer_1", 0.8
     msgs = [("in", "hey there"), ("out", "hii"), ("in", "how are you doing"), ("out", "good u?"),
             ("in", "pretty good thanks")]
     with patch.object(wo, "folder_media", folder), patch.object(wo, "dupe_groups", no_dupes), \
-            patch.object(ij, "pick_offer", pick):
+            patch.object(wb, "tease_items", items), patch.object(ij, "pick_offer", pick):
         r, _ = _post(_body(msgs))
     assert r.status_code == 200, r.text
     ppv = r.json()["closing_ppv"]
@@ -264,7 +268,7 @@ def case_cutoff_shows_the_bundle_counts_and_caption():
     async def no_dupes(_aid):
         return []
 
-    async def items(_aid, ids):
+    async def items(_aid, ids, _tiers=wb.TEASE_TIERS, _drops=None):
         return {m: wb.Tease("video" if m >= 300 else "photo", f"look {m}") for m in ids}
 
     async def pick(thread, facts, labels, aid, *, timeout_s):
@@ -281,15 +285,26 @@ def case_cutoff_shows_the_bundle_counts_and_caption():
     assert set(range(100, 110)) <= set(ppv["media_ids"]) and {300, 301} <= set(ppv["media_ids"]), ppv
     assert ppv["price_cents"] == wo.price_arm([9500, 14500], fan_id), ppv
     assert ppv["text"] == wb.render("feet for u", 12, 2, list(wb.FALLBACK_LINES)), ppv
-    assert ppv["why"].startswith("Jev feet (0.90), bundle 12 pics + 2 vids, caption template"), ppv
+    assert ppv["why"].startswith("Jev feet (0.90), lead: 17 fit of 17, bundle 12 pics + 2 vids, caption template"), ppv
     assert [c["purpose"] for c in llm.calls] == [wb.PURPOSE], llm.calls
 
 
 def case_results_route_is_owner_scoped():
     r = OWNER_A.get(f"/admin/welcome-chatter/results?account_id={A}")
     assert r.status_code == 200 and r.json() == {"sent": 0, "bought": 0, "arms": [], "price_arms": [], "offers": [], "bundles": [],
-                                             "opener_arms": []}, r.text
+                                             "sell_arms": [], "opener_arms": []}, r.text
     assert OWNER_A.get(f"/admin/welcome-chatter/results?account_id={B}").status_code == 403
+
+
+def case_close_blocks_a_minor_before_the_caption():
+    _rule(PPV)
+    adult = [("in", "hey there"), ("out", "hii"), ("in", "how are you doing"), ("out", "good u?"),
+             ("in", "pretty good thanks")]
+    for msgs, state in ((adult, {"his_age": "17"}), ([*adult[:-1], ("in", "im 17 lol")], {})):
+        r, llm = _post(_body(msgs, fan_state=state))
+        got = r.json()
+        assert r.status_code == 200 and got["done"] is True and got["reason"] == "flagged", got
+        assert got["closing_ppv"] is None and llm.calls == [], got
 
 
 def case_cutoff_without_ppv_ends_plainly():
@@ -313,6 +328,18 @@ def case_gathered_closes():
     assert got["closing_ppv"]["media_ids"] == [11, 12], got
     assert got["facts"]["recent_events"] == "new job" and got["facts"]["likes_ass"] is True, got["facts"]
     assert all(c["purpose"] == api.PURPOSE for c in llm.calls), llm.calls
+
+
+def case_unreal_name_stays_out_of_the_caption_like_live():
+    _rule({**PPV, "max_fan_messages": 50}, enabled=True)
+    full = {"real_name": "Mike", "is_name_real": False, "his_age": "31", "home_country": "USA",
+            "home_city": "Austin", "occupation": "chef", "hobbies": "golf",
+            "recent_events": json.dumps(["new job"]), "likes_ass": True}
+    r, _ = _post(_body([("in", "yeah thats me")], fan_state=full))
+    got = r.json()
+    assert r.status_code == 200 and got["reason"] == "gathered", got
+    assert "austin" in got["closing_ppv"]["text"] and "mike" not in got["closing_ppv"]["text"], got["closing_ppv"]
+    assert got["fan_state"]["is_name_real"] is False, got["fan_state"]
 
 
 def case_no_rule_uses_defaults():
@@ -792,7 +819,7 @@ def case_rules_route_renders_effective_settings():
     assert reply_sys.index("his hobbies") < reply_sys.index("his real name"), reply_sys
     assert "ZZBREATHE" in str(nodes["goal"]["blocks"]), nodes["goal"]
     assert any(f["key"] == "reply_temperature" and "0.5" in f["label"] for f in nodes["reply"]["flags"])
-    assert {f["key"] for f in nodes["done"]["flags"]} == {"max_fan_messages", "max_turns"}
+    assert {f["key"] for f in nodes["done"]["flags"]} == {"max_fan_messages", "max_turns", "early_close"}
     assert {f["key"] for f in nodes["rate"]["flags"]} == {"rate_pic", "rate_after_exchanges", "rate_discount_pct"}
     assert pic_rating.RATE_PIC["criteria"]["unclear"] in str(nodes["rate"]["blocks"])
     assert ("closing", "rate") in edges
@@ -800,6 +827,7 @@ def case_rules_route_renders_effective_settings():
     assert {f["key"] for f in nodes["bot_opener"]["flags"]} == {"bot_opener_pct", "bot_opener_lines",
                                                                  "bot_rated_lines"}
     assert "hahahah im a bot" in str(nodes["bot_opener"]["blocks"]), nodes["bot_opener"]
+    assert wcfi_settings.DISCOUNT_ASK_LINES[-1] in str(nodes["bot_opener"]["blocks"]), nodes["bot_opener"]
     assert got["settings"]["reply_temperature"] == 0.5, got["settings"]
     assert OWNER_A.get(f"/admin/welcome-chatter/rules?account_id={B}").status_code == 403
 
@@ -808,6 +836,7 @@ RATING = "omg ok wow 😳\nthat's honestly so nice\nlove how thick it looks\n9/1
 MSGS5 = [("in", "hey there"), ("out", "hii"), ("in", "how are you doing"), ("out", "good u?"),
          ("in", "pretty good thanks")]
 STEP = {"close_n": 5, "price_cents": 1500, "media_ids": [11, 12]}
+HAGGLE0 = {"ask_trigger": None, "haggle_arm": None, "nudges": 0, "shown": False}
 FIELDS = {"length_band": "unclear", "girth": "thick", "circumcised": "cut", "state": "hard", "balls": "shaved",
           "pubes": "trimmed", "photo_quality": "clear", "stands_out": ["veins"]}
 
@@ -864,7 +893,8 @@ def case_rate_close_keeps_the_chat_going():
     got = r.json()
     assert r.status_code == 200 and got["done"] is False and got["parts"] == [], got
     assert got["closing_ppv"]["price_cents"] == 1500 and llm.calls == [], got
-    assert got["fan_state"]["rate"] == {**STEP, "asked_n": None, "reasked": False}, got["fan_state"]
+    want = {**STEP, "asked_n": None, "reasked": False, "discounts": 0, "quoted_cents": 0, "teased": None, **HAGGLE0}
+    assert got["fan_state"]["rate"] == want, got["fan_state"]
     assert got["rate"]["step"] == "chat" and got["rate"]["after"] == 2, got["rate"]
 
 
@@ -890,7 +920,8 @@ def case_rate_chat_then_ask_then_no_pic():
         r, llm = _post(_step(msgs, STEP))
     got = r.json()
     assert got["parts"] == ["send me a pic of ur dick and ill rate it 😏"], got
-    assert llm.calls == [] and got["fan_state"]["rate"] == {**STEP, "asked_n": 9, "reasked": False}, got
+    assert llm.calls == [] and got["fan_state"]["rate"] == {**STEP, "asked_n": 9, "reasked": False, "discounts": 0,
+                                                             "quoted_cents": 0, "teased": None, **HAGGLE0}, got
     assert got["rate"]["asked"] is True and got["rate"]["turns"] == 0, got["rate"]
     assert got["typing_s"] == [0.0] and "turn" not in got, got
     msgs += [("out", got["parts"][0]), ("in", "haha no"), ("out", "aw"), ("in", "nah")]
@@ -900,6 +931,118 @@ def case_rate_chat_then_ask_then_no_pic():
     assert got["done"] is True and got["reason"] == "no_pic" and got["closing_ppv"] is None, got
 
 
+def case_rate_haggle_gets_the_live_offer_lines():
+    _rule(PPV)
+    msgs = [*MSGS5, ("out", "a lil gift 😘"), ("in", "gimme for 3$")]
+    with _Rate():
+        r, llm = _post(_step(msgs, STEP))
+    got = r.json()
+    assert got["parts"] == ["3$ no 😂", "but send me a pic of ur dick, if i like it u get 60% off 😏"], got
+    assert llm.calls == [] and got["fan_state"]["rate"]["asked_n"] == 7 and got["rate"]["step"] == "offer", got
+    with _Rate():
+        r, _ = _post(_step([*MSGS5, ("out", "gift"), ("in", "im 15 cheaper?")], STEP))
+    assert r.json()["reason"] == "flagged", r.text
+    with _Rate():
+        r, _ = _post(_step([("in", "im 17"), *MSGS5[1:], ("out", "gift"), ("in", "gimme for 3$")], STEP))
+    assert r.json()["reason"] == "flagged", r.text
+
+
+def case_rate_tease_arm_runs_the_live_tease_then_the_earned_offer():
+    _rule(PPV)
+    msgs = [*MSGS5, ("out", "a lil gift 😘"), ("in", "gimme for 3$")]
+    tune = {"haggle_tease_pct": 100}
+    with _Rate():
+        r, llm = _post(_step(msgs, STEP, tuning=tune), FakeLLM(reply="haha 3$?? no way babe"))
+    got = r.json()
+    assert r.status_code == 200 and got["rate"]["step"] == "tease" and got["parts"], r.text
+    assert got["fan_state"]["rate"]["teased"] == "haggle" and got["fan_state"]["rate"]["asked_n"] is None, got
+    assert any(wcfi_rate.HAGGLE_TEASE in sys for sys in llm.writer_systems()), llm.writer_systems()
+    rs = got["fan_state"]["rate"]
+    with _Rate():
+        r, llm = _post(_step([*msgs, ("out", got["parts"][0]), ("in", "lol ok")], rs, tuning=tune))
+    got = r.json()
+    assert got["parts"] == ["ok u want that discount? 😏", "send me a pic of ur dick, if i like it u get 60% off"], got
+    assert got["rate"]["step"] == "offer" and got["fan_state"]["rate"]["asked_n"] == 9, got
+    real = llm_client.cap_state
+
+    async def capped(*_a, **_k):
+        return {"capped": True}
+    llm_client.cap_state = capped
+    try:
+        with _Rate():
+            r, llm = _post(_step(msgs, STEP, tuning=tune))
+    finally:
+        llm_client.cap_state = real
+    got = r.json()
+    assert got["parts"] == ["3$ no 😂 u have to earn a discount"] and llm.calls == [], r.text
+    assert got["fan_state"]["rate"]["teased"] == "haggle", got
+
+
+class _DownWriter(FakeLLM):
+    def __init__(self, exc: Exception):
+        super().__init__()
+        self.exc = exc
+
+    async def __call__(self, **kw):
+        if not kw.get("response_format"):
+            self.calls.append(kw)
+            raise self.exc
+        return await super().__call__(**kw)
+
+
+def case_rate_tease_arm_gates_the_fresh_age_and_falls_back_like_live():
+    _rule(PPV)
+    tune = {"haggle_tease_pct": 100}
+    head = [*MSGS5, ("out", "a lil gift 😘")]
+    with _Rate():
+        r, llm = _post(_step([*head, ("in", "born in 09 lol gimme for 3$")], STEP, tuning=tune),
+                       FakeLLM(extract={"his_age": "17"}))
+    assert r.json()["reason"] == "flagged" and llm.writer_systems() == [], r.text
+    with _Rate():
+        r, llm = _post(_step([*head, ("in", "I'm seventeen gimme for 3$")], STEP, tuning=tune))
+    assert r.json()["reason"] == "flagged" and llm.calls == [], r.text
+    for exc in (RuntimeError("down"), LLMCapExceeded(A, 100, 101)):
+        with _Rate():
+            r, _ = _post(_step([*head, ("in", "gimme for 3$")], STEP, tuning=tune), _DownWriter(exc))
+        got = r.json()
+        assert r.status_code == 200 and got["parts"] == ["3$ no 😂 u have to earn a discount"], (exc, r.text)
+        assert got["fan_state"]["rate"]["teased"] == "haggle" and got["rate"]["step"] == "tease", got
+
+
+def case_rate_content_ask_gets_the_live_offer_lines_and_trigger():
+    _rule(PPV)
+    with _Rate():
+        r, llm = _post(_step([*MSGS5, ("out", "a lil gift 😘"), ("in", "send me more")], STEP))
+    got = r.json()
+    assert got["parts"] == ["u want more? 😏", "send me a pic of ur dick, if i like it u get 60% off 😏"], got
+    assert llm.calls == [] and got["rate"]["step"] == "offer" and got["rate"]["trigger"] == "content", got
+    with _Rate():
+        r, _ = _post(_step([*MSGS5, ("out", "a lil gift 😘"), ("in", "gimme for 3$")], STEP))
+    assert r.json()["rate"]["trigger"] == "haggle", r.text
+
+
+def case_rate_offer_quote_caps_the_first_discount_like_live():
+    _rule(PPV)
+    msgs = [*MSGS5, ("out", "a lil gift 😘"), ("in", "gimme for 3$")]
+    with _Rate():
+        r, _ = _post(_step(msgs, STEP))
+    rs = r.json()["fan_state"]["rate"]
+    assert rs["quoted_cents"] == 600, rs
+    _rule({**PPV, "rate_discount_pct": 20})
+    with _Rate("big"):
+        r, _ = _post(_step([*msgs, ("out", "3$ no 😂"), ("in", "here u go")], rs, photo=_jpeg()),
+                     FakeLLM(reply=RATING))
+    disc = r.json()["rate"]["discount_ppv"]
+    assert (disc["price_cents"], disc["pct"]) == (600, 60), disc
+
+
+def case_capped_rate_offer_still_sends_like_live():
+    _rule(PPV)
+    with _Rate():
+        r, llm = _post(_step([*MSGS5, ("out", "a lil gift 😘"), ("in", "send me more")], STEP), FakeLLM(cap=True))
+    assert r.status_code == 200 and r.json()["parts"][0] == "u want more? 😏" and llm.calls == [], r.text
+
+
 def case_rate_pic_before_ask_rates_and_discounts():
     _rule(PPV)
     msgs = [*MSGS5, ("out", "a lil gift 😘"), ("in", "here u go")]
@@ -907,7 +1050,8 @@ def case_rate_pic_before_ask_rates_and_discounts():
         r, llm = _post(_step(msgs, STEP, photo=_jpeg()), FakeLLM(reply=RATING))
     got = r.json()
     assert r.status_code == 200, r.text
-    assert got["done"] is True and got["reason"] == "rated", got
+    assert got["done"] is False and got["rate"]["step"] == "rated", got
+    assert got["fan_state"]["rate"]["discounts"] == 1, got["fan_state"]
     assert len(got["parts"]) == 1 and got["parts"][0].count("\n") >= 2, got["parts"]
     assert got["rate"]["bucket"] == "big" and "penis" in got["rate"]["desc"], got["rate"]
     assert got["rate"]["discount_ppv"] == {"text": "ok u get 60% off cause i like ur dick 😈", "price_cents": 600,
@@ -921,7 +1065,7 @@ def case_rate_photo_reader_gets_all_words_in_the_fan_turn():
     messages = [*MSGS5, ("out", "gift"), ("in", "first words"), ("in", "photo caption")]
     with _Rate("big") as fake:
         r, _ = _post(_step(messages, STEP, photo=_jpeg()), FakeLLM(reply=RATING))
-    assert r.json()["reason"] == "rated", r.text
+    assert r.json()["rate"]["step"] == "rated", r.text
     assert fake.judged[0][1] == "first words\nphoto caption", fake.judged
 
 
@@ -972,7 +1116,8 @@ def case_rate_unclear_asks_once_then_chats_on():
         r, llm = _post(_step(msgs, STEP, photo=_jpeg()))
     got = r.json()
     assert got["done"] is False and got["parts"] == [wcfi_settings.RATE_UNCLEAR_LINE] and llm.calls == [], got
-    assert got["fan_state"]["rate"] == {**STEP, "asked_n": 7, "reasked": True}, got["fan_state"]
+    assert got["fan_state"]["rate"] == {**STEP, "asked_n": 7, "reasked": True, "discounts": 0, "quoted_cents": 0,
+                                        "teased": None, **HAGGLE0, "shown": True}, got["fan_state"]
     assert got["rate"]["step"] == "reask" and got["rate"]["bucket"] == "unclear", got["rate"]
     msgs += [("out", got["parts"][0]), ("in", "better?")]
     with _Rate("unclear"):
@@ -987,7 +1132,7 @@ def case_rate_unclear_top_with_a_penis_in_the_read_is_rated():
     with _Rate("unclear", probs=probs, fields=soft):
         r, _ = _post(_step([*MSGS5, ("out", "gift"), ("in", "rate it")], STEP, photo=_jpeg()), FakeLLM(reply=RATING))
     got = r.json()
-    assert got["reason"] == "rated" and wcfi_settings.RATE_UNCLEAR_LINE not in got["parts"], got
+    assert got["rate"]["step"] == "rated" and wcfi_settings.RATE_UNCLEAR_LINE not in got["parts"], got
     assert got["rate"]["bucket"] == "cute" and got["rate"]["score"] == 8 and got["rate"]["probs"] == probs, got
     with _Rate("unclear", probs=probs, fields=pic_rating.blank_fields()):
         got = _post(_step([*MSGS5, ("out", "gift"), ("in", "rate it")], STEP, photo=_jpeg()))[0].json()
@@ -1005,7 +1150,7 @@ def case_rated_fan_with_an_unclear_pic_is_never_reasked():
         assert (got.get("rate") or {}).get("step") != "reask" and not got["fan_state"]["rate"].get("reasked"), got
 
 
-BOT_NEW = {"rated_ask": False, "face_reasked": False, "done": False}
+BOT_NEW = {"rated_ask": False, "face_reasked": False, "done": False, "discount_ask": False}
 
 
 def case_bot_unclear_asks_once_for_a_clearer_pic():
@@ -1351,6 +1496,268 @@ def case_photo_without_a_fan_turn_cannot_call_a_model():
     with _Rate("big") as fake:
         r, llm = _post(_step([], STEP, photo=_jpeg()))
     assert r.status_code == 422 and not llm.calls and not fake.judged, r.text
+
+
+DISC = {"text": "ok u get 60% off cause i like ur dick 😈", "price_cents": 600, "media_ids": [11, 12], "pct": 60}
+DISCOUNT_LINES = [x.replace("{pct}", "60") for x in wcfi_settings.DISCOUNT_ASK_LINES]
+
+
+def _discounted():
+    _rule({**PPV, "max_fan_messages": 10})
+    msgs = [*MSGS5, ("out", "a lil gift 😘"), ("in", "here u go")]
+    with _Rate("big"):
+        got = _post(_step(msgs, STEP, photo=_jpeg()), FakeLLM(reply=RATING))[0].json()
+    assert got["done"] is False and got["parts"] == [RATING] and got["rate"]["discount_ppv"] == DISC, got
+    return [*msgs, ("out", RATING), ("out", DISC["text"])], got["fan_state"]
+
+
+def case_discounted_fan_saying_anything_else_gets_silence_and_stays_eligible():
+    msgs, st = _discounted()
+    msgs = [*msgs, ("in", "thanks babe")]
+    with _Rate():
+        r, llm = _post(_body(msgs, fan_state=st))
+    got = r.json()
+    assert got["done"] is False and got["parts"] == [] and llm.calls == [], got
+    msgs = [*msgs, ("in", "any cheaper?")]
+    with _Rate():
+        got = _post(_body(msgs, fan_state=got["fan_state"]))[0].json()
+    assert got["done"] is False and got["parts"] == DISCOUNT_LINES and got["bot"]["step"] == "rated_ask", got
+
+
+def case_discounted_fan_photo_with_a_cheaper_ask_is_screened_first():
+    msgs, st = _discounted()
+    msgs = [*msgs, ("in", "can I get it cheaper")]
+    with _Rate("big", face={**FACE, "looks_adult": "unsure"}) as fake:
+        r, llm = _post({**_body(msgs, fan_state=st), "photo": _jpeg()}, FakeLLM(reply=RATING))
+    got = r.json()
+    assert fake.described and got["done"] is True and got["reason"] == "flagged" and got["parts"] == [], got
+    assert llm.calls == [] and got["fan_state"]["bot"] is None, got
+    assert [r["at"] for r in got["fan_state"]["ratings"]] == [r["at"] for r in st["ratings"]], got["fan_state"]
+    assert got["rate"]["desc"] is None and got["rate"]["json"] is None, got["rate"]
+    with _Rate("big") as fake:
+        got = _post({**_body(msgs, fan_state=st), "photo": _jpeg()}, FakeLLM(reply=RATING))[0].json()
+    assert fake.described and got["done"] is False and got["parts"] == [RATING], got
+    assert got["fan_state"]["bot"] is None and not got["rate"].get("discount_ppv"), got
+    assert got["fan_state"]["rate"]["discounts"] == 1, got["fan_state"]
+
+
+def case_age_unread_pic_returns_no_judge_details():
+    _rule({**PPV, "max_fan_messages": 10})
+    unread = {"face_visible": "no", "face_and_dick_same_photo": "no", "looks_adult": "maybe"}
+    with _Rate("big", face=unread) as fake:
+        got = _post(_step([*MSGS5, ("out", "gift"), ("in", "here")], STEP, photo=_jpeg()))[0].json()
+    assert fake.described and not fake.judged and got["parts"] == [REPLY], got
+    assert got["rate"]["bucket"] == pic_rating.AGE_UNREAD and got["rate"]["desc"] is None and got["rate"]["json"] is None and got["rate"]["fields"] is None, got["rate"]
+    assert got["fan_state"]["ratings"] == [], got["fan_state"]
+
+
+def case_bought_fan_gets_no_second_discount_ppv():
+    msgs, st = _discounted()
+    msgs = [*msgs, ("in", "any cheaper?")]
+    with _Rate():
+        st = _post(_body(msgs, fan_state=st))[0].json()["fan_state"]
+    msgs = [*msgs, *(("out", x) for x in DISCOUNT_LINES), ("in", "both")]
+    with _Rate("big", face=FACE):
+        got = _post({**_body(msgs, fan_state=st), "photo": _jpeg(), "bought": True}, FakeLLM(reply=RATING))[0].json()
+    assert got["parts"] == [RATING] and got["bot"]["step"] == "rerated", got
+    assert not got["bot"].get("discount_ppv") and got["fan_state"]["rate"]["discounts"] == 1, got
+
+
+def case_discounted_fan_asking_cheaper_gets_the_package_ask_then_one_second_discount():
+    msgs, st = _discounted()
+    msgs = [*msgs, ("in", "can i get it for 3$")]
+    with _Rate():
+        r, llm = _post(_body(msgs, fan_state=st))
+    got = r.json()
+    assert got["done"] is False and got["parts"] == DISCOUNT_LINES, got
+    assert all(c.get("response_format") for c in llm.calls), llm.calls
+    assert got["bot"]["step"] == "rated_ask" and got["fan_state"]["bot"]["discount_ask"] is True, got
+    st = got["fan_state"]
+    msgs = [*msgs, *(("out", x) for x in DISCOUNT_LINES), ("in", "whole package")]
+    with _Rate("big", face=FACE):
+        got = _post({**_body(msgs, fan_state=st), "photo": _jpeg()}, FakeLLM(reply=RATING))[0].json()
+    assert got["done"] is False and got["parts"] == [RATING], got
+    assert got["bot"]["step"] == "rerated" and got["bot"]["kind"] == "package", got["bot"]
+    assert got["bot"]["discount_ppv"] == DISC and got["bot"]["json"]["discount_due"] is True, got["bot"]
+    assert got["fan_state"]["rate"]["discounts"] == 2, got["fan_state"]
+    st = got["fan_state"]
+    msgs = [*msgs, ("out", RATING), ("out", DISC["text"]), ("in", "can i get it for 2$")]
+    with _Rate("big", face=FACE):
+        got = _post(_body(msgs, fan_state=st))[0].json()
+    assert got["parts"] == [REPLY] and not (got["bot"] or {}).get("discount_ppv"), got
+    assert not (got["rate"] or {}).get("discount_ppv") and got["fan_state"]["rate"]["discounts"] == 2, got
+    with _Rate("big", face=FACE):
+        got = _post({**_body([*msgs, ("out", REPLY), ("in", "another")], fan_state=got["fan_state"]),
+                     "photo": _jpeg()}, FakeLLM(reply=RATING))[0].json()
+    assert got["parts"] == [RATING] and not got["bot"].get("discount_ppv"), got
+
+
+def case_discounted_fan_asking_if_bot_gets_the_rated_lines_and_the_second_discount():
+    msgs, st = _discounted()
+    msgs = [*msgs, ("in", "wait r u a bot")]
+    with _Rate():
+        got = _post(_body(msgs, fan_state=st))[0].json()
+    assert got["parts"] == RATED_LINES and got["fan_state"]["bot"]["discount_ask"] is False, got
+    msgs = [*msgs, *(("out", x) for x in RATED_LINES), ("in", "both")]
+    with _Rate("big", face=FACE):
+        got = _post({**_body(msgs, fan_state=got["fan_state"]), "photo": _jpeg()}, FakeLLM(reply=RATING))[0].json()
+    assert got["bot"]["discount_ppv"] == DISC and got["fan_state"]["rate"]["discounts"] == 2, got
+
+
+def case_second_discount_gate_is_the_live_predicate_not_the_debug_dump():
+    msgs, st = _discounted()
+    msgs = [*msgs, ("in", "any cheaper?")]
+    with _Rate():
+        st = _post(_body(msgs, fan_state=st))[0].json()["fan_state"]
+    msgs = [*msgs, *(("out", x) for x in DISCOUNT_LINES), ("in", "both")]
+    pic_turn = api._pic_turn
+
+    async def no_dump_due(*a, **kw):
+        got = await pic_turn(*a, **kw)
+        (got[2]["json"] or {}).pop("discount_due", None)
+        return got
+
+    for live, want in ((wcfi_bot.second_discount_due, DISC), (lambda f: False, None)):
+        with _Rate("big", face=FACE), patch.object(api, "_pic_turn", no_dump_due), \
+                patch.object(wcfi_bot, "second_discount_due", live):
+            got = _post({**_body(msgs, fan_state=st), "photo": _jpeg()}, FakeLLM(reply=RATING))[0].json()
+        assert got["bot"]["step"] == "rerated" and got["bot"].get("discount_ppv") == want, got["bot"]
+
+
+def case_discount_ask_face_only_reasks_with_the_discount_line():
+    msgs, st = _discounted()
+    msgs = [*msgs, ("in", "any cheaper?")]
+    with _Rate():
+        got = _post(_body(msgs, fan_state=st))[0].json()
+    assert got["parts"] == DISCOUNT_LINES, got
+    msgs = [*msgs, *(("out", x) for x in DISCOUNT_LINES), ("in", "my face")]
+    with _Rate("not_dick_pic", face={**FACE, "face_and_dick_same_photo": "no"}):
+        got = _post({**_body(msgs, fan_state=got["fan_state"]), "photo": _jpeg()})[0].json()
+    assert got["parts"] == [REPLY, DISCOUNT_LINES[-1]] and got["bot"]["step"] == "face_reask", got
+    assert not got["bot"].get("discount_ppv"), got
+
+
+def case_discount_ask_package_pic_that_may_show_a_minor_flags_and_returns_no_judge_details():
+    msgs, st = _discounted()
+    msgs = [*msgs, ("in", "can u do it cheaper")]
+    with _Rate():
+        got = _post(_body(msgs, fan_state=st))[0].json()
+    ratings = got["fan_state"]["ratings"]
+    msgs = [*msgs, *(("out", x) for x in DISCOUNT_LINES), ("in", "both")]
+    with _Rate("big", face={**FACE, "looks_adult": "unsure"}):
+        r, llm = _post({**_body(msgs, fan_state=got["fan_state"]), "photo": _jpeg()})
+    got = r.json()
+    assert got["done"] is True and got["reason"] == "flagged" and got["parts"] == [] and llm.calls == [], got
+    assert got["bot"]["step"] == "flagged" and "discount_ppv" not in got["bot"], got["bot"]
+    assert all(got["bot"][k] is None for k in ("bucket", "desc", "fields", "probs", "score", "json")), got["bot"]
+    assert got["fan_state"]["ratings"] == ratings, got
+    with _Rate("big", desc="a photo of a child"):
+        got = _post(_step([*MSGS5, ("out", "gift"), ("in", "here")], STEP, photo=_jpeg()))[0].json()
+    assert got["reason"] == "flagged" and got["rate"]["json"] is None and got["rate"]["desc"] is None, got
+
+
+def _early_msgs(ask: str = "send me a pic", early: str = "just chilling") -> list[tuple[str, str]]:
+    msgs: list[tuple[str, str]] = []
+    for i in range(7):
+        msgs += [("out", f"hey {i}"), ("in", f"{early} {i}" if i == 2 else f"just chilling {i}")]
+    return [*msgs, ("out", "nice"), ("in", ask)]
+
+
+def _early_post(body: dict, llm: FakeLLM | None = None):
+    with patch.object(wc, "_ask_jev", AsyncMock(return_value=None)):
+        return _post(body, llm)
+
+
+def _teased() -> tuple[list[tuple[str, str]], dict]:
+    msgs = _early_msgs()
+    got = _early_post(_body(msgs), FakeLLM(reply="mm patience im making u something"))[0].json()
+    return [*msgs, *(("out", p) for p in got["parts"]), ("in", "come on")], got["fan_state"]
+
+
+def case_early_ask_teases_then_closes_like_live():
+    from automations import wcfi_early
+    _rule({**PPV, "max_fan_messages": 10})
+    msgs = _early_msgs()
+    r, llm = _early_post(_body(msgs), FakeLLM(reply="mm patience im making u something"))
+    got = r.json()
+    assert r.status_code == 200 and got["done"] is False and got["parts"], got
+    assert got["early"] == {"step": "tease", "asked_n": 8} and got["fan_msg_n"] == 8, got
+    assert got["fan_state"]["early"] == {"asked_n": 8, "teased_n": 1}, got["fan_state"]
+    assert wcfi_early.TEASE in _prompt(llm) and not got.get("closing_ppv"), got
+    msgs = [*msgs, *(("out", p) for p in got["parts"]), ("in", "come on")]
+    r, llm = _early_post(_body(msgs, fan_state=got["fan_state"]))
+    got = r.json()
+    assert r.status_code == 200 and got["done"] is True and got["reason"] == "early_ask", got
+    assert got["early"] == {"step": "close", "asked_n": 8}, got
+    assert got["closing_ppv"]["media_ids"] == [11, 12], got
+    assert all(c.get("response_format") for c in llm.calls), llm.calls
+
+
+def case_early_close_off_chats_on():
+    _rule({**PPV, "max_fan_messages": 10, "tuning": {"early_close": False}})
+    r, llm = _early_post(_body(_early_msgs()))
+    got = r.json()
+    assert r.status_code == 200 and got["done"] is False and got["parts"] == [REPLY], got
+    assert got["early"] is None and got["fan_state"]["early"] is None, got
+
+
+def case_early_ask_before_the_window_chats_on():
+    _rule({**PPV, "max_fan_messages": 20})
+    got = _early_post(_body(_early_msgs()))[0].json()
+    assert got["early"] is None and got["parts"] == [REPLY], got
+
+
+def case_early_ask_with_an_age_disclosure_flags_before_any_model():
+    _rule({**PPV, "max_fan_messages": 10})
+    for msgs in (_early_msgs("im 16 send me a pic"), _early_msgs(early="im 16 lol")):
+        r, llm = _early_post(_body(msgs))
+        got = r.json()
+        assert got["done"] is True and got["reason"] == "flagged" and not llm.calls, got
+    r, llm = _early_post(_body(_early_msgs("im 15 send me a pic")), FakeLLM(extract={"his_age": "15"}))
+    got = r.json()
+    assert got["done"] is True and got["reason"] == "flagged" and not llm.writer_systems(), got
+    assert got["closing_ppv"] is None and got["early"] is None, got
+
+
+def case_early_close_after_an_age_disclosure_flags():
+    _rule({**PPV, "max_fan_messages": 10})
+    msgs, st = _teased()
+    for m, extract in (([*msgs[:-1], ("in", "im 16 come on")], {}), (msgs, {"his_age": "15"})):
+        r, llm = _early_post(_body(m, fan_state=st), FakeLLM(extract=extract))
+        got = r.json()
+        assert got["done"] is True and got["reason"] == "flagged" and got["closing_ppv"] is None, got
+    old = [*msgs[:5], ("in", "im 16 lol"), *msgs[6:]]
+    r, llm = _early_post(_body(old, fan_state=st))
+    assert r.json()["reason"] == "flagged" and not llm.calls, r.json()
+
+
+def case_capped_early_close_previews_the_ppv_like_live():
+    _rule({**PPV, "max_fan_messages": 10})
+    msgs, st = _teased()
+
+    async def capped(*_a, **_k):
+        return {"capped": True}
+    with patch.object(llm_client, "cap_state", capped):
+        r, llm = _early_post(_body(msgs, fan_state=st))
+        got = r.json()
+        assert r.status_code == 200 and got["done"] is True and got["reason"] == "early_ask", got
+        assert got["closing_ppv"]["media_ids"] == [11, 12] and not llm.calls, got
+        assert _early_post(_body(_early_msgs()))[0].status_code == 429
+
+
+def case_early_tease_with_only_a_gif_is_dropped_like_live():
+    _rule({**PPV, "max_fan_messages": 10})
+    picked, real = [], cat_stickers.pick_gif
+
+    def pick(*a, **k):
+        picked.append(gid := real(*a, **k))
+        return gid
+    info = ij.Info({f: 0.1 for f in wc._EXTRACT_FIELDS}, None, [], "simple", 0.9, 0.1)
+    cat_stickers._last_pick.clear()
+    with patch.object(cat_stickers, "pick_gif", pick), patch.object(wc, "_ask_jev", AsyncMock(return_value=info)):
+        r, _ = _post(_body(_early_msgs()), FakeLLM(reply="STICKER: laugh"))
+    assert r.status_code == 502 and r.json()["detail"] == "The reply was dropped (no text). Retry.", r.text
+    assert any(picked), picked
 
 
 if __name__ == "__main__":

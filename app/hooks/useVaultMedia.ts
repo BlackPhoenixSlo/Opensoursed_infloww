@@ -12,6 +12,7 @@ import { useUser } from "@/contexts/UserContext";
 import { useChatter } from "@/contexts/ChatterContext";
 import { type FanId } from "@/lib/fanId";
 import { mirrorThumbSrc } from "@/lib/mediaUrl";
+import { asBackground, useYieldOnOpen } from "@/lib/yieldOnOpen";
 import { invalidateVaultQueries, vaultReadOwners } from "@/lib/vaultInvalidation";
 
 const PAGE = 24;
@@ -292,8 +293,9 @@ export function vaultMediaQuery(
 ) {
   const { accountId, type = "all", listId = null, sort = "newest", query = "" } = opts;
   const queryTrimmed = query.trim();
+  const queryKey = [...vaultMediaKey(accountId), type, listId, sort, queryTrimmed];
   return infiniteQueryOptions({
-    queryKey: [...vaultMediaKey(accountId), type, listId, sort, queryTrimmed],
+    queryKey,
     initialPageParam: 0,
     getNextPageParam: (last: VaultMediaResp, all: VaultMediaResp[]) =>
       last.hasMore ? all.length * PAGE : undefined,
@@ -305,7 +307,7 @@ export function vaultMediaQuery(
         { accountId: accountId ?? undefined, priority },
         signal,
       );
-      if (priority === "background") return get();
+      if (priority === "background") return asBackground(queryKey, get);
       const opId = perfOpId("vault.media");
       perfLog(opId, "vault.media", "requested", {
         accountId, type, hasList: listId != null, offset, phase: offset === 0 ? "initial" : "page",
@@ -331,12 +333,15 @@ export function useVaultMedia(opts: UseVaultMediaOpts) {
   const { accountId, enabled = true } = opts;
   const qc = useQueryClient();
 
+  const options = vaultMediaQuery(opts);
+  const queryEnabled = enabled && !!accountId;
   const q = useInfiniteQuery({
-    ...vaultMediaQuery(opts),
-    enabled: enabled && !!accountId,
+    ...options,
+    enabled: queryEnabled,
     placeholderData: (prev, prevQuery) =>
       prevQuery?.queryKey?.[1] === accountId ? prev : undefined,
   });
+  useYieldOnOpen(qc, options.queryKey, queryEnabled, q.refetch);
 
   useEffect(() => {
     if (enabled && q.data?.pages.length === 1 && q.hasNextPage && !q.isFetchingNextPage) {

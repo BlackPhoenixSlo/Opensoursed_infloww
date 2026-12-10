@@ -1,12 +1,13 @@
 "use client";
 
 
-import { useMemo } from "react";
-import { useQuery, type QueryClient } from "@tanstack/react-query";
+import { useEffect, useMemo, useRef } from "react";
+import { useQuery, useQueryClient, type Query, type QueryClient } from "@tanstack/react-query";
 
-import { MASS_PLACEHOLDER_END, MASS_PLACEHOLDER_MIN, orderThread } from "@/hooks/useChatMessages";
+import { liveHeadFetched, MASS_PLACEHOLDER_END, MASS_PLACEHOLDER_MIN, orderThread } from "@/hooks/useChatMessages";
+import { patchQueryData } from "@/lib/cacheWrite";
 import { toUtcIso } from "@/hooks/useInboxRealtime";
-import { relay, type OFMessage } from "@/lib/relay";
+import { relay, type OFChatItem, type OFMessage } from "@/lib/relay";
 import { isValidFanId, type FanId } from "@/lib/fanId";
 import { SEED_PAGE } from "@/lib/screenBundle";
 
@@ -29,10 +30,21 @@ interface LocalMessageRow {
   created_at: string | null;
 }
 
+type HeadRow = Pick<LocalMessageRow,
+  "message_id" | "direction" | "sender_name" | "body" | "media_count" | "price_cents" | "is_tip" | "is_paid" | "created_at">;
+
+type SeedRow = HeadRow & Partial<LocalMessageRow>;
+
 interface LocalMessagesResp {
-  messages: LocalMessageRow[];
+  messages: SeedRow[];
   limit: number;
   next_before_id: FanId | null;
+  partial?: true;
+}
+
+export interface ThreadHead {
+  fan_id: FanId;
+  messages: HeadRow[];
 }
 
 // Own key, never ["messages", ...]: two useQuerys on one key race their queryFns and can skip the OF fetch; ChatSurface copies rows across once.
@@ -64,9 +76,67 @@ export function seedQueryOptions(accountId: string | null, fanId: FanId | null, 
         `/admin/messages/${encodeURIComponent(accountId as string)}/${fanId}?${qs.toString()}`,
       );
     },
-    staleTime: fresh ? 0 : 5 * 60 * 1000,
+    staleTime: fresh ? 0 : (q: Query<LocalMessagesResp>) => (q.state.data?.partial ? 0 : 5 * 60 * 1000),
     gcTime: 30 * 60 * 1000,
   };
+}
+
+const newestAt = (rows: readonly SeedRow[]) => Date.parse(toUtcIso(rows[0]?.created_at ?? undefined));
+
+export function headReplacesSeed(prev: LocalMessagesResp | undefined, head: readonly HeadRow[]): boolean {
+  if (head.length === 0) return false;
+  if (!prev) return true;
+  if (!prev.partial) return false;
+  const was = newestAt(prev.messages);
+  return !Number.isFinite(was) || newestAt(head) > was;
+}
+
+export function seedThreadHeads(
+  qc: QueryClient,
+  accountId: string,
+  rows: readonly OFChatItem[],
+  heads: readonly ThreadHead[] | undefined,
+): void {
+  if (!heads?.length) return;
+  const fans = new Map(rows.map((r) => [String(r.withUser?.id), r.withUser?.id]));
+  for (const h of heads) {
+    const fanId = fans.get(String(h.fan_id));
+    if (fanId == null || !Array.isArray(h.messages)) continue;
+    if (qc.getQueryData<OFMessage[]>(["messages", accountId, fanId])?.length) continue;
+    const { queryKey } = seedQueryOptions(accountId, fanId);
+    if (!headReplacesSeed(qc.getQueryData<LocalMessagesResp>(queryKey), h.messages)) continue;
+    qc.setQueryData<LocalMessagesResp>(queryKey, {
+      messages: h.messages, limit: h.messages.length, next_before_id: null, partial: true,
+    });
+  }
+}
+
+export function partialSeedFits(rows: readonly OFMessage[], lastId: FanId | null | undefined): boolean {
+  return lastId == null || rows.some((m) => String(m.id) === String(lastId));
+}
+
+// Once per open; the merge only adds missing rows so the OF fetch / realtime patcher stay authoritative (not `initialData`: it fights the patcher).
+export function useSeedIntoThread(
+  seed: { rows: OFMessage[]; partial: boolean },
+  accountId: string | null,
+  fanId: FanId | null,
+  chatLastId: FanId | null | undefined,
+): void {
+  const qc = useQueryClient();
+  const hydratedRef = useRef<"partial" | "full" | null>(null);
+  useEffect(() => {
+    if (hydratedRef.current === "full") return;
+    if (!accountId || fanId == null) return;
+    if (seed.rows.length === 0) return;
+    const stage = seed.partial ? "partial" : "full";
+    if (hydratedRef.current === stage) return;
+    if (stage === "partial" && (liveHeadFetched(accountId, fanId) || !partialSeedFits(seed.rows, chatLastId))) return;
+    hydratedRef.current = stage;
+    patchQueryData<OFMessage[]>(
+      qc, ["messages", accountId, fanId],
+      (prev) => mergeSeedIntoMessages(prev, seed.rows),
+    );
+  }, [seed.rows, seed.partial, chatLastId, accountId, fanId, qc]);
 }
 
 export function useChatMessagesLocal(opts: {
@@ -74,21 +144,21 @@ export function useChatMessagesLocal(opts: {
   accountId: string | null;
   fanId: FanId | null;
   limit?: number;
-}): { rows: OFMessage[]; isLoading: boolean } {
+}): { rows: OFMessage[]; isLoading: boolean; partial: boolean } {
   const { enabled = true, accountId, fanId, limit = SEED_PAGE } = opts;
   const q = useQuery<LocalMessagesResp>({
     ...seedQueryOptions(accountId, fanId, limit),
     enabled: enabled && !!accountId && fanId != null,
     refetchOnWindowFocus: false,
-    refetchOnMount: false,
+    refetchOnMount: (query) => !!query.state.data?.partial,
   });
 
-  const rows: OFMessage[] = useMemo(
-    () => mapRows(q.data?.messages ?? [], accountId, fanId),
-    [q.data, accountId, fanId],
-  );
+  const rows: OFMessage[] = useMemo(() => {
+    const mapped = mapRows(q.data?.messages ?? [], accountId, fanId);
+    return q.data?.partial ? mapped.map((m) => ({ ...m, _head: true as const })) : mapped;
+  }, [q.data, accountId, fanId]);
 
-  return { rows, isLoading: q.isLoading };
+  return { rows, isLoading: q.isLoading, partial: !!q.data?.partial };
 }
 
 // beforeId must be an id OF handed us: synthetic ids (mass 5e15, tips 6e15) sit above real ones and would be re-admitted.
@@ -124,18 +194,18 @@ export function mergeSeedIntoMessages(
 export function hasRealHistory(
   rows: readonly OFMessage[],
   cachedAtOpen: ReadonlySet<string>,
-  seed: readonly OFMessage[],
+  seed: readonly OFMessage[] | null,
 ): boolean {
-  const seedIds = new Set(seed.map((m) => String(m.id)));
+  const seedIds = new Set((seed ?? []).map((m) => String(m.id)));
   return rows.some((m) => {
     if (m._isFutureScheduled || (m._tempId ?? 0) < 0 || (typeof m.id === "number" && m.id >= MASS_PLACEHOLDER_MIN)) return false;
     const id = String(m.id);
-    return cachedAtOpen.has(id) || !seedIds.has(id);
+    return !seedIds.has(id) && (seed != null || !cachedAtOpen.has(id));
   });
 }
 
 export function mapRows(
-  raw: LocalMessageRow[],
+  raw: readonly SeedRow[],
   accountId: string | null,
   fanId: FanId | null,
   now: number = Date.now(),

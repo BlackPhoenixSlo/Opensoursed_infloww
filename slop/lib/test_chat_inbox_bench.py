@@ -1,7 +1,9 @@
+import importlib
+
 import pytest
 
 from slop.lib.chat_inbox_bench import (PEEK_ID, cold_verdict, count_429, nonpeek_heads, of_calls, overlaps,
-                                       page2_new, queue_ms, queued_sends, send_verdict, too_soon)
+                                       page2_new, queue_ms, queued_sends, send_verdict, sent_ok, too_soon)
 
 THREAD = "GET /api2/v2/chats/{id}/messages"
 
@@ -71,6 +73,11 @@ def test_too_soon_names_the_collision():
     assert len(got) == 2 and got[0]["fan"] == 2 and got[1]["prev"]["dt_ms"] == 1800 and got[0]["prev"] == {"fan": 1, "query": "id=1", "dt_ms": 200}
 
 
+@pytest.mark.parametrize("status,ok", [(200, True), (299, True), (0, False), (300, False), (500, False)])
+def test_sent_ok_timed_out_send_fails(status, ok):
+    assert sent_ok({"status": status}) is ok
+
+
 @pytest.mark.parametrize("burst,quiet,quiet_overlap,ok", [
     ([600] * 10, [600] * 10, 0, True),
     ([650] * 10, [600] * 10, 0, True),
@@ -100,7 +107,7 @@ B2 = [{"inbox_paint_ms": 900, "chat_paint_ms": 400}, {"inbox_paint_ms": 950, "ch
 
 
 @pytest.mark.parametrize("cur,base,ok,mode", [
-    ({"inbox_paint_ms": 900, "chat_paint_ms": 400}, [], True, "capture_only"),
+    ({"inbox_paint_ms": 900, "chat_paint_ms": 400}, [], None, "capture_only"),
     ({"inbox_paint_ms": None, "chat_paint_ms": 400}, [], False, "capture_only"),
     ({"inbox_paint_ms": 1000, "chat_paint_ms": 400}, B2, True, "compare"),
     ({"inbox_paint_ms": 1100, "chat_paint_ms": 400}, B2, False, "compare"),
@@ -109,6 +116,12 @@ B2 = [{"inbox_paint_ms": 900, "chat_paint_ms": 400}, {"inbox_paint_ms": 950, "ch
     ({"inbox_paint_ms": 900, "chat_paint_ms": 400}, [*B2, B2[0]], False, "compare"),
     ({"inbox_paint_ms": 1700, "chat_paint_ms": 400},
      [{"inbox_paint_ms": 900, "chat_paint_ms": 400}, {"inbox_paint_ms": 1800, "chat_paint_ms": 420}], True, "compare"),
+    ({"inbox_paint_ms": 900, "chat_paint_ms": 85}, [{"inbox_paint_ms": 900, "chat_paint_ms": 70}] * 2, True, "compare"),
+    ({"inbox_paint_ms": 900, "chat_paint_ms": 160}, [{"inbox_paint_ms": 900, "chat_paint_ms": 70}] * 2, False, "compare"),
+    ({"inbox_paint_ms": 900, "chat_paint_ms": 95},
+     [{"inbox_paint_ms": 900, "chat_paint_ms": 60}, {"inbox_paint_ms": 900, "chat_paint_ms": 85}], True, "compare"),
+    ({"inbox_paint_ms": 900, "chat_paint_ms": 100},
+     [{"inbox_paint_ms": 900, "chat_paint_ms": 60}, {"inbox_paint_ms": 900, "chat_paint_ms": 85}], False, "compare"),
 ])
 def test_cold_verdict(cur, base, ok, mode):
     got, d = cold_verdict(cur, base, floor_ms=150)
@@ -122,3 +135,11 @@ def test_cold_verdict(cur, base, ok, mode):
 ])
 def test_page2_new(handles, want):
     assert page2_new(handles, {"u1", "u2"}, {"u5"}) == want
+
+
+def test_bench_scenario_loads_its_slow_connections_helpers():
+    pytest.importorskip("playwright")
+    mod = importlib.import_module("slop.scenarios.2026-12-10-chat-inbox-bench")
+    for name in ("_of_world", "_vault", "_warm_up", "_cold_relay", "_shot"):
+        assert callable(getattr(mod._sc, name, None)), name
+    assert mod.BUDGET_S <= 15 * 60

@@ -36,11 +36,11 @@ export function useQueueKeys({ accountId, fanId, held, onAdvance, onHoldChange, 
     }
   }
 
-  function advanceAfter(sending: void | PromiseLike<unknown>, scheduled: boolean) {
-    if (!scheduled || !sending) return onAdvance?.(1);
+  function advanceAfter(sending: void | PromiseLike<unknown>, scheduled: boolean, go: () => void) {
+    if (!scheduled || !sending) return go();
     const from = onFanRef.current;
     sending.then(() => {
-      if (from !== null && onFanRef.current === from && !heldRef.current) onAdvance?.(1);
+      if (from !== null && onFanRef.current === from && !heldRef.current) go();
     }, () => {});
   }
 

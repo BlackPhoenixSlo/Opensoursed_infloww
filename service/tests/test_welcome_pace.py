@@ -400,7 +400,7 @@ async def case_closing_ppv_stops_if_operator_replied_during_eligibility_check():
                "closing_ppv_price_cents": 1500}
     cfg = await wc._load_run_config(aid, payload, wc._PayloadKnobs.of(payload), model=model, llm_capped=True)
     c = (await wc._gather(aid, {fid}))[fid]
-    c.closing_cut = True
+    c.close_reason, c.close_msg_n = "too_long", 10
 
     async def owners(*_args):
         async with get_session() as s:
@@ -659,7 +659,7 @@ async def _closing_turn(aid, fid, of):
     payload = {"closing_ppv_media_ids": [11]}
     cfg = await wc._load_run_config(aid, payload, wc._PayloadKnobs.of(payload), model=model, llm_capped=True)
     c = (await wc._gather(aid, {fid}))[fid]
-    c.closing_cut = True
+    c.close_reason, c.close_msg_n = "too_long", 10
     with patch.object(wc.extras, "owners", return_value=[]):
         return await wc._turn(cfg, c, await _fan_row(aid, fid), None, of, datetime.utcnow(), set())
 

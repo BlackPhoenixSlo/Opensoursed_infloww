@@ -13,7 +13,7 @@ from db.engine import get_session
 from db.models import Fan, Message, WelcomeSent
 from jsonsafe import load_dict
 
-from . import pic_rating, wcfi_decide, wcfi_offers, wcfi_rate
+from . import pic_rating, wcfi_decide, wcfi_offers, wcfi_rate, wcfi_settings
 from .fan_state import fan_state
 
 if TYPE_CHECKING:
@@ -26,6 +26,7 @@ BOT, NORMAL = "bot_rate", "normal"
 ARMS = (BOT, NORMAL)
 ASKED = "asked"
 ASKED_RATED = "asked_rated"
+DISCOUNT = "discount"
 _REOPEN_CLEARS = ("sent_at", "msg_ids", "done_at", "done_reason", "rated_at", "pic_at", "reask_at",
                   "pending_rating", "photo_verdicts", "discount_due", "face_reask_at", "face_plan")
 _PREV_KEYS = ("arm", "at", "anchor", "trigger", "sent_at", "msg_ids", "done_at", "done_reason", "rated_at", "pic_at")
@@ -59,6 +60,28 @@ _ASK_BOT = re.compile(
     r"|\bis\s+this\s+(?:really\s+|actually\s+|even\s+)?(?:you|u)\s*(?:$|\?|or\b)"
     rf"|\bis\s+it\s+(?:an?\s+)?{_ENT}\s+or\s+(?:you|u)\b"
     r"|^\s*(?:an?\s+)?(?:(?:ro|chat ?)?bots?|ai|a\.i\.?|chat ?gpt|automated)\s*\?+\s*$", re.I | re.M)
+_AMOUNT = r"(?:\$\s?\d+(?:[.,]\d+)?|\d+(?:[.,]\d+)?\s*(?:%|\$|bucks?\b|dollars?\b|usd\b))"
+_FOR = rf"\bfor\s+(?:like\s+|only\s+|just\s+)?{_AMOUNT}(?!\s*off)"
+_DISC = r"(?:another|more|bigger|better|extra|second|2nd|other|new|any)\s+(?:\w+\s+)?discounts?\b"
+_ASK_DISCOUNT = re.compile(
+    rf"\b(?:can|could|would|will|wanna|want|lemme|let\s+me|gimme|give|send|sell|do)\b[^.?!\n]{{0,40}}{_FOR}"
+    rf"|(?P<bare>{_FOR}\s*\?)"
+    rf"|\b(?:how|what)\s+about\s+{_AMOUNT}"
+    rf"|^\s*{_AMOUNT}\s*\?+\s*$"
+    r"|\b(?:can|could|will|would)\s+(?:i|u|you|we)\b[^.?!\n]{0,30}\d+\s*%\s*off"
+    r"|\b(?:any|anything|something|go|make\s+(?:it|that|this|them)|do\s+(?:it|that|this))\s+cheaper\b(?!\s+to\s+[a-z])"
+    r"|\b(?:can|could|would|will)\b[^.?!\n]{0,30}\bcheaper\b(?!\s+to\s+[a-z])|\bcheaper\s*\?"
+    r"|\b(?:lower(?:ing)?|drop|cut|reduce)\s+(?:the\s+|ur\s+|your\s+|that\s+|this\s+|its\s+|it'?s\s+)?"
+    r"(?:price|cost)s?\b"
+    r"|\b(?:can|could|would|will)\b[^.?!\n]{0,30}\b(?:lower|drop|reduce)\s+(?:it|that|this)\b"
+    r"|\b(?:go|come|get)\s+(?:any\s+|even\s+|a\s+(?:bit|little)\s+|a\s+lil\s+)?lower\b|\bany\s+lower\b|\blower\s*\?"
+    rf"|\b(?:can|could|would|will|wanna|want|need|gimme|give|get|how\s+about|what\s+about|is\s+there)\b"
+    rf"[^.?!\n]{{0,30}}\b(?:{_DISC}|(?:a|one)\s+(?:\w+\s+)?discount)"
+    rf"|^\s*{_DISC}|\b{_DISC}\s*(?:pls|plz|please|\?)"
+    r"|\bdiscounts?(?:\s+again)?\s*(?:pls|plz|please|\?)|^\s*(?:a\s+)?discounts?\s*[!.]*\s*$", re.I | re.M)
+_NOT_ASK = re.compile(r"\b(?:don'?t|do not|didn'?t|did not|no need|not|never|no more|thanks?|thank you|thx|ty)\b",
+                      re.I)
+_STATED = re.compile(r"\b(?:said|says|was|were|paid|got|bought|cost|costs|charged)\b", re.I)
 
 
 def his_turn(c) -> list[tuple[str, str]]:
@@ -77,6 +100,47 @@ def turn_texts(messages) -> list[str]:
 
 def asks_if_bot(messages) -> bool:
     return bool(_ASK_BOT.search("\n".join(turn_texts(messages)).replace("\u2019", "'")))
+
+
+def _discount_ask(messages) -> re.Match | None:
+    text = "\n".join(turn_texts(messages)).replace("\u2019", "'")
+    for m in _ASK_DISCOUNT.finditer(text):
+        start = max(text.rfind(ch, 0, m.start()) for ch in ".!?\n;,") + 1
+        if _NOT_ASK.search(text, start, m.end()) or m.group("bare") and _STATED.search(text, start, m.start()):
+            continue
+        return m
+    return None
+
+
+def asks_discount(messages) -> bool:
+    return _discount_ask(messages) is not None
+
+
+def discount_amount(messages) -> str | None:
+    m = _discount_ask(messages)
+    amount = m and re.search(_AMOUNT, m.group(0), re.I)
+    return None if not amount or "%" in amount.group(0) else amount.group(0).strip()
+
+
+def haggle_due(messages) -> bool:
+    return asks_discount(messages) and not asks_if_bot(messages)
+
+
+def _below(amount: str | None, price_cents: int) -> bool:
+    figure = re.search(r"\d+(?:[.,]\d+)?", amount or "")
+    return figure is not None and float(figure.group(0).replace(",", ".")) * 100 < price_cents
+
+
+def offer_lines(amount: str | None, price_cents: int, pct: int) -> list[str]:
+    first, *rest = wcfi_settings.HAGGLE_OFFER_LINES
+    return [first.replace("{amount}", amount) if _below(amount, price_cents) else wcfi_settings.HAGGLE_NO_AMOUNT,
+            *(line.replace("{pct}", str(pct)) for line in rest)]
+
+
+def tease_line(amount: str | None, price_cents: int) -> str:
+    if _below(amount, price_cents):
+        return wcfi_settings.HAGGLE_TEASE_LINE.replace("{amount}", amount)
+    return wcfi_settings.HAGGLE_TEASE_NO_AMOUNT
 
 
 def forbids_ai(*texts: str | None) -> bool:
@@ -134,14 +198,43 @@ def close_settled(f) -> bool:
             and not fan_state(f, wcfi_offers.PENDING_KEY).get("ppv"))
 
 
-def rated_ask_due(f, c, lines) -> bool:
-    return bool(lines and f is not None and getattr(c, "rate", None) is None
+def _rated_ask_ready(f, c) -> bool:
+    return bool(f is not None and getattr(c, "rate", None) is None
                 and not state_of(f).get("asked_rated_at") and pic_rating.last_rating(f) is not None
-                and not pic_rating.flagged(f) and close_settled(f) and asks_if_bot(his_turn(c)))
+                and not pic_rating.flagged(f) and close_settled(f))
+
+
+def rated_ask_due(f, c, lines) -> bool:
+    return bool(lines and _rated_ask_ready(f, c) and asks_if_bot(his_turn(c)))
 
 
 def rated_ask(t: _Turn) -> bool:
     return rated_ask_due(t.f, t.c, t.cfg.settings.bot_rated_lines)
+
+
+def discount_ask_due(f, c, settings) -> bool:
+    return bool(_rated_ask_ready(f, c) and not getattr(c, "turn_photo", False)
+                and wcfi_rate.discounts(wcfi_rate.state_of(f)) == 1
+                and wcfi_rate.second_discount_open(f, settings) and haggle_due(his_turn(c)))
+
+
+def discount_ask_lines(f, settings) -> list[str]:
+    pct = str(wcfi_rate.second_discount_pct(f, settings))
+    return [line.replace("{pct}", pct) for line in wcfi_settings.DISCOUNT_ASK_LINES]
+
+
+def discount_ask(t: _Turn) -> bool:
+    return discount_ask_due(t.f, t.c, t.cfg.settings)
+
+
+def rated_ask_lines(t: _Turn) -> tuple[str | None, list[str]]:
+    if discount_ask(t):
+        return DISCOUNT, discount_ask_lines(t.f, t.cfg.settings)
+    return None, list(t.cfg.settings.bot_rated_lines)
+
+
+def _discount_lane(f) -> bool:
+    return state_of(f).get("ask") == DISCOUNT
 
 
 def asked_rated(f) -> bool:
@@ -164,8 +257,13 @@ def _rated_open(f, c, lines) -> bool:
     return rated_ask_due(f, c, lines) or _rated_alive(f)
 
 
-def rated_lane(f: Fan | None, c, lines, *, allowed: bool) -> bool:
-    return f is not None and allowed and _rated_open(f, c, lines)
+def rated_lane(f: Fan | None, c, settings, *, allowed: bool, keys: bool) -> bool:
+    if f is None:
+        return False
+    live = _rated_alive(f) or second_discount_due(f)
+    if keys and (discount_ask_due(f, c, settings) or _discount_lane(f) and live):
+        return True
+    return allowed and (rated_ask_due(f, c, settings.bot_rated_lines) or live)
 
 
 async def pick(t: _Turn, *, welcome_recorded: bool | None = None) -> tuple[str | None, str | None]:
@@ -173,17 +271,21 @@ async def pick(t: _Turn, *, welcome_recorded: bool | None = None) -> tuple[str |
     if t.c.rate is not None:
         return None, None
     st = state_of(t.f)
-    if t.f.gather_close_at is not None and not _rated_open(t.f, t.c, cfg.settings.bot_rated_lines):
+    if t.f.gather_close_at is not None and not (_rated_open(t.f, t.c, cfg.settings.bot_rated_lines)
+                                                 or discount_ask(t)):
         return None, None
     if st.get("arm") == BOT and pending(t.f):
         legacy_without_ledger = not st.get("lines") and not send_ops.cells()
-        if not (cfg.bot_on or cfg.rate_keys and st.get("trigger") in (ASKED, ASKED_RATED)) or cfg.bot_blocked \
+        blocked = cfg.bot_blocked and not _discount_lane(t.f)
+        if not (cfg.bot_on or cfg.rate_keys and st.get("trigger") in (ASKED, ASKED_RATED)) or blocked \
                 or legacy_without_ledger:
             return None, None
         return BOT, ASKED_RATED if st.get("trigger") == ASKED_RATED else None
     rated, signal = pic_rating.is_rated(t.f), None
     if rated_ask(t):
         arm, signal = BOT, ASKED_RATED
+    elif discount_ask(t):
+        return (BOT, ASKED_RATED) if cfg.rate_keys else (None, "no_keys")
     elif not joked(t.f) and not rated and asks_if_bot(his_turn(t.c)):
         arm = BOT
     elif not cfg.bot_on or rated or not await eligible(
@@ -201,12 +303,13 @@ async def pick(t: _Turn, *, welcome_recorded: bool | None = None) -> tuple[str |
 
 
 async def assign(t: _Turn, anchor: str) -> str:
-    if t.arm == BOT and rated_ask(t):
+    if t.arm == BOT and (rated_ask(t) or discount_ask(t)):
         if not t.cfg.dry_run:
-            st, lines = state_of(t.f), list(t.cfg.settings.bot_rated_lines)
+            ask, lines = rated_ask_lines(t)
+            st = state_of(t.f)
             await wcfi_rate.save(t, {
                 **dict.fromkeys(_REOPEN_CLEARS), "arm": BOT, "at": t.now.isoformat(), "anchor": anchor,
-                "lines": lines, "face_reask_line": lines[-1], "trigger": ASKED_RATED,
+                "lines": lines, "face_reask_line": lines[-1], "trigger": ASKED_RATED, "ask": ask,
                 "asked_rated_at": t.now.isoformat(),
                 "opener_prev": {k: st.get(k) for k in _PREV_KEYS if k in st} or None,
             }, STATE_KEY)
@@ -228,6 +331,10 @@ async def delivered(t: _Turn) -> None:
                          STATE_KEY)
 
 
+def face_reask_line(t: _Turn) -> str | None:
+    return state_of(t.f).get("face_reask_line") or next(reversed(t.cfg.settings.bot_rated_lines), None)
+
+
 def lane_open(f: Fan | None) -> bool:
     st = state_of(f)
     if f is None or not st.get("sent_at"):
@@ -237,8 +344,14 @@ def lane_open(f: Fan | None) -> bool:
     return f.gather_close_at is None and st.get("arm") == BOT and not st.get("done_at")
 
 
+def second_discount_due(f: Fan | None) -> bool:
+    st = state_of(f)
+    return (f is not None and st.get("trigger") == ASKED_RATED and bool(st.get("rated_at"))
+            and bool(st.get("discount_due")))
+
+
 def replay_due(f: Fan | None) -> bool:
-    return lane_open(f) and wcfi_rate.replay_of(state_of(f)) is not None
+    return second_discount_due(f) or lane_open(f) and wcfi_rate.replay_of(state_of(f)) is not None
 
 
 def waiting_for_rating(f: Fan | None) -> bool:
@@ -260,59 +373,13 @@ async def lane_anchor(t: _Turn) -> datetime | None:
         return await _anchor(s, t.cfg.account_id, state_of(t.f))
 
 
-def photo_kind(bucket: str | None, face: dict[str, Any] | None) -> str | None:
-    face = face or {}
-    if bucket in pic_rating.FLATTERING:
-        return "package" if face.get("visible") == "yes" and face.get("same_photo") == "yes" else "dick"
-    return "face" if face.get("visible") == "yes" else None
-
-
-def package_plan(bucket: str | None, face: dict[str, Any] | None, face_reasked: bool) -> tuple[str | None, str | None]:
-    kind = photo_kind(bucket, face)
-    if kind == "face":
-        return kind, "face_only" if face_reasked else "face_reask"
-    return kind, None
-
-
-def package_extra(extra: dict[str, Any] | None, kind: str | None, face: dict[str, Any] | None) -> dict[str, Any]:
-    if kind is None:
-        return dict(extra or {})
-    return {**(extra or {}), "kind": kind, **({"face": face} if face else {})}
-
-
-async def _face_only(t: _Turn, pic_id: int, words: str, face: dict[str, Any], step: str) -> bool:
-    if step == "face_only":
-        if not t.cfg.dry_run:
-            await wcfi_rate.save_keys(t, lambda fan: {STATE_KEY: {
-                **pic_rating.seen_patch(fan, pic_id, STATE_KEY), "done_at": pic_rating.now_iso(),
-                "done_reason": "face_only"}})
-        t.out.kind = "face_only"
-        return False
-    if t.cfg.dry_run:
-        t.out.kind, t.out.replies_sent = "dry_run", 1
-        return True
-    plan = state_of(t.f).get("face_plan") or {}
-    if plan.get("pic_id") == str(pic_id) and plan.get("parts"):
-        parts, tries = list(plan["parts"]), int(plan.get("tries") or 0)
-    else:
-        reask = state_of(t.f).get("face_reask_line") or next(reversed(t.cfg.settings.bot_rated_lines), None)
-        parts, tries = [*await wcfi_rate.write_face(t, face, words), *([reask] if reask else [])], 0
-        if not parts:
-            return False
-    await wcfi_rate.save(t, {"face_plan": {"pic_id": str(pic_id), "parts": parts, "tries": tries + 1}}, STATE_KEY)
-    sent = await wcfi_rate._send_and_stamp(
-        t, parts, f"wcfi_bot_face:{t.c.fan_id}:{pic_id}",
-        lambda fan, now: {STATE_KEY: {**pic_rating.seen_patch(fan, pic_id, STATE_KEY), "face_reask_at": now,
-                                      "reask_at": now, "face_plan": None}}, ledger=True)
-    if not sent and tries + 1 >= wcfi_rate._PIC_TRIES:
-        await wcfi_rate._seen(t, pic_id, "send_failed", STATE_KEY)
-    if t.sent_ok:
-        t.out.kind = "face_reask"
-    return True
-
-
 async def rate_step(t: _Turn) -> bool:
-    if t.c.rate is not None or not lane_open(t.f):
+    if t.c.rate is not None:
+        return False
+    if second_discount_due(t.f):
+        await wcfi_rate.second_discount(t, await lane_anchor(t))
+        return True
+    if not lane_open(t.f):
         return False
     package = asked_rated(t.f)
     ready, pic = await wcfi_rate.screen_pending(t, await lane_anchor(t), STATE_KEY, face=package)
@@ -321,24 +388,19 @@ async def rate_step(t: _Turn) -> bool:
     if pic is None:
         return False
     if package and wcfi_rate.replay_of(state_of(t.f)) is None:
-        pid, words, bucket, _desc, _fields, extra = pic
-        face = (extra or {}).get("face")
-        kind, step = package_plan(bucket, face, bool(state_of(t.f).get("face_reask_at")))
-        if step is not None:
-            return await _face_only(t, pid, words, face, step)
-        if kind is not None:
-            pic = (*pic[:5], package_extra(extra, kind, face))
+        got = await wcfi_rate.package_step(t, pic, STATE_KEY, face_reask_line(t))
+        if isinstance(got, bool):
+            return got
+        pic = got
     if not t.cfg.dry_run and not state_of(t.f).get("pic_at"):
         await wcfi_rate.save(t, {"pic_at": pic_rating.now_iso()}, STATE_KEY)
     done = await wcfi_rate.rate_pic(t, *pic, key=STATE_KEY, rerate=package)
     if done in ("rated", "rerated"):
         await wcfi_rate.save(t, {"photo_verdicts": None}, STATE_KEY)
         t.out.kind = done
+        if second_discount_due(t.f):
+            await wcfi_rate.second_discount(t, await lane_anchor(t))
     return done != "skipped"
-
-
-def _msg_id(v: Any) -> int | None:
-    return int(v) if str(v or "").isdigit() else None
 
 
 def tally(rows: list[dict[str, Any]], paid: dict[int, int]) -> list[dict[str, Any]]:
@@ -391,7 +453,7 @@ async def results(account_id: str) -> list[dict[str, Any]]:
             rate = rate if isinstance(rate, dict) else {}
             rows.append({"fan": int(fid), "arm": op["arm"], "trigger": op.get("trigger"), "at": await _anchor(s, account_id, op),
                          "close": None if close is None else close["msg_id"],
-                         "discount": _msg_id(rate.get("discount_msg_id"))})
+                         "discount": wcfi_rate._msg_id(rate.get("discount_msg_id"))})
         pics = await _pic_fans(s, account_id, rows)
         for r in rows:
             r["pic"] = r["fan"] in pics

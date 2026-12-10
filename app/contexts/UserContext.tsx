@@ -17,6 +17,7 @@ import { clearSendStash } from "@/lib/sendStash";
 import { clearRefusedOffers } from "@/components/chat/refusedOffers";
 import { stopBulkUnsends } from "@/components/settings/useBulkUnsend";
 import { clearInline, takeInline } from "@/lib/inlineBoot";
+import { ME_PATH } from "@/lib/bootPaths";
 import { forgetScreenBundles } from "@/lib/screenBundle";
 import { forgetCreatorColsQueue } from "@/lib/creatorColsQueue";
 import { forgetAll as forgetStatsLastGood } from "@/lib/ofMirrorStatsLastGood";
@@ -136,8 +137,8 @@ const ME_SLOW_MS = 3_000;
 
 async function readMe(): Promise<MeOutcome> {
   try {
-    const inline = takeInline("/auth/me");
-    const r = (inline && await inline) ?? await fetch("/auth/me", {
+    const inline = takeInline(ME_PATH);
+    const r = (inline && await inline) ?? await fetch(ME_PATH, {
       credentials: "same-origin",
       headers: { Accept: "application/json" },
       signal: AbortSignal.timeout(ME_TIMEOUT_MS),

@@ -9,6 +9,7 @@ from of_managed_session import StreamState, HeaderView
 
 def stream_once(
     self,
+    idle_s,
     method,
     url,
     params=None,
@@ -45,19 +46,9 @@ def stream_once(
     discard_cookies=False,
 ):
     slot = self._managed_local.lease_slot
-    parent = self.curl
-    with slot.lock:
-        slot.pins += 1
-        self.registry.event("pin", slot)
-    try:
-        c = parent.duphandle()
-    except BaseException:
-        with slot.lock:
-            slot.pins -= 1
-        raise
+    c = self.curl
     state = StreamState(self, slot, c)
     try:
-        parent.reset()
         req, buffer, header_buffer, q, header_recved, quit_now = set_curl_options(
             c,
             method=method,
@@ -114,26 +105,29 @@ def stream_once(
                 error = e
             finally:
                 try:
-                    final = self._parse_response(
-                        c,
-                        buffer,
-                        header_buffer,
-                        default_encoding,
-                        discard_cookies,
-                        request_url=req.url,
-                    )
-                    final.request = req
-                    state.publish(final)
-                    if error is not None:
-                        q.put_nowait(RequestException(str(error), error.code, final))
-                except BaseException as e:
-                    wrapped = RequestException(str(e))
-                    wrapped.__cause__ = e
-                    q.put_nowait(wrapped)
+                    self._transfer_ended(slot, c, method, req.url, idle_s)
                 finally:
-                    state.done.set()
-                    header_recved.set()
-                    q.put(STREAM_END)
+                    try:
+                        final = self._parse_response(
+                            c,
+                            buffer,
+                            header_buffer,
+                            default_encoding,
+                            discard_cookies,
+                            request_url=req.url,
+                        )
+                        final.request = req
+                        state.publish(final)
+                        if error is not None:
+                            q.put_nowait(RequestException(str(error), error.code, final))
+                    except BaseException as e:
+                        wrapped = RequestException(str(e))
+                        wrapped.__cause__ = e
+                        q.put_nowait(wrapped)
+                    finally:
+                        state.done.set()
+                        header_recved.set()
+                        q.put(STREAM_END)
 
         state.future = self.executor.submit(perform)
         header_recved.wait()

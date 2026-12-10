@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  automationWelcome, botLine, buildTurnPayload, canAttach, canBuy, canSend, chatTitle, endLine, fanCardRows, FAN_NAME_MAX, FAN_TEXT_MAX, gifLine, initWelcomeTest, latestRating, nextPick, paceLine, pickLine,
-  progressLine, rateLine, settingsLine, welcomeTestReducer,
-  type Part, type RateView, type TurnMeta, type TurnResponse, type WelcomeTestAction, type WelcomeTestState,
+  automationWelcome, botLine, buildTurnPayload, canAttach, canBuy, canSend, chatTitle, earlyLine, endLine, fanCardRows, FAN_NAME_MAX, FAN_TEXT_MAX, gifLine, initWelcomeTest, latestRating, nextPick, paceLine, pickLine,
+  progressLine, rateLine, sellLine, settingsLine, welcomeTestReducer,
+  type Part, type RateView, type SellView, type TurnMeta, type TurnResponse, type WelcomeTestAction, type WelcomeTestState,
 } from "./welcomeTestChat";
 
 const run = (s: WelcomeTestState, ...actions: WelcomeTestAction[]) => actions.reduce(welcomeTestReducer, s);
@@ -229,6 +229,55 @@ describe("pickLine: which offer and price the close would send", () => {
   });
 });
 
+const SELL: SellView = { arm: "sell", n: 3, parts: ["made this thinking of u 🙈", "dont make me wait too long 🥺"], typing_s: [1, 2] };
+
+describe("sell bubbles after the closing PPV", () => {
+  const close = (r: TurnResponse) => { const s = run(opened(), typed("x"), { type: "send" }); return run(s, result(s, r)); };
+
+  it("an ended close lands the PPV, then each sell part as its own outgoing bubble, in order", () => {
+    const s = close({ ...closed(PPV), sell: SELL });
+    expect(s.ended).toMatchObject({ reason: "cutoff", ppv: PPV });
+    expect(s.messages.slice(-3)).toEqual([
+      { dir: "out", text: PPV.text, ppv: PPV }, { dir: "out", text: SELL.parts[0], sell: true }, { dir: "out", text: SELL.parts[1], sell: true },
+    ]);
+  });
+
+  it("a close that keeps the rate chat going lands the PPV then the sell bubbles inline, in order", () => {
+    const s = close(reply([], { closing_ppv: PPV, rate: RATE, sell: SELL, fan_state: { rate: { close_n: 3, asked_n: null } } }));
+    expect(s.messages.slice(-3)).toEqual([
+      { dir: "out", text: PPV.text, ppv: PPV }, { dir: "out", text: SELL.parts[0], sell: true }, { dir: "out", text: SELL.parts[1], sell: true },
+    ]);
+    expect(buildTurnPayload(s, "acc")?.messages.slice(-2)).toEqual(SELL.parts.map((text) => ({ dir: "out", text })));
+  });
+
+  it.each<[string, SellView]>([
+    ["control", { arm: "control", n: 0, parts: [], typing_s: [] }],
+    ["off", { arm: "off", n: 0, parts: [], typing_s: [] }],
+  ])("%s arm: no bubbles, arm still known", (_n, sell) => {
+    const s = close({ ...closed(PPV), sell });
+    expect(s.messages.at(-1)).toEqual({ dir: "out", text: PPV.text, ppv: PPV });
+    expect(s.sell).toEqual(sell);
+  });
+
+  it("no PPV, no sell: nothing to show; a later turn without sell keeps the arm", () => {
+    expect(close({ ...closed(null), sell: null }).sell).toBeNull();
+    const s0 = close(reply([], { closing_ppv: PPV, rate: RATE, sell: SELL, fan_state: { rate: { close_n: 3, asked_n: null } } }));
+    const s1 = run(s0, typed("hm"), { type: "send" });
+    const s = run(s1, result(s1, reply(["ok"], { rate: RATE, fan_state: { rate: { close_n: 3, asked_n: null } } })));
+    expect(s.sell).toEqual(SELL);
+    expect(run(s, start).sell).toBeNull();
+  });
+
+  it.each<[SellView | null, string | null]>([
+    [SELL, "Sell bubbles: sell arm · N 3"],
+    [{ arm: "control", n: 0, parts: [], typing_s: [] }, "Sell bubbles: control arm (split test, none sent) · N 0"],
+    [{ arm: "off", n: 0, parts: [], typing_s: [] }, "Sell bubbles: off · N 0"],
+    [null, null],
+  ])("sellLine %j", (sell, want) => {
+    expect(sellLine(sell)).toBe(want);
+  });
+});
+
 const PIC = "data:image/jpeg;base64,AAAA";
 const RATE: RateView = { step: "chat", turns: 0, after: 2, asked: false, bucket: null, desc: null };
 const inStep = () => {
@@ -338,6 +387,58 @@ describe("rate step", () => {
     const s4 = run(s3, result(s3, reply(["hehe"], { rate: { ...RATE, asked: true, turns: 1 } })));
     expect(rateLine(s4)).toBe("Rate step: asked, waiting for a pic · his turns 1/2 since the ask");
   });
+
+  it.each<[string, Partial<RateView>, string]>([
+    ["haggle offer", { step: "offer", asked: true, trigger: "haggle", arm: "offer", nudges: 0, nudge_cap: 0 },
+      "Rate step: offered a discount for his pic · discount ask → rate offer · arm offer · his turns 0/2 since the ask"],
+    ["content offer", { step: "offer", asked: true, trigger: "content", arm: "offer" },
+      "Rate step: offered a discount for his pic · content ask → rate offer · arm offer · his turns 0/2 since the ask"],
+    ["tease", { step: "tease", turns: 1, trigger: "haggle", arm: "tease" },
+      "Rate step: teased, discount offer next · discount ask → rate offer · arm tease · his turns 1/2 since the PPV, no buy"],
+    ["nudge after the tease arm", { step: "nudge", asked: true, turns: 1, trigger: "haggle", arm: "tease", nudges: 1, nudge_cap: 2 },
+      "Rate step: nudged him for his pic · discount ask → rate offer · arm tease · nudge 1/2 · his turns 1/2 since the ask"],
+    ["nudge after a plain ask", { step: "nudge", asked: true, turns: 1, trigger: null, arm: null, nudges: 1, nudge_cap: 2 },
+      "Rate step: nudged him for his pic · nudge 1/2 · his turns 1/2 since the ask"],
+    ["nudges off", { step: "chat", asked: true, turns: 1, trigger: "haggle", arm: "offer", nudges: 0, nudge_cap: 0 },
+      "Rate step: asked, waiting for a pic · discount ask → rate offer · arm offer · his turns 1/2 since the ask"],
+    ["old backend: no haggle keys", { step: "offer", asked: true },
+      "Rate step: offered a discount for his pic · his turns 0/2 since the ask"],
+  ])("rate line: %s", (_n, over, want) => {
+    const s1 = run(inStep(), typed("x"), { type: "send" });
+    const s2 = run(s1, result(s1, reply(["hey"], { rate: { ...RATE, ...over } })));
+    expect(rateLine(s2)).toBe(want);
+  });
+
+  it("the nudge count rides in fan_state back to the next turn", () => {
+    const s1 = run(inStep(), typed("nah"), { type: "send" });
+    const fan_state = { rate: { close_n: 3, asked_n: 5, nudges: 1, ask_trigger: "haggle", haggle_arm: "offer" } };
+    const s2 = run(s1, result(s1, reply(["c'mon"], { fan_state, rate: { ...RATE, step: "nudge", asked: true, nudges: 1, nudge_cap: 2 } })));
+    expect(buildTurnPayload(run(s2, typed("no"), { type: "send" }), "acc")?.fan_state).toEqual(fan_state);
+  });
+});
+
+describe("early close", () => {
+  const ask = (s: WelcomeTestState, r: TurnResponse) => {
+    const s1 = run(s, typed("send me a pic"), { type: "send" });
+    return run(s1, result(s1, r));
+  };
+  const closeTurn = { step: "close" as const, asked_n: 8 };
+  it.each<[string, TurnResponse[], string | null]>([
+    ["no early view", [reply(["hey"])], null],
+    ["tease turn", [reply(["mm patience"], { early: { step: "tease", asked_n: 8 } })],
+      "early close: asked for pic at 8 · teasing, closing PPV next"],
+    ["close turn", [{ ...closed(PPV), reason: "early_ask", early: closeTurn } as TurnResponse], "early close: asked for pic at 8"],
+    ["close keeps the trigger on the next rate-step turn",
+      [reply([], { closing_ppv: PPV, early: closeTurn }), reply(["hehe"], { early: null })], "early close: asked for pic at 8"],
+  ])("%s", (_n, rs, want) => {
+    expect(earlyLine(rs.reduce(ask, opened()))).toBe(want);
+  });
+
+  it("the close turn lands the PPV bubble and a new chat drops the line", () => {
+    const s = ask(opened(), reply([], { closing_ppv: PPV, early: closeTurn }));
+    expect(s.messages.at(-1)).toEqual({ dir: "out", text: PPV.text, ppv: PPV });
+    expect(earlyLine(run(s, { type: "start", chatId: "c2" }))).toBeNull();
+  });
 });
 
 describe("bot opener", () => {
@@ -412,6 +513,44 @@ describe("bot opener", () => {
     const s6 = run(s5, result(s5, reply(["again"], { fan_state, bot: { step: "rerated", bucket: "big", desc: "b", json: again } })));
     expect(s6.ratingJson).toEqual(again);
     expect(run(s6, start).ratingJson).toBeNull();
+  });
+
+  it("a discounted fan stays open: silent turn, cheaper ask → package pic → 2nd discount PPV, then silent turns", () => {
+    const disc = { text: "ok u get 60% off", price_cents: 600, media_ids: [11], pct: 60 };
+    const s1 = sent(pic(inStep()), typed("here"), { type: "send" });
+    const settled = { rate: { close_n: 3, asked_n: null, discounts: 1 } };
+    const s2 = run(s1, result(s1, reply(["wow\n9/10"], {
+      fan_state: settled, rate: { ...RATE, step: "rated", bucket: "big", desc: "a penis", discount_ppv: disc },
+    })));
+    expect(s2.messages.slice(-2)).toEqual([{ dir: "out", text: "wow\n9/10" }, { dir: "out", text: disc.text, ppv: disc }]);
+    expect(s2.ended).toBeNull();
+    expect(rateLine(s2)).toContain("Rate step: rated, discount PPV sent — graduated, only a bot or cheaper-price ask gets a reply");
+    expect(canBuy(s2)).toBe(false);
+    const quiet = run(s2, typed("thanks"), { type: "send" });
+    const s2b = run(quiet, result(quiet, reply([], { fan_state: settled })));
+    expect(s2b.ended).toBeNull();
+    expect(s2b.messages).toHaveLength(s2.messages.length + 1);
+    expect(canSend(run(s2b, typed("cheaper?")))).toBe(true);
+    const s3 = run(s2b, typed("cheaper?"), { type: "send" });
+    const asked = { ...settled, bot: { asked_n: 9, rated: false, rated_ask: true, discount_ask: true } };
+    const s4 = run(s3, result(s3, reply(["u already got my discount 😏", "send both"], {
+      fan_state: asked, bot: { step: "rated_ask", bucket: null, desc: null },
+    })));
+    expect(s4.messages.filter((b) => b.ppv)).toHaveLength(2);
+    const s5 = run(pic(s4), { type: "send" });
+    const s6 = run(s5, result(s5, reply(["wow\n10/10"], {
+      fan_state: { rate: { ...settled.rate, discounts: 2 }, bot: { ...asked.bot, rated: true } },
+      bot: { step: "rerated", bucket: "big", desc: "both", kind: "package", discount_ppv: disc },
+    })));
+    expect(s6.messages.slice(-2)).toEqual([{ dir: "out", text: "wow\n10/10" }, { dir: "out", text: disc.text, ppv: disc }]);
+    expect(botLine(s6)).toBe(
+      "Bot opener: re-rated his new pic against the last · 2nd discount PPV sent ($6, 60% off) · Jev: big · photo: package · saw: both");
+    const s7 = run(s6, typed("ok"), { type: "send" });
+    const s8 = run(s7, result(s7, reply([], { fan_state: s6.fanState })));
+    expect(s8.messages.filter((b) => b.ppv)).toHaveLength(3);
+    expect(s8.ended).toBeNull();
+    expect(endLine(s8)).toBeNull();
+    expect(canSend(run(s8, typed("cheaper?")))).toBe(true);
   });
 
   it.each<["blocked" | "no_keys", string]>([

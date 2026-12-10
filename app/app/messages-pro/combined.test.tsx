@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 const { relayGet, relayPost, nav, who } = vi.hoisted(() => ({
@@ -376,6 +376,7 @@ describe("Combined Messages Pro", () => {
       expect(seen[1].opId).toBe(seen[0].opId);
       expect(seen[2].opId).not.toBe(seen[0].opId);
       expect([seen[1].meta?.errName, seen[3].opId, seen[3].meta?.empty]).toEqual(["aborted", seen[2].opId, false]);
+      expect(seen.map((e) => e.meta?.start)).toEqual(["press", "press", "press", "press"]);
     } finally {
       off();
     }
@@ -393,6 +394,7 @@ describe("Combined Messages Pro", () => {
       const strip = () => within(screen.getByRole("tablist", { name: "Fan tabs strip" }));
       await userEvent.click(await strip().findByRole("tab", { name: new RegExp(OF_FAN.name) }));
       await vi.waitFor(() => expect(seen.map((e) => e.phase)).toEqual(["start", "done"]));
+      expect(seen[0].meta?.start).toBe("click");
       await userEvent.click(strip().getByRole("button", { name: `Close ${OF_FAN.name}` }));
       await vi.waitFor(() => expect(strip().getByRole("tab", { name: /Fixture Fan Two/ })).toHaveAttribute("aria-selected", "true"));
       await screen.findByText("No messages yet");
@@ -401,5 +403,36 @@ describe("Combined Messages Pro", () => {
     } finally {
       off();
     }
+  });
+
+  it("below lg a mouse press only warms; the click opens the chat, tagged click", async () => {
+    stubViewport(800);
+    const seen: PerfEvent[] = [];
+    const off = perfLogSubscribe((e) => { if (e.kind === "chat.open") seen.push(e); });
+    try {
+      renderRoute("/messages-pro");
+      const name = await within(document.querySelector<HTMLElement>('[data-mp-pane="fan-list"]')!).findByText(OF_FAN.name);
+      fireEvent.pointerDown(name.closest("button")!, { pointerType: "mouse", button: 0 });
+      await act(() => new Promise((r) => setTimeout(r, 50)));
+      expect(seen).toEqual([]);
+      expect(document.querySelector("[data-composer-area]")).toBeNull();
+      await userEvent.click(name);
+      await vi.waitFor(() => expect(seen.map((e) => [e.phase, e.meta?.start])).toEqual([["start", "click"], ["done", "click"]]));
+    } finally {
+      off();
+    }
+  });
+
+  it("desktop: a press-opened chat takes focus into its composer, from the fan search box and between chats", async () => {
+    renderRoute("/messages-pro");
+    const list = () => within(document.querySelector<HTMLElement>('[data-mp-pane="fan-list"]')!);
+    const inComposer = () => expect(document.activeElement?.closest("[data-composer-area]")).not.toBeNull();
+    await userEvent.click(await screen.findByRole("button", { name: "Search" }));
+    expect(screen.getByPlaceholderText("Search…")).toHaveFocus();
+    await userEvent.click(await list().findByText(OF_FAN.name));
+    await vi.waitFor(inComposer);
+    screen.getByPlaceholderText("Search…").focus();
+    await userEvent.click(await list().findByText(FY_FAN.name));
+    await vi.waitFor(inComposer);
   });
 });

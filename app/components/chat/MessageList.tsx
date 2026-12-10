@@ -41,6 +41,7 @@ export function newestReadPointer(a?: number | null, b?: number | null): number 
 
 
 const NO_EAGER: Set<string> = new Set();
+const LOADING_W = ["w-40", "w-56", "w-32", "w-48", "w-36"] as const;
 
 type ReplyTo = NonNullable<OFMessage["replyToMessage"]>;
 const replyCards = new WeakMap<OFMessage, ReplyTo>();
@@ -95,6 +96,7 @@ export interface MessageListProps {
   currentEmployeeName?: string | null;
   controlMarks?: ThreadControlMarks;
   translations?: ThreadTranslations;
+  preview?: OFMessage | null;
 }
 
 export function MessageList(props: MessageListProps) {
@@ -103,7 +105,7 @@ export function MessageList(props: MessageListProps) {
     hasOlder, loadingOlder, olderFailed = false, headSettled = false, onLoadOlder, onDiscard, onCancelScheduled,
     onToggleLike, likeOff, onQuoteReply, onTogglePin, pinOff, onUnsend, onSaveAsScript,
     highlightId, lastReadByPeerId,
-    attribution, currentEmployeeName, fanAvatar, fanOnline = false, creatorAvatar, translations, controlMarks,
+    attribution, currentEmployeeName, fanAvatar, fanOnline = false, creatorAvatar, translations, controlMarks, preview,
   } = props;
 
   const row = useAccountRow(accountId);
@@ -154,11 +156,39 @@ export function MessageList(props: MessageListProps) {
   useChatOpenSettle(accountId, fanId, chatOpenState({ hasRealHistory, count: messages.length, isLoading, isError, fetchSettled }), error);
 
   if (isLoading && messages.length === 0) {
+    const out = !!preview && resolveSide(preview, ownerUserId) === "right";
     return (
-      <div role="status" aria-label="Loading messages" className="flex-1 min-h-0 flex flex-col justify-end gap-3 overflow-hidden p-4">
-        {(["w-40", "w-56", "w-32", "w-48", "w-36"] as const).map((w, i) => (
-          <Skeleton key={i} className={cn("h-9 rounded-2xl", w, i % 2 ? "self-end" : "self-start")} />
-        ))}
+      <div className={cn("flex-1 min-h-0 min-w-0 flex flex-col justify-end overflow-hidden", MP.messageList.body)}>
+        <div role="status" aria-label="Loading messages" className="flex flex-col gap-3">
+          {(preview ? LOADING_W.slice(0, 3) : LOADING_W).map((w, i) => (
+            <Skeleton key={i} className={cn("h-9 rounded-2xl", w, i % 2 ? "self-end" : "self-start")} />
+          ))}
+        </div>
+        {preview && (
+          <Bubble
+            preview
+            msg={preview}
+            replyTo={null}
+            isOutgoing={out}
+            isOptimisticOutgoing={false}
+            accountId={accountId}
+            fanId={fanId ?? null}
+            ownerUserId={ownerUserId}
+            onRetry={stable.onRetry}
+            eagerMediaIds={NO_EAGER}
+            target={target}
+            hideOriginal={hideOriginal}
+            fanLanguage={fanLanguage}
+            threadTranslate={translateOn}
+            threadTranslation={translateOn ? translationCache[out ? "right" : "left"].get(ofPlainText(preview.text)) : undefined}
+            translateAllowed={false}
+            runFirst
+            runLast
+            avatarUrl={(out ? creatorAvatar : fanAvatar) ?? null}
+            fanOnline={fanOnline}
+            textLock={textLock}
+          />
+        )}
       </div>
     );
   }

@@ -763,4 +763,72 @@ def case_last_values_are_bounded_and_age_out():
     finally:
         screens_api.STALE_ENTRIES, screens_api.STALE_MAX_S = real
 
+
+class UnreadOF(FakeOF):
+    def list_chats(self, **kw):
+        n, hour = (20, 9) if self.aid == A1 else (3, 11)
+        rows = [{"withUser": {"id": int(self.aid) * 100 + i}, "unreadMessagesCount": 1,
+                 "lastMessage": {"id": i, "text": "hi", "createdAt": f"2026-12-10T{hour:02d}:{59 - i:02d}:00+00:00"}}
+                for i in range(n)]
+        off, lim = int(kw.get("offset") or 0), int(kw.get("limit") or 10)
+        return self._call("chats", {"list": rows[off:off + lim], "hasMore": off + lim < n})
+
+
+def _heads(body: dict) -> list[int]:
+    return [h["fan_id"] - int(body["list"][0]["withUser"]["id"]) for h in body.get("threadHeads", [])]
+
+
+def case_inbox_carries_thread_heads_for_the_top_unread():
+    from datetime import datetime
+
+    from db.models import Message
+
+    async def seed():
+        async with get_session() as s:
+            for aid, n in ((A1, 20), (A2, 3)):
+                for i in range(n):
+                    s.add(Message(account_id=aid, fan_id=int(aid) * 100 + i, message_id=900 + i, direction="in",
+                                  body="hey", created_at=datetime(2026, 12, 10, 9, 0)))
+    asyncio.run(seed())
+    _use(a1=UnreadOF(A1), a2=UnreadOF(A2))
+    heads = _heads
+    got = _inbox(OWNER_A)
+    assert heads(got["chats"][A2]) == [0, 1, 2], got["chats"][A2]
+    assert heads(got["chats"][A1]) == list(range(12)), "the bundle ranks unread across Creators"
+    route = _get(OWNER_A, "/api/of/v2/chats", A1, limit=25, offset=0, order="recent")[1]
+    assert heads(route) == list(range(15)), route.get("threadHeads")
+    assert route["threadHeads"][0]["messages"][0]["body"] == "hey"
+    assert "threadHeads" not in _get(OWNER_A, "/api/of/v2/chats", A1, limit=10, offset=10, order="recent")[1]
+    assert "threadHeads" not in _inbox(OWNER_A, cursor=25)["chats"].get(A1, {})
+
+
+def case_messages_basic_gets_no_thread_heads():
+    _use(a1=UnreadOF(A1), a2=UnreadOF(A2))
+    try:
+        _role({"/messages-pro": True})
+        assert _heads(_inbox(CHATTER_A)["chats"][A1]), "control: a role with the local transcript gets heads"
+        _role({"/of-manager/messages": True})
+        assert _get(CHATTER_A, "/admin/messages/" + A1 + "/" + str(int(A1) * 100), A1)[0] == 403
+        got = _inbox(CHATTER_A)
+        assert got["chats"][A1]["list"] and "threadHeads" not in got["chats"][A1], got["chats"][A1].get("threadHeads")
+        route = _get(CHATTER_A, "/api/of/v2/chats", A1, limit=25, offset=0, order="recent")
+        assert route[0] == 200 and route[1]["list"] and "threadHeads" not in route[1], route
+    finally:
+        _reset_roles()
+
+
+def case_late_thread_heads_are_skipped_not_waited_for():
+    import thread_heads
+
+    async def slow(pairs, per_chat=thread_heads.HEAD_MESSAGES):
+        await asyncio.sleep(3)
+        return {}
+    _use(a1=UnreadOF(A1), a2=UnreadOF(A2))
+    with patch.object(thread_heads, "load", slow):
+        t0 = time.monotonic()
+        got = _inbox(OWNER_A, deadline_ms=500)
+        took = time.monotonic() - t0
+    assert took < 2.0, took
+    assert got["chats"][A1]["list"] and "threadHeads" not in got["chats"][A1]
+
 _harness.run()

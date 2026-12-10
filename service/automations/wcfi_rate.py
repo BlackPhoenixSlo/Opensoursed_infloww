@@ -2,20 +2,23 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import random
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from sqlalchemy import select
 
 import run_slot
+import send_ops
 from db.engine import get_session
 from db.models import Fan, Message
 from llm_client import LLMCapExceeded, LLMKeyError
 from of_shapes import still_url
 from side_effect_gate import burst_refusal
 
-from . import _language, pic_rating, wcfi_decide, wcfi_offers
+from . import _language, pic_rating, wcfi_bundle, wcfi_decide, wcfi_offers, wcfi_settings
 from . import welcome_chatter_for_info as wc
 from ._bubbles import _strip_html
 from ._inbound import TURN_NEUTRAL_KINDS
@@ -51,6 +54,21 @@ def discount_settled(outcome: str) -> bool:
     return outcome in SETTLED
 
 
+SLOTS = (1, 2)
+_SLOT_FIELDS = ("at", "msg_id", "sending_at", "payload", "tries", "ledger")
+
+
+def _slot(n: int) -> str:
+    return "discount" if n == 1 else f"discount{n}"
+
+
+_SLOT_KEYS = tuple(f"{_slot(n)}_{k}" for n in SLOTS for k in _SLOT_FIELDS)
+
+
+def discounts(st: dict) -> int:
+    return sum(1 for n in SLOTS if st.get(f"{_slot(n)}_at"))
+
+
 def discount_offer(price_cents: int, pct: int, caption: str) -> tuple[int, int, str] | None:
     if price_cents <= PRICE_FLOOR_CENTS:
         return None
@@ -61,6 +79,125 @@ def discount_offer(price_cents: int, pct: int, caption: str) -> tuple[int, int, 
     return cents, real, caption.replace("{pct}", str(real))
 
 
+def second_discount_pct(f, settings) -> int | None:
+    st, close, p = state_of(f), fan_state(f, wcfi_offers.STATE_KEY), _slot(2)
+    if any(st.get(f"{p}_{k}") for k in ("at", "sending_at", "payload")):
+        return None
+    offer = close_discount(close, settings)
+    return None if offer is None else offer[3]
+
+
+def second_discount_open(f, settings) -> bool:
+    return second_discount_pct(f, settings) is not None
+
+
+OFFER_ARM: wcfi_decide.HaggleArm = "offer"
+TEASE_ARM: wcfi_decide.HaggleArm = "tease"
+HAGGLE_TEASE = ("THIS MESSAGE: he just asked for a lower price, a discount or more content. say no playfully to "
+                "exactly what he asked and hint he can earn a discount — don't say how yet. never name a price, "
+                "never say anything is free, don't promise anything specific. no question this time.")
+HAGGLE_NUDGE = ("THIS MESSAGE: he already got your offer — a pic of his dick for {pct}% off — and sent no pic. react "
+                "to exactly what he just said, then nudge him to send it. never repeat an earlier nudge, never name a "
+                "price, never say anything is free, don't promise anything specific.")
+
+
+def haggle_arm(fan_id: int, pct: int) -> wcfi_decide.HaggleArm:
+    return TEASE_ARM if random.Random(f"haggle:{int(fan_id)}").random() * 100 < pct else OFFER_ARM
+
+
+class AskOffer(NamedTuple):
+    quoted_cents: int
+    lines: list[str]
+    trigger: str
+    arm: wcfi_decide.HaggleArm = OFFER_ARM
+    step: wcfi_decide.HaggleArm = OFFER_ARM
+
+
+def tease_patch(trigger: str, now: str) -> dict:
+    return {"haggle_teased_at": now, "haggle_arm": TEASE_ARM, "haggle_trigger": trigger}
+
+
+def offer(f, messages, settings, *, keys: bool) -> AskOffer | None:
+    from . import wcfi_bot, wcfi_early
+    if not keys or f is None or discounts(st := state_of(f)):
+        return None
+    teased = bool(st.get("haggle_teased_at")) and not st.get("rate_asked_at")
+    haggle = wcfi_bot.haggle_due(messages)
+    if wcfi_bot.asks_if_bot(messages) or not (teased or haggle or wcfi_early.asks_content(messages)):
+        return None
+    close = fan_state(f, wcfi_offers.STATE_KEY)
+    disc = close_discount(close, settings)
+    if disc is None:
+        return None
+    pct = str(disc[3])
+    if teased:
+        lines = [line.replace("{pct}", pct) for line in wcfi_settings.HAGGLE_EARNED_LINES]
+        return AskOffer(disc[1], lines, st.get("haggle_trigger") or "haggle", TEASE_ARM)
+    trigger, price = "haggle" if haggle else "content", int(close.get("price_cents") or 0)
+    amount = wcfi_bot.discount_amount(messages) if haggle else None
+    if haggle_arm(f.fan_id, settings.haggle_tease_pct) == TEASE_ARM:
+        return AskOffer(disc[1], [wcfi_bot.tease_line(amount, price)], trigger, TEASE_ARM, TEASE_ARM)
+    if not haggle:
+        return AskOffer(disc[1], [line.replace("{pct}", pct) for line in wcfi_settings.CONTENT_OFFER_LINES], trigger)
+    return AskOffer(disc[1], wcfi_bot.offer_lines(amount, price, disc[3]), trigger)
+
+
+def nudge_pct(f, messages, settings, *, keys: bool) -> int | None:
+    from . import wcfi_bot
+    if not keys or f is None or not settings.haggle_nudge_on or wcfi_bot.asks_if_bot(messages):
+        return None
+    st = state_of(f)
+    if not st.get("rate_asked_at") or discounts(st):
+        return None
+    if st.get("ask_trigger") not in ("haggle", "content") and not wcfi_bot.haggle_due(messages):
+        return None
+    disc = first_discount_of(fan_state(f, wcfi_offers.STATE_KEY), st, settings)
+    return None if disc is None else disc[3]
+
+
+def turn_instruction(c) -> str | None:
+    from . import wcfi_early
+    if c.tease_n:
+        return wcfi_early.TEASE
+    if c.rate == TEASE_ARM:
+        return HAGGLE_TEASE
+    if c.rate == "nudge":
+        return HAGGLE_NUDGE.replace("{pct}", str(c.nudge_pct))
+    return None
+
+
+async def turn_generate(c, gen):
+    try:
+        return await gen
+    except LLMCapExceeded:
+        if c.rate != TEASE_ARM:
+            raise
+        c.cap_hit = True
+        return None
+
+
+def rating_discount_due(f, settings, *, first: bool, second: bool) -> bool:
+    return first or second and second_discount_open(f, settings)
+
+
+def close_discount(close: dict, settings) -> tuple[list[int], int, str, int] | None:
+    media = [int(x) for x in close.get("media_ids") or []]
+    offer = discount_offer(int(close.get("price_cents") or 0), settings.rate_discount_pct,
+                           settings.rate_discount_caption)
+    if offer is None or not media:
+        return None
+    return media, offer[0], offer[2], offer[1]
+
+
+def first_discount_of(close: dict, st: dict, settings) -> tuple[list[int], int, str, int] | None:
+    offer, quoted = close_discount(close, settings), int(st.get("quoted_cents") or 0)
+    price, media = int(close.get("price_cents") or 0), [int(x) for x in close.get("media_ids") or []]
+    if not quoted or not media or quoted >= price or offer is not None and offer[1] <= quoted:
+        return offer
+    pct = round((price - quoted) * 100 / price)
+    return media, quoted, settings.rate_discount_caption.replace("{pct}", str(pct)), pct
+
+
 @dataclass(frozen=True)
 class Read:
     paid: bool = False
@@ -68,6 +205,7 @@ class Read:
     pic_id: int | None = None
     last_in_at: datetime | None = None
     flagged: bool = False
+    shown: bool = False
 
 
 def _anchor_at(st: dict) -> datetime | None:
@@ -95,7 +233,17 @@ def _minor(f, st: dict, rows: list, now: datetime, *, due: bool = False) -> bool
         pic=lambda r: str(r.message_id) not in seen and newer(st, r.created_at))
 
 
+async def _his_words(account_id: str, fan_id: int) -> str:
+    async with get_session() as s:
+        bodies = (await s.execute(select(Message.body).where(
+            Message.account_id == str(account_id), Message.fan_id == int(fan_id), Message.direction == "in",
+            Message.is_unsent.is_(False)))).scalars().all()
+    return "\n".join(_strip_html(b or "") for b in bodies)
+
+
 async def minor_before_rating(t: _Turn, key: str, anchor: datetime | None, *, due: bool) -> bool:
+    if pic_rating.said_minor(t.f, await _his_words(t.cfg.account_id, t.c.fan_id)):
+        return True
     rows = (await _rows_after(t.cfg.account_id, t.c.fan_id, anchor) if anchor is not None
             else await pic_rating.load_turn(t.cfg.account_id, t.c.fan_id))
     return _minor(t.f, fan_state(t.f, key), rows, t.now, due=due)
@@ -135,24 +283,30 @@ async def reads(account_id: str, fans: dict[int, Fan], now: datetime | None = No
         pic = next((r for r in reversed(photo_rows) if r.direction == "in" and r.media_count and newer(st, r.created_at)
                     and str(r.message_id) not in seen and pic_rating.has_photo(r.raw_json)), None)
         ins = [r.created_at for r in after if r.direction == "in"]
+        asked = pic_rating.parse_iso(st.get("rate_asked_at"))
         out[fid] = Read(
             paid=str(st.get("close_msg_id") or "").isdigit() and int(st["close_msg_id"]) in paid,
             turns=wcfi_decide.fan_turns(r.direction for r in after),
             pic_id=None if pic is None else int(pic.message_id),
             last_in_at=max(ins) if ins else None,
-            flagged=_minor(fans[fid], st, mine, now))
+            flagged=_minor(fans[fid], st, mine, now),
+            shown=asked is not None and any(r.direction == "in" and r.media_count and r.created_at > asked
+                                            and pic_rating.has_photo(r.raw_json) for r in mine))
     return out
 
 
 def snap_of(read: Read, *, bought: bool, expired: bool, discount_pending: bool, ask_satisfied: bool,
-            after: int, pending: bool = False) -> wcfi_decide.RateSnap:
+            after: int, pending: bool = False, offer: AskOffer | None = None, nudges: int = 0,
+            nudge_cap: int = 0) -> wcfi_decide.RateSnap:
     return wcfi_decide.RateSnap(
         bought=read.paid or bought, expired=expired, discount_pending=discount_pending, ask_satisfied=ask_satisfied,
-        pic=read.pic_id is not None, turns=read.turns, after=after, pending=pending)
+        pic=read.pic_id is not None, turns=read.turns, after=after, pending=pending,
+        haggle=offer.step if offer is not None else None, nudges=nudges,
+        nudge_cap=0 if read.shown else nudge_cap)
 
 
 def snap_for_fan(f: Fan | None, read: Read | None, *, now: datetime, content_payer: bool, on: bool,
-                 after: int) -> wcfi_decide.RateSnap | None:
+                 after: int, offer: AskOffer | None = None, nudge_cap: int = 0) -> wcfi_decide.RateSnap | None:
     st = state_of(f)
     if pic_rating.parse_iso(st.get("close_at")) is None:
         return None
@@ -167,7 +321,8 @@ def snap_for_fan(f: Fan | None, read: Read | None, *, now: datetime, content_pay
     moved = max(x for x in (_anchor_at(st), read.last_in_at) if x is not None)
     return snap_of(read, bought=content_payer, expired=not on or now - moved > TTL,
                    discount_pending=bool(st.get("rated_at")),
-                   ask_satisfied=bool(st.get("rate_asked_at") or st.get("reask_at") or pic_rating.is_rated(f)), after=after, pending=pending)
+                   ask_satisfied=bool(st.get("rate_asked_at") or st.get("reask_at") or pic_rating.is_rated(f)), after=after, pending=pending,
+                   offer=offer, nudges=int(st.get("haggle_nudges") or 0), nudge_cap=nudge_cap)
 
 
 async def _merge(account_id: str, fan_id: int, patch: dict, key: str = pic_rating.STATE_KEY) -> dict:
@@ -197,7 +352,8 @@ async def stamp_in(s, fan: Fan, rate: dict, now: datetime, close: dict) -> None:
     if rec is not None and rec["msg_id"] is None:
         now = await wcfi_offers.recover_msg(s, fan.account_id, rec) or now
     mid = None if rec is None else rec["msg_id"]
-    kept = {k: v for k, v in state_of(fan).items() if k in ("rating", "history", "seen", "rerate_verdicts")}
+    kept = {k: v for k, v in state_of(fan).items()
+            if k in ("rating", "history", "seen", "rerate_verdicts", *_SLOT_KEYS)}
     put_fan_state(fan, pic_rating.STATE_KEY, {**kept, **rate, "close_at": now.isoformat(),
                                    "close_msg_id": None if mid is None else str(mid)})
 
@@ -272,11 +428,16 @@ async def step(t: _Turn, action: str) -> bool:
         await _end(t, "graduated")
         return True
     if action == "finish":
-        if not state_of(t.f).get("discount_due", True) or await _discount(t):
+        if not state_of(t.f).get("discount_due", True) or await _first_discount(t):
             await _end(t, "rated")
         return True
     if action == "ask":
         return await _ask(t)
+    if action == "offer":
+        o = t.c.offer
+        return await _ask(t, o.lines, {"ask_trigger": o.trigger, "quoted_cents": o.quoted_cents, "haggle_arm": o.arm})
+    if action == "tease":
+        return t.cfg.llm_capped and await tease(t)
     if action == "rate":
         return await _rate(t)
     if action == "rerate":
@@ -295,25 +456,66 @@ async def _end(t, kind: str) -> None:
     t.out.newly_skiplisted += 1
 
 
-async def _ask(t) -> bool:
+async def _not_bought(t) -> bool:
+    return t.c.fan_id not in await wc.content_payer_fans(t.cfg.account_id, {t.c.fan_id})
+
+
+async def _ask(t, parts: list[str] | None = None, extra: dict | None = None) -> bool:
     if t.cfg.dry_run:
         t.out.kind, t.out.replies_sent = "dry_run", 1
         return True
-    await _send_and_stamp(t, [t.cfg.settings.rate_ask_line],
+    await _send_and_stamp(t, parts or [t.cfg.settings.rate_ask_line],
                           f"wcfi_rate_ask:{t.c.fan_id}:{state_of(t.f).get('close_at')}",
-                          lambda _fan, now: {pic_rating.STATE_KEY: {"rate_asked_at": now}})
+                          lambda _fan, now: {pic_rating.STATE_KEY: {"rate_asked_at": now, **(extra or {})}},
+                          first_lands=True, still=lambda: _not_bought(t))
     if t.sent_ok:
         t.out.kind = "rate_asked"
     return True
 
 
-async def _send_and_stamp(t: _Turn, parts: list[str], anchor: str, stamp, *, ledger: bool = False) -> bool:
+async def tease(t: _Turn) -> bool:
+    if t.cfg.dry_run:
+        t.out.kind, t.out.replies_sent = "dry_run", 1
+        return True
+    await _send_and_stamp(t, t.c.offer.lines, f"wcfi_haggle_tease:{t.c.fan_id}:{state_of(t.f).get('close_at')}",
+                          lambda _fan, now: {pic_rating.STATE_KEY: tease_patch(t.c.offer.trigger, now)},
+                          first_lands=True, still=lambda: _not_bought(t))
+    if t.sent_ok:
+        t.out.kind = "haggle_teased"
+    return True
+
+
+async def nudge(t: _Turn, parts: list[str], landed: list[int]) -> bool:
+    n = int(state_of(t.f).get("haggle_nudges") or 0) + 1
+    try:
+        return await wc._turn_send_bubbles(t, parts, landed, anchor=f"wcfi_haggle_nudge:{t.c.fan_id}:{n}",
+                                           ledger=True, still=lambda: _nudge_still(t, n))
+    finally:
+        if landed:
+            await save(t, {"haggle_nudges": n})
+
+
+async def _nudge_still(t: _Turn, n: int) -> bool:
+    async with get_session() as s:
+        fan = await s.get(Fan, (str(t.cfg.account_id), int(t.c.fan_id)))
+    st, knobs = state_of(fan), t.cfg.settings
+    return (knobs.haggle_nudge_on and n <= knobs.haggle_max_nudges and int(st.get("haggle_nudges") or 0) == n - 1
+            and active(st) and not st.get("rated_at") and not discounts(st) and replay_of(st) is None
+            and not pic_rating.flagged(fan) and not pic_rating.recorded_minor(fan) and await _not_bought(t))
+
+
+async def stamp_tease(t: _Turn) -> None:
+    await save(t, tease_patch(t.c.offer.trigger, pic_rating.now_iso()))
+
+
+async def _send_and_stamp(t: _Turn, parts: list[str], anchor: str, stamp, *, ledger: bool = False,
+                          first_lands: bool = False, still=None) -> bool:
     await wc._turn_mark_read(t)
     landed: list[int] = []
     try:
-        await wc._turn_send_bubbles(t, parts, landed, anchor=anchor, ledger=ledger)
+        await wc._turn_send_bubbles(t, parts, landed, anchor=anchor, ledger=ledger, still=still)
     finally:
-        if landed and len(landed) == len(parts):
+        if landed and (first_lands or len(landed) == len(parts)):
             await save_keys(t, lambda fan: stamp(fan, pic_rating.now_iso()))
         if landed:
             await wc._mark_reply_sent(t.cfg.account_id, t.c.fan_id, t.now)
@@ -348,7 +550,7 @@ async def _rate(t) -> bool:
     if pic is None:
         return False
     done = await rate_pic(t, *pic)
-    if done == "rerated" or (done == "rated" and await _discount(t)):
+    if done == "rerated" or (done == "rated" and await _first_discount(t)):
         await _end(t, "rated")
     return done != "skipped"
 
@@ -481,7 +683,8 @@ async def rate_pic(t: _Turn, pic_id: int, words: str, bucket: str | None, desc: 
             t.out.kind, t.out.replies_sent = "dry_run", 1
             return "dry_run"
         pending = {**pending, "tries": pending.get("tries", 0) + 1,
-                   "first": pending["first"] and not pic_rating.is_rated(t.f)}
+                   "first": pending["first"] and not pic_rating.is_rated(t.f),
+                   "second_discount": pending.get("second_discount", rerate)}
         await save(t, {"pending_rating": pending}, key)
     else:
         prepared = await _prepare(t, pic_id, words, bucket, desc, fields, extra, key, rerate)
@@ -492,7 +695,8 @@ async def rate_pic(t: _Turn, pic_id: int, words: str, bucket: str | None, desc: 
     def stamp(fan: Fan, now: str) -> dict[str, dict]:
         patches = pic_rating.rating_patch(fan, pending["rec"])
         patches[key] = {**patches.get(key, {}), **pic_rating.seen_patch(fan, pic_id, key), "rated_at": now,
-                        "discount_due": pending["first"]}
+                        "discount_due": rating_discount_due(fan, t.cfg.settings, first=pending["first"],
+                                                            second=bool(pending.get("second_discount")))}
         return patches
 
     if not await _send_and_stamp(t, pending["parts"], _rating_anchor(fid, pic_id), stamp, ledger=True):
@@ -531,11 +735,71 @@ async def _prepare(t: _Turn, pic_id: int, words: str, bucket: str | None, desc: 
     if t.cfg.dry_run:
         t.out.kind, t.out.replies_sent = "dry_run", 1
         return "dry_run"
-    pending = {**pending, "parts": parts, "first": verdict.first and not rerate,
+    pending = {**pending, "parts": parts, "first": verdict.first and not rerate, "second_discount": rerate,
                "rec": pic_rating.rating_record(verdict.bucket, desc, fields or pic_rating.blank_fields(),
                                                pic_rating.now_iso(), extra)}
     await save(t, {"pending_rating": pending}, key)
     return pending
+
+
+def photo_kind(bucket: str | None, face: dict[str, Any] | None) -> str | None:
+    face = face or {}
+    if bucket in pic_rating.FLATTERING:
+        return "package" if face.get("visible") == "yes" and face.get("same_photo") == "yes" else "dick"
+    return "face" if face.get("visible") == "yes" else None
+
+
+def package_plan(bucket: str | None, face: dict[str, Any] | None, face_reasked: bool) -> tuple[str | None, str | None]:
+    kind = photo_kind(bucket, face)
+    if kind == "face":
+        return kind, "face_only" if face_reasked else "face_reask"
+    return kind, None
+
+
+def package_extra(extra: dict[str, Any] | None, kind: str | None, face: dict[str, Any] | None) -> dict[str, Any]:
+    if kind is None:
+        return dict(extra or {})
+    return {**(extra or {}), "kind": kind, **({"face": face} if face else {})}
+
+
+async def face_only(t: _Turn, pic_id: int, words: str, face: dict[str, Any], step: str, *, key: str,
+                    reask_line: str | None) -> bool:
+    if step == "face_only":
+        if not t.cfg.dry_run:
+            await save_keys(t, lambda fan: {key: {
+                **pic_rating.seen_patch(fan, pic_id, key), "done_at": pic_rating.now_iso(),
+                "done_reason": "face_only"}})
+        t.out.kind = "face_only"
+        return False
+    if t.cfg.dry_run:
+        t.out.kind, t.out.replies_sent = "dry_run", 1
+        return True
+    plan = fan_state(t.f, key).get("face_plan") or {}
+    if plan.get("pic_id") == str(pic_id) and plan.get("parts"):
+        parts, tries = list(plan["parts"]), int(plan.get("tries") or 0)
+    else:
+        parts, tries = [*await write_face(t, face, words), *([reask_line] if reask_line else [])], 0
+        if not parts:
+            return False
+    await save(t, {"face_plan": {"pic_id": str(pic_id), "parts": parts, "tries": tries + 1}}, key)
+    sent = await _send_and_stamp(
+        t, parts, f"{'wcfi_bot' if key == wcfi_decide.OPENER_KEY else key}_face:{t.c.fan_id}:{pic_id}",
+        lambda fan, now: {key: {**pic_rating.seen_patch(fan, pic_id, key), "face_reask_at": now,
+                                "reask_at": now, "face_plan": None}}, ledger=True)
+    if not sent and tries + 1 >= _PIC_TRIES:
+        await _seen(t, pic_id, "send_failed", key)
+    if t.sent_ok:
+        t.out.kind = "face_reask"
+    return True
+
+
+async def package_step(t: _Turn, pic: Pic, key: str, reask_line: str | None) -> Pic | bool:
+    pid, words, bucket, _desc, _fields, extra = pic
+    face = (extra or {}).get("face")
+    kind, step = package_plan(bucket, face, bool(fan_state(t.f, key).get("face_reask_at")))
+    if step is not None:
+        return await face_only(t, pid, words, face, step, key=key, reask_line=reask_line)
+    return pic if kind is None else (*pic[:5], package_extra(extra, kind, face))
 
 
 async def _reask(t: _Turn, pic_id: int, key: str) -> str:
@@ -593,46 +857,51 @@ async def write_face(t: _Turn, face: dict[str, Any] | None, words: str, *, purpo
         [], purpose=purpose, lang=lang, multiline=False) or []
 
 
-async def _paid(account_id: str, st: dict) -> bool:
-    mid = str(st.get("close_msg_id") or "")
-    if not mid.isdigit():
+async def _paid(account_id: str, st: dict, extra: Collection[int] = ()) -> bool:
+    ids = {m for k in ("close_msg_id", *(f"{_slot(n)}_msg_id" for n in SLOTS)) if (m := _msg_id(st.get(k))) is not None}
+    ids |= set(extra)
+    if not ids:
         return False
     async with get_session() as s:
-        return bool((await s.execute(select(Message.is_paid).where(
-            Message.account_id == str(account_id), Message.message_id == int(mid)))).scalar())
+        return (await s.execute(select(Message.message_id).where(
+            Message.account_id == str(account_id), Message.message_id.in_(ids),
+            Message.is_paid.is_(True)).limit(1))).scalar() is not None
 
 
 class _DiscountStamps:
     label = "discount PPV"
+    replayed = False
 
-    def __init__(self, t):
-        self.t = t
+    def __init__(self, t, slot: int, extra: Collection[int] = ()):
+        self.t, self.p, self.extra = t, _slot(slot), extra
         self.msg_id: str | None = None
 
     async def read(self) -> tuple[bool, datetime | None]:
         async with get_session() as s:
             fan = await s.get(Fan, (str(self.t.cfg.account_id), int(self.t.c.fan_id)))
         st = state_of(fan)
-        return bool(st.get("discount_at")), pic_rating.parse_iso(st.get("discount_sending_at"))
+        return (bool(st.get(f"{self.p}_at")),
+                pic_rating.parse_iso(st.get(f"{self.p}_sending_at")))
 
     async def start(self, at: datetime | None, ppv: Any, *, tries: int = 0) -> None:
-        await save(self.t, {"discount_sending_at": at.isoformat() if at else None, "discount_tries": tries,
-                            "discount_payload": ppv.held() if ppv is not None else None})
+        p = self.p
+        await save(self.t, {f"{p}_sending_at": at.isoformat() if at else None, f"{p}_tries": tries,
+                            f"{p}_payload": ppv.held() if ppv is not None else None,
+                            f"{p}_ledger": True if at and send_ops.cells() else None})
 
     async def still_due(self) -> bool:
-        return not await _paid(self.t.cfg.account_id, state_of(self.t.f))
+        return not await _paid(self.t.cfg.account_id, state_of(self.t.f), self.extra)
 
     async def done(self, now: datetime, msg_id, _ppv: Any) -> None:
-        self.msg_id = None if msg_id is None else str(msg_id)
-        await save(self.t, {"discount_at": now.isoformat(timespec="seconds"), "discount_msg_id": self.msg_id,
-                             "discount_sending_at": None, "discount_payload": None})
+        self.msg_id, p, at = None if msg_id is None else str(msg_id), self.p, now.isoformat(timespec="seconds")
+        await save(self.t, {f"{p}_at": at, f"{p}_msg_id": self.msg_id, f"{p}_sending_at": None,
+                            f"{p}_payload": None, f"{p}_ledger": None})
 
     def anchor(self, at: datetime) -> str:
-        return f"rate_discount:{at.isoformat()}"
+        return f"rate_{self.p}:{at.isoformat()}"
 
 
-async def _operator_since_rating(t, st: dict) -> bool:
-    at = pic_rating.parse_iso(st.get("rated_at")) or pic_rating.parse_iso(st.get("close_at"))
+async def _operator_since(t, at: datetime | None) -> bool:
     if at is None:
         return False
     q = select(Message.message_id).where(
@@ -645,35 +914,58 @@ async def _operator_since_rating(t, st: dict) -> bool:
         return (await s.execute(q.limit(1))).scalar() is not None
 
 
-async def _discount(t) -> bool:
-    aid, fid, st = t.cfg.account_id, t.c.fan_id, state_of(t.f)
-    if st.get("discount_at") or await _operator_since_rating(t, st):
-        return True
-    if await _paid(aid, st):
-        return True
+def _msg_id(v: Any) -> int | None:
+    return int(v) if str(v or "").isdigit() else None
+
+
+async def _other_slot_ids(t, st: dict, slot: int, media: list[int]) -> set[int]:
+    others = [n for n in SLOTS if n != slot]
+    ids = {m for n in others if (m := _msg_id(st.get(f"{_slot(n)}_msg_id"))) is not None}
+    if not any(st.get(f"{_slot(n)}_at") and _msg_id(st.get(f"{_slot(n)}_msg_id")) is None for n in others):
+        return ids
+    async with get_session() as s:
+        rows = (await s.execute(select(Message.message_id, Message.media_ids).where(
+            Message.account_id == t.cfg.account_id, Message.fan_id == t.c.fan_id, Message.direction == "out",
+            Message.is_unsent.is_(False), Message.price_cents > 0))).all()
+    return ids | {int(mid) for mid, raw in rows if wcfi_offers._ids(raw) == sorted(media)}
+
+
+async def _discount(t, slot: int, *, since: datetime | None, anchor: datetime | None, key: str, face: bool) -> str:
+    aid, fid, st, p = t.cfg.account_id, t.c.fan_id, state_of(t.f), _slot(slot)
+    if st.get(f"{p}_at") or discounts(st) >= len(SLOTS) or await _operator_since(t, since):
+        return "already"
     close = fan_state(t.f, wcfi_offers.STATE_KEY)
-    if held := st.get("discount_payload"):
+    if held := st.get(f"{p}_payload"):
         media, cents, text = held["media_ids"], held["price_cents"], held["text"]
+    elif offer := (first_discount_of(close, st, t.cfg.settings) if slot == 1
+                   else close_discount(close, t.cfg.settings)):
+        media, cents, text, _ = offer
     else:
-        media = [int(x) for x in close.get("media_ids") or []]
-        offer = discount_offer(int(close.get("price_cents") or 0), t.cfg.settings.rate_discount_pct,
-                               t.cfg.settings.rate_discount_caption)
-        if offer is None or not media:
-            return True
-        cents, _, text = offer
+        media, cents, text = [], 0, ""
+    others = await _other_slot_ids(t, st, slot, media)
+    if await _paid(aid, st, others):
+        return "already"
+    if not media:
+        return "ineligible"
+    if st.get(f"{p}_sending_at") and not st.get(f"{p}_ledger") and send_ops.cells():
+        log.warning("welcome rate discount PPV slot=%d reserved without the send ledger: not resent account=%s fan=%s",
+                    slot, aid, fid)
+        return "uncertain"
     if reason := burst_refusal(aid, fid, [{"media_files": media, "price": cents / 100}]):
         t.out.kind, t.out.refused = "refused", reason
-        return False
+        return "unsent"
     bundle, close_mid = wcfi_offers.bundle_close(close, st.get("close_msg_id"))
-    ppv = wc._ClosingPPV(text, media, cents, bundle=bundle, tries=int(st.get("discount_tries") or 0))
+    ppv = wc._ClosingPPV(text, media, cents, bundle=bundle, tries=int(st.get(f"{p}_tries") or 0),
+                         tiers=wcfi_bundle.tiers_from(close.get("tiers")), wide=wc._wide_of(close.get("wide")))
+    exclude = others | ({close_mid} if close_mid is not None else set())
 
-    ready, _ = await screen_pending(t, pic_rating.parse_iso(st.get("close_at")), pic_rating.STATE_KEY)
+    ready, _ = await screen_pending(t, anchor, key, face=face)
     if not ready:
-        return False
+        return "unsent"
 
     outcome = await wc._send_closing_ppv(t.client, aid, fid, ppv, dry_run=t.cfg.dry_run,
-                                         check_turn=lambda: wc._check_turn(t), stamps=_DiscountStamps(t),
-                                         revalidate=wc._bundle_recheck(t, ppv, hold=False, exclude_message_id=close_mid))
+                                         check_turn=lambda: wc._check_turn(t), stamps=_DiscountStamps(t, slot, others),
+                                         revalidate=wc._bundle_recheck(t, ppv, hold=False, exclude_message_ids=exclude))
     if outcome == "sent":
         t.out.replies_sent += 1
         t.sent_ok = True
@@ -681,5 +973,23 @@ async def _discount(t) -> bool:
         t.out.kind, t.out.replies_sent = "dry_run", 1
     elif outcome in ("failed", "unsent"):
         t.out.errors += 1
-    log.info("welcome rate discount PPV %s account=%s fan=%s price_cents=%d", outcome, aid, fid, cents)
-    return discount_settled(outcome)
+    log.info("welcome rate discount PPV %s slot=%d account=%s fan=%s price_cents=%d", outcome, slot, aid, fid, cents)
+    return outcome
+
+
+async def _first_discount(t: _Turn) -> bool:
+    st = state_of(t.f)
+    close_at = pic_rating.parse_iso(st.get("close_at"))
+    return discount_settled(await _discount(t, 1, since=pic_rating.parse_iso(st.get("rated_at")) or close_at,
+                                            anchor=close_at, key=pic_rating.STATE_KEY, face=False))
+
+
+async def second_discount(t: _Turn, anchor: datetime | None) -> bool:
+    op = fan_state(t.f, wcfi_decide.OPENER_KEY)
+    since = min((x for x in map(pic_rating.parse_iso, (op.get("pic_at"), op.get("rated_at"))) if x is not None),
+                default=None)
+    outcome = await _discount(t, 2, since=since, anchor=anchor, key=wcfi_decide.OPENER_KEY, face=True)
+    done = discount_settled(outcome) and not (outcome == "failed" and state_of(t.f).get("discount2_sending_at"))
+    if done and not t.cfg.dry_run:
+        await save(t, {"discount_due": None}, wcfi_decide.OPENER_KEY)
+    return done

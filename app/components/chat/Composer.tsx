@@ -20,8 +20,6 @@ import type { ScriptSendStep } from "@/lib/sendStash";
 import { EXECUTOR_MAX_MINUTES, scriptSendBlock, type SendOutcome } from "@/hooks/useSendMessage";
 import { useQueueKeys } from "@/hooks/useQueueKeys";
 
-import dynamic from "next/dynamic";
-
 import { EmojiPickerButton, insertAtCursor } from "./EmojiPickerButton";
 import { EmojiFavouritesButton, QuickEmojiRow } from "./EmojiFavourites";
 import { CopilotPicker } from "./CopilotPicker";
@@ -58,13 +56,10 @@ import { ReplyStrip, type QuotedReply } from "./ReplyStrip";
 import { SensitiveWordWarning } from "./SensitiveWordWarning";
 import { compileWords, matchSensitiveWords, useSensitiveWords } from "@/lib/sensitiveWords";
 import { ifConfirm } from "@/components/ui/ifConfirm";
+import { useLazyModule } from "@/lib/lazyModule";
+import { vaultPickerMod } from "./chatChunks";
 
 export type { SendArgs } from "./composerDraft";
-
-const VaultPicker = dynamic(
-  () => import("./VaultPicker").then((m) => m.VaultPicker),
-  { ssr: false },
-);
 
 const StepAction = SCRIPT_SOURCE?.StepAction ?? null;
 
@@ -89,6 +84,8 @@ export interface ComposerProps {
   onAdvance?: (dir: 1 | -1) => void;
   onHoldChange?: (held: boolean) => void;
   enterAdvances?: boolean;
+  onSent?: () => void;
+  onJump?: () => void;
   detectedLanguage?: string | null;
   detecting?: boolean;
   detectionFailed?: boolean;
@@ -103,7 +100,7 @@ export function Composer({
   accountId, fanId, fanSpokeLastAt = null, fanName = null, onSend, disabled, inflight = 0, placeholder,
   canSend: chatCanSend = true, cannotSendReason,
   quoted, onClearQuoted,
-  composerApiRef, onAdvance, onHoldChange, enterAdvances, detectedLanguage: detected = null, detecting = false, detectionFailed = false, scriptName = null,
+  composerApiRef, onAdvance, onHoldChange, enterAdvances, onSent, onJump, detectedLanguage: detected = null, detecting = false, detectionFailed = false, scriptName = null,
 }: ComposerProps) {
   const [text, setText] = useChatDraft(accountId, fanId);
   const [slashClosedFor, setSlashClosedFor] = useState<string | null>(null);
@@ -131,6 +128,7 @@ export function Composer({
   const previews = useBlobPreviews(attached);
   const setTags = (tags: TaggedCreatorChoice[]) => act({ type: "setTags", tags });
   const [pickerOpen, setPickerOpen] = useState(false);
+  const vaultPicker = useLazyModule(vaultPickerMod, pickerOpen);
   const [sendToast, setSendToast] = useState<string | null>(null);
   const { offers: refusedOffers } = useRefusedOffers();
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -291,11 +289,14 @@ export function Composer({
       if (pending.length > 0) args.uploads = pending;
     }
     focusInput();
-    const sending = (async () => {
-      const result = onSend(script ? { ...args, script } : args);
-      if (opts?.advance) queue.advanceAfter(result, !!args.scheduledAt);
-      return result;
-    })();
+    const sending = (async () => onSend(script ? { ...args, script } : args))();
+    const go = opts?.advance ? () => onAdvance?.(1) : opts?.jump ? onJump : undefined;
+    try {
+      if (go) queue.advanceAfter(sending, !!args.scheduledAt, go);
+      else onSent?.();
+    } catch (err) {
+      console.error(err);
+    }
     void scripts.afterSend(refused.draft.script, sending);
     let sent: SendOutcome | undefined | void;
     try {
@@ -349,7 +350,7 @@ export function Composer({
     if (outboundTranslationKey(e, outbound, editText, (t) => sendTranslation(t, advance))) return;
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
-      submit({ advance });
+      submit({ advance, jump: e.altKey && !e.ctrlKey && !e.metaKey });
     }
     queue.arrowKey(e, text === "" && !quoted);
   }
@@ -734,6 +735,7 @@ export function Composer({
           onSend={() => submit()}
           onClear={quoted || !isEmptyLiveDraft(fullDraft) ? clearDraft : undefined}
           onSendNext={onAdvance ? () => submit({ advance: true }) : undefined}
+          jumpKey={!!onJump}
           accountId={accountId}
           onToggleOutbound={outbound.available ? outbound.toggle : undefined}
           outboundOpen={outbound.open}
@@ -782,8 +784,8 @@ export function Composer({
         </ComposerToolbar>
       </div>
 
-      {pickerOpen && (
-        <VaultPicker
+      {pickerOpen && vaultPicker && (
+        <vaultPicker.VaultPicker
           open={pickerOpen}
           onClose={() => setPickerOpen(false)}
           accountId={accountId}

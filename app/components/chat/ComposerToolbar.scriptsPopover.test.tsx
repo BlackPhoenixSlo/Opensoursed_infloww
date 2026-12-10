@@ -89,6 +89,7 @@ async function openPill(client?: QueryClient) {
   const utils = await renderComposer({}, client ?? ownerCache());
   fireEvent.click(screen.getByRole("button", { name: "Scripts" }));
   await waitFor(() => expect(cardTexts()).toContain("Synthetic hello"));
+  await waitFor(() => expect(panel()).toContainElement(document.activeElement as HTMLElement));
   return utils;
 }
 

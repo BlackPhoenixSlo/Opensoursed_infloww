@@ -20,6 +20,8 @@ const HINT = "text-[12px] text-muted";
 export function focusKnob(key: string, openMore: () => void) {
   const el = document.getElementById(knobFieldId(key));
   if (!el) return;
+  const fold = el.closest("details");
+  if (fold) fold.open = true;
   if (el.closest("[hidden]")) flushSync(openMore);
   el.scrollIntoView?.({ behavior: "smooth", block: "center" });
   const target = el.matches("input, textarea, button") ? el : el.querySelector<HTMLElement>("input, textarea, button");
@@ -348,6 +350,81 @@ export function RatePicBlock(p: Props) {
       <TextField {...p} k="rate_ask_line" label="Ask line" hint="sent as written" />
       <TextField {...p} k="rate_discount_caption" label="Discount caption" hint="{pct} becomes the real % off" />
       <TextField {...p} k="rate_unclear_line" label="Clearer-pic line" hint="sent once when the pic is too dark or blurry to rate" />
+    </FormBlock>
+  );
+}
+
+export function EarlyCloseBlock(p: Props) {
+  const { d, edit } = p;
+  return (
+    <FormBlock title="Early close">
+      <label className="flex items-center gap-2 text-[14px] text-fg">
+        <input id={knobFieldId("early_close")} type="checkbox" checked={d.early_close} aria-label="Early close"
+          onChange={(e) => edit({ type: "switch", k: "early_close", on: e.target.checked })} />
+        <span>Send the closing PPV early when he asks for content near the end</span>
+        <Reset {...p} field="early_close" label="early close" />
+      </label>
+      <p className={HINT}>
+        When he asks for a pic or says he wants it close to the last message, the bot teases him instead of saying no,
+        then sends the closing PPV. Needs a closing PPV; without one it stays off.
+      </p>
+      <NumField {...p} k="early_close_lead" label="Window opens"
+        hint="messages before the cutoff where an ask counts (2 with a cutoff of 10 = from his 8th message)" />
+      <NumField {...p} k="early_tease_turns" label="Tease turns"
+        hint="teasing replies before the PPV goes out; 0 = send it on the ask" />
+    </FormBlock>
+  );
+}
+
+export function HaggleBlock(p: Props) {
+  const { d, edit } = p;
+  return (
+    <FormBlock title="Haggle">
+      <p className={HINT}>
+        After the closing PPV, when he asks for a lower price or more content, the bot offers the discount for a pic of
+        his dick. Each fan is picked once: some get a playful no first and the offer on his next message, the rest get
+        the offer right away.
+      </p>
+      <NumField {...p} k="haggle_tease_pct" label="Tease first %"
+        hint="share of fans who get the playful no before the offer; 0 = always offer right away" />
+      <label className="flex items-center gap-2 text-[14px] text-fg">
+        <input id={knobFieldId("haggle_nudge_on")} type="checkbox" checked={d.haggle_nudge_on} aria-label="Nudges"
+          onChange={(e) => edit({ type: "switch", k: "haggle_nudge_on", on: e.target.checked })} />
+        <span>Nudge him when he got the offer but sent no pic</span>
+        <Reset {...p} field="haggle_nudge_on" label="nudges" />
+      </label>
+      <NumField {...p} k="haggle_max_nudges" label="Max nudges"
+        hint="nudges before it gives up and your team takes over" />
+    </FormBlock>
+  );
+}
+
+function SwitchField({ k, label, text, ...p }: Props & { k: SwitchKey; label: string; text: string }) {
+  return (
+    <label className="flex items-center gap-2 text-[14px] text-fg">
+      <input id={knobFieldId(k)} type="checkbox" checked={p.d[k]} aria-label={label}
+        onChange={(e) => p.edit({ type: "switch", k, on: e.target.checked })} />
+      <span>{text}</span>
+      <Reset {...p} field={k} label={label} />
+    </label>
+  );
+}
+
+export function ClosingSellBlock(p: Props) {
+  return (
+    <FormBlock title="Closing sell">
+      <SwitchField {...p} k="sell_on" label="Sell bubbles" text="Send short sell bubbles under the closing PPV" />
+      <p className={HINT}>
+        Typed one by one under any closing PPV (bundle, offer or standard). They stop the moment he replies, buys, or a
+        chatter writes.
+      </p>
+      <NumField {...p} k="sell_min" label="Bubbles min" hint="fewest bubbles a fan gets, picked per fan" />
+      <NumField {...p} k="sell_max" label="Bubbles max" hint="most bubbles a fan gets" />
+      <NumField {...p} k="sell_pct" label="Sell bubbles %"
+        hint="share of fans who get them, picked per fan; the rest get none, to compare buy rates; 100 = all" />
+      <SwitchField {...p} k="personal_caption_on" label="Personal caption"
+        text="Closing PPV caption built from what he told us (name, city, job)" />
+      <p className={HINT}>Too little known about him → the normal closing caption.</p>
     </FormBlock>
   );
 }

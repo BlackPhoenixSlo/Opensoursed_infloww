@@ -1,7 +1,7 @@
 "use client";
 
 
-import { memo, type ReactNode } from "react";
+import { memo, useRef, type ReactNode } from "react";
 import { BadgeCheck, Ban, BellOff, Check, Hand, X } from "lucide-react";
 import type { OFChatItem, OFUserMini } from "@/lib/relay";
 import type { FanSpend } from "@/hooks/useFanSpend";
@@ -18,6 +18,7 @@ import { useFanTyping } from "@/lib/fanTyping";
 import type { FanListSelection } from "./FanList";
 import { ROW_BADGE_LABEL, type RowBadge, rowBadges } from "./fanRowBadges";
 import { fanRowPreview } from "./fanRowPreview";
+import { IDLE_PRESS, pressStep, type Press, type PressAction } from "./fanRowPress";
 import type { Seen } from "./isFanOnline";
 import { FanOnlineDot } from "./OnlineDot";
 import { OpenInNewWindowMenu } from "./OpenInNewWindowMenu";
@@ -35,7 +36,8 @@ export const FanRow = memo(function FanRow({
   chat: c, accountId, profile, totalSpendCents, spendCurrency, subscriptionStatus, expiredAt, lastPurchase,
   lastPpvPurchase, subscribedAt,
   selected: isSelected, oweDot, account, now,
-  onSelect, schedulePrefetch, cancelPrefetch, prefetchNow, selectedRowRef, picked, onTogglePick, stale, avatarRing,
+  onSelect, onPressSelect, onPressCancel, schedulePrefetch, cancelPrefetch, prefetchNow, selectedRowRef, picked, onTogglePick,
+  stale, avatarRing,
 }: {
   chat: OFChatItem;
   accountId: string;
@@ -52,6 +54,8 @@ export const FanRow = memo(function FanRow({
   account: { color: string; name: string } | null;
   now: number;
   onSelect: (sel: FanListSelection) => void;
+  onPressSelect?: (sel: FanListSelection) => void;
+  onPressCancel?: () => void;
   schedulePrefetch: (accountId: string, fanId: FanId) => void;
   cancelPrefetch: () => void;
   prefetchNow: (accountId: string, fanId: FanId) => void;
@@ -78,6 +82,34 @@ export const FanRow = memo(function FanRow({
   const draft = useChatDraftText(accountId, c.withUser.id);
   const typing = useFanTyping(accountId, c.withUser.id);
   const preview = fanRowPreview(c, { typing, draft, selected: isSelected });
+  const pressRef = useRef<Press>(IDLE_PRESS);
+  const step = (action: PressAction) => {
+    const [next, effect] = pressStep(pressRef.current, action);
+    pressRef.current = next;
+    return effect;
+  };
+  const pressDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (onTogglePick || !onPressSelect) return;
+    const mods = e.ctrlKey || e.metaKey || e.shiftKey || e.altKey;
+    if (step({ type: "down", pointerType: e.pointerType, button: e.button, mods }) !== "select") return;
+    const el = e.currentTarget;
+    const up = (ev: PointerEvent) => {
+      if (step({ type: "up", inside: ev.target instanceof Node && el.contains(ev.target) }) === "revert") onPressCancel?.();
+      else setTimeout(() => step({ type: "settle" }));
+      done();
+    };
+    const cancel = () => {
+      if (step({ type: "cancel" }) === "revert") onPressCancel?.();
+      done();
+    };
+    const done = () => {
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", cancel);
+    };
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", cancel);
+    onPressSelect({ accountId, fanId: c.withUser.id, chat: c });
+  };
   return (
     <OpenInNewWindowMenu href={fanDeepLinkHref(accountId, c.withUser.id)}>
       <button
@@ -88,11 +120,12 @@ export const FanRow = memo(function FanRow({
         aria-pressed={onTogglePick ? !!picked : undefined}
         ref={isSelected ? selectedRowRef : undefined}
         title={rowTooltip(totalSpendCents ? pill : null, lastPurchase, subscriptionStatus, expiredAt, now)}
-        onClick={() => {
+        onClick={(e) => {
           if (onTogglePick) {
             onTogglePick(c);
             return;
           }
+          if (step({ type: "click", pointer: e.detail > 0 }) === "swallow") return;
           // No optimistic mark-as-read here: ChatSurface owns the 1.2s grace window; firing on click cleared the blue dot instantly.
           onSelect({ accountId, fanId: c.withUser.id, chat: c });
         }}
@@ -101,7 +134,12 @@ export const FanRow = memo(function FanRow({
         onFocus={() => schedulePrefetch(accountId, c.withUser.id)}
         onBlur={cancelPrefetch}
         // Touch fires no mouseenter/focus before the tap, so hover prefetch never runs on phone; the tap is the intent.
-        onPointerDown={() => prefetchNow(accountId, c.withUser.id)}
+        onPointerDown={(e) => {
+          prefetchNow(accountId, c.withUser.id);
+          pressDown(e);
+        }}
+        // The press already mounted the chat, whose composer focuses itself; mousedown's default would move focus back to this button.
+        onMouseDown={(e) => { if (pressRef.current.kind === "pressed") e.preventDefault(); }}
         className={cn(
           G.row,
           "group relative flex w-full text-left items-start hover:bg-bg-elev-1 transition-colors",

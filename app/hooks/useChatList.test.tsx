@@ -88,9 +88,11 @@ let serve: (accountId: string, offset: number) => { list: OFChatItem[]; hasMore:
 
 interface ChatCall { offset: number; filter: string | null; accountId?: string; refresh?: boolean }
 
+const isThreadRead = (path: string) => /^\/api\/of\/v2\/chats\/[^/?]+\/messages/.test(path);
+
 function chatCalls(): ChatCall[] {
   return relayGet.mock.calls
-    .filter((c) => String(c[0]).startsWith("/api/of/v2/chats"))
+    .filter((c) => String(c[0]).startsWith("/api/of/v2/chats") && !isThreadRead(String(c[0])))
     .map((c) => {
       const qs = new URLSearchParams(String(c[0]).split("?")[1] ?? "");
       return {
@@ -152,6 +154,7 @@ beforeEach(() => {
       }
       return { fans };
     }
+    if (isThreadRead(path)) return { list: [], hasMore: false };
     if (path.startsWith("/api/of/v2/chats")) {
       const qs = new URLSearchParams(path.split("?")[1] ?? "");
       return serve(ctx?.accountId ?? "", Number(qs.get("offset") ?? 0));

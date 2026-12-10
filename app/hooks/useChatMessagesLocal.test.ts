@@ -168,19 +168,22 @@ describe("chat.open settle: hasRealHistory → chatOpenState", () => {
   const tip = msg({ id: MASS_PLACEHOLDER_END + 5, isTip: true });
   const optimistic = msg({ id: -1, _tempId: -1 });
   const none = new Set<string>();
-  const state = (rows: OFMessage[], cached: Set<string>, seed: OFMessage[], over: { fetchSettled?: boolean; isError?: boolean } = {}) =>
+  const state = (rows: OFMessage[], cached: Set<string>, seed: OFMessage[] | null, over: { fetchSettled?: boolean; isError?: boolean } = {}) =>
     chatOpenState({
       hasRealHistory: hasRealHistory(rows, cached, seed), count: rows.length, isLoading: false,
       isError: over.isError ?? false, fetchSettled: over.fetchSettled ?? false,
     });
-  it.each<[string, OFMessage[], Set<string>, OFMessage[], { fetchSettled?: boolean; isError?: boolean }, ThreadState]>([
+  it.each<[string, OFMessage[], Set<string>, OFMessage[] | null, { fetchSettled?: boolean; isError?: boolean }, ThreadState]>([
     ["preview only, OF held", [preview], none, [preview], {}, "loading"],
     ["preview + scheduled pseudo-row, OF held", [preview, scheduled], none, [preview], {}, "loading"],
     ["preview + ledger TIP row, OF held", [tip, preview], none, [preview, tip], {}, "loading"],
     ["preview + optimistic send, OF held", [preview, optimistic], none, [preview], {}, "loading"],
     ["preview only, OF failed", [preview], none, [preview], { isError: true }, "error"],
     ["preview only, OF page settled", [preview], none, [preview], { fetchSettled: true }, "painted"],
-    ["one real cached message (also in the seed)", [preview], new Set([String(preview.id)]), [preview], {}, "painted"],
+    ["cached seed row on reopen, OF held", [preview], new Set([String(preview.id)]), [preview], {}, "loading"],
+    ["cached row, seed still loading, OF held", [preview], new Set([String(preview.id)]), null, {}, "loading"],
+    ["cached real message not in the seed", [msg({ id: 8_000_002 })], new Set(["8000002"]), [preview], {}, "painted"],
+    ["seed still loading, OF's page landed", [msg({ id: 8_000_003 })], none, null, {}, "painted"],
     ["OF's page landed beside the preview", [msg({ id: 8_000_001 }), preview], none, [preview], {}, "painted"],
   ])("%s", (_n, rows, cached, seed, over, want) => {
     expect(state(rows, cached, seed, over)).toBe(want);

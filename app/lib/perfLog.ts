@@ -290,7 +290,7 @@ function wireEvent(e: PerfEvent): string {
     phase: e.phase,
     ts: e.ts,
     tabId: e.tabId ?? TAB_CTX.tabId,
-    meta: perfMeta(e.kind, e.meta),
+    meta: e.meta,
   });
 }
 
@@ -372,7 +372,7 @@ function post(url: string, c: Chunk, keepalive: boolean): void {
       else if (probe) failing = false;
     }, () => {
       settle();
-      failing = true;
+      requeue(c.items);
     });
   } catch {
     settle();
@@ -464,8 +464,6 @@ if (typeof window !== "undefined" && TAB_CTX.tabId !== "ssr") {
     ts: TAB_CTX.tabOpenedAt,
     tabId: TAB_CTX.tabId,
     meta: {
-      tabId: TAB_CTX.tabId,
-      parentTabId: TAB_CTX.parentTabId,
       isRootTab: TAB_CTX.isRootTab,
       route: window.location.pathname,
       ...navMeta,

@@ -452,6 +452,16 @@ def main(argv: list[str]) -> int:
         check(sum(len(d) for _, d, _h in puts) == big.stat().st_size,
               "the parts together cover the file exactly once")
 
+        import fansly_shim
+        from unittest.mock import patch
+        c, calls, puts = _upload_client(part_size=1000, n_parts=3, statuses=[6])
+        made = []
+        one_session = c._upload_session
+        c._upload_session = lambda: made.append(1) or one_session()
+        with patch.object(fansly_shim, "_UPLOAD_PART_CONCURRENCY", 1):
+            c.upload_media(big, poll_interval_s=0)
+        check(len(made) == 1 and len(puts) == 3, "one S3 session per part worker, not one per part")
+
         c, calls, puts = _upload_client(part_size=1000, n_parts=3, statuses=[6])
         blown = {"n": 0}
         real_put = c._upload_session().put

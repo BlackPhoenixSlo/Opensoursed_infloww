@@ -6,8 +6,6 @@ import { useMemo, useReducer, useState } from "react";
 import { AiKeyNotice } from "@/components/AiKeyNotice";
 import { AiRulesDiagram } from "@/components/automations/AiRulesPage";
 import type { Rules } from "@/components/automations/aiRulesView";
-import { VaultPicker } from "@/components/chat/VaultPicker";
-import { MediaTray } from "@/components/compose/MediaTray";
 import {
   FormBlock, NoCreator, useAutomationCreator,
 } from "@/components/automations/automationPage";
@@ -19,18 +17,17 @@ import { ClosingResults, OfferRows } from "@/components/automations/WelcomeOffer
 import { automationWelcome } from "@/components/automations/welcomeTestChat";
 import { WelcomeTestChat } from "@/components/automations/WelcomeTestChatWindow";
 import {
-  BotOpenerBlock, focusKnob, GifEmojiBlock, ImportantSettings, MoreSettings, PaceBlock, QuestionsBlock, RatePicBlock,
-  RatedBotLinesBlock, ReplyBlock, StyleBlocks,
+  BotOpenerBlock, ClosingSellBlock, EarlyCloseBlock, focusKnob, GifEmojiBlock, HaggleBlock, ImportantSettings,
+  MoreSettings, PaceBlock, QuestionsBlock, RatePicBlock, RatedBotLinesBlock, ReplyBlock, StyleBlocks,
 } from "@/components/automations/WelcomeTuningForm";
 import { useOptionalChatter } from "@/contexts/ChatterContext";
 import { useOptionalUser } from "@/contexts/UserContext";
 import type { CreatorPick } from "@/components/shell/CreatorRail";
 import { PageFrame } from "@/components/shell/PageFrame";
-import { IfInput, IfLearn, IfTextArea, SaveRow } from "@/components/ui/infloww";
+import { IfButton, IfInput, IfLearn, IfTextArea, SaveRow } from "@/components/ui/infloww";
 import {
   useAutomationKinds, useAutomationRules, useSaveRule, useSwitchKind, type AutomationKind, type AutomationRule,
 } from "@/hooks/useAutomations";
-import { VAULT_PICK_MAX } from "@/lib/ofMirrorChatShared";
 import { relay } from "@/lib/relay";
 
 import { gtkfReducer, initState, invalidReason, limitsOf, ruleSave } from "./getToKnowFansForm";
@@ -110,17 +107,16 @@ function RuleSettings({ accountId, rule, meta, welcomeFrom }: {
 }) {
   const saveM = useSaveRule(accountId);
   const style = useHumanStyle(KIND, accountId);
-  const [initial] = useState(() => initState(rule?.payload, meta));
+  const [initial] = useState(() => initState(rule ? rule.payload ?? {} : undefined, meta));
   const [state, dispatch] = useReducer(gtkfReducer, initial);
-  const [picking, setPicking] = useState(false);
   const [saves, setSaves] = useState(0);
   const [moreOpen, setMoreOpen] = useState(false);
   const user = useOptionalUser()?.user;
   const chatter = useOptionalChatter()?.chatter;
   const chatterOnly = !user && !!chatter;
-  const { cutoff, media, caption, price, offers, prices, photos, videos } = state.draft;
+  const { cutoff, media, caption, price, offers, allFolders, prices, photos, videos } = state.draft;
   const lim = limitsOf(meta);
-  const { cutMin, cutMax, priceMin, priceMax } = lim;
+  const { cutMin, cutMax } = lim;
   const tuningMeta = useMemo(() => limitsOf(meta).tuning, [meta]);
   const defaults = useMemo(() => tuningMeta && defaultDraft(tuningMeta), [tuningMeta]);
 
@@ -161,48 +157,24 @@ function RuleSettings({ accountId, rule, meta, welcomeFrom }: {
         </label>
 
         <div id={knobFieldId("closing_ppv")} className="space-y-2">
-          <div className="text-[14px] text-fg">Closing PPV</div>
-          <p className="text-[12px] text-muted">
-            Sent once, as his last message from this chat. No media = no PPV, it just stops.
-          </p>
-          <MediaTray
-            accountId={accountId}
-            attached={media}
-            onChange={(next) => verdict.edit({ type: "field", k: "media", v: next.slice(0, VAULT_PICK_MAX) })}
-            onOpenVaultPicker={() => setPicking(true)}
-          />
-          {picking && (
-            <VaultPicker
-              open
-              onClose={() => setPicking(false)}
-              accountId={accountId}
-              initialSelectedIds={media.map((m) => m.id)}
-              onConfirm={(next) => { verdict.edit({ type: "field", k: "media", v: next.slice(0, VAULT_PICK_MAX) }); setPicking(false); }}
-            />
-          )}
+          <div className="text-[14px] text-fg">Closing PPV caption</div>
           <IfTextArea
             aria-label="Closing PPV caption"
             rows={3}
             value={caption}
             onChange={(e) => verdict.edit({ type: "field", k: "caption", v: e.target.value })}
           />
-          <label className="flex flex-wrap items-center gap-2 text-[14px] text-fg">
-            <span>Price $</span>
-            <IfInput
-              type="number"
-              aria-label="Closing PPV price in dollars"
-              className={NUMBER}
-              min={priceMin}
-              max={priceMax}
-              step={1}
-              value={price}
-              onChange={(e) => verdict.edit({ type: "field", k: "price", v: e.target.value })}
-            />
-            <span className="text-[12px] text-muted">${priceMin} to ${priceMax}</span>
-          </label>
+          {media.length > 0 && (
+            <p data-testid="legacy-set" className="flex flex-wrap items-center gap-2 text-[12px] text-muted">
+              <span>{`old hand-picked set (${media.length}) = last fallback`}</span>{" "}
+              <span aria-hidden>·</span>{" "}
+              <IfButton aria-label="Remove old hand-picked set"
+                onClick={() => verdict.edit({ type: "field", k: "media", v: [] })}>Remove</IfButton>
+            </p>
+          )}
         </div>
-        <OfferRows accountId={accountId} offers={offers} prices={prices} photos={photos} videos={videos} limits={lim}
-          edit={verdict.edit} />
+        <OfferRows accountId={accountId} offers={offers} allFolders={allFolders} price={price} prices={prices}
+          photos={photos} videos={videos} limits={lim} edit={verdict.edit} />
       </FormBlock>
 
       {tuningProps ? (
@@ -215,6 +187,9 @@ function RuleSettings({ accountId, rule, meta, welcomeFrom }: {
             <GifEmojiBlock {...tuningProps} />
             <PaceBlock {...tuningProps} />
             <RatePicBlock {...tuningProps} />
+            <EarlyCloseBlock {...tuningProps} />
+            <HaggleBlock {...tuningProps} />
+            <ClosingSellBlock {...tuningProps} />
             <BotOpenerBlock {...tuningProps} />
             <RatedBotLinesBlock {...tuningProps} />
             <HumanStyleBlock style={style} />

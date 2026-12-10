@@ -8,7 +8,7 @@ import { fanName } from "@/lib/fanName";
 import { proxyImage } from "@/lib/mediaUrl";
 
 import { messagesPaintKey, useChatMessages } from "@/hooks/useChatMessages";
-import { fetchOlderSeed, hasRealHistory, mergeSeedIntoMessages, useChatMessagesLocal } from "@/hooks/useChatMessagesLocal";
+import { fetchOlderSeed, hasRealHistory, mergeSeedIntoMessages, useChatMessagesLocal, useSeedIntoThread } from "@/hooks/useChatMessagesLocal";
 import { useChatAttribution } from "@/hooks/useChatAttribution";
 import { useChatScreen } from "@/hooks/useChatScreen";
 import { OPEN_DIALOG, OS_EDGE_PX, useSwipe } from "@/hooks/useSwipe";
@@ -18,7 +18,7 @@ import { useTogglePinMessage } from "@/hooks/useTogglePinMessage";
 import { useChatPinned } from "@/hooks/useChatPinned";
 import { useCan, useCapability } from "@/hooks/useCan";
 import { ofProfileQuery } from "@/hooks/useAccountAvatar";
-import { PHONE, useIsDesktop } from "@/hooks/useIsDesktop";
+import { BELOW_LG, PHONE, useIsDesktop } from "@/hooks/useIsDesktop";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { setVaultHistory, vaultHistoryKey, type FanVaultHistoryResp } from "@/hooks/useFanVaultHistory";
 import { useUnsendMessage } from "@/hooks/useUnsendMessage";
@@ -45,7 +45,7 @@ import { useDetectedFanLanguage } from "./useDetectedFanLanguage";
 import { MessageList, newestReadPointer } from "./MessageList";
 import { useFanOnline } from "./OnlineDot";
 import type { Seen } from "./isFanOnline";
-import { lazyModule, useLazyModule } from "@/lib/lazyModule";
+import { useLazyModule } from "@/lib/lazyModule";
 import { Composer, type ComposerApi } from "./Composer";
 import { LazyFanDrawer } from "./LazyFanDrawer";
 import { ChatHeader } from "./ChatHeader";
@@ -58,15 +58,17 @@ import { backfillMemo, chatKey, recordBackfilled } from "./chatOpenDedupe";
 import { attributionAsks, noteAsks, type Asked } from "./attributionRefresh";
 import { useJumpToMessage } from "./useJumpToMessage";
 import { useMarkChatRead } from "./useMarkChatRead";
+import { chatPreview } from "./chatPreview";
+import { chatSearchMod } from "./chatChunks";
 import { ifAlert, ifPrompt } from "@/components/ui/ifConfirm";
 
-const chatSearchMod = lazyModule(() => import("./ChatSearch"));
+const THREAD_SETTLE_CAP_MS = 8_000;
 
 export type { QuotedReply };
 
 export function ChatSurface({
   accountId, fanId, chat, insightsOpenAtStart, onBack,
-  markRead = "onOpen", prefetchWindowMs, onSendStart, onSendSettled, onAdvance, onHoldChange, enterAdvances,
+  markRead = "onOpen", prefetchWindowMs, onSendStart, onSendSettled, onAdvance, onHoldChange, enterAdvances, onSent, onJump,
 }: {
   accountId: string;
   fanId: number | string;
@@ -80,6 +82,8 @@ export function ChatSurface({
   onAdvance?: (dir: 1 | -1) => void;
   onHoldChange?: (held: boolean) => void;
   enterAdvances?: boolean;
+  onSent?: () => void;
+  onJump?: () => void;
 }) {
   const { current: currentEmployee } = useEmployee();
   const qc = useQueryClient();
@@ -91,7 +95,7 @@ export function ChatSurface({
     chatDrawerReducer,
     insightsOpenAtStart,
     (atStart) => initialChatDrawer(atStart && !(typeof window !== "undefined"
-      && window.matchMedia("(max-width: 1023px)").matches)),
+      && window.matchMedia(BELOW_LG).matches)),
   );
   const drawerOpen = drawer.open;
   const [quoted, setQuoted] = useState<QuotedReply | null>(null);
@@ -112,7 +116,13 @@ export function ChatSurface({
     accountId, fanId, enabled: true, prefetchWindowMs, peek: markRead === "afterFirstSend",
   });
 
-  const threadSettled = handle.headSettled || handle.isError;
+  const openChat = chatKey(accountId, fanId);
+  const [cappedChat, setCappedChat] = useState<string | null>(null);
+  useEffect(() => {
+    const t = setTimeout(() => setCappedChat(openChat), THREAD_SETTLE_CAP_MS);
+    return () => clearTimeout(t);
+  }, [openChat]);
+  const threadSettled = handle.headSettled || handle.isError || cappedChat === openChat;
 
   const meQ = useQuery({
     ...ofProfileQuery(accountId),
@@ -133,18 +143,7 @@ export function ChatSurface({
     (qc.getQueryData<OFMessage[]>(["messages", accountId, fanId]) ?? []).map((m) => String(m.id)),
   ));
 
-  // Once per open; the merge only adds missing rows so the OF fetch / realtime patcher stay authoritative (not `initialData`: it fights the patcher).
-  const seedHydratedRef = useRef(false);
-  useEffect(() => {
-    if (seedHydratedRef.current) return;
-    if (!accountId || fanId == null) return;
-    if (seedQ.rows.length === 0) return;
-    seedHydratedRef.current = true;
-    patchQueryData<OFMessage[]>(
-      qc, ["messages", accountId, fanId],
-      (prev) => mergeSeedIntoMessages(prev, seedQ.rows),
-    );
-  }, [seedQ.rows, accountId, fanId, qc]);
+  useSeedIntoThread(seedQ, accountId, fanId, chat.lastMessage?.id);
 
   // Once OF supplies a cursor, deeper seed rows cannot move it into a gap.
   const loadOlderSeeded = useCallback(async () => {
@@ -363,6 +362,8 @@ export function ChatSurface({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [accountId, fanId, qc, chatsCacheTick]);
 
+  const preview = useMemo(() => chatPreview(liveChat?.lastMessage ? liveChat : chat), [liveChat, chat]);
+
   const lastReadByPeerId = useMemo<number | null>(
     () => newestReadPointer(chat.lastReadMessageId, liveChat?.lastReadMessageId),
     [chat.lastReadMessageId, liveChat],
@@ -381,8 +382,8 @@ export function ChatSurface({
     return [...real, ...scheduled.map((s) => scheduledToPseudoMessage(s, ownerUserId))];
   }, [handle.data, scheduledQ.data, ownerUserId]);
   const realHistory = useMemo(
-    () => hasRealHistory(mergedMessages, cachedAtOpen, seedQ.rows),
-    [mergedMessages, cachedAtOpen, seedQ.rows],
+    () => hasRealHistory(mergedMessages, cachedAtOpen, seedQ.isLoading ? null : seedQ.rows),
+    [mergedMessages, cachedAtOpen, seedQ.isLoading, seedQ.rows],
   );
 
   const lastReal = handle.data?.[handle.data.length - 1];
@@ -436,6 +437,21 @@ export function ChatSurface({
 
   const fanUsername = chat.withUser.username || profile?.username || liveChat?.withUser.username || fanQ.data?.of_username;
   const headerName = fanName([{ customNickname: fanQ.data?.custom_nickname }, profile, chat.withUser, liveChat?.withUser], chat.withUser.id);
+  const fanDrawer = drawerOpen && (
+    <LazyFanDrawer
+      pinned={desktop}
+      open={drawerOpen}
+      defer={!threadSettled}
+      onClose={() => dispatchDrawer({ type: "close" })}
+      accountId={accountId}
+      fanId={fanId}
+      chat={chat}
+      name={headerName}
+      onComposeWith={(t) => composerApiRef.current?.applyTemplate(t)}
+      focusNotesRequest={drawer.notesRequest}
+      focusNicknameRequest={drawer.nicknameRequest}
+    />
+  );
 
   return (
     <div className="relative flex flex-1 h-full min-h-0 min-w-0 bg-bg overflow-hidden">
@@ -516,6 +532,7 @@ export function ChatSurface({
         fanOnline={fanOnline}
         creatorAvatar={proxyImage(meQ.data?.avatar ?? null, accountId) || null}
         translations={translations}
+        preview={preview}
       />
 
       {unsend.dialog}
@@ -542,6 +559,8 @@ export function ChatSurface({
         onAdvance={onAdvance}
         onHoldChange={onHoldChange}
         enterAdvances={enterAdvances}
+        onSent={onSent}
+        onJump={onJump}
         detectedLanguage={detectedLanguage}
         detecting={detecting}
         detectionFailed={detectionFailed}
@@ -595,36 +614,9 @@ export function ChatSurface({
         cannotSendReason={liveChat?.canNotSendReason ?? null}
       />
 
-      {drawerOpen && !desktop && (
-        <LazyFanDrawer
-          open={drawerOpen}
-          defer={!threadSettled}
-          onClose={() => dispatchDrawer({ type: "close" })}
-          accountId={accountId}
-          fanId={fanId}
-          chat={chat}
-          name={headerName}
-          onComposeWith={(t) => composerApiRef.current?.applyTemplate(t)}
-          focusNotesRequest={drawer.notesRequest}
-          focusNicknameRequest={drawer.nicknameRequest}
-        />
-      )}
+      {!desktop && fanDrawer}
       </div>
-      {drawerOpen && desktop && (
-        <LazyFanDrawer
-          pinned
-          open={drawerOpen}
-          defer={!threadSettled}
-          onClose={() => dispatchDrawer({ type: "close" })}
-          accountId={accountId}
-          fanId={fanId}
-          chat={chat}
-          name={headerName}
-          onComposeWith={(t) => composerApiRef.current?.applyTemplate(t)}
-          focusNotesRequest={drawer.notesRequest}
-          focusNicknameRequest={drawer.nicknameRequest}
-        />
-      )}
+      {desktop && fanDrawer}
     </div>
   );
 }

@@ -17,11 +17,12 @@ import { WindowHeader } from "@/components/chat/WindowHeader";
 import { useCreatorTabs } from "@/components/chat/useCreatorTabs";
 import { ScopeSelect } from "@/components/shell/ScopeSelect";
 import { UNREAD_WARM_REUSE_MS } from "@/hooks/useUnreadMessagesPrefetch";
+import { notifyWarmer } from "@/hooks/notifyWarmer";
 import { useInboxNotificationPick } from "@/hooks/useInboxPickGate";
 import { useMsgNotif } from "@/hooks/useMsgNotif";
 import { ofUserFullKey, ofUserNameKey, ofUserNameQuery, ofUserQuery, type OFUserName } from "@/hooks/useOFUser";
 import { useFan } from "@/hooks/useFan";
-import { openChatVaultWarmId, useAccountVaultWarm } from "@/hooks/useAccountVaultWarm";
+import { useAccountVaultWarm } from "@/hooks/useAccountVaultWarm";
 import { usePlatformAccounts } from "@/hooks/useAccounts";
 import { rowCan, useAccountRows } from "@/hooks/useAccountRow";
 import { usePickAllModels } from "@/hooks/usePickAllModels";
@@ -30,6 +31,7 @@ import { useHotkeys } from "@/hooks/useHotkeys";
 import { keepChatEntry, useChatBackEntry } from "@/hooks/useChatBackEntry";
 import { useIsDesktop } from "@/hooks/useIsDesktop";
 import { chatOpenAbandon, chatOpenStart } from "@/hooks/useVisibleWait";
+import type { OpenStart } from "@/lib/perfSpans";
 import { useModelGroups } from "@/contexts/ModelGroupContext";
 import { usePageCreator } from "@/contexts/PageCreatorContext";
 import { useScope } from "@/contexts/ScopeContext";
@@ -38,6 +40,7 @@ import { MP } from "@/lib/messagesPro";
 import { FAN_TAB_PARAM, setFanTabOpener } from "@/lib/notificationLink";
 import { fanSources, pickFanName } from "@/lib/fanName";
 import { cn } from "@/lib/utils";
+import { nextUnread } from "@/lib/chatUnread";
 import { relay, setRelayFocus, type FanRecord, type OFChatItem, type OFUserMini } from "@/lib/relay";
 import { sameUserId, type FanId } from "@/lib/fanId";
 
@@ -54,7 +57,7 @@ export interface MessagesProDeepLink {
 
 export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {}) {
   useEffect(preloadChatSurface, []);
-  const [{ selected: selection, linkState, listSeen }, dispatchSelection] = useReducer(
+  const [{ selected: selection, linkState }, dispatchSelection] = useReducer(
     messagesProSelectionReducer,
     deepLink,
     (link) => initialMessagesProSelection(link ? { ...link, chat: deepLinkChat(link, undefined) } : null),
@@ -90,17 +93,28 @@ export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {
     [arrival, profileQ.data, arrivalFanQ.data],
   );
 
-  const handleSelect = useCallback((sel: FanListSelection, timed = true) => {
+  const handleSelect = useCallback((sel: FanListSelection, start: OpenStart | null = "click") => {
     if (deepLink && !(sel.accountId === deepLink.accountId && sameUserId(sel.fanId, deepLink.fanId))) {
       // drop `msg` before the next Thread mounts: its effect would page back through up to six live OF calls
       stripSearchParam("msg");
     }
-    if (timed && !(selected && selected.accountId === sel.accountId && sameUserId(selected.fanId, sel.fanId))) {
-      chatOpenStart(sel.accountId, sel.fanId);
+    if (start && !(selected && selected.accountId === sel.accountId && sameUserId(selected.fanId, sel.fanId))) {
+      chatOpenStart(sel.accountId, sel.fanId, start);
     }
     dispatchSelection({ type: "select", sel });
   }, [deepLink, selected]);
   useEffect(() => chatOpenAbandon, []);
+
+  const listRows = useRef<readonly OFChatItem[]>([]);
+  const warmNext = useMemo(() => notifyWarmer(qc), [qc]);
+  const warmAfterSend = useCallback(() => {
+    const next = nextUnread(listRows.current, selected);
+    if (next?.chat.lastMessage) warmNext({ accountId: next.accountId, fanId: next.fanId, msg: next.chat.lastMessage });
+  }, [selected, warmNext]);
+  const jumpAfterSend = useCallback(() => {
+    const next = nextUnread(listRows.current, selected);
+    if (next) handleSelect(next);
+  }, [selected, handleSelect]);
 
   const handleActivateTab = useCallback((tab: FanTab, timed = true) => {
     if (selected && selected.accountId === tab.accountId && sameUserId(selected.fanId, tab.fanId)) return;
@@ -111,7 +125,7 @@ export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {
     handleSelect({
       ...link,
       chat: deepLinkChat(link, qc.getQueryData<OFUserName | null>(ofUserNameKey(tab.accountId, tab.fanId))),
-    }, timed);
+    }, timed ? "click" : null);
   }, [selected, scope, setScope, handleSelect, qc]);
 
   const { open: openFanTab, close: closeFanTab, employeeKey: fanTabsEmployeeKey } = useFanTabs();
@@ -157,6 +171,11 @@ export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {
     chatOpenAbandon();
     dispatchSelection({ type: "clear" });
   }, []);
+  const revertPress = useCallback((prev: FanListSelection | null) => {
+    if (prev && selection && prev.accountId === selection.accountId && sameUserId(prev.fanId, selection.fanId)) return;
+    chatOpenAbandon();
+    dispatchSelection(prev ? { type: "select", sel: prev } : { type: "clear" });
+  }, [selection]);
   const backToList = useChatBackEntry(!desktop, selected !== null, clearSelection);
 
   const handleClosedTab = useCallback((next: FanTab | null) => {
@@ -218,7 +237,9 @@ export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {
   }, [clearSelection, deepLink, linkState, scopeCreatorId, selected, selection]);
 
   const warmId = scope.kind === "model" && accounts.some((a) => a.id === scope.accountId) ? scope.accountId : null;
-  const warmVault = useAccountVaultWarm(openChatVaultWarmId(scope, selected?.accountId));
+  const warmVault = useAccountVaultWarm();
+  const openAccountId = scope.kind === "all" ? selected?.accountId : undefined;
+  useEffect(() => { if (openAccountId) warmVault(openAccountId); }, [openAccountId, warmVault]);
   useEffect(() => {
     if (warmId === null) return;
     let cancelled = false;
@@ -239,19 +260,6 @@ export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {
       ? (h) => w.cancelIdleCallback!(h)
       : (h) => window.clearTimeout(h as unknown as number);
 
-    const warmWallMedia = async (aid: string) => {
-      if (cancelled) return;
-      await qc.prefetchQuery({
-        queryKey: ["wall-media", aid],
-        queryFn: () =>
-          relay.get(
-            `/admin/vault/wall-media?account_id=${encodeURIComponent(aid)}`,
-            BG,
-          ),
-        staleTime: 60 * 60 * 1000,
-      }).catch(() => {});
-    };
-
     let r1: IdleHandle | null = null;
     let r2: IdleHandle | null = null;
     const t1 = window.setTimeout(() => {
@@ -266,7 +274,11 @@ export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {
       if (cancelled) return;
       r2 = ric(() => {
         if (cancelled) return;
-        void warmWallMedia(warmId);
+        void qc.prefetchQuery({
+          queryKey: ["wall-media", warmId],
+          queryFn: () => relay.get(`/admin/vault/wall-media?account_id=${encodeURIComponent(warmId)}`, BG),
+          staleTime: 60 * 60 * 1000,
+        }).catch(() => {});
       });
     }, 15_000);
 
@@ -279,7 +291,7 @@ export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {
     };
   }, [warmId, qc, warmVault]);
 
-  const mountFanList = desktop || !selected || listSeen;
+  const mountFanList = desktop || !selected || linkState === null;
 
   return (
     <InflowwPalette className={cn(MP.panes.root, "h-chat flex flex-col overflow-hidden")}>
@@ -303,8 +315,10 @@ export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {
             <FanList
               selected={selected}
               onSelect={handleSelect}
+              onPressRevert={desktop ? revertPress : undefined}
               hidden={!desktop && !!selected}
               warmWindowMs={UNREAD_WARM_REUSE_MS}
+              rowsRef={listRows}
               actions={(rowAccountIds) => (
                 <FanListButtons
                   rowAccountIds={rowAccountIds}
@@ -324,6 +338,8 @@ export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {
             insightsOpenAtStart={!arrival}
             prefetchWindowMs={UNREAD_WARM_REUSE_MS}
             onBack={backToList}
+            onSent={warmAfterSend}
+            onJump={jumpAfterSend}
           />
         ) : (
           <ThreadEmptyState />

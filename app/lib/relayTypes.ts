@@ -199,6 +199,7 @@ export interface OFMessage {
   _isFutureScheduled?: boolean;
   _fireAt?: string;
   _scheduleJobId?: number;
+  _head?: true;
 }
 
 export interface OFChatItem {

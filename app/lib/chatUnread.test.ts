@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { countsAsUnread, excludedFromBadges, isUnreadChat } from "@/lib/chatUnread";
+import { countsAsUnread, excludedFromBadges, isUnreadChat, nextUnread, unreadTargets } from "@/lib/chatUnread";
 import type { OFChatItem } from "@/lib/relay";
 
 const row = (withUser: Record<string, unknown>, extra: Record<string, unknown> = {}) =>
@@ -28,5 +28,32 @@ describe("excludedFromBadges / countsAsUnread", () => {
 
   it("a muted unread row is still unread for mark-read and sorting", () => {
     expect(isUnreadChat(row({}, { isMutedNotifications: true }))).toBe(true);
+  });
+});
+
+describe("nextUnread", () => {
+  const chat = (aid: string | undefined, fan: number, extra: Record<string, unknown> = {}) =>
+    ({ __accountId: aid, withUser: { id: fan }, unreadMessagesCount: 1, ...extra }) as unknown as OFChatItem;
+  const read = { unreadMessagesCount: 0, hasUnread: false };
+
+  it.each([
+    { case: "first unread in list order", rows: [chat("a", 1, read), chat("a", 2), chat("a", 3)], open: null, fan: 2 },
+    { case: "skips the open chat", rows: [chat("a", 1), chat("a", 2)], open: { accountId: "a", fanId: "1" }, fan: 2 },
+    { case: "same fan id on another Creator is not the open chat",
+      rows: [chat("b", 1), chat("a", 2)], open: { accountId: "a", fanId: 1 }, fan: 1 },
+    { case: "skips badge-excluded and account-less rows",
+      rows: [chat("a", 1, { withUser: { id: 1, badgeExcluded: true } }), chat(undefined, 2), chat("a", 3)], open: null, fan: 3 },
+    { case: "muted unread still counts", rows: [chat("a", 4, { isMutedNotifications: true })], open: null, fan: 4 },
+    { case: "nothing unread", rows: [chat("a", 1, read)], open: null, fan: null },
+    { case: "only the open chat is unread", rows: [chat("a", 1)], open: { accountId: "a", fanId: 1 }, fan: null },
+  ])("$case", ({ rows, open, fan }) => {
+    const next = nextUnread(rows, open);
+    expect(next?.fanId ?? null).toBe(fan);
+    if (next) expect(next.chat.withUser.id).toBe(fan);
+  });
+
+  it("unreadTargets: every unread, badge-counted, Creator-tagged row in list order, open chat included", () => {
+    const rows = [chat("a", 1), chat("a", 2, read), chat(undefined, 3), chat("b", 4, { withUser: { id: 4, badgeExcluded: true } }), chat("b", 5)];
+    expect([...unreadTargets(rows)].map((t) => [t.accountId, t.fanId])).toEqual([["a", 1], ["b", 5]]);
   });
 });

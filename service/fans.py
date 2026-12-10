@@ -141,7 +141,7 @@ def _pic_rating(raw: str | None) -> dict[str, Any] | None:
 
 
 _RATE_STATE_KEYS = ("close_reason", "close_at", "rate_asked_at", "reask_at", "rated_at", "discount_due",
-                    "discount_at", "done_at", "done_reason")
+                    "discount_at", "discount2_at", "done_at", "done_reason")
 
 
 def _pic_rating_json(raw: str | None) -> dict[str, Any] | None:

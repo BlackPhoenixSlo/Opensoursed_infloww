@@ -18,6 +18,7 @@ import { clearIdentityMemory, wipeIdentityStorage } from "@/contexts/UserContext
 import { chatterAccountsQuery } from "@/lib/chatterAccounts";
 import type { Freshness } from "@/lib/creatorFreshness";
 import { takeInline } from "@/lib/inlineBoot";
+import { CHATTER_ME_PATH } from "@/lib/bootPaths";
 import { forgetPush } from "@/lib/webPush";
 import { setPerfIdentity } from "@/lib/perfIdentity";
 import { isTwoFactorChallenge, postAuthJSON, TwoFactorRequired, type TwoFactorChallenge } from "@/lib/twoFactor";
@@ -106,8 +107,8 @@ export function ChatterProvider({ children }: { children: React.ReactNode }) {
   const meQ = useQuery<ChatterMeDTO | null>({
     queryKey: ["chatter", "self"],
     queryFn: async () => {
-      const inline = takeInline("/chatter/me");
-      const r = (inline && await inline) ?? await fetch("/chatter/me", {
+      const inline = takeInline(CHATTER_ME_PATH);
+      const r = (inline && await inline) ?? await fetch(CHATTER_ME_PATH, {
         credentials: "same-origin",
         headers: { Accept: "application/json" },
       });

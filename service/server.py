@@ -237,6 +237,7 @@ from chatters import (  # noqa: E402
     COOKIE_NAME as _CHATTER_COOKIE_NAME,
 )
 import split_inbox  # noqa: E402
+import thread_heads  # noqa: E402
 import open_catchup  # noqa: E402
 import unread_total  # noqa: E402  # registers `values.unread_total` with the Shared refresher (UNREAD_TOTAL); on_reply
 from unread_total_decide import WINDOW, WINDOW_KEY  # noqa: E402
@@ -3013,6 +3014,7 @@ async def list_chats(
     # Legacy alias of `query=` from the first search UI: accepted so deep links don't 400.
     search: str | None = Query(None, description="Alias for `query` (back-compat)"),
     refresh: bool = Query(False, alias="refresh"),
+    heads: bool = Query(True, include_in_schema=False),
 ) -> dict[str, Any]:
     aid = _current_aid()
     refresh = _refresh_honoured(aid, refresh)
@@ -3091,8 +3093,9 @@ async def list_chats(
                 except Exception:
                     log.warning("list_chats: fresh page-0 window not folded for %s", aid, exc_info=True)
             rows_out, _ = await asyncio.gather(_chat_rows_out(aid, resp), _fold())
-            return rows_out
-        return await _chat_rows_out(aid, resp)
+        else:
+            rows_out = await _chat_rows_out(aid, resp)
+    return await thread_heads.with_heads(aid, rows_out) if heads and offset == 0 else rows_out
 
 
 async def _chat_rows_out(aid: str, resp: dict[str, Any]) -> dict[str, Any]:

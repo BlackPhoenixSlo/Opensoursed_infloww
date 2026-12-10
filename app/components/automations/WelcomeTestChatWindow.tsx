@@ -5,8 +5,8 @@ import { useEffect, useReducer, useRef, useState, type ChangeEvent, type Keyboar
 
 import { PHOTO_TYPES, readPhoto } from "@/components/automations/FullAiTestChatWindows";
 import {
-  botLine, buildTurnPayload, canAttach, canBuy, chatTitle, endLine, fanCardRows, FAN_NAME_MAX, FAN_TEXT_MAX, gifLine, latestRating, nextPick, paceLine, photoStep as isPhotoStep,
-  pickLine, progressLine, rateLine, settingsLine,
+  botLine, buildTurnPayload, canAttach, canBuy, chatTitle, earlyLine, endLine, fanCardRows, FAN_NAME_MAX, FAN_TEXT_MAX, gifLine, latestRating, nextPick, paceLine, photoStep as isPhotoStep,
+  pickLine, progressLine, rateLine, sellLine, settingsLine,
   type Bubble, type ClosingPpv, type TurnResponse, type WelcomeTestState,
 } from "@/components/automations/welcomeTestChat";
 import { loadTestPic, picTitle, TEST_PICS, type TestPic } from "@/components/automations/welcomeTestPics";
@@ -91,10 +91,11 @@ export function WelcomeTestChat({ accountId, media, tuning = null, unsaved = fal
   const progress = progressLine(state);
   const end = endLine(state);
   const rate = rateLine(state);
+  const early = earlyLine(state);
   const attachable = canAttach(state);
   const busy = playing(state);
-  const ended = busy ? null : state.ended;
   const bot = botLine(state);
+  const sell = sellLine(state.sell);
   const photoStep = isPhotoStep(state);
 
   return (
@@ -113,6 +114,7 @@ export function WelcomeTestChat({ accountId, media, tuning = null, unsaved = fal
       {started && (
         <div className={cn(G.meta, "text-fg-dim")}>
           {progress && <span className="text-muted">{progress}</span>}
+          {early && <p data-testid="early-close" className="text-muted">{early}</p>}
           {rate && <p data-testid="rate-step" className="text-muted">{rate}</p>}
           {state.rate?.fields && <PicRatingGrid rating={{ ...state.rate, desc: null }} testId="rate-grid" />}
           {bot && <p data-testid="bot-step" className="text-muted">{bot}</p>}
@@ -134,6 +136,9 @@ export function WelcomeTestChat({ accountId, media, tuning = null, unsaved = fal
               {b.ppv && !("pct" in b.ppv) && (
                 <p data-testid="close-pick" className={cn(G.meta, "text-right text-muted")}>{pickLine(b.ppv)}</p>
               )}
+              {b.ppv && !("pct" in b.ppv) && sell && (
+                <p data-testid="sell-arm" className={cn(G.meta, "text-right text-muted")}>{sell}</p>
+              )}
               {state.turns[i] && (
                 <p data-testid="pace" className={cn(G.meta, "text-right text-muted")}>{paceLine(state.turns[i])}</p>
               )}
@@ -148,10 +153,6 @@ export function WelcomeTestChat({ accountId, media, tuning = null, unsaved = fal
             <div className="flex justify-end">
               <IfButton onClick={() => dispatch({ type: "skip" })}>Skip wait</IfButton>
             </div>
-          )}
-          {ended?.ppv && <ClosingBubble ppv={ended.ppv} accountId={accountId} media={media} />}
-          {ended?.ppv && (
-            <p data-testid="close-pick" className={cn(G.meta, "text-right text-muted")}>{pickLine(ended.ppv)}</p>
           )}
           {end && !busy && <p role="status" className={cn(G.endLine, "text-muted")}>{end}</p>}
           {state.error && (

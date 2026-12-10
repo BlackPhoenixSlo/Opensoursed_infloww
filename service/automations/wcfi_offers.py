@@ -5,14 +5,17 @@ import logging
 import math
 import random
 import re
+from collections.abc import Collection
 from datetime import datetime, timedelta
 from typing import Any, NamedTuple
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
 from db.engine import get_session
 from db.models import Fan, Message, VaultFolder, VaultFolderItem, VaultItem, VaultSend
 from jsonsafe import load_dict
+
+from .wcfi_decide import CloseReason
 
 
 log = logging.getLogger("of-relay.automation.wcfi_offers")
@@ -35,6 +38,7 @@ class Offer(NamedTuple):
     label: str
     refs: tuple[str, ...]
     caption: str
+    explicit: bool = False
 
 
 def _refs_of(row: dict) -> Any:
@@ -58,6 +62,8 @@ def _offer_errors(i: int, row: Any) -> dict[str, str]:
         errors[f"{at}.refs"] = f"1 to {FOLDERS_MAX} different vault folders (vf:<id>) or OF lists (of:<id>)"
     if caption is not None and (not isinstance(caption, str) or len(caption) > CAPTION_MAX):
         errors[f"{at}.caption"] = f"text, at most {CAPTION_MAX} characters"
+    if "explicit" in row and not isinstance(row["explicit"], bool):
+        errors[f"{at}.explicit"] = "true or false"
     return errors
 
 
@@ -87,7 +93,8 @@ def offers_of(raw: Any) -> list[Offer]:
         if label.lower() in seen:
             continue
         seen.add(label.lower())
-        out.append(Offer(label, tuple(_refs_of(row)), (row.get("caption") or "").strip()))
+        out.append(Offer(label, tuple(_refs_of(row)), (row.get("caption") or "").strip(),
+                         row.get("explicit") is True))
         if len(out) == OFFERS_MAX:
             break
     return out
@@ -172,14 +179,15 @@ async def dupe_groups(account_id: str) -> list[list[int]]:
     return [[int(m["media_id"]) for m in (c["original"], *c["dupes"])] for c in res["clusters"]]
 
 
-async def sent_media(account_id: str, fan_id: int, *, exclude_message_id: int | None = None) -> set[int]:
+async def sent_media(account_id: str, fan_id: int, *, exclude_message_ids: Collection[int] = ()) -> set[int]:
     messages = select(Message.media_ids).where(
         Message.account_id == str(account_id), Message.fan_id == int(fan_id),
         Message.direction == "out", Message.media_ids != "[]")
     sends = select(VaultSend.media_id).where(VaultSend.account_id == str(account_id), VaultSend.fan_id == int(fan_id))
-    if exclude_message_id is not None:
-        messages = messages.where(Message.message_id != exclude_message_id)
-        sends = sends.where(VaultSend.message_id.is_distinct_from(exclude_message_id))
+    if exclude_message_ids:
+        ids = [int(m) for m in exclude_message_ids]
+        messages = messages.where(Message.message_id.notin_(ids))
+        sends = sends.where(or_(VaultSend.message_id.is_(None), VaultSend.message_id.notin_(ids)))
     async with get_session() as s:
         rows = (await s.execute(messages)).scalars().all()
         out = {int(m) for m in (await s.execute(sends)).scalars()}
@@ -191,15 +199,18 @@ async def sent_media(account_id: str, fan_id: int, *, exclude_message_id: int | 
     return out
 
 
-async def gone_media(account_id: str, fan_id: int, *, exclude_message_id: int | None = None) -> set[int]:
+async def gone_media(account_id: str, fan_id: int, *, exclude_message_ids: Collection[int] = ()) -> set[int]:
     import ownership
     owned = await ownership.owned_or_seen_media(account_id, int(fan_id))
-    return owned | await sent_media(account_id, fan_id, exclude_message_id=exclude_message_id)
+    return owned | await sent_media(account_id, fan_id, exclude_message_ids=exclude_message_ids)
 
 
-async def offer_media(account_id: str, fan_id: int, refs: tuple[str, ...]) -> list[int]:
+async def offer_media(account_id: str, fan_id: int, refs: tuple[str, ...], explicit: bool = False) -> list[int]:
+    from . import wcfi_bundle
     try:
         ids = [m for ref in refs for m in await folder_media(account_id, ref)]
+        ok = await wcfi_bundle.tease_items(account_id, ids, wcfi_bundle.tiers_of(explicit)) if ids else {}
+        ids = [m for m in ids if m in ok]
         groups = await dupe_groups(account_id) if ids else []
     except Exception:  # noqa: BLE001 — unreadable folder or dupes: standard media, never an unchecked pick
         log.exception("offer folder unreadable account=%s refs=%s", account_id, refs)
@@ -211,15 +222,23 @@ async def offer_media(account_id: str, fan_id: int, refs: tuple[str, ...]) -> li
 
 
 ARMS = ("bundle", "offer", "standard")
+SELL_ARMS = ("sell", "control", "off")
 
 
 def close_record(*, offer: str | None, price_cents: int, msg_id: int | None, at: datetime,
                  bundle: tuple[int, int] | None = None, arm: str = "standard",
-                 media_ids: list[int] | None = None) -> dict[str, Any]:
+                 media_ids: list[int] | None = None, close_reason: CloseReason, close_msg_n: int,
+                 sell_arm: str = "off", sell_n: int = 0, sell_stop: str | None = None,
+                 tiers: tuple[str, ...] = ("sfw", "suggestive"), wide: list[int] | None = None, why: str = "",
+                 rung: str | None = None) -> dict[str, Any]:
     return {"offer": offer, "price_cents": int(price_cents), "msg_id": None if msg_id is None else int(msg_id),
             "sent_at": at.isoformat(timespec="seconds"),
             "bundle": None if bundle is None else {"photos": int(bundle[0]), "videos": int(bundle[1])},
-            "arm": arm, "media_ids": sorted(int(m) for m in media_ids or [])}
+            "arm": arm, "media_ids": sorted(int(m) for m in media_ids or []), "close_reason": close_reason,
+            "close_msg_n": int(close_msg_n), "sell_arm": sell_arm,
+            "sell_n": int(sell_n), "sell_sent": 0, "sell_stop": sell_stop, "tiers": list(tiers),
+            "wide": None if wide is None else sorted(int(m) for m in wide), "why": why,
+            "rung": rung or ("legacy" if arm == "standard" else arm)}
 
 
 def _arm_of(v: dict) -> str:
@@ -265,7 +284,10 @@ def record(fan_id: int, v: Any) -> dict[str, Any] | None:
         msg = v.get("msg_id")
         return {"fan_id": int(fan_id), "offer": v.get("offer") or None, "price_cents": int(v["price_cents"]),
                 "msg_id": None if msg is None else int(msg), "sent_at": v.get("sent_at"),
-                "bundle": bundle_key(v.get("bundle")), "arm": _arm_of(v), "media_ids": _media_of(v)}
+                "bundle": bundle_key(v.get("bundle")), "arm": _arm_of(v), "media_ids": _media_of(v),
+                "sell_arm": v["sell_arm"] if v.get("sell_arm") in SELL_ARMS else "off",
+                "sell_n": int(v.get("sell_n") or 0), "sell_sent": int(v.get("sell_sent") or 0),
+                "sell_stop": v.get("sell_stop") or None}
     except (KeyError, TypeError, ValueError, OverflowError):
         return None
 
@@ -306,7 +328,8 @@ def tally(recs: list[dict[str, Any]], paid: set[tuple[int, int]]) -> dict[str, A
     return {"sent": len(recs), "bought": sum(1 for r in recs if _key(r) in paid),
             "arms": _groups(recs, paid, "arm"),
             "price_arms": _groups([r for r in recs if r["arm"] == "bundle"], paid, "price_cents"),
-            "offers": _groups(recs, paid, "offer"), "bundles": _groups(recs, paid, "bundle")}
+            "offers": _groups(recs, paid, "offer"), "bundles": _groups(recs, paid, "bundle"),
+            "sell_arms": _groups(recs, paid, "sell_arm")}
 
 
 _RECOVER_SLACK = timedelta(minutes=10)

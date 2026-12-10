@@ -84,7 +84,7 @@ function AskModal({ ask, answer }: { ask: Ask; answer: (ok: boolean, value?: str
       width={416}
       closable={false}
       keyboard
-      maskClosable
+      maskClosable={!ask.input}
       onClose={() => answer(false)}
       footer={
         <>

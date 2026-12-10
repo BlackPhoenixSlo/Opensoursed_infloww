@@ -105,6 +105,10 @@ logged (password redacted) and blocks the sync (below).
 - A proxy removed from a valid env is dropped, and each account that was on it is
   re-bound to the least-used remaining pool proxy of its tier (else the first tier), same
   country first.
+- Among equally-used candidates, speed breaks the tie: a pick (attach, failover, rebalance)
+  takes a random one of those within 1.5× the fastest fresh ttfb (or under 400 ms), from
+  probes the relay already ran in the last 6 h; no data means random as before. Never moves
+  a healthy assignment and never overrides tier, country, spread or shared-IP rules.
 - Fails closed: while pool entries exist, an unset or empty `INFLOWW_PROXIES`, or one
   with any line that doesn't parse, leaves the pool and every binding untouched and logs a WARNING.
   Only `INFLOWW_PROXIES=none` clears the pool (its accounts are left with no proxy).

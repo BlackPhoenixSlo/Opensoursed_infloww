@@ -3,100 +3,102 @@
 import { useQuery } from "@tanstack/react-query";
 
 import { FormBlock } from "@/components/automations/automationPage";
-import { IF_TABLE, IfButton, IfInput, IfNativeSelect } from "@/components/ui/infloww";
+import { IF_TABLE, IfInput, IfNativeSelect, IfSwitch } from "@/components/ui/infloww";
 import { useSellFolders, type SellFolder } from "@/hooks/useSellFolders";
 import { relay } from "@/lib/relay";
 import { cn } from "@/lib/utils";
 
-import {
-  FOLDERS_MAX, LABEL_MAX, OFFER_CAPTION_MAX, OFFERS_MAX, type GtkfEdit, type OfferDraft, type RuleLimits,
-} from "./getToKnowFansForm";
+import { OFFERS_MAX, type GtkfEdit, type OfferDraft, type RuleLimits } from "./getToKnowFansForm";
 import { knobFieldId } from "./welcomeTuning";
 
 const HINT = "text-[12px] text-muted";
 
-export function OfferRows({ accountId, offers, prices, photos, videos, limits, edit }: {
-  accountId: string; offers: OfferDraft[]; prices: string; photos: string; videos: string;
+export function OfferRows({ accountId, offers, allFolders, price, prices, photos, videos, limits, edit }: {
+  accountId: string; offers: OfferDraft[]; allFolders: boolean; price: string; prices: string; photos: string; videos: string;
   limits: Pick<RuleLimits, "priceMin" | "priceMax" | "photosMax" | "videosMax" | "bundleMax">;
   edit: (a: GtkfEdit) => void;
 }) {
   const folders = useSellFolders(accountId);
   const all = [...folders.vault, ...folders.of];
-  const nameOf = (ref: string) => {
+  const used = new Set(offers.flatMap((o) => o.refs));
+  const add = (ref: string) => {
     const f = all.find((x) => x.ref === ref);
-    return f ? `${f.name || f.ref} (${f.count})` : ref;
+    if (f) edit({ type: "offer_add", ref, label: f.name || f.ref });
   };
   return (
     <div className="space-y-4">
       <div id={knobFieldId("closing_offers")} className="space-y-2">
-        <div className="text-[14px] text-fg">Offers by what he wants</div>
+        <div className="text-[14px] text-fg">Folders to sell from</div>
         <p className={HINT}>
-          At the close Jev reads the chat and picks the offer he is most into, then sends one tease bundle: sfw and
-          suggestive photos and videos from its folders (topped up from the other offers&apos; folders), solo, that he
-          does not own and was never sent. Too few tease items, or no clear pick: the closing PPV above at its price;
-          with no media there, the bundle led by the first offer, else no PPV.
+          At the close Jev reads the chat and picks the folder he is most into, then sends one tease bundle from it
+          (topped up from the other folders): sfw and suggestive, solo, that he does not own and was never sent.
+          Exclusive nudity lets that folder give explicit items too.
         </p>
         {folders.error && <p className="text-[12px] text-err">Couldn&apos;t read the folders.</p>}
-        {offers.map((o, i) => (
-          <div key={i} data-testid="offer-row" className="space-y-1.5 rounded-md border border-border p-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <IfInput aria-label={`Offer ${i + 1} label`} placeholder="What he wants, e.g. feet" className="w-40"
-                maxLength={LABEL_MAX} value={o.label}
-                onChange={(e) => edit({ type: "offer_set", i, k: "label", v: e.target.value })} />
-              <IfNativeSelect aria-label={`Offer ${i + 1} folder`} className="w-48" value=""
-                disabled={o.refs.length >= FOLDERS_MAX}
-                onChange={(e) => e.target.value && edit({ type: "offer_ref_add", i, ref: e.target.value })}>
-                <option value="" disabled>
-                  {folders.loading ? "Reading folders…" : o.refs.length ? "Add a folder" : "Pick a folder"}
-                </option>
-                <FolderOptions label="Vault folders" list={folders.vault.filter((f) => !o.refs.includes(f.ref))} />
-                <FolderOptions label="OF lists" list={folders.of.filter((f) => !o.refs.includes(f.ref))} />
-              </IfNativeSelect>
-              <IfInput aria-label={`Offer ${i + 1} caption`} placeholder="Caption (blank = the one above)"
-                className="min-w-48 flex-1" maxLength={OFFER_CAPTION_MAX} value={o.caption}
-                onChange={(e) => edit({ type: "offer_set", i, k: "caption", v: e.target.value })} />
-              <IfButton aria-label={`Remove offer ${i + 1}`} onClick={() => edit({ type: "offer_del", i })}>Remove</IfButton>
-            </div>
-            {o.refs.length > 0 && (
-              <ul aria-label={`Offer ${i + 1} folders`} className="flex flex-wrap gap-1.5">
-                {o.refs.map((ref) => (
-                  <li key={ref} className="flex items-center gap-1 rounded-full bg-accent/10 py-0.5 pl-2.5 pr-1 text-[12px] text-fg">
-                    {nameOf(ref)}
-                    <button type="button" aria-label={`Remove folder ${nameOf(ref)} from offer ${i + 1}`}
-                      className="rounded-full px-1 text-muted hover:text-fg"
-                      onClick={() => edit({ type: "offer_ref_del", i, ref })}>×</button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        ))}
-        <IfButton disabled={offers.length >= OFFERS_MAX} onClick={() => edit({ type: "offer_add" })}>
-          Add offer
-        </IfButton>
+        {offers.length > 0 && (
+          <ul aria-label="Closing folders" className="flex flex-wrap gap-1.5">
+            {offers.map((o, i) => (
+              <li key={`${i}:${o.label}`} data-testid="offer-chip"
+                className="flex items-center gap-2 rounded-full bg-accent/10 py-0.5 pl-2.5 pr-1 text-[12px] text-fg">
+                <span>{o.label}{o.refs.length > 1 && ` (${o.refs.length} folders)`}</span>
+                <label className="flex items-center gap-1 text-fg-dim">
+                  <input type="checkbox" checked={o.explicit} aria-label={`${o.label}: exclusive nudity`}
+                    onChange={(e) => edit({ type: "offer_explicit", i, v: e.target.checked })} />
+                  exclusive nudity
+                </label>
+                <button type="button" aria-label={`Remove ${o.label}`} className="rounded-full px-1 text-muted hover:text-fg"
+                  onClick={() => edit({ type: "offer_del", i })}>×</button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <IfNativeSelect aria-label="Add a folder" className="w-56" value="" disabled={offers.length >= OFFERS_MAX}
+          onChange={(e) => e.target.value && add(e.target.value)}>
+          <option value="" disabled>{folders.loading ? "Reading folders…" : "Add a folder"}</option>
+          <FolderOptions label="Vault folders" list={folders.vault.filter((f) => !used.has(f.ref))} />
+          <FolderOptions label="OF lists" list={folders.of.filter((f) => !used.has(f.ref))} />
+        </IfNativeSelect>
       </div>
-      <div id={knobFieldId("bundle_photos")} className="flex flex-wrap items-center gap-2 text-[14px] text-fg">
-        <span>Bundle</span>
-        <IfInput type="number" aria-label="Bundle photos" className="w-20" min={0} max={limits.photosMax} step={1}
-          value={photos} onChange={(e) => edit({ type: "field", k: "photos", v: e.target.value })} />
-        <span>photos +</span>
-        <IfInput type="number" aria-label="Bundle videos" className="w-20" min={0} max={limits.videosMax} step={1}
-          value={videos} onChange={(e) => edit({ type: "field", k: "videos", v: e.target.value })} />
-        <span>videos</span>
-        <span className={HINT}>
-          {`Up to ${limits.bundleMax} in all. Under 10 photos or 2 videos left for him: the closing PPV above. `}
-          0 + 0 = no bundle, up to 3 items from the offer&apos;s folders.
-        </span>
+      <div id={knobFieldId("closing_all_folders")} className="space-y-1">
+        <IfSwitch label="All folders" aria-label="All folders" checked={allFolders}
+          onChange={(v) => edit({ type: "all_set", v })} />
+        <p className={HINT}>
+          A short bundle tops up from the whole vault (sfw / suggestive). No folders picked: the 6 folders with the most
+          tease items are used.
+        </p>
       </div>
-      <label id={knobFieldId("closing_prices")} className="flex flex-wrap items-center gap-2 text-[14px] text-fg">
-        <span>Bundle price arms $</span>
-        <IfInput aria-label="Closing PPV price arms" placeholder="e.g. 95, 145" className="w-40" value={prices}
-          onChange={(e) => edit({ type: "field", k: "prices", v: e.target.value })} />
-        <span className={HINT}>
-          Each fan gets one of these at random to see which sells better (${limits.priceMin} to ${limits.priceMax}).
-          Only a bundle takes these; blank = the price above.
-        </span>
-      </label>
+      <details className="space-y-3">
+        <summary className="cursor-pointer text-[14px] text-fg">Advanced</summary>
+        <div id={knobFieldId("bundle_photos")} className="mt-3 flex flex-wrap items-center gap-2 text-[14px] text-fg">
+          <span>Bundle</span>
+          <IfInput type="number" aria-label="Bundle photos" className="w-20" min={0} max={limits.photosMax} step={1}
+            value={photos} onChange={(e) => edit({ type: "field", k: "photos", v: e.target.value })} />
+          <span>photos +</span>
+          <IfInput type="number" aria-label="Bundle videos" className="w-20" min={0} max={limits.videosMax} step={1}
+            value={videos} onChange={(e) => edit({ type: "field", k: "videos", v: e.target.value })} />
+          <span>videos</span>
+          <span className={HINT}>
+            {`Up to ${limits.bundleMax} in all. Under 10 photos or 2 videos left for him: a small offer. `}
+            0 + 0 = no bundle, a small offer of up to 3 items.
+          </span>
+        </div>
+        <label id={knobFieldId("closing_prices")} className="mt-3 flex flex-wrap items-center gap-2 text-[14px] text-fg">
+          <span>Bundle price arms $</span>
+          <IfInput aria-label="Closing PPV price arms" placeholder="e.g. 95, 145" className="w-40" value={prices}
+            onChange={(e) => edit({ type: "field", k: "prices", v: e.target.value })} />
+          <span className={HINT}>
+            Each fan gets one of these at random to see which sells better (${limits.priceMin} to ${limits.priceMax}).
+            Blank = the small-offer price.
+          </span>
+        </label>
+        <label id={knobFieldId("closing_ppv_price_cents")} className="mt-3 flex flex-wrap items-center gap-2 text-[14px] text-fg">
+          <span>Small offer price $</span>
+          <IfInput type="number" aria-label="Closing PPV price in dollars" className="w-20" min={limits.priceMin}
+            max={limits.priceMax} step={1} value={price}
+            onChange={(e) => edit({ type: "field", k: "price", v: e.target.value })} />
+          <span className={HINT}>${limits.priceMin} to ${limits.priceMax}</span>
+        </label>
+      </details>
     </div>
   );
 }

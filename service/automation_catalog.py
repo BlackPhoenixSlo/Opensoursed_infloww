@@ -35,16 +35,22 @@ _CATALOG: dict[str, dict[str, Any]] = {
              "default": 1000, "prefill": True,
              "hint": "Closing PPV price in cents, $3-$200 (1000 = $10)"},
             {"key": "closing_offers", "type": "json",
-             "hint": "Up to 6 closing offers [{label, refs: [vf:<id>|of:<id>, ...], caption}]: at the close Jev picks "
-                     "the one he is most into and sends a tease bundle from its folders (topped up from the other "
-                     "offers'); too few tease items: the media above"},
+             "hint": "Up to 6 closing offers [{label, refs: [vf:<id>|of:<id>, ...], caption, explicit}]: at the "
+                     "close Jev picks the one he is most into and sends a tease bundle from its folders (topped up "
+                     "from the other offers'); explicit: true = that offer's folders give all tiers, not only "
+                     "sfw / suggestive; too few photos for a bundle: 3 items from the picked offer at the price "
+                     "above, then the media above (none saved: the next offer with items), else no closing PPV"},
+            {"key": "closing_all_folders", "type": "bool", "default": False, "nullable": False,
+             "hint": "All folders: a short tease bundle tops up from the whole vault (sfw / suggestive) after the "
+                     "offers' folders; no offers listed: the 6 folders with the most tease items become the offers"},
             {"key": "closing_prices", "type": "json", "default": [95, 145],
              "hint": "Bundle price arms in whole dollars, default [95, 145]: each fan gets one at random "
                      "([] = the price above)"},
             {"key": "bundle_photos", "type": "int", "min": 0, "max": 40, "default": 25,
              "hint": "Photos in the closing tease bundle (sfw / suggestive only)"},
             {"key": "bundle_videos", "type": "int", "min": 0, "max": 10, "default": 7,
-             "hint": "Videos in the closing tease bundle; photos + videos at most 40, both 0 = no bundle"},
+             "hint": "Videos in the closing tease bundle, added when the folders have them; photos + videos "
+                     "at most 40, both 0 = no bundle"},
             {"key": "tuning", "type": "json", "default": wcfi_settings.DEFAULTS.to_json(),
              "limits": wcfi_settings.limits_json(),
              "hint": "Welcome chat settings: questions, style and breather lines, reply limits"},
@@ -340,6 +346,7 @@ def _decorate_knob(kn: dict[str, Any]) -> dict[str, Any]:
 _CREATE_PAYLOAD: dict[str, dict[str, Any]] = {
     "apply_profiles": {"push_to_of": True},
     "auto_follow": {"action": "follow", "targets": {"source": "expired"}, "dry_run": False},
+    "welcome_chatter_for_info": {"closing_all_folders": True},
 }
 
 

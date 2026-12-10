@@ -321,9 +321,10 @@ def _fansly_client(mid: int, *, readback: bool = True):
         return {}
 
     session = SimpleNamespace(put=lambda *_a, **_k: SimpleNamespace(ok=True, headers={"ETag": "e0"}),
-                              close=lambda: None)
+                              close=lambda: None, proxies={})
     c = FanslyShimClient.__new__(FanslyShimClient)
     c._request, c._upload_session, c.timeout = request, lambda: session, 30
+    c.http = SimpleNamespace(proxies={})
     return c
 
 

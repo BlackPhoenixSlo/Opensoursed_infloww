@@ -4,7 +4,7 @@ import {
   beatsOf, canSendNow, initPlayback, playbackReducer, playing, seenShown, typingShown, waitMs,
   type PlaybackAction, type PlaybackState,
 } from "./welcomePlayback";
-import type { Bubble, Part, TurnMeta, TurnResponse } from "./welcomeTestChat";
+import { buildTurnPayload, type Bubble, type ClosingPpv, type Part, type SellView, type TurnMeta, type TurnResponse } from "./welcomeTestChat";
 
 const run = (s: PlaybackState, ...as: PlaybackAction[]) => as.reduce(playbackReducer, s);
 const pace = (over: Partial<TurnMeta["pace"]> = {}): TurnMeta["pace"] => ({
@@ -119,5 +119,61 @@ describe("playbackReducer on a fake clock", () => {
   it("a stale result changes nothing", () => {
     const s = answered(reply(["a"]));
     expect(playbackReducer(s, { type: "result", chatId: "old", seq: 0, result: reply(["late"]) })).toBe(s);
+  });
+});
+
+describe("sell bubbles play one at a time; a buy or a reply drops the rest, like live", () => {
+  const PPV: ClosingPpv = { text: "gift", price_cents: 1500, media_ids: [1] };
+  const SELL: SellView = { arm: "sell", n: 3, parts: ["s1", "s2", "s3"], typing_s: [1, 2, 3] };
+  const rate = { step: "chat", turns: 0, after: 2, asked: false, bucket: null, desc: null } as const;
+  const closing = (sell: SellView = SELL, parts: Part[] = []) =>
+    answered(reply(parts, { closing_ppv: PPV, rate, sell, fan_state: { rate: { close_n: 3, asked_n: null } } }));
+
+  it.each<[number, string[]]>([
+    [0, ["hey", "hi", "gift"]],
+    [999, ["hey", "hi", "gift"]],
+    [1000, ["hey", "hi", "gift", "s1"]],
+    [3000, ["hey", "hi", "gift", "s1", "s2"]],
+    [6000, ["hey", "hi", "gift", "s1", "s2", "s3"]],
+  ])("at %i ms the PPV is out at once, each sell bubble after its own typing", (ms, want) => {
+    expect(view(at(closing(), ms)).shown).toEqual(want);
+  });
+
+  it.each<[number, string[]]>([
+    [0, ["hey", "hi", "bye", "gift"]],
+    [1000, ["hey", "hi", "bye", "gift", "s1"]],
+    [6000, ["hey", "hi", "bye", "gift", "s1", "s2", "s3"]],
+  ])("an ended close at %i ms plays its reply, the PPV, then each sell bubble the same way", (ms, want) => {
+    const ended = { done: true, reason: "cutoff", parts: ["bye"], typing_s: [0], closing_ppv: PPV, sell: SELL,
+      fan_state: {}, facts: {}, fan_msg_n: 10, cutoff: 10 } as TurnResponse;
+    const s = at(answered(ended), ms);
+    expect(view(s).shown).toEqual(want);
+    expect(s.ended).toMatchObject({ reason: "cutoff", ppv: PPV });
+  });
+
+  it.each<[string, PlaybackAction[]]>([
+    ["a buy", [{ type: "bought" }]],
+    ["a reply", [{ type: "edit", text: "nice" }, { type: "send" }]],
+  ])("%s mid-playback drops the unsent sell bubbles from the chat and the next request", (_n, acts) => {
+    const mid = at(closing(), 1000);
+    expect(canSendNow(run(mid, { type: "edit", text: "x" }))).toBe(true);
+    const s = run(mid, ...acts);
+    expect(playing(s)).toBe(false);
+    expect(s.inFlight).toBe(true);
+    const texts = buildTurnPayload(s, "acc")?.messages.map((m) => m.text);
+    expect(texts).toContain("s1");
+    expect(texts).not.toContain("s2");
+    expect(texts).not.toContain("s3");
+  });
+
+  it("a rejected action mid-playback keeps the queue", () => {
+    const mid = at(closing(), 1000);
+    expect(playbackReducer(mid, { type: "send" })).toBe(mid);
+  });
+
+  it("reply bubbles still queued behind the sell bubbles keep send blocked", () => {
+    const mid = run(at(closing(SELL, ["after"]), 1000), { type: "edit", text: "x" });
+    expect(canSendNow(mid)).toBe(false);
+    expect(playbackReducer(mid, { type: "send" })).toBe(mid);
   });
 });

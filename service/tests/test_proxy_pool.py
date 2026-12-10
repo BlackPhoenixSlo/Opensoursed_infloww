@@ -195,14 +195,21 @@ def case_evict_waits_for_inflight_build():
     import client_pool
     reading, release = threading.Event(), threading.Event()
 
+    built = []
+
     class _Slow:
         user_id = x_of_rev = None
+        closed = False
 
         @classmethod
         def from_account(cls, aid):
             reading.set()
             release.wait(5)
-            return cls()
+            built.append(cls())
+            return built[-1]
+
+        def close_signed_sessions(self):
+            self.closed = True
 
     real, client_pool.OFClient = client_pool.OFClient, _Slow  # type: ignore[assignment]
     try:
@@ -216,7 +223,10 @@ def case_evict_waits_for_inflight_build():
         release.set()
         builder.join(5)
         evictor.join(5)
-        assert "acc_race" not in client_pool._POOL, "a client built on the old route outlived the evict"
+        assert not builder.is_alive()
+        assert built[0].closed and client_pool._POOL.get("acc_race") is not built[0], \
+            "a client built on the old route outlived the evict"
+        assert client_pool._POOL.get("acc_race") is built[-1] and len(built) == 2, "rebuilt once on the new route"
     finally:
         release.set()
         client_pool.OFClient = real  # type: ignore[assignment]
@@ -725,6 +735,63 @@ def case_pick_pool_table():
         got = proxy_registry._pick_pool(cands, {"proxies": entries}, aid, _FirstRng(), like=like, geo=geo,
                                        deactivated=frozenset())
         assert got["label"] == want, (want, got)
+
+
+def case_pick_pool_speed_breaks_ties_only():
+    nogeo = lambda p: None  # noqa: E731
+    A, B, C, D = (_e(x, f"{x}.invalid") for x in "abcd")
+    for entries, ms, want in [
+        ([A, B, C], {"a": 900, "b": 250, "c": 600}, ["b"]),
+        ([A, B, C], {"a": 900, "b": 250}, ["b"]),
+        ([A, B, C], {"a": 900, "c": 250}, ["c"]),
+        ([A, B, C, D], {"a": 1000, "b": 300, "c": 250}, ["b", "c"]),
+        ([A, B, C, D], {"a": 1000, "b": 300, "d": 280}, ["b", "d"]),
+        ([A, B, C, D], {"a": 1000, "b": 700, "c": 500, "d": 900}, ["c"]),
+        ([A, B, C], {"a": 1000, "b": 700, "c": 900}, ["a", "b", "c"]),
+        ([A, B, C], {"a": 1000, "b": 300}, ["b"]),
+        ([A, B], {"a": 900}, ["a", "b"]),
+        ([_e("a", "a.invalid", ids=["1"]), B, C], {"a": 100, "b": 900}, ["c"]),
+        ([A, B, C], {}, ["a", "b", "c"]),
+        ([_e("a", "a.invalid", ids=["1"]), B], {"a": 100, "b": 900}, ["b"]),
+        ([_e("x", "h.invalid", 1, ["1"], ip="9.9.9.9"), _e("y", "h.invalid", 2, ip="9.9.9.9"), C],
+         {"y": 100, "c": 900}, ["c"]),
+        ([_e("de", "de.invalid", geo="Berlin, DE"), _e("fr", "fr.invalid", geo="Paris, FR")],
+         {"fr": 100, "de": 900}, ["de"]),
+    ]:
+        seen: list[list[str]] = []
+
+        class Rng:
+            def choice(self, xs):
+                seen.append(sorted(p["label"] for p in xs))
+                return xs[0]
+        like = _e("old", "old.invalid", geo="Berlin, DE")
+        proxy_registry._pick_pool(entries, {"proxies": entries}, "9", Rng(), like=like, geo=nogeo,
+                                  deactivated=frozenset(), speed=lambda p, ms=ms: ms.get(p["label"]))
+        assert seen == [want], (ms, want, seen)
+
+
+def case_speed_never_moves_a_kept_creator_or_crosses_a_tier():
+    def pool(label, tier, ids=()):
+        return {**_e(label, f"{label}.invalid", ids=ids), "pool": True, "tier": tier}
+    ms = {"cur": 1500, "fast": 200, "slow": 900, "t1fast": 50}
+    speed = lambda p: ms.get(p["label"])  # noqa: E731
+    nogeo = lambda p: None  # noqa: E731
+    proxy_registry.REGISTRY_PATH.write_text(json.dumps({"proxies": [
+        pool("cur", 0, ["9"]), pool("fast", 0), pool("slow", 0), pool("t1fast", 1)]}))
+    for _ in range(5):
+        got, kept = proxy_registry.assign_pool("9", bad=set(), dead=set(), due=set(), geo=nogeo, verify=lambda p: True,
+                                               deactivated=frozenset(), speed=speed)
+        assert (got["label"], kept) == ("cur", True), "healthy and not due: stays, though a faster peer is idle"
+        assert proxy_registry.rebalance_step(bad=set(), due=set(), geo=nogeo, verify=lambda p: True,
+                                             deactivated=frozenset(), speed=speed) is None, "one Creator: no move"
+    got, kept = proxy_registry.assign_pool("9", bad=set(), dead=set(), due={"cur"}, geo=nogeo, verify=lambda p: True,
+                                           deactivated=frozenset(), speed=speed)
+    assert (got["label"], kept) == ("fast", False), "due: the fastest of the same tier, not tier 1's faster one"
+    assert proxy_registry.failover_pool("fast", bad={"fast"}, geo=nogeo, verify=lambda p: True,
+                                        deactivated=frozenset(), speed=speed) == ["9"]
+    assert proxy_registry.get_for_account("9")["label"] == "slow", "failover stays in tier 0 over a faster tier 1"
+    assert [p["label"] for p in proxy_registry.pool_entries() if "9" in proxy_registry._ids_on(p)] == ["slow"], \
+        "one IP per Creator"
 
 
 def case_pick_pool_prefers_empty_over_deactivated_only():

@@ -217,6 +217,27 @@ async def case_no_id_quarantined():
     assert await _lease(aid, fid) is None
 
 
+async def case_no_id_later_bubble_stops_and_records_first():
+    aid, fid = "turn_noid2", 7111
+    await _seed(aid, fid, [("in", "hey")])
+
+    class _OF(FakeOF):
+        def send_message(self, chat_id, text, **kw) -> dict:
+            self._no_id = len(self.sent) == 1
+            return super().send_message(chat_id, text, **kw)
+    of = _OF()
+    with _patched_llm("heyy what are you up to tonight?\ni just got home 😏\nwanna see?"):
+        out = await _turn(aid, fid, of)
+    assert (out.kind, out.errors) == ("no_id", 1), out
+    assert len(of.sent) == 2, of.sent
+    f = await _fan(aid, fid)
+    assert f.last_message_sent_at is not None, "the landed bubble was not recorded"
+    assert f.automation_paused_until < datetime.utcnow() + a05._NOID_PAUSE / 2, "no-id pause on a later bubble"
+    async with get_session() as s:
+        assert await s.get(Message, (aid, fid, 9_000_000_000_001)) is not None, "bubble 1 not stored"
+    assert await _lease(aid, fid) is None
+
+
 async def case_cap_raises():
     aid, fid = "turn_cap", 7108
     await _seed(aid, fid, [("in", "hi there")])

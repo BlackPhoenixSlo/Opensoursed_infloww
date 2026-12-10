@@ -452,6 +452,7 @@ class _Transport:
 
     def close_signed_sessions(self) -> None:
         self._signed_retired = True
+        self.http.drop_connections(OFSessionRetired)
 
 
     @classmethod

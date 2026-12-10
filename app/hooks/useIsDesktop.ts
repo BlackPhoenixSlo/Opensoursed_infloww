@@ -3,6 +3,7 @@
 import { useSyncExternalStore } from "react";
 
 export const LG = "(min-width: 1024px)";
+export const BELOW_LG = "(max-width: 1023px)";
 export const PHONE = "(max-width: 767px)";
 
 function subscribe(cb: () => void) {

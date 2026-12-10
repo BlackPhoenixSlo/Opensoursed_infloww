@@ -29,12 +29,16 @@ from db.engine import get_session  # noqa: E402
 from db.models import AutomationRule, Fan, Message, SkipList, VaultItem, VaultSend  # noqa: E402
 import automation_executor as ax  # noqa: E402
 from of_pacing import SendDispatchExpired  # noqa: E402
+from unittest.mock import patch  # noqa: E402
+from automations import wcfi_caption  # noqa: E402
 from _gc_fixtures import FakeOF, _add_msgs, _enable_welcome, _seed_account, _seed_fan  # noqa: E402
+
+patch.object(wcfi_caption, "facts_head", lambda f, fan_id: None).start()
 from fans import _pic_rating, _pic_rating_json  # noqa: E402
 
 KIND = "welcome_chatter_for_info"
 CLOSING = {"closing_ppv_text": "a little goodbye gift 😘", "closing_ppv_media_ids": [501, 502],
-           "closing_ppv_price_cents": 1500}
+           "closing_ppv_price_cents": 1500, "tuning": {"sell_on": False}}
 READ_PIC = pic_rating.read_pic
 RATING = "omg ok wow 😳\nthat's honestly so nice\nlove how thick it looks\n9/10 easy"
 CHAT = "hehe what are you up to tonight"
@@ -159,7 +163,8 @@ async def _tick(aid: str, *, crash: bool = False, **extra) -> dict:
         await s.execute(update(Fan).where(Fan.account_id == aid,
                                           Fan.automation_paused_until < datetime.utcnow() + timedelta(days=1))
                         .values(automation_paused_until=None))
-    res = await run_once(aid, KIND, payload={**CLOSING, **extra})
+    res = await run_once(aid, KIND, payload={**CLOSING, **extra,
+                                             "tuning": {**CLOSING["tuning"], **extra.get("tuning", {})}})
     assert (res["status"] != "ok" or res.get("errors")) if crash else res["status"] == "ok", res
     return res
 
@@ -811,7 +816,11 @@ async def case_photo_screening_resumes_after_the_per_pass_limit():
 
 
 async def case_bundle_discount_rechecks_media_and_allows_its_original_send():
-    for fid, tier in [(8211, "explicit"), (8212, "suggestive")]:
+    explicit_set = ["sfw", "suggestive", "explicit", "hardcore"]
+    for fid, tier, tiers, wide, sends in [(8211, "explicit", None, None, 1), (8212, "suggestive", None, None, 2),
+                                          (8213, "explicit", explicit_set, None, 2),
+                                          (8215, "explicit", explicit_set, "all", 2),
+                                          (8216, "explicit", explicit_set, "first", 1)]:
         aid = f"acc_rate_bundle_{fid}"
         fake, _ = await _rated(aid, fid)
         async with get_session() as s:
@@ -819,6 +828,12 @@ async def case_bundle_discount_rechecks_media_and_allows_its_original_send():
             fields = json.loads(fan.custom_fields)
             close = fields[wcfi_offers.STATE_KEY]
             close.update(arm="bundle", bundle={"photos": 2, "videos": 0})
+            if tiers is None:
+                close.pop("tiers", None)
+            else:
+                close["tiers"] = tiers
+            if wide is not None:
+                close["wide"] = close["media_ids"][:None if wide == "all" else 1]
             fan.custom_fields = json.dumps(fields)
             for mid in close["media_ids"]:
                 s.add(VaultItem(account_id=aid, media_id=mid, kind="photo", created_at=datetime.utcnow(),
@@ -827,7 +842,7 @@ async def case_bundle_discount_rechecks_media_and_allows_its_original_send():
             assert (await s.execute(select(VaultSend).where(
                 VaultSend.account_id == aid, VaultSend.message_id == close["msg_id"]))).scalars().all()
         await _tick(aid)
-        assert len(fake.sent) == (1 if tier == "explicit" else 2), fake.sent
+        assert len(fake.sent) == sends, (fid, fake.sent)
         assert (await _st(aid, fid))["done_reason"] == "rated"
 
 
@@ -1044,7 +1059,7 @@ async def case_close_stamp_and_rate_state_land_together():
         s.add(Message(account_id=aid, fan_id=fid, message_id=77016, direction="out", body="other gift",
                       price_cents=1500, media_ids="[777]", created_at=now - timedelta(minutes=1)))
     rate = {"close_reason": "info"}
-    await wc._CloseStamps(aid, fid, rate).done(now, None, wc._ClosingPPV("gift", [501], 1500))
+    await wc._CloseStamps(aid, fid, rate, reason="info", msg_n=10).done(now, None, wc._ClosingPPV("gift", [501], 1500))
     async with get_session() as s:
         f = await s.get(Fan, (aid, fid))
     st = fan_state(f, pic_rating.STATE_KEY)
@@ -1056,6 +1071,72 @@ async def case_close_stamp_and_rate_state_land_together():
     assert await wcfi_rate.enter(t) and t.out.kind == "rate_wait"
     t.close_outcome = "failed"
     assert not await wcfi_rate.enter(t)
+
+
+async def case_shared_face_step_stamps_the_key_it_is_given():
+    aid, fid = "acc_rate_face_key", 8117
+    await _seed_account(aid)
+    await _seed_fan(aid, fid)
+    async with get_session() as s:
+        f = await s.get(Fan, (aid, fid))
+    t = SimpleNamespace(cfg=SimpleNamespace(dry_run=False, account_id=aid), c=SimpleNamespace(fan_id=fid), f=f,
+                        out=SimpleNamespace(kind=None), sent_ok=False)
+    sent: list[list[str]] = []
+
+    async def write_face(_t, _face, _words, **_kw):
+        return ["nice face"]
+
+    async def send(t, parts, anchor, stamp, **_kw):
+        sent.append(parts)
+        anchors.append(anchor)
+        await wcfi_rate.save_keys(t, lambda fan: stamp(fan, pic_rating.now_iso()))
+        t.sent_ok = True
+        return True
+    anchors: list[str] = []
+    real = wcfi_rate.write_face, wcfi_rate._send_and_stamp
+    wcfi_rate.write_face, wcfi_rate._send_and_stamp = write_face, send
+    try:
+        assert await wcfi_rate.face_only(t, 991, "me", {"visible": "yes"}, "face_reask",
+                                         key=pic_rating.STATE_KEY, reask_line="now the other one")
+    finally:
+        wcfi_rate.write_face, wcfi_rate._send_and_stamp = real
+    assert sent == [["nice face", "now the other one"]] and t.out.kind == "face_reask", (sent, t.out)
+    assert anchors == [f"{pic_rating.STATE_KEY}_face:{fid}:991"], anchors
+    async with get_session() as s:
+        f = await s.get(Fan, (aid, fid))
+    st = fan_state(f, pic_rating.STATE_KEY)
+    assert st["face_reask_at"] and st.get("face_plan") is None, st
+    assert not fan_state(f, wcfi_decide.OPENER_KEY).get("face_reask_at"), f.custom_fields
+
+
+async def case_package_pic_keeps_discount_unless_rerate():
+    async def write_rating(*_a, **_kw):
+        return ["what a package"]
+
+    async def send(t, _parts, _anchor, stamp, **_kw):
+        await wcfi_rate.save_keys(t, lambda fan: stamp(fan, pic_rating.now_iso()))
+        return True
+    real = wcfi_rate.write_rating, wcfi_rate._send_and_stamp
+    wcfi_rate.write_rating, wcfi_rate._send_and_stamp = write_rating, send
+    try:
+        for n, (rerate, done) in enumerate([(False, "rated"), (True, "rerated")]):
+            aid, fid = f"acc_rate_pkg{n}", 8118 + n
+            await _seed_account(aid)
+            await _seed_fan(aid, fid)
+            async with get_session() as s:
+                f = await s.get(Fan, (aid, fid))
+            cfg = SimpleNamespace(dry_run=False, account_id=aid, settings=wcfi_settings.DEFAULTS)
+            t = SimpleNamespace(cfg=cfg, c=SimpleNamespace(fan_id=fid),
+                                f=f, out=SimpleNamespace(kind=None), sent_ok=False)
+            extra = wcfi_rate.package_extra(None, "package", {"visible": "yes", "same_photo": "yes"})
+            got = await wcfi_rate.rate_pic(t, 992, "me", next(iter(pic_rating.FLATTERING)), "desc", None, extra,
+                                           rerate=rerate)
+            async with get_session() as s:
+                f = await s.get(Fan, (aid, fid))
+            st = fan_state(f, pic_rating.STATE_KEY)
+            assert got == done and st["discount_due"] is (not rerate), (rerate, got, st)
+    finally:
+        wcfi_rate.write_rating, wcfi_rate._send_and_stamp = real
 
 
 async def case_ask_and_rating_have_their_own_op_keys():
@@ -1651,6 +1732,33 @@ async def case_a_text_only_age_turn_at_the_discount_step_flags_before_the_ppv():
     st = await _st(aid, fid)
     assert st["done_reason"] == pic_rating.FLAGGED_MINOR and not st.get("discount_at"), st
     assert len(fake.sent) == 1 and fakes.llm == [] and fakes.jev == [], fake.sent
+
+
+async def case_an_age_said_earlier_in_the_chat_flags_before_the_discount_ppv():
+    aid, fid = "acc_rate_finish_old_age", 8265
+    fake, fakes = await _rated(aid, fid)
+    old = await _say(aid, fid, "btw im 17")
+    async with get_session() as s:
+        await s.execute(update(Message).where(Message.account_id == aid, Message.message_id == old)
+                        .values(created_at=datetime.utcnow() - timedelta(days=2)))
+    await _say(aid, fid, "ok cool")
+    await _tick(aid)
+    st = await _st(aid, fid)
+    assert st["done_reason"] == pic_rating.FLAGGED_MINOR and not st.get("discount_at"), st
+    assert len(fake.sent) == 1 and fakes.llm == [] and fakes.jev == [], fake.sent
+
+
+async def case_an_age_said_earlier_flags_a_pic_sent_before_any_ask():
+    aid, fid = "acc_rate_pic_first_old_age", 8266
+    fake, fakes = await _entered(aid, fid)
+    old = await _say(aid, fid, "btw im 17")
+    async with get_session() as s:
+        await s.execute(update(Message).where(Message.account_id == aid, Message.message_id == old)
+                        .values(created_at=datetime.utcnow() - timedelta(days=2)))
+    await _say(aid, fid, "here", pic=True)
+    await _tick(aid)
+    assert (await _st(aid, fid))["done_reason"] == pic_rating.FLAGGED_MINOR
+    assert len(fake.sent) == 1 and fakes.reads == [] and fakes.jev == [] and fakes.llm == [], fake.sent
 
 
 async def case_a_half_sent_rating_finishes_its_last_bubble_before_the_discount():

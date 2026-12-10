@@ -8,7 +8,7 @@ import random
 import re
 import time
 from collections import Counter
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Collection
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any, Literal, Protocol
@@ -75,6 +75,9 @@ from .wcfi_settings import DEFAULTS, Settings
 from . import wcfi_settings
 from . import pic_rating, wcfi_rate
 from . import wcfi_bot
+from . import wcfi_early
+from . import wcfi_sell
+from . import wcfi_caption
 from . import _reply_shape
 from . import _welcome_pace
 from . import _turn_watch
@@ -160,10 +163,14 @@ async def _load_mid_funnel_fans(account_id: str) -> set[int]:
     return {int(r[0]) for r in rows}
 
 
+CAPPED_RATE_STEPS = ("graduate", "finish", "offer", "tease", "ask")
+
+
 class _Candidate:
     __slots__ = ("fan_id", "fan_msg_n", "last_dir", "last_body", "messages",
-                 "last_in_body", "last_in_id", "last_in_key", "last_operator_key",
-                 "turn", "closing_cut", "last_worded_index", "handoff_index", "rate")
+                 "last_in_body", "last_in_id", "last_in_key", "last_operator_key", "run_first_at",
+                 "turn", "close_reason", "close_msg_n", "tease_n", "last_worded_index",
+                 "handoff_index", "rate", "turn_photo", "offer", "cap_hit", "nudge_pct")
 
     def __init__(self, fan_id: int):
         self.fan_id = fan_id
@@ -174,6 +181,7 @@ class _Candidate:
         self.last_in_id: str | None = None
         self.last_in_key: tuple[datetime, int] | None = None
         self.last_operator_key: tuple[datetime, int] | None = None
+        self.run_first_at: datetime | None = None
         # send_welcome's turn handoff — his newest WORDED inbound (distinct from
         # `last_in_body`, his newest inbound of ANY kind) and whether anything
         # but a welcome bubble has answered him since. The whole seam is
@@ -184,10 +192,16 @@ class _Candidate:
         # next message). Errs toward silence, the safe direction for a rescue.
         self.turn = TurnHandoff()
         self.messages: list[tuple[str, str]] = []
-        self.closing_cut = False
+        self.close_reason: wcfi_decide.CloseReason | None = None
+        self.close_msg_n: int | None = None
+        self.tease_n: int | None = None
         self.last_worded_index: int | None = None
         self.handoff_index: int | None = None
         self.rate: wcfi_decide.RateAction | None = None
+        self.turn_photo = False
+        self.offer: wcfi_rate.AskOffer | None = None
+        self.cap_hit = False
+        self.nudge_pct: int | None = None
 
 
 async def _gather(account_id: str,
@@ -203,11 +217,12 @@ async def _gather(account_id: str,
                    Message.image_desc,
                    # Read for two things: `out_since_in_all_welcome` (the guard on
                    # the turn handoff) and the turn-neutral rule below.
-                   Message.automation_kind, Message.message_id, Message.created_at, Message.mass_run_id)
+                   Message.automation_kind, Message.message_id, Message.created_at, Message.mass_run_id,
+                   Message.media_count)
             .where(*where)
             .order_by(Message.fan_id, Message.created_at, Message.message_id)
         )).all()
-    for fan_id, direction, body, image_desc, automation_kind, message_id, created_at, mass_run_id in rows:
+    for fan_id, direction, body, image_desc, automation_kind, message_id, created_at, mass_run_id, media in rows:
         c = out.get(fan_id)
         if c is None:
             c = out[fan_id] = _Candidate(int(fan_id))
@@ -225,9 +240,11 @@ async def _gather(account_id: str,
         if landed_ids and not own:
             c.handoff_index = len(c.messages) - 1
         if direction == "in":
+            c.turn_photo = c.turn_photo or bool(media)
             c.last_in_body = text
             c.last_in_id = str(message_id)
             c.last_in_key = created_at, message_id
+            c.run_first_at = c.run_first_at or created_at
             # …and the handoff seam. ⚠️ `_strip_html(body)`, NOT `text`: `text`
             # is this lane's HISTORY LINE and carries "[he sent: …]" for any
             # described row — our own synthesis, not him speaking — and the seam
@@ -238,6 +255,10 @@ async def _gather(account_id: str,
             if rendered.strip() and inbound_is_words(body):
                 c.last_worded_index = len(c.messages) - 1
         else:
+            if automation_kind not in TURN_NEUTRAL_KINDS:
+                c.turn_photo = False
+            if answers_him:
+                c.run_first_at = None
             if automation_kind is None and mass_run_id is None:
                 c.last_operator_key = created_at, message_id
             c.turn.on_outbound(took_the_turn=answers_him,
@@ -409,6 +430,7 @@ def _build_messages(persona: str, f: Fan, c: _Candidate,
                     rng: Any = None,
                     pick: str | None = None,
                     bot_joke: bool = False,
+                    turn_instruction: str | None = None,
                     ) -> tuple[list[dict], list[str]]:
     rng = rng or random
     questions = _questions_still_needed(f, asked, settings)
@@ -472,6 +494,7 @@ def _build_messages(persona: str, f: Fan, c: _Candidate,
             ask = rng.random() >= 0.6
         else:
             ask = rng.random() >= breather_p
+    ask = ask and turn_instruction is None
     if ask and pick in presented:
         question_lines = dict(questions)[pick]
         presented = [pick]
@@ -479,7 +502,9 @@ def _build_messages(persona: str, f: Fan, c: _Candidate,
         presented = []
     sticker_mode = gif_mode_when_asking(sticker_mode, presented)
 
-    if opener is not None:
+    if turn_instruction is not None:
+        need_block = turn_instruction
+    elif opener is not None:
         need_block = _openers.need_block(opener)
     elif not question_lines:
         need_block = KNOW_ENOUGH
@@ -507,8 +532,8 @@ def _build_messages(persona: str, f: Fan, c: _Candidate,
     _sticker_block = cat_stickers.prompt_block(sticker_mode, v.voice)
     stickers = f"\n\n{_sticker_block}" if _sticker_block else ""
 
-    offer_clause = "don't offer pics or videos yet; "
-    nudes_rule = (
+    offer_clause = "" if turn_instruction is not None else "don't offer pics or videos yet; "
+    nudes_rule = "" if turn_instruction is not None else (
         "- if he pushes nudes/pics early: don't go along and don't offer anything "
         "— tease, slow it down, steer back to getting to know him. warm, never "
         "preachy.\n")
@@ -775,32 +800,43 @@ _CLOSING_KIND = "welcome_closing_ppv"
 _FAN_MESSAGES_MIN, _FAN_MESSAGES_MAX = 3, 100
 _RULE_SETTING_KEYS = ("max_fan_messages", "closing_ppv_text",
                       "closing_ppv_media_ids", "closing_ppv_price_cents", "tuning", "history_tail",
-                      "closing_offers", "closing_prices", "bundle_photos", "bundle_videos")
+                      "closing_offers", "closing_prices", "bundle_photos", "bundle_videos", "closing_all_folders")
 
 
 class _ClosingPPV:
-    __slots__ = ("text", "media_ids", "price_cents", "offer", "why", "bundle", "tries")
+    __slots__ = ("text", "media_ids", "price_cents", "offer", "why", "bundle", "tries", "tiers", "wide", "explicit")
 
     def __init__(self, text: str, media_ids: list[int], price_cents: int,
-                 offer: str | None = None, why: str = "", bundle: tuple[int, int] | None = None, tries: int = 0):
+                 offer: str | None = None, why: str = "", bundle: tuple[int, int] | None = None, tries: int = 0,
+                 tiers: tuple[str, ...] = wcfi_bundle.TEASE_TIERS, wide: list[int] | None = None,
+                 explicit: bool = False):
         self.text, self.media_ids, self.price_cents = text, media_ids, price_cents
-        self.offer, self.why, self.bundle, self.tries = offer, why, bundle, tries
+        self.offer, self.why, self.bundle, self.tries, self.tiers = offer, why, bundle, tries, tiers
+        self.wide, self.explicit = wide, explicit
 
     @property
     def arm(self) -> str:
         return "bundle" if self.bundle is not None else "offer" if self.offer else "standard"
 
+    @property
+    def rung(self) -> str:
+        return "legacy" if self.arm == "standard" else self.arm
+
     def held(self) -> dict:
         return {"text": self.text, "media_ids": [int(m) for m in self.media_ids], "price_cents": int(self.price_cents),
-                "offer": self.offer, "why": self.why, "bundle": None if self.bundle is None else list(self.bundle)}
+                "offer": self.offer, "why": self.why, "bundle": None if self.bundle is None else list(self.bundle),
+                "tiers": list(self.tiers), "wide": self.wide, "rung": self.rung, "explicit": self.explicit}
 
 
 def _closing_ppv_of(payload: dict) -> _ClosingPPV | None:
     media, _ = extras.media_and_price({"media_ids": payload.get("closing_ppv_media_ids")})
     if not media:
         return None
-    text = str(payload.get("closing_ppv_text") or "").strip() or _CLOSING_PPV_DEFAULT_TEXT
-    return _ClosingPPV(text, media, _closing_price_of(payload))
+    return _ClosingPPV(_closing_text_of(payload), media, _closing_price_of(payload))
+
+
+def _closing_text_of(payload: dict) -> str:
+    return str(payload.get("closing_ppv_text") or "").strip() or _CLOSING_PPV_DEFAULT_TEXT
 
 
 def _closing_price_of(payload: dict) -> int:
@@ -881,9 +917,14 @@ def _pending_ppv(f: Fan) -> _ClosingPPV | None:
         return _ClosingPPV(str(raw["text"]), media, int(raw["price_cents"]),
                            raw.get("offer") or None, str(raw.get("why") or ""),
                            None if bundle is None else (int(bundle[0]), int(bundle[1])),
-                           int(held.get("tries") or 0))
+                           int(held.get("tries") or 0), wcfi_bundle.tiers_from(raw.get("tiers")),
+                           _wide_of(raw.get("wide")), raw.get("explicit") is True)
     except (KeyError, TypeError, ValueError, OverflowError):
         return None
+
+
+def _wide_of(raw) -> list[int] | None:
+    return [int(m) for m in raw] if isinstance(raw, list) else None
 
 
 def _rejected_for_good(e: BaseException) -> bool:
@@ -895,19 +936,19 @@ def _rejected_for_good(e: BaseException) -> bool:
 
 
 async def _dispatch_closing_ppv(account_id: str, fan_id: int, ppv: _ClosingPPV,
-                                anchor: str, send) -> dict:
+                                anchor: str, send) -> send_ops.Sent:
     import accounts
     platform = accounts.get_platform(account_id)
     body = {"text": ppv.text, "media_ids": list(ppv.media_ids), "price_cents": ppv.price_cents}
-    result, _ = await asyncio.to_thread(
+    return await asyncio.to_thread(
         send_ops.dispatch, platform, account_id,
         send_ops.op_id(platform, account_id, _CLOSING_KIND, str(fan_id), anchor),
         _CLOSING_KIND, str(fan_id), send_ops.digest(body), send)
-    return result
 
 
 class PpvStamps(Protocol):
     label: str
+    replayed: bool
 
     async def read(self) -> tuple[bool, datetime | None]: ...
     async def start(self, at: datetime | None, ppv: _ClosingPPV | None, *, tries: int = 0) -> None: ...
@@ -918,11 +959,15 @@ class PpvStamps(Protocol):
 
 class _CloseStamps:
     label = "closing PPV"
+    replayed = False
 
-    def __init__(self, account_id: str, fan_id: int, rate: dict | None = None):
+    def __init__(self, account_id: str, fan_id: int, rate: dict | None = None,
+                 sell: wcfi_sell.SellPlan | None = None, *, reason: wcfi_decide.CloseReason, msg_n: int):
         self.account_id, self.fan_id = str(account_id), int(fan_id)
         self.msg_id: str | None = None
         self.rate = rate
+        self.reason, self.msg_n = reason, msg_n
+        self.sell = sell or wcfi_sell.SellPlan(wcfi_sell.OFF)
 
     async def read(self) -> tuple[bool, datetime | None]:
         async with get_session() as s:
@@ -943,7 +988,10 @@ class _CloseStamps:
         aid, fid = self.account_id, self.fan_id
         rec = wcfi_offers.close_record(offer=ppv.offer, price_cents=ppv.price_cents,
                                        msg_id=None if msg_id is None else int(msg_id), at=now, bundle=ppv.bundle,
-                                       arm=ppv.arm, media_ids=ppv.media_ids)
+                                       arm=ppv.arm, media_ids=ppv.media_ids, close_reason=self.reason,
+                                       close_msg_n=self.msg_n, sell_arm=self.sell.arm,
+                                       sell_n=len(self.sell.lines), sell_stop="replay" if self.replayed else None,
+                                       tiers=ppv.tiers, wide=ppv.wide, why=ppv.why, rung=ppv.rung)
         async with get_session() as s:
             await s.execute(
                 sqlite_insert(Fan)
@@ -1035,7 +1083,8 @@ async def _send_closing_ppv(client, account_id: str, fan_id: int, ppv: _ClosingP
         try:
             unsent = False
             if cells:
-                result = await _dispatch_closing_ppv(account_id, fan_id, ppv, stamps.anchor(anchor), send)
+                result, stamps.replayed = await _dispatch_closing_ppv(account_id, fan_id, ppv,
+                                                                      stamps.anchor(anchor), send)
             else:
                 result = await asyncio.to_thread(send)
         except Exception as e:
@@ -1199,26 +1248,39 @@ async def _pause_fan(account_id: str, fan_id: int, until: datetime) -> None:
         )
 
 
+def _apply_verdict(c: _Candidate, v: wcfi_decide.Verdict, snap: wcfi_decide.FanSnapshot) -> None:
+    if isinstance(v, wcfi_decide.ClosePpv):
+        c.close_reason, c.close_msg_n = v.reason, v.msg_n
+    if isinstance(v, wcfi_decide.Ask):
+        c.tease_n = snap.early_n if v.tease else None
+
+
 def _snapshot_of(c: _Candidate, f: Fan | None, *, now: datetime, handoff: bool,
                  listed: bool, mid_funnel: bool, forced: bool, promo_spam: bool,
                  content_payer: bool, max_fan_messages: int,
                  closing_set: bool, settings: Settings = DEFAULTS,
                  rate: wcfi_decide.RateSnap | None = None, graduation_listed: bool = False,
-                 bot_allowed: bool) -> wcfi_decide.FanSnapshot:
+                 bot_allowed: bool, rate_keys: bool) -> wcfi_decide.FanSnapshot:
     paused = muted = gather_done = closing_due = False
+    early = early_n = None
     if f is not None:
         asked = wcfi_decide.asked_topics(f)
         paused = bool(f.automation_paused_until and f.automation_paused_until > now)
         muted = should_skip_muted_creator(f)
         gather_done = _gather_done(f, asked, settings)
         closing_due = (closing_set or _pending_ppv(f) is not None) and f.gather_close_at is None
+        est = wcfi_early.state_of(f)
+        early_n = est.get("asked_n") or wcfi_early.ask_at(wcfi_bot.his_turn(c), c.fan_msg_n)
+        early = wcfi_early.due(c.fan_msg_n, max_fan_messages, settings, est, early_n is not None,
+                               closing=closing_due and not gather_done and not wcfi_bot.lane_open(f))
     return wcfi_decide.FanSnapshot(
         listed=listed, mid_funnel=mid_funnel, forced=forced, his_turn=c.last_dir == "in",
         handoff=handoff, has_fan_row=f is not None, paused=paused, muted_creator=muted,
         promo_spam=promo_spam, content_payer=content_payer, gather_done=gather_done,
         fan_msg_n=c.fan_msg_n, max_fan_messages=max_fan_messages, closing_due=closing_due, rate=rate,
         graduation_listed=graduation_listed, opener_pending=wcfi_bot.replay_due(f),
-        rated_bot=wcfi_bot.rated_lane(f, c, settings.bot_rated_lines, allowed=bot_allowed))
+        rated_bot=wcfi_bot.rated_lane(f, c, settings, allowed=bot_allowed, keys=rate_keys),
+        early=early, early_n=early_n)
 
 
 
@@ -1230,6 +1292,9 @@ class _PayloadKnobs:
     force_ids: set[int]
     only_fan_ids: set[int]
     turn_handoff_ids: set[int]
+    landed_ids: set[int]
+    replans: int
+    settle_from: datetime | None
 
     @classmethod
     def of(cls, payload: dict) -> _PayloadKnobs:
@@ -1241,7 +1306,9 @@ class _PayloadKnobs:
         turn_handoff_ids = coerce_ids(payload.get("turn_handoff_ids"))
         return cls(dry_run=dry_run, limit=limit, max_replies=max_replies,
                    force_ids=force_ids, only_fan_ids=only_fan_ids,
-                   turn_handoff_ids=turn_handoff_ids)
+                   turn_handoff_ids=turn_handoff_ids, landed_ids=coerce_ids(payload.get("landed_message_ids")),
+                   replans=int(payload.get("replans") or 0),
+                   settle_from=pic_rating.parse_iso(payload.get("settle_from")))
 
 
 @dataclass(frozen=True)
@@ -1284,9 +1351,11 @@ class _RunConfig(_PayloadKnobs):
     rate_on: bool
     rule_id: int | None
     closing_price: int = _CLOSING_PPV_DEFAULT_PRICE_CENTS
+    closing_text: str = _CLOSING_PPV_DEFAULT_TEXT
     rate_keys: bool = False
     bot_on: bool = False
     bot_blocked: bool = False
+    all_folders: bool = False
 
 
 async def _load_run_config(account_id: str, payload: dict, knobs: _PayloadKnobs, *,
@@ -1322,7 +1391,12 @@ async def _load_run_config(account_id: str, payload: dict, knobs: _PayloadKnobs,
     settings = Settings.from_steps(rule_settings)
     mid_funnel_fans = await _load_mid_funnel_fans(account_id)
     promo_spam = await load_promo_spam_ids(account_id)
-    closing_on = closing is not None or bool(wcfi_offers.offers_of(rule_settings.get("closing_offers")))
+    all_folders = rule_settings.get("closing_all_folders") is True
+    close_configured = (closing is not None or bool(rule_settings.get("closing_offers"))
+                        or "closing_ppv_price_cents" in rule_settings)
+    offers = wcfi_offers.offers_of(rule_settings.get("closing_offers")) or (
+        await wcfi_bundle.auto_offers(account_id) if all_folders and close_configured else [])
+    closing_on = closing is not None or bool(offers)
     allow_arms = rule_id is not None or not inherit_rule_settings
     rate_keys = allow_arms and await pic_rating.keys_ready(account_id)
     guardrail = account_guardrail(account_id)
@@ -1336,15 +1410,15 @@ async def _load_run_config(account_id: str, payload: dict, knobs: _PayloadKnobs,
         strip_emoji_on=strip_emoji_on, max_bubbles=max_bubbles, persona=persona,
         clock_tz=clock_tz, day=day, banned_words=banned_words, banned_mode=banned_mode,
         blacklist=blacklist, skip_list=skip_list, max_fan_messages=max_fan_messages,
-        closing=closing, offers=wcfi_offers.offers_of(rule_settings.get("closing_offers")),
+        closing=closing, offers=offers,
         closing_prices=wcfi_offers.prices_of(rule_settings.get("closing_prices", wcfi_offers.DEFAULT_PRICES)),
         bundle_counts=wcfi_bundle.counts_of(rule_settings) if allow_arms else (0, 0),
         mid_funnel_fans=mid_funnel_fans, promo_spam=promo_spam,
         guardrail=guardrail, of_word_list=platforms.of_word_list(account_id),
         settings=settings, rate_on=settings.rate_pic and closing_on and rate_keys, rule_id=rule_id,
-        closing_price=_closing_price_of(rule_settings),
+        closing_price=_closing_price_of(rule_settings), closing_text=_closing_text_of(rule_settings),
         rate_keys=rate_keys, bot_on=rate_keys and settings.bot_opener_pct > 0,
-        bot_blocked=wcfi_bot.forbids_ai(persona, guardrail))
+        bot_blocked=wcfi_bot.forbids_ai(persona, guardrail), all_folders=all_folders)
 
 
 _TurnLoss = Literal["double_text", "operator_replied", "rule_disabled"]
@@ -1353,7 +1427,7 @@ _TurnLoss = Literal["double_text", "operator_replied", "rule_disabled"]
 TurnKind = Literal["sent", "dry_run", "cooldown", "locked", "closing_cut", "closing_preview",
                    "graduated", "generate_failed", "empty", "echo", "banned", "send_failed",
                    "no_id", "sticker_failed", "no_anchor", "refused", "rate_wait", "rate_asked", "rated",
-                   "rate_flagged", "rate_reasked", "rerated", "bot_opener", _TurnLoss]
+                   "rate_flagged", "rate_reasked", "rerated", "bot_opener", "settle", _TurnLoss]
 
 
 @dataclass
@@ -1407,11 +1481,14 @@ class _Turn:
     f: Fan
     sent_ok: bool = False
     t0: float = 0.0
+    began_at: datetime | None = None
     info: Info | None = None
     extract_ran: bool = False
     sent_ids: set[int | str] = field(default_factory=set)
     close_outcome: str | None = None
     arm: str | None = None
+    sell: tuple[wcfi_sell.SellPlan, int] | None = None
+    minor: bool | None = None
 
 
 def _gather_lane(t: _Turn, asked: set[str]) -> tuple[bool, _openers.Opener | None]:
@@ -1469,13 +1546,26 @@ async def _ask_offer(cfg: _RunConfig, c: _Candidate, f: Fan) -> tuple[int | None
     return idx, f"Jev {cfg.offers[idx].label} ({p:.2f})"
 
 
+async def _minor_at_close(t: _Turn) -> bool:
+    if t.minor is None:
+        t.minor = pic_rating.recorded_minor(t.f) or await wcfi_rate.minor_before_rating(
+            t, pic_rating.STATE_KEY, None, due=True)
+    return t.minor or pic_rating.recorded_minor(t.f)
+
+
+async def _flag_minor_at_close(t: _Turn) -> bool:
+    if not await _minor_at_close(t):
+        return False
+    await wcfi_rate.flag(t, pic_rating.STATE_KEY, pic_rating.FLAGGED_MINOR)
+    return True
+
+
 async def _closing_for(t: _Turn) -> _ClosingPPV | None:
     if (held := _pending_ppv(t.f)) is not None:
         return held
-    cfg, std = t.cfg, t.cfg.closing
-    price = std.price_cents if std else cfg.closing_price
+    cfg = t.cfg
     if not cfg.offers:
-        return None if std is None else _ClosingPPV(std.text, std.media_ids, price)
+        return await _standard_ppv(t, "no offers: standard")
     try:
         idx, why = await _ask_offer(cfg, t.c, t.f)
     except _OfferUnavailable:
@@ -1486,45 +1576,65 @@ async def _closing_for(t: _Turn) -> _ClosingPPV | None:
         if tries < _CLOSE_TRIES:
             raise
         return None
+    lead = 0 if idx is None else idx
+    if idx is None:
+        why += ", first offer leads"
     if sum(cfg.bundle_counts):
-        if idx is not None or std is None:
-            lead = 0 if idx is None else idx
-            if ppv := await _bundle_ppv(t, lead, why + ("" if idx is not None else ", no standard: first offer leads")):
-                return ppv
-            why += ", too few tease items for a bundle"
-        return None if std is None else _ClosingPPV(std.text, std.media_ids, price, None, why + ": standard")
-    order = ([] if idx is None else [idx]) + ([i for i in range(len(cfg.offers)) if i != idx] if std is None else [])
-    for i in order:
-        if ppv := await _offer_ppv(t, i, price, why if i == idx else why + ", no standard: first offer with items"):
+        ppv, why = await _bundle_ppv(t, lead, why)
+        if ppv:
             return ppv
-        if i == idx:
+        why += ", too few tease items for a bundle"
+    return await _below_bundle(t, lead, why)
+
+
+async def _below_bundle(t: _Turn, lead: int, why: str) -> _ClosingPPV | None:
+    cfg, std = t.cfg, t.cfg.closing
+    price = std.price_cents if std else cfg.closing_price
+    order = [lead] + ([i for i in range(len(cfg.offers)) if i != lead] if std is None else [])
+    for i in order:
+        if ppv := await _offer_ppv(t, i, price, why if i == lead else why + ", no standard: first offer with items"):
+            return ppv
+        if i == lead:
             why += ", nothing in it left to send him"
-    return None if std is None else _ClosingPPV(std.text, std.media_ids, price, None, why + ": standard")
+    return await _standard_ppv(t, why + ": standard")
 
 
-def _head(t: _Turn, o: wcfi_offers.Offer) -> str:
+async def _standard_ppv(t: _Turn, why: str) -> _ClosingPPV | None:
     std = t.cfg.closing
-    return o.caption or (std.text if std else _CLOSING_PPV_DEFAULT_TEXT)
+    return None if std is None else _ClosingPPV(await _head(t), std.media_ids, std.price_cents, None, why)
+
+
+async def _head(t: _Turn, o: wcfi_offers.Offer | None = None) -> str:
+    if t.cfg.settings.personal_caption_on and (mine := await wcfi_caption.personal(
+            t.f, account_id=t.cfg.account_id, fan_id=t.c.fan_id, banned_words=t.cfg.banned_words,
+            v=t.cfg.voice_blocks)):
+        return mine
+    return (o.caption if o else "") or t.cfg.closing_text
 
 
 async def _offer_ppv(t: _Turn, idx: int, price: int, why: str) -> _ClosingPPV | None:
     o = t.cfg.offers[idx]
-    media = await wcfi_offers.offer_media(t.cfg.account_id, t.c.fan_id, o.refs)
+    media = await wcfi_offers.offer_media(t.cfg.account_id, t.c.fan_id, o.refs, o.explicit)
     if not media:
         return None
-    return _ClosingPPV(_head(t, o), media, price, o.label, why)
+    return _ClosingPPV(await _head(t, o), media, price, o.label, why, tiers=wcfi_bundle.tiers_of(o.explicit))
 
 
-async def _bundle_ppv(t: _Turn, lead: int, why: str) -> _ClosingPPV | None:
+async def _bundle_ppv(t: _Turn, lead: int, why: str) -> tuple[_ClosingPPV | None, str]:
     cfg, f, fan_id = t.cfg, t.f, t.c.fan_id
-    b = await wcfi_bundle.assemble(cfg.account_id, fan_id, cfg.offers, lead, *cfg.bundle_counts)
+    vault = (await wcfi_bundle.vault_pool(cfg.account_id)).items if cfg.all_folders else None
+    b, info = await wcfi_bundle.assemble(cfg.account_id, fan_id, cfg.offers, lead, *cfg.bundle_counts, vault)
+    if info is not None:
+        why += f", lead: {info}"
     if b is None:
-        return None
+        return None, why
     lang = _language.resolve_language(cfg.account_lang, getattr(f, "language", None))
     him = wcfi_bundle.him_lines(str(f.real_name or "").strip(), str(f.fetishes or "").strip(), _likes(f))
+    explicit = cfg.offers[lead].explicit and b.explicit
     lines, how = await wcfi_bundle.teaser_lines(
         cfg.account_id, fan_id, cfg.model, b.notes, him, banned_words=cfg.banned_words,
-        restrict_lang=lang if cfg.of_word_list else None, v=_voice.in_lang(cfg.voice_blocks, lang))
+        restrict_lang=lang if cfg.of_word_list else None, v=_voice.in_lang(cfg.voice_blocks, lang),
+        explicit=explicit)
     if how == "writer" and cfg.typo_on:
         lines = await apply_typo_throttle(
             cfg.account_id, fan_id, lines, random.Random(f"{fan_id}:{lines}"), lang=lang,
@@ -1534,44 +1644,53 @@ async def _bundle_ppv(t: _Turn, lead: int, why: str) -> _ClosingPPV | None:
     price = wcfi_offers.price_arm(cfg.closing_prices, fan_id) or (
         std.price_cents if std else cfg.closing_price)
     o = cfg.offers[lead]
-    head = (std.text if std else _CLOSING_PPV_DEFAULT_TEXT) if b.topped else _head(t, o)
+    head = await _head(t, None if b.topped else o)
     return _ClosingPPV(wcfi_bundle.render(head, *counts, lines), b.media_ids, price, o.label,
                        f"{why}, bundle {counts[0]} pics + {counts[1]} vids{', topped up' * b.topped}, caption {how}",
-                       counts)
+                       counts, tiers=b.tiers, wide=list(b.wide), explicit=explicit and how == "writer"), why
 
 
 def _bundle_recheck(t: _Turn, ppv: _ClosingPPV, *, hold: bool,
-                    exclude_message_id: int | None = None) -> Callable[[], Awaitable[bool]] | None:
-    if ppv.bundle is None:
+                    exclude_message_ids: Collection[int] = ()) -> Callable[[], Awaitable[bool]] | None:
+    if ppv.bundle is None and ppv.offer is None:
         return None
     aid, fid = t.cfg.account_id, t.c.fan_id
 
     async def revalidate() -> bool:
-        if hold:
+        if hold and ppv.bundle is not None:
             await _hold_turn(t, typing_delay_seconds(ppv.text, t.cfg.typing_wpm), 0.0)
         await dm_rate.turn(aid)
         await _check_turn(t)
+        if ppv.explicit and not (any(o.label == ppv.offer and o.explicit for o in t.cfg.offers)
+                                 and await wcfi_bundle.still_explicit(aid, ppv.media_ids)):
+            return False
         return not await _owns(aid, fid, ppv) and await wcfi_bundle.still_eligible(
-            aid, fid, ppv.media_ids, exclude_message_id=exclude_message_id)
+            aid, fid, ppv.media_ids, tiers=ppv.tiers, wide=ppv.wide, exclude_message_ids=exclude_message_ids)
 
     return revalidate
 
 
-async def _close_with_ppv(t: _Turn, ppv: _ClosingPPV | None, reason: str) -> str | None:
+async def _close_with_ppv(t: _Turn, ppv: _ClosingPPV | None, reason: wcfi_decide.CloseReason,
+                          msg_n: int) -> str | None:
     if ppv is None:
         return None
-    stamps = _CloseStamps(t.cfg.account_id, t.c.fan_id, wcfi_rate.close_state(t.cfg, reason))
+    sell = wcfi_sell.plan(t, ppv)
+    stamps = _CloseStamps(t.cfg.account_id, t.c.fan_id, wcfi_rate.close_state(t.cfg, reason), sell, reason=reason,
+                          msg_n=msg_n)
     aid, fid = t.cfg.account_id, t.c.fan_id
     outcome = await _send_closing_ppv(t.client, aid, fid, ppv, dry_run=t.cfg.dry_run,
                                       check_turn=lambda: _check_turn(t), stamps=stamps,
                                       revalidate=_bundle_recheck(t, ppv, hold=True))
     if outcome == "stale_payload":
-        standard = t.cfg.closing
-        if standard is not None:
-            if refusal := burst_refusal(t.cfg.account_id, t.c.fan_id, _ppv_parts(standard)):
+        lead = next((i for i, o in enumerate(t.cfg.offers) if o.label == ppv.offer), None)
+        nxt = (await _below_bundle(t, lead, f"{ppv.why}, held bundle no longer eligible")
+               if ppv.bundle is not None and lead is not None
+               else await _standard_ppv(t, f"{ppv.why}, held PPV no longer eligible: standard"))
+        if nxt is not None:
+            if refusal := burst_refusal(t.cfg.account_id, t.c.fan_id, _ppv_parts(nxt)):
                 t.out.kind, t.out.refused = "refused", refusal
                 return "unsent"
-            return await _close_with_ppv(t, standard, reason)
+            return await _close_with_ppv(t, nxt, reason, msg_n)
         outcome = "ineligible"
     t.close_outcome = outcome
     if outcome == "unsent":
@@ -1587,6 +1706,10 @@ async def _close_with_ppv(t: _Turn, ppv: _ClosingPPV | None, reason: str) -> str
         t.out.replies_sent += 1
     if outcome == "sent":
         t.sent_ok = True
+        if stamps.msg_id:
+            t.sent_ids.add(int(stamps.msg_id))
+            if not stamps.replayed:
+                t.sell = (sell, int(stamps.msg_id))
         await _mark_reply_sent(t.cfg.account_id, t.c.fan_id, t.now)
     return outcome
 
@@ -1641,6 +1764,8 @@ async def _turn_fill_facts(t: _Turn, *, save: bool = True, purpose: str = _PURPO
                 setattr(t.f, key, value)
             if save:
                 if (parts := _closing_parts(t)) and _gather_lane(t, wcfi_decide.asked_topics(t.f))[0]:
+                    if await _minor_at_close(t):
+                        return None
                     if reason := burst_refusal(account_id, fan_id, parts):
                         return reason
                 await _save_extracted_facts(account_id, fan_id, updates)
@@ -1671,11 +1796,32 @@ async def _turn_push_nickname(t: _Turn) -> None:
                   account_id, fan_id, exc_info=True)
 
 
-async def _after_close(t: _Turn) -> bool:
-    if not await wcfi_rate.enter(t):
-        return False
-    await _push_notes(t.client, t.cfg.account_id, t.c.fan_id, t.f)
-    return True
+async def _after_close(t: _Turn, reason: str) -> bool:
+    aid, fid = t.cfg.account_id, t.c.fan_id
+    if entered := await wcfi_rate.enter(t):
+        await _push_notes(t.client, aid, fid, t.f)
+    else:
+        if reason == "info":
+            await _graduate(t.client, aid, fid, t.f)
+            t.out.kind = "graduated"
+        else:
+            await _skip_and_collect(aid, fid, reason)
+        t.out.newly_skiplisted += 1
+    await wcfi_sell.send(t)
+    return entered
+
+
+async def _cut_close(t: _Turn, reason: wcfi_decide.CloseReason, msg_n: int) -> TurnOutcome:
+    account_id, fan_id = t.cfg.account_id, t.c.fan_id
+    t.out.kind = "closing_cut"
+    ppv = await _closing_for(t)
+    if ppv is not None and (refusal := burst_refusal(account_id, fan_id, _ppv_parts(ppv))):
+        t.out.kind, t.out.refused = "refused", refusal
+        return t.out
+    outcome = await _close_with_ppv(t, ppv, reason, msg_n)
+    if not t.cfg.dry_run and outcome != "unsent":
+        await _after_close(t, reason)
+    return t.out
 
 
 async def _turn_finish_lane(t: _Turn) -> None:
@@ -1688,14 +1834,10 @@ async def _turn_finish_lane(t: _Turn) -> None:
         t.out.kind, t.out.refused = "refused", reason
         return
     await _turn_push_nickname(t)
-    outcome = await _close_with_ppv(t, ppv, "info")
+    outcome = await _close_with_ppv(t, ppv, "info", t.c.fan_msg_n)
     if t.cfg.dry_run or outcome == "unsent":
         return
-    if await _after_close(t):
-        return
-    await _graduate(t.client, t.cfg.account_id, t.c.fan_id, t.f)
-    t.out.kind = "graduated"
-    t.out.newly_skiplisted += 1
+    await _after_close(t, "info")
 
 
 def _gifs_on(cfg: _RunConfig) -> bool:
@@ -1792,8 +1934,8 @@ def _marker_only(raw: str) -> str | None:
     return tag if tag is not None and not clean else None
 
 
-async def _turn_generate(t: _Turn, asked: set, opener, fan_lang: str,
-                         sticker_mode: str, purpose: str = _PURPOSE) -> tuple[str, list[str]] | None:
+async def _turn_generate(t: _Turn, asked: set, opener, fan_lang: str, sticker_mode: str,
+                         purpose: str = _PURPOSE, turn_instruction: str | None = None) -> tuple[str, list[str]] | None:
     cfg, c = t.cfg, t.c
     pick = _pick_key(t, asked)
     same_ask_seed = random.random()
@@ -1808,7 +1950,8 @@ async def _turn_generate(t: _Turn, asked: set, opener, fan_lang: str,
             sticker_mode=mode,
             day=cfg.day,
             opener=opener, v=cfg.voice_blocks, guardrail=cfg.guardrail, address=cfg.fan_address,
-            settings=cfg.settings, rng=random.Random(same_ask_seed), pick=pick, bot_joke=wcfi_bot.joked(t.f))
+            settings=cfg.settings, rng=random.Random(same_ask_seed), pick=pick, bot_joke=wcfi_bot.joked(t.f),
+            turn_instruction=turn_instruction)
 
     async def write(msgs) -> str:
         res = await freed_chat(
@@ -1947,8 +2090,8 @@ class _TurnLost(Exception):
 
 async def _turn_loss(t: _Turn) -> _TurnLoss | None:
     ev = await _turn_watch.probe(t.cfg.account_id, t.c.fan_id, t.c.last_in_key, None, t.sent_ids,
-                                 operator_after=t.c.last_operator_key)
-    verdict = _turn_watch.decide("hold", ev, _turn_watch.WELCOME, 0)
+                                 operator_after=t.c.last_operator_key, purchase_after=t.now)
+    verdict = _turn_watch.decide("hold", ev, _turn_watch.WELCOME, t.cfg.replans)
     if verdict == _turn_watch.YIELD:
         return "operator_replied"
     if t.cfg.rule_id is not None:
@@ -1958,6 +2101,16 @@ async def _turn_loss(t: _Turn) -> _TurnLoss | None:
     if verdict == _turn_watch.REPLAN:
         return "double_text"
     return None
+
+
+async def _settle_wait(t: _Turn) -> float | None:
+    if test_mode() or t.c.last_in_key is None:
+        return None
+    ev = await _turn_watch.probe(t.cfg.account_id, t.c.fan_id, t.c.last_in_key, None, ())
+    ev = replace(ev, fan_first_at=t.c.run_first_at or ev.fan_first_at,
+                 fan_newest_at=ev.fan_newest_at or t.c.last_in_key[0])
+    verdict = _turn_watch.decide("settle", ev, _turn_watch.WELCOME, t.cfg.replans)
+    return verdict.s if isinstance(verdict, _turn_watch.Wait) else None
 
 
 async def _check_turn(t: _Turn) -> None:
@@ -1971,16 +2124,27 @@ async def _turn_bump(t: _Turn) -> None:
         await _bump_attempt(t.cfg.account_id, t.c.fan_id, t.now)
 
 
-async def _hold_turn(t: _Turn, delay: float, quiet: float) -> None:
+async def _hold_turn(t: _Turn, delay: float, quiet: float,
+                     stop: Callable[[], Awaitable[bool]] | None = None) -> bool:
+    async def check() -> _TurnLoss | Literal["stop"] | None:
+        if found := await _turn_loss(t):
+            return found
+        return "stop" if stop is not None and await stop() else None
+
     loss = await _turn_watch.watch_hold(
-        hold_with_typing, t.cfg.account_id, t.c.fan_id, delay, quiet, check=lambda: _turn_loss(t),
+        hold_with_typing, t.cfg.account_id, t.c.fan_id, delay, quiet, check=check,
         typing_indicator=t.cfg.typing_indicator, clock=lambda: time.monotonic())
+    if loss == "stop":
+        return True
     if loss is not None:
         raise _TurnLost(loss)
+    return False
 
 
-async def _turn_send_bubbles(t: _Turn, parts: list[str], landed: list[int],
-                             anchor: str | None = None, *, ledger: bool = False) -> bool:
+async def _turn_send_bubbles(t: _Turn, parts: list[str], landed: list[int], anchor: str | None = None, *,
+                             ledger: bool = False, still: Callable[[], Awaitable[bool]] | None = None,
+                             stop: Callable[[], Awaitable[bool]] | None = None,
+                             on_land: Callable[[], Awaitable[None]] | None = None) -> bool:
     cfg, out = t.cfg, t.out
     account_id, fan_id = cfg.account_id, t.c.fan_id
     kind, turn_anchor, _ = _turn_keys(t)
@@ -1988,12 +2152,19 @@ async def _turn_send_bubbles(t: _Turn, parts: list[str], landed: list[int],
     typing = [typing_delay_seconds(p, cfg.typing_wpm) for p in parts]
     quiet = _turn_pace(t, typing).hold_s if parts and _pace_live(cfg) else 0.0
     for idx, part in enumerate(parts):
-        await _hold_turn(t, typing[idx], quiet if idx == 0 else 0.0)
+        if await _hold_turn(t, typing[idx], quiet if idx == 0 else 0.0, stop):
+            return False
         await dm_rate.turn(account_id, release_budget_s=INLINE_MAX_S)
         await _check_turn(t)
+        if still is not None and not await still():
+            return False
+        if stop is not None and await stop():
+            return False
         if idx == 0:
             await _turn_bump(t)
             await _check_turn(t)
+            if stop is not None and await stop():
+                return False
         try:
             result = await asyncio.to_thread(lambda p=part, i=idx: send_ops.automated_sync(
                 account_id, kind, fan_id, anchor,
@@ -2015,12 +2186,13 @@ async def _turn_send_bubbles(t: _Turn, parts: list[str], landed: list[int],
             if msg_id:
                 t.sent_ids.add(msg_id)
                 await _record_send(account_id, fan_id, msg_id, result, part)
-        elif idx == 0:
-            # 200 without a message id can't be persisted (PK), so "fan spoke last" would re-fire every tick.
+            if on_land is not None:
+                await on_land()
+        else:
             out.kind = "no_id"
             out.errors += 1
-            reason = await quarantine_if_undeliverable(t.client, account_id, fan_id)
-            if reason is None:
+            # 200 without a message id can't be persisted (PK), so "fan spoke last" would re-fire every tick.
+            if idx == 0 and await quarantine_if_undeliverable(t.client, account_id, fan_id) is None:
                 await _pause_fan(account_id, fan_id, t.now + _NOID_PAUSE)
                 log.warning("welcome_chatter_for_info send returned no id account=%s fan=%s — paused %s",
                             account_id, fan_id, _NOID_PAUSE)
@@ -2150,7 +2322,7 @@ async def _turn(cfg: _RunConfig, c: _Candidate, fan_row: Fan | None,
     t = _Turn(cfg, c, client, profile, now, TurnOutcome(),
               fan_row or Fan(account_id=str(account_id), fan_id=fan_id))
     parts = _closing_parts(t)
-    closing_now = parts and (c.closing_cut or (
+    closing_now = parts and (c.close_reason or (
         _gather_lane(t, wcfi_decide.asked_topics(t.f))[0]))
     reason = burst_refusal(account_id, fan_id, parts if closing_now else ())
     if reason:
@@ -2165,25 +2337,32 @@ async def _turn(cfg: _RunConfig, c: _Candidate, fan_row: Fan | None,
         return t.out
     landed: list[int] = []
     presented: list[str] = []
-    requeue = False
+    requeue_kwargs: dict | None = None
     try:
-        if not c.closing_cut and send_ops.cells() and c.last_in_id is None:
+        if not c.close_reason and send_ops.cells() and c.last_in_id is None:
             t.out.kind = "no_anchor"
             return t.out
         if str(fan_id) in held:
             raise send_ops.SendRefused(409, "fan_held", target=str(fan_id))
-        t.t0 = time.monotonic()
+        t.began_at = cfg.settle_from or datetime.utcnow()
+        t.t0 = time.monotonic() - max(0.0, (datetime.utcnow() - t.began_at).total_seconds())
         if pic_rating.flagged(t.f):
             t.out.kind = "no_anchor"
             return t.out
-        if not c.closing_cut:
+        if not cfg.dry_run and not c.close_reason and (wait := await _settle_wait(t)) is not None:
+            t.out.kind = "settle"
+            requeue_kwargs = {"expiry": datetime.utcnow() + timedelta(seconds=wait), "landed_ids": cfg.landed_ids,
+                              "replans": cfg.replans, "settle_from": t.began_at}
+            return t.out
+        if not c.close_reason:
             t.arm = (await wcfi_bot.pick(t))[0]
-        bot_rate = c.rate is None and wcfi_bot.lane_open(t.f)
+        bot_rate = c.rate is None and (wcfi_bot.lane_open(t.f) or wcfi_bot.second_discount_due(t.f))
         if c.rate is not None or bot_rate or t.arm == wcfi_bot.BOT:
             key = wcfi_bot.STATE_KEY if bot_rate else pic_rating.STATE_KEY
             anchor = (await wcfi_bot.lane_anchor(t) if bot_rate else None if c.rate is None
                       else pic_rating.parse_iso(wcfi_rate.state_of(t.f).get("close_at")))
-            due = t.arm == wcfi_bot.BOT or c.rate in ("ask", "finish")
+            due = (t.arm == wcfi_bot.BOT or c.rate in ("offer", "tease", "nudge", "ask", "finish")
+                   or wcfi_bot.second_discount_due(t.f))
             if await wcfi_rate.minor_before_rating(t, key, anchor, due=due):
                 await wcfi_rate.flag(t, key, pic_rating.FLAGGED_MINOR)
                 return t.out
@@ -2191,27 +2370,26 @@ async def _turn(cfg: _RunConfig, c: _Candidate, fan_row: Fan | None,
             return t.out
         if await wcfi_bot.rate_step(t):
             return t.out
-        if c.closing_cut:
-            t.out.kind = "closing_cut"
-            ppv = await _closing_for(t)
-            if ppv is not None and (reason := burst_refusal(account_id, fan_id, _ppv_parts(ppv))):
-                t.out.kind, t.out.refused = "refused", reason
-                return t.out
-            outcome = await _close_with_ppv(t, ppv, "too_long")
-            if not cfg.dry_run and outcome != "unsent" and not await _after_close(t):
-                await _skip_and_collect(account_id, fan_id, "too_long")
-                t.out.newly_skiplisted += 1
+        if (c.close_reason or c.tease_n) and await _flag_minor_at_close(t):
             return t.out
+        if c.close_reason and (c.close_reason != "early_ask" or cfg.llm_capped):
+            return await _cut_close(t, c.close_reason, c.close_msg_n)
         if reason := await _turn_fill_facts(t, save=not cfg.dry_run):
             t.out.kind, t.out.refused = "refused", reason
+            return t.out
+        if (c.close_reason or c.tease_n or c.rate in ("tease", "nudge")) and await _flag_minor_at_close(t):
             return t.out
         asked = wcfi_decide.asked_topics(t.f)
         finished, opener = _gather_lane(t, asked)
         rated_lane = t.f.gather_close_at is not None and wcfi_bot.rated_lane(
-            t.f, c, cfg.settings.bot_rated_lines, allowed=wcfi_bot.bot_allowed(cfg))
+            t.f, c, cfg.settings, allowed=wcfi_bot.bot_allowed(cfg), keys=bool(cfg.rate_keys))
         if finished and c.rate is None and not rated_lane:
+            if _closing_parts(t) and await _flag_minor_at_close(t):
+                return t.out
             await _turn_finish_lane(t)
             return t.out
+        if c.close_reason:
+            return await _cut_close(t, c.close_reason, c.close_msg_n)
         if send_ops.cells():
             kind, anchor, sticker = _turn_keys(t)
             started = await asyncio.to_thread(lambda: any(
@@ -2232,11 +2410,15 @@ async def _turn(cfg: _RunConfig, c: _Candidate, fan_row: Fan | None,
             return await _turn_bot_opener(t, parts, landed, asked, bot_anchor)
         fan_lang = _language.resolve_language(cfg.account_lang, getattr(t.f, "language", None))
         sticker_mode, _ = _turn_gif_mode(t, opener)
+        sticker_mode = "skip" if c.rate == "nudge" else gif_mode_when_asking(sticker_mode, c.tease_n)
         if not cfg.llm_capped and not cfg.day:
             day = await _daylog.load_day(account_id, model=cfg.model, purpose=_PURPOSE, clock_tz=cfg.clock_tz)
             t.cfg = replace(cfg, day=day)
-        gen = await _turn_generate(t, asked, opener, fan_lang, sticker_mode)
+        gen = await wcfi_rate.turn_generate(c, _turn_generate(t, asked, opener, fan_lang, sticker_mode,
+                                                              turn_instruction=wcfi_rate.turn_instruction(c)))
         if gen is None:
+            if c.rate == "tease":
+                await wcfi_rate.tease(t)
             return t.out
         raw, presented = gen
         sticker_mode = gif_mode_when_asking(sticker_mode, presented)
@@ -2248,6 +2430,21 @@ async def _turn(cfg: _RunConfig, c: _Candidate, fan_row: Fan | None,
         if cfg.dry_run:
             t.out.kind, t.out.replies_sent = "dry_run", 1
             return t.out
+        if c.rate == "nudge":
+            if parts and not await wcfi_rate.nudge(t, parts, landed) and len(landed) == len(parts):
+                t.out.kind = "haggle_nudged"
+            if landed:
+                await _turn_bookkeep(t, landed, presented, asked, opener, planned=parts)
+            return t.out
+        if c.tease_n:
+            if not parts:
+                return t.out
+            await wcfi_early.stamp(t)
+        if c.rate == "tease":
+            if not parts:
+                await wcfi_rate.tease(t)
+                return t.out
+            await wcfi_rate.stamp_tease(t)
         if await _turn_send_bubbles(t, parts, landed):
             if landed:
                 await _turn_bookkeep(t, landed, presented, asked, opener, planned=parts)
@@ -2270,24 +2467,39 @@ async def _turn(cfg: _RunConfig, c: _Candidate, fan_row: Fan | None,
             await _turn_bookkeep(t, landed, presented, asked, opener, planned=parts)
         if isinstance(e, run_slot.SlotLost):
             raise
-        requeue = e.kind == "double_text"
+        if e.kind == "double_text" and not cfg.dry_run:
+            requeue_kwargs = {"landed_ids": t.sent_ids, "replans": cfg.replans + 1}
         return t.out
     finally:
         expiry = await _turn_release(t)
-        if requeue and not cfg.dry_run:
-            await _requeue(account_id, fan_id, expiry, cfg.rule_id, landed_ids=t.sent_ids)
+        if requeue_kwargs is not None:
+            kept = {k: [fan_id] for k in _KEPT_KEYS if fan_id in getattr(cfg, k)}
+            await _requeue(account_id, fan_id, rule_id=cfg.rule_id, **({"expiry": expiry} | requeue_kwargs | kept))
+
+
+_REQUEUE_KEYS = ("only_fan_ids", "landed_message_ids", "replans", "settle_from")
+_KEPT_KEYS = ("force_ids", "turn_handoff_ids")
 
 
 async def _requeue(account_id: str, fan_id: int, expiry: datetime | None, rule_id: int | None,
-                   *, landed_ids: set[int | str] = frozenset()) -> None:
+                   *, landed_ids: set[int | str] = frozenset(), replans: int = 0,
+                   settle_from: datetime | None = None, force_ids: list[int] = (),
+                   turn_handoff_ids: list[int] = ()) -> None:
+    from webhook_dispatch import _schedule_wake
     try:
-        payload: dict = {"only_fan_ids": [fan_id]}
+        payload: dict = {"only_fan_ids": [fan_id], "replans": replans}
         if landed_ids:
             payload["landed_message_ids"] = sorted(coerce_ids(landed_ids))
+        if settle_from is not None:
+            payload["settle_from"] = settle_from.isoformat()
+        if force_ids:
+            payload["force_ids"] = list(force_ids)
+        if turn_handoff_ids:
+            payload["turn_handoff_ids"] = list(turn_handoff_ids)
         if await job_queue.enqueue_followup(
             account_id, _PURPOSE, payload=payload, run_at=expiry, rule_id=rule_id
         ) is not None:
-            ax.wake_supervisor()
+            _schedule_wake(max(0.0, (expiry - datetime.utcnow()).total_seconds()) if expiry else 0.0)
     except Exception:
         log.warning("welcome_chatter_for_info requeue after double text failed account=%s fan=%s",
                     account_id, fan_id, exc_info=True)
@@ -2301,8 +2513,8 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
         resolved_rule = await _load_rule_settings(account_id, payload)
         if resolved_rule[1] is not None:
             steps = resolved_rule[0]
-            payload = {**steps, "only_fan_ids": payload.get("only_fan_ids"),
-                       "landed_message_ids": payload.get("landed_message_ids"),
+            payload = {**steps, **{k: payload.get(k) for k in _REQUEUE_KEYS},
+                       **{k: payload[k] for k in _KEPT_KEYS if payload.get(k)},
                        "dry_run": payload.get("dry_run") or steps.get("dry_run")}
     knobs = _PayloadKnobs.of(payload)
     if resolved_rule is not None and not knobs.only_fan_ids:
@@ -2323,8 +2535,7 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
         return {"llm_capped": provider, "candidates": 0, "replies_sent": 0, "newly_skiplisted": swept}
     cfg = await _load_run_config(account_id, payload, knobs, model=model,
                                  llm_capped=llm_capped, resolved_rule=resolved_rule, generate_day_log=False)
-    by_fan = await _gather(account_id, cfg.only_fan_ids or None,
-                           landed_ids=coerce_ids(payload.get("landed_message_ids")))
+    by_fan = await _gather(account_id, cfg.only_fan_ids or None, landed_ids=cfg.landed_ids)
 
     import audience_include as _audiences
     audience_stats: dict = {}
@@ -2364,7 +2575,9 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
         if cfg.rule_id is None and (wcfi_rate.active(wcfi_rate.state_of(fan)) or wcfi_bot.waiting_for_rating(fan)):
             continue
         his_words = c.turn.admit(fan_id, cfg.turn_handoff_ids)
-        v = wcfi_decide.decide(_snapshot_of(
+        c.offer = wcfi_rate.offer(fan, wcfi_bot.his_turn(c), cfg.settings, keys=bool(cfg.rate_keys))
+        c.nudge_pct = wcfi_rate.nudge_pct(fan, wcfi_bot.his_turn(c), cfg.settings, keys=bool(cfg.rate_keys))
+        v = wcfi_decide.decide(snap := _snapshot_of(
             c, fans.get(fan_id), now=now, handoff=his_words is not None,
             listed=fan_id in cfg.blacklist or fan_id in cfg.skip_list,
             graduation_listed=fan_id not in cfg.blacklist and fan_id in cfg.skip_list
@@ -2372,10 +2585,11 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
             mid_funnel=fan_id in cfg.mid_funnel_fans, forced=fan_id in cfg.force_ids,
             promo_spam=fan_id in cfg.promo_spam, content_payer=fan_id in content_payers,
             max_fan_messages=cfg.max_fan_messages, closing_set=_closing_set(cfg),
-            settings=cfg.settings, bot_allowed=wcfi_bot.bot_allowed(cfg),
+            settings=cfg.settings, bot_allowed=wcfi_bot.bot_allowed(cfg), rate_keys=bool(cfg.rate_keys),
             rate=wcfi_rate.snap_for_fan(fans.get(fan_id), rate_reads.get(fan_id), now=now,
                                    content_payer=fan_id in content_payers, on=rate_set,
-                                   after=cfg.settings.rate_after_exchanges)))
+                                   after=cfg.settings.rate_after_exchanges, offer=c.offer,
+                                   nudge_cap=0 if c.nudge_pct is None else cfg.settings.haggle_max_nudges)))
         if v.handoff_admitted:
             c.last_dir, c.last_body = "in", his_words
             c.handoff_index = c.last_worded_index
@@ -2385,16 +2599,15 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
                 await _skip_and_collect(account_id, fan_id, v.reason)
             skips[wcfi_decide.STAT[v.reason]] += 1
             continue
-        if isinstance(v, wcfi_decide.ClosePpv):
-            c.closing_cut = True
+        _apply_verdict(c, v, snap)
         if isinstance(v, wcfi_decide.RateStep):
             c.rate = v.action
         candidates.append(c)
 
     candidates.sort(key=lambda x: (-x.fan_msg_n, x.fan_id))
-    candidates = candidates[:cfg.limit]
     if cfg.llm_capped:
-        candidates = [c for c in candidates if c.closing_cut or c.rate in ("graduate", "finish", "ask")]
+        candidates = [c for c in candidates if c.close_reason or c.rate in CAPPED_RATE_STEPS]
+    candidates = candidates[:cfg.limit]
 
     # Loaded even with factground off: openers read these rows, and next_for(None) graduates the fan.
     profiles: dict[int, FanProfile] = await _load_profiles(
@@ -2425,6 +2638,9 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
             raise
         _fold(tally, skips, out)
         refused = out.refused or refused
+        if c.cap_hit:
+            cap_hit = True
+            break
 
     return {
         "candidates": len(candidates),

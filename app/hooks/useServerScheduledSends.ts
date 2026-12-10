@@ -67,7 +67,7 @@ export function useCancelServerScheduled() {
 
 export function scheduledToPseudoMessage(
   s: ServerScheduledSend,
-  ownerUserId: number | string | null,
+  ownerUserId: FanId,
 ): OFMessage {
   return {
     id: `sched-${s.job_id}`,
@@ -77,7 +77,7 @@ export function scheduledToPseudoMessage(
     _pending: true,
     text: s.text,
     createdAt: s.run_at,
-    fromUser: { id: ownerUserId ?? -1, name: "you" },
+    fromUser: { id: ownerUserId, name: "you" },
     media: [],
     mediaCount: s.media_count ?? 0,
     price: s.price ?? 0,

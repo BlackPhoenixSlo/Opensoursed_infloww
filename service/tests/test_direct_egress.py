@@ -76,12 +76,18 @@ class _Wire:
     def _post(self, url, **kw):
         return _resp(body={"processId": "p1", "host": "convert1.onlyfans.com"})
 
-    def part_session(self, **_k):
+    def part_session(self, proxies=None, **_k):
         wire = self
 
         class _PartSession:
             def __init__(self):
-                self.proxies = {}
+                self.proxies = dict(proxies or {})
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_exc):
+                self.close()
 
             def put(self, url, **kw):
                 assert "proxies" not in kw, kw

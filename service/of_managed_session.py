@@ -1,5 +1,7 @@
 import contextlib
 import inspect
+import itertools
+import logging
 import threading
 import time
 import weakref
@@ -12,9 +14,22 @@ from curl_cffi.const import CurlInfo, CurlOpt
 from curl_cffi.requests import Session
 from curl_cffi.requests.models import Response
 
+import of_call_counter
 from of_session_registry import Registry, Slot, Life
 
+log = logging.getLogger("of-relay.of_managed_session")
 _SIGNATURE = inspect.signature(Session._request_once)
+_clock = time.monotonic
+FRESH_WRITE_IDLE_S = 25
+_TIMING_SEQ = itertools.count(1)
+_TIMING_INFO = (
+    ("connect_s", CurlInfo.CONNECT_TIME),
+    ("tls_s", CurlInfo.APPCONNECT_TIME),
+    ("ttfb_s", CurlInfo.STARTTRANSFER_TIME),
+    ("total_s", CurlInfo.TOTAL_TIME),
+    ("connects", CurlInfo.NUM_CONNECTS),
+    ("http", CurlInfo.HTTP_VERSION),
+)
 
 # The copied request option setup must be reviewed on any upstream curl_cffi drift.
 import curl_cffi
@@ -153,6 +168,11 @@ class StreamState:
         self.q = None
         self.response = None
         self.final = None
+        with slot.lock:
+            slot.active = 0
+            slot.pins += 1
+            slot.state = "STREAMING"
+            session.registry.event("pin", slot)
         session.registry.track_stream(self)
 
     def publish(self, response):
@@ -200,18 +220,14 @@ class StreamState:
                     self.future.result()
             finally:
                 assert self.future is None or self.done.is_set(), (
-                    "stream worker still owns duplicate"
+                    "stream worker still owns the handle"
                 )
-                self.curl.close()
                 self.closed = True
-                with self.slot.lock:
-                    self.slot.pins -= 1
-                    assert self.slot.pins >= 0
-                    self.session.registry.event("unpin", self.slot)
+                self.session._return_handle(self.slot, self.curl, unpin=True)
                 session = self.session
                 session.registry.forget_stream(self)
                 self.session = None
-                if session._life.closed:
+                if session._life.closed or session._drop_on_release:
                     session.registry.retire(self.slot, terminal=True)
                 session._maybe_shutdown_executor()
 
@@ -249,6 +265,8 @@ class ManagedSession(Session):
             raise Unsupported("custom Curl/debug/thread mode unsupported")
         self.registry = registry or Registry.instance()
         self._life = Life()
+        self._drop_on_release = False
+        self._reject = None
         self._managed_local = threading.local()
         self._slots = []
         self._metadata_lock = threading.RLock()
@@ -291,6 +309,8 @@ class ManagedSession(Session):
                 raise Unsupported("transport is draining")
             if self._life.closed:
                 raise Unsupported("managed Session closed")
+            if self._reject is not None:
+                raise self._reject()
             if getattr(self._managed_local, "lease", None) is not None:
                 raise Unsupported("reentrant request")
             # Reservation is Session-local; mark active while holding the slot lock so the sweeper cannot detach a chosen handle.
@@ -323,6 +343,7 @@ class ManagedSession(Session):
                 s.owner = threading.get_ident()
                 if s.curl is None:
                     s.generation += 1
+                    s.transfer_end = None
                 generation = s.generation
                 c = s.curl
                 self.registry.event("reserve", s)
@@ -339,27 +360,16 @@ class ManagedSession(Session):
             self._managed_local.lease_slot = s
             # Mandatory for native multi-threaded use.
             c.setopt(CurlOpt.NOSIGNAL, 1)
+            c.setopt(CurlOpt.MAXAGE_CONN, int(self.registry.age))
             s.clean = False
             yield s, c
         finally:
+            reset_error = None
             if c is not None:
-                reset_error = None
-                try:
-                    c.reset()
-                    clean = True
-                except BaseException as exc:
-                    clean = False
-                    reset_error = exc
-                    with s.lock:
-                        s.curl = None
-                    c.close()
-                finally:
-                    with s.lock:
-                        s.clean = clean
-                        s.active = 0
-                        s.last = time.monotonic()
-                        s.state = "IDLE" if s.curl else "EMPTY"
-                        self.registry.event("release", s, clean=clean)
+                with s.lock:
+                    held = s.active
+                if held:
+                    reset_error = self._return_handle(s, c)
             else:
                 with s.lock:
                     s.active = 0
@@ -367,11 +377,35 @@ class ManagedSession(Session):
                     self.registry.event("create_failed", s)
             self._managed_local.lease = None
             self._managed_local.lease_slot = None
-            if self._life.closed:
+            if self._life.closed or self._drop_on_release:
                 self.registry.retire(s, terminal=True)
                 self._maybe_shutdown_executor()
             if c is not None and reset_error is not None:
                 raise reset_error
+
+    def _return_handle(self, s, c, unpin=False):
+        error, clean = None, False
+        try:
+            c.reset()
+            clean = True
+        except BaseException as exc:
+            error = exc
+            with s.lock:
+                s.curl = None
+            c.close()
+        finally:
+            with s.lock:
+                s.clean = clean
+                s.last = time.monotonic()
+                if unpin:
+                    s.pins -= 1
+                    assert s.pins >= 0
+                else:
+                    s.active = 0
+                if not (s.active or s.pins):
+                    s.state = "IDLE" if s.curl else "EMPTY"
+                self.registry.event("unpin" if unpin else "release", s, clean=clean)
+        return error
 
     def _validate(self, kw):
         if kw.get("stream") and self.curl_infos:
@@ -398,11 +432,39 @@ class ManagedSession(Session):
             self._managed_local.request_url = urljoin(
                 self.base_url or "", values["url"]
             )
+            idle_s = None if s.transfer_end is None else _clock() - s.transfer_end
+            # libcurl silently replays a request whose reused socket the server already closed; never risk that for a write.
+            if values["method"].upper() not in ("GET", "HEAD"):
+                c.setopt(CurlOpt.MAXAGE_CONN, FRESH_WRITE_IDLE_S)
             if values.get("stream"):
                 from of_session_stream import stream_once
 
-                return stream_once(self, **values)
-            return super()._request_once(**values)
+                return stream_once(self, idle_s, **values)
+            self._managed_local.timing = (
+                values["method"],
+                self._managed_local.request_url,
+                idle_s,
+                s,
+            )
+            try:
+                return super()._request_once(**values)
+            finally:
+                self._managed_local.timing = None
+
+    def _transfer_ended(self, s, c, method, url, idle_s):
+        s.transfer_end = _clock()
+        try:
+            row = {k: c.getinfo(info) for k, info in _TIMING_INFO}
+            row.update(
+                seq=next(_TIMING_SEQ),
+                t=time.time(),
+                path=of_call_counter.path_key(method, url),
+                idle_s=None if idle_s is None else round(idle_s, 3),
+            )
+            self.registry.timings.append(row)
+            log.debug("of_curl_timing %s", row)
+        except Exception:
+            log.debug("of_curl_timing_failed", exc_info=True)
 
     def _parse_response(
         self,
@@ -414,6 +476,10 @@ class ManagedSession(Session):
         *,
         request_url=None,
     ):
+        timing = getattr(self._managed_local, "timing", None)
+        if timing is not None and isinstance(c, Curl):
+            method, url, idle_s, s = timing
+            self._transfer_ended(s, c, method, url, idle_s)
         with self._metadata_lock:
             response = super()._parse_response(
                 c, buffer, header_buffer, default_encoding, True
@@ -457,6 +523,13 @@ class ManagedSession(Session):
 
     def ws_connect(self, *a, **kw):
         raise Unsupported("WebSocket lifecycle not covered")
+
+    def drop_connections(self, reject):
+        with self._life.lock:
+            self._reject = reject
+            self._drop_on_release = True
+        for s in list(self._slots):
+            self.registry.retire(s, terminal=True)
 
     def close(self):
         with self._life.lock:

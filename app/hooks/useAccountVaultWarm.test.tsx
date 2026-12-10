@@ -3,10 +3,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { QueryClientProvider, type QueryClient } from "@tanstack/react-query";
 
-const { relayGet, perfLog } = vi.hoisted(() => ({ relayGet: vi.fn(), perfLog: vi.fn() }));
+const { relayGet, perfLog, role } = vi.hoisted(() => ({ relayGet: vi.fn(), perfLog: vi.fn(), role: { chatterOnly: false } }));
 vi.mock("@/lib/relay", async (orig) => ({
   ...(await orig<typeof import("@/lib/relay")>()),
   relay: { get: relayGet, post: vi.fn() },
+}));
+vi.mock("@/lib/session", async (orig) => ({
+  ...(await orig<typeof import("@/lib/session")>()),
+  isChatterOnly: () => role.chatterOnly,
 }));
 vi.mock("@/lib/perfLog", async (orig) => ({
   ...(await orig<typeof import("@/lib/perfLog")>()),
@@ -16,7 +20,7 @@ vi.mock("@/lib/perfLog", async (orig) => ({
 }));
 
 import { fetchSort, initialFilters } from "@/components/chat/vaultPickerFilters";
-import { openChatVaultWarmId, prefetchAccountVault, useAccountVaultWarm } from "@/hooks/useAccountVaultWarm";
+import { prefetchAccountVault, useAccountVaultWarm } from "@/hooks/useAccountVaultWarm";
 import { mirrorItemsQuery } from "@/hooks/useVaultCache";
 import { useVaultMedia, vaultMediaQuery } from "@/hooks/useVaultMedia";
 import { makeTestQueryClient } from "@/test-utils";
@@ -58,6 +62,7 @@ beforeEach(() => {
   relayGet.mockReset();
   relayGet.mockImplementation(serve);
   perfLog.mockReset();
+  role.chatterOnly = false;
 });
 afterEach(() => { cleanup(); });
 
@@ -103,17 +108,6 @@ describe("prefetchAccountVault for a restricted chatter", () => {
   });
 });
 
-describe("openChatVaultWarmId", () => {
-  it.each([
-    { scope: { kind: "all" } as const, selected: "b", want: "b" },
-    { scope: { kind: "all" } as const, selected: undefined, want: null },
-    { scope: { kind: "model", accountId: "a" } as const, selected: "a", want: null },
-    { scope: { kind: "model", accountId: "a" } as const, selected: undefined, want: null },
-  ])("$scope.kind scope, selected $selected → $want", ({ scope, selected, want }) => {
-    expect(openChatVaultWarmId(scope, selected)).toBe(want);
-  });
-});
-
 describe("picker after a warm", () => {
   const flush = () => act(async () => { await new Promise((r) => setTimeout(r, 0)); });
 
@@ -125,28 +119,64 @@ describe("picker after a warm", () => {
     await flush();
     expect(paths()).toEqual([]);
   });
+
+  it("re-reads at user priority when the picker opens during a background warm of its key", async () => {
+    let release: () => void = () => {};
+    relayGet.mockImplementation((p: string, ctx?: { priority?: string }, signal?: AbortSignal) =>
+      p.startsWith("/api/of/v2/vault/media") && ctx?.priority === "background"
+        ? new Promise((res, rej) => {
+          release = () => res({ list: [], hasMore: false });
+          signal?.addEventListener("abort", () => rej(new DOMException("aborted", "AbortError")));
+        })
+        : serve(p));
+    void prefetchAccountVault(client, "a", { chatterOnly: false });
+    await flush();
+    const { result } = renderHook(
+      () => useVaultMedia({ accountId: "a", type, listId, sort: fetchSort(sort), query }), { wrapper });
+    await flush();
+    await flush();
+    release();
+    await flush();
+    const media = relayGet.mock.calls.filter(([p]) => (p as string).startsWith("/api/of/v2/vault/media"));
+    expect(media.map(([, ctx]) => ctx?.priority)).toEqual(["background", undefined]);
+    expect(perfLog.mock.calls.some((c) => c.includes("vault.media") && c.includes("requested"))).toBe(true);
+    expect(result.current.items.map((m) => m.id)).toEqual([1]);
+  });
 });
 
 describe("useAccountVaultWarm", () => {
   const flush = () => act(async () => { await new Promise((r) => setTimeout(r, 0)); });
 
-  it("warms the open Creator once, and nothing without one", async () => {
-    const { rerender } = renderHook(({ id }) => useAccountVaultWarm(id), {
-      wrapper, initialProps: { id: null as string | null },
-    });
+  it.each([
+    { after: 0, reads: 1 },
+    { after: 5 * 60_000 - 1, reads: 1 },
+    { after: 5 * 60_000, reads: 2 },
+  ])("a re-warm $after ms after a success makes $reads summary read(s)", async ({ after, reads }) => {
+    vi.useFakeTimers({ now: 0, toFake: ["Date"] });
+    try {
+      const { result } = renderHook(() => useAccountVaultWarm(), { wrapper });
+      act(() => { result.current("a"); });
+      await flush();
+      vi.setSystemTime(after);
+      client.removeQueries({ queryKey: ["vault-cache-summary", "a"] });
+      act(() => { result.current("a"); });
+      await flush();
+      expect(paths().filter((p) => p.startsWith("/admin/vault-ai/cache/summary"))).toHaveLength(reads);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it.each([
+    { later: false, reads: 0 },
+    { later: true, reads: 1 },
+  ])("a warm before chatter context loads, re-warmed as chatter $later, reads folder access $reads time(s)", async ({ later, reads }) => {
+    const { result, rerender } = renderHook(() => useAccountVaultWarm(), { wrapper });
+    act(() => { result.current("a"); });
     await flush();
-    expect(mediaReads()).toEqual([]);
-    rerender({ id: "a" });
+    role.chatterOnly = later;
+    rerender();
+    act(() => { result.current("a"); });
     await flush();
-    rerender({ id: "b" });
-    await flush();
-    rerender({ id: "a" });
-    await flush();
-    const of = (aid: string) => relayGet.mock.calls.filter(([p, ctx]) =>
-      (p as string).startsWith("/api/of/v2/vault/media") && ctx?.accountId === aid);
-    expect(of("a")).toHaveLength(1);
-    expect(of("b")).toHaveLength(1);
-    expect(client.getQueryData(pickerLiveKey("a"))).toBeDefined();
+    expect(paths().filter((p) => p.startsWith("/chatter/me/folder-access"))).toHaveLength(reads);
   });
 
   it("returns a warm that dedupes repeated hovers", async () => {
@@ -169,14 +199,18 @@ describe("useAccountVaultWarm", () => {
   });
 
   it("warms the mirror once it completes after a live warm", async () => {
-    const { result } = renderHook(() => useAccountVaultWarm(), { wrapper });
-    act(() => { result.current("a"); });
-    await flush();
-    summary = { count: 5, complete: true };
-    client.removeQueries({ queryKey: ["vault-cache-summary", "a"] });
-    act(() => { result.current("a"); });
-    await flush();
-    expect(client.getQueryData(pickerMirrorKey("a"))).toBeDefined();
+    vi.useFakeTimers({ now: 0, toFake: ["Date"] });
+    try {
+      const { result } = renderHook(() => useAccountVaultWarm(), { wrapper });
+      act(() => { result.current("a"); });
+      await flush();
+      summary = { count: 5, complete: true };
+      client.removeQueries({ queryKey: ["vault-cache-summary", "a"] });
+      vi.setSystemTime(5 * 60_000);
+      act(() => { result.current("a"); });
+      await flush();
+      expect(client.getQueryData(pickerMirrorKey("a"))).toBeDefined();
+    } finally { vi.useRealTimers(); }
   });
 
   it("retries a failed warm only after the backoff", async () => {

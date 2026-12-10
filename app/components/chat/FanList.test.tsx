@@ -1707,6 +1707,84 @@ describe("FanList", () => {
     expect(seedReads()).toBe(before + 1);
   });
 
+  describe("select on press (desktop mouse)", () => {
+    const mouse = { pointerType: "mouse", button: 0, clientX: 10, clientY: 10 };
+    const fanIdOf = (call: unknown[]) => (call[0] as FanListSelection).fanId;
+
+    it("a primary mouse press selects once; the click that follows adds nothing", async () => {
+      serveChats(CHATS);
+      const onSelect = vi.fn();
+      renderFanList({ onSelect, onPressRevert: vi.fn() });
+      const row = await rowOf("Fixture Fan Three");
+      fireEvent.pointerDown(row, mouse);
+      expect(onSelect).toHaveBeenCalledTimes(1);
+      expect(fanIdOf(onSelect.mock.calls[0])).toBe(FANS[2].id);
+      fireEvent.pointerUp(row, mouse);
+      fireEvent.click(row, { detail: 1 });
+      expect(onSelect).toHaveBeenCalledTimes(1);
+    });
+
+    it("a sloppy press released on the row still opens once, no revert", async () => {
+      serveChats(CHATS);
+      const onSelect = vi.fn();
+      const onPressRevert = vi.fn();
+      renderFanList({ onSelect, onPressRevert });
+      const row = await rowOf("Fixture Fan Three");
+      fireEvent.pointerDown(row, mouse);
+      fireEvent.pointerMove(window, { ...mouse, clientX: 60 });
+      fireEvent.pointerUp(row, { ...mouse, clientX: 60 });
+      fireEvent.click(row, { detail: 1 });
+      expect(onSelect).toHaveBeenCalledTimes(1);
+      expect(onPressRevert).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["released off the row", () => fireEvent.pointerUp(document.body, mouse)],
+      ["pointercancel", () => fireEvent.pointerCancel(window, mouse)],
+    ])("%s hands back the old selection once", async (_name, end) => {
+      serveChats(CHATS);
+      const onSelect = vi.fn();
+      const onPressRevert = vi.fn();
+      renderFanList({ onSelect, onPressRevert });
+      const row = await rowOf("Fixture Fan Three");
+      fireEvent.pointerDown(row, mouse);
+      end();
+      fireEvent.pointerUp(document.body, mouse);
+      expect(onPressRevert).toHaveBeenCalledTimes(1);
+      expect(onPressRevert).toHaveBeenCalledWith(null);
+      expect(onSelect).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      ["touch", { ...mouse, pointerType: "touch" }],
+      ["pen", { ...mouse, pointerType: "pen" }],
+      ["right button", { ...mouse, button: 2 }],
+      ["ctrl", { ...mouse, ctrlKey: true }],
+    ])("%s press does not select; the click does", async (_name, init) => {
+      serveChats(CHATS);
+      const onSelect = vi.fn();
+      renderFanList({ onSelect, onPressRevert: vi.fn() });
+      const row = await rowOf("Fixture Fan Three");
+      fireEvent.pointerDown(row, init);
+      expect(onSelect).not.toHaveBeenCalled();
+      fireEvent.pointerUp(row, init);
+      fireEvent.click(row, { detail: 1 });
+      expect(onSelect).toHaveBeenCalledTimes(1);
+      expect(fanIdOf(onSelect.mock.calls[0])).toBe(FANS[2].id);
+    });
+
+    it("without onPressRevert a press only warms; the click selects", async () => {
+      serveChats(CHATS);
+      const onSelect = vi.fn();
+      renderFanList({ onSelect });
+      const row = await rowOf("Fixture Fan Three");
+      fireEvent.pointerDown(row, mouse);
+      expect(onSelect).not.toHaveBeenCalled();
+      fireEvent.click(row, { detail: 1 });
+      expect(onSelect).toHaveBeenCalledTimes(1);
+    });
+  });
+
   function serveUnreadFans(name: string, firstId: number, n: number, { restrictFirst = false } = {}) {
     const fans = Array.from({ length: n }, (_, i) => ({
       id: firstId + i, name: `${name} ${i + 1}`, username: `${name.replace(/ /g, "").toLowerCase()}${i + 1}`,
@@ -2578,6 +2656,89 @@ describe("FanList", () => {
       reachEnd();
       await screen.findByText("Paged Fan 50");
       expect(nextPages()).toEqual([[25, "scroll", "explicit"], [50, "scroll", "explicit"]]);
+    });
+
+    const margins = () => observerStub.mock.calls.map((c) => ((c as unknown[])[1] as IntersectionObserverInit).rootMargin);
+
+    it("a user scroll looks one viewport ahead of the end for its one page; without a scroll the end must be on screen", async () => {
+      const height = vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(600);
+      try {
+        observerStub.mockClear();
+        routeRelay("/api/of/v2/chats?", (path) => ({ list: [pagedFan(offsetOf(path))], hasMore: true }));
+        renderFanList();
+        await screen.findByText("Paged Fan 0");
+        await pause();
+        expect(new Set(margins())).toEqual(new Set(["0px 0px"]));
+
+        scrollDown();
+        await pause();
+        expect(margins().at(-1)).toBe("0px 0px 600px 0px");
+        reachEnd();
+        reachEnd();
+        await screen.findByText("Paged Fan 25");
+        expect(margins().at(-1)).toBe("0px 0px");
+        reachEnd();
+        await pause();
+        expect(nextPages()).toEqual([[25, "scroll", "explicit"]]);
+      } finally {
+        height.mockRestore();
+      }
+    });
+
+    it("a scroll while a page is in flight buys exactly one more page once it lands, and none after", async () => {
+      const gates: Array<() => void> = [];
+      routeRelay("/api/of/v2/chats?", (path) => {
+        const page = { list: [pagedFan(offsetOf(path))], hasMore: true };
+        return offsetOf(path) === 25 ? new Promise((r) => gates.push(() => r(page))) : page;
+      });
+      renderFanList();
+      await screen.findByText("Paged Fan 0");
+      scrollDown();
+      reachEnd();
+      await vi.waitFor(() => expect(gates).toHaveLength(1));
+      scrollDown();
+      reachEnd();
+      await pause();
+      expect(nextPages()).toEqual([[25, "scroll", "explicit"]]);
+
+      await act(async () => gates.shift()!());
+      await screen.findByText("Paged Fan 25");
+      reachEnd();
+      await screen.findByText("Paged Fan 50");
+      reachEnd();
+      await pause();
+      expect(nextPages()).toEqual([[25, "scroll", "explicit"], [50, "scroll", "explicit"]]);
+    });
+
+    it("an Owe reply fill pages without a scroll, with the end on screen only", async () => {
+      observerStub.mockClear();
+      routeRelay("/api/of/v2/chats?", (path) => {
+        const offset = offsetOf(path);
+        return { list: offset === 0 ? CHATS.slice(2) : [{ ...CHATS[2], withUser: { ...CHATS[2].withUser, id: 310000000 + offset } }], hasMore: true };
+      });
+      const user = userEvent.setup();
+      renderFanList();
+      await rowOf("Fixture Fan Three");
+      await user.click(screen.getByRole("button", { name: /^Owe reply/ }));
+      await screen.findByRole("button", { name: /0 owed · keep scanning/ });
+      expect(nextPages().map(([o, c]) => [o, c])).toEqual([[25, "fill"], [50, "fill"], [75, "fill"]]);
+      expect(new Set(margins())).toEqual(new Set(["0px 0px"]));
+    });
+
+    it("a search pages without a scroll, with the end on screen only", async () => {
+      observerStub.mockClear();
+      routeRelay("/api/of/v2/chats?", (path) => ({ list: [pagedFan(offsetOf(path))], hasMore: true }));
+      const user = userEvent.setup();
+      renderFanList();
+      await screen.findByText("Paged Fan 0");
+      await user.click(within(header()).getByRole("button", { name: "Search" }));
+      await user.keyboard("Paged");
+      await act(() => new Promise((resolve) => setTimeout(resolve, SEARCH_DEBOUNCE_MS + 100)));
+      await vi.waitFor(() => expect(chatRequests().some(([path]) => String(path).includes("Paged"))).toBe(true));
+      await pause();
+      reachEnd();
+      await vi.waitFor(() => expect(nextPages().map(([o, c]) => [o, c])).toEqual([[25, "search"]]));
+      expect(new Set(margins())).toEqual(new Set(["0px 0px"]));
     });
 
     it("a scroll to the end during a replay walk asks exactly one next page, after the walk lands", async () => {

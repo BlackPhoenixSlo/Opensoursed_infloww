@@ -1,4 +1,5 @@
 # Locks never span network I/O.
+import collections
 import itertools
 import threading
 import time
@@ -26,6 +27,7 @@ class Slot:
         self.active = 0
         self.pins = 0
         self.last = None
+        self.transfer_end = None
         self.clean = True
         self.owner = None
         self.orphan = False
@@ -59,13 +61,14 @@ class Registry:
                 cls._instance = cls()
             return cls._instance
 
-    def __init__(self, age=30, interval=0.2):
+    def __init__(self, age=290, interval=0.2):
         self.age = age
         self.interval = interval
         self.lock = threading.Lock()
         self.slots = {}
         self.events = BoundedEvents()
         self.errors = BoundedEvents(16)
+        self.timings = collections.deque(maxlen=1024)
         self.sessions = weakref.WeakSet()
         self.streams = weakref.WeakSet()
         self.admission_lock = threading.RLock()

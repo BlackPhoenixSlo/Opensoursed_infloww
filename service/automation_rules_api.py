@@ -117,6 +117,8 @@ def _validate_payload_for_kind(kind: str, payload: Any) -> dict:
         kn = knobs.get(key)
         if kn is None:
             continue
+        if val is None and kn.get("nullable") is False:
+            raise HTTPException(422, f"{key} must not be null")
         if val is None:
             # Null for a catalogued knob is dropped here, not stored; bool_knob/boolKnob keep their null clause for rows saved before.
             out.pop(key, None)

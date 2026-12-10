@@ -12,6 +12,7 @@ import { refreshFanSent } from "@/hooks/useSavedReplies";
 import { eventBus, type EventEnvelope } from "@/lib/events";
 import { useRosterCountActions } from "@/hooks/useRosterCounts";
 import { useActiveAccounts } from "@/hooks/useAccounts";
+import { notifyWarmer } from "@/hooks/notifyWarmer";
 import { ofUserFullKey } from "@/hooks/useOFUser";
 import { useRosterRef } from "@/hooks/useAccountRow";
 import { fanNameBatcher } from "@/hooks/fanNames";
@@ -139,6 +140,7 @@ export function useInboxRealtime() {
       }, 250));
     });
     const names = fanNameBatcher(qc, roster, (aid) => allowedRef.current.has(aid));
+    const warmNotified = notifyWarmer(qc);
 
     const offMsg = eventBus.on("api2_chat_message", (env: EventEnvelope) => {
       const row = allowedRef.current.get(String(env.__account_id));
@@ -179,6 +181,7 @@ export function useInboxRealtime() {
         invalidateFanRevenue(qc, accountId, fanId);
       }
 
+      if (!isStale && !isOutbound && owned) warmNotified({ accountId, fanId, msg: candidate });
       const threadKey = ["messages", accountId, fanId];
       const thread = qc.getQueryCache().get<OFMessage[]>(hashKey(threadKey));
       const onScreen = !!thread?.isActive() && !(typeof document !== "undefined" && document.hidden);

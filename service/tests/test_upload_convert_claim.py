@@ -97,6 +97,12 @@ class _PartSession:
     def __init__(self, **_k):
         self.proxies = {}
 
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc):
+        self.close()
+
     def put(self, url, **_k):
         return _resp(etag=f"part-{url.split('partNumber=')[1].split('&')[0]}")
 

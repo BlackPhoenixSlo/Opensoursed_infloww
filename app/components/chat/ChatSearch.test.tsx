@@ -16,7 +16,7 @@ describe("ChatSearch", () => {
   it("Esc closes it and is spent", () => {
     const onClose = vi.fn();
     render(
-      <ChatSearch accountId="a" fanId={1 as FanId} messages={[]} ownerUserId={null}
+      <ChatSearch accountId="a" fanId={1 as FanId} messages={[]} ownerUserId="a"
         hasOlder={false} loadingOlder={false} onLoadOlder={vi.fn()} onPick={vi.fn()} onClose={onClose} />,
     );
     const notPrevented = fireEvent.keyDown(document.body, { key: "Escape" });
@@ -31,7 +31,7 @@ describe("ChatSearch when an older page fails", () => {
   function setup(onLoadOlder: () => Promise<{ added: number; hasMore: boolean }>) {
     vi.mocked(relay.get).mockResolvedValue([501, 502] as never);
     const props = {
-      accountId: "a", fanId: 1 as FanId, messages: [], ownerUserId: null,
+      accountId: "a", fanId: 1 as FanId, messages: [], ownerUserId: "a",
       hasOlder: true, loadingOlder: false, onLoadOlder, onPick: vi.fn(), onClose: vi.fn(),
     };
     const r = render(<ChatSearch {...props} />);
@@ -72,7 +72,7 @@ describe("ChatSearch on a Fansly Creator", () => {
   it("hides search and sends no request when capability is lost before debounce", () => {
     vi.useFakeTimers();
     vi.mocked(relay.get).mockClear();
-    const search = <ChatSearch accountId="a" fanId={1 as FanId} messages={[]} ownerUserId={null}
+    const search = <ChatSearch accountId="a" fanId={1 as FanId} messages={[]} ownerUserId="a"
       hasOlder={false} loadingOlder={false} onLoadOlder={vi.fn()} onPick={vi.fn()} onClose={vi.fn()} />;
     const { rerender } = render(search);
     fireEvent.change(screen.getByPlaceholderText("Search this conversation…"), { target: { value: "hey" } });

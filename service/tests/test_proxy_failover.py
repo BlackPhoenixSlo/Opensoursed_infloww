@@ -52,6 +52,43 @@ def case_failover_moves_pool_creators_after_the_failed_rechecks():
     assert p["label"] == a and not kept, "avoid off: the least-used recovered proxy"
 
 
+def _idle_peers(n: int = 4) -> list[str]:
+    labels = _pool(n)
+    for x in labels[2:]:
+        for aid in _on(x):
+            proxies.unbind_account(x, aid)
+    return labels
+
+
+def case_failover_takes_the_fastest_fresh_idle_peer_then_spreads():
+    a, b, c, d = _idle_peers()
+    with _Watch(*DOWN_PROBES):
+        proxy_health._keep_probe(c, {"ok": True, "ttfb_ms": 900})
+        proxy_health._keep_probe(d, {"ok": True, "ttfb_ms": 200})
+        assert proxy_health.fresh_ttfb(proxies.get_by_label(d)) == 200
+        _fail(a)
+    assert _on(d) == ["1"] and _on(c) == ["5"], f"fastest first, then least-used beats speed: {_on(c)} {_on(d)}"
+
+
+def case_stale_or_failed_ttfb_falls_back_to_the_old_order():
+    a, b, c, d = _idle_peers()
+    seen = set()
+    with _Watch():
+        proxy_health._keep_probe(d, {"ok": True, "ttfb_ms": 200})
+        _advance(proxy_health.TTFB_FRESH_S + 1)
+        proxy_health._keep_probe(c, {"ok": False, "ttfb_ms": 150, "error": "proxy_probe_failed: x"})
+        assert proxy_health.fresh_ttfb(proxies.get_by_label(d)) is None, "stale"
+        assert proxy_health.fresh_ttfb(proxies.get_by_label(c)) is None, "failed probe"
+        assert proxy_health.fresh_ttfb(proxies.get_by_label(b)) is None, "never probed"
+        for seed in range(20):
+            got, kept = proxies.assign_pool("7", bad=set(), dead=set(), due=set(), geo=proxy_health.last_geo,
+                                            verify=lambda p: True, deactivated=frozenset(),
+                                            speed=proxy_health.fresh_ttfb, rng=random.Random(seed))
+            seen.add(got["label"])
+            proxies.unbind_pool("7")
+    assert seen == {c, d}, f"random over the idle peers as before: {seen}"
+
+
 def case_failover_prefers_the_same_country():
     a, b, c = _pool()
     proxy_health.note_trace(a, {"ok": True, "geo": "HU"})

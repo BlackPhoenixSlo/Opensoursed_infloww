@@ -915,7 +915,7 @@ async def case_a_free_welcome_never_gives_away_bundle_media():
     await _seed_brain(aid)
     async with get_session() as s:
         close = close_record(offer="tease", price_cents=9500, msg_id=91, at=datetime.utcnow(),
-                             bundle=(1, 0), arm="bundle", media_ids=[702])
+                             bundle=(1, 0), arm="bundle", media_ids=[702], close_reason="info", close_msg_n=10)
         s.add(Fan(account_id=aid, fan_id=45611, custom_fields=json.dumps({STATE_KEY: close})))
         s.add(VaultSend(account_id=aid, fan_id=45612, media_id=702, price_cents=9500))
     fake = _use_fake([_sub(45611, name="Held"), _sub(45612, name="New")])

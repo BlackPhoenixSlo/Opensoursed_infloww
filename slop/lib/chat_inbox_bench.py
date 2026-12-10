@@ -66,6 +66,10 @@ def too_soon(calls: list[dict], route: str) -> list[dict]:
     return out
 
 
+def sent_ok(send: dict) -> bool:
+    return 0 < send["status"] < 300
+
+
 def send_verdict(burst_ms: list[float], quiet_ms: list[float], quiet_overlapped: int, *, tol: float = 0.10,
                  min_n: int = 10) -> tuple[bool, dict]:
     mb = median(burst_ms) if burst_ms else None
@@ -87,12 +91,12 @@ def queued_sends(burst_queue_ms: list[float | None], quiet_queue_ms: list[float]
     return [i for i, q in enumerate(burst_queue_ms) if q is None or q - ref > slack_ms]
 
 
-def cold_verdict(cur: dict, baselines: list[dict], *, floor_ms: float) -> tuple[bool, dict]:
+def cold_verdict(cur: dict, baselines: list[dict], *, floor_ms: float, rel: float = 0.25) -> tuple[bool | None, dict]:
     d: dict = {"current": {k: cur.get(k) for k in COLD_KEYS}, "mode": "compare" if baselines else "capture_only"}
     if any(cur.get(k) is None for k in COLD_KEYS):
         return False, {**d, "why": "a cold paint was not measured"}
     if not baselines:
-        return True, {**d, "why": "no baseline: numbers captured, not a verdict"}
+        return None, {**d, "why": "no baseline: numbers captured, not a verdict"}
     if len(baselines) != 2:
         return False, {**d, "why": f"baseline needs exactly 2 main runs, got {len(baselines)}"}
     ok = True
@@ -100,7 +104,7 @@ def cold_verdict(cur: dict, baselines: list[dict], *, floor_ms: float) -> tuple[
         base = [b.get(k) for b in baselines]
         if None in base:
             return False, {**d, "why": f"baseline has no {k}"}
-        tol = max(max(base) - min(base), floor_ms)
+        tol = max(max(base) - min(base), min(floor_ms, rel * median(base)))
         lim = median(base) + tol
         d[k] = {"base": base, "tol_ms": tol, "limit_ms": lim}
         ok = ok and cur[k] <= lim

@@ -583,7 +583,41 @@
       }
     ],
     "localChecked": true,
-    "scanned": 2
+    "scanned": 2,
+    "threadHeads": [
+      {
+        "fan_id": 100000000000000,
+        "messages": [
+          {
+            "body": "hi QP",
+            "created_at": "2026-11-20T12:01:00",
+            "direction": "out",
+            "is_paid": null,
+            "is_tip": false,
+            "media_count": 0,
+            "message_id": 1795176060000500,
+            "price_cents": 0,
+            "sender_name": ""
+          }
+        ]
+      },
+      {
+        "fan_id": 100000000000001,
+        "messages": [
+          {
+            "body": "broadcast 63",
+            "created_at": "2026-11-20T10:03:00",
+            "direction": "out",
+            "is_paid": null,
+            "is_tip": false,
+            "media_count": 0,
+            "message_id": 1795168980000500,
+            "price_cents": 0,
+            "sender_name": ""
+          }
+        ]
+      }
+    ]
   },
   "GET /api/of/v2/lists/{list_id}": {
     "canAddUsers": true,

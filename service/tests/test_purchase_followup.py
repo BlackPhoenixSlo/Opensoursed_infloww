@@ -1216,7 +1216,7 @@ def case_a_free_thank_you_never_gives_away_bundle_media():
         await _seed_purchase(aid, 81, 8101)
         async with get_session() as s:
             close = close_record(offer="tease", price_cents=14500, msg_id=8002, at=datetime.utcnow(),
-                                 bundle=(1, 0), arm="bundle", media_ids=[506])
+                                 bundle=(1, 0), arm="bundle", media_ids=[506], close_reason="info", close_msg_n=10)
             (await s.get(Fan, (aid, 80))).custom_fields = json.dumps({STATE_KEY: close})
             s.add(VaultSend(account_id=aid, fan_id=81, media_id=506, price_cents=14500))
         res = await _run(aid, 1)

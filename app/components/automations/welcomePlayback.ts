@@ -12,11 +12,15 @@ export const initPlayback = (): PlaybackState => ({ ...initWelcomeTest(), shown:
 
 export const playing = (s: PlaybackState): boolean => s.beats.length > 0;
 
-export const canSendNow = (s: PlaybackState): boolean => canSend(s) && !playing(s);
+const sellTail = (s: PlaybackState): boolean => s.messages.slice(s.shown).every((b) => b.sell);
+
+export const canSendNow = (s: PlaybackState): boolean => canSend(s) && (!playing(s) || sellTail(s));
 
 export function beatsOf(added: Bubble[], r: TurnResponse): Beat[] {
   const pace = r.done ? undefined : r.turn?.pace;
-  const typing = r.typing_s ?? [];
+  const sell = r.closing_ppv && r.sell ? r.sell.typing_s : [];
+  const text = r.typing_s ?? [];
+  const typing = r.done ? [...text, ...sell] : [...sell, ...text];
   const hold = pace?.on ? pace.hold_s : 0;
   let k = 0;
   let held = false;
@@ -56,16 +60,20 @@ export function playbackReducer(s: PlaybackState, a: PlaybackAction): PlaybackSt
     case "skip":
       return playing(s) ? { ...s, shown: s.messages.length, beats: [], phase: "idle" } : s;
   }
-  if (playing(s) && BLOCKED_WHILE_PLAYING.has(a.type)) return s;
-  const n = welcomeTestReducer(s, a);
-  if (n === s) return s;
+  let from = s;
+  if (playing(s) && BLOCKED_WHILE_PLAYING.has(a.type)) {
+    if (!sellTail(s)) return s;
+    from = { ...s, messages: s.messages.slice(0, s.shown), beats: [], phase: "idle" };
+  }
+  const n = welcomeTestReducer(from, a);
+  if (n === from) return s;
   if (a.type === "start") return { ...n, shown: n.messages.length, beats: [], phase: "idle" };
   if (a.type === "result") {
-    const from = s.messages.length;
-    if (openingWelcome(s)) return { ...n, shown: n.messages.length, beats: [], phase: "idle" };
-    return settle({ ...n, shown: from, beats: beatsOf(n.messages.slice(from), a.result), phase: "idle" });
+    const at = from.messages.length;
+    if (openingWelcome(from)) return { ...n, shown: n.messages.length, beats: [], phase: "idle" };
+    return settle({ ...n, shown: at, beats: beatsOf(n.messages.slice(at), a.result), phase: "idle" });
   }
-  return settle({ ...n, shown: s.shown, beats: s.beats, phase: s.phase });
+  return settle({ ...n, shown: from.shown, beats: from.beats, phase: from.phase });
 }
 
 export function waitMs(s: PlaybackState): number | null {

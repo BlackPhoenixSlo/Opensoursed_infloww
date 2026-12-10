@@ -1,13 +1,17 @@
 from __future__ import annotations
 
 import os
+import queue
 import re
 import time
 from concurrent.futures import ThreadPoolExecutor as _Pool
 from pathlib import Path
 from typing import Any, NamedTuple
 
+from curl_cffi.const import CurlOpt
+
 import send_tripwire
+from of_managed_session import FRESH_WRITE_IDLE_S
 
 
 # DO NOT CHANGE: the vault dedupe key is the S3 multipart ETag, a function of part size; changing it silently voids every /vault/media/hash lookup. Throughput comes from _PART_CONCURRENCY.
@@ -261,45 +265,50 @@ class UploadMixin:
                     f"{part_count} were requested (missing parts {missing[:5]})")
             # Paired with FanslyShimClient.upload_media's part loop: a retry/concurrency change here should be considered there too. Each worker uses its own http session (self.http is not thread-safe).
             done: list[dict | None] = [None] * part_count
+            todo: queue.SimpleQueue[int] = queue.SimpleQueue()
+            for n in range(1, part_count + 1):
+                todo.put(n)
+            proxies = dict(self.http.proxies or {})
 
-            def _put_part(n: int) -> None:
-                sess = _oc.requests.Session(impersonate=IMPERSONATE)
-                if self.http.proxies:
-                    sess.proxies.update(self.http.proxies)
-                try:
-                    with path.open("rb") as fh:
-                        fh.seek((n - 1) * _PART_SIZE)
-                        chunk = fh.read(_PART_SIZE)
-                    last: Exception | None = None
-                    for _ in range(3):
-                        try:
-                            r = send_tripwire.leave(lambda: sess.put(by_part[n], data=chunk,
-                                                              headers={"Content-Type": ct},
-                                                              timeout=max(self.timeout_s, 300)))
-                            if not r.ok:
-                                raise OFAPIError(
-                                    f"S3 PUT part {n} failed: {r.status_code} {r.text[:200]}",
-                                    response=r)
-                            tag = (r.headers.get("etag") or "").strip('"')
-                            if not tag:
-                                raise OFAPIError(f"S3 PUT part {n} returned no ETag")
-                            done[n - 1] = {"ETag": tag, "PartNumber": n}
-                            return
-                        except OFAPIError:
-                            raise
-                        except Exception as e:
-                            last = e
-                            time.sleep(0.4)
-                    raise last or OFAPIError(f"S3 PUT part {n} failed")
-                finally:
+            def _put_part(sess: Any, n: int) -> None:
+                with path.open("rb") as fh:
+                    fh.seek((n - 1) * _PART_SIZE)
+                    chunk = fh.read(_PART_SIZE)
+                last: Exception | None = None
+                for _ in range(3):
                     try:
-                        sess.close()
-                    except Exception:   # noqa: BLE001 — closing must not mask the real error
-                        pass
+                        r = send_tripwire.leave(lambda: sess.put(by_part[n], data=chunk,
+                                                                 headers={"Content-Type": ct},
+                                                                 timeout=max(self.timeout_s, 300)))
+                        if not r.ok:
+                            raise OFAPIError(
+                                f"S3 PUT part {n} failed: {r.status_code} {r.text[:200]}",
+                                response=r)
+                        tag = (r.headers.get("etag") or "").strip('"')
+                        if not tag:
+                            raise OFAPIError(f"S3 PUT part {n} returned no ETag")
+                        done[n - 1] = {"ETag": tag, "PartNumber": n}
+                        return
+                    except OFAPIError:
+                        raise
+                    except Exception as e:
+                        last = e
+                        time.sleep(0.4)
+                raise last or OFAPIError(f"S3 PUT part {n} failed")
+
+            def _worker() -> None:
+                with _oc.requests.Session(impersonate=IMPERSONATE, proxies=dict(proxies),
+                                          curl_options={CurlOpt.MAXAGE_CONN: FRESH_WRITE_IDLE_S}) as sess:
+                    while True:
+                        try:
+                            n = todo.get_nowait()
+                        except queue.Empty:
+                            return
+                        _put_part(sess, n)
 
             workers = max(1, min(_PART_CONCURRENCY, part_count))
             with _Pool(max_workers=workers) as pool:
-                for fut in [pool.submit(_put_part, n) for n in range(1, part_count + 1)]:
+                for fut in [pool.submit(_worker) for _ in range(workers)]:
                     fut.result()
             if any(p is None for p in done):
                 raise OFAPIError("multipart upload finished with missing parts")

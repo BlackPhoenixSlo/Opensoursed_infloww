@@ -35,7 +35,16 @@ export function thumbUrl(m: OFMedia): string | null {
   return m.type === "video" ? stillUrl(m) : m.files?.thumb?.url || m.files?.source?.url || m.url || null;
 }
 
-export function newestThumbs(msgs: OFMessage[], accountId: string, n: number): string[] {
+export function preloadImages(urls: string[]): void {
+  if (typeof Image === "undefined") return;
+  for (const u of urls) {
+    if (!u) continue;
+    const img = new Image();
+    img.src = u;
+  }
+}
+
+export function newestThumbs(msgs: readonly { media?: OFMessage["media"] }[], accountId: string, n: number): string[] {
   const urls: string[] = [];
   for (let i = msgs.length - 1; i >= 0 && urls.length < n; i--) {
     for (const m of msgs[i].media ?? []) {

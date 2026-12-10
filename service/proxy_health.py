@@ -363,6 +363,19 @@ def last_geo(p: dict[str, Any]) -> str | None:
         return ((_state.get(p.get("label") or "") or {}).get("trace") or {}).get("geo")
 
 
+TTFB_FRESH_S = 6 * 3600.0
+
+
+def fresh_ttfb(p: dict[str, Any]) -> float | None:
+    with _lock:
+        st = _state.get(p.get("label") or "") or {}
+        probe, at = st.get("probe") or {}, st.get("probed_at")
+    ms = probe.get("ttfb_ms")
+    if not probe.get("ok") or not isinstance(ms, (int, float)) or at is None or _now() - at > TTFB_FRESH_S:
+        return None
+    return ms
+
+
 def verify_pick(p: dict[str, Any], timeout_s: int = 15, region: bool = True) -> bool:
     label = p.get("label") or ""
     result = proxy_probe.probe_of(p, timeout_s=timeout_s)
@@ -420,7 +433,7 @@ def assign_pool(account_id: str, rng: random.Random | None = None) -> tuple[dict
     target, kept = proxies.assign_pool(account_id, bad=unusable_labels(reasons) | excluded_labels(),
                                        dead={lb for lb, why in reasons.items() if why == "down"}, due=_due_labels(),
                                        held=_stall_held(), hold=_herd_vetoed,
-                                       geo=last_geo,
+                                       geo=last_geo, speed=fresh_ttfb,
                                        verify=lambda p: verify_pick(p, timeout_s=ATTACH_PROBE_TIMEOUT_S, region=False),
                                        rng=rng, deactivated=account_health.write_gate_snapshot(),
                                        braked=held_ids(refusing=_refusing(cur_label)), avoid=avoid_labels())
@@ -522,7 +535,7 @@ def _failover(label: str) -> list[str]:
 
     def attempt(bad: set[str], avoid: frozenset[str]) -> list[str] | None:
         return proxies.failover_pool(label, bad=bad, geo=last_geo, verify=verify, deactivated=deactivated,
-                                     braked=held, avoid=avoid, hold=lambda: _failover_held(label))
+                                     braked=held, avoid=avoid, hold=lambda: _failover_held(label), speed=fresh_ttfb)
     moved = attempt(unusable | excluded, avoid_labels())
     if moved == [] and excluded - (unusable := unusable_labels(bad_reasons())):
         log.warning("proxy %s: no target outside excluded labels, retrying with them avoided", label)
@@ -620,7 +633,8 @@ def rebalance(since: float) -> tuple[str, str, str] | None:
         return None
     moved = proxies.rebalance_step(bad=unusable_labels(bad_reasons()), due=_due_labels(), geo=last_geo,
                                    verify=verify_pick, deactivated=account_health.write_gate_snapshot(),
-                                   tiers=rebalance_tiers(), braked=held_ids(), avoid=avoid_labels() | excluded_labels())
+                                   tiers=rebalance_tiers(), braked=held_ids(), avoid=avoid_labels() | excluded_labels(),
+                                   speed=fresh_ttfb)
     if moved:
         note_moves([moved[0]])
         log.info("proxy rebalance: moved %s %s -> %s", *moved)

@@ -110,7 +110,15 @@ READ_PROMPT = (
     "photo: length_band, girth, circumcised, state, balls, pubes and stands_out are \"unclear\"."
 )
 
-_UNDER_18 = re.compile(r"\b1[67]\b")
+_NOT_AGE = (r"(?![.,:]\d)(?!\s*(?:[$€£%]|bucks?\b|dollars?\b|usd\b|euros?\b|cm\b|inch|\"|k\b|mins?\b|"
+            r"minutes?\b|hours?\b|hrs?\b))")
+_TEEN = r"(?:thir|four|fif|six|seven)teen"
+_UNDER_18 = re.compile(rf"(?<![$€£])(?<![$€£] )(?<!\d[:.,])\b(?:1[67]|(?<=i'm )1[0-5]|(?<=im )1[0-5]|(?<=i am )1[0-5])"
+                       rf"\b{_NOT_AGE}|\b1[0-5]\s*(?:yo|y/o|yrs? old|years? old)\b"
+                       r"|\b(?:i'?m|i\s+am)\s+(?:still\s+|only\s+)?(?:under\s*(?:18|eighteen)|not\s+(?:18|eighteen)|"
+                       rf"an?\s+minor|under-?\s?aged?)\b{_NOT_AGE}|\bnot\s+(?:18|eighteen)\s+yet\b"
+                       rf"|\b(?:(?:i'?m|i\s+am)\s+(?:only\s+|just\s+|still\s+)?|aged?\s+){_TEEN}\b{_NOT_AGE}"
+                       rf"|\b{_TEEN}\s*(?:yo|y/o|yrs? old|years? old)\b", re.I)
 _CHILD = re.compile(r"\b(?:child(?:ren)?|teen(?:ager|age)?s?|preteens?|boys?|kids?|minors|toddlers?|infants?|"
                     r"bab(?:y|ies)(?![- ](?:oil|wipes?|powder|lotion|blue|pink|smooth|soft|faced?)\b)|"
                     r"little girls?|adolescents?|juveniles?|youths?|sons?|"
@@ -244,7 +252,16 @@ def now_iso() -> str:
 
 
 def under_18(words: str | None) -> bool:
-    return bool(_UNDER_18.search(words or ""))
+    return bool(_UNDER_18.search((words or "").replace("\u2019", "'")))
+
+
+def recorded_minor(f) -> bool:
+    age = re.search(r"\d+", str(getattr(f, "his_age", None) or ""))
+    return age is not None and int(age.group(0)) < 18
+
+
+def said_minor(f, words: str | None) -> bool:
+    return recorded_minor(f) or under_18(words)
 
 
 def _words(text: str) -> list[str]:

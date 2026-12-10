@@ -1,7 +1,7 @@
 "use client";
 
 
-import { hashKey, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { relay, type OFMessage, type OFMessagesResp } from "@/lib/relay";
@@ -10,6 +10,8 @@ import type { SendFailure } from "@/lib/sendFailure";
 import { eventBus } from "@/lib/events";
 import { appendMsg, dropMsg, dropTombstoned, failMsg, reconcileMsg, THREAD_KEEP, toUtcIso, trimThread } from "@/lib/threadCache";
 import { perfDelivered, perfError, perfLog, perfOpId, perfPaintPending } from "@/lib/perfLog";
+import { newestThumbs, preloadImages } from "@/lib/ofMedia";
+import { asBackground, useYieldOnOpen } from "@/lib/yieldOnOpen";
 
 import {
   canLoadOlder, hasOlder as pagerHasOlder, initialOlderPager, isLoadingOlder as pagerLoading, OLDER_TIMEOUT_MS,
@@ -48,6 +50,10 @@ function oldestFetchedId(page: OFMessage[]): FanId | null {
 type ThreadHead = { oldest: FanId | null; hasMore?: boolean; continuation?: string };
 const heads = new Map<string, ThreadHead>();
 
+export function liveHeadFetched(accountId: string, fanId: FanId): boolean {
+  return heads.has(`${accountId}:${fanId}`);
+}
+
 function headCursor(head: ThreadHead | undefined, data: OFMessage[] | undefined): FanId | null {
   if (!head || !data) return null;
   return head.continuation ?? (data.some((m) => sameUserId(m.id, head.oldest)) ? head.oldest : null);
@@ -70,8 +76,6 @@ async function fetchHeadPage(
   return { list, hasMore: !!resp.hasMore, cursor: resp.nextBeforeId ?? oldest };
 }
 
-const backgroundFetches = new Set<string>();
-
 export function prefetchChatMessages(
   qc: QueryClient,
   accountId: string,
@@ -79,22 +83,25 @@ export function prefetchChatMessages(
   { staleTime = STALE_MS, yieldOnOpen = true, user = false }: { staleTime?: number; yieldOnOpen?: boolean; user?: boolean } = {},
 ): Promise<void> {
   const queryKey = ["messages", accountId, fanId] as const;
-  const hash = hashKey(queryKey);
   return qc.prefetchQuery({
     queryKey,
-    queryFn: async ({ signal }) => {
-      if (yieldOnOpen) backgroundFetches.add(hash);
-      try {
+    queryFn: ({ signal }) => {
+      const read = async () => {
         const { list } = await fetchHeadPage(accountId, fanId, {
           priority: user ? undefined : "background", signal, peek: true,
         });
         return dropTombstoned(accountId, mergeTopPage(qc.getQueryData<OFMessage[]>(queryKey) || [], list));
-      } finally {
-        if (yieldOnOpen) backgroundFetches.delete(hash);
-      }
+      };
+      return yieldOnOpen ? asBackground(queryKey, read) : read();
     },
     staleTime,
   });
+}
+
+export async function warmThread(qc: QueryClient, accountId: string, fanId: FanId): Promise<void> {
+  await prefetchChatMessages(qc, accountId, fanId);
+  const thread = qc.getQueryCache().find<OFMessage[]>({ queryKey: ["messages", accountId, fanId], exact: true });
+  if (thread && thread.getObserversCount() === 0) preloadImages(newestThumbs(thread.state.data ?? [], accountId, 6));
 }
 
 export function useChatMessages({
@@ -191,20 +198,7 @@ export function useChatMessages({
     refetchOnWindowFocus: true,
   });
 
-  const queryRef = useRef(query);
-  queryRef.current = query;
-  const queryEnabled = enabled && !!accountId && fanId != null;
-  useEffect(() => {
-    if (!queryEnabled) return;
-    const key = ["messages", accountId, fanId];
-    if (!backgroundFetches.has(hashKey(key))) return;
-    let cancelled = false;
-    void qc.cancelQueries({ queryKey: key, exact: true }).then(() => {
-      if (!cancelled) void queryRef.current.refetch();
-    });
-    return () => { cancelled = true; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chatKey, queryEnabled, qc]);
+  useYieldOnOpen(qc, queryKey, enabled && !!accountId && fanId != null, query.refetch);
 
   const olderCursor = useCallback((): FanId | null => {
     const current = qc.getQueryData<OFMessage[]>(queryKey);
@@ -412,7 +406,7 @@ export function mergeTopPage(
   const older: OFMessage[] = [];
   const tail: OFMessage[] = [];
   for (const m of prev) {
-    if (freshIds.has(String(m.id))) continue;
+    if (m._head || freshIds.has(String(m.id))) continue;
     const id = numericMessageId(m.id);
     if (id >= MASS_PLACEHOLDER_MIN && id < MASS_PLACEHOLDER_END) {
       const at = Date.parse(toUtcIso(m.createdAt));

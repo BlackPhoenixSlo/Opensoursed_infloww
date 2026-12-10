@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import contextlib
+import queue
 import time
 import json as _json
 import os as _os
@@ -1083,10 +1085,7 @@ class FanslyShimClient(VaultMixin, FanslyClient):
 
     def _upload_session(self) -> "requests.Session":
         # self.http is not thread-safe and a presigned S3 PUT needs no auth: one bare session per part worker
-        sess = requests.Session()
-        if getattr(self.http, "proxies", None):
-            sess.proxies.update(self.http.proxies)
-        return sess
+        return requests.Session()
 
     def upload_media(self, file_path: Any, *,
                      content_type: str | None = None,
@@ -1138,57 +1137,62 @@ class FanslyShimClient(VaultMixin, FanslyClient):
         # Parts upload concurrently, each worker reading its own slice off disk; paired with OFClient.upload_media's part loop in service/of_client.py: retry/concurrency changes apply there too
         ordered = sorted(parts, key=lambda p: int(p.get("index", 0)))
         results: list[tuple[int, str] | None] = [None] * len(ordered)
+        todo: queue.SimpleQueue[tuple[int, dict]] = queue.SimpleQueue()
+        for item in enumerate(ordered):
+            todo.put(item)
+        proxies = dict(getattr(self.http, "proxies", None) or {})
 
-        def _put_part(slot: int, part: dict) -> None:
+        def _put_part(sess: Any, slot: int, part: dict) -> None:
             idx = int(part.get("index", 0))
-            sess = self._upload_session()
-            try:
-                with path.open("rb") as fh:
-                    fh.seek(idx * part_size)
-                    chunk = fh.read(part_size)
-                last: Exception | None = None
-                for _attempt in range(3):
-                    try:
-                        def upload():
-                            return sess.put(part["uploadUrl"], data=chunk, headers={"ngsw-bypass": "true"},
-                                            timeout=max(float(self.timeout), 300.0))
-
-                        if _os.environ.get("OI_CELL_MAP"):
-                            import send_tripwire
-                            put = send_tripwire.leave(upload)
-                        else:
-                            put = upload()
-                        if not put.ok:
-                            raise FanslyAPIError(
-                                f"S3 PUT part {idx} failed: {put.status_code} "
-                                f"{put.text[:200]}", put)
-                        etag = put.headers.get("ETag") or put.headers.get("etag")
-                        if not etag:
-                            raise FanslyAPIError(
-                                f"S3 PUT part {idx} returned no ETag; "
-                                f"complete needs it")
-                        # S3 returns the ETag double-quoted and Fansly wants it echoed exactly that way
-                        if not etag.startswith('"'):
-                            etag = f'"{etag}"'
-                        results[slot] = (idx, etag)
-                        return
-                    except FanslyAPIError:
-                        raise
-                    except Exception as e:
-                        last = e
-                        time.sleep(0.4)
-                raise last or FanslyAPIError(f"S3 PUT part {idx} failed")
-            finally:
+            with path.open("rb") as fh:
+                fh.seek(idx * part_size)
+                chunk = fh.read(part_size)
+            last: Exception | None = None
+            for _attempt in range(3):
                 try:
-                    sess.close()
-                except Exception:   # noqa: BLE001 — a close must not mask the real error
-                    pass
+                    def upload():
+                        return sess.put(part["uploadUrl"], data=chunk, headers={"ngsw-bypass": "true"},
+                                        timeout=max(float(self.timeout), 300.0))
+
+                    if _os.environ.get("OI_CELL_MAP"):
+                        import send_tripwire
+                        put = send_tripwire.leave(upload)
+                    else:
+                        put = upload()
+                    if not put.ok:
+                        raise FanslyAPIError(
+                            f"S3 PUT part {idx} failed: {put.status_code} "
+                            f"{put.text[:200]}", put)
+                    etag = put.headers.get("ETag") or put.headers.get("etag")
+                    if not etag:
+                        raise FanslyAPIError(
+                            f"S3 PUT part {idx} returned no ETag; "
+                            f"complete needs it")
+                    # S3 returns the ETag double-quoted and Fansly wants it echoed exactly that way
+                    if not etag.startswith('"'):
+                        etag = f'"{etag}"'
+                    results[slot] = (idx, etag)
+                    return
+                except FanslyAPIError:
+                    raise
+                except Exception as e:
+                    last = e
+                    time.sleep(0.4)
+            raise last or FanslyAPIError(f"S3 PUT part {idx} failed")
+
+        def _worker() -> None:
+            with contextlib.closing(self._upload_session()) as sess:
+                sess.proxies.update(proxies)
+                while True:
+                    try:
+                        slot, part = todo.get_nowait()
+                    except queue.Empty:
+                        return
+                    _put_part(sess, slot, part)
 
         workers = max(1, min(_UPLOAD_PART_CONCURRENCY, len(ordered)))
         with ThreadPoolExecutor(max_workers=workers) as pool:
-            futures = [pool.submit(_put_part, slot, part)
-                       for slot, part in enumerate(ordered)]
-            for fut in futures:
+            for fut in [pool.submit(_worker) for _ in range(workers)]:
                 fut.result()
         if any(r is None for r in results):
             raise FanslyAPIError(

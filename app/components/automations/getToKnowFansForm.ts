@@ -6,7 +6,7 @@ import {
   buildTuning, draftOf, firstTuningError, tuningMetaOf, tuningReducer, type TuningAction, type TuningDraft, type TuningMeta,
 } from "./welcomeTuning";
 
-export interface OfferDraft { label: string; refs: string[]; caption: string }
+export interface OfferDraft { label: string; refs: string[]; explicit: boolean }
 
 export interface GtkfDraft {
   cutoff: string;
@@ -14,19 +14,19 @@ export interface GtkfDraft {
   caption: string;
   price: string;
   offers: OfferDraft[];
+  allFolders: boolean;
   prices: string;
   photos: string;
   videos: string;
   tuning: TuningDraft | null;
 }
 
-type FieldKey = Exclude<keyof GtkfDraft, "tuning" | "offers">;
+type FieldKey = Exclude<keyof GtkfDraft, "tuning" | "offers" | "allFolders">;
 
 export const OFFERS_MAX = 6;
 export const FOLDERS_MAX = 6;
 export const PRICES_MAX = 4;
 export const LABEL_MAX = 40;
-export const OFFER_CAPTION_MAX = 500;
 const REF = /^(vf|of):[1-9][0-9]*$/;
 
 export type GtkfState = SentState<GtkfDraft>;
@@ -34,11 +34,10 @@ export type GtkfState = SentState<GtkfDraft>;
 export type GtkfEdit =
   | { [K in FieldKey]: { type: "field"; k: K; v: GtkfDraft[K] } }[FieldKey]
   | { type: "tuning"; a: TuningAction }
-  | { type: "offer_add" }
+  | { type: "offer_add"; ref: string; label: string }
   | { type: "offer_del"; i: number }
-  | { type: "offer_set"; i: number; k: "label" | "caption"; v: string }
-  | { type: "offer_ref_add"; i: number; ref: string }
-  | { type: "offer_ref_del"; i: number; ref: string };
+  | { type: "offer_explicit"; i: number; v: boolean }
+  | { type: "all_set"; v: boolean };
 
 export type GtkfAction = GtkfEdit | Saved;
 
@@ -79,7 +78,7 @@ function refsOf(r: Record<string, unknown>): string[] {
 function offersOf(raw: unknown): OfferDraft[] {
   if (!Array.isArray(raw)) return [];
   return raw.filter((r): r is Record<string, unknown> => !!r && typeof r === "object")
-    .map((r) => ({ label: str(r.label), refs: refsOf(r), caption: str(r.caption) }));
+    .map((r) => ({ label: str(r.label), refs: refsOf(r), explicit: r.explicit === true }));
 }
 
 const countOf = (v: unknown, dflt: unknown) => String(typeof v === "number" ? v : typeof dflt === "number" ? dflt : "");
@@ -101,6 +100,7 @@ export function initState(stored: Record<string, unknown> | undefined, meta: Aut
     caption: String(p.closing_ppv_text ?? knobOf(meta, "closing_ppv_text")?.default ?? ""),
     price: String(toDollars(Number(p.closing_ppv_price_cents ?? knobOf(meta, "closing_ppv_price_cents")?.default ?? 1000))),
     offers: offersOf(p.closing_offers),
+    allFolders: stored === undefined || p.closing_all_folders === true,
     prices: (Array.isArray(p.closing_prices) ? p.closing_prices
       : (knobOf(meta, "closing_prices")?.default as number[] | undefined) ?? PRICES_DEFAULT).join(", "),
     photos: countOf(p.bundle_photos, knobOf(meta, "bundle_photos")?.default ?? PHOTOS_DEFAULT),
@@ -134,7 +134,6 @@ export function invalidReason(d: GtkfDraft, l: RuleLimits): string | null {
     if (!labels[i] || labels[i].length > LABEL_MAX) return `Offer ${i + 1}: a label, 1 to ${LABEL_MAX} characters.`;
     if (o.refs.length === 0 || !o.refs.every((r) => REF.test(r))) return `Offer ${i + 1}: pick a folder.`;
     if (o.refs.length > FOLDERS_MAX) return `Offer ${i + 1}: at most ${FOLDERS_MAX} folders.`;
-    if (o.caption.length > OFFER_CAPTION_MAX) return `Offer ${i + 1}: caption at most ${OFFER_CAPTION_MAX} characters.`;
   }
   if (new Set(labels).size !== labels.length) return "Offers: labels must be different.";
   return d.tuning && l.tuning ? firstTuningError(d.tuning, l.tuning) : null;
@@ -152,7 +151,8 @@ export function buildPayload(d: GtkfDraft, payload: Record<string, unknown>, tun
     closing_ppv_media_ids: d.media.map((m) => m.id),
     closing_ppv_text: d.caption,
     closing_ppv_price_cents: toCents(Number(d.price)),
-    ...(d.offers.length ? { closing_offers: d.offers.map((o) => ({ label: o.label.trim(), refs: o.refs, caption: o.caption.trim() })) } : {}),
+    ...(d.offers.length ? { closing_offers: d.offers.map((o) => ({ label: o.label.trim(), refs: o.refs, explicit: o.explicit })) } : {}),
+    closing_all_folders: d.allFolders,
     closing_prices: prices,
     bundle_photos: Number(d.photos),
     bundle_videos: Number(d.videos),
@@ -175,15 +175,19 @@ export function ruleSave(d: GtkfDraft, rule: AutomationRule | null, meta: Automa
 export const gtkfReducer = withSent((d: GtkfDraft, a: GtkfEdit): GtkfDraft => {
   switch (a.type) {
     case "tuning": return d.tuning ? { ...d, tuning: tuningReducer(d.tuning, a.a) } : d;
-    case "offer_add":
-      return d.offers.length >= OFFERS_MAX ? d : { ...d, offers: [...d.offers, { label: "", refs: [], caption: "" }] };
+    case "offer_add": {
+      if (d.offers.some((o) => o.refs.includes(a.ref))) return d;
+      const label = a.label.trim().slice(0, LABEL_MAX).trim() || a.ref;
+      const same = d.offers.findIndex((o) => o.label.trim().toLowerCase() === label.toLowerCase());
+      if (same >= 0) {
+        return d.offers[same].refs.length >= FOLDERS_MAX ? d
+          : { ...d, offers: d.offers.map((o, i) => (i === same ? { ...o, refs: [...o.refs, a.ref], explicit: false } : o)) };
+      }
+      return d.offers.length >= OFFERS_MAX ? d : { ...d, offers: [...d.offers, { label, refs: [a.ref], explicit: false }] };
+    }
     case "offer_del": return { ...d, offers: d.offers.filter((_, i) => i !== a.i) };
-    case "offer_set": return { ...d, offers: d.offers.map((o, i) => (i === a.i ? { ...o, [a.k]: a.v } : o)) };
-    case "offer_ref_add":
-      return { ...d, offers: d.offers.map((o, i) => (i !== a.i || o.refs.includes(a.ref) || o.refs.length >= FOLDERS_MAX
-        ? o : { ...o, refs: [...o.refs, a.ref] })) };
-    case "offer_ref_del":
-      return { ...d, offers: d.offers.map((o, i) => (i === a.i ? { ...o, refs: o.refs.filter((r) => r !== a.ref) } : o)) };
+    case "offer_explicit": return { ...d, offers: d.offers.map((o, i) => (i === a.i ? { ...o, explicit: a.v } : o)) };
+    case "all_set": return { ...d, allFolders: a.v };
     case "field": return { ...d, [a.k]: a.v };
   }
 });

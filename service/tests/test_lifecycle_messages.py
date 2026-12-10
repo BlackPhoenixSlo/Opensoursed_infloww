@@ -604,7 +604,7 @@ def case_a_free_message_never_gives_away_bundle_media():
         await _seed_fan(aid, 66, birthday=_today_mmdd())
         async with get_session() as s:
             close = close_record(offer="tease", price_cents=9500, msg_id=92, at=datetime.utcnow(),
-                                 bundle=(1, 0), arm="bundle", media_ids=[805])
+                                 bundle=(1, 0), arm="bundle", media_ids=[805], close_reason="info", close_msg_n=10)
             (await s.get(Fan, (aid, 65))).custom_fields = json.dumps({STATE_KEY: close})
             s.add(VaultSend(account_id=aid, fan_id=66, media_id=805, price_cents=9500))
         await _enable(aid, lm.BIRTHDAY, media_ids=[804, 805])

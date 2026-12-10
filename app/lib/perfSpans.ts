@@ -1,6 +1,7 @@
 export type SpanKind = "wait.inbox.grey" | "chat.open";
 
 export const CHAT_OPEN_KEY = "chat.open";
+export type OpenStart = "press" | "click";
 export const CHECKPOINT_MS = 60_000;
 
 export interface Span {
@@ -12,13 +13,14 @@ export interface Span {
   fg0: number;
   checkpointed: boolean;
   falseEmpty: boolean;
+  start?: OpenStart;
 }
 
 export interface SpanRow {
   opId: string;
   kind: SpanKind;
   phase: "start" | "waiting" | "done" | "error";
-  meta: { accountId: string | null; fgMs?: number; empty?: boolean; falseEmpty?: true; errName?: string };
+  meta: { accountId: string | null; start?: OpenStart; fgMs?: number; empty?: boolean; falseEmpty?: true; errName?: string };
 }
 
 export interface SpansState {
@@ -27,7 +29,7 @@ export interface SpansState {
 }
 
 export type SpanAction =
-  | { type: "start"; key: string; kind: SpanKind; view: string; opId: string; accountId: string | null; fg: number }
+  | { type: "start"; key: string; kind: SpanKind; view: string; opId: string; accountId: string | null; fg: number; start?: OpenStart }
   | { type: "end"; key: string; opId: string; fg: number; empty?: boolean; errName?: string }
   | { type: "visible"; owner: string; ids: readonly string[]; lost?: readonly string[]; opIds: readonly string[]; fg: number }
   | { type: "abandon"; kind: SpanKind; owner?: string; fg: number }
@@ -42,8 +44,10 @@ export function spansInit(): SpansState {
 
 const fgMs = (span: Span, fg: number) => Math.max(0, fg - span.fg0);
 
-const row = (span: Span, phase: SpanRow["phase"], meta: Omit<SpanRow["meta"], "accountId"> = {}): SpanRow =>
-  ({ opId: span.opId, kind: span.kind, phase, meta: { accountId: span.accountId, ...meta } });
+const row = (span: Span, phase: SpanRow["phase"], meta: Omit<SpanRow["meta"], "accountId"> = {}): SpanRow => ({
+  opId: span.opId, kind: span.kind, phase,
+  meta: { accountId: span.accountId, ...(span.start && { start: span.start }), ...meta },
+});
 
 const checkpointDue = (span: Span, fg: number) =>
   span.kind === "wait.inbox.grey" && !span.checkpointed && fgMs(span, fg) >= CHECKPOINT_MS;
@@ -91,7 +95,7 @@ export function spansReduce(state: SpansState, action: SpanAction): SpansState {
       if (prev?.view === action.view) return { open, out: [] };
       const span: Span = {
         opId: action.opId, kind: action.kind, accountId: action.accountId, view: action.view,
-        fg0: action.fg, checkpointed: false, falseEmpty: false,
+        fg0: action.fg, checkpointed: false, falseEmpty: false, ...(action.start && { start: action.start }),
       };
       return {
         open: { ...open, [action.key]: span },

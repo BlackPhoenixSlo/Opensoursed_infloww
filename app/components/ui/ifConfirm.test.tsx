@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 
 import { IfConfirmHost, ifAlert, ifConfirm, ifPrompt } from "./ifConfirm";
 
@@ -90,6 +91,36 @@ describe("ifPrompt with the host mounted", () => {
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     await expect(answer).resolves.toBeNull();
     expect(native).not.toHaveBeenCalled();
+  });
+
+  it("Enter in the input submits the typed text", async () => {
+    const user = userEvent.setup();
+    render(<IfConfirmHost />);
+    let answer!: Promise<string | null>;
+    act(() => { answer = ifPrompt("Name?"); });
+    const input = await screen.findByRole("textbox", { name: "Name?" });
+    await user.type(input, "Beach{Enter}");
+    await expect(answer).resolves.toBe("Beach");
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("Escape resolves null; a mask click keeps the prompt and its text", async () => {
+    render(<IfConfirmHost />);
+    let answer!: Promise<string | null>;
+    act(() => { answer = ifPrompt("Name?"); });
+    await screen.findByRole("dialog");
+    fireEvent.keyDown(document, { key: "Escape" });
+    await expect(answer).resolves.toBeNull();
+
+    act(() => { answer = ifPrompt("Name?"); });
+    const box = await screen.findByRole("dialog");
+    const input = screen.getByRole("textbox", { name: "Name?" });
+    fireEvent.change(input, { target: { value: "Half typed" } });
+    fireEvent.click(box.parentElement!);
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(input).toHaveValue("Half typed");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await expect(answer).resolves.toBeNull();
   });
 });
 

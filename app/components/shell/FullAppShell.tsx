@@ -1,5 +1,41 @@
 "use client";
 
+/**
+ * FullAppShell — Infloww's chrome: top bar across the full width, the sidebar on
+ * the left, the page on the right in a panel with a rounded top-left corner
+ * set into the black chrome. At lg+ the sidebar is a sticky column the
+ * top bar's collapse button folds to Infloww's 60px icon rail (the icons
+ * stay); below lg it is an off-canvas drawer (a
+ * Radix dialog: focus trap, Escape, backdrop click) opened from that same
+ * button, or by a swipe right that starts anywhere on the page but the OS's
+ * edge zones, outside any open dialog (`useSwipe`). The drawer closes on any
+ * route change, or on a swipe left on it or its backdrop. That closing swipe
+ * is an iOS sheet gesture: the drawer follows the finger and its backdrop
+ * fades with it, and it closes when the release would carry it 75% out (or on
+ * a flick); once that release lets it go its Radix layer is closed, so its
+ * focus trap lets go (a tap on a field in the page during the slide keeps its
+ * focus), while the drawer stays mounted to slide off (`drawerState`). Its
+ * other holds (the page `aria-hidden`, scroll lock) go when it unmounts. The opening swipe does not
+ * track the finger: on release the drawer slides in (CSS). Closed any other
+ * way it leaves on a non-blocking copy (`useExitGhost`).
+ *
+ * On OF Manager (`hasCreatorColumn`) the docked sidebar is that icon rail,
+ * locked: the toggle is disabled from lg up, as Infloww's OfManagerWrap
+ * `toggleMenu(true, true)` does (docs/infloww-of-manager-rea.md §1.4). It is
+ * read from the path, so the server render already draws the rail. Leaving OF
+ * Manager brings back the sidebar as the user had it; below lg the drawer is
+ * the full sidebar as everywhere. Settings locks the same rail: Infloww draws
+ * its Settings as an overlay right of the 60px rail.
+ *
+ * Outside Messages Pro an expired free trial shows its nag once per
+ * mount, i.e. once per app start (`FreeTrialExpiredModal`).
+ *
+ * Outside Messages Pro PlatformSync keeps the platform, the page and the scope
+ * agreeing (a route, the selector, another window's switch), and PlatformGate
+ * prompts a Fansly login in Fansly mode when no Fansly account has a session.
+ * Messages Pro lists every platform's Creators (AllPlatformsContext).
+ */
+
 import { useReducer, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 

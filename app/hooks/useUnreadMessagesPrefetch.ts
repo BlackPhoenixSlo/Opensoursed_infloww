@@ -4,13 +4,12 @@
 import { useEffect, useRef } from "react";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 
-import { excludedFromBadges, isUnreadChat } from "@/lib/chatUnread";
+import { unreadTargets } from "@/lib/chatUnread";
 import type { FanId } from "@/lib/fanId";
 import { onIdle, onUserInput, USER_INPUT_EVENTS } from "@/lib/idle";
-import { newestThumbs } from "@/lib/ofMedia";
+import { warmClaimKey } from "@/lib/notifyWarm";
 import type { OFChatItem, OFMessage } from "@/lib/relay";
-import { preloadImages } from "./useAccountVaultWarm";
-import { prefetchChatMessages } from "./useChatMessages";
+import { prefetchChatMessages, warmThread } from "./useChatMessages";
 import { seedQueryOptions } from "./useChatMessagesLocal";
 
 export const UNREAD_PREFETCH_TIERS: readonly number[] = [3, 2, 2];
@@ -72,12 +71,10 @@ export function useUnreadMessagesPrefetch(
   const [first = 0, ...idle] = tiers;
   const total = idle.reduce((a, b) => a + b, first);
   const top: Warm[] = [];
-  for (const c of rows) {
+  for (const { accountId: aid, fanId: fid, chat } of unreadTargets(rows)) {
     if (top.length >= total) break;
-    const aid = c.__accountId;
-    if (!isUnreadChat(c) || excludedFromBadges(c) || !aid || c.withUser?.id == null) continue;
-    const lastId = c.lastMessage?.id;
-    top.push({ aid, fid: c.withUser.id, lastId, key: `${aid}:${c.withUser.id}:${lastId ?? ""}` });
+    const lastId = chat.lastMessage?.id;
+    top.push({ aid, fid, lastId, key: warmClaimKey(aid, fid, lastId) });
   }
   const idleTiers: Warm[][] = [];
   let at = first;
@@ -113,9 +110,8 @@ export function useUnreadMessagesPrefetch(
       if (!latest.current.idleTiers.some((ws) => ws.some((x) => x.key === w.key))) return;
       if (!claim(qc, tried.current, w) || threadBusy(qc, w)) return;
       inFlight = w;
-      await prefetchChatMessages(qc, w.aid, w.fid);
+      await warmThread(qc, w.aid, w.fid);
       inFlight = null;
-      if (live && observers(qc, w) === 0) preloadImages(newestThumbs(qc.getQueryData<OFMessage[]>(threadKey(w)) ?? [], w.aid, 6));
     };
 
     void (async () => {

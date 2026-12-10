@@ -3,10 +3,9 @@
 import { useCallback, useRef, useState } from "react";
 import { Smile } from "lucide-react";
 
-import { lazyModule, useLazyModule } from "@/lib/lazyModule";
+import { useLazyModule } from "@/lib/lazyModule";
 import { cn } from "@/lib/utils";
-
-const emojiPopoverMod = lazyModule(() => import("./EmojiPickerPopover"));
+import { emojiPopoverMod } from "./chatChunks";
 
 export function insertAtCursor(
   input: HTMLInputElement | HTMLTextAreaElement,

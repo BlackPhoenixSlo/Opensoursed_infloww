@@ -119,7 +119,8 @@ def _quality_move(label: str, kind: str, seen: dict[str, tuple[dict[str, Any], s
     moved = proxies.failover_pool(label, bad=bad, geo=proxy_health.last_geo, verify=target_ok, deactivated=deactivated,
                                   braked=proxy_health.held_ids() | deactivated,
                                   avoid=proxy_health.recently_bad_labels(),
-                                  hold=lambda: label in proxy_health.down_labels(), keep=keep)
+                                  hold=lambda: label in proxy_health.down_labels(), keep=keep,
+                                  speed=proxy_health.fresh_ttfb)
     if not moved:
         log.info("proxy quality move: %s nobody moved (%s)", label, _no_move_why(label, moved, refused))
         return [], spent

@@ -280,7 +280,7 @@ it("a success already in flight when a 5xx lands does not clear failing", async 
   expect(p.sent()).toHaveLength(3);
 });
 
-it("no answer (rejected fetch): chunk dropped, never resent", async () => {
+it("no answer (offline, rejected fetch): chunk re-queued, sent once on recovery", async () => {
   const p = await boot();
   p.answers.push("reject");
   many(p, 50);
@@ -290,8 +290,8 @@ it("no answer (rejected fetch): chunk dropped, never resent", async () => {
   window.dispatchEvent(new Event("pagehide"));
   await tick();
   window.dispatchEvent(new Event("pagehide"));
-  const later = p.sent().slice(1);
-  expect(later.flatMap((s) => s.events).map((e) => e.meta?.seq)).toEqual([51]);
+  expect(p.sent().map((s) => s.ok)).toEqual([false, true]);
+  expect(seqs(p.sent())).toEqual(Array.from({ length: 52 }, (_, i) => i));
 });
 
 it("regular flush rides keepalive when the chunk and the in-flight budget allow", async () => {

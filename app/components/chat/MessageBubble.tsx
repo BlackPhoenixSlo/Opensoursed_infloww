@@ -33,7 +33,7 @@ export const Bubble = memo(function Bubble({
   highlighted, isRealOutgoing, seenByPeer,
   target, hideOriginal, fanLanguage,
   eagerMediaIds, employeeLabel, unattributed, threadTranslate, threadTranslation, translateAllowed, runFirst, runLast, avatarUrl, fanOnline,
-  controlMarks, textLock = true,
+  controlMarks, textLock = true, preview = false,
 }: {
   msg: OFMessage;
   replyTo: OFMessage["replyToMessage"] | null;
@@ -71,6 +71,7 @@ export const Bubble = memo(function Bubble({
   fanOnline: boolean;
   controlMarks?: ThreadControlMarks;
   textLock?: boolean;
+  preview?: boolean;
 }) {
   const side = isOutgoing || isOptimisticOutgoing ? "right" : "left";
   const bubbleRef = useRef<HTMLDivElement | null>(null);
@@ -182,7 +183,8 @@ export const Bubble = memo(function Bubble({
       <div className={cn("flex flex-col relative min-w-0", MP.messageList.bubbleColumn, MP.ours.MessageList.column)}>
         <div
           onDoubleClick={onBubbleDoubleClick}
-          data-msg-id={String(msg.id)}
+          data-msg-id={preview ? undefined : String(msg.id)}
+          data-preview-msg-id={preview ? String(msg.id) : undefined}
           className={cn(
             "relative whitespace-pre-wrap break-words",
             isPPV

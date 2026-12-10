@@ -1,6 +1,7 @@
+import { renderHook, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
-import { lazyModule, loadReducer, preloadQuietly, type LoadAction, type LoadState } from "./lazyModule";
+import { lazyModule, loadReducer, preloadQuietly, useLazyModuleState, type LoadAction, type LoadState } from "./lazyModule";
 
 describe("loadReducer", () => {
   it.each<[LoadState, LoadAction, LoadState]>([
@@ -35,5 +36,24 @@ describe("lazyModule", () => {
     await new Promise((r) => setTimeout(r, 0));
     process.off("unhandledRejection", onUnhandled);
     expect(onUnhandled).not.toHaveBeenCalled();
+  });
+});
+
+describe("useLazyModuleState", () => {
+  it("closing and reopening after a failed load retries it", async () => {
+    const load = vi.fn().mockRejectedValueOnce(new Error("chunk")).mockResolvedValueOnce({ v: 1 });
+    const m = lazyModule(load);
+    const quiet = (e: unknown) => { if (!(e instanceof Error && e.message === "chunk")) throw e; };
+    process.on("unhandledRejection", quiet);
+    try {
+      const { result, rerender } = renderHook(({ want }) => useLazyModuleState(m, want), { initialProps: { want: true } });
+      await waitFor(() => expect(result.current.failed).toBe(true));
+      rerender({ want: false });
+      rerender({ want: true });
+      await waitFor(() => expect(result.current.mod).toEqual({ v: 1 }));
+      expect(load).toHaveBeenCalledTimes(2);
+    } finally {
+      process.off("unhandledRejection", quiet);
+    }
   });
 });

@@ -47,31 +47,45 @@ RATE_UNCLEAR_LINE = "mm its kinda hard to see babe 🙈 send me a clearer one an
 BOT_OPENER_LINES = ("hahahah im a bot", "send me a dic pic and im gonna rate it", "bet bots cant do that lololo")
 BOT_RATED_LINES = ("hahah ok im a bot 🤖", "u already got rated tho",
                    "send me one with ur face AND ur dick in it and ill rate the whole package 😏")
+DISCOUNT_ASK_LINES = ("u already got my discount 😏",
+                      "send me one with ur face AND ur dick in it and if i like the whole package ill give u another {pct}% off")
+HAGGLE_OFFER_LINES = ("{amount} no 😂", "but send me a pic of ur dick, if i like it u get {pct}% off 😏")
+HAGGLE_NO_AMOUNT = "lol no 😂"
+CONTENT_OFFER_LINES = ("u want more? 😏", "send me a pic of ur dick, if i like it u get {pct}% off 😏")
+HAGGLE_TEASE_LINE = "{amount} no 😂 u have to earn a discount"
+HAGGLE_TEASE_NO_AMOUNT = "lol no 😂 u have to earn a discount"
+HAGGLE_EARNED_LINES = ("ok u want that discount? 😏", "send me a pic of ur dick, if i like it u get {pct}% off")
 BOT_OPENER_PCT = 0
 WELCOME_LINE = "Hey bb thanks for the sub, what brought you here?? 😄"
 GIF_LADDER = (0.7, 0.8, 0.9)
 LADDER_MAX = 5
 GIF_ONLY_PCT = 5
+SELL_MIN, SELL_MAX, SELL_PCT, SELL_CAP = 2, 7, 100, 10
 
 LIMITS: dict[str, tuple[float, float]] = {
     "max_turns": (1, 60), "reply_temperature": (0.0, 1.5), "reply_max_chars": (100, 1000),
     "history_tail": (1, 40), "read_wpm": (60, 1000),
     "rate_after_exchanges": (1, 10), "rate_discount_pct": (10, 90), "bot_opener_pct": (0, 100),
-    "gif_only_pct": (0, 100),
+    "gif_only_pct": (0, 100), "early_close_lead": (1, 9), "early_tease_turns": (0, 3),
+    "haggle_tease_pct": (0, 100), "haggle_max_nudges": (1, 5),
+    "sell_min": (1, SELL_CAP), "sell_max": (1, SELL_CAP), "sell_pct": (0, 100),
 }
 VARIANTS_MAX = 8
 TEXT_MAX = 300
 THINK_MAX_S = 60.0
 _INTS = ("max_turns", "reply_max_chars", "history_tail", "read_wpm", "rate_after_exchanges",
-         "rate_discount_pct", "bot_opener_pct", "gif_only_pct")
+         "rate_discount_pct", "bot_opener_pct", "gif_only_pct", "early_close_lead",
+         "early_tease_turns", "haggle_tease_pct", "haggle_max_nudges", "sell_min", "sell_max", "sell_pct")
 _LISTS = ("style_variants", "breather_variants", "bot_opener_lines", "bot_rated_lines")
 _EMPTY_OK = ("bot_rated_lines",)
 _LINES = ("rate_ask_line", "rate_discount_caption", "rate_unclear_line", "welcome_line")
-_SWITCHES = ("pace_on", "gifs_on", "emojis_on", "rate_pic")
+_SWITCHES = ("pace_on", "gifs_on", "emojis_on", "rate_pic", "early_close", "haggle_nudge_on", "sell_on",
+             "personal_caption_on")
 _PCTS = ("gif_pct", "emoji_pct")
 KEYS = ("max_turns", "questions", *_LISTS, "reply_temperature", "reply_max_chars", "history_tail",
         "read_wpm", "think_s", *_SWITCHES, *_PCTS, "rate_after_exchanges", "rate_discount_pct", *_LINES,
-        "bot_opener_pct", "gif_ladder", "gif_only_pct")
+        "bot_opener_pct", "gif_ladder", "gif_only_pct", "early_close_lead", "early_tease_turns", "haggle_tease_pct",
+        "haggle_max_nudges", "sell_min", "sell_max", "sell_pct")
 _LEGACY = ("gif_first_by",)
 DEFAULT_THINK = tuple(wp.THINK_S[k] for k in wp.KINDS)
 
@@ -114,6 +128,17 @@ class Settings:
     bot_opener_lines: tuple[str, ...] = BOT_OPENER_LINES
     bot_rated_lines: tuple[str, ...] = BOT_RATED_LINES
     welcome_line: str = WELCOME_LINE
+    early_close: bool = True
+    early_close_lead: int = 2
+    early_tease_turns: int = 1
+    haggle_tease_pct: int = 50
+    haggle_nudge_on: bool = True
+    haggle_max_nudges: int = 2
+    sell_on: bool = True
+    sell_min: int = SELL_MIN
+    sell_max: int = SELL_MAX
+    sell_pct: int = SELL_PCT
+    personal_caption_on: bool = True
     ask_order: tuple[str, ...] = field(init=False, repr=False, compare=False)
     _lines: dict[str, str] = field(init=False, repr=False, compare=False)
 
@@ -171,6 +196,9 @@ class Settings:
         think = raw.get("think_s")
         if isinstance(think, dict):
             kw["think_s"] = tuple(_think_pair(think.get(k), d) for k, d in zip(wp.KINDS, DEFAULT_THINK))
+        hi = kw.get("sell_max", SELL_MAX)
+        if kw.get("sell_min", SELL_MIN) > hi:
+            kw["sell_min"] = hi
         return cls(**kw)
 
     def to_json(self) -> dict[str, Any]:
@@ -187,7 +215,12 @@ class Settings:
                 "rate_ask_line": self.rate_ask_line, "rate_discount_caption": self.rate_discount_caption,
                 "rate_unclear_line": self.rate_unclear_line,
                 "bot_opener_pct": self.bot_opener_pct, "bot_opener_lines": list(self.bot_opener_lines),
-                "bot_rated_lines": list(self.bot_rated_lines), "welcome_line": self.welcome_line}
+                "bot_rated_lines": list(self.bot_rated_lines), "welcome_line": self.welcome_line,
+                "early_close": self.early_close, "early_close_lead": self.early_close_lead,
+                "early_tease_turns": self.early_tease_turns, "haggle_tease_pct": self.haggle_tease_pct,
+                "haggle_nudge_on": self.haggle_nudge_on, "haggle_max_nudges": self.haggle_max_nudges,
+                "sell_on": self.sell_on, "sell_min": self.sell_min, "sell_max": self.sell_max,
+                "sell_pct": self.sell_pct, "personal_caption_on": self.personal_caption_on}
 
 
 def canonical_steps(steps: dict) -> dict:
@@ -301,6 +334,9 @@ def validate(tuning: Any) -> dict[str, str]:
             errors[k] = f"1 to {TEXT_MAX} characters"
     if "think_s" in tuning:
         errors.update(_think_errors(tuning["think_s"]))
+    lo, hi = tuning.get("sell_min", SELL_MIN), tuning.get("sell_max", SELL_MAX)
+    if "sell_min" not in errors and "sell_max" not in errors and lo > hi:
+        errors["sell_min"] = "must not be above sell_max"
     if "gif_ladder" in tuning and not _ladder_ok(tuning["gif_ladder"]):
         errors["gif_ladder"] = f"needs 1 to {LADDER_MAX} numbers, each 0 to 1"
     return errors

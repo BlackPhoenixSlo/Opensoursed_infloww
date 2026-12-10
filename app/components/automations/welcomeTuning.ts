@@ -1,8 +1,10 @@
 export type NumKey = "max_turns" | "reply_temperature" | "reply_max_chars" | "history_tail" | "read_wpm"
-  | "rate_after_exchanges" | "rate_discount_pct" | "bot_opener_pct" | "gif_only_pct";
+  | "rate_after_exchanges" | "rate_discount_pct" | "bot_opener_pct" | "gif_only_pct"
+  | "early_close_lead" | "early_tease_turns" | "haggle_tease_pct" | "haggle_max_nudges"
+  | "sell_min" | "sell_max" | "sell_pct";
 export type ListKey = "style_variants" | "breather_variants" | "bot_opener_lines" | "bot_rated_lines";
 export type TextKey = "rate_ask_line" | "rate_discount_caption" | "rate_unclear_line" | "welcome_line";
-export type SwitchKey = "gifs_on" | "emojis_on";
+export type SwitchKey = "gifs_on" | "emojis_on" | "early_close" | "haggle_nudge_on" | "sell_on" | "personal_caption_on";
 export type PctKey = "gif_pct" | "emoji_pct";
 export type TuningField =
   NumKey | ListKey | SwitchKey | PctKey | TextKey | "questions" | "pace_on" | "think_s" | "rate_pic" | "gif_ladder";
@@ -35,6 +37,17 @@ export interface TuningJson {
   bot_opener_lines: string[];
   bot_rated_lines: string[];
   welcome_line: string;
+  early_close: boolean;
+  early_close_lead: number;
+  early_tease_turns: number;
+  haggle_tease_pct: number;
+  haggle_nudge_on: boolean;
+  haggle_max_nudges: number;
+  sell_on: boolean;
+  sell_min: number;
+  sell_max: number;
+  sell_pct: number;
+  personal_caption_on: boolean;
 }
 export interface TuningMeta {
   defaults: TuningJson;
@@ -71,6 +84,17 @@ export interface TuningDraft {
   bot_opener_lines: string[];
   bot_rated_lines: string[];
   welcome_line: string;
+  early_close: boolean;
+  early_close_lead: string;
+  early_tease_turns: string;
+  haggle_tease_pct: string;
+  haggle_nudge_on: boolean;
+  haggle_max_nudges: string;
+  sell_on: boolean;
+  sell_min: string;
+  sell_max: string;
+  sell_pct: string;
+  personal_caption_on: boolean;
 }
 
 export type TuningAction =
@@ -92,11 +116,13 @@ export type TuningAction =
   | { type: "q_reset_wording"; key: string; defaults: TuningDraft };
 
 export const NUM_KEYS: NumKey[] = ["max_turns", "reply_temperature", "reply_max_chars", "history_tail", "read_wpm",
-  "rate_after_exchanges", "rate_discount_pct", "bot_opener_pct", "gif_only_pct"];
+  "rate_after_exchanges", "rate_discount_pct", "bot_opener_pct", "gif_only_pct", "early_close_lead",
+  "early_tease_turns", "haggle_tease_pct", "haggle_max_nudges", "sell_min", "sell_max", "sell_pct"];
 export const LIST_KEYS: ListKey[] = ["style_variants", "breather_variants", "bot_opener_lines", "bot_rated_lines"];
 export const EMPTY_OK_LISTS: ListKey[] = ["bot_rated_lines"];
 const minLines = (k: ListKey) => (EMPTY_OK_LISTS.includes(k) ? 0 : 1);
-export const SWITCH_KEYS: SwitchKey[] = ["gifs_on", "emojis_on"];
+export const SWITCH_KEYS: SwitchKey[] = ["gifs_on", "emojis_on", "early_close", "haggle_nudge_on", "sell_on",
+  "personal_caption_on"];
 export const PCT_KEYS: PctKey[] = ["gif_pct", "emoji_pct"];
 export const TEXT_KEYS: TextKey[] = ["rate_ask_line", "rate_discount_caption", "rate_unclear_line", "welcome_line"];
 
@@ -196,6 +222,17 @@ export function draftOf(stored: unknown, meta: TuningMeta, legacyHistoryTail?: u
     bot_opener_lines: [...(strings(t.bot_opener_lines) ?? d.bot_opener_lines)],
     bot_rated_lines: [...(stringsOrEmpty(t.bot_rated_lines) ?? d.bot_rated_lines)],
     welcome_line: text(t.welcome_line, d.welcome_line),
+    early_close: bool(t.early_close, d.early_close),
+    early_close_lead: String(num(t.early_close_lead, d.early_close_lead)),
+    early_tease_turns: String(num(t.early_tease_turns, d.early_tease_turns)),
+    haggle_tease_pct: String(num(t.haggle_tease_pct, d.haggle_tease_pct)),
+    haggle_nudge_on: bool(t.haggle_nudge_on, d.haggle_nudge_on),
+    haggle_max_nudges: String(num(t.haggle_max_nudges, d.haggle_max_nudges)),
+    sell_on: bool(t.sell_on, d.sell_on),
+    sell_min: String(num(t.sell_min, d.sell_min)),
+    sell_max: String(num(t.sell_max, d.sell_max)),
+    sell_pct: String(num(t.sell_pct, d.sell_pct)),
+    personal_caption_on: bool(t.personal_caption_on, d.personal_caption_on),
   };
 }
 
@@ -288,6 +325,10 @@ const LABELS: Record<TuningField, string> = {
   rate_ask_line: "Ask line", rate_discount_caption: "Discount caption", rate_unclear_line: "Clearer-pic line",
   bot_opener_pct: "Bot opener %", bot_opener_lines: "Bot opener lines",
   bot_rated_lines: "Rated-fan bot lines", welcome_line: "Welcome message",
+  early_close: "Early close", early_close_lead: "Window opens", early_tease_turns: "Tease turns",
+  haggle_tease_pct: "Tease first %", haggle_nudge_on: "Nudges", haggle_max_nudges: "Max nudges",
+  sell_on: "Sell bubbles", sell_min: "Bubbles min", sell_max: "Bubbles max", sell_pct: "Sell bubbles %",
+  personal_caption_on: "Personal caption",
 };
 
 export function tuningErrors(d: TuningDraft, meta: TuningMeta): Partial<Record<TuningField, string>> {
@@ -312,6 +353,9 @@ export function tuningErrors(d: TuningDraft, meta: TuningMeta): Partial<Record<T
   }
   for (const k of PCT_KEYS) {
     if (d[k].trim() !== "" && !ranged(d[k], [0, 100], true)) out[k] = `${LABELS[k]}: empty or a whole number 0 to 100.`;
+  }
+  if (!out.sell_min && !out.sell_max && Number(d.sell_min) > Number(d.sell_max)) {
+    out.sell_min = `${LABELS.sell_min}: not above ${LABELS.sell_max}.`;
   }
   if (!parseLadder(d.gif_ladder, meta.limits.ladder_max)) {
     out.gif_ladder = `${LABELS.gif_ladder}: 1 to ${meta.limits.ladder_max} numbers from 0 to 1, comma separated.`;

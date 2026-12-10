@@ -6,7 +6,7 @@ export interface LazyModule<T> {
   readonly current: T | undefined;
 }
 
-// Not next/dynamic: React.lazy suspends on first render and holds the fallback ~300 ms (measured). An on-demand load failure is left unhandled so the root layout's stale-chunk script reloads the page; background preloads go through preloadQuietly so a miss never reloads mid-typing.
+// Not next/dynamic: React.lazy suspends on first render and holds the fallback ~300 ms (measured). An on-demand load failure is left unhandled so the root layout's stale-chunk script may reload the page, even mid-typing; background preloads go through preloadQuietly so their miss never does.
 export function lazyModule<T>(load: () => Promise<T>): LazyModule<T> {
   let mod: T | undefined;
   let pending: Promise<T> | undefined;
@@ -23,7 +23,7 @@ export function lazyModule<T>(load: () => Promise<T>): LazyModule<T> {
   };
 }
 
-export function preloadQuietly<T>(m: LazyModule<T>): void {
+export function preloadQuietly<T>(m: Pick<LazyModule<T>, "preload">): void {
   m.preload().catch(() => {});
 }
 
@@ -48,7 +48,11 @@ export function useLazyModuleState<T>(m: LazyModule<T>, want = true): LazyModule
   const [{ failed }, dispatch] = useReducer(loadReducer, { tick: 0, failed: false });
   const mod = m.current;
   useEffect(() => {
-    if (!want || mod !== undefined || failed) return;
+    if (!want) {
+      if (failed) dispatch("retry");
+      return;
+    }
+    if (mod !== undefined || failed) return;
     void m.preload().then(
       () => dispatch("landed"),
       (e: unknown) => { dispatch("failed"); throw e; },

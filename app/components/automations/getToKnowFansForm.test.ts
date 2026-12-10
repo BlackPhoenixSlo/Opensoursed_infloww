@@ -15,9 +15,12 @@ const TUNING_DEFAULTS: TuningJson = {
   pace_on: true, read_wpm: 200, think_s: { simple: [0.2, 1], standard: [1, 3], complex: [3, 10], sensitive: [10, 30] },
   gifs_on: true, gif_pct: null, emojis_on: true, emoji_pct: null,
   rate_pic: true, rate_after_exchanges: 2, rate_discount_pct: 60, rate_ask_line: "send a pic", rate_discount_caption: "{pct}% off", rate_unclear_line: "clearer pls", bot_opener_pct: 50, gif_ladder: [0.7, 0.8, 0.9], gif_only_pct: 5, bot_opener_lines: ["im a bot", "rate it"], bot_rated_lines: ["rated already", "face too"], welcome_line: "hey bb",
+  early_close: true, early_close_lead: 2, early_tease_turns: 1,
+  haggle_tease_pct: 50, haggle_nudge_on: true, haggle_max_nudges: 2,
+  sell_on: true, sell_min: 2, sell_max: 7, sell_pct: 100, personal_caption_on: true,
 };
 const LIMITS = { max_turns: [1, 60], reply_temperature: [0, 1.5], reply_max_chars: [100, 1000], history_tail: [1, 40],
-  read_wpm: [60, 1000], rate_after_exchanges: [1, 10], rate_discount_pct: [10, 90], bot_opener_pct: [0, 100], gif_only_pct: [0, 100], variants_max: 8, text_max: 300, think_max: 60, ladder_max: 5, kinds: ["simple", "standard", "complex", "sensitive"] };
+  read_wpm: [60, 1000], rate_after_exchanges: [1, 10], rate_discount_pct: [10, 90], bot_opener_pct: [0, 100], gif_only_pct: [0, 100], early_close_lead: [1, 9], early_tease_turns: [0, 3], haggle_tease_pct: [0, 100], haggle_max_nudges: [1, 5], sell_min: [1, 10], sell_max: [1, 10], sell_pct: [0, 100], variants_max: 8, text_max: 300, think_max: 60, ladder_max: 5, kinds: ["simple", "standard", "complex", "sensitive"] };
 
 const META: AutomationKind = {
   kind: "welcome_chatter_for_info", label: "Get to know fans", recurring: true, summary: "", cadence_default_s: 60,
@@ -31,23 +34,30 @@ const META: AutomationKind = {
 const LIM = limitsOf(META);
 const TM = tuningMetaOf({ default: TUNING_DEFAULTS, limits: LIMITS })!;
 const T0 = defaultDraft(TM);
-const BUNDLE_DEFAULTS = { offers: [], prices: "95, 145", photos: "25", videos: "7" };
-const BUNDLE_PAYLOAD = { closing_prices: [95, 145], bundle_photos: 25, bundle_videos: 7 };
+const BUNDLE_DEFAULTS = { offers: [], allFolders: false, prices: "95, 145", photos: "25", videos: "7" };
+const BUNDLE_PAYLOAD = { closing_prices: [95, 145], bundle_photos: 25, bundle_videos: 7, closing_all_folders: false };
 
 describe("initState", () => {
   it.each<[string, Record<string, unknown> | undefined, GtkfDraft]>([
-    ["no rule yet: the catalog defaults", undefined,
-      { cutoff: "10", media: [], caption: "one more for you", price: "10", ...BUNDLE_DEFAULTS, tuning: T0 }],
-    ["empty payload: the catalog defaults", {},
+    ["no rule yet: the catalog defaults, All folders on", undefined,
+      { cutoff: "10", media: [], caption: "one more for you", price: "10", ...BUNDLE_DEFAULTS, allFolders: true, tuning: T0 }],
+    ["saved rule without the key: All folders off", {},
       { cutoff: "10", media: [], caption: "one more for you", price: "10", ...BUNDLE_DEFAULTS, tuning: T0 }],
     ["stored payload", { max_fan_messages: 7, closing_ppv_media_ids: [5, "6"], closing_ppv_text: "hi",
       closing_ppv_price_cents: 1250 },
     { cutoff: "7", media: [{ id: 5, type: "photo" }, { id: 6, type: "photo" }] as GtkfDraft["media"], caption: "hi",
       price: "12.5", ...BUNDLE_DEFAULTS, tuning: T0 }],
-    ["stored bundle settings + a legacy one-folder offer", { closing_prices: [], bundle_photos: 0, bundle_videos: 3,
-      closing_offers: [{ label: "feet", ref: "vf:7", caption: "" }] },
-    { cutoff: "10", media: [], caption: "one more for you", price: "10", offers: [{ label: "feet", refs: ["vf:7"], caption: "" }],
+    ["stored bundle settings + a legacy one-folder offer with a caption", { closing_prices: [], bundle_photos: 0,
+      bundle_videos: 3, closing_offers: [{ label: "feet", ref: "vf:7", caption: "old" }] },
+    { cutoff: "10", media: [], caption: "one more for you", price: "10",
+      offers: [{ label: "feet", refs: ["vf:7"], explicit: false }], allFolders: false,
       prices: "", photos: "0", videos: "3", tuning: T0 }],
+    ["stored All folders + an explicit multi-folder offer", { closing_all_folders: true,
+      closing_offers: [{ label: "spicy", refs: ["vf:7", "of:9"], explicit: true }] },
+    { cutoff: "10", media: [], caption: "one more for you", price: "10", ...BUNDLE_DEFAULTS,
+      offers: [{ label: "spicy", refs: ["vf:7", "of:9"], explicit: true }], allFolders: true, tuning: T0 }],
+    ["closing_all_folders not exactly true: off", { closing_all_folders: "yes" },
+      { cutoff: "10", media: [], caption: "one more for you", price: "10", ...BUNDLE_DEFAULTS, tuning: T0 }],
   ])("%s", (_name, p, want) => {
     expect(initState(p, META)).toEqual({ draft: want, sent: null });
   });
@@ -60,12 +70,16 @@ describe("buildPayload: the rule's payload with only the page's fields set", () 
     expect(buildPayload(initState(p, META).draft, p, TM)).toEqual({ ...p, ...BUNDLE_PAYLOAD });
   });
   it("sends the typed values (cents)", () => {
-    const d: GtkfDraft = { cutoff: "12", media: [], caption: "c", price: "4.99", offers: [], prices: "", photos: "30",
-      videos: "0", tuning: T0 };
-    expect(buildPayload(d, { keep: 1 }, TM)).toEqual({
+    const d: GtkfDraft = { cutoff: "12", media: [], caption: "c", price: "4.99", offers: [], allFolders: true, prices: "",
+      photos: "30", videos: "0", tuning: T0 };
+    expect(buildPayload(d, { keep: 1, closing_all_folders: false }, TM)).toEqual({
       keep: 1, max_fan_messages: 12, closing_ppv_media_ids: [], closing_ppv_text: "c", closing_ppv_price_cents: 499,
-      closing_prices: [], bundle_photos: 30, bundle_videos: 0,
+      closing_prices: [], bundle_photos: 30, bundle_videos: 0, closing_all_folders: true,
     });
+  });
+  it("an untouched draft still writes the small-offer price, so a save counts as a configured close", () => {
+    expect(buildPayload(initState(undefined, META).draft, { closing_all_folders: true }, TM)).toMatchObject({
+      closing_ppv_price_cents: 1000, closing_all_folders: true });
   });
 });
 
@@ -116,6 +130,10 @@ describe("ruleSave: PATCH the rule, or with none yet a create that stays OFF", (
     ...BUNDLE_DEFAULTS, tuning: T0 };
   const fields = { max_fan_messages: 9, closing_ppv_media_ids: [4], closing_ppv_text: "c", closing_ppv_price_cents: 700,
     ...BUNDLE_PAYLOAD };
+  it("save-first create from a page with no rule writes All folders on", () => {
+    const s = ruleSave(initState(undefined, META).draft, null, META, "a1");
+    expect("create" in s && s.create.payload?.closing_all_folders).toBe(true);
+  });
   const rule = (on: boolean) => ({ id: 3, is_enabled: on, payload: { limit: 5 } }) as unknown as AutomationRule;
   it.each<[string, AutomationRule | null, RuleSave]>([
     ["no rule: parked create, the switch's name and cadence", null, { create: {
@@ -175,34 +193,67 @@ describe("no tuning knob (older backend): page fields only, payload untouched", 
   });
 });
 
-describe("closing offers + price arms", () => {
-  const FEET: OfferDraft = { label: "feet", refs: ["vf:7"], caption: "for u" };
-  const base = initState({}, META);
-  const run = (actions: GtkfAction[]) => actions.reduce(gtkfReducer, base).draft;
-  const add: GtkfAction = { type: "offer_add" };
-  const set = (i: number, k: "label" | "caption", v: string): GtkfAction => ({ type: "offer_set", i, k, v });
-  const addRef = (i: number, ref: string): GtkfAction => ({ type: "offer_ref_add", i, ref });
-  const blank: OfferDraft = { label: "", refs: [], caption: "" };
+describe("closing folder chips + All folders + price arms", () => {
+  const FEET: OfferDraft = { label: "feet", refs: ["vf:7"], explicit: false };
+  const base = initState(undefined, META);
+  const run = (actions: GtkfAction[], from = base) => actions.reduce(gtkfReducer, from).draft;
+  const add = (ref: string, label: string): GtkfAction => ({ type: "offer_add", ref, label });
+  const chip = (ref: string, label: string, explicit = false): OfferDraft => ({ label, refs: [ref], explicit });
 
   it.each<[string, GtkfAction[], OfferDraft[]]>([
-    ["add makes a blank row", [add], [blank]],
-    ["set edits only that row's field", [add, add, set(1, "label", "ass"), addRef(1, "of:9")],
-      [blank, { label: "ass", refs: ["of:9"], caption: "" }]],
-    ["folders add in order, once each", [add, addRef(0, "vf:7"), addRef(0, "of:9"), addRef(0, "vf:7")],
-      [{ ...blank, refs: ["vf:7", "of:9"] }]],
-    ["a folder comes off", [add, addRef(0, "vf:7"), addRef(0, "of:9"), { type: "offer_ref_del", i: 0, ref: "vf:7" }],
-      [{ ...blank, refs: ["of:9"] }]],
-    ["folders stop at the cap", [add, ...Array.from({ length: FOLDERS_MAX + 1 }, (_, n) => addRef(0, `vf:${n + 1}`))],
-      [{ ...blank, refs: Array.from({ length: FOLDERS_MAX }, (_, n) => `vf:${n + 1}`) }]],
-    ["delete drops the row", [add, set(0, "label", "a"), add, set(1, "label", "b"), { type: "offer_del", i: 0 }],
-      [{ ...blank, label: "b" }]],
-    ["add stops at the cap", Array(OFFERS_MAX + 2).fill(add), Array(OFFERS_MAX).fill(blank)],
+    ["add a chip: label = folder name, one ref, not explicit", [add("vf:7", "Feet")], [chip("vf:7", "Feet")]],
+    ["chips add in order", [add("vf:7", "Feet"), add("of:9", "Ass")], [chip("vf:7", "Feet"), chip("of:9", "Ass")]],
+    ["the same folder adds once", [add("vf:7", "Feet"), add("vf:7", "Feet")], [chip("vf:7", "Feet")]],
+    ["a long folder name is cut to the label cap", [add("vf:7", ` ${"x".repeat(50)} `)], [chip("vf:7", "x".repeat(40))]],
+    ["a nameless folder takes its ref", [add("of:9", " ")], [chip("of:9", "of:9")]],
+    ["toggle exclusive nudity on one chip", [add("vf:7", "Feet"), add("of:9", "Ass"), { type: "offer_explicit", i: 1, v: true }],
+      [chip("vf:7", "Feet"), chip("of:9", "Ass", true)]],
+    ["toggle it back off", [add("vf:7", "Feet"), { type: "offer_explicit", i: 0, v: true }, { type: "offer_explicit", i: 0, v: false }],
+      [chip("vf:7", "Feet")]],
+    ["remove a chip", [add("vf:7", "Feet"), add("of:9", "Ass"), { type: "offer_del", i: 0 }], [chip("of:9", "Ass")]],
+    ["same name merges into one chip", [add("vf:7", "Feet"), add("of:88", " feet ")],
+      [{ label: "Feet", refs: ["vf:7", "of:88"], explicit: false }]],
+    ["a merge into an explicit chip turns its exclusive nudity off",
+      [add("vf:7", "Feet"), { type: "offer_explicit", i: 0, v: true }, add("of:88", "feet")],
+      [{ label: "Feet", refs: ["vf:7", "of:88"], explicit: false }]],
+    ["a merged chip stops at the folder cap", Array.from({ length: FOLDERS_MAX + 1 }, (_, n) => add(`vf:${n + 1}`, "Feet")),
+      [{ label: "Feet", refs: Array.from({ length: FOLDERS_MAX }, (_, n) => `vf:${n + 1}`), explicit: false }]],
+    ["chips stop at the cap", Array.from({ length: OFFERS_MAX + 2 }, (_, n) => add(`vf:${n + 1}`, `F${n}`)),
+      Array.from({ length: OFFERS_MAX }, (_, n) => chip(`vf:${n + 1}`, `F${n}`))],
   ])("reducer: %s", (_name, actions, want) => {
     expect(run(actions).offers).toEqual(want);
   });
 
-  it("an offer edit marks the page unsaved", () => {
-    expect(unsaved([{ type: "saved" } as GtkfAction, add].reduce(gtkfReducer, base))).toBe(true);
+  it("a stored multi-folder offer is one chip: its folder is not added again and its refs round trip", () => {
+    const p = { closing_offers: [{ label: "mix", refs: ["vf:7", "of:9"], explicit: true }] };
+    const d = run([add("of:9", "Ass"), { type: "offer_explicit", i: 0, v: false }], initState(p, META));
+    expect(d.offers).toEqual([{ label: "mix", refs: ["vf:7", "of:9"], explicit: false }]);
+  });
+
+  it.each<[string, Record<string, unknown> | undefined, GtkfAction[], boolean]>([
+    ["new page starts on", undefined, [], true],
+    ["saved rule starts off", {}, [], false],
+    ["all_set on", {}, [{ type: "all_set", v: true }], true],
+    ["all_set off", undefined, [{ type: "all_set", v: false }], false],
+  ])("All folders: %s", (_name, p, actions, want) => {
+    expect(run(actions, initState(p, META)).allFolders).toBe(want);
+  });
+
+  it("legacy Remove clears the hand-picked set and the payload saves it empty", () => {
+    const p = { closing_ppv_media_ids: Array.from({ length: 24 }, (_, n) => n + 1) };
+    const s0 = initState(p, META);
+    expect(s0.draft.media).toHaveLength(24);
+    const d = run([{ type: "field", k: "media", v: [] }], s0);
+    expect(buildPayload(d, p, TM).closing_ppv_media_ids).toEqual([]);
+  });
+
+  it.each<[string, GtkfAction]>([
+    ["a chip", add("of:9", "Ass")],
+    ["exclusive nudity", { type: "offer_explicit", i: 0, v: true }],
+    ["All folders", { type: "all_set", v: false }],
+  ])("%s edit marks the page unsaved", (_name, a) => {
+    const s = initState({ closing_offers: [FEET] }, META);
+    expect(unsaved([{ type: "saved" } as GtkfAction, a].reduce(gtkfReducer, s))).toBe(true);
   });
 
   it.each<[string, string, number[] | null]>([
@@ -223,31 +274,31 @@ describe("closing offers + price arms", () => {
   it.each<[string, Partial<GtkfDraft>, string | null]>([
     ["valid", {}, null],
     ["bad prices", { prices: "95, 2" }, "Price arms: up to 4 different whole-dollar prices, $3 to $200."],
-    ["blank label", { offers: [{ ...FEET, label: " " }] }, "Offer 1: a label, 1 to 40 characters."],
-    ["no folder", { offers: [{ ...FEET, refs: [] }] }, "Offer 1: pick a folder."],
+    ["blank stored label", { offers: [{ ...FEET, label: " " }] }, "Offer 1: a label, 1 to 40 characters."],
     ["a bad folder ref", { offers: [{ ...FEET, refs: ["vf:7", "x"] }] }, "Offer 1: pick a folder."],
-    ["too many folders", { offers: [{ ...FEET, refs: Array.from({ length: 7 }, (_, n) => `vf:${n + 1}`) }] },
+    ["too many folders", { offers: [{ ...FEET, refs: Array.from({ length: FOLDERS_MAX + 1 }, (_, n) => `vf:${n + 1}`) }] },
       "Offer 1: at most 6 folders."],
-    ["long caption", { offers: [{ ...FEET, caption: "x".repeat(501) }] }, "Offer 1: caption at most 500 characters."],
-    ["same label", { offers: [FEET, { ...FEET, label: "Feet ", refs: ["of:2"] }] }, "Offers: labels must be different."],
+    ["two folders with the same name", { offers: [FEET, { ...FEET, label: "Feet ", refs: ["of:2"] }] },
+      "Offers: labels must be different."],
   ])("invalidReason: %s", (_name, patch, want) => {
     expect(invalidReason({ ...ok, ...patch }, LIM)).toBe(want);
   });
 
-  it("payload carries offers + prices; cleared offers drop, cleared prices save as [] (single price)", () => {
-    const stored = { keep: 1, closing_offers: [{ label: "old", ref: "vf:1", caption: "" }], closing_prices: [50] };
-    expect(buildPayload({ ...ok, offers: [{ ...FEET, label: " feet " }] }, stored, TM)).toMatchObject({
-      keep: 1, closing_offers: [FEET], closing_prices: [95, 145] });
+  it("payload: offers carry label, refs, explicit (captions dropped); cleared offers drop; cleared prices save []", () => {
+    const stored = { keep: 1, closing_offers: [{ label: "old", ref: "vf:1", caption: "x" }], closing_prices: [50] };
+    const d = { ...ok, offers: [{ ...FEET, label: " feet " }, chip("of:9", "Ass", true)] };
+    expect(buildPayload(d, stored, TM)).toMatchObject({
+      keep: 1, closing_offers: [FEET, chip("of:9", "Ass", true)], closing_prices: [95, 145], closing_all_folders: true });
     const cleared = buildPayload({ ...ok, offers: [], prices: "" }, stored, TM);
     expect(cleared).not.toHaveProperty("closing_offers");
     expect(cleared.closing_prices).toEqual([]);
   });
 
-  it("stored offers + prices round trip", () => {
-    const p = { closing_offers: [FEET], closing_prices: [95, 145], max_fan_messages: 10, closing_ppv_media_ids: [],
-      closing_ppv_text: "one more for you", closing_ppv_price_cents: 1000, bundle_photos: 20, bundle_videos: 5 };
+  it("stored offers + prices + All folders round trip", () => {
+    const p = { closing_offers: [FEET, { label: "mix", refs: ["vf:2", "of:3"], explicit: true }], closing_prices: [95, 145],
+      max_fan_messages: 10, closing_ppv_media_ids: [], closing_ppv_text: "one more for you", closing_ppv_price_cents: 1000,
+      bundle_photos: 20, bundle_videos: 5, closing_all_folders: true };
     const s0 = initState(p, META);
-    expect(s0.draft.offers).toEqual([FEET]);
     expect(s0.draft.prices).toBe("95, 145");
     expect(buildPayload(s0.draft, p, TM)).toEqual(p);
   });

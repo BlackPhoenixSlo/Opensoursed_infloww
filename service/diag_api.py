@@ -341,8 +341,7 @@ class _PerfLogIngestBody(BaseModel):
 async def admin_perflog_ingest(request: Request, body: _PerfLogIngestBody = Body(...)) -> Any:
     """Persist a batch of client-side perf events, meta cut to the
     `perf_kinds.json` allowlist (unregistered kind: row kept, meta `{}`); an event whose ids or names are not the shapes
-    app/lib/perfLog.ts builds is dropped. A failed write answers 503. Sent via
-    `fetch(..., referrerPolicy: "no-referrer")` (keepalive when the chunk fits the 64 KiB budget); 429/5xx re-queues, other 4xx drops.
+    app/lib/perfLog.ts builds is dropped. A failed write answers 503.
 
     Rows carry the session's own employee (`owned_attribution`), the signed-in
     chatter's id (NULL for owner sessions) and, per event, `meta.accountId` when
@@ -350,7 +349,7 @@ async def admin_perflog_ingest(request: Request, body: _PerfLogIngestBody = Body
     `actor` is who was signed in when the events were emitted (`user:<id>`/`chatter:<id>`): a batch whose
     actor is not the session's is dropped, so a sign-in change before the flush never files it under the
     next chatter; no actor (old client, identity not yet known) takes the session's chatter."""
-    from chatters import current_actor
+    from chatters import current_actor, owned_account
     from db.engine import get_session
     from db.models import PerfEventRow
 
@@ -375,9 +374,8 @@ async def admin_perflog_ingest(request: Request, body: _PerfLogIngestBody = Body
                 if not (_PERFLOG_TAB_ID.fullmatch(tab_id) and (e.opId == tab_id or _PERFLOG_OP_ID.fullmatch(e.opId))
                         and _PERFLOG_KIND.fullmatch(e.kind) and e.phase in _PERFLOG_PHASES):
                     continue
-                event_account = e.meta.get("accountId") if isinstance(e.meta, dict) else None
-                if not (isinstance(event_account, str) and event_account in visible):
-                    event_account = account_id
+                raw_account = e.meta.get("accountId") if isinstance(e.meta, dict) else None
+                event_account = owned_account(actor, raw_account if isinstance(raw_account, str) else None) or account_id
                 inserted += 1
                 s.add(PerfEventRow(
                     tab_id=tab_id,
@@ -389,8 +387,7 @@ async def admin_perflog_ingest(request: Request, body: _PerfLogIngestBody = Body
                     employee_id=employee_id,
                     chatter_id=chatter_id,
                     account_id=event_account[:64] if event_account else None,
-                    meta_json=perflog_meta_json(e.kind, e.meta or {}, visible)
-                    if e.meta is not None or e.kind not in _PERF_KINDS["kinds"] else None,
+                    meta_json=perflog_meta_json(e.kind, e.meta, visible) if e.meta is not None else None,
                 ))
             await s.commit()
         return {"ok": True, "inserted": inserted}

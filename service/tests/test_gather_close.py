@@ -6,6 +6,7 @@ import _harness
 _harness.bootstrap()
 
 import json  # noqa: E402
+from unittest.mock import patch  # noqa: E402
 
 from sqlalchemy import select  # noqa: E402
 
@@ -15,14 +16,19 @@ import automation_rules_api as rules_api  # noqa: E402
 import automations.welcome_chatter_for_info as wc  # noqa: E402
 from automation_executor import run_once  # noqa: E402
 from automations._common import content_payer_fans  # noqa: E402
+from automations import wcfi_sell  # noqa: E402
 from db.engine import get_session  # noqa: E402
 from db.models import (  # noqa: E402
     AutomationRule, ContentOffer, Fan, Message, SkipList, VaultSend,
 )
+from automations import wcfi_caption  # noqa: E402
 from _gc_fixtures import (  # noqa: E402
     _FOLDER, _T0, _add_msgs, _patch_llm, _seed_account,
     _seed_fan, _seed_photos, _seed_tx, _use_fake,
 )
+
+patch.object(wcfi_sell, "plan", lambda t, ppv: wcfi_sell.SellPlan(wcfi_sell.OFF)).start()
+patch.object(wcfi_caption, "facts_head", lambda f, fan_id: None).start()
 
 
 

@@ -1,7 +1,7 @@
 import { type PicFields, type PicRatingView, probsLine } from "@/lib/picRating";
 
 export type Dir = "in" | "out";
-export interface Bubble { dir: Dir; text: string; gif?: string; tag?: string; photo?: string; ppv?: ClosingPpv }
+export interface Bubble { dir: Dir; text: string; gif?: string; tag?: string; photo?: string; ppv?: ClosingPpv; sell?: true }
 export type Part = string | { gif: string; tag: string };
 export type GifMode = "skip" | "held" | "force" | "force_solo";
 export interface GifMeta { mode: GifMode; why: string; tag: string | null; delay_s?: number | null }
@@ -9,10 +9,12 @@ export interface ClosingPpv {
   text: string; price_cents: number; media_ids: number[]; offer?: string | null; why?: string;
   bundle?: { photos: number; videos: number } | null;
 }
+export interface SellView { arm: "sell" | "control" | "off"; n: number; parts: string[]; typing_s: number[] }
 export type FanState = Record<string, unknown>;
 export type Facts = Record<string, string | boolean>;
-export type EndReason = "gathered" | "cutoff" | "bought" | "rated" | "rerated" | "no_pic" | "flagged" | "graduated";
-export type RateStep = "chat" | "ask" | "rate" | "reask" | "graduate" | "finish";
+export type EndReason = "gathered" | "cutoff" | "bought" | "rated" | "rerated" | "no_pic" | "flagged" | "graduated" | "early_ask";
+export type RateStep = "chat" | "ask" | "offer" | "tease" | "nudge" | "rate" | "reask" | "rated" | "graduate" | "finish";
+export type DiscountPpv = ClosingPpv & { pct: number };
 interface PicSeen {
   bucket: string | null; desc: string | null; score?: number | null; fields?: PicFields | null;
   probs?: Record<string, number> | null;
@@ -20,7 +22,11 @@ interface PicSeen {
 }
 export interface RateView extends PicSeen {
   step: RateStep; turns: number; after: number; asked: boolean;
-  discount_ppv?: (ClosingPpv & { pct: number }) | null;
+  trigger?: "haggle" | "content" | null;
+  arm?: "offer" | "tease" | null;
+  nudges?: number;
+  nudge_cap?: number;
+  discount_ppv?: DiscountPpv | null;
 }
 
 export interface PaceJson {
@@ -41,9 +47,13 @@ export interface BotView extends PicSeen {
   step: "opener" | "rate" | "rated" | "rerated" | "reask" | "blocked" | "no_keys" | "rated_ask" | "face_reask"
     | "face_only" | "flagged";
   kind?: "package" | "dick" | "face" | null;
+  discount_ppv?: DiscountPpv | null;
 }
+export interface EarlyView { step: "tease" | "close"; asked_n: number }
 interface TurnCommon {
   typing_s: number[]; fan_state: FanState; facts: Facts; nickname?: string; fan_msg_n: number; cutoff: number; rate?: RateView | null; bot?: BotView | null;
+  early?: EarlyView | null;
+  sell?: SellView | null;
 }
 export type TurnResponse =
   | (TurnCommon & { done: false; parts: Part[]; turn?: TurnMeta; closing_ppv?: ClosingPpv | null })
@@ -76,11 +86,13 @@ export interface WelcomeTestState {
   inFlight: boolean;
   error: string | null;
   ended: { reason: EndReason; ppv: ClosingPpv | null } | null;
+  sell: SellView | null;
   rate: RateView | null;
   photo: string | null;
   turnPhoto: string | null;
   buying: boolean;
   bot: BotView | null;
+  early: EarlyView | null;
   ratingJson: Record<string, unknown> | null;
   welcome: string | null;
   picking: number;
@@ -104,11 +116,14 @@ export const FAN_NAME_MAX = 60;
 
 export const initWelcomeTest = (): WelcomeTestState => ({
   chatId: null, seq: 0, messages: [], fanState: {}, facts: {}, fanName: "JerkKing6767", nickname: "", turns: {}, fanMsgN: 0, cutoff: null, text: "",
-  inFlight: false, error: null, ended: null, rate: null, photo: null, turnPhoto: null, buying: false,
-  bot: null, ratingJson: null, welcome: null, picking: 0,
+  inFlight: false, error: null, ended: null, sell: null, rate: null, photo: null, turnPhoto: null, buying: false,
+  bot: null, early: null, ratingJson: null, welcome: null, picking: 0,
 });
 
-export const inRateStep = (s: WelcomeTestState): boolean => s.fanState.rate != null;
+const discountsOf = (s: WelcomeTestState): number =>
+  (s.fanState.rate as { discounts?: number } | null | undefined)?.discounts ?? 0;
+
+export const inRateStep = (s: WelcomeTestState): boolean => s.fanState.rate != null && discountsOf(s) === 0;
 
 export const botWaiting = (s: WelcomeTestState): boolean => {
   const b = s.fanState.bot as { rated?: boolean } | null | undefined;
@@ -170,17 +185,19 @@ export function welcomeTestReducer(s: WelcomeTestState, a: WelcomeTestAction): W
       const r = a.result;
       const base = {
         ...s, inFlight: false, turnPhoto: null, buying: false, fanState: r.fan_state, facts: r.facts, nickname: r.nickname ?? s.nickname, fanMsgN: r.fan_msg_n,
-        cutoff: r.cutoff, rate: r.rate ?? s.rate, bot: r.bot ?? null,
-        ratingJson: r.rate?.json ?? r.bot?.json ?? s.ratingJson,
+        cutoff: r.cutoff, rate: r.rate ?? s.rate, bot: r.bot ?? null, early: r.early ?? s.early,
+        sell: r.sell === undefined ? s.sell : r.sell, ratingJson: r.rate?.json ?? r.bot?.json ?? s.ratingJson,
       };
       const out = (r.parts ?? []).map(bubbleOf);
+      const disc = r.rate?.discount_ppv ?? r.bot?.discount_ppv;
+      const extra = disc ? [{ dir: "out" as const, text: disc.text, ppv: disc }] : [];
+      const ppv = r.closing_ppv
+        ? [{ dir: "out" as const, text: r.closing_ppv.text, ppv: r.closing_ppv },
+          ...(r.sell?.parts ?? []).map((text) => ({ dir: "out" as const, text, sell: true as const }))] : [];
       if (r.done) {
-        const disc = r.rate?.discount_ppv;
-        const extra = disc ? [{ dir: "out" as const, text: disc.text, ppv: disc }] : [];
-        return { ...base, messages: [...s.messages, ...out, ...extra], ended: { reason: r.reason, ppv: r.closing_ppv } };
+        return { ...base, messages: [...s.messages, ...out, ...extra, ...ppv], ended: { reason: r.reason, ppv: r.closing_ppv } };
       }
-      const ppv = r.closing_ppv ? [{ dir: "out" as const, text: r.closing_ppv.text, ppv: r.closing_ppv }] : [];
-      const messages = [...s.messages, ...ppv, ...out];
+      const messages = [...s.messages, ...ppv, ...out, ...extra];
       const turns = r.turn && out.length ? { ...s.turns, [messages.length - 1]: r.turn } : s.turns;
       return { ...base, turns, messages };
     }
@@ -250,6 +267,7 @@ export function botLine(s: WelcomeTestState): string | null {
   const b = s.bot;
   if (!b) return botWaiting(s) ? "Bot opener: waiting for a pic" : null;
   const parts = [`Bot opener: ${BOT_STEP[b.step]}`];
+  if (b.discount_ppv) parts.push(`2nd discount PPV sent ($${b.discount_ppv.price_cents / 100}, ${b.discount_ppv.pct}% off)`);
   if (b.bucket) parts.push(`Jev: ${b.bucket}`, ...odds(b));
   else if (b.step === "rate") parts.push("Jev: no answer");
   if (b.kind) parts.push(`photo: ${b.kind}`);
@@ -257,21 +275,43 @@ export function botLine(s: WelcomeTestState): string | null {
   return parts.join(" · ");
 }
 
+export function earlyLine(s: WelcomeTestState): string | null {
+  const e = s.early;
+  if (!e) return null;
+  const line = `early close: asked for pic at ${e.asked_n}`;
+  return e.step === "tease" ? `${line} · teasing, closing PPV next` : line;
+}
+
 const STEP_LABEL: Record<RateStep, string> = {
-  chat: "chatting", ask: "asked for a pic", rate: "rating his pic", reask: "asked for a clearer pic",
+  chat: "chatting", ask: "asked for a pic", offer: "offered a discount for his pic",
+  tease: "teased, discount offer next", nudge: "nudged him for his pic", rate: "rating his pic", reask: "asked for a clearer pic",
+  rated: "rated, discount PPV sent — graduated, only a bot or cheaper-price ask gets a reply",
   graduate: "graduating", finish: "finishing",
 };
+
+const TRIGGER_LABEL: Record<NonNullable<RateView["trigger"]>, string> = { haggle: "discount ask", content: "content ask" };
 
 export function rateLine(s: WelcomeTestState): string | null {
   const r = s.rate;
   if (!r) return null;
-  const parts = [`Rate step: ${r.asked && r.step === "chat" ? "asked, waiting for a pic" : STEP_LABEL[r.step]}`,
-    `his turns ${r.turns}/${r.after} ${r.asked ? "since the ask" : "since the PPV, no buy"}`];
+  const step = r.asked && r.step === "chat" ? "asked, waiting for a pic" : STEP_LABEL[r.step];
+  const parts = [`Rate step: ${step}`];
+  if (r.trigger) parts.push(`${TRIGGER_LABEL[r.trigger]} → rate offer`);
+  if (r.arm) parts.push(`arm ${r.arm}`);
+  if (r.nudge_cap) parts.push(`nudge ${r.nudges ?? 0}/${r.nudge_cap}`);
+  parts.push(`his turns ${r.turns}/${r.after} ${r.asked ? "since the ask" : "since the PPV, no buy"}`);
   if (r.bucket) parts.push(`Jev: ${r.bucket}`, ...odds(r));
   else if (r.step === "rate") parts.push("Jev: no answer (not rated)");
   if (r.desc) parts.push(`saw: ${r.desc}`);
   return parts.join(" · ");
 }
+
+const SELL_ARM: Record<SellView["arm"], string> = {
+  sell: "sell arm", control: "control arm (split test, none sent)", off: "off",
+};
+
+export const sellLine = (sell: SellView | null): string | null =>
+  sell ? `Sell bubbles: ${SELL_ARM[sell.arm]} · N ${sell.n}` : null;
 
 export function pickLine(ppv: ClosingPpv): string {
   const what = ppv.offer ? `Offer: ${ppv.offer}` : "Standard";

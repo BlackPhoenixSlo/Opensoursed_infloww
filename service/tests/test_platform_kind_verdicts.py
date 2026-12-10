@@ -2123,7 +2123,7 @@ async def case_welcome_chatter_refuses_before_cooldown_lease_and_attempt_bump_an
 
 
 _CLOSING = {"max_fan_messages": 3, "closing_ppv_text": "one more for you", "closing_ppv_media_ids": [901],
-            "closing_ppv_price_cents": 1000}
+            "closing_ppv_price_cents": 1000, "tuning": {"sell_on": False}}
 
 
 async def case_an_ungranted_closing_cut_fan_gets_no_typing_ppv_or_skiplist_row():

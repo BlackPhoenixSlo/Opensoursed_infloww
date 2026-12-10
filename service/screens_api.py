@@ -26,6 +26,7 @@ import settings_api
 import side_effect_gate
 import split_inbox_api
 import stats_per_model
+import thread_heads
 
 log = logging.getLogger("of-relay.screens")
 router = APIRouter()
@@ -360,6 +361,19 @@ async def _cell_inbox_chats(aid: str, call: Callable[[], Awaitable[Any]]) -> Any
         raise
 
 
+async def _thread_heads(request: Request, answers: list[dict], until: float, focus: str | None) -> None:
+    def fetch(pairs: list[tuple[str, int]]) -> Awaitable[dict]:
+        read = Read("threadHeads", None, "/admin/messages", {"pairs": pairs}, lambda: thread_heads.load(pairs))
+        return _shared(read, _inner_request(request, read.path, {}, None, focus))
+    left = until - time.monotonic()
+    if left <= 0:
+        return
+    try:
+        await asyncio.wait_for(thread_heads.screen_heads(answers, fetch), left)
+    except asyncio.TimeoutError:
+        log.info("thread heads skipped: past the inbox deadline")
+
+
 @router.get("/admin/screens/inbox")
 async def inbox_screen(
     request: Request,
@@ -380,7 +394,7 @@ async def inbox_screen(
     reads: list[Read] = []
     def chats():
         return srv.list_chats(limit=CHATS_PAGE, offset=cursor, order="recent", filter=None,
-                              list_id=None, query=None, search=None, refresh=False)
+                              list_id=None, query=None, search=None, refresh=False, heads=False)
 
     path = "/api/of/v2/chats"
     params = {"limit": CHATS_PAGE, "offset": cursor, "order": "recent"}
@@ -402,6 +416,8 @@ async def inbox_screen(
             reads.append(Read("splitInbox", aid, "/admin/split-inbox", {"account_id": aid},
                               lambda aid=aid: split_inbox_api.get_split_inbox(aid)))
     result = await run_screen(request, response, reads, until, focus, [*head, *refused])
+    if cursor == 0:
+        await _thread_heads(request, result["answers"], until, focus)
     if cells:
         for i, answer in enumerate(result["answers"]):
             if answer["read"] != "chats" or not (answer.get("refreshing") or answer.get("detail") == {"upstream_status": "bundle_deadline"}):

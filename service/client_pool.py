@@ -83,9 +83,10 @@ def evict(account_id: str | None = None, *, only: object | None = None) -> bool:
             _GEN[account_id] = _GEN.get(account_id, 0) + 1
             old = _POOL.pop(account_id, None)
             retired = [old] if old is not None else []
+        # Under _LOCK so no replacement is published while the old client can still lease or holds idle sockets on the old IP.
+        for client in retired:
+            client.close_signed_sessions()
     relay_coalesce.forget(account_id)
-    for client in retired:
-        client.close_signed_sessions()
     for backend in platforms.backends():
         backend.drop(account_id)
     return True

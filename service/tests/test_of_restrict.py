@@ -203,7 +203,9 @@ async def case_chats_rows_annotated_from_registry():
         assert "isRestricted" not in cached["list"][0]["withUser"], \
             "annotation mutated the shared cached window"
         await set_of_restricted_skip(AID, 7, False)
-        assert await server._annotate_chat_rows(AID, cached) is cached
+        out = await server._annotate_chat_rows(AID, cached)
+        assert out["list"] is cached["list"] and out["localChecked"] is True, out
+        assert "localChecked" not in cached, "annotation mutated the shared cached window"
     finally:
         await set_of_restricted_skip(AID, 7, False)
 

@@ -302,6 +302,7 @@ async def case_typed_payload_validation():
         {"dry_run": "yes"},
         {"force_ids": 5},
         {"force_ids": [1, "x"]},
+        {"closing_all_folders": None},
     ]
     for bad in bad_payloads:
         try:
@@ -379,6 +380,8 @@ async def case_kinds_catalog():
 
 
 async def case_ensure_kind_rule():
+    import json
+
     aid = "acc_ar_ensure"
     await _seed_account(aid)
 
@@ -398,7 +401,7 @@ async def case_ensure_kind_rule():
     assert len(rows) == 1 and rows[0].is_enabled, rows
     assert '"every_seconds": 60' in rows[0].trigger_json, rows[0].trigger_json
     assert rows[0].name == api._CATALOG["welcome_chatter_for_info"]["label"], rows[0].name
-    assert rows[0].steps_json == "{}", rows[0].steps_json
+    assert json.loads(rows[0].steps_json) == {"closing_all_folders": True}, rows[0].steps_json
 
     assert await _sync(enable=True) == "unchanged"
     assert len(await _rows()) == 1

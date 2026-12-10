@@ -10,6 +10,7 @@ import os  # noqa: E402
 import random  # noqa: E402
 import re  # noqa: E402
 import types  # noqa: E402
+import unittest.mock  # noqa: E402
 
 import proxies  # noqa: E402
 import proxy_health  # noqa: E402
@@ -510,7 +511,7 @@ def case_switched_off_or_moves_off_picks_ignore_marks_and_leave_them():
         a, b, c, d = _marked_pool()
         before = proxies.REGISTRY_PATH.read_text()
         firsts = set()
-        with _Env(**env):
+        with _Env(**env), unittest.mock.patch.object(proxy_health, "fresh_ttfb", lambda _p: None):
             for seed in range(8):
                 with _Watch() as w:
                     _attach("7", seed)

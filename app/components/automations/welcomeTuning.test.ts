@@ -18,10 +18,14 @@ const DEFAULTS: TuningJson = {
   gifs_on: true, gif_pct: null, emojis_on: true, emoji_pct: null,
   rate_pic: true, rate_after_exchanges: 2, rate_discount_pct: 60, rate_ask_line: "send a pic",
   rate_discount_caption: "{pct}% off", rate_unclear_line: "clearer pls", bot_opener_pct: 50, gif_ladder: [0.7, 0.8, 0.9], gif_only_pct: 5, bot_opener_lines: ["im a bot", "rate it"], bot_rated_lines: ["rated already", "face too"], welcome_line: "hey bb",
+  early_close: true, early_close_lead: 2, early_tease_turns: 1,
+  haggle_tease_pct: 50, haggle_nudge_on: true, haggle_max_nudges: 2,
+  sell_on: true, sell_min: 2, sell_max: 7, sell_pct: 100, personal_caption_on: true,
 };
 const META = tuningMetaOf({ default: DEFAULTS, limits: {
   max_turns: [1, 60], reply_temperature: [0, 1.5], reply_max_chars: [100, 1000], history_tail: [1, 40],
-  read_wpm: [60, 1000], rate_after_exchanges: [1, 10], rate_discount_pct: [10, 90], bot_opener_pct: [0, 100], gif_only_pct: [0, 100], variants_max: 3, text_max: 20,
+  read_wpm: [60, 1000], rate_after_exchanges: [1, 10], rate_discount_pct: [10, 90], bot_opener_pct: [0, 100], gif_only_pct: [0, 100], early_close_lead: [1, 9], early_tease_turns: [0, 3], haggle_tease_pct: [0, 100], haggle_max_nudges: [1, 5],
+  sell_min: [1, 10], sell_max: [1, 10], sell_pct: [0, 100], variants_max: 3, text_max: 20,
   think_max: 60, ladder_max: 5,
   kinds: ["simple", "standard", "complex", "sensitive"] } })!;
 const D0 = defaultDraft(META);
@@ -66,6 +70,14 @@ describe("draftOf: stored tuning → form, anything off → default", () => {
     ["rated-fan lines bad → default", { bot_rated_lines: [1] }, { bot_rated_lines: ["rated already", "face too"] }],
     ["blank rate line → default", { rate_ask_line: "  ", rate_pic: "yes" },
       { rate_ask_line: "send a pic", rate_pic: true }],
+    ["early close defaults", undefined, { early_close: true, early_close_lead: "2", early_tease_turns: "1" }],
+    ["early close stored", { early_close: false, early_close_lead: 4, early_tease_turns: 0 },
+      { early_close: false, early_close_lead: "4", early_tease_turns: "0" }],
+    ["bad early close → default", { early_close: "no", early_close_lead: "x" }, { early_close: true, early_close_lead: "2" }],
+    ["haggle defaults", undefined, { haggle_tease_pct: "50", haggle_nudge_on: true, haggle_max_nudges: "2" }],
+    ["haggle stored", { haggle_tease_pct: 0, haggle_nudge_on: false, haggle_max_nudges: 5 },
+      { haggle_tease_pct: "0", haggle_nudge_on: false, haggle_max_nudges: "5" }],
+    ["bad haggle → default", { haggle_tease_pct: "x", haggle_nudge_on: "no" }, { haggle_tease_pct: "50", haggle_nudge_on: true }],
     ["bad pace → default", { pace_on: "no", think_s: { simple: [1], zzz: [1, 2] } },
       { pace_on: true, think_s: { simple: ["0.2", "1"], standard: ["1", "3"], complex: ["3", "10"], sensitive: ["10", "30"] } }],
   ])("%s", (_n, stored, want) => {
@@ -108,6 +120,14 @@ describe("tuningReducer", () => {
     ["ask line edit", [{ type: "text", k: "rate_ask_line", v: "show me" }], (d) => d.rate_ask_line, "show me"],
     ["reset ask line", [{ type: "text", k: "rate_ask_line", v: "x" }, { type: "reset", field: "rate_ask_line", defaults: D0 }],
       (d) => d.rate_ask_line, "send a pic"],
+    ["early close off", [{ type: "switch", k: "early_close", on: false }], (d) => d.early_close, false],
+    ["reset early close", [{ type: "switch", k: "early_close", on: false }, { type: "reset", field: "early_close", defaults: D0 }],
+      (d) => d.early_close, true],
+    ["reset tease turns", [{ type: "num", k: "early_tease_turns", v: "3" }, { type: "reset", field: "early_tease_turns", defaults: D0 }],
+      (d) => d.early_tease_turns, "1"],
+    ["nudges off", [{ type: "switch", k: "haggle_nudge_on", on: false }], (d) => d.haggle_nudge_on, false],
+    ["reset max nudges", [{ type: "num", k: "haggle_max_nudges", v: "4" }, { type: "reset", field: "haggle_max_nudges", defaults: D0 }],
+      (d) => d.haggle_max_nudges, "2"],
     ["think low", [{ type: "think", kind: "complex", i: 0, v: "4" }], (d) => d.think_s.complex, ["4", "10"]],
     ["think high", [{ type: "think", kind: "complex", i: 1, v: "12" }], (d) => d.think_s.complex, ["3", "12"]],
     ["think unknown kind: no-op", [{ type: "think", kind: "zzz", i: 0, v: "4" }], (d) => Object.keys(d.think_s).length, 4],
@@ -160,6 +180,16 @@ describe("tuningErrors", () => {
     ["discount 95", [{ type: "num", k: "rate_discount_pct", v: "95" }], "Discount: 10 to 90."],
     ["blank ask line", [{ type: "text", k: "rate_ask_line", v: " " }], "Ask line: 1 to 20 characters."],
     ["long caption", [{ type: "text", k: "rate_discount_caption", v: "x".repeat(21) }], "Discount caption: 1 to 20 characters."],
+    ["window 0", [{ type: "num", k: "early_close_lead", v: "0" }], "Window opens: 1 to 9."],
+    ["window 10", [{ type: "num", k: "early_close_lead", v: "10" }], "Window opens: 1 to 9."],
+    ["tease turns 4", [{ type: "num", k: "early_tease_turns", v: "4" }], "Tease turns: 0 to 3."],
+    ["tease turns not whole", [{ type: "num", k: "early_tease_turns", v: "1.5" }], "Tease turns: 0 to 3."],
+    ["tease turns 0 ok", [{ type: "num", k: "early_tease_turns", v: "0" }], null],
+    ["tease-first over", [{ type: "num", k: "haggle_tease_pct", v: "101" }], "Tease first %: 0 to 100."],
+    ["tease-first not whole", [{ type: "num", k: "haggle_tease_pct", v: "2.5" }], "Tease first %: 0 to 100."],
+    ["max nudges 0", [{ type: "num", k: "haggle_max_nudges", v: "0" }], "Max nudges: 1 to 5."],
+    ["max nudges 6", [{ type: "num", k: "haggle_max_nudges", v: "6" }], "Max nudges: 1 to 5."],
+    ["tease-first 0 and 100 ok", [{ type: "num", k: "haggle_tease_pct", v: "0" }], null],
     ["no rated-fan lines ok", [{ type: "line_remove", list: "bot_rated_lines", i: 0 },
       { type: "line_remove", list: "bot_rated_lines", i: 0 }], null],
     ["blank rated-fan line", [{ type: "line_add", list: "bot_rated_lines" }],
@@ -201,6 +231,22 @@ describe("buildTuning: only the changes", () => {
       { gif_ladder: [0.4], gif_only_pct: 0 }],
     ["ladder typed differently → nothing", [{ type: "ladder", v: ".7 .8 .90" }], {}],
     ["ladder reset", [{ type: "ladder", v: "0.5" }, { type: "reset", field: "gif_ladder", defaults: draftOf(undefined, META) }], {}],
+    ["early close off", [{ type: "switch", k: "early_close", on: false }], { early_close: false }],
+    ["window lead", [{ type: "num", k: "early_close_lead", v: "3" }], { early_close_lead: 3 }],
+    ["tease turns", [{ type: "num", k: "early_tease_turns", v: "0" }], { early_tease_turns: 0 }],
+    ["early close changed then reset → nothing", [{ type: "switch", k: "early_close", on: false },
+      { type: "num", k: "early_close_lead", v: "5" }, { type: "num", k: "early_tease_turns", v: "2" },
+      { type: "reset", field: "early_close", defaults: D0 }, { type: "reset", field: "early_close_lead", defaults: D0 },
+      { type: "reset", field: "early_tease_turns", defaults: D0 }], {}],
+    ["tease first only", [{ type: "num", k: "haggle_tease_pct", v: "100" }], { haggle_tease_pct: 100 }],
+    ["nudges off only", [{ type: "switch", k: "haggle_nudge_on", on: false }], { haggle_nudge_on: false }],
+    ["max nudges only", [{ type: "num", k: "haggle_max_nudges", v: "3" }], { haggle_max_nudges: 3 }],
+    ["haggle changed then reset → nothing", [{ type: "num", k: "haggle_tease_pct", v: "10" },
+      { type: "switch", k: "haggle_nudge_on", on: false }, { type: "num", k: "haggle_max_nudges", v: "5" },
+      { type: "reset", field: "haggle_tease_pct", defaults: D0 }, { type: "reset", field: "haggle_nudge_on", defaults: D0 },
+      { type: "reset", field: "haggle_max_nudges", defaults: D0 }], {}],
+    ["haggle typed like the default → nothing", [{ type: "num", k: "haggle_tease_pct", v: "50.0" },
+      { type: "num", k: "haggle_max_nudges", v: "2" }], {}],
     ["pct cleared back to empty → nothing", [{ type: "pct", k: "gif_pct", v: "5" }, { type: "pct", k: "gif_pct", v: "" }], {}],
   ])("%s", (_n, actions, want) => {
     expect(buildTuning(run(...actions), META)).toEqual(want);
@@ -212,6 +258,55 @@ describe("buildTuning: only the changes", () => {
     const back = draftOf(buildTuning(d, META), META);
     expect(sameTuning(back, d, META)).toBe(true);
     expect(isDefault(back, D0, "questions")).toBe(false);
+  });
+});
+
+describe("closing sell knobs", () => {
+  const SELL_KEYS = ["sell_on", "sell_min", "sell_max", "sell_pct", "personal_caption_on"] as const;
+  it.each<[string, unknown, Partial<TuningDraft>]>([
+    ["defaults", undefined, { sell_on: true, sell_min: "2", sell_max: "7", sell_pct: "100", personal_caption_on: true }],
+    ["stored", { sell_on: false, sell_min: 3, sell_max: 4, sell_pct: 50, personal_caption_on: false },
+      { sell_on: false, sell_min: "3", sell_max: "4", sell_pct: "50", personal_caption_on: false }],
+    ["bad → default", { sell_on: "no", sell_min: "x", personal_caption_on: 1 },
+      { sell_on: true, sell_min: "2", personal_caption_on: true }],
+  ])("draftOf %s", (_n, stored, want) => {
+    expect(draftOf(stored, META)).toMatchObject(want);
+  });
+  it("defaults untouched → none of the five keys", () => {
+    const out = buildTuning(D0, META);
+    for (const k of SELL_KEYS) expect(out).not.toHaveProperty(k);
+  });
+  it.each<[string, Extract<TuningAction, { type: "switch" | "num" }>, Partial<TuningJson>]>([
+    ["sell off", { type: "switch", k: "sell_on", on: false }, { sell_on: false }],
+    ["min", { type: "num", k: "sell_min", v: "3" }, { sell_min: 3 }],
+    ["max", { type: "num", k: "sell_max", v: "5" }, { sell_max: 5 }],
+    ["split", { type: "num", k: "sell_pct", v: "50" }, { sell_pct: 50 }],
+    ["caption off", { type: "switch", k: "personal_caption_on", on: false }, { personal_caption_on: false }],
+  ])("%s: only that key stored, Reset drops it", (_n, a, want) => {
+    const field = a.k;
+    const d = run(a);
+    expect(buildTuning(d, META)).toEqual(want);
+    expect(isDefault(d, D0, field)).toBe(false);
+    const back = tuningReducer(d, { type: "reset", field, defaults: D0 });
+    expect(isDefault(back, D0, field)).toBe(true);
+    expect(buildTuning(back, META)).toEqual({});
+  });
+  it.each<[string, TuningAction[], string | null, string | null]>([
+    ["min = max ok", [{ type: "num", k: "sell_min", v: "7" }], null, null],
+    ["min > max", [{ type: "num", k: "sell_min", v: "5" }, { type: "num", k: "sell_max", v: "4" }],
+      "sell_min", "Bubbles min: not above Bubbles max."],
+    ["max over cap", [{ type: "num", k: "sell_max", v: "11" }], "sell_max", "Bubbles max: 1 to 10."],
+    ["min 0", [{ type: "num", k: "sell_min", v: "0" }], "sell_min", "Bubbles min: 1 to 10."],
+    ["split over", [{ type: "num", k: "sell_pct", v: "101" }], "sell_pct", "Sell bubbles %: 0 to 100."],
+  ])("%s", (_n, actions, field, want) => {
+    const d = run(...actions);
+    expect(firstTuningError(d, META)).toBe(want);
+    expect(Object.keys(tuningErrors(d, META))).toEqual(field ? [field] : []);
+  });
+  it("round trips through draftOf", () => {
+    const d = run({ type: "switch", k: "sell_on", on: false }, { type: "num", k: "sell_max", v: "3" },
+      { type: "switch", k: "personal_caption_on", on: false });
+    expect(sameTuning(draftOf(buildTuning(d, META), META), d, META)).toBe(true);
   });
 });
 

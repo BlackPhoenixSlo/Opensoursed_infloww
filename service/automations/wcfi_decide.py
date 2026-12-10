@@ -22,7 +22,7 @@ Precedence (first match wins) — the order the loop has always checked:
   6. spam         promo-spam; REVERSIBLE, no skip_list write
   7. spent        bought content                                      → durable
   8. too_long     runaway cutoff, gather not done, no closing PPV due → durable
-     ClosePpv     the same cutoff with the closing PPV set and not yet sent
+     ClosePpv     the same cutoff with the closing PPV set and not yet sent, or an early_ask close (checked first)
   9. Ask          everyone else: a candidate this tick
 
 Also two pure reads for `_turn`: `asked_topics` (fans.questions_asked, once per fan)
@@ -36,7 +36,11 @@ from typing import Literal
 
 OPENER_KEY = "_welcome_opener"
 
-RateAction = Literal["graduate", "finish", "rate", "rerate", "ask", "chat"]
+Due = Literal["tease", "close"] | None
+CloseReason = Literal["too_long", "early_ask", "info"]
+HaggleArm = Literal["offer", "tease"]
+HaggleStep = HaggleArm | None
+RateAction = Literal["graduate", "finish", "rate", "rerate", "offer", "tease", "nudge", "ask", "chat"]
 Reason = Literal["listed", "mid_funnel", "not_turn", "paused", "muted", "spam", "spent",
                  "too_long"]
 DURABLE: frozenset[Reason] = frozenset({"spent", "too_long"})  # run() writes skip_list
@@ -62,6 +66,9 @@ class RateSnap:
     after: int
     follow: bool = False
     pending: bool = False
+    haggle: HaggleStep = None
+    nudges: int = 0
+    nudge_cap: int = 0
 
 
 @dataclass(frozen=True)
@@ -84,6 +91,8 @@ class FanSnapshot:
     rate: RateSnap | None = None
     opener_pending: bool = False
     rated_bot: bool = False
+    early: Due = None
+    early_n: int | None = None
 
 
 # Every verdict carries `handoff_admitted`: True iff he passed listed / mid_funnel with
@@ -101,7 +110,9 @@ class Skip:
 @dataclass(frozen=True)
 class ClosePpv:
     """The runaway cut, deferred to the send loop (under the fan lease) so his last
-    message from this lane is the closing PPV; `too_long` lands there."""
+    message from this lane is the closing PPV; `reason` lands there."""
+    reason: CloseReason
+    msg_n: int
     handoff_admitted: bool = False
 
 
@@ -109,6 +120,7 @@ class ClosePpv:
 class Ask:
     """A candidate: the turn loop generates (and maybe graduates) under the lease."""
     handoff_admitted: bool = False
+    tease: bool = False
 
 
 @dataclass(frozen=True)
@@ -133,6 +145,10 @@ def rate_action(r: RateSnap) -> RateAction:
         return "finish"
     if r.pic or r.pending:
         return "rate"
+    if r.haggle and not r.ask_satisfied:
+        return r.haggle
+    if r.ask_satisfied and r.nudges < r.nudge_cap:
+        return "nudge"
     if r.turns >= r.after:
         return "graduate" if r.ask_satisfied else "ask"
     return "chat"
@@ -173,10 +189,14 @@ def decide(snap: FanSnapshot) -> Verdict:
             return Skip("spent", h)
         if bot:
             return Ask(h)
+        if snap.early == "close":
+            return ClosePpv("early_ask", snap.early_n, h)
         if past_cutoff(snap.gather_done, snap.fan_msg_n, snap.max_fan_messages):
             if snap.closing_due:
-                return ClosePpv(h)
+                return ClosePpv("too_long", snap.max_fan_messages, h)
             return Skip("too_long", h)
+        if snap.early == "tease":
+            return Ask(h, tease=True)
     return Ask(h)
 
 

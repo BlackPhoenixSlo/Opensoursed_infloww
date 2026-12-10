@@ -1,33 +1,25 @@
 "use client";
 
-import { useCallback, useEffect } from "react";
-import { useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { useCallback, useEffect, useRef } from "react";
+import { useQueryClient, type QueryClient, type QueryKey } from "@tanstack/react-query";
 
 import { cacheSummaryKey, mirrorItemsQuery, type VaultCacheSummary } from "@/hooks/useVaultCache";
 import { fetchAllVaultLists, vaultListsKey, vaultMediaQuery } from "@/hooks/useVaultMedia";
 import { vaultWholeSource } from "@/hooks/vaultRefresh";
 import { useOptionalChatter } from "@/contexts/ChatterContext";
-import { type Scope } from "@/contexts/ScopeContext";
 import { useOptionalUser } from "@/contexts/UserContext";
 import { vaultTileThumb } from "@/lib/mediaUrl";
+import { preloadImages } from "@/lib/ofMedia";
 import { relay, type VaultMedia } from "@/lib/relay";
 import { isChatterOnly } from "@/lib/session";
 
 const VAULT_RETRY_MS = 60_000;
+const VAULT_WARM_TTL_MS = 5 * 60_000;
 const BG = "background" as const;
-
-export function preloadImages(urls: string[]): void {
-  if (typeof Image === "undefined") return;
-  for (const u of urls) {
-    if (!u) continue;
-    const img = new Image();
-    img.src = u;
-  }
-}
 
 export async function prefetchAccountVault(
   qc: QueryClient, accountId: string, opts: { chatterOnly: boolean },
-): Promise<{ list: VaultMedia[]; fetched: boolean } | null> {
+): Promise<{ list: VaultMedia[]; fetched: boolean; key?: QueryKey } | null> {
   try {
     const lists = qc.prefetchQuery({
       queryKey: vaultListsKey(accountId),
@@ -61,19 +53,15 @@ export async function prefetchAccountVault(
     const before = qc.getQueryState(key)?.dataUpdatedAt;
     const data = mirror ? await qc.fetchInfiniteQuery(mq) : await qc.fetchInfiniteQuery(lq);
     await lists;
-    return { list: data.pages[0]?.list ?? [], fetched: qc.getQueryState(key)?.dataUpdatedAt !== before };
+    return { list: data.pages[0]?.list ?? [], fetched: qc.getQueryState(key)?.dataUpdatedAt !== before, key };
   } catch {
     return null;
   }
 }
 
-export function openChatVaultWarmId(scope: Scope, selectedAccountId: string | null | undefined): string | null {
-  return scope.kind === "all" ? selectedAccountId ?? null : null;
-}
-
 type Warm = { thumbs: boolean };
 const inFlight = new WeakMap<QueryClient, Map<string, Warm>>();
-const failedAt = new WeakMap<QueryClient, Map<string, number>>();
+const lastWarm = new WeakMap<QueryClient, Map<string, { at: number; ok: boolean; key?: QueryKey }>>();
 
 function perClient<V>(m: WeakMap<QueryClient, Map<string, V>>, qc: QueryClient): Map<string, V> {
   let v = m.get(qc);
@@ -83,35 +71,31 @@ function perClient<V>(m: WeakMap<QueryClient, Map<string, V>>, qc: QueryClient):
 
 function warmAccountVault(qc: QueryClient, accountId: string, chatterOnly: boolean, thumbs: boolean): void {
   const running = perClient(inFlight, qc);
-  const failed = perClient(failedAt, qc);
+  const last = perClient(lastWarm, qc);
   const joined = running.get(accountId);
   if (joined) {
     joined.thumbs ||= thumbs;
     return;
   }
-  const at = failed.get(accountId);
-  if (at !== undefined && Date.now() - at < VAULT_RETRY_MS) return;
+  const memo = `${accountId}:${chatterOnly}`;
+  const prev = last.get(memo);
+  if (prev && Date.now() - prev.at < (prev.ok ? VAULT_WARM_TTL_MS : VAULT_RETRY_MS)
+    && (!prev.key || qc.getQueryData(prev.key) !== undefined)) return;
   const warm: Warm = { thumbs };
   running.set(accountId, warm);
   void prefetchAccountVault(qc, accountId, { chatterOnly }).then((r) => {
     running.delete(accountId);
-    if (r === null) {
-      failed.set(accountId, Date.now());
-      return;
-    }
-    failed.delete(accountId);
-    if (warm.thumbs && r.fetched) preloadImages(r.list.slice(0, 12).map((m) => vaultTileThumb(m, accountId)));
+    last.set(memo, { at: Date.now(), ok: r !== null, key: r?.key });
+    if (r && warm.thumbs && r.fetched) preloadImages(r.list.slice(0, 12).map((m) => vaultTileThumb(m, accountId)));
   });
 }
 
-export function useAccountVaultWarm(
-  openAccountId: string | null = null,
-): (accountId: string, opts?: { thumbs?: boolean }) => void {
+export function useAccountVaultWarm(): (accountId: string, opts?: { thumbs?: boolean }) => void {
   const qc = useQueryClient();
-  const chatterOnly = isChatterOnly(useOptionalUser()?.user, useOptionalChatter()?.chatter);
-  const warm = useCallback((accountId: string, opts?: { thumbs?: boolean }) => {
-    if (accountId) warmAccountVault(qc, accountId, chatterOnly, !!opts?.thumbs);
-  }, [qc, chatterOnly]);
-  useEffect(() => { if (openAccountId) warm(openAccountId); }, [openAccountId, warm]);
-  return warm;
+  const chatterOnlyNow = isChatterOnly(useOptionalUser()?.user, useOptionalChatter()?.chatter);
+  const chatterOnly = useRef(chatterOnlyNow);
+  useEffect(() => { chatterOnly.current = chatterOnlyNow; }, [chatterOnlyNow]);
+  return useCallback((accountId: string, opts?: { thumbs?: boolean }) => {
+    if (accountId) warmAccountVault(qc, accountId, chatterOnly.current, !!opts?.thumbs);
+  }, [qc]);
 }

@@ -32,6 +32,7 @@ import { downKey, useDownAccounts } from "@/lib/cellMap";
 import CellDownNote from "@/components/cells/CellDownNote";
 import { perfPaintOnce } from "@/lib/perfLog";
 import { useVisibleWait } from "@/hooks/useVisibleWait";
+import type { OpenStart } from "@/lib/perfSpans";
 import { fromThisPage, useAccountLabel, useAccounts, usePlatformAccounts, useUngroupedPlatformAccounts } from "@/hooks/useAccounts";
 import { useCreatorFreshnessState } from "@/hooks/useCreatorFreshness";
 import type { CreatorFreshnessState } from "@/lib/creatorFreshness";
@@ -67,6 +68,7 @@ import { fanListChips } from "./fanListChips";
 import { inboxListState } from "./inboxListState";
 import { FanListFilters, type ActiveChip } from "./FanListFilters";
 import { FanListHeader } from "./FanListHeader";
+import { useIdleChunkPreload } from "./idleChunkPreload";
 import { FanListEmpty, FanListSkeleton, LoadMoreConversations, ShowMoreRows } from "./FanListStates";
 import { FanRow, fanNameOf } from "./FanRow";
 import {
@@ -121,11 +123,13 @@ export function splitWaits(
 }
 
 export function FanList({
-  selected, onSelect, setTabTitle = true, actions, warmWindowMs, hidden = false,
+  selected, onSelect, onPressRevert, setTabTitle = true, actions, warmWindowMs, hidden = false, rowsRef,
 }: {
   selected: FanListSelection | null;
+  rowsRef?: { current: readonly OFChatItem[] };
   hidden?: boolean;
-  onSelect: (sel: FanListSelection) => void;
+  onSelect: (sel: FanListSelection, start?: OpenStart) => void;
+  onPressRevert?: (prev: FanListSelection | null) => void;
   /** When true (default) ChatList writes "(N) Inflowwww" into document.title
    *  based on the All-set attention count. Pages that want a different
    *  tab-title format (e.g. /group) opt out and set their own. */
@@ -274,6 +278,14 @@ export function FanList({
   const onSelectRef = useRef(onSelect);
   onSelectRef.current = onSelect;
   const selectRow = useCallback((sel: FanListSelection) => onSelectRef.current(sel), []);
+  const onPressRevertRef = useRef(onPressRevert);
+  onPressRevertRef.current = onPressRevert;
+  const pressPrevRef = useRef<FanListSelection | null>(null);
+  const pressSelectRow = useCallback((sel: FanListSelection) => {
+    pressPrevRef.current = selectedRef.current;
+    onSelectRef.current(sel, "press");
+  }, []);
+  const revertPress = useCallback(() => onPressRevertRef.current?.(pressPrevRef.current), []);
   // Unmount cleanup: a pending prefetch timer would otherwise fire after
   // the component is gone (cheap but pointless network).
   useEffect(() => () => {
@@ -324,7 +336,6 @@ export function FanList({
   const { canUseSeed } = q;
   const seedQ = useRecentChatsLocal({
     enabled: canUseSeed,
-    limit: 25,
     accountId: seedAccountId,
   });
 
@@ -558,8 +569,10 @@ export function FanList({
   const sortLoaded = sortMode === "recent" || (spendLoaded && activityLoaded);
   const prefetchRows = sortedDisplayRows.filter((row) => q.settled(chatAccountOf(row, singleAcctId)));
   useUnreadMessagesPrefetch(prefetchRows, q.fetchedLive && sortLoaded);
+  useEffect(() => { if (rowsRef) rowsRef.current = prefetchRows; });
   // The rows drawn: the first `renderCap` (ROW_RENDER_STEP).
   const renderedRows = sortedDisplayRows.length > paging.renderCap ? sortedDisplayRows.slice(0, paging.renderCap) : sortedDisplayRows;
+  useIdleChunkPreload(renderedRows.length > 0);
   const hiddenRows = sortedDisplayRows.length - renderedRows.length;
   const hiddenRowsRef = useRef(hiddenRows);
   hiddenRowsRef.current = hiddenRows;
@@ -668,10 +681,10 @@ export function FanList({
         } else if (fillActive) loadMore("fill");
         else if (query) loadMore("search");
       },
-      // rootMargin: 0 means "only fire when the sentinel is actually in
-      // the viewport," not 200px before. Combined with the userScrolled
-      // gate above, this confines auto-load to real bottom-touches.
-      { root: el.parentElement, rootMargin: "0px 0px" },
+      // A user scroll asks for the next page one viewport before the end, so it
+      // has usually landed when the chatter gets there. Fill and search need
+      // the sentinel actually on screen: their pages come without a scroll.
+      { root: el.parentElement, rootMargin: userScrolled ? `0px 0px ${el.parentElement?.clientHeight ?? 0}px 0px` : "0px 0px" },
     );
     io.observe(el);
     return () => io.disconnect();
@@ -870,6 +883,8 @@ export function FanList({
                 : null}
               now={now}
               onSelect={selectRow}
+              onPressSelect={onPressRevert ? pressSelectRow : undefined}
+              onPressCancel={revertPress}
               schedulePrefetch={scheduleRowPrefetch}
               cancelPrefetch={cancelRowPrefetch}
               prefetchNow={pressRow}

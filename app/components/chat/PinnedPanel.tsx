@@ -44,7 +44,7 @@ export function PinnedBar({ pinned, open, onToggle }: PinnedBarProps) {
 
 interface PinnedPopoverProps {
   pinned: OFMessage[];
-  ownerUserId: FanId | null;
+  ownerUserId: FanId;
   open: boolean;
   onClose: () => void;
   onJumpTo: (messageId: number) => void;

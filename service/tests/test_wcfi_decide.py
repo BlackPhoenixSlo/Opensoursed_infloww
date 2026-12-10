@@ -30,7 +30,7 @@ ALL = [
 
 def case_one_row_per_reason() -> None:
     rows = [(kw, want) for kw, want in ALL] + [
-        ({"fan_msg_n": 10, "closing_due": True}, ClosePpv()),
+        ({"fan_msg_n": 10, "closing_due": True}, ClosePpv("too_long", 10)),
         ({"fan_msg_n": 50, "gather_done": True}, Ask()),
         ({"fan_msg_n": 9}, Ask()),
         ({}, Ask()),

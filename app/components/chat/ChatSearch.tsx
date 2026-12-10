@@ -16,7 +16,7 @@ export interface ChatSearchProps {
   accountId: string;
   fanId: FanId;
   messages: OFMessage[];
-  ownerUserId: FanId | null;
+  ownerUserId: FanId;
   hasOlder: boolean;
   loadingOlder: boolean;
   olderFailed?: boolean;

@@ -215,7 +215,7 @@ async def _wcfi_tick(ctx):
 
 
 _CLOSING = {"closing_ppv_text": "a little goodbye gift", "closing_ppv_media_ids": [501, 502],
-            "closing_ppv_price_cents": 1500}
+            "closing_ppv_price_cents": 1500, "tuning": {"sell_on": False}}
 
 
 async def _closing_setup(aid: str, wire: Wire):

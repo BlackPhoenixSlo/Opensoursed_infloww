@@ -211,7 +211,7 @@ def case_unregistered_kind_keeps_the_row_without_meta():
     _reset()
     old = {"opId": "old.kind:1:ab", "kind": "old.kind", "phase": "painted", "ts": 1}
     assert _post(old, {**old, "meta": None}, _ev("o1", "requested", {})).status_code == 200
-    assert _metas() == [{}, {}, {}], _metas()
+    assert _metas() == [None, None, {}], _metas()
 
 
 def case_unregistered_phase_drops_the_event():

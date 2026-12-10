@@ -8,11 +8,11 @@ from db.models import Fan
 from . import _daylog, _language
 from . import welcome_chatter_for_info as wc
 from . import _info_jev as ij
-from . import cat_stickers, wcfi_bot, wcfi_bundle, wcfi_offers
+from . import cat_stickers, wcfi_bot, wcfi_bundle, wcfi_early, wcfi_offers
 from . import _welcome_pace as wp
 from . import pic_rating as pr, wcfi_rate as wr
 from ._clock import clock_line
-from .wcfi_settings import DEFAULTS
+from .wcfi_settings import CONTENT_OFFER_LINES, DEFAULTS, DISCOUNT_ASK_LINES, HAGGLE_OFFER_LINES
 
 _WC = "service/automations/welcome_chatter_for_info.py"
 _WS = "service/automations/wcfi_settings.py"
@@ -104,6 +104,10 @@ def _flags(cfg) -> dict[str, dict[str, Any]]:
         "rate_pic": {"key": "rate_pic", "label": "Rate his pic " + (
             "on" if cfg.rate_on else "off" if not s.rate_pic else "off (no closing PPV or no Qwen/Jev key)"),
             "default": "on"},
+        "early_close": {"key": "early_close", "label": "Early close " + (
+            f"from message {wcfi_early.window_start(cfg.max_fan_messages, s)}, tease {s.early_tease_turns}"
+            if s.early_close else "off"), "default": f"on, {d.early_close_lead} before the cutoff, tease "
+                                                       f"{d.early_tease_turns}"},
         "rate_after_exchanges": {"key": "rate_after_exchanges", "label": f"Ask after {s.rate_after_exchanges} turns",
                                  "default": d.rate_after_exchanges},
         "rate_discount_pct": {"key": "rate_discount_pct", "label": f"Discount {s.rate_discount_pct}%",
@@ -152,6 +156,17 @@ def _reply_prompt(cfg, f: Fan, c) -> tuple[list[dict], list[str]]:
         if out[1]:
             break
     return out
+
+
+def _any_explicit(cfg) -> bool:
+    return any(o.explicit for o in cfg.offers)
+
+
+def _bundle_tiers(cfg) -> str:
+    tease = " / ".join(wcfi_bundle.TEASE_TIERS)
+    if not _any_explicit(cfg):
+        return f"{tease} only"
+    return f"{tease} from plain offers, every tier ({' / '.join(wcfi_bundle.ALL_TIERS)}) from offers marked explicit"
 
 
 def nodes(cfg) -> list[dict[str, Any]]:
@@ -221,10 +236,14 @@ def nodes(cfg) -> list[dict[str, Any]]:
               [_table("Checks", [["check", "when", "then"],
                                  ["cutoff", f"he sent {cfg.max_fan_messages}+ messages and info is not gathered "
                                             "(checked before the extract)", "closing PPV, else stop"],
+                                 ["early close", f"he asks for a pic/video from message "
+                                                 f"{wcfi_early.window_start(cfg.max_fan_messages, s)} on "
+                                                 "(wcfi_early regex, checked first)",
+                                  f"tease {s.early_tease_turns} turn(s), then the closing PPV (reason early_ask)"],
                                  ["gathered", "no question line left after the extract", "closing PPV, then graduate"],
                                  ["max replies", f"we replied {s.max_turns}+ times", "closing PPV, then graduate"]],
                       f"{_WC}:_gather_done")],
-              [fl["max_fan_messages"], fl["max_turns"]]),
+              [fl["max_fan_messages"], fl["max_turns"], fl["early_close"]]),
         _node("offer_pick", "Jev: which offer + tease bundle", "decide",
               "At the close, one Jev call picks the offer he is most into; a tease bundle from its folders.",
               [_list("Offer (pick one or none_clear)",
@@ -236,17 +255,19 @@ def nodes(cfg) -> list[dict[str, Any]]:
                                ["bar", f"picked choice probability {ij.OFFER_MIN:g}+"],
                                ["reads", f"last {wc._OFFER_THREAD} chat lines, his fetishes, boobs / ass"],
                                ["bundle", f"{cfg.bundle_counts[0]} photos + {cfg.bundle_counts[1]} videos, "
-                                          f"{' / '.join(wcfi_bundle.TEASE_TIERS)} only, solo, not owned, never "
+                                          f"{_bundle_tiers(cfg)}, solo, not owned, never "
                                           "sent to him, one per duplicate group"],
                                ["price", "bundle: one of the price arms per fan (seeded by fan id), else the single "
                                          "price; any other close: the single price"]],
                       f"{_WC}:_closing_for"),
                _text("Bundle caption writer", wcfi_bundle.system(), f"{_WB}:RULES", doc="NEW-181"),
+               *([_text("Bundle caption writer (explicit offer, explicit items picked)", wcfi_bundle.system(True),
+                        f"{_WB}:RULES_EXPLICIT", doc="NEW-181")] if _any_explicit(cfg) else []),
                _list("Bundle caption layout", ["the offer's caption (else the standard one; topped up from "
                                                "other offers' folders: the standard one)",
                                                "counts line, e.g. " + wcfi_bundle.counts_line(25, 7),
-                                               "2-3 writer lines as bullets; writer fails, a number, a count, "
-                                               "pics / vids, nudity or a banned word: "
+                                               "2-3 writer lines as bullets; writer fails, a number or price, contact "
+                                               "details, a banned word or, tease writer only, pics / vids or nudity: "
                                                + " / ".join(wcfi_bundle.FALLBACK_LINES)],
                      f"{_WB}:render"),
                _text("Fallback", OFFER_NOTE, f"{_WC}:_closing_for", kind="note")],
@@ -269,13 +290,27 @@ def nodes(cfg) -> list[dict[str, Any]]:
                                ["he bought the closing PPV, or no move for "
                                 f"{int(wr.TTL.total_seconds() // 3600)} h", "graduate"],
                                [f"{s.rate_after_exchanges} of his turns after the PPV, no buy", "ask line, once"],
+                               ["he asks for a lower price / discount after the PPV (regex, no AI call), no rating, "
+                                "no discount yet, before the ask line, no bot question that turn",
+                                "the haggle offer instead of the ask line (it counts as the ask): his $ figure + "
+                                "\"no 😂\" if under the PPV price, else \"lol no 😂\", then the dick-pic-for-% line "
+                                "(the real % the discount PPV will give; it never costs more than that quote); needs the "
+                                "pic screening keys; he buys before it lands: not sent; the first line lands: counts as "
+                                "the ask"],
+                               ["he asks for more content after the PPV (\"send me more\", \"i want it\", \"show me "
+                                "more\"; the early-close regex, no AI call), same conditions as the haggle offer, no "
+                                "haggle that turn (a haggle wins)",
+                                "the content offer instead of the ask line, same lane: \"u want more? 😏\", then the "
+                                "dick-pic-for-% line; counts as the ask"],
                                ["he has a rating already (bot opener or an earlier welcome)",
                                 "never the ask line; a new photo is re-rated against the last one, no discount PPV, "
                                 "then graduate"],
                                [f"rated and graduated, a new photo on his turn within "
                                 f"{int(wr.TTL.total_seconds() // 3600)} h of the last rating",
                                 "re-rated against the last one, no discount PPV, no ask (never past the blacklist)"],
-                               ["his texts this turn hold a standalone 16 or 17 (\"im 16\", \"17\"; not \"17cm\")",
+                               ["his texts this turn hold a standalone 16 or 17 (\"im 16\", \"17\"; not \"17cm\", "
+                                "\"$16\", \"16 bucks\", \"16:00\") or a younger age (\"im 15\", \"14 yo\"), in any of his "
+                                "texts in the chat, or a saved age under 18; checked before every ask, offer or photo read",
                                 f"no reply about it, paused {pr.FLAG_PAUSE.days} d, tagged '{pr.FLAG_TAG}', "
                                 "nothing stored"],
                                ["a photo from him (asked or not)", "Qwen 235B reads it (description + fields), then "
@@ -296,6 +331,10 @@ def nodes(cfg) -> list[dict[str, Any]]:
                                [f"{s.rate_after_exchanges} more turns after the ask, no photo", "graduate"]],
                       f"{_WR}:step"),
                _text("Ask line", s.rate_ask_line, f"{_WS}:RATE_ASK_LINE"),
+               _list("Haggle offer lines", list(HAGGLE_OFFER_LINES), f"{_WS}:HAGGLE_OFFER_LINES",
+                     doc="NEW-183"),
+               _list("Content offer lines", list(CONTENT_OFFER_LINES), f"{_WS}:CONTENT_OFFER_LINES",
+                     doc="NEW-183"),
                _text("Clearer-pic line", s.rate_unclear_line, f"{_WS}:RATE_UNCLEAR_LINE"),
                _text("Qwen 235B read", pr.READ_PROMPT, f"{_PR}:READ_PROMPT", doc="NEW-185"),
                _list("Jev: rate the pic (pick one)",
@@ -342,6 +381,12 @@ def nodes(cfg) -> list[dict[str, Any]]:
                               ["he has a rating already and asks if he's talking to a bot", "the rated-fan lines "
                                "below once (none set: normal reply); saved with trigger \"asked_rated\", lane open "
                                f"{int(wr.TTL.total_seconds() // 3600)} h from his ask"],
+                              ["he has a rating and exactly 1 discount PPV, the 2nd one still open, and asks for "
+                               "another discount / a cheaper price (word match, no model call; a bot question that "
+                               "turn takes the rated-fan lines), Qwen/Jev keys set, even if the persona forbids AI",
+                               "the package ask lines below once ({pct} = the 2nd discount PPV's real %), same lane "
+                               "as the rated-fan lines; its package rating sends that PPV (max 2 ever); a photo "
+                               "that turn is screened and re-rated first, no ask"],
                               ["a photo after the rated-fan lines", "face + dick in one photo, clearly adult: re-rated "
                                "against the last rating plus one line about his face (expression, beard, hair only), "
                                "no discount; dick only: re-rated; face only: one face line then the last rated-fan "
@@ -361,6 +406,8 @@ def nodes(cfg) -> list[dict[str, Any]]:
                      s.bot_opener_lines, f"{_WS}:BOT_OPENER_LINES", doc="NEW-184"),
                _list("Rated-fan lines (a rated fan who asks if he's talking to a bot; empty = off)",
                      s.bot_rated_lines or ["(off)"], f"{_WS}:BOT_RATED_LINES", doc="NEW-184"),
+               _list("Package ask lines (a fan with 1 discount asks for another / cheaper)",
+                     DISCOUNT_ASK_LINES, f"{_WS}:DISCOUNT_ASK_LINES", doc="NEW-184"),
                _text("Face line writer (system, face-only photo)", pr.FACE_SYSTEM, f"{_PR}:FACE_SYSTEM",
                      doc="NEW-183"),
                _text("Face line writer (user)", pr.FACE_USER, f"{_PR}:FACE_USER", doc="NEW-183"),

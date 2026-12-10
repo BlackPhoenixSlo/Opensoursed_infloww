@@ -10,7 +10,7 @@ export type Asked = Map<string, AskedEntry>;
 
 // Relay never records OF-side sends; only outbound newer than the map counts, else every thread change re-fired a read.
 export function attributionAsks(
-  messages: readonly Msg[], ownerUserId: FanId | null, map: Record<string, unknown>, fetchedAt: number,
+  messages: readonly Msg[], ownerUserId: FanId, map: Record<string, unknown>, fetchedAt: number,
   asked: ReadonlyMap<string, AskedEntry>, now: number,
 ): { ask: string[]; recheckAt: number | null } {
   const ask: string[] = [];

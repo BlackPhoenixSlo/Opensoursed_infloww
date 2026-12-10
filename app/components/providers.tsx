@@ -22,49 +22,16 @@ import { inNativeShell, install as installNativeShell, leaveTarget, navigateToSe
 import { leaveServer, listenNotificationClicks } from "@/lib/webPush";
 import { createIdbPersister, LEGACY_LOCALSTORAGE_KEY, persistQueryClientLazily } from "@/lib/rqPersister";
 import { onScreenRefreshed } from "@/lib/screenBundle";
-import { THREAD_KEEP, trimThread } from "@/lib/threadCache";
-import { STALE_CELL_GEN_EVENT, chatListRetry, queryRetry, type OFMessage } from "@/lib/relay";
+import { shouldPersistKey, snapshotOptions, trimRestored } from "@/lib/persistPolicy";
+import { STALE_CELL_GEN_EVENT, chatListRetry, queryRetry } from "@/lib/relay";
 
 // Bump when the persisted cache shape changes, else old snapshots render as garbage.
 const CACHE_BUSTER = "v3.4";
-// snapshot cap: 30d so a two-week vacation does not drop everything; the per-query window below sets freshness
+// snapshot cap: 30d so a two-week vacation does not drop everything; persistPolicy's per-query window sets freshness
 const PERSIST_MAX_AGE = 30 * 24 * 60 * 60 * 1000;
-const PER_QUERY_MAX_IDLE_MS = 7 * 24 * 60 * 60 * 1000;
 const PERSIST_THROTTLE_MS = 4_000;
-// threads are most of the snapshot (~100KB each incl. media): keep only the most recently used
-const PERSIST_MAX_THREADS = 30;
 
-// Answers depending on who is signed in carry the principal in their key: a stale tab of the previous login cannot write into the next login's entry
-const PERSIST_KEYS: ReadonlyArray<readonly string[]> = [
-  ["chats"],
-  ["chat-folders"],
-  ["messages"],
-  ["of-me"],
-  ["of-user"],
-  ["vault-lists"],
-  ["vault-history"],
-  ["wall-media"],
-  ["templates"],
-  ["saved-replies"],
-  ["fan"],
-  ["fan-spend"],
-  ["fan-chat-media"],
-  ["last-purchases"],
-  ["employees"],
-  ["accounts"],
-  ["chatter"],
-  ["applied-settings"],
-  ["dashboard", "revenue-by-kind"],
-  ["dashboard", "revenue-reversed-by-kind"],
-  ["of-profile"],
-  ["of-sub-counts"],
-  ["of-new-fans"],
-  ["of-notif-count"],
-];
-
-export function shouldPersistKey(queryKey: readonly unknown[]): boolean {
-  return PERSIST_KEYS.some((p) => p.every((seg, i) => queryKey[i] === seg));
-}
+export { shouldPersistKey };
 
 function DropWatcherScope() {
   const watchers = useWatcherAccounts();
@@ -154,42 +121,20 @@ export default function Providers({ children }: { children: React.ReactNode }) {
       maxAge: PERSIST_MAX_AGE,
       buster: CACHE_BUSTER,
       throttleMs: PERSIST_THROTTLE_MS,
-      dehydrateOptions: () => {
-        const keptThreads = new Set(
-          queryCache.findAll({ queryKey: ["messages"], predicate: (q) => q.state.status === "success" })
-            .sort((a, b) => usedAt(b) - usedAt(a))
-            .slice(0, PERSIST_MAX_THREADS)
-            .map((q) => q.queryHash),
-        );
-        const now = Date.now();
-        return {
-          shouldDehydrateQuery: (q) => {
-            if (q.state.status !== "success") return false;
-            if (!shouldPersistKey(q.queryKey)) return false;
-            if (q.meta?.persist === false) return false;
-            if (q.queryKey[0] === "messages" && !keptThreads.has(q.queryHash)) return false;
-            return now - usedAt(q) < PER_QUERY_MAX_IDLE_MS;
-          },
-        };
-      },
+      dehydrateOptions: () => snapshotOptions(queryCache, usedAt),
     });
     const restored = () => setIsRestoring(false);
-    const trimRestored = () => {
+    const trimRestoredCache = () => {
       trimming = true;
       try {
-        for (const q of queryCache.findAll({ queryKey: ["messages"] })) {
-          const list = q.state.data;
-          if (!Array.isArray(list)) continue;
-          const next = trimThread(list as OFMessage[], THREAD_KEEP);
-          if (next !== list) queryClient.setQueryData(q.queryKey, next, { updatedAt: q.state.dataUpdatedAt });
-        }
+        trimRestored(queryClient);
       } finally {
         trimming = false;
       }
     };
     // threads persisted before trimming existed come back whole (one scroll-up reopened ~5,000 rows): trim before observers are told
     restorePromise.then(() => {
-      try { trimRestored(); } catch { }
+      try { trimRestoredCache(); } catch { }
       restored();
     }, restored);
     return () => {

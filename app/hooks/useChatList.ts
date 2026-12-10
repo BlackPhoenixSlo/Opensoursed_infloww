@@ -39,6 +39,7 @@ import { useAccounts, usePlatformAccounts } from "./useAccounts";
 import { useAccountPlatform } from "./useCan";
 import { useRosterRef, type RosterSourceLike } from "./useAccountRow";
 import { enrichWithUsers } from "./fanNames";
+import { seedThreadHeads, type ThreadHead } from "./useChatMessagesLocal";
 import {
   initialLoadMore, listCaller, loadMoreReducer, mayAutoPage, pendingFor, startedBy, type Busy, type ListCaller, type LoadMoreAction, type Pending,
 } from "./chatListLoadMore";
@@ -140,10 +141,13 @@ export function listPaintKey(
   return `chat.list:${scopeKey}:${filter ?? ""}:${listId ?? ""}:${query ?? ""}`;
 }
 
-type ScannedChatsResponse = OFChatsResp & { scanned?: number; split_version?: string; localChecked?: true };
+type ScannedChatsResponse = OFChatsResp & {
+  scanned?: number; split_version?: string; localChecked?: true; threadHeads?: ThreadHead[];
+};
 
 function readChatPage(resp: ScannedChatsResponse, accountId: string, qc: QueryClient, roster: RosterSourceLike) {
   const rows = normalizeChats(resp, accountId);
+  seedThreadHeads(qc, accountId, rows, resp.threadHeads);
   void enrichWithUsers(rows, accountId, qc, roster, !!resp.localChecked).catch(() => {});
   return { rows, hasMore: !!resp.hasMore, scanned: resp.scanned ?? rows.length, splitVersion: resp.split_version };
 }

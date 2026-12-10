@@ -619,12 +619,18 @@ describe("the magic-number guard (spec D2 part 3; Seam 1 items 3 and 4)", () => 
 const sourceOf = (rel: string) =>
   /\.[jt]sx?$/.test(rel) && existsSync(join(APP, rel)) ? stripComments(readFileSync(join(APP, rel), "utf8")) : "";
 
-function tagModule(name: string, src: string, rel: string): string | null {
+function tagModule(name: string, src: string, rel: string, readModule = sourceOf): string | null {
   const n = escaped(name);
   const spec =
     new RegExp(`\\bimport\\s+(?:type\\s+)?(?:${n}\\b[^;]*?|[^;]*?\\{[^}]*?\\b${n}\\b[^}]*\\}[^;]*?)from\\s*["']([^"']+)["']`).exec(src) ??
     new RegExp(`\\b(?:const|let)\\s+${n}\\s*=[^;]*?\\bimport\\(\\s*["']([^"']+)["']`).exec(src);
-  return spec ? resolveSpec(spec[1], rel) : null;
+  if (spec) return resolveSpec(spec[1], rel);
+  const lazy = new RegExp(`\\b(?:const|let)\\s+${n}\\s*=\\s*useLazyModule\\(\\s*([A-Za-z_$][\\w$]*)`).exec(src);
+  if (!lazy) return null;
+  const home = tagModule(lazy[1], src, rel, readModule);
+  const load = new RegExp(`\\b${escaped(lazy[1])}\\s*=\\s*lazyModule\\(\\s*\\(\\)\\s*=>\\s*import\\(\\s*["']([^"']+)["']`)
+    .exec(home ? readModule(home) : src);
+  return load ? resolveSpec(load[1], home ?? rel) : null;
 }
 
 function leavesRead(src: string, rel: string, readModule = sourceOf): Set<string> {
@@ -640,8 +646,8 @@ function leavesRead(src: string, rel: string, readModule = sourceOf): Set<string
       via(escaped(a[1]), region, src);
     }
     for (const p of src.matchAll(new RegExp(`(?<=\\s)([A-Za-z_$][\\w$]*)=\\{\\s*MP\\.${region}\\s*\\}`, "g"))) {
-      const tag = [...src.slice(0, p.index).matchAll(/<([A-Z][\w$]*)/g)].pop();
-      const receiver = tag && tagModule(tag[1], src, rel);
+      const tag = [...src.slice(0, p.index).matchAll(/<([A-Z][\w$]*|[a-z_$][\w$]*(?=\.[A-Z]))/g)].pop();
+      const receiver = tag && tagModule(tag[1], src, rel, readModule);
       if (receiver) via(escaped(p[1]), region, readModule(receiver));
     }
   }
@@ -662,15 +668,20 @@ describe("consumption (spec D2 part 4; Seam 1 item 5)", () => {
       'import { Picker } from "./Picker";',
       'const Lazy = dynamic(() => import("./Lazy").then((m) => m.Lazy));',
       "<Picker open sheet={MP.sheet} /> <Lazy box={MP.composer} />",
+      'import { pickMod } from "./chunks";',
+      "const pick = useLazyModule(pickMod, open);",
+      "<pick.Pick sheet={MP.sheet} />",
       "const H = MP.fanTabsX;",
     ].join("\n");
     const modules: Record<string, string> = {
       "components/chat/Picker": "cn(sheet?.pickerHead); sheet.pickerTile",
       "components/chat/Lazy": "box.send",
+      "components/chat/chunks": 'export const pickMod = lazyModule(() => import("./Pick"));',
+      "components/chat/Pick": "sheet.pickerGrid",
       "components/chat/Other": "sheet.panel",
     };
     const read = leavesRead(sample, "components/chat/x.tsx", (f) => modules[f] ?? "");
-    for (const leaf of ["fanList.row", "menu.panel", "sheet.pickerHead", "sheet.pickerTile", "composer.send"]) {
+    for (const leaf of ["fanList.row", "menu.panel", "sheet.pickerHead", "sheet.pickerTile", "sheet.pickerGrid", "composer.send"]) {
       expect(read.has(leaf), leaf).toBe(true);
     }
     expect(read.has("sheet.panel")).toBe(false);

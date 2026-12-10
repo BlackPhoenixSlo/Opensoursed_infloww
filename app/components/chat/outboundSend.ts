@@ -7,6 +7,7 @@ export const SEND_TRANSLATE_TIMEOUT_MS = 5_000;
 export interface SubmitOpts {
   delayMinutes?: number;
   advance?: boolean;
+  jump?: boolean;
   english?: boolean;
 }
 

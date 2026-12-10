@@ -244,7 +244,7 @@ def case_busy_when_every_slot_held():
         reg.drain()
 
 
-def case_evicted_client_refuses_signed_keeps_raw():
+def case_evicted_client_refuses_signed_and_raw():
     reset()
     reg = Registry()
     a, b = make_client(reg), make_client(reg)
@@ -265,7 +265,12 @@ def case_evicted_client_refuses_signed_keeps_raw():
             assert "retired" in str(e), e
         else:
             raise AssertionError("evicted client admitted a signed call")
-        assert a.http.get(URL + "/raw").status_code == 200
+        try:
+            a.http.get(URL + "/raw")
+        except OFSessionRetired:
+            pass
+        else:
+            raise AssertionError("evicted client admitted a raw call on the old proxy")
         HOLD["release"].set()
         held.join(5)
         assert inflight == [200], inflight

@@ -6,7 +6,8 @@ import type { FanId } from "@/lib/fanId";
 import { perfErrName } from "@/lib/perfKinds";
 import { perfFgNow, perfIngestOff, perfLog, perfOpId } from "@/lib/perfLog";
 import {
-  CHAT_OPEN_KEY, chatOpenOf, nextCheckpointIn, spansInit, spansReduce, type SpanAction, type SpanRow, type ThreadState,
+  CHAT_OPEN_KEY, chatOpenOf, nextCheckpointIn, spansInit, spansReduce, type OpenStart, type SpanAction, type SpanRow,
+  type ThreadState,
 } from "@/lib/perfSpans";
 
 let spans = spansInit();
@@ -49,10 +50,10 @@ export function resetVisibleWaitForTests(): void {
 
 const chatView = (accountId: string, fanId: FanId) => `${accountId}:${String(fanId)}`;
 
-export function chatOpenStart(accountId: string, fanId: FanId): void {
+export function chatOpenStart(accountId: string, fanId: FanId, start: OpenStart = "click"): void {
   dispatch({
     type: "start", key: CHAT_OPEN_KEY, kind: "chat.open", view: chatView(accountId, fanId),
-    opId: perfOpId("chat.open"), accountId, fg: perfFgNow(),
+    opId: perfOpId("chat.open"), accountId, fg: perfFgNow(), start,
   });
 }
 
