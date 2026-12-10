@@ -79,8 +79,9 @@ _ASK_DISCOUNT = re.compile(
     rf"[^.?!\n]{{0,30}}\b(?:{_DISC}|(?:a|one)\s+(?:\w+\s+)?discount)"
     rf"|^\s*{_DISC}|\b{_DISC}\s*(?:pls|plz|please|\?)"
     r"|\bdiscounts?(?:\s+again)?\s*(?:pls|plz|please|\?)|^\s*(?:a\s+)?discounts?\s*[!.]*\s*$", re.I | re.M)
-_NOT_ASK = re.compile(r"\b(?:don'?t|do not|didn'?t|did not|no need|not|never|no more|thanks?|thank you|thx|ty)\b",
-                      re.I)
+_THANKS = re.compile(r"\b(?:thanks?|thank you|thx|ty)\b", re.I)
+_NEG_BEFORE = re.compile(r"(?:\b(?:don'?t|doesn'?t|do not|didn'?t|did not|not|never|no need(?:\s+(?:for|to))?)\s+"
+                         r"(?:\w+\s+)?|\bno\s+)$", re.I)
 _STATED = re.compile(r"\b(?:said|says|was|were|paid|got|bought|cost|costs|charged)\b", re.I)
 
 
@@ -106,7 +107,8 @@ def _discount_ask(messages) -> re.Match | None:
     text = "\n".join(turn_texts(messages)).replace("\u2019", "'")
     for m in _ASK_DISCOUNT.finditer(text):
         start = max(text.rfind(ch, 0, m.start()) for ch in ".!?\n;,") + 1
-        if _NOT_ASK.search(text, start, m.end()) or m.group("bare") and _STATED.search(text, start, m.start()):
+        if (_THANKS.search(text, start, m.end()) or _NEG_BEFORE.search(text[start:m.start()])
+                or m.group("bare") and _STATED.search(text, start, m.start())):
             continue
         return m
     return None

@@ -824,7 +824,7 @@ class _ClosingPPV:
 
     @property
     def rung(self) -> str:
-        return "legacy" if self.arm == "standard" else self.arm
+        return wcfi_offers.rung_of(self.arm)
 
     def held(self) -> dict:
         return {"text": self.text, "media_ids": [int(m) for m in self.media_ids], "price_cents": int(self.price_cents),
@@ -2440,16 +2440,17 @@ async def _turn(cfg: _RunConfig, c: _Candidate, fan_row: Fan | None,
             if landed:
                 await _turn_bookkeep(t, landed, presented, asked, opener, planned=parts)
             return t.out
-        if c.tease_n:
-            if not parts:
-                return t.out
-            await wcfi_early.stamp(t)
-        if c.rate == "tease":
-            if not parts:
-                await wcfi_rate.tease(t)
-                return t.out
-            await wcfi_rate.stamp_tease(t)
-        if await _turn_send_bubbles(t, parts, landed):
+        if c.tease_n and not parts:
+            return t.out
+        if c.rate == "tease" and not parts:
+            await wcfi_rate.tease(t)
+            return t.out
+        marks = [m for on, m in ((c.tease_n, wcfi_early.stamp), (c.rate == "tease", wcfi_rate.stamp_tease)) if on]
+
+        async def mark_once() -> None:
+            while marks:
+                await marks.pop(0)(t)
+        if await _turn_send_bubbles(t, parts, landed, on_land=mark_once if marks else None):
             if landed:
                 await _turn_bookkeep(t, landed, presented, asked, opener, planned=parts)
             return t.out

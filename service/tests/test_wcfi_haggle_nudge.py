@@ -7,6 +7,7 @@ _harness.bootstrap()
 
 import json  # noqa: E402
 from dataclasses import replace  # noqa: E402
+from datetime import datetime  # noqa: E402
 from pathlib import Path  # noqa: E402
 
 import llm_client  # noqa: E402
@@ -124,6 +125,26 @@ async def case_purchase_stops_the_nudge():
             (await s.get(Message, (aid, fid, close_id))).is_paid = True
         return await real(t, delay, quiet, stop)
     wc._hold_turn = bought_while_typing
+    try:
+        n = len(fake.sent)
+        await _say(aid, fid, "lol no")
+        await _tick(aid)
+    finally:
+        wc._hold_turn = real
+    assert fake.sent[n:] == [] and not (await _st(aid, fid)).get("haggle_nudges"), fake.sent[n:]
+
+
+async def case_minor_words_said_while_typing_stop_the_nudge():
+    aid, fid = "acc_nudge4m", 18_414
+    fake, _, _, _ = await _offered(aid, fid)
+    real = wc._hold_turn
+
+    async def minor_while_typing(t, delay, quiet, stop=None):
+        async with get_session() as s:
+            s.add(Message(account_id=aid, fan_id=fid, message_id=fid * 1000 + 999, direction="in",
+                          body="im 16", created_at=datetime(2020, 1, 1)))
+        return await real(t, delay, quiet, stop)
+    wc._hold_turn = minor_while_typing
     try:
         n = len(fake.sent)
         await _say(aid, fid, "lol no")

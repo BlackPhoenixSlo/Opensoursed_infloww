@@ -83,7 +83,7 @@ Amended 2026-11-26 (R9/R10): Release 1 = AE on one Box (box A, today's KVM 8). T
   - every proxy a Cell can use (bound and pool) on provider credentials no other Cell holds (04 item 3); AMBER on the demo (R9: no proxy revoke, each model keeps its own proxy);
   - one Box (R9/R10): free disk ≥ 3–4× data (g); free RAM ≥ 2× the old relay's peak RSS (g); wave accounts disjoint from every open Cell; the ae-backup standby bundle off or excluding moved sessions; deploy refuse marker present (story 25);
   - every Phase 3 demo proof record present and green (paths in `fleet.toml`; `GATE build` no longer checked, superseded 2026-11-26);
-  - test page sent; owner confirms arrival in the runbook.
+  - test page sent; 2xx delivery counts as arrival.
 - **Preflight `post-cut` checks** (each RED):
   - `PLACEMENT-OK gen sha256` from every Cell, matching the current Placement;
   - running SHA = release SHA on every Cell;
@@ -95,14 +95,14 @@ Amended 2026-11-26 (R9/R10): Release 1 = AE on one Box (box A, today's KVM 8). T
   - AMBER: same-body-within-60 s pairs not tied to one op. Each needs an owner note (`cell-report --explain <pair> "<why>"`, stored in the proof record); `--done` refuses while any pair is unexplained.
   ASSUMPTION: Phase 2's `digest` equals the hash of the body as it lands in synced `messages` (i). Overturned by Phase 2 hashing pre-shaping text; then match on `upstream_id` only and list digest misses as AMBER.
 - **Leaks.** RED on: any account in two Cells' session scans, session folders ≠ `OI_ACCOUNTS` ≠ Placement, reservations ≠ Placement, any `unclaimed_send`. `not_owner` answers are expected from stale tabs and only counted. Rows a restricted chatter should not see are tested on the real path (story 20) and in Seam 4, not counted daily (no daily signal exists without new relay logging; rung 5).
-- **Pages.** RED on any `pages.jsonl` line with `delivered_at` null or a non-2xx status, or a missing record for a page the Witness journal says was raised. HTTP success does not prove the phone got it, so each day's report also needs `--page-received yes` for that day's test page (the report sends one).
+- **Pages.** RED on any `pages.jsonl` line with `delivered_at` null or a non-2xx status, or a missing record for a page the Witness journal says was raised. Each day's report sends one test page; a 2xx delivery counts as received (owner: never ask), `--page-received no` turns it RED.
 - **Done rule** (`cell-report --done`): 7 proof records on consecutive UTC dates, each covering the whole previous 24 h with no gap between `since` and the previous record's `until`; each record lists every Cell in the Placement current at that time; every record green; every AMBER pair explained; every day's test page confirmed; a Witness journal `move` op in the window with `status: done`, equal per-account hashes and a recorded grey. A red day restarts the count.
 - **Runbook steps** (OWNER on phone, AGENT on laptop, house shape of `docs/runbooks/ae-failover-drill.md`):
   1. T-7 d: owner decides max Grant age and the Front-door uptime target (plan "Needs the human"). DB copy: `sqlite3 <live db> ".backup <copy>"` on the Box (online-safe read), plus `proxies.json` and the session-folder list, copied to the laptop; never the live DB on the laptop. Grouping script with release-1 flags; owner edits `fleet.toml`.
   2. T-1 d: Witness, image staged, deploy marker set, standby bundle off; shadow stage run and clicked through (stories 26, 27); `fleet.py preflight --stage pre-cut` green.
   3. T-0 quiet hour, once per wave (canary wave 1, then full cut wave 2): pre-cut preflight again; Entry cut wave (Phase 3 tool, fresh `.backup`); `fleet.py preflight --stage post-cut` green; timed grey.
   4. Real path: owner login; All inbox spans Cells; a restricted test chatter sees exactly their Creators and none from another Cell; one send per Cell to the confirmed sandbox Fan; settled screenshots; the `sent` row in the owning Cell.
-  5. Days 1–7: `fleet.py cell-report --page-received yes|no` daily; one Planned move at a quiet hour (Cell 2 to a new slot on A, R9).
+  5. Days 1–7: `fleet.py cell-report` daily; one Planned move at a quiet hour (Cell 2 to a new slot on A, R9).
   6. Day 7: `fleet.py cell-report --done` exits 0 → Release 1 done. Then Fansly, then Fanvue, each by its gate.
   Abort: before a wave's rollback boundary, put the old relay back (wave 1: sessions back, Cell 2 notes lost; wave 2: data dir renamed back) and start it; after it, forward only (move or Failover), never merge.
 - **Post-deploy watch.** If the go-live Agency is AE, the repo rule binds: one `WATCH_CHECKS` entry `cell_release_proof` that runs `cell-report`, one `WATCH.md` line at go-live.

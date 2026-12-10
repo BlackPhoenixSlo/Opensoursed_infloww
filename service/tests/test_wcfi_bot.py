@@ -1464,14 +1464,16 @@ def case_asks_discount_rows():
             "can i get another discount?", "make it cheaper pls", "can u do it for $20", "discount again?",
             "Can you drop the price?", "can you go lower?", "could u go a bit lower", "any lower?",
             "drop the price pls", "can u lower it?", "can you reduce the price", "is there another discount?",
-            "i want another discount", "any discount?", "for $5?", "can u make it cheaper to 5$?"]
+            "i want another discount", "any discount?", "for $5?", "can u make it cheaper to 5$?",
+            "i can not afford it can i get it cheaper", "im not made of money can u do it for $5"]
     misses = ["thanks for the discount", "is it 3 pics?", "i paid $30 for it", "are you a bot", "hey gorgeous",
               "thanks for 60% off", "", "i got it", "was it worth it", "cheaper than gas lol",
               "dont need another discount", "i dont want any discount", "thanks for the extra discount",
               "i have a discount already", "i got it for $15", "I got another discount yesterday",
               "you said it was for $6?", "it was for $6?", "got another discount from u last time lol",
               "they dropped the price", "you said 60% off?", "i paid for $10?",
-              "Can you make it cheaper to travel by train?"]
+              "Can you make it cheaper to travel by train?", "no more discounts?", "i never want a discount",
+              "i didnt get a discount?"]
     for text in hits:
         assert wcfi_bot.asks_discount([("in", text)]), text
     for text in misses:

@@ -222,6 +222,7 @@ async def offer_media(account_id: str, fan_id: int, refs: tuple[str, ...], expli
 
 
 ARMS = ("bundle", "offer", "standard")
+TEASE_TIERS = ("sfw", "suggestive")
 SELL_ARMS = ("sell", "control", "off")
 
 
@@ -229,7 +230,7 @@ def close_record(*, offer: str | None, price_cents: int, msg_id: int | None, at:
                  bundle: tuple[int, int] | None = None, arm: str = "standard",
                  media_ids: list[int] | None = None, close_reason: CloseReason, close_msg_n: int,
                  sell_arm: str = "off", sell_n: int = 0, sell_stop: str | None = None,
-                 tiers: tuple[str, ...] = ("sfw", "suggestive"), wide: list[int] | None = None, why: str = "",
+                 tiers: tuple[str, ...] = TEASE_TIERS, wide: list[int] | None = None, why: str = "",
                  rung: str | None = None) -> dict[str, Any]:
     return {"offer": offer, "price_cents": int(price_cents), "msg_id": None if msg_id is None else int(msg_id),
             "sent_at": at.isoformat(timespec="seconds"),
@@ -238,7 +239,11 @@ def close_record(*, offer: str | None, price_cents: int, msg_id: int | None, at:
             "close_msg_n": int(close_msg_n), "sell_arm": sell_arm,
             "sell_n": int(sell_n), "sell_sent": 0, "sell_stop": sell_stop, "tiers": list(tiers),
             "wide": None if wide is None else sorted(int(m) for m in wide), "why": why,
-            "rung": rung or ("legacy" if arm == "standard" else arm)}
+            "rung": rung or rung_of(arm)}
+
+
+def rung_of(arm: str) -> str:
+    return "legacy" if arm == "standard" else arm
 
 
 def _arm_of(v: dict) -> str:

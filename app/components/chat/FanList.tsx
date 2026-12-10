@@ -76,6 +76,7 @@ import {
 } from "./fanListPaging";
 import { attentionCount, chipCountsWithUnreadView, sortFanRows } from "./fanListSort";
 import { FolderPicker } from "./FolderPicker";
+import { PerfNotice } from "./PerfNotice";
 import { SplitInbox } from "./SplitInbox";
 import { totalSpendOf } from "./totalSpend";
 import { useFanListMarkRead } from "./useFanListMarkRead";
@@ -837,6 +838,7 @@ export function FanList({
           <p role="alert" className="p-4 text-xs text-err">Could not load inbox groups for {inbox.failed.size} {inbox.failed.size === 1 ? "model" : "models"}.</p>
         )}
         <CellDownNote className="mx-4 my-2" />
+        <PerfNotice className="mx-4 my-2" />
         {greyCreators.length > 0 && (
           <p role="status" data-cells-partial className="px-4 py-2 text-xs text-warn">
             Not loaded right now: {greyCreators.join(", ")}. Their chats may be out of date.

@@ -10,7 +10,7 @@ export interface ClosingPpv {
   bundle?: { photos: number; videos: number } | null;
 }
 export interface SellView { arm: "sell" | "control" | "off"; n: number; parts: string[]; typing_s: number[] }
-export type FanState = Record<string, unknown>;
+export type FanState = Record<string, unknown> & { rate?: (Record<string, unknown> & { discounts?: number }) | null };
 export type Facts = Record<string, string | boolean>;
 export type EndReason = "gathered" | "cutoff" | "bought" | "rated" | "rerated" | "no_pic" | "flagged" | "graduated" | "early_ask";
 export type RateStep = "chat" | "ask" | "offer" | "tease" | "nudge" | "rate" | "reask" | "rated" | "graduate" | "finish";
@@ -120,8 +120,7 @@ export const initWelcomeTest = (): WelcomeTestState => ({
   bot: null, early: null, ratingJson: null, welcome: null, picking: 0,
 });
 
-const discountsOf = (s: WelcomeTestState): number =>
-  (s.fanState.rate as { discounts?: number } | null | undefined)?.discounts ?? 0;
+const discountsOf = (s: WelcomeTestState): number => s.fanState.rate?.discounts ?? 0;
 
 export const inRateStep = (s: WelcomeTestState): boolean => s.fanState.rate != null && discountsOf(s) === 0;
 

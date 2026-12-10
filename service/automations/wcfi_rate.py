@@ -233,7 +233,7 @@ def _minor(f, st: dict, rows: list, now: datetime, *, due: bool = False) -> bool
         pic=lambda r: str(r.message_id) not in seen and newer(st, r.created_at))
 
 
-async def _his_words(account_id: str, fan_id: int) -> str:
+async def his_words(account_id: str, fan_id: int) -> str:
     async with get_session() as s:
         bodies = (await s.execute(select(Message.body).where(
             Message.account_id == str(account_id), Message.fan_id == int(fan_id), Message.direction == "in",
@@ -242,7 +242,7 @@ async def _his_words(account_id: str, fan_id: int) -> str:
 
 
 async def minor_before_rating(t: _Turn, key: str, anchor: datetime | None, *, due: bool) -> bool:
-    if pic_rating.said_minor(t.f, await _his_words(t.cfg.account_id, t.c.fan_id)):
+    if pic_rating.said_minor(t.f, await his_words(t.cfg.account_id, t.c.fan_id)):
         return True
     rows = (await _rows_after(t.cfg.account_id, t.c.fan_id, anchor) if anchor is not None
             else await pic_rating.load_turn(t.cfg.account_id, t.c.fan_id))
@@ -501,7 +501,8 @@ async def _nudge_still(t: _Turn, n: int) -> bool:
     st, knobs = state_of(fan), t.cfg.settings
     return (knobs.haggle_nudge_on and n <= knobs.haggle_max_nudges and int(st.get("haggle_nudges") or 0) == n - 1
             and active(st) and not st.get("rated_at") and not discounts(st) and replay_of(st) is None
-            and not pic_rating.flagged(fan) and not pic_rating.recorded_minor(fan) and await _not_bought(t))
+            and not pic_rating.flagged(fan)
+            and not pic_rating.said_minor(fan, await his_words(t.cfg.account_id, t.c.fan_id)) and await _not_bought(t))
 
 
 async def stamp_tease(t: _Turn) -> None:
@@ -989,7 +990,7 @@ async def second_discount(t: _Turn, anchor: datetime | None) -> bool:
     since = min((x for x in map(pic_rating.parse_iso, (op.get("pic_at"), op.get("rated_at"))) if x is not None),
                 default=None)
     outcome = await _discount(t, 2, since=since, anchor=anchor, key=wcfi_decide.OPENER_KEY, face=True)
-    done = discount_settled(outcome) and not (outcome == "failed" and state_of(t.f).get("discount2_sending_at"))
+    done = discount_settled(outcome) and not (outcome == "failed" and state_of(t.f).get(f"{_slot(2)}_sending_at"))
     if done and not t.cfg.dry_run:
         await save(t, {"discount_due": None}, wcfi_decide.OPENER_KEY)
     return done

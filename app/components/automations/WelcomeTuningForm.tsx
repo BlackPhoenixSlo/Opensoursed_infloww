@@ -355,15 +355,10 @@ export function RatePicBlock(p: Props) {
 }
 
 export function EarlyCloseBlock(p: Props) {
-  const { d, edit } = p;
   return (
     <FormBlock title="Early close">
-      <label className="flex items-center gap-2 text-[14px] text-fg">
-        <input id={knobFieldId("early_close")} type="checkbox" checked={d.early_close} aria-label="Early close"
-          onChange={(e) => edit({ type: "switch", k: "early_close", on: e.target.checked })} />
-        <span>Send the closing PPV early when he asks for content near the end</span>
-        <Reset {...p} field="early_close" label="early close" />
-      </label>
+      <SwitchField {...p} k="early_close" label="Early close"
+        text="Send the closing PPV early when he asks for content near the end" />
       <p className={HINT}>
         When he asks for a pic or says he wants it close to the last message, the bot teases him instead of saying no,
         then sends the closing PPV. Needs a closing PPV; without one it stays off.
@@ -377,7 +372,6 @@ export function EarlyCloseBlock(p: Props) {
 }
 
 export function HaggleBlock(p: Props) {
-  const { d, edit } = p;
   return (
     <FormBlock title="Haggle">
       <p className={HINT}>
@@ -387,12 +381,7 @@ export function HaggleBlock(p: Props) {
       </p>
       <NumField {...p} k="haggle_tease_pct" label="Tease first %"
         hint="share of fans who get the playful no before the offer; 0 = always offer right away" />
-      <label className="flex items-center gap-2 text-[14px] text-fg">
-        <input id={knobFieldId("haggle_nudge_on")} type="checkbox" checked={d.haggle_nudge_on} aria-label="Nudges"
-          onChange={(e) => edit({ type: "switch", k: "haggle_nudge_on", on: e.target.checked })} />
-        <span>Nudge him when he got the offer but sent no pic</span>
-        <Reset {...p} field="haggle_nudge_on" label="nudges" />
-      </label>
+      <SwitchField {...p} k="haggle_nudge_on" label="Nudges" text="Nudge him when he got the offer but sent no pic" />
       <NumField {...p} k="haggle_max_nudges" label="Max nudges"
         hint="nudges before it gives up and your team takes over" />
     </FormBlock>

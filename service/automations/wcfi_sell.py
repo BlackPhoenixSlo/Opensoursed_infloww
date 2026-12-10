@@ -12,7 +12,7 @@ import send_ops
 from db.engine import get_session
 from db.models import Fan, Message
 
-from . import _language, _reply_shape, _voice, pic_rating, wcfi_offers
+from . import _language, _reply_shape, _voice, pic_rating, wcfi_offers, wcfi_rate
 from . import welcome_chatter_for_info as wc
 from ._outbound import finalize_draft
 from ._typos import apply_typo_throttle
@@ -71,7 +71,8 @@ async def stopped(t: _Turn, close_msg_id: int) -> str | None:
         paid = (await s.execute(select(Message.is_paid).where(
             Message.account_id == aid, Message.fan_id == fan_id, Message.message_id == int(close_msg_id)))).scalar()
         fan = await s.get(Fan, (aid, fan_id), populate_existing=True)
-    if pic_rating.flagged(fan) or pic_rating.minor_before_rating(await pic_rating.load_turn(aid, fan_id), due=True):
+    if (pic_rating.flagged(fan) or pic_rating.said_minor(fan, await wcfi_rate.his_words(aid, fan_id))
+            or pic_rating.minor_before_rating(await pic_rating.load_turn(aid, fan_id), due=True)):
         return MINOR
     return PAID if paid else None
 

@@ -179,6 +179,13 @@ def case_prices_are_not_ages():
     for text in ("im seventeen minutes away", "seventeen bucks?", "i have seventeen pics", "seventeen", "im eighteen",
                  "im nineteen", "fifteen inches lol", "sixteen dollars"):
         assert not pic_rating.under_18(text), text
+    for text in ("17 days", "16 of them", "17th", "16 times", "for 16 weeks",
+                 "16 pics lol", "16 months ago", "17 videos", "took 16 secs"):
+        assert not pic_rating.under_18(text), text
+    for text in ("im 16", "16 yo", "17 y/o", "i'm only 17", "im under 18", "16 year old", "im 17 days from 18",
+                 "i am 16 years", "aged 17 of course", "17 years old", "im just 16 times two lol", "16-year-old",
+                 "i was 16 years", "he is 17 yrs", "turned 16 years"):
+        assert pic_rating.under_18(text), text
     for age, minor in (("16", True), ("17 yo", True), ("31", False), ("", False), (None, False), ("18", False)):
         assert pic_rating.recorded_minor(Fan(account_id="x", fan_id=1, his_age=age)) is minor, age
 
@@ -610,6 +617,23 @@ async def case_tease_arm_teases_then_offers_then_rates_with_first_discount():
     st = await _st(aid, fid)
     assert st["discount_at"] and st["haggle_arm"] == "tease", st
     assert not any(x.startswith("3$ no") for x in _texts(fake)), fake.sent
+
+
+async def case_failed_tease_send_leaves_no_tease_mark():
+    aid, fid = "acc_tease1f", 18_311
+    fake, _ = await _entered(aid, fid)
+    real = type(fake).send_message
+
+    def down(self, chat_id, text, **kw):
+        raise RuntimeError("down")
+    type(fake).send_message = down
+    try:
+        n = len(fake.sent)
+        await _say(aid, fid, "gimme for 3$")
+        await _tease_tick(aid)
+    finally:
+        type(fake).send_message = real
+    assert fake.sent[n:] == [] and not (await _st(aid, fid)).get("haggle_teased_at"), fake.sent[n:]
 
 
 async def case_offer_arm_records_its_arm():

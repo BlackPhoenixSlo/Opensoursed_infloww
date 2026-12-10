@@ -112,9 +112,11 @@ READ_PROMPT = (
 
 _NOT_AGE = (r"(?![.,:]\d)(?!\s*(?:[$€£%]|bucks?\b|dollars?\b|usd\b|euros?\b|cm\b|inch|\"|k\b|mins?\b|"
             r"minutes?\b|hours?\b|hrs?\b))")
+_NOT_COUNT = (r"(?:(?<=m 1\d)|(?<=only 1\d)|(?<=just 1\d)|(?<=still 1\d)|(?<=age 1\d)|(?<=aged 1\d)"
+              r"|(?!\s*(?:days?|weeks?|wks?|months?|mos?|secs?|seconds?|times?|of|pics?|photos?|videos?|vids?)\b))")
 _TEEN = r"(?:thir|four|fif|six|seven)teen"
 _UNDER_18 = re.compile(rf"(?<![$€£])(?<![$€£] )(?<!\d[:.,])\b(?:1[67]|(?<=i'm )1[0-5]|(?<=im )1[0-5]|(?<=i am )1[0-5])"
-                       rf"\b{_NOT_AGE}|\b1[0-5]\s*(?:yo|y/o|yrs? old|years? old)\b"
+                       rf"\b{_NOT_AGE}{_NOT_COUNT}|\b1[0-5]\s*(?:yo|y/o|yrs? old|years? old)\b"
                        r"|\b(?:i'?m|i\s+am)\s+(?:still\s+|only\s+)?(?:under\s*(?:18|eighteen)|not\s+(?:18|eighteen)|"
                        rf"an?\s+minor|under-?\s?aged?)\b{_NOT_AGE}|\bnot\s+(?:18|eighteen)\s+yet\b"
                        rf"|\b(?:(?:i'?m|i\s+am)\s+(?:only\s+|just\s+|still\s+)?|aged?\s+){_TEEN}\b{_NOT_AGE}"

@@ -511,23 +511,23 @@ async def case_ask_then_more_texts_records_the_ask_number():
     assert (rec["close_reason"], rec["close_msg_n"]) == ("early_ask", 8), rec
 
 
-async def case_tease_stamp_lands_before_the_send():
+async def case_tease_stamp_waits_for_the_first_bubble():
     aid, fid = "early_stamp", 9340
     await _chat_until(aid, fid, 8, ASK)
-    _use_fake()
+    fake = _use_fake()
     Fakes().install()
     real = wc._turn_send_bubbles
-    seen = []
 
     async def lost(t, parts, landed, **kw):
-        seen.append(fan_state(await _fan(t.cfg.account_id, t.c.fan_id), wcfi_early.STATE_KEY))
         raise wc._TurnLost("operator_replied")
     wc._turn_send_bubbles = lost
     try:
         await _tick(aid)
     finally:
         wc._turn_send_bubbles = real
-    assert seen and seen[0].get("teased_n") == 1, seen
+    assert not fake.sent and not fan_state(await _fan(aid, fid), wcfi_early.STATE_KEY), fake.sent
+    await _tick(aid)
+    assert _texts(fake) == [TEASE_REPLY] and not _ppvs(fake), fake.sent
     assert fan_state(await _fan(aid, fid), wcfi_early.STATE_KEY)["teased_n"] == 1
 
 

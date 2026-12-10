@@ -457,7 +457,13 @@ async def case_minor_flag_or_disclosure_mid_sell_stops():
         async with get_session() as s:
             await s.execute(update(Message).where(Message.account_id == aid, Message.fan_id == fan,
                                                   Message.direction == "in").values(body="im 17 btw"))
-    for i, mutate in enumerate((flag, says_17)):
+    async def age_16(_fake):
+        async with get_session() as s:
+            (await s.get(Fan, (aid, fan))).his_age = "16"
+
+    async def said_16_earlier(_fake):
+        await _add_msgs(aid, fan, [("in", "im 16"), ("out", "aw ok")], base=900, at=datetime(2026, 6, 4, 11, 0))
+    for i, mutate in enumerate((flag, says_17, age_16, said_16_earlier)):
         aid, fan = f"acc_sell18{i}", 9180 + i
         await _seed_done(aid, fan)
 

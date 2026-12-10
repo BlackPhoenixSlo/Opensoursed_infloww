@@ -482,7 +482,7 @@ async def _turn_of(body: TestTurn, fan_id: int) -> dict[str, Any]:
     async def close(reason: str, rs: RateState | None, bot: BotState | None,
                     rate: dict[str, Any] | None, bot_view: dict[str, Any] | None) -> dict[str, Any]:
         nonlocal early_view
-        if wc._closing_set(cfg) and (pic_rating.recorded_minor(f) or pic_rating.minor_before_rating(turn, due=True)):
+        if wc._closing_set(cfg) and (pic_rating.said_minor(f, said) or pic_rating.minor_before_rating(turn, due=True)):
             return reply(rs, bot, rate, bot_view, done=True, reason="flagged", closing_ppv=None)
         if reason == "early_ask":
             early_view = {"step": "close", "asked_n": c.close_msg_n}
@@ -584,7 +584,7 @@ async def _turn_of(body: TestTurn, fan_id: int) -> dict[str, Any]:
             return await close(_END_OF[end], rs, bot, rate, bot_view)
     if c.last_in_id is not None:
         await wc._turn_fill_facts(t, save=False, purpose=PURPOSE)
-    if (closing or c.rate in ("tease", "nudge")) and pic_rating.recorded_minor(f):
+    if (closing or c.rate in ("tease", "nudge")) and pic_rating.said_minor(f, said):
         return flagged()
     asked = wcfi_decide.asked_topics(f)
     finished, opener = wc._gather_lane(t, asked)

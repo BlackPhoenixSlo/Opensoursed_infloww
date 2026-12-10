@@ -27,7 +27,7 @@ from . import wcfi_offers
 log = logging.getLogger("of-relay.automation.wcfi_bundle")
 
 PURPOSE = "welcome_bundle_caption"
-TEASE_TIERS = ("sfw", "suggestive")
+TEASE_TIERS = wcfi_offers.TEASE_TIERS
 ALL_TIERS = vault_ai_brief.EXPLICITNESS_LADDER
 PHOTOS_DEFAULT, VIDEOS_DEFAULT = 25, 7
 PHOTOS_MAX, VIDEOS_MAX, MEDIA_MAX = 40, 10, 40
