@@ -16,8 +16,7 @@ One desktop context (1600x1000), after one untimed warm-up of `/` and a cold rel
            one on the wire; no background read for a while -> reload /messages-pro to retrigger the warm (<= RELOADS)
   quiet    network DRAIN_MS quiet, no background read outstanding; then `sends` more (warm-off leg), quiet again
   chats    3 unread, 2 read (A), 1 other Creator (B), clicked: chat.open = its newest message painted by the real
-           thread (first one = first chat paint); first paint = that message visible, row preview bubble included;
-           thread = second-newest painted (a preview can only show the newest)
+           thread (first = first chat paint); first paint = it visible incl. row preview; thread = second-newest
   vault    the composer's Vault button: vault paint = the picker's first tile
   page-2   wheel the Fan List to its bottom: page-2 wait = from reaching the bottom to the first row of a Fan not
            listed after the sends (0 if one was already there); press: 3 cold read B/C chats, down/90 ms/up, from down
