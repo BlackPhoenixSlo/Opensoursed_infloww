@@ -83,7 +83,8 @@ export function useSplitInboxes(accountIds: readonly string[], { refetchOnMount 
   const splits = useQueries({
     queries: accountIds.map((id) => ({
       ...splitInboxQueryOptions(id),
-      ...(refetchOnMount ? { refetchOnMount } : cellMode() && { queryFn: ({ signal }: { signal: AbortSignal }) => joinInboxBundle(qc, id, signal) }),
+      ...(refetchOnMount && { refetchOnMount }),
+      ...(cellMode() && { queryFn: ({ signal }: { signal: AbortSignal }) => joinInboxBundle(qc, id, signal) }),
     })),
     combine,
   });

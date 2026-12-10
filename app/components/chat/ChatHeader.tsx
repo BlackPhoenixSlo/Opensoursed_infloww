@@ -19,10 +19,9 @@ import { fmtAgo } from "@/lib/format";
 import { MP } from "@/lib/messagesPro";
 import { type AccountPlatform, useFallbackPlatform } from "@/lib/platform";
 
-import { ChatActionsMenu } from "./ChatActionsMenu";
-import { FanAvatarMenu } from "./AvatarMenu";
 import { HeaderTranslate } from "./HeaderTranslate";
-import { ChatGallery } from "./ChatGallery";
+import { useLazyModule } from "@/lib/lazyModule";
+import { chatActionsMenuMod, chatGalleryMod, fanAvatarMenuMod } from "./chatChunks";
 import { patchCachedChat } from "./useMarkChatRead";
 import { ICON_BUTTON } from "./MenuParts";
 import { OpenInNewTabButton } from "./FanTabs";
@@ -71,6 +70,9 @@ export function ChatHeader({
   useMenuDismiss(avatarRef, avatarOpen, useCallback(() => setAvatarOpen(false), []));
   const [galleryOpen, setGalleryOpen] = useState(false);
   const canGallery = useCan(accountId, "chat_media");
+  const avatarMenu = useLazyModule(fanAvatarMenuMod, avatarOpen);
+  const actionsMenu = useLazyModule(chatActionsMenuMod, actionsOpen);
+  const chatGallery = useLazyModule(chatGalleryMod, galleryOpen && canGallery);
   const findP = useCapability(accountId, "chat_search");
   const findOff = findP.mode === "grey" ? findP.reason : undefined;
   const findTap = useGreyTap(findOff);
@@ -129,7 +131,7 @@ export function ChatHeader({
                 <span className="min-w-0 truncate">{typing ? "is typing…" : presence.text}</span>
               </span>
             </button>
-            {avatarOpen && <FanAvatarMenu id={avatarMenuId} accountId={accountId} fanId={fanId} />}
+            {avatarOpen && avatarMenu && <avatarMenu.FanAvatarMenu id={avatarMenuId} accountId={accountId} fanId={fanId} />}
           </div>
           <div className={cn(MP.chatHeader.nameRow, "col-start-2 col-end-4 row-start-1 flex items-center min-w-0 pointer-events-none")}>
             <span aria-hidden data-name={name} className={cn(MP.chatHeader.name, "invisible min-w-0 truncate before:content-[attr(data-name)]")} />
@@ -256,8 +258,8 @@ export function ChatHeader({
             </>
           )}
         </div>
-        {actionsOpen && (
-          <ChatActionsMenu
+        {actionsOpen && actionsMenu && (
+          <actionsMenu.ChatActionsMenu
             accountId={accountId}
             fanId={fanId}
             chat={chat}
@@ -267,8 +269,8 @@ export function ChatHeader({
             onToggleMute={mute.toggle}
           />
         )}
-        {galleryOpen && canGallery && (
-          <ChatGallery accountId={accountId} fanId={fanId} onClose={() => setGalleryOpen(false)} />
+        {galleryOpen && canGallery && chatGallery && (
+          <chatGallery.ChatGallery accountId={accountId} fanId={fanId} onClose={() => setGalleryOpen(false)} />
         )}
       </div>
     </header>

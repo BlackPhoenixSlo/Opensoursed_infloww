@@ -96,10 +96,10 @@ describe("FreeTrialExpiredModal", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("shows on every start once expired, links to buy, and closes to carry on", () => {
+  it("shows on every start once expired, links to buy, and closes to carry on", async () => {
     user = { username: "owner", created_at: daysAgo(10) };
     const first = render(<FreeTrialExpiredModal />);
-    expect(screen.getByRole("dialog", { name: "Free trial exceeded" })).toBeInTheDocument();
+    expect(await screen.findByRole("dialog", { name: "Free trial exceeded" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "click here to buy" })).toHaveAttribute(
       "href", "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
     );
@@ -120,20 +120,20 @@ describe("FreeTrialExpiredModal", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("waits for the Applied read (no flash), then shows when the switch is off", () => {
+  it("waits for the Applied read (no flash), then shows when the switch is off", async () => {
     user = { username: "owner", created_at: daysAgo(10) };
     applied = { isError: false };
     const { rerender } = render(<FreeTrialExpiredModal />);
     expect(screen.queryByRole("dialog")).toBeNull();
     applied = { data: { preferences: { hide_trial_popup: false } }, isError: false };
     rerender(<FreeTrialExpiredModal />);
-    expect(screen.getByRole("dialog", { name: "Free trial exceeded" })).toBeInTheDocument();
+    expect(await screen.findByRole("dialog", { name: "Free trial exceeded" })).toBeInTheDocument();
   });
 
-  it("shows when the Applied read failed (the default)", () => {
+  it("shows when the Applied read failed (the default)", async () => {
     chatter = { username: "tim", created_at: daysAgo(10) };
     applied = { isError: true };
     render(<FreeTrialExpiredModal />);
-    expect(screen.getByRole("dialog", { name: "Free trial exceeded" })).toBeInTheDocument();
+    expect(await screen.findByRole("dialog", { name: "Free trial exceeded" })).toBeInTheDocument();
   });
 });

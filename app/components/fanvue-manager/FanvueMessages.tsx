@@ -380,8 +380,8 @@ function OpenChat({ alias, onBack }: { alias: string; onBack?: () => void }) {
                     olderFailed={!lost && q.isFetchNextPageError}
                     headSettled
                     onLoadOlder={() => void q.fetchNextPage()}
-                    fanAvatar={proxyImage(avatar, accountId) || null}
-                    creatorAvatar={proxyImage(me.data?.avatar ?? null, accountId) || null}
+                    fanAvatar={proxyImage(avatar, accountId, null, 120) || null}
+                    creatorAvatar={proxyImage(me.data?.avatar ?? null, accountId, null, 120) || null}
                     controlMarks={MARKS}
                   />
                 )}

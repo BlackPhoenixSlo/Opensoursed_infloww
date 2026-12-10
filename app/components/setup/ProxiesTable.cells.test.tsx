@@ -28,6 +28,11 @@ let client: QueryClient;
 let meta: HTMLMetaElement;
 const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
 
+const livez = (ready: (cell: string) => boolean) => vi.fn(async (url: string) => {
+  const cell = new URL(url, "http://x").searchParams.get("cell") ?? "";
+  return Response.json({ cell, ready: ready(cell) });
+});
+
 beforeEach(() => {
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   meta = document.createElement("meta");
@@ -35,6 +40,7 @@ beforeEach(() => {
   document.head.append(meta);
   resetCellFlagForTests();
   s03Down = true;
+  vi.stubGlobal("fetch", livez((cell) => cell !== "s03" || !s03Down));
   get.mockImplementation((async (path: string, ctx?: { cellId?: string }) => {
     if (path === "/auth/cells") return MAP;
     if (ctx?.cellId === "s03" && s03Down) throw new RelayError(502, null, "HTTP 502");
@@ -42,7 +48,7 @@ beforeEach(() => {
     return {};
   }) as typeof relay.get);
 });
-afterEach(() => { cleanup(); forgetCellMap(); meta.remove(); resetCellFlagForTests(); get.mockReset(); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); forgetCellMap(); meta.remove(); resetCellFlagForTests(); get.mockReset(); });
 
 it("GET /admin/proxies with Cell s03 down: the list shows the other Cells, names s03's Creators 'Cell down', Retry restores", async () => {
   render(<ProxiesTable />, { wrapper });
@@ -50,7 +56,7 @@ it("GET /admin/proxies with Cell s03 down: the list shows the other Cells, names
   expect(screen.queryByText("own-s03")).toBeNull();
   const note = screen.getByRole("status");
   expect(note).toHaveTextContent("Totals exclude Cell s03 (Cell down)");
-  expect(within(note).getByText("Nova Down · Cell down")).toHaveAttribute("data-cell-down", "20");
+  expect(within(note).getByText("Nova Down · updating, sends wait")).toHaveAttribute("data-cell-down", "20");
   s03Down = false;
   await act(async () => { fireEvent.click(within(note).getByRole("button", { name: "Retry" })); });
   await waitFor(() => expect(screen.getByText("own-s03")).toBeInTheDocument());

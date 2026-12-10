@@ -16,12 +16,14 @@ export function renewActor(): Promise<boolean> {
   return inflight;
 }
 
-// Sign-in clears oi_actor, so the first cell-mode call of a page load mints one before any data Cell is asked.
+// Cells accept a cached oi_actor for 15 min, so a reload while Control restarts must not wait on the mint; after sign-in (no oi_actor) the Cell's actor_ 401 waits for the first mint instead.
 function keepFresh(): Promise<boolean> | null {
   if (typeof window === "undefined") return null;
   if (timer == null) {
     timer = setInterval(() => { void renewActor(); }, ACTOR_RENEW_MS);
-    first = renewActor();
+    const mint = renewActor();
+    first = mint;
+    void mint.finally(() => { if (first === mint) first = null; });
   }
   return first;
 }
@@ -30,14 +32,25 @@ export function resetActorRenewal(): void {
   if (timer != null) clearInterval(timer);
   timer = null;
   inflight = null;
+  first = null;
 }
 
 export async function fetchRenewing(url: string, init: RequestInit): Promise<Response> {
-  await keepFresh();
+  const minting = keepFresh();
   const r = await fetch(url, init);
   if (r.status !== 401 || url.startsWith("/auth/")) return r;
   const body = await r.clone().json().catch(() => null);
   const error = body?.detail?.error;
-  if (typeof error !== "string" || !error.startsWith("actor_") || !(await renewActor())) return r;
+  if (typeof error !== "string" || !error.startsWith("actor_") || !(await beforeAbort(minting ?? renewActor(), init.signal))) return r;
   return fetch(url, init);
+}
+
+function beforeAbort(renewed: Promise<boolean>, signal: AbortSignal | null | undefined): Promise<boolean> {
+  if (!signal) return renewed;
+  if (signal.aborted) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    const stop = () => resolve(false);
+    signal.addEventListener("abort", stop, { once: true });
+    void renewed.then((ok) => { signal.removeEventListener("abort", stop); resolve(ok && !signal.aborted); });
+  });
 }

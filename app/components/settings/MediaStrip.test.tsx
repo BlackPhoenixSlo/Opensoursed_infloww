@@ -19,7 +19,7 @@ const srcs = (c: HTMLElement) => [...c.querySelectorAll("img")].map((i) => i.get
 describe("MediaStrip", () => {
   it("without mirror: the OF thumb through proxyImage, the type when there is none (callers unchanged)", () => {
     const { container, getByText } = render(<MediaStrip media={media} accountId="acc-a" />);
-    expect(srcs(container)).toEqual([proxyImage("https://cdn.example/t1.jpg", "acc-a", 1)]);
+    expect(srcs(container)).toEqual([proxyImage("https://cdn.example/t1.jpg", "acc-a", 1, 480)]);
     expect(getByText("video")).toBeTruthy();
   });
 
@@ -36,7 +36,7 @@ describe("MediaStrip", () => {
     const tile = () => container.querySelector('[data-media-id="1"] img')!;
     expect(tile()).toHaveClass("blur-md");
     fireEvent.error(tile());
-    expect(tile()).toHaveAttribute("src", proxyImage("https://cdn.example/t1.jpg", "acc-a", 1));
+    expect(tile()).toHaveAttribute("src", proxyImage("https://cdn.example/t1.jpg", "acc-a", 1, 480));
     expect(tile()).toHaveClass("blur-md");
     act(() => setBlurMode("hover"));
     expect(tile()).toHaveClass("hover:blur-none");
@@ -49,7 +49,7 @@ describe("MediaStrip", () => {
 
   it("with a placeholder: media without a thumb and failed thumbs show it instead of the type label", () => {
     const { container, queryByText } = render(<MediaStrip media={media} accountId="acc-a" placeholder="data:image/svg+xml,x" />);
-    expect(srcs(container)).toEqual([proxyImage("https://cdn.example/t1.jpg", "acc-a", 1), "data:image/svg+xml,x"]);
+    expect(srcs(container)).toEqual([proxyImage("https://cdn.example/t1.jpg", "acc-a", 1, 480), "data:image/svg+xml,x"]);
     fireEvent.error(container.querySelector('[data-media-id="1"] img')!);
     expect(srcs(container)).toEqual(["data:image/svg+xml,x", "data:image/svg+xml,x"]);
     expect(queryByText("video")).toBeNull();
@@ -70,7 +70,7 @@ describe("MediaStrip", () => {
     rerender(strip("stored"));
     expect(tile()).toHaveAttribute("src", mirrorThumbSrc("acc-a", 1, true));
     fireEvent.error(tile());
-    expect(tile()).toHaveAttribute("src", proxyImage("https://cdn.example/t1.jpg", "acc-a", 1));
+    expect(tile()).toHaveAttribute("src", proxyImage("https://cdn.example/t1.jpg", "acc-a", 1, 480));
   });
 
   it("shows a type label on failure when both sources are the same", () => {

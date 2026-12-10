@@ -533,7 +533,7 @@ async def _sent_ms(aid: str, fan: int) -> int | None:
 
 def _io(account_id: str, fan_id: int, anchor: Message, client, state: _Run,
         loaded: dict | None = None, config: dict | None = None,
-        typo_state: dict | None = None, turn: tuple = ((), None, ())) -> full_ai_turn.TurnIO:
+        typo_state: dict | None = None, turn: full_ai_look.TurnIds = full_ai_look.TurnIds()) -> full_ai_turn.TurnIO:
     config = config or {}
     aid, fan = str(account_id), int(fan_id)
     at = (anchor.created_at, int(anchor.message_id))
@@ -584,7 +584,8 @@ def _io(account_id: str, fan_id: int, anchor: Message, client, state: _Run,
                         if wpm is not None and "gif" not in part and not ax.draining() else 0)
                 await hold_with_typing(aid, fan, secs, typing_indicator=frame, cut=ax.draining)
                 await dm_rate.turn(aid, release_budget_s=INLINE_MAX_S)
-                look = Look(aid, fan, at, client, row, part, i, landed, turn=turn[0], last_worded=turn[1], seen=turn[2])
+                look = Look(aid, fan, at, client, row, part, i, landed, turn=turn.turn, last_worded=turn.last_worded,
+                            seen=turn.seen)
                 why = await full_ai_look.last_look(look)
                 saved = await full_ai_look.after_look(look, why)
             except run_slot.SlotLost as e:
@@ -624,7 +625,7 @@ def _io(account_id: str, fan_id: int, anchor: Message, client, state: _Run,
                     res = await sender(client, look)
             except full_ai_look.Stand as e:
                 dm_rate.release(aid)
-                await full_ai_look.after_look(e.look, e.why)
+                saved = await full_ai_look.after_look(e.look, e.why)
                 if e.why in _SKIP:
                     skipped.append((i, e.why[1]))
                     continue
@@ -951,7 +952,7 @@ async def _run(account_id: str, payload: dict) -> dict:
         anchor = facts.cut_rows[-1]
         turn = full_ai_look.turn_ids(facts.cut_rows)
         pre = Look(aid, fan, (anchor.created_at, int(anchor.message_id)), client, None, None, -1, 0,
-                   turn=turn[0], last_worded=turn[1], seen=turn[2])
+                   turn=turn.turn, last_worded=turn.last_worded, seen=turn.seen)
         why = await full_ai_look.last_look(pre)
         saved = await full_ai_look.after_look(pre, why)
         if why == full_ai_look.UNSENT:
@@ -978,8 +979,14 @@ async def _run(account_id: str, payload: dict) -> dict:
                 "sent": sum("message_id" in p for p in res.parts)}
     except _Replan as e:
         log.info("full_ai_live_replan account=%s fan=%s saved=%s: a Turn line was unsent", aid, fan, saved := e.args[0])
-        if saved or replans < _turn_watch.FULL_AI.replan_cap:
-            await _queue(aid, {**payload, "replans": replans + 1}, datetime.utcnow() + timedelta(seconds=0 if saved else BUSY_RETRY_S))
+        if saved:
+            await _queue(aid, {**payload, "replans": replans + 1}, datetime.utcnow())
+        elif (unsaved := int(payload.get("unsaved") or 0) + 1) < BUSY_RUNS:
+            await _queue(aid, {**payload, "replans": replans + 1, "unsaved": unsaved},
+                         datetime.utcnow() + timedelta(seconds=BUSY_RETRY_S))
+        else:
+            log.warning("full_ai_live_stood_down account=%s fan=%s check=mid_burst reason=unsent_unsaved", aid, fan)
+            return {"skipped": "fan_unsent_unsaved"}
         return {"skipped": "fan_unsent"}
     except _Draining:
         log.info("full_ai_live_draining account=%s fan=%s: re-queued", aid, fan)

@@ -1,4 +1,6 @@
-export const QUICK_EMOJIS = ["❤️", "😍", "🔥", "👍", "😂", "💀", "✨", "🎉"] as const;
+import { QUICK_EMOJIS } from "./quickEmojis";
+
+export { QUICK_EMOJIS };
 
 type EmojiEntry = readonly [string, readonly string[]];
 

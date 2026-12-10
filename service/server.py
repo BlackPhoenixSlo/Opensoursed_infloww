@@ -83,6 +83,7 @@ from db import init_db as db_init  # noqa: E402
 from db.repo import ensure_user_account_link, sync_from_disk as _sync_db_from_disk  # noqa: E402
 import events as _sse_events  # noqa: E402
 import sse_gzip as _sse_gzip  # noqa: E402
+import of_wire_slim  # noqa: E402
 from events import (  # noqa: E402
     handle_event as _sse_handle_event,
     is_app_tab,
@@ -1031,6 +1032,8 @@ async def _persist_unhandled_errors(request: Request, call_next):
 import deploy_notice  # noqa: E402
 # Added after the share-token and session gates so it runs before them; its own loopback guard is the gate.
 _http_hooks.add(deploy_notice.deploy_notice_hook)
+import relay_drain  # noqa: E402
+_http_hooks.add(relay_drain.relay_drain_hook)
 
 
 async def _broadcast_event(event: dict) -> None:
@@ -1297,18 +1300,30 @@ def _spawn_bg(coro, name: str) -> asyncio.Task:
     return task
 
 
+_term_mono: float | None = None
+
+
+def _log_overrun(stage: str, took: float, budget: float) -> None:
+    if budget and took >= budget:
+        log.warning("shutdown_overrun stage=%s took=%.1fs budget=%.0fs", stage, took, budget)
+
+
 @app.on_event("startup")
 async def _close_streams_on_term() -> None:
     import signal
     import events
     import automation_executor
     import relay_events
+    import send_ops
     prev = signal.getsignal(signal.SIGTERM)
     if not callable(prev):
         return
 
     def _on_term(sig, frame):
+        global _term_mono
+        _term_mono = _time_mod.monotonic()
         relay_events.mark_term()
+        send_ops.stop_admitting()
         events.close_streams()
         automation_executor.stop_claiming()
         prev(sig, frame)
@@ -1637,6 +1652,9 @@ async def _record_relay_boot() -> None:
 @app.on_event("shutdown")
 async def _record_relay_stop() -> None:
     import relay_events
+    if _term_mono is not None:
+        _log_overrun("http", _time_mod.monotonic() - _term_mono,
+                     float(os.environ.get("UVICORN_TIMEOUT_GRACEFUL_SHUTDOWN") or 0))
     await relay_events.record_stop()
 
 
@@ -1652,14 +1670,17 @@ async def _stop_push() -> None:
         await push_send.stop()
 
 
+_REQUEST_FAILURES_DRAIN_S = 5.0
+
+
 @app.on_event("shutdown")
 async def _drain_request_failures() -> None:
     import request_failures
     with contextlib.suppress(Exception):
-        await asyncio.wait_for(request_failures.drain(), 5)
+        await asyncio.wait_for(request_failures.drain(), _REQUEST_FAILURES_DRAIN_S)
 
 
-_REGISTRY_DRAIN_S = 15.0
+_REGISTRY_DRAIN_S = 10.0
 
 
 @app.on_event("shutdown")
@@ -1696,7 +1717,7 @@ async def _stop_event_pumps() -> None:
         task.cancel()
     if background:
         await asyncio.gather(*background, return_exceptions=True)
-    # Bounded: stop_grace_period 75 s minus streams 5 s and the automation drain 45 s leaves ~25 s; a stuck native worker must not eat the persist flush.
+    # Bounded: a stuck native worker must not eat the persist flush (budget: Dockerfile + compose stop_grace_period).
     try:
         drained = await asyncio.wait_for(asyncio.to_thread(registry.drain, _REGISTRY_DRAIN_S),
                                          _REGISTRY_DRAIN_S + 1.0)
@@ -1710,8 +1731,11 @@ async def _stop_event_pumps() -> None:
                     sum(s.pins for s in left), sum(s.retiring for s in left))
 
     # Last: pumps are already cancelled; anything still queued is dropped.
+    import events_persist
+    t0 = _time_mod.monotonic()
     with contextlib.suppress(asyncio.CancelledError, Exception):
         await _stop_persist_worker()
+    _log_overrun("persist", _time_mod.monotonic() - t0, events_persist._STOP_DRAIN_S)
 
     client_pool.evict()
 
@@ -2589,7 +2613,7 @@ def _account_ttl(namespace: str, ttl_seconds: float):
 
 
 @app.get("/livez")
-def livez():
+def livez(cell: str | None = None):
     """Process liveness probe. Returns 200 as long as FastAPI is running.
 
     Distinct from /health which reports session/account readiness and can
@@ -2599,8 +2623,13 @@ def livez():
     marked healthy — otherwise app.depends_on.relay:service_healthy
     deadlocks fresh deploys, since the UI that creates the first session
     lives behind that very dependency. Always cheap, no side effects, no
-    auth required (same exemption as /health from the share-token gate)."""
-    return {"ok": True}
+    auth required (same exemption as /health from the share-token gate).
+
+    `?cell=` asks whether this Cell can send now; the plain probe answers before egress opens."""
+    if cell is None:
+        return {"ok": True}
+    import send_ops
+    return {"ok": True, **send_ops.readiness(cell)}
 
 
 # The budget is not a cancel: c.me() blocks in a worker thread and outlives task cancellation, so asyncio.wait(timeout=) only stops WAITING; each probe frees its slot when it really finishes. Deliberately not near a healthy probe's 0.60s: OFClient.timeout_s is 30s with retries, and a tight budget would flag slow-but-fine sessions.
@@ -2772,8 +2801,8 @@ async def users_me(max_age: int | None = None) -> dict[str, Any]:
             key = (*key, "max_age", age)
         held = await relay_cache.get_or_fetch("users_me", aid, key, age, _users_me_read)
     if await split_inbox.chatter_inbox_filter(aid) is not None:
-        return split_inbox.without_count(held, "chatMessagesCount")
-    return held
+        held = split_inbox.without_count(held, "chatMessagesCount")
+    return of_wire_slim.slim_identity_me(held) if max_age else held
 
 
 import img_api  # noqa: E402
@@ -3403,7 +3432,7 @@ async def list_users(
             await _sync_of_user_overlay(aid, resp)
         except Exception:
             log.exception("custom_nickname stitch failed for /users/list")
-        return resp
+        return of_wire_slim.slim_users_list(resp)
 
     with _of_read_timing("users_list", aid):
         return await relay_coalesce.coalesce(key, _fetch)
@@ -3681,7 +3710,7 @@ async def send_message(
             if replay:
                 return send_ops.manual_json(result, explicit_reconciliation=True)
         else:
-            send_ops.check_permit()
+            send_ops.check_admission()
             result = await asyncio.to_thread(send)
     except HTTPException as e:
         relay_hooks.fire_send_failed(account_id, int(chat_id), e)
@@ -3775,15 +3804,17 @@ async def _notifications_read(aid: str, limit: int, offset: int, type: str | Non
     extras = (limit, offset, type or "") + ((related_user,) if related_user is not None else ())
     coalesce_key = ("notifications", aid) + extras
     async def _fetch():
-        return await relay_coalesce.coalesce(coalesce_key, lambda: asyncio.to_thread(
+        raw = await relay_coalesce.coalesce(coalesce_key, lambda: asyncio.to_thread(
             _proxy, lambda: _get_client().notifications(
                 limit=limit, offset=offset, type=type,
                 **({"related_user": related_user} if related_user is not None else {})),
         ))
-    return await relay_cache.get_or_fetch(
+        return of_wire_slim.slim_notification_list(raw)
+    res = await relay_cache.get_or_fetch(
         "notifications", aid, extras,
         ttl_seconds=30.0, fetcher=_fetch, bypass=refresh,
     )
+    return of_wire_slim.slim_notification_list(res)
 
 @app.get("/api/of/v2/users/notifications/count")
 async def of_notifications_count(
@@ -3884,8 +3915,10 @@ async def app_open_warm_reads(account_id: str) -> None:
                 extras = (_RAIL_PAGE_SIZE, 0, typ)
                 await relay_cache.get_or_fetch(
                     "notifications", aid, extras, ttl_seconds=30.0,
-                    fetcher=_warm_fetch(("notifications", aid) + extras, aid,
-                                        lambda c, t=typ: c.notifications(limit=_RAIL_PAGE_SIZE, offset=0, type=t)))
+                    fetcher=_warm_fetch(
+                        ("notifications", aid) + extras, aid,
+                        lambda c, t=typ: of_wire_slim.slim_notification_list(
+                            c.notifications(limit=_RAIL_PAGE_SIZE, offset=0, type=t))))
             await relay_cache.get_or_fetch(
                 "notifications_count", aid, (), ttl_seconds=30.0,
                 fetcher=_warm_fetch(("notifications_count", aid), aid, lambda c: c.notifications_count()))
@@ -4016,7 +4049,7 @@ def of_payout_requests(limit: int = Query(10, ge=1, le=50), offset: int = Query(
 @app.get("/api/of/v2/subscriptions/count/all")
 def of_subscription_counts_all():
     """Full subscription breakdown (active/expired/blocked/etc) + subscribers + bookmarks."""
-    return _proxy(lambda: _get_client().subscription_counts_all())
+    return of_wire_slim.slim_sub_counts(_proxy(lambda: _get_client().subscription_counts_all()))
 
 @app.get("/api/of/v2/subscriptions/subscribers/chart")
 def of_subscribers_chart(start: str | None = Query(None), end: str | None = Query(None),
@@ -4523,6 +4556,7 @@ def of_publish_schedule(schedule_id: int):
         return _proxy(lambda: _get_client().publish_schedule(schedule_id))
     import send_ops
     if not _CELLS and not send_ops.legacy_front():
+        send_ops.check_admission()
         return send()
     aid = _current_aid()
     name, sid = account_registry.get_platform(aid), str(schedule_id)
@@ -4552,10 +4586,10 @@ def of_transactions(
 ):
     """Earning transactions (tips/subs/messages/posts). Statistics › Statements ›
     Earnings pages it OF's way: startDate + marker (+ type, tipsSource)."""
-    return _proxy(lambda: _get_client().transactions(
+    return of_wire_slim.slim_transactions(_proxy(lambda: _get_client().transactions(
         limit=limit, offset=offset, type=type, start=start, end=end,
         start_date=startDate, marker=marker, tips_source=tipsSource,
-    ))
+    )))
 
 # A day, or a day and time (both honoured by OF); never an ISO `T...Z`: the payouts ledger answers empty.
 _STATS_DAY = r"^\d{4}-\d{2}-\d{2}( \d{2}:\d{2}:\d{2})?$"
@@ -4603,7 +4637,7 @@ async def get_user(user_id_or_username: str) -> dict[str, Any]:
                 await _sync_of_user_overlay(aid, {str(fid): resp})
             except Exception:
                 log.exception("custom_nickname stitch failed for /users/{id}")
-        return resp
+        return of_wire_slim.slim_user_profile(resp)
 
     return await relay_coalesce.coalesce(key, _fetch)
 
@@ -5779,7 +5813,7 @@ async def of_schedule_message(chat_id: int, request: Request,
             send_ops.op_id(name, account_id, "native_schedule", str(chat_id), anchor),
             "native_schedule", str(chat_id), send_ops.digest(body.model_dump(exclude={"giphy_id"})), send)
         return send_ops.manual_json(outcome.result)
-    send_ops.check_permit()
+    send_ops.check_admission()
     return await asyncio.to_thread(send)
 
 

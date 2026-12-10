@@ -15,7 +15,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { readAuthSnapshot, writeAuthSnapshot } from "@/lib/authSnapshot";
 import { clearSendStash } from "@/lib/sendStash";
 import { clearRefusedOffers } from "@/components/chat/refusedOffers";
-import { stopBulkUnsends } from "@/components/settings/useBulkUnsend";
+import { stopBulkUnsends } from "@/components/settings/bulkUnsendEpoch";
 import { clearInline, takeInline } from "@/lib/inlineBoot";
 import { ME_PATH } from "@/lib/bootPaths";
 import { forgetScreenBundles } from "@/lib/screenBundle";
@@ -135,11 +135,11 @@ function wipeIdentityCaches(queryClient: ReturnType<typeof useQueryClient>): Pro
 const ME_TIMEOUT_MS = 15_000;
 const ME_SLOW_MS = 3_000;
 
-async function readMe(): Promise<MeOutcome> {
+async function readMe(dropUnusedInline = false): Promise<MeOutcome> {
   try {
     const inline = takeInline(ME_PATH);
     const fromInline = inline && await inline;
-    if (!fromInline) clearInline();
+    if (!fromInline && dropUnusedInline) clearInline();
     const r = fromInline ?? await fetch(ME_PATH, {
       credentials: "same-origin",
       headers: { Accept: "application/json" },
@@ -160,20 +160,19 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
   const queryClient = useQueryClient();
 
   const send = useCallback(function send(action: UserSessionAction) {
-    const prevId = sessionRef.current.user?.user_id ?? null;
     const { state, effects } = decideUserSession(sessionRef.current, action);
     sessionRef.current = state;
-    if (prevId && prevId !== (state.user?.user_id ?? null)) clearInline();
     for (const fx of effects) {
       switch (fx.type) {
         case "wipeCaches": void wipeIdentityCaches(queryClient); break;
+        case "dropInline": clearInline(); break;
         case "snapshot": writeAuthSnapshot(fx.user); break;
         case "dropProbes": probeGen.current += 1; break;
         case "fetchMe": {
           const gen = probeGen.current;
           const phase = fx.phase;
           const slow = setTimeout(() => { if (gen === probeGen.current) send({ type: "probeSlow" }); }, ME_SLOW_MS);
-          void readMe().then((o) => {
+          void readMe(phase === "boot").then((o) => {
             clearTimeout(slow);
             if (gen === probeGen.current) send(probeAction(phase, o));
           });

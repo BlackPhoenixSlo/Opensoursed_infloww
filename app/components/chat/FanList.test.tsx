@@ -1275,7 +1275,7 @@ describe("FanList", () => {
     expect(open).toBeEnabled();
     expect(tooltipOf(open)).toBe("Chat gallery");
     await user.click(open);
-    expect(screen.getByRole("dialog", { name: "Chat gallery" })).toBeInTheDocument();
+    expect(await screen.findByRole("dialog", { name: "Chat gallery" })).toBeInTheDocument();
     await vi.waitFor(() => expect(relayGet.mock.calls
       .filter(([path]) => path.startsWith(`/api/of/v2/chats/${FANS[1].id}/media?`))
       .map((call) => ((call as unknown[])[1] as { accountId?: string } | undefined)?.accountId)).toEqual([ACCOUNT_ID]));

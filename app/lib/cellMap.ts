@@ -12,6 +12,9 @@ import {
   CELL_DEADLINE_MS, CELL_PAINT_MS, cellsReducer, cellToken, followUps, greyAccounts, groupByCell, INITIAL_CELLS, loadingAccounts,
   type Action, type CellMap, type CellsState, type PlacedAccount,
 } from "@/lib/cellInbox";
+import {
+  bannerOn, CELL_PROBE_MS, cellReadiness, CELLS_OK, cellUpdatingReducer, chipAccounts, type CellUpdating,
+} from "@/lib/cellUpdating";
 
 // Never persisted: a revoke bumps grant_gen, and a stale copy would key the inbox to the pre-revoke cache.
 let map: CellMap | null = null;
@@ -33,7 +36,7 @@ let grey: ReadonlySet<string> = new Set();
 let loading: ReadonlySet<string> = new Set();
 let sharedLoading: ReadonlySet<string> = new Set();
 let sharedGrey: ReadonlySet<string> = new Set();
-let lastDown = new Map<string, boolean>();
+let upd: CellUpdating = CELLS_OK;
 let downCells: readonly DownCell[] = [];
 let mapGrey: readonly string[] = [];
 let streamGrey: ReadonlySet<string> = new Set();
@@ -70,7 +73,10 @@ export function refreshCellMap(stale = false): Promise<CellMap> {
     if (!map || cellToken(map) !== cellToken(m)) {
       sources = { ...initialSources };
       inboxQueries.clear();
-      lastDown = new Map();
+      upd = cellUpdatingReducer(CELLS_OK, { type: "cells", cells: m.accounts.map((a) => a.cell) });
+      for (const t of probes.values()) clearTimeout(t);
+      probes.clear();
+      outages.clear();
       map = m;
       armFollowUps();
     }
@@ -104,9 +110,11 @@ export function forgetCellMap(): void {
   if (typeof window !== "undefined") window.removeEventListener(STALE_CELL_GEN_EVENT, refreshOnStale);
   sources = { ...initialSources };
   inboxQueries.clear();
-  lastDown = new Map();
+  upd = CELLS_OK;
   for (const t of probes.values()) clearTimeout(t);
   probes.clear();
+  outages.clear();
+  probing.clear();
   downCells = [];
   grey = new Set();
   sharedGrey = new Set();
@@ -143,8 +151,7 @@ function regrey(): boolean {
   const answered = new Set(inbox.flatMap((s) => Object.values(s.cells)).flatMap(Object.values).flatMap((cell) => cell.outcome === "ok" ? cell.accounts : []));
   const fallback = (select: (s: CellsState) => ReadonlySet<string>) =>
     [...select(sources.roster), ...select(sources.seed)].filter((id) => !answered.has(id));
-  const down = [...lastDown].filter(([, d]) => d).map(([cell]) => cell).sort((a, b) => a.localeCompare(b))
-    .map((cell) => ({ cell, accounts: (map?.accounts ?? []).filter((a) => a.cell === cell) }));
+  const down = chipAccounts(upd, map?.accounts ?? []);
   const shared = new Set([...greyAccounts(sources.inbox), ...fallback(greyAccounts), ...streamGrey, ...mapGrey]);
   const sharedChanged = !sameAccounts(shared, sharedGrey);
   if (sharedChanged) sharedGrey = shared;
@@ -165,8 +172,9 @@ function regrey(): boolean {
 
 const upListeners = new Set<() => void>();
 const probes = new Map<string, ReturnType<typeof setTimeout>>();
-const PROBE_FIRST_MS = 10_000;
-const PROBE_MAX_MS = 60_000;
+const outages = new Map<string, number>();
+const probing = new Set<string>();
+let outageSeq = 0;
 
 export function onCellsUp(fn: () => void): () => void {
   upListeners.add(fn);
@@ -175,44 +183,47 @@ export function onCellsUp(fn: () => void): () => void {
 
 function noteOutcome(cell: string, down: boolean, scope = cellScopeToken()): void {
   if (!map || scope !== cellToken(map)) return;
-  const was = lastDown.get(cell);
-  if (was === down) return;
-  lastDown.set(cell, down);
-  if (was && !down) {
+  const next = cellUpdatingReducer(upd, down ? { type: "down", cell } : { type: "ready", cell });
+  if (next === upd) return;
+  upd = next;
+  if (down) {
+    outages.set(cell, ++outageSeq);
+    probeLater(cell);
+  } else {
+    outages.delete(cell);
+    clearTimeout(probes.get(cell));
+    probes.delete(cell);
     for (const source of Object.keys(sources) as Source[]) dispatch({ type: "up", scope: cellToken(map), cell }, source);
     for (const query of [...inboxQueries.keys()]) dispatch({ type: "up", scope: cellToken(map), cell }, "inbox", query);
   }
-  if (down) probeLater(cell, PROBE_FIRST_MS);
-  else {
-    clearTimeout(probes.get(cell));
-    probes.delete(cell);
-  }
   if (regrey()) emit();
-  if (was && !down) for (const fn of upListeners) fn();
+  if (!down) for (const fn of upListeners) fn();
 }
 
-function probeLater(cell: string, ms: number): void {
+function probeLater(cell: string, ms = CELL_PROBE_MS): void {
   if (typeof window === "undefined") return;
   clearTimeout(probes.get(cell));
-  probes.set(cell, setTimeout(() => void probe(cell, ms), ms));
+  probes.set(cell, setTimeout(() => void probe(cell), ms));
 }
 
-async function probe(cell: string, ms: number): Promise<void> {
-  const scope = cellScopeToken();
-  if (!lastDown.get(cell) || !scope) return;
-  if (typeof document !== "undefined" && document.hidden) return probeLater(cell, ms);
-  let up = true;
+async function probe(cell: string): Promise<void> {
+  const outage = outages.get(cell);
+  if (outage === undefined || probing.has(cell)) return;
+  if (typeof document !== "undefined" && document.hidden) return probeLater(cell);
+  const started = Date.now();
+  probing.add(cell);
+  let ready = false;
   try {
-    await relay.get("/admin/automation-kinds", { cellId: cell, priority: "background" }, AbortSignal.timeout(CELL_PAINT_MS));
-  } catch (e) {
-    up = !cellIsDown(e);
+    ({ ready } = await cellReadiness(cell, CELL_PROBE_MS));
+  } finally {
+    probing.delete(cell);
   }
-  if (up) noteOutcome(cell, false, scope);
-  else probeLater(cell, Math.min(ms * 2, PROBE_MAX_MS));
+  if (ready && outages.get(cell) === outage) noteOutcome(cell, false);
+  else if (outages.has(cell)) probeLater(cell, Math.max(0, started + CELL_PROBE_MS - Date.now()));
 }
 
 export function retryDownCells(): void {
-  for (const [cell, down] of lastDown) if (down) void probe(cell, PROBE_FIRST_MS);
+  for (const cell of outages.keys()) void probe(cell);
 }
 
 function dispatch(a: Action, source: Source, query?: Query): void {
@@ -303,6 +314,12 @@ export function useDownCells(): readonly DownCell[] {
   return useSyncExternalStore(subscribe, () => downCells, () => downCells);
 }
 
+const cellsUpdating = () => (cellMode() && map ? bannerOn(upd) : null);
+
+export function useCellsUpdating(): boolean | null {
+  return useSyncExternalStore(subscribe, cellsUpdating, () => null);
+}
+
 export const downKey = (platform: string | null | undefined, accountId: string) =>
   `${accountPlatform({ platform })}:${accountId}`;
 
@@ -367,14 +384,13 @@ export async function askCells<T>(
         else if (!followUp) release();
       });
       else commit();
-      noteOutcome(cell, false, scope);
       result = { cell, accounts: ids, ok: true, value, partial: [...new Set([...partial, ...(refreshing ?? [])])] };
     } catch (e) {
       if (outer?.aborted) {
         if (!followUp) release();
         throw e;
       }
-      const late = timer.aborted || (e as Error)?.name === "TimeoutError";
+      const late = !(e instanceof RelayError) && (timer.aborted || (e as Error)?.name === "TimeoutError");
       dispatch(followUp ? { type: "followUpFailed", scope, cell, offset, asked: ids } : { type: late ? "timedOut" : "failed", scope, cell, offset }, source, query);
       if ((!followUp && late) || (!late && cellIsDown(e))) noteOutcome(cell, true, scope);
       result = { cell, accounts: ids, ok: false };
@@ -440,7 +456,6 @@ export function eachCellSettled<T>(read: CellRead<T>, { exclude = false }: { exc
     const paint = exclude ? AbortSignal.timeout(CELL_PAINT_MS) : undefined;
     try {
       const value = await read(cell, paint);
-      noteOutcome(cell, false, token);
       return { cell, ok: true as const, value };
     } catch (error) {
       const late = paint?.aborted === true;

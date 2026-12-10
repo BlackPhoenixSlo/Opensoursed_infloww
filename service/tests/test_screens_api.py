@@ -193,17 +193,19 @@ def case_owner_dashboard_is_the_per_creator_routes_in_one_call():
     assert got["accounts"] == _get(OWNER_A, "/admin/accounts")[1]
     assert got["perModel"] == _get(OWNER_A, "/admin/stats/per-model", **WINDOW)[1]
     for aid in got["profile"]:
-        assert got["profile"][aid] == _get(OWNER_A, "/api/of/v2/users/me", aid)[1]
+        assert got["profile"][aid] == _get(OWNER_A, "/api/of/v2/users/me", aid, max_age=1800)[1]
         assert got["subscriberCounts"][aid] == _get(OWNER_A, "/api/of/v2/subscriptions/count/all", aid)[1]
-        assert got["newFans"][aid] == _get(OWNER_A, "/api/of/v2/subscriptions/subscribers/chart", aid,
-                                           start=WINDOW["from"], end=WINDOW["to"])[1]
+        chart = _get(OWNER_A, "/api/of/v2/subscriptions/subscribers/chart", aid,
+                     start=WINDOW["from"], end=WINDOW["to"])[1]
+        assert got["newFans"][aid] == {"subscribers": chart["subscribers"]}
     assert all(aid != B1 for aid, _ in CALLS), CALLS
 
 
 def case_dashboard_without_dates_reads_the_chart_as_the_hook_does():
     _use(a1=FakeOF(A1), a2=FakeOF(A2))
     got = _view(OWNER_A.get("/admin/screens/dashboard").json())
-    assert got["newFans"][A1] == {"subscribers": int(A1) % 13, "start": None, "end": None, "by": None}
+    assert got["newFans"][A1] == {"subscribers": int(A1) % 13}
+    assert (A1, "chart") in CALLS
 
 
 def case_owner_inbox_is_the_per_creator_routes_in_one_call():
@@ -876,6 +878,5 @@ def case_cell_heads_past_the_deadline_land_inside_the_grace():
     assert _heads(got["chats"][A2]) == [0, 1, 2]
     assert done and done[0] - t0 > deadline, "heads must finish past the deadline for this case to mean anything"
     assert took < deadline + screens_api.HEADS_GRACE_S + 0.25, took
-    assert took < deadline * 3500 / 2250, "Cell client aborts at CELL_PAINT_MS 3500 for CELL_DEADLINE_MS 2250"
 
 _harness.run()

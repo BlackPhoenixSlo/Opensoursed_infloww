@@ -15,4 +15,10 @@ describe("vault media urls carry the media id (the relay re-signs a stale-IP url
     expect(q.get("u")).toBe(U);
     expect(q.get("media_id")).toBe(want);
   });
+
+  it("appends w when width is provided", () => {
+    const q = new URLSearchParams(proxyImage(U, "acct", null, 120).split("?")[1]);
+    expect(q.get("w")).toBe("120");
+    expect(q.get("media_id")).toBeNull();
+  });
 });

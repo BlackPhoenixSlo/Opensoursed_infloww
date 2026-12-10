@@ -36,10 +36,20 @@ def _run_inproc(*args):
         try:
             rc = scan.main(list(args))
         except SystemExit as exc:
-            rc = exc.code if isinstance(exc.code, int) else 1
-            if not isinstance(exc.code, int) and exc.code:
+            rc = exc.code if isinstance(exc.code, int) else 0 if exc.code is None else 1
+            if not isinstance(exc.code, int) and exc.code is not None:
                 buf.write(f"{exc.code}\n")
     return rc, buf.getvalue()
+
+
+def case_inproc_exit_codes_match_a_real_process():
+    real = scan.main
+    try:
+        for code, want in ((None, 0), (3, 3), ("bad", 1)):
+            scan.main = lambda _args, c=code: sys.exit(c)
+            assert _run_inproc()[0] == want, (code, want)
+    finally:
+        scan.main = real
 
 
 def _copy(doc) -> Path:

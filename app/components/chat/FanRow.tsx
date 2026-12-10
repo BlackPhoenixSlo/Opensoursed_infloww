@@ -66,7 +66,7 @@ export const FanRow = memo(function FanRow({
   avatarRing?: ReactNode;
 }) {
   const fanName = fanNameOf(c, profile);
-  const avatarUrl = proxyImage(c.withUser.avatar || profile?.avatar || null, accountId);
+  const avatarUrl = proxyImage(c.withUser.avatar || profile?.avatar || null, accountId, null, 120);
   const handle = profile?.username || c.withUser.username;
   const unread = isUnreadChat(c);
   const badges = rowBadges(

@@ -173,6 +173,20 @@ def check_permit() -> None:
         raise SendRefused(503, "writes_paused")
 
 
+_terminating = False
+
+
+def stop_admitting() -> None:
+    global _terminating
+    _terminating = True
+
+
+def check_admission() -> None:
+    if _terminating:
+        raise SendRefused(503, "writes_paused")
+    check_permit()
+
+
 def _causes(e: BaseException | None, *, include_context: bool = False):
     seen = set()
     while e is not None and id(e) not in seen:
@@ -181,7 +195,7 @@ def _causes(e: BaseException | None, *, include_context: bool = False):
         e = e.__cause__ or (e.__context__ if include_context else None)
 
 
-_RUN_REFUSALS = frozenset({"writes_paused", "cell_held", "not_owner", "claim_failed", "capability"})
+_RUN_REFUSALS = frozenset({"writes_paused", "draining", "cell_held", "not_owner", "claim_failed", "capability"})
 _FAN_REFUSALS = frozenset({"fan_held", "op_conflict", "op_pending", "op_uncertain", "peek_failed"})
 
 
@@ -432,9 +446,13 @@ def legacy_front() -> bool:
     return front()
 
 
+def ledger_on() -> bool:
+    return cells() or legacy_front()
+
+
 def anchor(request, kind: str, *, ledger: bool = False) -> str | None:
     front = legacy_front()
-    value = request.headers.get("x-op-id") if ledger or front or cells() else None
+    value = request.headers.get("x-op-id") if ledger or ledger_on() else None
     if front and kind in MANUAL and not value:
         raise SendRefused(409, "no_anchor")
     return value
@@ -523,7 +541,10 @@ def begin(platform: str, account: str, op: str, kind: str, target: str, dig: str
     account, target = str(account), str(target)
     epoch = None if not cells() and (ledger or kind in MANUAL and legacy_front()) else _owner_epoch(platform, account)
     _capable(account, kind, target)
-    check_permit()
+    if kind in MANUAL:
+        check_admission()
+    else:
+        check_permit()
     if (replay := _claim(platform, account, op, kind, target, dig, epoch)) is not None:
         log.info("send_ops: replay %s op=%s account=%s target=%s", kind, op, account, target)
         return replay
@@ -613,6 +634,29 @@ async def adispatch(platform: str, account: str, op: str, kind: str, target: str
 
 def cells() -> bool:
     return bool(os.environ.get("OI_CELL_MAP"))
+
+
+_BOOTED_AT = time.time()
+
+
+def _gate_opened_since_boot() -> bool:
+    epoch, path = os.environ.get("OI_EPOCH", ""), os.environ.get("OI_CELL_OWNER_MARK", "")
+    inst = os.environ.get("OI_CELL_INSTANCE", "")
+    if not epoch.isdigit() or int(epoch) < 1 or not path:
+        return False
+    try:
+        with open(path, "rb") as fh:
+            opened_at, doc = os.fstat(fh.fileno()).st_mtime, json.loads(fh.read())
+    except (OSError, ValueError):
+        return False
+    return (isinstance(doc, dict) and doc.get("epoch") == int(epoch) and (not inst or doc.get("instance") == inst)
+            and opened_at >= _BOOTED_AT)
+
+
+def readiness(cell: str) -> dict[str, Any]:
+    own = os.environ.get("OI_CELL_ID", "")
+    return {"cell": own, "ready": cell == own and (not cells() or _gate_opened_since_boot()),
+            "ledger": "on" if ledger_on() else "off"}
 
 
 def _automated_op(account: str, kind: str, target: Any, anchor: Any, part: int,

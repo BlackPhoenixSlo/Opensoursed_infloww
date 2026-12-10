@@ -185,12 +185,18 @@ def case_the_payload_carries_what_the_panel_binds_to():
         assert key in state["budget"], (key, state["budget"])
 
 
+def _after_drain_s() -> float:
+    import events_persist
+    import server
+    return server._REQUEST_FAILURES_DRAIN_S + server._REGISTRY_DRAIN_S + 1.0 + events_persist._STOP_DRAIN_S
+
+
 def case_the_hard_exit_waits_past_the_automation_drain():
     import re
     import automation_executor as ax
     dockerfile = (Path(__file__).resolve().parents[2] / "Dockerfile").read_text()
     graceful = float(re.search(r"UVICORN_TIMEOUT_GRACEFUL_SHUTDOWN=(\d+)", dockerfile).group(1))
-    assert lane_config_api._RESTART_GRACE_S >= graceful + ax.DRAIN_S + 10, (
+    assert lane_config_api._RESTART_GRACE_S >= graceful + ax.DRAIN_S + _after_drain_s() + 10, (
         lane_config_api._RESTART_GRACE_S, graceful, ax.DRAIN_S)
 
 
@@ -203,7 +209,7 @@ def case_every_stop_of_the_relay_waits_past_the_automation_drain():
     relay = (root / "docker-compose.yml").read_text().split("\n  openinflowwww-app:")[0]
     grace = float(re.search(r"\n    stop_grace_period: (\d+)s", relay).group(1))
     heal = float(re.search(r'\n      autoheal\.stop\.timeout: "(\d+)"', relay).group(1))
-    assert grace >= graceful + ax.DRAIN_S + 10, (grace, graceful, ax.DRAIN_S)
+    assert grace >= graceful + ax.DRAIN_S + _after_drain_s() + 15, (grace, graceful, ax.DRAIN_S)
     assert heal == grace, (heal, grace)
 
 

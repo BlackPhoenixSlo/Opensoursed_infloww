@@ -440,6 +440,43 @@ async def case_held_polls_share_one_version_read_and_one_snapshot() -> None:
     assert all(g is got[0] for g in got)
     assert (reads[0], snaps[0]) == (2, 1), (reads[0], snaps[0])
 
+
+async def case_predrain_ends_held_polls_so_stop_is_quick() -> None:
+    import asyncio
+    from unittest.mock import patch
+
+    import httpx
+    from fastapi import FastAPI
+
+    import relay_drain
+
+    ctl = _seeded_control("ctl-drain-hold")
+    snap = ac.read_snapshot(ctl)
+    since = f"{snap['epoch']}.{snap['version']}"
+    placement = _TMP / "drain-hold-placement.json"
+    placement.write_text(json.dumps({"schema": 1, "agency": "acme", "min_cell_proto": 1,
+                                    "cells": {"s02": {"role": "data"}}}))
+    key = "test-drain-key"
+    app = FastAPI()
+    app.include_router(ac.router)
+    url = f"http://control.test/fleet/agency-copy?since={since}&hold={ac.HOLD_S}&accept={ac.FORMAT2}"
+    with (patch.dict(os.environ, {"OI_CELL_MAP": str(placement),
+                                  "OI_CELL_COPY_KEYS": f"s02:{hashlib.sha256(key.encode()).hexdigest()}"}),
+          patch("db.engine.sync_database_url", return_value=f"sqlite:///{ctl}"),
+          patch.object(relay_drain, "_state", "idle")):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
+                                     headers={"Authorization": f"Bearer {key}"}) as wire:
+            held = asyncio.create_task(wire.get(url))
+            await asyncio.sleep(0.5)
+            assert not held.done(), "an unchanged poll must hold while the relay serves"
+            relay_drain._state = "drained"
+            t0 = time.monotonic()
+            r = await asyncio.wait_for(held, 3)
+            assert r.status_code == 200 and time.monotonic() - t0 < 1.5, (r.status_code, time.monotonic() - t0)
+            t0 = time.monotonic()
+            r = await asyncio.wait_for(wire.get(url), 3)
+            assert r.status_code == 200 and time.monotonic() - t0 < ac.DRAINED_HOLD_S + 0.5
+
 def _wire_rows(path: str) -> dict:
     with contextlib.closing(_db(path)) as db:
         out = {}

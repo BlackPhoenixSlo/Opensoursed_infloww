@@ -1,6 +1,8 @@
 import { useSyncExternalStore } from "react";
 
 import { relayOffset } from "@/lib/ageClock";
+import { cellMode } from "@/lib/cellFlag";
+import { useCellsUpdating } from "@/lib/cellMap";
 import { useRelayUpdating } from "@/lib/relayUpdating";
 
 export const BUILD_ID_PATH = "/api/build-id";
@@ -106,7 +108,9 @@ export function useDeployNotice(): DeployNotice {
 }
 
 export function useUpdatingBanner(): boolean {
-  const updating = useRelayUpdating();
+  const relayDown = useRelayUpdating();
+  const cellsDown = useCellsUpdating();
   const notice = useDeployNotice();
-  return updating || (notice.phase === "pre" && notice.countingDown && !notice.open);
+  if (cellMode()) return cellsDown === true;
+  return relayDown || (notice.phase === "pre" && notice.countingDown && !notice.open);
 }

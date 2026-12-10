@@ -1,4 +1,4 @@
-# Zero downtime for chatters during updates (v2)
+# Zero downtime for chatters during updates (v4)
 
 Goal (owner 2026-12-10): chatters don't notice an update. Chats they can already see stay readable. A message sent during a restart waits as "Waiting to send", then goes out by itself, exactly once. Creators on other Cells keep working the whole time.
 
@@ -19,14 +19,21 @@ Labels: measured / inferred / guess. v1 was reviewed by Codex and Gemini; both s
 - **Live AE:** it is still on parallel run. The old single relay serves the AE site and ignores `X-Op-Id`.
 
 ## Rejected
-- **Blue/green relay** (two relays per Cell): the process holds singletons (WS pump, supervisor, run slots) and there is no leader lock, so it would double-send. ADR 0063 says a double send is worse than downtime.
-- **Persisting the Cell map:** it breaks revocation.
-- **Bigger read cache or Next app blue/green now:** the one-blob persister would stall the main thread, and compose ties app to relay (`docker-compose.yml:463-472`). We revisit only if T0 shows these gaps matter.
-- **A persistent SQLite hold for deploys:** it stays locked if the deploy aborts. We use an in-memory flag that dies with the process.
+- Standby overlap (v3, second relay process on the Cell DB): see P0.
+- Full blue/green relay (two complete relays per Cell): every process runs singletons (WS pump, automation supervisor, run slots, tx ingest, proxy rebalance, retention) with no leader lock → every automation would fire twice during overlap (inferred). ADR 0063: double send worse than downtime. Owner 2026-12-10 asked "allow double send and watch it?" → answered no for automations; overlap only for chatter traffic (P0).
+- Persisting the Cell map: breaks revocation.
+- Bigger read cache now: one-blob persister stalls main thread.
+- A persistent SQLite hold for deploys: stays locked on abort.
 
-**Approach:** hide the gap; don't remove it.
+## P0. Pre-drain, then fast swap (v4; replaces v3 standby overlap)
+v3 standby overlap rejected 2026-12-10 by Codex + Gemini (measured in code): a second process on the Cell DB runs `send_ops.install()` at boot and flips the live relay's `claimed` rows to `uncertain` (`send_ops.py:106-121`); cookie/session lock, pacing gates, writes-off and send-echo stash are process-local (`of_client.py:151-166`, `of_pacing.py:164`, `account_health.py:124`, `sends_inflight.py:7-20`); nft egress is bridge-scoped and `oi-epoch watch` only stops the known service (`fleet.py:1485-1492`, `oi-epoch:399-403`). Fixing all that is bigger than the gap it hides.
+- Before stop, deploy calls loopback `POST /_local/drain` on the **live** relay: automation executor stops claiming, in-flight runs finish (cap 45 s); pumps/SSE/reads/composer sends keep serving chatters the whole time.
+- Image is already loaded on the Box (`docker load` before the Cell step).
+- Then swap in place: stop (fast: automations already drained; HTTP graceful covers composer POSTs) → start → `/livez?cell=` ready. Boot measured 6.0-6.5 s (p3 drill). Target chatter-visible gap <= 10 s, hidden by P1 outbox (sends wait) + P3 (cache reads, chip, 2 s probe, GET dial retry).
+- Drain endpoint failing or timing out → deploy proceeds with today's path (drain inside SIGTERM).
+- Next app: same idea later only if T0 shows its restart gap matters (compose couples app to relay).
 
-## Design: 4 parts
+## Safety nets (behind P0)
 
 ### P1. Durable outbox in the browser
 - **Save before sending:** the send goes into IndexedDB (`oi-outbox`, keyed by opId) *before* the first POST. Each row holds the exact request (account, fan, text, vault media ids, price, reply-to) and the principal (user id + agency).

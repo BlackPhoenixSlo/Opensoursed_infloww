@@ -63,6 +63,11 @@ function everShown(re: RegExp) {
   return () => { check(); mo.disconnect(); return hit; };
 }
 
+const livez = (ready: (cell: string) => boolean) => vi.fn(async (url: string) => {
+  const cell = new URL(url, "http://x").searchParams.get("cell") ?? "";
+  return Response.json({ cell, ready: ready(cell) });
+});
+
 beforeEach(() => {
   resetComposerHarness();
   vi.stubGlobal("IntersectionObserver", observerStub);
@@ -72,6 +77,7 @@ beforeEach(() => {
   document.head.append(meta);
   resetCellFlagForTests();
   s03Down = true;
+  vi.stubGlobal("fetch", livez((cell) => cell !== "s03" || !s03Down));
   downFails = false;
   downDeadAt = null;
   s03DelayMs = 0;
@@ -108,14 +114,27 @@ it("All inbox (GET /admin/screens/inbox, GET /admin/chats/recent) with Cell s03 
   const note = await screen.findByText("Cell s03: Cell down", undefined, { timeout: 4_000 });
   const box = note.closest("[data-cells-down]") as HTMLElement;
   expect(box).toHaveAttribute("data-cells-down", "s03");
-  expect(box.querySelector(`[data-cell-down="${DOWN.id}"]`)).toHaveTextContent(`${DOWN.id} · Cell down`);
+  expect(box.querySelector(`[data-cell-down="${DOWN.id}"]`)).toHaveTextContent(`${DOWN.id} · updating, sends wait`);
   expect(screen.queryByText(/Not loaded right now/)).toBeNull();
   await screen.findByText("Fan On Up");
   s03Down = false;
   await act(async () => { fireEvent.click(within(box).getByRole("button", { name: "Retry" })); });
   await waitFor(() => expect(screen.queryByText("Cell s03: Cell down")).toBeNull());
   await screen.findByText("Fan On Down", undefined, { timeout: 4_000 });
-  expect(relayGet.mock.calls.some(([p, c]) => p === "/admin/automation-kinds" && c?.cellId === "s03")).toBe(true);
+}, 15_000);
+
+it("All inbox: a Creator whose Cell goes down keeps its cached rows in full colour (chip, not grey)", async () => {
+  s03Down = false;
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  renderWithProviders(<FanList selected={null} onSelect={vi.fn()} />, qc);
+  const row = () => screen.getByText("Fan On Down").closest("[data-stale]");
+  await screen.findByText("Fan On Down", undefined, { timeout: 4_000 });
+  s03Down = true;
+  await act(async () => { await qc.invalidateQueries(); });
+  await screen.findByText("Cell s03: Cell down", undefined, { timeout: 4_000 });
+  expect(screen.getByText("Fan On Down")).toBeInTheDocument();
+  expect(row()).toBeNull();
+  expect(screen.getByText("Fan On Up").closest("[data-stale]")).toBeNull();
 }, 15_000);
 
 it("warms a fresh Creator thread after skipping its held All inbox row", async () => {
@@ -182,7 +201,7 @@ it.each([
   try {
     s03Down = false;
     let failing = false;
-    routeRelay("/admin/automation-kinds", () => failing ? Promise.reject(new RelayError(502, null, "HTTP 502")) : {});
+    vi.stubGlobal("fetch", livez(() => !failing));
     routeRelay("/api/of/v2/chats?", () => failing ? fail() : { list: [], hasMore: false });
     renderWithProviders(<FanList selected={null} onSelect={vi.fn()} />, new QueryClient({ defaultOptions: { queries: { retry: false } } }));
     await screen.findByText("Fan On Up", undefined, { timeout: 4_000 });
@@ -202,18 +221,22 @@ it.each([
   }
 }, 20_000);
 
-it("All inbox Unread: a Cell that stays down is probed with backoff, its chats not re-read", async () => {
+it("All inbox Unread: a Cell that stays down is probed every 2 s via /livez?cell=, its chats not re-read", async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   try {
     s03Down = false;
-    routeRelay("/admin/automation-kinds", () => Promise.reject(new RelayError(502, null, "HTTP 502")));
+    const probe = livez(() => false);
+    vi.stubGlobal("fetch", probe);
     routeRelay("/api/of/v2/chats?", () => Promise.reject(new RelayError(502, null, "HTTP 502")));
     renderWithProviders(<FanList selected={null} onSelect={vi.fn()} />, new QueryClient({ defaultOptions: { queries: { retry: false } } }));
     await screen.findByText("Fan On Up", undefined, { timeout: 4_000 });
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: /^Unread/ })); });
     await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
     const calls = (part: string) => relayGet.mock.calls.filter(([p]) => p.includes(part)).length;
-    expect([calls("filter=unread"), calls("/admin/automation-kinds")]).toEqual([2, 4]);
+    const probes = (cell: string) => probe.mock.calls.filter(([u]) => u === `/livez?cell=${cell}`).length;
+    expect(calls("filter=unread")).toBe(2);
+    expect(probes("s02")).toBeGreaterThanOrEqual(25);
+    expect(probes("s03")).toBeGreaterThanOrEqual(25);
     expect(screen.getByText("Cell s02, Cell s03: Cell down")).toBeInTheDocument();
     expect(screen.queryByText(/No conversations found/)).toBeNull();
   } finally {

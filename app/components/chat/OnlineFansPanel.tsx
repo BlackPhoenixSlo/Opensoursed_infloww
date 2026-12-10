@@ -105,7 +105,7 @@ export function OnlineFansPanel({ accountIds, showCreator, onOpenFan, onMessageA
         {rows.map((r) => {
           const tab = { accountId: r.accountId, fanId: r.fanId, name: r.name };
           const cents = spend.get(`${r.accountId}:${r.fanId}`)?.spend_cents ?? (spendLoaded ? 0 : null);
-          const avatar = proxyImage(r.fan.avatar ?? null, r.accountId);
+          const avatar = proxyImage(r.fan.avatar ?? null, r.accountId, null, 120);
           return (
             <div key={`${r.accountId}:${r.fan.id}`} className="flex items-center gap-2.5 px-3 py-2 hover:bg-bg-elev-1/40">
               <button

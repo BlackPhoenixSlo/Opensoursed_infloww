@@ -157,7 +157,8 @@ async def newest_in(account_id: str, fan_id: int) -> Key | None:
     async with get_session() as s:
         r = (await s.execute(
             select(Message.created_at, Message.message_id)
-            .where(Message.account_id == account_id, Message.fan_id == fan_id, Message.direction == "in")
+            .where(Message.account_id == account_id, Message.fan_id == fan_id, Message.direction == "in",
+                   Message.is_unsent.is_(False))
             .order_by(Message.created_at.desc(), Message.message_id.desc()).limit(1))).first()
     return None if r is None else (_dt(r[0]), int(r[1]))
 

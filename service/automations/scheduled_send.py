@@ -54,6 +54,10 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
         return {"status": "skipped", "reason": f"audience:{why}", "fan_id": fan_id}
     purpose = "gated" if auto_tag else "manual"
 
+    async def _claimable() -> None:
+        if not ax.begin_send():
+            raise send_ops.SendRefused(503, "draining")
+
     client = await asyncio.to_thread(ax._make_client, account_id)
     result = await ax.of_write_paced(
         account_id,
@@ -72,6 +76,7 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
         send_purpose=purpose,
         # An automation run waits for a DM-rate slot; an operator run never does.
         dm=True,
+        before_write=_claimable,
     )
 
     msg_id = result.get("id") if isinstance(result, dict) else None

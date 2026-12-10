@@ -217,6 +217,8 @@ async function settle({ host, overflow }: Visit) {
   const insights = pinnedInsights();
   if (host === "the Chat header Extras overflow") {
     await within(overflow!).findByRole("button", { name: /^Scheduled \d/ });
+  } else if (host === "Kebab") {
+    await screen.findByRole("button", { name: /Hide chats/ });
   } else if (host === "Fan insights, Insights tab") {
     await within(insights!).findByRole("region", { name: "Notes" });
   } else if (host === "Fan insights, Notes tab") {

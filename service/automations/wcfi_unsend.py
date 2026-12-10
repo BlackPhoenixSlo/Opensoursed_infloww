@@ -42,15 +42,10 @@ def _all_gone(ids, gone: set[int]) -> bool:
     return bool(ids) and all(int(i) in gone for i in ids)
 
 
-def _bot_ids(f: Fan | None) -> list:
-    st = wcfi_bot.state_of(f)
-    return [i for i in st.get("msg_ids") or () if str(i).isdigit()] if st.get("arm") == wcfi_bot.NORMAL and st.get("sent_at") else []
-
-
 def _ids(f: Fan | None) -> set[int]:
     st = fan_state(f, STATE_KEY)
     return {int(i) for k in ("asked", "opener") for ids in (st.get(k) or {}).values() for i in ids} \
-        | {int(i) for i in _bot_ids(f)}
+        | {int(i) for i in wcfi_bot.delivered_ids(f)}
 
 
 def _renumber(asked: set[str], prov: dict, drop: set[str]) -> tuple[set[str], dict]:
@@ -78,9 +73,9 @@ def heal(f: Fan, gone: set[int]) -> bool:
     slots = {s for s, ids in openers.items() if _all_gone(ids, gone)}
     if slots:
         put_fan_state(f, _openers.STATE_KEY, _openers.unmark(fan_state(f, _openers.STATE_KEY), slots))
-    bot = _all_gone(_bot_ids(f), gone)
+    bot = _all_gone(wcfi_bot.delivered_ids(f), gone)
     if bot:
-        put_fan_state(f, wcfi_bot.STATE_KEY, {**wcfi_bot.state_of(f), "sent_at": None, "msg_ids": None})
+        wcfi_bot.undeliver(f)
     if not (drop or slots or bot):
         return False
     put_fan_state(f, STATE_KEY, {"asked": prov, "opener": {s: v for s, v in openers.items() if s not in slots}})

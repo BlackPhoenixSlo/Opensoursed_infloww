@@ -303,7 +303,7 @@ describe("useUnreadMessagesPrefetch: the idle tiers", () => {
     await until("fan 5", () => messageCalls().length === 5);
     await settle(10 * PREFETCH_QUIET_MS);
     expect(thumbFans()).toEqual([4, 5]);
-    expect(preloaded[0]).toBe("/img?u=https%3A%2F%2Fcdn.test%2Fthumb-4.jpg&account_id=acct-a");
+    expect(preloaded[0]).toBe("/img?u=https%3A%2F%2Fcdn.test%2Fthumb-4.jpg&account_id=acct-a&w=480");
     expect(warmedFans()).toEqual([1, 2, 3, 4, 5]);
     expect(bundleGet).not.toHaveBeenCalled();
   });

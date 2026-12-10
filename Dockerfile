@@ -98,13 +98,14 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
   CMD curl -fsS http://127.0.0.1:8787/livez > /dev/null || exit 1
 
 # On SIGTERM uvicorn waits for open connections before the app's shutdown hook
-# runs, and a browser tab's /events stream never closes by itself: without a
-# bound the hook never ran and `docker stop` ended in SIGKILL. 5 s, then the
-# streams are cut and the hook drains the automation runs that claimed a send
-# (automation_executor.drain, RELAY_DRAIN_S); the compose stop_grace_period
-# covers both. An env var, so every `uvicorn` command in this image
-# gets it.
-ENV UVICORN_TIMEOUT_GRACEFUL_SHUTDOWN=5
+# runs. The SIGTERM handler closes /events streams at once and refuses new
+# composer sends (503 writes_paused), so 35 s lets a send already on the wire
+# (OF client timeout 30 s) answer and be recorded instead of turning uncertain. Then the hook drains the automation
+# runs that claimed a send (automation_executor.drain), the session registry
+# (10 s) and the persist queue (5 s); the compose stop_grace_period covers all.
+# An env var, so every `uvicorn` command in this image (the fleet override's
+# too) gets it.
+ENV UVICORN_TIMEOUT_GRACEFUL_SHUTDOWN=35
 
 # Single worker on purpose — SQLite write lock + the WebSocket pump is a
 # module-level singleton. Production mode, no --reload.

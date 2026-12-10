@@ -332,21 +332,51 @@ async def _job_runs(aid: str) -> list[datetime]:
 async def case_full_ai_unsaved_tombstone_retries_late_then_stops_at_cap():
     def broken(*_a, **_k):
         raise RuntimeError("db down")
-    for aid, fan, mid, replans in (("fu_fa_unsaved", 511, 9681, 0), ("fu_fa_unsaved_cap", 512, 9691, 3)):
+    for aid, fan, mid, replans, unsaved in (("fu_fa_unsaved", 511, 9681, 0, 0),
+                                            ("fu_fa_unsaved_replans", 515, 9731, 3, 0),
+                                            ("fu_fa_unsaved_cap", 512, 9691, 0, full_ai_live.BUSY_RUNS - 1)):
         rid = await seed_live(aid)
         await dm(aid, fan, mid, "im so bored rn", ago_s=40)
         await dm(aid, fan, mid + 1, "how was your day", ago_s=30)
         of = LiveOF()
         of.chat = [_item(mid, fan, "im so bored rn", 40, unsent=True)]
         with world(of), patch.object(full_ai_look, "update", broken):
-            res = await full_ai_live.run(aid, {**payload(fan, mid + 1, rid), "replans": replans}, run_id=0)
-        assert res == {"skipped": "fan_unsent"} and not await _is_unsent(aid, mid), res
+            res = await full_ai_live.run(aid, {**payload(fan, mid + 1, rid), "replans": replans, "unsaved": unsaved},
+                                         run_id=0)
+        assert not await _is_unsent(aid, mid), aid
         runs = await _job_runs(aid)
-        if replans < _turn_watch.FULL_AI.replan_cap:
+        if unsaved + 1 < full_ai_live.BUSY_RUNS:
+            assert res == {"skipped": "fan_unsent"}, res
             (at,) = runs
             assert at >= datetime.utcnow() + timedelta(seconds=full_ai_live.BUSY_RETRY_S / 2), at
+            (job,) = await _fa_jobs(aid)
+            assert (job["replans"], job["unsaved"]) == (replans + 1, unsaved + 1), job
         else:
-            assert runs == [], runs
+            assert res == {"skipped": "fan_unsent_unsaved"} and runs == [], (res, runs)
+
+
+async def case_full_ai_gate_replan_delay_comes_from_the_gate_look():
+    def broken(*_a, **_k):
+        raise RuntimeError("db down")
+    aid, fan, mid = "fu_fa_gate_saved", 516, 9741
+    rid = await seed_live(aid)
+    await dm(aid, fan, mid, "im so bored rn", ago_s=40)
+    await dm(aid, fan, mid + 1, "how was your day", ago_s=30)
+    of = LiveOF()
+    of.chat = [_item(4242, fan, "not in this chat", 40, unsent=True)]
+    real = full_ai_live._reserve
+
+    async def reserve(row, anchor):
+        got = await real(row, anchor)
+        await _unsend(aid, mid)
+        return got
+    with world(of), patch.object(full_ai_look, "update", broken), patch.object(full_ai_live, "_reserve", reserve):
+        res = await full_ai_live.run(aid, payload(fan, mid + 1, rid), run_id=0)
+    assert res == {"skipped": "fan_unsent"} and (of.calls, await live_rows(aid)) == (0, []), res
+    (at,) = await _job_runs(aid)
+    assert at < datetime.utcnow() + timedelta(seconds=full_ai_live.BUSY_RETRY_S / 2), at
+    (job,) = await _fa_jobs(aid)
+    assert "unsaved" not in job, job
 
 
 async def case_full_ai_db_unsend_before_first_bubble_replans():

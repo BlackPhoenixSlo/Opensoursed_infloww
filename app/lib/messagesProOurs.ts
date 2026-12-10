@@ -32,7 +32,7 @@ export const OURS = {
     tabIcon: "size-5.5",
     tabClose: "size-7 ml-6 rounded-md",
     tabCloseIcon: "size-5",
-    body: "max-w-[1358px] gap-10 px-4 py-10",
+    body: "max-w-[1358px] lg:w-[68%] gap-10 px-4 py-10",
     head: "gap-7 px-3.5",
     title: "text-[22px] font-medium",
     field: "border h-11 gap-2 px-4 rounded text-[15px]",

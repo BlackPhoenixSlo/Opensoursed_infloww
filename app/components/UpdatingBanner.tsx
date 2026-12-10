@@ -26,7 +26,6 @@ export function UpdatingBanner({ className }: { className?: string }) {
           {left > 0
             ? <>{BRAND_NAME} is updating in <span className="font-medium tabular-nums">{fmtCountdown(left)}</span></>
             : <>{BRAND_NAME} is updating now</>}
-          <span className="text-fg/70"> — back in about 5 minutes.</span>
           <span className="hidden sm:inline text-fg/70"> Sends may fail during the restart.</span>
         </span>
       </div>
@@ -39,7 +38,7 @@ export function UpdatingBanner({ className }: { className?: string }) {
       className={cn("mx-3 mb-2 h-10 px-3 rounded-lg bg-warn/[14.5%] flex items-center text-xs sm:text-sm text-warn [html[data-theme=light]_&]:text-[#8a4210]", className)}
     >
       <span className="flex-1 min-w-0 truncate">
-        {BRAND_NAME} is updating — please wait about 5 minutes.
+        {BRAND_NAME} is updating — back shortly.
       </span>
     </div>
   );

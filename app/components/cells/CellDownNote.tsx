@@ -6,6 +6,7 @@ import { useEffect, useMemo } from "react";
 import { useAccounts } from "@/hooks/useAccounts";
 import { cellMode } from "@/lib/cellFlag";
 import { downKey, onCellsUp, retryDownCells, useDownCells, type DownCell } from "@/lib/cellMap";
+import { CHIP_TEXT } from "@/lib/cellUpdating";
 import { cn } from "@/lib/utils";
 
 export const CELL_DOWN = "Cell down";
@@ -28,8 +29,8 @@ function Note({ down, totals, className }: { down: readonly DownCell[]; totals: 
       <span className="font-medium text-warn">{totals ? `Totals exclude ${cells} (${CELL_DOWN})` : `${cells}: ${CELL_DOWN}`}</span>
       {down.flatMap((d) => d.accounts.map((a) => (
         <span key={`${d.cell}|${downKey(a.platform, a.account_id)}`} data-cell-down={a.account_id}
-          className="rounded-full bg-fg-dim/15 px-2 py-0.5 opacity-70">
-          {names.get(downKey(a.platform, a.account_id)) ?? a.account_id} · {CELL_DOWN}
+          className="rounded-full bg-warn/15 px-2 py-0.5 text-warn">
+          {names.get(downKey(a.platform, a.account_id)) ?? a.account_id} · {CHIP_TEXT}
         </span>
       )))}
       <button type="button" onClick={retryDownCells}

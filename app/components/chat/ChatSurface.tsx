@@ -528,9 +528,9 @@ export function ChatSurface({
         lastReadByPeerId={lastReadByPeerId}
         attribution={attributionMap}
         currentEmployeeName={currentEmployee?.display_name ?? null}
-        fanAvatar={proxyImage(chat.withUser.avatar || profile?.avatar || null, accountId) || null}
+        fanAvatar={proxyImage(chat.withUser.avatar || profile?.avatar || null, accountId, null, 120) || null}
         fanOnline={fanOnline}
-        creatorAvatar={proxyImage(meQ.data?.avatar ?? null, accountId) || null}
+        creatorAvatar={proxyImage(meQ.data?.avatar ?? null, accountId, null, 120) || null}
         translations={translations}
         preview={preview}
       />

@@ -53,6 +53,7 @@ export function MediaTile({
       const resp = await fetch(urlToFetch, {
         signal: ctrl.signal,
         priority: eager ? "high" : "low",
+        headers: { Accept: "image/webp,*/*" },
       });
       if (!resp.ok) {
         // by-hash 404 (hash evicted) / 410 (OF signed URL aged out): the legacy /img?u= URL repopulates it.

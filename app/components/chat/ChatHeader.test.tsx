@@ -642,7 +642,7 @@ describe("ChatHeader", () => {
       expect(screen.queryByRole("dialog", { name: "Chat gallery" })).not.toBeInTheDocument();
 
       await user.click(screen.getByRole("button", { name: "Gallery" }));
-      const sheet = screen.getByRole("dialog", { name: "Chat gallery" });
+      const sheet = await screen.findByRole("dialog", { name: "Chat gallery" });
       await waitFor(() => expect(within(sheet).getAllByRole("listitem")).toHaveLength(3));
       expect(within(sheet).getAllByText("$15")).toHaveLength(2);
       expect(within(sheet).getAllByRole("listitem")[2]).toHaveTextContent(/^$/);
@@ -692,7 +692,7 @@ describe("ChatHeader", () => {
       vi.stubGlobal("IntersectionObserver", class { observe() {} disconnect() {} });
       renderHeader();
       await user.click(screen.getByRole("button", { name: "Gallery" }));
-      return screen.getByRole("dialog", { name: "Chat gallery" });
+      return screen.findByRole("dialog", { name: "Chat gallery" });
     };
 
     it('Chat gallery: "Load more" requests the next page by last_id and appends its tiles (ticket 89)', async () => {

@@ -18,6 +18,7 @@ import accounts_admin_api
 import auth
 import chatters
 import cell_mode
+import of_wire_slim
 import permissions
 import platforms
 import relay_cache
@@ -309,6 +310,20 @@ async def run_screen(request: Request, response: Response, reads: list[Read], un
     return {"answers": [*head, *(by[id(r)] for r in reads)], "asOf": int(time.time() * 1000)}
 
 
+async def _slim_dashboard_profile(srv) -> Any:
+    return of_wire_slim.slim_identity_me(await srv.users_me())
+
+
+async def _slim_dashboard_sub_counts(aid: str, srv) -> Any:
+    return of_wire_slim.slim_sub_counts(await _cached("screen_sub_counts", aid, (), srv.of_subscription_counts_all))
+
+
+async def _slim_dashboard_new_fans(aid: str, srv, from_: str | None, to: str | None) -> Any:
+    raw = await _cached("screen_subs_chart", aid, (from_, to, None),
+                        lambda: srv.of_subscribers_chart(start=from_, end=to, by=None))
+    return of_wire_slim.slim_new_fans(raw)
+
+
 @router.get("/admin/screens/dashboard")
 async def dashboard_screen(
     request: Request,
@@ -332,16 +347,13 @@ async def dashboard_screen(
                           lambda: stats_per_model.per_model(from_=from_, to=to, account_id=None, engagement=False)))
     reuse = accounts is None
     for aid in ids:
-        reads.append(Read("profile", aid, "/api/of/v2/users/me", {}, lambda: srv.users_me(), reuse))
+        reads.append(Read("profile", aid, "/api/of/v2/users/me", {}, lambda: _slim_dashboard_profile(srv), reuse))
         if card:
             reads.append(Read("subscriberCounts", aid, "/api/of/v2/subscriptions/count/all", {},
-                              lambda aid=aid: _cached("screen_sub_counts", aid, (),
-                                                      srv.of_subscription_counts_all), reuse))
+                              lambda aid=aid: _slim_dashboard_sub_counts(aid, srv), reuse))
             reads.append(Read("newFans", aid, "/api/of/v2/subscriptions/subscribers/chart",
                               {"start": from_, "end": to},
-                              lambda aid=aid: _cached("screen_subs_chart", aid, (from_, to, None),
-                                                      lambda: srv.of_subscribers_chart(start=from_, end=to,
-                                                                                       by=None)), reuse,
+                              lambda aid=aid: _slim_dashboard_new_fans(aid, srv, from_, to), reuse,
                               needs=("subscribers_chart", "subscribers chart")))
     head = [_body(None, "settings", settings), *head, *refused]
     return await run_screen(request, response, reads, until, focus, head)

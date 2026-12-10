@@ -5,6 +5,9 @@ import _harness  # noqa: F401 — MUST be first (binds temp DB before engine imp
 
 import asyncio
 import importlib
+import os
+import subprocess
+import sys
 import tempfile
 import time
 import uuid
@@ -16,8 +19,16 @@ from sqlalchemy.pool import AsyncAdaptedQueuePool, NullPool
 engine_mod = importlib.import_module("db.engine")
 
 
-def case_the_harness_engine_keeps_null_pool():
+def case_the_harness_engine_keeps_null_pool_until_bootstrap_swaps_in_the_loop_pool():
     assert isinstance(engine_mod.engine.pool, NullPool), type(engine_mod.engine.pool)
+    code = "import _harness; _harness.bootstrap(); from db.engine import engine; print(type(engine.pool).__name__)"
+    env = {k: v for k, v in os.environ.items() if k not in ("DATABASE_URL", "CHATTERLY_DB_URL")}
+    for no_pool, want in (("", "_LoopPool"), ("1", "NullPool")):
+        p = subprocess.run([sys.executable, "-c", code], cwd=Path(__file__).resolve().parent,
+                           env={**env, "CHATTERLY_DB_NO_LOOP_POOL": no_pool},
+                           capture_output=True, text=True, timeout=120)
+        assert p.returncode == 0, p.stderr[-3000:]
+        assert p.stdout.split()[-1] == want, (no_pool, p.stdout)
 
 
 async def case_a_reused_pooled_connection_keeps_wal_busy_timeout_and_foreign_keys():

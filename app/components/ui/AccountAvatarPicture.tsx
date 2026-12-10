@@ -40,7 +40,7 @@ function Picture({ account, letters, initialClassName, rawUrl, recoveryEnabled }
     });
     return () => { unsubscribe(); recovery.current?.abort(); };
   }, [account.id]);
-  const url = proxyImage(recovered === undefined ? rawUrl : recovered, account.id);
+  const url = proxyImage(recovered === undefined ? rawUrl : recovered, account.id, null, 120);
   const initial = (account.nickname || account.id || "?").trim().slice(0, letters).toUpperCase();
 
   useEffect(() => {

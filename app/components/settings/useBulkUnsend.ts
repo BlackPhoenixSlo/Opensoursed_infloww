@@ -6,7 +6,10 @@ import { skipToken, useQuery, useQueryClient, type QueryClient } from "@tanstack
 import { cancelMassMessage } from "@/hooks/useMassMessages";
 
 import { bulkRunReducer, INITIAL_BULK_RUN, type BulkRun, type BulkRunAction } from "./bulkUnsendRun";
+import { bulkUnsendEpoch, stopBulkUnsends } from "./bulkUnsendEpoch";
 import { unsendByCreator, type ActionableRow, type BulkAction } from "./massUnsendRules";
+
+export { stopBulkUnsends };
 
 const KEY = ["bulk-unsend-run"] as const;
 
@@ -22,11 +25,6 @@ function step(qc: QueryClient, a: BulkRunAction): void {
 
 // Lock held outside the cache: an identity wipe clears the cache, never the lock of a loop still going.
 const locked = new WeakSet<QueryClient>();
-let epoch = 0;
-
-export function stopBulkUnsends(): void {
-  epoch += 1;
-}
 
 const warnOnClose = (e: BeforeUnloadEvent) => {
   e.preventDefault();
@@ -39,8 +37,8 @@ export async function startBulkUnsend(
   targets: readonly ActionableRow[],
 ): Promise<void> {
   if (locked.has(qc)) return;
-  const startEpoch = epoch;
-  const live = () => epoch === startEpoch;
+  const startEpoch = bulkUnsendEpoch();
+  const live = () => bulkUnsendEpoch() === startEpoch;
   locked.add(qc);
   step(qc, { type: "start", action, total: targets.length });
   window.addEventListener("beforeunload", warnOnClose);

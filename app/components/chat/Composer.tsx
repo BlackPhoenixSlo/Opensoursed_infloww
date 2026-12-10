@@ -23,13 +23,13 @@ import { useQueueKeys } from "@/hooks/useQueueKeys";
 import { EmojiPickerButton, insertAtCursor } from "./EmojiPickerButton";
 import { EmojiFavouritesButton, QuickEmojiRow } from "./EmojiFavourites";
 import { CopilotPicker } from "./CopilotPicker";
-import { GifPickerButton, GifPickerStrip } from "./GifPicker";
+import { GifPickerButton } from "./GifPickerButton";
 import { TemplatePicker, type PickedTemplate } from "./TemplatePicker";
 import { fillName, fillNameText, hasScriptPlaceholder } from "./fillName";
 import { isOfHtml, OF_TEXT_MAX, ofPreviewText } from "@/lib/ofRichText";
 import { editorPlain } from "@/lib/ofRichTextEditor";
 import { PLAIN_MODE, richMode } from "@/lib/ofRichMode";
-import { OfRichTextEditor, type OfRichTextEditorHandle } from "@/components/ui/OfRichTextEditor";
+import type { OfRichTextEditorHandle } from "@/components/ui/OfRichTextEditor";
 import { useCanOrFallback, useCapability } from "@/hooks/useCan";
 import { refusalOf, type Presentation } from "@/lib/capabilityPresentation";
 import { TagCreatorsPicker, TaggedCreatorChips, type TaggedCreatorChoice } from "./TagCreatorsPicker";
@@ -57,7 +57,7 @@ import { SensitiveWordWarning } from "./SensitiveWordWarning";
 import { compileWords, matchSensitiveWords, useSensitiveWords } from "@/lib/sensitiveWords";
 import { ifConfirm } from "@/components/ui/ifConfirm";
 import { useLazyModule } from "@/lib/lazyModule";
-import { vaultPickerMod } from "./chatChunks";
+import { gifPickerStripMod, richTextEditorMod, vaultPickerMod } from "./chatChunks";
 
 export type { SendArgs } from "./composerDraft";
 
@@ -133,6 +133,7 @@ export function Composer({
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const editorRef = useRef<OfRichTextEditorHandle | null>(null);
+  const wantRichFocusRef = useRef(false);
   const richOn = allowRich && draft.mode.rich;
   const focusInput = () => (editorRef.current ? editorRef.current.focus() : textareaRef.current?.focus());
   const fanVaultQ = useFanVaultHistory(accountId, fanId);
@@ -146,6 +147,16 @@ export function Composer({
     text, disabled, chatCanSend, uploading: uploads.uploading, uploadFailed: !!uploads.failed, now: Date.now(),
   };
   const view = composerView(draft, { ...sendCtx, uploadChips: uploads.chips.length });
+  const richEditorMod = useLazyModule(richTextEditorMod, richOn);
+  useEffect(() => {
+    if (richOn && richEditorMod && wantRichFocusRef.current) {
+      wantRichFocusRef.current = false;
+      editorRef.current?.focus();
+    } else if (!richOn) {
+      wantRichFocusRef.current = false;
+    }
+  }, [richOn, richEditorMod]);
+  const gifStripMod = useLazyModule(gifPickerStripMod, gifPickerOpen);
   const outbound = useOutboundTranslation(accountId, fanId, text, detected);
   const qc = useQueryClient();
   const [sendTranslated] = useSendTranslated(accountId);
@@ -372,6 +383,7 @@ export function Composer({
   }
 
   function onAa() {
+    if (allowRich && !draft.mode.rich && !richEditorMod) wantRichFocusRef.current = true;
     act({ type: "aa" });
     setTimeout(focusInput, 0);
   }
@@ -621,8 +633,8 @@ export function Composer({
             );
           })}
           <TaggedCreatorChips selected={taggedCreators} onChange={setTags} />
-          {gifPickerOpen && (
-            <GifPickerStrip
+          {gifPickerOpen && gifStripMod && (
+            <gifStripMod.GifPickerStrip
               accountId={accountId}
               onClose={() => setGifPickerOpen(false)}
               onPick={(gif) => {
@@ -638,21 +650,32 @@ export function Composer({
           favourites={<EmojiFavouritesButton disabled={disabled} />}
           quick={<QuickEmojiRow onInsert={onEmoji} disabled={disabled || blocked} />}
           input={richOn ? (
-            <OfRichTextEditor
-              ref={editorRef}
-              value={richHtml ?? text}
-              onChange={onRichChange}
-              toolbar={draft.mode.toolbar}
-              disabled={disabled}
-              readOnly={translating}
-              onKeyDown={onKeyDown}
-              onPaste={onPaste}
-              maxLength={OF_TEXT_MAX}
-              placeholder={placeholder ?? 'Press "/" + keyword to quickly search scripts'}
-              aria-label="Message"
-              className="w-full min-w-0 rounded-none border-0 bg-transparent"
-              inputClassName={cn(MP.composer.input, MP.ours.Composer.input, MP.ours.Composer.richInput)}
-            />
+            richEditorMod ? (
+              <richEditorMod.OfRichTextEditor
+                ref={editorRef}
+                value={richHtml ?? text}
+                onChange={onRichChange}
+                toolbar={draft.mode.toolbar}
+                disabled={disabled}
+                readOnly={translating}
+                onKeyDown={onKeyDown}
+                onPaste={onPaste}
+                maxLength={OF_TEXT_MAX}
+                placeholder={placeholder ?? 'Press "/" + keyword to quickly search scripts'}
+                aria-label="Message"
+                className="w-full min-w-0 rounded-none border-0 bg-transparent"
+                inputClassName={cn(MP.composer.input, MP.ours.Composer.input, MP.ours.Composer.richInput)}
+              />
+            ) : (
+              <div
+                role="textbox"
+                aria-label="Message"
+                aria-busy="true"
+                className={cn(MP.composer.input, MP.ours.Composer.input, MP.ours.Composer.richInput, "w-full min-w-0 opacity-70")}
+              >
+                {text}
+              </div>
+            )
           ) : (
             <textarea
               ref={textareaRef}

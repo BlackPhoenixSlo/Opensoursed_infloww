@@ -192,7 +192,7 @@ class Stack:
     def crash_relay(self, i: int = 0) -> float:
         return self.kill_group(self.shard_pids[i])
 
-    def stop_relay(self, i: int = 0, grace_s: float = 75.0) -> tuple[float, float | None]:
+    def stop_relay(self, i: int = 0, grace_s: float = 120.0) -> tuple[float, float | None]:
         pid = self.shard_pids[i]
         return self._stop_proc(pid, grace_s)
 

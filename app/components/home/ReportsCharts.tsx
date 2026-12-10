@@ -49,9 +49,7 @@ export function CardTitle({ id, label, tip, className }: { id: string; label: st
   );
 }
 
-export function PartialMark({ reason, className }: { reason: string; className?: string }) {
-  return <span data-partial role="note" aria-label={reason} title={reason} className={cn("text-warn", className)}>*</span>;
-}
+import { PartialMark } from "./PartialMark";
 
 export function SummaryTile({ label, Icon, rgb, total, value, growth, growthTitle, negative = false, title, partial, others }: {
   label: string; Icon: LucideIcon; total: boolean; value: string | null; growth: Growth; negative?: boolean; title?: string;

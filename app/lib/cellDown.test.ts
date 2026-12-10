@@ -2,10 +2,12 @@ import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { resetCellFlagForTests } from "@/lib/cellFlag";
-import { askCells, cellIsDown, eachCell, eachCellSettled, forgetCellMap, loadCellMap, onCellsUp, retryDownCells, useDownCells } from "./cellMap";
+import { askCells, cellIsDown, eachCell, eachCellSettled, forgetCellMap, loadCellMap, onCellsUp, retryDownCells, useCellsUpdating, useDownCells } from "./cellMap";
 import type { CellMap } from "./cellInbox";
 import { acrossCells } from "./cellStats";
+import { dispatchDeployNotice, useUpdatingBanner } from "./deployNotice";
 import { relay, RelayError } from "./relay";
+import { relayUnreachable, resetRelayUpdating } from "./relayUpdating";
 
 const MAP: CellMap = {
   actor: "user:u1", grant_gen: 1, placement_gen: 1, cells: ["s02", "s03"], control: "s01",
@@ -23,7 +25,7 @@ beforeEach(() => {
   document.head.append(meta);
   resetCellFlagForTests();
 });
-afterEach(() => { meta.remove(); resetCellFlagForTests(); forgetCellMap(); vi.restoreAllMocks(); vi.useRealTimers(); });
+afterEach(() => { meta.remove(); resetCellFlagForTests(); forgetCellMap(); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 function cells(down: Set<string>, rows: (cell: string) => unknown = (c) => ({ rows: [c] })) {
   return vi.spyOn(relay, "get").mockImplementation((async (path: string, ctx?: { cellId?: string }) => {
@@ -82,34 +84,106 @@ describe("down Cell rule in the fan-out helper", () => {
     expect(hook.result.current).toEqual([]);
   });
 
-  it("an inbox / roster answer from that Cell clears it", async () => {
+  it("an inbox / roster answer keeps the chip while /livez?cell= says not ready; ready clears it", async () => {
+    vi.useFakeTimers();
+    let ready = false;
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ cell: "s03", ready })));
     cells(new Set(["s03"]));
     const hook = renderHook(() => useDownCells());
     await act(() => acrossCells("/x", merge, { exclude: true }));
-    expect(hook.result.current).toHaveLength(1);
     await act(async () => { await askCells(await loadCellMap(), ["30"], undefined, async () => ({ value: 1, partial: [] })); });
+    await act(() => eachCellSettled(async () => 1));
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+    expect(hook.result.current.map((d) => d.cell)).toEqual(["s03"]);
+    ready = true;
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
     expect(hook.result.current).toEqual([]);
   });
 
-  it("a probe brings a restarted Cell back on its own, then tells listeners once", async () => {
+  it("a probe answer from an earlier outage never clears a later one; Retry mid-probe sends no second /livez", async () => {
+    vi.useFakeTimers();
+    const answers: ((ready: boolean) => void)[] = [];
+    const livez = vi.fn((_url: string) => new Promise<Response>((resolve) => {
+      answers.push((ready) => resolve(Response.json({ cell: "s03", ready })));
+    }));
+    vi.stubGlobal("fetch", livez);
+    cells(new Set(["s03"]));
+    const hook = renderHook(() => useDownCells());
+    await act(() => acrossCells("/x", merge, { exclude: true }));
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+    retryDownCells();
+    expect(livez).toHaveBeenCalledTimes(1);
+    forgetCellMap();
+    await act(() => acrossCells("/x", merge, { exclude: true }));
+    await act(async () => { answers[0](true); await vi.advanceTimersByTimeAsync(0); });
+    expect(hook.result.current.map((d) => d.cell)).toEqual(["s03"]);
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+    expect(livez).toHaveBeenCalledTimes(2);
+    await act(async () => { answers[1](true); await vi.advanceTimersByTimeAsync(0); });
+    expect(hook.result.current).toEqual([]);
+  });
+
+  it("a probe that times out: the next starts 2 s after the last one started, one in flight", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+      const c = new AbortController();
+      setTimeout(() => c.abort(new DOMException("signal timed out", "TimeoutError")), ms);
+      return c.signal;
+    });
+    let open = 0;
+    let most = 0;
+    const livez = vi.fn((_url: string, init?: RequestInit) => new Promise<Response>((_, reject) => {
+      most = Math.max(most, ++open);
+      init?.signal?.addEventListener("abort", () => { open--; reject(init.signal!.reason); });
+    }));
+    vi.stubGlobal("fetch", livez);
+    cells(new Set(["s03"]));
+    await act(() => acrossCells("/x", merge, { exclude: true }));
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+    expect(livez).toHaveBeenCalledTimes(1);
+    await act(() => vi.advanceTimersByTimeAsync(7_999));
+    expect(livez).toHaveBeenCalledTimes(4);
+    expect(most).toBe(1);
+  });
+
+  it("a Cell's 401 (actor) after the paint deadline is not a down Cell", async () => {
+    cells(new Set());
+    const hook = renderHook(() => useDownCells());
+    const m = await loadCellMap();
+    await act(() => askCells(m, ["30"], undefined, ({ signal }) => new Promise((_, reject) => {
+      signal.addEventListener("abort", () => reject(new RelayError(401, { detail: { error: "actor_missing" } })));
+    })));
+    expect(hook.result.current).toEqual([]);
+  });
+
+  it("only the down Cell is probed via /livez?cell= every 2 s until ready, then listeners hear once", async () => {
     vi.useFakeTimers();
     const down = new Set(["s03"]);
-    const get = cells(down);
+    cells(down);
+    const livez = vi.fn(async (url: string) => {
+      const cell = new URL(url, "http://x").searchParams.get("cell")!;
+      return Response.json({ cell, ready: !down.has(cell) });
+    });
+    vi.stubGlobal("fetch", livez);
     const up = vi.fn();
     const off = onCellsUp(up);
     const hook = renderHook(() => useDownCells());
     await act(() => acrossCells("/x", merge, { exclude: true }));
-    const probes = () => get.mock.calls.filter(([p]) => p === "/admin/automation-kinds").map(([, c]) => c?.cellId);
-    await act(() => vi.advanceTimersByTimeAsync(10_000));
-    expect(probes()).toEqual(["s03"]);
+    const probes = () => livez.mock.calls.map(([u]) => u);
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+    expect(probes()).toEqual(["/livez?cell=s03"]);
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+    expect(probes()).toEqual(["/livez?cell=s03", "/livez?cell=s03"]);
     expect(hook.result.current).toHaveLength(1);
     down.clear();
-    await act(() => vi.advanceTimersByTimeAsync(19_999));
-    expect(probes()).toEqual(["s03"]);
+    await act(() => vi.advanceTimersByTimeAsync(1_999));
+    expect(probes()).toHaveLength(2);
     await act(() => vi.advanceTimersByTimeAsync(1));
-    expect(probes()).toEqual(["s03", "s03"]);
+    expect(probes()).toHaveLength(3);
     expect(hook.result.current).toEqual([]);
     expect(up).toHaveBeenCalledTimes(1);
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    expect(probes()).toHaveLength(3);
     off();
   });
 
@@ -159,13 +233,75 @@ describe("down Cell rule in the fan-out helper", () => {
     off();
   });
 
+  it("banner only when every Cell the chatter uses is down", async () => {
+    const down = new Set(["s03"]);
+    cells(down);
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ cell: "s03", ready: false })));
+    const hook = renderHook(() => useCellsUpdating());
+    await act(() => acrossCells("/x", merge, { exclude: true }));
+    expect(hook.result.current).toBe(false);
+    down.add("s02");
+    await act(() => eachCellSettled((cellId) => relay.get("/x", { cellId })));
+    expect(hook.result.current).toBe(true);
+  });
+
   it("Retry probes now", async () => {
     const down = new Set(["s03"]);
     cells(down);
     const hook = renderHook(() => useDownCells());
     await act(() => acrossCells("/x", merge, { exclude: true }));
     down.clear();
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ cell: "s03", ready: true })));
     await act(async () => { retryDownCells(); await new Promise((r) => setTimeout(r, 0)); });
     expect(hook.result.current).toEqual([]);
   });
+});
+
+describe("updating banner (useUpdatingBanner)", () => {
+  let until = 0;
+  afterEach(() => { resetRelayUpdating(); dispatchDeployNotice({ type: "expire", until }); });
+  const closedCountdown = () => {
+    until = Date.now() + 60_000;
+    dispatchDeployNotice({ type: "announce", until, expires: until + 600_000, total: 60_000, now: Date.now() });
+    dispatchDeployNotice({ type: "ok" });
+  };
+  const relayDown = async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("Failed to fetch"); }));
+    await act(async () => { relayUnreachable(); await new Promise((r) => setTimeout(r, 0)); });
+  };
+
+  it("Cell mode: one Cell down -> no banner; every Cell down -> banner", async () => {
+    const down = new Set(["s03"]);
+    cells(down);
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ cell: "s03", ready: false })));
+    const hook = renderHook(() => useUpdatingBanner());
+    await act(() => acrossCells("/x", merge, { exclude: true }));
+    expect(hook.result.current).toBe(false);
+    down.add("s02");
+    await act(() => eachCellSettled((cellId) => relay.get("/x", { cellId })));
+    expect(hook.result.current).toBe(true);
+  });
+
+  it("Cell mode: a closed deploy countdown with every Cell healthy -> no banner", async () => {
+    cells(new Set());
+    await loadCellMap();
+    const hook = renderHook(() => useUpdatingBanner());
+    act(closedCountdown);
+    expect(hook.result.current).toBe(false);
+  });
+
+  it("Cell mode, map not loaded: a Control-only outage -> no banner", async () => {
+    const hook = renderHook(() => useUpdatingBanner());
+    await relayDown();
+    expect(hook.result.current).toBe(false);
+  });
+
+  it.each([["closed deploy countdown", async () => { act(closedCountdown); }], ["relay down", relayDown]])(
+    "single relay (no Cells): %s -> banner", async (_n, cause) => {
+      meta.remove();
+      resetCellFlagForTests();
+      const hook = renderHook(() => useUpdatingBanner());
+      await cause();
+      expect(hook.result.current).toBe(true);
+    });
 });

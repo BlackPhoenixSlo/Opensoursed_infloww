@@ -6,7 +6,7 @@ import { useQueryClient } from "@tanstack/react-query";
 
 import { moreLabel } from "@/components/chat/msgNotif";
 import { FanOnlineDot, ONLINE_DOT_TOP_RIGHT } from "@/components/chat/OnlineDot";
-import ClockDialog from "@/components/shifts/ClockDialog";
+import LazyClockDialog from "@/components/shifts/LazyClockDialog";
 import { useOptionalChatter } from "@/contexts/ChatterContext";
 import { useOptionalUser } from "@/contexts/UserContext";
 import { useAccessChangeNotices } from "@/hooks/useAccessChangeNotices";
@@ -38,7 +38,7 @@ function InboxRealtimeListener() {
 }
 
 function ToastCard({ t }: { t: Toast }) {
-  const avatar = proxyImage(t.user?.avatar ?? null, t.accountId);
+  const avatar = proxyImage(t.user?.avatar ?? null, t.accountId, null, 120);
   const ring = t.msgNotif
     ? "ring-2 ring-red-500 shadow-lg"
     : t.bubble
@@ -184,7 +184,7 @@ function ClockInReminder() {
     });
   }, [reminder, accounts, chatterId, act]);
 
-  return clock.picking ? <ClockDialog onClose={clock.closePicker} /> : null;
+  return clock.picking ? <LazyClockDialog onClose={clock.closePicker} /> : null;
 }
 
 function NoticeBridge() {

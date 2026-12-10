@@ -422,12 +422,10 @@ Leaves: `evidence/H-3-ram-disk-*.txt` (C-1 compares).
 need_owner go
 ssh -n "$BOX" 'systemctl start ae-backup; tail -n 1 /var/log/ae-backup.log'
 FLEET preflight --stage pre-cut | keep H-4-precut || rc=$?; echo "exit=${rc:-0}"
-PAGE_OK=yes
-echo "test_page_arrived=$PAGE_OK" | keep H-4-page
 ```
 
-Expect: `ok ae-<stamp>.tar.zst` (the timer is off since D-2, and pre-cut wants a bundle under 1 h old), then `exit=0`, no `RED` line; `OK tools` (D-4); `AMBER spare`, `AMBER witness`, `AMBER vm` (with `single_box`) and maybe `AMBER proxy-creds` are accepted for the demo (R8, R9). `test_page_arrived=yes`; with `page_confirm = "delivery"` the `page` line already says `confirmed by delivery`.
-Leaves: `evidence/H-4-precut-*.txt`, `evidence/H-4-page-*.txt`.
+Expect: `ok ae-<stamp>.tar.zst` (the timer is off since D-2, and pre-cut wants a bundle under 1 h old), then `exit=0`, no `RED` line; `OK tools` (D-4); `AMBER spare`, `AMBER witness`, `AMBER vm` (with `single_box`) and maybe `AMBER proxy-creds` are accepted for the demo (R8, R9). With `page_confirm = "delivery"` the `page` line says `confirmed by delivery`.
+Leaves: `evidence/H-4-precut-*.txt`.
 
 **Go / no-go for Stage 1 → Stage 2 (OWNER):** go only if H-2 says `banner=yes send_refused=yes`, H-4 exited 0 (test page delivered), and the live AE site worked all day.
 
@@ -465,12 +463,10 @@ scp -q "$REPO/deploy/fleet/aso-box-run.sh" "$BOX:/root/aso-test/bin/aso-box-run.
 watch_cut "$monitor_project-w1" 2700 | keep C-1-watch
 ssh -n "$BOX" 'systemctl start ae-backup; tail -n 1 /var/log/ae-backup.log'
 FLEET preflight --stage pre-cut | keep C-1-precut || rc=$?; echo "exit=${rc:-0}"
-PAGE_OK=yes
-echo "test_page_arrived=$PAGE_OK" | keep C-1-page
 ```
 
 Expect: a monitor line ending `ok` and `no trip`, then `ok ae-<stamp>.tar.zst`, `exit=0` and `OK backup ... min old`. A watch that exits at once with `busy` means another run holds `box.lock`: find it before going on. The bundle still goes to the KVM4 with sessions; that is why the KVM4 standby is retired from here on (Rules).
-Leaves: `evidence/C-1-precut-*.txt`, `evidence/C-1-page-*.txt` (120's "pre-cut output saved"); the wave-1 watch and its log on box A.
+Leaves: `evidence/C-1-precut-*.txt` (120's "pre-cut output saved"); the wave-1 watch and its log on box A.
 
 **Go / no-go for Stage 2 (OWNER):** go only if C-1 exited 0, the page was delivered, it is the quiet hour, and you have 60 min free.
 
@@ -541,14 +537,11 @@ FLEET render
 ssh -n "$BOX" 'systemctl start ae-backup; tail -n 1 /var/log/ae-backup.log'
 FLEET preflight --stage pre-cut | keep F-1-precut
 echo "exit=0"
-PAGE_OK=yes
-echo "test_page_arrived=$PAGE_OK" | keep F-1-page
-[ "$PAGE_OK" = yes ] || exit 1
 shasum -a 256 "$MAP" > "$EV/F-1.pass"
 ```
 
-Expect: `w1: no trip`, a monitor line ending `ok`, `w2: no trip`, `render` 0, a fresh bundle, `exit=0`, page arrived. Wave 2's trip file is `aso-77-w2.TRIP` (read it during F-2 as the Cut monitor note says). Reach `epoch` in F-2 before the wave-2 watch writes `EXPIRED`. Its 2700 s (45 min) clock starts at `watch_cut` in F-1. Before this step an outside check must watch the front-door hostname (site down = page, ticket 77); if none does yet, write it down as AMBER.
-Leaves: `fleet.toml` with Cell 1 (`fleet.toml.before-F1` is the undo), `evidence/F-1-precut-*.txt`, `evidence/F-1-page-*.txt` and `evidence/F-1.pass`; the wave-2 watch and its log on box A.
+Expect: `w1: no trip`, a monitor line ending `ok`, `w2: no trip`, `render` 0, a fresh bundle, `exit=0`, the `page` line delivered. Wave 2's trip file is `aso-77-w2.TRIP` (read it during F-2 as the Cut monitor note says). Reach `epoch` in F-2 before the wave-2 watch writes `EXPIRED`. Its 2700 s (45 min) clock starts at `watch_cut` in F-1. Before this step an outside check must watch the front-door hostname (site down = page, ticket 77); if none does yet, write it down as AMBER.
+Leaves: `fleet.toml` with Cell 1 (`fleet.toml.before-F1` is the undo), `evidence/F-1-precut-*.txt` and `evidence/F-1.pass`; the wave-2 watch and its log on box A.
 
 **Go / no-go for Stage 3 (OWNER):** go only if F-1 exited 0, the page was delivered, it is the quiet hour, no AE deploy is planned, and you have 60 min free.
 
@@ -797,7 +790,7 @@ need_owner go
 FLEET cell-report | keep Y-1-report || rc=$?; echo "exit=${rc:-0}"
 ```
 
-Expect: the call sends the test page; a 2xx delivery counts as received (never ask the owner). Only if it really did not arrive: `cell-report --page-received no` (turns the day RED). Expect one line per Cell plus a total and `exit=0` when all checks pass. A red daily record restarts the 7-day count.
+Expect: the call sends the test page; a 2xx delivery counts as received (never ask the owner). Only if it really did not arrive: `cell-report --page-received no` (turns the day RED; it stays RED that UTC day until `--page-received yes` after a page arrives). Expect one line per Cell plus a total and `exit=0` when all checks pass. A red daily record restarts the 7-day count.
 Leaves: `/var/lib/oi-witness/<agency>/proof/<YYYY-MM-DD>.json` (Y-2 reads seven of them).
 
 **Y-2. Day 7: Release 1 done?** (OWNER RUNS, 1 min)

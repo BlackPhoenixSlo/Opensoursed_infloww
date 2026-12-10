@@ -61,7 +61,7 @@ export function MediaStrip({ msg, locked, accountId, fanId, isOutgoing, eagerMed
         {visible.map(([m, i]) => {
           const isVideo = isVideoMedia(m);
           const rawThumb = thumbUrl(m);
-          const thumb = proxyImage(rawThumb, accountId);
+          const thumb = proxyImage(rawThumb, accountId, null, 480);
           const clip = isVideo ? clipUrl(m) : null;
           const fullRaw = clip || m.files?.source?.url || rawThumb;
           const full = proxyImage(fullRaw, accountId);

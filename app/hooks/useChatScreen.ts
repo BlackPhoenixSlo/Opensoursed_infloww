@@ -41,7 +41,7 @@ export function buildChatScreen(qc: QueryClient, accountId: string, principal: s
 function prefetchScreen(screen: Screen, accountId: string): void {
   void prefetchScreenBundle(screen).then((b) => {
     const thumbs = (b as { thumbs?: unknown } | null)?.thumbs;
-    if (Array.isArray(thumbs)) for (const u of thumbs) if (typeof u === "string") preloadImg(proxyImage(u, accountId));
+    if (Array.isArray(thumbs)) for (const u of thumbs) if (typeof u === "string") preloadImg(proxyImage(u, accountId, null, 480));
   });
 }
 

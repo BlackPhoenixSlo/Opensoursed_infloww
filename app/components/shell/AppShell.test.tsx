@@ -46,13 +46,13 @@ beforeEach(() => {
 const toggle = () => screen.getByRole("button", { name: "Toggle sidebar", hidden: true });
 
 describe("AppShell drawer below lg", () => {
-  it("opens from the top bar toggle and closes on Escape", () => {
+  it("opens from the top bar toggle and closes on Escape", async () => {
     render(<AppShell>page</AppShell>);
     expect(toggle()).toHaveAttribute("aria-expanded", "false");
     expect(toggle()).toHaveAttribute("aria-controls", "app-sidebar-drawer");
 
     fireEvent.click(toggle());
-    const dialog = screen.getByRole("dialog", { name: "Menu" });
+    const dialog = await screen.findByRole("dialog", { name: "Menu" });
     expect(dialog).toHaveAttribute("id", "app-sidebar-drawer");
     expect(toggle()).toHaveAttribute("aria-expanded", "true");
 
@@ -77,7 +77,7 @@ describe("AppShell drawer below lg", () => {
       fireEvent.touchEnd(el, { touches: [], changedTouches: [pt(x1)] });
     };
     fireEvent.click(toggle());
-    const dialog = screen.getByRole("dialog", { name: "Menu" });
+    const dialog = await screen.findByRole("dialog", { name: "Menu" });
     swipe(dialog, 100, 250);
     await settled();
     expect(screen.getByRole("dialog", { name: "Menu" })).toBeInTheDocument();
@@ -93,7 +93,7 @@ describe("AppShell drawer below lg", () => {
     width.mockRestore();
   });
 
-  it("opens on a swipe right from mid-screen; not from the OS edge zone, a scroll, a field, or over a dialog", () => {
+  it("opens on a swipe right from mid-screen; not from the OS edge zone, a scroll, a field, or over a dialog", async () => {
     render(<AppShell><input aria-label="field" /></AppShell>);
     const swipe = (el: Element, x0: number, x1: number, y1 = 300) => {
       fireEvent.touchStart(el, { touches: [{ clientX: x0, clientY: 300 }], changedTouches: [{ clientX: x0, clientY: 300 }] });
@@ -112,14 +112,14 @@ describe("AppShell drawer below lg", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
 
     swipe(page, 150, 300);
-    expect(screen.getByRole("dialog", { name: "Menu" })).toBeInTheDocument();
+    expect(await screen.findByRole("dialog", { name: "Menu" })).toBeInTheDocument();
     expect(toggle()).toHaveAttribute("aria-expanded", "true");
   });
 
-  it("closes when the route changes", () => {
+  it("closes when the route changes", async () => {
     const { rerender } = render(<AppShell>page</AppShell>);
     fireEvent.click(toggle());
-    expect(screen.getByRole("dialog", { name: "Menu" })).toBeInTheDocument();
+    expect(await screen.findByRole("dialog", { name: "Menu" })).toBeInTheDocument();
 
     pathname = "/analytics/fan-reports";
     act(() => rerender(<AppShell>page</AppShell>));
@@ -261,11 +261,11 @@ describe("AppShell on Messages Pro: a window of its own (ADR-0002)", () => {
       expect(container.querySelector("[data-boot-skeleton]")).toHaveAttribute("data-boot-skeleton", "page");
     });
 
-    it("the Messages Pro row navigates in place and offers no extra window", () => {
+    it("the Messages Pro row navigates in place and offers no extra window", async () => {
       const open = vi.spyOn(window, "open").mockReturnValue(null);
       render(<AppShell>page</AppShell>);
       fireEvent.click(toggle());
-      const drawer = document.getElementById("app-sidebar-drawer") as HTMLElement;
+      const drawer = await screen.findByRole("dialog", { name: "Menu" });
       const row = [...drawer.querySelectorAll("a")].find((a) => a.textContent === "Messages Pro")!;
       expect(fireEvent.click(row)).toBe(true);
       expect(open).not.toHaveBeenCalled();
@@ -440,12 +440,12 @@ describe("AppShell on OF Manager from lg up: Infloww's icon rail", () => {
     }
   });
 
-  it("below lg OF Manager keeps the full sidebar in the drawer", () => {
+  it("below lg OF Manager keeps the full sidebar in the drawer", async () => {
     pathname = "/of-manager/home";
     render(<AppShell>page</AppShell>);
     expect(toggle()).not.toBeDisabled();
     fireEvent.click(toggle());
-    const dialog = screen.getByRole("dialog", { name: "Menu" });
+    const dialog = await screen.findByRole("dialog", { name: "Menu" });
     expect(dialog.querySelector(".w-\\[60px\\]")).toBeNull();
     expect(dialog).toHaveTextContent("Dashboard");
   });

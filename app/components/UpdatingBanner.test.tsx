@@ -12,7 +12,7 @@ describe("UpdatingBanner", () => {
     render(<UpdatingBanner />);
     expect(screen.queryByRole("status")).toBeNull();
     await act(async () => { relayUnreachable(); await new Promise((r) => setTimeout(r, 0)); });
-    expect(screen.getByRole("status").textContent).toContain("is updating — please wait about 5 minutes.");
+    expect(screen.getByRole("status").textContent).toContain("is updating — back shortly.");
     act(() => relayAnswered());
     expect(screen.queryByRole("status")).toBeNull();
   });

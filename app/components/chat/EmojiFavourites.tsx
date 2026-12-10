@@ -1,18 +1,16 @@
 "use client";
 
-
 import { useEffect, useId, useState } from "react";
 import { Settings } from "lucide-react";
 
-import {
-  FAVOURITES_EVENT, MAX_FAVOURITES, hasSavedFavourites, loadFavourites, saveFavourites,
-} from "@/lib/emojiFavourites";
-import { cn } from "@/lib/utils";
+import { FAVOURITES_EVENT, hasSavedFavourites, loadFavourites } from "@/lib/emojiFavourites";
+import { lazyModule, useLazyModule } from "@/lib/lazyModule";
 import { MP } from "@/lib/messagesPro";
-import { POP_HEAD, POP_PRIMARY, POP_ROW, POP_START, ROW_ICON, usePopover } from "./ComposerToolbar";
-import { EMOJI_LIST, QUICK_EMOJIS } from "./EmojiBar";
+import { cn } from "@/lib/utils";
+import { ROW_ICON, usePopover } from "./ComposerToolbar";
+import { QUICK_EMOJIS } from "./quickEmojis";
 
-const GRID = [...new Set(EMOJI_LIST)];
+const favPopoverMod = lazyModule(() => import("./EmojiFavouritesPopover"));
 
 function loadQuickEmojis(): string[] {
   return hasSavedFavourites() ? loadFavourites() : [...QUICK_EMOJIS];
@@ -52,7 +50,8 @@ export function EmojiFavouritesButton({ disabled }: { disabled?: boolean }) {
   const { open, setOpen, rootRef } = usePopover();
   const id = useId();
   const [draft, setDraft] = useState<string[]>([]);
-  const full = draft.length >= MAX_FAVOURITES;
+  const popoverMod = useLazyModule(favPopoverMod, open);
+  const Popover = popoverMod?.default;
 
   function toggle(e: string) {
     setDraft((d) => (d.includes(e) ? d.filter((x) => x !== e) : [...d, e]));
@@ -75,60 +74,8 @@ export function EmojiFavouritesButton({ disabled }: { disabled?: boolean }) {
       >
         <Settings aria-hidden className={MP.ours.EmojiFavourites.gearIcon} />
       </button>
-      {open && (
-        <section
-          id={id}
-          aria-label="Emoji favourites"
-          className={cn(POP_START, "flex flex-col overflow-hidden")}
-        >
-          <div className={cn(POP_HEAD, "flex justify-between")}>
-            <span>Emoji favourites</span>
-            <span className="tabular-nums">{draft.length}/{MAX_FAVOURITES}</span>
-          </div>
-          <div
-            role="group"
-            aria-label="Emojis"
-            className={cn(MP.ours.EmojiFavourites.grid, "grid grid-cols-8 min-h-0 overflow-y-auto")}
-          >
-            {GRID.map((e) => {
-              const picked = draft.includes(e);
-              return (
-                <button
-                  key={e}
-                  type="button"
-                  onClick={() => toggle(e)}
-                  disabled={full && !picked}
-                  aria-pressed={picked}
-                  className={cn(
-                    "w-7 h-7 grid place-items-center rounded-md text-base disabled:opacity-30",
-                    picked ? "bg-accent/15 ring-1 ring-accent/35" : "hover:bg-bg-elev-1",
-                  )}
-                >
-                  {e}
-                </button>
-              );
-            })}
-          </div>
-          <div className={cn(POP_ROW, "justify-end")}>
-            <button
-              type="button"
-              onClick={() => setOpen(false)}
-              className={cn(MP.ours.EmojiFavourites.cancel, "text-fg-dim hover:text-fg hover:bg-bg-elev-1")}
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                saveFavourites(draft);
-                setOpen(false);
-              }}
-              className={cn(POP_PRIMARY, "disabled:bg-[var(--inf-idle-fill,var(--color-bg-elev-2))]")}
-            >
-              Save
-            </button>
-          </div>
-        </section>
+      {open && Popover && (
+        <Popover id={id} draft={draft} onToggle={toggle} onClose={() => setOpen(false)} />
       )}
     </div>
   );

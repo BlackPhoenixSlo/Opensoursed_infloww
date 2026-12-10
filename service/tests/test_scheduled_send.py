@@ -19,7 +19,7 @@ assert scheduled_send is not None
 
 # `_use_fake` never restores _make_client; the Fansly case needs the genuine one, not the previous case's fake.
 _REAL_MAKE_CLIENT = ax._make_client
-ax.of_write_paced.__kwdefaults__["min_gap_s"] = 0.0
+_harness.unpace_of_writes(ax.of_write_paced)
 
 OWN_ID = "555"
 EMP_ID = 42

@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import random
 import re
+from collections.abc import Iterable
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -15,7 +16,7 @@ from jsonsafe import load_dict
 
 from . import pic_rating, wcfi_decide, wcfi_offers, wcfi_rate, wcfi_settings
 from ._inbound import TURN_NEUTRAL_KINDS
-from .fan_state import fan_state
+from .fan_state import fan_state, put_fan_state
 
 if TYPE_CHECKING:
     from .welcome_chatter_for_info import _Turn
@@ -333,9 +334,19 @@ async def assign(t: _Turn, anchor: str) -> str:
     return anchor
 
 
-async def delivered(t: _Turn) -> None:
-    await wcfi_rate.save(t, {"sent_at": pic_rating.now_iso(), "msg_ids": sorted(str(m) for m in t.sent_ids), "lines": None},
+async def delivered(t: _Turn, ids: Iterable | None = None) -> None:
+    ids = t.sent_ids if ids is None else ids
+    await wcfi_rate.save(t, {"sent_at": pic_rating.now_iso(), "msg_ids": sorted(str(m) for m in ids), "lines": None},
                          STATE_KEY)
+
+
+def delivered_ids(f: Fan | None) -> list:
+    st = state_of(f)
+    return [i for i in st.get("msg_ids") or () if str(i).isdigit()] if st.get("arm") == NORMAL and st.get("sent_at") else []
+
+
+def undeliver(f: Fan) -> None:
+    put_fan_state(f, STATE_KEY, {**state_of(f), "sent_at": None, "msg_ids": None})
 
 
 def face_reask_line(t: _Turn) -> str | None:

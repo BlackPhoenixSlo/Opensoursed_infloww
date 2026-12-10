@@ -222,9 +222,9 @@ describe("FreeTrial expired", () => {
     expect(screen.queryByRole("button", { name: "Buy now" })).toBeNull();
   });
 
-  it("in a browser: the dialog with Buy now", () => {
+  it("in a browser: the dialog with Buy now", async () => {
     renderWithProviders(<FreeTrialExpiredModal />);
-    expect(screen.getByRole("dialog", { name: "Free trial exceeded" })).toBeInTheDocument();
+    expect(await screen.findByRole("dialog", { name: "Free trial exceeded" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Buy now" })).toBeInTheDocument();
   });
 });

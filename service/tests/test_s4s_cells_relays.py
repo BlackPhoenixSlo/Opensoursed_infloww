@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import _harness
 
-import atexit  # noqa: E402
 import contextlib  # noqa: E402
 import json  # noqa: E402
 import sqlite3  # noqa: E402
@@ -14,7 +13,7 @@ from pathlib import Path  # noqa: E402
 from s4s_cells import IDLE_TICK_S, TICK_S, next_sleep  # noqa: E402
 
 DRILL_TICK_S = 0.5
-from test_cell_notices_relays import KEYS, NOVA_A, NOVA_B, Fleet, _ask, _cookie, _log, _q, _save, _wait  # noqa: E402
+from test_cell_notices_relays import KEYS, NOVA_A, NOVA_B, Fleet, _ask, _cookie, _log, _q, _save, _wait, shared_fleet  # noqa: E402
 
 NOVA_C = "900539700124344322"
 CELL = {NOVA_A: "s02", NOVA_B: "s03", NOVA_C: "s02"}
@@ -31,11 +30,10 @@ class S4SFleet(Fleet):
         self.initial_placement = self.placement.read_text()
         for sid in ("s02", "s03"):
             self.extra[sid]["OI_ACCOUNTS"] = ",".join(f"onlyfans:{a}" for a, c in CELL.items() if c == sid)
-        self.cut: dict[str, str] = {}
 
     def _env(self, sid: str) -> dict:
         return {**super()._env(sid), "DRILL_POSTS": str(self.root / sid / "posts.jsonl"),
-                "DRILL_CUT": self.cut.get(sid, ""), "DRILL_S4S_TICK_S": str(DRILL_TICK_S)}
+                "DRILL_S4S_TICK_S": str(DRILL_TICK_S)}
 
     def posts(self, sid: str) -> list[dict]:
         p = self.root / sid / "posts.jsonl"
@@ -43,10 +41,9 @@ class S4SFleet(Fleet):
 
 
 @contextlib.contextmanager
-def _fleet(*sids: str, cut: dict | None = None, cells: bool = True):
+def _fleet(*sids: str, cells: bool = True):
     with tempfile.TemporaryDirectory() as t:
         f = S4SFleet(Path(t), cells)
-        f.cut = cut or {}
         try:
             f.start(*sids)
             yield f
@@ -58,23 +55,11 @@ _S4S_TABLES = (
     "s4s_schedule", "s4s_requests", "s4s_media", "s4s_posts", "s4s_profiles",
     "s4s_blocks", "scheduled_jobs", "posts", "send_ops", "automation_runs", "actions",
 )
-_SHARED_TMP: tempfile.TemporaryDirectory | None = None
-_SHARED_FLEET: S4SFleet | None = None
-
-
-def _cleanup_shared() -> None:
-    global _SHARED_FLEET, _SHARED_TMP
-    if _SHARED_FLEET is not None:
-        _SHARED_FLEET.stop_all()
-        _SHARED_FLEET = None
-    if _SHARED_TMP is not None:
-        _SHARED_TMP.cleanup()
-        _SHARED_TMP = None
 
 
 def _reset_s4s(f: S4SFleet) -> None:
-    f.extra["s01"].pop("S4S_LIVE_POSTING", None)
-    f.cut.clear()
+    if f.extra["s01"].pop("S4S_LIVE_POSTING", None) is not None:
+        f.stop("s01")
     f.ensure_running("s01", "s02", "s03")
     for sid in ("s02", "s03"):
         st, _h, raw = _ask(f.port[sid], "GET", "/_drive/pause")
@@ -95,17 +80,9 @@ def _reset_s4s(f: S4SFleet) -> None:
         assert st == 200, (sid, st, raw[:300])
 
 
-@contextlib.contextmanager
 def _shared_fleet():
-    global _SHARED_TMP, _SHARED_FLEET
-    if _SHARED_FLEET is None:
-        _SHARED_TMP = tempfile.TemporaryDirectory()
-        atexit.register(_cleanup_shared)
-        _SHARED_FLEET = S4SFleet(Path(_SHARED_TMP.name), True)
-        _SHARED_FLEET.start("s01", "s02", "s03")
-    f = _SHARED_FLEET
-    _reset_s4s(f)
-    yield f
+    return shared_fleet(S4SFleet, ("s01", "s02", "s03"), _reset_s4s, _S4S_TABLES, frozenset({
+        "accounts", "users", "user_accounts", "user_settings", "employees"}))
 
 
 def _call(port: int, method: str, path: str, who: dict, body: dict | None = None, want: int = 200) -> dict:

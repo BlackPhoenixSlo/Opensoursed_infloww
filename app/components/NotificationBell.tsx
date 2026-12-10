@@ -713,7 +713,7 @@ export function Row({
   size?: NotifSize;
 }) {
   const user = n.user || n.fromUser || {};
-  const avatar = proxyImage(user.avatar ?? null, accountId);
+  const avatar = proxyImage(user.avatar ?? null, accountId, null, 120);
   const text = renderText(n.text || n.description || "", n.replacePairs, "");
   const href = notificationHref(accountId, user);
   const page = size === "page";

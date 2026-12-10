@@ -4,6 +4,7 @@ import _harness
 
 import atexit  # noqa: E402
 import contextlib  # noqa: E402
+import dataclasses  # noqa: E402
 import hashlib  # noqa: E402
 import json  # noqa: E402
 import os  # noqa: E402
@@ -226,18 +227,83 @@ def _log(f: Fleet, sid: str) -> str:
     return data[f.log_pos.get(sid, 0):].decode(errors="replace")
 
 
-_SHARED_TMP: tempfile.TemporaryDirectory | None = None
-_SHARED_FLEET: Fleet | None = None
+@dataclasses.dataclass
+class _Shared:
+    tmp: tempfile.TemporaryDirectory
+    fleet: Fleet
+    base: dict | None = None
+    setup_base: dict | None = None
+
+
+_SHARED: dict[type, _Shared] = {}
 
 
 def _cleanup_shared() -> None:
-    global _SHARED_FLEET, _SHARED_TMP
-    if _SHARED_FLEET is not None:
-        _SHARED_FLEET.stop_all()
-        _SHARED_FLEET = None
-    if _SHARED_TMP is not None:
-        _SHARED_TMP.cleanup()
-        _SHARED_TMP = None
+    while _SHARED:
+        _cls, s = _SHARED.popitem()
+        s.fleet.stop_all()
+        s.tmp.cleanup()
+
+
+def _fleet_state(f: Fleet, sids: tuple[str, ...]) -> dict:
+    out = {}
+    for sid in sids:
+        with contextlib.closing(sqlite3.connect(f.db[sid], timeout=30)) as c:
+            names = [r[0] for r in c.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")]
+            out[sid] = {n: c.execute(f'SELECT COUNT(*) FROM "{n}" WHERE {_COUNTED.get(n, "1")}').fetchone()[0]
+                        for n in names}
+        out[sid]["<files>"] = sorted(p.name for p in (f.root / sid).iterdir()
+                                     if not p.name.endswith(("-wal", "-shm", "-journal")))
+    return out
+
+
+_LOG_TABLES = frozenset({"actions", "relay_events", "request_failures", "employee_activity_reports"})
+_SYNC_TABLES = frozenset({"agency_copy_sections", "activity_snapshot_cells"})
+_COUNTED = {"actions": "action NOT LIKE 'POST /fleet/%'"}
+
+
+def _settled(f: Fleet, sids: tuple[str, ...]) -> dict:
+    last, same, deadline = _fleet_state(f, sids), 0, time.monotonic() + 60
+    while same < 2 and time.monotonic() < deadline:
+        time.sleep(1)
+        now = _fleet_state(f, sids)
+        same = same + 1 if now == last else 0
+        last = now
+    assert same >= 2, f"shared fleet never settled in 60s: {last}"
+    return last
+
+
+def _drift(base: dict, now: dict, tables) -> dict:
+    return {sid: {k: (base[sid].get(k), now[sid].get(k)) for k in tables(now[sid])
+                  if base[sid].get(k) != now[sid].get(k)} for sid in now}
+
+
+@contextlib.contextmanager
+def shared_fleet(cls: type, sids: tuple[str, ...], reset, cleared: tuple[str, ...] = (),
+                 carries: frozenset[str] = frozenset()):
+    if cls not in _SHARED:
+        if not _SHARED:
+            atexit.register(_cleanup_shared)
+        tmp = tempfile.TemporaryDirectory()
+        _SHARED[cls] = _Shared(tmp, cls(Path(tmp.name), True))
+        _SHARED[cls].fleet.start(*sids)
+    s = _SHARED[cls]
+    f = s.fleet
+    reset(f)
+    now = _fleet_state(f, sids) if s.base is not None else _settled(f, sids)
+    skip = (_LOG_TABLES | _SYNC_TABLES) - set(cleared)
+    if s.base is None:
+        s.base = now
+    else:
+        drift = _drift(s.base, now, lambda t: [k for k in t if k not in skip | carries])
+        assert not any(drift.values()), f"shared fleet reset left state behind: {drift}"
+    if f.owner is not None:
+        if s.setup_base is None:
+            s.setup_base = now
+        drift = _drift(s.setup_base, now, lambda t: [k for k in t if k in carries and k not in skip])
+        assert not any(drift.values()), f"shared fleet setup tables drifted: {drift}"
+    yield f
 
 
 def _ensure_owner(f: Fleet) -> tuple[str, dict]:
@@ -257,15 +323,7 @@ def _ensure_owner(f: Fleet) -> tuple[str, dict]:
     return f.owner
 
 
-@contextlib.contextmanager
-def _shared_fleet():
-    global _SHARED_TMP, _SHARED_FLEET
-    if _SHARED_FLEET is None:
-        _SHARED_TMP = tempfile.TemporaryDirectory()
-        atexit.register(_cleanup_shared)
-        _SHARED_FLEET = Fleet(Path(_SHARED_TMP.name), True)
-        _SHARED_FLEET.start("s01", "s02", "s03")
-    f = _SHARED_FLEET
+def _reset_notices(f: Fleet) -> None:
     f.ensure_running("s01", "s02", "s03")
     for sid in ("s02", "s03"):
         _drive(f.port[sid], "pause", "0")
@@ -278,7 +336,10 @@ def _shared_fleet():
     f.mark_logs()
     for sid in ("s02", "s03"):
         _drive(f.port[sid], "resume", "0")
-    yield f
+
+
+def _shared_fleet():
+    return shared_fleet(Fleet, ("s01", "s02", "s03"), _reset_notices)
 
 
 def _save(name: str, doc: object) -> None:

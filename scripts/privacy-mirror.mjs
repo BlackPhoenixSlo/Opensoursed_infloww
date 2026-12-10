@@ -23,11 +23,10 @@ const BLANK_PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const MANAGER = "/privacy-manager";
 class MirrorFail extends Error {}
-let _fail = (msg) => {
+const fail = (msg) => {
   console.error(`privacy-mirror: ${msg}`);
-  process.exit(1);
+  throw new MirrorFail(msg);
 };
-const fail = (msg) => _fail(msg);
 
 let CHECK = false;
 let CAPTURE = "";
@@ -672,14 +671,9 @@ export function runCli(argv = process.argv.slice(2), env = process.env) {
   const err = [];
   const prevLog = console.log;
   const prevErr = console.error;
-  const prevFail = _fail;
   let status = 0;
   console.log = (...a) => out.push(a.map(String).join(" "));
   console.error = (...a) => err.push(a.map(String).join(" "));
-  _fail = (msg) => {
-    err.push(`privacy-mirror: ${msg}`);
-    throw new MirrorFail(msg);
-  };
   try {
     withParsedCleanup(() => {
       configure(argv);
@@ -696,7 +690,6 @@ export function runCli(argv = process.argv.slice(2), env = process.env) {
   } finally {
     console.log = prevLog;
     console.error = prevErr;
-    _fail = prevFail;
   }
   return { status, stdout: out.length ? `${out.join("\n")}\n` : "", stderr: err.length ? `${err.join("\n")}\n` : "" };
 }

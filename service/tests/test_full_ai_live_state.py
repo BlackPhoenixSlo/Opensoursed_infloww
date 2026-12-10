@@ -318,12 +318,18 @@ async def case_draining_before_the_reserve():
     await dm(aid, fan, mid)
     pl = {**payload(fan, mid, rid), "tries": 1}
     job_id = await ax.enqueue_job(aid, KIND, payload=pl, run_at=datetime.utcnow() - timedelta(seconds=1))
-    ax._draining = True
+    real = ax.begin_send
+
+    def drain_at_claim():
+        ax.stop_claiming(final=False)
+        return real()
+    ax.begin_send = drain_at_claim
     try:
         with world() as w:
             res = await ax.run_once(aid, KIND)
     finally:
-        ax._draining = False
+        ax.begin_send = real
+        ax._draining, ax._drain_t0 = False, None
     assert (res["status"], res["skipped"], res["job_id"]) == ("ok", "draining", job_id), res
     assert (w.of.calls, w.turns, w.released) == (0, 1, 1), (w.of.calls, w.turns, w.released)
     assert await live_rows(aid) == [] and await out_rows(aid, fan) == [] and await leases(aid) == []

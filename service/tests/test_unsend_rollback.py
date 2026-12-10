@@ -307,4 +307,49 @@ async def case_welcome_record_merges_fresh_state_and_skips_gif():
     assert fan_state(db, _openers.STATE_KEY)["used"] == ["q1"], db.custom_fields
 
 
+async def case_welcome_normal_delivery_with_gif_rolls_back_on_text_unsend():
+    from automations import welcome_chatter_for_info as wc
+    from automations.wcfi_settings import DEFAULTS
+    aid, fid = "ur_w_gif", 812
+    arm = {"arm": wcfi_bot.NORMAL, "at": "x", "anchor": "1"}
+    async with get_session() as s:
+        s.add(Account(id=aid))
+        f = Fan(account_id=aid, fan_id=fid)
+        put_fan_state(f, wcfi_bot.STATE_KEY, arm)
+        s.add(f)
+        for mid, body in ((121, "heyy"), (122, "")):
+            s.add(Message(account_id=aid, fan_id=fid, message_id=mid, direction="out", body=body, created_at=_GEN))
+
+    async def _no_refresh(*a, **k):
+        return False
+    mem = Fan(account_id=aid, fan_id=fid)
+    put_fan_state(mem, wcfi_bot.STATE_KEY, arm)
+    keep, wc._maybe_refresh_profile = wc._maybe_refresh_profile, _no_refresh
+    t = SimpleNamespace(cfg=SimpleNamespace(account_id=aid, settings=DEFAULTS), c=SimpleNamespace(fan_id=fid, fan_msg_n=0),
+                        f=mem, profile=None, now=NOW(), sent_ids={121, 122}, gif_ids={122},
+                        out=SimpleNamespace(replies_sent=0))
+    try:
+        await wc._turn_bookkeep(t, [0], [], set(), None, planned=["x"])
+    finally:
+        wc._maybe_refresh_profile = keep
+    async with get_session() as s:
+        await s.execute(update(Message).where(Message.account_id == aid, Message.message_id == 121)
+                        .values(is_unsent=True))
+        f = await s.get(Fan, (aid, fid))
+    assert not wcfi_bot.pending(f), wcfi_bot.state_of(f)
+    await wcfi_unsend.heal_fans(aid, {fid: f})
+    assert wcfi_bot.pending(f), wcfi_bot.state_of(f)
+    async with get_session() as s:
+        assert wcfi_bot.pending(await s.get(Fan, (aid, fid)))
+
+
+async def case_welcome_undeliver_clears_only_the_delivery():
+    f = Fan(account_id="ur_w_und", fan_id=813)
+    put_fan_state(f, wcfi_bot.STATE_KEY, {"arm": wcfi_bot.NORMAL, "sent_at": "x", "msg_ids": ["5"], "done_at": "y",
+                                          "photo_verdicts": ["ok"]})
+    wcfi_bot.undeliver(f)
+    st = wcfi_bot.state_of(f)
+    assert (st["sent_at"], st["msg_ids"], st["done_at"], st["photo_verdicts"]) == (None, None, "y", ["ok"]), st
+
+
 _harness.run()

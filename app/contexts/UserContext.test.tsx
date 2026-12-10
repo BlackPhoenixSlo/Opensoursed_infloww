@@ -294,6 +294,21 @@ describe("UserContext boot against an unreachable relay", () => {
     expect(takeInline("/admin/settings/applied")).not.toBeNull();
   });
 
+  it("a same-user focus revalidation keeps unused inline answers", async () => {
+    localStorage.clear();
+    seedInline({
+      "/auth/me": Promise.resolve({ status: 200, body: JSON.stringify(ALICE) }),
+      "/admin/settings/applied": Promise.resolve({ status: 200, body: "{}" }),
+    });
+    fetchMock.mockResolvedValue(jsonRes(ALICE));
+    renderProvider();
+    expect(await screen.findByText("alice")).toBeInTheDocument();
+    act(() => { window.dispatchEvent(new Event("focus")); });
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    await act(async () => { await Promise.resolve(); });
+    expect(takeInline("/admin/settings/applied")).not.toBeNull();
+  });
+
   it("a boot whose /auth/me comes from the network drops unused inline answers", async () => {
     localStorage.clear();
     seedInline({ "/admin/settings/applied": Promise.resolve({ status: 200, body: "{}" }) });

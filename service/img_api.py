@@ -20,6 +20,7 @@ import admission
 import cdn_resign
 import fanvue_backend
 import img_clip
+import img_wire
 import privacy_backend
 from of_client import DEFAULT_TIMEOUT_S, IMPERSONATE, OF_CDN_SUFFIXES
 from relay_host import get_request_client as _get_client
@@ -186,37 +187,50 @@ def _img_cache_evict_once() -> int:
     _pin_prune_expired()
     with _pin_lock:
         protected = set(_pinned_keys)
-    kept: list[tuple[float, int, Path]] = []
+    kept: list[tuple[float, int, list[Path], bool]] = []
     try:
         for sub in _IMG_CACHE_DIR.iterdir():
             if not sub.is_dir():
                 continue
+            groups: dict[str, list[tuple[Path, os.stat_result]]] = {}
             for f in sub.iterdir():
+                if ".tmp." in f.name:
+                    continue
+                key = f.name.split(".", 1)[0]
+                if key in protected:
+                    continue
                 try:
-                    if f.stem in protected:
-                        continue
                     st = f.stat()
-                    if st.st_mtime < cutoff:
-                        f.unlink()
-                        if f.suffix == ".bin":
-                            removed += 1
-                    elif f.suffix == ".bin":
-                        kept.append((st.st_mtime, st.st_size, f))
                 except OSError:
                     continue
+                if st.st_mtime < cutoff:
+                    try:
+                        f.unlink()
+                    except OSError:
+                        continue
+                    if f.suffix == ".bin":
+                        removed += 1
+                    continue
+                groups.setdefault(key, []).append((f, st))
+            for items in groups.values():
+                bin_mtimes = [st.st_mtime for f, st in items if f.suffix == ".bin"]
+                mtime = bin_mtimes[0] if bin_mtimes else min(st.st_mtime for _, st in items)
+                group_size = sum(st.st_size for _, st in items)
+                kept.append((mtime, group_size, [f for f, _ in items], bool(bin_mtimes)))
     except OSError:
         return removed
-    total = sum(size for _, size, _ in kept)
-    for _, size, f in sorted(kept):
+    total = sum(size for _, size, _, _ in kept)
+    for _, size, files, has_bin in sorted(kept, key=lambda x: x[0]):
         if total <= _IMG_CACHE_BUDGET_BYTES:
             break
-        for p in (f, f.with_suffix(".ct")):
+        for p in files:
             try:
                 p.unlink()
             except OSError:
                 pass
         total -= size
-        removed += 1
+        if has_bin:
+            removed += 1
     return removed
 
 
@@ -414,6 +428,9 @@ async def proxy_image(
         raise HTTPException(status_code=400, detail="host not allowed")
 
     range_hdr = request.headers.get("range") or request.headers.get("Range")
+    want_webp = not range_hdr and img_wire.is_enabled() and img_wire.accepts_webp(request.headers.get("accept"))
+    qp = getattr(request, "query_params", None)
+    width = img_wire.parse_width_param(qp.get("w") if qp else None) if not range_hdr else None
 
     direct = bool(_DIRECT_CDN_HOST.fullmatch(host))
     account = None if direct else await run_in_threadpool(_gate_request_account, request)
@@ -428,7 +445,7 @@ async def proxy_image(
             scope = f"{client.account_id}?{parsed.query}"
 
     global _img_cache_hits, _img_cache_misses
-    cached = await run_in_threadpool(_serve_if_cached, u, "HIT", account, scope)
+    cached = await run_in_threadpool(_serve_if_cached, u, "HIT", account, scope, want_webp, width)
     if cached is not None:
         _img_cache_hits += 1
         return cached
@@ -463,14 +480,15 @@ async def proxy_image(
         )
 
     # The slot is held by this frame until the StreamingResponse; a leaked slot drains the lane to zero and rejects forever, and the unwind closes the upstream response (an unclosed 403 holds its socket).
+    slot = _SlotOnce(held)
     r = None
     try:
         # Re-read inside the slot: a herd of tiles on one media all miss and queue, and would each pay an OF round-trip for bytes the first waiter wrote.
-        cached = await run_in_threadpool(_serve_if_cached, u, "COLLAPSED", account, scope)
+        cached = await run_in_threadpool(_serve_if_cached, u, "COLLAPSED", account, scope, want_webp, width)
         if cached is not None:
             global _img_cache_collapsed
             _img_cache_collapsed += 1
-            held.exit()
+            slot.exit()
             return cached
         try:
             def get(url: str) -> Any:
@@ -495,17 +513,29 @@ async def proxy_image(
                 if isinstance(client, fanvue_backend.Shim) and str(e.detail).startswith("upstream fetch failed"):
                     raise HTTPException(status_code=502, detail=fanvue_backend.UNREACHABLE) from e
                 raise
-            held.exit()
+            slot.exit()
             return resp
+        if not range_hdr and r.status_code == 200 and width is not None and want_webp and img_wire.is_transcodable(r.headers.get("Content-Type")):
+            try:
+                advertised = int(r.headers.get("Content-Length") or 0)
+            except ValueError:
+                advertised = 0
+            if 0 <= advertised <= img_wire.MAX_TRANSCODE_BYTES:
+                stale, r = r, None
+                return await run_in_threadpool(
+                    _buffer_or_stream_webp, stale, u, slot,
+                    account_id_hdr=request.headers.get("x-account-id") or "",
+                    account=account, scope=scope, width=width, advertised=advertised,
+                )
         return _stream_upstream(
-            r, u, held, range_hdr,
+            r, u, slot, range_hdr,
             account_id_hdr=request.headers.get("x-account-id") or "", account=account, scope=scope)
     except BaseException:
         try:
             # Default executor, NOT the anyio pool: a token-needing close while the slot is held is a deadlock cycle; closing a streamed response joins its thread, a cancelled frame cannot await.
-            asyncio.get_running_loop().run_in_executor(None, _close_then_exit, r, held)
+            asyncio.get_running_loop().run_in_executor(None, _close_then_exit, r, slot)
         except RuntimeError:
-            _close_then_exit(r, held)
+            _close_then_exit(r, slot)
         raise
 
 
@@ -519,7 +549,24 @@ def _cache_clip(r: Any, clip: img_clip.Clip, u: str, refetch: Callable[[], Any],
     return Response(data, media_type=ct, headers={"Cache-Control": _cache_control(scope), "X-Img-Cache": "MISS"})
 
 
-def _close_then_exit(r: Any, held: admission.Lane) -> None:
+class _SlotOnce:
+    def __init__(self, lane: admission.Lane) -> None:
+        self._lane = lane
+        self._lock = threading.Lock()
+        self._done = False
+
+    def exit(self) -> None:
+        with self._lock:
+            if self._done:
+                return
+            self._done = True
+        self._lane.exit()
+
+
+_BUFFER_WEBP_TIMEOUT_S = 60.0
+
+
+def _close_then_exit(r: Any, held: Any) -> None:
     try:
         if r is not None:
             r.close()
@@ -529,22 +576,127 @@ def _close_then_exit(r: Any, held: admission.Lane) -> None:
         held.exit()
 
 
-def _serve_if_cached(u: str, label: str, account: str | None, scope: str = "") -> FileResponse | None:
+def _write_variant(bin_p: Path, width: int | None, data: bytes) -> Path | None:
+    var_p = bin_p.with_suffix(img_wire.variant_suffix(width))
+    tmp_p = var_p.with_suffix(var_p.suffix + f".tmp.{os.getpid()}.{threading.get_ident()}")
+    try:
+        tmp_p.write_bytes(data)
+        os.replace(tmp_p, var_p)
+        return var_p
+    except OSError:
+        try:
+            tmp_p.unlink()
+        except OSError:
+            pass
+        return None
+
+
+def _serve_if_cached(
+    u: str, label: str, account: str | None, scope: str = "",
+    want_webp: bool = False, width: int | None = None,
+) -> Response | None:
     hit = _img_cache_lookup(u, account, scope)
-    return None if hit is None else _serve_cached(hit, u, label=label, scope=scope)
+    return None if hit is None else _serve_cached(hit, u, label=label, scope=scope, want_webp=want_webp, width=width)
 
 
-def _serve_cached(hit: tuple[Path, str], u: str, *, label: str, scope: str = "") -> FileResponse:
+def _serve_cached(
+    hit: tuple[Path, str], u: str, *, label: str, scope: str = "",
+    want_webp: bool = False, width: int | None = None,
+) -> Response:
     bin_p, ct_cached = hit
     _img_cache_touch(bin_p, bin_p.with_suffix(".ct"))
-    return FileResponse(
-        str(bin_p),
-        media_type=ct_cached,
-        headers={
-            "Cache-Control": _cache_control(scope),
-            "X-Img-Cache": label,
-        },
-    )
+    headers = {
+        "Cache-Control": _cache_control(scope),
+        "X-Img-Cache": label,
+    }
+    transcodable = width is not None and img_wire.is_transcodable(ct_cached)
+    if transcodable:
+        headers["Vary"] = "Accept"
+    if want_webp and transcodable:
+        var_p = bin_p.with_suffix(img_wire.variant_suffix(width))
+        if var_p.is_file():
+            if not img_wire.is_cache_marker_empty(var_p):
+                return FileResponse(str(var_p), media_type="image/webp", headers=headers)
+        else:
+            try:
+                raw = bin_p.read_bytes()
+            except OSError:
+                raw = b""
+            out, busy = img_wire.transcode_webp_bounded(raw, ct_cached, width=width) if raw else (None, False)
+            if out is not None:
+                written = _write_variant(bin_p, width, out[0])
+                if written is not None:
+                    return FileResponse(str(written), media_type="image/webp", headers=headers)
+                return Response(out[0], media_type="image/webp", headers=headers)
+            if not busy:
+                _write_variant(bin_p, width, b"")
+    return FileResponse(str(bin_p), media_type=ct_cached, headers=headers)
+
+
+def _buffer_or_stream_webp(
+    r: Any, u: str, held: Any, *,
+    account_id_hdr: str, account: str | None, scope: str = "",
+    width: int | None = None, advertised: int = 0,
+) -> Response:
+    ct = r.headers.get("Content-Type", "application/octet-stream")
+    out_headers = {"Cache-Control": _cache_control(scope), "Vary": "Accept", "X-Img-Cache": "MISS"}
+    if account_id_hdr:
+        try:
+            out_headers["X-Img-Hash"] = _img_hash_remember(account_id_hdr, u)
+        except Exception:
+            pass
+    started_mono = _time_mod.monotonic()
+    buf = bytearray()
+    overflow = False
+    timed_out = False
+    completed = False
+    handed_to_stream = False
+    it = r.iter_content(chunk_size=64 * 1024)
+    try:
+        for chunk in it:
+            if _time_mod.monotonic() - started_mono > _BUFFER_WEBP_TIMEOUT_S:
+                timed_out = True
+                break
+            if not chunk:
+                continue
+            buf.extend(chunk)
+            if len(buf) > img_wire.MAX_TRANSCODE_BYTES:
+                overflow = True
+                break
+        else:
+            completed = True
+        if overflow:
+            prefix = bytes(buf)
+            handed_to_stream = True
+            def _rest():
+                try:
+                    yield prefix
+                    for chunk in it:
+                        if chunk:
+                            yield chunk
+                finally:
+                    _close_then_exit(r, held)
+            return StreamingResponse(_rest(), media_type=ct, status_code=200, headers=out_headers)
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"upstream fetch failed: {e}") from e
+    finally:
+        if not handed_to_stream:
+            _close_then_exit(r, held)
+    if timed_out:
+        raise HTTPException(status_code=504, detail="upstream image fetch timed out")
+    if not completed or not buf or (advertised > 0 and len(buf) < advertised):
+        raise HTTPException(status_code=502, detail="upstream image fetch truncated")
+    raw = bytes(buf)
+    wrote = len(raw) <= _IMG_CACHE_MAX_BYTES and _img_cache_write(u, ct, raw, account, scope)
+    out, busy = img_wire.transcode_webp_bounded(raw, ct, width=width)
+    if wrote and (out is not None or not busy):
+        h = _img_cache_key(u, account, scope)
+        if h is not None:
+            bin_p, _ = _img_cache_paths(h)
+            _write_variant(bin_p, width, out[0] if out is not None else b"")
+    if out is not None:
+        return Response(out[0], media_type=out[1], headers=out_headers)
+    return Response(raw, media_type=ct, headers=out_headers)
 
 
 def _stream_upstream(r: Any, u: str, held: admission.Lane,

@@ -6,7 +6,7 @@ import type { UseQueryResult } from "@tanstack/react-query";
 
 import { useChatter } from "@/contexts/ChatterContext";
 import { useUser } from "@/contexts/UserContext";
-import ClockDialog from "@/components/shifts/ClockDialog";
+import LazyClockDialog from "@/components/shifts/LazyClockDialog";
 import { AccountAvatarPicture } from "@/components/ui/AccountAvatarPicture";
 import { EmptyState, IfButton, IfCard } from "@/components/ui/infloww";
 import { useWeekStart } from "@/lib/appliedSettings";
@@ -247,7 +247,7 @@ function ChatterMyShifts() {
   return (
     <MyShiftsFrame>
       {body}
-      {clock.picking && <ClockDialog onClose={clock.closePicker} />}
+      {clock.picking && <LazyClockDialog onClose={clock.closePicker} />}
     </MyShiftsFrame>
   );
 }

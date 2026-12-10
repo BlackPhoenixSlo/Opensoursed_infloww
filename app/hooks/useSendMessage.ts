@@ -1,7 +1,7 @@
 "use client";
 
 
-import { useCallback, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
 import { isGatewayDown, relay, RelayError, sendTransportOutcome, type OFMedia, type OFMessage, type SendMessageBody, type VaultMedia } from "@/lib/relay";
@@ -13,6 +13,11 @@ import { detailText, isPlatformLacks, namesLack, namesPlatform } from "@/lib/ref
 import { accountPlatform } from "@/lib/platformTable";
 import { cachedAccountRow, useRosterRef } from "@/hooks/useAccountRow";
 import { useEmployee } from "@/contexts/EmployeeContext";
+import { useOptionalUser } from "@/contexts/UserContext";
+import { useOptionalChatter } from "@/contexts/ChatterContext";
+import { adoptOutbox, discardQueued, isOutboxDeleted, isOutboxNotSent, savedOutbox, sendVia, setOutboxPrincipal, warmOutbox } from "@/lib/outboxFlusher";
+import type { StoredRow } from "@/lib/outboxStore";
+import { chatterLogin, principalOf } from "@/lib/outbox";
 import { uploadErrorText, uploadToVault, type PendingUpload } from "@/hooks/useComposerUploads";
 import { sendStash, type RetryOpts, type ScriptSendStep, type SendInput, type StashEntry } from "@/lib/sendStash";
 import { newOpId, sendKey, withRetainedOp, type RetainedOps } from "@/lib/opId";
@@ -42,6 +47,7 @@ let nextTempId = -1;
 
 let nextPlaceholderId = -1_000_000_000;
 const pendingPosts = new Map<string, Promise<void>>();
+const queuedTemps = new Set<number>();
 const POST_QUEUE_WAIT_MS = 65_000;
 
 const STEP_SENDING: SendFailure = { reason: "This script step is still sending" };
@@ -160,10 +166,20 @@ function hasMedia(entry: StashEntry): boolean {
 
 export function useSendMessage(opts: UseSendMessageOpts) {
   const { accountId, fanId, fromUserId, fromUserName, hookHandle, onStart, onSettled } = opts;
-  const { appendLocal, reconcileLocal, failLocal, dropLocal } = hookHandle;
+  const { appendLocal, reconcileLocal, failLocal, queueLocal, dropLocal } = hookHandle;
   const qc = useQueryClient();
   const { current: currentEmployee } = useEmployee();
   const employeeId = currentEmployee?.id ?? null;
+  const chatterCtx = useOptionalChatter();
+  const chatterId = chatterCtx?.chatter?.chatter_id ?? null;
+  const ownerId = useOptionalUser()?.user?.user_id ?? null;
+  const login = ownerId ?? (chatterId ? chatterLogin(chatterId) : null);
+  const chatterAccounts = useRef(chatterCtx?.accounts);
+  useEffect(() => { chatterAccounts.current = chatterCtx?.accounts; }, [chatterCtx?.accounts]);
+  const agencyOf = useCallback(
+    (acct: string) => ownerId ?? chatterAccounts.current?.find((a) => a.account_id === acct)?.owner_id ?? null,
+    [ownerId],
+  );
 
   const [inflight, setInflight] = useState(0);
   const roster = useRosterRef();
@@ -178,7 +194,7 @@ export function useSendMessage(opts: UseSendMessageOpts) {
   const doSend = useCallback(
     async (
       tempId: number, body: SendMessageBody, entry: StashEntry, capturedAccountId: string, capturedFanId: FanId,
-      perf: SendPerf,
+      perf: SendPerf, adopted?: Promise<OFMessage | { status: "reconciled" }>,
     ): Promise<SendFailure | null> => {
       setInflight((n) => n + 1);
       const key = JSON.stringify([capturedAccountId, String(capturedFanId)]);
@@ -195,10 +211,18 @@ export function useSendMessage(opts: UseSendMessageOpts) {
         }
         markSendPosting(perf);
         queueTimer = setTimeout(release, POST_QUEUE_WAIT_MS);
-        const server = await relay.post<OFMessage | { status: "reconciled" }>(
-          `/api/of/v2/chats/${capturedFanId}/messages`,
-          body,
-          { accountId: capturedAccountId, employeeId, opId: entry.opId },
+        if (adopted) release();
+        const server = adopted ? await adopted : await sendVia(
+          {
+            opId: entry.opId, accountId: capturedAccountId, fanId: String(capturedFanId), employeeId,
+            agency: agencyOf(capturedAccountId), body: JSON.stringify(body),
+          },
+          () => relay.post<OFMessage | { status: "reconciled" }>(
+            `/api/of/v2/chats/${capturedFanId}/messages`,
+            body,
+            { accountId: capturedAccountId, employeeId, opId: entry.opId },
+          ),
+          () => { queuedTemps.add(tempId); queueLocal(tempId); clearTimeout(queueTimer); release(); },
         );
         if (!server) throw new Error("Message send returned no receipt");
         if (!("id" in server)) {
@@ -221,7 +245,13 @@ export function useSendMessage(opts: UseSendMessageOpts) {
         sendPerfDelivered(perf);
         return null;
       } catch (err) {
-        const transport = sendTransportOutcome(err);
+        if (isOutboxDeleted(err)) {
+          dropLocal(tempId);
+          sendStash.discard(tempId);
+          sendPerfFailed(perf, "cancelled");
+          return { reason: "Send cancelled" };
+        }
+        const transport = isOutboxNotSent(err) ? null : sendTransportOutcome(err);
         const { outcome, status } = classifySendError(err, isGatewayDown(err, { includeBare500: true }));
         sendPerfFailed(perf, outcome, status);
         let failure: SendFailure;
@@ -250,11 +280,12 @@ export function useSendMessage(opts: UseSendMessageOpts) {
       } finally {
         clearTimeout(queueTimer);
         release();
+        queuedTemps.delete(tempId);
         if (pendingPosts.get(key) === tail) pendingPosts.delete(key);
         setInflight((n) => n - 1);
       }
     },
-    [dropLocal, failLocal, reconcileLocal, qc, employeeId, roster],
+    [dropLocal, failLocal, queueLocal, reconcileLocal, qc, employeeId, agencyOf, roster],
   );
 
   const optimisticMessage = useCallback(
@@ -275,6 +306,48 @@ export function useSendMessage(opts: UseSendMessageOpts) {
     }),
     [fromUserId, fromUserName],
   );
+
+  const adopt = useCallback(
+    (row: StoredRow, wait: Promise<OFMessage | { status: "reconciled" }>, capturedAccountId: string, capturedFanId: FanId) => {
+      const body = JSON.parse(row.request.body) as SendMessageBody;
+      const attached: VaultMedia[] = (body.media_files ?? []).map((m) => (typeof m === "number"
+        ? { id: m, type: "photo", files: null }
+        : { id: nextPlaceholderId--, type: "photo", files: null, _claim: m as VaultMedia["_claim"] }));
+      const input: SendInput = {
+        text: body.text, price: body.price, lockedText: body.locked_text, attached, previews: body.previews,
+        replyToMessageId: body.reply_to_message_id, taggedUsers: body.tagged_users, giphyId: body.giphy_id,
+        savedReplyId: body.saved_reply_id,
+      };
+      const tempId = nextTempId--;
+      const entry: StashEntry = { input, opId: row.opId, files: [] };
+      sendStash.set(tempId, entry);
+      queuedTemps.add(tempId);
+      appendLocal({ ...optimisticMessage(tempId, input, attached.map(vaultToOFMedia), false), createdAt: new Date(row.createdAt).toISOString() });
+      queueLocal(tempId);
+      const perf = startSendPerf(capturedAccountId, attached.length > 0 || !!body.giphy_id, true);
+      void doSend(tempId, body, entry, capturedAccountId, capturedFanId, perf, wait).then((failure) => {
+        if (failure?.uncertain) entry.uncertain = true;
+      });
+    },
+    [appendLocal, queueLocal, doSend, optimisticMessage],
+  );
+
+  useEffect(() => {
+    const principal = login ? principalOf(login, employeeId) : null;
+    setOutboxPrincipal(principal);
+    if (!principal || !accountId) return;
+    let live = true;
+    void (async () => {
+      if (fanId != null) {
+        for (const row of await savedOutbox(accountId, String(fanId))) {
+          const wait = live ? adoptOutbox<OFMessage | { status: "reconciled" }>(row.opId) : null;
+          if (wait) adopt(row, wait, accountId, fanId);
+        }
+      }
+      await warmOutbox(accountId);
+    })().catch(() => {});
+    return () => { live = false; };
+  }, [login, employeeId, accountId, fanId, adopt]);
 
   const sendAfterUploads = useCallback(
     async (
@@ -461,8 +534,14 @@ export function useSendMessage(opts: UseSendMessageOpts) {
 
   const cancelOptimistic = useCallback(
     (tempId: number) => {
-      dropLocal(tempId);
-      sendStash.discard(tempId);
+      const entry = sendStash.get(tempId);
+      const drop = () => { dropLocal(tempId); sendStash.discard(tempId); };
+      if (!entry || !queuedTemps.has(tempId)) {
+        if (entry) void discardQueued(entry.opId).catch(() => {});
+        drop();
+        return;
+      }
+      void discardQueued(entry.opId).then((deleted) => { if (deleted) drop(); }, () => {});
     },
     [dropLocal],
   );

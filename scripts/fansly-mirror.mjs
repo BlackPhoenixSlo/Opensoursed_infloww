@@ -28,11 +28,10 @@ const SECTIONS = ["home", "profile", "vault", "messages", "creator", "statistics
 const SECTION_INDEX = { statistics: "overview", settings: "account" };
 const BUILT_PATHS = new Set(["/fansly-manager/scheduled", "/fansly-manager/lists", "/fansly-manager/notifications", "/fansly-manager/earning-statistics"]);
 class MirrorFail extends Error {}
-let _fail = (msg) => {
+const fail = (msg) => {
   console.error(`fansly-mirror: ${msg}`);
-  process.exit(1);
+  throw new MirrorFail(msg);
 };
-const fail = (msg) => _fail(msg);
 
 let CHECK = false;
 let CAPTURE = "";
@@ -575,14 +574,9 @@ export function runCli(argv = process.argv.slice(2), env = process.env) {
   const err = [];
   const prevLog = console.log;
   const prevErr = console.error;
-  const prevFail = _fail;
   let status = 0;
   console.log = (...a) => out.push(a.map(String).join(" "));
   console.error = (...a) => err.push(a.map(String).join(" "));
-  _fail = (msg) => {
-    err.push(`fansly-mirror: ${msg}`);
-    throw new MirrorFail(msg);
-  };
   try {
     withParsedCleanup(() => {
       configure(argv);
@@ -599,7 +593,6 @@ export function runCli(argv = process.argv.slice(2), env = process.env) {
   } finally {
     console.log = prevLog;
     console.error = prevErr;
-    _fail = prevFail;
   }
   return { status, stdout: out.length ? `${out.join("\n")}\n` : "", stderr: err.length ? `${err.join("\n")}\n` : "" };
 }

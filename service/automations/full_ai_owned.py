@@ -10,7 +10,7 @@ from sqlalchemy import inspect, or_, select
 import ownership
 import tx_rollup
 from automations import send_marker_decide
-from automations.full_ai_settle import attempted
+from automations.full_ai_settle import OFFER_NULL, attempted
 from automations.full_ai_test import _loads, _media, _offers, open_offer_of, owned_of, sent_media_of
 from db.engine import get_session
 from db.models import AiDecision, Message, Transaction, VaultSend
@@ -30,9 +30,6 @@ class Sold(NamedTuple):
     gone: frozenset[int] = frozenset()
 
 
-_OFFER_COLS = ("offer_item_ref", "offer_price_cents", "offer_list_cents", "offer_media_json", "offer_message_id")
-
-
 def _offer_unsent(r, gone: frozenset[int]) -> bool:
     if not r.offer_item_ref or r.outcome == "bought":
         return False
@@ -48,8 +45,8 @@ def unsent_rolled_back(rows, gone: frozenset[int]) -> list:
     if not gone:
         return list(rows)
     cols = [a.key for a in inspect(AiDecision).column_attrs]
-    return [SimpleNamespace(**({c: getattr(r, c) for c in cols} | dict.fromkeys(_OFFER_COLS)
-                               | {"offer_item_ref": _original_stays_superseded(r.offer_item_ref)}))
+    return [SimpleNamespace(**({c: getattr(r, c) for c in cols} | OFFER_NULL
+                               | {"offer_message_id": None, "offer_item_ref": _original_stays_superseded(r.offer_item_ref)}))
             if _offer_unsent(r, gone) else r for r in rows]
 
 

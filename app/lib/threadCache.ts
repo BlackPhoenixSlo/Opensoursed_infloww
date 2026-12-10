@@ -73,6 +73,10 @@ export function failMsg(prev: OFMessage[], tempId: number, failure?: SendFailure
   );
 }
 
+export function queueMsg(prev: OFMessage[], tempId: number): OFMessage[] {
+  return prev.map((m) => (m._tempId === tempId ? { ...m, _queued: true } : m));
+}
+
 export function dropMsg(prev: OFMessage[], tempId: number): OFMessage[] {
   return prev.filter((m) => m._tempId !== tempId);
 }

@@ -36,7 +36,7 @@ export function ProRow({ n, accountId, accountLabel, onOpenFan }: {
   const canSend = useAccountCan(accountId, "send");
   const names = useOFUserNameMap();
   const user = n.user || n.fromUser || {};
-  const avatar = proxyImage(user.avatar ?? null, accountId);
+  const avatar = proxyImage(user.avatar ?? null, accountId, null, 120);
   const fanId: FanId | undefined = user.id;
   const name = fanName([fanId != null ? names.get(`${accountId}:${fanId}`) : undefined, user], fanId);
   const lists = listNames(user);

@@ -39,7 +39,7 @@ export function Row({
 }) {
   const { n, accountId, typeKey } = m;
   const user = n.user || n.fromUser || {};
-  const avatar = proxyImage(user.avatar ?? null, accountId);
+  const avatar = proxyImage(user.avatar ?? null, accountId, null, 120);
   const text = renderText(n.text || n.description || "", n.replacePairs);
   const amount = amountFrom(text);
   const kind = kindFrom(typeKey, text);

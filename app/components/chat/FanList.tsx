@@ -637,7 +637,7 @@ export function FanList({
       const cached = qc.getQueryData<OFUserName | null>(ofUserNameKey(aid, c.withUser.id));
       const raw = c.withUser.avatar || cached?.avatar || null;
       if (!raw) continue;
-      const url = proxyImage(raw, aid);
+      const url = proxyImage(raw, aid, null, 120);
       if (!url || preWarmedRef.current.has(url)) continue;
       preWarmedRef.current.add(url);
       const img = new Image();
@@ -737,6 +737,7 @@ export function FanList({
   const down = useDownAccounts();
   const { grey: greyIds, loading: loadingIds, lost: lostIds, cellDown: cellDownIds } =
     useMemo(() => splitWaits(grey, loading, accountById, down), [grey, loading, down, accountById]);
+  const cellDownSet = useMemo(() => new Set(cellDownIds), [cellDownIds]);
   const [greyCreators, loadingCreators] = useMemo(() => [greyIds, loadingIds].map((ids) => ids
     .map((id) => accountChips.get(id)?.name ?? id).sort()), [greyIds, loadingIds, accountChips]);
   const greyOwner = useVisibleWait(useMemo(() => hidden ? null : [...greyIds, ...loadingIds].sort(), [hidden, greyIds, loadingIds]), lostIds);
@@ -907,7 +908,7 @@ export function FanList({
               selectedRowRef={revealSelectedRow}
               picked={picks?.has(chatRowKey(c))}
               onTogglePick={picks ? togglePick : undefined}
-              stale={grey.has(accountId) || loading.has(accountId)}
+              stale={(grey.has(accountId) || loading.has(accountId)) && !cellDownSet.has(accountId)}
             />
           );
         })}

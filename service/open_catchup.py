@@ -20,6 +20,7 @@ READ_BUDGET_S = 30.0
 SOURCE = "open_catchup"
 
 _sleep = asyncio.sleep
+_clock = time.monotonic
 _tasks: dict[str, asyncio.Task] = {}
 _pending: dict[str, tuple[Any, datetime]] = {}
 
@@ -48,14 +49,35 @@ async def _anchor(account_id: str, opened_at: datetime) -> datetime | None:
             .order_by(Message.created_at.desc()).limit(1))).scalar_one_or_none()
 
 
-def _read(account_id: str, client: Any) -> list[dict]:
-    from chats_page import assemble_chats_page
-
-    with of_pacing.read_budget(READ_BUDGET_S), of_call_counter.caller(f"loop:{SOURCE}"):
-        page = of_pacing.absorb_429(
-            account_id, lambda: assemble_chats_page(client, limit=decide.ROWS, offset=0, order="recent"),
+def _read(account_id: str, client: Any, offset: int, budget: float) -> dict:
+    with of_pacing.read_budget(budget), of_call_counter.caller(f"loop:{SOURCE}"):
+        return of_pacing.absorb_429(
+            account_id, lambda: client.list_chats(limit=decide.ROWS, offset=offset, order="recent"),
             prio=of_pacing.BACKGROUND)
-    return page.rows
+
+
+async def _scan(aid: str, client: Any, anchor: datetime | None) -> list[dict]:
+    rows: dict[Any, dict] = {}
+    offset, end = 0, _clock() + READ_BUDGET_S
+    for n in range(decide.MAX_PAGES):
+        left = end - _clock()
+        if n and left <= 0:
+            break
+        try:
+            r = await asyncio.to_thread(_read, aid, client, offset, left)
+        except Exception:
+            if not n:
+                raise
+            log.info("open_catchup account=%s scan stopped at offset=%d", aid, offset, exc_info=True)
+            break
+        page = r.get("list") or r.get("chats") or []
+        fresh = [ch for ch in page if (ch.get("withUser") or {}).get("id") not in rows]
+        for ch in fresh:
+            rows[(ch.get("withUser") or {}).get("id")] = ch
+        if not fresh or not r.get("hasMore") or not decide.more(page, anchor):
+            break
+        offset = decide.next_offset(offset, len(page))
+    return list(rows.values())
 
 
 async def sync(
@@ -86,8 +108,8 @@ async def run(account_id: str, client: Any, opened_at: datetime) -> dict:
         log.info("open_catchup account=%s skipped=%s", aid, why)
         return {"skipped": why}
     await _sleep(random.uniform(0, JITTER_S))
-    rows = await asyncio.to_thread(_read, aid, client)
     anchor = await _anchor(aid, opened_at)
+    rows = await _scan(aid, client, anchor)
     have, missing, saved = await sync(aid, rows, SOURCE, keep_newer_unread=True)
     news = decide.bumps(rows, have, anchor, watcher=accounts.is_watcher(aid))
     for lm in news:

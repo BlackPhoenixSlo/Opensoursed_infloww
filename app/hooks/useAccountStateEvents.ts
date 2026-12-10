@@ -16,7 +16,6 @@ import { invalidateVaultQueries } from "@/lib/vaultInvalidation";
 import { resyncAction } from "@/lib/cellBusReducer";
 import { cellMode } from "@/lib/cellFlag";
 import { cellScopeToken, refreshCellMap, currentCellMap, onCellMap, onFollowUp } from "@/lib/cellMap";
-import { followUpCellPage, spliceCellHeads } from "@/hooks/useChatList";
 import { armRead } from "@/lib/ofReadGate";
 import { creatorFreshnessKey, dispatchCreatorFreshness } from "@/hooks/useCreatorFreshness";
 import { badgeBehind, type CreatorFreshnessState } from "@/lib/creatorFreshness";
@@ -235,7 +234,8 @@ export function useAccountStateEvents(): void {
         token = next;
         invalidate([["accounts"], ["chatter", "self", "accounts"]]);
       }));
-      offs.push(onFollowUp((accounts, offset, query) => followUpCellPage(qc, roster, accounts, offset, query)));
+      offs.push(onFollowUp((accounts, offset, query) =>
+        import("@/hooks/useChatList").then((m) => m.followUpCellPage(qc, roster, accounts, offset, query)).catch(() => {})));
     }
 
     const cache = qc.getQueryCache();
@@ -311,7 +311,7 @@ export function useAccountStateEvents(): void {
         || (accounts.size > 0 && !(q.queryKey[0] === "chats" && q.queryKey[1] === "all")
           && resyncAction(q.queryKey, accounts, placed) === "invalidate");
       void invalidateVaultQueries(qc, { predicate: hit });
-      if (accounts.size) void spliceCellHeads(qc, roster, accounts, placed);
+      if (accounts.size) void import("@/hooks/useChatList").then((m) => m.spliceCellHeads(qc, roster, accounts, placed)).catch(() => {});
     }, RESYNC_MIN_MS);
     offs.push(eventBus.on("resync", (e: EventEnvelope) => {
       const named = Array.isArray(e.accounts) ? e.accounts.map(String) : null;

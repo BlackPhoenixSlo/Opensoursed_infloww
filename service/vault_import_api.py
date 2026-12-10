@@ -252,6 +252,7 @@ async def of_vault_upload_batch(
                 before_send_at = read_flip.now_ms()
                 import send_ops
                 if not send_ops.cells():
+                    send_ops.check_admission()
                     return before_send_at, thunk(), False
                 import accounts
                 name, target = accounts.get_platform(aid), str(fan["id"])

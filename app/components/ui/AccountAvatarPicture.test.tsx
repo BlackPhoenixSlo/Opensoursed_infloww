@@ -22,10 +22,10 @@ describe("avatar identity and health reuse", () => {
   it("observes valid cache while pending, prefers health, never seeds partial full-profile data", async () => {
     client.setQueryData(["of-profile", "11"], { ...me(), username: "keep-full-profile" });
     const view = render(picture({ settled: false }), { wrapper });
-    expect(view.container.querySelector("img")).toHaveAttribute("src", proxyImage(me().avatar, "11"));
+    expect(view.container.querySelector("img")).toHaveAttribute("src", proxyImage(me().avatar, "11", null, 120));
     expect(get).not.toHaveBeenCalled();
     view.rerender(picture({ settled: true, profile: me("11", "https://cdn/health.jpg") }));
-    expect(view.container.querySelector("img")).toHaveAttribute("src", proxyImage("https://cdn/health.jpg", "11"));
+    expect(view.container.querySelector("img")).toHaveAttribute("src", proxyImage("https://cdn/health.jpg", "11", null, 120));
     expect(client.getQueryData(["of-profile", "11"])).toEqual({ ...me(), username: "keep-full-profile" });
     expect(get).not.toHaveBeenCalled();
     view.rerender(picture({ settled: true, profile: me("11", null) }));
@@ -58,7 +58,7 @@ describe("avatar identity and health reuse", () => {
     fireEvent.error(view.container.querySelector("img")!);
     expect(get).not.toHaveBeenCalled();
     view.rerender(picture({ settled: true, profile: me("11", "https://cdn/health-new.jpg") }));
-    expect(view.container.querySelector("img")).toHaveAttribute("src", proxyImage("https://cdn/health-new.jpg", "11"));
+    expect(view.container.querySelector("img")).toHaveAttribute("src", proxyImage("https://cdn/health-new.jpg", "11", null, 120));
     expect(get).not.toHaveBeenCalled();
   });
 
@@ -66,15 +66,15 @@ describe("avatar identity and health reuse", () => {
     get.mockResolvedValue(me("11", "https://cdn/new.jpg"));
     const view = render(picture({ settled: true, profile: me() }), { wrapper });
     fireEvent.error(view.container.querySelector("img")!);
-    await waitFor(() => expect(view.container.querySelector("img")).toHaveAttribute("src", proxyImage("https://cdn/new.jpg", "11")));
+    await waitFor(() => expect(view.container.querySelector("img")).toHaveAttribute("src", proxyImage("https://cdn/new.jpg", "11", null, 120)));
     fireEvent.error(view.container.querySelector("img")!);
     expect(view.container.querySelector("img")).toBeNull();
     expect(view.container).toHaveTextContent("AV");
     expect(get).toHaveBeenCalledTimes(1);
     view.rerender(picture({ settled: true, profile: me("11", "https://cdn/changed.jpg") }));
-    expect(view.container.querySelector("img")).toHaveAttribute("src", proxyImage("https://cdn/changed.jpg", "11"));
+    expect(view.container.querySelector("img")).toHaveAttribute("src", proxyImage("https://cdn/changed.jpg", "11", null, 120));
     view.rerender(picture({ settled: true, profile: me("22", "https://cdn/changed.jpg") }, "22"));
-    expect(view.container.querySelector("img")).toHaveAttribute("src", proxyImage("https://cdn/changed.jpg", "22"));
+    expect(view.container.querySelector("img")).toHaveAttribute("src", proxyImage("https://cdn/changed.jpg", "22", null, 120));
   });
 
   it.each([me(), me("22", "https://cdn/new.jpg"), null])("does not retry unchanged, mismatched or failed recovery: %s", async (reply) => {

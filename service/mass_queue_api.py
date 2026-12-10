@@ -346,6 +346,7 @@ async def of_send_or_schedule_mass(
         raise HTTPException(status_code=501, detail=e.reason) from e
     if wire is not None and not anchor:
         raise send_ops.SendRefused(409, "no_anchor", kind=kind)
+    send_ops.check_admission()
     if anchor or fansly:
         import accounts
         platform = accounts.get_platform(aid)

@@ -178,18 +178,23 @@ _inflight_tasks: set = set()
 # ── Shutdown drain ───────────────────────────────────────────────────
 # A restart is safe at any moment. On SIGTERM the
 # relay's SIGTERM handler calls `stop_claiming()` (no new run or send from
-# then on) and its shutdown hook calls `drain()` first: every run
-# that has already claimed a send is waited for, up to `DRAIN_S`, until the
-# send is settled. A pass calls `begin_send()` right before its claim and
-# `end_send()` once the send is recorded and the next one planned (what comes
-# after, the follow-up script, is not waited for); once draining `begin_send`
+# then on) and its shutdown hook calls `drain()` first: every run that has
+# claimed a send is waited for, up to `DRAIN_S` (`PREDRAINED_DRAIN_S` once a
+# relay_drain pre-drain reached idle), until the send is settled. A pass calls
+# `begin_send()` right before its claim and `end_send()` once the send is
+# recorded and the next planned (the follow-up after it is not waited for); once draining `begin_send`
 # answers False and the pass leaves its planned send as it is, to fire after
 # the restart. A run the bound cuts off, or a SIGKILL, is the crash case the
 # automation's next pass heals. DRAIN_S sits
 # inside the compose `stop_grace_period`, with uvicorn's graceful timeout
 # (Dockerfile) before it.
 DRAIN_S = float(os.environ.get("RELAY_DRAIN_S", "45"))
+PREDRAINED_DRAIN_S = 30.0
+DRAIN_FLOOR_S = 10.0
 _draining = False
+_final = False
+_drain_t0: float | None = None
+_predrain_idle = False
 _sends_open: dict = {}
 
 
@@ -203,9 +208,24 @@ def begin_send() -> bool:
     return True
 
 
-def stop_claiming() -> None:
-    global _draining
+def stop_claiming(*, final: bool = True) -> None:
+    global _draining, _final, _drain_t0, _predrain_idle
+    if not final and not _draining:
+        _drain_t0 = time.monotonic()
+        _predrain_idle = False
     _draining = True
+    _final = _final or final
+
+
+def resume_claiming() -> bool:
+    global _draining, _drain_t0, _predrain_idle
+    if _final:
+        return False
+    _draining = False
+    _drain_t0 = None
+    _predrain_idle = False
+    wake_supervisor()
+    return True
 
 
 def draining() -> bool:
@@ -218,14 +238,40 @@ def end_send(task=None) -> None:
         fut.set_result(None)
 
 
+def _open_sends() -> set:
+    return {f for f in _sends_open.values() if not f.done()}
+
+
+def sends_open() -> int:
+    return len(_open_sends())
+
+
+def drain_elapsed() -> float:
+    return 0.0 if _drain_t0 is None else time.monotonic() - _drain_t0
+
+
+async def wait_idle(timeout_s: float) -> bool:
+    global _predrain_idle
+    pending = _open_sends() | {t for t in _inflight_tasks if not t.done()}
+    left: set = set()
+    if pending:
+        _done, left = await asyncio.wait(pending, timeout=timeout_s)
+    _predrain_idle = not left and _drain_t0 is not None
+    return not left
+
+
 async def drain(timeout_s: float | None = None) -> dict:
     stop_claiming()
-    pending = {f for f in _sends_open.values() if not f.done()}
+    pending = _open_sends()
     t0 = time.monotonic()
+    base = DRAIN_S if timeout_s is None else timeout_s
+    if _predrain_idle:
+        base = min(base, PREDRAINED_DRAIN_S)
+    cap = max(base - drain_elapsed(), min(DRAIN_FLOOR_S, base))
     left: set = set()
     if pending:
         log.info("relay_drain waiting for %d send(s) claimed and not yet settled", len(pending))
-        _done, left = await asyncio.wait(pending, timeout=DRAIN_S if timeout_s is None else timeout_s)
+        _done, left = await asyncio.wait(pending, timeout=cap)
     out = {"waited": len(pending), "left": len(left), "s": round(time.monotonic() - t0, 2)}
     (log.warning if left else log.info)("relay_drain done %s", out)
     return out
@@ -635,6 +681,10 @@ async def run_once(
             run_id = await _open_run(account_id, kind)
             await _finalize_run(run_id, "skipped", {"reason": "writes_paused"}, None)
             return {**result, "run_id": run_id}
+        if _draining:
+            if job_id is not None:
+                await _release_job(job_id)
+            return {"status": "skipped", "reason": "draining"}
         rule_id: int | None = None
         if payload is None and job_id is None:
             claimed = await _claim_due_job(account_id, kind, fan=fan)

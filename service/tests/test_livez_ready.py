@@ -1,0 +1,88 @@
+#!/usr/bin/env python3
+from __future__ import annotations
+
+import _harness
+
+_harness.bootstrap()
+client = _harness.make_client()
+
+import json  # noqa: E402
+import os  # noqa: E402
+import tempfile  # noqa: E402
+import time  # noqa: E402
+from pathlib import Path  # noqa: E402
+from types import SimpleNamespace  # noqa: E402
+from unittest.mock import patch  # noqa: E402
+
+import send_ops  # noqa: E402
+
+MARK = Path(tempfile.mkdtemp(prefix="livez_ready_")) / "owner-epoch.json"
+CELL = {"OI_CELL_MAP": "/nonexistent/placement.json", "OI_CELL_ID": "s05", "OI_EPOCH": "3",
+        "OI_CELL_OWNER_MARK": str(MARK), "OI_CELL_INSTANCE": "b2:1"}
+
+
+def _mark(epoch: int = 3, age: float | None = None) -> None:
+    MARK.write_text(json.dumps({"epoch": epoch, "instance": "b2:1", "at": "2026-12-10T00:00:00Z"}) + "\n")
+    if age is not None:
+        t = time.time() - age
+        os.utime(MARK, (t, t))
+
+
+def _livez(query: str = "", env: dict | None = None) -> dict:
+    with patch.dict(os.environ, env or {}):
+        r = client.get(f"/livez{query}")
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def case_plain_livez_unchanged():
+    _mark()
+    assert _livez() == {"ok": True}
+    assert _livez(env=CELL) == {"ok": True}
+
+
+def case_ready_when_gate_opened_after_boot():
+    _mark()
+    assert _livez("?cell=s05", CELL) == {"ok": True, "cell": "s05", "ready": True, "ledger": "on"}
+
+
+def case_not_ready_when_egress_shut():
+    MARK.unlink(missing_ok=True)
+    body = _livez("?cell=s05", CELL)
+    assert body["ready"] is False and body["cell"] == "s05" and body["ledger"] == "on", body
+
+
+def case_not_ready_when_epoch_not_owned():
+    _mark(epoch=2)
+    assert _livez("?cell=s05", CELL)["ready"] is False
+    _mark()
+    assert _livez("?cell=s05", {**CELL, "OI_EPOCH": "0"})["ready"] is False
+    assert _livez("?cell=s05", {**CELL, "OI_CELL_INSTANCE": "b9:1"})["ready"] is False
+
+
+def case_stale_mark_from_before_restart_is_not_ready():
+    _mark(age=3600)
+    assert _livez("?cell=s05", CELL)["ready"] is False
+    _mark()
+    assert _livez("?cell=s05", CELL)["ready"] is True
+
+
+def case_other_cell_named_is_not_ready():
+    _mark()
+    body = _livez("?cell=s09", CELL)
+    assert body["ready"] is False and body["cell"] == "s05", body
+
+
+def case_ledger_follows_the_send_path_predicate():
+    _mark()
+    plain = {k: "" for k in CELL}
+    assert _livez("?cell=", plain)["ledger"] == "off"
+    request = SimpleNamespace(headers={"x-op-id": "op-1"})
+    assert send_ops.anchor(request, "send_message") is None
+    with patch.object(send_ops, "ledger_on", lambda: True):
+        assert _livez("?cell=", plain)["ledger"] == "on"
+        assert send_ops.anchor(request, "send_message") == "op-1"
+
+
+if __name__ == "__main__":
+    _harness.run()

@@ -11,6 +11,7 @@ export function proxyImage(
   url: string | null | undefined,
   accountId: string | null | undefined,
   mediaId?: number | null,
+  width?: number | null,
 ): string {
   if (!url) return "";
   if (url.startsWith("blob:") || url.startsWith("data:")) return url;
@@ -20,6 +21,7 @@ export function proxyImage(
   params.set("u", url);
   params.set("account_id", accountId);
   if (mediaId != null) params.set("media_id", String(mediaId));
+  if (width != null && width > 0) params.set("w", String(width));
   if (tok) params.set("t", tok);
   return `/img?${params.toString()}`;
 }
@@ -56,7 +58,7 @@ export function proxyMediaThumb(
 ): string {
   const files = media.files;
   return proxyImage(files?.thumb?.url || files?.squarePreview?.url || files?.preview?.url,
-    accountId, mediaId != null && mediaId > 0 ? mediaId : null);
+    accountId, mediaId != null && mediaId > 0 ? mediaId : null, 480);
 }
 
 export function vaultTileThumb(m: VaultMedia, accountId: string | null | undefined): string {

@@ -55,6 +55,7 @@ os.environ.setdefault("APNS_CONFIG_FILE", str(Path(tempfile.gettempdir()) / f"ap
 
 _ANCHOR_CONN: sqlite3.Connection | None = None
 _ANCHOR_KEY: tuple[int, int] | None = None
+_ANCHOR_ON = False
 _LOOP_POOL = None
 
 
@@ -69,37 +70,57 @@ def _db_file_key() -> tuple[int, int] | None:
 def _close_anchor() -> None:
     global _ANCHOR_CONN, _ANCHOR_KEY
     if _ANCHOR_CONN is not None:
-        try:
+        with contextlib.suppress(sqlite3.Error):
             _ANCHOR_CONN.close()
-        except Exception:
-            pass
         _ANCHOR_CONN = None
         _ANCHOR_KEY = None
 
 
-def _close_dead_record(record) -> None:
+def _open_anchor() -> None:
+    global _ANCHOR_CONN, _ANCHOR_KEY
+    _close_anchor()
     try:
-        drv = getattr(record.dbapi_connection, "_connection", None)
+        con = sqlite3.connect(f"{DB_PATH.as_uri()}?mode=rw", uri=True, timeout=30, isolation_level=None)
+    except sqlite3.Error:
+        return
+    try:
+        con.execute("PRAGMA busy_timeout=30000")
+        con.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone()
+    except sqlite3.Error:
+        con.close()
+        return
+    _ANCHOR_CONN, _ANCHOR_KEY = con, _db_file_key()
+
+
+def _close_dead_record(record) -> None:
+    dbapi = record.dbapi_connection
+    if dbapi is None:
+        return
+    try:
+        drv = dbapi._connection
         if drv is not None:
-            raw_sql = getattr(drv, "_connection", None)
+            raw_sql = drv._connection
             drv._stop_running()
             if drv.is_alive():
                 drv.join(timeout=2.0)
             if raw_sql is not None:
                 raw_sql.close()
             drv._connection = None
-    except Exception:
+    except sqlite3.Error:
         pass
     finally:
         record.dbapi_connection = None
 
 
 async def _close_live_record(record) -> None:
+    dbapi = record.dbapi_connection
+    if dbapi is None:
+        return
     try:
-        drv = getattr(record.dbapi_connection, "_connection", None)
+        drv = dbapi._connection
         if drv is not None:
             await drv.close()
-    except Exception:
+    except (sqlite3.Error, ValueError):
         pass
     finally:
         record.dbapi_connection = None
@@ -133,7 +154,7 @@ def _make_loop_pool(old_pool):
                 _close_dead_record(rec)
 
         def _do_get(self):
-            if _ANCHOR_KEY is not None and _db_file_key() != _ANCHOR_KEY:
+            if _ANCHOR_ON and _db_file_key() != _ANCHOR_KEY:
                 self.dispose()
             self._purge_dead()
             loop = _running_loop()
@@ -178,7 +199,10 @@ def _make_loop_pool(old_pool):
             for _lref, recs in entries:
                 for rec in recs:
                     _close_dead_record(rec)
-            _close_anchor()
+            if _ANCHOR_ON:
+                _open_anchor()
+            else:
+                _close_anchor()
 
         def recreate(self):
             global _LOOP_POOL
@@ -213,22 +237,10 @@ def _schema_key() -> str:
     import sqlalchemy
 
     h = hashlib.sha256(f"{sqlite3.sqlite_version}:{sqlalchemy.__version__}:{aiosqlite.__version__}".encode())
-    roots = (
-        _SERVICE / "db",
-        _SERVICE / "tx_rollup.py",
-        _SERVICE / "creator_links.py",
-        _SERVICE / "vault_mirror.py",
-        _SERVICE / "runtime_switches.py",
-        _SERVICE / "platforms.py",
-        _SERVICE / "automation_registry.py",
-    )
-    paths: list[Path] = []
-    for p in roots:
-        if p.is_dir():
-            paths.extend(sorted(p.rglob("*.py")))
-        elif p.is_file():
-            paths.append(p)
-    for p in paths:
+    paths = {p for p in _SERVICE.rglob("*.py") if p.relative_to(_SERVICE).parts[0] != "tests"}
+    paths |= {p for p in (_SERVICE / "db").rglob("*") if p.is_file()}
+    paths.add(Path(__file__).resolve())
+    for p in sorted(p for p in paths if "__pycache__" not in p.parts):
         h.update(str(p.relative_to(_SERVICE)).encode())
         h.update(b"\0")
         h.update(p.read_bytes())
@@ -247,9 +259,31 @@ def _prune_old_templates(tmp_dir: Path, keep_name: str) -> None:
 
 
 def _teardown_harness() -> None:
+    global _ANCHOR_ON
+    _ANCHOR_ON = False
     if _LOOP_POOL is not None:
         _LOOP_POOL.dispose()
     _close_anchor()
+
+
+def _adopt_template(tpl: Path) -> bool:
+    try:
+        shutil.copyfile(tpl, DB_PATH)
+    except FileNotFoundError:
+        return False
+    with contextlib.suppress(OSError):
+        os.utime(tpl)
+    import db.models  # noqa: F401
+    from sqlalchemy import create_engine, inspect
+    db_engine = sys.modules["db.engine"]
+    eng = create_engine(f"sqlite:///{DB_PATH}")
+    try:
+        insp = inspect(eng)
+        db_engine.perf_doc_seq_index = ("perf_events" in insp.get_table_names()
+                                        and db_engine.perf_doc_seq_index_ok(insp))
+    finally:
+        eng.dispose()
+    return True
 
 
 def _init_from_template(init_db, creator_links) -> None:
@@ -260,16 +294,12 @@ def _init_from_template(init_db, creator_links) -> None:
         creator_links.install(os.environ["CHATTERLY_DB_URL"])
         return
     tpl = Path(tempfile.gettempdir()) / f"chatterly_tpl_{_schema_key()}.db"
-    if tpl.exists():
-        shutil.copyfile(tpl, DB_PATH)
-        import db.models  # noqa: F401
+    if _adopt_template(tpl):
         return
     lock_path = tpl.with_suffix(".lock")
     with open(lock_path, "wb") as lf:
         fcntl.flock(lf, fcntl.LOCK_EX)
-        if tpl.exists():
-            shutil.copyfile(tpl, DB_PATH)
-            import db.models  # noqa: F401
+        if _adopt_template(tpl):
             return
         _prune_old_templates(tpl.parent, tpl.name)
         asyncio.run(init_db())
@@ -285,7 +315,7 @@ def _init_from_template(init_db, creator_links) -> None:
 
 
 def bootstrap() -> None:
-    global _ANCHOR_CONN, _ANCHOR_KEY, _LOOP_POOL
+    global _ANCHOR_ON, _LOOP_POOL
     from db.engine import engine as async_engine, init_db  # noqa: E402 — env already bound above
     from sqlalchemy.pool import NullPool
 
@@ -314,11 +344,9 @@ def bootstrap() -> None:
     _init_from_template(init_db, creator_links)
     no_pool = os.environ.get("CHATTERLY_DB_NO_LOOP_POOL") == "1"
     if (not no_pool and os.environ.get("DATABASE_URL") == f"sqlite+aiosqlite:///{DB_PATH}"
-            and _ANCHOR_CONN is None):
-        _ANCHOR_CONN = sqlite3.connect(DB_PATH, timeout=30, isolation_level=None)
-        _ANCHOR_CONN.execute("PRAGMA busy_timeout=30000")
-        _ANCHOR_CONN.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone()
-        _ANCHOR_KEY = _db_file_key()
+            and not _ANCHOR_ON):
+        _ANCHOR_ON = True
+        _open_anchor()
     if not no_pool and isinstance(async_engine.sync_engine.pool, NullPool):
         _LOOP_POOL = _make_loop_pool(async_engine.sync_engine.pool)
         async_engine.sync_engine.pool = _LOOP_POOL
@@ -331,6 +359,12 @@ def bootstrap() -> None:
             if _LOOP_POOL is not None:
                 await _LOOP_POOL.dispose_current_loop()
     asyncio.run(_load_switches())
+
+
+def unpace_of_writes(fn) -> None:
+    kw = fn.__kwdefaults__ or {}
+    assert "min_gap_s" in kw, f"{fn.__qualname__} has no min_gap_s keyword default to zero"
+    kw["min_gap_s"] = 0.0
 
 
 def reports_see_db_accounts() -> None:

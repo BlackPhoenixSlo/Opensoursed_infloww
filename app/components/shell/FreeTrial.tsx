@@ -14,20 +14,18 @@
  * saved snapshot's, so it never flashes and a pre-save answer never shows it.
  */
 
-import { useState, useSyncExternalStore } from "react";
+import { useSyncExternalStore } from "react";
 import { useIsRestoring } from "@tanstack/react-query";
-import * as Dialog from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
 
-import { useAppliedSettingsAfterMount } from "@/lib/appliedSettings";
 import { useUser } from "@/contexts/UserContext";
 import { useChatter } from "@/contexts/ChatterContext";
-import { IfButton } from "@/components/ui/infloww";
-import { IF_MODAL_BOX, IF_MODAL_MASK } from "@/components/ui/ifModal";
 import { InfoCircleSolid } from "@/components/shell/inflowwIcons";
-import { BUY_URL, trialDaysLeft } from "@/lib/freeTrial";
+import { trialDaysLeft } from "@/lib/freeTrial";
+import { lazyModule, useLazyModule } from "@/lib/lazyModule";
 import { subscribeToStorage } from "@/lib/storageSync";
-import { useInNativeShell } from "@/lib/nativeShell";
+
+const expiredDialogMod = lazyModule(() => import("./FreeTrialExpiredDialog"));
 
 /** Days left on the signed-in principal's trial (the User cookie wins, as
  *  everywhere), 0 once over, null while unknown. */
@@ -99,48 +97,9 @@ export function FreeTrialExpiredModal() {
   // The snapshot restore lands after mount and copies the saved fetch count, which
   // "fetched since mount" can't tell from this load's read: start reading once it's in.
   const restoring = useIsRestoring();
-  return expired && !restoring ? <ExpiredNag /> : null;
-}
-
-function ExpiredNag() {
-  // Unknown until this load's Applied read answers; a failed read shows the nag (the default).
-  const { settings, failed } = useAppliedSettingsAfterMount(true);
-  const allowed = settings ? settings.preferences?.hide_trial_popup !== true : failed;
-  // Per mount: AppShell mounts once per page load, so this is per app start.
-  const [closed, setClosed] = useState(false);
-  const inShell = useInNativeShell();
-  return (
-    <Dialog.Root open={allowed && !closed && !inShell} onOpenChange={(o) => { if (!o) setClosed(true); }}>
-      <Dialog.Portal>
-        {/* IfModal's look (antd's modal), kept on Radix: the 70% mask, the kit box, the × 16px in. */}
-        <Dialog.Overlay className={`fixed inset-0 z-[60] ${IF_MODAL_MASK}`} />
-        <Dialog.Content
-          className={`fixed left-1/2 top-1/2 z-[60] w-[416px] max-w-[calc(100vw-32px)] -translate-x-1/2 -translate-y-1/2 ${IF_MODAL_BOX}`}
-        >
-          <Dialog.Title className="px-6 pr-12 pt-[22px] text-[16px] font-semibold">Free trial exceeded</Dialog.Title>
-          <Dialog.Close
-            className="absolute right-4 top-4 grid h-6 w-6 place-items-center rounded text-muted hover:text-fg"
-            aria-label="Close"
-          >
-            <X aria-hidden className="h-4 w-4" />
-          </Dialog.Close>
-          <Dialog.Description className="p-6 text-[14px] text-fg-dim">
-            Your free trial has expired. Please{" "}
-            <a href={BUY_URL} target="_blank" rel="noopener noreferrer" className="text-accent underline">
-              click here to buy
-            </a>
-            .
-          </Dialog.Description>
-          <div className="flex justify-end gap-2 px-6 pb-5">
-            <Dialog.Close asChild>
-              <IfButton>Continue</IfButton>
-            </Dialog.Close>
-            <IfButton variant="primary" onClick={() => window.open(BUY_URL, "_blank", "noopener,noreferrer")}>
-              Buy now
-            </IfButton>
-          </div>
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
-  );
+  const want = expired && !restoring;
+  const mod = useLazyModule(expiredDialogMod, want);
+  if (!want || !mod) return null;
+  const ExpiredNag = mod.default;
+  return <ExpiredNag />;
 }

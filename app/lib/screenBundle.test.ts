@@ -18,7 +18,7 @@ const BELL = "/api/of/v2/users/notifications/count";
 
 describe("classify", () => {
   it.each<[string, string, string | null, Screen, Partial<Read> | null]>([
-    ["profile joins only", "/api/of/v2/users/me", "1", DASH, { field: "profile", starter: false, bundle: DASH }],
+    ["bare users/me skips slim dashboard profile", "/api/of/v2/users/me", "1", DASH, null],
     ["profile with max_age joins", "/api/of/v2/users/me?max_age=1800", "1", DASH, { field: "profile", starter: false, bundle: DASH }],
     ["profile with another param", "/api/of/v2/users/me?max_age=1800&x=1", "1", DASH, null],
     ["fan counts start", "/api/of/v2/subscriptions/count/all", "1", DASH, { field: "subscriberCounts", starter: true }],
@@ -122,7 +122,7 @@ describe("screenJoin", () => {
   it("one bundle for a screen's burst; a joiner fired first waits a task for the starter", async () => {
     openScreen(DASH);
     const get = vi.fn(async (_p: string, _t: number) => DASH_BODY);
-    const p1 = screenJoin(screenRead("/api/of/v2/users/me", "1")!, get);
+    const p1 = screenJoin(screenRead("/api/of/v2/users/me?max_age=1800", "1")!, get);
     const p2 = screenJoin(screenRead("/api/of/v2/subscriptions/count/all", "1")!, get);
     const p3 = screenJoin(screenRead("/api/of/v2/subscriptions/count/all", "2")!, get);
     expect(await p1).toEqual({ kind: "body", body: { id: 1 } });
@@ -156,7 +156,7 @@ describe("screenJoin", () => {
   it("a joiner alone never starts a bundle (the bell neither)", async () => {
     openScreen(DASH);
     const get = vi.fn(async () => DASH_BODY);
-    expect(await screenJoin(screenRead("/api/of/v2/users/me", "1")!, get)).toEqual({ kind: "miss" });
+    expect(await screenJoin(screenRead("/api/of/v2/users/me?max_age=1800", "1")!, get)).toEqual({ kind: "miss" });
     cleanup();
     openScreen(INBOX);
     expect(await screenJoin(screenRead(BELL, "1")!, get)).toEqual({ kind: "miss" });
@@ -244,7 +244,7 @@ describe("screenJoin", () => {
     onScreenRefreshed((k) => keys.push(k));
     const counts = screenRead("/api/of/v2/subscriptions/count/all", "1")!;
     expect(await screenJoin(counts, get)).toEqual({ kind: "body", body: { subscribers: { all: 5 } }, refreshing: true });
-    expect(await screenJoin(screenRead("/api/of/v2/users/me", "1")!, get)).toEqual({ kind: "body", body: { id: 1 }, refreshing: true });
+    expect(await screenJoin(screenRead("/api/of/v2/users/me?max_age=1800", "1")!, get)).toEqual({ kind: "body", body: { id: 1 }, refreshing: true });
     await vi.waitFor(() => expect(keys).toEqual([["of-sub-counts", "1"]]));
     expect(await screenJoin(counts, get)).toEqual({ kind: "body", body: { subscribers: { all: 6 } } });
     expect(get.mock.calls.map((c) => c[0])).toEqual([bundlePath(DASH), followPath(DASH, ["1"])]);
@@ -290,7 +290,7 @@ describe("screenJoin", () => {
     const before = screenJoin(counts, get);
     await Promise.resolve();
     forgetScreenBundles();
-    const profile = screenJoin(screenRead("/api/of/v2/users/me", "1")!, get);
+    const profile = screenJoin(screenRead("/api/of/v2/users/me?max_age=1800", "1")!, get);
     const after = screenJoin(counts, get);
     expect(get).toHaveBeenCalledTimes(2);
     lands[0]({ answers: [ok("1", "subscriberCounts", "B's"), ok("1", "profile", "B's")] });
@@ -299,7 +299,7 @@ describe("screenJoin", () => {
     expect(await after).toEqual({ kind: "body", body: "A's" });
     expect(await profile).toEqual({ kind: "body", body: "A's" });
     forgetScreenBundles();
-    expect(await screenJoin(screenRead("/api/of/v2/users/me", "1")!, get)).toEqual({ kind: "miss" });
+    expect(await screenJoin(screenRead("/api/of/v2/users/me?max_age=1800", "1")!, get)).toEqual({ kind: "miss" });
   });
 
   it("prefetchScreen: started before the screen opens, its reads (shared ones too) join it; another key: its own", async () => {
@@ -312,7 +312,7 @@ describe("screenJoin", () => {
     expect(get.mock.calls.map((c) => c[0])).toEqual([bundlePath(DASH), "/admin/screens/dashboard?from=2026-01-01"]);
     openScreen(DASH);
     const accounts = screenJoin(screenRead("/admin/accounts", null)!, get);
-    const profile = screenJoin(screenRead("/api/of/v2/users/me", "1")!, get);
+    const profile = screenJoin(screenRead("/api/of/v2/users/me?max_age=1800", "1")!, get);
     const counts = screenJoin(screenRead("/api/of/v2/subscriptions/count/all", "1")!, get);
     lands.get(bundlePath(DASH))!(DASH_BODY);
     expect(await profile).toEqual({ kind: "body", body: { id: 1 } });

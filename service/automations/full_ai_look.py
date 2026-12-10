@@ -4,7 +4,7 @@ import asyncio
 import logging
 from dataclasses import dataclass, field, replace
 from datetime import datetime
-from typing import Any, Awaitable, Callable
+from typing import Any, Awaitable, Callable, NamedTuple
 
 from sqlalchemy import func, select, update
 
@@ -42,7 +42,13 @@ class Look:
 Check = Callable[[Look], "str | None"]
 
 
-def turn_ids(rows) -> tuple[tuple[int, ...], int | None, tuple[int, ...]]:
+class TurnIds(NamedTuple):
+    turn: tuple[int, ...] = ()
+    last_worded: int | None = None
+    seen: tuple[int, ...] = ()
+
+
+def turn_ids(rows) -> TurnIds:
     turn: list = []
     for m in reversed(rows):
         if m.direction != "in":
@@ -50,19 +56,13 @@ def turn_ids(rows) -> tuple[tuple[int, ...], int | None, tuple[int, ...]]:
         turn.insert(0, m)
     worded = [int(m.message_id) for m in turn if m.body]
     seen = tuple(int(m.message_id) for m in rows if m.direction == "in")
-    return tuple(int(m.message_id) for m in turn), (worded[-1] if worded else None), seen
+    return TurnIds(tuple(int(m.message_id) for m in turn), (worded[-1] if worded else None), seen)
 
 
 Loader = Callable[[Look], Awaitable[Any]]
 
 
-async def newest_inbound(account_id: str, fan_id: int) -> tuple[datetime, int] | None:
-    async with get_session() as s:
-        got = (await s.execute(select(Message.created_at, Message.message_id).where(
-            Message.account_id == account_id, Message.fan_id == fan_id,
-            Message.direction == "in", Message.is_unsent.is_(False))
-            .order_by(Message.created_at.desc(), Message.message_id.desc()).limit(1))).first()
-    return tuple(got) if got is not None else None
+newest_inbound = _turn_watch.newest_in
 
 
 def _of_newest(look: Look) -> dict | None:

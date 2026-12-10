@@ -2288,11 +2288,12 @@ async def _turn_bookkeep(t: _Turn, landed: list[int], presented, asked: set,
     whole = landed and len(landed) == len(planned)
     target = _primary_ask_target(presented, t.cfg.settings) if whole else None
     slot = opener.slot if opener is not None and landed else None
+    text = t.sent_ids - t.gif_ids
     if target or slot:
-        await wcfi_unsend.record(account_id, fan_id, t.sent_ids - t.gif_ids,
+        await wcfi_unsend.record(account_id, fan_id, text,
                                  _asked_after(target, asked) if target else None, asked, slot, t.profile)
     if landed and wcfi_bot.state_of(t.f).get("arm") == wcfi_bot.NORMAL and wcfi_bot.pending(t.f):
-        await wcfi_bot.delivered(t)
+        await wcfi_bot.delivered(t, text)
     await _maybe_refresh_profile(account_id, fan_id, t.c.fan_msg_n, t.now)
     t.out.replies_sent += 1
 

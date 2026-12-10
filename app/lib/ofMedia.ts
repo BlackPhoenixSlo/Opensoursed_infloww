@@ -49,7 +49,7 @@ export function newestThumbs(msgs: readonly { media?: OFMessage["media"] }[], ac
   for (let i = msgs.length - 1; i >= 0 && urls.length < n; i--) {
     for (const m of msgs[i].media ?? []) {
       if (m.type === "audio") continue;
-      const u = proxyImage(thumbUrl(m), accountId);
+      const u = proxyImage(thumbUrl(m), accountId, null, 480);
       if (u) urls.push(u);
       if (urls.length >= n) break;
     }

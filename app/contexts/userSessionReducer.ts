@@ -34,6 +34,7 @@ export type UserSessionEffect =
   | { type: "fetchMe"; phase: ProbePhase }
   | { type: "snapshot"; user: AuthedUserDTO | null }
   | { type: "wipeCaches" }
+  | { type: "dropInline" }
   | { type: "dropProbes" };
 
 export interface UserSessionStep {
@@ -93,6 +94,13 @@ function adopt(state: UserSessionState, user: AuthedUserDTO | null, snapshot: Au
 }
 
 export function decideUserSession(state: UserSessionState, action: UserSessionAction): UserSessionStep {
+  const step = decide(state, action);
+  const prev = state.user?.user_id ?? null;
+  if (!prev || prev === (step.state.user?.user_id ?? null)) return step;
+  return { ...step, effects: [{ type: "dropInline" }, ...step.effects] };
+}
+
+function decide(state: UserSessionState, action: UserSessionAction): UserSessionStep {
   switch (action.type) {
     case "bootStart": {
       if (state.boot === "settled" || (state.boot === "probing" && state.banner)) return { state, effects: [] };

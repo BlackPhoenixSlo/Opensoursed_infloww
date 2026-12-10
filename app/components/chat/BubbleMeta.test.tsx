@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 
 import { dispatchDeployNotice } from "@/lib/deployNotice";
-import { failMsg } from "@/lib/threadCache";
+import { failMsg, queueMsg } from "@/lib/threadCache";
 import type { OFMessage } from "@/lib/relay";
 import { relayUnreachable, resetRelayUpdating } from "@/lib/relayUpdating";
 import { parseSendFailure, UNCERTAIN } from "@/lib/sendFailure";
@@ -35,6 +35,20 @@ describe("BubbleStatusRow failed send", () => {
     row(failed({ detail: { message: "Cannot send message to this user" } }));
     expect(screen.getByRole("button", { name: /retry/ })).toBeTruthy();
     expect(screen.queryByText("Sending paused")).toBeNull();
+  });
+});
+
+describe("BubbleStatusRow queued send", () => {
+  it("shows Waiting to send: no red, no Retry, can be deleted", () => {
+    const discard = vi.fn();
+    const msg = queueMsg([{ id: -1, _tempId: -1, _pending: true, text: "hi" } as OFMessage], -1)[0];
+    render(<BubbleStatusRow msg={msg} side="right" scheduled={false} pending failed={false} onRetry={vi.fn()} onDiscard={discard} />);
+    const label = screen.getByText("Waiting to send");
+    expect(label.className).not.toMatch(/text-(err|warn)/);
+    expect(screen.queryByText("sending…")).toBeNull();
+    expect(screen.queryByRole("button", { name: /retry/i })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Discard message" }));
+    expect(discard).toHaveBeenCalledWith(-1);
   });
 });
 

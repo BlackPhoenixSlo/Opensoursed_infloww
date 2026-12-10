@@ -5,6 +5,7 @@ import logging
 from datetime import datetime, timedelta
 
 import automation_executor as ax
+import send_ops
 import send_tripwire
 import media_cotag
 import platforms
@@ -110,58 +111,75 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
     posted: list[dict] = []
     failed = 0
     now = datetime.utcnow()
-    for mid, url in resolved:
-        # of_client can't auto-tag a story (OF re-uploads, no vault id in the body), so the release-form mention is decided here.
-        mention = media_cotag.story_mention(account_id, [mid])
-        try:
-            result = await asyncio.to_thread(
-                lambda u=url, mn=mention: client.post_story_from_url(
-                    u, watermark_text=watermark_text, mention=mn,
-                    return_upload=remove_dupe)
-            )
-        except Exception as e:  # noqa: BLE001 — one bad pick shouldn't strand the rest
-            failed += 1
-            log.warning("auto_stories: post failed vault=%s: %s", mid, e)
-            continue
-        if remove_dupe and isinstance(result, dict) and "story" in result:
-            story = result.get("story")
-            upload = result.get("upload") or {}
-        else:
-            story, upload = result, {}
-        story_id = story.get("id") if isinstance(story, dict) else None
-        entry = {"vault_id": mid, "story_id": story_id}
+    stopped = None
+    holding = False
+    try:
+        for mid, url in resolved:
+            if not ax.begin_send():
+                if not posted and not failed:
+                    raise send_ops.SendRefused(503, "draining")
+                stopped = "draining"
+                break
+            holding = True
+            # of_client can't auto-tag a story (OF re-uploads, no vault id in the body), so the release-form mention is decided here.
+            mention = media_cotag.story_mention(account_id, [mid])
+            try:
+                result = await asyncio.to_thread(
+                    lambda u=url, mn=mention: client.post_story_from_url(
+                        u, watermark_text=watermark_text, mention=mn,
+                        return_upload=remove_dupe)
+                )
+            except Exception as e:  # noqa: BLE001 — one bad pick shouldn't strand the rest
+                failed += 1
+                log.warning("auto_stories: post failed vault=%s: %s", mid, e)
+                ax.end_send()
+                holding = False
+                continue
+            if remove_dupe and isinstance(result, dict) and "story" in result:
+                story = result.get("story")
+                upload = result.get("upload") or {}
+            else:
+                story, upload = result, {}
+            story_id = story.get("id") if isinstance(story, dict) else None
+            entry = {"vault_id": mid, "story_id": story_id}
 
-        hide_tgt = None
-        if remove_dupe and upload.get("md5") and upload.get("size"):
-            hide_tgt = {"hide_upload": {
-                "md5": upload["md5"],
-                "size": int(upload["size"]),
-                # the source id is excluded so the original is never hidden.
-                "exclude_ids": [int(mid)],
-            }}
+            hide_tgt = None
+            if remove_dupe and upload.get("md5") and upload.get("size"):
+                hide_tgt = {"hide_upload": {
+                    "md5": upload["md5"],
+                    "size": int(upload["size"]),
+                    # the source id is excluded so the original is never hidden.
+                    "exclude_ids": [int(mid)],
+                }}
 
-        if story_id and hours_to_live:
-            delete_at = now + timedelta(hours=hours_to_live)
-            targets: list[dict] = [{"story_id": int(story_id)}]
-            if hide_tgt:
-                targets.append(hide_tgt)
-            entry["delete_job_id"] = await ax.enqueue_job(
-                account_id, "unsend_messages",
-                payload={"targets": targets},
-                run_at=delete_at,
-                created_by_employee_id=employee_id,
-            )
-            entry["delete_at"] = delete_at.isoformat() + "Z"
-        elif hide_tgt:
-            hide_at = now + timedelta(minutes=_HIDE_DELAY_MINUTES)
-            entry["hide_job_id"] = await ax.enqueue_job(
-                account_id, "unsend_messages",
-                payload={"targets": [hide_tgt]},
-                run_at=hide_at,
-                created_by_employee_id=employee_id,
-            )
-            entry["hide_at"] = hide_at.isoformat() + "Z"
-        posted.append(entry)
+            if story_id and hours_to_live:
+                delete_at = now + timedelta(hours=hours_to_live)
+                targets: list[dict] = [{"story_id": int(story_id)}]
+                if hide_tgt:
+                    targets.append(hide_tgt)
+                entry["delete_job_id"] = await ax.enqueue_job(
+                    account_id, "unsend_messages",
+                    payload={"targets": targets},
+                    run_at=delete_at,
+                    created_by_employee_id=employee_id,
+                )
+                entry["delete_at"] = delete_at.isoformat() + "Z"
+            elif hide_tgt:
+                hide_at = now + timedelta(minutes=_HIDE_DELAY_MINUTES)
+                entry["hide_job_id"] = await ax.enqueue_job(
+                    account_id, "unsend_messages",
+                    payload={"targets": [hide_tgt]},
+                    run_at=hide_at,
+                    created_by_employee_id=employee_id,
+                )
+                entry["hide_at"] = hide_at.isoformat() + "Z"
+            posted.append(entry)
+            ax.end_send()
+            holding = False
+
+    finally:
+        if holding:
+            ax.end_send()
 
     return {
         "status": "ok" if posted else "error",
@@ -170,4 +188,5 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
         "failed": failed,
         "stories": posted,
         "hours_to_live": hours_to_live,
+        **({"stopped": stopped, "left": len(resolved) - len(posted) - failed} if stopped else {}),
     }

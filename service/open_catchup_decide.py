@@ -1,11 +1,14 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import AbstractSet, Any
 
 from isotime import parse_iso
 
 ROWS = 10
+OVERLAP = 2
+MAX_PAGES = 5
+WINDOW_OVERLAP = timedelta(minutes=5)
 
 
 def skip(*, enabled: bool, deactivated: bool, session_dead: bool) -> str | None:
@@ -39,6 +42,21 @@ def missing(rows: list, have: AbstractSet[tuple[int, int]]) -> list[int]:
         if (fan, mid) not in have and fan not in out:
             out.append(fan)
     return out
+
+
+def more(rows: list, anchor: datetime | None) -> bool:
+    if anchor is None:
+        return False
+    floor = anchor - WINDOW_OVERLAP
+    for fan, _, lm in filter(None, map(_last, rows)):
+        at = parse_iso(lm.get("createdAt"))
+        if from_fan((lm.get("fromUser") or {}).get("id"), fan) and at is not None and at > floor:
+            return True
+    return False
+
+
+def next_offset(offset: int, n: int) -> int:
+    return offset + max(1, n - OVERLAP)
 
 
 def from_fan(sender: Any, fan: Any) -> bool:

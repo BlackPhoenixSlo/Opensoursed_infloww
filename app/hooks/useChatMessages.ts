@@ -8,7 +8,7 @@ import { relay, type OFMessage, type OFMessagesResp } from "@/lib/relay";
 import { compareFanIds, isValidFanId, sameUserId, type FanId } from "@/lib/fanId";
 import type { SendFailure } from "@/lib/sendFailure";
 import { eventBus } from "@/lib/events";
-import { appendMsg, dropMsg, dropTombstoned, failMsg, reconcileMsg, THREAD_KEEP, toUtcIso, trimThread } from "@/lib/threadCache";
+import { appendMsg, dropMsg, dropTombstoned, failMsg, queueMsg, reconcileMsg, THREAD_KEEP, toUtcIso, trimThread } from "@/lib/threadCache";
 import { perfDelivered, perfError, perfLog, perfOpId, perfPaintPending } from "@/lib/perfLog";
 import { newestThumbs, preloadImages } from "@/lib/ofMedia";
 import { asBackground, useYieldOnOpen } from "@/lib/yieldOnOpen";
@@ -289,6 +289,11 @@ export function useChatMessages({
     [qc, queryKey],
   );
 
+  const queueLocal = useCallback(
+    (tempId: number) => { qc.setQueryData<OFMessage[]>(queryKey, (prev = []) => queueMsg(prev, tempId)); },
+    [qc, queryKey],
+  );
+
   const dropLocal = useCallback(
     (tempId: number) => { qc.setQueryData<OFMessage[]>(queryKey, (prev = []) => dropMsg(prev, tempId)); },
     [qc, queryKey],
@@ -307,6 +312,7 @@ export function useChatMessages({
     appendLocal,
     reconcileLocal,
     failLocal,
+    queueLocal,
     dropLocal,
   };
 }

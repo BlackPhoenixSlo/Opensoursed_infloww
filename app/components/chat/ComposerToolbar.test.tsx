@@ -200,7 +200,7 @@ describe("Composer toolbar: Upload, @ and Aa", () => {
     await user.click(aa);
     expect(aa).toHaveAttribute("aria-pressed", "true");
     expect(aa).toHaveAttribute("title", "Hide text formatting");
-    expect(screen.getByRole("toolbar", { name: "Text formatting" })).toBeInTheDocument();
+    expect(await screen.findByRole("toolbar", { name: "Text formatting" })).toBeInTheDocument();
     expect(textbox()).not.toBeInstanceOf(HTMLTextAreaElement);
   });
 
@@ -773,7 +773,7 @@ describe("Composer toolbar: popover placement", () => {
     await renderComposer({}, ownerCache());
 
     await user.click(screen.getByRole("button", { name: "Emoji favourites" }));
-    const panel = classes(screen.getByRole("region", { name: "Emoji favourites" }));
+    const panel = classes(await screen.findByRole("region", { name: "Emoji favourites" }));
     expect(MP.ours.ComposerToolbar.popStart.split(" ")).toEqual(["left-0", "mb-2"]);
     expect(panel).toEqual(expect.arrayContaining(MP.ours.ComposerToolbar.popStart.split(" ")));
     expect(panel).not.toContain("right-0");

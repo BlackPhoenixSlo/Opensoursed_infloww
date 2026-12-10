@@ -37,7 +37,6 @@
  */
 
 import { useReducer, useRef, useState } from "react";
-import * as Dialog from "@radix-ui/react-dialog";
 
 import DeniedPageGate from "@/components/shell/DeniedPage";
 import { DesktopUpdateBanner } from "@/components/shell/DesktopUpdateBanner";
@@ -50,8 +49,11 @@ import { DeployNotice } from "@/components/DeployNotice";
 import { useIsDesktop } from "@/hooks/useIsDesktop";
 import { useExitGhost } from "@/hooks/useExitGhost";
 import { OPEN_DIALOG, OS_EDGE_PX, useSwipe } from "@/hooks/useSwipe";
+import { lazyModule, useLazyModule } from "@/lib/lazyModule";
 import { hasCreatorColumn, isPopoutRoute } from "@/lib/nav";
 import { AllPlatformsContext } from "@/lib/platform";
+
+const mobileDrawerMod = lazyModule(() => import("@/components/shell/MobileSidebarDrawer"));
 
 const SIDEBAR_ID = "app-sidebar";
 const DRAWER_ID = "app-sidebar-drawer";
@@ -71,6 +73,8 @@ export default function FullAppShell({
   const drawerIs = docked ? "closed" : drawerOn(drawer, pathname);
   const drawerShown = drawerIs !== "closed";
   const drawerOpen = drawerIs === "open";
+  const drawerMod = useLazyModule(mobileDrawerMod, drawerShown);
+  const MobileDrawer = drawerMod?.default;
   const drawerRef = useRef<HTMLDivElement>(null);
   const backdropRef = useRef<HTMLDivElement>(null);
   useSwipe(null, {
@@ -101,26 +105,15 @@ export default function FullAppShell({
           collapsed={ofRail || collapsed}
           className="hidden lg:flex sticky top-[var(--chrome-top)] h-[calc(100dvh-var(--chrome-top))]"
         />
-        <Dialog.Root
-          open={drawerOpen}
-          onOpenChange={(open) => { if (!open) dispatchDrawer({ type: "close" }); }}
-        >
-          {drawerShown && <Dialog.Portal forceMount>
-            <Dialog.Overlay ref={backdropRef} className="pop-backdrop lg:hidden fixed inset-0 z-40 bg-black/50" />
-            <Dialog.Content
-              ref={drawerRef}
-              id={DRAWER_ID}
-              aria-describedby={undefined}
-              className="sheet-left lg:hidden fixed inset-y-0 left-0 z-50 flex max-w-[85vw] outline-none before:absolute before:inset-y-0 before:right-full before:w-32 before:bg-chrome"
-            >
-              <Dialog.Title className="sr-only">Menu</Dialog.Title>
-              <Sidebar
-                className="flex h-dvh pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))]"
-                onNavigate={() => dispatchDrawer({ type: "close" })}
-              />
-            </Dialog.Content>
-          </Dialog.Portal>}
-        </Dialog.Root>
+        {drawerShown && MobileDrawer && (
+          <MobileDrawer
+            id={DRAWER_ID}
+            open={drawerOpen}
+            drawerRef={drawerRef}
+            backdropRef={backdropRef}
+            onClose={() => dispatchDrawer({ type: "close" })}
+          />
+        )}
         {/* overflow-clip, not hidden: the window still scrolls, so sticky headers in the page hold. */}
         <main className="flex-1 min-w-0 bg-bg rounded-tl-xl overflow-clip">
           <AllPlatformsContext value={isPopoutRoute(pathname)}>

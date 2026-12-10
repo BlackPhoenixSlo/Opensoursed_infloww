@@ -208,6 +208,7 @@ def case_the_relay_registers_every_hook_in_one_layer_in_the_documented_order():
     names = [h.__name__ for h in server._http_hooks.hooks]
     assert names == [
         "_cap_vault_batch_body",
+        "relay_drain_hook",
         "deploy_notice_hook",
         "_persist_unhandled_errors",
         "_no_store_by_default",

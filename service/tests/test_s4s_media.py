@@ -32,7 +32,7 @@ PID = {aid: profile(o, aid)["profile_id"] for aid, o in ((A, OWNER_A), (B, OWNER
 PRIMARY = {aid: profile(o, aid)["posts"][0]["id"] for aid, o in ((A, OWNER_A), (B, OWNER_B), (C, OWNER_A))}
 FLAG = "S4S_LIVE_POSTING"
 CDN = "https://cdn2.onlyfans.com/files/a/b/"
-ax.of_write_paced.__kwdefaults__["min_gap_s"] = 0.0
+_harness.unpace_of_writes(ax.of_write_paced)
 
 
 def photo(vid: int, url: str | None = None, **extra) -> dict:

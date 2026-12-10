@@ -9,6 +9,7 @@ import {
 
 const ALICE: AuthedUserDTO = { user_id: "u1", username: "alice" };
 const BOB: AuthedUserDTO = { user_id: "u2", username: "bob" };
+const DROP: UserSessionEffect = { type: "dropInline" };
 
 function run(actions: UserSessionAction[], from: UserSessionState = initialUserSession) {
   const effects: UserSessionEffect[] = [];
@@ -112,11 +113,11 @@ describe("the boot probe settles the boot and decides", () => {
     ["bootOk, same user as the snapshot: no wipe", ALICE, { type: "bootOk", user: ALICE }, ALICE,
       [{ type: "snapshot", user: ALICE }]],
     ["bootOk, another user than the snapshot: wipe first", ALICE, { type: "bootOk", user: BOB }, BOB,
-      [{ type: "wipeCaches" }, { type: "snapshot", user: BOB }]],
+      [DROP, { type: "wipeCaches" }, { type: "snapshot", user: BOB }]],
     ["bootOk null (signed-out cookie) over a snapshot: signed out, no wipe", ALICE, { type: "bootOk", user: null },
-      null, [{ type: "snapshot", user: null }]],
+      null, [DROP, { type: "snapshot", user: null }]],
     ["bootAuthErr over a snapshot: signed out", ALICE, { type: "bootAuthErr" }, null,
-      [{ type: "snapshot", user: null }]],
+      [DROP, { type: "snapshot", user: null }]],
     ["bootAuthErr, no snapshot: signed out", null, { type: "bootAuthErr" }, null,
       [{ type: "snapshot", user: null }]],
   ])("%s", (_name, snapshot, action, user, effects) => {
@@ -128,10 +129,10 @@ describe("the boot probe settles the boot and decides", () => {
   it.each<[string, AuthedUserDTO | null]>([
     ["over a snapshot", ALICE],
     ["with no snapshot", null],
-  ])("bootNetErr %s: nobody shown, unreachable, snapshot and painted kept, no effects", (_name, snapshot) => {
+  ])("bootNetErr %s: nobody shown, unreachable, snapshot and painted kept, only unused inlines drop", (_name, snapshot) => {
     const step = decideUserSession(bootedWith(snapshot), { type: "bootNetErr" });
     expect(step.state).toEqual({ ...initialUserSession, boot: "unreachable", painted: snapshot });
-    expect(step.effects).toEqual([]);
+    expect(step.effects).toEqual(snapshot ? [DROP] : []);
   });
 });
 
@@ -169,7 +170,7 @@ describe("revalidateStart (focus / visible)", () => {
       { type: "revalidateStart", hidden: false },
       { type: "bootNetErr" },
     ]);
-    expect(effects).toEqual(BOOT_PROBE);
+    expect(effects).toEqual([...BOOT_PROBE, DROP]);
     expect(gateScreen(state, NO_CHATTER)).toBe("retry");
   });
 
@@ -211,12 +212,12 @@ describe("from the retry state, Retry (bootStart, no snapshot) is the boot again
 describe("the revalidate probe: a network error keeps the user, an auth error signs out", () => {
   it.each<[string, UserSessionAction, AuthedUserDTO | null, UserSessionEffect[]]>([
     ["revalidateNetErr: user kept, snapshot untouched", { type: "revalidateNetErr" }, ALICE, []],
-    ["revalidateAuthErr: signed out", { type: "revalidateAuthErr" }, null, [{ type: "snapshot", user: null }]],
-    ["revalidateOk null: signed out", { type: "revalidateOk", user: null }, null, [{ type: "snapshot", user: null }]],
+    ["revalidateAuthErr: signed out", { type: "revalidateAuthErr" }, null, [DROP, { type: "snapshot", user: null }]],
+    ["revalidateOk null: signed out", { type: "revalidateOk", user: null }, null, [DROP, { type: "snapshot", user: null }]],
     ["revalidateOk same user: adopted", { type: "revalidateOk", user: ALICE }, ALICE,
       [{ type: "snapshot", user: ALICE }]],
     ["revalidateOk another user: adopted WITHOUT a wipe (only boot wipes)", { type: "revalidateOk", user: BOB }, BOB,
-      [{ type: "snapshot", user: BOB }]],
+      [DROP, { type: "snapshot", user: BOB }]],
   ])("%s", (_name, action, user, effects) => {
     const step = decideUserSession(revalidating, action);
     expect(step.state).toEqual({ ...signedIn, user, revalidating: false });
@@ -235,6 +236,22 @@ describe("the revalidate probe: a network error keeps the user, an auth error si
   });
 });
 
+describe("unused inline answers drop on any change of signed-in user", () => {
+  it.each<[string, UserSessionState, UserSessionAction, boolean]>([
+    ["revalidation adopts another user", revalidating, { type: "revalidateOk", user: BOB }, true],
+    ["revalidation keeps the same user", revalidating, { type: "revalidateOk", user: ALICE }, false],
+    ["revalidation 401 signs out", revalidating, { type: "revalidateAuthErr" }, true],
+    ["logout from a signed-in user", signedIn, { type: "logout" }, true],
+    ["confirmed as another user", signedIn, { type: "confirmed", user: BOB }, true],
+    ["confirmed as the same user", signedIn, { type: "confirmed", user: ALICE }, false],
+    ["confirmed from nobody", settled, { type: "confirmed", user: BOB }, false],
+    ["boot answers over a painted snapshot of another user", bootedWith(ALICE), { type: "bootOk", user: BOB }, true],
+    ["revalidation net error", revalidating, { type: "revalidateNetErr" }, false],
+  ])("%s", (_name, from, action, drops) => {
+    expect(decideUserSession(from, action).effects.some((e) => e.type === "dropInline")).toBe(drops);
+  });
+});
+
 describe("principals from the flows (login, logout, impersonation) supersede the probes", () => {
   it.each<[string, UserSessionAction, AuthedUserDTO | null, AuthedUserDTO | null]>([
     ["confirmed user: committed and snapshotted", { type: "confirmed", user: BOB }, BOB, BOB],
@@ -245,7 +262,9 @@ describe("principals from the flows (login, logout, impersonation) supersede the
     for (const from of [signedIn, revalidating, bootedWith(ALICE), bootedWith(null), unreachable]) {
       const step = decideUserSession(from, action);
       expect(step.state).toEqual({ ...settled, user });
-      expect(step.effects).toEqual([{ type: "dropProbes" }, { type: "snapshot", user: snapshot }]);
+      expect(step.effects).toEqual([
+        ...(from.user && from.user.user_id !== user?.user_id ? [DROP] : []), { type: "dropProbes" },
+        { type: "snapshot", user: snapshot }]);
     }
   });
 

@@ -11,7 +11,8 @@ import { can, scopeCan, type AccountPlatform } from "@/lib/platform";
 import type { AccountMeta } from "@/lib/relay";
 import { MP } from "@/lib/messagesPro";
 import { cn } from "@/lib/utils";
-import { ChatGallery } from "./ChatGallery";
+import { useLazyModule } from "@/lib/lazyModule";
+import { chatGalleryMod } from "./chatChunks";
 import { MENU, MENU_ITEM } from "./MenuParts";
 import { useFanListMenu } from "./useFanListMenu";
 
@@ -86,6 +87,7 @@ export function FanListHeader({
   const scoped = galleryFan?.accountId ?? creatorId;
   const scopedGallery = useCanOrFallback(scoped, "chat_media");
   const showGallery = scoped ? scopedGallery : scopeCan(accounts, scopePlatforms, "chat_media");
+  const chatGallery = useLazyModule(chatGalleryMod, Boolean(galleryFor && showGallery));
   const scopedMass = useCapability(creatorId, "mass_message");
   const [firstPlatform, ...restPlatforms] = scopePlatforms;
   const massP = creatorId ? scopedMass
@@ -145,8 +147,8 @@ export function FanListHeader({
           />
         </div>
       )}
-      {galleryFor && showGallery && (
-        <ChatGallery accountId={galleryFor.accountId} fanId={galleryFor.fanId} onClose={() => setGalleryFor(null)} />
+      {galleryFor && showGallery && chatGallery && (
+        <chatGallery.ChatGallery accountId={galleryFor.accountId} fanId={galleryFor.fanId} onClose={() => setGalleryFor(null)} />
       )}
       {composer && (
         <LazyMassMessageComposer

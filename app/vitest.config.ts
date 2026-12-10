@@ -1,6 +1,7 @@
 import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
 import { resolve } from "node:path";
+import { resolveVitestMaxWorkers } from "./lib/vitestWorkers";
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { writePluginBarrel } = require("./lib/pluginBarrel.js") as { writePluginBarrel: (appRoot: string) => string[] };
@@ -21,6 +22,8 @@ const SLOW_JSDOM = [
   "components/growth/VaultProPage.test.tsx",
 ];
 
+const defaultWorkers = resolveVitestMaxWorkers(process.argv, process.env);
+
 export default defineConfig({
   plugins: [react()],
   test: {
@@ -29,7 +32,7 @@ export default defineConfig({
     setupFiles: ["./vitest.setup.ts"],
     exclude: ["node_modules/**", ".next/**"],
     passWithNoTests: true,
-    maxWorkers: 6,
+    maxWorkers: defaultWorkers,
     // include lives in the projects: extends: true concatenates arrays, so a root include would pull every file into slow-jsdom too.
     projects: [
       { extends: true, test: { name: "default", include: ["**/*.test.{ts,tsx}"], exclude: SLOW_JSDOM } },

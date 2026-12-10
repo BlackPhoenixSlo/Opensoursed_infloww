@@ -34,7 +34,7 @@ it.each([
   if (!retry) expect(result.bodyUsed).toBe(false);
 });
 
-it.each(["/auth/cells", "/admin/example"])("continues %s after a stalled renewal", async (url) => {
+it.each(["/auth/cells", "/admin/example"])("sends %s without waiting for a stalled renewal", async (url) => {
   vi.useFakeTimers();
   const timeout = vi.fn((ms: number) => {
     const controller = new AbortController();
@@ -54,9 +54,49 @@ it.each(["/auth/cells", "/admin/example"])("continues %s after a stalled renewal
 
   const request = fetchRenewing(url, {});
   const renewal = renewActor();
-  expect(fetch.mock.calls.map(([path]) => path)).toEqual(["/auth/actor"]);
-  await vi.advanceTimersByTimeAsync(10_000);
+  await vi.advanceTimersByTimeAsync(0);
   expect(fetch.mock.calls.map(([path]) => path)).toEqual(["/auth/actor", url]);
-  await expect(renewal).resolves.toBe(false);
   await expect(request).resolves.toBe(response);
+  await vi.advanceTimersByTimeAsync(10_000);
+  await expect(renewal).resolves.toBe(false);
+});
+
+it("reload while Control is down: a cached actor reaches the Cell, no wait on POST /auth/actor", async () => {
+  vi.stubGlobal("window", {});
+  const cellAnswer = new Response("{}");
+  const fetch = vi.fn((path: string) => path === "/auth/actor"
+    ? new Promise<Response>(() => {})
+    : Promise.resolve(cellAnswer));
+  vi.stubGlobal("fetch", fetch);
+
+  await expect(fetchRenewing("/api/of/v2/chats", {})).resolves.toBe(cellAnswer);
+  expect(fetch.mock.calls.map(([path]) => path)).toEqual(["/auth/actor", "/api/of/v2/chats"]);
+});
+
+it("no cached actor yet: the Cell's actor_missing 401 waits for the first mint, then retries", async () => {
+  vi.stubGlobal("window", {});
+  const ok = new Response("{}");
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(new Response())
+    .mockResolvedValueOnce(Response.json({ detail: { error: "actor_missing" } }, { status: 401 }))
+    .mockResolvedValueOnce(ok);
+  vi.stubGlobal("fetch", fetch);
+
+  await expect(fetchRenewing("/api/of/v2/chats", {})).resolves.toBe(ok);
+  expect(fetch.mock.calls.map(([path]) => path)).toEqual(["/auth/actor", "/api/of/v2/chats", "/api/of/v2/chats"]);
+});
+
+it("a Cell's actor 401 waits for the mint only until the caller's deadline, then returns the 401 without a retry", async () => {
+  vi.stubGlobal("window", {});
+  const unauthorized = Response.json({ detail: { error: "actor_missing" } }, { status: 401 });
+  const fetch = vi.fn((path: string) => path === "/auth/actor" ? new Promise<Response>(() => {}) : Promise.resolve(unauthorized));
+  vi.stubGlobal("fetch", fetch);
+  const deadline = new AbortController();
+
+  const request = fetchRenewing("/api/of/v2/chats", { signal: deadline.signal });
+  await new Promise((r) => setTimeout(r, 0));
+  deadline.abort(new DOMException("signal timed out", "TimeoutError"));
+
+  await expect(request).resolves.toBe(unauthorized);
+  expect(fetch.mock.calls.map(([path]) => path)).toEqual(["/auth/actor", "/api/of/v2/chats"]);
 });

@@ -4,7 +4,9 @@ import contextlib
 import json
 import os
 import sqlite3
+import tempfile
 import types
+from pathlib import Path
 from unittest.mock import patch
 
 from curl_cffi import requests as curl
@@ -392,6 +394,28 @@ async def kill(point: str) -> list[Check]:
     return out
 
 
+async def moved() -> list[Check]:
+    fan, anchor = next(_fans), "moved"
+    http = FakeHttp()
+    st, first = await post(http, fan, anchor)
+    again = FakeHttp()
+    with tempfile.TemporaryDirectory() as tmp:
+        copy = Path(tmp) / "chatterly.db"
+        with contextlib.closing(sqlite3.connect(str(_harness.DB_PATH))) as src, \
+                contextlib.closing(sqlite3.connect(str(copy))) as dst:
+            src.backup(dst)
+        import send_ops
+        try:
+            send_ops.install(f"sqlite:///{copy}")
+            with cells(epoch="2"):
+                st2, body2 = await post(again, fan, anchor)
+        finally:
+            restart()
+    return [("Creator moved, browser lost the ACK: the copied DB carries the ledger row; replay on the new Cell"
+             " returns the first body, 0 wire calls", st == st2 == 200 and body2 == first and not again.calls
+             and len(http.accepts) == 1, {"first": [st, first], "replay": [st2, body2], "calls": again.calls})]
+
+
 def _late_claim():
     import send_ops
     real_claim, real_finish = send_ops._claim, send_ops._finish
@@ -459,6 +483,7 @@ async def run_all() -> list[Check]:
         checks += await boundary()
         for point in ("after_claim", "accepted", "after_update"):
             checks += await kill(point)
+        checks += await moved()
         import _send_kill_held
         checks += await _send_kill_held.run()
     return checks

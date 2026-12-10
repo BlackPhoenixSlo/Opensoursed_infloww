@@ -466,11 +466,20 @@ describe("cell mode", () => {
 
   it("a 401 renews oi_actor on control once, then retries the call", async () => {
     meta();
+    const f = byUrl({ "/auth/actor": [200], "/admin/chats/recent": [200, 401, 200] });
+    vi.stubGlobal("fetch", f);
+    await relay.get("/admin/chats/recent?account_id=1");
+    await relay.get("/admin/chats/recent?account_id=900539700124344320");
+    expect(urls(f)).toEqual(["/auth/actor", "/admin/chats/recent", "/admin/chats/recent", "/auth/actor", "/admin/chats/recent"]);
+    expect(f.mock.calls[3][1]).toMatchObject({ method: "POST", credentials: "same-origin" });
+  });
+
+  it("a 401 sent while the page's first mint is in flight waits for that mint, no second POST", async () => {
+    meta();
     const f = byUrl({ "/auth/actor": [200], "/admin/chats/recent": [401, 200] });
     vi.stubGlobal("fetch", f);
     await relay.get("/admin/chats/recent?account_id=900539700124344320");
-    expect(urls(f)).toEqual(["/auth/actor", "/admin/chats/recent", "/auth/actor", "/admin/chats/recent"]);
-    expect(f.mock.calls[2][1]).toMatchObject({ method: "POST", credentials: "same-origin" });
+    expect(urls(f)).toEqual(["/auth/actor", "/admin/chats/recent", "/admin/chats/recent"]);
   });
 
   it("parallel 401s share one renewal; a failed renewal returns the 401 without a retry", async () => {
@@ -478,7 +487,7 @@ describe("cell mode", () => {
     const f = byUrl({ "/auth/actor": [200], "/admin/chats/recent": [401, 401, 200] });
     vi.stubGlobal("fetch", f);
     await Promise.all([relay.get("/admin/chats/recent?account_id=1"), relay.get("/admin/chats/recent?account_id=2")]);
-    expect(urls(f).filter((u) => u === "/auth/actor")).toHaveLength(2);
+    expect(urls(f).filter((u) => u === "/auth/actor")).toHaveLength(1);
     const g = byUrl({ "/auth/actor": [401], "/admin/chats/recent": [401] });
     vi.stubGlobal("fetch", g);
     const heard = vi.fn();

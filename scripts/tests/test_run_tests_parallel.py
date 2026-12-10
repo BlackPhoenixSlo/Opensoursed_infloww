@@ -59,15 +59,14 @@ def test_run_seeds_cache_then_starts_slowest_first(tmp_path):
     assert "2 files passed, 0 failed" in second.stdout
 
 
-def test_targeted_and_failed_runs_do_not_poison_cache(tmp_path):
+def test_targeted_and_failed_runs_do_not_poison_cache(tmp_path, monkeypatch):
     tests = tmp_path / "t"
     tests.mkdir()
     (tests / "test_a.py").write_text("print('a ok')\n")
     (tests / "test_b.py").write_text("print('b ok')\n")
     cache_home = tmp_path / "cache"
-    cache = cache_home / "oi-test-times" / (
-        "__".join(p for p in tests.resolve().parts if p != "/") + ".tsv"
-    )
+    monkeypatch.setenv("XDG_CACHE_HOME", str(cache_home))
+    cache = rtp.times_path(tests, pytest=False)
     rtp.save_times(cache, {"test_a.py": 180.0, "test_b.py": 10.0})
     env = {"XDG_CACHE_HOME": str(cache_home), "PATH": "/usr/bin:/bin"}
 
@@ -87,3 +86,47 @@ def test_targeted_and_failed_runs_do_not_poison_cache(tmp_path):
     times = rtp.load_times(cache)
     assert times["test_a.py"] == 180.0
     assert times["test_b.py"] < 10.0
+
+
+def test_prefork_isolation_atexit_failure_and_timeout(tmp_path):
+    if sys.platform != "linux":
+        return
+    tests = tmp_path / "t"
+    tests.mkdir()
+    marker = tmp_path / "atexit.done"
+    thread_marker = tmp_path / "thread.done"
+    (tests / "test_ok.py").write_text(
+        "import atexit, os, sys, threading, time\n"
+        "from pathlib import Path\n"
+        "def f(x: int) -> str:\n"
+        "    return str(x)\n"
+        "assert f.__annotations__ == {'x': int, 'return': str}, f.__annotations__\n"
+        f"assert __name__ == '__main__' and Path(__file__).is_absolute() and Path(__file__).name == 'test_ok.py'\n"
+        "assert sys.argv[0].endswith('test_ok.py')\n"
+        "os.environ['LEAK_TEST'] = '1'\n"
+        f"atexit.register(lambda: Path({str(marker)!r}).write_text(f'{{os.getpid()}}:{{Path({str(thread_marker)!r}).read_text()}}'))\n"
+        "def bg():\n"
+        "    time.sleep(0.25)\n"
+        f"    Path({str(thread_marker)!r}).write_text('joined')\n"
+        "threading.Thread(target=bg, daemon=False).start()\n"
+        "print('ok-pid', os.getpid())\n"
+    )
+    (tests / "test_iso.py").write_text(
+        "import os\n"
+        "assert 'LEAK_TEST' not in os.environ\n"
+        "print('iso-pid', os.getpid())\n"
+    )
+    (tests / "_clock.py").write_text("import sys; PRELOADED = 'sqlalchemy' in sys.modules\n")
+    (tests / "test_clock_fresh.py").write_text("import _clock\nassert not _clock.PRELOADED\nprint('clock-fresh ok')\n")
+    (tests / "test_fail.py").write_text("import sys; print('boom', file=sys.stderr); sys.exit(3)\n")
+    (tests / "test_hang.py").write_text("import time; time.sleep(30)\n")
+    env = {"XDG_CACHE_HOME": str(tmp_path / "cache"), "PATH": "/usr/bin:/bin", "RUN_TESTS_PREFORK": "1"}
+    cmd = [sys.executable, str(RUNNER), str(tests.relative_to(tmp_path)), "-j", "4", "--timeout", "1"]
+    res = subprocess.run(cmd, cwd=tmp_path, env=env, capture_output=True, text=True, timeout=60)
+    assert res.returncode == 1, res.stdout + res.stderr
+    assert ", prefork," in res.stdout, res.stdout
+    assert "3 files passed, 1 failed, 1 timed out" in res.stdout, res.stdout
+    assert "boom" in res.stdout and "✗ FAILED   test_fail.py" in res.stdout
+    assert "✗ TIMEOUT  test_hang.py" in res.stdout
+    assert marker.exists() and marker.read_text().endswith(":joined")
+    assert thread_marker.exists() and thread_marker.read_text() == "joined"

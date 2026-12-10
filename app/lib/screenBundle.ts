@@ -58,7 +58,8 @@ export function classify(url: string, accountId: string | null, screen: Screen):
   if (screen.kind === "chat") return classifyChat(path, params, bare, accountId, screen);
   if (screen.kind === "dashboard") {
     const { from, to } = screen;
-    if (path === "/api/of/v2/users/me" && exactly(params, { max_age: params.get("max_age") })) {
+    const maxAge = params.get("max_age");
+    if (path === "/api/of/v2/users/me" && maxAge != null && exactly(params, { max_age: maxAge })) {
       return own("profile", false, screen);
     }
     if (path === "/api/of/v2/subscriptions/count/all" && bare) return own("subscriberCounts", true, screen);
