@@ -12,6 +12,7 @@ import { resetInline, seedInline } from "@/lib/inlineBoot";
 import { ACTOR_RENEW_MS, resetActorRenewal } from "@/lib/actorRenew";
 import { BUNDLE_TIMEOUT_MS, resetScreenBundles, useScreen } from "@/lib/screenBundle";
 import { bundlePath, type Screen } from "@/lib/screenKey";
+import { accountOf, routeOf } from "@/lib/cellRoute";
 
 const INBOX: Screen = { kind: "inbox", cursor: 0 };
 
@@ -609,6 +610,84 @@ describe("cell mode", () => {
     } finally {
       lookup.mockRestore();
     }
+  });
+
+  describe("chat screen bundle", () => {
+    const CHAT: Screen = { kind: "chat", accountId: "101", fanId: "42", lacks: ["settings"] };
+    const BUNDLE = { answers: [
+      { accountId: null, read: "fan", body: { fan_id: 42 } },
+      { accountId: "101", read: "settings", body: { from: "bundle" } },
+    ] };
+    const net = (f: ReturnType<typeof answer>) => relayCalls(f).map((c) => c[0]);
+    afterEach(() => { cleanup(); resetScreenBundles(); resetInline(); });
+
+    it("a chat read joins the in-flight bundle, which goes to the Creator's Cell", async () => {
+      meta();
+      const f = answer(null, 200, BUNDLE);
+      vi.stubGlobal("fetch", f);
+      renderHook(() => useScreen(CHAT));
+      const bundle = prefetchScreenBundle(CHAT);
+      await expect(relay.get("/admin/fans/101/42")).resolves.toEqual({ fan_id: 42 });
+      await expect(bundle).resolves.toEqual(BUNDLE);
+      expect(net(f)).toEqual(["/admin/screens/chat?account=101&fan=42&lacks=settings"]);
+      const [u, init] = relayCalls(f)[0];
+      const h = new Headers(init.headers);
+      expect([routeOf(u, h), accountOf(u, h)]).toEqual(["account", "101"]);
+    });
+
+    it("the Creator's settings read joins on Cells: cellRoute sends it to the Creator's Cell too", async () => {
+      meta();
+      const f = answer(null, 200, BUNDLE);
+      vi.stubGlobal("fetch", f);
+      renderHook(() => useScreen(CHAT));
+      const bundle = prefetchScreenBundle(CHAT);
+      await expect(relay.get("/admin/settings/applied", { accountId: "101" })).resolves.toEqual({ from: "bundle" });
+      await bundle;
+      expect(net(f)).toEqual(["/admin/screens/chat?account=101&fan=42&lacks=settings"]);
+      const h = new Headers({ "X-Account-Id": "101" });
+      expect(routeOf("/admin/settings/applied", h)).toBe(routeOf(bundlePath(CHAT), new Headers()));
+    });
+
+    it("the agency settings GET takes its inline answer while a Creator settings read waits on the bundle", async () => {
+      meta();
+      const held = Promise.withResolvers<Response>();
+      const f = answer(null, 200, BUNDLE);
+      f.mockReturnValueOnce(held.promise);
+      vi.stubGlobal("fetch", f);
+      seedInline({ "/admin/settings/applied": Promise.resolve({ status: 200, body: '{"from":"inline"}' }) });
+      renderHook(() => useScreen(CHAT));
+      const bundle = prefetchScreenBundle(CHAT);
+      const creator = relay.get("/admin/settings/applied", { accountId: "101" });
+      await expect(relay.get("/admin/settings/applied", { cellId: "c0" })).resolves.toEqual({ from: "inline" });
+      held.resolve(new Response(JSON.stringify(BUNDLE)));
+      await expect(creator).resolves.toEqual({ from: "bundle" });
+      await bundle;
+      expect(net(f)).toEqual(["/admin/screens/chat?account=101&fan=42&lacks=settings"]);
+    });
+
+    it("a fenced Creator's chat read skips the landed bundle, so its answer lifts the fence", async () => {
+      meta();
+      const f = answer("2", 200, BUNDLE);
+      vi.stubGlobal("fetch", f);
+      renderHook(() => useScreen(CHAT));
+      await prefetchScreenBundle(CHAT);
+      f.mockResolvedValueOnce(new Response(JSON.stringify({ detail: { error: "stale_cell_gen" } }), { status: 409, headers: { "X-Cell-Gen": "2" } }));
+      await expect(relay.post("/admin/accounts/101/x", {})).rejects.toMatchObject({ status: 409 });
+      await relay.get("/admin/fans/101/42");
+      await relay.post("/admin/accounts/101/x", {});
+      expect(net(f)).toEqual([
+        "/admin/screens/chat?account=101&fan=42&lacks=settings", "/admin/accounts/101/x", "/admin/fans/101/42", "/admin/accounts/101/x",
+      ]);
+    });
+
+    it("an inbox screen read skips the bundle on Cells", async () => {
+      meta();
+      const f = answer(null, 200, { list: [], hasMore: false });
+      vi.stubGlobal("fetch", f);
+      renderHook(() => useScreen(INBOX));
+      await relay.get("/api/of/v2/chats?limit=25&offset=0&order=recent", { accountId: "a" });
+      expect(net(f).map((u) => u.split("?")[0])).toEqual(["/api/of/v2/chats"]);
+    });
   });
 
   it("env unset: no refusal, no echo (as main)", async () => {

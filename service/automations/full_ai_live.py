@@ -266,7 +266,7 @@ async def load(account_id: str, fan_id: int, client) -> full_ai_turn.TurnFacts |
         thread_rows = [*thread_rows, *tail]     # a mid-burst Turn: her bubbles already out after his DM
         info = {k: v for k in FAN_INFO_FIELDS
                 if f is not None and isinstance(v := getattr(f, k), str) and v.strip()}
-    sold = await full_ai_owned.load_sold(aid, fan)
+    rows, sold = await full_ai_owned.load_live(aid, fan, rows)
     k = _folds(rows, sold, anchor.created_at, tuple(cut) if cut is not None else None)
     st, _ = full_ai_chat.build_state(turn, thread_rows, k["bought"], k["offer"], pending=k["pending"],
                                      photos=photos)
@@ -368,6 +368,10 @@ class _Run:
 
 
 class _Draining(Exception):
+    pass
+
+
+class _Replan(Exception):
     pass
 
 
@@ -529,7 +533,7 @@ async def _sent_ms(aid: str, fan: int) -> int | None:
 
 def _io(account_id: str, fan_id: int, anchor: Message, client, state: _Run,
         loaded: dict | None = None, config: dict | None = None,
-        typo_state: dict | None = None) -> full_ai_turn.TurnIO:
+        typo_state: dict | None = None, turn: tuple = ((), None, ())) -> full_ai_turn.TurnIO:
     config = config or {}
     aid, fan = str(account_id), int(fan_id)
     at = (anchor.created_at, int(anchor.message_id))
@@ -539,7 +543,7 @@ def _io(account_id: str, fan_id: int, anchor: Message, client, state: _Run,
         full_ai_test.send(row, parts, pick, over=over, desc=desc)
         if gif:
             row["reply_json"]["parts"].append(gif)
-        reply, landed, unknown, stop = row["reply_json"], 0, False, None
+        reply, landed, unknown, stop, saved = row["reply_json"], 0, False, None, True
         skipped: list[tuple[int, str]] = []
         rating = reply.get("rerate")
         ledger_anchor = full_ai_rerate.send_anchor(int(rating["pic_id"])) if rating else None
@@ -580,9 +584,9 @@ def _io(account_id: str, fan_id: int, anchor: Message, client, state: _Run,
                         if wpm is not None and "gif" not in part and not ax.draining() else 0)
                 await hold_with_typing(aid, fan, secs, typing_indicator=frame, cut=ax.draining)
                 await dm_rate.turn(aid, release_budget_s=INLINE_MAX_S)
-                look = Look(aid, fan, at, client, row, part, i, landed)
+                look = Look(aid, fan, at, client, row, part, i, landed, turn=turn[0], last_worded=turn[1], seen=turn[2])
                 why = await full_ai_look.last_look(look)
-                await full_ai_look.after_look(look, why)
+                saved = await full_ai_look.after_look(look, why)
             except run_slot.SlotLost as e:
                 # Nothing landed yet: re-raise so the retry reruns the whole Turn.
                 if not landed:
@@ -664,6 +668,10 @@ def _io(account_id: str, fan_id: int, anchor: Message, client, state: _Run,
                 await _attribute(aid, fan, int(mid), str(part.get("text") or ""), datetime.utcnow())
             landed += 1
             state.landed = landed
+        if stop is not None and stop[:2] == full_ai_look.UNSENT and not landed:
+            if row.get("id") is not None:
+                await _unreserve(row)
+            raise _Replan(saved)
         if skipped:
             reply.setdefault("unsent", []).extend(
                 {"kind": full_ai_look.kind(reply["parts"][j]), "reason": r, "index": j} for j, r in skipped)
@@ -906,6 +914,7 @@ async def _record_flag(account_id: str, fan_id: int, anchor: Message) -> None:
 
 async def _run(account_id: str, payload: dict) -> dict:
     aid, fan = str(account_id), int(payload["only_fan_ids"][0])
+    replans = int(payload.get("replans") or 0)
     await reap(aid, fan)
     if (off := await full_ai_owner_io.off_reason(aid)) is not None:
         log.info("full_ai_live_stood_down account=%s fan=%s check=off_switch reason=%s", aid, fan, off)
@@ -940,9 +949,13 @@ async def _run(account_id: str, payload: dict) -> dict:
         if facts is None:
             return {"skipped": "no_turn"}
         anchor = facts.cut_rows[-1]
-        pre = Look(aid, fan, (anchor.created_at, int(anchor.message_id)), client, None, None, -1, 0)
+        turn = full_ai_look.turn_ids(facts.cut_rows)
+        pre = Look(aid, fan, (anchor.created_at, int(anchor.message_id)), client, None, None, -1, 0,
+                   turn=turn[0], last_worded=turn[1], seen=turn[2])
         why = await full_ai_look.last_look(pre)
-        await full_ai_look.after_look(pre, why)
+        saved = await full_ai_look.after_look(pre, why)
+        if why == full_ai_look.UNSENT:
+            raise _Replan(saved)
         if why is not None:
             log.info("full_ai_live_stood_down account=%s fan=%s check=%s reason=%s", aid, fan, *why)
             return {"skipped": "%s:%s" % why}   # the pre-look: no Router / Writer call, no row
@@ -952,7 +965,7 @@ async def _run(account_id: str, payload: dict) -> dict:
             await _record_flag(aid, fan, anchor)
             return {"skipped": "rerate_flagged"}
         res = await full_ai_turn.run_turn(facts, _io(aid, fan, anchor, client, state,
-                                                     dict(facts.fan_info), facts.config, facts.typo_state))
+                                                     dict(facts.fan_info), facts.config, facts.typo_state, turn))
         if state.refused:
             return {"reason": state.refused, "row_id": res.row_id, "sent": 0}
         if state.taken:
@@ -963,6 +976,11 @@ async def _run(account_id: str, payload: dict) -> dict:
             raise state.lost
         return {"row_id": res.row_id, "route": res.decision.route, "row_status": res.status,
                 "sent": sum("message_id" in p for p in res.parts)}
+    except _Replan as e:
+        log.info("full_ai_live_replan account=%s fan=%s saved=%s: a Turn line was unsent", aid, fan, saved := e.args[0])
+        if saved or replans < _turn_watch.FULL_AI.replan_cap:
+            await _queue(aid, {**payload, "replans": replans + 1}, datetime.utcnow() + timedelta(seconds=0 if saved else BUSY_RETRY_S))
+        return {"skipped": "fan_unsent"}
     except _Draining:
         log.info("full_ai_live_draining account=%s fan=%s: re-queued", aid, fan)
         await _queue(aid, payload, datetime.utcnow() + timedelta(seconds=BUSY_RETRY_S))

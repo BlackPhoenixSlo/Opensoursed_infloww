@@ -138,7 +138,9 @@ const ME_SLOW_MS = 3_000;
 async function readMe(): Promise<MeOutcome> {
   try {
     const inline = takeInline(ME_PATH);
-    const r = (inline && await inline) ?? await fetch(ME_PATH, {
+    const fromInline = inline && await inline;
+    if (!fromInline) clearInline();
+    const r = fromInline ?? await fetch(ME_PATH, {
       credentials: "same-origin",
       headers: { Accept: "application/json" },
       signal: AbortSignal.timeout(ME_TIMEOUT_MS),
@@ -158,8 +160,10 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
   const queryClient = useQueryClient();
 
   const send = useCallback(function send(action: UserSessionAction) {
+    const prevId = sessionRef.current.user?.user_id ?? null;
     const { state, effects } = decideUserSession(sessionRef.current, action);
     sessionRef.current = state;
+    if (prevId && prevId !== (state.user?.user_id ?? null)) clearInline();
     for (const fx of effects) {
       switch (fx.type) {
         case "wipeCaches": void wipeIdentityCaches(queryClient); break;

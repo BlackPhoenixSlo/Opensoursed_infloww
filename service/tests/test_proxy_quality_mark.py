@@ -4,6 +4,7 @@ import _harness  # noqa: F401 — MUST be first (binds temp DB before engine imp
 _harness.bootstrap()
 
 import asyncio  # noqa: E402
+import copy  # noqa: E402
 import json  # noqa: E402
 import logging  # noqa: E402
 import os  # noqa: E402
@@ -931,6 +932,64 @@ def case_next_tick_rebalance_spreads_others_never_back_onto_the_source_nor_the_m
         moved = proxy_health.rebalance(since=proxy_health._now() - proxy_health.REBALANCE_INTERVAL_S)
     assert moved and moved[0] not in ("1", "7") and moved[2] == spare, moved
     assert _on(a) == []
+
+
+def _health(label):
+    st = {k: v for k, v in (proxy_health._state.get(label) or proxy_health_decide.blank()).items()
+          if k not in ("small_ms", "small_at")}
+    return st, proxy_health._tele.get(label)
+
+
+def case_speed_pass_small_ms_feeds_the_tie_break_when_no_fresh_probe():
+    a, b, c = _pool()
+    p = proxies.get_by_label
+    assert proxy_health.fresh_ttfb(p(a)) is None
+    with _Watch() as w, _Speed({a: [slow(ms=480)], b: [{**CLEAN, "exit_changed": True}]}):
+        _pass()
+        assert (proxy_health.fresh_ttfb(p(a)), proxy_health.fresh_ttfb(p(b)), proxy_health.fresh_ttfb(p(c))) \
+            == (480, 120, 120)
+        assert w.probed == []
+        for lb in (a, b, c):
+            assert _health(lb) == (proxy_health_decide.blank(), None), (lb, proxy_health._state.get(lb))
+            assert "probe" not in proxy_health._state[lb] and "probed_at" not in proxy_health._state[lb]
+
+
+def case_fresh_verify_probe_is_untouched_by_a_speed_pass_and_its_ttfb_wins():
+    a, b, c = _pool()
+    p = proxies.get_by_label
+    with _Watch():
+        proxy_health.record_probe(a, {"ok": True, "ttfb_ms": 200, "error": None})
+        proxy_health.record_probe(b, {"ok": False, "ttfb_ms": None, "error": "boom"})
+        before = {lb: dict(proxy_health._state[lb]) for lb in (a, b)}
+        tele = {lb: copy.deepcopy(proxy_health._tele.get(lb)) for lb in (a, b)}
+        with _Speed({a: [slow(ms=480)], b: [slow(ms=480)]}):
+            _pass()
+        for lb in (a, b):
+            st = proxy_health._state[lb]
+            assert {k: st[k] for k in before[lb]} == before[lb], (lb, before[lb], st)
+            assert proxy_health._tele.get(lb) == tele[lb], lb
+        assert proxy_health.fresh_ttfb(p(a)) == 200
+        assert proxy_health.fresh_ttfb(p(b)) == 480, "failed probe has no ttfb: speed reading is the fallback"
+        _advance(proxy_health.TTFB_FRESH_S - 1700)
+        with _Speed({a: [slow(ms=60)]}):
+            _pass()
+        assert proxy_health.fresh_ttfb(p(a)) == 60, "stale probe ttfb loses to a fresh speed reading"
+
+
+def case_error_readings_set_nothing_and_stale_speed_readings_are_ignored():
+    a, b, c = _pool()
+    p = proxies.get_by_label
+    with _Watch(), _Speed({a: [err("ProxyError", 300)], b: [err("http_429", 4)], c: [slow(ms=480), err("cap")]}):
+        _pass()
+        assert proxy_health.fresh_ttfb(p(a)) is None and proxy_health.fresh_ttfb(p(b)) is None
+        assert not any("small_ms" in (proxy_health._state.get(lb) or {}) for lb in (a, b))
+        for lb in (a, b):
+            assert _health(lb) == (proxy_health_decide.blank(), None), (lb, proxy_health._state.get(lb))
+        assert proxy_health.fresh_ttfb(p(c)) == 480
+        _pass()
+        assert proxy_health.fresh_ttfb(p(c)) == 480, "an error reading keeps the last good one"
+        _advance(proxy_health.TTFB_FRESH_S)
+        assert proxy_health.fresh_ttfb(p(c)) is None, "stale"
 
 
 if __name__ == "__main__":

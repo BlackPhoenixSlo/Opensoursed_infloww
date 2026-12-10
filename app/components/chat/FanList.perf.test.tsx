@@ -6,6 +6,7 @@ import type { Scope } from "@/contexts/ScopeContext";
 import type { AccountMeta, OFChatItem } from "@/lib/relay";
 import { resetCellFlagForTests } from "@/lib/cellFlag";
 import { forgetCellMap } from "@/lib/cellMap";
+import { chatsQueryKey } from "@/hooks/useChatList";
 import { perfFgNow, perfIngestOff, perfLog, perfOpId } from "@/lib/perfLog";
 import { chatOpenStart, resetVisibleWaitForTests, useVisibleWait } from "@/hooks/useVisibleWait";
 import { renderWithProviders } from "@/test-utils";
@@ -19,8 +20,11 @@ vi.mock("@/lib/relay", async (orig) =>
   (await import("./composerTestHarness")).mockRelayModule(await orig()));
 vi.mock("@/lib/perfLog");
 vi.mock("@/lib/events", async () => (await import("./composerTestHarness")).mockEventsModule());
-const deferral = vi.hoisted(() => ({ ready: true }));
-vi.mock("@/hooks/useDeferredMount", () => ({ useDeferredMount: () => deferral.ready }));
+const deferral = vi.hoisted(() => ({ ready: true, real: false }));
+vi.mock("@/hooks/useDeferredMount", async (orig) => {
+  const actual = await orig<typeof import("@/hooks/useDeferredMount")>();
+  return { useDeferredMount: (ms?: number, floorMs?: number) => deferral.real ? actual.useDeferredMount(ms, floorMs) : deferral.ready };
+});
 vi.mock("@/contexts/ScopeContext", () => ({
   useScope: () => ({ scope, setScope: vi.fn(), accountId: scope.kind === "model" ? scope.accountId : null, eventScope: "all" }),
 }));
@@ -53,6 +57,7 @@ let s03DelayMs = 0;
 let downLate = false;
 let downFails = false;
 let upEmpty = false;
+let seed: OFChatItem[] = [];
 let scope: Scope = { kind: "all" };
 let meta: HTMLMetaElement;
 let ops = 0;
@@ -86,6 +91,7 @@ beforeEach(() => {
   downFails = false;
   upEmpty = false;
   deferral.ready = true;
+  deferral.real = false;
   scope = { kind: "all" };
   routeRelay("/auth/cells", () => MAP);
   const late = <T,>(ctx: { cellId?: string | null } | undefined, reply: () => T) => ctx?.cellId === "s03" && s03DelayMs
@@ -103,7 +109,8 @@ beforeEach(() => {
       }),
     }));
   });
-  routeRelay("/admin/chats/recent", () => ({ list: [] }));
+  seed = [];
+  routeRelay("/admin/chats/recent", () => ({ list: seed }));
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); forgetCellMap(); meta.remove(); resetCellFlagForTests(); });
 
@@ -178,13 +185,147 @@ it("fetched zero-row page refetching in the background keeps 'No conversations f
   }
 }, 20_000);
 
-it("spend chips wait for the deferred mount: no /spend-batch while the first rows land", async () => {
-  deferral.ready = false;
-  renderWithProviders(<FanList selected={null} onSelect={vi.fn()} />, new QueryClient({ defaultOptions: { queries: { retry: false } } }));
-  await screen.findByText("Fan On Up", undefined, { timeout: 4_000 });
-  await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
-  expect(relayGet.mock.calls.filter(([p]) => String(p).includes("/spend-batch"))).toEqual([]);
-});
+function spendCalls() {
+  const at: number[] = [];
+  routeRelay("/spend-batch", () => { at.push(Date.now()); return { spend: {} }; });
+  return at;
+}
+const SPEND_TIMER_MS = 2_500;
+
+function oneBox() {
+  meta.remove();
+  resetCellFlagForTests();
+}
+
+async function past(ms: number) {
+  await act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+}
+
+it("Cells: spend starts as live page 0 settles, before the 2.5 s timer; none while a Creator's rows still load; one per Creator", async () => {
+  deferral.real = true;
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    s03DelayMs = 500;
+    const spendAt = spendCalls();
+    const t0 = Date.now();
+    renderWithProviders(<FanList selected={null} onSelect={vi.fn()} />, new QueryClient({ defaultOptions: { queries: { retry: false } } }));
+    await past(400);
+    expect(screen.queryByText("Fan On Down")).toBeNull();
+    expect(spendAt).toEqual([]);
+    await screen.findByText("Fan On Down", undefined, { timeout: 4_000 });
+    await waitFor(() => expect(spendAt).toHaveLength(2));
+    expect(Math.max(...spendAt) - t0).toBeLessThan(SPEND_TIMER_MS);
+    await past(SPEND_TIMER_MS);
+    expect(spendAt).toHaveLength(2);
+  } finally {
+    vi.useRealTimers();
+  }
+}, 20_000);
+
+it("Cells: a partial page with a Creator's follow-up pending starts no spend before the 2.5 s timer, then one call for the landed Creator only", async () => {
+  deferral.real = true;
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    downLate = true;
+    spendCalls();
+    const spendFor = () => relayGet.mock.calls.map(([p]) => String(p)).filter((p) => p.includes("/spend-batch")).map((p) => p.split("/")[3]);
+    const t0 = Date.now();
+    renderWithProviders(<FanList selected={null} onSelect={vi.fn()} />, new QueryClient({ defaultOptions: { queries: { retry: false } } }));
+    await screen.findByText("Fan On Up", undefined, { timeout: 4_000 });
+    expect(await screen.findByText(/Still loading: Nova Down/, undefined, { timeout: 4_000 })).toBeInTheDocument();
+    await past(SPEND_TIMER_MS - (Date.now() - t0) - 50);
+    expect(spendFor()).toEqual([]);
+    await past(100);
+    await waitFor(() => expect(spendFor()).toEqual([UP.id]));
+    await past(SPEND_TIMER_MS);
+    expect(spendFor()).toEqual([UP.id]);
+  } finally {
+    vi.useRealTimers();
+  }
+}, 20_000);
+
+it("one box: seeded rows fetch no spend before the timer; it starts as OF's page 0 lands", async () => {
+  oneBox();
+  deferral.real = true;
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    const spendAt = spendCalls();
+    seed = [chat(UP.id, 200000009, "Seeded Fan")];
+    routeRelay("/api/of/v2/chats?", () =>
+      new Promise((resolve) => setTimeout(() => resolve({ list: [chat(UP.id, 200000001, "Fan On Up")], hasMore: false }), 800)));
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const t0 = Date.now();
+    renderWithProviders(<FanList selected={null} onSelect={vi.fn()} />, qc);
+    await screen.findByText("Seeded Fan", undefined, { timeout: 4_000 });
+    await past(400);
+    expect(spendAt).toEqual([]);
+    await past(400);
+    await screen.findByText("Fan On Up", undefined, { timeout: 4_000 });
+    await waitFor(() => expect(spendAt).toHaveLength(1));
+    expect(spendAt[0] - t0).toBeLessThan(SPEND_TIMER_MS);
+    await past(SPEND_TIMER_MS);
+    expect(spendAt).toHaveLength(1);
+  } finally {
+    vi.useRealTimers();
+  }
+}, 20_000);
+
+it("one box: restored rows refetching fetch no spend before the timer, only once live page 0 lands", async () => {
+  oneBox();
+  deferral.real = true;
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    const spendAt = spendCalls();
+    routeRelay("/api/of/v2/chats?", () =>
+      new Promise((resolve) => setTimeout(() => resolve({ list: [chat(UP.id, 200000001, "Fan On Up")], hasMore: false }), 800)));
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    qc.setQueryData(chatsQueryKey("all", UP.id), {
+      pages: [{ rows: [chat(UP.id, 200000008, "Restored Fan")], hasMore: false, moreAccounts: [], scanned: 1, session: "restored" }], pageParams: [0],
+    }, { updatedAt: Date.now() - 60 * 60_000 });
+    const t0 = Date.now();
+    renderWithProviders(<FanList selected={null} onSelect={vi.fn()} />, qc);
+    await screen.findByText("Restored Fan", undefined, { timeout: 4_000 });
+    await past(400);
+    expect(spendAt).toEqual([]);
+    await past(400);
+    await screen.findByText("Fan On Up", undefined, { timeout: 4_000 });
+    await waitFor(() => expect(spendAt).toHaveLength(1));
+    expect(spendAt[0] - t0).toBeLessThan(SPEND_TIMER_MS);
+    await past(SPEND_TIMER_MS);
+    expect(spendAt).toHaveLength(1);
+  } finally {
+    vi.useRealTimers();
+  }
+}, 20_000);
+
+it("one box: an Owe reply walk over hasMore pages fetches spend once, after the walk, before the timer", async () => {
+  oneBox();
+  deferral.real = true;
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    const spendAt = spendCalls();
+    const pageAt: number[] = [];
+    routeRelay("/api/of/v2/chats?", (path) => {
+      const offset = Number(new URLSearchParams(path.split("?")[1]).get("offset") ?? 0);
+      return new Promise((resolve) => setTimeout(() => {
+        pageAt.push(Date.now());
+        resolve({ list: [chat(UP.id, 200000100 + offset, `Walk Fan ${offset}`)], hasMore: true });
+      }, offset === 0 ? 600 : 200));
+    });
+    const t0 = Date.now();
+    renderWithProviders(<FanList selected={null} onSelect={vi.fn()} />, new QueryClient({ defaultOptions: { queries: { retry: false } } }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Owe reply/ }, { timeout: 4_000 }));
+    await screen.findByText("Walk Fan 75", undefined, { timeout: 4_000 });
+    await waitFor(() => expect(spendAt).toHaveLength(1));
+    expect(pageAt).toHaveLength(4);
+    expect(spendAt[0]).toBeGreaterThanOrEqual(pageAt[3]);
+    expect(spendAt[0] - t0).toBeLessThan(SPEND_TIMER_MS);
+    await past(SPEND_TIMER_MS);
+    expect(spendAt).toHaveLength(1);
+  } finally {
+    vi.useRealTimers();
+  }
+}, 20_000);
 
 it("grey cleared: the Creator's span ends with its foreground time", async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });

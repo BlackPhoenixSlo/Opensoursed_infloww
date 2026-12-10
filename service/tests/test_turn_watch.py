@@ -51,6 +51,10 @@ def case_decide_table():
         ("hold", _fan(1, 1, operator=True), F, 3, tw.YIELD),
         ("hold", _ev(turn_unsent=True), W, 0, tw.GO),
         ("hold", _ev(turn_unsent=True, last_worded_unsent=True), W, 0, tw.REPLAN),
+        ("hold", _ev(turn_unsent=True, before_ours=True), W, 0, tw.REPLAN),
+        ("hold", _ev(turn_unsent=True, before_ours=True), W, 3, tw.REPLAN),
+        ("hold", _ev(turn_unsent=True, last_worded_unsent=True), W, 3, tw.FINISH),
+        ("hold", _ev(before_ours=True), W, 0, tw.GO),
         ("hold", _ev(purchased=True), W, 0, tw.REPLAN),
         ("hold", _ev(purchased=True), F, 0, tw.REPLAN),
         ("hold", _ev(ours_unsent=True), W, 0, tw.GO),
@@ -68,6 +72,8 @@ def case_decide_table():
         ("burst", _fan(1, 1, turn_unsent=True), F, 0, tw.FINISH),
         ("burst", _ev(turn_unsent=True), W, 0, tw.GO),
         ("burst", _ev(turn_unsent=True, last_worded_unsent=True), F, 0, tw.REPLAN),
+        ("burst", _ev(turn_unsent=True, before_ours=True), F, 0, tw.REPLAN),
+        ("burst", _ev(turn_unsent=True, before_ours=True), F, 3, tw.REPLAN),
         ("burst", _ev(purchased=True), F, 0, tw.REPLAN),
         ("burst", _ev(purchased=True), W, 0, tw.REPLAN),
         ("burst", _ev(purchased=True), F, 3, tw.FINISH),
@@ -160,6 +166,8 @@ async def case_probe_purchase_and_last_worded_unsent():
     ev = await tw.probe(*args, turn_ids=turn)
     assert ev.turn_unsent and not ev.last_worded_unsent, ev
     assert tw.decide("hold", ev, tw.FULL_AI, 0) == tw.GO and tw.decide("settle", ev, tw.FULL_AI, 0) == tw.REPLAN
+    ev = await tw.probe(aid, fid, anchor, "welcome_chatter", (), turn_ids=turn)
+    assert ev.before_ours and tw.decide("hold", ev, tw.FULL_AI, 0) == tw.REPLAN, ev
 
     async with get_session() as s:
         (await s.get(Message, (aid, fid, b + 3))).is_unsent = True

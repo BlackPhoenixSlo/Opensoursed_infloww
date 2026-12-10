@@ -1,4 +1,4 @@
-import { queryOptions } from "@tanstack/react-query";
+import { queryOptions, type QueryClient } from "@tanstack/react-query";
 
 import type { FanId } from "@/lib/fanId";
 import { relay, type RelayContext } from "@/lib/relay";
@@ -35,18 +35,40 @@ const BG_CTX: RelayContext = { priority: "background" };
 
 export const splitInboxKey = (accountId: string | null) => ["split-inbox", accountId] as const;
 
+export const readSplitInbox = (accountId: string) =>
+  relay.get<SplitInboxResponse>(`/admin/split-inbox?account_id=${encodeURIComponent(accountId)}`, BG_CTX);
+
 export const splitInboxQueryOptions = (accountId: string | null) =>
   queryOptions({
     queryKey: splitInboxKey(accountId),
     enabled: accountId !== null,
-    queryFn: () =>
-      relay.get<SplitInboxResponse>(
-        `/admin/split-inbox?account_id=${encodeURIComponent(accountId!)}`,
-        BG_CTX,
-      ),
+    queryFn: () => readSplitInbox(accountId!),
     staleTime: 60_000,
     refetchOnWindowFocus: false,
   });
+
+export const BUNDLE_JOIN_WAIT_MS = 0;
+
+function isSplitInbox(body: unknown, accountId: string): body is SplitInboxResponse {
+  const b = body as { account_id?: unknown; config?: unknown } | null | undefined;
+  return b?.account_id === accountId && typeof b.config === "object" && b.config !== null;
+}
+
+export function bundleSplitInboxes(answer: unknown): SplitInboxResponse[] {
+  const answers = (answer as { answers?: unknown } | null | undefined)?.answers;
+  return (Array.isArray(answers) ? answers : []).flatMap((a) => {
+    const ans = a as { accountId?: unknown; read?: unknown; body?: unknown; status?: unknown };
+    return typeof ans.accountId === "string" && ans.read === "splitInbox" && ans.status == null && isSplitInbox(ans.body, ans.accountId)
+      ? [ans.body] : [];
+  });
+}
+
+export const bundleSplitInbox = (answer: unknown, accountId: string): SplitInboxResponse | undefined =>
+  bundleSplitInboxes(answer).find((s) => s.account_id === accountId);
+
+export function seedSplitInbox(qc: QueryClient, accountId: string, body: SplitInboxResponse): void {
+  if (qc.getQueryData(splitInboxKey(accountId)) === undefined) qc.setQueryData(splitInboxKey(accountId), body);
+}
 
 export interface SplitInboxEdits {
   account_ids: string[];

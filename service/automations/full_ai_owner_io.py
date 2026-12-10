@@ -16,7 +16,9 @@ from automations import _funnel_walkers
 from automations import _human_outbound
 from automations import full_ai_config
 from automations._skiplist import HARD_SKIP_REASONS, should_skip_muted_creator
-from automations.full_ai_owner import OwnerFacts, claims, fan_after, in_fans, of_app_human, yield_left_s
+from automations.full_ai_owner import (
+    OwnerFacts, claims, fan_after, fan_unsent, in_fans, of_app_human, yield_left_s,
+)
 from db.engine import get_session
 from db.models import AccountAiConfig, Blacklist, Fan, FunnelState, MassRun, Message, SkipList
 from local_thread import thread_reader
@@ -184,11 +186,11 @@ async def _walk_advancing(account_id: str, fan_id: int, s) -> bool:
 
 
 async def _human(account_id: str, fan_id: int, anchor_at: datetime, client,
-                 live_read: bool, ours=frozenset()) -> tuple[str | None, datetime | None, dict | None]:
+                 live_read: bool, ours=frozenset()) -> tuple[str | None, datetime | None, dict | None, frozenset[int]]:
     if await _human_outbound.manual_outbound_since(account_id, fan_id, since=anchor_at):
-        return "human", None, None
+        return "human", None, None, frozenset()
     if not live_read or client is None:
-        return None, None, None
+        return None, None, None, frozenset()
     try:
         src = thread_reader(account_id, client)
         data = await asyncio.to_thread(lambda: src.get_messages(fan_id, limit=10, peek=True))
@@ -203,10 +205,11 @@ async def _human(account_id: str, fan_id: int, anchor_at: datetime, client,
                     Message.message_id.in_(ids)))).scalars())
         at = of_app_human(items, fan_id=int(fan_id), anchor_at=anchor_at, known_ids=known | set(ours))
         his = fan_after(items, fan_id=int(fan_id), anchor_at=anchor_at)
+        gone = fan_unsent(items, fan_id=int(fan_id))
     except Exception:
         log.warning("full_ai_owner OF-app read failed account=%s fan=%s", account_id, fan_id, exc_info=True)
-        return None, None, None
-    return ("human_of_app" if at is not None else None), at, his
+        return None, None, None, frozenset()
+    return ("human_of_app" if at is not None else None), at, his, gone
 
 
 async def start_human_yield(account_id: str, fan_id: int, sent_at: datetime) -> None:
@@ -243,13 +246,13 @@ async def load(account_id: str, fan_id: int, anchor_at: datetime, *, client=None
     else:
         listed = int(fan_id) in await _listed(account_id, {int(fan_id)}, cfg, client)
     # The OF-app read only when nothing above it already stops the Turn (an off switch = 0 OF reads).
-    human, human_at, his = await _human(account_id, int(fan_id), anchor_at, client,
-                                        live_read and off is None and listed, ours)
+    human, human_at, his, gone = await _human(account_id, int(fan_id), anchor_at, client,
+                                              live_read and off is None and listed, ours)
     audience_ok, _why = await audience_allows_fan(account_id, fan_id, kind=AUDIENCE_KIND)
     return OwnerFacts(
         off=off, listed=listed, hard_skip=hard, audience_ok=bool(audience_ok), human=human, human_at=human_at,
         walk_advancing=walk, spend_cents=spend_of(account_id, fan),
-        top_spend_cents=_top_spend_cents(cfg), fan_newest=his)
+        top_spend_cents=_top_spend_cents(cfg), fan_newest=his, fan_unsent=gone)
 
 
 async def claimed_ids(account_id: str, fan_ids, *, client=None) -> set[int]:

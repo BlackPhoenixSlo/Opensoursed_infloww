@@ -58,7 +58,7 @@ import { splitInboxKey } from "@/lib/splitInbox";
 import { badgeUnreadView, chatAccountOf, chatRowKey, UNREAD_VIEW_MAX_AGE_MS, type UnreadView } from "@/lib/chatsCache";
 import { relayNow } from "@/lib/ageClock";
 import { describeLoadError, isDeepRefused, isRateLimited, setRelayFocus, type OFChatItem } from "@/lib/relay";
-import { INTENT_EVENTS, scrollGesture, type IntentEvent, type ListCaller } from "@/hooks/chatListLoadMore";
+import { INTENT_EVENTS, mayAutoPage, scrollGesture, type IntentEvent, type ListCaller } from "@/hooks/chatListLoadMore";
 import { proxyImage } from "@/lib/mediaUrl";
 import { type FanId, lastMessageFromFan } from "@/lib/fanId";
 import { excludedFromBadges, isUnreadChat } from "@/lib/chatUnread";
@@ -91,6 +91,15 @@ const NO_TOTALS: CreatorFreshnessState = {};
  *  OWE_REPLY_SCAN_CAP rows have been scanned (whichever comes first). */
 const OWE_REPLY_TARGET = 8;       // stop early once we have this many on screen
 const OWE_REPLY_SCAN_CAP = 100;   // and never scan more than this many chats deep
+
+// clientHeight 0 = tab hidden or panel not laid out yet: autofilling then would page forever.
+function autofillDue(
+  scroller: HTMLElement | null | undefined,
+  a: { hasMore: boolean; fillExhausted: boolean; failed: boolean; pagesLoaded: number; visibleRows: number },
+): boolean {
+  if (!a.hasMore || a.fillExhausted || a.failed || !mayAutoPage(a)) return false;
+  return !!scroller && scroller.offsetParent !== null && scroller.clientHeight > 0 && scroller.scrollHeight <= scroller.clientHeight + 80;
+}
 
 // The search box is sent as OF's `query` once typing pauses this long: each
 // live search takes seconds (measured 6.8-8.3 s on a live deployment), so a name typed fast is
@@ -504,10 +513,11 @@ export function FanList({
     : `Inbox · ${BRAND_NAME}`;
   useDocumentTitle(inboxTabTitle, setTabTitle);
 
-  const { spend: spendMap, loaded } = useFanSpend(foldersReady ? rows : []);
-  const spendLoaded = foldersReady && loaded;
-  // One transactions feed per active account in scope. Memoized to avoid
-  // re-triggering useQueries when row order changes but account set doesn't.
+  const [firstWalkSettled, setFirstWalkSettled] = useState(false);
+  const spendReady = foldersReady || firstWalkSettled;
+  const { spend: spendMap, loaded } = useFanSpend(spendReady ? rows : []);
+  const spendLoaded = spendReady && loaded;
+  // Memoized so a new row order with the same account set does not re-trigger useQueries.
   const purchaseAccountIds = useMemo(() => {
     if (!foldersReady) return [];
     const set = new Set<string>();
@@ -692,21 +702,25 @@ export function FanList({
   // which would falsely terminate the autofill check, OR — worse — the
   // real query could land with hasMore=true and 0 real rows and we'd
   // loop loadMore against an empty result. Re-runs once seed dissolves.
+  const pagesLoaded = q.pages?.length ?? 0;
   useEffect(() => {
-    if (!q.isSuccess || isFromSeed) return;
-    if (!q.hasMore || q.isFetching) return;
-    if (fillExhausted) return;
+    if (!q.isSuccess || isFromSeed || q.isFetching) return;
     const scroller = sentinelRef.current?.parentElement;
-    if (!scroller) return;
-    // Tab not visible or panel not mounted yet — clientHeight will be 0
-    // and we'd burst forever. Wait for it to actually layout.
-    if (scroller.offsetParent === null || scroller.clientHeight === 0) return;
     const id = requestAnimationFrame(() => {
-      if (scroller.scrollHeight > scroller.clientHeight + 80) return;
-      loadMore("autofill");
+      if (autofillDue(scroller, { hasMore: q.hasMore, fillExhausted, failed: q.isError, pagesLoaded, visibleRows: visibleRowsRef.current })) loadMore("autofill");
     });
     return () => cancelAnimationFrame(id);
-  }, [rows.length, q.hasMore, q.isFetching, q.isSuccess, isFromSeed, fillExhausted, loadMore]);
+  }, [rows.length, q.hasMore, q.isFetching, q.isSuccess, q.isError, isFromSeed, fillExhausted, pagesLoaded, loadMore]);
+
+  // Same frame and same predicate as the autofill above: settled = no automatic page is coming.
+  useEffect(() => {
+    if (firstWalkSettled || !q.fetchedLive || q.isFetching || rows.length === 0 || q.loading.size > 0 || !fillDone) return;
+    const scroller = sentinelRef.current?.parentElement;
+    const id = requestAnimationFrame(() => {
+      if (!autofillDue(scroller, { hasMore: q.hasMore, fillExhausted, failed: q.isError, pagesLoaded, visibleRows: visibleRowsRef.current })) setFirstWalkSettled(true);
+    });
+    return () => cancelAnimationFrame(id);
+  }, [firstWalkSettled, q.fetchedLive, q.isFetching, rows.length, q.loading, fillDone, q.hasMore, q.isError, fillExhausted, pagesLoaded]);
 
   // The rows' time column is measured from this render, to the minute: the
   // column and the badges read no finer, and a clock that moved every render

@@ -7,13 +7,16 @@ import { bundlePath, type Screen } from "@/lib/screenKey";
 import { bootScreen, type CookieRead } from "@/lib/screenEntry";
 
 export const INLINE_TIMEOUT_MS = 2_500;
+const PROBES = [ME_PATH, CHATTER_ME_PATH];
+// Cells: only agency-scoped reads Control answers itself; Creator/fan-in keys carry actor+grant+placement gen.
+const CELLS_EXTRAS = new Set([APPLIED_SETTINGS_PATH]);
 
 export function inlinePaths(pathAndSearch: string | null, cookie: CookieRead): string[] {
   if (!pathAndSearch) return [];
   const { pathname } = new URL(pathAndSearch, "http://x");
   if (!isBootedPath(pathname)) return [];
-  const extra = process.env.OI_CELL_MAP ? [] : extraPaths(pathname, bootScreen(pathAndSearch, cookie));
-  return [ME_PATH, CHATTER_ME_PATH, ...extra].map(inlineKey);
+  const extra = extraPaths(pathname, bootScreen(pathAndSearch, cookie));
+  return [...PROBES, ...(process.env.OI_CELL_MAP ? extra.filter((p) => CELLS_EXTRAS.has(p)) : extra)].map(inlineKey);
 }
 
 function extraPaths(pathname: string, s: Screen | null): string[] {
@@ -28,6 +31,7 @@ function extraPaths(pathname: string, s: Screen | null): string[] {
 export function startInline(paths: string[], cookie: string | null, relayUrl: string): InlineData | null {
   if (!cookie || !paths.length) return null;
   const base = relayUrl.replace(/\/+$/, "");
+  const only200 = (p: string) => !!process.env.OI_CELL_MAP && !PROBES.includes(p);
   const get = async (p: string): Promise<InlineAnswer> => {
     try {
       // Per-request promises, never cached or shared: one browser's answers must not land in another's HTML.
@@ -38,6 +42,7 @@ export function startInline(paths: string[], cookie: string | null, relayUrl: st
         signal: AbortSignal.timeout(INLINE_TIMEOUT_MS),
       });
       if (r.status < 200 || r.status >= 500 || (r.status >= 300 && r.status < 400)) return null;
+      if (only200(p) && r.status !== 200) return null;
       return { status: r.status, body: await r.text() };
     } catch {
       return null;

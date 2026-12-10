@@ -137,7 +137,7 @@ def case_read_only_engine_hides_bound_values():
 async def case_full_ai_owner_io_reads_the_local_thread():
     client = _Client()
     with _on(NO_THREAD):
-        human, at, his = await full_ai_owner_io._human(AID, FAN_B, _at(1), client, True)
+        human, at, his, _gone = await full_ai_owner_io._human(AID, FAN_B, _at(1), client, True)
     assert client.calls == [], client.calls
     assert (human, at) == (None, None) and his is not None and his["id"] == 203, (human, at, his)
 
@@ -152,7 +152,7 @@ async def case_full_ai_owner_io_sees_a_pump_stored_creator_echo_as_human():
     client = _Client()
     with _on(NO_THREAD):
         got = await full_ai_owner_io._human(AID, FAN_HUMAN, anchor, client, True)
-    assert client.calls == [] and got == ("human", None, None), (client.calls, got)
+    assert client.calls == [] and got == ("human", None, None, frozenset()), (client.calls, got)
 
 
 async def case_ppv_readback_finds_the_ppv_locally():

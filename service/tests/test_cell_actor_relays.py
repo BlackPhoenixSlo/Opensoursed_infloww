@@ -99,7 +99,7 @@ def _cells():
                     if _ask_h(ports[sid], "GET", "/livez")[0] == 200:
                         return
                 assert time.monotonic() < deadline, "relay never answered /livez"
-                time.sleep(0.1)
+                time.sleep(0.03)
 
         def stop(sid: str) -> None:
             p, log = procs.pop(sid)
@@ -125,8 +125,9 @@ def _cells():
                 live(sid)
             yield ports, {sid: str(root / sid / "relay.db") for sid in ports}, root, placement, restart
         finally:
-            for p, log in procs.values():
+            for p, _log in procs.values():
                 p.kill()
+            for p, log in procs.values():
                 p.wait()
                 log.close()
 

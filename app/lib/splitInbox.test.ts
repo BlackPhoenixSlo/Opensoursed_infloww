@@ -1,7 +1,8 @@
+import { QueryClient } from "@tanstack/react-query";
 import { describe, expect, it } from "vitest";
 
 import {
-  groupOf, inboxGate, lockedGroup, effectiveInboxScope, pickEveryModel, splitInboxKey, type InboxSplit, type SplitInboxConfig, type SplitRead,
+  bundleSplitInboxes, groupOf, inboxGate, lockedGroup, effectiveInboxScope, pickEveryModel, seedSplitInbox, splitInboxKey, type InboxSplit, type SplitInboxConfig, type SplitRead,
 } from "./splitInbox";
 
 const config = { group_count: 2, assignments: { f1: 1, f2: 2, f3: 1 } };
@@ -190,5 +191,54 @@ describe("pickEveryModel", () => {
       { status: "success", config: { group_count: x.groupCount, assignments: {} }, myGroup: null } as SplitRead]]));
     const kept = Object.fromEntries(Object.entries(picks).flatMap(([k, g]) => g == null || !splits.has(k) ? [] : [[k, g]]));
     expect(effectiveInboxScope(splits, kept).invalid).toEqual({});
+  });
+});
+
+describe("seedSplitInbox", () => {
+  const body = (n: number) => ({ account_id: "a", config: { group_count: n, assignments: {} }, my_group: null });
+  it.each<[string, (qc: QueryClient) => unknown, number]>([
+    ["absent: seeded", () => {}, 2],
+    ["older entry kept", (qc) => qc.setQueryData(splitInboxKey("a"), body(4), { updatedAt: Date.now() - 600_000 }), 4],
+    ["fresher entry kept", (qc) => qc.setQueryData(splitInboxKey("a"), body(4), { updatedAt: Date.now() + 60_000 }), 4],
+    ["invalidated entry kept for its refetch", (qc) => {
+      qc.setQueryData(splitInboxKey("a"), body(4));
+      return qc.invalidateQueries({ queryKey: splitInboxKey("a") });
+    }, 4],
+  ])("%s", async (_n, prior, want) => {
+    const qc = new QueryClient();
+    await prior(qc);
+    seedSplitInbox(qc, "a", body(2));
+    expect(qc.getQueryData<{ config: { group_count: number } }>(splitInboxKey("a"))?.config.group_count).toBe(want);
+  });
+});
+
+describe("bundleSplitInboxes", () => {
+  const cfg = (aid: string, n: number) => ({ account_id: aid, config: { group_count: n, assignments: {} } });
+  it.each<[string, unknown, unknown[]]>([
+    ["ok answers by Creator", { answers: [
+      { accountId: "10", read: "splitInbox", body: cfg("10", 2) },
+      { accountId: "10", read: "chats", body: { list: [] } },
+      { accountId: "11", read: "splitInbox", body: cfg("11", 1) },
+    ] }, [cfg("10", 2), cfg("11", 1)]],
+    ["error answers are not seeded", { answers: [
+      { accountId: "10", read: "splitInbox", status: 504, detail: { upstream_status: "bundle_deadline" } },
+      { accountId: "11", read: "splitInbox", status: 500, body: cfg("11", 2) },
+      { accountId: "12", read: "*", status: 404, detail: "Bundle does not include this Creator" },
+    ] }, []],
+    ["envelope and body name different Creators → nothing", { answers: [
+      { accountId: "10", read: "splitInbox", body: cfg("11", 2) },
+      { accountId: "12", read: "splitInbox", body: { config: { group_count: 2, assignments: {} } } },
+    ] }, []],
+    ["config missing or not an object → nothing", { answers: [
+      { accountId: "10", read: "splitInbox", body: { account_id: "10" } },
+      { accountId: "11", read: "splitInbox", body: { account_id: "11", config: 2 } },
+      { accountId: "12", read: "splitInbox", body: { account_id: "12", config: null } },
+    ] }, []],
+    ["no body or no Creator → nothing", { answers: [
+      { accountId: "10", read: "splitInbox" }, { accountId: null, read: "splitInbox", body: {} },
+    ] }, []],
+    ["junk", null, []],
+  ])("%s", (_n, body, want) => {
+    expect(bundleSplitInboxes(body)).toEqual(want);
   });
 });

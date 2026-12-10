@@ -83,12 +83,13 @@ def _control_and_cell():
                         if _ask(port, "GET", "/livez")[0] == 200:
                             break
                     assert time.monotonic() < deadline, "relay never answered /livez"
-                    time.sleep(0.5)
+                    time.sleep(0.03)
             yield ports, {sid: str(root / sid / "relay.db") for sid in ports}, {sid: root / sid / "relay.log"
                                                                                   for sid in ports}
         finally:
-            for p, log, _work in procs:
+            for p, _log, _work in procs:
                 p.terminate()
+            for p, log, _work in procs:
                 try:
                     p.wait(30)
                 except subprocess.TimeoutExpired:

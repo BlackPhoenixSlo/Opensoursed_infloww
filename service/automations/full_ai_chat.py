@@ -96,7 +96,8 @@ async def _reads(s, account_id: str, fan_id: int, cut, turn: list[Message]) -> t
     if cut is not None:
         thread_rows = list(reversed((await s.execute(
             select(Message)
-            .where(*chat, Message.direction.in_(("in", "out")), _before_or_at(*cut))
+            .where(*chat, Message.direction.in_(("in", "out")), _before_or_at(*cut),
+                   or_(Message.direction == "out", Message.is_unsent.is_(False)))
             .order_by(Message.created_at.desc(), Message.message_id.desc())
             .limit(router.THREAD_LINES))).scalars().all()))
         # The Pending offer stand-in: her newest priced, unbought, not-unsent

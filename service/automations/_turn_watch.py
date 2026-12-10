@@ -33,6 +33,7 @@ class Events:
     ours_unsent: bool
     purchased: bool = False
     last_worded_unsent: bool = False
+    before_ours: bool = False
 
 
 @dataclass(frozen=True)
@@ -63,6 +64,8 @@ def settle_wait(first: datetime, newest: datetime, now: datetime, policy: Policy
 def decide(phase: Phase, events: Events, policy: Policy, replans: int) -> Verdict:
     if events.operator:
         return YIELD
+    if events.turn_unsent and events.before_ours:
+        return REPLAN
     if replans >= policy.replan_cap:
         return FINISH
     if phase == "settle":
@@ -147,7 +150,7 @@ async def probe(account_id: str, fan_id: int, anchor_key: Key | None, own_kind: 
     # Same-second tie between a live and an unsent worded bubble counts as removed: replanning is the safe side.
     last_gone = gone_w is not None and (live_w is None or gone_w >= live_w)
     return Events(datetime.utcnow(), int(n), _dt(first), _dt(newest), bool(money), bool(words),
-                  bool(op), bool(t_unsent), bool(o_unsent), bool(paid), last_gone)
+                  bool(op), bool(t_unsent), bool(o_unsent), bool(paid), last_gone, not sent_ids)
 
 
 async def newest_in(account_id: str, fan_id: int) -> Key | None:

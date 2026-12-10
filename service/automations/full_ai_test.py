@@ -266,7 +266,7 @@ def chat_tease_of(rows, now: datetime) -> dict:
 
 
 def open_offers_of(rows) -> list:
-    over = {_loads(r.offer_item_ref).get("over") for r in _offers(rows)}
+    over = {_loads(r.offer_item_ref).get("over") for r in rows}
     owned = owned_of(rows)
     return [r for r in _offers(rows) if r.offer_price_cents > 0 and r.outcome is None
             and r.id not in over and not _media(r, "locked") <= owned]

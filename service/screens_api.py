@@ -42,6 +42,7 @@ STALE_READS = ("profile", "subscriberCounts", "newFans")
 STALE_MAX_S = 30 * 60.0
 STALE_ENTRIES = 4096
 HELD_S = 0.25
+HEADS_GRACE_S = 0.4
 EXPIRED_SESSION_S = 35.0
 _EXPIRED_INBOX: OrderedDict[str, tuple[float, int, int]] = OrderedDict()
 _SHARED: dict[tuple, asyncio.Future] = {}
@@ -365,7 +366,7 @@ async def _thread_heads(request: Request, answers: list[dict], until: float, foc
     def fetch(pairs: list[tuple[str, int]]) -> Awaitable[dict]:
         read = Read("threadHeads", None, "/admin/messages", {"pairs": pairs}, lambda: thread_heads.load(pairs))
         return _shared(read, _inner_request(request, read.path, {}, None, focus))
-    left = until - time.monotonic()
+    left = until + HEADS_GRACE_S - time.monotonic()
     if left > 0:
         await thread_heads.bounded(answers, left, fetch)
 

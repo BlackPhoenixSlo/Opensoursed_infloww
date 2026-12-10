@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import _harness
 
+import atexit  # noqa: E402
 import contextlib  # noqa: E402
 import json  # noqa: E402
 import sqlite3  # noqa: E402
@@ -27,6 +28,7 @@ class S4SFleet(Fleet):
         doc = json.loads(self.placement.read_text())
         doc["accounts"] = {f"onlyfans:{a}": c for a, c in CELL.items()}
         self.placement.write_text(json.dumps(doc))
+        self.initial_placement = self.placement.read_text()
         for sid in ("s02", "s03"):
             self.extra[sid]["OI_ACCOUNTS"] = ",".join(f"onlyfans:{a}" for a, c in CELL.items() if c == sid)
         self.cut: dict[str, str] = {}
@@ -52,6 +54,60 @@ def _fleet(*sids: str, cut: dict | None = None, cells: bool = True):
             f.stop_all()
 
 
+_S4S_TABLES = (
+    "s4s_schedule", "s4s_requests", "s4s_media", "s4s_posts", "s4s_profiles",
+    "s4s_blocks", "scheduled_jobs", "posts", "send_ops", "automation_runs", "actions",
+)
+_SHARED_TMP: tempfile.TemporaryDirectory | None = None
+_SHARED_FLEET: S4SFleet | None = None
+
+
+def _cleanup_shared() -> None:
+    global _SHARED_FLEET, _SHARED_TMP
+    if _SHARED_FLEET is not None:
+        _SHARED_FLEET.stop_all()
+        _SHARED_FLEET = None
+    if _SHARED_TMP is not None:
+        _SHARED_TMP.cleanup()
+        _SHARED_TMP = None
+
+
+def _reset_s4s(f: S4SFleet) -> None:
+    f.extra["s01"].pop("S4S_LIVE_POSTING", None)
+    f.cut.clear()
+    f.ensure_running("s01", "s02", "s03")
+    for sid in ("s02", "s03"):
+        st, _h, raw = _ask(f.port[sid], "GET", "/_drive/pause")
+        assert st == 200, (sid, st, raw[:300])
+    f.restore_placement()
+    for sid in ("s01", "s02", "s03"):
+        work = f.root / sid
+        for name in ("posts.jsonl", "pause.hold", "media-pause.hold", "media-malformed.hold", "sync.hold", "cut.name"):
+            (work / name).unlink(missing_ok=True)
+        for mark in work.glob("cut-*.done"):
+            mark.unlink(missing_ok=True)
+        with contextlib.closing(sqlite3.connect(f.db[sid], timeout=30)) as c, c:
+            for tbl in _S4S_TABLES:
+                c.execute(f"DELETE FROM {tbl}")
+    f.mark_logs()
+    for sid in ("s02", "s03"):
+        st, _h, raw = _ask(f.port[sid], "GET", "/_drive/resume")
+        assert st == 200, (sid, st, raw[:300])
+
+
+@contextlib.contextmanager
+def _shared_fleet():
+    global _SHARED_TMP, _SHARED_FLEET
+    if _SHARED_FLEET is None:
+        _SHARED_TMP = tempfile.TemporaryDirectory()
+        atexit.register(_cleanup_shared)
+        _SHARED_FLEET = S4SFleet(Path(_SHARED_TMP.name), True)
+        _SHARED_FLEET.start("s01", "s02", "s03")
+    f = _SHARED_FLEET
+    _reset_s4s(f)
+    yield f
+
+
 def _call(port: int, method: str, path: str, who: dict, body: dict | None = None, want: int = 200) -> dict:
     st, _h, raw = _ask(port, method, path, who, body)
     assert st == want, (method, path, st, raw[:400])
@@ -60,13 +116,16 @@ def _call(port: int, method: str, path: str, who: dict, body: dict | None = None
 
 def _signed_in(f: S4SFleet) -> dict:
     ctl = f.port["s01"]
-    st, h, raw = _ask(ctl, "POST", "/auth/register", body={"username": "acmeowner", "password": "Owner-Pw-77"})
-    assert st == 200, (st, raw[:300])
-    owner, who = json.loads(raw)["user_id"], {"Cookie": _cookie(h)}
+    if f.owner is None:
+        st, h, raw = _ask(ctl, "POST", "/auth/register", body={"username": "acmeowner", "password": "Owner-Pw-77"})
+        assert st == 200, (st, raw[:300])
+        f.owner = (json.loads(raw)["user_id"], {"Cookie": _cookie(h)})
+    owner, who = f.owner
     with contextlib.closing(sqlite3.connect(f.db["s01"], timeout=30)) as c, c:
         for aid in CELL:
-            c.execute("INSERT INTO accounts (id, is_active_default) VALUES (?, 1)", (aid,))
-            c.execute("INSERT INTO user_accounts (user_id, account_id, created_at) VALUES (?, ?, '2026')", (owner, aid))
+            c.execute("INSERT OR IGNORE INTO accounts (id, is_active_default) VALUES (?, 1)", (aid,))
+            c.execute("INSERT OR IGNORE INTO user_accounts (user_id, account_id, created_at) VALUES (?, ?, '2026')",
+                      (owner, aid))
     for sid in ("s02", "s03"):
         _wait(lambda sid=sid: _q(f.db[sid], "SELECT COUNT(*) FROM user_accounts WHERE user_id = ?",
                                  (owner,)) == [(len(CELL),)], 60)
@@ -135,7 +194,7 @@ def _materialized(f: S4SFleet, slots: list[int]) -> None:
 
 
 def case_cross_cell_pair_posts_once_on_each_cell() -> None:
-    with _fleet("s01", "s02", "s03") as f:
+    with _shared_fleet() as f:
         who = _signed_in(f)
         pids = _opt_in(f, who, NOVA_A, NOVA_B)
         profiles = _call(f.port["s01"], "GET", "/admin/s4s/profiles", who)["profiles"]
@@ -219,7 +278,7 @@ def case_cross_cell_pair_posts_once_on_each_cell() -> None:
 
 
 def case_cancel_before_slot_and_control_down() -> None:
-    with _fleet("s01", "s02", "s03") as f:
+    with _shared_fleet() as f:
         who = _signed_in(f)
         pids = _opt_in(f, who, NOVA_A, NOVA_B)
         slots = _accepted(f, who, pids, NOVA_A, NOVA_B)
@@ -282,8 +341,11 @@ def case_cancel_before_slot_and_control_down() -> None:
 
 def case_cut_points_never_post_twice() -> None:
     want = {"after_control_claim": 1, "before_wire": 0, "after_wire": 1}
-    for cut, posts in want.items():
-        with _fleet("s01", "s02", "s03", cut={"s02": cut}) as f:
+    with _shared_fleet() as f:
+        for idx, (cut, posts) in enumerate(want.items()):
+            if idx:
+                _reset_s4s(f)
+            (f.root / "s02" / "cut.name").write_text(cut)
             who = _signed_in(f)
             pids = _opt_in(f, who, NOVA_A, NOVA_B)
             slots = _accepted(f, who, pids, NOVA_A, NOVA_B)
@@ -324,7 +386,7 @@ def _media_on_cell(f: S4SFleet, aid: str, vault: int) -> int:
 
 
 def case_same_cell_pair_posts_once_and_keeps_media() -> None:
-    with _fleet("s01", "s02", "s03") as f:
+    with _shared_fleet() as f:
         who = _signed_in(f)
         pids = _opt_in(f, who, NOVA_A, NOVA_C)
         local = _media_on_cell(f, NOVA_C, 55)
@@ -363,7 +425,7 @@ def case_same_cell_pair_posts_once_and_keeps_media() -> None:
 
 
 def case_unexpected_media_copy_failure_propagates() -> None:
-    with _fleet("s01", "s02", "s03") as f:
+    with _shared_fleet() as f:
         who = _signed_in(f)
         pids = _opt_in(f, who, NOVA_A, NOVA_C)
         _media_on_cell(f, NOVA_C, 55)
@@ -378,7 +440,7 @@ def case_unexpected_media_copy_failure_propagates() -> None:
 
 
 def case_cross_cell_media_refused_at_send() -> None:
-    with _fleet("s01", "s02", "s03") as f:
+    with _shared_fleet() as f:
         who = _signed_in(f)
         pids = _opt_in(f, who, NOVA_A, NOVA_B)
         _media_on_cell(f, NOVA_B, 77)

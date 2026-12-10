@@ -2,14 +2,14 @@
 
 
 import { useCallback } from "react";
-import { useMutation, useQueries, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
+import { useMutation, useQueries, useQueryClient, type QueryClient, type UseQueryResult } from "@tanstack/react-query";
 
 import { cellMode } from "@/lib/cellFlag";
-import { loadCellMap } from "@/lib/cellMap";
+import { cellScopeToken, firstPageFlight, loadCellMap } from "@/lib/cellMap";
 import { mergeSplitConfigs, relayErrorKey, writeByCell, type FailedCell } from "@/lib/cellWrites";
 import { relay, RelayError } from "@/lib/relay";
 import {
-  splitInboxKey, splitInboxQueryOptions, type SplitInboxConfig, type SplitInboxEdits, type SplitInboxResponse,
+  BUNDLE_JOIN_WAIT_MS, bundleSplitInbox, readSplitInbox, splitInboxKey, splitInboxQueryOptions, type SplitInboxConfig, type SplitInboxEdits, type SplitInboxResponse,
   type SplitRead,
 } from "@/lib/splitInbox";
 
@@ -61,6 +61,18 @@ async function saveAcrossCells(edits: SplitInboxEdits): Promise<Saved> {
   return { configs };
 }
 
+async function joinInboxBundle(qc: QueryClient, accountId: string, signal: AbortSignal): Promise<SplitInboxResponse> {
+  const cached = () => qc.getQueryData<SplitInboxResponse>(splitInboxKey(accountId));
+  if (cached() === undefined) {
+    const token = cellScopeToken();
+    const flight = await firstPageFlight(accountId, BUNDLE_JOIN_WAIT_MS, signal);
+    const joined = bundleSplitInbox(flight, accountId) ?? (token === null || cellScopeToken() === token ? cached() : undefined);
+    if (joined) return joined;
+  }
+  signal.throwIfAborted();
+  return readSplitInbox(accountId);
+}
+
 export function useSplitInboxes(accountIds: readonly string[], { refetchOnMount }: { refetchOnMount?: "always" } = {}) {
   const qc = useQueryClient();
   const combine = useCallback(
@@ -69,7 +81,10 @@ export function useSplitInboxes(accountIds: readonly string[], { refetchOnMount 
     [accountIds],
   );
   const splits = useQueries({
-    queries: accountIds.map((id) => ({ ...splitInboxQueryOptions(id), ...(refetchOnMount && { refetchOnMount }) })),
+    queries: accountIds.map((id) => ({
+      ...splitInboxQueryOptions(id),
+      ...(refetchOnMount ? { refetchOnMount } : cellMode() && { queryFn: ({ signal }: { signal: AbortSignal }) => joinInboxBundle(qc, id, signal) }),
+    })),
     combine,
   });
   const save = useMutation<Saved, Error, SplitInboxEdits>({

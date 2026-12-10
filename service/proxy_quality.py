@@ -64,6 +64,7 @@ def _read(label: str, r: dict[str, Any]) -> str | None:
     kind = speed_probe.quality(r, st.get("exit"))
     if r.get("exit_id"):
         st["exit"] = r["exit_id"]
+    proxy_health.note_speed(label, r)
     return kind
 
 

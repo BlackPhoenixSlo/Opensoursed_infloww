@@ -50,6 +50,7 @@ class OwnerFacts:
     spend_cents: int | None
     top_spend_cents: int        # 0 = no limit
     fan_newest: dict | None = None   # the OF read's newest item HE sent after the anchor (None: none / not read)
+    fan_unsent: frozenset[int] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -126,10 +127,19 @@ def of_app_human(items: list[dict], *, fan_id: int, anchor_at: datetime, known_i
     return min(hits) if hits else None
 
 
+def _his(m, fan_id: int) -> bool:
+    return isinstance(m, dict) and str((m.get("fromUser") or {}).get("id")) == str(fan_id)
+
+
+def fan_unsent(items: list[dict], *, fan_id: int) -> frozenset[int]:
+    return frozenset(int(m["id"]) for m in items or []
+                     if _his(m, fan_id) and m.get("isUnsent") and str(m.get("id", "")).isdigit())
+
+
 def fan_after(items: list[dict], *, fan_id: int, anchor_at: datetime) -> dict | None:
     best, best_key = None, None
     for m in items or []:
-        if not isinstance(m, dict) or str((m.get("fromUser") or {}).get("id")) != str(fan_id):
+        if not _his(m, fan_id) or m.get("isUnsent"):
             continue
         at = of_time(m.get("createdAt"))
         if at is None or at <= anchor_at or not str(m.get("id", "")).isdigit():

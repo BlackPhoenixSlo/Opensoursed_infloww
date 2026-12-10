@@ -821,21 +821,61 @@ def case_messages_basic_gets_no_thread_heads():
 
 
 def case_late_thread_heads_are_skipped_not_waited_for():
+    import screens_api
     import thread_heads
 
-    async def slow(pairs, per_chat=thread_heads.HEAD_MESSAGES):
-        await asyncio.sleep(3)
-        return {}
+    budget = 0.5
+
+    async def past_cap(pairs, per_chat=thread_heads.HEAD_MESSAGES):
+        await asyncio.sleep(max(0.0, t0 + budget + screens_api.HEADS_GRACE_S + 0.15 - time.monotonic()))
+        return {p: [{"body": "hey"}] for p in pairs}
     _use(a1=UnreadOF(A1), a2=UnreadOF(A2))
-    with patch.object(thread_heads, "load", slow):
+    with patch.object(thread_heads, "load", past_cap):
         t0 = time.monotonic()
-        got = _inbox(OWNER_A, deadline_ms=500)
+        got = _inbox(OWNER_A, deadline_ms=int(budget * 1000))
         took = time.monotonic() - t0
         t0 = time.monotonic()
         route = _get(OWNER_A, "/api/of/v2/chats", A1, limit=25, offset=0, order="recent", refresh=1)[1]
         route_took = time.monotonic() - t0
-    assert took < 2.0, took
-    assert got["chats"][A1]["list"] and "threadHeads" not in got["chats"][A1]
+    assert took < budget + screens_api.HEADS_GRACE_S + 0.3, took
+    assert got["chats"][A1]["list"] and "threadHeads" not in got["chats"][A1], got["chats"][A1].get("threadHeads")
+    assert "threadHeads" not in got["chats"][A2]
     assert route_took < 2.0 and route["list"] and "threadHeads" not in route, route_took
+
+
+def case_chats_done_at_the_deadline_still_carry_thread_heads():
+    import thread_heads
+
+    async def quick(pairs, per_chat=thread_heads.HEAD_MESSAGES):
+        await asyncio.sleep(0.3)
+        return {p: [{"body": "hey"}] for p in pairs}
+    _use(a1=UnreadOF(A1, slow_s=0.8, slow_on={"chats"}), a2=UnreadOF(A2, slow_s=0.8, slow_on={"chats"}))
+    with patch.object(thread_heads, "load", quick):
+        got = _inbox(OWNER_A, deadline_ms=1000)
+    assert got["chats"][A1]["list"] and _heads(got["chats"][A1]) == list(range(12)), got["chats"][A1].get("threadHeads")
+    assert _heads(got["chats"][A2]) == [0, 1, 2]
+
+
+def case_cell_heads_past_the_deadline_land_inside_the_grace():
+    import screens_api
+    import thread_heads
+
+    deadline, done = 1.0, []
+
+    async def past_deadline(pairs, per_chat=thread_heads.HEAD_MESSAGES):
+        await asyncio.sleep(0.7)
+        done.append(time.monotonic())
+        return {p: [{"body": "hey"}] for p in pairs}
+    _use(a1=UnreadOF(A1, slow_s=0.45, slow_on={"chats"}), a2=UnreadOF(A2, slow_s=0.45, slow_on={"chats"}))
+    with patch.object(screens_api, "cell_mode", Mock(cells_on=lambda: True)), patch.object(thread_heads, "load", past_deadline):
+        t0 = time.monotonic()
+        got = _inbox(OWNER_A, deadline_ms=int(deadline * 1000))
+        took = time.monotonic() - t0
+    assert not _late(got), got
+    assert _heads(got["chats"][A1]) == list(range(12)), got["chats"][A1].get("threadHeads")
+    assert _heads(got["chats"][A2]) == [0, 1, 2]
+    assert done and done[0] - t0 > deadline, "heads must finish past the deadline for this case to mean anything"
+    assert took < deadline + screens_api.HEADS_GRACE_S + 0.25, took
+    assert took < deadline * 3500 / 2250, "Cell client aborts at CELL_PAINT_MS 3500 for CELL_DEADLINE_MS 2250"
 
 _harness.run()

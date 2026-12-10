@@ -31,12 +31,15 @@ export function scheduledSendsKey(accountId: string, fanId: FanId) {
 }
 
 export function useServerScheduledSends(accountId: string | null, fanId: FanId | null) {
+  const qc = useQueryClient();
+  const queryKey = scheduledSendsKey(accountId ?? "", fanId ?? 0);
   return useQuery<ServerScheduledSend[]>({
-    queryKey: scheduledSendsKey(accountId ?? "", fanId ?? 0),
+    queryKey,
     queryFn: async () => {
+      const changedSinceBundle = qc.getQueryState(queryKey)?.isInvalidated;
       const resp = await relay.get<ListResp>(
         `/api/of/v2/scheduled-sends?fan_id=${fanId}`,
-        { accountId },
+        changedSinceBundle ? { accountId, intent: "explicit" } : { accountId },
       );
       return (resp.list ?? []).sort(
         (a, b) => new Date(a.run_at).getTime() - new Date(b.run_at).getTime(),

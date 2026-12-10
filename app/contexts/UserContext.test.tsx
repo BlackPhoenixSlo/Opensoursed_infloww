@@ -6,6 +6,7 @@ import { UserProvider, useUser, wipeIdentityStorage } from "@/contexts/UserConte
 import { cookieValue, rememberScope } from "@/lib/screenEntry";
 import { clearPersistedCache } from "@/lib/rqPersister";
 import { forgetPush } from "@/lib/webPush";
+import { resetInline, seedInline, takeInline } from "@/lib/inlineBoot";
 
 vi.mock("@/lib/rqPersister", () => ({ clearPersistedCache: vi.fn(async () => {}) }));
 vi.mock("@/lib/webPush", async (importOriginal) => ({
@@ -60,6 +61,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  resetInline();
 });
 
 describe("UserContext focus/visibility revalidation", () => {
@@ -267,6 +269,38 @@ describe("UserContext boot against an unreachable relay", () => {
     });
     expect(screen.getByTestId("user")).toHaveTextContent("alice");
     expect(screen.getByTestId("boot")).toHaveTextContent("settled");
+  });
+
+  it("a focus revalidation adopting another user drops the unused inline answers (next agency read goes to network)", async () => {
+    localStorage.clear();
+    seedInline({ "/admin/settings/applied": Promise.resolve({ status: 200, body: "{}" }) });
+    fetchMock.mockResolvedValueOnce(jsonRes(ALICE)).mockResolvedValue(jsonRes(BOB));
+    renderProvider();
+    expect(await screen.findByText("alice")).toBeInTheDocument();
+    act(() => { window.dispatchEvent(new Event("focus")); });
+    expect(await screen.findByText("bob")).toBeInTheDocument();
+    expect(takeInline("/admin/settings/applied")).toBeNull();
+  });
+
+  it("a boot answered by the inline /auth/me keeps the agency seed; a boot that falls back to the network drops it", async () => {
+    localStorage.clear();
+    seedInline({
+      "/auth/me": Promise.resolve({ status: 200, body: JSON.stringify(ALICE) }),
+      "/admin/settings/applied": Promise.resolve({ status: 200, body: "{}" }),
+    });
+    renderProvider();
+    expect(await screen.findByText("alice")).toBeInTheDocument();
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(takeInline("/admin/settings/applied")).not.toBeNull();
+  });
+
+  it("a boot whose /auth/me comes from the network drops unused inline answers", async () => {
+    localStorage.clear();
+    seedInline({ "/admin/settings/applied": Promise.resolve({ status: 200, body: "{}" }) });
+    fetchMock.mockResolvedValue(jsonRes(BOB));
+    renderProvider();
+    expect(await screen.findByText("bob")).toBeInTheDocument();
+    expect(takeInline("/admin/settings/applied")).toBeNull();
   });
 
   it("a revalidate answer landing after a local sign-out is dropped", async () => {

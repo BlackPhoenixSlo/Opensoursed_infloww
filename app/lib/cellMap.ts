@@ -115,6 +115,7 @@ export function forgetCellMap(): void {
   streamGrey = new Set();
   mapGrey = [];
   bundleFlights.clear();
+  firstPages.clear();
   armFollowUps();
   emit();
 }
@@ -321,6 +322,8 @@ export function cellIsDown(e: unknown): boolean {
 }
 
 const bundleFlights = new Map<string, Promise<unknown>>();
+type FirstPage = { token: string; flight: Promise<unknown> };
+const firstPages = new Map<string, Set<FirstPage>>();
 
 export interface CellJob {
   cell: string;
@@ -463,13 +466,40 @@ export function cellBundle(m: CellMap, cell: string, accounts: readonly string[]
   let f = bundleFlights.get(key);
   if (!f) {
     const qs = new URLSearchParams({ cursor: String(cursor), accounts: accounts.join(","), deadline_ms: String(CELL_DEADLINE_MS) });
-    f = relay.get(`/admin/screens/inbox?${qs}`, { cellId: cell, ...(caller ? { caller } : {}) }, AbortSignal.timeout(CELL_PAINT_MS))
-      .finally(() => bundleFlights.delete(key));
-    bundleFlights.set(key, f);
+    let page: FirstPage | undefined;
+    const flight = relay.get(`/admin/screens/inbox?${qs}`, { cellId: cell, ...(caller ? { caller } : {}) }, AbortSignal.timeout(CELL_PAINT_MS))
+      .finally(() => {
+        bundleFlights.delete(key);
+        if (page) for (const id of accounts) firstPages.get(id)?.delete(page);
+      });
+    f = flight;
+    bundleFlights.set(key, flight);
+    if (cursor === 0) {
+      page = { token: cellToken(m), flight };
+      for (const id of accounts) firstPages.set(id, (firstPages.get(id) ?? new Set()).add(page));
+    }
   }
+  return abortable(f, signal);
+}
+
+function abortable<T>(p: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return p;
   return new Promise((resolve, reject) => {
     if (signal.aborted) return reject(signal.reason);
     signal.addEventListener("abort", () => reject(signal.reason), { once: true });
-    f.then(resolve, reject);
+    p.then(resolve, reject);
   });
+}
+
+export async function firstPageFlight(accountId: string, waitMs: number, signal?: AbortSignal): Promise<unknown> {
+  const m = await abortable(loadCellMap().catch(() => null), signal);
+  if (!m) return undefined;
+  const find = () => {
+    const token = cellScopeToken();
+    return [...(firstPages.get(accountId) ?? [])].reverse().find((p) => p.token === token);
+  };
+  const page = find() ?? await abortable(new Promise((r) => setTimeout(r, waitMs)), signal).then(find);
+  if (!page) return undefined;
+  const answer = await abortable(page.flight.catch(() => undefined), signal);
+  return cellScopeToken() === page.token ? answer : undefined;
 }

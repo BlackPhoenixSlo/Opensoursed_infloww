@@ -76,6 +76,7 @@ from .wcfi_settings import DEFAULTS, Settings
 from . import wcfi_settings
 from . import pic_rating, wcfi_rate
 from . import wcfi_bot
+from . import wcfi_unsend
 from . import wcfi_early
 from . import wcfi_sell
 from . import wcfi_caption
@@ -172,7 +173,7 @@ class _Candidate:
     __slots__ = ("fan_id", "fan_msg_n", "last_dir", "last_body", "messages",
                  "last_in_body", "last_in_id", "last_in_key", "last_operator_key", "run_first_at",
                  "turn", "close_reason", "close_msg_n", "tease_n", "last_worded_index",
-                 "handoff_index", "rate", "turn_photo", "offer", "cap_hit", "nudge_pct", "sent_idx", "quiet",
+                 "handoff_index", "rate", "turn_photo", "offer", "cap_hit", "nudge_pct", "sent_idx", "turn_ids", "quiet",
                  "bot_nopic")
 
     def __init__(self, fan_id: int):
@@ -183,6 +184,7 @@ class _Candidate:
         self.last_in_body = ""
         self.last_in_id: str | None = None
         self.last_in_key: tuple[datetime, int] | None = None
+        self.turn_ids: list[int] = []
         self.last_operator_key: tuple[datetime, int] | None = None
         self.run_first_at: datetime | None = None
         # send_welcome's turn handoff — his newest WORDED inbound (distinct from
@@ -252,6 +254,7 @@ async def _gather(account_id: str,
             c.last_in_body = text
             c.last_in_id = str(message_id)
             c.last_in_key = created_at, message_id
+            c.turn_ids.append(int(message_id))
             c.run_first_at = c.run_first_at or created_at
             # …and the handoff seam. ⚠️ `_strip_html(body)`, NOT `text`: `text`
             # is this lane's HISTORY LINE and carries "[he sent: …]" for any
@@ -267,6 +270,7 @@ async def _gather(account_id: str,
                 c.turn_photo = False
             if answers_him:
                 c.run_first_at = None
+                c.turn_ids = []
             if automation_kind is None and mass_run_id is None:
                 c.last_operator_key = created_at, message_id
             c.turn.on_outbound(took_the_turn=answers_him,
@@ -1155,22 +1159,6 @@ def _asked_after(key: str, asked: set[str]) -> list[str]:
     return sorted(asked | {key if key not in asked else f"{key}:2"})
 
 
-async def _mark_question_asked(account_id: str, fan_id: int, key: str,
-                               asked: set[str]) -> None:
-    new_set = _asked_after(key, asked)
-    now = datetime.utcnow()
-    async with get_session() as s:
-        await s.execute(
-            sqlite_insert(Fan)
-            .values(account_id=str(account_id), fan_id=int(fan_id),
-                    questions_asked=json.dumps(new_set), updated_at=now)
-            .on_conflict_do_update(
-                index_elements=["account_id", "fan_id"],
-                set_={"questions_asked": json.dumps(new_set), "updated_at": now},
-            )
-        )
-
-
 async def _bump_attempt(account_id: str, fan_id: int, now: datetime) -> None:
     async with get_session() as s:
         await s.execute(
@@ -1516,6 +1504,7 @@ class _Turn:
     info: Info | None = None
     extract_ran: bool = False
     sent_ids: set[int | str] = field(default_factory=set)
+    gif_ids: set[int | str] = field(default_factory=set)
     close_outcome: str | None = None
     arm: str | None = None
     sell: tuple[wcfi_sell.SellPlan, int] | None = None
@@ -2121,7 +2110,7 @@ class _TurnLost(Exception):
 
 async def _turn_loss(t: _Turn, media: bool = False) -> _TurnLoss | None:
     ev = await _turn_watch.probe(t.cfg.account_id, t.c.fan_id, t.c.last_in_key, None, t.sent_ids,
-                                 operator_after=t.c.last_operator_key, purchase_after=t.now)
+                                 operator_after=t.c.last_operator_key, turn_ids=t.c.turn_ids, purchase_after=t.now)
     verdict = _turn_watch.decide("hold", ev, _turn_watch.WELCOME, t.cfg.carry.replans)
     if verdict == _turn_watch.YIELD:
         return "operator_replied"
@@ -2277,6 +2266,7 @@ async def _turn_send_sticker(t: _Turn, sticker_tag, parts: list[str]) -> bool:
         return False
     if s_msg_id:
         t.sent_ids.add(s_msg_id)
+        t.gif_ids.add(s_msg_id)
         await _record_send(account_id, fan_id, s_msg_id, result, "")
     cat_stickers.mark_sent(account_id, fan_id,
                            tag=sticker_tag, gif_id=gid)
@@ -2297,11 +2287,10 @@ async def _turn_bookkeep(t: _Turn, landed: list[int], presented, asked: set,
     await _mark_reply_sent(account_id, fan_id, t.now)
     whole = landed and len(landed) == len(planned)
     target = _primary_ask_target(presented, t.cfg.settings) if whole else None
-    if target:
-        await _mark_question_asked(account_id, fan_id, target, asked)
-    if opener is not None and landed:
-        await _openers.record_used(account_id, fan_id, t.f,
-                                   t.profile, opener.slot)
+    slot = opener.slot if opener is not None and landed else None
+    if target or slot:
+        await wcfi_unsend.record(account_id, fan_id, t.sent_ids - t.gif_ids,
+                                 _asked_after(target, asked) if target else None, asked, slot, t.profile)
     if landed and wcfi_bot.state_of(t.f).get("arm") == wcfi_bot.NORMAL and wcfi_bot.pending(t.f):
         await wcfi_bot.delivered(t)
     await _maybe_refresh_profile(account_id, fan_id, t.c.fan_msg_n, t.now)
@@ -2604,6 +2593,7 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
                                   Fan.fan_id.in_(ids[i:i + _FAN_SELECT_CHUNK]))
             )).scalars():
                 fans[int(f.fan_id)] = f
+    await wcfi_unsend.heal_fans(account_id, fans)
 
     now = datetime.utcnow()
     candidates: list[_Candidate] = []

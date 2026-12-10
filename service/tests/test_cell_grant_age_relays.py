@@ -97,7 +97,7 @@ class _Relay:
                 if _ask(self.port, "GET", "/livez")[0] == 200:
                     return
             assert time.monotonic() < deadline, f"{self.work.name} never answered /livez"
-            time.sleep(0.1)
+            time.sleep(0.03)
 
     def stop(self) -> None:
         if self.proc is None:

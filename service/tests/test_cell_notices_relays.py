@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import _harness
 
+import atexit  # noqa: E402
 import contextlib  # noqa: E402
 import hashlib  # noqa: E402
 import json  # noqa: E402
@@ -67,6 +68,9 @@ class Fleet:
                       "s02": {"box": "b1", "epoch": 1, "relay": "y", "role": "data", "state": "live"},
                       "s03": {"box": "b1", "epoch": 1, "relay": "z", "role": "data", "state": "live"}},
             "accounts": {f"onlyfans:{NOVA_A}": "s02", f"onlyfans:{NOVA_B}": "s03"}}))
+        self.initial_placement = self.placement.read_text()
+        self.log_pos: dict[str, int] = {}
+        self.owner: tuple[str, dict] | None = None
         self.port = {sid: _port() for sid in ("s01", "s02", "s03")}
         self.db = {sid: str(root / sid / "relay.db") for sid in self.port}
         self.log = {sid: root / sid / "relay.log" for sid in self.port}
@@ -115,12 +119,13 @@ class Fleet:
                     if _ask(self.port[sid], "GET", "/livez")[0] == 200:
                         break
                 assert time.monotonic() < deadline, f"{sid} never answered /livez"
-                time.sleep(0.1)
+                time.sleep(0.03)
 
     def stop(self, *sids: str) -> None:
-        for sid in sids:
-            p, log = self.procs.pop(sid)
+        items = [self.procs.pop(sid) for sid in sids if sid in self.procs]
+        for p, _log in items:
             p.terminate()
+        for p, log in items:
             try:
                 p.wait(30)
             except subprocess.TimeoutExpired:
@@ -129,11 +134,35 @@ class Fleet:
             log.close()
 
     def stop_all(self) -> None:
-        for p, log in self.procs.values():
+        items = list(self.procs.values())
+        self.procs.clear()
+        for p, _log in items:
             p.kill()
+        for p, log in items:
             p.wait()
             log.close()
-        self.procs.clear()
+
+    def mark_logs(self) -> None:
+        for sid, path in self.log.items():
+            self.log_pos[sid] = path.stat().st_size if path.exists() else 0
+
+    def restore_placement(self) -> None:
+        if self.placement.read_text() != self.initial_placement:
+            tmp = self.placement.with_suffix(".tmp")
+            tmp.write_text(self.initial_placement)
+            tmp.replace(self.placement)
+
+    def ensure_running(self, *sids: str) -> None:
+        dead = []
+        for sid in sids:
+            entry = self.procs.get(sid)
+            if entry is None:
+                dead.append(sid)
+            elif entry[0].poll() is not None:
+                self.procs.pop(sid)[1].close()
+                dead.append(sid)
+        if dead:
+            self.start(*dead)
 
 
 @contextlib.contextmanager
@@ -193,7 +222,63 @@ class Stream:
 
 
 def _log(f: Fleet, sid: str) -> str:
-    return f.log[sid].read_text(errors="replace")
+    data = f.log[sid].read_bytes() if f.log[sid].exists() else b""
+    return data[f.log_pos.get(sid, 0):].decode(errors="replace")
+
+
+_SHARED_TMP: tempfile.TemporaryDirectory | None = None
+_SHARED_FLEET: Fleet | None = None
+
+
+def _cleanup_shared() -> None:
+    global _SHARED_FLEET, _SHARED_TMP
+    if _SHARED_FLEET is not None:
+        _SHARED_FLEET.stop_all()
+        _SHARED_FLEET = None
+    if _SHARED_TMP is not None:
+        _SHARED_TMP.cleanup()
+        _SHARED_TMP = None
+
+
+def _ensure_owner(f: Fleet) -> tuple[str, dict]:
+    if f.owner is None:
+        f.owner = _owner(f.port["s01"], f.db["s01"])
+    else:
+        owner, _ = f.owner
+        with contextlib.closing(sqlite3.connect(f.db["s01"], timeout=30)) as c, c:
+            c.execute("INSERT OR IGNORE INTO accounts (id, is_active_default) VALUES (?, 1), (?, 1)", (NOVA_A, NOVA_B))
+            c.execute("INSERT OR IGNORE INTO user_accounts (user_id, account_id, created_at) VALUES (?, ?, '2026'),"
+                      " (?, ?, '2026')", (owner, NOVA_A, owner, NOVA_B))
+    owner, _ = f.owner
+    for sid in f.procs:
+        if sid != "s01":
+            _wait(lambda sid=sid: _q(f.db[sid], "SELECT COUNT(*) FROM user_accounts WHERE user_id = ?",
+                                     (owner,)) == [(2,)], 60)
+    return f.owner
+
+
+@contextlib.contextmanager
+def _shared_fleet():
+    global _SHARED_TMP, _SHARED_FLEET
+    if _SHARED_FLEET is None:
+        _SHARED_TMP = tempfile.TemporaryDirectory()
+        atexit.register(_cleanup_shared)
+        _SHARED_FLEET = Fleet(Path(_SHARED_TMP.name), True)
+        _SHARED_FLEET.start("s01", "s02", "s03")
+    f = _SHARED_FLEET
+    f.ensure_running("s01", "s02", "s03")
+    for sid in ("s02", "s03"):
+        _drive(f.port[sid], "pause", "0")
+    f.restore_placement()
+    for sid in ("s01", "s02", "s03"):
+        with contextlib.closing(sqlite3.connect(f.db[sid], timeout=30)) as c, c:
+            c.execute("DELETE FROM agency_notifications")
+            c.execute("DELETE FROM account_health")
+    _ensure_owner(f)
+    f.mark_logs()
+    for sid in ("s02", "s03"):
+        _drive(f.port[sid], "resume", "0")
+    yield f
 
 
 def _save(name: str, doc: object) -> None:
@@ -203,9 +288,9 @@ def _save(name: str, doc: object) -> None:
 
 
 def case_data_cell_notices_reach_control_bell() -> None:
-    with _fleet("s01", "s02", "s03") as f:
+    with _shared_fleet() as f:
         ctl, s02, s03 = f.port["s01"], f.port["s02"], f.port["s03"]
-        owner, who = _owner(ctl, f.db["s01"])
+        owner, who = _ensure_owner(f)
         for sid in ("s02", "s03"):
             _wait(lambda sid=sid: _q(f.db[sid], "SELECT COUNT(*) FROM user_accounts WHERE user_id = ?",
                                      (owner,)) == [(2,)], 60)
@@ -286,9 +371,9 @@ def case_data_cell_notices_reach_control_bell() -> None:
 
 
 def case_control_refuses_strangers_and_foreign_creators() -> None:
-    with _fleet("s01") as f:
+    with _shared_fleet() as f:
         ctl = f.port["s01"]
-        owner, _who = _owner(ctl, f.db["s01"])
+        owner, _who = _ensure_owner(f)
         row = {"id": 1, "agency_user_id": owner, "kind": "session_dead", "text": "x", "platform": "onlyfans",
                "account_id": NOVA_B, "created_at": "2026-11-28T10:00:00"}
         st, _h, _raw = _ask(ctl, "POST", "/fleet/notices", {"Authorization": "Bearer nope"}, {"rows": [row]})
@@ -305,9 +390,9 @@ def case_control_refuses_strangers_and_foreign_creators() -> None:
 
 
 def case_control_checks_current_notice_recipient_grants() -> None:
-    with _fleet("s01") as f:
+    with _shared_fleet() as f:
         ctl, db = f.port["s01"], f.db["s01"]
-        owner, _ = _owner(ctl, db)
+        owner, _ = _ensure_owner(f)
         with sqlite3.connect(db) as c:
             c.execute("DELETE FROM user_accounts WHERE user_id = ? AND account_id = ?", (owner, NOVA_A))
         row = {"id": 1, "agency_user_id": owner, "kind": "session_dead", "text": "Session expired",
@@ -320,9 +405,9 @@ def case_control_checks_current_notice_recipient_grants() -> None:
 
 
 def case_notice_retries_when_control_placement_lags() -> None:
-    with _fleet("s01", "s02") as f:
+    with _shared_fleet() as f:
         data = f.port["s02"]
-        owner, _ = _owner(f.port["s01"], f.db["s01"])
+        owner, _ = _ensure_owner(f)
         _wait(lambda: _q(f.db["s02"], "SELECT COUNT(*) FROM user_accounts WHERE user_id = ?", (owner,)) == [(2,)],
               60)
         original = f.placement.read_text()
@@ -452,8 +537,8 @@ async def case_placement_unavailable_keeps_notice_cursor() -> None:
 
 
 def case_accountless_notice_stays_on_cell() -> None:
-    with _fleet("s01", "s02") as f:
-        owner, _ = _owner(f.port["s01"], f.db["s01"])
+    with _shared_fleet() as f:
+        owner, _ = _ensure_owner(f)
         _wait(lambda: _q(f.db["s02"], "SELECT COUNT(*) FROM user_accounts WHERE user_id = ?", (owner,)) == [(2,)],
               60)
         with sqlite3.connect(f.db["s02"]) as db:
@@ -505,9 +590,9 @@ async def case_outbox_replays_anchor_reused_during_batch_read() -> None:
 
 
 def case_notice_replay_after_carve_dedupes() -> None:
-    with _fleet("s01") as f:
+    with _shared_fleet() as f:
         ctl, db = f.port["s01"], f.db["s01"]
-        owner, _ = _owner(ctl, db)
+        owner, _ = _ensure_owner(f)
         row = {"id": 1, "agency_user_id": owner, "kind": "session_dead", "text": "Session expired",
                "platform": "onlyfans", "account_id": NOVA_A, "created_at": "2026-11-28T10:00:00"}
         placement = json.loads(f.placement.read_text())

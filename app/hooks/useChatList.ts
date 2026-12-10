@@ -21,10 +21,11 @@ import { cellMode } from "@/lib/cellFlag";
 import { onResumeWarm } from "@/lib/viewLease";
 import { isDeepRefused, isExpiredSession, isRateLimited, isUnknownAccount, relay, relayFocus, RelayError, type OFChatItem, type OFChatsResp, type AccountMeta } from "@/lib/relay";
 import { askCells, cellBundle, cellIsDown, cellScopeToken, currentCellMap, forgetCellInbox, useCellMap, useInboxCellStatus } from "@/lib/cellMap";
-import { answeredAccounts, bundleChats, cellSort, loadingAccounts, mergeCellRows, nextCellCursors, spliceHead, tokenOf, type CellMap } from "@/lib/cellInbox";
+import { answeredAccounts, bundleChats, cellSort, cellToken, loadingAccounts, mergeCellRows, nextCellCursors, spliceHead, tokenOf, type CellMap } from "@/lib/cellInbox";
 import { resyncAction } from "@/lib/cellBusReducer";
 import { invalidateVaultQueries } from "@/lib/vaultInvalidation";
 import { CHATS_PAGE } from "@/lib/screenBundle";
+import { bundleSplitInboxes, seedSplitInbox } from "@/lib/splitInbox";
 import {
   chatAccountOf, chatRowKey, commitChatPages, compareChats, completeUnreadView, decodeChatsKey, isLiveView, localSeq, replayCachedPage,
   type StampedPage, type UnreadView,
@@ -330,8 +331,14 @@ async function fetchCellsPage(
       if (!canBundle || excluded?.has(id)) readDirect(id);
     }
     if (canBundle) {
-      const b = bundleChats(await cellBundle(m, cell, bundled, first, s, tag.caller));
+      const answer = await cellBundle(m, cell, bundled, first, s, tag.caller);
       s.throwIfAborted();
+      const b = bundleChats(answer);
+      if (first === 0 && cellScopeToken() === cellToken(m)) {
+        for (const body of bundleSplitInboxes(answer)) {
+          if (bundled.includes(body.account_id)) seedSplitInbox(qc, body.account_id, body);
+        }
+      }
       for (const id of b.gone) markUnknown(id, seen);
       for (const id of b.unsupported) {
         markDirect(id, seen);

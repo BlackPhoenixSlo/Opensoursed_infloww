@@ -366,14 +366,27 @@ def last_geo(p: dict[str, Any]) -> str | None:
 TTFB_FRESH_S = 6 * 3600.0
 
 
+def _fresh_ms(ms: Any, at: float | None) -> float | None:
+    if not isinstance(ms, (int, float)) or at is None or _now() - at > TTFB_FRESH_S:
+        return None
+    return ms
+
+
 def fresh_ttfb(p: dict[str, Any]) -> float | None:
     with _lock:
         st = _state.get(p.get("label") or "") or {}
-        probe, at = st.get("probe") or {}, st.get("probed_at")
-    ms = probe.get("ttfb_ms")
-    if not probe.get("ok") or not isinstance(ms, (int, float)) or at is None or _now() - at > TTFB_FRESH_S:
-        return None
-    return ms
+        probe, at, small, small_at = st.get("probe") or {}, st.get("probed_at"), st.get("small_ms"), st.get("small_at")
+    ttfb = _fresh_ms(probe.get("ttfb_ms"), at) if probe.get("ok") else None
+    return ttfb if ttfb is not None else _fresh_ms(small, small_at)
+
+
+def note_speed(label: str, result: dict[str, Any]) -> None:
+    ms = result.get("small_ms")
+    if result.get("error") or not isinstance(ms, (int, float)):
+        return
+    with _lock:
+        st = _state.setdefault(label, ph.blank())
+        st["small_ms"], st["small_at"] = ms, _now()
 
 
 def verify_pick(p: dict[str, Any], timeout_s: int = 15, region: bool = True) -> bool:

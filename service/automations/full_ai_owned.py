@@ -1,18 +1,19 @@
 from __future__ import annotations
 
+import json
 from datetime import datetime
 from types import SimpleNamespace
 from typing import NamedTuple
 
-from sqlalchemy import select
+from sqlalchemy import inspect, or_, select
 
 import ownership
 import tx_rollup
 from automations import send_marker_decide
 from automations.full_ai_settle import attempted
-from automations.full_ai_test import _media, _offers, open_offer_of, owned_of, sent_media_of
+from automations.full_ai_test import _loads, _media, _offers, open_offer_of, owned_of, sent_media_of
 from db.engine import get_session
-from db.models import Message, Transaction, VaultSend
+from db.models import AiDecision, Message, Transaction, VaultSend
 
 OFFER_OPEN_S = 86400
 UNCONFIRMED_S = send_marker_decide.IN_FLIGHT_MAX_S
@@ -26,6 +27,35 @@ class Sold(NamedTuple):
     paid_msgs: list
     txs: list
     currency: str | None = tx_rollup.USD
+    gone: frozenset[int] = frozenset()
+
+
+_OFFER_COLS = ("offer_item_ref", "offer_price_cents", "offer_list_cents", "offer_media_json", "offer_message_id")
+
+
+def _offer_unsent(r, gone: frozenset[int]) -> bool:
+    if not r.offer_item_ref or r.outcome == "bought":
+        return False
+    return r.offer_message_id is not None and int(r.offer_message_id) in gone
+
+
+def _original_stays_superseded(ref: str | None) -> str | None:
+    over = _loads(ref).get("over")
+    return None if over is None else json.dumps({"over": over})
+
+
+def unsent_rolled_back(rows, gone: frozenset[int]) -> list:
+    if not gone:
+        return list(rows)
+    cols = [a.key for a in inspect(AiDecision).column_attrs]
+    return [SimpleNamespace(**({c: getattr(r, c) for c in cols} | dict.fromkeys(_OFFER_COLS)
+                               | {"offer_item_ref": _original_stays_superseded(r.offer_item_ref)}))
+            if _offer_unsent(r, gone) else r for r in rows]
+
+
+async def load_live(account_id: str, fan_id: int, rows) -> tuple[list, Sold]:
+    sold = await load_sold(account_id, fan_id)
+    return unsent_rolled_back(rows, sold.gone), sold
 
 
 def owned_live(rows, cross: set[int]) -> set[int]:
@@ -86,8 +116,12 @@ async def load_sold(account_id: str, fan_id: int) -> Sold:
     cross = await ownership.owned_or_seen_media(account_id, fan_id)
     a, f = str(account_id), int(fan_id)
     async with get_session() as s:
+        gone = frozenset((await s.execute(select(Message.message_id).where(
+            Message.account_id == a, Message.fan_id == f, Message.direction == "out",
+            Message.is_unsent.is_(True)))).scalars())
         vault = (await s.execute(select(VaultSend.media_id).where(
-            VaultSend.account_id == a, VaultSend.fan_id == f))).scalars().all()
+            VaultSend.account_id == a, VaultSend.fan_id == f,
+            or_(VaultSend.message_id.is_(None), VaultSend.message_id.not_in(gone))))).scalars().all()
         paid = (await s.execute(select(
             Message.message_id, Message.price_cents, Message.is_paid, Message.purchased_at,
             Message.created_at).where(
@@ -99,4 +133,4 @@ async def load_sold(account_id: str, fan_id: int) -> Sold:
             Transaction.account_id == a, Transaction.fan_id == f,
             Transaction.kind.in_(TX_KINDS), Transaction.status.in_(TX_STATUSES)))).all()
         currency = (await tx_rollup.ledger(s, [a])).of(a)
-    return Sold(set(cross), {int(x) for x in vault}, list(paid), list(txs), currency)
+    return Sold(set(cross), {int(x) for x in vault}, list(paid), list(txs), currency, gone)

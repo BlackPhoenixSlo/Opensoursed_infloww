@@ -110,12 +110,13 @@ class Fleet:
                     if _ask(self.port[sid], "GET", "/livez")[0] == 200:
                         break
                 assert time.monotonic() < deadline, f"{sid} never answered /livez"
-                time.sleep(0.5)
+                time.sleep(0.03)
 
     def stop(self, *sids: str) -> None:
-        for sid in sids:
-            p, log = self.procs.pop(sid)
+        items = [self.procs.pop(sid) for sid in sids if sid in self.procs]
+        for p, _log in items:
             p.terminate()
+        for p, log in items:
             try:
                 p.wait(30)
             except subprocess.TimeoutExpired:

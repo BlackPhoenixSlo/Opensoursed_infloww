@@ -4,7 +4,7 @@ import { resolveShareToken } from "@/lib/shareToken";
 import { admissible, initialSchedule, scheduleReducer, type Action as ScheduleAction } from "@/lib/relaySchedule";
 import { takeInline } from "@/lib/inlineBoot";
 import {
-  abortable, prefetchScreen, screenJoin, screenRead, screenSettled,
+  abortable, prefetchScreen, screenJoin, screenRead, screenSettled, type Read,
 } from "@/lib/screenBundle";
 import { withQuery, type Screen } from "@/lib/screenKey";
 import { accountOf, routeOf } from "@/lib/cellRoute";
@@ -380,7 +380,7 @@ export async function request<T = unknown>(
   const scoped = headers.has("X-Account-Id");
   const cache = scoped ? "no-store" : undefined;
   const local = method === "GET" && !headers.has("X-Employee-Id");
-  const read = local && ctx?.intent !== "explicit" && !cells ? screenRead(url, ctx?.accountId ?? null) : null;
+  const read = local && !readFence && ctx?.intent !== "explicit" ? cellJoinable(screenRead(url, ctx?.accountId ?? null), cells) : null;
   if (read) {
     const o = await screenJoin(read, (p, ms) => bundleGet(p, ms, ctx?.caller), init?.signal);
     if (o.kind === "body") return o.body as T;
@@ -407,6 +407,10 @@ export async function request<T = unknown>(
   } finally {
     release?.();
   }
+}
+
+function cellJoinable(read: Read | null, cells: boolean): Read | null {
+  return !cells || read?.bundle?.kind === "chat" ? read : null;
 }
 
 function bundleGet(p: string, timeoutMs: number, caller?: ListCaller): Promise<unknown> {

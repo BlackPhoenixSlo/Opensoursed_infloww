@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import NamedTuple
 
-from .fan_state import fan_state, set_fan_state
+from .fan_state import fan_state
 
 STATE_KEY = "_openers"
 
@@ -72,6 +72,14 @@ def mark_used(state, profile, slot: str) -> dict:
     return out
 
 
+def unmark(state, slots: set[str]) -> dict:
+    out = dict(state) if isinstance(state, dict) else {}
+    used = [u for u in out.get("used") or () if u not in slots]
+    kept = {_SLOT_CLASS.get(u) for u in used}
+    gone = {_SLOT_CLASS.get(s) for s in slots} - kept
+    return {**out, "used": used, "classes_done": [c for c in out.get("classes_done") or () if c not in gone]}
+
+
 def _pass_complete(state) -> bool:
     done = state.get("classes_done") if isinstance(state, dict) else None
     return set(done or ()) >= set(CLASSES)
@@ -86,9 +94,3 @@ def next_for(fan, profile) -> Opener | None:
 
 def need_block(opener: Opener) -> str:
     return "YOUR GOAL THIS MESSAGE:\n" + opener.instruction
-
-
-async def record_used(account_id: str, fan_id: int, fan, profile,
-                      slot: str) -> None:
-    await set_fan_state(account_id, fan_id, STATE_KEY,
-                        mark_used(fan_state(fan, STATE_KEY), profile, slot))

@@ -6,7 +6,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any, Awaitable, Callable
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 
 import run_slot
 from automations import _turn_watch, full_ai_owned, full_ai_owner, full_ai_owner_io, full_ai_settle
@@ -18,6 +18,7 @@ log = logging.getLogger("of-relay.automation.full_ai_live")
 
 MODE = "live"
 KIND = "full_ai_chat"
+UNSENT = ("mid_burst", "turn_unsent")
 
 
 @dataclass(frozen=True)
@@ -33,9 +34,25 @@ class Look:
     facts: dict[str, Any] = field(default_factory=dict)
     before_write: Callable[[], Awaitable[None]] | None = None
     of_read: bool = True
+    turn: tuple[int, ...] = ()
+    last_worded: int | None = None
+    seen: tuple[int, ...] = ()
 
 
 Check = Callable[[Look], "str | None"]
+
+
+def turn_ids(rows) -> tuple[tuple[int, ...], int | None, tuple[int, ...]]:
+    turn: list = []
+    for m in reversed(rows):
+        if m.direction != "in":
+            break
+        turn.insert(0, m)
+    worded = [int(m.message_id) for m in turn if m.body]
+    seen = tuple(int(m.message_id) for m in rows if m.direction == "in")
+    return tuple(int(m.message_id) for m in turn), (worded[-1] if worded else None), seen
+
+
 Loader = Callable[[Look], Awaitable[Any]]
 
 
@@ -43,8 +60,8 @@ async def newest_inbound(account_id: str, fan_id: int) -> tuple[datetime, int] |
     async with get_session() as s:
         got = (await s.execute(select(Message.created_at, Message.message_id).where(
             Message.account_id == account_id, Message.fan_id == fan_id,
-            Message.direction == "in").order_by(Message.created_at.desc(), Message.message_id.desc())
-            .limit(1))).first()
+            Message.direction == "in", Message.is_unsent.is_(False))
+            .order_by(Message.created_at.desc(), Message.message_id.desc()).limit(1))).first()
     return tuple(got) if got is not None else None
 
 
@@ -75,9 +92,20 @@ def _ours(look: Look) -> list[int]:
             if isinstance(p, dict) and p.get("message_id")]
 
 
+def _quiet(turn_unsent: bool = False) -> _turn_watch.Events:
+    return _turn_watch.Events(datetime.utcnow(), 0, None, None, False, False, False, turn_unsent, False)
+
+
+def _read(look: Look) -> tuple[int, ...]:
+    return look.turn if look.sent else look.seen or look.turn
+
+
 async def _burst(look: Look) -> _turn_watch.Events | None:
     if look.sent == 0:
-        return None
+        if not _read(look):
+            return None
+        ev = await _turn_watch.probe(look.account_id, look.fan_id, look.anchor, KIND, (), turn_ids=_read(look))
+        return _quiet(turn_unsent=True) if ev.turn_unsent else None
     ids = _ours(look)
     began = None
     if ids:
@@ -86,12 +114,26 @@ async def _burst(look: Look) -> _turn_watch.Events | None:
                 Message.account_id == look.account_id, Message.fan_id == look.fan_id,
                 Message.message_id.in_(ids)))).scalar_one_or_none()
     return await _turn_watch.probe(look.account_id, look.fan_id, look.anchor, KIND, ids,
-                                   purchase_after=began or look.anchor[0])
+                                   turn_ids=look.turn, purchase_after=began or look.anchor[0])
+
+
+def _gone(look: Look) -> frozenset[int]:
+    return getattr(look.facts.get("off_switch"), "fan_unsent", frozenset())
+
+
+def _events(look: Look) -> _turn_watch.Events | None:
+    gone = _gone(look) & set(_read(look))
+    ev = look.facts.get("mid_burst")
+    if ev is None and not gone:
+        return None
+    ev = ev or _quiet()
+    return replace(ev, turn_unsent=ev.turn_unsent or bool(gone), before_ours=look.sent == 0,
+                   last_worded_unsent=ev.last_worded_unsent or look.last_worded in gone)
 
 
 # Owner: after he speaks mid-burst only text bubbles go; a tip or purchase stops the burst.
 def mid_burst(look: Look) -> str | None:
-    ev = look.facts.get("mid_burst")
+    ev = _events(look)
     if ev is None:
         return None
     if ev.fan_money:
@@ -100,6 +142,9 @@ def mid_burst(look: Look) -> str | None:
         return "purchased"
     newest = look.facts.get("overtaken")
     spoke = ev.fan_count or (newest is not None and tuple(newest) > tuple(look.anchor))
+    if _turn_watch.decide("burst", replace(ev, fan_count=int(spoke), operator=False),
+                          _turn_watch.FULL_AI, 0) == _turn_watch.REPLAN:
+        return UNSENT[1] if look.sent == 0 else "last_worded_unsent"
     return "fan_spoke" if spoke and kind(look.bubble or {}) != "text" else None
 
 
@@ -138,7 +183,7 @@ async def _offer_facts(look: Look) -> tuple[list, full_ai_owned.Sold] | None:
         rows = list((await s.execute(select(AiDecision).where(
             AiDecision.account_id == look.account_id, AiDecision.fan_id == look.fan_id,
             AiDecision.mode == MODE).order_by(AiDecision.id))).scalars())
-    return rows, await full_ai_owned.load_sold(look.account_id, look.fan_id)
+    return await full_ai_owned.load_live(look.account_id, look.fan_id, rows)
 
 
 def offer_valid(look: Look) -> str | None:
@@ -215,14 +260,22 @@ async def gate(look: Look) -> None:
 
 
 # Yield first, on its own: a failed save must not leave a human's chat unrested.
-async def after_look(look: Look, why: tuple[str, str] | None) -> None:
+async def after_look(look: Look, why: tuple[str, str] | None) -> bool:
     try:
         if why == ("human_yield", "human_of_app"):
             await full_ai_owner_io.start_human_yield(look.account_id, look.fan_id, look.facts["off_switch"].human_at)
     except Exception:  # noqa: BLE001 — the look's verdict stands
         log.warning("full_ai_live human yield start failed account=%s fan=%s", look.account_id, look.fan_id,
                     exc_info=True)
+    saved = True
     try:
+        if gone := _gone(look):
+            saved = False
+            async with get_session() as s:
+                await s.execute(update(Message).where(
+                    Message.account_id == look.account_id, Message.fan_id == look.fan_id,
+                    Message.direction == "in", Message.message_id.in_(gone)).values(is_unsent=True))
+            saved = True
         from automations.scrape_chats import upsert_message
         for item in (_of_newest(look), look.facts.get("of_spoke")):
             if item is not None:
@@ -230,3 +283,4 @@ async def after_look(look: Look, why: tuple[str, str] | None) -> None:
     except Exception:  # noqa: BLE001 — the look's verdict stands
         log.warning("full_ai_live after look save failed account=%s fan=%s", look.account_id, look.fan_id,
                     exc_info=True)
+    return saved

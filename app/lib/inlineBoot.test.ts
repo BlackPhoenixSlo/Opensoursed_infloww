@@ -29,10 +29,18 @@ describe("inlinePaths: what the browser would fetch first, per document", () => 
     expect(inlinePaths(path, jar(entry))).toEqual(want);
   });
 
-  it.each(["/messages-pro", "/messages-pro/193/604", "/"])("cell mode %s: control's two probes only, never a bundle", (path) => {
+  it.each<[string, string[]]>([
+    ["/messages-pro", DASH_ONLY],
+    ["/messages-pro/193/604", DASH_ONLY],
+    ["/", DASH_ONLY],
+    ["/messages-pro/193/604?t=tok", ["/auth/me", "/chatter/me"]],
+    ["/creators", []],
+  ])("cell mode %s: control's probes and agency applied settings only, never a bundle or a fan-in seed", (path, want) => {
     vi.stubEnv("OI_CELL_MAP", "/cells/placement.json");
     try {
-      expect(inlinePaths(path, jar(undefined, "all"))).toEqual(["/auth/me", "/chatter/me"]);
+      const got = inlinePaths(path, jar(undefined, "all"));
+      expect(got).toEqual(want);
+      expect(got.filter((p) => p.startsWith("/admin/screens/") || p.startsWith("/admin/accounts") || p.startsWith("/admin/chats/"))).toEqual([]);
     } finally {
       vi.unstubAllEnvs();
     }
@@ -82,6 +90,23 @@ describe("startInline: this request's GETs on the relay", () => {
     vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(new Response('{"detail":"no"}', { status: 401 }))));
     expect(await startInline(["/admin/settings/applied"], "c=1", "http://r")!["/admin/settings/applied"])
       .toEqual({ status: 401, body: '{"detail":"no"}' });
+  });
+
+  it("cell mode: the agency extra keeps only a 200 (a Control 401/403/409 is fetched live); probes keep their 401", async () => {
+    vi.stubEnv("OI_CELL_MAP", "/cells/placement.json");
+    try {
+      for (const status of [401, 403, 409]) {
+        vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(new Response('{"detail":"x"}', { status }))));
+        const d = startInline(["/auth/me", "/admin/settings/applied"], "c=1", "http://r")!;
+        expect(await d["/admin/settings/applied"]).toBeNull();
+        expect(await d["/auth/me"]).toEqual({ status, body: '{"detail":"x"}' });
+      }
+      vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(new Response('{"ok":1}', { status: 200 }))));
+      expect(await startInline(["/admin/settings/applied"], "c=1", "http://r")!["/admin/settings/applied"])
+        .toEqual({ status: 200, body: '{"ok":1}' });
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("past INLINE_TIMEOUT_MS: null", async () => {

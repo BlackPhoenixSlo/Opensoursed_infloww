@@ -61,6 +61,8 @@ import {
 } from "@/hooks/useChatList";
 import { ViewLeaseHeartbeat } from "@/components/ViewLeaseHeartbeat";
 import { useInboxRealtime } from "@/hooks/useInboxRealtime";
+import { useSplitInboxes } from "@/hooks/useSplitInbox";
+import { splitInboxKey } from "@/lib/splitInbox";
 import { flipCachedReadState } from "@/hooks/useAccountStateEvents";
 import { applyCachedReply } from "@/hooks/useInboxRealtime";
 import { patchChatListAfterSend } from "@/hooks/useSendMessage";
@@ -1784,5 +1786,179 @@ describe("useChatList: a Creator the Relay does not know is asked once, then lef
     await until("failed", () => h.result.current.isError);
     expect(callsFor("acct-x")).toBe(2);
     expect(h.result.current.unknownAccount).toBe(false);
+  });
+});
+
+describe("useChatList on Cells: the inbox bundle's splitInbox answers seed the split-inbox cache", () => {
+  const split = (aid: string, n: number) => ({ account_id: aid, config: { group_count: n, assignments: {} }, my_group: null });
+
+  let placementGen = 1;
+  let serverGroups = 9;
+  async function renderCells(splitAnswers: (cursor: number) => unknown[], held: Promise<void> | (() => Promise<void>) = Promise.resolve()) {
+    serverGroups = 9;
+    const { resetCellFlagForTests } = await import("@/lib/cellFlag");
+    const meta = document.createElement("meta");
+    meta.name = "oi-cells";
+    document.head.append(meta);
+    resetCellFlagForTests();
+    placementGen = 1;
+    mockScope = { kind: "all" };
+    mockAccounts = [{ id: "acct-a", platform: "onlyfans" }, { id: "acct-b", platform: "onlyfans" }];
+    const get = relayGet.getMockImplementation()!;
+    relayGet.mockImplementation((path: string, ...args: unknown[]) => {
+      if (path === "/auth/cells") return Promise.resolve({ actor: "owner", grant_gen: 1, placement_gen: placementGen, cells: ["a"],
+        accounts: mockAccounts.map((a) => ({ account_id: a.id, platform: "onlyfans", cell: "a" })) });
+      if (path.startsWith("/admin/screens/inbox")) {
+        const qs = new URLSearchParams(path.split("?")[1]);
+        const cursor = Number(qs.get("cursor"));
+        return (typeof held === "function" ? held() : held).then(() => ({ answers: [
+          ...qs.get("accounts")!.split(",").map((id) => ({ accountId: id, read: "chats",
+            body: { list: cursor ? [] : [{ ...row(cursor + 1, "2026-08-25T10:00:00Z"), __accountId: id }], hasMore: true } })),
+          ...splitAnswers(cursor),
+        ] }));
+      }
+      if (path.startsWith("/admin/split-inbox")) {
+        return Promise.resolve(split(new URLSearchParams(path.split("?")[1]).get("account_id")!, serverGroups));
+      }
+      return get(path, ...args);
+    });
+    const cleanupCells = async () => {
+      const { forgetCellMap } = await import("@/lib/cellMap");
+      meta.remove();
+      forgetCellMap();
+      resetCellFlagForTests();
+    };
+    return cleanupCells;
+  }
+  const splitGets = () => relayGet.mock.calls.filter(([p]) => String(p).startsWith("/admin/split-inbox")).map(([p]) => String(p));
+  const inboxCursors = () => relayGet.mock.calls.filter(([p]) => String(p).startsWith("/admin/screens/inbox"))
+    .map(([p]) => Number(new URLSearchParams(String(p).split("?")[1]).get("cursor")));
+  const allSplit = (s: ReturnType<typeof useSplitInboxes>) => [...s.splits.values()].every((r) => r.status === "success");
+
+  it("page 0 seeds each answered Creator; a failed answer is read on its own", async () => {
+    const done = await renderCells((cursor) => cursor ? [] : [
+      { accountId: "acct-a", read: "splitInbox", body: split("acct-a", 2) },
+      { accountId: "acct-b", read: "splitInbox", status: 504, detail: { upstream_status: "bundle_deadline" } },
+    ]);
+    try {
+      const h = renderHook(() => useChatList(), { wrapper });
+      await until("page 0", () => h.result.current.data.length === 2);
+      expect(client.getQueryData(splitInboxKey("acct-a"))).toEqual(split("acct-a", 2));
+      expect(client.getQueryData(splitInboxKey("acct-b"))).toBeUndefined();
+      const s = renderHook(() => useSplitInboxes(["acct-a", "acct-b"]), { wrapper });
+      await settle(1_000);
+      await until("splits", () => allSplit(s.result.current));
+      expect(splitGets()).toEqual(["/admin/split-inbox?account_id=acct-b"]);
+    } finally {
+      await done();
+    }
+  });
+
+  it("a later page's answers never seed", async () => {
+    const done = await renderCells((cursor) => cursor ? [{ accountId: "acct-a", read: "splitInbox", body: split("acct-a", 3) }] : []);
+    try {
+      const h = renderHook(() => useChatList(), { wrapper });
+      await until("page 0", () => h.result.current.data.length === 2);
+      await act(async () => { await h.result.current.loadMore("auto"); });
+      expect(inboxCursors().some((c) => c > 0)).toBe(true);
+      expect(client.getQueryData(splitInboxKey("acct-a"))).toBeUndefined();
+    } finally {
+      await done();
+    }
+  });
+
+  it("a fresher cached entry is not overwritten by the bundle", async () => {
+    const done = await renderCells((cursor) => cursor ? [] : [{ accountId: "acct-a", read: "splitInbox", body: split("acct-a", 2) }]);
+    try {
+      client.setQueryData(splitInboxKey("acct-a"), split("acct-a", 4), { updatedAt: Date.now() + 60_000 });
+      const h = renderHook(() => useChatList(), { wrapper });
+      await until("page 0", () => h.result.current.data.length === 2);
+      expect(client.getQueryData(splitInboxKey("acct-a"))).toEqual(split("acct-a", 4));
+    } finally {
+      await done();
+    }
+  });
+
+  it.each([0, 50])("cold Cell map, All Models mounted together, bundle takes %i ms: split reads join it, no split GET", async (ms) => {
+    const done = await renderCells((cursor) => cursor ? [] : [
+      { accountId: "acct-a", read: "splitInbox", body: split("acct-a", 2) },
+      { accountId: "acct-b", read: "splitInbox", body: split("acct-b", 3) },
+    ], () => new Promise<void>((r) => setTimeout(r, ms)));
+    try {
+      const { currentCellMap } = await import("@/lib/cellMap");
+      expect(currentCellMap()).toBeNull();
+      const h = renderHook(() => ({ list: useChatList(), split: useSplitInboxes(["acct-a", "acct-b"]) }), { wrapper });
+      await settle(ms);
+      await until("splits", () => allSplit(h.result.current.split));
+      expect(h.result.current.split.splits.get("acct-a")).toMatchObject({ config: { group_count: 2 } });
+      expect(h.result.current.split.splits.get("acct-b")).toMatchObject({ config: { group_count: 3 } });
+      expect(splitGets()).toEqual([]);
+    } finally {
+      await done();
+    }
+  });
+
+  it("a save while a page-0 bundle is in flight reads the saved config, not the bundle's", async () => {
+    let release!: () => void;
+    const later = new Promise<void>((r) => { release = r; });
+    let asked = 0;
+    const done = await renderCells((cursor) => cursor ? [] : [
+      { accountId: "acct-a", read: "splitInbox", body: split("acct-a", 2) },
+      { accountId: "acct-b", read: "splitInbox", body: split("acct-b", 2) },
+    ], () => (asked++ ? later : Promise.resolve()));
+    const patch = vi.fn(async (_p: string, edits: { group_count: number }) => {
+      serverGroups = edits.group_count;
+      return { configs: { "acct-a": { group_count: serverGroups, assignments: {} } } };
+    });
+    Object.assign(relay, { patch });
+    try {
+      const h = renderHook(() => ({ list: useChatList(), split: useSplitInboxes(["acct-a", "acct-b"]) }), { wrapper });
+      await until("splits", () => allSplit(h.result.current.split));
+      const { cellBundle, currentCellMap } = await import("@/lib/cellMap");
+      const pending = cellBundle(currentCellMap()!, "a", ["acct-a", "acct-b"], 0, new AbortController().signal);
+      await act(async () => { await h.result.current.split.save.mutateAsync({ account_ids: ["acct-a"], group_count: 3 }); });
+      await until("saved read", () => h.result.current.split.splits.get("acct-a")?.status === "success"
+        && (h.result.current.split.splits.get("acct-a") as { config: { group_count: number } }).config.group_count === 3);
+      expect(splitGets()).toEqual(["/admin/split-inbox?account_id=acct-a"]);
+      await act(async () => { release(); await pending; });
+      await settle(10);
+      expect(h.result.current.split.splits.get("acct-a")).toMatchObject({ config: { group_count: 3 } });
+    } finally {
+      delete (relay as { patch?: unknown }).patch;
+      await done();
+    }
+  });
+
+  it("unmounting while the split read waits for a bundle sends no split GET", async () => {
+    const done = await renderCells(() => []);
+    try {
+      const s = renderHook(() => useSplitInboxes(["acct-a", "acct-b"]), { wrapper });
+      s.unmount();
+      await settle(1_000);
+      expect(splitGets()).toEqual([]);
+    } finally {
+      await done();
+    }
+  });
+
+  it("a bundle that lands after a Creator move does not seed", async () => {
+    let release!: () => void;
+    let asked = 0;
+    const done = await renderCells((cursor) => cursor || asked++ ? [] : [{ accountId: "acct-a", read: "splitInbox", body: split("acct-a", 2) }],
+      new Promise<void>((r) => { release = r; }));
+    try {
+      renderHook(() => useChatList(), { wrapper });
+      await until("bundle asked", () => inboxCursors().length > 0);
+      const { refreshCellMap, cellScopeToken } = await import("@/lib/cellMap");
+      placementGen = 2;
+      await settle(1_100);
+      await act(async () => { await refreshCellMap(); });
+      expect(cellScopeToken()).toContain(":2");
+      await act(async () => { release(); });
+      await settle(10);
+      expect(client.getQueryData(splitInboxKey("acct-a"))).toBeUndefined();
+    } finally {
+      await done();
+    }
   });
 });
