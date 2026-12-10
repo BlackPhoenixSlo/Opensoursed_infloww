@@ -965,7 +965,7 @@ async def _discount(t, slot: int, *, since: datetime | None, anchor: datetime | 
         return "unsent"
 
     outcome = await wc._send_closing_ppv(t.client, aid, fid, ppv, dry_run=t.cfg.dry_run,
-                                         check_turn=lambda: wc._check_turn(t), stamps=_DiscountStamps(t, slot, others),
+                                         check_turn=lambda: wc._check_turn(t, media=True), stamps=_DiscountStamps(t, slot, others),
                                          revalidate=wc._bundle_recheck(t, ppv, hold=False, exclude_message_ids=exclude))
     if outcome == "sent":
         t.out.replies_sent += 1

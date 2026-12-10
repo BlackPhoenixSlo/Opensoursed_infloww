@@ -25,29 +25,24 @@ export const canUnsendAt = (s: WelcomeTurnState, n: number): boolean => {
   return n < s.shown && b?.dir === "in" && !b.unsent && canUnsend(s.lines, phaseOf(s));
 };
 
-function lastWorded(m: Bubble[], before: number): number {
-  for (let i = before - 1; i >= 0 && m[i].dir === "in"; i--) if (!m[i].unsent && m[i].text.trim()) return i;
-  return -1;
+function hisTurn(m: Bubble[], before: number): number[] {
+  const out: number[] = [];
+  for (let i = before - 1; i >= 0 && m[i].dir === "in"; i--) if (!m[i].unsent) out.push(i);
+  return out;
 }
 
-function hasTurn(m: Bubble[], before: number): boolean {
-  for (let i = before - 1; i >= 0 && m[i].dir === "in"; i--) if (!m[i].unsent) return true;
-  return false;
-}
-
-function turnPhoto(m: Bubble[], before: number): string | null {
-  for (let i = before - 1; i >= 0 && m[i].dir === "in"; i--) {
-    const p = m[i].photo;
-    if (!m[i].unsent && p) return p;
-  }
-  return null;
-}
+const lastWorded = (m: Bubble[], before: number): number => hisTurn(m, before).find((i) => m[i].text.trim()) ?? -1;
+const turnPhoto = (m: Bubble[], before: number): string | null =>
+  hisTurn(m, before).map((i) => m[i].photo).find((p) => p) ?? null;
 
 function cut(s: WelcomeTurnState): WelcomeTurnState {
-  const back = s.shown <= s.replyAt || s.messages.slice(s.shown).some((b) => b.ppv);
+  const tail = s.messages.slice(s.shown);
+  const back = s.shown <= s.replyAt || tail.some((b) => b.ppv);
+  const unsaid = { ...(tail.some((b) => b.gif) ? { gif: s.prevFan.gif } : {}),
+    ...(tail.some((b) => b.dir === "out" && b.text.includes("?")) ? { questions_asked: s.prevFan.questions_asked } : {}) };
   const turns = Object.fromEntries(Object.entries(s.turns).filter(([i]) => Number(i) < s.shown));
   return { ...s, messages: s.messages.slice(0, s.shown), turns, beats: [], phase: "idle", replans: s.replans + 1,
-    ...(back ? { fanState: s.prevFan, turnPhoto: turnPhoto(s.messages, s.replyAt) } : {}) };
+    ...(back ? { fanState: s.prevFan, turnPhoto: turnPhoto(s.messages, s.replyAt), ended: null } : { fanState: { ...s.fanState, ...unsaid } }) };
 }
 
 function post(s: WelcomeTurnState): WelcomeTurnState {
@@ -80,15 +75,22 @@ export function welcomeTurnReducer(s: WelcomeTurnState, a: WelcomeTurnAction): W
       if (n === s) return s;
       if (s.lines.queued.length && s.messages.length && !capped(s) && !s.buying) return { ...post(s), replans: s.replans + 1 };
       const landed = { ...s, ...n, replyAt: s.messages.length, prevFan: s.fanState };
-      if (!s.lines.queued.length || landed.ended || (capped(s) && playing(landed))) return landed;
+      if (landed.ended) return { ...landed, lines: NO_LINES };
+      if (!s.lines.queued.length || (capped(s) && playing(landed))) return landed;
       return post({ ...landed, shown: n.messages.length, beats: [], phase: "idle" });
+    }
+    case "failed": {
+      const n = playbackReducer(s, a);
+      if (n === s) return s;
+      const text = [...s.lines.queued, s.text].filter((t) => t !== "").join("\n");
+      return { ...s, ...n, text, lines: { ...s.lines, queued: [] } };
     }
     case "unsend": {
       if (!canUnsendAt(s, a.n)) return s;
       const messages = s.messages.map((b, i): Bubble => (i === a.n ? { ...b, unsent: true } : b));
       const stop = !capped(s) && phaseOf(s) === "landing" && a.n === lastWorded(s.messages, s.replyAt);
       const base = stop ? cut({ ...s, messages }) : { ...s, messages };
-      const replan = stop && s.shown <= s.replyAt && hasTurn(messages, s.replyAt);
+      const replan = stop && s.shown <= s.replyAt && hisTurn(messages, s.replyAt).length > 0;
       const lines = turnLinesReducer(turnLinesReducer(s.lines, { type: "unsend", n: a.n }), { type: "unsent", replan });
       return lines.replan
         ? { ...base, lines: turnLinesReducer(lines, { type: "take" }), seq: s.seq + 1, inFlight: true }

@@ -67,7 +67,7 @@ def case_poisoned_meta_is_stored_without_banned_keys():
          "meta": {"route": "/messages-pro/800000260/80000112?q=hi+babe", "referrer": "https://x.test/?q=1",
                   "isRootTab": True}},
     )
-    assert r.status_code == 200 and r.json() == {"ok": True, "inserted": 4}, r.text
+    assert r.status_code == 200 and r.json() == {"ok": True, "inserted": 4, "dup": 0}, r.text
     metas = _metas()
     blob = json.dumps(metas)
     for key in BANNED:
@@ -150,7 +150,7 @@ def case_envelope_ids_and_event_names_are_validated():
         {"opId": legacy_tab, "kind": "tab", "phase": "open", "ts": 1, "tabId": legacy_tab},
         parentTabId="bob the fan",
     )
-    assert r.status_code == 200 and r.json() == {"ok": True, "inserted": 2}, r.text
+    assert r.status_code == 200 and r.json() == {"ok": True, "inserted": 2, "dup": 0}, r.text
     assert _rows() == [(TAB, None, "chat.list:1:a1b2", "chat.list", "requested"),
                        (legacy_tab, None, legacy_tab, "tab", "open")], _rows()
     _reset()
@@ -205,7 +205,7 @@ def case_unregistered_kind_keeps_the_row_without_meta():
     _reset()
     r = _post({"opId": "old.kind:1:ab", "kind": "old.kind", "phase": "painted", "ts": 1,
                "meta": {"count": 3, "seq": 1, "note": "Sentinel_Q7", "message": "Sentinel_Q7"}})
-    assert r.status_code == 200 and r.json() == {"ok": True, "inserted": 1}, r.text
+    assert r.status_code == 200 and r.json() == {"ok": True, "inserted": 1, "dup": 0}, r.text
     assert _rows() == [(TAB, None, "old.kind:1:ab", "old.kind", "painted")], _rows()
     assert _metas() == [{}], _metas()
     _reset()
@@ -217,7 +217,7 @@ def case_unregistered_kind_keeps_the_row_without_meta():
 def case_unregistered_phase_drops_the_event():
     _reset()
     r = _post(_ev("o1", "Sentinel_Q7", {"count": 1}), _ev("o2", "later_x", {}), _ev("o3", "waiting", {}))
-    assert r.status_code == 200 and r.json() == {"ok": True, "inserted": 1}, r.text
+    assert r.status_code == 200 and r.json() == {"ok": True, "inserted": 1, "dup": 0}, r.text
     assert _rows() == [(TAB, None, "chat.list:3:a1b2", "chat.list", "waiting")], _rows()
 
 
@@ -226,7 +226,7 @@ def case_legacy_start_and_done_phases_keep_their_rows():
     r = _post({"opId": "old.kind:1:ab", "kind": "old.kind", "phase": "start", "ts": 1, "meta": {"count": 1}},
               {"opId": f"chat.open:1:{TAB[:4]}", "kind": "chat.open", "phase": "done", "ts": 1, "tabId": TAB,
                "meta": {"opens": 3}})
-    assert r.status_code == 200 and r.json() == {"ok": True, "inserted": 2}, r.text
+    assert r.status_code == 200 and r.json() == {"ok": True, "inserted": 2, "dup": 0}, r.text
     assert [row[3:] for row in _rows()] == [("old.kind", "start"), ("chat.open", "done")], _rows()
     assert _metas() == [{}, {}], _metas()
 
@@ -263,19 +263,23 @@ def case_perflog_post_writes_no_actions_row():
 
 def case_db_write_failure_answers_503():
     _reset()
-    saved = AsyncSession.commit
-    hit = []
+    saved_exec, saved, wrote, hit = AsyncSession.execute, AsyncSession.commit, set(), []
+
+    async def tracking(self, stmt, *a, **kw):
+        if getattr(getattr(stmt, "table", None), "name", None) == "perf_events":
+            wrote.add(id(self))
+        return await saved_exec(self, stmt, *a, **kw)
 
     async def failing(self):
-        if any(isinstance(o, PerfEventRow) for o in self.new):
+        if id(self) in wrote:
             hit.append(1)
             raise RuntimeError("db down")
         return await saved(self)
-    AsyncSession.commit = failing
+    AsyncSession.execute, AsyncSession.commit = tracking, failing
     try:
         r = _post(_ev("o1", "requested", {"accountId": A}))
     finally:
-        AsyncSession.commit = saved
+        AsyncSession.execute, AsyncSession.commit = saved_exec, saved
     assert hit and r.status_code == 503 and r.json() == {"ok": False}, (hit, r.status_code, r.text)
     assert _rows() == [], _rows()
 

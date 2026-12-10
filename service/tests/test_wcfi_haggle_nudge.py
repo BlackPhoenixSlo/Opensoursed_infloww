@@ -14,10 +14,19 @@ import llm_client  # noqa: E402
 from automations import pic_rating, wcfi_rate, wcfi_settings  # noqa: E402
 from automations import welcome_chatter_for_info as wc  # noqa: E402
 from db.engine import get_session  # noqa: E402
-from db.models import Fan, Message  # noqa: E402
+from db.models import Fan, Message, ScheduledJob  # noqa: E402
+from sqlalchemy import select  # noqa: E402
 from test_wcfi_rate import CHAT, RATING, _entered, _listed, _say, _st  # noqa: E402
 from test_wcfi_bot import CLOSE  # noqa: E402
 from test_wcfi_haggle import CONTENT, NUDGE_OFF, OFFER, S0, _offered, _texts, _tick, _unrated  # noqa: E402
+
+
+async def _requeue_tick(aid: str):
+    async with get_session() as s:
+        job = (await s.execute(select(ScheduledJob).where(
+            ScheduledJob.account_id == aid, ScheduledJob.kind == wc._PURPOSE,
+            ScheduledJob.status == "pending"))).scalars().one()
+    return await _tick(aid, **{k: v for k, v in json.loads(job.payload_json).items() if k in wc._Carry.KEYS})
 
 
 def case_nudge_knobs_validate_and_clamp():
@@ -197,7 +206,7 @@ async def case_double_text_during_the_nudge_counts_one_nudge():
         await _say(aid, fid, "lol no")
         res = await _tick(aid)
         assert fake.sent[n:] == [] and not (await _st(aid, fid)).get("haggle_nudges"), (fake.sent[n:], res)
-        await _tick(aid)
+        await _requeue_tick(aid)
     finally:
         wc._hold_turn = real
     assert _texts(fake)[n:] == [CHAT] and (await _st(aid, fid))["haggle_nudges"] == 1, fake.sent[n:]
@@ -359,7 +368,7 @@ async def case_double_text_between_nudge_bubbles_counts_the_nudge_once():
         await _say(aid, fid, "lol no")
         await _tick(aid)
         assert _texts(fake)[n:] == ["lol no way"] and (await _st(aid, fid))["haggle_nudges"] == 1, fake.sent[n:]
-        await _tick(aid)
+        await _requeue_tick(aid)
     finally:
         llm_client.chat, wc._hold_turn, wc.send_ops.automated_sync = real_chat, real_hold, real_sync
     k1, k2 = f"wcfi_haggle_nudge:{fid}:1", f"wcfi_haggle_nudge:{fid}:2"

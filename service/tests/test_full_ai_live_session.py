@@ -288,9 +288,10 @@ def check_of_calls(m: Misses, of: SessionOF, fan: int, parts: list[dict]) -> Non
     reads = of.read_calls()
     shape = [c[0] for c in of.calls if c[0] in ("get_messages", "send")]
     want_shape = ["get_messages"] + [k for i, p in enumerate(parts)
-                                     for k in ((["get_messages"] if i == 0 or "ppv" in p else []) + ["send"])]
+                                     for k in (["get_messages"] * (2 if "ppv" in p else 1 if i == 0 else 0) + ["send"])]
     m.need(set(reads) == {("get_messages", fan)} and shape == want_shape, 81,
-           f"want get_messages (OF-app read) at the pre-look, before bubble 1 and before a ppv bubble only; "
+           f"want get_messages (OF-app read) at the pre-look, before bubble 1, and before + after the write gate "
+           f"for every ppv; "
            f"OF calls {_short(of.calls)}")
     want = [expect_send(fan, p) for p in parts]
     got = of.sends()

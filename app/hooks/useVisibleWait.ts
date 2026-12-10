@@ -61,7 +61,7 @@ export function chatOpenAbandon(): void {
   dispatch({ type: "abandon", kind: "chat.open", fg: perfFgNow() });
 }
 
-function afterPaint(fn: () => void): () => void {
+export function afterPaint(fn: () => void): () => void {
   let inner = 0;
   const outer = requestAnimationFrame(() => { inner = requestAnimationFrame(fn); });
   return () => { cancelAnimationFrame(outer); cancelAnimationFrame(inner); };

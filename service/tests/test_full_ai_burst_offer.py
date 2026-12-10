@@ -93,25 +93,26 @@ async def case_dm_mid_burst_drops_ppv():
     assert n >= 2 and "ppv" in reply["parts"][-1], reply["parts"]
     assert calls == [] and "message_id" not in reply["parts"][-1], calls
     assert (row.status, w.of.calls, len(await out_rows(aid, fan))) == ("sent", n - 1, n - 1), row.status
-    assert reply["cut"] == {"check": "mid_burst", "reason": "fan_spoke", "index": n - 1}, reply["cut"]
+    assert "cut" not in reply and reply["unsent"] == [{"kind": "ppv", "reason": "fan_spoke", "index": n - 1}], reply
     assert reply["offer_dropped"] == "stood_down", reply.get("offer_dropped")
     assert all(getattr(row, c) is None for c in OFFER_COLS), [getattr(row, c) for c in OFFER_COLS]
     assert await _queued(aid) == [mid + 1]
 
 
 @contextlib.contextmanager
-def _gif(calls: list):
+def _gif(calls: list, at: int | None = None, *, stub: bool = True):
     real = full_ai_test.send
 
     def send(row, parts, pick=None, **kw):
         real(row, parts, pick, **kw)
-        row["reply_json"]["parts"].append({"gif": "g1"})
+        got = row["reply_json"]["parts"]
+        got.insert(len(got) if at is None else at, {"gif": "g1"})
 
     async def gif(client, look):
         calls.append(look.bubble)
         return {"id": 9_800_000_000_002, "attributed": True, "offer_dropped": None, "unknown": False}
-    with _patched(full_ai_live.full_ai_test, "send", send), \
-            _patched(full_ai_live, "BUBBLE_SENDERS", {**full_ai_live.BUBBLE_SENDERS, "gif": gif}):
+    senders = {**full_ai_live.BUBBLE_SENDERS, "gif": gif} if stub else full_ai_live.BUBBLE_SENDERS
+    with _patched(full_ai_live.full_ai_test, "send", send), _patched(full_ai_live, "BUBBLE_SENDERS", senders):
         yield
 
 
@@ -128,7 +129,25 @@ async def case_dm_mid_burst_drops_gif():
     n = len(reply["parts"])
     assert n >= 2 and "gif" in reply["parts"][-1] and calls == [], (reply["parts"], calls)
     assert (row.status, w.of.calls) == ("sent", n - 1), row.status
-    assert reply["cut"] == {"check": "mid_burst", "reason": "fan_spoke", "index": n - 1}, reply["cut"]
+    assert "cut" not in reply and reply["unsent"] == [{"kind": "gif", "reason": "fan_spoke", "index": n - 1}], reply
+    assert await _queued(aid) == [mid + 1]
+
+
+async def case_dm_mid_burst_skips_middle_gif_and_finishes_text():
+    aid, fan, mid = "fa_bo_gif_mid", 807, 10701
+    rid = await seed_live(aid)
+    await dm(aid, fan, mid)
+    calls = []
+    with _gif(calls, at=1):
+        res, w = await _run(aid, fan, mid, rid, _after_first(
+            lambda: _msg(aid, fan, mid + 1, "in", "hm?", datetime.utcnow())))
+    (row,) = await live_rows(aid)
+    reply = _reply(row)
+    n = len(reply["parts"])
+    assert n >= 3 and "gif" in reply["parts"][1] and calls == [], (reply["parts"], calls)
+    assert (row.status, w.of.calls) == ("sent", n - 1), (row.status, w.of.calls)
+    assert reply["parts"][-1].get("message_id") and "cut" not in reply, reply
+    assert reply["unsent"] == [{"kind": "gif", "reason": "fan_spoke", "index": 1}], reply
     assert await _queued(aid) == [mid + 1]
 
 
@@ -188,6 +207,74 @@ async def case_purchase_mid_burst_stops():
     assert len(reply["parts"]) >= 2 and (row.status, w.of.calls) == ("sent", 1), (row.status, w.of.calls)
     assert reply["cut"] == {"check": "mid_burst", "reason": "purchased", "index": 1}, reply.get("cut")
     assert await _queued(aid) == []
+
+
+class _PeekFails(LiveOF):
+
+    def get_messages(self, chat_id, **kw) -> dict:
+        raise RuntimeError("test: OF read down")
+
+
+def _of_dm_before_gif_write(of: LiveOF, fan: int):
+    real = full_ai_live.full_ai_look.after_look
+
+    async def after_look(look, why):
+        if why is None and look.bubble and "gif" in look.bubble:
+            of.chat.append({"id": 9_700_000_000_001, "fromUser": {"id": fan}, "text": "wait",
+                            "createdAt": datetime.utcnow().isoformat() + "+00:00"})
+        return await real(look, why)
+    return _patched(full_ai_live.full_ai_look, "after_look", after_look)
+
+
+async def _gif_burst(aid, fan, mid, of, at=None):
+    rid = await seed_live(aid)
+    await dm(aid, fan, mid)
+    with _gif([], at, stub=False):
+        res, w = await _run(aid, fan, mid, rid, of)
+    (row,) = await live_rows(aid)
+    return _reply(row), row, w
+
+
+async def case_of_only_dm_during_gif_write_wait_withholds_gif():
+    aid, fan, mid = "fa_bo_gif_of", 808, 10801
+    of = LiveOF()
+    with _of_dm_before_gif_write(of, fan):
+        reply, row, w = await _gif_burst(aid, fan, mid, of)
+    n = len(reply["parts"])
+    assert n >= 2 and "gif" in reply["parts"][-1] and "message_id" not in reply["parts"][-1], reply["parts"]
+    assert (row.status, w.of.calls) == ("sent", n - 1), (row.status, w.of.calls)
+    assert reply["unsent"] == [{"kind": "gif", "reason": "fan_spoke", "index": n - 1}], reply
+    assert await _queued(aid) == [9_700_000_000_001] and of.read == [], (await _queued(aid), of.read)
+
+
+async def case_of_only_dm_before_first_gif_write_stands_down():
+    aid, fan, mid = "fa_bo_gif_of0", 810, 11001
+    of = LiveOF()
+    with _of_dm_before_gif_write(of, fan):
+        reply, row, w = await _gif_burst(aid, fan, mid, of, at=0)
+    assert len(reply["parts"]) >= 2 and "gif" in reply["parts"][0], reply["parts"]
+    assert (row.status, w.of.calls, of.sent) == ("no_send", 0, []), (row.status, of.sent)
+    assert reply["stood_down"] == {"check": "overtaken", "reason": "overtaken", "index": 0}, reply
+    assert await _queued(aid) == [9_700_000_000_001] and of.read == [], (await _queued(aid), of.read)
+
+
+async def case_failed_peek_withholds_first_gif_text_goes():
+    aid, fan, mid = "fa_bo_gif_peek0", 811, 11101
+    reply, row, w = await _gif_burst(aid, fan, mid, _PeekFails(), at=0)
+    n = len(reply["parts"])
+    assert n >= 2 and "message_id" not in reply["parts"][0], reply["parts"]
+    assert all(p.get("message_id") for p in reply["parts"][1:]), reply["parts"]
+    assert (row.status, w.of.calls) == ("sent", n - 1), (row.status, w.of.calls)
+    assert reply["unsent"] == [{"kind": "gif", "reason": "peek_failed", "index": 0}], reply
+
+
+async def case_failed_of_peek_withholds_mid_burst_gif():
+    aid, fan, mid = "fa_bo_gif_peek", 809, 10901
+    reply, row, w = await _gif_burst(aid, fan, mid, _PeekFails())
+    n = len(reply["parts"])
+    assert n >= 2 and "message_id" not in reply["parts"][-1], reply["parts"]
+    assert (row.status, w.of.calls) == ("sent", n - 1), (row.status, w.of.calls)
+    assert reply["unsent"] == [{"kind": "gif", "reason": "peek_failed", "index": n - 1}], reply
 
 
 _harness.run()

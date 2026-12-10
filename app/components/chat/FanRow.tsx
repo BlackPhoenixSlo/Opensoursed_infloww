@@ -116,6 +116,8 @@ export const FanRow = memo(function FanRow({
       <button
         type="button"
         data-chat-row
+        data-fan-row={`${accountId}:${c.withUser.id}`}
+        data-last-msg-id={c.lastMessage?.id}
         data-stale={stale || undefined}
         aria-current={isSelected ? "true" : undefined}
         aria-pressed={onTogglePick ? !!picked : undefined}

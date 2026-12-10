@@ -22,6 +22,10 @@ async def _with_queues(fn):
         events_persist._persist_queue = None
 
 
+def _bare(f: dict) -> dict:
+    return {k: v for k, v in f.items() if k != "__st"}
+
+
 def _drain(q) -> list:
     out = []
     while not q.empty():
@@ -102,7 +106,7 @@ async def case_vault_history_reaches_only_its_account():
 
     async def go(sub, _persisted):
         assert await events.broadcast(event) == 1
-        assert _drain(sub) == [event]
+        assert [_bare(f) for f in _drain(sub)] == [event]
         assert _drain(other) == []
 
     try:

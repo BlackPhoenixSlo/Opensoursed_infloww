@@ -1,11 +1,13 @@
 import { describe, it, expect, vi, beforeEach, afterEach, type Mock } from "vitest";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { createElement, type ReactNode } from "react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, QueryObserver } from "@tanstack/react-query";
 
 import { relay, type OFMessage, type OFMessagesResp } from "@/lib/relay";
 import { prefetchChatMessages, useChatMessages } from "@/hooks/useChatMessages";
 import { dropTombstoned } from "@/lib/threadCache";
+import { perfLogSubscribe, type PerfEvent } from "@/lib/perfLog";
+import { recvNow, setArrival } from "@/lib/streamExcess";
 
 type Handler = (env: unknown) => void;
 const handlers = new Map<string, Set<Handler>>();
@@ -24,7 +26,7 @@ vi.mock("@/lib/events", () => ({
 vi.mock("@/hooks/useAccounts", () => ({ useActiveAccounts: () => [{ id: "900539700124344320" }, { id: "500" }] }));
 vi.mock("@/lib/relay", () => ({ relay: { get: vi.fn(), post: vi.fn() } }));
 
-import { insertByCreatedAt, resolveChatTarget, toUtcIso, useInboxRealtime, type ChatMessageEvent } from "./useInboxRealtime";
+import { RELIST_MS, insertByCreatedAt, resolveChatTarget, toUtcIso, useInboxRealtime, type ChatMessageEvent } from "./useInboxRealtime";
 
 const row = (id: number, createdAt: string): OFMessage =>
   ({ id, createdAt }) as unknown as OFMessage;
@@ -250,6 +252,49 @@ describe("useInboxRealtime — chat_message_deleted", () => {
     });
   });
 
+  it("falls back to the Thread's previous message, then refetches only lists holding that account", () => {
+    vi.useFakeTimers();
+    try {
+      const key = ["chats", "single", AID];
+      const otherKey = ["chats", "single", "500"];
+      const prev = { ...snow("700000000000000020"), text: "heyyy", createdAt: "2026-12-10T09:55:00Z", fromUser: { id: AID } } as unknown as OFMessage;
+      const gone = { ...snow("700000000000000021"), createdAt: "2026-12-10T17:52:00Z" } as unknown as OFMessage;
+      client.setQueryData(["messages", AID, FAN], [prev, gone]);
+      const fanRow = { __accountId: AID, withUser: { id: FAN }, lastMessage: gone };
+      client.setQueryData(key, { pages: [{ rows: [fanRow], hasMore: false }], pageParams: [0] });
+      client.setQueryData(otherKey, { pages: [{ rows: [], hasMore: false }], pageParams: [0] });
+      renderHook(() => useInboxRealtime(), { wrapper });
+
+      fire(deleted(String(gone.id), FAN));
+
+      const got = client.getQueryData<{ pages: { rows: { lastMessage?: { id: unknown; text?: string; createdAt?: string } }[] }[] }>(key);
+      expect(got?.pages[0].rows[0].lastMessage).toMatchObject({ id: prev.id, text: "heyyy", createdAt: prev.createdAt });
+      expect(client.getQueryState(key)?.isInvalidated).toBe(false);
+      act(() => { vi.advanceTimersByTime(RELIST_MS); });
+      expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+      expect(client.getQueryState(otherKey)?.isInvalidated).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a delete that is not any row's preview triggers no refetch", () => {
+    vi.useFakeTimers();
+    try {
+      const key = ["chats", "single", AID];
+      const fanRow = { __accountId: AID, withUser: { id: FAN }, lastMessage: snow("700000000000000030") };
+      client.setQueryData(key, { pages: [{ rows: [fanRow], hasMore: false }], pageParams: [0] });
+      renderHook(() => useInboxRealtime(), { wrapper });
+
+      fire(deleted("700000000000000031", FAN));
+      act(() => { vi.advanceTimersByTime(RELIST_MS); });
+
+      expect(client.getQueryState(key)?.isInvalidated).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("a Thread keyed by a numeric fan id is matched by the string fan_id", () => {
     client.setQueryData(["messages", "500", 77], [{ id: 1 } as OFMessage, { id: 2 } as OFMessage]);
     renderHook(() => useInboxRealtime(), { wrapper });
@@ -427,5 +472,101 @@ describe("useChatMessages with the listener: an unsent Fansly message stays gone
 
     await waitFor(() => expect(sids(client.getQueryData(FS_KEY))).toEqual([s(31), s(32)]));
     await waitFor(() => expect(sids(result.current.data)).toEqual([s(31)]));
+  });
+});
+
+describe("useInboxRealtime — dm.row / dm.bubble arrival spans", () => {
+  const AID = "900539700124344320";
+  const FAN = 777;
+  const CHATS = ["chats", "model", AID, null, null, null, 25] as const;
+  let client: QueryClient;
+  let frames: FrameRequestCallback[];
+  let rows: PerfEvent[];
+  let unsub: (() => void)[];
+  const wrapper = ({ children }: { children: ReactNode }) =>
+    createElement(QueryClientProvider, { client }, children);
+  const flushFrame = () => { const q = frames; frames = []; q.forEach((f) => f(0)); };
+  const dmRows = () => rows.filter((e) => e.kind.startsWith("dm."));
+  const byKind = (kind: string) => dmRows().find((e) => e.kind === kind);
+
+  const arrive = (id: number, ageMs = 50) => {
+    const env = {
+      __account_id: AID,
+      api2_chat_message: { id, text: "hi", fromUser: { id: FAN, name: "fan" }, createdAt: "2026-12-10T12:00:00.000Z" },
+    };
+    const at = recvNow() - ageMs;
+    setArrival(env, { at, excessMs: 120 });
+    act(() => { handlers.get("api2_chat_message")?.forEach((h) => h(env)); });
+    return at;
+  };
+  const mountClosedThread = () => {
+    client.setQueryData(["messages", AID, FAN], [{ id: 1, createdAt: "2026-12-10T11:00:00.000Z" } as unknown as OFMessage]);
+    client.setQueryData(CHATS, { pages: [{ rows: [{ __accountId: AID, withUser: { id: FAN, name: "fan" } }], hasMore: false }], pageParams: [0] });
+    const observer = new QueryObserver(client, { queryKey: CHATS, queryFn: async () => client.getQueryData(CHATS), staleTime: Infinity });
+    unsub.push(observer.subscribe(() => {}));
+    renderHook(() => useInboxRealtime(), { wrapper });
+  };
+  const paintRow = (lastMsgId: number) => {
+    const el = document.createElement("button");
+    el.setAttribute("data-fan-row", `${AID}:${FAN}`);
+    el.setAttribute("data-last-msg-id", String(lastMsgId));
+    document.body.appendChild(el);
+  };
+
+  beforeEach(() => {
+    handlers.clear();
+    frames = [];
+    rows = [];
+    unsub = [perfLogSubscribe((e) => rows.push(e))];
+    vi.stubGlobal("requestAnimationFrame", (f: FrameRequestCallback) => frames.push(f));
+    vi.stubGlobal("cancelAnimationFrame", (h: number) => { if (h) frames[h - 1] = () => {}; });
+    client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
+  });
+  afterEach(() => {
+    cleanup();
+    unsub.forEach((u) => u());
+    document.body.innerHTML = "";
+    vi.unstubAllGlobals();
+    Reflect.deleteProperty(document, "hidden");
+  });
+
+  it("closed thread → dm.bubble na at receipt; painted row → dm.row usable after paint, both timed from receipt", () => {
+    mountClosedThread();
+    paintRow(9001);
+    const at = arrive(9001);
+
+    expect(dmRows().map((e) => e.kind)).toEqual(["dm.bubble"]);
+    expect(byKind("dm.bubble")).toMatchObject({ phase: "done", ts: at, meta: { accountId: AID, outcome: "na", excessMs: 120 } });
+    expect(byKind("dm.bubble")!.meta).not.toHaveProperty("paintMs");
+
+    flushFrame();
+    expect(byKind("dm.row")).toBeUndefined();
+    flushFrame();
+    const row = byKind("dm.row")!;
+    expect(row).toMatchObject({ phase: "done", ts: at, meta: { accountId: AID, outcome: "usable", excessMs: 120 } });
+    expect(row.meta!.paintMs).toBeGreaterThanOrEqual(50);
+    expect(JSON.stringify(dmRows().map((e) => e.meta))).not.toMatch(/777|9001/);
+  });
+
+  it.each([["not rendered", null], ["still drawn with the old last message", 1]] as const)("cache patched but the row is %s → dm.row na", (_, oldId) => {
+    mountClosedThread();
+    if (oldId !== null) paintRow(oldId);
+    arrive(9002);
+    flushFrame();
+    flushFrame();
+    expect(byKind("dm.row")?.meta).toMatchObject({ outcome: "na" });
+    expect(byKind("dm.row")!.meta).not.toHaveProperty("paintMs");
+  });
+
+  it("tab hidden before paint → pending spans settle na and the frame is cancelled", () => {
+    mountClosedThread();
+    paintRow(9003);
+    const at = arrive(9003);
+    Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(byKind("dm.row")).toMatchObject({ ts: at, meta: { outcome: "na" } });
+    flushFrame();
+    flushFrame();
+    expect(dmRows().filter((e) => e.kind === "dm.row")).toHaveLength(1);
   });
 });

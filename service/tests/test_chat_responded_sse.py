@@ -66,9 +66,11 @@ async def _datas(gen, n: int) -> list[dict]:
     while len(out) < n:
         raw = (await next_non_ping(gen)).decode()
         data = next((ln[6:] for ln in raw.split("\n") if ln.startswith("data: ")), None)
-        if data is None or data == "{}":
+        if data is None:
             continue
-        got = json.loads(data)
+        got = json.loads(data, object_hook=lambda o: {k: v for k, v in o.items() if k != "__st"})
+        if got == {}:
+            continue
         out.extend(m["data"] for m in got) if isinstance(got, list) else out.append(got)
     return out
 
@@ -141,9 +143,10 @@ async def _drain(gen, budget: float = 3.0) -> tuple[list[dict], bool]:
             await gen.aclose()
             return out, False
         for ln in raw.split("\n"):
-            if ln.startswith("data: ") and ln[6:] != "{}":
-                got = json.loads(ln[6:])
-                out.extend(m["data"] for m in got) if isinstance(got, list) else out.append(got)
+            if ln.startswith("data: "):
+                got = json.loads(ln[6:], object_hook=lambda o: {k: v for k, v in o.items() if k != "__st"})
+                if got != {}:
+                    out.extend(m["data"] for m in got) if isinstance(got, list) else out.append(got)
 
 
 def _texts(frames: list[dict]) -> list:

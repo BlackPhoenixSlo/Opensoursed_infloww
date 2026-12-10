@@ -79,7 +79,7 @@ def _got(sub) -> list[dict]:
     out_ = []
     while not sub.q.empty():
         item = sub.q.get_nowait()
-        out_.extend(dict(f) for f in (item if isinstance(item, events._Batch) else [item]))
+        out_.extend({k: v for k, v in f.items() if k != "__st"} for f in (item if isinstance(item, events._Batch) else [item]))
     return out_
 
 

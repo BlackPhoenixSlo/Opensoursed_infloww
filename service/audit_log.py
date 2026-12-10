@@ -194,19 +194,29 @@ async def failure_middleware(request: Request, call_next):
     return response
 
 
-# 422 bodies echo the request input (passwords): only a str detail, or each item's loc+type, is kept.
+# Owner limit (no typed text, ids or free-text errors): string details can echo input, and 422 loc carries caller keys; only 422 error types are kept.
+_PYDANTIC_TYPES = frozenset({
+    "missing", "extra_forbidden", "value_error", "assertion_error", "json_invalid", "json_type",
+    "string_type", "string_too_short", "string_too_long", "string_pattern_mismatch",
+    "int_type", "int_parsing", "int_from_float", "float_type", "float_parsing", "bool_type", "bool_parsing",
+    "greater_than", "greater_than_equal", "less_than", "less_than_equal", "multiple_of",
+    "list_type", "dict_type", "model_type", "model_attributes_type", "too_short", "too_long",
+    "literal_error", "enum", "union_tag_invalid", "union_tag_not_found", "uuid_parsing", "uuid_type",
+    "datetime_parsing", "datetime_type", "date_parsing", "date_type", "url_parsing", "url_type",
+    "missing_argument", "unexpected_keyword_argument", "none_required", "is_instance_of",
+})
+
+
 def _failure_detail(body: bytes) -> str | None:
     try:
         data = json.loads(body)
     except ValueError:
         return None
     detail = data.get("detail") if isinstance(data, dict) else None
-    if isinstance(detail, str):
-        return detail
     if isinstance(detail, list):
-        parts = [".".join(str(x) for x in d.get("loc") or ()) + ":" + str(d.get("type"))
-                 for d in detail if isinstance(d, dict)]
-        return "; ".join(parts) or None
+        types = sorted({t if t in _PYDANTIC_TYPES else "other" for d in detail
+                        if isinstance(d, dict) and (t := d.get("type"))})
+        return ",".join(types) or None
     return None
 
 
@@ -250,10 +260,10 @@ async def _note_failure(request: Request, response, status: int, detail: str | N
         chatter = get_request_chatter() if user is None else None
         who: request_failures.FailureActor | None = None
         if user is not None:
-            who = request_failures.FailureActor(None, f"{employees.OWNER_KEY_PREFIX}{user.id}", (user.id,))
+            who = request_failures.FailureActor(None, f"{employees.OWNER_KEY_PREFIX}{user.id}", (user.id,), None)
         elif chatter is not None:
             noted = employees.remembered_chatter_employee(request, chatter, account_id)
-            who = request_failures.FailureActor(noted, chatter.id, tuple(sorted(chatter.owner_user_ids)))
+            who = request_failures.FailureActor(noted, chatter.id, tuple(sorted(chatter.owner_user_ids)), chatter.id)
         route = request_failures.route_key(request.scope)
 
         def done(d: str | None) -> None:

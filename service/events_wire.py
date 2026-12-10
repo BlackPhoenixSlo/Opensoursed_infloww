@@ -5,7 +5,6 @@ import json
 import events_decide as ed
 
 CONNECTED = b": connected\n\n"
-RESYNC = b"event: resync\ndata: {}\n\n"
 
 
 class Frame(dict):
@@ -52,10 +51,9 @@ def head(eid: str) -> bytes:
     return f"{_id_line(eid)}\n".encode("utf-8")
 
 
-def resync(cell: dict | None, accounts: list[str]) -> bytes:
-    if cell is None:
-        return RESYNC
-    return f"event: resync\ndata: {json.dumps({'accounts': accounts, **cell})}\n\n".encode("utf-8")
+def resync(cell: dict | None, accounts: list[str], st: int) -> bytes:
+    data = {"__st": st} if cell is None else {"accounts": accounts, **cell, "__st": st}
+    return f"event: resync\ndata: {json.dumps(data)}\n\n".encode("utf-8")
 
 
 def ping(ts: float, fresh: dict[str, int] | None = None, badge: dict[str, int] | None = None) -> bytes:
@@ -64,4 +62,5 @@ def ping(ts: float, fresh: dict[str, int] | None = None, badge: dict[str, int] |
         data["fresh"] = fresh
     if badge is not None:
         data["badge"] = badge
+    data["__st"] = int(ts * 1000)
     return b": ping\n\n" + f"event: ping\ndata: {json.dumps(data)}\n\n".encode("utf-8")

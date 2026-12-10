@@ -1,5 +1,5 @@
 import type { FanId } from "@/lib/fanId";
-import type { OFMessage } from "@/lib/relay";
+import type { OFChatItem, OFMessage } from "@/lib/relay";
 import type { SendFailure } from "@/lib/sendFailure";
 
 export function toUtcIso(raw: string | undefined): string {
@@ -81,6 +81,22 @@ export function evictMessage(list: OFMessage[], id: FanId): OFMessage[] {
   const gone = String(id);
   const out = list.filter((m) => String(m.id) !== gone);
   return out.length === list.length ? list : out;
+}
+
+export function previewAfterDelete(list: OFMessage[] | undefined, gone: FanId): OFChatItem["lastMessage"] {
+  let best: OFMessage | undefined;
+  let bestT = -Infinity;
+  for (const m of list ?? []) {
+    if (String(m.id) === String(gone) || m._tempId != null || m._pending || m._failed || m._isFutureScheduled) continue;
+    const t = Date.parse(toUtcIso(m.createdAt));
+    if (t >= bestT) { best = m; bestT = t; }
+  }
+  if (!best) return undefined;
+  const { id, text, fromUser, createdAt, mediaCount, media, isFree, price, isTip, isOpened, lockedText } = best;
+  return {
+    id: id as number, text, fromUser, createdAt, mediaCount: mediaCount ?? media?.length ?? 0,
+    isFree, price, isTip, isOpened, lockedText,
+  };
 }
 
 const TOMBSTONES_MAX = 500;

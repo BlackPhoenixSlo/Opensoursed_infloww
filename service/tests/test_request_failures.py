@@ -33,10 +33,33 @@ TAB = "0f8e2c4a-1b3d-4e5f-9a7b-6c5d4e3f2a1b"
 
 
 async def _boom_write(status: int = 409):
-    raise HTTPException(status_code=status, detail="send refused")
+    raise HTTPException(status_code=status, detail="send_refused")
+
+
+async def _typed_boom():
+    raise HTTPException(status_code=400, detail="hey babe want my new video for 15891843")
+
+
+async def _word_boom():
+    raise HTTPException(status_code=403, detail="hello")
+
+
+async def _fan_boom():
+    raise HTTPException(status_code=409, detail="fan_15891843")
 
 server.app.add_api_route("/admin/__rf_boom", _boom_write, methods=["POST"])
 server.app.add_api_route("/admin/login/__rf_boom", _boom_write, methods=["POST"])
+server.app.add_api_route("/admin/__rf_typed", _typed_boom, methods=["POST"])
+server.app.add_api_route("/admin/__rf_fan", _fan_boom, methods=["POST"])
+server.app.add_api_route("/admin/__rf_word", _word_boom, methods=["POST"])
+
+
+async def _odd_types():
+    from fastapi.responses import JSONResponse
+    return JSONResponse({"detail": [{"type": "private_text"}, {"type": "fan_1234"}, {"type": "missing"}]},
+                        status_code=422)
+
+server.app.add_api_route("/admin/__rf_odd", _odd_types, methods=["POST"])
 
 
 async def _item_boom(item_id: str):
@@ -110,11 +133,31 @@ def case_perflog_meta_account_kept_when_visible_dropped_when_foreign():
 def case_failed_write_recorded_with_actor_and_detail():
     _reset()
     r = CHATTER_A.post("/admin/__rf_boom", headers={"X-Account-Id": A}, json={"secret": "x"})
-    assert r.status_code == 409 and r.json()["detail"] == "send refused", r.text
+    assert r.status_code == 409 and r.json()["detail"] == "send_refused", r.text
     rows = _failures()
     assert [(f.employee_id, f.account_id, f.method, f.path, f.status, f.count) for f in rows] == [
         (MIRROR_A, A, "POST", "/admin/__rf_boom", 409, 1)], [(f.employee_id, f.account_id, f.status) for f in rows]
-    assert "send refused" in rows[0].detail and "secret" not in rows[0].detail, rows[0].detail
+    assert rows[0].detail is None, rows[0].detail
+
+
+def case_free_text_and_id_details_never_stored():
+    _reset()
+    assert CHATTER_A.post("/admin/__rf_typed", headers={"X-Account-Id": A}).status_code == 400
+    assert OWNER_A.post("/admin/__rf_fan", headers={"X-Account-Id": A}).status_code == 409
+    assert CHATTER_A.post("/admin/__rf_word", headers={"X-Account-Id": A}).status_code == 403
+    rows = _failures()
+    assert sorted((f.status, f.detail) for f in rows) == [(400, None), (403, None), (409, None)], [
+        (f.status, f.detail) for f in rows]
+
+
+def case_detail_kept_only_as_machine_code():
+    _reset()
+    for path, d in (("/a", "ValueError"), ("/b", "platform_lacks:follow_user"), ("/c", "fan 15891843"),
+                    ("/d", "u15891843"), ("/e", "x" * 49), ("/f", "user@example.com")):
+        request_failures.record(None, None, "POST", path, 500, d)
+    got = [(f.path, f.detail) for f in _failures()]
+    assert got == [("/a", "ValueError"), ("/b", "platform_lacks:follow_user"), ("/c", None), ("/d", None),
+                   ("/e", None), ("/f", None)], got
 
 
 def case_repeats_in_one_minute_compact_to_one_row():
@@ -125,13 +168,21 @@ def case_repeats_in_one_minute_compact_to_one_row():
     assert [(f.status, f.count) for f in rows] == [(500, 3)], [(f.status, f.count) for f in rows]
 
 
-def case_422_keeps_field_and_type_never_the_input():
+def case_422_keeps_only_error_types():
     _reset()
     r = CHATTER_A.post("/admin/__rf_creds", headers={"X-Account-Id": A},
                        json={"username": "u", "password": "hunter2-secret"})
     assert r.status_code == 422 and "hunter2-secret" in r.text, r.text
     rows = _failures()
-    assert [(f.status, f.detail) for f in rows] == [(422, "body.password:int_parsing")], [
+    assert [(f.status, f.detail) for f in rows] == [(422, "int_parsing")], [
+        (f.status, f.detail) for f in rows]
+
+
+def case_422_unknown_types_collapse():
+    _reset()
+    assert CHATTER_A.post("/admin/__rf_odd", headers={"X-Account-Id": A}).status_code == 422
+    rows = _failures()
+    assert [(f.status, f.detail) for f in rows] == [(422, "missing,other")], [
         (f.status, f.detail) for f in rows]
 
 
@@ -197,8 +248,10 @@ def case_one_failed_employee_lookup_keeps_the_batch():
         return await real(s, key, owners, acct)
     employees.existing_employee_id = flaky
     try:
-        request_failures.record(request_failures.FailureActor(None, "bad-key", ("x",)), None, "POST", "/a", 500, None)
-        request_failures.record(request_failures.FailureActor(None, IDS["chatter_a"], (IDS["agency_a_owner"],)),
+        request_failures.record(request_failures.FailureActor(None, "bad-key", ("x",), None),
+                                None, "POST", "/a", 500, None)
+        request_failures.record(request_failures.FailureActor(None, IDS["chatter_a"], (IDS["agency_a_owner"],),
+                                                                  IDS["chatter_a"]),
                                 None, "POST", "/b", 500, None)
         rows = _failures()
     finally:
@@ -223,7 +276,7 @@ def case_login_failure_stored_without_body():
     _reset()
     assert OWNER_A.post("/admin/login/__rf_boom", json={"password": "pw-secret"}).status_code == 409
     rows = _failures()
-    assert [(f.path, f.detail) for f in rows] == [("/admin/login/__rf_boom", "send refused")], rows
+    assert [(f.path, f.detail) for f in rows] == [("/admin/login/__rf_boom", None)], rows
 
 
 def case_health_not_stored():

@@ -1,13 +1,15 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import math
 import os
 import re
+import time
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from fastapi import APIRouter, Body, Query, Request
 from fastapi.responses import JSONResponse
@@ -15,6 +17,10 @@ from pydantic import BaseModel
 
 import proxies as proxy_registry
 import relay_host
+from token_bucket import Buckets
+
+if TYPE_CHECKING:
+    from chatters import CurrentActor
 
 log = logging.getLogger("of-relay.diag_api")
 
@@ -222,16 +228,35 @@ async def admin_errors_list(
 
 
 _PERFLOG_RETAIN_S = int(os.environ.get("PERFLOG_RETAIN_S", str(7 * 24 * 60 * 60)))
-_PERFLOG_EVICT_INTERVAL_S = 60 * 60
+_PERFLOG_BULK_RETAIN_S = 72 * 60 * 60
+_PERFLOG_EVICT_INTERVAL_S = 10 * 60
+_PERFLOG_EVICT_CHUNK = 5000
+_PERFLOG_ROW_CAP = 2_500_000
 _PERFLOG_BATCH_MAX = 500
+_PERFLOG_MAX_BYTES = 256 * 1024
+_PERFLOG_RETRY_S = 30
+_PERFLOG_ACTOR_REQS = (120, 60 / 120)
+_PERFLOG_ACTOR_EVENTS = (12_000, 600 / 12_000)
+_PERFLOG_ALL_EVENTS = (3_000, 1 / 60)
+_perflog_buckets = Buckets(100_000)
+_perflog_clock = time.monotonic
 _PERFLOG_META_MAX_BYTES = 4 * 1024
 _PERF_KINDS = json.loads(Path(__file__).resolve().with_name("perf_kinds.json").read_text())
+_PERFLOG_BULK_KINDS = tuple(k for k, c in _PERF_KINDS["class"].items() if c == "bulk")
 _PERFLOG_KIND = re.compile(r"[a-z][a-z0-9_.]{0,63}")
 _PERFLOG_PHASES = frozenset(_PERF_KINDS["phases"])
 _PERFLOG_TAB_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|t-\d{1,16}-[a-z0-9]{0,8}")
 _PERFLOG_OP_ID = re.compile(r"[a-z][a-z0-9_.]{0,63}:\d{1,12}:[a-z0-9]{0,8}")
 _PERFLOG_ROUTES = frozenset(_PERF_KINDS["routes"])
 _PERFLOG_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}")
+_PERFLOG_RID = re.compile(r"(?=[0-9a-f]*[a-f])(?:[0-9a-f]{10}|[0-9a-f]{16})")
+_PERFLOG_V2_OP_ID = re.compile(r"([a-z][a-z0-9_.]{0,63}):\d{1,12}:[a-z0-9]{0,4}")
+_PERFLOG_APP_VERSION = re.compile(r"[0-9a-z]{8}")
+_PERFLOG_BUILD_FLOOR_MS = 1_735_689_600_000
+_PERFLOG_V2_BATCH_KEYS = frozenset({"v", "docId", "principal", "sentAt", "appVersion"})
+_PERFLOG_V2_EVENT_KEYS = frozenset({"v", "seq", "fgMs", "startMs", "trigger", "cell", "rid", "accountId"})
+_PERFLOG_CELL = re.compile(r"[a-z0-9-]{1,32}")
+_PERFLOG_TRIGGERS = frozenset({"click", "key", "hover", "focus", "press", "stream", "auto"})
 _PERFLOG_ERR_NAMES = tuple((name, re.compile(rx, re.I)) for name, rx in _PERF_KINDS["errName"].items())
 _PERFLOG_ERR_VALUES = frozenset({n for n, _ in _PERFLOG_ERR_NAMES} | {"other"})
 
@@ -273,6 +298,8 @@ def _perflog_fits(spec: Any, v: Any, visible: frozenset[str]) -> bool:
         return _perflog_int(v) or (isinstance(v, str) and bool(_PERFLOG_ID.fullmatch(v)))
     if spec == "uuid":
         return isinstance(v, str) and bool(_PERFLOG_TAB_ID.fullmatch(v))
+    if spec == "rid":
+        return isinstance(v, str) and bool(_PERFLOG_RID.fullmatch(v))
     if spec == "account":
         return isinstance(v, str) and v in visible
     if spec == "route":
@@ -337,72 +364,280 @@ class _PerfLogIngestBody(BaseModel):
     events: list[_PerfLogEventBody]
 
 
+def _perflog_num(v: Any, hi: int) -> bool:
+    return (_perflog_int(v) or (isinstance(v, float) and math.isfinite(v))) and 0 <= v < hi
+
+
+def _perflog_str(rx: re.Pattern, v: Any) -> bool:
+    return isinstance(v, str) and bool(rx.fullmatch(v))
+
+
+def _perflog_meta_poisoned(kind: str, meta: dict[str, Any]) -> bool:
+    allowed = _PERF_KINDS["kinds"][kind]
+    for k, v in meta.items():
+        spec = allowed.get(k, _PERF_KINDS["global"].get(k))
+        if spec not in (None, "account", "route", "rid") and not _perflog_fits(spec, v, frozenset()):
+            return True
+    return False
+
+
+def _perflog_app_version(v: Any) -> bool:
+    return _perflog_str(_PERFLOG_APP_VERSION, v) and (
+        _PERFLOG_BUILD_FLOOR_MS <= int(v, 36) <= time.time() * 1000 + 86_400_000)
+
+
+def _perflog_v2_op_id(op: Any, tab: str) -> bool:
+    if not isinstance(op, str):
+        return False
+    m = _PERFLOG_V2_OP_ID.fullmatch(op)
+    return op == tab or (m is not None and m[1] in _PERF_KINDS["kinds"])
+
+
+def _perflog_is_v2(data: dict[str, Any]) -> bool:
+    return not _PERFLOG_V2_BATCH_KEYS.isdisjoint(data) or any(
+        isinstance(e, dict) and not _PERFLOG_V2_EVENT_KEYS.isdisjoint(e) for e in data["events"])
+
+
+def _perflog_cells() -> frozenset[str]:
+    import cell_activity
+    try:
+        return frozenset(cell_activity.placement_data_cells())
+    except KeyError:
+        return frozenset()
+
+
+def _perflog_reply(status: int, body: dict[str, Any], retry_s: int | None = None) -> JSONResponse:
+    return JSONResponse(body, status_code=status, headers={"Retry-After": str(retry_s)} if retry_s else None)
+
+
+def _perflog_throttle(actor_key: str, n: int) -> JSONResponse | None:
+    now = _perflog_clock()
+    checks = ((("req", actor_key), *_PERFLOG_ACTOR_REQS, 1, 429),
+              (("ev", actor_key), *_PERFLOG_ACTOR_EVENTS, n, 429),
+              (("all",), *_PERFLOG_ALL_EVENTS, n, 503))
+    levels = []
+    for key, cap, refill, need, status in checks:
+        level = _perflog_buckets.level(key, cap, refill, now)
+        if level < need:
+            return _perflog_reply(status, {"ok": False}, max(1, math.ceil((need - level) * refill)))
+        levels.append(level)
+    for (key, cap, refill, need, _), level in zip(checks, levels):
+        _perflog_buckets.put(key, level - need, now, cap, refill)
+    return None
+
+
+async def _perflog_body(request: Request) -> bytes | None:
+    try:
+        if int(request.headers.get("content-length") or 0) > _PERFLOG_MAX_BYTES:
+            return None
+    except ValueError:
+        return None
+    raw = bytearray()
+    async for chunk in request.stream():
+        raw += chunk
+        if len(raw) > _PERFLOG_MAX_BYTES:
+            return None
+    return bytes(raw)
+
+
 @router.post("/admin/perflog/ingest")
-async def admin_perflog_ingest(request: Request, body: _PerfLogIngestBody = Body(...)) -> Any:
-    """Persist a batch of client-side perf events, meta cut to the
-    `perf_kinds.json` allowlist (unregistered kind: row kept, meta `{}`); an event whose ids or names are not the shapes
-    app/lib/perfLog.ts builds is dropped. A failed write answers 503.
+async def admin_perflog_ingest(request: Request) -> Any:
+    """Persist a batch of client-side perf events, meta cut to the `perf_kinds.json` allowlist. Over 256 KB or
+    500 events answers 413 before parsing; per-actor buckets answer 429, the all-actor bucket 503, both with
+    `Retry-After`. `PERF_CAPTURE_OFF` set: nothing stored, answers ok.
 
-    Rows carry the session's own employee (`owned_attribution`), the signed-in
-    chatter's id (NULL for owner sessions) and, per event, `meta.accountId` when
-    the actor may see that Creator. `PERF_CAPTURE_OFF` set: nothing stored, answers ok.
-    `actor` is who was signed in when the events were emitted (`user:<id>`/`chatter:<id>`): a batch whose
-    actor is not the session's is dropped, so a sign-in change before the flush never files it under the
-    next chatter; no actor (old client, identity not yet known) takes the session's chatter."""
-    from chatters import current_actor, owned_account
-    from db.engine import get_session
-    from db.models import PerfEventRow
+    v2 batch (`docId`/`principal`): needs a session whose `u:<id>`/`c:<id>` is the batch `principal`, else it
+    is acked `dropped:"principal"` and stored nowhere. Bad events are dropped and counted `rejected`; a Creator
+    the session cannot see is stored NULL and counted `unscoped`; one INSERT … ON CONFLICT(doc_id, seq) DO NOTHING
+    + one commit, so a resend counts `dup`. 503 + `Retry-After` while the unique index is missing or the write fails.
 
-    if not body.events or os.environ.get("PERF_CAPTURE_OFF", "").strip().lower() in ("1", "true", "yes", "on"):
+    Legacy batch: unregistered kind keeps the row with meta `{}`; `actor` (`user:<id>`/`chatter:<id>`) not the
+    session's drops the batch; no actor takes the session's chatter."""
+    from chatters import current_actor
+
+    too_big = {"ok": False, "maxEvents": _PERFLOG_BATCH_MAX, "maxBytes": _PERFLOG_MAX_BYTES}
+    raw = await _perflog_body(request)
+    if raw is None:
+        return _perflog_reply(413, too_big)
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return _perflog_reply(422, {"ok": False})
+    if not isinstance(data, dict) or not isinstance(data.get("events"), list):
+        return _perflog_reply(422, {"ok": False})
+    events = data["events"]
+    if len(events) > _PERFLOG_BATCH_MAX:
+        return _perflog_reply(413, too_big)
+    v2 = _perflog_is_v2(data)
+    if os.environ.get("PERF_CAPTURE_OFF", "").strip().lower() in ("1", "true", "yes", "on"):
+        return _perflog_v2_counts(capture=False) if v2 else {"ok": True, "inserted": 0}
+    if not v2 and not events:
         return {"ok": True, "inserted": 0}
-    events = body.events[:_PERFLOG_BATCH_MAX]
+    actor = current_actor()
+    if v2 and actor is None:
+        return _perflog_reply(401, {"ok": False})
+    foreign = v2 and data.get("principal") != _perflog_principal(actor)
+    limited = _perflog_throttle(f"{actor.kind}:{actor.id}" if actor is not None else "anon",
+                                0 if foreign else len(events))
+    if limited is not None:
+        return limited
+    if v2:
+        return await _perflog_ingest_v2(request, data, actor)
+    try:
+        body = _PerfLogIngestBody.model_validate(data)
+    except ValueError:
+        return _perflog_reply(422, {"ok": False})
+    return await _perflog_ingest_v1(request, body, actor)
 
+
+def _perflog_v2_counts(accepted: int = 0, dup: int = 0, rejected: int = 0, unscoped: int = 0,
+                       capture: bool = True) -> dict[str, Any]:
+    return {"ok": True, "v": 2, "accepted": accepted, "dup": dup, "rejected": rejected, "unscoped": unscoped,
+            "capture": capture}
+
+
+def _perflog_principal(actor: "CurrentActor | None") -> str | None:
+    return f"{'u' if actor.kind == 'user' else 'c'}:{actor.id}" if actor is not None else None
+
+
+async def _perflog_ingest_v2(request: Request, data: dict[str, Any], actor: "CurrentActor") -> Any:
+    from chatters import owned_account
+    from db.engine import get_session, perf_doc_seq_index
+    from db.models import PerfEventRow
+    from sqlalchemy import func, select
+    from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+
+    events = data["events"]
+    if data.get("principal") != _perflog_principal(actor):
+        return {"ok": True, "v": 2, "dropped": "principal", "droppedPrincipal": len(events), "capture": True}
+    if not perf_doc_seq_index:
+        return _perflog_reply(503, {"ok": False}, _PERFLOG_RETRY_S)
+    tab, doc, app = data.get("tabId"), data.get("docId"), data.get("appVersion")
+    if not (_perflog_str(_PERFLOG_TAB_ID, tab) and _perflog_str(_PERFLOG_TAB_ID, doc)
+            and (app is None or _perflog_app_version(app))):
+        return _perflog_v2_counts(rejected=len(events))
+    sent = data.get("sentAt")
+    skew = int(time.time() * 1000) - int(sent) if _perflog_num(sent, 2 ** 53) else None
+    skew = skew if skew is not None and abs(skew) < 2 ** 31 else None
+    parent = data.get("parentTabId")
+    parent = parent if _perflog_str(_PERFLOG_TAB_ID, parent) else None
+    visible = frozenset(actor.account_ids)
+    chatter_id = actor.id if actor.kind == "chatter" else None
+    rows: list[dict[str, Any]] = []
+    rejected = unscoped = 0
+    try:
+        cells = _perflog_cells()
+        h_account, h_employee = header_attribution(request)
+        _, employee_id = await owned_attribution(h_account, h_employee)
+        for e in events:
+            meta = e.get("meta") if isinstance(e, dict) else None
+            if not (isinstance(e, dict) and e.get("v") == 2 and _perflog_int(e.get("v"))
+                    and isinstance(e.get("kind"), str) and e["kind"] in _PERF_KINDS["kinds"]
+                    and isinstance(e.get("phase"), str) and e["phase"] in _PERFLOG_PHASES
+                    and _perflog_v2_op_id(e.get("opId"), tab)
+                    and _perflog_num(e.get("ts"), 2 ** 53) and _perflog_int(e.get("seq")) and 0 <= e["seq"] < 2 ** 31
+                    and (e.get("fgMs") is None or _perflog_num(e["fgMs"], 2 ** 31))
+                    and (e.get("startMs") is None or _perflog_num(e["startMs"], 2 ** 53))
+                    and (e.get("trigger") is None or (isinstance(e["trigger"], str) and e["trigger"] in _PERFLOG_TRIGGERS))
+                    and (e.get("cell") is None or _perflog_str(_PERFLOG_CELL, e["cell"]))
+                    and (e.get("accountId") is None or isinstance(e["accountId"], str))
+                    and (meta is None or (isinstance(meta, dict) and not _perflog_meta_poisoned(e["kind"], meta)))):
+                rejected += 1
+                continue
+            claimed = e.get("accountId")
+            if claimed is None and meta is not None and isinstance(meta.get("accountId"), str):
+                claimed = meta["accountId"]
+            account = owned_account(actor, claimed)
+            cell = e.get("cell") if e.get("cell") in cells else None
+            unscoped += (claimed is not None and account is None) or cell != e.get("cell")
+            rows.append({
+                "tab_id": tab, "parent_tab_id": parent, "op_id": e["opId"], "kind": e["kind"], "phase": e["phase"],
+                "client_ts_ms": int(e["ts"]), "employee_id": employee_id,
+                "chatter_id": chatter_id, "account_id": account[:64] if account else None,
+                "meta_json": perflog_meta_json(e["kind"], meta, visible) if meta is not None else None,
+                "v": 2, "doc_id": doc, "seq": e["seq"],
+                "fg_ms": round(e["fgMs"]) if e.get("fgMs") is not None else None,
+                "start_ms": int(e["startMs"]) if e.get("startMs") is not None else None,
+                "trigger": e.get("trigger"), "cell": cell, "app_version": app, "skew_ms": skew,
+                "rid": e["rid"] if _perflog_str(_PERFLOG_RID, e.get("rid")) else None,
+            })
+        accepted = foreign = 0
+        async with get_session() as s:
+            if rows:
+                stmt = sqlite_insert(PerfEventRow.__table__).on_conflict_do_nothing(index_elements=["doc_id", "seq"])
+                accepted = (await s.execute(stmt, rows)).rowcount
+            if accepted < len(rows):
+                t = PerfEventRow.__table__.c
+                foreign = (await s.execute(select(func.count()).where(
+                    t.doc_id == doc, t.seq.in_([r["seq"] for r in rows]),
+                    t.chatter_id.is_distinct_from(chatter_id) | t.employee_id.is_distinct_from(employee_id)))).scalar_one()
+    except Exception:
+        log.exception("perflog v2 ingest failed")
+        return _perflog_reply(503, {"ok": False}, _PERFLOG_RETRY_S)
+    return _perflog_v2_counts(accepted, len(rows) - accepted - foreign, rejected + foreign, unscoped)
+
+
+async def _perflog_ingest_v1(request: Request, body: _PerfLogIngestBody, actor: "CurrentActor | None") -> Any:
+    from chatters import owned_account
+    from db.engine import get_session, perf_doc_seq_index
+    from db.models import PerfEventRow
+    from sqlalchemy import insert
+    from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+
+    events = body.events
     try:
         h_account, h_employee = header_attribution(request)
         account_id, employee_id = await owned_attribution(
             body.accountId or h_account, body.employeeId if body.employeeId is not None else h_employee)
-        actor = current_actor()
         if body.actor is not None and body.actor != (f"{actor.kind}:{actor.id}" if actor is not None else None):
             return {"ok": True, "inserted": 0}
         visible = frozenset(actor.account_ids) if actor is not None else frozenset()
         chatter_id = actor.id if actor is not None and actor.kind == "chatter" else None
         parent = body.parentTabId if body.parentTabId and _PERFLOG_TAB_ID.fullmatch(body.parentTabId) else None
+        rows: list[dict[str, Any]] = []
+        for e in events:
+            tab_id = e.tabId or body.tabId
+            if not (_PERFLOG_TAB_ID.fullmatch(tab_id) and (e.opId == tab_id or _PERFLOG_OP_ID.fullmatch(e.opId))
+                    and _PERFLOG_KIND.fullmatch(e.kind) and e.phase in _PERFLOG_PHASES):
+                continue
+            meta = e.meta if isinstance(e.meta, dict) else {}
+            raw_account = meta.get("accountId")
+            event_account = owned_account(actor, raw_account if isinstance(raw_account, str) else None) or account_id
+            doc, seq = meta.get("docId"), meta.get("seq")
+            keyed = (perf_doc_seq_index and _perflog_str(_PERFLOG_TAB_ID, doc)
+                     and _perflog_int(seq) and 0 <= seq < 2 ** 31)
+            rows.append({
+                "tab_id": tab_id, "parent_tab_id": parent, "op_id": e.opId, "kind": e.kind, "phase": e.phase,
+                "client_ts_ms": int(e.ts), "employee_id": employee_id, "chatter_id": chatter_id,
+                "account_id": event_account[:64] if event_account else None,
+                "meta_json": perflog_meta_json(e.kind, e.meta, visible) if e.meta is not None else None,
+                "doc_id": doc if keyed else None, "seq": seq if keyed else None,
+            })
         inserted = 0
         async with get_session() as s:
-            for e in events:
-                tab_id = e.tabId or body.tabId
-                if not (_PERFLOG_TAB_ID.fullmatch(tab_id) and (e.opId == tab_id or _PERFLOG_OP_ID.fullmatch(e.opId))
-                        and _PERFLOG_KIND.fullmatch(e.kind) and e.phase in _PERFLOG_PHASES):
-                    continue
-                raw_account = e.meta.get("accountId") if isinstance(e.meta, dict) else None
-                event_account = owned_account(actor, raw_account if isinstance(raw_account, str) else None) or account_id
-                inserted += 1
-                s.add(PerfEventRow(
-                    tab_id=tab_id,
-                    parent_tab_id=parent,
-                    op_id=e.opId,
-                    kind=e.kind,
-                    phase=e.phase,
-                    client_ts_ms=int(e.ts),
-                    employee_id=employee_id,
-                    chatter_id=chatter_id,
-                    account_id=event_account[:64] if event_account else None,
-                    meta_json=perflog_meta_json(e.kind, e.meta, visible) if e.meta is not None else None,
-                ))
+            if rows:
+                stmt = (sqlite_insert(PerfEventRow.__table__).on_conflict_do_nothing(index_elements=["doc_id", "seq"])
+                        if perf_doc_seq_index else insert(PerfEventRow.__table__))
+                inserted = (await s.execute(stmt, rows)).rowcount
             await s.commit()
-        return {"ok": True, "inserted": inserted}
+        return {"ok": True, "inserted": inserted, "dup": len(rows) - inserted}
     except Exception:
         log.exception("perflog ingest failed")
-        return JSONResponse({"ok": False}, status_code=503)
+        return _perflog_reply(503, {"ok": False}, _PERFLOG_RETRY_S)
 
 
 @router.get("/admin/perflog/recent")
 async def admin_perflog_recent(
     limit: int = Query(200, ge=1, le=2000),
-    since_minutes: int = Query(60, ge=1, le=24 * 60 * 7),
+    since_minutes: int | None = Query(None, ge=1, le=24 * 60 * 7, description="Default 60 without from_ms/to_ms"),
     kind: str | None = Query(None, description="Filter by event kind (exact match)"),
     tab_id: str | None = Query(None, description="Filter to a single tab session"),
     op_id: str | None = Query(None, description="Filter to a single op id (all phases)"),
+    chatter_id: str | None = Query(None, max_length=64),
+    employee_id: int | None = Query(None, ge=0, le=2 ** 53),
+    account_id: str | None = Query(None, max_length=64),
+    from_ms: int | None = Query(None, ge=0, le=2 ** 53, description="client_ts_ms lower bound (inclusive)"),
+    to_ms: int | None = Query(None, ge=0, le=2 ** 53, description="client_ts_ms upper bound (exclusive)"),
 ) -> dict[str, Any]:
     """Recent perfLog events, newest first. Powers ad-hoc inspection of
     timing across chatters — e.g. histogram of `vault.media` request→
@@ -414,15 +649,28 @@ async def admin_perflog_recent(
     from db.models import PerfEventRow
     from sqlalchemy import select
 
-    cutoff = datetime.utcnow() - timedelta(minutes=since_minutes)
+    if since_minutes is None and from_ms is None and to_ms is None:
+        since_minutes = 60
     async with get_session() as s:
-        stmt = select(PerfEventRow).where(PerfEventRow.received_at >= cutoff)
+        stmt = select(PerfEventRow)
+        if since_minutes is not None:
+            stmt = stmt.where(PerfEventRow.received_at >= datetime.utcnow() - timedelta(minutes=since_minutes))
         if kind:
             stmt = stmt.where(PerfEventRow.kind == kind)
         if tab_id:
             stmt = stmt.where(PerfEventRow.tab_id == tab_id)
         if op_id:
             stmt = stmt.where(PerfEventRow.op_id == op_id)
+        if chatter_id:
+            stmt = stmt.where(PerfEventRow.chatter_id == chatter_id)
+        if employee_id is not None:
+            stmt = stmt.where(PerfEventRow.employee_id == employee_id)
+        if account_id:
+            stmt = stmt.where(PerfEventRow.account_id == account_id)
+        if from_ms is not None:
+            stmt = stmt.where(PerfEventRow.client_ts_ms >= from_ms)
+        if to_ms is not None:
+            stmt = stmt.where(PerfEventRow.client_ts_ms < to_ms)
         stmt = stmt.order_by(PerfEventRow.received_at.desc()).limit(limit)
         rows = (await s.execute(stmt)).scalars().all()
         return {
@@ -439,6 +687,7 @@ async def admin_perflog_recent(
                     "client_ts_ms": r.client_ts_ms,
                     "received_at": r.received_at.isoformat() + "Z",
                     "employee_id": r.employee_id,
+                    "chatter_id": r.chatter_id,
                     "account_id": r.account_id,
                     "meta": _perflog_meta(r.meta_json),
                 }
@@ -447,18 +696,81 @@ async def admin_perflog_recent(
         }
 
 
-async def _perflog_sweep() -> None:
+async def _perflog_delete(pick: Any, limit: int | None = None) -> int:
     from db.engine import get_session
     from db.models import PerfEventRow
     from sqlalchemy import delete as sa_delete
-    cutoff = datetime.utcnow() - timedelta(seconds=_PERFLOG_RETAIN_S)
+    deleted = 0
+    while limit is None or deleted < limit:
+        n = _PERFLOG_EVICT_CHUNK if limit is None else min(_PERFLOG_EVICT_CHUNK, limit - deleted)
+        async with get_session() as s:
+            ids = await pick(s, n)
+        if not ids:
+            break
+        async with get_session() as s:
+            deleted += (await s.execute(sa_delete(PerfEventRow).where(PerfEventRow.id.in_(ids)))).rowcount or 0
+            await s.commit()
+        if len(ids) < n:
+            break
+        await asyncio.sleep(0)
+    return deleted
+
+
+def _perflog_pick(*where: Any, order: Any = None) -> Any:
+    from db.models import PerfEventRow
+    from sqlalchemy import select
+
+    async def pick(s: Any, n: int) -> list[int]:
+        stmt = select(PerfEventRow.id).where(*where)
+        if order is not None:
+            stmt = stmt.order_by(order, PerfEventRow.id)
+        return list((await s.execute(stmt.limit(n))).scalars())
+    return pick
+
+
+def _perflog_pick_oldest_bulk(newest: int) -> Any:
+    from db.models import PerfEventRow
+    from sqlalchemy import select
+
+    async def pick(s: Any, n: int) -> list[int]:
+        rows = []
+        for kind in _PERFLOG_BULK_KINDS:
+            rows += (await s.execute(
+                select(PerfEventRow.received_at, PerfEventRow.id)
+                .where(PerfEventRow.kind == kind, PerfEventRow.id < newest)
+                .order_by(PerfEventRow.received_at, PerfEventRow.id).limit(n))).all()
+        return [r[1] for r in sorted(rows)[:n]]
+    return pick
+
+
+# The evictor never deletes the newest row, so ids only grow and the sweep's id cursor never goes back.
+async def _perflog_sweep() -> None:
+    from db.engine import get_session
+    from db.models import PerfEventRow
+    from sqlalchemy import func, select
     async with get_session() as s:
-        res = await s.execute(
-            sa_delete(PerfEventRow).where(PerfEventRow.received_at < cutoff)
-        )
-        await s.commit()
-        if (res.rowcount or 0) > 0:
-            log.info("perflog evictor pruned %d rows (retain=%ds)", res.rowcount, _PERFLOG_RETAIN_S)
+        newest = (await s.execute(select(func.max(PerfEventRow.id)))).scalar()
+    if newest is None:
+        return
+    now = datetime.utcnow()
+    bulk = PerfEventRow.kind.in_(_PERFLOG_BULK_KINDS)
+    not_newest = PerfEventRow.id != newest
+    pruned = await _perflog_delete(_perflog_pick(
+        not_newest, bulk, PerfEventRow.received_at < now - timedelta(seconds=_PERFLOG_BULK_RETAIN_S)))
+    pruned += await _perflog_delete(_perflog_pick(
+        not_newest, ~bulk, PerfEventRow.received_at < now - timedelta(seconds=_PERFLOG_RETAIN_S),
+        order=PerfEventRow.received_at))
+    async with get_session() as s:
+        size = (await s.execute(select(func.count()).select_from(PerfEventRow))).scalar() or 0
+    capped = 0
+    if size > _PERFLOG_ROW_CAP:
+        capped = await _perflog_delete(_perflog_pick_oldest_bulk(newest), limit=size - _PERFLOG_ROW_CAP)
+        if size - capped > _PERFLOG_ROW_CAP:
+            capped += await _perflog_delete(_perflog_pick(PerfEventRow.id < newest, order=PerfEventRow.received_at),
+                                            limit=size - capped - _PERFLOG_ROW_CAP)
+    if pruned or capped:
+        log.info("perflog evictor deleted %d rows (retention %d, cap %d), table now %d rows",
+                 pruned + capped, pruned, capped, size - capped)
 
 
 async def _perflog_evictor_loop() -> None:

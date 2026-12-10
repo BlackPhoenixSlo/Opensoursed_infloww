@@ -36,7 +36,7 @@ def case_fan_burst_grouped():
 
 
 def case_replan_marks_already_sent_and_meanwhile():
-    got = turn_thread(REPLAN, already_sent={1, 2})
+    got = turn_thread(REPLAN, already_sent={1, 2}, replan_from=1)
     assert got == REPLAN_TEXT, got
 
 

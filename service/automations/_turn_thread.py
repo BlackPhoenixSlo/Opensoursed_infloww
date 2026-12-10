@@ -9,7 +9,6 @@ BUBBLE_JOIN = " / "
 
 def turn_thread(messages: Iterable[tuple[str, str]], already_sent: Collection[int] = (),
                 replan_from: int | None = None) -> str:
-    first_sent = min(already_sent, default=None) if replan_from is None else replan_from
     lines: list[str] = []
     run: list[str] = []
     run_after = False
@@ -24,7 +23,7 @@ def turn_thread(messages: Iterable[tuple[str, str]], already_sent: Collection[in
             if not text:
                 continue
             if not run:
-                run_after = first_sent is not None and i > first_sent
+                run_after = replan_from is not None and i > replan_from
             run.append(text)
             continue
         flush()

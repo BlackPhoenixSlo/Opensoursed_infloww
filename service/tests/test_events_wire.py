@@ -53,9 +53,9 @@ def test_sse_out(frames, wire):
 
 
 def test_resync_names_its_cell_creators_only_in_cell_mode():
-    assert ew.resync(None, ["1"]) == ew.RESYNC
-    wire = ew.resync({"cell": "s02", "data_gen": 3}, ["11", "12"])
-    assert wire == b'event: resync\ndata: {"accounts": ["11", "12"], "cell": "s02", "data_gen": 3}\n\n'
+    assert ew.resync(None, ["1"], 5) == b'event: resync\ndata: {"__st": 5}\n\n'
+    wire = ew.resync({"cell": "s02", "data_gen": 3}, ["11", "12"], 5)
+    assert wire == b'event: resync\ndata: {"accounts": ["11", "12"], "cell": "s02", "data_gen": 3, "__st": 5}\n\n'
 
 
 def test_single_frame_is_sse_frame():
@@ -108,15 +108,14 @@ def test_a_plain_dict_is_not_cached():
 
 
 @table("got, wire", [
-    (ew.RESYNC, b"event: resync\ndata: {}\n\n"),
     (ew.CONNECTED, b": connected\n\n"),
     (ew.head("e1.42"), b"id: e1.42\n\n"),
-    (ew.ping(1700000000.5), b': ping\n\nevent: ping\ndata: {"ts": 1700000000.5}\n\n'),
-    (ew.ping(1700000000.5, {"8131": 5}), b': ping\n\nevent: ping\ndata: {"ts": 1700000000.5, "fresh": {"8131": 5}}\n\n'),
+    (ew.ping(1700000000.5), b': ping\n\nevent: ping\ndata: {"ts": 1700000000.5, "__st": 1700000000500}\n\n'),
+    (ew.ping(1700000000.5, {"8131": 5}), b': ping\n\nevent: ping\ndata: {"ts": 1700000000.5, "fresh": {"8131": 5}, "__st": 1700000000500}\n\n'),
     (ew.ping(1700000000.5, badge={"8131": 2}),
-     b': ping\n\nevent: ping\ndata: {"ts": 1700000000.5, "badge": {"8131": 2}}\n\n'),
+     b': ping\n\nevent: ping\ndata: {"ts": 1700000000.5, "badge": {"8131": 2}, "__st": 1700000000500}\n\n'),
     (ew.ping(1700000000.5, {"8131": 5}, {"8131": 2}),
-     b': ping\n\nevent: ping\ndata: {"ts": 1700000000.5, "fresh": {"8131": 5}, "badge": {"8131": 2}}\n\n'),
+     b': ping\n\nevent: ping\ndata: {"ts": 1700000000.5, "fresh": {"8131": 5}, "badge": {"8131": 2}, "__st": 1700000000500}\n\n'),
 ])
 def test_fixed_frames(got, wire):
     assert got == wire

@@ -29,6 +29,7 @@ TAB = "0f8e2c4a-1b3d-4e5f-9a7b-6c5d4e3f2a1c"
 MIGRATIONS = Path(__file__).resolve().parents[1] / "db/migrations"
 PREV, REV = "0161_request_failures", "0162_perf_events_chatter"
 INDEX = "ix_perf_events_chatter"
+INDEX_TS = "ix_perf_events_chatter_ts"
 AS_A, AS_AB = f"chatter:{IDS['chatter_a']}", f"chatter:{IDS['chatter_ab']}"
 AS_OWNER = f"user:{IDS['agency_a_owner']}"
 
@@ -150,6 +151,7 @@ def case_old_db_without_column_boots_with_column_and_index():
     c = sqlite3.connect(str(_harness.DB_PATH))
     try:
         c.execute(f"DROP INDEX IF EXISTS {INDEX}")
+        c.execute(f"DROP INDEX IF EXISTS {INDEX_TS}")
         c.execute("ALTER TABLE perf_events DROP COLUMN chatter_id")
         c.commit()
     finally:
@@ -164,6 +166,7 @@ def case_unstamped_legacy_db_gains_column_and_index_on_first_boot():
     c = sqlite3.connect(str(_harness.DB_PATH))
     try:
         c.execute(f"DROP INDEX IF EXISTS {INDEX}")
+        c.execute(f"DROP INDEX IF EXISTS {INDEX_TS}")
         c.execute("ALTER TABLE perf_events DROP COLUMN chatter_id")
         c.execute("DROP TABLE alembic_version")
         c.commit()
@@ -203,6 +206,7 @@ def case_migration_upgrade_and_downgrade():
         Base.metadata.create_all(engine)
         with engine.begin() as con:
             con.execute(sa.text(f"DROP INDEX {INDEX}"))
+            con.execute(sa.text(f"DROP INDEX {INDEX_TS}"))
             con.execute(sa.text("ALTER TABLE perf_events DROP COLUMN chatter_id"))
         _alembic(url, command.stamp, PREV)
         _alembic(url, command.upgrade, REV)

@@ -258,6 +258,7 @@ async def optimize() -> None:
 
 
 async def init_db() -> None:
+    global perf_doc_seq_index
     from sqlalchemy import create_engine, inspect, text
 
     sync_url = sync_database_url()
@@ -330,6 +331,19 @@ async def init_db() -> None:
                         _log.warning("promo_keep_dedupe: %s duplicate Kept campaign(s) unticked", n)
                 except Exception:
                     _log.exception("promo_keep_dedupe failed")
+            if "perf_events" in inspector.get_table_names() and not perf_doc_seq_index_ok(inspector):
+                try:
+                    if any(ix["name"] == PERF_DOC_SEQ_INDEX for ix in inspector.get_indexes("perf_events")):
+                        with sync_engine.begin() as conn:
+                            conn.execute(text(f"DROP INDEX {PERF_DOC_SEQ_INDEX}"))
+                        _log.warning("perf_doc_seq_index: wrong shape, dropped for rebuild")
+                    with sync_engine.begin() as conn:
+                        n = conn.execute(text(PERF_DOC_SEQ_DEDUPE)).rowcount
+                    if n and n > 0:
+                        _log.warning("perf_doc_seq_dedupe: %s duplicate (doc_id, seq) row(s) deleted", n)
+                except Exception:
+                    _log.exception("perf_doc_seq_dedupe failed")
+                inspector = inspect(sync_engine)
             for table_name, table_obj in Base.metadata.tables.items():
                 if table_name not in inspector.get_table_names():
                     continue
@@ -364,6 +378,9 @@ async def init_db() -> None:
                     merge_ppv_exclude_into_dm(sync_engine)
                 except Exception:
                     _log.exception("MASSppvEXCLUDE → MASSdmEXCLUDE merge failed")
+
+        inspector = inspect(sync_engine)
+        perf_doc_seq_index = "perf_events" in inspector.get_table_names() and perf_doc_seq_index_ok(inspector)
 
         # Both branches — one-way DATA catch-up (11-17 Twin OOM): vault_response_cache
         # wiped, vault_items.raw_json listStates cut to the hasMedia entries.
@@ -690,6 +707,22 @@ def compact_vault_list_states_once(sync_engine, batch: int = _VAULT_COMPACT_BATC
     log.info("vault listStates compact: %d row(s) rewritten", changed)
     return changed
 
+
+# Ingest answers 503 to v2 batches while this is False: without the unique index a replayed chunk is stored twice.
+perf_doc_seq_index = False
+PERF_DOC_SEQ_INDEX = "ux_perf_events_doc_seq"
+# Lowest id kept, except the table's newest row: SQLite reuses max(id)+1, which a reader's id cursor would skip.
+PERF_DOC_SEQ_DEDUPE = (
+    "DELETE FROM perf_events WHERE doc_id IS NOT NULL AND seq IS NOT NULL AND id NOT IN ("
+    "SELECT CASE WHEN MAX(id) = (SELECT MAX(id) FROM perf_events) THEN MAX(id) ELSE MIN(id) END "
+    "FROM perf_events WHERE doc_id IS NOT NULL AND seq IS NOT NULL GROUP BY doc_id, seq)")
+
+
+def perf_doc_seq_index_ok(inspector) -> bool:
+    return any(
+        ix["name"] == PERF_DOC_SEQ_INDEX and ix.get("unique") and list(ix.get("column_names") or ()) == ["doc_id", "seq"]
+        and not any(k.endswith("_where") and v is not None for k, v in (ix.get("dialect_options") or {}).items())
+        for ix in inspector.get_indexes("perf_events"))
 
 PROMO_KEPT_DEDUPE = (
     "UPDATE promo_campaigns SET auto_reactivate = 0, keep_warning = 'kept_duplicate', "

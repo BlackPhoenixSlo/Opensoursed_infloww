@@ -96,7 +96,7 @@ async def case_on_busy_stream_still_pings_with_fresh():
         assert len(pings) >= 2, (len(pings), got)
         assert all("fresh" in p for p in pings), pings
         assert all(p["fresh"] == {A: 111} for p in pings), pings
-        assert all(set(p) == {"ts", "fresh"} for p in pings), pings
+        assert all(set(p) == {"ts", "fresh", "__st"} for p in pings), pings
 
 
 async def case_on_first_frame_is_a_ping_with_fresh_and_badge():
@@ -114,7 +114,7 @@ async def case_on_first_frame_is_a_ping_with_fresh_and_badge():
             first = await gen.__anext__()
             assert time.monotonic() - t0 < HB / 4, "at connect, not after a heartbeat"
             ping = _pings([first])
-            assert ping and set(ping[0]) == {"ts", "fresh", "badge"}, first
+            assert ping and set(ping[0]) == {"ts", "fresh", "badge", "__st"}, first
             assert ping[0]["fresh"] == {A: 111} and ping[0]["badge"] == {A: 3}, ping
             assert first == ew.ping(ping[0]["ts"], {A: 111}, {A: 3}), "the heartbeat ping's own bytes"
             assert (await gen.__anext__()).startswith(b"id: ")
@@ -136,7 +136,7 @@ async def case_off_first_frame_is_a_plain_ping():
         first = await gen.__anext__()
         assert time.monotonic() - t0 < HB / 4, "at connect, not after a heartbeat"
         ping = _pings([first])
-        assert ping and set(ping[0]) == {"ts"} and first == ew.ping(ping[0]["ts"]), first
+        assert ping and set(ping[0]) == {"ts", "__st"} and first == ew.ping(ping[0]["ts"]), first
         await gen.aclose()
 
 
@@ -155,7 +155,7 @@ async def case_off_quiet_stream_ping_is_todays_bytes():
         for t, c in pings:
             ts = _pings([c])[0]["ts"]
             assert c == ew.ping(ts), c
-            assert c == b': ping\n\nevent: ping\ndata: ' + json.dumps({"ts": ts}).encode() + b'\n\n', c
+            assert c == b': ping\n\nevent: ping\ndata: ' + json.dumps({"ts": ts, "__st": int(ts * 1000)}).encode() + b'\n\n', c
         assert pings[0][0] >= HB, "never before a heartbeat of silence"
 
 
@@ -190,10 +190,10 @@ async def case_ping_writes_no_ring_entry():
 
 
 def case_wire_ping():
-    assert ew.ping(1700000000.5) == b': ping\n\nevent: ping\ndata: {"ts": 1700000000.5}\n\n'
+    assert ew.ping(1700000000.5) == b': ping\n\nevent: ping\ndata: {"ts": 1700000000.5, "__st": 1700000000500}\n\n'
     assert ew.ping(1700000000.5, {A: 111}) == (
-        b': ping\n\nevent: ping\ndata: {"ts": 1700000000.5, "fresh": {"9501": 111}}\n\n')
-    assert ew.ping(1.0, {}) == b': ping\n\nevent: ping\ndata: {"ts": 1.0, "fresh": {}}\n\n'
+        b': ping\n\nevent: ping\ndata: {"ts": 1700000000.5, "fresh": {"9501": 111}, "__st": 1700000000500}\n\n')
+    assert ew.ping(1.0, {}) == b': ping\n\nevent: ping\ndata: {"ts": 1.0, "fresh": {}, "__st": 1000}\n\n'
 
 
 async def _first_ping(scope: str, *, chatter: str | None = None) -> dict:

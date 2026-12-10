@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  appendMsg, dropMsg, dropTombstoned, evictMessage, failMsg, insertByCreatedAt, insertMsg, reconcileMsg, tombstoneMessage, trimThread,
+  appendMsg, dropMsg, dropTombstoned, evictMessage, failMsg, insertByCreatedAt, insertMsg, previewAfterDelete, reconcileMsg, tombstoneMessage, trimThread,
 } from "@/lib/threadCache";
 import type { OFMessage } from "@/lib/relay";
 
@@ -170,5 +170,27 @@ describe("message tombstones", () => {
   it("hold at most 500 ids per account: the oldest falls out first", () => {
     for (let i = 1; i <= 501; i++) tombstoneMessage("tomb-cap", i);
     expect(idsOf(dropTombstoned("tomb-cap", [msg(1), msg(2), msg(501)]))).toEqual([1]);
+  });
+});
+
+describe("previewAfterDelete", () => {
+  const m = (id: number | string, createdAt: string, extra: Partial<OFMessage> = {}) =>
+    ({ id, createdAt, text: `t${id}`, fromUser: { id: 1 }, media: [], ...extra }) as unknown as OFMessage;
+
+  it.each([
+    ["newest left after the gone one", [m(1, "2026-12-10T09:00:00Z"), m(2, "2026-12-10T10:00:00Z"), m(3, "2026-12-10T17:00:00Z")], 3, 2],
+    ["order-independent", [m(2, "2026-12-10T10:00:00Z"), m(1, "2026-12-10T09:00:00Z"), m(3, "2026-12-10T17:00:00Z")], 3, 2],
+    ["string snowflake id", [m("900000000000000001", "2026-12-10T09:00:00Z"), m("900000000000000002", "2026-12-10T10:00:00Z")], "900000000000000002", "900000000000000001"],
+    ["skips optimistic/failed/scheduled", [m(1, "2026-12-10T09:00:00Z"), m(4, "2026-12-10T11:00:00Z", { _tempId: 9 }),
+      m(5, "2026-12-10T12:00:00Z", { _failed: true }), m(6, "2026-12-10T13:00:00Z", { _isFutureScheduled: true }), m(3, "2026-12-10T17:00:00Z")], 3, 1],
+    ["only the gone one", [m(3, "2026-12-10T17:00:00Z")], 3, undefined],
+    ["no thread", undefined, 3, undefined],
+  ] as const)("%s", (_, list, gone, want) => {
+    expect(previewAfterDelete(list as OFMessage[] | undefined, gone)?.id).toBe(want);
+  });
+
+  it("carries the preview fields and counts media when mediaCount is missing", () => {
+    const got = previewAfterDelete([m(1, "2026-12-10T09:00:00Z", { media: [{} as never, {} as never], price: 5 })], 9);
+    expect(got).toMatchObject({ id: 1, text: "t1", createdAt: "2026-12-10T09:00:00Z", mediaCount: 2, price: 5, fromUser: { id: 1 } });
   });
 });

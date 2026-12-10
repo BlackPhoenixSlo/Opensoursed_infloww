@@ -70,6 +70,16 @@ async def case_gzip_stream_handles_early_disconnect():
     await gen.aclose()
 
 
+async def case_gzip_stream_takes_str_frames_like_sse_stream_yields():
+    async def src():
+        yield ": connected\n\n"
+        yield b"event: ping\ndata: {}\n\n"
+
+    dec = zlib.decompressobj(16 + zlib.MAX_WBITS)
+    got = b"".join([dec.decompress(c) async for c in sse_gzip.gzip_stream(src())]) + dec.flush()
+    assert got == b": connected\n\nevent: ping\ndata: {}\n\n", got
+
+
 def case_events_route_negotiates_gzip_without_double_compress():
     r = client.post("/auth/register", json={"username": "ssegzip_owner", "password": "test-password-123"})
     assert r.status_code < 300, r.text

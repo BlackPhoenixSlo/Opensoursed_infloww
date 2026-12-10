@@ -21,11 +21,16 @@ import { scheduledSendsKey } from "@/hooks/useServerScheduledSends";
 import type { OFChatItem, OFMessage } from "@/lib/relay";
 import { isValidFanId, sameUserId, type FanId } from "@/lib/fanId";
 import {
-  applyReply, bumpChatPages, fanRowMatcher, freshestFanRow, decodeChatsKey, viewAdmits, parseReadFlip, parseReply, patchChatCaches, rowNewerThan,
+  applyReply, bumpChatPages, fanRowMatcher, keyHoldsAccount, freshestFanRow, decodeChatsKey, viewAdmits, parseReadFlip, parseReply, patchChatCaches, rowNewerThan,
   type ChatPages,
   type Reply,
 } from "@/lib/chatsCache";
-import { evictMessage, insertByCreatedAt, insertMsg, tombstoneMessage, toUtcIso } from "@/lib/threadCache";
+import { evictMessage, insertByCreatedAt, insertMsg, previewAfterDelete, tombstoneMessage, toUtcIso } from "@/lib/threadCache";
+import { perfLog, perfOpId } from "@/lib/perfLog";
+import { arrivalOf, dmMeta, dmSettle, dmWatch, recvNow, type Arrival, type DmOutcome } from "@/lib/streamExcess";
+import { afterPaint } from "@/hooks/useVisibleWait";
+
+export const RELIST_MS = 2_000;
 
 interface ChatMessagePayload {
   id: number;
@@ -107,6 +112,45 @@ function invalidateFanRevenue(qc: QueryClient, accountId: string, fanId: FanId) 
   });
 }
 
+type DmKind = "dm.row" | "dm.bubble";
+type DmProbe = readonly [kind: DmKind, selector: string];
+interface DmPending { cancel: () => void; settle: (hidden: boolean) => void }
+
+const attrIs = (attr: string, value: string) => `[${attr}="${value.replace(/["\\]/g, "\\$&")}"]`;
+const rendered = (selector: string) => document.querySelector(selector) !== null;
+
+function dmTracker() {
+  const pending = new Set<DmPending>();
+  const log = (accountId: string, a: Arrival, kind: DmKind, outcome: DmOutcome) => {
+    const meta = dmMeta(accountId, outcome, a.excessMs, recvNow() - a.at);
+    if (kind === "dm.row") perfLog(perfOpId("dm.row"), "dm.row", "done", meta, a.at);
+    else perfLog(perfOpId("dm.bubble"), "dm.bubble", "done", meta, a.at);
+  };
+  const track = (accountId: string, a: Arrival, p: Parameters<typeof dmWatch>[0], probes: readonly DmProbe[]) => {
+    const watch = dmWatch(p);
+    const watched = probes.filter(([kind]) => (kind === "dm.row" ? watch.row : watch.bubble));
+    probes.filter((pr) => !watched.includes(pr)).forEach(([kind]) => log(accountId, a, kind, "na"));
+    if (!watched.length) return;
+    const span: DmPending = {
+      cancel: () => {},
+      settle: (hidden) => {
+        pending.delete(span);
+        for (const [kind, selector] of watched) {
+          log(accountId, a, kind, dmSettle({ hidden, rendered: !hidden && rendered(selector) }));
+        }
+      },
+    };
+    pending.add(span);
+    span.cancel = afterPaint(() => span.settle(false));
+  };
+  const flush = () => {
+    for (const span of [...pending]) { span.cancel(); span.settle(true); }
+  };
+  const onVis = () => { if (document.hidden) flush(); };
+  document.addEventListener("visibilitychange", onVis);
+  return { track, stop: () => { document.removeEventListener("visibilitychange", onVis); flush(); } };
+}
+
 export function applyCachedReply(qc: QueryClient, accountId: string, reply: Reply): void {
   patchChatCaches(qc, accountId, (data, { key }) => applyReply(key, data, accountId, reply));
 }
@@ -128,6 +172,21 @@ export function useInboxRealtime() {
 
   useEffect(() => {
     const badgeTimers = new Map<string, ReturnType<typeof setTimeout>>();
+    const relistAccounts = new Set<string>();
+    let relistTimer: ReturnType<typeof setTimeout> | undefined;
+    // A mass unsend fires one delete per fan: coalesce into one list refetch so rows get OF's real last message.
+    const refetchListsSoon = (accountId: string) => {
+      relistAccounts.add(accountId);
+      clearTimeout(relistTimer);
+      relistTimer = setTimeout(() => {
+        const ids = [...relistAccounts];
+        relistAccounts.clear();
+        void qc.invalidateQueries({
+          queryKey: ["chats"],
+          predicate: (q) => ids.some((a) => keyHoldsAccount(decodeChatsKey(q.queryKey), a)),
+        });
+      }, RELIST_MS);
+    };
     const offRead = eventBus.on("chat_read_changed", (env: EventEnvelope) => {
       const accountId = env.__account_id;
       const flip = parseReadFlip(env.chat_read_changed);
@@ -140,6 +199,7 @@ export function useInboxRealtime() {
       }, 250));
     });
     const names = fanNameBatcher(qc, roster, (aid) => allowedRef.current.has(aid));
+    const dm = dmTracker();
     const warmNotified = notifyWarmer(qc);
 
     const offMsg = eventBus.on("api2_chat_message", (env: EventEnvelope) => {
@@ -184,13 +244,27 @@ export function useInboxRealtime() {
       if (!isStale && !isOutbound && owned) warmNotified({ accountId, fanId, msg: candidate, patchedIn: true });
       const threadKey = ["messages", accountId, fanId];
       const thread = qc.getQueryCache().get<OFMessage[]>(hashKey(threadKey));
-      const onScreen = !!thread?.isActive() && !(typeof document !== "undefined" && document.hidden);
+      const visible = !(typeof document !== "undefined" && document.hidden);
+      const onScreen = !!thread?.isActive() && visible;
+      let bubbleAdded = false;
       if (thread && (thread.state.data !== undefined || thread.state.fetchStatus === "fetching"
           || thread.isActive())) {
-        patchQueryData<OFMessage[]>(qc, threadKey, (prev = []) => insertMsg(prev, candidate));
+        patchQueryData<OFMessage[]>(qc, threadKey, (prev = []) => {
+          const next = insertMsg(prev, candidate);
+          bubbleAdded = onScreen && next !== prev;
+          return next;
+        });
       }
+      const arrival = !isOutbound && owned ? arrivalOf(env) : undefined;
+      const probes: DmProbe[] = [
+        ["dm.row", attrIs("data-fan-row", `${accountId}:${fanId}`) + attrIs("data-last-msg-id", String(candidate.id))],
+        ["dm.bubble", attrIs("data-msg-id", String(candidate.id))],
+      ];
 
-      if (isStale) return;
+      if (isStale) {
+        if (arrival) dm.track(accountId, arrival, { visible, rowMoved: false, bubbleAdded }, probes);
+        return;
+      }
       const isFanRow = fanRowMatcher(accountId, fanId);
       const bumpRow = (existing: OFChatItem | null): OFChatItem | null => {
         const lastId = existing?.lastMessage?.id;
@@ -244,6 +318,7 @@ export function useInboxRealtime() {
       });
 
       if (owned && !isOutbound && accepted) names.add(accountId, fanId, [fromUser, priorRow?.withUser]);
+      if (arrival) dm.track(accountId, arrival, { visible, rowMoved: accepted, bubbleAdded }, probes);
     });
 
     const offReply = eventBus.on("chat_responded", (env: EventEnvelope) => {
@@ -287,23 +362,32 @@ export function useInboxRealtime() {
       if (allowed.size > 0 && !allowed.has(accountId)) return;
       if (allowed.get(accountId)?.managerPath) invalidateFanvueChat(qc, accountId, fanId, "inactive");
       tombstoneMessage(accountId, id);
-      const isFan = fanRowMatcher(accountId, fanId);
-      const matches = (row: OFChatItem) => isFan(row) && sameUserId(row.lastMessage?.id, id);
-      patchChatCaches(qc, accountId, (data) => {
-        const pages = data.pages.map((page) => page.rows.some(matches) ? {
-          ...page, rows: page.rows.map((row) => matches(row) ? { ...row, lastMessage: undefined } : row),
-        } : page);
-        return pages.some((page, i) => page !== data.pages[i]) ? { ...data, pages } : data;
-      });
-      qc.getQueryCache().findAll({
+      const threads = qc.getQueryCache().findAll({
         queryKey: ["messages", accountId],
         predicate: (q) => String(q.queryKey[2]) === String(fanId),
-      }).forEach((q) => patchQueryData<OFMessage[]>(qc, q.queryKey, (prev) => prev && evictMessage(prev, id)));
+      });
+      const thread = threads.map((q) => q.state.data as OFMessage[] | undefined).find((d) => d?.length);
+      const fallback = previewAfterDelete(thread, id);
+      const isFan = fanRowMatcher(accountId, fanId);
+      const matches = (row: OFChatItem) => isFan(row) && sameUserId(row.lastMessage?.id, id);
+      let hit = false;
+      patchChatCaches(qc, accountId, (data, { replay }) => {
+        const pages = data.pages.map((page) => page.rows.some(matches) ? {
+          ...page, rows: page.rows.map((row) => matches(row) ? { ...row, lastMessage: fallback } : row),
+        } : page);
+        const changed = pages.some((page, i) => page !== data.pages[i]);
+        if (changed && !replay) hit = true;
+        return changed ? { ...data, pages } : data;
+      });
+      if (hit) refetchListsSoon(accountId);
+      threads.forEach((q) => patchQueryData<OFMessage[]>(qc, q.queryKey, (prev) => prev && evictMessage(prev, id)));
     });
 
     return () => {
       names.clear();
+      dm.stop();
       badgeTimers.forEach((timer) => clearTimeout(timer));
+      clearTimeout(relistTimer);
       offRead(); offMsg(); offReply(); offTx(); offVault(); offDeleted();
     };
   }, [qc, roster, refreshOne]);

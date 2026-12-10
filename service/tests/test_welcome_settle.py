@@ -124,6 +124,7 @@ async def case_fresh_bubble_requeues_at_quiet_without_writer():
     with _seams("heyy", holds=holds, wakes=wakes) as calls:
         out = await _turn(aid, fid, of, {"force_ids": [fid], "turn_handoff_ids": [fid]})
     assert out.kind == "settle" and not calls and not of.sent and not holds, (out, calls, of.sent, holds)
+    assert out.errors == 0 and out.newly_skiplisted == 0 and out.replies_sent == 0, out
     (job,) = await _jobs(aid)
     p = json.loads(job.payload_json)
     assert p["only_fan_ids"] == [fid] and p["replans"] == 0 and p.get("settle_from"), p
@@ -144,7 +145,7 @@ async def case_followup_keeps_force_and_handoff_ids():
         s.add(rule)
         await s.flush()
         rid = rule.id
-    await wc._requeue(aid, fid, None, rid, force_ids=[fid], turn_handoff_ids=[fid])
+    await wc._requeue(aid, fid, None, rid, force=True, handoff=True)
     (job,) = await _jobs(aid)
     seen = []
 
@@ -261,7 +262,7 @@ async def case_second_replan_keeps_prior_landed_ids():
     assert json.loads(job.payload_json)["landed_message_ids"] == [prior, of._id], job.payload_json
 
 
-async def case_purchase_mid_hold_replans():
+async def case_purchase_mid_hold_stops_without_requeue():
     aid, fid = "settle_paid", 8307
     await _seed(aid, fid, [("out", "hey u", None), ("in", "hi", None)])
     await _add(aid, fid, 50, "out", "unlock me", at=_T0 - timedelta(days=1), price_cents=1500)
@@ -274,10 +275,117 @@ async def case_purchase_mid_hold_replans():
 
     of = FakeOF()
     with _seams("heyy\nwhat u up to", holds=[], on_hold=on_hold):
-        out = await _turn(aid, fid, of)
-    assert out.kind == "double_text" and not of.sent, (out, of.sent)
+        out = await _turn(aid, fid, of, {"force_ids": [fid], "turn_handoff_ids": [fid]})
+    assert out.kind == "paid" and not of.sent, (out, of.sent)
+    assert await _jobs(aid) == []
+
+
+async def case_purchase_mid_hold_stops_at_replan_cap():
+    aid, fid = "settle_paid_cap", 8313
+    await _seed(aid, fid, [("out", "hey u", None), ("in", "hi", None)])
+    await _add(aid, fid, 50, "out", "unlock me", at=_T0 - timedelta(days=1), price_cents=1500)
+
+    async def on_hold(n):
+        if n == 1:
+            async with get_session() as s:
+                (await s.execute(select(Message).where(Message.account_id == aid, Message.message_id == fid * 1000 + 50))
+                 ).scalar_one().purchased_at = datetime.utcnow()
+
+    of = FakeOF()
+    with _seams("heyy\nwhat u up to", holds=[], on_hold=on_hold):
+        out = await _turn(aid, fid, of, {"replans": 3})
+    assert out.kind == "paid" and not of.sent, (out, of.sent)
+    assert await _jobs(aid) == []
+
+
+async def case_at_replan_cap_text_finishes_but_gif_withheld():
+    aid, fid = "settle_cap_gif", 8317
+    await _seed(aid, fid, [("out", "hey u", None), ("in", "hi", None)])
+
+    async def on_hold(n):
+        if n == 1:
+            await _add(aid, fid, 99)
+
+    async def tagged(t, raw, mode, lang="en", purpose=wc._PURPOSE):
+        return raw, "flirty"
+
+    of = FakeOF()
+    with _seams("heyy\nwhat u up to", holds=[], on_hold=on_hold), \
+            patch.object(wc, "_turn_tag_and_finalize", tagged), patch.object(wc.cat_stickers, "pick_gif", return_value="g1"):
+        out = await _turn(aid, fid, of, {"replans": 3})
+    assert of.sent == ["heyy", "what u up to"] and out.kind == "media_withheld", (of.sent, out)
+    assert out.replies_sent == 1 and await _jobs(aid) == [], out
+
+
+async def case_settle_at_replan_cap_still_waits_for_quiet():
+    aid, fid = "settle_cap_quiet", 8318
+    now = datetime.utcnow()
+    await _seed(aid, fid, [("out", "hey u", None), ("in", "hi", now - timedelta(seconds=4)),
+                           ("in", "wyd", now - timedelta(seconds=2))])
+    of = FakeOF()
+    with _seams("heyy") as calls:
+        out = await _turn(aid, fid, of, {"replans": 3})
+    assert out.kind == "settle" and not calls and not of.sent, (out, calls, of.sent)
     (job,) = await _jobs(aid)
-    assert json.loads(job.payload_json)["replans"] == 1, job.payload_json
+    assert json.loads(job.payload_json)["replans"] == 3, job.payload_json
+
+
+async def case_settle_requeue_failure_fails_the_job():
+    aid, fid = "settle_insert_fail", 8319
+    await _seed(aid, fid, [("out", "hey u", None), ("in", "hi", datetime.utcnow() - timedelta(seconds=2))])
+
+    async def boom(*a, **kw):
+        raise RuntimeError("db down")
+
+    of = FakeOF()
+    with _seams("heyy") as calls, patch.object(wc.job_queue, "enqueue_followup", boom):
+        try:
+            out = await _turn(aid, fid, of, {"force_ids": [fid]})
+        except RuntimeError as e:
+            out = e
+    assert isinstance(out, RuntimeError) and "settle" in str(out), out
+    assert not calls and not of.sent, (calls, of.sent)
+
+
+async def case_operator_during_settle_stops_before_paid_calls():
+    aid, fid = "settle_operator", 8314
+    await _seed(aid, fid, [("out", "hey u", None), ("in", "hi", datetime.utcnow() - timedelta(seconds=20))])
+
+    async def operator():
+        await _add(aid, fid, 7, "out", "hey babe", at=datetime.utcnow())
+
+    of = FakeOF()
+    with _seams("heyy") as calls:
+        out = await _turn(aid, fid, of, after_gather=operator)
+    assert out.kind == "operator_replied" and not calls and not of.sent, (out, calls, of.sent)
+    assert await _jobs(aid) == []
+
+
+async def case_sweep_leaves_requeued_fan_to_its_job():
+    aid, waiting, free = "settle_sweep", 8315, 8316
+    for fid in (waiting, free):
+        await _seed(aid, fid, [("out", "hey u", None), ("in", "hi", None)])
+    await wc._requeue(aid, waiting, datetime.utcnow() + timedelta(seconds=30), None, wc._Carry(replans=1))
+    turned = []
+
+    async def turn(cfg, c, *a, **kw):
+        turned.append(c.fan_id)
+        return wc.TurnOutcome(kind="settle")
+
+    async def key_ok(*a, **kw):
+        return True
+
+    async def uncapped(*a, **kw):
+        return {"capped": False}
+
+    with _seams("heyy"), patch.object(wc, "_turn", turn), patch.object(llm_client, "llm_key_available", key_ok), \
+            patch.object(llm_client, "cap_state", uncapped), patch.object(wc.ax, "_make_client", return_value=FakeOF()):
+        await wc.run(aid, {}, run_id=0)
+        assert turned == [free], turned
+        await wc.run(aid, {"only_fan_ids": [waiting]}, run_id=0)
+        assert turned == [free], "a webhook job ran a fan whose requeue is pending"
+        await wc.run(aid, {"only_fan_ids": [waiting], "force_ids": [waiting]}, run_id=0)
+        assert turned == [free, waiting], turned
 
 
 async def case_fourth_run_finishes_regardless():
@@ -290,7 +398,7 @@ async def case_fourth_run_finishes_regardless():
         s.add(rule)
         await s.flush()
         rid = rule.id
-    await wc._requeue(aid, fid, None, rid, replans=3)
+    await wc._requeue(aid, fid, None, rid, wc._Carry(replans=3))
     async with get_session() as s:
         for job in (await s.execute(select(ScheduledJob).where(ScheduledJob.account_id == aid))).scalars():
             job.run_at = _T0

@@ -530,8 +530,7 @@ def spend_line(spent, tips=(), currency: str | None = tx_rollup.USD) -> str | No
 
 
 def thread_lines(rows: list, tail: int = _HISTORY_TAIL) -> str:
-    """OLD-AIC-21's conversation lines: the last `tail` rows over `line_text` through `turn_thread`
-    (`_chat_user`, `full_ai_caption`). Pure."""
+    """OLD-AIC-21's conversation lines."""
     return turn_thread((m.direction, line_text(m)) for m in rows[-tail:])
 
 

@@ -10,6 +10,7 @@ const PHASES = new Set<string>(REGISTRY.phases);
 const ERR_NAMES = Object.entries(REGISTRY.errName).map(([name, rx]) => [name, new RegExp(rx, "i")] as const);
 const ERR_VALUES = new Set([...Object.keys(REGISTRY.errName), "other"]);
 const ID = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/;
+const RID = /^(?=[0-9a-f]*[a-f])(?:[0-9a-f]{10}|[0-9a-f]{16})$/;
 const UUID = /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|t-\d{1,16}-[a-z0-9]{0,8})$/;
 
 export function perfPhaseOk(phase: unknown): boolean {
@@ -49,6 +50,7 @@ function fits(spec: Spec, v: unknown): boolean {
     case "id":
     case "account": return isInt(v) || (typeof v === "string" && ID.test(v));
     case "uuid": return typeof v === "string" && UUID.test(v);
+    case "rid": return typeof v === "string" && RID.test(v);
     case "route": return typeof v === "string";
     default: return false;
   }

@@ -133,6 +133,12 @@ describe("perfMeta", () => {
     ["unknown kind sends no meta", "old.kind", { count: 1, seq: 2 }, {}],
     ["slow interaction name only from the registry", "interaction.slow", { name: SENTINEL, count: 2 }, { count: 2 }],
     ["slow interaction role name kept", "interaction.slow", { name: "button", count: 1 }, { name: "button", count: 1 }],
+    ["input name only from the registry", "input", { name: "Sentinel_Q7", durationMs: 250 }, { durationMs: 250 }],
+    ["rid kept only as a hex correlation token", "chat.send", { rid: "a1b2c3d4e5" }, { rid: "a1b2c3d4e5" }],
+    ["rid free text dropped", "chat.send", { rid: "Sentinel_Q7" }, {}],
+    ["rid 16 hex kept", "chat.send", { rid: "a1b2c3d4e5f60718" }, { rid: "a1b2c3d4e5f60718" }],
+    ["rid all digits dropped: could be a fan id", "chat.send", { rid: "1234567890" }, {}],
+    ["rid off length dropped", "chat.send", { rid: "abc123" }, {}],
   ])("%s", (_n, kind, meta, want) => {
     expect(perfMeta(kind, meta)).toEqual(want);
   });

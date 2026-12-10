@@ -106,7 +106,7 @@ async def case_one_read_and_one_event_within_two_ticks():
             await _until(lambda: not q.empty())
             await _ticks(1)
             got = _drain(q)
-            assert [list(e) for e in got] == [["creator_refreshed", "__account_id"]], got
+            assert [list(e) for e in got] == [["creator_refreshed", "__account_id", "__st"]], got
             snap = got[0]["creator_refreshed"]
             assert got[0]["__account_id"] == A and snap["account_id"] == A, got
             assert set(snap) == {"account_id", "boot", "seq", "now", "at", "cycle_s", "live", "live_since",

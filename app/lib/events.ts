@@ -14,6 +14,7 @@ import type { CellMap } from "./cellInbox";
 import { RelayError } from "./relay";
 import { resolveShareToken } from "./shareToken";
 import { serverOffset, setRelayOffset } from "./ageClock";
+import { lagInit, lagReduce, recvNow, setArrival } from "./streamExcess";
 
 export type { EventEnvelope, Scope } from "./eventBusReducer";
 
@@ -38,6 +39,7 @@ class Stream {
   es: EventSource | null = null;
   private staleCheckTimer: ReturnType<typeof setInterval> | null = null;
   private disposed = false;
+  private lag = lagInit();
 
   constructor(private host: Host, readonly cell: string | undefined, private clock: boolean, private savedCursor = "") {
     if (savedCursor) this.state = { ...initialBusState, lastEventId: savedCursor };
@@ -73,6 +75,7 @@ class Stream {
   private perform(fx: BusEffect) {
     switch (fx.type) {
       case "Open":
+        this.lag = lagReduce(this.lag, { type: "open" }).state;
         this.open(eventsUrl(fx.scope, resolveShareToken(), fx.lastEventId || this.savedCursor, this.cell), fx.gen);
         this.savedCursor = "";
         return;
@@ -112,11 +115,11 @@ class Stream {
     }
 
     es.onopen = () => this.send({ type: "Opened", now: Date.now(), ready: this.ready() });
-    es.onmessage = (msg) => this.frame(msg, [["message", parse(msg.data)]]);
+    es.onmessage = (msg) => this.frame(msg, (raw) => [["message", parse(raw)]]);
     es.onerror = () => this.send({ type: "Errored", now: Date.now(), ready: this.ready(), gen });
 
-    es.addEventListener("ping", (msg) => this.frame(msg as MessageEvent, this.pingEvents((msg as MessageEvent).data)));
-    es.addEventListener("batch", (msg) => this.frame(msg as MessageEvent, this.batchMembers((msg as MessageEvent).data)));
+    es.addEventListener("ping", (msg) => this.frame(msg as MessageEvent, (raw, at) => this.pingEvents(raw, at)));
+    es.addEventListener("batch", (msg) => this.frame(msg as MessageEvent, (raw) => this.batchMembers(raw)));
 
     for (const type of this.host.byType.keys()) {
       if (NOT_NATIVE.has(type)) continue;
@@ -125,17 +128,29 @@ class Stream {
   }
 
   private attachNativeListener(es: EventSource, type: string) {
-    es.addEventListener(type, (msg) => this.frame(msg as MessageEvent, [[type, parse((msg as MessageEvent).data)]]));
+    es.addEventListener(type, (msg) => this.frame(msg as MessageEvent, (raw) => [[type, parse(raw)]]));
   }
 
-  private frame(msg: MessageEvent, events: Queued[]) {
+  private frame(msg: MessageEvent, read: (raw: string, at: number) => Queued[]) {
+    const at = recvNow();
+    const events = read(msg.data, at);
+    this.stamp(events, at);
     this.send({ type: "Frame", now: Date.now(), ready: this.ready(), id: msg.lastEventId, events });
+  }
+
+  private stamp(events: Queued[], at: number) {
+    const members = events.flatMap(([type, e]) => (type !== "ping" && typeof e === "object" && e !== null ? [e] : []));
+    if (!members.length) return;
+    const step = lagReduce(this.lag, { type: "frame", sts: members.map((e) => e.__st), at });
+    this.lag = step.state;
+    step.marks.forEach((m, i) => { if (!m.replayed) setArrival(members[i], { at, excessMs: m.excessMs }); });
   }
 
   // Every ping's ts sets the Relay-clock offset: a ping is never replayed, an event's `now` is as old as its send.
   // Cells: control's clock only, so the offset doesn't flip between Relays.
-  private pingEvents(raw: string): Queued[] {
+  private pingEvents(raw: string, at: number): Queued[] {
     const p = parse(raw);
+    this.lag = lagReduce(this.lag, { type: "ping", st: p.__st, at }).state;
     if (this.clock && typeof p.ts === "number" && Number.isFinite(p.ts)) {
       setRelayOffset(serverOffset(p.ts * 1000, Date.now()));
     }

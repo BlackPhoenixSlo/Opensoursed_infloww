@@ -69,6 +69,14 @@ def _replayed(frame: dict) -> list[int]:
     return [m["data"]["api2_chat_message"]["id"] for m in members]
 
 
+def _bare_resync(f: dict) -> bool:
+    return f.get("event") == "resync" and set(json.loads(f["data"])) == {"__st"}
+
+
+def _bare(f: dict) -> dict:
+    return {k: v for k, v in f.items() if k != "__st"}
+
+
 def _drain(q: asyncio.Queue) -> list:
     out = []
     while not q.empty():
@@ -127,7 +135,7 @@ async def case_ring_overflow_resyncs():
 
         gen = _stream(head["id"])
         got = await _frames(gen, 4)
-        assert got[1] == {"event": "resync", "data": "{}"}, got[1]
+        assert _bare_resync(got[1]), got[1]
         assert _replayed(got[2]) == [12, 13, 14], "what the ring still holds is replayed"
         await gen.aclose()
 
@@ -189,7 +197,7 @@ async def case_any_scope_replay_reaches_a_model_scoped_tab():
             await events.broadcast(_msg(B, mid))
         gen = _stream(head["id"], accounts=clamp, scope=f"model:{A}")
         got = await _frames(gen, 3)
-        assert got[1] == {"event": "resync", "data": "{}"}, got
+        assert _bare_resync(got[1]), got
         assert set(got[2]) == {"id"}, got
         await gen.aclose()
     finally:
@@ -454,7 +462,7 @@ async def case_deleting_a_user_ends_its_agency_streams():
         "gone-1", auth.DeleteUserBody(confirm="delete", admin_password="test-admin-password"))
     for q in (owner, chatter):
         (e,) = _drain(q)
-        assert e == {"assignment_changed": {}, "__agency": "gone-1"}, e
+        assert _bare(e) == {"assignment_changed": {}, "__agency": "gone-1"}, e
     assert _drain(other) == []
     for scope, q in (("all", owner), (f"model:{A}", chatter), ("all", other)):
         await events.unsubscribe(scope, q)
@@ -490,7 +498,7 @@ async def case_revoking_a_sign_ins_sessions_ends_its_streams_only():
     assert _drain(other) == [] and _drain(owner) == []
     async with get_session() as s:
         await revoke_sessions(s, "user", "c-rv")
-    assert _drain(owner) == [{"sessions_revoked": {}, "__agency": "sessions:user:c-rv"}]
+    assert [_bare(f) for f in _drain(owner)] == [{"sessions_revoked": {}, "__agency": "sessions:user:c-rv"}]
     assert _drain(other) == []
     for q in (other, owner):
         await events.unsubscribe("all", q)

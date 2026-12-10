@@ -18,6 +18,7 @@ from sqlalchemy import (
     LargeBinary,
     MetaData,
     Numeric,
+    SmallInteger,
     String,
     Text,
     UniqueConstraint,
@@ -1695,12 +1696,27 @@ class PerfEventRow(Base):
     account_id: Mapped[str | None] = mapped_column(String)
     meta_json: Mapped[str | None] = mapped_column(Text)
     chatter_id: Mapped[str | None] = mapped_column(String)
+    v: Mapped[int | None] = mapped_column(SmallInteger)
+    doc_id: Mapped[str | None] = mapped_column(String(36))
+    seq: Mapped[int | None] = mapped_column(Integer)
+    fg_ms: Mapped[int | None] = mapped_column(Integer)
+    start_ms: Mapped[int | None] = mapped_column(BigInteger)
+    trigger: Mapped[str | None] = mapped_column(String(8))
+    cell: Mapped[str | None] = mapped_column(String(32))
+    app_version: Mapped[str | None] = mapped_column(String(40))
+    skew_ms: Mapped[int | None] = mapped_column(Integer)
+    rid: Mapped[str | None] = mapped_column(String(16))
 
     __table_args__ = (
         Index("ix_perf_events_received_at", "received_at"),
         Index("ix_perf_events_tab_kind", "tab_id", "kind"),
         Index("ix_perf_events_op", "op_id"),
         Index("ix_perf_events_chatter", "chatter_id"),
+        Index("ux_perf_events_doc_seq", "doc_id", "seq", unique=True),
+        Index("ix_perf_events_chatter_ts", "chatter_id", "client_ts_ms"),
+        Index("ix_perf_events_emp_ts", "employee_id", "client_ts_ms"),
+        Index("ix_perf_events_acct_ts", "account_id", "client_ts_ms"),
+        Index("ix_perf_events_kind_received", "kind", "received_at"),
     )
 
 
@@ -1717,10 +1733,12 @@ class RequestFailure(Base):
     status: Mapped[int] = mapped_column(Integer, nullable=False)
     count: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     detail: Mapped[str | None] = mapped_column(String(300))
+    chatter_id: Mapped[str | None] = mapped_column(String)
 
     __table_args__ = (
         Index("ix_request_failures_last_at", "last_at"),
         Index("ix_request_failures_account_last", "account_id", "last_at"),
+        Index("ix_request_failures_chatter_last", "chatter_id", "last_at"),
     )
 
 

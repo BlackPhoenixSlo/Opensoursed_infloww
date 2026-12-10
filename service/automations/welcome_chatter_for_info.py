@@ -11,7 +11,7 @@ from collections import Counter
 from collections.abc import Awaitable, Callable, Collection
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
-from typing import TYPE_CHECKING, Any, Literal, Protocol
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, Protocol
 
 from sqlalchemy import select, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
@@ -120,6 +120,7 @@ _EXTRACT_HISTORY_TAIL = 8
 _REPLY_MAX_CHARS = wcfi_settings.REPLY_MAX_CHARS
 # Live chat: a short rest, just long enough to stop a double-fire; this lane also releases its lease on success, so this is the sole gate.
 _REPLY_COOLDOWN_S = 10
+_REQUEUE_STALE = timedelta(minutes=5)
 
 _STYLE_VARIANTS = wcfi_settings.STYLE_VARIANTS
 _BREATHER_VARIANTS = wcfi_settings.BREATHER_VARIANTS
@@ -1289,6 +1290,32 @@ def _snapshot_of(c: _Candidate, f: Fan | None, *, now: datetime, handoff: bool,
 
 
 @dataclass(frozen=True)
+class _Carry:
+    landed_ids: set[int | str] = field(default_factory=set)
+    replans: int = 0
+    settle_from: datetime | None = None
+
+    KEYS: ClassVar = ("only_fan_ids", "landed_message_ids", "replans", "settle_from", "force_ids", "turn_handoff_ids")
+
+    @classmethod
+    def of(cls, payload: dict) -> _Carry:
+        return cls(coerce_ids(payload.get("landed_message_ids")), int(payload.get("replans") or 0),
+                   pic_rating.parse_iso(payload.get("settle_from")))
+
+    def payload(self, fan_id: int, *, force: bool = False, handoff: bool = False) -> dict:
+        p: dict = {"only_fan_ids": [fan_id], "replans": self.replans}
+        if self.landed_ids:
+            p["landed_message_ids"] = sorted(coerce_ids(self.landed_ids))
+        if self.settle_from is not None:
+            p["settle_from"] = self.settle_from.isoformat()
+        if force:
+            p["force_ids"] = [fan_id]
+        if handoff:
+            p["turn_handoff_ids"] = [fan_id]
+        return p
+
+
+@dataclass(frozen=True)
 class _PayloadKnobs:
     dry_run: bool
     limit: int
@@ -1296,9 +1323,7 @@ class _PayloadKnobs:
     force_ids: set[int]
     only_fan_ids: set[int]
     turn_handoff_ids: set[int]
-    landed_ids: set[int]
-    replans: int
-    settle_from: datetime | None
+    carry: _Carry
 
     @classmethod
     def of(cls, payload: dict) -> _PayloadKnobs:
@@ -1310,9 +1335,7 @@ class _PayloadKnobs:
         turn_handoff_ids = coerce_ids(payload.get("turn_handoff_ids"))
         return cls(dry_run=dry_run, limit=limit, max_replies=max_replies,
                    force_ids=force_ids, only_fan_ids=only_fan_ids,
-                   turn_handoff_ids=turn_handoff_ids, landed_ids=coerce_ids(payload.get("landed_message_ids")),
-                   replans=int(payload.get("replans") or 0),
-                   settle_from=pic_rating.parse_iso(payload.get("settle_from")))
+                   turn_handoff_ids=turn_handoff_ids, carry=_Carry.of(payload))
 
 
 @dataclass(frozen=True)
@@ -1425,7 +1448,7 @@ async def _load_run_config(account_id: str, payload: dict, knobs: _PayloadKnobs,
         bot_blocked=wcfi_bot.forbids_ai(persona, guardrail), all_folders=all_folders)
 
 
-_TurnLoss = Literal["double_text", "operator_replied", "rule_disabled"]
+_TurnLoss = Literal["double_text", "operator_replied", "rule_disabled", "paid", "media_withheld"]
 
 
 TurnKind = Literal["sent", "dry_run", "cooldown", "locked", "closing_cut", "closing_preview",
@@ -1664,7 +1687,7 @@ def _bundle_recheck(t: _Turn, ppv: _ClosingPPV, *, hold: bool,
         if hold and ppv.bundle is not None:
             await _hold_turn(t, typing_delay_seconds(ppv.text, t.cfg.typing_wpm), 0.0)
         await dm_rate.turn(aid)
-        await _check_turn(t)
+        await _check_turn(t, media=True)
         if ppv.explicit and not (any(o.label == ppv.offer and o.explicit for o in t.cfg.offers)
                                  and await wcfi_bundle.still_explicit(aid, ppv.media_ids)):
             return False
@@ -1683,7 +1706,7 @@ async def _close_with_ppv(t: _Turn, ppv: _ClosingPPV | None, reason: wcfi_decide
                           msg_n=msg_n)
     aid, fid = t.cfg.account_id, t.c.fan_id
     outcome = await _send_closing_ppv(t.client, aid, fid, ppv, dry_run=t.cfg.dry_run,
-                                      check_turn=lambda: _check_turn(t), stamps=stamps,
+                                      check_turn=lambda: _check_turn(t, media=True), stamps=stamps,
                                       revalidate=_bundle_recheck(t, ppv, hold=True))
     if outcome == "stale_payload":
         lead = next((i for i, o in enumerate(t.cfg.offers) if o.label == ppv.offer), None)
@@ -2092,19 +2115,22 @@ class _TurnLost(Exception):
         self.kind = kind
 
 
-async def _turn_loss(t: _Turn) -> _TurnLoss | None:
+async def _turn_loss(t: _Turn, media: bool = False) -> _TurnLoss | None:
     ev = await _turn_watch.probe(t.cfg.account_id, t.c.fan_id, t.c.last_in_key, None, t.sent_ids,
                                  operator_after=t.c.last_operator_key, purchase_after=t.now)
-    verdict = _turn_watch.decide("hold", ev, _turn_watch.WELCOME, t.cfg.replans)
+    verdict = _turn_watch.decide("hold", ev, _turn_watch.WELCOME, t.cfg.carry.replans)
     if verdict == _turn_watch.YIELD:
         return "operator_replied"
     if t.cfg.rule_id is not None:
         async with get_session() as s:
             if not await job_queue.rule_is_live(s, t.cfg.rule_id):
                 return "rule_disabled"
+    if ev.fan_money or ev.purchased:
+        return "paid"
     if verdict == _turn_watch.REPLAN:
         return "double_text"
-    return None
+    # Owner: never a priced or media bubble after he has spoken, even past the replan cap.
+    return "media_withheld" if media and ev.fan_count else None
 
 
 async def _settle_wait(t: _Turn) -> float | None:
@@ -2113,12 +2139,14 @@ async def _settle_wait(t: _Turn) -> float | None:
     ev = await _turn_watch.probe(t.cfg.account_id, t.c.fan_id, t.c.last_in_key, None, ())
     ev = replace(ev, fan_first_at=t.c.run_first_at or ev.fan_first_at,
                  fan_newest_at=ev.fan_newest_at or t.c.last_in_key[0])
-    verdict = _turn_watch.decide("settle", ev, _turn_watch.WELCOME, t.cfg.replans)
+    verdict = _turn_watch.decide("settle", ev, _turn_watch.WELCOME, 0)
+    if verdict == _turn_watch.YIELD:
+        raise _TurnLost("operator_replied")
     return verdict.s if isinstance(verdict, _turn_watch.Wait) else None
 
 
-async def _check_turn(t: _Turn) -> None:
-    if loss := await _turn_loss(t):
+async def _check_turn(t: _Turn, media: bool = False) -> None:
+    if loss := await _turn_loss(t, media):
         raise _TurnLost(loss)
 
 
@@ -2224,10 +2252,10 @@ async def _turn_send_sticker(t: _Turn, sticker_tag, parts: list[str]) -> bool:
     quiet = _turn_pace(t, [delay]).hold_s if not parts and _pace_live(t.cfg) else 0.0
     await _hold_turn(t, delay, quiet)
     await dm_rate.turn(account_id, release_budget_s=INLINE_MAX_S)
-    await _check_turn(t)
+    await _check_turn(t, media=True)
     if not parts:
         await _turn_bump(t)
-        await _check_turn(t)
+        await _check_turn(t, media=True)
     kind, _, sticker = _turn_keys(t)
     try:
         result = await asyncio.to_thread(lambda g=gid: send_ops.automated_sync(
@@ -2341,22 +2369,21 @@ async def _turn(cfg: _RunConfig, c: _Candidate, fan_row: Fan | None,
         return t.out
     landed: list[int] = []
     presented: list[str] = []
-    requeue_kwargs: dict | None = None
+    requeue: tuple[datetime | None, _Carry] | None = None
     try:
         if not c.close_reason and send_ops.cells() and c.last_in_id is None:
             t.out.kind = "no_anchor"
             return t.out
         if str(fan_id) in held:
             raise send_ops.SendRefused(409, "fan_held", target=str(fan_id))
-        t.began_at = cfg.settle_from or datetime.utcnow()
+        t.began_at = cfg.carry.settle_from or datetime.utcnow()
         t.t0 = time.monotonic() - max(0.0, (datetime.utcnow() - t.began_at).total_seconds())
         if pic_rating.flagged(t.f):
             t.out.kind = "no_anchor"
             return t.out
         if not cfg.dry_run and not c.close_reason and (wait := await _settle_wait(t)) is not None:
             t.out.kind = "settle"
-            requeue_kwargs = {"expiry": datetime.utcnow() + timedelta(seconds=wait), "landed_ids": cfg.landed_ids,
-                              "replans": cfg.replans, "settle_from": t.began_at}
+            requeue = datetime.utcnow() + timedelta(seconds=wait), replace(cfg.carry, settle_from=t.began_at)
             return t.out
         if not c.close_reason:
             t.arm = (await wcfi_bot.pick(t))[0]
@@ -2473,41 +2500,45 @@ async def _turn(cfg: _RunConfig, c: _Candidate, fan_row: Fan | None,
         if isinstance(e, run_slot.SlotLost):
             raise
         if e.kind == "double_text" and not cfg.dry_run:
-            requeue_kwargs = {"landed_ids": cfg.landed_ids | t.sent_ids, "replans": cfg.replans + 1}
+            requeue = None, _Carry(cfg.carry.landed_ids | t.sent_ids, cfg.carry.replans + 1)
         return t.out
     finally:
         expiry = await _turn_release(t)
-        if requeue_kwargs is not None:
-            kept = {k: [fan_id] for k in _KEPT_KEYS if fan_id in getattr(cfg, k)}
-            await _requeue(account_id, fan_id, rule_id=cfg.rule_id, **({"expiry": expiry} | requeue_kwargs | kept))
-
-
-_REQUEUE_KEYS = ("only_fan_ids", "landed_message_ids", "replans", "settle_from")
-_KEPT_KEYS = ("force_ids", "turn_handoff_ids")
+        if requeue is not None and not await _requeue(
+                account_id, fan_id, requeue[0] or expiry, cfg.rule_id, requeue[1],
+                force=fan_id in cfg.force_ids, handoff=fan_id in cfg.turn_handoff_ids) and t.out.kind == "settle":
+            raise RuntimeError("welcome settle requeue failed: retry this job, the sweep can't rebuild force/handoff")
 
 
 async def _requeue(account_id: str, fan_id: int, expiry: datetime | None, rule_id: int | None,
-                   *, landed_ids: set[int | str] = frozenset(), replans: int = 0,
-                   settle_from: datetime | None = None, force_ids: list[int] = (),
-                   turn_handoff_ids: list[int] = ()) -> None:
+                   carry: _Carry = _Carry(), *, force: bool = False, handoff: bool = False) -> bool:
     from webhook_dispatch import _schedule_wake
     try:
-        payload: dict = {"only_fan_ids": [fan_id], "replans": replans}
-        if landed_ids:
-            payload["landed_message_ids"] = sorted(coerce_ids(landed_ids))
-        if settle_from is not None:
-            payload["settle_from"] = settle_from.isoformat()
-        if force_ids:
-            payload["force_ids"] = list(force_ids)
-        if turn_handoff_ids:
-            payload["turn_handoff_ids"] = list(turn_handoff_ids)
-        if await job_queue.enqueue_followup(
-            account_id, _PURPOSE, payload=payload, run_at=expiry, rule_id=rule_id
-        ) is not None:
-            _schedule_wake(max(0.0, (expiry - datetime.utcnow()).total_seconds()) if expiry else 0.0)
+        job = await job_queue.enqueue_followup(
+            account_id, _PURPOSE, payload=carry.payload(fan_id, force=force, handoff=handoff), run_at=expiry,
+            rule_id=rule_id)
     except Exception:
-        log.warning("welcome_chatter_for_info requeue after double text failed account=%s fan=%s",
+        log.warning("welcome_chatter_for_info requeue failed account=%s fan=%s",
                     account_id, fan_id, exc_info=True)
+        return False
+    if job is not None:
+        _schedule_wake(max(0.0, (expiry - datetime.utcnow()).total_seconds()) if expiry else 0.0)
+    return True
+
+
+async def _requeued_fans(account_id: str) -> set[int]:
+    async with get_session() as s:
+        rows = (await s.execute(select(ScheduledJob.payload_json).where(
+            ScheduledJob.account_id == str(account_id), ScheduledJob.kind.in_(job_queue.kind_family(_PURPOSE)),
+            ScheduledJob.status == "pending", ScheduledJob.run_at > datetime.utcnow() - _REQUEUE_STALE,
+        ))).scalars().all()
+    out: set[int] = set()
+    for pj in rows:
+        with contextlib.suppress(ValueError, TypeError):
+            p = json.loads(pj or "{}")
+            if isinstance(p, dict) and "replans" in p:
+                out |= coerce_ids(p.get("only_fan_ids"))
+    return out
 
 
 @register("welcome_chatter_for_info")
@@ -2518,8 +2549,7 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
         resolved_rule = await _load_rule_settings(account_id, payload)
         if resolved_rule[1] is not None:
             steps = resolved_rule[0]
-            payload = {**steps, **{k: payload.get(k) for k in _REQUEUE_KEYS},
-                       **{k: payload[k] for k in _KEPT_KEYS if payload.get(k)},
+            payload = {**steps, **{k: payload[k] for k in _Carry.KEYS if k in payload},
                        "dry_run": payload.get("dry_run") or steps.get("dry_run")}
     knobs = _PayloadKnobs.of(payload)
     if resolved_rule is not None and not knobs.only_fan_ids:
@@ -2540,7 +2570,10 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
         return {"llm_capped": provider, "candidates": 0, "replies_sent": 0, "newly_skiplisted": swept}
     cfg = await _load_run_config(account_id, payload, knobs, model=model,
                                  llm_capped=llm_capped, resolved_rule=resolved_rule, generate_day_log=False)
-    by_fan = await _gather(account_id, cfg.only_fan_ids or None, landed_ids=cfg.landed_ids)
+    by_fan = await _gather(account_id, cfg.only_fan_ids or None, landed_ids=cfg.carry.landed_ids)
+    if "replans" not in payload:
+        for fid in await _requeued_fans(account_id) - cfg.force_ids - cfg.turn_handoff_ids:
+            by_fan.pop(fid, None)
 
     import audience_include as _audiences
     audience_stats: dict = {}

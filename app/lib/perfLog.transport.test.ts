@@ -14,6 +14,8 @@ type Sent = {
 
 const RELAY_OP_ID = /^[a-z][a-z0-9_.]{0,63}:\d{1,12}:[a-z0-9]{0,8}$/;
 
+const legacySeqs = (n: number) => Array.from({ length: n }, (_, i) => (i === 0 ? 0 : i + 1));
+
 function cells(on: boolean) {
   document.head.querySelector('meta[name="oi-cells"]')?.remove();
   if (on) document.head.append(Object.assign(document.createElement("meta"), { name: "oi-cells" }));
@@ -80,9 +82,9 @@ it("Cell map unknown at flush: batch kept, then sent once when the map loads", a
   await p.loadCellMap();
   await tick();
   const sent = p.sent();
-  expect(sent.map((s) => [s.url, s.keepalive])).toEqual([["/admin/perflog/ingest?cell=s01", true]]);
+  expect(sent.map((s) => [s.url, s.keepalive])).toEqual([["/admin/perflog/ingest?cell=s01", false]]);
   const seqs = sent[0].events.map((e) => e.meta?.seq);
-  expect(seqs).toEqual(Array.from({ length: 61 }, (_, i) => i));
+  expect(seqs).toEqual(legacySeqs(61));
   window.dispatchEvent(new Event("pagehide"));
   expect(p.sent()).toHaveLength(1);
 });
@@ -101,7 +103,7 @@ it("seq strictly increasing per document across flushes and the unload beacon", 
   expect(mine.filter((e) => e.kind === "unregistered.kind")).toEqual([]);
   expect(p.perfSnapshot().filter((e) => e.kind === "unregistered.kind")).toEqual([]);
   expect(mine.every((e) => e.meta?.docId === p.docId)).toBe(true);
-  expect(mine.map((e) => e.meta?.seq)).toEqual(Array.from({ length: 53 }, (_, i) => i));
+  expect(mine.map((e) => e.meta?.seq)).toEqual(legacySeqs(53));
   const ops = mine.filter((e) => e.kind !== "tab").map((e) => e.opId);
   expect(ops).toHaveLength(52);
   expect(ops.filter((id) => !RELAY_OP_ID.test(id))).toEqual([]);
@@ -134,10 +136,10 @@ it("unload with a >500-event backlog: keepalive chunks stay under the 64 KiB in-
   const later = p.sent().slice(unload.length);
   expect(later.length).toBeGreaterThan(0);
   expect(later.every((s) => s.events.length <= 500 && (!s.keepalive || s.bytes <= 60_000))).toBe(true);
-  expect(seqs(p.sent())).toEqual(Array.from({ length: 1251 }, (_, i) => i));
+  expect(seqs(p.sent())).toEqual(legacySeqs(1251));
 });
 
-it("URL back with a >500-event backlog: POSTs of at most 500 events, keepalive only when the chunk fits, nothing lost", async () => {
+it("URL back with a >500-event backlog: POSTs of at most 500 events, no keepalive, nothing lost", async () => {
   const p = await boot({ cells: true });
   vi.spyOn(p.relay, "get").mockRejectedValueOnce(new Error("Failed to fetch"));
   await expect(p.loadCellMap()).rejects.toThrow();
@@ -150,8 +152,8 @@ it("URL back with a >500-event backlog: POSTs of at most 500 events, keepalive o
   await tick();
   const sent = p.sent();
   expect(sent.map((s) => s.events.length)).toEqual([500, 500, 201]);
-  expect(sent.every((s) => s.keepalive === s.bytes <= 60_000)).toBe(true);
-  expect(seqs(sent)).toEqual(Array.from({ length: 1201 }, (_, i) => i));
+  expect(sent.every((s) => !s.keepalive)).toBe(true);
+  expect(seqs(sent)).toEqual(legacySeqs(1201));
 });
 
 it("503 answer: events re-queued, no retry storm, sent once on the next flush", async () => {
@@ -166,7 +168,7 @@ it("503 answer: events re-queued, no retry storm, sent once on the next flush", 
   window.dispatchEvent(new Event("pagehide"));
   await tick();
   expect(p.sent().map((s) => s.ok)).toEqual([false, true]);
-  expect(seqs(p.sent())).toEqual(Array.from({ length: 61 }, (_, i) => i));
+  expect(seqs(p.sent())).toEqual(legacySeqs(61));
 });
 
 it("reload: same tabId, new docId, seq from 0", async () => {
@@ -176,7 +178,7 @@ it("reload: same tabId, new docId, seq from 0", async () => {
   expect(b.perfTabContext().tabId).toBe(a.perfTabContext().tabId);
   expect(b.docId).not.toBe(a.docId);
   expect(b.docId).toMatch(/^[0-9a-f-]{36}$/);
-  expect(b.perfSnapshot().map((e) => e.meta?.seq)).toEqual([0]);
+  expect(b.perfSnapshot().map((e) => [e.kind, e.meta?.seq])).toEqual([["tab", 0], ["tab.vis", 1]]);
   expect(sessionStorage.getItem("chatterly:perf-doc-id")).toBeNull();
   expect(JSON.stringify({ ...sessionStorage, ...localStorage })).not.toContain(b.docId);
 });
@@ -264,7 +266,7 @@ it("while failing: one probe chunk at a time, rest queued, the probe's success c
   vi.advanceTimersByTime(FLUSH_TICK);
   await tick();
   expect(p.sent()).toHaveLength(4);
-  expect(seqs(p.sent())).toEqual(Array.from({ length: 1251 }, (_, i) => i));
+  expect(seqs(p.sent())).toEqual(legacySeqs(1251));
 });
 
 it("a success already in flight when a 5xx lands does not clear failing", async () => {
@@ -291,28 +293,18 @@ it("no answer (offline, rejected fetch): chunk re-queued, sent once on recovery"
   await tick();
   window.dispatchEvent(new Event("pagehide"));
   expect(p.sent().map((s) => s.ok)).toEqual([false, true]);
-  expect(seqs(p.sent())).toEqual(Array.from({ length: 52 }, (_, i) => i));
+  expect(seqs(p.sent())).toEqual(legacySeqs(52));
 });
 
-it("regular flush rides keepalive when the chunk and the in-flight budget allow", async () => {
+it("regular flushes never ride keepalive; the unload flush does when the chunk fits", async () => {
   const p = await boot();
-  p.answers.push("hold");
   many(p, 260);
   await tick();
-  many(p, 260);
-  await tick();
-  p.held[0](200);
-  await tick();
-  many(p, 600);
-  await tick();
-  const [a, b, big, rest] = p.sent();
-  expect(a.bytes).toBeLessThanOrEqual(60_000);
-  expect(a.keepalive).toBe(true);
-  expect(a.bytes + b.bytes).toBeGreaterThan(65_536);
-  expect(b.keepalive).toBe(false);
-  expect(big.bytes).toBeGreaterThan(60_000);
-  expect(big.keepalive).toBe(false);
-  expect(rest.keepalive).toBe(true);
+  many(p, 10);
+  window.dispatchEvent(new Event("pagehide"));
+  const [regular, unload] = p.sent();
+  expect(regular.keepalive).toBe(false);
+  expect(unload.keepalive).toBe(true);
 });
 
 function fakeEventTiming() {

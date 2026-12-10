@@ -193,7 +193,7 @@ def assert_owned_here(account_ids) -> None:
 
 
 async def _body_account(conn: HTTPConnection) -> str | None:
-    if not isinstance(conn, Request) or conn.method in _SAFE:
+    if not isinstance(conn, Request) or conn.method in _SAFE or _route_key(conn) in _CAPPED_BODY_ROUTES:
         return None
     if not conn.headers.get("content-type", "").startswith("application/json"):
         return None
@@ -206,6 +206,7 @@ async def _body_account(conn: HTTPConnection) -> str | None:
 
 
 _SAFE = frozenset({"GET", "HEAD", "OPTIONS"})
+_CAPPED_BODY_ROUTES = frozenset({"POST /admin/perflog/ingest"})
 
 
 def _route_key(conn: HTTPConnection) -> str | None:

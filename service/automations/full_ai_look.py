@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 from dataclasses import dataclass, field, replace
 from datetime import datetime
@@ -11,6 +12,7 @@ import run_slot
 from automations import _turn_watch, full_ai_owned, full_ai_owner, full_ai_owner_io, full_ai_settle
 from db.engine import get_session
 from db.models import AiDecision, Message
+from local_thread import thread_reader
 
 log = logging.getLogger("of-relay.automation.full_ai_live")
 
@@ -92,14 +94,13 @@ def mid_burst(look: Look) -> str | None:
     ev = look.facts.get("mid_burst")
     if ev is None:
         return None
+    if ev.fan_money:
+        return "fan_money"
+    if ev.purchased:
+        return "purchased"
     newest = look.facts.get("overtaken")
     spoke = ev.fan_count or (newest is not None and tuple(newest) > tuple(look.anchor))
-    verdict = _turn_watch.decide("burst", replace(ev, fan_count=int(spoke), operator=False), _turn_watch.FULL_AI, 0)
-    if verdict == _turn_watch.REPLAN:
-        return "fan_money" if ev.fan_money else "purchased"
-    if verdict == _turn_watch.FINISH and kind(look.bubble or {}) != "text":
-        return "fan_spoke"
-    return None
+    return "fan_spoke" if spoke and kind(look.bubble or {}) != "text" else None
 
 
 async def _owner(look: Look) -> full_ai_owner.OwnerFacts:
@@ -185,10 +186,28 @@ class Stand(Exception):
         self.why, self.look = why, look
 
 
-# Re-looks without OF reads after the write gate's grant; the global switch is checked once more after the last await.
+async def _of_spoke(look: Look) -> str | None:
+    try:
+        src = thread_reader(look.account_id, look.client)
+        data = await asyncio.to_thread(lambda: src.get_messages(look.fan_id, limit=10, peek=True))
+        items = data.get("list") if isinstance(data, dict) else data
+        his = full_ai_owner.fan_after([m for m in items or [] if isinstance(m, dict)],
+                                      fan_id=look.fan_id, anchor_at=look.anchor[0])
+    except Exception:  # noqa: BLE001 — unread = withheld
+        log.warning("full_ai_live media peek failed account=%s fan=%s", look.account_id, look.fan_id, exc_info=True)
+        return "peek_failed"
+    if his is None:
+        return None
+    look.facts["of_spoke"] = his
+    return "fan_spoke"
+
+
+# Re-looks after the write gate's grant, OF read only for a ppv/gif; the global switch is checked once more after the last await.
 async def gate(look: Look) -> None:
     g = replace(look, facts={}, before_write=None, of_read=False)
     why = await last_look(g)
+    if why is None and kind(g.bubble or {}) != "text" and (spoke := await _of_spoke(g)):
+        why = ("overtaken", "overtaken") if spoke == "fan_spoke" and not g.sent else ("mid_burst", spoke)
     if why is None and (off := full_ai_owner_io.global_off()) is not None:
         why = ("off_switch", off)
     if why is not None:
@@ -204,10 +223,10 @@ async def after_look(look: Look, why: tuple[str, str] | None) -> None:
         log.warning("full_ai_live human yield start failed account=%s fan=%s", look.account_id, look.fan_id,
                     exc_info=True)
     try:
-        item = _of_newest(look)
-        if item is not None:
-            from automations.scrape_chats import upsert_message
-            await upsert_message(look.account_id, look.fan_id, str(getattr(look.client, "user_id", "") or ""), item)
+        from automations.scrape_chats import upsert_message
+        for item in (_of_newest(look), look.facts.get("of_spoke")):
+            if item is not None:
+                await upsert_message(look.account_id, look.fan_id, str(getattr(look.client, "user_id", "") or ""), item)
     except Exception:  # noqa: BLE001 — the look's verdict stands
         log.warning("full_ai_live after look save failed account=%s fan=%s", look.account_id, look.fan_id,
                     exc_info=True)

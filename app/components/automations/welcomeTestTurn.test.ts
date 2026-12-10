@@ -71,6 +71,21 @@ describe("send while her reply plays", () => {
     expect(s.fanState).toEqual({ turn_counter: 1 });
   });
 
+  it("a cut forgets the gif and the question that never landed, keeps the rest of her state", () => {
+    const r = reply(["a", "what u up to?", { gif: "g1", tag: "t" }],
+      { turn: { pace, jev: null, extract_ran: false, asked: "plans" }, fan_state: { turn_counter: 2, gif: { id: "g1" }, questions_asked: ["plans"] } });
+    const s = run(playing(r), next, next, ...say("wait"));
+    expect(texts(s)).toEqual(["out:heyy", "in:hi", "out:a", "in:wait"]);
+    expect(s.fanState).toEqual({ turn_counter: 2 });
+  });
+
+  it("a question that landed stays asked after the cut", () => {
+    const r = reply(["u ok?", "b"], { turn: { pace, jev: null, extract_ran: false, asked: "ok" }, fan_state: { turn_counter: 2, questions_asked: ["ok"] } });
+    const s = run(playing(r), next, next, ...say("wait"));
+    expect(texts(s)).toEqual(["out:heyy", "in:hi", "out:u ok?", "in:wait"]);
+    expect(s.fanState).toEqual({ turn_counter: 2, questions_asked: ["ok"] });
+  });
+
   it("a cut drops the pace line keyed to a bubble that never landed", () => {
     const s = run(playing(), ...say("wait"));
     expect(Object.keys(s.turns).map(Number).every((i) => i < 2)).toBe(true);
@@ -175,6 +190,18 @@ describe("send while the request is out", () => {
     expect(s.shown).toBe(4);
   });
 
+  it("a failed request hands his queued lines back to the box, never sent later", () => {
+    const s0 = run(asked("hi"), ...say("two"), ...say("three"), { type: "edit", text: "four" });
+    const s = run(s0, { type: "failed", chatId: "c1", seq: s0.seq, error: "boom" });
+    expect(s.lines).toEqual(NO_LINES);
+    expect(s.text).toBe("two\nthree\nfour");
+    expect(s.error).toBe("boom");
+    const r = run(s, { type: "retry" });
+    const done = run(r, result(r, reply(["a"])), { type: "skip" });
+    expect(texts(done)).toEqual(["out:heyy", "in:hi", "out:a"]);
+    expect(done.inFlight).toBe(false);
+  });
+
   it("a stale result is ignored and the queue stays", () => {
     const s0 = run(asked("hi"), ...say("two"));
     const s = run(s0, { type: "result", chatId: "c1", seq: s0.seq - 1, result: reply(["a"]) });
@@ -227,6 +254,7 @@ describe("send while the request is out", () => {
       expect(s.ended?.reason).toBe("bought");
       expect(s.inFlight).toBe(false);
       expect(s.buying).toBe(false);
+      expect(s.lines).toEqual(NO_LINES);
     });
   });
 
@@ -272,6 +300,15 @@ describe("unsend", () => {
     expect(texts(s)).toEqual(["out:heyy", "in:hi(unsent)"]);
     expect(s.inFlight).toBe(false);
     expect(s.beats).toEqual([]);
+  });
+
+  it("mid-reply on his only line before her closing reply landed: the chat is no longer ended", () => {
+    const done = { ...reply(["nice"]), done: true, reason: "rated", closing_ppv: null } as TurnResponse;
+    const p = playing(done);
+    expect(p.ended?.reason).toBe("rated");
+    const s = run(p, { type: "unsend", n: 1 });
+    expect(texts(s)).toEqual(["out:heyy", "in:hi(unsent)"]);
+    expect(s.ended).toBeNull();
   });
 
   it("mid-reply on an earlier line of his turn: she plays on", () => {

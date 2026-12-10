@@ -204,6 +204,35 @@ describe("eventBus batch frames", () => {
     notifyManager.setScheduler((cb) => setTimeout(cb, 0));
   });
 
+  it("a relay send stamp `__st` changes no dispatch: single, batch and resync frames", async () => {
+    const { eventBus } = await import("./events");
+    const seen: [string, Record<string, unknown>][] = [];
+    for (const t of ["api2_chat_message", "chat_typing", "resync"]) {
+      eventBus.on(t, (e, type) => seen.push([type, Object.fromEntries(Object.entries(e).filter(([k]) => k !== "__st"))]));
+    }
+    eventBus.setScope("all");
+    vi.advanceTimersByTime(50);
+    const es = FakeEventSource.all[0];
+    const typing = { chat_typing: { fan_id: 3 }, __account_id: "7" };
+    const send = (st: (d: Record<string, unknown>) => Record<string, unknown>) => {
+      seen.length = 0;
+      es.emit("api2_chat_message", "e1.1", JSON.stringify(st(dm(1))));
+      es.emit("batch", "e1.3", batchOf([
+        { id: "e1.2", type: "chat_typing", data: st(typing) },
+        { id: "e1.3", type: "api2_chat_message", data: st(dm(2)) },
+      ]));
+      es.emit("resync", "", JSON.stringify(st({})));
+      es.emit("resync", "", JSON.stringify(st({ accounts: ["7"], cell: "s02", data_gen: 3 })));
+      vi.advanceTimersByTime(1_000);
+      return [...seen];
+    };
+    const plain = send((d) => d);
+    const stamped = send((d) => ({ ...d, __st: 1_800_000_000_000 }));
+    expect(stamped).toEqual(plain);
+    expect(plain.map(([t]) => t)).toEqual(["api2_chat_message", "chat_typing", "api2_chat_message", "resync", "resync"]);
+    expect(Array.isArray(stamped[3][1].accounts)).toBe(false);
+  });
+
   it("ignores a malformed batch", async () => {
     const { eventBus } = await import("./events");
     const fn = vi.fn();
@@ -406,6 +435,8 @@ describe("eventBus ping: the Relay's clock (phase-03, Which clock)", () => {
     expect(ageClock.relayOffset()).toBe(5 * MIN);
     es.emit("ping", "", ping({ ts: (Date.now() + 2 * MIN) / 1000, fresh: { a1: 9_000 } }));
     expect(ageClock.relayOffset()).toBe(-2 * MIN);
+    es.emit("ping", "", ping({ ts: (Date.now() - 3 * MIN) / 1000, __st: Date.now() - 3 * MIN }));
+    expect(ageClock.relayOffset()).toBe(3 * MIN);
   });
 
   it("a ping with no `ts` or not JSON leaves it", async () => {
@@ -427,5 +458,30 @@ describe("eventBus ping: the Relay's clock (phase-03, Which clock)", () => {
     es.emit("creator_refreshed", "e1.3", JSON.stringify(old));
     vi.advanceTimersByTime(1_000);
     expect(ageClock.relayOffset()).toBe(1 * MIN);
+  });
+});
+
+describe("eventBus arrival stamp per stream (dm.row / dm.bubble)", () => {
+  const T = 1_800_000_000_000;
+
+  it("live frames get excessMs over the stream's fastest on the monotonic clock; replayed frames get none", async () => {
+    vi.setSystemTime(T);
+    const { eventBus } = await import("./events");
+    const { arrivalOf } = await import("./streamExcess");
+    const seen: Record<string, unknown>[] = [];
+    eventBus.on("api2_chat_message", (e) => seen.push(e));
+    eventBus.setScope("all");
+    vi.advanceTimersByTime(50);
+    const es = FakeEventSource.all[0];
+    const at = (st?: number) => JSON.stringify({ __account_id: "7", ...(st !== undefined && { __st: st }) });
+    es.emit("ping", "", JSON.stringify({ ts: (T + 1_000) / 1000, __st: T + 1_000 }));
+    es.emit("api2_chat_message", "e1.1", at(T + 500));
+    es.emit("api2_chat_message", "e1.2", at(T + 1_000));
+    vi.advanceTimersByTime(300);
+    vi.setSystemTime(T - 3_600_000);
+    es.emit("api2_chat_message", "e1.3", at(T + 1_100));
+    es.emit("api2_chat_message", "e1.4", at());
+    vi.advanceTimersByTime(1_000);
+    expect(seen.map((e) => arrivalOf(e)?.excessMs)).toEqual([undefined, 0, 200, null]);
   });
 });

@@ -23,11 +23,13 @@ def accepts_gzip(header: str | None) -> bool:
     return False
 
 
-async def gzip_stream(body: AsyncIterator[bytes], level: int = 6) -> AsyncIterator[bytes]:
+async def gzip_stream(body: AsyncIterator[bytes | str], level: int = 6) -> AsyncIterator[bytes]:
     comp = zlib.compressobj(level, zlib.DEFLATED, 16 + zlib.MAX_WBITS)
     async for chunk in body:
         if not chunk:
             continue
+        if isinstance(chunk, str):
+            chunk = chunk.encode()
         out = comp.compress(chunk) + comp.flush(zlib.Z_SYNC_FLUSH)
         if out:
             yield out

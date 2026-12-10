@@ -21,7 +21,9 @@
       "navType": ["navigate", "reload", "back_forward", "prerender"],
       "domContentLoadedMs": "num",
       "loadEventEndMs": "num",
-      "responseEndMs": "num"
+      "responseEndMs": "num",
+      "reloadCause": ["chunk_error", "deploy_notice", "other"],
+      "ua": ["chrome", "edge", "safari", "firefox", "samsung", "opera", "other"]
     },
     "chat.list": {
       "scope": ["all", "model"],
@@ -55,12 +57,15 @@
       "postMs": "num",
       "totalMs": "num",
       "outcome": ["cancelled", "upload_failed", "rejected", "transport", "updating"],
-      "status": "int"
+      "status": "int",
+      "confirmed": "bool",
+      "rid": "rid"
     },
     "vault.open": {
       "accountId": "account",
       "itemCount": "int",
-      "hadError": "bool"
+      "hadError": "bool",
+      "rid": "rid"
     },
     "vault.lists": {
       "accountId": "account",
@@ -93,7 +98,9 @@
       "accountId": "account",
       "start": ["press", "click"],
       "fgMs": "num",
-      "empty": "bool"
+      "empty": "bool",
+      "warm": ["hit", "miss", "partial"],
+      "warmedBy": ["hover", "prefetch", "none"]
     },
     "interaction.slow": {
       "name": [
@@ -101,6 +108,81 @@
         "textbox", "searchbox", "slider", "spinbutton", "gridcell", "row", "treeitem", "dialog", "menu", "img"
       ],
       "count": "int"
-    }
+    },
+    "net": {"state": ["online", "offline"]},
+    "net.queue": {"fgMs": "num"},
+    "tab.vis": {"state": ["visible", "hidden"]},
+    "capture.stats": {
+      "drops": "int",
+      "rejected": "int",
+      "droppedPrincipal": "int",
+      "v2FromSeq": "int",
+      "seqHigh": "int",
+      "storage": ["idb", "memory"],
+      "eventTiming": "bool",
+      "loaf": "bool",
+      "handlerMs": "num"
+    },
+    "capture.selfoff": {"observer": ["input", "frame", "scroll"], "handlerMs": "num", "fgPct": "num"},
+    "wait.update.modal": {"accountId": "account", "fgMs": "num"},
+    "wait.update.banner": {"accountId": "account", "fgMs": "num"},
+    "wait.update.unreachable": {"accountId": "account", "fgMs": "num"},
+    "wait.update.done": {"accountId": "account", "fgMs": "num"},
+    "wait.send.blocked": {"accountId": "account", "fgMs": "num", "reason": ["upload", "price", "paid_empty", "updating"]},
+    "wait.script.blocked": {"accountId": "account", "fgMs": "num"},
+    "update.recovery": {
+      "accountId": "account",
+      "blockedMs": "num",
+      "sendsRefused": "int",
+      "draftKept": "bool",
+      "attachKept": "bool",
+      "scriptPlaceKept": "bool"
+    },
+    "inbox.creator": {
+      "accountId": "account",
+      "outcome": ["rows", "empty", "cached", "grey", "down"],
+      "fgMs": "num"
+    },
+    "wait.inbox.loading": {"accountId": "account", "fgMs": "num", "cause": ["deadline", "map_failed", "stream_down", "roster", "answer_failed"]},
+    "wait.inbox.down": {"accountId": "account", "fgMs": "num", "cause": ["deadline", "map_failed", "stream_down", "roster", "answer_failed"]},
+    "wait.inbox.cached": {"accountId": "account", "fgMs": "num", "cause": ["deadline", "map_failed", "stream_down", "roster", "answer_failed"]},
+    "wait.inbox.empty": {"accountId": "account", "fgMs": "num", "falseEmpty": "bool"},
+    "chat.warm": {"accountId": "account", "trigger": ["hover", "focus", "press"]},
+    "model.switch": {"accountId": "account", "fgMs": "num"},
+    "dm.row": {"accountId": "account", "outcome": ["usable", "na"], "excessMs": "num", "paintMs": "num"},
+    "dm.bubble": {"accountId": "account", "outcome": ["usable", "na"], "excessMs": "num", "paintMs": "num"},
+    "input": {
+      "name": [
+        "button", "link", "checkbox", "radio", "switch", "tab", "menuitem", "option", "combobox", "listbox",
+        "textbox", "searchbox", "slider", "spinbutton", "gridcell", "row", "treeitem", "dialog", "menu", "img"
+      ],
+      "durationMs": "num"
+    },
+    "frame": {"blockingMs": "num", "durationMs": "num"},
+    "scroll": {"gapMs": "num"},
+    "scripts.open": {"accountId": "account", "count": "int", "hadError": "bool", "rid": "rid"},
+    "scripts.step": {"accountId": "account", "rid": "rid"}
+  },
+  "class": {
+    "tab": "normal", "chat.list": "normal", "chat.messages": "normal", "chat.send": "normal", "vault.open": "normal",
+    "vault.lists": "normal", "vault.media": "normal", "wall.media": "normal", "wait.inbox.grey": "normal",
+    "chat.open": "normal", "interaction.slow": "normal", "net": "bulk", "net.queue": "bulk", "tab.vis": "normal",
+    "capture.stats": "normal", "capture.selfoff": "normal", "wait.update.modal": "normal",
+    "wait.update.banner": "normal", "wait.update.unreachable": "normal", "wait.update.done": "normal",
+    "wait.send.blocked": "normal", "wait.script.blocked": "normal", "update.recovery": "normal",
+    "inbox.creator": "normal", "wait.inbox.loading": "normal", "wait.inbox.down": "normal",
+    "wait.inbox.cached": "normal", "wait.inbox.empty": "normal", "chat.warm": "normal", "model.switch": "normal",
+    "dm.row": "normal", "dm.bubble": "normal", "input": "bulk", "frame": "bulk", "scroll": "bulk",
+    "scripts.open": "normal", "scripts.step": "normal"
+  },
+  "budgetMs": {
+    "chat.list": 3000, "chat.messages": 1200, "chat.send": 950, "vault.open": 1900, "wait.inbox.grey": 3500,
+    "chat.open": 1200, "interaction.slow": 200, "net.queue": 1000, "wait.update.modal": 1000,
+    "wait.update.banner": 1000, "wait.update.unreachable": 1000, "wait.update.done": 1000, "wait.send.blocked": 1000,
+    "wait.script.blocked": 1000, "inbox.creator": 4000, "wait.inbox.loading": 1000, "wait.inbox.down": 1000,
+    "wait.inbox.cached": 1000, "wait.inbox.empty": 1000, "model.switch": 950, "dm.row": 800, "dm.bubble": 800,
+    "input": 200, "frame": 50, "scroll": 50, "scripts.open": 500, "scripts.step": 500,
+    "tab": null, "vault.lists": null, "vault.media": null, "wall.media": null, "net": null, "tab.vis": null,
+    "capture.stats": null, "capture.selfoff": null, "update.recovery": null, "chat.warm": null
   }
 }

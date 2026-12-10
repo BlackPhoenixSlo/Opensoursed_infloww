@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
 from datetime import datetime, timedelta
 from typing import NamedTuple
@@ -10,7 +11,6 @@ from sqlalchemy import delete
 from sqlalchemy.exc import OperationalError
 from starlette.routing import Match
 
-import proxies as proxy_registry
 from db.engine import get_session
 from db.models import RequestFailure
 
@@ -20,7 +20,9 @@ FLUSH_EVERY_S = 60
 PRUNE_EVERY_S = 60 * 60
 RETAIN = timedelta(days=30)
 MAX_KEYS = 5000
-DETAIL_MAX = 300
+# Owner limit: never typed text, ids or free-text errors; a detail survives only as a short machine code.
+_DETAIL_CODE = re.compile(r"[A-Za-z][A-Za-z0-9_.:,-]{0,47}")
+_LONG_DIGITS = re.compile(r"\d{5}")
 _OVERFLOW = (None, None, "-", "(overflow)", 0)
 SKIP_PREFIXES = ("/health", "/events", "/ws/")
 BACKGROUND_WRITES = (("POST", "/admin/perflog/"), ("POST", "/admin/errors"))
@@ -38,6 +40,13 @@ class FailureActor(NamedTuple):
     emp_id: int | None
     chatter_key: str
     owner_ids: tuple[str, ...]
+    chatter_id: str | None
+
+
+def _code(detail: str | None) -> str | None:
+    if not detail or not _DETAIL_CODE.fullmatch(detail) or _LONG_DIGITS.search(detail):
+        return None
+    return detail
 
 
 def _now() -> datetime:
@@ -79,9 +88,7 @@ def record(actor: FailureActor | None, account_id: str | None, method: str, path
         key, detail = (minute, *_OVERFLOW), None
     b = _buckets.get(key)
     if b is None:
-        if detail:
-            detail = (proxy_registry.scrub_pool_secrets(detail) or "")[:DETAIL_MAX] or None
-        _buckets[key] = {"first_at": now, "last_at": now, "count": 1, "detail": detail}
+        _buckets[key] = {"first_at": now, "last_at": now, "count": 1, "detail": _code(detail)}
     else:
         b["last_at"] = now
         b["count"] += 1
@@ -129,7 +136,8 @@ async def flush(before: datetime | None = None) -> int:
                     s.add(RequestFailure(first_at=b["first_at"], last_at=b["last_at"],
                                          employee_id=emps[actor, acct], account_id=acct, method=method,
                                          path=path, status=status,
-                                         count=b["count"], detail=b["detail"]))
+                                         count=b["count"], detail=b["detail"],
+                                         chatter_id=actor.chatter_id if actor else None))
         if time.monotonic() - _last_prune >= PRUNE_EVERY_S:
             _last_prune = time.monotonic()
             await prune()

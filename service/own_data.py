@@ -313,7 +313,7 @@ TABLES = {
     "perf_events": ("",
         "",
         "id tab_id parent_tab_id op_id kind phase client_ts_ms received_at employee_id account_id meta_json "
-        "chatter_id"),
+        "chatter_id v doc_id seq fg_ms start_ms trigger cell app_version skew_ms rid"),
     "posts": ("account_id",
         "id account_id temp_id status text price_cents media_ids label_ids scheduled_for failed_reason "
         "excluded_list_ids created_by_employee_id created_at",
@@ -364,7 +364,7 @@ TABLES = {
     "relay_events": ("", "", "id at kind deadline_at"),
     "request_failures": ("",
         "",
-        "id first_at last_at employee_id account_id method path status count detail"),
+        "id first_at last_at employee_id account_id method path status count detail chatter_id"),
     "runtime_switches": ("",
         "name value_json updated_by updated_at",
         ""),

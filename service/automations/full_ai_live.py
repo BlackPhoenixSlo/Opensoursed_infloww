@@ -12,7 +12,7 @@ never sent again (`load` finds the row). Last look (ticket 66, `full_ai_look`): 
 ordered check list, runs as the pre-look before the Router and again before each bubble; the first
 reason stands the Turn down. Each bubble goes out through its kind's `BUBBLE_SENDERS` entry, on the
 account's write gate (`ax.of_write_paced`); once the gate grants the write, `full_ai_look.gate` re-runs
-the switch, owner and anchor slots (DB only) right before the POST. A DM he sent before her first bubble stands the
+the switch, owner and anchor slots (DB only; a ppv/gif also peeks OF) right before the POST. A DM he sent before her first bubble stands the
 Turn down (`overtaken`, also off the OF read); one mid-burst lets only text bubbles finish (`mid_burst`), keeps
 his read badge and queues his job, whose `load` takes the DMs that landed mid-burst as its Turn.
 
@@ -442,6 +442,9 @@ async def _send_gif(client, look: Look) -> dict:
     return res
 
 
+_SKIP = {("mid_burst", "fan_spoke"), ("mid_burst", "peek_failed")}
+
+
 # bubble kind -> (client, look) -> {"id", "attributed", "offer_dropped", "unknown"}; "ppv"
 # (`send_ppv`, ticket 90) is added below its definition. A kind with no sender stands down
 # `("sender", "<kind>_unbuilt")`.
@@ -451,11 +454,8 @@ BUBBLE_SENDERS: dict[str, Callable[[Any, Look], Awaitable[dict]]] = {
 }
 
 
-_kind = full_ai_look.kind
-
-
 def _send_kwargs(bubble: dict) -> dict | None:
-    kind = _kind(bubble)
+    kind = full_ai_look.kind(bubble)
     return (full_ai_ppv.paid_kwargs(bubble["ppv"]) if kind == "ppv"
             else {"giphy_id": bubble["gif"]} if kind == "gif" else None)
 
@@ -483,7 +483,7 @@ async def _drop_unsendable(aid: str, fan: int, row: dict) -> str | None:
             kept.append(part)
             continue
         why = why or refused
-        reply.setdefault("unsent", []).append({"kind": _kind(part), "reason": refused})
+        reply.setdefault("unsent", []).append({"kind": full_ai_look.kind(part), "reason": refused})
         if "ppv" in part:
             await _drop_offer(row, refused)
             offer_gone = True
@@ -540,6 +540,7 @@ def _io(account_id: str, fan_id: int, anchor: Message, client, state: _Run,
         if gif:
             row["reply_json"]["parts"].append(gif)
         reply, landed, unknown, stop = row["reply_json"], 0, False, None
+        skipped: list[tuple[int, str]] = []
         rating = reply.get("rerate")
         ledger_anchor = full_ai_rerate.send_anchor(int(rating["pic_id"])) if rating else None
         checked: list[tuple[int, dict]] = []
@@ -568,9 +569,9 @@ def _io(account_id: str, fan_id: int, anchor: Message, client, state: _Run,
         frame = bool(config.get("typing_notification")) and await load_typing_indicator(aid)
 
         for i, part in enumerate(reply["parts"]):
-            sender = BUBBLE_SENDERS.get(_kind(part))
+            sender = BUBBLE_SENDERS.get(full_ai_look.kind(part))
             if sender is None:
-                stop = ("sender", f"{_kind(part)}_unbuilt", i)
+                stop = ("sender", f"{full_ai_look.kind(part)}_unbuilt", i)
                 break
             try:
                 # The relay drains (SIGTERM): no type-time hold left and a running one ends, so the
@@ -598,6 +599,9 @@ def _io(account_id: str, fan_id: int, anchor: Message, client, state: _Run,
                 break
             if why is not None:
                 dm_rate.release(aid)
+                if why in _SKIP:
+                    skipped.append((i, why[1]))
+                    continue
                 stop = (*why, i)
                 break
             if row.get("id") is None and not ax.begin_send():
@@ -617,6 +621,9 @@ def _io(account_id: str, fan_id: int, anchor: Message, client, state: _Run,
             except full_ai_look.Stand as e:
                 dm_rate.release(aid)
                 await full_ai_look.after_look(e.look, e.why)
+                if e.why in _SKIP:
+                    skipped.append((i, e.why[1]))
+                    continue
                 stop = (*e.why, i)
                 break
             except Exception as e:  # noqa: BLE001 — stop the Turn, never retry a send
@@ -643,7 +650,7 @@ def _io(account_id: str, fan_id: int, anchor: Message, client, state: _Run,
             # May be on OF: never retried, Offer columns kept.
             if res.get("unknown"):
                 unknown = True
-                reply["cut"] = {"check": "send_error", "reason": f"{_kind(part)}_unconfirmed", "index": i}
+                reply["cut"] = {"check": "send_error", "reason": f"{full_ai_look.kind(part)}_unconfirmed", "index": i}
                 break
             mid = res.get("id")
             if not mid:
@@ -657,6 +664,9 @@ def _io(account_id: str, fan_id: int, anchor: Message, client, state: _Run,
                 await _attribute(aid, fan, int(mid), str(part.get("text") or ""), datetime.utcnow())
             landed += 1
             state.landed = landed
+        if skipped:
+            reply.setdefault("unsent", []).extend(
+                {"kind": full_ai_look.kind(reply["parts"][j]), "reason": r, "index": j} for j, r in skipped)
         if stop is not None:
             check, reason, i = stop
             log.info("full_ai_live_stood_down account=%s fan=%s check=%s reason=%s index=%d",
@@ -668,9 +678,11 @@ def _io(account_id: str, fan_id: int, anchor: Message, client, state: _Run,
         missed = not (ppv.get("message_id") or ppv_reconciled) if ppv is not None else not landed
         if (missed and not unknown and "offer_dropped" not in reply
                 and any(row.get(c) is not None for c in full_ai_ppv.OFFER_COLS)):
-            await _drop_offer(row, "send" if stop is None else stop[1] if stop[0] == "offer_valid" else "stood_down")
+            await _drop_offer(row, stop[1] if stop is not None and stop[0] == "offer_valid"
+                              else "stood_down" if stop is not None or any(reply["parts"][j] is ppv for j, _r in skipped)
+                              else "send")
         row["status"] = ("sent" if landed else "unconfirmed" if unknown
-                         else "no_send" if stop is not None else "failed")
+                         else "no_send" if stop is not None or skipped else "failed")
         if landed or (stop is not None and stop[0] == "overtaken"):
             await _after_burst(aid, fan, at, client, landed)
 

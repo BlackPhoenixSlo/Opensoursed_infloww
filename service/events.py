@@ -33,7 +33,6 @@ is_feed_noise = ed.is_feed_noise
 _frame_json = ew.frame_json
 _sse_frame = ew.sse_frame
 _sse_out = ew.sse_out
-_RESYNC = ew.RESYNC
 
 # a 100 events/s spike rides through; a wedged tab is evicted within seconds
 _QUEUE_MAX = 256
@@ -378,14 +377,18 @@ def _cell_stamp() -> dict | None:
     return {"cell": os.environ.get("OI_CELL_ID", ""), "data_gen": cell_mode.data_gen()}
 
 
+def _now_ms() -> int:
+    return int(time.time() * 1000)
+
+
 def _resync(sub: _Sub) -> bytes:
     cell = _cell_stamp()
     if cell is None:
-        return ew.RESYNC
+        return ew.resync(None, [], _now_ms())
     import cell_mode
     owned = cell_mode.read_scope(sub.accounts)
     one = sub.scope[len("model:"):] if sub.scope.startswith("model:") else None
-    return ew.resync(cell, [one] if one is not None and one in owned else sorted(owned))
+    return ew.resync(cell, [one] if one is not None and one in owned else sorted(owned), _now_ms())
 
 
 def _fanout(event: dict) -> int:
@@ -397,6 +400,7 @@ def _fanout(event: dict) -> int:
     if cell := _cell_stamp():
         frame.update(cell)
     frame.t = time.monotonic()
+    frame["__st"] = _now_ms()
     if kind in ed.BROADCAST_TYPES:
         if not ed.is_relay_broadcast(frame):
             return 0
@@ -640,7 +644,7 @@ async def sse_stream(
         if granted_at is not None and ed.ended_since(_ring, granted_at, lambda f: _wants(sub, f)):
             return
         notice = deploy_notice.frame()
-        yield ew.CONNECTED if notice is None else ew.CONNECTED + ew.sse_frame(notice)
+        yield ew.CONNECTED if notice is None else ew.CONNECTED + ew.sse_frame({**notice, "__st": _now_ms()})
         yield beat()
         for e in replay:
             if expired():

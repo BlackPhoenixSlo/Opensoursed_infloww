@@ -1,4 +1,4 @@
-{"schema":1,"scope_sha256":"b1c54821fd2b40d4986672aaf7911a415e820b6a49d2d281aa204d4577277c03","signed":null,
+{"schema":1,"scope_sha256":"efb6b40b59bdda9c060de8fb4147b53bef81e6e989254685e73d5622db5c7edf","signed":null,
 "features":{
  "Agency calls without a front-door route":{"state":"works","why":"Every agency call in the app has a front-door route.","routes":[],"jobs":[],"send_kinds":[],"calls":[]},
  "Public tracking links (/t/...)":{"state":"works","why":"A fan's tap goes through the Control cell to the Creator's Cell, which counts the click. Each link address is unique across the agency. If that Cell is down the fan sees a try-again page.","routes":["GET /fleet/public-keys/held","GET /t/{slug}","POST /fleet/public-keys","POST /fleet/public-keys/release","POST /t/{slug}/verify"],"jobs":["public-link-backfill","tracking-click-classify"],"send_kinds":[]},

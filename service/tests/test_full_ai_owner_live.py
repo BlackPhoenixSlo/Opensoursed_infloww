@@ -375,23 +375,23 @@ async def case_app_before_ppv():
 
 
 async def case_app_reads_clear():
-    async def turn(aid, fan, of, pick):
+    async def turn(aid, fan, of, pick, withheld=0):
         rid = await _creator(aid, listed=False)
         mid = await _fan(aid, fan)
         with pick:
             await _job(aid, fan, mid, rid, of)
         (row,) = await live_rows(aid)
         reply = _reply(row)
-        assert row.status == "sent" and "cut" not in reply and of.calls == len(reply["parts"]), (row.status, reply)
+        assert row.status == "sent" and "cut" not in reply and of.calls == len(reply["parts"]) - withheld, (row.status, reply)
         return row, reply
     of = AppOF()
     row, reply = await turn("fa_ol_app2", 944, of, _sent_as())
-    assert (len(reply["parts"]), of.reads, row.offer_price_cents) == (3, 3, 1500), (reply["parts"], of.reads)
-    assert [kw.get("peek") for kw in of.read_kw] == [True] * 3, of.read_kw
+    assert (len(reply["parts"]), of.reads, row.offer_price_cents) == (3, 4, 1500), (reply["parts"], of.reads)
+    assert [kw.get("peek") for kw in of.read_kw] == [True] * 4, of.read_kw
     assert reply["parts"][-1]["message_id"] and "price" in of.sent[-1], of.sent
     of = AppOF()
     row, reply = await turn("fa_ol_app3", 945, of, _sent_as(lambda p: p[-1:]))
-    assert (len(reply["parts"]), of.reads) == (1, 2), (reply["parts"], of.reads)
+    assert (len(reply["parts"]), of.reads) == (1, 3), (reply["parts"], of.reads)
     of = AppOF()
     row, reply = await turn("fa_ol_app4", 946, of, _sent_as(pick=None))
     assert (len(reply["parts"]), of.reads) == (3, 2), (reply["parts"], of.reads)
@@ -402,10 +402,49 @@ async def case_app_reads_clear():
         row, reply = await turn("fa_ol_app5", 947, of, _sent_as(lambda p: [p[0], p[-1]]))
     async with get_session() as s:
         assert await s.get(Message, ("fa_ol_app5", 947, reply["parts"][0]["message_id"])) is None
-    assert (len(reply["parts"]), of.reads) == (2, 3) and reply["parts"][-1]["message_id"], of.reads
+    assert (len(reply["parts"]), of.reads) == (2, 4) and reply["parts"][-1]["message_id"], of.reads
     of = AppOF(broken=True)
-    row, reply = await turn("fa_ol_app6", 948, of, _sent_as())
-    assert of.reads == 3 and reply["parts"][-1]["message_id"], of.reads
+    row, reply = await turn("fa_ol_app6", 948, of, _sent_as(), withheld=1)
+    assert of.reads == 4 and "message_id" not in reply["parts"][-1], of.reads
+    assert reply["unsent"] == [{"kind": "ppv", "reason": "peek_failed", "index": 2}], reply
+
+
+async def _lone_ppv(aid: str, fan: int, of: AppOF, his: dict | None = None):
+    rid = await _creator(aid, listed=False)
+    mid = await _fan(aid, fan)
+    real = full_ai_look.after_look
+
+    async def after_look(look, why):
+        if his is not None and why is None and look.bubble and "ppv" in look.bubble:
+            of.chat.append(his)
+        return await real(look, why)
+    with _sent_as(lambda p: p[-1:]), _patched(full_ai_live.full_ai_look, "after_look", after_look):
+        await _job(aid, fan, mid, rid, of)
+    (row,) = await live_rows(aid)
+    reply = _reply(row)
+    assert len(reply["parts"]) == 1 and "ppv" in reply["parts"][0], reply["parts"]
+    assert (row.status, of.calls, of.read) == ("no_send", 0, []), (row.status, of.calls, of.read)
+    assert reply["offer_dropped"] == "stood_down" and all(getattr(row, c) is None for c in OFFER_COLS)
+    return row, reply
+
+
+async def case_lone_ppv_gate_peeks_of():
+    aid, fan = "fa_ol_ppv0", 952
+    his = {"id": 7_950_000_000_000 + next(_mid), "createdAt": datetime.utcnow().isoformat() + "+00:00",
+           "text": "wait", "fromUser": {"id": fan}}
+    of = AppOF()
+    row, reply = await _lone_ppv(aid, fan, of, his)
+    assert of.reads == 3 and all(kw.get("peek") is True for kw in of.read_kw), of.read_kw
+    assert reply["stood_down"] == {"check": "overtaken", "reason": "overtaken", "index": 0}, reply
+    async with get_session() as s:
+        assert await s.get(Message, (aid, fan, his["id"])) is not None
+        jobs = (await s.execute(select(ScheduledJob.payload_json).where(
+            ScheduledJob.account_id == aid, ScheduledJob.kind == KIND,
+            ScheduledJob.status == "pending"))).scalars().all()
+    assert [json.loads(p)["anchor"] for p in jobs] == [his["id"]], jobs
+    of = AppOF(broken=True)
+    row, reply = await _lone_ppv("fa_ol_ppv1", 953, of)
+    assert reply["unsent"] == [{"kind": "ppv", "reason": "peek_failed", "index": 0}], reply
 
 
 async def case_welcome_handoff():
