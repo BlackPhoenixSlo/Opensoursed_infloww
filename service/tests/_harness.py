@@ -32,6 +32,7 @@ os.environ["CHATTERLY_TEST_MODE"] = "1"
 # run() gives every case its own event loop, so no DB connection may persist across cases.
 os.environ["CHATTERLY_DB_NULLPOOL"] = "1"
 os.environ.pop("INFLOWW_PROXIES", None)
+os.environ.pop("PROXY_HOLDS_DIR", None)
 os.environ.setdefault("SESSION_SECRET", "test-session-secret-not-for-prod")
 os.environ.setdefault("CHATTER_SESSION_SECRET", "test-chatter-secret-not-for-prod")
 os.environ.setdefault("ADMIN_PASSWORD", "test-admin-password")

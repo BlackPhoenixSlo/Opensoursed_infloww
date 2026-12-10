@@ -3,7 +3,7 @@ import { act, cleanup, renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 
-vi.mock("@/lib/relay", () => ({ relay: { get: vi.fn() } }));
+vi.mock("@/lib/relay", () => ({ relay: { get: vi.fn() }, prefetchScreenBundle: vi.fn() }));
 vi.mock("@/lib/events", () => ({
   eventBus: { isConnected: () => false, onStateChange: () => () => {} },
 }));
@@ -16,10 +16,15 @@ vi.mock("@/lib/perfLog", () => ({
   perfPaintOnce: () => {},
 }));
 
+import { useChatMessages } from "@/hooks/useChatMessages";
 import { PREFETCH_QUIET_MS, useUnreadMessagesPrefetch } from "@/hooks/useUnreadMessagesPrefetch";
 import { USER_INPUT_EVENTS } from "@/lib/idle";
-import { relay, type OFChatItem } from "@/lib/relay";
+import { prefetchScreenBundle, relay, type OFChatItem } from "@/lib/relay";
 const relayGet = relay.get as unknown as Mock;
+const bundleGet = prefetchScreenBundle as unknown as Mock;
+let preloaded: string[] = [];
+const thumbFans = () => preloaded.map((u) => new URLSearchParams(u.split("?")[1]).get("u")?.match(/thumb-(\d+)/)?.[1]).map(Number);
+const withThumb = (fanId: number) => ({ list: [{ id: fanId * 100, media: [{ type: "photo", files: { thumb: { url: `https://cdn.test/thumb-${fanId}.jpg` } } }] }], hasMore: false });
 
 function unread(id: number, { aid = "acct-a", lastId = id * 100 } = {}): OFChatItem {
   return {
@@ -75,6 +80,10 @@ beforeEach(() => {
   client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
   serveMessages = async () => ({ list: [], hasMore: false });
   relayGet.mockReset();
+  bundleGet.mockReset();
+  bundleGet.mockResolvedValue(null);
+  preloaded = [];
+  vi.stubGlobal("Image", class { set src(u: string) { preloaded.push(u); } });
   relayGet.mockImplementation(async (path: string, _ctx: unknown, signal?: AbortSignal) =>
     (isSeed(path) ? { messages: [], limit: 30, next_before_id: null } : serveMessages(path, signal)));
   idleRequests = 0;
@@ -261,31 +270,88 @@ describe("useUnreadMessagesPrefetch: the idle tiers", () => {
     await until("tier 2", () => messageCalls().length === 5);
   });
 
-  it("input aborts an idle tier's in-flight warm and stops the tier; the aborted chat is never warmed again for that message", async () => {
-    holdRead(4);
-    const { h, signal: first } = await toFan4Warm();
-    expect(first.aborted).toBe(false);
+  it("input mid-warm lets the in-flight read land in cache; the next warm waits for the next quiet window", async () => {
+    const fan4 = holdRead(4);
+    const { signal: first } = await toFan4Warm();
 
     userInput("keydown");
     await settle();
-    expect(first.aborted).toBe(true);
-    expect(client.getQueryState(["messages", "acct-a", 4])?.fetchStatus).toBe("idle");
+    expect(first.aborted).toBe(false);
+    expect(client.getQueryState(["messages", "acct-a", 4])?.fetchStatus).toBe("fetching");
+    await act(async () => { fan4.land(); });
+    await settle();
+    expect(client.getQueryData(["messages", "acct-a", 4])).toEqual([]);
     await settle(PREFETCH_QUIET_MS - 500);
     expect(warmedFans()).toEqual([1, 2, 3, 4]);
 
     await settle(1_000);
-    await until("tier 2 again", () => messageCalls().length === 5);
-    for (let i = 0; i < 3; i++) {
-      await settle(PREFETCH_QUIET_MS + 100);
-      userInput("keydown");
-    }
+    await until("fan 5 after the next quiet window", () => messageCalls().length === 5);
     await settle(10 * PREFETCH_QUIET_MS);
     expect(warmedFans()).toEqual([1, 2, 3, 4, 5]);
+  });
 
-    h.rerender({ rows: [...unreads(1, 2, 3), unread(4, { lastId: 401 }), unread(5)], ready: true });
+  it("an idle-tier warm preloads its thread's thumbs once its read lands, the first tier never; no extra OF read, no bundle request", async () => {
+    let land4 = () => {};
+    serveMessages = (path) => {
+      const fan = Number(path.split("/")[5]);
+      return fan === 4 ? new Promise((r) => { land4 = () => r(withThumb(4)); }) : Promise.resolve(withThumb(fan));
+    };
+    await toFan4Warm();
+    expect(preloaded).toEqual([]);
+
+    await act(async () => { land4(); });
+    await until("fan 5", () => messageCalls().length === 5);
+    await settle(10 * PREFETCH_QUIET_MS);
+    expect(thumbFans()).toEqual([4, 5]);
+    expect(preloaded[0]).toBe("/img?u=https%3A%2F%2Fcdn.test%2Fthumb-4.jpg&account_id=acct-a");
+    expect(warmedFans()).toEqual([1, 2, 3, 4, 5]);
+    expect(bundleGet).not.toHaveBeenCalled();
+  });
+
+  it("a warm whose chat a view joined before its read landed preloads no thumbs for it", async () => {
+    let land4 = () => {};
+    serveMessages = (path) => {
+      const fan = Number(path.split("/")[5]);
+      return fan === 4 ? new Promise((r) => { land4 = () => r(withThumb(4)); }) : Promise.resolve(withThumb(fan));
+    };
+    await toFan4Warm();
+    renderHook(() => useQuery({ queryKey: ["messages", "acct-a", 4], queryFn: () => [] }), { wrapper });
+    await settle();
+
+    await act(async () => { land4(); });
+    await until("fan 5", () => messageCalls().length === 5);
+    await settle(10 * PREFETCH_QUIET_MS);
+    expect(thumbFans()).toEqual([5]);
+  });
+
+  it("opening a chat mid-warm moves its read to the user lane as a plain (marks-read) head read, even over a cached older thread", async () => {
+    client.setQueryData(["messages", "acct-a", 4], [{ id: 1, text: "old", createdAt: "2026-08-25T09:00:00Z" }], { updatedAt: Date.now() - 60_000 });
+    holdRead(4);
+    const { signal: warm } = await toFan4Warm();
+    userInput("pointerdown");
+    await settle();
+    expect(warm.aborted).toBe(false);
+
+    serveMessages = async (path) => {
+      if (path.includes("/chats/4/")) throw new Error("upstream 502");
+      return withThumb(Number(path.split("/")[5]));
+    };
+    const open = renderHook(() => useChatMessages({ accountId: "acct-a", fanId: 4 }), { wrapper });
+    await until("the open's own read", () => messageCalls().length === 5);
+    expect(warmedFans()).toEqual([1, 2, 3, 4, 4]);
+    expect(warm.aborted).toBe(true);
+    const userRead = ofCalls()[4];
+    expect(userRead[0]).toBe("/api/of/v2/chats/4/messages?limit=30&order=desc");
+    expect(userRead[1]).toEqual({ accountId: "acct-a", priority: undefined });
+    await until("the open's read fails", () => open.result.current.isError);
+    open.unmount();
+    await settle();
+
     await settle(PREFETCH_QUIET_MS + 100);
-    await until("fan 4 again, for its new message", () => messageCalls().length === 6);
-    expect(warmedFans()[5]).toBe(4);
+    await until("fan 5 after the next quiet window", () => warmedFans().includes(5));
+    await settle(10 * PREFETCH_QUIET_MS);
+    expect(warmedFans()).toEqual([1, 2, 3, 4, 4, 5]);
+    expect(thumbFans()).toEqual([5]);
   });
 
   it("an idle tier leaves a thread that is open and fetching alone, and input does not cancel it", async () => {
@@ -307,13 +373,13 @@ describe("useUnreadMessagesPrefetch: the idle tiers", () => {
     await until("the open thread's read lands", () => open.result.current.data?.length === 1);
   });
 
-  it("input does not cancel a warm a view has since joined by opening the thread", async () => {
+  it("unmounting does not cancel a warm a view has joined by opening the thread", async () => {
     holdRead(4);
-    const { signal: warm } = await toFan4Warm();
+    const { h, signal: warm } = await toFan4Warm();
 
     renderHook(() => useQuery({ queryKey: ["messages", "acct-a", 4], queryFn: () => [] }), { wrapper });
     await settle();
-    userInput("keydown");
+    h.unmount();
     await settle();
     expect(warm.aborted).toBe(false);
     expect(client.getQueryState(["messages", "acct-a", 4])?.fetchStatus).toBe("fetching");

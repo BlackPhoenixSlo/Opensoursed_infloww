@@ -623,7 +623,10 @@ export function mirrorItemsKey(accountId: string | null) {
 
 /** The one key, pager and fetcher for a mirror listing view: useMirrorItems'
  *  and a background Vault warm both take them from here. */
-export function mirrorItemsQuery(opts: Omit<MirrorItemsOpts, "enabled">) {
+export function mirrorItemsQuery(
+  opts: Omit<MirrorItemsOpts, "enabled">,
+  { priority }: { priority?: "background" } = {},
+) {
   const {
     accountId, type = "all", query = "", sort = "newest",
     internalFolderId = null, ofFolderId = null, tags = NO_TAGS,
@@ -644,7 +647,7 @@ export function mirrorItemsQuery(opts: Omit<MirrorItemsOpts, "enabled">) {
       if (internalFolderId != null) p.set("internal_folder_id", String(internalFolderId));
       if (ofFolderId != null) p.set("of_folder_id", String(ofFolderId));
       for (const t of tags) p.append("tags", t);
-      return relay.get<MirrorResp>(`/admin/vault-ai/items?${p.toString()}`);
+      return relay.get<MirrorResp>(`/admin/vault-ai/items?${p.toString()}`, priority ? { priority } : undefined);
     },
     staleTime: 30_000,
   });

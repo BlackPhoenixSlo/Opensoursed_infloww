@@ -1234,6 +1234,7 @@ async def _vault_after_proxy_switch(account_id: str) -> None:
 
 
 proxy_registry.on_switch(_on_proxy_switched)
+proxy_registry.on_switch(proxy_health.write_holds)
 
 
 async def _proxy_external_loop() -> None:

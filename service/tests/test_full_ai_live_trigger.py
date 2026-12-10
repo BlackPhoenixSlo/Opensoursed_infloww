@@ -24,7 +24,7 @@ import webhook_dispatch as wd  # noqa: E402
 from automation_executor import run_once  # noqa: E402
 from automations import full_ai_config, full_ai_live, full_ai_test  # noqa: E402
 from db.engine import get_session  # noqa: E402
-from db.models import AccountAiConfig, AutomationRule, ScheduledJob  # noqa: E402
+from db.models import AccountAiConfig, AutomationRule, Message, ScheduledJob  # noqa: E402
 
 CFG = full_ai_config.DEFAULTS
 PROBE = "FAI_TRIGGER_PROBE"
@@ -56,10 +56,15 @@ async def _jobs(aid: str) -> list[ScheduledJob]:
 
 
 async def _time_passes(aid: str) -> None:
+    now = datetime.utcnow()
     async with get_session() as s:
-        await s.execute(update(ScheduledJob).where(
-            ScheduledJob.account_id == aid, ScheduledJob.status == "pending")
-            .values(run_at=datetime.utcnow() - timedelta(seconds=1)))
+        jobs = list((await s.execute(select(ScheduledJob).where(
+            ScheduledJob.account_id == aid, ScheduledJob.status == "pending"))).scalars())
+        back = max([j.run_at - now for j in jobs] + [timedelta(0)]) + timedelta(seconds=1)
+        for j in jobs:
+            j.run_at = now - timedelta(seconds=1)
+        for m in (await s.execute(select(Message).where(Message.account_id == aid))).scalars():
+            m.created_at -= back
 
 
 def _slow_mid(start: int, at_least_s: float = 30.0) -> int:

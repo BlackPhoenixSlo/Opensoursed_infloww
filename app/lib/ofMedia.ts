@@ -1,4 +1,5 @@
-import type { OFMedia, OFMediaFiles } from "@/lib/relay";
+import { proxyImage } from "@/lib/mediaUrl";
+import type { OFMedia, OFMediaFiles, OFMessage } from "@/lib/relay";
 
 // OF stores a gif as an mp4, so a gif's `full` is a video whatever its `type` says.
 const NON_IMAGE_EXTS = [
@@ -28,6 +29,22 @@ export function stillUrl(media: OFMedia | null | undefined): string | null {
   }
   const loose = media.url;
   return loose && !isNonImageUrl(loose) ? loose : null;
+}
+
+export function thumbUrl(m: OFMedia): string | null {
+  return m.type === "video" ? stillUrl(m) : m.files?.thumb?.url || m.files?.source?.url || m.url || null;
+}
+
+export function newestThumbs(msgs: OFMessage[], accountId: string, n: number): string[] {
+  const urls: string[] = [];
+  for (let i = msgs.length - 1; i >= 0 && urls.length < n; i--) {
+    for (const m of msgs[i].media ?? []) {
+      const u = proxyImage(thumbUrl(m), accountId);
+      if (u) urls.push(u);
+      if (urls.length >= n) break;
+    }
+  }
+  return urls;
 }
 
 export function giphyUrl(giphyId: string): string {

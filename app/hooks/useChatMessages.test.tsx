@@ -564,25 +564,28 @@ describe("prefetchChatMessages", () => {
     expect(relayGet).toHaveBeenCalledTimes(1);
   });
 
-  it("lets the prefetch finish when the opened chat has a read thread already", async () => {
+  it("opening a chat with a read thread already mid-prefetch still moves the read to the user lane", async () => {
     relayGet.mockResolvedValueOnce(resp([msg(1)], false));
     await prefetchChatMessages(client, ACCT, FAN);
-    let release!: () => void;
     const signals: (AbortSignal | undefined)[] = [];
-    relayGet.mockImplementation((_path: string, _ctx: unknown, signal?: AbortSignal) => {
+    relayGet.mockImplementation((_path: string, ctx: { priority?: string }, signal?: AbortSignal) => {
       signals.push(signal);
-      return new Promise((r) => { release = () => r(resp([msg(2), msg(1)], false)); });
+      if (ctx.priority === "background") return heldUntilAborted(signal);
+      return Promise.resolve(resp([msg(2), msg(1)], false));
     });
     relayGet.mockClear();
     void prefetchChatMessages(client, ACCT, FAN, { staleTime: 0 });
     await waitFor(() => expect(relayGet).toHaveBeenCalledTimes(1));
 
     renderHook(() => useChatMessages({ accountId: ACCT, fanId: FAN }), { wrapper });
-    release();
 
     await waitFor(() => expect(ids(client.getQueryData(KEY))).toEqual(["1", "2"]));
-    expect(relayGet).toHaveBeenCalledTimes(1);
-    expect(signals[0]?.aborted).toBe(false);
+    expect(relayGet.mock.calls.map((c) => c[1])).toEqual([
+      { accountId: ACCT, priority: "background" },
+      { accountId: ACCT },
+    ]);
+    expect(relayGet.mock.calls[1][0]).toBe(`/api/of/v2/chats/${FAN}/messages?limit=30&order=desc`);
+    expect(signals[0]?.aborted).toBe(true);
   });
 
   it("a 60 s prefetch window keeps a 30 s-old thread fresh for both the prefetch and the mount", async () => {

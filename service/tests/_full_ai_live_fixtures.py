@@ -50,10 +50,10 @@ class World:
 
 @contextlib.contextmanager
 def world(of: LiveOF | None = None, *, line: str = LINE3, jev=(QUIET, 1.0),
-          slot_lost: Callable[[int], bool] | None = None):
+          slot_lost: Callable[[int], bool] | None = None, settle: bool = False):
     of = of or LiveOF()
     real_turn, real_release = dm_rate.turn, dm_rate.release
-    with _helpers_world(of, jev, writers=dict.fromkeys(HOSTS, line)) as (_of, jevs, _info, fw):
+    with _helpers_world(of, jev, writers=dict.fromkeys(HOSTS, line), settle=settle) as (_of, jevs, _info, fw):
         w = World(of, jevs, fw)
 
         async def turn(account_id, **kw):

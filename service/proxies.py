@@ -595,6 +595,12 @@ def pool_entries(reg: Registry | None = None) -> list[dict[str, Any]]:
     return [p for p in (data or {}).get("proxies", []) if is_pool(p)]
 
 
+def label_identity(p: dict[str, Any]) -> str | None:
+    if not p.get("host"):
+        return None
+    return f"{p.get('scheme') or 'http'}://{p.get('username') or ''}@{p['host']}:{p.get('port')}"
+
+
 def parse_pool(text: str | None) -> tuple[list[dict[str, Any]], list[str]]:
     entries: list[dict[str, Any]] = []
     errors: list[str] = []
@@ -614,8 +620,7 @@ def parse_pool(text: str | None) -> tuple[list[dict[str, Any]], list[str]]:
         except ValueError as exc:
             errors.append(f"{redact_line(line)}: {exc}")
             continue
-        key = f"{e['scheme']}://{e.get('username') or ''}@{e['host']}:{e['port']}"
-        e["label"] = POOL_LABEL_PREFIX + hashlib.sha256(key.encode()).hexdigest()[:8]
+        e["label"] = POOL_LABEL_PREFIX + hashlib.sha256(label_identity(e).encode()).hexdigest()[:8]
         e["tier"] = tier
         if any(x["label"] == e["label"] for x in entries):
             continue

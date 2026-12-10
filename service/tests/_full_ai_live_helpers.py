@@ -31,7 +31,7 @@ def extract_says(**vals) -> str:
 
 @contextlib.contextmanager
 def world(fake=None, jev=None, info: FakeInfoJev | None = None, writers: dict | None = None,
-          heat=None, price=None):
+          heat=None, price=None, settle: bool = False):
     from automations import _heat_jev, _price_jev
     fake = fake or FakeOF()
     jevs = jev if isinstance(jev, FakeJev) else FakeJev(*([jev or (QUIET, 1.0)] * 6))
@@ -42,7 +42,14 @@ def world(fake=None, jev=None, info: FakeInfoJev | None = None, writers: dict | 
     async def unpaced(account_id, fn, **kw):
         return await real_paced(account_id, fn, **{**kw, "min_gap_s": 0.0, "pause_s": 0.0})
 
+    real_settle = full_ai_live._settle_until
+
+    def settled(turn):
+        return None
+
     ax._make_client, ax.of_write_paced = (lambda account_id: fake), unpaced
+    if not settle:
+        full_ai_live._settle_until = settled
     real_price = _price_jev._client
     try:
         with fw.on(), _fake_jev(jevs, info):
@@ -53,6 +60,7 @@ def world(fake=None, jev=None, info: FakeInfoJev | None = None, writers: dict | 
             yield fake, jevs, info, fw
     finally:
         ax._make_client, ax.of_write_paced = real_make, real_paced
+        full_ai_live._settle_until = real_settle
         _price_jev._client = real_price
 
 

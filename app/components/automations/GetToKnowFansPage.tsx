@@ -204,7 +204,7 @@ function RuleSettings({ accountId, rule, meta, welcomeFrom }: {
           edit={verdict.edit} />
       </FormBlock>
 
-      {tuningProps && (
+      {tuningProps ? (
         <>
           <ImportantSettings {...tuningProps} fromAutomation={welcomeFrom} />
           <MoreSettings>
@@ -216,11 +216,12 @@ function RuleSettings({ accountId, rule, meta, welcomeFrom }: {
             <RatePicBlock {...tuningProps} />
             <BotOpenerBlock {...tuningProps} />
             <RatedBotLinesBlock {...tuningProps} />
+            <HumanStyleBlock style={style} />
           </MoreSettings>
         </>
+      ) : (
+        <HumanStyleBlock style={style} />
       )}
-
-      <HumanStyleBlock style={style} />
 
       <SaveRow save={verdict} onSave={save} disabled={!!invalid} warn={invalid} />
 

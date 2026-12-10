@@ -19,11 +19,11 @@ his read badge and queues his job, whose `load` takes the DMs that landed mid-bu
   live_rule(account_id)              id of the enabled full_ai_chat rule in Mode live, else None
   due(config, dm)                    when the reply to `dm` may go: its time + the drawn reply speed
   enqueue(account, fan, mid, rule)   the Fan's job at `due` (hook + sweep); False = one is pending
-  load(account_id, fan_id, client)   TurnFacts | None (no unanswered Turn, or its row exists)
+  load(account_id, fan_id, client)   TurnFacts | _Settle (still typing) | None (no unanswered Turn, or its row exists)
   reap(account_id, mine)             `sending` rows -> `unconfirmed`, the Creator's full_ai_chat leases dropped,
                                      but a Fan whose job runs in this process (`_running`, not `mine`)
   run(account_id, payload, *, run_id)   reap -> off switch -> cooldown -> scrape wait -> lease -> load -> pre-look -> run_turn
-                                     -> cooldown 10 s + release; busy -> the same payload at +20 s,
+                                     -> cooldown 10 s + release; still typing -> same payload, no try; busy -> +20 s,
                                      3 runs at most (ticket 67); his one-Fan scrape still queued
                                      (`_scrape_pending`) -> the same payload at +20 s, no try spent
                                      (bounded by SCRAPE_WAIT_S); no anchor (the interval job) -> sweep;
@@ -66,7 +66,7 @@ from automations import (
     full_ai_ppv, full_ai_rerate, full_ai_sell, full_ai_settle, full_ai_test, full_ai_turn, pic_rating,
 )
 from automations import _router_jev as router
-from automations import full_ai_offer_details
+from automations import _turn_watch, full_ai_offer_details
 from automations._inbound import TURN_NEUTRAL_KINDS
 from automations.full_ai_decide import SALT_VER, arm_of
 from automations.full_ai_look import Look
@@ -193,6 +193,13 @@ async def _scrape_pending(account_id: str, fan_id: int) -> bool:
     return False
 
 
+def _settle_until(turn: list[Message]) -> datetime | None:
+    ev = _turn_watch.Events(datetime.utcnow(), len(turn), turn[0].created_at, turn[-1].created_at,
+                            fan_money=False, fan_words=False, operator=False, turn_unsent=False, ours_unsent=False)
+    verdict = _turn_watch.decide("settle", ev, _turn_watch.FULL_AI, 0)
+    return ev.now + timedelta(seconds=verdict.s) if isinstance(verdict, _turn_watch.Wait) else None
+
+
 async def _busy(account_id: str, payload: dict) -> dict:
     tries = int(payload.get("tries") or 0) + 1
     if tries >= BUSY_RUNS:
@@ -211,7 +218,13 @@ def _substantive_out():
                Message.automation_kind.not_in(TURN_NEUTRAL_KINDS | {WELCOME}))
 
 
-async def load(account_id: str, fan_id: int, client) -> full_ai_turn.TurnFacts | _Flagged | None:
+@dataclass(frozen=True)
+class _Settle:
+    until: datetime
+
+
+async def load(account_id: str, fan_id: int, client, *,
+               settle: bool = False) -> full_ai_turn.TurnFacts | _Flagged | _Settle | None:
     aid, fan = str(account_id), int(fan_id)
     cfg = await full_ai_turn.stored_config(aid)
     side = cfg["checkpoint"]
@@ -237,6 +250,8 @@ async def load(account_id: str, fan_id: int, client) -> full_ai_turn.TurnFacts |
                 AiDecision.account_id == aid, AiDecision.fan_id == fan, AiDecision.mode == MODE,
                 AiDecision.trigger_key == str(anchor.message_id)))).first() is not None:
             return None
+        if settle and (until := _settle_until(turn)) is not None:
+            return _Settle(until)
         rows = list((await s.execute(select(AiDecision).where(
             AiDecision.account_id == aid, AiDecision.fan_id == fan, AiDecision.mode == MODE)
             .order_by(AiDecision.id))).scalars())
@@ -905,7 +920,10 @@ async def _run(account_id: str, payload: dict) -> dict:
     try:
         client = await asyncio.to_thread(ax._make_client, aid)
         await full_ai_settle.settle_pull(aid, fan)      # 05: purchases settle before the folds read
-        facts = await load(aid, fan, client)
+        facts = await load(aid, fan, client, settle=True)
+        if isinstance(facts, _Settle):
+            await _queue(aid, payload, facts.until)
+            return {"skipped": "settle"}
         if isinstance(facts, _Flagged):
             await _record_flag(aid, fan, facts.anchor)
             return {"skipped": "rerate_flagged"}

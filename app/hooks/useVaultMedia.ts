@@ -300,16 +300,18 @@ export function vaultMediaQuery(
     queryFn: async ({ pageParam, signal }) => {
       const params = vaultMediaParams(opts, (pageParam as number) ?? 0);
       const offset = (pageParam as number) ?? 0;
+      const get = () => relay.get<VaultMediaResp>(
+        `/api/of/v2/vault/media?${params.toString()}`,
+        { accountId: accountId ?? undefined, priority },
+        signal,
+      );
+      if (priority === "background") return get();
       const opId = perfOpId("vault.media");
       perfLog(opId, "vault.media", "requested", {
         accountId, type, hasList: listId != null, offset, phase: offset === 0 ? "initial" : "page",
       });
       try {
-        const r = await relay.get<VaultMediaResp>(
-          `/api/of/v2/vault/media?${params.toString()}`,
-          { accountId: accountId ?? undefined, priority },
-          signal,
-        );
+        const r = await get();
         perfDelivered(opId, "vault.media", {
           count: (r.list ?? []).length, hasMore: !!r.hasMore, offset,
         });
@@ -337,10 +339,10 @@ export function useVaultMedia(opts: UseVaultMediaOpts) {
   });
 
   useEffect(() => {
-    if (q.data?.pages.length === 1 && q.hasNextPage && !q.isFetchingNextPage) {
+    if (enabled && q.data?.pages.length === 1 && q.hasNextPage && !q.isFetchingNextPage) {
       q.fetchNextPage();
     }
-  }, [q.data?.pages.length, q.hasNextPage, q.isFetchingNextPage, q]);
+  }, [enabled, q.data?.pages.length, q.hasNextPage, q.isFetchingNextPage, q]);
 
   const items: VaultMedia[] = (q.data?.pages ?? []).flatMap((p) => p.list ?? []);
   return {

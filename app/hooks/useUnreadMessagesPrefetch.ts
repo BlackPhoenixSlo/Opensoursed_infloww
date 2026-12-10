@@ -7,7 +7,9 @@ import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { excludedFromBadges, isUnreadChat } from "@/lib/chatUnread";
 import type { FanId } from "@/lib/fanId";
 import { onIdle, onUserInput, USER_INPUT_EVENTS } from "@/lib/idle";
+import { newestThumbs } from "@/lib/ofMedia";
 import type { OFChatItem, OFMessage } from "@/lib/relay";
+import { preloadImages } from "./useAccountVaultWarm";
 import { prefetchChatMessages } from "./useChatMessages";
 import { seedQueryOptions } from "./useChatMessagesLocal";
 
@@ -100,6 +102,7 @@ export function useUnreadMessagesPrefetch(
   useEffect(() => {
     if (!hasIdleTiers) return;
     let live = true;
+    let inFlight: Warm | null = null;
     let pass = new AbortController();
     const interrupt = () => pass.abort();
     const unlisten = onUserInput(interrupt, INTERRUPTS);
@@ -109,12 +112,10 @@ export function useUnreadMessagesPrefetch(
       if (signal.aborted || !latest.current.ready) return;
       if (!latest.current.idleTiers.some((ws) => ws.some((x) => x.key === w.key))) return;
       if (!claim(qc, tried.current, w) || threadBusy(qc, w)) return;
-      const cancel = () => {
-        if (observers(qc, w) === 0) void qc.cancelQueries({ queryKey: threadKey(w), exact: true });
-      };
-      signal.addEventListener("abort", cancel);
+      inFlight = w;
       await prefetchChatMessages(qc, w.aid, w.fid);
-      signal.removeEventListener("abort", cancel);
+      inFlight = null;
+      if (live && observers(qc, w) === 0) preloadImages(newestThumbs(qc.getQueryData<OFMessage[]>(threadKey(w)) ?? [], w.aid, 6));
     };
 
     void (async () => {
@@ -135,6 +136,7 @@ export function useUnreadMessagesPrefetch(
     return () => {
       live = false;
       pass.abort();
+      if (inFlight && observers(qc, inFlight) === 0) void qc.cancelQueries({ queryKey: threadKey(inFlight), exact: true });
       unlisten();
       document.removeEventListener("visibilitychange", interrupt);
     };

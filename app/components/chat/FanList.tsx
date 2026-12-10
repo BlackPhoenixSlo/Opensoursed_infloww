@@ -24,7 +24,7 @@ import { prefetchChatMessages } from "@/hooks/useChatMessages";
 import { seedQueryOptions } from "@/hooks/useChatMessagesLocal";
 import { prefetchChatScreen } from "@/hooks/useChatScreen";
 import { usePrincipalId } from "@/hooks/useEmployeeKey";
-import { fetchAllVaultLists } from "@/hooks/useVaultMedia";
+import { useAccountVaultWarm } from "@/hooks/useAccountVaultWarm";
 import { ofUserNameKey, useOFUserNameMap, type OFUserName } from "@/hooks/useOFUser";
 import { useRecentChatsLocal } from "@/hooks/useRecentChatsLocal";
 import { cellMode } from "@/lib/cellFlag";
@@ -56,7 +56,7 @@ import { cn } from "@/lib/utils";
 import { splitInboxKey } from "@/lib/splitInbox";
 import { badgeUnreadView, chatAccountOf, chatRowKey, UNREAD_VIEW_MAX_AGE_MS, type UnreadView } from "@/lib/chatsCache";
 import { relayNow } from "@/lib/ageClock";
-import { describeLoadError, isDeepRefused, isRateLimited, relay, setRelayFocus, type OFChatItem } from "@/lib/relay";
+import { describeLoadError, isDeepRefused, isRateLimited, setRelayFocus, type OFChatItem } from "@/lib/relay";
 import { INTENT_EVENTS, scrollGesture, type IntentEvent, type ListCaller } from "@/hooks/chatListLoadMore";
 import { proxyImage } from "@/lib/mediaUrl";
 import { type FanId, lastMessageFromFan } from "@/lib/fanId";
@@ -224,33 +224,7 @@ export function FanList({
     void qc.prefetchQuery(seedQueryOptions(aid, fid));
     void prefetchChatMessages(qc, aid, fid, { yieldOnOpen: false, staleTime: warmWindowMs });
   }, [qc, warmWindowMs]);
-  // Vault prefetch on hover. TanStack treats prefetchQuery as a no-op
-  // when the query is still fresh (staleTime), so this is cheap to fire
-  // on every hover — if the inbox-wide warmer already populated this
-  // account's caches we just hit the in-memory hit and bail. When the
-  // user hovers a row faster than the warmer reaches that account, this
-  // covers the gap. Tagged background-priority so a concurrent vault
-  // open still jumps the lane. Keys mirror useVaultLists/useVaultMedia.
-  const prefetchVault = useCallback((aid: string) => {
-    if (!aid) return;
-    qc.prefetchQuery({
-      queryKey: ["vault-lists", aid],
-      // Shared paginating fetcher — a bare limit=50 fetch here would poison
-      // the picker's cache with a truncated folder list (see fetchAllVaultLists).
-      queryFn: () => fetchAllVaultLists({ accountId: aid, priority: "background" }),
-      staleTime: 5 * 60 * 1000,
-    }).catch(() => {});
-    qc.prefetchInfiniteQuery({
-      queryKey: ["vault-media", aid, "all", null],
-      initialPageParam: 0,
-      queryFn: () =>
-        relay.get(
-          "/api/of/v2/vault/media?limit=24&offset=0&type=all",
-          { accountId: aid, priority: "background" },
-        ),
-      staleTime: 60_000,
-    }).catch(() => {});
-  }, [qc]);
+  const prefetchVault = useAccountVaultWarm();
   const prefetchRowNow = useCallback((aid: string, fid: FanId) => {
     prefetchMessages(aid, fid);
     prefetchVault(aid);

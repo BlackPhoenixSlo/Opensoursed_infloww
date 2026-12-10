@@ -919,6 +919,7 @@
  "$FCM_SERVICE_ACCOUNT_FILE":{"scope":"cell_local","moves":false,"secret":true,"why":"FCM service-account key; one per Relay, every sending Cell needs it","hint":{"sources":["env:FCM_SERVICE_ACCOUNT_FILE"]}},
  "$IMG_CACHE_DIR/":{"scope":"cache","moves":false,"secret":false,"why":"image cache","hint":{"sources":["env:IMG_CACHE_DIR"]}},
  "$OF_API_LOG_PATH":{"scope":"cell_local","moves":false,"secret":false,"why":"OF API log","hint":{"sources":["env:OF_API_LOG_PATH"]}},
+ "$PROXY_HOLDS_DIR/":{"scope":"cell_local","moves":false,"secret":false,"why":"Box-shared: this Relay writes its own holds file and reads the other Cells' (hashed keys only)","hint":{"sources":["env:PROXY_HOLDS_DIR"]}},
  "$STORYBOARD_DIR/":{"scope":"cache","moves":false,"secret":false,"why":"storyboard cache","hint":{"sources":["env:STORYBOARD_DIR"]}},
  "$VAPID_KEY_FILE":{"scope":"cell_local","moves":false,"secret":true,"why":"Web Push key; one per Relay, never rotates","hint":{"sources":["env:VAPID_KEY_FILE"]}},
  "$VAULT_IMAGE_DIR/":{"scope":"cache","moves":false,"secret":false,"why":"vault images","hint":{"sources":["env:VAULT_IMAGE_DIR"]}},

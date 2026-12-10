@@ -8,7 +8,7 @@ import type { OFMedia, OFMessage } from "@/lib/relay";
 import { proxyImage } from "@/lib/mediaUrl";
 import { sameUserId, type FanId } from "@/lib/fanId";
 import { cn } from "@/lib/utils";
-import { stillUrl } from "@/lib/ofMedia";
+import { thumbUrl } from "@/lib/ofMedia";
 import { blurImageClass, useBlurMode } from "@/hooks/useBlurMode";
 import { useCompactMedia } from "@/hooks/useCompactMedia";
 import { useFanVaultHistory } from "@/hooks/useFanVaultHistory";
@@ -60,9 +60,7 @@ export function MediaStrip({ msg, locked, accountId, fanId, isOutgoing, eagerMed
       <div className="flex flex-wrap gap-1.5">
         {visible.map(([m, i]) => {
           const isVideo = isVideoMedia(m);
-          const rawThumb = isVideo
-            ? stillUrl(m)
-            : m.files?.thumb?.url || m.files?.source?.url || m.url || null;
+          const rawThumb = thumbUrl(m);
           const thumb = proxyImage(rawThumb, accountId);
           const clip = isVideo ? clipUrl(m) : null;
           const fullRaw = clip || m.files?.source?.url || rawThumb;

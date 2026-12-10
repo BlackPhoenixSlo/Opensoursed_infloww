@@ -13,6 +13,7 @@ from typing import Any, Callable, Mapping
 import account_health
 import proxies
 import proxy_health_decide as ph
+import proxy_holds
 import proxy_probe
 import speed_probe
 
@@ -51,6 +52,7 @@ def _spawn_thread(fn: Callable[[], None], name: str) -> None:
 
 _spawn: Callable[[Callable[[], None], str], None] = _spawn_thread
 _sleep: Callable[[float], None] = time.sleep
+_monotonic: Callable[[], float] = time.monotonic
 
 
 def _now() -> float:
@@ -656,8 +658,9 @@ def _marks_live() -> bool:
 
 
 def excluded_labels(overlay: Mapping[str, str | None] | None = None, *, strict: bool = False) -> frozenset[str]:
+    held = proxy_holds.foreign_labels()
     if not _marks_live():
-        return frozenset()
+        return held
     marks = proxies.quality_marks()
     for label, kind in (overlay or {}).items():
         if kind == "clean":
@@ -665,7 +668,7 @@ def excluded_labels(overlay: Mapping[str, str | None] | None = None, *, strict: 
         elif kind in proxies.QUALITY_KINDS:
             marks[label] = kind
     kinds = proxies.QUALITY_KINDS if strict else ("dead",)
-    return frozenset(label for label, kind in marks.items() if kind in kinds)
+    return held | {label for label, kind in marks.items() if kind in kinds}
 
 
 def avoid_labels() -> frozenset[str]:
@@ -827,21 +830,62 @@ def speed_pass() -> dict[str, Any] | None:
     return out
 
 
+_holds_lock = threading.Lock()
+
+
+def write_holds(_switched: list[str] | None = None) -> None:
+    if proxy_holds.holds_dir() is None:
+        return
+    with _holds_lock:
+        proxy_holds.write(proxies.load())
+
+
+HOLDS_TICK_S = 600.0
+
+
+async def _publish_holds() -> None:
+    try:
+        await asyncio.to_thread(write_holds)
+    except Exception:
+        log.warning("proxy holds write failed", exc_info=True)
+
+
+async def _rebalance_pass(since: float) -> float:
+    start = _now()
+    try:
+        await asyncio.to_thread(rebalance, since)
+        await asyncio.to_thread(speed_pass)
+    except Exception:
+        log.warning("proxy rebalance pass failed", exc_info=True)
+    return start
+
+
 async def rebalance_loop() -> None:
     period = rebalance_interval_s()
-    if not period:
+    holds = proxy_holds.holds_dir() is not None
+    if not period and not holds:
         return
-    log.info("proxy rebalance every %.0fs", period)
+    if period:
+        log.info("proxy rebalance every %.0fs", period)
     since = _now()
+    if not holds:
+        while True:
+            await asyncio.sleep(period)
+            since = await _rebalance_pass(since)
+    next_holds = _monotonic()
+    next_pass = next_holds + period if period else math.inf
     while True:
-        await asyncio.sleep(period)
-        start = _now()
-        try:
-            await asyncio.to_thread(rebalance, since)
-            await asyncio.to_thread(speed_pass)
-        except Exception:
-            log.warning("proxy rebalance pass failed", exc_info=True)
-        since = start
+        now, wall = _monotonic(), _now()
+        if now >= next_holds:
+            await _publish_holds()
+            while next_holds <= now:
+                next_holds += HOLDS_TICK_S
+        if now >= next_pass:
+            while next_pass <= now:
+                next_pass += period
+            await _rebalance_pass(since)
+            since = wall
+        await asyncio.sleep(max(0.0, min(next_holds, next_pass) - _monotonic()))
 
 
 def interval_s() -> float:

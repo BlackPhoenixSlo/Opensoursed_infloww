@@ -264,8 +264,11 @@ describe("Welcome chat", () => {
     const more = await screen.findByRole("button", { name: "Show more settings" });
     expect(more).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByRole("button", { name: "Move Job up" })).toBeNull();
+    const human = await screen.findByRole("switch", { name: /Human style/, hidden: true });
+    expect(human).not.toBeVisible();
     fireEvent.click(more);
     expect(more).toHaveAccessibleName("Show less");
+    expect(human).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Move Job up" }));
     fireEvent.click(screen.getByRole("checkbox", { name: "Ask Name" }));
     fireEvent.change(screen.getByRole("spinbutton", { name: "Temperature" }), { target: { value: "0.5" } });

@@ -162,6 +162,8 @@ FILES = {
     "$FCM_SERVICE_ACCOUNT_FILE": ("cell_local", False, True, ["env:FCM_SERVICE_ACCOUNT_FILE"],
                                   "FCM service-account key; one per Relay, every sending Cell needs it"),
     "$SETTINGS_BACKUP_DIR/": ("cell_local", False, False, ["env:SETTINGS_BACKUP_DIR"], "settings backups"),
+    "$PROXY_HOLDS_DIR/": ("cell_local", False, False, ["env:PROXY_HOLDS_DIR"],
+                          "Box-shared: this Relay writes its own holds file and reads the other Cells' (hashed keys only)"),
     "$VAULT_SPOOL_DIR/": ("cache", False, False, ["env:VAULT_SPOOL_DIR", "lit:vault_spool", "lit:locks", "lit:incoming"],
                           "vault upload spool, its locks and staging"),
     "$VAULT_SPOOL_DIR/drive_memo.json": ("cell_local", False, False, ["lit:drive_memo.json"], "Drive import memo"),

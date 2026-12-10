@@ -198,7 +198,6 @@ export function useChatMessages({
     if (!queryEnabled) return;
     const key = ["messages", accountId, fanId];
     if (!backgroundFetches.has(hashKey(key))) return;
-    if (qc.getQueryState(key)?.dataUpdatedAt) return;
     let cancelled = false;
     void qc.cancelQueries({ queryKey: key, exact: true }).then(() => {
       if (!cancelled) void queryRef.current.refetch();

@@ -21,7 +21,7 @@ import { useInboxNotificationPick } from "@/hooks/useInboxPickGate";
 import { useMsgNotif } from "@/hooks/useMsgNotif";
 import { ofUserFullKey, ofUserNameKey, ofUserNameQuery, ofUserQuery, type OFUserName } from "@/hooks/useOFUser";
 import { useFan } from "@/hooks/useFan";
-import { fetchAllVaultLists } from "@/hooks/useVaultMedia";
+import { openChatVaultWarmId, useAccountVaultWarm } from "@/hooks/useAccountVaultWarm";
 import { usePlatformAccounts } from "@/hooks/useAccounts";
 import { rowCan, useAccountRows } from "@/hooks/useAccountRow";
 import { usePickAllModels } from "@/hooks/usePickAllModels";
@@ -218,11 +218,11 @@ export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {
   }, [clearSelection, deepLink, linkState, scopeCreatorId, selected, selection]);
 
   const warmId = scope.kind === "model" && accounts.some((a) => a.id === scope.accountId) ? scope.accountId : null;
+  const warmVault = useAccountVaultWarm(openChatVaultWarmId(scope, selected?.accountId));
   useEffect(() => {
     if (warmId === null) return;
     let cancelled = false;
     const BG = { priority: "background" as const };
-    const warmTargets = [{ id: warmId }];
 
     type IdleHandle = number;
     type IdleWin = Window & {
@@ -238,27 +238,6 @@ export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {
     const cic: (h: IdleHandle) => void = hasRic && typeof w.cancelIdleCallback === "function"
       ? (h) => w.cancelIdleCallback!(h)
       : (h) => window.clearTimeout(h as unknown as number);
-
-    const warmAccount = async (aid: string) => {
-      if (cancelled) return;
-      await Promise.all([
-        qc.prefetchQuery({
-          queryKey: ["vault-lists", aid],
-          queryFn: () => fetchAllVaultLists({ accountId: aid, ...BG }),
-          staleTime: 5 * 60 * 1000,
-        }).catch(() => {}),
-        qc.prefetchInfiniteQuery({
-          queryKey: ["vault-media", aid, "all", null],
-          initialPageParam: 0,
-          queryFn: () =>
-            relay.get(
-              "/api/of/v2/vault/media?limit=24&offset=0&type=all",
-              { accountId: aid, ...BG },
-            ),
-          staleTime: 60_000,
-        }).catch(() => {}),
-      ]);
-    };
 
     const warmWallMedia = async (aid: string) => {
       if (cancelled) return;
@@ -279,7 +258,7 @@ export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {
       if (cancelled) return;
       r1 = ric(() => {
         if (cancelled) return;
-        void Promise.all(warmTargets.map((a) => warmAccount(a.id)));
+        warmVault(warmId, { thumbs: true });
       });
     }, 1500);
 
@@ -287,7 +266,7 @@ export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {
       if (cancelled) return;
       r2 = ric(() => {
         if (cancelled) return;
-        void Promise.all(warmTargets.map((a) => warmWallMedia(a.id)));
+        void warmWallMedia(warmId);
       });
     }, 15_000);
 
@@ -298,7 +277,7 @@ export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {
       if (r1 != null) cic(r1);
       if (r2 != null) cic(r2);
     };
-  }, [warmId, qc]);
+  }, [warmId, qc, warmVault]);
 
   const mountFanList = desktop || !selected || listSeen;
 

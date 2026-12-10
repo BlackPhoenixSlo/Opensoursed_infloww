@@ -15,7 +15,7 @@ Each Cell relay publishes what it holds in a Box-shared directory, and reads wha
 - At pick time proxy health reads every other relay's file in the directory whose mtime is under 24 h, maps the keys back to local Pool proxy labels, and feeds them into Phase 01's exclusion seam: attach, failover and the Quality move get them in `bad` (through `excluded_labels()`, the one seam function this Phase extends), rebalance in `avoid` (rebalance bails when any pool label is in `bad`); the outage failover's empty-plan retry demotes them to `avoid` with dead marks.
 - deploy/fleet renders the mount (`/opt/oi/proxy-holds` on the Box, read-write) and `PROXY_HOLDS_DIR` for every Cell relay, Control and data. Shadow Cells blank it.
 - Unset or unusable directory = inert: nothing written, nothing excluded.
-- Accepted limits, fixed by the nightly `proxy_collisions` job as today: two Cells that pick the same free proxy within seconds of each other (before either file is rewritten) can still collide; two entries that share one exit IP are different keys when their user or endpoint differs (the nightly job still catches a shared host:port); an all-held fresh attach binds a held proxy rather than none, and an outage failover with only held targets answering lands on a held one rather than staying on a down proxy; an existing binding that already collides stays until it is due for failover.
+- Accepted limits, fixed by the nightly `proxy_collisions` job as today: two Cells that pick the same free proxy before either file is rewritten can still collide (seconds for attach; up to the length of a failover's probe loop, since failover snapshots holds once before probing); two entries that share one exit IP are different keys when their user or endpoint differs (the nightly job still catches a shared host:port); an all-held fresh attach binds a held proxy rather than none, and an outage failover with only held targets answering lands on a held one rather than staying on a down proxy; an existing binding that already collides stays until it is due for failover.
 
 Code judo: the picker (`assign_pool`, `failover_pool`, `rebalance_step`) does not change at all; this Phase only adds labels to sets it already takes.
 
@@ -63,8 +63,8 @@ Code judo: the picker (`assign_pool`, `failover_pool`, `rebalance_step`) does no
   - **Cell scope**: the scanner's FILES table and `cell_scope.json` row for the directory, if `cell_scope_check` reports it.
   - Not touched: the proxy registry's picker functions and `sync_pool`, `proxy_collisions`, the sweep digest, the app.
 - **Interfaces.**
-  - Proxy holds: `hold_key(entry) -> str` (first 16 lowercase hex of sha256 of the registry helper's `scheme://user@host:port`, never the password; none for an entry without host; the same on every Cell for the same entry); `write(data, off) -> None` (data = a proxies.json dict, off = the write-gate set; reads the dir from env; never raises); `foreign_keys() -> frozenset[str]`; `foreign_labels(entries) -> frozenset[str]` (labels of the given pool entries whose key another relay holds).
-  - Proxy health: `write_holds(_switched=None) -> None` calls proxy holds' write with the registry's current data and the write-gate snapshot. Usable as an `on_switch` listener (takes the switched list, ignores it).
+  - Proxy holds: `hold_key(entry) -> str` (first 16 lowercase hex of sha256 of the registry helper's `scheme://user@host:port`, never the password; none for an entry without host; the same on every Cell for the same entry); `write(data) -> None` (data = a proxies.json dict; reads the dir from env; never raises); `foreign_keys() -> frozenset[str]`; `foreign_labels() -> frozenset[str]` (labels of this relay's pool entries whose key another relay holds; reads the registry only when a foreign key exists).
+  - Proxy health: `write_holds(_switched=None) -> None` calls proxy holds' write with the registry's current data (no write-gate lookup: every bound Creator holds). Usable as an `on_switch` listener (takes the switched list, ignores it).
 - **Schema.** One file per relay, `<name>.json`, written as a temp file in the same directory then renamed over (a directory mount, unlike the single-file proxies.json mount, allows rename):
 
   ```json
@@ -84,7 +84,7 @@ Code judo: the picker (`assign_pool`, `failover_pool`, `rebalance_step`) does no
   - The Quality move with no unheld healthy target moves nobody (existing "no target" path). An outage failover with no unheld target takes Phase 01's one retry with `excluded_labels()` (holds included) demoted to `avoid`; targets still pass `verify_pick`.
   - Rebalance gets foreign labels in `avoid` only, so it never bails because of them and never targets one.
   - Holds ignore `PROXY_QUALITY_MARK`; `PROXY_HOLDS_DIR` unset is the only off switch. No `flags_off` entry: a path read is not a truthy knob.
-  - Startup: the rebalance loop is started after `account_health.load_write_gate()` (server.py lifespan order), so the entry write already sees the gate; if the gate load failed, every bound Creator counts (over-exclusion, safe).
+  - Startup: holds do not read the write gate, so the gate's load order and failures do not change what is published.
   - `sync_pool`'s startup orphan rebinds (a pool proxy removed from `INFLOWW_PROXIES`) pick outside the health seam and ignore holds; the nightly job covers them.
   - Mixed-version Box: a relay without this Phase publishes nothing and honours nothing; the others still honour each other.
 - **Rebalance loop.** Directory unset: unchanged (returns at once at period 0; sleeps `period` between rebalance passes). Directory set: writes holds before the first sleep, then wakes every 600 s (`HOLDS_TICK_S`), writes holds, and runs the rebalance step and Phase 01's speed pass only when the rebalance period is non-zero and has elapsed since the last pass. Period 0 therefore means holds writes only (no rebalance, no speed pass, per decision 5).
@@ -196,7 +196,7 @@ Blind call:
 - **reject** — Alternatives (Box-wide reservation, partitioned per-Cell lists): decision 15 fixes the snapshot mechanism and accepts nightly cleanup (rung 2); recorded in Out of Scope.
 - **accept** — `bad` is insufficient for attach (all-held fresh attach still binds; existing binding kept; ADR 0030:5): Objective, Story 1 and Contracts rewritten to the fallback ladder and keep-until-due rule; tests added.
 - **resolved (coordinator 2026-12-09)** — Holder rule: decision 16 named the write gate and `live_holders` (which disagree); codex showed a CRM-disabled Creator still reads OF through its proxy (`of_client.py:597`). Coordinator (delegated the call by the owner's brief: "decide whether that counts") decided every bound Creator counts; spec rewritten (stories 6/10, Implementation, tests).
-- **accept** — Publication gaps: entry write after `load_write_gate` now a Contract (server.py:1463 before :1546); legacy session-only changes fire no switch, now tick-only (ASSUMPTION); `sync_pool` orphan rebinds explicitly out of scope; mixed-version rollout stated.
+- **accept** — Publication gaps: entry write after `load_write_gate` now a Contract (superseded: holds no longer read the gate); legacy session-only changes fire no switch, now tick-only (ASSUMPTION); `sync_pool` orphan rebinds explicitly out of scope; mixed-version rollout stated.
 - **partial** — Fleet activation: shadow blank, Box dir creation and Cell scope row (moves false) were already specified; mixed-version line added; nothing else changed.
 - **partial** — Test seam: added baselines, never-probed assertion, Quality-move case, `PROXY_QUALITY_MARK=0` case and a mutation check; rejected two isolated in-process relays (module globals in proxies/proxy_health make it a fake), the manual founder two-relay check covers it.
 - **reject** — Falsify by replaying retained collision incidents: needs prod data (floor 2) and the plan already accepts best-effort plus nightly repair; the synchronized-pick race is already an accepted limit.
@@ -212,7 +212,7 @@ Draft call:
 - **partial** — File failure modes: added unreadable file, parseable wrong schema, unwritable-but-readable dir still honoured; rejected a threaded snapshot-ordering race test (non-deterministic) — the in-process lock contract stays the guarantee.
 - **accept** — Shell checks can false-green: `set -e`, anchored grep on the top-level registration line, `test -f` before the negative grep, negative grep now fails the block; the Quality-mark suite added. Rejected automating the two-relay check (needs an app stack; stays manual on founder).
 - **accept** — Depends on overstates: #1870/#1895 dropped (no input to endpoint holds); Phase 01 dependency is the seam plus the Quality move's `bad`, the loop edit is an integration constraint.
-- **accept** — First publication's startup dependency: Contract added (gate loaded before loop start; failed load over-excludes).
+- **accept** — First publication's startup dependency: Contract added (gate loaded before loop start; failed load over-excludes). Superseded: holds no longer read the gate.
 - **accept** — Story 28 telemetry not in plan; glossary already exists: story dropped (moved to Out of Scope), Further Notes now points at the existing CONTEXT.md entry and drops the term ASSUMPTION.
 
 Counts: accept 12, partial 4, reject 2, needs-human 0 (the holder rule, raised in both calls, resolved by the coordinator).
@@ -226,6 +226,20 @@ six-hats agent on the plan + both specs, 2026-12-09; reconciled by the coordinat
 - Green 3 **reject** (this Phase's items) — Control-cell mount kept (Control can hold Creators; one compose line); custom and legacy entries kept as holds (an operator's hand-set endpoint on Cell A is still an IP OF sees; the registry already gives them); 600 s holds tick kept (without it a Cell at interval 0 or above 24 h lets its holds expire, ASSUMPTION above).
 
 Six-hats counts (this spec, by bullet): accept 4, partial 1, reject 1, needs-human 0.
+
+### Codex diff review (ticket 06)
+- codex diff review 2026-12-10, coordinator call: **accept** 1 (exclusive `mkstemp` temp + rename, no symlink/FIFO follow under the registry lock), 2 (reader: regular files only via non-blocking no-follow open, 256 KiB cap, any decode error voids that file, `v` must be int 1), 5 (test unsets `PROXY_HOLDS_DIR` for its final bind); **reject** 3 (spec snapshots holds per pick; the residual cross-Cell race in the probe loop is bounded and caught by the nightly collision job #1581) and 4 (duplicate-entry external edits are republished by ticket 07's 600 s tick).
+- codex re-review 2026-12-10: **accept** surrogate-safe key hashing, strict JSON (`NaN` voids the file), reader cap raised to 1 MiB (~50k keys, far above any Pool); **reject** failover recheck before bind (same as 3; limit wording now states the probe-loop window).
+- ASSUMPTION: the holds file is written mode 0644 (mkstemp's 0600 forced back to the old default-umask result); overturned if Cells need a stricter umask on purpose.
+
+### Codex diff review (ticket 07)
+- codex R1 2026-12-10: **accept** all — holds on monotonic deadlines, due pass checked on every wake (`since` = previous pass's wall-clock start), legacy session-only change tested through the tick.
+- codex R2 / reviewer R2: **accept** one grid per deadline and `since` = wall clock read at wake before publication; **accept** harness pops `PROXY_HOLDS_DIR`; **reject** "keep holds runnable during a pass": the spec chose one merged loop, so a pass delays at most one holds write by its own length (speed pass capped at `SPEED_CAP_S` 120 s, rebalance probes bounded), far inside the 24 h mtime window.
+- codex R3: **reject** all three — (1) a late wake followed by an on-grid pass 595 s later is the grid R2 asked for, and `speed_pass` keeps its own `PROXY_SLOW_INTERVAL_S` gate; (2) a pass longer than 600 s cannot happen at today's caps; (3) a period that is not a multiple of 600 (e.g. 900) runs its pass on its own deadline rather than waiting for the next holds tick, which is closer to the configured period.
+- ASSUMPTION: passes stay well under 600 s and the staleness window stays at 24 h; overturned if either changes (then holds need their own task).
+
+### Codex diff review (ticket 08)
+- codex 2026-12-10, reviewer APPROVE R1: **reject** all three — (1) shadow relays keep the read-write bind: the spec blanks only the env, the shadow runs the same image with the holds code inert, and a compose overlay cannot drop a list entry without `!reset`; (2) an unmountable bind source: Docker creates `/opt/oi/proxy-holds` on first `up` and the path is fleet-owned, so the symlink-loop case is contrived; (3) failover retry ranks held proxies with `dead`-marked ones in `avoid`: ticket 07 scope and the F1 decision (empty-plan retry demotes all of `excluded_labels()` to `avoid`); a dead-marked proxy is no better a target than a held one.
 
 ### Fable plan gate
 Fable F1, 2026-12-09: **redirect**; the coordinator accepted every objection.
