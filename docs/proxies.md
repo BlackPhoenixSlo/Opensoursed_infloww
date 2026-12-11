@@ -113,8 +113,8 @@ logged (password redacted) and blocks the sync (below).
   a healthy assignment and never overrides tier, country, spread or shared-IP rules.
 - Cross-Cell holds (`PROXY_HOLDS_DIR`, set for Cell relays only, shadow Cells blank it; unset
   = off): each relay publishes hashed keys of the proxies its Creators hold; a proxy another
-  Cell holds is skipped on attach, failover and Quality moves and never a rebalance target. An
-  outage failover with no unheld target retries onto a held one; files over 24 h old are ignored.
+  Cell holds (pool or custom) is skipped on attach, failover and Quality moves and never a rebalance target. An
+  outage failover with no unheld target retries onto a held one (pool only; custom never takes a held proxy); files over 24 h old are ignored.
 - Fails closed: while pool entries exist, an unset or empty `INFLOWW_PROXIES`, or one
   with any line that doesn't parse, leaves the pool and every binding untouched and logs a WARNING.
   Only `INFLOWW_PROXIES=none` clears the pool (its accounts are left with no proxy).
@@ -179,8 +179,14 @@ someone waits on, 2 tries in ~1 s, never counts: three of them fit in any blip; 
 answer resets the count; a timeout counts nothing) and by probes (`proxy_probe.probe_of`:
 one GET of OnlyFans' API host (`robots.txt`) through the proxy, no cookies, no session, Chrome
 TLS; the confirm and recheck below, every new binding or move (`verify_pick`), and the
-opt-in periodic pass `PROXY_HEALTH_INTERVAL_S`, floor 600 s; a failed probe counts one
-error). Cloudflare's `https://1.1.1.1/cdn-cgi/trace` (egress ip, country) is display and
+periodic pass, on by default every 600 s (`PROXY_HEALTH_INTERVAL_S`, floor 600 s, ≤0 = off), over
+every custom proxy (bound or not, incl. legacy session-bound) and every bound pool proxy, 4 at
+a time, capped at 120 s a pass: a probe starts only with its full 15 s left, one past the cap
+counts nothing and goes first next pass, a result for an edited endpoint is dropped, and an
+answering proxy of unknown region gets one trace in the same probe; a failed probe counts one
+error and never feeds the refusal window, so a background probe alone never moves anyone; a
+proxy nobody is on goes bad after 3 failed passes with no confirm or recheck (nobody to move)
+and comes back on its next answer). Cloudflare's `https://1.1.1.1/cdn-cgi/trace` (egress ip, country) is display and
 region only, never counted, kept apart from the health probe (`health.trace` vs
 `health.probe`): the Test button, and once when a binding or move meets a proxy of unknown
 country; a proxy can answer it yet refuse CONNECT to OF (2026-11-06). The Test button
@@ -205,8 +211,12 @@ again after every later one while Creators are still on it, the Creators on a ba
 **pool** proxy are moved to the least-used pool proxies that answer a probe right then,
 same country first when both countries are known (a Creator is never moved onto a proxy
 that does not answer), in ONE registry write, so `on_switch` evicts their clients and
-reconnects their chat sockets together. A custom proxy's Creators are never moved: the
-user chose it. A recheck that answers, or any call that gets through, brings the proxy
+reconnects their chat sockets together. A dead custom proxy's Creators (probe-confirmed; a
+stall or refusal trip never moves them) move the same way,
+but only onto the same owner's other custom proxies (`user_id`; shared proxies with no owner
+only onto each other), never onto the pool or another agency's proxy, and never onto a
+proxy bound by a legacy session file (`proxies.failover_group`); none answers → they stay
+put. Quality moves stay pool-only. A recheck that answers, or any call that gets through, brings the proxy
 back as the least-used standby; nobody is moved back (a second IP change is a second
 OnlyFans security risk). With no answering pool proxy nobody moves and everyone on the bad
 ones is surfaced. `assign` (the attach step, Browserbase's bind) follows the same rule:
@@ -233,9 +243,18 @@ blips (0 to 32 s, both proxies, every chain ending in a success;
 
 What the operator sees: `GET /admin/proxies` carries `health` per custom proxy
 (`state`, `down`, `errors`, `last_error`, `last_error_at`, `bad_since`, `next_recheck_at`,
-`probe`, `trace`, `failed_over`, `failed_over_at`, `bad_reason`, `refusals`, `inflight`, `inflight_peak`), `pool.bad`
-and `pool.proxies` (`[{slot, health: {state, down, refusals, inflight?, inflight_peak?}}]`
-for the pool proxies the viewer is on; `slot` is the place in the pool, never the label or host).
+`probe`, `probed_at`, `trace`, `failed_over`, `failed_over_at`, `last_failover`, `bad_reason`, `refusals`, `inflight`,
+`inflight_peak`), `pool.bad`
+and `pool.proxies` (`[{slot, health: {state, down, refusals, inflight?, inflight_peak?}, ttfb_ms, creators, account_ids}]`
+for the pool proxies the viewer is on; `slot` is the place in the pool, never the label or host; `ttfb_ms` is the
+fresh speed (`fresh_ttfb`, null when older than 6 h), `creators` counts live Creators on the slot (no Watchers, no
+bindings left by deleted accounts; the site owner sees all, an Agency only its own), `account_ids` the viewer's own).
+Slot numbers are per Cell: in Cell mode the UI tags each row with its `cell` and keeps every Cell's rows
+(`cellMerges.mergeProxies`: every Cell's rows kept, sorted by Cell then slot; size and bad summed).
+`last_failover` = `{at, moved: [{account_id, to}]}` from the latest failover that moved someone (the `FailedOver`
+event only, `to` = the label the registry committed; quality and rebalance moves never write it; in memory, gone on
+restart or when the proxy is deleted, `proxy_health.forget`). `moved` lists only the viewer's own Creators (no own
+Creator moved: no `last_failover`), and `to` is null for an Agency unless it is one of the proxies that Agency sees.
 The counts are every Agency's traffic through a proxy, so only the site owner (`is_admin`) sees
 `inflight`, `inflight_peak` and `refusals.refused`/`calls`; anyone else gets `refusals = {window_s,
 pct}` (`proxies_admin_api._health_view`, both lists);
@@ -243,8 +262,8 @@ pct}` (`proxies_admin_api._health_view`, both lists);
 <time> (<n> refused) — recheck at <time>" and the Accounts table badges the Creator
 "proxy unreachable". Down and up changes publish the `proxy_switched` account-state event
 with `down`, so open tabs refetch both lists. The relay log carries `proxy <label> is DOWN
-(confirmed by probe)`, `<n> Creator(s) moved to healthy pool proxies`, `nobody moved (no
-pool proxy answers)`, `proxy_probe label=<label> ok=<bool>` (every probe), `is back up
+(confirmed by probe)`, `<n> Creator(s) moved to healthy proxies`, `nobody moved (no
+proxy in its group answers)`, `proxy_probe label=<label> ok=<bool>` (every probe), `is back up
 (recheck)`, `proxy rebalance: moved <account> <from> -> <to>`.
 
 Unknown country: a proxy no probe has traced yet (an idle one) counts as same-country for a failover

@@ -3,6 +3,7 @@
 
 import { isAlertSoundId, type AlertSoundId } from "./alertSounds";
 import { persistJSON, readJSON } from "./persist";
+import { registerIdentityReset } from "@/lib/identityReset";
 import type { FanId } from "@/lib/fanId";
 import type { Platform } from "@/lib/platform";
 import { accountPlatform, isPlatform } from "@/lib/platformTable";
@@ -178,36 +179,42 @@ export interface CachedNotification {
 }
 
 // OF's /users/notifications omits likes (measured: [] with favorited=51); SSE toasts carry them, so recent ones are kept here.
-export const HISTORY_KEY = "chatterly:notif-history:v1";
+// Memory only: owner accepts losing it on reload (live feeds refill it).
+const LEGACY_KEYS = ["chatterly:notif-history:v1", "chatterly:notif-responded:v1"];
 const HISTORY_MAX_PER_ACCOUNT = 100;
+const RESPONDED_MAX_PER_ACCOUNT = 500;
 const HISTORY_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 type HistoryMap = Record<string, CachedNotification[]>;
+export interface FanResponse { by: string; at: number }
+type RespondedMap = Record<string, Record<string, FanResponse>>;
 
-function prune(items: CachedNotification[]): CachedNotification[] {
-  const cutoff = Date.now() - HISTORY_TTL_MS;
-  return items
-    .filter((n) => {
-      const t = Date.parse(n.createdAt);
-      return Number.isFinite(t) && t >= cutoff;
-    })
-    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
-    .slice(0, HISTORY_MAX_PER_ACCOUNT);
+const history = new Map<string, CachedNotification[]>();
+const responded = new Map<string, Map<string, FanResponse>>();
+
+export function clearNotifHistory(): void {
+  history.clear();
+  responded.clear();
+}
+registerIdentityReset(clearNotifHistory);
+
+if (typeof window !== "undefined") {
+  try { for (const k of LEGACY_KEYS) window.localStorage.removeItem(k); } catch { }
+}
+
+const tsOf = (n: CachedNotification) => Date.parse(n.createdAt);
+
+function trimExpired(list: CachedNotification[], cutoff: number): CachedNotification[] {
+  let end = list.length;
+  while (end > 0 && !(tsOf(list[end - 1]) >= cutoff)) end--;
+  return end === list.length ? list : list.slice(0, end);
 }
 
 export function readNotifHistory(): HistoryMap {
-  const parsed = readJSON<HistoryMap>(HISTORY_KEY);
-  if (!parsed || typeof parsed !== "object") return {};
+  const cutoff = Date.now() - HISTORY_TTL_MS;
   const out: HistoryMap = {};
-  for (const [aid, list] of Object.entries(parsed)) {
-    if (Array.isArray(list)) out[aid] = prune(list);
-  }
+  for (const [aid, list] of history) out[aid] = trimExpired(list, cutoff).slice();
   return out;
-}
-
-function writeNotifHistory(h: HistoryMap): void {
-  persistJSON(HISTORY_KEY, h);
-  notifyNotifHistoryChanged();
 }
 
 function notifyNotifHistoryChanged(): void {
@@ -220,11 +227,16 @@ function notifyNotifHistoryChanged(): void {
 
 export function appendNotifHistory(n: CachedNotification): void {
   if (typeof window === "undefined") return;
-  const h = readNotifHistory();
-  const list = h[n.accountId] ?? [];
+  const ts = tsOf(n);
+  const cutoff = Date.now() - HISTORY_TTL_MS;
+  if (!(ts >= cutoff)) return;
+  const list = trimExpired(history.get(n.accountId) ?? [], cutoff);
   if (list.some((x) => x.id === n.id)) return;
-  h[n.accountId] = prune([n, ...list]);
-  writeNotifHistory(h);
+  let i = 0;
+  while (i < list.length && tsOf(list[i]) >= ts) i++;
+  const next = [...list.slice(0, i), n, ...list.slice(i)];
+  history.set(n.accountId, next.length > HISTORY_MAX_PER_ACCOUNT ? next.slice(0, HISTORY_MAX_PER_ACCOUNT) : next);
+  notifyNotifHistoryChanged();
 }
 
 export function patchNotifHistoryUser(
@@ -233,29 +245,17 @@ export function patchNotifHistoryUser(
   patch: Partial<CachedNotification["user"]>,
 ): void {
   if (typeof window === "undefined") return;
-  const h = readNotifHistory();
-  const list = h[accountId];
-  if (!list) return;
-  let dirty = false;
-  for (let i = 0; i < list.length; i++) {
-    if (list[i].id !== notifId) continue;
-    list[i] = { ...list[i], user: { ...list[i].user, ...patch } };
-    dirty = true;
-    break;
-  }
-  if (dirty) {
-    h[accountId] = list;
-    writeNotifHistory(h);
-  }
+  const list = history.get(accountId);
+  const i = list?.findIndex((n) => n.id === notifId) ?? -1;
+  if (!list || i < 0) return;
+  list[i] = { ...list[i], user: { ...list[i].user, ...patch } };
+  notifyNotifHistoryChanged();
 }
 
-export interface FanResponse { by: string; at: number }
-type RespondedMap = Record<string, Record<string, FanResponse>>;
-export const RESPONDED_KEY = "chatterly:notif-responded:v1";
-
 export function readNotifResponded(): RespondedMap {
-  const parsed = readJSON<RespondedMap>(RESPONDED_KEY);
-  return parsed && typeof parsed === "object" ? parsed : {};
+  const out: RespondedMap = {};
+  for (const [aid, fans] of responded) out[aid] = Object.fromEntries(fans);
+  return out;
 }
 
 export function respondedAfter(map: RespondedMap, accountId: string, fanId: FanId | undefined, ts: number): string | undefined {
@@ -267,22 +267,25 @@ export function respondedAfter(map: RespondedMap, accountId: string, fanId: FanI
 export function markNotifHistoryResponded(accountId: string, fanId: FanId, by: string, at = Date.now()): void {
   if (typeof window === "undefined") return;
   const cutoff = Date.now() - HISTORY_TTL_MS;
-  const responded = readNotifResponded();
-  const fans = Object.fromEntries(Object.entries(responded[accountId] ?? {}).filter(([, r]) => r.at >= cutoff));
-  fans[String(fanId)] = { by, at };
-  persistJSON(RESPONDED_KEY, { ...responded, [accountId]: fans });
-  const h = readNotifHistory();
-  const list = h[accountId];
-  let dirty = false;
-  if (list) {
-    h[accountId] = list.map((n) => {
-      if (n.respondedBy !== undefined || String(n.user.id) !== String(fanId) || (Date.parse(n.createdAt) || 0) > at) return n;
-      dirty = true;
-      return { ...n, respondedBy: by };
-    });
+  let fans = responded.get(accountId);
+  if (!fans) responded.set(accountId, (fans = new Map()));
+  const key = String(fanId);
+  fans.delete(key);
+  fans.set(key, { by, at });
+  for (const [k, r] of fans) {
+    if (k === key) break;
+    if (fans.size > RESPONDED_MAX_PER_ACCOUNT || r.at < cutoff) fans.delete(k);
+    else break;
   }
-  if (dirty) writeNotifHistory(h);
-  else notifyNotifHistoryChanged();
+  const list = history.get(accountId);
+  if (list) {
+    for (let i = 0; i < list.length; i++) {
+      const n = list[i];
+      if (n.respondedBy !== undefined || String(n.user.id) !== key || (Date.parse(n.createdAt) || 0) > at) continue;
+      list[i] = { ...n, respondedBy: by };
+    }
+  }
+  notifyNotifHistoryChanged();
 }
 
 

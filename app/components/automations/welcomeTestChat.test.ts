@@ -223,8 +223,8 @@ describe("which Jev question fired on a bot line", () => {
   });
   it.each<[string, SignalView | null | undefined, string | null]>([
     ["question fired", FIRED, "price: wants lower"],
-    ["regex answered", { fired: [], fallback: "timeout" }, "regex · timeout"],
-    ["regex answered and fired", { fired: ["price_reaction"], fallback: "no_key" }, "price: wants lower · regex · no key"],
+    ["Jev out", { fired: [], fallback: "timeout" }, "Jev out · timeout"],
+    ["Jev out and fired", { fired: ["price_reaction"], fallback: "no_key" }, "price: wants lower · Jev out · no key"],
     ["question asked, nothing fired", { fired: [], fallback: null }, null],
     ["no question due", { fired: [], fallback: "not_due" }, null],
     ["old backend", undefined, null],

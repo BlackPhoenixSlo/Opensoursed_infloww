@@ -381,7 +381,7 @@ export function signalLine(sig: SignalView | null | undefined): string | null {
   if (!sig) return null;
   const fallback = sig.fallback && sig.fallback !== "not_due" ? sig.fallback : null;
   const parts = sig.fired.map((q) => QUESTION_LABEL[q] ?? q.replaceAll("_", " "));
-  if (fallback) parts.push("regex", fallback.startsWith("error:") ? "error" : fallback.replaceAll("_", " "));
+  if (fallback) parts.push("Jev out", fallback.startsWith("error:") ? "error" : fallback.replaceAll("_", " "));
   return parts.join(" · ") || null;
 }
 

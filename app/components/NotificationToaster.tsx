@@ -14,7 +14,7 @@ import { useInboxRealtime } from "@/hooks/useInboxRealtime";
 import { proxyImage } from "@/lib/mediaUrl";
 import { onNotice } from "@/lib/notices";
 import { onNotificationClick } from "@/lib/notificationLink";
-import { useClock, useMyShifts } from "@/lib/shifts";
+import { useClock, useMyShifts } from "@/lib/shiftsClock";
 import { labelFor, stickerFor } from "@/lib/notifText";
 import { dispatchNotifCleared } from "@/lib/notifSettings";
 import {

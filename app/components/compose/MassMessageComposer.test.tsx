@@ -369,7 +369,7 @@ describe("MassMessageComposer — only massSenders send", () => {
     typeText("hello all");
     allModels();
     fireEvent.click(broadcast());
-    expect(screen.getByText("Broadcast from 2 models?")).toBeInTheDocument();
+    expect(await screen.findByText("Broadcast from 2 models?")).toBeInTheDocument();
 
     await act(async () => { seedRoster(queryClient, [BASE[0], { ...BASE[1], platform: "fansly" }]); });
     await waitFor(() => expect(screen.getByText("(1/1 included)")).toBeInTheDocument());

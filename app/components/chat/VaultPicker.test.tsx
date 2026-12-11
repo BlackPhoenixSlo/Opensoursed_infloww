@@ -5,7 +5,7 @@ import { useState } from "react";
 
 import { RelayError, type VaultMedia } from "@/lib/relay";
 import type { FanVaultHistoryResp } from "@/hooks/useFanVaultHistory";
-import { renderWithProviders, settled } from "@/test-utils";
+import { makeTestQueryClient, renderWithProviders, settled } from "@/test-utils";
 import { observerStub, relayGet, relayPost, resetComposerHarness, routeRelay } from "./composerTestHarness";
 import { VaultPicker } from "./VaultPicker";
 import { NOT_WIRED } from "./NotWired";
@@ -54,6 +54,7 @@ const ALLOWED_PATHS = new Set([
   "/admin/vault-ai/items",
   "/admin/vault-ai/search-of",
   "/admin/vault/fan-history",
+  "/admin/vault/fan-history/sync",
   "/admin/vault/wall-media",
   "/admin/vault/media-stats",
 ]);
@@ -832,7 +833,7 @@ describe("VaultPicker revalidates on open (fetch-diet 17)", () => {
     expect(screen.getByRole("option", { name: /Made on OF/ })).toBeInTheDocument();
     expect(revalidated("/api/of/v2/vault/media")).toHaveLength(1);
     expect(revalidated("/api/of/v2/vault/lists")).toHaveLength(1);
-    expect(relayPost.mock.calls.map(([p]) => p)).not.toContainEqual(expect.stringContaining("/admin/vault"));
+    expect(relayPost.mock.calls.map(([p]) => p)).not.toContainEqual(expect.stringMatching(/\/admin\/vault(\/cache|-ai\/sync)/));
   });
 
   it("a changed page 1 restarts the view: page 2 re-read at the new offsets, nothing dropped or repeated", async () => {
@@ -890,6 +891,101 @@ describe("VaultPicker revalidates on open (fetch-diet 17)", () => {
     await waitFor(() => expect(revalidated("/api/of/v2/vault/lists")).toHaveLength(1));
     await settled();
     expect(reads("/api/of/v2/vault/media").filter((p) => p.includes("revalidate=1"))).toEqual([]);
+  });
+});
+
+describe("VaultPicker fan-history sync", () => {
+  const syncPosts = () => relayPost.mock.calls.filter(([p]) => p === "/admin/vault/fan-history/sync");
+
+  it("syncs fan history once on open, merges into vault-history cache, and skips repeat opens", async () => {
+    const client = makeTestQueryClient();
+    const key = ["vault-history", "acct-1", 42];
+    const invalidate = vi.spyOn(client, "invalidateQueries");
+    const synced = { by_media: { "7004": { was_purchased: true } } };
+    relayPost.mockImplementation(async (path: string) =>
+      path === "/admin/vault/fan-history/sync" ? { history: synced } : {});
+    onTestFinished(() => { relayPost.mockImplementation(() => Promise.resolve({})); });
+
+    const first = renderWithProviders(
+      <VaultPicker open onClose={() => {}} accountId="acct-1" fanId={42} initialSelectedIds={[]} onConfirm={() => {}} />,
+      client,
+    );
+    await waitFor(() => expect(client.getQueryData(key)).toEqual(synced));
+    expect(syncPosts()).toHaveLength(1);
+    expect(invalidate).not.toHaveBeenCalledWith({ queryKey: key });
+    first.unmount();
+
+    renderWithProviders(
+      <VaultPicker open onClose={() => {}} accountId="acct-1" fanId={42} initialSelectedIds={[]} onConfirm={() => {}} />,
+      client,
+    );
+    await settled();
+    expect(syncPosts()).toHaveLength(1);
+  });
+
+  it("skips fan-history sync when no fan is in scope", async () => {
+    renderPicker(null);
+    await waitFor(() => expect(cardTitles()).toHaveLength(MEDIA.length));
+    await settled();
+    expect(syncPosts()).toHaveLength(0);
+  });
+
+  it.each([
+    ["fails", () => { throw new Error("transport"); }],
+    ["omits history", () => ({})],
+    ["omits the media map", () => ({ history: {} })],
+  ])("keeps cached fan history when the sync POST %s", async (_label, respond) => {
+    const client = makeTestQueryClient();
+    const key = ["vault-history", "acct-1", 42];
+    let ran = false;
+    relayPost.mockImplementation(async (path: string) => {
+      if (path === "/admin/vault/fan-history/sync") {
+        ran = true;
+        client.setQueryData(key, FAN_HISTORY, { updatedAt: 1 });
+        return respond();
+      }
+      return {};
+    });
+    onTestFinished(() => { relayPost.mockImplementation(() => Promise.resolve({})); });
+
+    renderWithProviders(
+      <VaultPicker open onClose={() => {}} accountId="acct-1" fanId={42} initialSelectedIds={[]} onConfirm={() => {}} />,
+      client,
+    );
+    await waitFor(() => expect(ran).toBe(true));
+    await settled();
+    expect(client.getQueryData(key)).toEqual(FAN_HISTORY);
+  });
+
+  it("starts fan-history sync immediately while vault media is still loading", async () => {
+    mediaRoute = () => new Promise(() => {});
+    renderPicker(42);
+    await waitFor(() => expect(syncPosts()).toHaveLength(1));
+  });
+
+  it("disables Attach and shows checking purchases while fan-history sync is in flight", async () => {
+    let settleSync!: (v: unknown) => void;
+    relayPost.mockImplementation((path: string) =>
+      path === "/admin/vault/fan-history/sync" ? new Promise((r) => { settleSync = r; }) : Promise.resolve({}));
+    onTestFinished(() => { relayPost.mockImplementation(() => Promise.resolve({})); });
+    const onConfirm = vi.fn();
+    const user = userEvent.setup();
+    renderPicker(42, onConfirm);
+
+    const tile = () => document.querySelector<HTMLButtonElement>('[data-tile-id="7004"]');
+    await waitFor(() => expect(tile()).not.toBeNull());
+    await waitFor(() => expect(settleSync).toBeDefined());
+    expect(screen.getByRole("status")).toHaveTextContent("Checking purchases…");
+    await user.click(tile()!);
+    const attach = screen.getByRole("button", { name: "Attach" });
+    expect(attach).toBeDisabled();
+    fireEvent.doubleClick(tile()!);
+    expect(onConfirm).not.toHaveBeenCalled();
+
+    await act(async () => settleSync({ history: { by_media: { "7004": { was_purchased: true, total_paid_cents: 1200 } } } }));
+    await waitFor(() => expect(screen.queryByText("Checking purchases…")).toBeNull());
+    expect(attach).toBeEnabled();
+    expect(within(card(7004)).getByRole("button", { name: "BOUGHT $12" })).toBeInTheDocument();
   });
 });
 

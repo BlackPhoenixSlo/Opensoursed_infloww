@@ -108,15 +108,15 @@ _AI_BARS = {f"{FORBIDS_AI}.true": FORBIDS_AI_BAR}
 BlockWhy = Literal["forbids", "no_answer", "switch_off", "no_keys"]
 
 
-def _forbids_jev(text: str) -> bool | None:
-    p = _text_jev.get(FORBIDS_AI, FORBIDS_AI_Q, _AI_BARS, text)
+def _forbids_jev(account_id: str, text: str) -> bool | None:
+    p = _text_jev.get(account_id, FORBIDS_AI, FORBIDS_AI_Q, _AI_BARS, text)
     return None if p is None else p >= FORBIDS_AI_BAR
 
 
-def forbids_ai_why(*texts: str | None, keys: bool = True) -> BlockWhy | None:
+def forbids_ai_why(account_id: str, *texts: str | None, keys: bool = True) -> BlockWhy | None:
     if not keys:
         return "no_keys"
-    said = [_forbids_jev(t.strip()) for t in texts if t and t.strip()]
+    said = [_forbids_jev(account_id, t.strip()) for t in texts if t and t.strip()]
     if any(said):
         return "forbids"
     if None not in said:
@@ -219,10 +219,10 @@ def discount_ask_due(f, c, settings, now: datetime | None = None) -> bool:
                 and (price_ask(c) or pic_rating.last_rating(f) is None and bot_ask(c)))
 
 
-def discount_ask_lines(f, settings) -> list[str]:
+def discount_ask_lines(account_id: str, f, settings) -> list[str]:
     pct = str(wcfi_rate.second_discount_pct(f, settings))
     lines = [line.replace("{pct}", pct) for line in wcfi_settings.DISCOUNT_ASK_LINES]
-    return wcfi_personal_ask.last(lines, f, settings, wcfi_personal_ask.PACKAGE_ASK, pct)
+    return wcfi_personal_ask.last(account_id, lines, f, settings, wcfi_personal_ask.PACKAGE_ASK, pct)
 
 
 def discount_ask(t: _Turn) -> bool:
@@ -231,10 +231,10 @@ def discount_ask(t: _Turn) -> bool:
 
 def rated_ask_lines(t: _Turn) -> tuple[str | None, list[str]]:
     if discount_ask(t):
-        return DISCOUNT, discount_ask_lines(t.f, t.cfg.settings)
+        return DISCOUNT, discount_ask_lines(t.cfg.account_id, t.f, t.cfg.settings)
     lines = list(t.cfg.settings.bot_rated_lines)
     if tuple(lines) == wcfi_settings.BOT_RATED_LINES:
-        lines = wcfi_personal_ask.last(lines, t.f, t.cfg.settings, wcfi_personal_ask.PACKAGE_RATE)
+        lines = wcfi_personal_ask.last(t.cfg.account_id, lines, t.f, t.cfg.settings, wcfi_personal_ask.PACKAGE_RATE)
     return None, lines
 
 
@@ -250,22 +250,22 @@ def bot_allowed(cfg) -> bool:
     return bool(cfg.rate_keys and not cfg.bot_blocked)
 
 
-def _rated_alive(f) -> bool:
+def _rated_alive(f, now: datetime | None = None) -> bool:
     st = state_of(f)
     at = pic_rating.parse_iso(st.get("asked_rated_at"))
     return (st.get("trigger") == ASKED_RATED and st.get("arm") == BOT and not st.get("done_at")
-            and at is not None and datetime.utcnow() - at <= wcfi_rate.TTL
+            and at is not None and (now or datetime.utcnow()) - at <= wcfi_rate.TTL
             and not pic_rating.flagged(f) and close_settled(f))
 
 
 def _rated_open(f, c, lines, now: datetime | None = None) -> bool:
-    return rated_ask_due(f, c, lines, now) or _rated_alive(f)
+    return rated_ask_due(f, c, lines, now) or _rated_alive(f, now)
 
 
 def rated_lane(f: Fan | None, c, settings, *, allowed: bool, keys: bool, now: datetime | None = None) -> bool:
     if f is None:
         return False
-    live = _rated_alive(f) or second_discount_due(f) or nopic_due(f)
+    live = _rated_alive(f, now) or second_discount_due(f) or nopic_due(f)
     if keys and (discount_ask_due(f, c, settings, now) or _discount_lane(f) and live):
         return True
     return allowed and (rated_ask_due(f, c, settings.bot_rated_lines, now) or live)
@@ -315,6 +315,8 @@ async def assign(t: _Turn, anchor: str) -> str:
         if not t.cfg.dry_run:
             if t.cfg.rate_keys:
                 await wcfi_personal_ask.ready(t.cfg.account_id, t.f, t.cfg.settings)
+                if await wcfi_rate.stop_if_minor(t, STATE_KEY):
+                    return anchor
             ask, lines = rated_ask_lines(t)
             st = state_of(t.f)
             await wcfi_rate.save(t, {

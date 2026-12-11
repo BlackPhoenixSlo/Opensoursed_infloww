@@ -16,7 +16,7 @@ import type { PaidMessageRow } from "@/hooks/usePaidMessages";
 import { parseUtc } from "@/lib/format";
 import { fmtPrice } from "@/lib/messageFormat";
 import { ofPreviewText } from "@/lib/ofRichText";
-import { onPopoutClick } from "@/lib/nav";
+import { onPopoutClick } from "@/lib/navData";
 import { cn } from "@/lib/utils";
 import { InfoTip } from "@/components/ui/InfoTip";
 

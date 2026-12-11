@@ -1,5 +1,5 @@
 import type {} from "vitest/jsdom";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const { openNotification } = vi.hoisted(() => ({ openNotification: vi.fn() }));
 vi.mock("@/lib/notificationLink", () => ({ openNotification }));
@@ -504,6 +504,10 @@ const TAP = "pushNotificationActionPerformed";
 const tap = (href: string | null) => ({ actionId: "tap", notification: { data: { href } } });
 
 describe("in the Native shell", () => {
+  beforeAll(async () => {
+    await import("./webPushCore");
+    await import("./nativePush");
+  });
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     stubShell();

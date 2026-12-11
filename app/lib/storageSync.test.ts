@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, renderHook } from "@testing-library/react";
+import { act, render, renderHook } from "@testing-library/react";
 import { createElement } from "react";
 import { renderToString } from "react-dom/server";
 
-import { createStoredFlag, readStorage, readStored, writeStored } from "@/lib/storageSync";
+import { createStoredFlag, dropStoredCaches, readStorage, readStored, writeStored } from "@/lib/storageSync";
 import { readChatSortMode, useChatSortMode } from "@/hooks/useChatSortMode";
 
 const KEY = "test:flag";
@@ -168,5 +168,72 @@ describe("useChatSortMode (createStoredValue)", () => {
     expect(h.result.current[0]).toBe("spend-unread");
     setItem.mockRestore();
     act(() => h.result.current[1]("recent"));
+  });
+});
+
+describe("many readers share one listener pair and one read", () => {
+  const N = 50;
+
+  function mountReaders(flag: ReturnType<typeof createStoredFlag>) {
+    const seen: boolean[] = [];
+    function Reader({ i }: { i: number }) {
+      seen[i] = flag.use()[0];
+      return null;
+    }
+    function Readers(_: { tick: number }) {
+      return Array.from({ length: N }, (_, i) => createElement(Reader, { key: i, i }));
+    }
+    const view = render(createElement(Readers, { tick: 0 }));
+    return { seen, view, rerender: (tick: number) => view.rerender(createElement(Readers, { tick })) };
+  }
+
+  it(`${N} readers attach one event listener and one storage listener, and drop both on unmount`, () => {
+    const add = vi.spyOn(window, "addEventListener");
+    const remove = vi.spyOn(window, "removeEventListener");
+    const { view } = mountReaders(createStoredFlag(KEY, EVENT, false));
+    const count = (spy: { mock: { calls: unknown[][] } }, type: string) => spy.mock.calls.filter(([t]) => t === type).length;
+    expect([count(add, EVENT), count(add, "storage")]).toEqual([1, 1]);
+    view.unmount();
+    expect([count(remove, EVENT), count(remove, "storage")]).toEqual([1, 1]);
+  });
+
+  it(`${N} readers read localStorage at most twice to mount and never to re-render`, () => {
+    const getItem = vi.spyOn(Storage.prototype, "getItem");
+    const flag = createStoredFlag(KEY, EVENT, false);
+    const { rerender } = mountReaders(flag);
+    expect(getItem.mock.calls.length).toBeLessThanOrEqual(2);
+    getItem.mockClear();
+    rerender(1);
+    rerender(2);
+    act(() => { window.dispatchEvent(new Event("unrelated")); });
+    expect(getItem).not.toHaveBeenCalled();
+  });
+
+  it("a set, the custom event and a cross-tab `storage` event each update every reader with one read", () => {
+    const flag = createStoredFlag(KEY, EVENT, false);
+    const { seen } = mountReaders(flag);
+    const getItem = vi.spyOn(Storage.prototype, "getItem");
+    act(() => flag.set(true));
+    expect(seen.every(Boolean)).toBe(true);
+    expect(getItem.mock.calls.filter(([k]) => k === KEY).length).toBeLessThanOrEqual(2);
+
+    getItem.mockClear();
+    localStorage.removeItem(KEY);
+    act(() => { window.dispatchEvent(new StorageEvent("storage", { key: KEY })); });
+    expect(seen.some(Boolean)).toBe(false);
+    expect(getItem).toHaveBeenCalledTimes(1);
+
+    localStorage.setItem(KEY, "1");
+    act(() => { window.dispatchEvent(new Event(EVENT)); });
+    expect(seen.every(Boolean)).toBe(true);
+  });
+
+  it("an identity wipe drops the cache of mounted readers", () => {
+    const flag = createStoredFlag(KEY, EVENT, false);
+    mountReaders(flag);
+    localStorage.setItem(KEY, "1");
+    expect(flag.read()).toBe(false);
+    dropStoredCaches();
+    expect(flag.read()).toBe(true);
   });
 });

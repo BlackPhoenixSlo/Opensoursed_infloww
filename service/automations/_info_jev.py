@@ -225,14 +225,6 @@ def _gif_probs(res: Any) -> tuple[float | None, ...]:
     return p if all(math.isfinite(x) and 0.0 <= x <= 1.0 for x in p) else (None,) * len(_GIF_ALL)
 
 
-def _noul(res: Any, qid: str) -> float | None:
-    try:
-        p = float(res.nouls[qid].noul)
-    except Exception:
-        return None
-    return p if math.isfinite(p) and 0.0 <= p <= 1.0 else None
-
-
 def missing(config: dict, fan_info: dict) -> list[str]:
     """The config's `info_fields` with no value in `fan_info`, in config order, by wcfi's own
     `nonempty` (so every missing field has a `question_line`). Pure."""
@@ -302,7 +294,7 @@ async def ask(st: dict[str, Any], account_id: str, offered: list[str], *, timeou
         raise GateError(f"{type(e).__name__}: {e}"[:300]) from e
     return Info(stated, None if choice == "none" else choice,
                 [f for f in _EXTRACT_FIELDS if stated[f] >= THRESHOLD], reply_kind,
-                *(_gif_probs(res) if gif else ()), **{qid: _noul(res, qid) for qid in talk})
+                *(_gif_probs(res) if gif else ()), **{qid: _jev.noul_p(res, qid) for qid in talk})
 
 
 def offer_keys(labels: list[str]) -> list[str]:

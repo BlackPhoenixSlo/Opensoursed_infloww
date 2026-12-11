@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent } from "@testing-library/react";
+import { cleanup, fireEvent, waitFor } from "@testing-library/react";
 
 import { renderWithProviders } from "@/test-utils";
 import { MessageList, mediaTileBox } from "@/components/chat/MessageList";
@@ -131,7 +131,7 @@ describe("MediaStrip tile box", () => {
 });
 
 describe("MediaLightbox (click-to-zoom)", () => {
-  it("left-clicking a tile pops the full-res overlay; backdrop click closes it", () => {
+  it("left-clicking a tile pops the full-res overlay; backdrop click closes it", async () => {
     const { container } = renderWithProviders(
       <MessageList
         {...baseProps}
@@ -140,8 +140,11 @@ describe("MediaLightbox (click-to-zoom)", () => {
     );
     fireEvent.click(container.querySelector("a")!);
 
-    const dialog = document.querySelector('[role="dialog"]') as HTMLElement;
-    expect(dialog).toBeTruthy();
+    const dialog = await waitFor(() => {
+      const d = document.querySelector('[role="dialog"]') as HTMLElement | null;
+      expect(d).toBeTruthy();
+      return d!;
+    });
     expect(dialog.querySelector("img")).toBeTruthy();
 
     fireEvent.click(dialog);

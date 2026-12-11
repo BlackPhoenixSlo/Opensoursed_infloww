@@ -8,11 +8,11 @@ import { SCRIPT_SOURCE, type ScriptSourceSlot, type SourceStep } from "@/lib/cha
 import { scriptSendBlock, useScriptSendBlocks, type SendOutcome } from "@/hooks/useSendMessage";
 import { useSavedReplies } from "@/hooks/useSavedReplies";
 import { useScriptCursor } from "@/hooks/useScriptCursor";
-import { sequenceSteps } from "@/components/growth/scriptsPageState";
+import { sequenceSteps } from "@/lib/sequenceSteps";
 
 import type { ComposerDraft } from "./composerDraft";
 import { EMPTY_SCRIPT_PROGRESS, canSkip, epochOf, scriptProgress, type ScriptProgressAction } from "./scriptProgress";
-import { fromLocal as savedReplyToPicked, type PickedTemplate } from "./TemplatePicker";
+import { fromLocal as savedReplyToPicked, type PickedTemplate } from "./pickedTemplate";
 
 const NO_SOURCE: ReturnType<ScriptSourceSlot["useSource"]> = {
   scriptId: null, next: null, dismiss: () => {}, skip: () => {}, markSent: () => {},

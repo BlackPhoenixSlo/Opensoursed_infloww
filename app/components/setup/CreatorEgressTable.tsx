@@ -4,7 +4,8 @@
 import { EmptyState } from "@/components/ui/infloww";
 import { ExtraTag } from "@/components/ui/primitives";
 import { EXTRA_LABEL } from "@/lib/openinflowwwwExtras";
-import { cellRowKey, type CellAccount, type CellProxy } from "./proxyApi";
+import type { ProxyPool } from "@/lib/relay";
+import { POOL_LABEL, cellRowKey, slotLabel, type CellAccount, type CellProxy } from "./proxyApi";
 import { cn } from "@/lib/utils";
 import { SkeletonRows } from "@/components/ui/Skeleton";
 
@@ -27,15 +28,22 @@ function boundProxy(proxies: CellProxy[], { id, cell }: CellAccount): CellProxy 
   );
 }
 
+function poolEgress(pool: ProxyPool | undefined, { id, cell }: CellAccount): string | null {
+  const row = pool?.proxies?.find((r) => r.cell === cell && r.account_ids.includes(id));
+  if (row) return `${POOL_LABEL} · ${slotLabel(row)}`;
+  return pool?.account_ids.includes(id) ? POOL_LABEL : null;
+}
+
 function egressOf(proxy: CellProxy, test?: TestResult): { ip: string | null; note: string } {
   if (test) return test.ok ? { ip: test.ip ?? null, note: "" } : { ip: null, note: test.error || "test failed" };
   return proxy.verified_ip ? { ip: proxy.verified_ip, note: "" } : { ip: null, note: "unverified — run Test" };
 }
 
 export default function CreatorEgressTable({
-  proxies, accounts, loading, unavailable, onTest, testResultFor, testingKey,
+  proxies, pool, accounts, loading, unavailable, onTest, testResultFor, testingKey,
 }: {
   proxies: CellProxy[];
+  pool?: ProxyPool;
   accounts: CellAccount[];
   loading: boolean;
   unavailable: boolean;
@@ -64,6 +72,7 @@ export default function CreatorEgressTable({
             {accounts.map((a) => {
               const p = boundProxy(proxies, a);
               const egress = p ? egressOf(p, testResultFor(p)) : null;
+              const pooled = p ? null : poolEgress(pool, a);
               const testing = !!p && testingKey === cellRowKey(p.cell, p.label);
               return (
                 <tr key={cellRowKey(a.cell, a.id)} className={PROXY_TABLE.row}>
@@ -78,6 +87,8 @@ export default function CreatorEgressTable({
                           {egress.note && <> · {egress.note}</>}
                         </span>
                       </div>
+                    ) : pooled ? (
+                      <span>{pooled}</span>
                     ) : (
                       <span
                         className="text-fg-dim"
@@ -95,7 +106,8 @@ export default function CreatorEgressTable({
                       type="button"
                       className="h-8 px-[15px] text-sm text-accent whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed"
                       disabled={!p || testing}
-                      title={p ? `Test proxy ${p.label}` : "No custom proxy to test: this Creator leaves from the relay's own IP"}
+                      title={p ? `Test proxy ${p.label}` : pooled ? `${POOL_LABEL} proxies are not tested from here`
+                        : "No custom proxy to test: this Creator leaves from the relay's own IP"}
                       onClick={() => p && onTest(p)}
                     >
                       {testing ? "Testing…" : "Test"}

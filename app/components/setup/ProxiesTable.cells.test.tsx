@@ -24,6 +24,7 @@ const MAP = {
 };
 const proxy = (label: string, id: string) => ({ label, scheme: "http", host: "127.0.0.1", port: 9, assigned_account_ids: [id] });
 let s03Down = true;
+let withPool = false;
 let client: QueryClient;
 let meta: HTMLMetaElement;
 const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
@@ -40,11 +41,18 @@ beforeEach(() => {
   document.head.append(meta);
   resetCellFlagForTests();
   s03Down = true;
+  withPool = false;
   vi.stubGlobal("fetch", livez((cell) => cell !== "s03" || !s03Down));
   get.mockImplementation((async (path: string, ctx?: { cellId?: string }) => {
     if (path === "/auth/cells") return MAP;
     if (ctx?.cellId === "s03" && s03Down) throw new RelayError(502, null, "HTTP 502");
-    if (path === "/admin/proxies") return { proxies: [ctx?.cellId === "s02" ? proxy("own-s02", "10") : proxy("own-s03", "20")], accounts: [] };
+    if (path === "/admin/proxies") return {
+      proxies: [ctx?.cellId === "s02" ? proxy("own-s02", withPool ? "90" : "10") : proxy("own-s03", withPool ? "91" : "20")],
+      accounts: withPool ? [{ id: ctx?.cellId === "s02" ? "10" : "20", nickname: `Nova ${ctx?.cellId}`, has_session: true }] : [],
+      ...(withPool ? { pool: { size: 1, bad: 0, account_ids: [ctx?.cellId === "s02" ? "10" : "20"],
+        proxies: [{ slot: 1, health: { state: "healthy", down: false }, ttfb_ms: null, creators: 1,
+          account_ids: [ctx?.cellId === "s02" ? "10" : "20"] }] } } : {}),
+    };
     return {};
   }) as typeof relay.get);
 });
@@ -61,4 +69,16 @@ it("GET /admin/proxies with Cell s03 down: the list shows the other Cells, names
   await act(async () => { fireEvent.click(within(note).getByRole("button", { name: "Retry" })); });
   await waitFor(() => expect(screen.getByText("own-s03")).toBeInTheDocument());
   expect(screen.queryByRole("status")).toBeNull();
+});
+
+it("pool slots repeat per Cell: slot 1 on s02 and on s03 render as two Cell-qualified rows", async () => {
+  s03Down = false;
+  withPool = true;
+  render(<ProxiesTable />, { wrapper });
+  const pool = await screen.findByRole("table", { name: "Inflowwww pool" });
+  expect(within(pool).getByText("s02 slot 1")).toBeInTheDocument();
+  expect(within(pool).getByText("s03 slot 1")).toBeInTheDocument();
+  const egress = screen.getByRole("table", { name: "Creator egress" });
+  expect(within(egress).getByText("Inflowwww pool · s02 slot 1")).toBeInTheDocument();
+  expect(within(egress).getByText("Inflowwww pool · s03 slot 1")).toBeInTheDocument();
 });

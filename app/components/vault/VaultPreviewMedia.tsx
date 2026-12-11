@@ -4,7 +4,7 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Loader2 } from "lucide-react";
 
-import { gifClipSrc, isDrmOnlyVideo, progressiveVideoSrc } from "@/components/chat/VaultPicker";
+import { gifClipSrc, isDrmOnlyVideo, progressiveVideoSrc } from "@/components/chat/VaultVideoPreview";
 import { releaseVideo } from "@/components/chat/VaultGifLoop";
 import ImageLightbox from "@/components/vault/ImageLightbox";
 import { useStillLadder } from "@/hooks/useStillLadder";

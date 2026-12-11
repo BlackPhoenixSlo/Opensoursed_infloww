@@ -19,8 +19,6 @@ import { PUSH_HINT, pushHintShown } from "./OsPingSettings";
 import { NotifSettingsPane } from "./NotifSettingsPane";
 import {
   ALL_FILTER,
-  HISTORY_KEY,
-  RESPONDED_KEY,
   mapOfTypeToKey,
   readNotifHistory,
   readNotifResponded,
@@ -104,15 +102,8 @@ export function NotificationBellPanel({
   useEffect(() => {
     if (!open) return;
     const bump = () => bumpHistory((n) => n + 1);
-    const onStorage = (e: StorageEvent) => {
-      if (e.key === HISTORY_KEY || e.key === RESPONDED_KEY) bump();
-    };
     window.addEventListener("chatterly:notif-history", bump);
-    window.addEventListener("storage", onStorage);
-    return () => {
-      window.removeEventListener("chatterly:notif-history", bump);
-      window.removeEventListener("storage", onStorage);
-    };
+    return () => window.removeEventListener("chatterly:notif-history", bump);
   }, [open]);
 
   const { merged, hasHistory } = useMemo(() => {

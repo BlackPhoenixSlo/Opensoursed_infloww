@@ -153,7 +153,7 @@ vi.mock("@/components/chat/VaultPicker", () => ({ VaultVideoPreview: () => null 
 
 import { VaultBrowseMemory } from "./VaultBrowseMemory";
 import { VaultDownloadHost } from "./VaultDownloadHost";
-import VaultManagePanel, { FOLDER_LOADING } from "./VaultManagePanel";
+import VaultManagePanel, { FOLDER_LOADING, preloadVaultOverlays } from "./VaultManagePanel";
 
 const renderPanel = (extrasOpen = false, onCloseExtras = () => {}) =>
   renderWithProviders(
@@ -161,7 +161,7 @@ const renderPanel = (extrasOpen = false, onCloseExtras = () => {}) =>
   );
 
 beforeAll(async () => {
-  await import("./VaultDownloadPanel");
+  await Promise.all([import("./VaultDownloadPanel"), preloadVaultOverlays()]);
   const { unmount } = renderWithProviders(<VaultDownloadHost>{null}</VaultDownloadHost>);
   await act(() => new Promise((r) => setTimeout(r, 0)));
   unmount();

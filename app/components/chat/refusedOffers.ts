@@ -2,6 +2,7 @@ import { useSyncExternalStore } from "react";
 
 import { revokePreviews } from "@/lib/blobPreviews";
 import { sameUserId, type FanId } from "@/lib/fanId";
+import { registerIdentityReset } from "@/lib/identityReset";
 
 import type { FullDraft } from "./composerDraft";
 
@@ -115,6 +116,7 @@ export function clearRefusedOffers(): void {
   dispatchRefusedOffers({ type: "cleared" });
   revokePreviews([...held]);
 }
+registerIdentityReset(clearRefusedOffers);
 
 export function useRefusedOffers(): RefusedOffersState {
   return useSyncExternalStore(subscribe, readRefusedOffers, () => NO_OFFERS);

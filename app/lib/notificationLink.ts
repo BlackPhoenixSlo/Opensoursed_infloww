@@ -3,7 +3,7 @@ import type { MouseEvent } from "react";
 import type { FanTab } from "@/components/chat/useFanTabs";
 import { fanIdFromParam, type FanId } from "@/lib/fanId";
 import { inNativeShell } from "@/lib/nativeShell";
-import { isPopoutRoute, openPopout, POPOUT_FEATURES, POPOUT_WINDOW } from "@/lib/nav";
+import { isPopoutRoute, openPopout, POPOUT_FEATURES, POPOUT_WINDOW } from "@/lib/navData";
 
 export const FAN_TAB_PARAM = "fanTab";
 

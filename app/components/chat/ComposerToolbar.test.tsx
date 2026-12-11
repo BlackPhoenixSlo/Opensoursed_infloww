@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 vi.mock("@/contexts/UserContext", async (orig) => ({
   ...(await orig<typeof import("@/contexts/UserContext")>()),
@@ -12,7 +12,7 @@ vi.mock("./VaultPicker", async () =>
   (await import("./composerTestHarness")).vaultPickerStubModule);
 
 import {
-  expectDomOrder, pickSendAt, renderComposer, resetComposerHarness, routeRelay,
+  expectDomOrder, pickSendAt, relayPost, renderComposer, resetComposerHarness, routeRelay,
 } from "./composerTestHarness";
 import { MP } from "@/lib/messagesPro";
 import { NOT_WIRED } from "./NotWired";
@@ -90,7 +90,7 @@ describe("Composer toolbar: the three rows", () => {
     await user.click(screen.getByRole("button", { name: "PPV" }));
     const row1 = screen.getByRole("toolbar", { name: "Composer buttons" });
     const row3 = screen.getByRole("toolbar", { name: "Composer toolbar" });
-    const ppvRow = screen.getByRole("group", { name: "PPV row" });
+    const ppvRow = await screen.findByRole("group", { name: "PPV row" });
     const replyStrip = screen.getByText(/Replying to: Synthetic quote/);
     for (const el of [ppvRow, replyStrip]) {
       expect(row1.contains(el) || row3.contains(el) || el.contains(textbox())).toBe(false);
@@ -261,7 +261,7 @@ describe("Composer toolbar: GIF and tags", () => {
       hasMore: false,
     }));
     await user.click(screen.getByRole("button", { name: "Tag other Creators" }));
-    const popover = within(screen.getByRole("region", { name: "Tag other Creators" }));
+    const popover = within(await screen.findByRole("region", { name: "Tag other Creators" }));
     await user.click(await popover.findByRole("button", { name: /Creator Synthetic/ }));
     return popover;
   }
@@ -310,7 +310,7 @@ describe("Composer toolbar: GIF and tags", () => {
     await renderComposer({}, ownerCache());
 
     await user.click(screen.getByRole("button", { name: "Tag other Creators" }));
-    const popover = within(screen.getByRole("region", { name: "Tag other Creators" }));
+    const popover = within(await screen.findByRole("region", { name: "Tag other Creators" }));
     expect(popover.queryByRole("button", { name: "Release form" })).not.toBeInTheDocument();
     await user.click(popover.getByRole("button", { name: "More" }));
 
@@ -439,6 +439,55 @@ describe('Composer toolbar: "Scripts"', () => {
       expect(onSend).not.toHaveBeenCalled();
       expect(textbox().value).toBe("");
     }
+  });
+
+  it("awaits fan-history/sync before checking bought warning on a vault-media script", async () => {
+    serveQuickScript();
+    routeRelay("/admin/vault/fan-history?", () => ({ by_media: {} }));
+    let settleSync!: (v: unknown) => void;
+    relayPost.mockImplementation((path: string) =>
+      path === "/admin/vault/fan-history/sync" ? new Promise((r) => { settleSync = r; }) : Promise.resolve({}));
+    onTestFinished(() => { relayPost.mockImplementation(() => Promise.resolve({})); });
+    const user = userEvent.setup();
+    const onSend = vi.fn();
+    const { rerender } = await renderComposer({ fanId: 501, onSend });
+    rerender(
+      <>
+        <Composer accountId="acct-1" fanId={501} onSend={onSend} />
+        <IfConfirmHost />
+      </>,
+    );
+    await user.click(screen.getByRole("button", { name: "Scripts" }));
+    await user.dblClick(await screen.findByRole("button", { name: /Synthetic quick script/ }));
+    await waitFor(() => expect(settleSync).toBeDefined());
+    expect(onSend).not.toHaveBeenCalled();
+
+    await act(async () => settleSync({ history: { by_media: { "9201": { was_purchased: true } } } }));
+    const dialog = await screen.findByRole("dialog", { name: "Confirm" });
+    expect(within(dialog).getByText(/Send it anyway\?/)).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(onSend).not.toHaveBeenCalled();
+  });
+
+  it("inserts without sending when fan-history/sync fails on a vault-media script", async () => {
+    serveQuickScript();
+    relayPost.mockImplementation((path: string) =>
+      path === "/admin/vault/fan-history/sync" ? Promise.reject(new Error("sync 502")) : Promise.resolve({}));
+    onTestFinished(() => { relayPost.mockImplementation(() => Promise.resolve({})); });
+    const user = userEvent.setup();
+    const { onSend } = await renderComposer({ fanId: 501 });
+    await user.click(screen.getByRole("button", { name: "Scripts" }));
+    await user.dblClick(await screen.findByRole("button", { name: /Synthetic quick script/ }));
+    expect(await screen.findByText(/Purchase history not loaded — inserted, not sent/)).toBeInTheDocument();
+    expect(onSend).not.toHaveBeenCalled();
+  });
+
+  it("starts fan-history/sync on pointer-down of the Vault button", async () => {
+    await renderComposer({ fanId: 501 });
+    expect(relayPost.mock.calls.filter(([p]) => p === "/admin/vault/fan-history/sync")).toHaveLength(0);
+    fireEvent.pointerDown(screen.getByRole("button", { name: "Vault" }));
+    await waitFor(() =>
+      expect(relayPost.mock.calls.filter(([p]) => p === "/admin/vault/fan-history/sync")).toHaveLength(1));
   });
 
   it.each([

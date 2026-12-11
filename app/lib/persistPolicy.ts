@@ -22,7 +22,6 @@ const PERSIST_KEYS: ReadonlyArray<readonly string[]> = [
   ["templates"],
   ["saved-replies"],
   ["fan"],
-  ["fan-spend"],
   ["fan-chat-media"],
   ["last-purchases"],
   ["employees"],

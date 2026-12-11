@@ -38,8 +38,10 @@ OFFER_NOTE = ("No offers: the standard media at the standard price. Jev picks an
               "at the standard price, else no PPV. Bundle 0 + 0: up to 3 items from the picked offer's folders at "
               "the standard price. A held close is sent as held even if the settings changed; a send OF refuses "
               "for good, or that fails 3 times, ends the close.")
-JEV_NOTE = ("One Jev call per fan turn. No Jev key or a Jev error: the fact extract runs every turn on the "
-            "last 8 messages, no question is picked and the think time uses the standard bucket.")
+JEV_NOTE = ("One Jev call per fan turn, plus one on the draft when the consistency check is on and he did not "
+            "ask about her (draft answer missing: the check runs). No Jev key or a Jev error: the fact extract "
+            "runs on the last 8 messages while a fact is still unknown, no question is picked, no day line, and "
+            "the think time uses the standard bucket.")
 
 
 def _b(label: str, kind: str, source: str, doc: str | None = None, **body: Any) -> dict[str, Any]:
@@ -230,8 +232,8 @@ def nodes(cfg) -> list[dict[str, Any]]:
                                ["output", "JSON object"],
                                ["reads", "his new messages + her line before them (Jev down: last "
                                          f"{wc._EXTRACT_HISTORY_TAIL} messages)"],
-                               ["skipped", "Jev saw no new fact and her last line claims nothing about herself; "
-                                           "or every fact is known"]],
+                               ["skipped", "Jev saw no new fact from him and no fact she stated about herself; "
+                                           "or every fact is known and Jev saw no fact of hers"]],
                       f"{_WC}:_extract_facts")]),
         _node("needed", "Questions still needed", "decide",
               "The questions that are on and not answered yet, in your order.",
@@ -357,13 +359,14 @@ def nodes(cfg) -> list[dict[str, Any]]:
                _text("Ask line", s.rate_ask_line, f"{_WS}:RATE_ASK_LINE"),
                _table("Personal ask" + ("" if s.personal_ask_on else " (off)"),
                       [["his job or hobby matches", "scene"],
-                       ["picked by", f"Jev Choice over these + none, top p ≥ {wpa.SCENE_BAR:.2f}; deny list first; "
-                        "no key, error or WCFI_JEV_SIGNALS=0: the scene regex below"],
-                       *([p, w] for _, p, w in wpa.SCENES),
+                       ["picked by", f"Jev Choice over these + none (kids, school, police, military, past or "
+                        f"someone else's job), top p ≥ {wpa.SCENE_BAR:.2f}; no key, error or WCFI_JEV_SIGNALS=0: no "
+                        "scene, the plain line"],
+                       *([sid, line] for sid, line in wpa.SCENE_LINES.items()),
                        ["ask line (default only)", wpa.RATE_ASK], ["offer's last line", wpa.PIC_OFFER],
                        ["package ask's last line", wpa.PACKAGE_ASK], ["rated bot lines' last (default only)",
                                                                        wpa.PACKAGE_RATE]],
-                      f"{_PA}:SCENES", doc="NEW-188"),
+                      f"{_PA}:SCENE_LINES", doc="NEW-188"),
                _list("Haggle offer lines", list(HAGGLE_OFFER_LINES), f"{_WS}:HAGGLE_OFFER_LINES",
                      doc="NEW-183"),
                _table("Price reaction (Jev Choice" + ("" if ws.enabled() else ", off: WCFI_JEV_SIGNALS") + ")",

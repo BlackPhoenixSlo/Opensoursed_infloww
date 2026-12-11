@@ -24,7 +24,7 @@ describe("Composer: Clear beside Send", () => {
 
     await user.type(textbox(), "wiqoefwelnfwejlfn");
     await user.click(screen.getByRole("button", { name: "PPV" }));
-    const [price] = screen.getAllByRole("textbox", { name: "PPV price" });
+    const [price] = await screen.findAllByRole("textbox", { name: "PPV price" });
     await user.type(price, "5");
     await user.click(clearButton()!);
 

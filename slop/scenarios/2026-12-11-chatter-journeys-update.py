@@ -31,6 +31,7 @@ WAIT_MS = 60_000
 BANNER_S = 45
 ROW_S = 120
 RELOAD_S = 20
+ADOPT_S = 75
 FETCH_MS = 120_000
 INPUT = 'Press "/" + keyword to quickly search scripts'
 DRAFT = "slop j12 draft"
@@ -66,8 +67,9 @@ C_B_RED = ("J12b red: the send released before the stop → its rows match its o
            "against the baseline's screen")
 C_S_RED = ("J12b script red: the same red leg (step confirmed before the stop, plain resend refused) → its row "
            "matches its own screen and FAILs on scriptPlaceKept against the baseline's screen")
-REQUIRED = (*C_A, C_A_RED, *C_B, C_B_RED, C_S_RED)
-C_RELOAD = "J12 reload mid-episode → update.recovery stored once (known-red, report-only: ticket 14a)"
+C_RELOAD = ("J12 reload mid-episode, relay back but not settled → no update.recovery before the reload, then "
+            "stored once for the old document (unload send or the next document's outbox adoption)")
+REQUIRED = (*C_A, C_A_RED, *C_B, C_B_RED, C_S_RED, C_RELOAD)
 
 
 def _bits(i: int, k: int) -> str:
@@ -398,6 +400,7 @@ async def _reload(ctx, browser, http: Http, aid: str, fan: int) -> dict:
         st["down"] = False
         out["banner_gone_s"] = await _until(lambda: _no_banner(page), BANNER_S)
         out["before_reload"] = (await page.evaluate(SEEN_JS, [RECOVERY])).count(f"{RECOVERY}:done")
+        reloaded = time.monotonic()
         await page.reload(wait_until="domcontentloaded")
         got: list[dict] = []
 
@@ -406,6 +409,8 @@ async def _reload(ctx, browser, http: Http, aid: str, fan: int) -> dict:
             got = [r for r in perf_rows(ctx.world, None, (RECOVERY,), since_id=mark) if r["doc_id"] == doc]
             return bool(got)
         out["land_s"] = await _until(landed, RELOAD_S, 1.0)
+        await asyncio.sleep(max(0.0, ADOPT_S - (time.monotonic() - reloaded)))
+        await landed()
         out["stored"] = len(got)
     except Exception as e:  # noqa: BLE001
         out["error"] = type(e).__name__
@@ -521,7 +526,7 @@ async def run(ctx) -> None:
     ctx.note(f"J12 rows land (s from wait start; None = not within {ROW_S} s): {land}")
 
     ctx.metric("j12_reload", reload)
-    ctx.note(f"{C_RELOAD}: stored {reload.get('stored')}× (want 1), before reload "
-             f"{reload.get('before_reload')}, error {reload.get('error')}")
+    ctx.check(C_RELOAD, reload.get("before_reload") == 0 and reload.get("stored") == 1, stored=reload.get("stored"),
+              before_reload=reload.get("before_reload"), land_s=reload.get("land_s"), error=reload.get("error"))
     missing = required_missing(ctx.report.checks, REQUIRED)
     ctx.check(C_REQUIRED, not missing, missing=missing)

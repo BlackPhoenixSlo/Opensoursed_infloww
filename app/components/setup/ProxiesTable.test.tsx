@@ -235,3 +235,73 @@ describe("pagerItems", () => {
     expect(pagerItems(page, pages)).toEqual(items);
   });
 });
+
+describe("ProxiesTable speed, quality, failover, shared, pool", () => {
+  const slot = (n: number, extra: Record<string, unknown> = {}) => ({
+    slot: n, health: { state: "healthy", down: false }, ttfb_ms: 120 + n, creators: n, account_ids: [], ...extra,
+  });
+
+  it("shows Speed and Quality with empty states, the last failover, a Shared tag on shared defaults, and the pool read-only", async () => {
+    relayGet.mockResolvedValue({
+      proxies: [{
+        label: "hu-1", host: "p.invalid", port: 8080, scheme: "http", assigned_accounts: [], verified_ip: "203.0.113.7",
+        user_id: null, quality: "slow",
+        health: { state: "healthy", errors: 0, probe: { ok: true, ttfb_ms: 412 },
+                  last_failover: { at: 1_800_000_000, moved: [{ account_id: "10", to: "hu-2" }, { account_id: "11", to: "hu-2" }] } },
+      }, {
+        label: "hu-2", host: "q.invalid", port: 8080, scheme: "http", assigned_accounts: [], verified_ip: "203.0.113.8",
+        user_id: 7, health: { state: "healthy", errors: 0 },
+      }],
+      pool: { size: 2, bad: 1, account_ids: ["10"], proxies: [
+        slot(1, { account_ids: ["10"], host: "pool.invalid", username: "pooluser" }), slot(2, { health: { state: "bad", down: true }, ttfb_ms: null }),
+      ] },
+      accounts: [{ id: "10", nickname: "Jade", has_session: true }],
+    });
+    render(<ProxiesTable />, { wrapper });
+    await screen.findByText("hu-1");
+    const custom = screen.getAllByRole("table")[0];
+    expect(within(custom).getByRole("columnheader", { name: "Speed" })).toBeInTheDocument();
+    expect(within(custom).getByRole("columnheader", { name: "Quality" })).toBeInTheDocument();
+    const [row1, row2] = within(custom).getAllByRole("row").slice(1);
+    expect(within(row1).getByText("412 ms")).toBeInTheDocument();
+    expect(within(row1).getByText("slow")).toBeInTheDocument();
+    expect(within(row1).getByText("Shared")).toBeInTheDocument();
+    expect(within(row1).getByText(/^failed over 2 → hu-2 at .+$/)).toBeInTheDocument();
+    expect(within(row2).getByText("—")).toBeInTheDocument();
+    expect(within(row2).getByText("ok")).toBeInTheDocument();
+    expect(within(row2).queryByText("Shared")).toBeNull();
+    expect(within(row2).queryByText(/failed over/)).toBeNull();
+
+    const pool = screen.getByRole("table", { name: "Inflowwww pool" });
+    expect(within(pool).queryByRole("button")).toBeNull();
+    const [p1, p2] = within(pool).getAllByRole("row").slice(1);
+    expect(within(p1).getByText("slot 1")).toBeInTheDocument();
+    expect(within(p1).getByText("healthy")).toBeInTheDocument();
+    expect(within(p1).getByText("121 ms")).toBeInTheDocument();
+    expect(within(p1).getByText("1")).toBeInTheDocument();
+    expect(within(p2).getByText("down")).toBeInTheDocument();
+    expect(within(p2).getByText("—")).toBeInTheDocument();
+    expect(screen.queryByText(/pool\.invalid|pooluser/)).toBeNull();
+
+    const egress = screen.getByRole("table", { name: "Creator egress" });
+    expect(within(egress).getByText("Inflowwww pool · slot 1")).toBeInTheDocument();
+    expect(within(egress).queryByText("No custom proxy")).toBeNull();
+    expect(within(egress).getByRole("button", { name: "Test" })).toBeDisabled();
+  });
+
+  it("names a hidden failover target without its label and hides the pool section when the pool is empty", async () => {
+    relayGet.mockResolvedValue({
+      proxies: [{
+        label: "hu-1", host: "p.invalid", port: 8080, scheme: "http", assigned_accounts: [],
+        health: { state: "bad", errors: 3, last_failover: { at: 1_800_000_000, moved: [{ account_id: "10", to: null }] } },
+      }],
+      pool: { size: 0, bad: 0, account_ids: [], proxies: [] },
+      accounts: [],
+    });
+    render(<ProxiesTable />, { wrapper });
+    await screen.findByText("hu-1");
+    expect(screen.getByText(/^failed over 1 → another proxy at .+$/)).toBeInTheDocument();
+    expect(screen.queryByRole("table", { name: "Inflowwww pool" })).toBeNull();
+    expect(screen.queryByText(/Inflowwww pool/)).toBeNull();
+  });
+});

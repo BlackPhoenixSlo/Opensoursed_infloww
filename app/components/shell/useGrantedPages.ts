@@ -4,7 +4,7 @@ import { useMemo } from "react";
 
 import { useIsChatterOnly } from "@/components/shell/useIsChatterOnly";
 import { useAppliedSettings } from "@/lib/appliedSettings";
-import { sessionGrantedPages } from "@/lib/nav";
+import { sessionGrantedPages } from "@/lib/navData";
 import type { ActionName } from "@/lib/permissionActions";
 
 export function useGrantedPages(): Set<string> | null {

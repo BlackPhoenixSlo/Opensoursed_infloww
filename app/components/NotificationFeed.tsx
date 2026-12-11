@@ -13,7 +13,7 @@ import { relay } from "@/lib/relay";
 import { accountPlatform, canAccount, PLATFORM_NAME } from "@/lib/platform";
 import { proxyImage } from "@/lib/mediaUrl";
 import { cn } from "@/lib/utils";
-import { EmptyState } from "@/components/ui/infloww";
+import { EmptyState } from "@/components/ui/EmptyState";
 import { FanOnlineDot } from "@/components/chat/OnlineDot";
 import type { NotificationUser } from "@/lib/moneyRailStorage";
 import { notificationHref, onNotificationClick } from "@/lib/notificationLink";

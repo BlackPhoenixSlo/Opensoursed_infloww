@@ -57,10 +57,11 @@ def _exit_id(ip: str) -> str:
     return ("6:" if ":" in ip else "4:") + hashlib.sha256(ip.encode()).hexdigest()[:16]
 
 
-def probe_one(get, routes: dict, deadline: float, verified: object = None) -> dict:
+def probe_one(get, routes: dict, deadline: float, verified: object = None, big: bool = True) -> dict:
     small, ips, got = [], [], 0
+    steps = ((SMALL_URL, SMALL_TIMEOUT_S), (SMALL_URL, SMALL_TIMEOUT_S)) + (((BIG_URL, BIG_TIMEOUT_S),) if big else ())
     try:
-        for url, cap in ((SMALL_URL, SMALL_TIMEOUT_S), (SMALL_URL, SMALL_TIMEOUT_S), (BIG_URL, BIG_TIMEOUT_S)):
+        for url, cap in steps:
             if time.monotonic() >= deadline:
                 return {"error": "cap", "bytes": got}
             ms, n, ip = get(url, routes, min(cap, max(1.0, deadline - time.monotonic())))
@@ -76,7 +77,11 @@ def probe_one(get, routes: dict, deadline: float, verified: object = None) -> di
         return {"error": str(e) if isinstance(e, HttpStatus) else type(e).__name__, "bytes": got}
     if time.monotonic() >= deadline:
         return {"error": "cap", "bytes": got}
-    out = {"small_ms": round(statistics.median(small)), "mbit": round(n * 8 / (ms / 1000) / 1e6, 1), "bytes": got}
+    out = {"small_ms": round(statistics.median(small)), "bytes": got}
+    if big:
+        out["mbit"] = round(n * 8 / (ms / 1000) / 1e6, 1)
+    else:
+        out["small_only"] = True
     if exit_changed(ips, verified):
         out["exit_changed"] = True
     last = next((str(ip) for ip in reversed(ips) if ip), None)
@@ -88,7 +93,7 @@ def probe_one(get, routes: dict, deadline: float, verified: object = None) -> di
 def level(r: dict) -> str:
     if "error" in r or r.get("exit_changed"):
         return "alert"
-    mbit, ms = r.get("mbit"), r.get("small_ms")
+    ms, mbit = r.get("small_ms"), WATCH_MBIT if r.get("small_only") is True else r.get("mbit")
     if mbit is None or ms is None:
         return "alert"
     if mbit < ALERT_MBIT or ms > ALERT_MS:
@@ -126,8 +131,12 @@ def pool_counts(entries: list[dict], ids_on) -> dict:
 
 def probe_many(jobs: list, probe, *, workers: int, cap_s: float, clock=time.monotonic) -> list[dict]:
     deadline = clock() + cap_s
+
+    def timed(job):
+        res = probe(job, deadline)
+        return res if clock() <= deadline else {"error": "cap", "bytes": res.get("bytes", 0)}
     ex = ThreadPoolExecutor(workers)
-    futs = [ex.submit(probe, job, deadline) for job in jobs]
+    futs = [ex.submit(timed, job) for job in jobs]
     wait(futs, timeout=max(0.0, deadline - clock()) + 1)
     ex.shutdown(wait=False, cancel_futures=True)
     return [f.result() if f.done() and not f.cancelled() and f.exception() is None else {"error": "cap", "bytes": 0}
@@ -140,7 +149,8 @@ def probe_all(entries: list[dict], ids_on, routes_of, session_get, cap_s: float 
     jobs = bound + [(p, None) for p in free_pool(entries, ids_on)]
 
     def one(job, deadline):
-        return probe_one(session_get(), routes_of(job[0]), deadline, job[0].get("verified_ip"))
+        return probe_one(session_get(), routes_of(job[0]), deadline, job[0].get("verified_ip"),
+                         big=bool(job[0].get("pool")))
     out = []
     for (p, ids), res in zip(jobs, probe_many(jobs, one, workers=WORKERS, cap_s=cap_s)):
         res = {k: v for k, v in res.items() if k not in ("exit_id", "bytes")}

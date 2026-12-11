@@ -1,11 +1,14 @@
-import { FanListSkeleton } from "@/components/chat/FanListStates";
-import { control, PERIOD_TABS, type DashboardControlKey } from "@/components/home/dashboardControls";
 import { Skeleton, TableSkeleton } from "@/components/ui/Skeleton";
-import { findNavLink, hasCreatorColumn, rendersAlone } from "@/lib/nav";
+import { findNavLabel, hasCreatorColumn, rendersAlone } from "@/lib/navData";
 import { useNativeShellConfirmed } from "@/lib/nativeShell";
 import { cn } from "@/lib/utils";
 
-const label = (k: DashboardControlKey) => control(k).labels[0];
+const PERIOD_LABELS = ["Yesterday", "Today", "This week", "This month", "Last 30 days"] as const;
+const CARD_PAIRS = [
+  ["Subscriptions", "Tips"],
+  ["Posts", "Referrals"],
+  ["Messages", "Chargebacks"],
+] as const;
 const ON_CHROME = "bg-nav-surface";
 
 export default function BootSkeleton({ pathname }: { pathname: string }) {
@@ -41,7 +44,7 @@ export default function BootSkeleton({ pathname }: { pathname: string }) {
           ))}
         </div>
         <main className="flex-1 min-w-0 min-h-[calc(100dvh-var(--chrome-top))] bg-bg rounded-tl-xl overflow-clip">
-          {pathname === "/" ? <DashboardBoot /> : <PageBoot title={findNavLink(pathname)?.label} />}
+          {pathname === "/" ? <DashboardBoot /> : <PageBoot title={findNavLabel(pathname)} />}
         </main>
       </div>
     </Frame>
@@ -62,10 +65,10 @@ function DashboardBoot() {
     <div className="min-h-dvh p-4">
       <div className="mb-4 flex flex-wrap items-center justify-end gap-3">
         <div className="flex w-full md:w-auto rounded-[4px] border border-border bg-bg-elev-1 p-1">
-          {PERIOD_TABS.map((t) => (
-            <span key={t.key}
+          {PERIOD_LABELS.map((text) => (
+            <span key={text}
               className="h-6 flex items-center justify-center whitespace-nowrap rounded-[4px] max-md:flex-1 px-1 md:px-5 text-[12px] text-fg-dim">
-              {t.labels[0]}
+              {text}
             </span>
           ))}
         </div>
@@ -73,17 +76,17 @@ function DashboardBoot() {
       <div className="grid grid-cols-1 gap-4 md:grid-cols-12">
         <section className="md:col-span-12 rounded-[12px] bg-bg-elev-1 px-6 pb-4 pt-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <h2 className="text-[16px] font-medium text-fg">{label("title")}</h2>
+            <h2 className="text-[16px] font-medium text-fg">Creator earnings overview</h2>
             <Skeleton className="h-10 w-[140px] rounded-[6px]" />
           </div>
           <div className="mt-4 flex flex-col xl:flex-row">
             <div className="xl:flex-1 min-w-0 md:h-[177px] flex flex-col justify-center pl-6 py-4 md:py-0">
               <span className="w-[45px] h-[45px] rounded-full bg-accent" />
-              <span className="text-[12px] leading-[15px] font-medium mt-[18px] mb-3 text-[#1890ff]">{label("total")}</span>
+              <span className="text-[12px] leading-[15px] font-medium mt-[18px] mb-3 text-[#1890ff]">Total earnings</span>
               <span className="h-[45px] flex items-center"><Skeleton className="h-[34px] w-32" /></span>
             </div>
             <div className="flex flex-col md:flex-row xl:flex-[3] min-w-0">
-              {([["subscriptions", "tips"], ["posts", "referrals"], ["messages", "chargebacks"]] as const).map(([a, b], i) => (
+              {CARD_PAIRS.map(([a, b], i) => (
                 <div key={a} className={cn(
                   "flex-1 min-w-0 md:h-[177px] flex flex-col justify-center gap-4 md:gap-[56px] py-4 md:py-0",
                   "border-t xl:border-t-0 md:border-l border-border", i === 0 && "md:border-l-0 xl:border-l")}>
@@ -91,7 +94,7 @@ function DashboardBoot() {
                     <div key={k} className="flex items-center justify-between gap-2 ml-[35.5px] mr-[38.5px]">
                       <div className="flex flex-col">
                         <span className="h-[28px] flex items-center"><Skeleton className="h-[21px] w-16" /></span>
-                        <span className="text-[12px] leading-[17px] text-[#808080]">{label(k)}</span>
+                        <span className="text-[12px] leading-[17px] text-[#808080]">{k}</span>
                       </div>
                       <Skeleton className="size-[45px] rounded-full" />
                     </div>
@@ -171,7 +174,21 @@ function MessagesProBoot() {
               ))}
             </div>
           </div>
-          <FanListSkeleton />
+          <div role="list" aria-label="Loading conversations" aria-busy="true">
+            {Array.from({ length: 6 }, (_, i) => (
+              <div
+                key={i}
+                role="listitem"
+                className="h-24 gap-2.5 px-4.75 border-b flex items-center border-[color:var(--inf-rule,color-mix(in_oklab,var(--color-border)_40%,transparent))] animate-pulse motion-reduce:animate-none"
+              >
+                <div className="size-10 rounded-full shrink-0 bg-bg-elev-1" />
+                <div className="gap-2.5 flex-1 min-w-0 flex flex-col">
+                  <div className="h-2.75 rounded-md w-[52%] bg-bg-elev-1" />
+                  <div className="h-2.75 rounded-md w-[78%] bg-bg-elev-1" />
+                </div>
+              </div>
+            ))}
+          </div>
         </div>
         <div className="hidden lg:block flex-1 min-w-0" />
       </div>

@@ -251,7 +251,7 @@ export const OURS = {
     hint: "text-[11px]",
   },
   ModelGroupSelect: {
-    split: "mb-1.25 ml-0.5 h-7.5 rounded-lg group-has-[[data-rows='2']]/hdr:self-center group-has-[[data-rows='2']]/hdr:mb-0",
+    split: "mb-1.25 ml-0.5 h-7.5 rounded-lg group-data-[strip-rows='2']/hdr:self-center group-data-[strip-rows='2']/hdr:mb-0",
     pick: "m-0 h-full",
     pickJoined: "rounded-r-none",
     label: "max-w-24",

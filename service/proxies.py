@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import AbstractSet, Any, Callable, Mapping
 
 from brand import BRAND_NAME
+from proxy_group import failover_group, is_pool, same_group  # noqa: F401
 from speed_probe import QUALITY_KINDS
 
 HERE = Path(__file__).resolve().parent
@@ -288,6 +289,10 @@ def proxies_dict_for_requests(p: dict[str, Any]) -> dict[str, str]:
 
 
 def upsert(entry: dict[str, Any]) -> dict[str, Any]:
+    return _upsert(entry)[0]
+
+
+def _upsert(entry: dict[str, Any]) -> tuple[dict[str, Any], bool]:
     label = entry.get("label")
     if not label:
         raise ValueError("proxy entry needs a 'label'")
@@ -311,12 +316,12 @@ def upsert(entry: dict[str, Any]) -> dict[str, Any]:
                 merged = {**p, **{k: v for k, v in entry.items() if v is not None or k == "assigned_session"}}
                 data["proxies"][i] = merged
                 save(data)
-                return merged
+                return merged, False
         if is_reserved_label(label):
             raise ValueError(f"label {label!r} is reserved for the {BRAND_NAME} proxy pool")
         data["proxies"].append(entry)
         save(data)
-        return entry
+        return entry, True
 
 
 SCHEMES = ("http", "https", "socks5")
@@ -391,6 +396,11 @@ def redact_line(line: str) -> str:
 
 def upsert_from_line(line: str, default_scheme: str = "http",
                      owner: str | None = None) -> dict[str, Any]:
+    return upsert_line(line, default_scheme, owner)[0]
+
+
+def upsert_line(line: str, default_scheme: str = "http",
+                owner: str | None = None) -> tuple[dict[str, Any], bool]:
     entry = parse_proxy_line(line, default_scheme)
     existing = get_by_label(entry["label"])
     if existing is not None and is_pool(existing):
@@ -405,16 +415,18 @@ def upsert_from_line(line: str, default_scheme: str = "http",
         for k in ("notes", "assigned_session"):
             entry[k] = existing.get(k)
         entry["assigned_account_ids"] = _ids_on(existing)
-    return upsert(entry)
+    return _upsert(entry)
 
 
-def remove(label: str) -> bool:
+def remove(label: str, seen: list[str] | None = None) -> bool:
     with _lock:
         data = _load_for_write()
-        before = len(data["proxies"])
-        data["proxies"] = [p for p in data["proxies"] if p.get("label") != label]
-        if len(data["proxies"]) == before:
+        p = _by_label(data, label)
+        if p is None:
             return False
+        if seen is not None and set(_ids_on(p)) - set(seen):
+            raise ValueError("a Creator was bound to this proxy meanwhile")
+        data["proxies"] = [x for x in data["proxies"] if x.get("label") != label]
         save(data)
         return True
 
@@ -547,17 +559,21 @@ def record_verification(label: str, *, ip: str | None, geo: str | None,
 def quality_marks(data: dict[str, Any] | None = None) -> dict[str, str]:
     data = load() if data is None else data
     return {p["label"]: p["quality"] for p in data.get("proxies", [])
-            if is_pool(p) and p.get("label") and p.get("quality") in QUALITY_KINDS}
+            if p.get("label") and p.get("quality") in QUALITY_KINDS}
 
 
-def set_quality_marks(changes: Mapping[str, str | None]) -> dict[str, str | None]:
+def set_quality_marks(changes: Mapping[str, str | None],
+                      probed: Mapping[str, dict[str, Any]] | None = None) -> dict[str, str | None]:
     with _lock:
         data = _load_for_write()
         stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         applied: dict[str, str | None] = {}
         for p in data["proxies"]:
             label = p.get("label")
-            if not is_pool(p) or label not in changes:
+            if label not in changes:
+                continue
+            was = (probed or {}).get(label)
+            if was is not None and (proxy_url(p) != proxy_url(was) or p.get("user_id") != was.get("user_id")):
                 continue
             kind = changes[label]
             if kind in QUALITY_KINDS:
@@ -578,10 +594,6 @@ POOL_ENV = "INFLOWW_PROXIES"
 POOL_CLEAR = "none"
 POOL_LABEL_PREFIX = "infloww-"
 POOL_TIER_BREAK = "|"
-
-
-def is_pool(p: dict[str, Any] | None) -> bool:
-    return bool(p and p.get("pool"))
 
 
 _POOL_LABEL_RE = re.compile(r"^infloww-[0-9a-f]{8}$")
@@ -863,38 +875,41 @@ def failover_pool(label: str, *, bad: set[str], geo: Geo, verify: Verify,
                   deactivated: frozenset[str], hold: Callable[[], bool] = lambda: False,
                   braked: frozenset[str] = frozenset(), avoid: AbstractSet[str] = frozenset(),
                   keep: Callable[[str, str], bool] = lambda _aid, _to: True,
-                  speed: Speed = lambda _p: None, rng: random.Random | None = None) -> list[str] | None:
+                  speed: Speed = lambda _p: None, rng: random.Random | None = None) -> dict[str, str] | None:
     rng = rng or random
     data = load()
     source = _by_label(data, label)
-    movers = [aid for aid in _ids_on(source) if aid not in braked] if is_pool(source) else []
+    movers = [aid for aid in _ids_on(source) if aid not in braked] if source else []
     if not movers:
         return None
     skip = set(bad) | {label}
-    healthy = [p for p in data["proxies"] if is_pool(p) and p.get("label") not in skip]
+    healthy = [p for p in failover_group(data, source) if p.get("label") not in skip]
     checked: dict[str, bool] = {}
     plan: dict[str, str] = {}
+    probed: dict[str, str] = {}
     for aid in movers:
         target = _pick_answering(healthy, data, aid, rng, avoid=avoid, like=source, geo=geo, verify=verify, checked=checked,
                                 deactivated=deactivated, first_tier=_tier(source), speed=speed)
         if target is None:
             break
         plan[aid] = target["label"]
+        probed[target["label"]] = proxy_url(target)
         target["assigned_account_ids"] = _ids_on(target) + [aid]
     if not plan:
-        return []
+        return {}
     with _lock:
         data = _load_for_write()
         by_label = {p.get("label"): p for p in data["proxies"]}
-        source = by_label.get(label)
-        if not is_pool(source) or hold():
+        now = by_label.get(label)
+        if not same_group(now, source) or hold():
             return None
-        moved = [aid for aid in _ids_on(source)
-                 if aid in plan and is_pool(by_label.get(plan[aid])) and keep(aid, plan[aid])]
+        group = {p.get("label") for p in failover_group(data, now) if proxy_url(p) == probed.get(p.get("label"))}
+        moved = {aid: plan[aid] for aid in _ids_on(now)
+                 if aid in plan and plan[aid] in group and keep(aid, plan[aid])}
         if not moved:
-            return []
-        for aid in moved:
-            _bind(data, plan[aid], aid)
+            return {}
+        for aid, to in moved.items():
+            _bind(data, to, aid)
         save(data)
     return moved
 

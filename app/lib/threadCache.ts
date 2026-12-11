@@ -1,4 +1,5 @@
 import type { FanId } from "@/lib/fanId";
+import { ofPreviewText } from "@/lib/ofRichText";
 import type { OFChatItem, OFMessage } from "@/lib/relay";
 import type { SendFailure } from "@/lib/sendFailure";
 
@@ -41,6 +42,36 @@ function hasId(prev: OFMessage[], msg: OFMessage): boolean {
   return prev.some((m) => String(m.id) === incoming);
 }
 
+const awaitingEcho = (m: OFMessage) =>
+  !!m._pending && !m._failed && m._tempId != null && String(m.id) === String(m._tempId);
+
+const sameSend = (a: OFMessage, b: OFMessage) =>
+  ofPreviewText(a.text ?? "") === ofPreviewText(b.text ?? "")
+  && (a.mediaCount ?? a.media?.length ?? 0) === (b.mediaCount ?? b.media?.length ?? 0)
+  && (a.price ?? 0) === (b.price ?? 0);
+
+export function insertOutboundEcho(prev: OFMessage[], echo: OFMessage): OFMessage[] {
+  if (hasId(prev, echo)) return prev;
+  const i = prev.findIndex((m) => awaitingEcho(m) && sameSend(m, echo));
+  if (i < 0) return insertByCreatedAt(prev, echo);
+  const opt = prev[i];
+  const merged = mergeMedia(opt, echo);
+  const row = withReply(
+    { ...opt, ...merged, media: merged.media?.length ? merged.media : opt.media, _uploading: undefined, _queued: undefined },
+    opt,
+  );
+  return prev.map((m, j) => (j === i ? row : m));
+}
+
+function withReply(row: OFMessage, ...from: (OFMessage | undefined)[]): OFMessage {
+  const quote = row.replyToMessage ?? from.find((m) => m?.replyToMessage)?.replyToMessage;
+  const quoteId = row.replyToMessageId ?? from.find((m) => m?.replyToMessageId != null)?.replyToMessageId;
+  if ((quote ?? null) === (row.replyToMessage ?? null) && quoteId === row.replyToMessageId) return row;
+  return { ...row, replyToMessage: quote, replyToMessageId: quoteId };
+}
+
+const settled = (m: OFMessage, tempId: number) => m._tempId === tempId && String(m.id) !== String(tempId);
+
 export function reconcileMsg(prev: OFMessage[], tempId: number, serverMsg: OFMessage): OFMessage[] {
   const opt = prev.find((m) => m._tempId === tempId);
   const serverId = String(serverMsg.id);
@@ -50,14 +81,14 @@ export function reconcileMsg(prev: OFMessage[], tempId: number, serverMsg: OFMes
   if (existingReal) {
     return prev
       .filter((m) => m._tempId !== tempId)
-      .map((m) => (m === existingReal && opt ? mergeMedia(opt, m) : m));
+      .map((m) => (m === existingReal && opt ? withReply(mergeMedia(opt, m), serverMsg, opt) : m));
   }
-  return prev.map((m) => (m._tempId === tempId ? mergeMedia(m, serverMsg) : m));
+  return prev.map((m) => (m._tempId === tempId ? withReply(mergeMedia(m, serverMsg), m) : m));
 }
 
 export function failMsg(prev: OFMessage[], tempId: number, failure?: SendFailure): OFMessage[] {
   return prev.map((m) =>
-    m._tempId === tempId
+    m._tempId === tempId && !settled(m, tempId)
       ? {
           ...m,
           _failed: true,
@@ -78,7 +109,7 @@ export function queueMsg(prev: OFMessage[], tempId: number): OFMessage[] {
 }
 
 export function dropMsg(prev: OFMessage[], tempId: number): OFMessage[] {
-  return prev.filter((m) => m._tempId !== tempId);
+  return prev.filter((m) => m._tempId !== tempId || settled(m, tempId));
 }
 
 export function evictMessage(list: OFMessage[], id: FanId): OFMessage[] {

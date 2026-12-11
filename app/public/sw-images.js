@@ -41,21 +41,15 @@ try { importScripts("/sw-push.js"); } catch (e) {
  * old sw-push.js.
  */
 
-// v3: TTL is now access-based (we stamp x-cached-at on every read, not
-// just on initial fetch). An avatar you view daily stays cached
-// indefinitely; one you never look at falls out of soft → hard window
-// and revalidates. Fixed the prior bug where popular avatars expired on
-// the original `date` header regardless of how often they were used.
-// v2 (legacy): introduced /img/scrub skip to fix per-frame keying.
 const CACHE = "chatterly-img-v3";
 // 7-day soft / 30-day hard. Avatars almost never change, and our SW
 // keeps the bytes — OF rotating the signed URL no longer invalidates
 // us because buildKeyRequest() strips the signature query.
 const TTL_MS = 7 * 24 * 3600 * 1000;
 const HARD_TTL_MS = 30 * 24 * 3600 * 1000;
-// Header we set on every cache write (including touch-on-read) so age
-// reflects last access rather than original fetch time.
 const CACHED_AT_HEADER = "x-cached-at";
+// Cache.keys() is insertion-ordered, so trimming from the front drops the oldest writes.
+const MAX_ENTRIES = 1000;
 
 self.addEventListener("install", () => {
   // Activate immediately on first install; we don't have a previous
@@ -117,9 +111,6 @@ async function handleImage(req, url) {
   if (cached) {
     const age = ageMs(cached);
     if (age != null && age < TTL_MS) {
-      // Fresh — return immediately and refresh the last-access stamp so
-      // a frequently-viewed asset never ages out.
-      touchCache(cache, keyReq, cached);
       return cached;
     }
     if (age != null && age < HARD_TTL_MS) {
@@ -161,27 +152,6 @@ function event_revalidate(req, cache, keyReq) {
     .catch(() => {});
 }
 
-/**
- * Rewrite the cached entry with a fresh x-cached-at header. Cache
- * Storage doesn't expose mutable metadata, so we rebuild the Response.
- * Fire-and-forget; failure just means age stays whatever it was.
- */
-async function touchCache(cache, keyReq, cached) {
-  try {
-    const body = await cached.clone().arrayBuffer();
-    const headers = new Headers(cached.headers);
-    headers.set(CACHED_AT_HEADER, new Date().toUTCString());
-    const fresh = new Response(body, {
-      status: cached.status,
-      statusText: cached.statusText,
-      headers,
-    });
-    await cache.put(keyReq, fresh);
-  } catch {
-    /* swallow */
-  }
-}
-
 async function putWithStamp(cache, keyReq, resp) {
   const body = await resp.arrayBuffer();
   const headers = new Headers(resp.headers);
@@ -191,7 +161,15 @@ async function putWithStamp(cache, keyReq, resp) {
     statusText: resp.statusText,
     headers,
   });
-  return cache.put(keyReq, stamped);
+  await cache.put(keyReq, stamped);
+  await trimCache(cache);
+}
+
+async function trimCache(cache) {
+  const keys = await cache.keys();
+  const excess = keys.length - MAX_ENTRIES;
+  if (excess <= 0) return;
+  await Promise.all(keys.slice(0, excess).map((k) => cache.delete(k)));
 }
 
 /**
@@ -228,9 +206,6 @@ function stripQuery(u) {
 }
 
 function ageMs(resp) {
-  // Prefer x-cached-at (set on every read & write — last-access based).
-  // Fall back to Date for entries from the legacy v2 cache that haven't
-  // been touched yet under v3.
   const stamp = resp.headers.get(CACHED_AT_HEADER) || resp.headers.get("date");
   if (stamp) {
     const t = new Date(stamp).getTime();

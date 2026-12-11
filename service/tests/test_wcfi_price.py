@@ -86,7 +86,7 @@ async def _signal(f, c, jev: Jev, **kw) -> wcfi_signals.Signal:
 
 
 async def _offer(f, c) -> wcfi_rate.AskOffer | None:
-    await wc._prep_offer(c, f, S, keys=True, paid=False)
+    await wc._prep_offer("acc", c, f, S, keys=True, paid=False)
     return c.offer
 
 

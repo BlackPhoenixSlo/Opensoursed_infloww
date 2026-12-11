@@ -16,7 +16,7 @@ import { accountPlatform, platformRow } from "@/lib/platform";
 import { type BubbleTranslation } from "@/hooks/useTranslations";
 import { useFanLanguage } from "@/lib/fanLanguage";
 import { pickEagerMediaIds } from "@/components/chat/MediaTile";
-import { automationLabel } from "@/components/messages/MessageRowGeneric";
+import { automationLabel } from "@/lib/automationLabel";
 import type { AttributionEntry } from "@/hooks/useChatAttribution";
 import { withdrawnLines, type WithdrawnLine } from "@/lib/withdrawnLines";
 import { MP } from "@/lib/messagesPro";

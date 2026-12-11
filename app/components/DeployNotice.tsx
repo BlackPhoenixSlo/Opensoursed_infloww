@@ -3,7 +3,7 @@
 import { useEffect, useRef } from "react";
 import { CircleCheck, X } from "lucide-react";
 
-import { IfButton } from "@/components/ui/infloww";
+import { IfButton } from "@/components/ui/ifControls";
 import { IF_MODAL_BOX, IfModal } from "@/components/ui/ifModal";
 import { useScopeAccountId } from "@/contexts/ScopeContext";
 import { useNow } from "@/hooks/useNow";

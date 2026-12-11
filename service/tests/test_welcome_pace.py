@@ -110,7 +110,9 @@ def case_extract_gate_table():
             assert sub.messages == [("out", "lol same"), ("out", "how old are ya"), ("in", "29"), ("in", "u?")], sub
             assert tail == 4, tail
     claim = _cand([("out", "im 22 and from texas lol"), ("in", "nice")])
-    assert wc._extract_gate(_fan(), claim, _info()) is not None, "her self-claim still pulls the extract"
+    assert wc._extract_gate(_fan(), claim, _info()._replace(states_self_fact=0.9)) is not None, \
+        "her self-claim still pulls the extract"
+    assert wc._extract_gate(_fan(), claim, _info()) is None, "no Jev self-fact answer skips the extract"
 
 
 class FakeOF:

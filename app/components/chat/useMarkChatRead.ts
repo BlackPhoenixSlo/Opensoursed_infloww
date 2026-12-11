@@ -12,8 +12,8 @@ import { relayNow } from "@/lib/ageClock";
 import {
   patchChatCaches, patchFanRows,
 } from "@/lib/chatsCache";
-import { relay, type OFChatItem } from "@/lib/relay";
-import type { FanId } from "@/lib/fanId";
+import { relay, type OFChatItem, type OFMessage } from "@/lib/relay";
+import { sameUserId, type FanId } from "@/lib/fanId";
 
 export function patchCachedChat(
   qc: ReturnType<typeof useQueryClient>, accountId: string, fanId: FanId, patch: Partial<OFChatItem>,
@@ -49,6 +49,22 @@ function markPlatform(qc: QC, m: Mark): void {
     });
 }
 
+const THREAD_FRESH_MS = 15_000;
+
+function confirmedReadOnPlatform(qc: QC, m: Mark): boolean {
+  const readLastId = m.optimistic.readLastMessageId;
+  if (readLastId == null) return false;
+  const state = qc.getQueryState<OFMessage[]>(["messages", m.accountId, m.fanId]);
+  if (!state || state.dataUpdatedAt <= 0 || Date.now() - state.dataUpdatedAt > THREAD_FRESH_MS || !state.data?.length) return false;
+  for (let i = state.data.length - 1; i >= 0; i--) {
+    const msg = state.data[i];
+    if (msg._head) continue;
+    if (sameUserId(msg.id, readLastId)) return true;
+    if (!sameUserId(msg.fromUser?.id, m.accountId)) return false;
+  }
+  return false;
+}
+
 export const MARK_MAX_AGE_MS = 60_000;
 const PLATFORM_DEFER_MAX_MS = 400;
 const marksAwaitingRoster = new WeakMap<QC, Map<string, Mark>>();
@@ -68,18 +84,19 @@ export function useMarkChatRead({ accountId, fanId, markRead, platformReady, hel
   const qc = useQueryClient();
   const roster = useRosterRef();
   const platformReadyRef = useRef(platformReady);
-  const pendingPlatformRef = useRef<(() => void) | null>(null);
+  const pendingPlatformRef = useRef<((settled?: boolean) => void) | null>(null);
 
-  const flushPlatform = useCallback((key: string) => {
+  const flushPlatform = useCallback((key: string, settled: boolean) => {
     void waitAccountRow(qc, roster, accountId, rosterHasRow, MARK_MAX_AGE_MS).then((row) => {
       const queue = queueOf(qc);
       const m = queue.get(key);
       queue.delete(key);
       if (!m) return;
+      if (markRead === "onOpen" && settled && confirmedReadOnPlatform(qc, m)) return;
       if (!row) console.warn("[mark-as-read] no roster row in time; platform mark skipped", accountId);
       else if (canAccount(row, "mark_read")) markPlatform(qc, m);
     });
-  }, [qc, roster, accountId]);
+  }, [qc, roster, accountId, markRead]);
 
   const mark = useCallback(() => {
     const queue = queueOf(qc);
@@ -88,27 +105,27 @@ export function useMarkChatRead({ accountId, fanId, markRead, platformReady, hel
     queue.set(key, markLocal(qc, accountId, fanId));
     if (waiting) return;
     if (platformReadyRef.current) {
-      flushPlatform(key);
+      flushPlatform(key, true);
       return;
     }
     let fired = false;
-    const go = () => {
+    const go = (settled = false) => {
       if (fired) return;
       fired = true;
       window.clearTimeout(timer);
       if (pendingPlatformRef.current === go) pendingPlatformRef.current = null;
-      flushPlatform(key);
+      flushPlatform(key, settled);
     };
-    const timer = window.setTimeout(go, PLATFORM_DEFER_MAX_MS);
+    const timer = window.setTimeout(() => go(false), PLATFORM_DEFER_MAX_MS);
     pendingPlatformRef.current = go;
   }, [qc, accountId, fanId, flushPlatform]);
 
   useEffect(() => {
     platformReadyRef.current = platformReady;
-    if (platformReady) pendingPlatformRef.current?.();
+    if (platformReady) pendingPlatformRef.current?.(true);
   }, [platformReady]);
 
-  useEffect(() => () => { pendingPlatformRef.current?.(); }, [accountId, fanId]);
+  useEffect(() => () => { pendingPlatformRef.current?.(false); }, [accountId, fanId]);
 
   const openKey = useRef<string | null>(null);
   useEffect(() => {

@@ -162,14 +162,14 @@ async def case_content_yes_closes_early_and_offers():
     assert snap.early_n == 4 and snap.early is not None, snap
     f, c = _open(), _cand("show me sumthin")
     await _one(f, c, Jev(content=.9))
-    await wc._prep_offer(c, f, S, keys=True, paid=False)
+    await wc._prep_offer("acc", c, f, S, keys=True, paid=False)
     assert c.offer is not None and c.offer.trigger == "content", c.offer
     f, c = _new(), _first("send me a pic")
     await _one(f, c, Jev(content=.1))
     assert wcfi_signals.content_at(c) is None and _snap(c, f).early_n is None
     f, c = _open(), _cand("send me a pic")
     await _one(f, c, Jev(content=.1))
-    await wc._prep_offer(c, f, S, keys=True, paid=False)
+    await wc._prep_offer("acc", c, f, S, keys=True, paid=False)
     assert c.offer is None, c.offer
 
 
@@ -195,7 +195,7 @@ async def case_jev_none_no_bot_or_content_trigger():
         f, c = _open(), _cand("too much, are you a bot? send me a pic")
         with _consts(consts), patch("tenant_keys.typesafe_key_for", _no_key):
             await _one(f, c, jev, **kw)
-        await wc._prep_offer(c, f, S, keys=True, paid=False)
+        await wc._prep_offer("acc", c, f, S, keys=True, paid=False)
         assert c.offer is None and c.nudge_pct is None, (why, c.offer)
     c = _first("are you a bot")
     assert _said(wcfi_signals.answer(c))[:2] == (False, False) and not wcfi_bot.bot_ask(c)
@@ -214,7 +214,7 @@ async def case_kill_switch_no_bot_or_content_trigger():
         assert _said(await _one(f, c, jev)) == (False, False, "off") and jev.calls == []
         f, c, jev = _open(), _cand("too much, are you a bot? send me a pic"), Jev(bot=.9, content=.9)
         await _one(f, c, jev)
-        await wc._prep_offer(c, f, S, keys=True, paid=False)
+        await wc._prep_offer("acc", c, f, S, keys=True, paid=False)
         assert c.offer is None and jev.calls == [], c.offer
         c, jev = _first("are you a bot"), Jev(bot=.9)
         with patch.object(wcfi_signals, "_ask", jev):
@@ -226,7 +226,7 @@ async def case_bot_beats_price_ask_offer_and_nudge():
     f, c = _open(), _cand("too much, u sound automated ngl")
     await _one(f, c, Jev(price=.95, bot=.9))
     assert wcfi_signals.answer(c).price_ask and not wcfi_bot.price_ask(c), wcfi_signals.answer(c)
-    await wc._prep_offer(c, f, S, keys=True, paid=False)
+    await wc._prep_offer("acc", c, f, S, keys=True, paid=False)
     assert c.offer is None and c.nudge_pct is None, c.offer
     f, c = _discounted(), _cand("too much, u sound automated ngl")
     await _one(f, c, Jev(price=.95, bot=.9))
@@ -274,7 +274,7 @@ async def _follow_up(fan, jev, kw=None, consts=None, env=None, text="lol ok"):
     with _consts(consts or {}), patch.dict(os.environ, env or {}), patch("tenant_keys.typesafe_key_for", _no_key):
         if jev is not None:
             await _one(f, c, jev, **(kw or {}))
-    await wc._prep_offer(c, f, S, keys=True, paid=False)
+    await wc._prep_offer("acc", c, f, S, keys=True, paid=False)
     return c.offer, c.nudge_pct
 
 
@@ -374,7 +374,7 @@ async def case_a_missing_bot_answer_blocks_every_money_line():
     f, c = _open(), _cand("too much")
     await _one(f, c, Jev(price=.95, drop=(BOT,)))
     assert wcfi_signals.answer(c).price_ask and not wcfi_bot.price_ask(c), wcfi_signals.answer(c)
-    await wc._prep_offer(c, f, S, keys=True, paid=False)
+    await wc._prep_offer("acc", c, f, S, keys=True, paid=False)
     assert c.offer is None and c.nudge_pct is None, c.offer
     f, c = _discounted(rating=None, done_reason="rated_nopic"), _cand("too much")
     await _one(f, c, Jev(price=.95, drop=(BOT,)))
@@ -386,11 +386,11 @@ async def case_a_missing_bot_answer_blocks_every_money_line():
     f.custom_fields = json.dumps({**json.loads(f.custom_fields), KEY: saved})
     await _one(f, c, Jev(error="read timed out"))
     assert wcfi_signals.answer(c).price_ask and not wcfi_bot.price_ask(c), wcfi_signals.answer(c)
-    await wc._prep_offer(c, f, S, keys=True, paid=False)
+    await wc._prep_offer("acc", c, f, S, keys=True, paid=False)
     assert c.offer is None and c.nudge_pct is None, c.offer
     f, c = _open(), _cand("too much")
     await _one(f, c, Jev(price=.95))
-    await wc._prep_offer(c, f, S, keys=True, paid=False)
+    await wc._prep_offer("acc", c, f, S, keys=True, paid=False)
     assert wcfi_bot.price_ask(c) and c.offer is not None and c.offer.trigger == "haggle", c.offer
 
 
@@ -442,7 +442,7 @@ def _photo(text: str, said: str) -> wc._Candidate:
 async def case_a_photo_description_alone_is_not_his_words():
     f, c, jev = _new(), _photo(PHOTO, ""), Jev(bot=.95, content=.95)
     s = await _one(f, c, jev)
-    assert [q for _, q in jev.calls] == [(UNDER18,)] and not s.bot and not s.content, (jev.calls, s)
+    assert jev.calls == [] and not s.bot and not s.content, (jev.calls, s)
     f, c, jev = _new(), _photo(f"show me {PHOTO}", "show me"), Jev(content=.95)
     assert (await _one(f, c, jev)).content and {BOT, CONTENT} <= set(jev.calls[0][1]), jev.calls
     assert jev.calls[0][0]["fan_new_messages"] == "show me", jev.calls
@@ -459,7 +459,7 @@ async def case_a_photo_description_alone_is_not_his_words():
     c, jev = _photo(PHOTO, ""), Jev(bot=.95)
     with patch.object(wcfi_signals, "_ask", jev):
         s = await wcfi_signals.ask_unsaved("x", c, _new(), S, keys=True, now=NOW, paid=False)
-    assert [q for _, q in jev.calls] == [(UNDER18,)] and not s.bot, jev.calls
+    assert jev.calls == [] and not s.bot, jev.calls
 
 
 async def case_typed_he_sent_text_reaches_the_age_question():
@@ -498,7 +498,7 @@ async def case_a_late_answer_merges_per_question():
     assert set(got["probs"]) == {BOT, CONTENT} and set(got["versions"]) == {BOT, CONTENT}, got
 
 
-async def case_money_and_talk_fans_go_before_under18_only_fans():
+async def case_photo_only_fan_takes_no_sweep_slot():
     fans = {1: _new(1), 2: _new(2)}
     by_fan = {1: _first(PHOTO, 1), 2: _first("u sound automated ngl", 2)}
     by_fan[1].said = {11: ""}
@@ -506,7 +506,7 @@ async def case_money_and_talk_fans_go_before_under18_only_fans():
     with patch.object(wcfi_signals, "SWEEP_CAP", 1), patch.object(wcfi_signals, "_ask", jev):
         stats = await wcfi_signals.prepass("x", by_fan, fans, S, keys=True, now=NOW)
     assert [st["fan_new_messages"] for st, _ in jev.calls] == ["u sound automated ngl"], jev.calls
-    assert stats["capped"] == 1 and wcfi_signals.answer(by_fan[2]).bot, stats
+    assert stats["capped"] == 0 and stats["due"] == 1 and wcfi_signals.answer(by_fan[2]).bot, stats
 
 
 async def case_an_age_retry_is_not_starved_by_newer_turns():
@@ -566,7 +566,7 @@ def case_test_chat_matches_live():
     for p, early in ((.9, {"step": "tease", "asked_n": 8}), (.1, None)):
         jev = Jev(content=p)
         with patch.object(wc, "_ask_jev", AsyncMock(return_value=None)), \
-                patch.object(wcfi_signals, "_jev_key", _yes):
+                patch.object(wcfi_signals._jev, "has_key", _yes):
             got = tc._post(tc._body(tc._early_msgs("show me sumthin")),
                            tc.FakeLLM(reply="mm patience im making u something"), jev=jev)[0].json()
         assert got["early"] == early and (CONTENT in got["signal"]["fired"]) is (p > .5), (p, got)

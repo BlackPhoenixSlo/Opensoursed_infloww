@@ -2,25 +2,18 @@
 
 
 import {
-  forwardRef, useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type SelectHTMLAttributes,
+  useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode,
 } from "react";
-import { ChevronDown, type LucideIcon } from "lucide-react";
+import { ChevronDown } from "lucide-react";
 
 import { useOutsideClose } from "@/components/ui/Menu";
+import {
+  HB_DIM, HB_FILL_1, HB_FILL_2, HB_FILL_3, HB_HAIR, HB_TEXT, IF_FIELD, IfNativeSelect,
+  type IconProp, type IfOption,
+} from "@/components/ui/ifControls";
 import { cn } from "@/lib/utils";
 
-export type IfOption<T extends string = string> = {
-  value: T; label: ReactNode; text?: string; disabled?: boolean; title?: string;
-};
-
-export const HB_TEXT = "text-white [html[data-theme=light]_&]:text-fg";
-export const HB_DIM = "text-[#a3a3a3] [html[data-theme=light]_&]:text-fg-dim";
-export const HB_FILL_1 = "bg-[#1a1a1a] [html[data-theme=light]_&]:bg-black/5";
-export const HB_FILL_2 = "bg-[#232323] [html[data-theme=light]_&]:bg-black/5";
-export const HB_FILL_3 = "bg-[#2c2c2c] [html[data-theme=light]_&]:bg-black/[.09]";
-export const HB_HAIR = "border-white/[.09] [html[data-theme=light]_&]:border-black/[.09]";
-
-export type IconProp = { icon?: LucideIcon };
+export { HB_DIM, HB_FILL_1, HB_FILL_2, HB_FILL_3, HB_HAIR, HB_TEXT, IF_FIELD, IfNativeSelect, type IconProp, type IfOption };
 
 
 const optionText = (o: IfOption) => o.text ?? (typeof o.label === "string" ? o.label : o.value);
@@ -173,17 +166,6 @@ type SelectProps<T extends string> = {
   "aria-describedby"?: string;
   className?: string;
 };
-
-export const IF_FIELD = "rounded-md border border-border bg-bg text-[14px] text-fg hover:border-accent";
-
-export const IfNativeSelect = forwardRef<HTMLSelectElement, SelectHTMLAttributes<HTMLSelectElement>>(
-  ({ className, ...rest }, ref) => (
-    <select ref={ref}
-      className={cn(IF_FIELD, "h-8 px-[11px] outline-none focus:border-accent disabled:cursor-not-allowed disabled:opacity-50", className)}
-      {...rest} />
-  ),
-);
-IfNativeSelect.displayName = "IfNativeSelect";
 
 export function IfSelect<T extends string>({ size = "md", ...p }: SelectProps<T> & { size?: "md" | "lg" | "field" }) {
   return (

@@ -16,7 +16,8 @@ export const UNREAD_PREFETCH_TIERS: readonly number[] = [3, 2, 2];
 export const UNREAD_WARM_REUSE_MS = 20_000;
 export const PREFETCH_QUIET_MS = 2_500;
 export const PREFETCH_IDLE_TIMEOUT_MS = 2_000;
-const INTERRUPTS = [...USER_INPUT_EVENTS, "scroll"];
+const TRIED_CAP = 500;
+const INTERRUPTS = [...USER_INPUT_EVENTS.filter((e) => e !== "pointermove"), "scroll"];
 
 type Warm = { aid: string; fid: FanId; lastId: number | undefined; key: string };
 
@@ -31,6 +32,7 @@ function threadHolds(qc: QueryClient, w: Warm): boolean {
 function claim(qc: QueryClient, tried: Set<string>, w: Warm): boolean {
   if (tried.has(w.key)) return false;
   tried.add(w.key);
+  if (tried.size > TRIED_CAP) tried.delete(tried.values().next().value!);
   return !threadHolds(qc, w);
 }
 
@@ -42,23 +44,6 @@ function threadBusy(qc: QueryClient, w: Warm): boolean {
   return observers(qc, w) > 0 || (qc.getQueryState(threadKey(w))?.fetchStatus ?? "idle") !== "idle";
 }
 
-function quietWindow(signal: AbortSignal): Promise<boolean> {
-  return new Promise((resolve) => {
-    let cancelIdle = () => {};
-    const done = (quiet: boolean) => {
-      clearTimeout(timer);
-      cancelIdle();
-      signal.removeEventListener("abort", interrupted);
-      resolve(quiet);
-    };
-    const interrupted = () => done(false);
-    const timer = document.hidden
-      ? undefined
-      : setTimeout(() => { cancelIdle = onIdle(() => done(true), PREFETCH_IDLE_TIMEOUT_MS); }, PREFETCH_QUIET_MS);
-    signal.addEventListener("abort", interrupted);
-  });
-}
-
 export function useUnreadMessagesPrefetch(
   rows: OFChatItem[],
   ready: boolean,
@@ -67,6 +52,7 @@ export function useUnreadMessagesPrefetch(
   const qc = useQueryClient();
   const tried = useRef(new Set<string>());
   const chain = useRef<Promise<void>>(Promise.resolve());
+  const rearm = useRef(() => {});
 
   const [first = 0, ...idle] = tiers;
   const total = idle.reduce((a, b) => a + b, first);
@@ -99,11 +85,33 @@ export function useUnreadMessagesPrefetch(
   useEffect(() => {
     if (!hasIdleTiers) return;
     let live = true;
+    let running = false;
     let inFlight: Warm | null = null;
     let pass = new AbortController();
-    const interrupt = () => pass.abort();
-    const unlisten = onUserInput(interrupt, INTERRUPTS);
-    document.addEventListener("visibilitychange", interrupt);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let cancelIdle = () => {};
+
+    const untried = () => latest.current.ready
+      ? latest.current.idleTiers.find((ws) => ws.some((w) => !tried.current.has(w.key)))
+      : undefined;
+    const disarm = () => {
+      clearTimeout(timer);
+      timer = undefined;
+      cancelIdle();
+      cancelIdle = () => {};
+    };
+    const arm = () => {
+      disarm();
+      if (!live || running || document.hidden || !untried()) return;
+      timer = setTimeout(() => {
+        timer = undefined;
+        cancelIdle = onIdle(() => { cancelIdle = () => {}; void run(); }, PREFETCH_IDLE_TIMEOUT_MS);
+      }, PREFETCH_QUIET_MS);
+    };
+    const interrupt = () => {
+      pass.abort();
+      arm();
+    };
 
     const warm = async (w: Warm, signal: AbortSignal) => {
       if (signal.aborted || !latest.current.ready) return;
@@ -114,27 +122,36 @@ export function useUnreadMessagesPrefetch(
       inFlight = null;
     };
 
-    void (async () => {
-      while (live) {
-        pass = new AbortController();
-        const { signal } = pass;
-        if (!(await quietWindow(signal))) continue;
-        const tier = latest.current.idleTiers.find((ws) => ws.some((w) => !tried.current.has(w.key)));
-        if (!tier) continue;
-        for (const w of tier) {
-          const step = chain.current.then(() => warm(w, signal));
-          chain.current = step;
-          await step;
-        }
+    const run = async () => {
+      const tier = untried();
+      if (!live || !tier) return;
+      running = true;
+      pass = new AbortController();
+      const { signal } = pass;
+      for (const w of tier) {
+        const step = chain.current.then(() => warm(w, signal));
+        chain.current = step;
+        await step;
       }
-    })();
+      running = false;
+      arm();
+    };
+
+    const unlisten = onUserInput(interrupt, INTERRUPTS);
+    document.addEventListener("visibilitychange", interrupt);
+    rearm.current = arm;
+    arm();
 
     return () => {
       live = false;
+      rearm.current = () => {};
+      disarm();
       pass.abort();
       if (inFlight && observers(qc, inFlight) === 0) void qc.cancelQueries({ queryKey: threadKey(inFlight), exact: true });
       unlisten();
       document.removeEventListener("visibilitychange", interrupt);
     };
   }, [hasIdleTiers, qc]);
+
+  useEffect(() => { rearm.current(); }, [ready, signature]);
 }

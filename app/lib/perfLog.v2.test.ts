@@ -182,23 +182,20 @@ it("reload mid-outage before the hello: the old document's events are sent once,
   expect(replays.every((s) => s.body.appVersion === verA && s.body.parentTabId === "parent-a")).toBe(true);
 });
 
-it("tab.vis on every visibility change; beacon on hide keeps events; capture.stats once a minute with seqHigh", async () => {
-  const beacon = vi.fn((_u: string, _b: string) => true);
-  Object.defineProperty(navigator, "sendBeacon", { configurable: true, value: beacon });
+it("tab.vis on every visibility change; unload send on hide keeps events; capture.stats once a minute with seqHigh", async () => {
   const p = await boot();
   await signIn(p);
   visibility = "hidden";
   document.dispatchEvent(new Event("visibilitychange"));
-  const calls = beacon.mock.calls.filter((c) => (JSON.parse(c[1]) as Body).docId === p.docId);
+  const calls = p.sent().filter((s) => s.keepalive);
   expect(calls).toHaveLength(1);
-  const sentBody = calls[0][1];
-  expect(new TextEncoder().encode(sentBody).length).toBeLessThanOrEqual(48 * 1024);
-  const beaconed = JSON.parse(sentBody) as Body;
-  expect(beaconed.events.map((e) => [e.kind, e.meta?.state])).toEqual([["tab.vis", "hidden"]]);
+  expect(new TextEncoder().encode(JSON.stringify(calls[0].body)).length).toBeLessThanOrEqual(48 * 1024);
+  expect(calls[0].body.events.map((e) => [e.kind, e.meta?.state])).toEqual([["tab.vis", "hidden"]]);
   visibility = "visible";
   document.dispatchEvent(new Event("visibilitychange"));
   await run(180_000);
-  expect(p.v2().filter((e) => e.kind === "tab.vis").map((e) => e.meta?.state)).toEqual(["visible", "hidden", "visible"]);
+  const vis = new Map(p.v2().filter((e) => e.kind === "tab.vis").map((e) => [e.seq, e.meta?.state]));
+  expect([...vis.values()]).toEqual(["visible", "hidden", "visible"]);
   const firstSent = new Map<number | undefined, number>();
   for (const s of p.sent().filter(isV2)) {
     for (const e of s.body.events) if (e.kind === "capture.stats" && !firstSent.has(e.seq)) firstSent.set(e.seq, s.at);
@@ -260,8 +257,6 @@ it("50 tabs firing online together: first retries spread over at least 10 s", as
 });
 
 it("hide and show during a Retry-After wait send nothing early", async () => {
-  const beacon = vi.fn((_u: string, _b: string) => true);
-  Object.defineProperty(navigator, "sendBeacon", { configurable: true, value: beacon });
   const p = await boot();
   await signIn(p);
   vi.spyOn(Math, "random").mockReturnValue(0);
@@ -274,7 +269,7 @@ it("hide and show during a Retry-After wait send nothing early", async () => {
   visibility = "visible";
   document.dispatchEvent(new Event("visibilitychange"));
   await run(100_000);
-  expect(beacon.mock.calls.filter((c) => (JSON.parse(c[1]) as Body).docId === p.docId)).toEqual([]);
+  expect(p.sent().filter((s) => s.keepalive)).toEqual([]);
   expect(p.sent().length).toBe(failed);
   await run(60_000);
   expect(p.sent().filter((s) => s.ok).flatMap((s) => s.body.events).filter((e) => ops.includes(e.opId))).toHaveLength(5);
@@ -352,6 +347,31 @@ it("a legacy batch failing after capture:false is not queued again", async () =>
   expect(p.sent().filter((s) => !isV2(s))).toHaveLength(2);
   await run(30_000);
   expect(p.sent().filter((s) => s.at > 10_000)).toEqual([]);
+});
+
+it("repeated hides during a 502 backoff send each event at most once at unload", async () => {
+  const p = await boot();
+  await signIn(p);
+  always = { status: 502, body: { ok: false } };
+  const ops = p.many(5);
+  await run(10_000);
+  expect(p.sent().filter((s) => s.body.events.some((e) => ops.includes(e.opId))).length).toBeGreaterThan(0);
+  const hideShow = () => {
+    visibility = "hidden";
+    document.dispatchEvent(new Event("visibilitychange"));
+    window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+    visibility = "visible";
+    document.dispatchEvent(new Event("visibilitychange"));
+  };
+  hideShow();
+  hideShow();
+  ops.push(...p.many(1));
+  hideShow();
+  hideShow();
+  const seqs = p.sent().filter((s) => s.keepalive).flatMap((s) => s.body.events.map((e) => e.seq));
+  expect(new Set(seqs).size).toBe(seqs.length);
+  const sentOps = p.sent().filter((s) => s.keepalive).flatMap((s) => s.body.events).filter((e) => ops.includes(e.opId));
+  expect(sentOps).toHaveLength(6);
 });
 
 it("online after a 503 Retry-After: no retry before Retry-After, then sent once", async () => {

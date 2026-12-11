@@ -35,7 +35,7 @@ describe("Composer: lock text", () => {
     const { onSend } = await renderComposer();
 
     await user.click(ppvPill());
-    await user.type(price(), "5");
+    await user.type(await screen.findByRole("textbox", { name: "PPV price" }), "5");
     await user.click(lock());
     await user.type(textbox(), "one{Enter}");
     await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
@@ -54,7 +54,7 @@ describe("Composer: lock text", () => {
     onSend.mockImplementationOnce(() => Promise.reject(new Error("relay said no")));
 
     await user.click(ppvPill());
-    await user.type(price(), "5");
+    await user.type(await screen.findByRole("textbox", { name: "PPV price" }), "5");
     await user.click(lock());
     await user.type(textbox(), "later");
     await pickSendAt(user, 5);

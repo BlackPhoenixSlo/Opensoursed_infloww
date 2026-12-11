@@ -8,7 +8,7 @@ import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { useDragPress } from "@/components/useDragPress";
 import { cn } from "@/lib/utils";
 import { lazyModule, useLazyModule } from "@/lib/lazyModule";
-import { isPopoutRoute } from "@/lib/nav";
+import { isPopoutRoute } from "@/lib/navData";
 import { HELP_PATH, useAssistant } from "./AssistantProvider";
 import { type DoRun } from "./doRunReducer";
 import {

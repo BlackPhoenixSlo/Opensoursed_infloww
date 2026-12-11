@@ -78,7 +78,7 @@ describe("Composer: upload from computer", () => {
 
     await user.upload(fileInput(), [png("a.png"), png("b.png")]);
 
-    expect(screen.getByRole("group", { name: "Uploading a.png" })).toBeInTheDocument();
+    expect(await screen.findByRole("group", { name: "Uploading a.png" })).toBeInTheDocument();
     expect(screen.getByRole("group", { name: "Uploading b.png" })).toBeInTheDocument();
     await waitFor(() => expect(uploadFile).toHaveBeenCalledTimes(1));
     pending[0].resolve(ok(501));

@@ -22,18 +22,12 @@ import { MONEY_ROWS_CAP, MONEY_TYPES, isMoney, type MoneyTypeKey } from "@/lib/n
 import { readMoneyList } from "@/lib/moneyLists";
 import {
   SEEN_KEY,
-  SNAPSHOT_MAX_ITEMS,
-  readMoneySnapshot,
   readSeenTs,
   resolveRailAccounts,
-  slimNotif,
-  snapshotKeyOf,
   unseenCountOf,
-  writeMoneySnapshot,
   writeSeenTs,
   type NotificationItem,
   type RailSettings,
-  type SnapshotMap,
 } from "@/lib/moneyRailStorage";
 
 const DETAIL_ROWS_LOOKAHEAD = 3;
@@ -195,7 +189,6 @@ function useTabVisible(): boolean {
 }
 
 interface StoredFeed {
-  snapshot: SnapshotMap;
   seenTs: number;
   hydrated: boolean;
 }
@@ -214,16 +207,16 @@ export function useMoneyRailFeed({
   activeAccounts: readonly RailCandidate[];
   open: boolean;
 }) {
-  const [stored, setStored] = useState<StoredFeed>({ snapshot: {}, seenTs: 0, hydrated: false });
+  const [stored, setStored] = useState<StoredFeed>({ seenTs: 0, hydrated: false });
   // No useScope() on purpose: the rail watches every active model so money on another model is never missed.
-  const { snapshot, seenTs, hydrated } = stored;
+  const { seenTs, hydrated } = stored;
   useEffect(() => {
     let seen = readSeenTs();
     if (!seen) {
       seen = Date.now();
       writeSeenTs(seen);
     }
-    setStored({ snapshot: readMoneySnapshot(), seenTs: seen, hydrated: true });
+    setStored({ seenTs: seen, hydrated: true });
   }, []);
   
   const targetAccountIds = useMemo<string[]>(
@@ -241,7 +234,6 @@ export function useMoneyRailFeed({
       else missedWhileHiddenRef.current = true;
     };
     const onStorage = (e: StorageEvent) => {
-      if (e.key === "chatterly:notif-history:v1") bump();
       if (e.key === SEEN_KEY) {
         const ts = readSeenTs();
         setStored((s) => (s.seenTs === ts ? s : { ...s, seenTs: ts }));
@@ -267,39 +259,15 @@ export function useMoneyRailFeed({
       queryFn: ({ signal }) => readMoneyList(aid, type, signal),
       enabled: hydrated && feedReady,
       staleTime: LIST_STALE_MS,
-      refetchOnWindowFocus: true,
+      refetchOnWindowFocus: false,
       // eslint-disable-next-line local/no-fixed-polling -- safety re-read of OF's feed for rows SSE missed (TODO verify: could be ssePoll)
       refetchInterval: LIST_SAFETY_POLL_MS,
       ...gateOptions(gateOf(aid)),
-      placeholderData: () => snapshot[snapshotKeyOf(aid, type)]?.items,
     })),
   });
 
   const dataSig = listQueries.map((q) => q.dataUpdatedAt).join(",");
 
-  useEffect(() => {
-    if (!hydrated) return;
-    const map = readMoneySnapshot();
-    let dirty = false;
-    listQueries.forEach((q, i) => {
-      const def = queryDefs[i];
-      if (!def || !q.data || q.isPlaceholderData || !q.dataUpdatedAt) return;
-      const key = snapshotKeyOf(def.aid, def.type);
-      if (map[key]?.at === q.dataUpdatedAt) return;
-      map[key] = { at: q.dataUpdatedAt, items: q.data.slice(0, SNAPSHOT_MAX_ITEMS).map(slimNotif) };
-      dirty = true;
-    });
-    if (dirty) writeMoneySnapshot(map);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hydrated, dataSig]);
-
-  const placeholderAids = new Set<string>();
-  listQueries.forEach((q, i) => {
-    if (q.isPlaceholderData) {
-      const def = queryDefs[i];
-      if (def) placeholderAids.add(def.aid);
-    }
-  });
   const anyRefreshing = listQueries.some((q) => q.isFetching);
 
   const merged = useMemo<MergedItem[]>(
@@ -308,9 +276,8 @@ export function useMoneyRailFeed({
       readNotifHistory(),
       targetAccountIds,
     ),
-    // `snapshot` stays a dep: placeholder rows arrive via q.data without moving dataUpdatedAt (dataSig).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [dataSig, queryDefs, targetAccountIds, historyTick, snapshot],
+    [dataSig, queryDefs, targetAccountIds, historyTick],
   );
 
   const unseen = unseenCountOf(merged, seenTs);
@@ -329,19 +296,6 @@ export function useMoneyRailFeed({
     return distinctPayers(merged.slice(0, Math.min(want, DETAIL_ROWS_MAX)))
       .map(({ accountId, fanId }) => ({ aid: accountId, fanId }));
   }, [merged, open, settings.bigRows, settings.smallRows]);
-
-  const chatQueries = useQueries({
-    queries: detailTargets.map(({ aid, fanId }) => ({
-      queryKey: ["chat-detail", aid, fanId] as const,
-      queryFn: () => relay.get<OFChatItem>(
-        // background: up to 12 OF calls per account re-fired on each SSE money event; 'user' priority would crowd out real clicks in the per-account lane.
-        `/api/of/v2/chats/${fanId}`, { accountId: aid, priority: "background" },
-      ),
-      enabled: hydrated,
-      staleTime: 60_000,
-      refetchOnWindowFocus: false,
-    })),
-  });
 
   const qc = useQueryClient();
   const [chatsCacheTick, setChatsCacheTick] = useState(0);
@@ -376,6 +330,19 @@ export function useMoneyRailFeed({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [qc, chatsCacheTick]);
 
+  const chatQueries = useQueries({
+    queries: detailTargets.map(({ aid, fanId }) => ({
+      queryKey: ["chat-detail", aid, fanId] as const,
+      queryFn: () => relay.get<OFChatItem>(
+        // background: up to 12 OF calls per account re-fired on each SSE money event; 'user' priority would crowd out real clicks in the per-account lane.
+        `/api/of/v2/chats/${fanId}`, { accountId: aid, priority: "background" },
+      ),
+      enabled: hydrated && !cachedChats.get(`${aid}:${fanId}`)?.lastMessage,
+      staleTime: 60_000,
+      refetchOnWindowFocus: false,
+    })),
+  });
+
   const attribQueries = useQueries({
     queries: detailTargets.map(({ aid, fanId }) => ({
       queryKey: ["money-rail-attrib", aid, fanId] as const,
@@ -394,8 +361,8 @@ export function useMoneyRailFeed({
     const map = new Map<string, ReplyState>();
     detailTargets.forEach((t, i) => {
       const key = `${t.aid}:${t.fanId}`;
-      const detail = chatQueries[i]?.data ?? null;
       const cached = cachedChats.get(key) ?? null;
+      const detail = cached?.lastMessage ? null : (chatQueries[i]?.data ?? null);
       const st = replyStateOf(detail, cached, t.aid, lastOutboundOf(attribQueries[i]?.data));
       if (st) map.set(key, st);
     });
@@ -424,5 +391,5 @@ export function useMoneyRailFeed({
 
   const anyLoading = listQueries.some((q) => q.isLoading);
 
-  return { targetAccountIds, merged, unseen, replyStates, placeholderAids, anyRefreshing, anyLoading };
+  return { targetAccountIds, merged, unseen, replyStates, anyRefreshing, anyLoading };
 }

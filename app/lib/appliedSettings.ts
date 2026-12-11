@@ -10,7 +10,7 @@ import { relay } from "@/lib/relay";
 import { useScope } from "@/contexts/ScopeContext";
 import { usePrincipalId } from "@/hooks/useEmployeeKey";
 import { zoneOffsetNow } from "@/lib/creatorClock";
-import { browserTimeZone, type WeekStart } from "@/lib/shifts";
+import { browserTimeZone, type WeekStart } from "@/lib/shiftsClock";
 
 export type FeatureFlag = "fansly_manager" | "fanvue_manager" | "leak_tracker" | "privacy_manager";
 export type FeatureFlags = Record<FeatureFlag, boolean>;

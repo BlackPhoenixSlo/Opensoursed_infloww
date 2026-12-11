@@ -1,7 +1,7 @@
 import {
-  isDivider, isGroup, SETTINGS_TABS, SIDEBAR, SIDEBAR_FOOTER, visibleLinks, visibleSidebar,
-  type NavFilter, type NavLink,
-} from "@/lib/nav";
+  isDivider, isGroup, SETTINGS_TABS_DATA as SETTINGS_TABS, SIDEBAR_DATA as SIDEBAR, SIDEBAR_FOOTER_DATA as SIDEBAR_FOOTER,
+  visibleLinks, visibleSidebar, type NavFilter, type NavLinkData as NavLink,
+} from "@/lib/navData";
 
 export type PrepassHit =
   | { kind: "navigate"; href: string; label: string }

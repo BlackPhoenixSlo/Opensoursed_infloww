@@ -530,7 +530,7 @@ describe("platform nav map (Infloww's fanslyMenu, index.9f50f370.js @10699639)",
   it("a `flag` link shows only while its flag is on; an absent flags map is every flag off", () => {
     const nodes: NavNode[] = [
       { label: "Dark", href: "/dark", flag: "fansly_manager" },
-      { label: "Group", icon: FANSLY_NAV.filter(isGroup)[0].icon, children: [{ label: "Dark child", href: "/dark/child", flag: "fansly_manager" }] },
+      { label: "Group", icon: Users, children: [{ label: "Dark child", href: "/dark/child", flag: "fansly_manager" }] },
       { label: "Lit", href: "/lit" },
     ];
     expect(outline(visibleSidebar(nodes, OWNER))).toEqual(["Lit"]);

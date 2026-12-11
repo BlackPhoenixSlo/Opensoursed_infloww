@@ -384,8 +384,15 @@ def case_bulk_paste_audit_row_keeps_no_password():
     from sqlalchemy import select
     from db.engine import get_session
     from db.models import Action
+    import proxy_probe
     _reset()
-    r = OWNER_A.post("/admin/proxies/bulk", json={"text": f"bulk.invalid:7001:bulkuser:{PW} bulk-audit"})
+    saved = proxy_probe.probe_of, proxy_probe.probe
+    proxy_probe.probe_of = lambda p, timeout_s=15: {"ok": True, "ttfb_ms": 7}
+    proxy_probe.probe = lambda p, timeout_s=15: {"ok": True, "ip": "203.0.113.9", "geo": "HU"}
+    try:
+        r = OWNER_A.post("/admin/proxies/bulk", json={"text": f"bulk.invalid:7001:bulkuser:{PW} bulk-audit"})
+    finally:
+        proxy_probe.probe_of, proxy_probe.probe = saved
     assert r.status_code == 200 and r.json()["added"], r.text
 
     async def _rows():
@@ -794,7 +801,7 @@ def case_speed_never_moves_a_kept_creator_or_crosses_a_tier():
                                            deactivated=frozenset(), speed=speed)
     assert (got["label"], kept) == ("fast", False), "due: the fastest of the same tier, not tier 1's faster one"
     assert proxy_registry.failover_pool("fast", bad={"fast"}, geo=nogeo, verify=lambda p: True,
-                                        deactivated=frozenset(), speed=speed) == ["9"]
+                                        deactivated=frozenset(), speed=speed) == {"9": "slow"}
     assert proxy_registry.get_for_account("9")["label"] == "slow", "failover stays in tier 0 over a faster tier 1"
     assert [p["label"] for p in proxy_registry.pool_entries() if "9" in proxy_registry._ids_on(p)] == ["slow"], \
         "one IP per Creator"
@@ -829,7 +836,7 @@ def case_every_auto_path_prefers_a_free_proxy():
         assert (got["label"], kept) == ("free", False), ("assign", seed, got)
         write(pool("src", ["9"]), pool("used", ["1"]), pool("free"))
         assert proxy_registry.failover_pool("src", bad={"src"}, geo=nogeo, verify=lambda p: True,
-                                            deactivated=frozenset(), rng=rng) == ["9"]
+                                            deactivated=frozenset(), rng=rng) == {"9": "free"}
         assert proxy_registry.get_for_account("9")["label"] == "free", ("failover", seed)
         write(pool("used", ["1", "2"]), pool("free"))
         assert proxy_registry.rebalance_step(bad=set(), due=set(), geo=nogeo, verify=lambda p: True,
@@ -1065,7 +1072,7 @@ def case_tier_order_table():
         moved = proxy_registry.failover_pool(by[src], bad=set(), geo=nogeo, verify=verify_of(dead, seen),
                                              deactivated=frozenset(), rng=_FirstRng())
         assert len(moved) == 1, moved
-        got = name_of[proxy_registry.get_for_account(moved[0])["label"]]
+        got = name_of[proxy_registry.get_for_account(next(iter(moved)))["label"]]
         assert (got, "".join(seen)) == (want, probed), (src, dead, got, seen)
 
 def case_sync_prefers_idle_later_tier_to_sharing():
@@ -1076,5 +1083,69 @@ def case_sync_prefers_idle_later_tier_to_sharing():
     proxy_registry.sync_pool(f"{L2},|,{L3}")
     assert proxy_registry.get_for_account(CREATOR_A)["label"] == spare
     assert proxy_registry.get_for_account(CREATOR_B)["label"] == second
+
+def case_pool_rows_carry_speed_and_creator_count_never_the_proxy():
+    import proxy_health_decide
+    _reset(f"{L1},{L2},{L3}")
+    first = proxy_registry.pool_entries()[0]["label"]
+    account_registry.upsert_account("pool-watcher-1", role=account_registry.ROLE_WATCHER)
+    for aid in (CREATOR_A, CREATOR_B, "pool-watcher-1", "deleted-creator-9"):
+        proxy_registry.assign_account(first, aid)
+    proxy_health._state[first] = {**proxy_health_decide.blank(), "probe": {"ok": True, "ttfb_ms": 321},
+                                  "probed_at": proxy_health._now()}
+    try:
+        for client, mine in ((OWNER_A, CREATOR_A), (OWNER_B, CREATOR_B)):
+            r = client.get("/admin/proxies")
+            rows = r.json()["pool"]["proxies"]
+            assert len(rows) == 1 and set(rows[0]) == {"slot", "health", "ttfb_ms", "creators", "account_ids"}, rows
+            assert (rows[0]["ttfb_ms"], rows[0]["creators"], rows[0]["account_ids"]) == (321, 1, [mine]), rows
+            for needle in (first, "pool-1.invalid", "pooluser1", PW, "8001"):
+                assert needle not in r.text, f"pool field {needle!r} leaked"
+        rows = fx.login_owner("agency_master").get("/admin/proxies").json()["pool"]["proxies"]
+        row = next(x for x in rows if x["slot"] == 1)
+        assert row["creators"] == 2 and row["ttfb_ms"] == 321, f"live Creators only, no Watcher or stale id: {rows}"
+    finally:
+        proxy_health._state.pop(first, None)
+
+
+def _down(label: str) -> list[str]:
+    import proxy_health_decide
+    proxy_health._moves.clear()
+    proxy_health._state[label] = {**proxy_health_decide.blank(), "down": True, "bad_reason": "down"}
+    return proxy_health._failover(label)
+
+
+def _last_failover(client, label: str):
+    r = client.get("/admin/proxies")
+    for p in proxy_registry.pool_entries():
+        assert p["label"] not in r.text, "a pool label leaked through last_failover"
+    return next(p for p in r.json()["proxies"] if p["label"] == label)["health"].get("last_failover")
+
+
+def case_custom_row_shows_last_failover_clamped_to_the_viewer():
+    import proxy_health_decide
+    _reset(L1)
+    pool_label = proxy_registry.pool_entries()[0]["label"]
+    proxy_registry.upsert({"label": "mine-2", "host": "custom2.invalid", "port": 9001, "user_id": IDS["agency_a_owner"]})
+    proxy_registry.upsert({"label": "shared-1", "host": "shared1.invalid", "port": 9002})
+    proxy_registry.upsert({"label": "shared-2", "host": "shared2.invalid", "port": 9003})
+    proxy_registry.assign_account("mine", CREATOR_A)
+    proxy_registry.assign_account("mine", CREATOR_B)
+    try:
+        assert sorted(_down("mine")) == sorted([CREATOR_A, CREATOR_B])
+        assert _last_failover(OWNER_A, "mine")["moved"] == [{"account_id": CREATOR_A, "to": "mine-2"}]
+        proxy_registry.assign_account("shared-1", CREATOR_A)
+        assert _down("shared-1") == [CREATOR_A]
+        assert _last_failover(OWNER_A, "shared-1")["moved"] == [{"account_id": CREATOR_A, "to": "shared-2"}]
+        assert _last_failover(OWNER_B, "shared-1") is None, "no visible move: no failover shown"
+        proxy_health._step("mine", lambda: proxy_health_decide.FailedOver(5.0, ((CREATOR_A, pool_label),)))
+        assert _last_failover(OWNER_A, "mine") == {"at": 5.0, "moved": [{"account_id": CREATOR_A, "to": None}]}
+        assert OWNER_A.delete("/admin/proxies/mine").status_code == 200
+        proxy_registry.upsert(dict(CUSTOM))
+        assert _last_failover(OWNER_A, "mine") is None, "a new proxy under a deleted label starts clean"
+    finally:
+        for label in ("mine", "mine-2", "shared-1", "shared-2"):
+            proxy_health._state.pop(label, None)
+
 
 _harness.run()

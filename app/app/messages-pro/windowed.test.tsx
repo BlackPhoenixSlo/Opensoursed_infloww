@@ -448,9 +448,12 @@ describe("the Messages Pro route", () => {
     expect(screen.queryByText(`Hello from ${FANS[0].name}`)).toBeNull();
   });
 
-  it.each([["onlyfans", 1], ["privacy", 0]])("Deep link to a %s Creator, Fan List pending: the profile lookup reads users/list %s times", async (platform, reads) => {
+  it.each([["onlyfans", 1], ["privacy", 0]])("Deep link to a %s Creator, Fan List pending and local fan missing identity: the profile lookup reads users/list %s times", async (platform, reads) => {
     relayGet.mockImplementation(async (path: string) => {
       if (String(path).split("?")[0] === "/api/of/v2/chats") return new Promise(() => {});
+      if (String(path) === `/admin/fans/${ACCOUNT_ID}/${FANS[0].id}`) {
+        return { ...fanRecord(FANS[0]), of_display_name: null, of_username: null };
+      }
       return String(path) === "/admin/accounts" ? { accounts: [{ ...ACCOUNT, platform }], active_account_id: ACCOUNT_ID } : fixture(path);
     });
     renderRoute(`/messages-pro/${ACCOUNT_ID}/${FANS[0].id}`);
@@ -458,6 +461,19 @@ describe("the Messages Pro route", () => {
 
     expect(await screen.findByText(THREAD_TEXT)).toBeInTheDocument();
     await vi.waitFor(() => expect(lookups()).toBe(reads));
+  });
+
+  it("Deep link to a known Fan skips /users/list when local fan record already has identity", async () => {
+    relayGet.mockImplementation(async (path: string) => {
+      if (String(path).split("?")[0] === "/api/of/v2/chats") return new Promise(() => {});
+      return fixture(path);
+    });
+    renderRoute(`/messages-pro/${ACCOUNT_ID}/${FANS[0].id}`);
+    const lookups = () => relayGet.mock.calls.filter(([p]) => p === `/api/of/v2/users/list?ids=${FANS[0].id}&view=m`).length;
+
+    expect(await screen.findByText(THREAD_TEXT)).toBeInTheDocument();
+    await vi.waitFor(() => expect(threadHeader()).toHaveTextContent(FANS[0].name));
+    expect(lookups()).toBe(0);
   });
 
   it("Deep link never flashes all-models scope to FanList for unrelated Creators", async () => {
@@ -533,6 +549,34 @@ describe("the Messages Pro route", () => {
     expect(pages.filter((o) => o !== "0")).toEqual([]);
   });
 
+  it("Deep link, known Fan not in the list: keeps fan username and avatar from /admin/fans when /users/list is skipped", async () => {
+    const avatarUrl = "https://cdn.example.test/fan-one.jpg";
+    relayGet.mockImplementation(async (path: string) => {
+      const p = String(path).split("?")[0];
+      if (p === `/admin/fans/${ACCOUNT_ID}/${FANS[0].id}`) {
+        return { ...fanRecord(FANS[0]), avatar_url: avatarUrl };
+      }
+      const answer = await fixture(path);
+      if (p !== "/api/of/v2/chats") return answer;
+      const { list } = answer as { list: typeof CHATS };
+      return { list: list.filter((c) => c.withUser.id !== FANS[0].id), hasMore: true };
+    });
+    const { container } = renderRoute(`/messages-pro/${ACCOUNT_ID}/${FANS[0].id}`);
+
+    expect(await screen.findByText(THREAD_TEXT)).toBeInTheDocument();
+    await vi.waitFor(() => {
+      expect(within(threadHeader()).getByTitle(new RegExp(`@${FANS[0].username}`))).toBeInTheDocument();
+      const avatarImg = container.querySelector('[data-msg-avatar="fan"] img');
+      expect(avatarImg).not.toBeNull();
+      expect(avatarImg?.getAttribute("src")).toContain(encodeURIComponent(avatarUrl));
+    });
+    expect(
+      relayGet.mock.calls
+        .map(([p]) => String(p))
+        .filter((p) => p.startsWith("/api/of/v2/users/list") && p.includes(String(FANS[0].id))),
+    ).toEqual([]);
+  });
+
   it("Deep link with msg: selecting another Fan removes msg before that Fan's Thread asks for messages, and it asks once", async () => {
     const searchAtFirstAsk: string[] = [];
     relayGet.mockImplementation((path: string) => {
@@ -567,7 +611,7 @@ describe("the Messages Pro route", () => {
     client.setQueryData(["of-user", ACCOUNT_ID, fan.id, "full"], fanUser(fan));
     client.setQueryData(["fan", ACCOUNT_ID, fan.id], fanRecord(fan));
     client.setQueryData(["fan-chat-media", ACCOUNT_ID, fan.id, true, 20, true], emptyMedia);
-    client.setQueryData(["fan-chat-media", ACCOUNT_ID, fan.id, false, 20, true], emptyMedia);
+    client.setQueryData(["fan-chat-media", ACCOUNT_ID, fan.id, false, 50, true], emptyMedia);
     client.setQueryData(["fan-ppv-history", ACCOUNT_ID, fan.id, 12], {
       items: [], summary: { count: 0, max_cents: 0, avg_cents: 0, tips_cents: 0, messages_cents: 0, posts_cents: 0 },
     });

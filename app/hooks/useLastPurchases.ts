@@ -27,7 +27,7 @@ async function fetchAllPages(accountId: string): Promise<TransactionRow[]> {
   for (let page = 0; page < MAX_PAGES; page++) {
     const resp = await relay.get<TransactionsResp>(
       `/api/of/v2/payouts/transactions?limit=${PAGE_SIZE}&offset=${page * PAGE_SIZE}`,
-      { accountId },
+      { accountId, priority: "background" },
     );
     const rows = resp.list ?? [];
     all.push(...rows);

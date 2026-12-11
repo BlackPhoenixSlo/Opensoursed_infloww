@@ -14,7 +14,7 @@ vi.mock("@/hooks/useAccountRow", async (orig) => {
 });
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { ReactNode } from "react";
+import { Profiler, type ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 import { settled } from "@/test-utils";
@@ -104,6 +104,17 @@ const { insights } = vi.hoisted(() => ({ insights: { current: undefined as unkno
 vi.mock("@/hooks/useFanInsights", () => ({
   useFanInsights: () => ({ data: insights.current }),
 }));
+const { chatRowScans } = vi.hoisted(() => ({ chatRowScans: vi.fn() }));
+vi.mock("@/hooks/useInboxRealtime", async (orig) => {
+  const actual = await orig<typeof import("@/hooks/useInboxRealtime")>();
+  return {
+    ...actual,
+    findFanChatRow: (...args: Parameters<typeof actual.findFanChatRow>) => {
+      chatRowScans();
+      return actual.findFanChatRow(...args);
+    },
+  };
+});
 vi.mock("./PersonaClaims",() => ({ PersonaClaims: () => "Persona claims" }));
 
 import { FanDrawer } from "./FanDrawer";
@@ -409,7 +420,7 @@ describe("Fan insights closing", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
 
     await user.click(within(dialog).getByRole("tab", { name: "Sales" }));
-    await user.click(within(dialog).getByRole("button", { name: "Click to preview" }));
+    await user.click(await within(dialog).findByRole("button", { name: "Click to preview" }));
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("button", { name: "Close preview" })).toBeNull();
     expect(onClose).toHaveBeenCalledTimes(1);
@@ -681,6 +692,50 @@ describe("Fan insights Spending behavior", () => {
     }
   });
 
+  it("while deferred, Total spend shows the chat list's held spend on the first frame, with no OnlyFans call", () => {
+    sales.historyLoaded = false;
+    qc.setQueryData(["fan-spend", "acct-a", "5,7"], {
+      spend: { 7: { spend_cents: 800, last_purchase_at: null, subscription_status: null, expired_at: null } },
+      currency: "USD",
+    });
+    render(
+      <QueryClientProvider client={qc}>
+        <FanDrawer open defer onClose={vi.fn()} accountId="acct-a" fanId={7} chat={CHAT} />
+      </QueryClientProvider>,
+    );
+    expect(rowsOf(screen.getByRole("region", { name: "Spending behavior" }))[0]).toEqual(["Total spend", "$8"]);
+    expect(relayGet.mock.calls.filter(([p]) => String(p).includes("/users/"))).toHaveLength(0);
+  });
+
+  it("unrelated cache writes neither rescan the chat list nor re-render the drawer; this fan's list row does", () => {
+    let commits = 0;
+    render(
+      <QueryClientProvider client={qc}>
+        <Profiler id="drawer" onRender={() => { commits++; }}>
+          <FanDrawer open defer onClose={vi.fn()} accountId="acct-a" fanId={7} chat={CHAT} />
+        </Profiler>
+      </QueryClientProvider>,
+    );
+    chatRowScans.mockClear();
+    commits = 0;
+    act(() => {
+      qc.setQueryData(["messages", "acct-a", 7], [{ id: 1 }]);
+      qc.setQueryData(["vault-media", "acct-a"], { list: [] });
+      qc.setQueryData(["notif"], { count: 3 });
+      qc.setQueryData(["fan-spend", "acct-b", "7"], { spend: { 7: { spend_cents: 999 } }, currency: "USD" });
+    });
+    expect(chatRowScans).not.toHaveBeenCalled();
+    expect(commits).toBe(0);
+
+    act(() => {
+      qc.setQueryData(["chats", "acct-a"], {
+        pages: [{ rows: [{ withUser: { id: 7, username: "fresh7" }, __accountId: "acct-a" }], hasMore: false }],
+        pageParams: [null],
+      });
+    });
+    expect(chatRowScans).toHaveBeenCalled();
+  });
+
   it("the Spending behavior header names the fan beside its title, and the region keeps its plain name", () => {
     renderInsights();
     const block = screen.getByRole("region", { name: "Spending behavior" });
@@ -779,11 +834,12 @@ describe("Fan drawer media paging", () => {
     expect(fetches.mock.calls[1][0]).toContain("last_id=older");
   });
 
-  it("stops automatic paging on a failed cursor and shows Retry with partial points and fallback stats", async () => {
+  it("shows Retry with partial points and fallback stats when loading the next cursor fails", async () => {
     const fetches = mockGallery([UNSOLD_MEDIA], true, true);
     sales.currency = null;
     insights.current = { ppv_recent: { count: 4, bought: 1, buy_rate_pct: 25, highest_cents: 30, lowest_cents: 5, currency: "CLP" } };
     renderInsights();
+    await userEvent.click(await screen.findByRole("button", { name: "Older" }));
     await screen.findByText(/Couldn't load PPVs/);
     expect(fetches).toHaveBeenCalledTimes(2);
     await userEvent.click(screen.getByRole("tab", { name: "Sales" }));
@@ -798,7 +854,7 @@ describe("Fan drawer media paging", () => {
     expect(fetches).toHaveBeenCalledTimes(3);
   });
 
-  it("keeps server paging reachable after five free-only pages", async () => {
+  it("stops after the first free-only page on open and keeps server paging reachable on Sales", async () => {
     mediaWire.enabled = true;
     const fetches = vi.fn(async (path: string) => {
       const cursor = Number(new URL(path, "http://local.test").searchParams.get("last_id"));
@@ -806,10 +862,35 @@ describe("Fan drawer media paging", () => {
     });
     relayGet.mockImplementation((path: string) => path.includes("/media?") ? fetches(path) : Promise.resolve({}));
     renderInsights();
-    await waitFor(() => expect(fetches).toHaveBeenCalledTimes(5));
+    await screen.findByRole("button", { name: "Older" });
+    expect(fetches).toHaveBeenCalledTimes(1);
+    expect(fetches.mock.calls[0][0]).toContain("limit=50");
     await userEvent.click(screen.getByRole("tab", { name: "Sales" }));
     await userEvent.click(screen.getByRole("button", { name: "Load more from server" }));
-    expect(fetches).toHaveBeenCalledTimes(6);
+    expect(fetches).toHaveBeenCalledTimes(2);
+  });
+
+  it("defers the purchased-media OF read until the Sales tab is opened", async () => {
+    sales.seeded = true;
+    const fetches = mockGallery([UNSOLD_MEDIA], false);
+    renderInsights();
+    await waitFor(() => expect(fetches).toHaveBeenCalledTimes(1));
+    expect(fetches.mock.calls.map(([p]) => String(p))).not.toContainEqual(expect.stringContaining("purchased=1"));
+    await userEvent.click(screen.getByRole("tab", { name: "Sales" }));
+    await waitFor(() => expect(fetches.mock.calls.map(([p]) => String(p))).toContainEqual(expect.stringContaining("purchased=1")));
+  });
+
+  it.each(["pointerEnter", "focus"] as const)("warms the purchased-media OF read on Sales tab %s before click", async (event) => {
+    sales.seeded = true;
+    const fetches = mockGallery([UNSOLD_MEDIA], false);
+    renderInsights();
+    await waitFor(() => expect(fetches).toHaveBeenCalledTimes(1));
+    expect(fetches.mock.calls.map(([p]) => String(p))).not.toContainEqual(expect.stringContaining("purchased=1"));
+    const salesTab = screen.getByRole("tab", { name: "Sales" });
+    if (event === "pointerEnter") fireEvent.pointerEnter(salesTab);
+    else fireEvent.focus(salesTab);
+    await waitFor(() => expect(fetches.mock.calls.map(([p]) => String(p))).toContainEqual(expect.stringContaining("purchased=1")));
+    expect(salesTab).toHaveAttribute("aria-selected", "false");
   });
 });
 

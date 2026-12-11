@@ -1,7 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { EMPTY_DRAFT, sendBlocked, sendBlockedReason, type SendCtx } from "../components/chat/composerDraft";
 import { perfMeta } from "./perfKinds";
+import { memoryStore, type OutboxStore } from "./perfOutbox";
 import {
   type Carry, carryOf, episodeInit, episodeReduce, type EpisodeAction, type EpisodeCtx, type EpisodeRow, type EpisodeState,
   nextSettleIn, SETTLE_MS, type Snap, snapOf,
@@ -230,5 +231,164 @@ describe("sendBlocked", () => {
     const block = sendBlocked(draft, { ...ctx, ...c });
     expect(block?.kind ?? null).toBe(want);
     expect(block?.note ?? null).toBe(sendBlockedReason(draft, { ...ctx, ...c }));
+  });
+});
+
+describe("reload mid-episode reaches the unload send", () => {
+  type Ev = { kind: string; seq: number };
+  type Body = { docId: string; events: Ev[] };
+  const T0 = 1_767_225_600_000;
+  const ROWS = ["update.recovery", "wait.send.blocked"];
+  let store: OutboxStore;
+  let down: boolean;
+  let quota: number;
+  let visibility: DocumentVisibilityState;
+  let stored: Body[];
+  let unload: { body: Body; referrerPolicy?: ReferrerPolicy }[];
+
+  const reply = (status: number, body: unknown) => Promise.resolve({ ok: status === 200, status, headers: new Headers(), json: async () => body });
+  function fakeFetch(url: string, init?: RequestInit) {
+    if (url.startsWith("/livez")) return down ? Promise.reject(new TypeError("Failed to fetch")) : reply(200, {});
+    const raw = String(init?.body);
+    const body = JSON.parse(raw) as Body;
+    if (init?.keepalive) {
+      if (new TextEncoder().encode(raw).length > quota) return Promise.reject(new TypeError("keepalive quota"));
+      unload.push({ body, referrerPolicy: init.referrerPolicy });
+    }
+    if (down) return reply(502, undefined);
+    stored.push(body);
+    return reply(200, { ok: true, v: 2, accepted: body.events.length, dup: 0, rejected: 0, unscoped: 0, capture: true });
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers({ now: T0 });
+    vi.stubGlobal("fetch", vi.fn(fakeFetch));
+    store = memoryStore();
+    down = false;
+    quota = 65_536;
+    visibility = "visible";
+    stored = [];
+    unload = [];
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => visibility });
+    sessionStorage.clear();
+    vi.spyOn(Math, "random").mockReturnValue(0.99);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    vi.doUnmock("./perfOutbox");
+    Reflect.deleteProperty(document, "visibilityState");
+  });
+
+  const run = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+
+  async function boot() {
+    vi.resetModules();
+    vi.doMock("./perfOutbox", async (orig) => ({ ...(await orig<typeof import("./perfOutbox")>()), idbStore: () => store }));
+    const perf = await import("./perfLog");
+    const { setPerfIdentity } = await import("./perfIdentity");
+    const relay = await import("./relayUpdating");
+    const hook = await import("../hooks/useUpdateEpisode");
+    const { renderHook } = await import("@testing-library/react");
+    const docId = perf.perfSnapshot()[0].meta?.docId as string;
+    setPerfIdentity("chatter", "7");
+    await run(10_000);
+    const view = renderHook(() => hook.useUpdateEpisode("a1", 42, () => ({ text: "" })));
+    const outage = async (events: number, s: number) => {
+      down = true;
+      relay.relayUnreachable();
+      await run(1_000);
+      hook.episodeComposerRefused("updating", "a1", 42);
+      for (let i = 0; i < s; i++) {
+        const n = Math.floor(events / s) + (i < events % s ? 1 : 0);
+        for (let j = 0; j < n; j++) perf.perfLog(perf.perfOpId("chat.list"), "chat.list", "requested");
+        await run(1_000);
+      }
+    };
+    const back = async () => {
+      down = false;
+      await run(5_000);
+      expect(relay.relayUpdating()).toBe(false);
+    };
+    const done = () => {
+      view.unmount();
+      relay.resetRelayUpdating();
+      const t = Date.now();
+      vi.clearAllTimers();
+      vi.setSystemTime(t);
+    };
+    return { docId, outage, back, done };
+  }
+
+  function reload(wasVisible: boolean) {
+    window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: false }));
+    if (!wasVisible) return;
+    visibility = "hidden";
+    document.dispatchEvent(new Event("visibilitychange"));
+  }
+
+  const bySeq = (bodies: Body[], docId: string) => {
+    const out = new Map<number, string>();
+    for (const b of bodies) if (b.docId === docId) for (const e of b.events) out.set(e.seq, e.kind);
+    return out;
+  };
+  const rows = (bodies: Body[], docId: string) => [...bySeq(bodies, docId).values()].filter((k) => ROWS.includes(k)).sort();
+  const unloaded = () => unload.map((u) => u.body);
+
+  async function adopt() {
+    await boot();
+    await run(70_000);
+  }
+
+  it("relay back after an outage that backed ingest off, reload before settle → recovery + open wait once, no referrer", async () => {
+    const a = await boot();
+    await a.outage(400, 20);
+    await a.back();
+    expect(rows(stored, a.docId)).toEqual([]);
+    reload(true);
+    expect(rows(unloaded(), a.docId)).toEqual(ROWS);
+    expect(unload.every((u) => u.referrerPolicy === "no-referrer")).toBe(true);
+    a.done();
+    await adopt();
+    expect(rows(stored, a.docId)).toEqual(ROWS);
+  });
+
+  it("199 queued events → both episode rows reach the unload send first, in their own payload", async () => {
+    const a = await boot();
+    await a.outage(199, 4);
+    await a.back();
+    reload(true);
+    expect(unload[0]?.body.events.map((e) => e.kind).sort()).toEqual(ROWS);
+    expect(rows(unloaded(), a.docId)).toEqual(ROWS);
+    a.done();
+  });
+
+  it.each([["backlog over quota", 4_096, ROWS], ["every unload send refused", 0, []]])(
+    "%s → refused events stay in the outbox and are stored once after adoption",
+    async (_name, q, sentAtUnload) => {
+      const a = await boot();
+      await a.outage(199, 4);
+      await a.back();
+      quota = q;
+      reload(true);
+      expect(rows(unloaded(), a.docId)).toEqual(sentAtUnload);
+      a.done();
+      await adopt();
+      const all = bySeq(stored, a.docId);
+      expect(rows(stored, a.docId)).toEqual(ROWS);
+      expect([...all.values()].filter((k) => k === "chat.list")).toHaveLength(199);
+    },
+  );
+
+  it("still updating when a hidden tab closes (pagehide only) → the open wait, no recovery", async () => {
+    const a = await boot();
+    visibility = "hidden";
+    document.dispatchEvent(new Event("visibilitychange"));
+    await a.outage(60, 3);
+    reload(false);
+    expect(rows(unloaded(), a.docId)).toEqual(["wait.send.blocked"]);
+    a.done();
   });
 });

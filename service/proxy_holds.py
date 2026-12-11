@@ -134,4 +134,4 @@ def foreign_labels() -> frozenset[str]:
     held = foreign_keys()
     if not held:
         return frozenset()
-    return frozenset(p["label"] for p in proxies.pool_entries() if p.get("label") and hold_key(p) in held)
+    return frozenset(p["label"] for p in proxies.load().get("proxies", []) if p.get("label") and hold_key(p) in held)

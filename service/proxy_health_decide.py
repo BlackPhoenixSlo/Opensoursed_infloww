@@ -1,4 +1,4 @@
-# A watcher step with nothing of its own left goes through _resume, the only place Unwatch is emitted: no proxy is left bad or at DOWN_AFTER with nobody watching.
+# A watcher step with nothing of its own left goes through _resume, the only place Unwatch is emitted: no proxy is left bad or at DOWN_AFTER with nobody watching; except a proxy nobody is on (IdleErr): bad and unwatched until its next call event starts a watcher.
 from __future__ import annotations
 
 import logging
@@ -130,6 +130,12 @@ class CallErr:
 
 
 @dataclass(frozen=True)
+class IdleErr:
+    now: float
+    error: Optional[str]
+
+
+@dataclass(frozen=True)
 class ConfirmDue:
     now: float
     gap: float
@@ -169,11 +175,11 @@ class Gone:
 @dataclass(frozen=True)
 class FailedOver:
     now: float
-    moved: tuple[str, ...]
+    moved: tuple[tuple[str, str], ...]
 
 
-Event = Union[CallOk, FlapBad, CallErr, ConfirmDue, ConfirmResult, RecheckWait, RecheckDue, RecheckResult, Gone,
-              FailedOver]
+Event = Union[CallOk, FlapBad, CallErr, IdleErr, ConfirmDue, ConfirmResult, RecheckWait, RecheckDue, RecheckResult,
+              Gone, FailedOver]
 
 
 @dataclass(frozen=True)
@@ -267,7 +273,7 @@ def decide(st: State, ev: Event) -> tuple[State, list[Effect], Next]:
     if isinstance(ev, FlapBad):
         cur = st if st is not None else blank()
         if cur["down"] or cur["errors"] >= DOWN_AFTER:
-            return st, [], None
+            return st, [] if ev.watching else [Watch()], None
         nxt = {**cur, "down": True, "bad_reason": "flapping", "bad_since": ev.now, "rechecks_failed": 0,
                "stall_trip": bool(ev.stalled)}
         why = Log(logging.WARNING, "proxy %s is DOWN (refusing %.0f%% of %d calls)", (ev.pct, ev.calls))
@@ -286,13 +292,19 @@ def decide(st: State, ev: Event) -> tuple[State, list[Effect], Next]:
                           (ev.bursts, STALL_BURST_WINDOW_S // 60))
         return nxt, [why, Announce(True), *([] if ev.watching else [Watch()])], None
 
-    if isinstance(ev, CallErr):
+    if isinstance(ev, (CallErr, IdleErr)):
         cur = st if st is not None else blank()
         nxt = {**cur, "errors": cur["errors"] + 1, "last_error": (ev.error or "error")[:200],
                "last_error_at": ev.now}
         if not cur["errors"]:
             nxt.update(first_error_at=ev.now, streak=cur["streak"] + 1)
-        if nxt["errors"] >= DOWN_AFTER and not nxt["down"] and not ev.watching:
+        if isinstance(ev, IdleErr):
+            if nxt["errors"] < DOWN_AFTER or nxt["down"]:
+                return nxt, [], None
+            nxt.update(down=True, bad_reason="down", bad_since=ev.now, rechecks_failed=0)
+            return nxt, [Log(logging.WARNING, "proxy %s is DOWN (%d failed background probes, nobody on it)",
+                             (DOWN_AFTER,)), Announce(True)], None
+        if nxt["errors"] >= DOWN_AFTER and not ev.watching:
             return nxt, [Watch()], None
         return nxt, [], None
 
@@ -356,9 +368,10 @@ def decide(st: State, ev: Event) -> tuple[State, list[Effect], Next]:
         cur = st if st is not None else blank()
         nxt = {**cur, "failed_over_at": ev.now, "failed_over": cur.get("failed_over", 0) + len(ev.moved)}
         if ev.moved:
-            return nxt, [Log(logging.WARNING, "proxy %s: %d Creator(s) moved to healthy pool proxies: %s",
-                             (len(ev.moved), list(ev.moved)))], None
+            nxt["last_failover"] = {"at": ev.now, "moved": [{"account_id": a, "to": t} for a, t in ev.moved]}
+            return nxt, [Log(logging.WARNING, "proxy %s: %d Creator(s) moved to healthy proxies: %s",
+                             (len(ev.moved), [a for a, _ in ev.moved]))], None
         return nxt, [Log(logging.WARNING,
-                         "proxy %s: nobody moved (no pool proxy answers); retried at the next failed recheck")], None
+                         "proxy %s: nobody moved (no proxy in its group answers); retried at the next failed recheck")], None
 
     raise TypeError(f"unknown proxy health event {ev!r}")

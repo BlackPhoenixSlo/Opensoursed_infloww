@@ -67,7 +67,7 @@ it("refused send, Composer refusal, then accepted send → wait rows + one recov
   await renderComposer();
   await user.type(textbox(), SENTINEL);
   await user.click(screen.getByRole("button", { name: "PPV" }));
-  await user.type(screen.getAllByRole("textbox", { name: "PPV price" })[0], "2.5");
+  await user.type((await screen.findAllByRole("textbox", { name: "PPV price" }))[0], "2.5");
   const result = sender();
 
   perf.fg = 500;

@@ -1070,13 +1070,12 @@ async def _facts(t: _Tick, entry: fd.Entry, fan_id: int, a: _Anchor) -> fd.Facts
 
 
 async def _keyword_jev(t: _Tick, step: dict, facts: fd.Facts) -> fd.Facts:
-    from tenant_keys import typesafe_key_for
     words = None if t.k.dry_run else _fr.keyword_ask(step, facts)
-    if not words or not _jev.wcfi_on() or not await typesafe_key_for(t.account_id):
+    if not words or not _jev.wcfi_on() or not await _jev.has_key(t.account_id):
         return facts
     q, text = _fr.keyword_question(words), _jev.text(facts.reply_text)
     await _text_jev.fill(t.account_id, _fr.FUNNEL_KEYWORD, q, _fr.KEYWORD_BARS, _fr.FUNNEL_KEYWORD_FIELD, text)
-    pick = _fr.keyword_pick(words, _text_jev.get(_fr.FUNNEL_KEYWORD, q, _fr.KEYWORD_BARS, text))
+    pick = _fr.keyword_pick(words, _text_jev.get(t.account_id, _fr.FUNNEL_KEYWORD, q, _fr.KEYWORD_BARS, text))
     return replace(facts, keyword_pick=pick) if pick else facts
 
 

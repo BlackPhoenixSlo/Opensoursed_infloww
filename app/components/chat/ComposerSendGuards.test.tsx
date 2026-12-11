@@ -24,7 +24,7 @@ describe("Composer: send guards", () => {
     const { onSend } = await renderComposer({ fanId: 501 });
     await user.type(textbox(), "unlock me");
     await user.click(screen.getByRole("button", { name: "PPV" }));
-    const [price] = screen.getAllByRole("textbox", { name: "PPV price" });
+    const [price] = await screen.findAllByRole("textbox", { name: "PPV price" });
 
     await user.type(price, "2.5");
     expect(screen.getByRole("alert").textContent).toBe("⚠ Minimum $3 USD or free");

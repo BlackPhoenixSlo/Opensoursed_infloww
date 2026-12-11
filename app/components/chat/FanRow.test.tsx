@@ -7,8 +7,9 @@ vi.mock("@/lib/relay", async (importOriginal) => ({
 }));
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { Profiler } from "react";
 
-import { chatDraftKey } from "@/lib/chatDrafts";
+import { clearChatDrafts, writeChatDraft } from "@/lib/chatDrafts";
 import { applyTypingEvent } from "@/lib/fanTyping";
 import type { OFChatItem } from "@/lib/relay";
 import type { QueryClient } from "@tanstack/react-query";
@@ -89,7 +90,7 @@ describe("FanRow", () => {
   });
 
   it("shows an unsent draft as \"[Draft] …\" in place of the preview, except on the open chat", () => {
-    sessionStorage.setItem(chatDraftKey(ACCOUNT_ID, FAN.id), "see you later");
+    writeChatDraft(ACCOUNT_ID, FAN.id, "see you later");
     try {
       renderRow();
       expect(within(row()).getByText("[Draft] see you later")).toBeInTheDocument();
@@ -100,7 +101,29 @@ describe("FanRow", () => {
       expect(within(row()).queryByText(/\[Draft\]/)).not.toBeInTheDocument();
       expect(row()).toHaveTextContent("Hello there");
     } finally {
-      sessionStorage.clear();
+      clearChatDrafts();
+    }
+  });
+
+  it("typing a draft for the selected row re-renders that row zero times", () => {
+    let commits = 0;
+    try {
+      renderWithProviders(
+        <Profiler id="row" onRender={() => { commits++; }}>
+          <FanRow
+            chat={CHAT} accountId={ACCOUNT_ID} profile={undefined} totalSpendCents={null} spendCurrency="USD"
+            subscriptionStatus={null} expiredAt={null} lastPurchase={null} lastPpvPurchase={null}
+            selected oweDot={false} account={null} now={NOW}
+            onSelect={vi.fn()} schedulePrefetch={vi.fn()} cancelPrefetch={vi.fn()} prefetchNow={vi.fn()}
+            selectedRowRef={vi.fn()}
+          />
+        </Profiler>,
+      );
+      commits = 0;
+      for (const text of ["h", "he", "hel", "hell", "hello"]) act(() => writeChatDraft(ACCOUNT_ID, FAN.id, text));
+      expect(commits).toBe(0);
+    } finally {
+      clearChatDrafts();
     }
   });
 

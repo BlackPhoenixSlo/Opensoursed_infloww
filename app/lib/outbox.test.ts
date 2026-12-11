@@ -39,6 +39,7 @@ describe("classifyAnswer", () => {
     ["503 session_retired → queue", { status: 503, error: "session_retired", relay: true }, "queue"],
     ["409 fan_held → not sent", { status: 409, error: "fan_held" }, "not-sent"],
     ["400 → not sent", { status: 400 }, "not-sent"],
+    ["bare 500 → check chat", { status: 500 }, "check-chat"],
     ["uncertain bare 502 → check chat", { status: 502, uncertain: true }, "check-chat"],
     ["uncertain bare 504 → check chat", { status: 504, uncertain: true }, "check-chat"],
     ["uncertain with OF detail → check chat", { status: 502, error: "upstream", uncertain: true }, "check-chat"],

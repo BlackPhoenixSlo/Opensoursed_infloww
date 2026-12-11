@@ -32,6 +32,7 @@ import {
 } from "@/lib/chatsCache";
 import { useModelGroupMember, useModelGroups } from "@/contexts/ModelGroupContext";
 import { relayNow, relayOffsetKnown } from "@/lib/ageClock";
+import { isUnreadChat } from "@/lib/chatUnread";
 import { platformHonours, type ChatListFilter } from "@/lib/chatFilters";
 import { accountPlatform, type AccountPlatform } from "@/lib/platform";
 import { perfDelivered, perfError, perfLog, perfOpId, perfPaintPending } from "@/lib/perfLog";
@@ -711,6 +712,22 @@ export function chatListAccountKey(scope: Scope, accounts: ReadonlyArray<{ id: s
   return token ? `${key},${token}` : key;
 }
 
+export function placeholderForView<T extends { rows: OFChatItem[] }>(
+  prev: InfiniteData<T> | undefined, prevKey: readonly unknown[], nextKey: readonly unknown[],
+): InfiniteData<T> | undefined {
+  if (!prev) return prev;
+  const from = decodeChatsKey(prevKey);
+  const to = decodeChatsKey(nextKey);
+  if (from.listId !== to.listId || from.query !== to.query || from.order !== to.order) return undefined;
+  if (from.filter === to.filter || to.filter === null) return prev;
+  if (to.filter !== "unread") return undefined;
+  const pages = prev.pages.map((page) => {
+    const rows = page.rows.filter(isUnreadChat);
+    return rows.length === page.rows.length ? page : { ...page, rows };
+  });
+  return pages.some((page) => page.rows.length) ? { ...prev, pages } : undefined;
+}
+
 export function chatsQueryKey(
   scopeKind: Scope["kind"], accountKey: string,
   { filter = null, listId = null, query = null, limit = PAGE_SIZE, order = "recent", gated = false }:
@@ -816,7 +833,7 @@ export function useChatList(params: ChatListParams = {}) {
         prevKey[1] === scopeKey[1] &&
         (scope.kind !== "model" || prevKey[2] === scopeKey[2]) &&
         tokenOf(String(prevKey[2] ?? "")) === tokenOf(accountKey);
-      const previous = sameScope ? keepPreviousData(prev) : undefined;
+      const previous = sameScope && prevKey ? keepPreviousData(placeholderForView(prev, prevKey, queryKey)) : undefined;
       if (!previous) return previous;
       const pages = previous.pages.map((page) => {
         const rows = eligibleFallbackRows(page.rows);
@@ -860,6 +877,7 @@ export function useChatList(params: ChatListParams = {}) {
 
   const cellQuery = cellMap && scope.kind === "all" ? qc.getQueryCache().get(keyHash) : undefined;
   const cellStatus = useInboxCellStatus(cellQuery);
+  const readFromKey = readFrom.join(",");
   const { grey, loading, causes } = useMemo(() => {
     const grey = new Set(cellStatus.grey);
     if (cellQuery && q.data && !q.isPlaceholderData) {
@@ -872,9 +890,11 @@ export function useChatList(params: ChatListParams = {}) {
         for (const id of page.missing) if (!pending?.has(id) && !clean?.has(id)) grey.add(id);
       });
     }
-    const loading = new Set([...cellStatus.loading].filter((id) => !grey.has(id)));
+    const shown = readFromKey ? new Set(readFromKey.split(",")) : null;
+    if (shown) for (const id of grey) if (!shown.has(id)) grey.delete(id);
+    const loading = new Set([...cellStatus.loading].filter((id) => !grey.has(id) && (!shown || shown.has(id))));
     return { grey, loading, causes: waitCauses([...grey, ...loading], cellStatus.causes) };
-  }, [cellQuery, cellStatus, limit, q.data, q.isPlaceholderData]);
+  }, [cellQuery, cellStatus, limit, q.data, q.isPlaceholderData, readFromKey]);
   const fetchedLive = enabled && !q.isPlaceholderData && q.data?.pages[0]?.session === SESSION;
   const unsettled = useMemo(() => new Set(q.data?.pages.flatMap((page) => page.missing ?? [])), [q.data]);
   const failed = useMemo(() => cellMap || q.isPlaceholderData ? NO_FAILED : unsettled, [cellMap, q.isPlaceholderData, unsettled]);

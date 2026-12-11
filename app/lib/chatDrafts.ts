@@ -4,57 +4,63 @@
 import { useCallback, useEffect, useState, useSyncExternalStore, type Dispatch, type SetStateAction } from "react";
 
 import type { FanId } from "@/lib/fanId";
-import { subscribeToStorage } from "@/lib/storageSync";
+import { registerIdentityReset } from "@/lib/identityReset";
 
-const EVENT = "mp-chat-draft-change";
-const subscribe = subscribeToStorage(EVENT);
+const drafts = new Map<string, string>();
+const riches = new Map<string, ChatRich>();
+const listeners = new Map<string, Set<() => void>>();
 
 export const chatDraftKey = (accountId: string, fanId: FanId) => `mp:draft:${accountId}:${fanId}`;
 
+const keyFor = (accountId: string | null, fanId: FanId | null) =>
+  accountId && fanId != null ? chatDraftKey(accountId, fanId) : null;
+
 export function readChatDraft(accountId: string | null, fanId: FanId | null): string {
-  if (!accountId || fanId == null || typeof window === "undefined") return "";
-  try {
-    return window.sessionStorage.getItem(chatDraftKey(accountId, fanId)) ?? "";
-  } catch {
-    return "";
-  }
+  const key = keyFor(accountId, fanId);
+  return key ? drafts.get(key) ?? "" : "";
 }
 
-function writeChatDraft(accountId: string, fanId: FanId, text: string): void {
+export function writeChatDraft(accountId: string, fanId: FanId, text: string): void {
   const key = chatDraftKey(accountId, fanId);
-  if (readChatDraft(accountId, fanId) === (text.trim() ? text : "")) return;
-  try {
-    if (text.trim()) window.sessionStorage.setItem(key, text);
-    else window.sessionStorage.removeItem(key);
-  } catch {
-    return;
-  }
-  window.dispatchEvent(new Event(EVENT));
+  const next = text.trim() ? text : "";
+  if ((drafts.get(key) ?? "") === next) return;
+  if (next) drafts.set(key, next);
+  else drafts.delete(key);
+  listeners.get(key)?.forEach((fn) => fn());
 }
+
+export function subscribeChatDraft(accountId: string, fanId: FanId, fn: () => void): () => void {
+  const key = chatDraftKey(accountId, fanId);
+  const set = listeners.get(key) ?? new Set();
+  listeners.set(key, set);
+  set.add(fn);
+  return () => {
+    set.delete(fn);
+    if (!set.size && listeners.get(key) === set) listeners.delete(key);
+  };
+}
+
+export function clearChatDrafts(): void {
+  drafts.clear();
+  riches.clear();
+  for (const set of listeners.values()) set.forEach((fn) => fn());
+}
+
+registerIdentityReset(clearChatDrafts);
 
 export interface ChatRich { html: string; plain: string }
-export const chatRichKey = (accountId: string, fanId: FanId) => `mp:draft-rich:${accountId}:${fanId}`;
 
 export function readChatRich(accountId: string | null, fanId: FanId | null): ChatRich | null {
-  if (!accountId || fanId == null || typeof window === "undefined") return null;
-  try {
-    const raw = window.sessionStorage.getItem(chatRichKey(accountId, fanId));
-    const r = raw ? (JSON.parse(raw) as ChatRich) : null;
-    if (!r || typeof r.html !== "string" || typeof r.plain !== "string") return null;
-    return readChatDraft(accountId, fanId).trim() === r.plain.trim() ? r : null;
-  } catch {
-    return null;
-  }
+  const key = keyFor(accountId, fanId);
+  const r = key ? riches.get(key) : undefined;
+  return r && readChatDraft(accountId, fanId).trim() === r.plain.trim() ? r : null;
 }
 
 export function writeChatRich(accountId: string | null, fanId: FanId | null, rich: ChatRich | null): void {
-  if (!accountId || fanId == null || typeof window === "undefined") return;
-  try {
-    if (rich) window.sessionStorage.setItem(chatRichKey(accountId, fanId), JSON.stringify(rich));
-    else window.sessionStorage.removeItem(chatRichKey(accountId, fanId));
-  } catch {
-    return;
-  }
+  const key = keyFor(accountId, fanId);
+  if (!key) return;
+  if (rich) riches.set(key, rich);
+  else riches.delete(key);
 }
 
 export function useChatDraft(accountId: string | null, fanId: FanId | null): [string, Dispatch<SetStateAction<string>>] {
@@ -69,6 +75,12 @@ export function useChatDraft(accountId: string | null, fanId: FanId | null): [st
   return [text, set];
 }
 
+const noop = () => {};
+
 export function useChatDraftText(accountId: string | null, fanId: FanId | null): string {
+  const subscribe = useCallback(
+    (fn: () => void) => (accountId && fanId != null ? subscribeChatDraft(accountId, fanId, fn) : noop),
+    [accountId, fanId],
+  );
   return useSyncExternalStore(subscribe, () => readChatDraft(accountId, fanId), () => "");
 }

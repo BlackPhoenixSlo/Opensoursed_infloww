@@ -16,8 +16,8 @@ SERVICE_PROBE = Path(sp.__file__).resolve()
 SECRET = {"host": "203.0.113.9", "port": 8000, "username": "puser", "password": "hunter2pw"}
 
 
-def entry(label, ids):
-    return {"label": label, "assigned_account_ids": ids, **SECRET}
+def entry(label, ids, pool=True):
+    return {"label": label, "assigned_account_ids": ids, **({"pool": True} if pool else {}), **SECRET}
 
 
 def free_entry(label, **kw):
@@ -100,7 +100,7 @@ def fail_on_big(exc):
 
 
 def case_probe_skips_unbound_and_hides_credentials():
-    rows = sp.probe_all([entry("infloww-aaaa1111", ["1"]), entry("infloww-bbbb2222", []),
+    rows = sp.probe_all([entry("infloww-aaaa1111", ["1"]), entry("infloww-bbbb2222", [], pool=False),
                          entry("http://puser:hunter2pw@203.0.113.9:8000", ["2"])],
                         ids_on, routes_of, fake_get(200, 100))
     assert [r["ids"] for r in rows] == [["1"], ["2"]]
@@ -142,7 +142,7 @@ def case_probe_all_marks_free_rows_and_hides_credentials():
 
 def case_pool_counts():
     entries = [entry("infloww-aaaa1111", ["1"]), free_entry("infloww-bbbb2222"),
-               free_entry("infloww-own00000", user_id="u"), entry("infloww-cust0000", [])]
+               free_entry("infloww-own00000", user_id="u"), entry("infloww-cust0000", [], pool=False)]
     assert sp.pool_counts(entries, ids_on) == {"total": 4, "bound": 1, "free": 1, "other": 2}
 
 
@@ -263,6 +263,14 @@ def case_probe_many_runs_each_job_against_one_deadline_and_caps_the_rest():
     assert seen == [0.3, 0.3, 0.3]
 
 
+def case_probe_many_rejects_an_answer_that_lands_after_the_deadline():
+    def probe(entry, deadline):
+        time.sleep(0.5 if entry == "late" else 0)
+        return {"who": entry, "bytes": 7}
+    assert sp.probe_many(["late", "a"], probe, workers=2, cap_s=0.3) == [{"error": "cap", "bytes": 7},
+                                                                         {"who": "a", "bytes": 7}]
+
+
 def case_probe_many_takes_its_deadline_from_the_given_clock():
     seen = []
     out = sp.probe_many(["a", "b"], lambda job, deadline: seen.append(deadline) or {"who": job}, workers=2, cap_s=5,
@@ -319,6 +327,21 @@ def case_piped_into_old_relay_prints_probe_rows():
         ("infloww-aaaa1111", ["7"], None), ("infloww-bbbb2222", None, True)]
     assert all("mbit" in x and "error" not in x and "marked" not in x and "exit_id" not in x for x in rows)
     assert not any(s in r.stdout for s in ("puser", "hunter2pw", "203.0.113.9", "198.51.100.4"))
+
+
+def case_bound_custom_proxy_gets_the_small_url_only_and_is_graded_on_latency():
+    urls = []
+
+    def session():
+        def get(url, routes, timeout):
+            urls.append(url)
+            return (200, sp.BIG_BYTES, None) if url == sp.BIG_URL else (200, 100, None)
+        return get
+    rows = sp.probe_all([entry("own", ["1"], pool=False)], ids_on, routes_of, session)
+    assert set(urls) == {sp.SMALL_URL}, urls
+    assert rows == [{"label": rows[0]["label"], "ids": ["1"], "small_ms": 200, "small_only": True}], rows
+    assert sp.level(rows[0]) == "ok" and sp.level({**rows[0], "small_ms": 700}) == "watch"
+    assert sp.level({"small_ms": 200}) == "alert" and sp.level({"small_ms": 200, "mbit": None}) == "alert"
 
 
 def case_probe_all_flags_marked_entries_only_and_hides_credentials():

@@ -1,3 +1,4 @@
+import { preloadVaultOverlays } from "@/components/vault/VaultManagePanel";
 import { sessionDroppedText } from "@/components/growth/VaultProPage";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -105,6 +106,10 @@ let listsAll: typeof ALL | undefined = ALL;
 
 const FV = { id: "f1c7a5e0-0000-4000-8000-000000000001", nickname: "Fanvue Fiona", has_session: true, platform: "fanvue" };
 let roster: Array<typeof A & { platform?: string }> = [A, B];
+
+beforeAll(async () => {
+  await preloadVaultOverlays();
+});
 
 beforeEach(() => {
   dlRun.sink = undefined;
@@ -353,9 +358,9 @@ describe("the Extras drawer's full download", () => {
 describe("Add media", () => {
   it("reveals the import card over the page, and the back arrow hides it again", async () => {
     await mount();
-    const card = await screen.findByText(/Import to/);
-    expect(card).not.toBeVisible();
+    expect(screen.queryByText(/Import to/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Add media" }));
+    const card = await screen.findByText(/Import to/);
     expect(card).toBeVisible();
     expect(screen.getByRole("button", { name: "Back" }).getAttribute("title")).toMatch(new RegExp(`^${EXTRA_LABEL}\\n`));
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
@@ -487,10 +492,12 @@ describe("the Creator selector", () => {
 
   it("remounts the grid and the import card, and the next read carries the new account_id", async () => {
     await mount();
+    fireEvent.click(screen.getByRole("button", { name: "Add media" }));
+    const cardBefore = (await screen.findByText(/Import to/)).closest("section");
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
     fireEvent.click(within(rail()).getByRole("button", { name: "Search" }));
     expect(within(rail()).getByPlaceholderText("Search")).toBeTruthy();
     const gridBefore = rail();
-    const cardBefore = screen.getByText(/Import to/).closest("section");
     relayGet.mockClear();
 
     fireEvent.click(creatorRow("Creator B"));

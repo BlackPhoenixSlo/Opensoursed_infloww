@@ -14,7 +14,7 @@ from datetime import datetime, timedelta  # noqa: E402
 from unittest.mock import AsyncMock, patch  # noqa: E402
 
 from automations import pic_rating, wcfi_bot, wcfi_decide, wcfi_offers, wcfi_rate, wcfi_settings, wcfi_style  # noqa: E402
-from automations import wcfi_react, wcfi_signals  # noqa: E402
+from automations import wcfi_personal_ask as wpa, wcfi_react, wcfi_signals  # noqa: E402
 from automations import _info_jev as ij, _text_jev  # noqa: E402
 from automations import welcome_chatter_for_info as wc  # noqa: E402
 from automations._router_jev import GateError  # noqa: E402
@@ -28,7 +28,7 @@ from fans import _pic_rating  # noqa: E402
 from _gc_fixtures import _add_msgs, _enable_welcome, _seed_account, _seed_fan  # noqa: E402
 import llm_client  # noqa: E402
 from test_wcfi_rate import CHAT, RATING, Fakes, _entered, _plain, _listed, _say, _use_fake  # noqa: E402
-from _wcfi_price_jev import forbids_jev, price_jev, says_price, talk  # noqa: E402
+from _wcfi_price_jev import forbids_jev, has_key, price_jev, says_price, talk  # noqa: E402
 from test_wcfi_rate import _tick as _rate_tick  # noqa: E402
 
 LINES = list(wcfi_settings.BOT_OPENER_LINES)
@@ -105,13 +105,13 @@ async def case_forbids_ai_rows():
         ("Flirty, loves the gym, 24.", False),
         ("", False),
     ]
-    with patch.object(_text_jev, "_ask", forbids_jev):
+    with patch.object(_text_jev, "_ask", forbids_jev), patch.object(_text_jev, "_has_key", has_key):
         for text, want in rows:
             await wcfi_bot.fill_forbids_ai("acc_forbids_rows", text)
-            assert wcfi_bot.forbids_ai_why(text) == ("forbids" if want else None), (text, want)
+            assert wcfi_bot.forbids_ai_why("acc_forbids_rows", text) == ("forbids" if want else None), (text, want)
         await wcfi_bot.fill_forbids_ai("acc_forbids_rows", "Mia, 23.", "Never reveal you are automated.")
-        assert wcfi_bot.forbids_ai_why("Mia, 23.", "Never reveal you are automated.") == "forbids"
-        assert wcfi_bot.forbids_ai_why("Mia, 23.", None) is None
+        assert wcfi_bot.forbids_ai_why("acc_forbids_rows", "Mia, 23.", "Never reveal you are automated.") == "forbids"
+        assert wcfi_bot.forbids_ai_why("acc_forbids_rows", "Mia, 23.", None) is None
 
 
 def _ask_turn(f, messages, handoff_index=None):
@@ -404,7 +404,8 @@ async def _blocked_without_an_answer(aid: str, fid: int, env: str, *, keys: bool
         Fakes().install()
         with patch.object(_text_jev, "_ask", no_answer), patch.dict(os.environ, {"WCFI_JEV_SIGNALS": env}), \
                 patch.object(pic_rating, "keys_ready", AsyncMock(return_value=keys)), \
-                patch.object(wcfi_signals, "_jev_key", AsyncMock(return_value=True)):
+                patch.object(_text_jev, "_has_key", AsyncMock(return_value=keys)), \
+                patch.object(wcfi_signals._jev, "has_key", AsyncMock(return_value=True)):
             await _tick(aid, tuning={"bot_opener_pct": 100})
     finally:
         wcfi_bot.log.removeHandler(logs)
@@ -1073,6 +1074,30 @@ async def case_rated_ask_lane_pauses_on_age_words_and_never_reopens_flagged():
         assert "looks_adult" not in _custom(f) and pic_rating.FLAG_TAG in json.loads(f.tags)
 
 
+async def case_rated_ask_lane_under_18_said_during_the_scene_wait_sends_nothing():
+    aid, fid = "acc_bot_rated_scene_minor", _normal_fan(15_100)
+    await _new_fan(aid, fid)
+    async with get_session() as s:
+        f = await s.get(Fan, (aid, fid))
+        f.custom_fields = json.dumps({pic_rating.STATE_KEY: {"rating": REC}})
+        f.occupation = "school teacher"
+    await _say(aid, fid, "haha wait are you a bot?")
+    asked = []
+
+    async def scene_ask(account_id, k, qid, q, field, text):
+        if qid != wpa.SCENE:
+            return await forbids_jev(account_id, k, qid, q, field, text)
+        asked.append(text)
+        await _say(aid, fid, "im 16 btw")
+        _text_jev._cache[k] = {c: float(c == "none") for c in q["criteria"]}
+    fake, _ = _use_fake(), Fakes().install()
+    first = AsyncMock(return_value=True)
+    with patch.object(_text_jev, "_ask", scene_ask), patch.object(wc.wcfi_react, "first", first):
+        await _tick(aid)
+    assert asked[:1] == ["school teacher"] and fake.sent == [] and not first.await_count, (asked, fake.sent)
+    assert (await _op(aid, fid))["done_reason"] == pic_rating.FLAGGED_MINOR
+
+
 async def case_rated_ask_lane_closes_after_48h():
     f = _fan({"arm": wcfi_bot.BOT, "trigger": wcfi_bot.ASKED_RATED, "sent_at": "x",
               "asked_rated_at": (datetime.utcnow() - timedelta(hours=47)).isoformat()})
@@ -1607,7 +1632,7 @@ def case_discount_ask_promises_the_offer_the_ppv_gives():
     ]
     for close, settings, pct in rows:
         f = _disc_fan(close=close)
-        lines = wcfi_bot.discount_ask_lines(f, settings)
+        lines = wcfi_bot.discount_ask_lines("acc", f, settings)
         assert lines[-1].endswith(f"another {pct}% off") and "{pct}" not in "".join(lines), (close, pct, lines)
         offer = wcfi_rate.close_discount(close, settings)
         assert offer[2] == f'<p>{wcfi_style.big(pct + "% OFF 😈")}<br />{settings.rate_discount_caption}</p>', offer

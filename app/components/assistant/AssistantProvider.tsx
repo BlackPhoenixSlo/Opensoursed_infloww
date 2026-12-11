@@ -12,7 +12,7 @@ import { useTheme } from "@/hooks/useTheme";
 import { useFlags } from "@/components/shell/useFlags";
 import { relay, relayFile, type AccountMeta } from "@/lib/relay";
 import { saveBlob } from "@/lib/saveFile";
-import { fanDeepLinkHref, isPopoutRoute, sessionGrantedPages } from "@/lib/nav";
+import { fanDeepLinkHref, isPopoutRoute, sessionGrantedPages } from "@/lib/navData";
 import { useAppliedSettings } from "@/lib/appliedSettings";
 import { isChatterOnly } from "@/lib/session";
 import { lazyModule, useLazyModule } from "@/lib/lazyModule";

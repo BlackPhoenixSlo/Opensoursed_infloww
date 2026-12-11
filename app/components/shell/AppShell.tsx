@@ -23,7 +23,7 @@ import { UpdatingBanner } from "@/components/UpdatingBanner";
 import { DeployNotice } from "@/components/DeployNotice";
 import { ClockHeartbeat } from "@/components/shifts/ClockHeartbeat";
 import { lazyModule, preloadQuietly, useLazyModuleState } from "@/lib/lazyModule";
-import { isPopoutRoute, openPopout, POPOUT_WINDOW, rendersAlone } from "@/lib/nav";
+import { isPopoutRoute, openPopout, POPOUT_WINDOW, rendersAlone } from "@/lib/navData";
 import { useNativeShellConfirmed } from "@/lib/nativeShell";
 import { AllPlatformsContext } from "@/lib/platform";
 import { useUpdatingBanner } from "@/lib/deployNotice";

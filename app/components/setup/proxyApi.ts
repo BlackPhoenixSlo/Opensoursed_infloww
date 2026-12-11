@@ -1,7 +1,8 @@
+import { BRAND_NAME } from "@/lib/brand";
 import { cellMode } from "@/lib/cellFlag";
 import { eachCell } from "@/lib/cellMap";
 import { mergeProxies } from "@/lib/cellMerges";
-import { relay, type AccountMeta, type ProxyMeta, type RelayContext } from "@/lib/relay";
+import { relay, type AccountMeta, type PoolSlot, type ProxyMeta, type ProxyPool, type RelayContext } from "@/lib/relay";
 
 export type ProxyChoice = { type: "infloww" } | { type: "none" } | { type: "custom"; label: string; ok: boolean | null; cell?: string };
 
@@ -19,7 +20,11 @@ export function proxyTarget(accountId?: string, cellId?: string): RelayContext {
 
 export const cellRowKey = (cell: string | undefined, id: string) => JSON.stringify([cell, id]);
 
-export function readProxies<T extends { proxies: CellProxy[]; accounts?: Pick<CellAccount, "id" | "cell">[] }>(
+export const POOL_LABEL = `${BRAND_NAME} pool`;
+
+export const slotLabel = ({ cell, slot }: Pick<PoolSlot, "cell" | "slot">) => cell ? `${cell} slot ${slot}` : `slot ${slot}`;
+
+export function readProxies<T extends { proxies: CellProxy[]; accounts?: Pick<CellAccount, "id" | "cell">[]; pool?: ProxyPool }>(
   opts?: { exclude?: boolean },
 ): Promise<T> {
   if (!cellMode()) return relay.get<T>("/admin/proxies", undefined);
@@ -28,13 +33,14 @@ export function readProxies<T extends { proxies: CellProxy[]; accounts?: Pick<Ce
     return {
       ...list, proxies: list.proxies.map((p) => ({ ...p, cell })),
       ...(list.accounts ? { accounts: list.accounts.map((a) => ({ ...a, cell })) } : {}),
+      ...(list.pool?.proxies ? { pool: { ...list.pool, proxies: list.pool.proxies.map((r) => ({ ...r, cell })) } } : {}),
     };
   }, opts).then(mergeProxies<T>);
 }
 
 export interface ProxyList {
   proxies: CellProxy[];
-  pool: { size: number; account_ids: string[]; bad: number };
+  pool: ProxyPool;
 }
 
 export const proxyUseCount = (p: Pick<CellProxy, "assigned_account_ids">) => p.assigned_account_ids?.length ?? 0;

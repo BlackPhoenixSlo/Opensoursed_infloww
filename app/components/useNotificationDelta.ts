@@ -176,7 +176,7 @@ export function useNotificationDelta(): void {
 
   useEffect(() => {
     if (!ready) return;
-    // The only money event with no push path of its own (OF sends no purchase frame); fed off the purchases feed, not the late transactions ledger.
+    // The only money event with no push path of its own; fed off OF's live new_message frame and the purchases feed, not the late transactions ledger.
     const off = eventBus.on("purchase_notified", (env: EventEnvelope) => {
       const aid = env.__account_id;
       const inScope = !!aid && targetIds.includes(aid);
@@ -203,9 +203,12 @@ export function useNotificationDelta(): void {
         (a) => (a.user.id == null || allowsDisplayedInbox(a.accountId, a.user.id)) && arbitrateMsgNotif({ kind: "push", arrival: a })));
   }, [settingsFor, ready, targetIds]);
 
-  useEffect(() => { void primePush(); }, []);
   useEffect(() => {
-    if (!pushSupported()) return;
+    if (!ready) return;
+    void primePush();
+  }, [ready]);
+  useEffect(() => {
+    if (!ready || !pushSupported()) return;
     void syncPush(settings);
     const again = () => { if (document.visibilityState === "visible") void syncPush(settings, { force: true }); };
     let was: boolean | null = null;
@@ -218,5 +221,5 @@ export function useNotificationDelta(): void {
       offStream();
       document.removeEventListener("visibilitychange", again);
     };
-  }, [settings]);
+  }, [ready, settings]);
 }

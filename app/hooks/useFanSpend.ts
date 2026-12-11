@@ -1,11 +1,12 @@
 "use client";
 
 
-import { useCallback, useMemo } from "react";
-import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useEffect, useMemo } from "react";
+import { useQueries, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 
 import { relay, type OFChatItem } from "@/lib/relay";
 import { compareFanIds, type FanId } from "@/lib/fanId";
+import { registerIdentityReset } from "@/lib/identityReset";
 
 export interface FanSpend {
   spend_cents: number | null;
@@ -36,30 +37,65 @@ function chunk<T>(arr: T[], size: number): T[][] {
 
 interface SpendGroup { accountId: string; key: string }
 
-function spendGroupsSig(rows: OFChatItem[]): string {
-  const byAcct = new Map<string, Set<FanId>>();
+const MAX_FANS_PER_ACCOUNT = 2000;
+
+interface AccountBatches { byFan: Map<string, string>; batches: Map<string, string[]> }
+let assigned = new WeakMap<QueryClient, Map<string, AccountBatches>>();
+registerIdentityReset(() => { assigned = new WeakMap(); });
+
+function accountBatches(qc: QueryClient, accountId: string): AccountBatches {
+  let byAcct = assigned.get(qc);
+  if (!byAcct) assigned.set(qc, (byAcct = new Map()));
+  let a = byAcct.get(accountId);
+  if (!a) byAcct.set(accountId, (a = { byFan: new Map(), batches: new Map() }));
+  return a;
+}
+
+function batchKeysFor(a: AccountBatches, ids: string[]): string[] {
+  const keys = new Set<string>();
+  for (const id of ids) {
+    const k = a.byFan.get(id);
+    if (k) keys.add(k);
+  }
+  for (const k of keys) {
+    const fans = a.batches.get(k)!;
+    a.batches.delete(k);
+    a.batches.set(k, fans);
+  }
+  // Sorted so one set always yields the same keys; not `a - b`, NaN on a snowflake id.
+  for (const c of chunk(ids.filter((id) => !a.byFan.has(id)).sort(compareFanIds), CHUNK)) {
+    const k = c.join(",");
+    a.batches.set(k, c);
+    for (const id of c) a.byFan.set(id, k);
+    keys.add(k);
+  }
+  for (const [k, fans] of a.batches) {
+    if (a.byFan.size <= MAX_FANS_PER_ACCOUNT) break;
+    if (keys.has(k)) continue;
+    a.batches.delete(k);
+    for (const id of fans) if (a.byFan.get(id) === k) a.byFan.delete(id);
+  }
+  return [...keys];
+}
+
+function fanIdsSig(rows: OFChatItem[]): string {
+  const byAcct = new Map<string, Set<string>>();
   for (const r of rows) {
     const aid = r.__accountId;
     if (!aid) continue;
     if (!byAcct.has(aid)) byAcct.set(aid, new Set());
-    byAcct.get(aid)!.add(r.withUser.id);
+    byAcct.get(aid)!.add(String(r.withUser.id));
   }
-  const lines: string[] = [];
-  for (const [aid, idSet] of byAcct) {
-    // Sorted so one set always yields the same keys; not `a - b`, NaN on a snowflake id.
-    for (const c of chunk(Array.from(idSet).sort(compareFanIds), CHUNK)) {
-      lines.push(`${aid}\t${c.join(",")}`);
-    }
-  }
-  return lines.join("\n");
+  return Array.from(byAcct, ([aid, ids]) => `${aid}\t${Array.from(ids).sort(compareFanIds).join(",")}`).join("\n");
 }
 
 function useSpendGroups(rows: OFChatItem[]): SpendGroup[] {
-  const sig = spendGroupsSig(rows);
-  return useMemo(() => (sig ? sig.split("\n") : []).map((line) => {
-    const [accountId, key] = line.split("\t");
-    return { accountId, key };
-  }), [sig]);
+  const qc = useQueryClient();
+  const sig = fanIdsSig(rows);
+  return useMemo(() => (sig ? sig.split("\n") : []).flatMap((line) => {
+    const [accountId, ids] = line.split("\t");
+    return batchKeysFor(accountBatches(qc, accountId), ids.split(",")).map((key) => ({ accountId, key }));
+  }), [qc, sig]);
 }
 
 function spendBatchQuery(g: SpendGroup) {
@@ -113,7 +149,7 @@ function combineSpend(
 
 export function useFanSpendBatch(
   rows: OFChatItem[],
-  { staleTime, persist }: { staleTime: number; persist: boolean },
+  { staleTime }: { staleTime: number },
 ): {
   spend: Map<string, FanSpend>;
   settled: boolean;
@@ -126,11 +162,20 @@ export function useFanSpendBatch(
     queries: groups.map((g) => ({
       ...spendBatchQuery(g),
       staleTime,
-      meta: { persist },
       select: selectSpendFor(g.accountId),
     })),
     combine: combineSpend,
   });
+  useEffect(() => {
+    const now = Date.now();
+    for (const g of groups) {
+      const { queryKey } = spendBatchQuery(g);
+      const st = qc.getQueryState(queryKey);
+      if (st?.status === "success" && st.fetchStatus === "idle" && now - st.dataUpdatedAt >= staleTime) {
+        void qc.refetchQueries({ queryKey, exact: true }, { cancelRefetch: false });
+      }
+    }
+  }, [qc, groups, staleTime]);
   const refetch = useCallback(
     (accountIds?: ReadonlySet<string>) => Promise.all(
       groups
@@ -143,7 +188,16 @@ export function useFanSpendBatch(
 }
 
 export function useFanSpend(rows: OFChatItem[]): { spend: Map<string, FanSpend>; loaded: boolean } {
-  return useFanSpendBatch(rows, { staleTime: DAY_MS, persist: true });
+  return useFanSpendBatch(rows, { staleTime: DAY_MS });
+}
+
+export function cachedFanSpend(qc: QueryClient, accountId: string, fanId: FanId): (FanSpend & { currency: string | null }) | null {
+  const id = String(fanId);
+  for (const [, resp] of qc.getQueriesData<SpendBatchResp>({ queryKey: ["fan-spend", accountId] })) {
+    const e = resp?.spend?.[id];
+    if (e) return { ...e, currency: resp.currency === undefined ? "USD" : resp.currency };
+  }
+  return null;
 }
 
 export function useFanSpendEntry(accountId: string, fanId: FanId, enabled: boolean) {

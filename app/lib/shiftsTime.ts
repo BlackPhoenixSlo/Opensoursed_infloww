@@ -1,6 +1,6 @@
-import type { ClockStatus } from "./shifts";
+import { browserTimeZone, clockAction, type WeekStart } from "./shiftsClock";
 
-export type WeekStart = "monday" | "sunday";
+export { browserTimeZone, clockAction, type WeekStart };
 
 export function weekStartOf(d: Date, start: WeekStart): Date {
   const m = new Date(d.getFullYear(), d.getMonth(), d.getDate());
@@ -43,10 +43,6 @@ export function timesheetPath(from: Date, to: Date, group: TimesheetGroup): stri
     group,
   });
   return `/admin/shifts/timesheet?${qs}`;
-}
-
-export function browserTimeZone(): string {
-  return Intl.DateTimeFormat().resolvedOptions().timeZone;
 }
 
 export const pad = (n: number) => String(n).padStart(2, "0");
@@ -139,14 +135,6 @@ export function gmtOffset(iso: string, tz: string): string {
   const minutes = Math.round((wallClockMs(ms, tz) - Math.floor(ms / 1000) * 1000) / 60_000);
   const abs = Math.abs(minutes);
   return `GMT${minutes < 0 ? "-" : "+"}${pad(Math.floor(abs / 60))}:${pad(abs % 60)}`;
-}
-
-export function clockAction(
-  status: ClockStatus | undefined, only?: "in",
-): { kind: "out"; clockEventId: number } | { kind: "pick" } | { kind: "in" } {
-  if (status?.open && only !== "in") return { kind: "out", clockEventId: status.open.clock_event_id };
-  if (status?.reason === "pick_creator") return { kind: "pick" };
-  return { kind: "in" };
 }
 
 export function convertSeconds(seconds: number): string {

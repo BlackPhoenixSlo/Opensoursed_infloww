@@ -6,7 +6,6 @@ import { type FanInsights } from "@/hooks/useFanInsights";
 import { type PpvHistoryItem, type PpvHistoryResp, type SpendEvent } from "@/hooks/useFanPpvHistory";
 
 const UNSOLD_SHOWN = 2;
-const UNSOLD_MAX_PAGES = 5;
 
 export function unsoldOf(points: PpvPoint[], media: FanChatMediaItem[]): FanChatMediaItem[] {
   const byId = new Map(media.map((item) => [item.id, item]));
@@ -14,10 +13,6 @@ export function unsoldOf(points: PpvPoint[], media: FanChatMediaItem[]): FanChat
     const item = p.mediaId == null ? undefined : byId.get(p.mediaId);
     return item ? [item] : [];
   }).slice(-UNSOLD_SHOWN).reverse();
-}
-
-export function shouldPageUnsold(pageCount: number, unsoldCount: number): boolean {
-  return pageCount > 0 && pageCount < UNSOLD_MAX_PAGES && unsoldCount < UNSOLD_SHOWN;
 }
 
 export interface PpvSaleThumb {
@@ -84,8 +79,9 @@ export function fmtFullDateTime(iso: string | null): string {
 
 export function totalSpendText(
   storedCents: number, summary: PpvHistoryResp["summary"] | undefined, currency: string | null,
+  heldCurrency: string | null = null,
 ): string {
-  if (!summary) return "—";
+  if (!summary) return heldCurrency ? money(storedCents, heldCurrency, fmtCents) : "—";
   if (currency === "USD") return storedCents ? fmtCents(storedCents) : "$0";
   return money(summary.total_cents, currency);
 }

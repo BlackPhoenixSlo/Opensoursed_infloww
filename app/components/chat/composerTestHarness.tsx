@@ -8,6 +8,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import type * as RelayModule from "@/lib/relay";
 import type { RelayContext, VaultMedia } from "@/lib/relay";
 import { chatterAccountsQuery } from "@/lib/chatterAccounts";
+import { clearChatDrafts } from "@/lib/chatDrafts";
 import { makeTestQueryClient, renderWithProviders } from "@/test-utils";
 import type { ComposerApi, ComposerProps, SendArgs } from "./Composer";
 import { clearRefusedOffers } from "./refusedOffers";
@@ -145,6 +146,7 @@ export function resetComposerHarness() {
   relayPost.mockClear();
   localStorage.clear();
   sessionStorage.clear();
+  clearChatDrafts();
   clearRefusedOffers();
 }
 
@@ -167,7 +169,7 @@ export async function pickSendAt(user: UserEvent, minutes: number) {
     within(screen.getByRole("toolbar", { name: "Composer buttons" }))
       .getByRole("button", { name: "Timed message" }),
   );
-  const presets = within(screen.getByRole("group", { name: "Send at presets" }));
+  const presets = within(await screen.findByRole("group", { name: "Send at presets" }));
   await user.click(presets.getByRole("button", { name: `+${minutes}m` }));
 }
 

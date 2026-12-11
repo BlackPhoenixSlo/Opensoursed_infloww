@@ -39,7 +39,7 @@ describe("Composer lock text and tag Creators by Platform", () => {
     const { api } = await renderComposer({}, clientOn(platform));
     act(() => api.current!.applyTemplate(lockedPaid));
 
-    const box = within(screen.getByRole("group", { name: "PPV row" })).getByRole("checkbox", { name: "lock text" });
+    const box = within(await screen.findByRole("group", { name: "PPV row" })).getByRole("checkbox", { name: "lock text" });
     expect(box).toHaveAttribute("aria-disabled", "true");
     expect(box).toBeChecked();
     expect(box).toHaveAttribute("title", lock);
@@ -58,7 +58,7 @@ describe("Composer lock text and tag Creators by Platform", () => {
   it("shows OnlyFans lock, tags and GIF controls while the roster loads", async () => {
     const { api } = await renderComposer({}, new QueryClient());
     act(() => api.current!.applyTemplate(lockedPaid));
-    const lock = screen.getByRole("checkbox", { name: "lock text" });
+    const lock = await screen.findByRole("checkbox", { name: "lock text" });
     for (const control of [lock, tagButton(), gifButton()]) {
       expect(control).not.toHaveAttribute("aria-disabled", "true");
     }
@@ -69,7 +69,7 @@ describe("Composer lock text and tag Creators by Platform", () => {
     const { api } = await renderComposer({}, clientOn("onlyfans"));
     act(() => api.current!.applyTemplate(lockedPaid));
 
-    const box = within(screen.getByRole("group", { name: "PPV row" })).getByRole("checkbox", { name: "lock text" });
+    const box = within(await screen.findByRole("group", { name: "PPV row" })).getByRole("checkbox", { name: "lock text" });
     expect(box).toBeEnabled();
     expect(box).not.toHaveAttribute("title");
     await user.click(box);
@@ -85,7 +85,7 @@ describe("Composer lock and tags across roster changes and remounts", () => {
     const client = clientOn("onlyfans");
     await renderComposer({}, client);
     await user.click(tagButton());
-    expect(screen.getByRole("region", { name: "Tag other Creators" })).toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "Tag other Creators" })).toBeInTheDocument();
 
     act(() => client.setQueryData(chatterAccountsQuery.queryKey, [{ account_id: "acct-1", platform: "fanvue" } as ChatterFlatAccountDTO]));
     await waitFor(() => expect(tagButton()).toHaveAttribute("aria-disabled", "true"));
@@ -97,8 +97,8 @@ describe("Composer lock and tags across roster changes and remounts", () => {
     const client = clientOn("onlyfans");
     const first = await renderComposer({}, client);
     act(() => first.api.current!.applyTemplate({ ...lockedPaid, taggedUsers: [77] }));
-    const box = () => within(screen.getByRole("group", { name: "PPV row" })).getByRole("checkbox", { name: "lock text" });
-    expect(box()).toBeChecked();
+    const box = within(await screen.findByRole("group", { name: "PPV row" })).getByRole("checkbox", { name: "lock text" });
+    expect(box).toBeChecked();
     first.unmount();
 
     const second = await renderComposer({}, client);

@@ -65,6 +65,11 @@ async def transcode(event: dict, prior: PriorInboxRow = InboxRowUnpatched.VALUE)
                 await _transcode_toast(account_id, payload)
             case "queue":
                 _record_queue_frame(account_id, event_type, payload)
+            case "new_message":
+                await _touch_fan_from_event(account_id, payload)
+                if account_id and not event.get(td.REPLAY):
+                    import purchase_notifications
+                    await purchase_notifications.announce_live(str(account_id), payload)
             case "other":
                 await _touch_fan_from_event(account_id, payload)
                 _log_unknown(event_type, payload)

@@ -14,7 +14,7 @@ import { useCancelScheduled, useScheduledMessages } from "@/hooks/useScheduledMe
 import { refusalText } from "@/lib/refusalText";
 import { canMethod } from "@/lib/platform";
 import type { OFScheduledMessage } from "@/lib/relay";
-import { deniedPage } from "@/lib/nav";
+import { deniedPage } from "@/lib/navData";
 import { cn } from "@/lib/utils";
 import { fmtPrice } from "@/lib/format";
 import { ofPlainText } from "@/lib/ofRichText";

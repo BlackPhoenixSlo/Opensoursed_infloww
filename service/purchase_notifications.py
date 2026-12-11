@@ -39,6 +39,13 @@ def _parse_amount_cents(raw: Any) -> int:
     return cents_or_zero(m.group(1)) if m else 0
 
 
+def _int_or_zero(v: Any) -> int:
+    try:
+        return int(v or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
 def parse_purchase(n: Any) -> dict[str, Any] | None:
     if not isinstance(n, dict):
         return None
@@ -59,7 +66,7 @@ def parse_purchase(n: Any) -> dict[str, Any] | None:
         return None
     fan_id, message_id = int(m.group(1)), int(m.group(2))
     if not fan_id:
-        fan_id = int(((n.get("user") or {}) if isinstance(n.get("user"), dict) else {}).get("id") or 0)
+        fan_id = _int_or_zero((n.get("user") if isinstance(n.get("user"), dict) else {}).get("id"))
     if not fan_id or not message_id:
         return None
     amount = _parse_amount_cents(
@@ -199,8 +206,13 @@ def _should_announce(key: _NotifKey, created_at: Any) -> bool:
             and key not in _ANNOUNCED_NOTIFS)
 
 
+def _msg_key(account_id: str, notif_id: Any) -> _NotifKey:
+    # OF's live new_message frame carries the notification id as a string, the feed as an int.
+    return _NotifKey("msg", str(account_id), None if notif_id is None else str(notif_id))
+
+
 async def _broadcast_purchase(account_id: str, p: dict[str, Any]) -> bool:
-    # Unconditional, even with nobody watching: the WS carries no purchase frame, so this poll is the only money bust in prod.
+    # Unconditional, even with nobody watching: the WS sends no ledger row, so this is the only money bust before the ledger.
     relay_cache.invalidate_money_feeds(str(account_id))
     try:
         from events import broadcast as _sse_broadcast
@@ -220,6 +232,25 @@ async def _broadcast_purchase(account_id: str, p: dict[str, Any]) -> bool:
                   exc_info=True)
         return False
     return reached > 0
+
+
+async def _announce(account_id: str, p: dict[str, Any], *, source: str) -> None:
+    key = _msg_key(account_id, p["notif_id"])
+    if not _should_announce(key, p["created_at"]):
+        return
+    if await _broadcast_purchase(account_id, p):
+        _remember(_ANNOUNCED_NOTIFS, key)
+        at = _notified_time(p["created_at"])
+        # OF stamps createdAt to the whole minute, so lag_s reads up to 60 s high.
+        log.info("purchase_announce account=%s fan=%s msg=%s notif=%s source=%s lag_s=%s",
+                 account_id, p["fan_id"], p["message_id"], p["notif_id"], source,
+                 int((datetime.utcnow() - at).total_seconds()) if at else None)
+
+
+async def announce_live(account_id: str, n: Any) -> None:
+    parsed = parse_purchase(n)
+    if parsed and parsed["amount_cents"] > 0 and str(parsed["notif_id"] or "").strip():
+        await _announce(account_id, parsed, source="live")
 
 
 async def announce_vault_history(account_id: str, fan_id: int) -> None:
@@ -256,11 +287,10 @@ async def _apply_chat(account_id: str, n: Any, out: dict[str, int],
     parsed = parse_purchase(n)
     assert parsed, "classify said chat_purchase"
     out["seen"] += 1
-    key = _NotifKey("msg", str(account_id), parsed["notif_id"])
+    key = _msg_key(account_id, parsed["notif_id"])
     # Announce sits above the _is_done gate: the ledger linker often flips first, which would retire the announcement unheard.
-    if (announce and _should_announce(key, parsed["created_at"])
-            and await _broadcast_purchase(account_id, parsed)):
-        _remember(_ANNOUNCED_NOTIFS, key)
+    if announce:
+        await _announce(account_id, parsed, source="poll")
     if _is_done(key):
         out["known"] += 1
         return False

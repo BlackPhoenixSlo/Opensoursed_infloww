@@ -135,9 +135,9 @@ export function writeDock(surface: Surface, s: DockState): void {
 }
 
 
-const SNAPSHOT_KEY = "chatterly:money-rail:snapshot:v1";
-const SNAPSHOT_TTL_MS = 3 * 24 * 60 * 60 * 1000;
-export const SNAPSHOT_MAX_ITEMS = 20;
+if (typeof window !== "undefined") {
+  try { window.localStorage.removeItem("chatterly:money-rail:snapshot:v1"); } catch { }
+}
 
 export interface NotificationUser {
   id?: FanId;
@@ -157,52 +157,6 @@ export interface NotificationItem {
   replacePairs?: Record<string, string>;
   [k: string]: unknown;
 }
-
-export interface SnapshotEntry {
-  at: number;
-  items: NotificationItem[];
-}
-export type SnapshotMap = Record<string, SnapshotEntry>;
-
-export function snapshotKeyOf(aid: string, type: string): string {
-  return `${aid}:${type}`;
-}
-
-function slimUser(u?: NotificationUser): NotificationUser | undefined {
-  if (!u) return undefined;
-  return { id: u.id, name: u.name, username: u.username, avatar: u.avatar };
-}
-
-export function slimNotif(n: NotificationItem): NotificationItem {
-  return {
-    id: n.id,
-    type: n.type,
-    text: n.text,
-    description: n.description,
-    createdAt: n.createdAt,
-    user: slimUser(n.user),
-    fromUser: slimUser(n.fromUser),
-    replacePairs: n.replacePairs,
-  };
-}
-
-export function readMoneySnapshot(): SnapshotMap {
-  const parsed = readJSON<SnapshotMap>(SNAPSHOT_KEY);
-  if (!parsed || typeof parsed !== "object") return {};
-  const cutoff = Date.now() - SNAPSHOT_TTL_MS;
-  const out: SnapshotMap = {};
-  for (const [k, v] of Object.entries(parsed)) {
-    if (!v || typeof v.at !== "number" || !Array.isArray(v.items)) continue;
-    if (v.at < cutoff) continue;
-    out[k] = { at: v.at, items: v.items.slice(0, SNAPSHOT_MAX_ITEMS) };
-  }
-  return out;
-}
-
-export function writeMoneySnapshot(map: SnapshotMap): void {
-  persistJSON(SNAPSHOT_KEY, map);
-}
-
 
 export const SEEN_KEY = "chatterly:money-rail:seen:v1";
 

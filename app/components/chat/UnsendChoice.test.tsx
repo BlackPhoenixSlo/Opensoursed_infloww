@@ -47,7 +47,7 @@ describe("useUnsendChoice", () => {
     const user = userEvent.setup();
     render(<Harness msg={MASS} />);
     await user.click(screen.getByRole("button", { name: "Unsend bubble" }));
-    const dialog = screen.getByRole("dialog", { name: "Unsend message" });
+    const dialog = await screen.findByRole("dialog", { name: "Unsend message" });
     expect(screen.getByRole("radio", { name: "Unsend from this conversation" })).toBeChecked();
     expect(screen.getByRole("radio", { name: "Unsend for all recipients" })).not.toBeChecked();
     await user.click(screen.getByRole("button", { name: "Unsend" }));

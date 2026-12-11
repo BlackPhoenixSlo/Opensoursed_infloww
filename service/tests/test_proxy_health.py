@@ -10,14 +10,16 @@ import types  # noqa: E402
 
 from curl_cffi import requests as curl_requests  # noqa: E402
 
+import events  # noqa: E402
 import proxies  # noqa: E402
 import proxy_health  # noqa: E402
 import proxy_health_decide  # noqa: E402
 import proxy_probe  # noqa: E402
+import proxy_quality  # noqa: E402
 from of_client import OFClient, RetryPolicy  # noqa: E402
 from _of_wire import fake_wire  # noqa: E402
 from _proxy_health_fixtures import (  # noqa: E402
-    _CLOCK, _Events, _Watch, _advance, _fail, _on, _pool, _registry, _spread_refusals, _then)
+    DOWN_PROBES, _CLOCK, _Events, _Watch, _advance, _fail, _on, _pool, _registry, _spread_refusals, _then)
 
 
 def case_down_after_consecutive_errors_confirmed_and_back_up():
@@ -69,6 +71,7 @@ def case_confirm_waits_and_a_blip_that_ends_meanwhile_probes_nothing():
 
 def case_recheck_backoff_then_back_up():
     _registry()
+    proxies.remove("spare")
     os.environ[proxy_health.RECHECK_ENV] = "5"
     try:
         with _Events() as ev, _Watch(False, False, False, True) as w:
@@ -81,7 +84,7 @@ def case_recheck_backoff_then_back_up():
     snap = proxy_health.snapshot("hu-1")
     assert not snap["down"] and snap["state"] == "healthy" and snap["next_recheck_at"] is None, snap
     assert [e[1]["down"] for e in ev.seen] == [True, True, False, False], ev.seen
-    assert snap.get("failed_over", 0) == 0, "a custom proxy's Creators are never moved"
+    assert snap.get("failed_over", 0) == 0, "no other proxy in its group: nobody moved"
 
 
 def _through_during_the_confirm(then=lambda: None):
@@ -448,7 +451,7 @@ def case_concurrent_errors_start_one_watcher_and_one_failover():
         _registry()
         proxy_health._lock, proxy_health._watchers = _Lock(), _Claims()
         spawned, failovers = [], []
-        proxies.failover_pool = lambda label, **_: failovers.append(label) or []
+        proxies.failover_pool = lambda label, **_: failovers.append(label) or {}
         with _Events() as ev, _Watch(dead={"hu-1"}):
             proxy_health._spawn = lambda fn, name: spawned.append((name, fn))
             proxy_health._sleep = _then(*[None] * (1 + proxy_health_decide.FAILOVER_AFTER_RECHECKS),
@@ -521,26 +524,154 @@ def case_accounts_list_reads_each_binding_once_and_survives_an_unbind():
     assert proxy_health.bad_reasons() == {"hu-1": "flapping"}
 
 
-def case_periodic_probe_is_opt_in():
+def case_periodic_probe_is_on_by_default():
     os.environ.pop(proxy_health.INTERVAL_ENV, None)
-    assert proxy_health.interval_s() == 0
-    os.environ[proxy_health.INTERVAL_ENV] = "60"
+    assert proxy_health.interval_s() == 600
     try:
+        os.environ[proxy_health.INTERVAL_ENV] = "0"
+        assert proxy_health.interval_s() == 0, "0 is the kill switch"
+        os.environ[proxy_health.INTERVAL_ENV] = "60"
         assert proxy_health.interval_s() == proxy_health._MIN_INTERVAL_S, "floored, never chatty"
     finally:
         os.environ.pop(proxy_health.INTERVAL_ENV, None)
 
 
-def case_probe_all_only_creator_proxies():
+def _probe_registry() -> None:
     _registry()
-    probed: list[str] = []
+    proxies.upsert({"label": "legacy", "scheme": "http", "host": "198.51.100.3", "port": 8080})
+    proxies.assign("legacy", "old.json")
+    proxies.sync_pool("socks5://pool-0.invalid:9000,socks5://pool-1.invalid:9001")
+    proxies.assign_account(proxies.pool_entries()[0]["label"], "301")
+
+
+def case_probe_targets_every_custom_proxy_and_bound_pool():
+    _probe_registry()
+    pool = [p["label"] for p in proxies.pool_entries()]
+    got = sorted(p["label"] for p in proxy_health.probe_targets())
+    assert got == sorted(["hu-1", "spare", "legacy", pool[0]]), got
+
+
+def case_a_failed_background_probe_alone_moves_nobody():
+    _registry()
+    with _Events() as ev, _Watch(dead={"hu-1"}) as w:
+        assert proxy_health.probe_all() == 2
+        snap = proxy_health.snapshot("hu-1")
+        assert sorted(w.probed) == ["hu-1", "spare"], w.probed
+        assert not snap["down"] and snap["errors"] == 1 and not proxy_health._watchers, snap
+        assert _on("hu-1") == ["101", "102"] and ev.seen == [], "no confirm, no recheck, no move"
+        assert snap["refusals"]["calls"] == 0, "a background refusal never feeds the flap window"
+        assert w.traced == ["spare"] and proxy_health.last_geo(proxies.get_by_label("spare")) == "HU", \
+            "an answering proxy of unknown region gets one trace in the same pass"
+        proxy_health.probe_all()
+        assert w.traced == ["spare"], w.traced
+    import proxy_quality
+    assert "rotating" in proxy_quality.MOVE_KINDS and not proxy_quality._speed, \
+        "a health probe never feeds the speed pass's move kinds"
+
+
+def case_periodic_failures_move_nobody_before_the_confirm_and_its_recheck():
+    _registry()
+    spawned, moves = [], []
+    real_failover = proxy_health._failover
+    try:
+        with _Events(), _Watch(dead={"hu-1"}) as w:
+            proxy_health._spawn = lambda fn, name: spawned.append(fn)
+            proxy_health._failover = lambda label: moves.append(list(w.probed)) or []
+            for _ in range(2 * proxy_health_decide.DOWN_AFTER):
+                proxy_health.probe_all()
+                assert _on("hu-1") == ["101", "102"] and moves == []
+            assert len(spawned) == 1 and proxy_health._watchers == {"hu-1"}, "one watcher, however many passes"
+            assert not proxy_health.snapshot("hu-1")["down"], "background probes alone never mark a bound proxy bad"
+            w.dead.clear()
+            w.answers = [False] * (1 + proxy_health_decide.FAILOVER_AFTER_RECHECKS)
+            w.probed.clear()
+            spawned[0]()
+    finally:
+        proxy_health._failover = real_failover
+    assert moves == [["hu-1"] * (1 + proxy_health_decide.FAILOVER_AFTER_RECHECKS)], \
+        f"the move waits for the confirm and its rechecks: {moves}"
+
+
+def case_a_dead_proxy_nobody_is_on_is_marked_bad_without_a_watcher():
+    _probe_registry()
+    spawned = []
+    with _Events(), _Watch(dead={"spare", "legacy"}) as w:
+        proxy_health._spawn = lambda fn, name: spawned.append(name)
+        for _ in range(proxy_health_decide.DOWN_AFTER + 1):
+            proxy_health.probe_all()
+        assert proxy_health.bad_reasons() == {"spare": "down", "legacy": "down"}, proxy_health.bad_reasons()
+        assert spawned == [] and not proxy_health._watchers, "nobody to move: no confirm, no recheck"
+        w.dead.discard("spare")
+        proxy_health.probe_all()
+        assert proxy_health.bad_reasons() == {"legacy": "down"}, "an answer brings it back"
+        proxies.assign_account("legacy", "201")
+        proxy_health.record("legacy", False, "boom")
+        assert spawned == ["proxy-watch-legacy"], "someone bound to it: its next error starts the watcher"
+
+
+def case_a_result_for_an_edited_endpoint_is_dropped():
+    _registry()
     real = proxy_probe.probe_of
-    proxy_probe.probe_of = lambda p, timeout_s=15: probed.append(p["label"]) or {"ok": True}
+
+    def _probe(p, timeout_s=15):
+        if p["label"] == "spare":
+            proxies.upsert({"label": "spare", "host": "198.51.100.9", "port": 8081})
+        return {"ok": False, "ttfb_ms": None, "error": "proxy_probe_failed: timed out"}
+    proxy_probe.probe_of = _probe
     try:
         assert proxy_health.probe_all() == 1
     finally:
         proxy_probe.probe_of = real
-    assert probed == ["hu-1"], "the unbound proxy is not probed"
+    assert "probe" not in proxy_health.snapshot("spare") and proxy_health.snapshot("spare")["errors"] == 0
+
+
+def case_probe_pass_is_time_bounded():
+    import threading
+    _probe_registry()
+    gate, timeouts = threading.Event(), []
+    knobs = ("PROBE_TIMEOUT_S", "PROBE_PASS_CAP_S")
+    saved = (proxy_probe.probe_of, proxy_probe.probe) + tuple(getattr(proxy_health, k) for k in knobs)
+
+    def _probe(p, timeout_s=15):
+        timeouts.append(timeout_s)
+        if p["label"] == "legacy":
+            gate.wait(10)
+        return {"ok": True, "ttfb_ms": 50, "error": None}
+    proxy_probe.probe_of, proxy_probe.probe = _probe, lambda p, timeout_s=15: {"ok": False}
+    proxy_health.PROBE_TIMEOUT_S, proxy_health.PROBE_PASS_CAP_S = 0.2, 0.5
+    t0 = time.monotonic()
+    try:
+        n = proxy_health.probe_all()
+    finally:
+        gate.set()
+        proxy_probe.probe_of, proxy_probe.probe = saved[:2]
+        for k, v in zip(knobs, saved[2:]):
+            setattr(proxy_health, k, v)
+    assert time.monotonic() - t0 < 3, "a hanging proxy cannot stall the pass"
+    assert n == 3 and "probe" not in proxy_health.snapshot("legacy"), "a probe past the cap is not counted"
+    assert timeouts == [0.2] * 4, "each probe starts only with its full timeout left before the cap"
+
+
+def case_targets_capped_last_pass_go_first_next_pass():
+    _probe_registry()
+    seen = []
+    knobs = ("PROBE_TIMEOUT_S", "PROBE_PASS_CAP_S", "PROBE_WORKERS")
+    saved = (proxy_probe.probe_of,) + tuple(getattr(proxy_health, k) for k in knobs)
+
+    def _probe(p, timeout_s=15):
+        seen.append(p["label"])
+        time.sleep(timeout_s)
+        return {"ok": False, "ttfb_ms": None, "error": "proxy_probe_failed: timed out"}
+    proxy_probe.probe_of = _probe
+    proxy_health.PROBE_TIMEOUT_S, proxy_health.PROBE_PASS_CAP_S, proxy_health.PROBE_WORKERS = 0.3, 0.5, 1
+    try:
+        for _ in range(4):
+            assert proxy_health.probe_all() == 1
+    finally:
+        proxy_probe.probe_of = saved[0]
+        for k, v in zip(knobs, saved[1:]):
+            setattr(proxy_health, k, v)
+    assert sorted(seen) == sorted(p["label"] for p in proxy_health.probe_targets()), seen
 
 
 def case_rebalance_moves_once_only_when_all_is_calm():
@@ -851,6 +982,60 @@ def case_a_login_attach_never_waits_on_the_region_trace():
         p, kept = proxy_health.assign_pool("7", random.Random(1))
     assert w.probed == [p["label"]] and w.traced == [], f"attach: one probe_of, no trace: {w.traced}"
     assert proxy_health.last_geo(p) is None
+
+
+def case_last_failover_records_where_each_creator_went_and_only_on_failover():
+    _registry()
+    real_failover_pool = proxies.failover_pool
+
+    def then_reassigned(*a, **kw):
+        moved = real_failover_pool(*a, **kw)
+        if moved:
+            proxies.upsert({"label": "third", "scheme": "http", "host": "198.51.100.3", "port": 8080})
+            proxies.unbind_account("spare", "101")
+            proxies.assign_account("third", "101")
+        return moved
+    sent: list[tuple[str, bool]] = []
+    proxies.failover_pool = then_reassigned
+    try:
+        with _Events(), _Watch(*DOWN_PROBES):
+            events.publish_state = lambda t, **kw: sent.append(
+                (kw.get("account_id"), "last_failover" in (proxy_health._state.get("hu-1") or {})))
+            _fail("hu-1")
+    finally:
+        proxies.failover_pool = real_failover_pool
+    lf = proxy_health.snapshot("hu-1")["last_failover"]
+    assert lf["at"] == proxy_health.snapshot("hu-1")["failed_over_at"], lf
+    assert sorted(lf["moved"], key=lambda m: m["account_id"]) == [
+        {"account_id": "101", "to": "spare"}, {"account_id": "102", "to": "spare"}], \
+        f"the committed target, not a later reassignment: {lf}"
+    assert {aid for aid, stored in sent if stored} >= {"101", "102"}, \
+        f"a refresh goes out after last_failover is stored: {sent}"
+    proxy_health._moves.clear()
+    with _Events():
+        moved, _ = proxy_quality._quality_move("spare", "slow", {}, float("inf"), {"third"}, lambda: 0.0)
+    assert moved, "the quality move ran"
+    assert proxy_health.snapshot("hu-1")["last_failover"] == lf, "a quality move leaves failover history alone"
+    assert "last_failover" not in proxy_health.snapshot("spare"), "a quality move is not a failover"
+    _registry()
+    proxy_health._step("hu-1", lambda: proxy_health_decide.FailedOver(1.0, ()))
+    assert "last_failover" not in proxy_health.snapshot("hu-1"), "nobody moved: no failover to show"
+
+
+def case_forget_drops_a_removed_proxys_history_and_its_watcher_ends_quietly():
+    _registry()
+    with _Events(), _Watch(*DOWN_PROBES):
+        _fail("hu-1")
+    assert proxy_health.snapshot("hu-1").get("last_failover")
+    proxy_health._watchers.add("hu-1")
+    proxies.remove("hu-1")
+    proxy_health.forget("hu-1")
+    snap = proxy_health.snapshot("hu-1")
+    assert not snap["down"] and "last_failover" not in snap and "failed_over" not in snap, snap
+    assert "hu-1" in proxy_health._watchers, "a live watcher is left to end on its own"
+    with _Watch():
+        assert proxy_health._step("hu-1", proxy_health_decide.RecheckDue) is None
+    assert "hu-1" not in proxy_health._watchers and "hu-1" not in proxy_health._state
 
 
 if __name__ == "__main__":

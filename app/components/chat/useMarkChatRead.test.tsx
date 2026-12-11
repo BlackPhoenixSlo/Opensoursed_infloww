@@ -451,4 +451,98 @@ describe("useMarkChatRead", () => {
       vi.useRealTimers();
     }
   });
+
+  it("skips platform mark-as-read when the cached row is already read and live thread confirms no newer fan message", async () => {
+    const client = onlyFansClient({ defaultOptions: { queries: { retry: false } } });
+    const read = {
+      ...unread, hasUnread: false, unreadMessagesCount: 0,
+      lastMessage: { id: 500, text: "seen", fromUser: { id: 7 } },
+    } as unknown as OFChatItem;
+    client.setQueryData(KEY, { pages: [{ rows: [read], hasMore: false }], pageParams: [0] });
+    client.setQueryData(["messages", "acct-a", 7], [{ id: 500, text: "seen", fromUser: { id: 7 } }]);
+    const post = relay.post as unknown as ReturnType<typeof vi.fn>;
+    post.mockReset();
+    post.mockResolvedValue({ cleared: false });
+    const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+    renderHook(() => useMarkChatRead({ accountId: "acct-a", fanId: 7, markRead: "onOpen", platformReady: true }), { wrapper });
+    await act(async () => {});
+    expect(post.mock.calls.map(([p]) => p)).toEqual(["/admin/messages/acct-a/7/mark-read"]);
+  });
+
+  it("still posts platform mark-as-read when a read row is stale and live thread has a newer fan message", async () => {
+    const client = onlyFansClient({ defaultOptions: { queries: { retry: false } } });
+    const staleRead = {
+      ...unread, hasUnread: false, unreadMessagesCount: 0,
+      lastMessage: { id: 500, text: "old", fromUser: { id: 7 } },
+    } as unknown as OFChatItem;
+    client.setQueryData(KEY, { pages: [{ rows: [staleRead], hasMore: false }], pageParams: [0] });
+    client.setQueryData(["messages", "acct-a", 7], [
+      { id: 500, text: "old", fromUser: { id: 7 } },
+      { id: 501, text: "new fan msg", fromUser: { id: 7 } },
+    ]);
+    const post = relay.post as unknown as ReturnType<typeof vi.fn>;
+    post.mockReset();
+    post.mockResolvedValue({ cleared: true });
+    const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+    renderHook(() => useMarkChatRead({ accountId: "acct-a", fanId: 7, markRead: "onOpen", platformReady: true }), { wrapper });
+    await waitFor(() => expect(post).toHaveBeenCalledWith("/api/of/v2/chats/7/mark-as-read", undefined, { accountId: "acct-a" }));
+  });
+
+  it("still posts platform mark-as-read when the creator replied after a newer unread fan message", async () => {
+    const client = onlyFansClient({ defaultOptions: { queries: { retry: false } } });
+    const staleRead = {
+      ...unread, hasUnread: false, unreadMessagesCount: 0,
+      lastMessage: { id: 500, text: "old", fromUser: { id: 7 } },
+    } as unknown as OFChatItem;
+    client.setQueryData(KEY, { pages: [{ rows: [staleRead], hasMore: false }], pageParams: [0] });
+    client.setQueryData(["messages", "acct-a", 7], [
+      { id: 500, text: "old", fromUser: { id: 7 } },
+      { id: 501, text: "new fan msg", fromUser: { id: 7 } },
+      { id: 502, text: "bot reply", fromUser: { id: "acct-a" } },
+    ]);
+    const post = relay.post as unknown as ReturnType<typeof vi.fn>;
+    post.mockReset();
+    post.mockResolvedValue({ cleared: true });
+    const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+    renderHook(() => useMarkChatRead({ accountId: "acct-a", fanId: 7, markRead: "onOpen", platformReady: true }), { wrapper });
+    await waitFor(() => expect(post).toHaveBeenCalledWith("/api/of/v2/chats/7/mark-as-read", undefined, { accountId: "acct-a" }));
+  });
+
+  it("skips platform mark-as-read when only creator messages follow readLastMessageId", async () => {
+    const client = onlyFansClient({ defaultOptions: { queries: { retry: false } } });
+    const read = {
+      ...unread, hasUnread: false, unreadMessagesCount: 0,
+      lastMessage: { id: 500, text: "seen", fromUser: { id: 7 } },
+    } as unknown as OFChatItem;
+    client.setQueryData(KEY, { pages: [{ rows: [read], hasMore: false }], pageParams: [0] });
+    client.setQueryData(["messages", "acct-a", 7], [
+      { id: 500, text: "seen", fromUser: { id: 7 } },
+      { id: 502, text: "creator follow-up", fromUser: { id: "acct-a" } },
+    ]);
+    const post = relay.post as unknown as ReturnType<typeof vi.fn>;
+    post.mockReset();
+    post.mockResolvedValue({ cleared: false });
+    const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+    renderHook(() => useMarkChatRead({ accountId: "acct-a", fanId: 7, markRead: "onOpen", platformReady: true }), { wrapper });
+    await act(async () => {});
+    expect(post.mock.calls.map(([p]) => p)).toEqual(["/admin/messages/acct-a/7/mark-read"]);
+  });
+
+  it("still posts platform mark-as-read when the cached thread is older than 15 s", async () => {
+    const client = onlyFansClient({ defaultOptions: { queries: { retry: false } } });
+    const read = {
+      ...unread, hasUnread: false, unreadMessagesCount: 0,
+      lastMessage: { id: 500, text: "seen", fromUser: { id: 7 } },
+    } as unknown as OFChatItem;
+    client.setQueryData(KEY, { pages: [{ rows: [read], hasMore: false }], pageParams: [0] });
+    client.setQueryData(["messages", "acct-a", 7], [{ id: 500, text: "seen", fromUser: { id: 7 } }], {
+      updatedAt: Date.now() - 16_000,
+    });
+    const post = relay.post as unknown as ReturnType<typeof vi.fn>;
+    post.mockReset();
+    post.mockResolvedValue({ cleared: false });
+    const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+    renderHook(() => useMarkChatRead({ accountId: "acct-a", fanId: 7, markRead: "onOpen", platformReady: true }), { wrapper });
+    await waitFor(() => expect(post).toHaveBeenCalledWith("/api/of/v2/chats/7/mark-as-read", undefined, { accountId: "acct-a" }));
+  });
 });

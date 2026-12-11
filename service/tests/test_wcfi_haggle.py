@@ -108,7 +108,7 @@ def _unrated(rate=None, close=CLOSE) -> Fan:
 
 
 def _said(f, messages, settings, *, keys: bool, price: bool = False):
-    return wcfi_rate.offer(f, messages, settings, keys=keys, sig=heard(messages, price))
+    return wcfi_rate.offer("acc", f, messages, settings, keys=keys, sig=heard(messages, price))
 
 
 def _offer(f, messages, settings, *, keys: bool):

@@ -45,6 +45,7 @@ export function classifyAnswer({ status, error, uncertain, relay }: Answer): Out
   if (uncertain) return "check-chat";
   if (status !== null && status >= 200 && status < 300) return "sent";
   if (status === null || (!relay && (status === 502 || status === 503 || status === 504))) return "queue";
+  if (!relay && status >= 500) return "check-chat";
   if (QUEUE_ERRORS.has(`${status} ${error}`)) return "queue";
   if (error === "op_pending") return "wait";
   if (error === "op_conflict" || error === "op_uncertain") return "check-chat";

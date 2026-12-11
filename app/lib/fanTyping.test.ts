@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, renderHook } from "@testing-library/react";
 
-import { applyTypingEvent, TYPING_MS, useFanTyping } from "./fanTyping";
+import { applyTypingEvent, subscribeFanTyping, TYPING_MS, useFanTyping } from "./fanTyping";
 
 const A = "100000001";
 const FAN = 200000001;
@@ -43,5 +43,24 @@ describe("fanTyping", () => {
     act(() => applyTypingEvent({ chat_typing: { fan_id: FAN } }, "chat_typing"));
     act(() => applyTypingEvent({ chat_typing: {}, __account_id: A }, "chat_typing"));
     expect(h.result.current).toBe(false);
+  });
+
+  it("wakes only the typing Fan's listeners: once on, once when the extended timer lapses", () => {
+    const fanA = vi.fn();
+    const fanB = vi.fn();
+    const offA = subscribeFanTyping(A, 200000011, fanA);
+    const offB = subscribeFanTyping(A, 200000012, fanB);
+    const push = () => applyTypingEvent({ chat_typing: { fan_id: 200000011 }, __account_id: A }, "chat_typing");
+    push();
+    vi.advanceTimersByTime(3_000);
+    push();
+    vi.advanceTimersByTime(3_000);
+    push();
+    expect(fanA).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(TYPING_MS + 100);
+    expect(fanA).toHaveBeenCalledTimes(2);
+    expect(fanB).not.toHaveBeenCalled();
+    offA();
+    offB();
   });
 });

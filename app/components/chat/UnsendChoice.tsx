@@ -1,14 +1,15 @@
 "use client";
 
-
 import { useCallback, useRef, useState, type ReactNode } from "react";
 
 import { useActionAllowed } from "@/components/shell/useGrantedPages";
-import { IfButton, IfModal } from "@/components/ui/infloww";
-import type { OFMessage } from "@/lib/relay";
+import { ifAlert, ifConfirm } from "@/components/ui/ifConfirm";
 import type { useUnsendMessage } from "@/hooks/useUnsendMessage";
 import { errText } from "@/lib/errText";
-import { ifAlert, ifConfirm } from "@/components/ui/ifConfirm";
+import { lazyModule, useLazyModule } from "@/lib/lazyModule";
+import type { OFMessage } from "@/lib/relay";
+
+const dialogMod = lazyModule(() => import("./UnsendChoiceDialog"));
 
 export type UnsendScope = "chat" | "all";
 type Unsender = Pick<ReturnType<typeof useUnsendMessage>, "unsendOne" | "unsendQueue">;
@@ -18,6 +19,7 @@ export function useUnsendChoice(unsender: Unsender): { onUnsend: ((msg: OFMessag
   const queueAllowed = useActionAllowed("mass-message");
   const promptedQueuesRef = useRef<Set<number>>(new Set());
   const [ask, setAsk] = useState<OFMessage | null>(null);
+  const mod = useLazyModule(dialogMod, ask !== null);
 
   const run = useCallback(async (msg: OFMessage, scope: UnsendScope | null) => {
     let resp: Awaited<ReturnType<Unsender["unsendOne"]>> = null;
@@ -71,8 +73,8 @@ export function useUnsendChoice(unsender: Unsender): { onUnsend: ((msg: OFMessag
   }, [run, queueAllowed]);
 
   const cancel = useCallback(() => setAsk(null), []);
-  const dialog = ask && (
-    <UnsendChoiceDialog
+  const dialog = ask && mod && (
+    <mod.UnsendChoiceDialog
       onChoose={(scope) => {
         setAsk(null);
         void run(ask, scope);
@@ -81,37 +83,4 @@ export function useUnsendChoice(unsender: Unsender): { onUnsend: ((msg: OFMessag
     />
   );
   return { onUnsend: allowed ? onUnsend : undefined, dialog };
-}
-
-function UnsendChoiceDialog({
-  onChoose, onCancel,
-}: {
-  onChoose: (scope: UnsendScope) => void;
-  onCancel: () => void;
-}) {
-  const [scope, setScope] = useState<UnsendScope>("chat");
-
-  const option = (value: UnsendScope, label: string) => (
-    <label className="flex cursor-pointer items-center gap-2">
-      <input type="radio" name="unsend-scope" checked={scope === value} onChange={() => setScope(value)}
-        className="h-4 w-4 accent-accent" />
-      <span>{label}</span>
-    </label>
-  );
-
-  return (
-    <IfModal title="Unsend message" onClose={onCancel}
-      footer={
-        <>
-          <IfButton onClick={onCancel}>Cancel</IfButton>
-          <IfButton variant="primary" className="bg-err hover:bg-err/90" onClick={() => onChoose(scope)}>Unsend</IfButton>
-        </>
-      }>
-      <p className="text-fg-dim">This message was part of a mass send. OF allows unsending within ~24h.</p>
-      <div className="mt-4 flex flex-col gap-3">
-        {option("chat", "Unsend from this conversation")}
-        {option("all", "Unsend for all recipients")}
-      </div>
-    </IfModal>
-  );
 }

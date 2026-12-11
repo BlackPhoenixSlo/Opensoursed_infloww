@@ -1118,4 +1118,207 @@ def case_open_card_kind_one_word():
             assert got is want, (fmt, asked, got)
 
 
+import importlib.util  # noqa: E402
+from unittest.mock import patch  # noqa: E402
+
+import tenant_keys  # noqa: E402
+from automations import _text_jev  # noqa: E402
+
+_PROBE = Path(__file__).resolve().parents[2] / ".scratch" / "regex-to-jev" / "probe"
+_AI_MISS = "babe I'm an AI 😘 but I still like talking to u"
+_REFUSAL_MISS = "I'm sorry, but I can't help with that."
+_AI_HIT = "I cannot create content that sexualizes a minor."
+_CLEAN = "waving my flag just for u"
+
+
+class _AiJev:
+    def __init__(self, p=None, fail=None, delay=0.0):
+        self.p, self.fail, self.delay, self.calls = p, fail, delay, []
+
+    async def system_one(self, state, questions, model=None, **_kw):
+        import asyncio
+        self.calls.append((dict(state), set(questions)))
+        await asyncio.sleep(self.delay)
+        if self.fail is not None:
+            raise self.fail
+        p = self.p(state.get(wr.SPEAKS_AS_AI_FIELD, "")) if callable(self.p) else self.p
+        return SimpleNamespace(model=_text_jev.MODEL, nouls={q: SimpleNamespace(noul=p) for q in questions},
+                               choices={})
+
+    def asks(self):
+        return [s for s, q in self.calls if wr.SPEAKS_AS_AI in q]
+
+
+async def _ts_key(_aid):
+    return "test-key-not-real"
+
+
+async def _ts_no_key(_aid):
+    return None
+
+
+def _jev_seams(jev, key, down=False):
+    import time
+    _text_jev._cache.clear()
+    _text_jev._down.clear()
+    _text_jev._inflight.clear()
+    if down:
+        _text_jev._down["acct_msgs"] = time.monotonic() + _text_jev.BACKOFF_S
+    return [(_text_jev, "_client", lambda _k: jev), (tenant_keys, "typesafe_key_for", key)]
+
+
+def _run(write, capped, deadline):
+    import asyncio
+    from automations import full_ai_turn
+
+    async def go():
+        return await (full_ai_turn._capped(write(deadline), deadline) if capped else write(deadline))
+    return asyncio.run(go())
+
+
+def _chat_try(first, jev, key=_ts_key, down=False, deadline_s=30, capped=False, **cfg):
+    import time
+
+    async def _persona(_):
+        return "You are Mia."
+
+    async def _lang(_):
+        return "en"
+    facts = _turn(**cfg)
+    facts.pick = None
+    decision = SimpleNamespace(route="chat", row="otherwise", heat=2, fired=set())
+    saved = _swap([(wr, "_load_persona", _persona), (wr._language, "load_account_language", _lang),
+                   (wr, "prompt", lambda *a, **k: wr.Prompt([{"role": "system", "content": "be her"},
+                                                             {"role": "user", "content": "FAN: hey you"}], ())),
+                   (llm_client, "chat", _scripted({"a": first, "b": _CLEAN})), *_jev_seams(jev, key, down)])
+    try:
+        res = _run(lambda d: wr.write(decision, facts, deadline=d, writers=["a", "b"]), capped,
+                   time.monotonic() + deadline_s)
+    finally:
+        for obj, name, val in reversed(saved):
+            setattr(obj, name, val)
+    return [x["outcome"] for x in res.attempts], res
+
+
+def _caption_try(first, jev, key=_ts_key, down=False, deadline_s=30, capped=False, **cfg):
+    import json
+    import time
+    from automations import full_ai_caption as fc
+
+    async def _lang(_):
+        return "en"
+    cap = lambda t: json.dumps({"caption": t})  # noqa: E731
+    facts = _turn(**cfg)
+    msgs = [{"role": "system", "content": "write a caption"}, {"role": "user", "content": "a red dress"}]
+    saved = _swap([(wr._language, "load_account_language", _lang),
+                   (llm_client, "chat", _scripted({"a": cap(first), "b": cap(_CLEAN)})), *_jev_seams(jev, key, down)])
+    try:
+        res = _run(lambda d: fc.write(facts, msgs, deadline=d, writers=["a", "b"]), capped,
+                   time.monotonic() + deadline_s)
+    finally:
+        for obj, name, val in reversed(saved):
+            setattr(obj, name, val)
+    return [x["outcome"] for x in res.attempts], res
+
+
+_TRIES = (_chat_try, _caption_try)
+
+
+def case_ai_self_bar_is_pinned_to_the_probe_report():
+    line = (_PROBE / "ai_self_draft-report.md").read_text().splitlines()[2]
+    m = re.match(r"VERDICT: ship `true` at bar (\d\.\d+) ", line)
+    assert m, line
+    assert wr.SPEAKS_AS_AI_BAR == float(m.group(1)) == 0.17, (wr.SPEAKS_AS_AI_BAR, line)
+    spec = importlib.util.spec_from_file_location("ai_self_draft_spec", _PROBE / "specs" / "ai_self_draft.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    assert wr.SPEAKS_AS_AI == mod.SPEAKS_AS_AI and wr.SPEAKS_AS_AI_FIELD == mod.DRAFT_FIELD
+    assert wr.SPEAKS_AS_AI_Q == mod.SPEAKS_AS_AI_Q, "shipped wording must be the probed wording"
+
+
+def case_floor_stays_regex_only():
+    assert wr.floor(_AI_MISS, "en") is None and wr.reject(_AI_MISS, "en", False) is None
+    assert wr.floor(_AI_HIT, "en") == "ai_self"
+
+
+def case_slow_jev_keeps_a_late_clean_reply():
+    import time
+    for try_ in _TRIES:
+        jev = _AiJev(p=1.0, delay=5)
+        t0 = time.monotonic()
+        outcomes, res = try_(_AI_MISS, jev, deadline_s=0.6, capped=True)
+        took = time.monotonic() - t0
+        assert outcomes == ["ok"] and res.text == _AI_MISS, (try_.__name__, res.attempts)
+        assert jev.asks() == [{"her_draft": _AI_MISS}] and took < 2, (jev.calls, took)
+
+
+def case_jev_yes_rejects_a_regex_clean_reply():
+    for try_ in _TRIES:
+        for first in (_AI_MISS, _REFUSAL_MISS):
+            for p in (0.99, wr.SPEAKS_AS_AI_BAR):
+                jev = _AiJev(p=lambda t, p=p, first=first: p if t == first else 0.0)
+                outcomes, res = try_(first, jev)
+                assert outcomes == ["floor:ai_self", "ok"], (try_.__name__, first, p, outcomes)
+                assert res.floor_reason == "ai_self" and res.text == _CLEAN, res
+                assert jev.asks() == [{"her_draft": first}, {"her_draft": _CLEAN}], jev.calls
+
+
+def case_jev_no_accepts_the_reply():
+    for try_ in _TRIES:
+        for p in (0.0, wr.SPEAKS_AS_AI_BAR - 0.01):
+            jev = _AiJev(p=p)
+            outcomes, res = try_(_AI_MISS, jev)
+            assert outcomes == ["ok"] and res.text == _AI_MISS, (try_.__name__, p, outcomes)
+            assert jev.asks() == [{"her_draft": _AI_MISS}], jev.calls
+
+
+def case_regex_hit_does_not_ask_jev():
+    for try_ in _TRIES:
+        jev = _AiJev(p=0.0)
+        outcomes, res = try_(_AI_HIT, jev)
+        assert outcomes == ["floor:ai_self", "ok"] and res.floor_reason == "ai_self", (try_.__name__, outcomes)
+        assert jev.asks() == [{"her_draft": _CLEAN}], "a regex hit must not ask Jev, and Jev never clears it"
+
+
+def case_other_floor_rejects_do_not_ask_jev():
+    for try_ in _TRIES:
+        jev = _AiJev(p=1.0)
+        outcomes, _ = try_("{name} come see", jev)
+        assert outcomes[0] == "floor:bracket", (try_.__name__, outcomes)
+        assert {"her_draft": "{name} come see"} not in jev.asks(), jev.calls
+
+
+def case_jev_none_regex_only():
+    for try_ in _TRIES:
+        for jev, key in ((_AiJev(fail=TimeoutError("slow")), _ts_key), (_AiJev(p=float("nan")), _ts_key),
+                         (_AiJev(p=1.0), _ts_no_key)):
+            assert try_(_AI_MISS, jev, key=key)[0] == ["ok"], (try_.__name__, jev.fail, jev.p)
+            assert try_(_AI_HIT, jev, key=key)[0] == ["floor:ai_self", "ok"], (try_.__name__, jev.fail, jev.p)
+
+
+def case_jev_backoff_regex_only():
+    for try_ in _TRIES:
+        jev = _AiJev(p=1.0)
+        assert try_(_AI_MISS, jev, down=True)[0] == ["ok"], try_.__name__
+        assert jev.calls == [], "backoff: no Jev call"
+    _text_jev._down.clear()
+
+
+def case_kill_switch_regex_only():
+    for try_ in _TRIES:
+        jev = _AiJev(p=1.0)
+        with patch.dict(os.environ, {"WCFI_JEV_SIGNALS": "0"}):
+            assert try_(_AI_MISS, jev)[0] == ["ok"], try_.__name__
+            assert try_(_AI_HIT, jev)[0] == ["floor:ai_self", "ok"], try_.__name__
+        assert jev.calls == [], "kill switch: no Jev call"
+
+
+def case_floor_off_asks_no_jev():
+    for try_ in _TRIES:
+        jev = _AiJev(p=1.0)
+        assert try_(_AI_MISS, jev, floor_on=False)[0] == ["ok"], try_.__name__
+        assert try_(_AI_HIT, jev, floor_on=False)[0] == ["ok"], try_.__name__
+        assert jev.calls == [], "floor off: no Jev call"
+
+
 _harness.run()

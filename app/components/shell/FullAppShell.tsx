@@ -50,7 +50,7 @@ import { useIsDesktop } from "@/hooks/useIsDesktop";
 import { useExitGhost } from "@/hooks/useExitGhost";
 import { OPEN_DIALOG, OS_EDGE_PX, useSwipe } from "@/hooks/useSwipe";
 import { lazyModule, useLazyModule } from "@/lib/lazyModule";
-import { hasCreatorColumn, isPopoutRoute } from "@/lib/nav";
+import { hasCreatorColumn, isPopoutRoute } from "@/lib/navData";
 import { AllPlatformsContext } from "@/lib/platform";
 
 const mobileDrawerMod = lazyModule(() => import("@/components/shell/MobileSidebarDrawer"));

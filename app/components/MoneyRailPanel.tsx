@@ -32,7 +32,7 @@ export function MoneyRailPanel({
   const { dock, mounted, viewportH, panelRef, swallowClick, onHeaderPointerDown, toggle } = useRailDock(surface);
   const open = dock.open;
   const {
-    targetAccountIds, merged, unseen, replyStates, placeholderAids, anyRefreshing, anyLoading,
+    targetAccountIds, merged, unseen, replyStates, anyRefreshing, anyLoading,
   } = useMoneyRailFeed({ settings, activeAccounts, open });
   const track = useOnScreenLease("rail");
 
@@ -171,7 +171,6 @@ export function MoneyRailPanel({
                 m={m}
                 accountLabel={showAccountTag ? (accountLabel.get(m.accountId) ?? null) : null}
                 reply={fanId ? (replyStates.get(`${m.accountId}:${fanId}`) ?? null) : null}
-                dim={placeholderAids.has(m.accountId)}
               />
             );
           })}

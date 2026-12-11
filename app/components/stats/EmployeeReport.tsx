@@ -27,7 +27,7 @@ import { TableSkeleton } from "@/components/ui/Skeleton";
 import { useReportRange } from "@/hooks/useReportRange";
 import { useChattingStats, useIngestHealth } from "@/hooks/useStats";
 import { fmtTimeOnly } from "@/lib/format";
-import { deniedPage } from "@/lib/nav";
+import { deniedPage } from "@/lib/navData";
 import { cn } from "@/lib/utils";
 import { BRAND_NAME } from "@/lib/brand";
 import { InfoTip } from "@/components/ui/InfoTip";

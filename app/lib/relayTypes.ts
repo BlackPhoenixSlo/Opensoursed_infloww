@@ -64,7 +64,24 @@ export interface ProxyHealth {
   refusals?: { window_s: number; pct: number; refused?: number; calls?: number };
   inflight?: number;
   inflight_peak?: number;
+  probed_at?: number | null;
+  failed_over?: number;
+  failed_over_at?: number | null;
+  // Failover moves only; quality and rebalance moves never write it.
+  last_failover?: { at: number; moved: Array<{ account_id: string; to: string | null }> };
 }
+
+// Slot numbers are per Cell: slot 1 on one Cell is a different proxy from slot 1 on another.
+export interface PoolSlot {
+  slot: number;
+  cell?: string;
+  health: Pick<ProxyHealth, "state" | "refusals" | "inflight" | "inflight_peak"> & { down: boolean };
+  ttfb_ms: number | null;
+  creators: number;
+  account_ids: string[];
+}
+
+export interface ProxyPool { size: number; account_ids: string[]; bad: number; proxies?: PoolSlot[] }
 
 export interface ProxyMeta {
   label: string;
@@ -76,6 +93,9 @@ export interface ProxyMeta {
   notes?: string;
   verified_ip?: string | null;
   verified_at?: string | null;
+  quality?: "dead" | "rotating" | "slow";
+  quality_since?: string;
+  user_id?: string | null;
   health?: ProxyHealth;
   // Many accounts may share one proxy; the UI warns on >1 because OF correlates same-IP behaviour.
   assigned_account_ids?: string[];

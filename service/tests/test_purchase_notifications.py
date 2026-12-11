@@ -9,10 +9,13 @@ import asyncio  # noqa: E402
 from datetime import datetime, timedelta, timezone  # noqa: E402
 
 import json  # noqa: E402
+import logging  # noqa: E402
 from urllib.parse import parse_qs, urlsplit  # noqa: E402
 
+import event_transcoder  # noqa: E402
 import events  # noqa: E402
 import purchase_notifications as pn  # noqa: E402
+import push_send  # noqa: E402
 from of_client import OFAPIError  # noqa: E402
 from purchase_poll_decide import Outcome  # noqa: E402
 from db.engine import get_session  # noqa: E402
@@ -438,6 +441,215 @@ async def case_an_all_scope_tab_counts_as_somebody_watching() -> None:
     assert second == [], f"and the claim must stick, got {second}"
 
 
+def _ws_frame(item: dict) -> dict:
+    return {"new_message": {**item, "id": str(item["id"])}, "__account_id": _ACC}
+
+
+async def _watch(*steps) -> list[list]:
+    q = await events.subscribe(f"model:{_ACC}")
+    out = []
+    try:
+        for step in steps:
+            await step()
+            out.append(await _drain(q))
+    finally:
+        await events.unsubscribe(f"model:{_ACC}", q)
+    return out
+
+
+async def _transcode_all(*frames) -> None:
+    for f in frames:
+        await event_transcoder.transcode(f)
+
+
+async def case_live_frame_announces_then_poll_stays_silent() -> None:
+    fan, msg = 5561, 991011
+    await _seed(msg_id=msg, fan_id=fan)
+    item = _fresh_notif(900011, fan_id=fan, msg_id=msg)
+    live, poll = await _watch(
+        lambda: event_transcoder.transcode(_ws_frame(item)),
+        lambda: pn.poll_purchases(_ACC, _FakeClient([item])))
+
+    assert len(live) == 1, f"the live new_message frame must announce, got {live}"
+    p = live[0]["purchase_notified"]
+    assert p["notif_id"] == "900011" and p["fan_id"] == fan and p["message_id"] == msg, p
+    assert p["amount_cents"] == 600 and p["name"] == "Daniel", p
+    assert poll == [], f"the poll must not re-announce a live-announced buy, got {poll}"
+    assert await _is_paid(msg, fan), "the poll still flips is_paid"
+
+
+async def case_poll_then_live_frame_stays_silent() -> None:
+    fan, msg = 5562, 991012
+    await _seed(msg_id=msg, fan_id=fan)
+    item = _fresh_notif(900012, fan_id=fan, msg_id=msg)
+    poll, live = await _watch(
+        lambda: pn.poll_purchases(_ACC, _FakeClient([item])),
+        lambda: event_transcoder.transcode(_ws_frame(item)))
+
+    assert len(poll) == 1, f"the poll must announce, got {poll}"
+    assert live == [], f"a late live frame must not re-announce, got {live}"
+
+
+async def case_live_frame_missing_fields_leaves_it_to_the_poll() -> None:
+    fan, msg = 5563, 991013
+    await _seed(msg_id=msg, fan_id=fan)
+    item = _fresh_notif(900013, fan_id=fan, msg_id=msg)
+    broken = {k: v for k, v in item.items() if k not in ("replacePairs", "text")}
+    live, poll = await _watch(
+        lambda: event_transcoder.transcode(_ws_frame(broken)),
+        lambda: pn.poll_purchases(_ACC, _FakeClient([item])))
+
+    assert live == [], f"a frame without the message link cannot announce, got {live}"
+    assert len(poll) == 1, f"the poll must still announce it, got {poll}"
+
+
+async def case_other_new_message_frames_stay_silent() -> None:
+    tip = {**_fresh_notif(900014, fan_id=5564, msg_id=991014), "type": "tip", "subType": "new_tips"}
+    sub = {**_fresh_notif(900015, fan_id=5565, msg_id=991015), "type": "subscribed",
+           "subType": "new_subscriber"}
+    (got,) = await _watch(lambda: _transcode_all(_ws_frame(tip), _ws_frame(sub)))
+    assert got == [], f"only chat purchases announce here (tips toast live already), got {got}"
+
+
+async def _watch_with_push(*steps) -> tuple[list[list], list]:
+    offered: list = []
+    real = push_send.offer
+    push_send.offer = lambda frame: (offered.append(frame), real(frame))[1]
+    try:
+        got = await _watch(*steps)
+    finally:
+        push_send.offer = real
+    return got, [f for f in offered if "purchase_notified" in f]
+
+
+async def case_replayed_live_frame_stays_silent() -> None:
+    fan, msg = 5566, 991016
+    await _seed(msg_id=msg, fan_id=fan)
+    item = _fresh_notif(900016, fan_id=fan, msg_id=msg)
+    (replay, poll), pushed = await _watch_with_push(
+        lambda: event_transcoder.transcode({**_ws_frame(item), "__replay": True}),
+        lambda: pn.poll_purchases(_ACC, _FakeClient([item])))
+
+    assert replay == [], f"a replayed new_message frame must not announce, got {replay}"
+    assert len(poll) == 1, f"the replay must not claim the sale from the poll, got {poll}"
+    assert len(pushed) == 1, f"only the poll's announce may push, got {pushed}"
+
+
+async def case_bad_live_shapes_raise_nothing() -> None:
+    fan, msg = 5567, 991017
+    item = _fresh_notif(900017, fan_id=fan, msg_id=msg)
+    zero_fan = "<a href='https://onlyfans.com/my/chats/chat/0?firstId=991017'>message</a>"
+    shapes = {
+        "no id": {k: v for k, v in item.items() if k != "id"},
+        "None": None,
+        "list": [item],
+        "string": "paided_message",
+        "junk link": {**item, "text": "junk", "replacePairs": {**item["replacePairs"], "{MESSAGE_LINK}": "junk"}},
+        "non-numeric user id": {**item, "text": zero_fan, "user": {"id": "abc"},
+                                "replacePairs": {**item["replacePairs"], "{MESSAGE_LINK}": zero_fan}},
+    }
+    for name, payload in shapes.items():
+        try:
+            (got,), pushed = await _watch_with_push(lambda p=payload: _expect_none(pn.announce_live(_ACC, p)))
+        except Exception as e:  # noqa: BLE001
+            raise AssertionError(f"{name}: announce_live raised {e!r}") from e
+        assert got == [] and pushed == [], f"{name}: must not announce, got {got} pushed {pushed}"
+
+
+async def _expect_none(coro) -> None:
+    res = await coro
+    assert res is None, f"announce_live returns None, got {res!r}"
+
+
+async def case_degraded_live_frame_leaves_it_to_the_poll() -> None:
+    for n, (name, degrade) in enumerate({
+        "blank id": lambda it: {**it, "id": ""},
+        "missing amount": lambda it: {**it, "replacePairs": {k: v for k, v in it["replacePairs"].items()
+                                                             if k != "{AMOUNT}"}},
+        "$0 amount": lambda it: {**it, "replacePairs": {**it["replacePairs"], "{AMOUNT}": "$0.00"}},
+    }.items()):
+        fan, msg = 5570 + n, 991020 + n
+        await _seed(msg_id=msg, fan_id=fan)
+        item = _fresh_notif(900020 + n, fan_id=fan, msg_id=msg)
+        live, poll = await _watch(
+            lambda: pn.announce_live(_ACC, {**degrade(item), "id": str(degrade(item)["id"])}),
+            lambda: pn.poll_purchases(_ACC, _FakeClient([item])))
+        assert live == [], f"{name}: a degraded live frame must stay silent, got {live}"
+        assert len(poll) == 1, f"{name}: the poll must still announce once, got {poll}"
+
+
+async def case_two_live_frames_announce_once() -> None:
+    fan, msg = 5575, 991025
+    await _seed(msg_id=msg, fan_id=fan)
+    item = _fresh_notif(900025, fan_id=fan, msg_id=msg)
+    first, second = await _watch(
+        lambda: event_transcoder.transcode(_ws_frame(item)),
+        lambda: event_transcoder.transcode(_ws_frame(item)))
+    assert len(first) == 1, f"the first live frame must announce, got {first}"
+    assert second == [], f"a second live frame for the same sale must stay silent, got {second}"
+
+
+async def case_stale_live_frame_stays_silent() -> None:
+    fan, msg = 5576, 991026
+    await _seed(msg_id=msg, fan_id=fan)
+    item = _fresh_notif(900026, fan_id=fan, msg_id=msg, age_s=pn._ANNOUNCE_MAX_AGE_S + 60)
+    (live,) = await _watch(lambda: event_transcoder.transcode(_ws_frame(item)))
+    assert live == [], f"a live frame older than the freshness window must stay silent, got {live}"
+
+
+class _AnnounceLines(logging.Handler):
+    def __init__(self) -> None:
+        super().__init__(logging.INFO)
+        self.lines: list[str] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        msg = record.getMessage()
+        if msg.startswith("purchase_announce "):
+            self.lines.append(msg)
+
+
+async def case_announce_log_line_names_its_source() -> None:
+    logger = logging.getLogger("of-relay.purchase_notif")
+    seen = _AnnounceLines()
+    level = logger.level
+    logger.addHandler(seen)
+    logger.setLevel(logging.INFO)
+    try:
+        def step(name, fn):
+            async def run():
+                before = len(seen.lines)
+                await fn()
+                got[name] = seen.lines[before:]
+            return run
+
+        got: dict[str, list[str]] = {}
+        items = []
+        for n in range(5):
+            await _seed(msg_id=991030 + n, fan_id=5580 + n)
+            age = pn._ANNOUNCE_MAX_AGE_S + 60 if n == 3 else 5
+            items.append(_fresh_notif(900030 + n, fan_id=5580 + n, msg_id=991030 + n, age_s=age))
+        live, poll_only, replay, stale, degraded = items
+        await _watch(
+            step("live", lambda: event_transcoder.transcode(_ws_frame(live))),
+            step("live again", lambda: event_transcoder.transcode(_ws_frame(live))),
+            step("poll after live", lambda: pn.poll_purchases(_ACC, _FakeClient([live]))),
+            step("poll", lambda: pn.poll_purchases(_ACC, _FakeClient([poll_only]))),
+            step("replay", lambda: event_transcoder.transcode({**_ws_frame(replay), "__replay": True})),
+            step("stale", lambda: event_transcoder.transcode(_ws_frame(stale))),
+            step("degraded", lambda: event_transcoder.transcode(
+                _ws_frame({**degraded, "replacePairs": {**degraded["replacePairs"], "{AMOUNT}": "$0.00"}}))),
+        )
+    finally:
+        logger.removeHandler(seen)
+        logger.setLevel(level)
+
+    assert len(got["live"]) == 1 and "source=live" in got["live"][0] and "notif=900030" in got["live"][0], got
+    assert len(got["poll"]) == 1 and "source=poll" in got["poll"][0] and "notif=900031" in got["poll"][0], got
+    for name in ("live again", "poll after live", "replay", "stale", "degraded"):
+        assert got[name] == [], f"{name}: no purchase_announce line, got {got[name]}"
+    assert len(seen.lines) == 2, seen.lines
+
+
 _harness.run(
     case_parses_real_payload,
     case_ignores_non_chat_and_junk,
@@ -456,4 +668,14 @@ _harness.run(
     case_name_is_coerced_at_the_wire_edge,
     case_a_buy_with_nobody_watching_pings_when_a_tab_arrives,
     case_an_all_scope_tab_counts_as_somebody_watching,
+    case_live_frame_announces_then_poll_stays_silent,
+    case_poll_then_live_frame_stays_silent,
+    case_live_frame_missing_fields_leaves_it_to_the_poll,
+    case_other_new_message_frames_stay_silent,
+    case_replayed_live_frame_stays_silent,
+    case_bad_live_shapes_raise_nothing,
+    case_degraded_live_frame_leaves_it_to_the_poll,
+    case_two_live_frames_announce_once,
+    case_stale_live_frame_stays_silent,
+    case_announce_log_line_names_its_source,
 )

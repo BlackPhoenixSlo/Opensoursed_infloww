@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useRef } from "react";
 
 import { chatDraftKey, readChatDraft } from "@/lib/chatDrafts";
 import type { FanId } from "@/lib/fanId";
-import { perfFgNow, perfIngestOff, perfLog, perfOpId } from "@/lib/perfLog";
+import { perfBeforeUnload, perfFgNow, perfIngestOff, perfLog, perfOpId } from "@/lib/perfLog";
 import { useRelayUpdating } from "@/lib/relayUpdating";
 import type { SendInput } from "@/lib/sendStash";
 import {
@@ -86,9 +86,9 @@ export function useUpdateEpisode(accountId: string | null, fanId: FanId, live: (
       return snapOf(l.live(), chatOf(l.accountId, l.fanId), readScriptCursorFor(l.accountId, l.fanId));
     };
     snapNow = read;
-    window.addEventListener("pagehide", episodeFlush);
+    const off = perfBeforeUnload(episodeFlush);
     return () => {
-      window.removeEventListener("pagehide", episodeFlush);
+      off();
       if (snapNow === read) snapNow = () => EMPTY;
     };
   }, []);

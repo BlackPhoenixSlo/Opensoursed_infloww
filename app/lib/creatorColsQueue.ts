@@ -1,3 +1,5 @@
+import { registerIdentityReset } from "@/lib/identityReset";
+
 export const creatorColsQueue: {
   inFlight: boolean;
   next: { cols: string[]; principal: string; revert: () => void } | null;
@@ -6,3 +8,4 @@ export const creatorColsQueue: {
 export function forgetCreatorColsQueue(): void {
   creatorColsQueue.next = null;
 }
+registerIdentityReset(forgetCreatorColsQueue);

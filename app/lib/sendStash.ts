@@ -1,4 +1,5 @@
 import { revokePreviews } from "@/lib/blobPreviews";
+import { registerIdentityReset } from "@/lib/identityReset";
 import type { OFMessage, VaultMedia } from "@/lib/relay";
 
 export type ScriptSendStep = { scriptId: string; scriptStep: number };
@@ -47,8 +48,10 @@ export const sendStash = {
   set(tempId: number, entry: StashEntry): void {
     entries.set(tempId, entry);
   },
-  sent(tempId: number): void {
+  sent(tempId: number, shown: ReadonlySet<string> = new Set()): void {
+    const entry = entries.get(tempId);
     entries.delete(tempId);
+    if (entry) revokePreviews(previewsOf(entry).filter((u) => u && !shown.has(u)));
     deliveredIds.delete(tempId);
     deliveredIds.add(tempId);
     if (deliveredIds.size > DELIVERED_CAP) deliveredIds.delete(deliveredIds.values().next().value as number);
@@ -61,14 +64,19 @@ export const sendStash = {
     if (!entry) return;
     entries.delete(tempId);
     for (const f of entry.files) f.cancel?.();
-    revokePreviews([
-      ...(entry.input.attached ?? []).map((m) => m._localPreview),
-      ...entry.files.map((f) => f.previewUrl),
-    ]);
+    revokePreviews(previewsOf(entry));
   },
 };
+
+function previewsOf(entry: StashEntry): Array<string | null | undefined> {
+  return [
+    ...(entry.input.attached ?? []).map((m) => m._localPreview),
+    ...entry.files.map((f) => f.previewUrl),
+  ];
+}
 
 export function clearSendStash(): void {
   for (const tempId of [...entries.keys()]) sendStash.discard(tempId);
   deliveredIds.clear();
 }
+registerIdentityReset(clearSendStash);

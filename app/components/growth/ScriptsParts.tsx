@@ -14,7 +14,8 @@ import {
 import { MediaStrip } from "@/components/settings/MediaStrip";
 import { OfRichText } from "@/components/chat/OfRichText";
 import { Menu, menuKeys, useOutsideClose, type MenuItem } from "@/components/ui/Menu";
-import { EmptyState, IfNativeSelect } from "@/components/ui/infloww";
+import { EmptyState } from "@/components/ui/EmptyState";
+import { IfNativeSelect } from "@/components/ui/ifControls";
 import {
   chipsOf, visibleEntries, type EntryKind, type SidebarItem, type SortOrder,
 } from "@/components/growth/scriptsPageState";

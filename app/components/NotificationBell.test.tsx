@@ -56,7 +56,7 @@ import { makeTestQueryClient, renderWithProviders } from "@/test-utils";
 import { chatterAccountsQuery } from "@/lib/chatterAccounts";
 import type { TestPushResult } from "@/lib/webPush";
 import {
-  NOTIF_CLEARED_EVENT, appendNotifHistory, dispatchNotifArrived, markNotifHistoryResponded, writeNotifFilterId,
+  NOTIF_CLEARED_EVENT, appendNotifHistory, clearNotifHistory, dispatchNotifArrived, markNotifHistoryResponded, writeNotifFilterId,
 } from "@/lib/notifSettings";
 
 function renderBell(ui: Parameters<typeof renderWithProviders>[0], client = makeTestQueryClient()) {
@@ -80,6 +80,7 @@ afterEach(() => {
   fieldMounts.length = 0;
   relayGet.mockReset();
   localStorage.clear();
+  clearNotifHistory();
   vi.clearAllMocks();
   Object.assign(wp.state, { id: null, failed: null });
   wp.supported = true;

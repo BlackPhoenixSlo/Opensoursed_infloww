@@ -8,7 +8,7 @@ import { hashKey, useQueryClient, type QueryClient } from "@tanstack/react-query
 
 import { invalidateFanvueChat } from "@/components/fanvue-manager/chatRead";
 import { vaultHistoryKey } from "@/hooks/useFanVaultHistory";
-import { refreshFanSent } from "@/hooks/useSavedReplies";
+import { refreshFanSent } from "@/lib/savedRepliesKeys";
 import { eventBus, type EventEnvelope } from "@/lib/events";
 import { useRosterCountActions } from "@/hooks/useRosterCounts";
 import { useActiveAccounts } from "@/hooks/useAccounts";
@@ -25,7 +25,7 @@ import {
   type ChatPages,
   type Reply,
 } from "@/lib/chatsCache";
-import { evictMessage, insertByCreatedAt, insertMsg, previewAfterDelete, tombstoneMessage, toUtcIso } from "@/lib/threadCache";
+import { evictMessage, insertByCreatedAt, insertMsg, insertOutboundEcho, previewAfterDelete, tombstoneMessage, toUtcIso } from "@/lib/threadCache";
 import { perfLog, perfOpId } from "@/lib/perfLog";
 import { arrivalOf, dmMeta, dmSettle, dmWatch, recvNow, type Arrival, type DmOutcome } from "@/lib/streamExcess";
 import { afterPaint } from "@/hooks/useVisibleWait";
@@ -43,6 +43,8 @@ interface ChatMessagePayload {
   mediaCount?: number;
   media?: OFMessage["media"];
   price?: number;
+  replyToMessageId?: OFMessage["replyToMessageId"];
+  replyToMessage?: OFMessage["replyToMessage"];
   isFree?: boolean;
   isTip?: boolean;
   tipAmount?: number;
@@ -233,6 +235,8 @@ export function useInboxRealtime() {
         media: msg.media ?? [],
         mediaCount: msg.mediaCount ?? 0,
         price: msg.price ?? 0,
+        ...(msg.replyToMessageId != null && { replyToMessageId: msg.replyToMessageId }),
+        ...(msg.replyToMessage && { replyToMessage: msg.replyToMessage }),
       };
 
       // A tip arrives as a normal inbound DM (isTip, price>0); the ledger ingest reconciles the amount later.
@@ -249,7 +253,7 @@ export function useInboxRealtime() {
       if (thread && (thread.state.data !== undefined || thread.state.fetchStatus === "fetching"
           || thread.isActive())) {
         patchQueryData<OFMessage[]>(qc, threadKey, (prev = []) => {
-          const next = insertMsg(prev, candidate);
+          const next = isOutbound ? insertOutboundEcho(prev, candidate) : insertMsg(prev, candidate);
           bubbleAdded = onScreen && next !== prev;
           return next;
         });

@@ -5,7 +5,7 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
 
 import { useAppliedSettingsAfterMount } from "@/lib/appliedSettings";
-import { IfButton } from "@/components/ui/infloww";
+import { IfButton } from "@/components/ui/ifControls";
 import { IF_MODAL_BOX, IF_MODAL_MASK } from "@/components/ui/ifModal";
 import { BUY_URL } from "@/lib/freeTrial";
 import { useInNativeShell } from "@/lib/nativeShell";

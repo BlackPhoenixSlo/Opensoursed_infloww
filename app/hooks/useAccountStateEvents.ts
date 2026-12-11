@@ -132,13 +132,15 @@ export function flipCachedReadState(
 
 export function optimisticRead(
   qc: QueryClient, accountId: string, fanId: FanId,
-): { wasUnread: boolean; current(): boolean } {
+): { wasUnread: boolean; readLastMessageId: FanId | null; current(): boolean } {
   const source = cachedFanRow(qc, accountId, fanId);
   const record = flipCachedReadState(qc, accountId, { fanId, unread: false, at: relayNow() }, { own: true });
   dispatchRosterBumps(qc, { type: "fanCleared", accountId, fanId: String(fanId) });
   const generation = record?.generation;
+  const wasUnread = source ? isUnreadChat(source) : false;
   return {
-    wasUnread: source ? isUnreadChat(source) : false,
+    wasUnread,
+    readLastMessageId: source && !wasUnread && source.lastMessage?.id != null ? source.lastMessage.id : null,
     current: () => record !== undefined && record.generation === generation,
   };
 }

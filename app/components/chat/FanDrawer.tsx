@@ -2,7 +2,7 @@
 
 
 import { Fragment, useCallback, useEffect, useId, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQueryClient, type QueryCacheNotifyEvent } from "@tanstack/react-query";
 
 import { useFan } from "@/hooks/useFan";
 import { useExitGhost } from "@/hooks/useExitGhost";
@@ -16,7 +16,7 @@ import { useAccountPlatform, useCan } from "@/hooks/useCan";
 import { errorCode } from "@/lib/refusalText";
 import { DEFAULT_PLATFORM, PLATFORM_NAME, platformRow } from "@/lib/platform";
 import { useFanInsights } from "@/hooks/useFanInsights";
-import { useFanSpendEntry } from "@/hooks/useFanSpend";
+import { cachedFanSpend, useFanSpendEntry } from "@/hooks/useFanSpend";
 import { findFanChatRow } from "@/hooks/useInboxRealtime";
 import { fmtCents } from "@/lib/messageFormat";
 import { currencySign, fmtPrice, minorDigits, money } from "@/lib/format";
@@ -27,11 +27,12 @@ import { MP, PINNED_INSIGHTS } from "@/lib/messagesPro";
 import { extraTitle } from "@/lib/openinflowwwwExtras";
 import { useReorder } from "@/hooks/useReorder";
 import { useOutsideClose } from "@/components/ui/Menu";
+import { onIdle } from "@/lib/idle";
+import { lazyModule, preloadQuietly, useLazyModule } from "@/lib/lazyModule";
 import { cn, fmtRelTime, interpretSubStatus } from "@/lib/utils";
 import { fanName, fanSources } from "@/lib/fanName";
 import { FanOnlineDot } from "./OnlineDot";
-import { PersonaClaims } from "./PersonaClaims";
-import { drawerSpend, storedSpendCents } from "./totalSpend";
+import { drawerSpend, storedSpendCents, totalSpendOf } from "./totalSpend";
 import { useInsightsBlocks, type InsightsBlockId } from "./useInsightsBlocks";
 import { type PickedTemplate } from "./TemplatePicker";
 import {
@@ -40,16 +41,27 @@ import {
 } from "./fanDrawerForm";
 import {
   fmtSummDollars, ledgerHasMore, PPV_LEDGER_MAX, PPV_WINDOW, ppvStats, ppvTimeline, salesSummary,
-  shouldPageUnsold, spendDetail, timelineWindow, tipAvgCents, totalSpendText, unsoldOf, type LightboxMedia,
+  spendDetail, timelineWindow, tipAvgCents, totalSpendText, unsoldOf, type LightboxMedia,
 } from "./fanDrawerSales";
-import { MediaLightbox, PpvSalesSection, UnsoldPpvsSection } from "./FanDrawerSalesView";
+import { UnsoldPpvsSection } from "./FanDrawerUnsoldSection";
 import { PpvTimelineChart } from "./PpvTimelineChart";
 import {
   autoRenewal, Badge, BLOCK_TITLE, BlurEdit, InfoIcon, INLINE_EDIT, INSIGHTS_TABS, InsightsBlock, InsightsRow, LANGUAGE_OPTIONS,
   languageHint, LocalTime,
-  InsightsHead, MassExcludeToggle, MM_DD, NickEdit, ProfileCard, RULE, TAB_HINT, TAB_ICON, TAB_LABEL, toneClass, useFocusRequest,
+  InsightsHead, MassExcludeToggle, MM_DD, NickEdit, RULE, TAB_HINT, TAB_ICON, TAB_LABEL, toneClass, useFocusRequest,
   type BlockCard, type InsightsTab,
 } from "./FanDrawerParts";
+
+function touchesFanCaches(e: QueryCacheNotifyEvent, accountId: string): boolean {
+  const k = e.query.queryKey;
+  if (k[0] !== "chats" && !(k[0] === "fan-spend" && k[1] === accountId)) return false;
+  if (e.type === "added" || e.type === "removed") return true;
+  return e.type === "updated" && (e.action.type === "success" || e.action.type === "setState");
+}
+
+const salesViewMod = lazyModule(() => import("./FanDrawerSalesView"));
+const profileCardMod = lazyModule(() => import("./FanDrawerProfileCard"));
+const personaClaimsMod = lazyModule(() => import("./PersonaClaims"));
 
 export function FanDrawer({
   open, onClose, accountId, fanId, chat, name,
@@ -82,17 +94,22 @@ export function FanDrawer({
   const [salesLimit, setSalesLimit] = useState(PPV_WINDOW);
   const ppvHistoryQ = useFanPpvHistory(accountId, fanId, salesLimit);
   const insights = useFanInsights(accountId, fanId, open).data;
+  const [tab, setTab] = useState<InsightsTab>("insights");
+  const fanKey = `${accountId}:${fanId}`;
+  const [salesWarmKey, setSalesWarmKey] = useState<string | null>(null);
+  const salesWarm = salesWarmKey === fanKey;
+  const warmSales = () => setSalesWarmKey(fanKey);
   const chatMediaQ = useFanChatMedia(accountId, fanId, {
     purchased: true,
     limit: 20,
-    enabled: open && !defer && (ppvHistoryQ.data?.items.length ?? 0) > 0,
+    enabled: open && !defer && (tab === "sales" || salesWarm) && (ppvHistoryQ.data?.items.length ?? 0) > 0,
   });
   const purchasedPages = chatMediaQ.isPlaceholderData ? undefined : chatMediaQ.data?.pages;
 
   // from_user=<accountId>: creator-sent items only
   const allMediaQ = useFanChatMedia(accountId, fanId, {
     purchased: false,
-    limit: 20,
+    limit: 50,
     enabled: open && !defer,
   });
   const allPages = allMediaQ.isPlaceholderData ? undefined : allMediaQ.data?.pages;
@@ -108,13 +125,7 @@ export function FanDrawer({
     [allMedia, purchasedPages, ledgerItems, digits],
   );
   const unsoldPpvs = useMemo(() => unsoldOf(points, allMedia), [points, allMedia]);
-  const allPageCount = allPages?.length ?? 0;
-  const unsoldCount = unsoldPpvs.length;
   const canMedia = useCan(accountId, "chat_media");
-  useEffect(() => {
-    if (!open || !canMedia || !shouldPageUnsold(allPageCount, unsoldCount) || !allHasMore || allFetching || allFailed) return;
-    void allNextPage({ cancelRefetch: false });
-  }, [open, canMedia, allPageCount, unsoldCount, allHasMore, allFetching, allFailed, allNextPage]);
   const chartPoints = useMemo(() => timelineWindow(points, allMedia, !!allHasMore), [points, allMedia, allHasMore]);
   const stats = useMemo(() => ppvStats(chartPoints), [chartPoints]);
   const bought = useMemo(() => chartPoints.filter((p) => p.bought), [chartPoints]);
@@ -138,16 +149,26 @@ export function FanDrawer({
 
   const [form, dispatch] = useReducer(fanDrawerFormReducer, INITIAL_FORM);
   const [lightbox, setLightbox] = useState<LightboxMedia | null>(null);
-  const [tab, setTab] = useState<InsightsTab>("insights");
   const { open: addOpen, setOpen: setAddOpen, ref: addRef } = useOutsideClose();
   const platform = useAccountPlatform(accountId);
   const site = PLATFORM_NAME[platform ?? DEFAULT_PLATFORM];
   const spendFromLedger = platformRow(platform)?.spendFromLedger ?? false;
   const ledgerEntry = useFanSpendEntry(accountId, fanId, open && spendFromLedger).data;
-  const subscribeChats = useCallback((cb: () => void) => qc.getQueryCache().subscribe(cb), [qc]);
-  const listHandle = useSyncExternalStore(
-    subscribeChats, () => findFanChatRow(qc, accountId, fanId)?.withUser.username || null, () => null,
+  const subscribeFanCaches = useCallback(
+    (cb: () => void) => qc.getQueryCache().subscribe((e) => { if (touchesFanCaches(e, accountId)) cb(); }),
+    [qc, accountId],
   );
+  const listHandle = useSyncExternalStore(
+    subscribeFanCaches, () => findFanChatRow(qc, accountId, fanId)?.withUser.username || null, () => null,
+  );
+  const heldCents = useSyncExternalStore(subscribeFanCaches, () => {
+    const e = cachedFanSpend(qc, accountId, fanId);
+    return e ? totalSpendOf(e, recentSpend) : null;
+  }, () => null);
+  const heldCurrency = useSyncExternalStore(
+    subscribeFanCaches, () => cachedFanSpend(qc, accountId, fanId)?.currency ?? null, () => null,
+  );
+  const held = heldCents != null && heldCurrency ? heldCurrency : null;
   const blocks = useInsightsBlocks(canMedia ? null : "unsoldPpvs");
   const drag = useReorder(blocks.shown, blocks.reorder, (id) => id);
   const uid = useId();
@@ -200,6 +221,19 @@ export function FanDrawer({
   });
   useExitGhost(open && !pinned, overlayRef);
 
+  useEffect(() => {
+    if (!open) return;
+    return onIdle(() => {
+      preloadQuietly(salesViewMod);
+      preloadQuietly(profileCardMod);
+      preloadQuietly(personaClaimsMod);
+    }, 1500);
+  }, [open]);
+
+  const salesUi = useLazyModule(salesViewMod, tab === "sales" || lightbox != null);
+  const profileUi = useLazyModule(profileCardMod, tab === "notes");
+  const personaUi = useLazyModule(personaClaimsMod, tab === "notes");
+
   if (!open) return null;
 
   const displayName = fanName([...fanSources(chat.withUser, profile, fan), { name }], fanId);
@@ -217,7 +251,7 @@ export function FanDrawer({
   const { cents: spendCents, last: ledgerLast, net: spendNet } = drawerSpend(spendFromLedger, {
     ofTotalDollars: sub?.totalSumm,
     recentCents: recentSpend,
-    storedCents: storedSpendCents(fan),
+    storedCents: Math.max(storedSpendCents(fan), heldCents ?? 0),
     insightsCents: insights?.total_spend_cents,
     recentLast: null,
     ledgerLast: ledgerEntry?.last_purchase_at,
@@ -225,7 +259,7 @@ export function FanDrawer({
   });
   const handle = chat.withUser.username || listHandle || fan?.of_username;
   const summ = ppvHistoryQ.data?.summary;
-  const spendText = spendFromLedger ? (spendCents ? fmtCents(spendCents) : "—") : totalSpendText(spendCents, summ, currency);
+  const spendText = spendFromLedger ? (spendCents ? fmtCents(spendCents) : "—") : totalSpendText(spendCents, summ, currency, held);
   const lastSpend = summ?.last ?? null;
   const lastSpendAt = spendFromLedger ? ledgerLast : lastSpend?.at;
   const lastSpendDetail = spendDetail(lastSpend, currency, "amount");
@@ -292,6 +326,9 @@ export function FanDrawer({
               <button
                 type="button"
                 title="Open the full sales history"
+                onPointerEnter={() => { preloadQuietly(salesViewMod); warmSales(); }}
+                onFocus={() => { preloadQuietly(salesViewMod); warmSales(); }}
+                onPointerDown={() => { preloadQuietly(salesViewMod); warmSales(); }}
                 onClick={() => setTab("sales")}
                 className={cn(MP.insights.metricPlain, "shrink-0 text-[var(--inf-accent-text,var(--color-accent))] hover:underline")}
               >
@@ -734,26 +771,28 @@ export function FanDrawer({
                 title="Sales"
                 plainTitle
                 trail={
-                  <PpvSalesSection
-                    points={points}
-                    currency={currency}
-                    accountId={accountId}
-                    fetching={allMediaQ.isFetching || chatMediaQ.isFetching}
-                    updatedAt={allMediaQ.dataUpdatedAt}
-                    canLoadMore={hasOlder || moreLedger || ledgerFailed}
-                    loadMoreFailed={ledgerFailed}
-                    loadingMore={allFetching || ppvHistoryQ.isFetching}
-                    onLoadMore={() => {
-                      if (ledgerFailed) {
-                        void ppvHistoryQ.refetch();
-                        return;
-                      }
-                      if (moreLedger) setSalesLimit(Math.min(salesLimit + PPV_WINDOW, PPV_LEDGER_MAX));
-                      olderPage();
-                    }}
-                    onRefresh={canMedia ? refreshChatMedia : undefined}
-                    onOpenMedia={setLightbox}
-                  />
+                  salesUi && (
+                    <salesUi.PpvSalesSection
+                      points={points}
+                      currency={currency}
+                      accountId={accountId}
+                      fetching={allMediaQ.isFetching || chatMediaQ.isFetching}
+                      updatedAt={allMediaQ.dataUpdatedAt}
+                      canLoadMore={hasOlder || moreLedger || ledgerFailed}
+                      loadMoreFailed={ledgerFailed}
+                      loadingMore={allFetching || ppvHistoryQ.isFetching}
+                      onLoadMore={() => {
+                        if (ledgerFailed) {
+                          void ppvHistoryQ.refetch();
+                          return;
+                        }
+                        if (moreLedger) setSalesLimit(Math.min(salesLimit + PPV_WINDOW, PPV_LEDGER_MAX));
+                        olderPage();
+                      }}
+                      onRefresh={canMedia ? refreshChatMedia : undefined}
+                      onOpenMedia={setLightbox}
+                    />
+                  )
                 }
               >
                 <InsightsRow
@@ -775,11 +814,13 @@ export function FanDrawer({
           {fan && tab === "notes" && (
             <>
               <InsightsBlock title="Creator notes" trail={<p className={MP.insights.metricPlain}>—</p>} />
-              <ProfileCard fan={fan} />
-              <div title={extraTitle("Persona claims")}>
-                <PersonaClaims accountId={accountId} fan={fan}
-                               onSave={(patch) => update.mutate(patch)} />
-              </div>
+              {profileUi && <profileUi.ProfileCard fan={fan} />}
+              {personaUi && (
+                <div title={extraTitle("Persona claims")}>
+                  <personaUi.PersonaClaims accountId={accountId} fan={fan}
+                                 onSave={(patch) => update.mutate(patch)} />
+                </div>
+              )}
             </>
           )}
 
@@ -805,6 +846,18 @@ export function FanDrawer({
               id={`${uid}-tab-${t}`}
               aria-selected={tab === t}
               title={TAB_HINT[t]}
+              onPointerEnter={() => {
+                if (t === "sales") { preloadQuietly(salesViewMod); warmSales(); }
+                else if (t === "notes") { preloadQuietly(profileCardMod); preloadQuietly(personaClaimsMod); }
+              }}
+              onFocus={() => {
+                if (t === "sales") { preloadQuietly(salesViewMod); warmSales(); }
+                else if (t === "notes") { preloadQuietly(profileCardMod); preloadQuietly(personaClaimsMod); }
+              }}
+              onPointerDown={() => {
+                if (t === "sales") { preloadQuietly(salesViewMod); warmSales(); }
+                else if (t === "notes") { preloadQuietly(profileCardMod); preloadQuietly(personaClaimsMod); }
+              }}
               onClick={() => setTab(t)}
               className={cn(
                 MP.insights.tab,
@@ -819,8 +872,8 @@ export function FanDrawer({
             </button>
           ))}
         </div>
-        {lightbox && (
-          <MediaLightbox media={lightbox} onClose={() => setLightbox(null)} />
+        {lightbox && salesUi && (
+          <salesUi.MediaLightbox media={lightbox} onClose={() => setLightbox(null)} />
         )}
       </aside>
   );

@@ -5,9 +5,11 @@ import type { ReactElement } from "react";
 
 import {
   DEFAULT_NOTIF_SETTINGS,
-  readNotifHistory,
+  readNotifHistory as readFirstHistory,
   type NotifSettings,
 } from "@/lib/notifSettings";
+
+let readNotifHistory: typeof readFirstHistory = readFirstHistory;
 
 let mockSettings: NotifSettings;
 let mockAccountId: string | null;
@@ -117,6 +119,7 @@ async function loadComponent(
   vi.doMock("@/lib/osNotify", () => ({ osNotify: mockOsNotify, hasShellNotify: () => false }));
 
   const mod = await import("@/components/NotificationToaster");
+  ({ readNotifHistory } = await import("@/lib/notifSettings"));
   const Toaster = () => <mod.NotificationToaster />;
   return Toaster;
 }
@@ -239,7 +242,6 @@ describe("NotificationToaster — inbound api2_chat_message bubble", () => {
     expect(entry).toBeTruthy();
     expect(entry!.text).toContain("history case4");
     expect(entry!.typeKey).toBe("message");
-    expect(window.localStorage.getItem("chatterly:notif-history:v1")).toContain("m1004");
   });
 
   it.each([

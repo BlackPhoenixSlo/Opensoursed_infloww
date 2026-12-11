@@ -469,12 +469,12 @@ def note_trace(label: str, result: dict[str, Any]) -> None:
         st["trace"] = {k: result.get(k) for k in ("ip", "geo", "colo")}
 
 
-def _keep_probe(label: str, result: dict[str, Any]) -> None:
+def _keep_probe(label: str, result: dict[str, Any], sample: bool = True) -> None:
     with _lock:
         st = _state.setdefault(label, ph.blank())
         st["probe"] = {k: result.get(k) for k in ("ok", "ttfb_ms", "error")}
         st["probed_at"] = _now()
-    if result.get("ok") or result.get("refused"):
+    if sample and (result.get("ok") or result.get("refused")):
         _sample(label, not result.get("ok"))
 
 
@@ -528,8 +528,11 @@ def _arm_recheck(label: str) -> ph.Next:
 
 def _failover(label: str) -> list[str]:
     reasons = bad_reasons()
-    held = held_ids(dead=reasons.get(label) == "down", refusing=_refusing(label))
     p = proxies.get_by_label(label)
+    custom = p is not None and not proxies.is_pool(p)
+    if custom and reasons.get(label) != "down":
+        return []
+    held = held_ids(dead=reasons.get(label) == "down", refusing=_refusing(label))
     deactivated = account_health.write_gate_snapshot()
     stay = [aid for aid in (proxies._ids_on(p) if p else []) if aid in held and aid not in deactivated]
     with _tele_lock:
@@ -546,18 +549,32 @@ def _failover(label: str) -> list[str]:
             failed.add(p.get("label") or "")
         return ok
 
-    def attempt(bad: set[str], avoid: frozenset[str]) -> list[str] | None:
+    def hold() -> bool:
+        return (custom and bad_reasons().get(label) != "down") or _failover_held(label)
+
+    def attempt(bad: set[str], avoid: frozenset[str]) -> dict[str, str] | None:
         return proxies.failover_pool(label, bad=bad, geo=last_geo, verify=verify, deactivated=deactivated,
-                                     braked=held, avoid=avoid, hold=lambda: _failover_held(label), speed=fresh_ttfb)
+                                     braked=held, avoid=avoid, hold=hold, speed=fresh_ttfb)
     moved = attempt(unusable | excluded, avoid_labels())
-    if moved == [] and excluded - (unusable := unusable_labels(bad_reasons())):
+    foreign = proxy_holds.foreign_labels() if custom else frozenset()
+    if moved == {} and excluded - foreign - (unusable := unusable_labels(bad_reasons())):
         log.warning("proxy %s: no target outside excluded labels, retrying with them avoided", label)
-        moved = attempt(unusable | failed, avoid_labels() | excluded)
+        moved = attempt(unusable | failed | foreign, avoid_labels() | excluded)
     if moved is None:
         return []
-    note_moves([aid for aid in moved if aid not in deactivated])
-    _step(label, lambda: ph.FailedOver(_now(), tuple(moved)))
-    return moved
+    ids = list(moved)
+    note_moves([aid for aid in ids if aid not in deactivated])
+    _step(label, lambda: ph.FailedOver(_now(), tuple(moved.items())))
+    _publish_switched(ids)
+    return ids
+
+
+def forget(label: str) -> None:
+    with _lock:
+        _state.pop(label, None)
+    with _tele_lock:
+        if (_tele.get(label) or {}).get("inflight", 0) <= 0:
+            _tele.pop(label, None)
 
 
 def snapshot(label: str) -> dict[str, Any]:
@@ -598,24 +615,62 @@ def unusable_labels(reasons: dict[str, str]) -> set[str]:
 
 def _announce(label: str, down: bool) -> None:
     try:
-        import events
         p = proxies.get_by_label(label)
-        for aid in (proxies._ids_on(p) if p else []):
-            events.publish_state("proxy_switched", account_id=aid, proxied=True, down=down)
     except Exception:
         log.warning("proxy health announce failed for %s", label, exc_info=True)
+        return
+    _publish_switched(proxies._ids_on(p) if p else [], down=down)
+
+
+def _publish_switched(account_ids: list[str], **fields: Any) -> None:
+    try:
+        import events
+        for aid in account_ids:
+            events.publish_state("proxy_switched", account_id=aid, proxied=True, **fields)
+    except Exception:
+        log.warning("proxy health announce failed for %s", account_ids, exc_info=True)
 
 
 def probe_targets() -> list[dict[str, Any]]:
-    return [p for p in proxies.list_proxies() if p.get("label") and proxies._ids_on(p)]
+    return [p for p in proxies.list_proxies()
+            if p.get("label") and (not proxies.is_pool(p) or proxies._ids_on(p))]
+
+
+PROBE_TIMEOUT_S = 15
+PROBE_PASS_CAP_S = 120.0
+PROBE_WORKERS = 4
+
+
+def _background_probe(p: dict[str, Any], deadline: float) -> dict[str, Any]:
+    if deadline - time.monotonic() < PROBE_TIMEOUT_S:
+        return {"error": "cap"}
+    res = proxy_probe.probe_of(p, timeout_s=PROBE_TIMEOUT_S)
+    if res.get("ok") and last_geo(p) is None and deadline - time.monotonic() >= PROBE_TIMEOUT_S:
+        res = {**res, "trace": proxy_probe.probe(p, timeout_s=PROBE_TIMEOUT_S)}
+    return res
+
+
+def _record_background(sent: dict[str, Any], res: dict[str, Any]) -> bool:
+    label = sent["label"]
+    cur = proxies.get_by_label(label)
+    if cur is None or proxies.proxy_url(cur) != proxies.proxy_url(sent):
+        return False
+    _keep_probe(label, res, sample=False)
+    if res.get("trace"):
+        note_trace(label, res["trace"])
+    if res.get("ok") or proxies._ids_on(cur):
+        record(label, bool(res.get("ok")), res.get("error"))
+    else:
+        _step(label, lambda: ph.IdleErr(_now(), res.get("error")))
+    return True
 
 
 def probe_all() -> int:
-    n = 0
-    for p in probe_targets():
-        record_probe(p["label"], proxy_probe.probe_of(p))
-        n += 1
-    return n
+    targets = probe_targets()
+    with _lock:
+        targets.sort(key=lambda p: (_state.get(p["label"]) or {}).get("probed_at") or float("-inf"))
+    results = speed_probe.probe_many(targets, _background_probe, workers=PROBE_WORKERS, cap_s=PROBE_PASS_CAP_S)
+    return sum(res.get("error") != "cap" and _record_background(p, res) for p, res in zip(targets, results))
 
 
 REBALANCE_INTERVAL_ENV = "PROXY_REBALANCE_INTERVAL_S"
@@ -742,10 +797,7 @@ async def rebalance_loop() -> None:
 
 
 def interval_s() -> float:
-    try:
-        v = float(os.environ.get(INTERVAL_ENV) or 0)
-    except ValueError:
-        return 0.0
+    v = env_float(INTERVAL_ENV, _MIN_INTERVAL_S)
     return 0.0 if v <= 0 else max(v, _MIN_INTERVAL_S)
 
 

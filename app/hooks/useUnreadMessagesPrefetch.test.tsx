@@ -260,7 +260,7 @@ describe("useUnreadMessagesPrefetch: the idle tiers", () => {
     await until("tier 1", () => messageCalls().length === 3);
 
     await settle(PREFETCH_QUIET_MS - 500);
-    userInput("pointermove");
+    userInput("keydown");
     await settle(PREFETCH_QUIET_MS - 500);
     userInput("scroll");
     await settle(PREFETCH_QUIET_MS - 500);
@@ -268,6 +268,42 @@ describe("useUnreadMessagesPrefetch: the idle tiers", () => {
 
     await settle(1_000);
     await until("tier 2", () => messageCalls().length === 5);
+  });
+
+  it("mouse moves neither restart the quiet window nor arm a timer", async () => {
+    renderWarm(unreads(1, 2, 3, 4, 5));
+    await until("tier 1", () => messageCalls().length === 3);
+    await settle(PREFETCH_QUIET_MS - 500);
+
+    const armed = vi.spyOn(globalThis, "setTimeout");
+    for (let i = 0; i < 100; i++) userInput("pointermove");
+    expect(armed).not.toHaveBeenCalled();
+    await settle(1_000);
+    await until("tier 2", () => messageCalls().length === 5);
+  });
+
+  it("once every idle tier is tried no timer stays armed, input arms none, and a new target re-arms", async () => {
+    const h = renderWarm(unreads(1, 2, 3, 4, 5, 6, 7));
+    await until("tier 1", () => messageCalls().length === 3);
+    await settle(PREFETCH_QUIET_MS + 100);
+    await until("tier 2", () => messageCalls().length === 5);
+    await settle(PREFETCH_QUIET_MS + 100);
+    await until("tier 3", () => messageCalls().length === 7);
+    await settle(10 * PREFETCH_QUIET_MS);
+    client.clear();
+    expect(vi.getTimerCount()).toBe(0);
+
+    for (const type of ["keydown", "wheel", "scroll", "pointerdown"]) userInput(type);
+    expect(vi.getTimerCount()).toBe(0);
+
+    h.rerender({ rows: [...unreads(1, 2, 3, 4, 5), unread(6, { lastId: 999 }), unread(7)], ready: true });
+    expect(vi.getTimerCount()).toBe(1);
+    await settle(PREFETCH_QUIET_MS + 100);
+    await until("fan 6 re-warmed", () => messageCalls().length === 8);
+    expect(warmedFans()[7]).toBe(6);
+    await settle(10 * PREFETCH_QUIET_MS);
+    client.clear();
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it("input mid-warm lets the in-flight read land in cache; the next warm waits for the next quiet window", async () => {

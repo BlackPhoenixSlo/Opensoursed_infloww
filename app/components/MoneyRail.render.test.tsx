@@ -33,7 +33,7 @@ vi.mock("@/hooks/useDeferredMount", () => ({
   useDeferredMount: () => true,
 }));
 
-import { renderWithProviders } from "@/test-utils";
+import { makeTestQueryClient, renderWithProviders } from "@/test-utils";
 import {
   DEFAULT_SETTINGS,
   SETTINGS_KEY,
@@ -244,7 +244,7 @@ describe("MoneyRail OF call budget", () => {
     await flush();
   }
 
-  it("a tab return re-reads OF's lists only once they are stale, then once", async () => {
+  it("a tab return does not refetch OF's lists even once stale", async () => {
     renderWithProviders(<MoneyRail />);
     await flush();
     expect(listReads()).toHaveLength(FANOUT);
@@ -255,7 +255,75 @@ describe("MoneyRail OF call budget", () => {
     const later = Date.now() + 5 * 60_000 + 1;
     vi.spyOn(Date, "now").mockReturnValue(later);
     await hideAndReturn();
-    await waitFor(() => expect(listReads()).toHaveLength(2 * FANOUT));
+    expect(listReads()).toHaveLength(FANOUT);
+  });
+
+  it("skips GET /chats/{fanId} for payers already cached in ['chats'] with a lastMessage", async () => {
+    const client = makeTestQueryClient();
+    client.setQueryData(["chats", "all", "1001,1002", null, null, null, 25, "recent", false], {
+      pages: [{
+        rows: [{
+          __accountId: "1001",
+          withUser: { id: 9001, name: "Jim" },
+          hasUnread: false,
+          unreadMessagesCount: 0,
+          lastMessage: { id: 55, text: "thanks!", fromUser: { id: 9001 }, createdAt: "2026-08-25T10:01:00.000Z" },
+        }],
+        hasMore: false,
+      }],
+      pageParams: [0],
+    });
+    renderWithProviders(<MoneyRail />, client);
+    await waitFor(() => expect(callsTo(OF_CHAT_DETAIL)).toContain("/api/of/v2/chats/9002"));
+    expect(callsTo(OF_CHAT_DETAIL)).not.toContain("/api/of/v2/chats/9001");
+  });
+
+  it("uses fresher ['chats'] state instead of sticking on disabled stale chat-detail data", async () => {
+    relayGet.mockImplementation((path: string, opts?: { accountId?: string }) => {
+      if (path.startsWith(OF_MONEY)) {
+        const types = (new URLSearchParams(path.split("?")[1] ?? "").get("types") ?? "").split(",");
+        return Promise.resolve(Object.fromEntries(types.map((t) => [t, { list: ROWS[`${opts?.accountId}:${t}`] ?? [] }])));
+      }
+      if (path === "/api/of/v2/chats/9001") {
+        return Promise.resolve({
+          withUser: { id: 9001, name: "Jim" },
+          lastReadMessageId: 40,
+          lastMessage: { id: 50, text: "old reply", fromUser: { id: 1001 }, createdAt: "2026-08-25T10:00:00.000Z" },
+        });
+      }
+      if (path.startsWith("/admin/messages/1001/9001/attribution")) {
+        return Promise.resolve({ by_msg_id: { "55": { automation_kind: "bump" } } });
+      }
+      if (path.startsWith(OF_CHAT_DETAIL)) return Promise.resolve({});
+      return Promise.resolve({ by_msg_id: {} });
+    });
+
+    const client = makeTestQueryClient();
+    renderWithProviders(<MoneyRail />, client);
+    await waitFor(() => expect(screen.getByTitle("old reply")).toBeInTheDocument());
+    expect(screen.getByTitle("Delivered — not opened yet")).toBeInTheDocument();
+
+    act(() => {
+      client.setQueryData(["chats", "all", "1001,1002", null, null, null, 25, "recent", false], {
+        pages: [{
+          rows: [{
+            __accountId: "1001",
+            withUser: { id: 9001, name: "Jim" },
+            hasUnread: false,
+            unreadMessagesCount: 0,
+            lastReadMessageId: 55,
+            lastMessage: { id: 55, text: "fresh bot reply", fromUser: { id: 1001 }, createdAt: "2026-08-25T10:05:00.000Z" },
+          }],
+          hasMore: false,
+        }],
+        pageParams: [0],
+      });
+    });
+
+    await waitFor(() => expect(screen.getByTitle("fresh bot reply")).toBeInTheDocument());
+    expect(screen.getByTitle("Seen by the fan")).toBeInTheDocument();
+    expect(screen.getByTitle("Only the AI has answered — no human reply yet")).toBeInTheDocument();
+    expect(callsTo("/api/of/v2/chats/9001")).toHaveLength(1);
   });
 });
 

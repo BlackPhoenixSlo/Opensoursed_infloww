@@ -291,4 +291,4 @@ async def write(facts, msgs: list[dict], *, deadline: float,
         return text, (reject(text, lang, False) or copied(text, prompt, own)) \
             if text and cfg["floor_on"] else None
 
-    return await walk(cfg, writers or cfg["writers"], deadline, try_once)
+    return await walk(cfg, writers or cfg["writers"], deadline, try_once, facts.account_id)

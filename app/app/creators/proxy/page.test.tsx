@@ -73,13 +73,15 @@ describe("/creators/proxy", () => {
       "Port",
       "Type",
       "Creator",
+      "Speed",
+      "Quality",
       "Proxy status",
       "Actions",
     ]);
     const headRow = within(proxyTable()).getAllByRole("row")[0];
     expect(headRow).toHaveClass("bg-white/4");
     const heads = within(headRow).getAllByRole("columnheader");
-    expect(heads.filter((h) => h.classList.contains("after:bg-white/6"))).toHaveLength(6);
+    expect(heads.filter((h) => h.classList.contains("after:bg-white/6"))).toHaveLength(8);
     expect(heads[heads.length - 1]).not.toHaveClass("after:bg-white/6");
     expect(rowOf("px-1")).toHaveClass("border-white/6");
     const root = screen.getByRole("heading", { name: "Manage your custom proxies" }).closest("header")!.parentElement!;

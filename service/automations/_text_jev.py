@@ -7,8 +7,11 @@ import time
 from collections import OrderedDict
 from typing import Any
 
+import run_slot
+
 from . import _jev
 from ._router_jev import GateError
+from .rhythm import INLINE_MAX_S
 
 log = logging.getLogger(__name__)
 
@@ -18,7 +21,8 @@ BACKOFF_S = 60.0
 
 _cache: OrderedDict[str, Any] = OrderedDict()
 _down: dict[str, float] = {}
-_inflight: dict[str, asyncio.Future] = {}
+_inflight: dict[tuple[str, str], asyncio.Future] = {}
+_keyed: dict[str, bool] = {}
 _client = _jev.wcfi_client
 
 
@@ -26,14 +30,28 @@ def _key(qid: str, q: dict[str, Any], bars: dict[str, float], text: str) -> str:
     return hashlib.sha256(f"{_jev.pin(MODEL, qid, q, bars)}\0{text}".encode()).hexdigest()
 
 
-def get(qid: str, q: dict[str, Any], bars: dict[str, float], text: str) -> Any:
-    if not text or not _jev.wcfi_on():
-        return None
-    k = _key(qid, q, bars, text)
+async def _has_key(account_id: str) -> bool:
+    return await _jev.has_key(account_id)
+
+
+async def _usable(account_id: str) -> bool:
+    if not _jev.wcfi_on():
+        return False
+    ok = _keyed[str(account_id)] = await _has_key(account_id)
+    return ok
+
+
+def _hit(k: str) -> Any:
     if k not in _cache:
         return None
     _cache.move_to_end(k)
     return _cache[k]
+
+
+def get(account_id: str, qid: str, q: dict[str, Any], bars: dict[str, float], text: str) -> Any:
+    if not text or not _jev.wcfi_on() or not _keyed.get(str(account_id)):
+        return None
+    return _hit(_key(qid, q, bars, text))
 
 
 def _valid(res: Any, qid: str, q: dict[str, Any]) -> Any:
@@ -62,18 +80,45 @@ async def _ask(account_id: str, k: str, qid: str, q: dict[str, Any], field: str,
         _cache.popitem(last=False)
 
 
-async def fill(account_id: str, qid: str, q: dict[str, Any], bars: dict[str, float], field: str,
-               text: str) -> None:
-    if not text or not _jev.wcfi_on():
-        return
-    k = _key(qid, q, bars, text)
+def _backed_off(account_id: str, qid: str) -> bool:
+    now = time.monotonic()
+    return now < _down.get(str(account_id), 0) or now < _down.get(f"{account_id}\0{qid}", 0)
+
+
+async def _fill(account_id: str, k: str, qid: str, q: dict[str, Any], field: str, text: str) -> None:
     if k in _cache:
         return
-    fut = _inflight.get(k)
+    fk = (str(account_id), k)
+    fut = _inflight.get(fk)
     if fut is None:
-        now = time.monotonic()
-        if now < _down.get(str(account_id), 0) or now < _down.get(f"{account_id}\0{qid}", 0):
+        if _backed_off(account_id, qid):
             return
-        fut = _inflight[k] = asyncio.ensure_future(_ask(account_id, k, qid, q, field, text))
-        fut.add_done_callback(lambda _: _inflight.pop(k, None))
+        fut = _inflight[fk] = asyncio.ensure_future(_ask(account_id, k, qid, q, field, text))
+        fut.add_done_callback(lambda _: _inflight.pop(fk, None))
     await asyncio.shield(fut)
+
+
+async def fill(account_id: str, qid: str, q: dict[str, Any], bars: dict[str, float], field: str,
+               text: str) -> None:
+    if text and await _usable(account_id):
+        await _fill(account_id, _key(qid, q, bars, text), qid, q, field, text)
+
+
+async def _fill_by(account_id: str, k: str, qid: str, q: dict[str, Any], field: str, text: str,
+                   timeout_s: float | None) -> None:
+    await asyncio.wait_for(_fill(account_id, k, qid, q, field, text), timeout_s)
+
+
+async def noul_at(account_id: str, qid: str, q: dict[str, Any], bar: float, field: str, text: str,
+                  timeout_s: float | None = None) -> bool | None:
+    if not text or (timeout_s is not None and timeout_s <= 0) or not await _usable(account_id):
+        return None
+    k = _key(qid, q, {f"{qid}.true": bar}, text)
+    if k not in _cache and ((str(account_id), k) in _inflight or not _backed_off(account_id, qid)):
+        # The timeout sits inside freed: cancelling freed mid-release would lose the run's slot.
+        try:
+            await run_slot.freed(_fill_by(account_id, k, qid, q, field, text, timeout_s), budget_s=INLINE_MAX_S)
+        except asyncio.TimeoutError:
+            return None
+    p = _hit(k)
+    return None if p is None else p >= bar

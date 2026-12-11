@@ -14,7 +14,7 @@ import { plainReason } from "@/lib/sendFailure";
 import { type FanId } from "@/lib/fanId";
 import { isImeComposing } from "@/lib/ime";
 import { readChatRich, useChatDraft, writeChatRich } from "@/lib/chatDrafts";
-import { useFanVaultHistory } from "@/hooks/useFanVaultHistory";
+import { syncFanVaultHistory, useFanVaultHistory } from "@/hooks/useFanVaultHistory";
 import { scriptPickWarning } from "@/lib/messageScripts";
 import { isUploadable, useComposerUploads } from "@/hooks/useComposerUploads";
 import { useReorder } from "@/hooks/useReorder";
@@ -28,7 +28,8 @@ import { EmojiPickerButton, insertAtCursor } from "./EmojiPickerButton";
 import { EmojiFavouritesButton, QuickEmojiRow } from "./EmojiFavourites";
 import { CopilotPicker } from "./CopilotPicker";
 import { GifPickerButton } from "./GifPickerButton";
-import { TemplatePicker, type PickedTemplate } from "./TemplatePicker";
+import { LazyTemplatePicker } from "./LazyTemplatePicker";
+import type { PickedTemplate } from "./pickedTemplate";
 import { fillName, fillNameText, hasScriptPlaceholder } from "./fillName";
 import { isOfHtml, OF_TEXT_MAX, ofPreviewText } from "@/lib/ofRichText";
 import { editorPlain } from "@/lib/ofRichTextEditor";
@@ -42,13 +43,12 @@ import {
   composerView, isExpired, quickScriptInsertReason, sameIntent, sendBlocked, sendIntent, type FullDraft, type ScriptRecipient, type SendArgs,
 } from "./composerDraft";
 import { gifPlan, scheduledToast } from "./composerSubmit";
-import { ComposerToolbar } from "./ComposerToolbar";
+import { ComposerButtonRow, ComposerToolbar } from "./ComposerToolbar";
 import { OutboundTranslationStrip, outboundTranslationKey, translateForSend, useOutboundTranslation } from "./OutboundTranslation";
 import { autoTarget, sendPlan, translateDocRuns, TRANSLATE_MAX, type OutboundSendStatus, type SubmitOpts } from "./outboundSend";
 import { languageName, useSendTranslated } from "@/lib/fanLanguage";
 import { useTranslateOnSend } from "@/lib/appliedSettings";
-import { FreePreviews, PpvRow, toLocalInput } from "./PpvRow";
-import { PpvTiles } from "./PpvTiles";
+import { toLocalInput } from "./ppvField";
 import {
   dismissRefusedOffer, dispatchRefusedOffers, isOfferHere, offerRefusedSchedule, readRefusedOffers, useRefusedOffers,
   type RefusedOffer,
@@ -59,9 +59,11 @@ import { TimedMessagePopover, TimedReminderNotice } from "./TimedMessagePopover"
 import { ReplyStrip, type QuotedReply } from "./ReplyStrip";
 import { SensitiveWordWarning } from "./SensitiveWordWarning";
 import { compileWords, matchSensitiveWords, useSensitiveWords } from "@/lib/sensitiveWords";
+import { useDebouncedKey } from "@/hooks/useDebouncedKey";
+import { useStableHandler } from "@/hooks/useStableHandler";
 import { ifConfirm } from "@/components/ui/ifConfirm";
 import { useLazyModule } from "@/lib/lazyModule";
-import { gifPickerStripMod, richTextEditorMod, vaultPickerMod } from "./chatChunks";
+import { gifPickerStripMod, ppvSectionMod, richTextEditorMod, vaultPickerMod } from "./chatChunks";
 
 export type { SendArgs } from "./composerDraft";
 
@@ -99,6 +101,7 @@ export interface ComposerProps {
 
 
 const IDLE: OutboundSendStatus = { kind: "idle" };
+const SENSITIVE_SCAN_MS = 150;
 
 export function Composer({
   accountId, fanId, fanSpokeLastAt = null, fanName = null, onSend, untilSaved, disabled, inflight = 0, placeholder,
@@ -130,7 +133,7 @@ export function Composer({
   const [gifPickerWanted, setGifPickerOpen] = useState(false);
   const gifPickerOpen = gifPickerWanted && gifCap.mode === "show";
   const previews = useBlobPreviews(attached);
-  const setTags = (tags: TaggedCreatorChoice[]) => act({ type: "setTags", tags });
+  const setTags = useStableHandler((tags: TaggedCreatorChoice[]) => act({ type: "setTags", tags }));
   const [pickerOpenedAt, setPickerOpenedAt] = useState<number | null>(null);
   const pickerOpen = pickerOpenedAt != null;
   const vaultPicker = useLazyModule(vaultPickerMod, pickerOpen);
@@ -153,6 +156,7 @@ export function Composer({
     text, disabled, chatCanSend, uploading: uploads.uploading, uploadFailed: !!uploads.failed, now: Date.now(),
   };
   const view = composerView(draft, { ...sendCtx, uploadChips: uploads.chips.length });
+  const ppvSection = useLazyModule(ppvSectionMod, view.ppvRowOpen);
   const richEditorMod = useLazyModule(richTextEditorMod, richOn);
   useLayoutEffect(() => {
     if (richOn && richEditorMod && wantRichFocusRef.current) {
@@ -201,9 +205,10 @@ export function Composer({
   }, [accountId, fanId]);
   const sensitiveWords = useSensitiveWords(accountId).data?.words;
   const compiledWords = useMemo(() => compileWords(sensitiveWords ?? []), [sensitiveWords]);
+  const scanText = useDebouncedKey(text ? `${text}\n${outbound.translated ?? ""}` : "", SENSITIVE_SCAN_MS);
   const sensitiveHits = useMemo(
-    () => matchSensitiveWords(`${text}\n${outbound.translated ?? ""}`, compiledWords),
-    [text, outbound.translated, compiledWords],
+    () => (scanText ? matchSensitiveWords(scanText, compiledWords) : []),
+    [scanText, compiledWords],
   );
 
   const reorder = useReorder(attached, (next) => act({ type: "reorder", attached: next }), (m) => m.id);
@@ -369,8 +374,11 @@ export function Composer({
   useLayoutEffect(() => {
     const ta = textareaRef.current;
     if (!ta) return;
-    ta.style.height = "auto";
-    if (ta.scrollHeight) ta.style.height = `${ta.scrollHeight}px`;
+    const frame = requestAnimationFrame(() => {
+      ta.style.height = "auto";
+      if (ta.scrollHeight) ta.style.height = `${ta.scrollHeight}px`;
+    });
+    return () => cancelAnimationFrame(frame);
   }, [text]);
 
   useEffect(() => {
@@ -427,7 +435,13 @@ export function Composer({
     insertAtCursor(ta, text, em, editText);
   }
 
-  const openVault = () => setPickerOpenedAt(nowMs());
+  const warmVaultHistory = () => {
+    if (accountId && fanId != null) void syncFanVaultHistory(qc, accountId, fanId);
+  };
+  const openVault = () => {
+    warmVaultHistory();
+    setPickerOpenedAt(nowMs());
+  };
 
   /** The picker pre-selects from `attached`, so its pick replaces them
    *  wholesale; media with a suggested price (set in /vault) price the bundle
@@ -490,10 +504,24 @@ export function Composer({
   async function onPickScript(picked: PickedTemplate, send = false, clickedAt = nowMs()) {
     const t = fillName(picked, scriptName);
     const recipient = scriptRecipient.current;
+    let historyLoaded = fanVaultQ.isSuccess;
+    let byMedia = fanVaultQ.data?.by_media;
+    if (t.media.length > 0 && accountId && fanId != null) {
+      const synced = await syncFanVaultHistory(qc, accountId, fanId);
+      if (!recipient || recipient !== scriptRecipient.current) return;
+      if (synced.ok) {
+        if (synced.history) {
+          byMedia = synced.history.by_media;
+          historyLoaded = true;
+        }
+      } else {
+        historyLoaded = false;
+      }
+    }
     const insertReason = send && quickScriptInsertReason({
       placeholder: hasScriptPlaceholder(t.text) || hasScriptPlaceholder(t.displayText),
       vaultMedia: t.media.length > 0,
-      historyLoaded: fanVaultQ.isSuccess,
+      historyLoaded,
       sensitive: matchSensitiveWords(t.text, compiledWords).length > 0,
     });
     if (insertReason) {
@@ -501,7 +529,7 @@ export function Composer({
       showToast(`${insertReason} — inserted, not sent`);
       return;
     }
-    const warning = scriptPickWarning(t, fanVaultQ.data?.by_media);
+    const warning = scriptPickWarning(t, byMedia);
     const action = send ? (view.scheduling ? "Schedule" : "Send") : "Insert";
     if (warning && !(await ifConfirm(`${warning}\n\n${action} it anyway?`))) return;
     if (!recipient || recipient !== scriptRecipient.current) return;
@@ -536,6 +564,82 @@ export function Composer({
   const sendingIn = text.trim() ? target : null;
   const sendLabel = translating ? "Translating…" : sendingIn ? `${verb} in ${languageName(sendingIn)}` : verb;
   const sendShort = !translating && sendingIn ? `${verb} · ${sendingIn.toUpperCase()}` : undefined;
+
+  const insertEmoji = useStableHandler(onEmoji);
+  const pickSuggestion = useStableHandler(onPickSuggestion);
+  const pickScript = useStableHandler((t: PickedTemplate, at?: number) => void onPickScript(t, false, at));
+  const pickScriptSend = useStableHandler((t: PickedTemplate, at?: number) => void onPickScript(t, true, at));
+  const closeSlash = useStableHandler(() => setSlashClosedFor(text));
+  const startTimed = useStableHandler((m: number) => submit({ delayMinutes: m }));
+  const presetTimed = useStableHandler((m: number) => act({ type: "schedule", open: true, at: localFutureForInput(m) }));
+  const toggleGif = useStableHandler(() => setGifPickerOpen(!gifPickerOpen));
+  const togglePpv = useStableHandler(() => act({ type: "setPriceOpen", open: !priceOpen }));
+  const vault = useStableHandler(openVault);
+  const vaultPointerDown = useStableHandler(warmVaultHistory);
+  const calendar = useStableHandler(() => act({ type: "schedule", open: !scheduleOpen }));
+  const send = useStableHandler(() => submit());
+  const sendNext = useStableHandler(() => submit({ next: "advance" }));
+  const clear = useStableHandler(clearDraft);
+  const toggleOutbound = useStableHandler(() => outbound.toggle());
+  const toggleAa = useStableHandler(onAa);
+  const aaOn = draft.mode.toolbar;
+  const aa = useMemo(() => (allowRich ? { on: aaOn, onToggle: toggleAa } : null), [allowRich, aaOn, toggleAa]);
+  const gifOff = offReason(gifCap);
+  const tagOff = offReason(tagCap);
+  const quickOff = disabled || blocked;
+  const timedBlockedReason = view.timedBlockedReason;
+  const gifCount = pickedGifs.length;
+  const activeScriptId = scripts.activeScriptId;
+  const pinnedScriptId = scripts.pinnedScriptId;
+
+  const emojiSlot = useMemo(() => (
+    <EmojiPickerButton onInsert={insertEmoji} disabled={disabled} align="left" triggerClassName={MP.composer.buttonRowButton} messagesPro />
+  ), [insertEmoji, disabled]);
+  const favouritesSlot = useMemo(() => <EmojiFavouritesButton disabled={disabled} />, [disabled]);
+  const quickSlot = useMemo(() => <QuickEmojiRow onInsert={insertEmoji} disabled={quickOff} />, [insertEmoji, quickOff]);
+  const aiSlot = useMemo(() => (
+    <CopilotPicker key={`${accountId}:${fanId}`} accountId={accountId} fanId={fanId} onPick={pickSuggestion} />
+  ), [accountId, fanId, pickSuggestion]);
+  const scriptsSlot = useMemo(() => (
+    <LazyTemplatePicker
+      key={`scripts:${accountId}:${fanId}`}
+      accountId={accountId}
+      onPick={pickScript}
+      onPickSend={pickScriptSend}
+      activeScriptId={activeScriptId}
+      pinnedScriptId={pinnedScriptId}
+      fanId={fanId}
+      messagesPro
+      slashQuery={slashQuery}
+      onSlashClose={closeSlash}
+    />
+  ), [accountId, fanId, pickScript, pickScriptSend, activeScriptId, pinnedScriptId, slashQuery, closeSlash]);
+  const timedSlot = useMemo(() => (
+    <TimedMessagePopover
+      accountId={accountId}
+      fanId={fanId}
+      canSend={canSendNow}
+      blocked={blocked}
+      sendBlockedReason={timedBlockedReason}
+      gifCount={gifCount}
+      disabled={disabled}
+      onStart={startTimed}
+      onPreset={presetTimed}
+    />
+  ), [accountId, fanId, canSendNow, blocked, timedBlockedReason, gifCount, disabled, startTimed, presetTimed]);
+  const gifSlot = useMemo(() => (
+    <GifPickerButton open={gifPickerOpen} onToggle={toggleGif} disabled={disabled} offReason={gifOff} messagesPro />
+  ), [gifPickerOpen, toggleGif, disabled, gifOff]);
+  const tagSlot = useMemo(() => (
+    <TagCreatorsPicker
+      accountId={accountId}
+      selected={taggedCreators}
+      onChange={setTags}
+      disabled={disabled}
+      offReason={tagOff}
+      messagesPro
+    />
+  ), [accountId, taggedCreators, setTags, disabled, tagOff]);
 
   const composerApiBoxRef = useRef<ComposerApi>({
     applyTemplate: () => { },
@@ -682,11 +786,21 @@ export function Composer({
           )}
         </div>
 
-        <ComposerToolbar
-          emoji={<EmojiPickerButton onInsert={onEmoji} disabled={disabled} align="left" triggerClassName={MP.composer.buttonRowButton} messagesPro />}
-          favourites={<EmojiFavouritesButton disabled={disabled} />}
-          quick={<QuickEmojiRow onInsert={onEmoji} disabled={disabled || blocked} />}
-          input={richOn && richEditorMod ? (
+        <ComposerButtonRow
+          emoji={emojiSlot}
+          favourites={favouritesSlot}
+          quick={quickSlot}
+          ai={aiSlot}
+          scripts={scriptsSlot}
+          timed={timedSlot}
+          ppvOpen={view.ppvRowOpen}
+          ppvHeld={view.ppvHeld}
+          disabled={disabled}
+          onTogglePpv={togglePpv}
+        />
+
+        <div className="flex min-w-0">
+          {richOn && richEditorMod ? (
             <richEditorMod.OfRichTextEditor
               ref={editorRef}
               value={richHtml ?? text}
@@ -728,56 +842,44 @@ export function Composer({
               className={cn(MP.composer.input, MP.ours.Composer.input, "w-full bg-transparent placeholder:text-muted placeholder:truncate focus:outline-none resize-none overflow-y-auto")}
             />
           )}
-          ai={<CopilotPicker key={`${accountId}:${fanId}`} accountId={accountId} fanId={fanId} onPick={onPickSuggestion} />}
-          scripts={
-            <TemplatePicker
-              key={`scripts:${accountId}:${fanId}`}
-              accountId={accountId}
-              onPick={(t, at) => void onPickScript(t, false, at)}
-              onPickSend={(t, at) => void onPickScript(t, true, at)}
-              activeScriptId={scripts.activeScriptId}
-              pinnedScriptId={scripts.pinnedScriptId}
-              fanId={fanId}
-              messagesPro
-              slashQuery={slashQuery}
-              onSlashClose={() => setSlashClosedFor(text)}
-            />
-          }
-          timed={
-            <TimedMessagePopover
-              accountId={accountId}
-              fanId={fanId}
-              canSend={canSendNow}
-              blocked={blocked}
-              sendBlockedReason={view.timedBlockedReason}
-              gifCount={pickedGifs.length}
-              disabled={disabled}
-              onStart={(m) => submit({ delayMinutes: m })}
-              onPreset={(m) => act({ type: "schedule", open: true, at: localFutureForInput(m) })}
-            />
-          }
-          gif={
-            <GifPickerButton
-              open={gifPickerOpen}
-              onToggle={() => setGifPickerOpen(!gifPickerOpen)}
-              disabled={disabled}
-              offReason={offReason(gifCap)}
-              messagesPro
-            />
-          }
-          tag={
-            <TagCreatorsPicker
-              accountId={accountId}
-              selected={taggedCreators}
-              onChange={setTags}
-              disabled={disabled}
-              offReason={offReason(tagCap)}
-              messagesPro
-            />
-          }
+        </div>
+
+        {quoted && (
+          <div className={MP.ours.Composer.reply}>
+            <ReplyStrip quoted={quoted} onCancel={() => onClearQuoted?.()} />
+          </div>
+        )}
+        {view.ppvRowOpen && ppvSection && (
+          <ppvSection.ComposerPpvSection
+            price={price}
+            onPrice={(raw) => act({ type: "setPrice", raw })}
+            lockText={lockedText}
+            onLockText={(on) => act({ type: "setLockText", on })}
+            scheduleOn={scheduleOpen}
+            at={scheduleAt}
+            onAt={(at) => act({ type: "schedule", at })}
+            onClear={clearPpvRow}
+            disabled={disabled}
+            lockOffReason={offReason(lockCap)}
+            attached={attached}
+            previews={view.previews}
+            paid={view.paid}
+            onStepPreviews={(by) => act({ type: "stepPreviews", by })}
+            view={view}
+            uploads={uploads}
+            accountId={accountId}
+            reorder={reorder}
+            byMedia={fanVaultQ.data?.by_media}
+            onRemove={removeAttachment}
+            gifs={pickedGifs}
+            onRemoveGif={(id) => act({ type: "removeGif", id, text })}
+          />
+        )}
+
+        <ComposerToolbar
+          gif={gifSlot}
+          tag={tagSlot}
           vaultOn={attached.length > 0}
-          ppvOpen={view.ppvRowOpen}
-          ppvHeld={view.ppvHeld}
           vaultDisabled={uploadDisabled}
           scheduleOn={scheduleOpen}
           canSend={canSendNow}
@@ -786,60 +888,19 @@ export function Composer({
           sendShort={sendShort}
           inflight={inflight}
           disabled={disabled}
-          onTogglePpv={() => act({ type: "setPriceOpen", open: !priceOpen })}
           onUploadFiles={uploads.add}
-          onVault={openVault}
-          onCalendar={() => act({ type: "schedule", open: !scheduleOpen })}
-          onSend={() => submit()}
-          onClear={quoted || !isEmptyLiveDraft(fullDraft) ? clearDraft : undefined}
-          onSendNext={onAdvance ? () => submit({ next: "advance" }) : undefined}
+          onVault={vault}
+          onVaultPointerDown={vaultPointerDown}
+          onCalendar={calendar}
+          onSend={send}
+          onClear={quoted || !isEmptyLiveDraft(fullDraft) ? clear : undefined}
+          onSendNext={onAdvance ? sendNext : undefined}
           jumpKey={!!afterSend}
           accountId={accountId}
-          onToggleOutbound={outbound.available ? outbound.toggle : undefined}
+          onToggleOutbound={outbound.available ? toggleOutbound : undefined}
           outboundOpen={outbound.open}
-          aa={allowRich ? { on: draft.mode.toolbar, onToggle: onAa } : null}
-        >
-          {quoted && (
-            <div className={MP.ours.Composer.reply}>
-              <ReplyStrip quoted={quoted} onCancel={() => onClearQuoted?.()} />
-            </div>
-          )}
-          {view.ppvRowOpen && (
-            <PpvRow
-              price={price}
-              onPrice={(raw) => act({ type: "setPrice", raw })}
-              lockText={lockedText}
-              onLockText={(on) => act({ type: "setLockText", on })}
-              scheduleOn={scheduleOpen}
-              at={scheduleAt}
-              onAt={(at) => act({ type: "schedule", at })}
-              onClear={clearPpvRow}
-              disabled={disabled}
-              lockOffReason={offReason(lockCap)}
-            >
-              {attached.length > 0 && (
-                <FreePreviews
-                  count={view.previews}
-                  total={attached.length}
-                  enabled={view.paid != null}
-                  onStep={(by) => act({ type: "stepPreviews", by })}
-                />
-              )}
-              <PpvTiles
-                attached={attached}
-                view={view}
-                uploads={uploads}
-                accountId={accountId}
-                disabled={disabled}
-                reorder={reorder}
-                byMedia={fanVaultQ.data?.by_media}
-                onRemove={removeAttachment}
-                gifs={pickedGifs}
-                onRemoveGif={(id) => act({ type: "removeGif", id, text })}
-              />
-            </PpvRow>
-          )}
-        </ComposerToolbar>
+          aa={aa}
+        />
       </div>
 
       {pickerOpen && vaultPicker && (

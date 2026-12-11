@@ -62,7 +62,7 @@ function MarkWords({ mark }: { mark: LiveMark | null }) {
 
 type FocusTarget = { tab: string } | "add" | null;
 
-export function CreatorTabs({ twoRows }: { twoRows: boolean }) {
+export function CreatorTabs({ twoRows, onRows }: { twoRows: boolean; onRows?: (rows: number) => void }) {
   const store = useCreatorTabs();
   const { ready, close, reopen, reorder, sort, setSort } = store;
   const { open, circles, ambers, marks, missing } = useShownCreatorTabs(store);
@@ -72,6 +72,7 @@ export function CreatorTabs({ twoRows }: { twoRows: boolean }) {
   const activeId = scope.kind === "model" ? scope.accountId : null;
   const strip = useMoreToRight(open.length);
   const { density, rows, columns } = stripLayout(useStripWidth(strip.ref), open.length, twoRows);
+  useLayoutEffect(() => { onRows?.(rows); }, [rows, onRows]);
 
   const tabRefs = useRef(new Map<string, HTMLButtonElement>());
   const addRef = useRef<HTMLButtonElement | null>(null);

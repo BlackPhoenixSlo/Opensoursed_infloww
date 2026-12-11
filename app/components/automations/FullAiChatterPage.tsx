@@ -42,7 +42,7 @@ import { useAccountPlatform } from "@/hooks/useCan";
 import { useFullAiTestChat } from "@/hooks/useFullAiTestChat";
 import { ROUTE_LABEL, ROUTES, useFullAiToday } from "@/hooks/useFullAiToday";
 import { useAppliedSettings } from "@/lib/appliedSettings";
-import { deniedPage } from "@/lib/nav";
+import { deniedPage } from "@/lib/navData";
 import { copyPlatformName } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 

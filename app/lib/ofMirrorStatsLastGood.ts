@@ -1,3 +1,5 @@
+import { registerIdentityReset } from "@/lib/identityReset";
+
 export interface LastGood {
   data: unknown;
   at: number;
@@ -31,6 +33,7 @@ export function remember(key: string | null, data: unknown, at: number): void {
 export const recall = (key: string | null): LastGood | undefined => (key ? store.get(key) : undefined);
 
 export const forgetAll = (): void => store.clear();
+registerIdentityReset(forgetAll);
 
 export function shownFor(key: string | null, r: { data: unknown; failed: boolean; at: number; permanent?: boolean }): { data: unknown; asOf: number | null } {
   if (!r.failed) {

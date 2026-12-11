@@ -46,6 +46,10 @@ async def price_jev(st, account_id, qs=()) -> dict:
 _real_ask = _text_jev._ask
 
 
+async def has_key(_account_id) -> bool:
+    return True
+
+
 async def forbids_jev(account_id, k, qid, q, field, text) -> None:
     if qid != wcfi_bot.FORBIDS_AI:
         return await _real_ask(account_id, k, qid, q, field, text)

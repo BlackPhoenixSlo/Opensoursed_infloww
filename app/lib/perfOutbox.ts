@@ -36,6 +36,7 @@ export interface OutboxState {
   limit: number;
   backoffMs: number;
   retryAt: number;
+  heldUntil: number;
   toDelete: readonly string[];
   drops: { full: number; expired: number; principal: number };
 }
@@ -136,7 +137,7 @@ export function trimToBytes(events: readonly PerfEvent[], maxBytes: number): Per
 export function outboxInit(docId: string): OutboxState {
   return {
     docId, principal: null, provisional: true, off: false, nextNo: 0, pending: [], chunks: {}, bytes: 0, cap: MAX_BYTES,
-    limit: CHUNK_EVENTS, backoffMs: 0, retryAt: 0, toDelete: [], drops: { full: 0, expired: 0, principal: 0 },
+    limit: CHUNK_EVENTS, backoffMs: 0, retryAt: 0, heldUntil: 0, toDelete: [], drops: { full: 0, expired: 0, principal: 0 },
   };
 }
 
@@ -255,7 +256,7 @@ export function outboxReduce(state: OutboxState, action: OutboxAction): OutboxSt
       const lost = state.pending.length + (wiped ? chunks.reduce((n, c) => n + c.events.length, 0) : 0);
       return {
         ...state, principal, provisional: !confirmed, off: false, pending: [], chunks: {}, bytes: 0, cap: MAX_BYTES,
-        backoffMs: 0, retryAt: 0,
+        backoffMs: 0, retryAt: 0, heldUntil: 0,
         toDelete: wiped ? [...state.toDelete, ...chunks.map((c) => c.key)] : state.toDelete,
         drops: { ...state.drops, principal: state.drops.principal + lost },
       };
@@ -284,10 +285,10 @@ export function outboxReduce(state: OutboxState, action: OutboxAction): OutboxSt
       const c = state.chunks[action.key];
       if (acked(action.status, action.body)) {
         const toDelete = [...state.toDelete, action.key];
-        if (!c) return { ...state, toDelete, backoffMs: 0, retryAt: 0 };
+        if (!c) return { ...state, toDelete, backoffMs: 0, retryAt: 0, heldUntil: 0 };
         const chunks = { ...state.chunks };
         delete chunks[action.key];
-        return { ...state, chunks, bytes: state.bytes - c.bytes, toDelete, backoffMs: 0, retryAt: 0 };
+        return { ...state, chunks, bytes: state.bytes - c.bytes, toDelete, backoffMs: 0, retryAt: 0, heldUntil: 0 };
       }
       if (!c) return state;
       if (action.status === 413) {
@@ -304,7 +305,8 @@ export function outboxReduce(state: OutboxState, action: OutboxAction): OutboxSt
       const backoffMs = state.backoffMs ? Math.min(BACKOFF_MAX_MS, state.backoffMs * 2) : BACKOFF_MIN_MS;
       const wait = Math.round(backoffMs * (0.8 + 0.4 * action.rand));
       const floor = action.retryAfterMs == null ? 0 : jitterMs(action.rand, action.retryAfterMs);
-      return { ...state, backoffMs, retryAt: action.now + Math.max(wait, floor) };
+      const heldUntil = action.retryAfterMs == null ? state.heldUntil : action.now + action.retryAfterMs;
+      return { ...state, backoffMs, retryAt: action.now + Math.max(wait, floor), heldUntil };
     }
     case "retryNow":
       return { ...state, retryAt: Math.min(state.retryAt, action.now) };

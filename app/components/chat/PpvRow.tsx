@@ -9,13 +9,9 @@ import { cn } from "@/lib/utils";
 import { fmtPrice } from "@/lib/format";
 import { IfDateInput } from "@/components/ui/ifDateInput";
 import { NotWiredNote, useGreyTap } from "./NotWired";
+import { FIELD, FIELD_BOX, toLocalInput } from "./ppvField";
 
-const FIELD_BOX = cn(
-  MP.ppvRow.input,
-  "bg-bg border-border focus-within:border-accent has-disabled:opacity-40",
-);
-
-export const FIELD = cn(FIELD_BOX, "focus:outline-none placeholder:text-muted disabled:opacity-40");
+export { FIELD, toLocalInput };
 
 export interface PpvRowProps {
   price: string;
@@ -145,11 +141,6 @@ export function FreePreviews({
       >+</button>
     </div>
   );
-}
-
-export function toLocalInput(d: Date): string {
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
 function describeSchedule(value: string): string {

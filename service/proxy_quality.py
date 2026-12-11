@@ -38,17 +38,28 @@ def _speed_one(p: dict[str, Any], deadline: float) -> dict[str, Any]:
     from curl_cffi import requests as curl_requests
     with curl_requests.Session() as s:
         return speed_probe.probe_one(lambda url, routes, timeout: speed_probe.curl_get(s, url, routes, timeout),
-                                     proxies.proxies_dict_for_requests(p), deadline, p.get("verified_ip"))
+                                     proxies.proxies_dict_for_requests(p), deadline, p.get("verified_ip"),
+                                     big=proxies.is_pool(p))
+
+
+def _group(p: dict[str, Any]) -> tuple[bool, Any]:
+    return (True, None) if proxies.is_pool(p) else (False, p.get("user_id"))
 
 
 def _speed_jobs(data: dict[str, Any], marks: dict[str, str]) -> list[dict[str, Any]]:
     down = proxy_health.down_labels()
-    pool = [p for p in data.get("proxies", []) if proxies.is_pool(p) and p.get("label") and p["label"] not in down]
+    live = [p for p in data.get("proxies", []) if p.get("label") and p["label"] not in down]
+    pool = [p for p in live if proxies.is_pool(p)]
+    custom = [p for p in live if not proxies.is_pool(p)]
+    def last(p: dict[str, Any]) -> float:
+        return (_speed.get(p["label"]) or {}).get("at", float("-inf"))
     bound = [p for p in pool if proxies._ids_on(p)]
     marked = [p for p in pool if p["label"] in marks and not proxies._ids_on(p)]
-    idle = [p for p in pool if p["label"] not in marks and speed_probe.is_free(p, proxies._ids_on)]
-    idle.sort(key=lambda p: (_speed.get(p["label"]) or {}).get("at", float("-inf")))
-    return bound + marked + idle[:SPEED_ROTATE]
+    idle_pool = sorted((p for p in pool if p["label"] not in marks and speed_probe.is_free(p, proxies._ids_on)),
+                       key=last)
+    held = [p for p in custom if proxies._ids_on(p) or p["label"] in marks]
+    idle_custom = sorted((p for p in custom if p not in held and not p.get("assigned_session")), key=last)
+    return bound + marked + idle_pool[:SPEED_ROTATE] + sorted(held + idle_custom[:SPEED_ROTATE], key=last)
 
 
 def _why(kind: str, r: dict[str, Any]) -> str:
@@ -56,7 +67,7 @@ def _why(kind: str, r: dict[str, Any]) -> str:
         return str(r.get("error"))
     if kind == "rotating":
         return "exit_changed"
-    return f"{r.get('mbit')}Mbit/{r.get('small_ms')}ms"
+    return f"{r.get('small_ms')}ms" if r.get("mbit") is None else f"{r['mbit']}Mbit/{r.get('small_ms')}ms"
 
 
 def _read(label: str, r: dict[str, Any]) -> str | None:
@@ -78,7 +89,7 @@ def _marked_now(seen: dict[str, tuple[dict[str, Any], str | None]]) -> set[str]:
     return set(marks)
 
 
-def _no_move_why(label: str, moved: list[str] | None, refused: list[str]) -> str:
+def _no_move_why(label: str, moved: dict[str, str] | None, refused: list[str]) -> str:
     if moved is None:
         return "source down" if label in proxy_health.down_labels() else "all held or deactivated"
     return "all held or deactivated" if refused and set(refused) == {"held"} else "no ok target"
@@ -128,12 +139,10 @@ def _quality_move(label: str, kind: str, seen: dict[str, tuple[dict[str, Any], s
     if not moved:
         log.info("proxy quality move: %s nobody moved (%s)", label, _no_move_why(label, moved, refused))
         return [], spent
-    proxy_health.note_moves(moved)
-    data = proxies.load()
-    for aid in moved:
-        log.info("proxy quality move: moved %s %s -> %s (%s)", aid, label,
-                 (proxies._pool_entry_of(data, aid) or {}).get("label"), kind)
-    return moved, spent
+    proxy_health.note_moves(list(moved))
+    for aid, to in moved.items():
+        log.info("proxy quality move: moved %s %s -> %s (%s)", aid, label, to, kind)
+    return list(moved), spent
 
 
 def speed_pass(clock: Callable[[], float] = time.monotonic) -> dict[str, Any] | None:
@@ -156,22 +165,28 @@ def speed_pass(clock: Callable[[], float] = time.monotonic) -> dict[str, Any] | 
     results = speed_probe.probe_many(jobs, one, workers=SPEED_WORKERS, cap_s=SPEED_CAP_S, clock=clock)
     readings = [_read(p["label"], r) for p, r in zip(jobs, results)]
     finished = sum(r.get("error") != "cap" for r in results)
-    shared = finished >= SHARED_FAILURE_MIN and readings.count("dead") * 2 > finished
-    if shared:
-        readings = [None if k == "dead" else k for k in readings]
+    shared_groups = set()
+    for g in {_group(p) for p in jobs}:
+        idx = [i for i, p in enumerate(jobs) if _group(p) == g]
+        done = sum(results[i].get("error") != "cap" for i in idx)
+        if done >= SHARED_FAILURE_MIN and sum(readings[i] == "dead" for i in idx) * 2 > done:
+            shared_groups.add(g)
+    shared = bool(shared_groups)
+    readings = [None if k == "dead" and _group(p) in shared_groups else k for p, k in zip(jobs, readings)]
     seen = {p["label"]: (r, kind) for p, r, kind in zip(jobs, results, readings)}
     movable = ["watch" if k == "clean" and speed_probe.level(r) == "watch" else k for k, r in zip(readings, results)]
     for p, kind in zip(jobs, movable):
         if kind is not None:
             st = _speed[p["label"]]
             st["streak"] = st["streak"] + 1 if kind in MOVE_KINDS else 0
-    bad_reads = sum(k in speed_probe.SOFT_KINDS for k in readings)
-    herd = bad_reads * 2 > finished
+    in_pool = [proxies.is_pool(p) for p in jobs]
+    bad_reads = sum(k in speed_probe.SOFT_KINDS for k, ok in zip(readings, in_pool) if ok)
+    herd = bad_reads * 2 > sum(r.get("error") != "cap" for r, ok in zip(results, in_pool) if ok)
     moved: list[str] = []
     sources, passed = 0, set()
     spent = sum(r.get("bytes") or 0 for r in results)
     for p, kind in ([] if herd else zip(jobs, movable)):
-        if (kind not in MOVE_KINDS or not proxies._ids_on(p)
+        if (kind not in MOVE_KINDS or not proxies.is_pool(p) or not proxies._ids_on(p)
                 or _speed[p["label"]]["streak"] < MOVE_AFTER_PASSES):
             continue
         if sources >= MOVE_SOURCES_PER_PASS:
@@ -198,7 +213,7 @@ def speed_pass(clock: Callable[[], float] = time.monotonic) -> dict[str, Any] | 
     log.info("proxy speed pass: probed=%d dead=%d rotating=%d slow=%d capped=%d mb=%s%s%s", out["probed"],
              out["dead"], out["rotating"], out["slow"], out["capped"], out["mb"],
              " shared_failure=1" if shared else "", " herd=1" if herd else "")
-    applied = proxies.set_quality_marks(changes) if changes else {}
+    applied = proxies.set_quality_marks(changes, {p["label"]: p for p in jobs}) if changes else {}
     for label, new in applied.items():
         if new:
             log.info("proxy quality: %s marked %s (%s)", label, new, why[label])

@@ -680,7 +680,7 @@ describe("the Messages Pro page", () => {
   it("\"Online Fans\" sits between the Fan List header and its filters; the list and its dots read no online list until it opens a panel of the Creator's online Fans with their spend, read once; Escape closes it and the list keeps every row", async () => {
     window.localStorage.setItem("chatterly:scope", `model:${ACCOUNT_ID}`);
     serveOnline({ [ACCOUNT_ID]: [FANS[1]] });
-    routeRelay(`/admin/fans/${ACCOUNT_ID}/spend-batch?ids=${FANS[1].id}`, () => ({
+    routeRelay(`/admin/fans/${ACCOUNT_ID}/spend-batch`, () => ({
       spend: { [FANS[1].id]: { spend_cents: 1559, last_purchase_at: null, subscription_status: null, expired_at: null } },
     }));
     renderPage("/messages-pro");

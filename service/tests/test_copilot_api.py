@@ -173,6 +173,31 @@ async def case_the_outbound_floor_guards_each_option():
     assert "hiii u" in out["suggestions"], out
 
 
+async def case_suggestions_never_ask_jev():
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    import tenant_keys
+    from automations import _text_jev
+    calls = []
+
+    class _Jev:
+        async def system_one(self, state, questions, model=None, **_kw):
+            calls.append(set(questions))
+            return SimpleNamespace(model=_text_jev.MODEL, nouls={q: SimpleNamespace(noul=1.0) for q in questions},
+                                   choices={})
+
+    async def _key(_aid):
+        return "test-key-not-real"
+
+    await _seed()
+    _patch(_Spy(("lets grab coffee when ur in town", "hiii u", "miss u")))
+    with patch.object(_text_jev, "_client", lambda _k: _Jev()), patch.object(tenant_keys, "typesafe_key_for", _key):
+        out = await _suggest()
+    assert calls == [], calls
+    assert "lets grab coffee when ur in town" in out["suggestions"], out
+
+
 async def case_no_usable_option_is_a_502():
     await _seed()
     _patch(_Spy(()))

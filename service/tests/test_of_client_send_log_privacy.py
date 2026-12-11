@@ -169,4 +169,46 @@ def case_read_failure_lines_keep_their_detail():
     assert f"GET /api2/v2/chats/{FAN}/messages " in retry and "err=Failed to perform" in retry, retry
 
 
+def case_curls_trailing_period_after_a_connect_code_still_reads_as_the_code():
+    dotted = requests.exceptions.ProxyError(
+        "Failed to perform, curl: (56) CONNECT tunnel failed, response 403. See https://curl.se/libcurl/c/libcurl-errors.html", 56)
+    assert of_client.err_class(dotted) == "connect_403"
+    assert of_client.err_class(requests.exceptions.ProxyError("CONNECT tunnel failed, response ", 56)) == "connect_other"
+
+
+def case_denied_and_deactivated_write_lines_carry_no_fan_id():
+    import account_health
+    c = _client(OSError("unused"))
+    for url, refuse in ((f"{API_BASE}/log/{FAN}", False), (URL, True)):
+        seen, root = _Lines(), logging.getLogger()
+        real = account_health.refuses_writes
+        account_health.refuses_writes = lambda _aid: refuse
+        root.addHandler(seen)
+        try:
+            c.request("POST", url)
+        except (of_client.OFDeniedError, of_client.OFDeactivatedError):
+            pass
+        else:
+            raise AssertionError("the write went out")
+        finally:
+            account_health.refuses_writes = real
+            root.removeHandler(seen)
+        mine = [ln for ln in seen.lines if ln.startswith(("denied ", "deactivated "))]
+        assert len(mine) == 1 and "/:id" in mine[0], seen.lines
+        _no_leak(mine)
+
+
+def case_a_redirected_write_is_an_error_not_a_send():
+    c = _client(OSError("unused"))
+    moved = types.SimpleNamespace(ok=True, status_code=302, url=URL, text="", json=lambda: None)
+    c.request = lambda *_a, **_kw: moved
+    try:
+        c.request_json("POST", URL, json_body={"text": "hi"})
+    except OFAPIError as e:
+        assert e.response is moved
+    else:
+        raise AssertionError("a 302 on a write read as sent")
+    assert c.request_json("GET", URL) is None
+
+
 _harness.run()

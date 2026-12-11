@@ -8,12 +8,14 @@ import { CreatorRail } from "@/components/shell/CreatorRail";
 import { EmptyState, IfButton, IfLearn, InflowwPageHeader } from "@/components/ui/infloww";
 import { VaultAccountProvider, useVaultAccount } from "@/components/vault/VaultAccount";
 import { RAIL_CLASS, RAIL_HEAD_CLASS, RAIL_ICON_BOX, RAIL_ROW_INNER, railRowClass } from "@/components/vault/VaultFolderRail";
-import VaultImportCard from "@/components/vault/VaultImportCard";
 import { VaultBrowseMemory } from "@/components/vault/VaultBrowseMemory";
-import VaultManagePanel, { VAULT_GRID_CLASS, VAULT_PANES_CLASS } from "@/components/vault/VaultManagePanel";
+import VaultManagePanel, { preloadVaultExtras, VAULT_GRID_CLASS, VAULT_PANES_CLASS } from "@/components/vault/VaultManagePanel";
 import VaultMediaToolbar from "@/components/vault/VaultMediaToolbar";
 import { VaultTour, useVaultTour, type VaultTourStep } from "@/components/vault/VaultTour";
+import { lazyModule, preloadQuietly, useLazyModule } from "@/lib/lazyModule";
 import { EXTRA_LABEL, EXTRAS_OVERFLOW_LABEL } from "@/lib/openinflowwwwExtras";
+
+const vaultImportMod = lazyModule(() => import("@/components/vault/VaultImportCard"));
 import { Skeleton } from "@/components/ui/Skeleton";
 import { accountPlatform, copyPlatformName } from "@/lib/platform";
 
@@ -75,6 +77,8 @@ function VaultHeader({ onAddMedia, onExtras }: {
                 aria-label={EXTRAS_OVERFLOW_LABEL}
                 title={EXTRAS_OVERFLOW_LABEL}
                 aria-haspopup="dialog"
+                onPointerEnter={() => void preloadVaultExtras()}
+                onFocus={() => void preloadVaultExtras()}
                 onClick={onExtras}
                 disabled={!onExtras}
                 className="w-9 px-0 [&>svg]:h-4 [&>svg]:w-4"
@@ -84,6 +88,8 @@ function VaultHeader({ onAddMedia, onExtras }: {
                 size="lg"
                 icon={Plus}
                 data-tour="vault-add-media"
+                onPointerEnter={() => preloadQuietly(vaultImportMod)}
+                onFocus={() => preloadQuietly(vaultImportMod)}
                 onClick={onAddMedia}
                 disabled={accountId === null}
                 title={accountId === null ? noCreator : undefined}
@@ -162,7 +168,9 @@ function VaultProBody() {
   const { accountId, account, accounts, ready, setAccountId } = useVaultAccount();
   const options = account && !accounts.some((a) => a.id === account.id) ? [account, ...accounts] : accounts;
   const [adding, setAdding] = useState(false);
+  const [everAdding, setEverAdding] = useState(false);
   const [extrasOpen, setExtrasOpen] = useState(false);
+  const importUi = useLazyModule(vaultImportMod, everAdding);
   const [addTour, closeAddTour] = useVaultTour("batchUploadEntry", accountId !== null && !adding);
   const [uploadTour, closeUploadTour] = useVaultTour("uploadPageStep", accountId !== null && adding);
   return (
@@ -170,6 +178,7 @@ function VaultProBody() {
       <VaultHeader
         onAddMedia={() => {
           closeAddTour();
+          setEverAdding(true);
           setAdding(true);
         }}
         onExtras={accountId === null ? undefined : () => setExtrasOpen((o) => !o)}
@@ -207,7 +216,7 @@ function VaultProBody() {
                 </button>
               </div>
               <div className="flex-1 min-h-0 overflow-y-auto p-6">
-                <VaultImportCard />
+                {everAdding && importUi && <importUi.default />}
               </div>
             </div>
           </div>

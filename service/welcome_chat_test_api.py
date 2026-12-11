@@ -303,7 +303,8 @@ def _rate_view(cfg, rs: RateState, step: str, turns: int = 0, **extra: Any) -> d
 
 
 async def _pic_turn(body: TestTurn, t, reasked: bool, words: str, *, package: bool = False,
-                    face_reasked: bool = False) -> tuple[str, list[str], dict[str, Any], bool]:
+                    face_reasked: bool = False,
+                    discount_face: bool = False) -> tuple[str, list[str], dict[str, Any], bool]:
     cfg = t.cfg
     try:
         still, _ = full_ai_photo.upload_still(body.photo or "")
@@ -331,7 +332,10 @@ async def _pic_turn(body: TestTurn, t, reasked: bool, words: str, *, package: bo
         dump["verdict"] = "face_only"
         return "face_only", [], seen, False
     if step == "face_reask":
-        reask = [line] if (line := wcfi_bot.face_reask_line(t)) else []
+        if discount_face:
+            await wc._scene_due(t)
+        line = wcfi_bot.discount_ask_lines(cfg.account_id, t.f, cfg.settings)[-1] if discount_face else wcfi_bot.face_reask_line(t)
+        reask = [line] if line else []
         parts = [*await wcfi_rate.write_face(t, face, words, purpose=PURPOSE, lang=lang), *reask]
         dump.update(verdict="face_reask", reply=parts)
         return "face_reask", parts, seen, False
@@ -412,7 +416,7 @@ async def _rate_turn(body: TestTurn, t, rs: RateState, snap: wcfi_decide.RateSna
         o = t.c.offer if action == "offer" else None
         asked = {"asked_n": len(body.messages), "pic_asks": 1,
                  **({"quoted_cents": o.quoted_cents, "ask_trigger": o.trigger, "haggle_arm": o.arm} if o else {})}
-        return {"parts": await _react(t, o.lines if o else [wcfi_personal_ask.rate_ask(t.f, cfg.settings)], capped, typo),
+        return {"parts": await _react(t, o.lines if o else [wcfi_personal_ask.rate_ask(cfg.account_id, t.f, cfg.settings)], capped, typo),
                 "rate": rs.model_copy(update=asked)}, view
     if action == "reask":
         asked = {"asked_n": len(body.messages), "pic_asks": (rs.pic_asks or 1) + 1}
@@ -491,6 +495,7 @@ async def _turn_of(body: TestTurn, fan_id: int) -> dict[str, Any]:
         rs = open_rs = open_rs.model_copy(update={"shown": True})
     rate: dict[str, Any] | None = None
     bot_view: dict[str, Any] | None = None
+    discount_face = False
     if settled:
         _settle(f, rs, t.now)
     if bot is not None:
@@ -501,9 +506,7 @@ async def _turn_of(body: TestTurn, fan_id: int) -> dict[str, Any]:
                        "face_reask_at": "test" if bot.face_reasked else None,
                        "ask": wcfi_bot.DISCOUNT if bot.discount_ask else None,
                        "pic_asks": bot.pic_asks or None, "nopic_at": "test" if bot.nopic else None}
-            if bot.discount_ask and wcfi_rate.second_discount_open(f, cfg.settings):
-                await wc._scene_due(t)
-                opener["face_reask_line"] = wcfi_bot.discount_ask_lines(f, cfg.settings)[-1]
+            discount_face = bot.discount_ask and wcfi_rate.second_discount_open(f, cfg.settings)
         put_fan_state(f, wcfi_bot.STATE_KEY, opener)
     early_view: dict[str, Any] | None = None
     end: str | None = None
@@ -566,7 +569,7 @@ async def _turn_of(body: TestTurn, fan_id: int) -> dict[str, Any]:
     if c.signal is None:
         c.signal = await wcfi_signals.ask_unsaved(aid, c, f, cfg.settings, keys=bool(cfg.rate_keys), now=t.now,
                                                   paid=bool(body.bought))
-    await wc._prep_offer(c, f, cfg.settings, keys=bool(cfg.rate_keys), paid=body.bought)
+    await wc._prep_offer(cfg.account_id, c, f, cfg.settings, keys=bool(cfg.rate_keys), paid=body.bought)
     snap = wcfi_rate.held(_rate_snap(body, t, open_rs), c) if open_rs is not None else None
     action = c.rate = wcfi_decide.rate_action(snap) if snap is not None else None
     arm, signal = (None, None) if open_rs is not None else await wcfi_bot.pick(t, welcome_recorded=True)
@@ -613,7 +616,7 @@ async def _turn_of(body: TestTurn, fan_id: int) -> dict[str, Any]:
     else:
         if bot is not None and not bot.done and body.photo and not capped:
             kind, parts, seen, due = await _pic_turn(body, t, bot.reasked, words, package=bot.rated_ask,
-                                                face_reasked=bot.face_reasked)
+                                                face_reasked=bot.face_reasked, discount_face=discount_face)
             bot_view = {"step": "rate", **seen}
             if kind == "flagged":
                 return reply(rs, bot, rate, {**bot_view, "step": "flagged"}, done=True, reason="flagged",

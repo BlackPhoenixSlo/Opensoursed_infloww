@@ -12,7 +12,7 @@ import { proxyImage } from "@/lib/mediaUrl";
 import type { FanId } from "@/lib/fanId";
 import { isUnreadChat } from "@/lib/chatUnread";
 import { MP } from "@/lib/messagesPro";
-import { fanDeepLinkHref } from "@/lib/nav";
+import { fanDeepLinkHref } from "@/lib/navData";
 import { useChatDraftText } from "@/lib/chatDrafts";
 import { useFanTyping } from "@/lib/fanTyping";
 import type { FanListSelection } from "./FanList";
@@ -79,7 +79,7 @@ export const FanRow = memo(function FanRow({
   const expired = badges.includes("❌");
   const pill = totalSpendCents === null || spendCurrency === null ? null : fmtSpend(totalSpendCents, spendCurrency);
   const verified = !!(c.withUser.isVerified || profile?.isVerified);
-  const draft = useChatDraftText(accountId, c.withUser.id);
+  const draft = useChatDraftText(isSelected ? null : accountId, isSelected ? null : c.withUser.id);
   const typing = useFanTyping(accountId, c.withUser.id);
   const preview = fanRowPreview(c, { typing, draft, selected: isSelected });
   const pressRef = useRef<Press>(IDLE_PRESS);

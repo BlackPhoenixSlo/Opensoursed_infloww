@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, renderHook, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
@@ -7,7 +7,11 @@ import type { AccountMeta, OFChatItem } from "@/lib/relay";
 import { ofUserFullKey } from "@/hooks/useOFUser";
 import { useFanActivity } from "@/hooks/useLastPurchases";
 
-const { relayGet, ppv } = vi.hoisted(() => ({ relayGet: vi.fn(), ppv: { currency: undefined as string | undefined } }));
+const { relayGet, ppv, chatMediaMock } = vi.hoisted(() => ({
+  relayGet: vi.fn(),
+  ppv: { currency: undefined as string | undefined, items: [] as unknown[] },
+  chatMediaMock: vi.fn(),
+}));
 vi.mock("@/lib/relay", async (orig) => ({
   SALARY_FREQUENCIES: (await orig<typeof import("@/lib/relay")>()).SALARY_FREQUENCIES,
   relay: { get: relayGet, post: vi.fn(), put: vi.fn(), patch: vi.fn(), del: vi.fn() },
@@ -38,10 +42,10 @@ vi.mock("@/hooks/useMassExclude", () => ({
 }));
 let ppvSummary: Record<string, number> = { max_cents: 0, avg_cents: 0 };
 vi.mock("@/hooks/useFanPpvHistory", () => ({
-  useFanPpvHistory: () => ({ data: { items: [], summary: ppvSummary, currency: ppv.currency }, isLoading: false }),
+  useFanPpvHistory: () => ({ data: { items: ppv.items, summary: ppvSummary, currency: ppv.currency }, isLoading: false }),
 }));
 vi.mock("@/hooks/useFanChatMedia", () => ({
-  useFanChatMedia: () => ({ data: { pages: [] }, isLoading: false, fetchNextPage: vi.fn(), hasNextPage: false }),
+  useFanChatMedia: (...args: unknown[]) => chatMediaMock(...args),
 }));
 vi.mock("./PersonaClaims", () => ({ PersonaClaims: () => null }));
 
@@ -66,6 +70,9 @@ beforeEach(() => {
   fanUsername = null;
   ppvSummary = { max_cents: 0, avg_cents: 0 };
   nickname = null;
+  ppv.items = [];
+  chatMediaMock.mockReset();
+  chatMediaMock.mockImplementation(() => ({ data: { pages: [] }, isLoading: false, fetchNextPage: vi.fn(), hasNextPage: false }));
   qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   relayGet.mockReset();
   relayGet.mockImplementation((path: string) => Promise.resolve(
@@ -238,5 +245,31 @@ describe("FanDrawer handle line", () => {
     fanUsername = "stored_handle";
     render(<FanDrawer open onClose={vi.fn()} accountId="fv-1" fanId={7} chat={BARE} />, { wrapper: Wrap });
     expect(await handleOf()).toBe("@stored_handle");
+  });
+});
+
+describe("FanDrawer chat_media OF diet", () => {
+  it("defers purchased=1 chat_media until Sales tab and requests 50 items without auto-paging past page 1", async () => {
+    const fetchNextPage = vi.fn();
+    ppv.items = [{ transaction_id: 1, message_id: 10, price_cents: 1000, purchased_at: "2026-12-01T00:00:00Z" }];
+    chatMediaMock.mockImplementation(() => ({
+      data: { pages: [{ list: [], hasMore: true }] },
+      isLoading: false,
+      isFetching: false,
+      isError: false,
+      fetchNextPage,
+      hasNextPage: true,
+    }));
+
+    render(<FanDrawer open onClose={vi.fn()} accountId="of-1" fanId={7} chat={CHAT} />, { wrapper: Wrap });
+    await screen.findAllByText("Fan Seven");
+
+    const calls = () => chatMediaMock.mock.calls.map(([, , opts]) => opts as { purchased?: boolean; limit?: number; enabled?: boolean });
+    expect(calls().some((o) => o.purchased === true && o.enabled === true)).toBe(false);
+    expect(calls().some((o) => o.purchased === false && o.limit === 50 && o.enabled === true)).toBe(true);
+    expect(fetchNextPage).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("tab", { name: "Sales" }));
+    await waitFor(() => expect(calls().some((o) => o.purchased === true && o.enabled === true)).toBe(true));
   });
 });

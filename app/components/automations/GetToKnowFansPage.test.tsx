@@ -421,7 +421,7 @@ describe("Welcome chat", () => {
 
   it.each<[string, Record<string, unknown> | undefined, string | null]>([
     ["question fired", { fired: ["price_reaction"], fallback: null }, "price: wants lower"],
-    ["regex answered", { fired: [], fallback: "timeout" }, "regex · timeout"],
+    ["Jev out", { fired: [], fallback: "timeout" }, "Jev out · timeout"],
     ["no signal", undefined, null],
   ])("Test chat shows which question fired on the bot line: %s", async (_n, signal, want) => {
     serve("Name: Mia", true);

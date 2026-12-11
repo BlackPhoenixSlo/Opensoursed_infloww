@@ -5,9 +5,8 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type Com
 import { createPortal } from "react-dom";
 import { Captions, Library, Loader2, RefreshCw, Star, X, Zap } from "lucide-react";
 
-import { IfButton, IfSegmented, IfSwitch } from "@/components/ui/infloww";
+import { IF_FIELD, IfButton, IfNativeSelect, IfSegmented, IfSwitch } from "@/components/ui/ifControls";
 import { useModalFocus } from "@/components/ui/ifModal";
-import { IF_FIELD, IfNativeSelect } from "@/components/ui/ifSelect";
 import { useVaultFreshFilter } from "@/lib/appliedSettings";
 import { cn } from "@/lib/utils";
 
@@ -17,7 +16,7 @@ import { revalidateVaultLists, revalidateVaultMediaFirstPage, useChatterFolderAc
 import { useThumbAutoRefresh } from "@/hooks/useThumbAutoRefresh";
 import { SUMMARY_WAIT_MS, useOfRefresh, vaultPickerSource } from "@/hooks/vaultRefresh";
 import { useMirrorItems, useOfSearch, useVaultCacheSummary } from "@/hooks/useVaultCache";
-import { useFanVaultHistory } from "@/hooks/useFanVaultHistory";
+import { useFanHistorySync, useFanVaultHistory } from "@/hooks/useFanVaultHistory";
 import { useVaultMediaStats } from "@/hooks/useVaultMediaStats";
 import { useWallMedia } from "@/hooks/useWallMedia";
 import { useVaultUsedMedia } from "@/hooks/useVaultUsedMedia";
@@ -27,7 +26,7 @@ import { type FanId } from "@/lib/fanId";
 import { nowMs, perfLog, perfOpId, perfPainted } from "@/lib/perfLog";
 import { readRid, worstRead, type RidRead } from "@/lib/sendPerf";
 import { useInflowwPalette } from "./InflowwPalette";
-import { VaultMediaDetails } from "./VaultMediaDetails";
+import { lazyModule, preloadQuietly, useLazyModule } from "@/lib/lazyModule";
 import { DURATION_RANGES, inDurationRange, type DurationRange } from "./vaultDurationFilter";
 import { buildPicked, pickedInit, pickedReducer } from "./vaultPickerPicked";
 import { VAULT_SHEET } from "./vaultPickerSheet";
@@ -36,12 +35,14 @@ import { KEYBOARD_HINT, PhotoHoverPanel, useGridSelection, usePhotoHover } from 
 import { STATS_SORTS, attachable, hiddenBySeenFilter, isStatsSort, seenFilterState, sortByStats } from "./vaultPickerStats";
 import { aiCaptionFor, useCaptionOverlay } from "./vaultAiCaption";
 import { TILE_HINT, VaultPickerTile } from "./VaultPickerTile";
-import { VaultVideoPreview } from "./VaultVideoPreview";
 import { resolveStatus } from "./vaultTileStatus";
 import { firstUsableFolderId, folderChips, folderSelectItems } from "./vaultPickerFolders";
 import { bumpAccountCount, loadAccountCounts, loadFanMru, loadFanState, MRU_CAP, nextMru, saveFanMru, saveFanState } from "./vaultPickerPersist";
 import { fetchSort, initialFilters, vaultFiltersReducer, type MediaType, type Sort } from "./vaultPickerFilters";
 import { mediaReady, revalidateDue, revalidateInit, revalidateReducer } from "./vaultPickerRevalidate";
+
+const vaultDetailsMod = lazyModule(() => import("./VaultMediaDetails"));
+const vaultVideoPreviewMod = lazyModule(() => import("./VaultVideoPreview"));
 
 export { progressiveVideoSrc, gifClipSrc, videoPosterFrames, isDrmVideo, isDrmOnlyVideo, VaultVideoPreview } from "./VaultVideoPreview";
 export { evenFrameIndex } from "./vaultTilePreview";
@@ -180,6 +181,8 @@ export function VaultPicker(props: VaultPickerProps) {
     setCosmeticReady(true);
   }, [open, vault.isLoading, cosmeticReady]);
   const historyQ = useFanVaultHistory(accountId, fanId ?? null, open && cosmeticReady);
+  const historySyncQ = useFanHistorySync(accountId, fanId ?? null, open);
+  const historySyncing = open && !!accountId && fanId != null && historySyncQ.isFetching;
   const historyMap = historyQ.data?.by_media ?? {};
   const statsQ = useVaultMediaStats(accountId, open && (cosmeticReady || isStatsSort(sort)));
   const statsMap = statsQ.data?.by_media;
@@ -322,13 +325,13 @@ export function VaultPicker(props: VaultPickerProps) {
 
   const confirmWith = useCallback(
     (extra?: VaultMedia) => {
-      if (filterPending) return;
+      if (filterPending || historySyncing) return;
       const media = buildPicked(picked, vault.items, extra).filter((m) => attachable(m.id, massFresh, hiddenBySeen));
       if (!media.length) return;
       onConfirm(media);
       onClose();
     },
-    [vault.items, picked, filterPending, massFresh, hiddenBySeen, onConfirm, onClose],
+    [vault.items, picked, filterPending, historySyncing, massFresh, hiddenBySeen, onConfirm, onClose],
   );
   const confirm = useCallback(() => confirmWith(), [confirmWith]);
 
@@ -361,6 +364,13 @@ export function VaultPicker(props: VaultPickerProps) {
     () => folderChips(listsQ.data?.list ?? [], folderMru, accountCounts, MRU_CAP),
     [listsQ.data, folderMru, accountCounts],
   );
+
+  const detailsUi = useLazyModule(vaultDetailsMod, Boolean(details));
+  const previewUi = useLazyModule(vaultVideoPreviewMod, Boolean(previewMedia));
+  const preloadDetails = () => {
+    preloadQuietly(vaultDetailsMod);
+    preloadQuietly(vaultVideoPreviewMod);
+  };
 
   if (!open) return null;
   if (typeof document === "undefined") return null;
@@ -609,6 +619,7 @@ export function VaultPicker(props: VaultPickerProps) {
 
           <div
             ref={grid.gridRef}
+            onPointerEnter={preloadDetails}
             onKeyDown={grid.onGridKeyDown}
             onKeyUp={grid.onGridKeyUp}
             className={cn(
@@ -655,15 +666,21 @@ export function VaultPicker(props: VaultPickerProps) {
               ? "No items selected"
               : `${attachableCount} item${attachableCount === 1 ? "" : "s"} selected`}
           </span>
+          {historySyncing && (
+            <span role="status" className="text-[12px] text-fg-dim inline-flex items-center gap-1.5">
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-accent" aria-hidden />
+              Checking purchases…
+            </span>
+          )}
           <div className="ml-auto flex items-center gap-2">
             <IfButton onClick={onClose}>Cancel</IfButton>
-            <IfButton variant="primary" disabled={filterPending || attachableCount === 0} onClick={confirm}>
+            <IfButton variant="primary" disabled={filterPending || historySyncing || attachableCount === 0} onClick={confirm}>
               Attach
             </IfButton>
           </div>
         </footer>
-        {details && (
-          <VaultMediaDetails
+        {details && detailsUi && (
+          <detailsUi.VaultMediaDetails
             media={details.media}
             accountId={accountId}
             entry={historyQ.isSuccess ? (historyMap[String(details.media.id)] ?? null) : undefined}
@@ -677,8 +694,8 @@ export function VaultPicker(props: VaultPickerProps) {
         )}
       </div>
       {hoverPhoto && <PhotoHoverPanel {...hoverPhoto} accountId={accountId} blurCls={blurCls} />}
-      {previewMedia && (
-        <VaultVideoPreview
+      {previewMedia && previewUi && (
+        <previewUi.VaultVideoPreview
           media={previewMedia}
           accountId={accountId}
           onClose={() => setPreviewMedia(null)}

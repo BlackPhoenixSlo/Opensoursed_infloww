@@ -165,7 +165,7 @@ async def suggest(account_id: str, fan_id: int,
     for opt in _options(res)[:N_SUGGESTIONS]:
         text, _leak = await finalize_draft(opt, account_id=account_id,
                                            fan_id=int(fan_id), purpose=PURPOSE,
-                                           strip_emoji=strip_emoji, v=v)
+                                           strip_emoji=strip_emoji, v=v, offplatform_jev=False)
         text = apply_word_restriction(text, restrict=restrict)[:_MAX_CHARS].strip()
         kept, _hits = filter_banned([text], banned, banned_mode)
         if kept and kept[0].strip():

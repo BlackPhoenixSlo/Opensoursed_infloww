@@ -28,13 +28,11 @@ export function Row({
   m,
   accountLabel,
   reply,
-  dim = false,
   leaseRef,
 }: {
   m: MergedItem;
   accountLabel: string | null;
   reply: ReplyState | null;
-  dim?: boolean;
   leaseRef?: (el: Element | null) => void;
 }) {
   const { n, accountId, typeKey } = m;
@@ -82,10 +80,7 @@ export function Row({
       </div>
     </>
   );
-  const cls = cn(
-    "px-3 py-2 border-b border-border/60 last:border-b-0 flex items-start gap-2.5 hover:bg-bg-elev-1/40",
-    dim && "opacity-60",
-  );
+  const cls = "px-3 py-2 border-b border-border/60 last:border-b-0 flex items-start gap-2.5 hover:bg-bg-elev-1/40";
   if (href) {
     return (
       <a

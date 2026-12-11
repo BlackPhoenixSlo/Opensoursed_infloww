@@ -8,12 +8,16 @@ _harness.bootstrap()
 import contextvars  # noqa: E402
 import json  # noqa: E402
 import tempfile  # noqa: E402
+import threading  # noqa: E402
+import time  # noqa: E402
 import uuid  # noqa: E402
 from pathlib import Path  # noqa: E402
 
 import auth  # noqa: E402
 import proxies as proxy_registry  # noqa: E402
 import proxies_admin_api  # noqa: E402
+import proxy_health  # noqa: E402
+import proxy_probe  # noqa: E402
 
 _TMP = Path(tempfile.gettempdir()) / f"proxy_paste_test_{uuid.uuid4().hex}"
 _TMP.mkdir(parents=True, exist_ok=True)
@@ -21,8 +25,28 @@ proxy_registry.REGISTRY_PATH = _TMP / "proxies.json"
 
 PW = "s3cretPW"
 
+_FAIL: dict[str, str] = {}
+_HANG: dict[str, threading.Event] = {}
+_PROBED: list[str] = []
+
+
+def _probe_of(p, timeout_s=15):
+    _PROBED.append(p["label"])
+    if p["label"] in _HANG:
+        _HANG[p["label"]].wait(5)
+    if p["label"] in _FAIL:
+        return {"ok": False, "error": _FAIL[p["label"]]}
+    return {"ok": True, "ttfb_ms": 7}
+
+
+proxy_probe.probe_of = _probe_of
+proxy_probe.probe = lambda p, timeout_s=15: {"ok": True, "ip": f"ip-{p['label']}", "geo": "HU"}
+
 
 def _reset() -> None:
+    _FAIL.clear()
+    _HANG.clear()
+    _PROBED.clear()
     proxy_registry.REGISTRY_PATH.write_text(json.dumps({"proxies": []}))
     proxy_registry.seed_external()
 
@@ -138,6 +162,12 @@ def case_upsert_from_line_keeps_bindings() -> None:
     assert len(proxy_registry.list_proxies()) == 1
 
 
+def case_upsert_line_reports_created_from_inside_the_lock() -> None:
+    _reset()
+    assert proxy_registry.upsert_line("1.2.3.4:8080 hu-1")[1] is True
+    assert proxy_registry.upsert_line("1.2.3.4:9090 hu-1")[1] is False
+
+
 def case_bulk_mixed_good_and_bad() -> None:
     _reset()
     _srv, calls = _stub_server()
@@ -187,6 +217,80 @@ def case_bulk_ownership_mirrors_single_upsert() -> None:
     assert "mine" in seen
     seen = {p["label"] for p in as_user(_U("u2"), proxies_admin_api.admin_proxies_list)["proxies"]}
     assert "mine" not in seen
+
+
+def _bulk(text, user=None):
+    return as_user(user, proxies_admin_api.admin_proxies_bulk, proxies_admin_api._ProxyBulkBody(text=text))
+
+
+def case_bulk_tests_each_and_drops_new_failures() -> None:
+    _reset()
+    _stub_server()
+    _FAIL["bad"] = "proxy refused CONNECT"
+    proxy_health._state["bad"] = {"down": True}
+    out = _bulk(f"1.1.1.1:1:bob:{PW} good\n\n2.2.2.2:2:bob:{PW} bad")
+    assert sorted(_PROBED) == ["bad", "good"], _PROBED
+    assert [a["label"] for a in out["added"]] == ["good"], out
+    assert proxy_registry.get_by_label("good")["verified_ip"] == "ip-good"
+    assert proxy_registry.get_by_label("bad") is None, "a new proxy failing its test must be removed"
+    assert "bad" not in proxy_health._state
+    assert [e["line"] for e in out["errors"]] == [3], out["errors"]
+    assert "proxy refused CONNECT" in out["errors"][0]["reason"]
+    assert PW not in json.dumps(out)
+
+
+def case_bulk_existing_failing_label_is_kept() -> None:
+    _reset()
+    _stub_server()
+    proxy_registry.upsert_from_line(f"1.1.1.1:1:bob:{PW} hu-1")
+    proxy_registry.assign_account("hu-1", "acct1")
+    _FAIL["hu-1"] = "timeout"
+    out = _bulk("1.1.1.1:1:bob:newpw hu-1")
+    got = proxy_registry.get_by_label("hu-1")
+    assert got is not None and got["assigned_account_ids"] == ["acct1"], got
+    assert got["password"] == "newpw"
+    assert out["added"] == [] and out["errors"][0]["line"] == 1, out
+    assert "timeout" in out["errors"][0]["reason"]
+
+
+def case_bulk_deadline_reports_untested() -> None:
+    _reset()
+    _stub_server()
+    _HANG["slow"] = threading.Event()
+    old = proxies_admin_api._BULK_TEST_DEADLINE_S
+    proxies_admin_api._BULK_TEST_DEADLINE_S = 0.3
+    try:
+        t0 = time.monotonic()
+        out = _bulk("1.1.1.1:1 fast\n2.2.2.2:2 slow")
+        took = time.monotonic() - t0
+    finally:
+        proxies_admin_api._BULK_TEST_DEADLINE_S = old
+        _HANG["slow"].set()
+    assert took < 2, took
+    assert [a["label"] for a in out["added"]] == ["fast"], out
+    assert [e["line"] for e in out["errors"]] == [2], out["errors"]
+    assert "not tested" in out["errors"][0]["reason"]
+    slow = proxy_registry.get_by_label("slow")
+    assert slow is not None and slow.get("verified_ip") is None, slow
+
+
+def _row(label):
+    return next(p for p in as_user(None, proxies_admin_api.admin_proxies_list)["proxies"] if p["label"] == label)
+
+
+def case_manual_test_stores_probe_for_speed_column() -> None:
+    _reset()
+    _stub_server()
+    proxy_registry.upsert_from_line(f"1.1.1.1:1:bob:{PW} hu-1")
+    proxy_health._state.pop("hu-1", None)
+    out = as_user(None, proxies_admin_api.admin_proxies_test, "hu-1")
+    assert out["ok"] and out["ttfb_ms"] == 7, out
+    assert _row("hu-1")["health"]["probe"]["ttfb_ms"] == 7, _row("hu-1")["health"]
+    _FAIL["hu-1"] = "timeout"
+    as_user(None, proxies_admin_api.admin_proxies_test, "hu-1")
+    h = _row("hu-1")["health"]
+    assert h["probe"] == {"ok": False, "ttfb_ms": None, "error": "timeout"}, h
+    assert not h.get("down"), "a manual test must not mark the proxy down"
 
 
 _harness.run()

@@ -1,7 +1,7 @@
 "use client";
 
 
-import { useSyncExternalStore } from "react";
+import { useCallback, useSyncExternalStore } from "react";
 
 import { eventBus, type EventEnvelope } from "@/lib/events";
 import type { FanId } from "@/lib/fanId";
@@ -10,23 +10,29 @@ import type { FanId } from "@/lib/fanId";
 export const TYPING_MS = 5_000;
 
 const until = new Map<string, number>();
-const listeners = new Set<() => void>();
+const timers = new Map<string, ReturnType<typeof setTimeout>>();
+const listeners = new Map<string, Set<() => void>>();
 let attached = false;
 
 const keyOf = (accountId: string, fanId: FanId | string | number) => `${accountId}:${fanId}`;
-const notify = () => { for (const fn of listeners) fn(); };
+const notify = (key: string) => { listeners.get(key)?.forEach((fn) => fn()); };
+const isOn = (key: string) => (until.get(key) ?? 0) > Date.now();
 
 function setTyping(key: string, on: boolean): void {
-  if (on) {
-    until.set(key, Date.now() + TYPING_MS);
-    setTimeout(() => {
-      if ((until.get(key) ?? 0) <= Date.now()) until.delete(key);
-      notify();
-    }, TYPING_MS + 50);
-  } else if (!until.delete(key)) {
+  clearTimeout(timers.get(key));
+  timers.delete(key);
+  if (!on) {
+    if (until.delete(key)) notify(key);
     return;
   }
-  notify();
+  const was = isOn(key);
+  until.set(key, Date.now() + TYPING_MS);
+  timers.set(key, setTimeout(() => {
+    timers.delete(key);
+    until.delete(key);
+    notify(key);
+  }, TYPING_MS));
+  if (!was) notify(key);
 }
 
 export function applyTypingEvent(e: EventEnvelope, type: string): void {
@@ -41,20 +47,28 @@ export function applyTypingEvent(e: EventEnvelope, type: string): void {
   }
 }
 
-function subscribe(fn: () => void): () => void {
+export function subscribeFanTyping(accountId: string, fanId: FanId, fn: () => void): () => void {
   if (!attached) {
     attached = true;
     eventBus.on("chat_typing", applyTypingEvent);
     eventBus.on("api2_chat_message", applyTypingEvent);
   }
-  listeners.add(fn);
-  return () => { listeners.delete(fn); };
+  const key = keyOf(accountId, fanId);
+  const set = listeners.get(key) ?? new Set();
+  listeners.set(key, set);
+  set.add(fn);
+  return () => {
+    set.delete(fn);
+    if (!set.size && listeners.get(key) === set) listeners.delete(key);
+  };
 }
 
+const noop = () => {};
+
 export function useFanTyping(accountId: string | null | undefined, fanId: FanId | null | undefined): boolean {
-  return useSyncExternalStore(
-    subscribe,
-    () => !!accountId && fanId != null && (until.get(keyOf(accountId, fanId)) ?? 0) > Date.now(),
-    () => false,
+  const subscribe = useCallback(
+    (fn: () => void) => (accountId && fanId != null ? subscribeFanTyping(accountId, fanId, fn) : noop),
+    [accountId, fanId],
   );
+  return useSyncExternalStore(subscribe, () => !!accountId && fanId != null && isOn(keyOf(accountId, fanId)), () => false);
 }

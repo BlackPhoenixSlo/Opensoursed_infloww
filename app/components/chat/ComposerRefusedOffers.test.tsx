@@ -33,7 +33,7 @@ async function tagKim(user: ReturnType<typeof userEvent.setup>) {
 
 async function paidTaggedSchedule(user: ReturnType<typeof userEvent.setup>, text: string) {
   await user.click(ppvPill());
-  await user.type(price(), "5");
+  await user.type(await screen.findByRole("textbox", { name: "PPV price" }), "5");
   await user.click(lock());
   await tagKim(user);
   await user.type(textbox(), text);

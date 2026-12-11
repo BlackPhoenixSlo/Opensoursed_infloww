@@ -38,7 +38,7 @@ describe("PPV row: the pill and the row", () => {
     expect(ppvRow()).not.toBeInTheDocument();
     await user.click(ppvPill());
     expect(ppvPill()).toHaveAttribute("aria-pressed", "true");
-    expect(ppvRow()).toBeInTheDocument();
+    expect(await screen.findByRole("group", { name: "PPV row" })).toBeInTheDocument();
     await user.click(ppvPill());
     expect(ppvPill()).toHaveAttribute("aria-pressed", "false");
     expect(ppvRow()).not.toBeInTheDocument();
@@ -64,7 +64,7 @@ describe("PPV row: the pill and the row", () => {
       previews: [], taggedUsers: [],
     }));
 
-    expect(ppvRow()).toBeInTheDocument();
+    expect(await screen.findByRole("group", { name: "PPV row" })).toBeInTheDocument();
     expect(priceInputs()[0].value).toBe("18");
     const tiles = rowTiles();
     expect(tiles).toHaveLength(2);
@@ -81,7 +81,7 @@ describe("PPV row: the pill and the row", () => {
       previews: [], taggedUsers: [],
     }));
 
-    await user.click(screen.getByRole("button", { name: "Preview attachment 1" }));
+    await user.click(await screen.findByRole("button", { name: "Preview attachment 1" }));
     expect(screen.getByRole("dialog", { name: "Image" })).toBeInTheDocument();
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("dialog", { name: "Image" })).not.toBeInTheDocument();
@@ -106,7 +106,7 @@ describe("PPV row: the pill and the row", () => {
       previews: [], taggedUsers: [],
     }));
 
-    await user.click(screen.getByRole("button", { name: "Preview attachment 1" }));
+    await user.click(await screen.findByRole("button", { name: "Preview attachment 1" }));
     const dialog = screen.getByRole("dialog", { name: "Image" });
     expect(dialog.querySelector("img")).toHaveAttribute("src", "blob:fresh-photo");
   });

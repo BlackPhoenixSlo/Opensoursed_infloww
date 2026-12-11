@@ -32,7 +32,7 @@ from automations import _jev as jev_lib, _persona, _text_jev  # noqa: E402
 from automations import cat_stickers  # noqa: E402
 from automations import pic_rating, wcfi_bot, wcfi_rate, wcfi_settings, wcfi_signals, wcfi_style  # noqa: E402
 from automations._bubbles import _strip_html  # noqa: E402
-from _wcfi_price_jev import forbids_jev, price_jev  # noqa: E402
+from _wcfi_price_jev import forbids_jev, has_key, price_jev  # noqa: E402
 from automations import welcome_chatter_for_info as wc  # noqa: E402
 from db.engine import get_session  # noqa: E402
 from db.models import AccountAiConfig, AutomationRule, AutomationRun  # noqa: E402
@@ -102,7 +102,7 @@ def _post(body: dict, llm: FakeLLM | None = None, client=OWNER_A, jev=price_jev)
     before = _db(_snapshot)
     try:
         with nullcontext() if jev is None else patch.object(wcfi_signals, "_ask", jev), \
-                nullcontext() if jev is None else patch.object(wcfi_signals, "_jev_key", AsyncMock(return_value=True)):
+                nullcontext() if jev is None else patch.object(jev_lib, "has_key", AsyncMock(return_value=True)):
             r = client.post(TURN, json=body)
     finally:
         llm_client.chat, ax._make_client = real_chat, real_make
@@ -864,6 +864,10 @@ def case_rules_route_renders_effective_settings():
                                                          "rate_nopic_asks"}
     assert pic_rating.RATE_PIC["criteria"]["unclear"] in str(nodes["rate"]["blocks"])
     assert ("closing", "rate") in edges
+    from automations import wcfi_personal_ask as wpa
+    scene = next(b for b in nodes["rate"]["blocks"] if b["label"].startswith("Personal ask"))
+    assert scene["source"].endswith(":SCENE_LINES") and f"{wpa.SCENE_BAR:.2f}" in str(scene["rows"]), scene
+    assert [r for r in scene["rows"] if r[0] in wpa.SCENE_LINES] == [[k, v] for k, v in wpa.SCENE_LINES.items()]
     assert {("done", "bot_opener"), ("bot_opener", "rate")} <= edges, edges
     assert {f["key"] for f in nodes["bot_opener"]["flags"]} == {"bot_opener_pct", "bot_opener_lines",
                                                                  "bot_rated_lines"}
@@ -911,7 +915,7 @@ class _Rate:
         self.described: list[str] = []
 
     def __enter__(self):
-        self.real = (pic_rating.keys_ready, pic_rating.classify, pic_rating.read_pic, _text_jev._ask)
+        self.real = (pic_rating.keys_ready, pic_rating.classify, pic_rating.read_pic, _text_jev._ask, _text_jev._has_key)
 
         async def keys(_aid):
             return self.keys
@@ -929,11 +933,11 @@ class _Rate:
             return pic_rating.PicRead(self.desc, dict(self.fields), pic_rating.READ_MODEL,
                                       raw={"description": self.desc, **self.fields}, face=self.face)
         pic_rating.keys_ready, pic_rating.classify, pic_rating.read_pic = keys, classify, read
-        _text_jev._ask = forbids_jev
+        _text_jev._ask, _text_jev._has_key = forbids_jev, has_key
         return self
 
     def __exit__(self, *_):
-        pic_rating.keys_ready, pic_rating.classify, pic_rating.read_pic, _text_jev._ask = self.real
+        pic_rating.keys_ready, pic_rating.classify, pic_rating.read_pic, _text_jev._ask, _text_jev._has_key = self.real
 
 
 def _step(msgs, rate, **extra) -> dict:
@@ -954,7 +958,10 @@ def case_rate_close_keeps_the_chat_going():
 
 def case_rate_ask_uses_his_job_scene_like_the_live_path():
     _rule(PPV)
+    from automations import _text_jev, wcfi_personal_ask as wpa
     msgs = [*MSGS5, ("out", "a lil gift 😘"), ("in", "nice"), ("out", "hehe"), ("in", "so what else")]
+    _text_jev._cache[_text_jev._key(wpa.SCENE, wpa.SCENE_Q, wpa._BARS, "chef")] = {
+        k: float(k == "chef") for k in wpa.SCENE_Q["criteria"]}
     with _Rate():
         r, _ = _post(_body(msgs, fan_state={"rate": STEP, "occupation": "chef"}))
     assert r.json()["parts"] == ["show me that dick in ur kitchen with just ur apron on and ill rate it 😈"], r.json()
@@ -1788,6 +1795,31 @@ def case_discount_ask_and_its_face_reask_carry_the_jev_scene():
     _text_jev._cache.clear()
 
 
+def case_a_flagged_turn_asks_no_scene():
+    from automations import _text_jev, wcfi_personal_ask as wpa
+    asked: list = []
+
+    async def ask_one(client_of, account_id, st, questions, model, timeout_s, error, headers=None):
+        if wpa.SCENE not in questions:
+            raise error("no TypeSafe key (test)")
+        asked.append(dict(st))
+        probs = {k: 0.0 for k in wpa.SCENE_Q["criteria"]} | {"none": 1.0}
+        return SimpleNamespace(choices={wpa.SCENE: SimpleNamespace(probabilities=probs)}), 5
+    msgs, st = _discounted()
+    msgs, st = [*msgs, ("in", "any cheaper?")], {**st, "occupation": "school teacher"}
+    _text_jev._cache[_text_jev._key(wpa.SCENE, wpa.SCENE_Q, wpa._BARS, "school teacher")] = {
+        k: float(k == "none") for k in wpa.SCENE_Q["criteria"]}
+    with _Rate():
+        got = _post(_body(msgs, fan_state=st))[0].json()
+    msgs = [*msgs, *(("out", x) for x in got["parts"]), ("in", "im 16 btw")]
+    _text_jev._cache.clear()
+    with _Rate("not_dick_pic", face={**FACE, "face_and_dick_same_photo": "no"}), \
+            patch.object(jev_lib, "ask_one", ask_one):
+        got = _post({**_body(msgs, fan_state=got["fan_state"]), "photo": _jpeg()})[0].json()
+    assert got["reason"] == "flagged" and asked == [], (got, asked)
+    _text_jev._cache.clear()
+
+
 def case_rate_offer_and_plain_ask_carry_the_jev_scene():
     from automations import _text_jev, wcfi_personal_ask as wpa
     job, mac = "i write code for a living", "in front of ur mac with a claude session open"
@@ -1976,7 +2008,8 @@ class _CountingJev:
 
     def info_calls(self) -> list[set]:
         from automations import wcfi_signals
-        other = [q for q in self.calls if not q <= set(wcfi_signals.QUESTIONS)]
+        other = [q for q in self.calls
+                 if not q <= set(wcfi_signals.QUESTIONS) and q not in ({"states_self_fact"}, {"offplatform_meaning"})]
         assert all("stated_his_age" in q for q in other), self.calls
         return other
 

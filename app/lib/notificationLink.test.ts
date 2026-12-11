@@ -153,7 +153,7 @@ describe("a cold-start push tap in the Native shell", () => {
     const view = render(createElement(Providers, null, "x"));
     const wrapped = window.open;
     const open = vi.spyOn(window, "open");
-    await act(async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); });
+    await act(async () => { await vi.dynamicImportSettled(); for (let i = 0; i < 10; i++) await Promise.resolve(); });
     const openCalls = [...open.mock.calls];
     open.mockRestore();
     view.unmount();

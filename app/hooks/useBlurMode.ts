@@ -1,9 +1,7 @@
 "use client";
 
 
-import { useSyncExternalStore } from "react";
-
-import { subscribeToStorage } from "@/lib/storageSync";
+import { createStoredValue } from "@/lib/storageSync";
 
 export type BlurMode = "off" | "hover" | "constant";
 
@@ -15,32 +13,21 @@ function isMode(v: unknown): v is BlurMode {
   return v === "off" || v === "hover" || v === "constant";
 }
 
-export function readBlurMode(): BlurMode {
-  if (typeof window === "undefined") return "off";
-  const raw = window.localStorage.getItem(STORAGE_KEY);
-  return isMode(raw) ? raw : "off";
-}
+const blurMode = createStoredValue<BlurMode>(
+  STORAGE_KEY, EVENT, "off", (raw) => (isMode(raw) ? raw : "off"), (v) => (v === "off" ? null : v),
+);
 
-function serverBlurMode(): BlurMode {
-  return "off";
-}
-
-const subscribe = subscribeToStorage(EVENT);
+export const readBlurMode = blurMode.read;
 
 export function setBlurMode(next: BlurMode): void {
-  try {
-    if (next === "off") window.localStorage.removeItem(STORAGE_KEY);
-    else {
-      window.localStorage.setItem(STORAGE_KEY, next);
-      window.localStorage.setItem(LAST_ON_KEY, next);
-    }
-    window.dispatchEvent(new Event(EVENT));
-  } catch { }
+  if (next !== "off") {
+    try { window.localStorage.setItem(LAST_ON_KEY, next); } catch { }
+  }
+  blurMode.set(next);
 }
 
 export function useBlurMode(): [BlurMode, (next: BlurMode) => void] {
-  const val = useSyncExternalStore(subscribe, readBlurMode, serverBlurMode);
-  return [val, setBlurMode];
+  return [blurMode.use()[0], setBlurMode];
 }
 
 export function useSfw(): [boolean, () => void] {

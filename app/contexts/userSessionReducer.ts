@@ -70,8 +70,8 @@ export function gateScreen(
   chatter: { present: boolean; loading: boolean },
 ): GateScreen {
   if (s.formUp) return s.user || chatter.present ? "signed-in" : "login";
-  if ((s.boot === "probing" && !s.user) || chatter.loading) return "loading";
   if (s.user || chatter.present) return "signed-in";
+  if (s.boot === "probing" || chatter.loading) return "loading";
   return s.boot === "unreachable" ? "retry" : "login";
 }
 

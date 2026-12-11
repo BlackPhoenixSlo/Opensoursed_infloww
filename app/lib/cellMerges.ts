@@ -5,7 +5,7 @@ import type {
 } from "@/hooks/useStats";
 import type { Gran } from "@/components/stats/chart";
 import { otherSubtotalList, subtotalsOf } from "@/lib/format";
-import type { LiveRev, ProxyHealth, ProxyMeta } from "@/lib/relayTypes";
+import type { LiveRev, ProxyMeta, ProxyPool } from "@/lib/relayTypes";
 
 function pyRound1(x: number): number {
   const quarters = x * 4;
@@ -87,28 +87,20 @@ export function mergeIngestHealth(parts: IngestHealthResp[]): IngestHealthResp {
   return { overall_status: overall, as_of, accounts: parts.flatMap((p) => p.accounts ?? []) };
 }
 
-const HEALTH_RANK: Record<ProxyHealth["state"], number> = { healthy: 0, suspect: 1, rechecking: 2, bad: 3 };
-const worse = (a: ProxyHealth | undefined, b: ProxyHealth | undefined) =>
-  !a || (b && HEALTH_RANK[b.state] > HEALTH_RANK[a.state]) ? b : a;
 const uniq = <T>(xs: T[], key: (x: T) => string = String) => [...new Map(xs.map((x) => [key(x), x])).values()];
+const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
 
-interface PoolPart { size: number; account_ids: string[]; bad: number; proxies?: { slot: number; health?: ProxyHealth }[] }
-interface ProxiesPart { proxies: (ProxyMeta & { cell?: string })[]; pool?: PoolPart; accounts?: { id: string; cell?: string }[] }
+interface ProxiesPart { proxies: (ProxyMeta & { cell?: string })[]; pool?: ProxyPool; accounts?: { id: string; cell?: string }[] }
 
 export function mergeProxies<T extends ProxiesPart>(parts: T[]): T {
   const out = { ...parts[0], proxies: parts.flatMap((p) => p.proxies) } as T;
   const pools = parts.flatMap((p) => p.pool ?? []);
   if (pools.length) {
-    const slots = new Map<number, { slot: number; health?: ProxyHealth }>();
-    for (const r of pools.flatMap((p) => p.proxies ?? [])) {
-      const was = slots.get(r.slot);
-      slots.set(r.slot, was ? { ...was, health: worse(was.health, r.health) } : r);
-    }
     out.pool = {
-      size: Math.max(...pools.map((p) => p.size)), bad: pools.every((p) => p.proxies) ? [...slots.values()].filter((p) => p.health?.state === "bad").length
-        : Math.max(...pools.map((p) => p.bad)),
+      size: sum(pools.map((p) => p.size)), bad: sum(pools.map((p) => p.bad)),
       account_ids: uniq(pools.flatMap((p) => p.account_ids ?? [])),
-      ...(pools.some((p) => p.proxies) ? { proxies: [...slots.values()].sort((a, b) => a.slot - b.slot) } : {}),
+      ...(pools.some((p) => p.proxies) ? { proxies: pools.flatMap((p) => p.proxies ?? [])
+        .sort((a, b) => byCodePoint(a.cell ?? "", b.cell ?? "") || a.slot - b.slot) } : {}),
     };
   }
   if (parts.some((p) => p.accounts)) out.accounts = uniq(parts.flatMap((p) => p.accounts ?? []), (a) => JSON.stringify([a.cell, a.id]));

@@ -62,7 +62,8 @@ const card = (text: string) => within(cardList()!).getByText(text).closest("butt
 async function openPill() {
   const utils = await renderComposer({}, ownerCache());
   fireEvent.click(screen.getByRole("button", { name: "Scripts" }));
-  await waitFor(() => expect(within(cardList()!).getByText("Synthetic hello")).toBeInTheDocument());
+  const dlg = await screen.findByRole("dialog", { name: "Scripts" });
+  await waitFor(() => expect(within(within(dlg).getByRole("list", { name: "Script cards" })).getByText("Synthetic hello")).toBeInTheDocument());
   return utils;
 }
 
@@ -123,7 +124,7 @@ describe("Scripts popover: scripts.step", () => {
     await waitFor(() => expect(relayGet.mock.calls.some(([p]) => String(p).startsWith("/admin/vault/fan-history"))).toBe(true));
     await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
     fireEvent.click(screen.getByRole("button", { name: "Scripts" }));
-    fireEvent.click(await within(panel()).findByText("Synthetic gallery"));
+    fireEvent.click(await within(await screen.findByRole("dialog", { name: "Scripts" })).findByText("Synthetic gallery"));
     const dialog = await screen.findByRole("dialog", { name: "Confirm" });
     rerender(withConfirm(HARNESS_FAN + 1));
     fireEvent.click(within(dialog).getByRole("button", { name: "OK" }));

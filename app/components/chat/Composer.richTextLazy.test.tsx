@@ -32,7 +32,7 @@ vi.mock("./chatChunks", async (orig) => {
 
 import { resetComposerHarness, routeRelay } from "./composerTestHarness";
 import { renderWithProviders } from "@/test-utils";
-import { chatDraftKey, writeChatRich } from "@/lib/chatDrafts";
+import { clearChatDrafts, writeChatDraft, writeChatRich } from "@/lib/chatDrafts";
 
 const HTML = '<p><span class="m-editor-fc__blue-1"><strong>Hey</strong></span> babe</p>';
 
@@ -46,7 +46,7 @@ const onSend = vi.fn(async (_a: { text: string }): Promise<undefined> => undefin
 
 beforeEach(() => {
   resetComposerHarness();
-  window.sessionStorage.clear();
+  clearChatDrafts();
   routeRelay("/admin/saved-replies", () => ({ list: [] }));
 });
 
@@ -58,7 +58,7 @@ afterEach(() => {
 describe("Composer lazy OfRichTextEditor", () => {
   it("keeps saved formatted draft out of plain textarea before chunk loads, and focuses rich editor on first Aa click", async () => {
     const { Composer } = await import("./Composer");
-    window.sessionStorage.setItem(chatDraftKey("acc", 42), "Hey babe");
+    writeChatDraft("acc", 42, "Hey babe");
     writeChatRich("acc", 42, { html: HTML, plain: "Hey babe" });
 
     const savedView = renderWithProviders(
@@ -69,7 +69,7 @@ describe("Composer lazy OfRichTextEditor", () => {
     expect(screen.getByRole("textbox", { name: "Message" })).toHaveAttribute("aria-busy", "true");
     savedView.unmount();
 
-    window.sessionStorage.clear();
+    clearChatDrafts();
     const plainView = renderWithProviders(
       <Composer accountId="acc" fanId={99} onSend={onSend} placeholder="Message fan…" />,
       seeded(),

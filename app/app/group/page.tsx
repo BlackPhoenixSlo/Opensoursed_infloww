@@ -13,7 +13,7 @@ import { cachedOFUserQuery } from "@/hooks/useOFUser";
 import { cn } from "@/lib/utils";
 import { fanName } from "@/lib/fanName";
 import { proxyImage } from "@/lib/mediaUrl";
-import { onPopoutClick } from "@/lib/nav";
+import { onPopoutClick } from "@/lib/navData";
 import {
   GROUP_CHANNEL_NAME,
   GROUP_HEARTBEAT_MS,

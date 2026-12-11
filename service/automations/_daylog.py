@@ -171,31 +171,6 @@ def beat_for_hour(day_log: dict, hour: int) -> dict:
     return {}
 
 
-_ASKS_ABOUT_HER_DAY_RE = re.compile(
-    r"("
-    r"\bwyd\b|\bw\s?y\s?d\b|"
-    r"\bwhat(?:'?s| is| are| r| you| u)?[^?.!]{0,24}\b(?:up to|doing|been up to|"
-    r"get up to|got up to)\b|"
-    r"\bhow(?:'?s| was| is| did| has)\b[^?.!]{0,40}\b(?:day|today|evening|morning|"
-    r"night|weekend)\b|"
-    r"\bhow(?:'?s| was| is| did)\b[^?.!]{0,24}\b(?:treat|treating)\b|"
-    r"\bwhat(?:'?d| did| have)?\s?(?:you|u|ya)\b[^?.!]{0,24}\b(?:do|been doing|get "
-    r"up to)\b|"
-    r"\bwhat(?:'?s| is)\s?(?:new|goin|going)\b|"
-    r"\bbusy\s?(?:day|today|night)\b|"
-    r"\btell me about (?:your|ur) day\b|"
-    r"\bqu[ée]\s+(?:hac[ée]s|estas haciendo|est[áa]s haciendo|hiciste)\b|"
-    r"\bc[óo]mo\s+(?:estuvo|va|fue|te fue)\b[^?.!]{0,24}\b(?:d[íi]a|hoy|noche)\b|"
-    r"\bqu[ée]\s+tal\s+(?:tu\s+)?d[íi]a\b"
-    r")",
-    re.I,
-)
-
-
-def asks_about_her_day(text: str | None) -> bool:
-    return bool(_ASKS_ABOUT_HER_DAY_RE.search(text or ""))
-
-
 def day_block(day_log: dict, hour: int | None, voice: object = None) -> str:
     if hour is None:
         return ""
@@ -289,8 +264,8 @@ def relatable_beat(day_log: dict, hour: int, f: Fan | None) -> dict:
     return best
 
 
-def day_ask_block(day_log: dict, hour: int | None, last_inbound: str, asked: bool | None = None) -> str:
-    if hour is None or not (asks_about_her_day(last_inbound) if asked is None else asked):
+def day_ask_block(day_log: dict, hour: int | None, asked: bool) -> str:
+    if hour is None or not asked:
         return ""
     if not beat_for_hour(day_log, hour):
         return ""
@@ -468,9 +443,9 @@ class Day:
     def system_block(self, voice: object) -> str:
         return day_block(self.log, self.hour, voice)
 
-    def user_block(self, f: Fan | None, last_inbound: str, asked: bool | None = None) -> str:
+    def user_block(self, f: Fan | None, asked: bool) -> str:
         return (relatable_block(self.log, self.hour, f)
-                + day_ask_block(self.log, self.hour, last_inbound, asked))
+                + day_ask_block(self.log, self.hour, asked))
 
 
 NO_DAY = Day()

@@ -1,6 +1,6 @@
 import Link from "next/link";
 
-import { EmptyState } from "@/components/ui/infloww";
+import { EmptyState } from "@/components/ui/EmptyState";
 
 export default function NotFound() {
   return (

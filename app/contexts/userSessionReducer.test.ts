@@ -48,6 +48,8 @@ describe("gateScreen", () => {
     ["settled, nobody: the sign-in form", settled, NO_CHATTER, "login"],
     ["unreachable: the retry screen", unreachable, NO_CHATTER, "retry"],
     ["the chatter probe still running: wait", settled, { present: false, loading: true }, "loading"],
+    ["owner signed in while chatter probe still running: stays signed in", signedIn, { present: false, loading: true }, "signed-in"],
+    ["boot snapshot over owner while chatter probe still running: stays signed in", bootedWith(ALICE), { present: false, loading: true }, "signed-in"],
     ["unreachable but a chatter is signed in: signed in", unreachable, CHATTER, "signed-in"],
     ["settled, a chatter: signed in", settled, CHATTER, "signed-in"],
   ])("%s", (_name, s, chatter, want) => {

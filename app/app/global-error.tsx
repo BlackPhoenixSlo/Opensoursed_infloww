@@ -3,7 +3,7 @@
 import "./globals.css";
 import { useEffect } from "react";
 
-import { EmptyState } from "@/components/ui/infloww";
+import { EmptyState } from "@/components/ui/EmptyState";
 import { reportError } from "@/lib/errorReporter";
 
 export default function GlobalError({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {

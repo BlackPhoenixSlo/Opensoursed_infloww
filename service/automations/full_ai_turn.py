@@ -52,6 +52,7 @@ Sends nothing itself: no direct import of an OF client, executor, lease, DM rate
 from __future__ import annotations
 
 import asyncio
+import functools
 import logging
 import random
 import time
@@ -81,7 +82,7 @@ from automations.full_ai_writers import (
     PURPOSE, WriteResult, _outcome, bundle_of, count_flag, gif_offered, lead_flag, nearest_flag, nearest_line, scene_flag, scene_of, scene_turn, style_flags, typo_rate, was_cents_of, write,
 )
 from automations.full_ai_writers import (
-    implied_flag, is_ride, likes_flag, spacing_flag, tease_flag, tease_turn, wide_flag,
+    JEV_MARGIN_S, implied_flag, is_ride, likes_flag, spacing_flag, tease_flag, tease_turn, wide_flag,
 )
 from automations.full_ai_config import loaded, turn_bound_s
 from automations.rhythm import INLINE_MAX_S
@@ -178,10 +179,6 @@ class TurnIO:
     hold: Callable[[dict, str], float]
     send: Callable[..., Awaitable[None]] | None
     record: Callable[[dict], Awaitable[int]]
-
-
-# price Jevs stop this long before the Turn deadline so their own timeout fires before run_turn's sell cap
-_PRICE_MARGIN_S = 0.5
 
 
 def _freed(aw):
@@ -282,7 +279,7 @@ async def _info_stage(facts: TurnFacts, route: str, deadline: float, jev_json: d
     return None
 
 
-async def _chain(raw: str, facts: TurnFacts, reply: dict, *, single: bool = False,
+async def _chain(raw: str, facts: TurnFacts, reply: dict, *, by: float, single: bool = False,
                  typos: bool = True) -> list[str]:
     """The shared reply chain over the Writer's text; [] when it drops the draft
     (`reply["dropped_reason"]` says why). `single`: the separate caption, one bubble, never split
@@ -291,7 +288,8 @@ async def _chain(raw: str, facts: TurnFacts, reply: dict, *, single: bool = Fals
     strip_emoji_on = bool(facts.config.get("strip_emojis")) or await load_strip_emojis(aid)
     lang = facts.lang or "en"
     text, leak = await finalize_draft(raw, account_id=aid, fan_id=fid, purpose=PURPOSE,
-                                      strip_emoji=strip_emoji_on, v=_voice.in_lang(_voice.HER, lang))
+                                      strip_emoji=strip_emoji_on, v=_voice.in_lang(_voice.HER, lang),
+                                      jev_by=by - JEV_MARGIN_S)
     reply["leak"] = leak
     if not text:
         reply["dropped_reason"] = "empty"
@@ -419,7 +417,7 @@ async def _sell(facts: TurnFacts, d: Decision, choices: dict[str, dict[str, floa
     is); never the Offer price Jev. Jev failing:
     Refusal("no_match"), a plain chat reply (`messages_for` adds no need-line on a tease Turn).
     The Offer price Jev (`_price`) runs here, last, on a fresh priced sell_now Pick only.
-    `deadline`: the Turn's; both price Jevs stop `_PRICE_MARGIN_S` before it. A ride whose text fails the Claim audit twice
+    `deadline`: the Turn's; both price Jevs stop `JEV_MARGIN_S` before it. A ride whose text fails the Claim audit twice
     sends only its bubbles claiming no media and no price, without the photos (`_claim_audit`).
     Not what he asked for (client rule 2026-11-16): a final priced Pick on any path (haggle, tease
     piece, fresh), never a ride or a Free item, test / live only, holding no item of this Turn's
@@ -430,7 +428,7 @@ async def _sell(facts: TurnFacts, d: Decision, choices: dict[str, dict[str, floa
     locked card and nothing new is sent."""
     reply = {} if reply is None else reply
     aid = facts.account_id
-    jev_by = (time.monotonic() + _price_jev.TIMEOUT_S if deadline is None else deadline) - _PRICE_MARGIN_S
+    jev_by = (time.monotonic() + _price_jev.TIMEOUT_S if deadline is None else deadline) - JEV_MARGIN_S
     heat = max(1, min(4, int(facts.scene_now["heat"] if facts.scene_now else d.heat)))
     haggle = d.row == "haggle"
     if haggle:
@@ -598,7 +596,7 @@ async def _claim_audit(d: Decision, facts: TurnFacts, reply: dict, writer: str, 
         if again.text is not None:
             scratch = {"leak": [], "dropped_reason": None, "typo_state": dict(facts.typo_state)}
             text = cat_stickers.parse_marker(again.text)[0]
-            redo = await _chain(text, facts, scratch) if text else []
+            redo = await _chain(text, facts, scratch, by=deadline) if text else []
             if redo and not scratch["leak"] and ok(redo):
                 reply.update(scratch)
                 return redo
@@ -611,7 +609,7 @@ async def _claim_audit(d: Decision, facts: TurnFacts, reply: dict, writer: str, 
     # The fallback caption runs the shared chain too (one bubble); dropped -> no text, no PPV.
     scratch = {"leak": [], "dropped_reason": None, "typo_state": dict(facts.typo_state)}
     # A Pick not what he asked for: no typo pass, a slip in "not" / "pics" would void the disclosure.
-    line = await _chain(full_ai_sell.fallback_caption(pick, kind), facts, scratch, single=True,
+    line = await _chain(full_ai_sell.fallback_caption(pick, kind), facts, scratch, by=deadline, single=True,
                         typos="asked" not in pick.facts)
     if not line or scratch["leak"]:
         reply["offer_dropped"] = "leak" if scratch["leak"] else "shape"
@@ -648,7 +646,7 @@ async def _heat_check(d: Decision, facts: TurnFacts, reply: dict, writer: str, p
         return parts
     scratch = {"leak": [], "dropped_reason": None, "typo_state": dict(facts.typo_state)}
     text = cat_stickers.parse_marker(again.text)[0]
-    redo = await _chain(text, facts, scratch) if text else []
+    redo = await _chain(text, facts, scratch, by=deadline) if text else []
     if not redo or scratch["leak"]:
         return parts
     try:
@@ -711,7 +709,8 @@ async def _caption(d: Decision, facts: TurnFacts, reply: dict, pick: Pick, deadl
         scratch = {"leak": [], "dropped_reason": None, "typo_state": dict(facts.typo_state)}
         # A Pick not what he asked for (tagged, "plain" too, W30 #21): no typo pass ("phtoo" / "fete"
         # voided its disclosure). With `differs` it ships alone, so it states the deal (the locked count, the price).
-        parts = await _chain(text, facts, scratch, single=True, typos="asked" not in pick.facts)
+        parts = await _chain(text, facts, scratch, by=deadline - budget, single=True,
+                             typos="asked" not in pick.facts)
         line = parts[0] if len(parts) == 1 and not scratch["leak"] else None
         fails = ["chain"] if line is None else full_ai_sell.caption_fails(line, pick, price, differs=differs)
         if fails:
@@ -792,7 +791,7 @@ async def _rerate(facts: TurnFacts, rr: full_ai_rerate.Rerate, reply: dict,
         mine["scene"] = facts.scene
     res = await _capped(full_ai_rerate.write(facts, rr, deadline), deadline)
     mine["attempts"], mine["floor_reason"] = res.attempts, res.floor_reason
-    parts = await _chain(res.text, facts, mine) if res.text else []
+    parts = await _chain(res.text, facts, mine, by=deadline) if res.text else []
     if not parts or rr.leaks(parts):
         reply["rerate_dropped"] = {"pic_id": str(rr.pic_id), "bucket": rr.bucket,
                                    "reason": mine["dropped_reason"] or res.floor_reason or "leak"}
@@ -904,7 +903,7 @@ async def run_turn(facts: TurnFacts, io: TurnIO | None = None) -> TurnResult:
         if res.text is not None:
             text, gif = _gif_part(res.text, facts, gif_offered(d, facts))
             # A sticker-only reply skips the chain: the gif is the whole reply.
-            parts = await _chain(text, facts, reply) if text or gif is None else []
+            parts = await _chain(text, facts, reply, by=deadline) if text or gif is None else []
         if pick is not None and reply["leak"]:      # a guarded reply never carries a paid attachment
             reply["offer_dropped"], pick = "leak", None
         elif pick is not None and res.text is not None and not parts:
@@ -920,7 +919,7 @@ async def run_turn(facts: TurnFacts, io: TurnIO | None = None) -> TurnResult:
                 pick = None
         if details:         # the Offer answer check, never another row's (no Pick here)
             parts = await offer_check(
-                facts, reply, res.writer, parts, deadline, chain=_chain,
+                facts, reply, res.writer, parts, deadline, chain=functools.partial(_chain, by=deadline),
                 rewrite=lambda w: _capped(write(d, facts, deadline=deadline, writers=[w]), deadline))
         if parts and d.route == "sext" and facts.config["floor_on"]:
             parts = await _heat_check(d, facts, reply, res.writer, parts, deadline)

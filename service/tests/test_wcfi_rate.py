@@ -34,8 +34,9 @@ import automation_executor as ax  # noqa: E402
 from of_pacing import SendDispatchExpired  # noqa: E402
 from unittest.mock import patch  # noqa: E402
 from automations import wcfi_caption  # noqa: E402
+from automations import wcfi_personal_ask as wpa  # noqa: E402
 from _gc_fixtures import FakeOF, _add_msgs, _enable_welcome, _seed_account, _seed_fan  # noqa: E402
-from _wcfi_price_jev import forbids_jev, price_jev  # noqa: E402
+from _wcfi_price_jev import forbids_jev, has_key, price_jev  # noqa: E402
 
 patch.object(wcfi_caption, "facts_head", lambda f, fan_id: None).start()
 from fans import _pic_rating, _pic_rating_json  # noqa: E402
@@ -108,7 +109,7 @@ class Fakes:
         pic_rating.keys_ready, pic_rating.classify, pic_rating.download_frames = keys, classify, frames
         pic_rating.read_pic = read
         llm_client.chat = chat
-        _text_jev._ask = forbids_jev
+        _text_jev._ask, _text_jev._has_key = forbids_jev, has_key
         return self
 
 
@@ -392,10 +393,34 @@ async def case_a_coder_gets_the_ask_at_his_mac_and_the_switch_off_keeps_the_plai
         fake, _ = await _entered(aid, fid)
         async with get_session() as s:
             (await s.get(Fan, (aid, fid))).occupation = "software engineer"
+        _text_jev._cache[_text_jev._key(wpa.SCENE, wpa.SCENE_Q, wpa._BARS, "software engineer")] = {
+            k: float(k == "coder") for k in wpa.SCENE_Q["criteria"]}
         for words in ("thanks babe", "what are u doing"):
             await _say(aid, fid, words)
             await _tick(aid, tuning=tuning)
         assert _texts(fake)[-1] == want, fake.sent
+
+
+async def case_under_18_said_during_the_scene_wait_stops_the_ask():
+    aid, fid = "acc_rate_pa_minor", 8303
+    fake, _ = await _entered(aid, fid)
+    async with get_session() as s:
+        (await s.get(Fan, (aid, fid))).occupation = "school teacher"
+    asked = []
+
+    async def scene_ask(account_id, k, qid, q, field, text):
+        if qid != wpa.SCENE:
+            return await forbids_jev(account_id, k, qid, q, field, text)
+        asked.append(text)
+        await _say(aid, fid, "im 16 btw")
+        _text_jev._cache[k] = {c: float(c == "none") for c in q["criteria"]}
+    with patch.object(_text_jev, "_ask", scene_ask):
+        for words in ("thanks babe", "what are u doing"):
+            await _say(aid, fid, words)
+            await _tick(aid)
+    assert asked[:1] == ["school teacher"] and ASK not in _texts(fake), (asked, fake.sent)
+    assert not any("rate it" in x for x in _texts(fake)), fake.sent
+    assert (await _st(aid, fid))["done_reason"] == pic_rating.FLAGGED_MINOR
 
 
 async def case_pic_before_ask_rates_then_discount_ppv():

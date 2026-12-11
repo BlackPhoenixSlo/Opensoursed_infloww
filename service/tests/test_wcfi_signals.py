@@ -335,7 +335,7 @@ async def case_kill_switch_no_price_trigger():
             jev, c = Jev(.9), _cand("any cheaper?")
             await _one(f, c, jev)
             assert jev.calls == [] and wcfi_signals.answer(c)[:3] == (False, {}, "off"), wcfi_signals.answer(c)
-            await wc._prep_offer(c, f, S, keys=True, paid=False)
+            await wc._prep_offer("acc", c, f, S, keys=True, paid=False)
             assert c.offer is None and not wcfi_bot.discount_ask_due(f, c, S, now=NOW), c.offer
     assert [x for x in logs.lines if x.startswith("wcfi_sig ")] == ["wcfi_sig off reason=WCFI_JEV_SIGNALS=0"], logs.lines
     assert not any("cheaper" in x for x in logs.lines), logs.lines
@@ -377,7 +377,7 @@ async def case_jev_none_no_price_trigger():
             if why != "deadline":
                 assert any(f"fallback={why}" in x for x in logs.diff()), (why, logs.lines)
             assert not any("cheaper" in x for x in logs.lines), logs.lines
-            await wc._prep_offer(c, f, S, keys=True, paid=False)
+            await wc._prep_offer("acc", c, f, S, keys=True, paid=False)
             assert c.offer is None and not wcfi_bot.discount_ask_due(f, c, S, now=NOW), (why, c.offer)
             assert not wcfi_bot.price_ask(c), why
 
@@ -512,7 +512,7 @@ async def case_save_failure_keeps_the_jev_verdict_for_the_turn_uncached():
         assert len(jev.calls) == 1 and stats["failed"] == 0 and fan_state(f, KEY) == {}, stats
         saves = [x for x in logs.lines if "save:DbDown" in x]
         assert len(saves) == 1 and not any(secret in x or "cheaper" in x for x in logs.lines), logs.lines
-        await wc._prep_offer(c, f, S, keys=True, paid=False)
+        await wc._prep_offer("acc", c, f, S, keys=True, paid=False)
         assert (c.offer is not None and c.offer.trigger == "haggle") is want, c.offer
 
 
@@ -768,10 +768,10 @@ async def case_wired_sweep_asks_the_reopened_turn_once():
     async def commit(*a):
         raise DbDown("x")
 
-    async def spy(c, *a, **kw):
+    async def spy(aid, c, *a, **kw):
         if c.reacted:
             seen.append(wcfi_signals.answer(c))
-        return await real_prep(c, *a, **kw)
+        return await real_prep(aid, c, *a, **kw)
     with patch.object(wcfi_signals, "_ask", unsaved), patch.object(wcfi_signals, "_commit", commit):
         await _react_tick(aid, jev=None)
     assert len(unsaved.calls) == 1 and _texts(fake)[n:] == [CHAT], (unsaved.calls, fake.sent[n:])
@@ -788,9 +788,9 @@ async def case_wired_handoff_turn_reads_its_answer_at_prep_offer():
     aid, fid = "acc_sig_h1", 19_501
     jev, seen, real_prep = Jev(.8), [], wc._prep_offer
 
-    async def spy(c, *a, **kw):
+    async def spy(aid, c, *a, **kw):
         seen.append((c.handoff_index, wcfi_signals.answer(c)))
-        return await real_prep(c, *a, **kw)
+        return await real_prep(aid, c, *a, **kw)
     with patch.object(wcfi_signals, "_ask", jev):
         await _closed_and_discounted(aid, fid)
         await _say(aid, fid, "can I get it lil lowwer")

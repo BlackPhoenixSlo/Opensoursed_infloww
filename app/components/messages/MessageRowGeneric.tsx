@@ -11,38 +11,14 @@ import { fmtCents, fmtPrice } from "@/lib/messageFormat";
 import { ofPreviewText } from "@/lib/ofRichText";
 import { cn, fmtRelTime } from "@/lib/utils";
 
+import { automationLabel } from "@/lib/automationLabel";
 import type { PaidMessageRow } from "@/hooks/usePaidMessages";
-import { onPopoutClick } from "@/lib/nav";
+import { onPopoutClick } from "@/lib/navData";
+
+export { automationLabel };
 
 interface Props {
   row: PaidMessageRow;
-}
-
-const AUTOMATION_LABELS: Record<string, string> = {
-  welcome_chatter_for_info: "Info-gather",
-  // Pre-rename token on old rows.
-  of_ai_chat: "Info-gather",
-  welcome: "Welcome",
-  // Retired engine: legacy label so old rows still render.
-  deep_convo: "Deep Convo",
-  followup: "Follow-up",
-  autoreply: "Auto-reply",
-  reply_mass_funnel: "Funnel reply",
-  send_mass_message: "Mass message",
-  mass_nudge: "Mass nudge",
-  online_blast: "Online blast",
-  nudge_online: "Online nudge",
-  detected_blast: "Detected mass message",
-  gen_info: "Profiler",
-  ai_chatter: "AI Chatter",
-  ai_upseller: "AI Upseller",
-  full_ai_chat: "Full AI",
-  full_ai_live: "Full AI",
-};
-
-export function automationLabel(kind?: string | null): string | null {
-  if (!kind) return null;
-  return AUTOMATION_LABELS[kind] ?? kind;
 }
 
 export default function MessageRowGeneric({ row }: Props) {

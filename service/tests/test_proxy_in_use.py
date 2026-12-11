@@ -94,4 +94,21 @@ def case_signed_in_user_counts_only_own_creators() -> None:
     assert proxy_registry.get_by_label("hu-1") is None
 
 
+def case_a_creator_bound_after_the_in_use_check_keeps_the_proxy() -> None:
+    _reset()
+    account_registry.upsert_account("acct1", nickname="Jade")
+    real = account_registry.list_accounts
+
+    def bind_meanwhile(**kw):
+        proxy_registry.assign_account("hu-1", "acct1")
+        return real(**kw)
+    account_registry.list_accounts = bind_meanwhile
+    try:
+        e = _refused(None, "hu-1")
+    finally:
+        account_registry.list_accounts = real
+    assert e.status_code == 409, e.status_code
+    assert proxy_registry._ids_on(proxy_registry.get_by_label("hu-1")) == ["acct1"], "the bound Creator keeps it"
+
+
 _harness.run()

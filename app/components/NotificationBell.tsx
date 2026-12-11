@@ -7,7 +7,7 @@ import { useScope } from "@/contexts/ScopeContext";
 import { useActiveAccounts } from "@/hooks/useAccounts";
 import { useOfNotifCount } from "@/hooks/useOfNotifCount";
 import { cn } from "@/lib/utils";
-import { Bell01Line } from "@/components/shell/inflowwIcons";
+import { Bell01Line } from "@/components/shell/bellIcon";
 import { HEADER_TILE, HEADER_TILE_ICON } from "@/components/shell/headerTile";
 import type { FanTab } from "@/components/chat/useFanTabs";
 import { onIdle } from "@/lib/idle";

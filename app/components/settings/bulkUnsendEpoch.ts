@@ -1,3 +1,5 @@
+import { registerIdentityReset } from "@/lib/identityReset";
+
 let epoch = 0;
 
 export function bulkUnsendEpoch(): number {
@@ -7,3 +9,4 @@ export function bulkUnsendEpoch(): number {
 export function stopBulkUnsends(): void {
   epoch += 1;
 }
+registerIdentityReset(stopBulkUnsends);

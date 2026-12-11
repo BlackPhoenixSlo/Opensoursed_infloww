@@ -1,6 +1,6 @@
 import { PAGE_HREFS, type PermissionRole } from "@/components/settings/PermissionEditor";
 import { REVENUE_CARD_KEYS } from "@/lib/dashboardCards";
-import { CHATTER_OPT_IN_PAGES, FANVUE_PAGES } from "@/lib/nav";
+import { CHATTER_OPT_IN_PAGES, FANVUE_PAGES } from "@/lib/navData";
 
 export type RolesBlob = { roles: PermissionRole[]; assignments?: Record<string, string>; enforce?: boolean };
 

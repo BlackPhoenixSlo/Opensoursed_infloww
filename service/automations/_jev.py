@@ -21,6 +21,14 @@ def wcfi_on() -> bool:
     return os.environ.get("WCFI_JEV_SIGNALS", "1").strip().lower() not in ("0", "off", "false", "no")
 
 
+async def has_key(account_id: str) -> bool:
+    from tenant_keys import typesafe_key_for
+    try:
+        return bool(await typesafe_key_for(account_id))
+    except Exception:
+        return False
+
+
 def pin(model: str, qid: str, question: dict[str, Any], bars: dict[str, float]) -> str:
     d = {"model": model, "questions": {qid: question}, "thresholds": bars}
     return hashlib.sha256(json.dumps(d, sort_keys=True, separators=(",", ":")).encode()).hexdigest()[:12]

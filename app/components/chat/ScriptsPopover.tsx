@@ -8,13 +8,14 @@ import { Image as ImageIcon, Info, LayoutGrid, List, Search, Video, Workflow, ty
 import { MediaStrip } from "@/components/settings/MediaStrip";
 import { EntryList, ScriptCard, ShowMore, StepBadge, StepConnector } from "@/components/growth/ScriptsParts";
 import { useGrantedPages } from "@/components/shell/useGrantedPages";
-import { EmptyState, IfButton, IfNativeSelect } from "@/components/ui/infloww";
+import { EmptyState } from "@/components/ui/EmptyState";
+import { IfButton, IfNativeSelect } from "@/components/ui/ifControls";
 import { IfModal } from "@/components/ui/ifModal";
 import { useRenderCap } from "@/hooks/useRenderCap";
 import { useAppliedSettings } from "@/lib/appliedSettings";
 import { SCRIPT_SOURCE } from "@/lib/chatSlots";
 import { isImeComposing } from "@/lib/ime";
-import { deniedPage } from "@/lib/nav";
+import { deniedPage } from "@/lib/navData";
 import type { SavedReplySequenceMeta } from "@/lib/relay";
 import { cn } from "@/lib/utils";
 import {

@@ -3,7 +3,8 @@
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 
-import { Badge, InsightsRow, ProfileCard } from "@/components/chat/FanDrawerParts";
+import { Badge, InsightsRow } from "@/components/chat/FanDrawerParts";
+import { ProfileCard } from "@/components/chat/FanDrawerProfileCard";
 import { useGrantedPages } from "@/components/shell/useGrantedPages";
 import { IfButton } from "@/components/ui/infloww";
 import { Skeleton } from "@/components/ui/Skeleton";

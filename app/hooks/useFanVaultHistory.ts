@@ -1,7 +1,7 @@
 "use client";
 
 
-import { useQuery, type QueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 
 import { relay } from "@/lib/relay";
 import { type FanId } from "@/lib/fanId";
@@ -31,6 +31,59 @@ export function normalizeVaultHistory(resp: Partial<FanVaultHistoryResp> | null 
 
 export function vaultHistoryKey(accountId: string | null, fanId: FanId | null) {
   return ["vault-history", accountId, fanId] as const;
+}
+
+export function fanHistorySyncKey(accountId: string | null, fanId: FanId | null) {
+  return ["fan-history-sync", accountId, fanId] as const;
+}
+
+const FAN_HISTORY_SYNC_STALE_MS = 10 * 60_000;
+
+export function fanHistorySyncQuery(qc: QueryClient, accountId: string, fanId: FanId) {
+  return {
+    queryKey: fanHistorySyncKey(accountId, fanId),
+    staleTime: FAN_HISTORY_SYNC_STALE_MS,
+    gcTime: FAN_HISTORY_SYNC_STALE_MS,
+    retry: false as const,
+    refetchOnWindowFocus: false as const,
+    queryFn: async ({ signal }: { signal: AbortSignal }) => {
+      const resp = await relay.post<{ history?: Partial<FanVaultHistoryResp> | null } | undefined>(
+        "/admin/vault/fan-history/sync",
+        { account_id: accountId, fan_id: fanId },
+        { accountId, priority: "background" },
+        signal,
+      );
+      if (!signal.aborted) await setVaultHistory(qc, accountId, fanId, resp?.history);
+      return true;
+    },
+  };
+}
+
+export async function syncFanVaultHistory(
+  qc: QueryClient,
+  accountId: string | null,
+  fanId: FanId | null,
+): Promise<{ ok: boolean; history: FanVaultHistoryResp | undefined }> {
+  if (!accountId || fanId == null) return { ok: true, history: undefined };
+  let ok = true;
+  try {
+    await qc.fetchQuery(fanHistorySyncQuery(qc, accountId, fanId));
+  } catch {
+    ok = false;
+  }
+  return { ok, history: qc.getQueryData<FanVaultHistoryResp>(vaultHistoryKey(accountId, fanId)) };
+}
+
+export function useFanHistorySync(
+  accountId: string | null,
+  fanId: FanId | null,
+  enabled = true,
+) {
+  const qc = useQueryClient();
+  return useQuery({
+    ...fanHistorySyncQuery(qc, accountId ?? "", fanId ?? ""),
+    enabled: enabled && !!accountId && fanId != null,
+  });
 }
 
 export async function setVaultHistory(

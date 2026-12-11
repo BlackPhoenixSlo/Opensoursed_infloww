@@ -306,6 +306,17 @@ describe("hold + send: save before sending", () => {
     expect(rows.get("op1")).toMatchObject({ status: "not-sent", request: { body: BODY }, error: { status: 400 } });
   });
 
+  it("Not sent row too big to store with its error body → kept without the body, request still there", async () => {
+    failPut = (v) => !!v.error;
+    const a = await tab();
+    await a.f.warmOutbox("acct");
+    const err = new RelayError(400, { detail: { message: "x".repeat(10) } });
+    await expect(via(a.f, SEND, async () => { throw err; }, vi.fn())).rejects.toBe(err);
+    await settle();
+    expect(rows.get("op1")).toMatchObject({ status: "not-sent", request: { body: BODY } });
+    expect(rows.get("op1")?.error).toBeUndefined();
+  });
+
   it("a later send to a fan with a waiting row queues behind it, no direct POST", async () => {
     const a = await tab();
     a.readiness.set("c1", { ready: false, ledger: true });

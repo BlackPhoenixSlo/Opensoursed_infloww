@@ -355,6 +355,15 @@ def bootstrap() -> None:
         return _file_backed(env_name)
     llm_providers._api_key = _api_key
 
+    from automations import _jev, _router_jev, _text_jev
+    _real_client = _jev.client
+
+    def _faked_client_or_no_key(key: str):
+        if _jev.client is _real_client:
+            raise _router_jev.GateError("no TypeSafe key in tests")
+        return _jev.wcfi_client(key)
+    _text_jev._client = _faked_client_or_no_key
+
     import creator_links
     _init_from_template(init_db, creator_links)
     no_pool = os.environ.get("CHATTERLY_DB_NO_LOOP_POOL") == "1"

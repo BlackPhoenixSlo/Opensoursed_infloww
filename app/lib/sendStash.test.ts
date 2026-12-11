@@ -1,8 +1,8 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { clearSendStash, DELIVERED_CAP, sendStash } from "@/lib/sendStash";
 
-afterEach(() => clearSendStash());
+afterEach(() => { clearSendStash(); vi.unstubAllGlobals(); });
 
 describe("sendStash delivered", () => {
   it("sent is delivered; discarded is not", () => {
@@ -25,5 +25,20 @@ describe("sendStash delivered", () => {
     sendStash.sent(-1);
     clearSendStash();
     expect(sendStash.delivered(-1)).toBe(false);
+  });
+});
+
+describe("sendStash sent", () => {
+  it("revokes the entry's blob previews except ones the delivered bubble still shows", () => {
+    const revoke = vi.fn();
+    vi.stubGlobal("URL", Object.assign(Object.create(URL), { revokeObjectURL: revoke }));
+    const file = new File(["x"], "a.png");
+    sendStash.set(-1, {
+      input: { text: "a", attached: [{ id: 1, type: "photo", files: null, _localPreview: "blob:att" }] },
+      opId: "op",
+      files: [{ file, previewUrl: "blob:gone" }, { file, previewUrl: "blob:shown" }, { file, previewUrl: null }],
+    });
+    sendStash.sent(-1, new Set(["blob:shown"]));
+    expect(revoke.mock.calls.map(([u]) => u).sort()).toEqual(["blob:att", "blob:gone"]);
   });
 });

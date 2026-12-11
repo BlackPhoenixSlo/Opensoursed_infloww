@@ -7,17 +7,19 @@ _harness.bootstrap()
 
 import asyncio  # noqa: E402
 import json  # noqa: E402
+from types import SimpleNamespace  # noqa: E402
+from unittest.mock import patch  # noqa: E402
 
 import llm_client  # noqa: E402
+import tenant_keys  # noqa: E402
 from db.models import Fan  # noqa: E402
-from automations import _persona  # noqa: E402
+from automations import _persona, _text_jev  # noqa: E402
 from automations._common import (  # noqa: E402
     CONSISTENCY_AUTOMATIONS, _parse_style_config, consistency_flag_key,
     load_consistency_flags,
 )
 from automations._persona import (  # noqa: E402
-    asks_about_her, consistency_messages, parse_consistency_verdict,
-    verify_self_consistency,
+    consistency_messages, parse_consistency_verdict, verify_self_consistency,
 )
 
 _PERSONA = "Ella, 20, Argentine.\n\nTHESE ARE THE FACTS ABOUT YOU.\n- Lives in: Buenos Aires"
@@ -41,7 +43,25 @@ def _fake_llm(calls, *, content=None, parsed=None, raises=None):
 
 def _run(f, draft, *, persona=_PERSONA, model="deepseek-v4-flash"):
     return asyncio.run(verify_self_consistency(
-        "acc", 1, f, draft, persona, model, "welcome_chatter_for_info"))
+        "acc", 1, f, draft, persona, model, "welcome_chatter_for_info", asked_about_her=False))
+
+
+class _NoFactJev:
+    def __init__(self):
+        self.calls = []
+
+    async def system_one(self, state, questions, model=None, **_kw):
+        self.calls.append(state)
+        return SimpleNamespace(model=_text_jev.MODEL, nouls={q: SimpleNamespace(noul=0.0) for q in questions},
+                               choices={})
+
+
+def _no_fact_jev(jev):
+    async def key(_aid):
+        return "test-key-not-real"
+    _text_jev._cache.clear()
+    _text_jev._down.clear()
+    return patch.object(_text_jev, "_client", lambda _k: jev), patch.object(tenant_keys, "typesafe_key_for", key)
 
 
 
@@ -81,12 +101,17 @@ def case_gate_skips_replies_that_claim_nothing():
     f = Fan(account_id="acc", fan_id=1, persona_claims_json=_CLAIMED)
     calls = []
     llm_client.chat = _fake_llm(calls, content='{"contradicts": false}')
-    for banter in ("jaja siempre tan cuidado con lo que decís 😏",
-                   "hey you, how was your day",
-                   "mmm tell me more about that",
-                   "", "   "):
-        assert _run(f, banter) == banter, repr(banter)
+    jev = _NoFactJev()
+    a, b = _no_fact_jev(jev)
+    with a, b:
+        for banter in ("jaja siempre tan cuidado con lo que decís 😏",
+                       "hey you, how was your day",
+                       "mmm tell me more about that"):
+            assert _run(f, banter) == banter, repr(banter)
+        for blank in ("", "   "):
+            assert _run(f, blank) == blank
     assert calls == [], f"the gate must not reach the LLM: {len(calls)} call(s)"
+    assert len(jev.calls) == 3, "blank drafts never reach Jev"
 
 
 def case_gate_skips_when_there_is_nothing_to_check_against():
@@ -100,29 +125,23 @@ def case_gate_skips_when_there_is_nothing_to_check_against():
 
 def case_his_question_is_the_second_trigger():
     f = Fan(account_id="acc", fan_id=1, persona_claims_json=_CLAIMED)
-
-    for q in ("y en que parte vivis", "donde vives?", "how old are you",
-              "are you single", "tienes novio?", "what do you do for work",
-              "did you grow up there", "cuantos años tenes"):
-        assert asks_about_her(q), f"MISSED a bio question: {q!r}"
-    for chatter in ("hey how was your day", "send me a pic", "que lindo",
-                    "you're my favorite", "", None):
-        assert not asks_about_her(chatter), f"FALSE POSITIVE: {chatter!r}"
-
     calls = []
     llm_client.chat = _fake_llm(calls, content=json.dumps(
         {"contradicts": True, "which": "córdoba vs buenos aires",
          "fix": "en buenos aires, cora 😅"}))
-    out = asyncio.run(verify_self_consistency(
-        "acc", 1, f, "en córdoba, cora 😅", _PERSONA, "m", "welcome_chatter_for_info",
-        last_inbound="y en que parte vivis"))
-    assert out == "en buenos aires, cora 😅", out
-    assert len(calls) == 1
+    jev = _NoFactJev()
+    a, b = _no_fact_jev(jev)
+    with a, b:
+        out = asyncio.run(verify_self_consistency(
+            "acc", 1, f, "en córdoba, cora 😅", _PERSONA, "m", "welcome_chatter_for_info",
+            asked_about_her=True))
+        assert out == "en buenos aires, cora 😅", out
+        assert len(calls) == 1 and jev.calls == [], (calls, jev.calls)
 
-    calls.clear()
-    out2 = asyncio.run(verify_self_consistency(
-        "acc", 1, f, "en córdoba, cora 😅", _PERSONA, "m", "welcome_chatter_for_info",
-        last_inbound="que lindo"))
+        calls.clear()
+        out2 = asyncio.run(verify_self_consistency(
+            "acc", 1, f, "en córdoba, cora 😅", _PERSONA, "m", "welcome_chatter_for_info",
+            asked_about_her=False))
     assert out2 == "en córdoba, cora 😅" and calls == [], calls
 
 
@@ -228,7 +247,7 @@ def case_check_waits_off_the_run_slot():
         [], content='{"contradicts": true, "which": "w", "fix": "estoy en argentina"}'))
     out = asyncio.run(_harness.slot_parked(lambda: verify_self_consistency(
         "acc", 1, f, "y sí, estoy acá en Chile", _PERSONA, "deepseek-v4-flash",
-        "welcome_chatter_for_info"), chat))
+        "welcome_chatter_for_info", asked_about_her=False), chat))
     assert out == "estoy en argentina", out
 
 
@@ -241,7 +260,7 @@ def case_lost_slot_is_not_failed_open():
     try:
         asyncio.run(_harness.slot_parked(lambda: verify_self_consistency(
             "acc", 1, f, "y sí, estoy acá en Chile", _PERSONA, "deepseek-v4-flash",
-            "welcome_chatter_for_info"), chat, keep_s=0.5))
+            "welcome_chatter_for_info", asked_about_her=False), chat, keep_s=0.5))
     except run_slot.SlotLost:
         pass
     else:

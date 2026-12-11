@@ -8,9 +8,9 @@ import {
 import { cellMode } from "@/lib/cellFlag";
 import { readWithRid, type RidSink } from "@/lib/sendPerf";
 import { loadCellMap } from "@/lib/cellMap";
-import { mergeScriptsOverview } from "@/lib/cellReads";
-import { acrossCellsPartial, type CellPartial } from "@/lib/cellStats";
-import { mergeCopies, writeByCell, type CopyCell, type CopyCounts } from "@/lib/cellWrites";
+import type { CellPartial } from "@/lib/cellStats";
+import type { CopyCell, CopyCounts } from "@/lib/cellWrites";
+import { fanSentKey, refreshFanSent, SAVED_REPLIES_KEY } from "@/lib/savedRepliesKeys";
 import type { ScriptStats } from "@/components/growth/scriptStats";
 import type { FanId } from "@/lib/fanId";
 import {
@@ -18,7 +18,7 @@ import {
   type RelayContext, type SavedReply, type SavedReplySequenceMeta, type ScriptStatRow,
 } from "@/lib/relay";
 
-const KEY = "saved-replies";
+const KEY = SAVED_REPLIES_KEY;
 
 interface ListResp {
   list: SavedReply[];
@@ -75,12 +75,7 @@ export function useScriptStats(accountId: string | null, enabled = true): Script
   return q.isError ? undefined : q.data;
 }
 
-export const fanSentKey = (accountId: string | null, fanId: FanId | null): QueryKey =>
-  [KEY, accountId, "fan-sent", fanId == null ? null : String(fanId)];
-
-export function refreshFanSent(qc: QueryClient, accountId: string, fanId: FanId) {
-  return supersede(qc, { queryKey: fanSentKey(accountId, fanId), exact: true });
-}
+export { fanSentKey, refreshFanSent };
 
 export function useFanSentScripts(
   accountId: string | null, fanId: FanId | null,
@@ -259,6 +254,7 @@ async function copyAcrossCells({ fromAccountIds, toAccountIds, allCreators, ids 
     "/admin/saved-replies/copy-source", { account_id: id, ids }, { accountId: id })));
   const replies = read.flatMap((r) => r.replies);
   const sequences = read.flatMap((r) => r.sequences);
+  const { mergeCopies, writeByCell } = await import("@/lib/cellWrites");
   const results = await writeByCell(m, targets, (cell, accounts) => relay.post<CopyCounts>(
     "/admin/saved-replies/copy", { from_account_ids: from, to_account_ids: accounts, replies, sequences }, { cellId: cell }));
   return mergeCopies(results);
@@ -273,7 +269,13 @@ export interface ScriptsOverview extends CellPartial {
 export function useScriptsOverview() {
   return useQuery<ScriptsOverview>({
     queryKey: OVERVIEW_KEY,
-    queryFn: () => acrossCellsPartial<ScriptsOverview>("/admin/saved-replies/overview", mergeScriptsOverview),
+    queryFn: async () => {
+      const [{ acrossCellsPartial }, { mergeScriptsOverview }] = await Promise.all([
+        import("@/lib/cellStats"),
+        import("@/lib/cellReads"),
+      ]);
+      return acrossCellsPartial<ScriptsOverview>("/admin/saved-replies/overview", mergeScriptsOverview);
+    },
     staleTime: 60 * 1000,
     refetchOnWindowFocus: false,
   });

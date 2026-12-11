@@ -9,7 +9,7 @@ import json  # noqa: E402
 import random  # noqa: E402
 from datetime import datetime  # noqa: E402
 
-from automations import _daylog, _persona, welcome_chatter_for_info  # noqa: E402
+from automations import _daylog, welcome_chatter_for_info  # noqa: E402
 from automations import send_followup  # noqa: E402
 from automations import _voice  # noqa: E402
 from db.models import Fan  # noqa: E402
@@ -123,24 +123,6 @@ def case_her_day_turns_over_at_5am_not_midnight():
     assert not _daylog.is_fresh(_DAY, tz, datetime(2026, 8, 7, 12, 32))
 
 
-def case_asks_about_her_day_catches_the_oblique_form():
-    dana = "How did the world treat my favorite person today?"
-    assert _daylog.asks_about_her_day(dana), "the message that started this must match"
-    assert not _persona.asks_about_her(dana), \
-        "the bio regex must still NOT match — these cover different classes"
-    for yes in ("wyd", "wyd babe", "what are you up to", "whatcha doing rn",
-                "hows your day going", "how was your day gorgeous",
-                "what did you do today", "how's your evening been",
-                "what you been up to", "busy day?", "tell me about your day",
-                "qué haces", "cómo estuvo tu día", "que tal tu dia"):
-        assert _daylog.asks_about_her_day(yes), yes
-    for no in ("", "how old are you", "where do you live", "do you have a boyfriend",
-               "i had a long day at work", "you look amazing today",
-               "what do you do for work"):
-        assert not _daylog.asks_about_her_day(no), no
-
-
-
 def _of_prompt(**kw):
     random.seed(1234)
     msgs, _ = welcome_chatter_for_info._build_messages(
@@ -171,7 +153,7 @@ def case_prompt_is_byte_identical_without_a_day_log():
 
 def case_day_block_replaces_the_ban_when_a_day_exists():
     for build in (_of_prompt,):
-        sys_c, user_c = build(day=_daylog.Day(_DAY, 10))
+        sys_c, user_c = build(day=_daylog.Day(_DAY, 10), asks_day=True)
         assert _MARK in sys_c, f"{build.__name__} lost the day block"
         assert "took the pups up the ridge trail" in sys_c, "wrong slot selected"
         assert _BAN not in sys_c, f"{build.__name__} kept the ban WITH a day log"
@@ -189,12 +171,11 @@ def case_day_block_replaces_the_ban_when_a_day_exists():
 
 
 def case_day_ask_block_only_when_he_asked():
-    ask = "hows your day going babe"
-    block = _daylog.day_ask_block(_DAY, 10, ask)
+    block = _daylog.day_ask_block(_DAY, 10, True)
     assert "answer FIRST from YOUR DAY SO FAR" in block, block
-    assert _daylog.day_ask_block(_DAY, 10, "you're gorgeous") == ""
-    assert _daylog.day_ask_block({}, 10, ask) == ""
-    assert _daylog.day_ask_block(_DAY, None, ask) == ""
+    assert _daylog.day_ask_block(_DAY, 10, False) == ""
+    assert _daylog.day_ask_block({}, 10, True) == ""
+    assert _daylog.day_ask_block(_DAY, None, True) == ""
 
 
 def case_relatable_beat_picks_the_part_he_cares_about():
@@ -334,7 +315,7 @@ def case_load_day_reads_the_brain_row_once():
                                            clock_tz=0))
         assert not off and off.log == {} and off.hour is None
         assert off.system_block(_voice.HER) == ""
-        assert off.user_block(_mk_fan(), "wyd") == ""
+        assert off.user_block(_mk_fan(), True) == ""
         assert off.date == ""
     finally:
         _daylog._load_cfg_row, _daylog.ensure_day_log = orig_fetch, orig_ensure

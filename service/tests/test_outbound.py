@@ -30,8 +30,8 @@ def _fan() -> Fan:
     return f
 
 
-def _ctx(**kw) -> ConsistencyCtx:
-    return ConsistencyCtx(fan=_fan(), persona=_PERSONA, model="deepseek-v4-flash", **kw)
+def _ctx(asked_about_her: bool = False) -> ConsistencyCtx:
+    return ConsistencyCtx(fan=_fan(), persona=_PERSONA, model="deepseek-v4-flash", asked_about_her=asked_about_her)
 
 
 def _run(text, **kw):
@@ -52,7 +52,7 @@ def case_order_is_guard_then_consistency_then_strip():
     llm_client.chat = _chat
     try:
         out, leak = _run("add me on snapchat babe",
-                         consistency=_ctx(last_inbound="where are you from?"))
+                         consistency=_ctx(asked_about_her=True))
         assert leak, f"an off-platform channel must be guarded: {leak}"
         assert "snapchat" not in seen.get("draft", "").lower(), \
             "the verifier saw the UNGUARDED draft — guard must run first"

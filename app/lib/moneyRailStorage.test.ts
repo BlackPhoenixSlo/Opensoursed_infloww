@@ -7,18 +7,14 @@ import {
   parseSurfaces,
   railVisibleOn,
   readDock,
-  readMoneySnapshot,
   readSeenTs,
   readSettings,
   resetSettingsQuotaFallback,
   resolveRailAccounts,
-  slimNotif,
-  snapshotKeyOf,
   surfaceOf,
   unseenCountOf,
   withRailOn,
   writeDock,
-  writeMoneySnapshot,
   writeSeenTs,
   writeSettings,
 } from "./moneyRailStorage";
@@ -213,66 +209,6 @@ describe("unseen-sales watermark", () => {
     expect(unseenCountOf(items, 200)).toBe(1);
     expect(unseenCountOf(items, 300)).toBe(0);
     expect(unseenCountOf([], 0)).toBe(0);
-  });
-});
-
-describe("cold-start snapshot", () => {
-  beforeEach(() => window.localStorage.clear());
-
-  const item = (id: number) => ({
-    id,
-    type: "tip",
-    text: `<p>tipped $${id}</p>`,
-    createdAt: "2026-07-23T09:00:00Z",
-    user: { id: 1, name: "Jim", username: "jim", avatar: "a.jpg" },
-  });
-
-  it("round-trips per (account, type)", () => {
-    const key = snapshotKeyOf("5551", "tip");
-    writeMoneySnapshot({ [key]: { at: Date.now(), items: [item(1), item(2)] } });
-    const back = readMoneySnapshot();
-    expect(back[key]?.items).toHaveLength(2);
-    expect(back[key]?.items[0]).toMatchObject({ id: 1, type: "tip" });
-  });
-
-  it("drops entries older than the TTL — last week's money is not 'just now'", () => {
-    const old = Date.now() - 4 * 24 * 60 * 60 * 1000;
-    writeMoneySnapshot({
-      [snapshotKeyOf("5551", "tip")]: { at: old, items: [item(1)] },
-      [snapshotKeyOf("5551", "purchases")]: { at: Date.now(), items: [item(2)] },
-    });
-    const back = readMoneySnapshot();
-    expect(back[snapshotKeyOf("5551", "tip")]).toBeUndefined();
-    expect(back[snapshotKeyOf("5551", "purchases")]).toBeDefined();
-  });
-
-  it("survives malformed storage", () => {
-    window.localStorage.setItem("chatterly:money-rail:snapshot:v1", "{not json");
-    expect(readMoneySnapshot()).toEqual({});
-    window.localStorage.setItem(
-      "chatterly:money-rail:snapshot:v1",
-      JSON.stringify({ bad: { at: "yesterday", items: "nope" } }),
-    );
-    expect(readMoneySnapshot()).toEqual({});
-  });
-
-  it("slimNotif keeps only what the rail renders", () => {
-    const slim = slimNotif({
-      ...item(9),
-      subscriber: { huge: "payload" },
-      canGoToProfile: true,
-    });
-    expect(slim).toEqual({
-      id: 9,
-      type: "tip",
-      text: "<p>tipped $9</p>",
-      description: undefined,
-      createdAt: "2026-07-23T09:00:00Z",
-      user: { id: 1, name: "Jim", username: "jim", avatar: "a.jpg" },
-      fromUser: undefined,
-      replacePairs: undefined,
-    });
-    expect("subscriber" in slim).toBe(false);
   });
 });
 

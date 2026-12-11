@@ -60,26 +60,20 @@ class _Res:
         self.content, self.parsed = content, parsed
 
 
-def case_shared_functions_keep_regex_without_an_answer():
-    assert _ASKED in _daylog.day_ask_block(_DAY, 10, "hows your day going babe")
-    assert _daylog.day_ask_block(_DAY, 10, "you're gorgeous") == ""
-    day = _daylog.Day(_DAY, 10)
-    assert _ASKED in day.user_block(None, "what are you up to")
-    assert _ASKED not in day.user_block(None, "you look amazing today")
+def case_no_answer_means_no_day_line():
     assert not set(_TALK) & set(ij._questions(["hobbies"], kind=True, gif=True))
     assert all(getattr(_info(), q) is None for q in _TALK)
 
 
 def case_day_line_follows_the_answer():
-    assert _ASKED in _daylog.day_ask_block(_DAY, 10, "hows ur day been", asked=True)
-    assert _daylog.day_ask_block(_DAY, 10, "hows your day going babe", asked=False) == ""
-    assert _daylog.day_ask_block(_DAY, None, "hbu", asked=True) == "", "no hour still means no day line"
-    assert _daylog.day_ask_block({}, 10, "hbu", asked=True) == ""
+    assert _ASKED in _daylog.day_ask_block(_DAY, 10, asked=True)
+    assert _daylog.day_ask_block(_DAY, 10, asked=False) == ""
+    assert _daylog.day_ask_block(_DAY, None, asked=True) == "", "no hour still means no day line"
+    assert _daylog.day_ask_block({}, 10, asked=True) == ""
     day = _daylog.Day(_DAY, 10)
-    assert _ASKED in day.user_block(None, "hbu", asked=True)
-    assert _ASKED not in day.user_block(None, "what are you up to", asked=False)
-    for asks_day, last, want in ((True, "hbu", True), (False, "hows your day going", False),
-                                 (None, "hows your day going", True), (None, "hbu", False)):
+    assert _ASKED in day.user_block(None, asked=True)
+    assert _ASKED not in day.user_block(None, asked=False)
+    for asks_day, last, want in ((True, "hbu", True), (False, "hows your day going", False)):
         msgs, _ = wc._build_messages("You are Ava.", Fan(account_id="x", fan_id=1), _cand([("in", last)]),
                                      set(), day=day, asks_day=asks_day)
         assert (_ASKED in msgs[1]["content"]) is want, (asks_day, last)
@@ -110,34 +104,40 @@ async def case_welcome_turn_passes_the_day_answer():
 
     with patch.object(wc, "_build_messages", build), patch.object(wc, "freed_chat", chat):
         for info, want in ((_info(asks_her_day=0.9), True), (_info(asks_her_day=0.1), False),
-                           (_info(), None), (None, None)):
+                           (_info(), False), (None, False)):
             seen.clear()
             await wc._turn_generate(_gen_turn(info), set(), None, "en", "skip")
             assert seen == [want], (info, seen)
 
 
-def _consistency(draft, last, asked):
+def _consistency(draft, asked, self_fact=None):
     import asyncio
+    from automations import _text_jev
     calls = []
 
     async def chat(**kw):
         calls.append(kw)
         return _Res(json.dumps({"contradicts": False, "which": "", "fix": ""}))
 
+    async def key(_aid):
+        return "test-key-not-real"
+
+    _text_jev._cache.clear()
+    _text_jev._down.clear()
     f = Fan(account_id="acc", fan_id=1)
-    with patch.object(llm_client, "chat", chat):
+    with patch.object(llm_client, "chat", chat), patch.object(_jev, "client", lambda *_a, **_k: _CountingJev(
+            states_self_fact=float("nan") if self_fact is None else self_fact)), \
+            patch.object(tenant_keys, "typesafe_key_for", key):
         asyncio.run(_persona.verify_self_consistency(
-            "acc", 1, f, draft, _PERSONA, "m", "welcome_chatter_for_info", last_inbound=last,
-            asked_about_her=asked))
+            "acc", 1, f, draft, _PERSONA, "m", "welcome_chatter_for_info", asked_about_her=asked))
     return len(calls)
 
 
 def case_consistency_gate_follows_the_answer():
-    assert _consistency("guess 😏", "wat do u do for fun", True) == 1
-    assert _consistency("guess 😏", "how old are you", False) == 0
-    assert _consistency("guess 😏", "how old are you", None) == 1, "no answer = regex"
-    assert _consistency("guess 😏", "wat do u do for fun", None) == 0, "regex misses this one"
-    assert _consistency("i live alone babe", "send me a pic", False) == 1, "her draft side stays regex"
+    assert _consistency("guess 😏", True, 0.0) == 1
+    assert _consistency("guess 😏", False, 0.0) == 0
+    assert _consistency("lol im a nurse", False, 0.9) == 1, "her draft side asks Jev"
+    assert _consistency("guess 😏", False, None) == 1, "draft Jev None runs the check"
 
 
 async def case_finalize_draft_forwards_the_answer():
@@ -148,11 +148,10 @@ async def case_finalize_draft_forwards_the_answer():
         return a[3]
 
     ctx = _outbound.ConsistencyCtx(fan=Fan(account_id="a", fan_id=1), persona="p", model="m",
-                                   last_inbound="x", asked_about_her=True)
+                                   asked_about_her=True)
     with patch.object(_outbound, "verify_self_consistency", verify):
         await _outbound.finalize_draft("hi", account_id="a", fan_id=1, purpose="p", consistency=ctx)
     assert seen == [True], seen
-    assert _outbound.ConsistencyCtx(fan=None, persona="", model="").asked_about_her is None
 
 
 async def case_welcome_turn_passes_the_about_answer():
@@ -171,10 +170,10 @@ async def case_welcome_turn_passes_the_about_answer():
 
     with patch.object(wc, "finalize_draft", fin):
         for info, want in ((_info(asks_about_her=0.9), True), (_info(asks_about_her=0.2), False),
-                           (_info(), None), (None, None)):
+                           (_info(), False), (None, False)):
             seen.clear()
             await wc._turn_tag_and_finalize(turn(info), "haha", "skip")
-            assert seen[0].asked_about_her is want and seen[0].last_inbound == "wat do u do for fun", (info, seen)
+            assert seen[0].asked_about_her is want, (info, seen)
         seen.clear()
         await wc._turn_tag_and_finalize(turn(_info(asks_about_her=0.9), on=False), "haha", "skip")
         assert seen == [None]
@@ -186,15 +185,12 @@ def case_extract_gate_follows_the_answer():
     sea = _cand([("in", "hey"), ("out", "i grew up by the sea"), ("in", "nice")])
     assert wc._extract_gate(f, nurse, _info(states_self_fact=0.9)) is not None
     assert wc._extract_gate(f, sea, _info(states_self_fact=0.1)) is None
-    assert wc._extract_gate(f, sea, _info()) is not None, "no answer = regex"
-    assert wc._extract_gate(f, nurse, _info()) is None, "regex misses this one"
+    assert wc._extract_gate(f, sea, _info()) is None, "no answer: no regex reads her line"
     assert wc._extract_gate(f, sea, None) == (sea, wc._EXTRACT_HISTORY_TAIL)
     gate = wc._extract_gate(f, nurse, _info(states_self_fact=0.9))
     sub, _ = gate
     assert wc._extract_worthwhile(f, sub, self_fact=True)
     assert not wc._extract_worthwhile(f, sub, self_fact=False)
-    assert not wc._extract_worthwhile(f, sub), "the shared default stays regex"
-    assert wc._extract_worthwhile(f, wc._extract_gate(f, sea, _info())[0])
 
 
 async def case_welcome_turn_passes_the_self_fact_answer():
@@ -211,7 +207,7 @@ async def case_welcome_turn_passes_the_self_fact_answer():
     nurse = [("in", "hey"), ("out", "lol im a nurse"), ("in", "nice")]
     sea = [("in", "hey"), ("out", "i grew up by the sea"), ("in", "nice")]
     for msgs, info, want in ((nurse, _info(states_self_fact=0.9), 1), (sea, _info(states_self_fact=0.1), 0),
-                             (sea, _info(), 1), (nurse, _info(), 0)):
+                             (sea, _info(), 0)):
         calls.clear()
 
         async def jev(*_a, info=info):
@@ -275,8 +271,8 @@ async def case_welcome_asks_about_her_only_with_the_check_on():
 def case_bars_are_named():
     for bar in (wc.DAY_ASK_BAR, wc.ABOUT_HER_BAR, wc.SELF_FACT_BAR):
         assert 0.0 < bar < 1.0
-    assert wc._said(None, "asks_her_day", 0.5) is None
-    assert wc._said(_info(), "asks_her_day", 0.5) is None
+    assert wc._said(None, "asks_her_day", 0.5) is False
+    assert wc._said(_info(), "asks_her_day", 0.5) is False
     assert wc._said(_info(asks_her_day=0.5), "asks_her_day", 0.5) is True
     assert wc._said(_info(asks_her_day=0.49), "asks_her_day", 0.5) is False
 
@@ -297,7 +293,8 @@ class _CountingJev:
 
     async def system_one(self, state, questions, model=None, **_kw):
         from typesafe_sdk import Choice
-        self.calls.append(set(questions))
+        if "offplatform_meaning" not in questions:
+            self.calls.append(set(questions))
         nouls, choices = {}, {}
         for q, spec in questions.items():
             if isinstance(spec, Choice):
@@ -397,7 +394,9 @@ async def case_live_turn_about_answer_decides_the_check():
                                    (9313, "how old are you", False, 0.9, 0)):
         jev = _CountingJev(asks_about_her=p)
         _, checks, _ = await _live(fid, [("out", "heyy"), ("in", last)], jev, consistency=on)
-        assert len(jev.calls) == 1 and ("asks_about_her" in jev.calls[0]) is on, jev.calls
+        draft = [q for q in jev.calls[1:] if q == {"states_self_fact"}]
+        assert len(jev.calls) == 1 + len(draft) and ("asks_about_her" in jev.calls[0]) is on, jev.calls
+        assert len(draft) == int(on and p < wc.ABOUT_HER_BAR), "draft Jev only when he did not ask"
         assert checks == want, (last, on, p, checks)
 
 

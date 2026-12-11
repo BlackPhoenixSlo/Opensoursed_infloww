@@ -26,7 +26,7 @@ vi.mock("@/lib/plugins.generated.register", () => ({
     },
   }],
 }));
-import { cleanup, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 vi.mock("@/lib/relay", async (orig) =>
@@ -57,7 +57,7 @@ vi.mock("@/contexts/EmployeeContext", async (importOriginal) => {
 
 import { observerStub, relayPost, resetComposerHarness, routeRelay } from "./composerTestHarness";
 import type { OFChatItem, SavedReply } from "@/lib/relay";
-import { renderWithProviders } from "@/test-utils";
+import { makeTestQueryClient, renderWithProviders } from "@/test-utils";
 import { ChatSurface } from "./ChatSurface";
 
 const ACCT = "100000002";
@@ -137,5 +137,22 @@ describe("ChatSurface sends the Script link", () => {
     await waitFor(() => expect(sentBodies()).toHaveLength(1));
     expect(sentBodies()[0]).toMatchObject({ text: "something else" });
     expect(sentBodies()[0]).not.toHaveProperty("saved_reply_id");
+  });
+});
+
+describe("ChatSurface header name", () => {
+  it("follows the chat list row's newer name, like the row, not the click-time chat", async () => {
+    const client = makeTestQueryClient();
+    const stale = { ...CHAT, withUser: { ...CHAT.withUser, displayName: "Brayden" } } as OFChatItem;
+    renderWithProviders(<ChatSurface accountId={ACCT} fanId={FAN} chat={stale} insightsOpenAtStart={false} />, client);
+    expect((await screen.findAllByText("Brayden")).length).toBeGreaterThan(0);
+    act(() => {
+      client.setQueryData(["chats", ACCT], {
+        pages: [{ rows: [{ ...stale, withUser: { ...stale.withUser, displayName: "Brayden/41/High school" }, __accountId: ACCT }], hasMore: false }],
+        pageParams: [null],
+      });
+    });
+    await waitFor(() => expect(screen.queryAllByText("Brayden/41/High school").length).toBeGreaterThan(0));
+    expect(screen.queryByText("Brayden")).toBeNull();
   });
 });

@@ -7,7 +7,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Loader2, Square } from "lucide-react";
 
 import { EmptyState, IfModal } from "@/components/ui/infloww";
-import { VaultVideoPreview } from "@/components/chat/VaultPicker";
+import { lazyModule, preloadQuietly, useLazyModule } from "@/lib/lazyModule";
 import { useVaultAccount, useVaultAccountId } from "@/components/vault/VaultAccount";
 import { useVaultDownloadContext } from "@/components/vault/vaultDownloadContext";
 import {
@@ -15,14 +15,7 @@ import {
 } from "@/components/vault/vaultDownloadReducer";
 import { useAccounts } from "@/hooks/useAccounts";
 import { useAccountPlatform, useCan } from "@/hooks/useCan";
-import VaultAiFoldersModal from "@/components/vault/VaultAiFoldersModal";
-import VaultFlagsReviewModal from "@/components/vault/VaultFlagsReviewModal";
-import VaultInternalFoldersModal from "@/components/vault/VaultInternalFoldersModal";
-import VaultDuplicatesModal from "@/components/vault/VaultDuplicatesModal";
-import VaultPackPickerModal from "@/components/vault/VaultPackPickerModal";
-import VaultExtrasTools, { type ExtrasModal } from "@/components/vault/VaultExtrasTools";
-import VaultSelectionBar from "@/components/vault/VaultSelectionBar";
-import VaultItemModal from "@/components/vault/VaultItemModal";
+import type { ExtrasModal } from "@/components/vault/VaultExtrasTools";
 import {
   DESCRIBING,
   addSelectedToFolder,
@@ -39,8 +32,31 @@ import {
 import VaultFolderRail, { FolderCounts } from "@/components/vault/VaultFolderRail";
 import VaultMediaToolbar, { type MediaSort, type TypeCounts } from "@/components/vault/VaultMediaToolbar";
 import VaultTagChips from "@/components/vault/VaultTagChips";
-import VaultSettingsSwitches from "@/components/vault/VaultSettingsSwitches";
 import VaultStandardFolders from "@/components/vault/VaultStandardFolders";
+
+const vaultExtrasMod = lazyModule(() => import("@/components/vault/VaultExtrasTools"));
+const vaultSettingsMod = lazyModule(() => import("@/components/vault/VaultSettingsSwitches"));
+const vaultSelectionBarMod = lazyModule(() => import("@/components/vault/VaultSelectionBar"));
+const vaultItemModalMod = lazyModule(() => import("@/components/vault/VaultItemModal"));
+const vaultVideoPreviewMod = lazyModule(() => import("@/components/chat/VaultVideoPreview"));
+const vaultDupesMod = lazyModule(() => import("@/components/vault/VaultDuplicatesModal"));
+const vaultPackPickerMod = lazyModule(() => import("@/components/vault/VaultPackPickerModal"));
+const vaultFlagsReviewMod = lazyModule(() => import("@/components/vault/VaultFlagsReviewModal"));
+const vaultAiFoldersMod = lazyModule(() => import("@/components/vault/VaultAiFoldersModal"));
+const vaultInternalFoldersMod = lazyModule(() => import("@/components/vault/VaultInternalFoldersModal"));
+
+export function preloadVaultExtras(): Promise<unknown> {
+  return Promise.all([vaultExtrasMod.preload(), vaultSettingsMod.preload()]).catch(() => undefined);
+}
+
+export function preloadVaultOverlays(): Promise<unknown> {
+  return Promise.all([
+    vaultExtrasMod.preload(),
+    vaultSettingsMod.preload(),
+    vaultSelectionBarMod.preload(),
+    vaultItemModalMod.preload(),
+  ]).catch(() => undefined);
+}
 import { useStandardFolders, standardFoldersKey, type StandardFolder } from "@/hooks/useStandardFolders";
 import { useVaultSettings } from "@/hooks/useVaultSettings";
 import VaultTile from "@/components/vault/VaultTile";
@@ -308,10 +324,25 @@ export default function VaultManagePanel({ extrasOpen = false, onCloseExtras = (
     qc.invalidateQueries({ queryKey: mirrorItemsKey(accountId) });
   }
 
+  const extrasUi = useLazyModule(vaultExtrasMod, extrasOpen);
+  const settingsUi = useLazyModule(vaultSettingsMod, extrasOpen && access === "all");
+  const selectionBarUi = useLazyModule(vaultSelectionBarMod, selectMode && selected.size > 0);
+  const itemModalUi = useLazyModule(vaultItemModalMod, Boolean(preview && !selectMode));
+  const videoPreviewUi = useLazyModule(vaultVideoPreviewMod, Boolean(playMedia));
+  const dupesUi = useLazyModule(vaultDupesMod, open === "dupes" && canRemove);
+  const packPickerUi = useLazyModule(vaultPackPickerMod, open === "packPicker");
+  const flagsReviewUi = useLazyModule(vaultFlagsReviewMod, open === "flagsReview");
+  const aiFoldersUi = useLazyModule(vaultAiFoldersMod, open === "aiFolders");
+  const internalFoldersUi = useLazyModule(vaultInternalFoldersMod, open === "folders");
+
+  useEffect(() => {
+    if (selectMode) preloadQuietly(vaultSelectionBarMod);
+  }, [selectMode]);
+
   return (
     <div className="flex-1 min-h-0 flex flex-col">
-      {extrasOpen && (
-        <VaultExtrasTools
+      {extrasOpen && extrasUi && (
+        <extrasUi.default
           accountId={accountId}
           onClose={onCloseExtras}
           isCollecting={isCollecting}
@@ -334,7 +365,7 @@ export default function VaultManagePanel({ extrasOpen = false, onCloseExtras = (
           onOpen={setOpen}
           foldersAllowed={access === "all"}
           removeAllowed={canRemove}
-          settings={access === "all" && <VaultSettingsSwitches accountId={accountId} />}
+          settings={access === "all" && settingsUi ? <settingsUi.default accountId={accountId} /> : false}
           download={{
             label: downloadLabel(fullGate, `full ${fullScope?.mode === "vault" ? "vault" : "folder"}`),
             reason: fullGate.reason,
@@ -433,7 +464,10 @@ export default function VaultManagePanel({ extrasOpen = false, onCloseExtras = (
                     {searchCopy.more}
                   </div>
                 )}
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5">
+                <div
+                  className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5"
+                  onPointerEnter={() => preloadQuietly(vaultItemModalMod)}
+                >
                   {items.map((m) => (
                     <VaultTile
                       key={m.id}
@@ -471,8 +505,8 @@ export default function VaultManagePanel({ extrasOpen = false, onCloseExtras = (
             )}
           </div>
 
-          {selectMode && selected.size > 0 && (
-            <VaultSelectionBar
+          {selectMode && selected.size > 0 && selectionBarUi && (
+            <selectionBarUi.default
               count={selected.size}
               hidden={hiddenByFilter(browse)}
               hasFolders={folders.length > 0}
@@ -523,8 +557,8 @@ export default function VaultManagePanel({ extrasOpen = false, onCloseExtras = (
         </IfModal>
       )}
 
-      {preview && !selectMode && (
-        <VaultItemModal
+      {preview && !selectMode && itemModalUi && (
+        <itemModalUi.default
           media={preview}
           accountId={accountId}
           prev={previewIdx > 0 ? items[previewIdx - 1] : null}
@@ -558,35 +592,35 @@ export default function VaultManagePanel({ extrasOpen = false, onCloseExtras = (
           }
         />
       )}
-      {playMedia && (
-        <VaultVideoPreview
+      {playMedia && videoPreviewUi && (
+        <videoPreviewUi.VaultVideoPreview
           media={playMedia}
           accountId={accountId}
           onClose={() => setPlayMedia(null)}
         />
       )}
-      {open === "dupes" && canRemove && (
-        <VaultDuplicatesModal accountId={accountId} onClose={() => setOpen(null)} />
+      {open === "dupes" && canRemove && dupesUi && (
+        <dupesUi.default accountId={accountId} onClose={() => setOpen(null)} />
       )}
-      {open === "packPicker" && (
-        <VaultPackPickerModal
+      {open === "packPicker" && packPickerUi && (
+        <packPickerUi.default
           accountId={accountId}
           category="feet"
           onClose={() => setOpen(null)}
         />
       )}
-      {open === "flagsReview" && (
-        <VaultFlagsReviewModal
+      {open === "flagsReview" && flagsReviewUi && (
+        <flagsReviewUi.default
           accountId={accountId}
           onClose={() => setOpen(null)}
         />
       )}
 
-      {open === "aiFolders" && (
-        <VaultAiFoldersModal accountId={accountId} onClose={() => setOpen(null)} />
+      {open === "aiFolders" && aiFoldersUi && (
+        <aiFoldersUi.default accountId={accountId} onClose={() => setOpen(null)} />
       )}
-      {open === "folders" && (
-        <VaultInternalFoldersModal accountId={accountId} onClose={() => setOpen(null)} />
+      {open === "folders" && internalFoldersUi && (
+        <internalFoldersUi.default accountId={accountId} onClose={() => setOpen(null)} />
       )}
     </div>
   );

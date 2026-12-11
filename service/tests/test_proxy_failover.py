@@ -38,7 +38,8 @@ def case_failover_moves_pool_creators_after_the_failed_rechecks():
     assert snap["failed_over"] == 2 and snap["state"] == "healthy", snap
     assert _on(a) == [], "back up: nobody is moved back (the recovered proxy is the standby)"
     moved_events = [e[1] for e in ev.seen if "down" not in e[1]]
-    assert sorted(x["account_id"] for x in moved_events) == ["1", "4"], ev.seen
+    assert sorted(x["account_id"] for x in moved_events) == ["1", "1", "4", "4"], \
+        f"the registry write, then a refresh once last_failover is stored: {ev.seen}"
     with _Watch():
         p, kept = proxy_health.assign_pool("7", random.Random(1))
     assert p["label"] != a and not kept, "recently bad: a new attach goes to a peer that answers"
@@ -255,7 +256,7 @@ def case_assign_pool_keeps_a_held_creator_on_its_due_proxy():
         assert "1" in proxy_health.held_ids(), "the re-pick counts as a move"
 
 
-def case_failover_of_an_empty_or_custom_proxy_probes_nothing():
+def case_failover_of_an_empty_or_a_live_custom_proxy_probes_nothing():
     a, b, c = _pool()
     proxies.upsert({"label": "mine", "scheme": "http", "host": "198.51.100.9", "port": 8080})
     proxies.assign_account("mine", "9")
@@ -265,6 +266,125 @@ def case_failover_of_an_empty_or_custom_proxy_probes_nothing():
         assert proxy_health._failover(a) == [] and proxy_health._failover("mine") == []
     assert w.probed == [], f"nobody to move: no destination probed ({w.probed})"
     assert not proxy_health.snapshot(a).get("failed_over_at"), "not applicable: nothing stamped"
+
+
+def _custom(label: str, owner: str | None, *aids: str, **extra) -> str:
+    n = sum(1 for p in proxies.load()["proxies"] if not proxies.is_pool(p))
+    proxies.upsert({"label": label, "scheme": "http", "host": f"198.51.100.{20 + n}", "port": 8080,
+                    "user_id": owner, **extra})
+    for aid in aids:
+        proxies.assign_account(label, aid)
+    return label
+
+
+def _custom_set() -> list[str]:
+    pool = _pool()
+    for x in pool:
+        for aid in _on(x):
+            proxies.unbind_account(x, aid)
+    return pool
+
+
+def case_failover_of_a_custom_proxy_moves_its_creators_to_the_owners_answering_proxy():
+    pool = _custom_set()
+    a = _custom("a-dead", "agency-a", "11", "12")
+    a2 = _custom("a-spare", "agency-a")
+    b = _custom("b-idle", "agency-b")
+    shared = _custom("shared", None)
+    with _Watch(*DOWN_PROBES) as w:
+        _fail(a)
+    assert _on(a) == [] and _on(a2) == ["11", "12"], f"moved within agency-a: {_on(a)} {_on(a2)}"
+    assert all(_on(x) == [] for x in (*pool, b, shared)), "never the pool, agency-b or the shared proxy"
+    assert set(w.probed) <= {a, a2}, f"only the owner's own proxies probed: {w.probed}"
+    assert proxy_health.snapshot(a)["failed_over"] == 2
+
+
+def case_custom_failover_with_no_other_answering_owner_proxy_moves_nobody():
+    _custom_set()
+    a = _custom("a-dead", "agency-a", "11")
+    _custom("b-idle", "agency-b")
+    _bad(a, due=True)
+    with _Watch() as w:
+        assert proxy_health._failover(a) == [] and _on(a) == ["11"]
+    assert w.probed == [], f"no candidate: nothing probed ({w.probed})"
+    a2 = _custom("a-spare", "agency-a")
+    with _Watch(dead={a2}):
+        assert proxy_health._failover(a) == [] and _on(a) == ["11"] and _on(a2) == []
+
+
+def case_custom_failover_never_crosses_owner_and_skips_a_session_bound_proxy():
+    _custom_set()
+    src = _custom("shared-dead", None, "11")
+    _custom("agency-owned", "agency-a")
+    legacy = _custom("legacy", None, assigned_session="s.json")
+    _bad(src, due=True)
+    with _Watch() as w:
+        assert proxy_health._failover(src) == [] and _on(src) == ["11"]
+    assert w.probed == [], f"shared source: no agency-owned or session-bound target ({w.probed})"
+    spare = _custom("shared-spare", None)
+    with _Watch():
+        assert proxy_health._failover(src) == ["11"] and _on(spare) == ["11"] and _on(legacy) == []
+
+
+def case_custom_failover_retries_onto_a_dead_marked_spare_when_nothing_else_answers():
+    _custom_set()
+    a = _custom("a-dead", "agency-a", "11")
+    a2 = _custom("a-spare", "agency-a")
+    proxies.set_quality_marks({a2: "dead"})
+    _bad(a, due=True)
+    with _Watch() as w:
+        assert proxy_health._failover(a) == ["11"] and _on(a2) == ["11"], _on(a)
+    assert w.probed == [a2], w.probed
+
+
+def case_custom_failover_cas_drops_a_target_that_changed_owner_while_probing():
+    _custom_set()
+    a = _custom("a-dead", "agency-a", "11")
+    a2 = _custom("a-spare", "agency-a")
+
+    def verify(p):
+        proxies.upsert({**proxies.get_by_label(a2), "user_id": "agency-b"})
+        return True
+    moved = proxies.failover_pool(a, bad=set(), geo=proxy_health.last_geo, verify=verify, deactivated=frozenset())
+    assert moved == {} and _on(a) == ["11"] and _on(a2) == [], f"re-checked under the lock: {moved}"
+
+
+def case_custom_proxy_that_is_only_stalling_or_refusing_moves_nobody():
+    _custom_set()
+    a = _custom("a-slow", "agency-a", "11")
+    a2 = _custom("a-spare", "agency-a")
+    for stall in (True, False):
+        _flapping_due(a)
+        proxy_health._state[a]["stall_trip"] = stall
+        with _Watch() as w:
+            assert proxy_health._failover(a) == [] and _on(a) == ["11"] and _on(a2) == [], (stall, _on(a2))
+        assert w.probed == [], f"not dead: nothing probed ({w.probed})"
+
+
+def case_custom_failover_drops_the_move_when_the_source_answers_during_the_probe():
+    _custom_set()
+    a = _custom("a-dead", "agency-a", "11")
+    a2 = _custom("a-spare", "agency-a")
+    _bad(a, due=True)
+
+    def verify(p, **_):
+        proxy_health.record(a, True)
+        return True
+    proxy_health.verify_pick = verify
+    with _Watch():
+        assert proxy_health._failover(a) == [] and _on(a) == ["11"] and _on(a2) == [], _on(a2)
+
+
+def case_failover_drops_a_target_whose_endpoint_changed_while_probing():
+    _custom_set()
+    a = _custom("a-dead", "agency-a", "11")
+    a2 = _custom("a-spare", "agency-a")
+
+    def verify(p):
+        proxies.upsert({**proxies.get_by_label(a2), "host": "198.51.100.99"})
+        return True
+    moved = proxies.failover_pool(a, bad=set(), geo=proxy_health.last_geo, verify=verify, deactivated=frozenset())
+    assert moved == {} and _on(a) == ["11"] and _on(a2) == [], f"the probed endpoint is gone: {moved}"
 
 
 def case_no_standby_nobody_moves_still_surfaced():

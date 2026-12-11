@@ -8,7 +8,7 @@ import VECTORS from "./cellMerges.vectors.json";
 import type { RosterCountsResp } from "@/hooks/useRosterCounts";
 import type { ChattingSeriesResp, ChattingStatsResp, SaleNeedingAttribution, UnattributedRecentRow } from "@/hooks/useStats";
 import type { Subtotal } from "@/lib/format";
-import type { ProxyHealth, ProxyMeta } from "@/lib/relayTypes";
+import type { PoolSlot, ProxyHealth, ProxyMeta } from "@/lib/relayTypes";
 
 const ROUND2: [number, number][] = [[8.345, 8.35], [1.005, 1.0], [2.675, 2.67], [0.125, 0.12], [0.375, 0.38], [0.625, 0.62],
   [0.875, 0.88], [3.125, 3.12], [15.625, 15.62], [233.33333333333334, 233.33], [0.005, 0.01], [0.015, 0.01], [0.025, 0.03],
@@ -180,22 +180,35 @@ describe("mergeProxies", () => {
     assigned_account: ids[0] ? { id: ids[0], nickname: `N${ids[0]}`, color: null } as ProxyMeta["assigned_account"] : null,
     assigned_account_id: ids[0] ?? null,
   });
-  it("keeps proxy rows while merging pool slots and accounts", () => {
+  const slot = (n: number, state: ProxyHealth["state"], cell?: string, ids: string[] = []): PoolSlot => ({
+    slot: n, ...(cell ? { cell } : {}), health: { state, down: state === "bad" || state === "rechecking" },
+    ttfb_ms: 100 + n, creators: ids.length, account_ids: ids,
+  });
+  it("keeps proxy rows, every Cell's pool slots, and accounts", () => {
     const s02 = {
       proxies: [proxy("p1", [], "healthy"), proxy("p2", ["10"], "suspect")],
-      pool: { size: 2, account_ids: ["11"], bad: 0, proxies: [{ slot: 1, health: health("healthy") }] },
+      pool: { size: 2, account_ids: ["11"], bad: 0, proxies: [slot(1, "healthy")] },
       accounts: [{ id: "10" }, { id: "11" }],
     };
     const s03 = {
       proxies: [proxy("p1", ["20"], "bad"), proxy("p2", ["21"], "healthy")],
-      pool: { size: 2, account_ids: ["22", "11"], bad: 1, proxies: [{ slot: 2, health: health("rechecking") }, { slot: 1, health: health("bad") }] },
+      pool: { size: 2, account_ids: ["22", "11"], bad: 1, proxies: [slot(2, "rechecking"), slot(1, "bad")] },
       accounts: [{ id: "20" }, { id: "21" }, { id: "22" }],
     };
     expect(mergeProxies([s02, s03])).toEqual({
       proxies: [...s02.proxies, ...s03.proxies],
-      pool: { size: 2, account_ids: ["11", "22"], bad: 1, proxies: [{ slot: 1, health: health("bad") }, { slot: 2, health: health("rechecking") }] },
+      pool: { size: 4, account_ids: ["11", "22"], bad: 1, proxies: [slot(1, "healthy"), slot(1, "bad"), slot(2, "rechecking")] },
       accounts: [{ id: "10" }, { id: "11" }, { id: "20" }, { id: "21" }, { id: "22" }],
     });
+  });
+  it.each([
+    ["same slot on two Cells keeps both rows", [[slot(1, "healthy", "s02", ["10"])], [slot(1, "bad", "s03", ["20", "21"])]],
+      [slot(1, "healthy", "s02", ["10"]), slot(1, "bad", "s03", ["20", "21"])]],
+    ["rows sort by Cell then slot", [[slot(2, "healthy", "s03"), slot(1, "healthy", "s03")], [slot(3, "suspect", "s02")]],
+      [slot(3, "suspect", "s02"), slot(1, "healthy", "s03"), slot(2, "healthy", "s03")]],
+  ] as const)("%s", (_name, cells, rows) => {
+    const out = mergeProxies(cells.map((proxies) => ({ proxies: [], pool: { size: 3, account_ids: [], bad: 1, proxies: [...proxies] } })));
+    expect(out.pool).toEqual({ size: 6, account_ids: [], bad: 2, proxies: rows });
   });
   it("retains the Cell and endpoint of each colliding proxy label", () => {
     const a = { ...proxy("p", ["10"], "healthy"), cell: "s02" };

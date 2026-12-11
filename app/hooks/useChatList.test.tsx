@@ -983,7 +983,7 @@ describe("useChatList fetchedLive: rows read from OF in this page load", () => {
 });
 
 describe("useChatList placeholderData: which previous rows stand in", () => {
-  it("keeps only OnlyFans placeholder rows while Pinned loads in a mixed All Models inbox", async () => {
+  it("paints no All rows while Pinned loads: pinned cannot be derived client-side", async () => {
     mockScope = { kind: "all" };
     mockAccounts = [{ id: "acct-a" }, { id: "acct-f", platform: "fansly" }];
     serve = (aid) => ({ list: [row(aid === "acct-a" ? 1 : 2, "2026-08-25T10:00:00Z")], hasMore: false });
@@ -993,8 +993,34 @@ describe("useChatList placeholderData: which previous rows stand in", () => {
     await until("both Creators", () => h.result.current.data.length === 2);
     serve = () => new Promise(() => {}) as unknown as ReturnType<typeof serve>;
     h.rerender({ filter: "pinned" });
-    expect(h.result.current.data.map((c) => c.__accountId)).toEqual(["acct-a"]);
+    expect(h.result.current.data).toEqual([]);
+    expect(h.result.current.isPlaceholderData).toBe(false);
+  });
+
+  it("All -> Unread stands in only the held unread rows, never already-replied ones", async () => {
+    const unread = (id: number) => ({ ...row(id, `2026-08-25T${String(20 - id).padStart(2, "0")}:00:00Z`), unreadMessagesCount: 1 }) as OFChatItem;
+    const replied = (id: number) => row(id, `2026-08-25T${String(20 - id).padStart(2, "0")}:00:00Z`);
+    serve = () => ({ list: [unread(1), replied(2), unread(3), replied(4), replied(5)], hasMore: false });
+    const h = renderHook(({ filter }) => useChatList({ filter }), {
+      wrapper, initialProps: { filter: null as ChatListFilter | null },
+    });
+    await until("All rows", () => h.result.current.data.length === 5);
+    serve = () => new Promise(() => {}) as unknown as ReturnType<typeof serve>;
+    h.rerender({ filter: "unread" });
     expect(h.result.current.isPlaceholderData).toBe(true);
+    expect(h.result.current.data.map((c) => c.withUser.id)).toEqual([1, 3]);
+  });
+
+  it("All -> Unread with no unread row held paints a clean skeleton", async () => {
+    serve = () => ({ list: [row(2, "2026-08-25T10:00:00Z"), row(4, "2026-08-25T09:00:00Z")], hasMore: false });
+    const h = renderHook(({ filter }) => useChatList({ filter }), {
+      wrapper, initialProps: { filter: null as ChatListFilter | null },
+    });
+    await until("All rows", () => h.result.current.data.length === 2);
+    serve = () => new Promise(() => {}) as unknown as ReturnType<typeof serve>;
+    h.rerender({ filter: "unread" });
+    expect(h.result.current.data).toEqual([]);
+    expect(h.result.current.isPlaceholderData).toBe(false);
   });
 
   it("All Models keeps the previous rows while a session drops out of the set", async () => {

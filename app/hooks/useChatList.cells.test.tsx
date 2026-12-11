@@ -5,13 +5,14 @@ import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { spliceCellHeads, useChatList } from "./useChatList";
-import { askCells, forgetCellMap, loadCellMap, useGreyAccounts, useLoadingAccounts } from "@/lib/cellMap";
+import { askCells, forgetCellMap, loadCellMap, setStreamGrey, useGreyAccounts, useLoadingAccounts } from "@/lib/cellMap";
 import { useRecentChatsLocal } from "./useRecentChatsLocal";
 import { RelayError, relay } from "@/lib/relay";
 import { markUnknown, resetUnknownAccounts, seenNow, unknownIds } from "@/lib/unknownAccounts";
 
 const accounts = [{ id: "10", platform: "onlyfans" }, { id: "20", platform: "onlyfans" }];
-vi.mock("@/contexts/ScopeContext", () => ({ useScope: () => ({ scope: { kind: "all" } }) }));
+const scopeRef = vi.hoisted(() => ({ current: { kind: "all" } as { kind: "all" } | { kind: "model"; accountId: string } }));
+vi.mock("@/contexts/ScopeContext", () => ({ useScope: () => ({ scope: scopeRef.current }) }));
 vi.mock("@/hooks/useAccounts", () => ({
   useAccounts: () => ({ data: { accounts } }),
   usePlatformAccounts: () => accounts,
@@ -44,6 +45,8 @@ afterEach(() => {
   resetCellFlagForTests();
   get.mockReset();
   resetUnknownAccounts();
+  setStreamGrey(new Set());
+  scopeRef.current = { kind: "all" };
 });
 
 it("explicit paging uses the direct intent and retries a failed Creator's own offset", async () => {
@@ -270,3 +273,23 @@ it("keeps bundle rows when a direct Creator read outlasts the cell deadline", as
       }));
   }, { timeout: 4_500 });
 }, 6_000);
+
+it("one Creator's view never greys on other Creators' trouble", async () => {
+  scopeRef.current = { kind: "model", accountId: "10" };
+  get.mockImplementation(async (path) => {
+    if (path === "/auth/cells") return cellsMap as never;
+    if (path.startsWith("/admin/screens/inbox")) return {
+      answers: [{ accountId: "10", read: "chats", body: { list: [{ withUser: { id: 11 } }], hasMore: false } }],
+    } as never;
+    if (path.startsWith("/api/of/v2/chats")) return { list: [{ withUser: { id: 11 } }], hasMore: false } as never;
+    if (path.startsWith("/admin/fans/") || path.startsWith("/api/of/v2/users/list")) return {} as never;
+    throw new Error(path);
+  });
+  const hook = renderHook(() => ({ list: useChatList(), all: useGreyAccounts() }), { wrapper });
+  await waitFor(() => expect(hook.result.current.list.data.length).toBe(1));
+  act(() => setStreamGrey(new Set(["20", "30"])));
+  expect([...hook.result.current.all].sort()).toEqual(["20", "30"]);
+  expect([...hook.result.current.list.grey]).toEqual([]);
+  act(() => setStreamGrey(new Set(["10", "30"])));
+  expect([...hook.result.current.list.grey]).toEqual(["10"]);
+});

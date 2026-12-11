@@ -5,7 +5,7 @@ import type { ComponentProps } from "react";
 
 import { useGrantedPages } from "@/components/shell/useGrantedPages";
 import { EmptyState } from "@/components/ui/infloww";
-import { deniedPage } from "@/lib/nav";
+import { deniedPage } from "@/lib/navData";
 import { cn } from "@/lib/utils";
 
 const NO_PERMISSION = "Unfortunately, you don't have permission for this page. Please contact the administrator.";

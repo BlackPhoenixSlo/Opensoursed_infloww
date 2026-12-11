@@ -248,13 +248,13 @@ def _log_path(method: str, url: str) -> str:
     return _short_path(url) if method == "GET" else _id_free_path(url)
 
 
-_CONNECT_CODE = re.compile(r"CONNECT tunnel failed, response (\S*)")
+_CONNECT_CODE = re.compile(r"CONNECT tunnel failed, response (\d{3}\b)?")
 
 
 def err_class(e: BaseException) -> str:
     text = str(e)
     if m := _CONNECT_CODE.search(text):
-        return f"connect_{m[1]}" if re.fullmatch(r"\d{3}", m[1]) else "connect_other"
+        return f"connect_{m[1]}" if m[1] else "connect_other"
     if text.startswith("signed session retired"):
         return "retired"
     if "Session is closed" in text:
@@ -649,14 +649,14 @@ class _Transport:
                    json_body: dict | None = None) -> requests.Response:
         if (reason := _denied(method, url)) is not None:
             log_of.error("denied account=%s method=%s url=%s (%s)",
-                         self.account_id, method, _short_path(url), reason)
+                         self.account_id, method, _log_path(method, url), reason)
             raise OFDeniedError(f"refused: {method} {_short_path(url)} ({reason})")
         # A deactivated Creator gets no OF write from any route or job; reads stay open for the owner's history.
         if method != "GET" and not (method == "DELETE" and _CARRIER_REMOVAL.get()):
             import account_health
             if account_health.refuses_writes(self.account_id):
                 log_of.warning("deactivated account=%s method=%s url=%s refused",
-                               self.account_id, method, _short_path(url))
+                               self.account_id, method, _log_path(method, url))
                 raise OFDeactivatedError(f"refused: {method} {_short_path(url)} (Creator deactivated)")
         # DC proxies sporadically 403 on CONNECT then work again; retries reuse the SAME self.http session (sticky IP, no rotation).
         policy = INTERACTIVE_RETRY if method == "GET" and INTERACTIVE_READ.get() else FULL_RETRY
@@ -811,7 +811,7 @@ class _Transport:
 
     def request_json(self, method: str, path_or_url: str, **kw) -> Any:
         r = self.request(method, path_or_url, **kw)
-        if not r.ok:
+        if not r.ok or (method.upper() != "GET" and 300 <= r.status_code < 400):
             err = OFAPIError(f"{r.status_code} for {r.url}\n{r.text[:500]}", response=r)
             err.blocked_words = _learn_refusal(self.account_id, path_or_url, kw.get("json_body"), r)
             raise err

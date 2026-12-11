@@ -625,7 +625,9 @@ def _writers_node(mode: str) -> dict:
                           ["per-model timeouts (s)", cfg["writer_timeouts"] or "none"],
                           ["retries per Writer (429 / 5xx / timeout)", cfg["writer_retries"]],
                           ["Turn bound (s)", config.turn_bound_s(cfg)]], f"{_CFG}:turn_bound_s"),
-        _list("Code floor rejects", ["offer_ref", "bracket", "framework", "chevron", "cjk", "no_letters"],
+        _list("Code floor rejects", ["offer_ref", "bracket", "framework", "chevron", "cjk", "no_letters",
+                                     f"ai_self (pattern, or Jev {writers.SPEAKS_AS_AI} on a reply nothing else "
+                                     "rejected)"],
               f"{_FW}:floor"),
     ]
     shown = rendered(mode)

@@ -8,7 +8,7 @@ import { LockKeyhole } from "lucide-react";
 import { useGrantedPages } from "@/components/shell/useGrantedPages";
 import { useIsChatterOnly } from "@/components/shell/useIsChatterOnly";
 import { useAppliedSettings } from "@/lib/appliedSettings";
-import { deniedPage } from "@/lib/nav";
+import { deniedPage } from "@/lib/navData";
 
 export function DeniedPagePanel({ noPages = false }: { noPages?: boolean }) {
   return (

@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { runIdentityResets } from "@/lib/identityReset";
 import {
-  DEFAULT_NOTIF_SETTINGS, appendNotifHistory, markNotifHistoryResponded, platformOn, readNotifHistory, readNotifResponded,
+  DEFAULT_NOTIF_SETTINGS, appendNotifHistory, clearNotifHistory, markNotifHistoryResponded, platformOn, readNotifHistory, readNotifResponded,
   readNotifSettings, respondedAfter, writeNotifSettings,
 } from "./notifSettings";
 
@@ -11,7 +12,7 @@ const OLD_SAVE = {
   toast: { ...DEFAULT_NOTIF_SETTINGS.toast, message: false, subscribed: false, tip: false, commented: true },
 };
 
-afterEach(() => window.localStorage.clear());
+afterEach(() => { window.localStorage.clear(); clearNotifHistory(); });
 
 const SALES_ONLY = { message: false, purchases: true, tip: true, subscribed: false };
 
@@ -104,6 +105,55 @@ describe("markNotifHistoryResponded", () => {
     expect(respondedAfter(map, "a1", 7, T + 1)).toBeUndefined();
     expect(respondedAfter(map, "a1", 8, T - 1)).toBeUndefined();
     expect(respondedAfter(map, "a1", undefined, T - 1)).toBeUndefined();
+  });
+});
+
+describe("notif history memory store", () => {
+  const append = (aid: string, i: number) => appendNotifHistory({
+    id: `n${i}`, accountId: aid, type: "message", typeKey: "message", user: { id: i }, text: "x",
+    createdAt: new Date(Date.now() - 60_000 + i).toISOString(),
+  });
+
+  it("appends and marks responded with zero localStorage reads or writes", () => {
+    const sets = vi.spyOn(Storage.prototype, "setItem");
+    const gets = vi.spyOn(Storage.prototype, "getItem");
+    try {
+      for (let i = 0; i < 100; i++) append("a1", i);
+      for (let i = 0; i < 100; i++) markNotifHistoryResponded("a1", i, "Kim");
+      readNotifHistory();
+      readNotifResponded();
+      expect(sets).not.toHaveBeenCalled();
+      expect(gets).not.toHaveBeenCalled();
+    } finally {
+      sets.mockRestore();
+      gets.mockRestore();
+    }
+  });
+
+  it("caps each account at 100 newest rows, keeps order, leaves other accounts alone", () => {
+    for (let i = 0; i < 250; i++) append("a1", i);
+    append("a2", 0);
+    const h = readNotifHistory();
+    expect(h.a1).toHaveLength(100);
+    expect(h.a1[0].id).toBe("n249");
+    expect(h.a1[99].id).toBe("n150");
+    expect(h.a2.map((n) => n.id)).toEqual(["n0"]);
+  });
+
+  it("drops rows older than 7 days and inserts late arrivals in time order", () => {
+    appendNotifHistory({ id: "old", accountId: "a1", type: "tip", typeKey: "tip", user: {}, text: "x", createdAt: new Date(Date.now() - 8 * 86_400_000).toISOString() });
+    append("a1", 5);
+    append("a1", 1);
+    append("a1", 9);
+    expect(readNotifHistory().a1.map((n) => n.id)).toEqual(["n9", "n5", "n1"]);
+  });
+
+  it("identity reset clears history and responded marks", () => {
+    append("a1", 1);
+    markNotifHistoryResponded("a1", 1, "Kim");
+    runIdentityResets();
+    expect(readNotifHistory()).toEqual({});
+    expect(readNotifResponded()).toEqual({});
   });
 });
 

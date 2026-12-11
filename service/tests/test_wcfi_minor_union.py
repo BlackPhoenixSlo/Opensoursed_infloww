@@ -193,6 +193,15 @@ def case_nothing_due_without_his_words():
     assert wcfi_signals.minor_due(_new(), _first("im a junior"), now=NOW)
 
 
+def case_photo_description_alone_is_not_his_words():
+    c = _first("[he sent: a 16 year old boy in a school uniform]")
+    c.said = {11: ""}
+    assert not wcfi_signals.minor_due(_new(), c, now=NOW)
+    with patch.object(wcfi_signals.log, "info") as info:
+        wcfi_signals._diff("x", c, None, 0, "timeout", (UNDER18,))
+    assert info.call_args.args[6] is False, info.call_args
+
+
 def _priced(fid: int, text: str = "too much") -> wc._Candidate:
     c = _first(text, fid)
     c.messages, c.msg_ids = [("in", "hey"), ("out", "a lil gift 😘"), ("in", text)], [1, 2, 11]

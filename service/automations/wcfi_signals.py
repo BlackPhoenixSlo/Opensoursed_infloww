@@ -145,7 +145,7 @@ def minor_due(f, c, *, now: datetime, blocked: bool = False) -> bool:
         return False
     if (f.automation_paused_until and f.automation_paused_until > now) or should_skip_muted_creator(f):
         return False
-    return any(is_substantive_msg(t) for _, t in _turn_rows(c))
+    return any(is_substantive_msg(t) for _, t in _turn_rows(c, True))
 
 
 def _due_set(ppv: str | None, minor: bool, talk: bool) -> tuple[str, ...]:
@@ -248,14 +248,6 @@ def _signal(ppv: str | None, talk: bool, probs: dict, why: str, price_why: str |
     if PRICE in probs:
         return Signal(_pushback(probs), probs, None, *said)
     return Signal(False, {}, price_why or why, *said)
-
-
-async def _jev_key(account_id: str) -> bool:
-    from tenant_keys import typesafe_key_for
-    try:
-        return bool(await typesafe_key_for(account_id))
-    except Exception:
-        return False
 
 
 def _as_asked(c, f, handoff_ids):
@@ -401,7 +393,7 @@ async def _state(account_id: str, c, ppv: str | None, rows: list[tuple[str, str]
 
 
 def _diff(account_id: str, c, probs: dict | None, ms: int, fallback: str | None, qs=(PRICE,)) -> None:
-    regex = pic_rating.under_18("\n".join(t for _, t in _turn_rows(c)))
+    regex = pic_rating.under_18("\n".join(t for _, t in _turn_rows(c, True)))
     jev = _minor(probs) if UNDER18 in qs and UNDER18 in (probs or {}) else None
     if fallback is None and (UNDER18 not in qs or jev == regex):
         return
@@ -413,7 +405,7 @@ def _diff(account_id: str, c, probs: dict | None, ms: int, fallback: str | None,
 
 async def ask_unsaved(account_id: str, c, f, settings, *, keys: bool, now: datetime, paid: bool) -> Signal:
     sig = await _unsaved_signal(account_id, c, f, settings, keys=keys, now=now, paid=paid)
-    return _dark(sig, "off" if not enabled() else None if keys or await _jev_key(account_id) else "no_key")
+    return _dark(sig, "off" if not enabled() else None if keys or await _jev.has_key(account_id) else "no_key")
 
 
 async def _unsaved_signal(account_id: str, c, f, settings, *, keys: bool, now: datetime, paid: bool) -> Signal:
@@ -425,7 +417,7 @@ async def _unsaved_signal(account_id: str, c, f, settings, *, keys: bool, now: d
         _log_off()
         return _signal(ppv, talk, {}, "off")
     qs = tuple(q for q in _due_set(ppv, minor, talk) if q != PRICE or keys)
-    if not qs or not (keys or await _jev_key(account_id)):
+    if not qs or not (keys or await _jev.has_key(account_id)):
         return _signal(ppv, talk, {}, "no_key")
     turn = wcfi_bot.his_turn(c)
     thread = [{"from": "her" if d == "out" else "fan", "text": t, "when": "minutes before"}
@@ -490,7 +482,7 @@ async def prepass(account_id: str, by_fan: dict, fans: dict, settings, *, keys: 
             have = {**_carried(saved, turn), **have}
         if not keys and set(TALK) & set(have):
             if jev_key is None:
-                jev_key = await _jev_key(account_id)
+                jev_key = await _jev.has_key(account_id)
             if not jev_key:
                 have = {q: p for q, p in have.items() if q not in TALK}
         need = tuple(q for q in _due_set(ppv, minor, talk) if q not in have)
@@ -501,7 +493,7 @@ async def prepass(account_id: str, by_fan: dict, fans: dict, settings, *, keys: 
             continue
         stats["due"] += 1
         if qs and not keys and jev_key is None:
-            jev_key = await _jev_key(account_id)
+            jev_key = await _jev.has_key(account_id)
         if not qs or not (keys or jev_key):
             _diff(account_id, v, None, 0, "no_key", need)
             continue
@@ -556,7 +548,7 @@ async def prepass(account_id: str, by_fan: dict, fans: dict, settings, *, keys: 
             _diff(account_id, w.v, saved["probs"], ms,
                   None if set(w.qs) <= set(saved["probs"]) else "error:BadAnswer", w.qs)
     if on and not keys and by_fan and jev_key is None:
-        jev_key = await _jev_key(account_id)
+        jev_key = await _jev.has_key(account_id)
     dark = "off" if not on else None if keys or jev_key else "no_key"
     for c in by_fan.values():
         if getattr(c, "signal", None) is not None:

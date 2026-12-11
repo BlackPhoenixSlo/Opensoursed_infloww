@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import proxy_health_decide as ph  # noqa: E402
 from proxy_health_decide import (  # noqa: E402
     DOWN_AFTER, FAILOVER_AFTER_RECHECKS, RECHECK_MAX_S, Announce, ArmRecheck, CallErr, CallOk, Confirm, ConfirmDue,
-    ConfirmResult, Failover, FailedOver, FlapBad, Gone, Recheck, RecheckDue, RecheckResult, RecheckWait, Unwatch, Wait, Watch,
+    ConfirmResult, Failover, FailedOver, FlapBad, Gone, IdleErr, Recheck, RecheckDue, RecheckResult, RecheckWait, Unwatch, Wait, Watch,
     decide)
 
 try:
@@ -44,7 +44,8 @@ DOWN = _st(errors=DOWN_AFTER, first_error_at=0.0, streak=1, down=True, rechecks_
     (_st(errors=DOWN_AFTER - 1, first_error_at=5.0), False, True),
     (_st(errors=DOWN_AFTER - 1, first_error_at=5.0), True, False),
     (_st(errors=DOWN_AFTER, first_error_at=5.0), False, True),
-    ({**DOWN, "errors": DOWN_AFTER + 4}, False, False),
+    ({**DOWN, "errors": DOWN_AFTER + 4}, False, True),
+    ({**DOWN, "errors": DOWN_AFTER + 4}, True, False),
     (None, False, False),
 ])
 def test_error_count_starts_one_watcher(before, watching, start):
@@ -178,7 +179,7 @@ def _drive(outcomes: list, base: float = 2.0, max_steps: int = 50):
         log += _announced(effects)
         if Failover() in effects:
             failover_at.append(n)
-            st, more, _ = decide(st, FailedOver(now=11.0, moved=("c1",)))
+            st, more, _ = decide(st, FailedOver(now=11.0, moved=(("c1", "t1"),)))
             log += _announced(more)
     return st, sleeps, log, failover_at
 
@@ -256,12 +257,15 @@ def test_back_at_the_bar_mid_recheck_keeps_the_watcher(before, step):
 
 def test_failed_over_only_stamps():
     before = {**DOWN, "rechecks_failed": FAILOVER_AFTER_RECHECKS, "failed_over": 2}
-    st, effects, nxt = decide(before, FailedOver(now=99.0, moved=("a", "b", "c")))
-    assert st == {**before, "failed_over_at": 99.0, "failed_over": 5}
+    st, effects, nxt = decide(before, FailedOver(now=99.0, moved=(("a", "x"), ("b", "y"), ("c", "x"))))
+    assert st == {**before, "failed_over_at": 99.0, "failed_over": 5, "last_failover": {"at": 99.0, "moved": [
+        {"account_id": "a", "to": "x"}, {"account_id": "b", "to": "y"}, {"account_id": "c", "to": "x"}]}}
     assert _kinds(effects) == [] and len(effects) == 1 and nxt is None, "a log line, nothing else"
+    assert effects[0].args == (3, ["a", "b", "c"]), effects
     st, effects, _ = decide(before, FailedOver(now=99.0, moved=()))
     assert st["failed_over"] == 2 and st["failed_over_at"] == 99.0 and st["down"], "nobody moved: stays bad"
-    assert decide(None, FailedOver(now=1.0, moved=("a",)))[0]["failed_over"] == 1
+    assert "last_failover" not in st
+    assert decide(None, FailedOver(now=1.0, moved=(("a", "x"),)))[0]["failed_over"] == 1
 
 
 _FLAP_DOWN = {**_st(), "down": True, "bad_reason": "flapping", "bad_since": 1.0, "rechecks_failed": FAILOVER_AFTER_RECHECKS - 1, "rechecking": True}
@@ -557,13 +561,14 @@ STATES = {
 EVENTS = {
     "call_ok": CallOk(now=110.0, flapping=False), "call_err": CallErr(now=110.0, error="boom", watching=False),
     "call_err_watching": CallErr(now=110.0, error="boom", watching=True),
+    "idle_err": IdleErr(now=110.0, error="boom"),
     "confirm_due": ConfirmDue(now=110.0, gap=30.0),
     "confirm_ok": ConfirmResult(now=110.0, ok=True, streak=1),
     "confirm_bad": ConfirmResult(now=110.0, ok=False, streak=1),
     "recheck_wait": RecheckWait(now=110.0, base=10.0), "recheck_due": RecheckDue(),
     "recheck_ok": RecheckResult(now=110.0, ok=True, flapping=False),
     "recheck_bad": RecheckResult(now=110.0, ok=False, flapping=False),
-    "gone": Gone(), "failed_over": FailedOver(now=110.0, moved=("a",)),
+    "gone": Gone(), "failed_over": FailedOver(now=110.0, moved=(("a", "x"),)),
     "flap_bad": FlapBad(now=110.0, watching=False, pct=40.0, calls=30),
     "flap_bad_watching": FlapBad(now=110.0, watching=True, pct=40.0, calls=30),
 }
@@ -584,17 +589,23 @@ CONFIRMED_BAD = {"down": True, "bad_reason": "down", "bad_since": 110.0, "rechec
 RECHECK_IN_FLIGHT = {"rechecking": True, "next_recheck_at": None}
 RECHECK_FAILED_1 = {"rechecking": False, "rechecks_failed": 1}
 RECHECK_FAILED_PAST_DUE = {"rechecking": False, "rechecks_failed": FAILOVER_AFTER_RECHECKS + 1}
-FAILED_OVER_ONE = {"failed_over_at": 110.0, "failed_over": 1}
+FAILED_OVER_ONE = {"failed_over_at": 110.0, "failed_over": 1,
+                   "last_failover": {"at": 110.0, "moved": [{"account_id": "a", "to": "x"}]}}
 FLAPPED = {"down": True, "bad_reason": "flapping", "bad_since": 110.0, "rechecks_failed": 0, "stall_trip": False}
 _FLAP_ROWS = [(s, "flap_bad", ["Log", "Announce(True)", "Watch"], None, FLAPPED)
               for s in ("none", "healthy", "suspect", "threshold")] + \
              [(s, "flap_bad_watching", ["Log", "Announce(True)"], None, FLAPPED)
               for s in ("none", "healthy", "suspect", "threshold")] + \
-             [(s, e, [], None, {}) for s in ("down", "rechecking", "due", "failed_over")
-              for e in ("flap_bad", "flap_bad_watching")]
+             [(s, "flap_bad", ["Watch"], None, {}) for s in ("down", "rechecking", "due", "failed_over")] + \
+             [(s, "flap_bad_watching", [], None, {}) for s in ("down", "rechecking", "due", "failed_over")]
 _FLAP_ROWS = [r for r in _FLAP_ROWS if r[0] != "threshold"] + [
-    ("threshold", "flap_bad", [], None, {}), ("threshold", "flap_bad_watching", [], None, {})]
+    ("threshold", "flap_bad", ["Watch"], None, {}), ("threshold", "flap_bad_watching", [], None, {})]
 RECOVERED = {**ph._UP, "recovered_at": 110.0}
+IDLE_BAD = {"down": True, "bad_reason": "down", "bad_since": 110.0, "rechecks_failed": 0}
+_IDLE_ROWS = [("none", "idle_err", [], None, FIRST_ERR), ("healthy", "idle_err", [], None, FIRST_ERR),
+              ("suspect", "idle_err", ["Log", "Announce(True)"], None, {"errors": DOWN_AFTER, **LAST_ERR, **IDLE_BAD}),
+              ("threshold", "idle_err", ["Log", "Announce(True)"], None, {**MORE_ERR, **IDLE_BAD})] + \
+             [(s, "idle_err", [], None, MORE_ERR) for s in ("down", "rechecking", "due", "failed_over")]
 MATRIX = [
     ("none", "call_ok", [], None, ph._UP),
     ("none", "call_err", [], None, FIRST_ERR),
@@ -645,7 +656,7 @@ MATRIX = [
     ("threshold", "gone", ["Log", "Unwatch"], None, None),
     ("threshold", "failed_over", ["Log"], None, FAILED_OVER_ONE),
     ("down", "call_ok", ["Log", "Announce(False)"], None, RECOVERED),
-    ("down", "call_err", [], None, MORE_ERR),
+    ("down", "call_err", ["Watch"], None, MORE_ERR),
     ("down", "call_err_watching", [], None, MORE_ERR),
     ("down", "confirm_due", [], ArmRecheck(), {}),
     ("down", "confirm_ok", ["Log"], ArmRecheck(), CONFIRM_RESET),
@@ -657,7 +668,7 @@ MATRIX = [
     ("down", "gone", ["Log", "Unwatch"], None, None),
     ("down", "failed_over", ["Log"], None, FAILED_OVER_ONE),
     ("rechecking", "call_ok", ["Log", "Announce(False)"], None, RECOVERED),
-    ("rechecking", "call_err", [], None, MORE_ERR),
+    ("rechecking", "call_err", ["Watch"], None, MORE_ERR),
     ("rechecking", "call_err_watching", [], None, MORE_ERR),
     ("rechecking", "confirm_due", [], ArmRecheck(), {}),
     ("rechecking", "confirm_ok", ["Log"], ArmRecheck(), CONFIRM_RESET),
@@ -670,7 +681,7 @@ MATRIX = [
     ("rechecking", "gone", ["Log", "Unwatch"], None, None),
     ("rechecking", "failed_over", ["Log"], None, FAILED_OVER_ONE),
     ("due", "call_ok", ["Log", "Announce(False)"], None, RECOVERED),
-    ("due", "call_err", [], None, MORE_ERR),
+    ("due", "call_err", ["Watch"], None, MORE_ERR),
     ("due", "call_err_watching", [], None, MORE_ERR),
     ("due", "confirm_due", [], ArmRecheck(), {}),
     ("due", "confirm_ok", ["Log"], ArmRecheck(), CONFIRM_RESET),
@@ -682,7 +693,7 @@ MATRIX = [
     ("due", "gone", ["Log", "Unwatch"], None, None),
     ("due", "failed_over", ["Log"], None, FAILED_OVER_ONE),
     ("failed_over", "call_ok", ["Log", "Announce(False)"], None, RECOVERED),
-    ("failed_over", "call_err", [], None, MORE_ERR),
+    ("failed_over", "call_err", ["Watch"], None, MORE_ERR),
     ("failed_over", "call_err_watching", [], None, MORE_ERR),
     ("failed_over", "confirm_due", [], ArmRecheck(), {}),
     ("failed_over", "confirm_ok", ["Log"], ArmRecheck(), CONFIRM_RESET),
@@ -692,8 +703,9 @@ MATRIX = [
     ("failed_over", "recheck_ok", ["Log", "Announce(False)", "Unwatch"], None, RECOVERED),
     ("failed_over", "recheck_bad", ["Failover"], ArmRecheck(), RECHECK_FAILED_PAST_DUE),
     ("failed_over", "gone", ["Log", "Unwatch"], None, None),
-    ("failed_over", "failed_over", ["Log"], None, {"failed_over_at": 110.0, "failed_over": 3}),
+    ("failed_over", "failed_over", ["Log"], None, {**FAILED_OVER_ONE, "failed_over": 3}),
     *_FLAP_ROWS,
+    *_IDLE_ROWS,
 ]
 
 

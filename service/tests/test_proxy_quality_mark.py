@@ -220,10 +220,25 @@ def case_an_entry_removed_mid_pass_logs_no_mark():
     assert not any(a in ln for ln in lines if ln.startswith("proxy quality:")), lines
 
 
-def case_pass_probes_bound_marked_and_least_recent_idle_never_down_or_custom():
+def case_a_custom_entry_edited_mid_pass_keeps_no_mark_from_the_old_endpoint():
+    _pool()
+    moved = _custom("moved", "agency-a", "9")
+    handed = _custom("handed", "agency-a")
+
+    def edit(p, _deadline):
+        if p["label"] == moved:
+            proxies.upsert({**proxies.get_by_label(moved), "host": "203.0.113.99"})
+        if p["label"] == handed:
+            proxies.upsert({**proxies.get_by_label(handed), "user_id": "agency-b"})
+    with _Watch(), _Speed({moved: [err("ProxyError")], handed: [err("ProxyError")]}, before=edit), \
+            _Lines() as lines:
+        _pass()
+    assert proxies.quality_marks() == {}, proxies.quality_marks()
+    assert not any(ln.startswith("proxy quality:") for ln in lines), lines
+
+
+def case_pass_probes_bound_marked_and_least_recent_idle_never_down():
     labels = _pool(22)
-    proxies.upsert({"label": "own", "scheme": "http", "host": "203.0.113.5", "port": 8000})
-    proxies.assign_account("own", "9")
     proxies.set_quality_marks({labels[21]: "dead"})
     _bad(labels[2])
     _bad(labels[7])
@@ -238,19 +253,95 @@ def case_pass_probes_bound_marked_and_least_recent_idle_never_down_or_custom():
     assert second == bound | {labels[21]} | {labels[i] for i in [19, 20, 6] + list(range(8, 17))}, sorted(second)
 
 
-def case_custom_proxies_are_never_probed_or_marked():
-    a, b, c = _pool()
-    proxies.upsert({"label": "own", "scheme": "http", "host": "203.0.113.5", "port": 8000})
-    proxies.assign_account("own", "9")
-    _seed("own", quality="slow")
-    before = _file()["own"]
-    with _Watch(), _Speed(default=err("ProxyError")) as sp:
+def _custom(label, owner, *aids, **extra):
+    n = sum(1 for p in proxies.load()["proxies"] if not proxies.is_pool(p))
+    proxies.upsert({"label": label, "scheme": "http", "host": f"203.0.113.{5 + n}", "port": 8000,
+                    "user_id": owner, **extra})
+    for aid in aids:
+        proxies.assign_account(label, aid)
+    return label
+
+
+def case_custom_proxies_are_probed_and_marked_and_cleared():
+    _pool()
+    own = _custom("own", "agency-a", "9")
+    spare = _custom("spare", "agency-a")
+    gone = _custom("gone", "agency-b")
+    legacy = _custom("legacy", None, assigned_session="s.json")
+    _bad(gone)
+    with _Watch(), _Speed({own: [err("ProxyError"), CLEAN], spare: [{"small_ms": 2000}] * 2}) as sp:
         _pass()
-        _seed("own", quality="dead")
+        assert proxies.quality_marks() == {own: "dead", spare: "slow"}, proxies.quality_marks()
+        assert _file()[own]["quality"] == "dead" and _file()[spare]["quality"] == "slow"
         _pass()
-    assert "own" not in sp.probed
-    assert _file()["own"] == {**before, "quality": "dead"}
-    assert "own" not in proxies.quality_marks()
+    assert {own, spare} <= set(sp.probed) and gone not in sp.probed and legacy not in sp.probed, sp.probed
+    assert proxies.quality_marks() == {spare: "slow"} and "quality" not in _file()[own]
+    assert spare in proxy_health.avoid_labels()
+
+
+def case_custom_probe_requests_the_small_url_only():
+    import speed_probe
+    _pool()
+    own = _custom("own", "agency-a", "9")
+    urls, real = [], speed_probe.curl_get
+
+    def fake(_s, url, _routes, _timeout):
+        urls.append(url)
+        return 120.0, 100, "198.51.100.7"
+    speed_probe.curl_get = fake
+    try:
+        r = proxy_quality._speed_one(proxies.get_by_label(own), _clock() + 1e9)
+        assert urls and set(urls) == {speed_probe.SMALL_URL}, urls
+        assert speed_probe.quality(r) == "clean" and "mbit" not in r and r["small_only"] is True, r
+        urls.clear()
+        proxy_quality._speed_one(proxies.pool_entries()[0], _clock() + 1e9)
+        assert speed_probe.BIG_URL in urls, urls
+    finally:
+        speed_probe.curl_get = real
+    assert speed_probe.quality({"small_ms": 2000, "bytes": 200}) == "slow"
+
+
+def case_custom_jobs_follow_pool_jobs_least_recently_probed_first():
+    pool = _pool(4)
+    cs = [_custom(f"c{i}", "agency-a" if i % 2 else "agency-b", *([str(20 + i)] if i < 4 else [])) for i in range(6)]
+    proxies.set_quality_marks({cs[5]: "slow"})
+    for i, lb in enumerate(cs):
+        proxy_quality._speed[lb] = {"streak": 0, "at": float(10 - i)}
+    del proxy_quality._speed[cs[2]]["at"]
+    jobs = [p["label"] for p in proxy_quality._speed_jobs(proxies.load(), proxies.quality_marks())]
+    assert jobs[-6:] == [cs[2], cs[5], cs[4], cs[3], cs[1], cs[0]], jobs
+    assert set(jobs[:-6]) == set(pool), jobs
+
+
+def case_slow_or_rotating_custom_twice_is_marked_and_nobody_moves():
+    _pool(8)
+    own = _custom("own", "agency-a", "9")
+    rot = _custom("rot", "agency-a", "10")
+    _custom("spare", "agency-a")
+    ea, eb, ec = ("4:" + ch * 16 for ch in "abc")
+    slow_small = {"small_ms": 2000, "bytes": 200}
+    with _Watch(), _Speed({own: [slow_small] * 3, rot: [exit_at(ea), exit_at(eb), exit_at(ec)]}), _Lines() as lines:
+        for _ in range(3):
+            out = _pass()
+    assert _on(own) == ["9"] and _on(rot) == ["10"] and out["moved"] == 0, out
+    assert proxies.quality_marks() == {own: "slow", rot: "rotating"}, proxies.quality_marks()
+    assert not any("quality move" in ln for ln in lines), lines
+    assert f"proxy quality: {own} marked slow (2000ms)" in lines, lines
+
+
+def case_shared_failure_guard_is_per_group():
+    labels = _pool(5)
+    a = [_custom(f"a{i}", "agency-a") for i in range(2)]
+    b = [_custom(f"b{i}", "agency-b") for i in range(4)]
+    script = {lb: [err("ConnectionError")] for lb in labels[:3] + a}
+    with _Watch():
+        with _Speed(script), _Lines() as lines:
+            _pass()
+        assert proxies.quality_marks() == {x: "dead" for x in a}, proxies.quality_marks()
+        assert any(ln.endswith(" shared_failure=1") for ln in lines), lines
+        with _Speed({lb: [err("ConnectionError")] for lb in b + labels[:1]}):
+            _pass()
+    assert proxies.quality_marks() == {labels[0]: "dead"}, proxies.quality_marks()
 
 
 def case_one_registry_save_per_pass_with_changes_and_none_without_and_no_reconnects():

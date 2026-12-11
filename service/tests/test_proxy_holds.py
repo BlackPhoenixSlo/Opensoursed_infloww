@@ -314,6 +314,33 @@ def case_a_custom_entry_held_on_another_relay_matches_the_pool_entry_here():
     assert (p["label"], w.probed) == (c, [c]), (p["label"], w.probed)
 
 
+def case_foreign_labels_include_a_custom_proxy_and_custom_failover_skips_it():
+    _pool()
+    for label, host in (("a-dead", "203.0.113.30"), ("a-held", "203.0.113.31"), ("a-free", "203.0.113.32")):
+        proxies.upsert({"label": label, "scheme": "http", "host": host, "port": 8080, "user_id": "agency-a"})
+    proxies.assign_account("a-dead", "11")
+    _bad("a-dead", due=True)
+    with _Holds() as h:
+        h.hold(_key("http://@203.0.113.31:8080"))
+        assert "a-held" in proxy_holds.foreign_labels(), proxy_holds.foreign_labels()
+        with _Watch() as w:
+            assert proxy_health._failover("a-dead") == ["11"] and _on("a-free") == ["11"]
+        assert "a-held" not in w.probed and _on("a-held") == [], w.probed
+
+
+def case_custom_failover_never_retries_onto_a_custom_proxy_another_cell_holds():
+    _pool()
+    for label, host in (("a-dead", "203.0.113.30"), ("a-held", "203.0.113.31"), ("a-free", "203.0.113.32")):
+        proxies.upsert({"label": label, "scheme": "http", "host": host, "port": 8080, "user_id": "agency-a"})
+    proxies.assign_account("a-dead", "11")
+    _bad("a-dead", due=True)
+    with _Holds() as h:
+        h.hold(_key("http://@203.0.113.31:8080"))
+        with _Watch(dead={"a-free"}) as w:
+            assert proxy_health._failover("a-dead") == [] and _on("a-dead") == ["11"], _on("a-held")
+        assert "a-held" not in w.probed and _on("a-held") == [], w.probed
+
+
 def _failover_pool():
     a, b, c = _pool()
     for aid in ("2", "5"):

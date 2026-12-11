@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  appendMsg, dropMsg, dropTombstoned, evictMessage, failMsg, insertByCreatedAt, insertMsg, previewAfterDelete, reconcileMsg, tombstoneMessage, trimThread,
+  appendMsg, dropMsg, dropTombstoned, evictMessage, failMsg, insertByCreatedAt, insertMsg, insertOutboundEcho, previewAfterDelete, reconcileMsg, tombstoneMessage, trimThread,
 } from "@/lib/threadCache";
 import type { OFMessage } from "@/lib/relay";
 
@@ -44,6 +44,68 @@ describe("reconcileMsg", () => {
     expect(out).toHaveLength(1);
     expect(out[0]).toMatchObject({ id: 9, _tempId: -5 });
     expect(out[0].media[0].files).toEqual(media[0].files);
+  });
+});
+
+describe("outbound SSE echo before the POST reply", () => {
+  const quote = { id: 3, text: "fan line" };
+  const reply = { replyToMessageId: 3, replyToMessage: quote };
+  const pending = () => opt(-5, { text: "hey you", price: 0, mediaCount: 0, ...reply });
+  const echo = (extra: Partial<OFMessage> = {}) => msg(9, { text: "<p>hey you</p>", price: 0, mediaCount: 0, ...extra });
+
+  it("echo takes over the pending row: 1 bubble, quote kept, then reconcile stays 1 with quote", () => {
+    const afterEcho = insertOutboundEcho([msg(1), pending()], echo());
+    expect(idsOf(afterEcho)).toEqual([1, 9]);
+    expect(afterEcho[1]).toMatchObject({ _tempId: -5, _pending: false, ...reply });
+    const done = reconcileMsg(afterEcho, -5, msg(9, { text: "<p>hey you</p>" }));
+    expect(idsOf(done)).toEqual([1, 9]);
+    expect(done[1]).toMatchObject({ _tempId: -5, _pending: false, ...reply });
+  });
+  it("keeps the local media previews while the echo has none", () => {
+    const media = [{ id: 7, files: { thumb: { url: "blob:t" } } }] as unknown as OFMessage["media"];
+    const out = insertOutboundEcho([opt(-5, { text: "x", media, mediaCount: 1 })], echo({ text: "x", mediaCount: 1 }));
+    expect(out).toHaveLength(1);
+    expect(out[0].media).toEqual(media);
+  });
+  it("matches the oldest of two identical pending rows", () => {
+    const out = insertOutboundEcho([opt(-5, { text: "a" }), opt(-6, { text: "a" })], echo({ text: "a" }));
+    expect(idsOf(out)).toEqual([9, -6]);
+  });
+  it.each([
+    ["different text", echo({ text: "other" })],
+    ["different price", echo({ price: 10 })],
+    ["different mediaCount", echo({ mediaCount: 2 })],
+  ] as const)("%s: no merge, 2 bubbles", (_n, e) => {
+    const out = insertOutboundEcho([pending()], e);
+    expect(out).toHaveLength(2);
+    expect(out.find((m) => m._tempId === -5)).toMatchObject({ id: -5, _pending: true });
+  });
+  it("failed row never absorbs the echo", () => {
+    const failed = failMsg([pending()], -5);
+    expect(insertOutboundEcho(failed, echo())).toHaveLength(2);
+  });
+  it("echo id already there → same ref", () => {
+    const prev = [msg(9)];
+    expect(insertOutboundEcho(prev, echo())).toBe(prev);
+  });
+  it("echoed row survives a later fail or drop (it was delivered)", () => {
+    const afterEcho = insertOutboundEcho([pending()], echo());
+    expect(failMsg(afterEcho, -5)[0]).toBe(afterEcho[0]);
+    expect(idsOf(dropMsg(afterEcho, -5))).toEqual([9]);
+  });
+  it("reconcile against an existing real row without a quote keeps the reply quote", () => {
+    const out = reconcileMsg([msg(9), pending()], -5, msg(9));
+    expect(out).toHaveLength(1);
+    expect(out[0]).toMatchObject({ id: 9, ...reply });
+  });
+  it("reconcile prefers the server's quote", () => {
+    const serverQuote = { id: 3, text: "fan line (server)" };
+    const out = reconcileMsg([msg(9), pending()], -5, msg(9, { replyToMessageId: 3, replyToMessage: serverQuote }));
+    expect(out[0].replyToMessage).toEqual(serverQuote);
+  });
+  it("direct reconcile keeps the optimistic quote when the server omits it", () => {
+    const out = reconcileMsg([pending()], -5, msg(9));
+    expect(out[0]).toMatchObject({ id: 9, ...reply });
   });
 });
 

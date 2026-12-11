@@ -183,7 +183,9 @@ const keptRow = (row: StoredRow, error: StoredRow["error"]): AnyRow => (KEPT.has
 const keepsRequest = (r: AnyRow): boolean => !DONE[r.status] || KEPT.has(r.status);
 const stuck = new Set<string>();
 const endRow = (row: AnyRow): Promise<void> =>
-  outboxStore.put(row).catch(() => outboxStore.delete(row.opId)).catch(() => { stuck.add(row.opId); });
+  outboxStore.put(row)
+    .catch(() => ("error" in row && row.error ? outboxStore.put({ ...row, error: undefined }) : Promise.reject()))
+    .catch(() => outboxStore.delete(row.opId)).catch(() => { stuck.add(row.opId); });
 const lostAck = (r: AnyRow): boolean => hasRequest(r) && r.status === "not-sent" && r.cell === undefined && !!r.error &&
   sendTransportOutcome(new RelayError(r.error.status, r.error.body)) === "uncertain";
 

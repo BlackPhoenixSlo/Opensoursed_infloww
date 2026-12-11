@@ -8,7 +8,7 @@ const { osNotifySpy, push } = vi.hoisted(() => ({ osNotifySpy: vi.fn(async () =>
 vi.mock("@/lib/osNotify", () => ({ osNotify: osNotifySpy }));
 vi.mock("@/lib/webPush", () => ({ isPushLive: () => push.live }));
 
-import { DEFAULT_NOTIF_SETTINGS, readNotifHistory, type NotifSettings } from "@/lib/notifSettings";
+import { DEFAULT_NOTIF_SETTINGS, clearNotifHistory, readNotifHistory, type NotifSettings } from "@/lib/notifSettings";
 import { ofUserNameKey } from "@/hooks/useOFUser";
 import { notificationHref } from "@/lib/notificationLink";
 import type { ChatTarget } from "@/hooks/useInboxRealtime";
@@ -187,7 +187,7 @@ describe("deliverDecision", () => {
 });
 
 describe("mirrorNotification + pingNotification: history always, pings gated", () => {
-  beforeEach(() => { vi.useFakeTimers(); window.localStorage.clear(); });
+  beforeEach(() => { vi.useFakeTimers(); window.localStorage.clear(); clearNotifHistory(); });
   afterEach(() => {
     act(() => { vi.runAllTimers(); });
     vi.useRealTimers();
@@ -503,7 +503,7 @@ describe("pushArrival / deliverPushNotice: a push the service worker left to thi
   });
 
   describe("delivered through the lanes' dedupe", () => {
-    beforeEach(() => { vi.useFakeTimers(); window.localStorage.clear(); });
+    beforeEach(() => { vi.useFakeTimers(); window.localStorage.clear(); clearNotifHistory(); });
     afterEach(() => { act(() => { vi.runAllTimers(); }); vi.useRealTimers(); });
     const inScope = (aid: string) => (aid === "pn" ? { ...DEFAULT_NOTIF_SETTINGS, enabled: true } : null);
     it("a notice the lane already delivered is taken (acked) but dropped; a new one toasts once", () => {

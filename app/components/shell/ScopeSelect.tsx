@@ -3,7 +3,7 @@
 
 import { CreatorPlatformBadge, useCreatorPlatformName } from "@/components/shell/PlatformSwitcher";
 import { useScope } from "@/contexts/ScopeContext";
-import { IfSelect, type IfOption } from "@/components/ui/infloww";
+import { IfSelect, type IfOption } from "@/components/ui/ifSelect";
 import type { AccountMeta } from "@/lib/relay";
 import { cn } from "@/lib/utils";
 

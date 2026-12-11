@@ -7,7 +7,7 @@ import { useEffect, useState } from "react";
 
 import { cellMode } from "@/lib/cellFlag";
 import { PROXY_TARGET_REQUIRED, cellRowKey, proxyTarget, readProxies, type CellAccount, type CellProxy } from "./proxyApi";
-import { relay, type ProxyMeta } from "@/lib/relay";
+import { relay, type ProxyHealth, type ProxyMeta, type ProxyPool } from "@/lib/relay";
 import { EXTRA_LABEL } from "@/lib/openinflowwwwExtras";
 import { EmptyState, IfButton, IfModal, InflowwPageHeader } from "@/components/ui/infloww";
 import AddProxyModal, {
@@ -18,6 +18,7 @@ import CreatorEgressTable, {
 } from "@/components/setup/CreatorEgressTable";
 import { SkeletonRows } from "@/components/ui/Skeleton";
 import CellDownNote from "@/components/cells/CellDownNote";
+import PoolTable, { msText } from "@/components/setup/PoolTable";
 
 interface ProxiesResp {
   proxies: Array<
@@ -27,6 +28,7 @@ interface ProxiesResp {
     }
   >;
   accounts: CellAccount[];
+  pool?: ProxyPool;
 }
 
 const PAGE_SIZES = [10, 20, 50, 100] as const;
@@ -175,6 +177,8 @@ export default function ProxiesTable() {
               <th className={proxyTh()}>Port</th>
               <th className={proxyTh()}>Type</th>
               <th className={proxyTh()}>Creator</th>
+              <th className={proxyTh()}>Speed</th>
+              <th className={proxyTh()}>Quality</th>
               <th className={proxyTh()}>Proxy status</th>
               <th className={proxyTh(true)}>Actions</th>
             </tr>
@@ -205,12 +209,12 @@ export default function ProxiesTable() {
               );
             })}
             {proxiesQ.error && !refused && (
-              <tr><td colSpan={7} className="p-4 text-err">{(proxiesQ.error as Error).message}</td></tr>
+              <tr><td colSpan={9} className="p-4 text-err">{(proxiesQ.error as Error).message}</td></tr>
             )}
-            {proxiesQ.isLoading && <SkeletonRows cols={7} rows={4} />}
+            {proxiesQ.isLoading && <SkeletonRows cols={9} rows={4} />}
             {(proxiesQ.data || refused) && !proxiesQ.isLoading && proxies.length === 0 && (
               <tr>
-                <td colSpan={7} className="p-4">
+                <td colSpan={9} className="p-4">
                   <EmptyState size="sm" textClassName={EMPTY_TEXT} />
                 </td>
               </tr>
@@ -228,8 +232,11 @@ export default function ProxiesTable() {
         )}
       </div>
 
+      <PoolTable pool={proxiesQ.data?.pool} />
+
       <CreatorEgressTable
         proxies={proxies}
+        pool={proxiesQ.data?.pool}
         accounts={proxiesQ.data?.accounts ?? []}
         loading={proxiesQ.isLoading}
         unavailable={!!proxiesQ.error}
@@ -386,6 +393,18 @@ export function proxyStatus(proxy: ProxyMeta, test?: TestResult): { on: boolean;
     : { on: false, detail: "unverified — run Test" + refusing };
 }
 
+export function failoverText(h?: ProxyHealth): string {
+  const lf = h?.last_failover;
+  if (!lf?.moved.length) return "";
+  const counts = new Map<string, number>();
+  for (const m of lf.moved) {
+    const to = m.to ?? "another proxy";
+    counts.set(to, (counts.get(to) ?? 0) + 1);
+  }
+  const moves = [...counts].map(([to, n]) => `${n} → ${to}`).join(", ");
+  return `failed over ${moves} at ${new Date(lf.at * 1000).toLocaleTimeString()}`;
+}
+
 function TypeCell({ scheme }: { scheme: string }) {
   if (scheme === "socks5") return <>socks</>;
   if (scheme === "https") return <span title={EXTRA_LABEL}>https</span>;
@@ -418,9 +437,15 @@ function ProxyRow({
   const unbound = accounts.filter((a) => !boundIds.has(a.id));
   const shared = bound.length > 1;
   const status = proxyStatus(proxy, testResult);
+  const failover = failoverText(proxy.health);
   return (
     <tr className={PROXY_TABLE.row}>
-      <td className="p-4">{proxy.label}</td>
+      <td className="p-4">
+        {proxy.label}
+        {proxy.user_id === null && (
+          <span className="ml-2 px-1.5 py-0.5 rounded-full text-[11px] border border-border bg-bg-elev-1">Shared</span>
+        )}
+      </td>
       <td className="p-4">{proxy.host}</td>
       <td className="p-4">{proxy.port}</td>
       <td className="p-4"><TypeCell scheme={proxy.scheme} /></td>
@@ -478,12 +503,17 @@ function ProxyRow({
           )}
         </div>
       </td>
+      <td className="p-4 whitespace-nowrap">{msText(proxy.health?.probe?.ttfb_ms)}</td>
+      <td className="p-4">{proxy.quality ?? "ok"}</td>
       <td className="p-4">
-        <div className="flex flex-col">
+        <div className="flex flex-col max-w-xs">
           <span className={status.on ? "text-accent" : "text-err"}>{status.on ? STATUS_ON : STATUS_OFF}</span>
           {status.detail && (
-            <span className="font-mono text-xs text-fg-dim" title={EXTRA_LABEL}>{status.detail}</span>
+            <span className="font-mono text-xs text-fg-dim [overflow-wrap:anywhere] line-clamp-3" title={`${EXTRA_LABEL}\n${status.detail}`}>
+              {status.detail}
+            </span>
           )}
+          {failover && <span className="text-xs text-fg-dim">{failover}</span>}
         </div>
       </td>
       <td className="p-4">

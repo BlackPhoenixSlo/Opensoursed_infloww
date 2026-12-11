@@ -1,7 +1,7 @@
 "use client";
 
 
-import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useReducer, useRef, useState, type RefObject } from "react";
 import { useDeferredClick } from "@/hooks/useDeferredClick";
 import { createPortal } from "react-dom";
 import { MessageCircle } from "lucide-react";
@@ -15,46 +15,28 @@ import { useTemplates } from "@/hooks/useTemplates";
 import { SCRIPT_SOURCE } from "@/lib/chatSlots";
 import { onIdle } from "@/lib/idle";
 import { isImeComposing } from "@/lib/ime";
-import { lazyModule, preloadQuietly, useLazyModule } from "@/lib/lazyModule";
+import { preloadQuietly, useLazyModule } from "@/lib/lazyModule";
 import { anchorPanel, type PopoverCoords } from "@/lib/anchorPanel";
 import type { FanId } from "@/lib/fanId";
 import { cn } from "@/lib/utils";
 import { nowMs } from "@/lib/perfLog";
 import { scriptsOpenPainted, startScriptsOpen, worstRead, type RidRead } from "@/lib/sendPerf";
 import { afterPaint } from "@/hooks/useVisibleWait";
-import type { OFMessageTemplate, SavedReply, VaultMedia } from "@/lib/relay";
+import type { OFMessageTemplate, VaultMedia } from "@/lib/relay";
 import { useInflowwPalette } from "./InflowwPalette";
 import { PILL, PILL_ICON, PILL_LABEL } from "./ComposerToolbar";
 import { fmtPrice } from "@/lib/format";
-import { hasHtml, isOfHtml, ofPlainText, ofText } from "@/lib/ofRichText";
+import { ofPlainText } from "@/lib/ofRichText";
 import { OfRichText } from "./OfRichText";
+import { fromLocal, templateMediaToVault, type PickedTemplate } from "./pickedTemplate";
+import { scriptsPopoverMod } from "./scriptsPopoverChunk";
 import { entriesWithStats } from "@/components/growth/scriptStats";
 import {
   fanSentView, INITIAL, markSentSequences, paneView, rankByQuery, runningSequence, scriptsPopoverReducer, slashSheet,
   sourceVisible, type PopoverItem,
 } from "./scriptsPopoverState";
 
-const scriptsPopoverMod = lazyModule(() => import("./ScriptsPopover"));
-
-export interface PickedTemplate {
-  source: "of" | "local";
-  text: string;
-  displayText: string;
-  mediaCount: number;
-  price: number;
-  lockedText: boolean;
-  isWelcome: boolean;
-  media: VaultMedia[];
-  title?: string;
-  previews: number[];
-  taggedUsers: number[];
-  gifId?: string | null;
-  gifUrl?: string | null;
-  scriptId?: string | null;
-  scriptStep?: number | null;
-  replyId?: number;
-  removedMediaIds?: number[];
-}
+export { fromLocal, templateMediaToVault, type PickedTemplate };
 
 function fromOF(t: OFMessageTemplate): PickedTemplate {
   return {
@@ -75,30 +57,10 @@ function fromOF(t: OFMessageTemplate): PickedTemplate {
   };
 }
 
-export function fromLocal(r: SavedReply): PickedTemplate {
-  return {
-    source: "local",
-    text: hasHtml(r.text) ? ofPlainText(r.text) : r.text,
-    displayText: isOfHtml(r.text) ? r.text : ofText(r.text),
-    mediaCount: r.media?.length ?? 0,
-    price: r.price ?? 0,
-    lockedText: !!r.locked_text,
-    isWelcome: false,
-    title: r.title ?? undefined,
-    media: (r.media ?? []).map((m) => ({
-      id: m.id,
-      type: (m.type as VaultMedia["type"]) || "photo",
-      files: m.files ?? null,
-    })),
-    previews: r.previews ?? [],
-    taggedUsers: r.tagged_users ?? [],
-    gifId: r.gif_id ?? null,
-    gifUrl: r.gif_url ?? null,
-    scriptId: r.script_id ?? null,
-    scriptStep: r.script_step ?? null,
-    replyId: r.id,
-    removedMediaIds: r.removed_media_ids ?? [],
-  };
+export interface TemplatePickerAnchor {
+  rootRef: RefObject<HTMLDivElement | null>;
+  buttonRef: RefObject<HTMLButtonElement | null>;
+  pillClicks: number;
 }
 
 export interface TemplatePickerProps {
@@ -112,6 +74,7 @@ export interface TemplatePickerProps {
   activeScriptId?: string | null;
   pinnedScriptId?: string | null;
   fanId?: FanId | null;
+  externalAnchor?: TemplatePickerAnchor;
 }
 
 function templateHasNoImageMedia(t: PickedTemplate): boolean {
@@ -139,10 +102,12 @@ function layerAbove(panel: HTMLElement | null, host: HTMLElement | null, target:
 
 export function TemplatePicker({
   accountId, onPick, onPickSend, hideImageTemplates, messagesPro, slashQuery = null, onSlashClose,
-  activeScriptId = null, pinnedScriptId = null, fanId = null,
+  activeScriptId = null, pinnedScriptId = null, fanId = null, externalAnchor,
 }: TemplatePickerProps) {
   const palette = useInflowwPalette();
-  const [state, dispatch] = useReducer(scriptsPopoverReducer, INITIAL);
+  const initialOpen = !!externalAnchor && externalAnchor.pillClicks % 2 === 1 && slashQuery === null;
+  const [state, dispatch] = useReducer(scriptsPopoverReducer, initialOpen, (openNow) =>
+    openNow ? scriptsPopoverReducer(INITIAL, { type: "open", runningSequence: null, fromHistory: false }) : INITIAL);
   const { surface } = state;
   const pillOpen = surface === "pill";
   const slash = slashQuery !== null;
@@ -171,7 +136,7 @@ export function TemplatePicker({
     dispatch({ type: "close" });
     buttonRef.current?.focus();
   };
-  const openOpRef = useRef<string | null>(null);
+  const openOpRef = useRef<string | null>(initialOpen && accountId ? startScriptsOpen(accountId) : null);
   const readRef = useRef<RidRead | null>(null);
   const pick = (t: PickedTemplate, clickedAt = nowMs()) => {
     onPick(t, clickedAt);
@@ -190,8 +155,10 @@ export function TemplatePicker({
     onPickSend(t, nowMs());
     close();
   };
-  const rootRef = useRef<HTMLDivElement | null>(null);
-  const buttonRef = useRef<HTMLButtonElement | null>(null);
+  const ownRootRef = useRef<HTMLDivElement | null>(null);
+  const ownButtonRef = useRef<HTMLButtonElement | null>(null);
+  const rootRef = externalAnchor?.rootRef ?? ownRootRef;
+  const buttonRef = externalAnchor?.buttonRef ?? ownButtonRef;
   const popRef = useRef<HTMLDivElement | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
   const [coords, setCoords] = useState<PopoverCoords | null>(null);
@@ -240,7 +207,7 @@ export function TemplatePicker({
       if (sheet && slash) {
         const vv = window.visualViewport;
         const view = vv ? { top: vv.offsetTop, height: vv.height } : { top: 0, height: window.innerHeight };
-        setCoords(slashSheet(rootRef.current?.closest(COMPOSER)?.getBoundingClientRect().top ?? view.top + view.height, view));
+        setCoords(slashSheet((rootRef.current ?? buttonRef.current)?.closest(COMPOSER)?.getBoundingClientRect().top ?? view.top + view.height, view));
         return;
       }
       const r = buttonRef.current?.getBoundingClientRect();
@@ -255,7 +222,7 @@ export function TemplatePicker({
     window.addEventListener("scroll", update, true);
     window.visualViewport?.addEventListener("resize", update);
     window.visualViewport?.addEventListener("scroll", update);
-    const block = sheet && slash ? rootRef.current?.closest(COMPOSER) : null;
+    const block = sheet && slash ? (rootRef.current ?? buttonRef.current)?.closest(COMPOSER) : null;
     const ro = block && typeof ResizeObserver !== "undefined" ? new ResizeObserver(update) : null;
     if (block) ro?.observe(block);
     return () => {
@@ -349,29 +316,22 @@ export function TemplatePicker({
     afterPaint(() => scriptsOpenPainted(id, accountId, listCount, failed, readRef.current));
   }, [listShown, accountId, listCount, err]);
 
-  return (
-    <div ref={rootRef} className="relative">
-      <button
-        ref={buttonRef}
-        type="button"
-        onClick={() => {
-          if (open) return close();
-          readRef.current = null;
-          if (accountId) openOpRef.current = startScriptsOpen(accountId);
-          dispatch({ type: "open", runningSequence: running.name, fromHistory: running.fromHistory });
-        }}
-        disabled={!accountId}
-        title="Insert saved template"
-        className={messagesPro ? cn(PILL, "bg-[var(--inf-scripts-pill,var(--color-bg-elev-2))] text-[var(--inf-accent-text,var(--color-accent))]") : cn(
-          "w-8 h-8 grid place-items-center rounded-md border text-sm",
-          open
-            ? "bg-accent/15 text-[var(--inf-accent-text,var(--color-accent))] border-accent/40"
-            : "bg-transparent text-fg-dim border-border hover:bg-bg-elev-1",
-          !accountId && "opacity-40 cursor-not-allowed",
-        )}
-      >
-        {messagesPro ? <><MessageCircle {...PILL_ICON} /><span className={PILL_LABEL}>Scripts</span></> : "⌘"}
-      </button>
+  const togglePill = () => {
+    if (open) return close();
+    readRef.current = null;
+    if (accountId) openOpRef.current = startScriptsOpen(accountId);
+    dispatch({ type: "open", runningSequence: running.name, fromHistory: running.fromHistory });
+  };
+  const onExternalToggle = useEffectEvent(togglePill);
+  const extClicks = externalAnchor?.pillClicks;
+  const lastExtClicksRef = useRef(extClicks ?? 0);
+  useLayoutEffect(() => {
+    if (extClicks == null || extClicks === lastExtClicksRef.current) return;
+    lastExtClicksRef.current = extClicks;
+    onExternalToggle();
+  }, [extClicks]);
+
+  const portals = (<>
       {open && coords && typeof document !== "undefined" && createPortal(
         <div
           ref={popRef}
@@ -549,10 +509,29 @@ export function TemplatePicker({
         </div>,
         document.body,
       )}
+  </>);
+
+  if (externalAnchor) return portals;
+
+  return (
+    <div ref={rootRef} className="relative">
+      <button
+        ref={buttonRef}
+        type="button"
+        onClick={togglePill}
+        disabled={!accountId}
+        title="Insert saved template"
+        className={messagesPro ? cn(PILL, "bg-[var(--inf-scripts-pill,var(--color-bg-elev-2))] text-[var(--inf-accent-text,var(--color-accent))]") : cn(
+          "w-8 h-8 grid place-items-center rounded-md border text-sm",
+          open
+            ? "bg-accent/15 text-[var(--inf-accent-text,var(--color-accent))] border-accent/40"
+            : "bg-transparent text-fg-dim border-border hover:bg-bg-elev-1",
+          !accountId && "opacity-40 cursor-not-allowed",
+        )}
+      >
+        {messagesPro ? <><MessageCircle {...PILL_ICON} /><span className={PILL_LABEL}>Scripts</span></> : "⌘"}
+      </button>
+      {portals}
     </div>
   );
-}
-
-export function templateMediaToVault(t: PickedTemplate): VaultMedia[] {
-  return t.media;
 }

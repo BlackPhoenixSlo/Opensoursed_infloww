@@ -54,9 +54,13 @@ afterEach(() => {
   resetComposerHarness();
 });
 
-function openViewer(container: HTMLElement) {
+async function openViewer(container: HTMLElement) {
   fireEvent.click(container.querySelector("a[href]")!);
-  return document.body.querySelector("[role='dialog']") as HTMLElement;
+  return await waitFor(() => {
+    const dialog = document.body.querySelector("[role='dialog']") as HTMLElement | null;
+    if (!dialog) throw new Error("viewer not open");
+    return dialog;
+  });
 }
 
 describe("MessageList video tiles", () => {
@@ -115,7 +119,7 @@ describe("MessageList video tiles", () => {
 describe("MessageList audio", () => {
   const MP3 = "https://cdn/voice.mp3";
 
-  it("uses the full voice source and hides locked audio when paging the lightbox", () => {
+  it("uses the full voice source and hides locked audio when paging the lightbox", async () => {
     const { container } = renderWithProviders(
       <MessageList {...baseProps} ownerUserId={555} messages={incoming([
         photo(601),
@@ -123,7 +127,7 @@ describe("MessageList audio", () => {
         { id: 703, type: "audio", canView: false, files: { source: { url: MP3 } } },
       ])} />,
     );
-    const dialog = openViewer(container);
+    const dialog = await openViewer(container);
     const next = dialog.querySelector("[aria-label='Next image']")!;
     fireEvent.click(next);
     expect(dialog.querySelector("audio")?.getAttribute("src")).toContain(encodeURIComponent(MP3));
@@ -181,11 +185,11 @@ describe("MessageList audio", () => {
 });
 
 describe("MessageList viewer on a video", () => {
-  it("renders a video element with controls, the poster and the proxied clip, not autoplaying", () => {
+  it("renders a video element with controls, the poster and the proxied clip, not autoplaying", async () => {
     const { container } = renderWithProviders(
       <MessageList {...baseProps} messages={incoming([video()])} ownerUserId={555} />,
     );
-    const dialog = openViewer(container);
+    const dialog = await openViewer(container);
     const el = dialog.querySelector("video")!;
     expect(el).toBeTruthy();
     expect(el.controls).toBe(true);
@@ -196,13 +200,13 @@ describe("MessageList viewer on a video", () => {
     expect(dialog.querySelector("img")).toBeNull();
   });
 
-  it("plays OF's 240p rendition by default; the quality button swaps to the original and keeps the playhead", () => {
+  it("plays OF's 240p rendition by default; the quality button swaps to the original and keeps the playhead", async () => {
     const LOW = "https://cdn/clip-240.mp4";
     const { container } = renderWithProviders(
       <MessageList {...baseProps} ownerUserId={555}
                    messages={incoming([video({ videoSources: { "240": LOW, "720": "https://cdn/clip-720.mp4" } })])} />,
     );
-    const dialog = openViewer(container);
+    const dialog = await openViewer(container);
     const el = dialog.querySelector("video")!;
     expect(el.getAttribute("src")).toContain(encodeURIComponent(LOW));
     const btn = dialog.querySelector<HTMLButtonElement>("[data-testid=video-quality]")!;
@@ -218,38 +222,38 @@ describe("MessageList viewer on a video", () => {
     expect(el.currentTime).toBe(12);
   });
 
-  it("no quality button when OF ships a single rendition", () => {
+  it("no quality button when OF ships a single rendition", async () => {
     const { container } = renderWithProviders(
       <MessageList {...baseProps} messages={incoming([video()])} ownerUserId={555} />,
     );
-    expect(openViewer(container).querySelector("[data-testid=video-quality]")).toBeNull();
+    expect((await openViewer(container)).querySelector("[data-testid=video-quality]")).toBeNull();
   });
 
-  it("on an image renders an img and no video", () => {
+  it("on an image renders an img and no video", async () => {
     const { container } = renderWithProviders(
       <MessageList {...baseProps} messages={incoming([photo(601)])} ownerUserId={555} />,
     );
-    const dialog = openViewer(container);
+    const dialog = await openViewer(container);
     expect(dialog.querySelector("img")).toBeTruthy();
     expect(dialog.querySelector("video")).toBeNull();
   });
 
-  it("paging away from a video pauses it", () => {
+  it("paging away from a video pauses it", async () => {
     const { container } = renderWithProviders(
       <MessageList {...baseProps} messages={incoming([video(), photo(601)])} ownerUserId={555} />,
     );
-    const dialog = openViewer(container);
+    const dialog = await openViewer(container);
     expect(pauseSpy).not.toHaveBeenCalled();
     fireEvent.click(dialog.querySelector("[aria-label='Next image']")!);
     expect(pauseSpy).toHaveBeenCalled();
     expect(dialog.querySelector("video")).toBeNull();
   });
 
-  it("arrow keys on the focused video seek it and do not page", () => {
+  it("arrow keys on the focused video seek it and do not page", async () => {
     const { container } = renderWithProviders(
       <MessageList {...baseProps} messages={incoming([video(), photo(601)])} ownerUserId={555} />,
     );
-    const dialog = openViewer(container);
+    const dialog = await openViewer(container);
     const el = dialog.querySelector("video")!;
     fireEvent.keyDown(el, { key: "ArrowRight" });
     fireEvent.keyDown(el, { key: "ArrowLeft" });
@@ -257,24 +261,24 @@ describe("MessageList viewer on a video", () => {
     expect(dialog.textContent).toContain("1 / 2");
   });
 
-  it("a playable video with no still opens from a clickable tile showing the play glyph", () => {
+  it("a playable video with no still opens from a clickable tile showing the play glyph", async () => {
     const { container, getByRole } = renderWithProviders(
       <MessageList {...baseProps} ownerUserId={555}
                    messages={incoming([video({ files: { full: { url: CLIP } } })])} />,
     );
     expect(getByRole("img", { name: "Video" })).toBeTruthy();
     expect(container.querySelector("a[href]")).toBeTruthy();
-    const dialog = openViewer(container);
+    const dialog = await openViewer(container);
     expect(dialog.querySelector("video")?.getAttribute("src")).toContain(encodeURIComponent(CLIP));
     expect(dialog.querySelector("video")?.hasAttribute("poster")).toBe(false);
   });
 
-  it("with no playable clip shows the poster and 'Video not available', not 'loading…'", () => {
+  it("with no playable clip shows the poster and 'Video not available', not 'loading…'", async () => {
     const { container } = renderWithProviders(
       <MessageList {...baseProps} ownerUserId={555}
                    messages={incoming([video({ files: { preview: { url: POSTER } } })])} />,
     );
-    const dialog = openViewer(container);
+    const dialog = await openViewer(container);
     expect(dialog.textContent).toContain("Video not available");
     expect(dialog.textContent).not.toContain("loading");
     expect(dialog.querySelector("video")).toBeNull();

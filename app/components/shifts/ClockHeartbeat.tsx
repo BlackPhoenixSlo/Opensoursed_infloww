@@ -9,7 +9,7 @@ import { pushNotice } from "@/lib/notices";
 import { RelayError } from "@/lib/relay";
 import {
   CLOCK_STATUS_KEY, CLOCK_TEXT, clockHeartbeat, useClock, type ClockEvent, type ClockStatus,
-} from "@/lib/shifts";
+} from "@/lib/shiftsClock";
 
 const ACTIVITY = ["pointermove", "pointerdown", "keydown", "wheel"] as const;
 

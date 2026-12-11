@@ -2,6 +2,7 @@ import type { CellPartial } from "@/lib/cellStats";
 import { cellMode } from "@/lib/cellFlag";
 import { cellScopeToken, controlCell, eachCellSettled } from "@/lib/cellMap";
 import { codeOf, mergeSubtotals, type Subtotal } from "@/lib/format";
+import { registerIdentityReset } from "@/lib/identityReset";
 import { relay } from "@/lib/relay";
 import type { TimesheetGroup } from "@/lib/shiftsTime";
 
@@ -78,6 +79,7 @@ const lastGood = new Map<string, Map<string, ShiftSalesShare[]>>();
 const MAX_CACHED_REQUESTS = 32;
 
 export const forgetShiftCellSales = (): void => lastGood.clear();
+registerIdentityReset(forgetShiftCellSales);
 
 export async function cellShiftSales(events: ShiftEventWire[], range?: SalesRange): Promise<CellShiftSales> {
   if (!cellMode() || !events.length) return { shares: [], failedCells: [] };

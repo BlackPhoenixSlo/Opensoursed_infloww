@@ -31,7 +31,7 @@ async function openCopilot(user: ReturnType<typeof userEvent.setup>) {
   await user.click(
     within(screen.getByRole("toolbar", { name: "Composer buttons" })).getByRole("button", { name: "AI" }),
   );
-  return within(screen.getByRole("region", { name: "AI Copilot" }));
+  return within(await screen.findByRole("region", { name: "AI Copilot" }));
 }
 
 describe("CopilotPicker", () => {

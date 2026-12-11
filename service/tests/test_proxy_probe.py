@@ -120,7 +120,8 @@ def case_routes_carry_health():
     assert proxies.get_by_label("hu-1")["verified_geo"] == "HU", "the Test button still records"
     rows = {p["label"]: p for p in proxies_admin_api.admin_proxies_list()["proxies"]}
     h = rows["hu-1"]["health"]
-    assert h["trace"] == {"ip": "203.0.113.7", "geo": "HU", "colo": "BUD"} and "probe" not in h, h
+    assert h["trace"] == {"ip": "203.0.113.7", "geo": "HU", "colo": "BUD"}, h
+    assert h["probe"] == {"ok": True, "ttfb_ms": 90, "error": None}, "the Test click fills the Speed column"
     assert rows["spare"]["health"] == {"down": False, "errors": 0, "state": "healthy", "inflight": 0, "inflight_peak": 0,
                                        "refusals": {"window_s": proxy_health.WINDOW_S, "refused": 0, "calls": 0,
                                                     "pct": 0.0}}, rows["spare"]
@@ -144,7 +145,7 @@ def case_a_test_click_says_not_ok_where_only_the_trace_answers():
     assert out["ok"] is False and "403" in out["error"] and out["ip"] == "203.0.113.7", out
     assert proxies.get_by_label("hu-1")["verified_ip"] is None, "a failed Test records not verified"
     snap = proxy_health.snapshot("hu-1")
-    assert snap["errors"] == 0 and snap["refusals"]["calls"] == 0 and "probe" not in snap, snap
+    assert snap["errors"] == 0 and snap["refusals"]["calls"] == 0 and snap["probe"]["ok"] is False, snap
 
 
 def case_a_test_click_whose_trace_fails_keeps_the_last_verified_egress():

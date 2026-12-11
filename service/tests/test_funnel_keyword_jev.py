@@ -63,6 +63,10 @@ async def _no_key(_aid):
     return None
 
 
+async def _key_raises(_aid):
+    raise RuntimeError("key decrypt failed")
+
+
 def _jev(fake, key=_key):
     tj._cache.clear()
     tj._down.clear()
@@ -188,6 +192,7 @@ async def case_literal_wins_without_a_call():
 async def case_outage_none_and_switch_off_are_todays_route():
     cases = [("timeout", _FakeJev(fail=TimeoutError()), _key, {}, 1),
              ("no_key", _FakeJev(), _no_key, {}, 0),
+             ("key_raises", _FakeJev({"yeah def": _probs(["yes"], "k1")}), _key_raises, {}, 0),
              ("bad_answer", _FakeJev({"yeah def": {"yes": 1.0}}), _key, {}, 1),
              ("none", _FakeJev({"yeah def": _probs(["yes"], "none")}), _key, {}, 1),
              ("below_bar", _FakeJev({"yeah def": _probs(["yes"], "k1", fr.FUNNEL_KEYWORD_BAR - 0.05)}), _key, {}, 1),

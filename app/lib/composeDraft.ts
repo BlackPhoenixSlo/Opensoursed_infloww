@@ -1,5 +1,5 @@
 import type { PickedGif } from "@/components/chat/GifPicker";
-import { templateMediaToVault, type PickedTemplate } from "@/components/chat/TemplatePicker";
+import { templateMediaToVault, type PickedTemplate } from "@/components/chat/pickedTemplate";
 import type { TaggedCreatorChoice, VaultMedia } from "@/lib/relay";
 import { hasOfFormatting } from "@/lib/ofRichText";
 import { richMode, type RichMode } from "@/lib/ofRichMode";

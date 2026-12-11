@@ -9,13 +9,18 @@ import os  # noqa: E402
 
 os.environ["ALLOW_ANONYMOUS_ADMIN"] = "1"
 
+import asyncio  # noqa: E402
 import json  # noqa: E402
+from types import SimpleNamespace  # noqa: E402
+from unittest.mock import patch  # noqa: E402
 
+import llm_client  # noqa: E402
+import tenant_keys  # noqa: E402
 from db.models import Fan  # noqa: E402
-from automations import welcome_chatter_for_info  # noqa: E402
+from automations import _daylog, _text_jev, welcome_chatter_for_info  # noqa: E402
 from automations._persona import (  # noqa: E402
-    _column_for_topic, claims_to_scalars, mentions_self_claim, merge_persona_claims,
-    parse_persona_claims, persona_claims_block,
+    SELF_FACT_BAR, _column_for_topic, claims_to_scalars, merge_persona_claims,
+    parse_persona_claims, persona_claims_block, verify_self_consistency,
 )
 
 _MARK = "YOU HAVE ALREADY TOLD HIM"
@@ -29,53 +34,29 @@ def _mk_of_candidate(fan_id, msgs):
 
 
 
-def case_self_claim_prefilter():
-    for claim in ("crecí acá en argentina, una infancia bastante normal",
-                  "estoy en argentina",
-                  "tengo 22 anos",
-                  "vivo en cordoba sola",
-                  "nope i'm 22 actually",
-                  "yeah I am 49",
-                  "i grew up on the island",
-                  "my ex was a nightmare",
-                  "i live alone babe",
-                  "my dog Luna keeps me company",
-                  "i was born in rosario",
-                  "me llamo Sarah",
-                  "mi tatuaje dice algo cursi jaja",
-                  "i work as a bartender on weekends"):
-        assert mentions_self_claim(claim), f"MISSED a claim: {claim!r}"
-
-    for chatter in ("jaja siempre tan cuidado con lo que decís",
-                    "hey what are you up to tonight",
-                    "you're sweet 😏",
-                    "how was your day babe",
-                    "lo que me contaste ayer me hizo reír",
-                    "", None):
-        assert not mentions_self_claim(chatter), f"FALSE POSITIVE: {chatter!r}"
-
-
-def case_extract_gate_uses_the_prefilter():
+def case_extract_gate_follows_the_answer():
     saturated = Fan(account_id="a", fan_id=1, real_name="JH", his_age="27",
                     home_country="Mexico", home_city="Cancun", hobbies="beer",
                     occupation="builder", fetishes="ass",
                     recent_events='["went drinking"]')
 
     quiet = _mk_of_candidate(1, [("in", "hola"), ("out", "jaja hola vos")])
-    assert welcome_chatter_for_info._extract_worthwhile(saturated, quiet) is False, \
+    assert welcome_chatter_for_info._extract_worthwhile(saturated, quiet, False) is False, \
         "saturated + no claim must stay skipped — that is the cost saving"
 
     spoke = _mk_of_candidate(1, [("in", "de donde sos?"),
                                  ("out", "crecí acá en argentina con mis primos")])
-    assert welcome_chatter_for_info._extract_worthwhile(saturated, spoke) is True, \
+    assert welcome_chatter_for_info._extract_worthwhile(saturated, spoke, True) is True, \
         "saturated + she made a claim must extract"
+    assert welcome_chatter_for_info._extract_worthwhile(saturated, spoke, False) is False, \
+        "no Jev answer: no regex reads her line, saturated skips"
 
     fan_only = _mk_of_candidate(1, [("in", "i grew up in texas and i live alone")])
-    assert welcome_chatter_for_info._extract_worthwhile(saturated, fan_only) is False, \
+    assert welcome_chatter_for_info._extract_worthwhile(saturated, fan_only, True) is False, \
         "the FAN's own claims must not trigger the creator-claims extract"
 
     empty = Fan(account_id="a", fan_id=2)
-    assert welcome_chatter_for_info._extract_worthwhile(empty, quiet) is True
+    assert welcome_chatter_for_info._extract_worthwhile(empty, quiet, False) is True
 
 
 
@@ -295,9 +276,87 @@ def case_ledger_and_scalars_reach_the_drawer():
     asyncio.run(go())
 
 
+_PERSONA = "Ella, 20, Argentine.\n\nTHESE ARE THE FACTS ABOUT YOU.\n- Lives in: Buenos Aires"
+_DAY = {"date": "2026-08-06", "weekday": "Thursday",
+        "beats": [{"id": "m2", "slot": "morning_2", "text": "took the pups up the ridge trail"}], "covers": []}
+
+
+class _DraftJev:
+    def __init__(self, p=None, fail=None):
+        self.p, self.fail, self.calls = p, fail, []
+
+    async def system_one(self, state, questions, model=None, **_kw):
+        self.calls.append((dict(state), set(questions)))
+        if self.fail is not None:
+            raise self.fail
+        return SimpleNamespace(model=_text_jev.MODEL, nouls={q: SimpleNamespace(noul=self.p) for q in questions},
+                               choices={})
+
+
+async def _key(_aid):
+    return "test-key-not-real"
+
+
+async def _no_key(_aid):
+    return None
+
+
+def _check(draft, jev, asked=None, key=_key):
+    calls = []
+
+    async def chat(**kw):
+        calls.append(kw)
+        return SimpleNamespace(content='{"contradicts": false}', parsed=None)
+
+    _text_jev._cache.clear()
+    _text_jev._down.clear()
+    _text_jev._inflight.clear()
+    f = Fan(account_id="acc", fan_id=1)
+    with patch.object(llm_client, "chat", chat), patch.object(_text_jev, "_client", lambda _k: jev), \
+            patch.object(tenant_keys, "typesafe_key_for", key):
+        asyncio.run(verify_self_consistency("acc", 1, f, draft, _PERSONA, "m", "welcome_chatter_for_info",
+                                            asked_about_her=asked))
+    return len(calls)
+
+
+def case_draft_jev_decides_the_check():
+    draft = "lol im a nurse"
+    yes = _DraftJev(p=0.9)
+    assert _check(draft, yes) == 1
+    assert yes.calls == [({"her_last_line": draft}, {"states_self_fact"})], yes.calls
+    assert _check(draft, _DraftJev(p=SELF_FACT_BAR - 0.01)) == 0, "draft states no fact: skipped"
+    assert _check(draft, _DraftJev(p=SELF_FACT_BAR)) == 1
+    asked = _DraftJev(p=0.0)
+    assert _check(draft, asked, asked=True) == 1 and asked.calls == [], "his question alone runs it"
+
+
+def case_jev_none_runs_consistency():
+    for jev in (_DraftJev(fail=TimeoutError("slow")), _DraftJev(p=float("nan"))):
+        assert _check("i grew up by the sea", jev) == 1, "draft Jev None must run the check"
+        assert len(jev.calls) == 1, jev.calls
+    no_key = _DraftJev(p=0.0)
+    assert _check("haha", no_key, key=_no_key) == 1 and no_key.calls == [], "no key: check runs, no Jev call"
+    wc = welcome_chatter_for_info
+    c = _mk_of_candidate(1, [("in", "how was your day?")])
+    c.last_dir = "in"
+
+    def user(info):
+        asks = wc._said(info, "asks_her_day", wc.DAY_ASK_BAR)
+        return wc._build_messages("p", Fan(account_id="a", fan_id=1), c, set(),
+                                  day=_daylog.Day(_DAY, 10), asks_day=asks)[0][1]["content"]
+    assert "HE ASKED ABOUT YOUR DAY" not in user(None), "fan-side None must add no day block"
+    assert "HE ASKED ABOUT YOUR DAY" in user(SimpleNamespace(asks_her_day=wc.DAY_ASK_BAR))
+
+
+def case_kill_switch_runs_consistency():
+    jev = _DraftJev(p=0.0)
+    with patch.dict(os.environ, {"WCFI_JEV_SIGNALS": "0"}):
+        assert _check("haha", jev) == 1
+    assert jev.calls == [], "kill switch: no Jev call"
+
+
 CASES = [
-    case_self_claim_prefilter,
-    case_extract_gate_uses_the_prefilter,
+    case_extract_gate_follows_the_answer,
     case_merge_is_latest_wins_and_capped,
     case_merge_is_idempotent,
     case_parse_is_defensive,
@@ -308,6 +367,9 @@ CASES = [
     case_scalars_are_an_operator_override_not_a_second_copy,
     case_topic_lookup_is_shared_by_writer_and_renderer,
     case_ledger_and_scalars_reach_the_drawer,
+    case_draft_jev_decides_the_check,
+    case_jev_none_runs_consistency,
+    case_kill_switch_runs_consistency,
 ]
 
 if __name__ == "__main__":

@@ -84,9 +84,10 @@ export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {
   }, [focusAccountId]);
 
   const arrivalFanQ = useFan(deepLink?.accountId ?? null, deepLink?.fanId ?? null);
+  const arrivalHasIdentity = !!(arrivalFanQ.data?.of_display_name || arrivalFanQ.data?.of_username);
   const profileQ = useQuery({
     ...ofUserNameQuery(deepLink?.accountId ?? "", deepLink?.fanId ?? ""),
-    enabled: !!deepLink && rowCan(accountRows(deepLink.accountId), "fan_profile") === true,
+    enabled: !!deepLink && arrivalFanQ.isFetched && !arrivalHasIdentity && rowCan(accountRows(deepLink.accountId), "fan_profile") === true,
     refetchOnWindowFocus: false,
   });
   const arrivalChat = useMemo(
@@ -368,8 +369,8 @@ function deepLinkChat(link: MessagesProDeepLink, profile: OFUserMini | null | un
     withUser: {
       id: link.fanId,
       name: profile?.name ?? pickFanName(fanSources(undefined, undefined, fan)),
-      username: profile?.username,
-      avatar: profile?.avatar ?? null,
+      username: profile?.username ?? fan?.of_username ?? undefined,
+      avatar: profile?.avatar ?? fan?.avatar_url ?? null,
       customNickname: profile?.customNickname ?? null,
     },
     __accountId: link.accountId,

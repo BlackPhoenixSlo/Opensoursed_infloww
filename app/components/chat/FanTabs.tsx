@@ -11,7 +11,7 @@ import { fanActivityFrom, type TransactionRow } from "@/hooks/useLastPurchases";
 import { ofUserNameKey } from "@/hooks/useOFUser";
 import type { FanId } from "@/lib/fanId";
 import { MP } from "@/lib/messagesPro";
-import { fanDeepLinkHref } from "@/lib/nav";
+import { fanDeepLinkHref } from "@/lib/navData";
 import type { OFChatItem } from "@/lib/relay";
 import { cn } from "@/lib/utils";
 import { OpenInNewWindowMenu } from "./OpenInNewWindowMenu";

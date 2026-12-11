@@ -13,16 +13,12 @@ import {
 import { useQueryClient } from "@tanstack/react-query";
 
 import { readAuthSnapshot, writeAuthSnapshot } from "@/lib/authSnapshot";
-import { clearSendStash } from "@/lib/sendStash";
-import { clearRefusedOffers } from "@/components/chat/refusedOffers";
-import { stopBulkUnsends } from "@/components/settings/bulkUnsendEpoch";
+import { runIdentityResets } from "@/lib/identityReset";
+import { dropStoredCaches } from "@/lib/storageSync";
 import { clearInline, takeInline } from "@/lib/inlineBoot";
 import { clearScopedEtagCache } from "@/lib/etagCache";
 import { ME_PATH } from "@/lib/bootPaths";
 import { forgetScreenBundles } from "@/lib/screenBundle";
-import { forgetCreatorColsQueue } from "@/lib/creatorColsQueue";
-import { forgetAll as forgetStatsLastGood } from "@/lib/ofMirrorStatsLastGood";
-import { forgetShiftCellSales } from "@/lib/shiftCellSales";
 import { isResolvedInboxGroupKey } from "@/lib/inboxGroupPicks";
 import { isResolvedModelGroupKey } from "@/lib/modelGroups";
 import { keptStorage } from "@/lib/chatSlots";
@@ -86,12 +82,7 @@ export function clearIdentityMemory(): void {
   clearInline();
   clearScopedEtagCache();
   forgetScreenBundles();
-  clearSendStash();
-  clearRefusedOffers();
-  stopBulkUnsends();
-  forgetStatsLastGood();
-  forgetShiftCellSales();
-  forgetCreatorColsQueue();
+  runIdentityResets();
 }
 
 export function wipeIdentityStorage(): Promise<void> {
@@ -112,6 +103,7 @@ export function wipeIdentityStorage(): Promise<void> {
       for (const k of victims) storage.removeItem(k);
     } catch { }
   }
+  dropStoredCaches();
   forgetScope();
   return clearPersistedCache();
 }

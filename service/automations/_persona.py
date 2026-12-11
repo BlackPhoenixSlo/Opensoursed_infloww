@@ -105,49 +105,7 @@ _CLAIMS_MAX = 20
 _CLAIM_TEXT_CLIP = 180
 
 
-_SELF_CLAIM_RE = re.compile(
-    r"\b("
-    r"i'?m\s+\d{2}\b|i\s+am\s+\d{2}\b|\d{2}\s*years?\s*old|"
-    r"i\s+live\s|i\s+grew\s+up|i\s+was\s+born|born\s+in\s|i'?m\s+from|i\s+am\s+from|"
-    r"my\s+(job|work|boyfriend|ex|husband|mom|mum|dad|brother|sister|family|"
-    r"dog|cat|tattoo|birthday|name)\b|"
-    r"i\s+(work|studied|study|speak)\s|i\s+don'?t\s+have\s+(kids|children)|"
-    r"i\s+have\s+(a\s+)?(kid|kids|children|tattoo)|"
-    r"tengo\s+\d{2}\s*a[ñn]os|vivo\s+en\s|estoy\s+(en|ac[áa]\s+en)\s|"
-    r"crec[íi]\s|nac[íi]\s|soy\s+(de|argentina|chilena|colombiana|mexicana)\b|"
-    r"me\s+llamo\s|"
-    r"mi\s+(trabajo|novio|ex|esposo|mam[áa]|pap[áa]|hermano|hermana|familia|"
-    r"perro|gato|tatuaje|cumplea[ñn]os|nombre)\b|"
-    r"trabajo\s+en\s|estudi[ée]\s|hablo\s"
-    r")",
-    re.I,
-)
-
-
-_ASKS_ABOUT_HER_RE = re.compile(
-    r"\b("
-    r"how old (are|r) (you|u)|your age|what'?s your name|your real name|"
-    r"where (do|are) (you|u) (live|from)|where (you|u) (live|from)|what city|"
-    r"live alone|who do (you|u) live with|"
-    r"do (you|u) have (a )?(boyfriend|kids|children|tattoos?)|are (you|u) (single|married)|"
-    r"what do (you|u) do for|your job|do (you|u) work|did (you|u) grow up|"
-    r"your family|your (mom|mum|dad|brother|sister)|"
-    r"cu[áa]ntos a[ñn]os ten[ée]s|cuantos a[ñn]os tienes|tu edad|tu nombre|"
-    r"d[óo]nde viv[íi]s|donde vives|en qu[ée] parte viv[íi]s|de d[óo]nde (eres|sos)|"
-    r"viv[íi]s sola|vives sola|con qui[ée]n viv[íi]s|"
-    r"ten[ée]s novio|tienes novio|sos soltera|eres soltera|tienes hijos|ten[ée]s hijos|"
-    r"en qu[ée] trabaj[áa]s|tu trabajo|tu familia|d[óo]nde creciste|tu infancia"
-    r")",
-    re.I,
-)
-
-
-def asks_about_her(text: str | None) -> bool:
-    return bool(_ASKS_ABOUT_HER_RE.search(text or ""))
-
-
-def mentions_self_claim(text: str | None) -> bool:
-    return bool(_SELF_CLAIM_RE.search(text or ""))
+SELF_FACT_BAR = 0.20
 
 
 def parse_persona_claims(raw) -> list[dict]:
@@ -295,17 +253,24 @@ def fan_claims_block(f: Fan) -> str:
 async def verify_self_consistency(account_id: str, fan_id: int, f: Fan,
                                   draft: str, persona: str, model: str,
                                   purpose: str,
-                                  last_inbound: str = "",
-                                  asked_about_her: bool | None = None) -> str:
+                                  asked_about_her: bool) -> str:
     if not draft.strip():
-        return draft
-    # Gated: only a draft about herself (or his question about her) can contradict a claim; never on every reply.
-    asked = asks_about_her(last_inbound) if asked_about_her is None else asked_about_her
-    if not (mentions_self_claim(draft) or asked):
         return draft
     claims_block = fan_claims_block(f)
     if not persona.strip() and not claims_block:
         return draft
+    # Gated: only a draft about herself (or his question about her) can contradict a claim; no draft answer runs it.
+    if asked_about_her:
+        why = "asked"
+    else:
+        from . import _info_jev, _text_jev
+        said = await _text_jev.noul_at(account_id, "states_self_fact", {"kind": "noul", **_info_jev.STATES_SELF_FACT},
+                                       SELF_FACT_BAR, "her_last_line", draft.strip())
+        if said is False:
+            log.info("consistency skipped account=%s fan=%s reason=no_self_fact", account_id, fan_id)
+            return draft
+        why = "self_fact" if said else "jev_none"
+    log.info("consistency check account=%s fan=%s reason=%s", account_id, fan_id, why)
     try:
         res = await freed_chat(
             budget_s=INLINE_MAX_S,

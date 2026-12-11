@@ -7,7 +7,7 @@ import {
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 
-import { HB_HAIR, HB_TEXT } from "@/components/ui/ifSelect";
+import { HB_HAIR, HB_TEXT } from "@/components/ui/ifControls";
 import { useExitGhost } from "@/hooks/useExitGhost";
 import { cn } from "@/lib/utils";
 

@@ -2,7 +2,7 @@
 
 
 import { usePathname } from "next/navigation";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 
 import { SwitchTrack } from "@/components/ui/SwitchTrack";
 import { useSfw } from "@/hooks/useBlurMode";
@@ -125,11 +125,12 @@ export function WindowHeader({ actions, tabs = true, accountId }: {
   accountId: string | null;
 }) {
   const rows = useTwoRows();
+  const [stripRows, setStripRows] = useState(1);
   const translate = <HeaderTranslate accountId={accountId} />;
   return (
-    <div role="region" aria-label="Window header" className={cn(G.bar, tabs && "h-auto", "group/hdr flex items-end bg-[var(--inf-window,var(--color-bg))] border-[var(--inf-rule,var(--color-border))]")}>
+    <div role="region" aria-label="Window header" data-strip-rows={stripRows} className={cn(G.bar, tabs && "h-auto", "group/hdr flex items-end bg-[var(--inf-window,var(--color-bg))] border-[var(--inf-rule,var(--color-border))]")}>
       {tabs && <AllModelsTab />}
-      {tabs && <CreatorTabs twoRows={rows.twoRows} />}
+      {tabs && <CreatorTabs twoRows={rows.twoRows} onRows={setStripRows} />}
       <HeaderControls actions={actions} translate={translate} rows={tabs ? rows : null} />
     </div>
   );

@@ -3,14 +3,8 @@
 
 
 import { useTileScrubSlot } from "@/components/chat/TileScrubVideo";
-import {
-  progressiveVideoSrc,
-  videoPosterFrames,
-  isDrmOnlyVideo,
-  aiCaptionFor,
-  useCaptionOverlay,
-  VaultAiCaptionOverlay,
-} from "@/components/chat/VaultPicker";
+import { progressiveVideoSrc, videoPosterFrames, isDrmOnlyVideo } from "@/components/chat/VaultVideoPreview";
+import { aiCaptionFor, useCaptionOverlay, VaultAiCaptionOverlay } from "@/components/chat/vaultAiCaption";
 import { tilePreview } from "@/components/chat/vaultTilePreview";
 import { HOVER_DELAY_MS, SCRUB_FRAMES, useHoverPreview } from "@/hooks/useHoverPreview";
 import { type ThumbRetry } from "@/hooks/useThumbAutoRefresh";

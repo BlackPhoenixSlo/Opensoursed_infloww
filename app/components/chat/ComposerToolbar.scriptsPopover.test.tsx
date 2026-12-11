@@ -22,7 +22,7 @@ import { TemplatePicker } from "./TemplatePicker";
 import { relay, RelayError, type SavedReply, type SavedReplySequenceMeta } from "@/lib/relay";
 import { mirrorThumbSrc } from "@/lib/mediaUrl";
 import { renderWithProviders } from "@/test-utils";
-import { chatDraftKey } from "@/lib/chatDrafts";
+import { writeChatDraft } from "@/lib/chatDrafts";
 import { IfModal } from "@/components/ui/ifModal";
 
 const ownerCache = () => {
@@ -725,7 +725,7 @@ describe('Scripts popover: "/" search', () => {
     ["Enter picks the first result", "{Enter}", "Synthetic step one"],
     ["Escape closes", "{Escape}", "/synth"],
   ])("a restored /synth draft: %s", async (_what, key, want) => {
-    sessionStorage.setItem(chatDraftKey("acct-1", HARNESS_FAN), "/synth");
+    writeChatDraft("acct-1", HARNESS_FAN, "/synth");
     const user = userEvent.setup();
     await renderComposer({}, ownerCache());
     await waitFor(() => expect(cardList()).not.toBeNull());
@@ -831,7 +831,7 @@ describe('Scripts popover: "/" search', () => {
     });
 
     it("a restored /synth draft opens the same sheet, and Enter picks", async () => {
-      sessionStorage.setItem(chatDraftKey("acct-1", HARNESS_FAN), "/synth");
+      writeChatDraft("acct-1", HARNESS_FAN, "/synth");
       const user = userEvent.setup();
       await renderComposer({}, ownerCache());
       await waitFor(() => expect(cardList()).not.toBeNull());

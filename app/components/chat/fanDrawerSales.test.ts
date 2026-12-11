@@ -4,7 +4,7 @@ import { type FanChatMediaItem } from "@/hooks/useFanChatMedia";
 import { type PpvHistoryItem } from "@/hooks/useFanPpvHistory";
 import {
   buildSaleRows, chartGeometry, chartStatus, fmtChartDate, fmtSummDollars, formatAccounting, ppvStats,
-  ppvTimeline, priceMatchScore, salesSummary, shouldPageUnsold, smoothPath, spendDetail, spendKindLabel, timelineWindow, tipAvgCents, totalSpendText,
+  ppvTimeline, priceMatchScore, salesSummary, smoothPath, spendDetail, spendKindLabel, timelineWindow, tipAvgCents, totalSpendText,
   unsoldOf, yTicks, type PpvPoint,
 } from "./fanDrawerSales";
 
@@ -93,12 +93,6 @@ describe("unsoldOf", () => {
     const points = ppvTimeline(all, [all[4]], [tx(1, 1000, all[3].createdAt, { message_id: 4 })], 2);
     expect(unsoldOf(points, all).map((item) => item.id)).toEqual([3, 2]);
   });
-
-  it.each([[0, 0, false], [1, 0, true], [1, 1, true], [1, 2, false], [5, 0, false]])(
-    "after %i pages and %i unsold PPVs, page automatically: %s", (pages, count, more) => {
-      expect(shouldPageUnsold(pages, count)).toBe(more);
-    },
-  );
 });
 
 describe("Creator money reads in its native currency, USD path unchanged", () => {

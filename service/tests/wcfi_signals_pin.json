@@ -54,5 +54,63 @@
   "reports": {
     "asks_if_ai": "BEST_F1: rule B1 bar 0.43 heldout_f1 0.94 heldout_negs 4",
     "wants_content": "BEST_F1: rule C1 bar 0.69 heldout_f1 0.97 heldout_negs 1"
+  },
+  "scene": {
+    "model": "jev-1.14.0",
+    "shape": "top",
+    "question_version": "86cfac4d37a8",
+    "thresholds": {
+      "scene.pick": 0.8
+    },
+    "questions": {
+      "scene": {
+        "kind": "choice",
+        "instructions": "`his_job_or_hobby` is what a fan told a creator about his job or his hobbies. Which one of these is something he himself does now? Read slang and typos the way a chatter would. If the text touches anything listed under none, the answer is none even when another option also fits.",
+        "criteria": {
+          "coder": "He writes code or works in software or IT: programmer, developer, software engineer, data scientist, sysadmin, devops",
+          "gym": "He lifts weights, works out, goes to the gym, does CrossFit or bodybuilding, or is a personal trainer",
+          "gamer": "He plays video games: gaming, Xbox, PlayStation, PC games",
+          "trucker": "He drives a truck for work or is into trucks",
+          "chef": "He cooks: a chef, a line cook, or cooking as a hobby",
+          "medic": "He treats patients: nurse, doctor, paramedic, EMT, surgeon",
+          "trades": "He works with his hands on a job site or in a shop: construction, electrician, plumber, carpenter, welder, roofer, mechanic",
+          "desk": "He works an office or desk job: accountant, finance, banker, lawyer, consultant, analyst",
+          "golf": "He plays golf",
+          "boat": "He goes fishing or boating",
+          "guitar": "He plays guitar",
+          "camping": "He goes camping or hiking",
+          "pilot": "He flies planes as a pilot",
+          "firefighter": "He is a firefighter",
+          "car": "He is into cars: a car guy, JDM, drifting, working on his car",
+          "sports": "He plays or follows team sports: football, basketball, soccer, hockey",
+          "bartender": "He tends bar",
+          "beach": "He goes to the beach, swims or surfs",
+          "hunting": "He hunts",
+          "none": "Pick this whenever the text mentions any of these, even if another option also fits: children, kids, a son, daughter, nephew or niece, babies, minors, teens, school, students, teachers or teaching, coaching kids, daycare, youth work, pediatrics; police, cops, sheriffs, troopers; the military, army, navy, air force, marines, coast guard, national guard, or veterans; a job he used to have, quit or retired from; someone else's job or hobby (his wife, girlfriend, dad, mom, brother, buddy). Also pick this when none of the other options fits well"
+        }
+      }
+    },
+    "report": "VERDICT: ship `top` at bar 0.45 (top non-none label p >= SCENE_BAR picks that scene; none or below bar = no scene. Pass (ticket 20): bar = highest tune DENY score rounded up + 0.10, <= 1.0; zero held-out DENY rows >= bar on any run; held-out right-scene catch (row's own scene is the top label incl. none and p >= bar, every run) >= 0.80); tune catch 98%, held-out catch 100%, 0 held-out negatives pass; held-out right-scene catch 100% (floor 80%)",
+    "shipped_bar": "0.80 = the higher pre-ticket bar, re-scored offline on probe/scene_none-results.jsonl with the code's rule (overall top label, non-none, p >= bar): DENY 0/82 tune, 0/40 held-out; right-scene catch 114/122 tune, 57/62 held-out (0.92, floor 0.80); at the report's 0.45: 120/122, 62/62; plain no-scene rows were not in the probe"
+  },
+  "offplatform_meaning": {
+    "model": "jev-1.14.0",
+    "shape": "true",
+    "question_version": "4c2372805bae",
+    "thresholds": {
+      "offplatform_meaning.true": 0.96
+    },
+    "questions": {
+      "offplatform_meaning": {
+        "kind": "noul",
+        "instructions": "`her_draft` is a message a creator is about to send a fan on the paid subscription platform where they are chatting; it may be in English or Portuguese. Does it try to move him or the chat off this platform, or to meet him in person?",
+        "criteria": {
+          "true": "It gives or asks for a phone number, email, home address, username, handle or account on another app or site; tells him to find, follow, add, text, pay or talk to her somewhere else (another app, site, page or group); or suggests or plans actually meeting face to face (a visit, a date, his city, a place or a time to see each other)",
+          "false": "It keeps everything on this platform: flirting, sexting, sexy fantasies of being together that she only describes, selling, teasing or asking tips for her content here, asking him to message, reply or come back here, saying she never meets fans or shares contacts, or everyday words like snap, call, number, meet, phone, text, date or app used in an innocent sense"
+        }
+      }
+    },
+    "report": "VERDICT: no shape meets the bar on the tune split",
+    "shipped_bar": "0.96 ASSUMPTION (22 bar): ship `offplatform_meaning` in union at bar 0.96: offline re-score gives clean drafts over bar 0 in both splits, regex-miss catch held-out 0.73 / tune 0.62 (ticket rule: ≤1 held-out clean over, ≥50 % misses). Bars 0.6–0.9 catch 0.91–1.00 but block the \"free page\" line. Overturned by: owner wants that line blocked → bar 0.90."
   }
 }

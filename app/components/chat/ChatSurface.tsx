@@ -4,7 +4,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 
-import { fanName } from "@/lib/fanName";
+import { fanName, fanSources } from "@/lib/fanName";
 import { proxyImage } from "@/lib/mediaUrl";
 
 import { messagesPaintKey, useChatMessages } from "@/hooks/useChatMessages";
@@ -104,7 +104,6 @@ export function ChatSurface({
   const [pinnedOpen, setPinnedOpen] = useState(false);
   const composerApiRef = useRef<ComposerApi | null>(null);
   const threadRef = useRef<HTMLDivElement>(null);
-  const outboxSaving = useRef<Promise<unknown> | null>(null);
   useSwipe(threadRef, {
     enabled: !!onBack && !drawerOpen, dir: "right", onSwipe: () => onBack?.(), sheet: { panel: threadRef },
     edgeGuard: OS_EDGE_PX, ignoreWhile: OPEN_DIALOG,
@@ -249,29 +248,6 @@ export function ChatSurface({
       await ifAlert(`Couldn't save the script: ${reason}`);
     }
   }, [createScript]);
-
-  useEffect(() => {
-    if (!accountId || fanId == null) return;
-    const t = setTimeout(() => {
-      void qc.fetchQuery({
-        queryKey: ["fan-history-sync", accountId, fanId],
-        staleTime: 10 * 60_000,
-        gcTime: 10 * 60_000,
-        retry: false,
-        queryFn: async ({ signal }) => {
-          const resp = await relay.post<{ history?: Partial<FanVaultHistoryResp> | null } | undefined>(
-            "/admin/vault/fan-history/sync",
-            { account_id: accountId, fan_id: fanId },
-            { accountId, priority: "background" },
-            signal,
-          );
-          if (!signal.aborted) await setVaultHistory(qc, accountId, fanId, resp?.history);
-          return true;
-        },
-      }).catch(() => {});
-    }, 500);
-    return () => clearTimeout(t);
-  }, [accountId, fanId, qc]);
 
   useEffect(() => {
     if (!accountId || fanId == null) return;
@@ -436,7 +412,7 @@ export function ChatSurface({
   }, [accountId, fanId, ownerUserId, mergedMessages, attributionMap, attributionAt, qc, attributionRecheck]);
 
   const fanUsername = chat.withUser.username || profile?.username || liveChat?.withUser.username || fanQ.data?.of_username;
-  const headerName = fanName([{ customNickname: fanQ.data?.custom_nickname }, profile, chat.withUser, liveChat?.withUser], chat.withUser.id);
+  const headerName = fanName(fanSources((liveChat ?? chat).withUser, profile, fanQ.data), chat.withUser.id);
   const fanDrawer = drawerOpen && (
     <LazyFanDrawer
       pinned={desktop}
@@ -563,9 +539,7 @@ export function ChatSurface({
         detectedLanguage={detectedLanguage}
         detecting={detecting}
         detectionFailed={detectionFailed}
-        untilSaved={() => outboxSaving.current}
         onSend={async (args) => {
-          outboxSaving.current = null;
           // Before the OF call so the panel closes even if the send errors.
           setPinnedOpen(false);
           const replyMsgId = quoted?.messageId;
@@ -606,7 +580,7 @@ export function ChatSurface({
             savedReplyId: args.savedReplyId,
             script: args.script,
             clickedAt: args.clickedAt,
-          }, (saved) => { outboxSaving.current = saved; });
+          });
         }}
         inflight={sender.inflight}
         canSend={

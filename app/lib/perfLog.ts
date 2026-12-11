@@ -324,6 +324,7 @@ let v2FromSeq: number | null = null;
 let lastStatsAt = -Infinity;
 let lastPrincipal: string | null = null;
 let storage: "idb" | "memory" = "memory";
+let unloadSentSeq = -1;
 const counts = { lost: 0, rejected: 0, droppedPrincipal: 0 };
 let outbox: ReturnType<typeof createPerfOutbox> | null = null;
 const ingestDisabled =
@@ -335,6 +336,12 @@ export function perfIngestOff(): boolean {
 }
 
 const captureListeners = new Set<() => void>();
+const unloadHooks = new Set<() => void>();
+
+export function perfBeforeUnload(fn: () => void): () => void {
+  unloadHooks.add(fn);
+  return () => { unloadHooks.delete(fn); };
+}
 
 export function perfCaptureOn(): boolean {
   return !ingestDisabled && capturing;
@@ -429,11 +436,12 @@ function v2Body(principal: string, events: readonly PerfEvent[], env: ChunkEnv =
   });
 }
 
-function postV2(url: string, body: string): Promise<SendResult> {
+function postV2(url: string, body: string, keepalive = false): Promise<SendResult> {
   return fetch(url, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body,
+    keepalive,
     credentials: "same-origin",
     referrerPolicy: "no-referrer",
   }).then(async (r) => {
@@ -511,24 +519,43 @@ function captureStats(now: number): void {
   }, () => undefined);
 }
 
-function beacon(): void {
-  const s = outbox?.state();
-  const url = ingestUrl();
-  if (!s || !url || s.principal === null || s.provisional || s.off || Date.now() < s.retryAt) return;
-  if (typeof navigator === "undefined" || typeof navigator.sendBeacon !== "function") return;
-  const mine = [...Object.values(s.chunks).flatMap((c) => c.events), ...s.pending].filter((e) => e.meta?.docId === DOC_ID);
-  const [first] = packChunks(mine, eventBytes, CHUNK_EVENTS, CHUNK_BYTES - 1024);
-  if (!first) return;
-  const body = v2Body(s.principal, first);
-  if (byteLen(body) > CHUNK_BYTES) return;
-  try { navigator.sendBeacon(url, body); } catch { }
+const seqOf = (e: PerfEvent) => e.meta?.seq as number;
+
+function sendOnUnload(url: string, principal: string, events: PerfEvent[]): void {
+  if (events.length === 0) return;
+  const body = v2Body(principal, events);
+  const bytes = byteLen(body);
+  if (keepaliveInFlight + bytes > KEEPALIVE_BUDGET_BYTES) return;
+  keepaliveInFlight += bytes;
+  const settle = () => { keepaliveInFlight -= bytes; };
+  try {
+    postV2(url, body, true).then(settle, settle);
+    unloadSentSeq = Math.max(unloadSentSeq, ...events.map(seqOf));
+  } catch {
+    settle();
+  }
 }
 
-function onHide(): void {
+function unloadSend(lead: [number, number] | null): void {
+  const s = outbox?.state();
+  const url = ingestUrl();
+  if (!s || !url || s.principal === null || s.provisional || s.off || Date.now() < s.heldUntil) return;
+  if (typeof fetch !== "function") return;
+  const fresh = [...Object.values(s.chunks).flatMap((c) => c.events), ...s.pending]
+    .filter((e) => e.meta?.docId === DOC_ID && seqOf(e) > unloadSentSeq)
+    .sort((a, b) => seqOf(a) - seqOf(b));
+  const first = (e: PerfEvent) => lead !== null && seqOf(e) >= lead[0] && seqOf(e) < lead[1];
+  sendOnUnload(url, s.principal, fresh.filter(first));
+  const room = Math.min(CHUNK_BYTES, KEEPALIVE_BUDGET_BYTES - keepaliveInFlight) - 1024;
+  const [newest] = packChunks(fresh.filter((e) => !first(e)).reverse(), eventBytes, CHUNK_EVENTS, room);
+  if (newest) sendOnUnload(url, s.principal, newest.reverse());
+}
+
+function onHide(lead: [number, number] | null = null): void {
   flushNow(true);
   if (!outbox) return;
   void outbox.hidden();
-  if (v2FromSeq !== null && capturing) beacon();
+  if (v2FromSeq !== null && capturing) unloadSend(lead);
 }
 
 function retry(herd: boolean): void {
@@ -732,7 +759,13 @@ if (typeof window !== "undefined" && TAB_CTX.tabId !== "ssr") {
     if (v2FromSeq !== null) void outbox?.online();
   });
 
-  window.addEventListener("pagehide", onHide, { capture: true });
+  window.addEventListener("pagehide", () => {
+    const from = docSeq;
+    for (const fn of unloadHooks) {
+      try { fn(); } catch { }
+    }
+    onHide([from, docSeq]);
+  }, { capture: true });
   window.addEventListener("online", () => retry(true));
   document.addEventListener("visibilitychange", () => {
     fg = fgReduce(fg, { type: tabVisible() ? "visible" : "hidden", at: nowMs() });

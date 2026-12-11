@@ -40,7 +40,7 @@ import { useUser } from "@/contexts/UserContext";
 import { gateScreen } from "@/contexts/userSessionReducer";
 import { useChatter } from "@/contexts/ChatterContext";
 import BootSkeleton from "@/components/shell/BootSkeleton";
-import { EmptyState } from "@/components/ui/infloww";
+import { EmptyState } from "@/components/ui/EmptyState";
 import type { AuthBanner } from "@/contexts/userSessionReducer";
 import { prefetchScreenBundle } from "@/lib/relay";
 import { bootScreen, cookieValue } from "@/lib/screenEntry";

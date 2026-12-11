@@ -4,7 +4,7 @@
 import type { Scope } from "@/contexts/ScopeContext";
 import { useId, useMemo, useReducer, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { IfButton } from "@/components/ui/infloww";
+import { IfButton } from "@/components/ui/ifControls";
 import { useUngroupedPlatformAccounts } from "@/hooks/useAccounts";
 import { useRoster } from "@/hooks/useRoster";
 import { isSplitInboxStaleGroup, SplitInboxWriteError, useSplitInboxes } from "@/hooks/useSplitInbox";

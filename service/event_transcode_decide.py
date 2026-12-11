@@ -32,7 +32,7 @@ def media_ids(media: list | None) -> list[int]:
 
 
 
-Lane = Literal["chat_message", "ppv", "toast", "queue", "other"]
+Lane = Literal["chat_message", "ppv", "toast", "queue", "new_message", "other"]
 
 
 def route(event: Any) -> tuple[Lane, str, Any] | None:
@@ -48,6 +48,8 @@ def route(event: Any) -> tuple[Lane, str, Any] | None:
         return "toast", event_type, payload
     if event_type in ("chat_queue_finish", "chat_queue_update"):
         return "queue", event_type, payload
+    if event_type == "new_message" and isinstance(payload, dict):
+        return "new_message", event_type, payload
     if event_type == "chat_messages":
         # Counted at receipt: the persistence queue can lag or drop frames.
         return None

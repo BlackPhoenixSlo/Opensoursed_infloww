@@ -119,7 +119,7 @@ def wire(app, loopback, _relay) -> None:
         moved = await asyncio.to_thread(proxies.failover_pool, label, bad=set(), geo=proxy_health.last_geo,
                                         verify=proxy_health.verify_pick,
                                         deactivated=account_health.write_gate_snapshot())
-        return {"moved": moved}
+        return {"moved": None if moved is None else list(moved)}
 
     app.add_api_route("/__slop/sweep-pacing/knobs", knobs, methods=["POST"])
     app.add_api_route("/__slop/sweep-pacing/run", run, methods=["POST"])

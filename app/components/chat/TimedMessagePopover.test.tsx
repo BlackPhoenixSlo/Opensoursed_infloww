@@ -29,7 +29,7 @@ async function openTimed(user: UserEvent) {
     within(screen.getByRole("toolbar", { name: "Composer buttons" }))
       .getByRole("button", { name: "Timed message" }),
   );
-  const pop = within(screen.getByRole("region", { name: "Timed message" }));
+  const pop = within(await screen.findByRole("region", { name: "Timed message" }));
   return {
     minutes: pop.getByRole("textbox", { name: "Minutes" }) as HTMLInputElement,
     start: pop.getByRole("button", { name: "Start" }),
@@ -169,7 +169,7 @@ async function advance(ms: number) {
 async function startReminder(user: UserEvent, minutes: string) {
   await openTimed(user);
   await user.click(screen.getByRole("tab", { name: "Timed reminder" }));
-  const pop = within(screen.getByRole("region", { name: "Timed message" }));
+  const pop = within(await screen.findByRole("region", { name: "Timed message" }));
   const field = pop.getByRole("textbox", { name: "Minutes" });
   await user.clear(field);
   await user.type(field, minutes);

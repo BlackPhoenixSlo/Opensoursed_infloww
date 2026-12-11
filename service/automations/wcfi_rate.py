@@ -118,7 +118,7 @@ def tease_patch(trigger: str, now: str) -> dict:
     return {"haggle_teased_at": now, "haggle_arm": TEASE_ARM, "haggle_trigger": trigger}
 
 
-def offer(f, messages, settings, *, keys: bool, sig) -> AskOffer | None:
+def offer(account_id: str, f, messages, settings, *, keys: bool, sig) -> AskOffer | None:
     from . import wcfi_bot, wcfi_signals
     if not keys or f is None or discounts(st := state_of(f)):
         return None
@@ -133,7 +133,7 @@ def offer(f, messages, settings, *, keys: bool, sig) -> AskOffer | None:
     pct = str(disc[3])
     if teased:
         lines = [line.replace("{pct}", pct) for line in wcfi_settings.HAGGLE_EARNED_LINES]
-        lines = wcfi_personal_ask.last(lines, f, settings, wcfi_personal_ask.PIC_OFFER, pct)
+        lines = wcfi_personal_ask.last(account_id, lines, f, settings, wcfi_personal_ask.PIC_OFFER, pct)
         return AskOffer(disc[1], lines, st.get("haggle_trigger") or "haggle", TEASE_ARM)
     trigger, price = "haggle" if haggle else "content", int(close.get("price_cents") or 0)
     amount = wcfi_bot.discount_amount(messages) if haggle else None
@@ -141,7 +141,8 @@ def offer(f, messages, settings, *, keys: bool, sig) -> AskOffer | None:
         return AskOffer(disc[1], [wcfi_bot.tease_line(amount, price)], trigger, TEASE_ARM, TEASE_ARM)
     lines = (wcfi_bot.offer_lines(amount, price, disc[3]) if haggle
              else [line.replace("{pct}", pct) for line in wcfi_settings.CONTENT_OFFER_LINES])
-    return AskOffer(disc[1], wcfi_personal_ask.last(lines, f, settings, wcfi_personal_ask.PIC_OFFER, pct), trigger)
+    return AskOffer(disc[1], wcfi_personal_ask.last(account_id, lines, f, settings, wcfi_personal_ask.PIC_OFFER, pct),
+                    trigger)
 
 
 def nudge_pct(f, settings, *, keys: bool, sig) -> int | None:
@@ -266,6 +267,13 @@ async def his_words(account_id: str, fan_id: int) -> str:
             Message.account_id == str(account_id), Message.fan_id == int(fan_id), Message.direction == "in",
             Message.is_unsent.is_(False)))).scalars().all()
     return "\n".join(_strip_html(b or "") for b in bodies)
+
+
+async def stop_if_minor(t, key: str = pic_rating.STATE_KEY) -> bool:
+    if not pic_rating.said_minor(t.f, await his_words(t.cfg.account_id, t.c.fan_id)):
+        return False
+    await flag(t, key, pic_rating.FLAGGED_MINOR)
+    return True
 
 
 async def minor_before_rating(t: _Turn, key: str, anchor: datetime | None, *, due: bool) -> bool:
@@ -515,7 +523,7 @@ async def _ask(t, parts: list[str] | None = None, extra: dict | None = None) -> 
     if t.cfg.dry_run:
         t.out.kind, t.out.replies_sent = "dry_run", 1
         return True
-    await _send_and_stamp(t, parts or [wcfi_personal_ask.rate_ask(t.f, t.cfg.settings)],
+    await _send_and_stamp(t, parts or [wcfi_personal_ask.rate_ask(t.cfg.account_id, t.f, t.cfg.settings)],
                           f"wcfi_rate_ask:{t.c.fan_id}:{state_of(t.f).get('close_at')}",
                           lambda _fan, now: {pic_rating.STATE_KEY: {"rate_asked_at": now, "pic_asks": 1, **(extra or {})}},
                           first_lands=True, still=lambda: _not_bought(t), react=True)

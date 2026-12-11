@@ -6,7 +6,7 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "r
 import { useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Check, Folder, FolderPen, FolderPlus, Images, Pencil, Sparkles, Tag, Trash2, X } from "lucide-react";
 
-import { VaultVideoPreview } from "@/components/chat/VaultPicker";
+import { VaultVideoPreview } from "@/components/chat/VaultVideoPreview";
 import { ifConfirm } from "@/components/ui/ifConfirm";
 import { useModalFocus } from "@/components/ui/ifModal";
 import { IfButton, IfModal } from "@/components/ui/infloww";
