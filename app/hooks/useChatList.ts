@@ -907,6 +907,7 @@ export function useChatList(params: ChatListParams = {}) {
 
   return {
     ...q,
+    keyHash,
     data: rows,
     grey,
     loading,

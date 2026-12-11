@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 
-import { perfIngestOff } from "@/lib/perfLog";
+import { perfCaptureOn, perfCaptureSubscribe } from "@/lib/perfLog";
 import { cn } from "@/lib/utils";
 
 export const PERF_NOTICE = "To find slow spots, we time how long screens and clicks take. We never store what you type or your messages.";
@@ -18,8 +18,9 @@ function seen(): boolean {
 
 export function PerfNotice({ className }: { className?: string }) {
   const [show, setShow] = useState(false);
-  useEffect(() => setShow(!perfIngestOff() && !seen()), []);
-  if (!show) return null;
+  const capture = useSyncExternalStore(perfCaptureSubscribe, perfCaptureOn, () => false);
+  useEffect(() => setShow(!seen()), []);
+  if (!show || !capture) return null;
   const dismiss = () => {
     setShow(false);
     try {

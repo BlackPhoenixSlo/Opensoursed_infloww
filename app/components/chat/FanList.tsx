@@ -756,12 +756,16 @@ export function FanList({
       : () => void loadMore("loadmore");
   // Rows stay on screen: a refused deep page or a busy OnlyFans is a line under them, not the error banner.
   const scopePlatform = scopePlatforms.length === 1 ? scopePlatforms[0] : null;
-  const softError = q.isError && rows.length > 0 && (isDeepRefused(q.error) || isRateLimited(q.error));
-  // A no-data refetch resets isError to false, so hold on the last settled outcome or each retry restarts the 2 s wait.
-  const errorHeld = useHeldFor(q.errorUpdatedAt > q.dataUpdatedAt && !softError, 2000);
+  // A no-data refetch resets isError and error, so the last settled outcome decides or each retry flickers back to the skeleton.
+  const readFailed = q.errorUpdatedAt > q.dataUpdatedAt;
+  const [last, setLast] = useState<{ key: string; error: Error | null }>({ key: "", error: null });
+  if (q.error && (q.error !== last.error || q.keyHash !== last.key)) setLast({ key: q.keyHash, error: q.error });
+  const loadError = q.error ?? (readFailed && last.key === q.keyHash ? last.error : null);
+  const softError = readFailed && rows.length > 0 && (isDeepRefused(loadError) || isRateLimited(loadError));
+  const errorHeld = useHeldFor(readFailed && !softError, 2000);
   const groupsFailHeld = useHeldFor(inbox.failed.size > 0, 2000);
   const listState = inboxListState({
-    rows: rows.length, isError: q.isError, errorHeld, groupsFailHeld, unknownAccount: q.unknownAccount, gated: q.gated,
+    rows: rows.length, readFailed, errorHeld, groupsFailHeld, unknownAccount: q.unknownAccount, gated: q.gated,
     fetched: q.isFetched, fetching: q.isFetching, fetchedLive: q.fetchedLive, fromSeed: isFromSeed,
     groupFilling, groupsFailed: inbox.failed.size, groupsPending: inbox.pending.size,
     waits: { grey: greyCreators.length, loading: loadingCreators.length, cellDown: cellDownIds.length },
@@ -848,9 +852,9 @@ export function FanList({
           q.isFetching && q.isPlaceholderData && "opacity-60",
         )}
       >
-        {errorHeld && q.isError && !softError && (
+        {errorHeld && (
           <div className="p-4 text-xs text-warn">
-            {describeLoadError(q.error as Error, { platform: scopePlatform })}
+            {describeLoadError(loadError, { platform: scopePlatform })}
           </div>
         )}
         {groupsFailHeld && (
@@ -914,7 +918,7 @@ export function FanList({
         })}
         {softError && !q.isFetching && (
           <p role="status" className="px-4 pt-2 text-xs text-fg-dim">
-            {isDeepRefused(q.error) ? "Reload to load older chats." : `${platformRow(scopePlatform)?.label ?? "OnlyFans"} is busy, try again.`}
+            {isDeepRefused(loadError) ? "Reload to load older chats." : `${platformRow(scopePlatform)?.label ?? "OnlyFans"} is busy, try again.`}
           </p>
         )}
         <div

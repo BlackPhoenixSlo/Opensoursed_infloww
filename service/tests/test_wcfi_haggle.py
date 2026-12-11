@@ -15,13 +15,14 @@ from automations import pic_rating, wcfi_bot, wcfi_decide, wcfi_offers, wcfi_rat
 from automations import welcome_chatter_for_info as wc  # noqa: E402
 from db.engine import get_session  # noqa: E402
 from db.models import Fan, Message  # noqa: E402
-from test_wcfi_rate import ASK, CHAT, NOPIC, RATING, _entered, _listed, _say, _st  # noqa: E402
+from test_wcfi_rate import ASK, CHAT, NOPIC, RATING, _entered, _plain, _listed, _say, _st  # noqa: E402
 from test_wcfi_rate import _tick as _rate_tick  # noqa: E402
 from test_wcfi_bot import CLOSE, _disc_fan, _rated_turn  # noqa: E402
 
-OFFER = ["3$ no 😂", "but send me a pic of ur dick, if i like it u get 60% off 😏"]
-CONTENT = ["u want more? 😏", "send me a pic of ur dick, if i like it u get 60% off 😏"]
-EARNED = ["ok u want that discount? 😏", "send me a pic of ur dick, if i like it u get 60% off"]
+OFFER = ["3$ no 😂", "but send me a pic of ur dick, if i like it u get 60% off 😈"]
+CONTENT = ["u want more? 😈", "send me a pic of ur dick, if i like it u get 60% off 😈"]
+CONTENT_SENT = [CONTENT[0], CONTENT[1].removesuffix(" 😈")]
+EARNED = ["ok u want that discount? 😈", "send me a pic of ur dick, if i like it u get 60% off"]
 TEASE_FALLBACK = "3$ no 😂 u have to earn a discount"
 S0 = replace(wcfi_settings.DEFAULTS, haggle_tease_pct=0)
 S100 = replace(wcfi_settings.DEFAULTS, haggle_tease_pct=100)
@@ -50,12 +51,12 @@ def case_amount_capture_rows():
 
 
 def case_first_line_rows():
-    rest = "but send me a pic of ur dick, if i like it u get 60% off 😏"
+    rest = "but send me a pic of ur dick, if i like it u get 60% off 😈"
     rows = [("3$", 2000, "3$ no 😂"), ("20$", 2000, "lol no 😂"), ("$25", 2000, "lol no 😂"), (None, 2000, "lol no 😂"),
             ("5 bucks", 1500, "5 bucks no 😂")]
     for amount, price, first in rows:
         assert wcfi_bot.offer_lines(amount, price, 60) == [first, rest], (amount, price)
-    assert wcfi_bot.offer_lines("3$", 1500, 40)[1].endswith("u get 40% off 😏")
+    assert wcfi_bot.offer_lines("3$", 1500, 40)[1].endswith("u get 40% off 😈")
 
 
 def _snap(**kw) -> wcfi_decide.RateSnap:
@@ -120,7 +121,7 @@ def case_offer_lane_rows():
     assert wcfi_rate.offer(_unrated(close={**CLOSE, "price_cents": 300}), msgs, s, keys=True) is None
     assert wcfi_rate.offer(_unrated(close=None), msgs, s, keys=True) is None
     got = wcfi_rate.offer(_unrated(close={**CLOSE, "price_cents": 500}), msgs, s, keys=True)
-    want = ["3$ no 😂", "but send me a pic of ur dick, if i like it u get 40% off 😏"]
+    want = ["3$ no 😂", "but send me a pic of ur dick, if i like it u get 40% off 😈"]
     assert got == wcfi_rate.AskOffer(300, want, "haggle"), got
     for bare in ("discount", "Discount!", "a discount", "discount pls"):
         assert wcfi_bot.asks_discount([("in", bare)]), bare
@@ -212,12 +213,13 @@ async def case_haggle_after_the_ppv_gets_the_offer_then_rating_and_first_discoun
     aid, fid = "acc_haggle1", 18_101
     fake, fakes, n, llm = await _offered(aid, fid)
     assert _texts(fake)[n:] == OFFER and len(fakes.llm) == llm, (fake.sent[n:], fakes.llm[llm:])
+    assert fake.raw[n:] == [OFFER[0], f"<p>{OFFER[1].replace('60% off', '<strong>60% off</strong>')}</p>"], fake.raw[n:]
     st = await _st(aid, fid)
     assert st["rate_asked_at"] and st["ask_trigger"] == "haggle", st
     await _say(aid, fid, "here u go", pic=True)
     res = await _tick(aid)
     rating, disc = fake.sent[-2], fake.sent[-1]
-    assert rating[1] == RATING and disc[1] == "ok u get 60% off cause i like ur dick 😈", fake.sent
+    assert rating[1] == RATING and disc[1] == "60% OFF 😈\nok u get it cause i like ur dick", fake.sent
     assert disc[2].get("price") == 6.0 and res["newly_skiplisted"] == 1, (disc, res)
     assert ASK not in _texts(fake) and _texts(fake).count(OFFER[0]) == 1, fake.sent
 
@@ -387,7 +389,7 @@ async def case_quoted_price_caps_the_first_discount():
     await _say(aid, fid, "here u go", pic=True)
     await _tick(aid)
     disc = fake.sent[-1]
-    assert disc[2].get("price") == 5.0 and disc[1] == "ok u get 67% off cause i like ur dick 😈", disc
+    assert disc[2].get("price") == 5.0 and disc[1] == "67% OFF 😈\nok u get it cause i like ur dick", disc
 
 
 async def case_purchase_during_the_typing_delay_stops_the_offer():
@@ -444,19 +446,19 @@ async def case_partial_offer_send_still_counts_as_the_ask():
     finally:
         fake.send_message = real
     st = await _st(aid, fid)
-    assert calls == OFFER and st["rate_asked_at"] and st["ask_trigger"] == "haggle", (calls, st)
+    assert [_plain(c) for c in calls] == OFFER and calls[1].startswith("<p>") and st["rate_asked_at"] and st["ask_trigger"] == "haggle", (calls, st)
 
 
 async def case_content_ask_after_the_ppv_gets_the_offer_then_rating_and_first_discount():
     aid, fid = "acc_content1", 18_201
     fake, fakes, n, llm = await _offered(aid, fid, "send me more")
-    assert _texts(fake)[n:] == CONTENT and len(fakes.llm) == llm, (fake.sent[n:], fakes.llm[llm:])
+    assert _texts(fake)[n:] == CONTENT_SENT and len(fakes.llm) == llm, (fake.sent[n:], fakes.llm[llm:])
     st = await _st(aid, fid)
     assert st["rate_asked_at"] and st["ask_trigger"] == "content" and st["quoted_cents"] == 600, st
     await _say(aid, fid, "here u go", pic=True)
     await _tick(aid)
     rating, disc = fake.sent[-2], fake.sent[-1]
-    assert rating[1] == RATING and disc[1] == "ok u get 60% off cause i like ur dick 😈", fake.sent
+    assert rating[1] == RATING and disc[1] == "60% OFF 😈\nok u get it cause i like ur dick", fake.sent
     assert disc[2].get("price") == 6.0, disc
     assert ASK not in _texts(fake) and _texts(fake).count(CONTENT[0]) == 1, fake.sent
 
@@ -464,7 +466,7 @@ async def case_content_ask_after_the_ppv_gets_the_offer_then_rating_and_first_di
 async def case_content_offer_counts_as_the_ask():
     aid, fid = "acc_content2", 18_202
     fake, _, n, _ = await _offered(aid, fid, "i want it")
-    assert _texts(fake)[n:] == CONTENT, fake.sent[n:]
+    assert _texts(fake)[n:] == CONTENT_SENT, fake.sent[n:]
     for words in ("show me more", "what are u doing"):
         await _say(aid, fid, words)
         await _tick(aid)
@@ -538,7 +540,7 @@ async def case_capped_run_still_sends_the_content_offer():
         await _tick(aid, only_fan_ids=[fid])
     finally:
         llm_client.cap_state = real
-    assert _texts(fake)[n:] == CONTENT and len(fakes.llm) == llm, fake.sent[n:]
+    assert _texts(fake)[n:] == CONTENT_SENT and len(fakes.llm) == llm, fake.sent[n:]
 
 
 def case_arm_table():
@@ -614,7 +616,7 @@ async def case_tease_arm_teases_then_offers_then_rates_with_first_discount():
     await _say(aid, fid, "here u go", pic=True)
     await _tease_tick(aid)
     rating, disc = fake.sent[-2], fake.sent[-1]
-    assert rating[1] == RATING and disc[1] == "ok u get 60% off cause i like ur dick 😈", fake.sent
+    assert rating[1] == RATING and disc[1] == "60% OFF 😈\nok u get it cause i like ur dick", fake.sent
     st = await _st(aid, fid)
     assert st["discount_at"] and st["haggle_arm"] == "tease", st
     assert not any(x.startswith("3$ no") for x in _texts(fake)), fake.sent
@@ -713,7 +715,7 @@ async def case_pic_on_the_tease_turn_is_rated():
     await _say(aid, fid, "gimme for 3$ here u go", pic=True)
     await _tease_tick(aid)
     rating, disc = fake.sent[-2], fake.sent[-1]
-    assert rating[1] == RATING and disc[1] == "ok u get 60% off cause i like ur dick 😈", fake.sent
+    assert rating[1] == RATING and disc[1] == "60% OFF 😈\nok u get it cause i like ur dick", fake.sent
     assert not (await _st(aid, fid)).get("haggle_teased_at")
 
 

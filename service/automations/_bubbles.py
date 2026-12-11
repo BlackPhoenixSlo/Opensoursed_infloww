@@ -292,6 +292,7 @@ def _looks_like_echo(part: str, last_in: str) -> bool:
 
 _HTML_OPEN = "<"
 _TAG_RE = re.compile(r"<[^>]+>")
+_HTML_BREAK = re.compile(r"<br\s*/?>|</p>\s*<p[^>]*>", re.I)
 
 
 
@@ -300,7 +301,7 @@ def _strip_html(s: str | None) -> str:
         return ""
     if _HTML_OPEN not in s:
         return s.strip()
-    return _TAG_RE.sub("", s).strip()
+    return _TAG_RE.sub("", _HTML_BREAK.sub("\n", s)).strip()
 
 
 def _history_text(direction: str, body: str | None, image_desc: str | None) -> str:

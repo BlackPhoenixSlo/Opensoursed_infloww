@@ -1,16 +1,20 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 
-import { perfIngestOff } from "@/lib/perfLog";
 import { PERF_NOTICE, PerfNotice } from "./PerfNotice";
 
-vi.mock("@/lib/perfLog", () => ({ perfIngestOff: vi.fn(() => false) }));
+const cap = vi.hoisted(() => ({ on: true, fns: new Set<() => void>() }));
+vi.mock("@/lib/perfLog", () => ({
+  perfCaptureOn: () => cap.on,
+  perfCaptureSubscribe: (fn: () => void) => { cap.fns.add(fn); return () => cap.fns.delete(fn); },
+}));
+const setCapture = (on: boolean) => act(() => { cap.on = on; cap.fns.forEach((fn) => fn()); });
 
 const notice = () => screen.queryByText(PERF_NOTICE);
 
 beforeEach(() => {
   window.localStorage.clear();
-  vi.mocked(perfIngestOff).mockReturnValue(false);
+  cap.on = true;
 });
 afterEach(() => {
   cleanup();
@@ -32,9 +36,17 @@ it("Got it hides it and it stays hidden on remount", () => {
 });
 
 it("hidden when capture is off", () => {
-  vi.mocked(perfIngestOff).mockReturnValue(true);
+  cap.on = false;
   render(<PerfNotice />);
   expect(notice()).toBeNull();
+});
+
+it("server turns capture off after mount → hidden; back on → shown", () => {
+  render(<PerfNotice />);
+  setCapture(false);
+  expect(notice()).toBeNull();
+  setCapture(true);
+  expect(notice()).toBeTruthy();
 });
 
 it("storage throwing: still shown, Got it hides it for the session", () => {

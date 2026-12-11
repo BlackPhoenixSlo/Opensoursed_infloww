@@ -78,6 +78,7 @@ from . import pic_rating, wcfi_rate
 from . import wcfi_bot
 from . import wcfi_unsend
 from . import wcfi_early
+from . import wcfi_style
 from . import wcfi_sell
 from . import wcfi_caption
 from . import _reply_shape
@@ -1407,6 +1408,8 @@ async def _load_run_config(account_id: str, payload: dict, knobs: _PayloadKnobs,
     max_fan_messages = _cutoff_of(rule_settings)
     closing = _closing_ppv_of(rule_settings)
     settings = Settings.from_steps(rule_settings)
+    if platforms.for_account(account_id) is not platforms.ONLYFANS:
+        settings = replace(settings, rich_rate_on=False)
     mid_funnel_fans = await _load_mid_funnel_fans(account_id)
     promo_spam = await load_promo_spam_ids(account_id)
     all_folders = rule_settings.get("closing_all_folders") is True
@@ -1504,6 +1507,7 @@ class _Turn:
     info: Info | None = None
     extract_ran: bool = False
     sent_ids: set[int | str] = field(default_factory=set)
+    last_sent: str = ""
     gif_ids: set[int | str] = field(default_factory=set)
     close_outcome: str | None = None
     arm: str | None = None
@@ -2085,6 +2089,14 @@ async def _turn_shape(t: _Turn, raw: str, fan_lang: str, sticker_tag,
     return parts
 
 
+def last_out(c: _Candidate) -> str:
+    return next((b for d, b in reversed(c.messages) if d == "out"), "")
+
+
+def dressed(c: _Candidate, parts: list[str], settings: Settings, prev: str | None = None) -> list[str]:
+    return wcfi_style.dress(parts, last_out(c) if prev is None else prev, settings.rich_rate_on)
+
+
 def _turn_keys(t: _Turn) -> tuple[str, str, str]:
     anchor = f"wcfi:{t.c.fan_id}:{t.c.last_in_id}"
     return "welcome_chatter", anchor, f"{anchor}:sticker"
@@ -2174,8 +2186,9 @@ async def _turn_send_bubbles(t: _Turn, parts: list[str], landed: list[int], anch
     account_id, fan_id = cfg.account_id, t.c.fan_id
     kind, turn_anchor, _ = _turn_keys(t)
     anchor = anchor or turn_anchor
-    typing = [typing_delay_seconds(p, cfg.typing_wpm) for p in parts]
+    typing = [typing_delay_seconds(_strip_html(p), cfg.typing_wpm) for p in parts]
     quiet = _turn_pace(t, typing).hold_s if parts and _pace_live(cfg) else 0.0
+    parts = dressed(t.c, parts, cfg.settings)
     for idx, part in enumerate(parts):
         if await _hold_turn(t, typing[idx], quiet if idx == 0 else 0.0, stop):
             return False
@@ -2207,6 +2220,7 @@ async def _turn_send_bubbles(t: _Turn, parts: list[str], landed: list[int], anch
         reconciled = send_ops.is_reconciled(result)
         if reconciled or msg_id:
             t.sent_ok = True
+            t.last_sent = part
             landed.append(idx)
             if msg_id:
                 t.sent_ids.add(msg_id)

@@ -11,7 +11,7 @@ import logging  # noqa: E402
 from datetime import datetime, timedelta  # noqa: E402
 from unittest.mock import patch  # noqa: E402
 
-from automations import pic_rating, wcfi_bot, wcfi_decide, wcfi_offers, wcfi_rate, wcfi_settings  # noqa: E402
+from automations import pic_rating, wcfi_bot, wcfi_decide, wcfi_offers, wcfi_rate, wcfi_settings, wcfi_style  # noqa: E402
 from automations import _info_jev as ij  # noqa: E402
 from automations import welcome_chatter_for_info as wc  # noqa: E402
 from automations.fan_state import fan_state, put_fan_state  # noqa: E402
@@ -23,11 +23,12 @@ from of_pacing import SendDispatchExpired  # noqa: E402
 from fans import _pic_rating  # noqa: E402
 from _gc_fixtures import _add_msgs, _enable_welcome, _seed_account, _seed_fan  # noqa: E402
 import llm_client  # noqa: E402
-from test_wcfi_rate import CHAT, RATING, Fakes, _entered, _listed, _say, _use_fake  # noqa: E402
+from test_wcfi_rate import CHAT, RATING, Fakes, _entered, _plain, _listed, _say, _use_fake  # noqa: E402
 from test_wcfi_rate import _tick as _rate_tick  # noqa: E402
 
 LINES = list(wcfi_settings.BOT_OPENER_LINES)
 RATED_LINES = list(wcfi_settings.BOT_RATED_LINES)
+RATED_SENT = [*RATED_LINES[:-1], RATED_LINES[-1].removesuffix(" 😈")]
 REC = {"bucket": "big", "score": 9, "desc": "d", "fields": {}, "at": "2026-12-01T00:00:00"}
 FACE = {"face_visible": "yes", "face_and_dick_same_photo": "yes", "looks_adult": "yes", "expression": "smile",
         "beard": "beard", "hair": "short"}
@@ -570,7 +571,7 @@ async def case_a_bot_lane_rating_that_landed_before_its_commit_replays_off_turn(
     finally:
         wcfi_rate.save_keys = real
     pending = (await _op(aid, fid))["pending_rating"]
-    assert pending["parts"] == [RATING] and _texts(fake).count(RATING) == 1, (pending, fake.sent)
+    assert [_plain(p) for p in pending["parts"]] == [RATING] and _texts(fake).count(RATING) == 1, (pending, fake.sent)
     fakes.bucket = "huge"
     await _tick(aid)
     await _tick(aid)
@@ -601,7 +602,7 @@ async def case_his_pic_is_rated_then_normal_chat_with_the_joke_line():
     for i in range(4):
         await _say(aid, fid, f"another {i}", pic=True)
         res = await _tick(aid)
-        assert _texts(fake)[-1] == RATING and res["closing_ppvs_sent"] == 0, (fake.sent, res)
+        assert _texts(fake)[-1] == (RATING if i % 2 == 0 else RATING.replace(" 😳", "")) and res["closing_ppvs_sent"] == 0, (fake.sent, res)
     user = [c["messages"][1]["content"] for c in fakes.llm if "rate it" in c["messages"][0]["content"]]
     assert len(user) == 5 and "already got your rating" not in user[0], user
     assert "LAST PIC (you gave it 9/10): a close-up of an erect penis" in user[1], user[1]
@@ -875,14 +876,14 @@ async def case_rated_ask_face_only_gets_a_face_line_then_the_reask_once():
     fakes.face = {**FACE, "face_and_dick_same_photo": "no"}
     await _say(aid, fid, "my face", pic=True)
     await _tick(aid)
-    assert _texts(fake) == [*RATED_LINES, CHAT, RATED_LINES[-1]], fake.sent
+    assert _texts(fake) == [*RATED_LINES, CHAT, RATED_SENT[-1]], fake.sent
     face = [c["messages"][1]["content"] for c in fakes.llm if "He sent his face only" in c["messages"][0]["content"]]
     assert face and face[-1].startswith("HIS FACE: smiling, a beard, short hair\n"), face
     op = await _op(aid, fid)
     assert op["face_reask_at"] and not op.get("done_at"), op
     await _say(aid, fid, "face again", pic=True)
     await _tick(aid)
-    assert _texts(fake) == [*RATED_LINES, CHAT, RATED_LINES[-1], CHAT], fake.sent
+    assert _texts(fake) == [*RATED_LINES, CHAT, RATED_SENT[-1], CHAT], fake.sent
     op = await _op(aid, fid)
     assert op["done_reason"] == "face_only" and op["done_at"], op
     assert (await _rated(aid, fid))["rating"] == REC
@@ -905,7 +906,7 @@ async def case_rated_ask_face_writer_failure_sends_the_reask_alone():
         await _tick(aid)
     finally:
         llm_client.chat = chat
-    assert _texts(fake) == [*RATED_LINES, RATED_LINES[-1]], fake.sent
+    assert _texts(fake) == [*RATED_LINES, RATED_SENT[-1]], fake.sent
 
 
 async def case_rated_ask_dick_only_is_rerated_without_a_face_line():
@@ -1005,7 +1006,7 @@ def case_face_line_with_a_label_leak_is_dropped():
     assert not pic_rating.leaks("ok that smile tho", [])
 
 
-CAPTION = "ok u get 60% off cause i like ur dick 😈"
+CAPTION = "60% OFF 😈\nok u get it cause i like ur dick"
 
 
 def _ppvs(fake) -> list:
@@ -1024,7 +1025,7 @@ async def _closed_and_asked(aid: str, fid: int):
     n = len(fake.sent)
     await _say(aid, fid, "wait are you a bot?")
     await _tick(aid)
-    assert _texts(fake)[n:] == RATED_LINES, fake.sent
+    assert _texts(fake)[n:] == RATED_SENT, fake.sent
     fakes.face = dict(FACE)
     return fake, fakes
 
@@ -1152,8 +1153,11 @@ async def case_second_discount_send_failure_retries_the_held_payload_without_his
         cf = json.loads(f.custom_fields)
         cf[wcfi_offers.STATE_KEY]["price_cents"] = 9900
         f.custom_fields = json.dumps(cf)
-    await _tick(aid)
+    held = rs["discount2_payload"]["text"]
+    assert held.startswith("<p>") and "OFF" in held, held
+    await _tick(aid, tuning={"rich_rate_on": False, "rate_discount_headline": "", "rate_discount_caption": "new"})
     assert _is_second(fake.sent[-1]) and len(_ppvs(fake)) == 3, fake.sent
+    assert fake.raw[-1] == held, (fake.raw[-1], held)
     await _tick(aid)
     rs = await _rated(aid, fid)
     assert len(_ppvs(fake)) == 3 and wcfi_rate.discounts(rs) == 2 and not rs.get("discount2_payload"), (fake.sent, rs)
@@ -1166,7 +1170,7 @@ async def case_package_rating_reply_replays_then_sends_the_second_discount():
     await _say(aid, fid, "whole package", pic=True)
     await _tick(aid)
     op = await _op(aid, fid)
-    assert _texts(fake)[-1] == RATED_LINES[-1] and op["pending_rating"]["parts"], (fake.sent, op)
+    assert _texts(fake)[-1] == RATED_SENT[-1] and op["pending_rating"]["parts"], (fake.sent, op)
     await _tick(aid)
     assert _texts(fake)[-2] == RATING and _is_second(fake.sent[-1]) and len(_ppvs(fake)) == 3, fake.sent
 
@@ -1441,6 +1445,7 @@ async def case_face_reask_that_never_lands_gives_up_after_three_tries():
 
 
 DISC_LINES = [line.replace("{pct}", "60") for line in wcfi_settings.DISCOUNT_ASK_LINES]
+DISC_SENT = [DISC_LINES[0].removesuffix(" 😈"), *DISC_LINES[1:]]
 QUIET_JEV: list[str] = []
 
 
@@ -1545,7 +1550,7 @@ def case_discount_ask_promises_the_offer_the_ppv_gives():
         lines = wcfi_bot.discount_ask_lines(f, settings)
         assert lines[-1].endswith(f"another {pct}% off") and "{pct}" not in "".join(lines), (close, pct, lines)
         offer = wcfi_rate.close_discount(close, settings)
-        assert offer[2] == settings.rate_discount_caption.replace("{pct}", pct), offer
+        assert offer[2] == f'<p>{wcfi_style.big(pct + "% OFF 😈")}<br />{settings.rate_discount_caption}</p>', offer
     c = _rated_turn(_disc_fan(), "any cheaper").c
     for price in (300, 299):
         assert not wcfi_bot.discount_ask_due(_disc_fan(close={**CLOSE, "price_cents": price}), c,
@@ -1568,7 +1573,7 @@ async def case_discounted_fan_asking_cheaper_gets_the_package_ask_then_the_secon
     n, llm = len(fake.sent), len(fakes.llm)
     await _say(aid, fid, "can I get it for 3%")
     await _tick(aid)
-    assert _texts(fake)[n:] == DISC_LINES and len(fakes.llm) == llm, (fake.sent[n:], fakes.llm[llm:])
+    assert _texts(fake)[n:] == DISC_SENT and len(fakes.llm) == llm, (fake.sent[n:], fakes.llm[llm:])
     op = await _op(aid, fid)
     assert op["ask"] == wcfi_bot.DISCOUNT and op["trigger"] == wcfi_bot.ASKED_RATED and op["asked_rated_at"], op
     assert op["face_reask_line"] == DISC_LINES[-1], op
@@ -1581,7 +1586,7 @@ async def case_discounted_fan_asking_cheaper_gets_the_package_ask_then_the_secon
         n = len(fake.sent)
         await _say(aid, fid, text)
         await _tick(aid)
-        assert not set(DISC_LINES) & set(_texts(fake)[n:]) and len(_ppvs(fake)) == 3, fake.sent[n:]
+        assert not set(DISC_SENT) & set(_texts(fake)[n:]) and len(_ppvs(fake)) == 3, fake.sent[n:]
 
 
 @_jev_stubbed
@@ -1620,7 +1625,7 @@ async def case_no_discount_ask_for_a_rated_fan_with_no_discount_yet():
     n = len(fake.sent)
     await _say(aid, fid, "any cheaper")
     await _tick(aid)
-    assert not set(DISC_LINES) & set(_texts(fake)[n:]) and len(_ppvs(fake)) == 2, fake.sent[n:]
+    assert not set(DISC_SENT) & set(_texts(fake)[n:]) and len(_ppvs(fake)) == 2, fake.sent[n:]
     assert (await _op(aid, fid)).get("ask") is None
 
 
@@ -1635,7 +1640,7 @@ async def case_discount_ask_beats_a_persona_that_forbids_ai_but_a_bot_question_t
     n = len(fake.sent)
     await _say(aid, fid, "discount pls")
     await _tick(aid)
-    assert _texts(fake)[n:] == DISC_LINES, fake.sent[n:]
+    assert _texts(fake)[n:] == DISC_SENT, fake.sent[n:]
     fakes.face = dict(FACE)
     await _say(aid, fid, "whole package", pic=True)
     await _tick(aid)
@@ -1645,7 +1650,7 @@ async def case_discount_ask_beats_a_persona_that_forbids_ai_but_a_bot_question_t
     n = len(fake.sent)
     await _say(aid, fid, "any cheaper? are you a bot")
     await _tick(aid)
-    assert _texts(fake)[n:] == RATED_LINES and (await _op(aid, fid)).get("ask") is None, fake.sent[n:]
+    assert _texts(fake)[n:] == RATED_SENT and (await _op(aid, fid)).get("ask") is None, fake.sent[n:]
 
 
 @_jev_stubbed
@@ -1683,7 +1688,7 @@ async def case_floored_close_promises_and_sends_the_same_smaller_discount():
     n = len(fake.sent)
     await _say(aid, fid, "any cheaper?")
     await _tick(aid)
-    assert _texts(fake)[n:] == [DISC_LINES[0], DISC_LINES[1].replace("60%", "40%")], fake.sent[n:]
+    assert _texts(fake)[n:] == [DISC_SENT[0], DISC_LINES[1].replace("60%", "40%")], fake.sent[n:]
     fakes.face = dict(FACE)
     await _say(aid, fid, "whole package", pic=True)
     await _tick(aid)
@@ -1695,7 +1700,7 @@ async def case_floored_close_promises_and_sends_the_same_smaller_discount():
     n = len(fake.sent)
     await _say(aid, fid, "any cheaper?")
     await _tick(aid)
-    assert not any("% off" in x or x == DISC_LINES[0] for x in _texts(fake)[n:]), fake.sent[n:]
+    assert not any("% off" in x or x == DISC_SENT[0] for x in _texts(fake)[n:]), fake.sent[n:]
     assert len(_ppvs(fake)) == 2 and (await _op(aid, fid)).get("ask") is None, fake.sent
 
 
@@ -1735,12 +1740,12 @@ async def case_discount_ask_with_an_incomplete_profile_makes_no_paid_call():
     n, llm, jev = len(fake.sent), len(fakes.llm), len(QUIET_JEV)
     await _say(aid, fid, "can I get it for 3%")
     await _tick(aid)
-    assert _texts(fake)[n:] == DISC_LINES, fake.sent[n:]
+    assert _texts(fake)[n:] == DISC_SENT, fake.sent[n:]
     assert len(fakes.llm) == llm and len(QUIET_JEV) > jev, (fakes.llm[llm:], QUIET_JEV)
 
 
 REASK = wcfi_settings.RATE_REASK_LINE
-NOPIC2 = wcfi_settings.RATE_NOPIC_CAPTION.replace("{pct}", "60")
+NOPIC2 = wcfi_style.caption(wcfi_settings.RATE_DISCOUNT_HEADLINE, wcfi_settings.RATE_NOPIC_CAPTION, 60, False)
 
 
 async def _package_asked(aid: str, fid: int):
@@ -1748,7 +1753,7 @@ async def _package_asked(aid: str, fid: int):
     n = len(fake.sent)
     await _say(aid, fid, "can I get it for 3%")
     await _tick(aid)
-    assert _texts(fake)[n:] == DISC_LINES, fake.sent[n:]
+    assert _texts(fake)[n:] == DISC_SENT, fake.sent[n:]
     return fake, fakes
 
 

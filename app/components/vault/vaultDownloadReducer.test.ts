@@ -6,11 +6,12 @@ import {
   BUSY_OFF, CANCELLED, DOWNLOAD_OFF, FINISHED_MAX, JOBS_MAX, MAX_DIRECT_STRIKES, QUEUE_FULL_OFF, RESTRICTED_OFF, SHARE_BATCH_BYTES,
   SHARE_COUNT_OFF, SHARE_HELD_BYTES, SHARE_MODE_OFF, UNFILED, UNSAVED_OFF, addToBatches,
   batchLabel, busyOff, canFetchMore, canQueue, canRetry, creatorDir, dlAccess, downloadGate, downloadLabel, fileName, folderOf, countText,
-  heldBytes, holdsFiles, initialDownloadState, isBusy, mimeFor, outcomeParts, panelTitle, progressText, queues,
+  heldBytes, holdsFiles, isBusy, mimeFor, outcomeParts, panelTitle, progressText, queues,
   readyBatch, retryable, retryJobOf, safeName, sourceFor, summarize, toItems, unsaved,
   vaultDownloadReducer, type Action, type DlAccess, type DlBatch, type DlJobArgs, type DlMode, type DlSink,
   type DlState,
 } from "./vaultDownloadReducer";
+import { initialDownloadState } from "./vaultDownloadState";
 
 const run = (actions: Action[], from: DlState = initialDownloadState): DlState => actions.reduce(vaultDownloadReducer, from);
 

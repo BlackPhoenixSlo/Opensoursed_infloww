@@ -18,7 +18,7 @@ from db.models import Fan, Message, ScheduledJob  # noqa: E402
 from sqlalchemy import select  # noqa: E402
 from test_wcfi_rate import CHAT, NOPIC, RATING, _entered, _listed, _say, _st  # noqa: E402
 from test_wcfi_bot import CLOSE  # noqa: E402
-from test_wcfi_haggle import CONTENT, NUDGE_OFF, OFFER, S0, _offered, _texts, _tick, _unrated  # noqa: E402
+from test_wcfi_haggle import CONTENT, CONTENT_SENT, NUDGE_OFF, OFFER, S0, _offered, _texts, _tick, _unrated  # noqa: E402
 
 
 async def _requeue_tick(aid: str, **extra):
@@ -118,7 +118,7 @@ async def case_content_offer_gets_nudged_too():
     fake, _, n, _ = await _offered(aid, fid, "send me more")
     await _say(aid, fid, "lol no")
     await _tick(aid)
-    assert _texts(fake)[n:] == [*CONTENT, CHAT] and (await _st(aid, fid))["haggle_nudges"] == 1, fake.sent[n:]
+    assert _texts(fake)[n:] == [*CONTENT_SENT, CHAT] and (await _st(aid, fid))["haggle_nudges"] == 1, fake.sent[n:]
 
 
 async def case_pic_after_a_nudge_rates_and_stops_the_nudges():
@@ -129,7 +129,7 @@ async def case_pic_after_a_nudge_rates_and_stops_the_nudges():
     await _say(aid, fid, "fine here", pic=True)
     await _tick(aid)
     rating, disc = fake.sent[-2], fake.sent[-1]
-    assert rating[1] == RATING and disc[1] == "ok u get 60% off cause i like ur dick 😈", fake.sent
+    assert rating[1] == RATING and disc[1] == "60% OFF 😈\nok u get it cause i like ur dick", fake.sent
     st = await _st(aid, fid)
     assert st["haggle_nudges"] == 1 and st["discount_at"] and st["done_reason"] == "rated", st
     n = len(fake.sent)

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import REGISTRY from "./perfKinds.json";
 import type { PerfEvent, PerfPhase } from "./perfLog";
 import {
   ADOPT_AFTER_MS, BACKOFF_MAX_MS, BACKOFF_MIN_MS, CHUNK_EVENTS, HEARTBEAT_MS, MAX_BYTES, MAX_AGE_MS, SAVE_EVERY_MS,
@@ -160,6 +161,16 @@ describe("bounds", () => {
       "frame/done", "scroll/done", "input/done", "capture.stats/done", "net.ttfb/done", "chat.list/requested", "capture.stats/done", "chat.send/start",
       "tab.vis/done", "chat.open/done", "chat.messages/waiting", "update.recovery/start",
     ]);
+  });
+
+  it("every registry bulk kind outside net.* drops before normal kinds", () => {
+    const bulk = Object.entries(REGISTRY.class).filter(([k, c]) => c === "bulk" && k !== "net" && !k.startsWith("net.")).map(([k]) => k);
+    expect(bulk.length).toBeGreaterThan(0);
+    for (const kind of bulk) {
+      const events = [ev("chat.list", "requested", T0 + 2), ev(kind, "done", T0 + 1)];
+      const total = events.reduce((n, e) => n + eventBytes(e), 0);
+      expect(trimToBytes(events, total - 1).map((e) => e.kind)).toEqual(["chat.list"]);
+    }
   });
 
   it("full outbox keeps under 2 MB per principal and counts drops", () => {

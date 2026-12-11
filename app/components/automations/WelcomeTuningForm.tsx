@@ -351,7 +351,15 @@ export function RatePicBlock(p: Props) {
       <NumField {...p} k="rate_after_exchanges" label="Ask after"
         hint="his messages after the PPV without a buy; as many again after the ask with no pic ends it" />
       <TextField {...p} k="rate_ask_line" label="Ask line" hint="sent as written" />
-      <TextField {...p} k="rate_discount_caption" label="Discount caption" hint="{pct} becomes the real % off" />
+      <SwitchField {...p} k="personal_ask_on" label="Personal ask"
+        text="Pic asks set in his job or hobby (coder: in front of his mac with a claude session open)" />
+      <p className={HINT}>Nothing matched or a custom ask line → the lines as written.</p>
+      <TextField {...p} k="rate_discount_headline" label="Discount headline"
+        hint="first line of the discount caption, big blue bold on OnlyFans; {pct} becomes the real % off" />
+      <TextField {...p} k="rate_discount_caption" label="Discount caption"
+        hint="line under the headline; with {pct} in it the headline is left out" />
+      <SwitchField {...p} k="rich_rate_on" label="Rich rating"
+        text="OnlyFans only: score big blue bold, % off bold in offer lines" />
       <TextField {...p} k="rate_unclear_line" label="Clearer-pic line" hint="sent once when the pic is too dark or blurry to rate" />
       <TextField {...p} k="rate_reask_line" label="Ask-again line" hint="asks for the pic again when he chats on without one" />
       <TextField {...p} k="rate_nopic_caption" label="No-pic caption"

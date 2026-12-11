@@ -7,6 +7,7 @@ const KINDS: Record<string, Record<string, Spec>> = REGISTRY.kinds;
 const GLOBAL: Record<string, Spec> = REGISTRY.global;
 const ROUTES = new Set<string>(REGISTRY.routes);
 const PHASES = new Set<string>(REGISTRY.phases);
+const BULK = new Set(Object.entries(REGISTRY.class as Record<string, string>).filter(([, c]) => c === "bulk").map(([k]) => k));
 const ERR_NAMES = Object.entries(REGISTRY.errName).map(([name, rx]) => [name, new RegExp(rx, "i")] as const);
 const ERR_VALUES = new Set([...Object.keys(REGISTRY.errName), "other"]);
 const ID = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/;
@@ -19,6 +20,10 @@ export function perfPhaseOk(phase: unknown): boolean {
 
 export function perfKindOk(kind: string): boolean {
   return Object.hasOwn(KINDS, kind);
+}
+
+export function perfKindBulk(kind: string): boolean {
+  return BULK.has(kind);
 }
 
 export function perfErrName(message: unknown): string {

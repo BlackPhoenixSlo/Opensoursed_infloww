@@ -326,6 +326,17 @@ export function perfIngestOff(): boolean {
   return ingestDisabled;
 }
 
+const captureListeners = new Set<() => void>();
+
+export function perfCaptureOn(): boolean {
+  return !ingestDisabled && capturing;
+}
+
+export function perfCaptureSubscribe(fn: () => void): () => void {
+  captureListeners.add(fn);
+  return () => captureListeners.delete(fn);
+}
+
 function wireEvent(e: PerfEvent): string {
   return JSON.stringify({
     opId: e.opId,
@@ -429,6 +440,7 @@ function noteReply(body: unknown): boolean {
 function setCapture(on: boolean): void {
   if (on === capturing) return;
   capturing = on;
+  captureListeners.forEach((fn) => fn());
   if (on) {
     void outbox?.captureOn();
     watchSlowInteractions();

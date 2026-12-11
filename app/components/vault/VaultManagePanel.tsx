@@ -9,7 +9,7 @@ import { Loader2, Square } from "lucide-react";
 import { EmptyState, IfModal } from "@/components/ui/infloww";
 import { VaultVideoPreview } from "@/components/chat/VaultPicker";
 import { useVaultAccount, useVaultAccountId } from "@/components/vault/VaultAccount";
-import { useVaultDownloadContext } from "@/components/vault/VaultDownloadPanel";
+import { useVaultDownloadContext } from "@/components/vault/vaultDownloadContext";
 import {
   creatorDir, dlAccess, downloadGate, downloadLabel, type DlGate, type DlMode,
 } from "@/components/vault/vaultDownloadReducer";

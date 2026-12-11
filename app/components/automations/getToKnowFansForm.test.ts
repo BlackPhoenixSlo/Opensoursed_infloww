@@ -17,7 +17,7 @@ const TUNING_DEFAULTS: TuningJson = {
   rate_pic: true, rate_after_exchanges: 2, rate_discount_pct: 60, rate_ask_line: "send a pic", rate_discount_caption: "{pct}% off", rate_unclear_line: "clearer pls", bot_opener_pct: 50, gif_ladder: [0.7, 0.8, 0.9], gif_only_pct: 5, bot_opener_lines: ["im a bot", "rate it"], bot_rated_lines: ["rated already", "face too"], welcome_line: "hey bb",
   early_close: true, early_close_lead: 2, early_tease_turns: 1,
   haggle_tease_pct: 50, haggle_nudge_on: true, haggle_max_nudges: 2, rate_nopic_asks: 2, rate_nopic_wait_min: 120, rate_nopic_caption: "{pct}% off anyway", rate_reask_line: "send it",
-  sell_on: true, sell_min: 2, sell_max: 7, sell_pct: 100, personal_caption_on: true,
+  sell_on: true, sell_min: 2, sell_max: 7, sell_pct: 100, personal_caption_on: true, personal_ask_on: true, rate_discount_headline: "{pct}% OFF", rich_rate_on: true,
 };
 const LIMITS = { max_turns: [1, 60], reply_temperature: [0, 1.5], reply_max_chars: [100, 1000], history_tail: [1, 40],
   read_wpm: [60, 1000], rate_after_exchanges: [1, 10], rate_discount_pct: [10, 90], bot_opener_pct: [0, 100], gif_only_pct: [0, 100], early_close_lead: [1, 9], early_tease_turns: [0, 3], haggle_tease_pct: [0, 100], haggle_max_nudges: [1, 5], rate_nopic_asks: [0, 5], rate_nopic_wait_min: [15, 1440], sell_min: [1, 10], sell_max: [1, 10], sell_pct: [0, 100], variants_max: 8, text_max: 300, think_max: 60, ladder_max: 5, kinds: ["simple", "standard", "complex", "sensitive"] };

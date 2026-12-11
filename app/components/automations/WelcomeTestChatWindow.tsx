@@ -13,6 +13,7 @@ import { loadTestPic, picTitle, TEST_PICS, type TestPic } from "@/components/aut
 import { playing, seenShown, typingShown, waitMs } from "@/components/automations/welcomePlayback";
 import { canSendLine, canUnsendAt, initWelcomeTurn, welcomeTurnReducer } from "@/components/automations/welcomeTestTurn";
 import { INLINE_EDIT, InsightsBlock, InsightsRow, NickEdit } from "@/components/chat/FanDrawerParts";
+import { OfRichText } from "@/components/chat/OfRichText";
 import { PicRatingGrid } from "@/components/chat/PicRatingGrid";
 import { PPV_BORDER, PPV_FILL, ppvPriceLabel } from "@/components/chat/PpvStatus";
 import { MediaStrip } from "@/components/settings/MediaStrip";
@@ -298,7 +299,7 @@ function ChatBubble({ bubble, onUnsend }: { bubble: Bubble; onUnsend?: () => voi
         fan ? "bg-[var(--inf-bubble-in,var(--color-bg-elev-1))] text-fg" : "bg-accent text-white", bubble.unsent && "line-through opacity-60")}>
         {/* eslint-disable-next-line @next/next/no-img-element */}
         {bubble.photo && <img src={bubble.photo} alt="His photo" className="mb-1 max-h-48 w-auto max-w-full rounded-md object-contain" />}
-        {bubble.text}
+        {fan ? bubble.text : <OfRichText raw={bubble.text} />}
         {bubble.unsent && <span data-testid="unsent" className="block text-xs text-muted no-underline">Unsent</span>}
       </div>
       {onUnsend && <IfButton icon={Undo2} aria-label="Unsend his line" title="Unsend" onClick={onUnsend} />}
@@ -312,7 +313,7 @@ function ClosingBubble({ ppv, accountId, media }: { ppv: ClosingPpv; accountId: 
     <div className="flex justify-end">
       <div data-testid="ppv" className={cn("flex flex-col whitespace-pre-wrap break-words text-white", MP.messageList.ppv,
         PPV_BORDER, PPV_FILL)}>
-        <span className={MP.messageList.ppvTitle}>{ppv.text}</span>
+        <OfRichText raw={ppv.text} className={MP.messageList.ppvTitle} />
         <MediaStrip media={strip} accountId={accountId} placeholder={MEDIA_PLACEHOLDER} />
         <div className={MP.messageList.paidTag}>{ppvPriceLabel(ppv.price_cents / 100)}</div>
       </div>

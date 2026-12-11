@@ -23,7 +23,11 @@ vi.mock("@/lib/relay", async (orig) =>
 vi.mock("@/lib/perfLog");
 vi.mock("@/lib/events", async () => (await import("./composerTestHarness")).mockEventsModule());
 vi.mock("@/hooks/useDeferredMount", () => ({ useDeferredMount: () => true }));
-vi.mock("@/hooks/useHeldFor", () => ({ useHeldFor: (active: boolean) => active }));
+const heldFor = vi.hoisted(() => ({ real: false }));
+vi.mock("@/hooks/useHeldFor", async (orig) => {
+  const real = await orig<typeof import("@/hooks/useHeldFor")>();
+  return { useHeldFor: (active: boolean, ms: number) => (heldFor.real ? real.useHeldFor(active, ms) : active) };
+});
 const rowRenders = vi.hoisted(() => new Map<string, number>());
 vi.mock("@/lib/chatDrafts", async (orig) => {
   const real = await orig<typeof import("@/lib/chatDrafts")>();
@@ -975,6 +979,27 @@ describe("FanList", () => {
       expect(mass).toBeEnabled();
       expect(mass).not.toHaveAttribute("title");
     });
+  });
+
+  it("a failed inbox read keeps its line through a no-data retry instead of flickering back to the skeleton", async () => {
+    heldFor.real = true;
+    try {
+      ACCOUNTS = [CREATOR_ACCOUNT];
+      let retry = false;
+      routeRelay("/api/of/v2/chats?", () => (retry ? new Promise(() => {}) : Promise.reject(new Error("upstream timeout: x"))));
+      const { queryClient } = renderFanList();
+      const skeleton = () => screen.queryByRole("list", { name: "Loading conversations" });
+      await vi.waitFor(() => expect(screen.getByText("OnlyFans timed out.")).toBeInTheDocument(), { timeout: 4000 });
+      retry = true;
+      await act(async () => {
+        void queryClient.refetchQueries({ type: "active" });
+      });
+      await vi.waitFor(() => expect(queryClient.isFetching()).toBeGreaterThan(0));
+      expect(screen.getByText("OnlyFans timed out.")).toBeInTheDocument();
+      expect(skeleton()).not.toBeInTheDocument();
+    } finally {
+      heldFor.real = false;
+    }
   });
 
   describe("a Fanvue Creator's load error names Fanvue", () => {

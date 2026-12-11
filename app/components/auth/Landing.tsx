@@ -34,12 +34,13 @@ import { SITE_URL } from "@/lib/site";
 import { errorCode, signIn, TwoFactorRequired, type TwoFactorChallenge } from "@/lib/twoFactor";
 import { nextHref as pickNext } from "@/components/auth/nextPath";
 
-const TwoFactorStep = dynamic(() => import("@/components/auth/TwoFactorStep"));
 import {
   Badges, Bang, EyeIcon, EyeOffIcon, HINT, INPUT, INPUT_LOGIN, Logo, Notice, PINK, PINK_TEXT, UNDERLINE, WRAP,
 } from "@/components/auth/SiteLook";
 import { BRAND_NAME, DESKTOP_PLATFORMS, DESKTOP_URL } from "@/lib/brand";
 import { errText } from "@/lib/errText";
+
+const TwoFactorStep = dynamic(() => import("@/components/auth/TwoFactorStep"));
 
 type Mode = "login" | "register";
 
@@ -71,6 +72,7 @@ export default function Landing({ next }: { next?: string } = {}) {
     try {
       const u = username.trim().toLowerCase();
       if (mode === "login") {
+        import("@/components/auth/TwoFactorStep").catch(() => {});
         await signIn(u, password);
         signedIn();
       } else {

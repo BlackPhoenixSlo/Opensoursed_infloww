@@ -3,25 +3,24 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useCallback, useEffect, useReducer, useRef, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useEffect, useReducer, useRef, useSyncExternalStore } from "react";
 
 import { Download, FolderOpen, X } from "lucide-react";
 
 import { useAccounts } from "@/hooks/useAccounts";
 import { cn } from "@/lib/utils";
-import { DownloadCtx, useVaultDownloadContext, VAULT_PRO_PATH, type VaultDownload } from "./vaultDownloadContext";
-
-export { useVaultDownloadContext, VAULT_PRO_PATH, type VaultDownload };
+import { VAULT_PRO_PATH, type VaultDownload } from "./vaultDownloadContext";
 
 import {
   askWrite, canWrite, downloadSink, linksFor, linksShareFiles, pickRoot, runQueue, shareFiles, showSavedFolder,
   startDownload, type Sink, type StartArgs,
 } from "@/components/vault/vaultDownload";
 import {
-  batchLabel, canRetry, countText, holdsFiles, initialDownloadState, isBusy, outcomeParts, panelTitle, progressText,
+  batchLabel, canRetry, countText, holdsFiles, isBusy, outcomeParts, panelTitle, progressText,
   queues, readyBatch, retryable, summarize, unsaved, vaultDownloadReducer,
   type Action, type DlJobArgs,
 } from "@/components/vault/vaultDownloadReducer";
+import { initialDownloadState } from "@/components/vault/vaultDownloadState";
 
 const noSubscribe = () => () => {};
 
@@ -221,19 +220,9 @@ function useSyncedVaultDownload(): VaultDownload {
 
 export function VaultDownloadMount({ onReady }: { onReady: (dl: VaultDownload) => void }) {
   const dl = useSyncedVaultDownload();
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- propagate only when download state/sink changes
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- dl is a fresh object every render, so depending on it would loop setDl; its callbacks only change with state/sink
   useEffect(() => { onReady(dl); }, [onReady, dl.state, dl.sink]);
   return <VaultDownloadPanel dl={dl} />;
-}
-
-export function VaultDownloadProvider({ children }: { children: ReactNode }) {
-  const dl = useSyncedVaultDownload();
-  return (
-    <DownloadCtx.Provider value={dl}>
-      {children}
-      <VaultDownloadPanel dl={dl} />
-    </DownloadCtx.Provider>
-  );
 }
 
 function mb(n: number): string {

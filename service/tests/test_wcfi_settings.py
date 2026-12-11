@@ -193,7 +193,8 @@ def case_pace_knobs():
 
 def case_nopic_knobs():
     assert (DEFAULTS.rate_nopic_asks, DEFAULTS.rate_nopic_wait_min) == (2, 120)
-    assert "{pct}" in DEFAULTS.rate_nopic_caption and DEFAULTS.rate_reask_line
+    assert "{pct}" not in DEFAULTS.rate_nopic_caption and DEFAULTS.rate_reask_line
+    assert DEFAULTS.rate_discount_headline == "{pct}% OFF 😈" and DEFAULTS.rich_rate_on is True
     s = Settings.from_steps({"tuning": {"rate_nopic_asks": 9, "rate_nopic_wait_min": 1,
                                         "rate_nopic_caption": "x {pct}", "rate_reask_line": "again"}})
     assert (s.rate_nopic_asks, s.rate_nopic_wait_min, s.rate_nopic_caption, s.rate_reask_line) == (5, 15, "x {pct}",

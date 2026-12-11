@@ -58,6 +58,10 @@ const h = vi.hoisted(() => {
 const AID = "1000001";
 const { BEACH } = h;
 
+vi.mock("next/navigation", async (orig) => ({
+  ...(await orig<typeof import("next/navigation")>()),
+  usePathname: () => "/growth/vault-pro",
+}));
 vi.mock("@/components/vault/VaultAccount", () => ({
   useVaultAccountId: () => "1000001",
   useVaultAccount: () => ({ account: { id: "1000001", nickname: "Amy" } }),
@@ -148,13 +152,20 @@ vi.mock("@/components/vault/VaultPreviewMedia", () => ({ default: () => null }))
 vi.mock("@/components/chat/VaultPicker", () => ({ VaultVideoPreview: () => null }));
 
 import { VaultBrowseMemory } from "./VaultBrowseMemory";
-import { VaultDownloadProvider } from "./VaultDownloadPanel";
+import { VaultDownloadHost } from "./VaultDownloadHost";
 import VaultManagePanel, { FOLDER_LOADING } from "./VaultManagePanel";
 
 const renderPanel = (extrasOpen = false, onCloseExtras = () => {}) =>
   renderWithProviders(
-    <VaultDownloadProvider><VaultBrowseMemory><VaultManagePanel extrasOpen={extrasOpen} onCloseExtras={onCloseExtras} /></VaultBrowseMemory></VaultDownloadProvider>,
+    <VaultDownloadHost><VaultBrowseMemory><VaultManagePanel extrasOpen={extrasOpen} onCloseExtras={onCloseExtras} /></VaultBrowseMemory></VaultDownloadHost>,
   );
+
+beforeAll(async () => {
+  await import("./VaultDownloadPanel");
+  const { unmount } = renderWithProviders(<VaultDownloadHost>{null}</VaultDownloadHost>);
+  await act(() => new Promise((r) => setTimeout(r, 0)));
+  unmount();
+});
 
 beforeAll(() => {
   globalThis.IntersectionObserver = class {
@@ -436,7 +447,7 @@ describe("search while OF's own search runs", () => {
     expect(await screen.findByText("Searching OnlyFans…")).toBeInTheDocument();
     expect(screen.queryByText("No data")).toBeNull();
     h.searchingOf = false;
-    rerender(<VaultDownloadProvider><VaultBrowseMemory><VaultManagePanel /></VaultBrowseMemory></VaultDownloadProvider>);
+    rerender(<VaultDownloadHost><VaultBrowseMemory><VaultManagePanel /></VaultBrowseMemory></VaultDownloadHost>);
     expect(await screen.findByText("No data")).toBeInTheDocument();
     expect(screen.queryByText("Searching OnlyFans…")).toBeNull();
   });
@@ -645,7 +656,7 @@ it("an unrestricted chatter's access loading → all keeps the hook order and sh
   const { rerender } = renderPanel();
   expect(screen.queryByRole("button", { name: "standard:Photos Beach" })).toBeNull();
   h.access = { isLoading: false, isError: false };
-  rerender(<VaultDownloadProvider><VaultBrowseMemory><VaultManagePanel /></VaultBrowseMemory></VaultDownloadProvider>);
+  rerender(<VaultDownloadHost><VaultBrowseMemory><VaultManagePanel /></VaultBrowseMemory></VaultDownloadHost>);
   expect(screen.getByRole("button", { name: "standard:Photos Beach" })).toBeInTheDocument();
 });
 

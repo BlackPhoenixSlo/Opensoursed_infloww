@@ -158,6 +158,7 @@ function PhoneLauncher({ hidden, unread, onOpen }: { hidden: boolean; unread: bo
       key="icon"
       type="button"
       onPointerDown={onPointerDown}
+      // swallowClick: the release that tucked the icon must not land here and pull it straight back out.
       onClick={() => { if (!swallowClick()) onOpen(); }}
       style={{ left, top }}
       className={cn(

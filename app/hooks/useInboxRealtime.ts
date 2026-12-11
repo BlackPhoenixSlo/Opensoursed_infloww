@@ -129,7 +129,6 @@ function dmTracker() {
   const track = (accountId: string, a: Arrival, p: Parameters<typeof dmWatch>[0], probes: readonly DmProbe[]) => {
     const watch = dmWatch(p);
     const watched = probes.filter(([kind]) => (kind === "dm.row" ? watch.row : watch.bubble));
-    probes.filter((pr) => !watched.includes(pr)).forEach(([kind]) => log(accountId, a, kind, "na"));
     if (!watched.length) return;
     const span: DmPending = {
       cancel: () => {},

@@ -1,6 +1,6 @@
 import { type VaultSource } from "@/hooks/vaultRefresh";
 import { type VaultMedia } from "@/lib/relay";
-import { initialDownloadState } from "./vaultDownloadContext";
+import { initialDownloadState } from "./vaultDownloadState";
 
 export type DlMode = "selection" | "folder" | "vault";
 export type DlSource = "direct" | "relay";
@@ -136,8 +136,6 @@ export const SHARE_MODE_OFF = "Phone: only a selection downloads here; folders a
 export const SHARE_COUNT_OFF = `Phone: up to ${SHARE_MAX_ITEMS} at a time`;
 export const QUEUE_FULL_OFF = `The queue is full (${JOBS_MAX} waiting): let some finish or clear it first`;
 export const RESTRICTED_OFF = "Your access is by folder: download a folder";
-
-export { initialDownloadState };
 
 export function addToBatches(bs: DlBatch[], id: number, bytes: number, budget = SHARE_BATCH_BYTES): DlBatch[] {
   let out = bs;

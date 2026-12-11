@@ -2,8 +2,12 @@ import { sessionDroppedText } from "@/components/growth/VaultProPage";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
-import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 const platform = vi.hoisted(() => ({ current: "onlyfans" as "onlyfans" | "fansly" }));
+vi.mock("next/navigation", async (orig) => ({
+  ...(await orig<typeof import("next/navigation")>()),
+  usePathname: () => "/growth/vault-pro",
+}));
 vi.mock("@/hooks/useCan", async () => {
   const { can } = await import("@/lib/platform");
   return { useCan: (_: unknown, cap: Parameters<typeof can>[1]) => can(platform.current, cap), useAccountPlatform: () => platform.current };
@@ -50,14 +54,21 @@ vi.mock("@/contexts/ChatterContext", async (importOriginal) => ({
 }));
 
 import VaultProPage from "@/components/growth/VaultProPage";
-import { VaultDownloadProvider } from "@/components/vault/VaultDownloadPanel";
+import { VaultDownloadHost } from "@/components/vault/VaultDownloadHost";
 import { relay } from "@/lib/relay";
 import { EXTRA_LABEL, EXTRAS_OVERFLOW_LABEL } from "@/lib/openinflowwwwExtras";
 import { copyPlatformName, PLATFORM_KEY, resetPlatformForTests, setPlatform, type Platform } from "@/lib/platform";
 import { renderWithProviders } from "@/test-utils";
 import { DOWNLOAD_OFF, SHARE_MODE_OFF } from "@/components/vault/vaultDownloadReducer";
 
-const Page = () => <VaultDownloadProvider><VaultProPage /></VaultDownloadProvider>;
+const Page = () => <VaultDownloadHost><VaultProPage /></VaultDownloadHost>;
+
+beforeAll(async () => {
+  await import("@/components/vault/VaultDownloadPanel");
+  const { unmount } = renderWithProviders(<VaultDownloadHost>{null}</VaultDownloadHost>);
+  await act(() => new Promise((r) => setTimeout(r, 0)));
+  unmount();
+});
 
 const relayGet = relay.get as unknown as Mock;
 const relayPost = relay.post as unknown as Mock;

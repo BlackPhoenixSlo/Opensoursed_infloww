@@ -14,7 +14,7 @@ from db.engine import get_session
 from db.models import Fan, Message, WelcomeSent
 from jsonsafe import load_dict
 
-from . import pic_rating, wcfi_decide, wcfi_offers, wcfi_rate, wcfi_settings
+from . import pic_rating, wcfi_decide, wcfi_offers, wcfi_personal_ask, wcfi_rate, wcfi_settings
 from ._inbound import TURN_NEUTRAL_KINDS
 from .fan_state import fan_state, put_fan_state
 
@@ -228,7 +228,8 @@ def discount_ask_due(f, c, settings) -> bool:
 
 def discount_ask_lines(f, settings) -> list[str]:
     pct = str(wcfi_rate.second_discount_pct(f, settings))
-    return [line.replace("{pct}", pct) for line in wcfi_settings.DISCOUNT_ASK_LINES]
+    lines = [line.replace("{pct}", pct) for line in wcfi_settings.DISCOUNT_ASK_LINES]
+    return wcfi_personal_ask.last(lines, f, settings, wcfi_personal_ask.PACKAGE_ASK, pct)
 
 
 def discount_ask(t: _Turn) -> bool:
@@ -238,7 +239,10 @@ def discount_ask(t: _Turn) -> bool:
 def rated_ask_lines(t: _Turn) -> tuple[str | None, list[str]]:
     if discount_ask(t):
         return DISCOUNT, discount_ask_lines(t.f, t.cfg.settings)
-    return None, list(t.cfg.settings.bot_rated_lines)
+    lines = list(t.cfg.settings.bot_rated_lines)
+    if tuple(lines) == wcfi_settings.BOT_RATED_LINES:
+        lines = wcfi_personal_ask.last(lines, t.f, t.cfg.settings, wcfi_personal_ask.PACKAGE_RATE)
+    return None, lines
 
 
 def _discount_lane(f) -> bool:

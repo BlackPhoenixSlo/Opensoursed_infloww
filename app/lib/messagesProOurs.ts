@@ -263,7 +263,7 @@ export const OURS = {
     form: "w-72 gap-1.5",
     name: "mx-1 h-8 px-2 rounded-md border text-[13px]",
     listHead: "mx-1 mt-1 gap-3 text-[11px] font-semibold",
-    actions: "gap-2 mx-1 pt-2 border-t",
+    actions: "-top-1.5 -mt-1.5 gap-2 mx-1 pt-1.5 pb-2 border-b",
     action: "h-7 px-3 rounded-md text-[12px] font-semibold",
   },
   TimedMessagePopover: {

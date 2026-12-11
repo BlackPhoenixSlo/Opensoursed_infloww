@@ -20,7 +20,7 @@ const DEFAULTS: TuningJson = {
   rate_discount_caption: "{pct}% off", rate_unclear_line: "clearer pls", bot_opener_pct: 50, gif_ladder: [0.7, 0.8, 0.9], gif_only_pct: 5, bot_opener_lines: ["im a bot", "rate it"], bot_rated_lines: ["rated already", "face too"], welcome_line: "hey bb",
   early_close: true, early_close_lead: 2, early_tease_turns: 1,
   haggle_tease_pct: 50, haggle_nudge_on: true, haggle_max_nudges: 2, rate_nopic_asks: 2, rate_nopic_wait_min: 120, rate_nopic_caption: "{pct}% off anyway", rate_reask_line: "send it",
-  sell_on: true, sell_min: 2, sell_max: 7, sell_pct: 100, personal_caption_on: true,
+  sell_on: true, sell_min: 2, sell_max: 7, sell_pct: 100, personal_caption_on: true, personal_ask_on: true, rate_discount_headline: "{pct}% OFF", rich_rate_on: true,
 };
 const META = tuningMetaOf({ default: DEFAULTS, limits: {
   max_turns: [1, 60], reply_temperature: [0, 1.5], reply_max_chars: [100, 1000], history_tail: [1, 40],
@@ -268,26 +268,30 @@ describe("buildTuning: only the changes", () => {
 });
 
 describe("closing sell knobs", () => {
-  const SELL_KEYS = ["sell_on", "sell_min", "sell_max", "sell_pct", "personal_caption_on"] as const;
+  const SELL_KEYS = ["sell_on", "sell_min", "sell_max", "sell_pct", "personal_caption_on", "personal_ask_on"] as const;
   it.each<[string, unknown, Partial<TuningDraft>]>([
     ["defaults", undefined, { sell_on: true, sell_min: "2", sell_max: "7", sell_pct: "100", personal_caption_on: true }],
     ["stored", { sell_on: false, sell_min: 3, sell_max: 4, sell_pct: 50, personal_caption_on: false },
       { sell_on: false, sell_min: "3", sell_max: "4", sell_pct: "50", personal_caption_on: false }],
-    ["bad → default", { sell_on: "no", sell_min: "x", personal_caption_on: 1 },
-      { sell_on: true, sell_min: "2", personal_caption_on: true }],
+    ["bad → default", { sell_on: "no", sell_min: "x", personal_caption_on: 1, personal_ask_on: "off" },
+      { sell_on: true, sell_min: "2", personal_caption_on: true, personal_ask_on: true }],
+    ["ask stored off", { personal_ask_on: false }, { personal_ask_on: false }],
   ])("draftOf %s", (_n, stored, want) => {
     expect(draftOf(stored, META)).toMatchObject(want);
   });
-  it("defaults untouched → none of the five keys", () => {
+  it("defaults untouched → none of the six keys", () => {
     const out = buildTuning(D0, META);
     for (const k of SELL_KEYS) expect(out).not.toHaveProperty(k);
   });
-  it.each<[string, Extract<TuningAction, { type: "switch" | "num" }>, Partial<TuningJson>]>([
+  it.each<[string, Extract<TuningAction, { type: "switch" | "num" | "text" }>, Partial<TuningJson>]>([
     ["sell off", { type: "switch", k: "sell_on", on: false }, { sell_on: false }],
     ["min", { type: "num", k: "sell_min", v: "3" }, { sell_min: 3 }],
     ["max", { type: "num", k: "sell_max", v: "5" }, { sell_max: 5 }],
     ["split", { type: "num", k: "sell_pct", v: "50" }, { sell_pct: 50 }],
     ["caption off", { type: "switch", k: "personal_caption_on", on: false }, { personal_caption_on: false }],
+    ["personal ask off", { type: "switch", k: "personal_ask_on", on: false }, { personal_ask_on: false }],
+    ["rich rating off", { type: "switch", k: "rich_rate_on", on: false }, { rich_rate_on: false }],
+    ["headline", { type: "text", k: "rate_discount_headline", v: "{pct}% off!" }, { rate_discount_headline: "{pct}% off!" }],
   ])("%s: only that key stored, Reset drops it", (_n, a, want) => {
     const field = a.k;
     const d = run(a);

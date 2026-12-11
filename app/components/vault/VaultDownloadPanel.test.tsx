@@ -7,6 +7,11 @@ const accts = vi.hoisted(() => ({ ids: ["acc-a", "acc-b"] }));
 vi.mock("@/hooks/useAccounts", () => ({
   useAccounts: () => ({ isSuccess: true, data: { accounts: accts.ids.map((id) => ({ id })), watchers: [] } }),
 }));
+const nav = vi.hoisted(() => ({ path: "/" }));
+vi.mock("next/navigation", async (orig) => ({
+  ...(await orig<typeof import("next/navigation")>()),
+  usePathname: () => nav.path,
+}));
 const hold = vi.hoisted(() => ({ on: false }));
 vi.mock("@/components/vault/vaultDownloadReducer", async (orig) => {
   const m = await orig<typeof import("./vaultDownloadReducer")>();
@@ -16,7 +21,9 @@ vi.mock("@/components/vault/vaultDownloadReducer", async (orig) => {
 
 import { relay, type VaultMedia } from "@/lib/relay";
 
-import { useVaultDownload, useVaultDownloadContext, VaultDownloadProvider } from "./VaultDownloadPanel";
+import { useVaultDownload } from "./VaultDownloadPanel";
+import { VaultDownloadHost } from "./VaultDownloadHost";
+import { useVaultDownloadContext, VAULT_PRO_PATH } from "./vaultDownloadContext";
 import { linksFor, STALL_MS, type StartArgs } from "./vaultDownload";
 import { BUSY_OFF, canRetry, downloadGate, summarize, unsaved } from "./vaultDownloadReducer";
 
@@ -438,10 +445,26 @@ describe("useVaultDownload: the queue (folder sink)", () => {
     expect(signals.every((s) => s.aborted)).toBe(true);
   });
 
-  it("the provider itself drops the run of a model that left the account list (no separate guard to mount)", async () => {
+  it("the host serves an idle download until Vault Pro is first opened, then hands over the live one", async () => {
+    nav.path = "/";
+    const { result, rerender } = renderHook(() => useVaultDownloadContext(), { wrapper: VaultDownloadHost });
+    const idle = result.current;
+    expect(idle.state.phase).toBe("idle");
+    expect(await idle.start(runA)).toBe(false);
+    nav.path = VAULT_PRO_PATH;
+    rerender();
+    await waitFor(() => expect(result.current).not.toBe(idle));
+    nav.path = "/";
+    rerender();
+    expect(result.current.start).not.toBe(idle.start);
+  });
+
+  it("the host drops the run of a model that left the account list (no separate guard to mount)", async () => {
     const { signals } = slowA();
     picker.mockResolvedValueOnce(rec([], ""));
-    const { result, rerender } = renderHook(() => useVaultDownloadContext(), { wrapper: VaultDownloadProvider });
+    nav.path = VAULT_PRO_PATH;
+    const { result, rerender } = renderHook(() => useVaultDownloadContext(), { wrapper: VaultDownloadHost });
+    await waitFor(() => expect(result.current.sink).not.toBeNull());
     act(() => { void result.current.start(runA); });
     await waitFor(() => expect(result.current.state.phase).toBe("running"));
     accts.ids = ["acc-b"];

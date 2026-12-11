@@ -18,6 +18,8 @@ from auth import assert_account_owned
 from automation_registry import kind_family
 from automations import _language, cat_stickers, full_ai_photo, wcfi_decide
 from automations import pic_rating, wcfi_bot, wcfi_early, wcfi_offers, wcfi_rate, wcfi_rules, wcfi_sell, wcfi_settings
+from automations import wcfi_personal_ask, wcfi_style
+from automations._bubbles import _strip_html
 from automations import welcome_chatter_for_info as wc
 from automations._model_pick import resolve_model
 from automations._textutil import is_substantive_msg, nonempty
@@ -203,7 +205,7 @@ def _candidate(fan_id: int, messages: list[Msg], photo: bool = False) -> wc._Can
     c = wc._Candidate(fan_id)
     c.turn_photo = photo
     for i, m in enumerate(messages):
-        c.messages.append((m.dir, m.text))
+        c.messages.append((m.dir, _strip_html(m.text)))
         c.last_dir, c.last_body = m.dir, m.text
         if m.dir == "in":
             c.last_in_body, c.last_in_id = m.text, f"test{i}"
@@ -255,6 +257,12 @@ async def _config(aid: str, steps: dict[str, Any], model: str, *, llm_capped: bo
 
 def _close_of(rs: RateState) -> dict[str, Any]:
     return {"price_cents": rs.price_cents, "media_ids": list(rs.media_ids)}
+
+
+def _deduped_ppv(view: dict[str, Any] | None, prev: str) -> dict[str, Any] | None:
+    if not view or not (ppv := view.get("discount_ppv")):
+        return view
+    return {**view, "discount_ppv": {**ppv, "text": wcfi_style.drop_repeat_emoji([ppv["text"]], prev)[0]}}
 
 
 def _discount_view(cfg, rs: RateState, caption: str | None = None) -> dict[str, Any] | None:
@@ -387,7 +395,8 @@ async def _rate_turn(body: TestTurn, t, rs: RateState, snap: wcfi_decide.RateSna
     if action in ("ask", "offer"):
         asked = {"asked_n": len(body.messages), "pic_asks": 1,
                  **({"quoted_cents": o.quoted_cents, "ask_trigger": o.trigger, "haggle_arm": o.arm} if o else {})}
-        return {"parts": o.lines if o else [cfg.settings.rate_ask_line], "rate": rs.model_copy(update=asked)}, view
+        return {"parts": o.lines if o else [wcfi_personal_ask.rate_ask(t.f, cfg.settings)],
+                "rate": rs.model_copy(update=asked)}, view
     if action == "reask":
         asked = {"asked_n": len(body.messages), "pic_asks": (rs.pic_asks or 1) + 1}
         return ({"parts": [cfg.settings.rate_reask_line], "rate": rs.model_copy(update=asked)},
@@ -436,7 +445,7 @@ async def _run(body: TestTurn) -> dict[str, Any]:
         out["typing_s"] = [next(text_times, 0) if isinstance(p, str) else gif_delay for p in parts]
     elif parts:
         wpm = await load_typing_wpm(body.account_id)
-        out["typing_s"] = [round(typing_delay_seconds(p, wpm), 2) if isinstance(p, str) else 0.0 for p in parts]
+        out["typing_s"] = [round(typing_delay_seconds(_strip_html(p), wpm), 2) if isinstance(p, str) else 0.0 for p in parts]
     else:
         out["typing_s"] = []
     return out
@@ -490,7 +499,11 @@ async def _turn_of(body: TestTurn, fan_id: int) -> dict[str, Any]:
 
     def reply(rs: RateState | None, bot: BotState | None, rate: dict[str, Any] | None,
               bot_view: dict[str, Any] | None, parts=(), **override: Any) -> dict[str, Any]:
-        return {"done": False, "parts": list(parts),
+        texts = wc.dressed(c, [p for p in parts if isinstance(p, str)], cfg.settings)
+        prev = _strip_html(texts[-1]) if texts else wc.last_out(c)
+        rate, bot_view = _deduped_ppv(rate, prev), _deduped_ppv(bot_view, prev)
+        it = iter(texts)
+        return {"done": False, "parts": [next(it) if isinstance(p, str) else p for p in parts],
                 "fan_state": _state_of(f, typo, gif_state, rs, bot), "facts": _facts_of(f),
                 "nickname": build_structured_nickname(f),
                 "rate": rate, "bot": bot_view, "early": early_view, "fan_msg_n": c.fan_msg_n,

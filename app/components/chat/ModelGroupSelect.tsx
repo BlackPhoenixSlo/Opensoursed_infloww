@@ -138,7 +138,26 @@ function GroupForm({ form, creators, visible, dispatch, onSave, onDelete }: {
       }}
       className={cn(O.form, "flex flex-col")}
     >
-      <div className={cn(MP.menu.head, "uppercase text-fg-dim")}>{form.id ? "Edit group" : "New group"}</div>
+      <div className={cn(O.actions, "sticky z-10 flex items-center bg-panel border-border")}>
+        <span className={cn(MP.menu.head, "mr-auto uppercase text-fg-dim")}>{form.id ? "Edit group" : "New group"}</span>
+        {form.id && (
+          <button type="button" onClick={onDelete} className={cn(O.action, "text-err hover:bg-bg-elev-1")}>Delete</button>
+        )}
+        <button
+          type="button"
+          onClick={() => dispatch({ type: "close" })}
+          className={cn(O.action, "text-fg-dim hover:text-fg hover:bg-bg-elev-1")}
+        >
+          Cancel
+        </button>
+        <button
+          type="submit"
+          disabled={!canSubmit(form, visible)}
+          className={cn(O.action, "bg-accent text-white disabled:opacity-50 disabled:cursor-not-allowed")}
+        >
+          Save
+        </button>
+      </div>
       <input
         autoFocus
         aria-label="Group name"
@@ -175,25 +194,6 @@ function GroupForm({ form, creators, visible, dispatch, onSave, onDelete }: {
             <span className="min-w-0 truncate">{a.nickname || a.id}</span>
           </label>
         ))}
-      </div>
-      <div className={cn(O.actions, "flex items-center border-border")}>
-        {form.id && (
-          <button type="button" onClick={onDelete} className={cn(O.action, "text-err hover:bg-bg-elev-1")}>Delete</button>
-        )}
-        <button
-          type="button"
-          onClick={() => dispatch({ type: "close" })}
-          className={cn(O.action, "ml-auto text-fg-dim hover:text-fg hover:bg-bg-elev-1")}
-        >
-          Cancel
-        </button>
-        <button
-          type="submit"
-          disabled={!canSubmit(form, visible)}
-          className={cn(O.action, "bg-accent text-white disabled:opacity-50 disabled:cursor-not-allowed")}
-        >
-          Save
-        </button>
       </div>
     </form>
   );

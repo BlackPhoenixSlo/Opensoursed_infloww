@@ -41,22 +41,23 @@ MAX_TURNS = 30
 REPLY_TEMPERATURE = 0.85
 REPLY_MAX_CHARS = 600
 HISTORY_TAIL = 20
-RATE_ASK_LINE = "send me a pic of ur dick and ill rate it 😏"
-RATE_DISCOUNT_CAPTION = "ok u get {pct}% off cause i like ur dick 😈"
+RATE_ASK_LINE = "send me a pic of ur dick and ill rate it 😈"
+RATE_DISCOUNT_HEADLINE = "{pct}% OFF 😈"
+RATE_DISCOUNT_CAPTION = "ok u get it cause i like ur dick"
 RATE_UNCLEAR_LINE = "mm its kinda hard to see babe 🙈 send me a clearer one and ill rate it properly"
-RATE_NOPIC_CAPTION = "ok fine u get {pct}% off anyway 😈 still want that pic tho"
+RATE_NOPIC_CAPTION = "ok fine u get it anyway.. still want that pic tho"
 RATE_REASK_LINE = "u still owe me that pic 👀 send it"
 BOT_OPENER_LINES = ("hahahah im a bot", "send me a dic pic and im gonna rate it", "bet bots cant do that lololo")
 BOT_RATED_LINES = ("hahah ok im a bot 🤖", "u already got rated tho",
-                   "send me one with ur face AND ur dick in it and ill rate the whole package 😏")
-DISCOUNT_ASK_LINES = ("u already got my discount 😏",
+                   "send me one with ur face AND ur dick in it and ill rate the whole package 😈")
+DISCOUNT_ASK_LINES = ("u already got my discount 😈",
                       "send me one with ur face AND ur dick in it and if i like the whole package ill give u another {pct}% off")
-HAGGLE_OFFER_LINES = ("{amount} no 😂", "but send me a pic of ur dick, if i like it u get {pct}% off 😏")
+HAGGLE_OFFER_LINES = ("{amount} no 😂", "but send me a pic of ur dick, if i like it u get {pct}% off 😈")
 HAGGLE_NO_AMOUNT = "lol no 😂"
-CONTENT_OFFER_LINES = ("u want more? 😏", "send me a pic of ur dick, if i like it u get {pct}% off 😏")
+CONTENT_OFFER_LINES = ("u want more? 😈", "send me a pic of ur dick, if i like it u get {pct}% off 😈")
 HAGGLE_TEASE_LINE = "{amount} no 😂 u have to earn a discount"
 HAGGLE_TEASE_NO_AMOUNT = "lol no 😂 u have to earn a discount"
-HAGGLE_EARNED_LINES = ("ok u want that discount? 😏", "send me a pic of ur dick, if i like it u get {pct}% off")
+HAGGLE_EARNED_LINES = ("ok u want that discount? 😈", "send me a pic of ur dick, if i like it u get {pct}% off")
 BOT_OPENER_PCT = 0
 WELCOME_LINE = "Hey bb thanks for the sub, what brought you here?? 😄"
 GIF_LADDER = (0.7, 0.8, 0.9)
@@ -83,9 +84,9 @@ _INTS = ("max_turns", "reply_max_chars", "history_tail", "read_wpm", "rate_after
 _LISTS = ("style_variants", "breather_variants", "bot_opener_lines", "bot_rated_lines")
 _EMPTY_OK = ("bot_rated_lines",)
 _LINES = ("rate_ask_line", "rate_discount_caption", "rate_unclear_line", "welcome_line", "rate_nopic_caption",
-          "rate_reask_line")
+          "rate_reask_line", "rate_discount_headline")
 _SWITCHES = ("pace_on", "gifs_on", "emojis_on", "rate_pic", "early_close", "haggle_nudge_on", "sell_on",
-             "personal_caption_on")
+             "personal_caption_on", "personal_ask_on", "rich_rate_on")
 _PCTS = ("gif_pct", "emoji_pct")
 KEYS = ("max_turns", "questions", *_LISTS, "reply_temperature", "reply_max_chars", "history_tail",
         "read_wpm", "think_s", *_SWITCHES, *_PCTS, "rate_after_exchanges", "rate_discount_pct", *_LINES,
@@ -134,6 +135,7 @@ class Settings:
     rate_nopic_wait_min: int = 120
     rate_nopic_caption: str = RATE_NOPIC_CAPTION
     rate_reask_line: str = RATE_REASK_LINE
+    rate_discount_headline: str = RATE_DISCOUNT_HEADLINE
     bot_opener_pct: int = BOT_OPENER_PCT
     bot_opener_lines: tuple[str, ...] = BOT_OPENER_LINES
     bot_rated_lines: tuple[str, ...] = BOT_RATED_LINES
@@ -149,6 +151,8 @@ class Settings:
     sell_max: int = SELL_MAX
     sell_pct: int = SELL_PCT
     personal_caption_on: bool = True
+    personal_ask_on: bool = True
+    rich_rate_on: bool = True
     ask_order: tuple[str, ...] = field(init=False, repr=False, compare=False)
     _lines: dict[str, str] = field(init=False, repr=False, compare=False)
 
@@ -225,14 +229,15 @@ class Settings:
                 "rate_ask_line": self.rate_ask_line, "rate_discount_caption": self.rate_discount_caption,
                 "rate_unclear_line": self.rate_unclear_line, "rate_nopic_asks": self.rate_nopic_asks,
                 "rate_nopic_wait_min": self.rate_nopic_wait_min, "rate_nopic_caption": self.rate_nopic_caption,
-                "rate_reask_line": self.rate_reask_line,
+                "rate_reask_line": self.rate_reask_line, "rate_discount_headline": self.rate_discount_headline,
                 "bot_opener_pct": self.bot_opener_pct, "bot_opener_lines": list(self.bot_opener_lines),
                 "bot_rated_lines": list(self.bot_rated_lines), "welcome_line": self.welcome_line,
                 "early_close": self.early_close, "early_close_lead": self.early_close_lead,
                 "early_tease_turns": self.early_tease_turns, "haggle_tease_pct": self.haggle_tease_pct,
                 "haggle_nudge_on": self.haggle_nudge_on, "haggle_max_nudges": self.haggle_max_nudges,
                 "sell_on": self.sell_on, "sell_min": self.sell_min, "sell_max": self.sell_max,
-                "sell_pct": self.sell_pct, "personal_caption_on": self.personal_caption_on}
+                "sell_pct": self.sell_pct, "personal_caption_on": self.personal_caption_on,
+                "personal_ask_on": self.personal_ask_on, "rich_rate_on": self.rich_rate_on}
 
 
 def canonical_steps(steps: dict) -> dict:

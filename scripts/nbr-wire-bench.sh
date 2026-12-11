@@ -13,6 +13,10 @@ while [ $# -gt 0 ]; do
     *) echo "usage: $0 [--baseline <wire_bench.json>] [--out <wire_bench.json>]" >&2; exit 2 ;;
   esac
 done
+if [ -n "$BASELINE" ] && [ ! -f "$BASELINE" ]; then
+  echo "baseline not found: $BASELINE" >&2
+  exit 2
+fi
 
 LOG="$(mktemp -t nbr-wire-bench.XXXXXX.log)"
 trap 'rm -f "$LOG"' EXIT
@@ -29,14 +33,15 @@ grep -E "\[PASS\]|\[FAIL\]" "$LOG" | tail -n 12
 
 if [ -z "$folder" ] || [ ! -f "$folder/wire_bench.json" ]; then
   tail -n 40 "$LOG" >&2
-  exit "${rc:-1}"
+  [ "$rc" -ne 0 ] && exit "$rc"
+  exit 1
 fi
 
 [ -n "$OUT_JSON" ] && cp "$folder/wire_bench.json" "$OUT_JSON"
 cat "$folder/scoreboard.txt"
 
-if [ -n "$BASELINE" ] && [ -f "$BASELINE" ]; then
-  python3 - "$BASELINE" "$folder/wire_bench.json" << 'PY'
+if [ -n "$BASELINE" ]; then
+  python3 - "$BASELINE" "$folder/wire_bench.json" << 'PY' || exit 1
 import json, sys
 b = json.load(open(sys.argv[1]))
 a = json.load(open(sys.argv[2]))
@@ -76,3 +81,5 @@ for d, bv, av, rt, encs in sorted(diffs)[:15]:
     print(f"  {bv/1024:7.1f} -> {av/1024:7.1f} KB ({d/1024:+7.1f} KB, {pct:+5.1f}%) {encs} {rt}")
 PY
 fi
+
+exit "$rc"

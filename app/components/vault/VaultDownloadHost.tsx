@@ -4,7 +4,8 @@ import { useEffect, useState, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
 
 import { lazyModule, useLazyModule } from "@/lib/lazyModule";
-import { DownloadCtx, initialDownloadState, VAULT_PRO_PATH, type VaultDownload } from "./vaultDownloadContext";
+import { DownloadCtx, VAULT_PRO_PATH, type VaultDownload } from "./vaultDownloadContext";
+import { initialDownloadState } from "./vaultDownloadState";
 
 const panelMod = lazyModule(() => import("./VaultDownloadPanel"));
 

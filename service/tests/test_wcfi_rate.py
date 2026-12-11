@@ -7,6 +7,7 @@ _harness.bootstrap()
 
 import asyncio  # noqa: E402
 import base64  # noqa: E402
+import html  # noqa: E402
 import io  # noqa: E402
 import json  # noqa: E402
 from datetime import datetime, timedelta  # noqa: E402
@@ -18,7 +19,8 @@ import inbound_describe  # noqa: E402
 import llm_client  # noqa: E402
 import send_ops  # noqa: E402
 from automation_executor import run_once  # noqa: E402
-from automations import pic_rating, wcfi_decide, wcfi_offers, wcfi_rate, wcfi_settings  # noqa: E402
+from automations import pic_rating, wcfi_decide, wcfi_offers, wcfi_rate, wcfi_settings, wcfi_style  # noqa: E402
+from automations._bubbles import _strip_html  # noqa: E402
 from automations._skiplist import (  # noqa: E402
     MANUAL_RESTRICT_REASON, OF_RESTRICTED_REASON, automation_restrict_status, set_of_restricted_skip,
 )
@@ -42,7 +44,7 @@ CLOSING = {"closing_ppv_text": "a little goodbye gift 😘", "closing_ppv_media_
 READ_PIC = pic_rating.read_pic
 RATING = "omg ok wow 😳\nthat's honestly so nice\nlove how thick it looks\n9/10 easy"
 CHAT = "hehe what are you up to tonight"
-ASK = "send me a pic of ur dick and ill rate it 😏"
+ASK = "send me a pic of ur dick and ill rate it 😈"
 PIC_URL = "https://cdn.example/p/full.jpg"
 
 
@@ -107,9 +109,16 @@ class Fakes:
         return self
 
 
+def _plain(s: str) -> str:
+    return html.unescape(_strip_html(s))
+
+
 class NowOF(FakeOF):
+    """Records sends as plain text in `sent`; `raw` keeps the OF html."""
+
     def send_message(self, chat_id, text, **kw) -> dict:
-        return {**super().send_message(chat_id, text, **kw),
+        self.raw = [*getattr(self, "raw", []), text]
+        return {**super().send_message(chat_id, _plain(text), **kw),
                 "createdAt": datetime.utcnow().isoformat() + "+00:00"}
 
 
@@ -128,7 +137,7 @@ async def _graduate_fan(aid: str, fid: int) -> None:
     async with get_session() as s:
         f = await s.get(Fan, (aid, fid))
         f.real_name, f.his_age, f.home_city, f.home_country = "Jack", "31", "Austin", "USA"
-        f.hobbies, f.occupation, f.likes_boobs, f.recent_events = "hiking", "engineer", True, '["a trip"]'
+        f.hobbies, f.occupation, f.likes_boobs, f.recent_events = "reading", "engineer", True, '["a trip"]'
         f.fetishes = "feet"
         f.questions_asked = json.dumps(["name", "age", "location", "country_from_city", "city", "job", "hobbies",
                                         "boobs_ass", "recent_events"])
@@ -222,7 +231,7 @@ async def case_cutoff_close_enters_with_too_long():
 
 
 REASK = wcfi_settings.RATE_REASK_LINE
-NOPIC = wcfi_settings.RATE_NOPIC_CAPTION.replace("{pct}", "60")
+NOPIC = wcfi_style.caption(wcfi_settings.RATE_DISCOUNT_HEADLINE, wcfi_settings.RATE_NOPIC_CAPTION, 60, False)
 
 
 async def _age(aid: str, fid: int, minutes: int = 180) -> None:
@@ -350,7 +359,7 @@ async def case_pic_after_the_reask_rates_with_the_normal_discount():
     await _say(aid, fid, "fine", pic=True)
     res = await _tick(aid)
     assert res["newly_skiplisted"] == 1, res
-    assert fake.sent[-1][1] == "ok u get 60% off cause i like ur dick 😈", fake.sent
+    assert fake.sent[-1][1] == "60% OFF 😈\nok u get it cause i like ur dick", fake.sent
     st = await _st(aid, fid)
     assert st["done_reason"] == "rated" and st["rated_at"], st
 
@@ -371,6 +380,20 @@ async def case_minor_never_gets_the_no_pic_discount():
         assert pic_rating.flagged(await s.get(Fan, (aid, fid)))
 
 
+async def case_a_coder_gets_the_ask_at_his_mac_and_the_switch_off_keeps_the_plain_line():
+    for aid, fid, tuning, want in (
+            ("acc_rate_pa1", 8301, {}, "show me that dick in front of ur mac with a claude session open and ill "
+                                       "rate it 😈"),
+            ("acc_rate_pa2", 8302, {"personal_ask_on": False}, ASK)):
+        fake, _ = await _entered(aid, fid)
+        async with get_session() as s:
+            (await s.get(Fan, (aid, fid))).occupation = "software engineer"
+        for words in ("thanks babe", "what are u doing"):
+            await _say(aid, fid, words)
+            await _tick(aid, tuning=tuning)
+        assert _texts(fake)[-1] == want, fake.sent
+
+
 async def case_pic_before_ask_rates_then_discount_ppv():
     aid, fid = "acc_rate4", 8104
     fake, fakes = await _entered(aid, fid)
@@ -379,7 +402,7 @@ async def case_pic_before_ask_rates_then_discount_ppv():
     assert res["newly_skiplisted"] == 1, res
     rating, disc = fake.sent[-2], fake.sent[-1]
     assert rating[1].count("\n") >= 2 and "9/10" in rating[1], rating
-    assert disc[1] == "ok u get 60% off cause i like ur dick 😈", disc
+    assert disc[1] == "60% OFF 😈\nok u get it cause i like ur dick", disc
     assert disc[2].get("media_files") == [501, 502] and disc[2].get("price") == 6.0, disc
     assert fakes.downloads == [[PIC_URL]] and fakes.jev[0][1] == "here u go", fakes.jev
     st = await _st(aid, fid)
@@ -401,6 +424,76 @@ async def case_pic_before_ask_rates_then_discount_ppv():
     await _say(aid, fid, "thanks")
     await _tick(aid)
     assert len(fake.sent) == n, fake.sent[n:]
+
+
+BIG = '<span class="m-editor-fs__l m-editor-fc__blue-1"><strong>'
+
+
+async def case_live_rating_and_caption_go_out_as_of_rich_html():
+    aid, fid = "acc_rich1", 8301
+    fake, _ = await _entered(aid, fid)
+    await _say(aid, fid, "here u go", pic=True)
+    await _tick(aid)
+    rating, caption = fake.raw[-2], fake.raw[-1]
+    assert rating == wcfi_style.rating_html(RATING) and f"{BIG}9/10</strong></span>" in rating, rating
+    assert caption == f"<p>{BIG}60% OFF 😈</strong></span><br />ok u get it cause i like ur dick</p>", caption
+
+
+async def case_live_rich_off_sends_plain_rating_and_caption():
+    aid, fid = "acc_rich2", 8302
+    fake, _ = await _entered(aid, fid)
+    await _say(aid, fid, "here u go", pic=True)
+    await _tick(aid, tuning={"rich_rate_on": False})
+    assert fake.raw[-2:] == [RATING, "60% OFF 😈\nok u get it cause i like ur dick"], fake.raw[-2:]
+
+
+class _NotOF:
+    def __init__(self, aid):
+        self.aid = aid
+
+    def __getattr__(self, name):
+        return getattr(wc_platforms, name)
+
+    def for_account(self, aid):
+        return wc_platforms.FANSLY if aid == self.aid else wc_platforms.for_account(aid)
+
+
+wc_platforms = wc.platforms
+
+
+async def case_live_non_of_platform_sends_plain():
+    aid, fid = "acc_rich3", 8303
+    fake, _ = await _entered(aid, fid)
+    await _say(aid, fid, "here u go", pic=True)
+    wc.platforms = _NotOF(aid)
+    try:
+        await _tick(aid)
+    finally:
+        wc.platforms = wc_platforms
+    assert fake.raw[-2:] == [RATING, "60% OFF 😈\nok u get it cause i like ur dick"], fake.raw[-2:]
+
+
+async def case_live_custom_pct_caption_has_no_headline():
+    aid, fid = "acc_rich4", 8304
+    fake, _ = await _entered(aid, fid)
+    await _say(aid, fid, "here u go", pic=True)
+    await _tick(aid, tuning={"rate_discount_caption": "ok take {pct}% off cause i like it"})
+    assert fake.raw[-1] == "ok take 60% off cause i like it", fake.raw[-1]
+
+
+async def case_live_caption_emoji_deduped_after_rating_ending_in_it():
+    aid, fid = "acc_rich5", 8305
+    fake, fakes = await _entered(aid, fid)
+    real_chat = llm_client.chat
+
+    async def chat(**kw):
+        res = await real_chat(**kw)
+        return SimpleNamespace(content=res.content + " 😈", call_id=1) if res.content == RATING else res
+    llm_client.chat = chat
+    await _say(aid, fid, "here u go", pic=True)
+    await _tick(aid)
+    assert fake.raw[-2].endswith(" easy 😈</p>"), fake.raw[-2]
+    assert "😈" not in fake.raw[-1] and f"{BIG}60% OFF" in fake.raw[-1], fake.raw[-1]
 
 
 OLD_RATING = {"bucket": "nice", "score": 8.5, "desc": "an older pic, soft", "at": "2026-01-01T00:00:00",
@@ -500,7 +593,7 @@ async def case_discount_resends_the_recorded_close_payload():
     await _tick(aid)
     disc = fake.sent[-1]
     assert disc[2].get("media_files") == [701, 702, 703] and disc[2].get("price") == 38.0, disc
-    assert disc[1] == "ok u get 60% off cause i like ur dick 😈", disc
+    assert disc[1] == "60% OFF 😈\nok u get it cause i like ur dick", disc
 
 
 async def case_discount_never_goes_under_three_dollars():
@@ -514,7 +607,7 @@ async def case_discount_never_goes_under_three_dollars():
     await _say(aid, fid, "here", pic=True)
     await _tick(aid)
     disc = fake.sent[-1]
-    assert disc[2].get("price") == 3.0 and disc[1] == "ok u get 40% off cause i like ur dick 😈", disc
+    assert disc[2].get("price") == 3.0 and disc[1] == "40% OFF 😈\nok u get it cause i like ur dick", disc
 
 
 async def case_bought_graduates_without_a_message():
@@ -1331,7 +1424,7 @@ async def case_rating_retry_reuses_the_photo_verdict():
     real = fake.send_message
 
     def flaky(chat_id, text, **kw):
-        if text == RATING:
+        if _plain(text) == RATING:
             fake.send_message = real
             raise SendDispatchExpired("before POST")
         return real(chat_id, text, **kw)
@@ -1351,7 +1444,7 @@ async def case_unreadable_photo_keeps_the_earlier_rating_retry():
     real_send = fake.send_message
 
     def refuse_rating(chat_id, text, **kw):
-        if text == RATING:
+        if _plain(text) == RATING:
             raise SendDispatchExpired("before POST")
         return real_send(chat_id, text, **kw)
 
@@ -1359,7 +1452,7 @@ async def case_unreadable_photo_keeps_the_earlier_rating_retry():
     first = await _say(aid, fid, "first", pic=True)
     await _tick(aid)
     pending = (await _st(aid, fid))["pending_rating"]
-    assert pending["pic_id"] == str(first) and pending["tries"] == 1 and pending["parts"] == [RATING]
+    assert pending["pic_id"] == str(first) and pending["tries"] == 1 and [_plain(p) for p in pending["parts"]] == [RATING]
 
     async def unavailable(*_args):
         return []
@@ -1720,7 +1813,7 @@ async def case_pending_rating_replay_flags_new_age_disclosure():
     real = fake.send_message
 
     def before_post(chat_id, text, **kw):
-        if text == RATING:
+        if _plain(text) == RATING:
             fake.send_message = real
             raise SendDispatchExpired("before POST")
         return real(chat_id, text, **kw)
@@ -1901,7 +1994,7 @@ async def case_a_half_sent_rating_finishes_its_last_bubble_before_the_discount()
         return await real_shape(t, raw, lang, sticker, typo_state, multiline=multiline)
 
     def drop_tail(chat_id, text, **kw):
-        if text == tail and n["fail"]:
+        if _plain(text) == tail and n["fail"]:
             n["fail"] -= 1
             raise SendDispatchExpired("before POST")
         return real_send(chat_id, text, **kw)
@@ -1911,7 +2004,7 @@ async def case_a_half_sent_rating_finishes_its_last_bubble_before_the_discount()
         await _tick(aid)
         st = await _st(aid, fid)
         assert _texts(fake)[1:] == [head] and not st.get("rated_at"), (fake.sent, st)
-        assert st["pending_rating"]["parts"] == [head, tail], st
+        assert [_plain(p) for p in st["pending_rating"]["parts"]] == [head, tail], st
         for _ in range(2):
             await _tick(aid)
     finally:

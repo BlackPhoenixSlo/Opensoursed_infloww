@@ -1,4 +1,4 @@
-import { perfMeta } from "./perfKinds";
+import { perfKindBulk, perfMeta } from "./perfKinds";
 import type { PerfEvent } from "./perfLog";
 
 export const CHUNK_EVENTS = 200;
@@ -105,14 +105,13 @@ const storedOk = (v: unknown): v is StoredChunk =>
   typeof v === "object" && v !== null && Array.isArray((v as StoredChunk).events) && typeof (v as StoredChunk).savedAt === "number";
 const bornAt = (v: StoredChunk) => v.firstAt ?? v.savedAt;
 
-const BULK = new Set(["frame", "scroll", "input"]);
 const PROTECTED_KINDS = new Set(["tab.vis", "update.recovery", "leave"]);
 const PROTECTED_PHASES = new Set<string>(["done", "error", "painted", "waiting", "leave"]);
 
 function dropTier(e: PerfEvent, newestStats: PerfEvent | undefined): number {
-  if (BULK.has(e.kind)) return 0;
-  if (e.kind === "capture.stats") return e === newestStats ? 3 : 1;
   if (e.kind === "net" || e.kind.startsWith("net.")) return 2;
+  if (perfKindBulk(e.kind)) return 0;
+  if (e.kind === "capture.stats") return e === newestStats ? 3 : 1;
   if (PROTECTED_KINDS.has(e.kind) || PROTECTED_PHASES.has(e.phase)) return 4;
   return 3;
 }
@@ -640,7 +639,6 @@ export function createPerfOutbox(deps: PerfOutboxDeps) {
     pagehide: persist,
     online: retryNow,
     visible: retryNow,
-    rescan: persist,
     captureOff,
     captureOn,
     dispose() {

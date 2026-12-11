@@ -6,6 +6,8 @@ import _harness
 _harness.bootstrap()
 
 import json  # noqa: E402
+import html  # noqa: E402
+from automations._bubbles import _strip_html  # noqa: E402
 from dataclasses import replace  # noqa: E402
 from datetime import datetime, timedelta  # noqa: E402
 from types import SimpleNamespace  # noqa: E402
@@ -57,8 +59,11 @@ class Fakes:
 
 
 class NowOF(FakeOF):
+    """Records sends as plain text in `sent`; `raw` keeps the OF html."""
+
     def send_message(self, chat_id, text, **kw) -> dict:
-        return {**super().send_message(chat_id, text, **kw),
+        self.raw = [*getattr(self, "raw", []), text]
+        return {**super().send_message(chat_id, html.unescape(_strip_html(text)), **kw),
                 "createdAt": datetime.utcnow().isoformat() + "+00:00"}
 
 
@@ -489,7 +494,8 @@ async def case_tease_sequence_at_cutoff_closes_as_early_ask():
         for _ in range(teases):
             await _tick(aid, {"early_tease_turns": turns})
             await _say(aid, fid, "come on")
-        assert _texts(fake) == [TEASE_REPLY] * teases and not _ppvs(fake), (aid, fake.sent)
+        want = [TEASE_REPLY, TEASE_REPLY.removesuffix(" 😏")][:teases]
+        assert _texts(fake) == want and not _ppvs(fake), (aid, fake.sent)
         res = await _tick(aid, {"early_tease_turns": turns})
         assert res["closing_ppvs_sent"] == 1, (aid, res)
         rec = fan_state(await _fan(aid, fid), wcfi_offers.STATE_KEY)

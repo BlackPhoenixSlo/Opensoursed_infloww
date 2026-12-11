@@ -490,6 +490,23 @@ describe("CreatorTabs", () => {
     expect(picker()).toBeNull();
   });
 
+  it("Escape or an outside press drops the search, and Escape hands focus back to \"+\"", async () => {
+    renderStrip();
+    await screen.findByRole("tab", { name: "Zed Creator 3 unread" });
+    const search = () => screen.getByRole("searchbox", { name: "Search by Creator name" });
+    await userEvent.click(addCreator());
+    await userEvent.type(search(), "ZE");
+    await userEvent.keyboard("{Escape}");
+    expect(picker()).toBeNull();
+    expect(document.activeElement).toBe(addCreator());
+    await userEvent.click(addCreator());
+    expect(search()).toHaveValue("");
+    await userEvent.type(search(), "ZE");
+    fireEvent.pointerDown(document.body);
+    await userEvent.click(addCreator());
+    expect(search()).toHaveValue("");
+  });
+
   it("the Creator list search filters by name and says when nothing matches", async () => {
     renderStrip();
     await screen.findByRole("tab", { name: "Zed Creator 3 unread" });

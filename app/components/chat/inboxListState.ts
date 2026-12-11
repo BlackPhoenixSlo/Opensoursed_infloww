@@ -2,7 +2,7 @@ export type InboxListState = "rows" | "skeleton" | "wait" | "empty";
 
 export interface InboxListInput {
   rows: number;
-  isError: boolean;
+  readFailed: boolean;
   errorHeld: boolean;
   groupsFailHeld: boolean;
   unknownAccount: boolean;
@@ -19,7 +19,7 @@ export interface InboxListInput {
 
 export function inboxListState(s: InboxListInput): InboxListState {
   if (s.rows > 0) return "rows";
-  if (s.isError) return s.errorHeld || s.unknownAccount ? "wait" : "skeleton";
+  if (s.readFailed) return s.errorHeld || s.unknownAccount ? "wait" : "skeleton";
   const settled = s.gated || (s.fetched && (!s.fetching || s.fetchedLive));
   if (!settled) return s.fromSeed ? "wait" : "skeleton";
   if (s.unknownAccount) return "wait";

@@ -19,6 +19,7 @@ import { initialSupportEntry, supportEntryReducer } from "./supportReducer";
 import { ThreadList } from "./ThreadList";
 import { useBodyScrollLock } from "./useBodyScrollLock";
 
+// Mirrors MAX_QUESTION_CHARS in service/assistant_api.py: past it pydantic 422s, the one failure the 200-always contract doesn't cover.
 const MAX_QUESTION_CHARS = 1000;
 
 const NO_ACCOUNT_HINT =
@@ -52,6 +53,7 @@ const VARIANT = {
     frame: "fixed inset-x-0 top-[var(--vvt,0px)] z-50 h-[var(--vvh,100dvh)] w-full",
     column: "",
     composerPad: "pb-[max(1rem,env(safe-area-inset-bottom))]",
+    // 16px: iOS zooms the page into any smaller input.
     inputText: "text-[16px]",
     closeOnNavigate: true,
     lockPage: true,

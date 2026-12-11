@@ -18,7 +18,7 @@ from llm_client import LLMCapExceeded, LLMKeyError
 from of_shapes import still_url
 from side_effect_gate import burst_refusal
 
-from . import _language, pic_rating, wcfi_bundle, wcfi_decide, wcfi_offers, wcfi_settings
+from . import _language, pic_rating, wcfi_bundle, wcfi_decide, wcfi_offers, wcfi_personal_ask, wcfi_settings, wcfi_style
 from . import welcome_chatter_for_info as wc
 from ._bubbles import _strip_html
 from ._inbound import TURN_NEUTRAL_KINDS
@@ -132,14 +132,15 @@ def offer(f, messages, settings, *, keys: bool) -> AskOffer | None:
     pct = str(disc[3])
     if teased:
         lines = [line.replace("{pct}", pct) for line in wcfi_settings.HAGGLE_EARNED_LINES]
+        lines = wcfi_personal_ask.last(lines, f, settings, wcfi_personal_ask.PIC_OFFER, pct)
         return AskOffer(disc[1], lines, st.get("haggle_trigger") or "haggle", TEASE_ARM)
     trigger, price = "haggle" if haggle else "content", int(close.get("price_cents") or 0)
     amount = wcfi_bot.discount_amount(messages) if haggle else None
     if haggle_arm(f.fan_id, settings.haggle_tease_pct) == TEASE_ARM:
         return AskOffer(disc[1], [wcfi_bot.tease_line(amount, price)], trigger, TEASE_ARM, TEASE_ARM)
-    if not haggle:
-        return AskOffer(disc[1], [line.replace("{pct}", pct) for line in wcfi_settings.CONTENT_OFFER_LINES], trigger)
-    return AskOffer(disc[1], wcfi_bot.offer_lines(amount, price, disc[3]), trigger)
+    lines = (wcfi_bot.offer_lines(amount, price, disc[3]) if haggle
+             else [line.replace("{pct}", pct) for line in wcfi_settings.CONTENT_OFFER_LINES])
+    return AskOffer(disc[1], wcfi_personal_ask.last(lines, f, settings, wcfi_personal_ask.PIC_OFFER, pct), trigger)
 
 
 def nudge_pct(f, messages, settings, *, keys: bool) -> int | None:
@@ -186,7 +187,12 @@ def close_discount(close: dict, settings, caption: str | None = None) -> tuple[l
                            caption or settings.rate_discount_caption)
     if offer is None or not media:
         return None
-    return media, offer[0], offer[2], offer[1]
+    return media, offer[0], _caption(settings, caption, offer[1]), offer[1]
+
+
+def _caption(settings, body: str | None, pct: int) -> str:
+    return wcfi_style.caption(settings.rate_discount_headline, body or settings.rate_discount_caption, pct,
+                              settings.rich_rate_on)
 
 
 def first_discount_of(close: dict, st: dict, settings,
@@ -196,7 +202,7 @@ def first_discount_of(close: dict, st: dict, settings,
     if not quoted or not media or quoted >= price or offer is not None and offer[1] <= quoted:
         return offer
     pct = round((price - quoted) * 100 / price)
-    return media, quoted, (caption or settings.rate_discount_caption).replace("{pct}", str(pct)), pct
+    return media, quoted, _caption(settings, caption, pct), pct
 
 
 @dataclass(frozen=True)
@@ -492,7 +498,7 @@ async def _ask(t, parts: list[str] | None = None, extra: dict | None = None) -> 
     if t.cfg.dry_run:
         t.out.kind, t.out.replies_sent = "dry_run", 1
         return True
-    await _send_and_stamp(t, parts or [t.cfg.settings.rate_ask_line],
+    await _send_and_stamp(t, parts or [wcfi_personal_ask.rate_ask(t.f, t.cfg.settings)],
                           f"wcfi_rate_ask:{t.c.fan_id}:{state_of(t.f).get('close_at')}",
                           lambda _fan, now: {pic_rating.STATE_KEY: {"rate_asked_at": now, "pic_asks": 1, **(extra or {})}},
                           first_lands=True, still=lambda: _not_bought(t))
@@ -910,10 +916,11 @@ async def write_rating(t: _Turn, bucket: str, desc: str, words: str, *, fields: 
                        purpose: str | None = None, lang: str | None = None,
                        prev: dict[str, Any] | None = None, face: dict[str, Any] | None = None) -> list[str] | None:
     cfg = t.cfg
-    return await _write(
+    parts = await _write(
         t, "rate", lambda lang: pic_rating.rating_messages(cfg.persona, cfg.guardrail, bucket, desc, words, lang,
                                                           fields, prev, face),
         [desc, str((prev or {}).get("desc") or "")], purpose=purpose, lang=lang, multiline=True)
+    return [wcfi_style.rating_html(p) for p in parts] if parts and cfg.settings.rich_rate_on else parts
 
 
 async def write_face(t: _Turn, face: dict[str, Any] | None, words: str, *, purpose: str | None = None,
@@ -1019,6 +1026,7 @@ async def _discount(t, slot: int, *, since: datetime | None, anchor: datetime | 
     elif offer := (first_discount_of(close, st, t.cfg.settings, caption) if slot == 1
                    else close_discount(close, t.cfg.settings, caption)):
         media, cents, text, _ = offer
+        text = wcfi_style.drop_repeat_emoji([text], _strip_html(t.last_sent) or wc.last_out(t.c))[0]
     else:
         media, cents, text = [], 0, ""
     others = await _other_slot_ids(t, st, slot, media)

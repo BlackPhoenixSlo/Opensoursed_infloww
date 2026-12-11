@@ -8,7 +8,8 @@ vi.mock("@/lib/relay", async (importOriginal) => ({
   relay: { get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), delete: vi.fn() },
 }));
 
-import AddCreatorModal, { LINKERS, type SectionKey } from "@/components/setup/AddCreatorModal";
+import AddCreatorModal from "@/components/setup/AddCreatorModal";
+import { LINKERS, type SectionKey } from "@/components/setup/addCreatorMeta";
 import { platformRow, type Platform } from "@/lib/platform";
 import { relay, RelayError } from "@/lib/relay";
 

@@ -8,7 +8,7 @@ from db.models import Fan
 from . import _daylog, _language
 from . import welcome_chatter_for_info as wc
 from . import _info_jev as ij
-from . import cat_stickers, wcfi_bot, wcfi_bundle, wcfi_early, wcfi_offers
+from . import cat_stickers, wcfi_bot, wcfi_bundle, wcfi_early, wcfi_offers, wcfi_personal_ask as wpa
 from . import _welcome_pace as wp
 from . import pic_rating as pr, wcfi_rate as wr
 from ._clock import clock_line
@@ -22,6 +22,8 @@ _WP = "service/automations/_welcome_pace.py"
 _PR = "service/automations/pic_rating.py"
 _WR = "service/automations/wcfi_rate.py"
 _WT = "service/automations/wcfi_bot.py"
+_PA = "service/automations/wcfi_personal_ask.py"
+_WST = "service/automations/wcfi_style.py"
 SAMPLE_CHAT = (("out", "heyy thanks for subbing 🙈"), ("in", "hey gorgeous, just got off work, long day"))
 SAMPLE_NOTE = ("Sample: a new fan with nothing on file, this two-line chat, no profile, no day log, "
                "no stickers. A real turn fills in his facts and the real chat.")
@@ -304,7 +306,7 @@ def nodes(cfg) -> list[dict[str, Any]]:
                                ["he asks for more content after the PPV (\"send me more\", \"i want it\", \"show me "
                                 "more\"; the early-close regex, no AI call), same conditions as the haggle offer, no "
                                 "haggle that turn (a haggle wins)",
-                                "the content offer instead of the ask line, same lane: \"u want more? 😏\", then the "
+                                "the content offer instead of the ask line, same lane: \"u want more? 😈\", then the "
                                 "dick-pic-for-% line; counts as the ask"],
                                ["he has a rating already (bot opener or an earlier welcome)",
                                 "never the ask line; a new photo is re-rated against the last one, no discount PPV, "
@@ -343,6 +345,12 @@ def nodes(cfg) -> list[dict[str, Any]]:
                                 "graduate"]],
                       f"{_WR}:step"),
                _text("Ask line", s.rate_ask_line, f"{_WS}:RATE_ASK_LINE"),
+               _table("Personal ask" + ("" if s.personal_ask_on else " (off)"),
+                      [["his job or hobby matches", "scene"], *([p, w] for p, w in wpa.SCENES),
+                       ["ask line (default only)", wpa.RATE_ASK], ["offer's last line", wpa.PIC_OFFER],
+                       ["package ask's last line", wpa.PACKAGE_ASK], ["rated bot lines' last (default only)",
+                                                                       wpa.PACKAGE_RATE]],
+                      f"{_PA}:SCENES", doc="NEW-188"),
                _list("Haggle offer lines", list(HAGGLE_OFFER_LINES), f"{_WS}:HAGGLE_OFFER_LINES",
                      doc="NEW-183"),
                _list("Content offer lines", list(CONTENT_OFFER_LINES), f"{_WS}:CONTENT_OFFER_LINES",
@@ -362,12 +370,18 @@ def nodes(cfg) -> list[dict[str, Any]]:
                       f"{_PR}:SCORES"),
                _text("Rating writer (system)", pr.RATE_SYSTEM, f"{_PR}:RATE_SYSTEM", doc="NEW-183"),
                _text("Rating writer (user)", pr.RATE_USER, f"{_PR}:RATE_USER"),
+               _list("Rich style" + ("" if s.rich_rate_on else " (off)"),
+                     ["OnlyFans only: the rating's score big blue bold, the discount caption's headline big blue "
+                      "bold, \"N% off\" bold in offer lines",
+                      "an emoji already in his last message from us or earlier in the same send is dropped"],
+                     f"{_WST}:dress", doc="NEW-189"),
                _text("Re-rate writer (user, a pic after a rating)", pr.RERATE_USER, f"{_PR}:RERATE_USER",
                      doc="NEW-183"),
                _table("Discount PPV", [["setting", "value"],
                                        ["media", "the sent closing PPV (offer or tease bundle) as recorded"],
                                        ["price", f"its price {s.rate_discount_pct}% off, never under "
                                                  f"${wr.PRICE_FLOOR_CENTS / 100:g}"],
+                                       ["caption headline", s.rate_discount_headline + ("" if "{pct}" not in s.rate_discount_caption else " (left out: the caption has {pct})")],
                                        ["caption", s.rate_discount_caption]],
                       f"{_WR}:discount_offer"),
                _list("Saved", ["bucket, score, a short description and the read fields (est. length, girth, cut, "

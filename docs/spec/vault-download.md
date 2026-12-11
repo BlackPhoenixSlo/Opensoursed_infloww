@@ -12,7 +12,7 @@ list of items without a file and Retry.
   list: off (`FOLDER_LOADING`), never a guessed name. Outside the drawer's desk-only groups, so a phone sees it (off
   with the desktop-only reason). `VaultManagePanel` passes it to `VaultExtrasTools` (`download: {label, reason,
   onStart}`), so it knows the selected folder and Creator; like every control it starts the app's one
-  `useVaultDownload` (`VaultDownloadProvider` in `app/layout.tsx`, see Lifetime), and the click closes the drawer
+  `useVaultDownload` (`VaultDownloadHost` in `app/layout.tsx`, see Lifetime), and the click closes the drawer
   so the card is in view. While a folder-sink run is busy it reads "Add full vault / folder to queue". No Creator:
   the ⋯ is off, so there is no drawer.
 - **Creator switch** (#428): the run keeps its own account and Creator (the `start` action puts them in the state;
@@ -101,7 +101,7 @@ GETs only). Each Policy names `AWS:SourceIp` = this machine's public IP /32 (the
 From a real-UI pass on a client deployment: leaving the page killed the run, a stalled write hung it, a second start just
 said "A download is running", switching Creator lost the grid's folder / ticks.
 
-- **Lifetime**: `VaultDownloadProvider` sits in `app/layout.tsx` (inside AuthGate), above every route, so navigating
+- **Lifetime**: `VaultDownloadHost` sits in `app/layout.tsx` (inside AuthGate), above every route, so navigating
   never unmounts the run; the card (`aria-label="Vault download"`) shows on every page, with "Open Vault Pro" off
   that page. Each run carries its own Creator (account id, name); picking another Creator never touches it. Sign-out
   unmounts the provider: the run is aborted and the queue dropped. An account leaving `GET /admin/accounts` (the

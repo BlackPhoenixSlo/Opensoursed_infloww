@@ -11,9 +11,10 @@ import {
   startDownload, writeLinks,
 } from "./vaultDownload";
 import {
-  CANCELLED, LIST_MAX_PAGES, SHARE_BATCH_BYTES, SHARE_FILE_MAX_BYTES, SHARE_TOO_BIG, canRetry, initialDownloadState, readyBatch, toItems,
+  CANCELLED, LIST_MAX_PAGES, SHARE_BATCH_BYTES, SHARE_FILE_MAX_BYTES, SHARE_TOO_BIG, canRetry, readyBatch, toItems,
   vaultDownloadReducer, type Action, type DlSink, type DlState,
 } from "./vaultDownloadReducer";
+import { initialDownloadState } from "./vaultDownloadState";
 
 const get = relay.get as unknown as ReturnType<typeof vi.fn>;
 

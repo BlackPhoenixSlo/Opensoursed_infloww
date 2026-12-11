@@ -7,13 +7,14 @@ _harness.bootstrap()
 
 from automations import wcfi_rate, wcfi_settings  # noqa: E402
 from test_welcome_chat_test_api import (  # noqa: E402
-    MSGS5, PPV, RATING, STEP, FakeLLM, _jpeg, _post, _Rate, _rule, _step,
+    MSGS5, PPV, RATING, STEP, FakeLLM, _jpeg, _plains, _post, _Rate, _rule, _step,
 )
 
 OFFER_ARM = {"haggle_tease_pct": 0}
 TEASE_ARM = {"haggle_tease_pct": 100}
 HEAD = [*MSGS5, ("out", "a lil gift 😘")]
 NUDGE = wcfi_rate.HAGGLE_NUDGE.replace("{pct}", "60")
+_CONTENT = [line.replace("{pct}", "60") for line in wcfi_settings.CONTENT_OFFER_LINES]
 
 
 def _turn(msgs, rs, tune, llm=None, **extra):
@@ -40,7 +41,7 @@ def case_offer_arm_haggle_nudges_twice_then_ends_no_pic():
     OFF = {**OFFER_ARM, "rate_nopic_asks": 0}
     msgs = [*HEAD, ("in", "gimme for 3$")]
     got, llm = _turn(msgs, STEP, OFF)
-    assert got["parts"] == ["3$ no 😂", "but send me a pic of ur dick, if i like it u get 60% off 😏"], got
+    assert got["parts"] == ["3$ no 😂", "<p>but send me a pic of ur dick, if i like it u get <strong>60% off</strong> 😈</p>"], got
     assert llm.calls == [] and got["rate"]["step"] == "offer", got
     assert (got["rate"]["trigger"], got["rate"]["arm"], got["rate"]["nudges"]) == ("haggle", "offer", 0), got["rate"]
     rs = got["fan_state"]["rate"]
@@ -61,7 +62,7 @@ def case_tease_arm_haggle_teases_then_offers_then_nudges():
     assert got["rate"]["step"] == "tease" and got["rate"]["arm"] == "tease", got["rate"]
     msgs = _next(msgs, got, "lol ok")
     got, llm = _turn(msgs, got["fan_state"]["rate"], TEASE_ARM)
-    assert got["parts"] == [line.replace("{pct}", "60") for line in wcfi_settings.HAGGLE_EARNED_LINES], got
+    assert _plains(got) == [line.replace("{pct}", "60") for line in wcfi_settings.HAGGLE_EARNED_LINES], got
     assert (got["rate"]["step"], got["rate"]["trigger"], got["rate"]["arm"]) == ("offer", "haggle", "tease"), got
     assert got["fan_state"]["rate"]["haggle_arm"] == "tease", got["fan_state"]
     got, llm = _turn(_next(msgs, got, "nah"), got["fan_state"]["rate"], TEASE_ARM)
@@ -73,14 +74,14 @@ def case_content_ask_after_the_ppv_per_arm():
     _rule(PPV)
     msgs = [*HEAD, ("in", "send me more")]
     got, _ = _turn(msgs, STEP, OFFER_ARM)
-    assert got["parts"] == [line.replace("{pct}", "60") for line in wcfi_settings.CONTENT_OFFER_LINES], got
+    assert _plains(got) == [*_CONTENT[:-1], _CONTENT[-1].removesuffix(" 😈")], got
     assert (got["rate"]["trigger"], got["fan_state"]["rate"]["ask_trigger"]) == ("content", "content"), got
     got, llm = _turn(_next(msgs, got, "hmm"), got["fan_state"]["rate"], OFFER_ARM)
     _nudged(got, llm, 1)
     got, _ = _turn(msgs, STEP, TEASE_ARM, FakeLLM(reply="mm u want more? earn it"))
     assert (got["rate"]["step"], got["rate"]["trigger"]) == ("tease", "content"), got["rate"]
     got, _ = _turn(_next(msgs, got, "ok how"), got["fan_state"]["rate"], TEASE_ARM)
-    assert got["parts"] == [line.replace("{pct}", "60") for line in wcfi_settings.HAGGLE_EARNED_LINES], got
+    assert _plains(got) == [line.replace("{pct}", "60") for line in wcfi_settings.HAGGLE_EARNED_LINES], got
     assert (got["rate"]["trigger"], got["rate"]["arm"]) == ("content", "tease"), got["rate"]
 
 
@@ -88,7 +89,7 @@ def case_plain_ask_then_haggle_nudges_once_without_a_second_offer():
     _rule(PPV)
     OFF = {**OFFER_ARM, "rate_nopic_asks": 0}
     msgs = [*HEAD, ("in", "nice"), ("out", "hehe"), ("in", "so what else"),
-            ("out", "send me a pic of ur dick and ill rate it 😏"), ("in", "gimme for 3$")]
+            ("out", "send me a pic of ur dick and ill rate it 😈"), ("in", "gimme for 3$")]
     got, llm = _turn(msgs, {**STEP, "asked_n": 9}, OFF)
     _nudged(got, llm, 1)
     assert got["rate"]["trigger"] is None and got["fan_state"]["rate"]["ask_trigger"] is None, got

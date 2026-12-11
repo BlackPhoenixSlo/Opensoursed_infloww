@@ -530,14 +530,12 @@ describe("useInboxRealtime — dm.row / dm.bubble arrival spans", () => {
     Reflect.deleteProperty(document, "hidden");
   });
 
-  it("closed thread → dm.bubble na at receipt; painted row → dm.row usable after paint, both timed from receipt", () => {
+  it("closed thread → no dm.bubble; painted row → dm.row usable after paint, timed from receipt", () => {
     mountClosedThread();
     paintRow(9001);
     const at = arrive(9001);
 
-    expect(dmRows().map((e) => e.kind)).toEqual(["dm.bubble"]);
-    expect(byKind("dm.bubble")).toMatchObject({ phase: "done", ts: at, meta: { accountId: AID, outcome: "na", excessMs: 120 } });
-    expect(byKind("dm.bubble")!.meta).not.toHaveProperty("paintMs");
+    expect(dmRows()).toEqual([]);
 
     flushFrame();
     expect(byKind("dm.row")).toBeUndefined();
@@ -545,7 +543,17 @@ describe("useInboxRealtime — dm.row / dm.bubble arrival spans", () => {
     const row = byKind("dm.row")!;
     expect(row).toMatchObject({ phase: "done", ts: at, meta: { accountId: AID, outcome: "usable", excessMs: 120 } });
     expect(row.meta!.paintMs).toBeGreaterThanOrEqual(50);
+    expect(dmRows().map((e) => e.kind)).toEqual(["dm.row"]);
     expect(JSON.stringify(dmRows().map((e) => e.meta))).not.toMatch(/777|9001/);
+  });
+
+  it("hidden tab → nothing watched, nothing logged", () => {
+    mountClosedThread();
+    Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
+    arrive(9004);
+    flushFrame();
+    flushFrame();
+    expect(dmRows()).toEqual([]);
   });
 
   it.each([["not rendered", null], ["still drawn with the old last message", 1]] as const)("cache patched but the row is %s → dm.row na", (_, oldId) => {

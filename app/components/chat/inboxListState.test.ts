@@ -3,7 +3,7 @@ import { expect, it } from "vitest";
 import { inboxListState, type InboxListInput, type InboxListState } from "./inboxListState";
 
 const settledEmpty: InboxListInput = {
-  rows: 0, isError: false, errorHeld: false, groupsFailHeld: false, unknownAccount: false, gated: false,
+  rows: 0, readFailed: false, errorHeld: false, groupsFailHeld: false, unknownAccount: false, gated: false,
   fetched: true, fetching: false, fetchedLive: true, fromSeed: false,
   groupFilling: false, groupsFailed: 0, groupsPending: 0,
   waits: { grey: 0, loading: 0, cellDown: 0 },
@@ -19,14 +19,14 @@ it.each<[string, Partial<InboxListInput>, InboxListState]>([
   ["zero-row restored page refetching", { fetching: true, fetchedLive: false }, "skeleton"],
   ["same-key background refetch of a fetched empty list", { fetching: true }, "empty"],
   ["gated (no Creators in scope)", { gated: true, fetched: false, fetchedLive: false }, "empty"],
-  ["read failed under 2 s", { isError: true }, "skeleton"],
-  ["read failed held", { isError: true, errorHeld: true }, "wait"],
+  ["read failed under 2 s", { readFailed: true }, "skeleton"],
+  ["read failed held", { readFailed: true, errorHeld: true }, "wait"],
   ["unknown Creator", { unknownAccount: true }, "wait"],
   ["unknown Creator before the first read lands", { unknownAccount: true, fetched: false, fetchedLive: false }, "skeleton"],
   ["inbox group filling", { groupFilling: true }, "wait"],
   ["inbox group read failed under 2 s", { groupsFailed: 1 }, "skeleton"],
   ["inbox group read failed held", { groupsFailed: 1, groupsFailHeld: true }, "wait"],
-  ["unknown Creator with a failed read", { isError: true, unknownAccount: true }, "wait"],
+  ["unknown Creator with a failed read", { readFailed: true, unknownAccount: true }, "wait"],
   ["inbox group pending", { groupsPending: 1 }, "wait"],
   ["a grey Creator", waits({ grey: 1 }), "wait"],
   ["a still-loading Creator", waits({ loading: 1 }), "wait"],
