@@ -386,6 +386,10 @@
       @apply list-disc space-y-2 pl-6;
     }
 
+    & li {
+      @apply break-words;
+    }
+
     & ol {
       @apply list-decimal space-y-2 pl-6;
     }

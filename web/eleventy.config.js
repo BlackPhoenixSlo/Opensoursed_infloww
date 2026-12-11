@@ -60,6 +60,20 @@ export default function (eleventyConfig) {
 
   eleventyConfig.addPassthroughCopy({ public: "/" }, { filter: (path) => !path.endsWith("img/README.md") });
   eleventyConfig.addPassthroughCopy({ "src/main.js": "assets/main.js" });
+  eleventyConfig.addPassthroughCopy({ "src/api-request.md": "api-request.md" });
+  eleventyConfig.amendLibrary("md", (md) => {
+    md.core.ruler.push("heading_ids", (state) => {
+      const seen = new Map();
+      state.tokens.forEach((token, i) => {
+        if (token.type !== "heading_open" || token.attrGet("id")) return;
+        const slug = state.tokens[i + 1].content.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+        if (!slug) return;
+        const n = (seen.get(slug) ?? 0) + 1;
+        seen.set(slug, n);
+        token.attrSet("id", n === 1 ? slug : `${slug}-${n}`);
+      });
+    });
+  });
   // The host caches /assets/* for a week: a hash in ?v= makes a changed stylesheet a new URL. A missing main.css fails `build`, only warns in dev.
   eleventyConfig.addGlobalData("assetVersion", () => {
     const hash = createHash("sha256");
