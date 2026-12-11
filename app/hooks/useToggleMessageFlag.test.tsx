@@ -113,21 +113,29 @@ describe("wrapper request shapes", () => {
     expect(inval).not.toHaveBeenCalled();
   });
 
-  it("useTogglePinMessage: POST/DELETE /messages/{id}/pin/user/{fan}, flips isPinned, invalidates chat-pinned", async () => {
+  it("useTogglePinMessage: POST/DELETE /messages/{id}/pin/user/{fan}, flips isPinned, updates chat countPinnedMessages, invalidates chat-pinned", async () => {
+    const CHATS_KEY = ["chats", "model", ACCT, null, null, null, 25, "recent", false];
     client.setQueryData(KEY, [msg(SNOWFLAKE)]);
+    client.setQueryData(CHATS_KEY, {
+      pages: [{ rows: [{ __accountId: ACCT, withUser: { id: FAN }, countPinnedMessages: 0 }], hasMore: false }],
+      pageParams: [0],
+    });
     relayPost.mockResolvedValue(undefined);
     relayDelete.mockResolvedValue(undefined);
     const inval = vi.spyOn(client, "invalidateQueries");
     const { result } = renderHook(() => useTogglePinMessage(ACCT, FAN), { wrapper });
+    const pinCount = () => (client.getQueryData<{ pages: { rows: { countPinnedMessages?: number }[] }[] }>(CHATS_KEY))?.pages[0].rows[0].countPinnedMessages;
 
     await act(async () => { await result.current.toggle(msg(SNOWFLAKE)); });
     expect(relayPost.mock.calls).toEqual([[`/api/of/v2/messages/${SNOWFLAKE}/pin/user/${FAN}`, undefined, { accountId: ACCT }]]);
     expect(flagOf(SNOWFLAKE, "isPinned")).toBe(true);
     expect(flagOf(SNOWFLAKE, "isLiked")).toBeUndefined();
+    expect(pinCount()).toBe(1);
 
     await act(async () => { await result.current.toggle(msg(SNOWFLAKE, { isPinned: true })); });
     expect(relayDelete.mock.calls).toEqual([[`/api/of/v2/messages/${SNOWFLAKE}/pin/user/${FAN}`, { accountId: ACCT }]]);
     expect(flagOf(SNOWFLAKE, "isPinned")).toBe(false);
+    expect(pinCount()).toBe(0);
     expect(inval.mock.calls).toEqual([
       [{ queryKey: ["chat-pinned", ACCT, String(FAN)] }],
       [{ queryKey: ["chat-pinned", ACCT, String(FAN)] }],

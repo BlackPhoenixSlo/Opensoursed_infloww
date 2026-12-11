@@ -11,6 +11,7 @@ from unittest.mock import patch  # noqa: E402
 from automations import wcfi_settings, wcfi_signals  # noqa: E402
 from automations._bubbles import _strip_html  # noqa: E402
 from automations._router_jev import GateError  # noqa: E402
+from _wcfi_price_jev import talk  # noqa: E402
 from test_welcome_chat_test_api import DISC, DISCOUNT_SENT, STEP, PPV, _body, _discounted, _post, _Rate, _rule  # noqa: E402
 from test_welcome_chat_test_haggle import HEAD, OFFER_ARM, _turn  # noqa: E402
 
@@ -23,12 +24,12 @@ class Jev:
     def __init__(self, p: float = .9, error: bool = False):
         self.p, self.error, self.calls = p, error, []
 
-    async def __call__(self, st, account_id):
+    async def __call__(self, st, account_id, qs=()):
         self.calls.append(st)
         if self.error:
             raise GateError("no TypeSafe key")
         return {wcfi_signals.PRICE: {"wants_lower": self.p, "refuses_or_accepts": 0.0, "asks_price": 0.0,
-                                     "other_cost": 0.0, "other": round(1 - self.p, 4)}}
+                                     "other_cost": 0.0, "other": round(1 - self.p, 4)}, **talk(st, qs)}
 
 
 def _jev(p: float = .9, error: bool = False):

@@ -94,11 +94,11 @@ class SendsMixin:
         retry_plan = self._apply_cotags(body, media_files, tagged_users, auto_tag)
         self._consent(body, force=accept_consent)
         log_of.info(
-            "send_message chat=%s price=%s mediaFiles=%r previews=%r "
-            "userTags=%r rfTag=%r giphyId=%r",
-            chat_id, price, body["mediaFiles"], body["previews"],
-            body.get("userTags") or [], body.get("rfTag") or [],
-            body.get("giphyId"),
+            "send_message price=%s media=%d previews=%d "
+            "userTags=%d rfTag=%d giphy=%s",
+            price, len(body["mediaFiles"]), len(body["previews"]),
+            len(body.get("userTags") or []), len(body.get("rfTag") or []),
+            bool(body.get("giphyId")),
         )
         import dm_rate
         dm_rate.record(getattr(self, "account_id", None))

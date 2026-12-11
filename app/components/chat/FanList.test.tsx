@@ -1909,6 +1909,7 @@ describe("FanList", () => {
     const press = relayGet.mock.calls.find(([path]) => path.includes(`/chats/${fan.id}/messages`));
     expect(press?.[1]).toMatchObject({ priority: undefined });
     expect(press?.[0]).toContain("peek=1");
+    expect(relayGet.mock.calls.filter(([path]) => String(path).includes("/api/of/v2/vault/"))).toEqual([]);
   });
 
   it("resting the pointer on a row warms its thread on the background lane, as a peek (a hover is not a click)", async () => {
@@ -1922,6 +1923,7 @@ describe("FanList", () => {
       .toMatchObject({ priority: "background" }));
     expect(relayGet.mock.calls.filter(([path]) => path.includes(`/chats/${fan.id}/messages`)).map(([path]) => path))
       .toEqual([`/api/of/v2/chats/${fan.id}/messages?limit=30&order=desc&peek=1`]);
+    expect(relayGet.mock.calls.filter(([path]) => String(path).includes("/api/of/v2/vault/"))).toEqual([]);
   });
 
   it("pressing a row and then clicking it reads its thread once: the opened chat joins the press's warm-up", async () => {

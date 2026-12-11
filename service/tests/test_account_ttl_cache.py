@@ -266,4 +266,60 @@ def case_the_ledger_page_holds_for_the_ingest_cadence():
     assert sorted(round(x, -1) for x in _ttl_left("payouts", A)) == [60.0, 900.0], "stats keep 60 s"
 
 
+def case_get_user_caches_and_busts_on_write_and_money():
+    _fresh()
+    u777 = _get(MASTER, "/api/of/v2/users/777", A)
+    u888 = _get(MASTER, "/api/of/v2/users/888", A)
+    assert _get(MASTER, "/api/of/v2/users/777", A) == u777
+    assert _get(MASTER, "/api/of/v2/users/888", A) == u888
+    assert FAKES[A].gets("/api2/v2/users/777") == 1 and FAKES[A].gets("/api2/v2/users/888") == 1
+    r = MASTER.put("/api/of/v2/subscriptions/777/note", headers={"X-Account-Id": A}, json={"note": "vip"})
+    assert r.status_code == 200, r.text
+    assert _get(MASTER, "/api/of/v2/users/888", A) == u888 and FAKES[A].gets("/api2/v2/users/888") == 1
+    _get(MASTER, "/api/of/v2/users/777", A)
+    assert FAKES[A].gets("/api2/v2/users/777") == 2
+    relay_cache.invalidate_money_feeds(A)
+    _get(MASTER, "/api/of/v2/users/888", A)
+    assert FAKES[A].gets("/api2/v2/users/888") == 2
+
+
+def case_users_me_max_age_coalesces_with_concurrent_plain_read():
+    _fresh()
+    FAKES[A].delay_s = 0.15
+
+    async def go():
+        transport = httpx.ASGITransport(app=server.app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver",
+                                     cookies=dict(MASTER.cookies)) as hc:
+            return await asyncio.gather(
+                hc.get("/api/of/v2/users/me", headers={"X-Account-Id": A}),
+                hc.get("/api/of/v2/users/me?max_age=1800", headers={"X-Account-Id": A}),
+            )
+
+    r1, r2 = asyncio.run(go())
+    assert r1.status_code == 200 and r2.status_code == 200, (r1.text, r2.text)
+    assert FAKES[A].gets("/api2/v2/users/me") == 1, FAKES[A].calls
+
+
+def case_automation_nick_and_note_push_busts_get_user_cache():
+    from types import SimpleNamespace
+    from automations._fan_notes import push_nick_and_notes
+
+    _fresh()
+    _get(MASTER, "/api/of/v2/users/777", A)
+    _get(MASTER, "/api/of/v2/users/888", A)
+    assert FAKES[A].gets("/api2/v2/users/777") == 1 and FAKES[A].gets("/api2/v2/users/888") == 1
+
+    fake_client = SimpleNamespace(
+        set_fan_custom_name=lambda fid, nick: {"ok": True},
+        set_fan_note=lambda fid, note: {"ok": True},
+    )
+    nick_ok, note_ok = asyncio.run(push_nick_and_notes(fake_client, A, 777, nick="Ace", notes="VIP"))
+    assert nick_ok and note_ok
+    _get(MASTER, "/api/of/v2/users/888", A)
+    assert FAKES[A].gets("/api2/v2/users/888") == 1
+    _get(MASTER, "/api/of/v2/users/777", A)
+    assert FAKES[A].gets("/api2/v2/users/777") == 2
+
+
 _harness.run()

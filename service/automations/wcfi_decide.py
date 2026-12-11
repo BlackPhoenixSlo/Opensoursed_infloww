@@ -43,6 +43,8 @@ HaggleStep = HaggleArm | None
 RateAction = Literal["graduate", "finish", "rate", "rerate", "offer", "tease", "nudge", "ask", "reask", "nopic",
                      "chat"]
 QUIET_STEPS: frozenset[RateAction] = frozenset({"ask", "offer", "reask", "nopic"})
+DISCOUNT_STEPS: frozenset[RateAction] = frozenset({"offer", "tease", "nudge"})
+MONEY_STEPS: frozenset[RateAction] = DISCOUNT_STEPS | {"ask", "reask", "nopic"}
 Reason = Literal["listed", "mid_funnel", "not_turn", "paused", "muted", "spam", "spent",
                  "too_long"]
 DURABLE: frozenset[Reason] = frozenset({"spent", "too_long"})  # run() writes skip_list
@@ -74,6 +76,7 @@ class RateSnap:
     asks: int = 0
     ask_cap: int = 0
     silent: bool = False
+    hold: frozenset[RateAction] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -148,6 +151,11 @@ def nudge_open(nudges: int, nudge_cap: int, asks: int, ask_cap: int) -> bool:
 
 
 def rate_action(r: RateSnap) -> RateAction:
+    a = _rate_action(r)
+    return "chat" if a in r.hold else a
+
+
+def _rate_action(r: RateSnap) -> RateAction:
     if r.follow:
         return "rerate"
     if r.bought or r.expired:

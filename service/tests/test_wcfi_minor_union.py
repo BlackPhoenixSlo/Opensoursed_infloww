@@ -17,6 +17,7 @@ from automations import pic_rating, wcfi_signals  # noqa: E402
 from automations import welcome_chatter_for_info as wc  # noqa: E402
 from automations._router_jev import GateError  # noqa: E402
 from automations.fan_state import fan_state, put_fan_state  # noqa: E402
+from _wcfi_price_jev import talk  # noqa: E402
 from _gc_fixtures import _seed_account  # noqa: E402
 from db.engine import get_session  # noqa: E402
 from db.models import Fan, Message  # noqa: E402
@@ -31,16 +32,19 @@ V18 = {UNDER18: wcfi_signals.question_version(UNDER18)}
 MISSED = ("im a junior in hs", "still in 10th grade", "my mom says i cant til im 18")
 
 
+def _priced_yes(a) -> bool:
+    return a.price_ask and a.fallback is None and a.probs[PRICE] == YES
+
 class Jev:
     def __init__(self, minor: float = .95, price: float = .1, error: str | None = None):
         self.minor, self.price, self.error, self.calls = minor, price, error, []
 
-    async def __call__(self, st, account_id):
+    async def __call__(self, st, account_id, qs=()):
         self.calls.append(st)
         if self.error:
             raise GateError(self.error) from TimeoutError()
         probs = dict.fromkeys(wcfi_signals.QUESTIONS[wcfi_signals.PRICE]["criteria"], 0.0)
-        out = {UNDER18: {"true": self.minor, "false": round(1 - self.minor, 4)}}
+        out = {UNDER18: {"true": self.minor, "false": round(1 - self.minor, 4)}, **talk(st, qs)}
         if "ppv" in st:
             out[wcfi_signals.PRICE] = {**probs, "wants_lower": self.price, "other": round(1 - self.price, 4)}
         return out
@@ -93,7 +97,7 @@ async def case_jev_only_flag_saved_at_once_from_his_first_message():
         assert flag and flag["turn"] == ["11"] and text not in json.dumps(flag), flag
         assert fan_state(f, MINOR) == flag, (fan_state(f, MINOR), flag)
         assert pic_rating.recorded_minor(db) and pic_rating.said_minor(db, text), text
-        assert wcfi_signals.answer(c) == (False, {}, "not_due"), wcfi_signals.answer(c)
+        assert wcfi_signals.answer(c)[:3] == (False, {}, "not_due"), wcfi_signals.answer(c)
         await _sweep(aid, db, _first(text, fid), jev)
         assert len(jev.calls) == 1, "a flagged fan is not asked again"
 
@@ -171,7 +175,7 @@ async def case_rides_in_the_price_call():
     c.messages, c.msg_ids = [("in", "hey"), ("out", "a lil gift 😘"), ("in", "too much")], [1, 2, 11]
     await _sweep("x", f, c, jev)
     assert len(jev.calls) == 1 and "ppv" in jev.calls[0], jev.calls
-    assert set(fan_state(f, wcfi_signals.STATE_KEY)["versions"]) == {wcfi_signals.PRICE, UNDER18}
+    assert set(fan_state(f, wcfi_signals.STATE_KEY)["versions"]) == {wcfi_signals.PRICE, UNDER18, *wcfi_signals.TALK}
     assert fan_state(f, MINOR) and wcfi_signals.answer(c).price_ask
 
 
@@ -203,16 +207,16 @@ async def case_price_fans_go_first_past_many_under18_only_fans():
     jev = Jev(minor=.01, price=.9)
     with patch.object(wcfi_signals, "_ask", jev):
         stats = await wcfi_signals.prepass("x", by_fan, fans, S, keys=True, now=NOW)
-    assert "ppv" in jev.calls[0] and wcfi_signals.answer(by_fan[99]) == (True, fan_state(fans[99], wcfi_signals.STATE_KEY)[
+    assert "ppv" in jev.calls[0] and wcfi_signals.answer(by_fan[99])[:3] == (True, fan_state(fans[99], wcfi_signals.STATE_KEY)[
         "probs"], None), wcfi_signals.answer(by_fan[99])
     assert len(jev.calls) == wcfi_signals.SWEEP_CAP and stats["capped"] == 3, stats
 
     class Flaky(Jev):
-        async def __call__(self, st, account_id):
+        async def __call__(self, st, account_id, qs=()):
             self.calls.append(st)
             if "ppv" not in st:
                 raise GateError("read timed out") from TimeoutError()
-            return await Jev(minor=.01, price=.9).__call__(st, account_id)
+            return await Jev(minor=.01, price=.9).__call__(st, account_id, qs)
 
     fans = {i: _new(fid=i) for i in range(1, 5)}
     by_fan = {i: _first("hey there", i) for i in fans}
@@ -227,12 +231,12 @@ async def case_price_fans_go_first_past_many_under18_only_fans():
 async def case_inflight_age_only_answer_never_stands_in_for_price():
     started, calls = asyncio.Event(), []
 
-    async def ask(st, account_id):
+    async def ask(st, account_id, qs=()):
         calls.append(st)
         if "ppv" not in st:
             started.set()
             await asyncio.sleep(0.2)
-        return await Jev(minor=.01, price=.9)(st, account_id)
+        return await Jev(minor=.01, price=.9)(st, account_id, qs)
 
     age, price = _priced(7), _priced(7)
     with patch.object(wcfi_signals, "_ask", ask):
@@ -242,7 +246,7 @@ async def case_inflight_age_only_answer_never_stands_in_for_price():
         await first
     assert [("ppv" in st) for st in calls] == [False, True], calls
     assert wcfi_signals.answer(price).price_ask and wcfi_signals.answer(price).fallback is None
-    assert wcfi_signals.answer(age) == (False, {}, "not_due"), wcfi_signals.answer(age)
+    assert wcfi_signals.answer(age)[:3] == (False, {}, "not_due"), wcfi_signals.answer(age)
 
 
 async def case_under18_needs_only_the_jev_key():
@@ -261,7 +265,7 @@ async def case_under18_needs_only_the_jev_key():
         await _sweep("x", f, c, jev, keys=False)
         await _sweep("x", f, _priced(1), jev, keys=False)
     assert len(jev.calls) == 1 and "ppv" not in jev.calls[0] and fan_state(f, MINOR), jev.calls
-    assert wcfi_signals.answer(c) == (False, {}, "no_key"), wcfi_signals.answer(c)
+    assert wcfi_signals.answer(c)[:3] == (False, {}, "no_key"), wcfi_signals.answer(c)
     f, jev = _new(), Jev()
     with patch("tenant_keys.typesafe_key_for", none):
         await _sweep("x", f, _first(MISSED[0]), jev, keys=False)
@@ -500,12 +504,12 @@ async def case_late_age_only_answer_keeps_the_price_answer_saved():
     await _db_new(aid, fid)
     started, calls = asyncio.Event(), []
 
-    async def ask(st, account_id):
+    async def ask(st, account_id, qs=()):
         calls.append(st)
         if "ppv" not in st:
             started.set()
             await asyncio.sleep(0.2)
-        return await Jev(minor=.01, price=.9)(st, account_id)
+        return await Jev(minor=.01, price=.9)(st, account_id, qs)
 
     def priced() -> Fan:
         f = _open()
@@ -520,7 +524,7 @@ async def case_late_age_only_answer_keeps_the_price_answer_saved():
         await first
     assert [("ppv" in st) for st in calls] == [False, True], calls
     got = fan_state(await _stored(aid, fid), wcfi_signals.STATE_KEY)
-    assert set(got["versions"]) == {wcfi_signals.PRICE, UNDER18} and got["probs"][wcfi_signals.PRICE]["wants_lower"] == .9, got
+    assert set(got["versions"]) == {wcfi_signals.PRICE, UNDER18, *wcfi_signals.TALK} and got["probs"][wcfi_signals.PRICE]["wants_lower"] == .9, got
     again = _priced(fid)
     with patch.object(wcfi_signals, "_ask", ask):
         await wcfi_signals.prepass(aid, {fid: again}, {fid: priced()}, S, keys=True, now=NOW)
@@ -547,7 +551,7 @@ async def case_each_question_is_kept_when_the_other_answer_is_bad():
         assert stats["ok"] == 1 and stats["failed"] == 0, (why, stats)
         if UNDER18 in choices:
             assert fan_state(f, MINOR) and list(got["versions"]) == [UNDER18], (why, got)
-            assert a == (False, {}, "error:BadAnswer"), (why, a)
+            assert a[:3] == (False, {}, "error:BadAnswer"), (why, a)
         else:
             assert a.price_ask and a.fallback is None and list(got["versions"]) == [wcfi_signals.PRICE], (why, a, got)
 
@@ -576,7 +580,7 @@ async def case_mains_saved_price_yes_decides_on_every_fallback():
         jev = Jev(minor=.01, error="read timed out" if why == "timeout" else None)
         with ctx or contextlib.nullcontext():
             await _sweep("x", f, c, jev, **kw)
-        assert wcfi_signals.answer(c) == (True, {PRICE: YES}, None), (why, wcfi_signals.answer(c))
+        assert _priced_yes(wcfi_signals.answer(c)), (why, wcfi_signals.answer(c))
         assert len(jev.calls) == calls and not any("ppv" in st for st in jev.calls), (why, jev.calls)
 
 
@@ -593,9 +597,9 @@ async def case_price_only_record_decides_and_asks_only_under18():
     c, jev = _priced(fid, "omg sooo much"), Jev(minor=.95, price=.1)
     await _sweep(aid, f, c, jev)
     assert len(jev.calls) == 1 and "ppv" not in jev.calls[0], jev.calls
-    assert wcfi_signals.answer(c) == (True, {PRICE: YES}, None), wcfi_signals.answer(c)
+    assert _priced_yes(wcfi_signals.answer(c)), wcfi_signals.answer(c)
     got = fan_state(await _stored(aid, fid), wcfi_signals.STATE_KEY)
-    assert got["probs"][PRICE] == YES and set(got["versions"]) == {PRICE, UNDER18} and fan_state(f, MINOR), got
+    assert got["probs"][PRICE] == YES and set(got["versions"]) == {PRICE, UNDER18, *wcfi_signals.TALK} and fan_state(f, MINOR), got
 
 
 async def case_one_questions_change_keeps_the_others_saved_answer():
@@ -608,14 +612,14 @@ async def case_one_questions_change_keeps_the_others_saved_answer():
         c = _priced(1, "omg sooo much")
         await _sweep("x", f, c, jev)
     assert len(jev.calls) == 2 and "ppv" not in jev.calls[1], jev.calls
-    assert wcfi_signals.answer(c) == (True, saved["probs"], None), wcfi_signals.answer(c)
+    assert wcfi_signals.answer(c)[:3] == (True, saved["probs"], None), wcfi_signals.answer(c)
     f, jev, c = _open(), Jev(), _priced(1, "omg sooo much")
     put_fan_state(f, wcfi_signals.STATE_KEY, saved)
     reworded = {**wcfi_signals.QUESTIONS[PRICE], "instructions": "reworded"}
     with patch.dict(wcfi_signals.QUESTIONS, {PRICE: reworded}), patch("tenant_keys.typesafe_key_for", _a_key):
         assert cov(saved, ["11"], (UNDER18,)) and not cov(saved, ["11"], (PRICE,)), saved
         await _sweep("x", f, c, jev, keys=False)
-    assert jev.calls == [] and wcfi_signals.answer(c) == (False, {}, "no_key"), (jev.calls, wcfi_signals.answer(c))
+    assert jev.calls == [] and wcfi_signals.answer(c)[:3] == (False, {}, "no_key"), (jev.calls, wcfi_signals.answer(c))
 
 
 async def case_full_ai_photo_turn_reads_the_saved_flag():

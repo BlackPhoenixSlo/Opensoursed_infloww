@@ -28,11 +28,11 @@ import permissions  # noqa: E402
 import tenant_keys  # noqa: E402
 import welcome_chat_test_api as api  # noqa: E402
 from automations import _info_jev as ij  # noqa: E402
-from automations import _jev as jev_lib, _persona  # noqa: E402
+from automations import _jev as jev_lib, _persona, _text_jev  # noqa: E402
 from automations import cat_stickers  # noqa: E402
 from automations import pic_rating, wcfi_bot, wcfi_rate, wcfi_settings, wcfi_signals, wcfi_style  # noqa: E402
 from automations._bubbles import _strip_html  # noqa: E402
-from _wcfi_price_jev import price_jev  # noqa: E402
+from _wcfi_price_jev import forbids_jev, price_jev  # noqa: E402
 from automations import welcome_chatter_for_info as wc  # noqa: E402
 from db.engine import get_session  # noqa: E402
 from db.models import AccountAiConfig, AutomationRule, AutomationRun  # noqa: E402
@@ -101,7 +101,8 @@ def _post(body: dict, llm: FakeLLM | None = None, client=OWNER_A, jev=price_jev)
     llm_client.chat, ax._make_client = llm, no_client
     before = _db(_snapshot)
     try:
-        with nullcontext() if jev is None else patch.object(wcfi_signals, "_ask", jev):
+        with nullcontext() if jev is None else patch.object(wcfi_signals, "_ask", jev), \
+                nullcontext() if jev is None else patch.object(wcfi_signals, "_jev_key", AsyncMock(return_value=True)):
             r = client.post(TURN, json=body)
     finally:
         llm_client.chat, ax._make_client = real_chat, real_make
@@ -910,7 +911,7 @@ class _Rate:
         self.described: list[str] = []
 
     def __enter__(self):
-        self.real = (pic_rating.keys_ready, pic_rating.classify, pic_rating.read_pic)
+        self.real = (pic_rating.keys_ready, pic_rating.classify, pic_rating.read_pic, _text_jev._ask)
 
         async def keys(_aid):
             return self.keys
@@ -928,10 +929,11 @@ class _Rate:
             return pic_rating.PicRead(self.desc, dict(self.fields), pic_rating.READ_MODEL,
                                       raw={"description": self.desc, **self.fields}, face=self.face)
         pic_rating.keys_ready, pic_rating.classify, pic_rating.read_pic = keys, classify, read
+        _text_jev._ask = forbids_jev
         return self
 
     def __exit__(self, *_):
-        pic_rating.keys_ready, pic_rating.classify, pic_rating.read_pic = self.real
+        pic_rating.keys_ready, pic_rating.classify, pic_rating.read_pic, _text_jev._ask = self.real
 
 
 def _step(msgs, rate, **extra) -> dict:

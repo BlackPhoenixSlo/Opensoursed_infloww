@@ -283,10 +283,14 @@ async def _run_on_fake_of(aid: str, down: dict, **payload) -> dict:
 
 
 async def case_push_to_of():
-    aid, fan = "acc_ap_push", 11001
+    import relay_cache
+    aid, fan, other = "acc_ap_push", 11001, 11002
     await _seed_account(aid)
     await _seed_fan(aid, fan, his_age="33", occupation="Pilot")
     await _seed_profile(aid, fan, nickname="Max//NYC")
+    relay_cache.invalidate_account(aid)
+    relay_cache.put("get_user", aid, (str(fan),), {"id": fan}, ttl_seconds=120.0)
+    relay_cache.put("get_user", aid, (str(other),), {"id": other}, ttl_seconds=120.0)
 
     res = await _run_on_fake_of(aid, {"note": 404})
     assert res["pushed_to_of"] is True, res
@@ -295,6 +299,8 @@ async def case_push_to_of():
     assert res["errors"] == 0, res
     assert ("nick", fan, "Max/NYC") in _FakeOF.calls, _FakeOF.calls
     assert any(c[0] == "note" for c in _FakeOF.calls), "note push was attempted separately"
+    assert relay_cache.peek_fresh("get_user", aid, (str(fan),)) is None
+    assert relay_cache.peek_fresh("get_user", aid, (str(other),)) == {"id": other}
 
     async with get_session() as s:
         f = await s.get(Fan, (aid, fan))

@@ -20,7 +20,7 @@ import inbound_describe  # noqa: E402
 import llm_client  # noqa: E402
 import send_ops  # noqa: E402
 from automation_executor import run_once  # noqa: E402
-from automations import pic_rating, wcfi_decide, wcfi_offers, wcfi_rate, wcfi_settings, wcfi_signals, wcfi_style  # noqa: E402
+from automations import _text_jev, pic_rating, wcfi_decide, wcfi_offers, wcfi_rate, wcfi_settings, wcfi_signals, wcfi_style  # noqa: E402
 from automations._bubbles import _strip_html  # noqa: E402
 from automations._skiplist import (  # noqa: E402
     MANUAL_RESTRICT_REASON, OF_RESTRICTED_REASON, automation_restrict_status, set_of_restricted_skip,
@@ -35,7 +35,7 @@ from of_pacing import SendDispatchExpired  # noqa: E402
 from unittest.mock import patch  # noqa: E402
 from automations import wcfi_caption  # noqa: E402
 from _gc_fixtures import FakeOF, _add_msgs, _enable_welcome, _seed_account, _seed_fan  # noqa: E402
-from _wcfi_price_jev import price_jev  # noqa: E402
+from _wcfi_price_jev import forbids_jev, price_jev  # noqa: E402
 
 patch.object(wcfi_caption, "facts_head", lambda f, fan_id: None).start()
 from fans import _pic_rating, _pic_rating_json  # noqa: E402
@@ -108,6 +108,7 @@ class Fakes:
         pic_rating.keys_ready, pic_rating.classify, pic_rating.download_frames = keys, classify, frames
         pic_rating.read_pic = read
         llm_client.chat = chat
+        _text_jev._ask = forbids_jev
         return self
 
 

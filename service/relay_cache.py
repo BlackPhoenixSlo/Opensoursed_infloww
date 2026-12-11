@@ -406,7 +406,7 @@ def patch(
                 store[key] = (new_value, expires_at)
 
 
-_MONEY_FEED_NAMESPACES = ("notifications", "notifications_count", "chat_pinned", "payouts")
+_MONEY_FEED_NAMESPACES = ("notifications", "notifications_count", "chat_pinned", "payouts", "chat_media", "get_user")
 
 
 def invalidate_money_feeds(account_id: str) -> int:
@@ -414,6 +414,13 @@ def invalidate_money_feeds(account_id: str) -> int:
     for namespace in _MONEY_FEED_NAMESPACES:
         removed += invalidate(namespace, account_id)
     return removed
+
+
+def invalidate_user(account_id: str, user_id: int | str | None = None) -> int:
+    if user_id is None:
+        return invalidate("get_user", account_id)
+    sid = str(user_id)
+    return invalidate("get_user", account_id, match=lambda ex: ex[0] == sid or not ex[0].isdigit())
 
 
 def invalidate_account(account_id: str) -> int:

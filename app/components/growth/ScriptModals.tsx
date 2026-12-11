@@ -3,7 +3,7 @@
 
 import { useState, type ReactNode } from "react";
 
-import { extractError } from "@/components/settings/TemplateDraftEditor";
+import { extractError } from "@/components/settings/extractError";
 import { IfButton, IfModal } from "@/components/ui/infloww";
 
 export function NameModal({

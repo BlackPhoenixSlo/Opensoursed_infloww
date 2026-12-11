@@ -14,6 +14,8 @@ const rows = new Map<string, StoredRow>();
 const log: string[] = [];
 let afterGetAll: (() => void) | null = null;
 let stalledPuts: Array<() => void> | null = null;
+let failPut: ((v: StoredRow) => boolean) | null = null;
+let failDelete: ((k: string) => boolean) | null = null;
 
 function stubIndexedDB() {
   const db = {
@@ -29,7 +31,9 @@ function stubIndexedDB() {
       const tx = {
         oncomplete: null as Handler, onerror: null as Handler, onabort: null as Handler, error: null,
         objectStore: () => ({
-          put: (v: StoredRow) => request(() => { log.push(`put:${v.opId}:${v.status}`); rows.set(v.opId, structuredClone(v)); }, true),
+          put: (v: StoredRow) => failPut?.(v)
+            ? (queueMicrotask(() => tx.onabort?.()), { result: undefined, error: new DOMException("quota", "QuotaExceededError") })
+            : request(() => { log.push(`put:${v.opId}:${v.status}`); rows.set(v.opId, structuredClone(v)); }, true),
           get: (k: string) => request(() => structuredClone(rows.get(k))),
           getAll: () => request(() => {
             const out = [...rows.values()].map((r) => structuredClone(r));
@@ -38,7 +42,9 @@ function stubIndexedDB() {
             hook?.();
             return out;
           }),
-          delete: (k: string) => request(() => { log.push(`delete:${k}`); rows.delete(k); }),
+          delete: (k: string) => failDelete?.(k)
+            ? (queueMicrotask(() => tx.onabort?.()), { result: undefined, error: new DOMException("quota", "QuotaExceededError") })
+            : request(() => { log.push(`delete:${k}`); rows.delete(k); }),
         }),
       };
       return tx;
@@ -146,6 +152,8 @@ beforeEach(() => {
   log.length = 0;
   afterGetAll = null;
   stalledPuts = null;
+  failPut = null;
+  failDelete = null;
   localStorage.clear();
   FakeChannel.all = [];
   stubIndexedDB();
@@ -593,7 +601,7 @@ describe("holdOutbox: saved before the send waits on files or an earlier POST", 
     expect(rows.size).toBe(0);
   });
 
-  it("ledger off, refused → kept as Not sent for a reload, never replayed; a queue answer leaves nothing", async () => {
+  it("ledger off, refused → kept as Not sent for a reload, never replayed; a transport failure keeps only its outcome", async () => {
     const a = await tab();
     a.readiness.set("c1", { ready: true, ledger: false });
     await a.f.warmOutbox("acct");
@@ -602,7 +610,8 @@ describe("holdOutbox: saved before the send waits on files or an earlier POST", 
     a.readiness.set("c1", { ready: true, ledger: true });
     await vi.advanceTimersByTimeAsync(20_000);
     expect(a.replays).toHaveLength(0);
-    expect([...rows.keys()]).toEqual(["op1"]);
+    expect([...rows.keys()]).toEqual(["op1", "op2"]);
+    expect(rows.get("op2")).toEqual({ opId: "op2", status: "check-chat", createdAt: expect.any(Number) });
     const reloaded = await tab();
     expect(reloaded.f.isOutboxNotSent(await reloaded.f.adoptOutbox("op1")!.catch((e: unknown) => e))).toBe(true);
   });
@@ -821,17 +830,17 @@ describe("replay gates", () => {
     expect(rows.get("op1")?.status).toBe("not-sent");
   });
 
-  it.each<[string, Partial<StoredRow>, (f: Flusher, e: unknown) => boolean]>([
-    ["never reached a server → not sent", {}, (f, e) => f.isOutboxNotSent(e)],
-    ["tried → check the chat", { tried: true }, (f, e) => f.isOutboxCheckChat(e)],
-  ])("a row that ends with nobody listening is kept until its chat opens: %s", async (_, extra, is) => {
+  it.each<[string, Partial<StoredRow>, (f: Flusher, e: unknown) => boolean, string[]]>([
+    ["never reached a server → not sent, listed for its chat", {}, (f, e) => f.isOutboxNotSent(e), ["op1"]],
+    ["tried → check the chat, outcome only, not listed", { tried: true }, (f, e) => f.isOutboxCheckChat(e), []],
+  ])("a row that ends with nobody listening is kept: %s", async (_, extra, is, listed) => {
     rows.set("op1", stored("op1", { createdAt: Date.now() - MAX_AGE_MS - 1, ...extra }));
     const a = await tab();
     await a.f.kickOutbox();
     expect(rows.has("op1")).toBe(true);
     const b = await tab();
     const saved = await b.f.savedOutbox("acct", "9");
-    expect(saved.map((r) => r.opId)).toEqual(["op1"]);
+    expect(saved.map((r) => r.opId)).toEqual(listed);
     const err = await b.f.adoptOutbox("op1")!.catch((e: unknown) => e);
     expect(is(b.f, err)).toBe(true);
     await settle();
@@ -1212,4 +1221,195 @@ describe("kept outcome rows: a not-sent / check-chat ending with no tab waiting"
       expect(rows.get("op1")?.status).toBe("not-sent");
     }],
   ])("%s", async (_, run) => { await run(); });
+});
+
+describe("lost ack: an uncertain ending keeps no send text, ids or error body", () => {
+  const LOST = () => new RelayError(502, {
+    detail: { upstream_status: "network", upstream_body: "curl: (52) Empty reply", op_state: "uncertain", op_id: "op1" },
+  });
+  const LOST_NO_LEDGER = () => new RelayError(502, { detail: { upstream_status: "network", upstream_body: "curl: (52) Empty reply" } });
+  const BARE_500 = () => new RelayError(500, "Internal Server Error: curl: (52) Empty reply");
+  const outcomeOnly = (opId: string) => {
+    const row = rows.get(opId) as unknown as Record<string, unknown>;
+    expect(Object.keys(row).sort()).toEqual(["createdAt", "opId", "status"]);
+    expect(row.status).toBe("check-chat");
+    expect(JSON.stringify(row)).not.toMatch(/hey|acct|Empty reply|"9"/);
+  };
+
+  it.each<[string, (a: Tab) => Promise<void>]>([
+    ["first POST through the saved row", async (a) => {
+      await a.f.warmOutbox("acct");
+      await expect(via(a.f, SEND, async () => { throw LOST(); }, vi.fn())).rejects.toSatisfy(a.f.isOutboxCheckChat);
+    }],
+    ["replay of a queued row", async (a) => {
+      rows.set("op1", stored("op1"));
+      a.answers.push(() => { throw LOST(); });
+      await a.f.kickOutbox();
+    }],
+    ["direct send (ledger off)", async (a) => {
+      a.readiness.set("c1", { ready: true, ledger: false });
+      await a.f.warmOutbox("acct");
+      await via(a.f, SEND, async () => { throw LOST(); }, vi.fn()).catch(() => {});
+    }],
+    ["direct send (ledger off), 502 network without op_state", async (a) => {
+      a.readiness.set("c1", { ready: true, ledger: false });
+      await a.f.warmOutbox("acct");
+      await via(a.f, SEND, async () => { throw LOST_NO_LEDGER(); }, vi.fn()).catch(() => {});
+    }],
+    ["direct send (ledger off), plain 500 with no relay body", async (a) => {
+      a.readiness.set("c1", { ready: true, ledger: false });
+      await a.f.warmOutbox("acct");
+      await via(a.f, SEND, async () => { throw BARE_500(); }, vi.fn()).catch(() => {});
+    }],
+    ["tried row aged out", async (a) => {
+      rows.set("op1", stored("op1", { tried: true, createdAt: Date.now() - MAX_AGE_MS - 1 }));
+      await a.f.kickOutbox();
+    }],
+  ])("%s → only opId, status and createdAt stay", async (_, run) => {
+    const a = await tab();
+    await run(a);
+    await settle();
+    outcomeOnly("op1");
+    expect(log).not.toContain("put:op1:not-sent");
+    const posted = a.replays.length;
+    await a.f.kickOutbox();
+    expect(a.replays).toHaveLength(posted);
+    expect((await a.f.savedOutbox("acct", "9"))).toEqual([]);
+    const reloaded = await tab();
+    expect(reloaded.f.isOutboxCheckChat(await reloaded.f.adoptOutbox("op1")!.catch((e: unknown) => e))).toBe(true);
+  });
+
+  it("an old-shape check-chat row with its request is stripped on the next pass; running again changes nothing", async () => {
+    rows.set("op1", stored("op1", { status: "check-chat", tried: true, error: { status: 502, body: { detail: { upstream_body: "Empty reply" } } } }));
+    rows.set("op2", stored("op2", { status: "not-sent" }));
+    const a = await tab();
+    expect((await a.f.savedOutbox("acct", "9")).map((r) => r.opId)).toEqual(["op2"]);
+    await a.f.kickOutbox();
+    outcomeOnly("op1");
+    expect(rows.get("op2")).toMatchObject({ status: "not-sent", request: { body: BODY } });
+    log.length = 0;
+    await a.f.kickOutbox();
+    expect(log).toEqual([]);
+    outcomeOnly("op1");
+    expect(a.replays).toHaveLength(0);
+  });
+
+  it("a request-less row is never re-POSTed or retried", async () => {
+    rows.set("op1", { opId: "op1", status: "check-chat", createdAt: Date.now() } as StoredRow);
+    rows.set("op2", { opId: "op2", status: "queued", createdAt: Date.now() } as StoredRow);
+    const a = await tab();
+    await a.f.kickOutbox();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(a.replays).toHaveLength(0);
+    expect([...rows.keys()]).toEqual(["op1"]);
+    await expect(a.f.discardQueued("op1")).resolves.toBe(true);
+    expect(rows.size).toBe(0);
+  });
+
+  it("a send not yet POSTed keeps its text across a reload and replays it", async () => {
+    const a = await tab();
+    a.readiness.set("c1", { ready: false, ledger: true });
+    await a.f.warmOutbox("acct");
+    void via(a.f, SEND, async () => { throw new RelayError(503, { detail: { error: "writes_paused" } }); }, vi.fn()).catch(() => {});
+    await vi.advanceTimersByTimeAsync(0);
+    expect(rows.get("op1")).toMatchObject({ status: "queued", request: { body: BODY, accountId: "acct", fanId: "9" } });
+    const reloaded = await tab();
+    expect((await reloaded.f.savedOutbox("acct", "9")).map((r) => r.request.body)).toEqual([BODY]);
+    await reloaded.f.kickOutbox();
+    expect(reloaded.replays.map((r) => r.request.body)).toEqual([BODY]);
+  });
+
+  it.each<[string, (a: Tab) => Promise<void>]>([
+    ["first POST through the saved row", async (a) => {
+      await a.f.warmOutbox("acct");
+      await expect(via(a.f, SEND, async () => { throw LOST(); }, vi.fn())).rejects.toSatisfy(a.f.isOutboxCheckChat);
+    }],
+    ["replay of a queued row", async (a) => {
+      rows.set("op1", stored("op1"));
+      a.answers.push(() => { throw LOST(); });
+      await a.f.kickOutbox();
+    }],
+  ])("the terminal rewrite fails (%s) → the request is dropped, a later pass re-POSTs nothing", async (_, run) => {
+    failPut = (v) => v.status === "check-chat";
+    const a = await tab();
+    await run(a);
+    await settle();
+    expect(rows.has("op1")).toBe(false);
+    failPut = null;
+    const posted = a.replays.length;
+    const b = await tab();
+    await b.f.kickOutbox();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(a.replays.length + b.replays.length).toBe(posted);
+  });
+
+  it("a legacy direct-send not-sent row whose error reads as may-have-sent is never listed and becomes outcome-only", async () => {
+    const legacy = stored("op1", {
+      status: "not-sent", error: { status: 502, body: { detail: { upstream_status: "network", upstream_body: "curl: (52) Empty reply" } } },
+    });
+    delete legacy.cell;
+    rows.set("op1", legacy);
+    const a = await tab();
+    expect(await a.f.savedOutbox("acct", "9")).toEqual([]);
+    await a.f.kickOutbox();
+    outcomeOnly("op1");
+    expect(a.replays).toHaveLength(0);
+  });
+
+  it.each<[string, (a: Tab) => Promise<void>]>([
+    ["first POST through the saved row", async (a) => {
+      await a.f.warmOutbox("acct");
+      await expect(via(a.f, SEND, async () => { throw LOST(); }, vi.fn())).rejects.toSatisfy(a.f.isOutboxCheckChat);
+    }],
+    ["replay of a queued row", async (a) => {
+      rows.set("op1", stored("op1"));
+      a.answers.push(() => { throw LOST(); });
+      await a.f.kickOutbox();
+    }],
+  ])("both cleanup writes abort (%s) → this page never POSTs the op again", async (_, run) => {
+    failPut = (v) => v.status === "check-chat";
+    failDelete = (k) => k === "op1";
+    const a = await tab();
+    await run(a);
+    await settle();
+    const posted = a.replays.length;
+    failPut = null;
+    failDelete = null;
+    await a.f.kickOutbox();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(a.replays).toHaveLength(posted);
+    expect(await a.f.savedOutbox("acct", "9")).toEqual([]);
+  });
+
+  it("an outcome-only row expires after 7 days in an idle tab", async () => {
+    rows.set("op1", { opId: "op1", status: "check-chat", createdAt: Date.now() } as StoredRow);
+    const a = await tab();
+    await a.f.kickOutbox();
+    expect(rows.has("op1")).toBe(true);
+    await vi.advanceTimersByTimeAsync(KEEP_ENDED_MS + 2);
+    expect(rows.has("op1")).toBe(false);
+  });
+
+  it("the cross-tab message for a may-have-sent ending carries no error body", async () => {
+    const sent: unknown[] = [];
+    const post = FakeChannel.prototype.postMessage;
+    vi.spyOn(FakeChannel.prototype, "postMessage").mockImplementation(function (this: FakeChannel, d: unknown) {
+      sent.push(d);
+      post.call(this, d);
+    });
+    rows.set("op1", stored("op1"));
+    const a = await tab();
+    a.answers.push(() => { throw LOST(); });
+    await a.f.kickOutbox();
+    expect(sent).toEqual([{ opId: "op1", outcome: "check-chat" }]);
+  });
+
+  it("same session: after a may-have-sent ending, reopening the chat neither lists nor re-adopts the send (its bubble stays in memory)", async () => {
+    const a = await tab();
+    await a.f.warmOutbox("acct");
+    await expect(via(a.f, SEND, async () => { throw LOST(); }, vi.fn())).rejects.toSatisfy(a.f.isOutboxCheckChat);
+    await settle();
+    expect(await a.f.savedOutbox("acct", "9")).toEqual([]);
+    expect(a.f.adoptOutbox("op1")).toBeNull();
+  });
 });

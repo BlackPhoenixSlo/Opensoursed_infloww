@@ -240,6 +240,34 @@ def _observe_unread_total(account_id: str, method: str, url: str, r, asked_at: i
         log_of.warning("unread_total_observe_failed account=%s", account_id, exc_info=True)
 
 
+def _id_free_path(url: str) -> str:
+    return re.sub(r"/\d+(?=/|$)", "/:id", _short_path(url))
+
+
+def _log_path(method: str, url: str) -> str:
+    return _short_path(url) if method == "GET" else _id_free_path(url)
+
+
+_CONNECT_CODE = re.compile(r"CONNECT tunnel failed, response (\S*)")
+
+
+def err_class(e: BaseException) -> str:
+    text = str(e)
+    if m := _CONNECT_CODE.search(text):
+        return f"connect_{m[1]}" if re.fullmatch(r"\d{3}", m[1]) else "connect_other"
+    if text.startswith("signed session retired"):
+        return "retired"
+    if "Session is closed" in text:
+        return "session_closed"
+    try:
+        code = int(getattr(e, "code", None) or 0)
+    except (TypeError, ValueError):
+        code = 0
+    if code == 28:
+        return "timeout"
+    return f"curl_{code}" if code else type(e).__name__
+
+
 def _err_kind(e: BaseException) -> str:
     code = getattr(e, "code", None)
     try:
@@ -517,7 +545,7 @@ class _Transport:
 
 
     # Runs inside _signed_headers ahead of _http_call's retry, so it needs its own CONNECT-403 retry or one proxy blip fails the whole tick.
-    def _ensure_x_hash(self, policy: RetryPolicy = FULL_RETRY) -> str:
+    def _ensure_x_hash(self, policy: RetryPolicy = FULL_RETRY, write: bool = False) -> str:
         if self._x_hash:
             return self._x_hash
         with self._x_hash_lock:
@@ -540,7 +568,7 @@ class _Transport:
                     "User-Agent": self.user_agent,
                 },
                 timeout=self.timeout_s,
-            ), what="x-hash", policy=policy)
+            ), what="x-hash", policy=policy, write=write)
             r.raise_for_status()
             self._x_hash = r.text.strip()
         except BaseException as e:
@@ -652,10 +680,11 @@ class _Transport:
                 )
             with self._signed_slot():
                 # The x-hash warmup runs its own _proxy_retry here, never nested in the one below.
-                self._ensure_x_hash(policy=policy)
+                self._ensure_x_hash(policy=policy, write=method != "GET")
                 asked_at = int(time.time() * 1000)
                 try:
-                    r = self._proxy_retry(_do, what=f"{method} {_short_path(url)}", policy=policy)
+                    r = self._proxy_retry(_do, what=f"{method} {_log_path(method, url)}", policy=policy,
+                                          write=method != "GET")
                 # Refused right before an attempt: never sent.
                 except OFDispatchRefused:
                     raise
@@ -679,26 +708,22 @@ class _Transport:
             _observe_unread_total(self.account_id, method, url, r, asked_at)
             return r
         except requests.exceptions.ProxyError as e:
-            log_of.warning(
-                "proxy_error account=%s proxy=%s(%s) method=%s url=%s %s err=%s",
-                self.account_id, self.proxy_label or "—",
-                self._proxy_ip(), method, _short_path(url), _err_kind(e), str(e)[:200],
-            )
+            log_of.warning("proxy_error account=%s proxy=%s(%s) method=%s url=%s %s err=%s",
+                           *self._failure_fields(method, url, e))
             raise
         except requests.exceptions.Timeout as e:
-            log_of.warning(
-                "timeout account=%s proxy=%s(%s) method=%s url=%s %s err=%s",
-                self.account_id, self.proxy_label or "—", self._proxy_ip(), method,
-                _short_path(url), _err_kind(e), str(e)[:200],
-            )
+            log_of.warning("timeout account=%s proxy=%s(%s) method=%s url=%s %s err=%s",
+                           *self._failure_fields(method, url, e))
             raise
         except Exception as e:
-            log_of.warning(
-                "http_error account=%s proxy=%s(%s) method=%s url=%s %s err=%s",
-                self.account_id, self.proxy_label or "—", self._proxy_ip(), method,
-                _short_path(url), _err_kind(e), str(e)[:200],
-            )
+            log_of.warning("http_error account=%s proxy=%s(%s) method=%s url=%s %s err=%s",
+                           *self._failure_fields(method, url, e))
             raise
+
+    def _failure_fields(self, method: str, url: str, e: BaseException) -> tuple:
+        # A failed write (a send) logs no fan/chat id and no error text, only a fixed class: owner privacy rule.
+        return (self.account_id, self.proxy_label or "—", self._proxy_ip(), method, _log_path(method, url),
+                _err_kind(e), str(e)[:200] if method == "GET" else err_class(e))
 
     def _proxy_ip(self) -> str:
         if not self.proxy_url:
@@ -732,7 +757,7 @@ class _Transport:
             raise proxy_registry.no_proxy(self.account_id, where)
         proxy_registry.require_proxy(self.account_id, where, self.session_path.name if self.session_path else None)
 
-    def _proxy_retry(self, fn, *, what: str = "", policy: RetryPolicy = FULL_RETRY):
+    def _proxy_retry(self, fn, *, what: str = "", policy: RetryPolicy = FULL_RETRY, write: bool = False):
         tries = policy.tries
         for attempt in range(tries):
             if proxy_registry.CELLS:
@@ -754,7 +779,7 @@ class _Transport:
                     log_of.info(
                         "proxy_error_retry account=%s proxy=%s(%s) attempt=%d/%d %s %s err=%s",
                         self.account_id, self.proxy_label or "—", self._proxy_ip(),
-                        attempt + 1, tries, what, _err_kind(e), str(e)[:200],
+                        attempt + 1, tries, what, _err_kind(e), err_class(e) if write else str(e)[:200],
                     )
                     time.sleep(step.pause)
                     continue

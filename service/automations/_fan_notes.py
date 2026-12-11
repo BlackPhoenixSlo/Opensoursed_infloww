@@ -135,6 +135,11 @@ async def push_nick_and_notes(client, account_id: str, fan_id: int, *,
                 .values(account_id=str(account_id), fan_id=int(fan_id), **mirror)
                 .on_conflict_do_update(index_elements=["account_id", "fan_id"], set_=mirror)
             )
+        try:
+            import relay_cache
+            relay_cache.invalidate_user(str(account_id), fan_id)
+        except Exception:
+            log.debug("push_nick_and_notes relay_cache invalidate skipped", exc_info=True)
     return nick_ok, note_ok
 
 

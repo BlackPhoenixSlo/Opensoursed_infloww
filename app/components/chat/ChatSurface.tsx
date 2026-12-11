@@ -393,19 +393,18 @@ export function ChatSurface({
     ? lastReal.createdAt ?? null
     : null;
 
-  // Pinned slice asked of OF directly (one call, cached a minute), because
-  // filtering the loaded backlog UNDERCOUNTS: a pin older than the first page
-  // is invisible, so a thread holding two rendered "Pinned · 1" — verified live
-  // on a thread whose only pin sat outside the head page and showed as none.
-  // The backlog filter stays as the fallback for the moment before the fetch
-  // resolves, and for any account where the call fails.
   const canPin = useCan(accountId, "pin_message");
   const pinP = useCapability(accountId, "pin_message");
-  const pinnedQ = useChatPinned(accountId, fanId, !isPhone && threadSettled);
+  const loadedPinned = useMemo(
+    () => (handle.data ?? []).filter((m) => m.isPinned),
+    [handle.data],
+  );
+  const knownPinCount = liveChat?.countPinnedMessages ?? chat.countPinnedMessages;
+  const needPinnedRead = !isPhone && threadSettled && knownPinCount !== 0 && handle.hasOlder;
+  const pinnedQ = useChatPinned(accountId, fanId, needPinnedRead);
   const pinnedMessages = useMemo(
-    () => (pinnedQ.data?.length ? pinnedQ.data
-                                : (handle.data ?? []).filter((m) => m.isPinned)),
-    [pinnedQ.data, handle.data],
+    () => (pinnedQ.data?.length ? pinnedQ.data : loadedPinned),
+    [pinnedQ.data, loadedPinned],
   );
 
   const oldestVisibleId = useMemo(() => {

@@ -24,7 +24,6 @@ import { prefetchChatMessages } from "@/hooks/useChatMessages";
 import { seedQueryOptions } from "@/hooks/useChatMessagesLocal";
 import { prefetchChatScreen } from "@/hooks/useChatScreen";
 import { usePrincipalId } from "@/hooks/useEmployeeKey";
-import { useAccountVaultWarm } from "@/hooks/useAccountVaultWarm";
 import { ofUserNameKey, useOFUserNameMap, type OFUserName } from "@/hooks/useOFUser";
 import { useRecentChatsLocal } from "@/hooks/useRecentChatsLocal";
 import { cellMode } from "@/lib/cellFlag";
@@ -242,12 +241,10 @@ export function FanList({
     void qc.prefetchQuery(seedQueryOptions(aid, fid));
     void prefetchChatMessages(qc, aid, fid, { yieldOnOpen: false, staleTime: warmWindowMs });
   }, [qc, warmWindowMs]);
-  const prefetchVault = useAccountVaultWarm();
   const prefetchRowNow = useCallback((aid: string, fid: FanId, trigger: "hover" | "focus") => {
     chatWarm(aid, fid, trigger);
     prefetchMessages(aid, fid);
-    prefetchVault(aid);
-  }, [prefetchMessages, prefetchVault]);
+  }, [prefetchMessages]);
   // A press is the click's start: its thread read is the user's (the click joins it, so on the background lane it
   // would wait behind the Creator's own chat list and badges), and its Creator becomes the relay queue's focus
   // (app/lib/relaySchedule.ts), so the rest of that Creator's reads never wait behind other Creators'.
@@ -257,8 +254,7 @@ export function FanList({
     setRelayFocus(aid);
     prefetchChatScreen(qc, aid, principal, fid);
     void prefetchChatMessages(qc, aid, fid, { yieldOnOpen: false, user: true, staleTime: warmWindowMs });
-    prefetchVault(aid);
-  }, [qc, principal, warmWindowMs, prefetchVault]);
+  }, [qc, principal, warmWindowMs]);
   const scheduleRowPrefetch = useCallback((aid: string, fid: FanId, trigger: "hover" | "focus") => {
     if (prefetchTimerRef.current != null) window.clearTimeout(prefetchTimerRef.current);
     prefetchTimerRef.current = window.setTimeout(() => {

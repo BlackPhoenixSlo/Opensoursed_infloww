@@ -6,6 +6,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { mergeOlderPage, mergeTopPage, orderThread, prefetchChatMessages, selectMessages, useChatMessages } from "@/hooks/useChatMessages";
 import type { OFMessage, OFMessagesResp } from "@/lib/relay";
 import { THREAD_KEEP } from "@/lib/threadCache";
+import { UNCERTAIN } from "@/lib/sendFailure";
 import { setPlatform } from "@/lib/platform";
 import { UNREAD_WARM_REUSE_MS } from "@/hooks/useUnreadMessagesPrefetch";
 
@@ -408,6 +409,21 @@ describe("useChatMessages trim on leave", () => {
     const { result } = renderHook(() => useChatMessages({ accountId: ACCT, fanId: FAN }), { wrapper });
     expect(result.current.hasOlder).toBe(true);
     expect(result.current.olderCursor()).toBe(200 - THREAD_KEEP + 1);
+  });
+
+  it("same session: a may-have-sent bubble survives leaving and reopening the chat, refetch included", async () => {
+    client.setQueryData(KEY, many(1, 200));
+    const first = renderHook(() => useChatMessages({ accountId: ACCT, fanId: FAN }), { wrapper });
+    act(() => {
+      first.result.current.appendLocal(msg(-1, { _tempId: -1, _pending: true }));
+      first.result.current.failLocal(-1, UNCERTAIN);
+    });
+    first.unmount();
+    await tick();
+    relayGet.mockResolvedValue(resp(many(190, 201).reverse()));
+    const { result } = renderHook(() => useChatMessages({ accountId: ACCT, fanId: FAN }), { wrapper });
+    await act(async () => { await result.current.refetch(); });
+    expect(client.getQueryData<OFMessage[]>(KEY)!.find((m) => m._tempId === -1)).toMatchObject({ _failed: true, _failedUncertain: true });
   });
 
   it("the cache-minimum cursor skips a ledger tip sorted to the top (no synthetic before_id)", async () => {

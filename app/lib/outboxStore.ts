@@ -9,6 +9,9 @@ export interface OutboxRequest {
 }
 
 export type StoredRow = OutboxRow & { request: OutboxRequest; error?: { status: number; body: unknown } };
+export type EndedRow = Pick<OutboxRow, "opId" | "status" | "createdAt">;
+export type AnyRow = StoredRow | EndedRow;
+export const hasRequest = (r: AnyRow): r is StoredRow => "request" in r && !!r.request;
 
 const DB_NAME = "oi-outbox";
 const STORE = "rows";
@@ -38,8 +41,8 @@ async function run<T>(mode: IDBTransactionMode, op: (s: IDBObjectStore) => IDBRe
 }
 
 export const outboxStore = {
-  all: () => run<StoredRow[]>("readonly", (s) => s.getAll() as IDBRequest<StoredRow[]>),
-  get: (opId: string) => run<StoredRow | undefined>("readonly", (s) => s.get(opId) as IDBRequest<StoredRow | undefined>),
-  put: (row: StoredRow) => run("readwrite", (s) => s.put(row)).then(() => undefined),
+  all: () => run<AnyRow[]>("readonly", (s) => s.getAll() as IDBRequest<AnyRow[]>),
+  get: (opId: string) => run<AnyRow | undefined>("readonly", (s) => s.get(opId) as IDBRequest<AnyRow | undefined>),
+  put: (row: AnyRow) => run("readwrite", (s) => s.put(row)).then(() => undefined),
   delete: (opId: string) => run("readwrite", (s) => s.delete(opId)).then(() => undefined),
 };

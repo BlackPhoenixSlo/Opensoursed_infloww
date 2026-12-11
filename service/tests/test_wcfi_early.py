@@ -19,7 +19,7 @@ import llm_client  # noqa: E402
 import send_ops  # noqa: E402
 import tenant_keys  # noqa: E402
 from automation_executor import run_once  # noqa: E402
-from automations import pic_rating, wcfi_bot, wcfi_decide, wcfi_early, wcfi_offers  # noqa: E402
+from automations import pic_rating, wcfi_bot, wcfi_decide, wcfi_early, wcfi_offers, wcfi_signals  # noqa: E402
 from automations import welcome_chatter_for_info as wc  # noqa: E402
 from automations.fan_state import fan_state  # noqa: E402
 from automations.wcfi_settings import DEFAULTS, Settings  # noqa: E402
@@ -27,6 +27,7 @@ from automations import wcfi_settings as ws  # noqa: E402
 from db.engine import get_session  # noqa: E402
 from db.models import Blacklist, Fan, Message, SkipList  # noqa: E402
 from _gc_fixtures import FakeOF, _enable_welcome, _seed_account, _seed_fan  # noqa: E402
+from _wcfi_price_jev import price_jev  # noqa: E402
 
 KIND = "welcome_chatter_for_info"
 CLOSING = {"closing_ppv_text": "a little goodbye gift 😘", "closing_ppv_media_ids": [501, 502],
@@ -55,6 +56,7 @@ class Fakes:
         pic_rating.keys_ready = keys
         llm_client.chat = chat
         tenant_keys.typesafe_key_for = no_typesafe
+        wcfi_signals._ask = price_jev
         return self
 
 
@@ -120,28 +122,6 @@ def _ppvs(fake) -> list[tuple]:
 
 def _texts(fake) -> list[str]:
     return [t for _, t, kw in fake.sent if not kw.get("media_files")]
-
-
-def case_regex_table():
-    yes = ["send me a pic", "jerking off to you send me a pic", "show me", "can i see", "i want it",
-           "I really want it", "send nudes", "pic pls", "let me see", "Can I see?", "i really want it 🥵",
-           "can i see ur tits", "show me ur body", "let me see those pics 🥵", "please send me a pic",
-           "show me more pls", "send me more", "send me more pls", "i want it so bad", "i want it rn",
-           "i want that pussy"]
-    no = ["send me ur insta", "i want to know u", "what pics do u like", "i want a coffee", "hey how are u",
-          "i saw ur pic on insta", "can I see your schedule?", "please do not send me a pic",
-          "dont send me pics", "don’t show me", "no need to send me a pic", "can i see you tonight",
-          "show me the way to the club", "send me more of ur stories", "dont send me more",
-          "i can send more", "should i send more?", "want me to send more?", "ill send more 😏",
-          "I want it to rain tomorrow", "Send me more, your jokes are hilarious",
-          "Show me more, your jokes are hilarious"]
-    for t in yes:
-        assert wcfi_early.ask_at([("out", "hi"), ("in", t)], 8) == 8, t
-    for t in no:
-        assert wcfi_early.ask_at([("out", "hi"), ("in", t)], 8) is None, t
-    assert wcfi_early.ask_at([("in", "send me a pic"), ("out", "haha")], 8) is None, "her turn: no ask"
-    turn = [("out", "hi"), ("in", "send me a pic"), ("in", "hello?"), ("in", "ok")]
-    assert wcfi_early.ask_at(turn, 10) == 8, "the ask's own number, not the latest"
 
 
 def case_due_table():
@@ -451,6 +431,7 @@ async def case_written_or_earlier_minor_age_flags_before_early_ppv():
 def case_open_bot_lane_blocks_early_close():
     c = wc._Candidate(1)
     c.messages, c.fan_msg_n, c.last_dir = [("out", "hi"), ("in", ASK)], 8, "in"
+    c.signal = wcfi_signals.Signal(False, {}, None, content=True)
     kw = dict(now=datetime.utcnow(), handoff=False, listed=False, mid_funnel=False, forced=False,
               promo_spam=False, content_payer=False, max_fan_messages=10, closing_set=True, bot_allowed=True,
               rate_keys=True)
@@ -502,7 +483,7 @@ async def case_tease_sequence_at_cutoff_closes_as_early_ask():
         assert (rec["close_reason"], rec["close_msg_n"]) == ("early_ask", ask_at), (aid, rec)
 
 
-async def case_ask_then_more_texts_records_the_ask_number():
+async def case_ask_then_more_texts_records_the_turn_number():
     aid, fid = "early_n", 9330
     await _chat_until(aid, fid, 8, ASK)
     await _say(aid, fid, "u there")
@@ -510,11 +491,11 @@ async def case_ask_then_more_texts_records_the_ask_number():
     Fakes().install()
     await _tick(aid)
     assert _texts(fake) == [TEASE_REPLY], fake.sent
-    assert fan_state(await _fan(aid, fid), wcfi_early.STATE_KEY)["asked_n"] == 8
+    assert fan_state(await _fan(aid, fid), wcfi_early.STATE_KEY)["asked_n"] == 9
     await _say(aid, fid, "ok")
     await _tick(aid)
     rec = fan_state(await _fan(aid, fid), wcfi_offers.STATE_KEY)
-    assert (rec["close_reason"], rec["close_msg_n"]) == ("early_ask", 8), rec
+    assert (rec["close_reason"], rec["close_msg_n"]) == ("early_ask", 9), rec
 
 
 async def case_tease_stamp_waits_for_the_first_bubble():

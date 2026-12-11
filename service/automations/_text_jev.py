@@ -54,7 +54,7 @@ async def _ask(account_id: str, k: str, qid: str, q: dict[str, Any], field: str,
         return
     ans = _valid(res, qid, q)
     if ans is None:
-        _down[str(account_id)] = time.monotonic() + BACKOFF_S
+        _down[f"{account_id}\0{qid}"] = time.monotonic() + BACKOFF_S
         log.info("text_jev bad_answer account=%s question=%s ms=%d", account_id, qid, ms)
         return
     _cache[k] = ans
@@ -71,7 +71,8 @@ async def fill(account_id: str, qid: str, q: dict[str, Any], bars: dict[str, flo
         return
     fut = _inflight.get(k)
     if fut is None:
-        if time.monotonic() < _down.get(str(account_id), 0):
+        now = time.monotonic()
+        if now < _down.get(str(account_id), 0) or now < _down.get(f"{account_id}\0{qid}", 0):
             return
         fut = _inflight[k] = asyncio.ensure_future(_ask(account_id, k, qid, q, field, text))
         fut.add_done_callback(lambda _: _inflight.pop(k, None))

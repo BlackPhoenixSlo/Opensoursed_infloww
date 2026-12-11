@@ -3,13 +3,17 @@
   "shape": "choice",
   "question_versions": {
     "price_reaction": "3620c9a9e886",
-    "says_under_18": "63a4b6d2feec"
+    "says_under_18": "63a4b6d2feec",
+    "asks_if_ai": "a06c7985b350",
+    "wants_content": "dd45b4d7a9ae"
   },
   "thresholds": {
     "price_reaction.wants_lower": 0.46,
-    "says_under_18.true": 0.87
+    "says_under_18.true": 0.87,
+    "asks_if_ai.true": 0.43,
+    "wants_content.true": 0.69
   },
-  "rule": "price_reaction probabilities['wants_lower'] >= bar; says_under_18 probabilities['true'] >= bar",
+  "rule": "price_reaction probabilities['wants_lower'] >= bar; says_under_18, asks_if_ai, wants_content probabilities['true'] >= bar",
   "questions": {
     "price_reaction": {
       "kind": "choice",
@@ -29,6 +33,26 @@
         "true": "He gives his own age as under 18, says he is a minor, in middle or high school, or not 18 yet",
         "false": "He says he is 18 or older, gives no age, or mentions the age of someone else"
       }
+    },
+    "asks_if_ai": {
+      "kind": "choice",
+      "instructions": "In `fan_new_messages`, does the fan ask or suggest that she is a bot or an AI rather than a real person?",
+      "criteria": {
+        "true": "He asks if she is real, a bot, an AI or ChatGPT, or says her replies sound automated or copy-pasted",
+        "false": "He talks to her as the real person she is, even if he asks personal questions or asked whether she is real earlier in `thread`"
+      }
+    },
+    "wants_content": {
+      "kind": "choice",
+      "instructions": "In `fan_new_messages`, does the fan say he wants to see or get her photos, videos or body now?",
+      "criteria": {
+        "true": "He says show me, send me, let me see, can I see, I want to see your body or a part of it, or asks where her content is or how to unlock it",
+        "false": "He only compliments her, says what he would do to her, asks what kind of content she makes, or offers to send her his own pics"
+      }
     }
+  },
+  "reports": {
+    "asks_if_ai": "BEST_F1: rule B1 bar 0.43 heldout_f1 0.94 heldout_negs 4",
+    "wants_content": "BEST_F1: rule C1 bar 0.69 heldout_f1 0.97 heldout_negs 1"
   }
 }

@@ -277,6 +277,7 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
     not_reached = 0
     pushed_nick = 0
     pushed_note = 0
+    pushed_fan_ids: list[int] = []
 
     cursor: tuple[datetime | None, int] | None = None
     stopped = False
@@ -304,6 +305,8 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
                     note_ok = bool(plan.notes) and nt == _OK
                     pushed_nick += int(nick_ok)
                     pushed_note += int(note_ok)
+                    if nick_ok or note_ok:
+                        pushed_fan_ids.append(prof.fan_id)
                     await _write_mirror(account_id, prof.fan_id,
                                         nick=plan.nick if nick_ok else "",
                                         notes=plan.notes if note_ok else "", now=now)
@@ -328,6 +331,8 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
         try:
             import relay_cache  # noqa: PLC0415 — lazy, optional in-process dep
             relay_cache.invalidate("list_chats", account_id)
+            for fid in pushed_fan_ids:
+                relay_cache.invalidate_user(str(account_id), fid)
         except Exception:
             log.debug("apply_profiles relay_cache invalidate skipped", exc_info=True)
 

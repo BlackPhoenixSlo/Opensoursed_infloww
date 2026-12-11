@@ -374,14 +374,20 @@ export function applyReadFlip<T extends ChatPages | undefined>(
 }
 
 export function patchFanRows<T extends ChatPages | undefined>(
-  data: T, accountId: string, fanId: FanId, patch: Partial<OFChatItem>,
+  data: T,
+  accountId: string,
+  fanId: FanId,
+  patch: Partial<OFChatItem> | ((c: OFChatItem) => Partial<OFChatItem>),
 ): T {
   if (!data?.pages) return data;
   const isRow = fanRowMatcher(accountId, fanId);
   if (!data.pages.some((p) => p.rows.some(isRow))) return data;
   return {
     ...data,
-    pages: data.pages.map((p) => ({ ...p, rows: p.rows.map((c) => (isRow(c) ? { ...c, ...patch } : c)) })),
+    pages: data.pages.map((p) => ({
+      ...p,
+      rows: p.rows.map((c) => (isRow(c) ? { ...c, ...(typeof patch === "function" ? patch(c) : patch) } : c)),
+    })),
   };
 }
 

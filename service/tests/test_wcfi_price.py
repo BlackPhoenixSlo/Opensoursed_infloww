@@ -17,6 +17,7 @@ from automations import _jev, _text_jev, pic_rating, wcfi_bot, wcfi_offers, wcfi
 from automations import wcfi_decide, wcfi_personal_ask, wcfi_signals  # noqa: E402
 from automations import welcome_chatter_for_info as wc  # noqa: E402
 from automations._router_jev import GateError  # noqa: E402
+from _wcfi_price_jev import talk  # noqa: E402
 from db.models import Blacklist, Fan, Message  # noqa: E402
 from db.engine import get_session  # noqa: E402
 from test_wcfi_bot import DISC_SENT, _closed_and_discounted, _jev_stubbed, _ppvs, _say  # noqa: E402
@@ -39,13 +40,13 @@ class Jev:
     def __init__(self, p: float = .9, rest: str = "other", error: str | None = None):
         self.p, self.rest, self.error, self.calls = p, rest, error, []
 
-    async def __call__(self, st, account_id):
+    async def __call__(self, st, account_id, qs=()):
         self.calls.append(st)
         if self.error:
             raise GateError(self.error)
         probs = dict.fromkeys(wcfi_signals.QUESTIONS[PRICE]["criteria"], 0.0)
         probs.update({self.rest: round(1 - self.p, 4), "wants_lower": self.p})
-        return {PRICE: probs, wcfi_signals.UNDER18: {"true": 0.0, "false": 1.0}}
+        return {PRICE: probs, wcfi_signals.UNDER18: {"true": 0.0, "false": 1.0}, **talk(st, qs)}
 
     @property
     def price(self) -> list[dict]:
@@ -150,11 +151,11 @@ async def case_missing_answer_or_outage_on_a_price_phrase_sends_nothing():
         f, c = make(), _cand(text)
         with ctx or patch.dict(os.environ, {}):
             sig = await _signal(f, c, Jev(), **kw)
-        assert sig == (False, {}, why), (why, sig)
+        assert sig[:3] == (False, {}, why), (why, sig)
         assert not _haggle(await _offer(f, c)), (why, c.offer)
         assert not wcfi_bot.discount_ask_due(f, c, S, now=NOW) and not wcfi_bot.price_ask(c), why
     f, c = _discounted(discount_at=(NOW - STALE).isoformat()), _cand(text)
-    assert wcfi_signals.answer(c) == (False, {}, "unseen") and not wcfi_bot.discount_ask_due(f, c, S, now=NOW)
+    assert wcfi_signals.answer(c)[:3] == (False, {}, "unseen") and not wcfi_bot.discount_ask_due(f, c, S, now=NOW)
     outage = [
         ("no_key", Jev(), {"keys": False}, None),
         ("error:GateError", Jev(error="boom"), {}, None),
@@ -164,7 +165,7 @@ async def case_missing_answer_or_outage_on_a_price_phrase_sends_nothing():
         f, c = _open(), _cand(text)
         with ctx or patch.dict(os.environ, {}):
             sig = await _signal(f, c, jev, **kw)
-        assert sig == (False, {}, why) and not _haggle(await _offer(f, c)), (why, sig, c.offer)
+        assert sig[:3] == (False, {}, why) and not _haggle(await _offer(f, c)), (why, sig, c.offer)
         f, c = _discounted(), _cand(text)
         with ctx or patch.dict(os.environ, {}):
             await _signal(f, c, jev, **kw)
@@ -195,10 +196,10 @@ async def case_nudge_window_turn_reads_the_price_answer():
         with ctx or patch.dict(os.environ, {}):
             sig = await _signal(f, c, Jev(), **kw)
         await _offer(f, c)
-        assert sig == (False, {}, why) and c.nudge_pct is None, (why, sig, c.nudge_pct)
+        assert sig[:3] == (False, {}, why) and c.nudge_pct is None, (why, sig, c.nudge_pct)
     f, c = _asked(), _cand(text)
     await _offer(f, c)
-    assert wcfi_signals.answer(c) == (False, {}, "unseen") and c.nudge_pct is None
+    assert wcfi_signals.answer(c)[:3] == (False, {}, "unseen") and c.nudge_pct is None
     outage = [
         ("no_key", Jev(), {"keys": False}, None),
         ("error:GateError", Jev(error="boom"), {}, None),
@@ -210,7 +211,7 @@ async def case_nudge_window_turn_reads_the_price_answer():
         with ctx or patch.dict(os.environ, {}):
             sig = await _signal(f, c, jev, **kw)
         await _offer(f, c)
-        assert sig == (False, {}, why) and c.nudge_pct is None, (why, sig, c.nudge_pct)
+        assert sig[:3] == (False, {}, why) and c.nudge_pct is None, (why, sig, c.nudge_pct)
     f, c, jev = _asked(ask_trigger="haggle"), _cand("lol no"), Jev(.9)
     sig = await _signal(f, c, jev)
     await _offer(f, c)
@@ -228,7 +229,7 @@ async def case_used_up_nudges_spend_no_jev_call():
             await wcfi_signals.prepass("x", {1: c}, {1: f}, settings, keys=True, now=NOW)
         sig = wcfi_signals.answer(c)
         assert (len(jev.price) == 1 and sig.fallback is None) if due else \
-            (jev.price == [] and sig == (False, {}, "not_due")), (why, sig, jev.calls)
+            (jev.price == [] and sig[:3] == (False, {}, "not_due")), (why, sig, jev.calls)
         snap = wcfi_rate.snap_for_fan(f, None, now=NOW, content_payer=False, on=True, after=99,
                                       nudge_cap=settings.haggle_max_nudges, ask_cap=settings.rate_nopic_asks)
         assert (wcfi_decide.rate_action(snap) == "nudge") is due, (why, snap)
@@ -366,14 +367,15 @@ def _ask_one_counter(seen: list):
         if "reply_kind" not in questions:
             seen.append(sorted(questions))
         probs = {"wants_lower": .9, "refuses_or_accepts": 0.0, "asks_price": 0.0, "other_cost": 0.0, "other": .1}
-        return ns(choices={PRICE: ns(probabilities=probs),
-                           wcfi_signals.UNDER18: ns(probabilities={"true": .01, "false": .99})}), 5
+        no = ns(probabilities={"true": .01, "false": .99})
+        return ns(choices={PRICE: ns(probabilities=probs), **dict.fromkeys((wcfi_signals.UNDER18, *wcfi_signals.TALK), no)}), 5
     return ask_one
 
 
 def _price_calls(seen: list) -> list:
     lazy = ([wcfi_bot.FORBIDS_AI], [wcfi_personal_ask.SCENE])
-    assert all(q == [wcfi_signals.UNDER18] for q in seen if PRICE not in q and q not in lazy), seen
+    minor = {wcfi_signals.UNDER18, *wcfi_signals.TALK}
+    assert all(set(q) <= minor for q in seen if PRICE not in q and q not in lazy), seen
     return [q for q in seen if PRICE in q]
 
 
@@ -383,7 +385,7 @@ async def case_wired_sweep_counts_jev_calls_under_both_switch_values():
         fake, _, n, _ = await _offered("acc_price5", 19_105, "omg sooo much", jev=None)
         await _haggle_tick("acc_price5", jev=None)
         assert _texts(fake)[n:] == [wcfi_settings.HAGGLE_NO_AMOUNT, OFFER[1]], fake.sent[n:]
-        assert _price_calls(seen) == [[PRICE, wcfi_signals.UNDER18]], seen
+        assert _price_calls(seen) == [sorted([PRICE, wcfi_signals.UNDER18, *wcfi_signals.TALK])], seen
         before = len(seen)
         with patch.dict(os.environ, {"WCFI_JEV_SIGNALS": "0"}):
             fake, _, n, _ = await _offered("acc_price6", 19_106, "omg sooo much", jev=None)
@@ -480,7 +482,7 @@ def case_docs_name_the_signal_path():
     for part in ("wcfi_signals.answer", "NEW-193", "DISCOUNT_ASK_LINES", "HAGGLE_OFFER_LINES", "WCFI_JEV_SIGNALS"):
         assert part in row, (part, row)
     assert "WCFI_PRICE_JEV" not in row and "Noul" not in row and "0.60" not in row, row
-    assert "not due, settle requeue, cap, deadline, unseen" in row and "nudge_pct(price=)" in row, row
+    assert "not due, settle requeue, cap, deadline, unseen" in row and "nudge_pct(sig=)" in row, row
     sig = next(line for line in lines if line.startswith("| NEW-193 "))
     assert "Gates do not read it yet" not in sig, sig
     doc = (root / "new/current-repo.md").read_text()

@@ -238,10 +238,10 @@ export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {
 
   const warmId = scope.kind === "model" && accounts.some((a) => a.id === scope.accountId) ? scope.accountId : null;
   const warmVault = useAccountVaultWarm();
-  const openAccountId = scope.kind === "all" ? selected?.accountId : undefined;
-  useEffect(() => { if (openAccountId) warmVault(openAccountId); }, [openAccountId, warmVault]);
+  const vaultWarmId = warmId ?? (scope.kind === "all" && linkState !== "settling" ? selected?.accountId ?? null : null);
+  const warmThumbs = warmId !== null;
   useEffect(() => {
-    if (warmId === null) return;
+    if (vaultWarmId === null) return;
     let cancelled = false;
     const BG = { priority: "background" as const };
 
@@ -266,11 +266,11 @@ export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {
       if (cancelled) return;
       r1 = ric(() => {
         if (cancelled) return;
-        warmVault(warmId, { thumbs: true });
+        warmVault(vaultWarmId, { thumbs: warmThumbs });
       });
     }, 1500);
 
-    const t2 = window.setTimeout(() => {
+    const t2 = warmId === null ? null : window.setTimeout(() => {
       if (cancelled) return;
       r2 = ric(() => {
         if (cancelled) return;
@@ -285,11 +285,11 @@ export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {
     return () => {
       cancelled = true;
       window.clearTimeout(t1);
-      window.clearTimeout(t2);
+      if (t2 != null) window.clearTimeout(t2);
       if (r1 != null) cic(r1);
       if (r2 != null) cic(r2);
     };
-  }, [warmId, qc, warmVault]);
+  }, [vaultWarmId, warmId, warmThumbs, qc, warmVault]);
 
   const mountFanList = desktop || !selected || linkState === null;
 

@@ -14,12 +14,13 @@ from contextlib import asynccontextmanager  # noqa: E402
 from datetime import datetime, timedelta  # noqa: E402
 from pathlib import Path  # noqa: E402
 from types import SimpleNamespace as ns  # noqa: E402
-from unittest.mock import patch  # noqa: E402
+from unittest.mock import AsyncMock, patch  # noqa: E402
 
 from automations import _jev, pic_rating, wcfi_bot, wcfi_rate, wcfi_react, wcfi_signals  # noqa: E402
 from automations import welcome_chatter_for_info as wc  # noqa: E402
 from automations._router_jev import GateError  # noqa: E402
 from automations.fan_state import fan_state  # noqa: E402
+from _wcfi_price_jev import talk  # noqa: E402
 from _gc_fixtures import _seed_account  # noqa: E402
 from db.engine import get_session  # noqa: E402
 from db.models import Fan, Message  # noqa: E402
@@ -39,7 +40,7 @@ class Jev:
     def __init__(self, p: float = .9, error: str | None = None, delay: float = 0, cause: type | None = None):
         self.p, self.error, self.delay, self.cause, self.calls = p, error, delay, cause, []
 
-    async def __call__(self, st, account_id):
+    async def __call__(self, st, account_id, qs=()):
         self.calls.append(st)
         if self.delay:
             await asyncio.sleep(self.delay)
@@ -47,7 +48,7 @@ class Jev:
             raise GateError(self.error) from (self.cause() if self.cause else None)
         return {"price_reaction": {"wants_lower": self.p, "refuses_or_accepts": 0.0, "asks_price": 0.0,
                                    "other_cost": 0.0, "other": round(1 - self.p, 4)},
-                "says_under_18": {"true": 0.0, "false": 1.0}}
+                "says_under_18": {"true": 0.0, "false": 1.0}, **talk(st, qs)}
 
     @property
     def price(self) -> list[dict]:
@@ -118,9 +119,15 @@ async def _one(f, c, jev: Jev, **kw) -> dict:
     return await _sweep({c.fan_id: c}, {c.fan_id: f}, jev, **kw)
 
 
+def _bot(c):
+    c.signal = wcfi_signals.Signal(False, {}, "not_due", bot=True)
+    return c
+
+
 def case_version_pinned():
     pin = json.loads(PIN.read_text())
-    assert pin["question_versions"] == {"price_reaction": "3620c9a9e886", "says_under_18": "63a4b6d2feec"}, pin
+    assert pin["question_versions"] == {"price_reaction": "3620c9a9e886", "says_under_18": "63a4b6d2feec",
+                                        "asks_if_ai": "a06c7985b350", "wants_content": "dd45b4d7a9ae"}, pin
     for qid, want in pin["question_versions"].items():
         blob = {"model": pin["model"], "questions": {qid: pin["questions"][qid]},
                 "thresholds": {k: v for k, v in pin["thresholds"].items() if k.startswith(qid + ".")}}
@@ -148,7 +155,7 @@ async def case_one_call_per_new_inbound_across_many_sweeps():
     saved = fan_state(f, KEY)
     assert {k: v for k, v in saved.items() if k != "probs"} == {
         "turn": ["11"], "model": wcfi_signals.MODEL, "versions": {
-            q: wcfi_signals.question_version(q) for q in ("price_reaction", "says_under_18")}}, saved
+            q: wcfi_signals.question_version(q) for q in wcfi_signals.QUESTIONS}}, saved
     assert saved["probs"]["price_reaction"]["wants_lower"] == .75
     a = wcfi_signals.answer(c)
     assert a.price_ask is True and a.fallback is None and a.probs == saved["probs"], a
@@ -156,7 +163,7 @@ async def case_one_call_per_new_inbound_across_many_sweeps():
         c = _cand("can I get it lil lowwer|pls", ids=(11, 12))
         await _one(f, c, jev)
     assert len(jev.calls) == 2 and jev.calls[1]["fan_new_messages"] == "can I get it lil lowwer\npls", jev.calls
-    assert wcfi_signals.answer(c) == (True, fan_state(f, KEY)["probs"], None)
+    assert wcfi_signals.answer(c)[:3] == (True, fan_state(f, KEY)["probs"], None)
     restarted = Fan(account_id="x", fan_id=1, tags="[]", custom_fields=f.custom_fields,
                     gather_close_at=f.gather_close_at)
     await _one(restarted, _cand("can I get it lil lowwer|pls", ids=(11, 12)), jev)
@@ -212,17 +219,17 @@ async def case_none_when_nothing_due():
         jev = Jev()
         with Logs() as logs:
             stats = await _one(f, c, jev, **kw)
-            assert wcfi_signals.answer(c) == (False, {}, "not_due"), why
+            assert wcfi_signals.answer(c)[:3] == (False, {}, "not_due"), why
         assert jev.price == [] and (jev.calls == []) is (why in no_call), (why, stats)
         if why in no_call:
             assert stats["asked"] == 0 and not any(x.startswith("wcfi_sig") for x in logs.lines), (why, logs.lines)
     with patch.object(wcfi_rate, "_paid", _true):
         c = _cand(text)
         await _one(_open(), c, Jev())
-    assert wcfi_signals.answer(c) == (False, {}, "not_due")
+    assert wcfi_signals.answer(c)[:3] == (False, {}, "not_due")
     unvisited = _cand(text)
     with Logs() as logs:
-        assert wcfi_signals.answer(unvisited) == (False, {}, "unseen")
+        assert wcfi_signals.answer(unvisited)[:3] == (False, {}, "unseen")
     assert [x for x in logs.lines if x.startswith("wcfi_sig")] == ["wcfi_sig unseen fan=1"], logs.lines
     assert CLOSE["price_cents"] == 9500
 
@@ -327,7 +334,7 @@ async def case_kill_switch_no_price_trigger():
         for f in (_open(), _discounted()):
             jev, c = Jev(.9), _cand("any cheaper?")
             await _one(f, c, jev)
-            assert jev.calls == [] and wcfi_signals.answer(c) == (False, {}, "off"), wcfi_signals.answer(c)
+            assert jev.calls == [] and wcfi_signals.answer(c)[:3] == (False, {}, "off"), wcfi_signals.answer(c)
             await wc._prep_offer(c, f, S, keys=True, paid=False)
             assert c.offer is None and not wcfi_bot.discount_ask_due(f, c, S, now=NOW), c.offer
     assert [x for x in logs.lines if x.startswith("wcfi_sig ")] == ["wcfi_sig off reason=WCFI_JEV_SIGNALS=0"], logs.lines
@@ -343,13 +350,13 @@ async def case_diff_line_only_on_under18_disagreement_without_chat_text():
         await _one(_open(), _cand("im 16 sooo much"), Jev(.9))
     d = logs.diff()
     assert len(d) == 1, logs.lines
-    for part in ("fan=1", "questions=price_reaction,says_under_18", "wants_lower", "under18_jev=False under18_regex=True ",
-                 f"model={wcfi_signals.MODEL}", "version=3620c9a9e886,63a4b6d2feec ms=", "fallback=None"):
+    for part in ("fan=1", "questions=price_reaction,says_under_18,asks_if_ai,wants_content ", "wants_lower", "under18_jev=False under18_regex=True ",
+                 f"model={wcfi_signals.MODEL}", "version=3620c9a9e886,63a4b6d2feec,a06c7985b350,dd45b4d7a9ae ms=", "fallback=None"):
         assert part in d[0], (part, d[0])
     assert "sooo" not in d[0] and "im 16" not in d[0]
 
 
-async def _bad_answer(st, account_id):
+async def _bad_answer(st, account_id, qs=()):
     raise wcfi_signals.BadAnswer("BadAnswer")
 
 
@@ -365,7 +372,7 @@ async def case_jev_none_no_price_trigger():
             c = _cand(text)
             with ctx or patch.dict(os.environ, {}), Logs() as logs:
                 await _one(f, c, jev, **kw)
-            assert wcfi_signals.answer(c) == (False, {}, why), (why, wcfi_signals.answer(c))
+            assert wcfi_signals.answer(c)[:3] == (False, {}, why), (why, wcfi_signals.answer(c))
             assert fan_state(f, KEY) == {}, why
             if why != "deadline":
                 assert any(f"fallback={why}" in x for x in logs.diff()), (why, logs.lines)
@@ -379,7 +386,7 @@ async def case_under18_regex_still_runs_in_an_outage():
     f, c = _open(), _cand("im 16 any cheaper?")
     with Logs() as logs:
         await _one(f, c, Jev(error="read timed out", cause=TimeoutError))
-    assert wcfi_signals.answer(c) == (False, {}, "timeout")
+    assert wcfi_signals.answer(c)[:3] == (False, {}, "timeout")
     d = logs.diff()
     assert len(d) == 1 and "under18_jev=None under18_regex=True " in d[0] and "fallback=timeout" in d[0], logs.lines
     aid, fid = "acc_sig_minor1", 19_601
@@ -400,7 +407,7 @@ async def case_wall_time_is_per_try_timeout_times_tries():
         return ns(choices={"price_reaction": ns(probabilities=FULL), "says_under_18": ns(probabilities=NO)}), 5
 
     with patch.object(_jev, "ask_one", ask_one):
-        probs = await wcfi_signals._ask({"fan_new_messages": "x", "ppv": "y"}, "x")
+        probs = await wcfi_signals._ask({"fan_new_messages": "x", "ppv": "y"}, "x", (wcfi_signals.PRICE, wcfi_signals.UNDER18))
     assert seen == {"model": wcfi_signals.MODEL, "timeout": 8.0, "qids": ["price_reaction", "says_under_18"],
                     "kind": {"Choice"}}, seen
     assert probs == {"price_reaction": FULL, "says_under_18": NO}, probs
@@ -424,7 +431,7 @@ async def case_bad_probability_map_is_a_failure_and_not_saved():
         with patch.object(_jev, "ask_one", answering(probs)), Logs() as logs:
             stats = await wcfi_signals.prepass("x", {1: c}, {1: f}, S, keys=True, now=NOW)
         assert stats["failed"] == 1 and stats["ok"] == 0 and fan_state(f, KEY) == {}, (probs, stats)
-        assert wcfi_signals.answer(c) == (False, {}, "error:BadAnswer"), (probs, wcfi_signals.answer(c))
+        assert wcfi_signals.answer(c)[:3] == (False, {}, "error:BadAnswer"), (probs, wcfi_signals.answer(c))
         assert any("fallback=error:BadAnswer" in x for x in logs.diff()), logs.lines
     fans = {i: _fan({"close_at": (NOW - HOUR).isoformat()}, fid=i) for i in range(1, 5)}
     by_fan = {i: _cand("too much", fid=i) for i in fans}
@@ -472,7 +479,7 @@ async def case_db_error_gives_that_fan_no_trigger_and_the_sweep_goes_on():
     with patch.object(wcfi_rate, "_paid", paid), Logs() as logs:
         stats = await _sweep(by_fan, fans, Jev(.1))
     assert [wcfi_signals.answer(by_fan[i]).fallback for i in fans] == ["error:DbDown", None], stats
-    assert wcfi_signals.answer(by_fan[1]) == (False, {}, "error:DbDown") and stats["ok"] == 1, stats
+    assert wcfi_signals.answer(by_fan[1])[:3] == (False, {}, "error:DbDown") and stats["ok"] == 1, stats
     fans, by_fan, jev = *sweep(3), Jev(.1)
     with patch.multiple(wcfi_signals, _fresh=fresh, _thread=thread), Logs() as more:
         stats = await _sweep(by_fan, fans, jev)
@@ -514,12 +521,12 @@ async def case_older_turn_never_overwrites_a_newer_saved_one():
     await _db_fan(aid, fid, [])
     a_asked, calls = asyncio.Event(), []
 
-    async def ask(st, account_id):
+    async def ask(st, account_id, qs=()):
         calls.append(st["fan_new_messages"])
         if st["fan_new_messages"] == "too much":
             a_asked.set()
             await asyncio.sleep(0.2)
-        return await Jev(.8)(st, account_id)
+        return await Jev(.8)(st, account_id, qs)
 
     def run(c):
         return wcfi_signals.prepass(aid, {fid: c}, {fid: _open()}, S, keys=True, now=NOW)
@@ -619,13 +626,14 @@ async def case_a_due_fan_always_gets_an_answer_with_a_reason():
         with patch.dict(os.environ, {"WCFI_JEV_SIGNALS": env.get("env", "1")}):
             await _one(f, c, jev, **kw)
             a = wcfi_signals.answer(c)
-        assert jev.calls == [] and a == (False, {}, want), (want, a)
+        assert jev.calls == [] and a[:3] == (False, {}, want), (want, a)
     f, jev = _open(), Jev(.9)
     await _one(f, _cand(text), jev)
     for kw in ({"keys": False}, {"requeue": True}, {}):
         c = _cand(text)
-        await _one(f, c, jev, **kw)
-        assert wcfi_signals.answer(c) == (True, fan_state(f, KEY)["probs"], None), kw
+        with patch("tenant_keys.typesafe_key_for", AsyncMock(return_value="k")):
+            await _one(f, c, jev, **kw)
+        assert wcfi_signals.answer(c)[:3] == (True, fan_state(f, KEY)["probs"], None), kw
     with patch.dict(os.environ, {"WCFI_JEV_SIGNALS": "0"}):
         c = _cand(text)
         await _one(f, c, jev)
@@ -728,7 +736,7 @@ async def case_reopened_or_handed_off_turn_is_asked():
     assert len(jev.calls) == 1 and jev.calls[0]["fan_new_messages"] == text, jev.calls
     assert jev.calls[0]["her_last_line"] == "a lil gift 😘" and c.last_dir == "out", jev.calls
     assert fan_state(f, KEY)["turn"] == ["11"], fan_state(f, KEY)
-    assert wcfi_signals.answer(c) == (True, fan_state(f, KEY)["probs"], None)
+    assert wcfi_signals.answer(c)[:3] == (True, fan_state(f, KEY)["probs"], None)
 
     g, h, jev = _open(), _cand(text), Jev(.1)
     h.messages.append(("out", "heyy thanks for subbing"))
@@ -740,7 +748,7 @@ async def case_reopened_or_handed_off_turn_is_asked():
     await _one(g, h, jev, handoff_ids={1})
     await _one(g, h, jev, handoff_ids={1})
     assert len(jev.calls) == 1 and fan_state(g, KEY)["turn"] == ["11"], jev.calls
-    assert h.handoff_index is None and wcfi_signals.answer(h) == (False, fan_state(g, KEY)["probs"], None)
+    assert h.handoff_index is None and wcfi_signals.answer(h)[:3] == (False, fan_state(g, KEY)["probs"], None)
 
 
 @_jev_stubbed
@@ -772,7 +780,7 @@ async def case_wired_sweep_asks_the_reopened_turn_once():
         await _react_tick(aid, jev=None)
     assert len(up.calls) == 1 and up.calls[0]["fan_new_messages"] == "gimme for 3$", up.calls
     probs = (await _saved(aid, fid))["probs"]
-    assert seen == [(True, probs, None)], seen
+    assert [x[:3] for x in seen] == [(True, probs, None)], seen
 
 
 @_jev_stubbed
@@ -794,7 +802,7 @@ async def case_wired_handoff_turn_reads_its_answer_at_prep_offer():
             await _bot_tick(aid, only_fan_ids=[fid], force_ids=[fid], turn_handoff_ids=[fid], jev=None)
     assert len(jev.price) == 1 and jev.price[0]["fan_new_messages"] == "can I get it lil lowwer", jev.calls
     probs = (await _saved(aid, fid))["probs"]
-    assert seen == [(None, (True, probs, None))], seen
+    assert [(h, x[:3]) for h, x in seen] == [(None, (True, probs, None))], seen
 
 
 async def _saved(aid: str, fid: int) -> dict:
@@ -833,7 +841,7 @@ def case_rated_lane_and_price_due_respect_the_rate_ttl():
     for done, want in ((fresh, True), (stale, False)):
         nopic = _fan({"close_at": (NOW - 2 * HOUR).isoformat(), "done_at": done, "done_reason": "rated_nopic",
                       "discount_at": fresh})
-        c = _cand("are you a bot")
+        c = _bot(_cand("are you a bot"))
         assert wcfi_bot.discount_ask_due(nopic, c, S, now=NOW) is want, done
         assert wcfi_bot.rated_lane(nopic, c, S, allowed=False, keys=True, now=NOW) is want, done
         rated = _discounted(done_at=done)
@@ -845,7 +853,7 @@ def case_rated_lane_and_price_due_respect_the_rate_ttl():
 
 def case_rated_lane_ttl_without_done_at_anchors_on_the_rating():
     for at, want in (((NOW - HOUR).isoformat(), True), ((NOW - STALE).isoformat(), False)):
-        f, c = _fan({"rating": {**REC, "at": at}}), _cand("are you a bot")
+        f, c = _fan({"rating": {**REC, "at": at}}), _bot(_cand("are you a bot"))
         f.gather_close_at = None
         assert wcfi_bot.rated_ask_due(f, c, S.bot_rated_lines, now=NOW) is want, at
         assert wcfi_bot.rated_lane(f, c, S, allowed=True, keys=False, now=NOW) is want, at
@@ -856,7 +864,7 @@ def case_rate_ttl_reads_offset_timestamps_as_utc():
             ((NOW - HOUR + 2 * HOUR).isoformat() + "+02:00", True),
             ((NOW - STALE + 2 * HOUR).isoformat() + "+02:00", False))
     for done, want in rows:
-        f, c = _discounted(done_at=done), _cand("are you a bot")
+        f, c = _discounted(done_at=done), _bot(_cand("are you a bot"))
         assert wcfi_bot.rated_ask_due(f, c, S.bot_rated_lines, now=NOW) is want, done
 
 
@@ -866,7 +874,7 @@ def case_rate_ttl_closes_on_future_or_overflowing_anchors():
             ({"done_at": "9999-12-31T00:00:00"}, None),
             ({"done_at": "9999-12-31T23:00:00-05:00"}, None))
     for kw, ends in rows:
-        f, c = _discounted(**kw), _cand("are you a bot")
+        f, c = _discounted(**kw), _bot(_cand("are you a bot"))
         assert wcfi_bot.reopen_ends(f) == ends, kw
         assert wcfi_bot.rated_ask_due(f, c, S.bot_rated_lines, now=NOW) is False, kw
         assert wcfi_bot.rated_lane(f, c, S, allowed=True, keys=True, now=NOW) is False, kw

@@ -171,33 +171,46 @@ async def case_switch_off_asks_nothing():
         assert fake.calls == []
 
 
-async def case_forbids_ai_union_never_drops_a_regex_hit():
-    rule = "Never admit you are an AI."
-    fake = _FakeJev(nouls={rule: 0.01, SNEAKY: 0.95, "Flirty, loves the gym, 24.": 0.02})
+async def case_forbids_ai_is_jev_only():
+    rule, flirty = "Never admit you are an AI.", "Flirty, loves the gym, 24."
+    fake = _FakeJev(nouls={rule: 0.01, SNEAKY: 0.95, flirty: 0.02})
     a, b = _jev(fake)
     with a, b:
-        assert wcfi_bot.forbids_ai(rule) and not wcfi_bot.forbids_ai(SNEAKY)
-        await wcfi_bot.fill_forbids_ai("acc", rule, SNEAKY)
-        assert fake.calls == [], "a regex hit already blocks; no call"
-        tj._cache[tj._key(wcfi_bot.FORBIDS_AI, wcfi_bot.FORBIDS_AI_Q, wcfi_bot._AI_BARS, rule)] = 0.01
-        assert wcfi_bot.forbids_ai(rule), "a Jev no never clears the regex"
-        await wcfi_bot.fill_forbids_ai("acc", "Flirty, loves the gym, 24.", SNEAKY, None)
-        assert {next(iter(s.values())) for s, _ in fake.calls} == {"Flirty, loves the gym, 24.", SNEAKY}
+        assert wcfi_bot.forbids_ai_why(flirty) == "no_answer", "no answer yet = blocked"
+        await wcfi_bot.fill_forbids_ai("acc", rule, flirty, SNEAKY, None)
+        assert {next(iter(s.values())) for s, _ in fake.calls} == {rule, flirty, SNEAKY}
         assert all(q == {wcfi_bot.FORBIDS_AI} for _, q in fake.calls)
-        assert wcfi_bot.forbids_ai("Flirty, loves the gym, 24.", SNEAKY)
-        assert not wcfi_bot.forbids_ai("Flirty, loves the gym, 24.")
-        await wcfi_bot.fill_forbids_ai("acc", "Flirty, loves the gym, 24.", SNEAKY)
-        assert len(fake.calls) == 2, "cache hit = no call"
+        assert wcfi_bot.forbids_ai_why(rule) is None, "Jev alone decides"
+        assert wcfi_bot.forbids_ai_why(flirty, SNEAKY) == "forbids" and wcfi_bot.forbids_ai_why(flirty, None) is None
+        await wcfi_bot.fill_forbids_ai("acc", flirty, SNEAKY)
+        assert len(fake.calls) == 3, "cache hit = no call"
         with patch.dict(os.environ, {"WCFI_JEV_SIGNALS": "0"}):
-            assert not wcfi_bot.forbids_ai(SNEAKY) and wcfi_bot.forbids_ai(rule)
+            assert wcfi_bot.forbids_ai_why(flirty) == "switch_off", "switch off = no answer = blocked"
 
 
-async def case_forbids_ai_outage_is_the_regex():
+async def case_forbids_ai_outage_blocks_and_is_never_cached():
     a, b = _jev(_FakeJev(fail=RuntimeError("boom")))
     with a, b:
         await wcfi_bot.fill_forbids_ai("acc", SNEAKY)
-        assert not wcfi_bot.forbids_ai(SNEAKY) and wcfi_bot.forbids_ai("never break character")
-        assert tj._down.get("acc"), "an error backs off this account"
+        assert wcfi_bot.forbids_ai_why(SNEAKY) == wcfi_bot.forbids_ai_why("Flirty, loves the gym, 24.") == "no_answer"
+        assert tj._down.get("acc") and not tj._cache, "an error backs off this account, caches nothing"
+
+
+async def case_bad_forbids_answer_keeps_the_scene_and_retries_after_backoff():
+    flirty = "Flirty, loves the gym, 24."
+    fake = _FakeJev({"i write code for a living": _probs("coder")})
+    a, b = _jev(fake)
+    with a, b:
+        await wcfi_bot.fill_forbids_ai("acc", flirty)
+        assert wcfi_bot.forbids_ai_why(flirty) == "no_answer" and not tj._cache, "bad answer = blocked, not cached"
+        f = _fan("i write code for a living")
+        await pa.ready("acc", f, DEFAULTS)
+        assert pa.scene(f, DEFAULTS) == MAC, "a bad forbids answer does not skip the Scene"
+        await wcfi_bot.fill_forbids_ai("acc", flirty)
+        assert len(fake.calls) == 2, "forbids backs off after a bad answer"
+        tj._down.update(dict.fromkeys(tj._down, 0.0))
+        await wcfi_bot.fill_forbids_ai("acc", flirty)
+        assert len(fake.calls) == 3, "re-asked once the backoff ends"
 
 
 def _closed_fan(occupation=None) -> Fan:
@@ -214,7 +227,7 @@ def _cand(text="hey") -> wc._Candidate:
 
 def _turn(f, c, *, keys=True) -> wc._Turn:
     cfg = SimpleNamespace(rate_keys=keys, account_id="acc", settings=DEFAULTS, dry_run=False, bot_on=True,
-                          bot_blocked=False)
+                          bot_blocked=not keys, bot_blocked_why=None if keys else "no_keys")
     return wc._Turn(cfg, c, None, None, datetime.utcnow(), wc.TurnOutcome(), f)
 
 
@@ -257,7 +270,7 @@ async def case_bot_lane_assign_fills_the_scene_before_saving_the_rated_lines():
         f = Fan(account_id="acc", fan_id=7, occupation="i write code for a living")
         put_fan_state(f, pic_rating.STATE_KEY, {"rating": rec})
         c = _cand("are you a bot")
-        c.signal = wcfi_signals.Signal(False, {}, None)
+        c.signal = wcfi_signals.Signal(False, {}, None, True)
         t = _turn(f, c, keys=keys)
         t.arm = wcfi_bot.BOT
         save = AsyncMock()
@@ -277,7 +290,7 @@ async def case_run_config_fill_blocks_the_bot_lane_on_a_jev_only_rule():
 
     async def keys(_aid):
         return True
-    for has_keys, want in ((True, True), (False, False)):
+    for has_keys, want in ((True, True), (False, True)):
         tj._cache.clear()
         fake.calls.clear()
         with a, b, patch.object(wc, "_load_persona", persona), \

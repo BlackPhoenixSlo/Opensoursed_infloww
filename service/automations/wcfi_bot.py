@@ -5,7 +5,7 @@ import random
 import re
 from collections.abc import Iterable
 from datetime import datetime, timedelta
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from sqlalchemy import func, select
 
@@ -14,7 +14,7 @@ from db.engine import get_session
 from db.models import Fan, Message, WelcomeSent
 from jsonsafe import load_dict
 
-from . import _text_jev, full_ai_owner, pic_rating, wcfi_decide, wcfi_offers, wcfi_personal_ask, wcfi_rate
+from . import _jev, _text_jev, full_ai_owner, pic_rating, wcfi_decide, wcfi_offers, wcfi_personal_ask, wcfi_rate
 from . import wcfi_settings
 from ._inbound import TURN_NEUTRAL_KINDS
 from .fan_state import fan_state, put_fan_state
@@ -38,32 +38,8 @@ JOKE_LINE = (
     "- your first reply to him joked \"im a bot\" and dared him to send a pic for you to rate. if bots come "
     "up, keep it a playful tease (\"a bot couldnt flirt this good\"); never seriously say you are AI, never "
     "explain it.\n")
-_SENTENCE = re.compile(r"[^.!?;\n]+")
-_NO = re.compile(r"\b(?:never|not|no|don'?t|do not|must not|mustn'?t|cannot|can'?t|won'?t|shouldn'?t|should not|"
-                 r"avoid|under no circumstances)\b", re.I)
-_TELL = re.compile(r"\b(?:reveal|admit|say|said|tell|disclos|confess|mention|acknowledg|let on|own up|confirm|"
-                   r"hint|expos|give away)\w*", re.I)
-_BREAK = re.compile(r"\bbreak\w* (?:the |your )?character\b", re.I)
-_SELF = re.compile(r"\b(?:ai|a\.i|bots?|robots?|chat ?bots?|automat\w*|artificial intelligence|language models?|"
-                   r"llms?|virtual assistants?|assistants?|non-?human|not (?:a )?(?:real|human))\b", re.I)
-_DENY = re.compile(rf"\bdeny\w*\b.{{0,60}}{_SELF.pattern}|\b(?:you are|you'?re) (?:not|never) (?:an? )?"
-                   r"(?:ai|bot|chat ?bot|robot|assistant)\b|\b(?:always|must|insist)\b.{0,40}\b(?:say|claim|insist|"
-                   r"act|pretend)\w*\b.{0,30}\b(?:human|real (?:person|girl|woman))\b", re.I)
 
 
-_ENT = (r"(?:(?:ro|chat ?)?bots?|ai|a\.i\.?|chat ?gpt|gpt|automated|automation|artificial|machine|fake|human|"
-        r"real(?: (?:person|girl|woman|human))?|(?:an? )?actual (?:person|girl|human))")
-_FILL = r"(?:\s+(?:a|an|the|just|even|really|actually|some|some kind of|fucking|fkn))*"
-_END = (r"(?=\s*(?:$|[?!.,;:)]|[\U0001F300-\U0001FAFF\u2600-\u27BF]"
-        r"|(?:or|lol|lmao|haha\w*|right|tho|though|huh|fr|rn|arent|aren'?t)\b))")
-_ASK_BOT = re.compile(
-    rf"\b(?:are|r)\s+(?:you|u|ya){_FILL}\s+{_ENT}{_END}"
-    rf"|\b(?:you|u|ya|ur|youre|you'?re){_FILL}\s+{_ENT}{_END}"
-    rf"|\b(?:is\s+)?this{_FILL}\s+{_ENT}{_END}"
-    rf"|\b(?:am i|r i|are we)?\s*(?:talking|chatting|texting|speaking)\s+(?:to|with){_FILL}\s+{_ENT}{_END}"
-    r"|\bis\s+this\s+(?:really\s+|actually\s+|even\s+)?(?:you|u)\s*(?:$|\?|or\b)"
-    rf"|\bis\s+it\s+(?:an?\s+)?{_ENT}\s+or\s+(?:you|u)\b"
-    r"|^\s*(?:an?\s+)?(?:(?:ro|chat ?)?bots?|ai|a\.i\.?|chat ?gpt|automated)\s*\?+\s*$", re.I | re.M)
 _AMOUNT = r"(?:\$\s?\d+(?:[.,]\d+)?|\d+(?:[.,]\d+)?\s*(?:%|\$|bucks?\b|dollars?\b|usd\b))"
 
 
@@ -81,10 +57,6 @@ def turn_texts(messages) -> list[str]:
     return turn[::-1]
 
 
-def asks_if_bot(messages) -> bool:
-    return bool(_ASK_BOT.search("\n".join(turn_texts(messages)).replace("\u2019", "'")))
-
-
 def _turn_text(messages) -> str:
     return "\n".join(turn_texts(messages)).replace("\u2019", "'")
 
@@ -96,7 +68,13 @@ def discount_amount(messages) -> str | None:
 
 def price_ask(c) -> bool:
     from . import wcfi_signals
-    return wcfi_signals.answer(c).price_ask and not asks_if_bot(his_turn(c))
+    sig = wcfi_signals.answer(c)
+    return sig.price_ask and wcfi_signals.money_ok(sig)
+
+
+def bot_ask(c) -> bool:
+    from . import wcfi_signals
+    return wcfi_signals.answer(c).bot
 
 
 def _below(amount: str | None, price_cents: int) -> bool:
@@ -127,30 +105,26 @@ FORBIDS_AI_Q: dict[str, Any] = {"kind": "noul", "instructions": (
     "false": "It has no such rule: other rules or facts about her, rules about AI images or AI art, or it mentions "
              "AI without forbidding her to admit being one"}}
 _AI_BARS = {f"{FORBIDS_AI}.true": FORBIDS_AI_BAR}
+BlockWhy = Literal["forbids", "no_answer", "switch_off", "no_keys"]
 
 
-def _forbids_regex(text: str | None) -> bool:
-    normalized = re.sub(r"\ba\.i\b", "AI", text or "", flags=re.I)
-    for m in _SENTENCE.finditer(normalized):
-        line = m.group(0)
-        if _DENY.search(line) or (_NO.search(line) and (
-                _BREAK.search(line) or (_TELL.search(line) and _SELF.search(line)))):
-            return True
-    return False
+def _forbids_jev(text: str) -> bool | None:
+    p = _text_jev.get(FORBIDS_AI, FORBIDS_AI_Q, _AI_BARS, text)
+    return None if p is None else p >= FORBIDS_AI_BAR
 
 
-def _forbids_jev(text: str | None) -> bool:
-    p = _text_jev.get(FORBIDS_AI, FORBIDS_AI_Q, _AI_BARS, (text or "").strip())
-    return p is not None and p >= FORBIDS_AI_BAR
-
-
-def forbids_ai(*texts: str | None) -> bool:
-    return any(_forbids_regex(t) for t in texts) or any(_forbids_jev(t) for t in texts)
+def forbids_ai_why(*texts: str | None, keys: bool = True) -> BlockWhy | None:
+    if not keys:
+        return "no_keys"
+    said = [_forbids_jev(t.strip()) for t in texts if t and t.strip()]
+    if any(said):
+        return "forbids"
+    if None not in said:
+        return None
+    return "no_answer" if _jev.wcfi_on() else "switch_off"
 
 
 async def fill_forbids_ai(account_id: str, *texts: str | None) -> None:
-    if any(_forbids_regex(t) for t in texts):
-        return
     for t in texts:
         await _text_jev.fill(account_id, FORBIDS_AI, FORBIDS_AI_Q, _AI_BARS, FORBIDS_AI_FIELD, (t or "").strip())
 
@@ -231,7 +205,7 @@ def _rated_ask_ready(f, c, now: datetime | None = None) -> bool:
 
 def rated_ask_due(f, c, lines, now: datetime | None = None) -> bool:
     return bool(lines and _rated_ask_ready(f, c, now) and pic_rating.last_rating(f) is not None
-                and asks_if_bot(his_turn(c)))
+                and bot_ask(c))
 
 
 def rated_ask(t: _Turn) -> bool:
@@ -242,7 +216,7 @@ def discount_ask_due(f, c, settings, now: datetime | None = None) -> bool:
     return bool(_rated_ask_ready(f, c, now) and not getattr(c, "turn_photo", False)
                 and wcfi_rate.discounts(wcfi_rate.state_of(f)) == 1
                 and wcfi_rate.second_discount_open(f, settings)
-                and (price_ask(c) or pic_rating.last_rating(f) is None and asks_if_bot(his_turn(c))))
+                and (price_ask(c) or pic_rating.last_rating(f) is None and bot_ask(c)))
 
 
 def discount_ask_lines(f, settings) -> list[str]:
@@ -307,9 +281,10 @@ async def pick(t: _Turn, *, welcome_recorded: bool | None = None) -> tuple[str |
         return None, None
     if st.get("arm") == BOT and pending(t.f):
         legacy_without_ledger = not st.get("lines") and not send_ops.cells()
-        blocked = cfg.bot_blocked and not _discount_lane(t.f)
-        if not (cfg.bot_on or cfg.rate_keys and st.get("trigger") in (ASKED, ASKED_RATED)) or blocked \
-                or legacy_without_ledger:
+        if cfg.bot_blocked and not _discount_lane(t.f):
+            _log_blocked(t)
+            return None, None
+        if not (cfg.bot_on or cfg.rate_keys and st.get("trigger") in (ASKED, ASKED_RATED)) or legacy_without_ledger:
             return None, None
         return BOT, ASKED_RATED if st.get("trigger") == ASKED_RATED else None
     rated, signal = pic_rating.is_rated(t.f), None
@@ -317,7 +292,7 @@ async def pick(t: _Turn, *, welcome_recorded: bool | None = None) -> tuple[str |
         arm, signal = BOT, ASKED_RATED
     elif discount_ask(t):
         return (BOT, ASKED_RATED) if cfg.rate_keys else (None, "no_keys")
-    elif not joked(t.f) and not rated and asks_if_bot(his_turn(t.c)):
+    elif not joked(t.f) and not rated and bot_ask(t.c):
         arm = BOT
     elif not cfg.bot_on or rated or not await eligible(
             t.f, t.c.messages, t.now, welcome_recorded=welcome_recorded):
@@ -325,12 +300,14 @@ async def pick(t: _Turn, *, welcome_recorded: bool | None = None) -> tuple[str |
     else:
         arm = arm_for(t.c.fan_id, cfg.settings.bot_opener_pct)
     if arm == BOT and cfg.bot_blocked:
-        log.info("welcome bot opener blocked, the persona or guardrail forbids admitting AI account=%s fan=%s",
-                 cfg.account_id, t.c.fan_id)
-        return None, "blocked"
-    if arm == BOT and not cfg.rate_keys:
-        return None, "no_keys"
+        _log_blocked(t)
+        return None, "no_keys" if cfg.bot_blocked_why == "no_keys" else "blocked"
     return arm, signal
+
+
+def _log_blocked(t: _Turn) -> None:
+    log.info("welcome bot opener blocked reason=%s account=%s fan=%s", t.cfg.bot_blocked_why, t.cfg.account_id,
+             t.c.fan_id)
 
 
 async def assign(t: _Turn, anchor: str) -> str:
@@ -353,7 +330,7 @@ async def assign(t: _Turn, anchor: str) -> str:
         patch = {"arm": t.arm, "at": t.now.isoformat(), "anchor": anchor}
         if t.arm == BOT:
             patch["lines"] = list(t.cfg.settings.bot_opener_lines)
-            patch["trigger"] = ASKED if asks_if_bot(his_turn(t.c)) else "arm"
+            patch["trigger"] = ASKED if bot_ask(t.c) else "arm"
             patch |= {"sent_at": None, "msg_ids": None, "done_at": None}
         await wcfi_rate.save(t, patch, STATE_KEY)
     return anchor

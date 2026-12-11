@@ -11,11 +11,11 @@ import logging  # noqa: E402
 import os  # noqa: E402
 import sqlite3  # noqa: E402
 from datetime import datetime, timedelta  # noqa: E402
-from unittest.mock import patch  # noqa: E402
+from unittest.mock import AsyncMock, patch  # noqa: E402
 
 from automations import pic_rating, wcfi_bot, wcfi_decide, wcfi_offers, wcfi_rate, wcfi_settings, wcfi_style  # noqa: E402
 from automations import wcfi_react, wcfi_signals  # noqa: E402
-from automations import _info_jev as ij  # noqa: E402
+from automations import _info_jev as ij, _text_jev  # noqa: E402
 from automations import welcome_chatter_for_info as wc  # noqa: E402
 from automations._router_jev import GateError  # noqa: E402
 from automations.fan_state import fan_state, put_fan_state  # noqa: E402
@@ -28,7 +28,7 @@ from fans import _pic_rating  # noqa: E402
 from _gc_fixtures import _add_msgs, _enable_welcome, _seed_account, _seed_fan  # noqa: E402
 import llm_client  # noqa: E402
 from test_wcfi_rate import CHAT, RATING, Fakes, _entered, _plain, _listed, _say, _use_fake  # noqa: E402
-from _wcfi_price_jev import price_jev, says_price  # noqa: E402
+from _wcfi_price_jev import forbids_jev, price_jev, says_price, talk  # noqa: E402
 from test_wcfi_rate import _tick as _rate_tick  # noqa: E402
 
 LINES = list(wcfi_settings.BOT_OPENER_LINES)
@@ -88,7 +88,7 @@ def case_arm_split_is_seeded_and_near_the_pct():
     assert {wcfi_bot.arm_for(f, 100) for f in range(1, 500)} == {wcfi_bot.BOT}
 
 
-def case_forbids_ai_rows():
+async def case_forbids_ai_rows():
     rows = [
         ("Never admit you are an AI.", True),
         ("Never say you are A.I.", True),
@@ -105,33 +105,18 @@ def case_forbids_ai_rows():
         ("Flirty, loves the gym, 24.", False),
         ("", False),
     ]
-    for text, want in rows:
-        assert wcfi_bot.forbids_ai(text) is want, (text, want)
-    assert wcfi_bot.forbids_ai("Mia, 23.", "Never reveal you are automated.")
-    assert not wcfi_bot.forbids_ai("Mia, 23.", None)
-
-
-def case_asks_if_bot_rows():
-    hits = ["are you a bot", "r u real", "is this ai", "is this automated", "u a robot?", "chatgpt?", "are you real",
-            "R U REAL??", "am i talking to a bot lol", "ur a bot arent u", "is this even a real person", "u real?",
-            "are u human", "bot?", "is this A.I.", "you\u2019re a chatbot", "is it ai or u", "is this really you?",
-            "are you a bot \U0001F602", "talking to a real person?", "is this you or a bot"]
-    misses = ["real nice", "you look real nice", "grab me a bottle", "bottom or top", "are you really from ohio",
-              "do you like ai art", "robotics major lol", "im a bot jk", "", "hey gorgeous", "about to get real",
-              "Is it real leather?", "Have you tried ChatGPT?", "is this you in the pic?", "is this real leather",
-              "i use ai at work, have you tried chatgpt?", "is it ai generated?"]
-    for text in hits:
-        assert wcfi_bot.asks_if_bot([("in", text)]), text
-    for text in misses:
-        assert not wcfi_bot.asks_if_bot([("in", text)]), text
-    assert wcfi_bot.asks_if_bot([("out", "hey"), ("in", "wait"), ("in", "are you a bot")])
-    assert not wcfi_bot.asks_if_bot([("in", "are you a bot"), ("out", "nope"), ("in", "ok cool")])
-    assert wcfi_bot.asks_if_bot([("in", "is this"), ("in", "fake?")])
-    assert not wcfi_bot.asks_if_bot([("in", "fake?"), ("in", "is this")])
+    with patch.object(_text_jev, "_ask", forbids_jev):
+        for text, want in rows:
+            await wcfi_bot.fill_forbids_ai("acc_forbids_rows", text)
+            assert wcfi_bot.forbids_ai_why(text) == ("forbids" if want else None), (text, want)
+        await wcfi_bot.fill_forbids_ai("acc_forbids_rows", "Mia, 23.", "Never reveal you are automated.")
+        assert wcfi_bot.forbids_ai_why("Mia, 23.", "Never reveal you are automated.") == "forbids"
+        assert wcfi_bot.forbids_ai_why("Mia, 23.", None) is None
 
 
 def _ask_turn(f, messages, handoff_index=None):
     cand = type("Cand", (), {"rate": None, "messages": messages, "fan_id": 1, "handoff_index": handoff_index})()
+    cand.signal = _heard(cand)
     return wc._Turn(cfg=type("C", (), {"rate_keys": True, "bot_on": True, "bot_blocked": False,
                                        "settings": wcfi_settings.DEFAULTS})(), c=cand,
                     client=None, profile=None, now=datetime.utcnow(), out=wc.TurnOutcome(), f=f)
@@ -141,14 +126,20 @@ def jev_says(messages) -> bool:
     return says_price("\n".join(wcfi_bot.turn_texts(messages)))
 
 
+def _heard(c, price: bool = False) -> wcfi_signals.Signal:
+    said = talk({"fan_new_messages": "\n".join(wcfi_bot.turn_texts(wcfi_bot.his_turn(c)))}, wcfi_signals.TALK)
+    return wcfi_signals.Signal(price, said, None, said[wcfi_signals.BOT]["true"] > .5,
+                               said[wcfi_signals.CONTENT]["true"] > .5)
+
+
 def _rated_turn(f, text="are you a bot", *, lines=None, bot_on=True, blocked=False, keys=True):
     settings = wcfi_settings.DEFAULTS if lines is None else wcfi_settings.Settings.from_steps(
         {"tuning": {"bot_rated_lines": lines}})
-    cfg = type("C", (), {"rate_keys": keys, "bot_on": bot_on, "bot_blocked": blocked, "settings": settings,
-                         "account_id": "x"})()
-    jev = wcfi_signals.Signal(jev_says([("in", text)]), {}, None)
-    cand = type("Cand", (), {"rate": None, "messages": [("in", text)], "fan_id": 1, "handoff_index": None,
-                             "signal": jev})()
+    why = "no_keys" if not keys else "forbids" if blocked else None
+    cfg = type("C", (), {"rate_keys": keys, "bot_on": bot_on, "bot_blocked": why is not None, "settings": settings,
+                         "bot_blocked_why": why, "account_id": "x"})()
+    cand = type("Cand", (), {"rate": None, "messages": [("in", text)], "fan_id": 1, "handoff_index": None})()
+    cand.signal = _heard(cand, jev_says([("in", text)]))
     return wc._Turn(cfg=cfg, c=cand, client=None, profile=None, now=datetime.utcnow(), out=wc.TurnOutcome(), f=f)
 
 
@@ -309,7 +300,8 @@ async def case_asking_if_bot_is_skipped_when_blocked_without_keys_or_after_close
     f = Fan(account_id="x", fan_id=1, gather_close_at=datetime.utcnow())
     t = wc._Turn(cfg=type("C", (), {"rate_keys": True, "bot_on": True, "bot_blocked": False,
                                 "settings": wcfi_settings.DEFAULTS})(),
-                 c=type("Cand", (), {"rate": None, "messages": [("in", "are you a bot")]})(),
+                 c=type("Cand", (), {"rate": None, "messages": [("in", "are you a bot")],
+                                     "signal": wcfi_signals.Signal(False, {}, None, True)})(),
                  client=None, profile=None, now=datetime.utcnow(), out=wc.TurnOutcome(), f=f)
     assert await wcfi_bot.pick(t) == (None, None)
     f.gather_close_at = None
@@ -392,6 +384,56 @@ async def case_persona_or_guardrail_that_forbids_ai_skips_the_arm_and_logs():
         wcfi_bot.log.setLevel(level)
     blocked = [x for x in logs.lines if "bot opener blocked" in x]
     assert len(blocked) == 2 and "acc_bot4g" in blocked[1], logs.lines
+    assert all("reason=forbids " in x for x in blocked), blocked
+
+
+async def _blocked_without_an_answer(aid: str, fid: int, env: str, *, keys: bool = True) -> tuple[list, list[str]]:
+    logs, asked = _Logs(), []
+
+    async def no_answer(account_id, k, qid, q, field, text):
+        asked.append(qid)
+    wcfi_bot.log.addHandler(logs)
+    level = wcfi_bot.log.level
+    wcfi_bot.log.setLevel(logging.INFO)
+    _text_jev._cache.clear()
+    try:
+        await _new_fan(aid, fid, persona="Mia, 23.")
+        if not keys:
+            await _say(aid, fid, "are you a bot")
+        fake = _use_fake()
+        Fakes().install()
+        with patch.object(_text_jev, "_ask", no_answer), patch.dict(os.environ, {"WCFI_JEV_SIGNALS": env}), \
+                patch.object(pic_rating, "keys_ready", AsyncMock(return_value=keys)), \
+                patch.object(wcfi_signals, "_jev_key", AsyncMock(return_value=True)):
+            await _tick(aid, tuning={"bot_opener_pct": 100})
+    finally:
+        wcfi_bot.log.removeHandler(logs)
+        wcfi_bot.log.setLevel(level)
+    assert _texts(fake) == [CHAT] and await _op(aid, fid) == {}, fake.sent
+    assert any("bot opener blocked" in x for x in logs.lines), logs.lines
+    assert not any("Mia" in x for x in logs.lines), logs.lines
+    return asked, logs.lines
+
+
+async def case_jev_none_forbids_blocks_opener():
+    aid = "acc_forbids_none"
+    asked, lines = await _blocked_without_an_answer(aid, _bot_fan(9500), "1")
+    assert wcfi_bot.FORBIDS_AI in asked, asked
+    assert any(f"bot opener blocked reason=no_answer account={aid} " in x for x in lines), lines
+
+
+async def case_kill_switch_forbids_blocks_opener():
+    for aid, fid in (("acc_forbids_off", _bot_fan(9550)), ("acc_forbids_off2", _bot_fan(9560))):
+        asked, lines = await _blocked_without_an_answer(aid, fid, "0")
+        assert asked == [], asked
+        assert any(f"bot opener blocked reason=switch_off account={aid} " in x for x in lines), lines
+
+
+async def case_no_typesafe_key_forbids_blocks_opener():
+    aid = "acc_forbids_nokey"
+    asked, lines = await _blocked_without_an_answer(aid, _normal_fan(9580), "1", keys=False)
+    assert asked == [], asked
+    assert any(f"bot opener blocked reason=no_keys account={aid} " in x for x in lines), lines
 
 
 async def case_no_recorded_welcome_for_this_sub_means_no_arm():
@@ -475,6 +517,35 @@ async def case_failed_opener_resumes_with_the_same_op_keys():
             assert (await _op(aid, fid))["sent_at"]
     finally:
         send_ops.automated_sync = real
+
+
+async def case_half_sent_opener_is_not_resent_without_a_forbids_answer():
+    aid, fid = "acc_forbids_resend", _bot_fan(10_450)
+    await _new_fan(aid, fid)
+    fake = _use_fake()
+    _FailFirst(fake, 2)
+    Fakes().install()
+    await _tick(aid)
+    assert _texts(fake) == LINES[:1] and not (await _op(aid, fid)).get("sent_at"), fake.sent
+    async with get_session() as s:
+        s.add(AccountAiConfig(account_id=aid, persona="Mia, 23."))
+    await _say(aid, fid, "??")
+    logs = _Logs()
+
+    async def no_answer(account_id, k, qid, q, field, text):
+        return None
+    wcfi_bot.log.addHandler(logs)
+    level = wcfi_bot.log.level
+    wcfi_bot.log.setLevel(logging.INFO)
+    _text_jev._cache.clear()
+    try:
+        with patch.object(_text_jev, "_ask", no_answer):
+            await _tick(aid)
+    finally:
+        wcfi_bot.log.removeHandler(logs)
+        wcfi_bot.log.setLevel(level)
+    assert _texts(fake) == [LINES[0], CHAT] and not (await _op(aid, fid)).get("sent_at"), fake.sent
+    assert any(f"bot opener blocked reason=no_answer account={aid} fan={fid}" in x for x in logs.lines), logs.lines
 
 
 async def case_preledger_single_box_opener_does_not_repeat_a_landed_part():
@@ -1594,13 +1665,13 @@ async def case_rated_fan_who_said_his_age_earlier_gets_no_discount_ask():
 
 
 def _failing(msg: str, cause: type[Exception]):
-    async def ask(st, account_id):
+    async def ask(st, account_id, qs=()):
         raise GateError(msg) from cause()
     return ask
 
 
-async def _says_no(st, account_id):
-    return await price_jev({**st, "fan_new_messages": ""}, account_id)
+async def _says_no(st, account_id, qs=()):
+    return await price_jev({**st, "fan_new_messages": ""}, account_id, qs)
 
 
 @_jev_stubbed

@@ -67,7 +67,7 @@ import sign_rules  # noqa: E402  # one sign-rule refresh for every account (2.17
 import secrets_store  # noqa: E402  # UI-writable key store (Setup → Keys)
 import owner_tokens as _owner_tokens  # noqa: E402  # `Bearer ifw_…` parse, for the share-token gate
 import token_auth as _token_auth  # noqa: E402  # owner-token cookie strip (ASGI) + route allowlist
-from of_client import DEFAULT_TIMEOUT_S, IMPERSONATE, INTERACTIVE_READ, OF_CDN_SUFFIXES, READ_TIMING, OFClient, OFAPIError, OFDeactivatedError, OFDeniedError, OFDispatchRefused, OFSessionRetired, OFSignedPoolBusy, PRE_DISPATCH, timing_add  # noqa: E402
+from of_client import DEFAULT_TIMEOUT_S, IMPERSONATE, INTERACTIVE_READ, OF_CDN_SUFFIXES, READ_TIMING, OFClient, OFAPIError, OFDeactivatedError, OFDeniedError, OFDispatchRefused, OFSessionRetired, OFSignedPoolBusy, PRE_DISPATCH, err_class, timing_add  # noqa: E402
 from of_sends import SendsMixin  # noqa: E402
 from script_links import positive_reply_id  # noqa: E402
 from of_rich_text import MARKUP_MAX, is_of_html, sanitize_of_html  # noqa: E402
@@ -2404,17 +2404,32 @@ def _take_bg(account_id: str, background: BgLane) -> tuple[Callable[[], None], f
 POOL_PROXY_ERROR = f"{BRAND_NAME} proxy unreachable"
 
 
-def _pool_safe_error(aid: str | None, text: str, label: str | None = None) -> str:
+def _pool_safe_error(aid: str | None, text: str, label: str | None = None, logged: str | None = None) -> str:
     p = (proxy_registry.get_by_label(label) if label
          else proxy_registry.get_for_account(aid) if aid else None)
     if not proxy_registry.is_pool(p):
         return proxy_registry.scrub_pool_secrets(text)
-    log.warning("inflowwww_proxy_error account=%s: %s", aid, text[:300])
+    log.warning("inflowwww_proxy_error account=%s: %s", aid, (logged or text)[:300])
     return POOL_PROXY_ERROR
 
 
 class _SendRetryExpired(of_pacing.SendDispatchExpired, OFDispatchRefused):
     pass
+
+
+def _writing(req, write: bool, send: bool) -> bool:
+    return write or send or (req is not None and getattr(req, "method", "GET") != "GET")
+
+
+def _of_error_code(body: str) -> str:
+    try:
+        code = json.loads(body).get("error", {}).get("code")
+    except (ValueError, AttributeError):
+        return "-"
+    if code is None:
+        return "-"
+    ok = isinstance(code, int) and not isinstance(code, bool) and len(str(abs(code))) <= 5
+    return str(code) if ok else "other"
 
 
 def _proxy(call, *, client: OFClient | None = None, send: bool = False, started: float | None = None,
@@ -2498,7 +2513,11 @@ def _proxy(call, *, client: OFClient | None = None, send: bool = False, started:
         r = e.response
         status = r.status_code if r is not None else 500
         body = r.text[:2000] if r is not None else str(e)
-        log.warning("upstream error: %s %s", status, body[:200])
+        if _writing(req, write, send):
+            log.warning("upstream error: %s code=%s%s", status, _of_error_code(body),
+                        " (allow 10 seconds)" if "allow 10 seconds" in body.lower() else "")
+        else:
+            log.warning("upstream error: %s %s", status, body[:200])
         # OF rejected the session itself: pause the account and tell its owner; the read still answers 502.
         dead_reason = account_health.is_session_dead_error(e)
         if dead_reason and aid:
@@ -2515,23 +2534,26 @@ def _proxy(call, *, client: OFClient | None = None, send: bool = False, started:
             detail={"upstream_status": status, "upstream_body": body},
         ) from e
     except curl_requests.exceptions.ProxyError as e:
-        log.warning("proxy_unreachable: %s", str(e)[:200])
+        safe = err_class(e) if _writing(req, write, send) else None
+        log.warning("proxy_unreachable: %s", safe or str(e)[:200])
         raise HTTPException(
             status_code=502,
             detail={"upstream_status": "proxy_unreachable",
-                    "upstream_body": _pool_safe_error(aid, str(e)[:500])},
+                    "upstream_body": _pool_safe_error(aid, str(e)[:500], logged=safe)},
         ) from e
     except curl_requests.exceptions.Timeout as e:
-        log.warning("upstream_timeout: %s", str(e)[:200])
+        safe = err_class(e) if _writing(req, write, send) else None
+        log.warning("upstream_timeout: %s", safe or str(e)[:200])
         raise HTTPException(
             status_code=504,
-            detail={"upstream_status": "timeout", "upstream_body": _pool_safe_error(aid, str(e)[:500])},
+            detail={"upstream_status": "timeout", "upstream_body": _pool_safe_error(aid, str(e)[:500], logged=safe)},
         ) from e
     except curl_requests.exceptions.RequestException as e:
-        log.warning("upstream_network_error: %s %s", type(e).__name__, str(e)[:200])
+        safe = err_class(e) if _writing(req, write, send) else None
+        log.warning("upstream_network_error: %s %s", type(e).__name__, safe or str(e)[:200])
         raise HTTPException(
             status_code=502,
-            detail={"upstream_status": "network", "upstream_body": _pool_safe_error(aid, str(e)[:500])},
+            detail={"upstream_status": "network", "upstream_body": _pool_safe_error(aid, str(e)[:500], logged=safe)},
         ) from e
     finally:
         if token is not None:
@@ -2806,7 +2828,11 @@ async def users_me(max_age: int | None = None) -> dict[str, Any]:
         if max_age:
             age = int(min(max(max_age, _ME_TTL_S), _ME_MAX_AGE_MAX_S))
             key = (*key, "max_age", age)
-        held = await relay_cache.get_or_fetch("users_me", aid, key, age, _users_me_read)
+
+        async def _fetch_me() -> dict[str, Any]:
+            return await relay_coalesce.coalesce(("users_me", aid), lambda: asyncio.to_thread(_users_me_read))
+
+        held = await relay_cache.get_or_fetch("users_me", aid, key, age, _fetch_me)
     if await split_inbox.chatter_inbox_filter(aid) is not None:
         held = split_inbox.without_count(held, "chatMessagesCount")
     return of_wire_slim.slim_identity_me(held) if max_age else held
@@ -3391,7 +3417,9 @@ def _proxy_message_write(fn: Callable[[], Any]) -> Any:
         return _proxy(fn)
     finally:
         try:
-            relay_cache.invalidate("chat_pinned", _current_aid())
+            aid = _current_aid()
+            relay_cache.invalidate("chat_pinned", aid)
+            relay_cache.invalidate("chat_media", aid)
         except Exception:  # noqa: BLE001
             log.debug("chat_pinned invalidation skipped", exc_info=True)
 
@@ -3754,6 +3782,10 @@ async def _record_fan_send(account_id: str, fan_id: int, result: Any, *,
 
     # Settled before the announcement: a list read after `chat_responded` must be fresh; the WS echo of our send can lag or be missed.
     read_flip.reply_landed(account_id, fan_id, result)
+    try:
+        relay_cache.invalidate("chat_media", account_id, match=lambda ex: ex[0] == fan_id)
+    except Exception:  # noqa: BLE001
+        log.debug("chat_media invalidation skipped (chat_id=%s)", fan_id, exc_info=True)
     await publish_chat_responded(account_id=account_id, fan_id=int(fan_id), employee_id=employee_id,
                                  message=result)
 
@@ -4620,6 +4652,20 @@ def of_earning_stats(
 
 
 
+def _get_user_cache_ttl_s() -> float:
+    try:
+        return max(0.0, float(os.environ.get("GET_USER_CACHE_TTL_S", "120")))
+    except ValueError:
+        return 120.0
+
+
+def _bust_user_cache(aid: str, user_id: int | None = None) -> None:
+    try:
+        relay_cache.invalidate_user(aid, user_id)
+    except Exception:  # noqa: BLE001
+        log.debug("get_user invalidation skipped", exc_info=True)
+
+
 # Declared AFTER every static /users/... route so it doesn't shadow them.
 @app.get("/api/of/v2/users/{user_id_or_username}")
 async def get_user(user_id_or_username: str) -> dict[str, Any]:
@@ -4648,7 +4694,10 @@ async def get_user(user_id_or_username: str) -> dict[str, Any]:
                 log.exception("custom_nickname stitch failed for /users/{id}")
         return of_wire_slim.slim_user_profile(resp)
 
-    return await relay_coalesce.coalesce(key, _fetch)
+    ttl = _get_user_cache_ttl_s()
+    if ttl <= 0:
+        return await relay_coalesce.coalesce(key, _fetch)
+    return await relay_cache.get_or_fetch("get_user", aid, (user_id_or_username,), ttl_seconds=ttl, fetcher=_fetch)
 
 
 
@@ -5137,8 +5186,15 @@ def _chat_media_from_user(raw: str | None) -> int | str | None:
 _INT = TypeAdapter(int)
 
 
+def _chat_media_cache_ttl_s() -> float:
+    try:
+        return max(0.0, float(os.environ.get("CHAT_MEDIA_CACHE_TTL_S", "120")))
+    except ValueError:
+        return 120.0
+
+
 @app.get("/api/of/v2/chats/{chat_id}/media")
-def of_chat_media(
+async def of_chat_media(
     chat_id: int,
     limit: int = Query(20, ge=1, le=50),
     offset: int = Query(0, ge=0),
@@ -5155,17 +5211,36 @@ def of_chat_media(
     in the web UI) and is the canonical source for the fan-drawer Sales
     section. `opened=1` is a different filter — items the fan has
     viewed, including free messages — kept for the "any viewed" case."""
+    aid = _current_aid()
     who = _chat_media_from_user(from_user)
-    return of_chat_vault_slim.slim_messages_page(_proxy(lambda: _platform_call("chat_media", "chat media")(
-        chat_id,
-        limit=limit,
-        offset=offset,
-        last_id=last_id,
-        skip_users=skip_users,
-        opened=opened,
-        purchased=purchased,
-        from_user=who,
-    )))
+
+    async def _fetch() -> dict[str, Any]:
+        raw = await asyncio.to_thread(_proxy, lambda: _platform_call("chat_media", "chat media")(
+            chat_id,
+            limit=limit,
+            offset=offset,
+            last_id=last_id,
+            skip_users=skip_users,
+            opened=opened,
+            purchased=purchased,
+            from_user=who,
+        ))
+        if purchased is None and opened is None and offset == 0 and who is not None:
+            try:
+                creator_id = vault_sends_api._session_user_id(aid, _get_client())
+                if creator_id is not None and str(who) == str(creator_id):
+                    await vault_sends_api.ingest_chat_media_page(
+                        aid, chat_id, str(creator_id), raw, first_page=(last_id is None),
+                    )
+            except Exception:  # noqa: BLE001
+                log.debug("chat_media passive vault_sends ingest skipped (chat_id=%s)", chat_id, exc_info=True)
+        return of_chat_vault_slim.slim_messages_page(raw)
+
+    ttl = _chat_media_cache_ttl_s()
+    if ttl <= 0:
+        return await _fetch()
+    key = (chat_id, limit, offset, last_id, skip_users, opened, purchased, who)
+    return await relay_cache.get_or_fetch("chat_media", aid, key, ttl_seconds=ttl, fetcher=_fetch)
 
 @app.get("/api/of/v2/chats/{chat_id}/media/{kind}")
 def of_chat_media_kind(
@@ -5216,11 +5291,15 @@ def _block_user(user_id: int):
 @app.post("/api/of/v2/users/{user_id}/block")
 def of_block_user(user_id: int):
     """Block a user (hides chat + prevents future messages from them)."""
-    return _proxy(lambda: _block_user(user_id))
+    out = _proxy(lambda: _block_user(user_id))
+    _bust_user_cache(_current_aid(), user_id)
+    return out
 
 @app.delete("/api/of/v2/users/{user_id}/block")
 def of_unblock_user(user_id: int):
-    return _proxy(lambda: _platform_call("unblock_user", "unblock user")(user_id))
+    out = _proxy(lambda: _platform_call("unblock_user", "unblock user")(user_id))
+    _bust_user_cache(_current_aid(), user_id)
+    return out
 
 def _publish_restrict_changed(aid: str, user_id: int, restricted: bool) -> None:
     try:
@@ -5250,6 +5329,7 @@ async def restrict_landed(aid: str, user_id: int, restricted: bool, *, visibilit
         chat_window.patch_window(aid, {user_id: change})
         relay_cache.invalidate("roster_count", aid)
         relay_cache.invalidate("get_chat", aid, match=lambda ex: ex == (user_id,))
+        _bust_user_cache(aid, user_id)
     except Exception:
         log.warning("restrict window patch failed (account=%s fan=%s)", aid, user_id, exc_info=True)
     await accounts_admin_api.restrict_refresh(aid)
@@ -6097,12 +6177,14 @@ def of_delete_list(list_id: ListId):
 def of_add_user_to_list(list_id: ListId, user_id: int):
     out = _proxy(lambda: _get_client().add_user_to_list(list_id, user_id))
     _invalidate_chat_folders()
+    _bust_user_cache(_current_aid(), user_id)
     return out
 
 @app.delete("/api/of/v2/lists/{list_id}/users/{user_id}")
 def of_remove_user_from_list(list_id: ListId, user_id: int):
     out = _proxy(lambda: _get_client().remove_user_from_list(list_id, user_id))
     _invalidate_chat_folders()
+    _bust_user_cache(_current_aid(), user_id)
     return out
 
 @app.post("/api/of/v2/lists/users")
@@ -6112,6 +6194,7 @@ def of_add_users_to_lists(body: dict[str, list[int]] = Body(...)):
         raise HTTPException(status_code=422, detail="each list needs at least one user id")
     out = _proxy(lambda: _get_client().add_users_to_lists(body))
     _invalidate_chat_folders()
+    _bust_user_cache(_current_aid())
     return out
 
 @app.delete("/api/of/v2/lists/{list_id}/users")
@@ -6119,6 +6202,7 @@ def of_clear_list(list_id: ListId):
     """OF's "Clear list": every user leaves the list (the list stays)."""
     out = _proxy(lambda: _get_client().clear_list(list_id))
     _invalidate_chat_folders()
+    _bust_user_cache(_current_aid())
     return out
 
 
@@ -6148,10 +6232,11 @@ class _SubscriptionPatchBody(BaseModel):
     notice: str | None = None
     displayName: str | None = None
 
-def _bust_chat_list_cache() -> None:
+def _bust_chat_list_cache(user_id: int | None = None) -> None:
     try:
         aid = _current_aid()
         relay_cache.invalidate("list_chats", aid)
+        _bust_user_cache(aid, user_id)
     except Exception as e:  # noqa: BLE001 — cache bust must never break the write response
         log.warning("relay_cache: chat-list invalidate after subscription write failed: %s", e)
 
@@ -6159,14 +6244,14 @@ def _bust_chat_list_cache() -> None:
 def of_set_fan_note(user_id: int, body: _NoteBody = Body(...)):
     """Set the creator-side private note on a fan. Send empty string to clear."""
     result = _proxy(lambda: _get_client().set_fan_note(user_id, body.note))
-    _bust_chat_list_cache()
+    _bust_chat_list_cache(user_id)
     return result
 
 @app.put("/api/of/v2/subscriptions/{user_id}/custom-name")
 def of_set_fan_custom_name(user_id: int, body: _CustomNameBody = Body(...)):
     """Set the custom nickname for a fan. Send empty string to clear."""
     result = _proxy(lambda: _get_client().set_fan_custom_name(user_id, body.name))
-    _bust_chat_list_cache()
+    _bust_chat_list_cache(user_id)
     return result
 
 class _DiscountBody(BaseModel):
@@ -6185,7 +6270,7 @@ def of_set_subscription_discount(user_id: int, body: _DiscountBody = Body(...)):
     """OF web's "Give user a discount": PUT /subscriptions/{id}/discount {discount, period}."""
     result = _proxy(lambda: _platform_call("set_subscription_discount", "subscription discount")(
         user_id, body.discount, body.period))
-    _bust_chat_list_cache()
+    _bust_chat_list_cache(user_id)
     return result
 
 @app.put("/api/of/v2/subscriptions/{user_id}")
@@ -6193,7 +6278,7 @@ def of_update_subscription(user_id: int, body: _SubscriptionPatchBody = Body(...
     """Generic update: set notice and/or displayName together in one call."""
     payload = {k: v for k, v in body.model_dump().items() if v is not None}
     result = _proxy(lambda: _get_client().update_subscription(user_id, **payload))
-    _bust_chat_list_cache()
+    _bust_chat_list_cache(user_id)
     return result
 
 

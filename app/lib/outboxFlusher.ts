@@ -7,8 +7,8 @@ import {
   canEnqueue, canFlush, chatterLogin, EMPTY_OUTBOX, KEEP_ENDED_MS, outboxReducer, principalOf, WAITING,
   type Action, type Answer, type Outbox, type RowStatus,
 } from "@/lib/outbox";
-import { outboxStore, type OutboxRequest, type StoredRow } from "@/lib/outboxStore";
-import { RelayError, request } from "@/lib/relay";
+import { hasRequest, outboxStore, type AnyRow, type EndedRow, type OutboxRequest, type StoredRow } from "@/lib/outboxStore";
+import { RelayError, request, sendTransportOutcome } from "@/lib/relay";
 
 export type OutboxSend = OutboxRequest & { opId: string };
 
@@ -34,7 +34,8 @@ const PROBE_MS = 4_000;
 const HOLD_MS = 1_000;
 const REPLAY_TIMEOUT_MS = 30_000;
 const DONE: Partial<Record<RowStatus, Outcome>> = { sent: "sent", "check-chat": "check-chat", "not-sent": "not-sent", "attach-again": "not-sent" };
-const KEPT: ReadonlySet<RowStatus> = new Set(["check-chat", "not-sent", "attach-again"]);
+// Only endings the chatter can still retry keep the request; a may-have-sent ending keeps no text or ids (owner).
+const KEPT: ReadonlySet<RowStatus> = new Set(["not-sent", "attach-again"]);
 const LOCKED: ReadonlySet<RowStatus> = new Set(["uploading", "queued", "pending-wait", "flushing"]);
 
 const placed = (accountId: string, m: { accounts: { account_id: string; cell: string }[] } | null) =>
@@ -163,7 +164,7 @@ async function liveOps(rows: StoredRow[], locks: LockManager): Promise<{ live: s
     const now = await locks.request(opLock(r.opId), { ifAvailable: true }, async (l) =>
       l === null ? r : outboxStore.get(r.opId));
     if (now === r) live.push(r.opId);
-    if (now) current.push(now);
+    if (now && hasRequest(now)) current.push(now);
   }
   return { live, current };
 }
@@ -177,32 +178,50 @@ function loaded(rows: StoredRow[], p: string, live: readonly string[]): Outbox {
 
 const rowOf = (s: Outbox, opId: string) => s.rows.find((r) => r.opId === opId) as StoredRow | undefined;
 const errorOf = (e: unknown): StoredRow["error"] => (e instanceof RelayError ? { status: e.status, body: e.body } : undefined);
+const outcomeOnly = ({ opId, status, createdAt }: AnyRow): EndedRow => ({ opId, status, createdAt });
+const keptRow = (row: StoredRow, error: StoredRow["error"]): AnyRow => (KEPT.has(row.status) ? { ...row, error } : outcomeOnly(row));
+const keepsRequest = (r: AnyRow): boolean => !DONE[r.status] || KEPT.has(r.status);
+const stuck = new Set<string>();
+const endRow = (row: AnyRow): Promise<void> =>
+  outboxStore.put(row).catch(() => outboxStore.delete(row.opId)).catch(() => { stuck.add(row.opId); });
+const lostAck = (r: AnyRow): boolean => hasRequest(r) && r.status === "not-sent" && r.cell === undefined && !!r.error &&
+  sendTransportOutcome(new RelayError(r.error.status, r.error.body)) === "uncertain";
 
 async function finish(row: StoredRow, result?: unknown, error?: unknown): Promise<void> {
   const outcome = DONE[row.status] ?? "not-sent";
   const err = errorOf(error) ?? row.error;
-  if (outcome !== "sent") await outboxStore.put({ ...row, error: err });
+  if (outcome !== "sent") await endRow(keptRow(row, err));
   else await outboxStore.delete(row.opId);
-  broadcast({ opId: row.opId, outcome, result, error: err });
+  broadcast({ opId: row.opId, outcome, result, error: outcome === "not-sent" ? err : undefined });
 }
 
-const stale = (r: StoredRow, now: number): boolean => !!DONE[r.status] && now - r.createdAt > KEEP_ENDED_MS;
+const stale = (r: AnyRow, now: number): boolean => !!DONE[r.status] && now - r.createdAt > KEEP_ENDED_MS;
 
 async function pass(p: string, locks: LockManager): Promise<number | null> {
   const all = await outboxStore.all();
   const now = Date.now();
-  for (const r of all) if (stale(r, now)) await outboxStore.delete(r.opId);
-  const own = all.filter((r) => r.principal === p && !stale(r, now));
+  const expiries: number[] = [];
+  const keep = (row: AnyRow) => { expiries.push(row.createdAt + KEEP_ENDED_MS); };
+  for (const r of all) {
+    if (stale(r, now) || (!hasRequest(r) && !DONE[r.status])) await outboxStore.delete(r.opId);
+    else if (lostAck(r)) {
+      await endRow({ opId: r.opId, status: "check-chat", createdAt: r.createdAt });
+      keep(r);
+    } else if (!keepsRequest(r) || !hasRequest(r)) {
+      if (hasRequest(r)) await endRow(outcomeOnly(r));
+      keep(r);
+    }
+  }
+  const own = all.filter((r): r is StoredRow =>
+    hasRequest(r) && keepsRequest(r) && !lostAck(r) && !stuck.has(r.opId) && r.principal === p && !stale(r, now));
   const { live, current: stored } = await liveOps(own, locks);
   let s = outboxReducer(loaded(stored, p, live), { type: "age", now: Date.now() });
-  const expiries: number[] = [];
-  const keep = (row: StoredRow) => { expiries.push(row.createdAt + KEEP_ENDED_MS); };
   for (const row of s.rows as StoredRow[]) {
     const before = stored.find((r) => r.opId === row.opId);
     if (before && DONE[before.status]) keep(row);
     else if (DONE[row.status]) {
       await finish(row);
-      if (KEPT.has(row.status)) keep(row);
+      if (row.status !== "sent") keep(row);
     } else if (before?.status !== row.status) await outboxStore.put(row);
   }
   s = { ...s, rows: s.rows.filter((r) => !DONE[r.status]) };
@@ -226,7 +245,7 @@ async function pass(p: string, locks: LockManager): Promise<number | null> {
       const flushing = rowOf(s, row.opId)!;
       if (DONE[flushing.status]) {
         await finish(flushing);
-        if (KEPT.has(flushing.status)) keep(flushing);
+        if (flushing.status !== "sent") keep(flushing);
         s = { ...s, rows: s.rows.filter((r) => r !== flushing) };
         return "done";
       }
@@ -248,7 +267,7 @@ async function pass(p: string, locks: LockManager): Promise<number | null> {
       const next = rowOf(s, row.opId)!;
       if (DONE[next.status]) {
         await finish(next, result, error);
-        if (KEPT.has(next.status)) keep(next);
+        if (next.status !== "sent") keep(next);
         s = { ...s, rows: s.rows.filter((r) => r !== next) };
       } else {
         await outboxStore.put(next);
@@ -299,7 +318,8 @@ export async function savedOutbox(accountId: string, fanId: string): Promise<Sto
   if (!locks || !p) return [];
   const fan = `${accountId}:${fanId}`;
   const rows = (await outboxStore.all())
-    .filter((r) => r.fan === fan && r.principal === p && !stale(r, Date.now()) && (LOCKED.has(r.status) || KEPT.has(r.status)));
+    .filter((r): r is StoredRow => hasRequest(r) && r.fan === fan && r.principal === p && !stale(r, Date.now()) &&
+      !lostAck(r) && !stuck.has(r.opId) && (LOCKED.has(r.status) || KEPT.has(r.status)));
   const { live, current } = await liveOps(rows, locks);
   return current.filter((r) => !live.includes(r.opId)).sort((x, y) => x.createdAt - y.createdAt);
 }
@@ -309,7 +329,8 @@ export function adoptOutbox<T>(opId: string): Promise<T> | null {
   const wait = waitFor<T>(opId);
   void outboxStore.get(opId).then((r) => {
     if (!r) deliver({ opId, outcome: "check-chat" });
-    else if (KEPT.has(r.status)) deliver({ opId, outcome: DONE[r.status]!, error: r.error });
+    else if (lostAck(r)) deliver({ opId, outcome: "check-chat" });
+    else if (DONE[r.status]) deliver({ opId, outcome: DONE[r.status]!, error: hasRequest(r) ? r.error : undefined });
   }, () => {});
   return wait;
 }
@@ -321,7 +342,7 @@ export async function discardQueued(opId: string): Promise<boolean> {
     const row = await outboxStore.get(opId).catch(() => undefined);
     if (!row || row.status === "flushing") return false;
     await outboxStore.delete(opId);
-    if (row.tried) {
+    if (hasRequest(row) && row.tried) {
       broadcast({ opId, outcome: "check-chat" });
       return false;
     }
@@ -340,7 +361,8 @@ async function ledgerCell(accountId: string): Promise<string | null> {
 }
 
 const flushingIds = (rows: StoredRow[]) => rows.filter((r) => r.status === "flushing").map((r) => r.opId);
-const replaceable = (rows: StoredRow[], opId: string) => rows.filter((r) => r.opId !== opId || DONE[r.status] !== "not-sent");
+const replaceable = (rows: AnyRow[], opId: string) =>
+  rows.filter((r): r is StoredRow => hasRequest(r) && (r.opId !== opId || DONE[r.status] !== "not-sent"));
 
 export interface OutboxHold {
   send<T>(body: string, post: () => Promise<T>, onQueued: () => void, at: number): Promise<T>;
@@ -376,7 +398,7 @@ class Held implements OutboxHold {
     const { opId } = this.op;
     return this.owned(async () => {
       const row = await outboxStore.get(opId).catch(() => undefined);
-      if (!row) return;
+      if (!row || !hasRequest(row)) return;
       const s = outboxReducer(loaded([row], this.p, [opId]), { type: "upload-failed", opId });
       await outboxStore.put({ ...rowOf(s, opId)!, request: row.request }).catch(() => {});
       presented.add(opId);
@@ -386,10 +408,12 @@ class Held implements OutboxHold {
   private async keepDirect(err: unknown, request: OutboxRequest, at: number): Promise<void> {
     const { opId } = this.op;
     const row: StoredRow = { opId, fan: `${request.accountId}:${request.fanId}`, principal: this.p, createdAt: at, status: "flushing", request };
-    const next = rowOf(outboxReducer(loaded([row], this.p, [opId]), { type: "answer", opId, answer: answerOf(err), at: Date.now() }), opId)!;
-    if (!KEPT.has(next.status)) return;
+    const answer = answerOf(err);
+    const uncertain = answer.uncertain || sendTransportOutcome(err) === "uncertain";
+    const next = rowOf(outboxReducer(loaded([row], this.p, [opId]), { type: "answer", opId, answer: { ...answer, uncertain }, at: Date.now() }), opId)!;
+    if (!DONE[next.status]) return;
     presented.add(opId);
-    await this.owned(() => outboxStore.put({ ...next, error: errorOf(err) }).catch(() => {}));
+    await this.owned(() => endRow(keptRow(next, errorOf(err))));
     void kickOutbox();
   }
 
@@ -432,7 +456,7 @@ class Held implements OutboxHold {
         } catch (err) {
           const next = rowOf(outboxReducer(s, { type: "answer", opId, answer: answerOf(err), at: Date.now() }), opId)!;
           if (!WAITING.has(next.status)) {
-            await (KEPT.has(next.status) ? outboxStore.put({ ...next, request: req, error: errorOf(err) }) : outboxStore.delete(opId)).catch(() => {});
+            await (DONE[next.status] ? endRow(keptRow({ ...next, request: req }, errorOf(err))) : outboxStore.delete(opId).catch(() => {}));
             presented.add(opId);
             void kickOutbox();
             throw next.status === "check-chat" ? checkChat() : markedNotSent(err);

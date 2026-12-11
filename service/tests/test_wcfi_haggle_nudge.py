@@ -18,6 +18,7 @@ from db.models import Fan, Message, ScheduledJob  # noqa: E402
 from sqlalchemy import select  # noqa: E402
 from test_wcfi_rate import CHAT, NOPIC, RATING, _entered, _listed, _say, _st  # noqa: E402
 from test_wcfi_bot import CLOSE  # noqa: E402
+from _wcfi_price_jev import heard  # noqa: E402
 from test_wcfi_haggle import CONTENT, CONTENT_SENT, NUDGE_OFF, OFFER, S0, _offered, _texts, _tick, _unrated  # noqa: E402
 
 
@@ -62,8 +63,8 @@ def case_nudge_pct_rows():
         ("no real discount", _unrated(asked, {**CLOSE, "price_cents": 300}), haggle, s, True, True, None),
     ]
     for name, f, msgs, settings, keys, price, want in rows:
-        assert wcfi_rate.nudge_pct(f, msgs, settings, keys=keys, price=price) == want, name
-    assert wcfi_rate.nudge_pct(None, no, s, keys=True, price=True) is None
+        assert wcfi_rate.nudge_pct(f, settings, keys=keys, sig=heard(msgs, price)) == want, name
+    assert wcfi_rate.nudge_pct(None, s, keys=True, sig=heard(no, True)) is None
 
 
 def case_nudge_instruction_rides_on_the_candidate():
@@ -225,7 +226,7 @@ async def case_double_text_during_the_nudge_counts_one_nudge():
         await _requeue_tick(aid)
     finally:
         wc._hold_turn = real
-    assert _texts(fake)[n:] == [CHAT] and (await _st(aid, fid))["haggle_nudges"] == 1, fake.sent[n:]
+    assert _texts(fake)[n:] == [CHAT] and not (await _st(aid, fid)).get("haggle_nudges"), fake.sent[n:]
 
 
 async def case_nudges_off_gives_the_old_flow():
@@ -387,10 +388,9 @@ async def case_double_text_between_nudge_bubbles_counts_the_nudge_once():
         await _requeue_tick(aid, **off)
     finally:
         llm_client.chat, wc._hold_turn, wc.send_ops.automated_sync = real_chat, real_hold, real_sync
-    k1, k2 = f"wcfi_haggle_nudge:{fid}:1", f"wcfi_haggle_nudge:{fid}:2"
-    assert keys == [(k1, 0), (k2, 0), (k2, 1)], keys
-    assert _texts(fake)[n:] == ["lol no way", "lol no way", "come on show me 😏"], fake.sent[n:]
-    assert (await _st(aid, fid))["haggle_nudges"] == 2
+    assert keys[0] == (f"wcfi_haggle_nudge:{fid}:1", 0) and not any("haggle_nudge" in k for k, _ in keys[1:]), keys
+    assert _texts(fake)[n:] == ["lol no way", CHAT], fake.sent[n:]
+    assert (await _st(aid, fid))["haggle_nudges"] == 1
 
 
 async def case_nudge_turn_runs_the_turn_bookkeeping():

@@ -215,7 +215,12 @@ def _candidate(fan_id: int, messages: list[Msg], photo: bool = False) -> wc._Can
 
 
 def _signal_view(s: wcfi_signals.Signal | None) -> dict[str, Any] | None:
-    return None if s is None else {"fired": [wcfi_signals.PRICE] if s.price_ask else [], "fallback": s.fallback}
+    if s is None:
+        return None
+    on = ((wcfi_signals.PRICE, s.price_ask), (wcfi_signals.BOT, s.bot),
+          (wcfi_signals.CONTENT, s.content))
+    why = [x for x in (s.fallback, s.talk_fallback) if x not in (None, "not_due", "unseen")]
+    return {"fired": [q for q, yes in on if yes], "fallback": why[0] if why else s.fallback}
 
 
 async def _rule_steps(account_id: str) -> dict[str, Any]:
@@ -503,6 +508,8 @@ async def _turn_of(body: TestTurn, fan_id: int) -> dict[str, Any]:
     early_view: dict[str, Any] | None = None
     end: str | None = None
     if rs is None:
+        c.signal = await wcfi_signals.ask_unsaved(aid, c, f, cfg.settings, keys=bool(cfg.rate_keys), now=t.now,
+                                                  paid=bool(body.bought))
         snap0 = wc._snapshot_of(c, f, now=t.now, handoff=False, listed=False, mid_funnel=False, forced=False,
                                 promo_spam=False, content_payer=False, max_fan_messages=cfg.max_fan_messages,
                                 closing_set=wc._closing_set(cfg), settings=cfg.settings, bot_allowed=False,
@@ -556,10 +563,11 @@ async def _turn_of(body: TestTurn, fan_id: int) -> dict[str, Any]:
         put_fan_state(f, wcfi_offers.STATE_KEY, _close_of(open_rs))
         put_fan_state(f, pic_rating.STATE_KEY, {**wcfi_rate.state_of(f), "close_at": t.now.isoformat(),
                                                 **_rate_patch(open_rs)})
-    c.signal = await wcfi_signals.ask_unsaved(aid, c, f, cfg.settings, keys=bool(cfg.rate_keys), now=t.now,
-                                              paid=bool(body.bought))
+    if c.signal is None:
+        c.signal = await wcfi_signals.ask_unsaved(aid, c, f, cfg.settings, keys=bool(cfg.rate_keys), now=t.now,
+                                                  paid=bool(body.bought))
     await wc._prep_offer(c, f, cfg.settings, keys=bool(cfg.rate_keys), paid=body.bought)
-    snap = _rate_snap(body, t, open_rs) if open_rs is not None else None
+    snap = wcfi_rate.held(_rate_snap(body, t, open_rs), c) if open_rs is not None else None
     action = c.rate = wcfi_decide.rate_action(snap) if snap is not None else None
     arm, signal = (None, None) if open_rs is not None else await wcfi_bot.pick(t, welcome_recorded=True)
     bot_skip = None if arm is not None else signal
@@ -628,7 +636,8 @@ async def _turn_of(body: TestTurn, fan_id: int) -> dict[str, Any]:
         if bot is not None and not body.photo and not body.bought and rs is not None \
                 and wcfi_bot._nopic_open(f, cfg.settings):
             turns = wcfi_decide.fan_turns(m.dir for m in body.messages[bot.asked_n:] if not m.unsent)
-            nopic = wcfi_bot.nopic_action(wcfi_bot.nopic_snap(wcfi_bot.state_of(f), turns, False, cfg.settings))
+            nopic = wcfi_bot.nopic_action(wcfi_rate.held(
+                wcfi_bot.nopic_snap(wcfi_bot.state_of(f), turns, False, cfg.settings), c))
             if nopic == "reask":
                 bot = bot.model_copy(update={"asked_n": len(body.messages), "pic_asks": (bot.pic_asks or 1) + 1})
                 return reply(rs, bot, rate, {"step": "rate_pic_reasked", "bucket": None, "desc": None},
@@ -662,7 +671,7 @@ async def _turn_of(body: TestTurn, fan_id: int) -> dict[str, Any]:
         f.turn_counter = int(f.turn_counter or 0) + 1
         bot = BotState(asked_n=len(body.messages))
         bot_view = {"step": "opener", "bucket": None, "desc": None,
-                    "trigger": wcfi_bot.ASKED if wcfi_bot.asks_if_bot(c.messages) else "arm"}
+                    "trigger": wcfi_bot.ASKED if wcfi_bot.bot_ask(c) else "arm"}
         return reply(rs, bot, rate, bot_view, await _react(t, cfg.settings.bot_opener_lines, capped, typo))
     lang = _language.resolve_language(cfg.account_lang, None)
     if gif_state is not None:

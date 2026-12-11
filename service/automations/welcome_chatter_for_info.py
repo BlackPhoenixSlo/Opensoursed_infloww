@@ -177,7 +177,7 @@ class _Candidate:
                  "turn", "close_reason", "close_msg_n", "tease_n", "last_worded_index",
                  "handoff_index", "rate", "turn_photo", "offer", "cap_hit", "nudge_pct", "sent_idx", "turn_ids", "quiet",
                  "reopen_ends", "bot_nopic", "ppv_ctx", "last_id", "last_idx", "reacted", "signal",
-                 "msg_ids")
+                 "msg_ids", "said")
 
     def __init__(self, fan_id: int):
         self.fan_id = fan_id
@@ -204,6 +204,7 @@ class _Candidate:
         self.bot_nopic: str | None = None
         self.messages: list[tuple[str, str]] = []
         self.msg_ids: list[int] = []
+        self.said: dict[int, str] = {}
         self.sent_idx: set[int] = set()
         self.close_reason: wcfi_decide.CloseReason | None = None
         self.close_msg_n: int | None = None
@@ -245,6 +246,8 @@ async def _gather(account_id: str,
         if c is None:
             c = out[fan_id] = _Candidate(int(fan_id))
         text = _history_text(direction, body, image_desc)
+        if direction == "in" and image_desc:
+            c.said[int(message_id)] = _history_text(direction, body, None)
         if direction == "out" and automation_kind in TURN_NEUTRAL_KINDS:
             tag = _REACTION_TAG[automation_kind]
             text = f"{text} {tag}" if text else tag
@@ -1292,7 +1295,7 @@ def _snapshot_of(c: _Candidate, f: Fan | None, *, now: datetime, handoff: bool,
         gather_done = _gather_done(f, asked, settings)
         closing_due = (closing_set or _pending_ppv(f) is not None) and f.gather_close_at is None
         est = wcfi_early.state_of(f)
-        early_n = est.get("asked_n") or wcfi_early.ask_at(wcfi_bot.his_turn(c), c.fan_msg_n)
+        early_n = est.get("asked_n") or wcfi_signals.content_at(c)
         early = wcfi_early.due(c.fan_msg_n, max_fan_messages, settings, est, early_n is not None,
                                closing=closing_due and not gather_done and not wcfi_bot.lane_open(f))
     return wcfi_decide.FanSnapshot(
@@ -1400,8 +1403,12 @@ class _RunConfig(_PayloadKnobs):
     closing_text: str = _CLOSING_PPV_DEFAULT_TEXT
     rate_keys: bool = False
     bot_on: bool = False
-    bot_blocked: bool = False
+    bot_blocked_why: wcfi_bot.BlockWhy | None = None
     all_folders: bool = False
+
+    @property
+    def bot_blocked(self) -> bool:
+        return self.bot_blocked_why is not None
 
 
 async def _load_run_config(account_id: str, payload: dict, knobs: _PayloadKnobs, *,
@@ -1468,7 +1475,7 @@ async def _load_run_config(account_id: str, payload: dict, knobs: _PayloadKnobs,
         settings=settings, rate_on=settings.rate_pic and closing_on and rate_keys, rule_id=rule_id,
         closing_price=_closing_price_of(rule_settings), closing_text=_closing_text_of(rule_settings),
         rate_keys=rate_keys, bot_on=rate_keys and settings.bot_opener_pct > 0,
-        bot_blocked=wcfi_bot.forbids_ai(persona, guardrail), all_folders=all_folders)
+        bot_blocked_why=wcfi_bot.forbids_ai_why(persona, guardrail, keys=rate_keys), all_folders=all_folders)
 
 
 _TurnLoss = Literal["double_text", "operator_replied", "rule_disabled", "paid", "media_withheld"]
@@ -1557,9 +1564,9 @@ def _closing_set(cfg: _RunConfig) -> bool:
 
 async def _prep_offer(c: _Candidate, f, settings, *, keys: bool, paid: bool | None) -> None:
     c.ppv_ctx = wcfi_react.context(f, settings, paid=bool(paid))
-    his, price = wcfi_bot.his_turn(c), wcfi_signals.answer(c).price_ask
-    c.offer = wcfi_rate.offer(f, his, settings, keys=keys, price=price)
-    c.nudge_pct = wcfi_rate.nudge_pct(f, his, settings, keys=keys, price=price)
+    his, sig = wcfi_bot.his_turn(c), wcfi_signals.answer(c)
+    c.offer = wcfi_rate.offer(f, his, settings, keys=keys, sig=sig)
+    c.nudge_pct = wcfi_rate.nudge_pct(f, settings, keys=keys, sig=sig)
 
 
 async def _scene_due(t: _Turn) -> None:
@@ -1567,8 +1574,8 @@ async def _scene_due(t: _Turn) -> None:
         return
     await wcfi_personal_ask.ready(t.cfg.account_id, t.f, t.cfg.settings)
     if t.c.offer is not None:
-        his, price = wcfi_bot.his_turn(t.c), wcfi_signals.answer(t.c).price_ask
-        t.c.offer = wcfi_rate.offer(t.f, his, t.cfg.settings, keys=True, price=price)
+        t.c.offer = wcfi_rate.offer(t.f, wcfi_bot.his_turn(t.c), t.cfg.settings, keys=True,
+                                    sig=wcfi_signals.answer(t.c))
 
 
 def _ppv_parts(ppv: _ClosingPPV | None) -> list[dict]:
@@ -2710,7 +2717,7 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
         his_words = c.turn.admit(fan_id, cfg.turn_handoff_ids)
         await _prep_offer(c, fan, cfg.settings, keys=bool(cfg.rate_keys),
                           paid=True if fan_id in content_payers else None)
-        c.bot_nopic = wcfi_bot.nopic_action(bot_snap := bot_snaps.get(fan_id))
+        c.bot_nopic = wcfi_bot.nopic_action(bot_snap := wcfi_rate.held(bot_snaps.get(fan_id), c))
         v = wcfi_decide.decide(snap := _snapshot_of(
             c, fans.get(fan_id), now=now, handoff=his_words is not None,
             listed=fan_id in cfg.blacklist or fan_id in cfg.skip_list,
@@ -2721,12 +2728,12 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
             max_fan_messages=cfg.max_fan_messages, closing_set=_closing_set(cfg),
             settings=cfg.settings, bot_allowed=wcfi_bot.bot_allowed(cfg), rate_keys=bool(cfg.rate_keys),
             bot_quiet=wcfi_decide.quiet_due(bot_snap),
-            rate=wcfi_rate.snap_for_fan(fans.get(fan_id), rate_reads.get(fan_id), now=now,
-                                   content_payer=fan_id in content_payers, on=rate_set,
-                                   after=cfg.settings.rate_after_exchanges, offer=c.offer,
-                                   nudge_cap=0 if c.nudge_pct is None else cfg.settings.haggle_max_nudges,
-                                   ask_cap=cfg.settings.rate_nopic_asks,
-                                   wait=timedelta(minutes=cfg.settings.rate_nopic_wait_min))))
+            rate=wcfi_rate.held(wcfi_rate.snap_for_fan(
+                fans.get(fan_id), rate_reads.get(fan_id), now=now, content_payer=fan_id in content_payers,
+                on=rate_set, after=cfg.settings.rate_after_exchanges, offer=c.offer,
+                nudge_cap=0 if c.nudge_pct is None else cfg.settings.haggle_max_nudges,
+                ask_cap=cfg.settings.rate_nopic_asks,
+                wait=timedelta(minutes=cfg.settings.rate_nopic_wait_min)), c)))
         if v.handoff_admitted:
             c.last_dir, c.last_body = "in", his_words
             c.handoff_index = c.last_worded_index

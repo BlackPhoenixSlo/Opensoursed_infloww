@@ -4,7 +4,7 @@ import asyncio
 import logging
 import random
 from collections.abc import Collection
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any, NamedTuple
 
@@ -118,13 +118,13 @@ def tease_patch(trigger: str, now: str) -> dict:
     return {"haggle_teased_at": now, "haggle_arm": TEASE_ARM, "haggle_trigger": trigger}
 
 
-def offer(f, messages, settings, *, keys: bool, price: bool = False) -> AskOffer | None:
-    from . import wcfi_bot, wcfi_early
+def offer(f, messages, settings, *, keys: bool, sig) -> AskOffer | None:
+    from . import wcfi_bot, wcfi_signals
     if not keys or f is None or discounts(st := state_of(f)):
         return None
     teased = bool(st.get("haggle_teased_at")) and not st.get("rate_asked_at")
-    haggle = price
-    if wcfi_bot.asks_if_bot(messages) or not (teased or haggle or wcfi_early.asks_content(messages)):
+    haggle = sig.price_ask
+    if not wcfi_signals.money_ok(sig) or not (teased or haggle or sig.content):
         return None
     close = fan_state(f, wcfi_offers.STATE_KEY)
     disc = close_discount(close, settings)
@@ -144,17 +144,23 @@ def offer(f, messages, settings, *, keys: bool, price: bool = False) -> AskOffer
     return AskOffer(disc[1], wcfi_personal_ask.last(lines, f, settings, wcfi_personal_ask.PIC_OFFER, pct), trigger)
 
 
-def nudge_pct(f, messages, settings, *, keys: bool, price: bool = False) -> int | None:
-    from . import wcfi_bot
-    if not keys or f is None or not settings.haggle_nudge_on or wcfi_bot.asks_if_bot(messages):
+def nudge_pct(f, settings, *, keys: bool, sig) -> int | None:
+    from . import wcfi_signals
+    if not keys or f is None or not settings.haggle_nudge_on or not wcfi_signals.money_ok(sig):
         return None
     st = state_of(f)
     if not st.get("rate_asked_at") or discounts(st):
         return None
-    if st.get("ask_trigger") not in ("haggle", "content") and not price:
+    if st.get("ask_trigger") not in ("haggle", "content") and not sig.price_ask:
         return None
     disc = first_discount_of(fan_state(f, wcfi_offers.STATE_KEY), st, settings)
     return None if disc is None else disc[3]
+
+
+def held(snap: wcfi_decide.RateSnap | None, c) -> wcfi_decide.RateSnap | None:
+    from . import wcfi_signals
+    hold = wcfi_signals.held_steps(wcfi_signals.answer(c)) if snap is not None else None
+    return replace(snap, hold=hold) if hold else snap
 
 
 def turn_instruction(c) -> str | None:

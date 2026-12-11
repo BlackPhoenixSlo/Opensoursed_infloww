@@ -2,7 +2,7 @@
 
 
 import { useCallback } from "react";
-import { useQueryClient, type QueryKey } from "@tanstack/react-query";
+import { useQueryClient, type QueryClient, type QueryKey } from "@tanstack/react-query";
 
 import { ifAlert } from "@/components/ui/ifConfirm";
 import { errText } from "@/lib/errText";
@@ -14,6 +14,7 @@ export interface MessageFlagSpec {
   label: string;
   path: (id: string, fanId: FanId) => string;
   invalidates?: (accountId: string, fanId: FanId) => QueryKey;
+  onSuccess?: (qc: QueryClient, accountId: string, fanId: FanId, next: boolean) => void;
 }
 
 export function useToggleMessageFlag(
@@ -22,7 +23,7 @@ export function useToggleMessageFlag(
   spec: MessageFlagSpec,
 ) {
   const qc = useQueryClient();
-  const { field, label, path, invalidates } = spec;
+  const { field, label, path, invalidates, onSuccess } = spec;
 
   const patchLocal = useCallback(
     (messageId: string, value: boolean) => {
@@ -47,6 +48,7 @@ export function useToggleMessageFlag(
         } else {
           await relay.delete(url, { accountId });
         }
+        onSuccess?.(qc, accountId, fanId, next);
         if (invalidates) qc.invalidateQueries({ queryKey: invalidates(accountId, fanId) });
       } catch (err) {
         console.warn(`[${label}] failed — reverting`, err);
@@ -54,7 +56,7 @@ export function useToggleMessageFlag(
         void ifAlert(`Couldn't ${next ? label : `un${label}`}: ${errText(err)}`);
       }
     },
-    [accountId, fanId, field, label, path, invalidates, patchLocal, qc],
+    [accountId, fanId, field, label, path, invalidates, onSuccess, patchLocal, qc],
   );
 
   return { toggle };

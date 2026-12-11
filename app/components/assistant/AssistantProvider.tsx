@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import { usePathname, useRouter } from "next/navigation";
 
 import { useOptionalChatter } from "@/contexts/ChatterContext";
@@ -21,7 +21,8 @@ import {
   sendFocusOf, settledFrom, settledFromError, threadsOf, turnsOf,
   type AskResponse, type AssistantCore, type Focus, type HistoryRow, type ThreadSummary, type Turn,
 } from "./assistantReducer";
-import { AgentBridgeProvider, createAgentBridge } from "./agentBridge";
+import { AgentBridgeProvider, createAgentBridge, type AgentBridge } from "./agentBridge";
+import { AssistantSlotContext, useAssistantSlotValue, type AssistantSlot } from "./assistantSlot";
 import { type DoCallbacks } from "./DoMode";
 import { type DoDraft } from "./doFlows";
 import { exportRunBody } from "./doExport";
@@ -72,13 +73,16 @@ const newThreadId = () => `t${Date.now().toString(36)}${Math.random().toString(3
 const AssistantContext = createContext<AssistantState | null>(null);
 const NO_ACCOUNTS: AccountMeta[] = [];
 
-export function AssistantProvider({ children }: { children: ReactNode }) {
+export function AssistantProvider({
+  children, bridge: externalBridge, slot,
+}: { children?: ReactNode; bridge?: AgentBridge; slot?: AssistantSlot }) {
   const [state, dispatch] = useReducer(assistantReducer, initialAssistantState);
   const { hydrated, open, history, turns, unread, active, held } = state;
   const pathname = usePathname();
   const router = useRouter();
   const [doRun, doDispatch] = useReducer(doRunReducer, initialDoRun);
-  const [bridge] = useState(createAgentBridge);
+  const [ownBridge] = useState(() => externalBridge ?? createAgentBridge());
+  const bridge = externalBridge ?? ownBridge;
   const [capsOf, setCapsOf] = useState<{ key: string; body: { can_do?: unknown; reason?: unknown } | null } | null>(null);
   const doThread = useRef<string | null>(null);
   useEffect(() => { dispatch({ type: "route", onHelpPage: pathname === HELP_PATH }); }, [pathname]);
@@ -317,24 +321,37 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
     doOffer, doRun, enterDo, exitDo, sendDo, doFromQuestion, doCallbacks,
     support, principal, markSupportRead,
   };
+  useLayoutEffect(() => {
+    slot?.publish(value);
+  });
+  useEffect(() => () => slot?.publish(null), [slot]);
+  const inner = externalBridge ? children : <AgentBridgeProvider bridge={bridge}>{children}</AgentBridgeProvider>;
   return (
-    <AssistantContext.Provider value={value}>
-      <AgentBridgeProvider bridge={bridge}>{children}</AgentBridgeProvider>
-      {doRun.phase !== "off" && runnerMod && (
-        <runnerMod.DoRunnerHost
-          run={doRun}
-          dispatch={doDispatch}
-          bridge={bridge}
-          navigate={navigate}
-          employeeId={employeeId}
-        />
-      )}
-    </AssistantContext.Provider>
+    <AssistantSlotContext.Provider value={null}>
+      <AssistantContext.Provider value={value}>
+        {inner}
+        {doRun.phase !== "off" && runnerMod && (
+          <runnerMod.DoRunnerHost
+            run={doRun}
+            dispatch={doDispatch}
+            bridge={bridge}
+            navigate={navigate}
+            employeeId={employeeId}
+          />
+        )}
+      </AssistantContext.Provider>
+    </AssistantSlotContext.Provider>
   );
 }
 
+export function useOptionalAssistant(): AssistantState | null {
+  const direct = useContext(AssistantContext);
+  const slotted = useAssistantSlotValue<AssistantState>();
+  return direct ?? slotted;
+}
+
 export function useAssistant(): AssistantState {
-  const v = useContext(AssistantContext);
+  const v = useOptionalAssistant();
   if (!v) throw new Error("useAssistant needs an <AssistantProvider> above it");
   return v;
 }
@@ -345,4 +362,12 @@ export function AssistantLauncher() {
   const shown = !isPopoutRoute(usePathname() ?? "/");
   const Widget = useLazyModule(assistantWidget, shown)?.AssistantWidget;
   return shown && Widget ? <Widget /> : null;
+}
+
+export function AssistantRuntime({ bridge, slot }: { bridge: AgentBridge; slot: AssistantSlot }) {
+  return (
+    <AssistantProvider bridge={bridge} slot={slot}>
+      <AssistantLauncher />
+    </AssistantProvider>
+  );
 }

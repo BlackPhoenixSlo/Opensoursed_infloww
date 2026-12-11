@@ -121,8 +121,8 @@ def _flags(cfg) -> dict[str, dict[str, Any]]:
         "bot_opener_pct": {"key": "bot_opener_pct", "label": "Bot opener " + (
             f"{s.bot_opener_pct}% of new fans + fans who ask if they're talking to a bot"
             if wcfi_bot.bot_allowed(cfg)
-            else "off (persona or guardrail forbids admitting AI)" if cfg.bot_blocked
-            else "off (no Qwen/Jev key)"), "default": f"{d.bot_opener_pct}%"},
+            else "off (no Qwen/Jev key)" if not cfg.rate_keys
+            else "off (persona or guardrail forbids admitting AI, or Jev had no answer)"), "default": f"{d.bot_opener_pct}%"},
         "bot_opener_lines": {"key": "bot_opener_lines", "label": f"Bot lines {len(s.bot_opener_lines)}",
                              "default": f"{len(d.bot_opener_lines)} lines"},
         "bot_rated_lines": {"key": "bot_rated_lines", "label": f"Rated-fan bot lines {len(s.bot_rated_lines)}"
@@ -247,8 +247,9 @@ def nodes(cfg) -> list[dict[str, Any]]:
                                             "(checked before the extract)", "closing PPV, else stop"],
                                  ["early close", f"he asks for a pic/video from message "
                                                  f"{wcfi_early.window_start(cfg.max_fan_messages, s)} on "
-                                                 "(wcfi_early regex, checked first; also with no TypeSafe key or "
-                                                 "WCFI_JEV_SIGNALS=0)",
+                                                 f"(Jev wants_content on his new messages, p(true) ≥ "
+                                                 f"{ws.THRESHOLDS[ws.CONTENT_BAR]:.2f}, checked first; no TypeSafe "
+                                                 "key, error, timeout or WCFI_JEV_SIGNALS=0: off that turn)",
                                   f"tease {s.early_tease_turns} turn(s), then the closing PPV (reason early_ask)"],
                                  ["gathered", "no question line left after the extract", "closing PPV, then graduate"],
                                  ["max replies", f"we replied {s.max_turns}+ times", "closing PPV, then graduate"]],
@@ -303,14 +304,16 @@ def nodes(cfg) -> list[dict[str, Any]]:
                                ["he asks for a lower price / discount after the PPV (one Jev call reads his words against "
                                 "the PPV and its price, see Price objection; no TypeSafe key, error or "
                                 "WCFI_JEV_SIGNALS=0: off), no rating, "
-                                "no discount yet, before the ask line, no bot question that turn",
+                                "no discount yet, before the ask line, Jev answered no to a bot question that turn "
+                                "(no answer: no offer, no nudge)",
                                 "the haggle offer instead of the ask line (it counts as the ask): his $ figure + "
                                 "\"no 😂\" if under the PPV price, else \"lol no 😂\", then the dick-pic-for-% line "
                                 "(the real % the discount PPV will give; it never costs more than that quote); needs the "
                                 "pic screening keys; he buys before it lands: not sent; the first line lands: counts as "
                                 "the ask"],
                                ["he asks for more content after the PPV (\"send me more\", \"i want it\", \"show me "
-                                "more\"; the early-close regex, no AI call, so also with no TypeSafe key or WCFI_JEV_SIGNALS=0), "
+                                f"more\"; Jev wants_content, p(true) ≥ {ws.THRESHOLDS[ws.CONTENT_BAR]:.2f}; no TypeSafe "
+                                "key, error, timeout or WCFI_JEV_SIGNALS=0: off), "
                                 "same conditions as the haggle offer, no "
                                 "haggle that turn (a haggle wins)",
                                 "the content offer instead of the ask line, same lane: \"u want more? 😈\", then the "
@@ -428,11 +431,15 @@ def nodes(cfg) -> list[dict[str, Any]]:
                                "this subscription", f"{s.bot_opener_pct}% of fans "
                                "(seeded by fan id): the lines below; the rest: the normal reply"],
                               ["any turn where he asks if he's talking to a bot / AI / real person / automation "
-                               "(the bot-question regex, no model call, so also with no TypeSafe key or "
-                               "WCFI_JEV_SIGNALS=0), the lines not sent to him yet, welcome lane still open",
+                               f"(Jev asks_if_ai on his new messages, p(true) ≥ {ws.THRESHOLDS[ws.BOT_BAR]:.2f}; no "
+                               "TypeSafe key, error, timeout or WCFI_JEV_SIGNALS=0: off, normal reply), the lines not "
+                               "sent to him yet, welcome "
+                               "lane still open, Qwen + Jev keys, and Jev answered that the persona and guardrail "
+                               "do not forbid admitting AI",
                                "the lines below, whatever the %; saved with trigger \"asked\""],
-                              ["the persona or guardrail says never reveal being AI / automated, or no Qwen/Jev key",
-                               "normal reply for all (blocked fans logged)"],
+                              ["Jev reads the persona or guardrail as forbidding admitting AI / automation, Jev "
+                               "had no answer (error, bad answer or WCFI_JEV_SIGNALS=0), or no Qwen/Jev key",
+                               "normal reply for all, no bot opener (each blocked fan logged with the reason)"],
                               ["he has a rating already and asks if he's talking to a bot", "the rated-fan lines "
                                "below once (none set: normal reply); saved with trigger \"asked_rated\", lane open "
                                f"{int(wr.TTL.total_seconds() // 3600)} h from his ask"],

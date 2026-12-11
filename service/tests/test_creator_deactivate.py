@@ -263,7 +263,7 @@ async def case_of_client_refuses_every_write_for_a_deactivated_creator() -> None
     on.create_vault_list("x")
     on.delete_post(7)
     assert wire.sent == ["GET /api2/v2/vault/lists", "POST /api2/v2/vault/lists",
-                         "DELETE /api2/v2/posts/7"], wire.sent
+                         "DELETE /api2/v2/posts/:id"], wire.sent
 
     from automations._common import is_media_rejected_error, is_unreachable_fan_error
     e = OFDeactivatedError("refused: POST /api2/v2/messages (Creator deactivated)")
@@ -275,7 +275,7 @@ async def case_carrier_removal_is_the_one_write_let_through() -> None:
     wire = _Wired()
     off = wire.client(OFF)
     of_client.remove_carrier(off, 9001)
-    assert wire.sent == ["DELETE /api2/v2/posts/9001"], wire.sent
+    assert wire.sent == ["DELETE /api2/v2/posts/:id"], wire.sent
     try:
         off.delete_post(9002)
     except OFDeactivatedError:
@@ -300,7 +300,7 @@ async def case_carrier_removal_is_the_one_write_let_through() -> None:
             after = json.loads((root / run_id / "run.json").read_text())
         finally:
             vault_upload.SPOOL_ROOT, vault_upload.LOCK_DIR, vault_upload.STAGE_ROOT = saved
-    assert "DELETE /api2/v2/posts/9003" in wire.sent, wire.sent
+    assert wire.sent.count("DELETE /api2/v2/posts/:id") == 2, wire.sent
     assert res["carriers_deleted"] == 1 and after["items"][0]["carrier_deleted"] is True, (res, after)
 
 
@@ -597,7 +597,7 @@ async def case_deactivate_keeps_proxy_for_carrier_cleanup() -> None:
         assert isinstance(route, proxies.Proxy), route
         wire = _Wired()
         of_client.remove_carrier(wire.client(OFF), 9001)
-        assert wire.sent == ["DELETE /api2/v2/posts/9001"]
+        assert wire.sent == ["DELETE /api2/v2/posts/:id"]
         assert owner.post(f"/admin/accounts/{OFF}/active", json={"active": True}).status_code == 200
         assert proxies.get_for_account(OFF)["label"] == pool
 

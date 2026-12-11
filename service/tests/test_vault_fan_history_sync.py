@@ -404,4 +404,46 @@ def case_history_deduplicates_message_sends_and_payments() -> None:
     assert history["907"]["send_count"] == 2
 
 
+def case_chat_media_cached_passively_ingests_and_skips_sync() -> None:
+    import relay_cache
+
+    c = _login()
+    fan = 518
+    fake = _Gallery([
+        {"list": [_msg(91, [951], price=15, opened=True)], "hasMore": False},
+        {"list": [_msg(92, [952], price=20, opened=False)], "hasMore": False},
+    ])
+    url = f"/api/of/v2/chats/{fan}/media?limit=50&skip_users=all&from_user={ACC}"
+    with _Using(fake):
+        r1 = c.get(url, headers={"X-Account-Id": ACC})
+        r2 = c.get(url, headers={"X-Account-Id": ACC})
+        assert r1.status_code == 200 and r2.status_code == 200 and r1.json() == r2.json()
+        assert len(fake.calls) == 1, fake.calls
+        assert (951, 91) in _rows(fan) and _rows(fan)[(951, 91)][0] is True
+        assert _sync_row(fan)[2:] == (1, True)
+        body = _sync(c, fan).json()
+        assert (body["synced"], body["cached"]) == (False, True) and len(fake.calls) == 1, (body, fake.calls)
+        relay_cache.invalidate_money_feeds(ACC)
+        r3 = c.get(url, headers={"X-Account-Id": ACC})
+        assert r3.status_code == 200 and len(fake.calls) == 2, fake.calls
+
+
+def case_chat_media_multi_page_reuses_cached_first_page_on_sync() -> None:
+    c = _login()
+    fan = 519
+    fake = _Gallery([
+        {"list": [_msg(93, [961], price=10, opened=False)], "hasMore": True, "nextLastId": "93"},
+        {"list": [_msg(94, [962], price=12, opened=True)], "hasMore": False},
+    ])
+    url = f"/api/of/v2/chats/{fan}/media?limit=50&skip_users=all&from_user={ACC}"
+    with _Using(fake):
+        r1 = c.get(url, headers={"X-Account-Id": ACC})
+        assert r1.status_code == 200 and len(fake.calls) == 1
+        assert (961, 93) in _rows(fan) and _sync_row(fan) is None
+        body = _sync(c, fan).json()
+        assert (body["synced"], body["pages"], body["complete"]) == (True, 2, True), body
+        assert len(fake.calls) == 2 and fake.calls[1]["last_id"] == "93", fake.calls
+        assert set(_rows(fan)) == {(961, 93), (962, 94)}
+
+
 _harness.run()

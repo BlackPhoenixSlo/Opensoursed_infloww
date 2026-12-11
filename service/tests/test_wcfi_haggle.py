@@ -14,6 +14,7 @@ from unittest.mock import patch  # noqa: E402
 import llm_client  # noqa: E402
 from automations import pic_rating, wcfi_bot, wcfi_decide, wcfi_offers, wcfi_rate, wcfi_settings, wcfi_signals  # noqa: E402
 from automations import welcome_chatter_for_info as wc  # noqa: E402
+from _wcfi_price_jev import heard, talk  # noqa: E402
 from db.engine import get_session  # noqa: E402
 from db.models import Fan, Message  # noqa: E402
 from test_wcfi_rate import ASK, CHAT, NOPIC, RATING, _entered, _plain, _listed, _say, _st  # noqa: E402
@@ -106,8 +107,12 @@ def _unrated(rate=None, close=CLOSE) -> Fan:
     return f
 
 
+def _said(f, messages, settings, *, keys: bool, price: bool = False):
+    return wcfi_rate.offer(f, messages, settings, keys=keys, sig=heard(messages, price))
+
+
 def _offer(f, messages, settings, *, keys: bool):
-    return wcfi_rate.offer(f, messages, settings, keys=keys, price=jev_says(messages))
+    return _said(f, messages, settings, keys=keys, price=jev_says(messages))
 
 
 def case_offer_lane_rows():
@@ -115,7 +120,7 @@ def case_offer_lane_rows():
     msgs = [("in", "gimme for 3$")]
     lines = list(OFFER)
     assert _offer(_unrated(), msgs, s, keys=True) == wcfi_rate.AskOffer(600, lines, "haggle")
-    assert wcfi_rate.offer(_unrated(), msgs, s, keys=True) is None
+    assert _said(_unrated(), msgs, s, keys=True) is None
     assert _offer(_unrated(), msgs, s, keys=False) is None
     assert _offer(_unrated(), [("in", "gimme for 3$ are you a bot")], s, keys=True) is None
     assert _offer(_unrated(), [("in", "thanks babe")], s, keys=True) is None
@@ -132,21 +137,21 @@ def case_offer_lane_rows():
 def case_content_lane_rows():
     s = S0
     for text in ("send me more", "i want it", "show me more", "send me more pics"):
-        got = wcfi_rate.offer(_unrated(), [("in", text)], s, keys=True)
+        got = _said(_unrated(), [("in", text)], s, keys=True)
         assert got == wcfi_rate.AskOffer(600, CONTENT, "content"), text
-    got = wcfi_rate.offer(_unrated(close={**CLOSE, "price_cents": 500}), [("in", "show me more")], s, keys=True)
+    got = _said(_unrated(close={**CLOSE, "price_cents": 500}), [("in", "show me more")], s, keys=True)
     assert got == wcfi_rate.AskOffer(300, [CONTENT[0], CONTENT[1].replace("60%", "40%")], "content"), got
     assert _offer(_unrated(), [("in", "show me more"), ("in", "gimme for 3$")], s,
                   keys=True) == wcfi_rate.AskOffer(600, OFFER, "haggle")
     msgs = [("in", "send me more")]
-    assert wcfi_rate.offer(_unrated(), [("in", "send me more are you a bot")], s, keys=True) is None
-    assert wcfi_rate.offer(_unrated(), msgs, s, keys=False) is None
-    assert wcfi_rate.offer(_unrated({"discount_at": "a"}), msgs, s, keys=True) is None
-    assert wcfi_rate.offer(_unrated(close=None), msgs, s, keys=True) is None
-    assert wcfi_rate.offer(_unrated(), [("in", "dont send me more pics")], s, keys=True) is None
+    assert _said(_unrated(), [("in", "send me more are you a bot")], s, keys=True) is None
+    assert _said(_unrated(), msgs, s, keys=False) is None
+    assert _said(_unrated({"discount_at": "a"}), msgs, s, keys=True) is None
+    assert _said(_unrated(close=None), msgs, s, keys=True) is None
+    assert _said(_unrated(), [("in", "dont send me more pics")], s, keys=True) is None
     for text in ("I want it to rain tomorrow", "Send me more, your jokes are hilarious", "i can send more"):
-        assert wcfi_rate.offer(_unrated(), [("in", text)], s, keys=True) is None, text
-    got = wcfi_rate.offer(_unrated(), msgs, s, keys=True)
+        assert _said(_unrated(), [("in", text)], s, keys=True) is None, text
+    got = _said(_unrated(), msgs, s, keys=True)
     assert (got.quoted_cents, got.lines, got.trigger) == (600, CONTENT, "content"), got
 
 
@@ -155,7 +160,7 @@ def case_one_detector_for_both_lanes():
     for price in (False, True):
         c.signal = wcfi_signals.Signal(price, {}, None)
         assert wcfi_bot.discount_ask_due(_disc_fan(), c, wcfi_settings.DEFAULTS) is price
-        got = wcfi_rate.offer(_unrated(), [("in", "gimme for 3$")], S0, keys=True,
+        got = _said(_unrated(), [("in", "gimme for 3$")], S0, keys=True,
                               price=wcfi_signals.answer(c).price_ask)
         assert (got is not None) is price, got
 
@@ -233,10 +238,10 @@ async def case_offer_counts_as_the_ask():
 
 
 def _jev(p: float, calls: list):
-    async def ask(st, account_id):
+    async def ask(st, account_id, qs=()):
         calls.append(st)
         probs = dict.fromkeys(wcfi_signals.QUESTIONS[wcfi_signals.PRICE]["criteria"], 0.0)
-        return {wcfi_signals.PRICE: {**probs, "wants_lower": p, "other": round(1 - p, 4)}}
+        return {wcfi_signals.PRICE: {**probs, "wants_lower": p, "other": round(1 - p, 4)}, **talk(st, qs)}
     return ask
 
 
@@ -599,20 +604,20 @@ def case_tease_lane_rows():
     assert got == wcfi_rate.AskOffer(600, [TEASE_FALLBACK], "haggle", "tease", "tease"), got
     got = _offer(_unrated(), [("in", "gimme for 25$")], S100, keys=True)
     assert got.lines == ["lol no 😂 u have to earn a discount"] and got.step == "tease", got
-    got = wcfi_rate.offer(_unrated(), [("in", "send me more")], S100, keys=True)
+    got = _said(_unrated(), [("in", "send me more")], S100, keys=True)
     assert (got.trigger, got.step, got.lines) == ("content", "tease", ["lol no 😂 u have to earn a discount"]), got
     assert _offer(_unrated(), [("in", "gimme for 3$ are you a bot")], S100, keys=True) is None
     assert _offer(_unrated({"discount_at": "a"}), msgs, S100, keys=True) is None
     for text in ("lol ok", "hey", "gimme for 3$", "how do i earn it"):
         for s in (S0, S100):
-            got = wcfi_rate.offer(_teased(), [("in", text)], s, keys=True)
+            got = _said(_teased(), [("in", text)], s, keys=True)
             assert got == wcfi_rate.AskOffer(600, EARNED, "haggle", "tease", "offer"), (text, got)
             assert not got.lines[0].startswith("3$ no") and "no 😂" not in got.lines[0], got
-    assert wcfi_rate.offer(_teased("content"), [("in", "ok")], S100, keys=True).trigger == "content"
-    assert wcfi_rate.offer(_teased(), [("in", "are you a bot")], S100, keys=True) is None
-    assert wcfi_rate.offer(_teased(rate_asked_at="a"), [("in", "ok")], S100, keys=True) is None
-    assert wcfi_rate.offer(_teased(), [("in", "ok")], S100, keys=False) is None
-    got = wcfi_rate.offer(_teased(close={**CLOSE, "price_cents": 500}), [("in", "ok")], S100, keys=True)
+    assert _said(_teased("content"), [("in", "ok")], S100, keys=True).trigger == "content"
+    assert _said(_teased(), [("in", "are you a bot")], S100, keys=True) is None
+    assert _said(_teased(rate_asked_at="a"), [("in", "ok")], S100, keys=True) is None
+    assert _said(_teased(), [("in", "ok")], S100, keys=False) is None
+    got = _said(_teased(close={**CLOSE, "price_cents": 500}), [("in", "ok")], S100, keys=True)
     assert got.quoted_cents == 300 and got.lines[1].endswith("u get 40% off"), got
     assert _offer(_unrated(), msgs, S0, keys=True).arm == "offer"
 
@@ -787,7 +792,7 @@ def case_docs_name_the_offer():
     doc = (Path(__file__).resolve().parents[2] / "docs/prompts/README.md").read_text()
     row = next(line for line in doc.splitlines() if line.startswith("| NEW-183 "))
     assert "HAGGLE_OFFER_LINES" in row and "no price trigger" in row, row
-    assert "CONTENT_OFFER_LINES" in row and "ask_trigger" in row and "asks_content" in row, row
+    assert "CONTENT_OFFER_LINES" in row and "ask_trigger" in row and "wants_content" in row, row
     assert "HAGGLE_TEASE" in row and "HAGGLE_EARNED_LINES" in row and "haggle_tease_pct" in row, row
     assert "u have to earn a discount" in row and "haggle_arm" in row, row
     assert wcfi_settings.HAGGLE_EARNED_LINES == tuple(line.replace("60", "{pct}") for line in EARNED)
