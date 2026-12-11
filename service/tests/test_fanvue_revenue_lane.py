@@ -143,7 +143,7 @@ def _watch(creator: str, during=None):
     frames: list[dict] = []
     real_broadcast = events.broadcast
 
-    async def capture(event):
+    async def capture(event, **_kw):
         frames.append(event)
         return 1
 

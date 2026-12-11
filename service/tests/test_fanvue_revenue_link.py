@@ -104,7 +104,7 @@ def _iso(at: datetime) -> str:
     return at.replace(tzinfo=timezone.utc).isoformat().replace("+00:00", "Z")
 
 
-def _row(source: str, *, gross: int = 999, ago: timedelta = timedelta(minutes=10), **extra) -> dict:
+def _row(source: str, *, gross: int = 999, ago: timedelta = timedelta(minutes=5), **extra) -> dict:
     return {"date": _iso(_utc() - ago), "gross": gross, "net": gross * 8 // 10, "total": gross + 100,
             "currency": "USD", "source": source, "transactionOrderId": f"fv-{uuid.uuid4().hex[:20]}",
             "transactionOrderStatus": "availableForPayout",
@@ -133,7 +133,7 @@ def _captured():
     busts: list[str] = []
     real_broadcast, real_bust = events.broadcast, relay_cache.invalidate_money_feeds
 
-    async def capture(event):
+    async def capture(event, **_kw):
         frames.append(event)
         return 1
 

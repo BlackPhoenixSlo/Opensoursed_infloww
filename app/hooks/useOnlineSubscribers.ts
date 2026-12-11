@@ -192,7 +192,7 @@ function createMembershipStore(qc: QueryClient): OnlineMembershipStore {
   };
 
   return {
-    isOnline: (accountId, fanId) => roster(accountId)?.ids.has(fanId) ?? false,
+    isOnline: (accountId, fanId) => (online.get(accountId) ?? roster(accountId)?.ids)?.has(fanId) ?? false,
     subscribe(accountId, fanId, listener) {
       if (total++ === 0) {
         detach = qc.getQueryCache().subscribe(({ type, query }) => {

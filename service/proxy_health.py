@@ -2,16 +2,19 @@ from __future__ import annotations
 
 import asyncio
 import collections
+import itertools
 import logging
 import math
 import os
 import random
 import threading
 import time
-from typing import Any, Callable
+from typing import Any, Callable, NamedTuple
 
 import account_health
 import proxies
+import proxy_failover
+import proxy_group
 import proxy_health_decide as ph
 import proxy_holds
 import proxy_probe
@@ -44,7 +47,8 @@ _tele: dict[str, dict[str, Any]] = {}
 _recent_stalls: collections.deque[tuple[float, str]] = collections.deque()
 BURST_CHECK_EVERY_S = 5.0
 # Claimed before the watcher thread starts, released in the lock section of its last step: one watcher per label.
-_watchers: set[str] = set()
+_watchers: dict[str, int] = {}
+_gens = itertools.count(1)
 
 
 def _spawn_thread(fn: Callable[[], None], name: str) -> None:
@@ -209,6 +213,12 @@ def attempt_end(label: str | None, refused: bool | None, stalled: bool = False, 
 
 
 def _sample(label: str, refused: bool, stalled: bool = False, account: str | None = None) -> None:
+    if (mk := _tally(label, refused, stalled, account)) is not None:
+        _step(label, mk)
+
+
+def _tally(label: str, refused: bool, stalled: bool = False,
+           account: str | None = None) -> Callable[[], ph.Event] | None:
     due = ph.stall_due(_state.get(label), _now())
     with _tele_lock:
         e, now = _tele_entry(label), _now()
@@ -247,9 +257,10 @@ def _sample(label: str, refused: bool, stalled: bool = False, account: str | Non
             trip, bursts = True, len(free)
     stall_n = sw.stalled if sw is not None and not bursts else (w.stalled or bursts)
     if refused and ph.flap_trips(w, flap_bad_pct()):
-        _step(label, lambda: ph.FlapBad(_now(), label in _watchers, w.pct, w.calls))
-    elif trip and (stalled or herd < ph.STALL_HERD):
-        _step(label, lambda: ph.FlapBad(_now(), label in _watchers, w.pct, w.calls, stall_n, herd, bursts))
+        return lambda: ph.FlapBad(_now(), label in _watchers, w.pct, w.calls)
+    if trip and (stalled or herd < ph.STALL_HERD):
+        return lambda: ph.FlapBad(_now(), label in _watchers, w.pct, w.calls, stall_n, herd, bursts)
+    return None
 
 
 def _burst(e: dict[str, Any], label: str, now: float, account: str | None, in_herd: bool) -> None:
@@ -287,7 +298,7 @@ def _since_herd(e: dict[str, Any], w: ph.WindowStats) -> ph.WindowStats:
 def _bound(label: str) -> list[str]:
     p = proxies.get_by_label(label)
     off = account_health.write_gate_snapshot()
-    return [x for x in proxies._ids_on(p) if x not in off] if p else []
+    return [x for x in proxies.ids_on(p) if x not in off] if p else []
 
 
 def refusals(label: str) -> dict[str, Any]:
@@ -320,39 +331,91 @@ def confirm_gap_s() -> float:
     return CONFIRM_GAP_S * recheck_s() / RECHECK_S
 
 
+def _quiet(st: ph.State) -> bool:
+    return st is None or (st["errors"] == 0 and not st["down"])
+
+
 def record(label: str | None, ok: bool, error: str | None = None) -> None:
-    if not label:
-        return
-    st = _state.get(label)
-    if ok and (st is None or (st["errors"] == 0 and not st["down"])):
-        return
-    _step(label, lambda: ph.CallOk(_now(), still_flapping(label)) if ok else ph.CallErr(_now(), error, label in _watchers))
+    if label and not (ok and _quiet(_state.get(label))):
+        _step(label, lambda: _call_event(label, ok, error))
 
 
-def _step(label: str, event: Callable[[], ph.Event]) -> ph.Next:
+def _call_event(label: str, ok: bool, error: str | None) -> ph.Event | None:
+    if ok and _quiet(_state.get(label)):
+        return None
+    return ph.CallOk(_now(), still_flapping(label)) if ok else ph.CallErr(_now(), error, label in _watchers)
+
+
+def _decide(label: str, ev: ph.Event | None) -> tuple[list[ph.Effect], ph.Next]:
+    if ev is None:
+        return [], None
+    st, effects, nxt = ph.decide(_state.get(label), ev)
+    if st is None:
+        _state.pop(label, None)
+    else:
+        _state[label] = st
+    for e in effects:
+        if isinstance(e, ph.Watch):
+            _watchers[label] = next(_gens)
+        elif isinstance(e, ph.Unwatch):
+            _watchers.pop(label, None)
+    return [_Spawn(_watchers[label]) if isinstance(e, ph.Watch) else e for e in effects], nxt
+
+
+class _Spawn(NamedTuple):
+    gen: int
+
+
+def _step(label: str, event: Callable[[], ph.Event | None], gen: int | None = None) -> ph.Next:
     with _lock:
-        st, effects, nxt = ph.decide(_state.get(label), event())
-        if st is None:
-            _state.pop(label, None)
+        if gen is not None and _watchers.get(label) != gen:
+            return None
+        effects, nxt = _decide(label, event())
+    return _run(label, effects, nxt)
+
+
+def _step_if_listed(sent: dict[str, Any], event: Callable[[dict[str, Any]], ph.Event | None] = lambda _cur: None,
+                    probe: dict[str, Any] | None = None, trace: dict[str, Any] | None = None,
+                    since: float | None = None, sample: bool | None = None,
+                    gen: int | None = None) -> tuple[bool, ph.Next]:
+    label, pre = sent["label"], ([], None)
+    with _lock:
+        cur = proxies.get_by_label(label)
+        if gen is not None and _watchers.get(label) != gen:
+            return False, None
+        if cur is None:
+            effects, nxt = _decide(label, ph.Gone())
+        elif not proxies.same_endpoint(cur, sent) or (since is not None and _changed_since(label, since)):
+            if gen is not None:
+                _watchers.pop(label, None)
+            return False, None
         else:
-            _state[label] = st
-        rest = []
-        for e in effects:
-            if isinstance(e, ph.Watch):
-                _watchers.add(label)
-            elif isinstance(e, ph.Unwatch):
-                _watchers.discard(label)
-            else:
-                rest.append(e)
-    if ph.Watch() in effects:
-        _spawn(lambda: _watch(label), f"proxy-watch-{label}")
-    for e in rest:
+            if probe is not None:
+                _store_probe(label, probe)
+            if trace and trace.get("ok"):
+                _store_trace(label, trace)
+            if sample is not None and (mk := _tally(label, sample)) is not None:
+                pre = _decide(label, mk())
+            effects, nxt = _decide(label, event(cur))
+    if cur is None:
+        _drop_tele(label)
+    _run(label, *pre, sent)
+    return cur is not None, _run(label, effects, nxt, sent)
+
+
+def _run(label: str, effects: list[ph.Effect], nxt: ph.Next, sent: dict[str, Any] | None = None) -> ph.Next:
+    for e in effects:
+        if isinstance(e, _Spawn):
+            _spawn(lambda g=e.gen: _watch(label, g), f"proxy-watch-{label}")
+    for e in effects:
+        if isinstance(e, (_Spawn, ph.Unwatch)):
+            continue
         if isinstance(e, ph.Log):
             log.log(e.level, e.msg, label, *e.args)
         elif isinstance(e, ph.Announce):
             _announce(label, e.down)
         elif isinstance(e, ph.Failover):
-            _failover(label)
+            _failover(label, sent)
         else:
             raise TypeError(f"unknown proxy health effect {e!r}")
     return nxt
@@ -380,23 +443,25 @@ def fresh_ttfb(p: dict[str, Any]) -> float | None:
     return ttfb if ttfb is not None else _fresh_ms(small, small_at)
 
 
-def note_speed(label: str, result: dict[str, Any]) -> None:
+def note_speed(p: dict[str, Any], result: dict[str, Any]) -> None:
     ms = result.get("small_ms")
     if result.get("error") or not isinstance(ms, (int, float)):
         return
     with _lock:
-        st = _state.setdefault(label, ph.blank())
-        st["small_ms"], st["small_at"] = ms, _now()
+        if proxies.same_endpoint(proxies.get_by_label(p["label"]), p):
+            st = _state.setdefault(p["label"], ph.blank())
+            st["small_ms"], st["small_at"] = ms, _now()
 
 
 def verify_pick(p: dict[str, Any], timeout_s: int = 15, region: bool = True) -> bool:
     label = p.get("label") or ""
     result = proxy_probe.probe_of(p, timeout_s=timeout_s)
+    ok = bool(result.get("ok"))
     if label:
-        record_probe(label, result)
-        if region and result.get("ok") and last_geo(p) is None:
-            note_trace(label, proxy_probe.probe(p, timeout_s=timeout_s))
-    return bool(result.get("ok"))
+        _keep_probe(p, result, lambda _cur: _call_event(label, ok, result.get("error")))
+        if region and ok and last_geo(p) is None:
+            _step_if_listed(p, trace=proxy_probe.probe(p, timeout_s=timeout_s))
+    return ok
 
 
 def failover_due(label: str) -> bool:
@@ -456,85 +521,99 @@ def assign_pool(account_id: str, rng: random.Random | None = None) -> tuple[dict
     return target, kept
 
 
-def record_probe(label: str, result: dict[str, Any]) -> None:
-    _keep_probe(label, result)
-    record(label, bool(result.get("ok")), result.get("error"))
+def _store_trace(label: str, result: dict[str, Any]) -> None:
+    _state.setdefault(label, ph.blank())["trace"] = {k: result.get(k) for k in ("ip", "geo", "colo")}
 
 
-def note_trace(label: str, result: dict[str, Any]) -> None:
-    if not result.get("ok"):
-        return
-    with _lock:
-        st = _state.setdefault(label, ph.blank())
-        st["trace"] = {k: result.get(k) for k in ("ip", "geo", "colo")}
+def _store_probe(label: str, result: dict[str, Any]) -> None:
+    st = _state.setdefault(label, ph.blank())
+    st["probe"] = {k: result.get(k) for k in ("ok", "ttfb_ms", "error")}
+    st["probed_at"] = _now()
 
 
-def _keep_probe(label: str, result: dict[str, Any], sample: bool = True) -> None:
-    with _lock:
-        st = _state.setdefault(label, ph.blank())
-        st["probe"] = {k: result.get(k) for k in ("ok", "ttfb_ms", "error")}
-        st["probed_at"] = _now()
-    if sample and (result.get("ok") or result.get("refused")):
-        _sample(label, not result.get("ok"))
+def note_probe(p: dict[str, Any], result: dict[str, Any], trace: dict[str, Any] | None = None) -> bool:
+    return _step_if_listed(p, probe=result, trace=trace)[0]
 
 
-def _probe(label: str) -> bool | None:
+def _keep_probe(p: dict[str, Any], result: dict[str, Any],
+                event: Callable[[dict[str, Any]], ph.Event | None] = lambda _cur: None,
+                gen: int | None = None) -> ph.Next:
+    counted = result.get("ok") or result.get("refused")
+    return _step_if_listed(p, event, probe=result, sample=not result.get("ok") if counted else None, gen=gen)[1]
+
+
+def _probed_step(label: str, event: Callable[[bool], ph.Event], gen: int | None = None) -> ph.Next:
     p = proxies.get_by_label(label)
     if p is None:
-        _step(label, ph.Gone)
-        with _tele_lock:
-            if (_tele.get(label) or {}).get("inflight", 0) <= 0:
-                _tele.pop(label, None)
+        forget(label)
         return None
     result = proxy_probe.probe_of(p)
-    _keep_probe(label, result)
-    return bool(result.get("ok"))
+    return _keep_probe(p, result, lambda _cur: event(bool(result.get("ok"))), gen)
 
 
-def _watch(label: str) -> None:
+def _watch(label: str, gen: int | None = None) -> None:
     try:
-        _watch_inner(label)
+        _watch_inner(label, gen)
     except Exception:
         log.warning("proxy watcher for %s failed", label, exc_info=True)
         with _lock:
-            _watchers.discard(label)
+            if gen is None or _watchers.get(label) == gen:
+                _watchers.pop(label, None)
 
 
-def _confirm_due(label: str) -> ph.Next:
-    return _step(label, lambda: ph.ConfirmDue(_now(), confirm_gap_s()))
+def _confirm_due(label: str, gen: int | None = None) -> ph.Next:
+    return _step(label, lambda: ph.ConfirmDue(_now(), confirm_gap_s()), gen)
 
 
-def _watch_inner(label: str) -> None:
-    nxt = _confirm_due(label)
+def _arm_recheck(label: str, gen: int | None = None) -> ph.Next:
+    return _step(label, lambda: ph.RecheckWait(_now(), recheck_s()), gen)
+
+
+def _watch_inner(label: str, gen: int | None = None) -> None:
+    nxt = _confirm_due(label, gen)
     while nxt is not None:
         if isinstance(nxt, ph.Wait):
             _sleep(nxt.s)
-            nxt = _confirm_due(label) if nxt.then is ph.ConfirmDue else _step(label, ph.RecheckDue)
+            nxt = _confirm_due(label, gen) if nxt.then is ph.ConfirmDue else _step(label, ph.RecheckDue, gen)
         elif isinstance(nxt, ph.Confirm):
-            streak, ok = nxt.streak, _probe(label)
-            nxt = None if ok is None else _step(label, lambda: ph.ConfirmResult(_now(), ok, streak))
+            streak = nxt.streak
+            nxt = _probed_step(label, lambda ok: ph.ConfirmResult(_now(), ok, streak), gen)
         elif isinstance(nxt, ph.Recheck):
-            ok = _probe(label)
-            nxt = None if ok is None else _step(label, lambda: ph.RecheckResult(_now(), ok, *_held(label)))
+            nxt = _probed_step(label, lambda ok: ph.RecheckResult(_now(), ok, *_held(label)), gen)
         elif isinstance(nxt, ph.ArmRecheck):
-            nxt = _arm_recheck(label)
+            nxt = _arm_recheck(label, gen)
         else:
             raise TypeError(f"unknown proxy watcher step {nxt!r}")
 
 
-def _arm_recheck(label: str) -> ph.Next:
-    return _step(label, lambda: ph.RecheckWait(_now(), recheck_s()))
+class _Policy(NamedTuple):
+    ready: Callable[[str], bool]
+    never: Callable[[], frozenset[str]]
 
 
-def _failover(label: str) -> list[str]:
+def _custom_ready(label: str) -> bool:
+    with _lock:
+        return ph.custom_failover_ready(_state.get(label))
+
+
+def _policy(p: dict[str, Any] | None) -> _Policy:
+    if p is None or proxies.is_pool(p):
+        return _Policy(lambda _label: True, frozenset)
+    return _Policy(_custom_ready, proxy_holds.foreign_labels)
+
+
+FAILOVER_DEADLINE_S = 120.0
+
+
+def _failover(label: str, sent: dict[str, Any] | None = None) -> list[str]:
     reasons = bad_reasons()
     p = proxies.get_by_label(label)
-    custom = p is not None and not proxies.is_pool(p)
-    if custom and reasons.get(label) != "down":
+    policy = _policy(p)
+    if not policy.ready(label):
         return []
     held = held_ids(dead=reasons.get(label) == "down", refusing=_refusing(label))
     deactivated = account_health.write_gate_snapshot()
-    stay = [aid for aid in (proxies._ids_on(p) if p else []) if aid in held and aid not in deactivated]
+    stay = [aid for aid in (proxies.ids_on(p) if p else []) if aid in held and aid not in deactivated]
     with _tele_lock:
         if e := _tele.get(label):
             e["bursts"].clear()
@@ -542,39 +621,49 @@ def _failover(label: str) -> list[str]:
         log.warning("proxy %s: %d Creator(s) stay, moved too recently: %s", label, len(stay), stay)
     unusable, excluded = unusable_labels(reasons), excluded_labels()
     failed: set[str] = set()
+    deadline = _monotonic() + FAILOVER_DEADLINE_S
 
     def verify(p: dict[str, Any], **kw: Any) -> bool:
+        if _monotonic() >= deadline:
+            return False
         ok = verify_pick(p, **kw)
         if not ok:
             failed.add(p.get("label") or "")
         return ok
 
     def hold() -> bool:
-        return (custom and bad_reasons().get(label) != "down") or _failover_held(label)
+        return not policy.ready(label) or _failover_held(label)
 
     def attempt(bad: set[str], avoid: frozenset[str]) -> dict[str, str] | None:
-        return proxies.failover_pool(label, bad=bad, geo=last_geo, verify=verify, deactivated=deactivated,
-                                     braked=held, avoid=avoid, hold=hold, speed=fresh_ttfb)
+        return proxy_failover.failover_pool(label, bad=bad, geo=last_geo, verify=verify, deactivated=deactivated,
+                                            braked=held, avoid=avoid, hold=hold, speed=fresh_ttfb, sent=sent)
     moved = attempt(unusable | excluded, avoid_labels())
-    foreign = proxy_holds.foreign_labels() if custom else frozenset()
-    if moved == {} and excluded - foreign - (unusable := unusable_labels(bad_reasons())):
+    never = policy.never()
+    own = {q.get("label") for q in proxy_group.failover_group(proxies.load(), p)} if p else set()
+    if moved == {} and (excluded & own) - never - (unusable := unusable_labels(bad_reasons())):
         log.warning("proxy %s: no target outside excluded labels, retrying with them avoided", label)
-        moved = attempt(unusable | failed | foreign, avoid_labels() | excluded)
+        moved = attempt(unusable | failed | never, avoid_labels() | excluded)
     if moved is None:
         return []
     ids = list(moved)
     note_moves([aid for aid in ids if aid not in deactivated])
-    _step(label, lambda: ph.FailedOver(_now(), tuple(moved.items())))
+    if p:
+        _step_if_listed(p, lambda _cur: ph.FailedOver(_now(), tuple(moved.items())))
     _publish_switched(ids)
     return ids
 
 
-def forget(label: str) -> None:
-    with _lock:
-        _state.pop(label, None)
+def _drop_tele(label: str) -> None:
     with _tele_lock:
         if (_tele.get(label) or {}).get("inflight", 0) <= 0:
             _tele.pop(label, None)
+
+
+def forget(label: str) -> None:
+    import proxy_quality
+    _step(label, ph.Gone)
+    _drop_tele(label)
+    proxy_quality.forget(label)
 
 
 def snapshot(label: str) -> dict[str, Any]:
@@ -619,7 +708,7 @@ def _announce(label: str, down: bool) -> None:
     except Exception:
         log.warning("proxy health announce failed for %s", label, exc_info=True)
         return
-    _publish_switched(proxies._ids_on(p) if p else [], down=down)
+    _publish_switched(proxies.ids_on(p) if p else [], down=down)
 
 
 def _publish_switched(account_ids: list[str], **fields: Any) -> None:
@@ -633,7 +722,7 @@ def _publish_switched(account_ids: list[str], **fields: Any) -> None:
 
 def probe_targets() -> list[dict[str, Any]]:
     return [p for p in proxies.list_proxies()
-            if p.get("label") and (not proxies.is_pool(p) or proxies._ids_on(p))]
+            if p.get("label") and (not proxies.is_pool(p) or proxies.ids_on(p))]
 
 
 PROBE_TIMEOUT_S = 15
@@ -644,25 +733,26 @@ PROBE_WORKERS = 4
 def _background_probe(p: dict[str, Any], deadline: float) -> dict[str, Any]:
     if deadline - time.monotonic() < PROBE_TIMEOUT_S:
         return {"error": "cap"}
+    started = _now()
     res = proxy_probe.probe_of(p, timeout_s=PROBE_TIMEOUT_S)
     if res.get("ok") and last_geo(p) is None and deadline - time.monotonic() >= PROBE_TIMEOUT_S:
         res = {**res, "trace": proxy_probe.probe(p, timeout_s=PROBE_TIMEOUT_S)}
-    return res
+    return {**res, "started": started}
+
+
+def _changed_since(label: str, t: float) -> bool:
+    st = _state.get(label) or {}
+    return max(st.get(k) or float("-inf") for k in ("bad_since", "recovered_at", "probed_at", "last_error_at")) > t
 
 
 def _record_background(sent: dict[str, Any], res: dict[str, Any]) -> bool:
     label = sent["label"]
-    cur = proxies.get_by_label(label)
-    if cur is None or proxies.proxy_url(cur) != proxies.proxy_url(sent):
-        return False
-    _keep_probe(label, res, sample=False)
-    if res.get("trace"):
-        note_trace(label, res["trace"])
-    if res.get("ok") or proxies._ids_on(cur):
-        record(label, bool(res.get("ok")), res.get("error"))
-    else:
-        _step(label, lambda: ph.IdleErr(_now(), res.get("error")))
-    return True
+
+    def event(cur: dict[str, Any]) -> ph.Event | None:
+        if res.get("ok") or proxies.ids_on(cur):
+            return _call_event(label, bool(res.get("ok")), res.get("error"))
+        return ph.IdleErr(_now(), res.get("error"))
+    return _step_if_listed(sent, event, probe=res, trace=res.get("trace"), since=res["started"])[0]
 
 
 def probe_all() -> int:
@@ -692,8 +782,9 @@ def rebalance_tiers() -> tuple[int, ...]:
 
 
 def _failed_over_since(t: float) -> bool:
+    pool = {p.get("label") for p in proxies.pool_entries()}
     with _lock:
-        return any((st.get("failed_over_at") or 0) >= t for st in _state.values())
+        return any((st.get("failed_over_at") or 0) >= t for label, st in _state.items() if label in pool)
 
 
 def rebalance(since: float) -> tuple[str, str, str] | None:

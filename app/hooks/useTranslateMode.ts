@@ -2,7 +2,7 @@
 
 
 import { usePrincipalId } from "@/hooks/useEmployeeKey";
-import { useTranslationAllowed } from "@/lib/appliedSettings";
+import { useTranslationGate } from "@/lib/appliedSettings";
 import { LANGUAGES } from "@/lib/fanLanguage";
 import { createStoredFlag, createStoredValue } from "@/lib/storageSync";
 
@@ -50,11 +50,11 @@ export function useHideOriginal() {
 export function useEffectiveTranslateMode(accountId: string | null): {
   on: boolean;
   allowed: boolean;
+  manual: boolean;
   locked: boolean;
   setStored: (next: boolean) => void;
 } {
   const [stored, setStored] = useTranslateMode();
-  const gate = useTranslationAllowed(accountId);
-  const allowed = gate === true;
-  return { on: stored && allowed, allowed, locked: !allowed, setStored };
+  const { auto: allowed, manual } = useTranslationGate(accountId);
+  return { on: stored && allowed, allowed, manual, locked: !allowed, setStored };
 }

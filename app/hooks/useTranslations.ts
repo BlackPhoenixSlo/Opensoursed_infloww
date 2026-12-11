@@ -73,14 +73,14 @@ function trimUnshown(scope: Scope) {
 
 registerIdentityReset(() => scopes.clear());
 
-function scopeKey(accountId: string | null, hint: string | null, fanId: FanId | null, target: string) {
-  return hint ? JSON.stringify([target, hint]) : JSON.stringify([target, accountId, fanId == null ? null : String(fanId)]);
+function scopeKey(accountId: string | null, hint: string | null, fanId: FanId | null, target: string, manual: boolean) {
+  return JSON.stringify([target, accountId, manual, hint, hint || fanId == null ? null : String(fanId)]);
 }
 
 export function retryTranslation(
-  text: string, accountId: string | null, hint: string | null, fanId: FanId | null, target: string,
+  text: string, accountId: string | null, hint: string | null, fanId: FanId | null, target: string, manual = false,
 ) {
-  const scope = scopes.get(scopeKey(accountId, hint, fanId, target));
+  const scope = scopes.get(scopeKey(accountId, hint, fanId, target, manual));
   if (!scope || scope.cache.get(text) !== null) return;
   scope.cache.delete(text);
   scope.failedAt.delete(text);
@@ -104,7 +104,7 @@ export function useTranslations(
   target: string,
   manual = false,
 ): Map<string, BubbleTranslation | null> {
-  const scope = scopeFor(scopeKey(accountId, hint, fanId, target));
+  const scope = scopeFor(scopeKey(accountId, hint, fanId, target, manual));
   const { cache, failedAt, inFlight } = scope;
   const version = useSyncExternalStore(enabled ? scope.subscribe : subscribeDisabled, scope.snapshot, scope.snapshot);
 

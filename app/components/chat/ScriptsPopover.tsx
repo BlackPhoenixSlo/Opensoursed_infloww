@@ -7,7 +7,6 @@ import { Image as ImageIcon, Info, LayoutGrid, List, Search, Video, Workflow, ty
 
 import { MediaStrip } from "@/components/settings/MediaStrip";
 import { EntryList, ScriptCard, ShowMore, StepBadge, StepConnector } from "@/components/growth/ScriptsParts";
-import { useGrantedPages } from "@/components/shell/useGrantedPages";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { IfButton, IfNativeSelect } from "@/components/ui/ifControls";
 import { IfModal } from "@/components/ui/ifModal";
@@ -15,7 +14,6 @@ import { useRenderCap } from "@/hooks/useRenderCap";
 import { useAppliedSettings } from "@/lib/appliedSettings";
 import { SCRIPT_SOURCE } from "@/lib/chatSlots";
 import { isImeComposing } from "@/lib/ime";
-import { deniedPage } from "@/lib/navData";
 import type { SavedReplySequenceMeta } from "@/lib/relay";
 import { cn } from "@/lib/utils";
 import {
@@ -368,8 +366,10 @@ export function ManageScripts({ items, metas, phone, accountId, loading, error, 
     [items, metas, state],
   );
   const { cap, hasMore, more, sentinel } = useRenderCap(rows.length, `${state.tab}|${entry}|${state.q}`);
-  const resolved = useAppliedSettings().data != null;
-  const granted = deniedPage(SCRIPTS_PAGE, useGrantedPages()) === null;
+  const applied = useAppliedSettings().data;
+  const resolved = applied != null;
+  const pages = applied?.permissions?.pages;
+  const granted = !pages || pages.includes(SCRIPTS_PAGE);
   return (
     <IfModal
       title={(

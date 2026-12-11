@@ -31,7 +31,7 @@ import { useOutsideClose } from "@/components/ui/Menu";
 import { useAccounts } from "@/hooks/useAccounts";
 import { useRosterCounts, type RosterCount } from "@/hooks/useRosterCounts";
 import { rosterUnreadText } from "@/lib/format";
-import { isFanvuePath } from "@/lib/navData";
+import { isFanvuePath } from "@/lib/popoutRoute";
 import {
   DEFAULT_PLATFORM, AllPlatformsContext, PLATFORMS, PLATFORM_NAME, accountPlatform, isPlatform, platformRow, setPlatform, usePlatform,
   type Platform,

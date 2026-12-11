@@ -16,7 +16,7 @@ import { useMenuDismiss } from "./useMenuDismiss";
 const G = MP.ours.HeaderTranslate;
 
 export function HeaderTranslate({ accountId, paneAligned = false }: { accountId: string | null; paneAligned?: boolean }) {
-  const { on, locked, setStored } = useEffectiveTranslateMode(accountId);
+  const { on, locked, manual, setStored } = useEffectiveTranslateMode(accountId);
   const [target, setTarget] = useTranslateTarget();
   const [hideOriginal, setHideOriginal] = useHideOriginal();
   const [open, setOpen] = useState(false);
@@ -33,7 +33,7 @@ export function HeaderTranslate({ accountId, paneAligned = false }: { accountId:
         disabled={locked}
         aria-pressed={on}
         aria-label="Translate messages"
-        title={locked ? "Auto-translate is off for this Creator: hover a message to translate it" : on
+        title={locked ? (manual ? "Auto-translate is off for this Creator" : "Translation is off for this Creator") : on
           ? `Translating fan messages into ${languageName(target)}: click to turn off`
           : `Translate fan messages into ${languageName(target)}`}
         className={cn(

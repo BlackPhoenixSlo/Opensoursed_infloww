@@ -81,6 +81,7 @@ export default function ProxiesTable() {
       relay.post<TestResult>(
         `/admin/proxies/${encodeURIComponent(proxy.label)}/test`, undefined, proxyTarget(undefined, proxy.cell),
       ),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["proxies"] }),
   });
 
   const createM = useMutation({
@@ -382,15 +383,24 @@ export function proxyStatus(proxy: ProxyMeta, test?: TestResult): { on: boolean;
   const refusing = r && r.pct > 0 ? ` · ${rate}` : "";
   if (h && (h.state === "bad" || h.state === "rechecking")) {
     const since = h.bad_since ? ` since ${new Date(h.bad_since * 1000).toLocaleTimeString()}` : "";
-    const next = h.state === "rechecking" ? "rechecking now" : h.next_recheck_at
-      ? `recheck at ${new Date(h.next_recheck_at * 1000).toLocaleTimeString()}` : "rechecking";
+    const next = h.state === "rechecking" ? " — rechecking now" : h.next_recheck_at
+      ? ` — recheck at ${new Date(h.next_recheck_at * 1000).toLocaleTimeString()}` : "";
     if (h.bad_reason === "flapping") {
-      return { on: false, detail: r && r.pct > 0 ? `${rate}${since} — ${next}` : `was refusing — ${next}` };
+      return { on: false, detail: r && r.pct > 0 ? `${rate}${since}${next}` : `was refusing${next}` };
     }
-    return { on: false, detail: `unreachable${since} (${h.errors} refused) — ${next}${refusing}` };
+    return { on: false, detail: `unreachable${since} (${h.errors} refused)${next}${refusing}` };
   }
   return proxy.verified_ip ? { on: true, detail: proxy.verified_ip + refusing }
     : { on: false, detail: "unverified — run Test" + refusing };
+}
+
+const SPEED_FRESH_S = 6 * 3600;
+
+export function speedMs(proxy: ProxyMeta, nowS = Date.now() / 1000): number | null {
+  if (proxy.ttfb_ms !== undefined) return proxy.ttfb_ms;
+  const h = proxy.health;
+  const fresh = h?.probed_at != null && nowS - h.probed_at <= SPEED_FRESH_S;
+  return fresh && h?.probe?.ok ? h.probe.ttfb_ms ?? null : null;
 }
 
 export function failoverText(h?: ProxyHealth): string {
@@ -442,7 +452,7 @@ function ProxyRow({
     <tr className={PROXY_TABLE.row}>
       <td className="p-4">
         {proxy.label}
-        {proxy.user_id === null && (
+        {proxy.user_id == null && (
           <span className="ml-2 px-1.5 py-0.5 rounded-full text-[11px] border border-border bg-bg-elev-1">Shared</span>
         )}
       </td>
@@ -503,8 +513,8 @@ function ProxyRow({
           )}
         </div>
       </td>
-      <td className="p-4 whitespace-nowrap">{msText(proxy.health?.probe?.ttfb_ms)}</td>
-      <td className="p-4">{proxy.quality ?? "ok"}</td>
+      <td className="p-4 whitespace-nowrap">{msText(testResult?.ok ? testResult.ttfb_ms : speedMs(proxy))}</td>
+      <td className="p-4">{proxy.quality ?? "—"}</td>
       <td className="p-4">
         <div className="flex flex-col max-w-xs">
           <span className={status.on ? "text-accent" : "text-err"}>{status.on ? STATUS_ON : STATUS_OFF}</span>

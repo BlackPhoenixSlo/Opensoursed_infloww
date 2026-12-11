@@ -14,13 +14,14 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, select, tuple_
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
+import accounts as account_registry
 from auth import assert_account_owned, get_request_user
 from chatters import get_request_chatter
 from db.engine import get_session
 from db.models import TranslationCache
 from employees import agency_contexts
 from english_text import is_english, words
-from settings_api import translation_denial
+from settings_api import CREATOR_TRANSLATION_OFF, org_translation_denial
 
 log = logging.getLogger("uvicorn.error")
 
@@ -240,17 +241,23 @@ class TranslateBody(BaseModel):
     manual: bool = False
 
 
-async def require_translation_allowed(request: Request) -> None:
+async def _manual_click(request: Request) -> bool:
     try:
-        manual = (await request.json()).get("manual") is True
-    except (ValueError, AttributeError):
-        manual = False
+        body = TranslateBody.model_validate(await request.json())
+    except ValueError:
+        return False
+    return body.manual and len(body.texts) <= 1
+
+
+async def require_translation_allowed(request: Request) -> None:
     account_id = request.headers.get("x-account-id") or None
     assert_account_owned(account_id)
     signed_in = get_request_user() is not None or get_request_chatter() is not None
     contexts = await agency_contexts(account_id=account_id) if signed_in else []
+    if not account_id or not (account_registry.translate_on(account_id) or await _manual_click(request)):
+        raise HTTPException(status_code=403, detail=CREATOR_TRANSLATION_OFF)
     async with get_session() as s:
-        if reason := await translation_denial(s, contexts, account_id, manual=manual):
+        if reason := await org_translation_denial(s, contexts):
             raise HTTPException(status_code=403, detail=reason)
 
 

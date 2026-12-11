@@ -63,9 +63,11 @@ export function useTranslationAllowed(accountId: string | null): boolean | undef
   return useQuery<AppliedSettings>(appliedQuery(usePrincipalId(), accountId)).data?.messaging?.ai_translation;
 }
 
-export function useManualTranslationAllowed(accountId: string | null): boolean {
-  const m = useQuery<AppliedSettings>(appliedQuery(usePrincipalId(), accountId)).data?.messaging;
-  return m?.ai_translation === true || m?.manual_only === true;
+export function useTranslationGate(accountId: string | null): { auto: boolean; manual: boolean } {
+  const q = useQuery<AppliedSettings>(appliedQuery(usePrincipalId(), accountId));
+  if (q.isPlaceholderData) return { auto: false, manual: false };
+  const auto = q.data?.messaging?.ai_translation === true;
+  return { auto, manual: auto || q.data?.messaging?.manual_only === true };
 }
 
 export function useTranslateOnSend(accountId: string | null): boolean {

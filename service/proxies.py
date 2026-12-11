@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import AbstractSet, Any, Callable, Mapping
 
 from brand import BRAND_NAME
-from proxy_group import failover_group, is_pool, same_group  # noqa: F401
+from proxy_group import failover_group, is_pool
 from speed_probe import QUALITY_KINDS
 
 HERE = Path(__file__).resolve().parent
@@ -232,7 +232,7 @@ def _egress_by_account(data: dict[str, Any]) -> dict[str, tuple]:
     out: dict[str, tuple] = {}
     for p in data.get("proxies", []):
         endpoint = tuple(p.get(k) for k in ("label", "scheme", "host", "port", "username", "password"))
-        for aid in _ids_on(p):
+        for aid in ids_on(p):
             out[aid] = endpoint
     return out
 
@@ -241,12 +241,12 @@ def list_proxies() -> list[dict[str, Any]]:
     return load().get("proxies", [])
 
 
-def _by_label(data: dict[str, Any], label: str) -> dict[str, Any] | None:
+def by_label(data: dict[str, Any], label: str) -> dict[str, Any] | None:
     return next((p for p in data["proxies"] if p.get("label") == label), None)
 
 
 def get_by_label(label: str) -> dict[str, Any] | None:
-    return _by_label(load(), label)
+    return by_label(load(), label)
 
 
 def _session_entry(data: dict[str, Any], session_filename: str | None) -> dict[str, Any] | None:
@@ -255,12 +255,13 @@ def _session_entry(data: dict[str, Any], session_filename: str | None) -> dict[s
     return next((p for p in data.get("proxies", []) if p.get("assigned_session") == session_filename), None)
 
 
-def _ids_on(p: dict[str, Any]) -> list[str]:
+def ids_on(p: dict[str, Any]) -> list[str]:
     ids = p.get("assigned_account_ids")
     if isinstance(ids, list) and ids:
         return [str(x) for x in ids]
     legacy = p.get("assigned_account_id")
     return [str(legacy)] if legacy else []
+
 
 
 def get_for_account(account_id: str) -> dict[str, Any] | None:
@@ -271,7 +272,7 @@ def _account_entry(data: dict[str, Any], account_id: str | None) -> dict[str, An
     if not account_id:
         return None
     aid = str(account_id)
-    return next((p for p in data.get("proxies", []) if aid in _ids_on(p)), None)
+    return next((p for p in data.get("proxies", []) if aid in ids_on(p)), None)
 
 
 def proxy_url(p: dict[str, Any]) -> str:
@@ -283,6 +284,10 @@ def proxy_url(p: dict[str, Any]) -> str:
     return f"{scheme}://{host}:{port}"
 
 
+def same_endpoint(a: dict[str, Any] | None, b: dict[str, Any] | None) -> bool:
+    return bool(a and b) and (proxy_url(a), a.get("user_id"), is_pool(a)) == (proxy_url(b), b.get("user_id"), is_pool(b))
+
+
 def proxies_dict_for_requests(p: dict[str, Any]) -> dict[str, str]:
     u = proxy_url(p)
     return {"http": u, "https": u}
@@ -292,39 +297,46 @@ def upsert(entry: dict[str, Any]) -> dict[str, Any]:
     return _upsert(entry)[0]
 
 
-def _upsert(entry: dict[str, Any]) -> tuple[dict[str, Any], bool]:
+def upsert_entry(entry: dict[str, Any], owner: str | None = None) -> tuple[dict[str, Any], bool, bool]:
+    return _upsert(entry, check=lambda p: check_owned(p, owner))
+
+
+def _upsert(entry: dict[str, Any], keep: tuple[str, ...] = (),
+            check: Callable[[dict[str, Any] | None], None] = lambda _p: None) -> tuple[dict[str, Any], bool, bool]:
     label = entry.get("label")
     if not label:
         raise ValueError("proxy entry needs a 'label'")
     for required in ("host", "port"):
         if not entry.get(required):
             raise ValueError(f"proxy entry missing '{required}'")
-    entry.setdefault("scheme", "http")
-    entry.setdefault("notes", "")
-    entry.setdefault("assigned_session", None)
-    entry.setdefault("assigned_account_id", None)
-    entry.setdefault("assigned_account_ids", [])
-    entry.setdefault("user_id", None)
-    entry.setdefault("verified_ip", None)
-    entry.setdefault("verified_at", None)
-    entry.setdefault("verified_geo", None)
+    for k, v in {"scheme": "http", "notes": "", "assigned_session": None, "assigned_account_id": None,
+                 "assigned_account_ids": [], "user_id": None, "verified_ip": None, "verified_at": None,
+                 "verified_geo": None}.items():
+        entry.setdefault(k, v)
 
     with _lock:
         data = _load_for_write()
-        for i, p in enumerate(data["proxies"]):
-            if p.get("label") == label:
-                merged = {**p, **{k: v for k, v in entry.items() if v is not None or k == "assigned_session"}}
-                data["proxies"][i] = merged
-                save(data)
-                return merged, False
-        if is_reserved_label(label):
-            raise ValueError(f"label {label!r} is reserved for the {BRAND_NAME} proxy pool")
-        data["proxies"].append(entry)
+        p = by_label(data, label)
+        check(p)
+        if p is None:
+            if is_reserved_label(label):
+                raise ValueError(f"label {label!r} is reserved for the {BRAND_NAME} proxy pool")
+            data["proxies"].append(entry)
+            save(data)
+            return entry, True, False
+        merged = {**p, **{k: v for k, v in entry.items() if v is not None or k in _EXPLICIT}}
+        merged.update({k: p[k] for k in keep if k in p})
+        moved = not same_endpoint(p, merged)
+        if moved:
+            merged = {k: v for k, v in merged.items() if k not in ("quality", "quality_since")}
+            merged.update(verified_ip=None, verified_geo=None, verified_at=None)
+        data["proxies"][data["proxies"].index(p)] = merged
         save(data)
-        return entry, True
+    return merged, False, moved
 
 
 SCHEMES = ("http", "https", "socks5")
+_EXPLICIT = ("assigned_session", "username", "password")
 
 
 def parse_proxy_line(line: str, default_scheme: str = "http") -> dict[str, Any]:
@@ -366,7 +378,7 @@ def parse_proxy_line(line: str, default_scheme: str = "http") -> dict[str, Any]:
     if not 1 <= port <= 65535:
         raise ValueError("port out of range (1-65535)")
     out: dict[str, Any] = {"label": label or f"{host}:{port}", "host": host,
-                           "port": port, "scheme": scheme}
+                           "port": port, "scheme": scheme, "username": None, "password": None}
     if auth is not None:
         user, _, pw = auth.partition(":")
         if not user or not pw:
@@ -399,32 +411,44 @@ def upsert_from_line(line: str, default_scheme: str = "http",
     return upsert_line(line, default_scheme, owner)[0]
 
 
+_BINDING_KEYS = ("notes", "assigned_session", "assigned_account_id", "assigned_account_ids")
+
+
 def upsert_line(line: str, default_scheme: str = "http",
-                owner: str | None = None) -> tuple[dict[str, Any], bool]:
-    entry = parse_proxy_line(line, default_scheme)
-    existing = get_by_label(entry["label"])
+                owner: str | None = None) -> tuple[dict[str, Any], bool, bool]:
+    return upsert_owned(parse_proxy_line(line, default_scheme), owner)
+
+
+def upsert_owned(entry: dict[str, Any], owner: str | None = None, new: bool = False) -> tuple[dict, bool, bool]:
+    return _upsert({**entry, **({"user_id": owner} if owner is not None else {})}, keep=_BINDING_KEYS,
+                   check=lambda p: check_owned(p, owner, new))
+
+
+def check_owned(existing: dict[str, Any] | None, owner: str | None, new: bool = False) -> None:
+    if new and existing is not None:
+        raise PermissionError("a proxy with this label was added meanwhile; not saved")
     if existing is not None and is_pool(existing):
         raise PermissionError(f"{BRAND_NAME} proxy is read-only")
-    if owner is not None:
-        if existing is not None and existing.get("user_id") is None:
-            raise PermissionError("shared default proxy is read-only")
-        if existing is not None and existing.get("user_id") != owner:
-            raise PermissionError("not your proxy")
-        entry["user_id"] = owner
-    if existing is not None:
-        for k in ("notes", "assigned_session"):
-            entry[k] = existing.get(k)
-        entry["assigned_account_ids"] = _ids_on(existing)
-    return _upsert(entry)
+    if owner is not None and existing is not None and existing.get("user_id") is None:
+        raise PermissionError("shared default proxy is read-only")
+    if owner is not None and existing is not None and existing.get("user_id") != owner:
+        raise PermissionError("not your proxy")
 
 
-def remove(label: str, seen: list[str] | None = None) -> bool:
+def parse_owned_line(line: str, default_scheme: str = "http", owner: str | None = None) -> dict[str, Any]:
+    entry = parse_proxy_line(line, default_scheme)
+    check_owned(get_by_label(entry["label"]), owner)
+    return entry
+
+
+def remove(label: str, seen: list[str] | None = None, check: Callable[[dict], None] = lambda _p: None) -> bool:
     with _lock:
         data = _load_for_write()
-        p = _by_label(data, label)
+        p = by_label(data, label)
         if p is None:
             return False
-        if seen is not None and set(_ids_on(p)) - set(seen):
+        check(p)
+        if seen is not None and set(ids_on(p)) - set(seen):
             raise ValueError("a Creator was bound to this proxy meanwhile")
         data["proxies"] = [x for x in data["proxies"] if x.get("label") != label]
         save(data)
@@ -471,7 +495,7 @@ def _bind(data: dict[str, Any], label: str, aid: str) -> dict[str, Any]:
     target = None
     for p in data["proxies"]:
         # Lift the legacy singular binding into the list first so a second account does not drop it.
-        ids = _ids_on(p)
+        ids = ids_on(p)
         if p.get("label") == label:
             target = p
             if aid not in ids:
@@ -491,10 +515,10 @@ def unbind_account(label: str, account_id: str) -> dict[str, Any]:
     aid = str(account_id)
     with _lock:
         data = _load_for_write()
-        target = _by_label(data, label)
+        target = by_label(data, label)
         if target is None:
             raise KeyError(f"no proxy with label {label!r}")
-        ids = _ids_on(target)
+        ids = ids_on(target)
         target["assigned_account_ids"] = [x for x in ids if x != aid]
         _sync_legacy_singular(target)
         save(data)
@@ -506,7 +530,7 @@ def unbind_all_for_account(account_id: str) -> None:
         data = _load_for_write()
         changed = False
         for proxy in data["proxies"]:
-            ids = _ids_on(proxy)
+            ids = ids_on(proxy)
             if account_id in ids:
                 proxy["assigned_account_ids"] = [aid for aid in ids if aid != account_id]
                 _sync_legacy_singular(proxy)
@@ -529,7 +553,7 @@ def migrate_legacy_assignments(filename_to_account: dict[str, str]) -> int:
                 _sync_legacy_singular(p)
                 continue
             sf = p.get("assigned_session")
-            if sf and sf in filename_to_account:
+            if sf and sf in filename_to_account and _account_entry(data, filename_to_account[sf]) is None:
                 aid = str(filename_to_account[sf])
                 p["assigned_account_ids"] = [aid]
                 _sync_legacy_singular(p)
@@ -539,12 +563,11 @@ def migrate_legacy_assignments(filename_to_account: dict[str, str]) -> int:
     return rebound
 
 
-def record_verification(label: str, *, ip: str | None, geo: str | None,
-                        ok: bool) -> None:
+def record_verification(label: str, *, ip: str | None, geo: str | None, ok: bool, expected: dict | None = None) -> None:
     with _lock:
         data = _load_for_write()
-        p = _by_label(data, label)
-        if p is None:
+        p = by_label(data, label)
+        if p is None or (expected is not None and not same_endpoint(p, expected)):
             return
         stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         if ok and ip:
@@ -573,7 +596,7 @@ def set_quality_marks(changes: Mapping[str, str | None],
             if label not in changes:
                 continue
             was = (probed or {}).get(label)
-            if was is not None and (proxy_url(p) != proxy_url(was) or p.get("user_id") != was.get("user_id")):
+            if was is not None and not same_endpoint(p, was):
                 continue
             kind = changes[label]
             if kind in QUALITY_KINDS:
@@ -681,7 +704,7 @@ def sync_pool(text: str | None, rng: random.Random | None = None) -> dict[str, A
                 seen.add(label)
                 kept.append(p)
             else:
-                orphans.extend((aid, p) for aid in _ids_on(p))
+                orphans.extend((aid, p) for aid in ids_on(p))
         for label, e in want.items():
             if label not in seen:
                 kept.append({**e, "pool": True, "user_id": None, "notes": "", "assigned_session": None,
@@ -691,15 +714,15 @@ def sync_pool(text: str | None, rng: random.Random | None = None) -> dict[str, A
         rebound = 0
         if pool and orphans:
             for aid, gone in orphans:
-                if any(aid in _ids_on(p) for p in kept):
+                if any(aid in ids_on(p) for p in kept):
                     continue
                 data_for_pick = {"proxies": kept}
                 key, used = _loads(data_for_pick, frozenset(), skip=aid)
-                tiers = _tiers(pool, _tier(gone))
-                idle = next((free for tier in tiers if (free := [p for p in tier if not used.get(key(p))])), None)
+                tiers = _tiers(pool, tier(gone))
+                idle = next((free for rank in tiers if (free := [p for p in rank if not used.get(key(p))])), None)
                 target = _pick_pool(idle or tiers[0], data_for_pick, aid, rng,
                                     like=gone, geo=lambda _: None, deactivated=frozenset())
-                target["assigned_account_ids"] = _ids_on(target) + [aid]
+                target["assigned_account_ids"] = ids_on(target) + [aid]
                 _sync_legacy_singular(target)
                 rebound += 1
         data["proxies"] = kept
@@ -748,7 +771,7 @@ def _loads(data: dict[str, Any], deactivated: frozenset[str],
     key = _egress_key(entries)
     used: dict[str, int] = {}
     for p in entries:
-        used[key(p)] = used.get(key(p), 0) + sum(1 for x in _ids_on(p) if x != skip and x not in deactivated)
+        used[key(p)] = used.get(key(p), 0) + sum(1 for x in ids_on(p) if x != skip and x not in deactivated)
     return key, used
 
 
@@ -783,16 +806,16 @@ def _pick_pool(candidates: list[dict[str, Any]], data: dict[str, Any], aid: str,
     return rng.choice([p for p, raw, _ in tied if raw is None or raw <= min(cut, SLOW_MS)] or [p for p, _, m in tied if m <= cut])
 
 
-def _pick_answering(candidates: list[dict[str, Any]], data: dict[str, Any], aid: str,
+def pick_answering(candidates: list[dict[str, Any]], data: dict[str, Any], aid: str,
                     rng: random.Random, *, like: dict[str, Any] | None, geo: Geo,
                     verify: Verify, checked: dict[str, bool], deactivated: frozenset[str],
                     probes: int | None = None, first_tier: int | None = None,
                     avoid: AbstractSet[str] = frozenset(), speed: Speed = lambda _p: None) -> dict[str, Any] | None:
     want_geo = _country(like, geo)
 
-    for tier in _tiers(candidates, first_tier):
-        fresh = [p for p in tier if (p.get("label") or "") not in avoid]
-        avoided = [p for p in tier if (p.get("label") or "") in avoid]
+    for rank in _tiers(candidates, first_tier):
+        fresh = [p for p in rank if (p.get("label") or "") not in avoid]
+        avoided = [p for p in rank if (p.get("label") or "") in avoid]
         reserve = int(any((p.get("label") or "") not in checked for p in avoided))
         for left, reserved in ((fresh, reserve), (avoided, 0)):
             spare = None
@@ -820,17 +843,17 @@ def _pick_answering(candidates: list[dict[str, Any]], data: dict[str, Any], aid:
 ATTACH_PROBES = 2
 
 
-def _tier(p: dict[str, Any]) -> int:
+def tier(p: dict[str, Any]) -> int:
     return int(p.get("tier") or 0)
 
 
 def _tiers(entries: list[dict[str, Any]], first: int | None = None) -> list[list[dict[str, Any]]]:
-    return [[p for p in entries if _tier(p) == t]
-            for t in sorted({_tier(p) for p in entries}, key=lambda t: (t != first, t))]
+    return [[p for p in entries if tier(p) == t]
+            for t in sorted({tier(p) for p in entries}, key=lambda t: (t != first, t))]
 
 
 def _pool_entry_of(data: dict[str, Any], aid: str) -> dict[str, Any] | None:
-    return next((p for p in data["proxies"] if is_pool(p) and aid in _ids_on(p)), None)
+    return next((p for p in data["proxies"] if is_pool(p) and aid in ids_on(p)), None)
 
 
 def assign_pool(account_id: str, *, bad: set[str], dead: set[str], due: set[str], geo: Geo, verify: Verify,
@@ -850,9 +873,9 @@ def assign_pool(account_id: str, *, bad: set[str], dead: set[str], due: set[str]
         raise LookupError(f"no {BRAND_NAME} proxies are set up on this relay")
     candidates = [p for p in pool if p.get("label") not in bad and p.get("label") != cur]
     checked: dict[str, bool] = {}
-    pick = _pick_answering(candidates, data, aid, rng, avoid=avoid, like=current, geo=geo, verify=verify, checked=checked,
+    pick = pick_answering(candidates, data, aid, rng, avoid=avoid, like=current, geo=geo, verify=verify, checked=checked,
                           deactivated=deactivated, speed=speed,
-                          probes=ATTACH_PROBES, first_tier=_tier(current) if current else None)
+                          probes=ATTACH_PROBES, first_tier=tier(current) if current else None)
     if pick is None:
         if current:
             return current, True
@@ -871,49 +894,6 @@ def assign_pool(account_id: str, *, bad: set[str], dead: set[str], due: set[str]
     return target, False
 
 
-def failover_pool(label: str, *, bad: set[str], geo: Geo, verify: Verify,
-                  deactivated: frozenset[str], hold: Callable[[], bool] = lambda: False,
-                  braked: frozenset[str] = frozenset(), avoid: AbstractSet[str] = frozenset(),
-                  keep: Callable[[str, str], bool] = lambda _aid, _to: True,
-                  speed: Speed = lambda _p: None, rng: random.Random | None = None) -> dict[str, str] | None:
-    rng = rng or random
-    data = load()
-    source = _by_label(data, label)
-    movers = [aid for aid in _ids_on(source) if aid not in braked] if source else []
-    if not movers:
-        return None
-    skip = set(bad) | {label}
-    healthy = [p for p in failover_group(data, source) if p.get("label") not in skip]
-    checked: dict[str, bool] = {}
-    plan: dict[str, str] = {}
-    probed: dict[str, str] = {}
-    for aid in movers:
-        target = _pick_answering(healthy, data, aid, rng, avoid=avoid, like=source, geo=geo, verify=verify, checked=checked,
-                                deactivated=deactivated, first_tier=_tier(source), speed=speed)
-        if target is None:
-            break
-        plan[aid] = target["label"]
-        probed[target["label"]] = proxy_url(target)
-        target["assigned_account_ids"] = _ids_on(target) + [aid]
-    if not plan:
-        return {}
-    with _lock:
-        data = _load_for_write()
-        by_label = {p.get("label"): p for p in data["proxies"]}
-        now = by_label.get(label)
-        if not same_group(now, source) or hold():
-            return None
-        group = {p.get("label") for p in failover_group(data, now) if proxy_url(p) == probed.get(p.get("label"))}
-        moved = {aid: plan[aid] for aid in _ids_on(now)
-                 if aid in plan and plan[aid] in group and keep(aid, plan[aid])}
-        if not moved:
-            return {}
-        for aid, to in moved.items():
-            _bind(data, to, aid)
-        save(data)
-    return moved
-
-
 REBALANCE_PROBES = 2
 
 
@@ -928,18 +908,18 @@ def rebalance_step(*, bad: set[str], due: set[str], geo: Geo, verify: Verify, de
         return None
     key, used = _loads(data, deactivated)
     for t in tiers:
-        tier = [p for p in pool if _tier(p) == t]
-        idle_peers = [p for p in tier if not used.get(key(p), 0) and p.get("label") not in avoid]
-        stacked = [p for p in tier if used.get(key(p), 0) >= 2]
+        same = [p for p in pool if tier(p) == t]
+        idle_peers = [p for p in same if not used.get(key(p), 0) and p.get("label") not in avoid]
+        stacked = [p for p in same if used.get(key(p), 0) >= 2]
         for source in sorted(stacked, key=lambda p: -used.get(key(p), 0)):
             want_geo = _country(source, geo)
             idle = [p for p in idle_peers if _near(p, want_geo, geo)]
-            mover = next((a for a in reversed(_ids_on(source)) if a not in deactivated and a not in braked), None)
+            mover = next((a for a in reversed(ids_on(source)) if a not in deactivated and a not in braked), None)
             if idle and mover is not None:
                 break
         else:
             continue
-        target = _pick_answering(idle, data, mover, rng, like=source, geo=geo, verify=verify, checked={},
+        target = pick_answering(idle, data, mover, rng, like=source, geo=geo, verify=verify, checked={},
                                  deactivated=deactivated, probes=REBALANCE_PROBES, speed=speed)
         if target is None or not _near(target, want_geo, geo):
             continue
@@ -947,8 +927,8 @@ def rebalance_step(*, bad: set[str], due: set[str], geo: Geo, verify: Verify, de
         with _lock:
             data = _load_for_write()
             key, used = _loads(data, deactivated)
-            now_src, now_dst = _by_label(data, src), _by_label(data, dst)
-            if not (is_pool(now_src) and mover in _ids_on(now_src) and used.get(key(now_src), 0) >= 2
+            now_src, now_dst = by_label(data, src), by_label(data, dst)
+            if not (is_pool(now_src) and mover in ids_on(now_src) and used.get(key(now_src), 0) >= 2
                     and is_pool(now_dst)
                     and not used.get(key(now_dst), 0)):
                 return None
@@ -957,6 +937,22 @@ def rebalance_step(*, bad: set[str], due: set[str], geo: Geo, verify: Verify, de
         return mover, src, dst
     return None
 
+
+def commit_failover(source: dict[str, Any], plan: Mapping[str, str], probed: Mapping[str, dict[str, Any]], *,
+                    hold: Callable[[], bool], keep: Callable[[str, str], bool]) -> dict[str, str] | None:
+    with _lock:
+        data = _load_for_write()
+        now = by_label(data, source["label"])
+        if not same_endpoint(now, source) or hold():
+            return None
+        group = {p.get("label") for p in failover_group(data, now) if same_endpoint(p, probed.get(p.get("label")))}
+        moved = {aid: plan[aid] for aid in ids_on(now) if aid in plan and plan[aid] in group and keep(aid, plan[aid])}
+        if not moved:
+            return {}
+        for aid, to in moved.items():
+            _bind(data, to, aid)
+        save(data)
+    return moved
 
 
 POOL_PLACEHOLDER = "[inflowwww-proxy]"

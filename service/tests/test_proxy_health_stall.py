@@ -10,6 +10,7 @@ import types  # noqa: E402
 from curl_cffi import requests as curl_requests  # noqa: E402
 
 import proxies  # noqa: E402
+import proxy_failover  # noqa: E402
 import proxy_health  # noqa: E402
 import proxy_health_decide  # noqa: E402
 from of_client import OFClient, RetryPolicy  # noqa: E402
@@ -412,7 +413,7 @@ def _herd_while_verifying(labels):
 def case_herd_forming_while_picking_targets_moves_nobody():
     a, b, c = _pool()
     os.environ[proxy_health.RECHECK_ENV] = "5"
-    real, first = proxies.failover_pool, []
+    real, first = proxy_failover.failover_pool, []
 
     def failover_pool(*args, **kw):
         out = real(*args, **kw)
@@ -424,10 +425,10 @@ def case_herd_forming_while_picking_targets_moves_nobody():
             proxy_health._spawn = lambda fn, name: spawned.append(fn)
             _stall_together((a,))
             proxy_health.verify_pick = _herd_while_verifying((b, "elsewhere-1"))
-            proxies.failover_pool = failover_pool
+            proxy_failover.failover_pool = failover_pool
             spawned[0]()
     finally:
-        proxies.failover_pool = real
+        proxy_failover.failover_pool = real
         os.environ.pop(proxy_health.RECHECK_ENV, None)
     assert first and first[0] == (None, ["1", "4"]), first
 

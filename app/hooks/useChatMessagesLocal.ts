@@ -4,8 +4,9 @@
 import { useEffect, useMemo, useRef } from "react";
 import { useQuery, useQueryClient, type Query, type QueryClient } from "@tanstack/react-query";
 
-import { liveHeadFetched, MASS_PLACEHOLDER_END, MASS_PLACEHOLDER_MIN, orderThread } from "@/hooks/useChatMessages";
+import { liveHeadFetched, MASS_PLACEHOLDER_END, MASS_PLACEHOLDER_MIN, orderThread, selectMessages } from "@/hooks/useChatMessages";
 import { patchQueryData } from "@/lib/cacheWrite";
+import { dropTombstoned } from "@/lib/threadCache";
 import { toUtcIso } from "@/hooks/useInboxRealtime";
 import { relay, type OFChatItem, type OFMessage } from "@/lib/relay";
 import { isValidFanId, type FanId } from "@/lib/fanId";
@@ -115,6 +116,32 @@ export function partialSeedFits(rows: readonly OFMessage[], lastId: FanId | null
   return lastId == null || rows.some((m) => String(m.id) === String(lastId));
 }
 
+const EMPTY_MESSAGES: OFMessage[] = [];
+
+function seedApplies(
+  rows: readonly OFMessage[],
+  partial: boolean,
+  accountId: string | null,
+  fanId: FanId | null,
+  chatLastId: FanId | null | undefined,
+): accountId is string {
+  if (!accountId || fanId == null || rows.length === 0) return false;
+  return !partial || (!liveHeadFetched(accountId, fanId) && partialSeedFits(rows, chatLastId));
+}
+
+export function mergePendingSeed(
+  data: OFMessage[] | undefined,
+  seedRows: OFMessage[],
+  partial: boolean,
+  accountId: string | null,
+  fanId: FanId | null,
+  chatLastId: FanId | null | undefined,
+): OFMessage[] {
+  if (data !== undefined) return data;
+  if (!seedApplies(seedRows, partial, accountId, fanId, chatLastId)) return EMPTY_MESSAGES;
+  return dropTombstoned(accountId, selectMessages(mergeSeedIntoMessages(undefined, seedRows)));
+}
+
 // Once per open; the merge only adds missing rows so the OF fetch / realtime patcher stay authoritative (not `initialData`: it fights the patcher).
 export function useSeedIntoThread(
   seed: { rows: OFMessage[]; partial: boolean },
@@ -126,11 +153,9 @@ export function useSeedIntoThread(
   const hydratedRef = useRef<"partial" | "full" | null>(null);
   useEffect(() => {
     if (hydratedRef.current === "full") return;
-    if (!accountId || fanId == null) return;
-    if (seed.rows.length === 0) return;
     const stage = seed.partial ? "partial" : "full";
     if (hydratedRef.current === stage) return;
-    if (stage === "partial" && (liveHeadFetched(accountId, fanId) || !partialSeedFits(seed.rows, chatLastId))) return;
+    if (!seedApplies(seed.rows, seed.partial, accountId, fanId, chatLastId)) return;
     hydratedRef.current = stage;
     patchQueryData<OFMessage[]>(
       qc, ["messages", accountId, fanId],

@@ -45,7 +45,7 @@ export default function MessagingSettingsTab() {
       >
         <p className={HELP}>
           Lets employees translate chats in{" "}
-          <Link href="/messages-pro" className={LINK}>Messages Pro</Link>. Each Creator also needs
+          <Link href="/messages-pro" className={LINK}>Messages Pro</Link>. Auto-translate also needs the Creator&apos;s
           Translation on in <Link href="/creators" className={LINK}>Manage creators</Link>.
         </p>
         {error && (

@@ -100,6 +100,22 @@ describe("useTranslations", () => {
     now.mockRestore();
   });
 
+  it("a refused auto read or another Creator's refusal never backs off a manual click", async () => {
+    post.mockImplementation((_p: string, body: { texts: string[]; manual?: boolean }, opts: { accountId: string }) =>
+      Promise.resolve({ results: body.texts.map((t) => (body.manual && opts.accountId === "acct-1" ? { text: `EN ${t}`, lang: "es" } : null)) }));
+    const auto = renderHook(() => useTranslations(["hola"], true, "acct-1", null, "fan-1", "en"));
+    await waitFor(() => expect(auto.result.current.get("hola")).toBeNull());
+    const other = renderHook(() => useTranslations(["hola"], true, "acct-2", "es", null, "en", true));
+    await waitFor(() => expect(other.result.current.get("hola")).toBeNull());
+
+    const click = renderHook(() => useTranslations(["hola"], true, "acct-1", null, "fan-1", "en", true));
+    await waitFor(() => expect(click.result.current.get("hola")?.text).toBe("EN hola"));
+    const hinted = renderHook(() => useTranslations(["hola"], true, "acct-1", "es", null, "en", true));
+    await waitFor(() => expect(hinted.result.current.get("hola")?.text).toBe("EN hola"));
+    expect(post).toHaveBeenCalledTimes(4);
+    expect(post).toHaveBeenLastCalledWith("/admin/translate", { texts: ["hola"], target: "en", hint: "es", manual: true }, { accountId: "acct-1" });
+  });
+
   describe("long-shift caps", () => {
     const echo = (_p: string, body: { texts: string[] }) =>
       Promise.resolve({ results: body.texts.map((t) => ({ text: `en:${t}`, lang: "de" })) });

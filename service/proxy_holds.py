@@ -48,7 +48,7 @@ def hold_key(entry: dict[str, Any]) -> str | None:
 
 
 def _holds(p: dict[str, Any]) -> bool:
-    return bool(proxies._ids_on(p) or p.get("assigned_session"))
+    return bool(proxies.ids_on(p) or p.get("assigned_session"))
 
 
 def write(data: dict[str, Any]) -> None:

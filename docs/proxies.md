@@ -182,7 +182,8 @@ TLS; the confirm and recheck below, every new binding or move (`verify_pick`), a
 periodic pass, on by default every 600 s (`PROXY_HEALTH_INTERVAL_S`, floor 600 s, ≤0 = off), over
 every custom proxy (bound or not, incl. legacy session-bound) and every bound pool proxy, 4 at
 a time, capped at 120 s a pass: a probe starts only with its full 15 s left, one past the cap
-counts nothing and goes first next pass, a result for an edited endpoint is dropped, and an
+counts nothing and goes first next pass, a result for an edited endpoint, or one older than the
+proxy's last mark-down or recovery, is dropped, and an
 answering proxy of unknown region gets one trace in the same probe; a failed probe counts one
 error and never feeds the refusal window, so a background probe alone never moves anyone; a
 proxy nobody is on goes bad after 3 failed passes with no confirm or recheck (nobody to move)
@@ -211,12 +212,12 @@ again after every later one while Creators are still on it, the Creators on a ba
 **pool** proxy are moved to the least-used pool proxies that answer a probe right then,
 same country first when both countries are known (a Creator is never moved onto a proxy
 that does not answer), in ONE registry write, so `on_switch` evicts their clients and
-reconnects their chat sockets together. A dead custom proxy's Creators (probe-confirmed; a
-stall or refusal trip never moves them) move the same way,
+reconnects their chat sockets together. A dead custom proxy's Creators (probe-confirmed, or flapping
+with its outage rechecks all failed; a stall or refusal trip alone never moves them) move the same way,
 but only onto the same owner's other custom proxies (`user_id`; shared proxies with no owner
 only onto each other), never onto the pool or another agency's proxy, and never onto a
-proxy bound by a legacy session file (`proxies.failover_group`); none answers → they stay
-put. Quality moves stay pool-only. A recheck that answers, or any call that gets through, brings the proxy
+proxy bound by a legacy session file (`proxy_group.failover_group`); none answers within 120 s of
+probing → they stay put. A move is dropped if the dead proxy's endpoint was edited meanwhile. Quality moves stay pool-only. A recheck that answers, or any call that gets through, brings the proxy
 back as the least-used standby; nobody is moved back (a second IP change is a second
 OnlyFans security risk). With no answering pool proxy nobody moves and everyone on the bad
 ones is surfaced. `assign` (the attach step, Browserbase's bind) follows the same rule:
@@ -250,16 +251,19 @@ for the pool proxies the viewer is on; `slot` is the place in the pool, never th
 fresh speed (`fresh_ttfb`, null when older than 6 h), `creators` counts live Creators on the slot (no Watchers, no
 bindings left by deleted accounts; the site owner sees all, an Agency only its own), `account_ids` the viewer's own).
 Slot numbers are per Cell: in Cell mode the UI tags each row with its `cell` and keeps every Cell's rows
-(`cellMerges.mergeProxies`: every Cell's rows kept, sorted by Cell then slot; size and bad summed).
+(`cellMerges.mergeProxies`: every Cell's rows kept, sorted by Cell then slot; size and bad are the largest Cell's, since every Cell sees the same pool).
 `last_failover` = `{at, moved: [{account_id, to}]}` from the latest failover that moved someone (the `FailedOver`
 event only, `to` = the label the registry committed; quality and rebalance moves never write it; in memory, gone on
 restart or when the proxy is deleted, `proxy_health.forget`). `moved` lists only the viewer's own Creators (no own
 Creator moved: no `last_failover`), and `to` is null for an Agency unless it is one of the proxies that Agency sees.
 The counts are every Agency's traffic through a proxy, so only the site owner (`is_admin`) sees
-`inflight`, `inflight_peak` and `refusals.refused`/`calls`; anyone else gets `refusals = {window_s,
-pct}` (`proxies_admin_api._health_view`, both lists);
+`inflight`, `inflight_peak`, `refusals.refused`/`calls` and, on shared proxies, `failed_over`/`failed_over_at`;
+anyone else gets `refusals = {window_s, pct}` (`proxies_admin_api._health_view`, both lists). Custom rows also carry
+`ttfb_ms` (`fresh_ttfb`, same as pool slots), always `user_id` (null = shared), and `quality: "ok"` when
+the speed pass measured the proxy and left no mark (never measured: no `quality`);
 `GET /admin/accounts` carries `proxy_down`. The Proxies table reads "unreachable since
-<time> (<n> refused) — recheck at <time>" and the Accounts table badges the Creator
+<time> (<n> refused) — recheck at <time>" (no recheck part when nothing rechecks it, e.g. a proxy nobody
+uses that failed its background probes) and the Accounts table badges the Creator
 "proxy unreachable". Down and up changes publish the `proxy_switched` account-state event
 with `down`, so open tabs refetch both lists. The relay log carries `proxy <label> is DOWN
 (confirmed by probe)`, `<n> Creator(s) moved to healthy proxies`, `nobody moved (no
@@ -377,19 +381,24 @@ proxies. Recovery timestamps are in memory and reset on restart. Measured on AE 
 logout within 72 h of any move; the caps sit just past that envelope, so the line where swaps start
 costing sessions is not measured (guess: OnlyFans does not tie a session to its IP within that rate).
 
-Quality mark, ON by default (`PROXY_QUALITY_MARK`, `=0` off; compose forwards it to the relay): a Pool
-proxy entry in `proxies.json` may carry `quality` (`dead`, `rotating` or `slow`) and `quality_since` (UTC,
+Quality mark, ON by default (`PROXY_QUALITY_MARK`, `=0` off; compose forwards it to the relay): a
+proxy entry in `proxies.json` (Pool or custom) may carry `quality` (`dead`, `rotating` or `slow`) and `quality_since` (UTC,
 set when the mark appears or changes kind). Speed pass: inside the rebalance loop, right after the
 rebalance step, at most every `PROXY_SLOW_INTERVAL_S` (default 1800 s, floor 600 s; unset, bad or `<= 0`
 reads as 1800), the relay runs the sweep's Speed probe (`service/speed_probe.py`: 2× Cloudflare
 `__down?bytes=100` + 1× 1 MB) through every Pool proxy holding Creators, every marked one (the recheck)
-and up to 12 idle ones (least recently probed first); down proxies and custom proxies are skipped; 4
-workers, one 120 s deadline. Per proxy, worst first: a transport or proxy error (connect, CONNECT/auth
+and up to 12 idle ones (least recently probed first), and through every custom proxy holding Creators or
+marked plus up to 12 idle custom ones (small probes only, no 1 MB, so no Mbit/s check; each stops 45 s
+before the deadline, leaving time for the Pool's quality moves); down proxies are skipped; 4 workers, one
+120 s deadline. A result is dropped when the proxy was deleted or its endpoint edited meanwhile, and an
+endpoint edit clears the proxy's mark and health history. Per proxy, worst first: a transport or proxy error (connect, CONNECT/auth
 refusal, timeout) marks `dead`; an exit IP that changed within the probe or since this relay's previous
 probe of it (same family only, kept hashed in memory) marks `rotating`; under 8 Mbit/s or over 1500 ms
 marks `slow`; a clean probe clears the mark. An HTTP status from Cloudflare (429, 403, 5xx) or a probe cut
-by the deadline sets and clears nothing, and when 4+ probes finished and more than half read `dead`, no
-`dead` mark is set (the probe's own path is down, `shared_failure=1`). `proxies.json` is written once per
+by the deadline sets and clears nothing. When 4+ probes of one group (the Pool, or one owner's custom
+proxies) finished and more than half read `dead`, that group gets no `dead` mark (the probe's own path is
+down, `shared_failure=1`); when the same holds over the whole pass, groups with fewer than 4 finished probes
+get none either (a small Agency is not marked dead during a Cell-wide outage). `proxies.json` is written once per
 pass and only when a mark changed; a mark write reconnects nobody. Picks: failover and attach skip
 `dead`-marked proxies (attach's never-lose-a-login fallback may still bind one; an outage failover with
 no other target retries once with them tried last, log `proxy <label>: no target outside excluded
@@ -433,6 +442,11 @@ Accepted line formats (whitespace-trimmed; a trailing `label` after a space or t
 | `host:port` | no auth |
 
 Label defaults to `host:port`; an existing label is upserted (same as `POST /admin/proxies`).
+Each line is tested before it is saved (the OnlyFans reachability probe decides; the 1.1.1.1 trace only
+fills the egress IP and country): a failing line is not saved (an existing label keeps its old creds); a
+new label whose probe did not finish within 30 s is saved untested, an existing one is kept. A save
+re-checks ownership under the registry lock. When two
+lines share a label the later wins and the earlier gets an error.
 
 ### Web UI
 

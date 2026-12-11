@@ -1,7 +1,7 @@
-import { renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
-import { lazyModule, loadReducer, preloadQuietly, useLazyModuleState, type LoadAction, type LoadState } from "./lazyModule";
+import { lazyModule, loadReducer, preloadQuietly, useLazyModuleQuiet, useLazyModuleState, type LoadAction, type LoadState } from "./lazyModule";
 
 describe("loadReducer", () => {
   it.each<[LoadState, LoadAction, LoadState]>([
@@ -54,6 +54,40 @@ describe("useLazyModuleState", () => {
       expect(load).toHaveBeenCalledTimes(2);
     } finally {
       process.off("unhandledRejection", quiet);
+    }
+  });
+
+  it("useLazyModuleQuiet swallows load failures without unhandled rejection", async () => {
+    const load = vi.fn().mockRejectedValueOnce(new Error("chunk"));
+    const m = lazyModule(load);
+    const onUnhandled = vi.fn();
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      const { result } = renderHook(() => useLazyModuleQuiet(m, true));
+      await new Promise((r) => setTimeout(r, 0));
+      expect(result.current).toBeUndefined();
+      expect(onUnhandled).not.toHaveBeenCalled();
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
+  });
+
+  it("useLazyModuleState(m, true, false) swallows a rejection and loads on retry()", async () => {
+    const load = vi.fn().mockRejectedValueOnce(new Error("chunk")).mockResolvedValueOnce({ v: 1 });
+    const m = lazyModule(load);
+    const onUnhandled = vi.fn();
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      const { result } = renderHook(() => useLazyModuleState(m, true, false));
+      await waitFor(() => expect(result.current.failed).toBe(true));
+      expect(result.current.mod).toBeUndefined();
+      expect(onUnhandled).not.toHaveBeenCalled();
+      act(() => result.current.retry());
+      await waitFor(() => expect(result.current.mod).toEqual({ v: 1 }));
+      expect(result.current.failed).toBe(false);
+      expect(load).toHaveBeenCalledTimes(2);
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
     }
   });
 });

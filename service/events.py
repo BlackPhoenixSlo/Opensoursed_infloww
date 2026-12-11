@@ -359,8 +359,8 @@ async def _strict(event: dict, claim: Callable[[], bool], *, retry: bool) -> boo
     return True
 
 
-async def broadcast(event: dict) -> int:
-    return _fanout(event)
+async def broadcast(event: dict, *, ring: bool = True) -> int:
+    return _fanout(event, ring=ring)
 
 
 # A cold backfill inserts hundreds of ancient sales nobody has open
@@ -410,7 +410,7 @@ def _resync(sub: _Sub) -> bytes:
     return ew.resync(cell, [one] if one is not None and one in owned else sorted(owned), _now_ms())
 
 
-def _fanout(event: dict) -> int:
+def _fanout(event: dict, *, ring: bool = True) -> int:
     global _ring
     kind = ed.first_key(event)
     if kind not in ed.SSE_TYPES:
@@ -431,8 +431,11 @@ def _fanout(event: dict) -> int:
     if kind in ed.UNRINGED_TYPES:
         frame.eid = None
     else:
-        _ring = ed.decide_ring(_ring, ed.Published(frame))
-        frame.eid = ed.head_id(_ring)
+        if ring:
+            _ring = ed.decide_ring(_ring, ed.Published(frame))
+            frame.eid = ed.head_id(_ring)
+        else:
+            frame.eid = None
         push_send.offer(frame)
 
     knobs = _knobs()

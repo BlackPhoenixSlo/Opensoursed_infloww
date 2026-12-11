@@ -1,8 +1,11 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 
 import BootSkeleton from "@/components/shell/BootSkeleton";
 import { control, PERIOD_TABS } from "@/components/home/dashboardControls";
+import { navDataMod } from "@/lib/navDataLazy";
+
+beforeAll(async () => { await navDataMod.preload(); });
 
 afterEach(cleanup);
 

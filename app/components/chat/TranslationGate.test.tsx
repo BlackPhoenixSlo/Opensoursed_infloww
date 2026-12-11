@@ -147,4 +147,26 @@ describe("the thread's translate requests", () => {
     await waitFor(() => expect(bubbleBox(container, 501).textContent).toContain(`EN ${fanText}`));
     expect(translateCalls()).toEqual([["/admin/translate", { texts: [fanText], target: "en", manual: true }, { accountId: "acct1" }]]);
   });
+
+  it("an auto read refused before the Creator's auto-translate turned off does not swallow the first per-bubble click", async () => {
+    aiTranslation = true;
+    resetTranslationsForTests();
+    relayPost.mockImplementation((path: string, body?: unknown) => {
+      if (path !== "/admin/translate") return Promise.resolve({});
+      if (!(body as { manual?: boolean }).manual) return Promise.reject(new Error("403 Translation is off for this Creator"));
+      return Promise.resolve({ results: (body as { texts: string[] }).texts.map((t) => ({ text: `EN ${t}`, lang: "es" })) });
+    });
+    const { container, queryClient } = renderWithProviders(thread());
+    await waitFor(() => expect(translateCalls()).toHaveLength(1));
+    await settle();
+
+    aiTranslation = false;
+    manualOnly = true;
+    await act(() => queryClient.invalidateQueries({ queryKey: APPLIED_SETTINGS_KEY }));
+    const button = await within(container).findByRole("button", { name: "Translate" });
+    await waitFor(() => expect(button).not.toHaveAttribute("aria-pressed", "true"));
+    await act(async () => button.click());
+    await waitFor(() => expect(bubbleBox(container, 501).textContent).toContain(`EN ${fanText}`));
+    expect(translateCalls().at(-1)).toEqual(["/admin/translate", { texts: [fanText], target: "en", manual: true }, { accountId: "acct1" }]);
+  });
 });

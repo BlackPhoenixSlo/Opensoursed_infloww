@@ -217,11 +217,10 @@ async def write_blob(s, user_id: str, tab: str, blob: dict[str, Any]) -> None:
     )
 
 
-async def translation_denial(
-    s, contexts: list[AgencyContext], account_id: str | None, *, manual: bool = False,
-) -> str | None:
-    if not account_id or not (manual or account_registry.translate_on(account_id)):
-        return "Translation is off for this Creator"
+CREATOR_TRANSLATION_OFF = "Translation is off for this Creator"
+
+
+async def org_translation_denial(s, contexts: list[AgencyContext]) -> str | None:
     for ctx in contexts:
         if not ctx.is_owner and not (await applied_blob(s, ctx.agency_user_id, "messaging")).get("ai_translation", True):
             return "Turned off by your organization"
@@ -316,8 +315,9 @@ async def get_applied(request: Request) -> dict[str, Any]:
     contexts = await agency_contexts(account_id=account_id)
     async with get_session() as s:
         parts = [await _applied_in(s, ctx) for ctx in contexts]
-        allowed = await translation_denial(s, contexts, account_id) is None
-        manual_only = not allowed and await translation_denial(s, contexts, account_id, manual=True) is None
+        manual_ok = bool(account_id) and await org_translation_denial(s, contexts) is None
+    allowed = manual_ok and account_registry.translate_on(account_id)
+    manual_only = manual_ok and not allowed
     out = parts[0] if len(parts) == 1 else _merged(parts)
     out["messaging"] = {"ai_translation": allowed}
     if manual_only:

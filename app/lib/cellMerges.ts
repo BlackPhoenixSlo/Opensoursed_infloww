@@ -1,4 +1,4 @@
-import type { RosterCountsResp } from "@/hooks/useRosterCounts";
+export { mergeRosterCounts } from "@/lib/rosterMerge";
 import type {
   ChattingSeriesFigures, ChattingSeriesPoint, ChattingSeriesResp, ChattingStatsResp, ChattingStatsRow,
   CoverageResp, IngestHealthResp, IngestTier, SalesNeedingAttributionResp, UnattributedRecentResp,
@@ -35,20 +35,6 @@ export function floorDiv(a: number, b: number): number {
 const byCodePoint = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
 const firstOf = <T>(xs: (T | null | undefined)[]): T | null => xs.find((x) => x != null) ?? null;
-
-export function mergeRosterCounts(parts: RosterCountsResp[]): RosterCountsResp {
-  const nows = parts.flatMap((p) => p.now ?? []);
-  const watched = parts.filter((p) => p.watch);
-  const watch: NonNullable<RosterCountsResp["watch"]> = {};
-  for (const p of watched) {
-    for (const [id, w] of Object.entries(p.watch!)) if (!(id in watch) || p.counts?.[id]) watch[id] = w;
-  }
-  return {
-    counts: Object.assign({}, ...parts.map((p) => p.counts ?? {})),
-    ...(nows.length ? { now: Math.max(...nows) } : {}),
-    ...(watched.length ? { watch } : {}),
-  };
-}
 
 export function newestLiveRev(parts: LiveRev[]): LiveRev {
   return parts.reduce<LiveRev | null>((best, p) =>
@@ -88,7 +74,6 @@ export function mergeIngestHealth(parts: IngestHealthResp[]): IngestHealthResp {
 }
 
 const uniq = <T>(xs: T[], key: (x: T) => string = String) => [...new Map(xs.map((x) => [key(x), x])).values()];
-const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
 
 interface ProxiesPart { proxies: (ProxyMeta & { cell?: string })[]; pool?: ProxyPool; accounts?: { id: string; cell?: string }[] }
 
@@ -97,7 +82,7 @@ export function mergeProxies<T extends ProxiesPart>(parts: T[]): T {
   const pools = parts.flatMap((p) => p.pool ?? []);
   if (pools.length) {
     out.pool = {
-      size: sum(pools.map((p) => p.size)), bad: sum(pools.map((p) => p.bad)),
+      size: Math.max(...pools.map((p) => p.size)), bad: Math.max(...pools.map((p) => p.bad)),
       account_ids: uniq(pools.flatMap((p) => p.account_ids ?? [])),
       ...(pools.some((p) => p.proxies) ? { proxies: pools.flatMap((p) => p.proxies ?? [])
         .sort((a, b) => byCodePoint(a.cell ?? "", b.cell ?? "") || a.slot - b.slot) } : {}),

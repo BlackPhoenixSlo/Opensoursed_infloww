@@ -58,7 +58,7 @@ describe("MessagingSettingsTab", () => {
     expect(box.className).toContain("border");
     const switchCard = within(box);
     expect(switchCard.getByText(/^Lets employees translate chats in/)).toHaveTextContent(
-      "Lets employees translate chats in Messages Pro. Each Creator also needs Translation on in Manage creators.",
+      "Lets employees translate chats in Messages Pro. Auto-translate also needs the Creator's Translation on in Manage creators.",
     );
     expect(switchCard.getByRole("link", { name: "Messages Pro" })).toHaveAttribute("href", "/messages-pro");
     expect(switchCard.getByRole("link", { name: "Manage creators" })).toHaveAttribute("href", "/creators");

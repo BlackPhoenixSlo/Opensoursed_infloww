@@ -468,7 +468,7 @@ def case_a_fresh_banked_sale_is_announced_once():
     import events
     sent: list[dict] = []
 
-    async def _capture(event):
+    async def _capture(event, **_kw):
         sent.append(event)
         return 1
 

@@ -6,12 +6,14 @@ import _harness
 _harness.bootstrap()
 
 import asyncio  # noqa: E402
+import contextlib  # noqa: E402
 from datetime import datetime, timedelta, timezone  # noqa: E402
 
 import json  # noqa: E402
 import logging  # noqa: E402
 from urllib.parse import parse_qs, urlsplit  # noqa: E402
 
+from _sse import next_non_ping  # noqa: E402
 import event_transcoder  # noqa: E402
 import events  # noqa: E402
 import events_decide as ed  # noqa: E402
@@ -444,6 +446,91 @@ async def case_an_all_scope_tab_counts_as_somebody_watching() -> None:
     assert second == [], f"and the claim must stick, got {second}"
 
 
+async def _poll_watched(item: dict) -> list:
+    q = await events.subscribe(f"model:{_ACC}")
+    try:
+        await pn.poll_purchases(_ACC, _FakeClient([item]))
+        return await _drain(q)
+    finally:
+        await events.unsubscribe(f"model:{_ACC}", q)
+
+
+def _fresh_ring() -> None:
+    pn._RINGED_NOTIFS.clear()
+    events._ring = events.ed.Rings(events._EPOCH)
+
+
+class _Req:
+    headers: dict = {}
+
+    async def is_disconnected(self) -> bool:
+        return False
+
+
+async def case_pop_up_window_is_ten_minutes() -> None:
+    for n, (age_min, want) in enumerate(((9, 1), (11, 0))):
+        fan, msg = 5607 + n, 991107 + n
+        await _seed(msg_id=msg, fan_id=fan)
+        got = await _poll_watched(_fresh_notif(900107 + n, fan_id=fan, msg_id=msg, age_s=age_min * 60))
+        assert len(got) == want, f"{age_min} min old sale: want {want} pop-up, got {got}"
+        assert await _is_paid(msg, fan), f"{age_min} min: still flips is_paid"
+
+
+def _ringed(notif_id: str) -> int:
+    return sum(1 for ring in events._ring.rings.values() for _seq, f in ring
+               if (f.get("purchase_notified") or {}).get("notif_id") == notif_id)
+
+
+async def case_unheard_polls_ring_the_sale_once() -> None:
+    fan, msg = 5606, 991106
+    await _seed(msg_id=msg, fan_id=fan)
+    item = _fresh_notif(900106, fan_id=fan, msg_id=msg)
+    _fresh_ring()
+    offered: list = []
+    real = push_send.offer
+    push_send.offer = lambda frame: (offered.append(frame), real(frame))[1]
+    try:
+        for _ in range(10):
+            await pn.poll_purchases(_ACC, _FakeClient([item]))
+        arrived = await _poll_watched(item)
+        again = await _poll_watched(item)
+    finally:
+        push_send.offer = real
+    assert _ringed("900106") == 1, f"10 unheard polls must ring one copy, got {_ringed('900106')}"
+    assert len(arrived) == 1 and arrived[0]["purchase_notified"]["notif_id"] == "900106", arrived
+    assert again == [], f"a tab that connects later gets it once, got {again}"
+    pushed = [f for f in offered if "purchase_notified" in f]
+    assert len(pushed) == 11, f"push is offered every broadcast as before (it dedupes per device), got {len(pushed)}"
+
+
+async def case_a_reconnect_replays_an_unheard_sale_once() -> None:
+    fan, msg = 5618, 991118
+    await _seed(msg_id=msg, fan_id=fan)
+    item = _fresh_notif(900118, fan_id=fan, msg_id=msg)
+    _fresh_ring()
+
+    def stream(last=None):
+        return events.sse_stream(_Req(), f"model:{_ACC}", accounts=frozenset({_ACC}), last_event_id=last, tab=True)
+
+    gen = stream()
+    await next_non_ping(gen)
+    head = await next_non_ping(gen)
+    await gen.aclose()
+    last = head.decode().partition("id: ")[2].split("\n")[0]
+    assert last, head
+    for _ in range(3):
+        await pn.poll_purchases(_ACC, _FakeClient([item]))
+    gen = stream(last)
+    got = b""
+    try:
+        with contextlib.suppress(TimeoutError):
+            while True:
+                got += await next_non_ping(gen, timeout=0.5)
+    finally:
+        await gen.aclose()
+    assert got.count(b"900118") == 1, got
+
+
 def _ws_frame(item: dict) -> dict:
     return {"new_message": {**item, "id": str(item["id"])}, "__account_id": _ACC}
 
@@ -822,6 +909,9 @@ _harness.run(
     case_name_is_coerced_at_the_wire_edge,
     case_a_buy_with_nobody_watching_pings_when_a_tab_arrives,
     case_an_all_scope_tab_counts_as_somebody_watching,
+    case_pop_up_window_is_ten_minutes,
+    case_unheard_polls_ring_the_sale_once,
+    case_a_reconnect_replays_an_unheard_sale_once,
     case_live_frame_announces_then_poll_stays_silent,
     case_poll_then_live_frame_stays_silent,
     case_live_frame_missing_fields_leaves_it_to_the_poll,

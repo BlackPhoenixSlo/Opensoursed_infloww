@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, screen } from "@testing-library/react";
 import type { ReactElement } from "react";
 
@@ -38,7 +38,10 @@ vi.mock("@/lib/privacy-mirror-pages", () => ({
 }));
 
 import DeniedPageGate from "@/components/shell/DeniedPage";
+import { navDataMod } from "@/lib/navDataLazy";
 import Page, { generateMetadata } from "./page";
+
+beforeAll(async () => { await navDataMod.preload(); });
 
 const props = (section: string, path?: string[]) => ({ params: Promise.resolve({ section, path }) });
 const open = async (section: string, path?: string[]) => renderWithProviders((await Page(props(section, path))) as ReactElement);

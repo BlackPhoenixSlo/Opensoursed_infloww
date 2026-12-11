@@ -1,6 +1,8 @@
 "use client";
 
+import { preloadQuietly } from "@/lib/lazyModule";
 import { cn } from "@/lib/utils";
+import { gifPickerStripMod } from "./chatChunks";
 import { TOOLBAR_ICON } from "./ComposerToolbar";
 import { NotWiredNote, useGreyTap } from "./NotWired";
 
@@ -21,6 +23,8 @@ export function GifPickerButton({
           type="button"
           disabled={disabled && !offReason}
           aria-label="GIF"
+          onPointerEnter={() => !offReason && preloadQuietly(gifPickerStripMod)}
+          onFocus={() => !offReason && preloadQuietly(gifPickerStripMod)}
           {...(offTap.props ?? { onClick: onToggle, title: "Send a GIF" })}
           className={cn(
             TOOLBAR_ICON,

@@ -120,6 +120,7 @@ async function loadComponent(
 
   const mod = await import("@/components/NotificationToaster");
   ({ readNotifHistory } = await import("@/lib/notifSettings"));
+  await mod.clockInReminderMod.preload();
   const Toaster = () => <mod.NotificationToaster />;
   return Toaster;
 }

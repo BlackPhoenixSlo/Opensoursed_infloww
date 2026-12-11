@@ -263,7 +263,7 @@ def test_failed_over_only_stamps():
     assert _kinds(effects) == [] and len(effects) == 1 and nxt is None, "a log line, nothing else"
     assert effects[0].args == (3, ["a", "b", "c"]), effects
     st, effects, _ = decide(before, FailedOver(now=99.0, moved=()))
-    assert st["failed_over"] == 2 and st["failed_over_at"] == 99.0 and st["down"], "nobody moved: stays bad"
+    assert st["failed_over"] == 2 and "failed_over_at" not in st and st["down"], "nobody moved: stays bad, no stamp"
     assert "last_failover" not in st
     assert decide(None, FailedOver(now=1.0, moved=(("a", "x"),)))[0]["failed_over"] == 1
 
@@ -747,6 +747,21 @@ def test_the_watcher_goes_on_exactly_while_the_state_warrants_one():
         else:
             assert then is None and effects[-1:] == ["Unwatch"] and effects.count("Unwatch") == 1, \
                 (state, event, effects, then)
+
+
+@table("st, ready", [
+    (None, False),
+    (_st(), False),
+    ({**DOWN, "bad_reason": "down"}, True),
+    ({**DOWN, "bad_reason": "flapping"}, False),
+    ({**DOWN, "bad_reason": "flapping", "rechecks_failed": FAILOVER_AFTER_RECHECKS, "probe": {"ok": True}}, False),
+    ({**DOWN, "bad_reason": "flapping", "rechecks_failed": FAILOVER_AFTER_RECHECKS}, False),
+    ({**DOWN, "bad_reason": "flapping", "rechecks_failed": FAILOVER_AFTER_RECHECKS - 1, "probe": {"ok": False}}, False),
+    ({**DOWN, "bad_reason": "flapping", "rechecks_failed": FAILOVER_AFTER_RECHECKS, "probe": {"ok": False}}, True),
+    (_st(bad_reason="down", probe={"ok": False}), False),
+])
+def test_custom_failover_waits_for_an_outage(st, ready):
+    assert ph.custom_failover_ready(st) is ready, st
 
 
 def test_owner_move_and_trip_thresholds():

@@ -49,9 +49,31 @@ describe("HeaderTranslate", () => {
     const toggle = screen.getByRole("button", { name: "Translate messages" });
     expect(toggle).toBeDisabled();
     expect(toggle).toHaveAttribute("aria-pressed", "false");
-    expect(toggle).toHaveAttribute("title", "Auto-translate is off for this Creator: hover a message to translate it");
+    expect(toggle).toHaveAttribute("title", "Translation is off for this Creator");
     await userEvent.click(toggle);
     expect(readTranslateMode()).toBe(true);
+  });
+
+  it("points to the per-message Translate only while the Creator's auto-translate alone is off", () => {
+    const qc = makeTestQueryClient();
+    qc.setQueryData([...APPLIED_SETTINGS_KEY, ANON_PRINCIPAL, "acc1"], { messaging: { ai_translation: false, manual_only: true } });
+    renderWithProviders(<HeaderTranslate accountId="acc1" />, qc);
+    const toggle = screen.getByRole("button", { name: "Translate messages" });
+    expect(toggle).toBeDisabled();
+    expect(toggle).toHaveAttribute("title", "Auto-translate is off for this Creator");
+  });
+
+  it("does not carry the per-message hint over to the next Creator while its settings are unresolved", () => {
+    const get = vi.spyOn(relay, "get").mockImplementation(() => new Promise(() => {}));
+    try {
+      const qc = makeTestQueryClient();
+      qc.setQueryData([...APPLIED_SETTINGS_KEY, ANON_PRINCIPAL, "acc1"], { messaging: { ai_translation: false, manual_only: true } });
+      const { rerender } = renderWithProviders(<HeaderTranslate accountId="acc1" />, qc);
+      rerender(<HeaderTranslate accountId="acc2" />);
+      expect(screen.getByRole("button", { name: "Translate messages" })).toHaveAttribute("title", "Translation is off for this Creator");
+    } finally {
+      get.mockRestore();
+    }
   });
 
   it("the chevron opens the settings: the target language (English by default) and Hide original text", async () => {

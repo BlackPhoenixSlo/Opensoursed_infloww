@@ -6,7 +6,7 @@ import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-quer
 
 import { eventBus } from "@/lib/events";
 import { relay } from "@/lib/relay";
-import { mergeRosterCounts } from "@/lib/cellMerges";
+import { mergeRosterCounts } from "@/lib/rosterMerge";
 import { cellMode } from "@/lib/cellFlag";
 import { perCreatorCell } from "@/lib/cellMap";
 import { missingCells, type Merged } from "@/lib/cellRelays";

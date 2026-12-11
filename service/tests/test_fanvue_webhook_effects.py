@@ -32,9 +32,9 @@ _frames: list[dict] = []
 _real_fanout = events._fanout
 
 
-def _recording(event):
+def _recording(event, **kw):
     _frames.append(event)
-    return _real_fanout(event)
+    return _real_fanout(event, **kw)
 
 
 events._fanout = _recording

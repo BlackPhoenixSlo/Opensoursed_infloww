@@ -74,7 +74,7 @@ def caught():
             return real_absorb(aid, call, **kw)
         finally:
             _in_absorb = False
-    events._fanout = lambda f: 1
+    events._fanout = lambda f, **_kw: 1
     accounts.is_watcher = lambda aid: False
     oc._sleep = no_sleep
     of_pacing.absorb_429 = absorb

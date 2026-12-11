@@ -8,7 +8,9 @@ import { LockKeyhole } from "lucide-react";
 import { useGrantedPages } from "@/components/shell/useGrantedPages";
 import { useIsChatterOnly } from "@/components/shell/useIsChatterOnly";
 import { useAppliedSettings } from "@/lib/appliedSettings";
-import { deniedPage } from "@/lib/navData";
+import { useLazyModule } from "@/lib/lazyModule";
+import { navDataMod } from "@/lib/navDataLazy";
+import { isPopoutRoute } from "@/lib/popoutRoute";
 
 export function DeniedPagePanel({ noPages = false }: { noPages?: boolean }) {
   return (
@@ -34,9 +36,15 @@ export function DeniedPagePanel({ noPages = false }: { noPages?: boolean }) {
 export default function DeniedPageGate({ children }: { children: React.ReactNode }) {
   const pathname = usePathname() ?? "/";
   const chatterOnly = useIsChatterOnly();
-  const loading = useAppliedSettings().isLoading;
-  const granted = useGrantedPages();
-  if (chatterOnly && loading) return null;
-  if (deniedPage(pathname, granted)) return <DeniedPagePanel noPages={granted?.size === 0} />;
+  const applied = useAppliedSettings();
+  const pages = applied.data?.permissions?.pages;
+  const popoutAllowed = isPopoutRoute(pathname) && (!pages || pages.includes("/messages-pro"));
+  const granted = useGrantedPages(!popoutAllowed);
+  const needNav = !popoutAllowed && (chatterOnly || granted !== null);
+  const nav = useLazyModule(navDataMod, needNav);
+  if (chatterOnly && applied.isLoading) return null;
+  if (popoutAllowed) return <>{children}</>;
+  if (needNav && !nav) return null;
+  if (nav && nav.deniedPage(pathname, granted)) return <DeniedPagePanel noPages={granted?.size === 0} />;
   return <>{children}</>;
 }

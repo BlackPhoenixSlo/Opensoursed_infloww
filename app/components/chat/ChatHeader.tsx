@@ -21,8 +21,8 @@ import { MP } from "@/lib/messagesPro";
 import { type AccountPlatform, useFallbackPlatform } from "@/lib/platform";
 
 import { HeaderTranslate } from "./HeaderTranslate";
-import { useLazyModule } from "@/lib/lazyModule";
-import { chatActionsMenuMod, chatGalleryMod, fanAvatarMenuMod } from "./chatChunks";
+import { preloadQuietly, useLazyModule } from "@/lib/lazyModule";
+import { chatActionsMenuMod, chatGalleryMod, chatSearchMod, fanAvatarMenuMod, fanDrawerMod } from "./chatChunks";
 import { patchCachedChat } from "./useMarkChatRead";
 import { ICON_BUTTON } from "./MenuParts";
 import { OpenInNewTabButton } from "./FanTabs";
@@ -113,6 +113,8 @@ export function ChatHeader({
           <div ref={avatarRef} className="contents">
             <button
               type="button"
+              onPointerEnter={() => preloadQuietly(fanAvatarMenuMod)}
+              onFocus={() => preloadQuietly(fanAvatarMenuMod)}
               onClick={() => setAvatarOpen((v) => !v)}
               aria-expanded={avatarOpen}
               aria-controls={avatarOpen ? avatarMenuId : undefined}
@@ -143,6 +145,8 @@ export function ChatHeader({
             <span className={cn(editNameSlot, "relative")}>
               <button
                 type="button"
+                onPointerEnter={() => preloadQuietly(fanDrawerMod)}
+                onFocus={() => preloadQuietly(fanDrawerMod)}
                 onClick={onEditName}
                 className={cn(MP.chatHeader.editNameTarget, "absolute grid place-items-center pointer-events-auto text-fg-dim hover:text-fg")}
                 title="Edit name"
@@ -168,6 +172,8 @@ export function ChatHeader({
             </button>
             <button
               type="button"
+              onPointerEnter={() => preloadQuietly(fanDrawerMod)}
+              onFocus={() => preloadQuietly(fanDrawerMod)}
               onClick={onToggleInsights}
               className={cn(MP.ours.ChatHeader.rightIcon, "grid place-items-center", RIGHT_ICON_COLOUR)}
               title="Fan insights"
@@ -178,6 +184,8 @@ export function ChatHeader({
             </button>
             <button
               type="button"
+              onPointerEnter={() => preloadQuietly(chatActionsMenuMod)}
+              onFocus={() => preloadQuietly(chatActionsMenuMod)}
               onClick={() => setActionsOpen((v) => !v)}
               className={cn(MP.ours.ChatHeader.rightIcon, MP.chatHeader.kebab, "grid place-items-center", RIGHT_ICON_COLOUR)}
               title="More actions"
@@ -216,6 +224,8 @@ export function ChatHeader({
           <Divider />
           <button
             type="button"
+            onPointerEnter={() => preloadQuietly(fanDrawerMod)}
+            onFocus={() => preloadQuietly(fanDrawerMod)}
             onClick={onOpenNotes}
             className={cn(LINE_ICON, "flex-none text-fg-dim hover:text-fg")}
             title="Notes"
@@ -230,6 +240,8 @@ export function ChatHeader({
               <Divider />
               <button
                 type="button"
+                onPointerEnter={() => preloadQuietly(chatGalleryMod)}
+                onFocus={() => preloadQuietly(chatGalleryMod)}
                 onClick={() => setGalleryOpen(true)}
                 aria-haspopup="dialog"
                 className={cn(LABEL_BUTTON, "flex-none text-fg-dim hover:text-fg")}
@@ -246,6 +258,8 @@ export function ChatHeader({
               <span className="relative flex flex-none">
                 <button
                   type="button"
+                  onPointerEnter={() => !findOff && preloadQuietly(chatSearchMod)}
+                  onFocus={() => !findOff && preloadQuietly(chatSearchMod)}
                   {...(findTap.props ?? { onClick: onToggleFind, "aria-expanded": findOpen, title: "Search this conversation" })}
                   className={cn(
                     LABEL_BUTTON,

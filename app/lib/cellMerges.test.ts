@@ -197,7 +197,7 @@ describe("mergeProxies", () => {
     };
     expect(mergeProxies([s02, s03])).toEqual({
       proxies: [...s02.proxies, ...s03.proxies],
-      pool: { size: 4, account_ids: ["11", "22"], bad: 1, proxies: [slot(1, "healthy"), slot(1, "bad"), slot(2, "rechecking")] },
+      pool: { size: 2, account_ids: ["11", "22"], bad: 1, proxies: [slot(1, "healthy"), slot(1, "bad"), slot(2, "rechecking")] },
       accounts: [{ id: "10" }, { id: "11" }, { id: "20" }, { id: "21" }, { id: "22" }],
     });
   });
@@ -208,7 +208,7 @@ describe("mergeProxies", () => {
       [slot(3, "suspect", "s02"), slot(1, "healthy", "s03"), slot(2, "healthy", "s03")]],
   ] as const)("%s", (_name, cells, rows) => {
     const out = mergeProxies(cells.map((proxies) => ({ proxies: [], pool: { size: 3, account_ids: [], bad: 1, proxies: [...proxies] } })));
-    expect(out.pool).toEqual({ size: 6, account_ids: [], bad: 2, proxies: rows });
+    expect(out.pool).toEqual({ size: 3, account_ids: [], bad: 1, proxies: rows });
   });
   it("retains the Cell and endpoint of each colliding proxy label", () => {
     const a = { ...proxy("p", ["10"], "healthy"), cell: "s02" };

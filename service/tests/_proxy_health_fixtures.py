@@ -122,7 +122,7 @@ def _pool(n: int = 3, tier_break: int | None = None) -> list[str]:
 
 
 def _on(label: str) -> list[str]:
-    return sorted(proxies._ids_on(proxies.get_by_label(label)))
+    return sorted(proxies.ids_on(proxies.get_by_label(label)))
 
 
 def _bad(label: str, due: bool = False) -> None:

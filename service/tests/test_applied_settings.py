@@ -583,15 +583,29 @@ def case_creator_switch_off_refuses_owner_and_chatter_and_applied_reads_false():
 
 
 def case_creator_switch_off_still_lets_a_manual_click_translate_unless_the_agency_is_off():
+    _put(OWNER_A, "messaging", {"ai_translation": False, "prompt": PROMPT})
     _switch(OWNER_B, "creator_b", False)
     _switch(OWNER_A, "creator_a", False)
+    os.environ["TRANSLATE_ON_SEND"] = "1"
     try:
         _translated(_translate(OWNER_B, "gate hola manual uno", "creator_b", manual=True), "gate hola manual uno")
         _translated(_translate(CHATTER_B, "gate hola manual dos", "creator_b", manual=True), "gate hola manual dos")
+        assert _applied(CHATTER_B, "creator_b")["messaging"] == MANUAL_ONLY
         _refused(_translate(CHATTER_A, "gate hola manual tres", "creator_a", manual=True))
         assert _applied(CHATTER_A, "creator_a")["messaging"] == NO_TRANSLATION
+        _translated(_translate(OWNER_A, "gate hola manual cinco", "creator_a", manual=True), "gate hola manual cinco")
+        assert _applied(OWNER_A, "creator_a")["messaging"] == MANUAL_ONLY
         _refused(_translate(OWNER_B, "gate hola manual cuatro", manual=True), CREATOR_OFF)
+        with _patched_provider():
+            r = OWNER_B.post(TRANSLATE, json={"texts": ["gate uno", "gate dos"], "target": "en", "manual": True},
+                             headers={"X-Account-Id": IDS["creator_b"]})
+        _refused(r, CREATOR_OFF)
+        with _roles_not_enforced():
+            _refused(_translate(CHATTER_AB, "gate hola manual seis", "creator_a", manual=True))
+            _translated(_translate(CHATTER_AB, "gate hola manual siete", "creator_b", manual=True), "gate hola manual siete")
+            _refused(_translate(CHATTER_AB, "gate hola manual ocho", manual=True), CREATOR_OFF)
     finally:
+        os.environ.pop("TRANSLATE_ON_SEND", None)
         _switch(OWNER_B, "creator_b", True)
         _switch(OWNER_A, "creator_a", True)
 

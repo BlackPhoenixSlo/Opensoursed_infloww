@@ -8,7 +8,7 @@ import { MP } from "@/lib/messagesPro";
 import { UPLOAD_ACCEPT } from "@/hooks/useComposerUploads";
 import { preloadQuietly } from "@/lib/lazyModule";
 import { cn } from "@/lib/utils";
-import { ppvSectionMod } from "./chatChunks";
+import { ppvSectionMod, richTextEditorMod, vaultPickerMod } from "./chatChunks";
 import { MENU_PANEL } from "./MenuParts";
 import { useTranslationAllowed } from "@/lib/appliedSettings";
 
@@ -149,9 +149,9 @@ export const ComposerToolbar = memo(function ComposerToolbar({
       <div className="hidden md:contents">{gif}</div>
       <button
         type="button"
-        onPointerEnter={() => preloadQuietly(ppvSectionMod)}
-        onFocus={() => preloadQuietly(ppvSectionMod)}
-        onPointerDown={() => { preloadQuietly(ppvSectionMod); onVaultPointerDown?.(); }}
+        onPointerEnter={() => { preloadQuietly(ppvSectionMod); preloadQuietly(vaultPickerMod); }}
+        onFocus={() => { preloadQuietly(ppvSectionMod); preloadQuietly(vaultPickerMod); }}
+        onPointerDown={() => { preloadQuietly(ppvSectionMod); preloadQuietly(vaultPickerMod); onVaultPointerDown?.(); }}
         onClick={onVault}
         disabled={vaultDisabled}
         aria-label="Vault"
@@ -177,6 +177,8 @@ export const ComposerToolbar = memo(function ComposerToolbar({
       {aa && (
         <button
           type="button"
+          onPointerEnter={() => preloadQuietly(richTextEditorMod)}
+          onFocus={() => preloadQuietly(richTextEditorMod)}
           onClick={aa.onToggle}
           onMouseDown={(e) => e.preventDefault()}
           disabled={disabled}

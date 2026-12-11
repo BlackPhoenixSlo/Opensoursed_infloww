@@ -1,5 +1,6 @@
 import { Skeleton, TableSkeleton } from "@/components/ui/Skeleton";
-import { findNavLabel, hasCreatorColumn, rendersAlone } from "@/lib/navData";
+import { navDataMod } from "@/lib/navDataLazy";
+import { hasCreatorColumn, rendersAlone } from "@/lib/popoutRoute";
 import { useNativeShellConfirmed } from "@/lib/nativeShell";
 import { cn } from "@/lib/utils";
 
@@ -44,7 +45,7 @@ export default function BootSkeleton({ pathname }: { pathname: string }) {
           ))}
         </div>
         <main className="flex-1 min-w-0 min-h-[calc(100dvh-var(--chrome-top))] bg-bg rounded-tl-xl overflow-clip">
-          {pathname === "/" ? <DashboardBoot /> : <PageBoot title={findNavLabel(pathname)} />}
+          {pathname === "/" ? <DashboardBoot /> : <PageBoot title={navDataMod.current?.findNavLabel(pathname)} />}
         </main>
       </div>
     </Frame>

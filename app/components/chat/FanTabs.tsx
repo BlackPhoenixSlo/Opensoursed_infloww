@@ -11,10 +11,11 @@ import { fanActivityFrom, type TransactionRow } from "@/hooks/useLastPurchases";
 import { ofUserNameKey } from "@/hooks/useOFUser";
 import type { FanId } from "@/lib/fanId";
 import { MP } from "@/lib/messagesPro";
-import { fanDeepLinkHref } from "@/lib/navData";
+import { fanDeepLinkHref } from "@/lib/popoutRoute";
 import type { OFChatItem } from "@/lib/relay";
 import { cn } from "@/lib/utils";
 import { OpenInNewWindowMenu } from "./OpenInNewWindowMenu";
+import { preloadChatSurface } from "./LazyChatSurface";
 import { UnreadMiniBadge } from "./UnreadMiniBadge";
 import { ROW_BADGE_LABEL, type RowBadge, rowBadges } from "./fanRowBadges";
 import type { Seen } from "./isFanOnline";
@@ -147,6 +148,9 @@ export function FanTabs({ activeKey, creatorId = null, onActivate, onClosed }: {
                 type="button"
                 role="tab"
                 aria-selected={active}
+                onPointerEnter={preloadChatSurface}
+                onFocus={preloadChatSurface}
+                onPointerDown={preloadChatSurface}
                 onClick={() => onActivate(t)}
                 title={`${t.name} · ${creatorName(t.accountId)}`}
                 className={cn(O.tabPick, "flex min-w-0 items-center")}
@@ -192,6 +196,9 @@ export function OpenInNewTabButton({ accountId, fanId, name }: {
   return (
     <button
       type="button"
+      onPointerEnter={preloadChatSurface}
+      onFocus={preloadChatSurface}
+      onPointerDown={preloadChatSurface}
       onClick={() => open({ accountId, fanId, name })}
       disabled={employeeKey === null || full}
       title={full

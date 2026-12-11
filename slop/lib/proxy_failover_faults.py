@@ -58,7 +58,7 @@ def _pool_assign_drops_unanswered_login() -> None:
 
 def _proxy_recheck_never_runs() -> None:
     import proxy_health
-    proxy_health._arm_recheck = lambda label: proxy_health.log.warning(
+    proxy_health._arm_recheck = lambda label, *_: proxy_health.log.warning(
         "slop fault proxy-recheck-never-runs: %s not rechecked", label)
 
 
@@ -88,13 +88,14 @@ def _proxy_watch_claim_released_late() -> None:
         st2, effects, nxt = real_decide(st, ev)
         return st2, [e for e in effects if not isinstance(e, ph.Unwatch)], nxt
 
-    def watch(label: str) -> None:
+    def watch(label: str, *gen) -> None:
         try:
-            real_watch(label)
+            real_watch(label, *gen)
         finally:
             time.sleep(WATCH_RELEASE_LAG_S)
             with proxy_health._lock:
-                proxy_health._watchers.discard(label)
+                if not gen or proxy_health._watchers.get(label) == gen[0]:
+                    proxy_health._watchers.pop(label, None)
     ph.decide = decide
     proxy_health._watch = watch
 

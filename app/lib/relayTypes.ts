@@ -78,7 +78,7 @@ export interface PoolSlot {
   health: Pick<ProxyHealth, "state" | "refusals" | "inflight" | "inflight_peak"> & { down: boolean };
   ttfb_ms: number | null;
   creators: number;
-  account_ids: string[];
+  account_ids?: string[];
 }
 
 export interface ProxyPool { size: number; account_ids: string[]; bad: number; proxies?: PoolSlot[] }
@@ -93,10 +93,11 @@ export interface ProxyMeta {
   notes?: string;
   verified_ip?: string | null;
   verified_at?: string | null;
-  quality?: "dead" | "rotating" | "slow";
+  quality?: "dead" | "rotating" | "slow" | "ok";
   quality_since?: string;
   user_id?: string | null;
   health?: ProxyHealth;
+  ttfb_ms?: number | null;
   // Many accounts may share one proxy; the UI warns on >1 because OF correlates same-IP behaviour.
   assigned_account_ids?: string[];
   assigned_accounts?: Array<{ id: string; nickname?: string | null; color?: string | null }>;

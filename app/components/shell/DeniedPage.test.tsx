@@ -158,4 +158,24 @@ describe("the denied-page panel", () => {
     renderShell();
     expect(screen.getByText("Employee reports page")).toBeInTheDocument();
   });
+
+  it("lets a granted chatter through on /messages-pro and blocks a denied chatter there", () => {
+    pathname = "/messages-pro";
+    applied = enforced(["/messages-pro"]);
+    const { rerender } = renderWithProviders(
+      <AppShell>
+        <EmployeeReportsProbe />
+      </AppShell>,
+    );
+    expect(screen.getByText("Employee reports page")).toBeInTheDocument();
+    expect(screen.queryByText("Your role does not allow this page")).toBeNull();
+
+    applied = enforced(["/"]);
+    rerender(
+      <AppShell>
+        <EmployeeReportsProbe />
+      </AppShell>,
+    );
+    expect(screen.getByText("Your role does not allow this page")).toBeInTheDocument();
+  });
 });

@@ -169,12 +169,14 @@ _DONE_NOTIFS: dict[_NotifKey, None] = {}
 # Separate from _DONE_NOTIFS: only a ping that reached a live subscriber lands here, so an empty room re-offers the sale.
 _ANNOUNCED_NOTIFS: dict[_NotifKey, None] = {}
 
+_RINGED_NOTIFS: dict[_NotifKey, None] = {}
+
 _NOTIF_MEMO_MAX = 4096
 
 _CATCHUP_UNFINISHED: set[str] = set()
 
-# Bounds toast noise when a restart re-walks an already announced feed page.
-_ANNOUNCE_MAX_AGE_S = 2 * 60 * 60
+# Owner decision: an older sale is still in the notification box, a pop-up past 10 min is noise. Also bounds re-alerts after a restart.
+_ANNOUNCE_MAX_AGE_S = 10 * 60
 
 
 def _remember(memo: dict[_NotifKey, None], key: _NotifKey) -> None:
@@ -212,6 +214,7 @@ def _msg_key(account_id: str, notif_id: Any) -> _NotifKey:
 
 
 async def _broadcast_purchase(account_id: str, p: dict[str, Any]) -> bool:
+    key = _msg_key(account_id, p["notif_id"])
     # Unconditional, even with nobody watching: the WS sends no ledger row, so this is the only money bust before the ledger.
     relay_cache.invalidate_money_feeds(str(account_id))
     try:
@@ -226,7 +229,8 @@ async def _broadcast_purchase(account_id: str, p: dict[str, Any]) -> bool:
                 "name": (str(p["name"]) if p.get("name") else None),
             },
             "__account_id": str(account_id),
-        })
+        }, ring=key not in _RINGED_NOTIFS)
+        _remember(_RINGED_NOTIFS, key)
     except Exception:  # noqa: BLE001
         log.debug("purchase_notified broadcast failed account=%s", account_id,
                   exc_info=True)

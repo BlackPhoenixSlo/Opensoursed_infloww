@@ -249,6 +249,12 @@ def failover_due(st: State) -> bool:
     return bool(st and st["down"] and st.get("rechecks_failed", 0) >= FAILOVER_AFTER_RECHECKS)
 
 
+def custom_failover_ready(st: State) -> bool:
+    if not (st and st["down"]):
+        return False
+    return st.get("bad_reason") == "down" or (failover_due(st) and (st.get("probe") or {}).get("ok") is False)
+
+
 def recheck_delay(base: float, failed: int) -> float:
     return base if failed <= 0 else min(base * 2 ** min(failed, 64), RECHECK_MAX_S)
 
@@ -366,8 +372,9 @@ def decide(st: State, ev: Event) -> tuple[State, list[Effect], Next]:
 
     if isinstance(ev, FailedOver):
         cur = st if st is not None else blank()
-        nxt = {**cur, "failed_over_at": ev.now, "failed_over": cur.get("failed_over", 0) + len(ev.moved)}
+        nxt = {**cur, "failed_over": cur.get("failed_over", 0) + len(ev.moved)}
         if ev.moved:
+            nxt["failed_over_at"] = ev.now
             nxt["last_failover"] = {"at": ev.now, "moved": [{"account_id": a, "to": t} for a, t in ev.moved]}
             return nxt, [Log(logging.WARNING, "proxy %s: %d Creator(s) moved to healthy proxies: %s",
                              (len(ev.moved), [a for a, _ in ev.moved]))], None

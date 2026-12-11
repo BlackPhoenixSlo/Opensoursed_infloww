@@ -63,19 +63,19 @@ import { proxyImage } from "@/lib/mediaUrl";
 import { type FanId, lastMessageFromFan } from "@/lib/fanId";
 import { excludedFromBadges, isUnreadChat } from "@/lib/chatUnread";
 import { sessionConnectivity } from "@/lib/sessionConnectivity";
-import { FanListBulkBar } from "./FanListBulkBar";
+import { lazyModule, useLazyModule } from "@/lib/lazyModule";
+import { preloadChatSurface } from "./LazyChatSurface";
+import { useIdleChunkPreload } from "./idleChunkPreload";
 import { fanListChips } from "./fanListChips";
 import { inboxListState } from "./inboxListState";
 import { FanListFilters, type ActiveChip } from "./FanListFilters";
 import { FanListHeader } from "./FanListHeader";
-import { useIdleChunkPreload } from "./idleChunkPreload";
 import { FanListEmpty, FanListSkeleton, LoadMoreConversations, ShowMoreRows } from "./FanListStates";
 import { FanRow, fanNameOf } from "./FanRow";
 import {
   initialPaging, pagingReducer, pagingView,
 } from "./fanListPaging";
 import { attentionCount, chipCountsWithUnreadView, sortFanRows } from "./fanListSort";
-import { FolderPicker } from "./FolderPicker";
 import { PerfNotice } from "./PerfNotice";
 import { SplitInbox } from "./SplitInbox";
 import { totalSpendOf } from "./totalSpend";
@@ -86,6 +86,8 @@ import { badgeReady, badgeUnread, todaysUnread, totalsOn, unreadBadgeSources, ty
 import { BRAND_NAME } from "@/lib/brand";
 
 const NO_TOTALS: CreatorFreshnessState = {};
+const bulkBarMod = lazyModule(() => import("./FanListBulkBar"));
+const folderPickerMod = lazyModule(() => import("./FolderPicker"));
 
 /** Owe reply auto-paginates until OWE_REPLY_TARGET rows are filled or
  *  OWE_REPLY_SCAN_CAP rows have been scanned (whichever comes first). */
@@ -250,12 +252,14 @@ export function FanList({
   // (app/lib/relaySchedule.ts), so the rest of that Creator's reads never wait behind other Creators'.
   const pressRow = useCallback((aid: string, fid: FanId) => {
     if (!aid || !fid) return;
+    preloadChatSurface();
     chatWarm(aid, fid, "press");
     setRelayFocus(aid);
     prefetchChatScreen(qc, aid, principal, fid);
     void prefetchChatMessages(qc, aid, fid, { yieldOnOpen: false, user: true, staleTime: warmWindowMs });
   }, [qc, principal, warmWindowMs]);
   const scheduleRowPrefetch = useCallback((aid: string, fid: FanId, trigger: "hover" | "focus") => {
+    preloadChatSurface();
     if (prefetchTimerRef.current != null) window.clearTimeout(prefetchTimerRef.current);
     prefetchTimerRef.current = window.setTimeout(() => {
       prefetchTimerRef.current = null;
@@ -579,6 +583,8 @@ export function FanList({
   // The rows drawn: the first `renderCap` (ROW_RENDER_STEP).
   const renderedRows = sortedDisplayRows.length > paging.renderCap ? sortedDisplayRows.slice(0, paging.renderCap) : sortedDisplayRows;
   useIdleChunkPreload(renderedRows.length > 0);
+  const bulkBar = useLazyModule(bulkBarMod, picks !== null);
+  const folderPicker = useLazyModule(folderPickerMod, pickerOpen && !!singleAcctId);
   const hiddenRows = sortedDisplayRows.length - renderedRows.length;
   const hiddenRowsRef = useRef(hiddenRows);
   hiddenRowsRef.current = hiddenRows;
@@ -849,8 +855,8 @@ export function FanList({
           chips={chips}
           onOpenFolderPicker={() => setPickerOpen(true)}
         />
-        {picks && (
-          <FanListBulkBar
+        {picks && bulkBar && (
+          <bulkBar.FanListBulkBar
             picked={pickedRows}
             shownCount={sortedDisplayRows.length}
             listsAccountId={scopePlatforms.some((p) => can(p, "filter_folders")) ? singleAcctId : null}
@@ -866,8 +872,8 @@ export function FanList({
           accountIds={splitTargets} scope={scope.kind} open={splitInboxOpen} onClose={() => setSplitInboxOpen(false)} fans={splitFans}
         />
       )}
-      {pickerOpen && singleAcctId && (
-        <FolderPicker
+      {pickerOpen && singleAcctId && folderPicker && (
+        <folderPicker.FolderPicker
           accountId={singleAcctId}
           onClose={() => setPickerOpen(false)}
         />

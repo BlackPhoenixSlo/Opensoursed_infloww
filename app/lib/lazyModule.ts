@@ -1,4 +1,4 @@
-import { useEffect, useReducer } from "react";
+import { useCallback, useEffect, useReducer } from "react";
 
 export interface LazyModule<T> {
   preload: () => Promise<T>;
@@ -44,7 +44,7 @@ export interface LazyModuleState<T> {
   retry: () => void;
 }
 
-export function useLazyModuleState<T>(m: LazyModule<T>, want = true): LazyModuleState<T> {
+export function useLazyModuleState<T>(m: LazyModule<T>, want = true, rethrow = true): LazyModuleState<T> {
   const [{ failed }, dispatch] = useReducer(loadReducer, { tick: 0, failed: false });
   const mod = m.current;
   useEffect(() => {
@@ -55,12 +55,20 @@ export function useLazyModuleState<T>(m: LazyModule<T>, want = true): LazyModule
     if (mod !== undefined || failed) return;
     void m.preload().then(
       () => dispatch("landed"),
-      (e: unknown) => { dispatch("failed"); throw e; },
+      (e: unknown) => {
+        dispatch("failed");
+        if (rethrow) throw e;
+      },
     );
-  }, [m, mod, want, failed]);
-  return { mod, failed: failed && mod === undefined, retry: () => dispatch("retry") };
+  }, [m, mod, want, failed, rethrow]);
+  const retry = useCallback(() => dispatch("retry"), []);
+  return { mod, failed: failed && mod === undefined, retry };
 }
 
 export function useLazyModule<T>(m: LazyModule<T>, want = true): T | undefined {
   return useLazyModuleState(m, want).mod;
+}
+
+export function useLazyModuleQuiet<T>(m: LazyModule<T>, want = true): T | undefined {
+  return useLazyModuleState(m, want, false).mod;
 }

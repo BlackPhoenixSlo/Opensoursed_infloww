@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from concurrent.futures import Future, ThreadPoolExecutor, wait
-from typing import Any
+from concurrent.futures import ThreadPoolExecutor
+from typing import AbstractSet, Any, NamedTuple
 
 from fastapi import APIRouter, Body, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -10,8 +10,9 @@ import accounts as account_registry
 import proxies as proxy_registry
 import proxy_health
 import proxy_probe
+import speed_probe
 from audit_log import credential_write
-from auth import assert_account_owned
+from auth import AuthedUser, assert_account_owned
 from brand import BRAND_NAME
 from relay_host import get_request_user as _get_request_user
 from relay_host import invalidate_client as _invalidate_client
@@ -38,14 +39,24 @@ class _AssignBody(BaseModel):
     account_id: str | None = Field(None, description="OF account id to bind this proxy to (null to unassign)")
 
 
-def _health_view(h: dict[str, Any], site_owner: bool, keys: tuple[str, ...] | None = None) -> dict[str, Any]:
+def _health_view(h: dict[str, Any], site_owner: bool, keys: tuple[str, ...] | None = None, shared: bool = False,
+                 mine: AbstractSet[str] = frozenset(), visible: AbstractSet[str] = frozenset()) -> dict[str, Any]:
     out = {k: v for k, v in h.items() if keys is None or k in keys}
     if not site_owner:
-        out.pop("inflight", None)
-        out.pop("inflight_peak", None)
+        for k in ("inflight", "inflight_peak", *(("failed_over", "failed_over_at") if shared else ())):
+            out.pop(k, None)
         if "refusals" in out:
             out["refusals"] = {k: out["refusals"][k] for k in ("window_s", "pct")}
+    if lf := out.pop("last_failover", None):
+        moved = [{"account_id": m["account_id"], "to": m["to"] if site_owner or m["to"] in visible else None}
+                 for m in lf["moved"] if m["account_id"] in mine]
+        if moved:
+            out["last_failover"] = {"at": lf["at"], "moved": moved}
     return out
+
+
+def _listed(p: dict[str, Any], user: AuthedUser | None) -> bool:
+    return user is None or p.get("user_id") in (None, user.id)
 
 
 @router.get("/admin/proxies")
@@ -78,11 +89,12 @@ def admin_proxies_list() -> dict[str, Any]:
     pool_size = pool_bad = 0
     down = proxy_health.down_labels()
     site_owner = user is None or user.is_admin
+    visible = {p["label"] for p in proxies_list if not proxy_registry.is_pool(p) and _listed(p, user)}
     for p in proxies_list:
         if proxy_registry.is_pool(p):
             # Pool proxies are never listed: only counts, and the viewer's accounts on one.
             pool_size += 1
-            on = proxy_registry._ids_on(p)
+            on = proxy_registry.ids_on(p)
             mine = [aid for aid in on if aid in by_aid]
             pool_ids += mine
             pool_bad += p.get("label") in down
@@ -94,12 +106,11 @@ def admin_proxies_list() -> dict[str, Any]:
                     "creators": sum(aid in creator_ids and (site_owner or aid in by_aid) for aid in on),
                     "account_ids": mine})
             continue
-        if user is not None:
-            pu = p.get("user_id")
-            if pu is not None and pu != user.id:
-                continue
+        if not _listed(p, user):
+            continue
         out = dict(p)
-        ids = proxy_registry._ids_on(p)
+        out["user_id"] = p.get("user_id")
+        ids = proxy_registry.ids_on(p)
         bound = [
             {
                 "id": aid,
@@ -113,15 +124,12 @@ def admin_proxies_list() -> dict[str, Any]:
         out["assigned_account"] = bound[0] if bound else None
         out["assigned_account_id"] = bound[0]["id"] if bound else None
         out["url"] = proxy_registry.proxy_url(p)
-        out["health"] = _health_view(proxy_health.snapshot(p["label"]), site_owner)
+        out["health"] = _health_view(proxy_health.snapshot(p["label"]), site_owner, shared=p.get("user_id") is None,
+                                     mine=by_aid.keys(), visible=visible)
+        out["ttfb_ms"] = proxy_health.fresh_ttfb(p)
+        if not p.get("quality") and out["health"].get("small_at") is not None:
+            out["quality"] = "ok"
         enriched.append(out)
-    seen = {p["label"] for p in enriched}
-    for out in enriched:
-        if lf := out["health"].pop("last_failover", None):
-            moved = [{"account_id": m["account_id"], "to": m["to"] if site_owner or m["to"] in seen else None}
-                     for m in lf["moved"] if m["account_id"] in by_aid]
-            if moved:
-                out["health"]["last_failover"] = {"at": lf["at"], "moved": moved}
     return {
         "proxies": enriched,
         "pool": {"size": pool_size, "account_ids": pool_ids, "bad": pool_bad, "proxies": pool_rows},
@@ -132,35 +140,23 @@ def admin_proxies_list() -> dict[str, Any]:
     }
 
 
-def _get_listed_proxy(label: str) -> dict[str, Any]:
+def _get_listed_proxy(label: str, user: AuthedUser | None) -> dict[str, Any]:
     p = proxy_registry.get_by_label(label)
-    if p is None or proxy_registry.is_pool(p):
+    if p is None or proxy_registry.is_pool(p) or not _listed(p, user):
         raise HTTPException(status_code=404, detail=f"no proxy with label {label!r}")
     return p
 
 
 def _assert_proxy_owned_or_mine(label: str) -> dict[str, Any]:
-    p = _get_listed_proxy(label)
     user = _get_request_user()
-    if user is None:
-        return p
-    pu = p.get("user_id")
-    if pu is None:
+    p = _get_listed_proxy(label, user)
+    if user is not None and p.get("user_id") is None:
         raise HTTPException(status_code=403, detail="shared default proxy is read-only")
-    if pu != user.id:
-        raise HTTPException(status_code=403, detail="not your proxy")
     return p
 
 
 def _assert_proxy_assignable(label: str) -> dict[str, Any]:
-    p = _get_listed_proxy(label)
-    user = _get_request_user()
-    if user is None:
-        return p
-    pu = p.get("user_id")
-    if pu is not None and pu != user.id:
-        raise HTTPException(status_code=404, detail=f"no proxy with label {label!r}")
-    return p
+    return _get_listed_proxy(label, _get_request_user())
 
 
 @router.post("/admin/proxies")
@@ -168,25 +164,18 @@ def admin_proxies_upsert(body: _ProxyBody = Body(...)) -> dict[str, Any]:
     payload = body.model_dump()
     user = _get_request_user()
     existing = proxy_registry.get_by_label(payload.get("label", ""))
-    if proxy_registry.is_pool(existing):
-        raise HTTPException(status_code=403, detail=f"{BRAND_NAME} proxy is read-only")
     if existing is None and proxy_registry.is_reserved_label(payload.get("label", "")):
         raise HTTPException(status_code=400, detail=f"label is reserved for the {BRAND_NAME} proxy pool")
     if user is not None:
-        if existing is not None:
-            eu = existing.get("user_id")
-            if eu is None:
-                raise HTTPException(status_code=403, detail="shared default proxy is read-only")
-            if eu != user.id:
-                raise HTTPException(status_code=403, detail="not your proxy")
-            # Preserve owner: a payload field must not reassign ownership.
-            payload["user_id"] = eu
-        else:
-            payload["user_id"] = user.id
+        payload["user_id"] = user.id
     try:
-        entry = proxy_registry.upsert(payload)
+        entry, _, moved = proxy_registry.upsert_entry(payload, user.id if user is not None else None)
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e))
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+    if moved:
+        proxy_health.forget(entry["label"])
     # An upsert edits creds in place under the same label; pooled clients would keep dialing the OLD proxy.
     # Assignment is per session-file, owned by one account: invalidating the whole pool is the simplest correct option.
     _invalidate_client()
@@ -208,59 +197,75 @@ _BULK_TEST_WORKERS = 16
 _BULK_TEST_DEADLINE_S = 30.0
 
 
+def _bulk_verdict(capped: bool, ok: bool, exists: bool, error: str | None = None) -> tuple[bool, str | None]:
+    kept = " (existing proxy kept)" if exists else ""
+    if capped:
+        return (False, "not tested in time" + kept) if exists else (True, "not tested in time; kept untested")
+    return (True, None) if ok else (False, f"test failed: {error or 'no answer'}{kept}")
+
+
+class _Line(NamedTuple):
+    n: int
+    text: str
+    entry: dict[str, Any]
+
+
 @router.post("/admin/proxies/bulk", dependencies=[Depends(credential_write)])
 def admin_proxies_bulk(body: _ProxyBulkBody = Body(...)) -> dict[str, Any]:
     """Paste many proxies at once, one per line (formats: docs/proxies.md).
     Blank and `#` lines are skipped. Passwords never appear in the response.
-    Each proxy gets the single-add test; a new one that fails is removed again,
-    an existing label is kept. Failures and proxies not tested in time are in `errors`."""
+    Each proxy gets the single-add test before it is saved: a failing one is not saved
+    (an existing label keeps its old creds). A new proxy not tested in time is saved untested;
+    an existing one keeps its old creds. Failures and untested proxies are in `errors`."""
     owner = _proxy_owner()
-    pending: dict[str, tuple[int, str, dict[str, Any], bool]] = {}
+    lines: dict[str, _Line] = {}
     errors: list[dict[str, Any]] = []
+
+    def fail(ln: _Line | tuple[int, str], reason: str) -> None:
+        errors.append({"line": ln[0], "text_redacted": proxy_registry.redact_line(ln[1]), "reason": reason})
     for n, raw in enumerate(body.text.splitlines(), start=1):
         line = raw.strip()
         if not line or line.startswith("#"):
             continue
         try:
-            e, created = proxy_registry.upsert_line(line, body.scheme, owner=owner)
+            e = proxy_registry.parse_owned_line(line, body.scheme, owner=owner)
         except (ValueError, PermissionError) as exc:
-            errors.append({"line": n, "text_redacted": proxy_registry.redact_line(line),
-                           "reason": str(exc)})
+            fail((n, line), str(exc))
             continue
-        label = e["label"]
-        pending[label] = (n, line, e, created or (label in pending and pending[label][3]))
+        if (prev := lines.get(e["label"])) is not None:
+            fail(prev, f"replaced by line {n} (same label)")
+        lines[e["label"]] = _Line(n, line, e)
+    jobs = [(ln, probe) for ln in lines.values() for probe in (proxy_probe.probe_of, proxy_probe.probe)]
+    results = speed_probe.probe_many(jobs, lambda job, _deadline: job[1](job[0].entry),
+                                     workers=_BULK_TEST_WORKERS, cap_s=_BULK_TEST_DEADLINE_S)
     added: list[dict[str, Any]] = []
-    if pending:
-        pool = ThreadPoolExecutor(_BULK_TEST_WORKERS)
-        futs = {label: _submit_probes(pool, e) for label, (_, _, e, _) in pending.items()}
-        wait([f for pair in futs.values() for f in pair], timeout=_BULK_TEST_DEADLINE_S)
-        pool.shutdown(wait=False, cancel_futures=True)
-        for label, (n, line, e, new) in pending.items():
-            hf, tf = futs[label]
-            if not all(f.done() and not f.cancelled() and f.exception() is None for f in (hf, tf)):
-                reason = "not tested in time; kept untested"
-            elif (res := _record_test(e, hf.result(), tf.result()))["ok"]:
-                added.append({k: e.get(k) for k in ("label", "host", "port", "scheme", "username")})
+    saved = 0
+    for i, ln in enumerate(lines.values()):
+        health, trace = results[2 * i], results[2 * i + 1]
+        if trace.get("error") == "cap":
+            trace = {"ok": False}
+        capped = health.get("error") == "cap"
+        save, reason = _bulk_verdict(capped, bool(health.get("ok")),
+                                     proxy_registry.get_by_label(ln.entry["label"]) is not None, health.get("error"))
+        if save:
+            try:
+                e, _, moved = proxy_registry.upsert_owned(ln.entry, owner, new=capped)
+            except (ValueError, PermissionError) as exc:
+                fail(ln, str(exc))
                 continue
-            else:
-                reason = f"test failed: {res['error'] or 'no answer'}"
-                if not (new and _drop_new(label)):
-                    reason += " (existing proxy kept)"
-            errors.append({"line": n, "text_redacted": proxy_registry.redact_line(line), "reason": reason})
-        errors.sort(key=lambda x: x["line"])
+            if moved:
+                proxy_health.forget(e["label"])
+            saved += 1
+            if not capped:
+                _record_test(e, health, trace)
+                added.append({k: e.get(k) for k in ("label", "host", "port", "scheme", "username")})
+        if reason:
+            fail(ln, reason)
+    errors.sort(key=lambda x: x["line"])
+    if saved:
         _invalidate_client()
-        _kick_db_sync(f"proxy-bulk-{len(pending)}")
+        _kick_db_sync(f"proxy-bulk-{saved}")
     return {"added": added, "errors": errors}
-
-
-def _drop_new(label: str) -> bool:
-    try:
-        ok = proxy_registry.remove(label, seen=[])
-    except ValueError:
-        return False
-    if ok:
-        proxy_health.forget(label)
-    return ok
 
 
 @router.delete("/admin/proxies/{label}")
@@ -275,14 +280,17 @@ def admin_proxies_remove(label: str) -> dict[str, Any]:
     user = _get_request_user()
     live = {a["id"]: a for a in account_registry.list_accounts(include_watchers=True)}
     in_use = [
-        live[aid] for aid in proxy_registry._ids_on(p)
+        live[aid] for aid in proxy_registry.ids_on(p)
         if aid in live and (user is None or aid in user.account_ids)
     ]
     if in_use:
         names = ", ".join(a.get("nickname") or a["id"] for a in in_use)
         raise HTTPException(status_code=409, detail=f"Proxy already in use by {names}. Unbind it first.")
     try:
-        ok = proxy_registry.remove(label, seen=proxy_registry._ids_on(p))
+        ok = proxy_registry.remove(label, seen=proxy_registry.ids_on(p),
+                                   check=lambda q: proxy_registry.check_owned(q, user.id if user else None))
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e))
     except ValueError as e:
         raise HTTPException(status_code=409, detail=f"{e}. Unbind it first.")
     if not ok:
@@ -374,19 +382,10 @@ def admin_proxies_unbind(label: str, body: _UnbindBody = Body(...)) -> dict[str,
 
 @router.post("/admin/proxies/{label}/test")
 def admin_proxies_test(label: str) -> dict[str, Any]:
-    user = _get_request_user()
-    p = _get_listed_proxy(label)
-    if user is not None:
-        pu = p.get("user_id")
-        if pu is not None and pu != user.id:
-            raise HTTPException(status_code=404, detail=f"no proxy with label {label!r}")
+    p = _get_listed_proxy(label, _get_request_user())
     with ThreadPoolExecutor(2) as pool:
-        health_f, trace_f = _submit_probes(pool, p)
+        health_f, trace_f = pool.submit(proxy_probe.probe_of, p), pool.submit(proxy_probe.probe, p)
         return _record_test(p, health_f.result(), trace_f.result())
-
-
-def _submit_probes(pool: ThreadPoolExecutor, p: dict[str, Any]) -> tuple[Future, Future]:
-    return pool.submit(proxy_probe.probe_of, p), pool.submit(proxy_probe.probe, p)
 
 
 def _record_test(p: dict[str, Any], health: dict[str, Any], trace: dict[str, Any]) -> dict[str, Any]:
@@ -394,9 +393,8 @@ def _record_test(p: dict[str, Any], health: dict[str, Any], trace: dict[str, Any
     # `ok` is the health probe's (tunnels to OF), so it never says ok where health says bad.
     ok = bool(health.get("ok"))
     # A failed trace (1.1.1.1 blocked) has no ip: record_verification keeps the last ip/geo.
-    proxy_registry.record_verification(label, ip=trace.get("ip"), geo=trace.get("geo"), ok=ok)
-    proxy_health._keep_probe(label, health, sample=False)
-    proxy_health.note_trace(label, trace)
+    proxy_registry.record_verification(label, ip=trace.get("ip"), geo=trace.get("geo"), ok=ok, expected=p)
+    proxy_health.note_probe(p, health, trace)
     egress = {k: trace.get(k) for k in ("ip", "geo", "colo")}
     if ok and egress["ip"] is None:
         egress.update(ip=p.get("verified_ip"), geo=p.get("verified_geo"))

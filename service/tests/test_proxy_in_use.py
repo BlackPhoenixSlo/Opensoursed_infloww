@@ -108,7 +108,7 @@ def case_a_creator_bound_after_the_in_use_check_keeps_the_proxy() -> None:
     finally:
         account_registry.list_accounts = real
     assert e.status_code == 409, e.status_code
-    assert proxy_registry._ids_on(proxy_registry.get_by_label("hu-1")) == ["acct1"], "the bound Creator keeps it"
+    assert proxy_registry.ids_on(proxy_registry.get_by_label("hu-1")) == ["acct1"], "the bound Creator keeps it"
 
 
 _harness.run()

@@ -12,7 +12,7 @@ import { useTheme } from "@/hooks/useTheme";
 import { useFlags } from "@/components/shell/useFlags";
 import { relay, relayFile, type AccountMeta } from "@/lib/relay";
 import { saveBlob } from "@/lib/saveFile";
-import { fanDeepLinkHref, isPopoutRoute, sessionGrantedPages } from "@/lib/navData";
+import { fanDeepLinkHref, isPopoutRoute } from "@/lib/popoutRoute";
 import { useAppliedSettings } from "@/lib/appliedSettings";
 import { isChatterOnly } from "@/lib/session";
 import { lazyModule, useLazyModule } from "@/lib/lazyModule";
@@ -28,10 +28,13 @@ import { type DoDraft } from "./doFlows";
 import { exportRunBody } from "./doExport";
 import { editApplyBody, editResultsOf } from "./massEdit";
 import { doOfferOf, doRunReducer, draftFrom, initialDoRun, previousOf, type DoOffer, type DoRun } from "./doRunReducer";
-import { canOpenChats, commandLinks, confirmation, openablePages, prepass, type PrepassHit } from "./prepass";
+import type { PrepassHit } from "./prepass";
 import { NO_SUPPORT, SUPPORT_POLL_MS, supportStatusOf, type SupportStatus } from "./supportReducer";
 
 const doRunnerHost = lazyModule(() => import("./DoRunnerHost"));
+export const prepassMod = lazyModule(() => import("./prepass"));
+const EMPTY_TARGETS: ReturnType<typeof import("./prepass").commandLinks> = [];
+const EMPTY_PAGES: ReadonlySet<string> = new Set();
 
 const OPEN_KEY = "chatterly:assistant_open";
 
@@ -255,13 +258,15 @@ export function AssistantProvider({
   const flags = useFlags();
   const chatterOnly = isChatterOnly(user, chatter);
   const isMaster = user?.is_admin === true;
-  const navFilter = useMemo(() => ({
-    chatterOnly, grantedPages: sessionGrantedPages(chatterOnly, appliedSettings?.permissions), master: isMaster, flags,
-  }), [chatterOnly, appliedSettings?.permissions, flags, isMaster]);
-  const commandTargets = useMemo(() => commandLinks(navFilter), [navFilter]);
-  const openPages = useMemo(() => openablePages(navFilter), [navFilter]);
+  const prepassUi = useLazyModule(prepassMod, open || pathname === HELP_PATH);
+  const navFilter = useMemo(() => (prepassUi ? {
+    chatterOnly, grantedPages: prepassUi.sessionGrantedPages(chatterOnly, appliedSettings?.permissions), master: isMaster, flags,
+  } : null), [prepassUi, chatterOnly, appliedSettings?.permissions, flags, isMaster]);
+  const commandTargets = useMemo(() => (prepassUi && navFilter ? prepassUi.commandLinks(navFilter) : EMPTY_TARGETS), [prepassUi, navFilter]);
+  const openPages = useMemo(() => (prepassUi && navFilter ? prepassUi.openablePages(navFilter) : EMPTY_PAGES), [prepassUi, navFilter]);
   const command = useCallback((question: string): PrepassHit | null => {
-    const hit = prepass(question, commandTargets);
+    if (!prepassUi) return null;
+    const hit = prepassUi.prepass(question, commandTargets);
     if (!hit) return null;
     doDispatch({ type: "exit" });
     const id = nextId.current++;
@@ -271,11 +276,11 @@ export function AssistantProvider({
     const done = (answer: string) => dispatch({ type: "settled", id, answer, error: null, rowId: null });
     if (hit.kind === "navigate") {
       router.push(hit.href);
-      done(confirmation(hit));
+      done(prepassUi.confirmation(hit));
     } else if (hit.kind === "theme") {
       const next = hit.theme === "toggle" ? (theme === "dark" ? "light" : "dark") : hit.theme;
       setTheme(next);
-      done(confirmation(hit, next));
+      done(prepassUi.confirmation(hit, next));
     } else if (!focus) {
       done(`Pick a model first — @${hit.handle}'s chat belongs to one model.`);
     } else {
@@ -283,12 +288,12 @@ export function AssistantProvider({
         .then((u) => {
           if (u?.id == null || u.id === "") throw new Error("no such fan");
           router.push(fanDeepLinkHref(focus, u.id));
-          done(confirmation(hit));
+          done(prepassUi.confirmation(hit));
         })
         .catch(() => done(`Couldn't find @${hit.handle} on this model.`));
     }
     return hit;
-  }, [commandTargets, accountId, active, router, theme, setTheme, employeeId]);
+  }, [prepassUi, commandTargets, accountId, active, router, theme, setTheme, employeeId]);
 
   const doCallbacks = useMemo<DoCallbacks>(() => ({
     start: () => startRun("start"),
@@ -313,7 +318,7 @@ export function AssistantProvider({
   }, [rosterIds, owned]);
   const value: AssistantState = {
     hydrated, open, unread, active, held, toggle, ask, command, accountId,
-    accounts, rosterLoaded: rosterIds !== null, isUser: state.roster.isUser, canChat: canOpenChats(commandTargets), openPages,
+    accounts, rosterLoaded: rosterIds !== null, isUser: state.roster.isUser, canChat: prepassUi ? prepassUi.canOpenChats(commandTargets) : false, openPages,
     canGeneral: canGeneralOf(state.roster),
     appFocus: appFocusOf(state),
     shown, threads,

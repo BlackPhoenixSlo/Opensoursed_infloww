@@ -7,10 +7,12 @@ def is_pool(p: dict[str, Any] | None) -> bool:
     return bool(p and p.get("pool"))
 
 
+def group_key(p: dict[str, Any]) -> tuple[bool, Any]:
+    return (True, None) if is_pool(p) else (False, p.get("user_id"))
+
+
 def same_group(a: dict[str, Any] | None, b: dict[str, Any] | None) -> bool:
-    if not a or not b or is_pool(a) != is_pool(b):
-        return False
-    return is_pool(a) or a.get("user_id") == b.get("user_id")
+    return bool(a and b) and group_key(a) == group_key(b)
 
 
 def failover_group(data: dict[str, Any], source: dict[str, Any] | None) -> list[dict[str, Any]]:

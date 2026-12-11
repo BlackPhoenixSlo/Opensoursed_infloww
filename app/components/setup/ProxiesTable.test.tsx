@@ -7,7 +7,7 @@ import userEvent from "@testing-library/user-event";
 vi.mock("@/lib/relay", () => ({ relay: { get: vi.fn(), delete: vi.fn(), post: vi.fn() } }));
 
 import CreatorEgressTable from "@/components/setup/CreatorEgressTable";
-import ProxiesTable, { pagerItems } from "@/components/setup/ProxiesTable";
+import ProxiesTable, { pagerItems, speedMs } from "@/components/setup/ProxiesTable";
 import { relay } from "@/lib/relay";
 const relayGet = relay.get as unknown as Mock;
 const relayPost = relay.post as unknown as Mock;
@@ -44,6 +44,22 @@ it("tests the proxy in the Creator's Cell and displays its original label", () =
   expect(screen.getByText("shared", { exact: true })).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Test" }));
   expect(onTest).toHaveBeenCalledWith(second);
+});
+
+it("reads a pool row from an older Cell without account_ids", () => {
+  render(<CreatorEgressTable
+    proxies={[]}
+    pool={{ size: 2, bad: 0, account_ids: ["10"], proxies: [
+      { slot: 1, cell: "s02", health: { state: "healthy", down: false }, ttfb_ms: null, creators: 1 },
+    ] }}
+    accounts={[{ id: "10", cell: "s02", is_active: true, proxy_down: false }]}
+    loading={false}
+    unavailable={false}
+    onTest={vi.fn()}
+    testResultFor={() => undefined}
+    testingKey={null}
+  />);
+  expect(screen.getByText("Inflowwww pool")).toBeInTheDocument();
 });
 
 describe("ProxiesTable paste proxies", () => {
@@ -166,7 +182,7 @@ describe("ProxiesTable refusal rate", () => {
     await screen.findByText("hu-1");
     expect(screen.getByText("203.0.113.7 · refusing 32% (10 min)")).toBeInTheDocument();
     expect(screen.getByText("203.0.113.8")).toBeInTheDocument();
-    expect(screen.getByText(/unreachable since .* \(3 refused\) — rechecking · refusing 45% \(10 min\)/)).toBeInTheDocument();
+    expect(screen.getByText(/unreachable since .* \(3 refused\) · refusing 45% \(10 min\)/)).toBeInTheDocument();
     expect(screen.getByText(/^refusing 27% \(10 min\) since .* — recheck at .*$/)).toBeInTheDocument();
     expect(screen.queryByText(/0 refused/)).not.toBeInTheDocument();
     expect(screen.getAllByText(/unreachable/)).toHaveLength(1);
@@ -176,6 +192,36 @@ describe("ProxiesTable refusal rate", () => {
     expect(screen.getByText("203.0.113.13 · refusing 13% (10 min)")).toBeInTheDocument();
     expect(screen.getByText("203.0.113.14")).toBeInTheDocument();
     expect(screen.getAllByText(/refusing \d/)).toHaveLength(5);
+  });
+});
+
+describe("speedMs", () => {
+  const base = { label: "hu-1", host: "p.invalid", port: 8080, scheme: "http" };
+  const probe = (ok: boolean, ago: number) => ({ state: "healthy" as const, errors: 0, probe: { ok, ttfb_ms: 250 }, probed_at: 10_000 - ago });
+  it.each([
+    ["the relay's own ttfb", { ttfb_ms: 412, health: probe(true, 60) }, 412],
+    ["the relay says stale", { ttfb_ms: null, health: probe(true, 60) }, null],
+    ["an old relay: a fresh probe", { health: probe(true, 60) }, 250],
+    ["an old relay: a probe past 6 h", { health: probe(true, 7 * 3600) }, null],
+    ["an old relay: a failed probe", { health: probe(false, 60) }, null],
+  ])("%s", (_name, extra, want) => {
+    expect(speedMs({ ...base, ...extra }, 10_000)).toBe(want);
+  });
+});
+
+describe("ProxiesTable Test button", () => {
+  it("shows the test's time in Speed", async () => {
+    relayGet.mockResolvedValue({
+      proxies: [{ label: "hu-1", host: "p.invalid", port: 8080, scheme: "http", assigned_accounts: [], user_id: 7,
+                  ttfb_ms: 900, health: { state: "healthy", errors: 0 } }],
+      pool: { size: 0, account_ids: [] },
+      accounts: [],
+    });
+    relayPost.mockResolvedValue({ ok: true, ip: "203.0.113.7", ttfb_ms: 210 });
+    render(<ProxiesTable />, { wrapper });
+    await screen.findByText("900 ms");
+    fireEvent.click(screen.getByRole("button", { name: "Test" }));
+    expect(await screen.findByText("210 ms")).toBeInTheDocument();
   });
 });
 
@@ -245,12 +291,15 @@ describe("ProxiesTable speed, quality, failover, shared, pool", () => {
     relayGet.mockResolvedValue({
       proxies: [{
         label: "hu-1", host: "p.invalid", port: 8080, scheme: "http", assigned_accounts: [], verified_ip: "203.0.113.7",
-        user_id: null, quality: "slow",
-        health: { state: "healthy", errors: 0, probe: { ok: true, ttfb_ms: 412 },
+        user_id: null, quality: "slow", ttfb_ms: 412,
+        health: { state: "healthy", errors: 0, probe: { ok: true, ttfb_ms: 999 },
                   last_failover: { at: 1_800_000_000, moved: [{ account_id: "10", to: "hu-2" }, { account_id: "11", to: "hu-2" }] } },
       }, {
         label: "hu-2", host: "q.invalid", port: 8080, scheme: "http", assigned_accounts: [], verified_ip: "203.0.113.8",
-        user_id: 7, health: { state: "healthy", errors: 0 },
+        user_id: 7, health: { state: "healthy", errors: 0, probe: { ok: true, ttfb_ms: 300 } },
+      }, {
+        label: "hu-3", host: "r.invalid", port: 8080, scheme: "http", assigned_accounts: [],
+        quality: "ok", health: { state: "healthy", errors: 0 },
       }],
       pool: { size: 2, bad: 1, account_ids: ["10"], proxies: [
         slot(1, { account_ids: ["10"], host: "pool.invalid", username: "pooluser" }), slot(2, { health: { state: "bad", down: true }, ttfb_ms: null }),
@@ -262,14 +311,16 @@ describe("ProxiesTable speed, quality, failover, shared, pool", () => {
     const custom = screen.getAllByRole("table")[0];
     expect(within(custom).getByRole("columnheader", { name: "Speed" })).toBeInTheDocument();
     expect(within(custom).getByRole("columnheader", { name: "Quality" })).toBeInTheDocument();
-    const [row1, row2] = within(custom).getAllByRole("row").slice(1);
+    const [row1, row2, row3] = within(custom).getAllByRole("row").slice(1);
     expect(within(row1).getByText("412 ms")).toBeInTheDocument();
     expect(within(row1).getByText("slow")).toBeInTheDocument();
     expect(within(row1).getByText("Shared")).toBeInTheDocument();
     expect(within(row1).getByText(/^failed over 2 → hu-2 at .+$/)).toBeInTheDocument();
-    expect(within(row2).getByText("—")).toBeInTheDocument();
-    expect(within(row2).getByText("ok")).toBeInTheDocument();
+    expect(within(row2).getAllByText("—")).toHaveLength(2);
+    expect(within(row2).queryByText("ok")).toBeNull();
     expect(within(row2).queryByText("Shared")).toBeNull();
+    expect(within(row3).getByText("ok")).toBeInTheDocument();
+    expect(within(row3).getByText("Shared")).toBeInTheDocument();
     expect(within(row2).queryByText(/failed over/)).toBeNull();
 
     const pool = screen.getByRole("table", { name: "Inflowwww pool" });

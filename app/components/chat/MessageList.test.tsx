@@ -713,7 +713,7 @@ describe("MessageList Bubble action row", () => {
     fireEvent.click(translate);
     await waitFor(() => expect(bubbleBox(container, 77).textContent).toContain("good morning, love"));
     expect(relayPost).toHaveBeenCalledTimes(1);
-    expect(relayPost).toHaveBeenCalledWith("/admin/translate", { texts: ["buenos días, amor"], target: "en" }, { accountId: "acct1" });
+    expect(relayPost).toHaveBeenCalledWith("/admin/translate", { texts: ["buenos días, amor"], target: "en", manual: true }, { accountId: "acct1" });
     expect(bubbleBox(container, 78).textContent).toContain("another one");
     const shown = within(row).getByRole("button", { name: "Show original" });
     expect(shown.getAttribute("aria-pressed")).toBe("true");

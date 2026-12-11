@@ -159,13 +159,14 @@ def case_a_test_click_whose_trace_fails_keeps_the_last_verified_egress():
 
 def case_probe_and_trace_keep_their_own_slots():
     proxy_health._state.pop("hu-1", None)
-    proxy_health.note_trace("hu-1", {"ok": True, "ip": "203.0.113.7", "geo": "HU", "colo": "BUD"})
-    proxy_health._keep_probe("hu-1", {"ok": False, "ttfb_ms": None, "error": "proxy_probe_failed: CONNECT 403",
-                                      "refused": True})
+    hu1 = proxies.get_by_label("hu-1")
+    proxy_health._step_if_listed(hu1, trace={"ok": True, "ip": "203.0.113.7", "geo": "HU", "colo": "BUD"})
+    proxy_health._keep_probe(hu1, {"ok": False, "ttfb_ms": None, "error": "proxy_probe_failed: CONNECT 403",
+                                   "refused": True})
     snap = proxy_health.snapshot("hu-1")
     assert snap["probe"] == {"ok": False, "ttfb_ms": None, "error": "proxy_probe_failed: CONNECT 403"}, snap
     assert snap["trace"] == {"ip": "203.0.113.7", "geo": "HU", "colo": "BUD"}, snap
-    proxy_health.note_trace("hu-1", {"ok": False, "ip": None, "geo": None, "colo": None})
+    proxy_health._step_if_listed(hu1, trace={"ok": False, "ip": None, "geo": None, "colo": None})
     assert proxy_health.snapshot("hu-1")["trace"]["geo"] == "HU", "a failed trace changes nothing"
 
 

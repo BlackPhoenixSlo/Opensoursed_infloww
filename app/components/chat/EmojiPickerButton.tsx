@@ -3,7 +3,7 @@
 import { useCallback, useRef, useState } from "react";
 import { Smile } from "lucide-react";
 
-import { useLazyModule } from "@/lib/lazyModule";
+import { preloadQuietly, useLazyModule } from "@/lib/lazyModule";
 import { cn } from "@/lib/utils";
 import { emojiPopoverMod } from "./chatChunks";
 
@@ -47,6 +47,8 @@ export function EmojiPickerButton({
         ref={buttonRef}
         type="button"
         disabled={disabled}
+        onPointerEnter={() => preloadQuietly(emojiPopoverMod)}
+        onFocus={() => preloadQuietly(emojiPopoverMod)}
         onClick={() => setOpen((v) => !v)}
         className={cn(
           "w-8 h-8 grid place-items-center rounded-md hover:bg-bg-elev-1 disabled:opacity-40",

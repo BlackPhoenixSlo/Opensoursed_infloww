@@ -8,7 +8,7 @@ import { fanName, fanSources } from "@/lib/fanName";
 import { proxyImage } from "@/lib/mediaUrl";
 
 import { messagesPaintKey, useChatMessages } from "@/hooks/useChatMessages";
-import { fetchOlderSeed, hasRealHistory, mergeSeedIntoMessages, savedRowsOnly, useChatMessagesLocal, useSeedIntoThread } from "@/hooks/useChatMessagesLocal";
+import { fetchOlderSeed, hasRealHistory, mergePendingSeed, mergeSeedIntoMessages, savedRowsOnly, useChatMessagesLocal, useSeedIntoThread } from "@/hooks/useChatMessagesLocal";
 import { useChatAttribution } from "@/hooks/useChatAttribution";
 import { useChatScreen } from "@/hooks/useChatScreen";
 import { OPEN_DIALOG, OS_EDGE_PX, useSwipe } from "@/hooks/useSwipe";
@@ -144,9 +144,13 @@ export function ChatSurface({
   ));
 
   useSeedIntoThread(seedQ, accountId, fanId, chat.lastMessage?.id);
+  const realMessages = useMemo(
+    () => mergePendingSeed(handle.data, seedQ.rows, seedQ.partial, accountId, fanId, chat.lastMessage?.id),
+    [handle.data, seedQ.rows, seedQ.partial, accountId, fanId, chat.lastMessage?.id],
+  );
   const savedOnly = useMemo(
-    () => !handle.liveHead && savedRowsOnly(handle.data ?? [], new Set(seedQ.rows.map((m) => String(m.id)))),
-    [handle.liveHead, handle.data, seedQ.rows],
+    () => !handle.liveHead && savedRowsOnly(realMessages, new Set(seedQ.rows.map((m) => String(m.id)))),
+    [handle.liveHead, realMessages, seedQ.rows],
   );
   const threadError = shownThreadError(handle, savedOnly);
 
@@ -172,13 +176,13 @@ export function ChatSurface({
 
   useEffect(() => {
     if (!accountId || fanId == null) return;
-    if ((handle.data?.length ?? 0) === 0) return;
+    if (realMessages.length === 0) return;
     perfPaintOnce(messagesPaintKey(accountId, fanId), "chat.messages", {
-      count: handle.data?.length ?? 0,
+      count: realMessages.length,
       ofSettled: handle.headSettled,
       phase: "initial",
     });
-  }, [accountId, fanId, handle.data, handle.headSettled]);
+  }, [accountId, fanId, realMessages, handle.headSettled]);
 
   const fanQ = useFan(accountId, fanId);
   const nameConfig = useAccountConfig(fanQ.isFetched && !fanQ.data?.script_name ? accountId : null).data;
@@ -358,17 +362,16 @@ export function ChatSurface({
   const scheduledQ = useServerScheduledSends(accountId, fanId);
   const cancelScheduled = useCancelServerScheduled();
   const mergedMessages: OFMessage[] = useMemo(() => {
-    const real = handle.data ?? [];
     const scheduled = scheduledQ.data ?? [];
-    if (scheduled.length === 0) return real;
-    return [...real, ...scheduled.map((s) => scheduledToPseudoMessage(s, ownerUserId))];
-  }, [handle.data, scheduledQ.data, ownerUserId]);
+    if (scheduled.length === 0) return realMessages;
+    return [...realMessages, ...scheduled.map((s) => scheduledToPseudoMessage(s, ownerUserId))];
+  }, [realMessages, scheduledQ.data, ownerUserId]);
   const realHistory = useMemo(
     () => hasRealHistory(mergedMessages, cachedAtOpen, seedQ.isLoading ? null : seedQ.rows),
     [mergedMessages, cachedAtOpen, seedQ.isLoading, seedQ.rows],
   );
 
-  const lastReal = handle.data?.[handle.data.length - 1];
+  const lastReal = realMessages[realMessages.length - 1];
   const { language: detectedLanguage, detecting, failed: detectionFailed, translations } = useDetectedFanLanguage(mergedMessages, ownerUserId, accountId, fanId);
   const fanSpokeLastAt = lastReal && !sameUserId(lastReal.fromUser?.id, ownerUserId)
     ? lastReal.createdAt ?? null
@@ -550,7 +553,7 @@ export function ChatSurface({
           const replyMsgId = quoted?.messageId;
           const replySnapshot = quoted
             ? (() => {
-                const orig = (handle.data ?? []).find(
+                const orig = realMessages.find(
                   (m) => sameUserId(m.id, quoted.messageId),
                 );
                 if (!orig) {

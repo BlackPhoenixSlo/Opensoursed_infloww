@@ -193,6 +193,18 @@ describe("FanOnlineDot", () => {
     spy.mockRestore();
   });
 
+  it("a re-render of 50 subscribed dots reads the kept list, not the query cache", () => {
+    const client = rosterClient();
+    const fans = Array.from({ length: 50 }, (_, i) => String(i + 1));
+    seed(client, A, fans.slice(0, 25));
+    const dots = (cls: string) => <>{fans.map((f) => <FanOnlineDot key={f} accountId={A} fanId={f} className={cls} />)}</>;
+    const { rerender } = renderWithProviders(dots("a"), client);
+    const find = vi.spyOn(client.getQueryCache(), "find");
+    rerender(dots("b"));
+    expect(screen.getAllByRole("img", { name: "Online" })).toHaveLength(25);
+    expect(find).not.toHaveBeenCalled();
+  });
+
   it("turns green when a refresh puts the Fan on the list", async () => {
     const client = rosterClient();
     renderWithProviders(<FanOnlineDot accountId={A} fanId={7} />, client);

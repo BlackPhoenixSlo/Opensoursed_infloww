@@ -18,7 +18,9 @@ export const PROXY_TABLE = {
 export const proxyTh = (last = false) => cn(PROXY_TABLE.th, !last && PROXY_TABLE.thDivider);
 export const EMPTY_TEXT = "text-[#595959] [html[data-theme=light]_&]:text-black/25";
 
-export type TestResult = { ok: boolean; ip?: string | null; geo?: string | null; error?: string | null };
+export type TestResult = {
+  ok: boolean; ip?: string | null; geo?: string | null; error?: string | null; ttfb_ms?: number | null;
+};
 
 function boundProxy(proxies: CellProxy[], { id, cell }: CellAccount): CellProxy | undefined {
   return proxies.find((p) => p.cell === cell &&
@@ -29,7 +31,7 @@ function boundProxy(proxies: CellProxy[], { id, cell }: CellAccount): CellProxy 
 }
 
 function poolEgress(pool: ProxyPool | undefined, { id, cell }: CellAccount): string | null {
-  const row = pool?.proxies?.find((r) => r.cell === cell && r.account_ids.includes(id));
+  const row = pool?.proxies?.find((r) => r.cell === cell && r.account_ids?.includes(id));
   if (row) return `${POOL_LABEL} · ${slotLabel(row)}`;
   return pool?.account_ids.includes(id) ? POOL_LABEL : null;
 }

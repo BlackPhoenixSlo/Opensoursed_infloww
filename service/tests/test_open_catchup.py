@@ -61,7 +61,7 @@ def caught(watchers=frozenset()):
 
     async def no_sleep(_s):
         return None
-    events._fanout = lambda f: frames.append(f) or 1
+    events._fanout = lambda f, **_kw: frames.append(f) or 1
     accounts.is_watcher = lambda aid: aid in watchers
     oc._sleep = no_sleep
     try:

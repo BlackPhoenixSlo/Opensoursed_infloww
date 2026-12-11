@@ -12,7 +12,7 @@ import { proxyImage } from "@/lib/mediaUrl";
 import type { FanId } from "@/lib/fanId";
 import { isUnreadChat } from "@/lib/chatUnread";
 import { MP } from "@/lib/messagesPro";
-import { fanDeepLinkHref } from "@/lib/navData";
+import { fanDeepLinkHref } from "@/lib/popoutRoute";
 import { useChatDraftText } from "@/lib/chatDrafts";
 import { useFanTyping } from "@/lib/fanTyping";
 import type { FanListSelection } from "./FanList";

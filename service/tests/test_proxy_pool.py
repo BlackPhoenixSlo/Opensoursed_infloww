@@ -12,6 +12,7 @@ from pathlib import Path  # noqa: E402
 import _agency_fixtures as fx  # noqa: E402
 import accounts as account_registry  # noqa: E402
 import proxies as proxy_registry  # noqa: E402
+import proxy_failover  # noqa: E402
 import proxy_health  # noqa: E402
 
 proxy_registry.REGISTRY_PATH = Path(tempfile.mkdtemp(prefix="proxy_pool_")) / "proxies.json"
@@ -800,10 +801,10 @@ def case_speed_never_moves_a_kept_creator_or_crosses_a_tier():
     got, kept = proxy_registry.assign_pool("9", bad=set(), dead=set(), due={"cur"}, geo=nogeo, verify=lambda p: True,
                                            deactivated=frozenset(), speed=speed)
     assert (got["label"], kept) == ("fast", False), "due: the fastest of the same tier, not tier 1's faster one"
-    assert proxy_registry.failover_pool("fast", bad={"fast"}, geo=nogeo, verify=lambda p: True,
+    assert proxy_failover.failover_pool("fast", bad={"fast"}, geo=nogeo, verify=lambda p: True,
                                         deactivated=frozenset(), speed=speed) == {"9": "slow"}
     assert proxy_registry.get_for_account("9")["label"] == "slow", "failover stays in tier 0 over a faster tier 1"
-    assert [p["label"] for p in proxy_registry.pool_entries() if "9" in proxy_registry._ids_on(p)] == ["slow"], \
+    assert [p["label"] for p in proxy_registry.pool_entries() if "9" in proxy_registry.ids_on(p)] == ["slow"], \
         "one IP per Creator"
 
 
@@ -835,7 +836,7 @@ def case_every_auto_path_prefers_a_free_proxy():
                                                verify=lambda p: True, deactivated=frozenset(), rng=rng)
         assert (got["label"], kept) == ("free", False), ("assign", seed, got)
         write(pool("src", ["9"]), pool("used", ["1"]), pool("free"))
-        assert proxy_registry.failover_pool("src", bad={"src"}, geo=nogeo, verify=lambda p: True,
+        assert proxy_failover.failover_pool("src", bad={"src"}, geo=nogeo, verify=lambda p: True,
                                             deactivated=frozenset(), rng=rng) == {"9": "free"}
         assert proxy_registry.get_for_account("9")["label"] == "free", ("failover", seed)
         write(pool("used", ["1", "2"]), pool("free"))
@@ -871,8 +872,8 @@ def case_pick_answering_table():
             seen.append(p["label"])
             return answers[p["label"]]
         checked = dict(before)
-        got = proxy_registry._pick_answering([a, b, c], data, "9", _FirstRng(), like=None, geo=nogeo,
-                                             verify=verify, checked=checked, deactivated=frozenset(), probes=probes)
+        got = proxy_registry.pick_answering([a, b, c], data, "9", _FirstRng(), like=None, geo=nogeo,
+                                            verify=verify, checked=checked, deactivated=frozenset(), probes=probes)
         assert (got["label"] if got else None, seen) == (want, probed), (answers, before, probes, got, seen)
         assert all(checked[k] == answers[k] for k in seen), checked
 
@@ -888,9 +889,9 @@ def case_pick_answering_drops_a_country_learned_by_its_probe():
             seen.append(p["label"])
             learned[p["label"]] = "Paris, FR" if p["label"] == "a" else "Berlin, DE"
             return p["label"] == "a" or b_ok
-        got = proxy_registry._pick_answering([a, b], {"proxies": [a, b]}, "9", _FirstRng(), like=like,
-                                             geo=lambda p, learned=learned: learned.get(p["label"]), verify=verify,
-                                             checked={}, deactivated=frozenset())
+        got = proxy_registry.pick_answering([a, b], {"proxies": [a, b]}, "9", _FirstRng(), like=like,
+                                            geo=lambda p, learned=learned: learned.get(p["label"]), verify=verify,
+                                            checked={}, deactivated=frozenset())
         assert (got["label"], seen) == (want, probed), (b_ok, got, seen)
 
 
@@ -913,7 +914,7 @@ def _step(bad=(), due=(), answers=None, deactivated=(), tiers=(0,), geo=None, se
 
 
 def _loads_by_label():
-    return {p["label"]: proxy_registry._ids_on(p) for p in proxy_registry.list_proxies()}
+    return {p["label"]: proxy_registry.ids_on(p) for p in proxy_registry.list_proxies()}
 
 
 def case_rebalance_spreads_a_stack_one_move_per_step():
@@ -1069,7 +1070,7 @@ def case_tier_order_table():
         ("c", "", "d", "d"),
     ]:
         by, seen = setup(), []
-        moved = proxy_registry.failover_pool(by[src], bad=set(), geo=nogeo, verify=verify_of(dead, seen),
+        moved = proxy_failover.failover_pool(by[src], bad=set(), geo=nogeo, verify=verify_of(dead, seen),
                                              deactivated=frozenset(), rng=_FirstRng())
         assert len(moved) == 1, moved
         got = name_of[proxy_registry.get_for_account(next(iter(moved)))["label"]]

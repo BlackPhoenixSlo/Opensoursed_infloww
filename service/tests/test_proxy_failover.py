@@ -9,6 +9,7 @@ import threading  # noqa: E402
 
 
 import proxies  # noqa: E402
+import proxy_failover  # noqa: E402
 import proxy_health  # noqa: E402
 import proxy_health_decide  # noqa: E402
 import proxy_probe  # noqa: E402
@@ -64,8 +65,8 @@ def _idle_peers(n: int = 4) -> list[str]:
 def case_failover_takes_the_fastest_fresh_idle_peer_then_spreads():
     a, b, c, d = _idle_peers()
     with _Watch(*DOWN_PROBES):
-        proxy_health._keep_probe(c, {"ok": True, "ttfb_ms": 900})
-        proxy_health._keep_probe(d, {"ok": True, "ttfb_ms": 200})
+        proxy_health._keep_probe(proxies.get_by_label(c), {"ok": True, "ttfb_ms": 900})
+        proxy_health._keep_probe(proxies.get_by_label(d), {"ok": True, "ttfb_ms": 200})
         assert proxy_health.fresh_ttfb(proxies.get_by_label(d)) == 200
         _fail(a)
     assert _on(d) == ["1"] and _on(c) == ["5"], f"fastest first, then least-used beats speed: {_on(c)} {_on(d)}"
@@ -75,9 +76,10 @@ def case_stale_or_failed_ttfb_falls_back_to_the_old_order():
     a, b, c, d = _idle_peers()
     seen = set()
     with _Watch():
-        proxy_health._keep_probe(d, {"ok": True, "ttfb_ms": 200})
+        proxy_health._keep_probe(proxies.get_by_label(d), {"ok": True, "ttfb_ms": 200})
         _advance(proxy_health.TTFB_FRESH_S + 1)
-        proxy_health._keep_probe(c, {"ok": False, "ttfb_ms": 150, "error": "proxy_probe_failed: x"})
+        proxy_health._keep_probe(proxies.get_by_label(c),
+                                 {"ok": False, "ttfb_ms": 150, "error": "proxy_probe_failed: x"})
         assert proxy_health.fresh_ttfb(proxies.get_by_label(d)) is None, "stale"
         assert proxy_health.fresh_ttfb(proxies.get_by_label(c)) is None, "failed probe"
         assert proxy_health.fresh_ttfb(proxies.get_by_label(b)) is None, "never probed"
@@ -90,11 +92,15 @@ def case_stale_or_failed_ttfb_falls_back_to_the_old_order():
     assert seen == {c, d}, f"random over the idle peers as before: {seen}"
 
 
+def _trace(label: str, geo: str) -> None:
+    proxy_health._step_if_listed(proxies.get_by_label(label), trace={"ok": True, "geo": geo})
+
+
 def case_failover_prefers_the_same_country():
     a, b, c = _pool()
-    proxy_health.note_trace(a, {"ok": True, "geo": "HU"})
-    proxy_health.note_trace(c, {"ok": True, "geo": "HU"})
-    proxy_health.note_trace(b, {"ok": True, "geo": "DE"})
+    _trace(a, "HU")
+    _trace(c, "HU")
+    _trace(b, "DE")
     with _Watch(*DOWN_PROBES, True, True, True, geo={b: "DE"}):
         _fail(a)
     assert _on(c) == ["1", "3", "4", "6"] and _on(b) == ["2", "5"], "both went to the HU standby"
@@ -105,8 +111,8 @@ def case_failover_spreads_over_idle_peers_of_unknown_country():
     a, known = labels[0], labels[4]
     for aid in ("2", "3", "4"):
         proxies.assign_account(a, aid)
-    proxy_health.note_trace(a, {"ok": True, "geo": "HU"})
-    proxy_health.note_trace(known, {"ok": True, "geo": "HU"})
+    _trace(a, "HU")
+    _trace(known, "HU")
     with _Watch(*DOWN_PROBES):
         _fail(a)
     loads = sorted(len(_on(x)) for x in labels)
@@ -119,7 +125,7 @@ def case_failover_skips_a_peer_whose_probe_shows_another_country():
     for x in (b, c):
         for aid in _on(x):
             proxies.unbind_account(x, aid)
-    proxy_health.note_trace(a, {"ok": True, "geo": "HU"})
+    _trace(a, "HU")
     with _Watch(*DOWN_PROBES, geo={b: "DE"}):
         _fail(a)
     assert _on(c) == ["1", "4"] and _on(b) == [], f"b's trace said DE: {_on(b)} {_on(c)}"
@@ -345,7 +351,7 @@ def case_custom_failover_cas_drops_a_target_that_changed_owner_while_probing():
     def verify(p):
         proxies.upsert({**proxies.get_by_label(a2), "user_id": "agency-b"})
         return True
-    moved = proxies.failover_pool(a, bad=set(), geo=proxy_health.last_geo, verify=verify, deactivated=frozenset())
+    moved = proxy_failover.failover_pool(a, bad=set(), geo=proxy_health.last_geo, verify=verify, deactivated=frozenset())
     assert moved == {} and _on(a) == ["11"] and _on(a2) == [], f"re-checked under the lock: {moved}"
 
 
@@ -383,7 +389,7 @@ def case_failover_drops_a_target_whose_endpoint_changed_while_probing():
     def verify(p):
         proxies.upsert({**proxies.get_by_label(a2), "host": "198.51.100.99"})
         return True
-    moved = proxies.failover_pool(a, bad=set(), geo=proxy_health.last_geo, verify=verify, deactivated=frozenset())
+    moved = proxy_failover.failover_pool(a, bad=set(), geo=proxy_health.last_geo, verify=verify, deactivated=frozenset())
     assert moved == {} and _on(a) == ["11"] and _on(a2) == [], f"the probed endpoint is gone: {moved}"
 
 
@@ -395,7 +401,7 @@ def case_no_standby_nobody_moves_still_surfaced():
         _fail(a)
     assert _on(a) == ["1", "4"], "nobody moved: no healthy pool proxy existed"
     snap = proxy_health.snapshot(a)
-    assert snap["failed_over"] == 0 and snap["failed_over_at"] and snap["state"] == "healthy", snap
+    assert snap["failed_over"] == 0 and not snap.get("failed_over_at") and snap["state"] == "healthy", snap
     assert [e[1]["down"] for e in ev.seen] == [True, True, False, False], "surfaced down, then back up"
 
 
@@ -527,7 +533,7 @@ def case_assign_pool_loses_a_race_with_a_concurrent_failover():
     def _verify(p, **_):
         other = b if p["label"] == c else c
         if not raced:
-            proxies.failover_pool(a, bad={a}, geo=lambda q: None,
+            proxy_failover.failover_pool(a, bad={a}, geo=lambda q: None,
                                   verify=lambda q: q["label"] == other, deactivated=frozenset())
             raced.append(other)
         return True
@@ -652,7 +658,7 @@ def _replay_turns(window: float = 1800.0, hours: float = 6.0, tick: float = 20.0
         while proxy_health._now() - start < hours * 3600:
             for p in proxies.pool_entries():
                 bad = refusing(p["label"])
-                for aid in proxies._ids_on(p):
+                for aid in proxies.ids_on(p):
                     proxy_health.attempt_start(p["label"])
                     proxy_health.attempt_end(p["label"], bad, False, aid)
                     proxy_health.record(p["label"], not bad, "CONNECT tunnel failed, response 403" if bad else None)
@@ -795,6 +801,86 @@ def case_creator_does_not_sit_on_siblings_that_take_turns_refusing():
         longest, path = _replay_turns()
         assert longest <= 25 * 60, f"sat {longest / 60:.0f} min on a refusing proxy; path {path}"
         assert len(path) - 1 <= 4, f"{len(path) - 1} moves in 6 h: {path}"
+
+
+def case_custom_proxy_flapping_with_failed_outage_probes_fails_over():
+    _custom_set()
+    a = _custom("a-dying", "agency-a", "11")
+    a2 = _custom("a-spare", "agency-a")
+    proxy_health._state[a] = {**proxy_health_decide.blank(), "down": True, "bad_reason": "flapping"}
+    with _Watch(*(False,) * proxy_health_decide.FAILOVER_AFTER_RECHECKS, True, True):
+        proxy_health._watch(a)
+    assert _on(a) == [] and _on(a2) == ["11"], (_on(a), _on(a2))
+
+
+def case_a_recheck_answer_that_drains_the_flap_window_recovers_instead_of_failing_over():
+    a, *_ = _pool()
+    with _Watch(True):
+        _spread_refusals(a, 19, 1)
+        proxy_health._state[a] = {**proxy_health_decide.blank(), "down": True, "bad_reason": "flapping"}
+        proxy_health._probed_step(a, lambda ok: proxy_health_decide.RecheckResult(
+            proxy_health._now(), ok, *proxy_health._held(a)))
+    assert not proxy_health._state[a]["down"] and _on(a) == ["1", "4"], (proxy_health._state[a], _on(a))
+
+
+def case_failover_holds_when_the_source_endpoint_changed_while_probing():
+    _custom_set()
+    a = _custom("a-dead", "agency-a", "11")
+    a2 = _custom("a-spare", "agency-a")
+
+    def verify(p):
+        proxies.upsert({**proxies.get_by_label(a), "port": 8181})
+        return True
+    moved = proxy_failover.failover_pool(a, bad=set(), geo=proxy_health.last_geo, verify=verify, deactivated=frozenset())
+    assert moved is None and _on(a) == ["11"] and _on(a2) == [], f"the source was edited: {moved}"
+
+
+def case_failover_stops_probing_destinations_past_its_deadline():
+    _custom_set()
+    a = _custom("a-dead", "agency-a", "11")
+    spares = [_custom(f"a-spare-{i}", "agency-a") for i in range(4)]
+    _bad(a, due=True)
+    clock = [0.0]
+    real = proxy_health._monotonic
+    proxy_health._monotonic = lambda: clock[0]
+    probed: list[str] = []
+
+    def verify(p, **_):
+        probed.append(p["label"])
+        clock[0] += proxy_health.FAILOVER_DEADLINE_S
+        return False
+    proxy_health.verify_pick = verify
+    try:
+        with _Watch():
+            assert proxy_health._failover(a) == [] and _on(a) == ["11"]
+    finally:
+        proxy_health._monotonic = real
+    assert len(probed) == 1 and all(_on(x) == [] for x in spares), probed
+
+
+def case_custom_failover_does_not_block_pool_rebalance():
+    a, b, c, d = _pool(4)
+    proxies.unbind_account(c, "3")
+    proxies.unbind_account(d, "4")
+    cust = _custom("a-dead", "agency-a")
+    with _Watch():
+        proxy_health._state[cust] = {**proxy_health_decide.blank(), "failed_over_at": proxy_health._now() + 5}
+        assert proxy_health.rebalance(since=proxy_health._now() + 1) is not None
+        proxy_health._state[a] = {**proxy_health_decide.blank(), "failed_over_at": proxy_health._now() + 5}
+        assert proxy_health.rebalance(since=proxy_health._now() + 1) is None
+
+
+def case_session_sync_does_not_bind_a_creator_back_to_its_failed_proxy():
+    _custom_set()
+    src = _custom("legacy-dead", None)
+    proxies.upsert({**proxies.get_by_label(src), "assigned_session": "s.json"})
+    assert proxies.migrate_legacy_assignments({"s.json": "11"}) == 1 and _on(src) == ["11"]
+    spare = _custom("shared-spare", None)
+    _bad(src, due=True)
+    with _Watch():
+        assert proxy_health._failover(src) == ["11"]
+    assert proxies.migrate_legacy_assignments({"s.json": "11"}) == 0
+    assert _on(src) == [] and _on(spare) == ["11"], (_on(src), _on(spare))
 
 
 if __name__ == "__main__":

@@ -8,7 +8,6 @@ import { type FanId } from "@/lib/fanId";
 import type { RetryOpts } from "@/lib/sendStash";
 import { cn } from "@/lib/utils";
 import { useEffectiveTranslateMode, useHideOriginal, useTranslateTarget } from "@/hooks/useTranslateMode";
-import { useManualTranslationAllowed } from "@/lib/appliedSettings";
 import { useCanOrFallback } from "@/hooks/useCan";
 import { useAccountRow } from "@/hooks/useAccountRow";
 import { useChatOpenSettle } from "@/hooks/useVisibleWait";
@@ -114,8 +113,7 @@ export function MessageList(props: MessageListProps) {
   const platform = row ? accountPlatform(row) : null;
   const textLock = useCanOrFallback(accountId, "locked_text");
   const loadErrorCopy = { platform, notFound: `This fan's ${platformRow(platform)?.label ?? "OnlyFans"} account no longer exists.` };
-  const { on: translateOn, allowed: autoTranslate } = useEffectiveTranslateMode(accountId);
-  const translateAllowed = useManualTranslationAllowed(accountId);
+  const { on: translateOn, manual: translateAllowed } = useEffectiveTranslateMode(accountId);
   const [fanLanguage] = useFanLanguage(accountId, fanId ?? null);
   const [target] = useTranslateTarget();
   const [hideOriginal] = useHideOriginal();
@@ -368,7 +366,6 @@ export function MessageList(props: MessageListProps) {
             threadTranslate={translateOn}
             threadTranslation={threadTranslation}
             translateAllowed={translateAllowed}
-            translateManualOnly={!autoTranslate}
             runFirst={runFirst.has(m)}
             runLast={runLast.has(m)}
             avatarUrl={(isOutgoing || isOptimisticOutgoing ? creatorAvatar : fanAvatar) ?? null}

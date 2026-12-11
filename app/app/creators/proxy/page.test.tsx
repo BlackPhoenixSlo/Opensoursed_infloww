@@ -18,11 +18,11 @@ const relayDelete = relay.delete as unknown as Mock;
 type P = {
   label: string; scheme: string; host: string; port: number;
   verified_ip?: string | null; verified_at?: string | null;
-  assigned_accounts?: Array<{ id: string; nickname?: string | null }>;
+  assigned_accounts?: Array<{ id: string; nickname?: string | null }>; user_id?: string | null;
 };
 const proxy = (label: string, over: Partial<P> = {}): P => ({
   label, scheme: "http", host: "192.0.2.10", port: 8000, verified_ip: null, verified_at: null,
-  assigned_accounts: [], ...over,
+  assigned_accounts: [], user_id: "u1", ...over,
 });
 const ACCOUNTS: Array<{ id: string; nickname: string; has_session?: boolean }> = [
   { id: "acc-a", nickname: "Creator A" },

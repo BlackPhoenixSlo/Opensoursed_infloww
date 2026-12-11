@@ -11,7 +11,7 @@ import type { ChatSurface } from "./ChatSurface";
 
 type ChatSurfaceModule = typeof import("./ChatSurface");
 
-const chatSurfaceMod = lazyModule<ChatSurfaceModule>(() => import("./ChatSurface"));
+export const chatSurfaceMod = lazyModule<ChatSurfaceModule>(() => import("./ChatSurface"));
 
 export function preloadChatSurface(): void {
   preloadQuietly(chatSurfaceMod);

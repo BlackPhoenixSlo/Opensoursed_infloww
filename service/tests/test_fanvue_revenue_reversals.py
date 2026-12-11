@@ -299,7 +299,7 @@ async def _tick(creator: str, banking=("subscription",)) -> tuple[dict, list[dic
     frames: list[dict] = []
     real_broadcast = events.broadcast
 
-    async def capture(event):
+    async def capture(event, **_kw):
         frames.append(event)
         return 1
 

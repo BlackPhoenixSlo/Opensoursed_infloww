@@ -4,7 +4,7 @@ import { useEffect, useId, useState } from "react";
 import { Settings } from "lucide-react";
 
 import { FAVOURITES_EVENT, hasSavedFavourites, loadFavourites } from "@/lib/emojiFavourites";
-import { lazyModule, useLazyModule } from "@/lib/lazyModule";
+import { lazyModule, preloadQuietly, useLazyModule } from "@/lib/lazyModule";
 import { MP } from "@/lib/messagesPro";
 import { cn } from "@/lib/utils";
 import { ROW_ICON, usePopover } from "./ComposerToolbar";
@@ -61,6 +61,8 @@ export function EmojiFavouritesButton({ disabled }: { disabled?: boolean }) {
     <div ref={rootRef} className="relative">
       <button
         type="button"
+        onPointerEnter={() => preloadQuietly(favPopoverMod)}
+        onFocus={() => preloadQuietly(favPopoverMod)}
         onClick={() => {
           if (!open) setDraft(loadQuickEmojis());
           setOpen(!open);

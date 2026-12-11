@@ -93,14 +93,18 @@ def probe_one(get, routes: dict, deadline: float, verified: object = None, big: 
 def level(r: dict) -> str:
     if "error" in r or r.get("exit_changed"):
         return "alert"
-    ms, mbit = r.get("small_ms"), WATCH_MBIT if r.get("small_only") is True else r.get("mbit")
-    if mbit is None or ms is None:
+    ms, mbit, small = r.get("small_ms"), r.get("mbit"), r.get("small_only") is True
+    if ms is None or (mbit is None and not small):
         return "alert"
-    if mbit < ALERT_MBIT or ms > ALERT_MS:
+    if ms > ALERT_MS or (not small and mbit < ALERT_MBIT):
         return "alert"
-    if mbit < WATCH_MBIT or ms > WATCH_MS:
+    if ms > WATCH_MS or (not small and mbit < WATCH_MBIT):
         return "watch"
     return "ok"
+
+
+def big_probe(p: dict) -> bool:
+    return bool(p.get("pool"))
 
 
 def quality(result: dict, prev_exit: str | None = None) -> str | None:
@@ -150,7 +154,7 @@ def probe_all(entries: list[dict], ids_on, routes_of, session_get, cap_s: float 
 
     def one(job, deadline):
         return probe_one(session_get(), routes_of(job[0]), deadline, job[0].get("verified_ip"),
-                         big=bool(job[0].get("pool")))
+                         big=big_probe(job[0]))
     out = []
     for (p, ids), res in zip(jobs, probe_many(jobs, one, workers=WORKERS, cap_s=cap_s)):
         res = {k: v for k, v in res.items() if k not in ("exit_id", "bytes")}
@@ -173,8 +177,9 @@ def main() -> None:
         return lambda url, routes, timeout: curl_get(s, url, routes, timeout)
     try:
         entries = proxies.load().get("proxies") or []
-        print(json.dumps({"pool": pool_counts(entries, proxies._ids_on)}), flush=True)
-        rows = probe_all(entries, proxies._ids_on, proxies.proxies_dict_for_requests, session_get)
+        ids_on = getattr(proxies, "ids_on", None) or proxies._ids_on
+        print(json.dumps({"pool": pool_counts(entries, ids_on)}), flush=True)
+        rows = probe_all(entries, ids_on, proxies.proxies_dict_for_requests, session_get)
         print(json.dumps(rows), flush=True)
     except Exception as e:
         print(json.dumps({"error": type(e).__name__}), flush=True)

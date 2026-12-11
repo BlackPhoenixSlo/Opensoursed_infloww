@@ -8,7 +8,7 @@ import { useQuery } from "@tanstack/react-query";
 import { usePrincipalId } from "@/hooks/useEmployeeKey";
 import { appliedQuery, type AppliedSettings } from "@/lib/appliedSettings";
 import { fmtCents, money, otherSubtotals } from "@/lib/format";
-import { fanDeepLinkHref } from "@/lib/navData";
+import { fanDeepLinkHref } from "@/lib/popoutRoute";
 import { mergeReportRevenue, mergeTopFans, mergeTopTippers, type ReportRevResp } from "@/lib/cellReads";
 import { mergePerModel, oneOrAcrossCellsPartial, type CellPartial } from "@/lib/cellStats";
 import { relay } from "@/lib/relay";

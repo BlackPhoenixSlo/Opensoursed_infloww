@@ -1,11 +1,7 @@
-import type { MouseEvent } from "react";
-
 import type { FeatureFlag, FeatureFlags } from "@/lib/appliedSettings";
 import { BRAND_NAME } from "@/lib/brand";
-import { NAV_LINK_SLOTS, POPOUT_MODE_ROUTES } from "@/lib/chatSlots";
-import type { FanId } from "@/lib/fanId";
+import { NAV_LINK_SLOTS } from "@/lib/chatSlots";
 import type { ControlId } from "@/lib/fanvueControls";
-import { inNativeShell } from "@/lib/nativeShell";
 
 export interface NavLinkData {
   label: string;
@@ -220,8 +216,7 @@ export const FANVUE_ENTRIES_DATA: NavLinkData[] = [
   { label: "My Automations", href: `${FANVUE_BASE}/automations`, flag: "fanvue_manager", anyOf: AUTOMATION_PAGES, control: "nav#/automations" },
 ];
 
-export const isFanvuePath = (pathname: string): boolean =>
-  pathname === FANVUE_BASE || pathname.startsWith(`${FANVUE_BASE}/`);
+export { isFanvuePath } from "@/lib/popoutRoute";
 
 export const PRIVACY_MANAGER_LINKS: NavLinkData[] = [
   { label: "Homepage", href: "/privacy-manager/home", flag: "privacy_manager", permission: "/of-manager/home" },
@@ -388,65 +383,7 @@ export function visibleSidebar<N extends NavNodeData>(nodes: N[], f: NavFilter):
   return out;
 }
 
-export function fanDeepLinkHref(accountId: string, fanId: FanId): string {
-  return `/messages-pro/${encodeURIComponent(accountId)}/${fanId}`;
-}
-
-export function isPopoutRoute(pathname: string): boolean {
-  return ALL_DATA_LINKS.some((l) => l.popout && (pathname === l.href || pathname.startsWith(`${l.href}/`)));
-}
-
-export function rendersAlone(pathname: string, native: boolean): boolean {
-  return !native && isPopoutRoute(pathname);
-}
-
-export function hasCreatorColumn(pathname: string): boolean {
-  return pathname === "/of-manager" || pathname.startsWith("/of-manager/");
-}
-
-export const POPOUT_WINDOW = "messages-pro";
-export const POPOUT_FEATURES = "popup,width=1470,height=915";
-const POPOUT_RAISE_MS = 300;
-let popoutRaiseTimer: number | undefined;
-
-export function openPopout(href: string): void {
-  window.clearTimeout(popoutRaiseTimer);
-  const w = window.open("", POPOUT_WINDOW, POPOUT_FEATURES);
-  let showing: string | null = null;
-  let query = "";
-  try {
-    if (w) {
-      showing = w.location.pathname;
-      query = w.location.search;
-    }
-  } catch {}
-  if (!w || showing === null) {
-    window.open(href, POPOUT_WINDOW, POPOUT_FEATURES);
-    return;
-  }
-  const elsewhere = href === "/messages-pro" ? POPOUT_MODE_ROUTES.has(showing) : `${showing}${query}` !== href;
-  const wasOpen = isPopoutRoute(showing);
-  if (!wasOpen || elsewhere) w.location.href = href;
-  w.focus();
-  if (wasOpen) popoutRaiseTimer = window.setTimeout(() => {
-    popoutRaiseTimer = undefined;
-    if (w.closed) {
-      window.open(href, POPOUT_WINDOW, POPOUT_FEATURES);
-      return;
-    }
-    try {
-      if (w.document.hasFocus()) return;
-    } catch {}
-    if (window.fasttShell?.isDesktop === true) window.open(elsewhere ? href : `${showing}${query}`, "_blank");
-    else if (elsewhere) {
-      w.close();
-      window.open(href, POPOUT_WINDOW, POPOUT_FEATURES);
-    }
-  }, POPOUT_RAISE_MS);
-}
-
-export function onPopoutClick(e: MouseEvent, href: string): void {
-  if (inNativeShell() || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-  e.preventDefault();
-  openPopout(href);
-}
+export {
+  fanDeepLinkHref, hasCreatorColumn, isPopoutRoute, onPopoutClick, openPopout,
+  POPOUT_FEATURES, POPOUT_WINDOW, rendersAlone,
+} from "@/lib/popoutRoute";

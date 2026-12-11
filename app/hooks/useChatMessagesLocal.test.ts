@@ -2,8 +2,9 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/relay", () => ({ relay: { get: vi.fn() } }));
 
-import { fetchOlderSeed, hasRealHistory, mapRows, mergeSeedIntoMessages, savedRowsOnly } from "@/hooks/useChatMessagesLocal";
+import { fetchOlderSeed, hasRealHistory, mapRows, mergePendingSeed, mergeSeedIntoMessages, savedRowsOnly } from "@/hooks/useChatMessagesLocal";
 import { MASS_PLACEHOLDER_END } from "@/hooks/useChatMessages";
+import { tombstoneMessage } from "@/lib/threadCache";
 import { chatOpenState, type ThreadState } from "@/lib/perfSpans";
 import { relay, type OFMessage } from "@/lib/relay";
 
@@ -66,6 +67,33 @@ describe("mergeSeedIntoMessages", () => {
     ];
     expect(ids(mergeSeedIntoMessages(cache, seed)))
       .toEqual(["10", "6000000000000007", "30"]);
+  });
+});
+
+describe("mergePendingSeed", () => {
+  it("returns full seed rows synchronously while thread cache is undefined", () => {
+    const seed = [msg({ id: 1 }), msg({ id: 2 })];
+    expect(mergePendingSeed(undefined, seed, false, "acct1", 42, 2)).toBe(seed);
+  });
+
+  it("keeps existing thread data unchanged once defined, including an empty array", () => {
+    const seed = [msg({ id: 1 }), msg({ id: 2 })];
+    const empty: OFMessage[] = [];
+    const live = [msg({ id: 1 })];
+    expect(mergePendingSeed(empty, seed, false, "acct1", 42, 2)).toBe(empty);
+    expect(mergePendingSeed(live, seed, false, "acct1", 42, 2)).toBe(live);
+  });
+
+  it("applies a partial seed only when it still matches the row's newest message", () => {
+    const seed = [msg({ id: 10, _head: true }), msg({ id: 11, _head: true })];
+    expect(mergePendingSeed(undefined, seed, true, "acct1", 42, 11)).toBe(seed);
+    expect(mergePendingSeed(undefined, seed, true, "acct1", 42, 12)).toEqual([]);
+  });
+
+  it("drops tombstoned ids before painting seed rows", () => {
+    const seed = [msg({ id: 501 }), msg({ id: 502 })];
+    tombstoneMessage("acct-tomb", 502);
+    expect(ids(mergePendingSeed(undefined, seed, false, "acct-tomb", 42, 502))).toEqual(["501"]);
   });
 });
 

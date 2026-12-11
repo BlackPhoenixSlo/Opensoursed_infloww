@@ -33,7 +33,7 @@ export const Bubble = memo(function Bubble({
   onToggleLike, likeOff, onQuoteReply, onTogglePin, pinOff, onUnsend, onSaveAsScript, onJumpTo,
   highlighted, isRealOutgoing, seenByPeer,
   target, hideOriginal, fanLanguage,
-  eagerMediaIds, employeeLabel, unattributed, threadTranslate, threadTranslation, translateAllowed, translateManualOnly = false, runFirst, runLast, avatarUrl, fanOnline,
+  eagerMediaIds, employeeLabel, unattributed, threadTranslate, threadTranslation, translateAllowed, runFirst, runLast, avatarUrl, fanOnline,
   controlMarks, textLock = true, preview = false, mediaView,
 }: {
   msg: OFMessage;
@@ -66,7 +66,6 @@ export const Bubble = memo(function Bubble({
   threadTranslate: boolean;
   threadTranslation?: BubbleTranslation | null;
   translateAllowed: boolean;
-  translateManualOnly?: boolean;
   runFirst: boolean;
   runLast: boolean;
   avatarUrl: string | null;
@@ -83,12 +82,12 @@ export const Bubble = memo(function Bubble({
   const own = translateAllowed ? ownTranslate : null;
   const ownTexts = useMemo(() => (own && strippedText ? [strippedText] : []), [own, strippedText]);
   const hint = translationHintForSide(side, fanLanguage);
-  const translationCache = useTranslations(ownTexts, own === true, accountId, hint, fanId, target, translateManualOnly);
+  const translationCache = useTranslations(ownTexts, own === true, accountId, hint, fanId, target, true);
   const requested = own ?? threadTranslate;
   const entry = own === true ? translationCache.get(strippedText) : threadTranslation;
   const translation = bubbleTranslationView(requested, strippedText, entry, target);
   function toggleTranslate(next: boolean) {
-    if (next && translation.kind === "failed") retryTranslation(strippedText, accountId, hint, fanId, target);
+    if (next) retryTranslation(strippedText, accountId, hint, fanId, target, true);
     setOwnTranslate(next);
   }
   useEffect(() => {

@@ -7,9 +7,9 @@ import { ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { useDragPress } from "@/components/useDragPress";
 import { cn } from "@/lib/utils";
-import { lazyModule, useLazyModule } from "@/lib/lazyModule";
-import { isPopoutRoute } from "@/lib/navData";
-import { HELP_PATH, useAssistant } from "./AssistantProvider";
+import { lazyModule, preloadQuietly, useLazyModule } from "@/lib/lazyModule";
+import { isPopoutRoute } from "@/lib/popoutRoute";
+import { HELP_PATH, prepassMod, useAssistant } from "./AssistantProvider";
 import { type DoRun } from "./doRunReducer";
 import {
   DESK_CLEARANCE, DESK_OFFSET, TAB_WIDTH, initialLauncherState, launcherClearance, launcherDockReducer, launcherSpot, parseLauncherDock,
@@ -21,6 +21,10 @@ export type { Turn } from "./assistantReducer";
 export const LAUNCHER_KEY = "chatterly:assistant_launcher_v2";
 
 const assistantPanel = lazyModule(() => import("./AssistantPanel"));
+const preloadAssistant = () => {
+  preloadQuietly(assistantPanel);
+  preloadQuietly(prepassMod);
+};
 
 function useClearance(c: Clearance | null) {
   const bottom = c?.bottom;
@@ -73,6 +77,9 @@ export function AssistantWidget() {
       <button
         type="button"
         data-assistant-ui
+        onPointerEnter={preloadAssistant}
+        onFocus={preloadAssistant}
+        onPointerDown={preloadAssistant}
         onClick={a.toggle}
         style={{ bottom: DESK_OFFSET, right: DESK_OFFSET }}
         className={cn(
@@ -157,7 +164,7 @@ function PhoneLauncher({ hidden, unread, onOpen }: { hidden: boolean; unread: bo
     <button
       key="icon"
       type="button"
-      onPointerDown={onPointerDown}
+      onPointerDown={(e) => { preloadAssistant(); onPointerDown(e); }}
       // swallowClick: the release that tucked the icon must not land here and pull it straight back out.
       onClick={() => { if (!swallowClick()) onOpen(); }}
       style={{ left, top }}

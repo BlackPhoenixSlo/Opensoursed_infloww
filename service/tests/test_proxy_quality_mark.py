@@ -329,6 +329,18 @@ def case_slow_or_rotating_custom_twice_is_marked_and_nobody_moves():
     assert f"proxy quality: {own} marked slow (2000ms)" in lines, lines
 
 
+def case_custom_jobs_leave_time_for_pool_move_verification():
+    labels = _pool(2)
+    own = _custom("own", "agency-a", "9")
+    got = {}
+
+    def note(p, deadline):
+        got[p["label"]] = deadline
+    with _Watch(), _Speed(before=note):
+        _pass()
+    assert got[labels[0]] - got[own] == proxy_quality.POOL_MOVE_RESERVE_S, got
+
+
 def case_shared_failure_guard_is_per_group():
     labels = _pool(5)
     a = [_custom(f"a{i}", "agency-a") for i in range(2)]
@@ -1049,8 +1061,8 @@ def case_fresh_verify_probe_is_untouched_by_a_speed_pass_and_its_ttfb_wins():
     a, b, c = _pool()
     p = proxies.get_by_label
     with _Watch():
-        proxy_health.record_probe(a, {"ok": True, "ttfb_ms": 200, "error": None})
-        proxy_health.record_probe(b, {"ok": False, "ttfb_ms": None, "error": "boom"})
+        proxy_health._keep_probe(p(a), {"ok": True, "ttfb_ms": 200, "error": None})
+        proxy_health._keep_probe(p(b), {"ok": False, "ttfb_ms": None, "error": "boom"})
         before = {lb: dict(proxy_health._state[lb]) for lb in (a, b)}
         tele = {lb: copy.deepcopy(proxy_health._tele.get(lb)) for lb in (a, b)}
         with _Speed({a: [slow(ms=480)], b: [slow(ms=480)]}):
@@ -1081,6 +1093,100 @@ def case_error_readings_set_nothing_and_stale_speed_readings_are_ignored():
         assert proxy_health.fresh_ttfb(p(c)) == 480, "an error reading keeps the last good one"
         _advance(proxy_health.TTFB_FRESH_S)
         assert proxy_health.fresh_ttfb(p(c)) is None, "stale"
+
+
+def case_a_cell_wide_failure_marks_no_small_custom_group_dead():
+    labels = _pool(5)
+    a = [_custom(f"a{i}", "agency-a", str(10 + i)) for i in range(2)]
+    with _Watch(), _Speed({lb: [err("ConnectionError")] for lb in labels + a}), _Lines() as lines:
+        _pass()
+    assert proxies.quality_marks() == {}, proxies.quality_marks()
+    assert all(lb not in proxy_health.excluded_labels() for lb in a)
+    assert any(ln.endswith(" shared_failure=1") for ln in lines), lines
+
+
+def case_an_endpoint_edit_drops_marks_speed_and_health_from_the_old_endpoint():
+    _pool()
+    own = _custom("own", "agency-a", "9")
+    old = proxies.get_by_label(own)
+    _seed(own, quality="dead", quality_since="2026-01-01T00:00:00Z")
+    assert proxies.upsert_entry({**proxies.get_by_label(own), "verified_geo": "HU"})[2] is False
+    assert _file()[own]["quality"] == "dead", "a same-endpoint edit keeps the mark"
+    _bad(own)
+    proxy_quality._speed[own] = {"streak": 1, "at": 1.0}
+    assert proxies.upsert_entry({**old, "host": "203.0.113.250"})[2] is True
+    assert "quality" not in _file()[own] and "quality_since" not in _file()[own], _file()[own]
+    proxy_health.forget(own)
+    assert own not in proxy_health._state and own not in proxy_quality._speed
+    with _Watch():
+        proxy_health.note_speed(old, {"small_ms": 90})
+        assert not proxy_health.note_probe(old, {"ok": True, "ttfb_ms": 5})
+        proxy_health._keep_probe(old, {"ok": True, "ttfb_ms": 5})
+    assert own not in proxy_health._state and not proxy_health._tele.get(own), proxy_health._state.get(own)
+
+
+def _replace(label, host="203.0.113.250"):
+    proxies.upsert({**proxies.get_by_label(label), "host": host})
+    proxy_quality.forget(label)
+
+
+def case_a_speed_pass_keeps_nothing_for_an_endpoint_replaced_before_its_probe():
+    _pool()
+    first, later = _custom("first", "agency-a", "9"), _custom("later", "agency-a", "8")
+
+    def edit(p, _deadline):
+        if p["label"] == first:
+            _replace(later)
+    with _Watch(), _Speed({first: [CLEAN], later: [CLEAN]}, before=edit) as sp:
+        real = proxy_quality.SPEED_WORKERS
+        proxy_quality.SPEED_WORKERS = 1
+        try:
+            _pass()
+        finally:
+            proxy_quality.SPEED_WORKERS = real
+    assert first in sp.probed and later not in sp.probed and later not in proxy_quality._speed, sp.probed
+
+
+def case_a_speed_pass_drops_readings_and_streaks_of_an_endpoint_replaced_mid_pass():
+    _pool()
+    own = _custom("own", "agency-a", "9")
+
+    def edit(p, _deadline):
+        if p["label"] == own:
+            _replace(own)
+    real = proxy_quality._shared_failure
+
+    def edit_late(*a):
+        if own in proxy_quality._speed:
+            _replace(own, "203.0.113.251")
+        return real(*a)
+    with _Watch():
+        with _Speed({own: [{**err("ProxyError"), "exit_id": "4:aaaa"}]}, before=edit):
+            out = _pass()
+        assert own not in proxy_quality._speed and out["dead"] == 0, (proxy_quality._speed.get(own), out)
+        proxy_quality._shared_failure = edit_late
+        try:
+            with _Speed({own: [err("ProxyError")]}):
+                assert _pass()["dead"] == 1
+        finally:
+            proxy_quality._shared_failure = real
+    assert own not in proxy_quality._speed, proxy_quality._speed.get(own)
+
+
+def case_custom_failover_retries_only_for_dead_marks_in_its_own_group():
+    retry = "proxy {}: no target outside excluded labels, retrying with them avoided"
+    pool = _pool()
+    a = _custom("a-dead", "agency-a", "11")
+    a2 = _custom("a-spare", "agency-a")
+    proxies.set_quality_marks({pool[1]: "dead"})
+    _bad(a, due=True)
+    with _Watch(dead={a2}), _Lines() as lines:
+        assert proxy_health._failover(a) == [] and _on(a) == ["11"]
+    assert retry.format(a) not in lines, lines
+    proxies.set_quality_marks({a2: "dead"})
+    with _Watch(dead={a2}), _Lines() as lines:
+        assert proxy_health._failover(a) == []
+    assert lines.count(retry.format(a)) == 1, lines
 
 
 if __name__ == "__main__":

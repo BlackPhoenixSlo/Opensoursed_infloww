@@ -744,7 +744,7 @@ describe("FanList", () => {
     ]));
 
     await user.click(await within(filterRow()).findByRole("button", { name: "Pin lists as chips" }));
-    expect(screen.getByText("Pin folders to chat sidebar")).toBeInTheDocument();
+    expect(await screen.findByText("Pin folders to chat sidebar")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Done" }));
     expect(screen.queryByText("Pin folders to chat sidebar")).not.toBeInTheDocument();
   });
