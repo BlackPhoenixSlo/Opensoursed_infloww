@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import {
   automationWelcome, botLine, buildTurnPayload, canAttach, canBuy, canSend, chatTitle, earlyLine, endLine, fanCardRows, FAN_NAME_MAX, FAN_TEXT_MAX, gifLine, GRADUATED_MARK, initWelcomeTest, latestRating, nextPick, paceLine, pickLine,
-  progressLine, rateLine, sellLine, settingsLine, welcomeTestReducer,
-  type Part, type RateView, type SellView, type TurnMeta, type TurnResponse, type WelcomeTestAction, type WelcomeTestState,
+  progressLine, rateLine, sellLine, settingsLine, signalLine, welcomeTestReducer,
+  type Part, type RateView, type SellView, type SignalView, type TurnMeta, type TurnResponse, type WelcomeTestAction, type WelcomeTestState,
 } from "./welcomeTestChat";
 
 const run = (s: WelcomeTestState, ...actions: WelcomeTestAction[]) => actions.reduce(welcomeTestReducer, s);
@@ -208,6 +208,28 @@ describe("turn timing", () => {
       "standard (no Jev) · read 1.5s + think 6s = 7.5s · AI took 3.2s · timing off, would wait 4.3s · typing 0s · facts skipped · asked nothing"],
   ])("paceLine: %s", (_n, meta, want) => {
     expect(paceLine(meta)).toBe(want);
+  });
+});
+
+describe("which Jev question fired on a bot line", () => {
+  const FIRED = { fired: ["price_reaction"], fallback: null };
+  it("is kept under the last bubble of that reply, and a new chat clears it", () => {
+    const s0 = run(initWelcomeTest(), start);
+    const s1 = run(s0, result(s0, reply(["a", "b"], { signal: FIRED })));
+    expect(s1.signals).toEqual({ 1: FIRED });
+    const s2 = run(s1, typed("hi"), { type: "send" });
+    expect(run(s2, result(s2, reply(["c"]))).signals).toEqual({ 1: FIRED });
+    expect(run(s1, start).signals).toEqual({});
+  });
+  it.each<[string, SignalView | null | undefined, string | null]>([
+    ["question fired", FIRED, "price: wants lower"],
+    ["regex answered", { fired: [], fallback: "timeout" }, "regex · timeout"],
+    ["regex answered and fired", { fired: ["price_reaction"], fallback: "no_key" }, "price: wants lower · regex · no key"],
+    ["question asked, nothing fired", { fired: [], fallback: null }, null],
+    ["no question due", { fired: [], fallback: "not_due" }, null],
+    ["old backend", undefined, null],
+  ])("signalLine: %s", (_n, sig, want) => {
+    expect(signalLine(sig)).toBe(want);
   });
 });
 

@@ -53,10 +53,12 @@ export interface BotView extends PicSeen {
   discount_ppv?: DiscountPpv | null;
 }
 export interface EarlyView { step: "tease" | "close"; asked_n: number }
+export interface SignalView { fired: string[]; fallback: string | null }
 interface TurnCommon {
   typing_s: number[]; fan_state: FanState; facts: Facts; nickname?: string; fan_msg_n: number; cutoff: number; rate?: RateView | null; bot?: BotView | null;
   early?: EarlyView | null;
   sell?: SellView | null;
+  signal?: SignalView | null;
 }
 export type TurnResponse =
   | (TurnCommon & { done: false; parts: Part[]; turn?: TurnMeta; closing_ppv?: ClosingPpv | null; graduated?: true })
@@ -83,6 +85,7 @@ export interface WelcomeTestState {
   fanName: string;
   nickname: string;
   turns: Record<number, TurnMeta>;
+  signals: Record<number, SignalView>;
   marks: number[];
   fanMsgN: number;
   cutoff: number | null;
@@ -119,7 +122,7 @@ export const FAN_TEXT_MAX = 2000;
 export const FAN_NAME_MAX = 60;
 
 export const initWelcomeTest = (): WelcomeTestState => ({
-  chatId: null, seq: 0, messages: [], fanState: {}, facts: {}, fanName: "JerkKing6767", nickname: "", turns: {}, marks: [], fanMsgN: 0, cutoff: null, text: "",
+  chatId: null, seq: 0, messages: [], fanState: {}, facts: {}, fanName: "JerkKing6767", nickname: "", turns: {}, signals: {}, marks: [], fanMsgN: 0, cutoff: null, text: "",
   inFlight: false, error: null, ended: null, sell: null, rate: null, photo: null, turnPhoto: null, buying: false,
   bot: null, early: null, ratingJson: null, welcome: null, picking: 0,
 });
@@ -202,9 +205,10 @@ export function welcomeTestReducer(s: WelcomeTestState, a: WelcomeTestAction): W
       }
       const messages = [...s.messages, ...ppv, ...out, ...extra];
       const turns = r.turn && out.length ? { ...s.turns, [messages.length - 1]: r.turn } : s.turns;
+      const signals = r.signal && out.length ? { ...s.signals, [messages.length - 1]: r.signal } : s.signals;
       const lastOut = messages.findLastIndex((b) => b.dir === "out");
       const marks = r.graduated && !s.marks.some((i) => i > lastOut) ? [...s.marks, messages.length - 1] : s.marks;
-      return { ...base, turns, marks, messages };
+      return { ...base, turns, signals, marks, messages };
     }
     case "failed":
       if (!isCurrent(s, a)) return s;
@@ -369,6 +373,16 @@ export function paceLine(t: TurnMeta): string {
     t.extract_ran ? "facts checked" : "facts skipped",
     t.asked ? `asked ${t.asked}` : "asked nothing",
   ].join(" · ");
+}
+
+const QUESTION_LABEL: Record<string, string> = { price_reaction: "price: wants lower" };
+
+export function signalLine(sig: SignalView | null | undefined): string | null {
+  if (!sig) return null;
+  const fallback = sig.fallback && sig.fallback !== "not_due" ? sig.fallback : null;
+  const parts = sig.fired.map((q) => QUESTION_LABEL[q] ?? q.replaceAll("_", " "));
+  if (fallback) parts.push("regex", fallback.startsWith("error:") ? "error" : fallback.replaceAll("_", " "));
+  return parts.join(" · ") || null;
 }
 
 export function gifLine(t: TurnMeta): string | null {

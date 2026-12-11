@@ -4,7 +4,7 @@ import re
 
 from sqlalchemy import select
 
-from . import _common, _outbound_guard
+from . import _outbound_guard
 from db.engine import get_session
 from db.models import AccountAiConfig
 
@@ -54,94 +54,8 @@ def output_language_directive(lang: str) -> str:
     )
 
 
-_ES_CONTENT_ASK = re.compile(
-    r"(?<!\w)("
-    r"m[aá]ndame|env[ií]ame|mu[eé]strame|ens[eé][nñ]ame|"
-    r"quiero ver|d[eé]jame ver|me ense[nñ]as|puedo ver|"
-    r"cu[aá]nto (cuesta|vale|por)|"
-    r"tienes (fotos?|v[ií]deos?|algo)|"
-    r"(manda|mandame|quiero|dame|tienes) (fotos?|nudes?|desnuda|contenido|v[ií]deos?)|"
-    r"m[aá]s (fotos?|contenido|v[ií]deos?)|"
-    r"desnud[ao]s?|nudes?"
-    r")(?!\w)", re.IGNORECASE)
-
-_ES_ESCALATION = re.compile(
-    r"(?<!\w)("
-    r"estoy (muy )?(caliente|cachond[ao]|duro)|me pones (caliente|cachond[ao])|"
-    r"quiero (cogerte|follarte|chuparte|comerte|lamerte|penetrarte|tocarte)|"
-    r"me quiero (correr|venir)|c[oó]rrete|hazme (acabar|correr)|"
-    r"est[aá]s buen[ao]|qu[eé] rica|te deseo|te necesito dentro"
-    r")(?!\w)", re.IGNORECASE)
-
-_ES_BOT = re.compile(
-    r"(?<!\w)("
-    r"eres (un[ao]? )?(bot|robot|m[aá]quina|ia|inteligencia artificial)|"
-    r"eres real|de verdad eres|hablo con (una?|un) (bot|robot|m[aá]quina|ia|persona real)|"
-    r"esto es (un[ao]? )?(bot|ia|autom[aá]tico)"
-    r")(?!\w)", re.IGNORECASE)
-
-_SL_CONTENT_ASK = re.compile(
-    r"(?<!\w)("
-    r"pošlji|pokaži|send( me)?|show me|"
-    r"(koliko|kolk[oa]) (stane|stanejo|za)|how much|"
-    r"(hočem|želim|rad bi|bi rad|daj|daj mi|imaš|maš|want|i want|wanna see|gimme|give me) "
-    r"(te |to )?(videt|videl|vidim|see|slik[eio]|fotk[eio]|foto|photos?|pics?|"
-    r"video|posnetek|golo|nud(es?|i|ce)|kaj lepega)|"
-    r"(gole slike|gola slika|nud(es?|i|ce)|pics?|več slik|več fotk|več golega)"
-    r")(?!\w)", re.IGNORECASE)
-
-_SL_ESCALATION = re.compile(
-    r"(?<!\w)("
-    r"(zelo |tako |čist |cist )?(vroč|napaljen|nabrit|horni|horny|hard) sem|"
-    r"vroče mi je|trd sem|imam (ga )?trd(ega)?|so (horny|hard)|"
-    r"(hočem te|te hočem|hočem|želim te) (pofukat|fukat|polizat|lizat|čutit|začutit)|"
-    r"(pofukal|polizal|lizal|nategnil) bi te|bi te (rad )?(pofukal|polizal|nategnil)|"
-    r"hočem (biti |bit )?v tebi|drkam|drka mi|"
-    r"si (tako |čist )?(seksi|sexy|vroča|mokra|hot|wet)|"
-    r"tako si (seksi|sexy|vroča|mokra|hot|wet)|so (hot|sexy|wet)|"
-    r"hočem te|želim te|rabim te"
-    r")(?!\w)", re.IGNORECASE)
-
-_CONTENT_ASK_BY_LANG = {"es": _ES_CONTENT_ASK, "sl": _SL_CONTENT_ASK}
-_ESCALATION_BY_LANG = {"es": _ES_ESCALATION, "sl": _SL_ESCALATION}
-
-
-
 def _es(lang: str) -> bool:
     return norm_lang(lang) in GUARD_LANGS
-
-
-def is_content_ask(text, lang="en") -> bool:
-    rx = _CONTENT_ASK_BY_LANG.get(norm_lang(lang))
-    if rx is not None:
-        return bool(text) and bool(rx.search(text or ""))
-    return _common.is_content_ask(text)
-
-
-def is_escalation(text, lang="en") -> bool:
-    rx = _ESCALATION_BY_LANG.get(norm_lang(lang))
-    if rx is not None:
-        return bool(text) and bool(rx.search(text or ""))
-    return _common.is_escalation(text)
-
-
-def thread_heat(messages, lang="en") -> bool:
-    ca = _CONTENT_ASK_BY_LANG.get(norm_lang(lang))
-    esc = _ESCALATION_BY_LANG.get(norm_lang(lang))
-    if ca is None or esc is None:
-        return _common.thread_heat(messages)
-    for m in messages or []:
-        body = m[1] if isinstance(m, (tuple, list)) and len(m) > 1 else getattr(m, "body", "")
-        direction = m[0] if isinstance(m, (tuple, list)) else getattr(m, "direction", "in")
-        if direction == "in" and (ca.search(body or "") or esc.search(body or "")):
-            return True
-    return False
-
-
-def detect_bot_accusation(text, lang="en") -> bool:
-    if _es(lang):
-        return bool(text) and bool(_ES_BOT.search(text or ""))
-    return bool(_common.detect_bot_accusation(text))
 
 
 def apply_word_restriction(text, lang="en") -> str:

@@ -14,7 +14,7 @@ from db.engine import get_session
 from db.models import Fan, Message, WelcomeSent
 from jsonsafe import load_dict
 
-from . import pic_rating, wcfi_decide, wcfi_offers, wcfi_personal_ask, wcfi_rate, wcfi_settings
+from . import full_ai_owner, pic_rating, wcfi_decide, wcfi_offers, wcfi_personal_ask, wcfi_rate, wcfi_settings
 from ._inbound import TURN_NEUTRAL_KINDS
 from .fan_state import fan_state, put_fan_state
 
@@ -86,7 +86,6 @@ _THANKS = re.compile(r"\b(?:thanks?|thank you|thx|ty)\b", re.I)
 _NEG_BEFORE = re.compile(r"(?:\b(?:don'?t|doesn'?t|do not|didn'?t|did not|not|never|no need(?:\s+(?:for|to))?)\s+"
                          r"(?:\w+\s+)?|\bno\s+)$", re.I)
 _STATED = re.compile(r"\b(?:said|says|was|were|paid|got|bought|cost|costs|charged)\b", re.I)
-_PRICE_WORD = re.compile(r"\b(?:discounts?|deals?|cheaper|lower|prices?|less)\b", re.I)
 
 
 def his_turn(c) -> list[tuple[str, str]]:
@@ -134,24 +133,13 @@ def asks_discount(messages) -> bool:
 
 
 def discount_amount(messages) -> str | None:
-    m = _discount_ask(messages)
-    amount = m and re.search(_AMOUNT, m.group(0), re.I)
-    return None if not amount or "%" in amount.group(0) else amount.group(0).strip()
-
-
-def haggle_due(messages) -> bool:
-    return asks_discount(messages) and not asks_if_bot(messages)
-
-
-def price_vetoed(messages) -> bool:
-    text = _turn_text(messages)
-    return any(_guarded(text, _clause_start(text, m.start()), m)
-               for rx in (_ASK_DISCOUNT, _PRICE_WORD) for m in rx.finditer(text))
+    found = [m.group(0).strip() for m in re.finditer(_AMOUNT, _turn_text(messages), re.I)]
+    return next((a for a in reversed(found) if "%" not in a), None)
 
 
 def price_ask(c) -> bool:
-    turn = his_turn(c)
-    return haggle_due(turn) or bool(getattr(c, "price_ask", False)) and not asks_if_bot(turn)
+    from . import wcfi_signals
+    return wcfi_signals.answer(c).price_ask and not asks_if_bot(his_turn(c))
 
 
 def _below(amount: str | None, price_cents: int) -> bool:
@@ -226,24 +214,47 @@ def close_settled(f) -> bool:
             and not fan_state(f, wcfi_offers.PENDING_KEY).get("ppv"))
 
 
-def _rated_ask_ready(f, c) -> bool:
+def _reopen_window(f) -> tuple[datetime, datetime] | None:
+    try:
+        at = (full_ai_owner.of_time(wcfi_rate.state_of(f).get("done_at"))
+              or full_ai_owner.of_time((pic_rating.last_rating(f) or {}).get("at")))
+        return (at, at + wcfi_rate.TTL) if at else None
+    except OverflowError:
+        return None
+
+
+def reopen_ends(f) -> datetime | None:
+    w = _reopen_window(f)
+    return w[1] if w else None
+
+
+def reopened(f, snap) -> datetime | None:
+    return reopen_ends(f) if f is not None and f.gather_close_at is not None and snap.rated_bot else None
+
+
+def _reopen_open(f, now: datetime | None) -> bool:
+    w = _reopen_window(f)
+    return w is not None and w[0] <= (now or datetime.utcnow()) <= w[1]
+
+
+def _rated_ask_ready(f, c, now: datetime | None = None) -> bool:
     return bool(f is not None and getattr(c, "rate", None) is None
                 and not state_of(f).get("asked_rated_at")
                 and (pic_rating.last_rating(f) is not None or wcfi_rate.state_of(f).get("done_reason") == "rated_nopic")
-                and not pic_rating.flagged(f) and close_settled(f))
+                and not pic_rating.flagged(f) and close_settled(f) and _reopen_open(f, now))
 
 
-def rated_ask_due(f, c, lines) -> bool:
-    return bool(lines and _rated_ask_ready(f, c) and pic_rating.last_rating(f) is not None
+def rated_ask_due(f, c, lines, now: datetime | None = None) -> bool:
+    return bool(lines and _rated_ask_ready(f, c, now) and pic_rating.last_rating(f) is not None
                 and asks_if_bot(his_turn(c)))
 
 
 def rated_ask(t: _Turn) -> bool:
-    return rated_ask_due(t.f, t.c, t.cfg.settings.bot_rated_lines)
+    return rated_ask_due(t.f, t.c, t.cfg.settings.bot_rated_lines, t.now)
 
 
-def discount_ask_due(f, c, settings) -> bool:
-    return bool(_rated_ask_ready(f, c) and not getattr(c, "turn_photo", False)
+def discount_ask_due(f, c, settings, now: datetime | None = None) -> bool:
+    return bool(_rated_ask_ready(f, c, now) and not getattr(c, "turn_photo", False)
                 and wcfi_rate.discounts(wcfi_rate.state_of(f)) == 1
                 and wcfi_rate.second_discount_open(f, settings)
                 and (price_ask(c) or pic_rating.last_rating(f) is None and asks_if_bot(his_turn(c))))
@@ -256,7 +267,7 @@ def discount_ask_lines(f, settings) -> list[str]:
 
 
 def discount_ask(t: _Turn) -> bool:
-    return discount_ask_due(t.f, t.c, t.cfg.settings)
+    return discount_ask_due(t.f, t.c, t.cfg.settings, t.now)
 
 
 def rated_ask_lines(t: _Turn) -> tuple[str | None, list[str]]:
@@ -288,17 +299,17 @@ def _rated_alive(f) -> bool:
             and not pic_rating.flagged(f) and close_settled(f))
 
 
-def _rated_open(f, c, lines) -> bool:
-    return rated_ask_due(f, c, lines) or _rated_alive(f)
+def _rated_open(f, c, lines, now: datetime | None = None) -> bool:
+    return rated_ask_due(f, c, lines, now) or _rated_alive(f)
 
 
-def rated_lane(f: Fan | None, c, settings, *, allowed: bool, keys: bool) -> bool:
+def rated_lane(f: Fan | None, c, settings, *, allowed: bool, keys: bool, now: datetime | None = None) -> bool:
     if f is None:
         return False
     live = _rated_alive(f) or second_discount_due(f) or nopic_due(f)
-    if keys and (discount_ask_due(f, c, settings) or _discount_lane(f) and live):
+    if keys and (discount_ask_due(f, c, settings, now) or _discount_lane(f) and live):
         return True
-    return allowed and (rated_ask_due(f, c, settings.bot_rated_lines) or live)
+    return allowed and (rated_ask_due(f, c, settings.bot_rated_lines, now) or live)
 
 
 async def pick(t: _Turn, *, welcome_recorded: bool | None = None) -> tuple[str | None, str | None]:
@@ -306,7 +317,7 @@ async def pick(t: _Turn, *, welcome_recorded: bool | None = None) -> tuple[str |
     if t.c.rate is not None:
         return None, None
     st = state_of(t.f)
-    if t.f.gather_close_at is not None and not (_rated_open(t.f, t.c, cfg.settings.bot_rated_lines)
+    if t.f.gather_close_at is not None and not (_rated_open(t.f, t.c, cfg.settings.bot_rated_lines, t.now)
                                                  or discount_ask(t)):
         return None, None
     if st.get("arm") == BOT and pending(t.f):

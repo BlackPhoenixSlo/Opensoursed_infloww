@@ -76,7 +76,7 @@ from .wcfi_settings import DEFAULTS, Settings
 from . import wcfi_settings
 from . import pic_rating, wcfi_rate
 from . import wcfi_bot
-from . import wcfi_price
+from . import wcfi_signals
 from . import wcfi_react
 from . import wcfi_unsend
 from . import wcfi_early
@@ -177,7 +177,8 @@ class _Candidate:
                  "last_in_body", "last_in_id", "last_in_key", "last_operator_key", "run_first_at",
                  "turn", "close_reason", "close_msg_n", "tease_n", "last_worded_index",
                  "handoff_index", "rate", "turn_photo", "offer", "cap_hit", "nudge_pct", "sent_idx", "turn_ids", "quiet",
-                 "bot_nopic", "price_ask", "ppv_ctx", "last_id", "last_idx", "reacted")
+                 "reopen_ends", "bot_nopic", "ppv_ctx", "last_id", "last_idx", "reacted", "signal",
+                 "msg_ids")
 
     def __init__(self, fan_id: int):
         self.fan_id = fan_id
@@ -200,8 +201,10 @@ class _Candidate:
         # next message). Errs toward silence, the safe direction for a rescue.
         self.turn = TurnHandoff()
         self.quiet = False
+        self.reopen_ends: datetime | None = None
         self.bot_nopic: str | None = None
         self.messages: list[tuple[str, str]] = []
+        self.msg_ids: list[int] = []
         self.sent_idx: set[int] = set()
         self.close_reason: wcfi_decide.CloseReason | None = None
         self.close_msg_n: int | None = None
@@ -211,8 +214,8 @@ class _Candidate:
         self.rate: wcfi_decide.RateAction | None = None
         self.turn_photo = False
         self.offer: wcfi_rate.AskOffer | None = None
-        self.price_ask = False
         self.ppv_ctx: str | None = None
+        self.signal: wcfi_signals.Signal | None = None
         self.last_id: int | None = None
         self.last_idx = 0
         self.reacted = False
@@ -247,6 +250,7 @@ async def _gather(account_id: str,
             tag = _REACTION_TAG[automation_kind]
             text = f"{text} {tag}" if text else tag
         c.messages.append((direction, text))
+        c.msg_ids.append(int(message_id))
         own = message_id in landed_ids
         if own:
             c.sent_idx.add(len(c.messages) - 1)
@@ -1285,7 +1289,7 @@ def _snapshot_of(c: _Candidate, f: Fan | None, *, now: datetime, handoff: bool,
         promo_spam=promo_spam, content_payer=content_payer, gather_done=gather_done,
         fan_msg_n=c.fan_msg_n, max_fan_messages=max_fan_messages, closing_due=closing_due, rate=rate,
         graduation_listed=graduation_listed, opener_pending=wcfi_bot.replay_due(f),
-        rated_bot=wcfi_bot.rated_lane(f, c, settings, allowed=bot_allowed, keys=rate_keys),
+        rated_bot=wcfi_bot.rated_lane(f, c, settings, allowed=bot_allowed, keys=rate_keys, now=now),
         early=early, early_n=early_n, bot_quiet=bot_quiet)
 
 
@@ -1535,16 +1539,11 @@ def _closing_set(cfg: _RunConfig) -> bool:
     return cfg.closing is not None or bool(cfg.offers)
 
 
-async def _prep_offer(c: _Candidate, f, settings, *, account_id: str, keys: bool, now: datetime,
-                      paid: bool | None, ask: bool = True) -> None:
-    if ask:
-        await wcfi_price.probe(c, f, settings, account_id=account_id, keys=keys, now=now, paid=paid)
-    else:
-        c.price_ask = False
+async def _prep_offer(c: _Candidate, f, settings, *, keys: bool, paid: bool | None) -> None:
     c.ppv_ctx = wcfi_react.context(f, settings, paid=bool(paid))
-    his = wcfi_bot.his_turn(c)
-    c.offer = wcfi_rate.offer(f, his, settings, keys=keys, price=c.price_ask)
-    c.nudge_pct = wcfi_rate.nudge_pct(f, his, settings, keys=keys)
+    his, price = wcfi_bot.his_turn(c), wcfi_signals.answer(c).price_ask
+    c.offer = wcfi_rate.offer(f, his, settings, keys=keys, price=price)
+    c.nudge_pct = wcfi_rate.nudge_pct(f, his, settings, keys=keys, price=price)
 
 
 def _ppv_parts(ppv: _ClosingPPV | None) -> list[dict]:
@@ -2444,7 +2443,7 @@ async def _turn(cfg: _RunConfig, c: _Candidate, fan_row: Fan | None,
         asked = wcfi_decide.asked_topics(t.f)
         finished, opener = _gather_lane(t, asked)
         rated_lane = t.f.gather_close_at is not None and wcfi_bot.rated_lane(
-            t.f, c, cfg.settings, allowed=wcfi_bot.bot_allowed(cfg), keys=bool(cfg.rate_keys))
+            t.f, c, cfg.settings, allowed=wcfi_bot.bot_allowed(cfg), keys=bool(cfg.rate_keys), now=t.now)
         if finished and c.rate is None and not rated_lane:
             if _closing_parts(t) and await _flag_minor_at_close(t):
                 return t.out
@@ -2572,6 +2571,17 @@ async def _requeued_fans(account_id: str) -> set[int]:
     return out
 
 
+def _batch(candidates: list, cfg) -> tuple[list, int]:
+    if cfg.llm_capped:
+        candidates = [c for c in candidates if c.close_reason or c.rate in CAPPED_RATE_STEPS or c.bot_nopic]
+    active = sorted((c for c in candidates if c.reopen_ends is None), key=lambda x: (x.quiet, -x.fan_msg_n, x.fan_id))
+    reopened = sorted((c for c in candidates if c.reopen_ends is not None), key=lambda x: (x.reopen_ends, x.fan_id))
+    quiet = [c for c in active if c.quiet]
+    reserve = min(len(quiet), max(1, cfg.max_replies // 5)) if cfg.max_replies > 1 else 0
+    active = ([c for c in active if not c.quiet][:max(0, cfg.limit - reserve)] + quiet)[:cfg.limit]
+    return active + reopened[:min(max(1, cfg.limit // 5), cfg.limit - len(active))], reserve
+
+
 @register("welcome_chatter_for_info")
 async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
     payload = payload or {}
@@ -2640,6 +2650,12 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
     rate_reads = await wcfi_rate.reads(account_id, fans, now) if cfg.rule_id is not None else {}
     rate_set = cfg.rule_id is not None and cfg.settings.rate_pic and _closing_set(cfg)
     bot_snaps = await wcfi_bot.nopic_snaps(account_id, fans, now, cfg.settings) if cfg.rule_id is not None else {}
+    askable = {fid for fid in by_fan if fid not in cfg.blacklist
+               and not (fid in cfg.mid_funnel_fans and fid not in cfg.force_ids)}
+    if cfg.rule_id is not None and not cfg.dry_run:
+        await wcfi_signals.prepass(
+            account_id, by_fan, fans, cfg.settings, keys=bool(cfg.rate_keys), now=now, payers=content_payers,
+            blocked=set(by_fan) - askable, handoff_ids=cfg.turn_handoff_ids, requeue="replans" in payload)
 
     for fan_id, c in by_fan.items():
         fan = fans.get(fan_id)
@@ -2647,10 +2663,8 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
             continue
         wcfi_react.reopen(c, fan)
         his_words = c.turn.admit(fan_id, cfg.turn_handoff_ids)
-        await _prep_offer(c, fan, cfg.settings, account_id=account_id, keys=bool(cfg.rate_keys), now=now,
-                          paid=True if fan_id in content_payers else None,
-                          ask=fan_id not in cfg.blacklist and not (fan_id in cfg.mid_funnel_fans
-                                                                   and fan_id not in cfg.force_ids))
+        await _prep_offer(c, fan, cfg.settings, keys=bool(cfg.rate_keys),
+                          paid=True if fan_id in content_payers else None)
         c.bot_nopic = wcfi_bot.nopic_action(bot_snap := bot_snaps.get(fan_id))
         v = wcfi_decide.decide(snap := _snapshot_of(
             c, fans.get(fan_id), now=now, handoff=his_words is not None,
@@ -2682,14 +2696,10 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
             c.rate = v.action
         c.quiet = not snap.his_turn and (c.rate is not None and wcfi_decide.quiet_due(snap.rate)
                                          or snap.rated_bot and snap.bot_quiet)
+        c.reopen_ends = wcfi_bot.reopened(fan, snap)
         candidates.append(c)
 
-    candidates.sort(key=lambda x: (x.quiet, -x.fan_msg_n, x.fan_id))
-    if cfg.llm_capped:
-        candidates = [c for c in candidates if c.close_reason or c.rate in CAPPED_RATE_STEPS or c.bot_nopic]
-    quiet = [c for c in candidates if c.quiet]
-    reserve = min(len(quiet), max(1, cfg.max_replies // 5)) if cfg.max_replies > 1 else 0
-    candidates = ([c for c in candidates if not c.quiet][:max(0, cfg.limit - reserve)] + quiet)[:cfg.limit]
+    candidates, reserve = _batch(candidates, cfg)
 
     # Loaded even with factground off: openers read these rows, and next_for(None) graduates the fan.
     profiles: dict[int, FanProfile] = await _load_profiles(

@@ -1461,7 +1461,8 @@ def case_asking_if_bot_checks_keys_even_with_the_arm_off():
 
 FACE = {"face_visible": "yes", "face_and_dick_same_photo": "yes", "looks_adult": "yes", "expression": "smile",
         "beard": "beard", "hair": "short"}
-OLD = {"bucket": "cute", "score": 8, "desc": "an older one", "at": "2026-01-01T00:00:00", "fields": FIELDS}
+OLD = {"bucket": "cute", "score": 8, "desc": "an older one", "at": (datetime.utcnow() - timedelta(minutes=1)).isoformat(),
+       "fields": FIELDS}
 RATED_LINES = list(wcfi_settings.BOT_RATED_LINES)
 RATED_SENT = [*RATED_LINES[:-1], RATED_LINES[-1].removesuffix(" 😈")]
 

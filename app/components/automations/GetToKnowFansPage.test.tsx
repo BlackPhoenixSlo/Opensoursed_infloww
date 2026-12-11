@@ -419,6 +419,21 @@ describe("Welcome chat", () => {
       "simple · read 0.3s + think 0.5s = 0.8s · AI took 2.1s · wait 0s · typing 1.2s + 2.4s · facts skipped · asked name");
   });
 
+  it.each<[string, Record<string, unknown> | undefined, string | null]>([
+    ["question fired", { fired: ["price_reaction"], fallback: null }, "price: wants lower"],
+    ["regex answered", { fired: [], fallback: "timeout" }, "regex · timeout"],
+    ["no signal", undefined, null],
+  ])("Test chat shows which question fired on the bot line: %s", async (_n, signal, want) => {
+    serve("Name: Mia", true);
+    relayPost.mockResolvedValue({ done: false, parts: ["hey"], fan_state: {}, facts: {}, fan_msg_n: 0, cutoff: 10,
+      typing_s: [0], ...(signal ? { signal } : {}) });
+    renderWithProviders(<GetToKnowFansPage />, makeTestQueryClient());
+    fireEvent.click(await screen.findByRole("button", { name: "Start" }));
+    expect(await screen.findByText("hey")).toBeInTheDocument();
+    if (want) expect(screen.getByTestId("signal")).toHaveTextContent(want);
+    else expect(screen.queryByTestId("signal")).toBeNull();
+  });
+
   it("Test chat plays each bubble after its typing time", async () => {
     serve("Name: Mia", true);
     relayPost.mockResolvedValue({ done: false, parts: ["hey", "whats ur name?"], fan_state: {}, facts: {}, fan_msg_n: 0,

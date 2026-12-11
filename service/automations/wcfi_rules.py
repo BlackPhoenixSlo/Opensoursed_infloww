@@ -10,7 +10,7 @@ from . import welcome_chatter_for_info as wc
 from . import _info_jev as ij
 from . import cat_stickers, wcfi_bot, wcfi_bundle, wcfi_early, wcfi_offers, wcfi_personal_ask as wpa
 from . import _welcome_pace as wp
-from . import pic_rating as pr, wcfi_price, wcfi_rate as wr, wcfi_react
+from . import pic_rating as pr, wcfi_rate as wr, wcfi_react, wcfi_signals as ws
 from ._clock import clock_line
 from .wcfi_settings import CONTENT_OFFER_LINES, DEFAULTS, DISCOUNT_ASK_LINES, HAGGLE_OFFER_LINES
 
@@ -354,18 +354,17 @@ def nodes(cfg) -> list[dict[str, Any]]:
                       f"{_PA}:SCENES", doc="NEW-188"),
                _list("Haggle offer lines", list(HAGGLE_OFFER_LINES), f"{_WS}:HAGGLE_OFFER_LINES",
                      doc="NEW-183"),
-               _table("Price objection (Jev Noul" + ("" if wcfi_price.enabled() else ", off: WCFI_PRICE_JEV") + ")",
-                      [["instructions", wcfi_price.QUESTION["instructions"]],
-                       ["true", wcfi_price.QUESTION["criteria"]["true"]],
-                       ["false", wcfi_price.QUESTION["criteria"]["false"]],
-                       ["state", ", ".join(wcfi_price.STATE_KEYS)],
-                       ["asked when", "the word match missed, his turn has text and no bot question, not vetoed by a "
-                        "\"no\" / \"thanks\" next to a price word, the PPV unpaid, and either no rate ask / offer / "
-                        "discount yet (within " f"{int(wr.TTL.total_seconds() // 3600)} h of the close) or exactly 1 "
-                        "discount with the 2nd still open (within that of the discount); one call per turn"],
-                       ["counts as a price ask", f"p ≥ {wcfi_price.THRESHOLD:.2f}; no key, error or timeout: word "
-                        "match only"]],
-                      "service/automations/wcfi_price.py:QUESTION", doc="NEW-190"),
+               _table("Price reaction (Jev Choice" + ("" if ws.enabled() else ", off: WCFI_JEV_SIGNALS") + ")",
+                      [["instructions", ws.QUESTIONS[ws.PRICE]["instructions"]],
+                       *([k, v] for k, v in ws.QUESTIONS[ws.PRICE]["criteria"].items()),
+                       ["state", "fan_new_messages, ppv, her_last_line, thread"],
+                       ["asked when", "before the sweep, his turn has text, the PPV unpaid, and either no rate ask / "
+                        "offer / discount yet (within " f"{int(wr.TTL.total_seconds() // 3600)} h of the close) or "
+                        "exactly 1 discount with the 2nd still open (within that of the discount); one call per turn, "
+                        "saved on the fan"],
+                       ["counts as a price ask", f"p(wants_lower) ≥ {ws.THRESHOLDS[ws.PRICE_BAR]:.2f} and no bot "
+                        "question that turn; no key, error, timeout or the switch off: word match"]],
+                      "service/automations/wcfi_signals.py:QUESTIONS", doc="NEW-193"),
                _text("React first" + ("" if s.react_first_on else " (off)") + ": his text turn before an ask, offer, "
                      "re-ask or bot line gets one AI line first (own bubble), then the line as written; capped, "
                      "failed or empty → the line alone", wcfi_react.REACT,

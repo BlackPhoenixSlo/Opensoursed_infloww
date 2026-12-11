@@ -12,6 +12,7 @@ from datetime import datetime, timedelta  # noqa: E402
 from unittest.mock import patch  # noqa: E402
 
 from automations import pic_rating, wcfi_bot, wcfi_decide, wcfi_offers, wcfi_rate, wcfi_settings, wcfi_style  # noqa: E402
+from automations import wcfi_signals  # noqa: E402
 from automations import _info_jev as ij  # noqa: E402
 from automations import welcome_chatter_for_info as wc  # noqa: E402
 from automations.fan_state import fan_state, put_fan_state  # noqa: E402
@@ -29,7 +30,7 @@ from test_wcfi_rate import _tick as _rate_tick  # noqa: E402
 LINES = list(wcfi_settings.BOT_OPENER_LINES)
 RATED_LINES = list(wcfi_settings.BOT_RATED_LINES)
 RATED_SENT = [*RATED_LINES[:-1], RATED_LINES[-1].removesuffix(" 😈")]
-REC = {"bucket": "big", "score": 9, "desc": "d", "fields": {}, "at": "2026-12-01T00:00:00"}
+REC = {"bucket": "big", "score": 9, "desc": "d", "fields": {}, "at": (datetime.utcnow() - timedelta(minutes=1)).isoformat()}
 FACE = {"face_visible": "yes", "face_and_dick_same_photo": "yes", "looks_adult": "yes", "expression": "smile",
         "beard": "beard", "hair": "short"}
 
@@ -137,7 +138,9 @@ def _rated_turn(f, text="are you a bot", *, lines=None, bot_on=True, blocked=Fal
         {"tuning": {"bot_rated_lines": lines}})
     cfg = type("C", (), {"rate_keys": keys, "bot_on": bot_on, "bot_blocked": blocked, "settings": settings,
                          "account_id": "x"})()
-    cand = type("Cand", (), {"rate": None, "messages": [("in", text)], "fan_id": 1, "handoff_index": None})()
+    jev = wcfi_signals.Signal(wcfi_bot.asks_discount([("in", text)]), {}, None)
+    cand = type("Cand", (), {"rate": None, "messages": [("in", text)], "fan_id": 1, "handoff_index": None,
+                             "signal": jev})()
     return wc._Turn(cfg=cfg, c=cand, client=None, profile=None, now=datetime.utcnow(), out=wc.TurnOutcome(), f=f)
 
 
@@ -1490,7 +1493,8 @@ def case_asks_discount_rows():
 
 def _disc_fan(op=None, *, rate=None, tags=None, close=CLOSE, rated=True):
     f = Fan(account_id="x", fan_id=1, tags=json.dumps(tags or []))
-    st = {**({"rating": REC} if rated else {}), "done_at": "d", "discount_at": "a", **(rate or {})}
+    st = {**({"rating": REC} if rated else {}), "done_at": datetime.utcnow().isoformat(), "discount_at": "a",
+          **(rate or {})}
     f.custom_fields = json.dumps({pic_rating.STATE_KEY: st, wcfi_bot.STATE_KEY: op or {},
                                   **({wcfi_offers.STATE_KEY: close} if close else {})})
     f.gather_close_at = datetime.utcnow()

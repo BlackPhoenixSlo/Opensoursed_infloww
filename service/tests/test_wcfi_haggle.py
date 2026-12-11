@@ -9,9 +9,10 @@ import json  # noqa: E402
 from dataclasses import replace  # noqa: E402
 from pathlib import Path  # noqa: E402
 from datetime import datetime, timedelta  # noqa: E402
+from unittest.mock import patch  # noqa: E402
 
 import llm_client  # noqa: E402
-from automations import pic_rating, wcfi_bot, wcfi_decide, wcfi_offers, wcfi_rate, wcfi_settings  # noqa: E402
+from automations import pic_rating, wcfi_bot, wcfi_decide, wcfi_offers, wcfi_rate, wcfi_settings, wcfi_signals  # noqa: E402
 from automations import welcome_chatter_for_info as wc  # noqa: E402
 from db.engine import get_session  # noqa: E402
 from db.models import Fan, Message  # noqa: E402
@@ -107,20 +108,25 @@ def _unrated(rate=None, close=CLOSE) -> Fan:
     return f
 
 
+def _offer(f, messages, settings, *, keys: bool):
+    return wcfi_rate.offer(f, messages, settings, keys=keys, price=wcfi_bot.asks_discount(messages))
+
+
 def case_offer_lane_rows():
     s = S0
     msgs = [("in", "gimme for 3$")]
     lines = list(OFFER)
-    assert wcfi_rate.offer(_unrated(), msgs, s, keys=True) == wcfi_rate.AskOffer(600, lines, "haggle")
-    assert wcfi_rate.offer(_unrated(), msgs, s, keys=False) is None
-    assert wcfi_rate.offer(_unrated(), [("in", "gimme for 3$ are you a bot")], s, keys=True) is None
-    assert wcfi_rate.offer(_unrated(), [("in", "thanks babe")], s, keys=True) is None
-    assert wcfi_rate.offer(None, msgs, s, keys=True) is None
-    assert wcfi_rate.offer(_unrated({"discount_at": "a"}), msgs, s, keys=True) is None
-    assert wcfi_rate.offer(_unrated({"discount2_at": "a"}), msgs, s, keys=True) is None
-    assert wcfi_rate.offer(_unrated(close={**CLOSE, "price_cents": 300}), msgs, s, keys=True) is None
-    assert wcfi_rate.offer(_unrated(close=None), msgs, s, keys=True) is None
-    got = wcfi_rate.offer(_unrated(close={**CLOSE, "price_cents": 500}), msgs, s, keys=True)
+    assert _offer(_unrated(), msgs, s, keys=True) == wcfi_rate.AskOffer(600, lines, "haggle")
+    assert wcfi_rate.offer(_unrated(), msgs, s, keys=True) is None
+    assert _offer(_unrated(), msgs, s, keys=False) is None
+    assert _offer(_unrated(), [("in", "gimme for 3$ are you a bot")], s, keys=True) is None
+    assert _offer(_unrated(), [("in", "thanks babe")], s, keys=True) is None
+    assert _offer(None, msgs, s, keys=True) is None
+    assert _offer(_unrated({"discount_at": "a"}), msgs, s, keys=True) is None
+    assert _offer(_unrated({"discount2_at": "a"}), msgs, s, keys=True) is None
+    assert _offer(_unrated(close={**CLOSE, "price_cents": 300}), msgs, s, keys=True) is None
+    assert _offer(_unrated(close=None), msgs, s, keys=True) is None
+    got = _offer(_unrated(close={**CLOSE, "price_cents": 500}), msgs, s, keys=True)
     want = ["3$ no 😂", "but send me a pic of ur dick, if i like it u get 40% off 😈"]
     assert got == wcfi_rate.AskOffer(300, want, "haggle"), got
     for bare in ("discount", "Discount!", "a discount", "discount pls"):
@@ -135,8 +141,8 @@ def case_content_lane_rows():
         assert got == wcfi_rate.AskOffer(600, CONTENT, "content"), text
     got = wcfi_rate.offer(_unrated(close={**CLOSE, "price_cents": 500}), [("in", "show me more")], s, keys=True)
     assert got == wcfi_rate.AskOffer(300, [CONTENT[0], CONTENT[1].replace("60%", "40%")], "content"), got
-    assert wcfi_rate.offer(_unrated(), [("in", "show me more"), ("in", "gimme for 3$")], s,
-                                  keys=True) == wcfi_rate.AskOffer(600, OFFER, "haggle")
+    assert _offer(_unrated(), [("in", "show me more"), ("in", "gimme for 3$")], s,
+                  keys=True) == wcfi_rate.AskOffer(600, OFFER, "haggle")
     msgs = [("in", "send me more")]
     assert wcfi_rate.offer(_unrated(), [("in", "send me more are you a bot")], s, keys=True) is None
     assert wcfi_rate.offer(_unrated(), msgs, s, keys=False) is None
@@ -151,18 +157,12 @@ def case_content_lane_rows():
 
 def case_one_detector_for_both_lanes():
     c = _rated_turn(_disc_fan(), "gimme for 3$").c
-    real, seen = wcfi_bot.haggle_due, []
-
-    def spy(messages):
-        seen.append(list(messages))
-        return False
-    wcfi_bot.haggle_due = spy
-    try:
-        assert not wcfi_bot.discount_ask_due(_disc_fan(), c, wcfi_settings.DEFAULTS)
-        assert wcfi_rate.offer(_unrated(), [("in", "gimme for 3$")], S0, keys=True) is None
-    finally:
-        wcfi_bot.haggle_due = real
-    assert seen == [[("in", "gimme for 3$")]] * 2, seen
+    for price in (False, True):
+        c.signal = wcfi_signals.Signal(price, {}, None)
+        assert wcfi_bot.discount_ask_due(_disc_fan(), c, wcfi_settings.DEFAULTS) is price
+        got = wcfi_rate.offer(_unrated(), [("in", "gimme for 3$")], S0, keys=True,
+                              price=wcfi_signals.answer(c).price_ask)
+        assert (got is not None) is price, got
 
 
 def case_prices_are_not_ages():
@@ -237,23 +237,48 @@ async def case_offer_counts_as_the_ask():
     assert (await _listed(aid, fid)).reason == "info"
 
 
-async def case_haggle_after_the_ask_gets_no_second_offer():
-    aid, fid = "acc_haggle3", 18_103
-    fake, _ = await _entered(aid, fid)
+def _jev(p: float, calls: list):
+    async def ask(st, account_id):
+        calls.append(st)
+        probs = dict.fromkeys(wcfi_signals.QUESTIONS[wcfi_signals.PRICE]["criteria"], 0.0)
+        return {wcfi_signals.PRICE: {**probs, "wants_lower": p, "other": round(1 - p, 4)}}
+    return ask
+
+
+async def _asked_then(aid: str, fid: int, p: float):
+    fake, fakes = await _entered(aid, fid)
     for words in ("thanks babe", "what are u doing"):
         await _say(aid, fid, words)
         await _tick(aid)
     assert _texts(fake)[-1] == ASK, fake.sent
     await _say(aid, fid, "gimme for 3$")
-    await _tick(aid)
+    calls: list = []
+    llm = len(fakes.llm)
+    with patch.object(wcfi_signals, "_ask", _jev(p, calls)):
+        await _tick(aid)
     assert OFFER[1] not in _texts(fake) and _texts(fake)[-1] == CHAT, fake.sent
-    assert (await _st(aid, fid))["haggle_nudges"] == 1
+    assert len(calls) == 1 and calls[0]["ppv"].endswith("price $15, not bought"), calls
+    nudged = [kw for kw in fakes.llm[llm:] if wcfi_rate.HAGGLE_NUDGE.split("{")[0] in kw["messages"][0]["content"]]
+    return fake, len(nudged)
+
+
+async def case_haggle_after_the_ask_gets_no_second_offer():
+    aid, fid = "acc_haggle3", 18_103
+    fake, nudged = await _asked_then(aid, fid, .9)
+    assert nudged == 1 and (await _st(aid, fid))["haggle_nudges"] == 1
     n = len(fake.sent)
     await _say(aid, fid, "lol ok")
     await _tick(aid)
     st = await _st(aid, fid)
     assert _texts(fake)[n:] == [NOPIC] and st["done_reason"] == "rated_nopic" and st["haggle_nudges"] == 1, (
         fake.sent[n:], st)
+
+
+async def case_jev_no_on_a_haggle_text_after_the_ask_sends_no_nudge():
+    aid, fid = "acc_haggle3j", 18_133
+    _, nudged = await _asked_then(aid, fid, .1)
+    st = await _st(aid, fid)
+    assert nudged == 0 and "haggle_nudges" not in st and not st.get("ask_trigger"), st
 
 
 async def case_bot_question_in_the_haggle_turn_skips_the_offer():
@@ -575,14 +600,14 @@ def _teased(trigger="haggle", close=CLOSE, **rate):
 
 def case_tease_lane_rows():
     msgs = [("in", "gimme for 3$")]
-    got = wcfi_rate.offer(_unrated(), msgs, S100, keys=True)
+    got = _offer(_unrated(), msgs, S100, keys=True)
     assert got == wcfi_rate.AskOffer(600, [TEASE_FALLBACK], "haggle", "tease", "tease"), got
-    got = wcfi_rate.offer(_unrated(), [("in", "gimme for 25$")], S100, keys=True)
+    got = _offer(_unrated(), [("in", "gimme for 25$")], S100, keys=True)
     assert got.lines == ["lol no 😂 u have to earn a discount"] and got.step == "tease", got
     got = wcfi_rate.offer(_unrated(), [("in", "send me more")], S100, keys=True)
     assert (got.trigger, got.step, got.lines) == ("content", "tease", ["lol no 😂 u have to earn a discount"]), got
-    assert wcfi_rate.offer(_unrated(), [("in", "gimme for 3$ are you a bot")], S100, keys=True) is None
-    assert wcfi_rate.offer(_unrated({"discount_at": "a"}), msgs, S100, keys=True) is None
+    assert _offer(_unrated(), [("in", "gimme for 3$ are you a bot")], S100, keys=True) is None
+    assert _offer(_unrated({"discount_at": "a"}), msgs, S100, keys=True) is None
     for text in ("lol ok", "hey", "gimme for 3$", "how do i earn it"):
         for s in (S0, S100):
             got = wcfi_rate.offer(_teased(), [("in", text)], s, keys=True)
@@ -594,7 +619,7 @@ def case_tease_lane_rows():
     assert wcfi_rate.offer(_teased(), [("in", "ok")], S100, keys=False) is None
     got = wcfi_rate.offer(_teased(close={**CLOSE, "price_cents": 500}), [("in", "ok")], S100, keys=True)
     assert got.quoted_cents == 300 and got.lines[1].endswith("u get 40% off"), got
-    assert wcfi_rate.offer(_unrated(), msgs, S0, keys=True).arm == "offer"
+    assert _offer(_unrated(), msgs, S0, keys=True).arm == "offer"
 
 
 async def case_tease_arm_teases_then_offers_then_rates_with_first_discount():

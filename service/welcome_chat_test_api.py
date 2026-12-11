@@ -18,7 +18,7 @@ from auth import assert_account_owned
 from automation_registry import kind_family
 from automations import _language, cat_stickers, full_ai_photo, wcfi_decide
 from automations import pic_rating, wcfi_bot, wcfi_early, wcfi_offers, wcfi_rate, wcfi_rules, wcfi_sell, wcfi_settings
-from automations import wcfi_personal_ask, wcfi_react, wcfi_style
+from automations import wcfi_personal_ask, wcfi_react, wcfi_signals, wcfi_style
 from automations._bubbles import _strip_html
 from automations import welcome_chatter_for_info as wc
 from automations._model_pick import resolve_model
@@ -206,11 +206,16 @@ def _candidate(fan_id: int, messages: list[Msg], photo: bool = False) -> wc._Can
     c.turn_photo = photo
     for i, m in enumerate(messages):
         c.messages.append((m.dir, _strip_html(m.text)))
+        c.msg_ids.append(i)
         c.last_dir, c.last_body = m.dir, m.text
         if m.dir == "in":
             c.last_in_body, c.last_in_id = m.text, f"test{i}"
             c.fan_msg_n += is_substantive_msg(m.text)
     return c
+
+
+def _signal_view(s: wcfi_signals.Signal | None) -> dict[str, Any] | None:
+    return None if s is None else {"fired": [wcfi_signals.PRICE] if s.price_ask else [], "fallback": s.fallback}
 
 
 async def _rule_steps(account_id: str) -> dict[str, Any]:
@@ -513,7 +518,7 @@ async def _turn_of(body: TestTurn, fan_id: int) -> dict[str, Any]:
                 "fan_state": _state_of(f, typo, gif_state, rs, bot), "facts": _facts_of(f),
                 "nickname": build_structured_nickname(f),
                 "rate": rate, "bot": bot_view, "early": early_view, "fan_msg_n": c.fan_msg_n,
-                "cutoff": cfg.max_fan_messages, **override}
+                "cutoff": cfg.max_fan_messages, "signal": _signal_view(c.signal), **override}
 
     async def close(reason: str, rs: RateState | None, bot: BotState | None,
                     rate: dict[str, Any] | None, bot_view: dict[str, Any] | None) -> dict[str, Any]:
@@ -548,13 +553,15 @@ async def _turn_of(body: TestTurn, fan_id: int) -> dict[str, Any]:
         put_fan_state(f, wcfi_offers.STATE_KEY, _close_of(open_rs))
         put_fan_state(f, pic_rating.STATE_KEY, {**wcfi_rate.state_of(f), "close_at": t.now.isoformat(),
                                                 **_rate_patch(open_rs)})
-    await wc._prep_offer(c, f, cfg.settings, account_id=aid, keys=bool(cfg.rate_keys), now=t.now, paid=body.bought)
+    c.signal = await wcfi_signals.ask_unsaved(aid, c, f, cfg.settings, keys=bool(cfg.rate_keys), now=t.now,
+                                              paid=bool(body.bought))
+    await wc._prep_offer(c, f, cfg.settings, keys=bool(cfg.rate_keys), paid=body.bought)
     snap = _rate_snap(body, t, open_rs) if open_rs is not None else None
     action = c.rate = wcfi_decide.rate_action(snap) if snap is not None else None
     arm, signal = (None, None) if open_rs is not None else await wcfi_bot.pick(t, welcome_recorded=True)
     bot_skip = None if arm is not None else signal
     rated_bot = settled and wcfi_bot.rated_lane(f, c, cfg.settings, allowed=wcfi_bot.bot_allowed(cfg),
-                                                keys=bool(cfg.rate_keys))
+                                                keys=bool(cfg.rate_keys), now=t.now)
     rerate = settled and not rated_bot and bool(body.photo) and wcfi_rate.follow(f, wcfi_rate.state_of(f), t.now)
     said = "\n".join(m.text for m in kept if m.dir == "in")
     closing = bool(c.close_reason or c.tease_n)

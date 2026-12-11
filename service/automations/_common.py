@@ -28,7 +28,7 @@ from ._prompt_rules import (  # noqa: F401
     STYLE_MAX_BUBBLES,
 )
 from ._textutil import (  # noqa: F401
-    BOT_ACCUSED_RE, detect_bot_accusation, has_emoji, is_substantive_msg, nonempty,
+    has_emoji, is_substantive_msg, nonempty,
     strip_emojis, strip_inverted_punct,
 )
 from ._style_flags import (  # noqa: F401
@@ -68,8 +68,7 @@ from ._outbound_guard import (  # noqa: F401
     guard_offplatform, scan_offplatform,
 )
 from ._intent import (  # noqa: F401
-    CONTENT_ASK_RE, ESCALATION_RE, content_payer_fans, is_content_ask, is_escalation,
-    norm_text, thread_heat,
+    content_payer_fans, norm_text,
 )
 
 from .names import (  # noqa: F401  (re-export)
@@ -120,8 +119,6 @@ __all__ = [
     "STYLE_BRIEF",
     "STYLE_HUMANIZER",
     "STYLE_MAX_BUBBLES",
-    "BOT_ACCUSED_RE",
-    "detect_bot_accusation",
     "has_emoji",
     "is_substantive_msg",
     "nonempty",
@@ -195,13 +192,8 @@ __all__ = [
     "apply_word_restriction",
     "guard_offplatform",
     "scan_offplatform",
-    "CONTENT_ASK_RE",
-    "ESCALATION_RE",
     "content_payer_fans",
-    "is_content_ask",
-    "is_escalation",
     "norm_text",
-    "thread_heat",
     "SPEND_TIERS",
     "build_structured_nickname",
     "is_greetable_name",

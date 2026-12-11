@@ -123,7 +123,7 @@ def offer(f, messages, settings, *, keys: bool, price: bool = False) -> AskOffer
     if not keys or f is None or discounts(st := state_of(f)):
         return None
     teased = bool(st.get("haggle_teased_at")) and not st.get("rate_asked_at")
-    haggle = wcfi_bot.haggle_due(messages) or price
+    haggle = price
     if wcfi_bot.asks_if_bot(messages) or not (teased or haggle or wcfi_early.asks_content(messages)):
         return None
     close = fan_state(f, wcfi_offers.STATE_KEY)
@@ -144,14 +144,14 @@ def offer(f, messages, settings, *, keys: bool, price: bool = False) -> AskOffer
     return AskOffer(disc[1], wcfi_personal_ask.last(lines, f, settings, wcfi_personal_ask.PIC_OFFER, pct), trigger)
 
 
-def nudge_pct(f, messages, settings, *, keys: bool) -> int | None:
+def nudge_pct(f, messages, settings, *, keys: bool, price: bool = False) -> int | None:
     from . import wcfi_bot
     if not keys or f is None or not settings.haggle_nudge_on or wcfi_bot.asks_if_bot(messages):
         return None
     st = state_of(f)
     if not st.get("rate_asked_at") or discounts(st):
         return None
-    if st.get("ask_trigger") not in ("haggle", "content") and not wcfi_bot.haggle_due(messages):
+    if st.get("ask_trigger") not in ("haggle", "content") and not price:
         return None
     disc = first_discount_of(fan_state(f, wcfi_offers.STATE_KEY), st, settings)
     return None if disc is None else disc[3]
@@ -342,13 +342,23 @@ def snap_for_fan(f: Fan | None, read: Read | None, *, now: datetime, content_pay
                 turns=read.turns, after=after, follow=True, pending=pending)
         return None
     moved = max(x for x in (_anchor_at(st), read.last_in_at) if x is not None)
-    nudges, cap = int(st.get("haggle_nudges") or 0), 0 if discounts(st) else ask_cap
+    nudges, asks, cap = nudge_counts(st, ask_cap)
     silent = bool(cap and wait is not None and read.quiet_at is not None and now - read.quiet_at >= wait)
     return snap_of(read, bought=content_payer, expired=not on or now - moved > TTL,
                    discount_pending=bool(st.get("rated_at") or discounts(st)),
                    ask_satisfied=bool(st.get("rate_asked_at") or st.get("reask_at") or pic_rating.is_rated(f)), after=after, pending=pending,
-                   offer=offer, nudges=nudges, nudge_cap=nudge_cap, asks=pic_asks(st) + nudges, ask_cap=cap,
+                   offer=offer, nudges=nudges, nudge_cap=nudge_cap, asks=asks, ask_cap=cap,
                    silent=silent)
+
+
+def nudge_counts(st: dict, ask_cap: int) -> tuple[int, int, int]:
+    nudges = int(st.get("haggle_nudges") or 0)
+    return nudges, pic_asks(st) + nudges, 0 if discounts(st) else ask_cap
+
+
+def nudge_left(st: dict, settings) -> bool:
+    nudges, asks, cap = nudge_counts(st, settings.rate_nopic_asks)
+    return wcfi_decide.nudge_open(nudges, settings.haggle_max_nudges, asks, cap)
 
 
 async def _merge(account_id: str, fan_id: int, patch: dict, key: str = pic_rating.STATE_KEY) -> dict:

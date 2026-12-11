@@ -142,6 +142,10 @@ def past_cutoff(gather_done: bool, fan_msg_n: int, max_fan_messages: int) -> boo
     return not gather_done and fan_msg_n >= max_fan_messages
 
 
+def nudge_open(nudges: int, nudge_cap: int, asks: int, ask_cap: int) -> bool:
+    return nudges < nudge_cap and not (ask_cap > 0 and asks >= ask_cap)
+
+
 def rate_action(r: RateSnap) -> RateAction:
     if r.follow:
         return "rerate"
@@ -154,7 +158,7 @@ def rate_action(r: RateSnap) -> RateAction:
     if r.haggle and not r.ask_satisfied:
         return r.haggle
     nopic = r.ask_cap > 0 and r.asks > 0
-    if r.ask_satisfied and r.nudges < r.nudge_cap and not r.silent and (not nopic or r.asks < r.ask_cap):
+    if r.ask_satisfied and not r.silent and nudge_open(r.nudges, r.nudge_cap, r.asks, r.ask_cap):
         return "nudge"
     if nopic and (r.turns >= r.after or r.silent):
         return "reask" if r.asks < (min(r.ask_cap, 2) if r.silent else r.ask_cap) else "nopic"

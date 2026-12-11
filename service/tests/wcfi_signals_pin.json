@@ -1,0 +1,22 @@
+{
+  "model": "jev-1.14.0",
+  "shape": "choice",
+  "question_version": "3620c9a9e886",
+  "thresholds": {
+    "price_reaction.wants_lower": 0.46
+  },
+  "rule": "price_reaction probabilities['wants_lower'] >= bar",
+  "questions": {
+    "price_reaction": {
+      "kind": "choice",
+      "instructions": "She just sent him locked paid content; `ppv` says what and the price, and he has not paid. Read only `fan_new_messages`, the newest thing he wrote. What is he doing about the price of her locked content? Read slang and typos the way a chatter would ('lowwer' = lower, 'sooo much' right after a price = so much money).",
+      "criteria": {
+        "wants_lower": "He says the price of her locked content is a lot or too high for him, reacts to the amount with shock ('95??', 'u crazy'), says he can't or won't pay that much, or asks her for cheaper, lower, less, a discount, a deal or a lower amount for it",
+        "refuses_or_accepts": "He turns down a discount, says he does not need one or will pay the full price, or thanks her for a discount or deal",
+        "asks_price": "He asks how much something costs or what the price is",
+        "other_cost": "He talks about what something else costs, not her content: gas, rent, bills, travel, tickets or another purchase, even with words like cheaper or so much",
+        "other": "Anything else: flirting, compliments (even 'ur too much'), or talk about the content, her or himself"
+      }
+    }
+  }
+}

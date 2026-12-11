@@ -47,22 +47,23 @@ def case_nudge_pct_rows():
     s, asked = S0, {"rate_asked_at": "a"}
     no, haggle, content, bot = [("in", "lol no")], [("in", "gimme for 3$")], [("in", "send me more")], [("in", "lol no are you a bot")]
     rows = [
-        ("haggle offer, no pic", _unrated({**asked, "ask_trigger": "haggle"}), no, s, True, 60),
-        ("content offer, no pic", _unrated({**asked, "ask_trigger": "content"}), no, s, True, 60),
-        ("plain ask, haggle now (U7)", _unrated(asked), haggle, s, True, 60),
-        ("quoted price", _unrated({**asked, "ask_trigger": "haggle", "quoted_cents": 300}), no, s, True, 80),
-        ("plain ask, content now (U8)", _unrated(asked), content, s, True, None),
-        ("plain ask, chat", _unrated(asked), no, s, True, None),
-        ("not asked yet", _unrated({"ask_trigger": "haggle"}), no, s, True, None),
-        ("nudges off", _unrated({**asked, "ask_trigger": "haggle"}), no, replace(s, haggle_nudge_on=False), True, None),
-        ("no screening keys", _unrated({**asked, "ask_trigger": "haggle"}), no, s, False, None),
-        ("discount out", _unrated({**asked, "ask_trigger": "haggle", "discount_at": "d"}), no, s, True, None),
-        ("bot question", _unrated({**asked, "ask_trigger": "haggle"}), bot, s, True, None),
-        ("no real discount", _unrated({**asked, "ask_trigger": "haggle"}, {**CLOSE, "price_cents": 300}), no, s, True, None),
+        ("haggle offer, no pic", _unrated({**asked, "ask_trigger": "haggle"}), no, s, True, False, 60),
+        ("content offer, no pic", _unrated({**asked, "ask_trigger": "content"}), no, s, True, False, 60),
+        ("plain ask, haggle now (U7)", _unrated(asked), haggle, s, True, True, 60),
+        ("plain ask, Jev says no on a haggle text", _unrated(asked), haggle, s, True, False, None),
+        ("quoted price", _unrated({**asked, "ask_trigger": "haggle", "quoted_cents": 300}), no, s, True, False, 80),
+        ("plain ask, content now (U8)", _unrated(asked), content, s, True, False, None),
+        ("plain ask, chat", _unrated(asked), no, s, True, False, None),
+        ("not asked yet", _unrated({"ask_trigger": "haggle"}), no, s, True, True, None),
+        ("nudges off", _unrated(asked), haggle, replace(s, haggle_nudge_on=False), True, True, None),
+        ("no screening keys", _unrated(asked), haggle, s, False, True, None),
+        ("discount out", _unrated({**asked, "discount_at": "d"}), haggle, s, True, True, None),
+        ("bot question", _unrated({**asked, "ask_trigger": "haggle"}), bot, s, True, True, None),
+        ("no real discount", _unrated(asked, {**CLOSE, "price_cents": 300}), haggle, s, True, True, None),
     ]
-    for name, f, msgs, settings, keys, want in rows:
-        assert wcfi_rate.nudge_pct(f, msgs, settings, keys=keys) == want, name
-    assert wcfi_rate.nudge_pct(None, no, s, keys=True) is None
+    for name, f, msgs, settings, keys, price, want in rows:
+        assert wcfi_rate.nudge_pct(f, msgs, settings, keys=keys, price=price) == want, name
+    assert wcfi_rate.nudge_pct(None, no, s, keys=True, price=True) is None
 
 
 def case_nudge_instruction_rides_on_the_candidate():

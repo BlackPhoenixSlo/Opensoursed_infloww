@@ -7,20 +7,23 @@ _harness.bootstrap()
 
 import json  # noqa: E402
 import os  # noqa: E402
+import subprocess  # noqa: E402
 from datetime import datetime, timedelta  # noqa: E402
 from pathlib import Path  # noqa: E402
+from types import SimpleNamespace as ns  # noqa: E402
 from unittest.mock import patch  # noqa: E402
 
-from automations import pic_rating, wcfi_bot, wcfi_offers, wcfi_price, wcfi_rate, wcfi_settings  # noqa: E402
+from automations import _jev, pic_rating, wcfi_bot, wcfi_offers, wcfi_price, wcfi_rate, wcfi_settings  # noqa: E402
+from automations import wcfi_decide, wcfi_signals  # noqa: E402
 from automations import welcome_chatter_for_info as wc  # noqa: E402
 from automations._router_jev import GateError  # noqa: E402
-from db.models import Blacklist, Fan  # noqa: E402
+from db.models import Blacklist, Fan, Message  # noqa: E402
 from db.engine import get_session  # noqa: E402
 from test_wcfi_bot import DISC_SENT, _closed_and_discounted, _jev_stubbed, _ppvs, _say  # noqa: E402
 from test_wcfi_bot import _tick as _bot_tick  # noqa: E402
 from test_wcfi_haggle import OFFER, _offered  # noqa: E402
 from test_wcfi_haggle import _tick as _haggle_tick  # noqa: E402
-from test_wcfi_rate import _entered  # noqa: E402
+from test_wcfi_rate import _entered, _st  # noqa: E402
 from test_wcfi_rate import _say as _rate_say  # noqa: E402
 
 NOW = datetime(2026, 12, 10, 12, 0)
@@ -29,17 +32,20 @@ REC = {"bucket": "big", "score": 9, "desc": "d", "fields": {}, "at": "2026-12-10
 S = wcfi_settings.Settings.from_steps({"tuning": {"haggle_tease_pct": 0}})
 HOUR = timedelta(hours=1)
 STALE = wcfi_rate.TTL + HOUR
+PRICE = wcfi_signals.PRICE
 
 
 class Jev:
-    def __init__(self, p=None, error: bool = False):
-        self.p, self.error, self.calls = p, error, []
+    def __init__(self, p: float = .9, rest: str = "other", error: str | None = None):
+        self.p, self.rest, self.error, self.calls = p, rest, error, []
 
     async def __call__(self, st, account_id):
         self.calls.append(st)
         if self.error:
-            raise GateError("no TypeSafe key")
-        return self.p
+            raise GateError(self.error)
+        probs = dict.fromkeys(wcfi_signals.QUESTIONS[PRICE]["criteria"], 0.0)
+        probs.update({self.rest: round(1 - self.p, 4), "wants_lower": self.p})
+        return {PRICE: probs}
 
 
 def _fan(rate: dict, close=CLOSE, fid: int = 1) -> Fan:
@@ -59,114 +65,236 @@ def _discounted(**kw) -> Fan:
                  "discount_at": (NOW - HOUR).isoformat(), **kw})
 
 
-def _cand(text: str, *, photo: bool = False, fid: int = 1, turn: str = "t1") -> wc._Candidate:
+def _cand(text: str, *, fid: int = 1) -> wc._Candidate:
     c = wc._Candidate(fid)
     c.messages = [("in", "hey"), ("out", "a lil gift 😘"), ("in", text)]
-    c.last_dir, c.last_in_id, c.turn_photo = "in", turn, photo
+    c.msg_ids, c.turn_ids = [1, 2, 11], [11]
+    c.last_dir, c.last_in_id = "in", "11"
     return c
 
 
-async def _probe(f, c, jev: Jev, *, keys: bool = True, paid: bool = False) -> bool:
-    wcfi_price._seen.clear()
-    with patch.object(wcfi_price, "_ask", jev):
-        return await wcfi_price.probe(c, f, S, account_id="x", keys=keys, now=NOW, paid=paid)
+async def _signal(f, c, jev: Jev, **kw) -> wcfi_signals.Signal:
+    kw.setdefault("keys", True)
+    with patch.object(wcfi_signals, "_ask", jev):
+        await wcfi_signals.prepass("x", {c.fan_id: c}, {c.fan_id: f}, S, now=NOW, **kw)
+    return wcfi_signals.answer(c)
 
 
-def _haggle_offer(f, c):
-    return wcfi_rate.offer(f, wcfi_bot.his_turn(c), S, keys=True, price=c.price_ask)
+async def _offer(f, c) -> wcfi_rate.AskOffer | None:
+    await wc._prep_offer(c, f, S, keys=True, paid=False)
+    return c.offer
 
 
-async def case_pre_rating_price_objection_table():
+def _haggle(o) -> bool:
+    return o is not None and o.trigger == "haggle"
+
+
+async def case_owner_phrases_fire_and_no_regex_hit_or_veto_overrides_the_answer():
     rows = [
-        ("can I get it lil lowwer", .75, True, 1),
-        ("omg sooo much", .65, True, 1),
-        ("damn 95 😳", .73, True, 1),
-        ("too much for me", .83, True, 1),
-        ("woah thats a lot", .61, True, 1),
-        ("at the line", .60, True, 1),
-        ("just under", .59, False, 1),
-        ("i dont need a discount", .9, False, 0),
-        ("thanks for the discount", .9, False, 0),
-        ("u look expensive lol", .51, False, 1),
-        ("ur too much 😂", .49, False, 1),
-        ("any cheaper?", .9, True, 0),
-        ("too much, are you a bot?", .9, False, 0),
+        ("can I get it lil lowwer", .75, "other", True),
+        ("omg sooo much", .65, "other", True),
+        ("at the bar", .46, "other", True),
+        ("just under", .45, "other", False),
+        ("i dont need a discount", .9, "other", True),
+        ("thanks for the discount", .9, "other", True),
+        ("any cheaper?", .2, "other", False),
+        ("gimme for 3$", .1, "asks_price", False),
     ]
-    for text, p, want, calls in rows:
-        f, c, jev = _open(), _cand(text), Jev(p)
-        await _probe(f, c, jev)
-        offer = _haggle_offer(f, c)
-        assert len(jev.calls) == calls, (text, jev.calls)
-        assert (offer is not None and offer.trigger == "haggle") is want, (text, offer)
-    jev = Jev(.75)
+    for text, p, rest, want in rows:
+        f, c, jev = _open(), _cand(text), Jev(p, rest)
+        sig = await _signal(f, c, jev)
+        assert len(jev.calls) == 1 and sig.fallback is None, (text, jev.calls, sig)
+        assert _haggle(await _offer(f, c)) is want, (text, c.offer)
+        assert wcfi_bot.price_ask(c) is want, text
     f, c = _open(), _cand("can I get it lil lowwer")
-    await _probe(f, c, jev)
-    assert jev.calls == [{"fan_new_messages": "can I get it lil lowwer",
-                          "ppv": "locked bundle of photos and videos, price $95, not bought",
-                          "her_last_line": "a lil gift 😘"}], jev.calls
-    assert _haggle_offer(f, c).lines[0] == wcfi_settings.HAGGLE_NO_AMOUNT
+    await _signal(f, c, Jev(.75))
+    assert (await _offer(f, c)).lines[0] == wcfi_settings.HAGGLE_NO_AMOUNT
 
 
-async def case_pre_gate_off_makes_no_jev_call():
-    text = "can I get it lil lowwer"
+async def case_refusal_how_much_and_missing_answer_send_nothing():
     rows = [
-        ("keys off", _open(), _cand(text), {"keys": False}),
-        ("paid", _open(), _cand(text), {"paid": True}),
-        ("photo turn", _open(), _cand(text, photo=True), {}),
-        ("empty turn", _open(), _cand(""), {}),
-        ("rate ask already sent", _open(rate_asked_at=NOW.isoformat()), _cand(text), {}),
-        ("teased", _open(haggle_teased_at=NOW.isoformat()), _cand(text), {}),
-        ("close too old", _fan({"close_at": (NOW - STALE).isoformat()}), _cand(text), {}),
-        ("no close record", _fan({"close_at": (NOW - HOUR).isoformat()}, close=None), _cand(text), {}),
-        ("price too low to discount", _fan({"close_at": (NOW - HOUR).isoformat()}, close={**CLOSE, "price_cents": 300}),
-         _cand(text), {}),
-        ("second discount sent", _discounted(discount2_at=NOW.isoformat()), _cand(text), {}),
-        ("discount too old", _discounted(discount_at=(NOW - STALE).isoformat()), _cand(text), {}),
-        ("not rated", _fan({"close_at": "a", "done_at": "b", "discount_at": NOW.isoformat()}), _cand(text), {}),
+        ("refusal", "i dont need a discount", Jev(.05, "refuses_or_accepts"), {}),
+        ("thanks", "thanks for the discount", Jev(.05, "refuses_or_accepts"), {}),
+        ("how much", "how much is it", Jev(.1, "asks_price"), {}),
+        ("other cost", "gas is sooo much rn", Jev(.1, "other_cost"), {}),
+        ("unclear", "hmm", Jev(.3, "other"), {}),
+        ("jev down", "can I get it lil lowwer", Jev(error="read timed out"), {}),
+        ("no key", "omg sooo much", Jev(), {"keys": False}),
+        ("requeue", "omg sooo much", Jev(), {"requeue": True}),
     ]
-    for why, f, c, kw in rows:
-        jev = Jev(.99)
-        assert await _probe(f, c, jev, **kw) is False and jev.calls == [], why
-    with patch.dict(os.environ, {"WCFI_PRICE_JEV": "0"}):
-        jev = Jev(.99)
-        assert await _probe(_open(), _cand(text), jev) is False and jev.calls == []
-    c = _cand(text)
-    c.last_dir = "out"
-    assert await _probe(_open(), c, jev := Jev(.99)) is False and jev.calls == []
+    for why, text, jev, kw in rows:
+        for f in (_open(), _discounted()):
+            c = _cand(text)
+            await _signal(f, c, jev, **kw)
+            assert not _haggle(await _offer(f, c)), (why, c.offer)
+            assert not wcfi_bot.discount_ask_due(f, c, S, now=NOW), why
+            assert not wcfi_bot.rated_lane(f, c, S, allowed=False, keys=True, now=NOW), why
+    f, c = _open(), _cand("omg sooo much")
+    assert c.signal is None and not _haggle(await _offer(f, c))
 
 
-async def case_jev_error_falls_back_to_the_regex():
-    for text, want in (("can I get it lil lowwer", False), ("any cheaper?", True)):
-        f, c, jev = _open(), _cand(text), Jev(error=True)
-        await _probe(f, c, jev)
-        assert c.price_ask is False and (_haggle_offer(f, c) is not None) is want, text
-    f, c = _discounted(), _cand("can I get it lil lowwer")
-    await _probe(f, c, Jev(error=True))
-    assert not wcfi_bot.discount_ask_due(f, c, S)
+async def case_missing_answer_on_a_regex_hit_sends_nothing_outage_takes_the_regex():
+    text = "any cheaper?"
+    missing = [
+        ("requeue", _open, {"requeue": True}, None),
+        ("capped", _open, {}, patch.object(wcfi_signals, "SWEEP_CAP", 0)),
+        ("deadline", _open, {}, patch.object(wcfi_signals, "DEADLINE_S", -1)),
+        ("not_due", lambda: _discounted(discount_at=(NOW - STALE).isoformat()), {}, None),
+        ("not_due", lambda: _fan({"close_at": (NOW - STALE).isoformat()}), {}, None),
+    ]
+    for why, make, kw, ctx in missing:
+        f, c = make(), _cand(text)
+        with ctx or patch.dict(os.environ, {}):
+            sig = await _signal(f, c, Jev(), **kw)
+        assert sig == (False, {}, why), (why, sig)
+        assert not _haggle(await _offer(f, c)), (why, c.offer)
+        assert not wcfi_bot.discount_ask_due(f, c, S, now=NOW) and not wcfi_bot.price_ask(c), why
+    f, c = _discounted(discount_at=(NOW - STALE).isoformat()), _cand(text)
+    assert wcfi_signals.answer(c) == (False, {}, "unseen") and not wcfi_bot.discount_ask_due(f, c, S, now=NOW)
+    outage = [
+        ("no_key", Jev(), {"keys": False}, None),
+        ("error:GateError", Jev(error="boom"), {}, None),
+        ("stopped", Jev(), {}, patch.object(wcfi_signals, "MAX_FAILURES", 0)),
+    ]
+    for why, jev, kw, ctx in outage:
+        f, c = _open(), _cand(text)
+        with ctx or patch.dict(os.environ, {}):
+            sig = await _signal(f, c, jev, **kw)
+        assert sig == (True, {}, why) and _haggle(await _offer(f, c)), (why, sig, c.offer)
+        f, c = _discounted(), _cand(text)
+        with ctx or patch.dict(os.environ, {}):
+            await _signal(f, c, jev, **kw)
+        assert wcfi_bot.discount_ask_due(f, c, S, now=NOW), why
 
 
-async def case_after_the_first_discount_a_price_objection_fires_the_package_ask():
+def _asked(**kw) -> Fan:
+    return _open(rate_asked_at=(NOW - HOUR).isoformat(), **kw)
+
+
+async def case_nudge_window_turn_reads_the_price_answer():
+    text = "any cheaper?"
+    for p, want in ((.9, 60), (.1, None)):
+        f, c, jev = _asked(), _cand(text), Jev(p)
+        sig = await _signal(f, c, jev)
+        await _offer(f, c)
+        assert len(jev.calls) == 1 and sig.fallback is None and c.nudge_pct == want, (p, sig, c.nudge_pct)
+        assert jev.calls[0]["ppv"] == "locked bundle of photos and videos, price $95, not bought", jev.calls
+    missing = [
+        ("requeue", _asked, {"requeue": True}, None),
+        ("capped", _asked, {}, patch.object(wcfi_signals, "SWEEP_CAP", 0)),
+        ("deadline", _asked, {}, patch.object(wcfi_signals, "DEADLINE_S", -1)),
+        ("not_due", lambda: _asked(close_at=(NOW - STALE).isoformat()), {}, None),
+        ("not_due", lambda: _asked(rating=REC), {}, None),
+    ]
+    for why, make, kw, ctx in missing:
+        f, c = make(), _cand(text)
+        with ctx or patch.dict(os.environ, {}):
+            sig = await _signal(f, c, Jev(), **kw)
+        await _offer(f, c)
+        assert sig == (False, {}, why) and c.nudge_pct is None, (why, sig, c.nudge_pct)
+    f, c = _asked(), _cand(text)
+    await _offer(f, c)
+    assert wcfi_signals.answer(c) == (False, {}, "unseen") and c.nudge_pct is None
+    outage = [
+        ("no_key", Jev(), {"keys": False}, None),
+        ("error:GateError", Jev(error="boom"), {}, None),
+        ("stopped", Jev(), {}, patch.object(wcfi_signals, "MAX_FAILURES", 0)),
+        ("off", Jev(), {}, patch.dict(os.environ, {"WCFI_JEV_SIGNALS": "0"})),
+    ]
+    for why, jev, kw, ctx in outage:
+        f, c = _asked(), _cand(text)
+        with ctx or patch.dict(os.environ, {}):
+            sig = await _signal(f, c, jev, **kw)
+        await _offer(f, c)
+        assert sig == (True, {}, why) and c.nudge_pct == 60, (why, sig, c.nudge_pct)
+    f, c, jev = _asked(ask_trigger="haggle"), _cand("lol no"), Jev(.9)
+    sig = await _signal(f, c, jev)
+    await _offer(f, c)
+    assert jev.calls == [] and sig.fallback == "not_due" and c.nudge_pct == 60, (sig, c.nudge_pct)
+
+
+async def case_used_up_nudges_spend_no_jev_call():
+    nopic_off = wcfi_settings.Settings.from_steps({"tuning": {"haggle_tease_pct": 0, "rate_nopic_asks": 0}})
+    rows = [("nudges used", {"haggle_nudges": 2}, S, False),
+            ("nopic asks used", {"haggle_nudges": 1}, S, False),
+            ("one nudge left", {"haggle_nudges": 1}, nopic_off, True)]
+    for why, kw, settings, due in rows:
+        f, c, jev = _asked(**kw), _cand("any cheaper?"), Jev(.9)
+        with patch.object(wcfi_signals, "_ask", jev):
+            await wcfi_signals.prepass("x", {1: c}, {1: f}, settings, keys=True, now=NOW)
+        sig = wcfi_signals.answer(c)
+        assert (len(jev.calls) == 1 and sig.fallback is None) if due else \
+            (jev.calls == [] and sig == (False, {}, "not_due")), (why, sig, jev.calls)
+        snap = wcfi_rate.snap_for_fan(f, None, now=NOW, content_payer=False, on=True, after=99,
+                                      nudge_cap=settings.haggle_max_nudges, ask_cap=settings.rate_nopic_asks)
+        assert (wcfi_decide.rate_action(snap) == "nudge") is due, (why, snap)
+
+
+async def case_bot_question_beats_price_ask():
+    f, c = _open(), _cand("too much, are you a bot?")
+    sig = await _signal(f, c, Jev(.95))
+    assert sig.price_ask and not wcfi_bot.price_ask(c) and await _offer(f, c) is None, sig
+    f, c = _discounted(), _cand("too much, are you a bot?")
+    sig = await _signal(f, c, Jev(.95))
+    assert sig.price_ask and not wcfi_bot.discount_ask_due(f, c, S, now=NOW), sig
+    assert wcfi_bot.rated_ask_due(f, c, S.bot_rated_lines, now=NOW)
+
+
+async def case_after_the_first_discount_the_answer_fires_the_package_ask():
     f, c, jev = _discounted(), _cand("can I get it lil lowwer"), Jev(.75)
-    assert not wcfi_bot.discount_ask_due(f, c, S)
-    await _probe(f, c, jev)
-    assert wcfi_bot.discount_ask_due(f, c, S)
-    assert wcfi_bot.rated_lane(f, c, S, allowed=False, keys=True)
+    assert not wcfi_bot.discount_ask_due(f, c, S, now=NOW)
+    await _signal(f, c, jev)
+    assert wcfi_bot.discount_ask_due(f, c, S, now=NOW)
+    assert wcfi_bot.rated_lane(f, c, S, allowed=False, keys=True, now=NOW)
     assert jev.calls[0]["ppv"] == "locked bundle of photos and videos at 60% off, price $38, not bought", jev.calls
-    f, c = _discounted(), _cand("ur too much 😂")
-    await _probe(f, c, Jev(.49))
-    assert not wcfi_bot.discount_ask_due(f, c, S)
+    f, c = _discounted(), _cand("any cheaper?")
+    await _signal(f, c, Jev(.1))
+    assert not wcfi_bot.discount_ask_due(f, c, S, now=NOW)
 
 
-async def case_one_jev_call_per_turn():
-    jev = Jev(.75)
-    wcfi_price._seen.clear()
-    with patch.object(wcfi_price, "_ask", jev):
-        for _ in range(3):
-            c = _cand("can I get it lil lowwer", turn="t9")
-            assert await wcfi_price.probe(c, _open(), S, account_id="x", keys=True, now=NOW, paid=False)
-        c = _cand("can I get it lil lowwer", turn="t10")
-        await wcfi_price.probe(c, _open(), S, account_id="x", keys=True, now=NOW, paid=False)
-    assert len(jev.calls) == 2, jev.calls
+async def case_kill_switch_is_the_regex_behaviour():
+    with patch.dict(os.environ, {"WCFI_JEV_SIGNALS": "0"}):
+        for text, want in (("any cheaper?", True), ("omg sooo much", False), ("gimme for 3$ are you a bot", False)):
+            f, c, jev = _open(), _cand(text), Jev(.99)
+            sig = await _signal(f, c, jev)
+            assert jev.calls == [] and sig.fallback == "off", (text, sig)
+            assert _haggle(await _offer(f, c)) is want, text
+            f, c = _discounted(), _cand(text)
+            await _signal(f, c, jev)
+            assert wcfi_bot.discount_ask_due(f, c, S, now=NOW) is want and jev.calls == [], text
+
+
+def case_discount_amount_is_a_plain_amount_over_the_turn():
+    rows = [("i only have $20 lol", "$20"), ("gimme for 3$", "3$"), ("can u do it for 5 bucks", "5 bucks"),
+            ("can i get 80% off", None), ("50% off or $10?", "$10"), ("omg sooo much", None), ("hey", None),
+            ("I paid $5 last time. What about $10?", "$10"), ("$10 or 20% off?", "$10")]
+    for text, want in rows:
+        assert wcfi_bot.discount_amount([("in", text)]) == want, (text, wcfi_bot.discount_amount([("in", text)]))
+    assert wcfi_bot.discount_amount([("in", "omg sooo much"), ("in", "i have 20 bucks")]) == "20 bucks"
+    assert wcfi_bot.discount_amount([("in", "$5?"), ("out", "lol"), ("in", "pls")]) is None
+
+
+async def case_jev_confirmed_turn_quotes_his_amount():
+    rows = [("omg sooo much i only have $20", "$20 no 😂"),
+            ("I paid $5 last time. What about $10?", "$10 no 😂"),
+            ("was $20 last time, $95 now??", wcfi_settings.HAGGLE_NO_AMOUNT),
+            ("$120 is crazy", wcfi_settings.HAGGLE_NO_AMOUNT)]
+    for text, want in rows:
+        f, c = _open(), _cand(text)
+        await _signal(f, c, Jev(.8))
+        assert (await _offer(f, c)).lines[0] == want, (text, c.offer)
+
+
+def case_legacy_price_noul_and_veto_are_gone():
+    for name in ("probe", "_ask", "_seen", "enabled", "QUESTION", "due"):
+        assert not hasattr(wcfi_price, name), name
+    for name in ("price_vetoed", "haggle_due"):
+        assert not hasattr(wcfi_bot, name), name
+    assert "price_ask" not in wc._Candidate.__slots__
+    root = Path(__file__).resolve().parents[2]
+    out = subprocess.run(["git", "grep", "-nE", "price_vetoed|WCFI_PRICE_JEV", "--", "service", ":!service/tests"],
+                         cwd=root, capture_output=True, text=True).stdout
+    assert out == "", out
 
 
 def _texts(fake) -> list[str]:
@@ -175,8 +303,7 @@ def _texts(fake) -> list[str]:
 
 async def case_live_sooo_much_after_the_closing_ppv_gets_the_haggle_offer():
     jev = Jev(.65)
-    wcfi_price._seen.clear()
-    with patch.object(wcfi_price, "_ask", jev):
+    with patch.object(wcfi_signals, "_ask", jev):
         fake, fakes, n, llm = await _offered("acc_price1", 19_101, "omg sooo much")
     assert _texts(fake)[n:] == [wcfi_settings.HAGGLE_NO_AMOUNT, OFFER[1]] and len(fakes.llm) == llm, fake.sent[n:]
     assert len(jev.calls) == 1 and jev.calls[0]["ppv"].endswith("price $15, not bought"), jev.calls
@@ -188,37 +315,84 @@ async def case_blacklisted_fan_spends_no_jev_call():
     async with get_session() as s:
         s.add(Blacklist(fan_id=fid))
     n, jev = len(fake.sent), Jev(.65)
-    wcfi_price._seen.clear()
-    with patch.object(wcfi_price, "_ask", jev):
+    with patch.object(wcfi_signals, "_ask", jev):
         await _rate_say(aid, fid, "omg sooo much")
         await _haggle_tick(aid)
     assert _texts(fake)[n:] == [] and jev.calls == [], (fake.sent[n:], jev.calls)
+
+
+async def case_bought_before_the_send_blocks_the_offer():
+    aid, fid = "acc_price4", 19_104
+    fake, _ = await _entered(aid, fid)
+    close_id = int((await _st(aid, fid))["close_msg_id"])
+    real, jev = wc._hold_turn, Jev(.9)
+
+    async def bought_while_typing(t, delay, quiet, stop=None):
+        async with get_session() as s:
+            (await s.get(Message, (aid, fid, close_id))).is_paid = True
+        return await real(t, delay, quiet, stop)
+    n = len(fake.sent)
+    with patch.object(wc, "_hold_turn", bought_while_typing), patch.object(wcfi_signals, "_ask", jev):
+        await _rate_say(aid, fid, "omg sooo much")
+        await _haggle_tick(aid)
+    assert len(jev.calls) == 1, jev.calls
+    assert fake.sent[n:] == [] and not (await _st(aid, fid)).get("rate_asked_at"), fake.sent[n:]
 
 
 @_jev_stubbed
 async def case_live_lowwer_after_the_discount_ppv_gets_the_package_ask():
     aid, fid = "acc_price2", 19_102
     fake, fakes = await _closed_and_discounted(aid, fid)
-    wcfi_price._seen.clear()
-    jev = Jev(error=True)
-    with patch.object(wcfi_price, "_ask", jev):
+    jev = Jev(error="read timed out")
+    with patch.object(wcfi_signals, "_ask", jev):
         n = len(fake.sent)
         await _say(aid, fid, "can I get it lil lowwer")
         await _bot_tick(aid)
         assert _texts(fake)[n:] == [] and len(jev.calls) == 1, (fake.sent[n:], jev.calls)
     jev = Jev(.75)
-    with patch.object(wcfi_price, "_ask", jev):
+    with patch.object(wcfi_signals, "_ask", jev):
         await _say(aid, fid, "pls lowwer")
         await _bot_tick(aid)
         await _bot_tick(aid)
     assert _texts(fake)[n:] == DISC_SENT and len(_ppvs(fake)) == 2 and len(jev.calls) == 1, (fake.sent[n:], jev.calls)
 
 
-def case_docs_name_the_question():
+def _ask_one_counter(seen: list):
+    async def ask_one(client_of, account_id, st, questions, model, timeout_s, error, headers=None):
+        if "reply_kind" not in questions:
+            seen.append(sorted(questions))
+        probs = {"wants_lower": .9, "refuses_or_accepts": 0.0, "asks_price": 0.0, "other_cost": 0.0, "other": .1}
+        return ns(choices={PRICE: ns(probabilities=probs)}), 5
+    return ask_one
+
+
+async def case_wired_sweep_counts_jev_calls_under_both_switch_values():
+    seen: list = []
+    with patch.object(_jev, "ask_one", _ask_one_counter(seen)):
+        fake, _, n, _ = await _offered("acc_price5", 19_105, "omg sooo much")
+        await _haggle_tick("acc_price5")
+        assert _texts(fake)[n:] == [wcfi_settings.HAGGLE_NO_AMOUNT, OFFER[1]], fake.sent[n:]
+        assert seen == [[PRICE]], seen
+        with patch.dict(os.environ, {"WCFI_JEV_SIGNALS": "0"}):
+            fake, _, n, _ = await _offered("acc_price6", 19_106, "omg sooo much")
+            assert OFFER[1] not in _texts(fake)[n:], fake.sent[n:]
+            fake, _, n, _ = await _offered("acc_price7", 19_107, "any cheaper?")
+            assert _texts(fake)[n:] == [wcfi_settings.HAGGLE_NO_AMOUNT, OFFER[1]], fake.sent[n:]
+    assert seen == [[PRICE]], seen
+
+
+def case_docs_name_the_signal_path():
     root = Path(__file__).resolve().parents[2] / "docs/prompts"
-    row = next(line for line in (root / "README.md").read_text().splitlines() if line.startswith("| NEW-190 "))
-    assert "WCFI_PRICE_JEV" in row and "DISCOUNT_ASK_LINES" in row and "0.60" in row, row
-    assert wcfi_price.QUESTION["instructions"] in (root / "new/current-repo.md").read_text()
+    lines = (root / "README.md").read_text().splitlines()
+    row = next(line for line in lines if line.startswith("| NEW-190 "))
+    for part in ("wcfi_signals.answer", "NEW-193", "DISCOUNT_ASK_LINES", "HAGGLE_OFFER_LINES", "WCFI_JEV_SIGNALS"):
+        assert part in row, (part, row)
+    assert "WCFI_PRICE_JEV" not in row and "Noul" not in row and "0.60" not in row, row
+    assert "not due, settle requeue, cap, deadline, unseen" in row and "nudge_pct(price=)" in row, row
+    sig = next(line for line in lines if line.startswith("| NEW-193 "))
+    assert "Gates do not read it yet" not in sig, sig
+    doc = (root / "new/current-repo.md").read_text()
+    assert "WCFI_PRICE_JEV" not in doc and "price_vetoed" not in doc
 
 
 if __name__ == "__main__":
