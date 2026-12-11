@@ -24,9 +24,10 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>{{ pageTitle }}</title>
     <meta name="description" content="{{ pageDescription }}" />
-    {%- if isNotFound %}
+    {%- if isNotFound or noindex %}
     <meta name="robots" content="noindex" />
-    {%- else %}
+    {%- endif %}
+    {%- if not isNotFound %}
     <link rel="canonical" href="{{ site.url }}{{ page.url }}" />
     {%- endif %}
     <meta name="theme-color" content="{{ '#0c0c0c' if bare else '#ffffff' }}" />
