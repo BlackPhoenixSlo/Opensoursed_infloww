@@ -8,6 +8,7 @@ _harness.bootstrap()
 import functools  # noqa: E402
 import json  # noqa: E402
 import logging  # noqa: E402
+import os  # noqa: E402
 import sqlite3  # noqa: E402
 from datetime import datetime, timedelta  # noqa: E402
 from unittest.mock import patch  # noqa: E402
@@ -16,6 +17,7 @@ from automations import pic_rating, wcfi_bot, wcfi_decide, wcfi_offers, wcfi_rat
 from automations import wcfi_react, wcfi_signals  # noqa: E402
 from automations import _info_jev as ij  # noqa: E402
 from automations import welcome_chatter_for_info as wc  # noqa: E402
+from automations._router_jev import GateError  # noqa: E402
 from automations.fan_state import fan_state, put_fan_state  # noqa: E402
 from sqlalchemy import select, update  # noqa: E402
 from db.engine import get_session  # noqa: E402
@@ -26,6 +28,7 @@ from fans import _pic_rating  # noqa: E402
 from _gc_fixtures import _add_msgs, _enable_welcome, _seed_account, _seed_fan  # noqa: E402
 import llm_client  # noqa: E402
 from test_wcfi_rate import CHAT, RATING, Fakes, _entered, _plain, _listed, _say, _use_fake  # noqa: E402
+from _wcfi_price_jev import price_jev, says_price  # noqa: E402
 from test_wcfi_rate import _tick as _rate_tick  # noqa: E402
 
 LINES = list(wcfi_settings.BOT_OPENER_LINES)
@@ -134,12 +137,16 @@ def _ask_turn(f, messages, handoff_index=None):
                     client=None, profile=None, now=datetime.utcnow(), out=wc.TurnOutcome(), f=f)
 
 
+def jev_says(messages) -> bool:
+    return says_price("\n".join(wcfi_bot.turn_texts(messages)))
+
+
 def _rated_turn(f, text="are you a bot", *, lines=None, bot_on=True, blocked=False, keys=True):
     settings = wcfi_settings.DEFAULTS if lines is None else wcfi_settings.Settings.from_steps(
         {"tuning": {"bot_rated_lines": lines}})
     cfg = type("C", (), {"rate_keys": keys, "bot_on": bot_on, "bot_blocked": blocked, "settings": settings,
                          "account_id": "x"})()
-    jev = wcfi_signals.Signal(wcfi_bot.asks_discount([("in", text)]), {}, None)
+    jev = wcfi_signals.Signal(jev_says([("in", text)]), {}, None)
     cand = type("Cand", (), {"rate": None, "messages": [("in", text)], "fan_id": 1, "handoff_index": None,
                              "signal": jev})()
     return wc._Turn(cfg=cfg, c=cand, client=None, profile=None, now=datetime.utcnow(), out=wc.TurnOutcome(), f=f)
@@ -1398,7 +1405,9 @@ async def case_graduated_fan_asking_if_real_gets_nothing_when_the_persona_forbid
     assert _texts(fake)[n:] == [] and res["newly_skiplisted"] == 0 and res["skipped_listed"] == 1, (fake.sent[n:], res)
     async with get_session() as s:
         f = await s.get(Fan, (aid, fid))
-        assert f.custom_fields == before and await s.get(SkipList, (aid, fid)), f.custom_fields
+        after, was = ({k: v for k, v in json.loads(x).items() if k != wcfi_signals.STATE_KEY}
+                      for x in (f.custom_fields, before))
+        assert after == was and await s.get(SkipList, (aid, fid)), f.custom_fields
 
 
 async def case_face_reask_retry_replays_the_planned_bubbles():
@@ -1465,31 +1474,6 @@ def _jev_stubbed(case):
             await case()
     return run
 CLOSE = {"price_cents": 1500, "media_ids": [501, 502], "msg_id": 9}
-
-
-def case_asks_discount_rows():
-    hits = ["can I get it for 3%", "I wanna see boobs for 3$", "$3?", "any cheaper", "another discount",
-            "lower the price", "discount pls", "any cheaper?", "another discount?", "can u do it for $5",
-            "what about 5 bucks", "can i get a discount", "discount?", "can i get 80% off",
-            "can i get another discount?", "make it cheaper pls", "can u do it for $20", "discount again?",
-            "Can you drop the price?", "can you go lower?", "could u go a bit lower", "any lower?",
-            "drop the price pls", "can u lower it?", "can you reduce the price", "is there another discount?",
-            "i want another discount", "any discount?", "for $5?", "can u make it cheaper to 5$?",
-            "i can not afford it can i get it cheaper", "im not made of money can u do it for $5"]
-    misses = ["thanks for the discount", "is it 3 pics?", "i paid $30 for it", "are you a bot", "hey gorgeous",
-              "thanks for 60% off", "", "i got it", "was it worth it", "cheaper than gas lol",
-              "dont need another discount", "i dont want any discount", "thanks for the extra discount",
-              "i have a discount already", "i got it for $15", "I got another discount yesterday",
-              "you said it was for $6?", "it was for $6?", "got another discount from u last time lol",
-              "they dropped the price", "you said 60% off?", "i paid for $10?",
-              "Can you make it cheaper to travel by train?", "no more discounts?", "i never want a discount",
-              "i didnt get a discount?"]
-    for text in hits:
-        assert wcfi_bot.asks_discount([("in", text)]), text
-    for text in misses:
-        assert not wcfi_bot.asks_discount([("in", text)]), text
-    assert not wcfi_bot.asks_discount([("in", "any cheaper"), ("out", "no"), ("in", "ok")])
-    assert wcfi_bot.asks_discount([("out", "hey"), ("in", "hmm"), ("in", "any cheaper’")])
 
 
 def _disc_fan(op=None, *, rate=None, tags=None, close=CLOSE, rated=True):
@@ -1607,6 +1591,35 @@ async def case_rated_fan_who_said_his_age_earlier_gets_no_discount_ask():
     assert fake.sent[n:] == [], fake.sent[n:]
     async with get_session() as s:
         assert pic_rating.flagged(await s.get(Fan, (aid, fid)))
+
+
+def _failing(msg: str, cause: type[Exception]):
+    async def ask(st, account_id):
+        raise GateError(msg) from cause()
+    return ask
+
+
+async def _says_no(st, account_id):
+    return await price_jev({**st, "fan_new_messages": ""}, account_id)
+
+
+@_jev_stubbed
+async def case_graduated_fan_saying_under_18_is_flagged_in_every_jev_state():
+    rows = (("up", _says_no, "1"), ("timeout", _failing("read timed out", TimeoutError), "1"),
+            ("no_key", _failing("no TypeSafe key (test)", RuntimeError), "1"), ("off", price_jev, "0"))
+    for i, (why, jev, env) in enumerate(rows):
+        aid, fid = f"acc_grad_minor_{why}", 17_810 + i
+        fake, _ = await _closed_and_discounted(aid, fid)
+        assert await _listed(aid, fid), why
+        n = len(fake.sent)
+        await _say(aid, fid, "im 16 any cheaper?")
+        with patch.dict(os.environ, {"WCFI_JEV_SIGNALS": env}):
+            await _tick(aid, jev=jev)
+        assert fake.sent[n:] == [], (why, fake.sent[n:])
+        assert (await _rated(aid, fid))["done_reason"] == pic_rating.FLAGGED_MINOR, why
+        async with get_session() as s:
+            f = await s.get(Fan, (aid, fid))
+            assert pic_rating.flagged(f) and f.automation_paused_until > datetime.utcnow(), why
 
 
 @_jev_stubbed

@@ -96,6 +96,7 @@ class FanSnapshot:
     rate: RateSnap | None = None
     opener_pending: bool = False
     rated_bot: bool = False
+    minor: bool = False
     bot_quiet: bool = False
     early: Due = None
     early_n: int | None = None
@@ -184,7 +185,7 @@ def quiet_due(r: RateSnap | None) -> bool:
 
 def decide(snap: FanSnapshot) -> Verdict:
     r = snap.rate
-    bot = snap.rated_bot and (snap.graduation_listed or not snap.listed)
+    bot = snap.rated_bot and (snap.graduation_listed or not snap.listed) or snap.minor and snap.graduation_listed
     if snap.listed and not bot and not (snap.graduation_listed and r is not None and r.follow):
         return Skip("listed")
     if snap.mid_funnel and not snap.forced:

@@ -10,6 +10,7 @@ import base64  # noqa: E402
 import html  # noqa: E402
 import io  # noqa: E402
 import json  # noqa: E402
+from contextlib import nullcontext  # noqa: E402
 from datetime import datetime, timedelta  # noqa: E402
 from types import SimpleNamespace  # noqa: E402
 
@@ -19,7 +20,7 @@ import inbound_describe  # noqa: E402
 import llm_client  # noqa: E402
 import send_ops  # noqa: E402
 from automation_executor import run_once  # noqa: E402
-from automations import pic_rating, wcfi_decide, wcfi_offers, wcfi_rate, wcfi_settings, wcfi_style  # noqa: E402
+from automations import pic_rating, wcfi_decide, wcfi_offers, wcfi_rate, wcfi_settings, wcfi_signals, wcfi_style  # noqa: E402
 from automations._bubbles import _strip_html  # noqa: E402
 from automations._skiplist import (  # noqa: E402
     MANUAL_RESTRICT_REASON, OF_RESTRICTED_REASON, automation_restrict_status, set_of_restricted_skip,
@@ -34,6 +35,7 @@ from of_pacing import SendDispatchExpired  # noqa: E402
 from unittest.mock import patch  # noqa: E402
 from automations import wcfi_caption  # noqa: E402
 from _gc_fixtures import FakeOF, _add_msgs, _enable_welcome, _seed_account, _seed_fan  # noqa: E402
+from _wcfi_price_jev import price_jev  # noqa: E402
 
 patch.object(wcfi_caption, "facts_head", lambda f, fan_id: None).start()
 from fans import _pic_rating, _pic_rating_json  # noqa: E402
@@ -167,13 +169,14 @@ async def _listed(aid: str, fid: int) -> SkipList | None:
         return await s.get(SkipList, (aid, fid))
 
 
-async def _tick(aid: str, *, crash: bool = False, **extra) -> dict:
+async def _tick(aid: str, *, crash: bool = False, jev=price_jev, **extra) -> dict:
     async with get_session() as s:
         await s.execute(update(Fan).where(Fan.account_id == aid,
                                           Fan.automation_paused_until < datetime.utcnow() + timedelta(days=1))
                         .values(automation_paused_until=None))
-    res = await run_once(aid, KIND, payload={**CLOSING, **extra,
-                                             "tuning": {**CLOSING["tuning"], **extra.get("tuning", {})}})
+    with nullcontext() if jev is None else patch.object(wcfi_signals, "_ask", jev):
+        res = await run_once(aid, KIND, payload={**CLOSING, **extra,
+                                                 "tuning": {**CLOSING["tuning"], **extra.get("tuning", {})}})
     assert (res["status"] != "ok" or res.get("errors")) if crash else res["status"] == "ok", res
     return res
 
@@ -1830,7 +1833,7 @@ async def case_pending_rating_replay_flags_new_age_disclosure():
     assert len(fake.sent) == 1 and (len(fakes.llm), len(fakes.jev)) == previous_models, fake.sent
 
 
-async def case_follow_ignores_stale_photos_and_flags_age_with_a_current_photo():
+async def case_follow_ignores_stale_photos_and_flags_an_age_turn():
     aid, fid = "acc_rate_follow_age", 8251
     fake, fakes = await _entered(aid, fid)
     await _say(aid, fid, "here", pic=True)
@@ -1844,10 +1847,6 @@ async def case_follow_ignores_stale_photos_and_flags_age_with_a_current_photo():
     await _tick(aid)
     assert len(fake.sent) == n and len(fakes.jev) == calls, fake.sent
     await _say(aid, fid, "I'm 17")
-    await _tick(aid)
-    assert (await _st(aid, fid))["done_reason"] == "rated"
-    assert len(fake.sent) == n and len(fakes.jev) == calls, fake.sent
-    await _say(aid, fid, "here", pic=True)
     await _tick(aid)
     assert (await _st(aid, fid))["done_reason"] == pic_rating.FLAGGED_MINOR
     assert len(fake.sent) == n and len(fakes.jev) == calls, fake.sent

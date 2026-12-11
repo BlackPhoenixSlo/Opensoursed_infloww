@@ -397,6 +397,22 @@ def one_post(calls: list[dict], *, fan: int, account: str) -> tuple[bool, dict]:
     return _out(True, of_posts=n)
 
 
+def lost_ack_once(run: dict) -> tuple[bool, dict]:
+    post = run.get("post") or (False, {"why": "no run"})
+    nc, ok = run.get("unconfirmed_ms"), run.get("confirmed_ms")
+    detail = {"of_posts": post[1].get("of_posts"), "dropped": run.get("dropped"), "unconfirmed_ms": nc,
+              "confirmed_ms": ok}
+    if not run.get("dropped"):
+        return _out(False, "no drop", **detail)
+    if nc is None:
+        return _out(False, "not unconfirmed", **detail)
+    if ok is not None and ok < nc:
+        return _out(False, "confirmed first", **detail)
+    if not post[0]:
+        return _out(False, post[1].get("why"), **detail)
+    return _out(True, **detail)
+
+
 def _seen(click_ms: float | None, seen_ms: float | None) -> tuple[bool, dict] | None:
     if click_ms is None:
         return _out(False, "no click")

@@ -244,17 +244,14 @@ def _ages_and_connects(session, method):
     return seen, session.registry.timings[-1]["connects"]
 
 
-def case_stale_write_gets_a_fresh_socket_reads_stay_warm():
+def case_every_write_gets_a_fresh_socket_reads_stay_warm():
     reg = _quiet_registry()
     session = ManagedSession(registry=reg)
     try:
-        with patch.object(of_managed_session, "FRESH_WRITE_IDLE_S", 1):
-            session.get(URL + "/cold")
-            time.sleep(1.5)
-            assert _ages_and_connects(session, "POST") == ([360, 1], 1)
-            assert _ages_and_connects(session, "POST") == ([360, 1], 0)
-            time.sleep(1.5)
-            assert _ages_and_connects(session, "GET") == ([360], 0)
+        session.get(URL + "/cold")
+        assert _ages_and_connects(session, "POST") == ([360], 1)
+        assert _ages_and_connects(session, "POST") == ([360], 1)
+        assert _ages_and_connects(session, "GET") == ([360], 0)
     finally:
         session.drain()
         reg.shutdown()

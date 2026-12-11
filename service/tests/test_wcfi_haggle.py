@@ -18,7 +18,7 @@ from db.engine import get_session  # noqa: E402
 from db.models import Fan, Message  # noqa: E402
 from test_wcfi_rate import ASK, CHAT, NOPIC, RATING, _entered, _plain, _listed, _say, _st  # noqa: E402
 from test_wcfi_rate import _tick as _rate_tick  # noqa: E402
-from test_wcfi_bot import CLOSE, _disc_fan, _rated_turn  # noqa: E402
+from test_wcfi_bot import CLOSE, _disc_fan, _rated_turn, jev_says  # noqa: E402
 
 OFFER = ["3$ no 😂", "but send me a pic of ur dick, if i like it u get 60% off 😈"]
 CONTENT = ["u want more? 😈", "send me a pic of ur dick, if i like it u get 60% off 😈"]
@@ -47,8 +47,6 @@ def case_amount_capture_rows():
             ("can u do it for 5 bucks", "5 bucks"), ("can i get 80% off", None), ("hey", None)]
     for text, want in rows:
         assert wcfi_bot.discount_amount([("in", text)]) == want, (text, want)
-    for text in ("gimme for 3$", "$5?", "cheaper?", "discount pls"):
-        assert wcfi_bot.asks_discount([("in", text)]), text
 
 
 def case_first_line_rows():
@@ -109,7 +107,7 @@ def _unrated(rate=None, close=CLOSE) -> Fan:
 
 
 def _offer(f, messages, settings, *, keys: bool):
-    return wcfi_rate.offer(f, messages, settings, keys=keys, price=wcfi_bot.asks_discount(messages))
+    return wcfi_rate.offer(f, messages, settings, keys=keys, price=jev_says(messages))
 
 
 def case_offer_lane_rows():
@@ -129,9 +127,6 @@ def case_offer_lane_rows():
     got = _offer(_unrated(close={**CLOSE, "price_cents": 500}), msgs, s, keys=True)
     want = ["3$ no 😂", "but send me a pic of ur dick, if i like it u get 40% off 😈"]
     assert got == wcfi_rate.AskOffer(300, want, "haggle"), got
-    for bare in ("discount", "Discount!", "a discount", "discount pls"):
-        assert wcfi_bot.asks_discount([("in", bare)]), bare
-    assert not wcfi_bot.asks_discount([("in", "thanks for the discount")])
 
 
 def case_content_lane_rows():
@@ -201,11 +196,11 @@ def case_rated_lane_uses_the_same_detector():
     assert wcfi_bot.rated_ask(bot) and not wcfi_bot.discount_ask(bot)
 
 
-async def _offered(aid: str, fid: int, text: str = "gimme for 3$"):
+async def _offered(aid: str, fid: int, text: str = "gimme for 3$", **extra):
     fake, fakes = await _entered(aid, fid)
     n, llm = len(fake.sent), len(fakes.llm)
     await _say(aid, fid, text)
-    await _tick(aid)
+    await _tick(aid, **extra)
     return fake, fakes, n, llm
 
 
@@ -255,7 +250,7 @@ async def _asked_then(aid: str, fid: int, p: float):
     calls: list = []
     llm = len(fakes.llm)
     with patch.object(wcfi_signals, "_ask", _jev(p, calls)):
-        await _tick(aid)
+        await _tick(aid, jev=None)
     assert OFFER[1] not in _texts(fake) and _texts(fake)[-1] == CHAT, fake.sent
     assert len(calls) == 1 and calls[0]["ppv"].endswith("price $15, not bought"), calls
     nudged = [kw for kw in fakes.llm[llm:] if wcfi_rate.HAGGLE_NUDGE.split("{")[0] in kw["messages"][0]["content"]]
@@ -791,7 +786,7 @@ async def case_extracted_minor_age_on_the_tease_turn_flags_before_the_tease():
 def case_docs_name_the_offer():
     doc = (Path(__file__).resolve().parents[2] / "docs/prompts/README.md").read_text()
     row = next(line for line in doc.splitlines() if line.startswith("| NEW-183 "))
-    assert "HAGGLE_OFFER_LINES" in row and "asks_discount" in row, row
+    assert "HAGGLE_OFFER_LINES" in row and "no price trigger" in row, row
     assert "CONTENT_OFFER_LINES" in row and "ask_trigger" in row and "asks_content" in row, row
     assert "HAGGLE_TEASE" in row and "HAGGLE_EARNED_LINES" in row and "haggle_tease_pct" in row, row
     assert "u have to earn a discount" in row and "haggle_arm" in row, row

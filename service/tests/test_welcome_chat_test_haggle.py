@@ -5,6 +5,7 @@ import _harness
 
 _harness.bootstrap()
 
+from _wcfi_price_jev import price_jev  # noqa: E402
 from automations import wcfi_rate, wcfi_settings  # noqa: E402
 from test_welcome_chat_test_api import (  # noqa: E402
     MSGS5, PPV, RATING, STEP, FakeLLM, _jpeg, _plains, _post, _Rate, _rule, _step,
@@ -17,9 +18,9 @@ NUDGE = wcfi_rate.HAGGLE_NUDGE.replace("{pct}", "60")
 _CONTENT = [line.replace("{pct}", "60") for line in wcfi_settings.CONTENT_OFFER_LINES]
 
 
-def _turn(msgs, rs, tune, llm=None, **extra):
+def _turn(msgs, rs, tune, llm=None, jev=price_jev, **extra):
     with _Rate(**extra.pop("rate", {})):
-        r, llm = _post(_step(msgs, rs, tuning=tune, **extra), llm or FakeLLM(reply="haha come on show me"))
+        r, llm = _post(_step(msgs, rs, tuning=tune, **extra), llm or FakeLLM(reply="haha come on show me"), jev=jev)
     assert r.status_code == 200, r.text
     return r.json(), llm
 

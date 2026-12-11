@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import functools
 import json
 import logging
 import time
@@ -79,6 +80,11 @@ class Signal(NamedTuple):
 enabled = _jev.wcfi_on
 
 
+@functools.cache
+def _log_off() -> None:
+    log.info("wcfi_sig off reason=WCFI_JEV_SIGNALS=0")
+
+
 def question_version(qid: str) -> str:
     return _jev.pin(MODEL, qid, QUESTIONS[qid], {k: v for k, v in THRESHOLDS.items() if k.startswith(qid + ".")})
 
@@ -150,11 +156,6 @@ def _mark(f, saved: dict) -> bool:
     return True
 
 
-def _regex(c) -> bool:
-    turn = wcfi_bot.his_turn(c)
-    return wcfi_bot.asks_discount(turn) and not wcfi_bot.asks_if_bot(turn)
-
-
 def answer(c) -> Signal:
     if (sig := getattr(c, "signal", None)) is not None:
         return sig
@@ -162,20 +163,12 @@ def answer(c) -> Signal:
     return Signal(False, {}, "unseen")
 
 
-def _outage(why: str) -> bool:
-    return why in ("off", "no_key", "timeout", STOPPED) or why.startswith("error:")
+def _fallback(ppv: str | None, why: str) -> Signal:
+    return Signal(False, {}, why if ppv else "not_due")
 
 
-def _regex_signal(v, why: str) -> Signal:
-    return Signal(_outage(why) and _regex(v), {}, why)
-
-
-def _fallback(v, ppv: str | None, why: str) -> Signal:
-    return _regex_signal(v, why if ppv else "not_due")
-
-
-def _answered(v, probs: dict) -> Signal:
-    return Signal(_pushback(probs), probs) if PRICE in probs else _regex_signal(v, "error:BadAnswer")
+def _answered(probs: dict) -> Signal:
+    return Signal(_pushback(probs), probs) if PRICE in probs else Signal(False, {}, "error:BadAnswer")
 
 
 async def _jev_key(account_id: str) -> bool:
@@ -328,34 +321,34 @@ async def _state(account_id: str, c, ppv: str | None, rows: list[tuple[str, str]
 
 
 def _diff(account_id: str, c, probs: dict | None, ms: int, fallback: str | None, qs=(PRICE,)) -> None:
-    regex = {PRICE: _regex(c), UNDER18: pic_rating.under_18("\n".join(t for _, t in _turn_rows(c)))}
-    jev = None if probs is None else {PRICE: _pushback(probs), UNDER18: _minor(probs)}
-    if fallback is None and all(jev[q] == regex[q] for q in qs):
+    regex = pic_rating.under_18("\n".join(t for _, t in _turn_rows(c)))
+    jev = _minor(probs) if UNDER18 in qs and UNDER18 in (probs or {}) else None
+    if fallback is None and (UNDER18 not in qs or jev == regex):
         return
-    log.info("wcfi_sig_diff account=%s fan=%s questions=%s probs=%s jev=%s regex=%s model=%s version=%s ms=%d "
-             "fallback=%s", account_id, c.fan_id, ",".join(qs), json.dumps(probs or {}, sort_keys=True),
-             None if jev is None else ",".join(str(jev[q]) for q in qs), ",".join(str(regex[q]) for q in qs),
-             MODEL, ",".join(question_version(q) for q in qs), ms, fallback)
+    log.info("wcfi_sig_diff account=%s fan=%s questions=%s probs=%s under18_jev=%s under18_regex=%s model=%s "
+             "version=%s ms=%d fallback=%s", account_id, c.fan_id, ",".join(qs),
+             json.dumps(probs or {}, sort_keys=True), jev, regex, MODEL, ",".join(question_version(q) for q in qs),
+             ms, fallback)
 
 
 async def ask_unsaved(account_id: str, c, f, settings, *, keys: bool, now: datetime, paid: bool) -> Signal:
     ppv, minor = due(f, c, settings, now=now, payer=paid), minor_due(f, c, now=now)
     if ppv is None and not minor:
-        return _regex_signal(c, "not_due")
+        return Signal(False, {}, "not_due")
     if not enabled():
-        return _fallback(c, ppv, "off")
+        return _fallback(ppv, "off")
     ask = ppv if keys else None
     if ask is None and not (minor and (keys or await _jev_key(account_id))):
-        return _fallback(c, ppv, "no_key")
+        return _fallback(ppv, "no_key")
     rows, turn = _turn_rows(c), wcfi_bot.his_turn(c)
     thread = [{"from": "her" if d == "out" else "fan", "text": t, "when": "minutes before"}
               for d, t in turn[:len(turn) - len(rows)][-THREAD_LINES:] if t]
     try:
         probs = await _ask(_st(rows, ask, c, thread), account_id)
     except GateError as e:
-        return _fallback(c, ppv, _reason(e) if ask else "no_key")
+        return _fallback(ppv, _reason(e) if ask else "no_key")
     _mark(f, {"turn": [i for i, _ in rows], "probs": probs})
-    return _answered(c, probs) if ask else _fallback(c, ppv, "no_key")
+    return _answered(probs) if ask else _fallback(ppv, "no_key")
 
 
 def _p95(xs: list[int]) -> int | None:
@@ -382,22 +375,23 @@ async def prepass(account_id: str, by_fan: dict, fans: dict, settings, *, keys: 
             minor = minor_due(f, v, now=now, blocked=fid in blocked)
         except Exception as e:
             why = f"error:{type(e).__name__}"
-            c.signal = _regex_signal(v, why)
+            c.signal = Signal(False, {}, why)
             _diff(account_id, v, None, 0, why)
             continue
         if ppv is None and not minor:
-            c.signal = _regex_signal(v, "not_due")
+            c.signal = Signal(False, {}, "not_due")
             continue
         rows = _turn_rows(v)
         turn = [i for i, _ in rows]
         if not on:
-            c.signal = _fallback(v, ppv, "off")
+            c.signal = _fallback(ppv, "off")
+            _log_off()
             continue
         saved = fan_state(f, STATE_KEY)
         if ppv and _covers(saved, turn, (PRICE,)):
             c.signal, ppv = Signal(_pushback(saved["probs"]), saved["probs"]), None
         elif not (ppv and keys):
-            c.signal = _fallback(v, ppv, "no_key")
+            c.signal = _fallback(ppv, "no_key")
         minor = minor and not _covers(saved, turn, (UNDER18,))
         if ppv is None and not minor:
             continue
@@ -415,7 +409,7 @@ async def prepass(account_id: str, by_fan: dict, fans: dict, settings, *, keys: 
         why = "requeue" if requeue else "capped" if len(work) >= SWEEP_CAP else None
         if why:
             if ask:
-                c.signal = _regex_signal(v, why)
+                c.signal = Signal(False, {}, why)
             stats["capped"] += why == "capped"
             if why != "requeue":
                 _diff(account_id, v, None, 0, why, _questions(ask))
@@ -428,13 +422,13 @@ async def prepass(account_id: str, by_fan: dict, fans: dict, settings, *, keys: 
         if stats["failed"] >= MAX_FAILURES:
             stats["stopped"] += 1
             if ask:
-                c.signal = _regex_signal(v, STOPPED)
+                c.signal = Signal(False, {}, STOPPED)
             _diff(account_id, v, None, 0, STOPPED, qs)
             continue
         if time.monotonic() >= end:
             stats["deadline"] += 1
             if ask:
-                c.signal = _regex_signal(v, "deadline")
+                c.signal = Signal(False, {}, "deadline")
             continue
         stats["asked"] += 1
         k = (str(account_id), int(fid), tuple(turn), qs)
@@ -448,7 +442,7 @@ async def prepass(account_id: str, by_fan: dict, fans: dict, settings, *, keys: 
             stats["failed"] += 1
             why = _reason(e) if isinstance(e, GateError) else f"error:{type(e).__name__}"
             if ask:
-                c.signal = _regex_signal(v, why)
+                c.signal = Signal(False, {}, why)
             stats["timeouts"] += why == "timeout"
             _diff(account_id, v, None, int((time.perf_counter() - t0) * 1000), why, qs)
             continue
@@ -459,7 +453,7 @@ async def prepass(account_id: str, by_fan: dict, fans: dict, settings, *, keys: 
             put_fan_state(f, STATE_KEY, saved)
         _mark(f, saved)
         if ask:
-            c.signal = _answered(v, saved["probs"])
+            c.signal = _answered(saved["probs"])
         if asked:
             ms_all.append(ms)
             _diff(account_id, v, saved["probs"], ms, None if set(qs) <= set(saved["probs"]) else "error:BadAnswer", qs)

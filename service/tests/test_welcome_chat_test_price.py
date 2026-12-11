@@ -39,7 +39,7 @@ def _jev(p: float = .9, error: bool = False):
 def _discounted_turn(text: str, jev_patch):
     msgs, st = _discounted()
     with jev_patch, _Rate():
-        r, llm = _post(_body([*msgs, ("in", text)], fan_state=st))
+        r, llm = _post(_body([*msgs, ("in", text)], fan_state=st), jev=None)
     assert r.status_code == 200, r.text
     return r.json(), llm
 
@@ -65,17 +65,18 @@ def case_a_jev_no_or_a_missing_answer_gets_the_graduated_marker():
         assert got["parts"] == [] and got.get("graduated") is True and llm.calls == [], (text, got)
         assert len(jev.calls) == 1 and got["signal"] == {"fired": [], "fallback": fallback}, got["signal"]
     jev, p = _jev(error=True)
-    got, _ = _discounted_turn("any cheaper?", p)
-    assert got["parts"] == DISCOUNT_SENT and got["signal"] == {"fired": [wcfi_signals.PRICE], "fallback": "no_key"}
+    got, llm = _discounted_turn("any cheaper?", p)
+    assert got["parts"] == [] and got.get("graduated") is True and llm.calls == [], got
+    assert got["signal"] == {"fired": [], "fallback": "no_key"}, got["signal"]
 
 
-def case_kill_switch_is_the_regex_without_a_jev_call():
+def case_kill_switch_sends_no_price_line_without_a_jev_call():
     jev, p = _jev(.9)
     with patch.dict(os.environ, {"WCFI_JEV_SIGNALS": "0"}):
         got, _ = _discounted_turn("can I get it lil lowwer", p)
         assert got.get("graduated") is True and got["signal"] == {"fired": [], "fallback": "off"}, got
         got, _ = _discounted_turn("any cheaper?", p)
-        assert got["parts"] == DISCOUNT_SENT and got["signal"]["fired"] == [wcfi_signals.PRICE], got
+        assert got.get("graduated") is True and got["signal"] == {"fired": [], "fallback": "off"}, got
     assert jev.calls == [], jev.calls
 
 
@@ -83,13 +84,13 @@ def case_sooo_much_after_the_closing_ppv_fires_the_haggle_offer():
     _rule(PPV)
     jev, p = _jev(.65)
     with p:
-        got, llm = _turn([*HEAD, ("in", "omg sooo much")], STEP, OFFER_ARM)
+        got, llm = _turn([*HEAD, ("in", "omg sooo much")], STEP, OFFER_ARM, jev=None)
     assert got["parts"] == OFFER and llm.calls == [] and got["signal"] == FIRED, got
     assert (got["rate"]["step"], got["rate"]["trigger"]) == ("offer", "haggle"), got["rate"]
     assert len(jev.calls) == 1 and jev.calls[0]["ppv"] == "locked bundle of photos and videos, price $15, not bought"
     jev, p = _jev(.3)
     with p:
-        got, _ = _turn([*HEAD, ("in", "u look expensive lol")], STEP, OFFER_ARM)
+        got, _ = _turn([*HEAD, ("in", "u look expensive lol")], STEP, OFFER_ARM, jev=None)
     assert got["rate"]["step"] != "offer" and len(jev.calls) == 1, got
 
 

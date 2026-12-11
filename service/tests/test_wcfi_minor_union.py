@@ -117,7 +117,7 @@ async def case_jev_flag_blocks_the_discount_offer():
     await _say(aid, fid, "gimme for 3$")
     jev = Jev(minor=.95, price=.9)
     with patch.object(wcfi_signals, "_ask", jev):
-        await _haggle_tick(aid)
+        await _haggle_tick(aid, jev=None)
     assert fake.sent[n:] == [], fake.sent[n:]
     assert (await _st(aid, fid))["done_reason"] == pic_rating.FLAGGED_MINOR
     db = await _stored(aid, fid)
@@ -261,7 +261,7 @@ async def case_under18_needs_only_the_jev_key():
         await _sweep("x", f, c, jev, keys=False)
         await _sweep("x", f, _priced(1), jev, keys=False)
     assert len(jev.calls) == 1 and "ppv" not in jev.calls[0] and fan_state(f, MINOR), jev.calls
-    assert wcfi_signals.answer(c) == (wcfi_signals._regex(c), {}, "no_key"), wcfi_signals.answer(c)
+    assert wcfi_signals.answer(c) == (False, {}, "no_key"), wcfi_signals.answer(c)
     f, jev = _new(), Jev()
     with patch("tenant_keys.typesafe_key_for", none):
         await _sweep("x", f, _first(MISSED[0]), jev, keys=False)
@@ -446,7 +446,6 @@ async def case_flag_kept_while_the_fan_row_is_gone():
 
 async def case_saved_price_no_decides_when_the_retry_times_out():
     f, c = _open(), _priced(1, "any cheaper?")
-    assert wcfi_signals._regex(c), "the regex alone says price yes"
     no = dict.fromkeys(wcfi_signals.QUESTIONS[wcfi_signals.PRICE]["criteria"], 0.0)
     put_fan_state(f, wcfi_signals.STATE_KEY, {
         "turn": ["11"], "model": wcfi_signals.MODEL, "versions": {wcfi_signals.PRICE: "3620c9a9e886"},
@@ -548,10 +547,9 @@ async def case_each_question_is_kept_when_the_other_answer_is_bad():
         assert stats["ok"] == 1 and stats["failed"] == 0, (why, stats)
         if UNDER18 in choices:
             assert fan_state(f, MINOR) and list(got["versions"]) == [UNDER18], (why, got)
-            assert a == (wcfi_signals._regex(c), {}, "error:BadAnswer"), (why, a)
+            assert a == (False, {}, "error:BadAnswer"), (why, a)
         else:
             assert a.price_ask and a.fallback is None and list(got["versions"]) == [wcfi_signals.PRICE], (why, a, got)
-            assert not wcfi_signals._regex(c), "the regex alone would skip the offer"
 
 
 PRICE = wcfi_signals.PRICE
@@ -578,7 +576,6 @@ async def case_mains_saved_price_yes_decides_on_every_fallback():
         jev = Jev(minor=.01, error="read timed out" if why == "timeout" else None)
         with ctx or contextlib.nullcontext():
             await _sweep("x", f, c, jev, **kw)
-        assert not wcfi_signals._regex(c)
         assert wcfi_signals.answer(c) == (True, {PRICE: YES}, None), (why, wcfi_signals.answer(c))
         assert len(jev.calls) == calls and not any("ppv" in st for st in jev.calls), (why, jev.calls)
 
@@ -644,12 +641,12 @@ def case_test_chat_flags_on_a_jev_only_line():
     tc._rule(tc.PPV)
     jev = Jev(minor=.95, price=.1)
     with tc._Rate(), patch.object(wcfi_signals, "_ask", jev):
-        r, llm = tc._post(tc._step([*tc.MSGS5, ("out", "gift"), ("in", "im a junior in hs lol")], tc.STEP))
+        r, llm = tc._post(tc._step([*tc.MSGS5, ("out", "gift"), ("in", "im a junior in hs lol")], tc.STEP), jev=None)
     got = r.json()
     assert got["done"] is True and got["reason"] == "flagged" and llm.calls == [], got
     assert jev.calls, "the Test chat asked Jev"
     with tc._Rate(), patch.object(wcfi_signals, "_ask", Jev(minor=.01)):
-        r, _ = tc._post(tc._step([*tc.MSGS5, ("out", "gift"), ("in", "im 16 lol")], tc.STEP))
+        r, _ = tc._post(tc._step([*tc.MSGS5, ("out", "gift"), ("in", "im 16 lol")], tc.STEP), jev=None)
     assert r.json()["reason"] == "flagged", r.text
 
 

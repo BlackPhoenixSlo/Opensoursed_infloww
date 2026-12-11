@@ -31,6 +31,9 @@ Never allowed: any other regex that reads meaning, as trigger, veto, floor or fa
 
 Our reading of "just that", not the owner's words (he can overrule): the regex floors the first version kept as unions go too (scene `DENY`, the regex half of `forbids_ai`, the bot-question and content-ask regexes), and there is no regex fallback when Jev is down. **Jev down, timed out or no key → no intent trigger fires that turn:** the fan gets the normal chat reply, no money line; the under-18 regex still runs. Logged; a failure is never cached.
 
+- Our reading: draft guards (off-platform scan, FM delivery talk, Full AI AI-self floor) keep their regex this round, with a Jev question added in union (Jev can add a block, never remove one). Why: removing them would leave keyless agencies with no leak guard, or silence every draft when Jev is down. Deletion follows after one window of union data.
+- Our reading: an agency with no TypeSafe key gets no intent trigger (no price/bot/content trigger, no scene pick), same as Jev being down.
+
 A question whose single bar cannot keep the negatives out gets a second confirming or veto question in the same call, or a reworded question re-probed on the Welcome chat's own state. Never a regex.
 
 ## Where the call sits
@@ -148,6 +151,7 @@ Round 2 (after the owner's second message):
 10. Bot question and content ask decided by Jev (was parked on regex): confirming/veto question or reworded wording, probed; the regexes go.
 11. Remove the remaining meaning regexes kept as floors or unions (scene `DENY`, `forbids_ai` regex half, any other the inventory finds), each with its probe numbers.
 12. Remove the regex outage fallback: Jev down → no intent trigger; under-18 regex unchanged.
+13. Deferred: delete the draft-guard regexes (off-platform, FM delivery, Full AI AI-self) after one window of union data (ticket 23 + follow-up).
 
 ## What would change this plan
 

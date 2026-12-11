@@ -709,7 +709,7 @@ def test_perf_rows_since_an_id_keeps_order_and_kinds(tmp_path):
     assert perf_rows(w, None) == [] and len(perf_rows(w, ["a", "c"], ("chat.send", "chat.open"))) == 2
 
 
-from slop.lib.journey_checks import one_post, open_settled, send_match, span_match  # noqa: E402
+from slop.lib.journey_checks import lost_ack_once, one_post, open_settled, send_match, span_match  # noqa: E402
 
 SEND_OP, FAN = "chat.send:1:ab", 42
 
@@ -729,6 +729,27 @@ def _post(fan=FAN, account=CREATOR):
 ], ids=["one", "others-ignored", "none", "other-fan", "two"])
 def test_one_post(calls, ok, why):
     got, detail = one_post(calls, fan=FAN, account=CREATOR)
+    assert got is ok and detail.get("why") == why, detail
+
+
+def _lost(dropped=1, nc=400, ok=None, posts=1):
+    return {"dropped": dropped, "unconfirmed_ms": nc, "confirmed_ms": ok,
+            "post": one_post([_post()] * posts, fan=FAN, account=CREATOR)}
+
+
+@pytest.mark.parametrize("run, ok, why", [
+    (_lost(), True, None),
+    (_lost(ok=2500), True, None),
+    (_lost(dropped=0), False, "no drop"),
+    (_lost(nc=None, ok=300), False, "not unconfirmed"),
+    (_lost(ok=300), False, "confirmed first"),
+    (_lost(posts=2), False, "posts"),
+    (_lost(posts=0), False, "no post"),
+    ({"dropped": 1, "unconfirmed_ms": 400}, False, "no run"),
+], ids=["one", "confirmed-after-refresh", "fault-never-ran", "replayed-confirmed", "confirmed-first", "two-posts",
+        "no-post", "no-post-recorded"])
+def test_lost_ack_once(run, ok, why):
+    got, detail = lost_ack_once(run)
     assert got is ok and detail.get("why") == why, detail
 
 

@@ -14,7 +14,6 @@ for key in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy
 os.environ["OF_CALL_STATS_PATH"] = ""
 
 import of_client
-import of_managed_session
 import of_upload
 from of_managed_session import ManagedSession
 from of_session_registry import Registry
@@ -107,7 +106,7 @@ def case_stream_handle_comes_back_clean_and_warm():
         session.post(URL + "/write", data=b"xy")
         assert _SEEN[before:] == [("POST", "/write", b"xy")], _SEEN[before:]
         assert session.get(URL + "/plain").content == _BODY
-        assert [r["connects"] for r in registry.timings] == [1, 0, 0], list(registry.timings)
+        assert [r["connects"] for r in registry.timings] == [1, 1, 0], list(registry.timings)
     finally:
         session.drain()
         registry.shutdown()
@@ -253,18 +252,16 @@ def case_server_cuts_the_stream_mid_body():
         registry.shutdown()
 
 
-def case_streamed_write_on_a_stale_socket_connects_fresh():
+def case_streamed_write_on_a_warm_socket_connects_fresh():
     registry, session = _session()
     try:
-        with patch.object(of_managed_session, "FRESH_WRITE_IDLE_S", 1):
-            session.get(URL + "/warm")
-            time.sleep(1.5)
-            before = _posts()
-            response = session.post(URL + "/w", data=b"x", stream=True)
-            b"".join(response.iter_content())
-            response.close()
+        session.get(URL + "/warm")
+        before = _posts()
+        response = session.post(URL + "/w", data=b"x", stream=True)
+        b"".join(response.iter_content())
+        response.close()
         assert _posts() - before == 1
-        assert registry.timings[-1]["connects"] == 1, "stale socket reused for a streamed write"
+        assert registry.timings[-1]["connects"] == 1, "warm socket reused for a streamed write"
     finally:
         session.drain()
         registry.shutdown()

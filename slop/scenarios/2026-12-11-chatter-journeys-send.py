@@ -15,8 +15,8 @@ from playwright.async_api import async_playwright
 from slop.lib.client import Http
 from slop.lib.journey import (C_REQUIRED, READ_JS, THREAD, arm, context, login_chatter, new_page, perf_rows, report,
                               seed_world, shot, skipped_without_ui, usable_id)
-from slop.lib.journey_checks import (SEND_ROUTE, allowed_keys, flips, median_diff, one_post, open_settled,
-                                     required_missing, send_match, span_match)
+from slop.lib.journey_checks import (SEND_ROUTE, allowed_keys, flips, lost_ack_once, median_diff, one_post,
+                                     open_settled, required_missing, send_match, span_match)
 from slop.seed import ts
 
 UI = True
@@ -80,10 +80,16 @@ C_J15 = ("J15 send with the acknowledgement lost (FakeOF records the POST, cuts 
          "one OF POST through reload + the chat's Refresh; after Refresh at least one sent copy shows")
 C_J15_RED = ("red control J15: a send whose acknowledgement arrives matches its own screen (confirmed) and FAILs the "
              "J15 not-confirmed check on \"confirmed\"")
+C_J15_DUP = ("J15 ack lost by a reused keep-alive connection FakeOF closes right after reading the send POST (no answer "
+             "byte): the fault ran, the bubble shows 'not confirmed' first, exactly one OF POST (libcurl never replays "
+             "the send)")
+C_J15_DUP_RED = ("red control J15 dup: the same send with the acknowledgement arriving (no fault) FAILs the dup check on "
+                 "\"no drop\"")
 C_OVERHEAD = (f"capture on vs off (window.__perfLogNoIngest + __perfObserversOff), {N} samples per arm, arms rotated "
               "on/off/ingest-only, one discarded J5+J8 warm-up per context: every sample present, J5 usable, J8 echo "
               f"and J8 confirmed |median on − median off| ≤ {OVERHEAD_MS} ms")
-REQUIRED = (C_J8, C_J8_RED, C_J9, C_J9_RED, C_J10, C_J10_RED, C_J14, C_J14_RED, C_J15, C_J15_RED, C_OVERHEAD)
+REQUIRED = (C_J8, C_J8_RED, C_J9, C_J9_RED, C_J10, C_J10_RED, C_J14, C_J14_RED, C_J15, C_J15_RED, C_J15_DUP,
+            C_J15_DUP_RED, C_OVERHEAD)
 
 SEND_JS = r"""(() => {
   const now = () => performance.timeOrigin + performance.now();
@@ -778,10 +784,12 @@ async def run(ctx) -> None:
     ctx.check(C_J15_RED, own[0] and not cross[0] and cross[1].get("why") == "confirmed", own=own[1], cross=cross[1],
               error=r15.get("error"))
     d15 = runs["j15-dup"]
-    dpost = d15.get("post") or (False, {"why": "no run"})
-    report(ctx, "j15_dup_known_red", "J15 known red (ticket 24a): ack lost by a closed reused connection → one OF POST",
-            dpost[0], of_posts=dpost[1].get("of_posts"), dropped=d15.get("dropped"),
-            shown_after_refresh=(d15.get("after") or {}).get("shown"), error=d15.get("error"))
+    dup = lost_ack_once(d15)
+    ctx.check(C_J15_DUP, dup[0], **dup[1], shown_after_refresh=(d15.get("after") or {}).get("shown"),
+              error=d15.get("error"))
+    dup_red = lost_ack_once(r15)
+    ctx.check(C_J15_DUP_RED, not dup_red[0] and dup_red[1].get("why") == "no drop", **dup_red[1],
+              error=r15.get("error"))
 
     within = all(v["within"] for v in over.values())
     ctx.metric("capture_overhead", over)

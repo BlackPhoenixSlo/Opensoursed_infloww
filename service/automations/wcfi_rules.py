@@ -247,7 +247,8 @@ def nodes(cfg) -> list[dict[str, Any]]:
                                             "(checked before the extract)", "closing PPV, else stop"],
                                  ["early close", f"he asks for a pic/video from message "
                                                  f"{wcfi_early.window_start(cfg.max_fan_messages, s)} on "
-                                                 "(wcfi_early regex, checked first)",
+                                                 "(wcfi_early regex, checked first; also with no TypeSafe key or "
+                                                 "WCFI_JEV_SIGNALS=0)",
                                   f"tease {s.early_tease_turns} turn(s), then the closing PPV (reason early_ask)"],
                                  ["gathered", "no question line left after the extract", "closing PPV, then graduate"],
                                  ["max replies", f"we replied {s.max_turns}+ times", "closing PPV, then graduate"]],
@@ -299,8 +300,9 @@ def nodes(cfg) -> list[dict[str, Any]]:
                                ["he bought the closing PPV, or no move for "
                                 f"{int(wr.TTL.total_seconds() // 3600)} h", "graduate"],
                                [f"{s.rate_after_exchanges} of his turns after the PPV, no buy", "ask line, once"],
-                               ["he asks for a lower price / discount after the PPV (word match; on a miss one Jev "
-                                "call reads his words against the PPV and its price, see Price objection), no rating, "
+                               ["he asks for a lower price / discount after the PPV (one Jev call reads his words against "
+                                "the PPV and its price, see Price objection; no TypeSafe key, error or "
+                                "WCFI_JEV_SIGNALS=0: off), no rating, "
                                 "no discount yet, before the ask line, no bot question that turn",
                                 "the haggle offer instead of the ask line (it counts as the ask): his $ figure + "
                                 "\"no 😂\" if under the PPV price, else \"lol no 😂\", then the dick-pic-for-% line "
@@ -308,7 +310,8 @@ def nodes(cfg) -> list[dict[str, Any]]:
                                 "pic screening keys; he buys before it lands: not sent; the first line lands: counts as "
                                 "the ask"],
                                ["he asks for more content after the PPV (\"send me more\", \"i want it\", \"show me "
-                                "more\"; the early-close regex, no AI call), same conditions as the haggle offer, no "
+                                "more\"; the early-close regex, no AI call, so also with no TypeSafe key or WCFI_JEV_SIGNALS=0), "
+                                "same conditions as the haggle offer, no "
                                 "haggle that turn (a haggle wins)",
                                 "the content offer instead of the ask line, same lane: \"u want more? 😈\", then the "
                                 "dick-pic-for-% line; counts as the ask"],
@@ -352,7 +355,7 @@ def nodes(cfg) -> list[dict[str, Any]]:
                _table("Personal ask" + ("" if s.personal_ask_on else " (off)"),
                       [["his job or hobby matches", "scene"],
                        ["picked by", f"Jev Choice over these + none, top p ≥ {wpa.SCENE_BAR:.2f}; deny list first; "
-                        "no key, error or WCFI_JEV_SIGNALS=0: the word match"],
+                        "no key, error or WCFI_JEV_SIGNALS=0: the scene regex below"],
                        *([p, w] for _, p, w in wpa.SCENES),
                        ["ask line (default only)", wpa.RATE_ASK], ["offer's last line", wpa.PIC_OFFER],
                        ["package ask's last line", wpa.PACKAGE_ASK], ["rated bot lines' last (default only)",
@@ -369,7 +372,7 @@ def nodes(cfg) -> list[dict[str, Any]]:
                         "exactly 1 discount with the 2nd still open (within that of the discount); one call per turn, "
                         "saved on the fan"],
                        ["counts as a price ask", f"p(wants_lower) ≥ {ws.THRESHOLDS[ws.PRICE_BAR]:.2f} and no bot "
-                        "question that turn; no key, error, timeout or the switch off: word match"]],
+                        "question that turn; no TypeSafe key, error, timeout or the switch off: off, no price ask"]],
                       "service/automations/wcfi_signals.py:QUESTIONS", doc="NEW-193"),
                _text("React first" + ("" if s.react_first_on else " (off)") + ": his text turn before an ask, offer, "
                      "re-ask or bot line gets one AI line first (own bubble), then the line as written; capped, "
@@ -425,8 +428,8 @@ def nodes(cfg) -> list[dict[str, Any]]:
                                "this subscription", f"{s.bot_opener_pct}% of fans "
                                "(seeded by fan id): the lines below; the rest: the normal reply"],
                               ["any turn where he asks if he's talking to a bot / AI / real person / automation "
-                               "(word match, no model "
-                               "call), the lines not sent to him yet, welcome lane still open",
+                               "(the bot-question regex, no model call, so also with no TypeSafe key or "
+                               "WCFI_JEV_SIGNALS=0), the lines not sent to him yet, welcome lane still open",
                                "the lines below, whatever the %; saved with trigger \"asked\""],
                               ["the persona or guardrail says never reveal being AI / automated, or no Qwen/Jev key",
                                "normal reply for all (blocked fans logged)"],
@@ -434,7 +437,8 @@ def nodes(cfg) -> list[dict[str, Any]]:
                                "below once (none set: normal reply); saved with trigger \"asked_rated\", lane open "
                                f"{int(wr.TTL.total_seconds() // 3600)} h from his ask"],
                               ["he has a rating and exactly 1 discount PPV, the 2nd one still open, and asks for "
-                               "another discount / a cheaper price (word match; on a miss the Price objection Jev call in Rate his pic; a bot question that "
+                               "another discount / a cheaper price (the Price objection Jev call in Rate his pic; no TypeSafe key, "
+                               "error or WCFI_JEV_SIGNALS=0: off; a bot question that "
                                "turn takes the rated-fan lines), Qwen/Jev keys set, even if the persona forbids AI",
                                "the package ask lines below once ({pct} = the 2nd discount PPV's real %), same lane "
                                "as the rated-fan lines; its package rating sends that PPV (max 2 ever); a photo "

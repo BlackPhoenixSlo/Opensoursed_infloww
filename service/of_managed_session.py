@@ -19,7 +19,6 @@ from of_session_registry import Registry, Slot, Life
 
 log = logging.getLogger("of-relay.of_managed_session")
 _SIGNATURE = inspect.signature(Session._request_once)
-FRESH_WRITE_IDLE_S = 25
 _TIMING_SEQ = itertools.count(1)
 _TIMING_INFO = (
     ("connect_s", CurlInfo.CONNECT_TIME),
@@ -436,9 +435,10 @@ class ManagedSession(Session):
                 self.base_url or "", values["url"]
             )
             idle_s = None if s.transfer_end is None else time.monotonic() - s.transfer_end
-            # libcurl silently replays a request whose reused socket the server already closed; writes never reuse a socket idle >FRESH_WRITE_IDLE_S.
+            # libcurl silently replays a request when a reused socket closes before any response byte; a write must never be sent twice (fan double send), so it always opens its own socket and never follows a 307/308 (that repost could ride a reused one). c.reset() on release clears this.
             if values["method"].upper() not in ("GET", "HEAD"):
-                c.setopt(CurlOpt.MAXAGE_CONN, FRESH_WRITE_IDLE_S)
+                c.setopt(CurlOpt.FRESH_CONNECT, 1)
+                values["allow_redirects"] = False
             if values.get("stream"):
                 from of_session_stream import stream_once
 

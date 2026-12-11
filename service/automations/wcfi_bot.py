@@ -65,28 +65,6 @@ _ASK_BOT = re.compile(
     rf"|\bis\s+it\s+(?:an?\s+)?{_ENT}\s+or\s+(?:you|u)\b"
     r"|^\s*(?:an?\s+)?(?:(?:ro|chat ?)?bots?|ai|a\.i\.?|chat ?gpt|automated)\s*\?+\s*$", re.I | re.M)
 _AMOUNT = r"(?:\$\s?\d+(?:[.,]\d+)?|\d+(?:[.,]\d+)?\s*(?:%|\$|bucks?\b|dollars?\b|usd\b))"
-_FOR = rf"\bfor\s+(?:like\s+|only\s+|just\s+)?{_AMOUNT}(?!\s*off)"
-_DISC = r"(?:another|more|bigger|better|extra|second|2nd|other|new|any)\s+(?:\w+\s+)?discounts?\b"
-_ASK_DISCOUNT = re.compile(
-    rf"\b(?:can|could|would|will|wanna|want|lemme|let\s+me|gimme|give|send|sell|do)\b[^.?!\n]{{0,40}}{_FOR}"
-    rf"|(?P<bare>{_FOR}\s*\?)"
-    rf"|\b(?:how|what)\s+about\s+{_AMOUNT}"
-    rf"|^\s*{_AMOUNT}\s*\?+\s*$"
-    r"|\b(?:can|could|will|would)\s+(?:i|u|you|we)\b[^.?!\n]{0,30}\d+\s*%\s*off"
-    r"|\b(?:any|anything|something|go|make\s+(?:it|that|this|them)|do\s+(?:it|that|this))\s+cheaper\b(?!\s+to\s+[a-z])"
-    r"|\b(?:can|could|would|will)\b[^.?!\n]{0,30}\bcheaper\b(?!\s+to\s+[a-z])|\bcheaper\s*\?"
-    r"|\b(?:lower(?:ing)?|drop|cut|reduce)\s+(?:the\s+|ur\s+|your\s+|that\s+|this\s+|its\s+|it'?s\s+)?"
-    r"(?:price|cost)s?\b"
-    r"|\b(?:can|could|would|will)\b[^.?!\n]{0,30}\b(?:lower|drop|reduce)\s+(?:it|that|this)\b"
-    r"|\b(?:go|come|get)\s+(?:any\s+|even\s+|a\s+(?:bit|little)\s+|a\s+lil\s+)?lower\b|\bany\s+lower\b|\blower\s*\?"
-    rf"|\b(?:can|could|would|will|wanna|want|need|gimme|give|get|how\s+about|what\s+about|is\s+there)\b"
-    rf"[^.?!\n]{{0,30}}\b(?:{_DISC}|(?:a|one)\s+(?:\w+\s+)?discount)"
-    rf"|^\s*{_DISC}|\b{_DISC}\s*(?:pls|plz|please|\?)"
-    r"|\bdiscounts?(?:\s+again)?\s*(?:pls|plz|please|\?)|^\s*(?:a\s+)?discounts?\s*[!.]*\s*$", re.I | re.M)
-_THANKS = re.compile(r"\b(?:thanks?|thank you|thx|ty)\b", re.I)
-_NEG_BEFORE = re.compile(r"(?:\b(?:don'?t|doesn'?t|do not|didn'?t|did not|not|never|no need(?:\s+(?:for|to))?)\s+"
-                         r"(?:\w+\s+)?|\bno\s+)$", re.I)
-_STATED = re.compile(r"\b(?:said|says|was|were|paid|got|bought|cost|costs|charged)\b", re.I)
 
 
 def his_turn(c) -> list[tuple[str, str]]:
@@ -109,28 +87,6 @@ def asks_if_bot(messages) -> bool:
 
 def _turn_text(messages) -> str:
     return "\n".join(turn_texts(messages)).replace("\u2019", "'")
-
-
-def _clause_start(text: str, at: int) -> int:
-    return max(text.rfind(ch, 0, at) for ch in ".!?\n;,") + 1
-
-
-def _guarded(text: str, start: int, m: re.Match) -> bool:
-    return bool(_THANKS.search(text, start, m.end()) or _NEG_BEFORE.search(text[start:m.start()]))
-
-
-def _discount_ask(messages) -> re.Match | None:
-    text = _turn_text(messages)
-    for m in _ASK_DISCOUNT.finditer(text):
-        start = _clause_start(text, m.start())
-        if _guarded(text, start, m) or m.group("bare") and _STATED.search(text, start, m.start()):
-            continue
-        return m
-    return None
-
-
-def asks_discount(messages) -> bool:
-    return _discount_ask(messages) is not None
 
 
 def discount_amount(messages) -> str | None:

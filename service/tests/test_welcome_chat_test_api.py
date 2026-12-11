@@ -11,6 +11,7 @@ import html  # noqa: E402
 import io  # noqa: E402
 import json  # noqa: E402
 import time  # noqa: E402
+from contextlib import nullcontext  # noqa: E402
 from datetime import datetime, timedelta
 from random import Random  # noqa: E402
 from types import SimpleNamespace  # noqa: E402
@@ -29,8 +30,9 @@ import welcome_chat_test_api as api  # noqa: E402
 from automations import _info_jev as ij  # noqa: E402
 from automations import _jev as jev_lib, _persona  # noqa: E402
 from automations import cat_stickers  # noqa: E402
-from automations import pic_rating, wcfi_bot, wcfi_rate, wcfi_settings, wcfi_style  # noqa: E402
+from automations import pic_rating, wcfi_bot, wcfi_rate, wcfi_settings, wcfi_signals, wcfi_style  # noqa: E402
 from automations._bubbles import _strip_html  # noqa: E402
+from _wcfi_price_jev import price_jev  # noqa: E402
 from automations import welcome_chatter_for_info as wc  # noqa: E402
 from db.engine import get_session  # noqa: E402
 from db.models import AccountAiConfig, AutomationRule, AutomationRun  # noqa: E402
@@ -88,7 +90,7 @@ def _rule(steps: dict | None, enabled: bool = False) -> None:
     _db(go)
 
 
-def _post(body: dict, llm: FakeLLM | None = None, client=OWNER_A):
+def _post(body: dict, llm: FakeLLM | None = None, client=OWNER_A, jev=price_jev):
     if isinstance(body.get("tuning"), dict):
         body = {**body, "tuning": {"react_first_on": False, **body["tuning"]}}
     llm = llm or FakeLLM()
@@ -99,7 +101,8 @@ def _post(body: dict, llm: FakeLLM | None = None, client=OWNER_A):
     llm_client.chat, ax._make_client = llm, no_client
     before = _db(_snapshot)
     try:
-        r = client.post(TURN, json=body)
+        with nullcontext() if jev is None else patch.object(wcfi_signals, "_ask", jev):
+            r = client.post(TURN, json=body)
     finally:
         llm_client.chat, ax._make_client = real_chat, real_make
     assert _db(_snapshot) == before, "the test chat wrote a fan/skip/message/lease/job row"

@@ -22,8 +22,8 @@ from test_wcfi_minor_union import MINOR, MISSED, Jev  # noqa: E402
 import test_welcome_chat_test_api as tc  # noqa: E402
 
 
-async def _tick(aid: str) -> dict:
-    return await _rate_tick(aid, tuning={"bot_opener_pct": 0})
+async def _tick(aid: str, **extra) -> dict:
+    return await _rate_tick(aid, tuning={"bot_opener_pct": 0}, **extra)
 
 
 async def _stop(aid: str, fid: int, logs: _Logs) -> tuple:
@@ -61,7 +61,7 @@ async def _rating_path_stop() -> tuple:
         n = len(fake.sent)
         await _say(aid, fid, "im 16 lol")
         with patch.object(wcfi_signals, "_ask", Jev(minor=.01)):
-            await _rate_tick(aid)
+            await _rate_tick(aid, jev=None)
         assert fake.sent[n:] == [], fake.sent[n:]
         return await _stop(aid, fid, logs)
     _REF.append((await _logged(go))[0])
@@ -81,7 +81,7 @@ async def _gather(aid: str, fid: int, line: str, jev: Jev, saved: dict | None = 
         fake = _use_fake()
         Fakes().install()
         with patch.object(wcfi_signals, "_ask", jev):
-            res = await _tick(aid)
+            res = await _tick(aid, jev=None)
         return fake, res
     (fake, res), logs = await _logged(go)
     return fake, res, logs
@@ -102,7 +102,7 @@ async def case_regex_hit_on_a_plain_gather_turn_stops_like_the_rating_path():
     _quiet(logs, "im 16", "hey gorgeous")
     await _say(aid, fid, "u there?")
     with patch.object(wcfi_signals, "_ask", Jev(minor=.01)):
-        await _tick(aid)
+        await _tick(aid, jev=None)
     assert fake.sent == [], fake.sent
 
 
@@ -141,7 +141,7 @@ async def case_age_said_during_the_hold_past_the_replan_cap_stops_the_send():
         fake = _use_fake()
         Fakes().install()
         with patch.object(wcfi_signals, "_ask", Jev(minor=.01)), patch.object(wc, "hold_with_typing", hold):
-            res = await _rate_tick(aid, tuning={"bot_opener_pct": 0}, only_fan_ids=[fid], replans=3)
+            res = await _rate_tick(aid, tuning={"bot_opener_pct": 0}, only_fan_ids=[fid], replans=3, jev=None)
         return fake, res
     said: list[int] = []
     (fake, res), logs = await _logged(go)
@@ -177,12 +177,12 @@ def case_test_chat_stops_a_plain_gather_turn_like_the_rating_path():
     rows = (("regex", "im 16 lol", Jev(minor=.01)), ("jev", MISSED[0], Jev(minor=.95)))
     for why, line, jev in rows:
         with tc._Rate(), patch.object(wcfi_signals, "_ask", jev):
-            r, llm = tc._post(tc._body([*msgs, ("in", line)]))
+            r, llm = tc._post(tc._body([*msgs, ("in", line)]), jev=None)
         got = r.json()
         assert r.status_code == 200 and got["done"] is True and got["reason"] == "flagged", (why, got)
         assert got["parts"] == [] and llm.calls == [], (why, got)
     with tc._Rate(), patch.object(wcfi_signals, "_ask", Jev(minor=.01)):
-        r, _ = tc._post(tc._body([*msgs, ("in", "haha whats up")]))
+        r, _ = tc._post(tc._body([*msgs, ("in", "haha whats up")]), jev=None)
     assert r.json()["done"] is False and r.json()["parts"], r.text
 
 

@@ -1302,6 +1302,8 @@ def _snapshot_of(c: _Candidate, f: Fan | None, *, now: datetime, handoff: bool,
         fan_msg_n=c.fan_msg_n, max_fan_messages=max_fan_messages, closing_due=closing_due, rate=rate,
         graduation_listed=graduation_listed, opener_pending=wcfi_bot.replay_due(f),
         rated_bot=wcfi_bot.rated_lane(f, c, settings, allowed=bot_allowed, keys=rate_keys, now=now),
+        minor=f is not None and not pic_rating.flagged(f)
+        and pic_rating.under_18("\n".join(wcfi_bot.turn_texts(wcfi_bot.his_turn(c)))),
         early=early, early_n=early_n, bot_quiet=bot_quiet)
 
 
