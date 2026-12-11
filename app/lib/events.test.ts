@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { RETRY_MAX_MS, RETRY_MIN_MS } from "./eventBusReducer";
+import { RETRY_MAX_MS, RETRY_MIN_MS, STALE_MS } from "./eventBusReducer";
 
 class FakeEventSource {
   static OPEN = 1;
@@ -92,6 +92,63 @@ describe("eventBus give-up (the shell hands `follow` the socket's readyState as 
     expect(errs).toEqual([{}]);
     expect(bus.isPaused()).toBe(true);
     vi.advanceTimersByTime(2 * RETRY_MAX_MS);
+    expect(FakeEventSource.all).toHaveLength(1);
+  });
+});
+
+describe("eventBus dead stream (open socket, no frames)", () => {
+  it("no frame for STALE_MS: closes the silent socket and reopens with last_event_id; pings every 20 s never do", async () => {
+    const bus = await connected();
+    const es = FakeEventSource.all[0];
+    es.onopen?.();
+    es.emit("toasts", "e1.41");
+    for (let i = 0; i < 30; i++) { vi.advanceTimersByTime(20_000); es.emit("ping", "", "{}"); }
+    expect(FakeEventSource.all).toHaveLength(1);
+    vi.advanceTimersByTime(STALE_MS + 5_000);
+    expect(es.readyState).toBe(FakeEventSource.CLOSED);
+    expect(live().map((e) => e.url)).toEqual(["/events?scope=all&lease=1&last_event_id=e1.41"]);
+    expect(bus.isConnected()).toBe(false);
+    live()[0].emit("toasts", "e1.42");
+    expect(bus.isConnected()).toBe(true);
+  });
+
+  it("a socket stuck CONNECTING with no frames is reopened too", async () => {
+    await connected();
+    const es = FakeEventSource.all[0];
+    es.emit("toasts", "e1.41");
+    es.readyState = 0;
+    vi.advanceTimersByTime(STALE_MS + 5_000);
+    expect(es.readyState).toBe(FakeEventSource.CLOSED);
+    expect(live().map((e) => e.url)).toEqual(["/events?scope=all&lease=1&last_event_id=e1.41"]);
+  });
+
+  it("pause + resume from the down callback: one replacement socket, not two", async () => {
+    const bus = await connected();
+    FakeEventSource.all[0].onopen?.();
+    FakeEventSource.all[0].emit("toasts", "e1.41");
+    bus.onStateChange((up) => { if (!up) { bus.pause(); bus.resume(); } });
+    vi.advanceTimersByTime(STALE_MS + 5_000);
+    expect(FakeEventSource.all).toHaveLength(2);
+    expect(live().map((e) => e.url)).toEqual(["/events?scope=all&lease=1&last_event_id=e1.41"]);
+  });
+
+  it("setScope from the down callback: no socket on the new scope with the old cursor; the restart opens it fresh", async () => {
+    const bus = await connected();
+    FakeEventSource.all[0].onopen?.();
+    FakeEventSource.all[0].emit("toasts", "e1.41");
+    let switched = false;
+    bus.onStateChange((up) => { if (!up && !switched) { switched = true; bus.setScope("model:7"); } });
+    vi.advanceTimersByTime(STALE_MS + 5_000);
+    expect(FakeEventSource.all.map((e) => e.url)).not.toContain("/events?scope=model%3A7&lease=1&last_event_id=e1.41");
+    vi.advanceTimersByTime(50);
+    expect(live().map((e) => e.url)).toEqual(["/events?scope=model%3A7&lease=1"]);
+  });
+
+  it("paused: no reopen however long the silence", async () => {
+    const bus = await connected();
+    FakeEventSource.all[0].emit("toasts", "e1.41");
+    bus.pause();
+    vi.advanceTimersByTime(10 * STALE_MS);
     expect(FakeEventSource.all).toHaveLength(1);
   });
 });

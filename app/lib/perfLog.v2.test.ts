@@ -435,3 +435,41 @@ it("capture.stats drops count only events nothing sends", async () => {
   await run(60_000);
   expect(p.v2().filter((e) => e.kind === "capture.stats").at(-1)?.meta?.drops).toBe(1);
 });
+
+it("chat.send carrying the send split never takes the legacy shape", async () => {
+  server = "old";
+  const p = await boot();
+  await signIn(p);
+  p.perfLog(p.perfOpId("chat.send"), "chat.send", "done", { accountId: "301", totalMs: 400 });
+  p.perfLog(p.perfOpId("chat.send"), "chat.send", "done", { accountId: "301", totalMs: 400, holdMs: 3 });
+  await run(10_000);
+  const legacy = p.sent().filter((s) => !isV2(s)).flatMap((s) => s.body.events);
+  expect(legacy.filter((e) => e.kind === "chat.send").map((e) => e.meta?.holdMs)).toEqual([undefined]);
+});
+
+it("legacy drops are exactly the fields an old server would reject or lose", async () => {
+  const p = await boot();
+  expect(p.LEGACY_DROPS).toEqual({
+    tab: ["reloadCause", "ua"], "chat.list": ["status"], "chat.messages": [],
+    "chat.open": ["warm", "warmedBy", "inputDelayMs"],
+    "chat.send": [
+      "confirmed", "rid", "holdMs", "queueMs", "preIdbMs", "netMs", "postIdbMs", "reconcileMs", "path", "inputDelayMs",
+      "heapUsedMb", "heapLimitMb",
+    ],
+    "interaction.slow": [], "vault.open": ["rid"], "vault.lists": [], "vault.media": [],
+    "wall.media": [], "wait.inbox.grey": [],
+  });
+});
+
+it("chat.list status and chat.open inputDelayMs never take the legacy shape", async () => {
+  server = "old";
+  const p = await boot();
+  await signIn(p);
+  p.perfLog(p.perfOpId("chat.list"), "chat.list", "error", { accountId: "301", status: 502 });
+  p.perfLog(p.perfOpId("chat.open"), "chat.open", "done", { accountId: "301", inputDelayMs: 14 });
+  p.perfLog(p.perfOpId("chat.open"), "chat.open", "done", { accountId: "301" });
+  await run(10_000);
+  const legacy = p.sent().filter((s) => !isV2(s)).flatMap((s) => s.body.events);
+  const rows = legacy.filter((e) => e.kind === "chat.list" || e.kind === "chat.open");
+  expect(rows.map((e) => [e.kind, e.meta?.status, e.meta?.inputDelayMs])).toEqual([["chat.open", undefined, undefined]]);
+});

@@ -102,6 +102,7 @@ export function useTranslations(
   hint: string | null,
   fanId: FanId | null,
   target: string,
+  manual = false,
 ): Map<string, BubbleTranslation | null> {
   const scope = scopeFor(scopeKey(accountId, hint, fanId, target));
   const { cache, failedAt, inFlight } = scope;
@@ -132,7 +133,7 @@ export function useTranslations(
       try {
         const response = await relay.post<{ results: Array<BubbleTranslation | null> }>(
           "/admin/translate",
-          hint ? { texts: chunk, target, hint } : { texts: chunk, target },
+          { texts: chunk, target, ...(hint ? { hint } : {}), ...(manual ? { manual } : {}) },
           { accountId },
         );
         results = response?.results ?? [];
@@ -150,7 +151,7 @@ export function useTranslations(
       trimUnshown(scope);
       scope.notify();
     })();
-  }, [texts, enabled, accountId, hint, cache, failedAt, inFlight, scope, target, version]);
+  }, [texts, enabled, accountId, hint, cache, failedAt, inFlight, scope, target, version, manual]);
 
   return cache;
 }

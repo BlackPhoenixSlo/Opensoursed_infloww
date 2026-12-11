@@ -48,7 +48,8 @@ SPANS = ("vault.open", "scripts.open", "scripts.step")
 KINDS = ("chat.open", "chat.send", *SPANS)
 RETRY = re.compile("retry")
 CARDS = 'ul[aria-label="Script cards"] button'
-ERR = '[data-mp-pane="thread"] .text-err'
+ERR = '[data-mp-pane="thread"] [data-thread-error]'
+ERR_429 = '[data-mp-pane="thread"] [data-thread-error="rate-limited"]'
 LOADING = ('[role="status"][aria-label="Loading messages"], [role="status"][aria-label="Loading chat"], '
            '[data-mp-pane="thread"] button[aria-label="Refresh"] .animate-spin')
 NO_INGEST_JS = "window.__perfLogNoIngest = true;"
@@ -72,7 +73,9 @@ C_J10_RED = (f"red control J10: saved replies kept out of the screen bundle and 
              f"push the list past {SCRIPTS_MS} ms")
 C_J14 = (f"J14 OF 429 burst on the clicked fan's thread only (lifted on its first 429, before the relay's retry): "
          f"within {J14_WINDOW_S} s the thread or a named error shows, no spinner left; a 429 was served on that "
-         "thread; the click's chat.open row ended")
+         f"thread; the click's chat.open row ended; and with OF answering 429 for the whole {J14_WINDOW_S} s the "
+         f"thread or a named error shows within {J14_WINDOW_S} s and is still on screen at {J14_WINDOW_S} s (never "
+         f"blank, no spinner), with a 429 served on that thread")
 C_J14_RED = (f"red control J14: OF holding the clicked fan's thread {J14_RED_HOLD_S} s (click landed, the held read "
              f"recorded) leaves a spinner at {J14_WINDOW_S} s and the J14 check fails on it")
 C_J15 = ("J15 send with the acknowledgement lost (FakeOF records the POST, cuts the answer mid-body): bubble shows 'not "
@@ -495,6 +498,8 @@ async def _drained(fake, key: tuple[str, str], n0: int) -> None:
 
 async def _j14(ctx, pw, http: Http, aid: str, fan: int, label: str) -> dict:
     fake, red, key = ctx.of_wire, label == "red", _thread(aid, fan)
+    err = ERR if red else ERR_429
+    held = label == "sustained"
 
     async def body(browser, out):
         bctx, page = await new_page(ctx, browser, http, SEND_JS)
@@ -513,7 +518,7 @@ async def _j14(ctx, pw, http: Http, aid: str, fan: int, label: str) -> dict:
         lift = asyncio.create_task(_lift_on_429(fake, key, n0, t0, out)) if label == "burst" else None
         try:
             await _arm(page, "thread", {"sel": f'[data-msg-id="{usable_id(fan)}"]', "needInput": True})
-            await _arm(page, "err", {"sel": ERR, "needInput": True})
+            await _arm(page, "err", {"sel": err, "needInput": True})
             await row.click(timeout=10_000)
             out["clicked"] = True
             try:
@@ -521,6 +526,9 @@ async def _j14(ctx, pw, http: Http, aid: str, fan: int, label: str) -> dict:
                                              timeout=J14_WINDOW_S * 1000)
             except Exception:  # noqa: BLE001 — nothing settled: the screen sample shows the spinner
                 pass
+            if held:
+                await asyncio.sleep(max(0.5, J14_WINDOW_S - (time.monotonic() - t0)))
+                out["screen"] = await page.evaluate(SCREEN_JS, [LOADING, err, usable_id(fan)])
         finally:
             if lift:
                 lift.cancel()
@@ -528,8 +536,9 @@ async def _j14(ctx, pw, http: Http, aid: str, fan: int, label: str) -> dict:
                 fake.hold.pop(key, None)
                 fake.status.pop(key, None)
                 n_lift = len(fake.calls)
-        await asyncio.sleep(max(0.5, J14_WINDOW_S - (time.monotonic() - t0)) if red else 0.5)
-        out["screen"] = await page.evaluate(SCREEN_JS, [LOADING, ERR, usable_id(fan)])
+        if not held:
+            await asyncio.sleep(max(0.5, J14_WINDOW_S - (time.monotonic() - t0)) if red else 0.5)
+            out["screen"] = await page.evaluate(SCREEN_JS, [LOADING, err, usable_id(fan)])
         times = [t for t in (await _timed(page, "thread"))[1:] + (await _timed(page, "err"))[1:] if t is not None]
         out["settle_ms"] = min(times, default=None)
         out["thread_ms"] = (await _timed(page, "thread"))[1]
@@ -542,7 +551,7 @@ async def _j14(ctx, pw, http: Http, aid: str, fan: int, label: str) -> dict:
         await bctx.close()
         if red:
             await asyncio.sleep(max(0.0, J14_RED_HOLD_S - (time.monotonic() - t0)) + 1)
-        elif label == "sustained":
+        elif held:
             await _drained(fake, key, n_lift)
         reads = _reads(fake, key, n0)
         out["thread_reads"] = [c["status"] for c in reads]
@@ -740,11 +749,16 @@ async def run(ctx) -> None:
         ok, d = open_settled(rows, click_ops=r["click_ops"], chatter_id=cid, account_id=aid, screen=r["screen"])
         return ok, {**d, "settle_ms": r.get("settle_ms"), "thread_reads": r.get("thread_reads")}
 
-    b14, r14 = runs["j14-base"], runs["j14-red"]
+    b14, r14, s14 = runs["j14-base"], runs["j14-red"], runs["j14-sustained"]
     j14, j14r = settled(b14), settled(r14)
     burst = 429 in (b14.get("thread_reads") or [])
-    ctx.check(C_J14, j14[0] and burst, **j14[1], burst_429=burst, lifted_ms=b14.get("lifted_ms"),
-              error=b14.get("error"))
+    sc = s14.get("screen") or {}
+    sustained = ((s14.get("settle_ms") or 1e9) <= J14_WINDOW_S * 1000 and sc.get("spinner") is False
+                 and bool(sc.get("thread") or sc.get("named_error")) and 429 in (s14.get("thread_reads") or []))
+    ctx.check(C_J14, j14[0] and burst and sustained, **j14[1], burst_429=burst, lifted_ms=b14.get("lifted_ms"),
+              error=b14.get("error"), sustained={"ok": sustained, "thread_ms": s14.get("thread_ms"),
+                                                 "err_ms": s14.get("err_ms"), "screen": sc,
+                                                 "thread_reads": s14.get("thread_reads"), "error": s14.get("error")})
     red_spin = (r14.get("screen") or {}).get("spinner") is True
     ctx.check(C_J14_RED, r14.get("clicked") is True and (r14.get("held_reads") or 0) >= 1 and red_spin
               and not j14r[0] and j14r[1].get("why") == "spinner", **j14r[1], clicked=r14.get("clicked") is True,
@@ -752,13 +766,9 @@ async def run(ctx) -> None:
     st = b14.get("thread_ms")
     report(ctx, "j14", "J14 thread back after a 429 burst ≤ 1200 ms", st is not None and st <= J14_MS, thread_ms=st,
             lifted_ms=b14.get("lifted_ms"))
-    s14 = runs["j14-sustained"]
-    sc = s14.get("screen") or {}
-    report(ctx, "j14_sustained_known_red",
-            f"J14 known red (ticket 24c): OF 429 for the whole {J14_WINDOW_S} s → cached thread or named error, no "
-            f"spinner, within {J14_WINDOW_S} s",
-            (s14.get("settle_ms") or 1e9) <= J14_WINDOW_S * 1000 and not sc.get("spinner"), thread_ms=s14.get("thread_ms"),
-            err_ms=s14.get("err_ms"), screen=sc, thread_reads=s14.get("thread_reads"), error=s14.get("error"))
+    ss = s14.get("settle_ms")
+    report(ctx, "j14_sustained", "J14 sustained 429: thread or named error first paint ≤ 1200 ms",
+            ss is not None and ss <= J14_MS, settle_ms=ss, thread_ms=s14.get("thread_ms"), err_ms=s14.get("err_ms"))
 
     b15, r15 = runs["j15-base"], runs["j15-red"]
     after = b15.get("after") or {}

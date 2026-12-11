@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { setRelayOffset } from "./ageClock";
-import { ALERT_FRESH_MS, alertFresh } from "./alertFresh";
+import { ALERT_FRESH_MS, SALE_SOUND_FRESH_MS, alertFresh, saleSoundFresh } from "./alertFresh";
 
 const NOW = Date.parse("2026-12-09T12:00:00.000Z");
 
@@ -24,6 +24,24 @@ describe("alertFresh", () => {
     ["stale ms", NOW - ALERT_FRESH_MS - 1, false],
   ])("%s", (_n, at, want) => {
     expect(alertFresh(at, NOW)).toBe(want);
+  });
+});
+
+describe("saleSoundFresh", () => {
+  it.each([
+    ["1 min old", "2026-12-09T11:59:00.000Z", true],
+    ["slow poll + minute cut (360 s)", "2026-12-09T11:54:00.000Z", true],
+    ["7 min old", "2026-12-09T11:53:00.000Z", true],
+    ["8 min old", "2026-12-09T11:52:00.000Z", false],
+    ["garbage", "not a date", false],
+    ["exactly the window", NOW - SALE_SOUND_FRESH_MS, true],
+    ["window + 1 ms", NOW - SALE_SOUND_FRESH_MS - 1, false],
+  ])("%s", (_n, at, want) => {
+    expect(saleSoundFresh(at, NOW)).toBe(want);
+  });
+
+  it("DM freshness stays at 5 min", () => {
+    expect(alertFresh("2026-12-09T11:54:00.000Z", NOW)).toBe(false);
   });
 });
 

@@ -3317,12 +3317,15 @@ async def get_messages(
     aid = _current_aid()
     with _of_read_timing("messages", aid, chat_id):
         coalesce_key = ("get_messages", aid, chat_id, before_id, limit, order, peek)
+        interactive_head = before_id is None and _current_priority() == "user"
         async def _fetch():
-            return await asyncio.to_thread(
-                _proxy, lambda: _get_client().get_messages(
-                    chat_id, limit=limit, order=order, before_id=before_id, peek=peek,
-                ),
-            )
+            with (of_pacing.read_budget(of_pacing.LIST_READ_BUDGET_S, once=True) if interactive_head
+                  else contextlib.nullcontext()):
+                return await asyncio.to_thread(
+                    _proxy, lambda: _get_client().get_messages(
+                        chat_id, limit=limit, order=order, before_id=before_id, peek=peek,
+                    ),
+                )
 
         held = False
         if before_id is None:

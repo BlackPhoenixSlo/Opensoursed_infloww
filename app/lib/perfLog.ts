@@ -302,9 +302,14 @@ const PENDING_MAX = 5000;
 const KEEPALIVE_CHUNK_BYTES = 60_000;
 const STATS_EVERY_MS = 60_000;
 const APP_VERSION = /^[0-9a-z]{8}$/;
-const LEGACY_DROPS: Record<string, readonly string[]> = {
-  tab: ["reloadCause", "ua"], "chat.list": [], "chat.messages": [], "chat.open": ["warm", "warmedBy"],
-  "chat.send": ["confirmed", "rid"], "interaction.slow": [], "vault.open": ["rid"], "vault.lists": [], "vault.media": [],
+export const LEGACY_DROPS: Record<string, readonly string[]> = {
+  tab: ["reloadCause", "ua"], "chat.list": ["status"], "chat.messages": [],
+  "chat.open": ["warm", "warmedBy", "inputDelayMs"],
+  "chat.send": [
+    "confirmed", "rid", "holdMs", "queueMs", "preIdbMs", "netMs", "postIdbMs", "reconcileMs", "path", "inputDelayMs",
+    "heapUsedMb", "heapLimitMb",
+  ],
+  "interaction.slow": [], "vault.open": ["rid"], "vault.lists": [], "vault.media": [],
   "wall.media": [], "wait.inbox.grey": [],
 };
 const V2_OP_ID = /^([a-z][a-z0-9_.]{0,63}):\d{1,12}:[a-z0-9]{0,4}$/;

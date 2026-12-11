@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  APPLY_WINDOW_MS, CLOSED, HOT_EVENTS_PER_S, OPEN, RATE_SPAN_MS, RESTART_MS, RETRY_MIN_MS, STALE_MS,
+  APPLY_WINDOW_MS, CLOSED, GRACE_MS, HOT_EVENTS_PER_S, OPEN, RATE_SPAN_MS, RESTART_MS, RETRY_MIN_MS, STALE_MS, TICK_MS,
   decide, eventsUrl, follow, initialBusState,
   type BusEffect, type BusInput, type BusState, type Decision, type EventEnvelope, type FollowUp, type Queued, type Scope,
 } from "./eventBusReducer";
@@ -215,16 +215,182 @@ describe("staleness", () => {
   it.each<[string, number, number | null, boolean, BusEffect[]]>([
     ["OPEN, frame 1 ms ago", T + 1, OPEN, true, []],
     ["OPEN, frame just inside STALE_MS", T + STALE_MS - 1, OPEN, true, []],
-    ["OPEN, frame exactly STALE_MS ago", T + STALE_MS, OPEN, false, [DOWN]],
-    ["OPEN, frame long ago", T + 10 * STALE_MS, OPEN, false, [DOWN]],
     ["fresh frame but socket CONNECTING", T + 1, CONNECTING, false, [DOWN]],
     ["fresh frame but no socket", T + 1, null, false, [DOWN]],
-  ])("StaleTick, %s: connected=%s, and it never reopens", (_n, now, ready, connected, want) => {
+    ["no frame for STALE_MS but no socket", T + STALE_MS, null, false, [DOWN]],
+  ])("StaleTick, %s: connected=%s, no reopen", (_n, now, ready, connected, want) => {
     const s = live();
     expect(s.reported).toBe(true);
     const d = step(s, { type: "StaleTick", now, ready });
     expect(d.effects).toEqual(want);
     expect(d.state.reported).toBe(connected);
+  });
+
+  const reopens = (fx: BusEffect[]) => fx.filter((e) => e.type === "Close" || e.type === "Open");
+  const tick = (now: number, ready: number | null = OPEN): BusInput => ({ type: "StaleTick", now, ready });
+  const opened_ = (now: number): BusInput => ({ type: "Opened", now, ready: OPEN });
+  function run(from: BusState, inputs: BusInput[]): { s: BusState; reopenedAt: number[]; fx: BusEffect[] } {
+    let s = from;
+    const reopenedAt: number[] = [];
+    const fx: BusEffect[] = [];
+    for (const ev of inputs) {
+      const d = step(s, ev);
+      if (opens(d.effects).length && ev.type === "StaleTick") reopenedAt.push(ev.now - T);
+      fx.push(...d.effects);
+      s = d.state;
+    }
+    return { s, reopenedAt, fx };
+  }
+  const ticks = (from: number, to: number, every = TICK_MS, ready: number | null = OPEN) =>
+    Array.from({ length: Math.floor((to - from) / every) + 1 }, (_, i) => tick(T + from + i * every, ready));
+  const merged = (...lists: BusInput[][]) =>
+    lists.flat().sort((a, b) => ("now" in a ? a.now : 0) - ("now" in b ? b.now : 0));
+
+  it.each<[string, number, number]>([
+    ["frame exactly STALE_MS ago, OPEN", T + STALE_MS, OPEN],
+    ["frame long ago, OPEN", T + 10 * STALE_MS, OPEN],
+    ["frame STALE_MS ago, CONNECTING", T + STALE_MS, CONNECTING],
+  ])("StaleTick, %s: closes the stream, then reports down once, then opens a new one with the last event id", (_n, now, ready) => {
+    const d = step(live(), tick(now, ready));
+    expect(kinds(d.effects)).toEqual(["Close", "NotifyConnected", "Open"]);
+    expect(opens(d.effects)).toEqual([{ scope: "all", lastEventId: "e1.1" }]);
+  });
+
+  it("guard: frames every 20 s (relay heartbeat) with a tick every 5 s for 10 min: never reopened", () => {
+    const pings = Array.from({ length: 30 }, (_, i) => frame(T + (i + 1) * 20_000));
+    expect(run(live(), merged(pings, ticks(TICK_MS, 600_000))).reopenedAt).toEqual([]);
+  });
+
+  it("silent for 10 min with a tick every 5 s: reopens at most once per STALE_MS, never back to back", () => {
+    const at = run(live(), ticks(TICK_MS, 600_000)).reopenedAt;
+    expect(at[0]).toBe(STALE_MS);
+    const gaps = at.slice(1).map((t, i) => t - at[i]);
+    expect(gaps.length).toBeGreaterThan(5);
+    expect(Math.min(...gaps)).toBeGreaterThanOrEqual(STALE_MS);
+    expect(Math.max(...gaps)).toBeLessThanOrEqual(STALE_MS + TICK_MS);
+  });
+
+  it("stale right after a reopen: the first tick reopens, none inside the next STALE_MS", () => {
+    const first = step(live(), tick(T + STALE_MS));
+    expect(opens(first.effects)).toHaveLength(1);
+    const d = settle(first.state, [tick(T + STALE_MS + 1), tick(T + STALE_MS + TICK_MS), tick(T + 2 * STALE_MS)]);
+    expect(reopens(d.effects)).toEqual([]);
+  });
+
+  it.each<[string, number | null]>([["no socket", null], ["a socket still reporting OPEN", OPEN]])(
+    "guard: paused bus, %s: no reopen however long the silence; Resume opens with the last event id", (_n, ready) => {
+      const s = step(live(), { type: "Pause" }).state;
+      const d = settle(s, [tick(T + STALE_MS, ready), tick(T + 10 * STALE_MS, ready)]);
+      expect(reopens(d.effects)).toEqual([]);
+      expect(opens(step(d.state, { type: "Resume" }).effects)).toEqual([{ scope: "all", lastEventId: "e1.1" }]);
+    });
+
+  it("guard: a retry armed by the error path: the stale tick leaves the reopen to it", () => {
+    const s = step(live(), giveUp).state;
+    expect(s.retry).not.toBeNull();
+    for (const ready of [CLOSED, OPEN]) {
+      expect(reopens(settle(s, [tick(T + STALE_MS, ready), tick(T + 10 * STALE_MS, ready)]).effects)).toEqual([]);
+    }
+  });
+
+  it("guard: a scope restart armed: the stale tick leaves the reopen to it", () => {
+    const s = step(live(), { type: "SetScope", scope: "model:7" }).state;
+    expect(s.restart).not.toBeNull();
+    expect(reopens(settle(s, [tick(T + STALE_MS), tick(T + 10 * STALE_MS)]).effects)).toEqual([]);
+  });
+
+  describe("the silence clock restarts on every sign of life", () => {
+    it("ticks before the first frame, frames for an hour, then Errored(CONNECTING): no reopen before STALE_MS from the error", () => {
+      const s0 = settle(opened(), [tick(T - TICK_MS, CONNECTING), opened_(T), frame(T, [], "e1.1")]).state;
+      const pings = Array.from({ length: 180 }, (_, i) => frame(T + (i + 1) * 20_000));
+      const hour = run(s0, merged(pings, ticks(TICK_MS, 3_600_000)));
+      expect(hour.reopenedAt).toEqual([]);
+      const E = T + 3_600_000 + 1_000;
+      const after = run(hour.s, [{ type: "Errored", now: E, ready: CONNECTING, gen: hour.s.gen },
+        ...ticks(3_600_000 + TICK_MS, 3_600_000 + 2 * STALE_MS, TICK_MS, CONNECTING)]);
+      expect(after.reopenedAt[0]).toBeGreaterThanOrEqual(E - T + STALE_MS);
+      expect(after.reopenedAt[0]).toBeLessThan(E - T + STALE_MS + TICK_MS);
+    });
+
+    it("a socket that sat in CONNECTING ~44 s, then opens: not closed before STALE_MS from the open", () => {
+      const r = run(opened(), [...ticks(0, 40_000, TICK_MS, CONNECTING), opened_(T + 44_000),
+        ...ticks(45_000, 44_000 + 2 * STALE_MS)]);
+      expect(r.reopenedAt[0]).toBeGreaterThanOrEqual(44_000 + STALE_MS);
+    });
+
+    it("a frameless socket whose first tick is late: the reopen counts from the open, not from that tick", () => {
+      const r = run(opened(), [opened_(T), tick(T + 60_000)]);
+      expect(r.reopenedAt).toEqual([60_000]);
+    });
+  });
+
+  describe("a late tick (frozen tab, wake, hidden-tab clamp) never closes on the spot", () => {
+    const onTime = () => run(live(), merged([frame(T + 20_000)], ticks(TICK_MS, 20_000))).s;
+
+    it("frozen 60 s, then the queued ping lands: no reopen, no down report", () => {
+      const r = run(onTime(), [tick(T + 80_000), frame(T + 80_001), ...ticks(85_000, 120_000)]);
+      expect(r.reopenedAt).toEqual([]);
+      expect(r.fx.filter((e) => e.type === "NotifyConnected")).toEqual([]);
+    });
+
+    it("frozen 60 s, no frame within the grace: one reopen a grace after wake", () => {
+      const r = run(onTime(), [tick(T + 80_000), ...ticks(85_000, 80_000 + GRACE_MS + 2 * TICK_MS)]);
+      expect(step(onTime(), tick(T + 80_000)).effects).toEqual([]);
+      expect(r.reopenedAt).toEqual([80_000 + GRACE_MS]);
+    });
+
+    it("hidden tab, one tick a minute, dead stream: reopened by the second late tick", () => {
+      const r = run(live(), [tick(T), tick(T + 60_000), tick(T + 120_000)]);
+      expect(r.reopenedAt).toEqual([120_000]);
+    });
+
+    it("guard: hidden tab, one tick a minute, pings every 20 s: never reopened", () => {
+      const pings = Array.from({ length: 30 }, (_, i) => frame(T + (i + 1) * 20_000 - 1));
+      expect(run(live(), merged(pings, ticks(60_000, 600_000, 60_000))).reopenedAt).toEqual([]);
+    });
+  });
+
+  describe("a stale reopen is one transition: close, report down once, then reopen", () => {
+    const isDown = (fx: BusEffect) => fx.type === "NotifyConnected" && !fx.connected;
+
+    it("queued frames apply before the close, never after a Pause issued from the down callback", () => {
+      const hot = settle(live(), [frame(T + 1, dms(1, 2, 3))]).state;
+      expect(hot.flush).not.toBeNull();
+      const d = settle(hot, [tick(T + 1 + STALE_MS)], once(isDown, [{ type: "Pause" }]));
+      const down = d.effects.findIndex(isDown);
+      expect(applied(d.effects.slice(0, down))).toEqual(dms(1, 2, 3));
+      expect(applied(d.effects.slice(down))).toEqual([]);
+      expect(opens(d.effects)).toEqual([]);
+    });
+
+    it("SetScope from the down callback: nothing opens on the new scope with the old cursor; the restart opens it fresh", () => {
+      const d = settle(live(), [tick(T + STALE_MS)], once(isDown, [{ type: "SetScope", scope: "model:7" }]));
+      expect(opens(d.effects)).toEqual([]);
+      expect(opens(step(d.state, restartFired).effects)).toEqual([{ scope: "model:7", lastEventId: "" }]);
+    });
+  });
+
+  describe("a reopen with no cursor resyncs", () => {
+    const resyncs = (fx: BusEffect[]) => applied(fx).filter(([t]) => t === "resync");
+
+    it("stream dies before its first id-carrying frame: one resync once the new stream opens", () => {
+      const s = settle(opened(), [opened_(T), frame(T)]).state;
+      expect(s.lastEventId).toBe("");
+      const re = step(s, tick(T + STALE_MS));
+      expect(opens(re.effects)).toEqual([{ scope: "all", lastEventId: "" }]);
+      expect(resyncs(re.effects)).toEqual([]);
+      const d = settle(re.state, [opened_(T + STALE_MS + 1), opened_(T + STALE_MS + 2)]);
+      expect(resyncs(d.effects)).toEqual([["resync", {}]]);
+    });
+
+    it("reopen with a cursor: no resync", () => {
+      const re = step(live(), tick(T + STALE_MS));
+      expect(resyncs(settle(re.state, [opened_(T + STALE_MS + 1)]).effects)).toEqual([]);
+    });
+
+    it("a first open (scope set) with no cursor: no resync", () => {
+      expect(resyncs(settle(opened(), [opened_(T)]).effects)).toEqual([]);
+    });
   });
 
   it.each<[string, BusInput[], boolean[]]>([

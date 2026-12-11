@@ -12,11 +12,15 @@ export const STALE_MS = 45_000;
 export const RETRY_MIN_MS = 5_000;
 export const RETRY_MAX_MS = 60_000;
 export const RESTART_MS = 50;
+export const TICK_MS = 5_000;
+export const GRACE_MS = 2 * TICK_MS;
+const LATE_TICK_MS = 3 * TICK_MS;
 // A quiet inbox (<=2 ev/s) applies instantly; hot applies per frame, or after 250 ms where frames don't run (hidden tab), inside the 2 s SSE-lag budget
 export const HOT_EVENTS_PER_S = envNum(process.env.NEXT_PUBLIC_SSE_HOT_EVPS, 2);
 export const APPLY_WINDOW_MS = envNum(process.env.NEXT_PUBLIC_SSE_APPLY_WINDOW_MS, 250);
 export const RATE_SPAN_MS = 1_000;
 
+export const CONNECTING = 0;
 export const OPEN = 1;
 export const CLOSED = 2;
 
@@ -33,6 +37,10 @@ export interface BusState {
   gen: number;
   lastEventId: string;
   lastEventAt: number;
+  quietSince: number;
+  lastTickAt: number;
+  graceUntil: number;
+  resyncOnOpen: boolean;
   reported: boolean;
   retryMs: number;
   retry: number | null;
@@ -43,7 +51,7 @@ export interface BusState {
 }
 
 export const initialBusState: BusState = {
-  scope: null, paused: false, gen: 1, lastEventId: "", lastEventAt: 0, reported: false,
+  scope: null, paused: false, gen: 1, lastEventId: "", lastEventAt: 0, quietSince: 0, lastTickAt: 0, graceUntil: 0, resyncOnOpen: false, reported: false,
   retryMs: RETRY_MIN_MS, retry: null, restart: null, flush: null, nextToken: 1, arrivals: [],
 };
 
@@ -115,16 +123,19 @@ export function decide(state: BusState, ev: BusInput): Decision {
       if (state.retry !== ev.token) return none(state);
       return reconnect(state, true);
         // deliberately no freshness bump: a reopened socket over a hung pump stays "disconnected"
-    case "Opened":
-      return notify({ ...state, retryMs: RETRY_MIN_MS }, ev.ready, ev.now);
+    case "Opened": {
+      const d = notify({ ...alive(state, ev.now), retryMs: RETRY_MIN_MS, resyncOnOpen: false }, ev.ready, ev.now);
+      if (!state.resyncOnOpen) return d;
+      return { state: d.state, effects: [...d.effects, { type: "Apply", events: [["resync", {}]] }] };
+    }
     case "Errored":
-      return then(notify({ ...state, lastEventAt: 0 }, ev.ready, ev.now), { type: "ReportError", gen: ev.gen });
+      return then(notify({ ...alive(state, ev.now), lastEventAt: 0 }, ev.ready, ev.now), { type: "ReportError", gen: ev.gen });
     case "Frame":
       return then(
-        notify({ ...state, lastEventId: ev.id || state.lastEventId, lastEventAt: ev.now }, ev.ready, ev.now),
+        notify({ ...alive(state, ev.now), lastEventId: ev.id || state.lastEventId, lastEventAt: ev.now }, ev.ready, ev.now),
         { type: "Admit", now: ev.now, events: ev.events });
     case "StaleTick":
-      return notify(state, ev.ready, ev.now);
+      return staleTick(state, ev.ready, ev.now);
     case "Flush":
       if (state.flush?.token !== ev.token) return none(state);
       return flushPending(state);
@@ -135,13 +146,13 @@ export function follow(state: BusState, ev: FollowUp, ready: number | null): Dec
   switch (ev.type) {
     case "Teardown": {
       const gen = state.gen + 1;
-      const d = report({ ...state, gen, lastEventAt: 0 }, false);
+      const d = report({ ...state, gen, lastEventAt: 0, quietSince: 0, graceUntil: 0 }, false);
       return then({ state: d.state, effects: [{ type: "Close" }, ...d.effects] }, { type: "Connect", resume: ev.resume, gen });
     }
     case "Connect":
-      if (state.gen !== ev.gen || !state.scope || state.paused) return none(state);
+      if (state.gen !== ev.gen || !state.scope || state.paused || state.restart !== null) return none(state);
       return {
-        state,
+        state: { ...state, resyncOnOpen: ev.resume && !state.lastEventId },
         effects: [{ type: "Open", scope: state.scope, lastEventId: ev.resume ? state.lastEventId : "", gen: state.gen }],
       };
     case "Admit":
@@ -171,6 +182,24 @@ function then(d: Decision, event: FollowUp): Decision {
 
 function reconnect(state: BusState, resume: boolean): Decision {
   return then(flushPending({ ...state, retry: null }), { type: "Teardown", resume });
+}
+
+// A half-open socket (Wi-Fi switch, sleep, NAT timeout) never errors, so silence is the only signal to reopen
+function staleTick(state: BusState, ready: number | null, now: number): Decision {
+  const late = state.lastTickAt > 0 && now - state.lastTickAt > LATE_TICK_MS;
+  const s = { ...state, lastTickAt: now };
+  const watched = (ready === OPEN || ready === CONNECTING) && !s.paused && s.retry === null && s.restart === null && !!s.scope;
+  if (!watched) return notify({ ...s, graceUntil: 0 }, ready, now);
+  if (s.quietSince === 0) return notify({ ...s, quietSince: now }, ready, now);
+  if (now - s.quietSince < STALE_MS) return notify(s, ready, now);
+  if (s.graceUntil > now) return none(s);
+  // A late tick may run ahead of a ping queued during the freeze: give that ping a grace to land
+  if (s.graceUntil === 0 && late) return none({ ...s, graceUntil: now + GRACE_MS });
+  return reconnect(s, true);
+}
+
+function alive(s: BusState, now: number): BusState {
+  return { ...s, quietSince: now, graceUntil: 0 };
 }
 
 function notify(s: BusState, ready: number | null, now: number): Decision {

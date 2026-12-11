@@ -2,7 +2,7 @@ import { notifyManager } from "@tanstack/react-query";
 
 import {
   type BusEffect, type BusInput, type BusState, type Decision, type EventEnvelope, type Queued, type Scope,
-  decide, eventsUrl, follow, initialBusState, isConnected,
+  decide, eventsUrl, follow, initialBusState, isConnected, TICK_MS,
 } from "./eventBusReducer";
 import {
   accountLive, allLive, blocked, cellBusReducer, downAccounts, INITIAL_CELL_BUS, liveChanges, protoOf, streamDiff, streamedPlan,
@@ -21,8 +21,6 @@ export type { EventEnvelope, Scope } from "./eventBusReducer";
 type Listener = (e: EventEnvelope, rawType: string) => void;
 type StateFn = (connected: boolean) => void;
 export interface StreamChange { connected: boolean; accounts: readonly string[] | null }
-
-const STALE_CHECK_MS = 5_000;
 
 export function ssePoll(liveMs: number, offlineMs: number): () => number {
   return () => (eventBus.isConnected() ? liveMs : offlineMs);
@@ -116,7 +114,7 @@ class Stream {
     this.es = es;
     if (!this.staleCheckTimer) {
       this.staleCheckTimer = setInterval(
-        () => this.send({ type: "StaleTick", now: Date.now(), ready: this.ready() }), STALE_CHECK_MS);
+        () => this.send({ type: "StaleTick", now: Date.now(), ready: this.ready() }), TICK_MS);
     }
 
     es.onopen = () => this.send({ type: "Opened", now: Date.now(), ready: this.ready() });

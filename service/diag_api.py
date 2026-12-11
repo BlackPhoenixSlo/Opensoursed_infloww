@@ -256,6 +256,8 @@ _PERFLOG_BUILD_FLOOR_MS = 1_735_689_600_000
 _PERFLOG_V2_BATCH_KEYS = frozenset({"v", "docId", "principal", "sentAt", "appVersion"})
 _PERFLOG_V2_EVENT_KEYS = frozenset({"v", "seq", "fgMs", "startMs", "trigger", "cell", "rid", "accountId"})
 _PERFLOG_CELL = re.compile(r"[a-z0-9-]{1,32}")
+_PERFLOG_JSFILE = re.compile(r"[A-Za-z0-9_.$-]+\.(?:js|mjs|cjs)")
+_PERFLOG_FNNAME = re.compile(r"[A-Za-z_$][A-Za-z0-9_$]{0,63}")
 _PERFLOG_TRIGGERS = frozenset({"click", "key", "hover", "focus", "press", "stream", "auto"})
 _PERFLOG_ERR_NAMES = tuple((name, re.compile(rx, re.I)) for name, rx in _PERF_KINDS["errName"].items())
 _PERFLOG_ERR_VALUES = frozenset({n for n, _ in _PERFLOG_ERR_NAMES} | {"other"})
@@ -293,13 +295,17 @@ def _perflog_fits(spec: Any, v: Any, visible: frozenset[str]) -> bool:
     if spec == "int":
         return _perflog_int(v)
     if spec == "num":
-        return _perflog_int(v) or (isinstance(v, float) and math.isfinite(v))
+        return _perflog_int(v) or (isinstance(v, float) and math.isfinite(v) and abs(v) < 2**53)
     if spec == "id":
         return _perflog_int(v) or (isinstance(v, str) and bool(_PERFLOG_ID.fullmatch(v)))
     if spec == "uuid":
         return isinstance(v, str) and bool(_PERFLOG_TAB_ID.fullmatch(v))
     if spec == "rid":
         return isinstance(v, str) and bool(_PERFLOG_RID.fullmatch(v))
+    if spec == "jsfile":
+        return isinstance(v, str) and len(v) <= 64 and bool(_PERFLOG_JSFILE.fullmatch(v))
+    if spec == "fnname":
+        return isinstance(v, str) and bool(_PERFLOG_FNNAME.fullmatch(v))
     if spec == "account":
         return isinstance(v, str) and v in visible
     if spec == "route":

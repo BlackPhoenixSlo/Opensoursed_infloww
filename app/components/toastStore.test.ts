@@ -39,6 +39,8 @@ import {
   type Arrival,
   type Toast,
 } from "./toastStore";
+import { relayNow, setRelayOffset } from "@/lib/ageClock";
+import { alertFresh, saleSoundFresh } from "@/lib/alertFresh";
 
 
 describe("claimUnseen", () => {
@@ -453,6 +455,28 @@ describe("purchaseArrival", () => {
       user: { id: 9, name, username: cached?.username }, createdMs: Date.parse("2026-10-31T00:00:00Z"),
     });
     expect(a.href).toContain("refresh=media");
+  });
+});
+
+describe("arrival clock: relay time, not the PC's", () => {
+  afterEach(() => setRelayOffset(0));
+  const zoneless = (ms: number) => new Date(ms).toISOString().replace("T", " ").replace(/\.\d+Z$/, "");
+
+  it.each([
+    ["toast, no createdAt", () => toastArrival("acc", { id: 1, type: "purchases", text: "t" })!],
+    ["sale, no created_at", () => purchaseArrival("acc", { notif_id: "7", fan_id: 9 })],
+  ] as const)("PC clock 10 min fast, %s: the sale sound still plays", (_l, make) => {
+    setRelayOffset(10 * 60_000);
+    const a = make();
+    expect(Math.abs(a.createdMs - relayNow())).toBeLessThan(1000);
+    expect(saleSoundFresh(a.createdMs)).toBe(true);
+  });
+
+  it("toast with zone-less UTC createdAt reads as UTC, so it is fresh", () => {
+    const at = Date.now() - 60_000;
+    const a = toastArrival("acc", { id: 1, type: "tip", text: "t", createdAt: zoneless(at) })!;
+    expect(a.createdMs).toBe(Math.floor(at / 1000) * 1000);
+    expect(alertFresh(a.createdMs)).toBe(true);
   });
 });
 

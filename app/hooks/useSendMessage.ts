@@ -20,7 +20,7 @@ import {
   classifySendError, markSendPosting, sendPerfDone, sendPerfFailed, startSendPerf, type SendPerf,
 } from "@/lib/sendPerf";
 
-import { markScriptSent, refreshFanSent } from "./useSavedReplies";
+import { markScriptSent, refreshFanSent } from "@/lib/savedRepliesKeys";
 import { episodeSendAccepted, episodeSendRefused } from "./useUpdateEpisode";
 import { useChatMessages } from "./useChatMessages";
 import { scheduledSendsKey } from "./useServerScheduledSends";

@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   nextGen, API_KEY_ERROR_EVENT, ApiKeyError, RelayError, STALE_CELL_GEN_EVENT, chatListRetry, describeLoadError, isDeepRefused,
-  isRateLimited, isUnknownAccount, prefetchScreenBundle, queryRetry, relay, relayFile, request, resetCellGens,
+  isRateLimited, isUnknownAccount, prefetchScreenBundle, queryRetry, relay, relayFile, request, resetCellGens, shownThreadError, threadRetryDelay,
   type ApiKeyErrorPayload,
 } from "@/lib/relay";
 import { isPlatformLacks } from "@/lib/refusalDetail";
@@ -124,6 +124,17 @@ describe("parseResponse › API-key errors", () => {
     const bare = await relay.get("/api/of/v2/chats?limit=10").catch((e: unknown) => e);
     expect(describeLoadError(bare as RelayError, { notFound: "GONE", platformLabel: "Fanvue" })).toBe("Reconnect Fanvue");
     expect(describeLoadError(bare as RelayError)).toBe("Reconnect OnlyFans");
+  });
+
+  it("reads the relay's 502-wrapped OF 429 on a thread head as rate limited: named, retried once after 5 s", async () => {
+    const of429 = '{"error": {"code": 429, "message": "Too many requests."}}';
+    answer(502, { detail: { upstream_status: 429, upstream_body: of429 } });
+    const e = await relay.get("/api/of/v2/chats/77/messages?limit=30&order=desc&peek=1").catch((x: unknown) => x) as RelayError;
+    expect([e.status, e.upstreamStatus, isRateLimited(e)]).toEqual([502, 429, true]);
+    expect(describeLoadError(e)).toBe("OnlyFans is busy. Try again shortly.");
+    expect(threadRetryDelay(0, e)).toBe(5_000);
+    expect(queryRetry(0, e)).toBe(true);
+    expect(queryRetry(1, e)).toBe(false);
   });
 
   it("names the Platform in the load errors, OnlyFans when none is given", async () => {
@@ -375,8 +386,34 @@ describe("chat-list caller and intent", () => {
     ["503 bad_session, first failure", new RelayError(503, { detail: { error: "bad_session" } }), 0, true],
     ["503 bad_session, second failure", new RelayError(503, { detail: { error: "bad_session" } }), 1, false],
     ["network error, first failure", new Error("network"), 0, true],
+    ["429 busy, first failure", busy, 0, true],
+    ["429 busy, second failure", busy, 1, false],
   ])("default query retry: %s -> retried %s", (_name, e, failures, retried) => {
     expect(queryRetry(failures, e)).toBe(retried);
+  });
+
+  it.each<[string, unknown, number, number]>([
+    ["429 busy", busy, 0, 5000],
+    ["bare 429", new RelayError(429, {}), 0, 5000],
+    ["other error, first failure", new RelayError(502, {}), 0, 1000],
+    ["other error, second failure", new RelayError(502, {}), 1, 2000],
+  ])("thread head retry delay: %s -> %s ms", (_name, e, failures, delay) => {
+    expect(threadRetryDelay(failures, e)).toBe(delay);
+  });
+
+  const other = new RelayError(502, {});
+  it.each<[string, boolean, { isError: boolean; error: unknown; failureReason: unknown }, unknown]>([
+    ["429 retry waits, saved rows only", true, { isError: false, error: null, failureReason: busy }, busy],
+    ["429 retry waits, live thread", false, { isError: false, error: null, failureReason: busy }, null],
+    ["429 retry spent, saved rows only", true, { isError: true, error: busy, failureReason: busy }, busy],
+    ["429 retry spent, live thread", false, { isError: true, error: busy, failureReason: busy }, null],
+    ["other failure retry waits", true, { isError: false, error: null, failureReason: other }, null],
+    ["other failure spent, saved rows only", true, { isError: true, error: other, failureReason: other }, other],
+    ["other failure spent, live thread", false, { isError: true, error: other, failureReason: other }, other],
+    ["first load", true, { isError: false, error: null, failureReason: null }, null],
+    ["retry succeeded", false, { isError: false, error: null, failureReason: null }, null],
+  ])("thread error shown: %s", (_name, savedOnly, q, shown) => {
+    expect(shownThreadError(q, savedOnly)).toBe(shown);
   });
 });
 

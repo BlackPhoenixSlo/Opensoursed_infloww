@@ -33,7 +33,7 @@ export function HeaderTranslate({ accountId, paneAligned = false }: { accountId:
         disabled={locked}
         aria-pressed={on}
         aria-label="Translate messages"
-        title={locked ? "Translation is off for this Creator" : on
+        title={locked ? "Auto-translate is off for this Creator: hover a message to translate it" : on
           ? `Translating fan messages into ${languageName(target)}: click to turn off`
           : `Translate fan messages into ${languageName(target)}`}
         className={cn(

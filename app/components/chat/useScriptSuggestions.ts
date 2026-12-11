@@ -6,7 +6,7 @@ import { useMemo, useRef } from "react";
 import type { FanId } from "@/lib/fanId";
 import { SCRIPT_SOURCE, type ScriptSourceSlot, type SourceStep } from "@/lib/chatSlots";
 import { scriptSendBlock, useScriptSendBlocks, type SendOutcome } from "@/hooks/useSendMessage";
-import { useSavedReplies } from "@/hooks/useSavedReplies";
+import { useSavedReplies } from "@/hooks/useSavedRepliesList";
 import { useScriptCursor } from "@/hooks/useScriptCursor";
 import { sequenceSteps } from "@/lib/sequenceSteps";
 
@@ -57,7 +57,8 @@ export function useScriptSuggestions(accountId: string | null, fanId: FanId | nu
     const token = epochOf(progress.current, scriptId);
     try {
       const result = await sending;
-      if (result && !(await result.settled).sent) return;
+      const ended = result ? await result.settled : null;
+      if (ended && !ended.sent && !ended.failure?.uncertain) return;
       if (epochOf(progress.current, scriptId) !== token) return;
       if (SCRIPT_SOURCE?.owns(scriptId)) {
         source.markSent(scriptId, scriptStep);

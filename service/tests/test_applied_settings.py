@@ -73,6 +73,7 @@ CHATTER_DENIED_ACTIONS = [
     "/analytics/employee-reports#reassign-sales",
 ]
 NO_TRANSLATION = {"ai_translation": False}
+MANUAL_ONLY = {"ai_translation": False, "manual_only": True}
 
 
 def _put(client, tab: str, blob: dict) -> None:
@@ -482,10 +483,11 @@ def _patched_provider():
         translate_api._fetch_one = saved
 
 
-def _translate(client, text: str, creator: str | None = None):
+def _translate(client, text: str, creator: str | None = None, *, manual: bool = False):
     headers = {"X-Account-Id": IDS[creator]} if creator else {}
+    body = {"texts": [text], "target": "en"} | ({"manual": True} if manual else {})
     with _patched_provider():
-        return client.post(TRANSLATE, json={"texts": [text], "target": "en"}, headers=headers)
+        return client.post(TRANSLATE, json=body, headers=headers)
 
 
 def _translated(r, text: str) -> None:
@@ -572,12 +574,26 @@ def case_creator_switch_off_refuses_owner_and_chatter_and_applied_reads_false():
     try:
         _refused(_translate(OWNER_B, "gate hola once", "creator_b"), CREATOR_OFF)
         _refused(_translate(CHATTER_B, "gate hola doce", "creator_b"), CREATOR_OFF)
-        assert _applied(OWNER_B, "creator_b")["messaging"] == NO_TRANSLATION
-        assert _applied(CHATTER_B, "creator_b")["messaging"] == NO_TRANSLATION
+        assert _applied(OWNER_B, "creator_b")["messaging"] == MANUAL_ONLY
+        assert _applied(CHATTER_B, "creator_b")["messaging"] == MANUAL_ONLY
     finally:
         _switch(OWNER_B, "creator_b", True)
     _translated(_translate(OWNER_B, "gate hola trece", "creator_b"), "gate hola trece")
     assert _applied(OWNER_B, "creator_b")["messaging"] == {"ai_translation": True}
+
+
+def case_creator_switch_off_still_lets_a_manual_click_translate_unless_the_agency_is_off():
+    _switch(OWNER_B, "creator_b", False)
+    _switch(OWNER_A, "creator_a", False)
+    try:
+        _translated(_translate(OWNER_B, "gate hola manual uno", "creator_b", manual=True), "gate hola manual uno")
+        _translated(_translate(CHATTER_B, "gate hola manual dos", "creator_b", manual=True), "gate hola manual dos")
+        _refused(_translate(CHATTER_A, "gate hola manual tres", "creator_a", manual=True))
+        assert _applied(CHATTER_A, "creator_a")["messaging"] == NO_TRANSLATION
+        _refused(_translate(OWNER_B, "gate hola manual cuatro", manual=True), CREATOR_OFF)
+    finally:
+        _switch(OWNER_B, "creator_b", True)
+        _switch(OWNER_A, "creator_a", True)
 
 
 def case_translate_refuses_another_agencys_creator_even_with_its_switch_on():

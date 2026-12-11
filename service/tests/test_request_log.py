@@ -15,6 +15,8 @@ from starlette.responses import StreamingResponse  # noqa: E402
 import _agency_fixtures as fx  # noqa: E402
 
 CLIENT = _harness.make_client()
+import diag_api  # noqa: E402
+import request_log  # noqa: E402
 import server  # noqa: E402
 
 IDS = fx.seed_two_agencies()
@@ -92,6 +94,18 @@ def case_incoming_id_honoured_and_cleaned():
     assert lines[0][1].startswith("req id=abc123 "), lines
     r, lines = _logged(CLIENT, "/__reqlog/1/echo", headers={"X-Request-Id": "a b;c=" + "x" * 99})
     assert r.headers["x-request-id"] == "abc" + "x" * 61, r.headers
+
+
+def case_generated_ids_always_pass_the_perf_rid_rule():
+    saved, seq = request_log.secrets.token_hex, iter(["1234567890", "0987654321", "12345abcde"])
+    request_log.secrets.token_hex = lambda n: next(seq)
+    try:
+        r = CLIENT.get("/__reqlog/1/echo")
+    finally:
+        request_log.secrets.token_hex = saved
+    assert r.headers["x-request-id"] == "12345abcde", r.headers
+    ids = [request_log._new_rid() for _ in range(5000)]
+    assert [i for i in ids if not diag_api._PERFLOG_RID.fullmatch(i)] == [], ids[:5]
 
 
 def case_signed_in_owner_is_user():

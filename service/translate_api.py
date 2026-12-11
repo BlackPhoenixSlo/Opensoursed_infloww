@@ -237,15 +237,20 @@ class TranslateBody(BaseModel):
     texts: list[str] = Field(..., max_length=MAX_TEXTS)
     target: str = "en"
     hint: str | None = None
+    manual: bool = False
 
 
 async def require_translation_allowed(request: Request) -> None:
+    try:
+        manual = (await request.json()).get("manual") is True
+    except (ValueError, AttributeError):
+        manual = False
     account_id = request.headers.get("x-account-id") or None
     assert_account_owned(account_id)
     signed_in = get_request_user() is not None or get_request_chatter() is not None
     contexts = await agency_contexts(account_id=account_id) if signed_in else []
     async with get_session() as s:
-        if reason := await translation_denial(s, contexts, account_id):
+        if reason := await translation_denial(s, contexts, account_id, manual=manual):
             raise HTTPException(status_code=403, detail=reason)
 
 

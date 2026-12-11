@@ -110,8 +110,7 @@ const PROTECTED_KINDS = new Set(["tab.vis", "update.recovery", "leave"]);
 const PROTECTED_PHASES = new Set<string>(["done", "error", "painted", "waiting", "leave"]);
 
 function dropTier(e: PerfEvent, newestStats: PerfEvent | undefined): number {
-  if (e.kind === "net" || e.kind.startsWith("net.")) return 2;
-  if (perfKindBulk(e.kind)) return 0;
+  if (perfKindBulk(e.kind)) return e.kind === "net" || e.kind.startsWith("net.") ? 2 : 0;
   if (e.kind === "capture.stats") return e === newestStats ? 3 : 1;
   if (PROTECTED_KINDS.has(e.kind) || PROTECTED_PHASES.has(e.phase)) return 4;
   return 3;

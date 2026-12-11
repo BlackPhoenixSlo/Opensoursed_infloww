@@ -4,7 +4,7 @@ import { DEFAULT_TRANSLATE_TARGET, useEffectiveTranslateMode, useTranslateTarget
 import { useTranslations, type BubbleTranslation } from "@/hooks/useTranslations";
 import { useTranslateOnSend } from "@/lib/appliedSettings";
 import type { FanId } from "@/lib/fanId";
-import { DETECT_LAST, detectFanLanguage, detectionFailed, useFanLanguage, useSendTranslated } from "@/lib/fanLanguage";
+import { DETECT_LAST, detectionFailed, stickyFanLanguage, useFanLanguage, useRememberedFanLanguage, useSendTranslated } from "@/lib/fanLanguage";
 import { ofPlainText } from "@/lib/ofRichText";
 import type { OFMessage } from "@/lib/relay";
 
@@ -62,7 +62,18 @@ export function useDetectedFanLanguage(
     const entry = detection.get(text);
     return { inbound: true, text, lang: entry?.lang ?? null, failed: entry === null };
   });
-  const failed = detect && (pending ? timedOutScope === scope : detectionFailed(results));
-  const language = !detect || pending || failed ? null : detectFanLanguage(results);
-  return { language, detecting: pending && !failed, failed, translations };
+  const [remembered, remember] = useRememberedFanLanguage(accountId, fanId);
+  const lost = detect && (pending ? timedOutScope === scope : detectionFailed(results));
+  const settled = detect && !pending && !lost;
+  const verdict = settled
+    ? stickyFanLanguage(remembered, inbound.map((text) => ({ inbound: true, text, lang: detection.get(text)?.lang ?? null })))
+    : null;
+  const sticky = verdict ? verdict.language : remembered;
+  const learned = verdict?.remember;
+  useEffect(() => {
+    if (learned && learned !== remembered) remember(learned);
+  }, [learned, remembered, remember]);
+  const failed = lost && !remembered;
+  const language = detect && sticky !== "en" ? sticky : null;
+  return { language, detecting: pending && !failed && !remembered, failed, translations };
 }

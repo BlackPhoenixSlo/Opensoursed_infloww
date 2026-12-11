@@ -1,4 +1,5 @@
 import { OURS } from "./messagesProOurs";
+import { ONLINE_DOT_CLASS } from "./onlineDotClass";
 
 
 export const MP = {
@@ -66,7 +67,7 @@ export const MP = {
     row: "h-24 gap-2.5 px-4.75 pt-4 after:absolute after:bottom-0 after:left-15 after:right-2.25 after:h-px",
     avatar: "size-10 rounded-full text-[13px] font-bold",
     avatarIcon: "size-5.5",
-    onlineDot: "bottom-0 right-0 size-2.5 rounded-full border",
+    onlineDot: ONLINE_DOT_CLASS,
     spend: "top-full left-1/2 -translate-x-1/2 mt-1 h-4 px-1 rounded-xs text-[13px] leading-4 font-bold",
     top: "gap-1.25",
     name: "text-[15px] font-medium max-w-42.5",

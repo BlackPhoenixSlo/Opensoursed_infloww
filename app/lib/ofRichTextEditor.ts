@@ -3,16 +3,14 @@ import {
   SIZE_CLASSES, textOffsets, type FormatCommand,
 } from "@/lib/ofMirrorFormat";
 import {
-  decodeEntities, foldBlankParagraphs, hasHtml, hasOfFormatting, ofPlain, ofText, plainToOfHtml, sanitizeOfHtml,
+  editorPlain, foldBlankParagraphs, hasHtml, hasOfFormatting, ofPlain, ofText, plainToOfHtml, sanitizeOfHtml,
 } from "@/lib/ofRichText";
+
+export { editorPlain };
 
 export const editorHtmlOf = (value: string): string => (hasHtml(value) ? ofText(value) : plainToOfHtml(value));
 
 const GAP = "\u200b";
-
-export const editorPlain = (html: string): string =>
-  decodeEntities(html.replace(/^<p>|<\/p>$/g, "").replace(/<\/p><p>|<br>/g, "\n").replace(/<[^>]*>/g, ""))
-    .replace(/\u00a0/g, " ");
 
 export function editorValue(root: Element): string {
   const html = ofHtml(root).replaceAll(GAP, "");

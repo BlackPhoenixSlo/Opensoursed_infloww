@@ -12,6 +12,7 @@ import { clearChatDrafts } from "@/lib/chatDrafts";
 import { makeTestQueryClient, renderWithProviders } from "@/test-utils";
 import type { ComposerApi, ComposerProps, SendArgs } from "./Composer";
 import { clearRefusedOffers } from "./refusedOffers";
+import { clearAwaySends } from "./awaySends";
 
 
 type Route = (path: string, ctx?: RelayContext) => unknown;
@@ -148,6 +149,7 @@ export function resetComposerHarness() {
   sessionStorage.clear();
   clearChatDrafts();
   clearRefusedOffers();
+  clearAwaySends();
 }
 
 export async function renderComposer(props: Partial<ComposerProps> = {}, client?: QueryClient) {

@@ -803,6 +803,22 @@ describe("NotificationToaster — purchase_notified PPV unlock", () => {
     expect(readNotifHistory()["999"]).toBeUndefined();
   });
 
+  it.each([
+    ["360 s old (the slow poll's catch) toasts and plays the sale sound", "407", 360, true],
+    ["480 s old toasts without the sound", "408", 480, false],
+  ] as const)("%s", async (_l, aid, ageS, sound) => {
+    mockAccountId = aid;
+    const base = settingsForPurchases(true);
+    mockSettings = { ...base, sounds: { ...base.sounds, sale: { on: true, sound: "s12" } } };
+    const Comp = await loadComponent();
+    const { container } = renderToaster(Comp);
+
+    fireBuy(aid, unlock({ notif_id: `9${aid}`, created_at: new Date(Date.now() - ageS * 1000).toISOString() }));
+
+    expect(findToastByText(container, "Unlocked your PPV — $8.20")).not.toBeNull();
+    expect(mockPlayAlertOnce.mock.calls).toEqual(sound ? [[`${aid}:9${aid}`, "s12"]] : []);
+  });
+
   it("a payload with no notification id is ignored — it could not dedupe", async () => {
     mockAccountId = "406";
     mockSettings = settingsForPurchases(true);

@@ -13,7 +13,7 @@ import { type VaultMedia } from "@/lib/relay";
 import { plainReason } from "@/lib/sendFailure";
 import { type FanId } from "@/lib/fanId";
 import { isImeComposing } from "@/lib/ime";
-import { readChatRich, useChatDraft, writeChatRich } from "@/lib/chatDrafts";
+import { readChatDraft, readChatRich, useChatDraft, writeChatDraft, writeChatRich } from "@/lib/chatDrafts";
 import { syncFanVaultHistory, useFanVaultHistory } from "@/hooks/useFanVaultHistory";
 import { scriptPickWarning } from "@/lib/messageScripts";
 import { isUploadable, useComposerUploads } from "@/hooks/useComposerUploads";
@@ -31,8 +31,7 @@ import { GifPickerButton } from "./GifPickerButton";
 import { LazyTemplatePicker } from "./LazyTemplatePicker";
 import type { PickedTemplate } from "./pickedTemplate";
 import { fillName, fillNameText, hasScriptPlaceholder } from "./fillName";
-import { isOfHtml, OF_TEXT_MAX, ofPreviewText } from "@/lib/ofRichText";
-import { editorPlain } from "@/lib/ofRichTextEditor";
+import { editorPlain, isOfHtml, OF_TEXT_MAX, ofPreviewText } from "@/lib/ofRichText";
 import { PLAIN_MODE, richMode } from "@/lib/ofRichMode";
 import type { OfRichTextEditorHandle } from "@/components/ui/OfRichTextEditor";
 import { useCanOrFallback, useCapability } from "@/hooks/useCan";
@@ -53,6 +52,7 @@ import {
   dismissRefusedOffer, dispatchRefusedOffers, isOfferHere, offerRefusedSchedule, readRefusedOffers, useRefusedOffers,
   type RefusedOffer,
 } from "./refusedOffers";
+import { dispatchAwaySends, isAwaySendHere, startAwaySend, useAwaySends, type AwaySend } from "./awaySends";
 import { useBlobPreviews } from "./useBlobPreviews";
 import { useScriptSuggestions } from "./useScriptSuggestions";
 import { TimedMessagePopover, TimedReminderNotice } from "./TimedMessagePopover";
@@ -178,7 +178,9 @@ export function Composer({
   const { target } = automatic;
   const [outSend, setOutSend] = useState<OutboundSendStatus>(IDLE);
   if (outSend.kind === "detect-failed" && !automatic.failed) setOutSend(IDLE);
-  const translating = outSend.kind === "translating";
+  const { sends: awaySends } = useAwaySends();
+  const awayTranslating = awaySends.some((s) => s.phase === "translating" && isAwaySendHere(s, accountId, fanId));
+  const translating = outSend.kind === "translating" || awayTranslating;
   const saving = outSend.kind === "saving";
   const intent = sendIntent(draft, {
     text, allowRich, accountId, fanId, quoteId: quoted?.messageId, target, sendTranslated,
@@ -239,6 +241,22 @@ export function Composer({
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
   }, []);
 
+  const wasAwayTranslating = useRef(false);
+  const awaySendEnded = useEffectEvent(() => {
+    if (text && !readChatDraft(accountId, fanId)) emptyComposer("sent");
+  });
+  useEffect(() => {
+    if (awayTranslating) wasAwayTranslating.current = true;
+    else if (wasAwayTranslating.current) {
+      wasAwayTranslating.current = false;
+      awaySendEnded();
+    }
+  }, [awayTranslating]);
+
+  const stillDrafted = () =>
+    readChatDraft(accountId, fanId).trim() === text.trim() &&
+    (!allowRich || (readChatRich(accountId, fanId)?.html ?? null) === (draft.rich?.html ?? null));
+
   async function submit(opts?: SubmitOpts, preview?: { kind: "preview"; text: string }) {
     if (translating || saving) return false;
     const clickedAt = nowMs();
@@ -276,6 +294,7 @@ export function Composer({
     if (!args.scheduledAt) args.clickedAt = clickedAt;
     if (plan.kind === "translate") {
       setOutSend({ kind: "translating" });
+      const awayId = startAwaySend({ accountId, fanId, fanName });
       let translated: string | null = null;
       try {
         const translate = (texts: string[]) => translateForSend(qc, accountId, plan.target, texts);
@@ -284,7 +303,18 @@ export function Composer({
         translated = null;
       }
       const live = liveRef.current;
-      if (!live) return;
+      if (!live || live.intent.accountId !== intent.accountId || live.intent.fanId !== intent.fanId) {
+        if (live) setOutSend(IDLE);
+        const why = intent.uploadIds.length > 0 ? "an upload was still running"
+          : isExpired(args, Date.now()) ? "the scheduled time passed" : null;
+        if (!translated || why) {
+          return void dispatchAwaySends({ type: "failed", id: awayId, why: why ?? "the translation failed" });
+        }
+        if (!stillDrafted()) return void dispatchAwaySends({ type: "ended", id: awayId });
+        args.text = translated;
+        return deliver(args, opts, awayId);
+      }
+      dispatchAwaySends({ type: "ended", id: awayId });
       if (!sameIntent(live.intent, intent)) {
         setOutSend(IDLE);
         showToast("Draft changed — nothing sent");
@@ -307,11 +337,13 @@ export function Composer({
     await deliver(args, opts);
   }
 
-  async function deliver(args: SendArgs, opts?: SubmitOpts) {
+  async function deliver(args: SendArgs, opts?: SubmitOpts, awayId?: number) {
+    const away = awayId !== undefined;
     const script = draft.script ?? undefined;
     const block = scriptSendBlock(accountId, fanId, script);
     if (block?.reason) {
-      showToast(block.reason);
+      if (away) dispatchAwaySends({ type: "failed", id: awayId, why: block.reason });
+      else showToast(block.reason);
       return;
     }
     const { trailing: trailingGifs } = gifPlan(pickedGifs);
@@ -324,23 +356,32 @@ export function Composer({
     }
     const sending = (async () => onSend(script ? { ...args, script } : args))();
     const saving = args.scheduledAt ? null : untilSaved?.();
-    if (saving) {
-      void sending.catch(() => {});
-      setOutSend({ kind: "saving" });
-      await saving.catch(() => {});
-      setOutSend(IDLE);
-    }
-    const typed = saving && liveRef.current ? editsAfterSend(refused, liveRef.current.fullDraft) : null;
-    emptyComposer("sent");
-    if (typed) putBack(typed);
-    focusInput();
-    const go = opts?.next === "advance" ? () => onAdvance?.(1)
-      : opts?.next === "jump" && afterSend ? () => afterSend(true) : undefined;
-    try {
-      if (go) queue.advanceAfter(sending, !!args.scheduledAt, go);
-      else afterSend?.(false);
-    } catch (err) {
-      console.error(err);
+    if (saving) void sending.catch(() => {});
+    if (away) {
+      await saving?.catch(() => {});
+      if (accountId && stillDrafted()) {
+        writeChatDraft(accountId, fanId, "");
+        writeChatRich(accountId, fanId, null);
+      }
+      dispatchAwaySends({ type: "ended", id: awayId });
+    } else {
+      if (saving) {
+        setOutSend({ kind: "saving" });
+        await saving.catch(() => {});
+        setOutSend(IDLE);
+      }
+      const typed = saving && liveRef.current ? editsAfterSend(refused, liveRef.current.fullDraft) : null;
+      emptyComposer("sent");
+      if (typed) putBack(typed);
+      focusInput();
+      const go = opts?.next === "advance" ? () => onAdvance?.(1)
+        : opts?.next === "jump" && afterSend ? () => afterSend(true) : undefined;
+      try {
+        if (go) queue.advanceAfter(sending, !!args.scheduledAt, go);
+        else afterSend?.(false);
+      } catch (err) {
+        console.error(err);
+      }
     }
     void scripts.afterSend(refused.draft.script, sending);
     let sent: SendOutcome | undefined | void;
@@ -350,16 +391,16 @@ export function Composer({
       // An immediate send carries its failure on the red bubble (with retry); only scheduled paths reject here.
       if (!args.scheduledAt) throw err;
       const why = plainReason(err instanceof Error && err.message ? err.message : undefined) ?? "unknown error";
-      if (afterRefusedSchedule(liveRef.current?.fullDraft ?? null) === "restore") {
+      if (!away && afterRefusedSchedule(liveRef.current?.fullDraft ?? null) === "restore") {
         putBack(refused);
         showToast(`⚠ Not scheduled — ${why}`);
       } else {
-        const shown = liveRef.current?.fullDraft.draft.attached.map((m) => m._localPreview) ?? [];
+        const shown = (away ? null : liveRef.current)?.fullDraft.draft.attached.map((m) => m._localPreview) ?? [];
         previews.forget(offerRefusedSchedule({ ...refused, accountId, fanId, fanName, why }, epoch, shown));
       }
       return;
     }
-    if (args.scheduledAt) showToast(scheduledToast(args.scheduledAt, Date.now(), EXECUTOR_MAX_MINUTES));
+    if (args.scheduledAt && !away) showToast(scheduledToast(args.scheduledAt, Date.now(), EXECUTOR_MAX_MINUTES));
     if (!trailingGifs.length) return;
     const sendGifs = async () => {
       for (const g of trailingGifs) await onSend({ text: "", giphyId: g.id });
@@ -373,7 +414,7 @@ export function Composer({
 
   useLayoutEffect(() => {
     const ta = textareaRef.current;
-    if (!ta) return;
+    if (!ta || globalThis.CSS?.supports?.("field-sizing", "content")) return;
     const frame = requestAnimationFrame(() => {
       ta.style.height = "auto";
       if (ta.scrollHeight) ta.style.height = `${ta.scrollHeight}px`;
@@ -679,6 +720,14 @@ export function Composer({
               onDismiss={() => dismissOffer(offer)}
             />
           ))}
+          {awaySends.filter((s) => s.phase === "failed").map((s) => (
+            <AwaySendNotice
+              key={s.id}
+              send={s}
+              here={isAwaySendHere(s, accountId, fanId)}
+              onDismiss={() => dispatchAwaySends({ type: "ended", id: s.id })}
+            />
+          ))}
           {sendToast && (
             <div className={cn(MP.ours.Composer.notice, "flex items-center bg-accent/10 border-accent/30 text-[var(--inf-accent-text,var(--color-accent))]")}>
               <span className="flex-1">{sendToast}</span>
@@ -839,7 +888,7 @@ export function Composer({
               disabled={disabled}
               readOnly={translating}
               placeholder={placeholder ?? 'Press "/" + keyword to quickly search scripts'}
-              className={cn(MP.composer.input, MP.ours.Composer.input, "w-full bg-transparent placeholder:text-muted placeholder:truncate focus:outline-none resize-none overflow-y-auto")}
+              className={cn(MP.composer.input, MP.ours.Composer.input, "w-full bg-transparent placeholder:text-muted placeholder:truncate focus:outline-none resize-none overflow-y-auto [field-sizing:content]")}
             />
           )}
         </div>
@@ -941,6 +990,21 @@ function RefusedOfferNotice({ offer, here, onRestore, onDismiss }: {
           </button>
         </>
       )}
+    </div>
+  );
+}
+
+function AwaySendNotice({ send, here, onDismiss }: { send: AwaySend; here: boolean; onDismiss: () => void }) {
+  return (
+    <div role="alert" className={cn(MP.ours.Composer.notice, "flex items-center bg-err/10 border-err/30 text-err")}>
+      <span className="flex-1">
+        {here
+          ? `⚠ Not sent — ${send.why}. Your draft is kept.`
+          : `⚠ Not sent to ${send.fanName || "another Fan"} — ${send.why}. The draft is kept in that chat.`}
+      </span>
+      <button type="button" onClick={onDismiss} className="text-fg-dim hover:text-fg" title="Dismiss">
+        ✕
+      </button>
     </div>
   );
 }

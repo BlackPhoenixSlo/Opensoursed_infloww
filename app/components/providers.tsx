@@ -23,7 +23,7 @@ import { leaveServer, listenNotificationClicks } from "@/lib/webPush";
 import { createIdbPersister, LEGACY_LOCALSTORAGE_KEY, persistQueryClientLazily } from "@/lib/rqPersister";
 import { onScreenRefreshed } from "@/lib/screenBundle";
 import { snapshotOptions } from "@/lib/persistPolicy";
-import { STALE_CELL_GEN_EVENT, chatListRetry, queryRetry } from "@/lib/relay";
+import { STALE_CELL_GEN_EVENT, chatListRetry, queryRetry, threadRetryDelay } from "@/lib/relay";
 
 // Bump when the persisted cache shape changes, else old snapshots render as garbage.
 const CACHE_BUSTER = "v3.5";
@@ -36,26 +36,29 @@ function DropWatcherScope() {
   return null;
 }
 
+export function createAppQueryClient(): QueryClient {
+  const qc = new QueryClient({
+    defaultOptions: {
+      queries: {
+        // chatters re-open tabs across days; per-query overrides where freshness matters
+        staleTime: 3 * 24 * 60 * 60 * 1000,
+        gcTime:    15 * 60 * 1000,
+        refetchOnWindowFocus: false,
+        retry: queryRetry,
+      },
+      mutations: {
+        retry: 0,
+      },
+    },
+  });
+  qc.setQueryDefaults(["chats"], { retry: chatListRetry });
+  qc.setQueryDefaults(["messages"], { retryDelay: threadRetryDelay });
+  return qc;
+}
+
 export default function Providers({ children }: { children: React.ReactNode }) {
   // lazy init: StrictMode would re-create the client every render and lose in-flight cache
-  const [queryClient] = useState(() => {
-    const qc = new QueryClient({
-      defaultOptions: {
-        queries: {
-          // chatters re-open tabs across days; per-query overrides where freshness matters
-          staleTime: 3 * 24 * 60 * 60 * 1000,
-          gcTime:    15 * 60 * 1000,
-          refetchOnWindowFocus: false,
-          retry: queryRetry,
-        },
-        mutations: {
-          retry: 0,
-        },
-      },
-    });
-    qc.setQueryDefaults(["chats"], { retry: chatListRetry });
-    return qc;
-  });
+  const [queryClient] = useState(createAppQueryClient);
 
   // true until the IndexedDB restore ends: otherwise queries race it and refetch what is already persisted
   const [isRestoring, setIsRestoring] = useState(true);

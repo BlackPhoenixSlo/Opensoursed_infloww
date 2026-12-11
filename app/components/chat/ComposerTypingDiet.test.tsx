@@ -84,6 +84,16 @@ describe("Composer: per-keystroke work", () => {
     expect(heightSet.mock.calls.length).toBeLessThanOrEqual(2);
   });
 
+  it("leaves textarea height to CSS where field-sizing works, so no keystroke forces a layout", async () => {
+    vi.stubGlobal("CSS", { supports: (prop: string, value: string) => prop === "field-sizing" && value === "content" });
+    const { user } = await settledComposer();
+    const heightSet = vi.spyOn(textbox().style, "height", "set");
+    await user.type(textbox(), "abc{Enter}");
+    await act(async () => { vi.advanceTimersByTime(200); });
+    expect(textbox().className).toContain("[field-sizing:content]");
+    expect(heightSet).not.toHaveBeenCalled();
+  });
+
   it("shows the warning once typing pauses and drops it at once when cleared", async () => {
     const { user } = await settledComposer();
     await user.type(textbox(), "pay me on venmo");

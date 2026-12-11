@@ -190,6 +190,25 @@ describe("load errors never hide cached history", () => {
     expect(container.textContent).toContain("no longer exists");
   });
 
+  it("names OnlyFans' rate limit instead of the loading skeleton when nothing is cached", () => {
+    const busy = new RelayError(502, { detail: { upstream_status: 429, upstream_body: "busy" } });
+    const { container } = renderWithProviders(
+      <MessageList {...baseProps} isError error={busy} messages={[]} ownerUserId={555} />,
+    );
+    expect(container.querySelector(".text-err")?.textContent).toBe("OnlyFans is busy. Try again shortly.");
+    expect(container.querySelector('[aria-label="Loading messages"]')).toBeNull();
+  });
+
+  it("names a rate limit it is handed over saved rows", () => {
+    const busy = new RelayError(502, { detail: { upstream_status: 429, upstream_body: "busy" } });
+    const { container } = renderWithProviders(
+      <MessageList {...baseProps} isError error={busy} messages={[msg({ id: 1, text: "cached line" })]} ownerUserId={555} />,
+    );
+    expect(container.querySelector(".text-err")?.textContent).toBe("OnlyFans is busy. Try again shortly. Showing the last messages we saved.");
+    expect(container.querySelector("[data-thread-error]")?.getAttribute("data-thread-error")).toBe("rate-limited");
+    expect(container.textContent).toContain("cached line");
+  });
+
   it("distinguishes transient failures, because those ARE worth retrying", () => {
     const { container } = renderWithProviders(
       <MessageList
@@ -202,6 +221,7 @@ describe("load errors never hide cached history", () => {
     );
     expect(container.textContent).toContain("timed out");
     expect(container.textContent).not.toContain("no longer exists");
+    expect(container.querySelector("[data-thread-error]")?.getAttribute("data-thread-error")).toBe("error");
   });
 });
 

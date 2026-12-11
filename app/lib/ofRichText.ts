@@ -1,4 +1,4 @@
-import { COLOR_CLASSES, DROP_CONTENT, SIZE_CLASSES, runsHtml } from "@/lib/ofMirrorFormat";
+import { COLOR_CLASSES, DROP_CONTENT, SIZE_CLASSES, runsHtml } from "@/lib/ofRichTokens";
 
 export type OfRun =
   | { text: string; bold: boolean; italic: boolean; color: string | null; size: string | null }
@@ -239,3 +239,7 @@ export const ofDocToHtml = (doc: OfDoc): string =>
     : { text: r.text, bold: r.bold, italic: r.italic, classes: [r.size, r.color].filter(Boolean).join(" ") })))}</p>`).join("");
 
 export const sanitizeOfHtml = (html: string): string => ofDocToHtml(parseOfHtml(html));
+
+export const editorPlain = (html: string): string =>
+  decodeEntities(html.replace(/^<p>|<\/p>$/g, "").replace(/<\/p><p>|<br>/g, "\n").replace(/<[^>]*>/g, ""))
+    .replace(/\u00a0/g, " ");

@@ -7,7 +7,7 @@ import type { QueryClient } from "@tanstack/react-query";
 
 import { useScope } from "@/contexts/ScopeContext";
 import { useActiveAccounts } from "@/hooks/useAccounts";
-import { alertFresh } from "@/lib/alertFresh";
+import { alertFresh, saleSoundFresh } from "@/lib/alertFresh";
 import { useDeferredMount } from "@/hooks/useDeferredMount";
 import { allowsDisplayedInbox } from "@/hooks/useInboxPickGate";
 import { useNotificationSettings } from "@/hooks/useNotificationSettings";
@@ -43,7 +43,7 @@ import {
 } from "./toastStore";
 
 function playSaleSound(s: NotifSettings, n: Arrival): void {
-  if (!isMoney(n.typeKey) || !alertFresh(n.createdMs)) return;
+  if (!isMoney(n.typeKey) || !saleSoundFresh(n.createdMs)) return;
   if (s.enabled && s.sounds.sale.on && claimUnseen(`${n.accountId}#sound`, n.id)) {
     playAlertOnce(`${n.accountId}:${n.id}`, s.sounds.sale.sound);
   }

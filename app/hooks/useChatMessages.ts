@@ -12,7 +12,7 @@ import { appendMsg, dropMsg, dropTombstoned, failMsg, queueMsg, reconcileMsg, TH
 import { perfDelivered, perfError, perfLog, perfOpId, perfPaintPending } from "@/lib/perfLog";
 import { newestThumbs, preloadImages } from "@/lib/ofMedia";
 import { asBackground, useYieldOnOpen } from "@/lib/yieldOnOpen";
-import { seedKey } from "./useChatMessagesLocal";
+import { savedRowsOnly, seedKey } from "./useChatMessagesLocal";
 
 import {
   canLoadOlder, hasOlder as pagerHasOlder, initialOlderPager, isLoadingOlder as pagerLoading, OLDER_TIMEOUT_MS,
@@ -48,7 +48,7 @@ function oldestFetchedId(page: OFMessage[]): FanId | null {
   return page.find((m) => isValidFanId(m.id))?.id ?? null;
 }
 
-type ThreadHead = { oldest: FanId | null; hasMore?: boolean; continuation?: string };
+type ThreadHead = { oldest: FanId | null; hasMore?: boolean; continuation?: string; at: number };
 const heads = new Map<string, ThreadHead>();
 
 export function liveHeadFetched(accountId: string, fanId: FanId): boolean {
@@ -73,7 +73,7 @@ async function fetchHeadPage(
   const list = (resp.list || []).slice().reverse();
   const oldest = oldestFetchedId(list);
   const key = `${accountId}:${fanId}`;
-  heads.set(key, { oldest: oldest ?? heads.get(key)?.oldest ?? null, hasMore: !!resp.hasMore, continuation: resp.nextBeforeId });
+  heads.set(key, { oldest: oldest ?? heads.get(key)?.oldest ?? null, hasMore: !!resp.hasMore, continuation: resp.nextBeforeId, at: Date.now() });
   return { list, hasMore: !!resp.hasMore, cursor: resp.nextBeforeId ?? oldest };
 }
 
@@ -147,8 +147,10 @@ export function useChatMessages({
 
   const chatKey = `${accountId ?? ""}:${fanId ?? ""}`;
   const chatRef = useRef(chatKey);
+  const [openedAt, setOpenedAt] = useState(Date.now);
   if (chatRef.current !== chatKey) {
     chatRef.current = chatKey;
+    setOpenedAt(Date.now());
     oldestCursorRef.current = null;
     const fresh = startPager();
     pagerRef.current = fresh;
@@ -168,7 +170,7 @@ export function useChatMessages({
       const opId = perfOpId("chat.messages");
       const seeded = new Set(qc.getQueriesData<{ messages?: { message_id: number | string }[] }>({ queryKey: seedKey(accountId, fanId) })
         .flatMap(([, d]) => d?.messages ?? []).map((r) => String(r.message_id)));
-      const cold = !(qc.getQueryData<OFMessage[]>(queryKey) || []).some((m) => !m._head && !seeded.has(String(m.id)));
+      const cold = savedRowsOnly(qc.getQueryData<OFMessage[]>(queryKey) || [], seeded);
       const phase = cold ? "initial" : "refresh";
       perfLog(opId, "chat.messages", "requested", {
         accountId, fanId, phase, limit: PAGE_SIZE,
@@ -300,6 +302,7 @@ export function useChatMessages({
   );
 
   const prefetchHead = ridesPrefetch ? heads.get(`${accountId}:${fanId}`) : undefined;
+  const staleMs = prefetchWindowMs ?? STALE_MS;
   return {
     ...query,
     loadOlder,
@@ -308,6 +311,7 @@ export function useChatMessages({
     isLoadingOlder: pagerLoading(pager),
     olderFailed: pagerFailed(pager),
     headSettled: pager.headSettled || prefetchHead?.hasMore === false || headCursor(prefetchHead, query.data) != null,
+    liveHead: (heads.get(chatKey)?.at ?? -Infinity) >= openedAt - staleMs,
     refresh,
     appendLocal,
     reconcileLocal,

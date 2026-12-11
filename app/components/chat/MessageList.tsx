@@ -8,6 +8,7 @@ import { type FanId } from "@/lib/fanId";
 import type { RetryOpts } from "@/lib/sendStash";
 import { cn } from "@/lib/utils";
 import { useEffectiveTranslateMode, useHideOriginal, useTranslateTarget } from "@/hooks/useTranslateMode";
+import { useManualTranslationAllowed } from "@/lib/appliedSettings";
 import { useCanOrFallback } from "@/hooks/useCan";
 import { useAccountRow } from "@/hooks/useAccountRow";
 import { useChatOpenSettle } from "@/hooks/useVisibleWait";
@@ -113,7 +114,8 @@ export function MessageList(props: MessageListProps) {
   const platform = row ? accountPlatform(row) : null;
   const textLock = useCanOrFallback(accountId, "locked_text");
   const loadErrorCopy = { platform, notFound: `This fan's ${platformRow(platform)?.label ?? "OnlyFans"} account no longer exists.` };
-  const { on: translateOn, allowed: translateAllowed } = useEffectiveTranslateMode(accountId);
+  const { on: translateOn, allowed: autoTranslate } = useEffectiveTranslateMode(accountId);
+  const translateAllowed = useManualTranslationAllowed(accountId);
   const [fanLanguage] = useFanLanguage(accountId, fanId ?? null);
   const [target] = useTranslateTarget();
   const [hideOriginal] = useHideOriginal();
@@ -199,10 +201,11 @@ export function MessageList(props: MessageListProps) {
       </div>
     );
   }
+  const threadErrorKind = isRateLimited(error) ? "rate-limited" : "error";
   // A failed refresh is fatal only with nothing cached; a deleted fan 404s every poll forever and blanking the thread loses the only copy.
   if (isError && messages.length === 0) {
     return (
-      <div className="flex-1 min-h-0 grid place-items-center p-8 text-center text-sm text-err">
+      <div data-thread-error={threadErrorKind} className="flex-1 min-h-0 grid place-items-center p-8 text-center text-sm text-err">
         {describeLoadError(error, loadErrorCopy)}
       </div>
     );
@@ -282,9 +285,10 @@ export function MessageList(props: MessageListProps) {
       style={{ overflowAnchor: "none" }}
       className={cn("h-full overflow-y-auto overflow-x-hidden overscroll-y-contain flex flex-col", MP.messageList.body)}
     >
-      {isError && !isRateLimited(error) && (
+      {isError && (
         <div
           role="status"
+          data-thread-error={threadErrorKind}
           className={cn(MP.ours.MessageList.notice, "sticky z-20 bg-err/10 text-err",
                         "border-err/30 backdrop-blur-sm")}
         >
@@ -364,6 +368,7 @@ export function MessageList(props: MessageListProps) {
             threadTranslate={translateOn}
             threadTranslation={threadTranslation}
             translateAllowed={translateAllowed}
+            translateManualOnly={!autoTranslate}
             runFirst={runFirst.has(m)}
             runLast={runLast.has(m)}
             avatarUrl={(isOutgoing || isOptimisticOutgoing ? creatorAvatar : fanAvatar) ?? null}

@@ -117,7 +117,8 @@ function recovery(ep: Episode, c: EpisodeCtx, end: number): EpisodeRow {
     meta: {
       accountId: ep.accountId, blockedMs: ep.blocked0 == null ? 0 : Math.max(0, (ep.acceptedAt ?? end) - ep.blocked0),
       sendsRefused: ep.refused, draftKept: kept("draft"), attachKept: kept("attach"),
-      scriptPlaceKept: (s.step === last.step && s.cursor === last.cursor) || ep.sent.step,
+      scriptPlaceKept: (s.step === last.step && s.cursor === last.cursor) || ep.sent.step ||
+        (s.step !== "" && last.cursor === s.step),
     },
   };
 }

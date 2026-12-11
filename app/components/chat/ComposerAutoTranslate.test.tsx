@@ -7,7 +7,8 @@ vi.mock("@/lib/relay", async (orig) =>
 vi.mock("./VaultPicker", async () =>
   (await import("./composerTestHarness")).vaultPickerStubModule);
 
-import { fanLanguageKey } from "@/lib/fanLanguage";
+import { fanLanguageKey, REMEMBERED_FAN_LANGUAGES_KEY } from "@/lib/fanLanguage";
+import { readChatDraft } from "@/lib/chatDrafts";
 import { resetTranslationsForTests } from "@/hooks/useTranslations";
 import { SEND_TRANSLATE_TIMEOUT_MS } from "./outboundSend";
 import { renderWithProviders } from "@/test-utils";
@@ -336,20 +337,61 @@ describe("Composer: send replies in the Fan's language", () => {
     expect(await screen.findByText("Draft changed — nothing sent")).toBeVisible();
   });
 
-  it("a switch to another Fan during the fetch sends nothing", async () => {
+  it("a switch to another Fan during the fetch sends the translation to the first Fan and clears its draft", async () => {
     mode = "hold";
     const user = userEvent.setup();
     const { onSend, rerender } = await renderComposer({ fanId: FAN, detectedLanguage: "de" });
-    const { Composer } = await import("./Composer");
+
+    await user.type(textbox(), "hello");
+    await act(() => new Promise((r) => setTimeout(r, 1_300)));
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(sendCalls()).toHaveLength(1));
+    rerender(<Composer key="b" accountId="acct-1" fanId={FAN + 1} onSend={onSend} detectedLanguage="de" />);
+    await release();
+
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+    expect(onSend.mock.calls[0][0]).toEqual({ text: "[de] hello", clickedAt: expect.any(Number) });
+    await waitFor(() => expect(readChatDraft("acct-1", FAN)).toBe(""));
+    expect(textbox().value).toBe("");
+  });
+
+  it("back on that Fan while it still translates: Translating…, no second send, then the composer empties", async () => {
+    mode = "hold";
+    const user = userEvent.setup();
+    const { onSend, rerender } = await renderComposer({ fanId: FAN, detectedLanguage: "de" });
 
     await user.type(textbox(), "hello");
     await user.keyboard("{Enter}");
     await waitFor(() => expect(sendCalls()).toHaveLength(1));
-    rerender(<Composer accountId="acct-1" fanId={FAN + 1} onSend={onSend} detectedLanguage="de" />);
+    rerender(<Composer key="b" accountId="acct-1" fanId={FAN + 1} onSend={onSend} detectedLanguage="de" />);
+    rerender(<Composer key="c" accountId="acct-1" fanId={FAN} onSend={onSend} detectedLanguage="de" />);
+
+    expect(textbox().value).toBe("hello");
+    expect(textbox()).toHaveAttribute("readonly");
+    expect(screen.getByRole("button", { name: "Translating…" })).toBeDisabled();
+    fireEvent.keyDown(textbox(), { key: "Enter" });
+    expect(sendCalls()).toHaveLength(1);
     await release();
 
-    await new Promise((r) => setTimeout(r, 0));
+    await waitFor(() => expect(textbox().value).toBe(""));
+    expect(onSend).toHaveBeenCalledTimes(1);
+    expect(onSend.mock.calls[0][0].text).toBe("[de] hello");
+  });
+
+  it("a failed translation after a switch sends nothing, keeps the draft and names the Fan", async () => {
+    mode = "hold";
+    const user = userEvent.setup();
+    const { onSend, rerender } = await renderComposer({ fanId: FAN, fanName: "Mia", detectedLanguage: "de" });
+
+    await user.type(textbox(), "hello");
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(sendCalls()).toHaveLength(1));
+    rerender(<Composer key="b" accountId="acct-1" fanId={FAN + 1} onSend={onSend} detectedLanguage="de" />);
+    await act(async () => { pending.splice(0).forEach((r) => r({ results: [null] })); });
+
+    expect(await screen.findByText(/Not sent to Mia — the translation failed/)).toBeVisible();
     expect(onSend).not.toHaveBeenCalled();
+    expect(readChatDraft("acct-1", FAN)).toBe("hello");
   });
 
   it("media-only sends never ask for a translation", async () => {
@@ -515,6 +557,74 @@ describe("the Fan's detected language", () => {
     await user.keyboard("{Enter}");
     expect(await screen.findByRole("alert")).toHaveTextContent(/Couldn’t detect the fan’s language/);
     expect(onSend).not.toHaveBeenCalled();
+  });
+
+  it("a German Fan stays German through short replies, a pending re-detection and a remount", async () => {
+    resetTranslationsForTests();
+    localStorage.setItem("chatterly:translate-en", "1");
+    const langs: Record<string, string> = { ok: "en", ja: "et", mmm: "en", haha: "en" };
+    relayPost.mockImplementation((path: string, body?: unknown) => {
+      if (path !== "/admin/translate") return Promise.resolve({});
+      const { texts } = body as { texts: string[] };
+      if (texts.includes("lol")) return new Promise(() => {});
+      return Promise.resolve({ results: texts.map((text) => ({ text, lang: langs[text] ?? "de" })) });
+    });
+    const german = ["Ich habe heute an dich gedacht", "Was machst du heute Abend so", "Deine Bilder sind wunderschön"]
+      .map((text, i) => msg({ id: i + 1, text, fromUser: { id: 42 } }));
+    const tail = ["ok", "ja", "mmm", "haha"].map((text, i) => msg({ id: i + 10, text, fromUser: { id: 42 } }));
+    function Thread({ messages }: { messages: ReturnType<typeof msg>[] }) {
+      const { language, detecting } = useDetectedFanLanguage(messages, 555, "acct-1", FAN);
+      return <output>{detecting ? "detecting" : language ?? "none"}</output>;
+    }
+    const { rerender, unmount } = renderWithProviders(<Thread messages={[...german, ...tail]} />);
+    await waitFor(() => expect(screen.getByText("de")).toBeVisible());
+    rerender(<Thread messages={[...german, ...tail, msg({ id: 20, text: "lol", fromUser: { id: 42 } })]} />);
+    expect(screen.getByText("de")).toBeVisible();
+    unmount();
+    renderWithProviders(<Thread messages={tail} />);
+    await waitFor(() => expect(screen.getByText("de")).toBeVisible());
+  });
+
+  it("a short-text guess drives the button but is never remembered; long texts are, under one capped key", async () => {
+    resetTranslationsForTests();
+    localStorage.setItem("chatterly:translate-en", "1");
+    const langs: Record<string, string> = { ok: "en", ja: "et", jo: "et", haha: "en" };
+    relayPost.mockImplementation((path: string, body?: unknown) => Promise.resolve(path === "/admin/translate"
+      ? { results: (body as { texts: string[] }).texts.map((text) => ({ text, lang: langs[text] ?? "de" })) }
+      : {}));
+    const say = (id: number, text: string) => msg({ id, text, fromUser: { id: 42 } });
+    function Thread({ messages }: { messages: ReturnType<typeof msg>[] }) {
+      const { language } = useDetectedFanLanguage(messages, 555, "acct-1", FAN);
+      return <output>{language ?? "none"}</output>;
+    }
+    const short = [say(1, "ja"), say(2, "jo")];
+    const { rerender } = renderWithProviders(<Thread messages={short} />);
+    await waitFor(() => expect(screen.getByText("et")).toBeVisible());
+    expect(localStorage.getItem(REMEMBERED_FAN_LANGUAGES_KEY)).toBeNull();
+    rerender(<Thread messages={[...short, say(3, "Ich habe heute an dich gedacht"), say(4, "ok"), say(5, "haha")]} />);
+    await waitFor(() => expect(screen.getByText("none")).toBeVisible());
+    rerender(<Thread messages={[...short, say(3, "Ich habe heute an dich gedacht"), say(6, "Was machst du heute Abend so"), say(4, "ok")]} />);
+    await waitFor(() => expect(screen.getByText("de")).toBeVisible());
+    expect(JSON.parse(localStorage.getItem(REMEMBERED_FAN_LANGUAGES_KEY) ?? "{}")).toEqual({ [`acct-1:${FAN}`]: "de" });
+    expect(Object.keys(localStorage).filter((k) => k.startsWith("mp:fan-lang-auto:"))).toEqual([]);
+  });
+
+  it("an English majority of long texts turns a remembered language off", async () => {
+    resetTranslationsForTests();
+    localStorage.setItem("chatterly:translate-en", "1");
+    relayPost.mockImplementation((path: string, body?: unknown) => Promise.resolve(path === "/admin/translate"
+      ? { results: (body as { texts: string[] }).texts.map((text) => ({ text, lang: text.startsWith("Ich") ? "de" : "en" })) }
+      : {}));
+    const say = (id: number, text: string) => msg({ id, text, fromUser: { id: 42 } });
+    function Thread({ messages }: { messages: ReturnType<typeof msg>[] }) {
+      const { language } = useDetectedFanLanguage(messages, 555, "acct-1", FAN);
+      return <output>{language ?? "none"}</output>;
+    }
+    const german = [say(1, "Ich habe an dich gedacht"), say(2, "Ich vermisse dich so sehr")];
+    const { rerender } = renderWithProviders(<Thread messages={german} />);
+    await waitFor(() => expect(screen.getByText("de")).toBeVisible());
+    rerender(<Thread messages={[...german, say(3, "how was your day today"), say(4, "you look amazing tonight"), say(5, "send me more pics please")]} />);
+    await waitFor(() => expect(screen.getByText("none")).toBeVisible());
   });
 
   it("comes from the Fan's own translated messages only, and never becomes the thread's translate hint", async () => {

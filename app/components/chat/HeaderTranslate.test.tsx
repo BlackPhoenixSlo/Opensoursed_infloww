@@ -49,7 +49,7 @@ describe("HeaderTranslate", () => {
     const toggle = screen.getByRole("button", { name: "Translate messages" });
     expect(toggle).toBeDisabled();
     expect(toggle).toHaveAttribute("aria-pressed", "false");
-    expect(toggle).toHaveAttribute("title", "Translation is off for this Creator");
+    expect(toggle).toHaveAttribute("title", "Auto-translate is off for this Creator: hover a message to translate it");
     await userEvent.click(toggle);
     expect(readTranslateMode()).toBe(true);
   });

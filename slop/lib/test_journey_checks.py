@@ -3,8 +3,9 @@ from pathlib import Path
 
 import pytest
 
-from slop.lib.journey_checks import (allowed_keys, budget, discriminates, dm_match, flips, held_reads, median_diff,
-                                     outage_row, required_missing, row_match, stream_drop, superseded, warm_open)
+from slop.lib.journey_checks import (_valid, allowed_keys, budget, discriminates, dm_match, flips, held_reads,
+                                     median_diff, outage_row, required_missing, row_match, stream_drop, superseded,
+                                     warm_open)
 
 CHATTER, CREATOR, CLICK, OP = "7", "301", 1_000_000, "chat.open:1:ab"
 
@@ -268,6 +269,15 @@ def test_allowlist_rejects_values_off_the_registry_type_and_never_echoes_them(ke
 
 def test_allowlist_accepts_registry_typed_globals():
     assert _dcheck(_dm(extra={"docId": "0f8c2a1e-7b3d-4c5a-9e6f-112233445566", "seq": 3}))[0]
+
+
+@pytest.mark.parametrize("spec, keep, reject", [
+    ("jsfile", "chunk-1.js", "fans.example.com"),
+    ("fnname", "flushSync", "@some_handle"),
+])
+def test_frame_script_specs(spec, keep, reject):
+    assert ALLOW["frame"]["s1File" if spec == "jsfile" else "s1Fn"] == spec
+    assert _valid(spec, keep) and not _valid(spec, reject)
 
 
 def test_row_match_with_allow_rejects_a_key_outside_the_allowlist():

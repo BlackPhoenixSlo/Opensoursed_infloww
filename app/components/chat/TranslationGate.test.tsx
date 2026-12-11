@@ -21,6 +21,7 @@ import { APPLIED_SETTINGS_KEY, type AppliedSettings } from "@/lib/appliedSetting
 import { NO_FLAGS } from "@/lib/featureFlags";
 import { readTranslateMode } from "@/hooks/useTranslateMode";
 import { fanLanguageKey } from "@/lib/fanLanguage";
+import { resetTranslationsForTests } from "@/hooks/useTranslations";
 import { MessageList } from "@/components/chat/MessageList";
 import {
   relayGet, relayPost, renderComposer, resetComposerHarness, routeRelay, tooltipOf,
@@ -31,9 +32,10 @@ const STORAGE_KEY = "chatterly:translate-en";
 const TURNED_OFF = "Translation is off for this Creator";
 
 let aiTranslation = false;
+let manualOnly = false;
 const applied = (): AppliedSettings => ({
   preferences: { tz: null, report_tz: null, week_start: "monday" },
-  messaging: { ai_translation: aiTranslation },
+  messaging: { ai_translation: aiTranslation, ...(manualOnly ? { manual_only: true } : {}) },
   permissions: { enforced: false, pages: null, scope: "all" },
   flags: NO_FLAGS,
 });
@@ -46,6 +48,7 @@ beforeEach(() => {
   resetComposerHarness();
   session = "chatter";
   aiTranslation = false;
+  manualOnly = false;
   heldApplied = null;
   routeRelay("/admin/settings/applied", () => heldApplied ?? applied());
   localStorage.setItem(STORAGE_KEY, "1");
@@ -128,5 +131,20 @@ describe("the thread's translate requests", () => {
     await act(() => queryClient.invalidateQueries({ queryKey: APPLIED_SETTINGS_KEY }));
     await waitFor(() => expect(bubbleBox(container, 501).textContent).toContain(`EN ${fanText}`));
     expect(translateCalls()).toEqual([["/admin/translate", { texts: [fanText], target: "en" }, { accountId: "acct1" }]]);
+  });
+
+  it("with only the Creator's auto-translate off, sends nothing by itself but a per-bubble Translate click translates that message", async () => {
+    manualOnly = true;
+    resetTranslationsForTests();
+    relayPost.mockImplementation((path: string, body?: unknown) => Promise.resolve(path === "/admin/translate"
+      ? { results: (body as { texts: string[] }).texts.map((t) => ({ text: `EN ${t}`, lang: "es" })) } : {}));
+    const { container } = renderWithProviders(thread());
+    const button = await within(container).findByRole("button", { name: "Translate" });
+    await settle();
+    expect(translateCalls()).toEqual([]);
+
+    await act(async () => button.click());
+    await waitFor(() => expect(bubbleBox(container, 501).textContent).toContain(`EN ${fanText}`));
+    expect(translateCalls()).toEqual([["/admin/translate", { texts: [fanText], target: "en", manual: true }, { accountId: "acct1" }]]);
   });
 });

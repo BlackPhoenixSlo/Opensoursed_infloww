@@ -3,7 +3,7 @@
 
 import { useOnlineFanMembership } from "@/hooks/useOnlineSubscribers";
 import type { FanId } from "@/lib/fanId";
-import { MP } from "@/lib/messagesPro";
+import { ONLINE_DOT_CLASS } from "@/lib/onlineDotClass";
 import type { OFChatItem } from "@/lib/relay";
 import { cn } from "@/lib/utils";
 import { isFanOnline, type Seen } from "./isFanOnline";
@@ -34,7 +34,7 @@ export function OnlineDot({ online, className, placement = "avatar" }: {
       aria-label={label}
       title={label}
       className={cn(
-        placement === "avatar" && cn(MP.fanList.onlineDot, "absolute border-[var(--inf-pane,var(--color-panel))]"),
+        placement === "avatar" && cn(ONLINE_DOT_CLASS, "absolute border-[var(--inf-pane,var(--color-panel))]"),
         className,
         online ? "bg-[var(--inf-online,var(--color-ok))]" : "bg-[var(--inf-offline,var(--color-fg-dim))]",
       )}

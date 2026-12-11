@@ -18,7 +18,7 @@ export type FeatureFlags = Record<FeatureFlag, boolean>;
 export interface AppliedSettings {
   /** `null` zones mean "use the browser's". `hide_trial_popup`: Settings › Preferences "Disable free trial popup". */
   preferences: { tz: string | null; report_tz: string | null; week_start: WeekStart; hide_trial_popup?: boolean };
-  messaging: { ai_translation: boolean; translate_on_send?: boolean };
+  messaging: { ai_translation: boolean; manual_only?: boolean; translate_on_send?: boolean };
   permissions: {
     enforced: boolean; pages: string[] | null; scope: "all" | "self"; opt_in?: string[]; denied_actions?: string[];
     denied_cards?: string[];
@@ -61,6 +61,11 @@ export function useAppliedSettingsAfterMount(enabled: boolean): { settings?: App
 
 export function useTranslationAllowed(accountId: string | null): boolean | undefined {
   return useQuery<AppliedSettings>(appliedQuery(usePrincipalId(), accountId)).data?.messaging?.ai_translation;
+}
+
+export function useManualTranslationAllowed(accountId: string | null): boolean {
+  const m = useQuery<AppliedSettings>(appliedQuery(usePrincipalId(), accountId)).data?.messaging;
+  return m?.ai_translation === true || m?.manual_only === true;
 }
 
 export function useTranslateOnSend(accountId: string | null): boolean {

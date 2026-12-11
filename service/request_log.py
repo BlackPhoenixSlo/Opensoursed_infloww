@@ -25,6 +25,12 @@ _SAFETY_KEYS = {
 }
 
 
+def _new_rid() -> str:
+    while (rid := secrets.token_hex(5)).isdigit():
+        pass
+    return rid
+
+
 def _clean(raw: bytes | None, cap: int = 64) -> str:
     return _UNSAFE.sub("", (raw or b"").decode("latin-1"))[:cap]
 
@@ -72,7 +78,7 @@ class RequestLog:
         if scope["type"] != "http" or scope["path"] in _SKIP:
             return await self.app(scope, receive, send)
         hdrs = dict(scope["headers"])
-        rid = _clean(hdrs.get(b"x-request-id")) or secrets.token_hex(5)
+        rid = _clean(hdrs.get(b"x-request-id")) or _new_rid()
         scope.setdefault("state", {})["request_id"] = rid
         t0, done, status, stream = time.perf_counter(), None, 500, False
 

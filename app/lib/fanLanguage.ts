@@ -5,7 +5,7 @@ import { useCallback, useSyncExternalStore } from "react";
 
 import { usePrincipalId } from "@/hooks/useEmployeeKey";
 import type { FanId } from "@/lib/fanId";
-import { readStorage, subscribeToStorage } from "@/lib/storageSync";
+import { createStoredValue, readStorage, subscribeToStorage } from "@/lib/storageSync";
 
 export const LANGUAGES: { code: string; name: string }[] = [
   { code: "ar", name: "Arabic" }, { code: "bg", name: "Bulgarian" }, { code: "zh", name: "Chinese" },
@@ -85,6 +85,88 @@ export function detectFanLanguage(textsOldestFirst: ReadonlyArray<{ inbound: boo
     if (n * 2 > translated) return lang === latestLanguage && lang !== "en" ? lang : null;
   }
   return null;
+}
+
+type Detected = { inbound: boolean; text: string; lang?: string | null };
+
+function isLongText(text: string): boolean {
+  const words = text.trim().split(/\s+/).filter(Boolean).length;
+  const letters = text.match(/\p{L}/gu)?.length ?? 0;
+  return words >= 2 && letters >= 8;
+}
+
+export function longTextLanguage(textsOldestFirst: ReadonlyArray<Detected>): string | undefined {
+  const counts = new Map<string, number>();
+  const distinct = new Set<string>();
+  let seen = 0;
+  let voted = 0;
+  for (let i = textsOldestFirst.length - 1; i >= 0 && seen < DETECT_LAST; i--) {
+    const it = textsOldestFirst[i];
+    if (!it.inbound) continue;
+    seen++;
+    const text = it.text.normalize("NFKC").trim().replace(/\s+/g, " ").toLowerCase();
+    if (!isLongText(text)) continue;
+    if (it.lang === undefined) return undefined;
+    if (!it.lang || it.lang === "und" || distinct.has(text)) continue;
+    distinct.add(text);
+    voted++;
+    counts.set(it.lang, (counts.get(it.lang) ?? 0) + 1);
+  }
+  if (voted < DETECT_MIN) return undefined;
+  for (const [lang, n] of counts) if (n * 2 > voted) return lang;
+  return undefined;
+}
+
+export function stickyFanLanguage(
+  remembered: string | null, textsOldestFirst: ReadonlyArray<Detected>,
+): { language: string | null; remember: string | undefined } {
+  const remember = longTextLanguage(textsOldestFirst);
+  return { language: remember ?? remembered ?? detectFanLanguage(textsOldestFirst), remember };
+}
+
+export const REMEMBERED_FAN_LANGUAGES_KEY = "mp:fan-lang-auto";
+export const REMEMBERED_FAN_LANGUAGES_CAP = 500;
+type RememberedFanLanguages = Readonly<Record<string, string>>;
+
+export const fanSlot = (accountId: string, fanId: FanId) => `${accountId}:${fanId}`;
+
+export function decodeRememberedFanLanguages(raw: string | null): RememberedFanLanguages {
+  try {
+    const parsed: unknown = raw ? JSON.parse(raw) : null;
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      return Object.fromEntries(Object.entries(parsed).filter(([, code]) => typeof code === "string"));
+    }
+  } catch {
+    return {};
+  }
+  return {};
+}
+
+export function rememberFanLanguage(
+  map: RememberedFanLanguages, slot: string, code: string, cap = REMEMBERED_FAN_LANGUAGES_CAP,
+): RememberedFanLanguages {
+  const entries = Object.entries(map).filter(([k]) => k !== slot);
+  entries.push([slot, code]);
+  return Object.fromEntries(entries.slice(-cap));
+}
+
+const rememberedFanLanguages = createStoredValue<RememberedFanLanguages>(
+  REMEMBERED_FAN_LANGUAGES_KEY,
+  "mp-fan-language-auto-change",
+  {},
+  decodeRememberedFanLanguages,
+  (map) => (Object.keys(map).length ? JSON.stringify(map) : null),
+);
+
+export function useRememberedFanLanguage(
+  accountId: string | null, fanId: FanId | null,
+): [string | null, (code: string) => void] {
+  const [map, setMap] = rememberedFanLanguages.use();
+  const slot = accountId && fanId != null ? fanSlot(accountId, fanId) : null;
+  const remember = useCallback((code: string) => {
+    if (slot) setMap(rememberFanLanguage(rememberedFanLanguages.read(), slot, code));
+  }, [slot, setMap]);
+  return [slot ? map[slot] ?? null : null, remember];
 }
 
 const UNSEEN_LANGUAGE = "\u0000";

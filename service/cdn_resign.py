@@ -182,6 +182,14 @@ async def resign(account_id: str, media_id: int, failed_u: str, client: Any, kin
     return await of_pacing.walk(account_id, kind, lambda: _resign(account_id, media_id, failed_u, client))
 
 
+# Remembered inside the flight: the coalesce key drops before joiners resume, so a late caller must already see the fresh url.
+async def _resolve(account_id: str, media_id: int, client: Any) -> vault_stills.Fresh:
+    fresh = await vault_stills.resolve_fresh(account_id, media_id, client)
+    if fresh.media is not None:
+        _remember(account_id, fresh.media)
+    return fresh
+
+
 async def _resign(account_id: str, media_id: int, failed_u: str, client: Any) -> str | None:
     key = (account_id, int(media_id))
     with _lock:
@@ -202,13 +210,11 @@ async def _resign(account_id: str, media_id: int, failed_u: str, client: Any) ->
         _fail(key, FAIL_TRANSIENT_S)
         return None
     reason = "no_same_path"
-    if via == "miss" or current(account_id, failed_u) == failed_u:
+    if current(account_id, failed_u) == failed_u:
         fresh = await relay_coalesce.coalesce(
             ("cdn_resign", account_id, int(media_id)),
-            lambda: vault_stills.resolve_fresh(account_id, int(media_id), client))
-        if fresh.media is not None:
-            _remember(account_id, fresh.media)
-        else:
+            lambda: _resolve(account_id, int(media_id), client))
+        if fresh.media is None:
             reason = fresh.reason
     new = current(account_id, failed_u)
     if new == failed_u:

@@ -41,7 +41,7 @@ AGAIN_B = "slop j12 resend"
 PROBE_A, PROBE_B = "slop j12 probe down", "slop j12 probe back"
 HASH_KIND = "thumb/md5+dhash8+ahash8"
 BANNER = "[data-updating-banner]"
-FAILED = re.compile(r"not confirmed|retry")
+FAILED = re.compile(r"^(not confirmed|failed — retry|App updating — retry soon|Sending paused — retry)$")
 UNCONFIRMED = "not confirmed"
 RETRY = re.compile("retry")
 RECOVERY = "update.recovery"
@@ -60,16 +60,14 @@ C_A_BUDGET = ("J12a budget: a probe send refused while down, the banner shown th
               "back, blocked (refused → accepted) ≤ 5 min, one OF POST (every baseline)")
 C_B = [f"J12b b{i}: a script step picked via / and sent, held at OF's wire when the relay stops, then the chatter "
        "resends while it is down (the bubble shows no Retry) → stored: the held send unconfirmed, the resend refused "
-       "as updating, no retry op, sendsRefused equals the red bubbles, scriptPlaceKept equals the screen (loaded step "
-       "+ Next-in cursor), one OF POST"
+       "as updating, no retry op, sendsRefused equals the red bubbles, scriptPlaceKept equals the screen and holds "
+       "(the loaded step back unchanged, or Next-in offering the step after it), one OF POST"
        for i in range(1, RUNS + 1)]
 C_B_RED = ("J12b red: the send released before the stop → its rows match its own screen and FAIL on \"confirmed\" "
            "against the baseline's screen")
-C_S_RED = ("J12b script red: the same red leg (step confirmed before the stop, plain resend refused) → its row "
-           "matches its own screen and FAILs on scriptPlaceKept against the baseline's screen")
 C_RELOAD = ("J12 reload mid-episode, relay back but not settled → no update.recovery before the reload, then "
             "stored once for the old document (unload send or the next document's outbox adoption)")
-REQUIRED = (*C_A, C_A_RED, *C_B, C_B_RED, C_S_RED, C_RELOAD)
+REQUIRED = (*C_A, C_A_RED, *C_B, C_B_RED, C_RELOAD)
 
 
 def _bits(i: int, k: int) -> str:
@@ -352,7 +350,7 @@ async def _j12b(ctx, browser, http: Http, aid: str, fan: int, label: str, early:
         place0, place1 = pre if before > 0 else pre_resend, await _place(page, box)
         out["next_steps"], out["step_loaded"] = len(place1[1]), [place0[0] is not None, place1[0] is not None]
         out["screen"] = {"unconfirmed": before > 0, "retry_refused": after == before + 1 and out["of_posts"] == 1,
-                         "refused": after, "script_place_kept": place0 == place1}
+                         "refused": after, "script_place_kept": _kept(place0, place1)}
     except Exception as e:  # noqa: BLE001
         out["error"] = type(e).__name__
     finally:
@@ -377,6 +375,12 @@ async def _place(page, box) -> tuple:
     text = await box.input_value()
     nexts = await page.locator("span", has_text=f"Next in “{SCRIPT}”").all_inner_texts()
     return (STEPS.index(text) if text in STEPS else None, tuple(nexts))
+
+
+def _kept(p0: tuple, p1: tuple) -> bool:
+    if p0 == p1:
+        return True
+    return p0[0] is not None and len(p1[1]) == 1 and p1[1][0].strip().endswith(f"· step {p0[0] + 2}")
 
 
 async def _more(loc, n: int) -> bool:
@@ -434,6 +438,8 @@ def _b_match(r: dict, screen: dict, cid, aid: str) -> tuple[bool, dict]:
         return False, {"why": "not held"}
     if r.get("retry_shown"):
         return False, {"why": "retry shown"}
+    if r.get("of_posts") != 1:
+        return False, {"why": "of_posts", "of_posts": r.get("of_posts")}
     ok, d = send_unconfirmed(r["rows"], chatter_id=cid, account_id=aid,
                              screen={k: screen[k] for k in ("unconfirmed", "retry_refused")})
     if not ok:
@@ -499,7 +505,8 @@ async def run(ctx) -> None:
 
     for name, r in zip(C_B, b_runs):
         ok, d = _b_match(r, r["screen"], cid, aid) if r.get("screen") else (False, {"why": "no screen"})
-        ctx.check(name, ok, match=d, screen=r.get("screen"), error=r.get("error"), next_steps=r.get("next_steps"),
+        kept = bool((r.get("screen") or {}).get("script_place_kept"))
+        ctx.check(name, ok and kept, match=d, screen=r.get("screen"), error=r.get("error"), next_steps=r.get("next_steps"),
                   step_loaded=r.get("step_loaded"))
     base_b = next((r["screen"] for r in b_runs if r.get("screen")), None)
     own_b = _b_match(b_red, b_red["screen"], cid, aid)[0] if b_red.get("screen") else False
@@ -510,15 +517,6 @@ async def run(ctx) -> None:
         cross_b = (True, {})
     ctx.check(C_B_RED, own_b and not cross_b[0] and cross_b[1].get("why") == "confirmed", own_ok=own_b,
               cross=cross_b[1], screen=b_red.get("screen"), error=b_red.get("error"))
-
-    if b_red.get("rows") is not None and base_b:
-        cross_s = recovery_match(b_red["rows"], chatter_id=cid, account_id=aid,
-                                 screen={"refused": b_red["screen"]["refused"],
-                                         "script_place_kept": base_b["script_place_kept"]})
-    else:
-        cross_s = (True, {})
-    ctx.check(C_S_RED, own_b and not cross_s[0] and cross_s[1].get("why") == "scriptPlaceKept", own_ok=own_b,
-              cross=cross_s[1], screen=b_red.get("screen"), error=b_red.get("error"))
     land = {"a": [r.get("rows_land_s") for r in a_runs], "a_red": a_red.get("rows_land_s"),
             "b": [r.get("rows_land_s") for r in b_runs], "b_red": b_red.get("rows_land_s"),
             "reload": reload.get("land_s")}

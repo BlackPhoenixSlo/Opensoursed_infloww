@@ -1,18 +1,10 @@
-import type { CellMap } from "@/lib/cellInbox";
+import { missingCells, relaysOf, type Merged, type RelayPart } from "@/lib/cellRelays";
 
-export type RelayPart<T> =
-  | { cell: string | null; control: boolean; ok: true; value: T }
-  | { cell: string | null; control: boolean; ok: false; error: unknown };
+export { missingCells, relaysOf, type Merged, type RelayPart };
 
 export type Tagged<R> = R & { cell: string | null };
 
-export interface Merged<T> { value: T; missing: string[] }
-
 export const AUDIT_LIMIT_MAX = 500;
-
-export function relaysOf(m: CellMap): string[] {
-  return [...new Set([...(m.control ? [m.control] : []), ...m.cells])];
-}
 
 export interface Answer<T> { cell: string | null; control: boolean; value: T }
 
@@ -23,10 +15,6 @@ export function answered<T>(parts: readonly RelayPart<T>[]): Answer<T>[] {
     throw failed && !failed.ok ? failed.error : new Error("No Relay answered");
   }
   return ok;
-}
-
-export function missingCells(parts: readonly RelayPart<unknown>[]): string[] {
-  return parts.flatMap((p) => (!p.ok && p.cell ? [p.cell] : []));
 }
 
 export function settleAll(parts: readonly RelayPart<unknown>[]): void {

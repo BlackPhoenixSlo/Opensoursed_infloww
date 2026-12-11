@@ -3,7 +3,7 @@ import { join, resolve } from "node:path";
 import ts from "typescript";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { perfMeta, perfRoute } from "./perfKinds";
+import { perfFits, perfMeta, perfRoute } from "./perfKinds";
 import REGISTRY from "./perfKinds.json";
 
 const APP = resolve(__dirname, "..");
@@ -111,6 +111,17 @@ describe("perfKinds registry", () => {
     expect(Object.keys(REGISTRY.kinds["interaction.slow"])).toContain("count");
   });
 
+  it("holds the chatter-speed kinds and enums", () => {
+    const k = REGISTRY.kinds as Record<string, Record<string, unknown>>;
+    const fresh = ["tab.machine", "net.probe", "net.sse", "cache.persist", "purchase.toast", "fu.generate", "fu.use", "tab.alerts"];
+    expect(fresh.filter((n) => !Object.hasOwn(k, n))).toEqual([]);
+    expect([k["tab.machine"].shell, k["chat.send"].path, k["purchase.toast"].outcome, k["fu.use"].action]).toEqual([
+      ["desktop", "installed", "tab"], ["direct", "wait", "replay"], ["toast", "rail"],
+      ["copied", "inserted", "sent", "regenerated", "closed"],
+    ]);
+    expect([k.frame.s1File, k.frame.s2Fn, k["chat.list"].status, k["chat.open"].inputDelayMs]).toEqual(["jsfile", "fnname", "int", "num"]);
+  });
+
   it("registers no banned key", () => {
     const keys = Object.values(REGISTRY.kinds).flatMap((k) => Object.keys(k));
     expect(keys.filter((k) => BANNED.includes(k))).toEqual([]);
@@ -148,6 +159,41 @@ describe("perfMeta", () => {
       { accountId: "100000001", cause: "deadline", fgMs: 5 }],
   ])("%s", (_n, kind, meta, want) => {
     expect(perfMeta(kind, meta)).toEqual(want);
+  });
+
+  it.each([
+    ["account safe integer becomes its decimal string", "purchase.toast", { accountId: 301 }, { accountId: "301" }],
+    ["account unsafe integer dropped", "purchase.toast", { accountId: 2 ** 53 }, {}],
+    ["num at 2**53 dropped", "chat.send", { netMs: 2 ** 53, holdMs: -(2 ** 53) + 1 }, { holdMs: -(2 ** 53) + 1 }],
+    ["frame script file and function kept", "frame", { s1File: "ext-helper.js", s1Fn: "flushSync" },
+      { s1File: "ext-helper.js", s1Fn: "flushSync" }],
+    ["frame script file off shape dropped", "frame", { s1File: "fans.example.com", s2File: "1234567890", s1Fn: "@some_handle" }, {}],
+  ])("%s", (_n, kind, meta, want) => {
+    expect(perfMeta(kind, meta)).toEqual(want);
+  });
+
+  const FRAME_REJECTS = ["67890", "1234567890", "fans.example.com", "a/b.js", "app.js?v=1", "x#y", "",
+    "user.name@example.com", "@some_handle", `${"x".repeat(62)}.js`, 5];
+  it.each([
+    ["bool", [true, false], [0, "true"]],
+    ["int", [3, -2, 0], [1.5, 2 ** 53, "3"]],
+    ["num", [1.5, -(2 ** 53) + 1, 0], [2 ** 53, -(2 ** 53), 1e16, Infinity, NaN, "1"]],
+    ["id", [7, "a1:b"], ["", "-x", 1.5]],
+    ["account", [301, "301"], ["", 1.5, "fan 12"]],
+    ["uuid", [UUID, "t-123-ab"], ["not-a-uuid"]],
+    ["rid", ["a1b2c3d4e5"], ["1234567890", "Sentinel_Q7"]],
+    ["jsfile", ["chunk-1.js", "ext-helper.js", "a.mjs", "b.cjs", `${"x".repeat(61)}.js`], FRAME_REJECTS],
+    ["fnname", ["flushSync", "$onClick", "_a1", "x".repeat(64)], [...FRAME_REJECTS, "x".repeat(65), "flush.sync"]],
+    ["route", ["/x"], [1]],
+    ["nope", [], ["x", 1, true]],
+  ] as const)("perfFits %s", (spec, keep, reject) => {
+    expect(keep.filter((v) => !perfFits(spec, v))).toEqual([]);
+    expect(reject.filter((v) => perfFits(spec, v))).toEqual([]);
+  });
+
+  it("perfFits enum keeps only listed values and null", () => {
+    expect([null, "a"].filter((v) => perfFits(["a"], v))).toEqual([null, "a"]);
+    expect(perfFits(["a"], "b")).toBe(false);
   });
 
   it("no meta stays no meta", () => {

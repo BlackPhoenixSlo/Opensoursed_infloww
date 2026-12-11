@@ -67,15 +67,25 @@ async def transcode(event: dict, prior: PriorInboxRow = InboxRowUnpatched.VALUE)
                 _record_queue_frame(account_id, event_type, payload)
             case "new_message":
                 await _touch_fan_from_event(account_id, payload)
-                if account_id and not event.get(td.REPLAY):
-                    import purchase_notifications
-                    await purchase_notifications.announce_live(str(account_id), payload)
             case "other":
                 await _touch_fan_from_event(account_id, payload)
                 _log_unknown(event_type, payload)
     except Exception:
         log.exception("transcode failed (account=%s type=%s)", account_id, event_type)
         write_telemetry.drop("transcode_exception")
+
+
+async def announce_live(event: dict) -> None:
+    r = td.route(event)
+    account_id = event.get("__account_id")
+    if r is None or r[0] != "new_message" or not account_id:
+        return
+    try:
+        import purchase_notifications
+        await purchase_notifications.announce_live(str(account_id), r[2])
+    except Exception:
+        log.exception("live purchase announce failed (account=%s)", account_id)
+        write_telemetry.drop("announce_exception")
 
 
 async def transcode_strict(event: dict, claim: Callable[[], bool], *, retry: bool = False) -> bool:

@@ -9,7 +9,7 @@ import { relay } from "@/lib/relay";
 import { mergeRosterCounts } from "@/lib/cellMerges";
 import { cellMode } from "@/lib/cellFlag";
 import { perCreatorCell } from "@/lib/cellMap";
-import { missingCells, type Merged } from "@/lib/relayParts";
+import { missingCells, type Merged } from "@/lib/cellRelays";
 import { useOptionalUser } from "@/contexts/UserContext";
 import { useOptionalChatter } from "@/contexts/ChatterContext";
 import { usePrincipalId } from "@/hooks/useEmployeeKey";

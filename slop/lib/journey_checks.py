@@ -47,6 +47,8 @@ ERR_NAME = "errName"
 _ID = re.compile(r"\d{1,20}")
 _UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 _RID = re.compile(r"[A-Za-z0-9_-]{1,64}")
+_JSFILE = re.compile(r"[A-Za-z0-9_.$-]+\.(?:js|mjs|cjs)")
+_FNNAME = re.compile(r"[A-Za-z_$][A-Za-z0-9_$]{0,63}")
 
 
 def allowed_keys(registry: dict) -> dict[str, dict]:
@@ -67,7 +69,9 @@ def _valid(spec, v) -> bool:
     return {"num": _num(v), "int": isinstance(v, int) and not isinstance(v, bool), "bool": isinstance(v, bool),
             "account": isinstance(v, str) and bool(_ID.fullmatch(v)),
             "uuid": isinstance(v, str) and bool(_UUID.fullmatch(v)),
-            "rid": isinstance(v, str) and bool(_RID.fullmatch(v))}.get(spec, False)
+            "rid": isinstance(v, str) and bool(_RID.fullmatch(v)),
+            "jsfile": isinstance(v, str) and len(v) <= 64 and bool(_JSFILE.fullmatch(v)),
+            "fnname": isinstance(v, str) and bool(_FNNAME.fullmatch(v))}.get(spec, False)
 
 
 def _clean(r: dict, allow: dict[str, dict]) -> bool:

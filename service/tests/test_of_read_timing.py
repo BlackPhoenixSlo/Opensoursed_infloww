@@ -185,7 +185,7 @@ def case_a_search_deep_page_is_still_refused():
     assert r.status_code == 428 and fake.gets("/api2/v2/chats") == 0, r.text
 
 
-def case_only_chat_list_reads_get_the_short_gate_budget():
+def case_chat_list_and_user_thread_head_reads_get_the_short_gate_budget():
     import of_pacing
     _fresh()
     seen: list[tuple[str, float | None]] = []
@@ -198,9 +198,11 @@ def case_only_chat_list_reads_get_the_short_gate_budget():
     try:
         _get("/api/of/v2/chats?limit=10")
         _get("/api/of/v2/chats/77/messages")
+        _get("/api/of/v2/chats/77/messages?before_id=5")
     finally:
         of_pacing.absorb_429 = real
-    assert seen == [(None, of_pacing.LIST_READ_BUDGET_S), (None, None)], seen
+    short = of_pacing.LIST_READ_BUDGET_S
+    assert seen == [(None, short), (None, short), (None, None)], seen
 
 
 def case_upstream_status_names_the_of_answer():
@@ -211,6 +213,29 @@ def case_upstream_status_names_the_of_answer():
     assert r.status_code == 502, r.text
     kv = _parse(LINES.lines[-1])
     assert (kv["status"], kv["upstream"], kv["caller"]) == ("502", "401", "poll"), kv
+
+
+def case_a_thread_head_under_of_429_answers_the_app_502_naming_the_429_after_one_read():
+    import of_pacing
+    fake = _fresh()
+    of_pacing._gates.clear()
+    of429 = {"error": {"code": 429, "message": "Too many requests."}}
+
+    def answer(method, url, json_body=None):
+        fake.calls.append((method, of_client._short_path(url)))
+        return _Resp(url, 429, of429)
+
+    fake.client._signed_slots = None
+    fake.client._http_call = answer
+    try:
+        t0 = time.monotonic()
+        r = OWNER_A.get("/api/of/v2/chats/91/messages?limit=30&order=desc&peek=1", headers={"X-Account-Id": A})
+        took = time.monotonic() - t0
+    finally:
+        of_pacing._gates.clear()
+    assert r.status_code == 502, r.text
+    assert r.json() == {"detail": {"upstream_status": 429, "upstream_body": json.dumps(of429)}}, r.text
+    assert fake.gets("/api2/v2/chats/91/messages") == 1 and took < 2.0, (fake.calls, took)
 
 
 def case_a_held_lane_slot_is_lane_wait_not_of_time():

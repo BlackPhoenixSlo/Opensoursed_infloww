@@ -191,6 +191,10 @@ export function mergeSeedIntoMessages(
   return orderThread(missing.length > 0 ? [...missing, ...prev] : prev);
 }
 
+export function savedRowsOnly(rows: readonly OFMessage[], seedIds: ReadonlySet<string>): boolean {
+  return rows.every((m) => m._head || seedIds.has(String(m.id)) || (m._tempId ?? 0) < 0);
+}
+
 export function hasRealHistory(
   rows: readonly OFMessage[],
   cachedAtOpen: ReadonlySet<string>,

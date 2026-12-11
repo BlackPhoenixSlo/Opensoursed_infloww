@@ -36,7 +36,8 @@
       "count": "int",
       "hasMore": "bool",
       "failed": "int",
-      "fromSeed": "bool"
+      "fromSeed": "bool",
+      "status": "int"
     },
     "chat.messages": {
       "accountId": "account",
@@ -59,7 +60,17 @@
       "outcome": ["cancelled", "upload_failed", "rejected", "transport", "updating"],
       "status": "int",
       "confirmed": "bool",
-      "rid": "rid"
+      "rid": "rid",
+      "holdMs": "num",
+      "queueMs": "num",
+      "preIdbMs": "num",
+      "netMs": "num",
+      "postIdbMs": "num",
+      "reconcileMs": "num",
+      "path": ["direct", "wait", "replay"],
+      "inputDelayMs": "num",
+      "heapUsedMb": "num",
+      "heapLimitMb": "num"
     },
     "vault.open": {
       "accountId": "account",
@@ -101,7 +112,8 @@
       "fgMs": "num",
       "empty": "bool",
       "warm": ["hit", "miss", "partial"],
-      "warmedBy": ["hover", "prefetch", "none"]
+      "warmedBy": ["hover", "prefetch", "none"],
+      "inputDelayMs": "num"
     },
     "interaction.slow": {
       "name": [
@@ -122,7 +134,9 @@
       "storage": ["idb", "memory"],
       "eventTiming": "bool",
       "loaf": "bool",
-      "handlerMs": "num"
+      "handlerMs": "num",
+      "timerLateMs": "num",
+      "docsOpen": "int"
     },
     "capture.selfoff": {"observer": ["input", "frame", "scroll"], "handlerMs": "num", "fgPct": "num"},
     "wait.update.modal": {"accountId": "account", "fgMs": "num"},
@@ -154,7 +168,7 @@
     "dm.bubble": {"accountId": "account", "outcome": ["usable", "na"], "excessMs": "num", "paintMs": "num"},
     "input": {
       "name": [
-        "send",
+        "send", "emoji",
         "role:button", "role:link", "role:checkbox", "role:radio", "role:switch", "role:tab", "role:menuitem",
         "role:option", "role:combobox", "role:listbox", "role:textbox", "role:searchbox", "role:slider",
         "role:spinbutton", "role:gridcell", "role:row", "role:treeitem", "role:dialog", "role:menu", "role:img",
@@ -162,10 +176,82 @@
       ],
       "durationMs": "num"
     },
-    "frame": {"blockingMs": "num", "durationMs": "num"},
+    "frame": {
+      "blockingMs": "num", "durationMs": "num",
+      "s1File": "jsfile", "s1Fn": "fnname", "s1Inv": ["user-callback", "event-listener", "resolve-promise", "reject-promise", "classic-script", "module-script", "other"], "s1Ms": "num",
+      "s2File": "jsfile", "s2Fn": "fnname", "s2Inv": ["user-callback", "event-listener", "resolve-promise", "reject-promise", "classic-script", "module-script", "other"], "s2Ms": "num",
+      "s3File": "jsfile", "s3Fn": "fnname", "s3Inv": ["user-callback", "event-listener", "resolve-promise", "reject-promise", "classic-script", "module-script", "other"], "s3Ms": "num"
+    },
     "scroll": {"gapMs": "num"},
     "scripts.open": {"accountId": "account", "count": "int", "hadError": "bool", "rid": "rid"},
-    "scripts.step": {"accountId": "account", "rid": "rid"}
+    "scripts.step": {"accountId": "account", "rid": "rid"},
+    "tab.machine": {
+      "browserMajor": "int",
+      "shell": ["desktop", "installed", "tab"],
+      "shellVer": "int",
+      "hwAccel": "bool",
+      "cores": "int",
+      "memGb": "num",
+      "benchMs": "num",
+      "gpu": ["intel", "nvidia", "amd", "apple", "arm", "software", "other"],
+      "os": ["windows", "macos", "linux", "chromeos", "android", "ios", "other"],
+      "arch": ["x86", "arm", "other"],
+      "bits": "int",
+      "screenW": "int",
+      "screenH": "int",
+      "dpr": "num",
+      "idbRttMs": "num",
+      "heapUsedMb": "num",
+      "heapLimitMb": "num",
+      "charging": "bool"
+    },
+    "net.probe": {
+      "type": ["wifi", "ethernet", "cellular", "none", "other", "unknown"],
+      "effectiveType": ["slow-2g", "2g", "3g", "4g"],
+      "downlinkMbps": "num",
+      "rttMs": "num",
+      "relayRttMs": "num",
+      "downKbps": "num",
+      "probeBytes": "int"
+    },
+    "net.sse": {"reconnects": "int", "windowS": "int"},
+    "cache.persist": {"bytes": "int", "queries": "int", "writeMs": "num"},
+    "purchase.toast": {
+      "accountId": "account",
+      "announceMs": "num",
+      "ageMs": "num",
+      "tier": ["fast", "slow", "backoff"],
+      "source": ["live", "poll"],
+      "idlePaused": "bool",
+      "focused": "bool",
+      "skewKnown": "bool",
+      "outcome": ["toast", "rail"],
+      "why": ["off", "scope", "inbox"]
+    },
+    "fu.generate": {
+      "accountId": "account",
+      "surface": ["fu_panel", "fm_strip", "suggest"],
+      "outcome": ["ok", "empty", "error"],
+      "status": "int",
+      "ms": "num",
+      "options": "int"
+    },
+    "fu.use": {
+      "accountId": "account",
+      "surface": ["fu_panel", "fm_strip", "suggest"],
+      "action": ["copied", "inserted", "sent", "regenerated", "closed"]
+    },
+    "tab.alerts": {
+      "enabled": "bool",
+      "toastBuy": "bool",
+      "toastTip": "bool",
+      "saleSound": "bool",
+      "osPing": "bool",
+      "perm": ["default", "granted", "denied", "unsupported"],
+      "push": "bool",
+      "rail": "bool",
+      "msgNotif": "bool"
+    }
   },
   "class": {
     "tab": "normal", "chat.list": "normal", "chat.messages": "normal", "chat.send": "normal", "vault.open": "normal",
@@ -177,7 +263,9 @@
     "inbox.creator": "normal", "wait.inbox.loading": "normal", "wait.inbox.down": "normal",
     "wait.inbox.cached": "normal", "wait.inbox.empty": "normal", "chat.warm": "normal", "model.switch": "normal",
     "dm.row": "normal", "dm.bubble": "normal", "input": "bulk", "frame": "bulk", "scroll": "bulk",
-    "scripts.open": "normal", "scripts.step": "normal"
+    "scripts.open": "normal", "scripts.step": "normal", "tab.machine": "normal", "net.probe": "normal",
+    "net.sse": "normal", "cache.persist": "normal", "purchase.toast": "normal", "fu.generate": "normal",
+    "fu.use": "normal", "tab.alerts": "normal"
   },
   "budgetMs": {
     "chat.list": 3000, "chat.messages": 1200, "chat.send": 950, "vault.open": 1900, "wait.inbox.grey": 3500,
@@ -187,6 +275,22 @@
     "wait.inbox.cached": 1000, "wait.inbox.empty": 1000, "model.switch": 950, "dm.row": 800, "dm.bubble": 800,
     "input": 200, "frame": 50, "scroll": 50, "scripts.open": 500, "scripts.step": 500,
     "tab": null, "vault.lists": null, "vault.media": null, "wall.media": null, "net": null, "tab.vis": null,
-    "capture.stats": null, "capture.selfoff": null, "update.recovery": null, "chat.warm": null
+    "capture.stats": null, "capture.selfoff": null, "update.recovery": null, "chat.warm": null,
+    "tab.machine": null, "net.probe": null, "net.sse": null, "cache.persist": null, "purchase.toast": null,
+    "fu.generate": null, "fu.use": null, "tab.alerts": null
+  },
+  "chatterBudgets": {
+    "ourP50Ms": 500, "ourP90Ms": 1500, "oursOver3sPct": 5, "bubbleP90Ms": 100, "slowPerSend": 1.0,
+    "typingSlowPerFgHour": 20, "minSends": 10, "taskP90Ms": 60000, "fuFailPct": 20
+  },
+  "purchaseBudgets": {"fastP90Ms": 60000, "slowP90Ms": 330000, "liveP90Ms": 15000},
+  "chatterLabels": {
+    "slowMachine": {"benchOverBaselineX": 2, "coresMax": 2, "gpu": ["software"]},
+    "slowConnection": {"relayRttMsOver": 300, "downKbpsUnder": 1500, "effectiveType": ["slow-2g", "2g", "3g"]},
+    "reasons": {
+      "memGbMax": 8, "idbRttMsOver": 50, "frameBlockedMsPerFgMinOver": 5000, "sseReconnectsPerHourOver": 10,
+      "timerLateP90MsOver": 2000
+    },
+    "manyTabs": {"docsOpenMin": 3}
   }
 }

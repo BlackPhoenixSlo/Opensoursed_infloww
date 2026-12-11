@@ -375,7 +375,7 @@ describe("Send while a file uploads", () => {
     await waitFor(() => expect(cursor()).toEqual({ scriptId: "s2", step: 4 }));
   });
 
-  it.each([false, true])("restores the script chip only after definite failure (uncertain: %s)", async (uncertain) => {
+  it.each([false, true])("an unconfirmed step moves the cursor on; only a definite failure restores the chip (uncertain: %s)", async (uncertain) => {
     const user = userEvent.setup();
     const scriptId = uncertain ? "uncertain promo" : "refused promo";
     const step = script(scriptId, 2, "step two");
@@ -402,7 +402,7 @@ describe("Send while a file uploads", () => {
     expect(sends()).toHaveLength(1);
 
     await act(async () => post.reject(uncertain ? new TypeError("Failed to fetch") : new RelayError(400, {})));
-    expect(cursor()).toEqual({ scriptId, step: 1 });
+    await waitFor(() => expect(cursor()).toEqual({ scriptId, step: uncertain ? 2 : 1 }));
     if (uncertain) {
       await screen.findByText("not confirmed");
       expect(screen.queryByTitle(chip)).toBeNull();

@@ -8,7 +8,7 @@ import { fanName, fanSources } from "@/lib/fanName";
 import { proxyImage } from "@/lib/mediaUrl";
 
 import { messagesPaintKey, useChatMessages } from "@/hooks/useChatMessages";
-import { fetchOlderSeed, hasRealHistory, mergeSeedIntoMessages, useChatMessagesLocal, useSeedIntoThread } from "@/hooks/useChatMessagesLocal";
+import { fetchOlderSeed, hasRealHistory, mergeSeedIntoMessages, savedRowsOnly, useChatMessagesLocal, useSeedIntoThread } from "@/hooks/useChatMessagesLocal";
 import { useChatAttribution } from "@/hooks/useChatAttribution";
 import { useChatScreen } from "@/hooks/useChatScreen";
 import { OPEN_DIALOG, OS_EDGE_PX, useSwipe } from "@/hooks/useSwipe";
@@ -35,7 +35,7 @@ import {
   useCancelServerScheduled,
 } from "@/hooks/useServerScheduledSends";
 import { useEmployee } from "@/contexts/EmployeeContext";
-import { relay, type OFChatItem, type OFMessage } from "@/lib/relay";
+import { relay, shownThreadError, type OFChatItem, type OFMessage } from "@/lib/relay";
 import { sameUserId, type FanId } from "@/lib/fanId";
 import { perfPaintOnce } from "@/lib/perfLog";
 import { patchQueryData } from "@/lib/cacheWrite";
@@ -144,6 +144,11 @@ export function ChatSurface({
   ));
 
   useSeedIntoThread(seedQ, accountId, fanId, chat.lastMessage?.id);
+  const savedOnly = useMemo(
+    () => !handle.liveHead && savedRowsOnly(handle.data ?? [], new Set(seedQ.rows.map((m) => String(m.id)))),
+    [handle.liveHead, handle.data, seedQ.rows],
+  );
+  const threadError = shownThreadError(handle, savedOnly);
 
   // Once OF supplies a cursor, deeper seed rows cannot move it into a gap.
   const loadOlderSeeded = useCallback(async () => {
@@ -215,7 +220,7 @@ export function ChatSurface({
     }
   }, [qc, accountId, fanId, refreshRosterOne]);
 
-  const noteSettled = useMarkChatRead({ accountId, fanId, markRead, platformReady: handle.headSettled, held: markHeld });
+  const noteSettled = useMarkChatRead({ accountId, fanId, markRead, platformReady: handle.headSettled, held: markHeld || !handle.liveHead });
   const settleSend = useCallback((status: SendStatus) => {
     onSendSettled?.(status);
     noteSettled(status);
@@ -436,7 +441,7 @@ export function ChatSurface({
         accountId={accountId} fanId={fanId} chat={chat} onBack={onBack}
         name={headerName} username={fanUsername}
         findOpen={searchOpen} onToggleFind={() => setSearchOpen((v) => !v)}
-        refreshing={isRefreshing || handle.isFetching} onRefresh={handleRefresh}
+        refreshing={isRefreshing || (handle.isFetching && threadError == null)} onRefresh={handleRefresh}
         onOpenNotes={() => dispatchDrawer({ type: "openNotes" })}
         onEditName={() => dispatchDrawer({ type: "editName" })}
         insightsOpen={drawerOpen} onToggleInsights={() => dispatchDrawer({ type: "toggle" })}
@@ -476,9 +481,9 @@ export function ChatSurface({
         ownerUserId={ownerUserId}
         accountId={accountId}
         fanId={fanId}
-        isLoading={handle.isLoading}
-        isError={handle.isError}
-        error={handle.error as Error | null}
+        isLoading={handle.isLoading && threadError == null}
+        isError={threadError != null}
+        error={threadError as Error | null}
         fetchSettled={handle.status === "success" && handle.fetchStatus === "idle"}
         hasRealHistory={realHistory}
         hasOlder={handle.hasOlder}

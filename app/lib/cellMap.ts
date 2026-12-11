@@ -7,7 +7,7 @@ import { cellMode } from "@/lib/cellFlag";
 import { accountPlatform } from "@/lib/platform";
 import type { ListCaller } from "@/hooks/chatListLoadMore";
 import { relay, RelayError, STALE_CELL_GEN_EVENT } from "@/lib/relay";
-import { relaysOf, type RelayPart } from "@/lib/relayParts";
+import { relaysOf, type RelayPart } from "@/lib/cellRelays";
 import {
   CELL_DEADLINE_MS, CELL_PAINT_MS, cellsReducer, cellToken, followUps, greyAccounts, groupByCell, INITIAL_CELLS, inboxCauses,
   loadingAccounts, type Action, type CellMap, type CellsState, type PlacedAccount,

@@ -217,8 +217,10 @@ async def write_blob(s, user_id: str, tab: str, blob: dict[str, Any]) -> None:
     )
 
 
-async def translation_denial(s, contexts: list[AgencyContext], account_id: str | None) -> str | None:
-    if not account_id or not account_registry.translate_on(account_id):
+async def translation_denial(
+    s, contexts: list[AgencyContext], account_id: str | None, *, manual: bool = False,
+) -> str | None:
+    if not account_id or not (manual or account_registry.translate_on(account_id)):
         return "Translation is off for this Creator"
     for ctx in contexts:
         if not ctx.is_owner and not (await applied_blob(s, ctx.agency_user_id, "messaging")).get("ai_translation", True):
@@ -280,7 +282,7 @@ def translate_on_send_enabled() -> bool:
 
 @router.get("/applied")
 async def get_applied(request: Request) -> dict[str, Any]:
-    """`{preferences: {tz, report_tz, week_start, hide_trial_popup}, messaging: {ai_translation, translate_on_send?},
+    """`{preferences: {tz, report_tz, week_start, hide_trial_popup}, messaging: {ai_translation, manual_only?, translate_on_send?},
     permissions: {enforced, pages, scope, opt_in, denied_actions, denied_cards}, flags:
     {<name>: bool}, vault?: {fresh_filter}, reports: {creator_cols}}` for the caller's session; `null` zones mean the browser's,
     `pages: null` every page, `opt_in` the My Automations pages it may use
@@ -301,7 +303,8 @@ async def get_applied(request: Request) -> dict[str, Any]:
     `X-Account-Id` (403 when that Creator is not the chatter's). A chatter
     linked to several Agencies that names no Creator gets `_merged`.
     `ai_translation` is false unless `X-Account-Id` names a Creator whose
-    Translation switch is on (`accounts.translate_on`); `translate_on_send` also needs the
+    Translation switch is on (`accounts.translate_on`); `manual_only` is true when that switch
+    alone is off (per-message clicks still work); `translate_on_send` also needs the
     `TRANSLATE_ON_SEND` env (owner: AE only).
 
     ASSUMPTION: an owner session's `enforced` reports its Agency's switch
@@ -314,8 +317,11 @@ async def get_applied(request: Request) -> dict[str, Any]:
     async with get_session() as s:
         parts = [await _applied_in(s, ctx) for ctx in contexts]
         allowed = await translation_denial(s, contexts, account_id) is None
+        manual_only = not allowed and await translation_denial(s, contexts, account_id, manual=True) is None
     out = parts[0] if len(parts) == 1 else _merged(parts)
     out["messaging"] = {"ai_translation": allowed}
+    if manual_only:
+        out["messaging"]["manual_only"] = True
     if fresh_filter_enabled():
         out["vault"] = {"fresh_filter": True}
     if allowed and translate_on_send_enabled():

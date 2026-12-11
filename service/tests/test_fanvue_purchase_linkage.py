@@ -93,7 +93,7 @@ def _fan(fan_uuid: str) -> int:
     return fanvue_ids.to_alias(A, "fan", fan_uuid)
 
 
-PHOTO, PHOTO2 = (fanvue_ids.to_alias(A, "media", _uuid(0x3, n)) for n in (1, 2))
+PHOTO, PHOTO2, VIDEO = (fanvue_ids.to_alias(A, "media", _uuid(0x3, n)) for n in (1, 2, 3))
 
 
 def _granted(method: str, *fans: str):
@@ -242,7 +242,7 @@ async def case_a_paid_follow_up_refuses_before_its_claim_as_the_burst_gate_gives
     alias, msg_uuid = await _send_ppv(PAID_MEDIA_FAN, 4.0)
     _buy(PAID_MEDIA_FAN, msg_uuid, 400, datetime.now(timezone.utc) - timedelta(minutes=10))
     await _revenue_tick()
-    await _rule(delay_range=[1, 3], media_ids=[PHOTO], price_cents=500)
+    await _rule(delay_range=[1, 3], media_ids=[VIDEO], price_cents=500)
     alone = patch.object(media_cotag, "would_cotag", lambda *_a: False)
     start = len(FAKE.calls)
     got = await _follow_up()
@@ -256,7 +256,7 @@ async def case_a_paid_follow_up_refuses_before_its_claim_as_the_burst_gate_gives
     assert (got["sent"], got.get("reason")) == (1, None), got
     [(path, body)] = _posts(start)
     assert (path, body["price"], body["mediaUuids"]) == (f"/v1/chats/{PAID_MEDIA_FAN}/message", 500,
-                                                         [_uuid(0x3, 1)]), body
+                                                         [_uuid(0x3, 3)]), body
     assert (_fan(PAID_MEDIA_FAN), alias) in await _claims()
 
 

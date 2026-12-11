@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/relay", () => ({ relay: { get: vi.fn() } }));
 
-import { fetchOlderSeed, hasRealHistory, mapRows, mergeSeedIntoMessages } from "@/hooks/useChatMessagesLocal";
+import { fetchOlderSeed, hasRealHistory, mapRows, mergeSeedIntoMessages, savedRowsOnly } from "@/hooks/useChatMessagesLocal";
 import { MASS_PLACEHOLDER_END } from "@/hooks/useChatMessages";
 import { chatOpenState, type ThreadState } from "@/lib/perfSpans";
 import { relay, type OFMessage } from "@/lib/relay";
@@ -159,6 +159,55 @@ describe("mapRows — is_paid → isPaid unlock signal", () => {
   it("maps an unpaid / null-paid PPV to isPaid=false", () => {
     expect(mapRows([ppvRow({ is_paid: null })], "acct1", 42, NOW)[0].isPaid).toBe(false);
     expect(mapRows([ppvRow({ is_paid: false })], "acct1", 42, NOW)[0].isPaid).toBe(false);
+  });
+});
+
+describe("mapRows — created_at is UTC", () => {
+  it("marks the relay's naive UTC created_at as UTC, so every zone reads the same instant", () => {
+    const [m] = mapRows([{
+      account_id: "acct1", fan_id: 42, message_id: 7, direction: "in" as const, sender_name: null,
+      body: "hey", media_count: 0, price_cents: 0, is_tip: null, is_paid: null, is_unsent: null,
+      purchased_at: null, created_at: "2026-07-02T11:00:00.123456",
+    }], "acct1", 42, Date.parse("2026-07-02T12:00:00.000Z"));
+    expect(Date.parse(m.createdAt!)).toBe(Date.parse("2026-07-02T11:00:00.123Z"));
+  });
+});
+
+describe("Fansly string ids through the local history seed", () => {
+  const MID = "900604711209099264";
+  const FS_FAN = "900604711209000001";
+  const row = (message_id: number | string) => ({
+    account_id: "acct1", fan_id: FS_FAN, message_id, direction: "in" as const, sender_name: null,
+    body: "hey", media_count: 0, price_cents: 0, is_tip: null, is_paid: null, is_unsent: null,
+    purchased_at: null, created_at: "2026-07-02T11:00:00",
+  });
+
+  it("mapRows keeps string-id rows exactly", () => {
+    const rows = mapRows([row(MID), row(7)], "acct1", FS_FAN);
+    expect(rows.map((m) => m.id)).toEqual([7, MID]);
+  });
+
+  it("fetchOlderSeed sends the exact string cursor to /admin/messages", async () => {
+    vi.mocked(relay.get).mockResolvedValueOnce({ messages: [row("900604711209099200")], limit: 30, next_before_id: null });
+    const rows = await fetchOlderSeed("acct1", FS_FAN, MID);
+    expect(vi.mocked(relay.get).mock.calls[0][0]).toBe(
+      `/admin/messages/acct1/${FS_FAN}?limit=30&before_id=${MID}`,
+    );
+    expect(rows.map((m) => m.id)).toEqual(["900604711209099200"]);
+  });
+});
+
+describe("savedRowsOnly", () => {
+  const row = (id: number | string, extra: Partial<OFMessage> = {}) => ({ id, ...extra }) as OFMessage;
+  it.each<[string, OFMessage[], string[], boolean]>([
+    ["empty thread", [], [], true],
+    ["chat-list head row", [row(7, { _head: true })], [], true],
+    ["seeded number id", [row(7)], ["7"], true],
+    ["seeded string id", [row("123456789012345678901")], ["123456789012345678901"], true],
+    ["optimistic temp row", [row(-1, { _tempId: -1 })], [], true],
+    ["one live OF row", [row(7, { _head: true }), row(8)], [], false],
+  ])("%s", (_name, rows, seedIds, want) => {
+    expect(savedRowsOnly(rows, new Set(seedIds))).toBe(want);
   });
 });
 

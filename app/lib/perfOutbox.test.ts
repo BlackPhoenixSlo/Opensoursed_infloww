@@ -144,7 +144,7 @@ describe("bounds", () => {
   it("drops frame/scroll/input, then old capture.stats, then network, then oldest, protected last", () => {
     const events = [
       ev("tab.vis", "done", T0 + 1), ev("chat.open", "done", T0 + 2), ev("chat.list", "requested", T0 + 3),
-      ev("frame", "done", T0 + 4), ev("net.ttfb", "done", T0 + 5), ev("capture.stats", "done", T0 + 6),
+      ev("frame", "done", T0 + 4), ev("net.queue", "done", T0 + 5), ev("capture.stats", "done", T0 + 6),
       ev("scroll", "done", T0 + 7), ev("chat.messages", "waiting", T0 + 8), ev("capture.stats", "done", T0 + 9),
       ev("input", "done", T0 + 10), ev("update.recovery", "start", T0 + 11), ev("chat.send", "start", T0 + 12),
     ];
@@ -158,7 +158,7 @@ describe("bounds", () => {
       left = kept;
     }
     expect(order).toEqual([
-      "frame/done", "scroll/done", "input/done", "capture.stats/done", "net.ttfb/done", "chat.list/requested", "capture.stats/done", "chat.send/start",
+      "frame/done", "scroll/done", "input/done", "capture.stats/done", "net.queue/done", "chat.list/requested", "capture.stats/done", "chat.send/start",
       "tab.vis/done", "chat.open/done", "chat.messages/waiting", "update.recovery/start",
     ]);
   });
@@ -171,6 +171,12 @@ describe("bounds", () => {
       const total = events.reduce((n, e) => n + eventBytes(e), 0);
       expect(trimToBytes(events, total - 1).map((e) => e.kind)).toEqual(["chat.list"]);
     }
+  });
+
+  it("a normal net.* kind keeps the normal tier", () => {
+    const events = [ev("chat.list", "requested", T0 + 2), ev("net.probe", "done", T0 + 1)];
+    const total = events.reduce((n, e) => n + eventBytes(e), 0);
+    expect(trimToBytes(events, total - 1).map((e) => `${e.kind}/${e.phase}`)).toEqual(["net.probe/done"]);
   });
 
   it("full outbox keeps under 2 MB per principal and counts drops", () => {

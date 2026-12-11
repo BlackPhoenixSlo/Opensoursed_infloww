@@ -89,6 +89,17 @@ describe("a Cell's stream and the Cell-down tracker", () => {
     bus.pause();
   });
 
+  it("a silent Cell stream reopens with its own cursor; the other Cells' streams stay", async () => {
+    const bus = await started();
+    for (const c of ["c0", "s01", "s02"]) { of(c).onopen?.(); of(c).emit("toasts", `${c}.1`); }
+    const [c0, s01, s02] = ["c0", "s01", "s02"].map(of);
+    for (let t = 0; t < 50_000; t += 10_000) { vi.advanceTimersByTime(10_000); c0.emit("ping", "", "{}"); s02.emit("ping", "", "{}"); }
+    expect(s01.readyState).toBe(2);
+    expect(of("s01").url).toBe("/events?scope=all&lease=1&last_event_id=s01.1&cell=s01");
+    expect([of("c0"), of("s02")]).toEqual([c0, s02]);
+    bus.pause();
+  });
+
   it("a pause tears the streams down without marking any Cell down", async () => {
     const bus = await started();
     for (const c of ["c0", "s01", "s02"]) { of(c).onopen?.(); of(c).emit("toasts", `${c}.1`); }

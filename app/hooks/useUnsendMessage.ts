@@ -4,7 +4,7 @@
 import { useCallback } from "react";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 
-import { refreshFanSent } from "@/hooks/useSavedReplies";
+import { refreshFanSent } from "@/lib/savedRepliesKeys";
 import { dropSeedMessage } from "@/hooks/useChatMessagesLocal";
 import { relay, RelayError, type OFMessage } from "@/lib/relay";
 import { isValidFanId, type FanId } from "@/lib/fanId";

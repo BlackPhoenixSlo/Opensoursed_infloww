@@ -249,6 +249,18 @@ export function queryRetry(failures: number, error: unknown): boolean {
   return failures < 1 && !isPlatformLacks(error);
 }
 
+export const THREAD_429_RETRY_MS = 5_000;
+
+export function threadRetryDelay(failures: number, error: unknown): number {
+  return isRateLimited(error) ? THREAD_429_RETRY_MS : Math.min(1000 * 2 ** failures, 30_000);
+}
+
+export function shownThreadError(q: { isError: boolean; error: unknown; failureReason: unknown }, savedOnly: boolean): unknown {
+  const e = q.isError ? q.error : q.failureReason;
+  if (isRateLimited(e)) return savedOnly ? e : null;
+  return q.isError ? e : null;
+}
+
 export function chatListRetry(failures: number, error: unknown): boolean {
   return failures < 1 && !isDeepRefused(error) && !isRateLimited(error) && !isUnknownAccount(error) && !isPlatformLacks(error);
 }

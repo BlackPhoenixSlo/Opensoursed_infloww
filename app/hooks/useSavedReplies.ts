@@ -6,23 +6,18 @@ import {
 } from "@tanstack/react-query";
 
 import { cellMode } from "@/lib/cellFlag";
-import { readWithRid, type RidSink } from "@/lib/sendPerf";
 import { loadCellMap } from "@/lib/cellMap";
 import type { CellPartial } from "@/lib/cellStats";
 import type { CopyCell, CopyCounts } from "@/lib/cellWrites";
-import { fanSentKey, refreshFanSent, SAVED_REPLIES_KEY } from "@/lib/savedRepliesKeys";
+import { fanSentKey, markScriptSent, refreshFanSent, SAVED_REPLIES_KEY } from "@/lib/savedRepliesKeys";
 import type { ScriptStats } from "@/components/growth/scriptStats";
 import type { FanId } from "@/lib/fanId";
 import {
   relay, RelayError, type FanSentScript, type FillApplyResult, type FillPlan, type FillUndoEntry, type FillUndoResult,
-  type RelayContext, type SavedReply, type SavedReplySequenceMeta, type ScriptStatRow,
+  type SavedReply, type SavedReplySequenceMeta, type ScriptStatRow,
 } from "@/lib/relay";
 
 const KEY = SAVED_REPLIES_KEY;
-
-interface ListResp {
-  list: SavedReply[];
-}
 
 const OVERVIEW_KEY = [KEY, "overview"] as const;
 
@@ -75,7 +70,7 @@ export function useScriptStats(accountId: string | null, enabled = true): Script
   return q.isError ? undefined : q.data;
 }
 
-export { fanSentKey, refreshFanSent };
+export { fanSentKey, markScriptSent, refreshFanSent };
 
 export function useFanSentScripts(
   accountId: string | null, fanId: FanId | null,
@@ -106,30 +101,7 @@ export function useDeleteSavedReplies(accountId: string | null) {
   });
 }
 
-export function markScriptSent(id: number, accountId: string | null): Promise<unknown> {
-  return relay.post("/admin/saved-replies/sent", { id }, { cellAccountId: accountId }).catch(() => undefined);
-}
-
-export function savedRepliesQuery(accountId: string | null, onRead?: RidSink) {
-  return {
-    queryKey: [KEY, accountId],
-    queryFn: async () => {
-      const path = `/admin/saved-replies?account_id=${encodeURIComponent(accountId ?? "")}`;
-      const ctx: RelayContext = { rid: undefined };
-      const resp = await readWithRid(onRead, ctx, () => relay.get<ListResp>(path, ctx));
-      return resp.list ?? [];
-    },
-    staleTime: 5 * 60 * 1000,
-  };
-}
-
-export function useSavedReplies(accountId: string | null, onRead?: RidSink) {
-  return useQuery<SavedReply[]>({
-    ...savedRepliesQuery(accountId, onRead),
-    enabled: !!accountId,
-    refetchOnWindowFocus: false,
-  });
-}
+export { savedRepliesQuery, useSavedReplies } from "./useSavedRepliesList";
 
 export interface SavedReplyDraft {
   title?: string | null;

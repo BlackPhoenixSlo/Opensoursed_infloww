@@ -5,6 +5,8 @@ _harness.bootstrap()
 
 import asyncio  # noqa: E402
 import json  # noqa: E402
+import time  # noqa: E402
+import uuid  # noqa: E402
 
 from sqlalchemy import delete, func, select  # noqa: E402
 from sqlalchemy.ext.asyncio import AsyncSession  # noqa: E402
@@ -282,6 +284,91 @@ def case_db_write_failure_answers_503():
         AsyncSession.execute, AsyncSession.commit = saved_exec, saved
     assert hit and r.status_code == 503 and r.json() == {"ok": False}, (hit, r.status_code, r.text)
     assert _rows() == [], _rows()
+
+
+P_CHATTER = f"c:{IDS['chatter_a']}"
+FRAME_SCRIPTS = {f"s{i}{k}": v for i in (1, 2, 3) for k, v in (
+    ("File", f"chunk-{i}.js"), ("Fn", "flushSync"), ("Inv", "event-listener"), ("Ms", 12.5 * i))}
+CONTRACT = {
+    "tab.machine": {"browserMajor": 131, "shell": "desktop", "shellVer": 10203, "hwAccel": False, "cores": 8,
+                    "memGb": 8.0, "benchMs": 41.5, "gpu": "software", "os": "windows", "arch": "x86", "bits": 64,
+                    "screenW": 1920, "screenH": 1080, "dpr": 1.25, "idbRttMs": 3.5, "heapUsedMb": 120.5,
+                    "heapLimitMb": 4096, "charging": True},
+    "net.probe": {"type": "wifi", "effectiveType": "4g", "downlinkMbps": 10.0, "rttMs": 50, "relayRttMs": 88.5,
+                  "downKbps": 9200, "probeBytes": 65536},
+    "net.sse": {"reconnects": 3, "windowS": 3600},
+    "frame": {"blockingMs": 120, "durationMs": 170, **FRAME_SCRIPTS},
+    "capture.stats": {"timerLateMs": 2400.5, "docsOpen": 3},
+    "cache.persist": {"bytes": 524288, "queries": 42, "writeMs": 18.5},
+    "chat.list": {"status": 502},
+    "chat.send": {"holdMs": 1.5, "queueMs": 2, "preIdbMs": 3.5, "netMs": 210, "postIdbMs": 4, "reconcileMs": 6.5,
+                  "path": "replay", "inputDelayMs": 9.5, "heapUsedMb": 80, "heapLimitMb": 2048},
+    "chat.open": {"inputDelayMs": 14},
+    "purchase.toast": {"accountId": A, "announceMs": 900, "ageMs": 61000, "tier": "slow", "source": "poll",
+                       "idlePaused": False, "focused": True, "skewKnown": True, "outcome": "rail", "why": "inbox"},
+    "input": {"name": "emoji", "durationMs": 230},
+    "fu.generate": {"accountId": A, "surface": "fm_strip", "outcome": "error", "status": 504, "ms": 3100.5,
+                    "options": 0},
+    "fu.use": {"accountId": A, "surface": "suggest", "action": "regenerated"},
+    "tab.alerts": {"enabled": True, "toastBuy": True, "toastTip": False, "saleSound": True, "osPing": False,
+                   "perm": "granted", "push": False, "rail": True, "msgNotif": True},
+}
+
+
+def _v2(seq: int, kind: str, meta: dict) -> dict:
+    return {"v": 2, "kind": kind, "opId": f"{kind}:{seq}:a1", "phase": "done", "ts": 1_765_000_000_000 + seq,
+            "seq": seq, "meta": meta}
+
+
+def _post_v2(*events: dict):
+    diag_api._perflog_buckets.reset()
+    return CHATTER_A.post("/admin/perflog/ingest", json={
+        "tabId": TAB, "docId": str(uuid.uuid4()), "parentTabId": None, "principal": P_CHATTER,
+        "sentAt": int(time.time() * 1000), "events": list(events)})
+
+
+def case_chatter_facts_split_and_new_kinds_store_every_field():
+    _reset()
+    events = [_v2(i, k, m) for i, (k, m) in enumerate(CONTRACT.items())]
+    r = _post_v2(*events, _v2(99, "chat.send", {"opId": "chat.send:1:ab", "netMs": 5}))
+    assert r.status_code == 200 and r.json()["accepted"] == len(events) + 1, r.text
+    metas = _metas()
+    assert metas[:-1] == list(CONTRACT.values()), metas
+    assert metas[-1] == {"netMs": 5}, metas[-1]
+
+
+def case_free_gpu_text_unknown_shell_or_bad_script_rejects_the_row():
+    _reset()
+    machine, frame = CONTRACT["tab.machine"], CONTRACT["frame"]
+    r = _post_v2(_v2(0, "tab.machine", {**machine, "gpu": "ANGLE (NVIDIA GeForce RTX 3060)"}),
+                 _v2(1, "tab.machine", {**machine, "shell": "electron"}),
+                 _v2(2, "frame", {**frame, "s1File": "static/chunks/app.js"}),
+                 _v2(3, "frame", {**frame, "s2File": "app.js?v=1"}),
+                 _v2(4, "frame", {**frame, "s3Fn": "x" * 65}),
+                 _v2(5, "net.sse", {"reconnects": 1, "windowS": 60}))
+    assert r.status_code == 200 and (r.json()["accepted"], r.json()["rejected"]) == (1, 5), r.text
+    assert _metas() == [{"reconnects": 1, "windowS": 60}], _metas()
+
+
+FRAME_REJECTS = ["67890", "1234567890", "fans.example.com", "a/b.js", "app.js?v=1", "x#y", "",
+                 "user.name@example.com", "@some_handle", "x" * 62 + ".js", 5]
+
+
+def case_frame_script_specs_keep_only_js_basenames_and_function_names():
+    fits = diag_api._perflog_fits
+    assert [v for v in FRAME_REJECTS if fits("jsfile", v, frozenset())] == []
+    assert [v for v in FRAME_REJECTS if fits("fnname", v, frozenset())] == []
+    assert [v for v in ("chunk-1.js", "ext-helper.js", "a.mjs", "b.cjs", "x" * 61 + ".js")
+            if not fits("jsfile", v, frozenset())] == []
+    assert [v for v in ("flushSync", "$onClick", "_a1", "x" * 64) if not fits("fnname", v, frozenset())] == []
+    assert not fits("fnname", "x" * 65, frozenset()) and not fits("fnname", "flush.sync", frozenset())
+
+
+def case_num_is_bounded_below_two_to_53():
+    fits = diag_api._perflog_fits
+    assert [v for v in (0, -1.5, 2**53 - 1, -(2**53 - 1), 1e15) if not fits("num", v, frozenset())] == []
+    assert [v for v in (2**53, -(2**53), 1e16, float("inf"), float("nan"), True, "1")
+            if fits("num", v, frozenset())] == []
 
 
 if __name__ == "__main__":

@@ -2,7 +2,7 @@
 
 
 import { useEffect, useId, useState } from "react";
-import { useQuery, type QueryClient } from "@tanstack/react-query";
+import { QueryObserver, useQuery, type QueryClient } from "@tanstack/react-query";
 import { Languages, X } from "lucide-react";
 
 import { useTranslationAllowed } from "@/lib/appliedSettings";
@@ -55,7 +55,9 @@ function translationQuery(accountId: string | null, target: string | null, texts
 }
 
 export function translateForSend(qc: QueryClient, accountId: string | null, target: string, texts: string[]): Promise<string[]> {
-  return qc.fetchQuery(translationQuery(accountId, target, texts));
+  const q = translationQuery(accountId, target, texts);
+  const hold = new QueryObserver(qc, { ...q, enabled: false }).subscribe(() => {});
+  return qc.fetchQuery(q).finally(hold);
 }
 
 export interface OutboundTranslation {

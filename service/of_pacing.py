@@ -134,6 +134,7 @@ class _Walk:
 
 _WALK: ContextVar[_Walk | None] = ContextVar("of_pacing_walk", default=None)
 _READ_BUDGET: ContextVar[float | None] = ContextVar("of_pacing_read_budget", default=None)
+_ONE_DISPATCH: ContextVar[bool] = ContextVar("of_pacing_one_dispatch", default=False)
 _lock = threading.Lock()
 _next_at: dict[str, float] = {}
 _last_user: dict[str, float] = {}
@@ -446,11 +447,12 @@ def _gate_call(
 
 
 @contextlib.contextmanager
-def read_budget(secs: float):
-    tok = _READ_BUDGET.set(secs)
+def read_budget(secs: float, *, once: bool = False):
+    tok, once_tok = _READ_BUDGET.set(secs), _ONE_DISPATCH.set(once)
     try:
         yield
     finally:
+        _ONE_DISPATCH.reset(once_tok)
         _READ_BUDGET.reset(tok)
 
 
@@ -505,6 +507,8 @@ def absorb_429(account_id: Any, call: Callable[[], Any], *,
                 with _gates_lock:
                     now = clock()
                     wait = max(g.cool_until - now, 0.0)
+                if not send and _ONE_DISPATCH.get():
+                    break
                 log.info("request_429_retry account=%s wait_s=%.1f waited_s=%.1f send=%d", aid, wait, now - t0, send)
         log.info("request_429_gave_up account=%s waited_s=%.1f send=%d", aid, now - t0, send)
         with _gates_lock:

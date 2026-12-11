@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { QueryClient } from "@tanstack/react-query";
 
 import { relay } from "@/lib/relay";
+import { relayNow } from "@/lib/ageClock";
 import { isValidFanId, sameUserId, type FanId } from "@/lib/fanId";
 import type { NotificationUser } from "@/lib/moneyRailStorage";
 import { mergeOFUserName, ofUserNameKey, parseOfUserNameKey, type OFUserName } from "@/hooks/useOFUser";
@@ -296,7 +297,7 @@ export function extractUsernameFromHtml(raw: string | undefined | null): string 
   return m ? m[1] : null;
 }
 
-export function toastArrival(aid: string, raw: unknown, now = Date.now()): Arrival | null {
+export function toastArrival(aid: string, raw: unknown, now = relayNow()): Arrival | null {
   if (!raw || typeof raw !== "object") return null;
   const t = raw as Record<string, unknown>;
   if (t.id == null) return null;
@@ -367,7 +368,7 @@ export function toastArrival(aid: string, raw: unknown, now = Date.now()): Arriv
     text: renderText(rawText, replacePairs),
     historyText: rawText,
     replacePairs,
-    createdMs: typeof t.createdAt === "string" ? Date.parse(t.createdAt) || now : now,
+    createdMs: typeof t.createdAt === "string" ? Date.parse(toUtcIso(t.createdAt)) || now : now,
     href: notificationHref(aid, user, { refresh: isMoney(typeKey) }),
   };
 }
@@ -412,7 +413,7 @@ export interface PurchaseNotified {
 
 // The id is OF's own, unprefixed: it MUST equal the feed's id for this purchase or rail/bell dedupe fails.
 export function purchaseArrival(
-  aid: string, p: PurchaseNotified, now = Date.now(),
+  aid: string, p: PurchaseNotified, now = relayNow(),
 ): Arrival {
   const user = { id: p.fan_id, name: p.name || undefined, displayName: p.displayName };
   const cents = Number(p.amount_cents);
