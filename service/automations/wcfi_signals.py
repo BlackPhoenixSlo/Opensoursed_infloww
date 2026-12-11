@@ -105,7 +105,7 @@ class _Pending(NamedTuple):
     v: Any
     f: Any
     ppv: str | None
-    talk: bool
+    minor: bool
     qs: tuple[str, ...]
     have: dict
     rows: list[tuple[str, str]]
@@ -148,12 +148,8 @@ def minor_due(f, c, *, now: datetime, blocked: bool = False) -> bool:
     return any(is_substantive_msg(t) for _, t in _turn_rows(c, True))
 
 
-def _due_set(ppv: str | None, minor: bool, talk: bool) -> tuple[str, ...]:
-    return (PRICE,) * bool(ppv) + (UNDER18,) * minor + TALK * talk
-
-
-def _worded(rows: list[tuple[str, str]]) -> bool:
-    return any(is_substantive_msg(t) for _, t in rows)
+def _due_set(ppv: str | None, minor: bool) -> tuple[str, ...]:
+    return (PRICE,) * bool(ppv) + ((UNDER18, *TALK) if minor else ())
 
 
 def _turn_rows(c, typed: bool = False) -> list[tuple[str, str]]:
@@ -170,14 +166,13 @@ def _turn_rows(c, typed: bool = False) -> list[tuple[str, str]]:
     return rows[::-1]
 
 
+def typed_words(c) -> str:
+    return "\n".join(t for _, t in _turn_rows(c, True))
+
+
 def _current(saved: dict) -> list[str]:
     v = saved.get("versions") or {PRICE: saved.get("version")}
     return [q for q in QUESTIONS if q in (saved.get("probs") or {}) and v.get(q) == question_version(q)]
-
-
-def _covers(saved: dict, turn: list[str], due_ids) -> bool:
-    return (bool(turn) and saved.get("turn") == turn and saved.get("model") == MODEL
-            and set(due_ids) <= set(_current(saved)))
 
 
 def _have(saved: dict, turn: list[str]) -> dict:
@@ -201,12 +196,8 @@ def _yes(probs: dict, q: str) -> bool:
     return float((probs.get(q) or {}).get("true") or 0) >= THRESHOLDS[f"{q}.true"]
 
 
-def _minor(probs: dict) -> bool:
-    return _yes(probs, UNDER18)
-
-
 def _mark(f, saved: dict) -> bool:
-    if f is None or not _minor(saved["probs"]) or fan_state(f, pic_rating.MINOR_KEY):
+    if f is None or not _yes(saved["probs"], UNDER18) or fan_state(f, pic_rating.MINOR_KEY):
         return False
     put_fan_state(f, pic_rating.MINOR_KEY, {"turn": saved["turn"], "version": question_version(UNDER18),
                                             "p": round(float(saved["probs"][UNDER18]["true"]), 4)})
@@ -220,7 +211,8 @@ def answer(c) -> Signal:
     return Signal(False, {}, "unseen", talk_fallback="unseen")
 
 
-NO_CALL = frozenset({"off", "no_key"})
+NO_CALL = frozenset({"off", "no_key", "dry_run"})
+DRY_RUN = Signal(False, {}, "dry_run", talk_fallback="dry_run")
 
 
 def money_ok(sig: Signal) -> bool:
@@ -241,8 +233,8 @@ def _dark(sig: Signal, why: str | None) -> Signal:
     return sig._replace(talk_fallback=why) if why and sig.talk_fallback is None else sig
 
 
-def _signal(ppv: str | None, talk: bool, probs: dict, why: str, price_why: str | None = None) -> Signal:
-    said = (_yes(probs, BOT), _yes(probs, CONTENT), None if all(q in probs for q in TALK) else why) if talk else ()
+def _signal(ppv: str | None, minor: bool, probs: dict, why: str, price_why: str | None = None) -> Signal:
+    said = (_yes(probs, BOT), _yes(probs, CONTENT), None if all(q in probs for q in TALK) else why) if minor else ()
     if not ppv:
         return Signal(False, {}, "not_due", *said)
     if PRICE in probs:
@@ -300,16 +292,16 @@ async def _resolve(account_id: str, fid: int, c, ppv: str | None, qs: tuple[str,
                    rows: list[tuple[str, str]], now: datetime) -> tuple[dict, bool, bool]:
     turn = [i for i, _ in rows]
     fresh = await _fresh(account_id, fid)
-    if _covers(fresh, turn, qs):
+    if set(qs) <= _have(fresh, turn).keys():
         return fresh, False, True
     probs = await _ask(await _state(account_id, c, ppv, rows, now), account_id, qs)
     saved = {"turn": turn, "model": MODEL, "versions": {q: question_version(q) for q in probs}, "probs": probs}
-    for _ in range(2 if _minor(probs) else 1):
+    for _ in range(2 if _yes(probs, UNDER18) else 1):
         try:
             return await _commit(account_id, fid, saved) or saved, True, True
         except Exception as e:
             log.info("wcfi_sig save_failed account=%s fan=%s reason=save:%s", account_id, fid, type(e).__name__)
-    if _minor(probs):
+    if _yes(probs, UNDER18):
         _keep((str(account_id), int(fid)), saved)
     return saved, True, False
 
@@ -343,7 +335,7 @@ def _merge(have: dict, saved: dict) -> dict:
     if any(have.get(k) != saved[k] for k in ("turn", "model")):
         return saved
     probs = {**saved["probs"], **{q: have["probs"][q] for q in _current(have)
-                                  if not (q == UNDER18 and _minor(saved["probs"]))}}
+                                  if not (q == UNDER18 and _yes(saved["probs"], UNDER18))}}
     return {**saved, "versions": {q: question_version(q) for q in probs}, "probs": probs}
 
 
@@ -393,8 +385,8 @@ async def _state(account_id: str, c, ppv: str | None, rows: list[tuple[str, str]
 
 
 def _diff(account_id: str, c, probs: dict | None, ms: int, fallback: str | None, qs=(PRICE,)) -> None:
-    regex = pic_rating.under_18("\n".join(t for _, t in _turn_rows(c, True)))
-    jev = _minor(probs) if UNDER18 in qs and UNDER18 in (probs or {}) else None
+    regex = pic_rating.under_18(typed_words(c))
+    jev = _yes(probs, UNDER18) if UNDER18 in qs and UNDER18 in (probs or {}) else None
     if fallback is None and (UNDER18 not in qs or jev == regex):
         return
     log.info("wcfi_sig_diff account=%s fan=%s questions=%s probs=%s under18_jev=%s under18_regex=%s model=%s "
@@ -410,15 +402,15 @@ async def ask_unsaved(account_id: str, c, f, settings, *, keys: bool, now: datet
 
 async def _unsaved_signal(account_id: str, c, f, settings, *, keys: bool, now: datetime, paid: bool) -> Signal:
     ppv, minor, rows = due(f, c, settings, now=now, payer=paid), minor_due(f, c, now=now), _turn_rows(c, True)
-    talk, pw = minor and _worded(rows), None if keys else "no_key"
+    pw = None if keys else "no_key"
     if ppv is None and not minor:
         return Signal(False, {}, "not_due")
     if not enabled():
         _log_off()
-        return _signal(ppv, talk, {}, "off")
-    qs = tuple(q for q in _due_set(ppv, minor, talk) if q != PRICE or keys)
+        return _signal(ppv, minor, {}, "off")
+    qs = tuple(q for q in _due_set(ppv, minor) if q != PRICE or keys)
     if not qs or not (keys or await _jev.has_key(account_id)):
-        return _signal(ppv, talk, {}, "no_key")
+        return _signal(ppv, minor, {}, "no_key")
     turn = wcfi_bot.his_turn(c)
     thread = [{"from": "her" if d == "out" else "fan", "text": t, "when": "minutes before"}
               for d, t in turn[:len(turn) - len(rows)][-THREAD_LINES:] if t]
@@ -428,9 +420,9 @@ async def _unsaved_signal(account_id: str, c, f, settings, *, keys: bool, now: d
         why = _reason(e)
         log.info("wcfi_sig unsaved account=%s fan=%s questions=%s fallback=%s", account_id, c.fan_id, ",".join(qs),
                  why)
-        return _signal(ppv, talk, {}, why, pw)
+        return _signal(ppv, minor, {}, why, pw)
     _mark(f, {"turn": [i for i, _ in rows], "probs": probs})
-    return _signal(ppv, talk, probs, "error:BadAnswer", pw)
+    return _signal(ppv, minor, probs, "error:BadAnswer", pw)
 
 
 def _p95(xs: list[int]) -> int | None:
@@ -448,7 +440,7 @@ async def prepass(account_id: str, by_fan: dict, fans: dict, settings, *, keys: 
     pw = None if keys else "no_key"
 
     def settle(w: _Pending, why: str, probs: dict | None = None) -> None:
-        w.c.signal = _signal(w.ppv, w.talk, w.have if probs is None else probs, why, pw)
+        w.c.signal = _signal(w.ppv, w.minor, w.have if probs is None else probs, why, pw)
 
     t0 = time.monotonic()
     await _save_unsaved(account_id, fans, t0 + DEADLINE_S)
@@ -471,23 +463,22 @@ async def prepass(account_id: str, by_fan: dict, fans: dict, settings, *, keys: 
             continue
         rows = _turn_rows(v, True)
         turn = [i for i, _ in rows]
-        talk = minor and _worded(rows)
         if not on:
-            c.signal = _signal(ppv, talk, {}, "off")
+            c.signal = _signal(ppv, minor, {}, "off")
             _log_off()
             continue
         saved = fan_state(f, STATE_KEY)
         have = _have(saved, turn)
-        if requeue and talk:
+        if requeue and minor:
             have = {**_carried(saved, turn), **have}
         if not keys and set(TALK) & set(have):
             if jev_key is None:
                 jev_key = await _jev.has_key(account_id)
             if not jev_key:
                 have = {q: p for q, p in have.items() if q not in TALK}
-        need = tuple(q for q in _due_set(ppv, minor, talk) if q not in have)
+        need = tuple(q for q in _due_set(ppv, minor) if q not in have)
         qs = tuple(q for q in need if q != PRICE or keys)
-        w = _Pending(fid, c, v, f, ppv, talk, qs, have, rows, turn)
+        w = _Pending(fid, c, v, f, ppv, minor, qs, have, rows, turn)
         settle(w, "no_key")
         if not need:
             continue

@@ -61,7 +61,8 @@ import { resetRosterCountsModuleState } from "./useRosterCounts";
 import { ROSTER_BUMPS_KEY } from "./useRosterBumps";
 import { pendingCount, type RosterBumps } from "./rosterBumps";
 import {
-  COALESCE_MS, RESYNC_MIN_MS, SALES_MIN_MS, flipCachedReadState, useAccountStateEvents, warmMark,
+  COALESCE_MS, MAX_FAN_FLIPS, RESYNC_MIN_MS, SALES_MIN_MS, fanFlipCountForTests, flipCachedReadState,
+  useAccountStateEvents, warmMark,
 } from "./useAccountStateEvents";
 
 function emit(type: string, e: Record<string, unknown> = {}) {
@@ -563,6 +564,17 @@ describe("useAccountStateEvents", () => {
     expect(unread()).toBe(true);
     emit("chat_read_changed", { __account_id: "a1", chat_read_changed: { fan_id: 7, unread: 0, at: 400 } });
     expect(unread()).toBe(false);
+  });
+});
+
+describe("read-flip stamps over a long shift", () => {
+  it("keeps at most MAX_FAN_FLIPS fans per account and still orders newer flips", () => {
+    const qc = makeTestQueryClient();
+    for (let fan = 0; fan < 2100; fan++) flipCachedReadState(qc, "a1", { fanId: fan, unread: false, at: 1_000 + fan });
+    expect(fanFlipCountForTests(qc, "a1")).toBe(MAX_FAN_FLIPS);
+    expect(flipCachedReadState(qc, "a1", { fanId: 2099, unread: true, at: 500 })).toBeUndefined();
+    expect(flipCachedReadState(qc, "a1", { fanId: 2099, unread: true, at: 9_000 })?.at).toBe(9_000);
+    expect(fanFlipCountForTests(qc, "a1")).toBe(MAX_FAN_FLIPS);
   });
 });
 

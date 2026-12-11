@@ -10,7 +10,7 @@ vi.mock("@/lib/relay", async (orig) => ({
 }));
 
 import { useFan } from "@/hooks/useFan";
-import { OF_USER_STALE_MS, ofUserNameKey, ofUserNameQuery, parseOfUserNameKey, useOFUser } from "@/hooks/useOFUser";
+import { OF_USER_STALE_MS, ofUserNameKey, ofUserNameQuery, parseOfUserNameKey, useOFUser, useOFUserNameMap } from "@/hooks/useOFUser";
 import { makeTestQueryClient } from "@/test-utils";
 
 const NAME = (f: number) => ["of-user", "a", f];
@@ -176,5 +176,36 @@ describe("parseOfUserNameKey", () => {
     ["object fan", ["of-user", "100", {}], null],
   ])("%s", (_n, key, want) => {
     expect(parseOfUserNameKey(key)).toEqual(want);
+  });
+});
+
+describe("useOFUserNameMap", () => {
+  it("a re-set with the same name and username keeps the Map and renders nothing", async () => {
+    for (let f = 1; f <= 50; f++) client.setQueryData(NAME(f), { id: f, name: `Fan ${f}`, username: `fan${f}` });
+    let renders = 0;
+    const { result } = renderHook(() => { renders++; return useOFUserNameMap(); }, { wrapper });
+    const before = result.current;
+    expect(before.size).toBe(50);
+    const rendersBefore = renders;
+    await act(async () => { client.setQueryData(NAME(7), { id: 7, name: "Fan 7", username: "fan7" }); });
+    expect(Object.is(result.current, before)).toBe(true);
+    expect(renders - rendersBefore).toBe(0);
+    await act(async () => { client.setQueryData(NAME(7), { id: 7, name: "Renamed", username: "fan7" }); });
+    expect(result.current).not.toBe(before);
+    expect(result.current.get("a:7")?.name).toBe("Renamed");
+    expect(result.current.get("a:8")).toBe(before.get("a:8"));
+  });
+
+  it("changes made while nobody reads the map show on the next read", async () => {
+    client.setQueryData(NAME(1), { id: 1, name: "One" });
+    const first = renderHook(() => useOFUserNameMap(), { wrapper });
+    expect(first.result.current.get("a:1")?.name).toBe("One");
+    first.unmount();
+    client.setQueryData(NAME(1), { id: 1, name: "Uno" });
+    client.setQueryData(NAME(2), { id: 2, name: "Two" });
+    client.removeQueries({ queryKey: NAME(1), exact: true });
+    const second = renderHook(() => useOFUserNameMap(), { wrapper });
+    expect(second.result.current.has("a:1")).toBe(false);
+    expect(second.result.current.get("a:2")?.name).toBe("Two");
   });
 });

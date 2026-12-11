@@ -51,7 +51,7 @@ export interface ReplyState {
   unread: boolean;
   byBot: boolean;
   stale: boolean;
-  sendState: "pending" | "failed" | null;
+  sendState: "pending" | "failed" | "uncertain" | null;
 }
 
 export function lastOutboundOf(

@@ -13,7 +13,6 @@ import { vaultListsKey, vaultMediaKey } from "@/hooks/useVaultMedia";
 import { relay, type RelayContext, type VaultMedia } from "@/lib/relay";
 import { readWithRid, type RidSink } from "@/lib/sendPerf";
 import { type FanId } from "@/lib/fanId";
-import { flushPersistedCache } from "@/lib/rqPersister";
 import { errText } from "@/lib/errText";
 import { invalidateVaultQueries } from "@/lib/vaultInvalidation";
 import { withinMs } from "@/lib/withinMs";
@@ -848,7 +847,5 @@ export function vaultGridKeys(accountId: string | null): readonly (readonly unkn
 
 export function invalidateVaultGrid(qc: QueryClient, accountId: string | null): Promise<void> {
   const refetched = vaultGridKeys(accountId).map((queryKey) => invalidateVaultQueries(qc, { queryKey }));
-  // Persist the query snapshot now, not on its throttle: a reload right after a vault write must not restore the pre-write cache.
-  flushPersistedCache();
   return Promise.all(refetched).then(() => undefined);
 }

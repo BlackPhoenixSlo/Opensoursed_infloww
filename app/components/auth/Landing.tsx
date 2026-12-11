@@ -29,6 +29,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 
 import { useUser } from "@/contexts/UserContext";
 import { useHidesDesktopDownload } from "@/hooks/useHidesDesktopDownload";
+import { useRootAttr } from "@/hooks/useRootAttr";
 import { useInNativeShell } from "@/lib/nativeShell";
 import { SITE_URL } from "@/lib/site";
 import { errorCode, signIn, TwoFactorRequired, type TwoFactorChallenge } from "@/lib/twoFactor";
@@ -50,6 +51,7 @@ export default function Landing({ next }: { next?: string } = {}) {
   const sp = useSearchParams();
   const hidesDownload = useHidesDesktopDownload();
   const inShell = useInNativeShell();
+  useRootAttr("data-root-site");
   const nextHref = pickNext(sp.get("next"), next);
 
   const [chosenMode, setMode] = useState<Mode>(sp.get("mode") === "register" ? "register" : "login");

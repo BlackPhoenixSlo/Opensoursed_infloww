@@ -4,7 +4,8 @@ import { cleanup, fireEvent, waitFor } from "@testing-library/react";
 vi.mock("@/lib/relay", async (orig) =>
   (await import("./composerTestHarness")).mockRelayModule(await orig()));
 
-import { renderWithProviders } from "@/test-utils";
+import { makeTestQueryClient, renderWithProviders } from "@/test-utils";
+import { vaultHistoryKey } from "@/hooks/useFanVaultHistory";
 import { MessageList } from "@/components/chat/MessageList";
 import type { OFMedia } from "@/lib/relay";
 import { resetImgBlobs } from "@/lib/imgBlobs";
@@ -335,5 +336,15 @@ describe("MessageList BOUGHT chip on a tile we sent", () => {
     await new Promise((r) => setTimeout(r, 0));
     await waitFor(() => expect(container.textContent!.includes("BOUGHT")).toBe(bought));
     if (over.price) expect(container.textContent).toContain(over.isOpened || over.isPaid ? "$12 · paid" : "$12 · not paid");
+  });
+});
+
+describe("MessageList fan-vault history query", () => {
+  it("20 outgoing media bubbles share one fan-vault observer", () => {
+    const client = makeTestQueryClient();
+    const out = Array.from({ length: 20 }, (_, i) => msg({ id: i + 1, fromUser: { id: 555 }, media: [photo(700 + i)] }));
+    renderWithProviders(<MessageList {...baseProps} messages={out} ownerUserId={555} fanId={9} />, client);
+    const q = client.getQueryCache().find({ queryKey: vaultHistoryKey(baseProps.accountId, 9), exact: true });
+    expect(q?.getObserversCount()).toBe(1);
   });
 });

@@ -4,7 +4,11 @@ import { act, render, screen, renderHook, waitFor } from "@testing-library/react
 const post = vi.fn();
 vi.mock("@/lib/relay", () => ({ relay: { post: (...a: unknown[]) => post(...a) } }));
 
-import { FAILED_RETRY_MS, resetTranslationsForTests, useTranslations } from "./useTranslations";
+import { runIdentityResets } from "@/lib/identityReset";
+import {
+  FAILED_RETRY_MS, MAX_TRANSLATIONS_PER_SCOPE, MAX_TRANSLATION_SCOPES, resetTranslationsForTests,
+  translationScopeCountForTests, useTranslations,
+} from "./useTranslations";
 
 beforeEach(() => {
   resetTranslationsForTests();
@@ -94,5 +98,62 @@ describe("useTranslations", () => {
     await waitFor(() => expect(result.current.get("hallo")?.text).toBe("hello"));
     expect(post).toHaveBeenCalledTimes(2);
     now.mockRestore();
+  });
+
+  describe("long-shift caps", () => {
+    const echo = (_p: string, body: { texts: string[] }) =>
+      Promise.resolve({ results: body.texts.map((t) => ({ text: `en:${t}`, lang: "de" })) });
+
+    it("keeps at most MAX_TRANSLATION_SCOPES fan scopes, never evicting a mounted one", async () => {
+      post.mockImplementation(echo);
+      const open = renderHook(() => useTranslations(["Hallo"], true, "acct-1", null, "fan-open", "en"));
+      await waitFor(() => expect(open.result.current.get("Hallo")?.text).toBe("en:Hallo"));
+      for (let i = 0; i < 70; i++) {
+        const fan = renderHook(() => useTranslations([`t${i}`], true, "acct-1", null, `fan-${i}`, "en"));
+        await waitFor(() => expect(fan.result.current.get(`t${i}`)?.text).toBe(`en:t${i}`));
+        fan.unmount();
+        expect(translationScopeCountForTests()).toBeLessThanOrEqual(MAX_TRANSLATION_SCOPES);
+      }
+      const calls = post.mock.calls.length;
+      open.rerender();
+      expect(open.result.current.get("Hallo")?.text).toBe("en:Hallo");
+      expect(post).toHaveBeenCalledTimes(calls);
+    });
+
+    it("trims one scope to MAX_TRANSLATIONS_PER_SCOPE, keeping the newest", async () => {
+      post.mockImplementation(echo);
+      let cache: Map<string, unknown> = new Map();
+      for (let batch = 0; batch < 10; batch++) {
+        const texts = Array.from({ length: 25 }, (_, i) => `b${batch}-${i}`);
+        const hook = renderHook(() => useTranslations(texts, true, "acct-1", "de", null, "en"));
+        await waitFor(() => expect(texts.every((t) => hook.result.current.has(t))).toBe(true));
+        cache = hook.result.current;
+        hook.unmount();
+      }
+      expect(cache.size).toBe(MAX_TRANSLATIONS_PER_SCOPE);
+      expect(cache.has("b9-24")).toBe(true);
+      expect(cache.has("b0-0")).toBe(false);
+    });
+
+    it("never evicts texts a mounted thread still shows, so a long thread does not refetch in a loop", async () => {
+      post.mockImplementation(echo);
+      const texts = Array.from({ length: 250 }, (_, i) => `m${i}`);
+      const { result } = renderHook(() => useTranslations(texts, true, "acct-1", "de", null, "en"));
+      await waitFor(() => expect(texts.every((t) => result.current.has(t))).toBe(true));
+      const calls = post.mock.calls.length;
+      await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+      expect(post).toHaveBeenCalledTimes(calls);
+      expect(calls).toBe(Math.ceil(250 / 40));
+    });
+
+    it("forgets every translated text on logout", async () => {
+      post.mockImplementation(echo);
+      const hook = renderHook(() => useTranslations(["Hallo"], true, "acct-1", null, "fan-1", "en"));
+      await waitFor(() => expect(hook.result.current.get("Hallo")?.text).toBe("en:Hallo"));
+      hook.unmount();
+      expect(translationScopeCountForTests()).toBe(1);
+      runIdentityResets();
+      expect(translationScopeCountForTests()).toBe(0);
+    });
   });
 });

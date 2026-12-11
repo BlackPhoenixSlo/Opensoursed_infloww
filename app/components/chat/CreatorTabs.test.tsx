@@ -32,6 +32,17 @@ vi.mock("@/lib/events", async (orig) => ({
     onStreamState: () => () => {},
   },
 }));
+const tabRenders = vi.hoisted(() => new Map<string, number>());
+vi.mock("@/hooks/useDataAge", async (orig) => {
+  const real = await orig<typeof import("@/hooks/useDataAge")>();
+  return {
+    ...real,
+    useLiveMark: (a: Parameters<typeof real.useLiveMark>[0]) => {
+      tabRenders.set(a.id, (tabRenders.get(a.id) ?? 0) + 1);
+      return real.useLiveMark(a);
+    },
+  };
+});
 // The signed-in principal: an owner, unless a case signs in a chatter only;
 // and the Employee at the keyboard, which a case may switch or leave pending
 // (reset before each case).
@@ -804,6 +815,27 @@ describe("CreatorTabs", () => {
 });
 
 /* ── The No-live-connection / Disconnected mark (watched-creator-refresher tickets 17, 18) ── */
+
+describe("CreatorTabs: render cost", () => {
+  it("switching the active tab re-renders only the two tabs whose selection changed", async () => {
+    const ids = Array.from({ length: 10 }, (_, i) => String(100000100 + i));
+    relayAccounts = ids.map((id, i) => account(id, `Bulk ${i}`, 10 + i));
+    routeRelay("/admin/accounts/roster-counts", () => ({
+      counts: Object.fromEntries(ids.map((id) => [id, { unread: 1, owe_reply: 0 }])),
+    }));
+    renderStrip();
+    const tab0 = await screen.findByRole("tab", { name: /^Bulk 0\b/ });
+    await userEvent.click(tab0);
+    const tab1 = strip().getByRole("tab", { name: /^Bulk 1\b/ });
+    await act(async () => {});
+    const before = new Map(tabRenders);
+    await userEvent.click(tab1);
+    await act(async () => {});
+    expect(tab1).toHaveAttribute("aria-selected", "true");
+    const wasted = ids.slice(2).reduce((n, id) => n + (tabRenders.get(id) ?? 0) - (before.get(id) ?? 0), 0);
+    expect(wasted).toBe(0);
+  });
+});
 
 describe("CreatorTabs: the live mark", () => {
   /** The Shared refresher's snapshot on an accounts row (P1 C1), `live` for `sinceMs` on the Relay's clock. */

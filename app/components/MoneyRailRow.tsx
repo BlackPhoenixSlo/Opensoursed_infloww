@@ -1,13 +1,16 @@
 "use client";
 
 
+import { useSyncExternalStore } from "react";
+
+import { now, subscribe } from "@/lib/ageClock";
 import { notificationHref, onNotificationClick } from "@/lib/notificationLink";
 import { FanOnlineDot, ONLINE_DOT_TOP_RIGHT } from "@/components/chat/OnlineDot";
 import { fmtPrice } from "@/lib/format";
 import { proxyImage } from "@/lib/mediaUrl";
 import { cn } from "@/lib/utils";
 import type { NotifTypeKey } from "@/lib/notifSettings";
-import { fmtTime, renderText } from "@/lib/notifText";
+import { fmtMoneyAge, moneyArrivalOf, renderText } from "@/lib/notifText";
 import type { MergedItem, ReplyState } from "./useMoneyRailFeed";
 
 export function amountFrom(text: string): string | null {
@@ -22,6 +25,11 @@ function kindFrom(typeKey: NotifTypeKey, text: string): string {
   if (/\bpost\b/i.test(text)) return "post";
   if (/\bstream\b/i.test(text)) return "stream";
   return "message";
+}
+
+function MoneyAge({ accountId, id, createdAt }: { accountId: string; id?: number | string; createdAt?: string }) {
+  useSyncExternalStore(subscribe, now, now);
+  return <span>{fmtMoneyAge(createdAt, moneyArrivalOf(accountId, id))}</span>;
 }
 
 export function Row({
@@ -68,7 +76,7 @@ export function Row({
         <div className="text-[10px] text-fg-dim mt-0.5 flex items-center gap-1.5">
           <span>{kind}</span>
           <span>·</span>
-          <span>{fmtTime(n.createdAt)}</span>
+          <MoneyAge accountId={accountId} id={n.id} createdAt={n.createdAt} />
           {accountLabel && (
             <>
               <span>·</span>
@@ -102,6 +110,8 @@ function ReplyLine({ reply }: { reply: ReplyState }) {
   const { text, outbound, seen, unread, byBot, sendState } = reply;
   const tick = sendState === "failed" ? (
     <span className="shrink-0 text-err" title="Not sent">failed</span>
+  ) : sendState === "uncertain" ? (
+    <span className="shrink-0 text-warn" title="Not confirmed">?</span>
   ) : sendState === "pending" ? null : (
     <span
       className={cn("shrink-0", seen ? "text-info" : "text-fg-dim")}

@@ -13,11 +13,15 @@ const MAP: CellMap = {
 const grey = vi.fn();
 let map: CellMap | null;
 const load = vi.fn();
+const live = vi.fn();
+let ups: ((cell: string) => void)[] = [];
 vi.mock("./relay", () => ({ RelayError: class extends Error { constructor(public status: number) { super(); } } }));
 vi.mock("./cellFlag", () => ({ cellMode: () => true }));
 vi.mock("./cellMap", () => ({
   currentCellMap: () => map, loadCellMap: () => load(), onCellMap: () => () => {},
   setStreamGrey: (ids: ReadonlySet<string>) => grey([...ids]),
+  noteCellLive: (cell: string, on: boolean) => live(cell, on),
+  onCellsUp: (fn: (cell: string) => void) => { ups.push(fn); return () => {}; },
 }));
 
 class FakeEventSource {
@@ -45,6 +49,8 @@ beforeEach(() => {
   vi.resetModules();
   FakeEventSource.all = [];
   grey.mockClear();
+  live.mockClear();
+  ups = [];
   map = MAP;
   load.mockReset().mockResolvedValue(MAP);
   vi.stubGlobal("EventSource", FakeEventSource);
@@ -63,6 +69,35 @@ async function started() {
   vi.advanceTimersByTime(50);
   return eventBus;
 }
+
+describe("a Cell's stream and the Cell-down tracker", () => {
+  it("a socket error marks the Cell down; once its probe says up, the stream reopens without waiting out its backoff", async () => {
+    const bus = await started();
+    for (const c of ["c0", "s01", "s02"]) { of(c).onopen?.(); of(c).emit("toasts", `${c}.1`); }
+    expect(live).toHaveBeenCalledWith("s01", true);
+    live.mockClear();
+    const s01 = of("s01");
+    s01.readyState = 2;
+    s01.onerror?.();
+    expect(live.mock.calls).toEqual([["s01", false]]);
+    const opened = () => FakeEventSource.all.filter((e) => e.url.includes("cell=s01")).length;
+    expect(opened()).toBe(1);
+    for (const fn of ups) fn("s02");
+    expect(opened()).toBe(1);
+    for (const fn of ups) fn("s01");
+    expect(opened()).toBe(2);
+    bus.pause();
+  });
+
+  it("a pause tears the streams down without marking any Cell down", async () => {
+    const bus = await started();
+    for (const c of ["c0", "s01", "s02"]) { of(c).onopen?.(); of(c).emit("toasts", `${c}.1`); }
+    live.mockClear();
+    bus.pause();
+    expect(live).not.toHaveBeenCalledWith(expect.anything(), false);
+    bus.resume();
+  });
+});
 
 describe("one stream per Cell", () => {
   it("opens control + each data Cell, routed by ?cell=", async () => {

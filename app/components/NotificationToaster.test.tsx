@@ -556,6 +556,44 @@ describe("NotificationToaster — arrivals seed the money lists, never refetch t
   });
 });
 
+describe("NotificationToaster — a live sale notes when this tab got it", () => {
+  const buy = (aid: string, id: string) => fire("purchase_notified", {
+    __account_id: aid,
+    purchase_notified: { notif_id: id, fan_id: 791, message_id: 9, amount_cents: 500, created_at: RECENT_OF_TS, name: "Fresh" },
+  });
+
+  it("a sale new to the tab gets an arrival time, in memory only", async () => {
+    mockAccountId = "790";
+    const Comp = await loadComponent();
+    const { moneyArrivalOf } = await import("@/lib/notifText");
+    const { qc } = renderToaster(Comp);
+    qc.setQueryData(["notif-list", "790", "purchases"], []);
+    const setItem = vi.spyOn(Storage.prototype, "setItem");
+    const idbOpen = globalThis.indexedDB ? vi.spyOn(globalThis.indexedDB, "open") : null;
+    try {
+      buy("790", "7901");
+      const written = setItem.mock.calls.map(([k, v]) => [k, String(v)]);
+      const at = moneyArrivalOf("790", "7901");
+      expect(at).toBeTypeOf("number");
+      expect(written.filter(([, v]) => v.includes(String(at)))).toEqual([]);
+      if (idbOpen) expect(idbOpen).not.toHaveBeenCalled();
+    } finally {
+      setItem.mockRestore();
+      idbOpen?.mockRestore();
+    }
+  });
+
+  it("a sale the money list already shows gets no arrival time", async () => {
+    mockAccountId = "792";
+    const Comp = await loadComponent();
+    const { moneyArrivalOf } = await import("@/lib/notifText");
+    const { qc } = renderToaster(Comp);
+    qc.setQueryData(["notif-list", "792", "purchases"], [{ id: "7921", type: "purchases", createdAt: RECENT_OF_TS_UTC }]);
+    buy("792", "7921");
+    expect(moneyArrivalOf("792", "7921")).toBeUndefined();
+  });
+});
+
 describe("NotificationToaster — another accessible Creator's money, in a tab scoped to one", () => {
   const OLD_ROW = { id: 1, type: "tip", text: "older", createdAt: "2026-01-01T00:00:00.000Z" };
   const active = (...ids: string[]) => ids.map((id) => ({ id, platform: "onlyfans" as const, has_session: true }));

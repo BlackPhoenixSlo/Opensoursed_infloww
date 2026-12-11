@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 
 import VaultTile from "@/components/vault/VaultTile";
 import { blurImageClass } from "@/hooks/useBlurMode";
-import { useHoverPreview } from "@/hooks/useHoverPreview";
+import { useHoverPreviewController } from "@/hooks/useHoverPreview";
 import type { ThumbRetry } from "@/hooks/useThumbAutoRefresh";
 import type { VaultMedia } from "@/lib/relay";
 import { TileScrubVideo } from "./TileScrubVideo";
@@ -160,7 +160,7 @@ describe("VaultTile scrub", () => {
 
 it("keeps the picker still and live video blurred while scrubbing in SFW mode", () => {
   function BlurredPickerTile() {
-    const hover = useHoverPreview(100);
+    const hover = useHoverPreviewController(100);
     const photoHover = usePhotoHover();
     return <VaultPickerTile
       m={video(82)} selected={false} accountId={ACCT} fanId={null} sheetTile={undefined}

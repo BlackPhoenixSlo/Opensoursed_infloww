@@ -79,6 +79,8 @@ export function warmMark(
   return s.dataUpdatedAt > 0 || s.errorUpdatedAt > 0 ? "unless" : "skip";
 }
 
+export const MAX_FAN_FLIPS = 2000;
+
 type FanFlipRecord = { at: number; generation: number };
 type FlipRecord = { all: number; fans: Map<string, FanFlipRecord> };
 const flipStamps = new WeakMap<QueryClient, Map<string, FlipRecord>>();
@@ -108,8 +110,13 @@ function takeFlip(qc: QueryClient, accountId: string, flip: ReadFlip, own: boole
   if (at !== null && at < record.at) return null;
   if (at !== null) record.at = at;
   record.generation++;
+  if (!rec.fans.delete(fan) && rec.fans.size >= MAX_FAN_FLIPS) rec.fans.delete(rec.fans.keys().next().value!);
   rec.fans.set(fan, record);
   return { skip: new Set(), record };
+}
+
+export function fanFlipCountForTests(qc: QueryClient, accountId: string): number {
+  return flipStamps.get(qc)?.get(accountId)?.fans.size ?? 0;
 }
 
 function cachedFanRow(qc: QueryClient, accountId: string, fanId: FanId) {

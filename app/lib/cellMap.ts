@@ -24,6 +24,8 @@ const REFRESH_INTERVAL_MS = 1_000;
 let refreshAfter = -Infinity;
 let mapFreshUntil = -Infinity;
 let staleBypassUsed = false;
+const MAP_RETRY_MS = 10_000;
+let mapRetry: ReturnType<typeof setTimeout> | undefined;
 type Source = "inbox" | "roster" | "seed";
 const initialSources: Record<Source, CellsState> = { inbox: INITIAL_CELLS, roster: INITIAL_CELLS, seed: INITIAL_CELLS };
 let sources = { ...initialSources };
@@ -92,6 +94,12 @@ export function refreshCellMap(stale = false): Promise<CellMap> {
   }).catch((e: unknown) => {
     if (flight !== pending) throw e;
     flight = null;
+    if (map && cellIsDown(e)) {
+      mapFreshUntil = Date.now() + MAP_RETRY_MS;
+      clearTimeout(mapRetry);
+      mapRetry = setTimeout(() => void refreshCellMap().catch(() => {}), MAP_RETRY_MS);
+      throw e;
+    }
     mapFreshUntil = -Infinity;
     mapGrey = map?.accounts.map((a) => a.account_id) ?? [];
     if (regrey()) emit();
@@ -107,6 +115,7 @@ export function currentCellMap(): CellMap | null {
 export function forgetCellMap(): void {
   map = null;
   flight = null;
+  clearTimeout(mapRetry);
   refreshAfter = -Infinity;
   mapFreshUntil = -Infinity;
   staleBypassUsed = false;
@@ -199,15 +208,15 @@ function regrey(): boolean {
   return !downSame || sharedChanged || greyChanged || sharedLoadingChanged || loadingChanged || causesChanged;
 }
 
-const upListeners = new Set<() => void>();
+const upListeners = new Set<(cell: string) => void>();
 const probes = new Map<string, ReturnType<typeof setTimeout>>();
 const outages = new Map<string, number>();
 const probing = new Set<string>();
 const probeGaps = new Map<string, number>();
-const PROBE_MAX_MS = 60_000;
+const PROBE_MAX_MS = 10_000;
 let outageSeq = 0;
 
-export function onCellsUp(fn: () => void): () => void {
+export function onCellsUp(fn: (cell: string) => void): () => void {
   upListeners.add(fn);
   return () => { upListeners.delete(fn); };
 }
@@ -229,7 +238,16 @@ function noteOutcome(cell: string, down: boolean, scope = cellScopeToken()): voi
     for (const query of [...inboxQueries.keys()]) dispatch({ type: "up", scope: cellToken(map), cell }, "inbox", query);
   }
   if (regrey()) emit();
-  if (!down) for (const fn of upListeners) fn();
+  if (!down) for (const fn of upListeners) fn(cell);
+}
+
+export function noteCellLive(cell: string, live: boolean): void {
+  if (map?.accounts.some((a) => a.cell === cell)) noteOutcome(cell, !live);
+}
+
+export function noteAccountRead(accountId: string, error?: unknown): void {
+  const cell = map?.accounts.find((a) => a.account_id === accountId)?.cell;
+  if (cell && (error === undefined || cellIsDown(error))) noteOutcome(cell, error !== undefined);
 }
 
 function probeLater(cell: string, ms = CELL_PROBE_MS): void {
@@ -246,7 +264,7 @@ async function probe(cell: string): Promise<void> {
   probing.add(cell);
   let ready = false;
   try {
-    ({ ready } = await cellReadiness(cell, CELL_PROBE_MS));
+    ({ ready } = await cellReadiness(cell));
   } finally {
     probing.delete(cell);
   }
@@ -374,7 +392,8 @@ export function cellIsDown(e: unknown): boolean {
   if (!(e instanceof RelayError)) {
     return e instanceof TypeError && /^(failed to fetch|fetch failed|load failed|networkerror when attempting to fetch)/i.test(e.message);
   }
-  return e.status >= 502 && e.status <= 504 && e.upstreamStatus === undefined;
+  const bareEdgeAnswer = typeof e.body === "string" || e.body == null;
+  return e.status >= 502 && e.status <= 504 && e.upstreamStatus === undefined && bareEdgeAnswer;
 }
 
 const bundleFlights = new Map<string, Promise<unknown>>();
@@ -481,7 +500,10 @@ async function settleReads<T>(cells: (string | null)[], controlCell: string | nu
 }
 
 export async function withCellRead<T>(read: (cells: string[], token: string) => Promise<T>): Promise<T> {
-  const m = map && Date.now() < mapFreshUntil ? map : await refreshCellMap();
+  const m = map && Date.now() < mapFreshUntil ? map : await refreshCellMap().catch((e: unknown) => {
+    if (map && cellIsDown(e)) return map;
+    throw e;
+  });
   const token = cellToken(m);
   const cells = [...new Set(m.accounts.map((a) => a.cell))].sort((a, b) => a.localeCompare(b));
   const result = await read(cells, token);

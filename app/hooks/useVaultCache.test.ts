@@ -3,19 +3,15 @@ import { createElement, type ReactNode } from "react";
 import { QueryClient, QueryClientProvider, QueryObserver } from "@tanstack/react-query";
 import { renderHook, waitFor } from "@testing-library/react";
 
-const h = vi.hoisted(() => ({ post: vi.fn(), flush: vi.fn() }));
+const h = vi.hoisted(() => ({ post: vi.fn() }));
 vi.mock("@/lib/relay", async (orig) => {
   const mod = await orig<typeof import("@/lib/relay")>();
   return { ...mod, relay: { ...mod.relay, post: h.post } };
 });
-vi.mock("@/lib/rqPersister", async (orig) => {
-  const mod = await orig<typeof import("@/lib/rqPersister")>();
-  return { ...mod, flushPersistedCache: h.flush };
-});
 
 import { loadFolderSort, saveFolderSort } from "@/components/vault/vaultFolderSort";
 import {
-  OF_SEARCH_MS, describeAllBody, hideDuplicates, invalidateVaultGrid, mirrorItemsKey, ofSearchEnabled, patchMirrorItem,
+  OF_SEARCH_MS, describeAllBody, hideDuplicates, mirrorItemsKey, ofSearchEnabled, patchMirrorItem,
   sortOfFolders, useOfSearch,
 } from "@/hooks/useVaultCache";
 
@@ -24,7 +20,6 @@ const AID = "1000001";
 
 beforeEach(() => {
   h.post.mockReset();
-  h.flush.mockReset();
   window.localStorage.clear();
 });
 afterEach(() => window.localStorage.clear());
@@ -45,20 +40,6 @@ describe("sortOfFolders saves the sort label and returns it", () => {
     saveFolderSort(AID, { sort: "recent", order: "asc" });
     await expect(sortOfFolders(AID, { sort: "name", order: "desc" })).rejects.toThrow("502");
     expect(loadFolderSort(AID)).toEqual({ sort: "recent", order: "asc" });
-  });
-});
-
-describe("invalidateVaultGrid", () => {
-  it("saves the query snapshot after marking the vault queries stale", () => {
-    const qc = new QueryClient();
-    let staleAtFlush: boolean | undefined;
-    qc.setQueryData(["vault-lists", AID], { list: [] });
-    h.flush.mockImplementation(() => {
-      staleAtFlush = qc.getQueryState(["vault-lists", AID])?.isInvalidated;
-    });
-    invalidateVaultGrid(qc, AID);
-    expect(h.flush).toHaveBeenCalledTimes(1);
-    expect(staleAtFlush).toBe(true);
   });
 });
 

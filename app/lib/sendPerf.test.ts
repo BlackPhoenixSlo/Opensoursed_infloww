@@ -148,6 +148,7 @@ describe("chat.send wiring", () => {
       msg, replyTo: null, isOutgoing: true, isOptimisticOutgoing: true, accountId: "acct-1", fanId: 9, ownerUserId: null,
       onRetry: vi.fn(), eagerMediaIds: new Set<string>(), target: "en", hideOriginal: false, fanLanguage: null,
       threadTranslate: false, translateAllowed: false, runFirst: true, runLast: true, avatarUrl: null, fanOnline: false,
+      mediaView: { blurCls: "", compactMedia: true, fanVaultReady: false },
     }));
     expect(of("chat.send").map((e) => e.phase)).toEqual(["requested"]);
     await waitFor(() => expect(of("chat.send").map((e) => e.phase)).toEqual(["requested", "painted"]));

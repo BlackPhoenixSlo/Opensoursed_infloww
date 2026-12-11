@@ -3,6 +3,7 @@
 
 import { useEffect, useReducer, useRef } from "react";
 import { sameUserId } from "@/lib/fanId";
+import { registerIdentityReset } from "@/lib/identityReset";
 import { cachedImg, imgIdentity, rememberImg } from "@/lib/imgBlobs";
 import { MP } from "@/lib/messagesPro";
 import { cn } from "@/lib/utils";
@@ -10,6 +11,51 @@ import { MEDIA_TILE_INIT, mediaTileLoadKey, mediaTileReducer } from "./mediaTile
 
 // Keyed by string: Fansly snowflake ids exceed 2^53, numeric keys collide.
 const mediaIdToHash = new Map<string, string>();
+export const MEDIA_HASH_CAP = 2000;
+
+export function rememberMediaHash(mediaId: string, hash: string): void {
+  if (!mediaIdToHash.has(mediaId) && mediaIdToHash.size >= MEDIA_HASH_CAP) {
+    mediaIdToHash.delete(mediaIdToHash.keys().next().value!);
+  }
+  mediaIdToHash.set(mediaId, hash);
+}
+
+export function mediaHashCount(): number {
+  return mediaIdToHash.size;
+}
+
+registerIdentityReset(() => mediaIdToHash.clear());
+
+let sharedIO: IntersectionObserver | null = null;
+let sharedCtor: typeof IntersectionObserver | null = null;
+const onVisible = new WeakMap<Element, () => void>();
+
+function sharedObserver(): IntersectionObserver {
+  if (!sharedIO || sharedCtor !== IntersectionObserver) {
+    sharedCtor = IntersectionObserver;
+    const io = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        const cb = entry.isIntersecting ? onVisible.get(entry.target) : undefined;
+        if (!cb) continue;
+        io.unobserve?.(entry.target);
+        onVisible.delete(entry.target);
+        cb();
+      }
+    }, { rootMargin: "200px" });
+    sharedIO = io;
+  }
+  return sharedIO;
+}
+
+function observeOnce(el: Element, cb: () => void): () => void {
+  const obs = sharedObserver();
+  onVisible.set(el, cb);
+  obs.observe(el);
+  return () => {
+    obs.unobserve?.(el);
+    onVisible.delete(el);
+  };
+}
 
 function rewriteToByHash(legacyUrl: string, hash: string): string {
   const qIdx = legacyUrl.indexOf("?");
@@ -47,7 +93,7 @@ export function MediaTile({
     // loading="lazy" does not cancel in-flight fetches on unmount; abort frees the 6 HTTP slots for the next chat.
     const ctrl = new AbortController();
     let cancelled = false;
-    let io: IntersectionObserver | null = null;
+    let stopObserving: (() => void) | null = null;
 
     const fetchOnce = async (urlToFetch: string, allowFallback: boolean): Promise<string | null> => {
       const resp = await fetch(urlToFetch, {
@@ -64,7 +110,7 @@ export function MediaTile({
         return null;
       }
       const hash = resp.headers.get("x-img-hash");
-      if (hash && mediaId != null) mediaIdToHash.set(String(mediaId), hash);
+      if (hash && mediaId != null) rememberMediaHash(String(mediaId), hash);
       return URL.createObjectURL(await resp.blob());
     };
 
@@ -90,17 +136,10 @@ export function MediaTile({
     if (eager || cachedImg(identity)) {
       start();
     } else if (placeholderRef.current) {
-      io = new IntersectionObserver(
-        ([entry], obs) => {
-          if (entry.isIntersecting) {
-            obs.disconnect();
-            io = null;
-            start();
-          }
-        },
-        { rootMargin: "200px" },
-      );
-      io.observe(placeholderRef.current);
+      stopObserving = observeOnce(placeholderRef.current, () => {
+        stopObserving = null;
+        start();
+      });
     } else {
       start();
     }
@@ -108,7 +147,7 @@ export function MediaTile({
     return () => {
       cancelled = true;
       ctrl.abort();
-      io?.disconnect();
+      stopObserving?.();
     };
   // proxiedUrl is read via urlRef: a re-signed URL is the same bytes and must not restart a successful load.
   }, [identity, mediaId, eager, loadKey]);

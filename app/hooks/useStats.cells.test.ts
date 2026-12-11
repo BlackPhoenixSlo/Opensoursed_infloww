@@ -42,7 +42,7 @@ it("Clock-event reassign in cell mode: window from Control, one write per Creato
     const body = JSON.parse(String(init?.body));
     const account = new Headers(init?.headers).get("X-Account-Id");
     posts.push({ account, body });
-    if (account === "a3") return json(502, { detail: "cell down" });
+    if (account === "a3") return new Response("", { status: 502 });
     return json(200, { updated: account === "a1" ? 2 : 1, attributed_employee_id: 9, tx_ids: account === "a1" ? [1, 2] : [1], skipped_split: 0 });
   });
   vi.stubGlobal("fetch", fetch);

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, renderHook } from "@testing-library/react";
+import { act, render, renderHook } from "@testing-library/react";
+import { createElement, memo } from "react";
 
 import {
   etaFor,
@@ -10,6 +11,9 @@ import {
   scrubCountdownSec,
   SCRUB_FRAMES,
   useHoverPreview,
+  useHoverPreviewController,
+  useTileHoverState,
+  type HoverPreviewController,
   type HoverPreviewAction,
   type HoverPreviewState,
 } from "@/hooks/useHoverPreview";
@@ -85,10 +89,11 @@ describe("hoverPreviewReducer", () => {
   });
 });
 
+const cancels = (f: ReturnType<typeof vi.fn>) =>
+  f.mock.calls.map(([u]) => new URL(String(u), "http://x").searchParams.get("sid"));
+
 describe("useHoverPreview", () => {
   afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
-  const cancels = (f: ReturnType<typeof vi.fn>) =>
-    f.mock.calls.map(([u]) => new URL(String(u), "http://x").searchParams.get("sid"));
 
   it("commits after the dwell, cancels the build on leave, and a brush-past never commits", () => {
     vi.useFakeTimers();
@@ -166,5 +171,87 @@ describe("useHoverPreview", () => {
     const sid = result.current.state.sid;
     unmount();
     expect(cancels(fetchMock)).toEqual([sid]);
+  });
+});
+
+describe("useHoverPreviewController", () => {
+  afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+  it("a hover re-renders only its own tile, never the parent or the other 19", () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn(() => Promise.resolve(new Response(null)));
+    vi.stubGlobal("fetch", fetchMock);
+    const renders = new Map<number, number>();
+    const seen = new Map<number, HoverPreviewState>();
+    let parentRenders = 0;
+    let ctl: HoverPreviewController | null = null;
+    const Tile = memo(function Tile({ hover, id }: { hover: HoverPreviewController; id: number }) {
+      const s = useTileHoverState(hover, id);
+      renders.set(id, (renders.get(id) ?? 0) + 1);
+      seen.set(id, s);
+      return null;
+    });
+    const ids = Array.from({ length: 20 }, (_, i) => i + 1);
+    function Grid() {
+      parentRenders++;
+      const hover = useHoverPreviewController(400);
+      ctl = hover;
+      return createElement("div", null, ids.map((id) => createElement(Tile, { key: id, hover, id })));
+    }
+    const { unmount } = render(createElement(Grid));
+    const baseline = new Map(renders);
+    const parentBase = parentRenders;
+
+    act(() => ctl!.start(1, 30, "https://cdn/a.mp4"));
+    act(() => { vi.advanceTimersByTime(400); });
+    const sid = seen.get(1)!.sid;
+    expect(seen.get(1)).toMatchObject({ id: 1, frame: 0 });
+    for (let i = 0; i < 20; i++) act(() => { vi.advanceTimersByTime(100); });
+
+    expect(parentRenders).toBe(parentBase);
+    for (const id of ids.slice(1)) expect(renders.get(id)).toBe(baseline.get(id));
+    expect(renders.get(1)! - baseline.get(1)!).toBeGreaterThanOrEqual(20);
+    expect(seen.get(1)).toMatchObject({ id: 1, frame: 3, posterGrace: true });
+    expect(scrubCountdownSec(seen.get(1)!)).toBeCloseTo(7 - 2);
+
+    act(() => ctl!.frameProps("old", 0).onLoad());
+    expect(seen.get(1)!.scrub).toBe("loading");
+    act(() => ctl!.frameProps(sid, 2).onLoad());
+    expect(seen.get(1)).toMatchObject({ scrub: "ready", frame: 2 });
+
+    act(() => ctl!.stop());
+    expect(seen.get(1)).toBe(IDLE_HOVER);
+    expect(cancels(fetchMock)).toEqual([sid]);
+    expect(vi.getTimerCount()).toBe(0);
+
+    act(() => ctl!.start(2, 30, "https://cdn/b.mp4"));
+    act(() => { vi.advanceTimersByTime(400); });
+    const sid2 = seen.get(2)!.sid;
+    expect(seen.get(1)).toBe(IDLE_HOVER);
+    unmount();
+    expect(cancels(fetchMock)).toEqual([sid, sid2]);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(parentRenders).toBe(parentBase);
+  });
+
+  it("switching tiles notifies only the two tiles involved and cancels the first build", () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn(() => Promise.resolve(new Response(null)));
+    vi.stubGlobal("fetch", fetchMock);
+    const { result } = renderHook(() => useHoverPreviewController(400));
+    const ctl = result.current;
+    const hits = { 1: 0, 2: 0, 3: 0 };
+    for (const id of [1, 2, 3] as const) ctl.subscribe(id, () => { hits[id]++; });
+    act(() => ctl.start(1, 30, "https://cdn/a.mp4"));
+    act(() => { vi.advanceTimersByTime(400); });
+    const sidA = ctl.getSnapshot(1).sid;
+    act(() => ctl.start(2, 30, null));
+    act(() => { vi.advanceTimersByTime(400); });
+    expect(ctl.getSnapshot(1)).toBe(IDLE_HOVER);
+    expect(ctl.getSnapshot(2).id).toBe(2);
+    expect(hits[3]).toBe(0);
+    expect(hits[1]).toBeGreaterThan(0);
+    expect(cancels(fetchMock)).toEqual([sidA]);
+    expect(result.current).toBe(ctl);
   });
 });

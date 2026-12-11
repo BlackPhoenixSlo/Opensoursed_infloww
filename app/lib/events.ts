@@ -9,7 +9,7 @@ import {
   INITIAL_MAP_LOAD, mapLoadReducer, type CellBusState, type Proto,
 } from "./cellBusReducer";
 import { cellMode } from "./cellFlag";
-import { currentCellMap, loadCellMap, onCellMap, setStreamGrey } from "./cellMap";
+import { currentCellMap, loadCellMap, noteCellLive, onCellMap, onCellsUp, setStreamGrey } from "./cellMap";
 import type { CellMap } from "./cellInbox";
 import { RelayError } from "./relay";
 import { resolveShareToken } from "./shareToken";
@@ -32,6 +32,7 @@ interface Host {
   byType: Map<string, Set<Listener>>;
   emit(type: string, e: EventEnvelope): void;
   streamState(s: Stream, connected: boolean): void;
+  socketErrored(s: Stream): void;
 }
 
 class Stream {
@@ -57,6 +58,10 @@ class Stream {
     this.send({ type: "Pause" });
     this.disposed = true;
     if (this.staleCheckTimer) clearInterval(this.staleCheckTimer);
+  }
+
+  kick() {
+    if (this.state.retry !== null) this.send({ type: "RetryFired", token: this.state.retry });
   }
 
   attach(type: string) {
@@ -116,7 +121,10 @@ class Stream {
 
     es.onopen = () => this.send({ type: "Opened", now: Date.now(), ready: this.ready() });
     es.onmessage = (msg) => this.frame(msg, (raw) => [["message", parse(raw)]]);
-    es.onerror = () => this.send({ type: "Errored", now: Date.now(), ready: this.ready(), gen });
+    es.onerror = () => {
+      this.host.socketErrored(this);
+      this.send({ type: "Errored", now: Date.now(), ready: this.ready(), gen });
+    };
 
     es.addEventListener("ping", (msg) => this.frame(msg as MessageEvent, (raw, at) => this.pingEvents(raw, at)));
     es.addEventListener("batch", (msg) => this.frame(msg as MessageEvent, (raw) => this.batchMembers(raw)));
@@ -246,6 +254,7 @@ class EventBus implements Host {
     if (!this.watching) {
       this.watching = true;
       onCellMap(() => { if (currentCellMap() !== this.map) this.replan(); });
+      onCellsUp((cell) => this.streams.get(cell)?.kick());
     }
     this.replan();
   }
@@ -292,9 +301,14 @@ class EventBus implements Host {
       for (const fn of this.streamListeners) safe2(fn, { connected, accounts: null });
       return;
     }
+    if (connected) noteCellLive(s.cell, true);
     const prev = this.cells;
     this.cells = cellBusReducer(prev, { type: "Live", cell: s.cell, live: connected });
     this.publish(prev);
+  }
+
+  socketErrored(s: Stream) {
+    if (s.cell !== undefined && !this.paused) noteCellLive(s.cell, false);
   }
 
   private legacy(): Stream {

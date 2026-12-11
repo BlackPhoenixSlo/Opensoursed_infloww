@@ -162,6 +162,11 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
         case "dropInline": clearInline(); break;
         case "snapshot": writeAuthSnapshot(fx.user); break;
         case "dropProbes": probeGen.current += 1; break;
+        case "retryBoot": {
+          const gen = probeGen.current;
+          setTimeout(() => { if (gen === probeGen.current) send({ type: "bootStart", snapshot: null }); }, fx.ms);
+          break;
+        }
         case "fetchMe": {
           const gen = probeGen.current;
           const phase = fx.phase;

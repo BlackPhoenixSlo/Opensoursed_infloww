@@ -1,7 +1,7 @@
 "use client";
 
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 
 import type { OFMedia, OFMessage } from "@/lib/relay";
 import { proxyImage } from "@/lib/mediaUrl";
@@ -11,7 +11,7 @@ import { cn } from "@/lib/utils";
 import { thumbUrl } from "@/lib/ofMedia";
 import { blurImageClass, useBlurMode } from "@/hooks/useBlurMode";
 import { useCompactMedia } from "@/hooks/useCompactMedia";
-import { useFanVaultHistory } from "@/hooks/useFanVaultHistory";
+import { useFanVaultHistory, type FanVaultEntry } from "@/hooks/useFanVaultHistory";
 import { MediaTile } from "@/components/chat/MediaTile";
 import { clipUrl, isVideoMedia, mediaCountLabel, VideoTileMarks } from "@/components/chat/MediaVideo";
 import { ppvPriceLabel } from "@/components/chat/PpvStatus";
@@ -21,19 +21,38 @@ import { VoicePlayer, voiceUrl } from "./VoicePlayer";
 
 const lightboxMod = lazyModule(() => import("./MessageMediaLightbox"));
 
-export function MediaStrip({ msg, locked, accountId, fanId, isOutgoing, eagerMediaIds }: {
-  msg: OFMessage;
-  locked: boolean;
-  accountId: string | null;
-  fanId: FanId | null;
-  isOutgoing: boolean;
-  eagerMediaIds: Set<string>;
-}) {
-  const items = msg.media ?? [];
+export interface MediaView {
+  blurCls: string;
+  compactMedia: boolean;
+  fanVaultByMedia?: Record<string, FanVaultEntry>;
+  fanVaultReady: boolean;
+}
+
+export function useMediaViews(accountId: string | null, fanId: FanId | null, wantVault: boolean) {
   const [blurMode] = useBlurMode();
   const [compactMedia] = useCompactMedia();
   const blurCls = blurImageClass(blurMode);
-  const fanVaultQ = useFanVaultHistory(accountId, fanId, isOutgoing && fanId != null);
+  const fanVaultQ = useFanVaultHistory(accountId, fanId, wantVault && fanId != null);
+  const fanVaultByMedia = fanVaultQ.data?.by_media;
+  const fanVaultReady = fanVaultQ.isSuccess;
+  const plain = useMemo<MediaView>(() => ({ blurCls, compactMedia, fanVaultReady: false }), [blurCls, compactMedia]);
+  const media = useMemo<MediaView>(
+    () => ({ blurCls, compactMedia, fanVaultByMedia, fanVaultReady }),
+    [blurCls, compactMedia, fanVaultByMedia, fanVaultReady],
+  );
+  return { plain, media };
+}
+
+export function MediaStrip({ msg, locked, accountId, isOutgoing, eagerMediaIds, view }: {
+  msg: OFMessage;
+  locked: boolean;
+  accountId: string | null;
+  isOutgoing: boolean;
+  eagerMediaIds: Set<string>;
+  view: MediaView;
+}) {
+  const items = msg.media ?? [];
+  const { blurCls, compactMedia, fanVaultByMedia, fanVaultReady } = view;
   const isPPV = !!msg.price && msg.price > 0;
   const paid = isPPV && !!msg.isOpened;
   const previewIds = msg.previews ?? [];
@@ -69,9 +88,9 @@ export function MediaStrip({ msg, locked, accountId, fanId, isOutgoing, eagerMed
           const fullRaw = clip || m.files?.source?.url || rawThumb;
           const full = proxyImage(fullRaw, accountId);
           const box = mediaTileBox(compactMedia, m.width, m.height);
-          const fanEntry = m.id != null ? fanVaultQ.data?.by_media[String(m.id)] : undefined;
+          const fanEntry = m.id != null ? fanVaultByMedia?.[String(m.id)] : undefined;
           const inPreviews = previewIds.some((pv) => sameUserId(pv, m.id));
-          const wasBought = isPPV ? paid && !inPreviews : fanVaultQ.isSuccess && fanEntry?.was_purchased === true;
+          const wasBought = isPPV ? paid && !inPreviews : fanVaultReady && fanEntry?.was_purchased === true;
           const showBadge = isOutgoing && (wasBought || isPPV);
           const badge = (
             showBadge ? (

@@ -13,6 +13,7 @@ export interface UserSessionState {
   revalidating: boolean;
   banner: AuthBanner | null;
   formUp: boolean;
+  retries: number;
 }
 
 export type UserSessionAction =
@@ -35,7 +36,8 @@ export type UserSessionEffect =
   | { type: "snapshot"; user: AuthedUserDTO | null }
   | { type: "wipeCaches" }
   | { type: "dropInline" }
-  | { type: "dropProbes" };
+  | { type: "dropProbes" }
+  | { type: "retryBoot"; ms: number };
 
 export interface UserSessionStep {
   state: UserSessionState;
@@ -43,8 +45,11 @@ export interface UserSessionStep {
 }
 
 export const initialUserSession: UserSessionState = {
-  user: null, boot: "probing", painted: null, revalidating: false, banner: null, formUp: false,
+  user: null, boot: "probing", painted: null, revalidating: false, banner: null, formUp: false, retries: 0,
 };
+
+const RETRY_MIN_MS = 2_000;
+const RETRY_MAX_MS = 30_000;
 
 export type MeOutcome =
   | { type: "answered"; user: AuthedUserDTO | null }
@@ -82,13 +87,13 @@ function commit(state: UserSessionState, user: AuthedUserDTO | null): UserSessio
 function settleBoot(state: UserSessionState, user: AuthedUserDTO | null): UserSessionStep {
   // Only boot wipes caches on an identity change; revalidation never does.
   const switched = !!state.painted && !!user && user.user_id !== state.painted.user_id;
-  const step = commit({ ...state, boot: "settled", painted: null, banner: null }, user);
+  const step = commit({ ...state, boot: "settled", painted: null, banner: null, retries: 0 }, user);
   return switched ? { ...step, effects: [{ type: "wipeCaches" }, ...step.effects] } : step;
 }
 
 function adopt(state: UserSessionState, user: AuthedUserDTO | null, snapshot: AuthedUserDTO | null): UserSessionStep {
   return {
-    state: { user, boot: "settled", painted: null, revalidating: false, banner: null, formUp: !!user && state.formUp },
+    state: { user, boot: "settled", painted: null, revalidating: false, banner: null, formUp: !!user && state.formUp, retries: 0 },
     effects: [{ type: "dropProbes" }, { type: "snapshot", user: snapshot }],
   };
 }
@@ -114,8 +119,15 @@ function decide(state: UserSessionState, action: UserSessionAction): UserSession
       return settleBoot(state, action.user);
     case "bootAuthErr":
       return settleBoot(state, null);
-    // Unreachable relay neither signs in nor out: a network hiccup must not outlive-cookie a snapshotted session, so nobody is shown signed in.
+    // Unreachable relay neither signs in nor out: a painted session rides out a restart and re-probes; else the retry screen.
     case "bootNetErr": {
+      if (state.painted) {
+        const ms = Math.min(RETRY_MIN_MS * 2 ** state.retries, RETRY_MAX_MS);
+        return {
+          state: { ...state, user: state.painted, boot: "unreachable", retries: state.retries + 1 },
+          effects: [{ type: "retryBoot", ms }],
+        };
+      }
       const slow = state.banner === "slow";
       return { state: { ...state, user: null, boot: "unreachable", banner: slow ? "slow" : null, formUp: slow }, effects: [] };
     }

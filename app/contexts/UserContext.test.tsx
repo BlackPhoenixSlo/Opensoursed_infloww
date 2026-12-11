@@ -7,6 +7,7 @@ import { cookieValue, rememberScope } from "@/lib/screenEntry";
 import { clearPersistedCache } from "@/lib/rqPersister";
 import { forgetPush } from "@/lib/webPush";
 import { resetInline, seedInline, takeInline } from "@/lib/inlineBoot";
+import { writeAuthSnapshot } from "@/lib/authSnapshot";
 
 vi.mock("@/lib/rqPersister", () => ({ clearPersistedCache: vi.fn(async () => {}) }));
 vi.mock("@/lib/webPush", async (importOriginal) => ({
@@ -55,6 +56,7 @@ let fetchMock: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
   fetchMock = vi.fn();
+  writeAuthSnapshot(null);
   setVisibility("visible");
   vi.stubGlobal("fetch", fetchMock);
 });
@@ -217,6 +219,21 @@ describe("UserContext boot against an unreachable relay", () => {
     expect(await screen.findByText("alice")).toBeInTheDocument();
     expect(screen.getByTestId("boot")).toHaveTextContent("settled");
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("a 502 at boot over a snapshot (relay mid-restart) keeps the painted user and re-probes on its own", async () => {
+    writeAuthSnapshot(ALICE);
+    try {
+      fetchMock.mockResolvedValueOnce(jsonRes(null, false, 502)).mockResolvedValue(jsonRes(ALICE));
+      renderProvider();
+      expect(await screen.findByText("unreachable")).toBeInTheDocument();
+      expect(screen.getByTestId("user")).toHaveTextContent("alice");
+      expect(await screen.findByText("settled", {}, { timeout: 4_000 })).toBeInTheDocument();
+      expect(screen.getByTestId("user")).toHaveTextContent("alice");
+      expect(fetchMock.mock.calls.map((c) => String(c[0]))).toEqual(["/auth/me", "/auth/me"]);
+    } finally {
+      writeAuthSnapshot(null);
+    }
   });
 
   it("a focus on the retry state probes nothing: only Retry re-runs the boot", async () => {

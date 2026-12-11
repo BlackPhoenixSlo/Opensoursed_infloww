@@ -3,7 +3,7 @@ import { fanSentKey } from "@/hooks/useSavedReplies";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render as renderUi, renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { dehydrate, hydrate, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 import { scriptSendBlock, useSendMessage } from "@/hooks/useSendMessage";
 import { rosterCountsKey, resetRosterCountsModuleState } from "@/hooks/useRosterCounts";
@@ -13,6 +13,8 @@ import { BubbleStatusRow } from "@/components/chat/BubbleMeta";
 import { sendStash } from "@/lib/sendStash";
 import { UNCERTAIN_REASON } from "@/lib/sendFailure";
 import { chatterAccountsQuery } from "@/lib/chatterAccounts";
+import { snapshotOptions } from "@/lib/persistPolicy";
+import { previewText } from "@/components/chat/fanRowPreview";
 
 vi.mock("@/lib/relay", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/lib/relay")>(),
@@ -298,6 +300,29 @@ describe("useSendMessage chat-list cache scoping", () => {
     expect(
       client.getQueryData<Infinite>(KEY_OTHER_ACCT)!.pages[0].rows[0].lastMessage?.text,
     ).toBe("old");
+  });
+});
+
+describe("useSendMessage chat-list preview after a lost ack", () => {
+  it("never says not sent for a send that may have landed, before or after a reload", async () => {
+    client.setQueryData(KEY_UNFILTERED, infinite([chatRow(FAN)]));
+    vi.mocked(relay.post).mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    const { result } = renderHook(
+      () => useSendMessage({ accountId: ACCT, fanId: FAN, fromUserId: ACCT, fromUserName: "you", hookHandle: stubHandle() }),
+      { wrapper },
+    );
+    await act(async () => { expect((await result.current.send({ text: "hi" }))?.failure?.uncertain).toBe(true); });
+    expect(previewText(client.getQueryData<Infinite>(KEY_UNFILTERED)!.pages[0].rows[0])).toBe("not confirmed: hi");
+    const saved = JSON.parse(JSON.stringify(dehydrate(client, snapshotOptions(() => Date.now()))));
+    expect(saved.queries.map((q: { queryKey: unknown[]; state: { data: unknown } }) => [q.queryKey, q.state.data])).toEqual([[KEY_UNFILTERED, {
+      pages: [{ rows: [{ ...chatRow(FAN), hasUnread: false, unreadMessagesCount: 0, lastMessage: {
+        id: 0, text: "", fromUser: { id: ACCT, name: "you" }, createdAt: expect.any(String), mediaCount: 0, isFree: true, price: 0, _sendState: "uncertain",
+      } }], hasMore: false }],
+      pageParams: [null],
+    }]]);
+    const restored = new QueryClient();
+    hydrate(restored, saved);
+    expect(previewText(restored.getQueryData<Infinite>(KEY_UNFILTERED)!.pages[0].rows[0])).toBe("not confirmed:");
   });
 });
 

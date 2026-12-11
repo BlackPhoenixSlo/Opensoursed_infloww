@@ -4,6 +4,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 
 import type { FanId } from "@/lib/fanId";
+import { registerIdentityReset } from "@/lib/identityReset";
 import { relay } from "@/lib/relay";
 
 export interface BubbleTranslation {
@@ -13,15 +14,18 @@ export interface BubbleTranslation {
 
 const CHUNK = 40;
 export const FAILED_RETRY_MS = 60_000;
+export const MAX_TRANSLATION_SCOPES = 50;
+export const MAX_TRANSLATIONS_PER_SCOPE = 200;
 
 function makeScope() {
   const cache = new Map<string, BubbleTranslation | null>();
   const failedAt = new Map<string, number>();
   const inFlight = new Set<string>();
+  const wanted = new Map<string, number>();
   const listeners = new Set<() => void>();
   let version = 0;
   return {
-    cache, failedAt, inFlight,
+    cache, failedAt, inFlight, wanted, listeners,
     snapshot: () => version,
     subscribe(listener: () => void) {
       listeners.add(listener);
@@ -36,13 +40,38 @@ function makeScope() {
 
 const subscribeDisabled = () => () => {};
 
-const scopes = new Map<string, ReturnType<typeof makeScope>>();
+type Scope = ReturnType<typeof makeScope>;
+
+const scopes = new Map<string, Scope>();
 
 function scopeFor(key: string) {
   let scope = scopes.get(key);
-  if (!scope) scopes.set(key, (scope = makeScope()));
+  if (scope) scopes.delete(key);
+  else {
+    if (scopes.size >= MAX_TRANSLATION_SCOPES) {
+      for (const [old, s] of scopes) {
+        if (!s.listeners.size) {
+          scopes.delete(old);
+          break;
+        }
+      }
+    }
+    scope = makeScope();
+  }
+  scopes.set(key, scope);
   return scope;
 }
+
+function trimUnshown(scope: Scope) {
+  for (const text of scope.cache.keys()) {
+    if (scope.cache.size <= MAX_TRANSLATIONS_PER_SCOPE) return;
+    if (scope.wanted.has(text)) continue;
+    scope.cache.delete(text);
+    scope.failedAt.delete(text);
+  }
+}
+
+registerIdentityReset(() => scopes.clear());
 
 function scopeKey(accountId: string | null, hint: string | null, fanId: FanId | null, target: string) {
   return hint ? JSON.stringify([target, hint]) : JSON.stringify([target, accountId, fanId == null ? null : String(fanId)]);
@@ -62,6 +91,10 @@ export function resetTranslationsForTests() {
   scopes.clear();
 }
 
+export function translationScopeCountForTests() {
+  return scopes.size;
+}
+
 export function useTranslations(
   texts: string[],
   enabled: boolean,
@@ -73,6 +106,17 @@ export function useTranslations(
   const scope = scopeFor(scopeKey(accountId, hint, fanId, target));
   const { cache, failedAt, inFlight } = scope;
   const version = useSyncExternalStore(enabled ? scope.subscribe : subscribeDisabled, scope.snapshot, scope.snapshot);
+
+  useEffect(() => {
+    if (!enabled) return;
+    const held = new Set(texts);
+    held.forEach((t) => scope.wanted.set(t, (scope.wanted.get(t) ?? 0) + 1));
+    return () => held.forEach((t) => {
+      const n = (scope.wanted.get(t) ?? 1) - 1;
+      if (n > 0) scope.wanted.set(t, n);
+      else scope.wanted.delete(t);
+    });
+  }, [texts, enabled, scope]);
 
   useEffect(() => {
     if (!enabled) return;
@@ -103,6 +147,7 @@ export function useTranslations(
         if (result) failedAt.delete(t);
         else failedAt.set(t, at);
       });
+      trimUnshown(scope);
       scope.notify();
     })();
   }, [texts, enabled, accountId, hint, cache, failedAt, inFlight, scope, target, version]);

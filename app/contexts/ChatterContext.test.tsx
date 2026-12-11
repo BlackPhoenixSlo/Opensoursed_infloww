@@ -59,6 +59,23 @@ describe("ChatterContext reprobe", () => {
   });
 });
 
+describe("ChatterContext over a relay restart", () => {
+  it("a 502 on the refetch keeps the persisted chatter instead of caching null", async () => {
+    fetchMock.mockImplementation((url: string) => Promise.resolve(url === "/chatter/me" ? res(null, 502) : res([])));
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    qc.setQueryData(["chatter", "self"], CAROL, { updatedAt: 1 });
+    render(
+      <QueryClientProvider client={qc}>
+        <ChatterProvider><Probe /></ChatterProvider>
+      </QueryClientProvider>,
+    );
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/chatter/me", expect.anything()));
+    await vi.waitFor(() => expect(qc.getQueryState(["chatter", "self"])?.status).toBe("error"));
+    expect(screen.getByTestId("state")).toHaveTextContent("carol");
+    expect(qc.getQueryData(["chatter", "self"])).toEqual(CAROL);
+  });
+});
+
 describe("ChatterContext logout", () => {
   it("waits for the push drain (forgetPush) before the logout request leaves", async () => {
     const realLocation = window.location;

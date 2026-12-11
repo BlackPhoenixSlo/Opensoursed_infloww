@@ -253,7 +253,7 @@ export function useSendMessage(opts: UseSendMessageOpts) {
           episodeSendRefused(entry.input, entry.files.length, capturedAccountId, capturedFanId);
         }
         failLocal(tempId, failure);
-        settleChatList(qc, capturedAccountId, capturedFanId, tempId, "failed");
+        settleChatList(qc, capturedAccountId, capturedFanId, tempId, failure.uncertain ? "uncertain" : "failed");
         return failure;
       } finally {
         clearTimeout(queueTimer);

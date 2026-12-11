@@ -30,17 +30,17 @@ from sqlalchemy import delete, event, func, select, text  # noqa: E402
 
 IDS = fx.seed_two_agencies()
 account_registry.upsert_account(IDS["creator_a"], nickname="creator_a")
-NAV = Path(__file__).resolve().parents[2] / "app" / "lib" / "nav.ts"
+NAV = Path(__file__).resolve().parents[2] / "app" / "lib" / "navData.ts"
 
 
 _PLUGIN_LINK = re.compile(r'\{\s*group:\s*"([^"]+)",(?:\s*first:\s*true,)?\s*link:\s*(\{[^}]*\})\s*\}')
 
 
-_SHARED_NAV = re.compile(r"^(?:export )?const (\w+): Nav(?:Link|Node|Group)(?:\[\])? = (\[.*?\];|\{.*?\};)\n", re.S | re.M)
+_SHARED_NAV = re.compile(r"^(?:export )?const (\w+): Nav(?:Link|Node|Group)Data(?:\[\])? = (\[.*?\];|\{.*?\};)\n", re.S | re.M)
 
 
 def _inline_shared(nav_ts: str) -> str:
-    while m := next((m for m in _SHARED_NAV.finditer(nav_ts) if not m[1].endswith("_NAV")), None):
+    while m := next((m for m in _SHARED_NAV.finditer(nav_ts) if not m[1].endswith("_NAV_DATA")), None):
         lit = m[2][:-1]
         nav_ts = nav_ts[:m.start()] + nav_ts[m.end():]
         nav_ts = re.sub(rf"\.\.\.{m[1]}\b", lambda _: lit[1:-1].strip().rstrip(","), nav_ts)
@@ -49,7 +49,7 @@ def _inline_shared(nav_ts: str) -> str:
 
 
 def _onlyfans_nav(nav_ts: str) -> str:
-    return nav_ts.split("export const ONLYFANS_NAV:", 1)[1].split("export const FANSLY_NAV", 1)[0]
+    return nav_ts.split("export const ONLYFANS_NAV_DATA:", 1)[1].split("export const AUTOMATION_PAGES", 1)[0]
 
 
 def _nav_text() -> str:
@@ -1418,8 +1418,8 @@ def case_the_page_map_follows_the_nav():
 
 def case_the_drift_check_fails_on_a_nav_page_with_no_map_entry():
     nav_ts = _nav_text().replace(
-        '{ label: "Dashboard", href: "/", icon: Grid01Line },',
-        '{ label: "Dashboard", href: "/", icon: Grid01Line },\n'
+        '{ label: "Dashboard", href: "/" },',
+        '{ label: "Dashboard", href: "/" },\n'
         '  { label: "Fixture page", href: "/fixture-page" },', 1)
     assert _drift(nav_ts) == ["nav page /fixture-page has no page-map entry"]
     legacy = nav_ts.replace('href: "/fixture-page" }', 'href: "/fixture-page", legacy: true }')
@@ -1431,8 +1431,8 @@ def case_the_drift_check_skips_a_link_that_answers_to_another_page():
     group's child alike."""
     nav_ts = _nav_text()
     nav_ts = nav_ts.replace(
-        '{ label: "Dashboard", href: "/", icon: Grid01Line },',
-        '{ label: "Dashboard", href: "/", icon: Grid01Line },\n'
+        '{ label: "Dashboard", href: "/" },',
+        '{ label: "Dashboard", href: "/" },\n'
         '  { label: "Fixture top", href: "/fixture-top", permission: "/messages-pro" },', 1).replace(
         '{ label: "Smart Messages", href: "/growth/smart-messages" },',
         '{ label: "Smart Messages", href: "/growth/smart-messages" },\n'
@@ -2070,6 +2070,47 @@ def case_role_and_agency_reads_share_one_fresh_checkout():
         server._resolve_account_id = resolve
         permissions.get_session, agency_ctx.get_session, employees.get_session = originals
         permissions.agency_contexts = original_contexts
+        _reset()
+
+
+def case_repeat_route_checks_reuse_cached_roles_and_contexts_until_a_write():
+    _roles(OWNER_A, True, {EMP_A: "admin"})
+    statements = []
+    original = permissions.route_refusal
+
+    async def counted(*args, **kwargs):
+        def record(_conn, _cursor, statement, *_rest):
+            statements.append(statement)
+        event.listen(engine.sync_engine, "before_cursor_execute", record)
+        try:
+            return await original(*args, **kwargs)
+        finally:
+            event.remove(engine.sync_engine, "before_cursor_execute", record)
+
+    def me():
+        out = {}
+        _with_fake_of(lambda _fake: out.update(r=CHATTER_A.get(f"{ME}?account_id={IDS['creator_a']}")))
+        return out["r"]
+
+    permissions.route_refusal = counted
+    resolve, server._resolve_account_id = server._resolve_account_id, lambda _req: IDS["creator_a"]
+    try:
+        assert me().status_code == 200
+        assert statements, "cold check reads roles and contexts"
+        statements.clear()
+        for _ in range(3):
+            assert me().status_code == 200
+        assert statements == [], statements
+        _roles(OWNER_A, True, {EMP_A: "role-gi"}, _role("role-gi", _only("/growth/gen-info")))
+        r = me()
+        assert r.status_code == 403, (r.status_code, r.text)
+        assert statements, "a roles write drops the cached blob"
+        statements.clear()
+        assert me().status_code == 403
+        assert statements == [], statements
+    finally:
+        server._resolve_account_id = resolve
+        permissions.route_refusal = original
         _reset()
 
 

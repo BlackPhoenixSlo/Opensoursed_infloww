@@ -1,7 +1,6 @@
 export const AT_BOTTOM_PX = 80;
 // Releases after this whatever happens, so a chat whose media never settles cannot keep yanking the view.
 export const AUTO_PIN_BACKSTOP_MS = 5000;
-export const PIN_POLL_MS = 16;
 export const SENTINEL_MARGIN_PX = 200;
 // OF serves ~2 rows a page.
 export const MAX_FILL_PAGES = 4;

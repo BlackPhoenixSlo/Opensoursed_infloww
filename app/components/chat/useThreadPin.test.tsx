@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render } from "@testing-library/react";
+import type { ReactNode } from "react";
 
 import type { OFMessage } from "@/lib/relay";
 
@@ -21,15 +22,16 @@ const rows = (n: number) => Array.from({ length: n }, (_, i) => ({ id: i + 1, te
 
 interface Props {
   messages: OFMessage[]; hasOlder?: boolean; loadingOlder?: boolean; olderFailed?: boolean; headSettled?: boolean;
-  onLoadOlder: () => void;
+  onLoadOlder: () => void; children?: ReactNode;
 }
-function Thread({ messages, hasOlder = true, loadingOlder = false, olderFailed = false, headSettled, onLoadOlder }: Props) {
+function Thread({ messages, hasOlder = true, loadingOlder = false, olderFailed = false, headSettled, onLoadOlder, children }: Props) {
   const { containerRef, topSentinelRef, autoPinActive } =
     useThreadPin({ messages, hasOlder, loadingOlder, olderFailed, headSettled, onLoadOlder });
   return (
     <div ref={containerRef} data-pinned={String(autoPinActive)}>
       <div ref={topSentinelRef} />
       {messages.map((m) => <div key={m.id}>{m.id}</div>)}
+      {children}
     </div>
   );
 }
@@ -44,6 +46,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.useRealTimers();
 });
@@ -196,5 +199,89 @@ describe("useThreadPin load-older anchor (pre-commit snapshot)", () => {
     c.scrollTop = c.scrollHeight;
     rerender(<Thread messages={range(1, 62)} headSettled onLoadOlder={load} />);
     expect(c.scrollTop).toBe(c.scrollHeight - 400);
+  });
+});
+
+describe("useThreadPin event-driven pin (no polling)", () => {
+  const writesTo = (el: () => Element | null) => {
+    const spy = vi.spyOn(Element.prototype, "scrollTop", "set");
+    return () => spy.mock.contexts.filter((ctx) => ctx === el()).length;
+  };
+  const queriesOn = (el: () => Element | null) => {
+    const spy = vi.spyOn(Element.prototype, "querySelectorAll");
+    return () => spy.mock.contexts.filter((ctx) => ctx === el()).length;
+  };
+  const geometry = (el: HTMLElement, h: { scroll: number }) => {
+    let top = 0;
+    Object.defineProperty(el, "clientHeight", { configurable: true, get: () => 400 });
+    Object.defineProperty(el, "scrollHeight", { configurable: true, get: () => h.scroll });
+    Object.defineProperty(el, "scrollTop", { configurable: true, get: () => top, set: (v: number) => { top = v; } });
+  };
+
+  it("an idle pinned chat neither queries media nor rewrites scrollTop for the whole backstop", async () => {
+    let c: Element | null = null;
+    const writes = writesTo(() => c);
+    const queries = queriesOn(() => c);
+    const { container } = render(<Thread messages={rows(20)} headSettled onLoadOlder={vi.fn()} />);
+    c = container.firstElementChild;
+    const atMount = writes();
+    await advance(AUTO_PIN_BACKSTOP_MS);
+    expect(queries()).toBe(0);
+    expect(writes() - atMount).toBeLessThanOrEqual(1);
+  });
+
+  it.each([
+    ["img", "load"],
+    ["video", "loadedmetadata"],
+  ])("a late <%s> %s while pinned re-pins to the grown height on the next frame", async (tag, ev) => {
+    const h = { scroll: 1000 };
+    const { container } = render(<Thread messages={rows(20)} headSettled onLoadOlder={vi.fn()} />);
+    const c = container.firstElementChild as HTMLElement;
+    geometry(c, h);
+    const media = document.createElement(tag);
+    c.appendChild(media);
+    await advance(20);
+    expect(c.scrollTop).toBe(1000);
+    h.scroll = 1600;
+    act(() => { media.dispatchEvent(new Event(ev)); });
+    expect(c.scrollTop).toBe(1000);
+    await advance(20);
+    expect(c.scrollTop).toBe(1600);
+  });
+
+  it("a late DOM insertion while pinned re-pins; after the release it does not", async () => {
+    const h = { scroll: 1000 };
+    const { container } = render(<Thread messages={rows(20)} headSettled onLoadOlder={vi.fn()} />);
+    const c = container.firstElementChild as HTMLElement;
+    geometry(c, h);
+    h.scroll = 1300;
+    c.appendChild(document.createElement("span"));
+    await advance(20);
+    expect(c.scrollTop).toBe(1300);
+    await advance(AUTO_PIN_BACKSTOP_MS);
+    h.scroll = 1900;
+    c.appendChild(document.createElement("span"));
+    await advance(20);
+    expect(c.scrollTop).toBe(1300);
+  });
+
+  it("a settled short chat with no media releases at once", async () => {
+    const { container } = render(<Thread messages={rows(2)} hasOlder={false} headSettled onLoadOlder={vi.fn()} />);
+    await act(async () => {});
+    expect((container.firstElementChild as HTMLElement).dataset.pinned).toBe("false");
+  });
+
+  it.each(["load", "error"])("a settled short chat waits for a pending <img> %s, then releases at once", async (ev) => {
+    let done = false;
+    vi.spyOn(HTMLImageElement.prototype, "complete", "get").mockImplementation(() => done);
+    const { container } = render(
+      <Thread messages={rows(2)} hasOlder={false} headSettled onLoadOlder={vi.fn()}><img alt="" /></Thread>,
+    );
+    const c = container.firstElementChild as HTMLElement;
+    await advance(1000);
+    expect(c.dataset.pinned).toBe("true");
+    done = true;
+    act(() => { c.querySelector("img")!.dispatchEvent(new Event(ev)); });
+    expect(c.dataset.pinned).toBe("false");
   });
 });

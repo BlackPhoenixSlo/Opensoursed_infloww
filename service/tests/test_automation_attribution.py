@@ -7,6 +7,7 @@ _harness.bootstrap()
 
 import asyncio  # noqa: E402
 import importlib.util  # noqa: E402
+import json  # noqa: E402
 import os  # noqa: E402
 from datetime import datetime  # noqa: E402
 
@@ -274,6 +275,33 @@ async def case_script_link_lands_on_an_echo_first_row_and_is_never_moved() -> No
     _ok("case_script_link_lands_on_an_echo_first_row_and_is_never_moved")
 
 
+async def case_outbound_row_keeps_sent_media_ids() -> None:
+    await _seed_account()
+    await write_outbound_attribution(
+        account_id=AID, fan_id=34, message_id=9301,
+        sent_by_employee_id=7, body="", price_cents=900, created_at=T, media_ids=[11, "12", "x"],
+    )
+    await write_outbound_attribution(
+        account_id=AID, fan_id=34, message_id=9302,
+        sent_by_employee_id=7, body="no media", price_cents=0, created_at=T,
+    )
+    import server
+    await server._record_fan_send(
+        AID, 35, {"id": 9303, "text": "", "createdAt": "2026-06-10T12:00:00+00:00",
+                  "media": [{"id": 21}, {"id": 22}, "junk"]},
+        employee_id=7, price=9, before_send_at=0, saved_reply_id=None)
+    async with get_session() as s:
+        ppv = await s.get(Message, (AID, 34, 9301))
+        text_only = await s.get(Message, (AID, 34, 9302))
+        composer = await s.get(Message, (AID, 35, 9303))
+    assert json.loads(ppv.media_ids) == [11, 12] and ppv.media_count == 2, (ppv.media_ids, ppv.media_count)
+    assert text_only.media_ids == "[]" and text_only.media_count == 0, (text_only.media_ids, text_only.media_count)
+    assert composer is not None, "composer send row missing"
+    assert json.loads(composer.media_ids) == [21, 22] and composer.media_count == 2, (
+        composer.media_ids, composer.media_count)
+    _ok("case_outbound_row_keeps_sent_media_ids")
+
+
 async def main() -> None:
     await case_stamps_automation_kind()
     await case_mass_collapse()
@@ -281,6 +309,7 @@ async def main() -> None:
     await case_mass_ppv_no_overcount()
     await case_pump_wins_the_race_and_we_still_tag_it()
     await case_script_link_lands_on_an_echo_first_row_and_is_never_moved()
+    await case_outbound_row_keeps_sent_media_ids()
     print("ALL PASS — test_automation_attribution")
 
 

@@ -16,6 +16,7 @@ import { accountPlatform, platformRow } from "@/lib/platform";
 import { type BubbleTranslation } from "@/hooks/useTranslations";
 import { useFanLanguage } from "@/lib/fanLanguage";
 import { pickEagerMediaIds } from "@/components/chat/MediaTile";
+import { useMediaViews } from "./MessageMedia";
 import { automationLabel } from "@/lib/automationLabel";
 import type { AttributionEntry } from "@/hooks/useChatAttribution";
 import { withdrawnLines, type WithdrawnLine } from "@/lib/withdrawnLines";
@@ -118,6 +119,11 @@ export function MessageList(props: MessageListProps) {
   const [hideOriginal] = useHideOriginal();
   const localTranslations = useThreadTranslations(messages, ownerUserId, translateOn && !translations, accountId, fanId ?? null, fanLanguage, target);
   const translationCache = translations ?? localTranslations;
+  const hasOutgoingMedia = useMemo(
+    () => [preview, ...messages].some((m) => !!m?.media?.length && resolveSide(m, ownerUserId) === "right"),
+    [messages, preview, ownerUserId],
+  );
+  const mediaViews = useMediaViews(accountId, fanId ?? null, hasOutgoingMedia);
 
   const { containerRef, topSentinelRef, showJumpLatest, autoPinActive, jumpToLatest, jumpToMessage } =
     useThreadPin({ messages, hasOlder, loadingOlder, olderFailed, headSettled, onLoadOlder });
@@ -187,6 +193,7 @@ export function MessageList(props: MessageListProps) {
             avatarUrl={(out ? creatorAvatar : fanAvatar) ?? null}
             fanOnline={fanOnline}
             textLock={textLock}
+            mediaView={preview.media?.length ? mediaViews.media : mediaViews.plain}
           />
         )}
       </div>
@@ -363,6 +370,7 @@ export function MessageList(props: MessageListProps) {
             fanOnline={fanOnline}
             textLock={textLock}
             controlMarks={controlMarks}
+            mediaView={m.media?.length ? mediaViews.media : mediaViews.plain}
           />
         );
         if (!showDateSep) return [...lines.nodes, bubble];

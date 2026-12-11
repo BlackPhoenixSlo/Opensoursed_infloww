@@ -74,64 +74,77 @@ class _VaultBackfillBody(BaseModel):
     items: list[_VaultBackfillItem] = Field(default_factory=list)
 
 
+async def _existing_sends(s, account_id: str, fan_id: int, msg_ids: set[int]) -> dict[tuple[int, int], list[tuple[int, bool | None]]]:
+    from db.models import VaultSend
+    from sqlalchemy import select
+
+    existing: dict[tuple[int, int], list[tuple[int, bool | None]]] = {}
+    if msg_ids:
+        res = await s.execute(
+            select(VaultSend.id, VaultSend.media_id, VaultSend.message_id, VaultSend.was_purchased)
+            .where(
+                VaultSend.account_id == account_id,
+                VaultSend.fan_id == fan_id,
+                VaultSend.message_id.in_(msg_ids),
+            ),
+        )
+        for row_id, mid, msg, bought in res.all():
+            if msg is not None:
+                existing.setdefault((mid, msg), []).append((row_id, bought))
+    return existing
+
+
+def _plan_sends(items: list[_VaultBackfillItem], existing) -> tuple[dict[tuple[int, int], dict[str, Any]], set[int], int, int]:
+    flip: set[int] = set()
+    pending: dict[tuple[int, int], dict[str, Any]] = {}
+    updated = skipped = 0
+    for item in items:
+        real_ids = [mid for mid in item.media_ids if isinstance(mid, int) and mid > 0]
+        sent_at = _parse_of_iso(item.sent_at)
+        for mid in real_ids:
+            key = (mid, item.message_id)
+            if key in pending:
+                if item.was_purchased:
+                    pending[key]["was_purchased"] = True
+                skipped += 1
+                continue
+            rows = existing.get(key)
+            if rows is not None:
+                todo = {rid for rid, bought in rows if bought is not True} if item.was_purchased else set()
+                if todo - flip:
+                    updated += 1
+                    flip |= todo
+                else:
+                    skipped += 1
+                continue
+            pending[key] = {
+                "media_id": mid,
+                "message_id": item.message_id,
+                "price_cents": item.price_cents,
+                "was_purchased": item.was_purchased,
+                **({"sent_at": sent_at} if sent_at else {}),
+            }
+    return pending, flip, updated, skipped
+
+
 async def _upsert_sends(account_id: str, fan_id: int, items: list[_VaultBackfillItem]) -> tuple[int, int, int]:
+    from db.engine import get_session
     from db.of_writer import immediate_session
     from db.models import VaultSend
-    from sqlalchemy import select, update
+    from sqlalchemy import update
 
     msg_ids = {it.message_id for it in items}
-    inserted = updated = skipped = 0
+    async with get_session() as s:
+        pending, flip, updated, skipped = _plan_sends(items, await _existing_sends(s, account_id, fan_id, msg_ids))
+    if not pending and not flip:
+        return 0, updated, skipped
     async with immediate_session() as s:
-        existing: dict[tuple[int, int], list[tuple[int, bool | None]]] = {}
-        if msg_ids:
-            res = await s.execute(
-                select(VaultSend.id, VaultSend.media_id, VaultSend.message_id, VaultSend.was_purchased)
-                .where(
-                    VaultSend.account_id == account_id,
-                    VaultSend.fan_id == fan_id,
-                    VaultSend.message_id.in_(msg_ids),
-                ),
-            )
-            for row_id, mid, msg, bought in res.all():
-                if msg is not None:
-                    existing.setdefault((mid, msg), []).append((row_id, bought))
-
-        flip: set[int] = set()
-        pending: dict[tuple[int, int], VaultSend] = {}
-        for item in items:
-            real_ids = [mid for mid in item.media_ids if isinstance(mid, int) and mid > 0]
-            sent_at = _parse_of_iso(item.sent_at)
-            for mid in real_ids:
-                key = (mid, item.message_id)
-                if key in pending:
-                    if item.was_purchased:
-                        pending[key].was_purchased = True
-                    skipped += 1
-                    continue
-                rows = existing.get(key)
-                if rows is not None:
-                    todo = {rid for rid, bought in rows if bought is not True} if item.was_purchased else set()
-                    if todo - flip:
-                        updated += 1
-                        flip |= todo
-                    else:
-                        skipped += 1
-                    continue
-                row = VaultSend(
-                    account_id=account_id,
-                    fan_id=fan_id,
-                    media_id=mid,
-                    message_id=item.message_id,
-                    price_cents=item.price_cents,
-                    was_purchased=item.was_purchased,
-                    **({"sent_at": sent_at} if sent_at else {}),
-                )
-                s.add(row)
-                pending[key] = row
-                inserted += 1
+        pending, flip, updated, skipped = _plan_sends(items, await _existing_sends(s, account_id, fan_id, msg_ids))
+        for fields in pending.values():
+            s.add(VaultSend(account_id=account_id, fan_id=fan_id, **fields))
         if flip:
             await s.execute(update(VaultSend).where(VaultSend.id.in_(flip)).values(was_purchased=True))
-    return inserted, updated, skipped
+    return len(pending), updated, skipped
 
 
 @router.post("/admin/vault/sends/backfill")

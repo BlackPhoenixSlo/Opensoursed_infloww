@@ -38,6 +38,27 @@ async def stored(account_id: str, rows: list[dict]) -> set[tuple[int, int]]:
             Message.account_id == str(account_id), Message.message_id.in_(list(mids))))).all()}
 
 
+async def _gaps(account_id: str, heads: dict[int, int], anchor: datetime, opened_at: datetime) -> set[int]:
+    from sqlalchemy import select
+
+    from db.engine import get_session
+    from db.models import Message
+    if not heads:
+        return set()
+    async with get_session() as s:
+        late = {int(f) for f, m, at in (await s.execute(select(
+            Message.fan_id, Message.message_id, Message.ingested_at).where(
+            Message.account_id == account_id, Message.message_id.in_(list(heads.values()))))).all()
+            if heads.get(int(f)) == int(m) and at is not None and at >= opened_at}
+        if not late:
+            return set()
+        covered = {int(f) for (f,) in (await s.execute(select(Message.fan_id).where(
+            Message.account_id == account_id, Message.direction == "in", Message.fan_id.in_(list(late)),
+            Message.created_at > anchor, Message.created_at <= opened_at,
+            Message.message_id.notin_(list(heads.values()))).distinct())).all()}
+    return late - covered
+
+
 async def _anchor(account_id: str, opened_at: datetime) -> datetime | None:
     from sqlalchemy import select
 
@@ -77,21 +98,30 @@ async def _scan(aid: str, client: Any, anchor: datetime | None) -> list[dict]:
         if not fresh or not r.get("hasMore") or not decide.more(page, anchor):
             break
         offset = decide.next_offset(offset, len(page))
+    else:
+        log.warning("open_catchup account=%s page_cap pages=%d next_offset=%d", aid, decide.MAX_PAGES, offset)
     return list(rows.values())
 
 
 async def sync(
     aid: str, rows: list[dict], source: str, *, fence: Any = None, keep_newer_unread: bool = False,
+    anchor: datetime | None = None, opened_at: datetime | None = None,
 ) -> tuple[set[tuple[int, int]], list[int], int]:
     import messages
     import webhook_dispatch
 
     have = await stored(aid, rows)
-    missing = decide.missing(rows, have)
+    missing = picks = decide.missing(rows, have)
+    if opened_at is not None:
+        gaps = set() if anchor is None else await _gaps(
+            aid, decide.gap_heads(rows, have, anchor), anchor, opened_at)
+        picks, dropped = decide.peeks(rows, have, gaps)
+        if dropped:
+            log.warning("open_catchup account=%s peek_cap kept=%d dropped=%d", aid, len(picks), dropped)
     if rows:
         await messages.reconcile_chats_from_of(aid, rows, fence, keep_newer_unread=keep_newer_unread)
     saved = 0
-    for fan in missing:
+    for fan in picks:
         saved += await webhook_dispatch.enqueue_fan_scrape(aid, fan, source, peek_only=True)
     return have, missing, saved
 
@@ -110,7 +140,7 @@ async def run(account_id: str, client: Any, opened_at: datetime) -> dict:
     await _sleep(random.uniform(0, JITTER_S))
     anchor = await _anchor(aid, opened_at)
     rows = await _scan(aid, client, anchor)
-    have, missing, saved = await sync(aid, rows, SOURCE, keep_newer_unread=True)
+    have, missing, saved = await sync(aid, rows, SOURCE, keep_newer_unread=True, anchor=anchor, opened_at=opened_at)
     news = decide.bumps(rows, have, anchor, watcher=accounts.is_watcher(aid))
     for lm in news:
         events.bump_head(aid, lm)

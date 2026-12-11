@@ -824,6 +824,21 @@ async def case_dry_run_under_18_writes_nothing():
     assert await _listed(aid, fid) is None
 
 
+async def case_dry_run_holds_only_the_discount_steps_without_unseen_logs():
+    aid, fid = "acc_rate_dry_hold", 8127
+    await _entered(aid, fid)
+    await _say(aid, fid, "lol ok")
+    holds, decide = [], wcfi_decide.decide
+
+    def spy(snap):
+        holds.append(snap.rate and snap.rate.hold)
+        return decide(snap)
+    with patch.object(wcfi_signals.log, "info") as info, patch.object(wcfi_decide, "decide", spy):
+        await _tick(aid, dry_run=True)
+    assert holds == [wcfi_decide.DISCOUNT_STEPS], holds
+    assert not any("unseen" in c.args[0] for c in info.call_args_list), info.call_args_list
+
+
 async def case_read_pic_uses_235b_and_falls_back_to_the_describe():
     calls: list[str] = []
     replies = {"good": '```json\n{"description": "a hard cut dick", "girth": "Thick", "state": "hard", '

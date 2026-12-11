@@ -145,6 +145,31 @@ def case_missing_table():
         assert d.missing(page, have) == want, (page, have, want)
 
 
+def case_peeks_table():
+    new, old, far = ANCHOR + timedelta(minutes=1), ANCHOR - timedelta(minutes=1), ANCHOR - timedelta(hours=2)
+    cap = d.MAX_PEEKS
+    many = [chat(f, f, new) for f in range(100, 100 + cap + 3)]
+    rows = [
+        ("real miss", [chat(1, 11, new)], set(), set(), [1], 0),
+        ("old fan miss is real", [chat(1, 11, far)], set(), set(), [1], 0),
+        ("held head, no gap", [chat(1, 11, new)], {(1, 11)}, set(), [], 0),
+        ("held head with gap", [chat(1, 11, new)], {(1, 11)}, {1}, [1], 0),
+        ("gap only for chats in rows", [chat(1, 11, new)], {(1, 11)}, {2}, [], 0),
+        ("real first, then outbound misses, then gaps",
+         [chat(3, 31, new), chat(2, 21, new, sender="77"), chat(1, 11, old)], {(3, 31)}, {3}, [1, 2, 3], 0),
+        ("real misses are not capped", many, set(), set(), [f for f in range(100, 100 + cap + 3)], 0),
+        ("cap on outbound", [chat(f, f, new, sender="77") for f in range(100, 100 + cap + 3)], set(), set(),
+         list(range(100, 100 + cap)), 3),
+        ("real misses never dropped, gaps get none", many + [chat(1, 11, new)], {(1, 11)}, {1},
+         [f for f in range(100, 100 + cap + 3)], 1),
+    ]
+    for name, page, have, gaps, want, dropped in rows:
+        got = d.peeks(page, have, gaps)
+        assert got == (want, dropped), (name, got, (want, dropped))
+    assert d.gap_heads([chat(1, 11, new), chat(2, 21, far), chat(3, 31, new)], {(1, 11), (2, 21)}, ANCHOR) == {1: 11}
+    assert d.gap_heads([chat(1, 11, new)], {(1, 11)}, None) == {}
+
+
 async def case_gap_dm_saved_and_bumped_once_then_late_ws_frame_silent():
     aid = "oc_gap"
     await _store_in(aid, 1, 100, _ago(120))
@@ -175,7 +200,7 @@ async def case_ws_first_then_catch_up_one_bump():
         assert res["bumped"] == 1 and _ids(frames) == [("5", "500")], (res, frames)
         await _store_in(aid, 6, 600, _ago(0.5))
         res = await oc.run(aid, ListOF([chat(6, 600, _ago(0.5))]), opened)
-        assert res["bumped"] == 0 and res["saved"] == 0, res
+        assert res["bumped"] == 0 and res["saved"] == 1, "WS head after open, no gap row stored: peek once"
         assert _ids(frames) == [("5", "500")], frames
 
 

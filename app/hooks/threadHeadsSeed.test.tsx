@@ -11,7 +11,7 @@ import {
   headReplacesSeed, mapRows, partialSeedFits, seedQueryOptions, seedThreadHeads, useChatMessagesLocal,
   useSeedIntoThread, type ThreadHead,
 } from "@/hooks/useChatMessagesLocal";
-import { snapshotOptions, trimRestored } from "@/lib/persistPolicy";
+import { snapshotOptions } from "@/lib/persistPolicy";
 import { relay, type OFChatItem, type OFMessage } from "@/lib/relay";
 
 const A = "acct1";
@@ -171,56 +171,31 @@ describe("provisional head rows", () => {
 
   const reload = (before: QueryClient) => {
     const qc = fresh();
-    hydrate(qc, JSON.parse(JSON.stringify(dehydrate(before, snapshotOptions(before.getQueryCache(), () => Date.now())))));
-    trimRestored(qc);
+    hydrate(qc, JSON.parse(JSON.stringify(dehydrate(before, snapshotOptions(() => Date.now())))));
     return qc;
   };
-  const localGets = () => (relay.get as Mock).mock.calls.map((c) => String(c[0])).filter((u) => u.startsWith("/admin/messages/"));
 
-  it.each<[string, number, boolean]>([["live GET first", 46, true], ["full local GET first", 48, false]])(
-    "closed mid-open, reloaded through the persist policy, opened (%s): no read before open, live GET fires, the omitted head row goes",
-    async (_n, fan, liveFirst) => {
-      const before = fresh();
-      seedThreadHeads(before, A, [chatRow(fan)], [{ fan_id: fan, messages: [
-        head(12, "2026-12-10T10:02:00"), head(11, "2026-12-10T10:01:00"),
-      ] }]);
-      (relay.get as Mock).mockImplementation(pending);
-      const first = open(before, fan, 12);
-      await waitFor(() => expect(first.result.current.data?.map((m) => m.id)).toEqual([11, 12]));
-      first.unmount();
+  it("a reload restores neither the thread nor its head rows: the open reads both from the relay", async () => {
+    const fan = 46;
+    const before = fresh();
+    seedThreadHeads(before, A, [chatRow(fan)], [{ fan_id: fan, messages: [
+      head(12, "2026-12-10T10:02:00"), head(11, "2026-12-10T10:01:00"),
+    ] }]);
+    (relay.get as Mock).mockImplementation(pending);
+    const first = open(before, fan, 12);
+    await waitFor(() => expect(first.result.current.data?.map((m) => m.id)).toEqual([11, 12]));
+    first.unmount();
 
-      const qc = reload(before);
-      expect(qc.getQueryData(["messages", A, fan])).toBeUndefined();
-      expect(seedOf(qc, fan)?.partial).toBe(true);
-      (relay.get as Mock).mockReset();
-      await new Promise((r) => setTimeout(r, 20));
-      expect(relay.get).not.toHaveBeenCalled();
-
-      let landLive: (v: unknown) => void = () => {};
-      let landLocal: (v: unknown) => void = () => {};
-      (relay.get as Mock).mockImplementation((url: string) => new Promise((r) => {
-        if (url.startsWith(`/api/of/v2/chats/${fan}/messages`)) landLive = r; else landLocal = r;
-      }));
-      const { result } = open(qc, fan, 12);
-      await waitFor(() => expect(result.current.data?.map((m) => [m.id, m._head])).toEqual([[11, true], [12, true]]));
-      await waitFor(() => expect(threadGets(fan)).toHaveLength(1));
-      expect(threadGets(fan)[0]).not.toContain("peek");
-      await waitFor(() => expect(localGets()).toHaveLength(1));
-      const liveResp = { list: [live(11, "2026-12-10T10:01:00.000Z")], hasMore: false };
-      const localResp = { messages: [head(11, "2026-12-10T10:01:00")], limit: 30, next_before_id: null };
-      if (liveFirst) {
-        landLive(liveResp);
-        await waitFor(() => expect(result.current.data?.map((m) => m.id)).toEqual([11]));
-        landLocal(localResp);
-      } else {
-        landLocal(localResp);
-        await waitFor(() => expect(seedOf(qc, fan)?.partial).toBeUndefined());
-        landLive(liveResp);
-      }
-      await waitFor(() => expect(seedOf(qc, fan)?.partial).toBeUndefined());
-      await waitFor(() => expect(result.current.data?.map((m) => [m.id, m._head])).toEqual([[11, undefined]]));
-    },
-  );
+    const qc = reload(before);
+    expect(qc.getQueryData(["messages", A, fan])).toBeUndefined();
+    expect(seedOf(qc, fan)).toBeUndefined();
+    (relay.get as Mock).mockReset();
+    (relay.get as Mock).mockImplementation((url: string) => (url.startsWith(`/api/of/v2/chats/${fan}/messages`)
+      ? Promise.resolve({ list: [live(11, "2026-12-10T10:01:00.000Z")], hasMore: false }) : pending()));
+    const { result } = open(qc, fan, 12);
+    await waitFor(() => expect(result.current.data?.map((m) => [m.id, m._head])).toEqual([[11, undefined]]));
+    expect(threadGets(fan)).toHaveLength(1);
+  });
 
   it("a warm GET that landed before the open keeps head rows out of the thread", async () => {
     const qc = fresh();

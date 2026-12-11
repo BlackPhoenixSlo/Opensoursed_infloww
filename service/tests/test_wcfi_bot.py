@@ -1718,6 +1718,26 @@ async def case_graduated_fan_saying_under_18_is_flagged_in_every_jev_state():
             assert pic_rating.flagged(f) and f.automation_paused_until > datetime.utcnow(), why
 
 
+async def _says_minor(st, account_id, qs=()):
+    return {**await price_jev(st, account_id, qs), wcfi_signals.UNDER18: {"true": .95, "false": .05}}
+
+
+@_jev_stubbed
+async def case_graduated_fan_whose_age_only_jev_catches_is_flagged():
+    aid, fid = "acc_grad_minor_jev", 17_820
+    fake, _ = await _closed_and_discounted(aid, fid)
+    assert await _listed(aid, fid)
+    n = len(fake.sent)
+    await _say(aid, fid, "im a junior in hs")
+    assert not pic_rating.under_18("im a junior in hs")
+    await _tick(aid, jev=_says_minor)
+    assert fake.sent[n:] == [], fake.sent[n:]
+    assert (await _rated(aid, fid))["done_reason"] == pic_rating.FLAGGED_MINOR
+    async with get_session() as s:
+        f = await s.get(Fan, (aid, fid))
+        assert pic_rating.flagged(f) and f.automation_paused_until > datetime.utcnow()
+
+
 @_jev_stubbed
 async def case_discount_ask_face_only_reasks_with_the_discount_line():
     aid, fid = "acc_disc_face", 17_150

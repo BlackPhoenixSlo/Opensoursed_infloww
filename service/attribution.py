@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import logging
 from datetime import datetime, timedelta
 from typing import Iterable
@@ -169,6 +170,16 @@ async def _stamp_script_link(conn, account_id: str, fan_id: int, message_id: int
     await conn.execute(text("RELEASE script_link"))
 
 
+def _int_ids(ids: list | None) -> list[int]:
+    out: list[int] = []
+    for i in ids or ():
+        try:
+            out.append(int(i))
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
 async def write_outbound_attribution(
     *,
     account_id: str,
@@ -183,7 +194,9 @@ async def write_outbound_attribution(
     automation_kind: str | None = None,
     emit_live: bool = False,
     saved_reply_id: int | None = None,
+    media_ids: list | None = None,
 ) -> None:
+    mids = _int_ids(media_ids)
     hook_at = created_at
     try:
         try:
@@ -248,8 +261,8 @@ async def write_outbound_attribution(
                 direction="out",
                 sender_name=mass_tag,
                 body=body,
-                media_ids="[]",
-                media_count=0,
+                media_ids=json.dumps(mids),
+                media_count=len(mids),
                 price_cents=int(price_cents),
                 is_paid=False if (price_cents or 0) > 0 else None,
                 is_tip=False,

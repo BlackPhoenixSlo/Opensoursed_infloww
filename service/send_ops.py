@@ -7,7 +7,9 @@ import json
 import logging
 import os
 import sqlite3
+import threading
 import time
+import weakref
 from collections.abc import Iterable
 from enum import Enum
 from typing import Any, Awaitable, Callable, NamedTuple, TypeVar
@@ -53,6 +55,31 @@ SENT_STATES = ("sent", "resolved_sent")
 MANUAL_MASS = frozenset({"manual_mass_send", "manual_mass_schedule"})
 
 _path: str | None = None
+_db_failed = False
+_claims_lock = threading.Lock()
+_claiming = 0
+_open_claims: weakref.WeakSet[Claim] = weakref.WeakSet()
+
+
+def mark_db_failed() -> None:
+    global _db_failed
+    _db_failed = True
+
+
+def claims_open() -> int:
+    return _claiming + len(_open_claims)
+
+
+@contextlib.contextmanager
+def _counted_claim():
+    global _claiming
+    with _claims_lock:
+        _claiming += 1
+    try:
+        yield
+    finally:
+        with _claims_lock:
+            _claiming -= 1
 
 
 class Sent(NamedTuple):
@@ -466,18 +493,25 @@ def part(headers) -> int:
 
 
 class Claim:
-    __slots__ = ("account", "op", "budget", "wire_state", "result")
+    __slots__ = ("account", "op", "budget", "wire_state", "result", "__weakref__")
 
     def __init__(self, account: str, op: str, dig: str | None = None):
         self.account, self.op, self.budget = account, op, send_tripwire.Budget(op, check_permit, dig)
         self.wire_state, self.result = "unsent", None
 
+    def _finish(self, state: str, result: Any = None) -> None:
+        try:
+            _finish(self.account, self.op, state, self.budget, result)
+        finally:
+            with _claims_lock:
+                _open_claims.discard(self)
+
     def _failed(self, e: Exception) -> Exception:
         self.wire_state = "failed"
         if self.budget.upstream_refused() if self.budget.sent else pre_wire(e):
-            _finish(self.account, self.op, "refused", self.budget)
+            self._finish("refused")
             return e
-        _finish(self.account, self.op, "uncertain", self.budget)
+        self._finish("uncertain")
         return _uncertain(e, self.op)
 
     @contextlib.contextmanager
@@ -499,7 +533,7 @@ class Claim:
             raise out from e
         except BaseException:
             self.wire_state = "failed"
-            _finish(self.account, self.op, "uncertain", self.budget)
+            self._finish("uncertain")
             raise
         else:
             self.wire_state = "ok"
@@ -517,7 +551,7 @@ class Claim:
         return self.result
 
     def done(self, result: Any) -> None:
-        _finish(self.account, self.op, "sent", self.budget, result)
+        self._finish("sent", result)
 
     async def bind_run(self, session, run_id: int, *, job_id: int | None, automation_run_id: int | None) -> None:
         from sqlalchemy import text
@@ -533,7 +567,7 @@ class Claim:
         if self.wire_state == "ok":
             self.done(self.result)
         elif self.wire_state == "unsent":
-            _finish(self.account, self.op, "refused", self.budget)
+            self._finish("refused")
 
 
 def begin(platform: str, account: str, op: str, kind: str, target: str, dig: str,
@@ -545,6 +579,25 @@ def begin(platform: str, account: str, op: str, kind: str, target: str, dig: str
         check_admission()
     else:
         check_permit()
+        return _automated_claim(platform, account, op, kind, target, dig, epoch)
+    return _claim_or_replay(platform, account, op, kind, target, dig, epoch)
+
+
+def _automated_claim(platform: str, account: str, op: str, kind: str, target: str, dig: str,
+                     epoch: int | None) -> Claim | Sent:
+    import automation_executor as ax
+    with _counted_claim():
+        if ax.draining() and not ax.send_admitted():
+            raise SendRefused(503, "draining")
+        claim = _claim_or_replay(platform, account, op, kind, target, dig, epoch)
+        if isinstance(claim, Claim):
+            with _claims_lock:
+                _open_claims.add(claim)
+        return claim
+
+
+def _claim_or_replay(platform: str, account: str, op: str, kind: str, target: str, dig: str,
+                     epoch: int | None) -> Claim | Sent:
     if (replay := _claim(platform, account, op, kind, target, dig, epoch)) is not None:
         log.info("send_ops: replay %s op=%s account=%s target=%s", kind, op, account, target)
         return replay
@@ -656,8 +709,11 @@ def _gate_opened_since_boot() -> bool:
 def readiness(cell: str) -> dict[str, Any]:
     own = os.environ.get("OI_CELL_ID", "")
     gated = cells() and bool(os.environ.get("OI_CELL_OWNER_MARK"))
-    return {"cell": own, "ready": cell == own and (not gated or _gate_opened_since_boot()),
-            "ledger": "on" if ledger_on() else "off"}
+    ledger = ledger_on()
+    broken = ledger and _path is None
+    ready = (cell == own and not _db_failed and not broken and not _terminating
+             and (not gated or _gate_opened_since_boot()) and not paused())
+    return {"cell": own, "ready": ready, "ledger": "failed" if broken else "on" if ledger else "off"}
 
 
 def _automated_op(account: str, kind: str, target: Any, anchor: Any, part: int,

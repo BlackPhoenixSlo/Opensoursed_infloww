@@ -10,7 +10,6 @@ import type { RetryOpts } from "@/lib/sendStash";
 import { cn } from "@/lib/utils";
 import { sendPerfPainted } from "@/lib/sendPerf";
 import { giphyUrl } from "@/lib/ofMedia";
-import { useCompactMedia } from "@/hooks/useCompactMedia";
 import { afterPaint } from "@/hooks/useVisibleWait";
 import { retryTranslation, useTranslations, type BubbleTranslation } from "@/hooks/useTranslations";
 import { languageName } from "@/lib/fanLanguage";
@@ -22,7 +21,7 @@ import { MP } from "@/lib/messagesPro";
 import { ofPlainText } from "@/lib/ofRichText";
 import { useAccountPlatform } from "@/hooks/useCan";
 import { copyPlatformName } from "@/lib/platform";
-import { MediaStrip } from "./MessageMedia";
+import { MediaStrip, type MediaView } from "./MessageMedia";
 import { OnlineDot } from "./OnlineDot";
 import { bubbleTranslationView, translationHintForSide } from "./bubbleTranslationView";
 import { QuoteCard, TranslatableText } from "./messageListParts";
@@ -35,7 +34,7 @@ export const Bubble = memo(function Bubble({
   highlighted, isRealOutgoing, seenByPeer,
   target, hideOriginal, fanLanguage,
   eagerMediaIds, employeeLabel, unattributed, threadTranslate, threadTranslation, translateAllowed, runFirst, runLast, avatarUrl, fanOnline,
-  controlMarks, textLock = true, preview = false,
+  controlMarks, textLock = true, preview = false, mediaView,
 }: {
   msg: OFMessage;
   replyTo: OFMessage["replyToMessage"] | null;
@@ -74,6 +73,7 @@ export const Bubble = memo(function Bubble({
   controlMarks?: ThreadControlMarks;
   textLock?: boolean;
   preview?: boolean;
+  mediaView: MediaView;
 }) {
   const side = isOutgoing || isOptimisticOutgoing ? "right" : "left";
   const bubbleRef = useRef<HTMLDivElement | null>(null);
@@ -98,7 +98,6 @@ export const Bubble = memo(function Bubble({
     return () => clearTimeout(id);
   }, [highlighted]);
 
-  const [compactMedia] = useCompactMedia();
   const failed = !!msg._failed;
   const pending = !!msg._pending && !failed;
   const tempId = msg._tempId;
@@ -234,7 +233,7 @@ export const Bubble = memo(function Bubble({
               )}
             />
           )}
-          {msg.media?.length ? <MediaStrip msg={msg} locked={locked} accountId={accountId} fanId={fanId} isOutgoing={ours} eagerMediaIds={eagerMediaIds} /> : null}
+          {msg.media?.length ? <MediaStrip msg={msg} locked={locked} accountId={accountId} isOutgoing={ours} eagerMediaIds={eagerMediaIds} view={mediaView} /> : null}
           {isPPV && <PpvStatusLine price={msg.price!} paid={unlocked} />}
           {/* Render what OF STORED (releaseForms), never what we asked for: userTags silently disagreed. */}
           {msg.releaseForms?.length ? <ReleaseFormTags forms={msg.releaseForms} accountId={accountId} /> : null}
@@ -247,7 +246,7 @@ export const Bubble = memo(function Bubble({
               className={cn(
                 "block overflow-hidden",
                 MP.ours.MessageList.gif,
-                compactMedia ? MP.ours.MessageList.gifWidthCompact : MP.ours.MessageList.gifWidth,
+                mediaView.compactMedia ? MP.ours.MessageList.gifWidthCompact : MP.ours.MessageList.gifWidth,
               )}
             >
               {/* eslint-disable-next-line @next/next/no-img-element */}

@@ -146,7 +146,7 @@ function repliedRow(target: OFChatItem, msg: SentMessage, id: number | string, c
 }
 
 export function settleSentRow(
-  data: ChatPages, accountId: string, fanId: FanId, tempId: number, outcome: "failed" | { id: number | string | null },
+  data: ChatPages, accountId: string, fanId: FanId, tempId: number, outcome: "failed" | "uncertain" | { id: number | string | null },
 ): ChatPages {
   const isRow = fanRowMatcher(accountId, fanId);
   let changed = false;
@@ -157,6 +157,7 @@ export function settleSentRow(
       changed = true;
       if (outcome === "failed") return { ...r, lastMessage: { ...lm, _sendState: "failed" as const } };
       const { _tempId: _t, _sendState: _s, ...rest } = lm;
+      if (outcome === "uncertain") return { ...r, lastMessage: { ...rest, _sendState: outcome } };
       return { ...r, lastMessage: outcome.id == null ? rest : { ...rest, id: outcome.id as number } };
     });
     return rows.some((r, i) => r !== p.rows[i]) ? { ...p, rows } : p;

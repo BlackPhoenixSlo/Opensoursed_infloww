@@ -1,5 +1,6 @@
 import type { NotificationItem } from "@/lib/moneyRailStorage";
 import type { NotifTypeKey } from "@/lib/notifSettings";
+import { relayNow } from "@/lib/ageClock";
 
 export const NOTIF_PAGE_SIZE = 20;
 
@@ -80,9 +81,37 @@ export function fmtTime(iso?: string): string {
   if (!iso) return "";
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "";
-  const ms = Date.now() - d.getTime();
-  const sec = Math.floor(ms / 1000);
-  if (sec < 60) return `${sec}s ago`;
+  return ageLabel(d, Date.now(), (sec) => `${sec}s ago`);
+}
+
+const OF_MINUTE_MS = 60_000;
+
+// OF cuts money-notification createdAt to the minute: its seconds are not real.
+export function fmtMoneyAge(iso?: string, arrivedMs?: number, nowMs = relayNow()): string {
+  const created = iso ? Date.parse(iso) : NaN;
+  const base = arrivedMs == null ? created
+    : Number.isNaN(created) ? arrivedMs : Math.min(arrivedMs, created + OF_MINUTE_MS);
+  if (Number.isNaN(base)) return "";
+  return ageLabel(new Date(base), nowMs, () => "now");
+}
+
+const ARRIVALS_CAP = 500;
+const moneyArrivals = new Map<string, number>();
+
+export function noteMoneyArrival(aid: string, id: string | number, at = relayNow()): void {
+  const key = `${aid}:${id}`;
+  if (moneyArrivals.has(key)) return;
+  moneyArrivals.set(key, at);
+  if (moneyArrivals.size > ARRIVALS_CAP) moneyArrivals.delete(moneyArrivals.keys().next().value!);
+}
+
+export function moneyArrivalOf(aid: string, id: string | number | undefined): number | undefined {
+  return id == null ? undefined : moneyArrivals.get(`${aid}:${id}`);
+}
+
+function ageLabel(d: Date, nowMs: number, underMinute: (sec: number) => string): string {
+  const sec = Math.max(0, Math.floor((nowMs - d.getTime()) / 1000));
+  if (sec < 60) return underMinute(sec);
   const min = Math.floor(sec / 60);
   if (min < 60) return `${min}m ago`;
   const hr = Math.floor(min / 60);

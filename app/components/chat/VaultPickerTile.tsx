@@ -1,10 +1,10 @@
 "use client";
 
 
-import { type MouseEvent } from "react";
+import { memo, type MouseEvent } from "react";
 
 import { type FanVaultEntry } from "@/hooks/useFanVaultHistory";
-import { SCRUB_FRAMES, type useHoverPreview } from "@/hooks/useHoverPreview";
+import { SCRUB_FRAMES, type HoverPreviewController, useTileHoverState } from "@/hooks/useHoverPreview";
 import { type ThumbRetry } from "@/hooks/useThumbAutoRefresh";
 import { type VaultMediaStat } from "@/hooks/useVaultMediaStats";
 import { type FanId } from "@/lib/fanId";
@@ -29,10 +29,8 @@ import { gifClipSrc, isDrmOnlyVideo, progressiveVideoSrc, videoPosterFrames } fr
 
 export const TILE_HINT = "Click to select · double-click to attach";
 
-type HoverPreview = ReturnType<typeof useHoverPreview>;
-
 function startHoverIntent(
-  hover: HoverPreview,
+  hover: HoverPreviewController,
   id: number,
   duration: number,
   rawUrl: string | null,
@@ -61,8 +59,8 @@ export interface VaultPickerTileProps {
   stat: VaultMediaStat | undefined;
   onWall: boolean;
   wallCents: number;
-  hover: HoverPreview;
-  photoHover: ReturnType<typeof usePhotoHover>;
+  hover: HoverPreviewController;
+  photoHover: Pick<ReturnType<typeof usePhotoHover>, "start" | "close">;
   firstTileRef?: (el: HTMLButtonElement | null) => void;
   onTileClick: (m: VaultMedia, e: MouseEvent) => void;
   onAttach: (m: VaultMedia) => void;
@@ -71,7 +69,7 @@ export interface VaultPickerTileProps {
   thumbs: ThumbRetry;
 }
 
-export function VaultPickerTile({
+export const VaultPickerTile = memo(function VaultPickerTile({
   m, selected, accountId, fanId, sheetTile, useLocalVault, blurCls, captionOn,
   fanEntry, stat, onWall, wallCents, hover, photoHover, firstTileRef,
   onTileClick, onAttach, onPreview, onDetails, thumbs,
@@ -88,7 +86,8 @@ export function VaultPickerTile({
     id: m.id, rawSrc: rawVideoSrc, accountId, still: thumb.src || null, stopHover: hover.stop,
     blurCls,
   });
-  const pv = tilePreview(hover.state, {
+  const hoverState = useTileHoverState(hover, m.id);
+  const pv = tilePreview(hoverState, {
     id: m.id,
     posterCount,
     drmOnly,
@@ -138,7 +137,7 @@ export function VaultPickerTile({
               alt=""
               aria-hidden={idx !== pv.posterIdx}
               decoding="async"
-              onLoad={hover.onPosterLoad}
+              onLoad={() => hover.onPosterLoad(hoverState.sid)}
               onError={useCachedPoster ? (e) => {
                 const img = e.currentTarget;
                 if (!img.dataset.fellback) {
@@ -167,11 +166,11 @@ export function VaultPickerTile({
           {pv.showScrub && Array.from({ length: SCRUB_FRAMES }).map((_, idx) => (
             <img
               key={`${m.id}-frame-${idx}`}
-              src={proxyScrubFrame(rawVideoSrc, accountId, idx, m.duration, hover.state.sid, m.id)}
+              src={proxyScrubFrame(rawVideoSrc, accountId, idx, m.duration, hoverState.sid, m.id)}
               alt=""
               aria-hidden={idx !== pv.scrubVisibleIdx}
               decoding="async"
-              {...hover.frameProps(idx)}
+              {...hover.frameProps(hoverState.sid, idx)}
               style={{ opacity: idx === pv.scrubVisibleIdx ? 1 : 0 }}
               className={cn(
                 "absolute inset-0 w-full h-full object-cover transition-opacity duration-200",
@@ -323,7 +322,7 @@ export function VaultPickerTile({
       }}
       onPointerLeave={m.type === "video" ? hover.stop : m.type === "photo" ? closePhoto : undefined}
       className={cn(
-        "group/tile relative aspect-square rounded-md overflow-hidden bg-bg-elev-1",
+        "group/tile relative aspect-square rounded-md overflow-hidden bg-bg-elev-1 [content-visibility:auto] [contain-intrinsic-size:auto_160px]",
         sheetTile,
         "border-2 transition-colors",
         selected
@@ -337,4 +336,4 @@ export function VaultPickerTile({
       {slot}
     </div>
   );
-}
+});

@@ -158,6 +158,24 @@ it("warms a fresh Creator thread after skipping its held All inbox row", async (
   await waitFor(() => expect(relayGet.mock.calls.some(([path]) => path === messages(200000002))).toBe(true));
 });
 
+it("one Creator's view (GET /api/of/v2/chats) behind a Cell's edge 502: the 'updating, sends wait' chip, never a raw 'HTTP 502'", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    const probe = livez(() => false);
+    vi.stubGlobal("fetch", probe);
+    routeRelay("/api/of/v2/chats?", () => Promise.reject(new RelayError(502, "", "HTTP 502")));
+    scope = { kind: "model", accountId: DOWN.id };
+    renderWithProviders(<FanList selected={null} onSelect={vi.fn()} />, new QueryClient({ defaultOptions: { queries: { retry: false } } }));
+    const box = await screen.findByText("Cell s03: Cell down", undefined, { timeout: 4_000 });
+    expect(box.closest("[data-cells-down]")!.querySelector(`[data-cell-down="${DOWN.id}"]`)).toHaveTextContent("updating, sends wait");
+    await act(async () => { await vi.advanceTimersByTimeAsync(2_500); });
+    expect(probe.mock.calls.map(([u]) => u)).toContain("/livez?cell=s03");
+    expect(screen.queryByText(/HTTP 502|Couldn't refresh/)).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+}, 15_000);
+
 it.each([
   ["live", null, true],
   ["dead (already shown Disconnected)", "2026-12-02T21:14:18Z", false],
@@ -221,7 +239,7 @@ it.each([
   }
 }, 20_000);
 
-it("All inbox Unread: a Cell that stays down is probed via /livez?cell= with backoff (2 s growing to 60 s), its chats not re-read", async () => {
+it("All inbox Unread: a Cell that stays down is probed via /livez?cell= with backoff (2 s growing to 10 s), its chats not re-read", async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   try {
     s03Down = false;
@@ -235,8 +253,8 @@ it("All inbox Unread: a Cell that stays down is probed via /livez?cell= with bac
     const calls = (part: string) => relayGet.mock.calls.filter(([p]) => p.includes(part)).length;
     const probes = (cell: string) => probe.mock.calls.filter(([u]) => u === `/livez?cell=${cell}`).length;
     expect(calls("filter=unread")).toBe(2);
-    expect(probes("s02")).toBe(4);
-    expect(probes("s03")).toBe(4);
+    expect(probes("s02")).toBe(7);
+    expect(probes("s03")).toBe(7);
     expect(screen.getByText("Cell s02, Cell s03: Cell down")).toBeInTheDocument();
     expect(screen.queryByText(/No conversations found/)).toBeNull();
   } finally {

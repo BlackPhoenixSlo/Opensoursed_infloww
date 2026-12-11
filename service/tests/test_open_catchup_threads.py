@@ -6,6 +6,7 @@ import _harness
 _harness.bootstrap()
 
 import json  # noqa: E402
+import logging  # noqa: E402
 from contextlib import contextmanager  # noqa: E402
 from datetime import datetime, timedelta  # noqa: E402
 
@@ -89,10 +90,11 @@ async def _account(aid: str) -> None:
             s.add(Account(id=aid))
 
 
-async def _store(aid: str, fan: int, mid: int, at: datetime, *, ingested: datetime | None = None) -> None:
+async def _store(aid: str, fan: int, mid: int, at: datetime, *, ingested: datetime | None = None,
+                 direction: str = "in") -> None:
     await _account(aid)
     async with get_session() as s:
-        s.add(Message(account_id=aid, fan_id=fan, message_id=mid, direction="in", body="old", created_at=at,
+        s.add(Message(account_id=aid, fan_id=fan, message_id=mid, direction=direction, body="old", created_at=at,
                       **({"ingested_at": ingested} if ingested else {})))
 
 
@@ -119,7 +121,8 @@ def case_more_and_offsets_table():
         ("fan row after anchor", [chat(1, 11, _ago(1))], anchor, True),
         ("fan row inside overlap", [chat(1, 11, anchor - d.WINDOW_OVERLAP / 2)], anchor, True),
         ("fan row before overlap", [chat(1, 11, anchor - d.WINDOW_OVERLAP * 2)], anchor, False),
-        ("outbound last message", [blast(1, 11, _ago(1))], anchor, False),
+        ("outbound last message", [blast(1, 11, _ago(1))], anchor, True),
+        ("outbound before overlap", [blast(1, 11, anchor - d.WINDOW_OVERLAP * 2)], anchor, False),
         ("no createdAt", [{"withUser": {"id": 1}, "lastMessage": {"id": 11, "fromUser": {"id": 1}}}], anchor, False),
         ("no lastMessage", [{"withUser": {"id": 1}}], anchor, False),
         ("one recent among old", [chat(1, 11, _ago(500)), chat(2, 12, _ago(1))], anchor, True),
@@ -162,17 +165,80 @@ async def case_held_first_page_does_not_hide_an_outage_row():
     of = PagedOF(head + [chat(3, 333, _ago(20))] + [chat(f, f * 10, _ago(300 + f)) for f in range(30, 45)])
     with caught():
         await oc.run(aid, of, opened)
-    assert await _scrapes(aid) == [3], (await _scrapes(aid), of.calls)
+    got = await _scrapes(aid)
+    assert 3 in got and len(got) == d.MAX_PEEKS, (got, of.calls)
 
 
-async def case_blast_last_messages_stop_after_one_page():
+async def case_outbound_page_one_continues_to_a_fan_dm_on_page_two():
     aid = "oct_blast"
+    await _store(aid, 2, 900, _ago(60), ingested=_ago(59))
+    opened = datetime.utcnow()
+    head = [blast(f, 7000 + f, _ago(1)) for f in range(100, 100 + d.ROWS)]
+    for f in range(100, 100 + d.ROWS):
+        await _store(aid, f, 7000 + f, _ago(1), ingested=_ago(1), direction="out")
+    tail = [chat(f, f * 10, _ago(300 + f)) for f in range(30, 45)]
+    for f in range(30, 45):
+        await _store(aid, f, f * 10, _ago(300 + f), ingested=_ago(299))
+    of = PagedOF(head + [chat(3, 333, _ago(2))] + tail)
+    with caught():
+        await oc.run(aid, of, opened)
+    assert await _scrapes(aid) == [3], (await _scrapes(aid), of.calls)
+    assert 1 < len(of.calls) < d.MAX_PAGES, of.calls
+
+
+async def case_blast_wave_peeks_stay_capped():
+    aid = "oct_blast_wave"
     await _store(aid, 2, 900, _ago(60))
     of = PagedOF([blast(f, 7000 + f, _ago(1)) for f in range(100, 150)])
+    seen: list[str] = []
+    handler = logging.Handler(logging.WARNING)
+    handler.emit = lambda rec: seen.append(rec.getMessage())
+    oc.log.addHandler(handler)
+    try:
+        with caught():
+            await oc.run(aid, of, datetime.utcnow())
+    finally:
+        oc.log.removeHandler(handler)
+    assert len(of.calls) == d.MAX_PAGES, of.calls
+    assert any("page_cap" in m and aid in m for m in seen), seen
+    assert len(await _scrapes(aid)) == d.MAX_PEEKS
+
+
+async def case_ws_follow_up_does_not_hide_an_earlier_gap_dm():
+    aid = "oct_follow_up"
+    await _store(aid, 2, 900, _ago(60), ingested=_ago(59))
+    opened = datetime.utcnow()
+    late = opened + timedelta(seconds=1)
+    await _store(aid, 5, 502, _ago(0.1), ingested=late)
+    await _store(aid, 6, 601, _ago(10), ingested=late)
+    await _store(aid, 6, 602, _ago(0.1), ingested=late)
+    await _store(aid, 7, 702, _ago(30), ingested=_ago(29))
+    await _store(aid, 8, 802, _ago(0.1), ingested=late, direction="out")
+    rows = [chat(5, 502, _ago(0.1)), chat(6, 602, _ago(0.1)), blast(8, 802, _ago(0.1)),
+            chat(7, 702, _ago(30)), chat(2, 900, _ago(60))]
+    of = PagedOF(rows)
     with caught():
-        await oc.run(aid, of, datetime.utcnow())
-    assert len(of.calls) == 1, of.calls
-    assert len(await _scrapes(aid)) <= d.ROWS
+        res = await oc.run(aid, of, opened)
+    assert await _scrapes(aid) == [5, 8], await _scrapes(aid)
+    assert res["bumped"] == 0, res
+
+
+async def case_peek_cap_holds_under_a_wave_and_real_misses_go_first():
+    aid = "oct_wave"
+    await _store(aid, 2, 900, _ago(60), ingested=_ago(59))
+    opened = datetime.utcnow()
+    late = opened + timedelta(seconds=1)
+    rows = []
+    for f in range(100, 130):
+        await _store(aid, f, f * 10, _ago(1), ingested=late)
+        rows.append(chat(f, f * 10, _ago(1)))
+    real = [chat(f, f * 10, _ago(2)) for f in (7, 8, 9)]
+    of = PagedOF(rows + real + [chat(2, 900, _ago(60))])
+    with caught():
+        await oc.run(aid, of, opened)
+    got = await _scrapes(aid)
+    assert len(got) == d.MAX_PEEKS and {7, 8, 9} <= set(got), got
+    assert len(of.calls) <= d.MAX_PAGES, of.calls
 
 
 async def case_one_deadline_across_the_scan():
@@ -232,9 +298,17 @@ async def case_page_cap_bounds_reads():
     aid = "oct_cap"
     await _store(aid, 2, 900, _ago(60))
     of = PagedOF([chat(f, f * 10, _ago(1 + f / 100)) for f in range(1000, 1200)])
-    with caught():
-        await oc.run(aid, of, datetime.utcnow())
+    seen: list[str] = []
+    handler = logging.Handler(logging.WARNING)
+    handler.emit = lambda rec: seen.append(rec.getMessage())
+    oc.log.addHandler(handler)
+    try:
+        with caught():
+            await oc.run(aid, of, datetime.utcnow())
+    finally:
+        oc.log.removeHandler(handler)
     assert len(of.calls) == d.MAX_PAGES, of.calls
+    assert any("page_cap" in m and aid in m for m in seen), seen
 
 
 _harness.run()

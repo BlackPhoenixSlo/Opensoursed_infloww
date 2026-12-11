@@ -106,12 +106,12 @@ const PANEL = 420;
 export function usePhotoHover() {
   const [shown, setShown] = useState<{ media: VaultMedia; left: number; top: number } | null>(null);
   const timer = useRef<number | null>(null);
-  const clear = () => {
+  const clear = useCallback(() => {
     if (timer.current != null) window.clearTimeout(timer.current);
     timer.current = null;
-  };
-  useEffect(() => clear, []);
-  const start = (media: VaultMedia, tile: HTMLElement) => {
+  }, []);
+  useEffect(() => clear, [clear]);
+  const start = useCallback((media: VaultMedia, tile: HTMLElement) => {
     clear();
     timer.current = window.setTimeout(() => {
       timer.current = null;
@@ -123,11 +123,11 @@ export function usePhotoHover() {
         top: Math.max(8, Math.min(r.top, window.innerHeight - PANEL - 8)),
       });
     }, HOVER_DELAY_MS);
-  };
+  }, [clear]);
   const close = useCallback(() => {
     clear();
     setShown(null);
-  }, []);
+  }, [clear]);
   return { shown, start, close };
 }
 

@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, waitFor } from "@testing-library/react";
 
-import { MediaTile } from "@/components/chat/MediaTile";
+import { MEDIA_HASH_CAP, MediaTile, mediaHashCount, rememberMediaHash } from "@/components/chat/MediaTile";
+import { runIdentityResets } from "@/lib/identityReset";
 
 class IOStub {
   observe() {}
@@ -73,5 +74,46 @@ describe("MediaTile skeleton", () => {
     expect(img.getAttribute("src")).toBe("blob:obj-1");
     expect(img.className).toContain("object-cover");
     expect(img.className).not.toContain("aspect-[4/5]");
+  });
+});
+
+describe("MediaTile lazy-load observer", () => {
+  it("20 lazy tiles share one IntersectionObserver and each fires its own load once", async () => {
+    const made: CountingIO[] = [];
+    class CountingIO {
+      els = new Set<Element>();
+      constructor(public cb: IntersectionObserverCallback) { made.push(this); }
+      observe(el: Element) { this.els.add(el); }
+      unobserve(el: Element) { this.els.delete(el); }
+      disconnect() { this.els.clear(); }
+      takeRecords(): unknown[] { return []; }
+    }
+    vi.stubGlobal("IntersectionObserver", CountingIO);
+    const fetchSpy = vi.fn((..._a: unknown[]) => new Promise<Response>(() => {}));
+    vi.stubGlobal("fetch", fetchSpy);
+    const { unmount } = render(
+      <>{Array.from({ length: 20 }, (_, i) => (
+        <MediaTile key={i} mediaId={1000 + i} proxiedUrl={`https://cdn.test/io-${i}.jpg`} eager={false} />
+      ))}</>,
+    );
+    expect(made).toHaveLength(1);
+    const io = made[0];
+    expect(io.els.size).toBe(20);
+    const [first] = io.els;
+    io.cb([{ isIntersecting: true, target: first } as unknown as IntersectionObserverEntry], io as unknown as IntersectionObserver);
+    await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(1));
+    expect(io.els.size).toBe(19);
+    unmount();
+    expect(io.els.size).toBe(0);
+  });
+});
+
+describe("MediaTile media-id hash map", () => {
+  it(`keeps at most ${MEDIA_HASH_CAP} entries and empties on identity reset`, () => {
+    runIdentityResets();
+    for (let i = 0; i < MEDIA_HASH_CAP + 100; i++) rememberMediaHash(`m${i}`, `h${i}`);
+    expect(mediaHashCount()).toBe(MEDIA_HASH_CAP);
+    runIdentityResets();
+    expect(mediaHashCount()).toBe(0);
   });
 });

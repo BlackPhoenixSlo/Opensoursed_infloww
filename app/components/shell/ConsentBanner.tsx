@@ -6,12 +6,14 @@ import { TriangleAlert } from "lucide-react";
 
 import { consentFixHref, pinnedName, useAgencyPinned } from "@/components/agencyNotificationsQuery";
 import { OPEN_AGENCY_EVENT } from "@/components/notificationBellReducer";
+import { useRootAttr } from "@/hooks/useRootAttr";
 
 const VIEW_CLS = "h-[26px] px-2.5 shrink-0 inline-flex items-center rounded-md bg-nav-surface hover:bg-nav-hover "
   + "text-nav-fg-active text-xs font-medium";
 
 export function ConsentBanner() {
   const pinned = useAgencyPinned();
+  useRootAttr("data-root-consent", pinned.length > 0);
   if (pinned.length === 0) return null;
   const names = [...new Set(pinned.map(pinnedName))].join(", ");
   const accounts = [...new Set(pinned.map((n) => n.account_id))];

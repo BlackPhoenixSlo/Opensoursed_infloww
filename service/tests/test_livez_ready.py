@@ -16,6 +16,7 @@ from unittest.mock import patch  # noqa: E402
 
 import send_ops  # noqa: E402
 
+send_ops.install(f"sqlite:///{_harness.DB_PATH}")
 MARK = Path(tempfile.mkdtemp(prefix="livez_ready_")) / "owner-epoch.json"
 CELL = {"OI_CELL_MAP": "/nonexistent/placement.json", "OI_CELL_ID": "s05", "OI_EPOCH": "3",
         "OI_CELL_OWNER_MARK": str(MARK), "OI_CELL_INSTANCE": "b2:1"}
@@ -88,6 +89,51 @@ def case_ledger_follows_the_send_path_predicate():
     with patch.object(send_ops, "ledger_on", lambda: True):
         assert _livez("?cell=", plain)["ledger"] == "on"
         assert send_ops.anchor(request, "send_message") == "op-1"
+
+
+def case_not_ready_when_db_init_failed():
+    _mark()
+    try:
+        send_ops.mark_db_failed()
+        body = _livez("?cell=s05", CELL)
+    finally:
+        send_ops._db_failed = False
+    assert body["ready"] is False and body["cell"] == "s05", body
+    assert _livez("?cell=s05", CELL)["ready"] is True
+
+
+def case_not_ready_when_ledger_failed_to_install():
+    _mark()
+    path, send_ops._path = send_ops._path, None
+    try:
+        body = _livez("?cell=s05", CELL)
+        off = _livez("?cell=", {k: "" for k in CELL})
+    finally:
+        send_ops._path = path
+    assert body == {"ok": True, "cell": "s05", "ready": False, "ledger": "failed"}, body
+    assert off["ledger"] == "off", off
+
+
+def case_not_ready_while_shutting_down():
+    _mark()
+    send_ops.stop_admitting()
+    try:
+        body = _livez("?cell=s05", CELL)
+    finally:
+        send_ops._terminating = False
+    assert body["ready"] is False and body["ledger"] == "on", body
+
+
+def case_not_ready_while_send_permit_paused():
+    _mark()
+    permit = MARK.parent / "send_permit"
+    env = {**CELL, "OI_CELL_SEND_PERMIT": str(permit)}
+    permit.unlink(missing_ok=True)
+    assert _livez("?cell=s05", env)["ready"] is False
+    permit.write_text(json.dumps({"until": time.time() - 1, "box": "b2"}))
+    assert _livez("?cell=s05", env)["ready"] is False
+    permit.write_text(json.dumps({"until": time.time() + 60, "box": "b2"}))
+    assert _livez("?cell=s05", env)["ready"] is True
 
 
 if __name__ == "__main__":

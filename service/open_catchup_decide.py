@@ -8,6 +8,7 @@ from isotime import parse_iso
 ROWS = 10
 OVERLAP = 2
 MAX_PAGES = 5
+MAX_PEEKS = 10
 WINDOW_OVERLAP = timedelta(minutes=5)
 
 
@@ -44,15 +45,34 @@ def missing(rows: list, have: AbstractSet[tuple[int, int]]) -> list[int]:
     return out
 
 
+def _recent(lm: dict, anchor: datetime | None) -> bool:
+    at = parse_iso(lm.get("createdAt"))
+    return anchor is not None and at is not None and at > anchor - WINDOW_OVERLAP
+
+
 def more(rows: list, anchor: datetime | None) -> bool:
-    if anchor is None:
-        return False
-    floor = anchor - WINDOW_OVERLAP
-    for fan, _, lm in filter(None, map(_last, rows)):
-        at = parse_iso(lm.get("createdAt"))
-        if from_fan((lm.get("fromUser") or {}).get("id"), fan) and at is not None and at > floor:
-            return True
-    return False
+    return any(_recent(lm, anchor) for _, _, lm in filter(None, map(_last, rows)))
+
+
+def gap_heads(rows: list, have: AbstractSet[tuple[int, int]], anchor: datetime | None) -> dict[int, int]:
+    return {fan: mid for fan, mid, lm in filter(None, map(_last, rows))
+            if (fan, mid) in have and _recent(lm, anchor)}
+
+
+def peeks(rows: list, have: AbstractSet[tuple[int, int]], gaps: AbstractSet[int],
+          cap: int = MAX_PEEKS) -> tuple[list[int], int]:
+    real: list[int] = []
+    rest: list[int] = []
+    for fan, mid, lm in filter(None, map(_last, rows)):
+        if fan in real or fan in rest:
+            continue
+        if (fan, mid) not in have:
+            (real if from_fan((lm.get("fromUser") or {}).get("id"), fan) else rest).append(fan)
+    for fan, _, _ in filter(None, map(_last, rows)):
+        if fan in gaps and fan not in real and fan not in rest:
+            rest.append(fan)
+    keep = max(0, cap - len(real))
+    return real + rest[:keep], max(0, len(rest) - keep)
 
 
 def next_offset(offset: int, n: int) -> int:

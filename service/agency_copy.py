@@ -804,6 +804,9 @@ def grant_gen(path: str) -> int | None:
 def _notify_apply(path: str, changed: set[str], revoked: set[tuple[str, str]]) -> None:
     import chatter_identity_cache
     import events
+    import permission_cache
+    if changed or revoked:
+        permission_cache.invalidate()
     grants = changed & (set(GRANT_ANY) | set(GRANT_REVOKE) | {"employees", "employee_groups", "shifts"})
     if grants or revoked:
         chatter_identity_cache.invalidate()

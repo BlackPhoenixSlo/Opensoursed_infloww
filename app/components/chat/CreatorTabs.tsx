@@ -1,7 +1,7 @@
 "use client";
 
 
-import { useCallback, useLayoutEffect, useRef, useState, type HTMLAttributes, type RefObject } from "react";
+import { memo, useCallback, useLayoutEffect, useRef, useState, type DragEvent, type RefObject } from "react";
 import { ArrowUpDown, EyeOff, UserX } from "lucide-react";
 
 import { CreatorPlatformBadge } from "@/components/shell/PlatformSwitcher";
@@ -11,6 +11,7 @@ import { useScope } from "@/contexts/ScopeContext";
 import { useCreatorWarmUp } from "@/hooks/useCreatorWarmUp";
 import { useLiveMark } from "@/hooks/useDataAge";
 import { useReorder } from "@/hooks/useReorder";
+import { useStableHandler } from "@/hooks/useStableHandler";
 import { modelSwitchStart } from "@/hooks/useVisibleWait";
 import { useOnScreenLease } from "@/hooks/useViewLease";
 import { MP } from "@/lib/messagesPro";
@@ -105,6 +106,22 @@ export function CreatorTabs({ twoRows, onRows }: { twoRows: boolean; onRows?: (r
 
   const drag = useReorder(open, (next) => reorder(next.map((a) => a.id)), (a) => a.id);
 
+  const onDragStart = useStableHandler((e: DragEvent, idx: number) => drag.onDragStart(e, idx));
+  const onDragOver = useStableHandler((e: DragEvent, idx: number) => drag.onDragOver(e, idx));
+  const onDrop = useStableHandler((e: DragEvent, idx: number) => drag.onDrop(e, idx));
+  const onDragEnd = useStableHandler((e: DragEvent) => drag.onDragEnd(e));
+  const onMove = useStableHandler((idx: number, dir: -1 | 1) => drag.onKeyboardMove(idx, dir));
+  const onTabRef = useStableHandler((accountId: string, el: HTMLButtonElement | null) => {
+    if (el) tabRefs.current.set(accountId, el);
+    else tabRefs.current.delete(accountId);
+  });
+  const onPick = useStableHandler((accountId: string) => {
+    if (accountId !== activeId) modelSwitchStart(accountId);
+    pick(accountId);
+  });
+  const onClose = useStableHandler((accountId: string) => closeTab(accountId));
+  const onHover = useStableHandler((accountId: string) => hoverThen(() => warm(accountId)));
+
   const reopenTab = (accountId: string) => {
     reopen(accountId);
     pick(accountId);
@@ -145,25 +162,17 @@ export function CreatorTabs({ twoRows, onRows }: { twoRows: boolean; onRows?: (r
               twoRows={rows === 2}
               dragging={from === idx}
               dropMark={dropMark}
-              dragProps={{
-                draggable: true,
-                onDragStart: (e) => drag.onDragStart(e, idx),
-                onDragOver: (e) => drag.onDragOver(e, idx),
-                onDrop: (e) => drag.onDrop(e, idx),
-                onDragEnd: drag.onDragEnd,
-              }}
-              onMove={(dir) => drag.onKeyboardMove(idx, dir)}
-              tabRef={(el) => {
-                if (el) tabRefs.current.set(a.id, el);
-                else tabRefs.current.delete(a.id);
-              }}
+              index={idx}
+              onDragStart={onDragStart}
+              onDragOver={onDragOver}
+              onDrop={onDrop}
+              onDragEnd={onDragEnd}
+              onMove={onMove}
+              onTabRef={onTabRef}
               leaseRef={track(a.id)}
-              onPick={() => {
-                if (a.id !== activeId) modelSwitchStart(a.id);
-                pick(a.id);
-              }}
-              onClose={() => closeTab(a.id)}
-              onHover={() => hoverThen(() => warm(a.id))}
+              onPick={onPick}
+              onClose={onClose}
+              onHover={onHover}
               onHoverEnd={clearHover}
             />
           );
@@ -188,9 +197,7 @@ export function CreatorTabs({ twoRows, onRows }: { twoRows: boolean; onRows?: (r
   );
 }
 
-function CreatorTab({
-  account, circle, amber, marks, active, density, twoRows, dragging, dropMark, dragProps, onMove, tabRef, leaseRef, onPick, onClose, onHover, onHoverEnd,
-}: {
+type CreatorTabProps = {
   account: AccountMeta;
   circle: RedCircle;
   amber: AmberCircle;
@@ -200,16 +207,39 @@ function CreatorTab({
   twoRows: boolean;
   dragging: boolean;
   dropMark: keyof typeof DROP_MARK | null;
-  dragProps: Pick<HTMLAttributes<HTMLDivElement>,
-    "draggable" | "onDragStart" | "onDragOver" | "onDrop" | "onDragEnd">;
-  onMove: (dir: -1 | 1) => void;
-  tabRef: (el: HTMLButtonElement | null) => void;
+  index: number;
+  onDragStart: (e: DragEvent, index: number) => void;
+  onDragOver: (e: DragEvent, index: number) => void;
+  onDrop: (e: DragEvent, index: number) => void;
+  onDragEnd: (e: DragEvent) => void;
+  onMove: (index: number, dir: -1 | 1) => void;
+  onTabRef: (accountId: string, el: HTMLButtonElement | null) => void;
   leaseRef: (el: Element | null) => void;
-  onPick: () => void;
-  onClose: () => void;
-  onHover: () => void;
+  onPick: (accountId: string) => void;
+  onClose: (accountId: string) => void;
+  onHover: (accountId: string) => void;
   onHoverEnd: () => void;
-}) {
+};
+
+const BY_VALUE = new Set<keyof CreatorTabProps>(["circle", "amber", "marks"]);
+
+function flatSame(a: object, b: object): boolean {
+  if (a === b) return true;
+  const ka = Object.keys(a) as (keyof typeof a)[];
+  return ka.length === Object.keys(b).length && ka.every((k) => Object.is(a[k], b[k]));
+}
+
+function sameTabProps(prev: CreatorTabProps, next: CreatorTabProps): boolean {
+  return (Object.keys(next) as (keyof CreatorTabProps)[]).every((k) =>
+    BY_VALUE.has(k) ? flatSame(prev[k] as object, next[k] as object) : Object.is(prev[k], next[k]));
+}
+
+const CreatorTab = memo(function CreatorTab({
+  account, circle, amber, marks, active, density, twoRows, dragging, dropMark, index,
+  onDragStart, onDragOver, onDrop, onDragEnd, onMove, onTabRef, leaseRef, onPick, onClose, onHover, onHoverEnd,
+}: CreatorTabProps) {
+  const id = account.id;
+  const tabRef = useCallback((el: HTMLButtonElement | null) => onTabRef(id, el), [onTabRef, id]);
   const name = account.nickname || account.id;
   const mark = useLiveMark(account);
   const watched = [marks.nobody && NOBODY_TITLE, marks.noChatter && NO_CHATTER_TITLE].filter(Boolean);
@@ -222,7 +252,11 @@ function CreatorTab({
   return (
     <OpenInNewWindowMenu href={creatorWindowHref(account.id)}>
       <div
-        {...dragProps}
+        draggable
+        onDragStart={(e) => onDragStart(e, index)}
+        onDragOver={(e) => onDragOver(e, index)}
+        onDrop={(e) => onDrop(e, index)}
+        onDragEnd={onDragEnd}
         ref={leaseRef}
         className={cn(
           G.tab,
@@ -242,15 +276,15 @@ function CreatorTab({
           type="button"
           role="tab"
           aria-selected={active}
-          onClick={onPick}
+          onClick={() => onPick(id)}
           onKeyDown={(e) => {
             if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
             e.preventDefault();
-            onMove(e.key === "ArrowLeft" ? -1 : 1);
+            onMove(index, e.key === "ArrowLeft" ? -1 : 1);
           }}
-          onMouseEnter={onHover}
+          onMouseEnter={() => onHover(id)}
           onMouseLeave={onHoverEnd}
-          onFocus={onHover}
+          onFocus={() => onHover(id)}
           onBlur={onHoverEnd}
           title={title}
           className={cn("flex flex-1 min-w-0 h-full items-center", layout.pick)}
@@ -282,7 +316,7 @@ function CreatorTab({
         {/* Sibling of the tab, not inside it: a button cannot nest in a button and would join the tab's accessible name. */}
         <button
           type="button"
-          onClick={onClose}
+          onClick={() => onClose(id)}
           aria-label={`Close ${name}`}
           title="Close this tab (reopen from +)"
           className={cn(
@@ -297,7 +331,7 @@ function CreatorTab({
       </div>
     </OpenInNewWindowMenu>
   );
-}
+}, sameTabProps);
 
 const SORT_LABEL: Record<CreatorSort, string> = {
   custom: "Custom order",

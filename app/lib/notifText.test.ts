@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { MONEY_ROWS_CAP, MONEY_TYPES, fmtNotifDate, fmtTime, isMoney, labelFor, moneyListKey, notifPath, notifTextParts, parseList, renderText, stickerFor } from "@/lib/notifText";
+import { relayNow, setRelayOffset } from "@/lib/ageClock";
+
+import { MONEY_ROWS_CAP, MONEY_TYPES, fmtMoneyAge, fmtNotifDate, fmtTime, isMoney, moneyArrivalOf, noteMoneyArrival, labelFor, moneyListKey, notifPath, notifTextParts, parseList, renderText, stickerFor } from "@/lib/notifText";
 
 describe("renderText", () => {
   const html = 'Hi <a href="x">{NAME}</a><b>sent</b>  you   a <i>$5</i> tip';
@@ -30,6 +32,7 @@ describe("fmtTime", () => {
     ["2026-10-31T11:55:00Z", "5m ago"],
     ["2026-10-31T09:00:00Z", "3h ago"],
     ["2026-10-02T12:00:00Z", "29d ago"],
+    ["2026-10-31T12:00:20Z", "0s ago"],
   ])("%s → %j", (iso, want) => {
     vi.useFakeTimers();
     vi.setSystemTime(now);
@@ -40,6 +43,52 @@ describe("fmtTime", () => {
     vi.setSystemTime(now);
     const iso = "2026-09-01T12:00:00Z";
     expect(fmtTime(iso)).toBe(new Date(iso).toLocaleDateString([], { month: "short", day: "numeric" }));
+  });
+});
+
+describe("fmtMoneyAge", () => {
+  const t0 = Date.parse("2026-10-31T12:00:00Z");
+  const iso = (ms: number) => new Date(ms).toISOString();
+  it.each([
+    ["live: createdAt 43s old, arrived 1s ago", iso(t0 - 43_000), t0 - 1_000, "now"],
+    ["live: arrived 90s ago", iso(t0 - 120_000), t0 - 90_000, "1m ago"],
+    ["live: arrived at T0+60s, clock T0+65s", iso(t0 - 65_000), t0 - 5_000, "now"],
+    ["live late: arrived at T0+240s, clock T0+245s", iso(t0 - 245_000), t0 - 5_000, "3m ago"],
+    ["feed: createdAt 43s old", iso(t0 - 43_000), undefined, "now"],
+    ["feed: createdAt 59s old", iso(t0 - 59_000), undefined, "now"],
+    ["feed: createdAt 60s old", iso(t0 - 60_000), undefined, "1m ago"],
+    ["feed: createdAt T0, clock T0+65s", iso(t0 - 65_000), undefined, "1m ago"],
+    ["feed: createdAt 5m old", iso(t0 - 300_000), undefined, "5m ago"],
+    ["feed: createdAt ahead of this clock", iso(t0 + 20_000), undefined, "now"],
+    ["no date", undefined, undefined, ""],
+  ])("%s", (_n, created, arrived, want) => {
+    expect(fmtMoneyAge(created, arrived, t0)).toBe(want);
+  });
+  it("counts on the relay clock: a PC 5 min ahead still reads a 10s-old feed row as now", () => {
+    setRelayOffset(5 * 60_000);
+    try {
+      expect(fmtMoneyAge(iso(relayNow() - 10_000))).toBe("now");
+    } finally {
+      setRelayOffset(0);
+    }
+  });
+});
+
+describe("money arrival time", () => {
+  afterEach(() => { vi.restoreAllMocks(); });
+  it("keeps the first arrival in memory only", () => {
+    const setItem = vi.spyOn(Storage.prototype, "setItem");
+    const idb = globalThis.indexedDB ? vi.spyOn(globalThis.indexedDB, "open") : null;
+    noteMoneyArrival("a1", "n1", 1_000);
+    noteMoneyArrival("a1", "n1", 2_000);
+    expect(moneyArrivalOf("a1", "n1")).toBe(1_000);
+    expect(moneyArrivalOf("a1", 1)).toBeUndefined();
+    expect(setItem).not.toHaveBeenCalled();
+    if (idb) expect(idb).not.toHaveBeenCalled();
+  });
+  it("matches numeric and string ids", () => {
+    noteMoneyArrival("a2", 42, 5);
+    expect(moneyArrivalOf("a2", "42")).toBe(5);
   });
 });
 

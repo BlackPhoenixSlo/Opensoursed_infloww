@@ -785,6 +785,7 @@ export function FanList({
   const loadError = q.error ?? (readFailed && last.key === q.keyHash ? last.error : null);
   const softError = readFailed && rows.length > 0 && (isDeepRefused(loadError) || isRateLimited(loadError));
   const errorHeld = useHeldFor(readFailed && !softError, 2000);
+  const scopeDown = views.length > 0 && views.every((v) => v.down);
   const groupsFailHeld = useHeldFor(inbox.failed.size > 0, 2000);
   const listState = inboxListState({
     rows: rows.length, readFailed, errorHeld, groupsFailHeld, unknownAccount: q.unknownAccount, gated: q.gated,
@@ -878,7 +879,7 @@ export function FanList({
           q.isFetching && q.isPlaceholderData && "opacity-60",
         )}
       >
-        {errorHeld && (
+        {errorHeld && !scopeDown && (
           <div className="p-4 text-xs text-warn">
             {describeLoadError(loadError, { platform: scopePlatform })}
           </div>

@@ -199,6 +199,79 @@ async def case_automation_send_admitted_before_sigterm_still_sends_and_composer_
         raise AssertionError("ledger composer begin admitted after SIGTERM")
 
 
+def _ledger_row(op: str):
+    with send_ops.contextlib.closing(send_ops._connect()) as db:
+        return db.execute("SELECT state FROM send_ops WHERE account=? AND op_id=?", (A, op)).fetchone()
+
+
+async def case_predrain_refuses_new_automated_claim_before_the_wire() -> None:
+    _reset()
+    sends: list = []
+    ax.stop_claiming(final=False)
+    try:
+        await asyncio.to_thread(send_ops.automated_sync, A, "priority_mass", 4430, "zd-pm-1",
+                                lambda: sends.append(4430) or {"id": 4430}, ledger=True)
+    except send_ops.SendRefused as e:
+        refused = e
+    else:
+        raise AssertionError("automated claim admitted while draining")
+    assert refused.status_code == 503 and refused.detail["error"] == "draining", refused.detail
+    assert send_ops.outcome(refused) == ("draining", False), send_ops.outcome(refused)
+    assert sends == [] and send_ops.claims_open() == 0, sends
+    assert _ledger_row(send_ops.automated_op_id(A, "priority_mass", 4430, "zd-pm-1")) is None, \
+        "a refused-while-draining claim left a ledger row"
+    assert ax.resume_claiming()
+    out = await asyncio.to_thread(send_ops.automated_sync, A, "priority_mass", 4430, "zd-pm-1",
+                                  lambda: sends.append(4430) or {"id": 4430}, ledger=True)
+    assert out == {"id": 4430} and sends == [4430], (out, sends)
+
+
+async def case_drain_waits_for_automated_claim_on_the_wire() -> None:
+    _reset()
+    entered, release = threading.Event(), threading.Event()
+
+    def send():
+        entered.set()
+        assert release.wait(5), "test never released the held send"
+        return {"id": 4431}
+
+    saved = ax.DRAIN_S
+    ax.DRAIN_S = 3.0
+    sending = asyncio.create_task(asyncio.to_thread(
+        send_ops.automated_sync, A, "send_welcome", 4431, "zd-welcome-1", send, ledger=True))
+    try:
+        assert await asyncio.to_thread(entered.wait, 5), "send never reached the wire"
+        assert ax.sends_open() == 1 and ax._open_sends() == set(), "claim not counted as an open send"
+        draining = asyncio.create_task(ax.drain())
+        await asyncio.sleep(0.3)
+        assert not draining.done(), "drain returned while an automated claim was on the wire"
+        release.set()
+        out = await asyncio.wait_for(draining, 3)
+        assert await sending == {"id": 4431}
+    finally:
+        release.set()
+        ax.DRAIN_S = saved
+    assert out["claims"] == 1 and out["left"] == 0 and out["s"] < 2.5, out
+    assert send_ops.claims_open() == 0
+    assert _ledger_row(send_ops.automated_op_id(A, "send_welcome", 4431, "zd-welcome-1")) == ("sent",)
+
+
+async def case_drain_cap_bounds_a_stuck_automated_claim() -> None:
+    _reset()
+    saved = ax.DRAIN_S, ax.DRAIN_FLOOR_S
+    ax.DRAIN_S, ax.DRAIN_FLOOR_S = 0.3, 0.05
+    stuck = send_ops.Claim(A, "zd-stuck")
+    send_ops._open_claims.add(stuck)
+    try:
+        t0 = time.monotonic()
+        out = await ax.drain()
+        took = time.monotonic() - t0
+    finally:
+        send_ops._open_claims.discard(stuck)
+        ax.DRAIN_S, ax.DRAIN_FLOOR_S = saved
+    assert out["left"] == 1 and 0.25 <= took < 1.0, (out, took)
+
+
 def _relay_compose() -> str:
     return (ROOT / "docker-compose.yml").read_text().split("\n  openinflowwww-app:")[0]
 
@@ -216,9 +289,11 @@ def case_budget_fits_the_grace_window() -> None:
     assert server._REGISTRY_DRAIN_S == 10 and events_persist._STOP_DRAIN_S == 5, \
         (server._REGISTRY_DRAIN_S, events_persist._STOP_DRAIN_S)
     assert grace == 120 and heal == grace, (grace, heal)
+    import relay_events
+    from db import of_writer
     worst = (graceful + 45 + server._REQUEST_FAILURES_DRAIN_S + server._REGISTRY_DRAIN_S + 1
-             + events_persist._STOP_DRAIN_S)
-    assert grace >= worst + 15, (grace, worst)
+             + events_persist._STOP_DRAIN_S + of_writer.STOP_DRAIN_S + relay_events.STOP_WAIT_S)
+    assert grace >= worst + 10, (grace, worst)
     assert worst + 5 <= lane_config_api._RESTART_GRACE_S < grace, (lane_config_api._RESTART_GRACE_S, worst, grace)
 
 

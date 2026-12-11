@@ -22,6 +22,35 @@ export function dispatchCreatorFreshness(qc: QueryClient, principalId: string, a
   qc.setQueryData(queryKey, next);
 }
 
+type HashListeners = Map<string, Set<() => void>>;
+const dispatchers = new WeakMap<QueryClient, { byHash: HashListeners; off: (() => void) | null }>();
+
+function subscribeHash(qc: QueryClient, hash: string, onChange: () => void): () => void {
+  let d = dispatchers.get(qc);
+  if (!d) {
+    d = { byHash: new Map(), off: null };
+    dispatchers.set(qc, d);
+  }
+  const { byHash } = d;
+  if (!d.off) {
+    d.off = qc.getQueryCache().subscribe((ev) => {
+      byHash.get(ev.query.queryHash)?.forEach((l) => l());
+    });
+  }
+  let set = byHash.get(hash);
+  if (!set) byHash.set(hash, (set = new Set()));
+  const own = () => onChange();
+  set.add(own);
+  return () => {
+    set.delete(own);
+    if (set.size === 0 && byHash.get(hash) === set) byHash.delete(hash);
+    if (byHash.size === 0 && d.off) {
+      d.off();
+      d.off = null;
+    }
+  };
+}
+
 export function useFreshnessSelect<T>(
   select: (state: CreatorFreshnessState | undefined) => T,
   { same = Object.is, clock = false, server }: { same?: (a: T, b: T) => boolean; clock?: boolean; server: T },
@@ -30,7 +59,7 @@ export function useFreshnessSelect<T>(
   const queryKey = creatorFreshnessKey(usePrincipalId());
   const hash = hashKey(queryKey);
   const subscribe = useCallback((onChange: () => void) => {
-    const offStore = qc.getQueryCache().subscribe((ev) => { if (ev.query.queryHash === hash) onChange(); });
+    const offStore = subscribeHash(qc, hash, onChange);
     const offClock = clock ? ageClock.subscribe(onChange) : () => {};
     return () => { offStore(); offClock(); };
   }, [qc, hash, clock]);
@@ -48,6 +77,5 @@ export function useCreatorFreshnessState(): CreatorFreshnessState {
 }
 
 export function useCreatorFreshness(accountId: string | null | undefined): HeldFreshness | null {
-  const state = useCreatorFreshnessState();
-  return accountId ? of(state, accountId) : null;
+  return useFreshnessSelect((s) => (accountId && s ? of(s, accountId) : null), { server: null });
 }

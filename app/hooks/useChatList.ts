@@ -20,7 +20,7 @@ import { eventBus } from "@/lib/events";
 import { cellMode } from "@/lib/cellFlag";
 import { onResumeWarm } from "@/lib/viewLease";
 import { isDeepRefused, isExpiredSession, isRateLimited, isUnknownAccount, relay, relayFocus, RelayError, type OFChatItem, type OFChatsResp, type AccountMeta } from "@/lib/relay";
-import { askCells, cellBundle, cellIsDown, cellScopeToken, currentCellMap, forgetCellInbox, useCellMap, useInboxCellStatus } from "@/lib/cellMap";
+import { askCells, cellBundle, cellIsDown, cellScopeToken, currentCellMap, forgetCellInbox, noteAccountRead, useCellMap, useInboxCellStatus } from "@/lib/cellMap";
 import { answeredAccounts, bundleChats, cellSort, cellToken, loadingAccounts, mergeCellRows, nextCellCursors, spliceHead, tokenOf, type CellMap } from "@/lib/cellInbox";
 import { resyncAction } from "@/lib/cellBusReducer";
 import { invalidateVaultQueries } from "@/lib/vaultInvalidation";
@@ -210,6 +210,7 @@ async function fetchPage(
       const resp = await relay.get<ScannedChatsResponse>(
         path, { accountId, priority, ...tag }, signal, { refresh },
       );
+      noteAccountRead(accountId);
       const page = readChatPage(resp, accountId, qc, roster);
       const { rows, hasMore, scanned, splitVersion } = page;
       perfDelivered(opId, "chat.list", { count: rows.length, hasMore });
@@ -220,6 +221,7 @@ async function fetchPage(
     } catch (err) {
       perfError(opId, "chat.list", { message: (err as Error)?.message });
       markIfUnknown(accountId, err, seen);
+      noteAccountRead(accountId, err);
       throw err;
     }
   }

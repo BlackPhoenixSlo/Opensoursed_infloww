@@ -112,6 +112,7 @@ export function ChatterProvider({ children }: { children: React.ReactNode }) {
         credentials: "same-origin",
         headers: { Accept: "application/json" },
       });
+      if (r.status >= 500) throw new Error(`HTTP ${r.status}`);
       if (!r.ok) return null;
       const body = (await r.json()) as ChatterMeDTO | null;
       return body && body.chatter_id ? body : null;

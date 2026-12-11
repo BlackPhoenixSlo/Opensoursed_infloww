@@ -5,6 +5,7 @@ import { Clock } from "lucide-react";
 
 import { useScopeAccountId } from "@/contexts/ScopeContext";
 import { useNow } from "@/hooks/useNow";
+import { useRootAttr } from "@/hooks/useRootAttr";
 import { useUpdateWait } from "@/hooks/useVisibleWait";
 import { BRAND_NAME } from "@/lib/brand";
 import { cellMode } from "@/lib/cellFlag";
@@ -18,6 +19,7 @@ export function UpdatingBanner({ className }: { className?: string }) {
   const now = useNow(soon && n.countingDown);
   const ref = useRef<HTMLDivElement>(null);
   useUpdateWait(!shown ? null : soon ? "wait.update.banner" : "wait.update.unreachable", ref, useScopeAccountId());
+  useRootAttr("data-root-updating", shown);
   if (!shown) return null;
   if (soon) {
     const left = n.countingDown ? n.until - now : 0;

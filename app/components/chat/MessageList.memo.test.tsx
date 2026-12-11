@@ -4,10 +4,16 @@ import { cleanup, fireEvent } from "@testing-library/react";
 vi.mock("@/lib/relay", async (orig) =>
   (await import("./composerTestHarness")).mockRelayModule(await orig()));
 const renders = vi.hoisted(() => ({ n: 0 }));
-vi.mock("@/hooks/useCompactMedia", () => ({
-  readCompactMedia: () => true,
-  useCompactMedia: () => { renders.n += 1; return [true, () => {}] as const; },
-}));
+vi.mock("./bubbleTranslationView", async (orig) => {
+  const real = await orig<typeof import("./bubbleTranslationView")>();
+  return {
+    ...real,
+    bubbleTranslationView: (...a: Parameters<typeof real.bubbleTranslationView>) => {
+      renders.n += 1;
+      return real.bubbleTranslationView(...a);
+    },
+  };
+});
 
 import { renderWithProviders } from "@/test-utils";
 import { MessageList } from "@/components/chat/MessageList";
@@ -63,6 +69,14 @@ describe("MessageList memoized bubbles", () => {
     renders.n = 0;
     rerender(list(messages));
     expect(renders.n).toBe(0);
+  });
+
+  it("moving the highlight re-renders only the two affected bubbles, reply bubbles keep their quote card", () => {
+    const messages = rows(N).map((m, i) => (i % 4 === 3 ? { ...m, replyToMessageId: i - 1 } : m));
+    const { rerender } = renderWithProviders(<MessageList {...baseProps} messages={messages} ownerUserId={7} highlightId={1} />);
+    renders.n = 0;
+    rerender(<MessageList {...baseProps} messages={messages} ownerUserId={7} highlightId={2} />);
+    expect(renders.n).toBe(2);
   });
 
   it("a bubble's stable handler still calls the parent's latest one", () => {

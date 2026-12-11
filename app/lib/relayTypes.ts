@@ -239,7 +239,7 @@ export interface OFChatItem {
     lockedText?: boolean;
     isOpened?: boolean;
     _tempId?: number;
-    _sendState?: "pending" | "failed";
+    _sendState?: "pending" | "failed" | "uncertain";
   };
   hasUnread?: boolean;
   unreadMessagesCount?: number;

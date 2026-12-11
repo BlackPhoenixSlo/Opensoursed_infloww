@@ -274,7 +274,7 @@ def case_built_in_roles_and_presets_hold_the_fanvue_page_of_each_onlyfans_page()
 
 
 def case_the_nav_fanvue_pages_match_the_page_map_and_their_onlyfans_counterparts():
-    nav_ts = (Path(__file__).resolve().parents[2] / "app/lib/nav.ts").read_text()
+    nav_ts = (Path(__file__).resolve().parents[2] / "app/lib/navData.ts").read_text()
     block = nav_ts.split("export const FANVUE_PAGES = [", 1)[1].split("] as const;", 1)[0]
     rows = re.findall(r'\{ label: "([^"]+)", href: "([^"]+)", of: "([^"]+)" \}', block)
     assert [h for _, h, _ in rows] == list(FANVUE_PAGES)

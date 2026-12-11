@@ -2,6 +2,7 @@
 
 import { useSyncExternalStore } from "react";
 
+import { useRootAttr } from "@/hooks/useRootAttr";
 import { eventBus } from "@/lib/events";
 import { cn } from "@/lib/utils";
 
@@ -10,7 +11,9 @@ export function useLiveBlocked(): boolean {
 }
 
 export function LiveH2Banner({ className }: { className?: string }) {
-  if (!useLiveBlocked()) return null;
+  const blocked = useLiveBlocked();
+  useRootAttr("data-root-live-h2", blocked);
+  if (!blocked) return null;
   return (
     <div
       role="status"

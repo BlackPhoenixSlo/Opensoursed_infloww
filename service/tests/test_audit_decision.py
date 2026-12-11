@@ -33,6 +33,9 @@ TABLE = [
     ("POST", "/admin/mcp", 200, None),
     ("POST", "/admin/mcp-x", 200, "POST /admin/mcp-x"),
     ("POST", "/admin/mcp/x", 200, "POST /admin/mcp/x"),
+    ("POST", "/img/scrub/cancel", 200, None),
+    ("POST", "/admin/vault/sends/backfill", 200, None),
+    ("POST", "/admin/vault/sends", 200, "POST /admin/vault/sends"),
 ]
 
 

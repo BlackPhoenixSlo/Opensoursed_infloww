@@ -49,11 +49,16 @@ describe("OnlineDot", () => {
 });
 
 describe("FanOnlineDot", () => {
+  const rosterClient = () => {
+    const client = makeTestQueryClient();
+    client.setQueryDefaults(["of-online-subscribers"], { gcTime: 15 * 60_000 });
+    return client;
+  };
   const seed = (client: ReturnType<typeof makeTestQueryClient>, accountId: string, ids: string[], updatedAt?: number) =>
     client.setQueryData(onlineSubscribersKey(accountId), { ids: new Set(ids), fans: [], hasMore: false, writtenAt: updatedAt ?? Date.now() });
 
   it("never reads the online list; each dot lights from its Creator's cached list, snowflake ids kept as text", async () => {
-    const client = makeTestQueryClient();
+    const client = rosterClient();
     seed(client, A, ["200000001", SNOWFLAKE]);
     renderWithProviders(
       <>
@@ -80,7 +85,7 @@ describe("FanOnlineDot", () => {
   });
 
   it("skips the OF roster for a Fansly Creator", () => {
-    const client = makeTestQueryClient();
+    const client = rosterClient();
     client.setQueryData(chatterAccountsQuery.queryKey, [{ account_id: A, platform: "fansly" }]);
     renderWithProviders(<FanOnlineDot accountId={A} fanId={1} />, client);
     expect(screen.getByRole("img", { name: "Offline" })).toBeInTheDocument();
@@ -94,7 +99,7 @@ describe("FanOnlineDot", () => {
 
   it("ignores a list read more than 5 minutes ago, and goes grey when the list it lit from turns 5 minutes old", async () => {
     vi.useFakeTimers();
-    const client = makeTestQueryClient();
+    const client = rosterClient();
     seed(client, A, ["7"], Date.now() - ONLINE_DOT_FRESH_MS - 1);
     seed(client, B, ["7"]);
     renderWithProviders(
@@ -114,7 +119,7 @@ describe("FanOnlineDot", () => {
   });
 
   it("skips an off-list dot's render when a roster refresh changes another Fan", async () => {
-    const client = makeTestQueryClient();
+    const client = rosterClient();
     seed(client, A, ["7"]);
     const onRender = vi.fn();
     renderWithProviders(
@@ -134,7 +139,7 @@ describe("FanOnlineDot", () => {
 
   it("lights from a kept list only for what is left of its 5 minutes", async () => {
     vi.useFakeTimers();
-    const client = makeTestQueryClient();
+    const client = rosterClient();
     client.setQueryData(onlineSubscribersKey(A), { ids: new Set(["7"]), fans: [], hasMore: false, writtenAt: Date.now() - 290_000 });
     client.setQueryData(onlineSubscribersKey(B), { ids: new Set(["7"]), fans: [], hasMore: false, writtenAt: Date.now() - 301_000 });
     renderWithProviders(
@@ -150,8 +155,46 @@ describe("FanOnlineDot", () => {
     expect(screen.getByTestId("kept").firstElementChild).toHaveAccessibleName("Offline");
   });
 
+  it("50 dots share one cache listener and one expiry timer; a refresh re-renders only the Fan that changed", async () => {
+    vi.useFakeTimers();
+    const client = rosterClient();
+    const fans = Array.from({ length: 50 }, (_, i) => String(i + 1));
+    const writtenAt = Date.now();
+    seed(client, A, fans, writtenAt);
+    const spy = vi.spyOn(globalThis, "setTimeout");
+    const rendered: string[] = [];
+    renderWithProviders(
+      <>{fans.map((f) => (
+        <span key={f} data-testid={`fan-${f}`}>
+          <Profiler id={f} onRender={(id) => rendered.push(id)}><FanOnlineDot accountId={A} fanId={f} /></Profiler>
+        </span>
+      ))}</>,
+      client,
+    );
+    const expiryTimers = () => spy.mock.calls.filter(([, ms]) => (ms ?? 0) > 1000).length;
+    expect(screen.getAllByRole("img", { name: "Online" })).toHaveLength(50);
+    expect(client.getQueryCache().find({ queryKey: onlineSubscribersKey(A), exact: true })!.getObserversCount()).toBe(0);
+    expect(expiryTimers()).toBe(1);
+
+    rendered.length = 0;
+    act(() => { seed(client, A, fans.slice(1), writtenAt); });
+    expect(screen.getByTestId("fan-1").firstElementChild).toHaveAccessibleName("Offline");
+    expect(rendered).toEqual(["1"]);
+    expect(screen.getAllByRole("img", { name: "Online" })).toHaveLength(49);
+    expect(expiryTimers()).toBe(1);
+
+    rendered.length = 0;
+    await act(() => vi.advanceTimersByTimeAsync(ONLINE_DOT_FRESH_MS - 1));
+    expect(screen.getAllByRole("img", { name: "Online" })).toHaveLength(49);
+    expect(rendered).toEqual([]);
+    await act(() => vi.advanceTimersByTimeAsync(2));
+    expect(screen.getAllByRole("img", { name: "Offline" })).toHaveLength(50);
+    expect(rendered.sort()).toEqual(fans.slice(1).sort());
+    spy.mockRestore();
+  });
+
   it("turns green when a refresh puts the Fan on the list", async () => {
-    const client = makeTestQueryClient();
+    const client = rosterClient();
     renderWithProviders(<FanOnlineDot accountId={A} fanId={7} />, client);
     expect(screen.getByRole("img", { name: "Offline" })).toBeInTheDocument();
     act(() => { seed(client, A, ["7"]); });

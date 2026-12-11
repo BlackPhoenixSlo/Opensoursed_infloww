@@ -136,7 +136,8 @@ export function TemplatePicker({
     dispatch({ type: "close" });
     buttonRef.current?.focus();
   };
-  const openOpRef = useRef<string | null>(initialOpen && accountId ? startScriptsOpen(accountId) : null);
+  const [initialOpenOp] = useState(() => (initialOpen && accountId ? startScriptsOpen(accountId) : null));
+  const openOpRef = useRef<string | null>(initialOpenOp);
   const readRef = useRef<RidRead | null>(null);
   const pick = (t: PickedTemplate, clickedAt = nowMs()) => {
     onPick(t, clickedAt);

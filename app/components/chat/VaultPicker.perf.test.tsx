@@ -1,15 +1,37 @@
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { cleanup, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 
 import { RelayError, type RelayContext, type VaultMedia } from "@/lib/relay";
 import { perfLogSubscribe, type PerfEvent } from "@/lib/perfLog";
 import { renderWithProviders } from "@/test-utils";
 import { observerStub, relayGet, resetComposerHarness, routeRelay } from "./composerTestHarness";
 import { VaultPicker } from "./VaultPicker";
+import { TILE_HINT } from "./VaultPickerTile";
 
 vi.mock("@/lib/relay", async (orig) =>
   (await import("./composerTestHarness")).mockRelayModule(await orig()));
 vi.mock("@/contexts/UserContext", () => ({ useUser: () => ({ user: { username: "owner" } }), useOptionalUser: () => ({ user: { username: "owner" } }) }));
+const counts = vi.hoisted(() => ({ tiles: new Map<number, number>(), grid: 0 }));
+vi.mock("./vaultTilePreview", async (orig) => {
+  const mod = await orig<typeof import("./vaultTilePreview")>();
+  return {
+    ...mod,
+    tilePreview: (...args: Parameters<typeof mod.tilePreview>) => {
+      counts.tiles.set(args[1].id, (counts.tiles.get(args[1].id) ?? 0) + 1);
+      return mod.tilePreview(...args);
+    },
+  };
+});
+vi.mock("./vaultPickerSelection", async (orig) => {
+  const mod = await orig<typeof import("./vaultPickerSelection")>();
+  return {
+    ...mod,
+    useGridSelection: (...args: Parameters<typeof mod.useGridSelection>) => {
+      counts.grid++;
+      return mod.useGridSelection(...args);
+    },
+  };
+});
 vi.mock("@/contexts/ChatterContext", () => ({ useChatter: () => ({ chatter: null }), useOptionalChatter: () => ({ chatter: null }) }));
 
 const MEDIA: VaultMedia[] = [{ id: 7001, type: "photo", isReady: true, canView: true }];
@@ -113,5 +135,54 @@ describe("VaultPicker vault.open rid", () => {
     );
     await waitFor(() => expect(seen.find((e) => e.kind === "vault.open")).toBeDefined());
     expect(seen.find((e) => e.kind === "vault.open" && e.phase === "requested")?.ts).toBe(openedAt);
+  });
+});
+
+describe("VaultPicker render cost", () => {
+  const VIDEOS: VaultMedia[] = Array.from({ length: 30 }, (_, i) => ({
+    id: 8000 + i, type: "video", isReady: true, canView: true, duration: 30,
+    files: { thumb: { url: `https://cdn.example/${8000 + i}-thumb.jpg` } },
+    videoSources: { "240": `https://cdn.example/${8000 + i}-240.mp4` },
+  }));
+  const tiles = () => screen.getAllByTitle(TILE_HINT);
+  const othersRenders = () => VIDEOS.slice(1).reduce((n, m) => n + (counts.tiles.get(m.id) ?? 0), 0);
+
+  async function renderVideos() {
+    mediaRoute = () => ({ list: VIDEOS, hasMore: false });
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(new Response(null))));
+    renderWithProviders(
+      <VaultPicker open onClose={() => {}} accountId="acct-1" fanId={null} initialSelectedIds={[]} onConfirm={() => {}} />,
+    );
+    await waitFor(() => expect(tiles()).toHaveLength(30));
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+    counts.tiles.clear();
+    counts.grid = 0;
+  }
+
+  afterEach(() => { vi.useRealTimers(); });
+
+  it("hovering a video tile for 2 s re-renders neither the grid nor the other 29 tiles", async () => {
+    await renderVideos();
+    vi.useFakeTimers();
+    fireEvent.pointerEnter(tiles()[0].parentElement!, { pointerType: "mouse" });
+    act(() => { vi.advanceTimersByTime(400); });
+    for (let i = 0; i < 20; i++) act(() => { vi.advanceTimersByTime(100); });
+    const hovered = counts.tiles.get(VIDEOS[0].id) ?? 0;
+    const others = othersRenders();
+    const grid = counts.grid;
+    console.info(`[vault-hover-perf] grid=${grid} hovered=${hovered} others=${others}`);
+    expect(hovered).toBeGreaterThanOrEqual(20);
+    expect(others).toBe(0);
+    expect(grid).toBe(0);
+  });
+
+  it("selecting a tile re-renders only that tile", async () => {
+    await renderVideos();
+    fireEvent.click(tiles()[0]);
+    await waitFor(() => expect(screen.getByText("1 item selected")).toBeTruthy());
+    const others = othersRenders();
+    console.info(`[vault-select-perf] grid=${counts.grid} selected=${counts.tiles.get(VIDEOS[0].id) ?? 0} others=${others}`);
+    expect(counts.tiles.get(VIDEOS[0].id)).toBeGreaterThan(0);
+    expect(others).toBe(0);
   });
 });

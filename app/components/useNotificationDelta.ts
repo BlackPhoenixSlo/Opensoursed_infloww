@@ -19,7 +19,7 @@ import { listenPushNotices, primePush, pushSupported, syncPush } from "@/lib/web
 import { playAlertOnce } from "@/lib/alertSounds";
 import { arbitrateMsgNotif } from "@/components/chat/msgNotif";
 import type { NotificationItem, NotificationUser } from "@/lib/moneyRailStorage";
-import { MONEY_ROWS_CAP, isMoney, moneyListKey } from "@/lib/notifText";
+import { MONEY_ROWS_CAP, isMoney, moneyListKey, noteMoneyArrival } from "@/lib/notifText";
 import {
   markNotifHistoryResponded,
   patchNotifHistoryUser,
@@ -52,8 +52,11 @@ function playSaleSound(s: NotifSettings, n: Arrival): void {
 // Seed the SSE row into the rail's cached list (same id as OF's feed row); the history mirror alone loses a sale to DM churn.
 function seedMoneyList(qc: QueryClient, n: Arrival): void {
   const key = moneyListKey(n.accountId, n.typeKey);
-  const prev = key && qc.getQueryData<NotificationItem[]>(key);
-  if (!key || !prev || prev.some((r) => String(r.id) === n.id)) return;
+  if (!key) return;
+  const prev = qc.getQueryData<NotificationItem[]>(key);
+  if (prev?.some((r) => String(r.id) === n.id)) return;
+  noteMoneyArrival(n.accountId, n.id);
+  if (!prev) return;
   const row: NotificationItem = {
     id: n.id,
     type: n.rawType,

@@ -42,6 +42,7 @@ import { useChatter } from "@/contexts/ChatterContext";
 import BootSkeleton from "@/components/shell/BootSkeleton";
 import { EmptyState } from "@/components/ui/EmptyState";
 import type { AuthBanner } from "@/contexts/userSessionReducer";
+import { useRootAttr } from "@/hooks/useRootAttr";
 import { prefetchScreenBundle } from "@/lib/relay";
 import { bootScreen, cookieValue } from "@/lib/screenEntry";
 
@@ -58,6 +59,29 @@ const BANNER_TEXT: Record<AuthBanner, string> = {
   blocked: "Proxy blocked (403)",
   slow: "Relay not answering",
 };
+
+function AuthBlockedBanner({ banner, probing, onRetry }: { banner: AuthBanner; probing: boolean; onRetry: () => void }) {
+  useRootAttr("data-root-site");
+  return (
+    <div
+      role="status"
+      data-auth-blocked={banner}
+      data-look="site"
+      className="sticky top-0 z-10 flex flex-wrap items-center justify-center gap-x-2 gap-y-1 border-b border-accent/40 bg-[#2a1a12] px-4 py-2 text-center text-sm text-white/90"
+    >
+      <span>{BANNER_TEXT[banner]}</span>
+      <span aria-hidden="true">—</span>
+      <button
+        type="button"
+        onClick={onRetry}
+        disabled={probing}
+        className="font-medium text-accent hover:underline hover:underline-offset-4 focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-default disabled:opacity-50 disabled:no-underline"
+      >
+        Retry
+      </button>
+    </div>
+  );
+}
 
 export default function AuthGate({ children, signedIn = false }: { children: React.ReactNode; signedIn?: boolean }) {
   const { user, boot, banner, formUp, retry } = useUser();
@@ -89,25 +113,7 @@ export default function AuthGate({ children, signedIn = false }: { children: Rea
     case "login":
       return (
         <>
-          {banner && (
-            <div
-              role="status"
-              data-auth-blocked={banner}
-              data-look="site"
-              className="sticky top-0 z-10 flex flex-wrap items-center justify-center gap-x-2 gap-y-1 border-b border-accent/40 bg-[#2a1a12] px-4 py-2 text-center text-sm text-white/90"
-            >
-              <span>{BANNER_TEXT[banner]}</span>
-              <span aria-hidden="true">—</span>
-              <button
-                type="button"
-                onClick={retry}
-                disabled={boot === "probing"}
-                className="font-medium text-accent hover:underline hover:underline-offset-4 focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-default disabled:opacity-50 disabled:no-underline"
-              >
-                Retry
-              </button>
-            </div>
-          )}
+          {banner && <AuthBlockedBanner banner={banner} probing={boot === "probing"} onRetry={retry} />}
           <Landing next={signInReturn(pathname)} />
         </>
       );

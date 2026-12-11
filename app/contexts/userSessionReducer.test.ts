@@ -24,7 +24,8 @@ function run(actions: UserSessionAction[], from: UserSessionState = initialUserS
 const bootedWith = (snapshot: AuthedUserDTO | null) => run([{ type: "bootStart", snapshot }]).state;
 const signedIn = run([{ type: "bootStart", snapshot: null }, { type: "bootOk", user: ALICE }]).state;
 const revalidating = run([{ type: "revalidateStart", hidden: false }], signedIn).state;
-const unreachable = run([{ type: "bootStart", snapshot: ALICE }, { type: "bootNetErr" }]).state;
+const unreachable = run([{ type: "bootStart", snapshot: null }, { type: "bootNetErr" }]).state;
+const held = run([{ type: "bootStart", snapshot: ALICE }, { type: "bootNetErr" }]).state;
 const settled: UserSessionState = { ...initialUserSession, boot: "settled" };
 const NO_CHATTER = { present: false, loading: false };
 const CHATTER = { present: true, loading: false };
@@ -32,7 +33,7 @@ const CHATTER = { present: true, loading: false };
 describe("the three rules", () => {
   it.each<[string, UserSessionState, UserSessionAction, GateScreen]>([
     ["net error during revalidate keeps the user signed in", revalidating, { type: "revalidateNetErr" }, "signed-in"],
-    ["net error during boot (snapshot painted) shows the retry state", bootedWith(ALICE), { type: "bootNetErr" }, "retry"],
+    ["net error during boot (snapshot painted) keeps the painted user signed in", bootedWith(ALICE), { type: "bootNetErr" }, "signed-in"],
     ["net error during boot (no snapshot) shows the retry state", bootedWith(null), { type: "bootNetErr" }, "retry"],
     ["401 during boot signs out", bootedWith(ALICE), { type: "bootAuthErr" }, "login"],
     ["401 during revalidate signs out", revalidating, { type: "revalidateAuthErr" }, "login"],
@@ -128,13 +129,29 @@ describe("the boot probe settles the boot and decides", () => {
     expect(step.effects).toEqual(effects);
   });
 
-  it.each<[string, AuthedUserDTO | null]>([
-    ["over a snapshot", ALICE],
-    ["with no snapshot", null],
-  ])("bootNetErr %s: nobody shown, unreachable, snapshot and painted kept, only unused inlines drop", (_name, snapshot) => {
-    const step = decideUserSession(bootedWith(snapshot), { type: "bootNetErr" });
-    expect(step.state).toEqual({ ...initialUserSession, boot: "unreachable", painted: snapshot });
-    expect(step.effects).toEqual(snapshot ? [DROP] : []);
+  it("bootNetErr with no snapshot: nobody shown, unreachable", () => {
+    const step = decideUserSession(bootedWith(null), { type: "bootNetErr" });
+    expect(step.state).toEqual({ ...initialUserSession, boot: "unreachable" });
+    expect(step.effects).toEqual([]);
+  });
+
+  it("bootNetErr over a snapshot: the painted user stays shown, the boot re-probes in the background with backoff", () => {
+    const step = decideUserSession(bootedWith(ALICE), { type: "bootNetErr" });
+    expect(step.state).toEqual({ ...initialUserSession, user: ALICE, boot: "unreachable", painted: ALICE, retries: 1 });
+    expect(step.effects).toEqual([{ type: "retryBoot", ms: 2_000 }]);
+    const RETRY: UserSessionAction = { type: "bootStart", snapshot: null };
+    const { state, effects } = run([RETRY, { type: "bootNetErr" }, RETRY, { type: "bootNetErr" }], step.state);
+    expect(state).toMatchObject({ user: ALICE, retries: 3 });
+    expect(effects.filter((e) => e.type === "retryBoot")).toEqual([{ type: "retryBoot", ms: 4_000 }, { type: "retryBoot", ms: 8_000 }]);
+  });
+
+  it.each<[string, UserSessionAction, GateScreen]>([
+    ["the relay answers 401: signed out", { type: "bootAuthErr" }, "login"],
+    ["the relay answers the painted user: signed in, backoff reset", { type: "bootOk", user: ALICE }, "signed-in"],
+  ])("held over a restart, then %s", (_name, answer, want) => {
+    const { state } = run([{ type: "bootStart", snapshot: null }, answer], held);
+    expect(gateScreen(state, NO_CHATTER)).toBe(want);
+    expect(state.retries).toBe(0);
   });
 });
 
@@ -172,8 +189,8 @@ describe("revalidateStart (focus / visible)", () => {
       { type: "revalidateStart", hidden: false },
       { type: "bootNetErr" },
     ]);
-    expect(effects).toEqual([...BOOT_PROBE, DROP]);
-    expect(gateScreen(state, NO_CHATTER)).toBe("retry");
+    expect(effects).toEqual([...BOOT_PROBE, { type: "retryBoot", ms: 2_000 }]);
+    expect(gateScreen(state, NO_CHATTER)).toBe("signed-in");
   });
 
   it("a focus while unreachable keeps a signed-in chatter's shell up", () => {
@@ -194,13 +211,13 @@ describe("from the retry state, Retry (bootStart, no snapshot) is the boot again
   });
 
   it("an answer of another user than the first paint still wipes", () => {
-    const { state, effects } = run([RETRY, { type: "bootOk", user: BOB }], unreachable);
+    const { state, effects } = run([RETRY, { type: "bootOk", user: BOB }], held);
     expect(state).toEqual({ ...settled, user: BOB });
     expect(effects.slice(-2)).toEqual([{ type: "wipeCaches" }, { type: "snapshot", user: BOB }]);
   });
 
   it("an answer of the painted user: signed in, no wipe", () => {
-    const { state, effects } = run([RETRY, { type: "bootOk", user: ALICE }], unreachable);
+    const { state, effects } = run([RETRY, { type: "bootOk", user: ALICE }], held);
     expect(state).toEqual({ ...settled, user: ALICE });
     expect(effects.slice(BOOT_PROBE.length)).toEqual([{ type: "snapshot", user: ALICE }]);
   });

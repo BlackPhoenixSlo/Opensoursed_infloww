@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import json
 import logging
 import os
@@ -179,11 +180,11 @@ _inflight_tasks: set = set()
 # A restart is safe at any moment. On SIGTERM the
 # relay's SIGTERM handler calls `stop_claiming()` (no new run or send from
 # then on) and its shutdown hook calls `drain()` first: every run that has
-# claimed a send is waited for, up to `DRAIN_S` (`PREDRAINED_DRAIN_S` once a
+# claimed a send (or holds an open send_ops claim) is waited for, up to `DRAIN_S` (`PREDRAINED_DRAIN_S` once a
 # relay_drain pre-drain reached idle), until the send is settled. A pass calls
 # `begin_send()` right before its claim and `end_send()` once the send is
 # recorded and the next planned (the follow-up after it is not waited for); once draining `begin_send`
-# answers False and the pass leaves its planned send as it is, to fire after
+# answers False, a new automated send_ops claim refuses 'draining', and the pass leaves its planned send as it is, to fire after
 # the restart. A run the bound cuts off, or a SIGKILL, is the crash case the
 # automation's next pass heals. DRAIN_S sits
 # inside the compose `stop_grace_period`, with uvicorn's graceful timeout
@@ -196,6 +197,8 @@ _final = False
 _drain_t0: float | None = None
 _predrain_idle = False
 _sends_open: dict = {}
+_admitted_task: contextvars.ContextVar = contextvars.ContextVar("ax_admitted_task", default=None)
+CLAIM_POLL_S = 0.05
 
 
 def begin_send() -> bool:
@@ -205,7 +208,13 @@ def begin_send() -> bool:
     if task is not None and task not in _sends_open:
         _sends_open[task] = asyncio.get_running_loop().create_future()
         task.add_done_callback(end_send)
+    _admitted_task.set(task)
     return True
+
+
+def send_admitted() -> bool:
+    fut = _sends_open.get(_admitted_task.get())
+    return fut is not None and not fut.done()
 
 
 def stop_claiming(*, final: bool = True) -> None:
@@ -243,7 +252,17 @@ def _open_sends() -> set:
 
 
 def sends_open() -> int:
-    return len(_open_sends())
+    return len(_open_sends()) + send_ops.claims_open()
+
+
+async def _settle(pending: set, timeout_s: float) -> int:
+    t_end = time.monotonic() + timeout_s
+    left: set = set()
+    if pending:
+        _done, left = await asyncio.wait(pending, timeout=timeout_s)
+    while send_ops.claims_open() and (rest := t_end - time.monotonic()) > 0:
+        await asyncio.sleep(min(CLAIM_POLL_S, rest))
+    return len(left) + send_ops.claims_open()
 
 
 def drain_elapsed() -> float:
@@ -252,10 +271,7 @@ def drain_elapsed() -> float:
 
 async def wait_idle(timeout_s: float) -> bool:
     global _predrain_idle
-    pending = _open_sends() | {t for t in _inflight_tasks if not t.done()}
-    left: set = set()
-    if pending:
-        _done, left = await asyncio.wait(pending, timeout=timeout_s)
+    left = await _settle(_open_sends() | {t for t in _inflight_tasks if not t.done()}, timeout_s)
     _predrain_idle = not left and _drain_t0 is not None
     return not left
 
@@ -268,11 +284,11 @@ async def drain(timeout_s: float | None = None) -> dict:
     if _predrain_idle:
         base = min(base, PREDRAINED_DRAIN_S)
     cap = max(base - drain_elapsed(), min(DRAIN_FLOOR_S, base))
-    left: set = set()
-    if pending:
-        log.info("relay_drain waiting for %d send(s) claimed and not yet settled", len(pending))
-        _done, left = await asyncio.wait(pending, timeout=cap)
-    out = {"waited": len(pending), "left": len(left), "s": round(time.monotonic() - t0, 2)}
+    claims = send_ops.claims_open()
+    if pending or claims:
+        log.info("relay_drain waiting for %d send(s) and %d ledger claim(s) not yet settled", len(pending), claims)
+    left = await _settle(pending, cap)
+    out = {"waited": len(pending), "claims": claims, "left": left, "s": round(time.monotonic() - t0, 2)}
     (log.warning if left else log.info)("relay_drain done %s", out)
     return out
 

@@ -22,14 +22,12 @@ import { inNativeShell, install as installNativeShell, leaveTarget, navigateToSe
 import { leaveServer, listenNotificationClicks } from "@/lib/webPush";
 import { createIdbPersister, LEGACY_LOCALSTORAGE_KEY, persistQueryClientLazily } from "@/lib/rqPersister";
 import { onScreenRefreshed } from "@/lib/screenBundle";
-import { snapshotOptions, trimRestored } from "@/lib/persistPolicy";
+import { snapshotOptions } from "@/lib/persistPolicy";
 import { STALE_CELL_GEN_EVENT, chatListRetry, queryRetry } from "@/lib/relay";
 
 // Bump when the persisted cache shape changes, else old snapshots render as garbage.
-const CACHE_BUSTER = "v3.4";
-// snapshot cap: 30d so a two-week vacation does not drop everything; persistPolicy's per-query window sets freshness
-const PERSIST_MAX_AGE = 30 * 24 * 60 * 60 * 1000;
-const PERSIST_THROTTLE_MS = 4_000;
+const CACHE_BUSTER = "v3.5";
+const PERSIST_MAX_AGE = 24 * 60 * 60 * 1000;
 
 function DropWatcherScope() {
   const watchers = useWatcherAccounts();
@@ -46,7 +44,7 @@ export default function Providers({ children }: { children: React.ReactNode }) {
         queries: {
           // chatters re-open tabs across days; per-query overrides where freshness matters
           staleTime: 3 * 24 * 60 * 60 * 1000,
-          gcTime:    7 * 24 * 60 * 60 * 1000,
+          gcTime:    15 * 60 * 1000,
           refetchOnWindowFocus: false,
           retry: queryRetry,
         },
@@ -97,10 +95,7 @@ export default function Providers({ children }: { children: React.ReactNode }) {
     for (const q of queryCache.getAll()) {
       lastUsed.set(q.queryHash, q.state.dataUpdatedAt || Date.now());
     }
-    // the restore's thread trim is not a use: it must not reorder the MRU ranking that picks persisted threads
-    let trimming = false;
     const unsubLastUsed = queryCache.subscribe((event) => {
-      if (trimming) return;
       // observerAdded = read from cache (dataUpdatedAt does not bump on reads), updated = fetch/set
       if (event.type === "observerAdded" || event.type === "updated") {
         lastUsed.set(event.query.queryHash, Date.now());
@@ -118,23 +113,10 @@ export default function Providers({ children }: { children: React.ReactNode }) {
       persister: createIdbPersister(),
       maxAge: PERSIST_MAX_AGE,
       buster: CACHE_BUSTER,
-      throttleMs: PERSIST_THROTTLE_MS,
-      dehydrateOptions: () => snapshotOptions(queryCache, usedAt),
+      dehydrateOptions: () => snapshotOptions(usedAt),
     });
     const restored = () => setIsRestoring(false);
-    const trimRestoredCache = () => {
-      trimming = true;
-      try {
-        trimRestored(queryClient);
-      } finally {
-        trimming = false;
-      }
-    };
-    // threads persisted before trimming existed come back whole (one scroll-up reopened ~5,000 rows): trim before observers are told
-    restorePromise.then(() => {
-      try { trimRestoredCache(); } catch { }
-      restored();
-    }, restored);
+    restorePromise.then(restored, restored);
     return () => {
       unsubLastUsed();
       unsubscribe();

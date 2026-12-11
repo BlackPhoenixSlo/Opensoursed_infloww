@@ -6,8 +6,10 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import type { OFMessage } from "@/lib/relay";
 import {
   afterRender, AUTO_PIN_BACKSTOP_MS, distanceFromBottom, mayLoadOlder, nothingToPin, onScrollDecision,
-  PIN_POLL_MS, rowsPrepended, SENTINEL_MARGIN_PX, touchReleases, type Point, type Scroll,
+  rowsPrepended, SENTINEL_MARGIN_PX, touchReleases, type Point, type Scroll,
 } from "./threadPin";
+
+const MEDIA_SETTLED = ["load", "loadedmetadata", "error"] as const;
 
 export function useThreadPin({
   messages, hasOlder, loadingOlder, olderFailed = false, headSettled = false, onLoadOlder,
@@ -62,7 +64,10 @@ export function useThreadPin({
     });
     lastLenRef.current = messages.length;
     if (d.kind === "initial") {
-      const pinBottom = () => { c.scrollTop = c.scrollHeight; };
+      const pinBottom = () => {
+        programmaticScrollRef.current = true;
+        c.scrollTop = c.scrollHeight;
+      };
       pinBottom();
       requestAnimationFrame(pinBottom);
       return;
@@ -85,45 +90,54 @@ export function useThreadPin({
     return () => clearTimeout(t);
   }, [hasMessages, releasePin]);
 
+  const repinRafRef = useRef<number | null>(null);
+  const repin = useCallback(() => {
+    if (!firstLoadPendingRef.current || repinRafRef.current != null) return;
+    repinRafRef.current = requestAnimationFrame(() => {
+      repinRafRef.current = null;
+      const c = containerRef.current;
+      if (c && firstLoadPendingRef.current) {
+        programmaticScrollRef.current = true;
+        c.scrollTop = c.scrollHeight;
+      }
+    });
+  }, []);
+
+  const releaseIfNothingToPin = useCallback(() => {
+    const c = containerRef.current;
+    const head = headRef.current;
+    if (!c || !firstLoadPendingRef.current || head.hasOlder || !head.headSettled) return;
+    const media = c.querySelectorAll<HTMLImageElement | HTMLVideoElement>("img, video");
+    if (nothingToPin({
+      ...head, scrollHeight: c.scrollHeight, clientHeight: c.clientHeight,
+      mediaPending: Array.from(media).some((m) => (m instanceof HTMLImageElement ? !m.complete : m.readyState < 1)),
+    })) releasePin();
+  }, [releasePin]);
+
+  useEffect(() => {
+    if (hasMessages) releaseIfNothingToPin();
+  }, [hasMessages, hasOlder, headSettled, messages, releaseIfNothingToPin]);
+
+  useEffect(() => {
+    const c = containerRef.current;
+    if (!c || !hasMessages || !autoPinActive) return;
+    const mo = new MutationObserver(repin);
+    mo.observe(c, { childList: true, subtree: true });
+    return () => mo.disconnect();
+  }, [hasMessages, autoPinActive, repin]);
+
   useEffect(() => {
     if (!hasMessages) return;
     const c = containerRef.current;
     if (!c) return;
-    let rafId: number | null = null;
-    const repin = () => {
-      if (!firstLoadPendingRef.current) return;
-      if (rafId != null) return;
-      rafId = requestAnimationFrame(() => {
-        rafId = null;
-        if (firstLoadPendingRef.current) {
-          programmaticScrollRef.current = true;
-          c.scrollTop = c.scrollHeight;
-        }
-      });
-    };
-    const onMediaLoad = (e: Event) => {
+    const onMediaSettled = (e: Event) => {
       const t = e.target as HTMLElement | null;
-      if (!t) return;
-      if (t.tagName === "IMG" || t.tagName === "VIDEO") repin();
+      if (t?.tagName !== "IMG" && t?.tagName !== "VIDEO") return;
+      repin();
+      releaseIfNothingToPin();
     };
-    // img/video `load` does not bubble: capture phase. A ResizeObserver misses it (borderBox constant, only scrollHeight grows).
-    c.addEventListener("load", onMediaLoad, true);
-    const pollId = window.setInterval(() => {
-      if (!firstLoadPendingRef.current) {
-        window.clearInterval(pollId);
-        return;
-      }
-      const media = c.querySelectorAll<HTMLImageElement | HTMLVideoElement>("img, video");
-      if (nothingToPin({
-        ...headRef.current, scrollHeight: c.scrollHeight, clientHeight: c.clientHeight,
-        mediaPending: Array.from(media).some((m) => (m instanceof HTMLImageElement ? !m.complete : m.readyState < 1)),
-      })) {
-        releasePin();
-        return;
-      }
-      programmaticScrollRef.current = true;
-      c.scrollTop = c.scrollHeight;
-    }, PIN_POLL_MS);
+    // Media events do not bubble: capture phase. A ResizeObserver misses them (borderBox constant, only scrollHeight grows).
+    for (const ev of MEDIA_SETTLED) c.addEventListener(ev, onMediaSettled, true);
     const release = (e: Event) => {
       if (!e.isTrusted) return;
       releasePin();
@@ -154,16 +168,16 @@ export function useThreadPin({
     };
     c.addEventListener("scroll", onScroll, { passive: true });
     return () => {
-      window.clearInterval(pollId);
-      if (rafId != null) cancelAnimationFrame(rafId);
-      c.removeEventListener("load", onMediaLoad, true);
+      if (repinRafRef.current != null) cancelAnimationFrame(repinRafRef.current);
+      repinRafRef.current = null;
+      for (const ev of MEDIA_SETTLED) c.removeEventListener(ev, onMediaSettled, true);
       c.removeEventListener("wheel", release);
       c.removeEventListener("touchstart", onTouchStart);
       c.removeEventListener("touchmove", onTouchMove);
       c.removeEventListener("keydown", release);
       c.removeEventListener("scroll", onScroll);
     };
-  }, [hasMessages, releasePin]);
+  }, [hasMessages, releasePin, repin, releaseIfNothingToPin]);
 
   const fillsRef = useRef(0);
   useEffect(() => {

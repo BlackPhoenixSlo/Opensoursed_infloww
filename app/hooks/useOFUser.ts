@@ -183,6 +183,11 @@ function nameMapStore(qc: QueryClient): NameMapStore {
       e.type === "added" || e.type === "removed" ||
       (e.type === "updated" && (e.action.type === "success" || e.action.type === "setState"));
     if (!relevant) return;
+    if (listeners.size === 0) {
+      snapshot = null;
+      changed.clear();
+      return;
+    }
     if (snapshot) changed.set(nameMapKey(e.query.queryKey), e.query);
     if (notifyQueued) return;
     notifyQueued = true;
@@ -205,14 +210,17 @@ function nameMapStore(qc: QueryClient): NameMapStore {
           if (isNameKey(q.queryKey) && data) snapshot.set(nameMapKey(q.queryKey), data);
         }
       } else if (changed.size) {
-        const next = new Map(snapshot);
+        let next: Map<string, OFUserName> | null = null;
         for (const [key, q] of changed) {
-          const data = q.state.data as OFUserName | null | undefined;
-          if (data && cache.get(q.queryHash) === q) next.set(key, data);
+          const raw = q.state.data as OFUserName | null | undefined;
+          const data = raw && cache.get(q.queryHash) === q ? raw : undefined;
+          if (snapshot.get(key) === data) continue;
+          next ??= new Map(snapshot);
+          if (data) next.set(key, data);
           else next.delete(key);
         }
         changed.clear();
-        snapshot = next;
+        if (next) snapshot = next;
       }
       return snapshot;
     },

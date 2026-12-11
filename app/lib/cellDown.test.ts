@@ -2,7 +2,7 @@ import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { resetCellFlagForTests } from "@/lib/cellFlag";
-import { askCells, cellIsDown, eachCell, eachCellSettled, forgetCellMap, loadCellMap, onCellsUp, retryDownCells, useCellsUpdating, useDownCells } from "./cellMap";
+import { askCells, cellIsDown, eachCell, eachCellSettled, forgetCellMap, loadCellMap, noteAccountRead, noteCellLive, onCellsUp, retryDownCells, useCellsUpdating, useDownCells } from "./cellMap";
 import type { CellMap } from "./cellInbox";
 import { acrossCells } from "./cellStats";
 import { dispatchDeployNotice, useUpdatingBanner } from "./deployNotice";
@@ -40,6 +40,9 @@ describe("cellIsDown", () => {
   it.each([
     ["edge 502", gone(), true],
     ["edge 504", new RelayError(504, null), true],
+    ["edge 502, empty text body", new RelayError(502, ""), true],
+    ["live Relay's structured 503 (grant_age_exceeded)", new RelayError(503, { detail: { error: "grant_age_exceeded" } }), false],
+    ["live Relay's structured 502 (proxy_unreachable)", new RelayError(502, { detail: { upstream_status: "proxy_unreachable" } }), false],
     ["OF upstream 502 through a live Relay", new RelayError(502, { detail: { upstream_status: 500 } }), false],
     ["403 refusal", new RelayError(403, null), false],
     ["TypeError in app code", new TypeError("Cannot read properties of undefined"), false],
@@ -121,35 +124,64 @@ describe("down Cell rule in the fan-out helper", () => {
     expect(hook.result.current).toEqual([]);
   });
 
-  it("a probe that times out: gaps grow from 2 s to a 60 s cap, one in flight", async () => {
+  it("a probe outlasts the edge's 2.5 s retry (4 s timeout); gaps grow from 2 s to a 10 s cap, one in flight", async () => {
     vi.useFakeTimers();
-    vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
       const c = new AbortController();
       setTimeout(() => c.abort(new DOMException("signal timed out", "TimeoutError")), ms);
       return c.signal;
     });
     let open = 0;
     let most = 0;
+    const at: number[] = [];
     const livez = vi.fn((_url: string, init?: RequestInit) => new Promise<Response>((_, reject) => {
+      at.push(Date.now());
       most = Math.max(most, ++open);
       init?.signal?.addEventListener("abort", () => { open--; reject(init.signal!.reason); });
     }));
     vi.stubGlobal("fetch", livez);
+    const t0 = Date.now();
     cells(new Set(["s03"]));
     await act(() => acrossCells("/x", merge, { exclude: true }));
-    await act(() => vi.advanceTimersByTimeAsync(2_000));
-    expect(livez).toHaveBeenCalledTimes(1);
-    await act(() => vi.advanceTimersByTimeAsync(3_999));
-    expect(livez).toHaveBeenCalledTimes(1);
-    await act(() => vi.advanceTimersByTimeAsync(1));
-    expect(livez).toHaveBeenCalledTimes(2);
-    await act(() => vi.advanceTimersByTimeAsync(116_000));
-    expect(livez).toHaveBeenCalledTimes(6);
-    await act(() => vi.advanceTimersByTimeAsync(59_999));
-    expect(livez).toHaveBeenCalledTimes(6);
-    await act(() => vi.advanceTimersByTimeAsync(1));
-    expect(livez).toHaveBeenCalledTimes(7);
+    await act(() => vi.advanceTimersByTimeAsync(45_000));
+    expect(timeout).toHaveBeenCalledWith(4_000);
+    const gaps = at.map((t, i) => Math.round((t - (i ? at[i - 1] : t0)) / 100) * 100);
+    expect(gaps).toEqual([2_000, 4_000, 8_000, 10_000, 10_000, 10_000]);
     expect(most).toBe(1);
+  });
+
+  it("a single-Creator read's edge 502 marks its Cell down and probes it; the next answer clears it and names the Cell", async () => {
+    vi.useFakeTimers();
+    const livez = vi.fn(async (_url: string) => Response.json({ cell: "s03", ready: false }));
+    vi.stubGlobal("fetch", livez);
+    cells(new Set());
+    await loadCellMap();
+    const up = vi.fn();
+    const off = onCellsUp(up);
+    const hook = renderHook(() => useDownCells());
+    act(() => noteAccountRead("30", new RelayError(503, { detail: { error: "grant_age_exceeded" } })));
+    expect(hook.result.current).toEqual([]);
+    act(() => noteAccountRead("30", gone()));
+    expect(hook.result.current.map((d) => d.cell)).toEqual(["s03"]);
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+    expect(livez.mock.calls.map(([u]) => u)).toEqual(["/livez?cell=s03"]);
+    act(() => noteAccountRead("30"));
+    expect(hook.result.current).toEqual([]);
+    expect(up).toHaveBeenCalledWith("s03");
+    off();
+  });
+
+  it("a Cell's stream: a socket error marks it down, a reopen clears it; Control alone (no Creators) is never listed", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ ready: false })));
+    cells(new Set());
+    await loadCellMap();
+    const hook = renderHook(() => useDownCells());
+    act(() => noteCellLive("s01", false));
+    expect(hook.result.current).toEqual([]);
+    act(() => noteCellLive("s02", false));
+    expect(hook.result.current.map((d) => d.cell)).toEqual(["s02"]);
+    act(() => noteCellLive("s02", true));
+    expect(hook.result.current).toEqual([]);
   });
 
   it("a Cell's 401 (actor) after the paint deadline is not a down Cell", async () => {

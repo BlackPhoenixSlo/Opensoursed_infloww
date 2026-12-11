@@ -9,11 +9,13 @@ from sqlalchemy import event, update, text
 import _agency_fixtures as fx
 import agency_context as ac
 import employees
+import permission_cache
 import settings_api
 from db.engine import engine, get_session
 from db.models import Employee
 
 IDS = fx.seed_two_agencies()
+permission_cache.TTL_S = 0
 MEASURE = contextvars.ContextVar('agency_measure', default=None)
 REAL_CONTEXT = ac.agency_context
 CHECKED_OUT = set()

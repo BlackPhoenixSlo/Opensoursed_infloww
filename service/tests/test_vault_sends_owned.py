@@ -92,6 +92,26 @@ def case_owner_writes_own_account() -> None:
     assert _rows(ACC_A) == before + 5
 
 
+def case_a_noop_backfill_takes_no_write_lock() -> None:
+    from db.engine import engine
+    from sqlalchemy import event
+
+    c = _login("owner_a")
+    assert _backfill(c, ACC_A, 40).json()["inserted"] == 3
+    statements: list[str] = []
+
+    def record(_conn, _cursor, statement, *_a):
+        statements.append(statement.strip().upper())
+    event.listen(engine.sync_engine, "before_cursor_execute", record)
+    try:
+        body = _backfill(c, ACC_A, 40).json()
+    finally:
+        event.remove(engine.sync_engine, "before_cursor_execute", record)
+    assert (body["inserted"], body["updated"], body["skipped"]) == (0, 0, 3), body
+    writes = [q for q in statements if q.startswith(("BEGIN IMMEDIATE", "INSERT", "UPDATE", "DELETE"))]
+    assert writes == [], writes
+
+
 def case_anonymous_is_refused() -> None:
     c = TestClient(server.app)
     before = (_rows(ACC_A), _rows(ACC_B))

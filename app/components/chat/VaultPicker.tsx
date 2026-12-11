@@ -30,7 +30,8 @@ import { lazyModule, preloadQuietly, useLazyModule } from "@/lib/lazyModule";
 import { DURATION_RANGES, inDurationRange, type DurationRange } from "./vaultDurationFilter";
 import { buildPicked, pickedInit, pickedReducer } from "./vaultPickerPicked";
 import { VAULT_SHEET } from "./vaultPickerSheet";
-import { HOVER_DELAY_MS, useHoverPreview } from "@/hooks/useHoverPreview";
+import { HOVER_DELAY_MS, useHoverPreviewController } from "@/hooks/useHoverPreview";
+import { useStableHandler } from "@/hooks/useStableHandler";
 import { KEYBOARD_HINT, PhotoHoverPanel, useGridSelection, usePhotoHover } from "./vaultPickerSelection";
 import { STATS_SORTS, attachable, hiddenBySeenFilter, isStatsSort, seenFilterState, sortByStats } from "./vaultPickerStats";
 import { aiCaptionFor, useCaptionOverlay } from "./vaultAiCaption";
@@ -203,21 +204,28 @@ export function VaultPicker(props: VaultPickerProps) {
   const [blurMode] = useBlurMode();
   const blurCls = blurImageClass(blurMode);
   const [captionOn, setCaptionOn] = useCaptionOverlay("picker");
-  const hover = useHoverPreview(HOVER_DELAY_MS);
+  const hover = useHoverPreviewController(HOVER_DELAY_MS);
   const [previewMedia, setPreviewMedia] = useState<VaultMedia | null>(null);
   const photoHover = usePhotoHover();
-  const { shown: hoverPhoto, close: closePhoto } = photoHover;
+  const { shown: hoverPhoto, start: startPhoto, close: closePhoto } = photoHover;
+  const photoActions = useMemo(() => ({ start: startPhoto, close: closePhoto }), [startPhoto, closePhoto]);
   const [details, setDetails] = useState<{ media: VaultMedia; atHistory: boolean } | null>(null);
 
   const openOpIdRef = useRef<string | null>(null);
   const paintedRef = useRef(false);
-  const markFirstTilePainted = (el: HTMLButtonElement | null, firstTileId: number) => {
+  const firstTileElRef = useRef<HTMLButtonElement | null>(null);
+  const markFirstTilePainted = () => {
+    const el = firstTileElRef.current;
     if (!el || paintedRef.current) return;
     const id = openOpIdRef.current;
     if (!id) return;
     paintedRef.current = true;
-    perfPainted(id, "vault.open", { accountId, firstTileId });
+    perfPainted(id, "vault.open", { accountId, firstTileId: Number(el.dataset.tileId) });
   };
+  const firstTileRef = useStableHandler((el: HTMLButtonElement | null) => {
+    firstTileElRef.current = el;
+    markFirstTilePainted();
+  });
 
   const wasOpenRef = useRef(false);
   useEffect(() => {
@@ -231,6 +239,7 @@ export function VaultPicker(props: VaultPickerProps) {
       revalidate({ type: "open" });
       dispatch({ type: "hydrate", saved: loadFanState(accountId, fanId) });
       setFolderMru(loadFanMru(accountId, fanId));
+      markFirstTilePainted();
     }
     wasOpenRef.current = open;
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -350,15 +359,18 @@ export function VaultPicker(props: VaultPickerProps) {
     }
     return isStatsSort(sort) && statsMap ? sortByStats(out, statsMap, sort) : out;
   }, [vault.items, lengthRange, hiddenBySeen, sort, statsMap]);
-  const { stop: stopHover } = hover;
-  const hoveredId = hover.state.id;
   useEffect(() => {
-    if (!open || (hoveredId != null && !visibleItems.some((m) => m.id === hoveredId))) stopHover();
-  }, [open, hoveredId, visibleItems, stopHover]);
+    const hoveredId = hover.hoveredId();
+    if (!open || (hoveredId != null && !visibleItems.some((m) => m.id === hoveredId))) hover.stop();
+  }, [open, visibleItems, hover]);
   const grid = useGridSelection({
     items: visibleItems, toggle, addMany,
     attach: (focused) => (selectedIds.size > 0 ? confirm() : focused && confirmWith(focused)),
   });
+  const onTileClick = useStableHandler(grid.onTileClick);
+  const onAttach = useStableHandler(confirmWith);
+  const { tile: thumbTile, refreshed: thumbRefreshed } = thumbs;
+  const tileThumbs = useMemo(() => ({ tile: thumbTile, refreshed: thumbRefreshed }), [thumbTile, thumbRefreshed]);
 
   const quickChips = useMemo(
     () => folderChips(listsQ.data?.list ?? [], folderMru, accountCounts, MRU_CAP),
@@ -644,13 +656,13 @@ export function VaultPicker(props: VaultPickerProps) {
                 onWall={wall.set.has(m.id)}
                 wallCents={wall.priceById.get(m.id) ?? 0}
                 hover={hover}
-                photoHover={photoHover}
-                firstTileRef={tileIdx === 0 ? (el) => markFirstTilePainted(el, m.id) : undefined}
-                onTileClick={grid.onTileClick}
-                onAttach={confirmWith}
+                photoHover={photoActions}
+                firstTileRef={tileIdx === 0 ? firstTileRef : undefined}
+                onTileClick={onTileClick}
+                onAttach={onAttach}
                 onPreview={setPreviewMedia}
                 onDetails={setDetails}
-                thumbs={thumbs}
+                thumbs={tileThumbs}
               />
             ))}
           </div>

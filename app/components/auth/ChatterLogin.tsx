@@ -8,6 +8,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useChatter } from "@/contexts/ChatterContext";
 import { useUser } from "@/contexts/UserContext";
 import { useHidesDesktopDownload } from "@/hooks/useHidesDesktopDownload";
+import { useRootAttr } from "@/hooks/useRootAttr";
 import { useInNativeShell, useNativeShellConfirmed } from "@/lib/nativeShell";
 import { TwoFactorRequired, type TwoFactorChallenge } from "@/lib/twoFactor";
 import TwoFactorStep from "@/components/auth/TwoFactorStep";
@@ -33,6 +34,7 @@ export default function ChatterLogin() {
   const isRegister = !!token && !inShell;
   const shellConfirmed = useNativeShellConfirmed();
   const hidesDownload = useHidesDesktopDownload();
+  useRootAttr("data-root-site");
 
   const invitePreview = useQuery<InvitePreview | null>({
     queryKey: ["chatter", "invite-preview", token],

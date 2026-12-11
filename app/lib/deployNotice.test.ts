@@ -5,8 +5,8 @@ import {
   type DeployNotice, type DeployNoticeAction,
 } from "@/lib/deployNotice";
 
-const announce = (until: number, now = 0): DeployNoticeAction =>
-  ({ type: "announce", until, expires: until + 600_000, total: 60_000, now });
+const announce = (until: number, now = 0, total = 60_000): DeployNoticeAction =>
+  ({ type: "announce", until, expires: until + 600_000, total, now });
 const pre = (open: boolean, until = 60_000): Extract<DeployNotice, { phase: "pre" }> =>
   ({ phase: "pre", until, expires: until + 600_000, total: 60_000, open, countingDown: true });
 const done: DeployNotice = { phase: "done", until: 60_000 };
@@ -27,6 +27,8 @@ describe("deployNoticeReducer", () => {
     ["stale build response cannot finish a newer notice", pre(false, 90_000), { type: "buildChanged", until: 60_000 }, pre(false, 90_000)],
     ["unannounced build change keeps idle", NOTICE_IDLE, { type: "buildChanged", until: 60_000 }, NOTICE_IDLE],
     ["close ends the toast", done, { type: "close" }, { phase: "idle", until: 60_000 }],
+    ["in_s=0 under positive ping jitter: no countdown popup", NOTICE_IDLE, announce(60_000, 59_500, 0),
+      { ...pre(false), total: 0, countingDown: false }],
   ])("%s", (_name, s, a, want) => {
     expect(deployNoticeReducer(s, a)).toEqual(want);
   });

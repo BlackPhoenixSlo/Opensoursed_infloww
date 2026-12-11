@@ -1,55 +1,85 @@
 import { describe, expect, it } from "vitest";
 import { dehydrate, QueryClient, type DehydratedState } from "@tanstack/react-query";
 
-import { HEAD_MAX_AGE_MS, PERSIST_MAX_HEADS, snapshotOptions, trimRestored } from "@/lib/persistPolicy";
-import type { OFMessage } from "@/lib/relay";
+import { PER_QUERY_MAX_IDLE_MS, PERSIST_MAX_CHAT_ROWS, shouldPersistKey, snapshotOptions } from "@/lib/persistPolicy";
 
-const msg = (id: number, head = false) =>
-  ({ id, text: "", fromUser: { id: 1 }, createdAt: "2026-12-10T10:00:00.000Z", media: [], ...(head ? { _head: true } : {}) });
-const partial = { messages: [], limit: 1, next_before_id: null, partial: true };
-const full = { messages: [], limit: 30, next_before_id: null };
-const save = (qc: QueryClient, now: number): DehydratedState =>
-  JSON.parse(JSON.stringify(dehydrate(qc, snapshotOptions(qc.getQueryCache(), () => now, now))));
+const save = (qc: QueryClient, now: number, usedAt = () => now): DehydratedState =>
+  JSON.parse(JSON.stringify(dehydrate(qc, snapshotOptions(usedAt, now))));
+
+const msg = (id: number) => ({
+  id, text: "x".repeat(200), fromUser: { id: 1 }, createdAt: "2026-12-10T10:00:00.000Z",
+  media: [{ id, type: "photo", src: `https://cdn.example/${id}/${"p".repeat(300)}.jpg` }],
+});
+const row = (fan: number, lm: object = {}) => ({ withUser: { id: fan, name: `Fan ${fan}` }, lastMessage: { id: fan, text: "hi", ...lm } });
+
+function heavyCache(): QueryClient {
+  const qc = new QueryClient();
+  for (let t = 0; t < 30; t++) {
+    qc.setQueryData(["messages", "a", t], Array.from({ length: 100 }, (_, i) => msg(t * 1000 + i)));
+    qc.setQueryData(["messages-local-seed", "a", t], { messages: [msg(t)], limit: 1, next_before_id: null, partial: true });
+  }
+  for (let f = 0; f < 200; f++) {
+    qc.setQueryData(["fan", "a", f], { id: f, name: `Fan ${f}`, about: "a".repeat(500) });
+    qc.setQueryData(["of-user", "a", f], { id: f, avatar: "v".repeat(300) });
+    qc.setQueryData(["fan-chat-media", "a", f], { list: [msg(f)] });
+  }
+  qc.setQueryData(["vault-lists", "a"], { list: Array.from({ length: 200 }, (_, i) => msg(i)) });
+  qc.setQueryData(["chats", "a"], {
+    pages: Array.from({ length: 8 }, (_, p) => ({ rows: Array.from({ length: 25 }, (_, i) => row(p * 25 + i)) })),
+    pageParams: Array.from({ length: 8 }, (_, p) => p * 25),
+  });
+  qc.setQueryData(["of-me", "a"], { id: 1, name: "me" });
+  return qc;
+}
 
 describe("snapshotOptions", () => {
-  it("saves a thread without its head rows and skips a thread of only head rows", () => {
-    const qc = new QueryClient();
-    qc.setQueryData(["messages", "a", 1], [msg(10), msg(11, true)]);
-    qc.setQueryData(["messages", "a", 2], [msg(20, true)]);
-    const threads = save(qc, Date.now()).queries.filter((q) => q.queryKey[0] === "messages");
-    expect(threads.map((q) => [q.queryKey[2], (q.state.data as OFMessage[]).map((m) => m.id)])).toEqual([[1, [10]]]);
+  it("a 30-thread, 200-fan cache saves only the chat list's first page and the small chrome keys", () => {
+    const snap = save(heavyCache(), Date.now());
+    expect(snap.queries.map((q) => q.queryKey[0]).sort()).toEqual(["chats", "of-me"]);
+    const chats = snap.queries.find((q) => q.queryKey[0] === "chats")!.state.data as { pages: unknown[]; pageParams: unknown[] };
+    expect(chats.pages).toHaveLength(1);
+    expect(chats.pageParams).toEqual([0]);
+    expect(JSON.stringify(snap).length).toBeLessThan(10_000);
   });
 
-  it("keeps the newest PERSIST_MAX_HEADS partial seeds younger than HEAD_MAX_AGE_MS, never a full seed", () => {
+  it.each([
+    ["messages", "a", 1], ["messages-local-seed", "a", 1], ["of-user", "a", 1], ["fan", "a", 1], ["fan-chat-media", "a", 1],
+    ["vault-lists", "a"], ["vault-history", "a"], ["wall-media", "a"], ["last-purchases", "a", 1],
+  ])("never saves %s", (...key) => {
+    expect(shouldPersistKey(key)).toBe(false);
+  });
+
+  it("caps the first chat page at PERSIST_MAX_CHAT_ROWS rows", () => {
+    const qc = new QueryClient();
+    qc.setQueryData(["chats", "a"], { pages: [{ rows: Array.from({ length: 80 }, (_, i) => row(i)) }], pageParams: [0] });
+    const data = save(qc, Date.now()).queries[0].state.data as { pages: Array<{ rows: unknown[] }> };
+    expect(data.pages[0].rows).toHaveLength(PERSIST_MAX_CHAT_ROWS);
+  });
+
+  it("drops a key unused for PER_QUERY_MAX_IDLE_MS", () => {
     const qc = new QueryClient();
     const now = Date.now();
-    for (let i = 0; i < PERSIST_MAX_HEADS + 2; i++) {
-      qc.setQueryData(["messages-local-seed", "a", i, 30], partial, { updatedAt: now - i * 1000 });
-    }
-    qc.setQueryData(["messages-local-seed", "a", "old", 30], partial, { updatedAt: now - HEAD_MAX_AGE_MS - 1 });
-    qc.setQueryData(["messages-local-seed", "a", "full", 30], full, { updatedAt: now });
-    const fans = save(qc, now).queries.map((q) => q.queryKey[2]);
-    expect(fans.sort()).toEqual(Array.from({ length: PERSIST_MAX_HEADS }, (_, i) => i).sort());
+    qc.setQueryData(["of-me", "a"], { id: 1 });
+    expect(save(qc, now, () => now - PER_QUERY_MAX_IDLE_MS + 1).queries).toHaveLength(1);
+    expect(save(qc, now, () => now - PER_QUERY_MAX_IDLE_MS).queries).toHaveLength(0);
   });
 
-  it("saves no optimistic bubble and no temp id: the outbox re-adopts queued and failed sends after reload", () => {
+  it("saves a not-confirmed chat-list preview without its text, media, price or message id", () => {
     const qc = new QueryClient();
-    qc.setQueryData(["messages", "a", 1], [
-      msg(10),
-      { ...msg(11), _tempId: -1, _pending: false },
-      { ...msg(-2), _tempId: -2, _pending: true },
-      { ...msg(-3), _tempId: -3, _failed: true, _pending: false },
-      msg(-4),
-    ]);
-    const thread = save(qc, Date.now()).queries.find((q) => q.queryKey[0] === "messages")!.state.data as OFMessage[];
-    expect(thread.map((m) => [m.id, m._tempId])).toEqual([[10, undefined], [11, undefined]]);
+    qc.setQueryData(["chats", "a"], {
+      pages: [{ rows: [{ withUser: { id: 1 }, lastMessage: { id: 77, text: "hi", fromUser: { id: 9 }, mediaCount: 2, price: 5, isFree: false, _sendState: "uncertain" } }] }],
+      pageParams: [0],
+    });
+    const data = save(qc, Date.now()).queries.find((q) => q.queryKey[0] === "chats")!.state.data as {
+      pages: Array<{ rows: Array<{ lastMessage: Record<string, unknown> }> }>;
+    };
+    expect(data.pages[0].rows[0].lastMessage).toEqual({ id: 0, text: "", fromUser: { id: 9 }, mediaCount: 0, price: 0, isFree: true, _sendState: "uncertain" });
   });
 
   it("strips temp markers from chat-list previews, keeping a failed preview's not-sent state", () => {
     const qc = new QueryClient();
-    const row = (fan: number, lm: object) => ({ withUser: { id: fan }, lastMessage: { id: -1, text: "hi", ...lm } });
     qc.setQueryData(["chats", "a"], {
-      pages: [{ rows: [row(1, { _tempId: -1, _sendState: "pending" }), row(2, { _tempId: -2, _sendState: "failed" }), row(3, {})] }],
+      pages: [{ rows: [row(1, { id: -1, _tempId: -1, _sendState: "pending" }), row(2, { id: -2, _tempId: -2, _sendState: "failed" }), row(3)] }],
       pageParams: [0],
     });
     const data = save(qc, Date.now()).queries.find((q) => q.queryKey[0] === "chats")!.state.data as {
@@ -58,30 +88,5 @@ describe("snapshotOptions", () => {
     expect(data.pages[0].rows.map((r) => [r.lastMessage._tempId, r.lastMessage._sendState])).toEqual([
       [undefined, undefined], [undefined, "failed"], [undefined, undefined],
     ]);
-  });
-});
-
-describe("trimRestored", () => {
-  it("strips head rows from restored threads, drops head-only threads and expired partial seeds", () => {
-    const qc = new QueryClient();
-    const now = Date.now();
-    qc.setQueryData(["messages", "a", 1], [msg(10), msg(11, true)]);
-    qc.setQueryData(["messages", "a", 2], [msg(20, true)]);
-    qc.setQueryData(["messages-local-seed", "a", "fresh", 30], partial, { updatedAt: now });
-    qc.setQueryData(["messages-local-seed", "a", "old", 30], partial, { updatedAt: now - HEAD_MAX_AGE_MS - 1 });
-    qc.setQueryData(["messages-local-seed", "a", "full", 30], full, { updatedAt: now - HEAD_MAX_AGE_MS - 1 });
-    trimRestored(qc, now);
-    expect(qc.getQueryData<OFMessage[]>(["messages", "a", 1])?.map((m) => m.id)).toEqual([10]);
-    expect(qc.getQueryData(["messages", "a", 2])).toBeUndefined();
-    expect(qc.getQueryData(["messages-local-seed", "a", "fresh", 30])).toBeDefined();
-    expect(qc.getQueryData(["messages-local-seed", "a", "old", 30])).toBeUndefined();
-    expect(qc.getQueryData(["messages-local-seed", "a", "full", 30])).toBeDefined();
-  });
-
-  it("drops optimistic bubbles and temp ids an older snapshot carried, so a fresh temp id cannot collide", () => {
-    const qc = new QueryClient();
-    qc.setQueryData(["messages", "a", 1], [msg(10), { ...msg(11), _tempId: -1 }, { ...msg(-2), _tempId: -2, _pending: true }, msg(-3)]);
-    trimRestored(qc);
-    expect(qc.getQueryData<OFMessage[]>(["messages", "a", 1])?.map((m) => [m.id, m._tempId])).toEqual([[10, undefined], [11, undefined]]);
   });
 });

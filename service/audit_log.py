@@ -38,6 +38,8 @@ _AUDIT_SKIP_PREFIXES = (
     "/support/",
     "/database/",
     "/admin/perflog/",
+    "/img/",
+    "/admin/vault/sends/backfill",
 )
 # Exact paths skipped (not prefixes: a new route under one stays audited). The MCP host route
 # (mcp_api.PATH): its body may carry tool args with secrets under any name, which `_safe_snapshot`

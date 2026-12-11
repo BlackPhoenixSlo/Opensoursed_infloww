@@ -128,7 +128,7 @@ export function WindowHeader({ actions, tabs = true, accountId }: {
   const [stripRows, setStripRows] = useState(1);
   const translate = <HeaderTranslate accountId={accountId} />;
   return (
-    <div role="region" aria-label="Window header" data-strip-rows={stripRows} className={cn(G.bar, tabs && "h-auto", "group/hdr flex items-end bg-[var(--inf-window,var(--color-bg))] border-[var(--inf-rule,var(--color-border))]")}>
+    <div role="region" aria-label="Window header" data-strip-rows={tabs ? stripRows : 1} className={cn(G.bar, tabs && "h-auto", "group/hdr flex items-end bg-[var(--inf-window,var(--color-bg))] border-[var(--inf-rule,var(--color-border))]")}>
       {tabs && <AllModelsTab />}
       {tabs && <CreatorTabs twoRows={rows.twoRows} onRows={setStripRows} />}
       <HeaderControls actions={actions} translate={translate} rows={tabs ? rows : null} />

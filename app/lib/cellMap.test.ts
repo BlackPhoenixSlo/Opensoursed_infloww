@@ -4,8 +4,8 @@ import { act, renderHook } from "@testing-library/react";
 import { resetCellFlagForTests } from "@/lib/cellFlag";
 import { chatListAccountKey } from "@/hooks/useChatList";
 import { QueryClient } from "@tanstack/react-query";
-import { relay, STALE_CELL_GEN_EVENT } from "./relay";
-import { askCells, currentCellMap, forgetCellMap, loadCellMap, refreshCellMap, setStreamGrey, useInboxCellStatus } from "./cellMap";
+import { relay, RelayError, STALE_CELL_GEN_EVENT } from "./relay";
+import { askCells, currentCellMap, eachCell, forgetCellMap, loadCellMap, refreshCellMap, setStreamGrey, useInboxCellStatus } from "./cellMap";
 import { fetchAccounts, ownerAccountsQuery, type AccountsResp } from "./ownerAccounts";
 import type { CellMap } from "./cellInbox";
 
@@ -44,6 +44,32 @@ describe("grey causes", () => {
     expect([...result.current.grey].sort()).toEqual(["10", "20"]);
     expect(result.current.causes.get("10")).toBe("map_failed");
     unmount();
+  });
+
+  it("Control's edge 502 on /auth/cells with a map held: no Creator greys, reads keep the map, a background refresh follows", async () => {
+    vi.useFakeTimers();
+    try {
+      const get = vi.spyOn(relay, "get").mockResolvedValue(MAP);
+      await loadCellMap();
+      const { result, unmount } = renderHook(() => useInboxCellStatus(undefined));
+      get.mockRejectedValue(new RelayError(502, "", "HTTP 502"));
+      await act(async () => { await refreshCellMap(true).catch(() => {}); });
+      expect([...result.current.grey]).toEqual([]);
+      get.mockImplementation((async (path: string, ctx?: { cellId?: string }) => {
+        if (path === "/auth/cells") throw new RelayError(502, "", "HTTP 502");
+        return ctx?.cellId;
+      }) as typeof relay.get);
+      await expect(eachCell((cell) => relay.get<string>("/x", { cellId: cell }))).resolves.toEqual(["s02", "s03"]);
+      expect(currentCellMap()).toBe(MAP);
+      get.mockResolvedValue(MAP);
+      const before = get.mock.calls.filter(([p]) => p === "/auth/cells").length;
+      await act(() => vi.advanceTimersByTimeAsync(10_000));
+      expect(get.mock.calls.filter(([p]) => p === "/auth/cells").length).toBeGreaterThan(before);
+      expect([...result.current.grey]).toEqual([]);
+      unmount();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from fastapi import HTTPException
 
 from auth import assert_account_owned, get_request_user
+import permission_cache
 from db.engine import get_session
 
 
@@ -81,7 +82,38 @@ async def owner_context(account_id: str | None, detail: str) -> AgencyContext:
     return await agency_context(account_id=account_id)
 
 
+def _chatter_session():
+    if get_request_user() is not None:
+        return None
+    from chatters import get_request_chatter as _grc
+    chatter = _grc()
+    return chatter if chatter is not None and chatter.owner_user_ids else None
+
+
+def _contexts_key(chatter, account_id: str | None) -> tuple:
+    return ("contexts", chatter.id, frozenset(chatter.owner_user_ids), account_id or None)
+
+
+def cached_agency_contexts(account_id: str | None = None) -> list[AgencyContext] | None:
+    if (chatter := _chatter_session()) is None:
+        return None
+    if (hit := permission_cache.get(_contexts_key(chatter, account_id))) is None:
+        return None
+    assert_account_owned(account_id)
+    return list(hit)
+
+
 async def agency_contexts(*, account_id: str | None = None, db_session=None) -> list[AgencyContext]:
+    if (hit := cached_agency_contexts(account_id)) is not None:
+        return hit
+    gen = permission_cache.generation()
+    out = await _agency_contexts(account_id=account_id, db_session=db_session)
+    if (chatter := _chatter_session()) is not None:
+        permission_cache.store(_contexts_key(chatter, account_id), tuple(out), gen)
+    return out
+
+
+async def _agency_contexts(*, account_id: str | None, db_session) -> list[AgencyContext]:
     if not account_id and get_request_user() is None:
         from chatters import get_request_chatter as _grc
         chatter = _grc()

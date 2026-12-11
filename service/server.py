@@ -1410,15 +1410,19 @@ async def _start_event_pumps() -> None:
         log.exception("could not resize asyncio default executor — default is min(32, cpus+4)")
 
     # Must precede pump spawn: the SSE writer inserts event_inbox rows from the first event.
+    import send_ops
     try:
-        await db_init()
+        try:
+            await db_init()
+        except Exception:
+            send_ops.mark_db_failed()
+            raise
         log.info("db ready (DATABASE_URL=%s)", _redact(os.environ.get("DATABASE_URL", "(default)")))
         _spawn_bg(tracking_stats.classify_old_rows_background(sync_database_url()), "tracking-click-classify")
         if not _CELL_BOOT:
             _spawn_bg(_fanvue_webhook_api.replay_unapplied(datetime.utcnow()), "fanvue-webhook-replay")
     except Exception:
         log.exception("db_init failed — relay will run but SSE/inbox writes will error")
-    import send_ops
     if not sync_database_url().startswith("sqlite:///"):
         log.warning("Send ledger not installed: the database is not SQLite, so every ledger claim refuses")
     else:
@@ -3767,6 +3771,7 @@ async def _record_fan_send(account_id: str, fan_id: int, result: Any, *,
         from event_transcoder import _to_cents
         msg_id = result.get("id") if isinstance(result, dict) else None
         if msg_id:
+            media = result.get("media")
             await write_outbound_attribution(
                 account_id=account_id,
                 fan_id=int(fan_id),
@@ -3776,6 +3781,7 @@ async def _record_fan_send(account_id: str, fan_id: int, result: Any, *,
                 price_cents=_to_cents(price),
                 created_at=parse_iso(result.get("createdAt")) or datetime.utcnow(),
                 saved_reply_id=saved_reply_id,
+                media_ids=[m.get("id") for m in media if isinstance(m, dict)] if isinstance(media, list) else None,
             )
     except Exception:
         log.exception("attribution write failed (chat_id=%s)", fan_id)
@@ -4659,9 +4665,9 @@ def _get_user_cache_ttl_s() -> float:
         return 120.0
 
 
-def _bust_user_cache(aid: str, user_id: int | None = None) -> None:
+def _bust_user_cache(aid: str | None = None, user_id: int | None = None) -> None:
     try:
-        relay_cache.invalidate_user(aid, user_id)
+        relay_cache.invalidate_user(aid or _current_aid(), user_id)
     except Exception:  # noqa: BLE001
         log.debug("get_user invalidation skipped", exc_info=True)
 
@@ -6194,7 +6200,7 @@ def of_add_users_to_lists(body: dict[str, list[int]] = Body(...)):
         raise HTTPException(status_code=422, detail="each list needs at least one user id")
     out = _proxy(lambda: _get_client().add_users_to_lists(body))
     _invalidate_chat_folders()
-    _bust_user_cache(_current_aid())
+    _bust_user_cache()
     return out
 
 @app.delete("/api/of/v2/lists/{list_id}/users")
@@ -6202,7 +6208,7 @@ def of_clear_list(list_id: ListId):
     """OF's "Clear list": every user leaves the list (the list stays)."""
     out = _proxy(lambda: _get_client().clear_list(list_id))
     _invalidate_chat_folders()
-    _bust_user_cache(_current_aid())
+    _bust_user_cache()
     return out
 
 

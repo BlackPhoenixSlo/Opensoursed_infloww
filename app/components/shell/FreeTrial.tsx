@@ -21,6 +21,7 @@ import { X } from "lucide-react";
 import { useUser } from "@/contexts/UserContext";
 import { useChatter } from "@/contexts/ChatterContext";
 import { InfoCircleSolid } from "@/components/shell/inflowwIcons";
+import { useRootAttr } from "@/hooks/useRootAttr";
 import { trialDaysLeft } from "@/lib/freeTrial";
 import { lazyModule, useLazyModule } from "@/lib/lazyModule";
 import { subscribeToStorage } from "@/lib/storageSync";
@@ -53,7 +54,7 @@ const subscribeBannerClosed = subscribeToStorage(BANNER_CLOSED_EVENT);
 const bannerClosedKey = (id: string) => `trial-started-banner-closed:${id}`;
 
 /** "Your 7-day free trial has started.": 40px under the top bar while the
- *  trial runs, until closed. `data-trial-banner` grows `--chrome-top` by its
+ *  trial runs, until closed. `data-root-trial` grows `--chrome-top` by its
  *  48px (globals.css). The server render has no storage, so it shows after
  *  hydration. */
 export function FreeTrialBanner() {
@@ -66,6 +67,7 @@ export function FreeTrialBanner() {
     () => !id || localStorage.getItem(bannerClosedKey(id)) === "1",
     () => true,
   );
+  useRootAttr("data-root-trial", !!days && !closed);
   if (!days || closed) return null;
   const close = () => {
     if (!id) return;

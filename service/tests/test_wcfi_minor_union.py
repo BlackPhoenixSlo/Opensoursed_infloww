@@ -202,6 +202,23 @@ def case_photo_description_alone_is_not_his_words():
     assert info.call_args.args[6] is False, info.call_args
 
 
+def _snap_minor(c, f) -> bool:
+    return wc._snapshot_of(c, f, now=NOW, handoff=False, listed=True, graduation_listed=True, mid_funnel=False,
+                           forced=False, promo_spam=False, content_payer=False, max_fan_messages=30,
+                           closing_set=False, settings=S, bot_allowed=False, rate_keys=True).minor
+
+
+def case_snapshot_minor_is_typed_words_or_the_saved_jev_flag():
+    pic = _first("[he sent: a 16 year old boy in a school uniform]")
+    pic.said = {11: ""}
+    jev_only = _first(MISSED[0])
+    rows = (("photo description", pic, _new(), False), ("typed age", _first("im 16"), _new(), True),
+            ("jev flag, regex misses", jev_only, _new(**{MINOR: {"turn": ["11"], "p": .9}}), True),
+            ("no flag, regex misses", jev_only, _new(), False))
+    for why, c, f, want in rows:
+        assert _snap_minor(c, f) is want, why
+
+
 def _priced(fid: int, text: str = "too much") -> wc._Candidate:
     c = _first(text, fid)
     c.messages, c.msg_ids = [("in", "hey"), ("out", "a lil gift 😘"), ("in", text)], [1, 2, 11]
@@ -614,7 +631,10 @@ async def case_price_only_record_decides_and_asks_only_under18():
 async def case_one_questions_change_keeps_the_others_saved_answer():
     f, jev = _open(), Jev(minor=.01, price=.9)
     await _sweep("x", f, _priced(1, "omg sooo much"), jev)
-    saved, cov = fan_state(f, wcfi_signals.STATE_KEY), wcfi_signals._covers
+    saved = fan_state(f, wcfi_signals.STATE_KEY)
+
+    def cov(saved, turn, qs):
+        return set(qs) <= wcfi_signals._have(saved, turn).keys()
     assert cov(saved, ["11"], (PRICE, UNDER18)), saved
     with patch.dict(wcfi_signals.THRESHOLDS, {wcfi_signals.MINOR_BAR: .88}):
         assert cov(saved, ["11"], (PRICE,)) and not cov(saved, ["11"], (UNDER18,)), saved

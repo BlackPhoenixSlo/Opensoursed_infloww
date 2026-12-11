@@ -1302,7 +1302,7 @@ def _snapshot_of(c: _Candidate, f: Fan | None, *, now: datetime, handoff: bool,
         graduation_listed=graduation_listed, opener_pending=wcfi_bot.replay_due(f),
         rated_bot=wcfi_bot.rated_lane(f, c, settings, allowed=bot_allowed, keys=rate_keys, now=now),
         minor=f is not None and not pic_rating.flagged(f)
-        and pic_rating.under_18("\n".join(wcfi_bot.turn_texts(wcfi_bot.his_turn(c)))),
+        and pic_rating.said_minor(f, wcfi_signals.typed_words(c)),
         early=early, early_n=early_n, bot_quiet=bot_quiet)
 
 
@@ -2703,6 +2703,9 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
         await wcfi_signals.prepass(
             account_id, by_fan, fans, cfg.settings, keys=bool(cfg.rate_keys), now=now, payers=content_payers,
             blocked=set(by_fan) - askable, handoff_ids=cfg.turn_handoff_ids, requeue="replans" in payload)
+    elif cfg.rule_id is not None:
+        for c in by_fan.values():
+            c.signal = wcfi_signals.DRY_RUN
 
     for fan_id, c in by_fan.items():
         fan = fans.get(fan_id)

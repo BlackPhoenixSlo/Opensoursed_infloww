@@ -25,7 +25,7 @@ import audit_labels
 from cell_mode import role
 from agency_scope import agency_account_ids
 from agency_context import (  # noqa: F401
-    AgencyContext, _chatter_agency_for_creator, agency_context, agency_contexts, owner_context,
+    AgencyContext, _chatter_agency_for_creator, agency_context, agency_contexts, cached_agency_contexts, owner_context,
 )
 from audit_log import (  # noqa: F401
     _AUDIT_SKIP_PREFIXES, BACKGROUND_WRITES, _safe_snapshot, audit_action, audit_middleware,

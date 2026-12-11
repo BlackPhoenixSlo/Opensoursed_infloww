@@ -7,8 +7,6 @@ import {
   type Persister,
 } from "@tanstack/react-query-persist-client";
 
-import { onIdle } from "@/lib/idle";
-
 const DB_NAME = "chatterly-rq";
 const STORE = "snapshot";
 const KEY = "cache";
@@ -73,48 +71,35 @@ export function createIdbPersister(): Persister {
   };
 }
 
-const SAVE_IDLE_TIMEOUT_MS = 1_000;
+const HIDDEN_SAVE_GAP_MS = 60_000;
 
 let dirty = false;
-let pendingSave: (() => void) | null = null;
 let flushNow: (() => void) | null = null;
 
 export function flushPersistedCache(): void {
   flushNow?.();
 }
 
-// blur too: opening a pop-out or new tab must let the new page restore what this one just loaded
-const FLUSH_EVENTS = ["pagehide", "blur"] as const;
-
+// Never while the page is in use: the chatter's pop-outs share one main thread, so a save on blur or on a timer freezes typing.
 export function persistQueryClientLazily({
-  throttleMs,
   dehydrateOptions,
   ...options
 }: Omit<PersistQueryClientOptions, "dehydrateOptions"> & {
-  throttleMs: number;
   dehydrateOptions: () => DehydrateOptions;
 }): [unsubscribe: () => void, restored: Promise<void>] {
+  let lastSaveAt = -Infinity;
   const save = () => {
-    pendingSave = null;
     if (!dirty) return;
     dirty = false;
+    lastSaveAt = Date.now();
     persistQueryClientSave({ ...options, dehydrateOptions: dehydrateOptions() }).catch(() => {});
   };
-  const schedule = () => {
-    if (pendingSave || !dirty || document.visibilityState === "hidden") return;
-    const timer = setTimeout(() => { pendingSave = onIdle(save, SAVE_IDLE_TIMEOUT_MS); }, throttleMs);
-    pendingSave = () => clearTimeout(timer);
-  };
-  const flush = () => {
-    pendingSave?.();
-    save();
-  };
   const onCacheEvent = (event: { type: string }) => {
-    if (event.type !== "added" && event.type !== "removed" && event.type !== "updated") return;
-    dirty = true;
-    schedule();
+    if (event.type === "added" || event.type === "removed" || event.type === "updated") dirty = true;
   };
-  const onVisibility = () => (document.visibilityState === "hidden" ? flush() : schedule());
+  const onVisibility = () => {
+    if (document.visibilityState === "hidden" && Date.now() - lastSaveAt >= HIDDEN_SAVE_GAP_MS) save();
+  };
 
   let stopped = false;
   let unsubscribe = () => { stopped = true; };
@@ -124,25 +109,21 @@ export function persistQueryClientLazily({
     const unsubQueries = queryClient.getQueryCache().subscribe(onCacheEvent);
     const unsubMutations = queryClient.getMutationCache().subscribe(onCacheEvent);
     document.addEventListener("visibilitychange", onVisibility);
-    for (const e of FLUSH_EVENTS) window.addEventListener(e, flush);
-    flushNow = flush;
+    window.addEventListener("pagehide", save);
+    flushNow = save;
     unsubscribe = () => {
       stopped = true;
-      if (flushNow === flush) flushNow = null;
+      if (flushNow === save) flushNow = null;
       unsubQueries();
       unsubMutations();
       document.removeEventListener("visibilitychange", onVisibility);
-      for (const e of FLUSH_EVENTS) window.removeEventListener(e, flush);
-      pendingSave?.();
-      pendingSave = null;
+      window.removeEventListener("pagehide", save);
     };
   });
   return [() => unsubscribe(), restored];
 }
 
 export async function clearPersistedCache(): Promise<void> {
-  pendingSave?.();
-  pendingSave = null;
   dirty = false;
   setHasCache(false);
   if (typeof indexedDB === "undefined") return;

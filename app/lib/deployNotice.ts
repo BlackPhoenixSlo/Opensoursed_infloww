@@ -28,8 +28,8 @@ export function deployNoticeReducer(s: DeployNotice, a: DeployNoticeAction): Dep
       if (a.expires <= a.now || a.until === s.until) return s;
       return {
         phase: "pre", until: a.until, expires: a.expires, total: a.total,
-        countingDown: a.until > a.now,
-        open: a.until > a.now && (s.phase !== "pre" || s.open),
+        countingDown: a.total > 0 && a.until > a.now,
+        open: a.total > 0 && a.until > a.now && (s.phase !== "pre" || s.open),
       };
     case "ok":
       return s.phase === "pre" && s.open ? { ...s, open: false } : s;

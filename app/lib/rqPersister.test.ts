@@ -56,41 +56,62 @@ beforeEach(() => { data.clear(); puts.length = 0; window.localStorage.removeItem
 const savedKeys = () =>
   (JSON.parse(puts.at(-1) as string) as PersistedClient).clientState.queries.map((q) => q.queryKey[0]);
 
-async function lazilyPersisted(throttleMs = 4_000) {
+async function lazilyPersisted() {
   const queryClient = new QueryClient();
   const dehydrateOptions = vi.fn(() => ({}));
   const [unsubscribe, restored] = persistQueryClientLazily({
-    queryClient, persister: createIdbPersister(), buster: "test", throttleMs, dehydrateOptions,
+    queryClient, persister: createIdbPersister(), buster: "test", dehydrateOptions,
   });
   await restored;
   return { queryClient, dehydrateOptions, unsubscribe };
 }
 
+const setVisibility = (state: DocumentVisibilityState) => {
+  Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
+  document.dispatchEvent(new Event("visibilitychange"));
+};
+
 describe("rqPersister", () => {
-  it("saves once per throttle window, the cache as it stands then", async () => {
+  it("never saves while the chatter works: a minute of cache writes and 10 blurs write nothing, pagehide saves once", async () => {
     const { queryClient, dehydrateOptions, unsubscribe } = await lazilyPersisted();
-    queryClient.setQueryData(["a"], 1);
-    queryClient.setQueryData(["b"], 2);
-    queryClient.setQueryData(["a"], 3);
-    await vi.advanceTimersByTimeAsync(3_999);
+    for (let s = 0; s < 60; s++) {
+      queryClient.setQueryData(["a", s % 5], s);
+      if (s % 6 === 0) window.dispatchEvent(new Event("blur"));
+      await vi.advanceTimersByTimeAsync(1_000);
+    }
+    expect(dehydrateOptions).not.toHaveBeenCalled();
     expect(puts).toEqual([]);
 
-    await vi.advanceTimersByTimeAsync(1_001);
-    expect(dehydrateOptions).toHaveBeenCalledTimes(1);
+    window.dispatchEvent(new Event("pagehide"));
+    await vi.advanceTimersByTimeAsync(0);
     expect(puts).toHaveLength(1);
-    expect(savedKeys()).toEqual(["a", "b"]);
+    expect(savedKeys()).toEqual(["a", "a", "a", "a", "a"]);
+    window.dispatchEvent(new Event("pagehide"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(puts).toHaveLength(1);
     unsubscribe();
   });
 
-  it("a blur (a pop-out opening) saves at once", async () => {
+  it("hiding the tab saves at most once a minute", async () => {
     const { queryClient, unsubscribe } = await lazilyPersisted();
     queryClient.setQueryData(["a"], 1);
-    window.dispatchEvent(new Event("blur"));
+    setVisibility("hidden");
     await vi.advanceTimersByTimeAsync(0);
-    expect(savedKeys()).toEqual(["a"]);
-
-    await vi.advanceTimersByTimeAsync(10_000);
     expect(puts).toHaveLength(1);
+
+    setVisibility("visible");
+    queryClient.setQueryData(["b"], 2);
+    setVisibility("hidden");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(puts).toHaveLength(1);
+
+    setVisibility("visible");
+    await vi.advanceTimersByTimeAsync(60_000);
+    setVisibility("hidden");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(puts).toHaveLength(2);
+    expect(savedKeys()).toEqual(["a", "b"]);
+    setVisibility("visible");
     unsubscribe();
   });
 

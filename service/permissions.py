@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 from collections.abc import Iterable, Mapping
 from typing import Any, Literal
 
@@ -8,9 +9,10 @@ from fastapi.responses import JSONResponse
 
 from auth import get_request_user, split_account_ids
 from chatters import get_request_chatter
+import permission_cache
 from db.engine import get_session
 from employee_groups_api import subtree_employee_ids
-from employees import AgencyContext, agency_contexts, agency_employee_ids, remember_chatter_employee, teammate_ids
+from employees import AgencyContext, agency_contexts, cached_agency_contexts, agency_employee_ids, remember_chatter_employee, teammate_ids
 from send_ops import cells
 from settings_schema import (  # noqa: F401 (REVENUE_CARD_KEYS: this module's API too)
     BUILT_IN_ROLE_DEFAULTS, BUILT_IN_ROLE_IDS, CARD_KEYS, DASHBOARD_CARDS, REVENUE_CARD_KEYS, ROLE_SCOPES,
@@ -609,6 +611,37 @@ def agency_chatter():
     return chatter
 
 
+def _cached_role_blobs(owner_user_ids) -> dict[str, dict[str, Any]] | None:
+    out = {a: permission_cache.get(("roles", a)) for a in sorted(owner_user_ids)}
+    return None if any(b is None for b in out.values()) else out
+
+
+async def _role_blobs(owner_user_ids, *, db_session=None) -> dict[str, dict[str, Any]]:
+    if (hit := _cached_role_blobs(owner_user_ids)) is not None:
+        return hit
+    from settings_api import applied_blob  # settings_api imports this module
+    gen = permission_cache.generation()
+    async with contextlib.nullcontext(db_session) if db_session is not None else get_session() as s:
+        roles = {a: await applied_blob(s, a, "roles") for a in sorted(owner_user_ids)}
+    for a, blob in roles.items():
+        permission_cache.store(("roles", a), blob, gen)
+    return roles
+
+
+def _cached_route_inputs(chatter, account_ids: list[str | None]):
+    roles = _cached_role_blobs(chatter.owner_user_ids) if chatter.owner_user_ids else None
+    if roles is None:
+        return None, None
+    if not any(enforced(blob) for blob in roles.values()):
+        return None, []
+    contexts = []
+    for one in account_ids:
+        if (hit := cached_agency_contexts(one)) is None:
+            return None, None
+        contexts.extend(hit)
+    return roles, contexts
+
+
 async def _enforcing_roles(*, db_session=None) -> dict[str, dict[str, Any]] | None:
     """The applied `roles` blob of each Agency the session's chatter is
     linked to, or None when the session is not a chatter some linked Agency
@@ -617,12 +650,7 @@ async def _enforcing_roles(*, db_session=None) -> dict[str, dict[str, Any]] | No
     chatter = agency_chatter()
     if chatter is None:
         return None
-    from settings_api import applied_blob  # settings_api imports this module
-    if db_session is None:
-        async with get_session() as s:
-            roles = {a: await applied_blob(s, a, "roles") for a in sorted(chatter.owner_user_ids)}
-    else:
-        roles = {a: await applied_blob(db_session, a, "roles") for a in sorted(chatter.owner_user_ids)}
+    roles = await _role_blobs(chatter.owner_user_ids, db_session=db_session)
     return roles if any(enforced(blob) for blob in roles.values()) else None
 
 
@@ -630,9 +658,7 @@ async def opt_in_refusal(pages: tuple[str, ...], account_id: str | None) -> str 
     chatter = agency_chatter()
     if chatter is None:
         return None
-    from settings_api import applied_blob  # settings_api imports this module
-    async with get_session() as s:
-        roles = {a: await applied_blob(s, a, "roles") for a in sorted(chatter.owner_user_ids)}
+    roles = await _role_blobs(chatter.owner_user_ids)
     for ctx in await agency_contexts(account_id=account_id):
         if opt_in_granted(ctx, roles[ctx.agency_user_id]).intersection(pages):
             return None
@@ -719,15 +745,17 @@ async def route_refusal(
             return exc, []
         return None, []
     try:
-        if agency_chatter() is None:
+        if (chatter := agency_chatter()) is None:
             return None, []
-        async with get_session() as s:
-            # one fresh checkout for this request; released before the route runs
-            roles = await _enforcing_roles(db_session=s)
-            contexts = []
-            if roles is not None:
-                for one in account_ids:
-                    contexts.extend(await agency_contexts(account_id=one, db_session=s))
+        roles, contexts = _cached_route_inputs(chatter, account_ids)
+        if contexts is None:
+            async with get_session() as s:
+                # one fresh checkout for this request; released before the route runs
+                roles = await _enforcing_roles(db_session=s)
+                contexts = []
+                if roles is not None:
+                    for one in account_ids:
+                        contexts.extend(await agency_contexts(account_id=one, db_session=s))
     except HTTPException as exc:
         return exc, []
     if roles is None:
