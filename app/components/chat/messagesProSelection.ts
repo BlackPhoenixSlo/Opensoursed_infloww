@@ -38,8 +38,9 @@ export function messagesProSelectionReducer(
     case "press":
       return { selected: action.sel, linkState: null, press: { prev: state.selected, sel: action.sel, msg: action.msg } };
     case "pressEnd": {
-      if (!state.press) return state;
-      const back = action.commit ? null : pressRevert(state);
+      // A committed press leaves state alone, so pointerup re-renders nothing; the next press or pick replaces `press`.
+      if (!state.press || action.commit) return state;
+      const back = pressRevert(state);
       if (!back) return { ...state, press: null };
       return back.prev ? { selected: back.prev, linkState: null, press: null } : initialMessagesProSelection(null);
     }

@@ -4,7 +4,7 @@
 import { useQuery } from "@tanstack/react-query";
 
 import { internalFoldersQuery } from "@/hooks/useInternalFolders";
-import { useOfFoldersMirror } from "@/hooks/useVaultCache";
+import { useOfFoldersMirror } from "@/hooks/useVaultCacheRead";
 
 export interface SellFolder { ref: string; name: string; count: number }
 

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 const platform = vi.hoisted(() => ({ current: "onlyfans" as "onlyfans" | "fansly" | "fanvue" | null }));
 vi.mock("@/contexts/UserContext", async (orig) => ({
@@ -15,6 +15,11 @@ import { relayPost, resetComposerHarness, routeRelay } from "./composerTestHarne
 import type { SavedReply } from "@/lib/relay";
 import { renderWithProviders } from "@/test-utils";
 import { QueryClient } from "@tanstack/react-query";
+import { richTextEditorMod } from "./chatChunks";
+
+beforeAll(async () => {
+  await Promise.all([import("./Composer"), import("./TemplatePicker"), richTextEditorMod.preload()]);
+});
 
 const seeded = () => {
   const c = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });

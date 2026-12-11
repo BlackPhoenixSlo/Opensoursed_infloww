@@ -8,6 +8,7 @@ import {
   accountLive, allLive, blocked, cellBusReducer, downAccounts, INITIAL_CELL_BUS, liveChanges, protoOf, streamDiff, streamedPlan,
   INITIAL_MAP_LOAD, mapLoadReducer, type CellBusState, type Proto,
 } from "./cellBusReducer";
+import { onActorRenewed, renewActor } from "./actorRenew";
 import { cellMode } from "./cellFlag";
 import { currentCellMap, loadCellMap, noteCellLive, onCellMap, onCellsUp, setStreamGrey } from "./cellMap";
 import type { CellMap } from "./cellInbox";
@@ -105,6 +106,9 @@ class Stream {
         return;
       case "NotifyConnected":
         this.host.streamState(this, fx.connected);
+        return;
+      case "Renew":
+        if (this.cell !== undefined) void renewActor().then((ok) => { if (!ok) this.send({ type: "RenewFailed" }); });
         return;
     }
   }
@@ -209,7 +213,7 @@ class EventBus implements Host {
   private paused = false;
   private cells: CellBusState = INITIAL_CELL_BUS;
   private map: CellMap | null = null;
-  private watching = false;
+  private watching: (() => void)[] | null = null;
   private mapRetry: ReturnType<typeof setTimeout> | null = null;
   private mapLoad = INITIAL_MAP_LOAD;
   private stateListeners = new Set<{ fn: StateFn; account?: string }>();
@@ -250,11 +254,25 @@ class EventBus implements Host {
     }
     this.resetMapLoad();
     if (!this.watching) {
-      this.watching = true;
-      onCellMap(() => { if (currentCellMap() !== this.map) this.replan(); });
-      onCellsUp((cell) => this.streams.get(cell)?.kick());
+      const woke = () => { for (const s of this.streams.values()) s.send({ type: "Woke", now: Date.now() }); };
+      const shown = () => { if (document.visibilityState === "visible") woke(); };
+      this.watching = [
+        onCellMap(() => { if (currentCellMap() !== this.map) this.replan(); }),
+        onCellsUp((cell) => this.streams.get(cell)?.kick()),
+        onActorRenewed(() => { for (const s of this.streams.values()) s.send({ type: "PassRenewed" }); }),
+      ];
+      if (typeof window !== "undefined") {
+        window.addEventListener("online", woke);
+        document.addEventListener("visibilitychange", shown);
+        this.watching.push(() => { window.removeEventListener("online", woke); document.removeEventListener("visibilitychange", shown); });
+      }
     }
     this.replan();
+  }
+
+  unwatch() {
+    for (const stop of this.watching ?? []) stop();
+    this.watching = null;
   }
 
   pause() {

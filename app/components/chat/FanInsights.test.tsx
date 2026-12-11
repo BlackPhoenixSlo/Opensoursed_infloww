@@ -18,6 +18,9 @@ import { Profiler, type ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 import { settled } from "@/test-utils";
+import { swipeRuntimeMod } from "@/hooks/useSwipe";
+
+beforeAll(() => swipeRuntimeMod.preload());
 
 const { relayGet, relayPut } = vi.hoisted(() => ({ relayGet: vi.fn(), relayPut: vi.fn() }));
 vi.mock("@/lib/relay", async (orig) => ({

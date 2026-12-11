@@ -65,6 +65,7 @@ function Wrap({ children }: { children: ReactNode }) {
 }
 
 beforeEach(() => {
+  vi.stubGlobal("matchMedia", (q: string) => ({ matches: false, media: q, addEventListener() {}, removeEventListener() {} }));
   accountsQ = LOADED;
   fanSpendCents = 0;
   fanUsername = null;

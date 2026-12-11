@@ -3,7 +3,7 @@
   "phases": ["requested", "delivered", "painted", "later", "error", "open", "waiting", "start", "done"],
   "routes": [
     "admin", "ai-rules", "analytics", "chatter-login", "creators", "employees", "fansly-manager", "fanvue-manager",
-    "focus", "full-ai-chatter", "group", "growth", "help-center", "login", "messages-pro", "notifications",
+    "full-ai-chatter", "group", "growth", "help-center", "login", "messages-pro", "notifications",
     "of-manager", "privacy-manager", "settings", "share", "share-for-share", "ultra"
   ],
   "errName": {

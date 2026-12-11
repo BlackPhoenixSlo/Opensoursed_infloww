@@ -8,7 +8,8 @@ import { MP } from "@/lib/messagesPro";
 import { UPLOAD_ACCEPT } from "@/hooks/useComposerUploads";
 import { preloadQuietly } from "@/lib/lazyModule";
 import { cn } from "@/lib/utils";
-import { ppvSectionMod, richTextEditorMod, vaultPickerMod } from "./chatChunks";
+import { richTextEditorMod, vaultPickerMod } from "./chatChunks";
+import { ppvSectionMod } from "./chatSurfaceChunks";
 import { MENU_PANEL } from "./MenuParts";
 import { useTranslationAllowed } from "@/lib/appliedSettings";
 

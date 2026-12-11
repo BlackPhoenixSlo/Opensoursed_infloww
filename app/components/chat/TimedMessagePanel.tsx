@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 
-import { EXECUTOR_MAX_MINUTES } from "@/hooks/useSendMessage";
+import { EXECUTOR_MAX_MINUTES } from "@/lib/sendLimits";
 import type { MP } from "@/lib/messagesPro";
 import { cn } from "@/lib/utils";
 import { POP, POP_HEAD, POP_PRIMARY, POP_ROW } from "./ComposerToolbar";

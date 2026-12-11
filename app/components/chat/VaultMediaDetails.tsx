@@ -1,31 +1,13 @@
 "use client";
 
 
-import { useEffect, useId, useRef, type KeyboardEvent } from "react";
+import { useEffect, useId, useRef } from "react";
 
 import VaultPreviewMedia from "@/components/vault/VaultPreviewMedia";
 import { askText, paidText } from "@/components/chat/vaultTileStatus";
 import { type FanVaultEntry } from "@/hooks/useFanVaultHistory";
 import { fmtDateTime, fmtDuration, fmtPrice } from "@/lib/format";
 import { type VaultMedia } from "@/lib/relay";
-
-export function cardAction(open: () => void) {
-  return {
-    role: "button",
-    tabIndex: 0,
-    onClick: (e: { stopPropagation: () => void }) => {
-      e.stopPropagation();
-      open();
-    },
-    onDoubleClick: (e: { stopPropagation: () => void }) => e.stopPropagation(),
-    onKeyDown: (e: KeyboardEvent) => {
-      if (e.key !== "Enter" && e.key !== " ") return;
-      e.preventDefault();
-      e.stopPropagation();
-      open();
-    },
-  } as const;
-}
 
 export interface VaultMediaDetailsProps {
   media: VaultMedia;

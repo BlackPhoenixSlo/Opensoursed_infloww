@@ -7,12 +7,12 @@ vi.mock("@/lib/relay", async (orig) => ({
   ...(await orig<typeof import("@/lib/relay")>()),
   relay: { post: vi.fn(), get: vi.fn() },
 }));
-vi.mock("@/hooks/useVaultCache", () => ({
+vi.mock("@/hooks/useVaultCacheRead", () => ({
   invalidateVaultGrid: vi.fn(async () => {}),
   mirrorItemsKey: (accountId: string) => ["vault-mirror-items", accountId],
 }));
 
-import { invalidateVaultGrid } from "@/hooks/useVaultCache";
+import { invalidateVaultGrid } from "@/hooks/useVaultCacheRead";
 import {
   ofUnreachable, refreshVaultFromOf, reloadBrokenThumbs, useOfRefresh, vaultBrowseSource, vaultPickerSource, vaultWholeSource,
   type VaultSource,

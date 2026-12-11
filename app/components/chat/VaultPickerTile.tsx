@@ -1,7 +1,7 @@
 "use client";
 
 
-import { memo, type MouseEvent } from "react";
+import { memo, type KeyboardEvent, type MouseEvent } from "react";
 
 import { type FanVaultEntry } from "@/hooks/useFanVaultHistory";
 import { SCRUB_FRAMES, type HoverPreviewController, useTileHoverState } from "@/hooks/useHoverPreview";
@@ -16,7 +16,6 @@ import { notWiredTitle } from "./NotWired";
 import { useTileScrubSlot } from "./TileScrubVideo";
 import { aiCaptionFor, VaultAiCaptionOverlay } from "./vaultAiCaption";
 import { VaultGifLoop } from "./VaultGifLoop";
-import { cardAction } from "./VaultMediaDetails";
 import {
   VAULT_CARD_CHECK, VAULT_CARD_CHECK_UNDER_INFO, VAULT_CARD_FOOT, VAULT_CARD_GIF, VAULT_CARD_GREYED, VAULT_CARD_INFO,
   VAULT_CARD_TAG, VAULT_CARD_TAGS, VAULT_CARD_UNSEND, VAULT_SHEET,
@@ -25,7 +24,28 @@ import { type usePhotoHover } from "./vaultPickerSelection";
 import { statsLabel } from "./vaultPickerStats";
 import { tilePreview } from "./vaultTilePreview";
 import { describeTile, pillText, resolveStatus, STATUS_DOT_CLASS, STATUS_RING_CLASS } from "./vaultTileStatus";
-import { gifClipSrc, isDrmOnlyVideo, progressiveVideoSrc, videoPosterFrames } from "./VaultVideoPreview";
+import { gifClipSrc, isDrmOnlyVideo, progressiveVideoSrc, videoPosterFrames } from "@/lib/vaultVideoSrc";
+
+function cardAction(open: () => void, preload?: () => void) {
+  return {
+    role: "button",
+    tabIndex: 0,
+    onPointerEnter: preload,
+    onPointerDown: preload,
+    onFocus: preload,
+    onClick: (e: { stopPropagation: () => void }) => {
+      e.stopPropagation();
+      open();
+    },
+    onDoubleClick: (e: { stopPropagation: () => void }) => e.stopPropagation(),
+    onKeyDown: (e: KeyboardEvent) => {
+      if (e.key !== "Enter" && e.key !== " ") return;
+      e.preventDefault();
+      e.stopPropagation();
+      open();
+    },
+  } as const;
+}
 
 export const TILE_HINT = "Click to select · double-click to attach";
 
@@ -66,13 +86,15 @@ export interface VaultPickerTileProps {
   onAttach: (m: VaultMedia) => void;
   onPreview: (m: VaultMedia) => void;
   onDetails: (d: { media: VaultMedia; atHistory: boolean }) => void;
+  onPreloadDetails?: () => void;
+  onPreloadPreview?: () => void;
   thumbs: ThumbRetry;
 }
 
 export const VaultPickerTile = memo(function VaultPickerTile({
   m, selected, accountId, fanId, sheetTile, useLocalVault, blurCls, captionOn,
   fanEntry, stat, onWall, wallCents, hover, photoHover, firstTileRef,
-  onTileClick, onAttach, onPreview, onDetails, thumbs,
+  onTileClick, onAttach, onPreview, onDetails, onPreloadDetails, onPreloadPreview, thumbs,
 }: VaultPickerTileProps) {
   const closePhoto = photoHover.close;
   const thumb = thumbs.tile(m);
@@ -219,6 +241,9 @@ export const VaultPickerTile = memo(function VaultPickerTile({
         <span
           role="button"
           tabIndex={0}
+          onPointerEnter={onPreloadPreview}
+          onPointerDown={onPreloadPreview}
+          onFocus={onPreloadPreview}
           onClick={(e) => {
             e.stopPropagation();
             onPreview(m);
@@ -281,7 +306,7 @@ export const VaultPickerTile = memo(function VaultPickerTile({
       {status && (
         <span
           {...(fanId != null
-            ? { ...cardAction(() => onDetails({ media: m, atHistory: true })), title: "Price history" }
+            ? { ...cardAction(() => onDetails({ media: m, atHistory: true }), onPreloadDetails), title: "Price history" }
             : { "aria-hidden": true })}
           className={cn(
             "absolute top-1 left-1 max-w-[calc(100%-2rem)] truncate px-1.5 h-4 rounded-full text-[9px] font-bold leading-4 shadow",
@@ -295,7 +320,7 @@ export const VaultPickerTile = memo(function VaultPickerTile({
       )}
       {fanId != null && (
         <span
-          {...cardAction(() => onDetails({ media: m, atHistory: false }))}
+          {...cardAction(() => onDetails({ media: m, atHistory: false }), onPreloadDetails)}
           aria-label="Media details"
           title="Media details"
           className={VAULT_CARD_INFO}

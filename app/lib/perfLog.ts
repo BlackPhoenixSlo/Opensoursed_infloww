@@ -2,14 +2,13 @@
 
 import { cellMode } from "@/lib/cellFlag";
 import { currentCellMap, onCellMap } from "@/lib/cellMap";
+import { onIdle } from "@/lib/idle";
 import { onPerfIdentity, perfActor, perfPrincipal } from "@/lib/perfIdentity";
 import { perfKindOk, perfMeta, perfPhaseOk } from "@/lib/perfKinds";
 import { CAPPED_KINDS, createObservers, type EventEntry, rollingCap } from "@/lib/perfObservers";
 import { takeReloadCause, uaFamily } from "@/lib/reloadCause";
-import {
-  byteLen, CHUNK_BYTES, CHUNK_EVENTS, type ChunkEnv, createPerfOutbox, eventBytes, eventId, idbStore, jitterMs, packChunks,
-  type SendResult,
-} from "@/lib/perfOutbox";
+import { byteLen, eventId, packChunks } from "@/lib/perfPack";
+import type { PerfV2Handle } from "@/lib/perfV2Runtime";
 import { type FgState, fgInit, fgMsAt, fgReduce, slowInit, slowName, slowReduce } from "@/lib/perfSignals";
 
 export type PerfPhase =
@@ -300,8 +299,6 @@ const FLUSH_MAX = 50;
 const POST_MAX = 500;
 const PENDING_MAX = 5000;
 const KEEPALIVE_CHUNK_BYTES = 60_000;
-const STATS_EVERY_MS = 60_000;
-const APP_VERSION = /^[0-9a-z]{8}$/;
 export const LEGACY_DROPS: Record<string, readonly string[]> = {
   tab: ["reloadCause", "ua"], "chat.list": ["status"], "chat.messages": [],
   "chat.open": ["warm", "warmedBy", "inputDelayMs"],
@@ -317,6 +314,8 @@ const KEEPALIVE_BUDGET_BYTES = 65_536;
 type Pending = { actor: string | null; evt: PerfEvent };
 type Chunk = { actor: string | null; items: Pending[]; body: string; bytes: number };
 const pendingForIngest: Pending[] = [];
+const earlyOutbox: PerfEvent[] = [];
+const earlyAcked: string[] = [];
 let heldForUrl = false;
 let failing = false;
 let inFlight = 0;
@@ -325,13 +324,10 @@ const OP_ACTOR_MAX = 500;
 const opActor = new Map<string, string | null>();
 let flushTimer: ReturnType<typeof setInterval> | null = null;
 let capturing = true;
-let v2FromSeq: number | null = null;
-let lastStatsAt = -Infinity;
 let lastPrincipal: string | null = null;
-let storage: "idb" | "memory" = "memory";
-let unloadSentSeq = -1;
-const counts = { lost: 0, rejected: 0, droppedPrincipal: 0 };
-let outbox: ReturnType<typeof createPerfOutbox> | null = null;
+const counts = { lost: 0 };
+let v2: PerfV2Handle | null = null;
+let v2Promise: Promise<PerfV2Handle | null> | null = null;
 const ingestDisabled =
   typeof window !== "undefined" &&
   Boolean((window as Window & { __perfLogNoIngest?: boolean }).__perfLogNoIngest);
@@ -403,182 +399,156 @@ function capPending(): void {
   }
 }
 
-function placedCell(accountId: string | undefined): string | undefined {
-  if (accountId == null) return undefined;
-  const cell = currentCellMap()?.accounts.find((a) => a.account_id === accountId)?.cell;
-  return cell && CELL.test(cell) ? cell : undefined;
-}
-
-function v2Event(e: PerfEvent): Record<string, unknown> {
-  const meta = { ...e.meta };
-  const seq = meta.seq;
-  const rid = meta.rid;
-  delete meta.docId;
-  delete meta.seq;
-  delete meta.rid;
-  return {
-    v: 2, kind: e.kind, opId: e.opId, phase: e.phase, ts: e.ts, seq, ...(typeof rid === "string" ? { rid } : {}),
-    fgMs: e.fgMs, startMs: e.startMs, accountId: e.accountId, cell: e.cell ?? placedCell(e.accountId), trigger: e.trigger,
-    ...(e.meta ? { meta } : {}),
-  };
-}
-
-function pageEnv(): ChunkEnv {
-  const app = process.env.NEXT_PUBLIC_BUILD_ID;
-  return { parentTabId: TAB_CTX.parentTabId, ...(app && APP_VERSION.test(app) ? { appVersion: app } : {}) };
-}
-
-function v2Body(principal: string, events: readonly PerfEvent[], env: ChunkEnv = pageEnv()): string {
-  const first = events[0];
-  return JSON.stringify({
-    tabId: first?.tabId ?? TAB_CTX.tabId,
-    docId: typeof first?.meta?.docId === "string" ? first.meta.docId : DOC_ID,
-    parentTabId: env.parentTabId ?? null,
-    ...(env.appVersion && APP_VERSION.test(env.appVersion) ? { appVersion: env.appVersion } : {}),
-    principal,
-    sentAt: Date.now(),
-    events: events.map(v2Event),
-  });
-}
-
-function postV2(url: string, body: string, keepalive = false): Promise<SendResult> {
-  return fetch(url, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body,
-    keepalive,
-    credentials: "same-origin",
-    referrerPolicy: "no-referrer",
-  }).then(async (r) => {
-    const reply: SendResult = { status: r.status, body: await r.json().catch(() => undefined) };
-    const after = Number(r.headers.get("Retry-After"));
-    if (r.headers.has("Retry-After") && Number.isFinite(after) && after >= 0) reply.retryAfterMs = after * 1000;
-    return reply;
-  });
-}
-
-function noteReply(body: unknown): boolean {
-  if (typeof body !== "object" || body === null || (body as { v?: unknown }).v !== 2) return false;
-  const b = body as { rejected?: unknown; droppedPrincipal?: unknown; capture?: unknown };
-  if (Number.isSafeInteger(b.rejected)) counts.rejected += b.rejected as number;
-  if (Number.isSafeInteger(b.droppedPrincipal)) counts.droppedPrincipal += b.droppedPrincipal as number;
-  setCapture(b.capture !== false);
-  return true;
-}
-
 function setCapture(on: boolean): void {
   if (on === capturing) return;
   capturing = on;
   captureListeners.forEach((fn) => fn());
   if (on) {
-    void outbox?.captureOn();
+    v2?.captureOn();
     if (!observersOff) observers.start();
     return;
   }
   pendingForIngest.length = 0;
-  void outbox?.captureOff();
+  earlyOutbox.length = 0;
+  v2?.captureOff();
   observers.stop();
 }
 
-function sendV2(principal: string, events: PerfEvent[], env?: ChunkEnv): Promise<SendResult> {
-  const url = ingestUrl();
-  if (!url) heldForUrl = true;
-  if (v2FromSeq === null || !url || typeof fetch !== "function") return Promise.resolve({ status: 0 });
-  return postV2(url, v2Body(principal, events, env)).then((r) => {
-    if (r.status === 200) noteReply(r.body);
-    return r;
-  });
-}
+export const EARLY_STASH_KEY = "chatterly:perf-early-v2";
+export const EARLY_ADOPTED_KEY = "chatterly:perf-early-adopted-v2";
+const EARLY_STASH_MAX_BYTES = 48 * 1024;
+let v2IdleScheduled = false;
 
-function goV2(): void {
-  if (v2FromSeq !== null) return;
-  v2FromSeq = docSeq;
-  pendingForIngest.length = 0;
-  void outbox?.online();
-}
-
-function statsMeta(): Record<string, unknown> {
-  const d = outbox?.state().drops;
-  return {
-    seqHigh: docSeq,
-    drops: counts.lost + (d ? d.full + d.expired + d.principal : 0),
-    rejected: counts.rejected,
-    droppedPrincipal: counts.droppedPrincipal,
-    ...(v2FromSeq != null ? { v2FromSeq } : {}),
-    storage,
-    ...observers.stats(),
-  };
-}
-
-function captureStats(now: number): void {
-  if (!outbox || now - lastStatsAt < STATS_EVERY_MS) return;
-  const probe = v2FromSeq === null || !capturing;
-  const principal = perfPrincipal();
-  const url = ingestUrl();
-  if (probe && (!principal || !url || typeof fetch !== "function")) return;
-  lastStatsAt = now;
-  const evt = emit({ opId: perfOpId("capture.stats"), kind: "capture.stats", phase: "done", ts: nowMs(), meta: statsMeta() });
-  if (!probe || !evt || !principal || !url) return;
-  postV2(url, v2Body(principal, [evt])).then((r) => {
-    if (r.status === 200 && noteReply(r.body)) goV2();
-  }, () => undefined);
-}
-
-const seqOf = (e: PerfEvent) => e.meta?.seq as number;
-
-function sendOnUnload(url: string, principal: string, events: PerfEvent[]): void {
-  if (events.length === 0) return;
-  const body = v2Body(principal, events);
-  const bytes = byteLen(body);
-  if (keepaliveInFlight + bytes > KEEPALIVE_BUDGET_BYTES) return;
-  keepaliveInFlight += bytes;
-  const settle = () => { keepaliveInFlight -= bytes; };
+function consumeAdoptedMaxSeq(docId: string): number {
+  if (typeof localStorage === "undefined") return -1;
   try {
-    postV2(url, body, true).then(settle, settle);
-    unloadSentSeq = Math.max(unloadSentSeq, ...events.map(seqOf));
+    const raw = localStorage.getItem(EARLY_ADOPTED_KEY);
+    if (!raw) return -1;
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return -1;
+    let maxSeq = -1;
+    const keep: unknown[] = [];
+    for (const item of parsed) {
+      const r = item as { docId?: unknown; maxSeq?: unknown } | null;
+      if (r && r.docId === docId) {
+        if (typeof r.maxSeq === "number" && Number.isFinite(r.maxSeq)) maxSeq = Math.max(maxSeq, r.maxSeq);
+      } else {
+        keep.push(item);
+      }
+    }
+    if (maxSeq >= 0) {
+      if (keep.length) localStorage.setItem(EARLY_ADOPTED_KEY, JSON.stringify(keep));
+      else localStorage.removeItem(EARLY_ADOPTED_KEY);
+    }
+    return maxSeq;
   } catch {
-    settle();
+    return -1;
   }
 }
 
-function unloadSend(lead: [number, number] | null): void {
-  const s = outbox?.state();
-  const url = ingestUrl();
-  if (!s || !url || s.principal === null || s.provisional || s.off || Date.now() < s.heldUntil) return;
-  if (typeof fetch !== "function") return;
-  const fresh = [...Object.values(s.chunks).flatMap((c) => c.events), ...s.pending]
-    .filter((e) => e.meta?.docId === DOC_ID && seqOf(e) > unloadSentSeq)
-    .sort((a, b) => seqOf(a) - seqOf(b));
-  const first = (e: PerfEvent) => lead !== null && seqOf(e) >= lead[0] && seqOf(e) < lead[1];
-  sendOnUnload(url, s.principal, fresh.filter(first));
-  const room = Math.min(CHUNK_BYTES, KEEPALIVE_BUDGET_BYTES - keepaliveInFlight) - 1024;
-  const [newest] = packChunks(fresh.filter((e) => !first(e)).reverse(), eventBytes, CHUNK_EVENTS, room);
-  if (newest) sendOnUnload(url, s.principal, newest.reverse());
+function scheduleV2(): void {
+  if (v2 || v2Promise || v2IdleScheduled || ingestDisabled || !perfPrincipal()) return;
+  v2IdleScheduled = true;
+  onIdle(() => {
+    v2IdleScheduled = false;
+    if (!v2 && !ingestDisabled && perfPrincipal()) void ensureV2();
+  }, 2_000);
+}
+
+function stashEarlyOutbox(): void {
+  if (!capturing || earlyOutbox.length === 0 || typeof localStorage === "undefined") return;
+  const principal = lastPrincipal ?? perfPrincipal();
+  if (!principal) return;
+  try {
+    const raw = localStorage.getItem(EARLY_STASH_KEY);
+    const prev = raw ? (JSON.parse(raw) as unknown[]) : [];
+    const list = (Array.isArray(prev) ? prev : [])
+      .filter((x) => typeof x === "object" && x !== null && (x as { docId?: unknown }).docId !== DOC_ID)
+      .slice(-3);
+    const app = process.env.NEXT_PUBLIC_BUILD_ID;
+    const entry = {
+      docId: DOC_ID,
+      tabId: TAB_CTX.tabId,
+      principal,
+      savedAt: Date.now(),
+      env: { parentTabId: TAB_CTX.parentTabId, ...(app ? { appVersion: app } : {}) },
+      events: earlyOutbox,
+    };
+    const next = [...list, entry];
+    let json = JSON.stringify(next);
+    if (json.length > EARLY_STASH_MAX_BYTES) json = JSON.stringify([entry]);
+    if (json.length <= EARLY_STASH_MAX_BYTES) localStorage.setItem(EARLY_STASH_KEY, json);
+  } catch { }
+}
+
+function ensureV2(): Promise<PerfV2Handle | null> {
+  if (ingestDisabled) return Promise.resolve(null);
+  if (v2) return Promise.resolve(v2);
+  if (!v2Promise) {
+    v2Promise = import("./perfV2Runtime").then((m) => {
+      const adoptedMaxSeq = consumeAdoptedMaxSeq(DOC_ID);
+      const earlyEvents = earlyOutbox.splice(0).filter((e) => {
+        const s = e.meta?.seq;
+        return adoptedMaxSeq < 0 || typeof s !== "number" || s > adoptedMaxSeq;
+      });
+      const handle = m.createPerfV2({
+        docId: DOC_ID,
+        tabCtx: TAB_CTX,
+        ingestUrl,
+        onHeldForUrl: () => { heldForUrl = true; },
+        onCaptureChange: setCapture,
+        onGoV2: () => { pendingForIngest.length = 0; },
+        emitStats: (meta) => emit({ opId: perfOpId("capture.stats"), kind: "capture.stats", phase: "done", ts: nowMs(), meta }),
+        observerStats: () => observers.stats(),
+        getDocSeq: () => docSeq,
+        getLost: () => counts.lost,
+        isCapturing: () => capturing,
+        getPrincipal: perfPrincipal,
+        keepaliveFree: () => KEEPALIVE_BUDGET_BYTES - keepaliveInFlight,
+        reserveKeepalive: (bytes) => {
+          if (keepaliveInFlight + bytes > KEEPALIVE_BUDGET_BYTES) return null;
+          keepaliveInFlight += bytes;
+          return () => { keepaliveInFlight -= bytes; };
+        },
+        earlyEvents,
+        earlyAcked: earlyAcked.splice(0),
+        initialPrincipal: lastPrincipal,
+      });
+      v2 = handle;
+      return handle;
+    }, () => {
+      v2Promise = null;
+      return null;
+    });
+  }
+  return v2Promise;
 }
 
 function onHide(lead: [number, number] | null = null): void {
   flushNow(true);
-  if (!outbox) return;
-  void outbox.hidden();
-  if (v2FromSeq !== null && capturing) unloadSend(lead);
-}
-
-function retry(herd: boolean): void {
-  if (v2FromSeq === null || !outbox) return;
-  const wait = Math.max(0, outbox.state().retryAt - Date.now());
-  if (!herd && wait === 0) void outbox.visible();
-  else setTimeout(() => void outbox?.online(), jitterMs(Math.random(), wait));
+  if (!v2) {
+    stashEarlyOutbox();
+    return;
+  }
+  v2.hidden();
+  if (v2.v2Active() && capturing) v2.unloadSend(lead);
 }
 
 function syncPrincipal(): void {
   const p = perfPrincipal();
   if (!p || p === lastPrincipal) return;
+  if (!v2 && lastPrincipal !== null) {
+    counts.lost += earlyOutbox.length;
+    earlyOutbox.length = 0;
+    earlyAcked.length = 0;
+  }
   lastPrincipal = p;
-  void outbox?.setPrincipal(p, true);
+  if (v2) v2.setPrincipal(p);
+  else scheduleV2();
 }
 
 function requeue(items: Pending[]): void {
-  if (!capturing || v2FromSeq !== null) return;
+  if (!capturing || v2?.v2Active()) return;
   failing = true;
   pendingForIngest.unshift(...items);
   capPending();
@@ -608,7 +578,11 @@ function post(url: string, c: Chunk, keepalive: boolean): void {
       settle();
       if (r.status === 429 || r.status >= 500) requeue(c.items);
       else if (probe) failing = false;
-      if (r.status === 200) outbox?.ack(c.items.map((p) => eventId(p.evt)));
+      if (r.status === 200) {
+        const ids = c.items.map((p) => eventId(p.evt));
+        if (v2) v2.ack(ids);
+        else if (earlyAcked.length < PENDING_MAX) earlyAcked.push(...ids.slice(0, PENDING_MAX - earlyAcked.length));
+      }
     }, () => {
       settle();
       requeue(c.items);
@@ -682,11 +656,17 @@ function legacyShape(evt: PerfEvent): boolean {
 function queueForIngest(evt: PerfEvent, actor?: string | null): void {
   if (ingestDisabled || !capturing) return;
   const origin = actor === undefined ? actorOfFirstPhase(evt) : actor;
-  const legacy = v2FromSeq === null && legacyShape(evt);
-  if (outbox && storable(evt, origin)) outbox.add([evt]);
-  else if (outbox && !legacy) counts.lost += 1;
+  const v2On = v2?.v2Active() ?? false;
+  const legacy = !v2On && legacyShape(evt);
+  if (storable(evt, origin)) {
+    if (v2) v2.add(evt);
+    else if (earlyOutbox.length < PENDING_MAX) earlyOutbox.push(evt);
+    else counts.lost += 1;
+  } else if (!legacy) {
+    counts.lost += 1;
+  }
   if (!legacy) {
-    if (v2FromSeq !== null && (outbox?.state().pending.length ?? 0) >= FLUSH_MAX) queueMicrotask(() => void outbox?.flush());
+    if (v2On && (v2?.pendingCount() ?? 0) >= FLUSH_MAX) queueMicrotask(() => v2?.flush());
     return;
   }
   pendingForIngest.push({ actor: origin, evt });
@@ -720,12 +700,6 @@ if (typeof window !== "undefined" && TAB_CTX.tabId !== "ssr") {
     }
   } catch { }
 
-  if (!ingestDisabled) {
-    const store = idbStore();
-    storage = store ? "idb" : "memory";
-    outbox = createPerfOutbox({ docId: DOC_ID, send: sendV2, store, env: pageEnv() });
-  }
-
   emit({
     opId: TAB_CTX.tabId,
     kind: "tab",
@@ -748,20 +722,33 @@ if (typeof window !== "undefined" && TAB_CTX.tabId !== "ssr") {
 
   if (flushTimer == null) {
     flushTimer = setInterval(() => {
-      captureStats(Date.now());
+      if (v2) {
+        v2.captureStats(Date.now());
+        flushNow();
+        if (v2.v2Active()) v2.flush();
+        return;
+      }
+      if (!ingestDisabled && perfPrincipal()) {
+        void ensureV2().then(() => {
+          v2?.captureStats(Date.now());
+          flushNow();
+          if (v2?.v2Active()) v2.flush();
+        });
+        return;
+      }
       flushNow();
-      if (v2FromSeq !== null) void outbox?.flush();
     }, FLUSH_INTERVAL_MS);
   }
 
   fg = fgInit(tabVisible(), nowMs());
   if (!observersOff) observers.start();
   onPerfIdentity(syncPrincipal);
+  syncPrincipal();
   onCellMap(() => {
     if (!heldForUrl || !ingestUrl()) return;
     heldForUrl = false;
     flushNow();
-    if (v2FromSeq !== null) void outbox?.online();
+    if (v2?.v2Active()) v2.online();
   });
 
   window.addEventListener("pagehide", () => {
@@ -771,11 +758,11 @@ if (typeof window !== "undefined" && TAB_CTX.tabId !== "ssr") {
     }
     onHide([from, docSeq]);
   }, { capture: true });
-  window.addEventListener("online", () => retry(true));
+  window.addEventListener("online", () => v2?.retry(true));
   document.addEventListener("visibilitychange", () => {
     fg = fgReduce(fg, { type: tabVisible() ? "visible" : "hidden", at: nowMs() });
     vis();
     if (document.visibilityState === "hidden") onHide();
-    else retry(false);
+    else v2?.retry(false);
   }, { capture: true });
 }

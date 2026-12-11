@@ -1,7 +1,7 @@
 "use client";
 
 
-import { CreatorPlatformBadge, useCreatorPlatformName } from "@/components/shell/PlatformSwitcher";
+import { CreatorPlatformBadge, useCreatorPlatformName } from "@/components/shell/PlatformBadge";
 import { useScope } from "@/contexts/ScopeContext";
 import { IfSelect, type IfOption } from "@/components/ui/ifSelect";
 import type { AccountMeta } from "@/lib/relay";

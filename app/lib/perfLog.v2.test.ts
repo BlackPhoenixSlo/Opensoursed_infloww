@@ -54,6 +54,7 @@ function fakeFetch(url: string, init: RequestInit) {
 async function boot() {
   vi.resetModules();
   vi.doMock("./perfOutbox", async (orig) => ({ ...(await orig<typeof import("./perfOutbox")>()), idbStore: () => store }));
+  await import("./perfV2Runtime");
   const perf = await import("./perfLog");
   const { setPerfIdentity } = await import("./perfIdentity");
   const docId = perf.perfSnapshot()[0].meta?.docId as string;
@@ -92,6 +93,7 @@ beforeEach(() => {
   visibility = "visible";
   Object.defineProperty(document, "visibilityState", { configurable: true, get: () => visibility });
   sessionStorage.clear();
+  localStorage.clear();
 });
 
 afterEach(() => {
@@ -434,6 +436,143 @@ it("capture.stats drops count only events nothing sends", async () => {
   server = "new";
   await run(60_000);
   expect(p.v2().filter((e) => e.kind === "capture.stats").at(-1)?.meta?.drops).toBe(1);
+});
+
+it("pagehide before the runtime loads persists early events and the next document delivers them", async () => {
+  const a = await boot();
+  a.setPerfIdentity("chatter", "7");
+  const send = a.perfOpId("chat.send");
+  a.perfLog(send, "chat.send", "done", { confirmed: true, hasMedia: false });
+  window.dispatchEvent(new Event("pagehide"));
+  vi.clearAllTimers();
+
+  const b = await boot();
+  await signIn(b);
+  await run(10_000);
+  const delivered = posts.filter((s) => s.ok && s.body.docId === a.docId).flatMap((s) => s.body.events);
+  expect(delivered.map((e) => e.kind)).toEqual(expect.arrayContaining(["tab", "tab.vis", "chat.send"]));
+  expect(delivered.find((e) => e.opId === send)?.meta).toMatchObject({ confirmed: true });
+});
+
+it("closing a tab before the runtime loads delivers its early events when a new tab signs in", async () => {
+  const a = await boot();
+  a.setPerfIdentity("chatter", "7");
+  const send = a.perfOpId("chat.send");
+  a.perfLog(send, "chat.send", "done", { confirmed: true, hasMedia: false });
+  window.dispatchEvent(new Event("pagehide"));
+  vi.clearAllTimers();
+
+  sessionStorage.clear();
+  const b = await boot();
+  await signIn(b);
+  await run(70_000);
+  const delivered = posts.filter((s) => s.ok && s.body.docId === a.docId).flatMap((s) => s.body.events);
+  expect(delivered.map((e) => e.kind)).toEqual(expect.arrayContaining(["tab", "tab.vis", "chat.send"]));
+  expect(delivered.find((e) => e.opId === send)?.meta).toMatchObject({ confirmed: true });
+});
+
+it("hiding early, returning, logging while the server is down, then pagehide delivers the later event on next load", async () => {
+  const a = await boot();
+  a.setPerfIdentity("chatter", "7");
+  visibility = "hidden";
+  document.dispatchEvent(new Event("visibilitychange"));
+  visibility = "visible";
+  document.dispatchEvent(new Event("visibilitychange"));
+  await run(10_000);
+
+  down = true;
+  const later = a.perfOpId("chat.send");
+  a.perfLog(later, "chat.send", "done", { confirmed: true, hasMedia: false });
+  window.dispatchEvent(new Event("pagehide"));
+  await run(0);
+  vi.clearAllTimers();
+  vi.setSystemTime(T0 + 11_000);
+
+  down = false;
+  const b = await boot();
+  await signIn(b);
+  await run(70_000);
+  const delivered = posts.filter((s) => s.ok && s.body.docId === a.docId).flatMap((s) => s.body.events);
+  expect(delivered.some((e) => e.opId === later)).toBe(true);
+});
+
+it("switching chatter 7 to 8 before the runtime loads drops 7's queued events instead of posting them under 8", async () => {
+  const p = await boot();
+  p.setPerfIdentity("chatter", "7");
+  const op7 = p.perfOpId("chat.send");
+  p.perfLog(op7, "chat.send", "done", { confirmed: true, hasMedia: false });
+  p.setPerfIdentity("chatter", "8");
+  const op8 = p.perfOpId("chat.send");
+  p.perfLog(op8, "chat.send", "done", { confirmed: true, hasMedia: false });
+  await run(10_000);
+  await run(30_000);
+  const postedUnder8 = posts.filter((s) => isV2(s) && s.body.principal === "c:8").flatMap((s) => s.body.events);
+  expect(postedUnder8.some((e) => e.opId === op7)).toBe(false);
+  expect(postedUnder8.some((e) => e.opId === op8)).toBe(true);
+});
+
+it("adopted early stash writes to a disjoint chunk key range so it never overwrites the origin tab's :0 chunk", async () => {
+  const a = await boot();
+  a.setPerfIdentity("chatter", "7");
+  const opEarly = a.perfOpId("chat.send");
+  a.perfLog(opEarly, "chat.send", "done", { confirmed: true, hasMedia: false });
+  window.dispatchEvent(new Event("pagehide"));
+  vi.clearAllTimers();
+
+  const opOrigin = "chat.send:origin:1";
+  await store.apply([{
+    key: `c:7:${a.docId}:0`,
+    value: {
+      savedAt: 0,
+      firstAt: Date.now(),
+      events: [{ opId: opOrigin, kind: "chat.send", phase: "done", ts: Date.now(), tabId: "t-origin", meta: { docId: a.docId, seq: 99 } }],
+    },
+  }], []);
+
+  down = true;
+  const b = await boot();
+  b.setPerfIdentity("chatter", "7");
+  await run(10_000);
+  const keys = (await store.list()).map((r) => r.key);
+  expect(keys).toContain(`c:7:${a.docId}:0`);
+  expect(keys).toContain(`c:7:${a.docId}:1000000`);
+
+  down = false;
+  await run(70_000);
+  const delivered = posts.filter((s) => s.ok && s.body.docId === a.docId).flatMap((s) => s.body.events);
+  expect(delivered.some((e) => e.opId === opOrigin)).toBe(true);
+  expect(delivered.some((e) => e.opId === opEarly)).toBe(true);
+});
+
+it("origin tab drops early events already adopted by another tab instead of sending them twice", async () => {
+  const idleCbs: (() => void)[] = [];
+  vi.stubGlobal("requestIdleCallback", (cb: () => void) => { idleCbs.push(cb); return idleCbs.length; });
+  vi.stubGlobal("cancelIdleCallback", () => {});
+
+  const a = await boot();
+  a.setPerfIdentity("chatter", "7");
+  const opEarly = a.perfOpId("chat.send");
+  a.perfLog(opEarly, "chat.send", "done", { confirmed: true, hasMedia: false });
+  visibility = "hidden";
+  document.dispatchEvent(new Event("visibilitychange"));
+  const runAIdle = idleCbs.splice(0);
+  vi.clearAllTimers();
+  vi.setSystemTime(T0 + 65_000);
+
+  down = true;
+  sessionStorage.clear();
+  const b = await boot();
+  b.setPerfIdentity("chatter", "7");
+  idleCbs.splice(0).forEach((fn) => fn());
+  await run(10_000);
+
+  runAIdle.forEach((fn) => fn());
+  await run(10_000);
+
+  down = false;
+  await run(70_000);
+  const posted = posts.filter((s) => s.ok && s.body.docId === a.docId).flatMap((s) => s.body.events);
+  expect(posted.filter((e) => e.opId === opEarly)).toHaveLength(1);
 });
 
 it("chat.send carrying the send split never takes the legacy shape", async () => {

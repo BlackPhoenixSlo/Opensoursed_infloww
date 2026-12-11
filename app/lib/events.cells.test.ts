@@ -54,16 +54,33 @@ beforeEach(() => {
   map = MAP;
   load.mockReset().mockResolvedValue(MAP);
   vi.stubGlobal("EventSource", FakeEventSource);
+  renewStatus = 200;
+  renewHeld = null;
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url !== "/auth/actor") return new Response(null, { status: 404 });
+    await renewHeld;
+    return new Response(null, { status: renewStatus });
+  }));
   vi.stubGlobal("performance", {
     timeOrigin: 0,
     now: () => Date.now(),
     getEntriesByType: (type: string) => type === "navigation" ? [{ nextHopProtocol: "h2" }] : [],
   });
 });
-afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
+let renewStatus = 200;
+let renewHeld: Promise<void> | null = null;
+let bus: { unwatch(): void } | null = null;
+afterEach(async () => {
+  bus?.unwatch();
+  bus = null;
+  (await import("./actorRenew")).resetActorRenewal();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
 
 async function started() {
   const { eventBus } = await import("./events");
+  bus = eventBus;
   eventBus.on("toasts", () => {});
   eventBus.setScope("all");
   vi.advanceTimersByTime(50);
@@ -107,6 +124,153 @@ describe("a Cell's stream and the Cell-down tracker", () => {
     bus.pause();
     expect(live).not.toHaveBeenCalledWith(expect.anything(), false);
     bus.resume();
+  });
+});
+
+describe("a Cell stream refused for a stale pass", () => {
+  const renews = () => vi.mocked(fetch).mock.calls.filter(([u]) => u === "/auth/actor").length;
+  const opens = (cell: string) => FakeEventSource.all.filter((e) => e.url.includes(`cell=${cell}`));
+  const refuse = (es: FakeEventSource) => { es.readyState = 2; es.onerror?.(); };
+  const visible = () => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "visible" });
+    document.dispatchEvent(new Event("visibilitychange"));
+  };
+  async function live(cells = ["c0", "s01", "s02"]) {
+    const bus = await started();
+    for (const c of cells) { of(c).onopen?.(); of(c).emit("toasts", `${c}.1`); }
+    await vi.advanceTimersByTimeAsync(0);
+    vi.mocked(fetch).mockClear();
+    return bus;
+  }
+  async function refusedRenewFailed() {
+    renewStatus = 503;
+    const bus = await live();
+    refuse(of("s01"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(renews()).toBe(1);
+    return bus;
+  }
+
+  it("renews the pass once and reopens within a second from its cursor", async () => {
+    const bus = await live();
+    refuse(of("s01"));
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(renews()).toBe(1);
+    expect(opens("s01")).toHaveLength(2);
+    expect(of("s01").url).toBe("/events?scope=all&lease=1&last_event_id=s01.1&cell=s01");
+    bus.pause();
+  });
+
+  it("Cell outage with Control up: renew works, still refused, five wakes: one renew in total", async () => {
+    const bus = await live();
+    refuse(of("s01"));
+    await vi.advanceTimersByTimeAsync(0);
+    for (let i = 0; i < 5; i++) {
+      refuse(of("s01"));
+      for (const fn of ups) fn("s01");
+      await vi.advanceTimersByTimeAsync(4_000);
+      window.dispatchEvent(new Event("online"));
+    }
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(renews()).toBe(1);
+    bus.pause();
+  });
+
+  it("Control down: no loop under the probe's kicks; online asks again; flips within 3 s ask nothing more", async () => {
+    const bus = await refusedRenewFailed();
+    for (let i = 0; i < 10; i++) {
+      await vi.advanceTimersByTimeAsync(2_000);
+      for (const fn of ups) fn("s01");
+      refuse(of("s01"));
+    }
+    expect(renews()).toBe(1);
+    window.dispatchEvent(new Event("online"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(renews()).toBe(2);
+    for (let i = 0; i < 5; i++) { visible(); await vi.advanceTimersByTimeAsync(500); }
+    expect(renews()).toBe(2);
+    bus.pause();
+  });
+
+  it("the tab turning visible asks again after a failed renew; Control back: the stream reopens", async () => {
+    const bus = await refusedRenewFailed();
+    await vi.advanceTimersByTimeAsync(5_000);
+    renewStatus = 200;
+    const before = opens("s01").length;
+    visible();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(renews()).toBe(2);
+    expect(opens("s01")).toHaveLength(before + 1);
+    bus.pause();
+  });
+
+  it("a wake while the renew waits: no second POST, no reopen; when it lands: exactly one reopen", async () => {
+    let release!: () => void;
+    renewHeld = new Promise((r) => { release = r; });
+    const bus = await live();
+    refuse(of("s01"));
+    await vi.advanceTimersByTimeAsync(0);
+    const before = opens("s01").length;
+    window.dispatchEvent(new Event("online"));
+    visible();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(renews()).toBe(1);
+    expect(opens("s01")).toHaveLength(before);
+    release();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(opens("s01")).toHaveLength(before + 1);
+    bus.pause();
+  });
+
+  it("idle pause: renew fails, pause, wake dropped, resume, refused: asks again", async () => {
+    const bus = await refusedRenewFailed();
+    bus.pause();
+    window.dispatchEvent(new Event("online"));
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(renews()).toBe(1);
+    bus.resume();
+    refuse(of("s01"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(renews()).toBe(2);
+    bus.pause();
+  });
+
+  it("five Cell streams refused at once: one POST, each stream reopens once", async () => {
+    const cells = ["s01", "s02", "s03", "s04", "s05"];
+    map = { ...MAP, cells, accounts: cells.map((cell, i) => ({ platform: "onlyfans", account_id: String(i), cell })) };
+    const bus = await live(["c0", ...cells]);
+    for (const c of cells) refuse(of(c));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(renews()).toBe(1);
+    expect(cells.map((c) => opens(c).length)).toEqual([2, 2, 2, 2, 2]);
+    bus.pause();
+  });
+
+  it.each<[string, (m: typeof import("./actorRenew")) => Promise<unknown>]>([
+    ["the 5-min timer's", (m) => m.renewActor()],
+    ["fetchRenewing's", (m) => m.fetchRenewing("/admin/x", {})],
+  ])("%s fresh pass reopens a refused stream at once", async (_n, renew) => {
+    const bus = await refusedRenewFailed();
+    renewStatus = 200;
+    const before = opens("s01").length;
+    await renew(await import("./actorRenew"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(opens("s01")).toHaveLength(before + 1);
+    expect(opens("s02")).toHaveLength(1);
+    bus.pause();
+  });
+
+  it("guard: a healthy rollover (stream ends, browser reconnects) renews nothing", async () => {
+    const bus = await live();
+    const s01 = of("s01");
+    s01.readyState = 0;
+    s01.onerror?.();
+    s01.readyState = 1;
+    s01.onopen?.();
+    for (let t = 0; t < 60_000; t += 20_000) { await vi.advanceTimersByTimeAsync(20_000); s01.emit("ping", "", "{}"); }
+    expect(renews()).toBe(0);
+    expect(opens("s01")).toHaveLength(1);
+    bus.pause();
   });
 });
 

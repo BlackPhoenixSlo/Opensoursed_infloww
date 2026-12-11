@@ -7,7 +7,7 @@ import { useUngroupedPlatformAccounts } from "@/hooks/useAccounts";
 import { useAllModelsInclude } from "@/hooks/useAllModelsInclude";
 import { useScope } from "@/contexts/ScopeContext";
 import { IfLabel, IfNativeSelect } from "@/components/ui/infloww";
-import { useCreatorPlatformName } from "@/components/shell/PlatformSwitcher";
+import { useCreatorPlatformName } from "@/components/shell/PlatformBadge";
 import type { AccountMeta } from "@/lib/relay";
 
 export function AccountPicker({

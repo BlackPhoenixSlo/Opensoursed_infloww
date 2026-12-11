@@ -144,7 +144,7 @@ describe("eventBus dead stream (open socket, no frames)", () => {
     expect(live().map((e) => e.url)).toEqual(["/events?scope=model%3A7&lease=1"]);
   });
 
-  it("paused: no reopen however long the silence", async () => {
+  it("guard: paused: no reopen however long the silence", async () => {
     const bus = await connected();
     FakeEventSource.all[0].emit("toasts", "e1.41");
     bus.pause();

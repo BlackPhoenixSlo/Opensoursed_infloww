@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { fetchRenewing, renewActor, resetActorRenewal } from "./actorRenew";
+import { fetchRenewing, onActorRenewed, renewActor, resetActorRenewal } from "./actorRenew";
 
 afterEach(() => {
   resetActorRenewal();
@@ -99,4 +99,19 @@ it("a Cell's actor 401 waits for the mint only until the caller's deadline, then
 
   await expect(request).resolves.toBe(unauthorized);
   expect(fetch.mock.calls.map(([path]) => path)).toEqual(["/auth/actor", "/api/of/v2/chats"]);
+});
+
+it("a listener that throws leaves the renew successful and the other listeners still hear it", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response()));
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  const heard = vi.fn();
+  const stops = [onActorRenewed(() => { throw new Error("boom"); }), onActorRenewed(heard)];
+  try {
+    await expect(renewActor()).resolves.toBe(true);
+    expect(heard).toHaveBeenCalledTimes(1);
+    expect(error).toHaveBeenCalledTimes(1);
+  } finally {
+    stops.forEach((stop) => stop());
+    error.mockRestore();
+  }
 });

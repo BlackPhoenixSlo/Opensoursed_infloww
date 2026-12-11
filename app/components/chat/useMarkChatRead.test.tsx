@@ -17,6 +17,7 @@ import { flipCachedReadState } from "@/hooks/useAccountStateEvents";
 import { chatterAccountsQuery } from "@/lib/chatterAccounts";
 import { patchChatListAfterSend } from "@/hooks/useSendMessage";
 import { MARK_MAX_AGE_MS, useMarkChatRead } from "./useMarkChatRead";
+import { createPressHold } from "./pressHold";
 
 type Page = { rows: OFChatItem[]; hasMore: boolean };
 const KEY = ["chats", "model", "acct-a", null, null, null, 25];
@@ -429,6 +430,28 @@ describe("useMarkChatRead", () => {
     hook.unmount();
     await new Promise((r) => setTimeout(r, 20));
     expect(post.mock.calls.map(([p]) => p)).toEqual(want);
+  });
+
+  it("a press hold marks once on release without a re-render", async () => {
+    const client = onlyFansClient();
+    client.setQueryData(KEY, { pages: [{ rows: [unread], hasMore: false }], pageParams: [0] });
+    const post = relay.post as unknown as ReturnType<typeof vi.fn>;
+    post.mockReset();
+    post.mockResolvedValue({ cleared: true });
+    const hold = createPressHold();
+    hold.set(true);
+    let renders = 0;
+    const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+    renderHook(() => {
+      renders++;
+      return useMarkChatRead({ accountId: "acct-a", fanId: 7, markRead: "onOpen", platformReady: true, hold });
+    }, { wrapper });
+    await act(async () => {});
+    expect(post).not.toHaveBeenCalled();
+    const before = renders;
+    await act(async () => { hold.set(false); hold.set(true); hold.set(false); });
+    await vi.waitFor(() => expect(post.mock.calls.map(([p]) => p)).toEqual(["/admin/messages/acct-a/7/mark-read", "/api/of/v2/chats/7/mark-as-read"]));
+    expect(renders).toBe(before);
   });
 
   it("the thread never settles: the platform mark fires after 400 ms", async () => {

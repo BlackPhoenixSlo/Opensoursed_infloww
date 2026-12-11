@@ -37,6 +37,8 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+  sessionStorage.clear();
+  localStorage.clear();
   document.body.innerHTML = "";
 });
 
@@ -401,6 +403,7 @@ describe("capture.stats", () => {
     vi.resetModules();
     const store = memoryStore();
     vi.doMock("./perfOutbox", async (orig) => ({ ...(await orig<typeof import("./perfOutbox")>()), idbStore: () => store }));
+    await import("./perfV2Runtime");
     const perf = await import("./perfLog");
     const { setPerfIdentity } = await import("./perfIdentity");
     setPerfIdentity("chatter", "7");

@@ -2525,7 +2525,7 @@ describe("FanList", () => {
     await openSettings(user);
     await user.click(screen.getByRole("button", { name: /Select chats/ }));
     await user.click(await rowOf("Fixture Fan One"));
-    const bar = within(screen.getByRole("toolbar", { name: "Selected chats" }));
+    const bar = within(await screen.findByRole("toolbar", { name: "Selected chats" }));
     expect(bar.getByText("1 selected")).toBeInTheDocument();
     expect(bar.queryByRole("button", { name: /Add to lists/ })).toBeNull();
   });
@@ -2541,6 +2541,7 @@ describe("FanList", () => {
 
     await openSettings(user);
     await user.click(screen.getByRole("button", { name: /Select chats/ }));
+    await screen.findByRole("toolbar", { name: "Selected chats" });
     await user.click(await rowOf("Fixture Fan One"));
     await user.click(await rowOf("Fixture Fan Three"));
     expect(bar().getByText("2 selected")).toBeInTheDocument();

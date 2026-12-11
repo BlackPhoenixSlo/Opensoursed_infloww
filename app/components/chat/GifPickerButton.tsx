@@ -2,7 +2,7 @@
 
 import { preloadQuietly } from "@/lib/lazyModule";
 import { cn } from "@/lib/utils";
-import { gifPickerStripMod } from "./chatChunks";
+import { gifPickerStripMod } from "./chatSurfaceChunks";
 import { TOOLBAR_ICON } from "./ComposerToolbar";
 import { NotWiredNote, useGreyTap } from "./NotWired";
 

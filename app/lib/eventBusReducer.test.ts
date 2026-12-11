@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  APPLY_WINDOW_MS, CLOSED, GRACE_MS, HOT_EVENTS_PER_S, OPEN, RATE_SPAN_MS, RESTART_MS, RETRY_MIN_MS, STALE_MS, TICK_MS,
+  APPLY_WINDOW_MS, CLOSED, CONNECTING, GRACE_MS, HOT_EVENTS_PER_S, OPEN, RATE_SPAN_MS, RENEW_GAP_MS, RESTART_MS, RETRY_MIN_MS, STALE_MS, TICK_MS,
+  WAKE_GAP_MS,
   decide, eventsUrl, follow, initialBusState,
   type BusEffect, type BusInput, type BusState, type Decision, type EventEnvelope, type FollowUp, type Queued, type Scope,
 } from "./eventBusReducer";
 
-const CONNECTING = 0;
 const T = 1_000_000;
 const dm = (n: number): Queued => ["api2_chat_message", { n }];
 const dms = (...ns: number[]) => ns.map(dm);
@@ -120,8 +120,71 @@ describe("backoff", () => {
 
   it("the retry reopens from the last event id", () => {
     const d = settle(live(), [giveUp, retryFired]);
-    expect(kinds(d.effects)).toEqual(["NotifyConnected", "Apply", "After", "Close", "Open"]);
+    expect(kinds(d.effects)).toEqual(["NotifyConnected", "Apply", "After", "Renew", "Close", "Open"]);
     expect(opens(d.effects)).toEqual([{ scope: "all", lastEventId: "e1.1" }]);
+  });
+});
+
+describe("renew on a refused open", () => {
+  const renews = (fx: BusEffect[]) => fx.filter((e) => e.type === "Renew").length;
+  const refusedAt = (now: number): Make => (s) => ({ type: "Errored", now, ready: CLOSED, gen: s.gen });
+  const openedAt = (now: number): Make => ({ type: "Opened", now, ready: OPEN });
+  const wokeAt = (now: number): Make => ({ type: "Woke", now });
+  const connecting: Make = (s) => ({ type: "Errored", now: T, ready: CONNECTING, gen: s.gen });
+  const worked: Make = { type: "PassRenewed" };
+  const failed: Make = { type: "RenewFailed" };
+  const flaps = (n: number) => Array.from({ length: n }, (_, i) => [refusedAt(T + i * 5_000), worked, openedAt(T + i * 5_000 + 1)]).flat();
+  const wakes = (from: number, n: number, gap: number) => Array.from({ length: n }, (_, i) => wokeAt(from + i * gap));
+
+  it.each<[string, Make[], number]>([
+    ["refused", [refusedAt(T)], 1],
+    ["refused, kicked, refused", [refusedAt(T), retryFired, refusedAt(T + 1)], 1],
+    ["flapping (refused, renew works, opened) five times inside 30 s", flaps(5), 1],
+    ["flapping, then refused 30 s after the ask", [...flaps(5), refusedAt(T + RENEW_GAP_MS)], 2],
+    ["Cell outage with Control up: renew works, still refused, five wakes",
+      [refusedAt(T), worked, refusedAt(T + 1), refusedAt(T + 2), ...wakes(T + 5_000, 5, 5_000), refusedAt(T + 40_000)], 1],
+    ["Control down: renew fails, more refusals", [refusedAt(T), failed, refusedAt(T + 1), retryFired, refusedAt(T + 2)], 1],
+    ["Control down, then a wake 5 s later", [refusedAt(T), failed, refusedAt(T + 1), wokeAt(T + 5_000)], 2],
+    ["Control down, then five wakes within 3 s", [refusedAt(T), failed, ...wakes(T + 5_000, 5, 599)], 2],
+    ["Control down, a wake within 3 s of the ask", [refusedAt(T), failed, wokeAt(T + WAKE_GAP_MS - 1)], 1],
+    ["a wake while the renew waits", [refusedAt(T), wokeAt(T + 5_000)], 1],
+    ["a wake after the renew worked", [refusedAt(T), worked, wokeAt(T + 5_000)], 1],
+    ["idle pause: renew fails, Pause, wake dropped, Resume, refused",
+      [refusedAt(T), failed, { type: "Pause" }, wokeAt(T + 5_000), { type: "Resume" }, refusedAt(T + 6_000)], 2],
+    ["guard: browser reconnecting itself (CONNECTING)", [connecting, connecting], 0],
+    ["guard: CLOSED on an earlier socket", [(s) => ({ type: "Errored", now: T, ready: CLOSED, gen: s.gen - 1 })], 0],
+  ])("%s: %i renew(s)", (_n, inputs, want) => {
+    expect(renews(settle(live(), inputs).effects)).toBe(want);
+  });
+
+  it("a fresh pass reopens a refused stream once from the last event id and drops the backoff timer", () => {
+    const refused = step(live(), refusedAt(T)).state;
+    const d = step(refused, worked);
+    expect(opens(d.effects)).toEqual([{ scope: "all", lastEventId: "e1.1" }]);
+    expect(d.state.retry).toBeNull();
+    expect(step(d.state, { type: "RetryFired", token: refused.retry! }).effects).toEqual([]);
+    expect(opens(step(d.state, worked).effects)).toEqual([]);
+  });
+
+  it("a wake while the renew waits: no reopen; when it lands: exactly one", () => {
+    const waiting = settle(live(), [refusedAt(T), wokeAt(T + 5_000)]);
+    expect(opens(waiting.effects)).toEqual([]);
+    expect(opens(step(waiting.state, worked).effects)).toHaveLength(1);
+  });
+
+  it.each<[string, Make[]]>([
+    ["after the stream opened", [refusedAt(T), retryFired, openedAt(T + 1)]],
+    ["while paused", [refusedAt(T), { type: "Pause" }]],
+    ["never refused", []],
+  ])("guard: a fresh pass %s: no reopen", (_n, before) => {
+    const s = settle(live(), before).state;
+    expect(opens(step(s, worked).effects)).toEqual([]);
+  });
+
+  it("guard: woke with nothing refused: no renew, no reopen", () => {
+    const d = settle(live(), wakes(T + 5_000, 3, 5_000));
+    expect(renews(d.effects)).toBe(0);
+    expect(opens(d.effects)).toEqual([]);
   });
 });
 
@@ -434,7 +497,7 @@ describe("adaptive apply", () => {
     ["RestartFired after SetScope", [{ type: "SetScope", scope: "model:7" }, restartFired],
       ["After", "Apply", "Close", "NotifyConnected", "Open"], six],
     ["RetryFired", [giveUp, retryFired],
-      ["NotifyConnected", "Apply", "After", "Apply", "Close", "Open"], [["__error", { readyState: CLOSED }], ...six]],
+      ["NotifyConnected", "Apply", "After", "Renew", "Apply", "Close", "Open"], [["__error", { readyState: CLOSED }], ...six]],
   ])("queued frames apply once, in arrival order, ahead of the next stream — via %s", (_n, trigger, want, wantApplied) => {
     const s = settle(live(), [frame(T, dms(1, 2, 3)), frame(T + 1, dms(4)), frame(T + 2, dms(5, 6))]).state;
     const d = settle(s, trigger);

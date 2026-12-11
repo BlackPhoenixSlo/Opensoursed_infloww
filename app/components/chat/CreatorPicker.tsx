@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { ChevronDown, MessageCircleMore, Reply, Search } from "lucide-react";
 
-import { CreatorPlatformBadge } from "@/components/shell/PlatformSwitcher";
+import { CreatorPlatformBadge } from "@/components/shell/PlatformBadge";
 import { AccountAvatarPicture } from "@/components/ui/AccountAvatarPicture";
 import { useLiveMark } from "@/hooks/useDataAge";
 import { useModelGroups } from "@/lib/modelGroups";

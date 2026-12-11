@@ -3,7 +3,7 @@
 import { useEffect } from "react";
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { relay } from "@/lib/relay";
-import { mirrorItemsKey } from "@/hooks/useVaultCache";
+import { mirrorItemsKey } from "@/hooks/useVaultCacheRead";
 
 export interface StandardFolder {
   id: number;

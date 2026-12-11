@@ -197,7 +197,7 @@ export function useThreadPin({
     );
     io.observe(el);
     return () => io.disconnect();
-  }, [hasOlder, loadingOlder, olderFailed, autoPinActive, hasMessages, headSettled]);
+  }, [hasOlder, loadingOlder, olderFailed, autoPinActive, hasMessages, headSettled, messages.length]);
 
   const jumpToLatest = () => {
     const c = containerRef.current;

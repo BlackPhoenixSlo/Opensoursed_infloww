@@ -1,10 +1,10 @@
 import { fireEvent, render } from "@testing-library/react";
 import { useRef } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { EXIT_GHOST } from "./layerMarks";
 import { DISMISS_MS } from "./swipeGesture";
-import { OPEN_DIALOG, startsInIgnored, useSwipe, type SwipeDir } from "./useSwipe";
+import { OPEN_DIALOG, startsInIgnored, swipeRuntimeMod, useSwipe, type SwipeDir } from "./useSwipe";
 
 let wide = false;
 let reduced = false;
@@ -96,7 +96,28 @@ function dragAndHold(el: Element, x0: number, x1: number) {
   vi.useRealTimers();
 }
 
+describe("useSwipe: lazy runtime loading", () => {
+  it("never loads the swipe runtime on desktop even when enabled", async () => {
+    wide = true;
+    const preloadSpy = vi.spyOn(swipeRuntimeMod, "preload");
+    render(<Box dir="right" onSwipe={vi.fn()} enabled />);
+    await vi.dynamicImportSettled();
+    expect(preloadSpy).not.toHaveBeenCalled();
+    expect(swipeRuntimeMod.current).toBeUndefined();
+  });
+
+  it("preloads the swipe runtime at mount on non-desktop even while disabled", async () => {
+    wide = false;
+    const preloadSpy = vi.spyOn(swipeRuntimeMod, "preload");
+    render(<Box dir="right" onSwipe={vi.fn()} enabled={false} />);
+    await vi.dynamicImportSettled();
+    expect(preloadSpy).toHaveBeenCalled();
+    expect(swipeRuntimeMod.current).toBeDefined();
+  });
+});
+
 describe("useSwipe: a plain swipe", () => {
+  beforeAll(() => swipeRuntimeMod.preload());
   it("calls onSwipe for a swipe its way, not the other way or a scroll", () => {
     const onSwipe = vi.fn();
     const { getByTestId } = render(<Box dir="right" onSwipe={onSwipe} sheet={false} />);
@@ -179,6 +200,7 @@ describe("useSwipe: a plain swipe", () => {
 });
 
 describe("useSwipe: a sheet", () => {
+  beforeAll(() => swipeRuntimeMod.preload());
   it("follows the finger 1:1 its way, rubber-bands the other, and not under reduced motion", () => {
     const { getByTestId } = render(<Box dir="left" onSwipe={vi.fn()} />);
     const box = getByTestId("box");

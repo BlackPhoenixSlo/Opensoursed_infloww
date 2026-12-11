@@ -28,7 +28,7 @@ import {
   assignedIds, currentProxy, proxyText, toast, useProxyList, useRoster, useSaveAccountDetails,
 } from "@/components/setup/creatorFlow";
 import { attachDefaultProxy } from "@/components/setup/proxyApi";
-import { PlatformLogo } from "@/components/shell/PlatformSwitcher";
+import { PlatformLogo } from "@/components/shell/PlatformBadge";
 import { IfButton, IfModal } from "@/components/ui/infloww";
 import { pickAvatarUrl, useAccountAvatar } from "@/hooks/useAccountAvatar";
 import { useCreatorProfiles, type CreatorDetails, type DraftCreator } from "@/lib/creatorProfiles";

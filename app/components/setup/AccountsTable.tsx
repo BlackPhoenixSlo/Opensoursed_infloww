@@ -13,7 +13,7 @@ import { Badge, ExtraTag, Input } from "@/components/ui/primitives";
 import { AccountAvatarPicture, type AvatarHealth } from "@/components/ui/AccountAvatarPicture";
 import { EmptyState, HB_TABLE, HbPager } from "@/components/ui/infloww";
 import { OnlyfansLine } from "@/components/shell/inflowwIcons";
-import { PlatformLogo } from "@/components/shell/PlatformSwitcher";
+import { PlatformLogo } from "@/components/shell/PlatformBadge";
 import { fetchAccounts, type AccountsResp } from "@/hooks/useAccounts";
 import {
   DEFAULT_PLATFORM, PLATFORM_NAME, accountPlatform, hasSession, isPlatform, platformRow, type AccountPlatform, type Platform,

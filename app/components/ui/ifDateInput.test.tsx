@@ -22,12 +22,12 @@ describe("IfDateInput", () => {
     expect(input.value).toBe("2026-11-20");
   });
 
-  it("opens a themed calendar on click; a day emits the native value and closes it", () => {
+  it("opens a themed calendar on click; a day emits the native value and closes it", async () => {
     const onValue = vi.fn();
     render(<Controlled type="date" initial="2026-11-13" onValue={onValue} min="2026-11-05" />);
     const input = screen.getByLabelText("When") as HTMLInputElement;
     fireEvent.click(input);
-    const panel = screen.getByRole("dialog", { name: "Choose date" });
+    const panel = await screen.findByRole("dialog", { name: "Choose date" });
     expect(panel).toHaveTextContent("Nov 2026");
     expect(screen.getByRole("button", { name: "2026-11-13" })).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByRole("button", { name: "2026-11-04" })).toBeDisabled();
@@ -37,18 +37,18 @@ describe("IfDateInput", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("pages months", () => {
+  it("pages months", async () => {
     render(<Controlled type="date" initial="2026-01-15" onValue={vi.fn()} />);
     fireEvent.click(screen.getByLabelText("When"));
-    fireEvent.click(screen.getByRole("button", { name: "Previous month" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Previous month" }));
     expect(screen.getByRole("dialog")).toHaveTextContent("Dec 2025");
   });
 
-  it("date-time: a day keeps the time, an hour keeps the day, the step limits minutes", () => {
+  it("date-time: a day keeps the time, an hour keeps the day, the step limits minutes", async () => {
     const onValue = vi.fn();
     render(<Controlled type="datetime-local" initial="2026-11-13T09:30" onValue={onValue} step={3600} />);
     fireEvent.click(screen.getByLabelText("When"));
-    fireEvent.click(screen.getByRole("button", { name: "2026-11-14" }));
+    fireEvent.click(await screen.findByRole("button", { name: "2026-11-14" }));
     expect(onValue).toHaveBeenLastCalledWith("2026-11-14T09:30");
     fireEvent.click(screen.getByRole("button", { name: "Hour 17" }));
     expect(onValue).toHaveBeenLastCalledWith("2026-11-14T17:30");
@@ -57,12 +57,12 @@ describe("IfDateInput", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("time: hour and minute columns; Escape closes", () => {
+  it("time: hour and minute columns; Escape closes", async () => {
     const onValue = vi.fn();
     render(<Controlled type="time" initial="" onValue={onValue} />);
     const input = screen.getByLabelText("When");
     fireEvent.click(input);
-    expect(screen.getByRole("dialog", { name: "Choose time" })).toBeInTheDocument();
+    expect(await screen.findByRole("dialog", { name: "Choose time" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Minute 45" }));
     expect(onValue).toHaveBeenLastCalledWith("00:45");
     fireEvent.keyDown(input, { key: "Escape" });

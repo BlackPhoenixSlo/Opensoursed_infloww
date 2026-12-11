@@ -72,6 +72,7 @@ function renderDrawer(focusNotesRequest?: number) {
 }
 
 beforeEach(() => {
+  vi.stubGlobal("matchMedia", (q: string) => ({ matches: false, media: q, addEventListener() {}, removeEventListener() {} }));
   qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   qc.setQueryData(["chatter", "self", "accounts"], [{ account_id: "acct-a", platform: "onlyfans" }]);
   update.mutate.mockReset();

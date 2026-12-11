@@ -3,7 +3,7 @@
 
 import type { ReactNode } from "react";
 
-import { EXECUTOR_MAX_MINUTES } from "@/hooks/useSendMessage";
+import { EXECUTOR_MAX_MINUTES } from "@/lib/sendLimits";
 import { MP } from "@/lib/messagesPro";
 import { cn } from "@/lib/utils";
 import { fmtPrice } from "@/lib/format";

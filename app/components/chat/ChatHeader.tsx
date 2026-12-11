@@ -22,7 +22,8 @@ import { type AccountPlatform, useFallbackPlatform } from "@/lib/platform";
 
 import { HeaderTranslate } from "./HeaderTranslate";
 import { preloadQuietly, useLazyModule } from "@/lib/lazyModule";
-import { chatActionsMenuMod, chatGalleryMod, chatSearchMod, fanAvatarMenuMod, fanDrawerMod } from "./chatChunks";
+import { chatGalleryMod, chatSearchMod, fanDrawerMod } from "./chatChunks";
+import { chatActionsMenuMod, fanAvatarMenuMod } from "./chatSurfaceChunks";
 import { patchCachedChat } from "./useMarkChatRead";
 import { ICON_BUTTON } from "./MenuParts";
 import { OpenInNewTabButton } from "./FanTabs";

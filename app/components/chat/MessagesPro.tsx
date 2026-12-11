@@ -10,6 +10,7 @@ import { LazyChatSurface, preloadChatSurface } from "@/components/chat/LazyChatS
 import { FanTabsRow } from "@/components/chat/FanTabsRow";
 import { InflowwPalette } from "@/components/chat/InflowwPalette";
 import { initialMessagesProSelection, messagesProSelectionReducer, pressRevert } from "@/components/chat/messagesProSelection";
+import { createPressHold } from "@/components/chat/pressHold";
 import { FAN_TABS_FULL_LABEL, fanTabKey, useFanTabs, useFanTabsCloseRule, type FanTab } from "@/components/chat/useFanTabs";
 import { ThreadEmptyState } from "@/components/chat/ThreadEmptyState";
 import { MsgNotifSwitch } from "@/components/chat/MsgNotifSwitch";
@@ -64,6 +65,8 @@ export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {
     (link) => initialMessagesProSelection(link ? { ...link, chat: deepLinkChat(link, undefined) } : null),
   );
   const { selected: selection, linkState, press } = selState;
+  const [pressHold] = useState(createPressHold);
+  useEffect(() => { if (!press) pressHold.set(false); }, [press, pressHold]);
   const arrival = linkState ? deepLink : undefined;
   const desktop = useIsDesktop();
   const qc = useQueryClient();
@@ -105,8 +108,9 @@ export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {
     if (start && !(selected && selected.accountId === sel.accountId && sameUserId(selected.fanId, sel.fanId))) {
       chatOpenStart(sel.accountId, sel.fanId, start, threadCached(qc.getQueryData(["messages", sel.accountId, sel.fanId])));
     }
+    if (start === "press") pressHold.set(true);
     dispatchSelection(start === "press" ? { type: "press", sel, msg } : { type: "select", sel });
-  }, [deepLink, selected, qc]);
+  }, [deepLink, selected, qc, pressHold]);
   useEffect(() => chatOpenAbandon, []);
 
   const sortedRows = useRef<readonly OFChatItem[]>([]);
@@ -176,8 +180,9 @@ export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {
     const back = commit ? null : pressRevert(selState);
     if (back?.msg) setSearchParam("msg", back.msg);
     if (back) chatOpenAbandon();
+    if (commit) pressHold.set(false);
     dispatchSelection({ type: "pressEnd", commit });
-  }, [selState]);
+  }, [selState, pressHold]);
   const backToList = useChatBackEntry(!desktop, selected !== null, clearSelection);
 
   const handleClosedTab = useCallback((next: FanTab | null) => {
@@ -297,7 +302,7 @@ export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {
             fanId={selected.fanId}
             chat={arrivalChat || selected.chat}
             insightsOpenAtStart={!arrival}
-            markHeld={!!press}
+            pressHold={pressHold}
             prefetchWindowMs={UNREAD_WARM_REUSE_MS}
             onBack={backToList}
             afterSend={afterSend}

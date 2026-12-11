@@ -58,6 +58,7 @@ import { backfillMemo, chatKey, recordBackfilled } from "./chatOpenDedupe";
 import { attributionAsks, noteAsks, type Asked } from "./attributionRefresh";
 import { useJumpToMessage } from "./useJumpToMessage";
 import { useMarkChatRead } from "./useMarkChatRead";
+import type { PressHold } from "./pressHold";
 import { chatPreview } from "./chatPreview";
 import { chatSearchMod } from "./chatChunks";
 import { ifAlert, ifPrompt } from "@/components/ui/ifConfirm";
@@ -68,7 +69,7 @@ export type { QuotedReply };
 
 export function ChatSurface({
   accountId, fanId, chat, insightsOpenAtStart, onBack,
-  markRead = "onOpen", markHeld, prefetchWindowMs, onSendStart, onSendSettled, onAdvance, onHoldChange, enterAdvances, afterSend,
+  markRead = "onOpen", pressHold, prefetchWindowMs, onSendStart, onSendSettled, onAdvance, onHoldChange, enterAdvances, afterSend,
 }: {
   accountId: string;
   fanId: number | string;
@@ -76,7 +77,7 @@ export function ChatSurface({
   insightsOpenAtStart: boolean;
   onBack?: () => void;
   markRead?: "onOpen" | "afterFirstSend";
-  markHeld?: boolean;
+  pressHold?: PressHold;
   prefetchWindowMs?: number;
   onSendStart?: () => void;
   onSendSettled?: (status: SendStatus) => void;
@@ -224,7 +225,7 @@ export function ChatSurface({
     }
   }, [qc, accountId, fanId, refreshRosterOne]);
 
-  const noteSettled = useMarkChatRead({ accountId, fanId, markRead, platformReady: handle.headSettled, held: markHeld || !handle.liveHead });
+  const noteSettled = useMarkChatRead({ accountId, fanId, markRead, platformReady: handle.headSettled, held: !handle.liveHead, hold: pressHold });
   const settleSend = useCallback((status: SendStatus) => {
     onSendSettled?.(status);
     noteSettled(status);

@@ -74,6 +74,7 @@ type GearSettings = {
   compactMedia: boolean;
   onCompactMediaChange: (next: boolean) => void;
   onSelectChats: () => void;
+  onPreloadSelectChats?: () => void;
 };
 
 export function FanListFilters({
@@ -309,7 +310,7 @@ function InboxMenu({
 function GearMenu({
   markingAll, hasUnread, onMarkAllRead,
   keepDrawerOpen, onKeepDrawerOpenChange, blurMode, onBlurModeChange,
-  compactMedia, onCompactMediaChange, onSelectChats,
+  compactMedia, onCompactMediaChange, onSelectChats, onPreloadSelectChats,
 }: GearSettings) {
   const { open, setOpen, ref, triggerProps, menuProps } = useFanListMenu<HTMLDivElement>();
   return (
@@ -317,6 +318,9 @@ function GearMenu({
       <button
         type="button"
         {...triggerProps}
+        onPointerEnter={onPreloadSelectChats}
+        onFocus={onPreloadSelectChats}
+        onPointerDown={onPreloadSelectChats}
         className={cn(G.gear, O.gear, "grid place-items-center border-border text-fg-dim hover:text-fg hover:bg-bg-elev-1")}
         title="Inbox settings"
         aria-label="Inbox settings"
@@ -334,7 +338,14 @@ function GearMenu({
             <span className="w-4 text-center">✓</span>
             <span>{markingAll ? "Marking…" : "Mark all as read"}</span>
           </button>
-          <button type="button" onClick={() => { setOpen(false); onSelectChats(); }} className={MENU_ITEM}>
+          <button
+            type="button"
+            onPointerEnter={onPreloadSelectChats}
+            onFocus={onPreloadSelectChats}
+            onPointerDown={onPreloadSelectChats}
+            onClick={() => { setOpen(false); onSelectChats(); }}
+            className={MENU_ITEM}
+          >
             <span className="w-4 text-center">☑</span>
             <span>Select chats</span>
           </button>

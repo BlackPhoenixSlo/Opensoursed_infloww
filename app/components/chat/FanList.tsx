@@ -63,7 +63,7 @@ import { proxyImage } from "@/lib/mediaUrl";
 import { type FanId, lastMessageFromFan } from "@/lib/fanId";
 import { excludedFromBadges, isUnreadChat } from "@/lib/chatUnread";
 import { sessionConnectivity } from "@/lib/sessionConnectivity";
-import { lazyModule, useLazyModule } from "@/lib/lazyModule";
+import { lazyModule, preloadQuietly, useLazyModule } from "@/lib/lazyModule";
 import { preloadChatSurface } from "./LazyChatSurface";
 import { useIdleChunkPreload } from "./idleChunkPreload";
 import { fanListChips } from "./fanListChips";
@@ -86,7 +86,8 @@ import { badgeReady, badgeUnread, todaysUnread, totalsOn, unreadBadgeSources, ty
 import { BRAND_NAME } from "@/lib/brand";
 
 const NO_TOTALS: CreatorFreshnessState = {};
-const bulkBarMod = lazyModule(() => import("./FanListBulkBar"));
+export const fanListBulkBarMod = lazyModule(() => import("./FanListBulkBar"));
+const preloadBulkBar = () => preloadQuietly(fanListBulkBarMod);
 const folderPickerMod = lazyModule(() => import("./FolderPicker"));
 
 /** Owe reply auto-paginates until OWE_REPLY_TARGET rows are filled or
@@ -216,6 +217,7 @@ export function FanList({
   if (paging.view !== view) dispatchPaging({ type: "resetFor", view });
   // Select mode (`FanListBulkBar`): the picked rows' keys, or null outside it.
   const [picks, setPicks] = useState<ReadonlySet<string> | null>(null);
+  const bulkBarUi = useLazyModule(fanListBulkBarMod, picks !== null);
 
   // Hover-prefetch for chat messages. When the pointer rests on a row
   // for ~120ms we warm its thread (`prefetchChatMessages`: useChatMessages'
@@ -583,7 +585,6 @@ export function FanList({
   // The rows drawn: the first `renderCap` (ROW_RENDER_STEP).
   const renderedRows = sortedDisplayRows.length > paging.renderCap ? sortedDisplayRows.slice(0, paging.renderCap) : sortedDisplayRows;
   useIdleChunkPreload(renderedRows.length > 0);
-  const bulkBar = useLazyModule(bulkBarMod, picks !== null);
   const folderPicker = useLazyModule(folderPickerMod, pickerOpen && !!singleAcctId);
   const hiddenRows = sortedDisplayRows.length - renderedRows.length;
   const hiddenRowsRef = useRef(hiddenRows);
@@ -842,6 +843,7 @@ export function FanList({
           compactMedia={compactMedia}
           onCompactMediaChange={setCompactMedia}
           onSelectChats={() => setPicks(new Set())}
+          onPreloadSelectChats={preloadBulkBar}
           sortMode={sortMode}
           onSortModeChange={setSortMode}
           active={active}
@@ -855,8 +857,8 @@ export function FanList({
           chips={chips}
           onOpenFolderPicker={() => setPickerOpen(true)}
         />
-        {picks && bulkBar && (
-          <bulkBar.FanListBulkBar
+        {picks && bulkBarUi && (
+          <bulkBarUi.FanListBulkBar
             picked={pickedRows}
             shownCount={sortedDisplayRows.length}
             listsAccountId={scopePlatforms.some((p) => can(p, "filter_folders")) ? singleAcctId : null}

@@ -14,6 +14,8 @@ export const RETRY_MAX_MS = 60_000;
 export const RESTART_MS = 50;
 export const TICK_MS = 5_000;
 export const GRACE_MS = 2 * TICK_MS;
+export const RENEW_GAP_MS = 30_000;
+export const WAKE_GAP_MS = 3_000;
 const LATE_TICK_MS = 3 * TICK_MS;
 // A quiet inbox (<=2 ev/s) applies instantly; hot applies per frame, or after 250 ms where frames don't run (hidden tab), inside the 2 s SSE-lag budget
 export const HOT_EVENTS_PER_S = envNum(process.env.NEXT_PUBLIC_SSE_HOT_EVPS, 2);
@@ -41,6 +43,9 @@ export interface BusState {
   lastTickAt: number;
   graceUntil: number;
   resyncOnOpen: boolean;
+  renew: "none" | "waiting" | "failed" | "worked";
+  renewAskedAt: number;
+  refused: boolean;
   reported: boolean;
   retryMs: number;
   retry: number | null;
@@ -51,7 +56,7 @@ export interface BusState {
 }
 
 export const initialBusState: BusState = {
-  scope: null, paused: false, gen: 1, lastEventId: "", lastEventAt: 0, quietSince: 0, lastTickAt: 0, graceUntil: 0, resyncOnOpen: false, reported: false,
+  scope: null, paused: false, gen: 1, lastEventId: "", lastEventAt: 0, quietSince: 0, lastTickAt: 0, graceUntil: 0, resyncOnOpen: false, renew: "none", renewAskedAt: 0, refused: false, reported: false,
   retryMs: RETRY_MIN_MS, retry: null, restart: null, flush: null, nextToken: 1, arrivals: [],
 };
 
@@ -65,14 +70,17 @@ export type BusInput =
   | { type: "Frame"; now: number; ready: number | null; id: string; events: Queued[] }
   | { type: "RetryFired"; token: number }
   | { type: "StaleTick"; now: number; ready: number | null }
-  | { type: "Flush"; token: number };
+  | { type: "Flush"; token: number }
+  | { type: "PassRenewed" }
+  | { type: "RenewFailed" }
+  | { type: "Woke"; now: number };
 
 export type FollowUp =
   | { type: "Teardown"; resume: boolean }
   | { type: "Connect"; resume: boolean; gen: number }
   | { type: "Admit"; now: number; events: Queued[] }
-  | { type: "ReportError"; gen: number }
-  | { type: "MaybeRetry"; gen: number };
+  | { type: "ReportError"; gen: number; now: number }
+  | { type: "MaybeRetry"; gen: number; now: number };
 
 export type BusEffect =
   | { type: "Open"; scope: Scope; lastEventId: string; gen: number }
@@ -80,6 +88,7 @@ export type BusEffect =
   | { type: "After"; ms: number; fire: BusInput; frame?: true }
   | { type: "Apply"; events: Queued[] }
   | { type: "NotifyConnected"; connected: boolean }
+  | { type: "Renew" }
   | { type: "Then"; event: FollowUp };
 
 export interface Decision {
@@ -118,18 +127,18 @@ export function decide(state: BusState, ev: BusInput): Decision {
       return reconnect({ ...state, paused: true }, false);
     case "Resume":
       if (!state.paused) return none(state);
-      return reconnect({ ...state, paused: false }, true);
+      return reconnect({ ...state, paused: false, renew: "none", renewAskedAt: 0 }, true);
     case "RetryFired":
       if (state.retry !== ev.token) return none(state);
       return reconnect(state, true);
         // deliberately no freshness bump: a reopened socket over a hung pump stays "disconnected"
     case "Opened": {
-      const d = notify({ ...alive(state, ev.now), retryMs: RETRY_MIN_MS, resyncOnOpen: false }, ev.ready, ev.now);
+      const d = notify({ ...alive(state, ev.now), retryMs: RETRY_MIN_MS, resyncOnOpen: false, renew: "none", refused: false }, ev.ready, ev.now);
       if (!state.resyncOnOpen) return d;
       return { state: d.state, effects: [...d.effects, { type: "Apply", events: [["resync", {}]] }] };
     }
     case "Errored":
-      return then(notify({ ...alive(state, ev.now), lastEventAt: 0 }, ev.ready, ev.now), { type: "ReportError", gen: ev.gen });
+      return then(notify({ ...alive(state, ev.now), lastEventAt: 0 }, ev.ready, ev.now), { type: "ReportError", gen: ev.gen, now: ev.now });
     case "Frame":
       return then(
         notify({ ...alive(state, ev.now), lastEventId: ev.id || state.lastEventId, lastEventAt: ev.now }, ev.ready, ev.now),
@@ -139,6 +148,14 @@ export function decide(state: BusState, ev: BusInput): Decision {
     case "Flush":
       if (state.flush?.token !== ev.token) return none(state);
       return flushPending(state);
+    case "PassRenewed":
+      if (!state.refused || state.paused) return none(state);
+      return reconnect({ ...state, refused: false, renew: state.renew === "none" ? "none" : "worked" }, true);
+    case "RenewFailed":
+      return state.renew === "waiting" ? none({ ...state, renew: "failed" }) : none(state);
+    case "Woke":
+      if (state.paused || state.renew !== "failed" || ev.now - state.renewAskedAt < WAKE_GAP_MS) return none(state);
+      return { state: { ...state, renew: "waiting", renewAskedAt: ev.now }, effects: [{ type: "Renew" }] };
   }
 }
 
@@ -160,13 +177,18 @@ export function follow(state: BusState, ev: FollowUp, ready: number | null): Dec
     case "ReportError":
       return then(
         { state, effects: [{ type: "Apply", events: [["__error", ready === null ? {} : { readyState: ready }]] }] },
-        { type: "MaybeRetry", gen: ev.gen });
+        { type: "MaybeRetry", gen: ev.gen, now: ev.now });
     case "MaybeRetry": {
-      if (ev.gen !== state.gen || ready !== CLOSED || state.retry !== null) return none(state);
-      const token = state.nextToken;
+      if (ev.gen !== state.gen || ready !== CLOSED) return none(state);
+      // EventSource hides the status: CLOSED means the open was refused, and a stale oi_actor is the refusal a renew fixes
+      const ask = state.renew === "none" && ev.now - state.renewAskedAt >= RENEW_GAP_MS;
+      const s: BusState = ask ? { ...state, refused: true, renew: "waiting", renewAskedAt: ev.now } : { ...state, refused: true };
+      const renew: BusEffect[] = ask ? [{ type: "Renew" }] : [];
+      if (s.retry !== null) return { state: s, effects: renew };
+      const token = s.nextToken;
       return {
-        state: { ...state, retry: token, nextToken: token + 1, retryMs: Math.min(state.retryMs * 2, RETRY_MAX_MS) },
-        effects: [{ type: "After", ms: state.retryMs, fire: { type: "RetryFired", token } }],
+        state: { ...s, retry: token, nextToken: token + 1, retryMs: Math.min(s.retryMs * 2, RETRY_MAX_MS) },
+        effects: [{ type: "After", ms: s.retryMs, fire: { type: "RetryFired", token } }, ...renew],
       };
     }
   }

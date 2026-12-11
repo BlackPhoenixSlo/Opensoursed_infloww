@@ -306,7 +306,7 @@ describe("VaultPicker cards with a Fan in scope", () => {
     expect(screen.getByText("1 item selected")).toBeInTheDocument();
 
     await user.click(within(card(7001)).getByRole("button", { name: "Media details" }));
-    expect(detailsPanel()).toBeInTheDocument();
+    expect(await screen.findByRole("dialog", { name: "Media details" })).toBeInTheDocument();
     expect(screen.getByText("1 item selected")).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Close media details" }));

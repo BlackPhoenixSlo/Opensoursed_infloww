@@ -1,7 +1,7 @@
 "use client";
 
 
-import { CreatorPlatformBadge } from "@/components/shell/PlatformSwitcher";
+import { CreatorPlatformBadge } from "@/components/shell/PlatformBadge";
 import { useAllModelsInclude } from "@/hooks/useAllModelsInclude";
 import { IfHelp } from "@/components/ui/infloww";
 import type { AccountMeta } from "@/lib/relay";

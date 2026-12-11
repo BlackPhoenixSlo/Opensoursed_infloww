@@ -1,7 +1,7 @@
 import { useIsMutating, useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
 
 import { type ThumbRetry } from "@/hooks/useThumbAutoRefresh";
-import { invalidateVaultGrid, mirrorItemsKey, type VaultCacheSummary } from "@/hooks/useVaultCache";
+import { invalidateVaultGrid, mirrorItemsKey, type VaultCacheSummary } from "@/hooks/useVaultCacheRead";
 import { revalidateLoadedVaultPages } from "@/hooks/useVaultMedia";
 import { type FanId } from "@/lib/fanId";
 import { relay, RelayError } from "@/lib/relay";

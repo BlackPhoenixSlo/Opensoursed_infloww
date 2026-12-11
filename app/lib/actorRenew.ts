@@ -3,6 +3,12 @@ export const ACTOR_RENEW_MS = 5 * 60 * 1000;
 let inflight: Promise<boolean> | null = null;
 let timer: ReturnType<typeof setInterval> | null = null;
 let first: Promise<boolean> | null = null;
+const renewed = new Set<() => void>();
+
+export function onActorRenewed(fn: () => void): () => void {
+  renewed.add(fn);
+  return () => { renewed.delete(fn); };
+}
 
 export function renewActor(): Promise<boolean> {
   inflight ??= fetch("/auth/actor", {
@@ -12,8 +18,13 @@ export function renewActor(): Promise<boolean> {
     signal: AbortSignal.timeout(10_000),
   })
     .then((r) => r.ok, () => false)
+    .then((ok) => { if (ok) for (const fn of renewed) heard(fn); return ok; })
     .finally(() => { inflight = null; });
   return inflight;
+}
+
+function heard(fn: () => void): void {
+  try { fn(); } catch (err) { console.error("[actor] renew listener error", err); }
 }
 
 // Cells accept a cached oi_actor for 15 min, so a reload while Control restarts must not wait on the mint; after sign-in (no oi_actor) the Cell's actor_ 401 waits for the first mint instead.

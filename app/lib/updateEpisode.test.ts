@@ -297,7 +297,9 @@ describe("reload mid-episode reaches the unload send", () => {
     const { renderHook } = await import("@testing-library/react");
     const docId = perf.perfSnapshot()[0].meta?.docId as string;
     setPerfIdentity("chatter", "7");
-    await run(10_000);
+    await run(2_000);
+    await vi.dynamicImportSettled();
+    await run(8_000);
     const view = renderHook(() => hook.useUpdateEpisode("a1", 42, () => ({ text: "" })));
     const outage = async (events: number, s: number) => {
       down = true;

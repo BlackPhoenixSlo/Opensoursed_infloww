@@ -1,7 +1,7 @@
 "use client";
 
 
-import { useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { describeLoadError, isRateLimited, type OFMessage } from "@/lib/relay";
 import { type FanId } from "@/lib/fanId";
@@ -28,6 +28,7 @@ import {
   dateDividerLabel, DateSeparator, localDateKey, messageRuns, resolveSide, type RunLabel,
 } from "./messageListParts";
 import { useThreadTranslations, type ThreadTranslations } from "./useDetectedFanLanguage";
+import { grownAnchor, includeAnchor, settleAnchor, windowStart, type WindowAnchor } from "./threadWindow";
 import { useThreadPin } from "./useThreadPin";
 
 export { dateDividerLabel, messageRuns, type RunLabel } from "./messageListParts";
@@ -117,16 +118,28 @@ export function MessageList(props: MessageListProps) {
   const [fanLanguage] = useFanLanguage(accountId, fanId ?? null);
   const [target] = useTranslateTarget();
   const [hideOriginal] = useHideOriginal();
-  const localTranslations = useThreadTranslations(messages, ownerUserId, translateOn && !translations, accountId, fanId ?? null, fanLanguage, target);
+  const [anchor, setAnchor] = useState<WindowAnchor>(undefined);
+  const [jumpReq, setJumpReq] = useState<{ id: string } | null>(null);
+  const want = includeAnchor(messages, includeAnchor(messages, settleAnchor(messages, anchor, headSettled), highlightId), jumpReq?.id);
+  if (want !== anchor) setAnchor(want);
+  const start = windowStart(messages, want);
+  const shown = useMemo(() => (start > 0 ? messages.slice(start) : messages), [messages, start]);
+  const moreAbove = start > 0 || hasOlder;
+  const loadOlder = () => (start > 0 ? setAnchor(grownAnchor(messages, want)) : onLoadOlder());
+  const localTranslations = useThreadTranslations(shown, ownerUserId, translateOn && !translations, accountId, fanId ?? null, fanLanguage, target);
   const translationCache = translations ?? localTranslations;
   const hasOutgoingMedia = useMemo(
-    () => [preview, ...messages].some((m) => !!m?.media?.length && resolveSide(m, ownerUserId) === "right"),
-    [messages, preview, ownerUserId],
+    () => [preview, ...shown].some((m) => !!m?.media?.length && resolveSide(m, ownerUserId) === "right"),
+    [shown, preview, ownerUserId],
   );
   const mediaViews = useMediaViews(accountId, fanId ?? null, hasOutgoingMedia);
 
   const { containerRef, topSentinelRef, showJumpLatest, autoPinActive, jumpToLatest, jumpToMessage } =
-    useThreadPin({ messages, hasOlder, loadingOlder, olderFailed, headSettled, onLoadOlder });
+    useThreadPin({ messages: shown, hasOlder: moreAbove, loadingOlder, olderFailed, headSettled, onLoadOlder: loadOlder });
+  useEffect(() => {
+    if (jumpReq) jumpToMessage(jumpReq.id);
+  }, [jumpReq, jumpToMessage]);
+  const requestJump = useCallback((id: number | string) => setJumpReq({ id: String(id) }), []);
 
   const handlersRef = useRef(props);
   useLayoutEffect(() => { handlersRef.current = props; });
@@ -142,8 +155,8 @@ export function MessageList(props: MessageListProps) {
   }), []);
 
   const eagerMediaIds = useMemo(
-    () => pickEagerMediaIds(messages, ownerUserId),
-    [messages, ownerUserId],
+    () => pickEagerMediaIds(shown, ownerUserId),
+    [shown, ownerUserId],
   );
   const eagerKey = [...eagerMediaIds].sort().join(",");
   const eagerSet = useMemo(() => new Set(eagerKey ? eagerKey.split(",") : []), [eagerKey]);
@@ -216,7 +229,7 @@ export function MessageList(props: MessageListProps) {
     );
   }
 
-  const rows = messages.map((m) => {
+  const rows = shown.map((m) => {
     const isOutgoing = resolveSide(m, ownerUserId) === "right";
     const isOptimisticOutgoing = (m._tempId ?? 0) < 0;
     const numericId = typeof m.id === "number" ? m.id : Number(m.id);
@@ -231,12 +244,14 @@ export function MessageList(props: MessageListProps) {
     const unattributed = !!entry && isRealOutgoing && !employeeLabel;
     return { isOutgoing, isOptimisticOutgoing, isRealOutgoing, seenByPeer, employeeLabel, unattributed };
   });
-  const runs = messageRuns(messages, ownerUserId, rows.map((r) => ({
+  const runs = messageRuns(shown, ownerUserId, rows.map((r) => ({
     sentBy: r.employeeLabel ?? null,
     unattributed: r.unattributed,
     receipt: r.isRealOutgoing ? (r.seenByPeer ? "seen" : "delivered") : null,
   } satisfies RunLabel)));
-  const withdrawn = withdrawnLines(messages, attribution);
+  const withdrawn = withdrawnLines(messages, attribution)
+    .filter((w) => w.before >= start)
+    .map((w) => ({ ...w, before: w.before - start }));
   const withdrawnLine = (w: WithdrawnLine) => (
     <div key={`withdrawn-${w.id}`} role="note" data-withdrawn-id={w.id}
          className={cn(MP.ours.MessageList.withdrawn, "text-center text-fg-dim italic")}>
@@ -295,11 +310,11 @@ export function MessageList(props: MessageListProps) {
         </div>
       )}
       <div ref={topSentinelRef} className="h-1 shrink-0" />
-      {hasOlder ? (
+      {moreAbove ? (
         <div className="flex justify-center">
           <button
             type="button"
-            onClick={() => { if (!loadingOlder) onLoadOlder(); }}
+            onClick={() => { if (!loadingOlder) loadOlder(); }}
             data-oi-control={controlMarks?.thread}
             disabled={loadingOlder}
             className={cn(
@@ -312,12 +327,12 @@ export function MessageList(props: MessageListProps) {
             {loadingOlder ? "Loading older…" : olderFailed ? "Couldn’t load older messages · Retry" : "↑ Load older messages"}
           </button>
         </div>
-      ) : messages.length > 0 ? (
+      ) : shown.length > 0 ? (
         <div className={cn(MP.ours.MessageList.start, "text-center text-fg-dim italic")}>
           Start of conversation.
         </div>
       ) : null}
-      {messages.flatMap((m, i, all) => {
+      {shown.flatMap((m, i, all) => {
         const { isOutgoing, isOptimisticOutgoing, isRealOutgoing, seenByPeer, employeeLabel, unattributed } = rows[i];
         const lines = withdrawnAt(i, i > 0 ? all[i - 1].createdAt : null);
         const prevCreatedAt = lines.above;
@@ -353,7 +368,7 @@ export function MessageList(props: MessageListProps) {
             pinOff={pinOff}
             onUnsend={onUnsend && stable.onUnsend}
             onSaveAsScript={onSaveAsScript && stable.onSaveAsScript}
-            onJumpTo={jumpToMessage}
+            onJumpTo={requestJump}
             highlighted={highlightId != null && String(highlightId) === String(m.id)}
             isRealOutgoing={isRealOutgoing}
             seenByPeer={seenByPeer}
@@ -385,7 +400,7 @@ export function MessageList(props: MessageListProps) {
           bubble,
         ];
       })}
-      {withdrawnAt(messages.length, messages.at(-1)?.createdAt).nodes}
+      {withdrawnAt(shown.length, shown.at(-1)?.createdAt).nodes}
     </div>
     </div>
   );

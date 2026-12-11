@@ -30,7 +30,7 @@ describe("messagesProSelectionReducer", () => {
     ["a pick in the app", inApp, { type: "select", sel: sel(8) }, { selected: sel(8), linkState: null, press: null }],
     ["a press opens the Fan and remembers what was open", inApp, { type: "press", sel: sel(8), msg: null }, pressed(inApp, 8)],
     ["a press on a Deep link remembers its msg anchor", arrived, { type: "press", sel: sel(8), msg: "555" }, pressed(arrived, 8, "555")],
-    ["a committed press keeps the Fan", pressed(inApp, 8), { type: "pressEnd", commit: true }, { ...pressed(inApp, 8), press: null }],
+    ["a committed press keeps the Fan and the same state, so nothing re-renders", pressed(inApp, 8), { type: "pressEnd", commit: true }, pressed(inApp, 8)],
     ["a reverted press puts back the old Fan", pressed(inApp, 8), { type: "pressEnd", commit: false }, inApp],
     ["a reverted press from nothing open clears", pressed(empty, 8), { type: "pressEnd", commit: false }, empty],
     ["a reverted press on the open Fan keeps it", pressed(inApp, 7), { type: "pressEnd", commit: false }, { ...pressed(inApp, 7), press: null }],
@@ -45,6 +45,11 @@ describe("messagesProSelectionReducer", () => {
     ["clear in the app", inApp, { type: "clear" }, empty],
   ])("%s", (_, state, action, want) => {
     expect(messagesProSelectionReducer(state, action)).toEqual(want);
+  });
+
+  it("a committed press returns the same state, so pointerup re-renders nothing", () => {
+    const state = pressed(inApp, 8);
+    expect(messagesProSelectionReducer(state, { type: "pressEnd", commit: true })).toBe(state);
   });
 
   it("clear when nothing is open is a no-op (same state)", () => {

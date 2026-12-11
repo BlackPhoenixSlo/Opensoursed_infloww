@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent } from "@testing-library/react";
+import { cleanup, fireEvent, screen } from "@testing-library/react";
 
 vi.mock("@/lib/relay", async (orig) =>
   (await import("./composerTestHarness")).mockRelayModule(await orig()));
@@ -19,6 +19,7 @@ import { renderWithProviders } from "@/test-utils";
 import { MessageList } from "@/components/chat/MessageList";
 import type { OFMessage } from "@/lib/relay";
 import { baseProps, bubbleBox, msg } from "./messageListTestHarness";
+import { THREAD_WINDOW, THREAD_WINDOW_STEP } from "./threadWindow";
 
 const N = 40;
 const rows = (n: number): OFMessage[] => Array.from({ length: n }, (_, i) => msg({
@@ -56,7 +57,7 @@ describe("MessageList memoized bubbles", () => {
   it("appending one message re-renders ~1 bubble, not all of them", () => {
     const base = rows(N + 1);
     const { rerender } = renderWithProviders(list(base.slice(0, N)));
-    expect(renders.n).toBeGreaterThanOrEqual(N);
+    expect(renders.n).toBeGreaterThanOrEqual(THREAD_WINDOW);
     renders.n = 0;
     rerender(list(base));
     expect(renders.n).toBeGreaterThanOrEqual(1);
@@ -87,5 +88,65 @@ describe("MessageList memoized bubbles", () => {
     fireEvent.doubleClick(bubbleBox(container, 2));
     expect(first).not.toHaveBeenCalled();
     expect(latest).toHaveBeenCalledWith(messages[1]);
+  });
+});
+
+describe("MessageList window", () => {
+  const has = (c: HTMLElement, id: number) => !!c.querySelector(`[data-msg-id="${id}"]`);
+  const loadOlder = () => screen.getByRole("button", { name: /load older messages/i });
+
+  it("renders the newest rows; Load older widens the window before fetching", () => {
+    const onLoadOlder = vi.fn();
+    const messages = rows(N);
+    const props = { ...baseProps, messages, ownerUserId: 7, onLoadOlder, headSettled: true };
+    const { container } = renderWithProviders(<MessageList {...props} />);
+    const first = N - THREAD_WINDOW + 1;
+    expect(has(container, first)).toBe(true);
+    expect(has(container, first - 1)).toBe(false);
+    expect(screen.queryByText("Start of conversation.")).toBeNull();
+    fireEvent.click(loadOlder());
+    expect(has(container, first - THREAD_WINDOW_STEP)).toBe(true);
+    expect(has(container, first - THREAD_WINDOW_STEP - 1)).toBe(false);
+    fireEvent.click(loadOlder());
+    expect(has(container, 1)).toBe(true);
+    expect(onLoadOlder).not.toHaveBeenCalled();
+    expect(screen.getByText("Start of conversation.")).toBeTruthy();
+  });
+
+  it("fetches older history only once every loaded row is shown", () => {
+    const onLoadOlder = vi.fn();
+    renderWithProviders(<MessageList {...baseProps} messages={rows(THREAD_WINDOW + 3)} ownerUserId={7} hasOlder onLoadOlder={onLoadOlder} />);
+    fireEvent.click(loadOlder());
+    expect(onLoadOlder).not.toHaveBeenCalled();
+    fireEvent.click(loadOlder());
+    expect(onLoadOlder).toHaveBeenCalledTimes(1);
+  });
+
+  it("an arriving message keeps the oldest rendered row", () => {
+    const base = rows(N + 1);
+    const { container, rerender } = renderWithProviders(list(base.slice(0, N)));
+    rerender(list(base));
+    expect(has(container, N - THREAD_WINDOW + 1)).toBe(true);
+    expect(has(container, N + 1)).toBe(true);
+  });
+
+  it("jumping to a hidden quoted message renders it and scrolls to it", () => {
+    const scrolled: string[] = [];
+    Object.defineProperty(Element.prototype, "scrollIntoView", {
+      configurable: true,
+      value(this: Element) { scrolled.push(this.getAttribute("data-msg-id") ?? ""); },
+    });
+    const messages = rows(N).map((m, i) => (i === N - 1 ? { ...m, replyToMessageId: 3 } : m));
+    const { container } = renderWithProviders(<MessageList {...baseProps} messages={messages} ownerUserId={7} />);
+    expect(has(container, 3)).toBe(false);
+    fireEvent.click(screen.getByTitle("Jump to quoted message"));
+    expect(has(container, 3)).toBe(true);
+    expect(scrolled).toContain("3");
+    delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+  });
+
+  it("a highlight on a hidden row renders it", () => {
+    const { container } = renderWithProviders(<MessageList {...baseProps} messages={rows(N)} ownerUserId={7} highlightId={4} />);
+    expect(has(container, 4)).toBe(true);
   });
 });

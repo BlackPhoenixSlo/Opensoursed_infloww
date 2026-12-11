@@ -15,7 +15,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { revalidateVaultLists, revalidateVaultMediaFirstPage, useChatterFolderAccess, useVaultLists, useVaultMedia } from "@/hooks/useVaultMedia";
 import { useThumbAutoRefresh } from "@/hooks/useThumbAutoRefresh";
 import { SUMMARY_WAIT_MS, useOfRefresh, vaultPickerSource } from "@/hooks/vaultRefresh";
-import { useMirrorItems, useOfSearch, useVaultCacheSummary } from "@/hooks/useVaultCache";
+import { useMirrorItems, useOfSearch, useVaultCacheSummary } from "@/hooks/useVaultCacheRead";
 import { useFanHistorySync, useFanVaultHistory } from "@/hooks/useFanVaultHistory";
 import { useVaultMediaStats } from "@/hooks/useVaultMediaStats";
 import { useWallMedia } from "@/hooks/useWallMedia";
@@ -44,8 +44,10 @@ import { mediaReady, revalidateDue, revalidateInit, revalidateReducer } from "./
 
 const vaultDetailsMod = lazyModule(() => import("./VaultMediaDetails"));
 const vaultVideoPreviewMod = lazyModule(() => import("./VaultVideoPreview"));
+const preloadDetails = () => preloadQuietly(vaultDetailsMod);
+const preloadPreview = () => preloadQuietly(vaultVideoPreviewMod);
 
-export { progressiveVideoSrc, gifClipSrc, videoPosterFrames, isDrmVideo, isDrmOnlyVideo, VaultVideoPreview } from "./VaultVideoPreview";
+export { progressiveVideoSrc, gifClipSrc, videoPosterFrames, isDrmVideo, isDrmOnlyVideo } from "@/lib/vaultVideoSrc";
 export { evenFrameIndex } from "./vaultTilePreview";
 export { aiCaptionFor, VaultAiCaptionOverlay, useCaptionOverlay, type CaptionSurface } from "./vaultAiCaption";
 
@@ -379,10 +381,6 @@ export function VaultPicker(props: VaultPickerProps) {
 
   const detailsUi = useLazyModule(vaultDetailsMod, Boolean(details));
   const previewUi = useLazyModule(vaultVideoPreviewMod, Boolean(previewMedia));
-  const preloadDetails = () => {
-    preloadQuietly(vaultDetailsMod);
-    preloadQuietly(vaultVideoPreviewMod);
-  };
 
   if (!open) return null;
   if (typeof document === "undefined") return null;
@@ -631,7 +629,6 @@ export function VaultPicker(props: VaultPickerProps) {
 
           <div
             ref={grid.gridRef}
-            onPointerEnter={preloadDetails}
             onKeyDown={grid.onGridKeyDown}
             onKeyUp={grid.onGridKeyUp}
             className={cn(
@@ -662,6 +659,8 @@ export function VaultPicker(props: VaultPickerProps) {
                 onAttach={onAttach}
                 onPreview={setPreviewMedia}
                 onDetails={setDetails}
+                onPreloadDetails={preloadDetails}
+                onPreloadPreview={preloadPreview}
                 thumbs={tileThumbs}
               />
             ))}

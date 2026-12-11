@@ -63,7 +63,8 @@ import { useDebouncedKey } from "@/hooks/useDebouncedKey";
 import { useStableHandler } from "@/hooks/useStableHandler";
 import { ifConfirm } from "@/components/ui/ifConfirm";
 import { useLazyModule } from "@/lib/lazyModule";
-import { gifPickerStripMod, ppvSectionMod, richTextEditorMod, vaultPickerMod } from "./chatChunks";
+import { richTextEditorMod, vaultPickerMod } from "./chatChunks";
+import { gifPickerStripMod, ppvSectionMod } from "./chatSurfaceChunks";
 
 export type { SendArgs } from "./composerDraft";
 

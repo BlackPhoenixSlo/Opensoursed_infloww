@@ -4,7 +4,7 @@
 import { type QueryClient, queryOptions, useQuery } from "@tanstack/react-query";
 
 import { folderPricesKey } from "@/hooks/useFolderPrices";
-import { mirrorItemsKey } from "@/hooks/useVaultCache";
+import { mirrorItemsKey } from "@/hooks/useVaultCacheRead";
 import { relay } from "@/lib/relay";
 
 export interface InternalFolder {

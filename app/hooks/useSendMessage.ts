@@ -22,11 +22,11 @@ import {
 
 import { markScriptSent, refreshFanSent } from "@/lib/savedRepliesKeys";
 import { episodeSendAccepted, episodeSendRefused } from "./useUpdateEpisode";
+import { EXECUTOR_MAX_MINUTES } from "@/lib/sendLimits";
 import { useChatMessages } from "./useChatMessages";
 import { scheduledSendsKey } from "./useServerScheduledSends";
 
-// OF's native queue lags/rejects too-near times, so near ones ride our executor.
-export const EXECUTOR_MAX_MINUTES = 15;
+export { EXECUTOR_MAX_MINUTES };
 
 export type SendSettled = { sent: true } | { sent: false; failure?: SendFailure };
 

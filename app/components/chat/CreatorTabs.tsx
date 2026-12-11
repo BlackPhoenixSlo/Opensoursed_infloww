@@ -4,7 +4,7 @@
 import { memo, useCallback, useLayoutEffect, useRef, useState, type DragEvent, type RefObject } from "react";
 import { ArrowUpDown, EyeOff, UserX } from "lucide-react";
 
-import { CreatorPlatformBadge } from "@/components/shell/PlatformSwitcher";
+import { CreatorPlatformBadge } from "@/components/shell/PlatformBadge";
 import { MissingCells } from "@/components/ui/MissingCells";
 import { AccountAvatarPicture } from "@/components/ui/AccountAvatarPicture";
 import { useScope } from "@/contexts/ScopeContext";

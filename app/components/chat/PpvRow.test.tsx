@@ -82,12 +82,12 @@ describe("PPV row: the pill and the row", () => {
     }));
 
     await user.click(await screen.findByRole("button", { name: "Preview attachment 1" }));
-    expect(screen.getByRole("dialog", { name: "Image" })).toBeInTheDocument();
+    expect(await screen.findByRole("dialog", { name: "Image" })).toBeInTheDocument();
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("dialog", { name: "Image" })).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Preview attachment 2" }));
-    expect(screen.getByRole("dialog", { name: "Video preview" })).toBeInTheDocument();
+    expect(await screen.findByRole("dialog", { name: "Video preview" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Close (Esc)" }));
     expect(screen.queryByRole("dialog", { name: "Video preview" })).not.toBeInTheDocument();
 
@@ -107,7 +107,7 @@ describe("PPV row: the pill and the row", () => {
     }));
 
     await user.click(await screen.findByRole("button", { name: "Preview attachment 1" }));
-    const dialog = screen.getByRole("dialog", { name: "Image" });
+    const dialog = await screen.findByRole("dialog", { name: "Image" });
     expect(dialog.querySelector("img")).toHaveAttribute("src", "blob:fresh-photo");
   });
 
@@ -206,7 +206,7 @@ describe("PPV row: vault media and free previews", () => {
 
     screen.getByRole("button", { name: "Preview attachment 1" }).focus();
     await user.keyboard("{Enter}");
-    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
     await user.keyboard("{Escape}");
 
     screen.getAllByRole("button", { name: "Remove attachment" })[0].focus();

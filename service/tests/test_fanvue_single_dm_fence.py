@@ -174,7 +174,7 @@ async def case_a_scheduled_job_fires_one_send_to_its_own_fan_with_no_grant():
 
 
 _EXECUTOR_MAX_MINUTES = int(re.search(r"export const EXECUTOR_MAX_MINUTES = (\d+);",
-                                      (SERVICE.parent / "app/hooks/useSendMessage.ts").read_text()).group(1))
+                                      (SERVICE.parent / "app/lib/sendLimits.ts").read_text()).group(1))
 
 
 def _composer_schedule(fan_uuid: str, minutes: int, text: str, media: list[int], price: float, previews: list[int],

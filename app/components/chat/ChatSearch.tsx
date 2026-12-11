@@ -1,7 +1,7 @@
 "use client";
 
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { relay, type OFMessage } from "@/lib/relay";
 import { sameUserId, type FanId } from "@/lib/fanId";
@@ -112,6 +112,8 @@ function ChatSearchPanel(props: ChatSearchProps) {
     }
     return m;
   }, [messages]);
+  const loadedRef = useRef(byId);
+  useLayoutEffect(() => { loadedRef.current = byId; }, [byId]);
 
   useEffect(() => {
     if (!debounced || ids.length === 0 || !hasOlder || olderFailed) return;
@@ -128,11 +130,8 @@ function ChatSearchPanel(props: ChatSearchProps) {
     (async () => {
       try {
         for (let i = 0; i < MAX_PAGES_TO_LOAD && !cancelled; i++) {
-          // DOM, not byId: the closure holds a stale snapshot.
-          const allLoaded = top.every((id) =>
-            document.querySelector(`[data-msg-id="${CSS.escape(String(id))}"]`),
-          );
-          if (allLoaded) break;
+          // A ref, not byId: the closure holds a stale snapshot. Not the DOM: the thread renders only its newest rows.
+          if (top.every((id) => loadedRef.current.has(id))) break;
           const res = await onLoadOlder();
           const ok = res && typeof res === "object" && "added" in res ? res : null;
           if (!ok || ok.added === 0 || !ok.hasMore) break;
@@ -169,8 +168,7 @@ function ChatSearchPanel(props: ChatSearchProps) {
         if (!ok) break;
         if (ok.added === 0) break;
         if (!ok.hasMore) break;
-        const el = document.querySelector(`[data-msg-id="${CSS.escape(String(id))}"]`);
-        if (el) break;
+        if (loadedRef.current.has(id)) break;
       }
       onPick(id);
     } catch {

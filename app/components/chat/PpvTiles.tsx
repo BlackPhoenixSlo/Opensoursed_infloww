@@ -1,22 +1,24 @@
 "use client";
 
 
-import { Fragment, useState } from "react";
-import { createPortal } from "react-dom";
+import { Fragment, useEffect, useState } from "react";
 
 import { cn } from "@/lib/utils";
+import { onIdle } from "@/lib/idle";
+import { lazyModule, preloadQuietly, useLazyModule } from "@/lib/lazyModule";
 import { MP } from "@/lib/messagesPro";
 import { type VaultMedia } from "@/lib/relay";
-import { proxyImage, proxyMediaThumb } from "@/lib/mediaUrl";
+import { proxyMediaThumb } from "@/lib/mediaUrl";
 import { blurGroupClass, useBlurMode } from "@/hooks/useBlurMode";
 import { uploadErrorText, type useComposerUploads } from "@/hooks/useComposerUploads";
 import type { FanVaultEntry } from "@/hooks/useFanVaultHistory";
 import type { UseReorderResult } from "@/hooks/useReorder";
-import ImageLightbox from "@/components/vault/ImageLightbox";
+import { isDrmOnlyVideo, progressiveVideoSrc, videoPosterFrames } from "@/lib/vaultVideoSrc";
 
 import { canBeFreePreview, type composerView } from "./composerDraft";
 import type { PickedGif } from "./GifPicker";
-import { isDrmOnlyVideo, progressiveVideoSrc, videoPosterFrames, VaultVideoPreview } from "./VaultVideoPreview";
+
+const ppvTilePreviewMod = lazyModule(() => import("./PpvTilePreview"));
 
 export interface PpvTilesProps {
   attached: VaultMedia[];
@@ -38,6 +40,13 @@ export function PpvTiles({
   const [blurMode] = useBlurMode();
   const blurCls = blurGroupClass(blurMode);
   const [enlarged, setEnlarged] = useState<VaultMedia | null>(null);
+  const previewUi = useLazyModule(ppvTilePreviewMod, enlarged != null);
+  const hasAttached = attached.length > 0;
+  useEffect(() => {
+    if (!hasAttached) return;
+    return onIdle(() => preloadQuietly(ppvTilePreviewMod), 2000);
+  }, [hasAttached]);
+  const preloadPreview = () => preloadQuietly(ppvTilePreviewMod);
   return (
     <>
       {attached.map((m, idx) => {
@@ -74,6 +83,9 @@ export function PpvTiles({
               role={enlargeable ? "button" : "group"}
               aria-label={enlargeable ? `Preview attachment ${idx + 1}` : `Attachment ${idx + 1}`}
               title={enlargeable ? "Click to enlarge" : undefined}
+              onPointerEnter={enlargeable ? preloadPreview : undefined}
+              onPointerDown={enlargeable ? preloadPreview : undefined}
+              onFocus={enlargeable ? preloadPreview : undefined}
               onClick={enlargeable ? () => setEnlarged(m) : undefined}
               onKeyDown={(e) => {
                 if (e.target !== e.currentTarget) return;
@@ -204,16 +216,9 @@ export function PpvTiles({
           </button>
         </div>
       ))}
-      {enlarged && createPortal(enlarged.type === "video" ? (
-        <VaultVideoPreview media={enlarged} accountId={accountId} onClose={() => setEnlarged(null)} />
-      ) : (
-        <ImageLightbox
-          accountId={accountId ?? ""}
-          mediaId={enlarged.id}
-          fallbacks={enlargeFallbacks(enlarged, accountId)}
-          onClose={() => setEnlarged(null)}
-        />
-      ), document.body)}
+      {enlarged && previewUi && (
+        <previewUi.PpvTilePreview media={enlarged} accountId={accountId} onClose={() => setEnlarged(null)} />
+      )}
     </>
   );
 }
@@ -221,12 +226,4 @@ export function PpvTiles({
 function canEnlarge(m: VaultMedia, accountId: string | null): boolean {
   if (m.type === "video") return !!progressiveVideoSrc(m) || (isDrmOnlyVideo(m) && videoPosterFrames(m).length > 0);
   return m.type !== "audio" && (!!m._localPreview || (m.id > 0 && !!accountId));
-}
-
-function enlargeFallbacks(m: VaultMedia, accountId: string | null): string[] {
-  const f = m.files;
-  return [
-    m._localPreview,
-    ...[f?.full?.url, f?.preview?.url, f?.thumb?.url].map((u) => proxyImage(u, accountId, m.id)),
-  ].filter((u): u is string => !!u);
 }
