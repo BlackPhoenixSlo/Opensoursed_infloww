@@ -8,8 +8,10 @@ import type { OFMessage } from "@/lib/relay";
 import { type FanId } from "@/lib/fanId";
 import type { RetryOpts } from "@/lib/sendStash";
 import { cn } from "@/lib/utils";
+import { sendPerfPainted } from "@/lib/sendPerf";
 import { giphyUrl } from "@/lib/ofMedia";
 import { useCompactMedia } from "@/hooks/useCompactMedia";
+import { afterPaint } from "@/hooks/useVisibleWait";
 import { retryTranslation, useTranslations, type BubbleTranslation } from "@/hooks/useTranslations";
 import { languageName } from "@/lib/fanLanguage";
 import { scriptDraftHasContent } from "@/lib/messageScripts";
@@ -99,6 +101,10 @@ export const Bubble = memo(function Bubble({
   const [compactMedia] = useCompactMedia();
   const failed = !!msg._failed;
   const pending = !!msg._pending && !failed;
+  const tempId = msg._tempId;
+  useEffect(() => {
+    if (pending && tempId != null) afterPaint(() => sendPerfPainted(tempId));
+  }, [pending, tempId]);
   const scheduled = !!msg._isFutureScheduled;
   const provisional = preview || !!msg._head;
   // OF only lets you like the other party's messages.

@@ -8,9 +8,9 @@ import { resetCellFlagForTests } from "@/lib/cellFlag";
 import { forgetCellMap } from "@/lib/cellMap";
 import { chatsQueryKey } from "@/hooks/useChatList";
 import { perfFgNow, perfIngestOff, perfLog, perfOpId } from "@/lib/perfLog";
-import { chatOpenStart, resetVisibleWaitForTests, useVisibleWait } from "@/hooks/useVisibleWait";
+import { chatOpenStart, modelSwitchStart, resetVisibleWaitForTests, useVisibleWait } from "@/hooks/useVisibleWait";
 import { renderWithProviders } from "@/test-utils";
-import { observerStub, relayGet, resetComposerHarness, routeRelay } from "./composerTestHarness";
+import { observerStub, relayGet, resetComposerHarness, routeRelay, routeRelayExact } from "./composerTestHarness";
 import { FanList, splitWaits } from "./FanList";
 import { FanListEmpty } from "./FanListStates";
 import { MessageList } from "./MessageList";
@@ -45,6 +45,7 @@ vi.mock("@/contexts/ChatterContext", async (orig) => {
 
 const UP: AccountMeta = { id: "100000001", platform: "onlyfans", nickname: "Nova Up", is_active: true, has_session: true, proxy_down: false };
 const DOWN: AccountMeta = { id: "100000002", platform: "onlyfans", nickname: "Nova Down", is_active: true, has_session: true, proxy_down: false };
+const GONE: AccountMeta = { id: "100000003", platform: "onlyfans", nickname: "Nova Gone", is_active: true, has_session: true, proxy_down: false };
 const MAP = {
   actor: "user:u1", grant_gen: 1, placement_gen: 1, cells: ["s02", "s03"], control: "s01",
   accounts: [{ platform: "onlyfans", account_id: UP.id, cell: "s02" }, { platform: "onlyfans", account_id: DOWN.id, cell: "s03" }],
@@ -58,6 +59,7 @@ let s03DelayMs = 0;
 let downLate = false;
 let downFails = false;
 let upEmpty = false;
+let downDead = false;
 let seed: OFChatItem[] = [];
 let scope: Scope = { kind: "all" };
 let meta: HTMLMetaElement;
@@ -91,14 +93,19 @@ beforeEach(() => {
   downLate = false;
   downFails = false;
   upEmpty = false;
+  downDead = false;
   deferral.ready = true;
   deferral.real = false;
   scope = { kind: "all" };
   routeRelay("/auth/cells", () => MAP);
   const late = <T,>(ctx: { cellId?: string | null } | undefined, reply: () => T) => ctx?.cellId === "s03" && s03DelayMs
     ? new Promise<T>((resolve) => setTimeout(() => resolve(reply()), s03DelayMs)) : reply();
-  routeRelay("/admin/accounts", (_p, ctx) => late(ctx, () => ({ accounts: [ctx?.cellId === "s03" ? DOWN : UP], active_account_id: null })));
+  routeRelay("/admin/accounts", (_p, ctx) => late(ctx, () => ({
+    accounts: [ctx?.cellId === "s04" ? GONE : ctx?.cellId === "s03" ? { ...DOWN, ...(downDead && { session_dead_at: "2026-12-09T00:00:00Z" }) } : UP],
+    active_account_id: null,
+  })));
   routeRelay("/admin/screens/inbox", (path, ctx) => {
+    if (ctx?.cellId === "s04") return Promise.reject(new TypeError("Failed to fetch"));
     const ids = new URLSearchParams(path.split("?")[1]).get("accounts")!.split(",");
     return late(ctx, () => ({
       answers: ids.map((id) => {
@@ -118,7 +125,7 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); forgetCellMap(); meta.remove
 it.each([
   ["loading", () => { downLate = true; }, /Still loading: Nova Down/],
   ["grey", () => { downFails = true; }, /Not loaded right now: Nova Down\./],
-])("%s Creator + 0 rows: no empty text and no falseEmpty", async (_n, setup, banner) => {
+])("%s Creator + 0 rows: no empty text and no falseEmpty", async (n, setup, banner) => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   try {
     setup();
@@ -128,7 +135,8 @@ it.each([
     expect(await screen.findByText(banner, undefined, { timeout: 4_000 })).toBeInTheDocument();
     await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
     expect(empty()).toBe(false);
-    expect(rows("wait.inbox.grey").filter((r) => r.phase === "start").map((r) => r.meta)).toEqual([{ accountId: DOWN.id }]);
+    expect(rows("wait.inbox.grey").filter((r) => r.phase === "start").map((r) => r.meta))
+      .toEqual([{ accountId: DOWN.id, cause: n === "loading" ? "deadline" : "answer_failed" }]);
     expect(rows("wait.inbox.grey").filter((r) => r.meta?.falseEmpty)).toEqual([]);
   } finally {
     vi.useRealTimers();
@@ -160,6 +168,9 @@ it("restored zero-row page refetching: loading, never 'No conversations found' o
     await screen.findByText("Fan On Up", undefined, { timeout: 4_000 });
     expect(empty()).toBe(false);
     expect(rows("wait.inbox.grey").filter((r) => r.meta?.falseEmpty)).toEqual([]);
+    expect(rows("wait.inbox.empty").map((r) => [r.phase, r.meta])).toEqual([
+      ["start", { accountId: null, falseEmpty: false }], ["done", { accountId: null, falseEmpty: false, fgMs: expect.any(Number) }],
+    ]);
   } finally {
     vi.useRealTimers();
   }
@@ -335,16 +346,123 @@ it("grey cleared: the Creator's span ends with its foreground time", async () =>
     renderWithProviders(<FanList selected={null} onSelect={vi.fn()} />, new QueryClient({ defaultOptions: { queries: { retry: false } } }));
     expect(await screen.findByText(`Still loading: ${DOWN.id}…`, undefined, { timeout: 1_900 })).toBeInTheDocument();
     const start = rows("wait.inbox.grey").find((r) => r.phase === "start");
-    expect(start?.meta).toEqual({ accountId: DOWN.id });
+    expect(start?.meta).toEqual({ accountId: DOWN.id, cause: "roster" });
     await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
     await screen.findByText("Fan On Down", undefined, { timeout: 6_000 });
     await waitFor(() => expect(rows("wait.inbox.grey").filter((r) => r.phase === "done").map((r) => r.opId)).toEqual([start!.opId]));
     const done = rows("wait.inbox.grey").find((r) => r.phase === "done")!;
-    expect(done.meta).toEqual({ accountId: DOWN.id, fgMs: expect.any(Number) });
+    expect(done.meta).toEqual({ accountId: DOWN.id, cause: "roster", fgMs: expect.any(Number) });
   } finally {
     vi.useRealTimers();
   }
 }, 20_000);
+
+it("3 Creators (rows, grey, down): one inbox.creator row each with its outcome and Cell", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    routeRelayExact("/auth/cells", () => ({ ...MAP, cells: ["s02", "s03", "s04"], accounts: [...MAP.accounts, { platform: "onlyfans", account_id: GONE.id, cell: "s04" }] }));
+    downFails = true;
+    renderWithProviders(<FanList selected={null} onSelect={vi.fn()} />, new QueryClient({ defaultOptions: { queries: { retry: false } } }));
+    await screen.findByText("Fan On Up", undefined, { timeout: 4_000 });
+    const creators = () => rows("inbox.creator").map((r) => [r.phase, r.meta]).sort((a, b) => String((a[1] as { accountId: string }).accountId).localeCompare(String((b[1] as { accountId: string }).accountId)));
+    await waitFor(() => expect(creators()).toEqual([
+      ["done", { accountId: UP.id, outcome: "rows", fgMs: expect.any(Number), cell: "s02" }],
+      ["done", { accountId: DOWN.id, outcome: "grey", fgMs: expect.any(Number), cell: "s03" }],
+      ["done", { accountId: GONE.id, outcome: "down", fgMs: expect.any(Number), cell: "s04" }],
+    ]), { timeout: 6_000 });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+    expect(creators()).toHaveLength(3);
+    expect(rows("wait.inbox.down").filter((r) => r.phase === "start").map((r) => r.meta?.accountId)).toEqual([GONE.id]);
+  } finally {
+    vi.useRealTimers();
+  }
+}, 20_000);
+
+it("a Creator held by its Cell's deadline: loading and grey rows carry cause deadline on enter and leave; hidden stores none", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    downLate = true;
+    const view = renderWithProviders(<FanList selected={null} onSelect={vi.fn()} />, new QueryClient({ defaultOptions: { queries: { retry: false } } }));
+    expect(await screen.findByText(/Still loading: Nova Down/, undefined, { timeout: 4_000 })).toBeInTheDocument();
+    view.rerender(<FanList selected={null} onSelect={vi.fn()} hidden />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+    for (const kind of ["wait.inbox.loading", "wait.inbox.grey"]) {
+      expect(rows(kind).map((r) => [r.phase, r.meta])).toEqual([
+        ["start", { accountId: DOWN.id, cause: "deadline" }],
+        ["error", { accountId: DOWN.id, cause: "deadline", fgMs: expect.any(Number), errName: "aborted" }],
+      ]);
+    }
+  } finally {
+    vi.useRealTimers();
+  }
+}, 20_000);
+
+const creatorRows = () => rows("inbox.creator").map((r) => [r.meta?.accountId, r.meta?.outcome]).sort((a, b) => String(a[0]).localeCompare(String(b[0])));
+
+it("public relay: a Creator whose read failed is grey, not empty, and the empty text over it is falseEmpty", async () => {
+  meta.remove();
+  resetCellFlagForTests();
+  routeRelayExact("/admin/accounts", () => ({ accounts: [UP, DOWN], active_account_id: null }));
+  routeRelay("/api/of/v2/chats?", (_p, ctx) => ctx?.accountId === DOWN.id
+    ? Promise.reject(new TypeError("Failed to fetch")) : { list: [], hasMore: false });
+  renderWithProviders(<FanList selected={null} onSelect={vi.fn()} />, new QueryClient({ defaultOptions: { queries: { retry: false } } }));
+  expect(await screen.findByText(/No conversations found/, undefined, { timeout: 4_000 })).toBeInTheDocument();
+  await waitFor(() => expect(creatorRows()).toEqual([[UP.id, "empty"], [DOWN.id, "grey"]]));
+  expect(rows("wait.inbox.empty").filter((r) => r.phase === "start").map((r) => r.meta?.falseEmpty)).toEqual([true]);
+}, 15_000);
+
+it("a session-dead Creator gets no down wait and no down outcome: only the down notice's Creators do", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    downDead = true;
+    downFails = true;
+    renderWithProviders(<FanList selected={null} onSelect={vi.fn()} />, new QueryClient({ defaultOptions: { queries: { retry: false } } }));
+    await screen.findByText("Fan On Up", undefined, { timeout: 4_000 });
+    await waitFor(() => expect(creatorRows()).toEqual([[UP.id, "rows"], [DOWN.id, "grey"]]), { timeout: 6_000 });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+    expect(rows("wait.inbox.down")).toEqual([]);
+  } finally {
+    vi.useRealTimers();
+  }
+}, 20_000);
+
+it("hiding and reopening the pane repeats no inbox.creator row", async () => {
+  const view = renderWithProviders(<FanList selected={null} onSelect={vi.fn()} />, new QueryClient({ defaultOptions: { queries: { retry: false } } }));
+  await screen.findByText("Fan On Up", undefined, { timeout: 4_000 });
+  await waitFor(() => expect(creatorRows()).toEqual([[UP.id, "rows"], [DOWN.id, "rows"]]));
+  view.rerender(<FanList selected={null} onSelect={vi.fn()} hidden />);
+  view.rerender(<FanList selected={null} onSelect={vi.fn()} />);
+  await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+  expect(creatorRows()).toHaveLength(2);
+}, 15_000);
+
+it("seed rows on screen before the live answer: their Creator gets a cached wait", async () => {
+  meta.remove();
+  resetCellFlagForTests();
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    routeRelayExact("/admin/chats/recent?limit=25", () => ({ list: [chat(UP.id, 200000009, "Seed Fan")] }));
+    routeRelay("/api/of/v2/chats?", () => new Promise((resolve) => setTimeout(() => resolve({ list: [], hasMore: false }), 3_000)));
+    renderWithProviders(<FanList selected={null} onSelect={vi.fn()} />, new QueryClient({ defaultOptions: { queries: { retry: false } } }));
+    await screen.findByText("Seed Fan", undefined, { timeout: 2_000 });
+    expect(rows("wait.inbox.cached").filter((r) => r.phase === "start").map((r) => r.meta)).toEqual([{ accountId: UP.id }]);
+  } finally {
+    vi.useRealTimers();
+  }
+}, 15_000);
+
+it("a hidden pane stores no wait or inbox.creator rows", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    downLate = true;
+    renderWithProviders(<FanList selected={null} onSelect={vi.fn()} hidden />, new QueryClient({ defaultOptions: { queries: { retry: false } } }));
+    expect(await screen.findByText(/Still loading: Nova Down/, undefined, { timeout: 4_000 })).toBeInTheDocument();
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+    expect((vi.mocked(perfLog).mock.calls as Row[]).filter((c) => c[1] === "inbox.creator" || c[1].startsWith("wait.inbox."))).toEqual([]);
+  } finally {
+    vi.useRealTimers();
+  }
+}, 15_000);
 
 it("forced empty-branch render while Creators are grey: exactly one falseEmpty per grey Creator", () => {
   const { result: { current: owner } } = renderHook(() => useVisibleWait(["c1", "c2"]));
@@ -398,19 +516,19 @@ it("second open cancels the first chat.open; an empty thread settles the second 
   chatOpenStart(UP.id, 200000001);
   chatOpenStart(DOWN.id, 200000002);
   const [first, second] = rows("chat.open").filter((r) => r.phase === "start");
-  expect([first.meta, second.meta]).toEqual([{ accountId: UP.id, start: "click" }, { accountId: DOWN.id, start: "click" }]);
+  expect([first.meta, second.meta]).toEqual([{ accountId: UP.id, start: "click", warm: "miss", warmedBy: "none" }, { accountId: DOWN.id, start: "click", warm: "miss", warmedBy: "none" }]);
   const view = renderWithProviders(thread({ isLoading: true }));
   await frames();
   view.rerender(thread({}));
   await frames();
   expect(terminal()).toEqual([
-    { opId: first.opId, phase: "error", meta: { accountId: UP.id, start: "click", fgMs: expect.any(Number), errName: "aborted" } },
+    { opId: first.opId, phase: "error", meta: { accountId: UP.id, start: "click", warm: "miss", warmedBy: "none", fgMs: expect.any(Number), errName: "aborted" } },
   ]);
   view.rerender(thread({ fetchSettled: true }));
   await screen.findByText("No messages yet");
   await waitFor(() => expect(terminal()).toEqual([
-    { opId: first.opId, phase: "error", meta: { accountId: UP.id, start: "click", fgMs: expect.any(Number), errName: "aborted" } },
-    { opId: second.opId, phase: "done", meta: { accountId: DOWN.id, start: "click", fgMs: expect.any(Number), empty: true } },
+    { opId: first.opId, phase: "error", meta: { accountId: UP.id, start: "click", warm: "miss", warmedBy: "none", fgMs: expect.any(Number), errName: "aborted" } },
+    { opId: second.opId, phase: "done", meta: { accountId: DOWN.id, start: "click", warm: "miss", warmedBy: "none", fgMs: expect.any(Number), empty: true } },
   ]));
   expect(JSON.stringify(rows("chat.open"))).not.toContain("200000002");
 });
@@ -515,4 +633,47 @@ it.each([
 ] as const)("splitWaits: a %s Creator leaving grey lands in lost", (_n, extra, cellDown, want) => {
   const accounts = new Map([["a", { platform: "onlyfans", ...extra }], ["b", { platform: "onlyfans" }]]);
   expect(splitWaits(["a"], ["b"], accounts, new Set(cellDown ? ["onlyfans:a"] : []))).toEqual(want);
+});
+
+it.each([
+  ["visible list settles it once that Creator's rows paint", false, [["start", undefined], ["done", undefined]]],
+  ["hidden list (phone, thread open) aborts it instead", true, [["start", undefined], ["error", "aborted"]]],
+])("model.switch: %s", async (_n, hidden, want) => {
+  scope = { kind: "model", accountId: UP.id };
+  routeRelay("/api/of/v2/chats?", () => ({ list: [chat(UP.id, 200000001, "Fan On Up")], hasMore: false }));
+  modelSwitchStart(UP.id);
+  renderWithProviders(<FanList selected={null} onSelect={vi.fn()} hidden={hidden} />, new QueryClient({ defaultOptions: { queries: { retry: false } } }));
+  await screen.findByText("Fan On Up", undefined, { timeout: 4_000 });
+  await waitFor(() => expect(rows("model.switch").map((r) => [r.phase, r.meta?.errName])).toEqual(want));
+  await frames();
+  expect(rows("model.switch")).toHaveLength(2);
+});
+
+it("model.switch: All Models aborts the held switch; clicking the Creator again starts a new one", async () => {
+  scope = { kind: "model", accountId: UP.id };
+  routeRelay("/api/of/v2/chats?", () => new Promise(() => {}));
+  modelSwitchStart(UP.id);
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const view = renderWithProviders(<FanList selected={null} onSelect={vi.fn()} />, qc);
+  await frames();
+  expect(rows("model.switch").map((r) => r.phase)).toEqual(["start"]);
+  scope = { kind: "all" };
+  view.rerender(<FanList selected={null} onSelect={vi.fn()} />);
+  await waitFor(() => expect(rows("model.switch").map((r) => [r.phase, r.meta?.errName])).toEqual([["start", undefined], ["error", "aborted"]]));
+  scope = { kind: "model", accountId: UP.id };
+  act(() => modelSwitchStart(UP.id));
+  view.rerender(<FanList selected={null} onSelect={vi.fn()} />);
+  await frames();
+  const starts = rows("model.switch").filter((r) => r.phase === "start");
+  expect(starts).toHaveLength(2);
+  expect(starts[1].opId).not.toBe(starts[0].opId);
+  expect(rows("model.switch").map((r) => r.phase)).toEqual(["start", "error", "start"]);
+});
+
+it("model.switch: a failed Creator list with no rows ends it in error with a bounded code", async () => {
+  scope = { kind: "model", accountId: UP.id };
+  routeRelay("/api/of/v2/chats?", () => Promise.reject(new TypeError("Failed to fetch")));
+  modelSwitchStart(UP.id);
+  renderWithProviders(<FanList selected={null} onSelect={vi.fn()} />, new QueryClient({ defaultOptions: { queries: { retry: false } } }));
+  await waitFor(() => expect(rows("model.switch").map((r) => [r.phase, r.meta?.errName])).toEqual([["start", undefined], ["error", "network"]]), { timeout: 4_000 });
 });

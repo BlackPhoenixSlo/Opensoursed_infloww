@@ -31,7 +31,7 @@ import { useHotkeys } from "@/hooks/useHotkeys";
 import { keepChatEntry, useChatBackEntry } from "@/hooks/useChatBackEntry";
 import { useIsDesktop } from "@/hooks/useIsDesktop";
 import { chatOpenAbandon, chatOpenStart } from "@/hooks/useVisibleWait";
-import type { OpenStart } from "@/lib/perfSpans";
+import { type OpenStart, threadCached } from "@/lib/perfSpans";
 import { useModelGroups } from "@/contexts/ModelGroupContext";
 import { usePageCreator } from "@/contexts/PageCreatorContext";
 import { useScope } from "@/contexts/ScopeContext";
@@ -101,10 +101,10 @@ export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {
       stripSearchParam("msg");
     }
     if (start && !(selected && selected.accountId === sel.accountId && sameUserId(selected.fanId, sel.fanId))) {
-      chatOpenStart(sel.accountId, sel.fanId, start);
+      chatOpenStart(sel.accountId, sel.fanId, start, threadCached(qc.getQueryData(["messages", sel.accountId, sel.fanId])));
     }
     dispatchSelection(start === "press" ? { type: "press", sel, msg } : { type: "select", sel });
-  }, [deepLink, selected]);
+  }, [deepLink, selected, qc]);
   useEffect(() => chatOpenAbandon, []);
 
   const sortedRows = useRef<readonly OFChatItem[]>([]);

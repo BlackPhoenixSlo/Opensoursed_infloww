@@ -28,11 +28,11 @@ import { useAccountVaultWarm } from "@/hooks/useAccountVaultWarm";
 import { ofUserNameKey, useOFUserNameMap, type OFUserName } from "@/hooks/useOFUser";
 import { useRecentChatsLocal } from "@/hooks/useRecentChatsLocal";
 import { cellMode } from "@/lib/cellFlag";
-import { downKey, useDownAccounts } from "@/lib/cellMap";
+import { downKey, useCellMap, useDownAccounts, useDownCells } from "@/lib/cellMap";
 import CellDownNote from "@/components/cells/CellDownNote";
 import { perfPaintOnce } from "@/lib/perfLog";
-import { useVisibleWait } from "@/hooks/useVisibleWait";
-import type { OpenStart } from "@/lib/perfSpans";
+import { chatWarm, useInboxCreatorOutcomes, useModelSwitchSettle, useVisibleWait } from "@/hooks/useVisibleWait";
+import { creatorCached, creatorOutcome, modelSwitchState, type OpenStart } from "@/lib/perfSpans";
 import { fromThisPage, useAccountLabel, useAccounts, usePlatformAccounts, useUngroupedPlatformAccounts } from "@/hooks/useAccounts";
 import { useCreatorFreshnessState } from "@/hooks/useCreatorFreshness";
 import type { CreatorFreshnessState } from "@/lib/creatorFreshness";
@@ -243,7 +243,8 @@ export function FanList({
     void prefetchChatMessages(qc, aid, fid, { yieldOnOpen: false, staleTime: warmWindowMs });
   }, [qc, warmWindowMs]);
   const prefetchVault = useAccountVaultWarm();
-  const prefetchRowNow = useCallback((aid: string, fid: FanId) => {
+  const prefetchRowNow = useCallback((aid: string, fid: FanId, trigger: "hover" | "focus") => {
+    chatWarm(aid, fid, trigger);
     prefetchMessages(aid, fid);
     prefetchVault(aid);
   }, [prefetchMessages, prefetchVault]);
@@ -252,16 +253,17 @@ export function FanList({
   // (app/lib/relaySchedule.ts), so the rest of that Creator's reads never wait behind other Creators'.
   const pressRow = useCallback((aid: string, fid: FanId) => {
     if (!aid || !fid) return;
+    chatWarm(aid, fid, "press");
     setRelayFocus(aid);
     prefetchChatScreen(qc, aid, principal, fid);
     void prefetchChatMessages(qc, aid, fid, { yieldOnOpen: false, user: true, staleTime: warmWindowMs });
     prefetchVault(aid);
   }, [qc, principal, warmWindowMs, prefetchVault]);
-  const scheduleRowPrefetch = useCallback((aid: string, fid: FanId) => {
+  const scheduleRowPrefetch = useCallback((aid: string, fid: FanId, trigger: "hover" | "focus") => {
     if (prefetchTimerRef.current != null) window.clearTimeout(prefetchTimerRef.current);
     prefetchTimerRef.current = window.setTimeout(() => {
       prefetchTimerRef.current = null;
-      prefetchRowNow(aid, fid);
+      prefetchRowNow(aid, fid, trigger);
     }, PREFETCH_DWELL_MS);
   }, [prefetchRowNow]);
   const cancelRowPrefetch = useCallback(() => {
@@ -740,7 +742,31 @@ export function FanList({
   const cellDownSet = useMemo(() => new Set(cellDownIds), [cellDownIds]);
   const [greyCreators, loadingCreators] = useMemo(() => [greyIds, loadingIds].map((ids) => ids
     .map((id) => accountChips.get(id)?.name ?? id).sort()), [greyIds, loadingIds, accountChips]);
-  const greyOwner = useVisibleWait(useMemo(() => hidden ? null : [...greyIds, ...loadingIds].sort(), [hidden, greyIds, loadingIds]), lostIds);
+  const { causes, failed } = q;
+  const downCells = useDownCells();
+  const downShown = useMemo(() => cellMode() ? downCells.flatMap((d) => d.accounts.map((a) => a.account_id)).sort() : [], [downCells]);
+  const cellMap = useCellMap();
+  const firstFetching = q.isFetching && !q.isFetchingMore;
+  const readFromKey = q.readFrom.join(",");
+  const views = useMemo(() => {
+    const shown = new Set(displayRows.map((c) => chatAccountOf(c, singleAcctId) ?? ""));
+    const settling = firstFetching || !q.isFetched;
+    const live = q.fetchedLive && !isFromSeed;
+    return (readFromKey ? readFromKey.split(",") : []).map((id) => ({
+      id, down: down.has(downKey(accountById.get(id)?.platform, id)), grey: grey.has(id) || failed.has(id), loading: loading.has(id),
+      settling, hasRows: shown.has(id), live,
+    }));
+  }, [displayRows, singleAcctId, firstFetching, q.isFetched, q.fetchedLive, isFromSeed, readFromKey, down, accountById, grey, failed, loading]);
+  const waits = useMemo(() => ({
+    loading: loadingIds, down: downShown, cached: views.filter(creatorCached).map((v) => v.id).sort(), causes,
+  }), [loadingIds, downShown, views, causes]);
+  const greyOwner = useVisibleWait(useMemo(() => hidden ? null : [...greyIds, ...loadingIds].sort(), [hidden, greyIds, loadingIds]), lostIds, waits);
+  const creators = useMemo(() => {
+    if (hidden || views.length === 0) return null;
+    const cellOf = new Map(cellMap?.accounts.map((a) => [a.account_id, a.cell]));
+    return views.map((v) => ({ accountId: v.id, cell: cellOf.get(v.id), outcome: creatorOutcome(v) }));
+  }, [hidden, views, cellMap]);
+  useInboxCreatorOutcomes(q.loadKey, creators, firstFetching);
   const togglePick = useCallback((c: OFChatItem) => setPicks((prev) => {
     const next = new Set(prev);
     if (!next.delete(chatRowKey(c))) next.add(chatRowKey(c));
@@ -770,6 +796,10 @@ export function FanList({
     groupFilling, groupsFailed: inbox.failed.size, groupsPending: inbox.pending.size,
     waits: { grey: greyCreators.length, loading: loadingCreators.length, cellDown: cellDownIds.length },
   });
+  useModelSwitchSettle(
+    singleAcctId, singleAcctId ? modelSwitchState(singleAcctId, renderedRows.map((c) => c.__accountId), listState, q.isError) : "loading",
+    hidden, q.error as Error | null,
+  );
 
   return (
     <div className="flex flex-col h-full min-h-0 bg-[var(--inf-pane,var(--color-panel))]">
@@ -876,7 +906,7 @@ export function FanList({
           <p role="status" className="p-4 text-xs text-fg-dim">Loading inbox groups…</p>
         )}
         {q.unknownAccount && <FanListEmpty text={CREATOR_UNKNOWN_LINE} />}
-        {listState === "empty" && <FanListEmpty owner={greyOwner} />}
+        {listState === "empty" && <FanListEmpty owner={hidden ? undefined : greyOwner} unanswered={failed.size > 0} />}
         {listState === "skeleton" && <FanListSkeleton />}
         {renderedRows.map((c) => {
           const accountId = chatAccountOf(c, singleAcctId) ?? "";

@@ -42,7 +42,12 @@ _n = itertools.count(1)
 def _db() -> sqlite3.Connection:
     db = sqlite3.connect(PATH, timeout=30, isolation_level=None)
     db.execute("PRAGMA foreign_keys=ON")
+    db.execute("ATTACH DATABASE ? AS perf", (str(_harness.perf_path(_harness.DB_PATH)),))
     return db
+
+
+def _tables(db: sqlite3.Connection) -> set[str]:
+    return {r[0] for s in ("main", "perf") for r in db.execute(f"SELECT name FROM {s}.sqlite_master WHERE type='table'")}
 
 
 def _raw_install() -> None:
@@ -139,14 +144,14 @@ def _insert_account(aid: str) -> None:
 
 def _counts() -> dict[str, int]:
     with contextlib.closing(_db()) as db:
-        names = [r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")]
+        names = _tables(db)
         return {n: db.execute(f'SELECT COUNT(*) FROM "{n}"').fetchone()[0] for n in names}
 
 
 def _refs(aid: str) -> dict[str, int]:
     out = {}
     with contextlib.closing(_db()) as db:
-        live = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        live = _tables(db)
         every = {t.name: tuple(_account_cols(t)) for t in Base.metadata.sorted_tables
                  if _account_cols(t) and t.name not in account_purge.KEEP}
         for table, cols in {**every, **account_purge.RAW_PURGE, "accounts": ("id",)}.items():

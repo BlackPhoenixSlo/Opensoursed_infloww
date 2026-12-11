@@ -20,7 +20,7 @@ vi.mock("@/components/shell/PlatformSwitcher", () => ({
 vi.mock("@/components/shell/PlatformGate", () => ({ default: () => null, PlatformSync: () => null }));
 let realApplied = false;
 let scopeAccount: string | null = null;
-vi.mock("@/contexts/ScopeContext", () => ({ useScope: () => ({ accountId: scopeAccount }) }));
+vi.mock("@/contexts/ScopeContext", () => ({ useScope: () => ({ accountId: scopeAccount }), useScopeAccountId: () => scopeAccount }));
 vi.mock("@/lib/appliedSettings", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/appliedSettings")>();
   return {

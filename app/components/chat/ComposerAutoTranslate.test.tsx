@@ -56,7 +56,7 @@ describe("Composer: send replies in the Fan's language", () => {
     await user.type(textbox(), "hello");
     await user.keyboard("{Enter}");
     await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
-    expect(onSend.mock.calls[0][0]).toEqual({ text: "hello" });
+    expect(onSend.mock.calls[0][0]).toEqual({ text: "hello", clickedAt: expect.any(Number) });
     expect(sendCalls()).toEqual([]);
     await user.click(screen.getByRole("button", { name: "Translation" }));
     expect(screen.getByRole("region", { name: "Translate my message" })).toBeInTheDocument();
@@ -72,7 +72,7 @@ describe("Composer: send replies in the Fan's language", () => {
     await user.keyboard("{Enter}");
 
     await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
-    expect(onSend.mock.calls[0][0]).toEqual({ text: "[de] hello" });
+    expect(onSend.mock.calls[0][0]).toEqual({ text: "[de] hello", clickedAt: expect.any(Number) });
     expect(sendCalls()).toEqual([["/admin/translate", { texts: ["hello"], target: "de", hint: "en" }, { accountId: "acct-1" }, expect.any(AbortSignal)]]);
     expect(textbox().value).toBe("");
   });
@@ -103,7 +103,7 @@ describe("Composer: send replies in the Fan's language", () => {
 
     await act(async () => { pending.splice(0).forEach((r) => r({ results: [{ text: "hallo", lang: "en" }] })); });
     await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
-    expect(onSend.mock.calls[0][0]).toEqual({ text: "hallo" });
+    expect(onSend.mock.calls[0][0]).toEqual({ text: "hallo", clickedAt: expect.any(Number) });
     await user.keyboard("{Enter}");
     expect(onSend).toHaveBeenCalledTimes(1);
     expect(textbox()).not.toHaveAttribute("readonly");
@@ -124,7 +124,7 @@ describe("Composer: send replies in the Fan's language", () => {
     mode = "ok";
     await user.click(within(notice).getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
-    expect(onSend.mock.calls[0][0]).toEqual({ text: "[de] hello" });
+    expect(onSend.mock.calls[0][0]).toEqual({ text: "[de] hello", clickedAt: expect.any(Number) });
   });
 
   it("Retry refuses when the failed intent loses its detected language", async () => {
@@ -147,7 +147,7 @@ describe("Composer: send replies in the Fan's language", () => {
     await user.keyboard("{Enter}");
     expect(onSend).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "Send in English" }));
-    expect(onSend).toHaveBeenCalledWith({ text: "hello" });
+    expect(onSend).toHaveBeenCalledWith({ text: "hello", clickedAt: expect.any(Number) });
   });
 
   it("Retry translates the current intent when the detected language changes", async () => {
@@ -163,7 +163,7 @@ describe("Composer: send replies in the Fan's language", () => {
     mode = "ok";
     await user.click(screen.getByRole("button", { name: "Retry" }));
 
-    await waitFor(() => expect(onSend).toHaveBeenCalledExactlyOnceWith({ text: "[fr] hello" }));
+    await waitFor(() => expect(onSend).toHaveBeenCalledExactlyOnceWith({ text: "[fr] hello", clickedAt: expect.any(Number) }));
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
@@ -195,7 +195,7 @@ describe("Composer: send replies in the Fan's language", () => {
     await user.keyboard("{Enter}");
     await user.click(await screen.findByRole("button", { name: "Send in English" }));
     await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
-    expect(onSend.mock.calls[0][0]).toEqual({ text: "hello" });
+    expect(onSend.mock.calls[0][0]).toEqual({ text: "hello", clickedAt: expect.any(Number) });
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
@@ -228,7 +228,7 @@ describe("Composer: send replies in the Fan's language", () => {
     expect(screen.getByRole("button", { name: "Send" })).toBeEnabled();
     await user.keyboard("{Enter}");
     await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
-    expect(onSend.mock.calls[0][0]).toEqual({ text: "hello" });
+    expect(onSend.mock.calls[0][0]).toEqual({ text: "hello", clickedAt: expect.any(Number) });
     expect(sendCalls()).toHaveLength(0);
   });
 
@@ -312,7 +312,7 @@ describe("Composer: send replies in the Fan's language", () => {
     }));
     await release();
 
-    await waitFor(() => expect(onSend).toHaveBeenCalledExactlyOnceWith({ text: "[de] hello" }));
+    await waitFor(() => expect(onSend).toHaveBeenCalledExactlyOnceWith({ text: "[de] hello", clickedAt: expect.any(Number) }));
   });
 
   it("a draft changed during the fetch sends nothing", async () => {

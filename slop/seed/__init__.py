@@ -114,6 +114,9 @@ class World:
     def sql(self) -> sqlite3.Connection:
         con = sqlite3.connect(self.db, timeout=30)
         con.execute("PRAGMA foreign_keys=ON")
+        perf = Path(self.db).with_name(f"{Path(self.db).stem}.perf_events.db")
+        if perf.exists():
+            con.execute("ATTACH ? AS perf", (str(perf),))
         return con
 
 

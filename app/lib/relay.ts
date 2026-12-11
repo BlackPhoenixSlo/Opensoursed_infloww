@@ -89,6 +89,7 @@ export interface RelayContext {
   intent?: "explicit";
   opId?: string;
   opPart?: number;
+  rid?: string;
 }
 
 
@@ -416,6 +417,7 @@ export async function request<T = unknown>(
     const send = cells ? fetchRenewing : fetch;
     const fetchCache = cachedEtag ? "no-store" : cache;
     const res = await send(url, { cache: fetchCache, ...priority, ...init, headers, credentials: "same-origin" });
+    if (ctx && "rid" in ctx) ctx.rid = res.headers?.get("x-request-id") ?? undefined;
     if (res.status === 401) clearScopedEtagCache();
     if (res.status === 304 && cachedEtag) {
       learnCellGen(account, res, cells);

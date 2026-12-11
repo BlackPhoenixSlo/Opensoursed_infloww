@@ -56,7 +56,7 @@ export const FanRow = memo(function FanRow({
   onSelect: (sel: FanListSelection) => void;
   onPressSelect?: (sel: FanListSelection) => void;
   onPressEnd?: (commit: boolean) => void;
-  schedulePrefetch: (accountId: string, fanId: FanId) => void;
+  schedulePrefetch: (accountId: string, fanId: FanId, trigger: "hover" | "focus") => void;
   cancelPrefetch: () => void;
   prefetchNow: (accountId: string, fanId: FanId) => void;
   selectedRowRef: (el: HTMLButtonElement | null) => void;
@@ -132,9 +132,9 @@ export const FanRow = memo(function FanRow({
           // No optimistic mark-as-read here: ChatSurface owns the 1.2s grace window; firing on click cleared the blue dot instantly.
           onSelect({ accountId, fanId: c.withUser.id, chat: c });
         }}
-        onMouseEnter={() => schedulePrefetch(accountId, c.withUser.id)}
+        onMouseEnter={() => schedulePrefetch(accountId, c.withUser.id, "hover")}
         onMouseLeave={cancelPrefetch}
-        onFocus={() => schedulePrefetch(accountId, c.withUser.id)}
+        onFocus={() => schedulePrefetch(accountId, c.withUser.id, "focus")}
         onBlur={cancelPrefetch}
         // Touch fires no mouseenter/focus before the tap, so hover prefetch never runs on phone; the tap is the intent.
         onPointerDown={(e) => {

@@ -33,6 +33,10 @@ service/chatterly.db-wal
 service/chatterly.db-shm
 service/chatterly.db.bak*
 service/chatterly.db.devbak*
+*.perf_events.db
+*.perf_events.db-wal
+*.perf_events.db-shm
+*.perf_events.db-journal
 # The containers' DB directory (docker-compose.yml mounts it): chatterly.db + -wal/-shm
 service/data/
 *.devbak.*

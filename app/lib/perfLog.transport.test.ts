@@ -14,7 +14,7 @@ type Sent = {
 
 const RELAY_OP_ID = /^[a-z][a-z0-9_.]{0,63}:\d{1,12}:[a-z0-9]{0,8}$/;
 
-const legacySeqs = (n: number) => Array.from({ length: n }, (_, i) => (i === 0 ? 0 : i + 1));
+const legacySeqs = (n: number) => Array.from({ length: n }, (_, i) => i + 2);
 
 function cells(on: boolean) {
   document.head.querySelector('meta[name="oi-cells"]')?.remove();
@@ -84,7 +84,7 @@ it("Cell map unknown at flush: batch kept, then sent once when the map loads", a
   const sent = p.sent();
   expect(sent.map((s) => [s.url, s.keepalive])).toEqual([["/admin/perflog/ingest?cell=s01", false]]);
   const seqs = sent[0].events.map((e) => e.meta?.seq);
-  expect(seqs).toEqual(legacySeqs(61));
+  expect(seqs).toEqual(legacySeqs(60));
   window.dispatchEvent(new Event("pagehide"));
   expect(p.sent()).toHaveLength(1);
 });
@@ -103,7 +103,7 @@ it("seq strictly increasing per document across flushes and the unload beacon", 
   expect(mine.filter((e) => e.kind === "unregistered.kind")).toEqual([]);
   expect(p.perfSnapshot().filter((e) => e.kind === "unregistered.kind")).toEqual([]);
   expect(mine.every((e) => e.meta?.docId === p.docId)).toBe(true);
-  expect(mine.map((e) => e.meta?.seq)).toEqual(legacySeqs(53));
+  expect(mine.map((e) => e.meta?.seq)).toEqual(legacySeqs(52));
   const ops = mine.filter((e) => e.kind !== "tab").map((e) => e.opId);
   expect(ops).toHaveLength(52);
   expect(ops.filter((id) => !RELAY_OP_ID.test(id))).toEqual([]);
@@ -136,7 +136,7 @@ it("unload with a >500-event backlog: keepalive chunks stay under the 64 KiB in-
   const later = p.sent().slice(unload.length);
   expect(later.length).toBeGreaterThan(0);
   expect(later.every((s) => s.events.length <= 500 && (!s.keepalive || s.bytes <= 60_000))).toBe(true);
-  expect(seqs(p.sent())).toEqual(legacySeqs(1251));
+  expect(seqs(p.sent())).toEqual(legacySeqs(1250));
 });
 
 it("URL back with a >500-event backlog: POSTs of at most 500 events, no keepalive, nothing lost", async () => {
@@ -151,9 +151,9 @@ it("URL back with a >500-event backlog: POSTs of at most 500 events, no keepaliv
   await p.loadCellMap();
   await tick();
   const sent = p.sent();
-  expect(sent.map((s) => s.events.length)).toEqual([500, 500, 201]);
+  expect(sent.map((s) => s.events.length)).toEqual([500, 500, 200]);
   expect(sent.every((s) => !s.keepalive)).toBe(true);
-  expect(seqs(sent)).toEqual(legacySeqs(1201));
+  expect(seqs(sent)).toEqual(legacySeqs(1200));
 });
 
 it("503 answer: events re-queued, no retry storm, sent once on the next flush", async () => {
@@ -168,7 +168,7 @@ it("503 answer: events re-queued, no retry storm, sent once on the next flush", 
   window.dispatchEvent(new Event("pagehide"));
   await tick();
   expect(p.sent().map((s) => s.ok)).toEqual([false, true]);
-  expect(seqs(p.sent())).toEqual(legacySeqs(61));
+  expect(seqs(p.sent())).toEqual(legacySeqs(60));
 });
 
 it("reload: same tabId, new docId, seq from 0", async () => {
@@ -266,13 +266,13 @@ it("while failing: one probe chunk at a time, rest queued, the probe's success c
   vi.advanceTimersByTime(FLUSH_TICK);
   await tick();
   expect(p.sent()).toHaveLength(4);
-  expect(seqs(p.sent())).toEqual(legacySeqs(1251));
+  expect(seqs(p.sent())).toEqual(legacySeqs(1250));
 });
 
 it("a success already in flight when a 5xx lands does not clear failing", async () => {
   const p = await boot();
   p.answers.push("hold", 503, 200);
-  many(p, 1000);
+  many(p, 1001);
   await tick();
   expect(p.sent().map((s) => s.events.length)).toEqual([500, 500, 1]);
   p.held[0](200);
@@ -293,7 +293,7 @@ it("no answer (offline, rejected fetch): chunk re-queued, sent once on recovery"
   await tick();
   window.dispatchEvent(new Event("pagehide"));
   expect(p.sent().map((s) => s.ok)).toEqual([false, true]);
-  expect(seqs(p.sent())).toEqual(legacySeqs(52));
+  expect(seqs(p.sent())).toEqual(legacySeqs(51));
 });
 
 it("regular flushes never ride keepalive; the unload flush does when the chunk fits", async () => {

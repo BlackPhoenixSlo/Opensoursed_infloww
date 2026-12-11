@@ -9,35 +9,31 @@ export interface ScriptCursor {
   step: number;
 }
 
+const scriptCursorKey = (accountId: string | null, fanId: FanId | null) =>
+  accountId && fanId != null ? `chatterly:scriptCursor:${accountId}:${fanId}` : null;
+
+function readScriptCursor(key: string | null): ScriptCursor | null {
+  if (!key || typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(key);
+    const parsed = raw ? (JSON.parse(raw) as ScriptCursor) : null;
+    return parsed && typeof parsed.scriptId === "string" && typeof parsed.step === "number" ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export const readScriptCursorFor = (accountId: string | null, fanId: FanId | null) =>
+  readScriptCursor(scriptCursorKey(accountId, fanId));
+
 export function useScriptCursor(
   accountId: string | null,
   fanId: FanId | null,
 ): [ScriptCursor | null, (next: ScriptCursor | null) => void] {
-  const storageKey = useMemo(
-    () => (accountId && fanId != null ? `chatterly:scriptCursor:${accountId}:${fanId}` : null),
-    [accountId, fanId],
-  );
+  const storageKey = useMemo(() => scriptCursorKey(accountId, fanId), [accountId, fanId]);
   const [cursor, setCursor] = useState<ScriptCursor | null>(null);
   useEffect(() => {
-    if (!storageKey || typeof window === "undefined") {
-      setCursor(null);
-      return;
-    }
-    try {
-      const raw = window.localStorage.getItem(storageKey);
-      if (!raw) {
-        setCursor(null);
-        return;
-      }
-      const parsed = JSON.parse(raw) as ScriptCursor;
-      if (parsed && typeof parsed.scriptId === "string" && typeof parsed.step === "number") {
-        setCursor(parsed);
-      } else {
-        setCursor(null);
-      }
-    } catch {
-      setCursor(null);
-    }
+    setCursor(readScriptCursor(storageKey));
   }, [storageKey]);
   const save = useCallback(
     (next: ScriptCursor | null) => {

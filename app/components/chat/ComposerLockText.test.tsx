@@ -39,7 +39,7 @@ describe("Composer: lock text", () => {
     await user.click(lock());
     await user.type(textbox(), "one{Enter}");
     await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
-    expect(onSend.mock.calls[0][0]).toEqual({ text: "one", price: 5, lockedText: true });
+    expect(onSend.mock.calls[0][0]).toEqual({ text: "one", price: 5, lockedText: true, clickedAt: expect.any(Number) });
 
     await user.click(ppvPill());
     expect(lock()).not.toBeChecked();

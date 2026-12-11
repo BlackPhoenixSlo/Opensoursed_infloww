@@ -23,9 +23,15 @@ for _p in (_REPO_ROOT, _SERVICE):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
+def perf_path(path: Path) -> Path:
+    from db.engine import perf_db_path
+    return perf_db_path(f"sqlite:///{path}")
+
+
 def cleanup_db(path: Path) -> None:
-    for suffix in ("", "-wal", "-shm", "-journal"):
-        Path(f"{path}{suffix}").unlink(missing_ok=True)
+    for p in (path, perf_path(path)):
+        for suffix in ("", "-wal", "-shm", "-journal"):
+            Path(f"{p}{suffix}").unlink(missing_ok=True)
 
 
 # Bind a temp DB before any engine import: engine/alembic fall back to the prod DB if the env is unset.
@@ -252,7 +258,8 @@ def _schema_key() -> str:
 def _prune_old_templates(tmp_dir: Path, keep_name: str) -> None:
     cutoff = time.time() - 7200
     for p in tmp_dir.glob("chatterly_tpl_*"):
-        if p.name in (keep_name, f"{keep_name}.lock") or p.stem == Path(keep_name).stem:
+        if (p.name in (keep_name, f"{keep_name}.lock", perf_path(Path(keep_name)).name)
+                or p.stem == Path(keep_name).stem):
             continue
         with contextlib.suppress(OSError):
             if p.stat().st_mtime < cutoff:
@@ -269,21 +276,27 @@ def _teardown_harness() -> None:
 
 def _adopt_template(tpl: Path) -> bool:
     try:
+        shutil.copyfile(perf_path(tpl), perf_path(DB_PATH))
         shutil.copyfile(tpl, DB_PATH)
     except FileNotFoundError:
+        cleanup_db(DB_PATH)
         return False
-    with contextlib.suppress(OSError):
-        os.utime(tpl)
+    for p in (tpl, perf_path(tpl)):
+        with contextlib.suppress(OSError):
+            os.utime(p)
     import db.models  # noqa: F401
     from sqlalchemy import create_engine, inspect
     db_engine = sys.modules["db.engine"]
-    eng = create_engine(f"sqlite:///{DB_PATH}")
-    try:
-        insp = inspect(eng)
-        db_engine.perf_doc_seq_index = ("perf_events" in insp.get_table_names()
-                                        and db_engine.perf_doc_seq_index_ok(insp))
-    finally:
-        eng.dispose()
+    db_engine.perf_doc_seq_index = False
+    for path in (DB_PATH, perf_path(DB_PATH)):
+        eng = create_engine(f"sqlite:///{path}")
+        try:
+            insp = inspect(eng)
+            if "perf_events" in insp.get_table_names():
+                db_engine.perf_doc_seq_index = db_engine.perf_doc_seq_index_ok(insp)
+                break
+        finally:
+            eng.dispose()
     return True
 
 
@@ -305,14 +318,15 @@ def _init_from_template(init_db, creator_links) -> None:
         _prune_old_templates(tpl.parent, tpl.name)
         asyncio.run(init_db())
         creator_links.install(os.environ["CHATTERLY_DB_URL"])
-        with contextlib.closing(sqlite3.connect(DB_PATH, timeout=30, isolation_level=None)) as con:
-            con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-        tmp = tpl.with_name(f"{tpl.name}.{os.getpid()}.tmp")
-        try:
-            shutil.copyfile(DB_PATH, tmp)
-            os.replace(tmp, tpl)
-        except OSError:
-            tmp.unlink(missing_ok=True)
+        for src, dst in ((perf_path(DB_PATH), perf_path(tpl)), (DB_PATH, tpl)):
+            with contextlib.closing(sqlite3.connect(src, timeout=30, isolation_level=None)) as con:
+                con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            tmp = dst.with_name(f"{dst.name}.{os.getpid()}.tmp")
+            try:
+                shutil.copyfile(src, tmp)
+                os.replace(tmp, dst)
+            except OSError:
+                tmp.unlink(missing_ok=True)
 
 
 def bootstrap() -> None:

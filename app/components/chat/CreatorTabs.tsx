@@ -11,6 +11,7 @@ import { useScope } from "@/contexts/ScopeContext";
 import { useCreatorWarmUp } from "@/hooks/useCreatorWarmUp";
 import { useLiveMark } from "@/hooks/useDataAge";
 import { useReorder } from "@/hooks/useReorder";
+import { modelSwitchStart } from "@/hooks/useVisibleWait";
 import { useOnScreenLease } from "@/hooks/useViewLease";
 import { MP } from "@/lib/messagesPro";
 import { CREATOR_TAB_DENSITY } from "@/lib/messagesProOurs";
@@ -156,7 +157,10 @@ export function CreatorTabs({ twoRows }: { twoRows: boolean }) {
                 else tabRefs.current.delete(a.id);
               }}
               leaseRef={track(a.id)}
-              onPick={() => pick(a.id)}
+              onPick={() => {
+                if (a.id !== activeId) modelSwitchStart(a.id);
+                pick(a.id);
+              }}
               onClose={() => closeTab(a.id)}
               onHover={() => hoverThen(() => warm(a.id))}
               onHoverEnd={clearHover}

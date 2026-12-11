@@ -158,6 +158,7 @@ describe("PPV row: the pill and the row", () => {
     await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
     expect(onSend).toHaveBeenCalledWith({
       text: "hi", price: 25, lockedText: false, attached: FIXTURE_MEDIA,
+      clickedAt: expect.any(Number),
     });
   });
 });
@@ -176,7 +177,7 @@ describe("PPV row: price and lock text", () => {
     await user.click(screen.getByRole("button", { name: "Send" }));
 
     await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
-    expect(onSend).toHaveBeenCalledWith({ text: "hi", price: 12.5, lockedText: true });
+    expect(onSend).toHaveBeenCalledWith({ text: "hi", price: 12.5, lockedText: true, clickedAt: expect.any(Number) });
   });
 
   it("with an empty price the send carries no price", async () => {
@@ -187,7 +188,7 @@ describe("PPV row: price and lock text", () => {
     await user.click(screen.getByRole("button", { name: "Send" }));
 
     await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
-    expect(onSend.mock.calls[0][0]).toEqual({ text: "hi" });
+    expect(onSend.mock.calls[0][0]).toEqual({ text: "hi", clickedAt: expect.any(Number) });
     expect(onSend.mock.calls[0][0]).not.toHaveProperty("price");
   });
 });
@@ -229,6 +230,7 @@ describe("PPV row: vault media and free previews", () => {
     expect(onSend.mock.calls[0][0].attached?.map((m) => m.id)).toEqual([9102, 9101]);
     expect(onSend).toHaveBeenCalledWith({
       text: "", price: 25, lockedText: false, attached: FIXTURE_MEDIA,
+      clickedAt: expect.any(Number),
     });
   });
 
@@ -244,6 +246,7 @@ describe("PPV row: vault media and free previews", () => {
     expect(onSend.mock.calls[0][0].attached?.map((m) => m.id)).toEqual([9102, 9101]);
     expect(onSend).toHaveBeenCalledWith({
       text: "", price: 25, lockedText: false, previews: [9102], attached: FIXTURE_MEDIA,
+      clickedAt: expect.any(Number),
     });
   });
 });

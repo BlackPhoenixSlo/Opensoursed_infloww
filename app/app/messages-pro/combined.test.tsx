@@ -61,6 +61,7 @@ import { makeTestQueryClient, renderWithProviders } from "@/test-utils";
 import { streamUp } from "@/components/chat/composerTestHarness";
 import { ScopeProvider } from "@/contexts/ScopeContext";
 import { usePlatformAccounts } from "@/hooks/useAccounts";
+import { resetVisibleWaitForTests } from "@/hooks/useVisibleWait";
 import { eventBus } from "@/lib/events";
 import { perfLogSubscribe, type PerfEvent } from "@/lib/perfLog";
 import { resetPlatformForTests, setPlatform } from "@/lib/platform";
@@ -455,5 +456,83 @@ describe("Combined Messages Pro", () => {
     screen.getByPlaceholderText("Search…").focus();
     await userEvent.click(await list().findByText(FY_FAN.name));
     await vi.waitFor(inComposer);
+  });
+
+  it("model.switch: a Creator tab click ends when that Creator's list paints; the active tab starts nothing", async () => {
+    const seen: PerfEvent[] = [];
+    const off = perfLogSubscribe((e) => { if (e.kind === "model.switch") seen.push(e); });
+    try {
+      renderRoute("/messages-pro");
+      await vi.waitFor(() => expect(tabs().getAllByRole("tab")).toHaveLength(2));
+      await userEvent.click(tabOf("Nova Fixture"));
+      await vi.waitFor(() => expect(seen.map((e) => [e.phase, e.meta?.accountId])).toEqual([["start", FY_ID], ["done", FY_ID]]));
+      const list = within(document.querySelector<HTMLElement>('[data-mp-pane="fan-list"]')!);
+      expect([list.queryByText(FY_FAN.name) !== null, list.queryByText(OF_FAN.name)]).toEqual([true, null]);
+      await userEvent.click(tabOf("Nova Fixture"));
+      await act(() => new Promise((r) => setTimeout(r, 100)));
+      expect(seen).toHaveLength(2);
+    } finally {
+      off();
+    }
+  });
+
+  it("model.switch: a second tab click before the paint aborts the first; leaving the page aborts the open one", async () => {
+    const seen: PerfEvent[] = [];
+    const off = perfLogSubscribe((e) => { if (e.kind === "model.switch") seen.push(e); });
+    relayGet.mockImplementation((path: string, opts?: { accountId?: string }) =>
+      opts?.accountId === FY_ID && String(path).startsWith("/api/of/v2/chats?") ? new Promise(() => {}) : fixture(path, opts));
+    try {
+      renderRoute("/messages-pro");
+      await vi.waitFor(() => expect(tabs().getAllByRole("tab")).toHaveLength(2));
+      await userEvent.click(tabOf("Nova Fixture"));
+      await act(() => new Promise((r) => setTimeout(r, 100)));
+      expect(seen.map((e) => e.phase)).toEqual(["start"]);
+      await userEvent.click(tabOf("Olive Fixture"));
+      await vi.waitFor(() => expect(seen.map((e) => [e.phase, e.meta?.accountId, e.meta?.errName])).toEqual([
+        ["start", FY_ID, undefined], ["error", FY_ID, "aborted"], ["start", OF_ID, undefined], ["done", OF_ID, undefined],
+      ]));
+      await userEvent.click(tabOf("Nova Fixture"));
+      await vi.waitFor(() => expect(seen).toHaveLength(5));
+      cleanup();
+      expect(seen.slice(4).map((e) => [e.phase, e.meta?.accountId, e.meta?.errName])).toEqual([["start", FY_ID, undefined], ["error", FY_ID, "aborted"]]);
+    } finally {
+      off();
+    }
+  });
+
+  it("chat.warm: a dwell hover then click stores chat.warm trigger=hover and chat.open warm=hit warmedBy=hover", async () => {
+    const seen: PerfEvent[] = [];
+    const off = perfLogSubscribe((e) => { if (e.kind === "chat.warm" || e.kind === "chat.open") seen.push(e); });
+    try {
+      const { queryClient } = renderRoute("/messages-pro");
+      queryClient.setQueryDefaults(["messages"], { gcTime: Infinity });
+      const row = (await within(document.querySelector<HTMLElement>('[data-mp-pane="fan-list"]')!).findByText(OF_FAN.name)).closest("button")!;
+      fireEvent.mouseEnter(row);
+      await vi.waitFor(() => expect(seen.map((e) => [e.kind, e.meta?.trigger])).toEqual([["chat.warm", "hover"]]));
+      await vi.waitFor(() => expect(queryClient.getQueryData(["messages", OF_ID, OF_FAN.id])).toBeDefined());
+      await userEvent.click(row);
+      await vi.waitFor(() => expect(seen.filter((e) => e.kind === "chat.open").map((e) => e.phase)).toEqual(["start", "done"]));
+      const open = seen.filter((e) => e.kind === "chat.open");
+      expect(open.map((e) => [e.meta?.warm, e.meta?.warmedBy])).toEqual([["hit", "hover"], ["hit", "hover"]]);
+      expect(seen.find((e) => e.kind === "chat.warm" && e.meta?.trigger === "press")).toBeDefined();
+      expect(JSON.stringify(seen)).not.toContain(String(OF_FAN.id));
+    } finally {
+      off();
+    }
+  });
+
+  it("chat.open: a stale empty message cache is no warm hit", async () => {
+    const seen: PerfEvent[] = [];
+    resetVisibleWaitForTests();
+    const off = perfLogSubscribe((e) => { if (e.kind === "chat.open") seen.push(e); });
+    try {
+      const { queryClient } = renderRoute("/messages-pro");
+      const row = (await within(document.querySelector<HTMLElement>('[data-mp-pane="fan-list"]')!).findByText(OF_FAN.name)).closest("button")!;
+      queryClient.setQueryData(["messages", OF_ID, OF_FAN.id], []);
+      fireEvent.click(row);
+      await vi.waitFor(() => expect(seen.map((e) => [e.phase, e.meta?.warm, e.meta?.warmedBy])[0]).toEqual(["start", "miss", "none"]));
+    } finally {
+      off();
+    }
   });
 });

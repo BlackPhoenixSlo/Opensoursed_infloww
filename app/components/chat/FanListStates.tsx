@@ -11,8 +11,8 @@ const SKELETON_ROWS = 6;
 
 const NO_CHATS = "No conversations found";
 
-export function FanListEmpty({ text = NO_CHATS, owner }: { text?: string; owner?: string } = {}) {
-  useFalseEmptyTripwire(owner);
+export function FanListEmpty({ text = NO_CHATS, owner, unanswered }: { text?: string; owner?: string; unanswered?: boolean } = {}) {
+  useFalseEmptyTripwire(owner, unanswered);
   return <div className={cn(G.empty, "text-fg-dim")}>{text}</div>;
 }
 

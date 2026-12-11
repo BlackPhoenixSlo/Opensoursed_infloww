@@ -98,6 +98,11 @@ export function useScope(): ScopeContextValue {
   return ctx;
 }
 
+export function useScopeAccountId(): string | null {
+  const ctx = useContext(ScopeContext);
+  return ctx && ctx.eventScope !== "all" ? ctx.accountId : null;
+}
+
 export const useScopeHydrated = (): boolean => useContext(ScopeHydratedContext);
 
 export function useEventScopeOverride(scope: EventScope): void {

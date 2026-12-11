@@ -64,6 +64,7 @@ vi.mock("@/lib/perfLog", () => {
     perfLog: push,
     perfDelivered: (opId: string, kind: string, meta?: Record<string, unknown>) => push(opId, kind, "delivered", meta),
     perfError: (opId: string, kind: string, meta?: Record<string, unknown>) => push(opId, kind, "error", meta),
+    perfIngestOff: () => true,
   };
 });
 vi.mock("@/contexts/EmployeeContext", () => ({
@@ -715,14 +716,14 @@ describe("useSendMessage chat.send timing", () => {
     { wrapper },
   ).result;
 
-  it("a text send logs requested then delivered on one op with POST timing", async () => {
+  it("a text send logs requested then done on one op with POST timing", async () => {
     const result = render();
     await act(async () => { await result.current.send({ text: "hi" }); });
     const [req, del] = sendEvents();
     expect(sendEvents()).toHaveLength(2);
     expect(req).toMatchObject({ phase: "requested", meta: { accountId: ACCT, hasMedia: false, retry: false } });
     expect(del.opId).toBe(req.opId);
-    expect(del).toMatchObject({ phase: "delivered", meta: { accountId: ACCT, hasMedia: false } });
+    expect(del).toMatchObject({ phase: "done", meta: { accountId: ACCT, hasMedia: false, confirmed: true } });
     expect(del.meta).toEqual(expect.objectContaining({
       uploadWaitMs: expect.any(Number), postMs: expect.any(Number), totalMs: expect.any(Number),
     }));
@@ -742,7 +743,7 @@ describe("useSendMessage chat.send timing", () => {
       clock.mockReturnValue(now + 4_000);
       await act(async () => { land([{ id: 5, type: "photo", files: null }]); await done; });
       await act(async () => { await Promise.resolve(); });
-      const del = sendEvents().find((e) => e.phase === "delivered")!;
+      const del = sendEvents().find((e) => e.phase === "done")!;
       expect(del.meta).toMatchObject({ hasMedia: true, uploadWaitMs: 4_000, postMs: 0, totalMs: 4_000 });
     } finally {
       clock.mockRestore();
@@ -755,11 +756,12 @@ describe("useSendMessage chat.send timing", () => {
     ["gateway timeout", () => new RelayError(504, "Gateway Timeout"), { outcome: "updating", status: 504 }],
     ["bare 500", () => new RelayError(500, "Internal Server Error"), { outcome: "updating", status: 500 }],
     ["transport", () => new TypeError("Failed to fetch"), { outcome: "transport" }],
-  ])("a %s failure logs error with outcome", async (_l, err, want) => {
+  ])("a %s failure logs its end with outcome", async (_l, err, want) => {
     vi.mocked(relay.post).mockRejectedValueOnce(err());
     const result = render();
     await act(async () => { await result.current.send({ text: "x" }); });
-    const errEv = sendEvents().find((e) => e.phase === "error")!;
+    const errEv = sendEvents().find((e) => e.phase !== "requested")!;
+    expect(errEv.phase).toBe(want.outcome === "rejected" ? "error" : "done");
     expect(errEv.meta).toMatchObject(want);
     if (!("status" in want)) expect(errEv.meta).not.toHaveProperty("status");
   });
@@ -796,7 +798,7 @@ describe("useSendMessage chat.send timing", () => {
     expect(sendEvents()[1]).toMatchObject({ phase: "error", meta: { outcome: "cancelled" } });
   });
 
-  it.each(["requested", "delivered"])("a telemetry throw at %s never blocks or fails the send", async (phase) => {
+  it.each(["requested", "done"])("a telemetry throw at %s never blocks or fails the send", async (phase) => {
     perf.throwOn = phase;
     const handle = stubHandle();
     const result = render(handle);
@@ -812,7 +814,8 @@ describe("useSendMessage chat.send timing", () => {
     vi.mocked(handle.reconcileLocal).mockImplementationOnce(() => { throw new Error("cache broke"); });
     const result = render(handle);
     await act(async () => { await result.current.send({ text: "hi" }); });
-    expect(sendEvents().map((e) => e.phase)).toEqual(["requested", "error"]);
+    expect(sendEvents().map((e) => e.phase)).toEqual(["requested", "done"]);
+    expect(sendEvents()[1].meta).toMatchObject({ confirmed: false });
   });
 
   it("Retry is a new telemetry attempt but keeps the send X-Op-Id", async () => {
@@ -822,7 +825,7 @@ describe("useSendMessage chat.send timing", () => {
     await act(async () => { tempId = (await result.current.send({ text: "again" }))!.tempId; });
     await act(async () => { await result.current.retry(tempId); });
     const ev = sendEvents();
-    expect(ev.map((e) => e.phase)).toEqual(["requested", "error", "requested", "delivered"]);
+    expect(ev.map((e) => e.phase)).toEqual(["requested", "error", "requested", "done"]);
     expect(ev[2].opId).not.toBe(ev[0].opId);
     expect(ev[3].opId).toBe(ev[2].opId);
     expect(ev[2].meta).toMatchObject({ retry: true });

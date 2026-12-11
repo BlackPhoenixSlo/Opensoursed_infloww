@@ -21,7 +21,7 @@ async function batches(run: () => void): Promise<{ actor: unknown; ops: string[]
 }
 
 beforeAll(async () => {
-  await batches(() => { for (let i = 0; i < 49; i++) perfLog(`warm:${i}:x`, "chat.list", "requested"); });
+  await batches(() => { for (let i = 0; i < 50; i++) perfLog(`warm:${i}:x`, "chat.list", "requested"); });
 });
 
 it("events keep the actor signed in when they were emitted, one batch each", async () => {

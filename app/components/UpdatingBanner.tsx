@@ -1,8 +1,11 @@
 "use client";
 
+import { useRef } from "react";
 import { Clock } from "lucide-react";
 
+import { useScopeAccountId } from "@/contexts/ScopeContext";
 import { useNow } from "@/hooks/useNow";
+import { useUpdateWait } from "@/hooks/useVisibleWait";
 import { BRAND_NAME } from "@/lib/brand";
 import { cellMode } from "@/lib/cellFlag";
 import { fmtCountdown, useDeployNotice, useUpdatingBanner } from "@/lib/deployNotice";
@@ -13,11 +16,14 @@ export function UpdatingBanner({ className }: { className?: string }) {
   const n = useDeployNotice();
   const soon = n.phase === "pre" && !n.open;
   const now = useNow(soon && n.countingDown);
+  const ref = useRef<HTMLDivElement>(null);
+  useUpdateWait(!shown ? null : soon ? "wait.update.banner" : "wait.update.unreachable", ref, useScopeAccountId());
   if (!shown) return null;
   if (soon) {
     const left = n.countingDown ? n.until - now : 0;
     return (
       <div
+        ref={ref}
         role="status"
         data-updating-banner
         className={cn("mx-3 mb-2 h-10 px-3 rounded-lg bg-accent/[14%] flex items-center gap-2 text-xs sm:text-sm text-fg", className)}
@@ -34,6 +40,7 @@ export function UpdatingBanner({ className }: { className?: string }) {
   }
   return (
     <div
+      ref={ref}
       role="status"
       data-updating-banner
       className={cn("mx-3 mb-2 h-10 px-3 rounded-lg bg-warn/[14.5%] flex items-center text-xs sm:text-sm text-warn [html[data-theme=light]_&]:text-[#8a4210]", className)}

@@ -8,6 +8,7 @@ import {
 
 import { relay, type RelayContext, type VaultList, type VaultListsResp, type VaultMedia, type VaultTypeCounts, type VaultMediaResp } from "@/lib/relay";
 import { perfDelivered, perfError, perfLog, perfOpId } from "@/lib/perfLog";
+import { readWithRid, type RidSink } from "@/lib/sendPerf";
 import { useUser } from "@/contexts/UserContext";
 import { useChatter } from "@/contexts/ChatterContext";
 import { type FanId } from "@/lib/fanId";
@@ -139,6 +140,7 @@ export interface UseVaultMediaOpts {
   enabled?: boolean;
   sort?: "newest" | "oldest";
   query?: string;
+  onRead?: RidSink;
 }
 
 export async function dropRelayVaultCache(accountId: string): Promise<void> {
@@ -302,18 +304,15 @@ export function vaultMediaQuery(
     queryFn: async ({ pageParam, signal }) => {
       const params = vaultMediaParams(opts, (pageParam as number) ?? 0);
       const offset = (pageParam as number) ?? 0;
-      const get = () => relay.get<VaultMediaResp>(
-        `/api/of/v2/vault/media?${params.toString()}`,
-        { accountId: accountId ?? undefined, priority },
-        signal,
-      );
+      const ctx: RelayContext = { accountId: accountId ?? undefined, priority, rid: undefined };
+      const get = () => relay.get<VaultMediaResp>(`/api/of/v2/vault/media?${params.toString()}`, ctx, signal);
       if (priority === "background") return asBackground(queryKey, get);
       const opId = perfOpId("vault.media");
       perfLog(opId, "vault.media", "requested", {
         accountId, type, hasList: listId != null, offset, phase: offset === 0 ? "initial" : "page",
       });
       try {
-        const r = await get();
+        const r = await readWithRid(opts.onRead, ctx, get);
         perfDelivered(opId, "vault.media", {
           count: (r.list ?? []).length, hasMore: !!r.hasMore, offset,
         });

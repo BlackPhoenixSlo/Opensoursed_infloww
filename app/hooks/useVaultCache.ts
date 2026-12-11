@@ -10,7 +10,8 @@ import { folderSortAfter, loadFolderSort, saveFolderSort, type FolderSortState }
 import type { PlanChanges } from "@/components/vault/vaultAiFoldersForm";
 import { useSweepStatus } from "@/hooks/useVaultSweep";
 import { vaultListsKey, vaultMediaKey } from "@/hooks/useVaultMedia";
-import { relay, type VaultMedia } from "@/lib/relay";
+import { relay, type RelayContext, type VaultMedia } from "@/lib/relay";
+import { readWithRid, type RidSink } from "@/lib/sendPerf";
 import { type FanId } from "@/lib/fanId";
 import { flushPersistedCache } from "@/lib/rqPersister";
 import { errText } from "@/lib/errText";
@@ -564,14 +565,15 @@ export function cacheSummaryKey(accountId: string | null) {
   return ["vault-cache-summary", accountId] as const;
 }
 
-export function useVaultCacheSummary(accountId: string | null) {
+export function useVaultCacheSummary(accountId: string | null, onRead?: RidSink) {
   return useQuery<VaultCacheSummary>({
     queryKey: cacheSummaryKey(accountId),
     enabled: !!accountId,
-    queryFn: () =>
-      relay.get<VaultCacheSummary>(
-        `/admin/vault-ai/cache/summary?account_id=${encodeURIComponent(accountId!)}`,
-      ),
+    queryFn: () => {
+      const path = `/admin/vault-ai/cache/summary?account_id=${encodeURIComponent(accountId!)}`;
+      const ctx: RelayContext = { rid: undefined };
+      return readWithRid(onRead, ctx, () => relay.get<VaultCacheSummary>(path, ctx));
+    },
     // eslint-disable-next-line local/no-fixed-polling -- stops when the job ends
     refetchInterval: (q) => (q.state.data?.running ? 1500 : false),
     staleTime: 10_000,
@@ -609,6 +611,7 @@ export interface MirrorItemsOpts {
   ofFolderId?: FanId | null;
   tags?: readonly string[];
   enabled?: boolean;
+  onRead?: RidSink;
 }
 
 interface MirrorResp {
@@ -647,7 +650,8 @@ export function mirrorItemsQuery(
       if (internalFolderId != null) p.set("internal_folder_id", String(internalFolderId));
       if (ofFolderId != null) p.set("of_folder_id", String(ofFolderId));
       for (const t of tags) p.append("tags", t);
-      return relay.get<MirrorResp>(`/admin/vault-ai/items?${p.toString()}`, priority ? { priority } : undefined);
+      const ctx: RelayContext = { priority, rid: undefined };
+      return readWithRid(opts.onRead, ctx, () => relay.get<MirrorResp>(`/admin/vault-ai/items?${p.toString()}`, ctx));
     },
     staleTime: 30_000,
   });

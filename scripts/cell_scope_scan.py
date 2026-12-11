@@ -269,12 +269,18 @@ def _rel(code) -> str | None:
 def table_facts(sync_url: str) -> dict[str, dict]:
     import sqlite3
 
+    from db.engine import perf_db_path
     from db.models import Base
 
     path = sync_url.split("sqlite:///", 1)[1]
+    perf = perf_db_path(sync_url)
     with sqlite3.connect(path) as c:
-        schema = {r[0] for r in c.execute(
-            "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")}
+        masters = ["sqlite_master"]
+        if perf is not None and perf.exists():
+            c.execute("ATTACH DATABASE ? AS perf", (str(perf),))
+            masters.append("perf.sqlite_master")
+        schema = {r[0] for m in masters for r in c.execute(
+            f"SELECT name FROM {m} WHERE type='table' AND name NOT LIKE 'sqlite_%'")}
         cols = {t: {r[1] for r in c.execute(f'PRAGMA table_info("{t}")')} for t in schema}
         fks = {t: sorted({(r[3], r[2]) for r in c.execute(f'PRAGMA foreign_key_list("{t}")')}) for t in schema}
     models = set(Base.metadata.tables)

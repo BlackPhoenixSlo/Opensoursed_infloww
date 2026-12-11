@@ -93,6 +93,7 @@ class FakeOF:
         self.hold_response: dict[tuple[str, str], tuple[threading.Event, threading.Event]] = {}
         self.hold_timeouts: list[tuple[str, str]] = []
         self.hold: dict[tuple[str, str], list[float]] = {}
+        self.drop_ack: dict[tuple[str, str], list[str]] = {}
         self.chats: dict[str, list[dict]] = {}
         self.vault_lists: dict[str, list[dict]] = {}
         self.vault_order: dict[str, list[int]] = {}
@@ -296,7 +297,7 @@ class FakeOF:
                     with fake.lock:
                         fake.unsigned += 1
                 with fake.lock:
-                    held = fake.hold.get((uid, route))
+                    held = fake.hold.get((uid, route)) or fake.hold.get((uid, u.path))
                     slow = fake.route_s.get(route, 0.0)
                     if slow and fake.route_jitter:
                         slow *= 1 + fake._rng.uniform(-fake.route_jitter, fake.route_jitter)
@@ -330,7 +331,7 @@ class FakeOF:
                 if windowed:
                     return self._record(uid, route, 429, TOO_MANY_BODY)
                 with fake.lock:
-                    mode = fake.status.get((uid, route))
+                    mode = fake.status.get((uid, route), fake.status.get((uid, u.path)))
                 if mode is not None:
                     code, ra, body = (*mode, None)[:3]
                     if body is None:
@@ -552,12 +553,24 @@ class FakeOF:
             def _record(self, uid: str, route: str, status: int, body, ctype: str = "application/json",
                         headers=()) -> None:
                 with fake.lock:
+                    modes = fake.drop_ack.get((uid, route)) if status == 200 else None
+                    dropped = modes.pop(0) if modes else None
                     fake.calls.append({"t0": getattr(self, "_t0", None), "t": time.time(), "account": uid,
                                        "route": route, "path": urlsplit(self.path).path,
                                        "query": urlsplit(self.path).query, "status": status,
-                                       "cookie": bool(self.headers.get("Cookie"))})
+                                       "cookie": bool(self.headers.get("Cookie")),
+                                       **({"dropped": dropped} if dropped else {})})
                     uid_path = (uid, urlsplit(self.path).path)
                     held = fake.hold_response.get(uid_path) if status == 200 else None
+                if dropped:
+                    self.close_connection = True
+                    if dropped == "cut":
+                        data = body if isinstance(body, bytes) else (
+                            body.encode() if isinstance(body, str) else json.dumps(body).encode())
+                        self.wfile.write(f"HTTP/1.1 200 OK\r\nContent-Type: {ctype}\r\nContent-Length: {len(data)}"
+                                         f"\r\n\r\n".encode() + data[:len(data) // 2])
+                        self.wfile.flush()
+                    return
                 if held:
                     accepted, release = held
                     accepted.set()

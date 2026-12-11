@@ -134,7 +134,7 @@ def case_compose_forwards_the_kill_switch_to_the_relay():
 
 
 def _schema() -> tuple[set[str], set[str]]:
-    c = sqlite3.connect(f"file:{_harness.DB_PATH}?mode=ro", uri=True)
+    c = sqlite3.connect(f"file:{_harness.perf_path(_harness.DB_PATH)}?mode=ro", uri=True)
     try:
         return ({r[1] for r in c.execute("pragma table_info(perf_events)")},
                 {r[1] for r in c.execute("pragma index_list(perf_events)")})
@@ -148,7 +148,7 @@ def case_fresh_boot_has_column_and_index():
 
 
 def case_old_db_without_column_boots_with_column_and_index():
-    c = sqlite3.connect(str(_harness.DB_PATH))
+    c = sqlite3.connect(str(_harness.perf_path(_harness.DB_PATH)))
     try:
         c.execute(f"DROP INDEX IF EXISTS {INDEX}")
         c.execute(f"DROP INDEX IF EXISTS {INDEX_TS}")
@@ -165,9 +165,10 @@ def case_old_db_without_column_boots_with_column_and_index():
 def case_unstamped_legacy_db_gains_column_and_index_on_first_boot():
     c = sqlite3.connect(str(_harness.DB_PATH))
     try:
-        c.execute(f"DROP INDEX IF EXISTS {INDEX}")
-        c.execute(f"DROP INDEX IF EXISTS {INDEX_TS}")
-        c.execute("ALTER TABLE perf_events DROP COLUMN chatter_id")
+        c.execute(f"ATTACH DATABASE '{_harness.perf_path(_harness.DB_PATH)}' AS perf")
+        c.execute(f"DROP INDEX IF EXISTS perf.{INDEX}")
+        c.execute(f"DROP INDEX IF EXISTS perf.{INDEX_TS}")
+        c.execute("ALTER TABLE perf.perf_events DROP COLUMN chatter_id")
         c.execute("DROP TABLE alembic_version")
         c.commit()
     finally:

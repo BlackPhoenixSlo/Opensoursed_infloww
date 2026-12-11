@@ -7,7 +7,7 @@ vi.mock("@/lib/events", () => ({ eventBus: { setScope: (s: string) => busScope(s
 vi.mock("@/hooks/useAccountStateEvents", () => ({ useAccountStateEvents: () => {} }));
 
 import { cookieValue } from "@/lib/screenEntry";
-import { ScopeProvider, useDropWatcherScope, useEventScopeOverride, useScope, WATCHER_PICK_KEY, WatcherScope } from "@/contexts/ScopeContext";
+import { ScopeProvider, useDropWatcherScope, useEventScopeOverride, useScope, useScopeAccountId, WATCHER_PICK_KEY, WatcherScope } from "@/contexts/ScopeContext";
 
 function Focus() { useEventScopeOverride("all"); return null; }
 let focusOn = true;
@@ -70,6 +70,16 @@ describe("useEventScopeOverride", () => {
     await act(async () => {});
     expect(result.current.scope).toEqual({ kind: "model", accountId: "m2" });
     expect(busScope).toHaveBeenLastCalledWith("model:m2");
+  });
+});
+
+describe("useScopeAccountId", () => {
+  it.each([[false, "m1"], [true, null]])("focus override mounted=%s → %j", async (focus, want) => {
+    window.localStorage.setItem("chatterly:scope", "model:m1");
+    focusOn = focus;
+    const { result } = renderHook(() => useScopeAccountId(), { wrapper });
+    await act(async () => {});
+    expect(result.current).toBe(want);
   });
 });
 

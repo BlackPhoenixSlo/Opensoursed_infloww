@@ -113,7 +113,7 @@ it("old Control: existing kinds go in today's shape, new kinds wait; a v:2 hello
   p.perfLog(p.perfOpId("inbox.creator"), "inbox.creator", "done", { accountId: "10", outcome: "rows", fgMs: 120, cell: "s02" });
   await run(10_000);
   const legacy = p.sent().filter((s) => !isV2(s));
-  expect(legacy.flatMap((s) => s.body.events.map((e) => e.kind))).toEqual(["tab", "chat.list", "chat.list", "chat.list"]);
+  expect(legacy.flatMap((s) => s.body.events.map((e) => e.kind))).toEqual(["chat.list", "chat.list", "chat.list"]);
   expect(legacy.every((s) => !s.keepalive)).toBe(true);
   expect(legacy.every((s) => "actor" in s.body && s.body.events.every((e) => !("v" in e)))).toBe(true);
   expect(p.sent().filter(isV2).map((s) => s.body.events.map((e) => e.kind))).toEqual([["capture.stats"]]);
@@ -127,12 +127,28 @@ it("old Control: existing kinds go in today's shape, new kinds wait; a v:2 hello
   const okEvents = p.sent().filter((s) => s.ok).flatMap((s) => s.body.events);
   const kinds = okEvents.map((e) => e.kind);
   expect(new Set(okEvents.filter((e) => e.kind === "capture.stats").map((e) => e.seq)).size).toBe(2);
-  expect(kinds).toEqual(expect.arrayContaining(["tab.vis", "inbox.creator"]));
+  expect(kinds).toEqual(expect.arrayContaining(["tab", "tab.vis", "inbox.creator"]));
   const ic = p.v2().find((e) => e.kind === "inbox.creator");
   expect(ic).toMatchObject({ v: 2, fgMs: 120, cell: "s02", accountId: "10", meta: { accountId: "10", outcome: "rows", fgMs: 120 } });
   expect(ic?.meta).not.toHaveProperty("cell");
   expect(ic?.meta).not.toHaveProperty("docId");
   expect(p.v2().every((e) => e.v === 2 && Number.isInteger(e.seq))).toBe(true);
+});
+
+it("a wait logged before the Cell map loads is sent with its Creator's Cell; unplaced Creators get none", async () => {
+  const p = await boot();
+  await signIn(p);
+  p.perfLog(p.perfOpId("wait.inbox.grey"), "wait.inbox.grey", "start", { accountId: "10" });
+  p.perfLog(p.perfOpId("wait.inbox.grey"), "wait.inbox.grey", "start", { accountId: "11" });
+  p.perfLog(p.perfOpId("wait.inbox.grey"), "wait.inbox.grey", "start", { accountId: "12", cell: "s03" });
+  const { relay } = await import("./relay");
+  const { loadCellMap } = await import("./cellMap");
+  vi.spyOn(relay, "get").mockResolvedValue({ actor: "u", grant_gen: 1, placement_gen: 1, cells: ["s02"], control: "s01",
+    accounts: [{ platform: "onlyfans", account_id: "10", cell: "s02" }, { platform: "onlyfans", account_id: "12", cell: "s02" }] });
+  await loadCellMap();
+  await run(10_000);
+  const grey = p.v2().filter((e) => e.kind === "wait.inbox.grey");
+  expect(grey.map((e) => [e.accountId, e.cell])).toEqual([["10", "s02"], ["11", undefined], ["12", "s03"]]);
 });
 
 it("reload mid-outage before the hello: the old document's events are sent once, with its own envelope", async () => {
@@ -278,6 +294,33 @@ it("a span started by one chatter and finished under another is not stored for t
   expect(asB.filter((e) => e.kind === "capture.stats").at(-1)?.meta?.drops).toBeGreaterThanOrEqual(1);
 });
 
+it("a send painted as one chatter and settled under another is not stored for the second", async () => {
+  const p = await boot();
+  await signIn(p);
+  const sp = await import("./sendPerf");
+  const send = sp.startSendPerf("301", false, false, -7);
+  sp.sendPerfPainted(-7);
+  p.setPerfIdentity("chatter", "8");
+  sp.sendPerfDone(send, "a1b2c3d4e5");
+  await run(70_000);
+  const asB = p.sent().filter((s) => s.body.principal === "c:8").flatMap((s) => s.body.events);
+  const rows = (await store.list()).filter((r) => r.key.startsWith("c:8:")).flatMap((r) => r.value.events);
+  expect(send.opId).not.toBe("");
+  expect([...asB, ...rows].filter((e) => e.opId === send.opId)).toEqual([]);
+});
+
+it("a v2 event carries its rid top-level, not in meta", async () => {
+  const p = await boot();
+  await signIn(p);
+  const op = p.perfOpId("chat.send");
+  p.perfLog(op, "chat.send", "requested", { accountId: "301", hasMedia: false, retry: false });
+  p.perfLog(op, "chat.send", "done", { accountId: "301", confirmed: false, outcome: "transport", rid: "a1b2c3d4e5" });
+  await run(10_000);
+  const done = p.v2().find((e) => e.opId === op && (e as { phase?: string }).phase === "done") as Ev & { rid?: string };
+  expect(done?.rid).toBe("a1b2c3d4e5");
+  expect(done?.meta).not.toHaveProperty("rid");
+});
+
 it("free-text opId or accountId never reaches the outbox", async () => {
   const p = await boot();
   await signIn(p);
@@ -298,6 +341,7 @@ it("free-text opId or accountId never reaches the outbox", async () => {
 
 it("a legacy batch failing after capture:false is not queued again", async () => {
   const p = await boot();
+  p.many(1);
   p.setPerfIdentity("chatter", "7");
   replies.push(
     { body: { ok: true, v: 2, accepted: 1, dup: 0, rejected: 0, unscoped: 0, capture: false } },

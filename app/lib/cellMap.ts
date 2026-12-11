@@ -9,12 +9,13 @@ import type { ListCaller } from "@/hooks/chatListLoadMore";
 import { relay, RelayError, STALE_CELL_GEN_EVENT } from "@/lib/relay";
 import { relaysOf, type RelayPart } from "@/lib/relayParts";
 import {
-  CELL_DEADLINE_MS, CELL_PAINT_MS, cellsReducer, cellToken, followUps, greyAccounts, groupByCell, INITIAL_CELLS, loadingAccounts,
-  type Action, type CellMap, type CellsState, type PlacedAccount,
+  CELL_DEADLINE_MS, CELL_PAINT_MS, cellsReducer, cellToken, followUps, greyAccounts, groupByCell, INITIAL_CELLS, inboxCauses,
+  loadingAccounts, type Action, type CellMap, type CellsState, type PlacedAccount,
 } from "@/lib/cellInbox";
 import {
   bannerOn, CELL_PROBE_MS, cellReadiness, CELLS_OK, cellUpdatingReducer, chipAccounts, type CellUpdating,
 } from "@/lib/cellUpdating";
+import type { WaitCause } from "@/lib/perfSpans";
 
 // Never persisted: a revoke bumps grant_gen, and a stale copy would key the inbox to the pre-revoke cache.
 let map: CellMap | null = null;
@@ -40,6 +41,7 @@ let upd: CellUpdating = CELLS_OK;
 let downCells: readonly DownCell[] = [];
 let mapGrey: readonly string[] = [];
 let streamGrey: ReadonlySet<string> = new Set();
+let sharedCauses: ReadonlyMap<string, WaitCause> = new Map();
 const listeners = new Set<() => void>();
 const emit = () => { for (const l of listeners) l(); };
 const subscribe = (l: () => void) => { listeners.add(l); return () => { listeners.delete(l); }; };
@@ -123,6 +125,7 @@ export function forgetCellMap(): void {
   loading = new Set();
   sharedLoading = new Set();
   streamGrey = new Set();
+  sharedCauses = new Map();
   mapGrey = [];
   bundleFlights.clear();
   firstPages.clear();
@@ -148,6 +151,27 @@ function sameAccounts(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
   return a.size === b.size && [...a].every((id) => b.has(id));
 }
 
+function sameCauses(a: ReadonlyMap<string, WaitCause>, b: ReadonlyMap<string, WaitCause>): boolean {
+  return a.size === b.size && [...a].every(([id, cause]) => b.get(id) === cause);
+}
+
+function firstCause(
+  mapIds: Iterable<string>, streamIds: Iterable<string>, inbox: ReadonlyMap<string, WaitCause>, rosterIds: Iterable<string>,
+): Map<string, WaitCause> {
+  const out = new Map<string, WaitCause>();
+  const note = (ids: Iterable<string>, cause: WaitCause) => { for (const id of ids) if (!out.has(id)) out.set(id, cause); };
+  note(mapIds, "map_failed");
+  note(streamIds, "stream_down");
+  for (const [id, cause] of inbox) if (!out.has(id)) out.set(id, cause);
+  note(rosterIds, "roster");
+  return out;
+}
+
+function queryCauses(shared: ReadonlyMap<string, WaitCause>, own: ReadonlyMap<string, WaitCause>): Map<string, WaitCause> {
+  const root = [...shared].filter(([, cause]) => cause === "map_failed" || cause === "stream_down");
+  return new Map([...shared, ...own, ...root]);
+}
+
 function regrey(): boolean {
   const inbox = [sources.inbox, ...inboxQueries.values()];
   const answered = new Set(inbox.flatMap((s) => Object.values(s.cells)).flatMap(Object.values).flatMap((cell) => cell.outcome === "ok" ? cell.accounts : []));
@@ -166,10 +190,13 @@ function regrey(): boolean {
   const sharedLoadingChanged = !sameAccounts(sharedPending, sharedLoading);
   const loadingChanged = !sameAccounts(pending, loading);
   const greyChanged = !sameAccounts(g, grey);
+  const causes = firstCause(mapGrey, streamGrey, inboxCauses(sources.inbox), [...fallback(greyAccounts), ...fallback(loadingAccounts)]);
+  const causesChanged = !sameCauses(causes, sharedCauses);
+  if (causesChanged) sharedCauses = causes;
   if (sharedLoadingChanged) sharedLoading = sharedPending;
   if (loadingChanged) loading = pending;
   if (greyChanged) grey = g;
-  return !downSame || sharedChanged || greyChanged || sharedLoadingChanged || loadingChanged;
+  return !downSame || sharedChanged || greyChanged || sharedLoadingChanged || loadingChanged || causesChanged;
 }
 
 const upListeners = new Set<() => void>();
@@ -306,18 +333,20 @@ export function useLoadingAccounts(): ReadonlySet<string> {
 }
 
 export function useInboxCellStatus(query: Query | undefined): {
-  grey: ReadonlySet<string>; loading: ReadonlySet<string>; inbox?: CellsState;
+  grey: ReadonlySet<string>; loading: ReadonlySet<string>; inbox?: CellsState; causes: ReadonlyMap<string, WaitCause>;
 } {
   const snapshot = () => query ? sharedGrey : grey;
   const pendingSnapshot = () => query ? sharedLoading : loading;
   const shared = useSyncExternalStore(subscribe, snapshot, snapshot);
   const pending = useSyncExternalStore(subscribe, pendingSnapshot, pendingSnapshot);
   const inbox = useSyncExternalStore(subscribe, () => query && inboxQueries.get(query), () => undefined);
+  const why = useSyncExternalStore(subscribe, () => sharedCauses, () => sharedCauses);
   return useMemo(() => ({
     grey: inbox ? new Set([...shared, ...greyAccounts(inbox)]) : shared,
     loading: inbox ? new Set([...pending, ...loadingAccounts(inbox)]) : pending,
     inbox,
-  }), [shared, pending, inbox]);
+    causes: inbox ? queryCauses(why, inboxCauses(inbox)) : why,
+  }), [shared, pending, inbox, why]);
 }
 
 export function useDownCells(): readonly DownCell[] {

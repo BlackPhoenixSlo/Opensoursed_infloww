@@ -46,7 +46,8 @@ export function slowReduce(state: SlowState, action: SlowAction): SlowState {
   }
 }
 
-const NAMES = new Set<string>(REGISTRY.kinds["interaction.slow"].name);
+const KINDS: Record<string, Record<string, unknown> | undefined> = REGISTRY.kinds;
+const NAMES = new Set((KINDS["interaction.slow"]?.name as string[] | undefined) ?? []);
 const INPUT_ROLE: Record<string, string> = {
   "": "textbox", text: "textbox", email: "textbox", tel: "textbox", url: "textbox", search: "searchbox",
   checkbox: "checkbox", radio: "radio", range: "slider", number: "spinbutton",

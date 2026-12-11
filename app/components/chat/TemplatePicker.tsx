@@ -19,6 +19,9 @@ import { lazyModule, preloadQuietly, useLazyModule } from "@/lib/lazyModule";
 import { anchorPanel, type PopoverCoords } from "@/lib/anchorPanel";
 import type { FanId } from "@/lib/fanId";
 import { cn } from "@/lib/utils";
+import { nowMs } from "@/lib/perfLog";
+import { scriptsOpenPainted, startScriptsOpen, worstRead, type RidRead } from "@/lib/sendPerf";
+import { afterPaint } from "@/hooks/useVisibleWait";
 import type { OFMessageTemplate, SavedReply, VaultMedia } from "@/lib/relay";
 import { useInflowwPalette } from "./InflowwPalette";
 import { PILL, PILL_ICON, PILL_LABEL } from "./ComposerToolbar";
@@ -100,8 +103,8 @@ export function fromLocal(r: SavedReply): PickedTemplate {
 
 export interface TemplatePickerProps {
   accountId: string | null;
-  onPick: (t: PickedTemplate) => void;
-  onPickSend?: (t: PickedTemplate) => void;
+  onPick: (t: PickedTemplate, clickedAt?: number) => void;
+  onPickSend?: (t: PickedTemplate, clickedAt?: number) => void;
   hideImageTemplates?: boolean;
   messagesPro?: boolean;
   slashQuery?: string | null;
@@ -168,20 +171,23 @@ export function TemplatePicker({
     dispatch({ type: "close" });
     buttonRef.current?.focus();
   };
-  const pick = (t: PickedTemplate) => {
-    onPick(t);
+  const openOpRef = useRef<string | null>(null);
+  const readRef = useRef<RidRead | null>(null);
+  const pick = (t: PickedTemplate, clickedAt = nowMs()) => {
+    onPick(t, clickedAt);
     close();
   };
   const onItemClick = (t: PickedTemplate) => {
-    if (!onPickSend) return pick(t);
+    const clickedAt = nowMs();
+    if (!onPickSend) return pick(t, clickedAt);
     const popover = popRef.current;
     deferClick(() => {
-      if (popover && popover === popRef.current) pick(t);
+      if (popover && popover === popRef.current) pick(t, clickedAt);
     });
   };
   const onItemDoubleClick = (t: PickedTemplate) => {
     if (!onPickSend) return;
-    onPickSend(t);
+    onPickSend(t, nowMs());
     close();
   };
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -189,8 +195,9 @@ export function TemplatePicker({
   const popRef = useRef<HTMLDivElement | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
   const [coords, setCoords] = useState<PopoverCoords | null>(null);
-  const tplQ = useTemplates(live ? accountId : null);
-  const replyQ = useSavedReplies(live ? accountId : null);
+  const onRead = (r: RidRead) => { readRef.current = worstRead(readRef.current, r); };
+  const tplQ = useTemplates(live ? accountId : null, onRead);
+  const replyQ = useSavedReplies(live ? accountId : null, onRead);
   const metas = useSavedReplySequences(live && wide ? accountId : null).data ?? NO_SEQUENCE_METAS;
   const panel = wide && open;
   const statMap = useScriptStats(accountId, panel && !sheet);
@@ -332,13 +339,27 @@ export function TemplatePicker({
 
   const loading = tplQ.isFetching || replyQ.isFetching;
   const err = tplQ.error || replyQ.error;
+  const listCount = wide ? rows.length : items.length;
+  const listShown = open && !!coords && (!wide || !!scriptsUi) && (!loading || listCount > 0);
+  useEffect(() => {
+    const id = openOpRef.current;
+    if (!id || !listShown || !accountId) return;
+    openOpRef.current = null;
+    const failed = !!err;
+    afterPaint(() => scriptsOpenPainted(id, accountId, listCount, failed, readRef.current));
+  }, [listShown, accountId, listCount, err]);
 
   return (
     <div ref={rootRef} className="relative">
       <button
         ref={buttonRef}
         type="button"
-        onClick={() => (open ? close() : dispatch({ type: "open", runningSequence: running.name, fromHistory: running.fromHistory }))}
+        onClick={() => {
+          if (open) return close();
+          readRef.current = null;
+          if (accountId) openOpRef.current = startScriptsOpen(accountId);
+          dispatch({ type: "open", runningSequence: running.name, fromHistory: running.fromHistory });
+        }}
         disabled={!accountId}
         title="Insert saved template"
         className={messagesPro ? cn(PILL, "bg-[var(--inf-scripts-pill,var(--color-bg-elev-2))] text-[var(--inf-accent-text,var(--color-accent))]") : cn(

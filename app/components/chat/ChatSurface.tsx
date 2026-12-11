@@ -606,6 +606,7 @@ export function ChatSurface({
             uploads: args.uploads,
             savedReplyId: args.savedReplyId,
             script: args.script,
+            clickedAt: args.clickedAt,
           }, (saved) => { outboxSaving.current = saved; });
         }}
         inflight={sender.inflight}

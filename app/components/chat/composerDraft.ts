@@ -77,6 +77,7 @@ export interface SendArgs {
   giphyId?: string;
   uploads?: PendingUpload[];
   savedReplyId?: number;
+  clickedAt?: number;
 }
 
 export type ScriptRecipient = Readonly<{ accountId: string | null; fanId: FanId }>;
@@ -306,9 +307,19 @@ export function scheduleWaitReason(ctx: Pick<SendCtx, "uploading" | "uploadFaile
   return ctx.uploading ? "Wait for the upload to finish before scheduling" : null;
 }
 
-export function sendBlockedReason(d: ComposerDraft, ctx: SendCtx, { scheduling = isScheduling(d, ctx.now) } = {}): string | null {
-  const uploadReason = scheduling ? scheduleWaitReason(ctx) : ctx.uploadFailed ? FAILED_UPLOAD_NOTE : null;
-  return uploadReason ?? priceNote(parsePrice(d.price)) ?? paidEmptyNote(d, ctx);
+export interface SendBlock { kind: "upload" | "price" | "paid_empty"; note: string }
+
+export function sendBlocked(d: ComposerDraft, ctx: SendCtx, { scheduling = isScheduling(d, ctx.now) } = {}): SendBlock | null {
+  const upload = scheduling ? scheduleWaitReason(ctx) : ctx.uploadFailed ? FAILED_UPLOAD_NOTE : null;
+  if (upload) return { kind: "upload", note: upload };
+  const price = priceNote(parsePrice(d.price));
+  if (price) return { kind: "price", note: price };
+  const paidEmpty = paidEmptyNote(d, ctx);
+  return paidEmpty ? { kind: "paid_empty", note: paidEmpty } : null;
+}
+
+export function sendBlockedReason(d: ComposerDraft, ctx: SendCtx, opts: { scheduling?: boolean } = {}): string | null {
+  return sendBlocked(d, ctx, opts)?.note ?? null;
 }
 
 function freePreviewIds(d: ComposerDraft): number[] {

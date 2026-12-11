@@ -4,11 +4,13 @@ import { cellMode } from "@/lib/cellFlag";
 import { currentCellMap, onCellMap } from "@/lib/cellMap";
 import { onPerfIdentity, perfActor, perfPrincipal } from "@/lib/perfIdentity";
 import { perfKindOk, perfMeta, perfPhaseOk } from "@/lib/perfKinds";
+import { CAPPED_KINDS, createObservers, type EventEntry, rollingCap } from "@/lib/perfObservers";
+import { takeReloadCause, uaFamily } from "@/lib/reloadCause";
 import {
   byteLen, CHUNK_BYTES, CHUNK_EVENTS, type ChunkEnv, createPerfOutbox, eventBytes, eventId, idbStore, jitterMs, packChunks,
   type SendResult,
 } from "@/lib/perfOutbox";
-import { type FgState, fgInit, fgMsAt, fgReduce, SLOW_MS, slowInit, slowName, slowReduce } from "@/lib/perfSignals";
+import { type FgState, fgInit, fgMsAt, fgReduce, slowInit, slowName, slowReduce } from "@/lib/perfSignals";
 
 export type PerfPhase =
   | "requested" | "delivered" | "painted" | "later" | "error" | "open" | "waiting" | "start" | "done";
@@ -129,8 +131,11 @@ function envelope(meta: Record<string, unknown> | undefined): Partial<PerfEvent>
   return out;
 }
 
+const observerCap = rollingCap(600, 600_000);
+
 function emit(evt: PerfEvent, actor?: string | null): PerfEvent | null {
   if (!perfPhaseOk(evt.phase) || !perfKindOk(evt.kind)) return null;
+  if (CAPPED_KINDS.has(evt.kind) && !observerCap(evt.ts)) return null;
   if (evt.tabId == null) evt.tabId = TAB_CTX.tabId;
   Object.assign(evt, envelope(evt.meta));
   delete evt.accountId;
@@ -161,7 +166,7 @@ function emit(evt: PerfEvent, actor?: string | null): PerfEvent | null {
   return evt;
 }
 
-function nowMs(): number {
+export function nowMs(): number {
   if (typeof performance !== "undefined" && typeof performance.now === "function") {
     const origin = (performance as Performance & { timeOrigin?: number }).timeOrigin;
     if (typeof origin === "number") return origin + performance.now();
@@ -199,14 +204,14 @@ export function perfError(opId: string, kind: string, meta?: Record<string, unkn
 
 
 const PAINT_PENDING_MAX = 200;
-const pendingPaint = new Map<string, { opId: string; painted: boolean }>();
+const pendingPaint = new Map<string, { opId: string; painted: boolean; meta?: Record<string, unknown> }>();
 
-export function perfPaintPending(key: string, opId: string): void {
+export function perfPaintPending(key: string, opId: string, meta?: Record<string, unknown>): void {
   if (pendingPaint.size >= PAINT_PENDING_MAX) {
     const oldest = pendingPaint.keys().next();
     if (!oldest.done) pendingPaint.delete(oldest.value);
   }
-  pendingPaint.set(key, { opId, painted: false });
+  pendingPaint.set(key, { opId, painted: false, meta });
 }
 
 export function perfPaintOnce(
@@ -217,7 +222,7 @@ export function perfPaintOnce(
   const entry = pendingPaint.get(key);
   if (!entry || entry.painted) return;
   entry.painted = true;
-  perfPainted(entry.opId, kind, meta);
+  perfPainted(entry.opId, kind, entry.meta || meta ? { ...entry.meta, ...meta } : undefined);
 }
 
 export function perfSnapshot(): PerfEvent[] {
@@ -248,11 +253,8 @@ export function perfFgNow(): number {
 
 let slow = slowInit();
 let slowActor: string | null = null;
-let slowObserver: PerformanceObserver | null = null;
 
-type EventTiming = PerformanceEntry & { interactionId?: number; target?: Node | null };
-
-function recordSlow(entries: EventTiming[]): void {
+function recordSlow(entries: EventEntry[]): void {
   for (const e of entries) {
     const actor = perfActor();
     if (actor !== slowActor) {
@@ -263,13 +265,19 @@ function recordSlow(entries: EventTiming[]): void {
   }
 }
 
-function watchSlowInteractions(): void {
-  if (typeof PerformanceObserver !== "function" || !PerformanceObserver.supportedEntryTypes?.includes("event")) return;
-  try {
-    slowObserver = new PerformanceObserver((list) => recordSlow(list.getEntries() as EventTiming[]));
-    slowObserver.observe({ type: "event", durationThreshold: SLOW_MS, buffered: true } as PerformanceObserverInit);
-  } catch { }
-}
+const observersFlag =
+  typeof window !== "undefined" ? (window as Window & { __perfObserversOff?: boolean | string[] }).__perfObserversOff : undefined;
+const observersOff = observersFlag === true;
+const observerKindsOff = new Set(Array.isArray(observersFlag) ? observersFlag : []);
+
+const observers = createObservers({
+  sink: (kind, meta, ts) => emit({ opId: perfOpId(kind), kind, phase: "done", ts, meta }),
+  onEvent: recordSlow,
+  fgNow: perfFgNow,
+  now: nowMs,
+  actor: perfActor,
+  kindOk: (kind) => perfKindOk(kind) && !observerKindsOff.has(kind),
+});
 
 function drainSlowInteractions(): void {
   const counts = slow.counts;
@@ -383,14 +391,22 @@ function capPending(): void {
   }
 }
 
+function placedCell(accountId: string | undefined): string | undefined {
+  if (accountId == null) return undefined;
+  const cell = currentCellMap()?.accounts.find((a) => a.account_id === accountId)?.cell;
+  return cell && CELL.test(cell) ? cell : undefined;
+}
+
 function v2Event(e: PerfEvent): Record<string, unknown> {
   const meta = { ...e.meta };
   const seq = meta.seq;
+  const rid = meta.rid;
   delete meta.docId;
   delete meta.seq;
+  delete meta.rid;
   return {
-    v: 2, kind: e.kind, opId: e.opId, phase: e.phase, ts: e.ts, seq,
-    fgMs: e.fgMs, startMs: e.startMs, accountId: e.accountId, cell: e.cell, trigger: e.trigger,
+    v: 2, kind: e.kind, opId: e.opId, phase: e.phase, ts: e.ts, seq, ...(typeof rid === "string" ? { rid } : {}),
+    fgMs: e.fgMs, startMs: e.startMs, accountId: e.accountId, cell: e.cell ?? placedCell(e.accountId), trigger: e.trigger,
     ...(e.meta ? { meta } : {}),
   };
 }
@@ -443,13 +459,12 @@ function setCapture(on: boolean): void {
   captureListeners.forEach((fn) => fn());
   if (on) {
     void outbox?.captureOn();
-    watchSlowInteractions();
+    if (!observersOff) observers.start();
     return;
   }
   pendingForIngest.length = 0;
   void outbox?.captureOff();
-  slowObserver?.disconnect();
-  slowObserver = null;
+  observers.stop();
 }
 
 function sendV2(principal: string, events: PerfEvent[], env?: ChunkEnv): Promise<SendResult> {
@@ -478,6 +493,7 @@ function statsMeta(): Record<string, unknown> {
     droppedPrincipal: counts.droppedPrincipal,
     ...(v2FromSeq != null ? { v2FromSeq } : {}),
     storage,
+    ...observers.stats(),
   };
 }
 
@@ -576,8 +592,9 @@ function flushNow(unload = false): void {
     pendingForIngest.length = 0;
     return;
   }
-  if (unload && slowObserver) {
-    try { recordSlow(slowObserver.takeRecords() as EventTiming[]); } catch { }
+  if (unload) {
+    observers.takeRecords();
+    observers.flush();
   }
   drainSlowInteractions();
   if (!capturing) pendingForIngest.length = 0;
@@ -605,6 +622,8 @@ function ingestUrl(): string | null {
   return control ? `${INGEST_URL}?cell=${encodeURIComponent(control)}` : null;
 }
 
+const PAINT_BEFORE_END = new Set(["chat.send"]);
+
 function actorOfFirstPhase(evt: PerfEvent): string | null {
   let actor = opActor.get(evt.opId);
   if (actor === undefined) {
@@ -612,7 +631,8 @@ function actorOfFirstPhase(evt: PerfEvent): string | null {
     if (opActor.size >= OP_ACTOR_MAX) opActor.delete(opActor.keys().next().value as string);
     opActor.set(evt.opId, actor);
   }
-  if (evt.phase === "painted" || evt.phase === "error" || evt.phase === "done") opActor.delete(evt.opId);
+  const ends = evt.phase === "error" || evt.phase === "done" || (evt.phase === "painted" && !PAINT_BEFORE_END.has(evt.kind));
+  if (ends) opActor.delete(evt.opId);
   return actor;
 }
 
@@ -678,12 +698,14 @@ if (typeof window !== "undefined" && TAB_CTX.tabId !== "ssr") {
     opId: TAB_CTX.tabId,
     kind: "tab",
     phase: "open",
-    ts: TAB_CTX.tabOpenedAt,
+    ts: nowMs(),
     tabId: TAB_CTX.tabId,
     meta: {
       isRootTab: TAB_CTX.isRootTab,
       route: window.location.pathname,
       ...navMeta,
+      reloadCause: takeReloadCause(typeof navMeta.navType === "string" ? navMeta.navType : undefined),
+      ua: uaFamily(navigator.userAgent),
     },
   });
 
@@ -701,7 +723,7 @@ if (typeof window !== "undefined" && TAB_CTX.tabId !== "ssr") {
   }
 
   fg = fgInit(tabVisible(), nowMs());
-  watchSlowInteractions();
+  if (!observersOff) observers.start();
   onPerfIdentity(syncPrincipal);
   onCellMap(() => {
     if (!heldForUrl || !ingestUrl()) return;

@@ -375,6 +375,7 @@ export function idbStore(): OutboxStore | null {
     return new Promise<T>((resolve, reject) => {
       const t = d.transaction(STORE, mode);
       const result = op(t.objectStore(STORE));
+      if (mode === "readwrite") t.commit?.();
       t.oncomplete = () => resolve(result());
       t.onerror = t.onabort = () => reject(t.error);
     });
@@ -399,6 +400,7 @@ export function idbStore(): OutboxStore | null {
 
 export type OutboxLocks = Pick<LockManager, "request">;
 type Session = Pick<Storage, "getItem" | "setItem">;
+type Shared = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
 export interface PerfOutboxDeps {
   docId: string;
@@ -407,6 +409,7 @@ export interface PerfOutboxDeps {
   store?: OutboxStore | null;
   locks?: OutboxLocks | null;
   session?: Session | null;
+  shared?: Shared | null;
   now?: () => number;
   rand?: () => number;
 }
@@ -423,6 +426,16 @@ function defaultSession(): Session | null {
   }
 }
 
+function defaultShared(): Shared | null {
+  try {
+    return typeof window !== "undefined" ? window.localStorage : null;
+  } catch {
+    return null;
+  }
+}
+
+const offKey = (principal: string) => `perf-outbox-off:${principal}`;
+
 const FAILED = Symbol("failed");
 
 export function createPerfOutbox(deps: PerfOutboxDeps) {
@@ -431,6 +444,7 @@ export function createPerfOutbox(deps: PerfOutboxDeps) {
   let store = deps.store === undefined ? idbStore() : deps.store;
   const locks = deps.locks === undefined ? defaultLocks() : deps.locks;
   const session = deps.session === undefined ? defaultSession() : deps.session;
+  const shared = deps.shared === undefined ? defaultShared() : deps.shared;
   let state = outboxInit(deps.docId);
   let saveTimer: ReturnType<typeof setInterval> | null = null;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -523,6 +537,36 @@ export function createPerfOutbox(deps: PerfOutboxDeps) {
     });
   }
 
+  function markOff(principal: string, at: number | null) {
+    try {
+      if (at === null) shared?.removeItem(offKey(principal));
+      else shared?.setItem(offKey(principal), String(at));
+    } catch { }
+  }
+
+  function knownOn(principal: string, t: number): boolean {
+    if (state.off || !shared) return false;
+    try {
+      const v = shared.getItem(offKey(principal));
+      if (v === null) return true;
+      const at = Number(v);
+      return Number.isFinite(at) && t - at >= MAX_AGE_MS;
+    } catch {
+      return false;
+    }
+  }
+
+  function unload(): Promise<void> {
+    const t = now();
+    if (store && state.principal !== null && knownOn(state.principal, t)) {
+      dispatch({ type: "expire", now: t });
+      dispatch({ type: "seal", now: t });
+      const unsaved = Object.values(state.chunks).filter((c) => c.savedAt === null);
+      if (unsaved.length) void write(unsaved, t);
+    }
+    return persist();
+  }
+
   function scheduleRetry() {
     if (retryTimer) clearTimeout(retryTimer);
     retryTimer = null;
@@ -541,6 +585,7 @@ export function createPerfOutbox(deps: PerfOutboxDeps) {
         saved ? io((s) => s.get(key), FAILED) : FAILED,
       ]);
       if (storedOk(mark) && now() - bornAt(mark) < MAX_AGE_MS) {
+        markOff(principal, bornAt(mark));
         dispatch({ type: "captureOff" });
         await serial(() => write([], now()));
         return true;
@@ -599,6 +644,7 @@ export function createPerfOutbox(deps: PerfOutboxDeps) {
 
   async function captureOff() {
     const principal = state.principal;
+    if (principal !== null) markOff(principal, now());
     dispatch({ type: "captureOff" });
     await serial(async () => {
       if (principal !== null && store) {
@@ -616,7 +662,9 @@ export function createPerfOutbox(deps: PerfOutboxDeps) {
   async function captureOn() {
     dispatch({ type: "captureOn" });
     const principal = state.principal;
-    if (principal !== null) await serial(() => io((s) => s.apply([], [markerKey(principal)]), undefined));
+    if (principal === null) return;
+    markOff(principal, null);
+    await serial(() => io((s) => s.apply([], [markerKey(principal)]), undefined));
   }
 
   function retryNow(): Promise<void> {
@@ -635,8 +683,8 @@ export function createPerfOutbox(deps: PerfOutboxDeps) {
     flush,
     ack: (ids: readonly string[]) => dispatch({ type: "ack", ids }),
     persist,
-    hidden: persist,
-    pagehide: persist,
+    hidden: unload,
+    pagehide: unload,
     online: retryNow,
     visible: retryNow,
     captureOff,

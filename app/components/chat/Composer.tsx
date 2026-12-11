@@ -5,6 +5,9 @@ import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useReducer, useRef
 import { useQueryClient } from "@tanstack/react-query";
 
 import { cn } from "@/lib/utils";
+import { nowMs } from "@/lib/perfLog";
+import { scriptsStepPainted } from "@/lib/sendPerf";
+import { afterPaint } from "@/hooks/useVisibleWait";
 import { MP } from "@/lib/messagesPro";
 import { type VaultMedia } from "@/lib/relay";
 import { plainReason } from "@/lib/sendFailure";
@@ -19,6 +22,7 @@ import { SCRIPT_SOURCE } from "@/lib/chatSlots";
 import type { ScriptSendStep } from "@/lib/sendStash";
 import { EXECUTOR_MAX_MINUTES, scriptSendBlock, type SendOutcome } from "@/hooks/useSendMessage";
 import { useQueueKeys } from "@/hooks/useQueueKeys";
+import { episodeComposerRefused, useUpdateEpisode } from "@/hooks/useUpdateEpisode";
 
 import { EmojiPickerButton, insertAtCursor } from "./EmojiPickerButton";
 import { EmojiFavouritesButton, QuickEmojiRow } from "./EmojiFavourites";
@@ -35,7 +39,7 @@ import { refusalOf, type Presentation } from "@/lib/capabilityPresentation";
 import { TagCreatorsPicker, TaggedCreatorChips, type TaggedCreatorChoice } from "./TagCreatorsPicker";
 import {
   EMPTY_DRAFT, PLACEHOLDER_REASON, afterRefusedSchedule, buildSendArgs, editsAfterSend, richFromEditor, richText, canBeFreePreview, canSend, composerDraft, isEmptyLiveDraft,
-  composerView, isExpired, quickScriptInsertReason, sameIntent, sendIntent, type FullDraft, type ScriptRecipient, type SendArgs,
+  composerView, isExpired, quickScriptInsertReason, sameIntent, sendBlocked, sendIntent, type FullDraft, type ScriptRecipient, type SendArgs,
 } from "./composerDraft";
 import { gifPlan, scheduledToast } from "./composerSubmit";
 import { ComposerToolbar } from "./ComposerToolbar";
@@ -127,7 +131,8 @@ export function Composer({
   const gifPickerOpen = gifPickerWanted && gifCap.mode === "show";
   const previews = useBlobPreviews(attached);
   const setTags = (tags: TaggedCreatorChoice[]) => act({ type: "setTags", tags });
-  const [pickerOpen, setPickerOpen] = useState(false);
+  const [pickerOpenedAt, setPickerOpenedAt] = useState<number | null>(null);
+  const pickerOpen = pickerOpenedAt != null;
   const vaultPicker = useLazyModule(vaultPickerMod, pickerOpen);
   const [sendToast, setSendToast] = useState<string | null>(null);
   const { offers: refusedOffers } = useRefusedOffers();
@@ -182,6 +187,13 @@ export function Composer({
     liveRef.current = { intent, fullDraft, sendCtx };
   });
   useLayoutEffect(() => () => { liveRef.current = null; }, []);
+  useUpdateEpisode(accountId, fanId, () => {
+    const live = liveRef.current;
+    return live ? {
+      text: live.fullDraft.text, price: live.intent.price, lockedText: live.intent.lockedText, ids: live.intent.mediaIds,
+      previews: live.intent.previews, uploads: live.fullDraft.uploadChips, script: live.fullDraft.draft.script,
+    } : { text: "" };
+  });
   const scriptRecipient = useRef<ScriptRecipient | null>(null);
   useLayoutEffect(() => {
     scriptRecipient.current = { accountId, fanId };
@@ -224,6 +236,7 @@ export function Composer({
 
   async function submit(opts?: SubmitOpts, preview?: { kind: "preview"; text: string }) {
     if (translating || saving) return false;
+    const clickedAt = nowMs();
     const body = (preview?.text ?? text).trim();
     if (!preview && !opts?.english && outSend.kind === "failed" && outSend.draft === body &&
         outSend.intent.target !== null && target === null) {
@@ -231,7 +244,11 @@ export function Composer({
       return;
     }
     const now = Date.now();
-    if (!canSend(draft, { ...sendCtx, text: body, now })) return false;
+    if (!canSend(draft, { ...sendCtx, text: body, now })) {
+      const why = sendBlocked(draft, { ...sendCtx, text: body, now });
+      if (why) episodeComposerRefused(why.kind, accountId, fanId);
+      return false;
+    }
     const plan = sendPlan({
       ...(preview ? { target: null, detecting: false, failed: false } : automatic),
       text: body, opts,
@@ -251,6 +268,7 @@ export function Composer({
       return;
     }
     if (plan.kind === "blocked") return setOutSend({ kind: "too-long", draft: body, opts: opts ?? {} });
+    if (!args.scheduledAt) args.clickedAt = clickedAt;
     if (plan.kind === "translate") {
       setOutSend({ kind: "translating" });
       let translated: string | null = null;
@@ -409,7 +427,7 @@ export function Composer({
     insertAtCursor(ta, text, em, editText);
   }
 
-  const openVault = () => setPickerOpen(true);
+  const openVault = () => setPickerOpenedAt(nowMs());
 
   /** The picker pre-selects from `attached`, so its pick replaces them
    *  wholesale; media with a suggested price (set in /vault) price the bundle
@@ -469,7 +487,7 @@ export function Composer({
     onPickSuggestion(draft);
   }
 
-  async function onPickScript(picked: PickedTemplate, send = false) {
+  async function onPickScript(picked: PickedTemplate, send = false, clickedAt = nowMs()) {
     const t = fillName(picked, scriptName);
     const recipient = scriptRecipient.current;
     const insertReason = send && quickScriptInsertReason({
@@ -479,7 +497,7 @@ export function Composer({
       sensitive: matchSensitiveWords(t.text, compiledWords).length > 0,
     });
     if (insertReason) {
-      onPickTemplate(t);
+      onPickTemplate(t, undefined, clickedAt);
       showToast(`${insertReason} — inserted, not sent`);
       return;
     }
@@ -487,7 +505,7 @@ export function Composer({
     const action = send ? (view.scheduling ? "Schedule" : "Send") : "Insert";
     if (warning && !(await ifConfirm(`${warning}\n\n${action} it anyway?`))) return;
     if (!recipient || recipient !== scriptRecipient.current) return;
-    onPickTemplate(t, send ? recipient : undefined);
+    onPickTemplate(t, send ? recipient : undefined, clickedAt);
   }
 
   const sendPickedScript = useEffectEvent(async (recipient: ScriptRecipient) => {
@@ -499,11 +517,19 @@ export function Composer({
     if (draft.pendingScriptSend) void sendPickedScript(draft.pendingScriptSend);
   }, [draft.pendingScriptSend]);
 
-  function onPickTemplate(t: PickedTemplate, sendTo?: ScriptRecipient) {
+  const stepAtRef = useRef<number | null>(null);
+  function onPickTemplate(t: PickedTemplate, sendTo?: ScriptRecipient, clickedAt?: number) {
     setText(t.text);
     act({ type: "pickTemplate", t, allowRich, sendTo });
+    if (clickedAt != null) stepAtRef.current = clickedAt;
     setTimeout(focusInput, 0);
   }
+  useEffect(() => {
+    const at = stepAtRef.current;
+    if (at == null) return;
+    stepAtRef.current = null;
+    if (accountId) afterPaint(() => scriptsStepPainted(accountId, at));
+  });
 
   const canSendNow = view.canSend && !translating && !saving;
   const verb = view.scheduling ? "Schedule" : "Send";
@@ -600,7 +626,7 @@ export function Composer({
               >
                 <button
                   type="button"
-                  onClick={() => onPickScript(nextStep.picked)}
+                  onClick={() => void onPickScript(nextStep.picked, false, nowMs())}
                   title="Tap to load this step into the composer"
                   className="flex flex-1 min-w-0 items-center text-left cursor-pointer rounded hover:bg-accent/15 focus:outline-none focus:ring-2 focus:ring-accent/50"
                 >
@@ -707,8 +733,8 @@ export function Composer({
             <TemplatePicker
               key={`scripts:${accountId}:${fanId}`}
               accountId={accountId}
-              onPick={onPickScript}
-              onPickSend={(t) => void onPickScript(t, true)}
+              onPick={(t, at) => void onPickScript(t, false, at)}
+              onPickSend={(t, at) => void onPickScript(t, true, at)}
               activeScriptId={scripts.activeScriptId}
               pinnedScriptId={scripts.pinnedScriptId}
               fanId={fanId}
@@ -819,7 +845,8 @@ export function Composer({
       {pickerOpen && vaultPicker && (
         <vaultPicker.VaultPicker
           open={pickerOpen}
-          onClose={() => setPickerOpen(false)}
+          openedAt={pickerOpenedAt}
+          onClose={() => setPickerOpenedAt(null)}
           accountId={accountId}
           fanId={fanId}
           initialSelectedIds={attached.filter(canBeFreePreview).map((m) => m.id)}

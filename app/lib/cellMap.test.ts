@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, renderHook } from "@testing-library/react";
 
 import { resetCellFlagForTests } from "@/lib/cellFlag";
 import { chatListAccountKey } from "@/hooks/useChatList";
 import { QueryClient } from "@tanstack/react-query";
 import { relay, STALE_CELL_GEN_EVENT } from "./relay";
-import { askCells, currentCellMap, forgetCellMap, loadCellMap, refreshCellMap } from "./cellMap";
+import { askCells, currentCellMap, forgetCellMap, loadCellMap, refreshCellMap, setStreamGrey, useInboxCellStatus } from "./cellMap";
 import { fetchAccounts, ownerAccountsQuery, type AccountsResp } from "./ownerAccounts";
 import type { CellMap } from "./cellInbox";
 
@@ -28,6 +29,21 @@ describe("chat list key", () => {
     forgetCellMap();
     expect(currentCellMap()).toBeNull();
     expect(chatListAccountKey(ALL, [{ id: "10" }])).toBe("10");
+  });
+});
+
+describe("grey causes", () => {
+  it("a Creator that stays grey while its cause changes publishes the new cause", async () => {
+    const get = vi.spyOn(relay, "get").mockResolvedValue(MAP);
+    await loadCellMap();
+    const { result, unmount } = renderHook(() => useInboxCellStatus(undefined));
+    act(() => setStreamGrey(new Set(["10", "20"])));
+    expect(result.current.causes.get("10")).toBe("stream_down");
+    get.mockRejectedValueOnce(new Error("down"));
+    await act(async () => { await refreshCellMap(true).catch(() => {}); });
+    expect([...result.current.grey].sort()).toEqual(["10", "20"]);
+    expect(result.current.causes.get("10")).toBe("map_failed");
+    unmount();
   });
 });
 

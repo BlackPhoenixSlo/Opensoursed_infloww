@@ -1,6 +1,7 @@
 import { isExpiredSession, isUnknownDetail } from "@/lib/relay";
 import type { OFChatItem } from "@/lib/relayTypes";
 import { compareFanIds } from "@/lib/fanId";
+import type { WaitCause } from "@/lib/perfSpans";
 
 export const CELL_PAINT_MS = 3_500;
 export const CELL_DEADLINE_MS = 2_250;
@@ -170,6 +171,18 @@ export function greyAccounts(s: CellsState): ReadonlySet<string> {
     const ids = unavailable(page) ? page.accounts
       : union(page.failed, Object.keys(page.misses).filter((id) => spent(page.misses[id].count)));
     for (const id of ids) out.add(id);
+  }
+  return out;
+}
+
+export function inboxCauses(s: CellsState): Map<string, WaitCause> {
+  const out = new Map<string, WaitCause>();
+  const note = (id: string, cause: WaitCause) => { if (!out.has(id)) out.set(id, cause); };
+  for (const page of Object.values(s.cells).flatMap(Object.values)) {
+    if (unavailable(page)) for (const id of page.accounts) note(id, page.outcome === "slow" ? "deadline" : "answer_failed");
+    for (const id of page.failed) note(id, "answer_failed");
+    for (const id of Object.keys(page.misses)) note(id, page.misses[id].retryable ? "deadline" : "answer_failed");
+    if (page.late) for (const id of page.asking) note(id, "deadline");
   }
   return out;
 }

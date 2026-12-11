@@ -35,6 +35,7 @@ import { relayNow, relayOffsetKnown } from "@/lib/ageClock";
 import { platformHonours, type ChatListFilter } from "@/lib/chatFilters";
 import { accountPlatform, type AccountPlatform } from "@/lib/platform";
 import { perfDelivered, perfError, perfLog, perfOpId, perfPaintPending } from "@/lib/perfLog";
+import { waitCauses } from "@/lib/perfSpans";
 import { directIds, markDirect, markUnknown, seenNow, unknownIds, useUnknownAccounts, type Seen } from "@/lib/unknownAccounts";
 import { useAccounts, usePlatformAccounts } from "./useAccounts";
 import { useAccountPlatform } from "./useCan";
@@ -117,6 +118,7 @@ export function normalizeChats(resp: OFChatsResp, accountId: string): OFChatItem
 }
 
 const SESSION = Math.random().toString(36).slice(2);
+const NO_FAILED: ReadonlySet<string> = new Set();
 
 export function cachedUnreadView(qc: QueryClient, key: QueryKey): UnreadView | null {
   return completeUnreadView(qc.getQueryData(key), SESSION);
@@ -858,7 +860,7 @@ export function useChatList(params: ChatListParams = {}) {
 
   const cellQuery = cellMap && scope.kind === "all" ? qc.getQueryCache().get(keyHash) : undefined;
   const cellStatus = useInboxCellStatus(cellQuery);
-  const { grey, loading } = useMemo(() => {
+  const { grey, loading, causes } = useMemo(() => {
     const grey = new Set(cellStatus.grey);
     if (cellQuery && q.data && !q.isPlaceholderData) {
       q.data.pages.forEach((page, index) => {
@@ -870,10 +872,12 @@ export function useChatList(params: ChatListParams = {}) {
         for (const id of page.missing) if (!pending?.has(id) && !clean?.has(id)) grey.add(id);
       });
     }
-    return { grey, loading: new Set([...cellStatus.loading].filter((id) => !grey.has(id))) };
+    const loading = new Set([...cellStatus.loading].filter((id) => !grey.has(id)));
+    return { grey, loading, causes: waitCauses([...grey, ...loading], cellStatus.causes) };
   }, [cellQuery, cellStatus, limit, q.data, q.isPlaceholderData]);
   const fetchedLive = enabled && !q.isPlaceholderData && q.data?.pages[0]?.session === SESSION;
   const unsettled = useMemo(() => new Set(q.data?.pages.flatMap((page) => page.missing ?? [])), [q.data]);
+  const failed = useMemo(() => cellMap || q.isPlaceholderData ? NO_FAILED : unsettled, [cellMap, q.isPlaceholderData, unsettled]);
 
   const nextPage = (p: Pending) =>
     q.fetchNextPage({ cancelRefetch: false }).finally(() => step({ type: "taken", pending: p }));
@@ -911,6 +915,10 @@ export function useChatList(params: ChatListParams = {}) {
     data: rows,
     grey,
     loading,
+    causes,
+    failed,
+    readFrom,
+    loadKey: keyHash,
     settled: (accountId: string | null) => !unsettled.has(accountId ?? ""),
     pages: q.data?.pages.map((p) => p.rows.filter(includesChat)),
     hasMore: !!q.hasNextPage,

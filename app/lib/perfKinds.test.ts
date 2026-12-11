@@ -32,16 +32,21 @@ function emittedKinds(): { kinds: Set<string>; unresolved: string[] } {
   const take = (f: string, arg: ts.Expression | undefined) => {
     if (arg && ts.isStringLiteralLike(arg)) kinds.add(arg.text);
     else if (arg && ts.isIdentifier(arg) && consts.has(arg.text)) kinds.add(consts.get(arg.text)!);
+    else if (arg && f.endsWith(join("hooks", "useUpdateEpisode.ts")) && arg.getText() === "r.kind") {
+      for (const m of readFileSync(join(APP, "lib", "updateEpisode.ts"), "utf8").matchAll(/\bkind: "([a-z.]+)"/g)) kinds.add(m[1]);
+    }
     else unresolved.push(`${f}: ${arg?.getText() ?? "?"}`);
   };
   for (const f of files) {
     const src = readFileSync(f, "utf8");
     if (!/\bperf\w*\(|\bemit\(/.test(src)) continue;
     const inPerfLog = f.endsWith(join("lib", "perfLog.ts"));
+    const inObservers = f.endsWith(join("lib", "perfObservers.ts"));
     const visit = (n: ts.Node): void => {
       if (ts.isCallExpression(n) && ts.isIdentifier(n.expression)) {
         const name = n.expression.text;
         if (!inPerfLog && PERF_CALLS.has(name)) take(f, n.arguments[1]);
+        if (inObservers && name === "emit") take(f, n.arguments[0]);
         if (inPerfLog && name === "emit" && n.arguments[0] && ts.isObjectLiteralExpression(n.arguments[0])) {
           for (const p of n.arguments[0].properties) {
             if (ts.isPropertyAssignment(p) && p.name.getText() === "kind") take(f, p.initializer);
@@ -72,7 +77,7 @@ describe("perfKinds registry", () => {
   it("every emitted kind is registered", () => {
     const { kinds, unresolved } = emittedKinds();
     expect(unresolved).toEqual([]);
-    expect([...kinds]).toEqual(expect.arrayContaining(["chat.list", "chat.send", "tab"]));
+    expect([...kinds]).toEqual(expect.arrayContaining(["chat.list", "chat.send", "tab", "input", "frame", "scroll", "capture.selfoff"]));
     expect([...kinds].filter((k) => !Object.hasOwn(REGISTRY.kinds, k))).toEqual([]);
   });
 
@@ -139,6 +144,8 @@ describe("perfMeta", () => {
     ["rid 16 hex kept", "chat.send", { rid: "a1b2c3d4e5f60718" }, { rid: "a1b2c3d4e5f60718" }],
     ["rid all digits dropped: could be a fan id", "chat.send", { rid: "1234567890" }, {}],
     ["rid off length dropped", "chat.send", { rid: "abc123" }, {}],
+    ["grey wait keeps its cause", "wait.inbox.grey", { accountId: "100000001", cause: "deadline", fgMs: 5 },
+      { accountId: "100000001", cause: "deadline", fgMs: 5 }],
   ])("%s", (_n, kind, meta, want) => {
     expect(perfMeta(kind, meta)).toEqual(want);
   });

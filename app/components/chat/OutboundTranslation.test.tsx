@@ -103,7 +103,7 @@ describe("OutboundTranslation", () => {
       await act(async () => { finishSend({ results: [{ text: "hasta pronto", lang: "en" }] }); });
       await act(async () => vi.advanceTimersByTimeAsync(0));
       expect(onSend).toHaveBeenCalledOnce();
-      expect(onSend.mock.calls[0][0]).toEqual({ text: "hasta pronto" });
+      expect(onSend.mock.calls[0][0]).toEqual({ text: "hasta pronto", clickedAt: expect.any(Number) });
       expect(translateCalls()).toHaveLength(1);
     } finally {
       vi.useRealTimers();
@@ -155,7 +155,7 @@ describe("OutboundTranslation", () => {
       fireEvent.keyDown(textbox(), { key: "Enter" });
       await act(async () => vi.advanceTimersByTimeAsync(0));
       expect(onSend).toHaveBeenCalledOnce();
-      expect(onSend.mock.calls[0][0]).toEqual({ text: "[es] see you soon" });
+      expect(onSend.mock.calls[0][0]).toEqual({ text: "[es] see you soon", clickedAt: expect.any(Number) });
       expect(translateCalls().map(([, body]) => body)).toEqual([
         { texts: [partials.at(-1)], target: "es", hint: "en" },
         { texts: ["see you soon"], target: "es", hint: "en" },
@@ -208,7 +208,7 @@ describe("OutboundTranslation", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Send translation" })).toBeEnabled(), SETTLE);
     await user.click(screen.getByRole("button", { name: "Send translation" }));
     await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
-    expect(onSend.mock.calls[0][0]).toEqual({ text: "[es] hello" });
+    expect(onSend.mock.calls[0][0]).toEqual({ text: "[es] hello", clickedAt: expect.any(Number) });
     expect(textbox().value).toBe("");
 
     cleanup();
@@ -217,7 +217,7 @@ describe("OutboundTranslation", () => {
     await waitFor(() => expect(screen.getByText("[es] bye")).toBeInTheDocument(), SETTLE);
     await user.keyboard("{Control>}{Enter}{/Control}");
     await waitFor(() => expect(again.onSend).toHaveBeenCalledTimes(1));
-    expect(again.onSend.mock.calls[0][0]).toEqual({ text: "[es] bye" });
+    expect(again.onSend.mock.calls[0][0]).toEqual({ text: "[es] bye", clickedAt: expect.any(Number) });
   });
 
   it("a held Ctrl+Shift+Enter never sends the translation that lands while it repeats", async () => {

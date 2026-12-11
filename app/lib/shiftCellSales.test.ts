@@ -61,6 +61,7 @@ vi.mock("@/lib/cellFlag", () => ({ cellMode: () => true }));
 vi.mock("@/lib/cellMap", () => ({
   controlCell: async () => "s01",
   cellScopeToken: scopeToken,
+  onCellMap: () => () => {},
   eachCell: (read: (cell: string) => Promise<unknown>) => Promise.all(["s01", "s02", "s03"].map(read)),
   eachCellSettled: async (read: (cell: string) => Promise<unknown>) => Promise.all(
     ["s01", "s02", "s03"].map(async (cell) => {

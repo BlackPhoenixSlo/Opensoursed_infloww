@@ -188,7 +188,9 @@ async def _chunked(table: str, where: str, aid: str, write: str) -> int:
 
 async def _live() -> tuple[set[str], set[str]]:
     async with engine.connect() as conn:
-        tables = {r[0] for r in await conn.execute(text("SELECT name FROM sqlite_master WHERE type='table'"))}
+        schemas = [r[1] for r in await conn.execute(text("PRAGMA database_list")) if r[1] != "temp"]
+        tables = {r[0] for s in schemas
+                  for r in await conn.execute(text(f'SELECT name FROM "{s}".sqlite_master WHERE type=\'table\''))}
         frozen = {r[0] for r in await conn.execute(text(
             "SELECT tbl_name FROM sqlite_master WHERE type='trigger' AND name LIKE 'cell\\_copy\\_ro\\_%\\_delete'"
             " ESCAPE '\\'"))}

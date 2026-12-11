@@ -472,7 +472,7 @@ describe("Scripts popover: click inserts, double-click sends", () => {
     await act(async () => { vi.advanceTimersByTime(1000); });
     vi.useRealTimers();
     await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
-    expect(onSend).toHaveBeenCalledWith({ text: "Synthetic hello", savedReplyId: 1 });
+    expect(onSend).toHaveBeenCalledWith({ text: "Synthetic hello", savedReplyId: 1, clickedAt: expect.any(Number) });
     expect(textbox().value).toBe("");
     await act(async () => { await new Promise<void>((r) => queueMicrotask(r)); });
   });
@@ -592,7 +592,7 @@ describe("Scripts popover: click inserts, double-click sends", () => {
     expect(within(panel()).getByText("Click to insert")).toBeInTheDocument();
     expect(within(panel()).queryByText(/double-click/)).toBeNull();
     fireEvent.click(card("Synthetic hello"));
-    expect(onPick).toHaveBeenCalledWith(expect.objectContaining({ text: "Synthetic hello", replyId: 1 }));
+    expect(onPick).toHaveBeenCalledWith(expect.objectContaining({ text: "Synthetic hello", replyId: 1 }), expect.any(Number));
   });
 });
 
@@ -787,7 +787,7 @@ describe('Scripts popover: "/" search', () => {
     const { user, onSend } = await slash("/step");
     await user.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
-    expect(onSend).toHaveBeenCalledWith({ text: "/step" });
+    expect(onSend).toHaveBeenCalledWith({ text: "/step", clickedAt: expect.any(Number) });
   });
 
   describe("on a phone", () => {

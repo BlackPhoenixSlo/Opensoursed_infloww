@@ -4,7 +4,7 @@ import REGISTRY from "./perfKinds.json";
 import type { PerfEvent, PerfPhase } from "./perfLog";
 import {
   ADOPT_AFTER_MS, BACKOFF_MAX_MS, BACKOFF_MIN_MS, CHUNK_EVENTS, HEARTBEAT_MS, MAX_BYTES, MAX_AGE_MS, SAVE_EVERY_MS,
-  createPerfOutbox, eventBytes, memoryStore, outboxInit, outboxReduce, trimToBytes,
+  createPerfOutbox, eventBytes, idbStore, memoryStore, outboxInit, outboxReduce, trimToBytes,
   type OutboxAction, type OutboxLocks, type OutboxState, type OutboxStore, type SendResult,
 } from "./perfOutbox";
 
@@ -293,6 +293,65 @@ describe("createPerfOutbox", () => {
     second.dispose();
   });
 
+  const dying = () => {
+    const l = { alive: true, locks: {} as OutboxLocks };
+    l.locks = {
+      request: (name: string, a: unknown, b?: unknown) => {
+        const cb = (typeof a === "function" ? a : b) as (lock: Lock | null) => unknown;
+        return l.alive ? Promise.resolve(cb({ name, mode: "exclusive" } as Lock)) : new Promise(() => {});
+      },
+    } as unknown as OutboxLocks;
+    return l;
+  };
+  const sharedOf = (m: Map<string, string>) => ({ ...sessionOf(m), removeItem: (k: string) => void m.delete(k) });
+  const ticks = async () => { for (let i = 0; i < 5; i++) await Promise.resolve(); };
+  const storedEvents = async (store: OutboxStore) =>
+    (await store.list()).flatMap((r) => r.value.events.map((e) => `${e.kind}:${e.phase}`));
+
+  it("unload mid-outage: events still in memory reach the store before any lock grant or store read answers", async () => {
+    const l = dying();
+    const store = memoryStore();
+    const box = createPerfOutbox({ docId: "d1", store, send: async () => ({ status: 0 }), locks: l.locks, session: null, shared: sharedOf(new Map()), now: () => T0, rand: () => 0.5 });
+    await box.setPrincipal("user:1", true);
+    box.add([ev("chat.open", "start"), ev("chat.open", "error", T0 + 1)]);
+    l.alive = false;
+    void box.pagehide();
+    await ticks();
+    expect(await storedEvents(store)).toEqual(["chat.open:start", "chat.open:error"]);
+    box.dispose();
+  });
+
+  it("unload mid-outage writes nothing once another tab turned capture off", async () => {
+    const l = dying();
+    const store = memoryStore();
+    const shared = sharedOf(new Map());
+    const mk = (docId: string) => createPerfOutbox({ docId, store, send: async () => ({ status: 0 }), locks: l.locks, session: null, shared, now: () => T0, rand: () => 0.5 });
+    const [a, b] = [mk("d1"), mk("d2")];
+    await a.setPrincipal("user:1", true);
+    await b.setPrincipal("user:1", true);
+    b.add([ev("chat.open", "start")]);
+    await a.captureOff();
+    l.alive = false;
+    void b.pagehide();
+    await ticks();
+    expect(await keysIn(store)).toEqual(["user:1:capture-off"]);
+    a.dispose();
+    b.dispose();
+  });
+
+  it("unload mid-outage drops events older than 24 h", async () => {
+    const l = dying();
+    const store = memoryStore();
+    const box = createPerfOutbox({ docId: "d1", store, send: async () => ({ status: 0 }), locks: l.locks, session: null, shared: sharedOf(new Map()), now: () => T0, rand: () => 0.5 });
+    await box.setPrincipal("user:1", true);
+    box.add([ev("chat.list", "done", T0 - MAX_AGE_MS), ev("chat.open", "start")]);
+    l.alive = false;
+    void box.pagehide();
+    await ticks();
+    expect(await storedEvents(store)).toEqual(["chat.open:start"]);
+    box.dispose();
+  });
+
   it("lost ack: the same events go again (server dedupes)", async () => {
     const c = clock();
     const { sent, send } = sender([{ status: 0 }]);
@@ -567,5 +626,40 @@ describe("createPerfOutbox", () => {
     await vi.advanceTimersByTimeAsync(SAVE_EVERY_MS);
     expect(await keysIn(store)).toEqual(["user:1:d1:0"]);
     box.dispose();
+  });
+});
+
+describe("idbStore", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("commits readwrite transactions at once so unload writes survive a reload, readonly ones not", async () => {
+    const commits: IDBTransactionMode[] = [];
+    const req = <T>(result: T) => ({ result }) as IDBRequest<T>;
+    const store = { getAllKeys: () => req([]), getAll: () => req([]), get: () => req(undefined), put: vi.fn(), delete: vi.fn() };
+    const db = {
+      transaction: (_: string, mode: IDBTransactionMode) => {
+        const t = {
+          objectStore: () => store,
+          commit: () => { commits.push(mode); },
+          oncomplete: null as null | (() => void),
+        };
+        queueMicrotask(() => t.oncomplete?.());
+        return t;
+      },
+    };
+    vi.stubGlobal("indexedDB", {
+      open: () => {
+        const r = { result: db, onsuccess: null as null | (() => void) };
+        queueMicrotask(() => r.onsuccess?.());
+        return r;
+      },
+    });
+    const s = idbStore()!;
+    await s.list();
+    await s.get("k");
+    expect(commits).toEqual([]);
+    await s.apply([{ key: "k", value: { events: [] } as never }], ["old"]);
+    expect(commits).toEqual(["readwrite"]);
+    expect(store.put).toHaveBeenCalledWith({ events: [] }, "k");
   });
 });

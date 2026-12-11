@@ -24,7 +24,8 @@ import { useVaultUsedMedia } from "@/hooks/useVaultUsedMedia";
 import { useBlurMode, blurImageClass } from "@/hooks/useBlurMode";
 import { type VaultMedia } from "@/lib/relay";
 import { type FanId } from "@/lib/fanId";
-import { perfLog, perfOpId, perfPainted } from "@/lib/perfLog";
+import { nowMs, perfLog, perfOpId, perfPainted } from "@/lib/perfLog";
+import { readRid, worstRead, type RidRead } from "@/lib/sendPerf";
 import { useInflowwPalette } from "./InflowwPalette";
 import { VaultMediaDetails } from "./VaultMediaDetails";
 import { DURATION_RANGES, inDurationRange, type DurationRange } from "./vaultDurationFilter";
@@ -69,6 +70,7 @@ interface VaultPickerBaseProps {
   fanId?: FanId | null;
   initialSelectedIds: number[];
   onConfirm: (picked: VaultMedia[]) => void;
+  openedAt?: number | null;
 }
 
 export type VaultPickerProps = VaultPickerBaseProps & (
@@ -84,7 +86,7 @@ function PickerDialog({ rootRef, onEscape, className, ...rest }: ComponentProps<
 }
 
 export function VaultPicker(props: VaultPickerProps) {
-  const { open, onClose, accountId, fanId = null, initialSelectedIds, onConfirm } = props;
+  const { open, onClose, accountId, fanId = null, initialSelectedIds, onConfirm, openedAt = null } = props;
   const rootRef = useRef<HTMLDivElement>(null);
   const sheet = props.messagesPro ? props.sheet : null;
   const messagesPro = sheet !== null;
@@ -106,7 +108,9 @@ export function VaultPicker(props: VaultPickerProps) {
   const restricted = !!folderAccessQ.data?.restricted;
 
   const qc = useQueryClient();
-  const cacheSummary = useVaultCacheSummary(open ? accountId : null);
+  const readRef = useRef<RidRead | null>(null);
+  const onRead = (r: RidRead) => { readRef.current = worstRead(readRef.current, r); };
+  const cacheSummary = useVaultCacheSummary(open ? accountId : null, onRead);
   const summaryPending = open && vaultPickerSource(cacheSummary) === "pending";
   const [stalledFor, setStalledFor] = useState<string | null>(null);
   useEffect(() => {
@@ -119,10 +123,10 @@ export function VaultPicker(props: VaultPickerProps) {
   const useLocalVault = pickerSource === "mirror";
   const vaultLive = useVaultMedia({
     accountId, type, listId, sort: ofSort, query,
-    enabled: open && pickerSource === "live",
+    enabled: open && pickerSource === "live", onRead,
   });
   const vaultMirror = useMirrorItems({
-    accountId, type, query, sort: ofSort, ofFolderId: listId, enabled: useLocalVault,
+    accountId, type, query, sort: ofSort, ofFolderId: listId, enabled: useLocalVault, onRead,
   });
   const vaultShown = useLocalVault ? vaultMirror : vaultLive;
   const vault = pickerSource === "pending" ? { ...vaultShown, isLoading: true } : vaultShown;
@@ -159,10 +163,12 @@ export function VaultPicker(props: VaultPickerProps) {
     if (!id) return;
     deliveredRef.current = true;
     perfLog(id, "vault.open", "delivered", {
+      accountId,
       itemCount: vault.items.length,
       hadError: !!vault.error,
+      ...readRid("vault.open", readRef.current),
     });
-  }, [open, vault.isLoading, vault.items.length, vault.error]);
+  }, [open, vault.isLoading, vault.items.length, vault.error, accountId]);
   const [cosmeticReady, setCosmeticReady] = useState(false);
   useEffect(() => {
     if (!open) {
@@ -207,7 +213,7 @@ export function VaultPicker(props: VaultPickerProps) {
     const id = openOpIdRef.current;
     if (!id) return;
     paintedRef.current = true;
-    perfPainted(id, "vault.open", { firstTileId });
+    perfPainted(id, "vault.open", { accountId, firstTileId });
   };
 
   const wasOpenRef = useRef(false);
@@ -216,7 +222,8 @@ export function VaultPicker(props: VaultPickerProps) {
       const id = perfOpId("vault.open");
       openOpIdRef.current = id;
       paintedRef.current = false;
-      perfLog(id, "vault.open", "requested", { accountId, fanId });
+      readRef.current = null;
+      perfLog(id, "vault.open", "requested", { accountId, fanId }, openedAt ?? nowMs());
       pick({ type: "reset", ids: initialSelectedIds });
       revalidate({ type: "open" });
       dispatch({ type: "hydrate", saved: loadFanState(accountId, fanId) });

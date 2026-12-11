@@ -3,23 +3,20 @@ from __future__ import annotations
 import asyncio
 import json
 import time
-from urllib.parse import urlsplit
 
 from playwright.async_api import async_playwright
 
-from slop.actors.ui import INIT_JS, LAUNCH_ARGS, track
+from slop.actors.ui import LAUNCH_ARGS
 from slop.lib.client import Http
+from slop.lib.journey import (C_REQUIRED, READ_JS, THREAD, login_chatter, new_page, perf_rows, seed_world,
+                              skipped_without_ui)
 from slop.lib.journey_checks import budget, discriminates, held_reads, median_diff, required_missing, row_match
-from slop.seed import agency, fans, of_sessions
-from slop.seed import chatters as chatter_seed
-from slop.seed import creators as creators_seed
 
 UI = True
 APP_MODE = "prod"
 OF_WIRE = True
 HOLD_MS = 2_000
 CHATS = 10
-THREAD = "GET /api2/v2/chats/{id}/messages"
 ROW_WAIT_S = 25
 OPEN_WAIT_MS = 30_000
 SETTLE_S = 1.5
@@ -32,59 +29,15 @@ C_RED = ("red control: the clicked thread's OF read took the planted hold and th
          "budget fails (the planted hold flips the budget check)")
 C_ROW = ("every capture-on open stored the chat.open row of the op its click started: the seeded chatter, the Creator, "
          "terminal done, fgMs within max(20 %, 150 ms) of the moment Playwright saw OnlyFans' own message (usable)")
-C_REQUIRED = "no required check skipped"
 REQUIRED = (C_J6, C_BASE, C_RED, C_ROW)
 
-PROBE_JS = r"""(() => {
-  const S = window.__j6 = { marks: {} };
-  const mark = (k) => { if (!(k in S.marks)) S.marks[k] = performance.now(); };
-  document.addEventListener('click', (e) => {
-    if (e.target && e.target.closest && e.target.closest('[data-chat-row]') && !('click' in S.marks)) {
-      S.marks.click = performance.now(); S.clickEpoch = performance.timeOrigin + S.marks.click;
-    }
-  }, true);
-  const LOADING = '[role="status"][aria-label="Loading messages"], [role="status"][aria-label="Loading chat"], '
-    + '[data-mp-pane="thread"] button[aria-label="Refresh"] .animate-spin';
-  const shown = (el) => {
-    const r = el.getBoundingClientRect();
-    return r.width > 0 && r.height > 0 && (!el.checkVisibility || el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }));
-  };
-  let q = false, bubble = false;
-  const check = () => {
-    q = false;
-    if (!('click' in S.marks)) return;
-    if (!('loading' in S.marks) && [...document.querySelectorAll(LOADING)].some(shown)) mark('loading');
-    if (!bubble && document.querySelector('[data-msg-id]')) { bubble = true; requestAnimationFrame(() => mark('bubble')); }
-    if (S.usableId == null) {
-      const of = [...document.querySelectorAll('[data-msg-id]')].find((e) => /^8\d{6}$/.test(e.getAttribute('data-msg-id')));
-      if (of) { S.usableId = Number(of.getAttribute('data-msg-id')); requestAnimationFrame(() => mark('usable')); }
-    }
-  };
-  new MutationObserver(() => { if (!q) { q = true; queueMicrotask(check); } })
-    .observe(document, { subtree: true, childList: true, attributes: true });
-})();"""
 NO_INGEST_JS = "window.__perfLogNoIngest = true;"
-READ_J6_JS = """() => ({ ...window.__j6, clickOps: window.__j6.clickEpoch == null ? [] : (window.__perfLog || [])
-  .filter((e) => e.kind === 'chat.open' && e.phase === 'start' && e.ts >= window.__j6.clickEpoch).map((e) => e.opId) })"""
-
-
-def _rows(w, op_ids: list[str]) -> list[dict]:
-    if not op_ids:
-        return []
-    con = w.sql()
-    try:
-        got = con.execute("SELECT op_id, kind, phase, chatter_id, account_id, client_ts_ms, meta_json FROM perf_events "
-                          f"WHERE kind = 'chat.open' AND op_id IN ({','.join('?' * len(op_ids))})", op_ids).fetchall()
-    finally:
-        con.close()
-    return [{"op_id": o, "kind": k, "phase": p, "chatter_id": c, "account_id": a, "client_ts_ms": t,
-             "meta": json.loads(m) if m else None} for o, k, p, c, a, t, m in got]
 
 
 async def _until_row(w, op_ids: list[str]) -> None:
     t_end = time.time() + ROW_WAIT_S
     while time.time() < t_end:
-        if any(r["phase"] in ("done", "error") for r in _rows(w, op_ids)):
+        if any(r["phase"] in ("done", "error") for r in perf_rows(w, op_ids)):
             return
         await asyncio.sleep(0.5)
 
@@ -111,14 +64,7 @@ async def _open(ctx, pw, http: Http, label: str, row: int, aid: str) -> dict:
 
 async def _drive(ctx, browser, http: Http, out: dict, held: bool, off: bool, aid: str) -> None:
     fake, label, row = ctx.of_wire, out["label"], out["row"]
-    bctx = await browser.new_context(viewport={"width": 1600, "height": 1000})
-    track(ctx, bctx)
-    host = urlsplit(ctx.app).hostname
-    await bctx.add_cookies([{"name": c.name, "value": c.value, "domain": host, "path": "/"}
-                            for c in http.c.cookies.jar])
-    for js in (INIT_JS, PROBE_JS, *((NO_INGEST_JS,) if off else ())):
-        await bctx.add_init_script(js)
-    page = await bctx.new_page()
+    bctx, page = await new_page(ctx, browser, http, *((NO_INGEST_JS,) if off else ()))
     n_calls = None
     try:
         await page.goto(f"{ctx.app}/messages-pro", wait_until="domcontentloaded")
@@ -132,14 +78,14 @@ async def _drive(ctx, browser, http: Http, out: dict, held: bool, off: bool, aid
             if held:
                 fake.hold[(aid, THREAD)] = [HOLD_MS / 1000] * 20
         await rows.nth(row).click()
-        await page.wait_for_function("() => 'usable' in window.__j6.marks", timeout=OPEN_WAIT_MS)
+        await page.wait_for_function("() => 'usable' in window.__journey.marks", timeout=OPEN_WAIT_MS)
     except Exception as e:  # noqa: BLE001 — the budget check fails on usable_ms None
         out["error"] = type(e).__name__
     finally:
         with fake.lock:
             fake.hold.pop((aid, THREAD), None)
             calls = list(fake.calls[n_calls:]) if n_calls is not None else []
-    j6 = await page.evaluate(READ_J6_JS)
+    j6 = await page.evaluate(READ_JS)
     out["of_thread_reads"] = sum(1 for c in calls if c["route"] == THREAD)
     out["held_reads"] = held_reads(calls, route=THREAD, usable_id=j6.get("usableId"), hold_ms=HOLD_MS)
     marks, click = j6["marks"], j6["marks"].get("click")
@@ -155,32 +101,13 @@ async def _drive(ctx, browser, http: Http, out: dict, held: bool, off: bool, aid
 
 async def run(ctx) -> None:
     w = ctx.world
-    await agency.seed(w)
-    cs = creators_seed.seed(w, 1)
-    aid = cs[0]["id"]
-    by_creator = fans.seed(w, cs, CHATS)
-    of_sessions.seed(w, cs)
-    fake = ctx.of_wire
-    fake.chats[aid] = [
-        {"withUser": {"id": f["id"], "_view": "s"}, "unreadMessagesCount": 0,
-         "lastMessage": {"id": 7_000_000 + i, "text": "hey", "fromUser": {"id": f["id"]}, "isFree": True,
-                         "price": 0, "createdAt": f"2026-12-10T{10 + i % 10}:00:00+00:00"}}
-        for i, f in enumerate(by_creator[aid][:CHATS])]
-    ctx.metric("world", {"creators": 1, "chats": len(fake.chats[aid]), "unread": 0, "hold_ms": HOLD_MS})
-    if not ctx.ui or not ctx.app:
-        for c in REQUIRED:
-            ctx.skip(c, "--no-ui: no browser")
-        missing = required_missing(ctx.report.checks, REQUIRED)
-        ctx.check(C_REQUIRED, not missing, missing=missing)
+    aid = await seed_world(ctx, CHATS, HOLD_MS)
+    if skipped_without_ui(ctx, REQUIRED):
         return
 
-    seeded = await chatter_seed.seed(w, ctx.owner, w.user_id, ["slop-j6"], account_ids=[[aid]])
-    chatter_id = seeded[0]["chatter_id"]
-    http = Http(ctx.relay, ctx.rec)
+    http, chatter_id = await login_chatter(ctx, aid, "slop-j6")
     opens: dict[str, dict] = {}
     try:
-        (await http.post("/chatter/login", json={"username": seeded[0]["username"],
-                                                 "password": seeded[0]["password"]})).raise_for_status()
         async with async_playwright() as pw:
             for i, label in enumerate(ORDER):
                 opens[label] = await _open(ctx, pw, http, label, i, aid)
@@ -198,7 +125,7 @@ async def run(ctx) -> None:
               opens=[{"label": b["label"], **budget(b, 0)[1]} for b in base])
     ok, detail = discriminates(base, held, held["held_reads"])
     ctx.check(C_RED, ok, **detail, held_usable_ms=held["usable_ms"])
-    rows = _rows(w, [op for o in (*base, held) for op in o["click_ops"]])
+    rows = perf_rows(w, [op for o in (*base, held) for op in o["click_ops"]])
     matched = {o["label"]: row_match(rows, click_ops=o["click_ops"], chatter_id=chatter_id, account_id=aid,
                                      seen_ms=o["usable_ms"], click_ms=o["click_epoch_ms"])
                for o in [*base, held]}

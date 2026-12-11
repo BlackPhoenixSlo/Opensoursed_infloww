@@ -138,11 +138,11 @@ describe("FanRow", () => {
 
     fireEvent.mouseEnter(row());
     expect(cb.schedulePrefetch).toHaveBeenCalledTimes(1);
-    expect(cb.schedulePrefetch).toHaveBeenLastCalledWith(ACCOUNT_ID, FAN.id);
+    expect(cb.schedulePrefetch).toHaveBeenLastCalledWith(ACCOUNT_ID, FAN.id, "hover");
 
     fireEvent.focus(row());
     expect(cb.schedulePrefetch).toHaveBeenCalledTimes(2);
-    expect(cb.schedulePrefetch).toHaveBeenLastCalledWith(ACCOUNT_ID, FAN.id);
+    expect(cb.schedulePrefetch).toHaveBeenLastCalledWith(ACCOUNT_ID, FAN.id, "focus");
 
     fireEvent.mouseLeave(row());
     expect(cb.cancelPrefetch).toHaveBeenCalledTimes(1);

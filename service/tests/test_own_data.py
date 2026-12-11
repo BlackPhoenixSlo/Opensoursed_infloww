@@ -81,6 +81,9 @@ def case_real_schema_is_fully_classified_and_matches_cell_scope_tables():
     assert own_data.unclassified(con) == [], own_data.unclassified(con)
     live = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite%'")}
     con.close()
+    con = sqlite3.connect(f"file:{_harness.perf_path(_harness.DB_PATH)}?mode=ro", uri=True)
+    live |= {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    con.close()
     runtime = {"cell_meta", "agency_copy_gate", "agency_copy_sections", "agency_copy_missing_owners",
                "agency_copy_repair", "agency_copy_policy",
                "agency_copy_version", "creator_reservations", "creator_links", "creator_handoff_ops", "send_ops", "cell_holds",

@@ -39,7 +39,7 @@ describe("Composer: send guards", () => {
     await user.click(screen.getByRole("checkbox", { name: "lock text" }));
     expect(screen.queryByRole("alert")).toBeNull();
     await user.click(sendButton());
-    await waitFor(() => expect(onSend).toHaveBeenCalledWith({ text: "unlock me", price: 3, lockedText: true }));
+    await waitFor(() => expect(onSend).toHaveBeenCalledWith({ text: "unlock me", price: 3, lockedText: true, clickedAt: expect.any(Number) }));
   });
 
   it("back-to-back sends both go at once, no wait between them", async () => {
@@ -49,7 +49,7 @@ describe("Composer: send guards", () => {
     await user.type(textbox(), "one{Enter}");
     await user.type(textbox(), "two{Enter}");
     await waitFor(() => expect(onSend).toHaveBeenCalledTimes(2));
-    expect(onSend).toHaveBeenLastCalledWith({ text: "two" });
+    expect(onSend).toHaveBeenLastCalledWith({ text: "two", clickedAt: expect.any(Number) });
     expect(textbox().value).toBe("");
     expect(screen.queryByText(/Wait 3 seconds/)).toBeNull();
   });
@@ -81,7 +81,7 @@ describe("Composer: send guards", () => {
     const saved = new Promise<void>((r) => { save = r; });
     const { onSend } = await renderComposer({ fanId: 501, untilSaved: () => saved });
     await user.type(textbox(), "first{Enter}");
-    expect(onSend).toHaveBeenCalledWith({ text: "first" });
+    expect(onSend).toHaveBeenCalledWith({ text: "first", clickedAt: expect.any(Number) });
     await user.type(textbox(), "second");
     save();
     await waitFor(() => expect(textbox().value).toBe("second"));

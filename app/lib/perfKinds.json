@@ -92,7 +92,8 @@
     "wait.inbox.grey": {
       "accountId": "account",
       "fgMs": "num",
-      "falseEmpty": "bool"
+      "falseEmpty": "bool",
+      "cause": ["deadline", "map_failed", "stream_down", "roster", "answer_failed"]
     },
     "chat.open": {
       "accountId": "account",
@@ -153,8 +154,11 @@
     "dm.bubble": {"accountId": "account", "outcome": ["usable", "na"], "excessMs": "num", "paintMs": "num"},
     "input": {
       "name": [
-        "button", "link", "checkbox", "radio", "switch", "tab", "menuitem", "option", "combobox", "listbox",
-        "textbox", "searchbox", "slider", "spinbutton", "gridcell", "row", "treeitem", "dialog", "menu", "img"
+        "send",
+        "role:button", "role:link", "role:checkbox", "role:radio", "role:switch", "role:tab", "role:menuitem",
+        "role:option", "role:combobox", "role:listbox", "role:textbox", "role:searchbox", "role:slider",
+        "role:spinbutton", "role:gridcell", "role:row", "role:treeitem", "role:dialog", "role:menu", "role:img",
+        "role:div", "role:span", "role:li", "role:label", "role:p", "role:svg", "role:video"
       ],
       "durationMs": "num"
     },

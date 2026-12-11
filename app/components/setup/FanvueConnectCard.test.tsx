@@ -186,7 +186,7 @@ describe("FanvueConnectCard", () => {
 
     fireEvent.click(button());
     expect(await screen.findByText("The Fanvue link expired. Try again.", undefined, { timeout: 3000 })).toBeInTheDocument();
-    expect(first.close).toHaveBeenCalled();
+    await waitFor(() => expect(first.close).toHaveBeenCalled());
     fireEvent.click(button());
     expect(open).toHaveBeenCalledTimes(2);
     expect(second.close).not.toHaveBeenCalled();
@@ -223,7 +223,7 @@ describe("FanvueConnectCard", () => {
     renderWithProviders(<FanvueConnectCard />);
     fireEvent.click(button());
     expect(await screen.findByText("Fanvue link failed (navigation_blocked).")).toBeInTheDocument();
-    expect(popup.close).toHaveBeenCalled();
+    await waitFor(() => expect(popup.close).toHaveBeenCalled());
     expect(button()).toBeEnabled();
     await new Promise((r) => setTimeout(r, 1700));
     expect(relayGet).not.toHaveBeenCalled();
@@ -274,7 +274,7 @@ describe("FanvueConnectCard", () => {
     renderWithProviders(<FanvueConnectCard />);
     fireEvent.click(button());
     expect(await screen.findByText("That Fanvue account is not the creator being relinked.", undefined, { timeout: 3000 })).toBeInTheDocument();
-    expect(popup.close).toHaveBeenCalled();
+    await waitFor(() => expect(popup.close).toHaveBeenCalled());
   });
 
   it("stalled polls time out 10 minutes after the start, not after a poll count", () => withFakeTimers(async () => {
@@ -310,7 +310,7 @@ describe("FanvueConnectCard", () => {
     fireEvent.click(button());
     expect(await screen.findByText("Fanvue app not configured.")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Setup → Keys" })).toHaveAttribute("href", KEYS_PAGE);
-    expect(popup.close).toHaveBeenCalled();
+    await waitFor(() => expect(popup.close).toHaveBeenCalled());
     expect(button()).toBeEnabled();
   });
 

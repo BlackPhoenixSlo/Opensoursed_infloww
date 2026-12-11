@@ -38,10 +38,11 @@ INDEXES = {UNIQUE, "ix_perf_events_chatter_ts", "ix_perf_events_emp_ts", "ix_per
            "ix_perf_events_kind_received"}
 NOW = datetime.utcnow()
 db_engine = sys.modules["db.engine"]
+PERF = _harness.perf_path(_harness.DB_PATH)
 
 
 def _schema(path=None) -> tuple[set[str], dict[str, int]]:
-    c = sqlite3.connect(f"file:{path or _harness.DB_PATH}?mode=ro", uri=True)
+    c = sqlite3.connect(f"file:{path or PERF}?mode=ro", uri=True)
     try:
         return ({r[1] for r in c.execute("pragma table_info(perf_events)")},
                 {r[1]: r[2] for r in c.execute("pragma index_list(perf_events)")})
@@ -50,7 +51,7 @@ def _schema(path=None) -> tuple[set[str], dict[str, int]]:
 
 
 def _strip_v2(path=None) -> None:
-    c = sqlite3.connect(str(path or _harness.DB_PATH))
+    c = sqlite3.connect(str(path or PERF))
     try:
         for ix in INDEXES:
             c.execute(f"DROP INDEX IF EXISTS {ix}")
@@ -106,7 +107,7 @@ def case_old_schema_boots_with_v2_columns_and_indexes():
 
 
 def _plant_duplicates() -> None:
-    c = sqlite3.connect(str(_harness.DB_PATH))
+    c = sqlite3.connect(str(PERF))
     try:
         c.execute(f"DROP INDEX IF EXISTS {UNIQUE}")
         c.executemany(
@@ -137,7 +138,7 @@ def case_wrong_shape_index_is_rebuilt_unique():
         _reset()
         if dupes:
             _plant_duplicates()
-        c = sqlite3.connect(str(_harness.DB_PATH))
+        c = sqlite3.connect(str(PERF))
         try:
             c.execute(f"DROP INDEX IF EXISTS {UNIQUE}")
             c.execute(ddl)
@@ -145,7 +146,7 @@ def case_wrong_shape_index_is_rebuilt_unique():
         finally:
             c.close()
         asyncio.run(init_db())
-        c = sqlite3.connect(f"file:{_harness.DB_PATH}?mode=ro", uri=True)
+        c = sqlite3.connect(f"file:{PERF}?mode=ro", uri=True)
         try:
             sql = c.execute("SELECT sql FROM sqlite_master WHERE name = ?", (UNIQUE,)).fetchone()[0]
             cols = [r[2] for r in c.execute(f"pragma index_info({UNIQUE})")]
@@ -286,7 +287,7 @@ def case_evictor_selects_use_an_index_and_deletes_go_by_id():
     deletes = [q for q, _ in seen if q.lstrip().upper().startswith("DELETE")]
     assert len(picks) >= 4 and deletes, seen
     assert all(" IN (" in q and "SELECT" not in q.upper().split("WHERE", 1)[1] for q in deletes), deletes
-    c = sqlite3.connect(f"file:{_harness.DB_PATH}?mode=ro", uri=True)
+    c = sqlite3.connect(f"file:{PERF}?mode=ro", uri=True)
     try:
         for q, p in picks:
             plan = [r[3] for r in c.execute("EXPLAIN QUERY PLAN " + q, p)]
@@ -380,7 +381,8 @@ def case_recent_explicit_bounds_skip_the_one_hour_default():
 def case_meta_never_keeps_typed_names_cells_or_free_rids():
     words = "Sentinel_Q7"
     assert diag_api.perflog_clean_meta("input", {"name": words, "durationMs": 250}) == {"durationMs": 250}
-    assert diag_api.perflog_clean_meta("input", {"name": "button"})["name"] == "button"
+    assert diag_api.perflog_clean_meta("input", {"name": "role:button"})["name"] == "role:button"
+    assert diag_api.perflog_clean_meta("input", {"name": "button"}) == {}
     assert "cell" not in diag_api.perflog_clean_meta("inbox.creator", {"cell": words, "outcome": "rows"})
     assert diag_api.perflog_clean_meta("chat.send", {"rid": words}) == {}
     assert diag_api.perflog_clean_meta("chat.send", {"rid": "a1b2c3d4e5"}) == {"rid": "a1b2c3d4e5"}
@@ -393,7 +395,7 @@ def case_recent_refuses_non_master():
 
 
 def _plan(sql: str) -> str:
-    c = sqlite3.connect(f"file:{_harness.DB_PATH}?mode=ro", uri=True)
+    c = sqlite3.connect(f"file:{PERF}?mode=ro", uri=True)
     try:
         return " | ".join(r[3] for r in c.execute("EXPLAIN QUERY PLAN " + sql))
     finally:

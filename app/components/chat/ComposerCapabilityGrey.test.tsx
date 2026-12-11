@@ -170,6 +170,6 @@ describe("Composer GIF picker by Platform", () => {
 
     await user.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(onSend).toHaveBeenCalledTimes(2));
-    expect(onSend.mock.calls.map(([a]) => a)).toEqual([{ text: "", giphyId: "gif-a" }, { text: "", giphyId: "gif-b" }]);
+    expect(onSend.mock.calls.map(([a]) => a)).toEqual([{ text: "", giphyId: "gif-a", clickedAt: expect.any(Number) }, { text: "", giphyId: "gif-b" }]);
   });
 });

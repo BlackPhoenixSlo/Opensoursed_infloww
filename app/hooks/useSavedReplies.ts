@@ -6,6 +6,7 @@ import {
 } from "@tanstack/react-query";
 
 import { cellMode } from "@/lib/cellFlag";
+import { readWithRid, type RidSink } from "@/lib/sendPerf";
 import { loadCellMap } from "@/lib/cellMap";
 import { mergeScriptsOverview } from "@/lib/cellReads";
 import { acrossCellsPartial, type CellPartial } from "@/lib/cellStats";
@@ -14,7 +15,7 @@ import type { ScriptStats } from "@/components/growth/scriptStats";
 import type { FanId } from "@/lib/fanId";
 import {
   relay, RelayError, type FanSentScript, type FillApplyResult, type FillPlan, type FillUndoEntry, type FillUndoResult,
-  type SavedReply, type SavedReplySequenceMeta, type ScriptStatRow,
+  type RelayContext, type SavedReply, type SavedReplySequenceMeta, type ScriptStatRow,
 } from "@/lib/relay";
 
 const KEY = "saved-replies";
@@ -114,22 +115,22 @@ export function markScriptSent(id: number, accountId: string | null): Promise<un
   return relay.post("/admin/saved-replies/sent", { id }, { cellAccountId: accountId }).catch(() => undefined);
 }
 
-export function savedRepliesQuery(accountId: string | null) {
+export function savedRepliesQuery(accountId: string | null, onRead?: RidSink) {
   return {
     queryKey: [KEY, accountId],
     queryFn: async () => {
-      const resp = await relay.get<ListResp>(
-        `/admin/saved-replies?account_id=${encodeURIComponent(accountId ?? "")}`,
-      );
+      const path = `/admin/saved-replies?account_id=${encodeURIComponent(accountId ?? "")}`;
+      const ctx: RelayContext = { rid: undefined };
+      const resp = await readWithRid(onRead, ctx, () => relay.get<ListResp>(path, ctx));
       return resp.list ?? [];
     },
     staleTime: 5 * 60 * 1000,
   };
 }
 
-export function useSavedReplies(accountId: string | null) {
+export function useSavedReplies(accountId: string | null, onRead?: RidSink) {
   return useQuery<SavedReply[]>({
-    ...savedRepliesQuery(accountId),
+    ...savedRepliesQuery(accountId, onRead),
     enabled: !!accountId,
     refetchOnWindowFocus: false,
   });
