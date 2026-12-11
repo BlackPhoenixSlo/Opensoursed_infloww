@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   currencyOf, currencySign, dollarsToCents, fmtAgo, fmtSpend, fmtCents, fmtDuration, fmtMoney, fmtPrice, mergeSubtotals, money, otherSubtotals, parseUtc,
@@ -87,6 +87,17 @@ describe("money: fmtCents (aggregates) and fmtPrice (unit prices)", () => {
     expect(fmtPrice(null)).toBe("—");
     expect(fmtPrice(undefined)).toBe("—");
     expect(fmtPrice(Number.NaN)).toBe("—");
+  });
+  it("fmtMoney reuses one formatter per currency (drawer charts format hundreds of prices per chat open)", () => {
+    fmtMoney(100, "EUR");
+    const made = vi.spyOn(Intl, "NumberFormat");
+    try {
+      for (let i = 0; i < 50; i++) fmtMoney(i * 100, "EUR");
+      expect(fmtMoney(123456, "EUR")).toBe("€1,234.56");
+      expect(made).not.toHaveBeenCalled();
+    } finally {
+      made.mockRestore();
+    }
   });
 });
 

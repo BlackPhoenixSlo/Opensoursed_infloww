@@ -328,10 +328,12 @@ export function chartStatus({ empty, loading, failed, hasOlder }: {
   return hasOlder ? "olderOnly" : "none";
 }
 
+const chartDateFormat = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric" });
+
 export function fmtChartDate(iso: string | null): string {
   const t = parseUtcMs(iso);
   if (t == null) return "—";
-  return new Date(t).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+  return chartDateFormat.format(t);
 }
 
 function niceStep(raw: number): number {

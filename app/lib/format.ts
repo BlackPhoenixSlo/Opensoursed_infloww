@@ -1,7 +1,10 @@
+const wholeFormat = new Intl.NumberFormat("en-US");
+const priceFormats = { 0: new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 }), 2: new Intl.NumberFormat("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) };
+
 export function fmtCents(c: number | null | undefined): string {
   if (c == null || Number.isNaN(c)) return "—";
   const d = Math.round(Math.abs(c) / 100);
-  return `${c < 0 && d > 0 ? "-" : ""}$${d.toLocaleString("en-US")}`;
+  return `${c < 0 && d > 0 ? "-" : ""}$${wholeFormat.format(d)}`;
 }
 
 export const isLoss = (c: number): boolean => fmtCents(c).startsWith("-");
@@ -10,11 +13,16 @@ export function fmtPrice(cents: number | null | undefined): string {
   if (cents == null || Number.isNaN(cents)) return "—";
   const c = Math.sign(cents) * Math.round(Math.abs(cents));
   const digits = c % 100 === 0 ? 0 : 2;
-  const s = (Math.abs(c) / 100).toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+  const s = priceFormats[digits].format(Math.abs(c) / 100);
   return `${c < 0 ? "-" : ""}$${s}`;
 }
 
-const currencyFormat = (currency: string) => new Intl.NumberFormat("en-US", { style: "currency", currency });
+const currencyFormats = new Map<string, Intl.NumberFormat>();
+const currencyFormat = (currency: string) => {
+  let f = currencyFormats.get(currency);
+  if (!f) currencyFormats.set(currency, (f = new Intl.NumberFormat("en-US", { style: "currency", currency })));
+  return f;
+};
 
 export const minorDigits = (currency: string): number => currencyFormat(currency).resolvedOptions().maximumFractionDigits!;
 
