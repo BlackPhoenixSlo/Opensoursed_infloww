@@ -174,7 +174,8 @@ def _seams(reply: str, info=None, *, extract: dict | None = None, holds: list | 
             return SimpleNamespace(content=json.dumps(data), parsed=data, call_id=1)
         return SimpleNamespace(content=reply, call_id=2)
 
-    async def ask(st, account_id, offered, *, timeout_s, lead=False, wide=False, kind=False, recent=False, gif=False):
+    async def ask(st, account_id, offered, *, timeout_s, lead=False, wide=False, kind=False, recent=False, gif=False,
+                  talk=()):
         calls.append({"jev": st, "offered": offered, "kind": kind, "recent": recent})
         if info is None:
             raise GateError("no TypeSafe key")

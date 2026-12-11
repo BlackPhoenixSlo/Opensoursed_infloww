@@ -295,11 +295,13 @@ def fan_claims_block(f: Fan) -> str:
 async def verify_self_consistency(account_id: str, fan_id: int, f: Fan,
                                   draft: str, persona: str, model: str,
                                   purpose: str,
-                                  last_inbound: str = "") -> str:
+                                  last_inbound: str = "",
+                                  asked_about_her: bool | None = None) -> str:
     if not draft.strip():
         return draft
     # Gated: only a draft about herself (or his question about her) can contradict a claim; never on every reply.
-    if not (mentions_self_claim(draft) or asks_about_her(last_inbound)):
+    asked = asks_about_her(last_inbound) if asked_about_her is None else asked_about_her
+    if not (mentions_self_claim(draft) or asked):
         return draft
     claims_block = fan_claims_block(f)
     if not persona.strip() and not claims_block:

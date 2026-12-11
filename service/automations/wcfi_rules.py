@@ -209,6 +209,9 @@ def nodes(cfg) -> list[dict[str, Any]]:
                      f"{_IJ}:STATED_RECENT", doc="NEW-177"),
                _list("GIF (yes/no each, with GIFs on)", [ij.GIF_FITS["instructions"], ij.GIF_ALONE["instructions"]],
                      f"{_IJ}:GIF_QS", doc="NEW-179"),
+               _list("GIF skip (yes/no each, with GIFs on; no GIF at "
+                     f"{wc.GIF_UPSET_BAR:g}+ upset or {wc.GIF_SEXT_BAR:g}+ sexual)",
+                     [v["instructions"] for v in ij.GIF_GUARDS.values()], f"{_IJ}:GIF_GUARDS", doc="NEW-195"),
                _table("Call", [["setting", "value"], ["model", ij.MODEL], ["timeout", f"{ij.TIMEOUT_S:g} s"],
                                ["extract gate", f"a stated score of {wc._GATE_MIN:g}+ on a fact we don't have"],
                                ["reads", "his new messages, her line before them, the 12 lines before"],
@@ -347,7 +350,10 @@ def nodes(cfg) -> list[dict[str, Any]]:
                       f"{_WR}:step"),
                _text("Ask line", s.rate_ask_line, f"{_WS}:RATE_ASK_LINE"),
                _table("Personal ask" + ("" if s.personal_ask_on else " (off)"),
-                      [["his job or hobby matches", "scene"], *([p, w] for p, w in wpa.SCENES),
+                      [["his job or hobby matches", "scene"],
+                       ["picked by", f"Jev Choice over these + none, top p ≥ {wpa.SCENE_BAR:.2f}; deny list first; "
+                        "no key, error or WCFI_JEV_SIGNALS=0: the word match"],
+                       *([p, w] for _, p, w in wpa.SCENES),
                        ["ask line (default only)", wpa.RATE_ASK], ["offer's last line", wpa.PIC_OFFER],
                        ["package ask's last line", wpa.PACKAGE_ASK], ["rated bot lines' last (default only)",
                                                                        wpa.PACKAGE_RATE]],

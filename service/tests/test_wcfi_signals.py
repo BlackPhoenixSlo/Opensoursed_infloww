@@ -46,7 +46,12 @@ class Jev:
         if self.error:
             raise GateError(self.error) from (self.cause() if self.cause else None)
         return {"price_reaction": {"wants_lower": self.p, "refuses_or_accepts": 0.0, "asks_price": 0.0,
-                                   "other_cost": 0.0, "other": round(1 - self.p, 4)}}
+                                   "other_cost": 0.0, "other": round(1 - self.p, 4)},
+                "says_under_18": {"true": 0.0, "false": 1.0}}
+
+    @property
+    def price(self) -> list[dict]:
+        return [x for x in self.calls if "ppv" in x]
 
 
 class Logs(logging.Handler):
@@ -115,15 +120,19 @@ async def _one(f, c, jev: Jev, **kw) -> dict:
 
 def case_version_pinned():
     pin = json.loads(PIN.read_text())
-    blob = {"model": pin["model"], "questions": pin["questions"], "thresholds": pin["thresholds"]}
-    assert hashlib.sha256(json.dumps(blob, sort_keys=True, separators=(",", ":")).encode()).hexdigest()[:12] \
-        == pin["question_version"], "pin hash scheme"
+    assert pin["question_versions"] == {"price_reaction": "3620c9a9e886", "says_under_18": "63a4b6d2feec"}, pin
+    for qid, want in pin["question_versions"].items():
+        blob = {"model": pin["model"], "questions": {qid: pin["questions"][qid]},
+                "thresholds": {k: v for k, v in pin["thresholds"].items() if k.startswith(qid + ".")}}
+        assert hashlib.sha256(json.dumps(blob, sort_keys=True, separators=(",", ":")).encode()).hexdigest()[:12] \
+            == want, ("pin hash scheme", qid)
+        assert wcfi_signals.question_version(qid) == want, (qid, wcfi_signals.question_version(qid))
     assert wcfi_signals.MODEL == pin["model"]
     assert wcfi_signals.QUESTIONS == pin["questions"]
     assert wcfi_signals.THRESHOLDS == pin["thresholds"]
-    assert wcfi_signals.question_version() == pin["question_version"], wcfi_signals.question_version()
     with patch.dict(wcfi_signals.THRESHOLDS, {"price_reaction.wants_lower": 0.45}):
-        assert wcfi_signals.question_version() != pin["question_version"]
+        assert wcfi_signals.question_version("price_reaction") != pin["question_versions"]["price_reaction"]
+        assert wcfi_signals.question_version("says_under_18") == pin["question_versions"]["says_under_18"]
 
 
 async def case_one_call_per_new_inbound_across_many_sweeps():
@@ -138,8 +147,8 @@ async def case_one_call_per_new_inbound_across_many_sweeps():
     assert st["ppv"] == "locked bundle of photos and videos, price $95, not bought" and st["thread"] == [], st
     saved = fan_state(f, KEY)
     assert {k: v for k, v in saved.items() if k != "probs"} == {
-        "turn": ["11"], "due": ["price_reaction"], "model": wcfi_signals.MODEL,
-        "version": wcfi_signals.question_version()}, saved
+        "turn": ["11"], "model": wcfi_signals.MODEL, "versions": {
+            q: wcfi_signals.question_version(q) for q in ("price_reaction", "says_under_18")}}, saved
     assert saved["probs"]["price_reaction"]["wants_lower"] == .75
     a = wcfi_signals.answer(c)
     assert a.price_ask is True and a.fallback is None and a.probs == saved["probs"], a
@@ -198,13 +207,15 @@ async def case_none_when_nothing_due():
         ("flagged", flagged, _cand(text), {}),
         ("no fan row", None, _cand(text), {}),
     ]
+    no_call = {"blocked", "emoji only", "empty", "her turn", "paused", "muted", "flagged", "no fan row"}
     for why, f, c, kw in rows:
         jev = Jev()
         with Logs() as logs:
             stats = await _one(f, c, jev, **kw)
             assert wcfi_signals.answer(c) == (False, {}, "not_due"), why
-        assert jev.calls == [] and stats["asked"] == 0, (why, stats)
-        assert not any(x.startswith("wcfi_sig") for x in logs.lines), (why, logs.lines)
+        assert jev.price == [] and (jev.calls == []) is (why in no_call), (why, stats)
+        if why in no_call:
+            assert stats["asked"] == 0 and not any(x.startswith("wcfi_sig") for x in logs.lines), (why, logs.lines)
     with patch.object(wcfi_rate, "_paid", _true):
         c = _cand(text)
         await _one(_open(), c, Jev())
@@ -327,8 +338,7 @@ async def case_diff_line_only_on_disagreement_without_chat_text():
     d = logs.diff()
     assert len(d) == 1, logs.lines
     for part in ("fan=1", "questions=price_reaction", "wants_lower", "jev=True", "regex=False",
-                 f"model={wcfi_signals.MODEL}", f"version={wcfi_signals.question_version()}", "ms=",
-                 "fallback=None"):
+                 f"model={wcfi_signals.MODEL}", "version=3620c9a9e886,63a4b6d2feec ms=", "fallback=None"):
         assert part in d[0], (part, d[0])
     assert "sooo" not in d[0]
 
@@ -339,16 +349,18 @@ async def case_wall_time_is_per_try_timeout_times_tries():
 
     async def ask_one(client_of, account_id, st, questions, model, timeout_s, error, headers=None):
         seen.update(model=model, timeout=timeout_s, qids=sorted(questions),
-                    kind=type(questions["price_reaction"]).__name__)
-        return ns(choices={"price_reaction": ns(probabilities=FULL)}), 5
+                    kind={type(q).__name__ for q in questions.values()})
+        return ns(choices={"price_reaction": ns(probabilities=FULL), "says_under_18": ns(probabilities=NO)}), 5
 
     with patch.object(_jev, "ask_one", ask_one):
-        probs = await wcfi_signals._ask({"fan_new_messages": "x"}, "x")
-    assert seen == {"model": wcfi_signals.MODEL, "timeout": 8.0, "qids": ["price_reaction"], "kind": "Choice"}, seen
-    assert probs == {"price_reaction": FULL}, probs
+        probs = await wcfi_signals._ask({"fan_new_messages": "x", "ppv": "y"}, "x")
+    assert seen == {"model": wcfi_signals.MODEL, "timeout": 8.0, "qids": ["price_reaction", "says_under_18"],
+                    "kind": {"Choice"}}, seen
+    assert probs == {"price_reaction": FULL, "says_under_18": NO}, probs
 
 
 FULL = {"wants_lower": 0.7, "refuses_or_accepts": 0.0, "asks_price": 0.0, "other_cost": 0.0, "other": 0.3}
+NO = {"true": 0.1, "false": 0.9}
 
 
 async def case_bad_probability_map_is_a_failure_and_not_saved():
@@ -357,7 +369,7 @@ async def case_bad_probability_map_is_a_failure_and_not_saved():
 
     def answering(probs):
         async def ask_one(*a, **kw):
-            return ns(choices={"price_reaction": ns(probabilities=probs)}), 5
+            return ns(choices={"price_reaction": ns(probabilities=probs), "says_under_18": ns(probabilities={})}), 5
         return ask_one
 
     for probs in bad:
@@ -583,7 +595,7 @@ async def case_overlapping_sweep_waits_for_the_commit():
 
     async def held(*a):
         await gate.wait()
-        await real(*a)
+        return await real(*a)
 
     async def sweep(fan) -> wc._Candidate:
         c = (await wc._gather(aid, {fid}))[fid]
@@ -730,7 +742,7 @@ async def case_wired_handoff_turn_reads_its_answer_at_prep_offer():
                           created_at=datetime.utcnow() + timedelta(seconds=1)))
         with patch.object(wc, "_prep_offer", spy):
             await _bot_tick(aid, only_fan_ids=[fid], force_ids=[fid], turn_handoff_ids=[fid])
-    assert len(jev.calls) == 1 and jev.calls[0]["fan_new_messages"] == "can I get it lil lowwer", jev.calls
+    assert len(jev.price) == 1 and jev.price[0]["fan_new_messages"] == "can I get it lil lowwer", jev.calls
     probs = (await _saved(aid, fid))["probs"]
     assert seen == [(None, (True, probs, None))], seen
 
@@ -747,23 +759,23 @@ async def case_live_sweeps_ask_once_per_inbound_and_keep_the_answer():
     jev = Jev(.2)
     with patch.object(wcfi_signals, "_ask", jev):
         await _closed_and_discounted(aid, fid)
-        assert jev.calls == [], jev.calls
+        assert jev.price == [], jev.calls
         mid = await _say(aid, fid, "can I get it lil lowwer")
         await _bot_tick(aid, replans=1)
-        assert jev.calls == [], jev.calls
+        assert jev.price == [], jev.calls
         for _ in range(3):
             await _bot_tick(aid)
-        assert len(jev.calls) == 1, jev.calls
-        st = jev.calls[0]
+        assert len(jev.price) == 1, jev.calls
+        st = jev.price[0]
         assert st["fan_new_messages"] == "can I get it lil lowwer" and st["ppv"].endswith("not bought"), st
         assert st["thread"] and {"from", "text", "when"} <= set(st["thread"][-1]), st["thread"]
         assert all(e["text"] != "can I get it lil lowwer" for e in st["thread"]), st["thread"]
         saved = await _saved(aid, fid)
-        assert saved["turn"] == [str(mid)] and saved["version"] == wcfi_signals.question_version(), saved
+        assert saved["turn"] == [str(mid)] and saved["versions"]["price_reaction"] == "3620c9a9e886", saved
         mid2 = await _say(aid, fid, "pls")
         await _bot_tick(aid)
         await _bot_tick(aid)
-    assert len(jev.calls) == 2 and (await _saved(aid, fid))["turn"] == [str(mid), str(mid2)], jev.calls
+    assert len(jev.price) == 2 and (await _saved(aid, fid))["turn"] == [str(mid), str(mid2)], jev.calls
 
 
 def case_rated_lane_and_price_due_respect_the_rate_ttl():
@@ -833,7 +845,7 @@ async def case_price_lane_closes_after_the_rate_ttl():
     for done, want in (((NOW - HOUR).isoformat(), True), ((NOW - STALE).isoformat(), False)):
         f, c, jev = _discounted(done_at=done), _cand("can I get it lil lowwer"), Jev(.9)
         await _one(f, c, jev)
-        assert (len(jev.calls) == 1) is want, done
+        assert (len(jev.price) == 1) is want, done
         assert wcfi_bot.discount_ask_due(f, c, S, now=NOW) is want, done
         assert wcfi_bot.rated_lane(f, c, S, allowed=False, keys=True, now=NOW) is want, done
 
@@ -910,7 +922,8 @@ async def _noop(*a, **kw) -> dict:
 def case_docs_name_the_question():
     root = Path(__file__).resolve().parents[2] / "docs/prompts"
     row = next(line for line in (root / "README.md").read_text().splitlines() if "`wcfi_signals.QUESTIONS`" in line)
-    for part in ("WCFI_JEV_SIGNALS", "0.46", wcfi_signals.MODEL, wcfi_signals.question_version(), "wants_lower"):
+    for part in ("WCFI_JEV_SIGNALS", "0.46", wcfi_signals.MODEL, wcfi_signals.question_version("price_reaction"),
+                 "wants_lower"):
         assert part in row, (part, row)
     doc = (root / "new/current-repo.md").read_text()
     q = wcfi_signals.QUESTIONS["price_reaction"]

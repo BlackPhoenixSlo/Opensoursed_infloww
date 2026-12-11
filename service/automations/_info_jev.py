@@ -145,6 +145,35 @@ GIF_ALONE = _q(
     "He asks her something, tells her something she should answer in words, or writes more than a quick "
     "reaction")
 GIF_QS = {"gif_fits": GIF_FITS, "gif_alone": GIF_ALONE}
+UPSET_NOW = _q(
+    "In `fan_new_messages`, is the fan upset, angry, complaining or sad right now?",
+    "He is angry or annoyed with her, complains about her, her page, her prices or what he got, says he "
+    "feels ignored, lied to or ripped off, or says he is sad or down right now",
+    "He is in a fine or happy mood: he greets, jokes, flirts, reacts, asks something or shares news, even "
+    "with swearing, teasing or a small everyday gripe, or an earlier problem in `thread` is settled")
+GIF_GUARDS = {"upset_now": UPSET_NOW, "sexual_now": ROUTER_QUESTIONS["sexual_now"]}
+_GIF_ALL = {**GIF_QS, **GIF_GUARDS}
+ASKS_HER_DAY = _q(
+    "Does `fan_new_messages` ask her how her day is going, or what she is doing or has been up to?",
+    "He asks how her day, morning, evening or weekend is or was, what she is doing right now, or what "
+    "she has been up to (wyd, hbu, how was ur day)",
+    "He asks her nothing about her day: he tells her about his own day, asks something else about her, "
+    "or just reacts, greets or flirts")
+ASKS_ABOUT_HER = _q(
+    "Does `fan_new_messages` ask her about a fact of her own life?",
+    "He asks about her life: her age, name, where she lives or is from, who she lives with, her job or "
+    "studies, what she does for fun, her family, partner, kids, pets or tattoos",
+    "He asks nothing about her life: he asks only how her day is or what she is doing now, asks about "
+    "her content or prices, talks about himself, or just reacts, greets or flirts")
+STATES_SELF_FACT = _q(
+    "Read `her_last_line` and her lines just before it at the end of `thread`: does she state a lasting "
+    "fact about her own life?",
+    "She states a fact about her own life: her age, name, where she lives, grew up or is from, her job "
+    "or studies, family, partner or ex, kids, pets, tattoos, birthday or languages",
+    "She states no such fact: she only flirts, reacts, asks him something, talks about him, or says "
+    "what she is doing right now")
+SELF_TALK = {"asks_her_day": ASKS_HER_DAY, "asks_about_her": ASKS_ABOUT_HER,
+             "states_self_fact": STATES_SELF_FACT}
 
 
 OFFER_PICK: dict[str, Any] = {
@@ -181,14 +210,27 @@ class Info(NamedTuple):
     kind: str | None = None
     gif_fits: float | None = None
     gif_alone: float | None = None
+    upset_now: float | None = None
+    sexual_now: float | None = None
+    asks_her_day: float | None = None
+    asks_about_her: float | None = None
+    states_self_fact: float | None = None
 
 
-def _gif_probs(res: Any) -> tuple[float | None, float | None]:
+def _gif_probs(res: Any) -> tuple[float | None, ...]:
     try:
-        p = tuple(float(res.nouls[q].noul) for q in GIF_QS)
+        p = tuple(float(res.nouls[q].noul) for q in _GIF_ALL)
     except Exception:
-        return None, None
-    return p if all(math.isfinite(x) and 0.0 <= x <= 1.0 for x in p) else (None, None)
+        return (None,) * len(_GIF_ALL)
+    return p if all(math.isfinite(x) and 0.0 <= x <= 1.0 for x in p) else (None,) * len(_GIF_ALL)
+
+
+def _noul(res: Any, qid: str) -> float | None:
+    try:
+        p = float(res.nouls[qid].noul)
+    except Exception:
+        return None
+    return p if math.isfinite(p) and 0.0 <= p <= 1.0 else None
 
 
 def missing(config: dict, fan_info: dict) -> list[str]:
@@ -213,7 +255,8 @@ def _client(key: str) -> Any:
 
 
 def _questions(offered: list[str], lead: bool = False, wide: bool = False,
-               kind: bool = False, recent: bool = False, gif: bool = False) -> dict[str, Any]:
+               kind: bool = False, recent: bool = False, gif: bool = False,
+               talk: tuple[str, ...] = ()) -> dict[str, Any]:
     from typesafe_sdk import Choice, Noul
     stated = {**STATED, **STATED_WIDE} if wide else STATED
     q: dict[str, Any] = {qid: Noul(instructions=v["instructions"], criteria=v["criteria"])
@@ -229,15 +272,18 @@ def _questions(offered: list[str], lead: bool = False, wide: bool = False,
         q["stated_recent_events"] = Noul(instructions=STATED_RECENT["instructions"],
                                          criteria=STATED_RECENT["criteria"])
     if gif:
-        q.update({qid: Noul(instructions=v["instructions"], criteria=v["criteria"]) for qid, v in GIF_QS.items()})
+        q.update({qid: Noul(instructions=v["instructions"], criteria=v["criteria"]) for qid, v in _GIF_ALL.items()})
+    q.update({qid: Noul(instructions=SELF_TALK[qid]["instructions"], criteria=SELF_TALK[qid]["criteria"])
+              for qid in talk})
     return q
 
 
 async def ask(st: dict[str, Any], account_id: str, offered: list[str], *, timeout_s: float,
               lead: bool = False, wide: bool = False, kind: bool = False, recent: bool = False,
-              gif: bool = False) -> Info:
+              gif: bool = False, talk: tuple[str, ...] = ()) -> Info:
     try:
-        res, _ = await _jev.ask_one(_client, account_id, st, _questions(offered, lead, wide, kind, recent, gif),
+        res, _ = await _jev.ask_one(_client, account_id, st,
+                                    _questions(offered, lead, wide, kind, recent, gif, talk),
                                     MODEL, min(TIMEOUT_S, timeout_s), GateError)
         stated = {qid.removeprefix("stated_"): float(res.nouls[qid].noul)
                   for qid in (*STATED, *(("stated_recent_events",) if recent else ()))}
@@ -256,7 +302,7 @@ async def ask(st: dict[str, Any], account_id: str, offered: list[str], *, timeou
         raise GateError(f"{type(e).__name__}: {e}"[:300]) from e
     return Info(stated, None if choice == "none" else choice,
                 [f for f in _EXTRACT_FIELDS if stated[f] >= THRESHOLD], reply_kind,
-                *(_gif_probs(res) if gif else (None, None)))
+                *(_gif_probs(res) if gif else ()), **{qid: _noul(res, qid) for qid in talk})
 
 
 def offer_keys(labels: list[str]) -> list[str]:

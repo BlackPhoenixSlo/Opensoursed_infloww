@@ -44,10 +44,11 @@ os.environ.setdefault("SESSION_SECRET", "test-session-secret-not-for-prod")
 os.environ.setdefault("CHATTER_SESSION_SECRET", "test-chatter-secret-not-for-prod")
 os.environ.setdefault("ADMIN_PASSWORD", "test-admin-password")
 os.environ.setdefault("DEEPSEEK_API_KEY", "test-deepseek-key")
-# A resolving Anthropic key changes help_assistant's default model; keep it empty so a developer's service/.env cannot leak in.
-_HERMETIC_KEYS = ("ANTHROPIC_API_KEY", "HELP_ASSISTANT_ANTHROPIC_KEY")
+# A resolving Anthropic key changes help_assistant's default model; keep it empty so a developer's service/.env cannot leak in. An exported TypeSafe key would make paid Jev calls: forced empty.
+_HERMETIC_KEYS = ("ANTHROPIC_API_KEY", "HELP_ASSISTANT_ANTHROPIC_KEY", "TYPESAFE_API_KEY")
 for _k in _HERMETIC_KEYS:
     os.environ.setdefault(_k, "")
+os.environ["TYPESAFE_API_KEY"] = ""
 os.environ.setdefault("VAPID_KEY_FILE", str(Path(tempfile.gettempdir()) / f"vapid_test_{uuid.uuid4().hex}.pem"))
 os.environ.setdefault("FANVUE_TOKEN_KEY_FILE", str(Path(tempfile.gettempdir()) / f"fanvue_key_test_{uuid.uuid4().hex}"))
 os.environ.setdefault("APNS_CONFIG_FILE", str(Path(tempfile.gettempdir()) / f"apns_test_{uuid.uuid4().hex}.json"))

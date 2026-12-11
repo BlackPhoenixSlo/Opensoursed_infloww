@@ -12,7 +12,7 @@ from automations._funnel_routing import resolve_next, step_number_index, strip_h
 
 def _facts(replied=False, bought=False, substantive=False, reply_text=""):
     return SimpleNamespace(replied=replied, bought=bought, substantive=substantive,
-                           reply_text=reply_text)
+                           reply_text=reply_text, keyword_pick=None)
 
 
 def case_strip_html():

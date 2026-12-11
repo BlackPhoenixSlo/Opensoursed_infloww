@@ -8,11 +8,12 @@ _harness.bootstrap()
 import functools  # noqa: E402
 import json  # noqa: E402
 import logging  # noqa: E402
+import sqlite3  # noqa: E402
 from datetime import datetime, timedelta  # noqa: E402
 from unittest.mock import patch  # noqa: E402
 
 from automations import pic_rating, wcfi_bot, wcfi_decide, wcfi_offers, wcfi_rate, wcfi_settings, wcfi_style  # noqa: E402
-from automations import wcfi_signals  # noqa: E402
+from automations import wcfi_react, wcfi_signals  # noqa: E402
 from automations import _info_jev as ij  # noqa: E402
 from automations import welcome_chatter_for_info as wc  # noqa: E402
 from automations.fan_state import fan_state, put_fan_state  # noqa: E402
@@ -1631,6 +1632,75 @@ async def case_no_discount_ask_for_a_rated_fan_with_no_discount_yet():
     await _tick(aid)
     assert not set(DISC_SENT) & set(_texts(fake)[n:]) and len(_ppvs(fake)) == 2, fake.sent[n:]
     assert (await _op(aid, fid)).get("ask") is None
+
+
+async def _mark_paid(aid: str, fid: int, mid: int) -> None:
+    async with get_session() as s:
+        m = await s.get(Message, (aid, fid, mid))
+        m.is_paid, m.purchased_at, m.media_ids = True, None, "[]"
+
+
+@_jev_stubbed
+async def case_ppv_bought_without_a_purchase_time_mid_turn_stops_the_package_ask_and_its_reaction():
+    subs = (("acc_disc_paid_react", 17_400), ("acc_disc_paid_lines", 17_420), ("acc_disc_paid_bump", 17_440))
+    for at, (aid, fid) in enumerate(subs):
+        fake, fakes = await _closed_and_discounted(aid, fid)
+        first = int((await _rated(aid, fid))["discount_msg_id"])
+        rs, op0 = await _rated(aid, fid), await _op(aid, fid)
+        async with get_session() as s:
+            turns = (await s.get(Fan, (aid, fid))).turn_counter
+        n = len(fake.sent)
+        real_write, real_send, real_bump = wcfi_react.write, fake.send_message, wc._bump_attempt
+
+        async def react(*_a, **_k):
+            if at == 0:
+                await _mark_paid(aid, fid, first)
+            return "haha ok"
+
+        def send(chat_id, text, **kw):
+            got = real_send(chat_id, text, **kw)
+            if at == 1 and len(fake.sent) == n + 1:
+                with sqlite3.connect(_harness.DB_PATH) as db:
+                    db.execute("UPDATE messages SET is_paid=1, purchased_at=NULL, media_ids='[]' "
+                               "WHERE account_id=? AND fan_id=? AND message_id=?", (aid, fid, first))
+            return got
+
+        async def bump(*a):
+            await real_bump(*a)
+            if at == 2:
+                await _mark_paid(aid, fid, first)
+        wcfi_react.write, fake.send_message, wc._bump_attempt = react, send, bump
+        try:
+            await _say(aid, fid, "can I get it for 3%")
+            await _tick(aid)
+        finally:
+            wcfi_react.write, wc._bump_attempt = real_write, real_bump
+        assert _texts(fake)[n:] == ([] if at == 0 else ["haha ok"]), fake.sent[n:]
+        op = await _op(aid, fid)
+        assert await _rated(aid, fid) == rs and op.get("sent_at") == op0.get("sent_at") is None, (op0, op)
+        assert op.get("msg_ids") == op0.get("msg_ids") is None and not op.get("done_at"), op
+        assert op.get("ask") == wcfi_bot.DISCOUNT and op.get("asked_rated_at") and len(_ppvs(fake)) == 2, op
+        async with get_session() as s:
+            assert (await s.get(Fan, (aid, fid))).turn_counter == turns + (at == 2)
+        n = len(fake.sent)
+        await _say(aid, fid, "are you a bot? any cheaper")
+        await _tick(aid)
+        assert len(fake.sent) == n and await _rated(aid, fid) == rs, fake.sent[n:]
+
+
+async def case_forced_turn_on_an_earlier_tipper_asking_if_bot_still_gets_the_plain_opener():
+    aid, fid = "acc_bot_ask_tipper", _normal_fan(13_400)
+    await _new_fan(aid, fid)
+    fake = _use_fake()
+    Fakes().install()
+    await _tick(aid, tuning={"bot_opener_pct": 0})
+    assert _texts(fake) == [CHAT], fake.sent
+    async with get_session() as s:
+        s.add(Message(account_id=aid, fan_id=fid, message_id=fid * 10_000 + 4000, direction="in", body="",
+                      is_tip=True, created_at=datetime.utcnow() - timedelta(minutes=5)))
+    await _say(aid, fid, "wait r u real?")
+    await _tick(aid, tuning={"bot_opener_pct": 0}, force_ids=[fid])
+    assert _texts(fake) == [CHAT, *LINES], fake.sent
 
 
 @_jev_stubbed

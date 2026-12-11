@@ -14,7 +14,8 @@ from db.engine import get_session
 from db.models import Fan, Message, WelcomeSent
 from jsonsafe import load_dict
 
-from . import full_ai_owner, pic_rating, wcfi_decide, wcfi_offers, wcfi_personal_ask, wcfi_rate, wcfi_settings
+from . import _text_jev, full_ai_owner, pic_rating, wcfi_decide, wcfi_offers, wcfi_personal_ask, wcfi_rate
+from . import wcfi_settings
 from ._inbound import TURN_NEUTRAL_KINDS
 from .fan_state import fan_state, put_fan_state
 
@@ -159,15 +160,43 @@ def tease_line(amount: str | None, price_cents: int) -> str:
     return wcfi_settings.HAGGLE_TEASE_NO_AMOUNT
 
 
-def forbids_ai(*texts: str | None) -> bool:
-    for text in texts:
-        normalized = re.sub(r"\ba\.i\b", "AI", text or "", flags=re.I)
-        for m in _SENTENCE.finditer(normalized):
-            line = m.group(0)
-            if _DENY.search(line) or (_NO.search(line) and (
-                    _BREAK.search(line) or (_TELL.search(line) and _SELF.search(line)))):
-                return True
+FORBIDS_AI = "forbids_ai"
+FORBIDS_AI_FIELD = "creator_text"
+FORBIDS_AI_BAR = 0.41
+FORBIDS_AI_Q: dict[str, Any] = {"kind": "noul", "instructions": (
+    "`creator_text` is a creator's persona or the rules her chat writer must follow. Does it forbid admitting or "
+    "revealing that she is an AI, a bot or automated?"), "criteria": {
+    "true": "It tells her never to admit, reveal, confirm or hint that she is an AI, a bot, an assistant or "
+            "automated, to deny being one, to always claim to be a real human, or never to break character",
+    "false": "It has no such rule: other rules or facts about her, rules about AI images or AI art, or it mentions "
+             "AI without forbidding her to admit being one"}}
+_AI_BARS = {f"{FORBIDS_AI}.true": FORBIDS_AI_BAR}
+
+
+def _forbids_regex(text: str | None) -> bool:
+    normalized = re.sub(r"\ba\.i\b", "AI", text or "", flags=re.I)
+    for m in _SENTENCE.finditer(normalized):
+        line = m.group(0)
+        if _DENY.search(line) or (_NO.search(line) and (
+                _BREAK.search(line) or (_TELL.search(line) and _SELF.search(line)))):
+            return True
     return False
+
+
+def _forbids_jev(text: str | None) -> bool:
+    p = _text_jev.get(FORBIDS_AI, FORBIDS_AI_Q, _AI_BARS, (text or "").strip())
+    return p is not None and p >= FORBIDS_AI_BAR
+
+
+def forbids_ai(*texts: str | None) -> bool:
+    return any(_forbids_regex(t) for t in texts) or any(_forbids_jev(t) for t in texts)
+
+
+async def fill_forbids_ai(account_id: str, *texts: str | None) -> None:
+    if any(_forbids_regex(t) for t in texts):
+        return
+    for t in texts:
+        await _text_jev.fill(account_id, FORBIDS_AI, FORBIDS_AI_Q, _AI_BARS, FORBIDS_AI_FIELD, (t or "").strip())
 
 
 def arm_for(fan_id: int, pct: int) -> str:
@@ -351,6 +380,8 @@ async def pick(t: _Turn, *, welcome_recorded: bool | None = None) -> tuple[str |
 async def assign(t: _Turn, anchor: str) -> str:
     if t.arm == BOT and (rated_ask(t) or discount_ask(t)):
         if not t.cfg.dry_run:
+            if t.cfg.rate_keys:
+                await wcfi_personal_ask.ready(t.cfg.account_id, t.f, t.cfg.settings)
             ask, lines = rated_ask_lines(t)
             st = state_of(t.f)
             await wcfi_rate.save(t, {

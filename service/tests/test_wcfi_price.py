@@ -13,8 +13,8 @@ from pathlib import Path  # noqa: E402
 from types import SimpleNamespace as ns  # noqa: E402
 from unittest.mock import patch  # noqa: E402
 
-from automations import _jev, pic_rating, wcfi_bot, wcfi_offers, wcfi_price, wcfi_rate, wcfi_settings  # noqa: E402
-from automations import wcfi_decide, wcfi_signals  # noqa: E402
+from automations import _jev, _text_jev, pic_rating, wcfi_bot, wcfi_offers, wcfi_price, wcfi_rate, wcfi_settings  # noqa: E402
+from automations import wcfi_decide, wcfi_personal_ask, wcfi_signals  # noqa: E402
 from automations import welcome_chatter_for_info as wc  # noqa: E402
 from automations._router_jev import GateError  # noqa: E402
 from db.models import Blacklist, Fan, Message  # noqa: E402
@@ -45,7 +45,11 @@ class Jev:
             raise GateError(self.error)
         probs = dict.fromkeys(wcfi_signals.QUESTIONS[PRICE]["criteria"], 0.0)
         probs.update({self.rest: round(1 - self.p, 4), "wants_lower": self.p})
-        return {PRICE: probs}
+        return {PRICE: probs, wcfi_signals.UNDER18: {"true": 0.0, "false": 1.0}}
+
+    @property
+    def price(self) -> list[dict]:
+        return [x for x in self.calls if "ppv" in x]
 
 
 def _fan(rate: dict, close=CLOSE, fid: int = 1) -> Fan:
@@ -210,7 +214,7 @@ async def case_nudge_window_turn_reads_the_price_answer():
     f, c, jev = _asked(ask_trigger="haggle"), _cand("lol no"), Jev(.9)
     sig = await _signal(f, c, jev)
     await _offer(f, c)
-    assert jev.calls == [] and sig.fallback == "not_due" and c.nudge_pct == 60, (sig, c.nudge_pct)
+    assert jev.price == [] and sig.fallback == "not_due" and c.nudge_pct == 60, (sig, c.nudge_pct)
 
 
 async def case_used_up_nudges_spend_no_jev_call():
@@ -223,8 +227,8 @@ async def case_used_up_nudges_spend_no_jev_call():
         with patch.object(wcfi_signals, "_ask", jev):
             await wcfi_signals.prepass("x", {1: c}, {1: f}, settings, keys=True, now=NOW)
         sig = wcfi_signals.answer(c)
-        assert (len(jev.calls) == 1 and sig.fallback is None) if due else \
-            (jev.calls == [] and sig == (False, {}, "not_due")), (why, sig, jev.calls)
+        assert (len(jev.price) == 1 and sig.fallback is None) if due else \
+            (jev.price == [] and sig == (False, {}, "not_due")), (why, sig, jev.calls)
         snap = wcfi_rate.snap_for_fan(f, None, now=NOW, content_payer=False, on=True, after=99,
                                       nudge_cap=settings.haggle_max_nudges, ask_cap=settings.rate_nopic_asks)
         assert (wcfi_decide.rate_action(snap) == "nudge") is due, (why, snap)
@@ -306,7 +310,7 @@ async def case_live_sooo_much_after_the_closing_ppv_gets_the_haggle_offer():
     with patch.object(wcfi_signals, "_ask", jev):
         fake, fakes, n, llm = await _offered("acc_price1", 19_101, "omg sooo much")
     assert _texts(fake)[n:] == [wcfi_settings.HAGGLE_NO_AMOUNT, OFFER[1]] and len(fakes.llm) == llm, fake.sent[n:]
-    assert len(jev.calls) == 1 and jev.calls[0]["ppv"].endswith("price $15, not bought"), jev.calls
+    assert len(jev.price) == 1 and jev.price[0]["ppv"].endswith("price $15, not bought"), jev.calls
 
 
 async def case_blacklisted_fan_spends_no_jev_call():
@@ -362,8 +366,15 @@ def _ask_one_counter(seen: list):
         if "reply_kind" not in questions:
             seen.append(sorted(questions))
         probs = {"wants_lower": .9, "refuses_or_accepts": 0.0, "asks_price": 0.0, "other_cost": 0.0, "other": .1}
-        return ns(choices={PRICE: ns(probabilities=probs)}), 5
+        return ns(choices={PRICE: ns(probabilities=probs),
+                           wcfi_signals.UNDER18: ns(probabilities={"true": .01, "false": .99})}), 5
     return ask_one
+
+
+def _price_calls(seen: list) -> list:
+    lazy = ([wcfi_bot.FORBIDS_AI], [wcfi_personal_ask.SCENE])
+    assert all(q == [wcfi_signals.UNDER18] for q in seen if PRICE not in q and q not in lazy), seen
+    return [q for q in seen if PRICE in q]
 
 
 async def case_wired_sweep_counts_jev_calls_under_both_switch_values():
@@ -372,13 +383,94 @@ async def case_wired_sweep_counts_jev_calls_under_both_switch_values():
         fake, _, n, _ = await _offered("acc_price5", 19_105, "omg sooo much")
         await _haggle_tick("acc_price5")
         assert _texts(fake)[n:] == [wcfi_settings.HAGGLE_NO_AMOUNT, OFFER[1]], fake.sent[n:]
-        assert seen == [[PRICE]], seen
+        assert _price_calls(seen) == [[PRICE, wcfi_signals.UNDER18]], seen
+        before = len(seen)
         with patch.dict(os.environ, {"WCFI_JEV_SIGNALS": "0"}):
             fake, _, n, _ = await _offered("acc_price6", 19_106, "omg sooo much")
             assert OFFER[1] not in _texts(fake)[n:], fake.sent[n:]
             fake, _, n, _ = await _offered("acc_price7", 19_107, "any cheaper?")
             assert _texts(fake)[n:] == [wcfi_settings.HAGGLE_NO_AMOUNT, OFFER[1]], fake.sent[n:]
-    assert seen == [[PRICE]], seen
+    assert len(seen) == before, seen
+
+
+async def case_wired_sweep_asks_the_scene_where_the_offer_is_sent():
+    aid, fid, job = "acc_price_scene", 19_120, "i write code for a living"
+    seen: list = []
+    base = _ask_one_counter(seen)
+    scene = {k: 0.0 for k in wcfi_personal_ask.SCENE_Q["criteria"]} | {"coder": 1.0}
+
+    async def ask_one(client_of, account_id, st, questions, model, timeout_s, error, headers=None):
+        if wcfi_personal_ask.SCENE in questions:
+            seen.append(dict(st))
+            return ns(choices={wcfi_personal_ask.SCENE: ns(probabilities=scene)}), 5
+        if wcfi_bot.FORBIDS_AI in questions:
+            return ns(nouls={wcfi_bot.FORBIDS_AI: ns(noul=0.0)}), 5
+        return await base(client_of, account_id, st, questions, model, timeout_s, error, headers)
+    with patch.object(_jev, "ask_one", ask_one):
+        fake, _ = await _entered(aid, fid)
+        async with get_session() as s:
+            (await s.get(Fan, (aid, fid))).occupation = job
+        n = len(fake.sent)
+        await _rate_say(aid, fid, "omg sooo much")
+        await _haggle_tick(aid)
+    want = wcfi_personal_ask.PIC_OFFER.replace("{scene}", "in front of ur mac with a claude session open")
+    assert _texts(fake)[n:] == [wcfi_settings.HAGGLE_NO_AMOUNT, want.replace("{pct}", "60")], (fake.sent[n:], seen)
+    assert seen.count({wcfi_personal_ask.SCENE_FIELD: job}) == 1, seen
+
+
+async def case_two_fans_one_job_in_one_sweep_both_get_the_jev_scene():
+    aid, fids, job = "acc_price_scene2", (19_121, 19_122), "i write code for a living"
+    seen: list = []
+    base = _ask_one_counter(seen)
+    scene = {k: 0.0 for k in wcfi_personal_ask.SCENE_Q["criteria"]} | {"coder": 1.0}
+
+    async def ask_one(client_of, account_id, st, questions, model, timeout_s, error, headers=None):
+        if wcfi_personal_ask.SCENE in questions:
+            seen.append(dict(st))
+            return ns(choices={wcfi_personal_ask.SCENE: ns(probabilities=scene)}), 5
+        if wcfi_bot.FORBIDS_AI in questions:
+            return ns(nouls={wcfi_bot.FORBIDS_AI: ns(noul=0.0)}), 5
+        return await base(client_of, account_id, st, questions, model, timeout_s, error, headers)
+    _text_jev._cache.clear()
+    with patch.object(_jev, "ask_one", ask_one):
+        for fid in fids:
+            fake, _ = await _entered(aid, fid)
+        async with get_session() as s:
+            for fid in fids:
+                (await s.get(Fan, (aid, fid))).occupation = job
+        n = len(fake.sent)
+        for fid in fids:
+            await _rate_say(aid, fid, "omg sooo much")
+        await _haggle_tick(aid)
+    want = wcfi_personal_ask.PIC_OFFER.replace("{scene}", "in front of ur mac with a claude session open")
+    for fid in fids:
+        got = [t for chat, t, _ in fake.sent[n:] if chat == fid]
+        assert got == [wcfi_settings.HAGGLE_NO_AMOUNT, want.replace("{pct}", "60")], (fid, fake.sent[n:], seen)
+    assert seen.count({wcfi_personal_ask.SCENE_FIELD: job}) == 1, seen
+
+
+async def case_wired_sweep_asks_the_scene_where_the_plain_rate_ask_is_sent():
+    aid, fid, job = "acc_price_scene3", 19_123, "i write code for a living"
+    seen: list = []
+    scene = {k: 0.0 for k in wcfi_personal_ask.SCENE_Q["criteria"]} | {"coder": 1.0}
+
+    async def ask_one(client_of, account_id, st, questions, model, timeout_s, error, headers=None):
+        if wcfi_personal_ask.SCENE not in questions:
+            raise error("no TypeSafe key (test)")
+        seen.append(dict(st))
+        return ns(choices={wcfi_personal_ask.SCENE: ns(probabilities=scene)}), 5
+    _text_jev._cache.clear()
+    with patch.object(_jev, "ask_one", ask_one):
+        fake, _ = await _entered(aid, fid)
+        async with get_session() as s:
+            (await s.get(Fan, (aid, fid))).occupation = job
+        n = len(fake.sent)
+        for words in ("thanks babe", "what are u doing"):
+            await _rate_say(aid, fid, words)
+            await _haggle_tick(aid)
+    want = wcfi_personal_ask.RATE_ASK.replace("{scene}", "in front of ur mac with a claude session open")
+    assert _texts(fake)[n:][-1] == want and want not in _texts(fake)[n:-1], (fake.sent[n:], seen)
+    assert seen == [{wcfi_personal_ask.SCENE_FIELD: job}], seen
 
 
 def case_docs_name_the_signal_path():

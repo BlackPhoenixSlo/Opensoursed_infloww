@@ -24,7 +24,6 @@ export interface OrderLines {
   lines: OrderMsg[];
   count: number;
   opened_at?: string | null;
-  truncated?: boolean;
   reason?: string;
 }
 

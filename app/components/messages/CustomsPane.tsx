@@ -132,12 +132,6 @@ export default function CustomsPane({
                 </div>
               ))}
             </div>
-            {span.truncated && (
-              <p className="mt-1 text-[11px] opacity-50">
-                Long thread &mdash; showing only the lines that
-                mention the order.
-              </p>
-            )}
           </div>
         )}
         <div className="mb-3">

@@ -529,7 +529,7 @@ async def case_the_order_is_found_two_months_behind_the_tip():
     res = await customs_api.customs_order(account_id=aid, fan_id=fid)
     texts = " | ".join(l["text"] for l in res["lines"])
     assert "force all fags to transition" in texts, texts
-    assert res["count"] <= 12, res["count"]
+    assert res["count"] == 42, res["count"]
 
 
 async def case_a_finished_older_order_is_not_mixed_into_the_live_one():

@@ -102,3 +102,9 @@ Map every OnlyFans call made on chat open; remove, cache or parallelize the ones
 ```text
 Full suite wall time on founder: target 50% faster without dropping tests that catch real bugs.
 ```
+
+### 11. Automation load
+
+```text
+Measure what the automations cost per hour on a seeded local stack (10+ Creators, busy fans, OnlyFans mock, LLM stubbed; never prod, real OnlyFans or paid APIs). Per automation and per timer: CPU seconds, event-loop lag, DB queries and write time, OnlyFans calls, LLM calls and tokens, and wake-ups that end doing nothing. Build a scoreboard sorted by cost. Target: half the CPU and half the OnlyFans calls the automations use per hour, and chat open and send no slower while they run. Cut no-op wake-ups, polling that could react to events, repeated reads of the same data, OnlyFans calls two automations both make, and LLM calls whose output gets thrown away. Must not change what gets sent: same messages to the same fans in the same time windows (diff the send log before/after on the same seed). No double-sends. Background OnlyFans reads stay peek reads (never mark a chat read). Never throttle fan writes. Heavy runs off the laptop. One small PR per fix, tagged "NAL", each with measured before/after and related tests green. Don't stop until you hit the target or prove the rest is needed.
+```

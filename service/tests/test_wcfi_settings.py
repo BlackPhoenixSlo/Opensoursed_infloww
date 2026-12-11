@@ -252,12 +252,15 @@ def case_turn_gif_mode_table():
     assert mode(ij.Info({}, None, [], "sensitive", 0.9, 0.9)) == "skip"
     kept = sum(mode(yes, tuning={"gif_pct": 40}, fan=i) == "force" for i in range(1000))
     assert 330 < kept < 470, kept
-    res = SimpleNamespace(nouls={"gif_fits": SimpleNamespace(noul=0.7), "gif_alone": SimpleNamespace(noul=0.2)})
-    assert ij._gif_probs(res) == (0.7, 0.2)
-    for bad in ({}, {"gif_fits": SimpleNamespace(noul=0.7)},
-                {"gif_fits": SimpleNamespace(noul="x"), "gif_alone": SimpleNamespace(noul=0.2)},
-                {"gif_fits": SimpleNamespace(noul=float("nan")), "gif_alone": SimpleNamespace(noul=0.2)}):
-        assert ij._gif_probs(SimpleNamespace(nouls=bad)) == (None, None), bad
+    good = {"gif_fits": 0.7, "gif_alone": 0.2, "upset_now": 0.1, "sexual_now": 0.3}
+    ns = lambda d: SimpleNamespace(nouls={q: SimpleNamespace(noul=v) for q, v in d.items()})  # noqa: E731
+    assert ij._gif_probs(ns(good)) == (0.7, 0.2, 0.1, 0.3)
+    for bad in ({}, {"gif_fits": 0.7}, {**good, "gif_fits": "x"}, {**good, "gif_alone": float("nan")},
+                {k: v for k, v in good.items() if k != "upset_now"}, {**good, "sexual_now": 1.5}):
+        assert ij._gif_probs(ns(bad)) == (None, None, None, None), bad
+    from automations._router_jev import QUESTIONS as RQ
+    assert ij.GIF_GUARDS["sexual_now"] == RQ["sexual_now"]
+    assert set(ij.GIF_GUARDS) == {"upset_now", "sexual_now"} and set(ij.GIF_QS) == {"gif_fits", "gif_alone"}
 
 
 def case_gif_ladder_settings():
@@ -322,7 +325,7 @@ def case_gif_count():
 
 
 def _gif_turn(*, fan_in="haha ok", kind="standard", rate=None, turns=3, sent=0, fid=1, tuning=None,
-              enabled=True, fits=0.95):
+              enabled=True, fits=0.95, upset=None, sext=None):
     from automations import _info_jev as ij
     from automations.fan_state import put_fan_state
     f = _fan(custom_fields=None, gather_close_at=None, turn_counter=turns)
@@ -330,7 +333,7 @@ def _gif_turn(*, fan_in="haha ok", kind="standard", rate=None, turns=3, sent=0, 
         put_fan_state(f, wc.GIF_KEY, {"sent_at": "2026-12-09T00:00:00", "n": sent})
     cfg = SimpleNamespace(account_id="gifcad", sticker_cfg=SimpleNamespace(enabled=enabled, gap_min=0.0),
                           settings=Settings.from_steps({"tuning": tuning or {}}))
-    return SimpleNamespace(cfg=cfg, info=ij.Info({}, None, [], kind, fits, None), f=f,
+    return SimpleNamespace(cfg=cfg, info=ij.Info({}, None, [], kind, fits, None, upset, sext), f=f,
                            c=SimpleNamespace(fan_id=fid, last_in_id="9", last_body=fan_in, rate=rate,
                                              messages=[("out", "hey"), ("in", "so"), ("in", fan_in)]))
 
@@ -340,8 +343,9 @@ def case_gif_eligibility_table():
     rows = [
         ({}, None, "force"),
         ({"turns": 0}, None, "force"),
-        ({"fan_in": "this is a scam, i want a refund"}, None, "skip"),
-        ({"fan_in": "ur making me so horny rn"}, None, "skip"),
+        ({"fan_in": "this is a scam, i want a refund", "upset": 0.9}, None, "skip"),
+        ({"fan_in": "ur making me so horny rn", "sext": 0.9}, None, "skip"),
+        ({"upset": 0.2, "sext": 0.2}, None, "force"),
         ({"kind": "sensitive"}, None, "skip"),
         ({"rate": "chat"}, None, "skip"),
         ({}, object(), "skip"),
@@ -352,7 +356,7 @@ def case_gif_eligibility_table():
         ({"sent": 1, "tuning": {"gif_only_pct": 0}}, None, "force"),
         ({"sent": 1, "fits": 0.79}, None, "held"),
         ({"sent": 1, "tuning": {"gif_only_pct": 100}}, None, "force_solo"),
-        ({"sent": 1, "tuning": {"gif_only_pct": 100}, "fan_in": "wtf"}, None, "skip"),
+        ({"sent": 1, "tuning": {"gif_only_pct": 100}, "fan_in": "wtf", "upset": 0.8}, None, "skip"),
         ({"sent": 1, "tuning": {"gif_only_pct": 100}, "fan_in": "what do u do for fun?"}, None, "force"),
         ({"sent": 3}, None, "skip"),
         ({"sent": 3, "tuning": {"gif_ladder": [0.5] * 4}}, None, "force"),
@@ -370,13 +374,21 @@ def case_gif_eligibility_table():
         put_fan_state(t.f, wcfi_bot.STATE_KEY, {"arm": wcfi_bot.BOT, "sent_at": "2026-12-09T00:00:00",
                                                 "rated_at": rated_at})
         assert wc._turn_gif_mode(t, None)[0] == want, rated_at
-    for words, why in (("ok fine", None), ("work sucks today", None), ("ignore the noise lol", None),
-                       ("u ignored me all day", "upset"), ("send nudes", "sext"), ("fuck me", "sext")):
-        t = _gif_turn(fan_in=words)
-        assert wc.gif_blocked(t, None, False) == why, (words, wc.gif_blocked(t, None, False))
-    t = _gif_turn(fan_in="fuck me")
-    t.c.handoff_index = 1
-    assert wc.gif_blocked(t, None, False) is None
+    upset_or_sext = ("u ignored me all day", "this is a scam, i want a refund", "wtf", "send nudes", "fuck me",
+                     "ur making me so horny rn")
+    for words in ("ok fine", "work sucks today", "ignore the noise lol", *upset_or_sext):
+        assert wc.gif_blocked(_gif_turn(fan_in=words, upset=0.1, sext=0.1), None, False) is None, words
+    ub, sb = wc.GIF_UPSET_BAR, wc.GIF_SEXT_BAR
+    for upset, sext, why in ((ub, 0.0, "upset"), (ub - 0.01, 0.0, None), (0.0, sb, "sext"), (0.0, sb - 0.01, None),
+                             (0.9, 0.9, "upset"), (None, None, None)):
+        assert wc.gif_blocked(_gif_turn(fan_in="ok", upset=upset, sext=sext), None, False) == why, (upset, sext)
+    low = {"tuning": {"gif_ladder": [0.4]}, "fits": 0.95}
+    assert wc._turn_gif_mode(_gif_turn(**low, upset=0.9, sext=0.1), None) == ("skip", "upset")
+    assert wc._turn_gif_mode(_gif_turn(**low, upset=0.1, sext=0.9), None) == ("skip", "sext")
+    assert wc._turn_gif_mode(_gif_turn(**low, upset=0.1, sext=0.1), None)[0] == "force"
+    for words in upset_or_sext:
+        assert wc._turn_gif_mode(_gif_turn(fan_in=words, fits=None), None) == ("skip", "no Jev"), words
+    assert wc._turn_gif_mode(_gif_turn(fan_in="haha ok", fits=0.9, upset=0.1, sext=0.1), None)[0] == "force"
 
 
 async def case_forced_tag_fallback_and_replace():

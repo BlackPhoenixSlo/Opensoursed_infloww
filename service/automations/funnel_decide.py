@@ -44,6 +44,7 @@ class Facts:
     bought: bool = False
     substantive: bool = False
     reply_text: str | None = None
+    keyword_pick: str | None = None
 
 
 

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import re
 from datetime import datetime
 from typing import Any, Callable, Iterable, NamedTuple
 
@@ -16,18 +15,8 @@ class _Msg(NamedTuple):
 # Anchor words stay the narrowest set: a loose one (`video` is in every PPV caption) drags the span across unrelated history.
 _ORDER_ANCHOR_WORDS = ("custom", "voice note", "voicenote", "commission")
 
-_ORDER_SPEC_WORDS = (
-    "custom", "video", "vid", "clip", "record", "film", "commission",
-    "minute", "minutes", "min", "mins", "long", "length",
-    "wear", "wearing", "hat", "shirt", "shirtless", "naked", "outfit",
-    "say", "name", "talk", "content", "details", "describe", "described",
-)
-
 # 45 days: longer than quiet stretches inside one live order (a 24-day silence mid-layaway), far shorter than 16 months between two orders.
 _ORDER_GAP_DAYS = 45
-
-# Tuned on live rows: a 6-day order is 32 lines whole; a 60-day layaway is 238 whole, 33 filtered.
-_ORDER_MAX_FULL = 40
 
 _BLAST_KEY_LEN = 120
 
@@ -76,7 +65,7 @@ def order_span(msgs: list[_Msg], blast: dict[str, int]) -> dict[str, Any]:
                and any(w in m.text.lower() for w in _ORDER_ANCHOR_WORDS)]
     if not anchors:
         return {"lines": [], "count": 0, "opened_at": None,
-                "truncated": False, "reason": "no order talk found in this thread"}
+                "reason": "no order talk found in this thread"}
     start = anchors[-1]
     for j in range(len(anchors) - 1, 0, -1):
         prev_at, cur_at = msgs[anchors[j - 1]].at, msgs[anchors[j]].at
@@ -88,16 +77,8 @@ def order_span(msgs: list[_Msg], blast: dict[str, int]) -> dict[str, Any]:
     span = [m for m in msgs[start:]
             if m.is_tip or (len(m.text) >= 12 and _own_words(m.text, m.direction))]
 
-    # Word-boundary matching: spec words are short ("min", "say") and a substring test hits "reminded"/"says".
-    truncated = False
-    if len(span) > _ORDER_MAX_FULL:
-        truncated = True
-        pat = re.compile(r"\b(" + "|".join(_ORDER_SPEC_WORDS) + r")\b")
-        span = [m for m in span if m.is_tip or pat.search(m.text.lower())]
-
     return {
         "opened_at": msgs[start].at.isoformat() if msgs[start].at else None,
-        "truncated": truncated,
         "count": len(span),
         "lines": [{"message_id": m.message_id, "from_fan": m.direction == "in",
                    "is_tip": m.is_tip, "text": m.text,

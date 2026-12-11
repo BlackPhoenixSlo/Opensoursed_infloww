@@ -82,7 +82,7 @@ instead of always advancing +1::
      "next": {"bought": 5, "ignored": 2, "keyword": {"more": 3}, "default": 3}}
 
 `_funnel_routing.resolve_next(step, facts, ...)` picks the target with precedence
-keyword > bought > ignored(didn't reply) > default > (+1 fallback); targets are
+keyword (word match, else `_keyword_jev`'s pick) > bought > ignored > default > +1; targets are
 step NUMBERS mapped to indices. ABSENT `next` behaves EXACTLY like +1, so every existing funnel is
 unaffected. A `next` can point backward, so `funnel_state.hops` counts re-routes
 and the walker halts a fan past _MAX_HOPS (done + 'loop_guard') — a mis-authored
@@ -146,6 +146,8 @@ from ._wordfilter import (  # compliance word filter
     banned_hit_summary, filter_banned, load_banned_words,
 )
 from ._funnel_routing import step_number_index, strip_html
+from . import _funnel_routing as _fr
+from . import _jev, _text_jev
 from ._human_outbound import CopyRules
 from ._turn_thread import turn_thread
 from . import _language
@@ -601,6 +603,8 @@ async def _replay_landed(account_id: str, cs: FunnelState, now: datetime, *,
         ctx = json.loads(cs.sending_ctx or "null")
     except ValueError:
         return False
+    if isinstance(ctx, dict):
+        ctx.setdefault("keyword_pick", None)
     if not isinstance(ctx, dict) or set(ctx) != set(vars(fd.Facts())):
         return False
     if not confirmed and not await smst.landed(
@@ -1065,6 +1069,17 @@ async def _facts(t: _Tick, entry: fd.Entry, fan_id: int, a: _Anchor) -> fd.Facts
                     reply_text=reply_text)
 
 
+async def _keyword_jev(t: _Tick, step: dict, facts: fd.Facts) -> fd.Facts:
+    from tenant_keys import typesafe_key_for
+    words = None if t.k.dry_run else _fr.keyword_ask(step, facts)
+    if not words or not _jev.wcfi_on() or not await typesafe_key_for(t.account_id):
+        return facts
+    q, text = _fr.keyword_question(words), _jev.text(facts.reply_text)
+    await _text_jev.fill(t.account_id, _fr.FUNNEL_KEYWORD, q, _fr.KEYWORD_BARS, _fr.FUNNEL_KEYWORD_FIELD, text)
+    pick = _fr.keyword_pick(words, _text_jev.get(_fr.FUNNEL_KEYWORD, q, _fr.KEYWORD_BARS, text))
+    return replace(facts, keyword_pick=pick) if pick else facts
+
+
 async def _compose(t: _Tick, fan_id: int, step: dict, c: int) -> list[str] | None:
     """The step's texts, or None: an LLM cap sets tally.cap_hit (the walk stops); a key
     error stops generated steps this run; a failure / empty text is an error; a lost
@@ -1155,7 +1170,8 @@ async def _send_once(t: _Tick, f: _Funnel, cs: FunnelState, entry: fd.Entry,
             # `default`, else +1); a routeless PPV hands off.
             if stopped == _turn_watch.REPLAN:
                 fresh = await _facts(t, entry, fan_id, f.a)
-                facts = replace(fresh if fresh.replied else facts, bought=fresh.bought)
+                facts = replace(await _keyword_jev(t, step, fresh) if fresh.replied else facts,
+                                bought=fresh.bought)
             entry, effects = fd.decide(entry, fd.Sent(t.now, facts), f.script)
             await _perform(t, cs, entry, effects)
             t.tally.advanced += 1
@@ -1186,6 +1202,9 @@ async def _leased_step(t: _Tick, f: _Funnel, cs: FunnelState, entry: fd.Entry) -
     in_key = await _turn_watch.newest_in(t.account_id, fan_id)
     began = datetime.utcnow()
     facts = await _facts(t, entry, fan_id, f.a)
+    nxt = step.get("next")
+    if not facts.bought or (isinstance(nxt, dict) and nxt.get("bought") is not None):
+        facts = await _keyword_jev(t, step, facts)
     # Offer taken (halt, or a `next.bought` branch), no reply yet (wait, or a spent
     # window's `next.ignored` branch), else send.
     entry, effects = fd.decide(entry, fd.Checked(t.now, facts), f.script)

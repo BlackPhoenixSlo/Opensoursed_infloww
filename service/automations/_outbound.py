@@ -21,6 +21,7 @@ class ConsistencyCtx:
     persona: str
     model: str
     last_inbound: str = ""
+    asked_about_her: bool | None = None
 
 
 async def finalize_draft(
@@ -39,7 +40,8 @@ async def finalize_draft(
     if consistency is not None:
         fixed = await verify_self_consistency(
             account_id, fan_id, consistency.fan, text, consistency.persona,
-            consistency.model, purpose, last_inbound=consistency.last_inbound)
+            consistency.model, purpose, last_inbound=consistency.last_inbound,
+            asked_about_her=consistency.asked_about_her)
         if fixed != text:
             fixed, refix = _guard(fixed, account_id=account_id, fan_id=fan_id,
                                   purpose=f"{purpose}/consistency-fix",

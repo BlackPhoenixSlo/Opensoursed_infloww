@@ -1,6 +1,6 @@
 # Regex → Jev: every meaning check is decided by Jev
 
-Owner 2026-12-11: "looking at data we need jev, regex never good" and "all regex used has to have jev".
+Owner 2026-12-11: "looking at data we need jev, regex never good" and "all regex used has to have jev". Later the same day, after seeing the ticket table with the bot-question / content-ask ticket parked on regex: "Ok you can keep regex 17/16 fir age gap just that and jev for the rest".
 
 Status: plan, reviewed by Fable, Gemini and Codex (record at the end). Nothing here is built yet except the price-ask question in PR #2078, which still runs regex first.
 
@@ -21,14 +21,17 @@ The Jev result is not yet enough to send money lines on: 16 negatives, a .03 mar
 
 A regex that reads what a person **means** in order to make a decision gets a Jev question, and Jev's answer is the decision.
 
-Regex is still allowed for four things:
+Regex is still allowed for three things (owner's second message above; the first version of this plan also kept an outage fallback and regex floors, both now gone):
 
-1. **Outage fallback.** Jev errors, times out or has no key → the old regex answers for that turn, which is what production does today (0 false hits measured). Logged. A failure is never cached.
-2. **Literal extraction after Jev said yes.** Pulling the `$20` out of "can u do $20" (`full_ai_sell.quoted_cents`, `asked_count`). `discount_amount` today reads the amount out of the `_ASK_DISCOUNT` match; it changes to a plain amount pattern over the turn Jev confirmed.
-3. **Safety union.** Under-18 flags when the regex **or** Jev says so, at every place the regex runs today (his new words and the history scan). Jev can add a flag, never remove one.
-4. **Format and literal patterns.** Emoji, whitespace, JSON, ids, score styling, and literal leaks in our own drafts (phone numbers, emails, handles). No meaning is read, so no Jev.
+1. **Under-18 age patterns.** `pic_rating._UNDER_18` / `said_minor` (the 16/17 patterns) stay, as a union with Jev `says_under_18`, at every place the regex runs today (his new words and the history scan). Jev can add a flag, never remove one. This is the only regex that reads meaning.
+2. **Literal extraction after Jev said yes.** Pulling the `$20` out of "can u do $20" (`full_ai_sell.quoted_cents`, `asked_count`), and the amount in a discount ask.
+3. **Format and literal patterns.** Emoji, whitespace, JSON, ids, score styling, literal leaks in our own drafts (phone numbers, emails, handles), and an exact match on a keyword the agency typed (a literal, not a meaning).
 
-Never allowed: a regex hit that skips the Jev call, or a regex veto that blocks it.
+Never allowed: any other regex that reads meaning, as trigger, veto, floor or fallback.
+
+Our reading of "just that", not the owner's words (he can overrule): the regex floors the first version kept as unions go too (scene `DENY`, the regex half of `forbids_ai`, the bot-question and content-ask regexes), and there is no regex fallback when Jev is down. **Jev down, timed out or no key → no intent trigger fires that turn:** the fan gets the normal chat reply, no money line; the under-18 regex still runs. Logged; a failure is never cached.
+
+A question whose single bar cannot keep the negatives out gets a second confirming or veto question in the same call, or a reworded question re-probed on the Welcome chat's own state. Never a regex.
 
 ## Where the call sits
 
@@ -124,7 +127,7 @@ Each one starts as a diff log only (Jev asked, regex still decides). It is promo
 
 ## Switches
 
-All on by default. One env kill switch, `WCFI_JEV_SIGNALS=0`, returns the Welcome chat to regex. No per-question flags.
+All on by default. One env kill switch, `WCFI_JEV_SIGNALS=0`: no Jev signals, so no intent trigger fires (it no longer returns the Welcome chat to regex). No per-question flags.
 
 ## Tickets
 
@@ -139,6 +142,12 @@ All on by default. One env kill switch, `WCFI_JEV_SIGNALS=0`, returns the Welcom
 9. Phase 2. Phase 4 diff logs once the bill is known.
 
 Tickets 4 to 8 each need their own probe table before merge.
+
+Round 2 (after the owner's second message):
+
+10. Bot question and content ask decided by Jev (was parked on regex): confirming/veto question or reworded wording, probed; the regexes go.
+11. Remove the remaining meaning regexes kept as floors or unions (scene `DENY`, `forbids_ai` regex half, any other the inventory finds), each with its probe numbers.
+12. Remove the regex outage fallback: Jev down → no intent trigger; under-18 regex unchanged.
 
 ## What would change this plan
 
@@ -164,5 +173,7 @@ Not taken:
 - **Codex: no regex fallback when Jev is down, hold the send.** Kept the fallback. It is what production does today, it had 0 false hits, and without it a plain "any cheaper?" goes unanswered during an outage.
 - **Codex: run price routing in shadow before it goes live.** Features ship on (owner rule). The three-run probe and the held-out lines gate it offline; the diff log runs live.
 - **Gemini: make the Jev call inside the turn and re-decide there.** Fable and Codex both put it before the snapshots, which keeps the gates sync and avoids turns that claim a fan and send nothing. Gemini's cost and starvation points are met by the saved "no", the lane TTL and the separate cap.
+
+Overruled by the owner later on 2026-12-11 ("keep regex 17/16 … just that and jev for the rest"): the kept outage fallback (Codex was right to want it gone) and the regex floors taken from the reviews. Only the under-18 patterns stay.
 
 Open after review: whether a batched call answers the same as single questions (ticket 2 measures it), and the cost per call.

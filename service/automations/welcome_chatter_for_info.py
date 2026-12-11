@@ -5,7 +5,6 @@ import contextlib
 import json
 import logging
 import random
-import re
 import time
 from collections import Counter
 from collections.abc import Awaitable, Callable, Collection
@@ -75,7 +74,7 @@ from .fan_state import fan_state, put_fan_state, set_fan_state
 from .wcfi_settings import DEFAULTS, Settings
 from . import wcfi_settings
 from . import pic_rating, wcfi_rate
-from . import wcfi_bot
+from . import wcfi_bot, wcfi_personal_ask
 from . import wcfi_signals
 from . import wcfi_react
 from . import wcfi_unsend
@@ -456,6 +455,7 @@ def _build_messages(persona: str, f: Fan, c: _Candidate,
                     pick: str | None = None,
                     bot_joke: bool = False,
                     turn_instruction: str | None = None,
+                    asks_day: bool | None = None,
                     ) -> tuple[list[dict], list[str]]:
     rng = rng or random
     questions = _questions_still_needed(f, asked, settings)
@@ -599,7 +599,7 @@ def _build_messages(persona: str, f: Fan, c: _Candidate,
     # Per-fan, so it rides the user message: in the system prompt it would fragment the shared cached prefix.
     claims_block = fan_claims_block(f)
     day_user = day.user_block(
-        f, (c.last_body or "") if c.last_dir == "in" else "")
+        f, (c.last_body or "") if c.last_dir == "in" else "", asks_day if c.last_dir == "in" else None)
     user = (
         f"What you know about him:\n{facts_block}{personal_block}\n\n"
         f"{claims_block}"
@@ -670,14 +670,16 @@ def _extract_messages(f: Fan, c: _Candidate,
             {"role": "user", "content": user}]
 
 
-def _extract_worthwhile(f: Fan, c: _Candidate) -> bool:
+def _extract_worthwhile(f: Fan, c: _Candidate, self_fact: bool | None = None) -> bool:
     for col in _EXTRACT_FIELDS:
         if not nonempty(getattr(f, col, None)):
             return True
     if not nonempty(getattr(f, "recent_events", None)):
         return True
-    return any(mentions_self_claim(b)
-               for d, b in c.messages[-_EXTRACT_HISTORY_TAIL:] if d == "out")
+    hers = [b for d, b in c.messages[-_EXTRACT_HISTORY_TAIL:] if d == "out" and b]
+    if self_fact is not None:
+        return self_fact and bool(hers)
+    return any(mentions_self_claim(b) for b in hers)
 
 
 def _fan_turn(c: _Candidate) -> tuple[int, str, list[str]]:
@@ -692,6 +694,14 @@ def _fan_turn(c: _Candidate) -> tuple[int, str, list[str]]:
 
 # Below Jev's 0.5: a missed fact costs more than one cheap extract call, and bare answers ("24", "Tbay") score ~0.4.
 _GATE_MIN = 0.2
+DAY_ASK_BAR = 0.30
+ABOUT_HER_BAR = 0.52
+SELF_FACT_BAR = 0.20
+
+
+def _said(info, qid: str, bar: float) -> bool | None:
+    p = getattr(info, qid, None) if info is not None else None
+    return None if p is None else p >= bar
 
 
 def _her_run(messages: list[tuple[str, str]], i: int) -> list[str]:
@@ -712,8 +722,9 @@ def _extract_gate(f: Fan, c: _Candidate, info) -> tuple[_Candidate, int] | None:
         return c, _EXTRACT_HISTORY_TAIL
     i, _, run, prior = _bounded_turn(c)
     hers = [b[:MSG_CLIP] for b in _her_run(c.messages, i)[-prior:]] if prior else []
-    if (not any(p >= _GATE_MIN and not nonempty(getattr(f, k, None)) for k, p in info.stated.items())
-            and not any(mentions_self_claim(b) for b in hers)):
+    self_fact = _said(info, "states_self_fact", SELF_FACT_BAR)
+    claimed = bool(hers) and (self_fact if self_fact is not None else any(mentions_self_claim(b) for b in hers))
+    if not any(p >= _GATE_MIN and not nonempty(getattr(f, k, None)) for k, p in info.stated.items()) and not claimed:
         return None
     sub = _Candidate(c.fan_id)
     sub.messages = [("out", b) for b in hers] + [("in", b) for b in run]
@@ -737,8 +748,9 @@ async def _extract_facts(account_id: str, fan_id: int, f: Fan,
                          c: _Candidate, model: str,
                          history_tail: int = _EXTRACT_HISTORY_TAIL,
                          purpose: str = _PURPOSE,
-                         persona: str = "") -> dict:
-    if not _extract_worthwhile(f, c):
+                         persona: str = "",
+                         self_fact: bool | None = None) -> dict:
+    if not _extract_worthwhile(f, c, self_fact):
         return {}
     res = await freed_chat(
         budget_s=INLINE_MAX_S,
@@ -1434,6 +1446,8 @@ async def _load_run_config(account_id: str, payload: dict, knobs: _PayloadKnobs,
     allow_arms = rule_id is not None or not inherit_rule_settings
     rate_keys = allow_arms and await pic_rating.keys_ready(account_id)
     guardrail = account_guardrail(account_id)
+    if rate_keys:
+        await wcfi_bot.fill_forbids_ai(account_id, persona, guardrail)
     return _RunConfig(
         **vars(knobs), account_id=account_id, model=model, llm_capped=llm_capped,
         typing_wpm=typing_wpm, typing_indicator=typing_indicator, style_on=style_on,
@@ -1544,6 +1558,15 @@ async def _prep_offer(c: _Candidate, f, settings, *, keys: bool, paid: bool | No
     his, price = wcfi_bot.his_turn(c), wcfi_signals.answer(c).price_ask
     c.offer = wcfi_rate.offer(f, his, settings, keys=keys, price=price)
     c.nudge_pct = wcfi_rate.nudge_pct(f, his, settings, keys=keys, price=price)
+
+
+async def _scene_due(t: _Turn) -> None:
+    if not t.cfg.rate_keys:
+        return
+    await wcfi_personal_ask.ready(t.cfg.account_id, t.f, t.cfg.settings)
+    if t.c.offer is not None:
+        his, price = wcfi_bot.his_turn(t.c), wcfi_signals.answer(t.c).price_ask
+        t.c.offer = wcfi_rate.offer(t.f, his, t.cfg.settings, keys=True, price=price)
 
 
 def _ppv_parts(ppv: _ClosingPPV | None) -> list[dict]:
@@ -1762,6 +1785,10 @@ def _recent_open(f: Fan, settings: Settings) -> bool:
     return "recent_events" in settings.ask_order and not nonempty(getattr(f, "recent_events", None))
 
 
+def _talk(cfg: _RunConfig) -> tuple[str, ...]:
+    return ("asks_her_day", "states_self_fact", *(("asks_about_her",) if cfg.consistency_on else ()))
+
+
 async def _ask_jev(cfg: _RunConfig, c: _Candidate, f: Fan, asked: set[str]):
     from . import _info_jev as ij
     i, her, run, prior = _bounded_turn(c)
@@ -1776,7 +1803,7 @@ async def _ask_jev(cfg: _RunConfig, c: _Candidate, f: Fan, asked: set[str]):
     try:
         return await run_slot.freed(ij.ask(st, cfg.account_id, offered, timeout_s=ij.TIMEOUT_S,
                                            kind=cfg.settings.pace_on or gif, recent=_recent_open(f, cfg.settings),
-                                           gif=gif),
+                                           gif=gif, talk=_talk(cfg)),
                                     budget_s=INLINE_MAX_S)
     except ij.GateError as e:
         log.info("welcome_chatter_for_info jev skipped account=%s fan=%s: %s", cfg.account_id, c.fan_id, e)
@@ -1798,10 +1825,11 @@ async def _turn_fill_facts(t: _Turn, *, save: bool = True, purpose: str = _PURPO
     if gate is None:
         return None
     cand, tail = gate
-    t.extract_ran = _extract_worthwhile(t.f, cand)
+    self_fact = _said(t.info, "states_self_fact", SELF_FACT_BAR)
+    t.extract_ran = _extract_worthwhile(t.f, cand, self_fact)
     try:
         updates = await _extract_facts(account_id, fan_id, t.f, cand, t.cfg.model,
-                                      tail, persona=t.cfg.persona, purpose=purpose)
+                                      tail, persona=t.cfg.persona, purpose=purpose, self_fact=self_fact)
         if updates:
             prior = {key: getattr(t.f, key) for key in updates}
             for key, value in updates.items():
@@ -1893,12 +1921,8 @@ def _turn_seed(t: _Turn) -> str:
 
 
 GIF_KEY = "wcfi_gif"
-_UPSET_RE = re.compile(
-    r"\b(scam\w*|refund\w*|rip ?off|ripped off|waste of|fake|liar|unsub\w*|wtf|annoy\w*|angry|pissed|"
-    r"disappoint\w*|not happy|ignor\w* me|chargeback)\b", re.IGNORECASE)
-_SEXT_RE = re.compile(
-    r"\b(cocks?|dicks?|pussy|cum\w*|horny|stroking|jerk\w* off|jerking|wank\w*|naked|nudes?|suck (my|it|me|u|you)|"
-    r"fuck (me|you|u)|fucking (you|u)|so hard|so wet|wet for|hard for|orgasm\w*|moan\w*)\b", re.IGNORECASE)
+GIF_UPSET_BAR = 0.53
+GIF_SEXT_BAR = 0.35
 
 
 def gif_count(f: Fan | None) -> int:
@@ -1916,12 +1940,13 @@ def gif_blocked(t: _Turn, opener, rating: bool) -> str | None:
         return "opener"
     if rating:
         return "rating"
-    if t.info is not None and t.info.kind == "sensitive":
+    if t.info is None:
+        return None
+    if t.info.kind == "sensitive":
         return "sensitive"
-    words = _fan_turn_text(t.c)
-    if _UPSET_RE.search(words):
+    if (t.info.upset_now or 0.0) >= GIF_UPSET_BAR:
         return "upset"
-    if _SEXT_RE.search(words):
+    if (t.info.sexual_now or 0.0) >= GIF_SEXT_BAR:
         return "sext"
     return None
 
@@ -1995,7 +2020,7 @@ async def _turn_generate(t: _Turn, asked: set, opener, fan_lang: str, sticker_mo
             day=cfg.day,
             opener=opener, v=cfg.voice_blocks, guardrail=cfg.guardrail, address=cfg.fan_address,
             settings=cfg.settings, rng=random.Random(same_ask_seed), pick=pick, bot_joke=wcfi_bot.joked(t.f),
-            turn_instruction=turn_instruction)
+            turn_instruction=turn_instruction, asks_day=_said(t.info, "asks_her_day", DAY_ASK_BAR))
 
     async def write(msgs) -> str:
         res = await freed_chat(
@@ -2054,7 +2079,8 @@ async def _turn_tag_and_finalize(t: _Turn, raw: str, sticker_mode: str, fan_lang
         raw, account_id=account_id, fan_id=fan_id, purpose=purpose,
         consistency=ConsistencyCtx(
             fan=t.f, persona=cfg.persona, model=cfg.model,
-            last_inbound=t.c.last_body or "") if cfg.consistency_on else None,
+            last_inbound=t.c.last_body or "",
+            asked_about_her=_said(t.info, "asks_about_her", ABOUT_HER_BAR)) if cfg.consistency_on else None,
         strip_emoji=strip_emoji_on, v=_voice.in_lang(cfg.voice_blocks, fan_lang))
     return raw, sticker_tag
 
@@ -2221,6 +2247,8 @@ async def _turn_send_bubbles(t: _Turn, parts: list[str], landed: list[int], anch
         if idx == 0 and bump:
             await _turn_bump(t)
             await _check_turn(t)
+            if still is not None and not await still():
+                return False
             if stop is not None and await stop():
                 return False
         try:
@@ -2367,9 +2395,10 @@ async def _turn_bot_opener(t: _Turn, parts: list[str], landed: list[int], asked:
     if t.cfg.dry_run:
         t.out.kind, t.out.replies_sent = "dry_run", 1
         return t.out
-    if not await wcfi_react.first(t, parts, anchor):
+    still = (lambda: wcfi_rate._not_bought(t)) if wcfi_bot.asked_rated(t.f) else None
+    if not await wcfi_react.first(t, parts, anchor, still=still):
         return t.out
-    failed = await _turn_send_bubbles(t, parts, landed, anchor=anchor, ledger=True)
+    failed = await _turn_send_bubbles(t, parts, landed, anchor=anchor, ledger=True, still=still)
     if landed:
         await _turn_bookkeep(t, landed, [], asked, None, planned=parts)
     if not failed and len(landed) == len(parts):
@@ -2427,6 +2456,12 @@ async def _turn(cfg: _RunConfig, c: _Candidate, fan_row: Fan | None,
             if await wcfi_rate.minor_before_rating(t, key, anchor, due=due):
                 await wcfi_rate.flag(t, key, pic_rating.FLAGGED_MINOR)
                 return t.out
+        elif not (c.close_reason or c.tease_n) and pic_rating.said_minor(
+                t.f, await wcfi_rate.his_words(account_id, fan_id)):
+            await wcfi_rate.flag(t, pic_rating.STATE_KEY, pic_rating.FLAGGED_MINOR)
+            return t.out
+        if c.rate in ("offer", "ask") and not cfg.dry_run:
+            await _scene_due(t)
         if c.rate is not None and await wcfi_rate.step(t, c.rate):
             return t.out
         if await wcfi_bot.rate_step(t):
@@ -2507,7 +2542,15 @@ async def _turn(cfg: _RunConfig, c: _Candidate, fan_row: Fan | None,
         async def mark_once() -> None:
             while marks:
                 await marks.pop(0)(t)
-        if await _turn_send_bubbles(t, parts, landed, on_land=mark_once if marks else None):
+
+        async def not_minor() -> bool:
+            if not pic_rating.said_minor(t.f, await wcfi_rate.his_words(account_id, fan_id)):
+                return True
+            await wcfi_rate.flag(t, pic_rating.STATE_KEY, pic_rating.FLAGGED_MINOR)
+            return False
+        gather = c.rate is None and not (c.tease_n or bot_rate)
+        if await _turn_send_bubbles(t, parts, landed, still=not_minor if gather else None,
+                                    on_land=mark_once if marks else None) or t.out.kind == "rate_flagged":
             if landed:
                 await _turn_bookkeep(t, landed, presented, asked, opener, planned=parts)
             return t.out

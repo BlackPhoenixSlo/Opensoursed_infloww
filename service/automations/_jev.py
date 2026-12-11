@@ -1,12 +1,47 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import html
+import json
+import math
+import os
 import re
 import time
 from typing import Any
 
 MEDIA_ONLY = "[sent a photo or video]"
+WCFI_MODEL = "jev-1.14.0"
+WCFI_TIMEOUT_S = 4.0
+WCFI_RETRIES = 1
+WCFI_WALL_S = WCFI_TIMEOUT_S * (1 + WCFI_RETRIES)
+
+
+def wcfi_on() -> bool:
+    return os.environ.get("WCFI_JEV_SIGNALS", "1").strip().lower() not in ("0", "off", "false", "no")
+
+
+def pin(model: str, qid: str, question: dict[str, Any], bars: dict[str, float]) -> str:
+    d = {"model": model, "questions": {qid: question}, "thresholds": bars}
+    return hashlib.sha256(json.dumps(d, sort_keys=True, separators=(",", ":")).encode()).hexdigest()[:12]
+
+
+def choice_probs(res: Any, qid: str, labels: Any) -> dict[str, float] | None:
+    try:
+        probs = {str(k): float(p) for k, p in res.choices[qid].probabilities.items()}
+    except Exception:
+        return None
+    ok = (set(probs) == set(labels) and abs(sum(probs.values()) - 1) <= .01
+          and all(math.isfinite(p) and 0 <= p <= 1 for p in probs.values()))
+    return probs if ok else None
+
+
+def noul_p(res: Any, qid: str) -> float | None:
+    try:
+        p = float(res.nouls[qid].noul)
+    except Exception:
+        return None
+    return p if math.isfinite(p) and 0 <= p <= 1 else None
 
 
 def q(instructions: str, true: str, false: str) -> dict[str, Any]:
@@ -39,6 +74,10 @@ def client(key: str, model: str, timeout_s: float, max_retries: int) -> Any:
             api_key=key, model=model,
             retry=RetryPolicy(max_retries=max_retries, timeout=timeout_s))
     return c
+
+
+def wcfi_client(key: str) -> Any:
+    return client(key, WCFI_MODEL, WCFI_TIMEOUT_S, WCFI_RETRIES)
 
 
 async def ask_one(client_of: Any, account_id: str | None, st: dict[str, Any], questions: dict[str, Any],

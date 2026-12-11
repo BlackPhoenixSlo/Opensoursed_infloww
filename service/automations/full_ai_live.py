@@ -256,7 +256,7 @@ async def load(account_id: str, fan_id: int, client) -> full_ai_turn.TurnFacts |
         f = await s.get(Fan, (aid, fan))
     if pic_rating.flagged(f):
         return None
-    if pic_rating.minor_before_rating(turn):
+    if pic_rating.minor_before_rating(turn, f=f):
         return _Flagged(anchor)
     dared, due = full_ai_test.dared_of(rows), full_ai_test.dare_due_of(rows, anchor.created_at)
     photos = bool(side[full_ai_photo.KEY]) or dared or due

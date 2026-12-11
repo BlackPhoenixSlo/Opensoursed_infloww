@@ -7,7 +7,7 @@ from datetime import datetime, timedelta  # noqa: E402
 
 from automation_executor import _strip_html  # noqa: E402
 from customs_decide import (  # noqa: E402
-    _ORDER_MAX_FULL, _Msg, _whole_messages, blast_counts, brief_msgs, brief_skip_reason,
+    _Msg, _whole_messages, blast_counts, brief_msgs, brief_skip_reason,
     order_span,
 )
 
@@ -36,7 +36,7 @@ def case_anchor_table():
         assert res.get("reason") == reason, (name, res)
         if reason:
             assert res == {"lines": [], "count": 0, "opened_at": None,
-                           "truncated": False, "reason": reason}, (name, res)
+                           "reason": reason}, (name, res)
         else:
             assert res["count"] == 1 and res["opened_at"] == T0.isoformat(), (name, res)
 
@@ -73,7 +73,7 @@ def case_span_table():
     ]
     res = order_span(msgs, blast)
     assert [ln["message_id"] for ln in res["lines"]] == [1, 3, 5, 6, 8], res["lines"]
-    assert res["count"] == 5 and res["truncated"] is False
+    assert res["count"] == 5 and "truncated" not in res
     tip = res["lines"][1]
     assert tip == {"message_id": 3, "from_fan": True, "is_tip": True, "text": "",
                    "at": T0.isoformat()}, tip
@@ -94,22 +94,17 @@ def case_blast_variants():
     assert key in _texts(order_span(msgs, {key: 1}))
 
 
-def case_spec_filter():
+def case_long_thread_reaches_brief_whole():
+    blast = {"unlock the full bundle tonight": 3}
     msgs = [_m(0, "in", "i want a custom from you")]
-    keep = ["5 min video please babe", "wear the red hat for it"]
-    drop = ["you reminded me of you", "she says hello to you"]
-    filler = [f"filler line number {i}" for i in range(_ORDER_MAX_FULL - len(keep + drop))]
-    for i, text in enumerate(keep + drop + filler, start=1):
+    for i in range(1, 60):
+        text = "unlock the full bundle tonight" if i % 10 == 0 else f"line {i} you reminded me of you"
         msgs.append(_m(i, "in" if i % 2 else "out", text, i / 24))
-    assert len(msgs) == _ORDER_MAX_FULL + 1
-    full = order_span(msgs[:_ORDER_MAX_FULL], {})
-    assert full["truncated"] is False and full["count"] == _ORDER_MAX_FULL
-    over = order_span(msgs, {})
-    assert over["truncated"] is True, over["count"]
-    assert _texts(over) == ["i want a custom from you", *keep], _texts(over)
-    res = order_span(msgs + [_m(99, "in", "", 2, tip=True)], {})
-    assert res["truncated"] is True, res["count"]
-    assert _texts(res) == ["i want a custom from you", *keep, ""], _texts(res)
+    msgs.append(_m(99, "in", "", 3, tip=True))
+    res = order_span(msgs, blast)
+    want = [m.text for m in msgs if m.is_tip or not (m.direction == "out" and m.text in blast)]
+    assert len(want) == 56 and _texts(res) == want, _texts(res)
+    assert res["count"] == 56 and "truncated" not in res, res["count"]
 
 
 def case_whole_messages():

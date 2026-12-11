@@ -12,7 +12,7 @@ from datetime import datetime, timedelta
 from enum import Enum
 from typing import Any
 
-from sqlalchemy import or_, select, tuple_, update
+from sqlalchemy import or_, select, tuple_
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 import inbound_describe
@@ -32,7 +32,7 @@ from ._bubbles import _strip_html
 from ._inbound import TURN_NEUTRAL_KINDS
 from ._prompt_rules import NO_NARRATION_RULE
 from ._router_jev import GateError
-from .fan_state import fan_state, put_fan_state
+from .fan_state import fan_state, locked_fan, put_fan_state
 from .rhythm import INLINE_MAX_S
 
 
@@ -46,6 +46,7 @@ FLAG_PAUSE = timedelta(days=30)
 FLAG_TAG = "check pic"
 FLAGGED = "flagged"
 FLAGGED_MINOR = "flagged_minor"
+MINOR_KEY = "wcfi_minor"
 
 
 DESC_KEEP = 200
@@ -260,7 +261,8 @@ def under_18(words: str | None) -> bool:
 
 def recorded_minor(f) -> bool:
     age = re.search(r"\d+", str(getattr(f, "his_age", None) or ""))
-    return age is not None and int(age.group(0)) < 18
+    return (age is not None and int(age.group(0)) < 18) or (
+        getattr(f, "custom_fields", None) is not None and bool(fan_state(f, MINOR_KEY)))
 
 
 def said_minor(f, words: str | None) -> bool:
@@ -729,14 +731,21 @@ def current_turn(rows: list) -> list:
     return rows[start:]
 
 
-def minor_before_rating(rows: list, *, due: bool = False, pic: Callable[[Any], bool] = lambda _r: True) -> bool:
+def _says_minor(rows: list, f) -> bool:
+    turn = fan_state(f, MINOR_KEY).get("turn") if getattr(f, "custom_fields", None) is not None else None
+    return under_18(turn_words(rows)) or bool(turn) and any(
+        str(getattr(r, "message_id", "")) in set(map(str, turn)) for r in rows if r.direction == "in")
+
+
+def minor_before_rating(rows: list, *, due: bool = False, pic: Callable[[Any], bool] = lambda _r: True,
+                        f=None) -> bool:
     start = next((i for i, r in enumerate(rows)
                   if r.direction == "in" and r.media_count and has_photo(r.raw_json) and pic(r)), None)
     if start is None:
-        return bool(due) and under_18(turn_words(current_turn(rows)))
+        return bool(due) and _says_minor(current_turn(rows), f)
     while start and _turn_row(rows[start - 1]):
         start -= 1
-    return under_18(turn_words(rows[start:]))
+    return _says_minor(rows[start:], f)
 
 
 def flagged(f) -> bool:
@@ -773,13 +782,6 @@ def apply_patches(fan: Fan, patches: Patches) -> Patches:
         out[key] = {**fan_state(fan, key), **patch}
         put_fan_state(fan, key, out[key])
     return out
-
-
-async def locked_fan(session, account_id: str, fan_id: int) -> Fan | None:
-    aid, fid = str(account_id), int(fan_id)
-    await session.execute(update(Fan).where(Fan.account_id == aid, Fan.fan_id == fid)
-                          .values(custom_fields=Fan.custom_fields, updated_at=Fan.updated_at))
-    return await session.get(Fan, (aid, fid))
 
 
 async def update_state(account_id: str, fan_id: int, patch: PatchBuilder) -> Patches:

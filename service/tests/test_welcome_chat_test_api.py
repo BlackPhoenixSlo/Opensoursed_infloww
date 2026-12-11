@@ -24,8 +24,10 @@ import inbound_describe  # noqa: E402
 import llm_client  # noqa: E402
 import llm_providers  # noqa: E402
 import permissions  # noqa: E402
+import tenant_keys  # noqa: E402
 import welcome_chat_test_api as api  # noqa: E402
 from automations import _info_jev as ij  # noqa: E402
+from automations import _jev as jev_lib, _persona  # noqa: E402
 from automations import cat_stickers  # noqa: E402
 from automations import pic_rating, wcfi_bot, wcfi_rate, wcfi_settings, wcfi_style  # noqa: E402
 from automations._bubbles import _strip_html  # noqa: E402
@@ -147,7 +149,7 @@ def case_turn_extracts_facts_and_records_the_ask():
 
 def _jev(info):
     async def ask(st, account_id, offered, *, timeout_s, lead=False, wide=False, kind=False, recent=False,
-                  gif=False):
+                  gif=False, talk=()):
         if info is None:
             raise ij.GateError("no TypeSafe key")
         return info
@@ -365,15 +367,16 @@ def case_no_jev_no_gif():
 
 
 class FakeInfoJev:
-    def __init__(self, fits, alone, kind="simple"):
-        self.fits, self.alone, self.kind = fits, alone, kind
+    def __init__(self, fits, alone, kind="simple", upset=0.05, sext=0.05):
+        self.fits, self.alone, self.kind, self.upset, self.sext = fits, alone, kind, upset, sext
         self.calls: list[dict] = []
 
     async def system_one(self, state, questions, model=None):
         self.calls.append(questions)
         nouls = {q: SimpleNamespace(noul=0.05) for q in questions if q.startswith("stated_")}
         if "gif_fits" in questions:
-            nouls.update(gif_fits=SimpleNamespace(noul=self.fits), gif_alone=SimpleNamespace(noul=self.alone))
+            nouls.update(gif_fits=SimpleNamespace(noul=self.fits), gif_alone=SimpleNamespace(noul=self.alone),
+                         upset_now=SimpleNamespace(noul=self.upset), sexual_now=SimpleNamespace(noul=self.sext))
         choices = {"reply_kind": SimpleNamespace(choice=self.kind, probabilities={self.kind: 0.9})}
         if "next_question" in questions:
             choices["next_question"] = SimpleNamespace(choice="none", probabilities={"none": 0.9})
@@ -412,6 +415,23 @@ def case_jev_gif_add_rides_after_text():
     sys = llm.calls[-1]["messages"][0]["content"]
     assert "CAT STICKER" in sys and "reply with ONLY the STICKER line" not in sys, sys[-600:]
     assert "MUST end with a STICKER line" in sys, sys[-600:]
+
+
+def case_jev_upset_or_sext_gets_no_gif():
+    from automations._router_jev import QUESTIONS as RQ
+    for kw, why in (({"upset": 0.9}, "upset"), ({"sext": 0.9}, "sext")):
+        _rule(PPV)
+        jev = FakeInfoJev(0.95, 0.1, **kw)
+        r, llm = _jev_post(jev, "hmm ok\nSTICKER: laugh", tuning={"gif_ladder": [0.4]})
+        assert r.status_code == 200, r.text
+        got = r.json()
+        assert len(jev.calls) == 1 and {"gif_fits", "upset_now", "sexual_now"} <= set(jev.calls[0])
+        assert jev.calls[0]["sexual_now"].instructions == RQ["sexual_now"]["instructions"]
+        assert jev.calls[0]["sexual_now"].criteria == RQ["sexual_now"]["criteria"]
+        assert jev.calls[0]["upset_now"].instructions == ij.UPSET_NOW["instructions"]
+        assert got["turn"]["gif"]["mode"] == "skip" and got["turn"]["gif"]["why"] == why, got["turn"]
+        assert got["parts"] == ["hmm ok"], got["parts"]
+        assert "CAT STICKER" not in llm.calls[-1]["messages"][0]["content"]
 
 
 def case_jev_gif_alone_on_ask_turn_keeps_the_question():
@@ -1735,6 +1755,58 @@ def case_discount_ask_face_only_reasks_with_the_discount_line():
     assert not got["bot"].get("discount_ppv"), got
 
 
+def case_discount_ask_and_its_face_reask_carry_the_jev_scene():
+    from automations import _text_jev, wcfi_personal_ask as wpa
+    job, mac = "i write code for a living", "in front of ur mac with a claude session open"
+    asked: list = []
+
+    async def ask_one(client_of, account_id, st, questions, model, timeout_s, error, headers=None):
+        if wpa.SCENE not in questions:
+            raise error("no TypeSafe key (test)")
+        asked.append(dict(st))
+        probs = {k: 0.0 for k in wpa.SCENE_Q["criteria"]} | {"coder": 1.0}
+        return SimpleNamespace(choices={wpa.SCENE: SimpleNamespace(probabilities=probs)}), 5
+    msgs, st = _discounted()
+    msgs, st = [*msgs, ("in", "any cheaper?")], {**st, "occupation": job}
+    _text_jev._cache.clear()
+    with _Rate(), patch.object(jev_lib, "ask_one", ask_one):
+        got = _post(_body(msgs, fan_state=st))[0].json()
+    sent = wcfi_style.bold_pct(wpa.PACKAGE_ASK.replace("{scene}", mac).replace("{pct}", "60"))
+    assert got["parts"] == [DISCOUNT_SENT[0], sent] and asked == [{wpa.SCENE_FIELD: job}], (got["parts"], asked)
+    msgs = [*msgs, *(("out", x) for x in got["parts"]), ("in", "my face")]
+    _text_jev._cache.clear()
+    with _Rate("not_dick_pic", face={**FACE, "face_and_dick_same_photo": "no"}), \
+            patch.object(jev_lib, "ask_one", ask_one):
+        got = _post({**_body(msgs, fan_state=got["fan_state"]), "photo": _jpeg()})[0].json()
+    assert got["bot"]["step"] == "face_reask" and got["parts"] == [REPLY, sent], got
+    assert len(asked) == 2, asked
+    _text_jev._cache.clear()
+
+
+def case_rate_offer_and_plain_ask_carry_the_jev_scene():
+    from automations import _text_jev, wcfi_personal_ask as wpa
+    job, mac = "i write code for a living", "in front of ur mac with a claude session open"
+    asked: list = []
+
+    async def ask_one(client_of, account_id, st, questions, model, timeout_s, error, headers=None):
+        if wpa.SCENE not in questions:
+            raise error("no TypeSafe key (test)")
+        asked.append(dict(st))
+        probs = {k: 0.0 for k in wpa.SCENE_Q["criteria"]} | {"coder": 1.0}
+        return SimpleNamespace(choices={wpa.SCENE: SimpleNamespace(probabilities=probs)}), 5
+    _rule(PPV)
+    offer = [*MSGS5, ("out", "a lil gift 😘"), ("in", "gimme for 3$")]
+    ask = [*MSGS5, ("out", "a lil gift 😘"), ("in", "nice"), ("out", "hehe"), ("in", "so what else")]
+    pic = wcfi_style.bold_pct(wpa.PIC_OFFER.replace("{scene}", mac).replace("{pct}", "60"))
+    for msgs, want in ((offer, ["3$ no 😂", pic]), (ask, [wpa.RATE_ASK.replace("{scene}", mac)])):
+        _text_jev._cache.clear()
+        asked.clear()
+        with _Rate(), patch.object(jev_lib, "ask_one", ask_one):
+            got = _post(_body(msgs, fan_state={"rate": STEP, "occupation": job}))[0].json()
+        assert got["parts"] == want and asked == [{wpa.SCENE_FIELD: job}], (got["parts"], asked)
+    _text_jev._cache.clear()
+
+
 def case_discount_ask_package_pic_that_may_show_a_minor_flags_and_returns_no_judge_details():
     msgs, st = _discounted()
     msgs = [*msgs, ("in", "can u do it cheaper")]
@@ -1879,6 +1951,89 @@ def case_turn_of_only_unsent_lines_gets_no_reply():
     got = r.json()
     assert got["done"] is False and got["parts"] == [] and got["typing_s"] == [] and not llm.calls, got
     assert got["fan_msg_n"] == 1, got
+
+class _CountingJev:
+    def __init__(self, **nouls):
+        self.nouls, self.calls = nouls, []
+
+    async def system_one(self, state, questions, model=None, **_kw):
+        from typesafe_sdk import Choice
+        self.calls.append(set(questions))
+        nouls, choices = {}, {}
+        for q, spec in questions.items():
+            if isinstance(spec, Choice):
+                crit = list(spec.criteria)
+                pick = next((k for k in ("none", "standard", "false") if k in crit), crit[0])
+                choices[q] = SimpleNamespace(choice=pick, probabilities={k: float(k == pick) for k in crit})
+            else:
+                nouls[q] = SimpleNamespace(noul=self.nouls.get(q, 0.05))
+        return SimpleNamespace(model=ij.MODEL, nouls=nouls, choices=choices)
+
+    def info_calls(self) -> list[set]:
+        from automations import wcfi_signals
+        other = [q for q in self.calls if not q <= set(wcfi_signals.QUESTIONS)]
+        assert all("stated_his_age" in q for q in other), self.calls
+        return other
+
+
+_DAY = {"date": "2026-08-06", "weekday": "Thursday", "covers": [],
+        "beats": [{"id": b, "slot": slot, "text": "took the pups up the ridge trail"}
+                  for b, slot in (("m1", "morning_1"), ("m2", "morning_2"), ("a1", "afternoon_1"),
+                                  ("a2", "afternoon_2"), ("e1", "evening"), ("n1", "night"))]}
+
+
+def _talk_post(msgs, jev, consistency=False):
+    _rule(PPV)
+
+    async def key(_aid):
+        return "test-key-not-real"
+
+    async def day(*_a, **_kw):
+        return wc._daylog.Day(_DAY, 10)
+
+    async def flags(_aid):
+        return {wc._PURPOSE: consistency}
+
+    async def persona(_aid):
+        return "Ella, 20, Argentine.\n\nTHESE ARE THE FACTS ABOUT YOU.\n- Lives in: Buenos Aires"
+
+    with patch.object(jev_lib, "client", lambda *_a, **_k: jev), patch.object(tenant_keys, "typesafe_key_for", key), \
+            patch.object(wc._daylog, "load_day", day), patch.object(wc, "load_consistency_flags", flags), \
+            patch.object(wc, "_load_persona", persona):
+        r, llm = _post(_body(msgs), FakeLLM(reply="haha guess"))
+    assert r.status_code == 200 and r.json()["parts"], r.text
+    assert len(jev.info_calls()) == 1, jev.calls
+    check = [c for c in llm.calls if c.get("response_format")
+             and c["messages"][0]["content"] == _persona._CONSISTENCY_SYSTEM]
+    extract = [c for c in llm.calls if c.get("response_format") and c not in check]
+    return _prompt(llm), len(check), len(extract)
+
+
+def case_test_chat_day_line_follows_the_one_jev_call():
+    for last, p, want in (("hbu", 0.9, True), ("hows your day going babe", 0.05, False)):
+        jev = _CountingJev(asks_her_day=p)
+        prompt, _, _ = _talk_post([("out", "heyy"), ("in", last)], jev)
+        (q,) = jev.info_calls()
+        assert {"asks_her_day", "states_self_fact"} <= q and "asks_about_her" not in q, q
+        assert ("HE ASKED ABOUT YOUR DAY" in prompt) is want, (last, p)
+
+
+def case_test_chat_about_answer_decides_the_check():
+    for last, on, p, want in (("wat do u do for fun", True, 0.9, 1), ("how old are you", True, 0.05, 0),
+                              ("how old are you", False, 0.9, 0)):
+        jev = _CountingJev(asks_about_her=p)
+        _, checks, _ = _talk_post([("out", "heyy"), ("in", last)], jev, consistency=on)
+        (q,) = jev.info_calls()
+        assert ("asks_about_her" in q) is on and checks == want, (last, on, p, checks)
+
+
+def case_test_chat_self_fact_answer_decides_the_extract():
+    for hers, p, want in (("lol im a nurse", 0.9, 1), ("i grew up by the sea", 0.05, 0)):
+        jev = _CountingJev(states_self_fact=p)
+        _, _, extracts = _talk_post([("in", "hey"), ("out", hers), ("in", "nice")], jev)
+        (q,) = jev.info_calls()
+        assert "states_self_fact" in q and extracts == want, (hers, p, extracts)
+
 
 if __name__ == "__main__":
     _harness.run()

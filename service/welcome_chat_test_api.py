@@ -403,6 +403,8 @@ async def _rate_turn(body: TestTurn, t, rs: RateState, snap: wcfi_decide.RateSna
     if action == "graduate":
         return {"end": "bought" if snap.bought else "graduated" if snap.expired else "no_pic"}, view
     if action in ("ask", "offer"):
+        await wc._scene_due(t)
+        o = t.c.offer if action == "offer" else None
         asked = {"asked_n": len(body.messages), "pic_asks": 1,
                  **({"quoted_cents": o.quoted_cents, "ask_trigger": o.trigger, "haggle_arm": o.arm} if o else {})}
         return {"parts": await _react(t, o.lines if o else [wcfi_personal_ask.rate_ask(t.f, cfg.settings)], capped, typo),
@@ -495,6 +497,7 @@ async def _turn_of(body: TestTurn, fan_id: int) -> dict[str, Any]:
                        "ask": wcfi_bot.DISCOUNT if bot.discount_ask else None,
                        "pic_asks": bot.pic_asks or None, "nopic_at": "test" if bot.nopic else None}
             if bot.discount_ask and wcfi_rate.second_discount_open(f, cfg.settings):
+                await wc._scene_due(t)
                 opener["face_reask_line"] = wcfi_bot.discount_ask_lines(f, cfg.settings)[-1]
         put_fan_state(f, wcfi_bot.STATE_KEY, opener)
     early_view: dict[str, Any] | None = None
@@ -650,6 +653,7 @@ async def _turn_of(body: TestTurn, fan_id: int) -> dict[str, Any]:
     if bot_skip:
         bot_view = {"step": bot_skip, "bucket": None, "desc": None}
     elif arm == wcfi_bot.BOT and signal == wcfi_bot.ASKED_RATED:
+        await wc._scene_due(t)
         ask, lines = wcfi_bot.rated_ask_lines(t)
         bot = BotState(asked_n=len(body.messages), rated_ask=True, discount_ask=ask == wcfi_bot.DISCOUNT)
         bot_view = {"step": "rated_ask", "bucket": None, "desc": None, "trigger": wcfi_bot.ASKED_RATED}

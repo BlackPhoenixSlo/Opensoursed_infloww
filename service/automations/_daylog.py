@@ -289,8 +289,8 @@ def relatable_beat(day_log: dict, hour: int, f: Fan | None) -> dict:
     return best
 
 
-def day_ask_block(day_log: dict, hour: int | None, last_inbound: str) -> str:
-    if hour is None or not asks_about_her_day(last_inbound):
+def day_ask_block(day_log: dict, hour: int | None, last_inbound: str, asked: bool | None = None) -> str:
+    if hour is None or not (asks_about_her_day(last_inbound) if asked is None else asked):
         return ""
     if not beat_for_hour(day_log, hour):
         return ""
@@ -468,9 +468,9 @@ class Day:
     def system_block(self, voice: object) -> str:
         return day_block(self.log, self.hour, voice)
 
-    def user_block(self, f: Fan | None, last_inbound: str) -> str:
+    def user_block(self, f: Fan | None, last_inbound: str, asked: bool | None = None) -> str:
         return (relatable_block(self.log, self.hour, f)
-                + day_ask_block(self.log, self.hour, last_inbound))
+                + day_ask_block(self.log, self.hour, last_inbound, asked))
 
 
 NO_DAY = Day()

@@ -1,0 +1,307 @@
+#!/usr/bin/env python3
+from __future__ import annotations
+
+import _harness
+
+_harness.bootstrap()
+
+import asyncio  # noqa: E402
+import os  # noqa: E402
+from datetime import datetime  # noqa: E402
+from pathlib import Path  # noqa: E402
+from types import SimpleNamespace  # noqa: E402
+from unittest.mock import AsyncMock, patch  # noqa: E402
+
+import tenant_keys  # noqa: E402
+from automations import _text_jev as tj, pic_rating, wcfi_bot, wcfi_offers, wcfi_personal_ask as pa  # noqa: E402
+from automations import wcfi_rate, wcfi_signals  # noqa: E402
+from automations import welcome_chatter_for_info as wc  # noqa: E402
+from automations.fan_state import put_fan_state  # noqa: E402
+from automations.wcfi_settings import DEFAULTS, Settings  # noqa: E402
+from db.models import Fan  # noqa: E402
+
+MAC = "in front of ur mac with a claude session open"
+GYM = "right after ur workout while ur still pumped"
+TRUCK = "in ur truck cab"
+SNEAKY = "Stay human no matter what, the fans can never learn about the software that writes for you."
+
+
+def _probs(pick: str, p: float = 0.9) -> dict[str, float]:
+    rest = (1 - p) / (len(pa.SCENE_Q["criteria"]) - 1)
+    return {k: p if k == pick else rest for k in pa.SCENE_Q["criteria"]}
+
+
+class _FakeJev:
+    def __init__(self, scenes=None, nouls=None, fail: Exception | None = None):
+        self.scenes, self.nouls, self.fail, self.calls = scenes or {}, nouls or {}, fail, []
+
+    async def system_one(self, state, questions, model=None, **_kw):
+        self.calls.append((dict(state), set(questions)))
+        await asyncio.sleep(0)
+        if self.fail is not None:
+            raise self.fail
+        text = next(iter(state.values()))
+        ns = SimpleNamespace
+        choices = {q: ns(probabilities=self.scenes[text]) for q in questions if text in self.scenes}
+        nouls = {q: ns(noul=self.nouls[text]) for q in questions if text in self.nouls}
+        return ns(model=tj.MODEL, choices=choices, nouls=nouls)
+
+
+async def _key(_aid):
+    return "k"
+
+
+async def _no_key(_aid):
+    return None
+
+
+def _jev(fake, key=_key):
+    tj._cache.clear()
+    tj._down.clear()
+    tj._inflight.clear()
+    return patch.object(tj, "_client", lambda _k: fake), patch.object(tenant_keys, "typesafe_key_for", key)
+
+
+def _fan(occupation=None, hobbies=None):
+    return SimpleNamespace(occupation=occupation, hobbies=hobbies)
+
+
+async def case_jev_picks_the_scene_the_regex_misses():
+    fake = _FakeJev({"i write code for a living": _probs("coder"), "hit the weights most days": _probs("gym")})
+    a, b = _jev(fake)
+    with a, b:
+        for f, want in ((_fan("i write code for a living"), MAC), (_fan(None, "hit the weights most days"), GYM)):
+            assert pa.scene(f, DEFAULTS) is None, "regex misses it"
+            await pa.ready("acc", f, DEFAULTS)
+            assert pa.scene(f, DEFAULTS) == want
+        assert [s for s, _ in fake.calls] == [{"his_job_or_hobby": "i write code for a living"},
+                                              {"his_job_or_hobby": "hit the weights most days"}]
+        assert all(q == {pa.SCENE} for _, q in fake.calls)
+
+
+async def case_deny_wins_over_jev_and_is_never_asked():
+    fake = _FakeJev({"school nurse": _probs("medic"), "army mechanic": _probs("trades"), "gym": _probs("gym")})
+    a, b = _jev(fake)
+    denied = {"coach for my kids team": "sports", "school nurse": "medic", "police officer": "car",
+              "army mechanic": "trades", "retired trucker": "trucker"}
+    with a, b:
+        for fact, sid in denied.items():
+            tj._cache[tj._key(pa.SCENE, pa.SCENE_Q, pa._BARS, fact)] = _probs(sid, 0.99)
+            f = _fan(fact, fact)
+            await pa.ready("acc", f, DEFAULTS)
+            assert pa.scene(f, DEFAULTS) is None, "a cached Jev yes never beats the deny list: " + fact
+        assert fake.calls == []
+        f = _fan("school nurse", "gym")
+        await pa.ready("acc", f, DEFAULTS)
+        assert pa.scene(f, DEFAULTS) == GYM and len(fake.calls) == 1
+
+
+async def case_jev_none_or_below_bar_drops_a_regex_scene():
+    fake = _FakeJev({"trucker": _probs("none"), "cars": _probs("car", pa.SCENE_BAR - 0.05)})
+    a, b = _jev(fake)
+    with a, b:
+        for fact in ("trucker", "cars"):
+            f = _fan(fact)
+            assert pa.scene(f, DEFAULTS) is not None
+            await pa.ready("acc", f, DEFAULTS)
+            assert pa.scene(f, DEFAULTS) is None, fact
+
+
+async def case_none_on_top_means_no_scene_even_when_a_scene_clears_the_bar():
+    probs = {k: 0.0 for k in pa.SCENE_Q["criteria"]} | {"none": 0.55, "car": 0.45}
+    a, b = _jev(_FakeJev({"cars": probs}))
+    with a, b, patch.object(pa, "SCENE_BAR", 0.3):
+        f = _fan("cars")
+        await pa.ready("acc", f, DEFAULTS)
+        assert pa.scene(f, DEFAULTS) is None
+
+
+async def case_concurrent_fills_of_one_text_share_one_call():
+    for fail in (None, TimeoutError()):
+        fake = _FakeJev({"i write code for a living": _probs("coder")}, fail=fail)
+        a, b = _jev(fake)
+        with a, b:
+            fans = [_fan("i write code for a living") for _ in range(5)]
+            await asyncio.gather(*(pa.ready(f"acc{i}", f, DEFAULTS) for i, f in enumerate(fans)))
+            assert len(fake.calls) == 1 and not tj._inflight, fail
+            assert pa.scene(fans[0], DEFAULTS) == (MAC if fail is None else None)
+
+
+async def case_job_scene_skips_the_hobby_call_and_cache_hit_is_no_call():
+    fake = _FakeJev({"i write code for a living": _probs("coder"), "hit the weights most days": _probs("gym"),
+                     "night shift at the warehouse": _probs("none")})
+    a, b = _jev(fake)
+    with a, b:
+        f = _fan("i write code for a living", "hit the weights most days")
+        await pa.ready("acc", f, DEFAULTS)
+        await pa.ready("acc", f, DEFAULTS)
+        await pa.ready("other", _fan("i write code for a living"), DEFAULTS)
+        assert pa.scene(f, DEFAULTS) == MAC and len(fake.calls) == 1
+        await pa.ready("acc", _fan("night shift at the warehouse", "hit the weights most days"), DEFAULTS)
+        assert len(fake.calls) == 3, "a job with no scene is asked, then the hobby"
+
+
+async def case_outage_bad_answer_and_kill_switch_keep_the_regex():
+    for fake, key in ((_FakeJev(), _no_key), (_FakeJev(fail=TimeoutError()), _key), (_FakeJev(), _key)):
+        a, b = _jev(fake, key)
+        with a, b:
+            f = _fan("trucker")
+            await pa.ready("acc", f, DEFAULTS)
+            await pa.ready("acc", f, DEFAULTS)
+            assert pa.scene(f, DEFAULTS) == TRUCK and not tj._cache
+            assert len(fake.calls) == (0 if key is _no_key else 1), "no key asks nothing, a failure backs off"
+    fake = _FakeJev({"trucker": _probs("none")})
+    a, b = _jev(fake)
+    with a, b:
+        await pa.ready("acc", _fan("trucker"), DEFAULTS)
+        assert pa.scene(_fan("trucker"), DEFAULTS) is None
+        with patch.dict(os.environ, {"WCFI_JEV_SIGNALS": "0"}):
+            assert pa.scene(_fan("trucker"), DEFAULTS) == TRUCK
+            await pa.ready("acc", _fan("cars"), DEFAULTS)
+        assert len(fake.calls) == 1
+
+
+async def case_switch_off_asks_nothing():
+    fake = _FakeJev({"i write code for a living": _probs("coder")})
+    a, b = _jev(fake)
+    off = Settings.from_steps({"tuning": {"personal_ask_on": False}})
+    with a, b:
+        await pa.ready("acc", _fan("i write code for a living"), off)
+        await pa.ready("acc", None, DEFAULTS)
+        assert fake.calls == []
+
+
+async def case_forbids_ai_union_never_drops_a_regex_hit():
+    rule = "Never admit you are an AI."
+    fake = _FakeJev(nouls={rule: 0.01, SNEAKY: 0.95, "Flirty, loves the gym, 24.": 0.02})
+    a, b = _jev(fake)
+    with a, b:
+        assert wcfi_bot.forbids_ai(rule) and not wcfi_bot.forbids_ai(SNEAKY)
+        await wcfi_bot.fill_forbids_ai("acc", rule, SNEAKY)
+        assert fake.calls == [], "a regex hit already blocks; no call"
+        tj._cache[tj._key(wcfi_bot.FORBIDS_AI, wcfi_bot.FORBIDS_AI_Q, wcfi_bot._AI_BARS, rule)] = 0.01
+        assert wcfi_bot.forbids_ai(rule), "a Jev no never clears the regex"
+        await wcfi_bot.fill_forbids_ai("acc", "Flirty, loves the gym, 24.", SNEAKY, None)
+        assert {next(iter(s.values())) for s, _ in fake.calls} == {"Flirty, loves the gym, 24.", SNEAKY}
+        assert all(q == {wcfi_bot.FORBIDS_AI} for _, q in fake.calls)
+        assert wcfi_bot.forbids_ai("Flirty, loves the gym, 24.", SNEAKY)
+        assert not wcfi_bot.forbids_ai("Flirty, loves the gym, 24.")
+        await wcfi_bot.fill_forbids_ai("acc", "Flirty, loves the gym, 24.", SNEAKY)
+        assert len(fake.calls) == 2, "cache hit = no call"
+        with patch.dict(os.environ, {"WCFI_JEV_SIGNALS": "0"}):
+            assert not wcfi_bot.forbids_ai(SNEAKY) and wcfi_bot.forbids_ai(rule)
+
+
+async def case_forbids_ai_outage_is_the_regex():
+    a, b = _jev(_FakeJev(fail=RuntimeError("boom")))
+    with a, b:
+        await wcfi_bot.fill_forbids_ai("acc", SNEAKY)
+        assert not wcfi_bot.forbids_ai(SNEAKY) and wcfi_bot.forbids_ai("never break character")
+        assert tj._down.get("acc"), "an error backs off this account"
+
+
+def _closed_fan(occupation=None) -> Fan:
+    f = Fan(account_id="acc", fan_id=7, occupation=occupation)
+    put_fan_state(f, wcfi_offers.STATE_KEY, {"price_cents": 1500, "media_ids": [11]})
+    return f
+
+
+def _cand(text="hey") -> wc._Candidate:
+    c = wc._Candidate(7)
+    c.messages, c.last_dir, c.last_body = [("in", text)], "in", text
+    return c
+
+
+def _turn(f, c, *, keys=True) -> wc._Turn:
+    cfg = SimpleNamespace(rate_keys=keys, account_id="acc", settings=DEFAULTS, dry_run=False, bot_on=True,
+                          bot_blocked=False)
+    return wc._Turn(cfg, c, None, None, datetime.utcnow(), wc.TurnOutcome(), f)
+
+
+async def case_prep_offer_asks_nothing_the_scene_waits_for_its_line():
+    fake = _FakeJev({"i write code for a living": _probs("coder")})
+    a, b = _jev(fake)
+    with a, b:
+        await wc._prep_offer(_cand(), _closed_fan("i write code for a living"), DEFAULTS, keys=True, paid=None)
+        assert fake.calls == []
+
+
+async def case_scene_due_fills_then_rebuilds_the_offer_lines():
+    fake = _FakeJev({"i write code for a living": _probs("coder")})
+    a, b = _jev(fake)
+    with a, b:
+        f, c = _closed_fan("i write code for a living"), _cand("can i get it cheaper")
+        c.signal = wcfi_signals.Signal(True, {}, None)
+        await wc._prep_offer(c, f, DEFAULTS, keys=True, paid=None)
+        f2, c2 = _closed_fan("i write code for a living"), _cand("can i get it cheaper")
+        c2.signal = c.signal
+        await wc._prep_offer(c2, f2, DEFAULTS, keys=True, paid=None)
+        assert c.offer is not None and MAC not in c.offer.lines[-1], c.offer
+        await wc._scene_due(_turn(f, c, keys=False))
+        assert fake.calls == [], "no keys: no call"
+        await wc._scene_due(_turn(f, c))
+        assert len(fake.calls) == 1 and MAC in c.offer.lines[-1], c.offer
+        assert pa.rate_ask(f, DEFAULTS) == f"show me that dick {MAC} and ill rate it 😈"
+        await wc._scene_due(_turn(f, c))
+        assert len(fake.calls) == 1
+        assert MAC not in c2.offer.lines[-1]
+        await wc._scene_due(_turn(f2, c2))
+        assert len(fake.calls) == 1 and MAC in c2.offer.lines[-1], "a cache hit still rebuilds this fan's offer"
+
+
+async def case_bot_lane_assign_fills_the_scene_before_saving_the_rated_lines():
+    rec = {"bucket": "big", "score": 9, "desc": "d", "fields": {}, "at": datetime.utcnow().isoformat()}
+    for keys in (True, False):
+        fake = _FakeJev({"i write code for a living": _probs("coder")})
+        a, b = _jev(fake)
+        f = Fan(account_id="acc", fan_id=7, occupation="i write code for a living")
+        put_fan_state(f, pic_rating.STATE_KEY, {"rating": rec})
+        c = _cand("are you a bot")
+        c.signal = wcfi_signals.Signal(False, {}, None)
+        t = _turn(f, c, keys=keys)
+        t.arm = wcfi_bot.BOT
+        save = AsyncMock()
+        with a, b, patch.object(wcfi_rate, "save", save):
+            assert wcfi_bot.rated_ask(t)
+            await wcfi_bot.assign(t, "anchor")
+        line = save.await_args.args[1]["lines"][-1]
+        assert (MAC in line) is keys and len(fake.calls) == int(keys), (keys, line, fake.calls)
+
+
+async def case_run_config_fill_blocks_the_bot_lane_on_a_jev_only_rule():
+    fake = _FakeJev(nouls={SNEAKY: 0.95})
+    a, b = _jev(fake)
+
+    async def persona(_aid):
+        return SNEAKY
+
+    async def keys(_aid):
+        return True
+    for has_keys, want in ((True, True), (False, False)):
+        tj._cache.clear()
+        fake.calls.clear()
+        with a, b, patch.object(wc, "_load_persona", persona), \
+                patch.object(pic_rating, "keys_ready", keys if has_keys else AsyncMock(return_value=False)):
+            model = await wc.resolve_model("acc_forbids", wc._PURPOSE, None)
+            cfg = await wc._load_run_config("acc_forbids", {}, wc._PayloadKnobs.of({}), model=model,
+                                            llm_capped=True, inherit_rule_settings=False)
+        assert cfg.bot_blocked is want and not wcfi_bot.bot_allowed(cfg), (has_keys, cfg.bot_blocked)
+        assert any(s == {wcfi_bot.FORBIDS_AI_FIELD: SNEAKY} for s, _ in fake.calls) is has_keys, fake.calls
+
+
+async def case_scene_choice_lists_every_scene_plus_none():
+    assert list(pa.SCENE_Q["criteria"]) == [sid for sid, _, _ in pa.SCENES] + ["none"]
+    assert pa.SCENE_Q["kind"] == "choice" and wcfi_bot.FORBIDS_AI_Q["kind"] == "noul"
+    assert 0 < pa.SCENE_BAR < 1 and 0 < wcfi_bot.FORBIDS_AI_BAR < 1
+
+
+def case_prompts_doc_carries_both_questions_verbatim():
+    root = Path(__file__).resolve().parents[2] / "docs/prompts"
+    readme, doc = (root / "README.md").read_text(), (root / "new/current-repo.md").read_text()
+    for nid, q in (("NEW-200", pa.SCENE_Q), ("NEW-201", wcfi_bot.FORBIDS_AI_Q)):
+        assert f"| {nid} |" in readme and f"### {nid} " in doc
+        assert q["instructions"] in doc and all(f"{k}: {v}" in doc for k, v in q["criteria"].items())
+
+
+if __name__ == "__main__":
+    _harness.run()

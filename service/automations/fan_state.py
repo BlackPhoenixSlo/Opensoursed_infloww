@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 
-from sqlalchemy import select
+from sqlalchemy import update
 
 from db.engine import get_session
 from db.models import Fan
@@ -28,13 +28,18 @@ def put_fan_state(fan: Fan, key: str, value: dict | None) -> None:
     fan.custom_fields = json.dumps(cf)
 
 
-# Re-reads the blob in-session so a sibling automation's key written since the caller loaded the Fan survives.
+async def locked_fan(session, account_id: str, fan_id: int) -> Fan | None:
+    aid, fid = str(account_id), int(fan_id)
+    await session.execute(update(Fan).where(Fan.account_id == aid, Fan.fan_id == fid)
+                          .values(custom_fields=Fan.custom_fields, updated_at=Fan.updated_at))
+    return await session.get(Fan, (aid, fid))
+
+
+# Locks the row, then re-reads the blob, so a sibling automation's key written before or during this call survives.
 async def set_fan_state(account_id: str, fan_id: int, key: str,
                         value: dict | None) -> None:
     async with get_session() as s:
-        fan = (await s.execute(select(Fan).where(
-            Fan.account_id == str(account_id),
-            Fan.fan_id == int(fan_id)))).scalar_one_or_none()
+        fan = await locked_fan(s, account_id, fan_id)
         if fan is None:
             return
         put_fan_state(fan, key, value)
