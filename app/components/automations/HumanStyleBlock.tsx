@@ -21,7 +21,8 @@ export function HumanStyleButton({ engine, accountId }: { engine: StyleEngine; a
   const set = (k: keyof StyleConfig, on: boolean) => {
     const sent = { [k]: on } as StyleConfig;
     setEdits((prev) => ({ ...prev, ...sent }));
-    m.mutate(sent, { onSuccess: () => setEdits((prev) => dropSaved(prev, sent)) });
+    const settle = () => setEdits((prev) => dropSaved(prev, sent));
+    m.mutateAsync(sent).then(settle, settle);
   };
   return (
     <>

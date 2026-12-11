@@ -32,7 +32,8 @@ SCENES = (
     (r"\bhunting\b", "in ur hunting gear"),
 )
 DENY = re.compile(r"\bkids?\b|\bson\b|daughter|child|school|student|\bteach|nurser|daycare|youth|pediatric|"
-                  r"\bpolice\b|\bcop\b|\barmy\b|military|\bnavy\b|soldier|marine|\bmy (?:wife|gf|dad|mom)\b|"
+                  r"\bpolice\b|\bcop\b|\barmy\b|military|\bnavy\b|soldier|marine|air ?force|\busaf\b|veteran|\bvet\b|"
+                  r"coast ?guard|national guard|\bsheriff|\btrooper|\bmy (?:wife|gf|dad|mom)\b|"
                   r"retired|used to|former|\bex[- ]")
 _SCENES = tuple((re.compile(p), s) for p, s in SCENES)
 

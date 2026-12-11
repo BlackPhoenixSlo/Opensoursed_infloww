@@ -1,7 +1,15 @@
-import { describe, expect, it } from "vitest";
-import { renderHook } from "@testing-library/react";
+import { createElement } from "react";
+import { describe, expect, it, vi, type Mock } from "vitest";
+import { fireEvent, renderHook, screen, waitFor } from "@testing-library/react";
 
-import { usePageSave } from "./HumanStyleBlock";
+vi.mock("@/lib/relay", async (importOriginal) => {
+  const mod = await importOriginal<typeof import("@/lib/relay")>();
+  return { ...mod, relay: { ...mod.relay, get: vi.fn(), put: vi.fn() } };
+});
+
+import { relay } from "@/lib/relay";
+import { renderWithProviders } from "@/test-utils";
+import { HumanStyleButton, usePageSave } from "./HumanStyleBlock";
 
 type Edit = { type: "field"; v: number };
 
@@ -46,5 +54,32 @@ describe("usePageSave verdict", () => {
     const { ps } = setup(o);
     expect(ps.saved).toBe(saved);
     expect(ps.error).toBe(error);
+  });
+});
+
+describe("HumanStyleButton toggles", () => {
+  const KIND = "welcome_chatter_for_info";
+  const relayGet = relay.get as unknown as Mock;
+  const relayPut = relay.put as unknown as Mock;
+
+  it("saves one toggle at a time and rolls back a failed one", async () => {
+    relayGet.mockResolvedValue({ account_id: "a1", config: {}, defaults: { [KIND]: true } });
+    const pending: Array<{ resolve: (v: unknown) => void; reject: (e: Error) => void }> = [];
+    relayPut.mockImplementation(() => new Promise((resolve, reject) => pending.push({ resolve, reject })));
+    renderWithProviders(createElement(HumanStyleButton, { engine: KIND, accountId: "a1" }));
+    const open = await screen.findByRole("button", { name: "Human style" });
+    await waitFor(() => expect(open).not.toBeDisabled());
+    fireEvent.click(open);
+    const typos = screen.getByRole("switch", { name: "Realistic typos" });
+    const nonNative = screen.getByRole("switch", { name: "Non-native English" });
+    fireEvent.click(typos);
+    fireEvent.click(nonNative);
+    await waitFor(() => expect(relayPut).toHaveBeenCalledTimes(1));
+    expect(typos).toHaveAttribute("aria-checked", "true");
+    pending[0].reject(new Error("boom"));
+    await waitFor(() => expect(relayPut).toHaveBeenCalledTimes(2));
+    expect(relayPut.mock.calls[1][1]).toEqual({ account_id: "a1", config: { [`nonnative_${KIND}`]: true } });
+    await waitFor(() => expect(typos).toHaveAttribute("aria-checked", "false"));
+    expect(nonNative).toHaveAttribute("aria-checked", "true");
   });
 });

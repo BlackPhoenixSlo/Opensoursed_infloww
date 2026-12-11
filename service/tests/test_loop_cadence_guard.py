@@ -90,6 +90,21 @@ def case_no_unguarded_computed_sleeps() -> None:
             " `# cadence-ok: <reason>` on the sleep line")
 
 
+def case_guard_actually_detects_the_2026_08_21_bug() -> None:
+    bad = ast.parse("import asyncio\nasync def f():\n    await asyncio.sleep(INTERVAL - elapsed)\n")
+    good = ast.parse("import asyncio\nasync def f():\n    await asyncio.sleep(max(FLOOR, INTERVAL - elapsed))\n")
+    plain = ast.parse("import asyncio\nasync def f():\n    await asyncio.sleep(30)\n")
+
+    def hits(tree):
+        return any(_unguarded_subtractions(n.args[0])
+                   for n in ast.walk(tree)
+                   if isinstance(n, ast.Call) and _is_sleep(n.func) and n.args)
+
+    _expect("guard FLAGS sleep(interval - elapsed)", hits(bad))
+    _expect("guard ALLOWS sleep(max(floor, interval - elapsed))", not hits(good))
+    _expect("guard ALLOWS a plain constant sleep", not hits(plain))
+
+
 def case_floor_holds_when_the_body_raises() -> None:
     async def run():
         t0 = time.monotonic()
@@ -136,6 +151,7 @@ def case_zero_floor_is_rejected() -> None:
 
 
 for c in (case_no_unguarded_computed_sleeps,
+          case_guard_actually_detects_the_2026_08_21_bug,
           case_floor_holds_when_the_body_raises,
           case_cancellation_is_not_delayed,
           case_zero_floor_is_rejected):

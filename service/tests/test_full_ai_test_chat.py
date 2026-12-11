@@ -311,6 +311,24 @@ def _send_paths(source: str) -> list[str]:
     return found
 
 
+def case_no_send_test_import_scan():
+    for mod in _TEST_MODULES:
+        src = Path(mod.__file__).read_text(encoding="utf-8")
+        assert _send_paths(src) == [], (mod.__name__, _send_paths(src))
+    import inspect
+    import full_ai_api
+    assert inspect.getmodule(full_ai_test.settle) in _TEST_MODULES
+    src = inspect.getsource(full_ai_api.full_ai_test_settle)
+    assert "full_ai_test.settle(" in src and _send_paths(src) == [], _send_paths(src)
+    for m in sorted(_BANNED_MODULES):
+        assert _send_paths(f"import {m}\n") == [m], m
+    for name in sorted(_BANNED_NAMES):
+        assert _send_paths(f"x.{name}()\n") == [name], name
+        assert _send_paths(f"{name}()\n") == [name], name
+    assert _send_paths("from fan_lease import acquire_fan_lease\n") == ["fan_lease", "acquire_fan_lease"]
+    assert _send_paths("from automations._outbound import finalize_draft\n") == []
+
+
 from types import SimpleNamespace  # noqa: E402
 
 

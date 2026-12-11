@@ -77,6 +77,9 @@ def case_slim_users_list_and_profile_preserve_required_fields():
     assert prof["subscribedOnData"]["totalSumm"] == 125
     assert "subscribes" not in prof["subscribedOnData"]
     assert prof["listsStates"] == [{"id": 1, "type": "custom", "name": "VIP", "hasUser": True}]
+    removed = {"id": 1, "avatar": None, "avatarThumbs": None}
+    for out in (slim.slim_user_profile(removed), slim.slim_users_list({"1": removed})["1"], slim.slim_identity_me(removed)):
+        assert out["avatar"] is None and out["avatarThumbs"] is None, out
 
 
 def case_slim_dashboard_helpers():

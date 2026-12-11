@@ -8,7 +8,7 @@ export interface OutboxRequest {
   body: string;
 }
 
-export type StoredRow = OutboxRow & { request: OutboxRequest };
+export type StoredRow = OutboxRow & { request: OutboxRequest; error?: { status: number; body: unknown } };
 
 const DB_NAME = "oi-outbox";
 const STORE = "rows";

@@ -177,7 +177,7 @@ class _Candidate:
                  "last_in_body", "last_in_id", "last_in_key", "last_operator_key", "run_first_at",
                  "turn", "close_reason", "close_msg_n", "tease_n", "last_worded_index",
                  "handoff_index", "rate", "turn_photo", "offer", "cap_hit", "nudge_pct", "sent_idx", "turn_ids", "quiet",
-                 "bot_nopic", "price_ask", "ppv_ctx", "last_id", "reacted")
+                 "bot_nopic", "price_ask", "ppv_ctx", "last_id", "last_idx", "reacted")
 
     def __init__(self, fan_id: int):
         self.fan_id = fan_id
@@ -214,6 +214,7 @@ class _Candidate:
         self.price_ask = False
         self.ppv_ctx: str | None = None
         self.last_id: int | None = None
+        self.last_idx = 0
         self.reacted = False
         self.cap_hit = False
         self.nudge_pct: int | None = None
@@ -246,7 +247,6 @@ async def _gather(account_id: str,
             tag = _REACTION_TAG[automation_kind]
             text = f"{text} {tag}" if text else tag
         c.messages.append((direction, text))
-        c.last_id = message_id
         own = message_id in landed_ids
         if own:
             c.sent_idx.add(len(c.messages) - 1)
@@ -255,6 +255,7 @@ async def _gather(account_id: str,
         if answers_him:
             c.last_dir = direction
             c.last_body = text
+            c.last_id, c.last_idx = message_id, len(c.messages) - 1
         if landed_ids and not own:
             c.handoff_index = len(c.messages) - 1
         if direction == "in":
@@ -1534,6 +1535,18 @@ def _closing_set(cfg: _RunConfig) -> bool:
     return cfg.closing is not None or bool(cfg.offers)
 
 
+async def _prep_offer(c: _Candidate, f, settings, *, account_id: str, keys: bool, now: datetime,
+                      paid: bool | None, ask: bool = True) -> None:
+    if ask:
+        await wcfi_price.probe(c, f, settings, account_id=account_id, keys=keys, now=now, paid=paid)
+    else:
+        c.price_ask = False
+    c.ppv_ctx = wcfi_react.context(f, settings, paid=bool(paid))
+    his = wcfi_bot.his_turn(c)
+    c.offer = wcfi_rate.offer(f, his, settings, keys=keys, price=c.price_ask)
+    c.nudge_pct = wcfi_rate.nudge_pct(f, his, settings, keys=keys)
+
+
 def _ppv_parts(ppv: _ClosingPPV | None) -> list[dict]:
     return [] if ppv is None else [{"media_files": ppv.media_ids, "price": ppv.price_cents / 100}]
 
@@ -2355,7 +2368,8 @@ async def _turn_bot_opener(t: _Turn, parts: list[str], landed: list[int], asked:
     if t.cfg.dry_run:
         t.out.kind, t.out.replies_sent = "dry_run", 1
         return t.out
-    await wcfi_react.first(t, parts, anchor)
+    if not await wcfi_react.first(t, parts, anchor):
+        return t.out
     failed = await _turn_send_bubbles(t, parts, landed, anchor=anchor, ledger=True)
     if landed:
         await _turn_bookkeep(t, landed, [], asked, None, planned=parts)
@@ -2633,12 +2647,10 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
             continue
         wcfi_react.reopen(c, fan)
         his_words = c.turn.admit(fan_id, cfg.turn_handoff_ids)
-        await wcfi_price.probe(c, fan, cfg.settings, account_id=account_id, keys=bool(cfg.rate_keys), now=now,
-                               paid=True if fan_id in content_payers else None)
-        c.ppv_ctx = wcfi_react.context(fan, cfg.settings, paid=fan_id in content_payers)
-        c.offer = wcfi_rate.offer(fan, wcfi_bot.his_turn(c), cfg.settings, keys=bool(cfg.rate_keys),
-                                  price=c.price_ask)
-        c.nudge_pct = wcfi_rate.nudge_pct(fan, wcfi_bot.his_turn(c), cfg.settings, keys=bool(cfg.rate_keys))
+        await _prep_offer(c, fan, cfg.settings, account_id=account_id, keys=bool(cfg.rate_keys), now=now,
+                          paid=True if fan_id in content_payers else None,
+                          ask=fan_id not in cfg.blacklist and not (fan_id in cfg.mid_funnel_fans
+                                                                   and fan_id not in cfg.force_ids))
         c.bot_nopic = wcfi_bot.nopic_action(bot_snap := bot_snaps.get(fan_id))
         v = wcfi_decide.decide(snap := _snapshot_of(
             c, fans.get(fan_id), now=now, handoff=his_words is not None,

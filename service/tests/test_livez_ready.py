@@ -67,6 +67,12 @@ def case_stale_mark_from_before_restart_is_not_ready():
     assert _livez("?cell=s05", CELL)["ready"] is True
 
 
+def case_ungated_relay_without_owner_mark_is_ready():
+    MARK.unlink(missing_ok=True)
+    assert _livez("?cell=s05", {**CELL, "OI_CELL_OWNER_MARK": ""})["ready"] is True
+    assert _livez("?cell=s09", {**CELL, "OI_CELL_OWNER_MARK": ""})["ready"] is False
+
+
 def case_other_cell_named_is_not_ready():
     _mark()
     body = _livez("?cell=s09", CELL)

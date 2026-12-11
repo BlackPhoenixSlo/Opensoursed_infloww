@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 import { useSendMessage } from "@/hooks/useSendMessage";
-import { discardQueued, sendVia, setOutboxPrincipal } from "@/lib/outboxFlusher";
+import { discardQueued, savedOutbox, sendVia, setOutboxPrincipal, warmOutbox } from "@/lib/outboxFlusher";
 import { RelayError, type OFMessage } from "@/lib/relay";
 import type { StoredRow } from "@/lib/outboxStore";
 
@@ -19,6 +19,7 @@ vi.mock("@/lib/outboxFlusher", () => ({
   discardQueued: vi.fn(async () => true),
   isOutboxDeleted: (e: unknown) => (e as { deleted?: boolean } | null)?.deleted === true,
   isOutboxNotSent: (e: unknown) => (e as { notSent?: boolean } | null)?.notSent === true,
+  isOutboxCheckChat: (e: unknown) => (e as { checkChat?: boolean } | null)?.checkChat === true,
   sendVia: vi.fn((_send: unknown, post: () => Promise<unknown>) => post()),
   setOutboxPrincipal: vi.fn(),
   warmOutbox: vi.fn(async () => {}),
@@ -97,6 +98,18 @@ describe("outbox principal", () => {
   });
 });
 
+describe("outbox effect", () => {
+  it("re-renders with a new hook handle each time do not re-read the outbox or re-probe the Cell", async () => {
+    const { rerender } = renderHook(() => useSendMessage({ accountId: ACCT, fanId: FAN, hookHandle: stubHandle() }), { wrapper });
+    await flush();
+    for (let i = 0; i < 5; i++) rerender();
+    await flush();
+    expect(savedOutbox).toHaveBeenCalledTimes(1);
+    expect(warmOutbox).toHaveBeenCalledTimes(1);
+    expect(setOutboxPrincipal).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("after a reload, saved sends for this fan come back as Waiting to send", () => {
   it("rebuilds the bubble from the saved row and marks it queued", async () => {
     const { handle, shown, tempId } = await reloaded();
@@ -114,9 +127,10 @@ describe("after a reload, saved sends for this fan come back as Waiting to send"
 
   it("check the chat → the bubble shows may-have-sent, no Retry", async () => {
     const { handle, d, tempId, result } = await reloaded();
-    d.reject(new Error("May have sent — check the chat"));
+    d.reject(Object.assign(new Error("May have sent — check the chat"), { checkChat: true }));
     await flush();
     expect(vi.mocked(handle.failLocal).mock.calls[0]).toEqual([tempId, expect.objectContaining({ uncertain: true })]);
+    expect(vi.mocked(handle.failLocal).mock.calls[0][1]).not.toHaveProperty("updating");
     await expect(result.current.retry(tempId)).resolves.toMatchObject({ sent: false, failure: { uncertain: true } });
   });
 
@@ -159,7 +173,10 @@ describe("deleting a Waiting to send bubble", () => {
 
   it("server may be sending → Discard keeps the bubble and it turns may-have-sent", async () => {
     const { handle, tempId, result, d } = await reloaded();
-    vi.mocked(discardQueued).mockImplementationOnce(async () => { d.reject(new Error("May have sent — check the chat")); return false; });
+    vi.mocked(discardQueued).mockImplementationOnce(async () => {
+      d.reject(Object.assign(new Error("May have sent — check the chat"), { checkChat: true }));
+      return false;
+    });
     act(() => { result.current.cancelOptimistic(tempId); });
     await flush();
     expect(vi.mocked(handle.dropLocal).mock.calls.some(([t]) => t === tempId)).toBe(false);

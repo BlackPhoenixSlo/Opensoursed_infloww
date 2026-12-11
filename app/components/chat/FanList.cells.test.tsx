@@ -221,7 +221,7 @@ it.each([
   }
 }, 20_000);
 
-it("All inbox Unread: a Cell that stays down is probed every 2 s via /livez?cell=, its chats not re-read", async () => {
+it("All inbox Unread: a Cell that stays down is probed via /livez?cell= with backoff (2 s growing to 60 s), its chats not re-read", async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   try {
     s03Down = false;
@@ -235,8 +235,8 @@ it("All inbox Unread: a Cell that stays down is probed every 2 s via /livez?cell
     const calls = (part: string) => relayGet.mock.calls.filter(([p]) => p.includes(part)).length;
     const probes = (cell: string) => probe.mock.calls.filter(([u]) => u === `/livez?cell=${cell}`).length;
     expect(calls("filter=unread")).toBe(2);
-    expect(probes("s02")).toBeGreaterThanOrEqual(25);
-    expect(probes("s03")).toBeGreaterThanOrEqual(25);
+    expect(probes("s02")).toBe(4);
+    expect(probes("s03")).toBe(4);
     expect(screen.getByText("Cell s02, Cell s03: Cell down")).toBeInTheDocument();
     expect(screen.queryByText(/No conversations found/)).toBeNull();
   } finally {

@@ -14,10 +14,14 @@ from unittest.mock import patch  # noqa: E402
 from automations import pic_rating, wcfi_bot, wcfi_offers, wcfi_price, wcfi_rate, wcfi_settings  # noqa: E402
 from automations import welcome_chatter_for_info as wc  # noqa: E402
 from automations._router_jev import GateError  # noqa: E402
-from db.models import Fan  # noqa: E402
+from db.models import Blacklist, Fan  # noqa: E402
+from db.engine import get_session  # noqa: E402
 from test_wcfi_bot import DISC_SENT, _closed_and_discounted, _jev_stubbed, _ppvs, _say  # noqa: E402
 from test_wcfi_bot import _tick as _bot_tick  # noqa: E402
 from test_wcfi_haggle import OFFER, _offered  # noqa: E402
+from test_wcfi_haggle import _tick as _haggle_tick  # noqa: E402
+from test_wcfi_rate import _entered  # noqa: E402
+from test_wcfi_rate import _say as _rate_say  # noqa: E402
 
 NOW = datetime(2026, 12, 10, 12, 0)
 CLOSE = {"price_cents": 9500, "media_ids": [501, 502], "bundle": {"photos": 4, "videos": 2}}
@@ -176,6 +180,19 @@ async def case_live_sooo_much_after_the_closing_ppv_gets_the_haggle_offer():
         fake, fakes, n, llm = await _offered("acc_price1", 19_101, "omg sooo much")
     assert _texts(fake)[n:] == [wcfi_settings.HAGGLE_NO_AMOUNT, OFFER[1]] and len(fakes.llm) == llm, fake.sent[n:]
     assert len(jev.calls) == 1 and jev.calls[0]["ppv"].endswith("price $15, not bought"), jev.calls
+
+
+async def case_blacklisted_fan_spends_no_jev_call():
+    aid, fid = "acc_price3", 19_103
+    fake, _ = await _entered(aid, fid)
+    async with get_session() as s:
+        s.add(Blacklist(fan_id=fid))
+    n, jev = len(fake.sent), Jev(.65)
+    wcfi_price._seen.clear()
+    with patch.object(wcfi_price, "_ask", jev):
+        await _rate_say(aid, fid, "omg sooo much")
+        await _haggle_tick(aid)
+    assert _texts(fake)[n:] == [] and jev.calls == [], (fake.sent[n:], jev.calls)
 
 
 @_jev_stubbed

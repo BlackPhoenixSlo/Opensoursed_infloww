@@ -77,6 +77,7 @@ export function refreshCellMap(stale = false): Promise<CellMap> {
       for (const t of probes.values()) clearTimeout(t);
       probes.clear();
       outages.clear();
+      probeGaps.clear();
       map = m;
       armFollowUps();
     }
@@ -114,6 +115,7 @@ export function forgetCellMap(): void {
   for (const t of probes.values()) clearTimeout(t);
   probes.clear();
   outages.clear();
+  probeGaps.clear();
   probing.clear();
   downCells = [];
   grey = new Set();
@@ -174,6 +176,8 @@ const upListeners = new Set<() => void>();
 const probes = new Map<string, ReturnType<typeof setTimeout>>();
 const outages = new Map<string, number>();
 const probing = new Set<string>();
+const probeGaps = new Map<string, number>();
+const PROBE_MAX_MS = 60_000;
 let outageSeq = 0;
 
 export function onCellsUp(fn: () => void): () => void {
@@ -191,6 +195,7 @@ function noteOutcome(cell: string, down: boolean, scope = cellScopeToken()): voi
     probeLater(cell);
   } else {
     outages.delete(cell);
+    probeGaps.delete(cell);
     clearTimeout(probes.get(cell));
     probes.delete(cell);
     for (const source of Object.keys(sources) as Source[]) dispatch({ type: "up", scope: cellToken(map), cell }, source);
@@ -219,7 +224,12 @@ async function probe(cell: string): Promise<void> {
     probing.delete(cell);
   }
   if (ready && outages.get(cell) === outage) noteOutcome(cell, false);
-  else if (outages.has(cell)) probeLater(cell, Math.max(0, started + CELL_PROBE_MS - Date.now()));
+  else if (outages.has(cell)) {
+    const same = outages.get(cell) === outage;
+    const gap = same ? Math.min((probeGaps.get(cell) ?? CELL_PROBE_MS) * 2, PROBE_MAX_MS) : probeGaps.get(cell) ?? CELL_PROBE_MS;
+    if (same) probeGaps.set(cell, gap);
+    probeLater(cell, Math.max(0, started + gap - Date.now()));
+  }
 }
 
 export function retryDownCells(): void {
@@ -384,6 +394,7 @@ export async function askCells<T>(
         else if (!followUp) release();
       });
       else commit();
+      noteOutcome(cell, false, scope);
       result = { cell, accounts: ids, ok: true, value, partial: [...new Set([...partial, ...(refreshing ?? [])])] };
     } catch (e) {
       if (outer?.aborted) {
@@ -456,6 +467,7 @@ export function eachCellSettled<T>(read: CellRead<T>, { exclude = false }: { exc
     const paint = exclude ? AbortSignal.timeout(CELL_PAINT_MS) : undefined;
     try {
       const value = await read(cell, paint);
+      noteOutcome(cell, false, token);
       return { cell, ok: true as const, value };
     } catch (error) {
       const late = paint?.aborted === true;

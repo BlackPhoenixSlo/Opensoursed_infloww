@@ -316,12 +316,7 @@ it.each([
       await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
       expect(bundleTailReads.mock.calls).toEqual([["25"], ["25"], ["25"]]);
     }
-    const readAlone = initial === "slow" && scenario !== "timeout";
-    expect(result.current.down.map((cell) => cell.cell)).toEqual(scenario === "timeout" || readAlone ? ["a"] : []);
-    if (readAlone) {
-      vi.stubGlobal("fetch", vi.fn(async () => Response.json({ cell: "a", ready: true })));
-      await waitFor(() => expect(result.current.down).toEqual([]), { timeout: 4_000 });
-    }
+    expect(result.current.down.map((cell) => cell.cell)).toEqual(scenario === "timeout" ? ["a"] : []);
   } finally {
     off();
     vi.unstubAllGlobals();

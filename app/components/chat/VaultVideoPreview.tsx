@@ -84,7 +84,7 @@ function VaultVideoPreviewPlayer({ media, accountId, onClose, control }: VaultVi
     media.files?.preview?.url || media.files?.thumb?.url || null,
     accountId,
     media.id,
-  );
+  ) || media._thumb || "";
   const showError = !videoProps.src;
   return (
     // `fixed`, not `absolute`: reused outside the picker's portal (/vault), where absolute sizes to the wrong ancestor.

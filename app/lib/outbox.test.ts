@@ -5,12 +5,10 @@ import {
   type Action, type Answer, type Outbox, type OutboxRow, type Outcome, type RowStatus,
 } from "./outbox";
 
-const READY: Outbox = { ...EMPTY_OUTBOX, principal: "u1@ag", ledger: true };
+const READY: Outbox = { ...EMPTY_OUTBOX, principal: "u1@ag" };
 const run = (actions: Action[], from: Outbox = READY) => actions.reduce(outboxReducer, from);
-const enqueue = (opId: string, fan = "a/1", at = 0, extra: Partial<{ uploading: boolean }> = {}): Action =>
-  ({ type: "enqueue", opId, fan, at, uploading: extra.uploading });
+const enqueue = (opId: string, fan = "a/1", at = 0): Action => ({ type: "enqueue", opId, fan, at, cell: "c1" });
 const as = (principal: string): Action => ({ type: "principal", principal });
-const ledger = (on: boolean): Action => ({ type: "ledger", on });
 const reloaded = (row: Partial<OutboxRow>): Action => ({
   type: "load",
   rows: [{ opId: "x", fan: "a/1", principal: "u1@ag", createdAt: 0, status: "queued", ...row }],
@@ -19,7 +17,7 @@ const answer = (opId: string, a: Answer, at = 1000): Action => ({ type: "answer"
 const status = (s: Outbox, opId: string): RowStatus | undefined => s.rows.find((r) => r.opId === opId)?.status;
 const transport: Answer = { status: null };
 const paused: Answer = { status: 503, error: "writes_paused" };
-const flush = (opId: string, now = 10): Action => ({ type: "flush", opId, now });
+const flush = (opId: string, now = 10, cell = "c1"): Action => ({ type: "flush", opId, now, cell });
 
 describe("classifyAnswer", () => {
   it.each<[string, Answer, Outcome]>([
@@ -46,10 +44,8 @@ describe("classifyAnswer", () => {
 });
 
 describe("outboxReducer", () => {
-  it.each<[string, Outbox]>([
-    ["ledger off", { ...READY, ledger: false }],
-    ["principal unknown", { ...READY, principal: null }],
-  ])("%s → outbox stays off, nothing queued", (_name, from) => {
+  it("principal unknown → outbox stays off, nothing queued", () => {
+    const from = { ...READY, principal: null };
     expect(canEnqueue(from, "x")).toBe(false);
     expect(run([enqueue("x")], from)).toBe(from);
   });
@@ -61,10 +57,6 @@ describe("outboxReducer", () => {
 
   it.each<[string, Action[], RowStatus]>([
     ["fresh send goes straight out", [enqueue("x")], "flushing"],
-    ["fresh upload waits for its files", [enqueue("x", "a/1", 0, { uploading: true })], "uploading"],
-    ["upload done → queued", [enqueue("x", "a/1", 0, { uploading: true }), { type: "uploaded", opId: "x", at: 5 }], "queued"],
-    ["upload failed → attach again", [enqueue("x", "a/1", 0, { uploading: true }), { type: "upload-failed", opId: "x" }], "attach-again"],
-    ["upload-failed on a sent row is ignored", [enqueue("x"), answer("x", { status: 200 }), { type: "upload-failed", opId: "x" }], "sent"],
     ["200 → sent", [enqueue("x"), answer("x", { status: 200 })], "sent"],
     ["transport → queued", [enqueue("x"), answer("x", transport)], "queued"],
     ["bare 502 → queued", [enqueue("x"), answer("x", { status: 502 })], "queued"],
@@ -78,7 +70,11 @@ describe("outboxReducer", () => {
     ["other refusal → not sent", [enqueue("x"), answer("x", { status: 400 })], "not-sent"],
     ["uncertain 502 → check chat, never queued", [enqueue("x"), answer("x", { status: 502, uncertain: true })], "check-chat"],
     ["replay of queued row → flushing", [enqueue("x"), answer("x", transport), flush("x")], "flushing"],
-    ["replay of other principal's row refused", [enqueue("x"), answer("x", paused), as("u2@ag"), flush("x")], "not-sent"],
+    ["replay of other principal's row refused, row left alone", [enqueue("x"), answer("x", paused), as("u2@ag"), flush("x")], "queued"],
+    ["untried row, Creator moved Cell → replays to the new Cell", [enqueue("x"), answer("x", paused), flush("x", 10, "c2")], "flushing"],
+    ["tried row, same Cell → replays", [enqueue("x"), answer("x", transport), flush("x", 10, "c1")], "flushing"],
+    ["tried row, Creator moved Cell → check chat, never replayed", [enqueue("x"), answer("x", transport), flush("x", 10, "c2")], "check-chat"],
+    ["tried row saved without a Cell → check chat", [reloaded({ tried: true }), flush("x", 10, "c1")], "check-chat"],
     ["refusal after a transport error → check chat, never retryable", [enqueue("x"), answer("x", transport), flush("x"), answer("x", { status: 409, error: "stale_cell_gen" })], "check-chat"],
     ["refusal after writes_paused → not sent", [enqueue("x"), answer("x", paused), flush("x"), answer("x", { status: 400 })], "not-sent"],
     ["replay past 10 min refused", [enqueue("x"), answer("x", transport), flush("x", MAX_AGE_MS + 1)], "queued"],
@@ -113,9 +109,6 @@ describe("outboxReducer", () => {
     ["pending past 10 min → check chat",
       [enqueue("x", "a/1", 0), answer("x", { status: 409, error: "op_pending" }), { type: "age", now: MAX_AGE_MS + 1 }], "check-chat"],
     ["in flight is never aged", [enqueue("x", "a/1", 0), { type: "age", now: MAX_AGE_MS + 1 }], "flushing"],
-    ["uploading is never aged", [enqueue("x", "a/1", 0, { uploading: true }), { type: "age", now: MAX_AGE_MS + 1 }], "uploading"],
-    ["age counts from upload done",
-      [enqueue("x", "a/1", 0, { uploading: true }), { type: "uploaded", opId: "x", at: MAX_AGE_MS }, { type: "age", now: MAX_AGE_MS + 1 }], "queued"],
     ["check chat stays check chat",
       [enqueue("x", "a/1", 0), answer("x", { status: 409, error: "op_conflict" }), { type: "age", now: MAX_AGE_MS + 1 }], "check-chat"],
   ])("age: %s", (_name, actions, want) => {
@@ -124,61 +117,32 @@ describe("outboxReducer", () => {
 
   it.each<[string, Action[], RowStatus]>([
     ["queued row, same principal → replayable", [reloaded({}), as("u1@ag")], "queued"],
-    ["queued row, other principal → not sent", [reloaded({}), as("u2@ag")], "not-sent"],
-    ["pending row, other principal → not sent", [reloaded({ status: "pending-wait" }), as("u1@other")], "not-sent"],
+    ["queued row, other principal → left alone", [reloaded({}), as("u2@ag")], "queued"],
+    ["pending row, other principal → left alone", [reloaded({ status: "pending-wait" }), as("u1@other")], "pending-wait"],
     ["in flight at reload → queued for replay", [reloaded({ status: "flushing" })], "queued"],
     ["in flight at reload, then aged out → check chat", [reloaded({ status: "flushing" }), { type: "age", now: MAX_AGE_MS + 1 }], "check-chat"],
-    ["tried row, other principal → check chat", [reloaded({ tried: true }), as("u2@ag")], "check-chat"],
+    ["tried row, other principal → left alone", [reloaded({ tried: true }), as("u2@ag")], "queued"],
     ["in flight in a live tab → stays flushing", [{ ...reloaded({ status: "flushing" }), live: ["x"] } as Action], "flushing"],
-    ["upload unfinished at reload → attach again", [reloaded({ status: "uploading" })], "attach-again"],
     ["sent row stays sent on principal change", [reloaded({ status: "sent" }), as("u2@ag")], "sent"],
     ["principal change mid-send, then 200 → sent", [enqueue("x"), as("u2@ag"), answer("x", { status: 200 })], "sent"],
-    ["principal change mid-upload, then uploaded → not sent",
-      [enqueue("x", "a/1", 0, { uploading: true }), as("u2@ag"), { type: "uploaded", opId: "x", at: 5 }], "not-sent"],
-    ["principal change mid-send, then writes_paused → not sent", [enqueue("x"), as("u2@ag"), answer("x", paused)], "not-sent"],
-    ["principal change mid-send, then transport → check chat", [enqueue("x"), as("u2@ag"), answer("x", transport)], "check-chat"],
-    ["principal change mid-send, then op_pending → check chat",
-      [enqueue("x"), as("u2@ag"), answer("x", { status: 409, error: "op_pending" })], "check-chat"],
+    ["principal change mid-send, then writes_paused → queued for its own principal", [enqueue("x"), as("u2@ag"), answer("x", paused)], "queued"],
   ])("reload: %s", (_name, actions, want) => {
     expect(status(run(actions), "x")).toBe(want);
   });
 
-  it("other principal's row loaded after the session is known → not sent", () => {
-    expect(status(run([reloaded({ principal: "u2@ag" })]), "x")).toBe("not-sent");
+  it("other principal's row loaded after the session is known → left alone", () => {
+    expect(status(run([reloaded({ principal: "u2@ag" })]), "x")).toBe("queued");
   });
 
   it("after reload, another principal's row is never picked", () => {
     const loaded = run([reloaded({ status: "flushing" })], EMPTY_OUTBOX);
-    expect(nextToFlush(run([as("u2@ag"), ledger(true)], loaded), 10)).toBeNull();
-    expect(nextToFlush(run([as("u1@ag"), ledger(true)], loaded), 10)?.opId).toBe("x");
+    expect(nextToFlush(run([as("u2@ag")], loaded), 10)).toBeNull();
+    expect(nextToFlush(run([as("u1@ag")], loaded), 10)?.opId).toBe("x");
   });
 
-  it("principal change mid-send, transport error frees the fan for the new principal", () => {
-    const s = run([enqueue("x", "a/1", 0), as("u2@ag"), enqueue("y", "a/1", 5), answer("x", transport)]);
-    expect([status(s, "x"), status(s, "y"), nextToFlush(s, 10)?.opId]).toEqual(["check-chat", "queued", "y"]);
-    expect(s.rows.find((r) => r.opId === "y")?.principal).toBe("u2@ag");
-  });
-
-  it.each<[string, Action[], string | null]>([
-    ["ledger off → queued row held, never replayed", [enqueue("x"), answer("x", transport), ledger(false)], null],
-    ["ledger off → pending row held", [enqueue("x"), answer("x", { status: 409, error: "op_pending" }, 0), ledger(false)], null],
-    ["ledger off → never-tried row held too", [enqueue("x"), enqueue("y", "a/1", 5), answer("x", { status: 200 }), ledger(false)], null],
-    ["ledger back on → replay resumes", [enqueue("x"), answer("x", transport), ledger(false), ledger(true)], "x"],
-  ])("ledger: %s", (_name, actions, want) => {
-    const s = run(actions);
-    expect(nextToFlush(s, PENDING_WAIT_MS)?.opId ?? null).toBe(want);
-  });
-
-  it("ledger off → flush refused", () => {
-    expect(status(run([enqueue("x"), answer("x", transport), ledger(false), flush("x")]), "x")).toBe("queued");
-  });
-
-  it.each<[string, Action[], RowStatus | undefined]>([
-    ["queued row deleted", [enqueue("x"), answer("x", transport), { type: "delete", opId: "x" }], undefined],
-    ["check-chat row deleted", [enqueue("x"), answer("x", { status: 409, error: "op_conflict" }), { type: "delete", opId: "x" }], undefined],
-    ["in-flight row not deleted", [enqueue("x"), { type: "delete", opId: "x" }], "flushing"],
-  ])("delete: %s", (_name, actions, want) => {
-    expect(status(run(actions), "x")).toBe(want);
+  it("the move check records the Cell a replay went to", () => {
+    const s = run([enqueue("x"), answer("x", paused), flush("x", 10, "c2")]);
+    expect(s.rows[0].cell).toBe("c2");
   });
 });
 
@@ -190,7 +154,6 @@ describe("per-fan order", () => {
     ["other fan goes straight out", [enqueue("x"), answer("x", transport), enqueue("y", "a/2", 5)], { x: "queued", y: "flushing" }],
     ["in-flight send holds the next one", [enqueue("x"), enqueue("y", "a/1", 5)], { x: "flushing", y: "queued" }],
     ["stale flush of a later row refused", [enqueue("x"), answer("x", transport), enqueue("y", "a/1", 5), flush("y")], { x: "queued", y: "queued" }],
-    ["uploading send does not hold the next one", [enqueue("x", "a/1", 0, { uploading: true }), enqueue("y", "a/1", 5)], { x: "uploading", y: "flushing" }],
   ])("%s", (_name, actions, want) => {
     const s = run(actions);
     expect(Object.fromEntries(s.rows.map((r) => [r.opId, r.status]))).toEqual(want);
@@ -211,13 +174,17 @@ describe("per-fan order", () => {
       [...queued("a", "a/1", 10), enqueue("b", "a/1", 20), flush("a"), ...queued("c", "a/2", 30)], "c"],
     ["fan waiting on op_pending holds its later rows",
       [enqueue("a", "a/1", 10), answer("a", { status: 409, error: "op_pending" }, 10), enqueue("b", "a/1", 20)], null],
-    ["uploading row is not flushed", [enqueue("a", "a/1", 10, { uploading: true })], null],
     ["terminal rows are not flushed", [enqueue("a", "a/1", 10), answer("a", { status: 409, error: "op_conflict" })], null],
     ["after check chat the fan's next row may go", [enqueue("a", "a/1", 10), answer("a", transport), enqueue("b", "a/1", 20),
       flush("a"), answer("a", { status: 409, error: "op_conflict" })], "b"],
     ["after an in-flight send lands the held row may go", [enqueue("a", "a/1", 10), enqueue("b", "a/1", 20), answer("a", { status: 200 })], "b"],
   ])("nextToFlush: %s", (_name, actions, want) => {
     expect(nextToFlush(run(actions), 10)?.opId ?? null).toBe(want);
+  });
+
+  it("fans the pass already skipped are not picked", () => {
+    const s = run([...queued("a", "a/1", 10), ...queued("b", "a/2", 20)]);
+    expect(nextToFlush(s, 30, new Set(["a/1"]))?.opId).toBe("b");
   });
 
   it("an expired row is never picked, even before age runs", () => {

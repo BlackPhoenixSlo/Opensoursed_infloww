@@ -4055,7 +4055,7 @@ def of_payout_requests(limit: int = Query(10, ge=1, le=50), offset: int = Query(
 
 @app.get("/api/of/v2/subscriptions/count/all")
 def of_subscription_counts_all():
-    """Full subscription breakdown (active/expired/blocked/etc) + subscribers + bookmarks."""
+    """Subscriber counts only: subscribers.{active,all,expired}."""
     return of_wire_slim.slim_sub_counts(_proxy(lambda: _get_client().subscription_counts_all()))
 
 @app.get("/api/of/v2/subscriptions/subscribers/chart")

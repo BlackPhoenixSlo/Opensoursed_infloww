@@ -35,15 +35,15 @@ def context(f, settings, *, paid: bool) -> str | None:
 
 
 def reopen(c, fan) -> None:
-    if (fan is not None and c.last_dir == "out" and len(c.messages) > 1 and c.last_id is not None
+    if (fan is not None and c.last_dir == "out" and c.last_idx > 0 and c.last_id is not None
             and fan_state(fan, STATE_KEY).get("msg") == str(c.last_id)):
         c.last_dir, c.last_body, c.reacted = "in", c.last_in_body, True
-        c.handoff_index = len(c.messages) - 2
+        c.handoff_index = c.last_idx - 1
 
 
 def due(t, *, capped: bool) -> bool:
     c = t.c
-    return (t.cfg.settings.react_first_on and not capped and c.last_dir == "in" and not getattr(c, "reacted", False)
+    return (t.cfg.settings.react_first_on and not capped and c.last_dir == "in" and not c.reacted
             and bool("".join(wcfi_bot.turn_texts(wcfi_bot.his_turn(c))).strip()))
 
 
@@ -75,15 +75,17 @@ async def write(t, scripted: list[str], *, capped: bool, purpose: str | None = N
     return line
 
 
-async def first(t, scripted: list[str], anchor: str, *, still=None) -> None:
+async def first(t, scripted: list[str], anchor: str, *, still=None) -> bool:
     from . import welcome_chatter_for_info as wc
     line = await write(t, scripted, capped=t.cfg.llm_capped)
     if line is None:
-        return
+        return True
     sent_ok, last, ids = t.sent_ok, t.last_sent, set(t.sent_ids)
     try:
-        await wc._turn_send_bubbles(t, [line], [], anchor=f"{anchor}:react", ledger=True, still=still, bump=False)
+        failed = await wc._turn_send_bubbles(t, [line], [], anchor=f"{anchor}:react", ledger=True, still=still,
+                                             bump=False)
     finally:
         t.sent_ok, t.last_sent = sent_ok, last
     if new := t.sent_ids - ids:
         await wcfi_rate.save(t, {"msg": str(next(iter(new)))}, STATE_KEY)
+    return not failed

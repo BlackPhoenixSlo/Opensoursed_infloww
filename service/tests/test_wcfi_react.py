@@ -13,7 +13,8 @@ from types import SimpleNamespace  # noqa: E402
 import llm_client  # noqa: E402
 from automations import pic_rating, wcfi_offers, wcfi_react, wcfi_settings  # noqa: E402
 from automations import welcome_chatter_for_info as wc  # noqa: E402
-from db.models import Fan  # noqa: E402
+from db.engine import get_session  # noqa: E402
+from db.models import Fan, Message  # noqa: E402
 from test_wcfi_rate import CHAT, CLOSING, _age, _entered, _say, _st, _texts  # noqa: E402
 from test_wcfi_rate import _tick as _rate_tick  # noqa: E402
 from test_wcfi_haggle import OFFER  # noqa: E402
@@ -91,6 +92,57 @@ async def case_scripted_send_fails_then_rerun_with_llm_down_sends_it_once():
     assert all("word for word" not in json.dumps(c, ensure_ascii=False) for c in seen), seen
     await _tick(aid)
     assert _texts(fake)[n:] == [CHAT, *OFFER], fake.sent[n:]
+
+
+async def case_auto_pic_after_landed_reaction_still_reopens_the_scripted_line():
+    aid, fid = "acc_react9", 19_109
+    fake, fakes, n, _ = await _haggled(aid, fid)
+    real_send, real_chat = fake.send_message, llm_client.chat
+    calls = {"n": 0}
+
+    def flaky(chat_id, text, **kw):
+        calls["n"] += 1
+        if calls["n"] == 2:
+            raise RuntimeError("of down")
+        return real_send(chat_id, text, **kw)
+    fake.send_message = flaky
+    await _tick(aid)
+    assert _texts(fake)[n:] == [CHAT], fake.sent[n:]
+    async with get_session() as s:
+        s.add(Message(account_id=aid, fan_id=fid, message_id=fid * 10_000 + 9_001, direction="out", body="",
+                      automation_kind="image_reply", media_count=1, created_at=datetime.utcnow()))
+
+    async def boom(**kw):
+        raise RuntimeError("llm down")
+    llm_client.chat = boom
+    try:
+        await _tick(aid)
+    finally:
+        llm_client.chat = real_chat
+    assert _texts(fake)[n:] == [CHAT, *OFFER], fake.sent[n:]
+
+
+async def case_reaction_send_fails_scripted_line_waits_for_next_turn():
+    aid, fid = "acc_react8", 19_108
+    fake, fakes, n, _ = await _haggled(aid, fid)
+    real_send = fake.send_message
+    calls = {"n": 0}
+
+    def flaky(chat_id, text, **kw):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("of down")
+        return real_send(chat_id, text, **kw)
+    fake.send_message = flaky
+    assert (await _tick(aid))["errors"] == 1
+    assert _texts(fake)[n:] == [], fake.sent[n:]
+    assert not (await _st(aid, fid)).get("rate_asked_at")
+    assert (await _tick(aid))["op_uncertain"] == 1 and _texts(fake)[n:] == [], fake.sent[n:]
+    held = wc.send_ops.uncertain(aid)
+    assert len(held) == 1 and wc.send_ops.resolve(aid, held[0]["op_id"], False, "test"), held
+    await _tick(aid)
+    assert _texts(fake)[n:] == [CHAT, *OFFER], fake.sent[n:]
+    assert (await _st(aid, fid))["rate_asked_at"]
 
 
 async def case_capped_sends_the_scripted_line_alone():

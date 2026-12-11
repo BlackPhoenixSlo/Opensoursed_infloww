@@ -84,19 +84,17 @@ describe("down Cell rule in the fan-out helper", () => {
     expect(hook.result.current).toEqual([]);
   });
 
-  it("an inbox / roster answer keeps the chip while /livez?cell= says not ready; ready clears it", async () => {
+  it.each<[string, () => Promise<unknown>]>([
+    ["an inbox answer", async () => askCells(await loadCellMap(), ["30"], undefined, async () => ({ value: 1, partial: [] }))],
+    ["a fan-out read", () => eachCellSettled(async () => 1)],
+  ])("%s from the Cell clears its chip even while /livez?cell= says not ready", async (_, read) => {
     vi.useFakeTimers();
-    let ready = false;
-    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ cell: "s03", ready })));
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ cell: "s03", ready: false })));
     cells(new Set(["s03"]));
     const hook = renderHook(() => useDownCells());
     await act(() => acrossCells("/x", merge, { exclude: true }));
-    await act(async () => { await askCells(await loadCellMap(), ["30"], undefined, async () => ({ value: 1, partial: [] })); });
-    await act(() => eachCellSettled(async () => 1));
-    await act(() => vi.advanceTimersByTimeAsync(2_000));
     expect(hook.result.current.map((d) => d.cell)).toEqual(["s03"]);
-    ready = true;
-    await act(() => vi.advanceTimersByTimeAsync(2_000));
+    await act(async () => { await read(); });
     expect(hook.result.current).toEqual([]);
   });
 
@@ -123,7 +121,7 @@ describe("down Cell rule in the fan-out helper", () => {
     expect(hook.result.current).toEqual([]);
   });
 
-  it("a probe that times out: the next starts 2 s after the last one started, one in flight", async () => {
+  it("a probe that times out: gaps grow from 2 s to a 60 s cap, one in flight", async () => {
     vi.useFakeTimers();
     vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
       const c = new AbortController();
@@ -141,8 +139,16 @@ describe("down Cell rule in the fan-out helper", () => {
     await act(() => acrossCells("/x", merge, { exclude: true }));
     await act(() => vi.advanceTimersByTimeAsync(2_000));
     expect(livez).toHaveBeenCalledTimes(1);
-    await act(() => vi.advanceTimersByTimeAsync(7_999));
-    expect(livez).toHaveBeenCalledTimes(4);
+    await act(() => vi.advanceTimersByTimeAsync(3_999));
+    expect(livez).toHaveBeenCalledTimes(1);
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(livez).toHaveBeenCalledTimes(2);
+    await act(() => vi.advanceTimersByTimeAsync(116_000));
+    expect(livez).toHaveBeenCalledTimes(6);
+    await act(() => vi.advanceTimersByTimeAsync(59_999));
+    expect(livez).toHaveBeenCalledTimes(6);
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(livez).toHaveBeenCalledTimes(7);
     expect(most).toBe(1);
   });
 
@@ -156,7 +162,7 @@ describe("down Cell rule in the fan-out helper", () => {
     expect(hook.result.current).toEqual([]);
   });
 
-  it("only the down Cell is probed via /livez?cell= every 2 s until ready, then listeners hear once", async () => {
+  it("only the down Cell is probed via /livez?cell= with backoff until ready, then listeners hear once", async () => {
     vi.useFakeTimers();
     const down = new Set(["s03"]);
     cells(down);
@@ -172,11 +178,11 @@ describe("down Cell rule in the fan-out helper", () => {
     const probes = () => livez.mock.calls.map(([u]) => u);
     await act(() => vi.advanceTimersByTimeAsync(2_000));
     expect(probes()).toEqual(["/livez?cell=s03"]);
-    await act(() => vi.advanceTimersByTimeAsync(2_000));
+    await act(() => vi.advanceTimersByTimeAsync(4_000));
     expect(probes()).toEqual(["/livez?cell=s03", "/livez?cell=s03"]);
     expect(hook.result.current).toHaveLength(1);
     down.clear();
-    await act(() => vi.advanceTimersByTimeAsync(1_999));
+    await act(() => vi.advanceTimersByTimeAsync(7_999));
     expect(probes()).toHaveLength(2);
     await act(() => vi.advanceTimersByTimeAsync(1));
     expect(probes()).toHaveLength(3);

@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import _harness
 
-import hashlib  # noqa: E402
 import json  # noqa: E402
 from datetime import datetime, timedelta  # noqa: E402
 from types import SimpleNamespace  # noqa: E402
@@ -14,17 +13,6 @@ from automations import full_ai_test as t  # noqa: E402
 T0 = datetime(2026, 11, 14, 20, 0)
 NO = "no piece yet"
 KEYS = ("his_lines_since_last_piece", "pieces_this_sitting", "unasked_pieces_this_sitting")
-# Captured on 9718d06e3 (its `_router_jev.py`, before any 03d edit) with `_flag_off_request`.
-# Re-pinned 2026-11-15: `asks_if_ai` reads `fan_new_messages` only in test + live (NEW-158).
-# Re-pinned 2026-11-16: test + live ask `asks_offer_details` (NEW-165); without it the 11-15 pins hold.
-# Re-pinned 2026-11-17: `asks_offer_details` took its probed wording (NEW-165); nothing else moved.
-FLAG_OFF_TEST_REQUEST_SHA = {
-    False: "98eb96d747afa7a1995d5ca95a67ac2c4b06b3b9a8f3b344e5d1baf59fb7a111",
-    # 9718d06e3's pin was 30a0de07…; the no-Spacing `scene_offer` wording (NEW-133 update, off-path
-    # wording PR) re-pinned it, then again 2026-11-14 (its false side lost "he just said no to buying
-    # or cannot pay": a decline sells now). Shadow's request is not in it (QUESTION_VERSION, golden).
-    True: "2af18278a1dce34c3c5f149b0b234c9a5fd853b9cc40585cab02e9e2d3336048",
-}
 PRE_03D_TEST_VERSION = "d6d23cee85f2"
 
 
@@ -119,12 +107,6 @@ def case_spacing_questions():
         shadow = rj._questions("shadow", scene, spacing=True)
         assert {q: v.model_dump() for q, v in shadow.items()} == \
             {q: v.model_dump() for q, v in rj._questions().items()}, scene
-
-
-def _flag_off_request(scene: bool) -> str:
-    d = {"questions": {q: v.model_dump(mode="json") for q, v in rj._questions("test", scene).items()},
-         "state_keys": [*rj.state([], [], "", "", "").keys(), *(rj.SCENE_STATE_KEYS if scene else ())]}
-    return hashlib.sha256(json.dumps(d, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
 
 
 def case_question_versions():

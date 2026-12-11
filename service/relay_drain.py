@@ -8,6 +8,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
 import automation_executor as ax
+import send_ops
 from deploy_notice import _local
 
 log = logging.getLogger(__name__)
@@ -53,6 +54,14 @@ async def _run() -> None:
     (log.info if _drained else log.warning)("relay_predrain done %s", status())
 
 
+async def _with_ledger() -> dict:
+    try:
+        claimed = (await asyncio.to_thread(send_ops.in_flight))["claimed"]
+    except Exception:
+        claimed = None
+    return {**status(), "ledger_claims": claimed}
+
+
 async def drain() -> dict:
     global _state, _drained, _wait
     if _state in ("idle", "released"):
@@ -72,5 +81,5 @@ async def relay_drain_hook(request: Request, call_next) -> Response:
     if request.method == "POST":
         return JSONResponse(await drain())
     if request.method == "GET":
-        return JSONResponse(status())
+        return JSONResponse(await _with_ledger())
     return JSONResponse({"detail": "method not allowed"}, status_code=405)

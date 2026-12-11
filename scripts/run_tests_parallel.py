@@ -197,11 +197,12 @@ def _zygote_main(sock_fd: int) -> int:
                     pass
                 _reap()
             if sock in readable:
-                data, fds, _flags, _addr = socket.recv_fds(sock, 262144, 2)
-                if not data:
+                head, fds, _flags, _addr = socket.recv_fds(sock, 4, 2)
+                if not head:
                     break
+                head += _recv_exact(sock, 4 - len(head))
                 out_fd, exit_fd = fds
-                req = json.loads(data.decode("utf-8"))
+                req = json.loads(_recv_exact(sock, struct.unpack("!I", head)[0]).decode("utf-8"))
                 pid = os.fork()
                 if pid == 0:
                     signal.set_wakeup_fd(-1)
@@ -257,7 +258,8 @@ class _Zygote:
         payload = json.dumps({"path": str(path), "env": env}).encode("utf-8")
         try:
             with self._lock:
-                socket.send_fds(self._sock, [payload], [out_w, exit_w])
+                socket.send_fds(self._sock, [struct.pack("!I", len(payload))], [out_w, exit_w])
+                self._sock.sendall(payload)
                 raw = _recv_exact(self._sock, 8)
             if len(raw) != 8:
                 raise RuntimeError("prefork zygote closed unexpectedly")
@@ -316,11 +318,11 @@ def _run_prefork(zygote: _Zygote, path: Path, timeout: float) -> tuple[int, floa
             except ProcessLookupError:
                 pass
             ready, _, _ = select.select([exit_r], [], [], 10.0)
+            try:
+                os.killpg(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
             if not ready:
-                try:
-                    os.killpg(pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
                 ready, _, _ = select.select([exit_r], [], [], 5.0)
             raw = _read_exact(exit_r, 4) if ready else b""
             rc = struct.unpack("!i", raw)[0] if len(raw) == 4 else -signal.SIGKILL

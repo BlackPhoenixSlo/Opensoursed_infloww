@@ -585,8 +585,8 @@ async def stamp_tease(t: _Turn) -> None:
 async def _send_and_stamp(t: _Turn, parts: list[str], anchor: str, stamp, *, ledger: bool = False,
                           first_lands: bool = False, still=None, react: bool = False) -> bool:
     await wc._turn_mark_read(t)
-    if react:
-        await wcfi_react.first(t, parts, anchor, still=still)
+    if react and not await wcfi_react.first(t, parts, anchor, still=still):
+        return False
     landed: list[int] = []
     try:
         await wc._turn_send_bubbles(t, parts, landed, anchor=anchor, ledger=ledger, still=still)

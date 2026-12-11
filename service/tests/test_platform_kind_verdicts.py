@@ -2111,6 +2111,21 @@ async def case_only_a_part_routing_platform_prechecks_every_full_ai_part():
     assert full_ai_live._routes_parts(aid) is True
 
 
+async def case_two_sends_change_the_effect_signature():
+    async def send(aid, _payload, *, run_id):
+        client = ax._make_client(aid)
+        for _ in range(count):
+            client.send_message(FAN, "hi")
+        return {}
+
+    for platform, effect in (("onlyfans", "send_message"), ("fansly", "POST /message")):
+        effects = []
+        with patch.dict(automation_registry._REGISTRY, {"scheduled_send": send}):
+            for count in (1, 2):
+                effects.append((await observe(platform, "scheduled_send", "text"))[2])
+        assert effects == [(effect,), (f"{effect}×2",)], (platform, effects)
+
+
 def _send_ops_rows(aid: str) -> int:
     con = sqlite3.connect(_harness.DB_PATH)
     try:

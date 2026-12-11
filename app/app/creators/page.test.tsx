@@ -763,6 +763,9 @@ describe("/creators — extras between the table and the footer", () => {
     for (const card of ["Other agencies' AI keys", "Server keys"]) {
       expect((await within(details).findAllByRole("heading", { name: card })).length).toBeGreaterThan(0);
     }
+    details.open = false;
+    fireEvent(details, new Event("toggle"));
+    expect(within(details).getAllByRole("heading", { name: "Server keys", hidden: true }).length).toBeGreaterThan(0);
     unmount();
 
     me = { is_admin: false };

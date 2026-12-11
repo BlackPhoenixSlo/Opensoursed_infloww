@@ -18,7 +18,7 @@ from auth import assert_account_owned
 from automation_registry import kind_family
 from automations import _language, cat_stickers, full_ai_photo, wcfi_decide
 from automations import pic_rating, wcfi_bot, wcfi_early, wcfi_offers, wcfi_rate, wcfi_rules, wcfi_sell, wcfi_settings
-from automations import wcfi_personal_ask, wcfi_price, wcfi_react, wcfi_style
+from automations import wcfi_personal_ask, wcfi_react, wcfi_style
 from automations._bubbles import _strip_html
 from automations import welcome_chatter_for_info as wc
 from automations._model_pick import resolve_model
@@ -548,14 +548,7 @@ async def _turn_of(body: TestTurn, fan_id: int) -> dict[str, Any]:
         put_fan_state(f, wcfi_offers.STATE_KEY, _close_of(open_rs))
         put_fan_state(f, pic_rating.STATE_KEY, {**wcfi_rate.state_of(f), "close_at": t.now.isoformat(),
                                                 **_rate_patch(open_rs)})
-    if rs is not None and kept and kept[-1].dir == "in":
-        await wcfi_price.probe(c, f, cfg.settings, account_id=aid, keys=bool(cfg.rate_keys), now=t.now,
-                               paid=body.bought)
-    c.ppv_ctx = wcfi_react.context(f, cfg.settings, paid=body.bought) if rs is not None else None
-    if open_rs is not None:
-        c.offer = wcfi_rate.offer(f, wcfi_bot.his_turn(c), cfg.settings, keys=bool(cfg.rate_keys),
-                                  price=c.price_ask)
-        c.nudge_pct = wcfi_rate.nudge_pct(f, wcfi_bot.his_turn(c), cfg.settings, keys=bool(cfg.rate_keys))
+    await wc._prep_offer(c, f, cfg.settings, account_id=aid, keys=bool(cfg.rate_keys), now=t.now, paid=body.bought)
     snap = _rate_snap(body, t, open_rs) if open_rs is not None else None
     action = c.rate = wcfi_decide.rate_action(snap) if snap is not None else None
     arm, signal = (None, None) if open_rs is not None else await wcfi_bot.pick(t, welcome_recorded=True)

@@ -41,6 +41,13 @@ def _slim_thumbs(v: Any) -> dict[str, str] | None:
     return out or None
 
 
+def _keep_null_avatar(src: dict, out: dict) -> dict:
+    for k in ("avatar", "avatarThumbs"):
+        if k in src and src[k] is None:
+            out[k] = None
+    return out
+
+
 def _slim_user_mini(u: Any) -> Any:
     if not isinstance(u, dict):
         return u
@@ -98,7 +105,7 @@ def slim_transactions(resp: Any) -> Any:
 def slim_identity_me(me: Any) -> Any:
     if not isinstance(me, dict) or "id" not in me:
         return me
-    out = _pick(me, _IDENTITY_ME_KEYS)
+    out = _keep_null_avatar(me, _pick(me, _IDENTITY_ME_KEYS))
     thumbs = _slim_thumbs(me.get("avatarThumbs"))
     if thumbs:
         out["avatarThumbs"] = thumbs
@@ -129,7 +136,7 @@ def slim_new_fans(resp: Any) -> Any:
 def _slim_user_entry(u: Any, keys: tuple[str, ...], *, include_lists: bool) -> Any:
     if not isinstance(u, dict):
         return u
-    out = _pick(u, keys)
+    out = _keep_null_avatar(u, _pick(u, keys))
     thumbs = _slim_thumbs(u.get("avatarThumbs"))
     if thumbs:
         out["avatarThumbs"] = thumbs

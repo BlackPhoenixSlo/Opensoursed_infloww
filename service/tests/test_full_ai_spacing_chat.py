@@ -9,25 +9,19 @@ from _full_ai_sell_helpers import (  # noqa: E402
 import contextlib  # noqa: E402
 import hashlib  # noqa: E402
 import json  # noqa: E402
-from datetime import timedelta  # noqa: E402
-from pathlib import Path  # noqa: E402
 
 from _full_ai_fixtures import (  # noqa: E402
-    KIND, QUIET, T0, FakeJev, FakeWriterHTTP, _dm, _fake_jev, _msg, _seed,
+    QUIET, FakeJev, FakeWriterHTTP, _fake_jev,
 )
-from automation_executor import run_once  # noqa: E402
 from automations import _price_jev  # noqa: E402
 from automations import _router_jev as rj  # noqa: E402
 from automations.full_ai_config import DEFAULTS  # noqa: E402
-from db.engine import get_session  # noqa: E402
-from db.models import Transaction  # noqa: E402
 
 SETTLE = "/admin/full-ai/test/settle"
 KEYS = rj.SPACING_STATE_KEYS
 NO = "no piece yet"
 VAULT = {101: "$10", 202: "$50", 303: "$100", 404: "$25", 505: "$50", 606: "$10"}
-GOLDEN = Path(__file__).with_name("test_full_ai_router_test_mode.shadow_request.golden.json")
-# test_full_ai_spacing.py's pin (9718d06e3), questions + state key list, by `sext_scene`.
+# Flag-off Test request sha (questions + state key list), by `sext_scene`, pinned at 9718d06e3.
 # Re-pinned 2026-11-15: `asks_if_ai` reads `fan_new_messages` only in test + live (NEW-158).
 # Re-pinned 2026-11-16: test + live ask `asks_offer_details` (NEW-165); without it the 11-15 pins hold.
 # Re-pinned 2026-11-17: `asks_offer_details` took its probed wording (NEW-165); nothing else moved.
@@ -160,13 +154,6 @@ def case_switch_off():
         if scene:
             assert _wording(call["questions"]["scene_offer"]) == rj.TEST_NOULS["scene_offer"]
         assert _request_sha(call, scene) == FLAG_OFF_TEST_REQUEST_SHA[scene], scene
-
-
-def _golden_bytes(call: dict) -> bytes:
-    return json.dumps(
-        {"model": call["model"], "state": call["state"],
-         "questions": {qid: q.model_dump(mode="json") for qid, q in call["questions"].items()}},
-        ensure_ascii=False, indent=1).encode() + b"\n"
 
 
 _harness.run()

@@ -176,4 +176,14 @@ def case_api_refuses_like_today():
     assert anon.status_code == anon_today.status_code and anon.status_code in (401, 403), anon.status_code
 
 
+
+async def case_no_enrolment_table_no_migration():
+    async with get_session() as s:
+        names = {n for (n,) in (await s.execute(text("SELECT name FROM sqlite_master WHERE type='table'"))).all()}
+    assert "ai_decisions" in names and "ai_enrolments" not in names, sorted(n for n in names if "ai_" in n)
+    versions = Path(__file__).resolve().parents[2] / "service/db/migrations/versions"
+    hits = [p.name for p in versions.glob("*.py") if "ai_enrolments" in p.read_text()]
+    assert hits == [], hits
+
+
 _harness.run()

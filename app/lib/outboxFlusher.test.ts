@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { MAX_AGE_MS, PENDING_WAIT_MS } from "@/lib/outbox";
+import { KEEP_ENDED_MS, MAX_AGE_MS, PENDING_WAIT_MS } from "@/lib/outbox";
 import { RelayError } from "@/lib/relay";
 import type { StoredRow } from "@/lib/outboxStore";
 
@@ -86,7 +86,7 @@ const PRINCIPAL = "u1:3";
 
 function stored(opId: string, extra: Partial<StoredRow> = {}): StoredRow {
   return {
-    opId, fan: "acct:9", principal: PRINCIPAL, createdAt: Date.now(), status: "queued",
+    opId, fan: "acct:9", principal: PRINCIPAL, createdAt: Date.now(), status: "queued", cell: "c1",
     request: { ...SEND }, ...extra,
   };
 }
@@ -339,7 +339,7 @@ describe("flusher: one per browser", () => {
     await pass;
     await vi.advanceTimersByTimeAsync(4_000);
     expect(a.replays).toHaveLength(0);
-    expect(rows.size).toBe(0);
+    expect(rows.get("op1")?.status).toBe("queued");
   });
 
   it("delete under the lock removes the row and no POST follows", async () => {
@@ -461,7 +461,8 @@ describe("replay gates", () => {
     expect(rows.get("op1")?.status).toBe("queued");
     await vi.advanceTimersByTimeAsync(MAX_AGE_MS + 4_000);
     expect(a.replays.map((r) => r.opId)).toEqual(["op2"]);
-    expect(rows.size).toBe(0);
+    expect([...rows.keys()]).toEqual(["op1"]);
+    expect(rows.get("op1")?.status).toBe("not-sent");
   });
 
   it("asks the server who is logged in once per pass, not once per row", async () => {
@@ -485,12 +486,15 @@ describe("replay gates", () => {
     expect(log).toEqual([]);
   });
 
-  it("other principal's rows are never replayed", async () => {
-    rows.set("op1", stored("op1", { principal: "u2:9" }));
+  it("other principal's rows are never replayed, ended or deleted", async () => {
+    rows.set("op1", stored("op1", { principal: "u2:9", createdAt: Date.now() - MAX_AGE_MS - 1 }));
+    rows.set("op2", stored("op2", { principal: "u2:9", fan: "acct:10" }));
     const a = await tab();
     await a.f.kickOutbox();
+    await vi.advanceTimersByTimeAsync(4_000);
     expect(a.replays).toHaveLength(0);
-    expect(rows.size).toBe(0);
+    expect([rows.get("op1")?.status, rows.get("op2")?.status]).toEqual(["queued", "queued"]);
+    expect(log).toEqual([]);
   });
 
   it.each<[string, () => unknown, boolean]>([
@@ -520,7 +524,89 @@ describe("replay gates", () => {
     const a = await tab();
     await a.f.kickOutbox();
     expect(a.replays).toHaveLength(0);
+  });
+
+  it.each<[string, Partial<StoredRow>, (f: Flusher, e: unknown) => boolean]>([
+    ["never reached a server → not sent", {}, (f, e) => f.isOutboxNotSent(e)],
+    ["tried → check the chat", { tried: true }, (f, e) => f.isOutboxCheckChat(e)],
+  ])("a row that ends with nobody listening is kept until its chat opens: %s", async (_, extra, is) => {
+    rows.set("op1", stored("op1", { createdAt: Date.now() - MAX_AGE_MS - 1, ...extra }));
+    const a = await tab();
+    await a.f.kickOutbox();
+    expect(rows.has("op1")).toBe(true);
+    const b = await tab();
+    const saved = await b.f.savedOutbox("acct", "9");
+    expect(saved.map((r) => r.opId)).toEqual(["op1"]);
+    const err = await b.f.adoptOutbox("op1")!.catch((e: unknown) => e);
+    expect(is(b.f, err)).toBe(true);
+    await settle();
     expect(rows.size).toBe(0);
+  });
+
+  it("a refusal nobody heard keeps the server's reason for the chat that adopts it", async () => {
+    rows.set("op1", stored("op1"));
+    const a = await tab();
+    a.answers.push(() => { throw new RelayError(400, { detail: { message: "media gone" } }); });
+    await a.f.kickOutbox();
+    expect(rows.get("op1")?.status).toBe("not-sent");
+    const err = await a.f.adoptOutbox("op1")!.catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(RelayError);
+    expect((err as RelayError).status).toBe(400);
+  });
+
+  it("ended rows past the keep limit are dropped for every principal and never adopted", async () => {
+    const old = Date.now() - KEEP_ENDED_MS - 1;
+    rows.set("op1", stored("op1", { status: "not-sent", createdAt: old }));
+    rows.set("op2", stored("op2", { status: "check-chat", createdAt: old, principal: "u2:9" }));
+    rows.set("op3", stored("op3", { status: "not-sent", createdAt: Date.now() - KEEP_ENDED_MS + 60_000 }));
+    const a = await tab();
+    expect((await a.f.savedOutbox("acct", "9")).map((r) => r.opId)).toEqual(["op3"]);
+    await a.f.kickOutbox();
+    expect([...rows.keys()]).toEqual(["op3"]);
+  });
+
+  it("tried row whose Creator moved to another Cell → check the chat, never replayed to the new Cell", async () => {
+    rows.set("op1", stored("op1", { tried: true }));
+    const a = await tab();
+    a.readiness.set("c2", { ready: true, ledger: true });
+    a.cellOf = () => "c2";
+    const seen = a.f.adoptOutbox("op1")!.catch((e: unknown) => e);
+    await a.f.kickOutbox();
+    expect(a.replays).toHaveLength(0);
+    expect(a.f.isOutboxCheckChat(await seen)).toBe(true);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(a.replays).toHaveLength(0);
+  });
+});
+
+describe("replay timeout", () => {
+  it("a stalled replay POST is cut at 30 s, stays queued for the same opId, and frees the lock", async () => {
+    vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+      const c = new AbortController();
+      setTimeout(() => c.abort(new DOMException("signal timed out", "TimeoutError")), ms);
+      return c.signal;
+    });
+    const posts: string[] = [];
+    vi.stubGlobal("fetch", vi.fn((_url: string, init?: RequestInit) => new Promise<Response>((_, reject) => {
+      posts.push(new Headers(init?.headers).get("X-Op-Id") ?? "");
+      init?.signal?.addEventListener("abort", () => reject(init.signal!.reason));
+    })));
+    rows.set("op1", stored("op1"));
+    vi.resetModules();
+    const f = await import("./outboxFlusher");
+    f.setOutboxDeps({
+      cellNow: () => "c1", cellOf: async () => "c1", readiness: async () => ({ ready: true, ledger: true }),
+      identity: async () => ({ login: "u1", agencyOf: () => "u1" }),
+    });
+    f.setOutboxPrincipal(PRINCIPAL);
+    const pass = f.kickOutbox();
+    await vi.advanceTimersByTimeAsync(29_000);
+    expect(rows.get("op1")?.status).toBe("flushing");
+    await vi.advanceTimersByTimeAsync(1_000);
+    await pass;
+    expect(rows.get("op1")).toMatchObject({ status: "queued", tried: true });
+    await expect(f.discardQueued("op1")).resolves.toBe(false);
+    expect(posts).toEqual(["op1"]);
   });
 });
 

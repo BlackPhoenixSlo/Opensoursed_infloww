@@ -166,6 +166,7 @@ services:
       FULL_AI_WRITE_GAP_S: "${FULL_AI_WRITE_GAP_S:-}"
       TRANSLATE_ON_SEND: "${TRANSLATE_ON_SEND:-}"
       VAULT_FRESH_FILTER: "${VAULT_FRESH_FILTER:-}"
+      IMG_RESIZE_DISABLED: "${IMG_RESIZE_DISABLED:-}"
       # Founder second factor (auth._read_admin_password), and the ONE key where
       # the environment outranks the Setup → Keys store — which is what makes
       # rotating it possible at all. It only works if it is NAMED here: the relay

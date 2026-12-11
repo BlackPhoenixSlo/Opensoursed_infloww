@@ -77,5 +77,12 @@ def case_no_animal_or_kid_scenes():
         assert pa.scene(_fan(bad, bad), DEFAULTS) is None, bad
 
 
+def case_no_military_scenes():
+    for bad in ("air force pilot", "usaf pilot", "airforce mechanic", "veteran, truck driver", "army vet, gym",
+                "coast guard boat", "national guard pilot", "navy pilot", "marines, fishing", "sheriff, hunting",
+                "state trooper, golf"):
+        assert pa.scene(_fan(bad, bad), DEFAULTS) is None, (bad, pa.scene(_fan(bad, bad), DEFAULTS))
+
+
 if __name__ == "__main__":
     _harness.run()

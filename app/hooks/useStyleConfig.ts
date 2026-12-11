@@ -57,6 +57,7 @@ export function useSaveStyleConfig(accountId: string | null) {
     Error,
     StyleConfig
   >({
+    scope: { id: `${KEY}:${accountId}` },
     mutationFn: (config) =>
       relay.put(`/admin/style-config`, { account_id: accountId, config }, { cellAccountId: accountId }),
     onSuccess: () => qc.invalidateQueries({ queryKey: [KEY, accountId] }),

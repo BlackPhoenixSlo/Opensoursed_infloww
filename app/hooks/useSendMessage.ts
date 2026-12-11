@@ -15,7 +15,7 @@ import { cachedAccountRow, useRosterRef } from "@/hooks/useAccountRow";
 import { useEmployee } from "@/contexts/EmployeeContext";
 import { useOptionalUser } from "@/contexts/UserContext";
 import { useOptionalChatter } from "@/contexts/ChatterContext";
-import { adoptOutbox, discardQueued, isOutboxDeleted, isOutboxNotSent, savedOutbox, sendVia, setOutboxPrincipal, warmOutbox } from "@/lib/outboxFlusher";
+import { adoptOutbox, discardQueued, isOutboxCheckChat, isOutboxDeleted, isOutboxNotSent, savedOutbox, sendVia, setOutboxPrincipal, warmOutbox } from "@/lib/outboxFlusher";
 import type { StoredRow } from "@/lib/outboxStore";
 import { chatterLogin, principalOf } from "@/lib/outbox";
 import { uploadErrorText, uploadToVault, type PendingUpload } from "@/hooks/useComposerUploads";
@@ -251,7 +251,7 @@ export function useSendMessage(opts: UseSendMessageOpts) {
           sendPerfFailed(perf, "cancelled");
           return { reason: "Send cancelled" };
         }
-        const transport = isOutboxNotSent(err) ? null : sendTransportOutcome(err);
+        const transport = isOutboxNotSent(err) || isOutboxCheckChat(err) ? null : sendTransportOutcome(err);
         const { outcome, status } = classifySendError(err, isGatewayDown(err, { includeBare500: true }));
         sendPerfFailed(perf, outcome, status);
         let failure: SendFailure;
@@ -272,7 +272,7 @@ export function useSendMessage(opts: UseSendMessageOpts) {
           console.warn("[send] failed", err);
           failure = { reason: (err as Error)?.message };
         }
-        if (transport && !fanvueLacks) failure = { ...UNCERTAIN };
+        if ((transport && !fanvueLacks) || isOutboxCheckChat(err)) failure = { ...UNCERTAIN };
         if (transport === "updating") failure.updating = true;
         failLocal(tempId, failure);
         settleChatList(qc, capturedAccountId, capturedFanId, tempId, "failed");
@@ -331,6 +331,8 @@ export function useSendMessage(opts: UseSendMessageOpts) {
     },
     [appendLocal, queueLocal, doSend, optimisticMessage],
   );
+  const adoptRef = useRef(adopt);
+  useEffect(() => { adoptRef.current = adopt; }, [adopt]);
 
   useEffect(() => {
     const principal = login ? principalOf(login, employeeId) : null;
@@ -341,13 +343,13 @@ export function useSendMessage(opts: UseSendMessageOpts) {
       if (fanId != null) {
         for (const row of await savedOutbox(accountId, String(fanId))) {
           const wait = live ? adoptOutbox<OFMessage | { status: "reconciled" }>(row.opId) : null;
-          if (wait) adopt(row, wait, accountId, fanId);
+          if (wait) adoptRef.current(row, wait, accountId, fanId);
         }
       }
       await warmOutbox(accountId);
     })().catch(() => {});
     return () => { live = false; };
-  }, [login, employeeId, accountId, fanId, adopt]);
+  }, [login, employeeId, accountId, fanId]);
 
   const sendAfterUploads = useCallback(
     async (

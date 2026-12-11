@@ -655,7 +655,8 @@ def _gate_opened_since_boot() -> bool:
 
 def readiness(cell: str) -> dict[str, Any]:
     own = os.environ.get("OI_CELL_ID", "")
-    return {"cell": own, "ready": cell == own and (not cells() or _gate_opened_since_boot()),
+    gated = cells() and bool(os.environ.get("OI_CELL_OWNER_MARK"))
+    return {"cell": own, "ready": cell == own and (not gated or _gate_opened_since_boot()),
             "ledger": "on" if ledger_on() else "off"}
 
 

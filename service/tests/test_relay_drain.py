@@ -117,6 +117,21 @@ async def case_drain_stops_claims_and_waits_inflight_run() -> None:
     assert ax.draining() and not ax.begin_send(), "executor still claims while drained"
 
 
+async def case_get_reports_ledger_claims_or_none_when_unreadable() -> None:
+    import send_ops
+    _reset()
+    real = send_ops.in_flight
+    try:
+        send_ops.in_flight = lambda: {"claimed": 2, "uncertain": 5}
+        async with _client() as c:
+            assert (await c.get(PATH)).json()["ledger_claims"] == 2
+        send_ops.in_flight = lambda: (_ for _ in ()).throw(send_ops.sqlite3.OperationalError("locked"))
+        async with _client() as c:
+            assert (await c.get(PATH)).json()["ledger_claims"] is None
+    finally:
+        send_ops.in_flight = real
+
+
 async def case_drain_caps_at_drain_s() -> None:
     _reset(cap_s=0.3)
     run = _fake_run(30, send=True)

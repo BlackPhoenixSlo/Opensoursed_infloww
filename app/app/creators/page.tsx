@@ -22,7 +22,7 @@ import { InflowwPageHeader } from "@/components/ui/infloww";
 import { useUser } from "@/contexts/UserContext";
 import { PHONE } from "@/hooks/useIsDesktop";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
-import { lazyModule, useLazyModule } from "@/lib/lazyModule";
+import { lazyModule, useLazyModuleState } from "@/lib/lazyModule";
 import { EXTRA_LABEL, EXTRAS_OVERFLOW_LABEL } from "@/lib/openinflowwwwExtras";
 
 const keysExtrasMod = lazyModule(() => import("@/components/setup/CreatorKeysExtras"));
@@ -32,7 +32,8 @@ export default function SetupPage() {
   const isPhone = useMediaQuery(PHONE);
   const extInstalled = useExtensionProbe(!isPhone);
   const [extrasOpen, setExtrasOpen] = useState(false);
-  const KeysExtras = useLazyModule(keysExtrasMod, extrasOpen)?.default;
+  const keysExtras = useLazyModuleState(keysExtrasMod, extrasOpen);
+  const KeysExtras = keysExtras.mod?.default;
   const [adding, setAdding] = useState<Pick<ComponentProps<typeof AddCreatorModalType>, "at" | "draft" | "linkAnother" | "accountId" | "fanvueResume" | "linkContext"> | null>(null);
   const openAt = useCallback((at: SectionKey) => setAdding({ at }), []);
   const resumeFanvue = useCallback(
@@ -66,7 +67,7 @@ export default function SetupPage() {
 
         {/* Founder only: the relay 403s the house keys for anyone else; ungated, every tenant fires a guaranteed 403. */}
         {me?.is_admin && !isPhone && (
-          <details className="hidden md:block" onToggle={(e) => setExtrasOpen(e.currentTarget.open)}>
+          <details className="hidden md:block" onToggle={(e) => { if (!e.currentTarget.open) return; setExtrasOpen(true); if (keysExtras.failed) keysExtras.retry(); }}>
             <summary title={EXTRAS_OVERFLOW_LABEL} className="cursor-pointer text-[12px] text-muted">
               {EXTRAS_OVERFLOW_LABEL}
             </summary>
