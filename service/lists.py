@@ -10,6 +10,7 @@ from sqlalchemy import delete, select, update
 from db.engine import get_session
 from db.models import List as ListModel
 from db.models import ListMember
+import relay_cache
 from auth import assert_account_owned
 from audiences import (
     MASSDMEXCLUDE_LIST,
@@ -213,6 +214,10 @@ async def _sync_do_not_mass(account_id: str, fan_id: int, name: str, *, add: boo
         of_synced = False
         log.warning("mass_exclude[%s]: OF sync failed (local change kept) account=%s fan=%s",
                     name, account_id, fan_id, exc_info=True)
+    try:
+        relay_cache.invalidate_user(account_id, fan_id)
+    except Exception:  # noqa: BLE001
+        log.debug("get_user invalidation skipped", exc_info=True)
 
     return {"do_not_mass": add, "of_synced": of_synced, "of_list_id": target_of_list_id}
 

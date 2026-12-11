@@ -15,6 +15,7 @@ import { useCachedOFUser } from "@/hooks/useOFUser";
 import { relay, type OFChatItem, type OFUserMini } from "@/lib/relay";
 import type { FanId } from "@/lib/fanId";
 import { useFanTyping } from "@/lib/fanTyping";
+import { preloadFanList } from "./LazyFanList";
 import { fmtAgo } from "@/lib/format";
 import { MP } from "@/lib/messagesPro";
 import { type AccountPlatform, useFallbackPlatform } from "@/lib/platform";
@@ -98,6 +99,9 @@ export function ChatHeader({
           {onBack && (
             <button
               type="button"
+              onPointerEnter={preloadFanList}
+              onFocus={preloadFanList}
+              onPointerDown={preloadFanList}
               onClick={onBack}
               className={cn(MP.chatHeader.backButton, "col-start-1 row-start-1 row-end-3 grid place-items-center text-fg-dim hover:text-fg hover:bg-bg-elev-1")}
               title="Back to chat list"

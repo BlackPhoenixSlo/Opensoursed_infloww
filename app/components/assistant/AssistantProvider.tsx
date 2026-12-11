@@ -37,7 +37,7 @@ const OPEN_KEY = "chatterly:assistant_open";
 
 export const HELP_PATH = "/help-center";
 
-interface AssistantState extends Pick<AssistantCore, "hydrated" | "open" | "unread" | "active" | "held"> {
+export interface AssistantState extends Pick<AssistantCore, "hydrated" | "open" | "unread" | "active" | "held"> {
   toggle: () => void;
   ask: (question: string) => void;
   command: (question: string) => PrepassHit | null;
@@ -346,7 +346,7 @@ export function AssistantProvider({
 
 export function useOptionalAssistant(): AssistantState | null {
   const direct = useContext(AssistantContext);
-  const slotted = useAssistantSlotValue<AssistantState>();
+  const slotted = useAssistantSlotValue();
   return direct ?? slotted;
 }
 

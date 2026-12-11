@@ -5,11 +5,13 @@ import { useCallback, useEffect, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
 import { useRosterRef } from "@/hooks/useAccountRow";
-import { prefetchModelChatList, refreshChatHead } from "@/hooks/useChatList";
 import { usePlatformAccounts } from "@/hooks/useAccounts";
 import { useRosterCountActions } from "@/hooks/useRosterCounts";
+import { lazyModule } from "@/lib/lazyModule";
 
 export const HOVER_INTENT_MS = 250;
+
+export const chatListMod = lazyModule(() => import("@/hooks/useChatList"));
 
 const warming = new Map<string, Promise<void>>();
 
@@ -30,9 +32,11 @@ export function useCreatorWarmUp() {
   const warm = useCallback(
     (accountId: string) => {
       const account = accounts.find((a) => a.id === accountId);
-      void prefetchModelChatList(qc, roster, accountId);
+      void chatListMod.preload().then((m) => m.prefetchModelChatList(qc, roster, accountId)).catch(() => {});
       void coalesceWarmUp(`model:${accountId}`, () =>
-        refreshOne(accountId).then(() => account && refreshChatHead(qc, roster, { kind: "model", accountId }, [account])));
+        refreshOne(accountId).then(async () => {
+          if (account) await (await chatListMod.preload()).refreshChatHead(qc, roster, { kind: "model", accountId }, [account]);
+        }));
     },
     [refreshOne, qc, roster, accounts],
   );

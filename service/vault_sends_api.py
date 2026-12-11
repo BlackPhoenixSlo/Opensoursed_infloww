@@ -5,7 +5,7 @@ import logging
 import weakref
 from collections import defaultdict
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, Callable
 
 from curl_cffi import requests as curl_requests
 from fastapi import APIRouter, Body, HTTPException, Query, Request
@@ -13,7 +13,6 @@ from pydantic import BaseModel, Field
 
 import of_pacing
 import platforms
-import relay_cache
 from accounts import UUID_SHAPE
 import tx_rollup
 from auth import assert_account_owned
@@ -505,6 +504,14 @@ SYNC_WALK_KIND = "fan_media_sync"
 _SYNC_LOCKS: weakref.WeakValueDictionary[tuple[str, int], asyncio.Lock] = weakref.WeakValueDictionary()
 
 
+def _sync_lock(account_id: str, fan_id: int) -> asyncio.Lock:
+    key = (account_id, fan_id)
+    lock = _SYNC_LOCKS.get(key)
+    if lock is None:
+        lock = _SYNC_LOCKS.setdefault(key, asyncio.Lock())
+    return lock
+
+
 class _FanHistorySyncBody(BaseModel):
     account_id: str
     fan_id: int
@@ -542,8 +549,6 @@ def _sync_item(m: Any, creator_id: str) -> _VaultBackfillItem | None:
 
 async def _walk_fan_media(account_id: str, fan_id: int, client: Any,
                           creator_id: str) -> tuple[list[_VaultBackfillItem], int, bool]:
-    creator_key: int | str = int(creator_id) if creator_id.isascii() and creator_id.isdigit() else creator_id
-
     def page(cursor: Any) -> Any:
         return client.chat_media(fan_id, limit=SYNC_PAGE_LIMIT, from_user=creator_id, skip_users="all", last_id=cursor)
 
@@ -554,13 +559,7 @@ async def _walk_fan_media(account_id: str, fan_id: int, client: Any,
         pages = 0
         more = False
         while pages < SYNC_RECENT_WINDOW_PAGES:
-            cache_cursor = None if cursor is None else str(cursor)
-            resp = relay_cache.peek_fresh(
-                "chat_media", account_id,
-                (fan_id, SYNC_PAGE_LIMIT, 0, cache_cursor, "all", None, None, creator_key),
-            )
-            if resp is None:
-                resp = await asyncio.to_thread(page, cursor)
+            resp = await asyncio.to_thread(page, cursor)
             pages += 1
             rows = resp.get("list") if isinstance(resp, dict) else None
             if not isinstance(rows, list):
@@ -592,13 +591,20 @@ async def ingest_chat_media_page(
     items = [it for it in (_sync_item(m, creator_id) for m in rows) if it is not None]
     if items:
         await _upsert_sends(account_id, fan_id, items)
-    if first_page and not payload.get("hasMore"):
-        key = (account_id, fan_id)
-        lock = _SYNC_LOCKS.get(key)
-        if lock is None:
-            lock = _SYNC_LOCKS.setdefault(key, asyncio.Lock())
+    lock = _sync_lock(account_id, fan_id)
+    if first_page and not payload.get("hasMore") and not lock.locked():
         async with lock:
             await _write_sync(account_id, fan_id, datetime.utcnow(), pages=1, complete=True)
+
+
+async def ingest_route_page(account_id: str, fan_id: int, payload: Any, client: Callable[[], Any], *,
+                            from_user: int | str | None, purchased: int | None, opened: int | None,
+                            offset: int, last_id: str | None) -> None:
+    if purchased is not None or opened is not None or offset != 0 or from_user is None:
+        return
+    creator_id = _session_user_id(account_id, client())
+    if creator_id is not None and str(from_user) == str(creator_id):
+        await ingest_chat_media_page(account_id, fan_id, str(creator_id), payload, first_page=last_id is None)
 
 
 async def _write_sync(account_id: str, fan_id: int, now: datetime, *, pages: int | None = None,
@@ -629,11 +635,7 @@ async def admin_vault_fan_history_sync(body: _FanHistorySyncBody = Body(...)) ->
     from db.models import FanMediaSync
     from sqlalchemy import select
 
-    key = (body.account_id, body.fan_id)
-    lock = _SYNC_LOCKS.get(key)
-    if lock is None:
-        lock = _SYNC_LOCKS.setdefault(key, asyncio.Lock())
-    async with lock:
+    async with _sync_lock(body.account_id, body.fan_id):
         async with get_session() as s:
             row = (await s.execute(select(FanMediaSync.synced_at, FanMediaSync.last_attempt_at).where(
                 FanMediaSync.account_id == body.account_id, FanMediaSync.fan_id == body.fan_id,

@@ -39,7 +39,7 @@ describe("hover and All Models rewarm through the shared Hover cooldown", () => 
     expect(refreshOne.mock.calls).toEqual([["acct-a"]]);
     await act(async () => {});
     expect(refreshChatHead).not.toHaveBeenCalled();
-    await act(async () => lands.forEach((land) => land()));
+    await act(async () => { lands.forEach((land) => land()); await vi.dynamicImportSettled(); });
     expect(refreshChatHead.mock.calls.map((c) => (c as unknown[]).slice(2))).toEqual([[{ kind: "model", accountId: "acct-a" }, [accounts[0]]]]);
     expect(invalidated).not.toHaveBeenCalled();
   });
@@ -58,13 +58,12 @@ describe("hover and All Models rewarm through the shared Hover cooldown", () => 
     const { result } = withClient(() => useCreatorWarmUp());
     act(() => result.current.warm("acct-a"));
     act(() => result.current.warm("acct-a"));
-    await act(async () => lands.forEach((land) => land()));
-    await act(async () => {});
+    await act(async () => { lands.forEach((land) => land()); await vi.dynamicImportSettled(); });
     expect(refreshOne.mock.calls).toEqual([["acct-a"]]);
-    expect(refreshChatHead).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(refreshChatHead).toHaveBeenCalledTimes(1));
     act(() => result.current.warm("acct-a"));
-    await act(async () => lands.forEach((land) => land()));
-    expect(refreshChatHead).toHaveBeenCalledTimes(2);
+    await act(async () => { lands.forEach((land) => land()); await vi.dynamicImportSettled(); });
+    await vi.waitFor(() => expect(refreshChatHead).toHaveBeenCalledTimes(2));
   });
 
   it("All Models: one plain ?bust= per Creator, then one head refresh of the All Models inbox", async () => {

@@ -3407,11 +3407,15 @@ async def get_pinned(chat_id: int) -> dict[str, Any]:
         "chat_pinned", _current_aid(), (chat_id,), ttl_seconds=ttl, fetcher=_fetch))
 
 
-def _pins_cache_ttl_s() -> float:
+def _env_ttl_s(name: str, default: float) -> float:
     try:
-        return max(0.0, float(os.environ.get("PINS_CACHE_TTL_S", "300")))
+        return max(0.0, float(os.environ.get(name, default)))
     except ValueError:
-        return 300.0
+        return default
+
+
+def _pins_cache_ttl_s() -> float:
+    return _env_ttl_s("PINS_CACHE_TTL_S", 300.0)
 
 
 def _proxy_message_write(fn: Callable[[], Any]) -> Any:
@@ -4658,13 +4662,6 @@ def of_earning_stats(
 
 
 
-def _get_user_cache_ttl_s() -> float:
-    try:
-        return max(0.0, float(os.environ.get("GET_USER_CACHE_TTL_S", "120")))
-    except ValueError:
-        return 120.0
-
-
 def _bust_user_cache(aid: str | None = None, user_id: int | None = None) -> None:
     try:
         relay_cache.invalidate_user(aid or _current_aid(), user_id)
@@ -4700,7 +4697,7 @@ async def get_user(user_id_or_username: str) -> dict[str, Any]:
                 log.exception("custom_nickname stitch failed for /users/{id}")
         return of_wire_slim.slim_user_profile(resp)
 
-    ttl = _get_user_cache_ttl_s()
+    ttl = _env_ttl_s("GET_USER_CACHE_TTL_S", 120.0)
     if ttl <= 0:
         return await relay_coalesce.coalesce(key, _fetch)
     return await relay_cache.get_or_fetch("get_user", aid, (user_id_or_username,), ttl_seconds=ttl, fetcher=_fetch)
@@ -5047,6 +5044,7 @@ def of_pin_message(message_id: int, user_id: int):
     side_effect_gate.refuse_if_platform_lacks(_current_aid(), "pin_message", "pin message")
     result = _proxy_message_write(lambda: _platform_call("pin_message", "pin message")(message_id, user_id))
     _bust_chat_detail(None, user_id)
+    chat_window.bump_pinned_count(_current_aid(), user_id, 1)
     return result
 
 @app.delete("/api/of/v2/messages/{message_id}/pin/user/{user_id}")
@@ -5054,6 +5052,7 @@ def of_unpin_message(message_id: int, user_id: int):
     side_effect_gate.refuse_if_platform_lacks(_current_aid(), "unpin_message", "unpin message")
     result = _proxy_message_write(lambda: _platform_call("unpin_message", "unpin message")(message_id, user_id))
     _bust_chat_detail(None, user_id)
+    chat_window.bump_pinned_count(_current_aid(), user_id, -1)
     return result
 
 
@@ -5192,13 +5191,6 @@ def _chat_media_from_user(raw: str | None) -> int | str | None:
 _INT = TypeAdapter(int)
 
 
-def _chat_media_cache_ttl_s() -> float:
-    try:
-        return max(0.0, float(os.environ.get("CHAT_MEDIA_CACHE_TTL_S", "120")))
-    except ValueError:
-        return 120.0
-
-
 @app.get("/api/of/v2/chats/{chat_id}/media")
 async def of_chat_media(
     chat_id: int,
@@ -5231,18 +5223,14 @@ async def of_chat_media(
             purchased=purchased,
             from_user=who,
         ))
-        if purchased is None and opened is None and offset == 0 and who is not None:
-            try:
-                creator_id = vault_sends_api._session_user_id(aid, _get_client())
-                if creator_id is not None and str(who) == str(creator_id):
-                    await vault_sends_api.ingest_chat_media_page(
-                        aid, chat_id, str(creator_id), raw, first_page=(last_id is None),
-                    )
-            except Exception:  # noqa: BLE001
-                log.debug("chat_media passive vault_sends ingest skipped (chat_id=%s)", chat_id, exc_info=True)
+        try:
+            await vault_sends_api.ingest_route_page(aid, chat_id, raw, _get_client, from_user=who, purchased=purchased,
+                                                    opened=opened, offset=offset, last_id=last_id)
+        except Exception:  # noqa: BLE001
+            log.debug("chat_media passive vault_sends ingest skipped (chat_id=%s)", chat_id, exc_info=True)
         return of_chat_vault_slim.slim_messages_page(raw)
 
-    ttl = _chat_media_cache_ttl_s()
+    ttl = _env_ttl_s("CHAT_MEDIA_CACHE_TTL_S", 120.0)
     if ttl <= 0:
         return await _fetch()
     key = (chat_id, limit, offset, last_id, skip_users, opened, purchased, who)

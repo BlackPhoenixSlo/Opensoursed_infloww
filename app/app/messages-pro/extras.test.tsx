@@ -335,7 +335,7 @@ describe("the extras audit", { timeout: 20_000 }, () => {
     expect(allModels).toHaveAttribute("title", `${EXTRA_LABEL} — All Models\nAll models`);
     expect(regionOf(allModels)).toBe("Window header");
     const fanList = within(document.querySelector<HTMLElement>('[data-mp-pane="fan-list"]')!);
-    const priority = fanList.getByRole("button", { name: "Priority" });
+    const priority = await fanList.findByRole("button", { name: "Priority" });
     expect(priority).toHaveAttribute("title", `${EXTRA_LABEL} — Priority chip`);
     expect(regionOf(priority)).toBe("Fan List");
     const oweReply = fanList.getByRole("button", { name: /^Owe reply\b/ });

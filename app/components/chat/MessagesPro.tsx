@@ -4,8 +4,8 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { useIsRestoring, useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { FanList, type FanListSelection } from "@/components/chat/FanList";
-import { FanListButtons } from "@/components/chat/FanListButtons";
+import type { FanListSelection } from "@/components/chat/FanList";
+import { LazyFanList } from "@/components/chat/LazyFanList";
 import { LazyChatSurface, preloadChatSurface } from "@/components/chat/LazyChatSurface";
 import { FanTabsRow } from "@/components/chat/FanTabsRow";
 import { InflowwPalette } from "@/components/chat/InflowwPalette";
@@ -40,6 +40,7 @@ import { MP } from "@/lib/messagesPro";
 import { FAN_TAB_PARAM, setFanTabOpener } from "@/lib/notificationLink";
 import { fanSources, pickFanName } from "@/lib/fanName";
 import { cn } from "@/lib/utils";
+import { onIdle } from "@/lib/idle";
 import { nextUnread } from "@/lib/chatUnread";
 import { relay, setRelayFocus, type FanRecord, type OFChatItem, type OFUserMini } from "@/lib/relay";
 import { sameUserId, type FanId } from "@/lib/fanId";
@@ -243,54 +244,18 @@ export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {
   const warmThumbs = warmId !== null;
   useEffect(() => {
     if (vaultWarmId === null) return;
-    let cancelled = false;
-    const BG = { priority: "background" as const };
-
-    type IdleHandle = number;
-    type IdleWin = Window & {
-      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
-      cancelIdleCallback?: (h: number) => void;
-    };
-    const w = window as IdleWin;
-    const hasRic = typeof w.requestIdleCallback === "function";
-    // arrows keep the `window` receiver: bare WebIDL refs throw "Illegal invocation" in some browsers
-    const ric: (cb: () => void) => IdleHandle = hasRic
-      ? (cb) => w.requestIdleCallback!(cb, { timeout: 2000 })
-      : (cb) => window.setTimeout(cb, 0) as unknown as IdleHandle;
-    const cic: (h: IdleHandle) => void = hasRic && typeof w.cancelIdleCallback === "function"
-      ? (h) => w.cancelIdleCallback!(h)
-      : (h) => window.clearTimeout(h as unknown as number);
-
-    let r1: IdleHandle | null = null;
-    let r2: IdleHandle | null = null;
-    const t1 = window.setTimeout(() => {
-      if (cancelled) return;
-      r1 = ric(() => {
-        if (cancelled) return;
-        warmVault(vaultWarmId, { thumbs: warmThumbs });
-      });
-    }, 1500);
-
-    const t2 = warmId === null ? null : window.setTimeout(() => {
-      if (cancelled) return;
-      r2 = ric(() => {
-        if (cancelled) return;
-        void qc.prefetchQuery({
-          queryKey: ["wall-media", warmId],
-          queryFn: () => relay.get(`/admin/vault/wall-media?account_id=${encodeURIComponent(warmId)}`, BG),
-          staleTime: 60 * 60 * 1000,
-        }).catch(() => {});
-      });
-    }, 15_000);
-
-    return () => {
-      cancelled = true;
-      window.clearTimeout(t1);
-      if (t2 != null) window.clearTimeout(t2);
-      if (r1 != null) cic(r1);
-      if (r2 != null) cic(r2);
-    };
-  }, [vaultWarmId, warmId, warmThumbs, qc, warmVault]);
+    return afterDelayThenIdle(1500, () => warmVault(vaultWarmId, { thumbs: warmThumbs }));
+  }, [vaultWarmId, warmThumbs, warmVault]);
+  useEffect(() => {
+    if (warmId === null) return;
+    return afterDelayThenIdle(15_000, () => {
+      void qc.prefetchQuery({
+        queryKey: ["wall-media", warmId],
+        queryFn: () => relay.get(`/admin/vault/wall-media?account_id=${encodeURIComponent(warmId)}`, { priority: "background" }),
+        staleTime: 60 * 60 * 1000,
+      }).catch(() => {});
+    });
+  }, [warmId, qc]);
 
   const mountFanList = desktop || !selected || linkState === null;
 
@@ -313,20 +278,15 @@ export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {
             MP.panes.fanList, "min-h-0 h-full lg:block border-[var(--inf-rule,var(--color-border))]",
             selected ? "hidden" : "block",
           )}>
-            <FanList
+            <LazyFanList
               selected={selected}
               onSelect={handleSelect}
               onPressEnd={desktop ? endPress : undefined}
               hidden={!desktop && !!selected}
               warmWindowMs={UNREAD_WARM_REUSE_MS}
               sortedRowsRef={sortedRows}
-              actions={(rowAccountIds) => (
-                <FanListButtons
-                  rowAccountIds={rowAccountIds}
-                  onOpenFan={handleOpenNotificationFan}
-                  onOpenOnlineFan={handleOpenOnlineFan}
-                />
-              )}
+              onOpenFan={handleOpenNotificationFan}
+              onOpenOnlineFan={handleOpenOnlineFan}
             />
           </div>
         )}
@@ -348,6 +308,15 @@ export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {
       </div>
     </InflowwPalette>
   );
+}
+
+function afterDelayThenIdle(ms: number, run: () => void): () => void {
+  let cancelIdle: (() => void) | null = null;
+  const t = window.setTimeout(() => { cancelIdle = onIdle(run, 2000); }, ms);
+  return () => {
+    window.clearTimeout(t);
+    cancelIdle?.();
+  };
 }
 
 function stripSearchParam(name: string) {

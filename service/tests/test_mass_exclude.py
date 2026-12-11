@@ -255,7 +255,22 @@ async def case_remove_propagates():
     assert await audiences.exclude_list_fan_ids(aid, MASSDMEXCLUDE_LIST) == set()
 
 
+async def case_do_not_mass_drops_that_fans_cached_profile():
+    import relay_cache
+    aid = "acc_dnm_user"
+    await _seed_account(aid)
+    for fan in (61, 62):
+        relay_cache.put("get_user", aid, (str(fan),), {"id": fan}, ttl_seconds=120.0)
+    await lists.add_do_not_mass(account_id=aid, fan_id=61, kind="dm")
+    assert relay_cache.peek_fresh("get_user", aid, ("61",)) is None
+    assert relay_cache.peek_fresh("get_user", aid, ("62",)) == {"id": 62}
+    relay_cache.put("get_user", aid, ("61",), {"id": 61}, ttl_seconds=120.0)
+    await lists.remove_do_not_mass(account_id=aid, fan_id=61, kind="dm")
+    assert relay_cache.peek_fresh("get_user", aid, ("61",)) is None
+
+
 _harness.run(
+    case_do_not_mass_drops_that_fans_cached_profile,
     case_one_list_roundtrip,
     case_ppv_never_recreated,
     case_every_send_reads_dm,

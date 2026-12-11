@@ -428,13 +428,11 @@ def case_chat_media_cached_passively_ingests_and_skips_sync() -> None:
         assert r3.status_code == 200 and len(fake.calls) == 2, fake.calls
 
 
-def case_chat_media_multi_page_reuses_cached_first_page_on_sync() -> None:
+def case_chat_media_multi_page_sync_never_reuses_cached_pages() -> None:
     c = _login()
     fan = 519
-    fake = _Gallery([
-        {"list": [_msg(93, [961], price=10, opened=False)], "hasMore": True, "nextLastId": "93"},
-        {"list": [_msg(94, [962], price=12, opened=True)], "hasMore": False},
-    ])
+    first = {"list": [_msg(93, [961], price=10, opened=False)], "hasMore": True, "nextLastId": "93"}
+    fake = _Gallery([first, first, {"list": [_msg(94, [962], price=12, opened=True)], "hasMore": False}])
     url = f"/api/of/v2/chats/{fan}/media?limit=50&skip_users=all&from_user={ACC}"
     with _Using(fake):
         r1 = c.get(url, headers={"X-Account-Id": ACC})
@@ -442,8 +440,65 @@ def case_chat_media_multi_page_reuses_cached_first_page_on_sync() -> None:
         assert (961, 93) in _rows(fan) and _sync_row(fan) is None
         body = _sync(c, fan).json()
         assert (body["synced"], body["pages"], body["complete"]) == (True, 2, True), body
-        assert len(fake.calls) == 2 and fake.calls[1]["last_id"] == "93", fake.calls
+        assert len(fake.calls) == 3 and fake.calls[1]["last_id"] is None and fake.calls[2]["last_id"] == "93", fake.calls
         assert set(_rows(fan)) == {(961, 93), (962, 94)}
+
+
+
+def case_route_ingest_eligibility() -> None:
+    import vault_sends_api
+
+    seen: list[tuple] = []
+    orig = vault_sends_api.ingest_chat_media_page
+
+    async def spy(aid, fan, creator, payload, *, first_page):
+        seen.append((creator, first_page))
+
+    base = {"from_user": int(ACC), "purchased": None, "opened": None, "offset": 0, "last_id": None}
+    table = [
+        ({}, [(ACC, True)]),
+        ({"last_id": "9"}, [(ACC, False)]),
+        ({"purchased": 1}, []),
+        ({"opened": 1}, []),
+        ({"offset": 20}, []),
+        ({"from_user": None}, []),
+        ({"from_user": 77}, []),
+    ]
+    vault_sends_api.ingest_chat_media_page = spy
+    try:
+        for over, want in table:
+            seen.clear()
+            asyncio.run(vault_sends_api.ingest_route_page(ACC, 1, {"list": []}, lambda: _Gallery(), **{**base, **over}))
+            assert seen == want, (over, seen)
+    finally:
+        vault_sends_api.ingest_chat_media_page = orig
+
+
+def case_passive_ingest_marks_complete_only_on_a_lone_first_page() -> None:
+    import vault_sends_api
+
+    for fan, payload, first, want in [
+        (520, {"list": [_msg(95, [970])], "hasMore": False}, True, (1, True)),
+        (521, {"list": [_msg(96, [971])], "hasMore": True}, True, None),
+        (522, {"list": [_msg(97, [972])], "hasMore": False}, False, None),
+    ]:
+        asyncio.run(vault_sends_api.ingest_chat_media_page(ACC, fan, ACC, payload, first_page=first))
+        row = _sync_row(fan)
+        assert (row[2:] if row else None) == want, (fan, row)
+        assert len(_rows(fan)) == 1, _rows(fan)
+
+
+def case_passive_ingest_does_not_wait_on_a_running_walk() -> None:
+    import vault_sends_api
+
+    fan = 523
+
+    async def go():
+        async with vault_sends_api._sync_lock(ACC, fan):
+            await asyncio.wait_for(vault_sends_api.ingest_chat_media_page(
+                ACC, fan, ACC, {"list": [_msg(98, [973])], "hasMore": False}, first_page=True), 2)
+    asyncio.run(go())
+    assert _sync_row(fan) is None and (973, 98) in _rows(fan)
 
 
 _harness.run()

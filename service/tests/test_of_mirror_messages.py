@@ -461,6 +461,36 @@ def case_pin_unpin_and_unpin_all_clear_the_chats_pins():
     _with_pins(None, run)
 
 
+def case_pin_unpin_keep_the_cached_list_rows_pin_count():
+    key = (20, 20, "recent", None, None, None)
+    rows = [{"withUser": {"id": FAN}, "countPinnedMessages": 0}, {"withUser": {"id": FAN + 1}, "countPinnedMessages": 2},
+            {"withUser": {"id": FAN + 2}}]
+
+    def counts():
+        return [r.get("countPinnedMessages") for r in server.relay_cache.peek("list_chats", "acct-pins", key)["list"]]
+
+    async def run(c):
+        server.relay_cache.put("list_chats", "acct-pins", key, {"list": rows}, 600)
+        server.of_pin_message(77, FAN)
+        assert counts() == [1, 2, None], counts()
+        c.fail_writes = True
+        try:
+            server.of_pin_message(78, FAN)
+        except Exception:  # noqa: BLE001
+            pass
+        assert counts() == [1, 2, None], counts()
+        c.fail_writes = False
+        server.of_unpin_message(77, FAN)
+        server.of_unpin_message(77, FAN)
+        assert counts() == [0, 2, None], counts()
+        server.of_pin_message(77, FAN + 2)
+        assert counts() == [0, 2, None], counts()
+    try:
+        _with_pins(None, run)
+    finally:
+        server.relay_cache.invalidate("list_chats", "acct-pins")
+
+
 class _UnsendReq:
 
     async def body(self):
