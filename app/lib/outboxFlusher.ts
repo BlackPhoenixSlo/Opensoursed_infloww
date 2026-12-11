@@ -4,7 +4,7 @@ import { currentCellMap, refreshCellMap } from "@/lib/cellMap";
 import { chatterAccountsQuery } from "@/lib/chatterAccounts";
 import { cellReadiness, type Readiness } from "@/lib/cellUpdating";
 import {
-  canEnqueue, chatterLogin, EMPTY_OUTBOX, KEEP_ENDED_MS, nextToFlush, outboxReducer, principalOf, WAITING,
+  canEnqueue, canFlush, chatterLogin, EMPTY_OUTBOX, KEEP_ENDED_MS, outboxReducer, principalOf, WAITING,
   type Action, type Answer, type Outbox, type RowStatus,
 } from "@/lib/outbox";
 import { outboxStore, type OutboxRequest, type StoredRow } from "@/lib/outboxStore";
@@ -23,17 +23,19 @@ export interface OutboxDeps {
 }
 
 type Outcome = "sent" | "check-chat" | "not-sent" | "deleted";
-type WireError = { status: number; body: unknown };
-interface Settled { opId: string; outcome: Outcome; result?: unknown; error?: WireError }
+interface Settled { opId: string; outcome: Outcome; result?: unknown; error?: StoredRow["error"] }
 
 export const RETRY_MS = 2_000;
 const LOCK = "oi-outbox";
 const opLock = (opId: string) => `oi-outbox-op:${opId}`;
 const fanLock = (fan: string) => `oi-outbox-fan:${fan}`;
 const LEDGER_KEY = "oi-outbox-ledger:";
-const PROBE_MS = 1_500;
+const PROBE_MS = 4_000;
+const HOLD_MS = 1_000;
 const REPLAY_TIMEOUT_MS = 30_000;
-const DONE: Partial<Record<RowStatus, Outcome>> = { sent: "sent", "check-chat": "check-chat", "not-sent": "not-sent" };
+const DONE: Partial<Record<RowStatus, Outcome>> = { sent: "sent", "check-chat": "check-chat", "not-sent": "not-sent", "attach-again": "not-sent" };
+const KEPT: ReadonlySet<RowStatus> = new Set(["check-chat", "not-sent", "attach-again"]);
+const LOCKED: ReadonlySet<RowStatus> = new Set(["uploading", "queued", "pending-wait", "flushing"]);
 
 const placed = (accountId: string, m: { accounts: { account_id: string; cell: string }[] } | null) =>
   m?.accounts.find((a) => a.account_id === accountId)?.cell ?? null;
@@ -74,6 +76,7 @@ let deps: OutboxDeps = {
 let principal: string | null = null;
 const ledgerByCell = new Map<string, boolean>();
 const waiters = new Map<string, (s: Settled) => void>();
+const presented = new Set<string>();
 let channel: BroadcastChannel | null = null;
 let passing: Promise<void> | null = null;
 let again = false;
@@ -102,7 +105,7 @@ function deliver(s: Settled): void {
   const w = waiters.get(s.opId);
   if (!w) return;
   waiters.delete(s.opId);
-  if (s.outcome === "check-chat" || s.outcome === "not-sent") void outboxStore.delete(s.opId).catch(() => {});
+  presented.add(s.opId);
   w(s);
 }
 
@@ -120,10 +123,15 @@ function listen(): void {
 
 class OutboxDeleted extends Error {}
 export const isOutboxDeleted = (e: unknown): boolean => e instanceof OutboxDeleted;
-class OutboxNotSent extends Error {}
-export const isOutboxNotSent = (e: unknown): boolean => e instanceof OutboxNotSent;
+const notSent = new WeakSet<object>();
+export const isOutboxNotSent = (e: unknown): boolean => typeof e === "object" && e !== null && notSent.has(e);
+const markedNotSent = <E>(e: E): E => {
+  if (typeof e === "object" && e !== null) notSent.add(e);
+  return e;
+};
 class OutboxCheckChat extends Error {}
 export const isOutboxCheckChat = (e: unknown): boolean => e instanceof OutboxCheckChat;
+const checkChat = () => new OutboxCheckChat("May have sent — check the chat");
 
 function waitFor<T>(opId: string): Promise<T> {
   listen();
@@ -131,29 +139,33 @@ function waitFor<T>(opId: string): Promise<T> {
     waiters.set(opId, (s) => {
       if (s.outcome === "sent") resolve(s.result as T);
       else if (s.outcome === "deleted") reject(new OutboxDeleted("Send deleted"));
-      else if (s.outcome === "check-chat") reject(new OutboxCheckChat("May have sent — check the chat"));
-      else reject(s.error ? new RelayError(s.error.status, s.error.body) : new OutboxNotSent("Not sent: the server stayed unavailable"));
+      else if (s.outcome === "check-chat") reject(checkChat());
+      else reject(markedNotSent(s.error ? new RelayError(s.error.status, s.error.body) : new Error("Not sent: the server stayed unavailable")));
     });
   });
 }
 
 export function answerOf(err: unknown): Answer {
   if (!(err instanceof RelayError)) return { status: null };
-  const d = (err.body as { detail?: { error?: unknown; op_state?: unknown } } | null)?.detail;
-  return { status: err.status, error: typeof d?.error === "string" ? d.error : undefined, uncertain: d?.op_state === "uncertain" };
+  const body = err.body;
+  const relay = typeof body === "object" && body !== null && "detail" in body;
+  const raw = relay ? (body as { detail: unknown }).detail : undefined;
+  const d = (typeof raw === "object" && raw !== null ? raw : {}) as { error?: unknown; upstream_status?: unknown; op_state?: unknown };
+  const error = typeof d.error === "string" ? d.error : typeof d.upstream_status === "string" ? d.upstream_status : undefined;
+  return { status: err.status, error, uncertain: d.op_state === "uncertain", relay };
 }
 
-async function liveOps(rows: StoredRow[], locks: LockManager): Promise<{ live: string[]; gone: Set<string> }> {
+async function liveOps(rows: StoredRow[], locks: LockManager): Promise<{ live: string[]; current: StoredRow[] }> {
   const live: string[] = [];
-  const gone = new Set<string>();
+  const current: StoredRow[] = [];
   for (const r of rows) {
-    if (r.status !== "flushing") continue;
-    const seen = await locks.request(opLock(r.opId), { ifAvailable: true }, async (l) =>
-      l === null ? "live" : (await outboxStore.get(r.opId)) ? "dead" : "gone");
-    if (seen === "live") live.push(r.opId);
-    else if (seen === "gone") gone.add(r.opId);
+    if (!LOCKED.has(r.status)) { current.push(r); continue; }
+    const now = await locks.request(opLock(r.opId), { ifAvailable: true }, async (l) =>
+      l === null ? r : outboxStore.get(r.opId));
+    if (now === r) live.push(r.opId);
+    if (now) current.push(now);
   }
-  return { live, gone };
+  return { live, current };
 }
 
 function loaded(rows: StoredRow[], p: string, live: readonly string[]): Outbox {
@@ -164,14 +176,14 @@ function loaded(rows: StoredRow[], p: string, live: readonly string[]): Outbox {
 }
 
 const rowOf = (s: Outbox, opId: string) => s.rows.find((r) => r.opId === opId) as StoredRow | undefined;
+const errorOf = (e: unknown): StoredRow["error"] => (e instanceof RelayError ? { status: e.status, body: e.body } : undefined);
 
 async function finish(row: StoredRow, result?: unknown, error?: unknown): Promise<void> {
   const outcome = DONE[row.status] ?? "not-sent";
-  const wire = error instanceof RelayError ? { status: error.status, body: error.body } : undefined;
-  // Kept until a chat hook adopts it: a broadcast nobody hears would lose the bubble.
-  if (outcome === "sent") await outboxStore.delete(row.opId);
-  else await outboxStore.put(wire ? { ...row, error: wire } : row);
-  broadcast({ opId: row.opId, outcome, result, error: wire });
+  const err = errorOf(error) ?? row.error;
+  if (outcome !== "sent") await outboxStore.put({ ...row, error: err });
+  else await outboxStore.delete(row.opId);
+  broadcast({ opId: row.opId, outcome, result, error: err });
 }
 
 const stale = (r: StoredRow, now: number): boolean => !!DONE[r.status] && now - r.createdAt > KEEP_ENDED_MS;
@@ -181,20 +193,24 @@ async function pass(p: string, locks: LockManager): Promise<number | null> {
   const now = Date.now();
   for (const r of all) if (stale(r, now)) await outboxStore.delete(r.opId);
   const own = all.filter((r) => r.principal === p && !stale(r, now));
-  const { live, gone } = await liveOps(own, locks);
-  const stored = own.filter((r) => !gone.has(r.opId));
+  const { live, current: stored } = await liveOps(own, locks);
   let s = outboxReducer(loaded(stored, p, live), { type: "age", now: Date.now() });
+  const expiries: number[] = [];
+  const keep = (row: StoredRow) => { expiries.push(row.createdAt + KEEP_ENDED_MS); };
   for (const row of s.rows as StoredRow[]) {
     const before = stored.find((r) => r.opId === row.opId);
-    if (before?.status === row.status) continue;
-    if (DONE[row.status]) await finish(row);
-    else await outboxStore.put(row);
+    if (before && DONE[before.status]) keep(row);
+    else if (DONE[row.status]) {
+      await finish(row);
+      if (KEPT.has(row.status)) keep(row);
+    } else if (before?.status !== row.status) await outboxStore.put(row);
   }
   s = { ...s, rows: s.rows.filter((r) => !DONE[r.status]) };
   const blocked = new Set<string>();
   let who: Identity | null | undefined;
   for (;;) {
-    const row = nextToFlush(s, Date.now(), blocked) as StoredRow | null;
+    const row = [...s.rows].sort((x, y) => x.createdAt - y.createdAt)
+      .find((r) => !blocked.has(r.fan) && !live.includes(r.opId) && canFlush(s, r.opId, Date.now())) as StoredRow | undefined;
     if (!row) break;
     const cell = await deps.cellOf(row.request.accountId);
     const ready = cell === null ? null : await deps.readiness(cell);
@@ -203,37 +219,48 @@ async function pass(p: string, locks: LockManager): Promise<number | null> {
     if (who === undefined) who = await deps.identity().catch(() => null);
     if (principal !== p || !who || principalOf(who.login, row.request.employeeId) !== p) return RETRY_MS;
     if (!row.request.agency || who.agencyOf(row.request.accountId) !== row.request.agency) { blocked.add(row.fan); continue; }
-    s = outboxReducer(s, { type: "flush", opId: row.opId, now: Date.now(), cell });
-    const flushed = rowOf(s, row.opId)!;
-    if (DONE[flushed.status]) {
-      await finish(flushed);
-      s = { ...s, rows: s.rows.filter((r) => r !== flushed) };
-      continue;
-    }
-    await outboxStore.put(flushed);
-    if (principal !== p) {
-      await outboxStore.put(row);
-      return RETRY_MS;
-    }
-    let result: unknown, error: unknown, answer: Answer;
-    try {
-      result = await deps.replay(row);
-      answer = { status: 200 };
-    } catch (e) {
-      error = e;
-      answer = answerOf(e);
-    }
-    s = outboxReducer(s, { type: "answer", opId: row.opId, answer, at: Date.now() });
-    const next = rowOf(s, row.opId)!;
-    if (DONE[next.status]) {
-      await finish(next, result, error);
-      s = { ...s, rows: s.rows.filter((r) => r !== next) };
-    } else {
-      await outboxStore.put(next);
-      blocked.add(next.fan);
-    }
+    const step = await locks.request(opLock(row.opId), { ifAvailable: true }, async (held): Promise<"busy" | "retry" | "done"> => {
+      if (held === null) return "busy";
+      if ((await outboxStore.get(row.opId))?.status !== row.status) return "busy";
+      s = outboxReducer(s, { type: "flush", opId: row.opId, now: Date.now(), cell });
+      const flushing = rowOf(s, row.opId)!;
+      if (DONE[flushing.status]) {
+        await finish(flushing);
+        if (KEPT.has(flushing.status)) keep(flushing);
+        s = { ...s, rows: s.rows.filter((r) => r !== flushing) };
+        return "done";
+      }
+      if (flushing.status !== "flushing") return "busy";
+      await outboxStore.put(flushing);
+      if (principal !== p) {
+        await outboxStore.put(row);
+        return "retry";
+      }
+      let result: unknown, error: unknown, answer: Answer;
+      try {
+        result = await deps.replay(row);
+        answer = { status: 200 };
+      } catch (e) {
+        error = e;
+        answer = answerOf(e);
+      }
+      s = outboxReducer(s, { type: "answer", opId: row.opId, answer, at: Date.now() });
+      const next = rowOf(s, row.opId)!;
+      if (DONE[next.status]) {
+        await finish(next, result, error);
+        if (KEPT.has(next.status)) keep(next);
+        s = { ...s, rows: s.rows.filter((r) => r !== next) };
+      } else {
+        await outboxStore.put(next);
+        blocked.add(next.fan);
+      }
+      return "done";
+    });
+    if (step === "retry") return RETRY_MS;
+    if (step === "busy") blocked.add(row.fan);
   }
-  return s.rows.some((r) => WAITING.has(r.status) || r.status === "flushing") ? RETRY_MS : null;
+  if (s.rows.some((r) => WAITING.has(r.status) || r.status === "flushing")) return RETRY_MS;
+  return expiries.length ? Math.max(Math.min(...expiries) - Date.now(), 0) + 1 : null;
 }
 
 function schedule(delay: number | null): void {
@@ -272,18 +299,17 @@ export async function savedOutbox(accountId: string, fanId: string): Promise<Sto
   if (!locks || !p) return [];
   const fan = `${accountId}:${fanId}`;
   const rows = (await outboxStore.all())
-    .filter((r) => r.fan === fan && r.principal === p && !stale(r, Date.now())
-      && (WAITING.has(r.status) || r.status === "flushing" || !!DONE[r.status]));
-  const { live, gone } = await liveOps(rows, locks);
-  return rows.filter((r) => !live.includes(r.opId) && !gone.has(r.opId)).sort((x, y) => x.createdAt - y.createdAt);
+    .filter((r) => r.fan === fan && r.principal === p && !stale(r, Date.now()) && (LOCKED.has(r.status) || KEPT.has(r.status)));
+  const { live, current } = await liveOps(rows, locks);
+  return current.filter((r) => !live.includes(r.opId)).sort((x, y) => x.createdAt - y.createdAt);
 }
 
 export function adoptOutbox<T>(opId: string): Promise<T> | null {
-  if (waiters.has(opId)) return null;
+  if (waiters.has(opId) || presented.has(opId)) return null;
   const wait = waitFor<T>(opId);
   void outboxStore.get(opId).then((r) => {
     if (!r) deliver({ opId, outcome: "check-chat" });
-    else if (DONE[r.status]) deliver({ opId, outcome: DONE[r.status]!, error: r.error });
+    else if (KEPT.has(r.status)) deliver({ opId, outcome: DONE[r.status]!, error: r.error });
   }, () => {});
   return wait;
 }
@@ -306,49 +332,169 @@ export async function discardQueued(opId: string): Promise<boolean> {
 
 type Saved<T> = { kind: "direct" } | { kind: "done"; value: T } | { kind: "wait"; wait: Promise<T> };
 
-export async function sendVia<T>(send: OutboxSend, post: () => Promise<T>, onQueued: () => void): Promise<T> {
-  const locks = lockManager();
-  const p = principal;
-  const cell = locks && p && send.agency ? deps.cellNow(send.accountId) : null;
-  if (!locks || !p || cell === null) return post();
+async function ledgerCell(accountId: string): Promise<string | null> {
+  const cell = deps.cellNow(accountId) ?? await deps.cellOf(accountId);
+  if (cell === null) return null;
   if (!ledgerByCell.has(cell)) noteLedger(cell, (await deps.readiness(cell, PROBE_MS)).ledger);
-  if (!ledgerByCell.get(cell)) return post();
-  const { opId, ...req } = send;
-  const fan = `${req.accountId}:${req.fanId}`;
-  const saved = await locks.request(opLock(opId), async (): Promise<Saved<T>> => {
-    const saving = await locks.request(fanLock(fan), async (): Promise<{ s: Outbox; row: StoredRow } | null> => {
-      try {
-        const rows = await outboxStore.all();
-        let s = loaded(rows, p, rows.filter((r) => r.status === "flushing").map((r) => r.opId));
-        if (!canEnqueue(s, opId)) return null;
-        s = outboxReducer(s, { type: "enqueue", opId, fan, at: Date.now(), cell });
-        const row: StoredRow = { ...rowOf(s, opId)!, request: req };
-        await outboxStore.put(row);
-        return { s, row };
-      } catch {
-        return null;
-      }
-    });
-    if (!saving) return { kind: "direct" };
-    const { s, row } = saving;
-    if (row.status === "queued") return { kind: "wait", wait: waitFor<T>(opId) };
+  return ledgerByCell.get(cell) === true ? cell : null;
+}
+
+const flushingIds = (rows: StoredRow[]) => rows.filter((r) => r.status === "flushing").map((r) => r.opId);
+const replaceable = (rows: StoredRow[], opId: string) => rows.filter((r) => r.opId !== opId || DONE[r.status] !== "not-sent");
+
+export interface OutboxHold {
+  send<T>(body: string, post: () => Promise<T>, onQueued: () => void, at: number): Promise<T>;
+  cancel(): Promise<void>;
+  uploadFailed(): Promise<void>;
+  end(): void;
+}
+
+class Held implements OutboxHold {
+  private chain: Promise<unknown> = Promise.resolve();
+  constructor(
+    private readonly op: OutboxSend, private readonly locks: LockManager, private readonly p: string,
+    private readonly on: Promise<string | null>, private readonly release: () => void,
+  ) {
+    void on.then((cell) => { if (cell === null) void this.owned(() => outboxStore.delete(op.opId).catch(() => {})); });
+  }
+
+  private owned<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.chain.then(fn);
+    this.chain = run.catch(() => {});
+    return run;
+  }
+
+  end(): void {
+    void this.owned(async () => this.release());
+  }
+
+  cancel(): Promise<void> {
+    return this.owned(() => outboxStore.delete(this.op.opId).catch(() => {})).finally(() => this.end());
+  }
+
+  uploadFailed(): Promise<void> {
+    const { opId } = this.op;
+    return this.owned(async () => {
+      const row = await outboxStore.get(opId).catch(() => undefined);
+      if (!row) return;
+      const s = outboxReducer(loaded([row], this.p, [opId]), { type: "upload-failed", opId });
+      await outboxStore.put({ ...rowOf(s, opId)!, request: row.request }).catch(() => {});
+      presented.add(opId);
+    }).finally(() => this.end());
+  }
+
+  private async keepDirect(err: unknown, request: OutboxRequest, at: number): Promise<void> {
+    const { opId } = this.op;
+    const row: StoredRow = { opId, fan: `${request.accountId}:${request.fanId}`, principal: this.p, createdAt: at, status: "flushing", request };
+    const next = rowOf(outboxReducer(loaded([row], this.p, [opId]), { type: "answer", opId, answer: answerOf(err), at: Date.now() }), opId)!;
+    if (!KEPT.has(next.status)) return;
+    presented.add(opId);
+    await this.owned(() => outboxStore.put({ ...next, error: errorOf(err) }).catch(() => {}));
+    void kickOutbox();
+  }
+
+  async send<T>(body: string, post: () => Promise<T>, onQueued: () => void, at: number): Promise<T> {
+    const { opId, ...op } = this.op;
+    const req = { ...op, body };
+    const fan = `${req.accountId}:${req.fanId}`;
+    let saved: Saved<T>;
     try {
-      const value = await post();
-      await outboxStore.delete(opId).catch(() => {});
-      return { kind: "done", value };
-    } catch (err) {
-      const next = rowOf(outboxReducer(s, { type: "answer", opId, answer: answerOf(err), at: Date.now() }), opId)!;
-      if (!WAITING.has(next.status)) {
-        await outboxStore.delete(opId).catch(() => {});
+      saved = await this.owned(async (): Promise<Saved<T>> => {
+        const cell = await this.on;
+        if (cell === null) return { kind: "direct" };
+        const saving = await this.locks.request(fanLock(fan), async (): Promise<{ s: Outbox; row: StoredRow } | "gone" | null> => {
+          try {
+            const rows = replaceable(await outboxStore.all(), opId);
+            let s = loaded(rows, this.p, [...flushingIds(rows), opId]);
+            if (!rowOf(s, opId)) return "gone";
+            s = outboxReducer(s, { type: "uploaded", opId, at });
+            s = outboxReducer(s, { type: "flush", opId, now: Date.now(), cell });
+            const row: StoredRow = { ...rowOf(s, opId)!, request: req };
+            if (!WAITING.has(row.status) && row.status !== "flushing") {
+              await outboxStore.delete(opId);
+              return null;
+            }
+            await outboxStore.put(row);
+            return { s, row };
+          } catch {
+            await outboxStore.delete(opId).catch(() => {});
+            return null;
+          }
+        });
+        if (saving === "gone") throw new OutboxDeleted("Send deleted");
+        if (!saving) return { kind: "direct" };
+        const { s, row } = saving;
+        if (row.status !== "flushing") return { kind: "wait", wait: waitFor<T>(opId) };
+        try {
+          const value = await post();
+          await outboxStore.delete(opId).catch(() => {});
+          return { kind: "done", value };
+        } catch (err) {
+          const next = rowOf(outboxReducer(s, { type: "answer", opId, answer: answerOf(err), at: Date.now() }), opId)!;
+          if (!WAITING.has(next.status)) {
+            await (KEPT.has(next.status) ? outboxStore.put({ ...next, request: req, error: errorOf(err) }) : outboxStore.delete(opId)).catch(() => {});
+            presented.add(opId);
+            void kickOutbox();
+            throw next.status === "check-chat" ? checkChat() : markedNotSent(err);
+          }
+          await outboxStore.put({ ...next, request: req });
+          return { kind: "wait", wait: waitFor<T>(opId) };
+        }
+      });
+    } finally {
+      this.end();
+    }
+    if (saved.kind === "direct") {
+      try {
+        return await post();
+      } catch (err) {
+        await this.keepDirect(err, req, at);
         throw err;
       }
-      await outboxStore.put({ ...next, request: req });
-      return { kind: "wait", wait: waitFor<T>(opId) };
     }
+    if (saved.kind === "done") return saved.value;
+    onQueued();
+    void kickOutbox();
+    return saved.wait;
+  }
+}
+
+export function holdOutbox(send: OutboxSend, { uploading, at }: { uploading: boolean; at: number }): Promise<OutboxHold | null> {
+  const locks = lockManager();
+  const p = principal;
+  if (!locks || !p || !send.agency) return Promise.resolve(null);
+  const on = ledgerCell(send.accountId).catch(() => null);
+  const { opId, ...req } = send;
+  const fan = `${req.accountId}:${req.fanId}`;
+  return new Promise<OutboxHold | null>((resolve) => {
+    let late = false;
+    const quit = new AbortController();
+    const timer = setTimeout(() => { late = true; quit.abort(); resolve(null); }, HOLD_MS);
+    const done = (hold: OutboxHold | null) => { clearTimeout(timer); resolve(hold); };
+    locks.request(opLock(opId), { signal: quit.signal }, async () => {
+      if (late) return;
+      const saved = await locks.request(fanLock(fan), { signal: quit.signal }, async () => {
+        if (late) return false;
+        try {
+          const rows = replaceable(await outboxStore.all(), opId);
+          let s = loaded(rows, p, flushingIds(rows));
+          if (!canEnqueue(s, opId)) return false;
+          s = outboxReducer(s, { type: "enqueue", opId, fan, at, cell: deps.cellNow(send.accountId) ?? "", uploading, held: true });
+          await outboxStore.put({ ...rowOf(s, opId)!, request: req });
+          return true;
+        } catch {
+          return false;
+        }
+      });
+      if (!saved) return done(null);
+      if (late) {
+        await outboxStore.delete(opId).catch(() => {});
+        return;
+      }
+      let release!: () => void;
+      const ended = new Promise<void>((r) => { release = r; });
+      done(new Held(send, locks, p, on, release));
+      await ended;
+    }).catch(() => done(null));
   });
-  if (saved.kind === "direct") return post();
-  if (saved.kind === "done") return saved.value;
-  onQueued();
-  void kickOutbox();
-  return saved.wait;
 }

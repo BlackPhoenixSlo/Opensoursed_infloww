@@ -7,7 +7,8 @@ import {
 
 const READY: Outbox = { ...EMPTY_OUTBOX, principal: "u1@ag" };
 const run = (actions: Action[], from: Outbox = READY) => actions.reduce(outboxReducer, from);
-const enqueue = (opId: string, fan = "a/1", at = 0): Action => ({ type: "enqueue", opId, fan, at, cell: "c1" });
+const enqueue = (opId: string, fan = "a/1", at = 0, extra: { uploading?: boolean } = {}): Action =>
+  ({ type: "enqueue", opId, fan, at, cell: "c1", ...extra });
 const as = (principal: string): Action => ({ type: "principal", principal });
 const reloaded = (row: Partial<OutboxRow>): Action => ({
   type: "load",
@@ -31,8 +32,11 @@ describe("classifyAnswer", () => {
     ["409 op_pending → wait", { status: 409, error: "op_pending" }, "wait"],
     ["409 op_conflict → check chat", { status: 409, error: "op_conflict" }, "check-chat"],
     ["409 op_uncertain → check chat", { status: 409, error: "op_uncertain" }, "check-chat"],
-    ["502 with OF detail → not sent", { status: 502, error: "upstream" }, "not-sent"],
-    ["503 claim_failed → not sent", { status: 503, error: "claim_failed" }, "not-sent"],
+    ["502 with OF detail → not sent", { status: 502, error: "upstream", relay: true }, "not-sent"],
+    ["503 claim_failed → not sent", { status: 503, error: "claim_failed", relay: true }, "not-sent"],
+    ["504 relay detail without error → not sent", { status: 504, relay: true }, "not-sent"],
+    ["503 signed_pool_busy → queue", { status: 503, error: "signed_pool_busy", relay: true }, "queue"],
+    ["503 session_retired → queue", { status: 503, error: "session_retired", relay: true }, "queue"],
     ["409 fan_held → not sent", { status: 409, error: "fan_held" }, "not-sent"],
     ["400 → not sent", { status: 400 }, "not-sent"],
     ["uncertain bare 502 → check chat", { status: 502, uncertain: true }, "check-chat"],
@@ -57,6 +61,11 @@ describe("outboxReducer", () => {
 
   it.each<[string, Action[], RowStatus]>([
     ["fresh send goes straight out", [enqueue("x")], "flushing"],
+    ["fresh upload waits for its files", [enqueue("x", "a/1", 0, { uploading: true })], "uploading"],
+    ["held send waits for its turn", [{ type: "enqueue", opId: "x", fan: "a/1", at: 0, cell: "c1", held: true }], "queued"],
+    ["upload done → queued", [enqueue("x", "a/1", 0, { uploading: true }), { type: "uploaded", opId: "x", at: 5 }], "queued"],
+    ["upload failed → attach again", [enqueue("x", "a/1", 0, { uploading: true }), { type: "upload-failed", opId: "x" }], "attach-again"],
+    ["upload-failed on a sent row is ignored", [enqueue("x"), answer("x", { status: 200 }), { type: "upload-failed", opId: "x" }], "sent"],
     ["200 → sent", [enqueue("x"), answer("x", { status: 200 })], "sent"],
     ["transport → queued", [enqueue("x"), answer("x", transport)], "queued"],
     ["bare 502 → queued", [enqueue("x"), answer("x", { status: 502 })], "queued"],
@@ -123,6 +132,8 @@ describe("outboxReducer", () => {
     ["in flight at reload, then aged out → check chat", [reloaded({ status: "flushing" }), { type: "age", now: MAX_AGE_MS + 1 }], "check-chat"],
     ["tried row, other principal → left alone", [reloaded({ tried: true }), as("u2@ag")], "queued"],
     ["in flight in a live tab → stays flushing", [{ ...reloaded({ status: "flushing" }), live: ["x"] } as Action], "flushing"],
+    ["upload unfinished at reload → attach again", [reloaded({ status: "uploading" })], "attach-again"],
+    ["upload still running in a live tab → stays uploading", [{ ...reloaded({ status: "uploading" }), live: ["x"] } as Action], "uploading"],
     ["sent row stays sent on principal change", [reloaded({ status: "sent" }), as("u2@ag")], "sent"],
     ["principal change mid-send, then 200 → sent", [enqueue("x"), as("u2@ag"), answer("x", { status: 200 })], "sent"],
     ["principal change mid-send, then writes_paused → queued for its own principal", [enqueue("x"), as("u2@ag"), answer("x", paused)], "queued"],

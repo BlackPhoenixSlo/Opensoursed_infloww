@@ -269,6 +269,13 @@ export function afterRefusedSchedule(now: LiveDraft | null): "restore" | "offer"
   return now != null && isEmptyLiveDraft(now) ? "restore" : "offer";
 }
 
+export function editsAfterSend(sent: FullDraft, now: FullDraft): FullDraft | null {
+  const text = now.text === sent.text ? "" : now.text.startsWith(sent.text) ? now.text.slice(sent.text.length).trimStart() : now.text;
+  const attached = now.draft.attached.filter((m) => !sent.draft.attached.includes(m));
+  if (text === "" && attached.length === 0) return null;
+  return { text, draft: { ...composerDraft(now.draft, { type: "sent" }), attached } };
+}
+
 export function paidPrice(d: ComposerDraft): number | null {
   const price = parsePrice(d.price);
   return price != null && price > 0 ? price : null;

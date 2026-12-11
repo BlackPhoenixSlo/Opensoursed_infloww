@@ -34,7 +34,7 @@ import { useCanOrFallback, useCapability } from "@/hooks/useCan";
 import { refusalOf, type Presentation } from "@/lib/capabilityPresentation";
 import { TagCreatorsPicker, TaggedCreatorChips, type TaggedCreatorChoice } from "./TagCreatorsPicker";
 import {
-  EMPTY_DRAFT, PLACEHOLDER_REASON, afterRefusedSchedule, buildSendArgs, richFromEditor, richText, canBeFreePreview, canSend, composerDraft, isEmptyLiveDraft,
+  EMPTY_DRAFT, PLACEHOLDER_REASON, afterRefusedSchedule, buildSendArgs, editsAfterSend, richFromEditor, richText, canBeFreePreview, canSend, composerDraft, isEmptyLiveDraft,
   composerView, isExpired, quickScriptInsertReason, sameIntent, sendIntent, type FullDraft, type ScriptRecipient, type SendArgs,
 } from "./composerDraft";
 import { gifPlan, scheduledToast } from "./composerSubmit";
@@ -73,6 +73,7 @@ export interface ComposerProps {
   fanSpokeLastAt?: string | null;
   fanName?: string | null;
   onSend: (args: SendArgs & { script?: ScriptSendStep }) => void | Promise<SendOutcome | undefined | void>;
+  untilSaved?: () => Promise<unknown> | null;
   disabled?: boolean;
   inflight?: number;
   placeholder?: string;
@@ -96,7 +97,7 @@ export interface ComposerProps {
 const IDLE: OutboundSendStatus = { kind: "idle" };
 
 export function Composer({
-  accountId, fanId, fanSpokeLastAt = null, fanName = null, onSend, disabled, inflight = 0, placeholder,
+  accountId, fanId, fanSpokeLastAt = null, fanName = null, onSend, untilSaved, disabled, inflight = 0, placeholder,
   canSend: chatCanSend = true, cannotSendReason,
   quoted, onClearQuoted,
   composerApiRef, onAdvance, onHoldChange, enterAdvances, afterSend, detectedLanguage: detected = null, detecting = false, detectionFailed = false, scriptName = null,
@@ -169,6 +170,7 @@ export function Composer({
   const [outSend, setOutSend] = useState<OutboundSendStatus>(IDLE);
   if (outSend.kind === "detect-failed" && !automatic.failed) setOutSend(IDLE);
   const translating = outSend.kind === "translating";
+  const saving = outSend.kind === "saving";
   const intent = sendIntent(draft, {
     text, allowRich, accountId, fanId, quoteId: quoted?.messageId, target, sendTranslated,
     language: outbound.target ?? detected,
@@ -221,7 +223,7 @@ export function Composer({
   }, []);
 
   async function submit(opts?: SubmitOpts, preview?: { kind: "preview"; text: string }) {
-    if (translating) return false;
+    if (translating || saving) return false;
     const body = (preview?.text ?? text).trim();
     if (!preview && !opts?.english && outSend.kind === "failed" && outSend.draft === body &&
         outSend.intent.target !== null && target === null) {
@@ -293,13 +295,22 @@ export function Composer({
     const refused: FullDraft = { text, draft };
     const epoch = readRefusedOffers().epoch;
     previews.markSent(draft.attached);
-    emptyComposer("sent");
     if (!args.scheduledAt) {
       const pending = uploads.handOff();
       if (pending.length > 0) args.uploads = pending;
     }
-    focusInput();
     const sending = (async () => onSend(script ? { ...args, script } : args))();
+    const saving = args.scheduledAt ? null : untilSaved?.();
+    if (saving) {
+      void sending.catch(() => {});
+      setOutSend({ kind: "saving" });
+      await saving.catch(() => {});
+      setOutSend(IDLE);
+    }
+    const typed = saving && liveRef.current ? editsAfterSend(refused, liveRef.current.fullDraft) : null;
+    emptyComposer("sent");
+    if (typed) putBack(typed);
+    focusInput();
     const go = opts?.next === "advance" ? () => onAdvance?.(1)
       : opts?.next === "jump" && afterSend ? () => afterSend(true) : undefined;
     try {
@@ -494,7 +505,7 @@ export function Composer({
     setTimeout(focusInput, 0);
   }
 
-  const canSendNow = view.canSend && !translating;
+  const canSendNow = view.canSend && !translating && !saving;
   const verb = view.scheduling ? "Schedule" : "Send";
   const sendingIn = text.trim() ? target : null;
   const sendLabel = translating ? "Translating…" : sendingIn ? `${verb} in ${languageName(sendingIn)}` : verb;

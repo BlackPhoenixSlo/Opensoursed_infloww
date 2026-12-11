@@ -6,7 +6,7 @@ Labels: measured / inferred / guess. v1 was reviewed by Codex and Gemini; both s
 
 ## Where we are (code map 2026-12-10)
 
-- **Restarts:** each Cell runs one relay. A deploy recreates it in place (`fleet.py:1587-1651`): SIGTERM, then drain, then boot to `/livez` in about 6 s (measured, p3 drill). Nobody has measured the real gap on a routine deploy.
+- **Restarts:** each Cell runs one relay. A deploy recreates it in place (`fleet.py:1587-1651`): SIGTERM, then drain, then boot to `/livez` in about 6 s (measured, p3 drill). Routine gap: see "Measured: gen 57" below.
 - **Edge:** Caddy has no retry, so a restarting Cell answers 502 at once (`fleet.py:631-716`). The browser counts a Cell as down after its 3.5 s paint cap (`cellInbox.ts:5`), then greys that Cell's Creators. Other Cells keep working (measured: 66 s and 16 s of grey during the cut waves).
 - **Read cache:** IndexedDB holds chats plus messages for 30 threads (`providers.tsx:35`). It is saved as one JSON blob every 4 s (`rqPersister.ts:45`).
 - **Sends:** each send carries an `X-Op-Id`. The ledger dedupes it only in Cell mode (`send_ops.py:331-336`). The composer's `anchor()` call doesn't pass `ledger=True` (`server.py:3476`). The browser queue lives in memory (`sendStash.ts:37`), so it's gone on reload and nothing retries by itself.
@@ -55,7 +55,7 @@ v3 standby overlap rejected 2026-12-10 by Codex + Gemini (measured in code): a s
 
 ### P2. Drain that fits the grace window
 - **New sends paused:** SIGTERM sets an in-memory `draining` flag. *New* composer sends get 503 `writes_paused` and refused, which P1 queues. Sends already admitted keep their wire permit and finish.
-- **Budget, all inside `stop_grace_period`:** HTTP graceful 20 s, automation drain 30 s, registry 10 s, persist 5 s. We raise `stop_grace_period` from 75 s to 90 s. If drain overruns, we log it and count it in T0.
+- **Budget, all inside `stop_grace_period` (120 s, `docker-compose.yml`):** HTTP graceful 35 s (`Dockerfile:108`), automation drain 45 s, 30 s after a deploy pre-drain (`automation_executor.py:191-192`), registry 10 s, persist 5 s (`events_persist.py:18`). If drain overruns, we log it and count it in T0.
 - **Deploy check:** the deploy waits until `/api/cell/hold` reports in-flight = 0 (read-only) before stop, capped at 30 s.
 
 ### P3. The browser sees each Cell separately
@@ -64,7 +64,7 @@ v3 standby overlap rejected 2026-12-10 by Codex + Gemini (measured in code): a s
 - **Creator chip:** a Creator on a Cell that is down shows a small "updating, sends wait" chip instead of grey. Its chats read from the cache, and that Cell is probed every 2 s until ready (not 10–60 s backoff), then its queries refresh.
 - **Caddy:** a dial retry of about 2.5 s for GET only (a split matcher), less than the 3.5 s paint cap. POSTs are never retried at the edge.
 - **Reload while Control restarts:** `actorRenew` stops blocking reload. A cached `oi_actor` is still valid on Cells for 15 min.
-- **Deploy notice per Cell:** `fleet.py deploy` posts `deploy_notice` before each Cell, so open tabs can prefetch the top open-inbox chats into the existing 30-thread cache.
+- **Cells roll deploy notice, 0 s, no sleep:** `cell_deploy.py` posts `deploy_notice` with `in_s=0` to Control right before Control's swap and never waits (owner: no extra waits). With a deadline already past, the reducer opens no countdown modal (`deployNotice.ts` `open: a.until > a.now`); tabs then poll `/api/build-id` for the relay's `LINGER_S` (600 s) and show the "updated — reload" toast once Control's app is new. ASSUMPTION (inferred): every tab loads the app from Control's origin, so Control's build is the one to watch; posting before Control, not before the first Cell, keeps the 600 s poll window clear of a long roll. Chatters also see the per-Cell banner, which says sends queue and go out when the update ends. The non-Cells relay keeps `announce-update.sh`.
 
 ### P4. No lost fan messages
 - **Catch-up:** extend `open_catchup` with overlapping scans and per-thread backfill. Each thread pages back to the newest message we already hold for that thread, not one newest-message time per account.
@@ -75,10 +75,10 @@ v3 standby overlap rejected 2026-12-10 by Codex + Gemini (measured in code): a s
 | # | Ticket | Checks |
 |---|---|---|
 | T0 | Measure the routine `fleet.py deploy` gap per Cell on the Cell stack: grey seconds, failed reads, uncertain sends, drain overruns, app/Control gap. Probe every 1 s. **OF calls counted separately from ledger rows.** | reviewer |
-| T1 | P2: in-memory draining flag, shutdown budget, `stop_grace_period` 90 s, read-only wait for in-flight before stop | codex |
+| T1 | P2: in-memory draining flag, shutdown budget, `stop_grace_period` 120 s, read-only wait for in-flight before stop | codex |
 | T2 | `/livez?cell=` reports `ready` (egress open + epoch owned) and `ledger: on`; the outbox works only when ledger is on. The composer already goes through the ledger in Cell mode (`send_ops.py:333`), so there is no anchor change. | codex |
 | T3 | P1 outbox: reducer + IndexedDB, save before POST, `navigator.locks` flusher, principal check, upload rules, op_pending wait, op_conflict = check the chat, 10 min age limit, order per fan, bubble states, vitest tables. Ledger fault tables (lost ACK, pending, conflict, Creator moved) land here. | fable |
-| T4 | P3: per-Cell banner + chip + 2 s probe while down, GET-only Caddy dial retry, non-blocking actorRenew, per-Cell deploy notice + prefetch | codex |
+| T4 | P3: per-Cell banner + chip + 2 s probe while down, GET-only Caddy dial retry, non-blocking actorRenew | codex |
 | T5 | P4: catch-up per thread with overlap | codex |
 | T6 | Drills: kill during an OF call, revoke mid-queue, two-tab flush and cancel, drain overrun, actor token expiry during Control downtime | reviewer |
 | T7 | Proof on the real path: rolling deploy with a chatter typing on Cell A and one on Cell B. B sees nothing. A sees the chip, the send goes out by itself once, and OF shows exactly 1 message plus 1 ledger row. Screenshots + DB row. | reviewer |
@@ -86,6 +86,11 @@ v3 standby overlap rejected 2026-12-10 by Codex + Gemini (measured in code): a s
 **Done:** T7 green, all measured. Chatters see 0 failed reads in cached chats, make 0 manual retries, and get 0 double sends, and other Cells are untouched.
 
 **Old relay (AE site):** gets only P3's banner fix until the Cell cut. Making the old relay ledger-safe is a separate decision. No owner decision is needed for this plan.
+
+## Measured: gen 57 (first Cells roll with P0)
+- Swap gap per Cell (measured): s02 10.0 s, s04 8.9 s, s05 8.9 s, s03 16.7 s, s01 Control 19.9 s.
+- Roll probe: 63 samples, 1 login 502 at 00:14:06 during the Control swap; no other red.
+- All 5 old relays answered 404 on `POST /_local/drain` (they predate it), so every Cell ran the SIGTERM fallback (drain inside SIGTERM). The next roll is the first with a real pre-drain.
 
 ## What breaks this plan
 - T0 shows a gap over 2 min per Cell. Then we need a warm boot with egress closed during drain (a new design round).

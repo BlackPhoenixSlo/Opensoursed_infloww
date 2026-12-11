@@ -14,6 +14,12 @@ export const PAUSED: SendFailure = { reason: PAUSED_REASON, paused: true };
 export const notYetReason = (platform = "this platform") => `Not available on ${platform} yet`;
 export const lacksReason = (platform = "This platform") => `${platform} doesn't support this`;
 export const NOT_YET_REASON = notYetReason();
+export const ATTACH_AGAIN_REASON = "The upload didn't finish — attach the file again";
+export const UNREACHABLE_REASON = "Can't reach the platform right now.";
+export const TIMED_OUT_REASON = "The platform timed out.";
+const TRANSPORT_REASON = new Map<unknown, string>([
+  ["network", UNREACHABLE_REASON], ["proxy_unreachable", UNREACHABLE_REASON], ["timeout", TIMED_OUT_REASON],
+]);
 
 export function plainReason(reason: string | undefined, status?: number, platform?: string): string | undefined {
   if (reason?.startsWith("platform_lacks:")) return lacksReason(platform);
@@ -41,6 +47,8 @@ export function parseSendFailure(body: unknown): SendFailure {
     return { reason: own, refusedMediaIds: numericIds(detail?.owned_media) };
   }
 
+  const transport = TRANSPORT_REASON.get(detail?.upstream_status);
+  if (transport) return { reason: transport };
   const raw = detail?.upstream_body;
   if (typeof raw !== "string") return {};
   if (detail?.upstream_status === "send_window_expired") return { reason: raw };
@@ -48,7 +56,8 @@ export function parseSendFailure(body: unknown): SendFailure {
   try {
     parsed = JSON.parse(raw);
   } catch {
-    return {};
+    const text = raw.trim();
+    return typeof detail?.upstream_status === "number" && text && !/^[<{[]/.test(text) ? { reason: text } : {};
   }
   const error = (parsed as {
     error?: { message?: unknown; payload?: { removeFromInputMediaIds?: unknown } };

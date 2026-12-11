@@ -20,6 +20,7 @@ export type SendPlan =
 export type OutboundSendStatus =
   | { kind: "idle" }
   | { kind: "translating" }
+  | { kind: "saving" }
   | { kind: "failed"; draft: string; opts: SubmitOpts; intent: SendIntent }
   | { kind: "detect-failed"; draft: string; opts: SubmitOpts }
   | { kind: "too-long"; draft: string; opts: SubmitOpts };

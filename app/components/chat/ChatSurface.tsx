@@ -104,6 +104,7 @@ export function ChatSurface({
   const [pinnedOpen, setPinnedOpen] = useState(false);
   const composerApiRef = useRef<ComposerApi | null>(null);
   const threadRef = useRef<HTMLDivElement>(null);
+  const outboxSaving = useRef<Promise<unknown> | null>(null);
   useSwipe(threadRef, {
     enabled: !!onBack && !drawerOpen, dir: "right", onSwipe: () => onBack?.(), sheet: { panel: threadRef },
     edgeGuard: OS_EDGE_PX, ignoreWhile: OPEN_DIALOG,
@@ -563,7 +564,9 @@ export function ChatSurface({
         detectedLanguage={detectedLanguage}
         detecting={detecting}
         detectionFailed={detectionFailed}
+        untilSaved={() => outboxSaving.current}
         onSend={async (args) => {
+          outboxSaving.current = null;
           // Before the OF call so the panel closes even if the send errors.
           setPinnedOpen(false);
           const replyMsgId = quoted?.messageId;
@@ -603,7 +606,7 @@ export function ChatSurface({
             uploads: args.uploads,
             savedReplyId: args.savedReplyId,
             script: args.script,
-          });
+          }, (saved) => { outboxSaving.current = saved; });
         }}
         inflight={sender.inflight}
         canSend={

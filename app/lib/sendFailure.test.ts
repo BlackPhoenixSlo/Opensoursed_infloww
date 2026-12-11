@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import { lacksReason, NOT_YET_REASON, PAUSED_REASON, parseSendFailure, plainReason, UNCERTAIN_REASON } from "./sendFailure";
+import {
+  lacksReason, NOT_YET_REASON, PAUSED_REASON, parseSendFailure, plainReason, TIMED_OUT_REASON, UNCERTAIN_REASON, UNREACHABLE_REASON,
+} from "./sendFailure";
 
 function relayBody(upstream: unknown) {
   return { detail: { upstream_status: 400, upstream_body: JSON.stringify(upstream) } };
@@ -68,6 +70,20 @@ describe("parseSendFailure", () => {
     expect(parseSendFailure({ detail: { upstream_body: "<html>502</html>" } })).toEqual({});
     expect(parseSendFailure(undefined)).toEqual({});
     expect(parseSendFailure(null)).toEqual({});
+  });
+
+  it.each<[string, unknown, string | undefined]>([
+    ["OF plain-text refusal → its sentence", { upstream_status: 400, upstream_body: "fan blocked you" }, "fan blocked you"],
+    ["OF plain-text, padded → trimmed", { upstream_status: 403, upstream_body: "  Access denied \n" }, "Access denied"],
+    ["network → friendly, no proxy host", { upstream_status: "network", upstream_body: "Failed to connect to px.example:8080" }, UNREACHABLE_REASON],
+    ["proxy_unreachable → friendly, no proxy host", { upstream_status: "proxy_unreachable", upstream_body: "CONNECT px.example:8080 refused" }, UNREACHABLE_REASON],
+    ["upstream timeout → friendly", { upstream_status: "timeout", upstream_body: "Operation timed out after 30000 ms via px.example" }, TIMED_OUT_REASON],
+    ["network without a body → friendly", { upstream_status: "network" }, UNREACHABLE_REASON],
+    ["relay-side text (send_budget_spent) → nothing", { upstream_status: "send_budget_spent", upstream_body: "budget spent" }, undefined],
+    ["plain text with no status → nothing", { upstream_body: "px.example:8080 refused" }, undefined],
+    ["prototype key as status → nothing", { upstream_status: "toString", upstream_body: "x y" }, undefined],
+  ])("plain-text upstream body: %s", (_label, detail, reason) => {
+    expect(parseSendFailure({ detail }).reason).toBe(reason);
   });
 
   it("drops junk entries instead of putting NaN on the bubble", () => {

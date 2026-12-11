@@ -1,7 +1,7 @@
 import type { DehydrateOptions, Query, QueryCache, QueryClient } from "@tanstack/react-query";
 
 import { THREAD_KEEP, trimThread } from "@/lib/threadCache";
-import type { OFMessage } from "@/lib/relay";
+import type { OFChatItem, OFMessage } from "@/lib/relay";
 
 export const PER_QUERY_MAX_IDLE_MS = 7 * 24 * 60 * 60 * 1000;
 // threads are most of the snapshot (~100KB each incl. media): keep only the most recently used
@@ -58,6 +58,43 @@ export function withoutHeads<T>(data: T): T {
   return Array.isArray(data) && data.some(isHead) ? (data.filter((m) => !isHead(m)) as T) : data;
 }
 
+const isOptimistic = (m: OFMessage) => typeof m?.id === "number" && m.id < 0;
+
+function withoutSendState(list: OFMessage[]): OFMessage[] {
+  if (!list.some((m) => m?._tempId != null || isOptimistic(m))) return list;
+  return list.filter((m) => !isOptimistic(m)).map((m) => {
+    if (m._tempId == null) return m;
+    const { _tempId: _t, ...rest } = m;
+    return rest;
+  });
+}
+
+type Preview = NonNullable<OFChatItem["lastMessage"]>;
+type ChatsData = { pages: Array<{ rows?: OFChatItem[] }> };
+
+function previewWithoutSendState(lm: Preview): Preview {
+  const { _tempId: _t, _sendState, ...rest } = lm;
+  return _sendState === "failed" ? { ...rest, _sendState } : rest;
+}
+
+function chatsWithoutSendState(data: ChatsData): ChatsData {
+  const pending = (r: OFChatItem) => r.lastMessage?._tempId != null || r.lastMessage?._sendState === "pending";
+  if (!data.pages.some((p) => p.rows?.some(pending))) return data;
+  return {
+    ...data,
+    pages: data.pages.map((p) => (p.rows?.some(pending)
+      ? { ...p, rows: p.rows.map((r) => (pending(r) ? { ...r, lastMessage: previewWithoutSendState(r.lastMessage!) } : r)) }
+      : p)),
+  };
+}
+
+const isChatsData = (data: unknown): data is ChatsData => Array.isArray((data as ChatsData | null)?.pages);
+
+function forSnapshot<T>(data: T): T {
+  if (isChatsData(data)) return chatsWithoutSendState(data) as T;
+  return Array.isArray(data) ? (withoutSendState(withoutHeads(data as OFMessage[])) as T) : data;
+}
+
 const headsOnly = (data: unknown) => Array.isArray(data) && data.length > 0 && data.every(isHead);
 
 export function snapshotOptions(queryCache: QueryCache, usedAt: UsedAt, now: number = Date.now()): DehydrateOptions {
@@ -83,7 +120,7 @@ export function snapshotOptions(queryCache: QueryCache, usedAt: UsedAt, now: num
       if (q.queryKey[0] === "messages" && (!keptThreads.has(q.queryHash) || headsOnly(q.state.data))) return false;
       return now - usedAt(q) < PER_QUERY_MAX_IDLE_MS;
     },
-    serializeData: withoutHeads,
+    serializeData: forSnapshot,
   };
 }
 
@@ -99,7 +136,7 @@ export function trimRestored(queryClient: QueryClient, now: number = Date.now())
       queryCache.remove(q);
       continue;
     }
-    const next = trimThread(withoutHeads(list as OFMessage[]), THREAD_KEEP);
+    const next = trimThread(withoutSendState(withoutHeads(list as OFMessage[])), THREAD_KEEP);
     if (next !== list) queryClient.setQueryData(q.queryKey, next, { updatedAt: q.state.dataUpdatedAt });
   }
 }

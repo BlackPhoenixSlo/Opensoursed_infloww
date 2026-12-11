@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { KEEP_ENDED_MS, MAX_AGE_MS, PENDING_WAIT_MS } from "@/lib/outbox";
+import { classifyAnswer, KEEP_ENDED_MS, MAX_AGE_MS, PENDING_WAIT_MS, type Outcome } from "@/lib/outbox";
 import { RelayError } from "@/lib/relay";
 import type { StoredRow } from "@/lib/outboxStore";
 
@@ -13,21 +13,23 @@ type Handler = (() => void) | null;
 const rows = new Map<string, StoredRow>();
 const log: string[] = [];
 let afterGetAll: (() => void) | null = null;
+let stalledPuts: Array<() => void> | null = null;
 
 function stubIndexedDB() {
   const db = {
     onclose: null as Handler,
     createObjectStore: () => {},
     transaction() {
-      const request = (run: () => unknown) => {
+      const request = (run: () => unknown, stall = false) => {
         const req = { result: undefined as unknown, error: null };
-        queueMicrotask(() => { req.result = run(); tx.oncomplete?.(); });
+        const go = () => { req.result = run(); tx.oncomplete?.(); };
+        if (stall && stalledPuts) stalledPuts.push(go); else queueMicrotask(go);
         return req;
       };
       const tx = {
         oncomplete: null as Handler, onerror: null as Handler, onabort: null as Handler, error: null,
         objectStore: () => ({
-          put: (v: StoredRow) => request(() => { log.push(`put:${v.opId}:${v.status}`); rows.set(v.opId, structuredClone(v)); }),
+          put: (v: StoredRow) => request(() => { log.push(`put:${v.opId}:${v.status}`); rows.set(v.opId, structuredClone(v)); }, true),
           get: (k: string) => request(() => structuredClone(rows.get(k))),
           getAll: () => request(() => {
             const out = [...rows.values()].map((r) => structuredClone(r));
@@ -55,11 +57,18 @@ class FakeLocks {
   held = new Set<string>();
   queues = new Map<string, Array<() => void>>();
   async request<T>(name: string, a: unknown, b?: (lock: unknown) => Promise<T>): Promise<T> {
-    const opts = (typeof a === "function" ? {} : a) as { ifAvailable?: boolean };
+    const opts = (typeof a === "function" ? {} : a) as { ifAvailable?: boolean; signal?: AbortSignal };
     const cb = (typeof a === "function" ? a : b) as (lock: unknown) => Promise<T>;
+    if (opts.signal?.aborted) throw new DOMException("aborted", "AbortError");
     if (this.held.has(name)) {
       if (opts.ifAvailable) return cb(null);
-      await new Promise<void>((r) => { this.queues.set(name, [...(this.queues.get(name) ?? []), r]); });
+      await new Promise<void>((r, j) => {
+        this.queues.set(name, [...(this.queues.get(name) ?? []), r]);
+        opts.signal?.addEventListener("abort", () => {
+          this.queues.set(name, (this.queues.get(name) ?? []).filter((q) => q !== r));
+          j(new DOMException("aborted", "AbortError"));
+        });
+      });
     }
     this.held.add(name);
     try {
@@ -126,11 +135,17 @@ async function tab(): Promise<Tab> {
 
 const settle = () => vi.advanceTimersByTimeAsync(0);
 
+async function via<T>(f: Flusher, send: import("./outboxFlusher").OutboxSend, post: () => Promise<T>, onQueued: () => void, at = Date.now()): Promise<T> {
+  const hold = await f.holdOutbox(send, { uploading: false, at });
+  return hold ? hold.send(send.body, post, onQueued, at) : post();
+}
+
 beforeEach(() => {
   vi.useFakeTimers();
   rows.clear();
   log.length = 0;
   afterGetAll = null;
+  stalledPuts = null;
   localStorage.clear();
   FakeChannel.all = [];
   stubIndexedDB();
@@ -143,13 +158,13 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("sendVia: save before sending", () => {
+describe("hold + send: save before sending", () => {
   it("writes the row to IndexedDB before the POST leaves, drops it on 200", async () => {
     const a = await tab();
     await a.f.warmOutbox("acct");
     const post = vi.fn(async () => { log.push("post:direct"); return { id: 1 }; });
-    await expect(a.f.sendVia(SEND, post, vi.fn())).resolves.toEqual({ id: 1 });
-    expect(log).toEqual(["put:op1:flushing", "post:direct", "delete:op1"]);
+    await expect(via(a.f, SEND, post, vi.fn())).resolves.toEqual({ id: 1 });
+    expect(log).toEqual(["put:op1:queued", "put:op1:flushing", "post:direct", "delete:op1"]);
     expect(rows.size).toBe(0);
   });
 
@@ -157,7 +172,7 @@ describe("sendVia: save before sending", () => {
     const a = await tab();
     await a.f.warmOutbox("acct");
     let seen: StoredRow | undefined;
-    await a.f.sendVia(SEND, async () => { seen = rows.get("op1"); return { id: 1 }; }, vi.fn());
+    await via(a.f, SEND, async () => { seen = rows.get("op1"); return { id: 1 }; }, vi.fn());
     const { opId, ...request } = SEND;
     expect(seen?.opId).toBe(opId);
     expect(seen?.request).toEqual(request);
@@ -169,14 +184,14 @@ describe("sendVia: save before sending", () => {
     ["ledger unknown (probe unanswered, never seen on)", (t) => { t.readiness.delete("c1"); }],
     ["ledger off", (t) => { t.readiness.set("c1", { ready: true, ledger: false }); }],
     ["Creator not on the Cell map", (t) => { t.cellOf = () => null; }],
-  ])("%s → direct send, nothing saved", async (_, arrange) => {
+  ])("%s → saved row dropped, direct send", async (_, arrange) => {
     const a = await tab();
     arrange(a);
     if (!_.startsWith("ledger unknown")) await a.f.warmOutbox("acct");
     const post = vi.fn(async () => ({ id: 1 }));
-    await a.f.sendVia(SEND, post, vi.fn());
+    await via(a.f, SEND, post, vi.fn());
     expect(post).toHaveBeenCalledTimes(1);
-    expect(log).toEqual([]);
+    expect(log).toEqual(["put:op1:queued", "delete:op1"]);
   });
 
   it("a tab opened while its Cell is down still saves before POSTing once ledger:on was seen", async () => {
@@ -186,9 +201,9 @@ describe("sendVia: save before sending", () => {
     a.readiness.delete("c1");
     const post = vi.fn(async () => { log.push("post:direct"); throw new TypeError("Failed to fetch"); });
     const queued = vi.fn();
-    void a.f.sendVia(SEND, post, queued);
+    void via(a.f, SEND, post, queued);
     await settle();
-    expect(log.slice(0, 2)).toEqual(["put:op1:flushing", "post:direct"]);
+    expect(log.slice(0, 3)).toEqual(["put:op1:queued", "put:op1:flushing", "post:direct"]);
     expect(queued).toHaveBeenCalledTimes(1);
     expect(rows.get("op1")?.status).toBe("queued");
   });
@@ -196,8 +211,26 @@ describe("sendVia: save before sending", () => {
   it("first send in a cold tab probes the Cell before choosing direct vs saved", async () => {
     const a = await tab();
     const post = vi.fn(async () => { log.push("post:direct"); return { id: 1 }; });
-    await a.f.sendVia(SEND, post, vi.fn());
-    expect(log).toEqual(["put:op1:flushing", "post:direct", "delete:op1"]);
+    await via(a.f, SEND, post, vi.fn());
+    expect(log).toEqual(["put:op1:queued", "put:op1:flushing", "post:direct", "delete:op1"]);
+  });
+
+  it("the readiness probe outlasts Caddy's GET retry (2500 ms try + 1 s dial)", async () => {
+    const a = await tab();
+    const waits: Array<number | undefined> = [];
+    a.f.setOutboxDeps({ readiness: async (_c, ms) => { waits.push(ms); return { ready: true, ledger: true }; } });
+    await via(a.f, SEND, async () => ({ id: 1 }), vi.fn());
+    expect(waits).toHaveLength(1);
+    expect(waits[0]).toBeGreaterThan(3_500);
+  });
+
+  it("cold Cell map → refreshed once before giving up on the outbox", async () => {
+    const a = await tab();
+    a.f.setOutboxDeps({ cellNow: () => null });
+    const post = vi.fn(async () => { log.push("post:direct"); return { id: 1 }; });
+    await via(a.f, SEND, post, vi.fn());
+    expect(a.cells).toEqual(["c1"]);
+    expect(log).toEqual(["put:op1:queued", "put:op1:flushing", "post:direct", "delete:op1"]);
   });
 
   it("two tabs sending to one fan at once → one POST, the other waits behind it", async () => {
@@ -209,8 +242,8 @@ describe("sendVia: save before sending", () => {
     const postA = vi.fn(() => new Promise((r) => { finishA = r; }));
     const postB = vi.fn(async () => ({ id: 2 }));
     const queuedB = vi.fn();
-    const doneA = a.f.sendVia(SEND, postA, vi.fn());
-    const doneB = b.f.sendVia({ ...SEND, opId: "op2" }, postB, queuedB);
+    const doneA = via(a.f, SEND, postA, vi.fn());
+    const doneB = via(b.f, { ...SEND, opId: "op2" }, postB, queuedB);
     await settle();
     expect(postA).toHaveBeenCalledTimes(1);
     expect(postB).not.toHaveBeenCalled();
@@ -227,7 +260,7 @@ describe("sendVia: save before sending", () => {
     await a.f.warmOutbox("acct");
     a.f.setOutboxPrincipal(null);
     const post = vi.fn(async () => ({ id: 1 }));
-    await a.f.sendVia(SEND, post, vi.fn());
+    await via(a.f, SEND, post, vi.fn());
     expect(log).toEqual([]);
   });
 
@@ -241,7 +274,7 @@ describe("sendVia: save before sending", () => {
     a.readiness.set("c1", { ready: false, ledger: true });
     await a.f.warmOutbox("acct");
     const queued = vi.fn();
-    const done = a.f.sendVia(SEND, async () => { throw error(); }, queued);
+    const done = via(a.f, SEND, async () => { throw error(); }, queued);
     await settle();
     expect(queued).toHaveBeenCalledTimes(1);
     expect(rows.get("op1")?.status).toBe("queued");
@@ -254,14 +287,15 @@ describe("sendVia: save before sending", () => {
     expect(rows.size).toBe(0);
   });
 
-  it("refused (not a queue answer) → row dropped, error thrown as today", async () => {
+  it("refused (not a queue answer) → error thrown as today, row kept as Not sent for a reload", async () => {
     const a = await tab();
     await a.f.warmOutbox("acct");
     const err = new RelayError(400, { detail: { message: "bad media" } });
     const queued = vi.fn();
-    await expect(a.f.sendVia(SEND, async () => { throw err; }, queued)).rejects.toBe(err);
+    await expect(via(a.f, SEND, async () => { throw err; }, queued)).rejects.toBe(err);
+    expect(a.f.isOutboxNotSent(err)).toBe(true);
     expect(queued).not.toHaveBeenCalled();
-    expect(rows.size).toBe(0);
+    expect(rows.get("op1")).toMatchObject({ status: "not-sent", request: { body: BODY }, error: { status: 400 } });
   });
 
   it("a later send to a fan with a waiting row queues behind it, no direct POST", async () => {
@@ -271,7 +305,7 @@ describe("sendVia: save before sending", () => {
     rows.set("op0", stored("op0", { createdAt: Date.now() - 1 }));
     const post = vi.fn(async () => ({ id: 1 }));
     const queued = vi.fn();
-    void a.f.sendVia(SEND, post, queued);
+    void via(a.f, SEND, post, queued);
     await settle();
     expect(post).not.toHaveBeenCalled();
     expect(queued).toHaveBeenCalled();
@@ -298,13 +332,42 @@ describe("flusher: one per browser", () => {
     const b = await tab();
     await a.f.warmOutbox("acct");
     let finish!: (v: unknown) => void;
-    const done = a.f.sendVia(SEND, () => new Promise((r) => { finish = r; }), vi.fn());
+    const done = via(a.f, SEND, () => new Promise((r) => { finish = r; }), vi.fn());
     await settle();
     expect(rows.get("op1")?.status).toBe("flushing");
     await b.f.kickOutbox();
     expect(b.replays).toHaveLength(0);
     finish({ id: 1 });
     await expect(done).resolves.toEqual({ id: 1 });
+  });
+
+  it("a replay in flight holds its op lock: another tab opening the fan does not adopt it", async () => {
+    rows.set("op1", stored("op1"));
+    const a = await tab();
+    const b = await tab();
+    let finish!: () => void;
+    a.answers.push(() => new Promise((r) => { finish = () => r({ id: 1 }); }));
+    const pass = a.f.kickOutbox();
+    await settle();
+    expect(a.replays).toHaveLength(1);
+    expect(rows.get("op1")?.status).toBe("flushing");
+    expect(await b.f.savedOutbox("acct", "9")).toEqual([]);
+    finish();
+    await pass;
+    expect(rows.size).toBe(0);
+  });
+
+  it("the pass skips a waiting row whose op lock a live sender holds, replays it once free", async () => {
+    rows.set("op1", stored("op1"));
+    const locks = navigator.locks as unknown as FakeLocks;
+    locks.held.add("oi-outbox-op:op1");
+    const a = await tab();
+    await a.f.kickOutbox();
+    expect(a.replays).toHaveLength(0);
+    expect(rows.get("op1")?.status).toBe("queued");
+    locks.held.delete("oi-outbox-op:op1");
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(a.replays.map((r) => r.opId)).toEqual(["op1"]);
   });
 
   it("a send whose tab died mid-POST is replayed after reload", async () => {
@@ -323,6 +386,18 @@ describe("flusher: one per browser", () => {
     await a.f.kickOutbox();
     expect(a.replays).toHaveLength(0);
     expect(rows.size).toBe(0);
+  });
+
+  it.each(["not-sent", "check-chat"] as const)("a sender that saved %s while the pass read its flushing row → kept outcome not overwritten or replayed", async (status) => {
+    rows.set("op1", stored("op1", { status: "flushing" }));
+    const locks = navigator.locks as unknown as FakeLocks;
+    locks.held.add("oi-outbox-op:op1");
+    const a = await tab();
+    afterGetAll = () => { rows.set("op1", stored("op1", { status, error: { status: 400, body: null } })); locks.held.delete("oi-outbox-op:op1"); };
+    await a.f.kickOutbox();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(a.replays).toHaveLength(0);
+    expect(rows.get("op1")).toMatchObject({ status, error: { status: 400 } });
   });
 
   it("session switches user while a pass waits for the lock → the old user's row is never POSTed", async () => {
@@ -387,12 +462,231 @@ describe("flusher: one per browser", () => {
     const b = await tab();
     a.readiness.set("c1", { ready: false, ledger: true });
     await a.f.warmOutbox("acct");
-    const done = a.f.sendVia(SEND, async () => { throw new RelayError(503, { detail: { error: "writes_paused" } }); }, vi.fn());
+    const done = via(a.f, SEND, async () => { throw new RelayError(503, { detail: { error: "writes_paused" } }); }, vi.fn());
     const seen = done.catch((e: unknown) => e);
     await settle();
     await b.f.discardQueued("op1");
     await settle();
     expect(a.f.isOutboxDeleted(await seen)).toBe(true);
+  });
+});
+
+describe("holdOutbox: saved before the send waits on files or an earlier POST", () => {
+  const reload = async (old: Tab) => {
+    old.f.setOutboxPrincipal(null);
+    vi.stubGlobal("navigator", { ...navigator, locks: new FakeLocks() });
+    return tab();
+  };
+  const SEND2 = { ...SEND, opId: "op2", body: BODY.replace("hey", "two") };
+
+  it("held row: not replayed or adopted by another tab; sent direct when its turn comes", async () => {
+    const a = await tab();
+    const b = await tab();
+    await a.f.warmOutbox("acct");
+    const hold = await a.f.holdOutbox(SEND, { uploading: false, at: Date.now() });
+    expect(rows.get("op1")).toMatchObject({ status: "queued", request: { body: BODY } });
+    await b.f.kickOutbox();
+    expect(b.replays).toHaveLength(0);
+    expect(await b.f.savedOutbox("acct", "9")).toEqual([]);
+    const post = vi.fn(async () => { log.push("post:direct"); return { id: 1 }; });
+    await expect(hold!.send(BODY, post, vi.fn(), Date.now())).resolves.toEqual({ id: 1 });
+    expect(log.slice(-3)).toEqual(["put:op1:flushing", "post:direct", "delete:op1"]);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(b.replays).toHaveLength(0);
+  });
+
+  it("2nd send held behind a 1st still in flight → waits, replayed after the 1st", async () => {
+    const a = await tab();
+    await a.f.warmOutbox("acct");
+    let finish!: (v: unknown) => void;
+    const first = via(a.f, SEND, () => new Promise((r) => { finish = r; }), vi.fn());
+    await settle();
+    vi.advanceTimersByTime(5);
+    const hold = await a.f.holdOutbox(SEND2, { uploading: false, at: Date.now() });
+    const post = vi.fn(async () => ({ id: 2 }));
+    const queued = vi.fn();
+    const second = hold!.send(SEND2.body, post, queued, Date.now());
+    await settle();
+    expect(post).not.toHaveBeenCalled();
+    expect(queued).toHaveBeenCalledTimes(1);
+    finish({ id: 1 });
+    await expect(first).resolves.toEqual({ id: 1 });
+    await vi.advanceTimersByTimeAsync(2_000);
+    await expect(second).resolves.toEqual({ id: 100, text: "hey" });
+    expect(a.replays.map((r) => [r.opId, r.request.body])).toEqual([["op2", SEND2.body]]);
+  });
+
+  it("reload while the 2nd send waits behind the 1st → both replay in order", async () => {
+    const a = await tab();
+    await a.f.warmOutbox("acct");
+    void via(a.f, SEND, () => new Promise(() => {}), vi.fn());
+    await settle();
+    vi.advanceTimersByTime(5);
+    await a.f.holdOutbox(SEND2, { uploading: false, at: Date.now() });
+    expect(rows.get("op2")?.status).toBe("queued");
+    const r = await reload(a);
+    expect((await r.f.savedOutbox("acct", "9")).map((x) => x.opId)).toEqual(["op1", "op2"]);
+    await r.f.kickOutbox();
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(r.replays.map((x) => x.opId)).toEqual(["op1", "op2"]);
+  });
+
+  it("reload mid-upload → attach again with its text, never replayed; a live upload is left alone", async () => {
+    const a = await tab();
+    await a.f.warmOutbox("acct");
+    await a.f.holdOutbox(SEND, { uploading: true, at: Date.now() });
+    const b = await tab();
+    await b.f.kickOutbox();
+    expect(rows.get("op1")?.status).toBe("uploading");
+    expect(await b.f.savedOutbox("acct", "9")).toEqual([]);
+    b.f.setOutboxPrincipal(null);
+    const r = await reload(a);
+    expect((await r.f.savedOutbox("acct", "9")).map((x) => x.status)).toEqual(["uploading"]);
+    await r.f.kickOutbox();
+    expect(rows.get("op1")).toMatchObject({ status: "attach-again", request: { body: BODY } });
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect([...a.replays, ...b.replays, ...r.replays]).toHaveLength(0);
+  });
+
+  it("upload done, then queued → the replay carries the body with the uploaded media", async () => {
+    const a = await tab();
+    a.readiness.set("c1", { ready: false, ledger: true });
+    await a.f.warmOutbox("acct");
+    const hold = await a.f.holdOutbox({ ...SEND, body: "{\"media_files\":[]}" }, { uploading: true, at: Date.now() });
+    const done = hold!.send(BODY, async () => { throw new TypeError("Failed to fetch"); }, vi.fn(), Date.now());
+    await settle();
+    expect(rows.get("op1")).toMatchObject({ status: "queued", request: { body: BODY } });
+    a.readiness.set("c1", { ready: true, ledger: true });
+    await vi.advanceTimersByTimeAsync(2_000);
+    await expect(done).resolves.toEqual({ id: 100, text: "hey" });
+    expect(a.replays.map((r) => r.request.body)).toEqual([BODY]);
+  });
+
+  it("upload fails → kept as attach again; dropped hold → row gone", async () => {
+    const a = await tab();
+    await a.f.warmOutbox("acct");
+    await (await a.f.holdOutbox(SEND, { uploading: true, at: Date.now() }))!.uploadFailed();
+    expect(rows.get("op1")?.status).toBe("attach-again");
+    await (await a.f.holdOutbox(SEND2, { uploading: false, at: Date.now() }))!.cancel();
+    expect(rows.has("op2")).toBe(false);
+  });
+
+  it("Retry after attach again replaces the kept row under the same opId", async () => {
+    const a = await tab();
+    await a.f.warmOutbox("acct");
+    await (await a.f.holdOutbox(SEND, { uploading: true, at: Date.now() }))!.uploadFailed();
+    const hold = await a.f.holdOutbox(SEND, { uploading: true, at: Date.now() });
+    expect(rows.get("op1")?.status).toBe("uploading");
+    await expect(hold!.send(BODY, async () => ({ id: 1 }), vi.fn(), Date.now())).resolves.toEqual({ id: 1 });
+    expect(rows.size).toBe(0);
+  });
+
+  it("ledger off → saved first, then dropped and posted direct", async () => {
+    const a = await tab();
+    a.readiness.set("c1", { ready: true, ledger: false });
+    await a.f.warmOutbox("acct");
+    const hold = await a.f.holdOutbox(SEND, { uploading: false, at: Date.now() });
+    const post = vi.fn(async () => { log.push("post:direct"); return { id: 1 }; });
+    await expect(hold!.send(BODY, post, vi.fn(), Date.now())).resolves.toEqual({ id: 1 });
+    expect(log[0]).toBe("put:op1:queued");
+    expect(log.at(-1)).toBe("post:direct");
+    expect(rows.size).toBe(0);
+  });
+
+  it("ledger off, refused → kept as Not sent for a reload, never replayed; a queue answer leaves nothing", async () => {
+    const a = await tab();
+    a.readiness.set("c1", { ready: true, ledger: false });
+    await a.f.warmOutbox("acct");
+    await via(a.f, SEND, async () => { throw up(502, 400); }, vi.fn()).catch(() => {});
+    await via(a.f, { ...SEND, opId: "op2" }, async () => { throw new TypeError("network"); }, vi.fn()).catch(() => {});
+    a.readiness.set("c1", { ready: true, ledger: true });
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(a.replays).toHaveLength(0);
+    expect([...rows.keys()]).toEqual(["op1"]);
+    const reloaded = await tab();
+    expect(reloaded.f.isOutboxNotSent(await reloaded.f.adoptOutbox("op1")!.catch((e: unknown) => e))).toBe(true);
+  });
+
+  it("ledger off → the saved row is dropped once the probe answers, not left waiting behind an earlier POST", async () => {
+    const a = await tab();
+    a.readiness.set("c1", { ready: true, ledger: false });
+    await a.f.warmOutbox("acct");
+    const hold = await a.f.holdOutbox(SEND, { uploading: false, at: Date.now() });
+    expect(hold).not.toBeNull();
+    await settle();
+    expect(rows.has("op1")).toBe(false);
+    expect((navigator.locks as unknown as FakeLocks).held.has("oi-outbox-op:op1")).toBe(true);
+    hold!.end();
+  });
+
+  it("saved without waiting on the Cell map or the readiness probe", async () => {
+    const a = await tab();
+    a.f.setOutboxDeps({ cellNow: () => null, cellOf: () => new Promise(() => {}), readiness: () => new Promise(() => {}) });
+    const hold = a.f.holdOutbox(SEND, { uploading: false, at: Date.now() });
+    await settle();
+    await expect(hold).resolves.not.toBeNull();
+    expect(rows.get("op1")?.status).toBe("queued");
+  });
+
+  it("IndexedDB stalls → no hold after 1 s (caller posts direct); the late row is deleted under the op lock, never replayed", async () => {
+    const a = await tab();
+    const b = await tab();
+    await a.f.warmOutbox("acct");
+    stalledPuts = [];
+    let got: unknown = "pending";
+    void a.f.holdOutbox(SEND, { uploading: false, at: Date.now() }).then((h) => { got = h; });
+    await vi.advanceTimersByTimeAsync(999);
+    expect(got).toBe("pending");
+    await vi.advanceTimersByTimeAsync(1);
+    expect(got).toBeNull();
+    const late = stalledPuts;
+    stalledPuts = null;
+    expect(late).toHaveLength(1);
+    late.forEach((go) => go());
+    await b.f.kickOutbox();
+    await settle();
+    expect(log.slice(-2)).toEqual(["put:op1:queued", "delete:op1"]);
+    expect(rows.has("op1")).toBe(false);
+    await b.f.kickOutbox();
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect([...a.replays, ...b.replays]).toHaveLength(0);
+    expect((navigator.locks as unknown as FakeLocks).held.size).toBe(0);
+  });
+
+  it("fan lock busy past 1 s → no hold, the lock waits are withdrawn and nothing is written later", async () => {
+    const a = await tab();
+    const locks = navigator.locks as unknown as FakeLocks;
+    locks.held.add("oi-outbox-fan:acct:9");
+    let got: unknown = "pending";
+    void a.f.holdOutbox(SEND, { uploading: false, at: Date.now() }).then((h) => { got = h; });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(got).toBeNull();
+    expect(locks.queues.get("oi-outbox-fan:acct:9")).toEqual([]);
+    expect(locks.held.has("oi-outbox-op:op1")).toBe(false);
+    locks.held.delete("oi-outbox-fan:acct:9");
+    await settle();
+    expect(rows.has("op1")).toBe(false);
+  });
+
+  it("IndexedDB unavailable → no hold (caller posts direct), lock not kept", async () => {
+    vi.stubGlobal("indexedDB", { open: () => { throw new Error("blocked"); } });
+    const a = await tab();
+    await expect(a.f.holdOutbox(SEND, { uploading: false, at: Date.now() })).resolves.toBeNull();
+    expect((navigator.locks as unknown as FakeLocks).held.size).toBe(0);
+  });
+
+  it("end() without a send frees the op lock: the saved row replays; ending twice is safe", async () => {
+    const a = await tab();
+    const b = await tab();
+    await a.f.warmOutbox("acct");
+    const hold = (await a.f.holdOutbox(SEND, { uploading: false, at: Date.now() }))!;
+    await b.f.kickOutbox();
+    expect(b.replays).toHaveLength(0);
+    hold.end();
+    hold.end();
+    await settle();
+    await b.f.kickOutbox();
+    expect(b.replays.map((r) => r.opId)).toEqual(["op1"]);
   });
 });
 
@@ -481,7 +775,7 @@ describe("replay gates", () => {
     const a = await tab();
     await a.f.warmOutbox("acct");
     const post = vi.fn(async () => ({ id: 1 }));
-    await a.f.sendVia({ ...SEND, agency: null }, post, vi.fn());
+    await via(a.f, { ...SEND, agency: null }, post, vi.fn());
     expect(post).toHaveBeenCalledOnce();
     expect(log).toEqual([]);
   });
@@ -505,14 +799,14 @@ describe("replay gates", () => {
     const a = await tab();
     a.readiness.set("c1", { ready: false, ledger: true });
     await a.f.warmOutbox("acct");
-    const seen = a.f.sendVia(SEND, async () => { throw first(); }, vi.fn()).catch((e: unknown) => e);
+    const seen = via(a.f, SEND, async () => { throw first(); }, vi.fn()).catch((e: unknown) => e);
     await settle();
     expect(rows.get("op1")?.status).toBe("queued");
     a.cellOf = () => null;
     a.readiness.set("c1", { ready: true, ledger: true });
     await vi.advanceTimersByTimeAsync(MAX_AGE_MS + 4_000);
     expect(a.replays).toHaveLength(0);
-    expect(rows.size).toBe(0);
+    expect(rows.get("op1")?.status).toBe(checkChat ? "check-chat" : "not-sent");
     const err = await seen;
     expect(err).not.toBeInstanceOf(RelayError);
     expect(a.f.isOutboxNotSent(err)).toBe(!checkChat);
@@ -524,6 +818,7 @@ describe("replay gates", () => {
     const a = await tab();
     await a.f.kickOutbox();
     expect(a.replays).toHaveLength(0);
+    expect(rows.get("op1")?.status).toBe("not-sent");
   });
 
   it.each<[string, Partial<StoredRow>, (f: Flusher, e: unknown) => boolean]>([
@@ -540,7 +835,84 @@ describe("replay gates", () => {
     const err = await b.f.adoptOutbox("op1")!.catch((e: unknown) => e);
     expect(is(b.f, err)).toBe(true);
     await settle();
-    expect(rows.size).toBe(0);
+    expect(rows.get("op1")?.status).toBe(extra.tried ? "check-chat" : "not-sent");
+  });
+
+  it("a row that ages out while the Cell or login is looked up is not POSTed, then ends Not sent", async () => {
+    rows.set("op1", stored("op1", { createdAt: Date.now() - MAX_AGE_MS + 500 }));
+    const a = await tab();
+    a.f.setOutboxDeps({ readiness: async () => { vi.setSystemTime(Date.now() + 1_000); return { ready: true, ledger: true }; } });
+    const seen = a.f.adoptOutbox("op1")!.catch((e: unknown) => e);
+    await a.f.kickOutbox();
+    expect(a.replays).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(a.f.isOutboxNotSent(await seen)).toBe(true);
+    expect(a.replays).toHaveLength(0);
+  });
+});
+
+const up = (status: number, upstream_status: unknown, extra: object = {}) =>
+  new RelayError(status, { detail: { upstream_status, upstream_body: "x", ...extra } });
+
+describe("relay answer table", () => {
+  it.each<[string, () => unknown, Outcome]>([
+    ["503 read timeout", () => up(503, "timeout"), "not-sent"],
+    ["504 send_window_expired", () => up(504, "send_window_expired"), "not-sent"],
+    ["502 send_budget_spent", () => up(502, "send_budget_spent"), "not-sent"],
+    ["403 refused_by_relay", () => up(403, "refused_by_relay"), "not-sent"],
+    ["502 OF refusal", () => up(502, 400), "not-sent"],
+    ["502 OF 5xx", () => up(502, 503), "not-sent"],
+    ["502 proxy_unreachable", () => up(502, "proxy_unreachable"), "not-sent"],
+    ["504 upstream timeout", () => up(504, "timeout"), "not-sent"],
+    ["502 network", () => up(502, "network"), "not-sent"],
+    ["503 FastAPI string detail", () => new RelayError(503, { detail: "Service Unavailable" }), "not-sent"],
+    ["502 empty detail object", () => new RelayError(502, { detail: {} }), "not-sent"],
+    ["503 signed_pool_busy", () => up(503, "signed_pool_busy"), "queue"],
+    ["503 session_retired", () => up(503, "session_retired"), "queue"],
+    ["bare 502 no body", () => new RelayError(502, null), "queue"],
+    ["bare 503 html", () => new RelayError(503, "<html>bad gateway</html>"), "queue"],
+    ["bare 504 text", () => new RelayError(504, "upstream timed out"), "queue"],
+    ["bare 502 json without detail", () => new RelayError(502, { message: "bad gateway" }), "queue"],
+    ["transport", () => new TypeError("Failed to fetch"), "queue"],
+    ["503 writes_paused", () => new RelayError(503, { detail: { error: "writes_paused" } }), "queue"],
+    ["409 cell_held", () => new RelayError(409, { detail: { error: "cell_held" } }), "queue"],
+    ["409 op_pending", () => new RelayError(409, { detail: { error: "op_pending" } }), "wait"],
+    ["409 op_uncertain", () => new RelayError(409, { detail: { error: "op_uncertain" } }), "check-chat"],
+    ["502 op_state uncertain", () => new RelayError(502, { detail: { op_state: "uncertain" } }), "check-chat"],
+    ["504 relay timeout op_state uncertain", () => up(504, "timeout", { op_state: "uncertain" }), "check-chat"],
+  ])("%s", async (_, err, want) => {
+    const a = await tab();
+    expect(classifyAnswer(a.f.answerOf(err()))).toBe(want);
+  });
+
+  it("relay refusal on the first POST → error thrown at once, row kept as Not sent", async () => {
+    const a = await tab();
+    await a.f.warmOutbox("acct");
+    const err = up(502, 400);
+    const queued = vi.fn();
+    await expect(via(a.f, SEND, async () => { throw err; }, queued)).rejects.toBe(err);
+    expect(a.f.isOutboxNotSent(err)).toBe(true);
+    expect(queued).not.toHaveBeenCalled();
+    expect(rows.get("op1")?.status).toBe("not-sent");
+  });
+
+  it("replayed row refused by OF → not sent with the relay reason, no retry storm", async () => {
+    const a = await tab();
+    a.readiness.set("c1", { ready: false, ledger: true });
+    await a.f.warmOutbox("acct");
+    a.answers.push(() => { throw up(502, 400, { upstream_body: "fan blocked you" }); });
+    const done = via(a.f, SEND, async () => { throw new RelayError(503, { detail: { error: "writes_paused" } }); }, vi.fn());
+    const seen = done.catch((e: unknown) => e);
+    a.readiness.set("c1", { ready: true, ledger: true });
+    await vi.advanceTimersByTimeAsync(2_000);
+    const err = await seen;
+    expect(err).toBeInstanceOf(RelayError);
+    expect((err as RelayError).status).toBe(502);
+    expect((err as RelayError).body).toEqual({ detail: { upstream_status: 400, upstream_body: "fan blocked you" } });
+    expect(a.f.isOutboxNotSent(err)).toBe(true);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(a.replays).toHaveLength(1);
+    expect(rows.get("op1")?.status).toBe("not-sent");
   });
 
   it("a refusal nobody heard keeps the server's reason for the chat that adopts it", async () => {
@@ -617,7 +989,7 @@ describe("ledger fault table", () => {
     await a.f.warmOutbox("acct");
     const stored200 = { id: 55, text: "hey" };
     a.answers.push(() => stored200);
-    const done = a.f.sendVia(SEND, async () => { throw new TypeError("network lost"); }, vi.fn());
+    const done = via(a.f, SEND, async () => { throw new TypeError("network lost"); }, vi.fn());
     await vi.advanceTimersByTimeAsync(2_000);
     await expect(done).resolves.toEqual(stored200);
     expect(a.replays).toHaveLength(1);
@@ -647,7 +1019,7 @@ describe("ledger fault table", () => {
     a.readiness.set("c1", { ready: false, ledger: true });
     await a.f.warmOutbox("acct");
     a.answers.push(() => { throw answer(); });
-    const done = a.f.sendVia(SEND, async () => { throw new TypeError("x"); }, vi.fn());
+    const done = via(a.f, SEND, async () => { throw new TypeError("x"); }, vi.fn());
     const seen = done.catch((e: unknown) => e);
     a.readiness.set("c1", { ready: true, ledger: true });
     await vi.advanceTimersByTimeAsync(2_000);
@@ -656,7 +1028,7 @@ describe("ledger fault table", () => {
     expect(err).not.toBeInstanceOf(RelayError);
     await vi.advanceTimersByTimeAsync(20_000);
     expect(a.replays).toHaveLength(1);
-    expect(rows.size).toBe(0);
+    expect(rows.get("op1")?.status).toBe("check-chat");
   });
 
   it("Creator moved → re-looked-up Cell gets the replay once it is ready", async () => {
@@ -679,7 +1051,7 @@ describe("ledger fault table", () => {
     a.readiness.set("c1", { ready: false, ledger: true });
     await a.f.warmOutbox("acct");
     a.answers.push(() => { throw answer(); });
-    const done = a.f.sendVia(SEND, async () => { throw new TypeError("x"); }, vi.fn());
+    const done = via(a.f, SEND, async () => { throw new TypeError("x"); }, vi.fn());
     const seen = done.catch((e: unknown) => e);
     a.readiness.set("c1", { ready: true, ledger: true });
     await vi.advanceTimersByTimeAsync(2_000);
@@ -703,7 +1075,7 @@ describe("ledger fault table", () => {
     a.readiness.set("c1", { ready: false, ledger: true });
     await a.f.warmOutbox("acct");
     a.answers.push(() => { throw new RelayError(400, { detail: { message: "media gone" } }); });
-    const done = a.f.sendVia(SEND, async () => { throw new RelayError(503, { detail: { error: "writes_paused" } }); }, vi.fn());
+    const done = via(a.f, SEND, async () => { throw new RelayError(503, { detail: { error: "writes_paused" } }); }, vi.fn());
     const seen = done.catch((e: unknown) => e);
     a.readiness.set("c1", { ready: true, ledger: true });
     await vi.advanceTimersByTimeAsync(2_000);
@@ -711,4 +1083,133 @@ describe("ledger fault table", () => {
     expect(err).toBeInstanceOf(RelayError);
     expect((err as RelayError).status).toBe(400);
   });
+});
+
+describe("kept outcome rows: a not-sent / check-chat ending with no tab waiting", () => {
+  async function keptNotSent(): Promise<Tab> {
+    rows.set("op1", stored("op1"));
+    const a = await tab();
+    a.answers.push(() => { throw up(502, 400, { upstream_body: "fan blocked you" }); });
+    await a.f.kickOutbox();
+    return a;
+  }
+
+  it("keeps the request text and the outcome", async () => {
+    await keptNotSent();
+    expect(rows.get("op1")).toMatchObject({
+      status: "not-sent", request: { body: BODY }, error: { status: 502, body: { detail: { upstream_status: 400 } } },
+    });
+  });
+
+  it.each<[string, () => Promise<void>]>([
+    ["never replayed", async () => {
+      const a = await keptNotSent();
+      await vi.advanceTimersByTimeAsync(20_000);
+      await a.f.kickOutbox();
+      expect(a.replays).toHaveLength(1);
+      expect(rows.get("op1")?.status).toBe("not-sent");
+    }],
+    ["counts as finished: listed for the open fan, does not hold back a new send to that fan", async () => {
+      const a = await keptNotSent();
+      expect((await a.f.savedOutbox("acct", "9")).map((r) => r.opId)).toEqual(["op1"]);
+      const post = vi.fn(async () => ({ id: 2 }));
+      const queued = vi.fn();
+      await expect(via(a.f, { ...SEND, opId: "op2" }, post, queued)).resolves.toEqual({ id: 2 });
+      expect(queued).not.toHaveBeenCalled();
+    }],
+    ["keyed by opId: adopting it in a reopened tab shows Not sent with the relay reason; the row stays", async () => {
+      await keptNotSent();
+      rows.set("op9", stored("op9", { status: "check-chat", tried: true }));
+      const b = await tab();
+      const err = await b.f.adoptOutbox("op1")!.catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(RelayError);
+      expect((err as RelayError).status).toBe(502);
+      expect(b.f.isOutboxNotSent(err)).toBe(true);
+      await settle();
+      expect([...rows.keys()].sort()).toEqual(["op1", "op9"]);
+    }],
+    ["shown once per tab: reopening the fan in the tab that showed it does not adopt it again", async () => {
+      await keptNotSent();
+      const b = await tab();
+      await b.f.adoptOutbox("op1")!.catch(() => {});
+      expect(b.f.adoptOutbox("op1")).toBeNull();
+    }],
+    ["a waiter whose chat closed consumes it → a reload still shows Not sent", async () => {
+      rows.set("op1", stored("op1"));
+      const a = await tab();
+      const offscreen = a.f.adoptOutbox("op1")!.catch((e: unknown) => e);
+      a.answers.push(() => { throw up(502, 400); });
+      await a.f.kickOutbox();
+      expect(a.f.isOutboxNotSent(await offscreen)).toBe(true);
+      await settle();
+      const reloaded = await tab();
+      expect((await reloaded.f.savedOutbox("acct", "9")).map((r) => r.opId)).toEqual(["op1"]);
+      expect(reloaded.f.isOutboxNotSent(await reloaded.f.adoptOutbox("op1")!.catch((e: unknown) => e))).toBe(true);
+    }],
+    ["Retry with the same opId replaces it: saved and sent again, nothing left on 200", async () => {
+      const a = await keptNotSent();
+      log.length = 0;
+      const post = vi.fn(async () => { log.push("post:direct"); return { id: 2 }; });
+      await expect(via(a.f, SEND, post, vi.fn())).resolves.toEqual({ id: 2 });
+      expect(log).toEqual(["put:op1:queued", "put:op1:flushing", "post:direct", "delete:op1"]);
+      expect(rows.size).toBe(0);
+    }],
+    ["check-chat kept row adopted → check the chat", async () => {
+      rows.set("op1", stored("op1", { status: "flushing" }));
+      const a = await tab();
+      a.answers.push(() => { throw new RelayError(409, { detail: { error: "stale_cell_gen" } }); });
+      await a.f.kickOutbox();
+      expect(rows.get("op1")?.status).toBe("check-chat");
+      const b = await tab();
+      expect(String(await b.f.adoptOutbox("op1")!.catch((e: unknown) => e))).toMatch(/check the chat/);
+      await settle();
+      expect(rows.get("op1")?.status).toBe("check-chat");
+    }],
+    ["refused direct send: never replayed, not re-adopted in its own tab, shown Not sent after a reload", async () => {
+      const a = await tab();
+      await a.f.warmOutbox("acct");
+      await via(a.f, SEND, async () => { throw up(502, 400); }, vi.fn()).catch(() => {});
+      await vi.advanceTimersByTimeAsync(20_000);
+      await a.f.kickOutbox();
+      expect(a.replays).toHaveLength(0);
+      expect(a.f.adoptOutbox("op1")).toBeNull();
+      const reloaded = await tab();
+      expect((await reloaded.f.savedOutbox("acct", "9")).map((r) => r.opId)).toEqual(["op1"]);
+      const err = await reloaded.f.adoptOutbox("op1")!.catch((e: unknown) => e);
+      expect(reloaded.f.isOutboxNotSent(err)).toBe(true);
+      expect((err as RelayError).status).toBe(502);
+    }],
+    ["direct send ending check-chat: kept, adopted after a reload as check the chat", async () => {
+      const a = await tab();
+      await a.f.warmOutbox("acct");
+      await via(a.f, SEND, async () => { throw new RelayError(409, { detail: { error: "op_uncertain" } }); }, vi.fn()).catch(() => {});
+      expect(rows.get("op1")?.status).toBe("check-chat");
+      const reloaded = await tab();
+      expect(String(await reloaded.f.adoptOutbox("op1")!.catch((e: unknown) => e))).toMatch(/check the chat/);
+      expect(reloaded.replays).toHaveLength(0);
+    }],
+    ["deleted on dismiss", async () => {
+      const a = await keptNotSent();
+      await a.f.discardQueued("op1");
+      expect(rows.size).toBe(0);
+    }],
+    ["deleted on TTL by an idle tab, no later kick needed", async () => {
+      await keptNotSent();
+      await vi.advanceTimersByTimeAsync(KEEP_ENDED_MS - 1_000);
+      expect(rows.get("op1")?.status).toBe("not-sent");
+      await vi.advanceTimersByTimeAsync(1_001);
+      expect(rows.size).toBe(0);
+    }],
+    ["a waiter in another tab gets it; the row stays for dismiss or TTL", async () => {
+      rows.set("op1", stored("op1"));
+      const a = await tab();
+      const b = await tab();
+      const seen = b.f.adoptOutbox("op1")!.catch((e: unknown) => e);
+      a.answers.push(() => { throw up(502, 400); });
+      await a.f.kickOutbox();
+      await settle();
+      expect(b.f.isOutboxNotSent(await seen)).toBe(true);
+      expect(rows.get("op1")?.status).toBe("not-sent");
+    }],
+  ])("%s", async (_, run) => { await run(); });
 });

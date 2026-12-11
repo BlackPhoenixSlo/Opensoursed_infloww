@@ -1,4 +1,5 @@
-export type RowStatus = "queued" | "flushing" | "pending-wait" | "sent" | "not-sent" | "check-chat";
+export type RowStatus =
+  | "uploading" | "queued" | "flushing" | "pending-wait" | "sent" | "not-sent" | "check-chat" | "attach-again";
 
 export interface OutboxRow {
   opId: string;
@@ -16,11 +17,13 @@ export interface Outbox {
   principal: string | null;
 }
 
-export type Answer = { status: number | null; error?: string; uncertain?: boolean };
+export type Answer = { status: number | null; error?: string; uncertain?: boolean; relay?: boolean };
 export type Outcome = "sent" | "queue" | "wait" | "check-chat" | "not-sent";
 
 export type Action =
-  | { type: "enqueue"; opId: string; fan: string; at: number; cell: string }
+  | { type: "enqueue"; opId: string; fan: string; at: number; cell: string; uploading?: boolean; held?: boolean }
+  | { type: "uploaded"; opId: string; at: number }
+  | { type: "upload-failed"; opId: string }
   | { type: "flush"; opId: string; now: number; cell: string }
   | { type: "answer"; opId: string; answer: Answer; at: number }
   | { type: "age"; now: number }
@@ -36,12 +39,13 @@ export const KEEP_ENDED_MS = 7 * 24 * 60 * 60_000;
 export const PENDING_WAIT_MS = 2_000;
 
 export const WAITING: ReadonlySet<RowStatus> = new Set(["queued", "pending-wait"]);
+const QUEUE_ERRORS = new Set(["503 writes_paused", "409 cell_held", "503 signed_pool_busy", "503 session_retired"]);
 
-export function classifyAnswer({ status, error, uncertain }: Answer): Outcome {
+export function classifyAnswer({ status, error, uncertain, relay }: Answer): Outcome {
   if (uncertain) return "check-chat";
   if (status !== null && status >= 200 && status < 300) return "sent";
-  if (status === null || (!error && (status === 502 || status === 503 || status === 504))) return "queue";
-  if ((status === 503 && error === "writes_paused") || (status === 409 && error === "cell_held")) return "queue";
+  if (status === null || (!relay && (status === 502 || status === 503 || status === 504))) return "queue";
+  if (QUEUE_ERRORS.has(`${status} ${error}`)) return "queue";
   if (error === "op_pending") return "wait";
   if (error === "op_conflict" || error === "op_uncertain") return "check-chat";
   return "not-sent";
@@ -72,10 +76,14 @@ export function outboxReducer(state: Outbox, action: Action): Outbox {
   switch (action.type) {
     case "enqueue": {
       if (!canEnqueue(state, action.opId) || state.principal === null) return state;
-      const status: RowStatus = waitsBehind(state, action.fan) ? "queued" : "flushing";
+      const status: RowStatus = action.uploading ? "uploading" : action.held || waitsBehind(state, action.fan) ? "queued" : "flushing";
       const row: OutboxRow = { opId: action.opId, fan: action.fan, principal: state.principal, createdAt: action.at, status, cell: action.cell };
       return { ...state, rows: [...state.rows, row] };
     }
+    case "uploaded":
+      return patch(state, action.opId, (r) => (r.status === "uploading" ? { ...r, status: "queued", createdAt: action.at } : null));
+    case "upload-failed":
+      return patch(state, action.opId, (r) => (r.status === "uploading" ? { ...r, status: "attach-again" } : null));
     case "flush":
       if (!canFlush(state, action.opId, action.now)) return state;
       // The new Cell may lack the ledger row of a POST that reached the old one: replaying there could send twice.
@@ -102,8 +110,9 @@ export function outboxReducer(state: Outbox, action: Action): Outbox {
       return {
         ...state,
         rows: action.rows.map((r) => {
-          if (r.status !== "flushing" || action.live?.includes(r.opId)) return r;
-          return { ...r, status: "queued", tried: true };
+          if ((r.status === "uploading" || r.status === "flushing") && action.live?.includes(r.opId)) return r;
+          if (r.status === "uploading") return { ...r, status: "attach-again" };
+          return r.status === "flushing" ? { ...r, status: "queued", tried: true } : r;
         }),
       };
     case "principal":
