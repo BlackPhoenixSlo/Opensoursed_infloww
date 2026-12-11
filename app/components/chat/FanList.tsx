@@ -576,7 +576,7 @@ export function FanList({
   // hold it again; new Fans' spend does).
   const sortLoaded = sortMode === "recent" || (spendLoaded && activityLoaded);
   const prefetchRows = sortedDisplayRows.filter((row) => q.settled(chatAccountOf(row, singleAcctId)));
-  useUnreadMessagesPrefetch(prefetchRows, q.fetchedLive && sortLoaded);
+  useUnreadMessagesPrefetch(prefetchRows, !hidden && q.fetchedLive && sortLoaded);
   useEffect(() => { if (sortedRowsRef) sortedRowsRef.current = sortedDisplayRows; });
   // The rows drawn: the first `renderCap` (ROW_RENDER_STEP).
   const renderedRows = sortedDisplayRows.length > paging.renderCap ? sortedDisplayRows.slice(0, paging.renderCap) : sortedDisplayRows;
@@ -630,7 +630,7 @@ export function FanList({
   // Ref-deduped so a re-sort never re-fires the same URL.
   const preWarmedRef = useRef<Set<string>>(new Set());
   useEffect(() => {
-    if (typeof window === "undefined") return;
+    if (typeof window === "undefined" || hidden) return;
     for (const c of sortedDisplayRows.slice(0, 30)) {
       const aid = c.__accountId ?? null;
       if (!aid) continue;
@@ -643,7 +643,7 @@ export function FanList({
       const img = new Image();
       img.src = url;
     }
-  }, [sortedDisplayRows, qc]);
+  }, [sortedDisplayRows, qc, hidden]);
 
   // Owe-reply and a Split Inbox group: keep loading more pages until we
   // either fill the target (5–8 filtered rows on screen) or scan-cap hits

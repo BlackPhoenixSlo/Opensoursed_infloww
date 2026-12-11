@@ -19,14 +19,20 @@ import {
 } from "@/components/setup/fanvueConnect";
 import { useExtensionProbe } from "@/components/setup/useExtensionProbe";
 import { InflowwPageHeader } from "@/components/ui/infloww";
-import KeysCard from "@/components/setup/KeysCard";
-import ManagedAgencyKeysCard from "@/components/setup/ManagedAgencyKeysCard";
 import { useUser } from "@/contexts/UserContext";
+import { PHONE } from "@/hooks/useIsDesktop";
+import { useMediaQuery } from "@/hooks/useMediaQuery";
+import { lazyModule, useLazyModule } from "@/lib/lazyModule";
 import { EXTRA_LABEL, EXTRAS_OVERFLOW_LABEL } from "@/lib/openinflowwwwExtras";
+
+const keysExtrasMod = lazyModule(() => import("@/components/setup/CreatorKeysExtras"));
 
 export default function SetupPage() {
   const { user: me } = useUser();
-  const extInstalled = useExtensionProbe();
+  const isPhone = useMediaQuery(PHONE);
+  const extInstalled = useExtensionProbe(!isPhone);
+  const [extrasOpen, setExtrasOpen] = useState(false);
+  const KeysExtras = useLazyModule(keysExtrasMod, extrasOpen)?.default;
   const [adding, setAdding] = useState<Pick<ComponentProps<typeof AddCreatorModalType>, "at" | "draft" | "linkAnother" | "accountId" | "fanvueResume" | "linkContext"> | null>(null);
   const openAt = useCallback((at: SectionKey) => setAdding({ at }), []);
   const resumeFanvue = useCallback(
@@ -59,15 +65,12 @@ export default function SetupPage() {
         <p className="md:hidden text-sm text-fg-dim" title={EXTRA_LABEL}>{DESKTOP_ONLY_LINE}</p>
 
         {/* Founder only: the relay 403s the house keys for anyone else; ungated, every tenant fires a guaranteed 403. */}
-        {me?.is_admin && (
-          <details className="hidden md:block">
+        {me?.is_admin && !isPhone && (
+          <details className="hidden md:block" onToggle={(e) => setExtrasOpen(e.currentTarget.open)}>
             <summary title={EXTRAS_OVERFLOW_LABEL} className="cursor-pointer text-[12px] text-muted">
               {EXTRAS_OVERFLOW_LABEL}
             </summary>
-            <div className="mt-4 space-y-6">
-              <ManagedAgencyKeysCard />
-              <KeysCard />
-            </div>
+            {extrasOpen && KeysExtras && <KeysExtras />}
           </details>
         )}
       </AccountsTable>

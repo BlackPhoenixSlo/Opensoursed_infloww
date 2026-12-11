@@ -34,6 +34,7 @@ async function open() {
   const gear = screen.getByRole("button", { name: "Tag settings" });
   await waitFor(() => expect(gear).toBeEnabled());
   fireEvent.click(gear);
+  await screen.findByRole("dialog", { name: "Tag settings" });
 }
 
 describe("TagSettings", () => {

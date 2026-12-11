@@ -70,14 +70,18 @@ describe("Composer lazy OfRichTextEditor", () => {
     savedView.unmount();
 
     window.sessionStorage.clear();
-    renderWithProviders(
+    const plainView = renderWithProviders(
       <Composer accountId="acc" fanId={99} onSend={onSend} placeholder="Message fan…" />,
       seeded(),
     );
     const aaBtn = screen.getByRole("button", { name: "Aa" });
     fireEvent.click(aaBtn);
     await new Promise((r) => setTimeout(r, 10));
-    expect(screen.getByRole("textbox", { name: "Message" })).toHaveAttribute("aria-busy", "true");
+    const ta = plainView.container.querySelector("textarea");
+    expect(ta).not.toBeNull();
+    expect(document.activeElement).toBe(ta);
+    fireEvent.change(ta!, { target: { value: "typed while loading" } });
+    expect(ta!.value).toBe("typed while loading");
 
     const realMod = await import("@/components/ui/OfRichTextEditor");
     await act(async () => {
@@ -88,6 +92,7 @@ describe("Composer lazy OfRichTextEditor", () => {
     await waitFor(() => {
       const ed = screen.getByRole("textbox", { name: "Message" });
       expect(ed.getAttribute("contenteditable")).toBe("true");
+      expect(ed.textContent).toContain("typed while loading");
       expect(document.activeElement).toBe(ed);
     });
   });

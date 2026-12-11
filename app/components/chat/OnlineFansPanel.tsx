@@ -4,7 +4,7 @@
 import { useMemo } from "react";
 import { Loader2, MessageCircle, RefreshCw } from "lucide-react";
 
-import { useAccountLabelMap } from "@/components/NotificationBell";
+import { useAccountLabelMap } from "@/components/NotificationFeed";
 import { useActiveAccounts } from "@/hooks/useAccounts";
 import { useFanSpend } from "@/hooks/useFanSpend";
 import { useOFUserNameMap } from "@/hooks/useOFUser";

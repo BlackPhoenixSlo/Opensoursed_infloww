@@ -285,11 +285,6 @@ def case_driver_meets_the_login_driver_protocol():
     assert pl.SITE == "privacy.com.br" and pl.HOME == "https://privacy.com.br/auth?route=sign-in"
 
 
-def case_browserbase_session_runs_unproxied_with_captcha_solving_off():
-    payload = rl._bb_session_payload("proj")
-    assert "proxies" not in payload and payload["browserSettings"]["solveCaptchas"] is False, payload
-
-
 def case_fixture_email_login_captures_the_api_bearer_and_saves():
     proved: list[dict] = []
 

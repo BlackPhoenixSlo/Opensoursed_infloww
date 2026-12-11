@@ -166,19 +166,19 @@ export function useRosterCountActions(): RosterCountActions {
       }
       const queryKey = rosterCountsKey(principalId);
       const merge = (fresh: RosterCount, started: number, since: number) => qc.setQueryData<RosterCountsCache>(queryKey, (old) => {
-        if (!old && cellMode()) return undefined;
-        if (queue && (old?.started ?? 0) > started) return undefined;
+        if (!old) return undefined;
+        if (queue && (old.started ?? 0) > started) return undefined;
         return {
           ...old,
-          value: { ...old?.value, counts: { ...old?.value.counts, [accountId]: fresh } },
-          missing: old?.missing ?? [],
-          sinceOf: { ...old?.sinceOf, [accountId]: since },
+          value: { ...old.value, counts: { ...old.value.counts, [accountId]: fresh } },
+          missing: old.missing ?? [],
+          sinceOf: { ...old.sinceOf, [accountId]: since },
         };
       });
       const run = (async () => {
         const started = ++fetchSeq;
         // A full read in flight may have been served before the bust: cancel so it cannot land after it.
-        if (!queue) await qc.cancelQueries({ queryKey });
+        if (!queue && qc.getQueryData(queryKey)) await qc.cancelQueries({ queryKey });
         try {
           const since = Date.now();
           const resp = await relay.get<RosterCountsResp>(
@@ -187,11 +187,13 @@ export function useRosterCountActions(): RosterCountActions {
           const fresh = resp?.counts?.[accountId];
           if (fresh) {
             merge(fresh, started, since);
-            if (queue) void fetchSettled(qc, queryKey).then(() => merge(fresh, started, since));
+            if (queue || !qc.getQueryData(queryKey)) {
+              void fetchSettled(qc, queryKey).then(() => merge(fresh, started, since));
+            }
           }
         } catch {
         } finally {
-          if (fallbackToAll && cellMode() && !qc.getQueryData(queryKey)) void qc.invalidateQueries({ queryKey });
+          if (fallbackToAll && !qc.getQueryData(queryKey)) void qc.invalidateQueries({ queryKey });
         }
       })().finally(() => inFlightRefresh.delete(cacheKey));
       inFlightRefresh.set(cacheKey, run);

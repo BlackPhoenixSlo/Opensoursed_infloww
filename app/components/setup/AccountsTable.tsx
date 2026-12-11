@@ -6,7 +6,7 @@ import {
   EllipsisVertical, Link2, Pencil, Plus, Trash2, UserCheck, UserX,
   type LucideIcon,
 } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
 import { relay, RelayError, type AccountMeta, type Employee } from "@/lib/relay";
 import { Badge, ExtraTag, Input } from "@/components/ui/primitives";
@@ -19,14 +19,14 @@ import {
   DEFAULT_PLATFORM, PLATFORM_NAME, accountPlatform, hasSession, isPlatform, platformRow, type AccountPlatform, type Platform,
 } from "@/lib/platform";
 import { useOutsideClose } from "@/components/ui/Menu";
-import { LINKERS, ROW_LINK_TITLE as ROW_LINK, type SectionKey } from "@/components/setup/AddCreatorModal";
-import { EditAccountModal, EditDraftModal } from "@/components/setup/EditCreatorModal";
-import { FANSLY_T } from "@/components/setup/FanslyPasteSessionCard";
-import { CreatorToaster, INFLOWWWW_PROXY, T, toast, useProxyList } from "@/components/setup/creatorFlow";
+import { LINKERS, ROW_LINK_TITLE as ROW_LINK, type SectionKey } from "@/components/setup/addCreatorMeta";
+import { FANSLY_T } from "@/components/setup/fanslyStrings";
 import {
-  ACT, ActiveCreatorModal, DeleteCreatorModal, DraftRow, MENU_BOX, MENU_OFF, MENU_ON, MENU_ROW, MENU_RULE, NOT_WIRED,
-  STICKY,
-} from "@/components/setup/AccountsTableModals";
+  CreatorToaster, INFLOWWWW_PROXY, deletedCreatorText, leftCreatorText, toast, useProxyList,
+} from "@/components/setup/creatorToast";
+import {
+  ACT, DraftRow, MENU_BOX, MENU_OFF, MENU_ON, MENU_ROW, MENU_RULE, NOT_WIRED, STICKY,
+} from "@/components/setup/AccountsTableRowShared";
 import { useCreatorProfiles, type CreatorDetails, type CreatorProfile, type DraftCreator } from "@/lib/creatorProfiles";
 import CreatorFilterBar, { NO_FILTERS, type CreatorFilters } from "@/components/setup/CreatorFilterBar";
 import { usePagedFilters, usePagedRows } from "@/hooks/pagedFilters";
@@ -41,11 +41,16 @@ import CellDownNote, { CELL_DOWN } from "@/components/cells/CellDownNote";
 import { downKey, refreshCellMap, useDownAccounts } from "@/lib/cellMap";
 import { cellMode } from "@/lib/cellFlag";
 import { deleteCreator } from "@/components/setup/deleteCreator";
-import { Switch } from "@/components/settings/SettingsPanel";
+import { Switch } from "@/components/settings/Switch";
 import { APPLIED_SETTINGS_KEY } from "@/lib/appliedSettings";
+import { onIdle } from "@/lib/idle";
+import { lazyModule, preloadQuietly, useLazyModule } from "@/lib/lazyModule";
 import { isChatterOnly } from "@/lib/session";
 import { useOptionalChatter } from "@/contexts/ChatterContext";
 import { useOptionalUser } from "@/contexts/UserContext";
+
+const tableModalsMod = lazyModule(() => import("@/components/setup/AccountsTableModals"));
+const editModalMod = lazyModule(() => import("@/components/setup/EditCreatorModal"));
 
 type Health = HealthAllResp["accounts"][number];
 
@@ -162,6 +167,9 @@ export default function AccountsTable({ onLink, onAdd, children }: {
   const [deleting, setDeleting] = useState<Deleting | null>(null);
   const [toggling, setToggling] = useState<{ id: string; creator: string; active: boolean } | null>(null);
   const [editing, setEditing] = useState<{ account: AccountMeta; conn: string } | { draft: DraftCreator } | null>(null);
+  const tableModals = useLazyModule(tableModalsMod, !!deleting || !!toggling);
+  const editModals = useLazyModule(editModalMod, !!editing);
+  useEffect(() => onIdle(() => { preloadQuietly(tableModalsMod); preloadQuietly(editModalMod); }, 3000), []);
   const { page, pageSize, set, setPage, clamp, ...filters } =
     usePagedFilters<CreatorFilters & { pageSize: number }>({ ...NO_FILTERS, pageSize: PAGE_SIZES[0] });
 
@@ -372,8 +380,8 @@ export default function AccountsTable({ onLink, onAdd, children }: {
         {children && <div className="space-y-6 py-6">{children}</div>}
       </div>
 
-      {deleting && (
-        <DeleteCreatorModal
+      {deleting && tableModals && (
+        <tableModals.DeleteCreatorModal
           creator={deleting.creator}
           nickname={deleting.kind === "account" ? deleting.nickname : undefined}
           watcher={deleting.kind === "account" && deleting.watcher}
@@ -382,7 +390,7 @@ export default function AccountsTable({ onLink, onAdd, children }: {
           onClose={() => { setDeleting(null); deleteM.reset(); }}
           onDelete={() => {
             const done = (left = false) => {
-              toast(left ? T.left(deleting.creator) : T.deleted(deleting.creator));
+              toast(left ? leftCreatorText(deleting.creator) : deletedCreatorText(deleting.creator));
               setDeleting(null);
             };
             if (deleting.kind === "draft") {
@@ -399,8 +407,8 @@ export default function AccountsTable({ onLink, onAdd, children }: {
           }}
         />
       )}
-      {toggling && (
-        <ActiveCreatorModal
+      {toggling && tableModals && (
+        <tableModals.ActiveCreatorModal
           creator={toggling.creator}
           activate={toggling.active}
           pending={activeM.isPending}
@@ -412,10 +420,12 @@ export default function AccountsTable({ onLink, onAdd, children }: {
           )}
         />
       )}
-      {editing && "account" in editing && (
-        <EditAccountModal account={editing.account} conn={editing.conn} onClose={() => setEditing(null)} onLink={onLink} />
+      {editing && editModals && "account" in editing && (
+        <editModals.EditAccountModal account={editing.account} conn={editing.conn} onClose={() => setEditing(null)} onLink={onLink} />
       )}
-      {editing && "draft" in editing && <EditDraftModal draft={editing.draft} onClose={() => setEditing(null)} />}
+      {editing && editModals && "draft" in editing && (
+        <editModals.EditDraftModal draft={editing.draft} onClose={() => setEditing(null)} />
+      )}
       <CreatorToaster />
 
       {total > 0 && (

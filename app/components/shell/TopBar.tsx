@@ -36,7 +36,7 @@ import { useTheme } from "@/hooks/useTheme";
 import { useHidesDesktopDownload } from "@/hooks/useHidesDesktopDownload";
 import { useSfw } from "@/hooks/useBlurMode";
 import { NotificationBell } from "@/components/NotificationBell";
-import { AgencyFeed, AgencyKindSwitches, useAgencyUnread } from "@/components/AgencyNotifications";
+import { useAgencyUnread } from "@/components/agencyNotificationsQuery";
 import { ErrorBadge } from "@/components/ErrorBadge";
 import ClockButton from "@/components/shifts/ClockButton";
 import { ConsentBanner } from "@/components/shell/ConsentBanner";
@@ -141,8 +141,7 @@ function SfwSwitch({ on, onToggle }: { on: boolean; onToggle: () => void }) {
 export function HeaderBell() {
   const agencyUnread = useAgencyUnread();
   return (
-    <NotificationBell agency={agencyUnread == null ? undefined
-      : { unread: agencyUnread, panel: <AgencyFeed />, settings: <AgencyKindSwitches /> }} />
+    <NotificationBell agency={agencyUnread == null ? undefined : { unread: agencyUnread }} />
   );
 }
 

@@ -100,11 +100,13 @@ export default function FullAppShell({
         sidebarLocked={locked}
       />
       <div className="flex bg-chrome">
-        <Sidebar
-          id={SIDEBAR_ID}
-          collapsed={ofRail || collapsed}
-          className="hidden lg:flex sticky top-[var(--chrome-top)] h-[calc(100dvh-var(--chrome-top))]"
-        />
+        {docked && (
+          <Sidebar
+            id={SIDEBAR_ID}
+            collapsed={ofRail || collapsed}
+            className="hidden lg:flex sticky top-[var(--chrome-top)] h-[calc(100dvh-var(--chrome-top))]"
+          />
+        )}
         {drawerShown && MobileDrawer && (
           <MobileDrawer
             id={DRAWER_ID}

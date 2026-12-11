@@ -148,7 +148,7 @@ export function Composer({
   };
   const view = composerView(draft, { ...sendCtx, uploadChips: uploads.chips.length });
   const richEditorMod = useLazyModule(richTextEditorMod, richOn);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (richOn && richEditorMod && wantRichFocusRef.current) {
       wantRichFocusRef.current = false;
       editorRef.current?.focus();
@@ -649,33 +649,31 @@ export function Composer({
           emoji={<EmojiPickerButton onInsert={onEmoji} disabled={disabled} align="left" triggerClassName={MP.composer.buttonRowButton} messagesPro />}
           favourites={<EmojiFavouritesButton disabled={disabled} />}
           quick={<QuickEmojiRow onInsert={onEmoji} disabled={disabled || blocked} />}
-          input={richOn ? (
-            richEditorMod ? (
-              <richEditorMod.OfRichTextEditor
-                ref={editorRef}
-                value={richHtml ?? text}
-                onChange={onRichChange}
-                toolbar={draft.mode.toolbar}
-                disabled={disabled}
-                readOnly={translating}
-                onKeyDown={onKeyDown}
-                onPaste={onPaste}
-                maxLength={OF_TEXT_MAX}
-                placeholder={placeholder ?? 'Press "/" + keyword to quickly search scripts'}
-                aria-label="Message"
-                className="w-full min-w-0 rounded-none border-0 bg-transparent"
-                inputClassName={cn(MP.composer.input, MP.ours.Composer.input, MP.ours.Composer.richInput)}
-              />
-            ) : (
-              <div
-                role="textbox"
-                aria-label="Message"
-                aria-busy="true"
-                className={cn(MP.composer.input, MP.ours.Composer.input, MP.ours.Composer.richInput, "w-full min-w-0 opacity-70")}
-              >
-                {text}
-              </div>
-            )
+          input={richOn && richEditorMod ? (
+            <richEditorMod.OfRichTextEditor
+              ref={editorRef}
+              value={richHtml ?? text}
+              onChange={onRichChange}
+              toolbar={draft.mode.toolbar}
+              disabled={disabled}
+              readOnly={translating}
+              onKeyDown={onKeyDown}
+              onPaste={onPaste}
+              maxLength={OF_TEXT_MAX}
+              placeholder={placeholder ?? 'Press "/" + keyword to quickly search scripts'}
+              aria-label="Message"
+              className="w-full min-w-0 rounded-none border-0 bg-transparent"
+              inputClassName={cn(MP.composer.input, MP.ours.Composer.input, MP.ours.Composer.richInput)}
+            />
+          ) : richOn && richHtml ? (
+            <div
+              role="textbox"
+              aria-label="Message"
+              aria-busy="true"
+              className={cn(MP.composer.input, MP.ours.Composer.input, MP.ours.Composer.richInput, "w-full min-w-0 opacity-70")}
+            >
+              {text}
+            </div>
           ) : (
             <textarea
               ref={textareaRef}

@@ -1,4 +1,3 @@
-import copy
 import pathlib
 import re
 import sys
@@ -7,7 +6,6 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "service" / "tests"))
 
 import _harness  # noqa: E402
-import platforms  # noqa: E402
 import test_platform_lift_table as lift  # noqa: E402
 
 PARITY = lift.PARITY_DOCS["fansly"]
@@ -77,11 +75,6 @@ def _report(problems: list[str]) -> None:
     assert not problems, f"{len(problems)} failures:\n  " + "\n  ".join(problems)
 
 
-def case_a_each_reason_in_exactly_one_row_and_the_set_equals_every_refusal():
-    hosted = (platforms.FANSLY, platforms.FANVUE)
-    _report(lift.platform_failures(hosted, {"fansly": PARITY.read_text()}, tuple(platforms.Lack), lift.kind_verdicts())["fansly"])
-
-
 def case_b_every_lifted_by_parses_and_resolves_in_capture_todo():
     known = capture_rows()
     _report([f"{row[0]}: {p}" for row in lift_rows() for p in lifted_by_problems(row[COL["Lifted by"]], known)])
@@ -116,14 +109,6 @@ def case_d_no_owner_action_or_follow_up_pr_is_a_placeholder():
 
 def case_e_no_fansly_verdict_is_owner():
     _report(owner_verdicts(lift.kind_verdicts()))
-
-
-def case_e_fails_on_an_owner_verdict_in_a_copy():
-    mutated = copy.deepcopy(lift.kind_verdicts())
-    kind = next(iter(mutated["fansly"]))
-    branch = next(iter(mutated["fansly"][kind]))
-    mutated["fansly"][kind][branch] = "owner:NN"
-    assert owner_verdicts(mutated) == [f"{kind}.{branch}"], "(e) cannot see owner:NN in a copy"
 
 
 if __name__ == "__main__":

@@ -222,56 +222,24 @@ describe("AutoReplyPage", () => {
     expect(link).toHaveAttribute("href", "/settings/ai-keys");
   });
 
-  it("shows the human style layers on by default and saves only the touched ones", async () => {
+  it("Human style lives in a header popup; each toggle saves only itself", async () => {
     mockReads({ style: { typos_autoreply: false } });
     renderWithProviders(<AutoReplyPage />);
-
-    const human = await screen.findByRole("switch", { name: /Human style/ });
-    const typos = screen.getByRole("switch", { name: /Realistic typos/ });
-    const nonnative = screen.getByRole("switch", { name: /^Non-native English/ });
-    const spacing = screen.getByRole("switch", { name: /Space before/ });
-    expect(human).toBeChecked();
+    expect(screen.queryByRole("switch", { name: /Realistic typos/ })).toBeNull();
+    const btn = await screen.findByRole("button", { name: "Human style" });
+    await waitFor(() => expect(btn).not.toBeDisabled());
+    fireEvent.click(btn);
+    const dlg = screen.getByRole("dialog", { name: "Human style" });
+    expect(within(dlg).getByRole("switch", { name: /Human style/ })).toBeChecked();
+    const typos = within(dlg).getByRole("switch", { name: /Realistic typos/ });
     expect(typos).not.toBeChecked();
-    expect(nonnative).toBeChecked();
-    expect(spacing).toBeChecked();
-
-    fireEvent.click(nonnative);
-    expect(spacing).toBeDisabled();
+    fireEvent.click(within(dlg).getByRole("switch", { name: /^Non-native English/ }));
+    expect(within(dlg).getByRole("switch", { name: /Space before/ })).toBeDisabled();
+    await waitFor(() => expect(put).toHaveBeenCalledWith("/admin/style-config",
+      { account_id: "acc-a", config: { nonnative_autoreply: false } }, expect.anything()));
     fireEvent.click(typos);
-
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(put).toHaveBeenCalledTimes(2));
-    const style = put.mock.calls.find(([path]) => path === "/admin/style-config");
-    expect(style?.[1]).toEqual({
-      account_id: "acc-a",
-      config: { nonnative_autoreply: false, typos_autoreply: true },
-    });
-  });
-
-  it("keeps a style box toggled while the style save is in flight", async () => {
-    mockReads();
-    let land!: (v: unknown) => void;
-    put.mockImplementation((path: string) => path === "/admin/style-config"
-      ? new Promise((res) => { land = res; })
-      : Promise.resolve({ account_id: "acc-a", config: {} }));
-    renderWithProviders(<AutoReplyPage />);
-
-    fireEvent.click(await screen.findByRole("switch", { name: /Realistic typos/ }));
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(put).toHaveBeenCalledTimes(2));
-    fireEvent.click(screen.getByRole("switch", { name: /Human style/ }));
-    land({ account_id: "acc-a", config: { typos_autoreply: false } });
-    await waitFor(() => expect(screen.getByRole("button", { name: "Save" })).not.toBeDisabled());
-    await new Promise((r) => setTimeout(r, 50));
-    expect(screen.getByRole("switch", { name: /Human style/ })).not.toBeChecked();
-    expect(screen.queryByText("Saved")).toBeNull();
-
-    put.mockResolvedValue({ account_id: "acc-a", config: {} });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(put).toHaveBeenCalledTimes(4));
-    const styles = put.mock.calls.filter(([path]) => path === "/admin/style-config");
-    expect(styles[1][1].config).toEqual({ autoreply: false });
-    expect(await screen.findByText("Saved")).toBeInTheDocument();
+    await waitFor(() => expect(put).toHaveBeenCalledWith("/admin/style-config",
+      { account_id: "acc-a", config: { typos_autoreply: true } }, expect.anything()));
   });
 
   it("does not show Saved over a field edited while the save was in flight", async () => {
@@ -392,7 +360,7 @@ describe("AutoReplyPage", () => {
   it("does not touch the style blob when no human style box changed", async () => {
     mockReads();
     renderWithProviders(<AutoReplyPage />);
-    await screen.findByRole("switch", { name: /Human style/ });
+    await screen.findByRole("button", { name: "Human style" });
     await saved();
     expect(put.mock.calls.every(([path]) => path !== "/admin/style-config")).toBe(true);
   });
@@ -475,13 +443,12 @@ describe("AutoReplyPage", () => {
       expect(put.mock.calls.every(([p]) => p !== "/admin/account-config")).toBe(true);
     });
 
-    it("sits after Human style, named account-wide; Model info under the Save, with its own", async () => {
+    it("named account-wide; Model info under the Save, with its own", async () => {
       mockReads({ brain: { model_notes: "Name: Mia" }, config: {} });
       renderWithProviders(<AutoReplyPage />);
       await screen.findByRole("combobox", { name: "Model" });
-      await screen.findByRole("switch", { name: /Human style/ });
       const heads = screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
-      expect(heads.slice(-3)).toEqual(["Human style", "AI model (all AI automations)", "Model info"]);
+      expect(heads.slice(-2)).toEqual(["AI model (all AI automations)", "Model info"]);
       expect((await screen.findByRole("textbox", { name: "Model info" }) as HTMLTextAreaElement).value).toBe("Name: Mia");
       fireEvent.click(screen.getByRole("button", { name: "Save model info" }));
       await waitFor(() => expect(put).toHaveBeenCalledTimes(1));

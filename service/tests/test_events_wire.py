@@ -30,7 +30,7 @@ def frame(event: dict, eid: str | None = None) -> ew.Frame:
 
 
 DM = {"api2_chat_message": {"id": 7, "text": "hi"}, "__account_id": "9101"}
-DM_JSON = '{"api2_chat_message": {"id": 7, "text": "hi"}, "__account_id": "9101"}'
+DM_JSON = '{"api2_chat_message":{"id":7,"text":"hi"},"__account_id":"9101"}'
 
 
 @table("frames, wire", [
@@ -39,23 +39,23 @@ DM_JSON = '{"api2_chat_message": {"id": 7, "text": "hi"}, "__account_id": "9101"
     ([frame(DM)],
      b'event: api2_chat_message\ndata: ' + DM_JSON.encode() + b'\n\n'),
     ([{"toasts": {"n": 1}}],
-     b'event: toasts\ndata: {"toasts": {"n": 1}}\n\n'),
+     b'event: toasts\ndata: {"toasts":{"n":1}}\n\n'),
     ([frame({"__account_id": "9101"}, "e1.6")],
-     b'id: e1.6\nevent: event\ndata: {"__account_id": "9101"}\n\n'),
+     b'id: e1.6\nevent: event\ndata: {"__account_id":"9101"}\n\n'),
     ([frame({"toasts": {"t": "é"}}, "e1.7")],
-     b'id: e1.7\nevent: toasts\ndata: {"toasts": {"t": "\\u00e9"}}\n\n'),
+     b'id: e1.7\nevent: toasts\ndata: {"toasts":{"t":"\\u00e9"}}\n\n'),
     ([frame(DM, "e1.5"), frame({"chat_typing": {"fan_id": 3}}, "e1.9")],
      b'id: e1.9\nevent: batch\ndata: [{"id":"e1.5","type":"api2_chat_message","data":' + DM_JSON.encode()
-     + b'},{"id":"e1.9","type":"chat_typing","data":{"chat_typing": {"fan_id": 3}}}]\n\n'),
+     + b'},{"id":"e1.9","type":"chat_typing","data":{"chat_typing":{"fan_id":3}}}]\n\n'),
 ])
 def test_sse_out(frames, wire):
     assert ew.sse_out(frames) == wire
 
 
 def test_resync_names_its_cell_creators_only_in_cell_mode():
-    assert ew.resync(None, ["1"], 5) == b'event: resync\ndata: {"__st": 5}\n\n'
+    assert ew.resync(None, ["1"], 5) == b'event: resync\ndata: {"__st":5}\n\n'
     wire = ew.resync({"cell": "s02", "data_gen": 3}, ["11", "12"], 5)
-    assert wire == b'event: resync\ndata: {"accounts": ["11", "12"], "cell": "s02", "data_gen": 3, "__st": 5}\n\n'
+    assert wire == b'event: resync\ndata: {"accounts":["11","12"],"cell":"s02","data_gen":3,"__st":5}\n\n'
 
 
 def test_single_frame_is_sse_frame():
@@ -79,8 +79,8 @@ class _Unserializable:
 
 def test_serialize_fail_fallback():
     f = frame({"toasts": {"x": _Unserializable()}}, "e1.8")
-    assert ew.sse_frame(f) == b'id: e1.8\nevent: toasts\ndata: {"error": "serialize_failed", "type": "toasts"}\n\n'
-    assert ew.frame_json({"x": _Unserializable()}, "event") == '{"error": "serialize_failed", "type": "event"}'
+    assert ew.sse_frame(f) == b'id: e1.8\nevent: toasts\ndata: {"error":"serialize_failed","type":"toasts"}\n\n'
+    assert ew.frame_json({"x": _Unserializable()}, "event") == '{"error":"serialize_failed","type":"event"}'
 
 
 def test_one_encode_per_frame_across_tabs():
@@ -110,12 +110,12 @@ def test_a_plain_dict_is_not_cached():
 @table("got, wire", [
     (ew.CONNECTED, b": connected\n\n"),
     (ew.head("e1.42"), b"id: e1.42\n\n"),
-    (ew.ping(1700000000.5), b': ping\n\nevent: ping\ndata: {"ts": 1700000000.5, "__st": 1700000000500}\n\n'),
-    (ew.ping(1700000000.5, {"8131": 5}), b': ping\n\nevent: ping\ndata: {"ts": 1700000000.5, "fresh": {"8131": 5}, "__st": 1700000000500}\n\n'),
+    (ew.ping(1700000000.5), b': ping\n\nevent: ping\ndata: {"ts":1700000000.5,"__st":1700000000500}\n\n'),
+    (ew.ping(1700000000.5, {"8131": 5}), b': ping\n\nevent: ping\ndata: {"ts":1700000000.5,"fresh":{"8131":5},"__st":1700000000500}\n\n'),
     (ew.ping(1700000000.5, badge={"8131": 2}),
-     b': ping\n\nevent: ping\ndata: {"ts": 1700000000.5, "badge": {"8131": 2}, "__st": 1700000000500}\n\n'),
+     b': ping\n\nevent: ping\ndata: {"ts":1700000000.5,"badge":{"8131":2},"__st":1700000000500}\n\n'),
     (ew.ping(1700000000.5, {"8131": 5}, {"8131": 2}),
-     b': ping\n\nevent: ping\ndata: {"ts": 1700000000.5, "fresh": {"8131": 5}, "badge": {"8131": 2}, "__st": 1700000000500}\n\n'),
+     b': ping\n\nevent: ping\ndata: {"ts":1700000000.5,"fresh":{"8131":5},"badge":{"8131":2},"__st":1700000000500}\n\n'),
 ])
 def test_fixed_frames(got, wire):
     assert got == wire

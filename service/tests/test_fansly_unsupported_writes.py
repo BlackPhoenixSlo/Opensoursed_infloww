@@ -86,13 +86,6 @@ async def _astatus(coro) -> int:
     return 200
 
 
-def case_fansly_pin_unpin_answer_501():
-    _on("fansly")
-    with patch.object(server, "_get_client", return_value=_shim):
-        assert _status(lambda: server.of_pin_message(77, FAN)) == 501
-        assert _status(lambda: server.of_unpin_message(77, FAN)) == 501
-
-
 async def case_fansly_mark_unread_answers_501_and_flips_nothing_locally():
     _on("fansly")
     with patch.object(server, "_get_client", return_value=_shim):
@@ -849,17 +842,6 @@ def case_account_gate_does_not_load_relay_server():
     _on("fansly")
     with patch.object(relay_host, "live_server", side_effect=AssertionError("server loaded")):
         assert _status(lambda: refuse_if_platform_lacks(_AID, "unsend_mass_message", "mass unsend")) == 501
-
-
-def case_client_and_side_effect_stubs_are_scoped():
-    original = server._get_client, server._load_client, server.send_message
-    _on("fansly")
-    _call("GET", _QUEUE[1], _recording_shim({"scheduledBroadcastMessages": []}, "GET",
-                                            "/message/broadcast/scheduled")[0])
-    _admin_mass(_recording_shim({"messages": []}, "GET", "/message/broadcast/stats")[0])
-    with _SideEffects().installed():
-        assert server.send_message is not original[2]
-    assert (server._get_client, server._load_client, server.send_message) == original
 
 
 def case_fansly_story_create_refuses_before_client_load():

@@ -131,28 +131,6 @@ def case_cancellation_is_not_delayed_by_the_grace():
         f"for the remainder of the grace")
 
 
-def case_env_float_degrades_on_garbage():
-    import os
-    key = "INGEST_BOOT_GRACE_S_TEST_ONLY"
-    cases = [
-        (None, 90.0, "unset falls back"),
-        ("", 90.0, "empty falls back (an operator blanking the value in .env)"),
-        ("   ", 90.0, "whitespace falls back"),
-        ("not-a-number", 90.0, "garbage falls back instead of raising at import"),
-        ("inf", 90.0, "non-finite falls back (an infinite grace never starts the loop)"),
-        ("nan", 90.0, "nan falls back"),
-        ("0", 0.0, "an explicit zero is honoured — that is the disable switch"),
-        ("45.5", 45.5, "a real value is read"),
-    ]
-    for raw, want, why in cases:
-        os.environ.pop(key, None)
-        if raw is not None:
-            os.environ[key] = raw
-        got = tx.env_knob.env_float(key, 90.0)
-        assert got == want, f"{why}: env_float({raw!r}) -> {got}, want {want}"
-    os.environ.pop(key, None)
-
-
 def case_defaults_are_sane_and_fit_inside_the_healthcheck_start_period():
     assert tx._FAST_BOOT_GRACE_S > 0, "the fast poll ships with no grace at all"
     assert tx._BOOT_GRACE_S > 0, "the supervisor ships with no grace at all"

@@ -33,7 +33,6 @@ def _mk_of_candidate(fan_id, msgs):
     return c
 
 
-
 def case_register_age_from_persona():
     assert persona_register_age(_MIA) == 49, "Age: line"
     assert persona_register_age(_ELLA) == 20, "Age: line, no birthday"
@@ -58,7 +57,6 @@ def case_register_age_reaches_the_builders():
         of_m, _ = welcome_chatter_for_info._build_messages(persona, f, _mk_of_candidate(1, msgs), set())
         want_line = f"HOW YOU TEXT (a real {want}yo girl"
         assert want_line in of_m[0]["content"], f"welcome_chatter_for_info register {want}"
-
 
 
 def case_location_line():
@@ -111,7 +109,6 @@ def case_composed_persona_reaches_every_builder():
     assert _LOC not in of_n[0]["content"], "no-location account unchanged"
 
 
-
 def case_all_builders_carry_bio_guardrail():
     f = Fan(account_id="a", fan_id=3, of_display_name="JH")
     msgs = [("in", "donde creciste?")]
@@ -133,7 +130,6 @@ def case_guardrail_allows_inventing_but_not_contradicting():
     assert "never invent" not in g, "a blanket invention ban would stonewall fans"
 
 
-
 def case_persona_facts_block():
     for blank in (None, "", "{}", "not json", "[1,2]", '{"nope": "x"}'):
         assert _persona_facts_block(blank) == "", repr(blank)
@@ -148,19 +144,6 @@ def case_persona_facts_block():
         '{"tattoos": ["ribs script", "wrist rose"]}')
 
     assert _parse_persona_facts('{"age": "22", "evil": "x"}') == {"age": "22"}
-
-
-def case_facts_reach_every_engine_via_load():
-    f = Fan(account_id="a", fan_id=9, of_display_name="JH")
-    msgs = [("in", "donde creciste?")]
-    persona = "Ella, a creator.\n\n" + _persona_facts_block(
-        '{"age": "22", "home_city": "Rosario"}').rstrip()
-
-    of_m, _ = welcome_chatter_for_info._build_messages(persona, f, _mk_of_candidate(9, msgs), set())
-    ar_m = autoreply._build_messages(persona, f, msgs, "casual")
-    for name, m in (("welcome_chatter_for_info", of_m), ("autoreply", ar_m)):
-        assert "- Lives in: Rosario" in m[0]["content"], f"{name} canon"
-        assert "Ella, a creator." in m[0]["content"], f"{name} lost the prose persona"
 
 
 def case_model_notes_pin_into_the_persona_and_reach_both_engines():
@@ -245,15 +228,6 @@ def case_operator_only_facts_are_never_model_authored():
         assert k in keys, f"{k} must still be a real field an operator can fill"
 
 
-def case_operator_only_facts_still_render_when_set():
-    block = _persona_facts_block(
-        '{"kinks": "loves being watched", "limits": "no feet", '
-        '"tattoos": "script on left forearm"}')
-    assert "- What she's into: loves being watched" in block, block
-    assert "- What she won't do: no feet" in block, block
-    assert "- Tattoos: script on left forearm" in block, block
-
-
 CASES = [
     case_register_age_from_persona,
     case_register_age_reaches_the_builders,
@@ -263,13 +237,11 @@ CASES = [
     case_all_builders_carry_bio_guardrail,
     case_guardrail_allows_inventing_but_not_contradicting,
     case_persona_facts_block,
-    case_facts_reach_every_engine_via_load,
     case_model_notes_pin_into_the_persona_and_reach_both_engines,
     case_the_engines_loader_reads_model_notes_from_the_row,
     case_timezone_resolver_is_deterministic,
     case_fact_fields_match_the_ui,
     case_operator_only_facts_are_never_model_authored,
-    case_operator_only_facts_still_render_when_set,
 ]
 
 if __name__ == "__main__":

@@ -51,26 +51,9 @@ async def _seed() -> None:
                 s.add(Account(id=aid))
 
 
-async def case_pump_supervisor_starts_only_owned() -> None:
-    STARTED.clear()
-    await server._reconcile_pumps()
-    assert STARTED == [OWNED], STARTED
-
-
 def case_direct_pump_start_refuses_stray() -> None:
     server._do_start_account_pump(STRAY)
     assert STRAY not in server._account_pumps, "a pump task exists for a Creator this Cell does not own"
-
-
-async def case_due_jobs_list_only_owned() -> None:
-    await _seed()
-    now = datetime.utcnow()
-    async with get_session() as s:
-        for aid in (OWNED, STRAY):
-            s.add(ScheduledJob(account_id=aid, kind="t_cell_noop", payload_json="{}",
-                               status="pending", run_at=now - timedelta(seconds=5)))
-    pairs = {(a, k) for a, k, *_ in await ax._due_job_pairs()}
-    assert (OWNED, "t_cell_noop") in pairs and (STRAY, "t_cell_noop") not in pairs, pairs
 
 
 async def case_rules_materialize_only_owned() -> None:

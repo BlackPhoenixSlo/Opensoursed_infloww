@@ -352,7 +352,7 @@ async def case_outbound_echo_group_applies_live_and_on_replay():
         replay = b"".join([chunk async for chunk in events.sse_stream(
             request, "all", accounts=accounts, chatter=CHATTER_ID, last_event_id=cursor,
         )])
-        assert b'"chatUserId": "103"' in replay and b'"chatUserId": "102"' not in replay, replay
+        assert b'"chatUserId":"103"' in replay and b'"chatUserId":"102"' not in replay, replay
         assert live == [103], live
     finally:
         await events.unsubscribe("all", q)

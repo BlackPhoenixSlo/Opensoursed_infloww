@@ -127,32 +127,6 @@ describe("Welcome chat", () => {
     expect(box.value).toBe("Name: Mia");
   });
 
-  it("keeps a style box toggled while the style save is in flight", async () => {
-    serve("Name: Mia", true);
-    let land!: (v: unknown) => void;
-    relayPut.mockImplementation((path: string) => path === "/admin/style-config"
-      ? new Promise((res) => { land = res; })
-      : Promise.resolve({ account_id: ACC, config: {} }));
-    renderWithProviders(<GetToKnowFansPage />, makeTestQueryClient());
-
-    fireEvent.click(await screen.findByRole("switch", { name: /Realistic typos/ }));
-    const save = screen.getAllByRole("button", { name: "Save" })[0];
-    fireEvent.click(save);
-    await waitFor(() => expect(relayPut).toHaveBeenCalledTimes(1));
-    fireEvent.click(screen.getByRole("switch", { name: /Human style/ }));
-    land({ account_id: ACC, config: { [`typos_${KIND}`]: false } });
-    await waitFor(() => expect(save).not.toBeDisabled());
-    await new Promise((r) => setTimeout(r, 50));
-    expect(screen.getByRole("switch", { name: /Human style/ })).not.toBeChecked();
-    expect(screen.queryByText("Saved")).toBeNull();
-
-    relayPut.mockResolvedValue({ account_id: ACC, config: {} });
-    fireEvent.click(save);
-    await waitFor(() => expect(relayPut).toHaveBeenCalledTimes(2));
-    expect(relayPut.mock.calls[1]).toEqual(["/admin/style-config", { account_id: ACC, config: { [KIND]: false } }, { cellAccountId: "8000186" }]);
-    expect(await screen.findByText("Saved")).toBeInTheDocument();
-  });
-
   it("a failed rules refetch keeps the typed settings mounted", async () => {
     serve("Name: Mia", true);
     const client = makeTestQueryClient();
@@ -268,11 +242,8 @@ describe("Welcome chat", () => {
     const more = await screen.findByRole("button", { name: "Show more settings" });
     expect(more).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByRole("button", { name: "Move Job up" })).toBeNull();
-    const human = await screen.findByRole("switch", { name: /Human style/, hidden: true });
-    expect(human).not.toBeVisible();
     fireEvent.click(more);
     expect(more).toHaveAccessibleName("Show less");
-    expect(human).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Move Job up" }));
     fireEvent.click(screen.getByRole("checkbox", { name: "Ask Name" }));
     fireEvent.change(screen.getByRole("spinbutton", { name: "Temperature" }), { target: { value: "0.5" } });

@@ -3,13 +3,14 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Camera, Check, Info, Loader2, Plus, X } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 
 import { FIELD, HB_DIM, RADIO, RADIO_GROUP, RADIO_ITEM, STEP_TITLE, T } from "@/components/setup/creatorFlowUi";
+import { CreatorToaster, INFLOWWWW_PROXY, NO_PROXY, toast, useProxyList } from "@/components/setup/creatorToast";
 import type { ProxyChoice, ProxyList } from "@/components/setup/proxyApi";
 import { relay, type Employee } from "@/lib/relay";
 import { cellMode } from "@/lib/cellFlag";
-import { PROXY_TARGET_REQUIRED, proxyTarget, proxyUseCount, readProxies, unusedFirst } from "./proxyApi";
+import { PROXY_TARGET_REQUIRED, proxyTarget, proxyUseCount, unusedFirst } from "./proxyApi";
 import { GENDERS, SETTINGS_NOT_LOADED, avatarDataUrl, type CreatorDetails, type CreatorProfile, type useCreatorProfiles } from "@/lib/creatorProfiles";
 import { cn } from "@/lib/utils";
 import { BRAND_NAME } from "@/lib/brand";
@@ -17,35 +18,8 @@ import { BRAND_NAME } from "@/lib/brand";
 export {
   FIELD, FlowButton, FlowModal, HB_DIM, LinkedLine, RADIO, RADIO_GROUP, RADIO_ITEM, STEP_TITLE, StepIndicator, T,
 } from "@/components/setup/creatorFlowUi";
+export { CreatorToaster, INFLOWWWW_PROXY, NO_PROXY, toast, useProxyList } from "@/components/setup/creatorToast";
 export { applyProxy, currentProxy, type ProxyChoice, type ProxyList } from "@/components/setup/proxyApi";
-
-
-const TOAST_EVENT = "creators-toast";
-export function toast(text: string, tone: "ok" | "err" = "ok") {
-  window.dispatchEvent(new CustomEvent(TOAST_EVENT, { detail: { text, tone } }));
-}
-export function CreatorToaster() {
-  const [t, setT] = useState<{ text: string; tone: "ok" | "err"; n: number } | null>(null);
-  useEffect(() => {
-    const on = (e: Event) => setT((p) => ({ ...(e as CustomEvent).detail, n: (p?.n ?? 0) + 1 }));
-    window.addEventListener(TOAST_EVENT, on);
-    return () => window.removeEventListener(TOAST_EVENT, on);
-  }, []);
-  useEffect(() => {
-    if (!t) return;
-    const id = setTimeout(() => setT(null), 3000);
-    return () => clearTimeout(id);
-  }, [t]);
-  if (!t) return null;
-  return (
-    <div role="status" className={cn(
-      "fixed left-1/2 top-[60px] z-[60] -translate-x-1/2 rounded-lg border bg-panel px-4 py-2 text-sm shadow-lg",
-      t.tone === "ok" ? "border-ok/40 text-ok" : "border-err/40 text-err",
-    )}>
-      {t.text}
-    </div>
-  );
-}
 
 const LABEL = "mb-1 block text-sm font-medium";
 
@@ -257,19 +231,6 @@ export function useSaveAccountDetails(profiles: ReturnType<typeof useCreatorProf
     },
   });
 }
-
-
-export function useProxyList({ fresh, displayOnly }: { fresh?: boolean; displayOnly?: boolean } = {}) {
-  return useQuery<ProxyList>({
-    queryKey: displayOnly && cellMode() ? ["proxies", "list", "display"] : ["proxies", "list"],
-    queryFn: () => readProxies<ProxyList>({ exclude: displayOnly }),
-    staleTime: 60_000,
-    refetchOnMount: fresh ? "always" : true,
-  });
-}
-
-export const INFLOWWWW_PROXY = `${BRAND_NAME} proxy`;
-export const NO_PROXY = "No proxy (server IP)";
 
 
 export function proxyText(choice: ProxyChoice, list?: ProxyList) {

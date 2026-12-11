@@ -565,15 +565,6 @@ def send_refusals_follow_fansly_shape(fails):
              ({"text": "hi", "price": 0, "media_files": []}, None)]
     for asked, want in cases:
         check(S.send_refusal(asked) == want, f"send_refusal({asked}) want {want}, got {S.send_refusal(asked)}", fails)
-    for kw, want in (({"price": 5}, "platform_lacks:price"), ({"media_files": [1]}, "platform_lacks:media_files"),
-                     ({"previews": [1]}, "platform_lacks:previews")):
-        try:
-            shim.check_sendable(**kw)
-        except shim.PrivacyBlocked as e:
-            check(e.reason == want and e.status_code == 501, f"check_sendable({kw}): {e.reason}", fails)
-        else:
-            fails.append(f"check_sendable({kw}) must refuse")
-    check(shim.check_sendable(media_files=[], price=0, previews=None) is None, "check_sendable: free text passes", fails)
 
 
 

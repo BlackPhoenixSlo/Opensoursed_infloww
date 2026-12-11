@@ -11,6 +11,8 @@ import { mergeErrors, settleAll, type Merged, type Tagged } from "@/lib/relayPar
 import { MissingCells } from "@/components/ui/MissingCells";
 import { fmtRelTime, cn } from "@/lib/utils";
 import { useDeferredMount } from "@/hooks/useDeferredMount";
+import { BELOW_LG } from "@/hooks/useIsDesktop";
+import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { HEADER_TILE } from "@/components/shell/headerTile";
 import { useOptionalUser } from "@/contexts/UserContext";
 import { useOptionalChatter } from "@/contexts/ChatterContext";
@@ -108,7 +110,8 @@ export function ErrorBadge() {
   const [open, setOpen] = useState(false);
   const popRef = useRef<HTMLDivElement | null>(null);
   const ready = useDeferredMount(1000);
-  const { q, count, missing } = useRecentErrors(ready);
+  const narrow = useMediaQuery(BELOW_LG);
+  const { q, count, missing } = useRecentErrors(ready && !narrow);
   const partial = missing.length > 0;
   const title = q.isError && !q.data ? "Recent errors unavailable"
     : `${count} error${count === 1 ? "" : "s"} in last 24h${partial ? ` (missing Cells: ${missing.join(", ")})` : ""}`;

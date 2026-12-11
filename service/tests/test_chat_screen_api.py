@@ -77,7 +77,7 @@ def case_the_open_reads_are_the_routes_bodies_in_one_call():
     assert r.status_code == 200 and r.headers.get("cache-control") == "no-store", r.text
     got = _flat(r.json())
     assert got["errors"] == [], got["errors"]
-    assert got["seed"] == _get(OWNER_A, f"/admin/messages/{A1}/{FAN}", limit=30)[1]
+    assert got["seed"] == chat_screen_api.slim_seed(_get(OWNER_A, f"/admin/messages/{A1}/{FAN}", limit=30)[1])
     assert got["settings"] == _get(OWNER_A, "/admin/settings/applied", aid=A1)[1]
     assert got["fan"] == _get(OWNER_A, f"/admin/fans/{A1}/{FAN}")[1]
     assert got["attribution"] == _get(OWNER_A, f"/admin/messages/{A1}/{FAN}/attribution")[1]
@@ -127,7 +127,8 @@ def case_back_to_back_fans_keep_their_own_reads():
                        "attribution": f"/admin/messages/{A1}/{second_fan}/attribution"}.items():
         route = OWNER_A.get(path, params={"limit": 30} if name == "seed" else {})
         if route.status_code == 200:
-            assert answers[name]["body"] == route.json(), name
+            want = chat_screen_api.slim_seed(route.json()) if name == "seed" else route.json()
+            assert answers[name]["body"] == want, name
         else:
             assert answers[name]["status"] == route.status_code, name
 
@@ -164,7 +165,8 @@ def _same_as_routes(want_refused: bool = False):
     for name, (path, aid, q) in routes.items():
         r = CHATTER_A.get(path, params=q, headers={"X-Account-Id": aid} if aid else {})
         if r.status_code == 200:
-            assert got.get(name) == r.json() and name not in errs, (name, got.get(name), errs)
+            want = chat_screen_api.slim_seed(r.json()) if name == "seed" else r.json()
+            assert got.get(name) == want and name not in errs, (name, got.get(name), errs)
         else:
             assert errs.get(name) == r.status_code and name not in got, (name, r.status_code, errs)
     if want_refused:

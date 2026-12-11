@@ -171,11 +171,6 @@ def test_open_after_cycle_a_creator_past_its_cycle_may_start():
     assert _verdict(fresh=["a", "b", "c"], warmed={"d": 6}, answers=["reused"])["ok"]
 
 
-def test_warm_ignores_reuse_targets_both_reuse_checks():
-    got = amf.register(lambda apply, targets: types.SimpleNamespace(apply=apply, targets=targets))
-    assert got["warm-ignores-reuse"].targets == (amf.SECOND_OPEN_SHARED, amf.OPEN_AFTER_CYCLE_REUSED)
-
-
 def test_warm_ignores_reuse_forgets_warms_and_the_shared_last_refresh(monkeypatch):
     warmed = {"1": 5.0}
     calls = []

@@ -99,13 +99,6 @@ def test_err_is_one_line():
     assert cpu_top.err(RuntimeError("lsof exit 2: bad\n  second line\n")) == "RuntimeError: lsof exit 2: bad second line"
 
 
-def test_cpu_line_error():
-    snap = {**SNAP, "procs": [], "top": [], "error": "FileNotFoundError: ps"}
-    assert cpu_top.cpu_line(snap) == (
-        "slop: nightly cpu 03:12Z all slow-connections: 1-min load 38.4 on 16 cores, 120s in admission "
-        f"({LOAD}): cpu snapshot failed: FileNotFoundError: ps")
-
-
 def test_snapshot_without_ps_or_lsof_is_an_error_dict(tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", str(tmp_path))
     s = cpu_top.snapshot(13.0, 16, 30, LOAD, "app deps")

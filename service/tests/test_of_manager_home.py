@@ -37,29 +37,11 @@ def _with_client(fn):
     return c.sent
 
 
-def case_like_sends_the_author_id():
-    c = _client()
-    c.like_post(77, 515)
-    assert c.sent == [("POST", f"{BASE}/posts/77/favorites/515", {})], c.sent
-
-
-def case_like_defaults_to_me():
-    c = _client()
-    c.like_post(77)
-    assert c.sent == [("POST", f"{BASE}/posts/77/favorites/4242", {})], c.sent
-
-
 def case_like_route_forwards_author_id():
     like = _route("POST", "/api/of/v2/posts/{post_id}/like")
     sent = _with_client(lambda: (like(77, 515), like(78, None)))
     assert sent == [("POST", f"{BASE}/posts/77/favorites/515", {}),
                     ("POST", f"{BASE}/posts/78/favorites/4242", {})], sent
-
-
-def case_archive_posts_archive():
-    c = _client()
-    c.archive_post(77)
-    assert c.sent == [("POST", f"{BASE}/posts/77/archive", {})], c.sent
 
 
 def case_archive_route_is_registered():

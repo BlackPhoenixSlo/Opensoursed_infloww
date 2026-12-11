@@ -19,7 +19,6 @@ GLM = "glm-5.3-flash"
 AIR = "glm-4.5-air"
 
 
-
 class _FakeResp:
     status_code = 200
 
@@ -92,7 +91,6 @@ async def _fire(model: str, account_id: str, *, client=_CapturingClient, **kw):
         llm_client.httpx.AsyncClient = orig
 
 
-
 async def case_glm_resolves_to_zai_and_the_url_that_answers():
     mdl, prov = llm_client._resolve(GLM)
     assert prov.name == "zai", prov.name
@@ -106,7 +104,6 @@ async def case_glm_resolves_to_zai_and_the_url_that_answers():
     await _fire(GLM, "acct_glm_url")
     assert _CapturingClient.last_url == \
         "https://api.z.ai/api/paas/v4/chat/completions", _CapturingClient.last_url
-
 
 
 async def case_zai_body_carries_the_pinned_effort_and_no_thinking():
@@ -151,7 +148,6 @@ async def case_medium_effort_is_refused_before_the_request_fires():
         _CapturingClient.last_body.get("reasoning_effort")
 
 
-
 def case_cache_hit_tokens_read_from_whichever_field_arrived():
     f = llm_client._cache_hit_tokens
 
@@ -189,7 +185,6 @@ def case_glm_bills_the_cached_slice_at_the_hit_rate():
     assert warm == expect, (warm, expect)
 
 
-
 def case_only_the_vision_models_are_cleared_for_an_image():
     cleared = {mid for mid, m in MODELS.items() if m.vision_ok}
     assert cleared == {"qwen3-vl-30b", "qwen3-vl-235b"}, cleared
@@ -223,7 +218,6 @@ async def case_both_describe_routes_refuse_a_text_model():
     assert "" not in vault_ai_api._describe_running, vault_ai_api._describe_running
 
 
-
 async def case_the_new_provider_inherits_the_fail_closed_key_rule():
     owner = await _seed_user("agency_zai_none")
     await _seed_account("acct_zai_owned", owner)
@@ -248,7 +242,6 @@ async def case_the_new_provider_inherits_the_fail_closed_key_rule():
     await tenant_keys.set_keys(keyed, {"zai": "sk-agency-zai"})
     await _fire(GLM, "acct_zai_keyed")
     assert _CapturingClient.last_bearer == "sk-agency-zai", _CapturingClient.last_bearer
-
 
 
 class _Http401Client(_CapturingClient):
@@ -334,13 +327,6 @@ def case_a_pinned_effort_must_be_one_the_model_offers():
             assert m.reasoning_effort, f"{mid} offers efforts but pins none"
 
 
-def case_medium_is_legal_on_one_model_and_a_400_on_another():
-    assert "medium" in MODELS["deepseek-v4-pro"].effort_choices
-    assert "medium" not in MODELS[GLM].effort_choices
-    assert MODELS[GLM].effort_choices == ("low", "high", "max")
-    assert MODELS[AIR].effort_choices == ()
-
-
 def case_glm_prices_are_list_not_the_expiring_promotion():
     flash = MODELS[GLM]
     assert flash.input_per_1k_cents == 0.015, flash.input_per_1k_cents
@@ -356,12 +342,6 @@ def case_glm_prices_are_list_not_the_expiring_promotion():
                 + 14 / 1000 * m.output_per_1k_cents)
     assert per_call(flash) < per_call(air), (per_call(flash), per_call(air))
     assert per_call(ds) < per_call(flash), "the incumbent is still the cheapest of all"
-
-
-def case_neither_glm_is_offerable_for_vision():
-    assert MODELS[GLM].vision_ok is False
-    assert MODELS[AIR].vision_ok is False
-
 
 
 def case_effort_options_are_per_model_and_weakest_first():

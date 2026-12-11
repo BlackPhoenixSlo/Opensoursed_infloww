@@ -19,7 +19,7 @@ import {
   Row as NotificationRow,
   useAccountLabelMap,
   useNotificationFeed,
-} from "@/components/NotificationBell";
+} from "@/components/NotificationFeed";
 
 const NOT_WIRED_TABS: ReadonlySet<string> = new Set(["tip"]);
 const NOT_WIRED = "not wired";

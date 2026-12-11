@@ -12,7 +12,9 @@ from sqlalchemy import and_, case, func, literal, select, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 import automation_executor as ax
+import of_chat_vault_slim
 import vault_ai_vision
+import vault_cache
 import vault_ai_vision_decide
 import vault_collect
 import vault_collect_plan
@@ -581,6 +583,8 @@ def _overlay(item: VaultItem, manual_order: int | None = None) -> dict[str, Any]
         base = json.loads(item.raw_json) if item.raw_json else {"id": item.media_id, "type": item.kind}
     except Exception:  # noqa: BLE001
         base = {"id": item.media_id, "type": item.kind}
+    has_still = vault_mirror.has_still(item.kind)
+    base = of_chat_vault_slim.slim_media(vault_cache._compact(base), has_stable_thumb=has_still)
     base["_ai"] = {
         "describe_status": item.describe_status,
         "description": item.description,
@@ -608,7 +612,7 @@ def _overlay(item: VaultItem, manual_order: int | None = None) -> dict[str, Any]
     # nothing else — so stamping it on a voice note is not a harmless extra
     # field, it is an instruction to fetch a picture that cannot exist. See
     # `vault_mirror.has_still` for what that used to cost per paint.
-    if vault_mirror.has_still(item.kind):
+    if has_still:
         base["_thumb"] = f"/admin/vault-ai/thumb?account_id={item.account_id}&media_id={item.media_id}"
     return base
 

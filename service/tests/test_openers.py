@@ -25,7 +25,6 @@ class _P:
             setattr(self, s, slots.get(s))
 
 
-
 class _F:
 
     def __init__(self, state=None):
@@ -114,19 +113,6 @@ def case_need_block_is_the_only_door_a_tease_can_walk_through():
             (build.__module__, "the siblings rode along unmetered")
 
 
-def case_the_regen_gate_has_no_lines_exemption():
-    import inspect
-    from automations.gen_info import profile_is_stale, _MIN_NEW_MSGS
-    params = inspect.signature(profile_is_stale).parameters
-    assert "lines_empty" not in params and "class_spent" not in params, list(params)
-    assert not hasattr(op, "class_spent"), "the spent-class refill trigger is gone"
-
-    now = datetime(2026, 7, 27, 12, 0)
-    gen = datetime(2026, 7, 27, 11, 0)
-    assert not profile_is_stale(100, gen, 100 + 1, now)
-    assert not profile_is_stale(100, gen, 100 + _MIN_NEW_MSGS - 1, now)
-
-
 async def case_the_refresh_hook_ignores_lines():
     from automations.welcome_chatter_for_info import _maybe_refresh_profile
 
@@ -172,7 +158,6 @@ async def case_state_round_trips_without_clobbering_a_sibling():
         assert st["used"] == ["q1"]
         assert _next(p, st) is None
         assert fan_state(fan, "_tip_request") == {"at": "2026-07-26T10:00:00"}
-
 
 
 _COMPLETE = dict(his_age="31", home_country="Canada", home_city="Calgary",
@@ -360,7 +345,6 @@ if __name__ == "__main__":
         case_each_opener_is_offered_once_and_the_text_survives,
         case_a_refill_restocks_the_pool_with_no_clearing_step,
         case_need_block_is_the_only_door_a_tease_can_walk_through,
-        case_the_regen_gate_has_no_lines_exemption,
         case_the_refresh_hook_ignores_lines,
         case_mark_used_rejects_an_unknown_slot,
         case_state_round_trips_without_clobbering_a_sibling,

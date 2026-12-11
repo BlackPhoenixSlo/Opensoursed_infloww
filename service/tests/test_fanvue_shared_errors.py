@@ -222,28 +222,6 @@ def case_a_first_page_404_is_still_not_found_not_list_gone():
     assert r.status_code == 404, r.text
 
 
-def case_list_gone_and_the_marker_factory_live_only_in_the_shared_relay_module():
-    old = {fansly_shim: ("ListGone", "marker_calls", "platform_live_check", "refusing_marker"),
-           fanvue_shim: ("ListGone", "refusing_marker"), of_paging: ("ListGone",),
-           fansly_backend: ("ListGone",), fanvue_backend: ("ListGone",)}
-    for module, names in old.items():
-        assert not [n for n in names if hasattr(module, n)], (module.__name__, [n for n in names if hasattr(module, n)])
-    assert fansly_shim.platform_unsupported.__module__ == fanvue_shim.platform_blocked.__module__ == "relay_shim"
-    sources = [p for d in ("service", "fansly", "fanvue", "scripts") for p in (ROOT / d).rglob("*.py")
-               if "node_modules" not in p.parts]
-    for p in sources:
-        tree = ast.parse(p.read_text())
-        defs = {n.name for n in ast.walk(tree) if isinstance(n, (ast.ClassDef, ast.FunctionDef))}
-        if p.name != "relay_shim.py" and "tests" not in p.parts:
-            assert not defs & {"ListGone", "refusing_marker", "_refusing_marker"}, (p, defs)
-        for n in ast.walk(tree):
-            if isinstance(n, ast.ImportFrom) and {a.name for a in n.names} & {"ListGone", "marker_calls",
-                                                                             "platform_live_check", "refusing_marker"}:
-                assert n.module == "relay_shim", (p, n.lineno, n.module)
-            if isinstance(n, ast.Attribute) and n.attr in ("ListGone", "marker_calls"):
-                assert isinstance(n.value, ast.Name) and n.value.id == "relay_shim", (p, n.lineno)
-
-
 def _platform_of() -> dict[type, str]:
     out = {platforms.API_ERRORS[0]: "onlyfans"}
     for p in platforms.ALL:

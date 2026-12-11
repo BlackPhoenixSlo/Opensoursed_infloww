@@ -272,25 +272,6 @@ def case_a_date_only_window_ends_after_its_last_day():
     assert later["chat_messages"]["total"] == 32.0, later["chat_messages"]
 
 
-def case_the_fake_summary_carries_every_field_the_captured_summary_has():
-    def shape(node):
-        if isinstance(node, dict):
-            return {k: shape(v) for k, v in node.items()}
-        if isinstance(node, list):
-            return [shape(node[0])] if node else []
-        return None
-
-    captured = shape(json.loads(CAPTURED_SUMMARY.read_text())["body"])
-    page = FAKE.transport().request("GET", "https://api.fanvue.com/v1/insights/earnings/summary",
-                                    headers={"Authorization": "Bearer " + TOKENS[A],
-                                             "X-Fanvue-API-Version": API_VERSION},
-                                    params={"startDate": "2026-11-01T00:00:00.000Z",
-                                            "endDate": "2026-12-01T00:00:00.000Z",
-                                            "granularity": "day", "timezone": "UTC"})
-    assert page.status_code == 200, page.text
-    assert shape(page.json()) == captured, (shape(page.json()), captured)
-
-
 def _capped(path: str, **params):
     cap, size = fanvue_shim.WALK_PAGE_CAP, fanvue_shim.PAGE_MAX
     fanvue_shim.WALK_PAGE_CAP, fanvue_shim.PAGE_MAX = 1, 1

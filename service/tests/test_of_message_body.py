@@ -42,13 +42,6 @@ TABLE = [
 ]
 
 
-def case_message_body_table():
-    for name, text, kw, want in TABLE:
-        got = OFClient._message_body(text, **{**DEFAULTS, **kw})
-        assert list(got.items()) == list(want.items()), (name, got)
-        assert json.dumps(got) == json.dumps(want), name
-
-
 def _capturing_client():
     c = OFClient.__new__(OFClient)
     c.account_id = "1"

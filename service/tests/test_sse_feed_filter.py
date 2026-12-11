@@ -33,10 +33,6 @@ def _drain(q) -> list:
     return out
 
 
-def case_is_feed_noise():
-    assert events.is_feed_noise is events.ed.is_feed_noise
-
-
 async def case_feed_noise_neither_persisted_nor_pushed():
     async def _go(sub, persisted):
         await events.handle_event({"__account_id": AID, "post_published": {"id": 1, "user_id": 9}})

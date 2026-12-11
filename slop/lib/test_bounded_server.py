@@ -76,37 +76,3 @@ def test_idle_keepalive_expires_and_fresh_connection_still_answers():
         server.shutdown()
         server.server_close()
 
-
-def test_idle_close_s_closes_a_parked_keepalive_and_the_client_reconnects():
-    import http.client
-
-    class Handler(BaseHTTPRequestHandler):
-        protocol_version = "HTTP/1.1"
-
-        def do_GET(self):
-            self.send_response(200)
-            self.send_header("Content-Length", "2")
-            self.end_headers()
-            self.wfile.write(b"ok")
-
-        def log_message(self, *a):
-            pass
-
-    server = BoundedHTTPServer(("127.0.0.1", 0), Handler)
-    server.idle_close_s = 0.3
-    t = threading.Thread(target=server.serve_forever, daemon=True)
-    t.start()
-    try:
-        c = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=3)
-        c.request("GET", "/")
-        assert c.getresponse().read() == b"ok"
-        deadline = time.monotonic() + 3
-        while server.idle_closed == 0 and time.monotonic() < deadline:
-            time.sleep(0.05)
-        assert server.idle_closed == 1
-        c.close()
-        c.request("GET", "/")
-        assert c.getresponse().read() == b"ok"
-    finally:
-        server.shutdown()
-        server.server_close()

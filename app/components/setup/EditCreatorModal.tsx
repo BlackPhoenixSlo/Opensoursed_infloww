@@ -4,8 +4,9 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
-import { AccountChip, profileLine, type SectionKey } from "@/components/setup/AddCreatorModal";
-import { FANSLY_T } from "@/components/setup/FanslyPasteSessionCard";
+import { AccountChip } from "@/components/setup/AccountChip";
+import { profileLine, type SectionKey } from "@/components/setup/addCreatorMeta";
+import { FANSLY_T } from "@/components/setup/fanslyStrings";
 import {
   CreatorsDetailsForm, EditCreatorForm, FlowButton, FlowModal, HB_DIM, STEP_TITLE, SelectProxyUI, T, applyProxy, assignedIds,
   creatorDetailsError, currentProxy, proxyChoiceReady, proxyText, toast, useProxyList, useRoster, useSaveAccountDetails,

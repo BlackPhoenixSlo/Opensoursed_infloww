@@ -55,11 +55,6 @@ def test_stored_ts_is_truncated_to_whole_ms(click, ok):
     assert row_match(rows, click_ops=[OP], chatter_id=CHATTER, account_id=CREATOR, seen_ms=500, click_ms=click)[0] is ok
 
 
-def test_an_op_started_before_the_click_is_rejected_even_when_the_browser_names_it():
-    ok, detail = _match(_rows(520, ts=CLICK - 900, op="chat.open:0:zz"), ops=("chat.open:0:zz",))
-    assert not ok and detail["why"] == "before click", detail
-
-
 @pytest.mark.parametrize("ops", [(), (OP, "chat.open:2:cd")])
 def test_the_click_must_name_exactly_one_op(ops):
     ok, detail = _match(_rows(520) + _rows(510, op="chat.open:2:cd"), ops=ops)

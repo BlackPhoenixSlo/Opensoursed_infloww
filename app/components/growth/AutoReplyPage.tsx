@@ -9,7 +9,7 @@ import { IfInput, IfLearn, IfSelect, IfSwitch, SaveRow } from "@/components/ui/i
 import { AiKeyNotice } from "@/components/AiKeyNotice";
 import { ListColumn, useFanLists } from "@/components/audience/fanLists";
 import { HeaderSwitch } from "@/components/automations/HeaderSwitch";
-import { HumanStyleBlock, useHumanStyle, usePageSave } from "@/components/automations/HumanStyleBlock";
+import { HumanStyleButton, usePageSave } from "@/components/automations/HumanStyleBlock";
 import { ModelInfoBlock } from "@/components/automations/ModelInfoBlock";
 import { unsaved } from "@/components/automations/sentDraft";
 import { FormBlock, NoCreator, SwitchRow, useAutomationCreator } from "@/components/automations/automationPage";
@@ -107,11 +107,10 @@ function AutoReplyFields({
       if (failed) throw failed.reason;
     },
   });
-  const style = useHumanStyle("autoreply", accountId);
   const { customLists, isLoading: listsLoading } = useFanLists(accountId);
   const platform = copyPlatformName(useAccountPlatform(accountId));
   const { draft } = state;
-  const verdict = usePageSave(saveM, style, unsaved(state), dispatch);
+  const verdict = usePageSave(saveM, unsaved(state), dispatch);
 
   const sw = (k: SwitchKey) => (on: boolean) => verdict.edit({ type: "switch", k, on });
   const num = (k: NumberKey) => ({
@@ -138,7 +137,7 @@ function AutoReplyFields({
     <PageFrame
       title={TITLE}
       creators={creators}
-      actions={<>{LEARN}<HeaderSwitch label={TITLE} checked={draft.enabled} loading={switchM.isPending}
+      actions={<>{LEARN}<HumanStyleButton engine="autoreply" accountId={accountId} /><HeaderSwitch label={TITLE} checked={draft.enabled} loading={switchM.isPending}
         disabled={refetching || saveM.isPending || switchRefused} onChange={flip} /></>}
     >
       <div className="max-w-[720px] space-y-8">
@@ -249,8 +248,6 @@ function AutoReplyFields({
             onChange={sw("skipPhotoOnly")}
           />
         </FormBlock>
-
-        <HumanStyleBlock style={style} />
 
         {brain && <ModelBlock draft={draft} brain={brain} edit={verdict.edit} />}
 

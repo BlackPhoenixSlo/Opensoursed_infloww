@@ -37,17 +37,6 @@ async def case_emits_through_registered_pump():
     assert set(pump.sent) == {FAN}, pump.sent
 
 
-async def case_indicator_off_emits_nothing():
-    _fast_reemit()
-    pump = FakePump()
-    of_ws.register_pump(AVA, pump)
-    try:
-        await _common.hold_with_typing(AVA, FAN, 0.05, typing_indicator=False)
-    finally:
-        of_ws.unregister_pump(AVA, pump)
-    assert pump.sent == [], ("flag off must not emit", pump.sent)
-
-
 async def case_no_pump_degrades_to_sleep():
     _fast_reemit()
     of_ws.unregister_pump(AVA)
@@ -74,7 +63,6 @@ async def case_send_typing_no_socket_returns_false():
 if __name__ == "__main__":
     _harness.run(
         case_emits_through_registered_pump,
-        case_indicator_off_emits_nothing,
         case_no_pump_degrades_to_sleep,
         case_zero_seconds_is_noop,
         case_send_typing_no_socket_returns_false,

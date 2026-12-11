@@ -967,6 +967,11 @@ describe("the Messages Pro page", () => {
     await userEvent.click(notifications());
     await userEvent.click(await screen.findByRole("button", { name: /rail is hidden here/ }));
     expect(storedSurfaces()).toEqual(["inbox", "popup", "group"]);
+    expect(railShown()).toBe(false);
+
+    cleanup();
+    stubViewport(1280);
+    renderWithRail();
     await vi.waitFor(() => expect(railShown()).toBe(true));
     expect(screen.getByRole("button", { name: /Buys & tips/ }).closest(".fixed")).toHaveClass("hidden", "lg:flex");
   });

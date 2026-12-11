@@ -1,0 +1,75 @@
+"use client";
+
+import { useState } from "react";
+
+import { FlowButton, FlowModal, toast } from "@/components/setup/creatorFlow";
+import { useCreatorProfiles } from "@/lib/creatorProfiles";
+
+const FIELD = "h-9 min-w-0 flex-1 rounded-lg border border-border bg-bg px-3 text-sm focus:border-accent focus:outline-none";
+
+export default function TagManager({ onClose }: { onClose: () => void }) {
+  const profiles = useCreatorProfiles();
+  const [row, setRow] = useState<{ tag: string; mode: "delete" } | { tag: string; mode: "rename"; name: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const run = (p: Promise<void>, done: string) => {
+    setBusy(true);
+    p.then(() => { toast(done); setRow(null); }, (e: Error) => toast(e.message, "err")).finally(() => setBusy(false));
+  };
+  const holders = (t: string) => {
+    const n = profiles.tagCounts[t] ?? 0;
+    return `${n} creator${n === 1 ? "" : "s"}`;
+  };
+  return (
+    <FlowModal title="Tag settings" onClose={onClose}>
+      {profiles.tags.length === 0 ? (
+        <p className="py-6 text-center text-sm text-fg-dim">No tags yet. Give a creator a Tag in its account details.</p>
+      ) : (
+        <ul className="divide-y divide-border text-sm">
+          {profiles.tags.map((t) => {
+            const r = row?.tag === t ? row : null;
+            if (r?.mode === "rename") {
+              const next = r.name.trim();
+              const taken = next !== t && profiles.tags.includes(next);
+              const canSave = !busy && !!next && next !== t && !taken;
+              const save = () => { if (canSave) run(profiles.renameTag(t, next), "Tag renamed"); };
+              return (
+                <li key={t} className="flex flex-wrap items-center gap-2 py-2">
+                  <input
+                    aria-label={`Rename ${t}`} autoFocus maxLength={32} value={r.name} className={FIELD}
+                    onChange={(e) => setRow({ ...r, name: e.target.value })}
+                    aria-invalid={taken}
+                    onKeyDown={(e) => { if (e.key === "Enter") save(); }}
+                  />
+                  <FlowButton onClick={() => setRow(null)}>Cancel</FlowButton>
+                  <FlowButton primary disabled={!canSave} onClick={save}>Save</FlowButton>
+                  {taken && <p className="w-full text-xs text-err">A tag with this name already exists</p>}
+                </li>
+              );
+            }
+            return (
+              <li key={t} className="flex items-center gap-2 py-2">
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate font-medium">{t}</span>
+                  <span className="text-xs text-fg-dim">
+                    {r?.mode === "delete" ? `Remove this tag from ${holders(t)}?` : `Used by ${holders(t)}`}
+                  </span>
+                </span>
+                {r?.mode === "delete" ? (
+                  <>
+                    <FlowButton onClick={() => setRow(null)}>Cancel</FlowButton>
+                    <FlowButton stop disabled={busy} onClick={() => run(profiles.renameTag(t, ""), "Tag deleted")}>Delete</FlowButton>
+                  </>
+                ) : (
+                  <>
+                    <FlowButton onClick={() => setRow({ tag: t, mode: "rename", name: t })}>Rename</FlowButton>
+                    <FlowButton onClick={() => setRow({ tag: t, mode: "delete" })}>Delete</FlowButton>
+                  </>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </FlowModal>
+  );
+}

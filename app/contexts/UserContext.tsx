@@ -17,6 +17,7 @@ import { clearSendStash } from "@/lib/sendStash";
 import { clearRefusedOffers } from "@/components/chat/refusedOffers";
 import { stopBulkUnsends } from "@/components/settings/bulkUnsendEpoch";
 import { clearInline, takeInline } from "@/lib/inlineBoot";
+import { clearScopedEtagCache } from "@/lib/etagCache";
 import { ME_PATH } from "@/lib/bootPaths";
 import { forgetScreenBundles } from "@/lib/screenBundle";
 import { forgetCreatorColsQueue } from "@/lib/creatorColsQueue";
@@ -83,6 +84,7 @@ const UserContext = createContext<UserContextValue | null>(null);
 
 export function clearIdentityMemory(): void {
   clearInline();
+  clearScopedEtagCache();
   forgetScreenBundles();
   clearSendStash();
   clearRefusedOffers();

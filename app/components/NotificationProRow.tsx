@@ -13,7 +13,7 @@ import { lazyModule, useLazyModule } from "@/lib/lazyModule";
 import { proxyImage } from "@/lib/mediaUrl";
 import { dispatchNotifCleared, mapOfTypeToKey, type NotifTypeKey } from "@/lib/notifSettings";
 import { fmtNotifDate, notifTextParts } from "@/lib/notifText";
-import type { NotificationItem } from "./NotificationBell";
+import type { NotificationItem } from "./NotificationFeed";
 import { ReplyBar } from "./NotificationReplyBar";
 
 const BADGE: Partial<Record<NotifTypeKey, LucideIcon>> = { subscribed: UserPlus, tip: DollarSign, purchases: Tag };

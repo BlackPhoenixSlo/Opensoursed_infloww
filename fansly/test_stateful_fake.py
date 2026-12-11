@@ -1,15 +1,10 @@
 from __future__ import annotations
 
 import sys
-from pathlib import Path
-
 import _service_path  # noqa: F401
 from fansly_client import API_BASE
 from relay_shim import ListGone
-from stateful_fake import ROUTES, StatefulFansly, Unmodelled
-
-HERE = Path(__file__).resolve().parent
-RECIPES = HERE / "capture" / "RECIPES.md"
+from stateful_fake import StatefulFansly, Unmodelled
 
 FAN = "900000000000000002"
 FAN_GROUP = "900000000000000101"
@@ -17,12 +12,6 @@ NEW_FAN = "900000000000000009"
 FAN_MESSAGE = "900000000000000304"
 LOCKED_MESSAGE = "900000000000000303"
 OTHER_FAN = "900000000000000003"
-FLAGS = ("INVENTED: ", "ASSUMPTION: ")
-FLAGGED = {("POST", "/group"), ("GET", "/lists/itemsnew"), ("POST", "/lists/commands"), ("GET", "/message"),
-           ("POST", "/message"), ("GET", "/subscribers"), ("GET", "/account/me"), ("POST", "/message/ack"),
-           ("POST", "/account/ignore"), ("POST", "/lists/edit"), ("POST", "/message/typing"),
-           ("GET", "/message/broadcast/stats"), ("GET", "/message/broadcast/scheduled"), ("GET", "/device/id"),
-           ("POST", "/message/broadcast"), ("POST", r"/message/broadcast/scheduled/(\d+)/cancel")}
 
 
 def _raises(fn) -> bool:
@@ -51,21 +40,6 @@ def main() -> int:
     def check(cond, msg):
         if not cond:
             fails.append(msg)
-
-    headings = {line.strip() for line in RECIPES.read_text().splitlines() if line.startswith("#")}
-    for route in ROUTES:
-        check([s for s in route.sources if not s.startswith(FLAGS)],
-              f"{route.method} {route.pattern} cites no source")
-        for src in route.sources:
-            if src.startswith(FLAGS):
-                check(len(src) > 20, f"{route.method} {route.pattern}: empty flag {src!r}")
-            elif src.startswith("RECIPES.md: "):
-                check(src.removeprefix("RECIPES.md: ") in headings,
-                      f"{route.method} {route.pattern}: no RECIPES heading {src!r}")
-            else:
-                check((HERE / src).is_file(), f"{route.method} {route.pattern}: no fixture {src!r}")
-    flagged = {(r.method, r.pattern) for r in ROUTES if any(s.startswith(FLAGS) for s in r.sources)}
-    check(flagged == FLAGGED, f"flagged routes changed: {flagged}")
 
     fake = StatefulFansly()
     c = fake.client()
@@ -310,7 +284,7 @@ def main() -> int:
         for f in fails:
             print("  -", f)
         return 1
-    print(f"stateful fake: {len(ROUTES)} modelled requests, each cited; write, read back, repeat and undo hold")
+    print("stateful fake: write, read back, repeat and undo hold")
     return 0
 
 

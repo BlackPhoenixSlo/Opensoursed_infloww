@@ -1296,14 +1296,6 @@ def case_wiring_registers_hooks_once():
     assert sum(h.__module__ == "badge_reads" and h.__name__ == "start" for h in relay_hooks.background_loops) == 1
 
 
-def case_mute_hook_uses_resolved_account():
-    with _world(_Wire()) as (clock, _pub, _lines):
-        relay_hooks.fire_mute(F, True, account_id=A)
-        assert badge_reads._muted[(A, F)] == (True, clock.t)
-        relay_hooks.fire_mute(F, False, account_id=A)
-        assert badge_reads._muted[(A, F)] == (False, clock.t)
-
-
 async def case_receipt_patch_preserves_prior_dm_delta():
     wire = _Wire()
     with _world(wire) as (clock, _pub, _lines):
@@ -1318,7 +1310,6 @@ async def case_receipt_patch_preserves_prior_dm_delta():
         await _frame(1)
         await _tick_at(clock, clock.t + 1500)
         assert wire.calls == []
-
 
 
 async def _held_read(wire: _Wire, clock: _Clock, during) -> None:

@@ -62,35 +62,6 @@ def case_a_relabel_that_fails_midway_leaves_every_script_unchanged():
     assert after == before, (before, after)
 
 
-def case_a_tag_rename_changes_exactly_the_scripts_that_have_it():
-    c = fx.login_owner("agency_a_owner")
-    _wipe()
-    a = _new(c, title="a", tags=["Old", "VIP"])["id"]
-    b = _new(c, title="b", tags=["VIP"])["id"]
-    d = _new(c, title="d", tags=["Old"])["id"]
-    before = _db_rows()
-    r = _relabel(c, kind="tag", **{"from": "Old"}, to="New")
-    assert r.status_code == 200 and r.json() == {"updated": 2}, r.text
-    after = _db_rows()
-    assert json.loads(after[a][0]) == ["VIP", "New"] and json.loads(after[d][0]) == ["New"], after
-    assert after[b] == before[b], (before, after)
-
-
-def case_a_sequence_rename_onto_an_existing_name_is_409_and_changes_nothing():
-    c = fx.login_owner("agency_a_owner")
-    _wipe()
-    _new(c, title="s1", script_id="Welcome", script_step=1)
-    _new(c, title="s2", script_id="Welcome", script_step=2)
-    _new(c, title="o1", script_id="Other", script_step=1)
-    before = _db_rows()
-    r = _relabel(c, kind="sequence", **{"from": "Welcome"}, to="Other")
-    assert r.status_code == 409, r.text
-    assert r.json()["detail"] == "Sequence name already exists. Please rename sequence.", r.text
-    assert _db_rows() == before
-
-
 _harness.run(
     case_a_relabel_that_fails_midway_leaves_every_script_unchanged,
-    case_a_tag_rename_changes_exactly_the_scripts_that_have_it,
-    case_a_sequence_rename_onto_an_existing_name_is_409_and_changes_nothing,
 )

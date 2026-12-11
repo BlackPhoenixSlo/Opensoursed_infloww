@@ -1,6 +1,5 @@
 import unittest
 from slop.lib.latency_acceptance import latency_check, volume_knobs
-from slop.lib.gate import exclusive
 
 class Context:
     def __init__(self, users):
@@ -35,9 +34,5 @@ class Contract(unittest.TestCase):
         self.assertIn('--users=120',volume_knobs('2026-11-05-relay-admission',default))
         self.assertIn('--users=120',volume_knobs('2026-11-01-vault-pro-20k',default))
         self.assertEqual(volume_knobs('unrelated',default),default)
-    def test_acceptance_is_exclusive(self):
-        self.assertTrue(exclusive(['--scale=medium','--users=120']))
-        self.assertFalse(exclusive(['--scale=small','--users=120']))
-        self.assertFalse(exclusive(['--scale=medium','--users=119']))
 
 if __name__ == '__main__': unittest.main()

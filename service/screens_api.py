@@ -417,14 +417,15 @@ async def inbox_screen(
                               held=lambda: srv.held_chats(CHATS_PAGE, cursor, "recent")))
     else:
         for aid in ids:
-            reads.append(Read("notificationCounts", aid, "/api/of/v2/users/notifications/count", {},
-                              lambda: srv.of_notifications_count(refresh=False)))
+            if cursor == 0:
+                reads.append(Read("notificationCounts", aid, "/api/of/v2/users/notifications/count", {},
+                                  lambda: srv.of_notifications_count(refresh=False)))
             reads.append(Read("chats", aid, path, params, chats))
     if cursor == 0:
         for aid in ids:
             reads.append(Read("splitInbox", aid, "/admin/split-inbox", {"account_id": aid},
                               lambda aid=aid: split_inbox_api.get_split_inbox(aid)))
-    result = await run_screen(request, response, reads, until, focus, [*head, *refused])
+    result = await run_screen(request, response, reads, until, focus, [*(head if cursor == 0 else ()), *refused])
     if cursor == 0:
         await _thread_heads(request, result["answers"], until, focus)
     if cells:

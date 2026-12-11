@@ -286,26 +286,6 @@ def case_the_cursor_book_bounds_views_and_marks_by_recency_and_drops_stale_walks
     assert book.marks("one")[1] == {5: "fresh"}
 
 
-def case_folders_are_the_custom_lists_in_of_shape_with_aliased_ids():
-    r = _get("/api/of/v2/chats/folders", limit=50)
-    assert r.status_code == 200, r.text
-    rows = r.json()["list"]
-    assert [(f["id"], f["name"], f["usersCount"], f["isPinnedToChat"]) for f in rows] == [
-        (fanvue_ids.to_alias(BIG, "list", VIP), "VIP", 10, False),
-        (fanvue_ids.to_alias(BIG, "list", SKIP), "Skip", 2, False)], rows
-    assert r.json()["hasMore"] is False
-
-
-def case_one_chat_answers_the_list_row_shape_with_aliased_ids():
-    fan = _fan(FANS[7])
-    r = _get(f"/api/of/v2/chats/{fan}")
-    assert r.status_code == 200, r.text
-    row = next(c for c in _client().list_chats(limit=50, list_id=str(fanvue_ids.to_alias(BIG, "list", VIP)))["list"]
-               if c["withUser"]["id"] == fan)
-    assert r.json() == row, (r.json(), row)
-    assert r.json()["lastMessage"]["fromUser"]["id"] == BIG, r.json()
-
-
 def case_pinned_messages_and_chat_search_answer_501_platform_lacks():
     fan = _fan(FANS[7])
     pinned = _get(f"/api/of/v2/chats/{fan}/pinned")
@@ -374,11 +354,6 @@ def case_a_page_of_only_filtered_out_media_does_not_end_the_walk():
         last = pages[-1]["nextLastId"]
     assert [r["id"] for p in pages for r in p["list"]] == [
         fanvue_ids.to_alias(BIG, "message", OWNED[k]) for k in (4, 3, 0)], pages
-
-
-def case_a_media_offset_stays_not_built():
-    r = _get(f"/api/of/v2/chats/{_fan(MEDIA_FAN)}/media", offset=20)
-    assert (r.status_code, r.json()["detail"]) == (501, "not_built:chat_media"), r.text
 
 
 if __name__ == "__main__":

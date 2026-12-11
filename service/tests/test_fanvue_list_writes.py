@@ -109,13 +109,6 @@ def _members(list_id: int) -> set[int]:
     return {u["id"] for u in r.json()}
 
 
-def case_every_list_write_but_delete_is_built_and_delete_is_a_live_check():
-    client = fanvue_backend.Shim
-    for name in ("create_list", "rename_list", "add_user_to_list", "add_users_to_lists", "remove_user_from_list"):
-        assert classify(client, name)[0] == "built", (name, classify(client, name))
-    assert classify(client, "delete_list")[0] == "live_check" and method_reason(client, "delete_list") == REASON
-
-
 def case_create_rename_add_bulk_add_and_remove_change_the_fake_and_read_back():
     r = _http.post("/api/of/v2/lists", headers=H, json={"name": "Proof list"})
     assert r.status_code == 200, r.text

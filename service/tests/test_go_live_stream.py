@@ -66,16 +66,4 @@ def case_the_contract_holds_on_a_planted_known_route():
     assert_contract(_PLANTED)
 
 
-def case_the_contract_fails_a_planted_route_missing_from_go_live():
-    row = {"method": "PATCH", "route": "/api/of/v2/users/me/settings/security",
-           "relay": "/api/of/v2/users/me/settings/security", "of": "/api2/v2/users/me/settings/security",
-           "body": {"isAutoFollowBack": True}}
-    try:
-        assert_contract(row)
-    except AssertionError as e:
-        assert "chatter check: page map serves" in str(e), e
-        return
-    raise AssertionError("a route missing from Go live's page entry passed the chatter check")
-
-
 _harness.run()

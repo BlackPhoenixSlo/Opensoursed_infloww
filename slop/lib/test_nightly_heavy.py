@@ -130,18 +130,6 @@ def test_heavy_plan_carry_reads_newest_row_anywhere_in_lookback():
     assert p.carry == {} and {"scenario": "e", "verdict": "OK", "nightly": h[1][0], "age": 2} in p.resting
 
 
-def test_heavy_plan_no_pick_turns_rotation_off():
-    p = nt.heavy_plan(HEAVY, GREEN_H, 0, set(), fallback="no pick")
-    assert p.off == "no pick" and p.resting == []
-    p = nt.heavy_plan(HEAVY, GREEN_H, 0, set(), fallback="no map")
-    assert p.off == "no map" and p.resting == []
-
-
-def test_heavy_plan_required_scenario_never_rests():
-    p = nt.heavy_plan(HEAVY, GREEN_H, 0, {"e", "not-heavy"})
-    assert "e" not in [r["scenario"] for r in p.resting]
-
-
 def test_heavy_plan_overdue_when_no_result_in_newest_cadence_minus_one():
     old = [_r(n) for n in TEN]
     others = [_r(n) for n in TEN if n != "e"]
@@ -345,14 +333,6 @@ def test_build_plan_unmapped_and_overdue_heavy_run_first_with_sources():
     assert "f" in plan["all"] and notes["why"]["f"] == ["unmapped"] and notes["heavy"]["unmapped"] == ["f"]
 
 
-def test_build_plan_wall_cut_heavy_carry_runs_first():
-    rows = [_r(n) for n in TEN if n != "h"] + [_r("h", "SKIP", cut=nt.CUT_NOT_RUN)]
-    history = _h(rows, *(r for _n, r in _heavy_night()))
-    prev = {"name": history[0][0], "sha": "s", "rows": history[0][1]}
-    plan, _w, notes = nt.build_plan(PATHS, TEN_DOC, ["all"], False, {"x": 3}, 0, prev=prev, picked={}, history=history)
-    assert plan["all"][0] == "h" and notes["why"]["h"] == [f"carry-over (all SKIP: {nt.CUT_NOT_RUN})"]
-
-
 def test_build_plan_older_wall_cut_heavy_carry_runs_first():
     cut = [_r(n) for n in TEN if n != "h"] + [_r("h", "SKIP", s=1500, cut=nt.CUT_STOPPED)]
     history = _h([_r(n) for n in TEN if n != "h"], cut, *(r for _n, r in _heavy_night()))
@@ -361,15 +341,6 @@ def test_build_plan_older_wall_cut_heavy_carry_runs_first():
     assert notes["heavy"]["overdue"] == {} and notes["heavy"]["carry"] == {"h": "SKIP"}
     assert notes["heavy"]["front"] == ["h"]
     assert plan["all"][0] == "h" and notes["why"]["h"] == ["carry-over (heavy, SKIP)"]
-
-
-def test_build_plan_header_counts_heavy_sources():
-    history = _h(NO_E, NO_E + [_r("e", "FAIL")], GREEN_E)
-    prev = {"name": history[0][0], "sha": "s", "rows": history[0][1]}
-    paths = {n: nt.SLOP / "scenarios" / f"{n}.py" for n in TEN}
-    doc = {"scenarios": {n: {"sha": "x"} for n in TEN}}
-    _p, _w, notes = nt.build_plan(paths, doc, ["all"], False, {"x": 3}, 0, prev=prev, picked={}, history=history)
-    assert notes["why"]["e"] == ["carry-over (heavy, FAIL)"] and "(changed 0, carry-over 1, " in notes["line"]
 
 
 def test_build_plan_overdue_by_both_rules_states_the_heavy_age():

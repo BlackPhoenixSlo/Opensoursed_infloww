@@ -85,7 +85,7 @@ describe("AccountsTable delete — full per-account cache eviction", () => {
 
     pick("acct-del", "Delete");
     expect(relayDelete).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Delete creator" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete creator" }));
     fireEvent.click(screen.getByRole("button", { name: "Submit" }));
 
     await waitFor(() =>

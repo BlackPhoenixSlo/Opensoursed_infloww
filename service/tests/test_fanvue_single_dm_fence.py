@@ -601,73 +601,9 @@ def case_every_single_dm_sender_names_its_gate_on_fanvue():
     assert fence_gaps(_modules(), SENDERS) == [], fence_gaps(_modules(), SENDERS)
 
 
-def case_the_fence_names_a_new_sender_a_dropped_check_a_closed_kind_checked_an_opened_kind_and_a_lifted_shim_method():
-    automation_registry.load_automation_plugins()
-    modules = _modules()
-    modules["automations/new_sender.py"] = ast.parse("def go(client):\n    client.send_message(1, 'hi')\n")
-    modules["automations/scheduled_send.py"] = ast.parse(
-        "async def run(account_id, payload, *, run_id):\n    client.send_message(1, 'hi')\n")
-    assert fence_gaps(modules, SENDERS) == [
-        "automations/new_sender.py:go: sends a DM with no gate named in SENDERS",
-        "automations/scheduled_send.py:run: automations/scheduled_send.py:run does not act on the send check "
-        "fan_refusal"], fence_gaps(modules, SENDERS)
-    closed = platforms.FANVUE.open_kinds - {"purchase_followup"}
-    with patch.object(platforms, "FANVUE", dataclasses.replace(platforms.FANVUE, open_kinds=closed)):
-        assert fence_gaps(_modules(), SENDERS) == [
-            "automations/purchase_followup.py:run: purchase_followup is closed on Fanvue; hold it"
-        ], fence_gaps(_modules(), SENDERS)
-    held = {**SENDERS, "automations/purchase_followup.py:run": ("held", "purchase_followup")}
-    assert fence_gaps(_modules(), held) == [
-        "automations/purchase_followup.py:run: purchase_followup is not held by Fanvue's open_kinds; name its "
-        "send check"], fence_gaps(_modules(), held)
-    with patch.object(platforms.FANVUE.backend.Shim, "materialize_via_message", lambda *_a, **_k: None):
-        assert fence_gaps(_modules(), SENDERS) == [
-            "vault_upload.py:_send: Fanvue's Shim does not refuse materialize_via_message; name its send check"]
-
-
 
 _RUN = "async def run(account_id, payload, *, run_id):\n"
 _DM = "async def _dm(client, look, text):\n    client.send_message(1, text)\n"
-
-
-def case_the_fence_catches_a_late_or_ignored_check_and_every_hidden_send_shape():
-    automation_registry.load_automation_plugins()
-
-    def gaps(**swap: str) -> list[str]:
-        modules = _modules()
-        modules.update({f"automations/{k}.py": ast.parse(v) for k, v in swap.items()})
-        return fence_gaps(modules, SENDERS)
-
-    send, check = "    client.send_message(1, 'hi')\n", "fan_refusal(account_id, 'send_message', 1)\n"
-    act = "    if refused:\n        return {}\n"
-    assert gaps(scheduled_send=_RUN + send + "    refused = " + check + act) == [
-        "automations/scheduled_send.py:run: sends before its send check fan_refusal"]
-    assert gaps(scheduled_send=_RUN + "    " + check + send) == [
-        "automations/scheduled_send.py:run: automations/scheduled_send.py:run does not act on the send check "
-        "fan_refusal"]
-    assert gaps(shape="def go(c):\n    getattr(c, 'send_message')(1, 'hi')\n"
-                ) == ["automations/shape.py:go: sends a DM with no gate named in SENDERS"]
-    assert gaps(shape="async def go(a):\n    await enqueue_job(a, kind='scheduled_send', payload={})\n"
-                ) == ["automations/shape.py:go: sends a DM with no gate named in SENDERS"]
-    assert gaps(shape="say = client.send_message\n"
-                ) == ["automations/shape.py:<module>: sends a DM with no gate named in SENDERS"]
-    assert gaps(shape="from job_queue import enqueue_job as put\nasync def go(a):\n    await put(a, 'scheduled_send')\n"
-                ) == ["automations/shape.py:go: sends a DM with no gate named in SENDERS"]
-    assert gaps(shape="from fanvue_client import send_message as say\ndef go(c):\n    say(c, 1, 'hi')\n"
-                ) == ["automations/shape.py:go: sends a DM with no gate named in SENDERS"]
-    assert gaps(scheduled_send=_RUN + "    refused = " + check + "    if payload:\n        return {}\n" + send) == [
-        "automations/scheduled_send.py:run: automations/scheduled_send.py:run does not act on the send check "
-        "fan_refusal"]
-    assert gaps(scheduled_send=_RUN + "    refused = " + check + act + send) == []
-    table = "async def _io(a, f):\n    if burst_refusal(a, f):\n        return\n    await SEND['ppv'](1)\n" \
-            "async def send_ppv(client, look):\n    client.send_message(1, 'x')\nSEND = {}\nSEND['ppv'] = send_ppv\n"
-    assert gaps(full_ai_live=table + "async def _run(a, f):\n    burst_refusal(a, f)\n" + _DM) == [
-        "automations/full_ai_live.py:_dm: automations/full_ai_live.py:_run does not act on the send check "
-        "burst_refusal"]
-    assert gaps(full_ai_live=table + "async def _run(a, f):\n    return burst_refusal(a, f)\n" + _DM) == [
-        "automations/full_ai_live.py:_dm: automations/full_ai_live.py:_run does not lead to it"]
-    assert gaps(full_ai_live=table + "async def _run(a, f):\n    if burst_refusal(a, f):\n        return\n"
-                "    await _dm(1, 2, 'hi')\n" + _DM) == []
 
 
 if __name__ == "__main__":

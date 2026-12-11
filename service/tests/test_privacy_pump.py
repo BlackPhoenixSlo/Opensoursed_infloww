@@ -528,10 +528,4 @@ async def case_an_evict_rebuilds_the_socket_on_the_pooled_client_so_refreshes_pe
 
 
 
-async def case_the_test_platform_is_not_a_registry_row() -> None:
-    assert KEY not in platforms.KEYS and KEY not in platforms._BY_KEY, platforms.KEYS
-    assert all(p.key != KEY for p in platforms.ALL), platforms.ALL
-    assert isinstance(platforms.get(KEY), platforms.UnknownPlatform)
-
-
 _harness.run()

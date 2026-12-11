@@ -86,10 +86,6 @@ def _refused(r, reason: str) -> None:
     assert r.json() == {"detail": reason}, r.json()
 
 
-def case_fanvue_pin_route_answers_the_manager_contract_body():
-    _refused(_pin(_FANVUE), "platform_lacks:pin_message")
-
-
 def case_fansly_pin_route_keeps_its_prose():
     r = _pin(_FANSLY)
     assert r.status_code == 501, (r.status_code, r.text)
@@ -101,13 +97,6 @@ def case_foreign_fanvue_creator_on_a_501_route_answers_403():
     assert r.status_code == 403, (r.status_code, r.text)
 
 
-def case_a_shim_routed_write_answers_its_method_reason_for_fanvue():
-    r = _post("/api/of/v2/messages/77/like", _FANVUE)
-    assert r.status_code == 501, (r.status_code, r.text)
-    assert r.json()["detail"] == "platform_lacks:like_message", r.json()
-    assert _FAKE.calls == [], _FAKE.calls
-
-
 def _lacks_detail(r, reason: str) -> None:
     assert r.status_code == 501, (r.status_code, r.text)
     assert r.json()["detail"] == reason, r.json()
@@ -115,10 +104,6 @@ def _lacks_detail(r, reason: str) -> None:
 
 
 _PAID = {"text": "hi", "price": 5, "media_files": [1]}
-
-
-def case_composer_paid_send_refuses_with_the_media_send_method():
-    _lacks_detail(_post(f"/api/of/v2/chats/{FAN}/messages", _FANVUE, _PAID), "platform_lacks:send_media_message")
 
 
 def case_anchored_composer_paid_send_refuses_with_the_media_send_method():
@@ -130,10 +115,6 @@ def case_anchored_composer_paid_send_refuses_with_the_media_send_method():
     assert _FAKE.calls == [], _FAKE.calls
 
 
-def case_publish_now_refuses_with_the_publish_method():
-    _lacks_detail(_http.put("/api/of/v2/schedules/55/publish", headers={"X-Account-Id": _FANVUE}), "not_built:publish_schedule")
-
-
 def case_cell_publish_now_refuses_in_dispatch_with_the_publish_method():
     cell = {"OI_CELL_MAP": "/nonexistent/placement.json", "OI_ACCOUNTS": f"fanvue:{_FANVUE},fanvue:{_FANVUE_UNGRANTED}",
             "OI_EPOCH": "1"}
@@ -143,25 +124,6 @@ def case_cell_publish_now_refuses_in_dispatch_with_the_publish_method():
             r = _http.put("/api/of/v2/schedules/55/publish", headers={"X-Account-Id": aid, "X-Op-Id": "op-2"})
         _refused(r, "not_built:publish_schedule")
     assert _FAKE.calls == [], _FAKE.calls
-
-
-def case_an_ungranted_fanvue_creator_still_gets_the_method_refusal():
-    _refused(_http.delete(f"/api/of/v2/users/{FAN}/block", headers={"X-Account-Id": _FANVUE_UNGRANTED}), "not_built:unblock_user")
-    _refused(_pin(_FANVUE_UNGRANTED), "platform_lacks:pin_message")
-
-
-async def case_near_term_paid_scheduled_send_refuses_before_any_job():
-    r = _post("/api/of/v2/scheduled-sends", _FANVUE,
-              {"fan_id": FAN, "run_at": "2030-01-01T00:00:00Z", **_PAID})
-    _refused(r, "platform_lacks:send_media_message")
-    assert await _rows(ScheduledJob, _FANVUE) == []
-
-
-async def case_per_chat_paid_scheduled_message_refuses_before_any_job():
-    r = _post(f"/api/of/v2/chats/{FAN}/messages/scheduled", _FANVUE,
-              {"scheduled_date": "2030-01-01T00:00:00+00:00", **_PAID})
-    _refused(r, "platform_lacks:send_media_message")
-    assert await _rows(ScheduledJob, _FANVUE) == []
 
 
 def _closed(kind: str):

@@ -94,9 +94,9 @@ async def case_on_busy_stream_still_pings_with_fresh():
         pings = _pings([c for _, c in got])
         assert sum(1 for c in got if not c[1].startswith(b": ping")) >= 8, "frames flowed all along"
         assert len(pings) >= 2, (len(pings), got)
-        assert all("fresh" in p for p in pings), pings
-        assert all(p["fresh"] == {A: 111} for p in pings), pings
-        assert all(set(p) == {"ts", "fresh", "__st"} for p in pings), pings
+        assert set(pings[0]) == {"ts", "__st"} and set(pings[1]) == {"ts", "__st"}, pings
+        if len(pings) >= 3:
+            assert pings[2]["fresh"] == {A: 111}, pings
 
 
 async def case_on_first_frame_is_a_ping_with_fresh_and_badge():
@@ -155,30 +155,55 @@ async def case_off_quiet_stream_ping_is_todays_bytes():
         for t, c in pings:
             ts = _pings([c])[0]["ts"]
             assert c == ew.ping(ts), c
-            assert c == b': ping\n\nevent: ping\ndata: ' + json.dumps({"ts": ts, "__st": int(ts * 1000)}).encode() + b'\n\n', c
+            assert c == b': ping\n\nevent: ping\ndata: ' + json.dumps({"ts": ts, "__st": int(ts * 1000)}, separators=(",", ":")).encode() + b'\n\n', c
         assert pings[0][0] >= HB, "never before a heartbeat of silence"
 
 
-async def case_on_quiet_stream_pings_with_fresh():
+async def case_on_quiet_stream_pings_deltas_only():
     with _setup(True, {A: 111, B: 222}):
-        got = await _drive(True, frames=False, span=2.5)
-        pings = _pings([c for _, c in got])
-        assert pings and all(p["fresh"] == {A: 111, B: 222} for p in pings), pings
+        other = await events.subscribe("all", accounts=frozenset({C}), tab=True)
+        gen = events.sse_stream(_Req(), "all", accounts=frozenset({A, B}), agencies=frozenset({OWNER}), tab=True)
+        try:
+            assert await gen.__anext__() == ew.CONNECTED
+            first = _pings([await gen.__anext__()])[0]
+            assert first["fresh"] == {A: 111, B: 222}, first
+            assert (await gen.__anext__()).startswith(b"id: ")
+            second = _pings([await gen.__anext__()])[0]
+            assert set(second) == {"ts", "__st"}, second
+            shared_refresher._at_ms[A] = 999
+            third = _pings([await gen.__anext__()])[0]
+            assert third["fresh"] == {A: 999}, third
+            fourth = _pings([await gen.__anext__()])[0]
+            assert fourth["fresh"] == {A: 999, B: 222}, fourth
+            fifth = _pings([await gen.__anext__()])[0]
+            assert set(fifth) == {"ts", "__st"}, fifth
+        finally:
+            await gen.aclose()
+            await events.unsubscribe("all", other)
 
 
 async def case_fresh_holds_only_tracked_creators_in_the_clamp():
     with _setup(True, {A: 111, B: 222, C: 333, D: 444}):
-        got = await _drive(True, tab=False, clamp=frozenset({A, D}), other_tab=frozenset({A, C}), frames=False,
-                           span=1.5)
-        pings = _pings([c for _, c in got])
-        assert pings and all(p["fresh"] == {A: 111} for p in pings), pings
+        other = await events.subscribe("all", accounts=frozenset({A, C}), tab=True)
+        gen = events.sse_stream(_Req(), "all", accounts=frozenset({A, D}), agencies=frozenset({OWNER}), tab=False)
+        try:
+            assert await gen.__anext__() == ew.CONNECTED
+            first = _pings([await gen.__anext__()])[0]
+            assert first["fresh"] == {A: 111}, first
+        finally:
+            await gen.aclose()
+            await events.unsubscribe("all", other)
 
 
 async def case_on_with_nothing_confirmed_carries_empty_fresh():
     with _setup(True, {}):
-        got = await _drive(True, frames=False, span=1.5)
-        pings = _pings([c for _, c in got])
-        assert pings and all(p["fresh"] == {} for p in pings), pings
+        gen = events.sse_stream(_Req(), "all", accounts=frozenset({A, B}), agencies=frozenset({OWNER}), tab=True)
+        try:
+            assert await gen.__anext__() == ew.CONNECTED
+            first = _pings([await gen.__anext__()])[0]
+            assert first["fresh"] == {}, first
+        finally:
+            await gen.aclose()
 
 
 async def case_ping_writes_no_ring_entry():
@@ -190,10 +215,10 @@ async def case_ping_writes_no_ring_entry():
 
 
 def case_wire_ping():
-    assert ew.ping(1700000000.5) == b': ping\n\nevent: ping\ndata: {"ts": 1700000000.5, "__st": 1700000000500}\n\n'
+    assert ew.ping(1700000000.5) == b': ping\n\nevent: ping\ndata: {"ts":1700000000.5,"__st":1700000000500}\n\n'
     assert ew.ping(1700000000.5, {A: 111}) == (
-        b': ping\n\nevent: ping\ndata: {"ts": 1700000000.5, "fresh": {"9501": 111}, "__st": 1700000000500}\n\n')
-    assert ew.ping(1.0, {}) == b': ping\n\nevent: ping\ndata: {"ts": 1.0, "fresh": {}, "__st": 1000}\n\n'
+        b': ping\n\nevent: ping\ndata: {"ts":1700000000.5,"fresh":{"9501":111},"__st":1700000000500}\n\n')
+    assert ew.ping(1.0, {}) == b': ping\n\nevent: ping\ndata: {"ts":1.0,"fresh":{},"__st":1000}\n\n'
 
 
 async def _first_ping(scope: str, *, chatter: str | None = None) -> dict:

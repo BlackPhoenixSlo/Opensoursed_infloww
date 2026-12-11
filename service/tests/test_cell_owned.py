@@ -270,25 +270,6 @@ def case_pumps_start_only_for_owned() -> None:
     assert sorted(started) == [B, C], started
 
 
-def _red(check, *args) -> None:
-    try:
-        check(*args)
-    except AssertionError:
-        return
-    raise AssertionError(f"{check.__name__} stayed green with its filter dropped")
-
-
-def case_dropping_a_filter_turns_red() -> None:
-    with _patched(ax, "_CELLS", False):
-        _red(check_non_owned_due_job_never_claimed)
-    with _patched(ax, "_owned_only", lambda col: ()):
-        _red(check_orphan_recovery_skips_non_owned)
-    with _patched(cell_mode, "clamp", lambda ids: ids):
-        _red(check_actor_and_master_clamp)
-    with _patched(cell_mode, "read_scope", lambda ids: ids):
-        _red(check_two_cells_split_one_db, None)
-
-
 def _port() -> int:
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))

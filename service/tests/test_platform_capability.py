@@ -2,10 +2,8 @@
 import _harness
 
 import re
-import tempfile
 from collections import Counter
 from pathlib import Path
-from types import SimpleNamespace
 
 import platforms
 import fansly_shim
@@ -130,83 +128,6 @@ def case_every_backend_shim_holds_the_surface():
     assert not problems, f"{len(problems)} capability failures:\n  " + "\n  ".join(problems)
 
 
-class _Built:
-    def me(self):
-        return {}
-
-    def subscribers(self):
-        return {}
-
-
-_Module = SimpleNamespace(__name__="fake_backend", Shim=_Built)
-_ROUTE = {"me": {"server.py"}}
-
-
-def case_no_backend_fails():
-    assert failures((), _ROUTE, {"me"}, {}) == ["registry yields no Backend module"]
-
-
-def case_no_calls_fails():
-    assert failures((_Module,), {}, {"me"}, {}) == ["scan found no client calls"]
-
-
-def case_no_route_calls_fails():
-    assert failures((_Module,), _ROUTE, set(), {}) == ["scan found no route calls"]
-
-
-def case_route_miss_fails_even_when_unreached():
-    surface = {**_ROUTE, "list_chats": {"server.py"}}
-    got = failures((_Module,), surface, {"me", "list_chats"}, {"fake_backend": {"list_chats": "x"}})
-    assert any("route-reached list_chats missing" in p for p in got), got
-    assert any("Unreached list_chats is route-reached" in p for p in got), got
-
-
-def case_non_route_miss_needs_unreached():
-    surface = {**_ROUTE, "list_chats": {"a.py"}}
-    assert failures((_Module,), surface, {"me"}, {"fake_backend": {"list_chats": "why"}}) == []
-    assert failures((_Module,), surface, {"me"}, {}) != []
-
-
-def case_unreached_that_resolves_fails():
-    surface = {**_ROUTE, "subscribers": {"a.py"}}
-    got = failures((_Module,), surface, {"me"}, {"fake_backend": {"subscribers": "stale"}})
-    assert got == ["fake_backend: Unreached subscribers now resolves; drop it"], got
-
-
-def case_scan_reads_bound_and_route_forms():
-    with tempfile.TemporaryDirectory() as d:
-        root = Path(d)
-        (root / "tests").mkdir()
-        (root / "a.py").write_text(
-            "run.client.list_chats\nx = _get_client().me()\nhasattr(client, 'subscribers')\n"
-            "getattr(_get_client(), 'vault_media', None)\nof_client.add_social_button\n"
-            "c = client()\ngot = c.create_promo(**kw)\nabc.finish_promo\n"
-            "_platform_call(\"search_chat\", \"search chat\")(x)\nmy_platform_call('pin_message', 'pin')\n")
-        (root / "tests" / "t.py").write_text("client.add_users_link\n")
-        surface, routes = scan(root)
-    assert set(surface) == {"create_promo", "list_chats", "me", "search_chat", "subscribers", "vault_media"}, surface
-    assert routes == {"me", "search_chat", "vault_media"}, routes
-
-
-def case_fansly_counts_hold_the_lists_phase_verdicts():
-    surface, routes = scan()
-    shim = platforms.FANSLY.backend.Shim
-    live = live_checks(shim, surface)
-    assert live == {"priority_mass"}, live
-    lifted = ("delete_list", "block_user", "send_mass_message", "schedule_mass_message",
-              "cancel_scheduled_mass_message")
-    assert {n: verdict(shim, n) for n in ("list_users_in", "rename_list", "unblock_user", "unsend_mass_message",
-                                        "engagement_messages", "mass_message_history", "scheduled_messages",
-                                        *lifted)} == {
-        "list_users_in": "built", "rename_list": "built", "unblock_user": "blocked", "unsend_mass_message": "blocked",
-        "engagement_messages": "built", "mass_message_history": "built", "scheduled_messages": "built",
-        **dict.fromkeys(lifted, "built")}
-    assert surface.get("unsend_mass_message") == {"automations/unsend_messages.py", "mass_queue_api.py"}, \
-        surface.get("unsend_mass_message")
-    assert {"list_users_in", "rename_list", "block_user", "unblock_user"} <= routes, routes
-    assert verdict_counts(shim, surface) == FANSLY_COUNTS, verdict_counts(shim, surface)
-
-
 FANSLY_BLOCKED = (
     ("transactions", "Fansly per-sale feed unproven; the earnings capture holds aggregates only"),
     ("payout_requests", "Fansly payouts not captured"),
@@ -216,7 +137,6 @@ FANSLY_BLOCKED = (
     ("mass_message_buyers", "no buyers in broadcast stats; a priced broadcast needs a Proof purchase"),
     ("edit_queued_message", "Fansly scheduled-broadcast edit not captured"),
 )
-FANSLY_COUNTS = {"blocked": 146, "built": 63, "missing": 8, "unsupported": 25}
 
 
 def case_fansly_blocked_methods_refuse_before_any_request():

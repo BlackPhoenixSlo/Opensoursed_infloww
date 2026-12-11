@@ -179,14 +179,32 @@ def _tab_clamps(badges: bool = True) -> set[str]:
             for a in s.accounts}
 
 
-def _ping(sub: _Sub, shared_refresher) -> bytes:
+def _ping_maps(sub: _Sub, shared_refresher) -> tuple[dict[str, int], dict[str, int]]:
     import unread_total  # noqa: PLC0415 — lazy: unread_total → shared_refresher → events
     ids = _tab_clamps()
     ids = frozenset(ids if sub.accounts is None else ids & sub.accounts)
     badge = unread_total.badge_versions(ids)
     if sub.chatter is not None:
         badge = {a: v for a, v in badge.items() if not split_inbox.bound_cached(sub.chatter, a)}
-    return ew.ping(time.time(), shared_refresher.fresh_at(ids), badge or None)
+    return shared_refresher.fresh_at(ids), badge
+
+
+def _ping_delta(
+    sub: _Sub, shared_refresher, prev: tuple[dict[str, int], dict[str, int]] | None = None,
+) -> tuple[bytes, tuple[dict[str, int], dict[str, int]]]:
+    fresh, badge = _ping_maps(sub, shared_refresher)
+    if prev is None:
+        return ew.ping(time.time(), fresh, badge or None), (fresh, badge)
+    prev_fresh, prev_badge = prev
+    dfresh = {a: v for a, v in fresh.items() if prev_fresh.get(a) != v}
+    dbadge = {a: v for a, v in badge.items() if prev_badge.get(a) != v}
+    if not dfresh and not dbadge:
+        return ew.ping(time.time()), (fresh, badge)
+    return ew.ping(time.time(), dfresh, dbadge or None), (fresh, badge)
+
+
+def _ping(sub: _Sub, shared_refresher) -> bytes:
+    return _ping_delta(sub, shared_refresher, None)[0]
 
 
 async def unsubscribe(scope: str, q: asyncio.Queue) -> None:
@@ -396,7 +414,7 @@ def _fanout(event: dict) -> int:
     kind = ed.first_key(event)
     if kind not in ed.SSE_TYPES:
         return 0
-    frame = ew.Frame(event)
+    frame = ew.Frame(ew.slim_sse_event(event))
     if cell := _cell_stamp():
         frame.update(cell)
     frame.t = time.monotonic()
@@ -635,8 +653,17 @@ async def sse_stream(
     def expired() -> bool:
         return expires_at is not None and time.time() >= expires_at
 
+    last_ping_maps: tuple[dict[str, int], dict[str, int]] | None = None
+    beat_num = 0
+
     def beat() -> bytes:
-        return _ping(sub, shared_refresher) if fresh_on else ew.ping(time.time())
+        nonlocal last_ping_maps, beat_num
+        if not fresh_on:
+            return ew.ping(time.time())
+        prev = None if beat_num % 3 == 0 else last_ping_maps
+        beat_num += 1
+        raw, last_ping_maps = _ping_delta(sub, shared_refresher, prev)
+        return raw
 
     try:
         if expired():

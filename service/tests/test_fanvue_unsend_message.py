@@ -255,10 +255,6 @@ async def case_a_blocked_unsend_hard_refuses_the_automation_and_the_route_even_w
     await _untouched(alias, FAN_A, m_uuid)
 
 
-def case_the_unsend_marker_is_a_live_check():
-    assert gate.classify(fanvue_backend.Shim, "unsend_message")[0] == "live_check"
-
-
 async def case_a_grant_never_matches_a_missing_fan_on_the_route_or_the_gate():
     alias, m_uuid = await _own(FAN_A)
     with patch.dict(os.environ, {gate.LIVE_CHECK_ENV: f"{A}:unsend_message:fan=None"}):

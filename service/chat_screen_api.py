@@ -24,6 +24,25 @@ SEED_PAGE = 30
 ATTRIBUTION_LIMIT = 200
 THUMBS = 6
 LACKS = ("savedReplies", "sensitiveWords", "settings")
+_SEED_KEYS = (
+    "message_id", "direction", "sender_name", "body", "media_count",
+    "price_cents", "is_paid", "is_tip", "is_unsent", "created_at",
+)
+
+
+def slim_seed(seed: Any) -> Any:
+    if not isinstance(seed, dict):
+        return seed
+    rows = seed.get("messages")
+    if not isinstance(rows, list):
+        return seed
+    return {
+        **seed,
+        "messages": [
+            {k: m[k] for k in _SEED_KEYS if k in m} if isinstance(m, dict) else m
+            for m in rows
+        ],
+    }
 
 
 def thumbs(seed: Any, now: float | None = None) -> list[str]:
@@ -83,4 +102,9 @@ async def chat_screen(
     # Every read is the open thread's Creator: none demoted to background.
     env = await run_screen(request, response, reads, until, focus=account)
     seed = next((a.get("body") for a in env["answers"] if a["read"] == "seed"), None)
-    return {**env, "thumbs": thumbs(seed)}
+    thumb_urls = thumbs(seed)
+    answers = [
+        {**a, "body": slim_seed(a["body"])} if a.get("read") == "seed" and "body" in a else a
+        for a in env["answers"]
+    ]
+    return {**env, "answers": answers, "thumbs": thumb_urls}

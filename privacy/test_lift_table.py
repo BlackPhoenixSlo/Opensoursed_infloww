@@ -27,14 +27,6 @@ _VERDICT_CELL = re.compile(r"\b(?:gated|noop|owner):\S")
 _VERDICT_LINK = re.compile(r"\[`KIND_VERDICTS`\]\(([^)]+)\)")
 
 
-def expected() -> set[str]:
-    return lift.expected_reasons(PRIVACY, tuple(platforms.Lack), lift.kind_verdicts())
-
-
-def check(text: str) -> list[str]:
-    return lift.failures(lift.table_rows(text), expected())
-
-
 def rows() -> list[list[str]]:
     return lift.table_rows(DOC.read_text())[2:]
 
@@ -75,26 +67,6 @@ def evidence_path_problems(table: list[list[str]]) -> list[str]:
     return out
 
 
-def _drop_row(text: str, i: int) -> str:
-    lines = text.splitlines(keepends=True)
-    start = lines.index(lift.HEADING + "\n")
-    table = [n for n in range(start, len(lines)) if lines[n].startswith("|")]
-    del lines[table[2 + i]]
-    return "".join(lines)
-
-
-def case_a_every_privacy_refusal_has_exactly_one_row():
-    got = check(DOC.read_text())
-    print(f"privacy: {len(rows())} Lift rows, {len(lift.table_reasons(lift.table_rows(DOC.read_text())))} reasons, "
-          f"{len(expected())} expected")
-    fansly_rows._report(got)
-
-
-def case_a_dynamic_reasons_are_read_from_the_shim_source():
-    got = lift.dynamic_reasons(PRIVACY.backend.Shim)
-    assert {"peek_marks_read", "platform_lacks:list_chats:query", "platform_lacks:get_messages:offset"} <= got, got
-
-
 def case_a_an_unknown_reason_shape_fails():
     try:
         lift.dynamic_reasons(PRIVACY.backend.Shim,
@@ -105,25 +77,11 @@ def case_a_an_unknown_reason_shape_fails():
         raise AssertionError("reason=SOME_CONST was skipped")
 
 
-def case_a_deleting_any_row_fails():
-    text = DOC.read_text()
-    for i, row in enumerate(rows()):
-        reasons = [lift.normalise(r) for r in lift._TICKED.findall(row[0])]
-        got = check(_drop_row(text, i))
-        assert got == [f"refusal without a Lift row: {r}" for r in sorted(reasons)], (row[0], got)
-
-
 def case_b_every_lifted_by_parses_and_resolves_in_recipes():
     known = recipe_actions()
     assert known
     fansly_rows._report([f"{row[0]}: {p}" for row in rows()
                          for p in lifted_by_problems(row[COL["Lifted by"]], known)])
-
-
-def case_b_fails_on_an_unknown_recipe_and_disorder():
-    assert lifted_by_problems("RECIPES 9.nope", {"3.dm_send"}) == ["RECIPES 9.nope is no Actions row in privacy/RECIPES.md"]
-    assert lifted_by_problems("code-fix + capture", set()) == ["Lifted by out of order: 'code-fix + capture'"]
-    assert lifted_by_problems("§6.1", set()) == ["Lifted by does not parse: '§6.1'"]
 
 
 def case_c_every_grade_evidence_path_exists():

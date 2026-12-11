@@ -1,10 +1,143 @@
 from __future__ import annotations
 
 import json
+from typing import Any
 
 import events_decide as ed
 
 CONNECTED = b": connected\n\n"
+_COMPACT = (",", ":")
+
+_MSG_SCALAR_KEYS = (
+    "id", "text", "createdAt", "mediaCount", "price", "isFree", "isTip",
+    "tipAmount", "tipText", "isOpened", "isLiked", "isPinned", "canBePinned",
+    "chatUserId", "isFromQueue", "giphyId",
+)
+_USER_SLIM_KEYS = ("id", "name", "displayName", "username", "avatar")
+_MEDIA_SCALAR_KEYS = ("id", "type", "canView", "isReady", "hasError", "duration", "url")
+_TOAST_SCALAR_KEYS = ("id", "type", "text", "description", "title", "createdAt", "replacePairs")
+
+
+def _pick(src: dict, keys: tuple[str, ...]) -> dict[str, Any]:
+    return {k: src[k] for k in keys if k in src and src[k] is not None}
+
+
+def _slim_file_variant(
+    v: Any, *, keep_options: bool = False, keep_duration: bool = False,
+) -> dict[str, Any] | None:
+    if not isinstance(v, dict):
+        return None
+    out: dict[str, Any] = {}
+    if v.get("url"):
+        out["url"] = v["url"]
+    if keep_duration and v.get("duration") is not None:
+        out["duration"] = v["duration"]
+    if keep_options and isinstance(v.get("options"), list) and v["options"]:
+        opts = [{"url": o["url"]} for o in v["options"] if isinstance(o, dict) and o.get("url")]
+        if opts:
+            out["options"] = opts
+    return out or None
+
+
+def slim_media(item: Any) -> Any:
+    if not isinstance(item, dict):
+        return item
+    out = _pick(item, _MEDIA_SCALAR_KEYS)
+    files = item.get("files")
+    if isinstance(files, dict):
+        sf: dict[str, Any] = {}
+        thumb = _slim_file_variant(files.get("thumb"))
+        preview = _slim_file_variant(files.get("preview"), keep_options=True)
+        full = _slim_file_variant(files.get("full"), keep_duration=True)
+        src = _slim_file_variant(files.get("source"))
+        if thumb:
+            sf["thumb"] = thumb
+        if preview:
+            sf["preview"] = preview
+        if not (thumb and thumb.get("url")) and not (preview and preview.get("url")):
+            sq = _slim_file_variant(files.get("squarePreview"))
+            if sq:
+                sf["squarePreview"] = sq
+        if full:
+            sf["full"] = full
+        if src:
+            sf["source"] = src
+        drm = files.get("drm")
+        if isinstance(drm, dict) and isinstance(drm.get("manifest"), dict):
+            man = {k: drm["manifest"][k] for k in ("hls", "dash") if drm["manifest"].get(k)}
+            if man:
+                sf["drm"] = {"manifest": man}
+        if sf:
+            out["files"] = sf
+    vs = item.get("videoSources")
+    if isinstance(vs, dict):
+        kept_vs = {k: v for k, v in vs.items() if k in ("240", "720") and v}
+        if kept_vs:
+            out["videoSources"] = kept_vs
+    return out
+
+
+def _slim_chat_message(msg: Any) -> Any:
+    if not isinstance(msg, dict):
+        return msg
+    out = _pick(msg, _MSG_SCALAR_KEYS)
+    fu = msg.get("fromUser")
+    if isinstance(fu, dict):
+        out["fromUser"] = _pick(fu, _USER_SLIM_KEYS)
+    tu = msg.get("toUser")
+    if isinstance(tu, dict) and tu.get("id") is not None:
+        out["toUser"] = {"id": tu["id"]}
+    media = msg.get("media")
+    if isinstance(media, list):
+        out["media"] = [slim_media(m) for m in media]
+    reply = msg.get("replyToMessage")
+    if isinstance(reply, dict):
+        r_out = _pick(reply, ("id", "text", "mediaCount"))
+        rfu = reply.get("fromUser")
+        if isinstance(rfu, dict):
+            r_out["fromUser"] = _pick(rfu, ("id", "name", "username"))
+        out["replyToMessage"] = r_out
+    return out
+
+
+def _slim_toast(t: Any) -> Any:
+    if not isinstance(t, dict):
+        return t
+    out = _pick(t, _TOAST_SCALAR_KEYS)
+    fu = t.get("fromUser")
+    if isinstance(fu, dict):
+        out["fromUser"] = _pick(fu, ("id", "name", "username", "avatar"))
+    ru = t.get("user")
+    if isinstance(ru, dict):
+        out["user"] = _pick(ru, ("id", "name", "username"))
+    data = t.get("data")
+    if isinstance(data, dict):
+        d_out: dict[str, Any] = {}
+        rel = data.get("relatedUser")
+        if isinstance(rel, dict):
+            r_slim = _pick(rel, ("id", "name", "username", "avatar"))
+            thumbs = rel.get("avatarThumbs")
+            if isinstance(thumbs, dict):
+                st = {k: thumbs[k] for k in ("c50", "c144") if thumbs.get(k)}
+                if st:
+                    r_slim["avatarThumbs"] = st
+            d_out["relatedUser"] = r_slim
+        if isinstance(data.get("replacements"), dict):
+            d_out["replacements"] = data["replacements"]
+        if d_out:
+            out["data"] = d_out
+    return out
+
+
+def slim_sse_event(event: dict) -> dict:
+    kind = ed.first_key(event)
+    if kind == "api2_chat_message" and isinstance(event.get(kind), dict):
+        return {**event, kind: _slim_chat_message(event[kind])}
+    if kind == "toasts" and isinstance(event.get(kind), list):
+        return {**event, kind: [_slim_toast(t) for t in event[kind]]}
+    if kind in ("chat_queue_update", "chat_queue_finish") and isinstance(event.get(kind), dict):
+        return {**event, kind: _pick(event[kind], ("id", "isCanceled", "total", "pending", "isDone"))}
+    return event
 
 
 class Frame(dict):
@@ -16,9 +149,9 @@ def frame_json(frame: dict, event_type: str) -> str:
     if data is not None:
         return data
     try:
-        data = json.dumps(frame, default=str)
+        data = json.dumps(frame, separators=_COMPACT, default=str)
     except Exception:
-        data = json.dumps({"error": "serialize_failed", "type": event_type})
+        data = json.dumps({"error": "serialize_failed", "type": event_type}, separators=_COMPACT)
     if isinstance(frame, Frame):
         frame.json = data
     return data
@@ -53,7 +186,7 @@ def head(eid: str) -> bytes:
 
 def resync(cell: dict | None, accounts: list[str], st: int) -> bytes:
     data = {"__st": st} if cell is None else {"accounts": accounts, **cell, "__st": st}
-    return f"event: resync\ndata: {json.dumps(data)}\n\n".encode("utf-8")
+    return f"event: resync\ndata: {json.dumps(data, separators=_COMPACT)}\n\n".encode("utf-8")
 
 
 def ping(ts: float, fresh: dict[str, int] | None = None, badge: dict[str, int] | None = None) -> bytes:
@@ -63,4 +196,4 @@ def ping(ts: float, fresh: dict[str, int] | None = None, badge: dict[str, int] |
     if badge is not None:
         data["badge"] = badge
     data["__st"] = int(ts * 1000)
-    return b": ping\n\n" + f"event: ping\ndata: {json.dumps(data)}\n\n".encode("utf-8")
+    return b": ping\n\n" + f"event: ping\ndata: {json.dumps(data, separators=_COMPACT)}\n\n".encode("utf-8")

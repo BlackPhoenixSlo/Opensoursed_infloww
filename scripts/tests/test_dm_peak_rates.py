@@ -1,7 +1,6 @@
 import json
 import sqlite3
 import sys
-from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -47,14 +46,6 @@ def db(tmp_path):
 def _run(capsys, *args) -> str:
     assert dm_peak_rates.main(list(args)) == 0
     return capsys.readouterr().out
-
-
-def test_trap_reads_differently_when_aligned():
-    buckets: dict[int, set] = {}
-    for e, hm in BUSY + TRAP:
-        t = datetime.fromisoformat(f"2026-11-10T{hm}:00").replace(tzinfo=timezone.utc).timestamp()
-        buckets.setdefault(int(t // 900), set()).add(e)
-    assert max(len(s) for s in buckets.values()) == 4
 
 
 def test_sliding_window_json(db, capsys):

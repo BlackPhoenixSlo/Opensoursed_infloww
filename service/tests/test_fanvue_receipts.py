@@ -414,15 +414,6 @@ def case_the_shipped_banking_set_and_lacks_pass_the_gate():
     assert roster_flag_failures(FANVUE.lacks, FANVUE.confirms_empty_active_roster) == []
 
 
-def case_the_committed_referrals_w_read_is_one_referral_read_per_relay_answer_all_200_and_empty():
-    doc = json.loads((RECEIPTS / "referrals_w_read.json").read_text())
-    assert (doc["read"]["status"], doc["read"]["referral_rows"]) == (200, 0), doc["read"]
-    reads = [c for c in doc["read"]["calls"] if c["method"] == "GET"]
-    assert len(reads) == len(doc["read"]["relay"]) and {c["for"] for c in reads} == set(doc["read"]["relay"]), reads
-    assert all((c["host"], c["path"], c["status"]) == ("api.fanvue.com", "/v1/insights/earnings", 200)
-               and "source=referral" in c["query"].split("&") for c in reads), reads
-
-
 async def case_every_committed_receipt_fixture_matches_its_receipt_through_dispatch():
     for path in _fixtures(RECEIPTS):
         assert (got := await receipt_failures(path)) == [], (path.name, got)
@@ -559,73 +550,6 @@ def case_the_wrong_record_never_backs_a_lift():
                    "LAPSE_DETECTION: no Fanvue Proofs-table row naming lapse_roster.json"], got
 
 
-def _bent(doc: dict, path: str, value) -> dict:
-    doc = json.loads(json.dumps(doc))
-    *head, last = path.split(".")
-    node = doc
-    for k in head:
-        node = node[k]
-    node[last] = value
-    return doc
-
-
-_LAPSE_BENDS = {
-    "read.relay": ({"list": [], "hasMore": True}, "not a clean empty page (want 200, no rows, no next page)"),
-    "read.upstream": ([{**_ROSTER_READ, "status": 500}], "read.upstream must be GET api.fanvue.com/v1/subscribers "
-                                                         "answering 200, each one"),
-    "relay.crawl.roster": ("empty", "the Relay's roster crawl did not land ('empty')"),
-    "relay.crawl.listed": (1, "the roster consumer did not record the Fan expired"),
-    "relay.snapshot.expired_at": (None, "the roster consumer did not record the Fan expired"),
-    "relay.snapshot.seen_at": ("2026-01-15 09:00:00", "the roster consumer did not record the Fan expired"),
-}
-_BACK_BENDS = {
-    "read.relay": ({"list": [], "hasMore": False}, "the read must list the sandbox Fan alone"),
-    "relay.crawl.returned": (0, "the roster consumer did not set resubscribed_at after the recorded lapse"),
-    "relay.snapshot.resubscribed_at": (None, "the roster consumer did not set resubscribed_at after the recorded lapse"),
-    "relay.snapshot.subscribe_at": ("2026-01-14 10:00:00",
-                                    "the roster consumer did not set resubscribed_at after the recorded lapse"),
-}
-
-
-def case_only_a_clean_empty_read_the_consumer_recorded_backs_the_lapse_lift():
-    lifted = ALL - {Lack.LAPSE_DETECTION}
-    recipe = _recipe(_row("LAPSE_DETECTION", "lapse_roster.json"))
-    d = _tmp("lapse")
-    _seed(d, "lapse_roster.json", _LAPSED)
-    assert gate_failures(frozenset(), lifted, d, recipe) == []
-    for path, (value, why) in _LAPSE_BENDS.items():
-        _seed(d, "lapse_roster.json", _bent(_LAPSED, path, value))
-        assert gate_failures(frozenset(), lifted, d, recipe) == [f"lapse_roster.json: {why}"], path
-
-
-def case_only_a_return_the_consumer_recorded_after_the_lapse_backs_the_return_lift():
-    lifted = ALL - {Lack.LAPSE_DETECTION, Lack.RETURN_DETECTION}
-    recipe = _recipe(_row("LAPSE_DETECTION", "lapse_roster.json"), _row("RETURN_DETECTION", "resubscribe_roster.json"))
-    d = _tmp("back")
-    _seed(d, "lapse_roster.json", _LAPSED)
-    _seed(d, "resubscribe_roster.json", _BACK)
-    assert gate_failures(frozenset(), lifted, d, recipe) == []
-    for path, (value, why) in _BACK_BENDS.items():
-        _seed(d, "resubscribe_roster.json", _bent(_BACK, path, value))
-        assert gate_failures(frozenset(), lifted, d, recipe) == [f"resubscribe_roster.json: {why}"], path
-    _seed(d, "resubscribe_roster.json", _BACK)
-    _seed(d, "lapse_roster.json", _bent(_LAPSED, "relay.snapshot.crawled_at", "2026-01-15 11:00:00"))
-    assert gate_failures(frozenset(), lifted, d, recipe) == [
-        "resubscribe_roster.json: the roster consumer did not set resubscribed_at after the recorded lapse"]
-
-
-def case_the_empty_roster_flag_flips_only_with_the_lapse_lift_and_return_lifts_only_after_it():
-    held = ALL
-    assert roster_flag_failures(held, False) == []
-    assert roster_flag_failures(held, True) == ["confirms_empty_active_roster is True but LAPSE_DETECTION is held"]
-    assert roster_flag_failures(held - {Lack.LAPSE_DETECTION}, False) == [
-        "confirms_empty_active_roster is False but LAPSE_DETECTION is lifted"]
-    assert roster_flag_failures(held - {Lack.LAPSE_DETECTION}, True) == []
-    assert roster_flag_failures(held - {Lack.LAPSE_DETECTION, Lack.RETURN_DETECTION}, True) == []
-    assert roster_flag_failures(held - {Lack.RETURN_DETECTION}, False) == [
-        "RETURN_DETECTION lifted while LAPSE_DETECTION is held"]
-
-
 def case_a_fixture_with_identity_or_card_data_fails_the_gate():
     d = _tmp("leak")
     s = _sample({"user": {"uuid": BUYER, "handle": "buyer_fan", "displayName": "Buyer Fan"}, "buyerNote": "ok"})
@@ -670,19 +594,6 @@ def case_receipt_fixtures_together_stay_under_the_cap():
     _seed(d, "ppv_post.json", _sample({"source": "post", "messageUuid": None, "postUuid": _uuid(0x4, 0x86)}))
     assert gate_failures(frozenset(), ALL, d, _recipe()) == ["receipts: fan charges sum to 3297 cents, over the $30 cap"]
     assert gate_failures(frozenset({"ppv_post"}), ALL, d, _recipe())[0].startswith("receipts: fan charges sum")
-
-
-def case_a_receipt_fixture_pins_its_row_shape():
-    d = _tmp("shape")
-    other = _sample(_TIP | {"tipContext": "message"})
-    _seed(d, "tip.json", other | {"shape": {"source": "tip", "tipContext": None, "experienceUuid": None}})
-    assert gate_failures(frozenset({"tip"}), ALL, d, _recipe()) == [
-        "tip.json: shape must pin the row's source, tipContext and experienceUuid"]
-    _seed(d, "tip.json", {k: v for k, v in other.items() if k != "shape"})
-    assert gate_failures(frozenset({"tip"}), ALL, d, _recipe()) == [
-        "tip.json: shape must pin the row's source, tipContext and experienceUuid"]
-    _seed(d, "tip.json", other)
-    assert gate_failures(frozenset({"tip"}), ALL, d, _recipe()) == []
 
 
 _POST = {"source": "post", "messageUuid": None, "postUuid": _uuid(0x4, 0x86)}

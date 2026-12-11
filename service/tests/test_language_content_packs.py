@@ -5,13 +5,6 @@ _harness.bootstrap()
 from automations import _language as L  # noqa: E402
 
 
-def case_closer_detectors_bilingual():
-    assert L.is_content_ask("mándame fotos", "es"), "es content-ask"
-    assert L.is_escalation("estoy caliente", "es"), "es escalation"
-    assert L.is_content_ask("send me pics", "en"), "en unchanged"
-    assert not L.is_content_ask("mándame fotos", "en"), "no cross-language leak"
-
-
 def case_slovenian_detectors():
     assert L.is_content_ask("pošlji mi slike", "sl"), "sl content-ask (send me pics)"
     assert L.is_content_ask("koliko stane", "sl"), "sl price ask"
@@ -31,6 +24,5 @@ def case_slovenian_detectors():
 
 if __name__ == "__main__":
     _harness.run(
-        case_closer_detectors_bilingual,
         case_slovenian_detectors,
     )

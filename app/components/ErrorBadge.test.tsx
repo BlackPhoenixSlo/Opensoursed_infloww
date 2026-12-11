@@ -69,4 +69,21 @@ describe("ErrorBadge triage badge", () => {
     }
   });
 
+  it("skips fetching recent errors on narrow viewports where the badge is hidden", async () => {
+    const prev = window.matchMedia;
+    window.matchMedia = vi.fn(() => ({
+      matches: true,
+      media: "(max-width: 1023px)",
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    })) as unknown as typeof window.matchMedia;
+    try {
+      renderWithProviders(<ErrorBadge />);
+      await new Promise((r) => setTimeout(r, 0));
+      expect(relayGet).not.toHaveBeenCalled();
+    } finally {
+      window.matchMedia = prev;
+    }
+  });
+
 });

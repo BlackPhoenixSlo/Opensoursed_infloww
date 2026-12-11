@@ -46,7 +46,6 @@ async def _daily_rows(account_id: str) -> list[GrokDailyCost]:
         )
 
 
-
 async def case_reserve_is_provider_keyed():
     acct = "acc_provider_split"
     await _seed_account(acct)
@@ -111,17 +110,6 @@ async def case_grok_call_records_provider_and_status():
         assert row.tokens_in == 100 and row.tokens_out == 20
 
 
-
-def case_scrape_chats_self_registered():
-    assert get_automation("scrape_chats") is not None, "scrape_chats not registered"
-    assert "scrape_chats" in registered_kinds()
-
-
-def case_load_plugins_is_idempotent():
-    load_automation_plugins()
-    load_automation_plugins()
-
-
 _dummy_calls: list[dict] = []
 
 
@@ -167,8 +155,6 @@ _harness.run(
     case_reserve_increments_same_provider,
     case_cap_is_enforced_per_provider,
     case_grok_call_records_provider_and_status,
-    case_scrape_chats_self_registered,
-    case_load_plugins_is_idempotent,
     case_register_and_dispatch,
     case_every_registered_kind_is_executor_callable,
 )

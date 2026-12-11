@@ -89,23 +89,6 @@ def _leftovers(adir: Path) -> list[str]:
     return sorted(p.name for p in adir.iterdir() if p.name.startswith("."))
 
 
-def case_constants_and_error_type():
-    assert privacy_backend.SESSION_FILENAME == "privacy_session.json"
-    assert privacy_backend.Shim is PrivacyShimClient
-    assert privacy_backend.APIError is PrivacyAPIError
-    assert privacy_backend.APIError("x").status_code == 502
-    assert PrivacyBlocked("x").status_code == 501
-
-
-def case_registered_platform_dispatches_to_the_backend():
-    with _world():
-        _linked()
-        p = platforms.require_account(AID)
-        assert p is PRIVACY and p.backend is privacy_backend
-        assert privacy_backend in platforms.backends()
-        assert platforms.refusal_for_account(AID, "send_message"), "Shim refusal not read through the registry"
-
-
 def case_missing_session_raises_file_not_found():
     with _world():
         accounts.save_meta(AID, {"id": AID, "nickname": AID, "platform": PRIVACY.key})

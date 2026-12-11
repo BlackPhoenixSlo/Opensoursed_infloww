@@ -68,7 +68,7 @@ async function bellReads(): Promise<string[][]> {
   const release = holdLease("test", accounts.map((a) => a.id));
   renderNotifications(<NotificationBell />);
   await userEvent.click(screen.getByRole("button", { name: "Notifications" }));
-  for (const label of WIRED) await userEvent.click(screen.getByRole("button", { name: label }));
+  for (const label of WIRED) await userEvent.click(await screen.findByRole("button", { name: label }));
   await screen.findByText("No notifications.");
   const reads = feedReads();
   cleanup();

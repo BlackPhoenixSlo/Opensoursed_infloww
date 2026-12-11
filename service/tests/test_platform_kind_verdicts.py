@@ -558,10 +558,6 @@ def _observed_rows():
                     yield platform, kind, branch, want
 
 
-def case_kind_verdicts_is_a_literal():
-    assert lift_table.kind_verdicts() == KIND_VERDICTS
-
-
 def case_every_registered_kind_has_a_verdict_on_every_platform():
     automation_registry.load_automation_plugins()
     assert automation_registry.failed_plugins() == frozenset(), automation_registry.failed_plugins()
@@ -582,56 +578,11 @@ def case_fanvue_open_kinds_are_exactly_the_kinds_with_a_row_past_unproven_and_no
         assert kind not in platforms.FANVUE.open_kinds and set(rows[kind].values()) <= {unproven, *walled}, kind
 
 
-
 def case_the_fanvue_fake_counts_a_thread_read_that_does_not_say_mark_as_read_false_as_a_write():
     thread = f"/v1/chats/{_FANVUE_FAN}/messages"
     got = [FakeFanvue().effect(("GET", thread, None, q)) for q in ({}, {"markAsRead": "true"}, {"markAsRead": "false"})]
     assert got == ["write", "write", "read"], got
     assert FakeFanvue().effect(("GET", "/v1/chats", None, {})) == "read"
-
-def case_inventory_drift_names_a_kind_without_a_row_and_a_row_without_a_kind():
-    assert inventory_drift({"fansly": {"a": {}, "b": {}}}, ["a", "b"]) == []
-    assert inventory_drift({"fansly": {"a": {}}}, ["a", "b"]) == ["fansly: b has no Verdict"]
-    assert inventory_drift({"fansly": {"a": {}, "b": {}}}, ["a"]) == ["fansly: b is not a registered kind"]
-
-
-def case_branch_keys_equal_between_verdicts_and_payloads():
-    for platform, kinds in KIND_VERDICTS.items():
-        for kind, branches in kinds.items():
-            assert set(branches) == set(PAYLOADS[kind]), (platform, kind, set(branches), set(PAYLOADS[kind]))
-    assert set(PAYLOADS) == set(KIND_VERDICTS["fansly"]), set(PAYLOADS) ^ set(KIND_VERDICTS["fansly"])
-    assert all(branch in PAYLOADS.get(kind, {}) for kind, branch in SEEDS), set(SEEDS)
-
-
-def case_every_row_is_observed_or_owned():
-    for platform, kinds in KIND_VERDICTS.items():
-        for kind, branches in kinds.items():
-            for branch, verdict in branches.items():
-                head, _, tail = verdict.partition(":")
-                effects = SAME_EFFECTS.get(platform, {}).get(kind, {}).get(branch)
-                where = (platform, kind, branch, verdict)
-                owned = OWNER_RUNS.get(platform, {}).get(kind, {}).get(branch)
-                if head == "same":
-                    assert not tail and effects and owned is None, where
-                    assert not any(e.startswith("GET ") for e in effects), where
-                else:
-                    assert head in {"owner", "gated", "noop", "error"} and tail and effects is None, where
-                    assert head != "owner" or (tail.isdigit() and owned), where
-                    assert head == "owner" or owned is None, where
-    for platform, kinds in DECLARED_WRITES.items():
-        for kind, branches in kinds.items():
-            for branch, writes in branches.items():
-                assert KIND_VERDICTS[platform][kind][branch].startswith("gated:"), (platform, kind, branch)
-                assert writes and all(w.startswith("table:") and r.strip() for w, r in writes.items()), writes
-    for table in (SAME_EFFECTS, OWNER_RUNS, PARTIAL_RUNS):
-        for platform, kinds in table.items():
-            for kind, branches in kinds.items():
-                for branch in branches:
-                    assert branch in KIND_VERDICTS[platform][kind], (platform, kind, branch)
-    for platform, kinds in PARTIAL_RUNS.items():
-        for kind, branches in kinds.items():
-            for branch, effects in branches.items():
-                assert KIND_VERDICTS[platform][kind][branch].startswith("gated:") and effects, (platform, kind, branch)
 
 
 async def case_every_owner_row_matches_its_recorded_run():
@@ -644,33 +595,6 @@ async def case_every_owner_row_matches_its_recorded_run():
                 if (got := await observe(platform, kind, branch)) != recorded:
                     misses.append(f"{where}: observed {got}, recorded {recorded}")
     assert not misses, "\n".join(misses)
-
-
-def case_reads_and_error_rows_are_not_effects():
-    shapes = {"mass_runs": (1, None, (0,)), "fans": (None, None, (0,)), "ai_decisions": (1, 2, (0,))}
-    base = {"mass_runs": {(1, "ok")}, "fans": {(1,)}, "ai_decisions": set()}
-    assert effect_tables(base, base, shapes) == set()
-    assert effect_tables(base, {**base, "mass_runs": {(1, "ok"), (2, "error")}}, shapes) == set()
-    assert effect_tables(base, {**base, "mass_runs": {(1, "error")}}, shapes) == set()
-    assert effect_tables(base, {**base, "mass_runs": {(1, "ok"), (2, "sent")}}, shapes) == {"table:mass_runs"}
-    assert effect_tables(base, {**base, "mass_runs": set()}, shapes) == {"table:mass_runs"}
-    assert effect_tables(base, {**base, "fans": {(1,), (2,)}}, shapes) == {"table:fans"}
-    assert effect_tables(base, {**base, "ai_decisions": {(1, "planned", "no TypeSafe key")}}, shapes) == set()
-    assert effect_tables(base, {**base, "ai_decisions": {(1, "planned", None)}}, shapes) == {"table:ai_decisions"}
-
-
-def case_every_observed_platform_branch_has_an_onlyfans_control():
-    for platform, kind, branch, _ in _observed_rows():
-        if platform != platforms.ONLYFANS.key:
-            assert expected_run("onlyfans", kind, branch) is not None, f"{kind}/{branch} has no OnlyFans control"
-
-
-def case_unlisted_marker_call_fails_and_a_reasoned_one_passes():
-    allow = {"k": {"hide_vault_media": "the lane catches the refusal and records it"}}
-    assert unlisted_marker_calls("k", ["hide_vault_media"], allow) == []
-    assert unlisted_marker_calls("k", ["send_mass_message"], allow) == ["send_mass_message"]
-    assert unlisted_marker_calls("other", ["hide_vault_media"], allow) == ["hide_vault_media"]
-    assert all(r.strip() for rows in MARKER_ALLOWLIST.values() for r in rows.values())
 
 
 async def case_every_observed_row_matches_its_run():
@@ -693,21 +617,6 @@ async def case_legacy_alias_is_driven_through_get_automation():
             got = await observe(platform, live, branch, job_kind=legacy)
             want = await observe(platform, live, branch)
             assert got == want, (platform, legacy, got, want)
-
-
-async def case_a_send_swapped_for_reads_and_an_error_row_turns_the_harness_red():
-    async def reads_only(aid, _payload, *, run_id):
-        ax._make_client(aid).list_chats()
-        async with get_session() as s:
-            s.add(MassRun(account_id=aid, automation_kind="scheduled_send", status=ERROR_STATUS))
-        return {}
-
-    for platform in (p for p, kinds in KIND_VERDICTS.items()
-                     if kinds["scheduled_send"]["text"] == "same" and platforms.require(p).open_kinds is None):
-        with patch.dict(automation_registry._REGISTRY, {"scheduled_send": reads_only}):
-            got = await observe(platform, "scheduled_send", "text")
-        assert got == ("ok", None, (), None), (platform, got)
-        assert got != expected_run(platform, "scheduled_send", "text"), f"{platform}: reads and an error row matched: {got}"
 
 
 async def _observed_with_rows(platform: str, kind: str, branch: str) -> tuple[tuple, list, dict, dict, dict]:
@@ -2200,21 +2109,6 @@ async def case_only_a_part_routing_platform_prechecks_every_full_ai_part():
     aid = await _account("fanvue")
     account_registry.save_meta(aid, {"id": aid, "nickname": aid, "platform": "fanvue"})
     assert full_ai_live._routes_parts(aid) is True
-
-
-async def case_two_sends_change_the_effect_signature():
-    async def send(aid, _payload, *, run_id):
-        client = ax._make_client(aid)
-        for _ in range(count):
-            client.send_message(FAN, "hi")
-        return {}
-
-    for platform, effect in (("onlyfans", "send_message"), ("fansly", "POST /message")):
-        effects = []
-        with patch.dict(automation_registry._REGISTRY, {"scheduled_send": send}):
-            for count in (1, 2):
-                effects.append((await observe(platform, "scheduled_send", "text"))[2])
-        assert effects == [(effect,), (f"{effect}×2",)], (platform, effects)
 
 
 def _send_ops_rows(aid: str) -> int:

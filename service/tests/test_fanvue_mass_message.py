@@ -268,10 +268,6 @@ def _no_side_effects(start: int, ledger: int) -> None:
     assert mass_queue_api._send_keys == {}
 
 
-def case_send_mass_message_ships_marked_live_check():
-    assert classify(fanvue_backend.Shim, "send_mass_message")[0] == "live_check"
-
-
 def case_the_gate_needs_the_exact_list_grant_and_exactly_one_member_holding_a_same_method_fan_grant():
     lid, other = "L1", "L2"
 

@@ -94,7 +94,7 @@ describe("NotificationBell (top bar)", () => {
       : <NotificationBell />);
     await userEvent.click(screen.getByRole("button", { name: "Notifications" }));
 
-    expect(screen.getByText("privacy.com.br has no notifications feed.")).toBeInTheDocument();
+    expect(await screen.findByText("privacy.com.br has no notifications feed.")).toBeInTheDocument();
     expect(relayGet).not.toHaveBeenCalled();
   });
 
@@ -874,5 +874,26 @@ describe("NotificationBell (OS notifications: Web Push)", () => {
     await userEvent.click(screen.getByRole("button", { name: "Notifications" }));
     await userEvent.click(await screen.findByRole("button", { name: "Tap Test to enable lock-screen alerts" }));
     expect(screen.getByRole("button", { name: "Test" })).toBeInTheDocument();
+  });
+
+  it("schedules an idle preload of the panel chunk on mount without fetching notifications", () => {
+    const callbacks: IdleRequestCallback[] = [];
+    const ric = vi.fn((cb: IdleRequestCallback) => {
+      callbacks.push(cb);
+      return 77;
+    });
+    const cic = vi.fn();
+    vi.stubGlobal("requestIdleCallback", ric);
+    vi.stubGlobal("cancelIdleCallback", cic);
+    try {
+      const { unmount } = renderBell(<NotificationBell />);
+      expect(ric).toHaveBeenCalledWith(expect.any(Function), { timeout: 3000 });
+      act(() => { callbacks[0]({ didTimeout: false, timeRemaining: () => 50 }); });
+      expect(relayGet).not.toHaveBeenCalled();
+      unmount();
+      expect(cic).toHaveBeenCalledWith(77);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

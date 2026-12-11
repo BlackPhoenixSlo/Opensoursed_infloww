@@ -342,4 +342,24 @@ describe("MoneyRail lease gate", () => {
       accounts.pop();
     }
   });
+
+  it("does not mount or fetch on a narrow phone or tablet viewport where the rail is hidden (including popup)", async () => {
+    const prev = window.matchMedia;
+    window.matchMedia = vi.fn((query: string) => ({
+      matches: query === "(max-width: 1023px)",
+      media: query,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    })) as unknown as typeof window.matchMedia;
+    const prevPath = route.pathname;
+    try {
+      route.pathname = "/messages-pro/1001/fan-9";
+      renderWithProviders(<MoneyRail />);
+      await flush();
+      expect(relayGet).not.toHaveBeenCalled();
+    } finally {
+      route.pathname = prevPath;
+      window.matchMedia = prev;
+    }
+  });
 });

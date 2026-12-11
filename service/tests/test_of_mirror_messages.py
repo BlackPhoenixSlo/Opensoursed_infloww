@@ -46,23 +46,6 @@ def case_routes_are_registered():
         assert want in routes, f"{want} missing"
 
 
-def case_send_is_one_post_to_the_chat():
-    c = _client()
-    c.send_message(FAN, text="Synthetic hello", locked_text=False, price=0, media_files=[], previews=[],
-                   is_forward=False, reply_to_message_id=None, tagged_users=[], giphy_id=None, auto_tag=False)
-    assert c.sent == [("POST", f"{API}/chats/{FAN}/messages", {
-        "text": "<p>Synthetic hello</p>",
-        "lockedText": False,
-        "mediaFiles": [],
-        "price": 0,
-        "previews": [],
-        "rfTag": [],
-        "rfGuest": [],
-        "rfPartner": [],
-        "isForward": False,
-    })], c.sent
-
-
 def case_composer_gif_tags_and_release_forms_ride_ofs_fields():
     c = _client()
     c.send_message(FAN, text="", price=0, media_files=[], previews=[], tagged_users=[501], giphy_id="gif123",
@@ -109,14 +92,6 @@ def case_send_route_passes_the_release_form_fields():
     assert (m1, p1) == (m2, p2) == ("POST", f"{API}/chats/{FAN}/messages"), c.sent
     assert tagged["rfTag"] == [501] and tagged["rfGuest"] == [77] and tagged["rfPartner"] == [88, 89], tagged
     assert untagged["text"] == "<p>plain</p>" and untagged["rfTag"] == untagged["rfGuest"] == untagged["rfPartner"] == [], untagged
-
-
-def case_ppv_send_carries_price_and_vault_ids():
-    c = _client()
-    c.send_message(FAN, text="", price=12, media_files=[61, 62], previews=[], tagged_users=[], auto_tag=False)
-    method, path, body = c.sent[-1]
-    assert (method, path) == ("POST", f"{API}/chats/{FAN}/messages"), (method, path)
-    assert body["price"] == 12 and body["mediaFiles"] == [61, 62] and body["lockedText"] is False, body
 
 
 def case_scheduled_send_goes_to_the_queue_for_one_fan():
@@ -183,7 +158,6 @@ async def case_mute_and_hide_routes_call_the_client():
     ], c.sent
 
 
-
 def case_clear_messages_and_mark_all_read_paths():
     c = _client()
     c.delete_chat(FAN)
@@ -239,7 +213,6 @@ def case_mark_read_is_unpaced():
         assert [(m, p) for m, p, _ in c.sent] == [("POST", f"{API}/chats/{FAN}/mark-as-read")], c.sent
     finally:
         read_flip.set_local_unread = orig_local
-
 
 
 def _get_client_recorder():

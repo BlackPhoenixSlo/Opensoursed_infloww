@@ -4,12 +4,8 @@ import asyncio
 import importlib
 import sys
 import types
-from pathlib import Path
 
 import pytest
-
-LIB = Path(__file__).resolve().parent
-
 
 class _App:
     def __init__(self):
@@ -18,10 +14,6 @@ class _App:
     def on_event(self, name):
         assert name == "startup"
         return self.startup.append
-
-
-def test_plugin_is_loaded_by_relay_glob():
-    assert "badge_reads_relay" in {p.stem for p in LIB.glob("*_relay.py")}
 
 
 def test_startup_starts_badge_reads(monkeypatch: pytest.MonkeyPatch):

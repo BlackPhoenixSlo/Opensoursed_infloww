@@ -1,14 +1,15 @@
 "use client";
 
 
-import { Globe, Puzzle, User } from "lucide-react";
+import { Globe, Puzzle } from "lucide-react";
 import Link from "next/link";
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import {
-  AddCreatorButton, DESKTOP_ONLY_LINE, SECTIONS, relinkSection, type SectionKey,
+  AddCreatorButton, DESKTOP_ONLY_LINE, LINKERS, ROW_LINK_TITLE, SECTIONS, profileLine, relinkSection, type SectionKey,
 } from "./addCreatorMeta";
-export { AddCreatorButton, DESKTOP_ONLY_LINE, relinkSection, type SectionKey };
+import { AccountChip } from "./AccountChip";
+export { AddCreatorButton, AccountChip, DESKTOP_ONLY_LINE, LINKERS, ROW_LINK_TITLE, profileLine, relinkSection, type SectionKey };
 
 import LinkedCreatorProxy from "./LinkedCreatorProxy";
 import PasteCurlCard from "@/components/setup/PasteCurlCard";
@@ -33,25 +34,12 @@ import { pickAvatarUrl, useAccountAvatar } from "@/hooks/useAccountAvatar";
 import { useCreatorProfiles, type CreatorDetails, type DraftCreator } from "@/lib/creatorProfiles";
 import { LOGINS_PAGE } from "@/lib/loginPaste";
 import { proxyImage } from "@/lib/mediaUrl";
-import { textAvatar } from "@/lib/ofMirrorAvatar";
 import { cn } from "@/lib/utils";
 
 const MOBILE_PASTE_LINE = "The extension needs desktop Chrome. On a phone, use Browser login.";
 const mobileSessionLine = (label: string) => `The ${label} paste session is desktop-only. On a phone, use Browser login.`;
 
 type Relink = PlatformRow["relink"];
-
-const PASTE_LINKER = { pinsAccount: true, modalSubmit: true, recovery: false };
-
-export const LINKERS: Record<Relink, { pinsAccount: boolean; modalSubmit: boolean; recovery: boolean }> = {
-  browserbase: { pinsAccount: false, modalSubmit: false, recovery: true },
-  fansly: PASTE_LINKER,
-  fanvue: { pinsAccount: true, modalSubmit: false, recovery: false },
-  privacy: PASTE_LINKER,
-};
-
-export const profileLine = (row: PlatformRow | undefined, username: string | null | undefined): string | undefined =>
-  row?.profileHost && username ? `${row.profileHost}/${username}` : undefined;
 
 function Section({ k, hidden, children }: { k: SectionKey; hidden?: boolean; children: ReactNode }) {
   const s = SECTIONS[k];
@@ -61,8 +49,6 @@ function Section({ k, hidden, children }: { k: SectionKey; hidden?: boolean; chi
     </section>
   );
 }
-
-export const ROW_LINK_TITLE = T.linkCreatorAccount;
 
 const METHODS: { method: Exclude<Method, "consent">; title: string; sub: string; icon: typeof Globe; tag?: string }[] = [
   {
@@ -380,37 +366,6 @@ function LinkedAccount({ accountId, platform }: { accountId: string; platform: P
         <p className={cn("text-sm", HB_DIM)}>{proxyText(currentProxy(proxiesQ.data, accountId), proxiesQ.data)}</p>
       )}
       {row.bindsProxy && proxiesQ.isError && <p className="text-sm text-err">Couldn&apos;t read this account&apos;s proxy.</p>}
-    </div>
-  );
-}
-
-export function AccountChip({ accountId, name, username, avatar, sub }: {
-  accountId: string; name?: string | null; username?: string | null; avatar?: string | null;
-  sub?: string;
-}) {
-  const [broken, setBroken] = useState(false);
-  const letters = textAvatar((name || username || "").trim());
-  const handle = sub ?? (username ? `@${username}` : null);
-  const named = !!(name || username);
-  return (
-    <div className="flex items-center gap-3">
-      {avatar && !broken
-        ? <img src={avatar} alt="" onError={() => setBroken(true)} className="h-10 w-10 shrink-0 rounded-full object-cover" />
-        : (
-          <span aria-hidden className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-white/[.09] text-sm font-medium">
-            {letters || <User className="h-5 w-5 text-muted" />}
-          </span>
-        )}
-      <span className="min-w-0">
-        <span className="block truncate text-sm font-medium">{name || username || accountId}</span>
-        {(handle || named) && (
-          <span className={cn("block truncate text-xs", HB_DIM)}>
-            {handle && <span>{handle}</span>}
-            {handle && named && " · "}
-            {named && <span>ID {accountId}</span>}
-          </span>
-        )}
-      </span>
     </div>
   );
 }

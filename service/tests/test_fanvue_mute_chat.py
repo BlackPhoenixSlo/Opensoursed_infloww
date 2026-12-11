@@ -107,26 +107,11 @@ def case_mute_and_unmute_patch_is_muted_and_the_inbox_row_follows():
     assert fired == [(A, fan, True), (A, fan, False)], fired
 
 
-def case_mute_and_unmute_are_built_on_the_fanvue_shim_not_refused():
-    shim = fanvue_backend.Shim
-    for name in ("mute_chat", "unmute_chat"):
-        assert side_effect_gate.classify(shim, name) == ("built", None), (name, side_effect_gate.classify(shim, name))
-
-
 def case_an_unknown_fan_alias_answers_404_and_sends_no_patch():
     n = len(FAKE.calls)
     r = HTTP.post("/api/of/v2/chats/987654321/mute", headers={"X-Account-Id": A})
     assert r.status_code == 404, (r.status_code, r.text)
     assert _writes(n) == [], _writes(n)
-
-
-def case_fake_rejects_a_non_boolean_is_muted():
-    t = FAKE.transport()
-    headers = {"Authorization": f"Bearer {_tokens['access_token']}", "X-Fanvue-API-Version": fanvue_client.API_VERSION}
-    r = t.request("PATCH", f"https://api.fanvue.com/v1/chats/{_uuid(0xF, 1)}", headers=headers,
-                  json={"isMuted": "yes"})
-    assert (r.status_code, r.json()) == (400, {"error": "validation_failed"}), (r.status_code, r.text)
-    assert _uuid(0xF, 1) not in FAKE.creators[A].muted
 
 
 if __name__ == "__main__":

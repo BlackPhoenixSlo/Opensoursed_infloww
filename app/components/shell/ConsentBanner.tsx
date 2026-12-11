@@ -4,7 +4,7 @@
 import Link from "next/link";
 import { TriangleAlert } from "lucide-react";
 
-import { consentFixHref, pinnedName, useAgencyPinned } from "@/components/AgencyNotifications";
+import { consentFixHref, pinnedName, useAgencyPinned } from "@/components/agencyNotificationsQuery";
 import { OPEN_AGENCY_EVENT } from "@/components/notificationBellReducer";
 
 const VIEW_CLS = "h-[26px] px-2.5 shrink-0 inline-flex items-center rounded-md bg-nav-surface hover:bg-nav-hover "

@@ -631,7 +631,7 @@ describe("/creators — Add creator: Browser login first, Extension second", () 
     fireEvent.click(within(rowOf("Nova")).getByRole("button", { name: "More actions for Nova" }));
     expect(within(screen.getByRole("menu")).getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["Edit", "Delete"]);
     fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: "Delete" }));
-    const del = screen.getByRole("dialog", { name: "Delete Nova" });
+    const del = await screen.findByRole("dialog", { name: "Delete Nova" });
     fireEvent.click(within(del).getByRole("button", { name: "Delete creator" }));
     fireEvent.click(within(del).getByRole("button", { name: "Submit" }));
     await waitFor(() => expect(screen.getByText("No data")).toBeInTheDocument());
@@ -756,8 +756,12 @@ describe("/creators — extras between the table and the footer", () => {
     expect(details).not.toHaveAttribute("open");
     expect(follows(table(), details)).toBe(true);
     expect(follows(details, screen.getByText("Total: 1 creators"))).toBe(true);
+    expect(screen.queryByRole("heading", { name: "Other agencies' AI keys" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Server keys" })).toBeNull();
+    details.open = true;
+    fireEvent(details, new Event("toggle"));
     for (const card of ["Other agencies' AI keys", "Server keys"]) {
-      expect(details).toContainElement(screen.getAllByRole("heading", { name: card })[0]);
+      expect((await within(details).findAllByRole("heading", { name: card })).length).toBeGreaterThan(0);
     }
     unmount();
 
@@ -915,7 +919,7 @@ describe("/creators — the row's ⋮ menu", () => {
     await waitFor(() => expect(connCell("Bravo")).toHaveTextContent("Connected"));
     await waitFor(() => expect(extrasOf("Bravo")).toContain("px-1"));
     fireEvent.click(within(rowOf("Bravo")).getByRole("button", { name: "Edit" }));
-    const d = screen.getByRole("dialog", { name: "Edit account details" });
+    const d = await screen.findByRole("dialog", { name: "Edit account details" });
     expect(within(d).getByText("Linked account")).toBeInTheDocument();
     expect(within(d).getByRole("button", { name: "Unlink" })).toHaveAttribute("title", "not wired");
     expect(within(d).getByText("px-1 http 10.0.0.1:8000")).toBeInTheDocument();
@@ -952,7 +956,7 @@ describe("/creators — the row's ⋮ menu", () => {
     renderWithProviders(<Page />);
     await waitFor(() => expect(connCell("Bravo")).toHaveTextContent("Connected"));
     fireEvent.click(within(rowOf("Bravo")).getByRole("button", { name: "Edit" }));
-    const d = screen.getByRole("dialog", { name: "Edit account details" });
+    const d = await screen.findByRole("dialog", { name: "Edit account details" });
     expect(within(d).getByRole("button", { name: "Change" })).toBeDisabled();
     answer({ proxies: [], pool: { size: 1, account_ids: ["acct-b"] }, accounts: [] });
     await waitFor(() => expect(within(d).getByRole("button", { name: "Change" })).toBeEnabled());

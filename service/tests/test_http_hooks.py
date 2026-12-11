@@ -213,6 +213,7 @@ def case_the_relay_registers_every_hook_in_one_layer_in_the_documented_order():
         "_persist_unhandled_errors",
         "_no_store_by_default",
         "_api_access_log",
+        "_apply_json_etag",
         "_stray_fanvue_callback",
         "_share_token_gate",
         "_account_context",

@@ -82,7 +82,9 @@ from db import account_purge  # noqa: E402
 from db import init_db as db_init  # noqa: E402
 from db.repo import ensure_user_account_link, sync_from_disk as _sync_db_from_disk  # noqa: E402
 import events as _sse_events  # noqa: E402
+import etag_wire as _etag_wire  # noqa: E402
 import sse_gzip as _sse_gzip  # noqa: E402
+import of_chat_vault_slim  # noqa: E402
 import of_wire_slim  # noqa: E402
 from events import (  # noqa: E402
     handle_event as _sse_handle_event,
@@ -923,6 +925,11 @@ async def _stray_fanvue_callback(request: Request, call_next):
     if path != _FANVUE_CALLBACK and _is_callback(path):
         return Response(status_code=404)
     return await call_next(request)
+
+
+@_http_hooks.add
+async def _apply_json_etag(request: Request, call_next):
+    return await _etag_wire.apply_json_etag(request, await call_next(request))
 
 
 @_http_hooks.add
@@ -3131,7 +3138,7 @@ async def list_chats(
 async def _chat_rows_out(aid: str, resp: dict[str, Any]) -> dict[str, Any]:
     scanned = len(resp.get("list") or resp.get("chats") or [])
     resp = split_inbox.filter_rows({**resp, "scanned": scanned}, await split_inbox.chatter_inbox_filter(aid))
-    return await _annotate_chat_rows(aid, await read_flip.mirror_unread(aid, resp))
+    return of_chat_vault_slim.slim_chats_page(await _annotate_chat_rows(aid, await read_flip.mirror_unread(aid, resp)))
 
 
 async def held_chats(limit: int, offset: int, order: str) -> dict[str, Any] | None:
@@ -3332,7 +3339,7 @@ async def get_messages(
                     persist_rest_media_dims(str(aid), int(chat_id), of_rows),
                     name=f"media-dims-{aid}-{chat_id}",
                 )
-        return payload
+        return of_chat_vault_slim.slim_messages_page(payload)
 
 
 @app.get("/api/of/v2/chats/{chat_id}/pinned")
@@ -3365,9 +3372,9 @@ async def get_pinned(chat_id: int) -> dict[str, Any]:
 
     ttl = _pins_cache_ttl_s()
     if ttl <= 0:
-        return await _fetch()
-    return await relay_cache.get_or_fetch(
-        "chat_pinned", _current_aid(), (chat_id,), ttl_seconds=ttl, fetcher=_fetch)
+        return of_chat_vault_slim.slim_messages_page(await _fetch())
+    return of_chat_vault_slim.slim_messages_page(await relay_cache.get_or_fetch(
+        "chat_pinned", _current_aid(), (chat_id,), ttl_seconds=ttl, fetcher=_fetch))
 
 
 def _pins_cache_ttl_s() -> float:
@@ -4383,9 +4390,11 @@ async def of_vault_media(
         )
 
     if not platforms.for_account(aid).caches_vault_reads:
-        return await _fetch()
-    return await _vault_read(aid, key, refresh=refresh, revalidate=revalidate, fetch=_fetch,
-                             first_page=offset == 0)
+        return of_chat_vault_slim.slim_vault_media(await _fetch())
+    return of_chat_vault_slim.slim_vault_media(await _vault_read(
+        aid, key, refresh=refresh, revalidate=revalidate, fetch=_fetch,
+        first_page=offset == 0,
+    ))
 
 
 @app.get("/api/of/v2/vault/media/{media_id}")
@@ -4408,7 +4417,7 @@ async def of_vault_media_by_id(media_id: int) -> dict[str, Any]:
     cache = platforms.for_account(aid).caches_vault_reads
     cached = await vault_cache.get(aid, key) if cache else None
     if cached is not None:
-        return cached
+        return of_chat_vault_slim.slim_vault_media(cached)
 
     async def _fetch() -> dict[str, Any]:
         # The slot is INSIDE the coalescer: waiters on an in-flight fetch hold none.
@@ -4422,9 +4431,9 @@ async def of_vault_media_by_id(media_id: int) -> dict[str, Any]:
         return fetched
 
     # Keyed on the account too: a bare media id would share a response across accounts.
-    return await relay_coalesce.coalesce(
+    return of_chat_vault_slim.slim_vault_media(await relay_coalesce.coalesce(
         ("vault_media_by_id", aid, media_id), _fetch,
-    )
+    ))
 
 
 
@@ -4493,12 +4502,12 @@ async def of_vault_lists(view: str = Query("main"), limit: int = Query(10, ge=1,
     result = await _vault_read(aid, key, refresh=refresh, revalidate=revalidate, fetch=_fetch)
     if allowed_folders is not None and isinstance(result, dict):
         # Filter on read only, never written back: OF's `all` key counts folders the chatter may not see.
-        return {
+        return of_chat_vault_slim.slim_vault_lists({
             "list": [f for f in (result.get("list") or [])
                      if isinstance(f, dict) and f.get("id") in allowed_folders],
             "hasMore": result.get("hasMore"),
-        }
-    return result
+        })
+    return of_chat_vault_slim.slim_vault_lists(result)
 
 @app.get("/api/of/v2/payouts/balances")
 @_account_ttl("payouts", 60)
@@ -4666,9 +4675,9 @@ async def of_get_chat(chat_id: int):
         ))
 
     with _of_read_timing("chat", aid, chat_id):
-        return await relay_cache.get_or_fetch(
+        return of_chat_vault_slim.slim_chat_row(await relay_cache.get_or_fetch(
             "get_chat", aid, (chat_id,), ttl_seconds=_GET_CHAT_TTL, fetcher=_fetch,
-        )
+        ))
 
 
 def _bust_chat_detail(aid: str | None, chat_id: int | None = None) -> None:
@@ -5147,7 +5156,7 @@ def of_chat_media(
     section. `opened=1` is a different filter — items the fan has
     viewed, including free messages — kept for the "any viewed" case."""
     who = _chat_media_from_user(from_user)
-    return _proxy(lambda: _platform_call("chat_media", "chat media")(
+    return of_chat_vault_slim.slim_messages_page(_proxy(lambda: _platform_call("chat_media", "chat media")(
         chat_id,
         limit=limit,
         offset=offset,
@@ -5156,7 +5165,7 @@ def of_chat_media(
         opened=opened,
         purchased=purchased,
         from_user=who,
-    ))
+    )))
 
 @app.get("/api/of/v2/chats/{chat_id}/media/{kind}")
 def of_chat_media_kind(
@@ -5173,7 +5182,7 @@ def of_chat_media_kind(
     tabs, which put the type in the PATH (/chats/{id}/media/photos), not the
     query. Same params and `{list, hasMore, nextLastId}` page as /media."""
     who = _chat_media_from_user(from_user)
-    return _proxy(lambda: _platform_call("chat_media", "chat media")(
+    return of_chat_vault_slim.slim_messages_page(_proxy(lambda: _platform_call("chat_media", "chat media")(
         chat_id,
         limit=limit,
         last_id=last_id,
@@ -5182,7 +5191,7 @@ def of_chat_media_kind(
         purchased=purchased,
         from_user=who,
         kind=kind,
-    ))
+    )))
 
 @app.get("/api/of/v2/chats/{chat_id}/messages/search")
 def of_search_chat(chat_id: int, query: str = Query(..., min_length=1, description="Substring to match against message text."),

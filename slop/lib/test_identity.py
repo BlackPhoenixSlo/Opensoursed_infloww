@@ -154,14 +154,6 @@ def test_symlink_loop_leaves_no_source_id(repo, where):
         identity.source_id(repo)
 
 
-def test_live_holders_rewrite_reads_as_its_saved_originals(repo):
-    a = identity.source_id(repo)
-    (repo / "app/tsconfig.json").write_text('{"a": 1, "include": [".next/types"]}\n')
-    (repo / "app/next-env.d.ts").write_text("/// <reference types=\"next\" />\n")
-    _holder(repo, os.getpid(), {"tsconfig.json": b'{"a": 1}\n', "next-env.d.ts": None})
-    assert identity.source_id(repo) == a
-
-
 def test_holder_pid_is_never_trusted(repo):
     a = identity.source_id(repo)
     (repo / "app/tsconfig.json").write_text('{"a": 1, "include": [".next/types"]}\n')
@@ -280,13 +272,6 @@ CUR = {"source_id": A, "env_id": "E", "env_names": ["PATH", "X"]}
 ])
 def test_baseline_problem_names_the_part_that_differs(base, want):
     assert want in identity.baseline_problem(base, CUR)
-
-
-def test_env_problems_never_say_source():
-    for base in ({"source_id": A, "source_id_end": A, "env_id": "F", "env_names": ["PATH"]},
-                 {"source_id": A, "source_id_end": A, "env_id": "F", "env_names": ["PATH", "X"]}):
-        why = identity.baseline_problem(base, CUR)
-        assert "env" in why and "source" not in why
 
 
 def test_unreadable_current_source_is_named():

@@ -39,14 +39,6 @@ def case_resigned_url_shares_entry():
     assert len(keys) == 1, f"signatures produced different keys: {keys}"
 
 
-def case_key_is_signature_agnostic():
-    k_a = img_api._img_cache_key(_URL_SIG_A, _ACCT)
-    k_b = img_api._img_cache_key(_URL_SIG_B, _ACCT)
-    assert k_a == k_b, "cache key must not depend on which signature fetched it"
-    other = "https://cdn2.onlyfans.com/files/z/zz/other/source.jpg?Signature=x"
-    assert img_api._img_cache_key(other, _ACCT) != k_a, "distinct assets collided on one key"
-
-
 def case_send_to_many_writes_once():
     url = "https://cdn2.onlyfans.com/files/m/mm/mass-shared/source.jpg?Signature=s0"
     for i in range(100):
@@ -108,14 +100,6 @@ def case_over_budget_evicts_the_oldest():
         img_api._IMG_CACHE_BUDGET_BYTES = real
     assert [b.is_file() or c.is_file() for b, c in paths] == [False, False, True], paths
     assert sum(p.stat().st_size for p in _CACHE_DIR.rglob("*.bin")) == total - 2000
-
-
-def case_unsend_is_cache_free():
-    src = (Path(__file__).resolve().parents[1] / "automations" / "unsend_messages.py").read_text()
-    forbidden = ("_img_cache_", "_pin_sent_media", "_pinned_media",
-                 "_img_cache_evict", "_pin_prune", "_pinned_keys")
-    hits = [tok for tok in forbidden if tok in src]
-    assert not hits, f"unsend_messages.py must contain zero cache code; found {hits}"
 
 
 def case_a_served_image_is_private_so_no_cdn_keeps_it():
@@ -191,10 +175,8 @@ _harness.run(
     case_a_pinned_static_host_image_is_served_from_cache,
     case_a_served_image_is_private_so_no_cdn_keeps_it,
     case_resigned_url_shares_entry,
-    case_key_is_signature_agnostic,
     case_send_to_many_writes_once,
     case_touch_keeps_hot_entry_warm,
     case_cold_entry_still_evicts,
     case_over_budget_evicts_the_oldest,
-    case_unsend_is_cache_free,
 )

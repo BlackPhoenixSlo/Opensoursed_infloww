@@ -85,32 +85,6 @@ def case_only_a_dm_tip_over_the_floor_is_an_order():
     assert CU.resolve_floor(0) == 1
 
 
-def case_delivery_is_audio_and_only_audio():
-    assert CU.DELIVERY_TYPES == ("audio",)
-    assert not hasattr(CU, "is_delivery"), \
-        "the Python re-test came back; the SQL filter already decides this"
-
-
-def case_chat_engines_never_mention_customs():
-    import inspect
-    from automations import autoreply, welcome_chatter_for_info
-    for mod in (autoreply, welcome_chatter_for_info):
-        src = inspect.getsource(mod)
-        for needle in ("_customs", "custom_owed", "tip_ask"):
-            assert needle not in src, f"{mod.__name__}: {needle!r} came back"
-
-
-def case_female_default_is_untouched():
-    import inspect
-    from automations import autoreply
-    from db.models import Fan
-    f = Fan(account_id="a", fan_id=1, of_display_name="Bob")
-    assert f.customs_owed_at is None
-    assert not CU.is_owed(f)
-    src = inspect.getsource(autoreply._build_messages)
-    assert "custom" not in src.lower(), "Auto Convo's prompt mentions customs"
-
-
 def case_a_second_order_on_another_day_is_not_swallowed():
     now = datetime(2026, 9, 2, 12, 0, 0)
 

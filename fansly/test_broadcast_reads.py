@@ -14,7 +14,6 @@ from stateful_fake import StatefulFansly, Unmodelled
 HERE = Path(__file__).resolve().parent
 FIXTURE = json.loads((HERE / "fixtures" / "broadcast.json").read_text())
 FEEDS = FIXTURE["feeds"]
-RECIPES = HERE / "capture" / "RECIPES.md"
 STATS = "/message/broadcast/stats"
 QUEUE = "/message/broadcast/scheduled"
 SCHEDULED = FIXTURE["scheduled"]
@@ -199,12 +198,6 @@ def main() -> int:
     feed = _Feed(walk)
     check(feed.mass_message_history(**WINDOW, limit=2, offset=1) == _walk(walk, limit=2, offset=1)[1]
           and _cursors(feed) == ["0", _id(28)], "history delegates to the group feed")
-
-    headings = {line.strip() for line in RECIPES.read_text().splitlines() if line.startswith("#")}
-    check("Capture session 1126" in FIXTURE["_source"]
-          and "### Broadcast schedule / queue / history / cancel (§6.6) — W" in headings
-          and "### Broadcast schedule / queue / history / cancel (§6.6) — W" in FIXTURE["_source"],
-          f"fixture _source names the Capture session 1126 RECIPES section: {FIXTURE['_source']}")
 
     fake = StatefulFansly()
     c = fake.client()

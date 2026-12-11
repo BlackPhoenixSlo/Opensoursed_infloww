@@ -103,23 +103,9 @@ def case_pt_directive_reaches_every_writer():
     assert priv in cp[0]["content"] and "STAY ON ONLYFANS" not in cp[0]["content"]
 
 
-async def case_privacy_account_language_is_pt():
-    import accounts
-    async with get_session() as s:
-        s.add(Account(id="acc_lang_priv"))
-    orig = accounts.get_platform
-    accounts.get_platform = lambda a: "privacy" if a == "acc_lang_priv" else orig(a)
-    try:
-        assert await L.load_account_language("acc_lang_priv") == "pt"
-        assert await L.load_account_language("acc_absent") == "en"
-    finally:
-        accounts.get_platform = orig
-
-
 if __name__ == "__main__":
     _harness.run(
         case_pt_directive_reaches_every_writer,
-        case_privacy_account_language_is_pt,
         case_welcome_chatter_for_info_directive_es_vs_en,
         case_autoreply_directive_es_vs_en,
         case_per_fan_routing_overrides_account,

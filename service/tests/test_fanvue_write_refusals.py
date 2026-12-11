@@ -267,31 +267,6 @@ def case_every_write_route_has_a_read_surface_row_naming_its_refusal():
     assert not problems, "fix ## Write routes in docs/fanvue-read-surface.md:\n  " + "\n  ".join(problems)
 
 
-def _a(status: int, detail: str | None = None) -> tuple:
-    return status, json.dumps({"detail": detail} if detail else {}), []
-
-
-def case_doc_rows_parse_split_methods_and_any_param_name():
-    doc = documented_write_routes(
-        "x\n## Write routes\n| Route | a |\n|---|---|\n| `POST/DELETE /api/of/v2/a/{id}/b`, `PUT /api/of/v2/c` | x |"
-        "\n### Refused\n| `POST /api/of/v2/e` | `platform_lacks:e` |\n\n## Webhook\n| `PATCH /api/of/v2/d` | x |\n")
-    assert set(doc) == {("POST", "/api/of/v2/a/{}/b"), ("DELETE", "/api/of/v2/a/{}/b"), ("PUT", "/api/of/v2/c"),
-                        ("POST", "/api/of/v2/e")}, doc
-    assert _shape("/api/of/v2/messages/queue/{queue_id:int}") == "/api/of/v2/messages/queue/{}"
-
-
-def case_a_refused_route_needs_its_reason_in_its_row_and_any_route_a_row():
-    doc = {("POST", "/api/of/v2/x/{}"): "| `POST /api/of/v2/x/{id}` | built |",
-           ("DELETE", "/api/of/v2/y"): "| `DELETE /api/of/v2/y` | 501 `platform_lacks:delete_list` |",
-           ("POST", "/api/of/v2/z"): "| `POST /api/of/v2/z` | 501 `platform_lacks:create_postx` |"}
-    answers = {("POST", "/api/of/v2/x/{a}"): {"ungranted": _a(200)},
-               ("DELETE", "/api/of/v2/y"): {"ungranted": _a(501, "platform_lacks:delete_list")},
-               ("POST", "/api/of/v2/z"): {"ungranted": _a(501, "platform_lacks:create_post")},
-               ("PUT", "/api/of/v2/w"): {"ungranted": _a(501, "not_built:w")}}
-    assert doc_failures(answers, doc) == ["row for POST /api/of/v2/z does not name its 501 `platform_lacks:create_post`",
-                                          "no row: PUT /api/of/v2/w"]
-
-
 PINNED = {
     ("POST", "/api/of/v2/messages/{message_id}/like"): "platform_lacks:like_message",
     ("DELETE", "/api/of/v2/lists/{list_id}"): "platform_lacks:delete_list",

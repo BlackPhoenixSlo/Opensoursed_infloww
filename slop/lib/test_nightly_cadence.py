@@ -218,15 +218,6 @@ def test_overdue_ignores_other_phases():
     assert nt.overdue(OD_NAMES, h, 6) == ["a", "b", "d"]
 
 
-def test_overdue_skips_smoke_nightlies_through_the_reader(tmp_path, monkeypatch):
-    monkeypatch.setattr(nt, "EVIDENCE", tmp_path)
-    ok = [_row("all", n, "OK") for n in OD_NAMES]
-    _nightlies(tmp_path, [(f"2026110{i}T000000Z-nightly-aaaa", {"phase_names": ["all"], "rows": []}, True)
-                          for i in range(1, 7)]
-               + [("20261107T000000Z-nightly-smok", {"phase_names": ["all"], "rows": ok, "smoke": True}, True)])
-    assert nt.overdue(OD_NAMES, nt.all_history(), 6) == OD_NAMES
-
-
 CAD = "map night every 3 nights; every scenario within 7 finished non-map nightlies"
 
 

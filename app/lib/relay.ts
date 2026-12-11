@@ -3,6 +3,7 @@ import { cellMode } from "@/lib/cellFlag";
 import { resolveShareToken } from "@/lib/shareToken";
 import { admissible, initialSchedule, scheduleReducer, type Action as ScheduleAction } from "@/lib/relaySchedule";
 import { takeInline } from "@/lib/inlineBoot";
+import { clearScopedEtagCache, scopedEtagGet, scopedEtagKey, scopedEtagSet } from "@/lib/etagCache";
 import {
   abortable, prefetchScreen, screenJoin, screenRead, screenSettled, type Read,
 } from "@/lib/screenBundle";
@@ -121,7 +122,7 @@ function buildHeaders(cells: boolean, init?: RequestInit, ctx?: RelayContext): H
   return headers;
 }
 
-async function parseResponse<T>(r: Response): Promise<T> {
+async function parseResponse<T>(r: Response, onOkText?: (text: string) => void): Promise<T> {
   const text = await r.text();
   let body: unknown = text;
   if (text) {
@@ -159,6 +160,7 @@ async function parseResponse<T>(r: Response): Promise<T> {
     }
     throw new RelayError(r.status, body, detail);
   }
+  onOkText?.(text);
   return body as T;
 }
 
@@ -258,6 +260,7 @@ const fenced = new Map<string, RelayError>();
 export function resetCellGens(): void {
   cellGens.clear();
   fenced.clear();
+  clearScopedEtagCache();
 }
 
 function routed(url: string, headers: Headers, method: string, cells: boolean): string | null {
@@ -286,10 +289,17 @@ function learnCellGen(account: string | null, r: Response, cells: boolean, phase
   else if (phase === "stale") cellGens.delete(account);
 }
 
-async function cellAware<T>(url: string, account: string | null, r: Response, cells: boolean, readFence?: RelayError): Promise<T> {
+async function cellAware<T>(
+  url: string,
+  account: string | null,
+  r: Response,
+  cells: boolean,
+  readFence?: RelayError,
+  onOkText?: (text: string) => void,
+): Promise<T> {
   if (!cells) learnCellGen(account, r, cells);
   try {
-    const value = await parseResponse<T>(r);
+    const value = await parseResponse<T>(r, onOkText);
     if (cells) learnCellGen(account, r, cells);
     if (account && readFence && fenced.get(account) === readFence) fenced.delete(account);
     return value;
@@ -395,10 +405,29 @@ export async function request<T = unknown>(
   const bgRead = background && !ctx?.unqueued && url.startsWith("/api/of/") && method === "GET";
   if (bgRead) await screenSettled(init?.signal);
   const release = bgRead ? await admitBackground(ctx?.accountId ?? null, init?.signal, read != null) : null;
+  const etagKey = method === "GET" && !headers.has("If-None-Match") ? scopedEtagKey(headers, url) : null;
+  const cachedEtag = etagKey ? scopedEtagGet(etagKey) : undefined;
+  if (cachedEtag) headers.set("If-None-Match", cachedEtag.etag);
+  if (method !== "GET" && (url.startsWith("/auth/") || url.startsWith("/chatter/"))) {
+    clearScopedEtagCache();
+  }
   try {
     const priority = FETCH_PRIORITY ? { priority: background ? "low" : "high" } as RequestInit : undefined;
     const send = cells ? fetchRenewing : fetch;
-    const value = await cellAware<T>(url, account, await send(url, { cache, ...priority, ...init, headers, credentials: "same-origin" }), cells, readFence);
+    const fetchCache = cachedEtag ? "no-store" : cache;
+    const res = await send(url, { cache: fetchCache, ...priority, ...init, headers, credentials: "same-origin" });
+    if (res.status === 401) clearScopedEtagCache();
+    if (res.status === 304 && cachedEtag) {
+      learnCellGen(account, res, cells);
+      if (account && readFence && fenced.get(account) === readFence) fenced.delete(account);
+      relayAnswered();
+      return JSON.parse(cachedEtag.text) as T;
+    }
+    const respEtag = etagKey && res.status === 200 ? res.headers.get("etag") : null;
+    const saveText = respEtag && /json/i.test(res.headers.get("content-type") ?? "")
+      ? (text: string) => scopedEtagSet(etagKey!, respEtag, text)
+      : undefined;
+    const value = await cellAware<T>(url, account, res, cells, readFence, saveText);
     relayAnswered();
     return value;
   } catch (e) {

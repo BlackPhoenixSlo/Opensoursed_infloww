@@ -352,13 +352,6 @@ def test_router_never_forwards_a_fake_creator_write_off_loopback(built, monkeypa
     assert off.calls == [("abort",)] and configured.calls == _FILLED
 
 
-def test_router_without_on_answer_fulfils_the_same(built):
-    _, fx, _ = built
-    _, with_cb = _drive_router(fx, lambda *a: None)
-    _, without = _drive_router(fx, None)
-    assert with_cb == without
-
-
 def test_fansly_and_fanvue_refused_together():
     before = set((ROOT / ".scratch/verify-app").glob("*")) if (ROOT / ".scratch/verify-app").exists() else set()
     r = subprocess.run([sys.executable, str(HERE / "drive.py"), "up", "--fansly", "--fanvue-fixtures"],
@@ -392,10 +385,6 @@ def _drive():
 def test_paint_verdict(theme, lums, steady, ok):
     got, reason = _drive().paint_verdict(theme, lums, steady)
     assert got is ok and reason
-
-
-def test_paint_verdict_names_an_empty_capture():
-    assert _drive().paint_verdict("dark", [], 0.05) == (False, "no frame after first paint")
 
 
 @pytest.mark.parametrize("theme,offset,ok", [

@@ -222,6 +222,7 @@ describe("the roster-counts cache holds the Relay's answer, nothing of the tab's
 
   it("no client cooldown: a refreshOne right after one landed busts again (the Relay's Hover cooldown is the budget)", async () => {
     const qc = qcOf();
+    qc.setQueryData(KEY, { value: { counts: { a: { unread: 0, owe_reply: 0 }, b: { unread: 5, owe_reply: 0 } } }, missing: [] });
     const r = actions(qc);
     for (const unread of [1, 2]) {
       let p!: Promise<void>;
@@ -231,6 +232,24 @@ describe("the roster-counts cache holds the Relay's answer, nothing of the tab's
     }
     expect(calls(BUST("a"))).toBe(2);
     expect(qc.getQueryData<Merged<RosterCountsResp>>(KEY)?.value.counts.a).toEqual({ unread: 2, owe_reply: 0 });
+  });
+
+  it("cold non-Cell DM bust leaves cache empty so opening the drawer fetches every Creator", async () => {
+    const qc = qcOf();
+    const r = actions(qc);
+    let p!: Promise<void>;
+    act(() => { p = r.current.refreshOne("a", { fallbackToAll: false, queue: true }); });
+    await answer(BUST("a"), { counts: { a: { unread: 1, owe_reply: 0 } } });
+    await act(async () => { await p; });
+    expect(qc.getQueryData(KEY)).toBeUndefined();
+
+    const read = renderHook(() => useRosterCountsRead(), { wrapper: wrap(qc) });
+    await waitFor(() => expect(calls(FULL)).toBe(1));
+    await answer(FULL, { counts: { a: { unread: 1, owe_reply: 0 }, b: { unread: 4, owe_reply: 0 } } });
+    await waitFor(() => expect(read.result.current.counts).toEqual({
+      a: { unread: 1, owe_reply: 0 },
+      b: { unread: 4, owe_reply: 0 },
+    }));
   });
 
   it("a failed bust resolves and leaves the cache untouched", async () => {

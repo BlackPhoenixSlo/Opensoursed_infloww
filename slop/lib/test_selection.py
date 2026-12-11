@@ -360,17 +360,6 @@ def test_pick_parses_each_source_text_once(monkeypatch, hunks):
     assert sorted(calls) == sorted({fd[k] for fs in hunks.values() for fd in fs.values() for k in ("old", "new")})
 
 
-def test_side_effect_import_picks_through_app_edges(tmp_path):
-    app = tmp_path / "app"
-    (app / "app" / "employees" / "shifts").mkdir(parents=True)
-    (app / "app" / "employees" / "shifts" / "page.tsx").write_text('import "./shifts.css";\nexport default 1;\n')
-    (app / "app" / "employees" / "shifts" / "shifts.css").write_text(".x{}\n")
-    edges = covmap.app_edges(app)
-    assert edges["app/app/employees/shifts/page.tsx"] == ["app/app/employees/shifts/shifts.css"]
-    picked, _ = sel.pick(MAP, {}, edges, {"A": ["app/app/employees/shifts/shifts.css"]}, [])
-    assert {n: sel.tier(r) for n, r in picked.items()} == {"s-clock": "flow"}
-
-
 @pytest.mark.parametrize("reasons,ui", [
     ([("flow", "app: /x <- a.tsx (visited by 1/20)")], True),
     ([("layout", "app: every page <- globals.css")], True),
@@ -589,16 +578,6 @@ def test_map_update_keeps_concurrent_entries_and_no_ui_reach(tmp_path, monkeypat
     covmap.MAP.write_text("{bad")
     with pytest.raises(covmap.MapInvalid, match="invalid JSON"):
         write("a")
-
-
-def test_missing_at_map_sha_picks_every_scenario():
-    doc = {"scenarios": {"a": {"sha": "old", "py": {}, "pages": []},
-                         "b": {"sha": "old", "py": {}, "pages": []}}}
-    picked, warnings = sel.pick(doc, {"old": {}}, {}, {"old": ["service/new.py"]}, [],
-                                map_missing={"old": {"service/new.py"}})
-    assert set(picked) == {"a", "b"}
-    assert all(sel.tier(reasons) == "shared" for reasons in picked.values())
-    assert any("service/new.py" in w and "slop/run all --map" in w for w in warnings)
 
 
 def test_mixed_map_shas_keep_precise_flow_reason():

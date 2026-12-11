@@ -10,7 +10,7 @@ import {
   FormBlock, NoCreator, useAutomationCreator,
 } from "@/components/automations/automationPage";
 import { HeaderSwitch } from "@/components/automations/HeaderSwitch";
-import { HumanStyleBlock, useHumanStyle, usePageSave } from "@/components/automations/HumanStyleBlock";
+import { HumanStyleButton, usePageSave } from "@/components/automations/HumanStyleBlock";
 import { FormSkeleton, ModelInfoBlock } from "@/components/automations/ModelInfoBlock";
 import { unsaved } from "@/components/automations/sentDraft";
 import { ClosingResults, OfferRows } from "@/components/automations/WelcomeOffers";
@@ -63,6 +63,7 @@ function GetToKnowFans({ accountId, creators }: { accountId: string; creators: C
   const actions = (
     <>
       {learn(meta?.summary || BLURB)}
+      <HumanStyleButton engine={KIND} accountId={accountId} />
       <HeaderSwitch label={TITLE} checked={on} disabled={!rulesQ.isSuccess} loading={switchM.isPending}
         onChange={(enable) => switchM.mutate({ kind: KIND, enable })} />
     </>
@@ -106,7 +107,6 @@ function RuleSettings({ accountId, rule, meta, welcomeFrom }: {
   accountId: string; rule: AutomationRule | null; meta: AutomationKind; welcomeFrom: string | null;
 }) {
   const saveM = useSaveRule(accountId);
-  const style = useHumanStyle(KIND, accountId);
   const [initial] = useState(() => initState(rule ? rule.payload ?? {} : undefined, meta));
   const [state, dispatch] = useReducer(gtkfReducer, initial);
   const [saves, setSaves] = useState(0);
@@ -120,7 +120,7 @@ function RuleSettings({ accountId, rule, meta, welcomeFrom }: {
   const tuningMeta = useMemo(() => limitsOf(meta).tuning, [meta]);
   const defaults = useMemo(() => tuningMeta && defaultDraft(tuningMeta), [tuningMeta]);
 
-  const verdict = usePageSave(saveM, style, unsaved(state), dispatch);
+  const verdict = usePageSave(saveM, unsaved(state), dispatch);
   const invalid = invalidReason(state.draft, lim);
   const draftTuning = state.draft.tuning;
   const baseTuning = (state.sent ?? initial.draft).tuning;
@@ -177,7 +177,7 @@ function RuleSettings({ accountId, rule, meta, welcomeFrom }: {
           photos={photos} videos={videos} limits={lim} edit={verdict.edit} />
       </FormBlock>
 
-      {tuningProps ? (
+      {tuningProps && (
         <>
           <ImportantSettings {...tuningProps} fromAutomation={welcomeFrom} />
           <MoreSettings open={moreOpen} setOpen={setMoreOpen}>
@@ -192,11 +192,8 @@ function RuleSettings({ accountId, rule, meta, welcomeFrom }: {
             <ClosingSellBlock {...tuningProps} />
             <BotOpenerBlock {...tuningProps} />
             <RatedBotLinesBlock {...tuningProps} />
-            <HumanStyleBlock style={style} />
           </MoreSettings>
         </>
-      ) : (
-        <HumanStyleBlock style={style} />
       )}
 
       <SaveRow save={verdict} onSave={save} disabled={!!invalid} warn={invalid} />

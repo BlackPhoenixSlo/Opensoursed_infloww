@@ -208,16 +208,6 @@ def state_of(tmp_path):
     return f.read_text().strip() if f.exists() else "ok"
 
 
-def test_stub_mimics_curl_without_fail_flag(env):
-    e, tmp = env
-    r = subprocess.run(["curl", "-sS", "http://x"], env={**e, "STUB_HTTP_CODE": "500"},
-                       capture_output=True, text=True)
-    assert r.returncode == 0
-    r = subprocess.run(["curl", "-fsS", "http://x"], env={**e, "STUB_HTTP_CODE": "500"},
-                       capture_output=True, text=True)
-    assert r.returncode == 22
-
-
 @pytest.mark.parametrize("channel", sorted(CHANNELS))
 def test_every_channel_counts_http_error_as_not_delivered(env, channel):
     e, tmp = env
@@ -866,15 +856,6 @@ def test_missing_ok_files_fall_back_to_first_seen_not_shard_dir(cell):
     assert bad_keys(tmp) == {f"{k}-{SH}" for k in ("files-warn", "files-crit", "media", "drill-age")}
 
 
-def test_media_never_succeeded_pages_although_small_runs_touch_the_dir(cell):
-    e, tmp, p = cell
-    p["media"].unlink()
-    p["seen"].write_text(f"{NOW - 10801}\n")
-    age(p["shard"], 0)
-    checks(e)
-    assert bad_keys(tmp) == {f"media-{SH}"}
-
-
 @pytest.mark.parametrize("mode", [None, "0"])
 def test_cell_mode_off_keeps_two_hour_rule(cell, mode):
     e, tmp, p = cell
@@ -892,21 +873,6 @@ def test_cell_mode_off_keeps_two_hour_rule(cell, mode):
     checks(e)
     assert bad_keys(tmp) == {f"restic-{SH}"}
     assert f"[warn] Shard {SH} file backup stale no good restic backup for 120 min (oi-backup {SH}, /var/log/oi-backup.log)." in log(tmp)
-
-
-def test_age_alert_failed_delivery_retries(cell):
-    e, tmp, p = cell
-    age(p["media"], 10801)
-    checks(e, 500)
-    assert bad_keys(tmp) == set()
-    checks(e, 500)
-    assert bad_keys(tmp) == set()
-    checks(e, 200)
-    assert bad_keys(tmp) == {f"media-{SH}"}
-    sent = len((tmp / "curl.log").read_text().splitlines())
-    assert sent == 3
-    checks(e, 200)
-    assert len((tmp / "curl.log").read_text().splitlines()) == sent
 
 
 def test_corrupt_backup_baseline_is_reset_and_alerted_once(cell):

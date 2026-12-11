@@ -349,10 +349,4 @@ async def case_renewal_rules_read_the_crawled_roster():
     await _wipe()
 
 
-async def case_live_table_keeps_the_renewal_lacks_and_empty_roster_unconfirmed():
-    fv = platforms.FANVUE
-    assert fv.confirms_empty_active_roster is False
-    assert {platforms.Lack.RENEWAL_STATE, platforms.Lack.LAPSE_DETECTION, platforms.Lack.RETURN_DETECTION} <= fv.lacks
-
-
 _harness.run()

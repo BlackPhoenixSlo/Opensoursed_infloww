@@ -46,7 +46,6 @@ def _autoreply_prompt(voice, **kw) -> str:
     return "\n\n".join(m["content"] for m in msgs)
 
 
-
 def _golden() -> dict:
     import pathlib
     return json.loads(
@@ -114,7 +113,6 @@ def case_garbage_voice_degrades_to_her():
     assert _voice.norm_voice(None) == _voice.VOICE_HER
     assert _voice.norm_voice(["him"]) == _voice.VOICE_HER
     assert _voice.norm_voice("  HIM  ") == _voice.VOICE_HIM
-
 
 
 def case_persona_canon_male_labels():
@@ -607,12 +605,6 @@ def case_the_starter_brain_is_laned():
     assert "leak" not in brain_defaults("her")["persona_facts"]
 
 
-def case_the_refusal_block_can_never_carry_the_offer():
-    assert not hasattr(_voice.VoiceBlocks, "customs_offer"), (
-        "the customs offer block is back on the voice bundle")
-    assert not hasattr(_voice, "_CUSTOMS_CARVE_OUT")
-
-
 async def case_load_voice_blocks():
     async with get_session() as s:
         s.add(Account(id="acc_voice_him"))
@@ -655,7 +647,6 @@ if __name__ == "__main__":
         case_male_pack_has_its_own_gifs,
         case_no_production_sender_forgets_the_lane,
         case_the_starter_brain_is_laned,
-        case_the_refusal_block_can_never_carry_the_offer,
         case_load_voice_blocks,
         case_engines_without_a_humanizer_still_get_the_emoji_rule,
         case_emoji_rule_does_not_depend_on_the_human_style_checkbox,

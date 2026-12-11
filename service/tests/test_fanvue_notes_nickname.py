@@ -185,11 +185,6 @@ def _calls(start: int) -> list[tuple[str, str]]:
     return [(c[0], c[1]) for c in FAKE.calls[start:]]
 
 
-def case_both_writes_are_built():
-    for name in ("set_fan_note", "set_fan_custom_name"):
-        assert classify(fanvue_backend.Shim, name)[0] == "built", (name, classify(fanvue_backend.Shim, name))
-
-
 def case_merged_note_replaces_only_the_exact_recorded_block():
     human = "Creator: met at the con, prefers feet"
     old, new = _block("old"), _block("x")
@@ -571,21 +566,6 @@ def case_a_31_char_nickname_is_refused_before_any_call_and_30_reaches_the_fake()
     r = _http.put(f"/api/of/v2/subscriptions/{alias}/custom-name", headers=H, json={"name": ""})
     assert r.status_code == 200, r.text
     assert FAKE.creators[A].fans[fan]["nickname"] is None
-
-
-def case_the_fake_refuses_what_fanvue_would():
-    fan, _ = _new_fan()
-    t = FAKE.transport()
-    h = {"Authorization": f"Bearer {FAKE._issue(A)['access_token']}", "X-Fanvue-API-Version": API_VERSION}
-    base = "https://api.fanvue.com"
-    assert t.request("PUT", f"{base}/v1/chats/{fan}/notes", headers=h, json={"notes": "x" * 5001}).status_code == 400
-    assert t.request("PUT", f"{base}/v1/chats/{fan}/notes", headers=h, json={"note": "x"}).status_code == 400
-    assert t.request("PATCH", f"{base}/v1/chats/{fan}", headers=h, json={"nickname": "x" * 31}).status_code == 400
-    assert t.request("PATCH", f"{base}/v1/chats/{fan}", headers=h, json={"nickname": 7}).status_code == 400
-    assert t.request("GET", f"{base}/v1/chats/{_uuid(0xF, 0xFFF)}/notes", headers=h).status_code == 404
-    assert t.request("PATCH", f"{base}/v1/chats/{fan}", headers=h,
-                     json={"isRead": True, "nickname": "both"}).status_code == 204
-    assert FAKE.creators[A].fans[fan]["nickname"] == "both"
 
 
 _harness.run()

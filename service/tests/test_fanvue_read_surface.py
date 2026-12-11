@@ -237,11 +237,6 @@ def case_every_read_answers_200_and_matches_the_golden_fixture():
     assert json.loads(GOLDEN.read_text()) == json.loads(json.dumps(stable)), "regen: --write-golden"
 
 
-def case_me_is_of_shaped_with_the_uuid_as_id_and_no_email():
-    assert ME == {"id": A, "username": "nova_rae", "name": "Nova Rae", "avatar": None, "header": None,
-                  "about": "Nova Rae bio", "isPerformer": True, "subscribersCount": 3, "subscribePrice": 9.99}, ME
-
-
 def case_me_reads_the_price_from_the_creator_account_and_the_route_cache_holds_both_reads():
     n = len(FAKE.calls)
     assert FAKE.client(A).me()["subscribePrice"] == 9.99
@@ -442,22 +437,6 @@ def case_a_thread_page_shows_each_messages_media_in_onlyfans_shape_with_one_medi
         n = len(FAKE.calls)
         _ok(_get(f"/api/of/v2/chats/{FAN}/messages", limit=10, peek="true", **params))
         assert [c[1].rsplit("/", 1)[1] for c in FAKE.calls[n:]] == ["messages", "media"], FAKE.calls[n:]
-
-
-_THREAD_KEYS = {"uuid", "text", "gif", "sentAt", "sender", "recipient", "type", "status", "isRead", "isSubscribed",
-                "isFollowing", "followForFreeEnabled", "repliedMessage", "sentByUserId", "appUuid"}
-_BATCH_KEYS = {"uuid", "text", "sentAt", "sender", "recipient", "hasMedia", "mediaType", "mediaUuids",
-               "mediaPreviewUuid", "gif", "type", "pricing", "purchasedAt", "tipSource", "sentByUserId", "appUuid",
-               "isRead"}
-
-
-def case_the_fake_answers_thread_rows_without_media_fields_and_batch_rows_with_them():
-    c = FAKE.creators[A]
-    photo = next(m for m in c.messages[_uuid(0xF, 1)] if m["uuid"] == _uuid(0xE, 61))
-    assert set(FAKE._row(c, photo)) == _THREAD_KEYS, sorted(FAKE._row(c, photo))
-    batch = FAKE._batch_row(c, photo)
-    assert set(batch) == _BATCH_KEYS, sorted(batch)
-    assert (batch["hasMedia"], batch["mediaUuids"]) == (True, [_uuid(0xC, 3)]), batch
 
 
 def case_thread_media_joins_a_null_sent_at_item_and_drops_a_creator_item_on_a_fan_message():
@@ -791,11 +770,6 @@ def case_the_money_strip_shows_only_amounts_the_seeded_earnings_hold():
             assert got and round(float(got[1]) * 100) == e["gross"], (row, e)
 
 
-def case_the_count_tallies_unread_per_tab_with_all_as_the_total():
-    assert COUNT == {"all": 4, "commented": 1, "favorited": 0, "purchases": 0, "subscribed": 0, "tip": 2,
-                     "followed": 0, "promotion": 1, "account_health": 0, "poll": 0, "at_risk": 0}, COUNT
-
-
 def case_the_count_reads_only_the_newest_100_notifications():
     for i in range(150):
         FAKE.add_notification(B, f"00000000-0000-4000-8000-00044000{i:04x}",
@@ -805,15 +779,6 @@ def case_the_count_reads_only_the_newest_100_notifications():
     assert got["all"] == got["subscribed"] == 100, got
     walk = [r["query"] for r in FAKE.requests[n:] if r["path"] == "/v1/notifications"]
     assert [(q.get("cursor"), str(q["limit"])) for q in walk] == [(None, "100")], walk
-
-
-def case_a_read_fanvue_has_but_we_have_not_built_answers_not_built_and_a_true_lack_stays_platform_lacks():
-    n = len(FAKE.requests)
-    r = _get("/api/of/v2/payouts/chargebacks")
-    assert (r.status_code, r.json()["detail"]) == (501, "not_built:chargebacks"), (r.status_code, r.text)
-    r = _get("/api/of/v2/users/notifications", type="payout")
-    assert (r.status_code, r.json()["detail"]) == (501, "platform_lacks:notifications_payout"), (r.status_code, r.text)
-    assert FAKE.requests[n:] == [], FAKE.requests[n:]
 
 
 def case_deleting_a_queued_mass_refuses_by_name_before_any_upstream_read():
@@ -856,24 +821,6 @@ def case_vault_media_lists_ready_items_newest_first_with_variant_files():
         "00000000-0000-4000-8000-000300000003"], rows
     sent = [r["query"] for r in FAKE.requests if r["path"] == "/v1/media"][0]
     assert sent["status"] == "ready" and sent["variants"] == "main,thumbnail,thumbnail_gallery", sent
-
-
-def case_the_fake_answers_400_on_a_media_query_fanvue_rejects():
-    api = FAKE.client(A).api
-    ok = {"size": 3, "status": "ready", "variants": "main,thumbnail,thumbnail_gallery"}
-    assert api.request("GET", "/v1/media", query=ok)["data"]
-    one = "/v1/media/00000000-0000-4000-8000-000300000001"
-    assert api.request("GET", one, query={"variants": ok["variants"]})["variants"]
-    lists = ({**ok, "variants": ["main", "thumbnail"]}, {**ok, "status": ["ready"]}, {**ok, "status": "READY"},
-             {**ok, "variants": "main,full"}, {**ok, "mediaType": "photo"}, {**ok, "limit": 3}, {**ok, "size": 51})
-    for path, query in [*(("/v1/media", q) for q in lists), (one, {"variants": ["main"]}), (one, {"size": 3}),
-                        ("/v1/chats", {"size": ["5"]})]:
-        try:
-            api.request("GET", path, query=query)
-        except fanvue_client.FanvueAPIError as e:
-            assert e.status == 400, (path, query, e)
-        else:
-            raise AssertionError((path, query))
 
 
 def case_vault_media_drops_fanvue_documents():

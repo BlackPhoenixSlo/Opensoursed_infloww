@@ -3,8 +3,22 @@
 import { UserPlus } from "lucide-react";
 
 import { HbButton } from "@/components/ui/infloww";
+import type { PlatformRow } from "@/lib/platform";
 
 export const DESKTOP_ONLY_LINE = "The extension and keys are desktop-only. On a phone, link a creator with Browser login.";
+export const ROW_LINK_TITLE = "Link creator account";
+
+const PASTE_LINKER = { pinsAccount: true, modalSubmit: true, recovery: false };
+
+export const LINKERS: Record<PlatformRow["relink"], { pinsAccount: boolean; modalSubmit: boolean; recovery: boolean }> = {
+  browserbase: { pinsAccount: false, modalSubmit: false, recovery: true },
+  fansly: PASTE_LINKER,
+  fanvue: { pinsAccount: true, modalSubmit: false, recovery: false },
+  privacy: PASTE_LINKER,
+};
+
+export const profileLine = (row: PlatformRow | undefined, username: string | null | undefined): string | undefined =>
+  row?.profileHost && username ? `${row.profileHost}/${username}` : undefined;
 
 export const SECTIONS = {
   paste: { id: "add-creator-paste-curl", name: "Extension", platform: "onlyfans", method: "extension" },

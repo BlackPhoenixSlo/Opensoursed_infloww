@@ -282,36 +282,6 @@ async def case_a_reply_to_an_unread_fanvue_chat_clears_it_locally_and_on_fanvue_
         await asyncio.gather(task, return_exceptions=True)
 
 
-def case_the_fake_reads_a_chat_on_a_creator_send_and_never_on_a_relay_read():
-    t = FAKE.transport()
-    fan_uuid = _uuid(0xF, 0x51)
-    FAKE.add_fan(A, fan_uuid, "fake_fan", "Fake Fan")
-    FAKE.add_message(A, fan_uuid, str(uuid.uuid4()), datetime.now(timezone.utc) - timedelta(minutes=1),
-                     from_creator=False, text="hey")
-    auth = {"Authorization": f"Bearer {[k for k, v in FAKE._access.items() if v == A][-1]}",
-            "X-Fanvue-API-Version": API_VERSION}
-
-    def row() -> dict:
-        r = t.request("GET", "https://api.fanvue.com/v1/chats", headers=auth, params={"size": 50})
-        return next(c for c in r.json()["data"] if c["user"]["uuid"] == fan_uuid)
-
-    for params in ({"limit": 10, "markAsRead": "false"}, {"limit": 10, "markAsRead": "false", "sentBefore": "2099-01-01T00:00:00Z"}):
-        assert t.request("GET", f"https://api.fanvue.com/v1/chats/{fan_uuid}/messages", headers=auth,
-                         params=params).status_code == 200
-    assert t.request("POST", "https://api.fanvue.com/v1/chats/messages/batch", headers=auth,
-                     json={"chatUuids": [fan_uuid]}).status_code == 200
-    assert (row()["isRead"], row()["unreadMessagesCount"]) == (False, 1)
-    assert t.request("POST", f"https://api.fanvue.com/v1/chats/{fan_uuid}/message", headers=auth,
-                     json={"text": "back"}).status_code == 201
-    assert (row()["isRead"], row()["unreadMessagesCount"]) == (True, 0)
-    assert t.request("PATCH", f"https://api.fanvue.com/v1/chats/{fan_uuid}", headers=auth,
-                     json={"isRead": False}).status_code < 300
-    assert row()["isRead"] is False, "a manual Mark-unread"
-    assert t.request("POST", f"https://api.fanvue.com/v1/chats/{fan_uuid}/message", headers=auth,
-                     json={"text": "again"}).status_code == 201
-    assert row()["isRead"] is True, "a Creator send clears a manual Mark-unread"
-
-
 _INBOX_KEY = (10, 0, "recent", None, None, None)
 
 

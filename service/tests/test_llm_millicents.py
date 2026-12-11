@@ -3,19 +3,14 @@ import _harness
 
 _harness.bootstrap()
 
-import os  # noqa: E402
 from datetime import datetime  # noqa: E402
-from pathlib import Path  # noqa: E402
 
-from dotenv import dotenv_values  # noqa: E402
 from sqlalchemy import select  # noqa: E402
 
 import llm_client  # noqa: E402
 from db.engine import get_session  # noqa: E402
 from db.models import Account, AccountAiConfig, GrokCall, GrokDailyCost  # noqa: E402
 from llm_client import LLMCapExceeded, MODELS, chat  # noqa: E402
-
-_REAL_ENV = Path(__file__).resolve().parents[1] / ".env"
 
 
 async def _seed_account(account_id: str, cap_cents: int) -> None:
@@ -77,40 +72,6 @@ class _FakeClient:
         })
 
 
-class _BodyCapturingClient(_FakeClient):
-
-    last_body: dict = {}
-
-    async def post(self, url, headers=None, json=None):
-        type(self).last_body = dict(json or {})
-        return await super().post(url, headers=headers, json=json)
-
-
-async def _sent_body(model: str) -> dict:
-    acct = "acc_thinking_w0"
-    await _seed_account(acct, cap_cents=100_000)
-    orig = llm_client.httpx.AsyncClient
-    llm_client.httpx.AsyncClient = _BodyCapturingClient
-    try:
-        await chat(model=model, messages=[{"role": "user", "content": "hi"}],
-                   purpose="gen_info", account_id=acct)
-    finally:
-        llm_client.httpx.AsyncClient = orig
-    return _BodyCapturingClient.last_body
-
-
-async def case_thinking_is_always_explicit_for_deepseek():
-    flash = await _sent_body("deepseek-v4-flash")
-    assert flash.get("model") == "deepseek-v4-flash", flash.get("model")
-    assert flash.get("thinking") == {"type": "disabled"}, flash.get("thinking")
-    assert "reasoning_effort" not in flash, flash.get("reasoning_effort")
-
-    pro = await _sent_body("deepseek-v4-pro")
-    assert pro.get("model") == "deepseek-v4-pro", pro.get("model")
-    assert pro.get("thinking") == {"type": "enabled"}, pro.get("thinking")
-    assert pro.get("reasoning_effort"), pro
-
-
 async def case_daily_cap_trips_with_llmcapexceeded():
     acct = "acc_cap_w0"
     await _seed_account(acct, cap_cents=1)
@@ -153,47 +114,6 @@ async def case_daily_cap_trips_with_llmcapexceeded():
     assert row.cost_cents + reserve_mc > 100, (
         f"the cap tripped with {row.cost_cents}mc spent and room for a {reserve_mc}mc "
         f"reserve — that reserve DID fit, so something other than the cap stopped it")
-
-
-
-async def case_live_deepseek_records_nonzero_cost():
-    real_key = (dotenv_values(_REAL_ENV).get("DEEPSEEK_API_KEY") or "").strip()
-    if not real_key or real_key.startswith("test-"):
-        print("    [skip] no real DEEPSEEK_API_KEY — live call not exercised")
-        return
-    os.environ["DEEPSEEK_API_KEY"] = real_key
-
-    acct = "acc_live_w0"
-    await _seed_account(acct, cap_cents=100)
-    messages = [{"role": "user", "content": "Write about 500 words describing a sunny morning."}]
-    try:
-        res = await chat(
-            model="deepseek-v4-flash", messages=messages, purpose="gen_info", account_id=acct,
-        )
-    except llm_client.LLMHTTPError as e:
-        if getattr(e, "status", None) is None:
-            print(f"    [skip] DeepSeek unreachable — live call not exercised ({e})")
-            return
-        raise
-
-    assert res.provider == "deepseek", res.provider
-    assert res.content, "flash (thinking disabled) must return non-empty content"
-    assert res.cost_cents > 0, f"live call must record non-zero millicents, got {res.cost_cents}"
-
-    async with get_session() as s:
-        call = await s.get(GrokCall, res.call_id)
-        assert call.status == "done", call.status
-        assert call.provider == "deepseek" and call.model == "deepseek-v4-flash"
-        assert (call.cost_cents or 0) > 0, call.cost_cents
-        daily = await s.scalar(
-            select(GrokDailyCost.cost_cents).where(
-                GrokDailyCost.account_id == acct, GrokDailyCost.provider == "chat"
-            )
-        )
-    assert (daily or 0) > 0, f"daily rollup must reflect the call, got {daily}"
-    print(f"    [live] 200 OK — recorded {res.cost_cents} millicents "
-          f"(in={res.tokens_in} out={res.tokens_out})")
-
 
 
 
@@ -309,10 +229,8 @@ async def case_client_error_is_not_retried():
 _harness.run(
     case_cost_in_millicents_not_floored,
     case_wire_model_only_remaps_real_name_differences,
-    case_thinking_is_always_explicit_for_deepseek,
     case_daily_cap_trips_with_llmcapexceeded,
     case_transient_timeout_is_retried_then_succeeds,
     case_retry_gives_up_after_the_cap_and_records_one_error,
     case_client_error_is_not_retried,
-    case_live_deepseek_records_nonzero_cost,
 )

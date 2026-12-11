@@ -9,6 +9,7 @@ vi.mock("@/contexts/ChatterContext", () => ({ useChatter: () => ({ chatter: null
 vi.mock("@/contexts/EmployeeContext", () => ({ useEmployee: () => ({ current: null, clear: vi.fn() }) }));
 vi.mock("@/components/NotificationBell", () => ({ NotificationBell: () => null }));
 vi.mock("@/components/AgencyNotifications", () => ({ useAgencyUnread: () => null, useAgencyPinned: () => [], pinnedName: () => "", AgencyFeed: () => null }));
+vi.mock("@/components/agencyNotificationsQuery", () => ({ useAgencyUnread: () => null, useAgencyPinned: () => [], pinnedName: () => "", consentFixHref: () => null }));
 vi.mock("@/components/ErrorBadge", () => ({ ErrorBadge: () => null }));
 vi.mock("@/components/shifts/ClockButton", () => ({ default: () => null }));
 vi.mock("@/components/shifts/ClockHeartbeat", () => ({

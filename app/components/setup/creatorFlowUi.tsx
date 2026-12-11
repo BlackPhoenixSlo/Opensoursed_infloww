@@ -88,8 +88,6 @@ export const T = {
     "Others",
   ],
   surveyOther: "Reason for deleting creator",
-  deleted: (name: string) => `${name} deleted`,
-  left: (name: string) => `${name} removed from your agency. The other agency keeps it.`,
 } as const;
 
 

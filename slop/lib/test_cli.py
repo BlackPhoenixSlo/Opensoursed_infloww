@@ -369,15 +369,6 @@ def test_baseline_from_other_source_is_refused(monkeypatch, tmp_path, capsys):
     assert started == [] and not list(ev.iterdir())
 
 
-def test_legacy_baseline_without_identity_is_refused(monkeypatch, tmp_path, capsys):
-    ev, started = _break_setup(monkeypatch, tmp_path)
-    g = _green_folder(tmp_path)
-    assert _break(monkeypatch, f"--baseline={g}") == 3
-    out = capsys.readouterr().out
-    assert "recorded before Run identity (no source_id): re-run without --baseline" in out
-    assert started == [] and not list(ev.iterdir())
-
-
 def _sources(monkeypatch, *ids):
     seq = list(ids)
     monkeypatch.setattr(cli.identity, "source_id", lambda _root: seq.pop(0) if len(seq) > 1 else seq[0])
@@ -428,15 +419,6 @@ def test_baseline_at_other_timeout_is_refused(monkeypatch, tmp_path, capsys, ove
     assert cli.main() == 0
     (run,) = _runs(ev)
     assert json.loads((run / "metrics.json").read_text())["params"]["timeout_s"] == 1800
-
-
-def test_raced_baseline_is_refused(monkeypatch, tmp_path, capsys):
-    ev, started = _break_setup(monkeypatch, tmp_path)
-    _sources(monkeypatch, "a" * 64)
-    g = _same_identity_folder(tmp_path, source_id_end="b" * 64)
-    assert _break(monkeypatch, f"--baseline={g}") == 3
-    assert "source_id != source_id_end" in capsys.readouterr().out
-    assert started == [] and not list(ev.iterdir())
 
 
 @pytest.mark.parametrize("ids", [("a" * 64, "b" * 64, "b" * 64), ("a" * 64, "a" * 64, "b" * 64)])

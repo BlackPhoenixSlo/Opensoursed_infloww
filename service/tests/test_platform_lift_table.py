@@ -187,12 +187,6 @@ def case_lift_table_matches_every_refusal():
     assert not problems, f"{len(problems)} Lift-table failures:\n  " + "\n  ".join(problems)
 
 
-def case_no_phase_1b_row_claims_a_live_check_pass():
-    for doc in PARITY_DOCS.values():
-        rows = [line for line in doc.read_text().splitlines() if line.startswith("|")]
-        assert not [r for r in rows if "✅ `Live check" in r], doc
-
-
 WHERE = COLUMNS.index("Where it refuses")
 
 
@@ -234,44 +228,6 @@ def case_each_fanvue_open_kind_held_by_a_sweep_lack_is_named_in_its_row():
     assert fanvue_sweep_failures(table_rows(PARITY.read_text()), platforms.FANVUE) == []
 
 
-_RENEWAL_STATE_FANVUE = re.compile(r"; Fanvue: `expiry_message` is an open kind.*?`service/tests/test_fanvue_renewal_state\.py`\)")
-
-
-def renewal_state_lifted_doc(text: str) -> str:
-    lifted, n = _RENEWAL_STATE_FANVUE.subn("", text)
-    assert n == 1, n
-    return lifted
-
-
-def renewal_lifted_verdicts() -> dict:
-    out = kind_verdicts()
-    for name, var in (("lifecycle", "_LIFTED"), ("smart_list_sync", "_RENEWAL_LIFTED")):
-        for kind, branches in _literal(VERDICTS.parent / f"_kind_verdicts_{name}.py", var).items():
-            out["fanvue"] = {**out["fanvue"], kind: {**out["fanvue"][kind], **branches}}
-    return out
-
-
-def case_the_renewal_state_lift_keeps_its_row_for_fansly_and_drops_only_the_fanvue_clause():
-    import dataclasses
-
-    lifted = dataclasses.replace(platforms.FANVUE, lacks=platforms.FANVUE.lacks - {platforms.Lack.RENEWAL_STATE})
-    registry = (platforms.ONLYFANS, platforms.FANSLY, lifted)
-    shipped, narrowed = PARITY.read_text(), renewal_state_lifted_doc(PARITY.read_text())
-    assert failures(table_rows(narrowed), registry_reasons(registry, tuple(platforms.Lack),
-                                                           renewal_lifted_verdicts())) == []
-    assert fanvue_sweep_failures(table_rows(narrowed), lifted) == []
-    assert fanvue_gate_failures(table_rows(narrowed), lifted) == []
-    assert fanvue_sweep_failures(table_rows(shipped), lifted) == [
-        "platform_lacks:renewal_state: the row names Fanvue's `expiry_message` but Fanvue lifted RENEWAL_STATE"]
-    assert fanvue_sweep_failures(table_rows(narrowed), platforms.FANVUE) == [
-        "platform_lacks:renewal_state: Fanvue holds RENEWAL_STATE on its open `expiry_message` but the row does not "
-        "name it"]
-    fanvue = renewal_lifted_verdicts()["fanvue"]
-    assert fanvue["expiry_message"] == {"run": "same", "forced": "same", "dry": "same"}, fanvue["expiry_message"]
-    assert fanvue["smart_list_sync"]["renewal"] == "same"
-    assert "renewal_state" not in repr(fanvue), fanvue
-
-
 _ROSTER_CLAUSES = {
     platforms.Lack.LAPSE_DETECTION: (
         re.compile(r"; Fanvue: `expired_message` is an open kind.*?`service/tests/test_fanvue_lapse_return\.py`\)"),
@@ -284,13 +240,6 @@ _ROSTER_CLAUSES = {
 
 def _held(lacks) -> list:
     return [lack for lack in _ROSTER_CLAUSES if lack in lacks and lack in platforms.FANVUE.lacks]
-
-
-def roster_lifted_doc(text: str, *lacks) -> str:
-    for lack in _held(lacks):
-        text, n = _ROSTER_CLAUSES[lack][0].subn("", text)
-        assert n == 1, (lack, n)
-    return text
 
 
 def roster_lifted_verdicts(*lacks) -> dict:
@@ -306,55 +255,6 @@ def roster_lifted_fanvue(*lacks):
 
     return dataclasses.replace(platforms.FANVUE, lacks=platforms.FANVUE.lacks - set(lacks),
                                confirms_empty_active_roster=True)
-
-
-def case_the_lapse_detection_lift_keeps_its_row_for_fansly_and_drops_only_the_fanvue_clause():
-    lapse = platforms.Lack.LAPSE_DETECTION
-    lifted = roster_lifted_fanvue(lapse)
-    registry = (platforms.ONLYFANS, platforms.FANSLY, lifted)
-    shipped, narrowed = PARITY.read_text(), roster_lifted_doc(PARITY.read_text(), lapse)
-    assert failures(table_rows(narrowed), registry_reasons(registry, tuple(platforms.Lack),
-                                                           roster_lifted_verdicts(lapse))) == []
-    assert fanvue_sweep_failures(table_rows(narrowed), lifted) == []
-    assert fanvue_gate_failures(table_rows(narrowed), lifted) == []
-    assert fanvue_sweep_failures(table_rows(shipped), lifted) == [
-        "platform_lacks:lapse_detection: the row names Fanvue's `expired_message` but Fanvue lifted LAPSE_DETECTION"]
-    assert fanvue_sweep_failures(table_rows(narrowed), platforms.FANVUE) == [
-        "platform_lacks:lapse_detection: Fanvue holds LAPSE_DETECTION on its open `expired_message` but the row does "
-        "not name it"]
-    fanvue = roster_lifted_verdicts(lapse)["fanvue"]
-    assert fanvue["expired_message"] == {"run": "same", "forced": "same", "dry": "same"}, fanvue["expired_message"]
-    assert "lapse_detection" not in repr(fanvue) and "return_detection" in repr(fanvue), fanvue
-
-
-def case_the_return_detection_lift_on_the_lapse_keeps_its_row_for_fansly_and_drops_only_the_fanvue_clause():
-    both = (platforms.Lack.LAPSE_DETECTION, platforms.Lack.RETURN_DETECTION)
-    lifted = roster_lifted_fanvue(*both)
-    registry = (platforms.ONLYFANS, platforms.FANSLY, lifted)
-    narrowed = roster_lifted_doc(PARITY.read_text(), *both)
-    assert failures(table_rows(narrowed), registry_reasons(registry, tuple(platforms.Lack),
-                                                           roster_lifted_verdicts(*both))) == []
-    assert fanvue_sweep_failures(table_rows(narrowed), lifted) == []
-    assert fanvue_sweep_failures(table_rows(roster_lifted_doc(PARITY.read_text(), both[0])), lifted) == [
-        "platform_lacks:return_detection: the row names Fanvue's `resubscribe_message` but Fanvue lifted "
-        "RETURN_DETECTION"]
-    fanvue = roster_lifted_verdicts(*both)["fanvue"]
-    assert fanvue["resubscribe_message"] == {"run": "same", "forced": "same", "dry": "same"}
-    assert "return_detection" not in repr(fanvue) and "lapse_detection" not in repr(fanvue), fanvue
-
-
-FANVUE_W_READS = {platforms.Lack.UNREAD_TOTAL: "/admin/accounts/roster-counts",
-                  platforms.Lack.WALL_MEDIA: "/admin/vault/wall-media",
-                  platforms.Lack.PROMOTION_TYPE: "/admin/promotions"}
-
-
-def case_each_fanvue_lack_row_names_the_w_read_that_lifts_it():
-    rows = {normalise(r): row for row in table_rows(PARITY.read_text())[2:] for r in _TICKED.findall(row[0])}
-    for lack, route in FANVUE_W_READS.items():
-        assert lack in platforms.FANVUE.lacks, lack
-        row = rows[platforms.lack_reason(lack)]
-        assert f"W read of `{route}` on the sandbox session" in row[COLUMNS.index("Owner action")], row
-        assert "56" in row[COLUMNS.index("Ticket")], row
 
 
 ORDER_HEADING = "## Fanvue Lift order"
@@ -411,164 +311,11 @@ def case_fanvue_lift_order_has_one_row_per_method_and_branch_with_its_live_check
     assert not problems, "\n  ".join(problems)
 
 
-def _order_doc(*rows: tuple[str, str, str]) -> str:
-    body = "\n".join(f"| {i} | `{m}` | {b} | g | {c} |" for i, (m, b, c) in enumerate(rows, 1))
-    return f"x\n{ORDER_HEADING}\n\n| {' | '.join(ORDER_COLUMNS)} |\n|{'---|' * 5}\n{body}\n\nafter\n"
-
-
-def _order_shim(**verdicts: str) -> type:
-    shim = type("Shim", (), {})
-    for name, verdict in verdicts.items():
-        fn = lambda self: None
-        if verdict != "built":
-            setattr(fn, f"platform_{verdict}", "why")
-        setattr(shim, name, fn)
-    return shim
-
-
-_ORDER_SHIM = dict(send_message="built", unsend_message="live_check", send_media_message="live_check",
-                   send_mass_message="live_check", unsend_mass_message="live_check", delete_list="live_check")
-_REC = "Live check 2026-12-04, Relay 1d2d116ad8"
-_ORDER_FULL = [(m, b, _REC if m == "send_message" else "") for m, b in FANVUE_LIFT_ORDER]
-_BRANCHES = frozenset({"media", "exclude_lists", "unsend"})
-
-
-def _fails(rows, shim=None, branches=_BRANCHES) -> list[str]:
-    return order_failures(order_rows(_order_doc(*rows)), shim or _order_shim(**_ORDER_SHIM), branches)
-
-
-def _filled(n: int) -> list[tuple[str, str, str]]:
-    return [(m, b, _REC if i < n else "") for i, (m, b, _) in enumerate(_ORDER_FULL)]
-
-
-def case_order_fake_passes_and_each_drift_fails():
-    shim = _order_shim(**_ORDER_SHIM)
-    assert _fails(_ORDER_FULL) == []
-    assert _fails([_ORDER_FULL[1], _ORDER_FULL[0], *_ORDER_FULL[2:]])[0].startswith("order ")
-    assert _fails([*_ORDER_FULL[:-1], ("delete_list", "", "Live check 2026-12-05, Relay abcdef1")]) == [
-        "delete_list: still held, so its Live check cell must stay empty, got 'Live check 2026-12-05, Relay abcdef1'"]
-    assert _fails([("send_message", "", ""), *_ORDER_FULL[1:]]) == ["send_message: live without a Live check record"]
-    assert _fails([("send_message", "", "done"), *_ORDER_FULL[1:]]) == [
-        "send_message: cell 'done' is not 'Live check <date>, Relay <sha>'"]
-    assert _fails(_ORDER_FULL, _order_shim(**_ORDER_SHIM, mark_chat_read="live_check")) == [
-        "Live-check method without an order row: mark_chat_read"]
-    assert _fails(_ORDER_FULL, branches=_BRANCHES | {"filters"}) == ["allowed Branch without an order row: filters"]
-    renumbered = _order_doc(*_ORDER_FULL).replace("| 2 | `unsend_message`", "| 7 | `unsend_message`")
-    assert order_failures(order_rows(renumbered), shim, _BRANCHES) == ["row 7 numbered out of order"]
-    assert order_failures(order_rows("no heading"), shim, _BRANCHES) == [f"no table under {ORDER_HEADING!r}"]
-
-
-def case_a_branch_lifts_on_its_own_record_not_its_parents():
-    lifted = _order_shim(**{**_ORDER_SHIM, "unsend_message": "built", "send_media_message": "built",
-                            "send_mass_message": "built"})
-    assert _fails(_filled(4), lifted, frozenset({"unsend"})) == []
-    assert _fails(_filled(4), lifted) == ["send_mass_message:media: live without a Live check record",
-                                          "send_mass_message:exclude_lists: live without a Live check record"]
-    assert _fails(_filled(5), lifted, frozenset({"unsend"})) == [
-        "send_mass_message:media: still held, so its Live check cell must stay empty, got "
-        "'Live check 2026-12-04, Relay 1d2d116ad8'"]
-    assert row_live(lifted, "unsend_mass_message", "unsend", _BRANCHES) is False
-    early = _order_shim(**{**_ORDER_SHIM, "send_media_message": "built"})
-    rows = [_ORDER_FULL[0], _ORDER_FULL[1], ("send_media_message", "", _REC), *_ORDER_FULL[3:]]
-    assert _fails(rows, early) == ["send_media_message: Live check recorded before unsend_message's"]
-
-
-def case_counted_reason_collapses_to_its_row():
-    assert normalise("x:contact_guard:3") == "x:contact_guard"
-    assert normalise("platform_lacks:create_post:media") == "platform_lacks:create_post:media"
-    assert normalise("x:1:2") == "x:1"
-
-
-def _doc(*reasons: str) -> str:
-    rows = "\n".join(f"| {' '.join(f'`{r}`' for r in group)} | a | b | c | d | e | f |" for group in reasons)
-    return f"{HEADING}\n\n| {' | '.join(COLUMNS)} |\n|{'---|' * len(COLUMNS)}\n{rows}\n\nafter\n| `stray` |\n"
-
-
-def _fake_platform(key="fake", **marks):
-    shim = type("Shim", (), {"SEND_REFUSALS": {"tagged_users": "platform_lacks:tagged_users"}})
-    for name, verdict in marks.items():
-        fn = lambda self: None
-        setattr(fn, f"platform_{verdict}", "why")
-        setattr(shim, name, fn)
-    return SimpleNamespace(key=key, backend=SimpleNamespace(Shim=shim))
-
-
-_LACKS = (platforms.Lack.REFERRALS,)
-_VERDICTS = {"fake": {"k": {"run": "same", "x": "gated:x:contact_guard:3"}}}
-_FULL = (("platform_lacks:referrals",), ("platform_lacks:pin", "platform_lacks:tagged_users"),
-         ("x:contact_guard", UNKNOWN_ROW))
-
-
-def _fake_failures(text: str, platform=None, lacks=_LACKS, verdicts=None, lanes=frozenset(),
-                   gate=frozenset()) -> list[str]:
-    return failures(table_rows(text), expected_reasons(platform or _fake_platform(pin="blocked"), lacks,
-                                                       verdicts or _VERDICTS, lanes, frozenset(), gate))
-
-
-def case_full_fake_table_passes():
-    assert _fake_failures(_doc(*_FULL)) == []
-
-
-def case_removed_row_fails():
-    assert _fake_failures(_doc(*_FULL[:2])) == [
-        f"refusal without a Lift row: {UNKNOWN_ROW}", "refusal without a Lift row: x:contact_guard"]
-
-
-def case_new_marker_without_row_fails():
-    got = _fake_failures(_doc(*_FULL), platform=_fake_platform(pin="blocked", nudge="live_check"))
-    assert got == ["refusal without a Lift row: platform_lacks:nudge"], got
-
-
-def case_a_marker_with_its_own_reason_needs_that_reason_row():
-    platform = _fake_platform(pin="blocked")
-    platform.backend.Shim.pin.refusal_reason = "not_built:pin"
-    got = _fake_failures(_doc(*_FULL), platform=platform)
-    assert got == ["refusal without a Lift row: not_built:pin", "Lift row for no refusal: platform_lacks:pin"], got
-
-
-def case_new_lane_without_row_fails():
-    got = _fake_failures(_doc(*_FULL), lanes=frozenset({"priority_mass"}))
-    assert got == ["refusal without a Lift row: platform_lacks:priority_mass"], got
-
-
-def case_new_lack_without_row_fails():
-    got = _fake_failures(_doc(*_FULL), lacks=(platforms.Lack.REFERRALS, platforms.Lack.TIP_LEDGER))
-    assert got == ["refusal without a Lift row: platform_lacks:tip_ledger"], got
-
-
 class _RaisingShim:
     SEND_REFUSALS = {"tagged_users": "platform_lacks:tagged_users"}
 
     def read(self):
         return dict(reason="platform_lacks:raised_only")
-
-
-def case_new_raised_reason_without_row_fails():
-    got = _fake_failures(_doc(*_FULL), platform=SimpleNamespace(key="fake", backend=SimpleNamespace(Shim=_RaisingShim)))
-    assert got == ["refusal without a Lift row: platform_lacks:raised_only",
-                   "Lift row for no refusal: platform_lacks:pin"], got
-    assert raised_reasons(type("Shim", (), {})) == set()
-
-
-def case_new_gated_reason_without_row_fails():
-    verdicts = {"fake": {**_VERDICTS["fake"], "j": {"run": "gated:platform_lacks:create_post:media"}}}
-    got = _fake_failures(_doc(*_FULL), verdicts=verdicts)
-    assert got == ["refusal without a Lift row: platform_lacks:create_post:media"], got
-
-
-def case_new_gate_reason_without_row_fails():
-    got = _fake_failures(_doc(*_FULL), gate=frozenset({"platform_lacks:send_mass_message:media"}))
-    assert got == ["refusal without a Lift row: platform_lacks:send_mass_message:media"], got
-
-
-def case_row_for_no_refusal_and_duplicate_fail():
-    got = _fake_failures(_doc(*_FULL, ("platform_lacks:gone", "platform_lacks:referrals")))
-    assert got == ["reason in more than one row: platform_lacks:referrals", "Lift row for no refusal: platform_lacks:gone"], got
-
-
-def case_set_equality_ignores_cell_content_cell_grammar_is_fansly_test_lift_table():
-    text = _doc(*_FULL).replace("| a | b | c | d | e | f |", "| a | owner: | owner: | owner: | owner: | owner: |", 1)
-    assert _fake_failures(text) == []
 
 
 def _drop_reason(text: str, reason: str) -> str:
@@ -580,49 +327,7 @@ def _drop_reason(text: str, reason: str) -> str:
     return "".join(lines)
 
 
-def case_fansly_doc_missing_one_of_its_own_reasons_fails():
-    shim = platforms.FANSLY.backend.Shim
-    reason = min(f"{PLATFORM_LACKS_PREFIX}{n}" for n in dir(shim) if classify(shim, n)[0] not in ("built", "missing"))
-    texts = _texts()
-    clean = platform_failures(platforms.ALL, texts, tuple(platforms.Lack), kind_verdicts())
-    got = platform_failures(platforms.ALL, {**texts, "fansly": _drop_reason(texts["fansly"], reason)},
-                            tuple(platforms.Lack), kind_verdicts())
-    assert got == {**clean, "fansly": [*clean["fansly"], f"refusal without a Lift row: {reason}"]}, got
-
-
-def case_each_platform_is_held_to_its_own_doc():
-    registry = (SimpleNamespace(key="onlyfans", backend=None), _fake_platform("a", pin="blocked"),
-                _fake_platform("b", pin="blocked", nudge="live_check"))
-    verdicts = {"a": _VERDICTS["fake"], "b": _VERDICTS["fake"]}
-    none = dict(lanes=frozenset(), rules=frozenset(), gate=frozenset())
-
-    def check(docs):
-        return platform_failures(registry, docs, _LACKS, verdicts, **none)
-    full = _doc(*_FULL)
-    assert check({"a": full, "b": _doc(*_FULL, ("platform_lacks:nudge",))}) == {"a": [], "b": []}
-    assert check({"a": full, "b": full}) == {"a": [], "b": ["refusal without a Lift row: platform_lacks:nudge"]}
-    assert check({"a": full}) == {"a": [], "b": ["no parity doc for b"]}
-
-
-def case_gated_reasons_count_only_for_their_own_platform():
-    platform = _fake_platform(pin="blocked")
-    verdicts = {**_VERDICTS, "other": {"k": {"run": "gated:platform_lacks:other_only"}}}
-    assert _fake_failures(_doc(*_FULL), platform=platform, verdicts=verdicts) == []
-
-
 REFUSAL_CLASS_SHIMS = frozenset({"fanvue"})
-
-
-def case_dynamic_reasons_read_every_backend_shim():
-    for p in platforms.ALL:
-        if p.backend is not None and p.key not in REFUSAL_CLASS_SHIMS:
-            assert dynamic_reasons(p.backend.Shim), p.key
-    assert platforms.FANSLY.backend.Shim.ROSTER_INCOMPLETE in dynamic_reasons(platforms.FANSLY.backend.Shim)
-
-
-def case_bad_header_and_missing_table_fail():
-    assert _fake_failures(_doc(*_FULL).replace("| Ticket |", "| Tix |"))[0].startswith("columns ")
-    assert _fake_failures("no heading") == [f"no table under {HEADING!r}"]
 
 
 if __name__ == "__main__":

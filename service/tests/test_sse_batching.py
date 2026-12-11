@@ -54,8 +54,7 @@ def _members(frame: dict) -> list[tuple[str, str, dict]]:
 
 
 def _dm(mid: int, fan: int = 1) -> dict:
-    return {"api2_chat_message": {"id": mid, "fromUser": {"id": fan}, "t": time.monotonic()},
-            "__account_id": A}
+    return {"api2_chat_message": {"id": mid, "fromUser": {"id": fan}}, "__account_id": A}
 
 
 def _mid(event: dict) -> int:
@@ -97,6 +96,7 @@ async def case_hot_stream_batches_within_the_window():
     _reset()
     gen = await _open()
     sent: list[int] = []
+    sent_at: dict[int, float] = {}
     got: list[tuple[int, float]] = []
     frames: list[dict] = []
 
@@ -105,10 +105,11 @@ async def case_hot_stream_batches_within_the_window():
             f = await _next(gen)
             frames.append(f)
             now = time.monotonic()
-            got.extend((_mid(e), now - e["api2_chat_message"]["t"]) for _, _, e in _members(f))
+            got.extend((_mid(e), now - sent_at[_mid(e)]) for _, _, e in _members(f))
 
     reader = asyncio.create_task(read())
     for mid in range(100, 200):
+        sent_at[mid] = time.monotonic()
         await events.broadcast(_dm(mid))
         sent.append(mid)
         await asyncio.sleep(0.005)

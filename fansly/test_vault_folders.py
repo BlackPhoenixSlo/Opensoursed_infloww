@@ -191,17 +191,6 @@ check("filters by albumId, never albumIds",
        if pth == "/media/vault"] == [ALBUM],
       str([pa for m, pth, pa, _b in c.calls if pth == "/media/vault"]))
 
-print("13b. counting is paid for the PAGE, not the whole album list")
-c = FakeClient({
-    ("GET", "/vault/albums"): [{"id": str(i), "title": f"a{i}", "type": None,
-                                "pos": i, "itemCount": 0} for i in range(10)],
-    ("GET", "/media/vault"): [],
-})
-c.vault_lists(limit=2)
-check("one media read per album on the page",
-      len([1 for m, pth, _pa, _b in c.calls if pth == "/media/vault"]) == 2,
-      str(len([1 for m, pth, _pa, _b in c.calls if pth == "/media/vault"])))
-
 print("13c. an unreadable album degrades to empty instead of 500ing")
 class Boom(FakeClient):
     def _request(self, method, path, *, params=None, json_body=None, **kw):

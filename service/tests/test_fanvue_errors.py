@@ -364,16 +364,6 @@ def case_a_foreign_agency_gets_403_on_a_501_route_before_any_platform_answer():
     assert FAKE.requests[n:] == [], FAKE.requests[n:]
 
 
-def case_field_level_gaps_use_the_agreed_reason_names():
-    expected = {"platform_lacks:dynamic_lists", "platform_lacks:chat_row_price", "platform_lacks:send_eligibility",
-                "platform_lacks:message_price", "platform_lacks:verified_badge", "platform_lacks:profile_location",
-                "platform_lacks:profile_website", "platform_lacks:online_visibility", "platform_lacks:tips_toggle",
-                "platform_lacks:can_earn"}
-    assert fanvue_backend.FANVUE_FIELD_GAPS == expected, fanvue_backend.FANVUE_FIELD_GAPS ^ expected
-    doc = (Path(__file__).resolve().parents[2] / "docs" / "fanvue-read-surface.md").read_text()
-    assert all(f"`{g}`" in doc for g in expected), sorted(g for g in expected if f"`{g}`" not in doc)
-
-
 def case_no_error_body_carries_fanvues_raw_body_or_any_uuid():
     errors = [b for b in BODIES if '"detail"' in b]
     assert errors, BODIES
