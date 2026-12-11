@@ -20,6 +20,7 @@ import of_ws
 import proxies as proxy_registry
 import proxy_health
 import read_flip
+import relay_cache
 import relay_host
 import shared_refresher
 import unread_total
@@ -580,6 +581,17 @@ async def _settle(aid: str, counted: int, counter: int | None, asked_at: int,
 
 
 async def _read(account_id: str, kind: str) -> int | None:
+    with relay_cache.write_fence("list_chats", account_id, utd.UNREAD_VIEW_KEY) as fence:
+        return await _read_fenced(account_id, kind, fence)
+
+
+def _unread_view(got: _List) -> dict | None:
+    if got.has_more or got.partial or got.failed is not None:
+        return None
+    return {"list": got.rows, "hasMore": False, "asked_at": got.asked_at}
+
+
+async def _read_fenced(account_id: str, kind: str, fence: int) -> int | None:
     aid = account_id
     exit_held = False
     with _lock:
@@ -623,6 +635,7 @@ async def _read(account_id: str, kind: str) -> int | None:
     if decide.settles(got.calls, mismatch):
         counter, complete, mismatch = await _settle(aid, decide._counted(got.rows), counter,
                                                    asked_at, got.frames_at_ask)
+    view = _unread_view(got) if relay_cache.fence_holds(fence) else None
     from accounts_admin_api import held_window
     flips: list[tuple[int, int]] = []
     r: int | None = None
@@ -654,6 +667,8 @@ async def _read(account_id: str, kind: str) -> int | None:
         _amber_refresh(aid)
     except Exception:  # noqa: BLE001 — the read landed; a missed diff waits for the next frame
         log.warning("badge_read_diff_failed account=%s", aid, exc_info=True)
+    if view is not None:
+        relay_cache.put("list_chats", aid, utd.UNREAD_VIEW_KEY, view, relay_host.list_chats_ttl())
     log.info("badge_read account=%s kind=%s calls=%d rows=%d counter=%s complete=%d mismatch=%d flips=%d "
              "restricted=%s", aid, kind, got.calls, len(got.rows), "-" if counter is None else counter,
              int(complete), int(mismatch), len(flips), "-" if r is None else r)

@@ -8,7 +8,7 @@ export type CookieRead = (name: string) => string | undefined;
 
 export function parseChatDeepLinkPath(pathname: string): { accountId: string; fanId: string } | null {
   const [lead, route, account, fan, ...rest] = pathname.split("/");
-  if (lead !== "" || route !== "messages-pro" || !account || account === "focus" || rest.length) return null;
+  if (lead !== "" || route !== "messages-pro" || !account || rest.length) return null;
   const fanId = fanIdFromParam(fan);
   if (fanId == null) return null;
   try {

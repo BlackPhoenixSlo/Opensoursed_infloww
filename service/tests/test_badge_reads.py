@@ -1431,4 +1431,45 @@ async def case_socket_up_seed_stays_consumed_after_tab_reopen():
         assert wire.calls == [] and unread_total.restricted_unknown(A)
 
 
+async def case_unread_filter_click_answers_from_the_badge_read():
+    import unread_total_decide as utd
+
+    async def click() -> list:
+        request = server._request_ctx.set(None)
+        try:
+            with _swap(server, "_active_for", lambda _req: lambda: A):
+                out = await server.list_chats(limit=25, offset=0, order="recent", filter="unread", list_id=None,
+                                              query=None, search=None, refresh=False, heads=True)
+        finally:
+            server._request_ctx.reset(request)
+        return [(r.get("withUser") or {}).get("id") for r in out["list"]]
+
+    for why, unread in (("one unread", [_row(F)]), ("nothing unread", [])):
+        wire = _Wire(unread=unread)
+        with _world(wire) as (clock, _pub, _lines):
+            await _hold_window([_row(F)])
+            await _frame(len(unread))
+            await _tick_at(clock, clock.t + 1500)
+            before = len(wire.calls)
+            assert await click() == [r["withUser"]["id"] for r in unread], why
+            assert len(wire.calls) == before, (why, "the click read OF", wire.calls[before:])
+    wire = _Wire(unread=[_row(1000 + i) for i in range(25)])
+    with _world(wire) as (clock, _pub, _lines):
+        await _frame(25)
+        await _tick_at(clock, clock.t + 1500)
+        assert relay_cache.peek("list_chats", A, utd.UNREAD_VIEW_KEY) is None, "hasMore read: no seed"
+    wire = _Wire(unread=[_row(F)])
+    answer = wire._answer
+
+    def drop_mid_read(method, url):
+        relay_cache.invalidate("list_chats", A)
+        return answer(method, url)
+
+    wire._answer = drop_mid_read
+    with _world(wire) as (clock, _pub, _lines):
+        await _frame(1)
+        await _tick_at(clock, clock.t + 1500)
+        assert relay_cache.peek("list_chats", A, utd.UNREAD_VIEW_KEY) is None, "dropped mid-read: no seed"
+
+
 _harness.run()

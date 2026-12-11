@@ -305,6 +305,11 @@ def write_fence(namespace: str, account_id: str, key_extras: Sequence[Any]):
         _active_fetches.pop(seq, None)
 
 
+def fence_holds(fence: int) -> bool:
+    key = _active_fetches.get(fence)
+    return key is not None and fence > _written.get(key, -1)
+
+
 def put(namespace: str, account_id: str, key_extras: Sequence[Any], value: Any, ttl_seconds: float,
         *, fence: int | None = None, provisional: bool = False) -> bool:
     key = (namespace, account_id, tuple(key_extras))
