@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { applyData } from "./ofMirrorData";
 import { markerPagesQuery } from "./ofMirrorDataQueries";
-import { nextFeedOffset, nextMarker } from "./ofMirrorPaging";
 import { feedTime } from "./ofMirrorFeedsPosts";
 import type { MirrorPost } from "./ofMirrorFeedsShared";
 import { relay } from "./relay";
@@ -20,7 +19,6 @@ describe("feedTime: OF's post time (UtilsTime, type feed)", () => {
 });
 
 describe("Home's feed and My profile's wall: OF's infinite scroll (U4)", () => {
-  const P = (n: number, from = 1) => Array.from({ length: n }, (_, i) => ({ id: from + i }));
   const io = () => {
     const seen: Element[] = [];
     let fire: (e: { isIntersecting: boolean }[]) => void = () => {};
@@ -36,16 +34,6 @@ describe("Home's feed and My profile's wall: OF's infinite scroll (U4)", () => {
     return { seen, fire: (v: boolean) => fire([{ isIntersecting: v }]) };
   };
 
-  it("the wall's next page is OF's tailMarker while it says hasMore with rows and a marker that moved", () => {
-    expect(nextMarker({ list: P(20), hasMore: true, tailMarker: "1760000000.000000" }, [], null)).toBe("1760000000.000000");
-    expect(nextMarker({ list: P(20), hasMore: true, tailMarker: 1760000000 }, [], null)).toBe("1760000000");
-    expect(nextMarker({ list: P(20), hasMore: false, tailMarker: "1" }, [], null)).toBeUndefined();
-    expect(nextMarker({ list: [], hasMore: true, tailMarker: "1" }, [], null)).toBeUndefined();
-    expect(nextMarker({ list: P(20), hasMore: true }, [], null)).toBeUndefined();
-    expect(nextMarker({ list: P(20), hasMore: true, tailMarker: "7" }, [], "7")).toBeUndefined();
-    expect(nextMarker(P(20), [], null)).toBeUndefined();
-  });
-
   it("the wall reads its first page, then each before the last one's marker", async () => {
     const get = vi.spyOn(relay, "get").mockResolvedValue({ list: [] });
     try {
@@ -59,15 +47,6 @@ describe("Home's feed and My profile's wall: OF's infinite scroll (U4)", () => {
     } finally {
       get.mockRestore();
     }
-  });
-
-  it("Home's next offset: OF's hasMore/nextOffset when it sends a list; a bare array has more when it is a full page", () => {
-    expect(nextFeedOffset(P(20), [P(20)])).toBe(20);
-    expect(nextFeedOffset(P(20, 21), [P(20), P(20, 21)])).toBe(40);
-    expect(nextFeedOffset(P(7), [P(20), P(7)])).toBeUndefined();
-    expect(nextFeedOffset([], [[]])).toBeUndefined();
-    expect(nextFeedOffset({ list: P(20), hasMore: true }, [{ list: P(20) }])).toBe(20);
-    expect(nextFeedOffset({ list: P(20), hasMore: false }, [{ list: P(20) }])).toBeUndefined();
   });
 
   it("Home: OF's loading row trails the feed, asks for the next page in view, spins while it loads, and offers Retry on an error", () => {

@@ -40,7 +40,7 @@ from fans import _pic_rating, _pic_rating_json  # noqa: E402
 
 KIND = "welcome_chatter_for_info"
 CLOSING = {"closing_ppv_text": "a little goodbye gift 😘", "closing_ppv_media_ids": [501, 502],
-           "closing_ppv_price_cents": 1500, "tuning": {"sell_on": False}}
+           "closing_ppv_price_cents": 1500, "tuning": {"sell_on": False, "react_first_on": False}}
 READ_PIC = pic_rating.read_pic
 RATING = "omg ok wow 😳\nthat's honestly so nice\nlove how thick it looks\n9/10 easy"
 CHAT = "hehe what are you up to tonight"

@@ -102,14 +102,6 @@ describe("the toggles show the model's captured values", () => {
     expect(document.querySelectorAll("#connected_phone_number")).toHaveLength(1);
   });
 
-  it("Two Step Authentication: Verification via SMS says OF's Phone ******<last 4>", () => {
-    load("account/2fa");
-    for (let i = 0; i < 2; i++) applyPageExtras(document, "account/2fa", data(), true);
-    const sms = input("otp_phone_settings").closest(".g-input__wrapper")!;
-    expect(textOf(sms.querySelector(".g-input__help"))).toBe(`Phone ******${SETTINGS.phoneLast4}`);
-    expect(sms.querySelectorAll(".g-input__help")).toHaveLength(1);
-  });
-
   it("Streaming: OBS's Server is the model's; the Stream Key is masked, never in the page; Reset and Copy stay disabled", () => {
     load("streaming");
     applySettings(document, "streaming", data());

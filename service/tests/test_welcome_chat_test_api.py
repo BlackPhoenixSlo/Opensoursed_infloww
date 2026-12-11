@@ -74,6 +74,9 @@ async def _snapshot() -> dict:
 
 
 def _rule(steps: dict | None, enabled: bool = False) -> None:
+    if steps is not None and ("tuning" in steps or "closing_ppv_media_ids" in steps):
+        steps = {**steps, "tuning": {"react_first_on": False, **steps.get("tuning", {})}}
+
     async def go():
         async with get_session() as s:
             await s.execute(delete(AutomationRule).where(AutomationRule.account_id == A))
@@ -84,6 +87,8 @@ def _rule(steps: dict | None, enabled: bool = False) -> None:
 
 
 def _post(body: dict, llm: FakeLLM | None = None, client=OWNER_A):
+    if isinstance(body.get("tuning"), dict):
+        body = {**body, "tuning": {"react_first_on": False, **body["tuning"]}}
     llm = llm or FakeLLM()
     real_chat, real_make = llm_client.chat, ax._make_client
 

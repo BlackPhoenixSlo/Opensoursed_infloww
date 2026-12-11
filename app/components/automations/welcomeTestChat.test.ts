@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  automationWelcome, botLine, buildTurnPayload, canAttach, canBuy, canSend, chatTitle, earlyLine, endLine, fanCardRows, FAN_NAME_MAX, FAN_TEXT_MAX, gifLine, initWelcomeTest, latestRating, nextPick, paceLine, pickLine,
+  automationWelcome, botLine, buildTurnPayload, canAttach, canBuy, canSend, chatTitle, earlyLine, endLine, fanCardRows, FAN_NAME_MAX, FAN_TEXT_MAX, gifLine, GRADUATED_MARK, initWelcomeTest, latestRating, nextPick, paceLine, pickLine,
   progressLine, rateLine, sellLine, settingsLine, welcomeTestReducer,
   type Part, type RateView, type SellView, type TurnMeta, type TurnResponse, type WelcomeTestAction, type WelcomeTestState,
 } from "./welcomeTestChat";
@@ -97,6 +97,28 @@ describe("welcomeTestReducer", () => {
   it("retry is ignored unless a failure is showing", () => {
     const s = opened();
     expect(welcomeTestReducer(s, { type: "retry" })).toBe(s);
+  });
+});
+
+describe("graduated marker", () => {
+  it("a silent graduated turn marks his line once; a later silent turn adds none until she speaks again", () => {
+    const s1 = run(opened(), typed("thanks"), { type: "send" });
+    const s2 = run(s1, result(s1, reply([], { graduated: true })));
+    expect(s2.marks).toEqual([2]);
+    const s3 = run(s2, typed("ok"), { type: "send" });
+    const s4 = run(s3, result(s3, reply([], { graduated: true })));
+    expect(s4.marks).toEqual([2]);
+    const s5 = run(s4, typed("cheaper?"), { type: "send" });
+    const s6 = run(s5, result(s5, reply(["u already got my discount"])));
+    const s7 = run(s6, typed("nah"), { type: "send" });
+    expect(run(s7, result(s7, reply([], { graduated: true }))).marks).toEqual([2, 6]);
+    expect(run(s4, start).marks).toEqual([]);
+    expect(GRADUATED_MARK).toContain("normal chat automations");
+  });
+
+  it("a silent turn without graduated adds no marker", () => {
+    const s1 = run(opened(), typed("thanks"), { type: "send" });
+    expect(run(s1, result(s1, reply([]))).marks).toEqual([]);
   });
 });
 

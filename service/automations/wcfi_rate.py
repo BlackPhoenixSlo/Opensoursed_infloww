@@ -20,6 +20,7 @@ from side_effect_gate import burst_refusal
 
 from . import _language, pic_rating, wcfi_bundle, wcfi_decide, wcfi_offers, wcfi_personal_ask, wcfi_settings, wcfi_style
 from . import welcome_chatter_for_info as wc
+from . import wcfi_react
 from ._bubbles import _strip_html
 from ._inbound import TURN_NEUTRAL_KINDS
 from ._model_wait import freed_chat
@@ -117,12 +118,12 @@ def tease_patch(trigger: str, now: str) -> dict:
     return {"haggle_teased_at": now, "haggle_arm": TEASE_ARM, "haggle_trigger": trigger}
 
 
-def offer(f, messages, settings, *, keys: bool) -> AskOffer | None:
+def offer(f, messages, settings, *, keys: bool, price: bool = False) -> AskOffer | None:
     from . import wcfi_bot, wcfi_early
     if not keys or f is None or discounts(st := state_of(f)):
         return None
     teased = bool(st.get("haggle_teased_at")) and not st.get("rate_asked_at")
-    haggle = wcfi_bot.haggle_due(messages)
+    haggle = wcfi_bot.haggle_due(messages) or price
     if wcfi_bot.asks_if_bot(messages) or not (teased or haggle or wcfi_early.asks_content(messages)):
         return None
     close = fan_state(f, wcfi_offers.STATE_KEY)
@@ -501,7 +502,7 @@ async def _ask(t, parts: list[str] | None = None, extra: dict | None = None) -> 
     await _send_and_stamp(t, parts or [wcfi_personal_ask.rate_ask(t.f, t.cfg.settings)],
                           f"wcfi_rate_ask:{t.c.fan_id}:{state_of(t.f).get('close_at')}",
                           lambda _fan, now: {pic_rating.STATE_KEY: {"rate_asked_at": now, "pic_asks": 1, **(extra or {})}},
-                          first_lands=True, still=lambda: _not_bought(t))
+                          first_lands=True, still=lambda: _not_bought(t), react=True)
     if t.sent_ok:
         t.out.kind = "rate_asked"
     return True
@@ -539,7 +540,7 @@ async def _reask_pic(t: _Turn) -> bool:
     n = pic_asks(st) + 1
     await _send_and_stamp(t, [t.cfg.settings.rate_reask_line], f"wcfi_rate_ask:{t.c.fan_id}:{st.get('close_at')}:{n}",
                           lambda _fan, now: {pic_rating.STATE_KEY: {"pic_asks": n, "pic_reask_at": now}},
-                          ledger=True, first_lands=True, still=lambda: _nopic_still(t, n))
+                          ledger=True, first_lands=True, still=lambda: _nopic_still(t, n), react=True)
     if t.sent_ok:
         t.out.kind = "rate_pic_reasked"
     return True
@@ -582,8 +583,10 @@ async def stamp_tease(t: _Turn) -> None:
 
 
 async def _send_and_stamp(t: _Turn, parts: list[str], anchor: str, stamp, *, ledger: bool = False,
-                          first_lands: bool = False, still=None) -> bool:
+                          first_lands: bool = False, still=None, react: bool = False) -> bool:
     await wc._turn_mark_read(t)
+    if react:
+        await wcfi_react.first(t, parts, anchor, still=still)
     landed: list[int] = []
     try:
         await wc._turn_send_bubbles(t, parts, landed, anchor=anchor, ledger=ledger, still=still)

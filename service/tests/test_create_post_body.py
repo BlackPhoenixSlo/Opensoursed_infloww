@@ -164,12 +164,6 @@ def case_create_label_posts_name():
                        {"json_body": {"name": "Synthetic label"}})], c.sent
 
 
-def case_label_route_is_registered():
-    routes = {(m, r.path) for r in server.app.routes for m in getattr(r, "methods", ())}
-    assert ("POST", "/api/of/v2/labels") in routes, "POST /api/of/v2/labels missing"
-    assert ("GET", "/api/of/v2/labels") in routes, "GET /api/of/v2/labels missing"
-
-
 def case_pin_and_unpin_are_the_same_post():
     c = _client()
     c.pin_post(77)

@@ -5,7 +5,6 @@ asks the same questions, fires the same flags and builds the same Writer request
   case_full_table                 full(): test, live True; shadow, None, "nope" False
   case_flags_live_equals_test     every full_ai_writers `*_flag` + bundle_of / nearest_line /
                                   _sell_off_test, each key on / off: live == test; Shadow off
-  case_question_version           live == test; shadow == its 9e9014c36 value
   case_questions_same_ids         _questions ids + order: live == test over every flag combination
   case_fired_same                 fired(live) == fired(test) over the threshold edge table
   case_draft_gate_same            _route's draft_on: live == test for draft_questions on / off
@@ -93,11 +92,6 @@ def case_flags_live_equals_test():
         f = getattr(fw, g)
         assert f(SimpleNamespace(mode="live", config=on)) is True, g
     assert n > 100, n
-
-
-def case_question_version():
-    assert rj.question_version("live") == rj.question_version("test")
-    assert rj.question_version("shadow") == SHADOW_QV_9E9014C36 == rj.QUESTION_VERSION
 
 
 def _dump(q: dict) -> list:

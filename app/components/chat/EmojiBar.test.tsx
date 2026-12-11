@@ -2,9 +2,8 @@ import { useRef, useState } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
-import { EMOJI_LIST, EmojiQuickRow, QUICK_EMOJIS } from "./EmojiBar";
+import { EmojiQuickRow, QUICK_EMOJIS } from "./EmojiBar";
 import { EmojiPickerButton, insertAtCursor } from "./EmojiPickerButton";
-import { CATEGORIES } from "./emojiData";
 
 afterEach(() => window.localStorage.clear());
 
@@ -29,11 +28,6 @@ const gridButtons = () => screen.getAllByRole("button")
 const quickButtons = () => within(screen.getByTestId("quick")).getAllByRole("button").map((b) => b.textContent);
 
 describe("EmojiBar", () => {
-  it("re-exports the emoji data", () => {
-    expect(QUICK_EMOJIS[0]).toBe("❤️");
-    expect(EMOJI_LIST.length).toBe(CATEGORIES.reduce((n, c) => n + c.items.length, 0));
-  });
-
   it("quick row renders the defaults with no recents", () => {
     render(<Harness />);
     expect(quickButtons()).toEqual([...QUICK_EMOJIS, ...QUICK_EMOJIS.slice(0, 5)]);

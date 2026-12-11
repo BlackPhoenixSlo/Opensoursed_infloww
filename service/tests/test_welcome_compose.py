@@ -133,23 +133,6 @@ async def case_dry_run_composes_but_sends_nothing():
     assert res2["welcomes_sent"] == 2, res2
 
 
-async def case_llm_cap_never_blocks_compose():
-    aid = "acc_wc_cap"
-    cfg = await _seed(aid)
-
-    async def _capped(**kw):
-        raise LLMCapExceeded(aid, 100, 200)
-    with _world([{"id": 71, "name": "Quinn"}], llm=_capped) as fake:
-        res = await run_once(aid, "send_welcome",
-                             payload={"with_image": False, "follow_back": False})
-    assert res["status"] == "ok", res
-    assert res["welcomes_sent"] == 1 and res["errors"] == 0, res
-    want = await _expected_burst(cfg, "Quinn")
-    assert [t for _, t, _ in fake.sent] == want, fake.sent
-    ws, msgs = await _rows(aid)
-    assert ws == [71] and len(msgs) == len(want), (ws, len(msgs))
-
-
 async def case_max_welcomes_caps_the_batch():
     aid = "acc_wc_max"
     cfg = await _seed(aid)

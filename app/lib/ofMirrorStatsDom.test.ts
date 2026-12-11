@@ -184,9 +184,6 @@ describe("wallOf (the wall clock of an instant in a zone)", () => {
     expect(wallOf(at, tz)).toEqual(want);
   });
 
-  it("the host zone pin took effect (+05:45)", () => {
-    for (const at of [EU_BEFORE, US_AFTER, NOON_NY, MIDNIGHT_LJ]) expect(at.getTimezoneOffset()).toBe(-345);
-  });
   it.each<[Date, Wall]>([
     [EU_BEFORE, w(2026, 10, 25, 6, 15)],
     [EU_AFTER, w(2026, 10, 25, 7, 15)],

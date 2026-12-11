@@ -86,6 +86,7 @@ _THANKS = re.compile(r"\b(?:thanks?|thank you|thx|ty)\b", re.I)
 _NEG_BEFORE = re.compile(r"(?:\b(?:don'?t|doesn'?t|do not|didn'?t|did not|not|never|no need(?:\s+(?:for|to))?)\s+"
                          r"(?:\w+\s+)?|\bno\s+)$", re.I)
 _STATED = re.compile(r"\b(?:said|says|was|were|paid|got|bought|cost|costs|charged)\b", re.I)
+_PRICE_WORD = re.compile(r"\b(?:discounts?|deals?|cheaper|lower|prices?|less)\b", re.I)
 
 
 def his_turn(c) -> list[tuple[str, str]]:
@@ -106,12 +107,23 @@ def asks_if_bot(messages) -> bool:
     return bool(_ASK_BOT.search("\n".join(turn_texts(messages)).replace("\u2019", "'")))
 
 
+def _turn_text(messages) -> str:
+    return "\n".join(turn_texts(messages)).replace("\u2019", "'")
+
+
+def _clause_start(text: str, at: int) -> int:
+    return max(text.rfind(ch, 0, at) for ch in ".!?\n;,") + 1
+
+
+def _guarded(text: str, start: int, m: re.Match) -> bool:
+    return bool(_THANKS.search(text, start, m.end()) or _NEG_BEFORE.search(text[start:m.start()]))
+
+
 def _discount_ask(messages) -> re.Match | None:
-    text = "\n".join(turn_texts(messages)).replace("\u2019", "'")
+    text = _turn_text(messages)
     for m in _ASK_DISCOUNT.finditer(text):
-        start = max(text.rfind(ch, 0, m.start()) for ch in ".!?\n;,") + 1
-        if (_THANKS.search(text, start, m.end()) or _NEG_BEFORE.search(text[start:m.start()])
-                or m.group("bare") and _STATED.search(text, start, m.start())):
+        start = _clause_start(text, m.start())
+        if _guarded(text, start, m) or m.group("bare") and _STATED.search(text, start, m.start()):
             continue
         return m
     return None
@@ -129,6 +141,17 @@ def discount_amount(messages) -> str | None:
 
 def haggle_due(messages) -> bool:
     return asks_discount(messages) and not asks_if_bot(messages)
+
+
+def price_vetoed(messages) -> bool:
+    text = _turn_text(messages)
+    return any(_guarded(text, _clause_start(text, m.start()), m)
+               for rx in (_ASK_DISCOUNT, _PRICE_WORD) for m in rx.finditer(text))
+
+
+def price_ask(c) -> bool:
+    turn = his_turn(c)
+    return haggle_due(turn) or bool(getattr(c, "price_ask", False)) and not asks_if_bot(turn)
 
 
 def _below(amount: str | None, price_cents: int) -> bool:
@@ -223,7 +246,7 @@ def discount_ask_due(f, c, settings) -> bool:
     return bool(_rated_ask_ready(f, c) and not getattr(c, "turn_photo", False)
                 and wcfi_rate.discounts(wcfi_rate.state_of(f)) == 1
                 and wcfi_rate.second_discount_open(f, settings)
-                and (haggle_due(turn := his_turn(c)) or pic_rating.last_rating(f) is None and asks_if_bot(turn)))
+                and (price_ask(c) or pic_rating.last_rating(f) is None and asks_if_bot(his_turn(c))))
 
 
 def discount_ask_lines(f, settings) -> list[str]:
@@ -465,7 +488,7 @@ async def _nopic_step(t: _Turn) -> bool:
     await wcfi_rate._send_and_stamp(
         t, [t.cfg.settings.rate_reask_line], f"wcfi_bot_pic_ask:{t.c.fan_id}:{st.get('asked_rated_at')}:{n}",
         lambda _fan, now: {STATE_KEY: {"pic_asks": n, "pic_reask_at": now}}, ledger=True, first_lands=True,
-        still=lambda: _nopic_still(t, n))
+        still=lambda: _nopic_still(t, n), react=True)
     if t.sent_ok:
         t.out.kind = "rate_pic_reasked"
     return True

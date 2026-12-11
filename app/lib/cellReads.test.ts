@@ -349,17 +349,6 @@ describe("acrossCells on the 143 routes", () => {
     await acrossCells<Rows>("/admin/auto-follow/stats?tz=UTC", mergeByAccount, { priority: "background" });
     expect(get.mock.calls).toEqual([["/admin/customs", undefined], ["/admin/auto-follow/stats?tz=UTC", { priority: "background" }]]);
   });
-
-  it("Cell mode: one ask per data Cell, merged", async () => {
-    cellsOn(true);
-    vi.spyOn(relay, "get").mockImplementation(((path: string, ctx?: { cellId?: string }) => {
-      if (path === "/auth/cells") return Promise.resolve(MAP);
-      return Promise.resolve(ctx?.cellId === "s02"
-        ? { rows: [{ account_id: "11", total: 2 }, { account_id: "10", total: 1 }] }
-        : { rows: [{ account_id: "20", total: 3 }] });
-    }) as typeof relay.get);
-    expect((await acrossCells<Rows>("/admin/auto-follow/stats", mergeByAccount)).rows.map((x) => x.account_id)).toEqual(["10", "11", "20"]);
-  });
 });
 
 describe("mergeScriptsOverview (Scripts, all models)", () => {

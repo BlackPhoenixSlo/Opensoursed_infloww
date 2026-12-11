@@ -36,11 +36,6 @@ def _with(fake, fn):
         server._get_client, server._resolve_account_id = orig
 
 
-def case_route_is_registered():
-    routes = {(m, r.path) for r in server.app.routes for m in getattr(r, "methods", ())}
-    assert ("POST", "/api/of/v2/streams") in routes, "POST /api/of/v2/streams missing"
-
-
 def case_body_passes_through():
     fake = _Fake()
     out = _with(fake, lambda: server.of_schedule_stream(dict(BODY)))

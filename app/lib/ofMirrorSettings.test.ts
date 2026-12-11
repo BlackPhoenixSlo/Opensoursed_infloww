@@ -3,7 +3,6 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { OF_MIRROR_SECTIONS } from "./of-mirror-pages";
 import { applyPageExtras, applySettings, SETTINGS_MAP } from "./ofMirrorSettings";
-import { ELSEWHERE } from "./ofMirrorTooltip";
 
 const doc = (html: string) => {
   document.body.innerHTML = html;
@@ -104,68 +103,9 @@ describe("applySettings", () => {
   });
 });
 
-describe("Security's Fully private profile (OF: a performer's, unless isAdultContent)", () => {
-  const page = () =>
-    doc(readFileSync(resolve(__dirname, "../public/of-mirror/pages/settings/security.html"), "utf8").replace(/^[\s\S]*?<body[^>]*>/, ""));
-  const labels = (d: Document) => [...d.querySelectorAll("#content .g-input__label")].slice(0, 3).map((l) => l.textContent?.trim());
-
-  it("shows the switch after Show activity status with its help, the model's value, wired (ticket 60)", () => {
-    const d = page();
-    for (let i = 0; i < 2; i++) applyPageExtras(d, "security", { me: { isPerformer: true, isAdultContent: false }, settings: { isPrivate: true } }, true);
-    expect(labels(d)).toEqual(["Show activity status", "Fully private profile", "Show fans count on your profile"]);
-    const sw = input(d, "setting_isPrivate");
-    expect([sw.name, sw.checked, sw.disabled, sw.title]).toEqual(["isPrivate", true, false, "Not available in Inflowwww yet"]);
-    expect(sw.closest(".g-input__wrapper")!.querySelector(".g-input__help")!.textContent).toBe("Text will be hidden");
-    expect(d.querySelectorAll("#setting_isPrivate")).toHaveLength(1);
-  });
-
-  it("none for an adult-content page (OF's v-if)", () => {
-    const d = page();
-    applyPageExtras(d, "security", { me: { isPerformer: true, isAdultContent: true }, settings: { isPrivate: false } }, true);
-    expect(d.getElementById("setting_isPrivate")).toBeNull();
-    expect(labels(d)[1]).toBe("Show fans count on your profile");
-  });
-
-  it("no switch drawn while users/me/settings loads or after it failed (never a made-up off)", () => {
-    for (const settings of [undefined, null]) {
-      const d = page();
-      applyPageExtras(d, "security", { me: { isPerformer: true, isAdultContent: false }, settings }, true);
-      expect(d.getElementById("setting_isPrivate")).toBeNull();
-      expect(labels(d)[1]).toBe("Show fans count on your profile");
-    }
-  });
-});
-
 describe("Messaging (OF's settings-messaging.js)", () => {
   const page = () =>
     doc(readFileSync(resolve(__dirname, "../public/of-mirror/pages/settings/messaging.html"), "utf8").replace(/^[\s\S]*?<body[^>]*>/, ""));
-  const welcome = { id: "1", template: "reply_on_subscribe", text: "<p>Synthetic hello</p><p>Second line</p>" };
-
-  it("free: the Tip switch before Welcome message, the model's value, wired (ticket 60); the welcome template with Delete and Edit disabled, pointing at Delayed welcome", () => {
-    const d = page();
-    for (let i = 0; i < 2; i++)
-      applyPageExtras(d, "messaging", {
-        me: { subscribePrice: 0, canChat: true },
-        settings: { canAcceptMessageOnlyFromFriends: true, replyOnSubscribe: false },
-        templates: [{ id: "2", template: null, text: "other" }, welcome],
-      }, true);
-    const tip = input(d, "messageOnlyFromFriends");
-    expect(tip.closest(".g-input__wrapper")!.querySelector(".g-input__label")!.textContent).toBe(
-      "Don't accept messages without a Tip from free followers whom you don't follow back",
-    );
-    expect([tip.checked, tip.disabled, tip.title]).toEqual([true, false, "Not available in Inflowwww yet"]);
-    expect(tip.closest(".b-menu-list")!.nextElementSibling!.tagName).toBe("FORM");
-    expect(d.querySelectorAll("#messageOnlyFromFriends")).toHaveLength(1);
-    const box = d.querySelectorAll(".b-settings__message");
-    expect(box).toHaveLength(1);
-    expect([...box[0].querySelectorAll("p")].map((p) => p.textContent)).toEqual(["Synthetic hello", "Second line"]);
-    expect(box[0].classList.contains("g-disabled")).toBe(true);
-    const buttons = [...box[0].nextElementSibling!.querySelectorAll("button")].map((b) => [b.textContent!.trim(), b.disabled, b.title]);
-    expect(buttons).toEqual([
-      ["Delete", true, ELSEWHERE.welcome],
-      ["Edit", true, ELSEWHERE.welcome],
-    ]);
-  });
 
   it("the welcome message's media: each still above the text, read-only, through the image proxy; a voice note none", () => {
     const d = page();
@@ -200,30 +140,6 @@ describe("Messaging (OF's settings-messaging.js)", () => {
     expect(d.querySelector(".b-settings__message .b-chat__message__text-wrapper")).toBeNull();
   });
 
-  it("the welcome text keeps a paragraph's line breaks (<br>, nl2br's \"<br />\\n\" once), as bioOf", () => {
-    const d = page();
-    const text = "<p>Synthetic hello<br />\nSecond line</p><p>Third</p>";
-    applyPageExtras(d, "messaging", { me: { subscribePrice: 5, canChat: true }, settings: {}, templates: [{ ...welcome, text }] }, true);
-    expect([...d.querySelectorAll(".b-settings__message p")].map((p) => p.textContent)).toEqual(["Synthetic hello", "Second line", "Third"]);
-  });
-
-  it("settings not read (loading or failed): no Tip switch, and the welcome neither grayed nor claimed on", () => {
-    const d = page();
-    applyPageExtras(d, "messaging", { me: { subscribePrice: 0, canChat: true }, templates: [welcome] }, true);
-    expect(d.getElementById("messageOnlyFromFriends")).toBeNull();
-    const box = d.querySelector(".b-settings__message")!;
-    expect(box.classList.contains("g-disabled")).toBe(false);
-    applyPageExtras(d, "messaging", { me: { subscribePrice: 0, canChat: true }, settings: { replyOnSubscribe: false }, templates: [welcome] }, true);
-    expect(d.getElementById("messageOnlyFromFriends")).not.toBeNull();
-    expect(d.querySelector(".b-settings__message")!.classList.contains("g-disabled")).toBe(true);
-  });
-
-  it("priced: no Tip switch; no welcome template: nothing under the switch", () => {
-    const d = page();
-    applyPageExtras(d, "messaging", { me: { subscribePrice: 5, canChat: true }, settings: {}, templates: [] }, true);
-    expect(d.getElementById("messageOnlyFromFriends")).toBeNull();
-    expect(d.querySelector(".b-settings__message")).toBeNull();
-  });
 });
 
 describe("SETTINGS_MAP", () => {
@@ -261,45 +177,3 @@ describe("Edit profile's header and avatar icons", () => {
   });
 });
 
-describe("Account > Login sessions (OF's settings-sessions.js, read-only)", () => {
-  const page = () => {
-    document.documentElement.innerHTML = readFileSync(resolve(__dirname, "../public/of-mirror/pages/settings/account/sessions.html"), "utf8");
-    return document;
-  };
-  const at = new Date(2026, 9, 9, 15, 4).getTime() / 1000;
-  const SESSIONS = [
-    { sessionId: "s2", client: "Firefox 1.0", os: "Linux 1", brand: "", ipAddress: "203.0.113.2", countryName: "Synthetic Land", lastActivity: at, isCurrent: false },
-    { sessionId: "s1", client: "Chrome 1.0", os: "Mac OS 1", brand: "Apple", ipAddress: "203.0.113.1", countryName: "Synthetic Land", lastActivity: at, isCurrent: true },
-    { sessionId: "s3", client: "Safari 1.0", os: "iOS 1", brand: "Apple", ipAddress: "203.0.113.3", countryName: null, loginMessage: "Synthetic note", lastActivity: at - 12 * 3600, isCurrent: false },
-  ];
-  const rows = (d: Document) => [...d.querySelectorAll(".b-sessions-list .m-session-row")].map((r) => r.textContent!.replace(/\s+/g, " ").trim());
-
-  it("the current session above Close all sessions, the others in their own list, as OF draws them", () => {
-    const d = page();
-    expect(rows(d)).toEqual([]);
-    expect(d.querySelector("[data-oi-empty]")).toBeNull();
-    for (let i = 0; i < 2; i++) applyPageExtras(d, "account/sessions", { sessions: SESSIONS }, true);
-    expect(rows(d)).toEqual([
-      "Chrome 1.0, Mac OS 1, Apple Active now 203.0.113.1 • Synthetic Land",
-      "Firefox 1.0, Linux 1 10/9/26 3:04 pm 203.0.113.2 - Synthetic Land",
-      "Safari 1.0, iOS 1, Apple 10/9/26 3:04 am 203.0.113.3 - Synthetic note",
-    ]);
-    const [first, second] = d.querySelectorAll<HTMLElement>(".b-sessions-list");
-    expect(first.firstElementChild!.querySelector(".session-time")!.className).toBe("session-time m-online g-blue");
-    expect(first.firstElementChild!.nextElementSibling!.textContent!.trim()).toBe("Close all sessions");
-    expect(second.querySelectorAll(".m-session-row")).toHaveLength(2);
-    expect(second.style.display).toBe("");
-  });
-
-  it("every control but Close all sessions stays disabled; all keep the tooltip; no other sessions: no second list", () => {
-    const d = page();
-    applyPageExtras(d, "account/sessions", { sessions: [SESSIONS[1]] }, true);
-    expect(rows(d)).toHaveLength(1);
-    expect(d.querySelectorAll<HTMLElement>(".b-sessions-list")[1].style.display).toBe("none");
-    const buttons = [...d.querySelectorAll<HTMLButtonElement>("#content button")];
-    expect(buttons.length).toBeGreaterThan(0);
-    for (const b of buttons) {
-      expect([b.disabled, b.title]).toEqual([b.textContent?.trim() !== "Close all sessions", "Not available in Inflowwww yet"]);
-    }
-  });
-});

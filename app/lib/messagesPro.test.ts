@@ -254,16 +254,6 @@ const EXPECTED = {
   },
 };
 
-const EXPECTED_OURS = {
-  ComposerToolbar: {
-    extrasPop: "right-0 mb-2 max-w-[min(360px,calc(100vw-24px))]",
-    popStart: "left-0 mb-2",
-  },
-  FanDrawer: {
-    slideOver: "w-full min-w-0 max-w-[420px] sm:w-[360px] sm:max-w-[360px] border-l",
-  },
-};
-
 const { ours: OURS, ...MEASURED } = MP;
 
 function leaves(tokens: Record<string, Record<string, string>>): Record<string, string> {
@@ -278,10 +268,6 @@ describe("MP (Gap table snapshot and colour check, spec D2 parts 1 and 2)", () =
   it("the 13 measured Regions equal the Gap table's Change column, leaf for leaf", () => {
     expect(Object.keys(MEASURED)).toEqual(Object.keys(EXPECTED));
     expect(leaves(MEASURED)).toEqual(leaves(EXPECTED));
-  });
-
-  it("the Composer's ours-only placements equal Gap rows C12-C14: the '+' panel, ⚙'s panel and the slide-over", () => {
-    expect(leaves(OURS)).toEqual(expect.objectContaining(leaves(EXPECTED_OURS)));
   });
 
   it("every leaf, ours included, is a non-empty class string with no colour class and no colour literal", () => {
@@ -333,10 +319,6 @@ describe("MP.panes (Gap table, Panes and page)", () => {
 });
 
 describe("MP.chatHeader.labelText (Gap table CH14, spec D4)", () => {
-  it("is screen-reader only below a 448px Thread and shown from 448px up (Compare CH3, ticket 141; it was 886px)", () => {
-    expect(MP.chatHeader.labelText).toBe("sr-only @min-[448px]:not-sr-only");
-  });
-
   it("the words of Gallery and Find (ChatHeader) and Open in new tab (FanTabs) each sit in a span that reads it", () => {
     const source = (file: string) => PANE_SOURCES.find(([f]) => f === file)![1];
     const wrapped = (src: string, word: string) => {

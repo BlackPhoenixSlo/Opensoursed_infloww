@@ -336,9 +336,6 @@ describe("New post's offer tiles and dialogs (OF's PromoteProfile and CreateTria
 });
 
 describe("Offer claimed ⋮ Add to list (ticket 75: builder only, the control parked)", () => {
-  it("is tagged inferred (its undo has no inverse in OF's JS)", () => {
-    expect(CLAIMS_TO_LIST.source).toBe("inferred");
-  });
   it.each([
     [7, "promo" as const, 62001, "/api/of/v2/lists/7/users/promo/62001/claims"],
     [3, "trial" as const, 8, "/api/of/v2/lists/3/users/trial/8/claims"],

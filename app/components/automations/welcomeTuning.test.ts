@@ -20,7 +20,7 @@ const DEFAULTS: TuningJson = {
   rate_discount_caption: "{pct}% off", rate_unclear_line: "clearer pls", bot_opener_pct: 50, gif_ladder: [0.7, 0.8, 0.9], gif_only_pct: 5, bot_opener_lines: ["im a bot", "rate it"], bot_rated_lines: ["rated already", "face too"], welcome_line: "hey bb",
   early_close: true, early_close_lead: 2, early_tease_turns: 1,
   haggle_tease_pct: 50, haggle_nudge_on: true, haggle_max_nudges: 2, rate_nopic_asks: 2, rate_nopic_wait_min: 120, rate_nopic_caption: "{pct}% off anyway", rate_reask_line: "send it",
-  sell_on: true, sell_min: 2, sell_max: 7, sell_pct: 100, personal_caption_on: true, personal_ask_on: true, rate_discount_headline: "{pct}% OFF", rich_rate_on: true,
+  sell_on: true, sell_min: 2, sell_max: 7, sell_pct: 100, personal_caption_on: true, personal_ask_on: true, rate_discount_headline: "{pct}% OFF", rich_rate_on: true, react_first_on: true,
 };
 const META = tuningMetaOf({ default: DEFAULTS, limits: {
   max_turns: [1, 60], reply_temperature: [0, 1.5], reply_max_chars: [100, 1000], history_tail: [1, 40],
@@ -291,6 +291,7 @@ describe("closing sell knobs", () => {
     ["caption off", { type: "switch", k: "personal_caption_on", on: false }, { personal_caption_on: false }],
     ["personal ask off", { type: "switch", k: "personal_ask_on", on: false }, { personal_ask_on: false }],
     ["rich rating off", { type: "switch", k: "rich_rate_on", on: false }, { rich_rate_on: false }],
+    ["react first off", { type: "switch", k: "react_first_on", on: false }, { react_first_on: false }],
     ["headline", { type: "text", k: "rate_discount_headline", v: "{pct}% off!" }, { rate_discount_headline: "{pct}% off!" }],
   ])("%s: only that key stored, Reset drops it", (_n, a, want) => {
     const field = a.k;

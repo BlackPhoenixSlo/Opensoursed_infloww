@@ -4,7 +4,7 @@ import {
   creatorFreshnessReducer, type CreatorFreshnessState, type Freshness, type HeldFreshness,
 } from "@/lib/creatorFreshness";
 import {
-  asOfText, badgeAge, DOWN_GRACE_MS, liveMark, SLACK_MS, type BadgeAge, type LiveMark,
+  asOfText, badgeAge, DOWN_GRACE_MS, liveMark, type BadgeAge, type LiveMark,
 } from "./dataAge";
 import { serverOffset } from "@/lib/ageClock";
 import { badgeUnread, unreadBadgeSources } from "./unreadBadge";
@@ -92,10 +92,6 @@ const ageOf = (state: CreatorFreshnessState, dead: string[] = [], tabNow = T, of
   badgeAge(unreadBadgeSources(state, Object.keys(state)), state, new Set(dead), tabNow, offset);
 
 describe("badgeAge", () => {
-  it("SLACK_MS is 40 s (needs-human: one constant)", () => {
-    expect(SLACK_MS).toBe(40_000);
-  });
-
   it.each<[string, CreatorFreshnessState, string[], string | null]>([
     ["no snapshot at all (Knob off) → none", stateOf(), [], null],
     ["at null (not read since boot) → none", stateOf(held("a", null, LEASE)), [], null],

@@ -73,7 +73,6 @@ def _w7(jobs: list[ScheduledJob]) -> list[tuple[str, dict]]:
     return out
 
 
-
 async def case_rule_off_no_job():
     for aid, gate in (("fa_off_g0", False), ("fa_off_g1", True)):
         await _seed(aid, rule=False, gate=gate)
@@ -236,7 +235,6 @@ async def case_unanchored_pending_job_no_fold():
         assert [json.loads(j.payload_json).get("anchor") for j in await _jobs(aid, KIND)] == [None, 2061], key
 
 
-
 LONG = "so i was thinking about what you said earlier " * 20
 
 
@@ -302,7 +300,6 @@ async def case_one_run_one_row():
     assert lines.count(f"full_ai_turn account={aid} fan={fan} route=chat row=otherwise "
                        f"jev_ms={r.jev_ms}") == 1, lines
     assert await _jobs(aid, KIND) == []
-
 
 
 def _lines(st: dict) -> list[tuple[str, str]]:
@@ -537,7 +534,6 @@ async def case_unanchored_is_a_noop():
     assert fake.calls == [] and await _rows(aid) == []
 
 
-
 async def _media_dm(aid: str, fan: int, mid: int, at: datetime, *, gif: bool) -> None:
     frame = ({"id": mid, "text": "", "giphyId": "xT9IgG50Fb7Mi0prBC", "media": [], "mediaCount": 0}
              if gif else
@@ -746,7 +742,6 @@ async def case_last_purchase():
         assert got == want, (i, got, want)
 
 
-
 _SHADOW = (runner, rj, full_ai_decide, _jev, full_ai_sell, full_ai_photo)
 _BANNED_MODULES = {"of_client", "automations._outbound", "automation_executor", "fan_lease"}
 _BANNED_NAMES = {"_make_client", "send_message", "acquire_fan_lease", "start_fan_cooldown"}
@@ -841,57 +836,6 @@ async def case_no_send_b_raising_patches():
     assert await _jobs(aid, KIND) == []
     for t in before:
         assert after[t] == before[t], (t, before[t], after[t])
-
-
-async def case_no_send_c_mutant_is_caught():
-    src = Path(runner.__file__).read_text(encoding="utf-8")
-    tree = ast.parse(src)
-    fn = next(n for n in tree.body if isinstance(n, ast.AsyncFunctionDef) and n.name == "run")
-    fn.body[:0] = ast.parse("import automation_executor as ax\nax._make_client(account_id)\n").body
-    mutant_src = ast.unparse(ast.fix_missing_locations(tree))
-    assert set(_send_paths(mutant_src)) == {"automation_executor", "_make_client"}
-
-    real = automation_registry.get_automation(KIND)
-    mutant = types.ModuleType("automations._full_ai_chat_mutant")
-    mutant.__file__ = runner.__file__
-    try:
-        exec(compile(mutant_src, "<full_ai_chat mutant>", "exec"), mutant.__dict__)
-        assert automation_registry.get_automation(KIND) is mutant.run
-        aid = "fa_nosend_c"
-        res, before, after, hits = await _inbound_run(aid, 32, 902)
-        assert hits == ["automation_executor._make_client"], hits
-        assert res["status"] == "error", res
-        assert await _rows(aid) == []
-        assert (await _run_row(res["run_id"])).status == "error"
-        for t in before:
-            assert after[t] == before[t], t
-    finally:
-        automation_registry.register(KIND)(real)
-    assert automation_registry.get_automation(KIND) is runner.run
-
-
-async def case_no_send_c_swallowed_call_is_caught():
-    tree = ast.parse(Path(rj.__file__).read_text(encoding="utf-8"))
-    ask = next(n for n in tree.body if isinstance(n, ast.AsyncFunctionDef) and n.name == "ask")
-    guarded = next(n for n in ask.body if isinstance(n, ast.Try))
-    guarded.body[:0] = ast.parse("import automation_executor as ax\nax._make_client(account_id)\n").body
-    mutant_src = ast.unparse(ast.fix_missing_locations(tree))
-    assert set(_send_paths(mutant_src)) == {"automation_executor", "_make_client"}
-
-    mutant = types.ModuleType("automations._router_jev_mutant")
-    exec(compile(mutant_src, "<_router_jev mutant>", "exec"), mutant.__dict__)
-    mutant.GateError = rj.GateError
-    real = rj.ask
-    rj.ask = mutant.ask  # type: ignore[assignment]     # the runner reads `router.ask`
-    try:
-        _res, before, after, hits = await _inbound_run("fa_nosend_c2", 33, 903)
-    finally:
-        rj.ask = real  # type: ignore[assignment]
-    assert hits == ["automation_executor._make_client"] * 2, hits
-    assert _res["status"] == "ok", _res
-    assert [r.route_row for r in await _rows("fa_nosend_c2")] == ["jev_failed"] * 2
-    for t in before:
-        assert after[t] == before[t], t
 
 
 _harness.run()

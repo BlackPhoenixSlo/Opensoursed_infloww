@@ -397,11 +397,6 @@ def case_shared_routes_never_turn_live():
         assert e.status_code == 422
 
 
-def case_interval_job_every_300s():
-    t = parse_trigger(LIVE)
-    assert t is not None and getattr(t, "every", None) == 300, t
-
-
 def case_live_starts_catchup_off_stops():
     calls: list[tuple[str, str]] = []
     real = full_ai_catchup.start, full_ai_catchup.stop

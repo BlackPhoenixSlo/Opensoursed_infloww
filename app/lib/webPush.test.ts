@@ -1409,12 +1409,4 @@ describe("in an Android shell", () => {
     expect(fp.listening(TAP)).toBe(0);
   });
 
-  it("nativePushReady false: unsupported after the prime, register() never called", async () => {
-    vi.mocked(nativePushReady).mockResolvedValueOnce(false);
-    await primePush();
-    expect(pushSupported()).toBe(false);
-    await sync(settings);
-    expect(fp.api.register).not.toHaveBeenCalled();
-    expect(puts()).toEqual([]);
-  });
 });

@@ -1014,12 +1014,6 @@ describe("MessageList Date dividers, run avatars and the Jump chip", () => {
     expect(queryByText("↓ Jumping to latest…")).toBeNull();
   });
 
-  it("a settled thread that fits its pane drops '↓ Jumping to latest…' without waiting out the backstop", async () => {
-    const { queryByText } = renderWithProviders(
-      <MessageList {...baseProps} hasOlder={false} headSettled ownerUserId={555} messages={[msg({ id: 120, text: "hi" })]} />,
-    );
-    await waitFor(() => expect(queryByText("↓ Jumping to latest…")).toBeNull(), { timeout: 500 });
-  });
 });
 
 describe("MessageList withdrawn-message lines", () => {

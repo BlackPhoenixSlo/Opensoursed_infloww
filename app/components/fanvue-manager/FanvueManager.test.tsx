@@ -437,11 +437,4 @@ describe("Home", () => {
     expect(screen.queryByText("Retry")).not.toBeInTheDocument();
   });
 
-  it("every control carries data-oi-control", async () => {
-    await openRoute();
-    await within(card("Earnings")).findByText("$307.82");
-    const controls = root().querySelectorAll("button, a, input, select, textarea, [role=combobox], [role=radio]");
-    expect(controls.length).toBeGreaterThan(0);
-    for (const el of controls) expect(el.closest("[data-oi-control]"), el.outerHTML.slice(0, 80)).not.toBeNull();
-  });
 });

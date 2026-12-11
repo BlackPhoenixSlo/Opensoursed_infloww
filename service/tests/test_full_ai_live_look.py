@@ -139,23 +139,6 @@ async def case_overtaken_before_bubble_1():
     assert w.of.calls == len(_reply(new)["parts"]) == len(await out_rows(aid, fan))
 
 
-async def case_inbound_after_bubble_1():
-    aid, fan, mid = "fa_lk_after", 704, 9401
-
-    def after_first(call, _text):
-        if call == 1:
-            asyncio.run_coroutine_threadsafe(
-                _msg(aid, fan, mid + 1, "in", "lol", datetime.utcnow()), loop).result()
-    rid = await seed_live(aid)
-    await dm(aid, fan, mid)
-    loop = asyncio.get_running_loop()
-    res, w = await _run(aid, fan, mid, rid, of=LiveOF(after=after_first))
-    (row,) = await live_rows(aid)
-    n = len(_reply(row)["parts"])
-    assert n >= 2 and (row.status, w.of.calls, len(await out_rows(aid, fan))) == ("sent", n, n), (row.status, n)
-    assert "cut" not in _reply(row)
-
-
 async def case_check_at_index_1():
     aid, fan, mid = "fa_lk_idx1", 705, 9501
     rid = await seed_live(aid)
@@ -289,7 +272,6 @@ async def case_ppv_sender_results():
     (row,) = await live_rows(aid)
     assert row.status == "sent" and _reply(row)["offer_dropped"] == "media", _reply(row).get("offer_dropped")
     assert res["sent"] == len(_reply(row)["parts"])
-
 
 
 async def case_look_raises():

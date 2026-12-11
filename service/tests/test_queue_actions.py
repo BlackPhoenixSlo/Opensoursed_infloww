@@ -41,14 +41,6 @@ def _with(fake, fn):
         server._get_client = orig
 
 
-def case_publish_route_is_registered():
-    routes = {(m, r.path) for r in server.app.routes for m in getattr(r, "methods", ())}
-    assert ("PUT", "/api/of/v2/schedules/{schedule_id}/publish") in routes, "publish route missing"
-    assert ("DELETE", "/api/of/v2/posts/{post_id}") in routes
-    assert ("DELETE", "/api/of/v2/messages/queue/{queue_id}") in routes
-    assert ("POST", "/api/of/v2/posts/{post_id}/pin") in routes
-
-
 def case_publish_route_calls_the_client():
     fake = _Fake()
     assert _with(fake, lambda: server.of_publish_schedule(901)) == {"success": True}

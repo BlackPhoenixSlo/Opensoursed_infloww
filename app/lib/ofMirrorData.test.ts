@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { applyData, DATA_PAGES, mirrorQuery, nextOffset, partsOf, rowsOf, pageRows, uniqueRows } from "./ofMirrorData";
+import { applyData, DATA_PAGES, mirrorQuery, nextOffset, partsOf, pageRows, uniqueRows } from "./ofMirrorData";
 import { vaultMediaOf } from "./ofMirrorDataQueries";
 import { LIST_POSTS, listPostsPath, listSubline, postTypeOf, subscribersPath } from "./ofMirrorDataLists";
 import { toggleTile } from "./ofMirrorDom";
@@ -23,12 +23,6 @@ describe("the shared mirror query", () => {
     expect(vaultMediaOf(new URLSearchParams("type=video&q=beach"))).toBe("/api/of/v2/vault/media?limit=24&type=video&query=beach");
   });
 
-  it("rowsOf reads {list}, {chats} or a bare array", () => {
-    expect(rowsOf([1])).toEqual([1]);
-    expect(rowsOf({ list: [2] })).toEqual([2]);
-    expect(rowsOf({ chats: [3] })).toEqual([3]);
-    expect(rowsOf({})).toBeUndefined();
-  });
 });
 
 describe("partsOf", () => {

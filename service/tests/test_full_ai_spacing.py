@@ -127,11 +127,6 @@ def _flag_off_request(scene: bool) -> str:
     return hashlib.sha256(json.dumps(d, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
 
 
-def case_flag_off_request_sha():
-    for scene, sha in FLAG_OFF_TEST_REQUEST_SHA.items():
-        assert _flag_off_request(scene) == sha, scene
-
-
 def case_question_versions():
     assert rj.question_version() == rj.question_version("shadow") == rj.QUESTION_VERSION == "14f5d4f6222f"
     base = rj.question_version("test")

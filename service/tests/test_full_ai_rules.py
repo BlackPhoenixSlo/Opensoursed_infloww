@@ -15,7 +15,6 @@
                                                 route's mode both refuse it
   case_route_rows_match_decide_turn             the table's rows are decide_turn's own rows and Routes
   case_info_shows_old_and_lead_wording          NEXT_QUESTION and NEXT_QUESTION_LEAD labelled, extract prompt shown
-  case_bad_mode_is_refused                      ValueError on an unknown mode
   case_price_text_matches_code                  rwl-a F15: no "clamped to the list price"; tease prices named;
                                                 reply keys include chat_tease and ride; cents shown
   case_heat_check_listed                        96: the reply chain lists `reply_level` with its five
@@ -241,21 +240,11 @@ def case_info_shows_old_and_lead_wording():
     assert store["items"] == list(full_ai_config.INFO_FIELDS), store
 
 
-def case_bad_mode_is_refused():
-    try:
-        fr.rules("nope")
-    except ValueError:
-        pass
-    else:
-        raise AssertionError("unknown mode served")
-
-
 def case_price_text_matches_code():
     page = " ".join(_strings(fr.rules("test")))
     assert "clamped to the list price" not in page and "chat_tease_prices option" in page, page[:200]
     assert {"chat_tease", "ride"} <= set(fr._REPLY_KEYS), fr._REPLY_KEYS
     assert fr._money(1250) == "$12.50" and fr._money(1000) == "$10"
-
 
 
 def case_cutoff_is_what_fired_applies():

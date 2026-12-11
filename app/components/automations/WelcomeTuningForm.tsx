@@ -360,6 +360,8 @@ export function RatePicBlock(p: Props) {
         hint="line under the headline; with {pct} in it the headline is left out" />
       <SwitchField {...p} k="rich_rate_on" label="Rich rating"
         text="OnlyFans only: score big blue bold, % off bold in offer lines" />
+      <SwitchField {...p} k="react_first_on" label="React first"
+        text="Before an ask, offer or bot line, one short AI line reacts to what he just said" />
       <TextField {...p} k="rate_unclear_line" label="Clearer-pic line" hint="sent once when the pic is too dark or blurry to rate" />
       <TextField {...p} k="rate_reask_line" label="Ask-again line" hint="asks for the pic again when he chats on without one" />
       <TextField {...p} k="rate_nopic_caption" label="No-pic caption"

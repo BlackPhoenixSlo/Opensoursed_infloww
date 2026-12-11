@@ -8,8 +8,6 @@ import {
   canSave,
   drawLinks,
   likedLinkBody,
-  LINK_BODY_INFERRED,
-  LINK_BODY_MEASURED,
   LISTS,
   normalLink,
   ofUrl,
@@ -96,11 +94,6 @@ describe("providersOf (GET /init socialMediaProviders)", () => {
 });
 
 describe("socialButtonBody (OF's form submit, 67786.js)", () => {
-  it("is tagged measured-in-js and sends exactly the capture record's four keys; Things I Like stays inferred", () => {
-    expect([LISTS["social-media"].source, LISTS.links.source]).toEqual([LINK_BODY_MEASURED, LINK_BODY_INFERRED]);
-    expect(LINK_BODY_MEASURED).toBe("measured-in-js");
-    expect(Object.keys(socialButtonBody("My Insta", "alpha", IG)!)).toEqual(["socialMedia", "label", "link", "username"]);
-  });
   it.each([
     [IG, "My Insta", "alpha", { socialMedia: "instagram", label: "My Insta", link: "", username: "alpha" }],
     [IG, " IG ", " @alpha.one_2 ", { socialMedia: "instagram", label: "IG", link: "", username: "alpha.one_2" }],

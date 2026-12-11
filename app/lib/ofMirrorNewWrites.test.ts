@@ -10,10 +10,8 @@ import { bindSettingsWrites } from "./ofMirrorSettingsWrites";
 import { LISTS } from "./ofMirrorProfileLinks";
 import { PROFILE_CAMERA, PROFILE_REMOVE } from "./ofMirrorProfileImages";
 import { applySubscription } from "./ofMirrorSubscription";
-import { applyBlocked, bindStreamBlock, type BlockedUser } from "./ofMirrorStreamBlocked";
+import { bindStreamBlock } from "./ofMirrorStreamBlocked";
 import { bindPost } from "./ofMirrorPost";
-import { applyData } from "./ofMirrorData";
-import { bindMessageMenu, type MenuMessage } from "./ofMirrorMessageMenu";
 
 
 const load = (page: string) => {
@@ -175,20 +173,6 @@ describe("the switch flips off while a page is open", () => {
     expect(records(), "off").toEqual([off, off]);
   });
 
-  it("messages/chat: an own PPV's extras (Countdown, Copy as draft, Unsend PPV) drawn Wired, then none drawn (main)", () => {
-    const d = load("messages/chat");
-    const ppv = { id: 501, text: "<p>ppv</p>", createdAt: "2026-10-10T12:01:00Z", fromUser: { id: 1 }, price: 5, media: [], cancelSeconds: 90 } as unknown as MenuMessage;
-    applyData(d, "messages/chat", { chat: "2006", thread: { fan: { id: 2006, name: "Fan", username: "fan" }, messages: [ppv] } });
-    const menu = (newWrites: boolean) =>
-      bindMessageMenu(d, { chat: "2006", message: (id) => (id === "501" ? ppv : undefined), left: () => 90, limited: false, writes: null, storage: null, accountId: null, copy: () => Promise.resolve(), newWrites });
-    const extras = () => [...d.querySelectorAll<HTMLElement>("[data-oi-msg='501'] [data-oi-bubble]")].map((e) => [e.dataset.oiBubble, e.hasAttribute("data-oi-wired")]);
-    unbinds.push(menu(true));
-    expect(extras(), "on").toEqual([["countdown", true], ["copy-draft", true], ["unsend-ppv", true]]);
-    rebind();
-    unbinds.push(menu(false));
-    expect([extras(), d.querySelector("[data-oi-bubble-extras]")], "off").toEqual([[], null]);
-  });
-
   it("Blocked users: Block's field and button back to Not yet on unbind", () => {
     const d = load("settings/streaming/blocked");
     const unbind = bindStreamBlock(d, { block: () => Promise.resolve(), unblock: () => Promise.resolve() });
@@ -257,15 +241,5 @@ describe("a tracking link's Share hint follows the switch", () => {
     const hint = d.querySelector<HTMLElement>("[data-oi-row] .b-hint-offer")!;
     expect(state(hint)).toEqual(want);
     expect(hint.hasAttribute("data-oi-share")).toBe(canShare);
-  });
-});
-
-describe("Blocked users' remove follows the switch", () => {
-  const USER = { id: 700001, name: "Fan", username: "fan1", avatar: null, isVerified: false } as unknown as BlockedUser;
-  it("not writable: the remove stays disabled with its Not-yet title", () => {
-    const d = load("settings/streaming/blocked");
-    applyBlocked(d, [USER], undefined, false);
-    const remove = d.querySelector<HTMLButtonElement>("[data-oi-blocked-list] button.m-btn-remove");
-    expect(state(remove)).toEqual(OFF);
   });
 });

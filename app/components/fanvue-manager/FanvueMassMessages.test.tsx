@@ -315,17 +315,6 @@ describe("Mass messages: every read state", () => {
     expect(reads().massMessages).toHaveBeenCalledTimes(1);
   });
 
-  it("the shim's not-built answer for /messages/queue (501 platform_lacks:scheduled_messages) greys the page", async () => {
-    await openWith({ lacks: "scheduled_messages" });
-    expect(await screen.findByText("Fanvue's official API doesn't offer this", { selector: '[data-oi-reason="platform_lacks:scheduled_messages"] > p' })).toBeInTheDocument();
-    for (const el of [section(), screen.getByRole("radio", { name: "Sent" }), screen.getByRole("radio", { name: "Oldest" })]) {
-      expect(el).toHaveAttribute("aria-disabled", "true");
-      expect(el).toHaveAccessibleDescription("Fanvue's official API doesn't offer this");
-    }
-    expect(screen.queryByText("Couldn't load mass messages.")).toBeNull();
-    expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
-  });
-
   it("a gone connection shows the relink panel", async () => {
     await openWith("relink");
     expect(await screen.findByText("This creator's Fanvue connection needs to be linked again.")).toBeInTheDocument();

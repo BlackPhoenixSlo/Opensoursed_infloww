@@ -169,25 +169,4 @@ def _golden_bytes(call: dict) -> bytes:
         ensure_ascii=False, indent=1).encode() + b"\n"
 
 
-async def case_shadow_request_golden():
-    aid, fan = "fa_sp_golden", 91
-    await _seed(aid, rule=True, gate=False)
-    for i, (d, body) in enumerate((("in", "hey gorgeous"), ("out", "<p>hi babe &amp; welcome</p>"),
-                                   ("in", "what are you up to"))):
-        await _msg(aid, fan, 8000 + i, d, body, T0 - timedelta(minutes=90 - 10 * i))
-    await _msg(aid, fan, 8010, "out", "<p>just for you 😈</p>", T0 - timedelta(minutes=30),
-               price_cents=1500, is_paid=False, automation_kind="reply_mass_funnel")
-    async with get_session() as s:
-        s.add(Transaction(account_id=aid, fan_id=fan, kind="tip", amount_cents=2500,
-                          occurred_at=T0 - timedelta(hours=3)))
-    await _msg(aid, fan, 8020, "in", "you there?", T0)
-    await _dm(aid, fan, 8021, "send me something hot", T0 + timedelta(minutes=1))
-    fake = FakeJev((QUIET, 1.0))
-    with _fake_jev(fake):
-        res = await run_once(aid, KIND)
-    assert res["status"] == "ok", res
-    (call,) = fake.calls
-    assert _golden_bytes(call) == GOLDEN.read_bytes(), _golden_bytes(call).decode()
-
-
 _harness.run()

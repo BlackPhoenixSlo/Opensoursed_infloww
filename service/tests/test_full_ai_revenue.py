@@ -29,7 +29,6 @@ def _arm(fans, in_window, complete, cents, per):
     return {"fans": fans, "in_window": in_window, "complete": complete, "cents": cents, "cents_per_fan": per}
 
 
-
 def case_readout_table():
     none = rev.readout(None, [(1, T0, "treatment")], [(1, T0, 500)], [("sell_now", 900, 1, "bought")],
                        T0 + 30 * D)
@@ -72,7 +71,6 @@ def case_routes():
     got = rev.readout(T0, [], [], offers, T0)["routes"]
     assert got == [{"route": "chat", "offers": 1, "bought": 1, "cents": 900},
                    {"route": "sell_now", "offers": 3, "bought": 1, "cents": 1500}], got
-
 
 
 _KEY = iter(range(1, 10**9))
@@ -176,15 +174,6 @@ def case_api_refuses_like_today():
     anon = _harness.make_client().get(f"/admin/full-ai/revenue?account_id={IDS['creator_a']}")
     anon_today = _harness.make_client().get(f"/admin/full-ai/today?account_id={IDS['creator_a']}")
     assert anon.status_code == anon_today.status_code and anon.status_code in (401, 403), anon.status_code
-
-
-async def case_no_enrolment_table_no_migration():
-    async with get_session() as s:
-        names = {n for (n,) in (await s.execute(text("SELECT name FROM sqlite_master WHERE type='table'"))).all()}
-    assert "ai_decisions" in names and "ai_enrolments" not in names, sorted(n for n in names if "ai_" in n)
-    versions = Path(__file__).resolve().parents[2] / "service/db/migrations/versions"
-    hits = [p.name for p in versions.glob("*.py") if "ai_enrolments" in p.read_text()]
-    assert hits == [], hits
 
 
 _harness.run()

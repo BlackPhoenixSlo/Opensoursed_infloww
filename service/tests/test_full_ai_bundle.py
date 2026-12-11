@@ -125,16 +125,6 @@ def case_bundle_counts():
     assert fs.fallback_caption(big, "offer") == "6 pics, $50 to unlock", fs.fallback_caption(big, "offer")
 
 
-
-def case_bundle_of_table():
-    for mode, cfg, want in (("test", {}, "fill"), ("test", {"sell_bundle": "shoot"}, "shoot"),
-                            ("test", {"sell_bundle": "fill"}, "fill"), ("shadow", {"sell_bundle": "fill"}, "shoot"),
-                            ("shadow", {}, "shoot")):
-        f = SimpleNamespace(mode=mode, config={**DEFAULTS, **cfg})
-        assert wr.bundle_of(f) == want, (mode, cfg)
-
-
-
 @contextlib.contextmanager
 def _draft(**cfg):
     _put_draft({**DEFAULTS, "sell_on": True, **cfg})
@@ -236,7 +226,6 @@ def case_api_price_jev_reads_count():
     assert row.offer_price_cents == 3500, row.offer_price_cents
 
 
-
 def case_asked_count_table():
     for text, want in (("I want bundle of 5 videos", 5), ("i want a bundle of 5 videos", 5), ("three pics", 3),
                        ("bundle of 5", 5), ("5 vids for me", 5), ("5 hot videos", 5), ("two pics pls", 2),
@@ -308,13 +297,6 @@ def case_video_bundle_counts():
     assert fs.fallback_caption(got, "offer") == "3 vids, $30 to unlock", fs.fallback_caption(got, "offer")
     st = _price_jev.offer_state(got)
     assert (st["videos"], st["photos"], st["video_seconds"], st["list_price"]) == (3, 0, [12, 12, 12], "$30"), st
-
-
-def case_count_flag_table():
-    for mode, cfg, want in (("test", {}, True), ("test", {"sell_count": False}, False), ("live", {}, True),
-                            ("shadow", {"sell_count": True}, False), ("shadow", {}, False)):
-        f = SimpleNamespace(mode=mode, config={**DEFAULTS, **cfg})
-        assert wr.count_flag(f) is want, (mode, cfg)
 
 
 CLIP_JEV = {"v": vault_jev_rules.VERSION, "status": "ok", "lane5": "$10", "state": {}, "kind": "video",

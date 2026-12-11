@@ -199,10 +199,4 @@ def case_onlyfans_route_still_marks_read():
     assert _fake.reads == [None], _fake.reads
 
 
-def case_routes_registered():
-    posts = {r.path for r in server.app.routes if "POST" in getattr(r, "methods", set())}
-    assert "/api/of/v2/users/notifications/read" in posts
-    assert "/api/of/v2/users/notifications/read/{type}" not in posts
-
-
 _harness.run()

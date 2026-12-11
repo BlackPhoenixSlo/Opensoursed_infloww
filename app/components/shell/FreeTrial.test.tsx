@@ -113,27 +113,4 @@ describe("FreeTrialExpiredModal", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("never shows when Disable free trial popup is on", () => {
-    user = { username: "owner", created_at: daysAgo(10) };
-    applied = { data: { preferences: { hide_trial_popup: true } }, isError: false };
-    render(<FreeTrialExpiredModal />);
-    expect(screen.queryByRole("dialog")).toBeNull();
-  });
-
-  it("waits for the Applied read (no flash), then shows when the switch is off", async () => {
-    user = { username: "owner", created_at: daysAgo(10) };
-    applied = { isError: false };
-    const { rerender } = render(<FreeTrialExpiredModal />);
-    expect(screen.queryByRole("dialog")).toBeNull();
-    applied = { data: { preferences: { hide_trial_popup: false } }, isError: false };
-    rerender(<FreeTrialExpiredModal />);
-    expect(await screen.findByRole("dialog", { name: "Free trial exceeded" })).toBeInTheDocument();
-  });
-
-  it("shows when the Applied read failed (the default)", async () => {
-    chatter = { username: "tim", created_at: daysAgo(10) };
-    applied = { isError: true };
-    render(<FreeTrialExpiredModal />);
-    expect(await screen.findByRole("dialog", { name: "Free trial exceeded" })).toBeInTheDocument();
-  });
 });

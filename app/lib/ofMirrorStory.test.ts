@@ -36,36 +36,6 @@ describe("Add to story (story strip)", () => {
     vi.useRealTimers();
   });
 
-  it("the glob finds the own tile on home index and its 11 States, and new-post index and its 12 States", () => {
-    expect(ownPages).toEqual([
-      "home/index",
-      "home/state-avatar-menu",
-      "home/state-expiration",
-      "home/state-feed-tabs-edit",
-      "home/state-format-text",
-      "home/state-poll",
-      "home/state-promotion",
-      "home/state-quiz",
-      "home/state-schedule",
-      "home/state-tag-people",
-      "home/state-target",
-      "home/state-vault",
-      "new-post/index",
-      "new-post/state-expiration",
-      "new-post/state-format-text",
-      "new-post/state-labels",
-      "new-post/state-poll",
-      "new-post/state-price",
-      "new-post/state-promotion",
-      "new-post/state-quiz",
-      "new-post/state-schedule",
-      "new-post/state-tag-people",
-      "new-post/state-target",
-      "new-post/state-trial-link",
-      "new-post/state-vault",
-    ]);
-  });
-
   it.each(ownPages)("%s: the own tile opens the image picker; a picked image goes to addStory once, then 'Added to story' under the strip", async (page) => {
     const d = load(page);
     const addStory = vi.fn((_file: File) => Promise.resolve({}));

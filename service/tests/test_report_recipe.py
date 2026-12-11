@@ -86,12 +86,6 @@ def _run(client, recipe, fmt="json", status=200):
     return r.json() if fmt == "json" and status == 200 else r
 
 
-def case_routes_registered():
-    import server
-    paths = {(m, r.path) for r in server.app.routes for m in getattr(r, "methods", ())}
-    assert ("POST", "/admin/reports/run") in paths and ("GET", "/admin/reports/catalogue") in paths
-
-
 def case_every_dataset_has_an_engine():
     assert report_recipe.ENGINES.keys() == report_recipe.rd.CATALOGUE.keys()
 

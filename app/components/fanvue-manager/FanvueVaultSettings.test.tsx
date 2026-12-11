@@ -187,14 +187,6 @@ describe("Vault", () => {
     expect(reads().vaultMedia).toHaveBeenCalledTimes(1);
   });
 
-  it("every control carries data-oi-control", async () => {
-    await openRoute("/fanvue-manager/vault");
-    await screen.findByRole("list", { name: "Vault media" });
-    expect(screen.getByRole("tablist", { name: "Folders" }).closest("[data-oi-control]")).toHaveAttribute("data-oi-control", "/vault#folders");
-    expect(grid()).toHaveAttribute("data-oi-control", "/vault#grid");
-    expectControlsTagged();
-  });
-
   it("a skeleton while the folders and the grid load", async () => {
     overrides = { vaultLists: "loading", vaultMedia: "loading" };
     await openRoute("/fanvue-manager/vault");

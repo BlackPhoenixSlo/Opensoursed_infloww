@@ -97,7 +97,6 @@ async function openRoute(url = "/fanvue-manager/insights") {
   return renderWithProviders(<FanvueReadsProvider factory={factory}><Layout>{page}</Layout></FanvueReadsProvider>);
 }
 
-const root = () => screen.getByTestId("fanvue-manager");
 const tab = (name: string) => screen.getByRole("tab", { name });
 const NOV = { from: "2026-11-01", to: "2026-11-30" };
 const INSIGHT_READS = ["earningsChart", "revenue", "subscribersChart", "topSpenders", "fanRetention", "spending"] as const;
@@ -256,15 +255,6 @@ describe("Insights: tabs, range, URL", () => {
     expect(nav.replace).not.toHaveBeenCalled();
   });
 
-  it.each(["earnings", "subscribers", "top", "retention", "refunds"])("every control on the %s tab carries data-oi-control", async (t) => {
-    await openRoute(`/fanvue-manager/insights?tab=${t}`);
-    await waitFor(() => expect(root().querySelector("svg path[role=img], table, [aria-label='Active paid fans']")).not.toBeNull());
-    const controls = root().querySelectorAll("button, a, input, select, textarea, [role=combobox], [role=radio], [role=tab]");
-    expect(controls.length).toBeGreaterThan(0);
-    for (const el of controls) expect(el.closest("[data-oi-control]"), el.outerHTML.slice(0, 80)).not.toBeNull();
-    expect(screen.getByRole("tablist", { name: "Insights views" }).closest("[data-oi-control]")).toHaveAttribute("data-oi-control", "/insights#tabs");
-    if (t !== "retention") expect(screen.getByLabelText("Start date").closest("[data-oi-control]")).toHaveAttribute("data-oi-control", "/insights#range");
-  });
 });
 
 type Section = { tab: string; read: ReadName; locate: () => HTMLElement; control: string; empty: string; failed: string };

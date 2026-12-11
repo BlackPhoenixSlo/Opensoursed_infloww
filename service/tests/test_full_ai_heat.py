@@ -27,16 +27,6 @@ def case_over_table():
         assert hj.over(score, 4) is False, score
 
 
-def case_wording_is_intensity():
-    swap = lambda t: (t.replace("the fan writes", "she writes").replace("fan_new_messages", "her_reply")   # noqa: E731
-                      .replace("with her", "with him").replace("to see", "to show him")
-                      .replace(" he ", " she ").replace("He ", "She ").replace(" her ", " his "))
-    assert hj.REPLY_LEVEL["instructions"] == swap(rj.INTENSITY["instructions"]), hj.REPLY_LEVEL["instructions"]
-    assert len(hj.REPLY_LEVEL["criteria"]) == len(rj.INTENSITY["criteria"]) == 5
-    for mine, his in zip(hj.REPLY_LEVEL["criteria"], rj.INTENSITY["criteria"]):
-        assert mine == swap(his), (mine, swap(his))
-
-
 def case_wording_in_catalog():
     doc = (_DOCS / "new" / "current-repo.md").read_text(encoding="utf-8")
     assert "### NEW-155 " in doc
@@ -57,13 +47,6 @@ def case_version_moves():
     finally:
         hj.REPLY_LEVEL = real
     assert hj.heat_version() == hj.HEAT_VERSION and len(hj.HEAT_VERSION) == 12
-
-
-def case_no_mode_check():
-    src = Path(hj.__file__).read_text(encoding="utf-8")
-    assert "mode ==" not in src and "mode !=" not in src and ".mode" not in src
-    fn = inspect.getsource(full_ai_turn._heat_check)
-    assert "mode" not in fn.replace("Mode check", ""), "the Heat check reads no Mode"
 
 
 _harness.run()

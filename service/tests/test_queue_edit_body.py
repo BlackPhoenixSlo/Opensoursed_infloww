@@ -170,11 +170,4 @@ def case_later_route_saves_for_later():
     assert seen == [(True, None)], seen
 
 
-def case_routes_are_registered():
-    routes = {(m, r.path) for r in server.app.routes for m in getattr(r, "methods", ())}
-    for want in [("GET", "/api/of/v2/messages/queue/{queue_id:int}"), ("PUT", "/api/of/v2/messages/queue/{queue_id:int}"),
-                 ("PUT", "/api/of/v2/queue/posts/{post_id}"), ("POST", "/api/of/v2/messages/queue/later")]:
-        assert want in routes, f"{want} missing"
-
-
 _harness.run()

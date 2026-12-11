@@ -59,7 +59,7 @@ interface TurnCommon {
   sell?: SellView | null;
 }
 export type TurnResponse =
-  | (TurnCommon & { done: false; parts: Part[]; turn?: TurnMeta; closing_ppv?: ClosingPpv | null })
+  | (TurnCommon & { done: false; parts: Part[]; turn?: TurnMeta; closing_ppv?: ClosingPpv | null; graduated?: true })
   | (TurnCommon & { done: true; reason: EndReason; closing_ppv: ClosingPpv | null; parts?: Part[] });
 
 export interface TurnPayload {
@@ -83,6 +83,7 @@ export interface WelcomeTestState {
   fanName: string;
   nickname: string;
   turns: Record<number, TurnMeta>;
+  marks: number[];
   fanMsgN: number;
   cutoff: number | null;
   text: string;
@@ -118,7 +119,7 @@ export const FAN_TEXT_MAX = 2000;
 export const FAN_NAME_MAX = 60;
 
 export const initWelcomeTest = (): WelcomeTestState => ({
-  chatId: null, seq: 0, messages: [], fanState: {}, facts: {}, fanName: "JerkKing6767", nickname: "", turns: {}, fanMsgN: 0, cutoff: null, text: "",
+  chatId: null, seq: 0, messages: [], fanState: {}, facts: {}, fanName: "JerkKing6767", nickname: "", turns: {}, marks: [], fanMsgN: 0, cutoff: null, text: "",
   inFlight: false, error: null, ended: null, sell: null, rate: null, photo: null, turnPhoto: null, buying: false,
   bot: null, early: null, ratingJson: null, welcome: null, picking: 0,
 });
@@ -201,7 +202,9 @@ export function welcomeTestReducer(s: WelcomeTestState, a: WelcomeTestAction): W
       }
       const messages = [...s.messages, ...ppv, ...out, ...extra];
       const turns = r.turn && out.length ? { ...s.turns, [messages.length - 1]: r.turn } : s.turns;
-      return { ...base, turns, messages };
+      const lastOut = messages.findLastIndex((b) => b.dir === "out");
+      const marks = r.graduated && !s.marks.some((i) => i > lastOut) ? [...s.marks, messages.length - 1] : s.marks;
+      return { ...base, turns, marks, messages };
     }
     case "failed":
       if (!isCurrent(s, a)) return s;
@@ -244,6 +247,9 @@ const RATE_ENDS: Partial<Record<EndReason, string>> = {
   flagged: "Pic flagged for a human — no reply, fan paused, nothing stored",
   graduated: "Rate his pic is off — graduated, your team takes over",
 };
+
+export const GRADUATED_MARK =
+  "Welcome chat ends here — the fan moves to the normal chat automations; only a bot question or a cheaper-price ask re-opens it";
 
 export function endLine(s: WelcomeTestState): string | null {
   if (!s.ended) return null;

@@ -86,7 +86,7 @@ _EMPTY_OK = ("bot_rated_lines",)
 _LINES = ("rate_ask_line", "rate_discount_caption", "rate_unclear_line", "welcome_line", "rate_nopic_caption",
           "rate_reask_line", "rate_discount_headline")
 _SWITCHES = ("pace_on", "gifs_on", "emojis_on", "rate_pic", "early_close", "haggle_nudge_on", "sell_on",
-             "personal_caption_on", "personal_ask_on", "rich_rate_on")
+             "personal_caption_on", "personal_ask_on", "rich_rate_on", "react_first_on")
 _PCTS = ("gif_pct", "emoji_pct")
 KEYS = ("max_turns", "questions", *_LISTS, "reply_temperature", "reply_max_chars", "history_tail",
         "read_wpm", "think_s", *_SWITCHES, *_PCTS, "rate_after_exchanges", "rate_discount_pct", *_LINES,
@@ -153,6 +153,7 @@ class Settings:
     personal_caption_on: bool = True
     personal_ask_on: bool = True
     rich_rate_on: bool = True
+    react_first_on: bool = True
     ask_order: tuple[str, ...] = field(init=False, repr=False, compare=False)
     _lines: dict[str, str] = field(init=False, repr=False, compare=False)
 
@@ -237,7 +238,8 @@ class Settings:
                 "haggle_nudge_on": self.haggle_nudge_on, "haggle_max_nudges": self.haggle_max_nudges,
                 "sell_on": self.sell_on, "sell_min": self.sell_min, "sell_max": self.sell_max,
                 "sell_pct": self.sell_pct, "personal_caption_on": self.personal_caption_on,
-                "personal_ask_on": self.personal_ask_on, "rich_rate_on": self.rich_rate_on}
+                "personal_ask_on": self.personal_ask_on, "rich_rate_on": self.rich_rate_on,
+                "react_first_on": self.react_first_on}
 
 
 def canonical_steps(steps: dict) -> dict:

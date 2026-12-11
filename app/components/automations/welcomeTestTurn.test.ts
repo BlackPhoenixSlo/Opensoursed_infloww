@@ -86,6 +86,14 @@ describe("send while her reply plays", () => {
     expect(s.fanState).toEqual({ turn_counter: 2, questions_asked: ["ok"] });
   });
 
+  it("a cut keeps a graduated marker on a line that landed", () => {
+    const s0 = run(asked("thanks"), result(asked("thanks"), reply([], { graduated: true })));
+    expect(s0.marks).toEqual([1]);
+    const s1 = run(s0, ...say("cheaper?"));
+    const s = run(s1, result(s1, reply(["a", "b"])), ...say("wait"));
+    expect(s.marks).toEqual([1]);
+  });
+
   it("a cut drops the pace line keyed to a bubble that never landed", () => {
     const s = run(playing(), ...say("wait"));
     expect(Object.keys(s.turns).map(Number).every((i) => i < 2)).toBe(true);

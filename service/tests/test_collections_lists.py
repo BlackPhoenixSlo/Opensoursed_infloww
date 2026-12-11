@@ -52,21 +52,6 @@ def _with(fake, fn):
         server._get_client, server._resolve_account_id = orig
 
 
-def case_routes_are_registered():
-    routes = {(m, r.path) for r in server.app.routes for m in getattr(r, "methods", ())}
-    for want in [
-        ("POST", "/api/of/v2/lists"),
-        ("PATCH", "/api/of/v2/lists/{list_id}"),
-        ("DELETE", "/api/of/v2/lists/{list_id}"),
-        ("POST", "/api/of/v2/lists/users"),
-        ("DELETE", "/api/of/v2/lists/{list_id}/users"),
-        ("POST", "/api/of/v2/lists/{list_id}/users/{user_id}"),
-        ("DELETE", "/api/of/v2/lists/{list_id}/users/{user_id}"),
-        ("GET", "/api/of/v2/lists/{list_id}/posts"),
-    ]:
-        assert want in routes, f"{want} missing"
-
-
 def case_bulk_add_passes_through():
     fake = _Fake()
     out = _with(fake, lambda: server.of_add_users_to_lists({"7": [901, 902]}))

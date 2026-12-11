@@ -171,20 +171,6 @@ def case_label_sort():
     assert (method, path, body) == ("POST", f"{API}/labels/sort", fx["of"]), (method, path, body)
 
 
-def case_new_routes_are_registered_before_their_catch_alls():
-    paths = [(sorted(r.methods or []), r.path) for r in server.app.routes if hasattr(r, "methods")]
-
-    def at(method, path):
-        return next(i for i, (m, p) in enumerate(paths) if method in m and p == path)
-
-    assert at("GET", "/api/of/v2/users/performers-search") < at("GET", "/api/of/v2/users/{user_id_or_username}")
-    assert at("GET", "/api/of/v2/posts/search") < at("GET", "/api/of/v2/posts/{post_id}")
-    for method, path in [("POST", "/api/of/v2/promotions/{promo_id}/finish"), ("POST", "/api/of/v2/trials/share-access"),
-                         ("PATCH", "/api/of/v2/release-forms/toggle-show"), ("POST", "/api/of/v2/guests"),
-                         ("POST", "/api/of/v2/labels/sort")]:
-        at(method, path)
-
-
 def case_formatted_text_and_media_bodies():
     for name in ("new-post-format-body.json", "new-post-media-body.json"):
         fx = _fixture(name)

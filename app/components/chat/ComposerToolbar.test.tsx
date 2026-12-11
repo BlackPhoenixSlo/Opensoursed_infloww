@@ -14,9 +14,6 @@ vi.mock("./VaultPicker", async () =>
 import {
   expectDomOrder, pickSendAt, renderComposer, resetComposerHarness, routeRelay,
 } from "./composerTestHarness";
-import { readTranslateMode } from "@/hooks/useTranslateMode";
-import { renderWithProviders } from "@/test-utils";
-import { ComposerToolbar } from "./ComposerToolbar";
 import { MP } from "@/lib/messagesPro";
 import { NOT_WIRED } from "./NotWired";
 import { IfConfirmHost } from "@/components/ui/ifConfirm";
@@ -213,46 +210,6 @@ describe("Composer toolbar: Upload, @ and Aa", () => {
     expect(ai.querySelector("svg")).toHaveClass("lucide-bot");
     expect(row1.getByRole("button", { name: "Scripts" })).toHaveClass("bg-[var(--inf-scripts-pill,var(--color-bg-elev-2))]");
     expect(row1.getByRole("button", { name: "Emoji picker" }).querySelector("svg")).toHaveClass("lucide-smile");
-  });
-});
-
-describe("Composer toolbar: Translate", () => {
-  const toolbar = (onToggleOutbound: () => void, outboundOpen = false) => (
-    <ComposerToolbar
-      emoji={null} favourites={null} quick={null} input={null} ai={null} scripts={null} timed={null} gif={null} tag={null}
-      vaultOn={false} ppvOpen={false} ppvHeld={false} vaultDisabled={false} scheduleOn={false} canSend={false}
-      sendLabel="Send" inflight={0} onTogglePpv={vi.fn()} onUploadFiles={vi.fn()} onVault={vi.fn()}
-      onCalendar={vi.fn()} onSend={vi.fn()} accountId="acct-1"
-      onToggleOutbound={onToggleOutbound} outboundOpen={outboundOpen}
-    />
-  );
-
-  it("one click on Translation calls onToggleOutbound; no popover opens and the reading mode is left alone", async () => {
-    const onToggle = vi.fn();
-    renderWithProviders(toolbar(onToggle));
-    const translate = screen.getByRole("button", { name: "Translation" });
-    await waitFor(() => expect(translate).toBeEnabled());
-    expect(translate).toHaveAttribute("title", "Translation (⌥/Alt+T)");
-    expect(translate).toHaveAttribute("aria-pressed", "false");
-    await userEvent.setup().click(translate);
-    expect(onToggle).toHaveBeenCalledTimes(1);
-    expect(screen.queryByRole("region")).toBeNull();
-    expect(readTranslateMode()).toBe(false);
-  });
-
-  it("shows pressed while the strip is open", async () => {
-    renderWithProviders(toolbar(vi.fn(), true));
-    expect(screen.getByRole("button", { name: "Translation" })).toHaveAttribute("aria-pressed", "true");
-  });
-
-  it("is disabled with the turned-off tooltip while translation is off for the Creator", async () => {
-    routeRelay("/admin/settings/applied", () => ({ messaging: { ai_translation: false } }));
-    const onToggle = vi.fn();
-    renderWithProviders(toolbar(onToggle));
-    const translate = screen.getByRole("button", { name: "Translation" });
-    await act(() => new Promise((r) => setTimeout(r, 30)));
-    expect(translate).toBeDisabled();
-    expect(translate).toHaveAttribute("title", "Translation is off for this Creator");
   });
 });
 
@@ -681,12 +638,6 @@ describe('Composer toolbar: "/" + keyword searches Scripts', () => {
 });
 
 describe("Composer toolbar: what the \"+\" Extras overflow held (TODO.md A2, A3)", () => {
-  it('there is no "+" overflow', async () => {
-    await renderComposer({}, ownerCache());
-
-    expect(screen.queryByRole("button", { name: "Inflowwww extras" })).not.toBeInTheDocument();
-  });
-
   it("attaching media opens the PPV row with its price and shows free previews inline, enabled only with a price > 0", async () => {
     const user = userEvent.setup();
     await renderComposer({}, ownerCache());

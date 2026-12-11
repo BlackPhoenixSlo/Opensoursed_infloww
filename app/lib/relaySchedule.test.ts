@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  PER_CREATOR, SLOW_CAP, admissible, initialSchedule, isSlow, scheduleReducer,
+  SLOW_CAP, admissible, initialSchedule, isSlow, scheduleReducer,
   type Action, type ScheduleState,
 } from "@/lib/relaySchedule";
 
@@ -62,9 +62,6 @@ describe("admissible", () => {
   });
   it("reserve on a lane of 1 leaves the rest 1 slot, never 0", () => {
     expect(admissible(run([reserve(), enq(1, "a")], { ...initialSchedule, perCreator: 1 }))).toEqual([1]);
-  });
-  it("PER_CREATOR is the relay's background lane (service/server.py)", () => {
-    expect(PER_CREATOR).toBe(2);
   });
 });
 

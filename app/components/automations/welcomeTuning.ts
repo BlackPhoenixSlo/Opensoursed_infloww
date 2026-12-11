@@ -6,7 +6,7 @@ export type ListKey = "style_variants" | "breather_variants" | "bot_opener_lines
 export type TextKey = "rate_ask_line" | "rate_discount_caption" | "rate_unclear_line" | "welcome_line"
   | "rate_nopic_caption" | "rate_reask_line" | "rate_discount_headline";
 export type SwitchKey = "gifs_on" | "emojis_on" | "early_close" | "haggle_nudge_on" | "sell_on" | "personal_caption_on"
-  | "personal_ask_on" | "rich_rate_on";
+  | "personal_ask_on" | "rich_rate_on" | "react_first_on";
 export type PctKey = "gif_pct" | "emoji_pct";
 export type TuningField =
   NumKey | ListKey | SwitchKey | PctKey | TextKey | "questions" | "pace_on" | "think_s" | "rate_pic" | "gif_ladder";
@@ -57,6 +57,7 @@ export interface TuningJson {
   personal_ask_on: boolean;
   rate_discount_headline: string;
   rich_rate_on: boolean;
+  react_first_on: boolean;
 }
 export interface TuningMeta {
   defaults: TuningJson;
@@ -111,6 +112,7 @@ export interface TuningDraft {
   personal_ask_on: boolean;
   rate_discount_headline: string;
   rich_rate_on: boolean;
+  react_first_on: boolean;
 }
 
 export type TuningAction =
@@ -139,7 +141,7 @@ export const LIST_KEYS: ListKey[] = ["style_variants", "breather_variants", "bot
 export const EMPTY_OK_LISTS: ListKey[] = ["bot_rated_lines"];
 const minLines = (k: ListKey) => (EMPTY_OK_LISTS.includes(k) ? 0 : 1);
 export const SWITCH_KEYS: SwitchKey[] = ["gifs_on", "emojis_on", "early_close", "haggle_nudge_on", "sell_on",
-  "personal_caption_on", "personal_ask_on", "rich_rate_on"];
+  "personal_caption_on", "personal_ask_on", "rich_rate_on", "react_first_on"];
 export const PCT_KEYS: PctKey[] = ["gif_pct", "emoji_pct"];
 export const TEXT_KEYS: TextKey[] = ["rate_ask_line", "rate_discount_caption", "rate_unclear_line", "welcome_line",
   "rate_nopic_caption", "rate_reask_line", "rate_discount_headline"];
@@ -258,6 +260,7 @@ export function draftOf(stored: unknown, meta: TuningMeta, legacyHistoryTail?: u
     personal_ask_on: bool(t.personal_ask_on, d.personal_ask_on),
     rate_discount_headline: text(t.rate_discount_headline, d.rate_discount_headline),
     rich_rate_on: bool(t.rich_rate_on, d.rich_rate_on),
+    react_first_on: bool(t.react_first_on, d.react_first_on),
   };
 }
 
@@ -357,6 +360,7 @@ const LABELS: Record<TuningField, string> = {
   sell_on: "Sell bubbles", sell_min: "Bubbles min", sell_max: "Bubbles max", sell_pct: "Sell bubbles %",
   personal_caption_on: "Personal caption", personal_ask_on: "Personal ask",
   rate_discount_headline: "Discount headline", rich_rate_on: "Rich rating",
+  react_first_on: "React first",
 };
 
 export function tuningErrors(d: TuningDraft, meta: TuningMeta): Partial<Record<TuningField, string>> {

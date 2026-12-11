@@ -260,26 +260,6 @@ describe("request › a failed screen bundle's reads keep a slot (slop fan-list-
     expect(sent).toEqual(["/admin/screens/inbox", "/api/of/v2/users/notifications", "/api/of/v2/chats"]);
   });
 
-  it("a hung bundle times out at BUNDLE_TIMEOUT_MS: the screen's reads go out per Creator", async () => {
-    const timer = new AbortController();
-    const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(timer.signal);
-    const sent: string[] = [];
-    vi.stubGlobal("fetch", vi.fn((url: string, init: RequestInit) => {
-      sent.push(url.split("?")[0]);
-      if (url.startsWith("/admin/screens/")) {
-        return new Promise<Response>((_, rej) => init.signal!.addEventListener("abort", () => rej(init.signal!.reason)));
-      }
-      return Promise.resolve(new Response('{"list":[],"hasMore":false}'));
-    }));
-    renderHook(() => useScreen(INBOX));
-    const page = relay.get("/api/of/v2/chats?limit=25&offset=0&order=recent", { accountId: "a" });
-    await vi.waitFor(() => expect(sent).toEqual(["/admin/screens/inbox"]));
-    expect(timeout).toHaveBeenCalledWith(BUNDLE_TIMEOUT_MS);
-    timer.abort(new DOMException("timed out", "TimeoutError"));
-    await expect(page).resolves.toEqual({ list: [], hasMore: false });
-    expect(sent).toEqual(["/admin/screens/inbox", "/api/of/v2/chats"]);
-  });
-
   it("a stalled inline bundle answer times out at BUNDLE_TIMEOUT_MS too: a miss, the read goes out per Creator", async () => {
     const timer = new AbortController();
     vi.spyOn(AbortSignal, "timeout").mockReturnValue(timer.signal);

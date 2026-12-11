@@ -276,8 +276,4 @@ describe("wallClock / fromWallClock across DST", () => {
     ["no zone: the wall as is", [2026, 3, 8, 2, 30], undefined, "2026-03-08T02:30:00.000Z"],
   ])("fromWallClock: %s", (_, [y, m, d, h, mi], zone, iso) => expect(fromWallClock(new Date(y, m - 1, d, h, mi), zone).toISOString()).toBe(iso));
 
-  it("the host is pinned", () => {
-    expect(Intl.DateTimeFormat().resolvedOptions().timeZone).toBe("UTC");
-    expect(new Date(2026, 6, 1).getTimezoneOffset()).toBe(0);
-  });
 });

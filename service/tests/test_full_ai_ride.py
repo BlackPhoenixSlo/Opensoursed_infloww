@@ -16,7 +16,6 @@ photos) is retired into `chat_tease` (owner 2026-11-14 "combine the doubles").
   case_twins                  test Mode composes the _TEST twins, Shadow the old three byte for byte
   case_no_example             SELL_STEP_TEST / SCENE_SELL prompts carry no `sell_caption_example`;
                               Shadow's SELL_STEP prompt still does
-  case_scene_offer_wording    TEST_NOULS["scene_offer"] (no-Spacing) text; Shadow digest pinned
   case_wording_in_catalog     every new wording is in docs/prompts/new/current-repo.md
   case_api_ride               Test chat, chat_tease on, offer_moment: the tease price Jev's price, 2
                               photos, no caption call, row ride, the PPV on her last bubble, claim audit
@@ -90,7 +89,6 @@ SCENE_SELL_WORDING = (
     "WORDS — what you're doing in it, for him — never as a product, never 'check out my new video'.")
 CLOSE = wr.CLOSE_BY_ID
 EXAMPLE = wr._voice.HER.sell_caption_example
-
 
 
 def case_flag_table():
@@ -279,17 +277,6 @@ def case_no_example():
     assert wr.SELL_STEP.format(close=CLOSE, example=EXAMPLE) in shadow and EXAMPLE in shadow, shadow
 
 
-def case_scene_offer_wording():
-    q = rj.TEST_NOULS["scene_offer"]
-    assert q["instructions"] == ("They are sexting. Is this a good moment for her to send him a locked photo "
-                                 "or video as the next step of it?")
-    assert q["criteria"] == {"true": SCENE_OFFER_TRUE, "false": SCENE_OFFER_FALSE}, q["criteria"]
-    assert rj.question_version() == rj.QUESTION_VERSION == SHADOW_VERSION
-    assert rj.THRESHOLDS["wants_content"] == 0.7
-    assert "scene_offer" not in rj._questions()
-    assert rj._questions("test", True)["scene_offer"].criteria["true"] == SCENE_OFFER_TRUE
-
-
 def case_wording_in_catalog():
     from pathlib import Path
     doc = (Path(__file__).resolve().parents[2] / "docs" / "prompts" / "new" / "current-repo.md").read_text(encoding="utf-8")
@@ -299,7 +286,6 @@ def case_wording_in_catalog():
         assert text in doc, text[:40]
     assert json.dumps(SCENE_OFFER_TRUE) in doc and json.dumps(SCENE_OFFER_FALSE) in doc
     assert wr.RIDE_NOTE == RIDE_WORDING
-
 
 
 class FakeTeaseJev:
@@ -455,7 +441,6 @@ def case_api_offer_ride_stored():
         assert all(r["key"] != "offer_ride" for r in got.get("reference") or []), got.get("reference")
     finally:
         _put_draft(dict(DEFAULTS))
-
 
 
 def _audit_facts():

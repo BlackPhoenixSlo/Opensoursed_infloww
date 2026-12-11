@@ -76,6 +76,8 @@ from .wcfi_settings import DEFAULTS, Settings
 from . import wcfi_settings
 from . import pic_rating, wcfi_rate
 from . import wcfi_bot
+from . import wcfi_price
+from . import wcfi_react
 from . import wcfi_unsend
 from . import wcfi_early
 from . import wcfi_style
@@ -175,7 +177,7 @@ class _Candidate:
                  "last_in_body", "last_in_id", "last_in_key", "last_operator_key", "run_first_at",
                  "turn", "close_reason", "close_msg_n", "tease_n", "last_worded_index",
                  "handoff_index", "rate", "turn_photo", "offer", "cap_hit", "nudge_pct", "sent_idx", "turn_ids", "quiet",
-                 "bot_nopic")
+                 "bot_nopic", "price_ask", "ppv_ctx", "last_id", "reacted")
 
     def __init__(self, fan_id: int):
         self.fan_id = fan_id
@@ -209,6 +211,10 @@ class _Candidate:
         self.rate: wcfi_decide.RateAction | None = None
         self.turn_photo = False
         self.offer: wcfi_rate.AskOffer | None = None
+        self.price_ask = False
+        self.ppv_ctx: str | None = None
+        self.last_id: int | None = None
+        self.reacted = False
         self.cap_hit = False
         self.nudge_pct: int | None = None
 
@@ -240,6 +246,7 @@ async def _gather(account_id: str,
             tag = _REACTION_TAG[automation_kind]
             text = f"{text} {tag}" if text else tag
         c.messages.append((direction, text))
+        c.last_id = message_id
         own = message_id in landed_ids
         if own:
             c.sent_idx.add(len(c.messages) - 1)
@@ -592,6 +599,7 @@ def _build_messages(persona: str, f: Fan, c: _Candidate,
         f"What you know about him:\n{facts_block}{personal_block}\n\n"
         f"{claims_block}"
         f"{day_user}"
+        f"{c.ppv_ctx + chr(10) + chr(10) if getattr(c, 'ppv_ctx', None) else ''}"
         f"Recent conversation (oldest→newest):\n{convo}\n\n"
         "Reply to his last message now, in the STYLE FOR THIS MESSAGE above."
     )
@@ -2181,7 +2189,7 @@ async def _hold_turn(t: _Turn, delay: float, quiet: float,
 async def _turn_send_bubbles(t: _Turn, parts: list[str], landed: list[int], anchor: str | None = None, *,
                              ledger: bool = False, still: Callable[[], Awaitable[bool]] | None = None,
                              stop: Callable[[], Awaitable[bool]] | None = None,
-                             on_land: Callable[[], Awaitable[None]] | None = None) -> bool:
+                             on_land: Callable[[], Awaitable[None]] | None = None, bump: bool = True) -> bool:
     cfg, out = t.cfg, t.out
     account_id, fan_id = cfg.account_id, t.c.fan_id
     kind, turn_anchor, _ = _turn_keys(t)
@@ -2198,7 +2206,7 @@ async def _turn_send_bubbles(t: _Turn, parts: list[str], landed: list[int], anch
             return False
         if stop is not None and await stop():
             return False
-        if idx == 0:
+        if idx == 0 and bump:
             await _turn_bump(t)
             await _check_turn(t)
             if stop is not None and await stop():
@@ -2347,6 +2355,7 @@ async def _turn_bot_opener(t: _Turn, parts: list[str], landed: list[int], asked:
     if t.cfg.dry_run:
         t.out.kind, t.out.replies_sent = "dry_run", 1
         return t.out
+    await wcfi_react.first(t, parts, anchor)
     failed = await _turn_send_bubbles(t, parts, landed, anchor=anchor, ledger=True)
     if landed:
         await _turn_bookkeep(t, landed, [], asked, None, planned=parts)
@@ -2622,8 +2631,13 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
         fan = fans.get(fan_id)
         if cfg.rule_id is None and (wcfi_rate.active(wcfi_rate.state_of(fan)) or wcfi_bot.waiting_for_rating(fan)):
             continue
+        wcfi_react.reopen(c, fan)
         his_words = c.turn.admit(fan_id, cfg.turn_handoff_ids)
-        c.offer = wcfi_rate.offer(fan, wcfi_bot.his_turn(c), cfg.settings, keys=bool(cfg.rate_keys))
+        await wcfi_price.probe(c, fan, cfg.settings, account_id=account_id, keys=bool(cfg.rate_keys), now=now,
+                               paid=True if fan_id in content_payers else None)
+        c.ppv_ctx = wcfi_react.context(fan, cfg.settings, paid=fan_id in content_payers)
+        c.offer = wcfi_rate.offer(fan, wcfi_bot.his_turn(c), cfg.settings, keys=bool(cfg.rate_keys),
+                                  price=c.price_ask)
         c.nudge_pct = wcfi_rate.nudge_pct(fan, wcfi_bot.his_turn(c), cfg.settings, keys=bool(cfg.rate_keys))
         c.bot_nopic = wcfi_bot.nopic_action(bot_snap := bot_snaps.get(fan_id))
         v = wcfi_decide.decide(snap := _snapshot_of(

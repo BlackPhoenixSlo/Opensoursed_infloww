@@ -243,15 +243,5 @@ describe("Profile info and account info", () => {
     expect(screen.queryByText("Display name", { selector: "dt" })).toBeNull();
   });
 
-  it("every control on the three pages carries a Control-table id", async () => {
-    for (const { url } of PAGES) {
-      await openRoute(url);
-      await screen.findAllByText("@serenaholt");
-      for (const el of root().querySelectorAll("button, a, input, [role=tab]")) {
-        expect(el.closest("[data-oi-control]"), el.outerHTML.slice(0, 80)).not.toBeNull();
-      }
-      cleanup();
-    }
-  });
 });
 

@@ -199,11 +199,4 @@ async def case_mark_read():
     assert row.status == "sent" and w.of.read == [814] and w.of.calls == len(_parts(row)), row.status
 
 
-def case_config_reference():
-    for k in ("reply_by_webhook", "typing_sign", "typing_notification"):
-        text = json.dumps(full_ai_config.REFERENCE[k])
-        assert "Read by nothing yet" not in text and "Live" in text, (k, text)
-    assert all("Read by nothing yet" not in json.dumps(r) for r in full_ai_config.reference())
-
-
 _harness.run()

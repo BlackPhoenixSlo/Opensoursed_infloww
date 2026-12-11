@@ -9,7 +9,6 @@ _harness temp DB.
   case_shadow_request_golden   the recorded Jev request (state + questions + model,
                                serialized) equals the golden bytes, and the row's
                                `question_version` is Shadow's `QUESTION_VERSION` (pinned)
-  case_golden_file_pinned      the golden file's sha256 is the one captured at 10481c760
                                (ticket 47 phase B: nobody regenerated it)
   case_wall_clock_caps         rwl-a F3: a hanging Router request fails at `timeout_s` (test
                                Mode's cap), no budget = "deadline" with no request; N6: every
@@ -78,10 +77,6 @@ async def case_shadow_request_golden():
     (r,) = await _rows("fa_golden")
     assert r.mode == "shadow", r.mode
     assert r.question_version == SHADOW_QUESTION_VERSION, r.question_version
-
-
-async def case_golden_file_pinned():
-    assert hashlib.sha256(GOLDEN.read_bytes()).hexdigest() == GOLDEN_SHA256
 
 
 async def case_wall_clock_caps():

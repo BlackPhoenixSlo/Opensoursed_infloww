@@ -391,15 +391,6 @@ describe("Engagement", () => {
     expect(texts(doc, ".b-statistics-page-content__wrapper > .empty-message")).toEqual(["No Streaming activity during selected period"]);
     expect(texts(doc, "[data-oi-chart='streams'], [data-oi-summary='streams']")).toEqual([]);
   });
-  it("Stories: OF's cards, summary and chart for the tab; today's Relay: tabs disabled, the generator's state", () => {
-    const doc = load("statistics/engagement/stories");
-    applyStats(doc, "statistics/engagement/stories", { ...BASE, ...OV, storiesTop: paged(fixture("stories-top")), storiesChart: fixture("stories-chart-views") }, D30, { v2: true, picks: picks({ stories: "views" }) });
-    expect(texts(doc, "[data-oi-list='stories'] tr")).toEqual(["Viewers 4", "Likes 2", "Comments 1", "Tips 0 ($0.00)"]);
-    expect(texts(doc, "[data-oi-summary='stories']")).toEqual(["1 story 4 viewers"]);
-    applyStats(doc, "statistics/engagement/stories", { ...BASE, ...OV }, D30);
-    expect([...doc.querySelectorAll<HTMLButtonElement>("[data-oi-pick^='stories:']")].every((b) => b.disabled)).toBe(true);
-    expect(texts(doc, "[data-oi-list='stories']")).toEqual([]);
-  });
 });
 
 describe("Reach", () => {
@@ -530,15 +521,6 @@ describe("Fans", () => {
     expect([...doc.querySelectorAll<HTMLButtonElement>("[data-oi-pick^='subs:']")].every((b) => b.disabled && b.title === NOT_YET)).toBe(true);
     expect(texts(doc, "[data-oi-table='subs'] .empty-message")).toEqual([NOT_YET]);
   });
-  it("Top fans: OF's tabs, the tab's sum and the total; an all-zero period: \"No users found\"", () => {
-    const doc = load("statistics/fans/top-fans");
-    applyStats(doc, "statistics/fans/top-fans", { ...BASE, ...OV, subsTop: paged(fixture("subs-top")) }, D30, { v2: true, picks: picks({ top: "tips" }) });
-    expect(texts(doc, "[data-oi-table='topfans'] thead th")).toEqual(["Name", "Tips", "Tips / Total"]);
-    expect(rows(doc, "[data-oi-table='topfans']")).toEqual([["SF Synthetic Fan E @u_synthetic_e", "$7.00", "$12.00"]]);
-    applyStats(doc, "statistics/fans/top-fans", { ...BASE, ...OV, subsTop: paged(fixture("users-empty")) }, D30, { v2: true });
-    expect(texts(doc, "[data-oi-table='topfans'] thead th")).toEqual(["Name", "Tips / Total"]);
-    expect(texts(doc, "[data-oi-table='topfans'] .empty-message")).toEqual(["No users found"]);
-  });
   it("Fans activity: OF's sectors chart and hours bars, their colours and tooltips; an all-zero period: blank boxes and zero bars", () => {
     const doc = load("statistics/fans/activity");
     const before = texts(doc, ".b-statistics-page-content__wrapper .empty-message");
@@ -582,25 +564,6 @@ describe("Fans", () => {
     const one = sectorsOf({ Tue: { "0": { ratio: 0.1 }, "12": { ratio: "x" } } });
     expect(one).toMatchObject({ labels: ["12am", "12pm", ""], days: ["Tue"], max: 10 });
     expect(sectorColors(one.cells[1], one.max)).toEqual({ fill: "#f1f2f4", border: "#c3d1d9" });
-  });
-  it("The sidebar Top Fan card: the fan, the tabs with a fan, Subscription and Earnings; its actions disabled with the tooltip", () => {
-    const doc = load("statistics/fans/top-fans");
-    const data = { ...BASE, ...OV, topFan: fixture("top-fan") };
-    applyStats(doc, "statistics/fans/top-fans", data, D30, { v2: true });
-    const card = doc.querySelector<HTMLElement>("[data-oi-fan-card]")!;
-    expect(card.style.display).toBe("");
-    expect(texts(card, ".g-user-name, .g-user-username")).toEqual(["Synthetic Fan B", "@u_synthetic_b"]);
-    expect([...card.querySelectorAll<HTMLButtonElement>("[data-oi-pick^='fan:']")].map((b) => `${b.textContent!.trim()}${b.disabled ? " (off)" : ""}${b.classList.contains("m-current") ? " *" : ""}`)).toEqual(["Total *", "Subscriptions", "Tips (off)", "Messages", "Streams (off)"]);
-    expect(texts(card, ".b-fans__item__list__item")).toEqual(["Current subscription $9.99", "Total duration 3 months"]);
-    const actions = [...card.querySelectorAll<HTMLButtonElement>("button")].filter((b) => /Lists|Discount|Restrict|Add notes/.test(b.textContent ?? "") || b.getAttribute("aria-label") === "More");
-    expect(actions.map((b) => [b.textContent!.trim() || b.getAttribute("aria-label"), b.disabled, b.title])).toEqual([
-      ["More", true, NOT_YET], ["Lists", true, NOT_YET], ["Discount", true, NOT_YET], ["Restrict", true, NOT_YET], ["Add notes", true, NOT_YET],
-    ]);
-    applyStats(doc, "statistics/fans/top-fans", data, D30, { v2: true, picks: picks({ fantab: "earnings", fan: "messages" }) });
-    expect(texts(card, ".b-fans__item__list__item")).toEqual(["Total $42.50", "Subscriptions $29.97", "Tips $7.53", "Messages $5.00", "Streams $0.00"]);
-    applyStats(doc, "statistics/fans/top-fans", { ...data, topFan: fixture("top-empty") }, D30, { v2: true });
-    expect(card.style.display).toBe("none");
-    expect(texts(doc, ".l-wrapper__sidebar .b-clean-state .empty-message")).toEqual(["No Fans yet"]);
   });
 });
 

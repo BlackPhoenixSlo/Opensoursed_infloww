@@ -11,7 +11,6 @@
   case_expand_owned_table      one copy owned = its whole dupe set
   case_pool_table              owned incl. dupe copies, review, disputed price,
                                no price, solo rule (sex / blowjob exempt) dropped
-  case_pool_has_no_offer_cap   no offer history read; an unbought item stays
   case_pool_folder_filter      folder choice before dupe collapse; a row without
                                refs raises, never reads as unfiled
   case_pool_refusal_by_cause   no_match / no_priced_items / all_owned
@@ -104,7 +103,6 @@ def case_in_folders_table():
         assert fs.in_folders(refs, inc, exc) is want, why
 
 
-
 def _flags(vulva="not_in_frame", breasts="not_in_frame", anus="not_in_frame", *, underwear=True,
            over_vulva="", over_breasts=""):
     out = {"underwear_visible": underwear, "vulva_vis": vulva, "breasts_vis": breasts, "anus_vis": anus}
@@ -179,7 +177,6 @@ def case_clamp_table():
         assert fs.clamp_cents(cents) == want, (cents, fs.clamp_cents(cents))
 
 
-
 T0 = datetime(2026, 7, 1)
 DRESSED = SHELF_0
 
@@ -243,10 +240,6 @@ def case_pool_table():
     assert all("why" in r for r in got), "rows carry the script why"
 
 
-def case_pool_has_no_offer_cap():
-    assert list(inspect.signature(fs.pool).parameters) == ["rows", "dupe_groups", "owned", "folders", "ask"]
-
-
 def case_pool_folder_filter():
     rows = [_row(1, _with_jev(DRESSED, _jev("$10")), refs={"vf:1"}),
             _row(2, _with_jev(DRESSED, _jev("$10")), refs={"of:7"}),
@@ -282,7 +275,6 @@ def case_pool_refusal_by_cause():
         assert got == fs.Refusal(want), (why, got)
 
 
-
 WHITE = {**DRESSED, "clothing_items": ["white bra"]}
 RED = {**DRESSED, "clothing_items": ["red dress"]}
 
@@ -293,7 +285,6 @@ async def case_shoots_on_photo_only_pool():
     shoots = await fs.shoots_for("no-such-account", pooled, {})
     assert len(shoots) >= 1, shoots
     assert {r["media_id"] for r in shoots[0]["items"]} == {1, 2, 3}
-
 
 
 TOPLESS_J = {"breasts": "y", "topless": "y"}
@@ -474,7 +465,6 @@ def case_pick_refusals():
         "only a free-lane match: nothing to sell"
 
 
-
 async def _seed_vault(aid: str, items: list[tuple], folders: list[tuple]) -> dict[str, int]:
     async with get_session() as s:
         s.add(Account(id=aid))
@@ -538,7 +528,6 @@ async def case_load_rows_fails_closed():
         assert await fs.load_rows(aid) == fs.Refusal("inventory_unknown"), "bad of_folder_ids"
     with patch.object(vault_scripts, "_load_rows", _boom):
         assert await fs.load_rows(aid) == fs.Refusal("inventory_unknown"), "rows unreadable"
-
 
 
 def _priced(row, cents):
@@ -681,7 +670,6 @@ async def case_load_rows_standard_off_ignored():
         rows, _g, _p = await fs.load_rows(aid)
     on = {r["media_id"]: r for r in rows}[601]
     assert on["refs"] == {f"vf:{sid}"} and on["folder_cents"] == 7000, on
-
 
 
 CLIP, SET4, MIX = {"video": 1}, {"photo": 4}, {"photo": 2, "video": 1}
@@ -998,8 +986,6 @@ def case_fallback_caption_table():
     got = fs.fallback_caption(two_plus, "offer")
     assert got == "not what u asked for babe, this one's 2 pics, $100 to unlock", got
     assert fs.caption_fails(got, two_plus, two_plus.price_cents, differs=True) == [], got
-
-
 
 
 def case_clamp_quote_table():

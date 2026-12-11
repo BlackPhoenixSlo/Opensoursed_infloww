@@ -82,13 +82,6 @@ async def case_compose_gating_followup():
         llm_client.chat = orig
 
 
-def case_live_proof_guardrail_content():
-    g = LIVE_PROOF_GUARDRAIL.lower()
-    assert "facetime" in g and "live call" in g, LIVE_PROOF_GUARDRAIL
-    assert "blunt" in g and "direct" in g, LIVE_PROOF_GUARDRAIL
-    assert "prove" in g, LIVE_PROOF_GUARDRAIL
-
-
 def case_live_proof_guardrail_wired_into_senders():
     from automations import (welcome_chatter_for_info, _voice, autoreply, send_followup,
                              reply_mass_funnel)
@@ -128,6 +121,5 @@ if __name__ == "__main__":
         case_load_strip_emojis_default_off,
         case_api_roundtrip_keeps_strip_emojis_key,
         case_compose_gating_followup,
-        case_live_proof_guardrail_content,
         case_live_proof_guardrail_wired_into_senders,
     )

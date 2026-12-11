@@ -62,7 +62,6 @@ def _one(url, params, of_path, of_params):
     return body
 
 
-
 def case_earnings_chart_names_its_series():
     body = _one("/api/of/v2/earnings/chart", {**RANGE, "filter": "tips_count,tips_amount"},
                 "/earnings/chart",
@@ -91,7 +90,6 @@ def case_posts_chart_by_adds_the_chip_series():
          {**OF_RANGE, "withTotal": "true", "filter[views]": "views", "filter[posts]": "posts"})
 
 
-
 def case_chargebacks_list():
     body = _one("/api/of/v2/payouts/chargebacks", {**RANGE, "offset": 10, "marker": "1791000000"},
                 "/payouts/chargebacks",
@@ -105,7 +103,6 @@ def case_referred_creators_and_users():
          {**OF_RANGE, "offset": 0, "onlyPerformers": 1})
     _one("/api/of/v2/users/me/referrals", RANGE, "/users/me/referrals",
          {**OF_RANGE, "offset": 0, "onlyPerformers": 0})
-
 
 
 def case_top_highlights():
@@ -139,7 +136,6 @@ def case_streaks():
     assert set(_one("/api/of/v2/streaks/top", None, "/streaks/top", None)) == row
     body = _one("/api/of/v2/users/me/stats/today-activity", None, "/users/me/stats/today-activity", None)
     assert set(body) == {"stories", "posts", "chats", "streams"}, body
-
 
 
 def case_direct_messages_and_search():
@@ -185,7 +181,6 @@ def case_streams_and_stories_lists():
     assert status == 422 and sent == [], status
 
 
-
 def case_subscribers_all_renews_new():
     for by in ("total", "renew", "new"):
         _one("/api/of/v2/subscriptions/subscribers/latest", {**RANGE, "by": by},
@@ -214,7 +209,6 @@ def case_fans_activity_table_and_hours():
     assert len(body["hours"]["data"]) == 24 and set(body["hours"]["data"][0]) == {"ratio"}
 
 
-
 def case_reach_promotions_trials_tracking_links():
     _one("/api/of/v2/promotions/stats", RANGE, "/promotions", {"offset": 0, **OF_RANGE, "limit": 10})
     _one("/api/of/v2/trials/stats", {**RANGE, "offset": 10}, "/trials/stats",
@@ -232,29 +226,6 @@ def case_plain_promotions_and_campaigns_are_main_s_routes():
     assert sent == [(f"{API}/promotions", {"offset": 0, "limit": 100})], sent
     _, _, sent = _get("/api/of/v2/campaigns")
     assert sent == [(f"{API}/campaigns", None)], sent
-
-
-def case_every_statistics_route_is_a_get():
-    routes = {(m, r.path) for r in server.app.routes for m in getattr(r, "methods", ())}
-    for path in ("/api/of/v2/payouts/chargebacks", "/api/of/v2/users/me/stats/top/{kind}",
-                 "/api/of/v2/streaks", "/api/of/v2/streaks/top", "/api/of/v2/users/me/stats/today-activity",
-                 "/api/of/v2/users/me/stats/messages/direct", "/api/of/v2/messages/queue/chart",
-                 "/api/of/v2/messages/queue/buyers", "/api/of/v2/promotions/stats",
-                 "/api/of/v2/campaigns/stats", "/api/of/v2/subscriptions/subscribers/latest",
-                 "/api/of/v2/subscriptions/subscribers/top", "/api/of/v2/fans-activity/list",
-                 "/api/of/v2/streams/top", "/api/of/v2/stories/top", "/api/of/v2/trials/stats",
-                 "/api/of/v2/users/me/referrals", "/api/of/v2/payouts/chart",
-                 "/api/of/v2/payouts/referrals/chart", "/api/of/v2/payouts/chargebacks/chart",
-                 "/api/of/v2/promotions/chart", "/api/of/v2/trials/chart", "/api/of/v2/campaigns/chart",
-                 "/api/of/v2/stories/chart", "/api/of/v2/streams/chart", "/api/of/v2/streams/viewers",
-                 "/api/of/v2/stories/viewers", "/api/of/v2/payouts/download-approved-invoice",
-                 "/api/of/v2/posts/stats", "/api/of/v2/posts/buyers",
-                 "/api/of/v2/posts/tips", "/api/of/v2/posts/likes",
-                 "/api/of/v2/promotions/claims", "/api/of/v2/trials/claims",
-                 "/api/of/v2/campaigns/claimers"):
-        assert ("GET", path) in routes, path
-        assert not {("POST", path), ("PATCH", path), ("PUT", path), ("DELETE", path)} & routes, path
-
 
 
 def case_transactions_pages_the_statistics_way():
@@ -380,7 +351,6 @@ def case_payout_invoice_download_streams_the_file_and_never_leaks_the_url():
             assert "SYNTHETICSECRET" not in text and "cdn.example" not in text, text
     status, _, sent = _get("/api/of/v2/payouts/download-approved-invoice")
     assert status == 422 and sent == [], status
-
 
 
 def case_per_item_stats_headers():

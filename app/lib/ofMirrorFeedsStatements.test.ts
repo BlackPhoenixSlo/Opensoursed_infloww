@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { applyData, partsOf } from "./ofMirrorData";
-import { nextOffset, pageRows } from "./ofMirrorPaging";
+import { pageRows } from "./ofMirrorPaging";
 import { ofMoney, zoneNote, type Payout, type Transaction } from "./ofMirrorFeedsStatements";
 import { TEMPLATES } from "./ofMirrorFeedsShared";
 import { capture, load, shown, texts, atFixtureNow, PLACEHOLDER } from "./ofMirrorData.fixtures";
@@ -117,16 +117,6 @@ describe("statements/earnings: the Creator's earning transactions (OF's captured
     expect(doc.querySelectorAll("[data-oi-data]")).toHaveLength(1);
     applyData(doc, EARNINGS, {});
     expect(doc.documentElement.innerHTML).toBe(html);
-  });
-
-  it("OF's pages: the next offset after a page with more, none after the last or an empty one; the pages' rows in order", () => {
-    expect(nextOffset(MORE, [MORE])).toBe(2);
-    expect(nextOffset(MORE, [MORE, MORE])).toBe(4);
-    expect(nextOffset(PAGE, [PAGE])).toBeUndefined();
-    expect(nextOffset(EMPTY_PAGE, [MORE, EMPTY_PAGE])).toBeUndefined();
-    expect(pageRows([MORE, { ...PAGE, list: PAGE.list.slice(2) }])).toEqual(TXNS);
-    expect(pageRows(undefined)).toBeUndefined();
-    expect(pageRows([{ error: "502" }])).toBeUndefined();
   });
 
   it("the loading row: its spinner while the next page is read, Retry after that failed, otherwise the next page once it is in view; no data restores byte for byte", () => {

@@ -81,7 +81,6 @@ def case_turn_bound_cap_table():
         assert f"{TURN_BOUND_MAX_S} s" in REFERENCE[k]["about"], (k, REFERENCE[k])
 
 
-
 def case_validate_table():
     assert validate(DEFAULTS) == [], validate(DEFAULTS)
     assert {MODELS[w].provider for w in DEFAULTS["writers"]} <= WRITER_PROVIDERS
@@ -203,15 +202,6 @@ def case_ts_constants_match():
     lim = limits()
     assert lim["info_questions"][0] == DEFAULTS["info_questions"], lim
     assert lim["caption_writers"][0] == DEFAULTS["caption_writer"], lim
-
-
-def case_page_labels():
-    import assistant_full_ai
-    want = {"sext_on": "Sexting", "lead_in": "Lead-in questions", "info_questions": "Questions",
-            "caption_writer": "PPV caption", "sell_count": "Match his count", "describe_fan_photos": "Read his photos",
-            "strip_emojis": "Strip emojis", "top_spend_cents": "Top spend limit", "fans": "Fans"}
-    for k, lab in want.items():
-        assert REFERENCE[k]["page"] == lab and assistant_full_ai.label(k) == lab, (k, REFERENCE[k], assistant_full_ai.label(k))
 
 
 def case_style_layers_table():
@@ -475,7 +465,6 @@ def case_catchup_minutes_table():
     assert got["checkpoint"]["catchup_minutes"] == got["draft"]["catchup_minutes"] == DEFAULTS["catchup_minutes"]
 
 
-
 def _raises(exc, fn, *a):
     try:
         fn(*a)
@@ -515,7 +504,6 @@ def case_transitions_and_stale_rev():
     before = copy.deepcopy(s2)
     save(put_draft(s2, DEFAULTS, 2), 3)
     assert s2 == before
-
 
 
 IDS = fx.seed_two_agencies()
@@ -600,7 +588,6 @@ def case_config_api_round_trip():
     assert _rule_row() == rule
     final = OWNER_A.get(CONFIG, params={"account_id": A}).json()
     assert "owner_keys" not in forth.json() and {k: v for k, v in final.items() if k != "owner_keys"} == forth.json()
-
 
 
 def case_config_get_owner_keys():

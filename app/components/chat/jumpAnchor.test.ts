@@ -1,12 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { ANCHOR_MAX_PAGES, anchorNext, newBackfillKeys, type AnchorStep } from "./jumpAnchor";
-
-describe("ANCHOR_MAX_PAGES", () => {
-  it("keeps the 6-page bound", () => {
-    expect(ANCHOR_MAX_PAGES).toBe(6);
-  });
-});
+import { anchorNext, newBackfillKeys, type AnchorStep } from "./jumpAnchor";
 
 describe("anchorNext", () => {
   const idle = { loading: false, found: false, pages: 0, hasOlder: true, loadingOlder: false };

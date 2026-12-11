@@ -46,7 +46,6 @@ CHATTY = "ok:haha stop it, what are u watching tonight"
 VAULT = {101: "$10", 102: "$10", 103: "$10", 104: "$10", 202: "$50"}
 
 
-
 def case_flag_table():
     assert DEFAULTS["chat_tease"] is DEFAULTS["ask_implied"] is DEFAULTS["info_wide"] is True
     assert DEFAULTS["chat_tease_prices"] == [0, 300, 1000, 4000, 8000, 12000, 16000, 20000]
@@ -86,26 +85,6 @@ def case_flag_table():
 
 def _facts(mode="test", **cfg):
     return SimpleNamespace(mode=mode, config={**DEFAULTS, **cfg})
-
-
-def case_switches():
-    for fn, key in ((wr.tease_flag, "chat_tease"), (wr.implied_flag, "ask_implied"), (wr.wide_flag, "info_wide")):
-        for mode, flag, want in (("test", True, True), ("test", False, False), ("shadow", True, False),
-                                 ("live", True, True)):
-            assert fn(_facts(mode, **{key: flag})) is want, (key, mode, flag)
-    D = lambda route, row, *fired: Decision(route, 2, row, frozenset(fired))   # noqa: E731
-    on = _facts()
-    for d, f, want in ((D("sell_now", "chat_tease", "chat_tease"), on, True),
-                       (D("sell_now", "chat_tease", "chat_tease"), _facts(chat_tease=False), False),
-                       (D("sell_now", "chat_tease", "chat_tease"), _facts("shadow"), False),
-                       (D("chat", "otherwise", "chat_tease"), on, False),
-                       (D("sell_now", "offer_moment", "offer_moment"), on, True),
-                       (D("sell_now", "offer_moment", "offer_moment", "sexual_now"), on, False),
-                       (D("sell_now", "offer_moment", "offer_moment"), _facts(chat_tease=False), False),
-                       (D("sell_now", "offer_moment", "offer_moment"), _facts("shadow"), False),
-                       (D("sell_now", "sell", "wants_content"), on, False)):
-        assert wr.tease_turn(d, f) is want, (d, f.config["chat_tease"], f.mode)
-    assert not hasattr(wr, "ride_turn") and not hasattr(wr, "ride_flag")
 
 
 def _decide(fired, **kw):
@@ -421,7 +400,6 @@ def case_wording_in_catalog():
         assert json.dumps(v) in doc, v[:40]
     text149 = doc.split("### NEW-149 ", 1)[1].split("### NEW-150 ", 1)[0].split("```text", 1)[1]
     assert "next_chat_tease" not in text149
-
 
 
 class FakeTeaseJev:

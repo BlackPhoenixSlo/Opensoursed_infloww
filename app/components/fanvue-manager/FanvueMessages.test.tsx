@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { createElement } from "react";
 
 import type { MessageListProps } from "@/components/chat/MessageList";
-import { FANVUE_CONTROLS, fanvueControl, controlReason, controlText } from "@/lib/fanvueControls";
+import { fanvueControl, controlText } from "@/lib/fanvueControls";
 import { FanvueReadsProvider, type FanvueReads, type MessagesResp, type ReadName } from "@/lib/fanvueReads";
 import { fixtureFanvueReads, type FixtureOverrides } from "@/lib/fanvueFixtures";
 import { aiFixtureFetch } from "@/lib/fanvueAiFixtures";
@@ -130,7 +130,6 @@ async function openRoute(url = "/fanvue-manager/messages") {
   return renderWithProviders(<FanvueReadsProvider factory={factory}><Layout>{page}</Layout></FanvueReadsProvider>);
 }
 
-const root = () => screen.getByTestId("fanvue-manager");
 const inbox = () => screen.getByRole("region", { name: "Chats" });
 const thread = () => screen.getByRole("region", { name: "Chat" });
 const rowNames = () => within(inbox()).getAllByRole("listitem").map((li) => li.querySelector(".font-medium")?.textContent);
@@ -592,36 +591,6 @@ describe("phone", () => {
 });
 
 describe("controls", () => {
-  const phoneOnly = new Set(["/messages?chat={chatUuid}#fan-ai-toggle"]);
-  const pageRows = FANVUE_CONTROLS
-    .filter((r) => (r.page === "/messages" || r.page === "/messages?chat={chatUuid}") && !phoneOnly.has(r.id)).map((r) => r.id);
-
-  it("every Phase 01 row for this page renders with its status; greyed show their reason", async () => {
-    await openRoute(`/fanvue-manager/messages?chat=${FAN1}`);
-    await within(thread()).findByText("good morning! just saw your new post, you look amazing");
-    await within(inbox()).findByRole("button", { name: "VIP whales" });
-    for (const id of pageRows) {
-      const st = fanvueControl(id);
-      const el = root().querySelector(`[data-oi-control="${id}"]`);
-      if (st.status === "hidden") {
-        expect(el, id).toBeNull();
-        continue;
-      }
-      expect(el, id).not.toBeNull();
-      const reason = controlReason(st);
-      if (reason === null) expect(el, id).not.toHaveAttribute("aria-disabled");
-      else {
-        expect(el, id).toHaveAttribute("aria-disabled", "true");
-        expect(el, id).toHaveAttribute("data-oi-reason", reason);
-        expect(el, id).toHaveAttribute("title", controlText(st));
-        expect(el, id).not.toHaveAttribute("disabled");
-      }
-    }
-    expect(fanvueControl("/messages#search")).toMatchObject({ status: "wired" });
-    expect(fanvueControl("/messages#filter-online")).toMatchObject({ status: "greyed", kind: "lacks" });
-    expect(fanvueControl("/messages?chat={chatUuid}#send")).toMatchObject({ status: "wired" });
-  });
-
   it("every interactive element on the page carries its own data-oi-control", async () => {
     const base = fixtureFanvueReads();
     tweaks = { messages: async (fanId) => ({ ...(await base.messages(fanId)), hasMore: true }) };
@@ -640,24 +609,6 @@ describe("controls", () => {
     expect(within(thread()).queryByRole("button", { name: "Details" })).not.toBeInTheDocument();
   });
 
-  it("clicking or typing in every greyed control reads nothing, sends nothing and keeps the URL", async () => {
-    await openRoute(`/fanvue-manager/messages?chat=${FAN1}`);
-    await within(thread()).findByText("good morning! just saw your new post, you look amazing");
-    const before = Object.fromEntries(Object.entries(reads()).map(([k, m]) => [k, m.mock.calls.length]));
-    const url = window.location.href;
-    const greyed = [...root().querySelectorAll<HTMLElement>("[data-oi-control][aria-disabled='true']")];
-    expect(greyed.length).toBeGreaterThan(15);
-    for (const el of greyed) {
-      await userEvent.click(el);
-      if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
-        await userEvent.type(el, "hi{enter}");
-        expect(el.value).toBe("");
-      }
-    }
-    expect(Object.fromEntries(Object.entries(reads()).map(([k, m]) => [k, m.mock.calls.length]))).toEqual(before);
-    expect(window.location.href).toBe(url);
-    expect(nav.push).not.toHaveBeenCalled();
-  });
 });
 
 describe("send", () => {

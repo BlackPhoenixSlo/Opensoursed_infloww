@@ -41,7 +41,8 @@ function cut(s: WelcomeTurnState): WelcomeTurnState {
   const unsaid = { ...(tail.some((b) => b.gif) ? { gif: s.prevFan.gif } : {}),
     ...(tail.some((b) => b.dir === "out" && b.text.includes("?")) ? { questions_asked: s.prevFan.questions_asked } : {}) };
   const turns = Object.fromEntries(Object.entries(s.turns).filter(([i]) => Number(i) < s.shown));
-  return { ...s, messages: s.messages.slice(0, s.shown), turns, beats: [], phase: "idle", replans: s.replans + 1,
+  const marks = s.marks.filter((i) => i < s.shown);
+  return { ...s, messages: s.messages.slice(0, s.shown), turns, marks, beats: [], phase: "idle", replans: s.replans + 1,
     ...(back ? { fanState: s.prevFan, turnPhoto: turnPhoto(s.messages, s.replyAt), ended: null } : { fanState: { ...s.fanState, ...unsaid } }) };
 }
 
