@@ -5,9 +5,9 @@ import { useEffect, useReducer, useRef, useState, type ChangeEvent, type Keyboar
 
 import { PHOTO_TYPES, readPhoto } from "@/components/automations/FullAiTestChatWindows";
 import {
-  botLine, buildTurnPayload, canAttach, canBuy, chatTitle, earlyLine, endError, endLine, fanCardRows, FAN_NAME_MAX, GRADUATED_MARK, FAN_TEXT_MAX, gifLine, latestRating, nextPick, paceLine, photoStep as isPhotoStep,
-  pickLine, progressLine, rateLine, sellLine, settingsLine, signalLine,
-  type Bubble, type ClosingPpv, type TurnResponse, type WelcomeTestState,
+  botLine, buildTurnPayload, canAttach, canBuy, chatTitle, droppedRequest, earlyLine, endError, endLine, fanCardRows, FAN_NAME_MAX, GRADUATED_MARK, FAN_TEXT_MAX, gifLine, latestRating, nextPick, paceLine, photoStep as isPhotoStep,
+  pickLine, progressLine, rateLine, rejoining, sellLine, settingsLine, signalLine,
+  type Bubble, type ClosingPpv, type TurnPayload, type TurnResponse, type WelcomeTestState,
 } from "@/components/automations/welcomeTestChat";
 import { loadTestPic, picTitle, TEST_PICS, type TestPic } from "@/components/automations/welcomeTestPics";
 import { playing, seenShown, typingShown, waitMs } from "@/components/automations/welcomePlayback";
@@ -36,21 +36,33 @@ export function WelcomeTestChat({ accountId, media, tuning = null, unsaved = fal
 }) {
   const [state, dispatch] = useReducer(welcomeTurnReducer, undefined, initWelcomeTurn);
   const fired = useRef(0);
+  const sent = useRef<TurnPayload | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const tuningRef = useRef(tuning);
   useEffect(() => { tuningRef.current = tuning; }, [tuning]);
 
   useEffect(() => {
-    if (!state.inFlight || fired.current === state.seq) return;
-    fired.current = state.seq;
-    const body = buildTurnPayload(state, accountId, tuningRef.current);
+    const again = rejoining(state);
+    const key = again ? -state.seq : state.seq;
+    if (!state.inFlight || fired.current === key) return;
+    fired.current = key;
+    const body = again ? sent.current : buildTurnPayload(state, accountId, tuningRef.current);
     if (!body) return;
+    sent.current = body;
     const { chat_id: chatId } = body;
     const seq = state.seq;
     relay.post<TurnResponse>("/admin/welcome-chatter/test/turn", body, { accountId })
       .then((result) => dispatch({ type: "result", chatId, seq, result }))
-      .catch((e) => dispatch({ type: "failed", chatId, seq, error: message(e) }));
+      .catch((e) => dispatch(droppedRequest(e)
+        ? { type: "dropped", chatId, seq, error: message(e), visible: document.visibilityState === "visible" }
+        : { type: "failed", chatId, seq, error: message(e) }));
   }, [state, accountId]);
+
+  useEffect(() => {
+    const onShow = () => { if (document.visibilityState === "visible") dispatch({ type: "visible" }); };
+    document.addEventListener("visibilitychange", onShow);
+    return () => document.removeEventListener("visibilitychange", onShow);
+  }, []);
 
   const wait = waitMs(state);
   useEffect(() => {

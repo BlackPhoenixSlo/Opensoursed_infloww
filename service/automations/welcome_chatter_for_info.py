@@ -1689,8 +1689,8 @@ async def _head(t: _Turn, o: wcfi_offers.Offer | None = None) -> str:
         kw = {"account_id": cfg.account_id, "fan_id": t.c.fan_id, "banned_words": cfg.banned_words,
               "v": cfg.voice_blocks}
         lang = _language.resolve_language(cfg.account_lang, getattr(t.f, "language", None))
-        if mine := (await wcfi_caption.personal(t.f, **kw)
-                    or await wcfi_caption.from_chat(t.c.messages, model=cfg.model, lang=lang, **kw)):
+        if mine := (await wcfi_caption.from_chat(t.c.messages, model=cfg.model, lang=lang, **kw)
+                    or await wcfi_caption.personal(t.f, **kw)):
             return mine
     return (o.caption if o else "") or cfg.closing_text
 

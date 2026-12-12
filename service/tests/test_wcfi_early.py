@@ -31,7 +31,7 @@ from _wcfi_price_jev import price_jev  # noqa: E402
 
 KIND = "welcome_chatter_for_info"
 CLOSING = {"closing_ppv_text": "a little goodbye gift 😘", "closing_ppv_media_ids": [501, 502],
-           "closing_ppv_price_cents": 1500}
+           "closing_ppv_price_cents": 1500, "tuning": {"emojis_on": True}}
 TEASE_REPLY = "mm patience babe 😏"
 CHAT = "hehe what are you up to tonight"
 ASK = "jerking off to you send me a pic"
@@ -106,7 +106,7 @@ async def _tick(aid: str, tuning: dict | None = None, **extra) -> dict:
         await s.execute(update(Fan).where(Fan.account_id == aid,
                                           Fan.automation_paused_until < datetime.utcnow() + timedelta(days=1))
                         .values(automation_paused_until=None))
-    res = await run_once(aid, KIND, payload={**CLOSING, **({"tuning": tuning} if tuning else {}), **extra})
+    res = await run_once(aid, KIND, payload={**CLOSING, "tuning": {**CLOSING["tuning"], **(tuning or {})}, **extra})
     assert res["status"] == "ok", res
     return res
 

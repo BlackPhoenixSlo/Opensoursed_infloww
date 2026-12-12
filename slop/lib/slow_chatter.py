@@ -7,11 +7,13 @@ from pathlib import Path
 KNOWN = Path(__file__).resolve().parent / "slow_chatter_known.json"
 MULTI = "+multi-doc"
 NONE_JUDGED = "(no budget judged)"
-KNOBS = ("profile", "docs", "journey")
+KNOBS = ("profile", "docs", "journey", "shell")
+SHELLS = ("browser", "installed")
 DOCS = (1, 3)
 MAX_LOAD1 = 16.0
 CEILING_X = 1.5
 MIN_AVAIL_KB = 6 * 1024 * 1024
+LOWMEM_MIN_AVAIL_KB = 12 * 1024 * 1024
 SEED_MIN_HELD = 95
 
 PROFILES: dict[str, dict] = {
@@ -19,10 +21,9 @@ PROFILES: dict[str, dict] = {
     "slow-net": {"cpu": 1, "net": "jp-bad", "loss": False},
     "lossy-net": {"cpu": 1, "net": "jp-mobile", "loss": True},
     "slow-both": {"cpu": 6, "net": "jp-bad", "loss": False},
+    "lowmem": {"cpu": 2, "net": None, "loss": False, "mem": {"max": "8G", "cpus": "0-7", "filler_mb": 4096}},
 }
-FUTURE_PROFILES = ("lowmem",)
-JOURNEYS = ("type", "send", "open", "filter", "inbox", "panes", "freeze", "emoji")
-BUILT = ("type", "send", "open", "filter", "inbox", "panes")
+JOURNEYS = ("type", "send", "open", "filter", "panes", "freeze", "emoji", "inbox")
 
 BUDGETS: dict[str, tuple[float | None, str]] = {
     "type.keystroke": (50, "keydown → next paint (second animation frame) p95, every char echoed"),
@@ -66,21 +67,27 @@ def parse_knobs(params: dict) -> dict:
         raise ValueError(f"unknown knob(s) {', '.join(extra)}; this scenario takes only {', '.join(KNOBS)}")
     profile = str(params.get("profile", "slow-cpu"))
     if profile not in PROFILES:
-        raise ValueError(f"profile={profile}: built here {sorted(PROFILES)}; {', '.join(FUTURE_PROFILES)} "
-                         "arrives with ticket 04b")
+        raise ValueError(f"profile={profile}: one of {', '.join(PROFILES)}")
     docs = str(params.get("docs", "1"))
     if docs not in {str(d) for d in DOCS}:
         raise ValueError(f"docs={docs}: one of {', '.join(map(str, DOCS))}")
     journey = str(params.get("journey", "all"))
     if journey != "all" and journey not in JOURNEYS:
         raise ValueError(f"journey={journey}: one of all, {', '.join(JOURNEYS)}")
-    return {"profile": profile, "docs": int(docs), "journey": journey}
+    shell = str(params.get("shell", "browser"))
+    if shell not in SHELLS:
+        raise ValueError(f"shell={shell}: one of {', '.join(SHELLS)}")
+    return {"profile": profile, "docs": int(docs), "journey": journey, "shell": shell}
 
 
-def held(loadavg: str, meminfo: str) -> str | None:
+def min_avail_kb(profile: str) -> int:
+    return LOWMEM_MIN_AVAIL_KB if "mem" in PROFILES[profile] else MIN_AVAIL_KB
+
+
+def held(loadavg: str, meminfo: str, min_kb: int = MIN_AVAIL_KB) -> str | None:
     load1 = float(loadavg.split()[0])
     avail = next(int(line.split()[1]) for line in meminfo.splitlines() if line.startswith("MemAvailable:"))
-    if load1 > MAX_LOAD1 or avail < MIN_AVAIL_KB:
+    if load1 > MAX_LOAD1 or avail < min_kb:
         return f"held: {loadavg.strip()} MemAvailable: {avail} kB"
     return None
 
@@ -113,7 +120,7 @@ def inbox_results(after: list[dict], session: list[dict]) -> tuple[float | None,
 
 
 def labels() -> set[str]:
-    return {label(p, d, h) for p in (*PROFILES, *FUTURE_PROFILES) for d in DOCS for h in range(d)}
+    return {label(p, d, h) for p in PROFILES for d in DOCS for h in range(d)}
 
 
 def ceiling(measured_ms: float) -> int:

@@ -383,7 +383,7 @@ describe("Combined Messages Pro", () => {
     }
   });
 
-  it("chat.open: a fan-tab click starts it; the auto-select after closing the open tab does not", async () => {
+  it("chat.open: a fan-tab click starts it; the auto-select after closing the open tab gets its own span, tagged tab", async () => {
     const seen: PerfEvent[] = [];
     const off = perfLogSubscribe((e) => { if (e.kind === "chat.open") seen.push(e); });
     window.localStorage.setItem("chatterly:fan-tabs:v1:anon", JSON.stringify([
@@ -399,8 +399,24 @@ describe("Combined Messages Pro", () => {
       await userEvent.click(strip().getByRole("button", { name: `Close ${OF_FAN.name}` }));
       await vi.waitFor(() => expect(strip().getByRole("tab", { name: /Fixture Fan Two/ })).toHaveAttribute("aria-selected", "true"));
       await screen.findByText("No messages yet");
+      await vi.waitFor(() => expect(seen.map((e) => [e.phase, e.meta?.start])).toEqual([
+        ["start", "click"], ["done", "click"], ["start", "tab"], ["done", "tab"],
+      ]));
+    } finally {
+      off();
+    }
+  });
+
+  it("chat.open: a deep link (pop-out) opens with one span, tagged link", async () => {
+    const seen: PerfEvent[] = [];
+    const off = perfLogSubscribe((e) => { if (e.kind === "chat.open") seen.push(e); });
+    try {
+      renderRoute(`/messages-pro/${OF_ID}/${OF_FAN.id}`);
+      await vi.waitFor(() => expect(seen.map((e) => [e.phase, e.meta?.start, e.meta?.accountId])).toEqual([
+        ["start", "link", OF_ID], ["done", "link", OF_ID],
+      ]));
       await act(() => new Promise((r) => setTimeout(r, 100)));
-      expect(seen.map((e) => e.phase)).toEqual(["start", "done"]);
+      expect(seen).toHaveLength(2);
     } finally {
       off();
     }

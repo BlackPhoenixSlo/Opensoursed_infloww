@@ -93,6 +93,8 @@ export interface WelcomeTestState {
   cutoff: number | null;
   text: string;
   inFlight: boolean;
+  dropped: number;
+  rejoined: number;
   error: string | null;
   ended: { reason: EndReason; ppv: ClosingPpv | null; missing?: ClosingMissing } | null;
   sell: SellView | null;
@@ -118,14 +120,16 @@ export type WelcomeTestAction =
   | { type: "fan_name"; name: string }
   | { type: "retry" }
   | { type: "result"; chatId: string; seq: number; result: TurnResponse }
-  | { type: "failed"; chatId: string; seq: number; error: string };
+  | { type: "failed"; chatId: string; seq: number; error: string }
+  | { type: "dropped"; chatId: string; seq: number; error: string; visible: boolean }
+  | { type: "visible" };
 
 export const FAN_TEXT_MAX = 2000;
 export const FAN_NAME_MAX = 60;
 
 export const initWelcomeTest = (): WelcomeTestState => ({
   chatId: null, seq: 0, messages: [], fanState: {}, facts: {}, fanName: "JerkKing6767", nickname: "", turns: {}, signals: {}, marks: [], fanMsgN: 0, cutoff: null, text: "",
-  inFlight: false, error: null, ended: null, sell: null, rate: null, photo: null, turnPhoto: null, buying: false,
+  inFlight: false, dropped: 0, rejoined: 0, error: null, ended: null, sell: null, rate: null, photo: null, turnPhoto: null, buying: false,
   bot: null, early: null, ratingJson: null, welcome: null, picking: 0,
 });
 
@@ -153,6 +157,14 @@ export const canBuy = (s: WelcomeTestState): boolean => idle(s) && inRateStep(s)
 
 const isCurrent = (s: WelcomeTestState, a: { chatId: string; seq: number }) =>
   s.inFlight && a.chatId === s.chatId && a.seq === s.seq;
+
+export const rejoining = (s: WelcomeTestState): boolean => s.inFlight && s.rejoined === s.seq;
+
+export function droppedRequest(e: unknown): boolean {
+  const r = e as { status?: unknown; body?: unknown } | null;
+  if (typeof r?.status !== "number") return true;
+  return r.status >= 500 && (r.body as { detail?: unknown } | null)?.detail == null;
+}
 
 const bubbleOf = (p: Part): Bubble =>
   typeof p === "string" ? { dir: "out", text: p } : { dir: "out", text: "", gif: p.gif, tag: p.tag };
@@ -215,6 +227,12 @@ export function welcomeTestReducer(s: WelcomeTestState, a: WelcomeTestAction): W
     case "failed":
       if (!isCurrent(s, a)) return s;
       return { ...s, inFlight: false, error: a.error };
+    case "dropped":
+      if (!isCurrent(s, a)) return s;
+      if (s.rejoined === s.seq) return { ...s, inFlight: false, error: a.error };
+      return a.visible ? { ...s, rejoined: s.seq } : { ...s, dropped: s.seq };
+    case "visible":
+      return s.inFlight && s.dropped === s.seq && s.rejoined !== s.seq ? { ...s, rejoined: s.seq } : s;
   }
 }
 

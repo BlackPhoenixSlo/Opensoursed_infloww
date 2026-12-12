@@ -80,9 +80,11 @@ export function welcomeTurnReducer(s: WelcomeTurnState, a: WelcomeTurnAction): W
       if (!s.lines.queued.length || (capped(s) && playing(landed))) return landed;
       return post({ ...landed, shown: n.messages.length, beats: [], phase: "idle" });
     }
+    case "dropped":
     case "failed": {
       const n = playbackReducer(s, a);
       if (n === s) return s;
+      if (n.inFlight) return { ...s, ...n };
       const text = [...s.lines.queued, s.text].filter((t) => t !== "").join("\n");
       return { ...s, ...n, text, lines: { ...s.lines, queued: [] } };
     }

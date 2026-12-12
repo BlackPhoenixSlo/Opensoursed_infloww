@@ -174,6 +174,7 @@ async def case_chat_line_failing_a_guard_or_the_writer_gives_none():
         ("too long", said, "nurse " * 30, (), False),
         ("empty", said, "", (), False),
         ("no letters", said, "{}", (), False),
+        ("third person", said, "she made this for her fav nurse 🙈", (), False),
         ("writer error", said, None, (), True),
     ]
     for name, messages, line, banned, error in table:
@@ -253,7 +254,7 @@ def _offers(caption: str = "feet cap", explicit: bool = False) -> list[dict]:
 
 async def case_standard_rung_gets_the_personal_head_as_whole_caption():
     head = cap.facts_head(_fan(**FACTS), 8801)
-    text, kw = await _close("acc_pc1", 8801, dict(STANDARD))
+    text, kw = await _close("acc_pc1", 8801, dict(STANDARD), caption="")
     assert text == head and kw["media_files"] == [501, 502], (text, head)
 
 
@@ -277,15 +278,18 @@ async def case_no_facts_close_gets_the_chat_line_else_the_configured_or_default_
         assert text == want, (name, text)
 
 
-async def case_facts_template_still_wins_over_the_chat_line():
+async def case_chat_line_wins_over_the_facts_template():
     head = cap.facts_head(_fan(**FACTS), 8814)
     text, _ = await _close("acc_pc14", 8814, dict(STANDARD), said=NURSE, caption=NURSE_LINE)
-    assert text == head and text != NURSE_LINE, text
+    assert text == NURSE_LINE and text != head, text
+    text, _ = await _close("acc_pc15", 8815, dict(STANDARD), said=NURSE, caption="")
+    assert text == cap.facts_head(_fan(**FACTS), 8815), text
 
 
 async def case_offer_rung_gets_the_personal_head_over_its_caption():
     head = cap.facts_head(_fan(**FACTS), 8806)
-    text, kw = await _close("acc_pc6", 8806, {**STANDARD, "closing_offers": _offers()}, {"vf:7": SFW_P[:3]})
+    text, kw = await _close("acc_pc6", 8806, {**STANDARD, "closing_offers": _offers()}, {"vf:7": SFW_P[:3]},
+                            caption="")
     assert text == head and set(kw["media_files"]) <= set(SFW_P), (text, kw)
     text, _ = await _close("acc_pc7", 8807, {**STANDARD, **OFF, "closing_offers": _offers()}, {"vf:7": SFW_P[:3]})
     assert text == "feet cap", text
@@ -297,7 +301,7 @@ async def case_bundle_keeps_counts_and_teaser_lines_under_the_personal_head():
     for name, aid, fan, offers, folders, photos, videos, lines in table:
         head = cap.facts_head(_fan(**FACTS), fan)
         text, _ = await _close(aid, fan, {**STANDARD, "closing_offers": offers, "bundle_photos": photos,
-                                          "bundle_videos": videos}, folders)
+                                          "bundle_videos": videos}, folders, caption="")
         assert text == wb.render(head, photos, videos, lines), (name, text)
 
 

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import time
 from datetime import timedelta
 from pathlib import Path
@@ -9,7 +10,7 @@ from pathlib import Path
 from playwright.async_api import async_playwright
 
 from slop.actors.ui import LAUNCH_ARGS
-from slop.lib import long_shift, lossy, net
+from slop.lib import long_shift, lossy, lowmem, net
 from slop.lib import slow_chatter as sc
 from slop.lib.journey import login_chatter, new_page, perf_rows, skipped_without_ui
 from slop.lib.journey_checks import required_missing
@@ -23,6 +24,16 @@ TEARDOWN_S = 30
 JOURNEY_RESERVE_S = 200
 TYPE_TEXT = "hey babe how was your day"
 TYPE_DELAY_MS = 120
+FREEZE_TEXT = "hey babe i was just thinking about you xx"
+QUICK = '[role="group"][aria-label="Quick emojis"] button'
+BACK = '[data-mp-pane="thread"] header button[aria-label="Back"]'
+PILL_ON = 'button[aria-pressed="true"]'
+UNREAD_CHIP = re.compile(r"^Unread(?! with)")
+CHIPS = '[role="group"][aria-label="Fan List filters"]'
+ALL_CHIP = f'{CHIPS} button:text-is("All")'
+ALL_ON = f'{CHIPS} button[aria-pressed="true"]:text-is("All")'
+PICKER = 'button[aria-label="Emoji picker"]'
+POPOVER = "[data-emoji-popover]"
 N_SEND = 3
 OPEN_AT = (10, 25, 40)
 SEND_AT, FILTER_AT = 1, 2
@@ -32,6 +43,7 @@ SETTLE_S = 1.0
 GREY_SETTLE_S = 5.0
 ROWS_WAIT_S = 25
 EMPTY_WATCH_MS = 4_000
+MACHINE_WAIT_MS = 75_000
 INPUT = 'Press "/" + keyword to quickly search scripts'
 LOADING = ('[role="status"][aria-label="Loading messages"], [role="status"][aria-label="Loading chat"], '
            '[data-mp-pane="thread"] button[aria-label="Refresh"] .animate-spin')
@@ -57,6 +69,19 @@ MIN_FLIPS = 4
 C_FLIP = (f"multi-doc flips: document 2 turns visible and back to hidden every {FLIP_S:g} s while document 1 runs "
           f"its journeys (≥{MIN_FLIPS} changes), document 3 stays hidden; app-facing visibilityState (getter "
           "override, the browser keeps every document natively visible), every flip logged")
+C_SHELL = ('shell=installed: every document\'s app code sees matchMedia("(display-mode: standalone)").matches true '
+           "(app-facing matchMedia override: CDP setEmulatedMedia ignores display-mode on this Chromium), logged; "
+           "stored tab.machine rows say shell=installed")
+C_LOWMEM = ("lowmem: browser + filler run in one transient systemd scope; memory.max, swap off (max and current 0), "
+            "CPU affinity and filler RSS read back from the kernel match the profile, logged")
+STANDALONE_JS = r"""(() => {
+  const real = window.matchMedia.bind(window);
+  window.matchMedia = (q) => {
+    const m = /\(\s*display-mode\s*:\s*([a-z-]+)\s*\)/.exec(String(q));
+    return m ? real(m[1] === 'standalone' ? 'all' : 'not all') : real(q);
+  };
+})();"""
+STANDALONE_Q = "() => matchMedia('(display-mode: standalone)').matches"
 C_JUDGE = "every budget judged; every miss measured and on slop/lib/slow_chatter_known.json for this run's label"
 
 SC_JS = r"""(() => {
@@ -91,6 +116,7 @@ SC_JS = r"""(() => {
       case 'text': return [...document.querySelectorAll(c.s)].some((e) => shown(e) && (e.textContent || '').includes(c.text));
       case 'msg': return [...document.querySelectorAll('[data-msg-id]')].some((e) => {
         const v = Number(e.getAttribute('data-msg-id')); return v >= c.lo && v <= c.hi; });
+      case 'val': return [...document.querySelectorAll('textarea')].some((e) => shown(e) && e.value.includes(c.text));
       case 'empty': return [...document.querySelectorAll('textarea')].filter(shown).every((e) => e.value === '');
       case 'bubble': return bubbles(c.text).some((b) => state(b) === c.state);
       case 'rows': { const r = rows(); return r.length > 0 && r.every((x) => c.ids.includes(x)) && r.some((x) => c.need.includes(x)); }
@@ -186,23 +212,27 @@ async def _ensure_open(page, aid: str, f: dict) -> bool:
     return await long_shift.visit(page, aid, f)
 
 
-async def j_type(ctx, page, aid: str, f: dict, out: dict) -> None:
+async def _typed(ctx, page, aid: str, f: dict, text: str, name: str) -> dict:
     await _ensure_open(page, aid, f)
     box = page.get_by_placeholder(INPUT, exact=True)
     await box.wait_for(timeout=WAIT_MS)
     await box.fill("")
     await box.click()
     await page.evaluate("() => { window.__sc.keys = []; window.__sc.echo = []; window.__sc.evt = []; }")
-    await _shot(ctx, page, "type-trigger")
-    await box.press_sequentially(TYPE_TEXT, delay=TYPE_DELAY_MS)
+    await _shot(ctx, page, f"{name}-trigger")
+    await box.press_sequentially(text, delay=TYPE_DELAY_MS)
     await asyncio.sleep(SETTLE_S)
-    await _shot(ctx, page, "type-settled")
+    await _shot(ctx, page, f"{name}-settled")
     s = await page.evaluate("() => ({ echo: window.__sc.echo, evt: window.__sc.evt })")
     echo = [round(x, 1) for x in s["echo"]]
-    out["type"] = {"chars": len(TYPE_TEXT), "echoed": len(echo), "echo_ms": echo, "event_timing_ms": s["evt"],
-                   "p50_ms": sorted(echo)[len(echo) // 2] if echo else None,
-                   "p95_ms": sc.keystroke_p95(echo, len(TYPE_TEXT)), "max_ms": max(echo) if echo else None}
     await box.fill("")
+    return {"chars": len(text), "echoed": len(echo), "echo_ms": echo, "event_timing_ms": s["evt"],
+            "p50_ms": sorted(echo)[len(echo) // 2] if echo else None,
+            "p95_ms": sc.keystroke_p95(echo, len(text)), "max_ms": max(echo) if echo else None}
+
+
+async def j_type(ctx, page, aid: str, f: dict, out: dict) -> None:
+    out["type"] = await _typed(ctx, page, aid, f, TYPE_TEXT, "type")
 
 
 async def j_send(ctx, page, aid: str, f: dict, out: dict) -> None:
@@ -295,7 +325,7 @@ async def _reply_click(page) -> float | None:
 
 async def j_filter(ctx, page, aid: str, f: dict, unread_ids: list[str], out: dict) -> None:
     await _ensure_open(page, aid, f)
-    chip = page.locator("button[aria-pressed]", has_text="Unread").first
+    chip = page.locator("button[aria-pressed]", has_text=UNREAD_CHIP).first
     await chip.wait_for(timeout=WAIT_MS)
     await asyncio.sleep(SETTLE_S)
     await page.evaluate("([k, c, ms]) => window.__sc.forbid(k, c, ms)",
@@ -314,8 +344,68 @@ async def j_filter(ctx, page, aid: str, f: dict, unread_ids: list[str], out: dic
     await _shot(ctx, page, "filter-settled")
     out["filter"] = {"rows_ms": rows_ms, "chat_kept": kept, "empty_seen": empty_seen, "watch_click": never["click"],
                      "keep_ms": rows_ms if kept and not empty_seen else None}
-    await chip.click()
+    await _reset_filter(page)
+
+
+async def _reset_filter(page) -> None:
+    await page.locator(ALL_CHIP).first.click(timeout=WAIT_MS)
+    await page.locator(ALL_ON).first.wait_for(timeout=WAIT_MS)
+
+
+async def _click_ms(page, key: str, target, conds: list[dict]) -> float | None:
+    try:
+        await target.wait_for(timeout=WAIT_MS)
+        await _watch(page, key, conds)
+        await target.click(timeout=10_000)
+    except Exception:  # noqa: BLE001 — an unclicked control is a None the judge fails
+        return None
+    return await _hit(page, key)
+
+
+async def j_freeze(ctx, page, aid: str, f: dict, out: dict) -> None:
+    await _ensure_open(page, aid, f)
+    box = page.get_by_placeholder(INPUT, exact=True)
+    await box.wait_for(timeout=WAIT_MS)
+    clicks: dict[str, float | None] = {"reply": await _reply_click(page)}
+    await box.fill("")
+    quick = page.locator(QUICK).first
+    emoji = (await quick.text_content(timeout=WAIT_MS) or "").strip()
+    clicks["quick_emoji"] = await _click_ms(page, "freeze-quick", quick, [{"t": "val", "text": emoji}]) \
+        if emoji else None
+    await box.fill("")
+    typed = await _typed(ctx, page, aid, f, FREEZE_TEXT, "freeze-type")
+    await _shot(ctx, page, "freeze-trigger")
+    clicks["back"] = await _click_ms(page, "freeze-back", page.locator(BACK).first,
+                                     [{"t": "text", "s": '[data-mp-pane="thread"]', "text": EMPTY_TEXT}])
     await asyncio.sleep(SETTLE_S)
+    await _shot(ctx, page, "freeze-settled")
+    chip = page.locator("button[aria-pressed]", has_text=UNREAD_CHIP).first
+    clicks["filter_pill"] = await _click_ms(page, "freeze-pill", chip,
+                                            [{"t": "text", "s": PILL_ON, "text": "Unread"}])
+    await asyncio.sleep(SETTLE_S)
+    await _reset_filter(page)
+    out["freeze"] = {"clicks_ms": clicks, "type": typed}
+    await _ensure_open(page, aid, f)
+
+
+async def j_emoji(ctx, page, aid: str, f: dict, out: dict) -> None:
+    await _ensure_open(page, aid, f)
+    btn = page.locator(f'[data-mp-pane="thread"] {PICKER}').first
+    await btn.wait_for(timeout=WAIT_MS)
+    await asyncio.sleep(SETTLE_S)
+    await _watch(page, "emoji", [{"t": "sel", "s": POPOVER}])
+    await _shot(ctx, page, "emoji-trigger")
+    await btn.click(timeout=10_000)
+    ms = await _hit(page, "emoji")
+    await asyncio.sleep(SETTLE_S)
+    await _shot(ctx, page, "emoji-settled")
+    await btn.click(timeout=10_000)
+    try:
+        await page.locator(POPOVER).first.wait_for(state="hidden", timeout=PANE_CLOSE_MS)
+        closed = True
+    except Exception:  # noqa: BLE001 — recorded; a picker left open only costs the next journey its click
+        closed = False
+    out["emoji"] = {"open_ms": ms, "closed": closed}
 
 
 def seed_panes(ctx, aid: str) -> None:
@@ -431,13 +521,20 @@ def results_of(out: dict, ran: set[str]) -> dict[str, float | None]:
     if "panes" in ran:
         pn = out.get("panes") or {}
         r["vault.open"], r["scripts.open"] = pn.get("vault_ms"), pn.get("scripts_ms")
+    if "freeze" in ran:
+        fz = out.get("freeze") or {}
+        clicks = list((fz.get("clicks_ms") or {}).values())
+        r["click.local"] = sc.worst([{"ms": v} for v in clicks], "ms", 4)
+        t = fz.get("type") or {}
+        echo = t.get("echo_ms") or []
+        r["type.max"] = max(echo) if t.get("chars") and len(echo) == t["chars"] else None
+    if "emoji" in ran:
+        r["emoji.open"] = (out.get("emoji") or {}).get("open_ms")
     return r
 
 
-def journeys(name: str) -> tuple[set[str], list[str]]:
-    if name == "all":
-        return set(sc.BUILT), [j for j in sc.JOURNEYS if j not in sc.BUILT]
-    return ({name}, []) if name in sc.BUILT else (set(), [name])
+def journeys(name: str) -> set[str]:
+    return set(sc.JOURNEYS) if name == "all" else {name}
 
 
 async def _docs(ctx, page, n: int) -> tuple[list, list[dict]]:
@@ -463,6 +560,23 @@ async def _docs(ctx, page, n: int) -> tuple[list, list[dict]]:
         v = await p.evaluate(long_shift.VIS_JS)
         vis.append({"doc": i + 1, **v, "opener": await p.evaluate("() => !!window.opener")})
     return extra, vis + ([{"notes": notes}] if notes else [])
+
+
+async def _machine_shells(ctx, page) -> dict:
+    try:
+        await page.wait_for_function("() => (window.__perfLog || []).some((e) => e.kind === 'tab.machine')",
+                                     timeout=MACHINE_WAIT_MS)
+    except Exception:  # noqa: BLE001 — an empty list fails the shell check
+        pass
+    got: dict = {"page": await page.evaluate(
+        "() => (window.__perfLog || []).filter((e) => e.kind === 'tab.machine').map((e) => e.meta.shell)")}
+    end = time.monotonic() + ROWS_WAIT_S
+    while True:
+        got["stored"] = [(r["meta"] or {}).get("shell") for r in perf_rows(ctx.world, None, ("tab.machine",),
+                                                                         since_id=0)]
+        if got["stored"] or not got["page"] or time.monotonic() > end:
+            return got
+        await asyncio.sleep(1)
 
 
 async def _flipper(pages: list, log: list[dict], stop: asyncio.Event) -> None:
@@ -502,20 +616,21 @@ async def _net_off(cdps: list, cond: dict | None, loss: lossy.Loss | None) -> No
                          {"offline": False, "latency": 0, "downloadThroughput": -1, "uploadThroughput": -1})
 
 
-async def drive(ctx, profile: str, docs: int, ran: set[str], later: list[str], flip: bool = False) -> None:
+async def drive(ctx, profile: str, docs: int, ran: set[str], flip: bool = False, shell: str = "browser") -> None:
     known = sc.load_known()
-    required = [C_SEED, C_LIMIT, C_JUDGE, *([C_DOCS] if docs > 1 else []), *([C_FLIP] if flip else [])]
+    prof = sc.PROFILES[profile]
+    mem = prof.get("mem")
+    installed = shell == "installed"
+    required = [C_SEED, C_LIMIT, C_JUDGE, *([C_DOCS] if docs > 1 else []), *([C_FLIP] if flip else []),
+                *([C_SHELL] if installed else []), *([C_LOWMEM] if mem else [])]
     aid, fans = await long_shift.world(ctx, CHATS, MSGS, UNREAD)
     if "panes" in ran:
         seed_panes(ctx, aid)
     if skipped_without_ui(ctx, tuple(required)):
         return
-    for j in later:
-        ctx.skip(f"journey {j}", "arrives with ticket 04b (freeze, emoji)")
-    prof = sc.PROFILES[profile]
     rate = prof["cpu"]
     http, cid = await login_chatter(ctx, aid, "slop-slow-chatter")
-    out: dict = {"profile": profile, "docs": docs, "journeys": sorted(ran)}
+    out: dict = {"profile": profile, "docs": docs, "journeys": sorted(ran), "shell": shell}
     seed: dict = {}
     vis: list[dict] = []
     flips: list[dict] = []
@@ -523,10 +638,11 @@ async def drive(ctx, profile: str, docs: int, ran: set[str], later: list[str], f
 
     async def browse() -> None:
         nonlocal seed, vis
-        async with async_playwright() as pw:
-            browser = await pw.chromium.launch(args=LAUNCH_ARGS)
+        async with async_playwright() as pw, \
+                lowmem.browser(pw, LAUNCH_ARGS, ctx.out, mem, out.setdefault("lowmem", {})) as browser:
             try:
-                bctx, page = await new_page(ctx, browser, http, long_shift.HIDE_JS, SC_JS)
+                bctx, page = await new_page(ctx, browser, http, long_shift.HIDE_JS, SC_JS,
+                                            *([STANDALONE_JS] if installed else []))
                 await page.goto(f"{ctx.app}/messages-pro", wait_until="domcontentloaded")
                 await page.locator("[data-chat-row]").first.wait_for(timeout=60_000)
                 deadline = time.monotonic() + LIMIT_S - TEARDOWN_S - JOURNEY_RESERVE_S - ctx.run_phases.elapsed()
@@ -554,6 +670,10 @@ async def drive(ctx, profile: str, docs: int, ran: set[str], later: list[str], f
                         await j_filter(ctx, page, aid, fans[FILTER_AT], unread_ids, out)
                     if "panes" in ran:
                         await j_panes(ctx, page, aid, fans[SEND_AT], out)
+                    if "freeze" in ran:
+                        await j_freeze(ctx, page, aid, fans[SEND_AT], out)
+                    if "emoji" in ran:
+                        await j_emoji(ctx, page, aid, fans[SEND_AT], out)
                     if "inbox" in ran:
                         await j_inbox(ctx, page, cdps[0], rate, cid, session_since, out)
                 finally:
@@ -565,13 +685,14 @@ async def drive(ctx, profile: str, docs: int, ran: set[str], later: list[str], f
                         out["loss"] = loss.stats()
                     await _throttle(cdps, 1)
                 out["loadavg_at_end"] = _loadavg()
+                if installed:
+                    out["standalone"] = [await p.evaluate(STANDALONE_Q) for p in (page, *extra)]
+                    out["tab_machine"] = await _machine_shells(ctx, page)
             except Exception as e:  # noqa: BLE001 — the judge fails every unmeasured budget
                 out["error"] = f"{type(e).__name__}: {e}"[:300]
                 for c in browser.contexts:
                     for i, pg in enumerate(c.pages):
                         await _shot(ctx, pg, f"error-{i}")
-            finally:
-                await browser.close()
 
     try:
         await asyncio.wait_for(browse(), max(1.0, LIMIT_S - TEARDOWN_S - ctx.run_phases.elapsed()))
@@ -616,6 +737,13 @@ async def drive(ctx, profile: str, docs: int, ran: set[str], later: list[str], f
         elif hidden < docs - 1:
             ctx.note(f"multi-doc: the browser left {docs - 1 - hidden} of {docs - 1} pop-outs visible (native "
                      f"visibilityState); label {run_label}, not {profile}{sc.MULTI}")
+    if installed:
+        st = out.get("standalone") or []
+        machine = out.get("tab_machine") or {}
+        ctx.check(C_SHELL, len(st) == docs and all(st) and bool(machine.get("stored"))
+                  and set(machine["stored"]) == {"installed"}, standalone=st, tab_machine=machine)
+    if mem:
+        ctx.check(C_LOWMEM, lowmem.ok(out.get("lowmem") or {}, mem), applied=out.get("lowmem"), profile=mem)
     for b, v in results.items():
         ctx.check(sc.budget_line(b, v, verdict, run_label), sc.within(b, v) or any(
             x["budget"] == b for x in verdict["known"]))

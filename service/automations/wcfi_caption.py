@@ -23,7 +23,8 @@ CHAT_TAIL, CHAT_TEMPERATURE = 12, 0.7
 CHAT_RULES = (
     "You write the caption of a paid chat set a creator is about to send one fan: first person, lowercase, "
     "texting like a real {noun}, not an AI. Write ONE short line (at most {chars} characters) that picks up "
-    "something he actually said in the chat below and teases that the set is made just for him.\n"
+    "something he actually said in the chat below: open on his own words or answer them, then tie the set to it. "
+    "Never a line that would fit any fan, like \"made this just for u\". Never write she or her about yourself.\n"
     "Never name a price or any number. Never say anything is free, discounted or refundable, and never "
     "promise anything. Never mention another app, a meetup or a call. At most one emoji.{emoji}\n"
     "Reply with the line only.")
@@ -126,7 +127,8 @@ async def from_chat(messages: list[tuple[str, str]], *, account_id: str, fan_id:
         return None
     line, leak = await finalize_draft(raw, account_id=account_id, fan_id=fan_id, purpose=CHAT_PURPOSE, v=v)
     line = line.strip()
-    if (leak or not _LETTER.search(line) or wcfi_bundle.prices(line) or _PROMISE.search(line.lower())
+    if (leak or not _LETTER.search(line) or wcfi_bundle.prices(line) or wcfi_bundle.third_person(line)
+            or _PROMISE.search(line.lower())
             or any(apply_word_restriction(line, spanish=es) != line for es in (False, True))):
         return None
     _, hits = filter_banned([line], banned_words, "block")

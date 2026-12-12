@@ -631,7 +631,7 @@ def case_test_turns_get_their_own_inbound_id():
     kept = []
     for n in range(1, 9):
         msgs = [("out", "hey"), ("in", "lol ur funny")] * n
-        r, _ = _post({**_body(msgs), "tuning": {"emoji_pct": 50}}, FakeLLM(reply="omg ur funny 😂"))
+        r, _ = _post({**_body(msgs), "tuning": {"emojis_on": True, "emoji_pct": 50}}, FakeLLM(reply="omg ur funny 😂"))
         kept.append("😂" in r.json()["parts"][0])
     assert any(kept) and not all(kept), ("same text, new turn: the emoji roll rerolls", kept)
 
@@ -684,9 +684,10 @@ def case_account_switches_win():
 def case_emojis_off_and_pct():
     _rule(PPV)
     for tuning, kept, why in (({"emojis_on": False}, False, "emoji stripped (Remove emojis on)"),
-                              ({"emoji_pct": 0}, False, "emoji stripped (0% roll lost)"),
-                              ({"emoji_pct": 100}, True, "emoji kept (100% roll won)"),
-                              ({}, True, "emoji kept (Remove emojis off)")):
+                              ({"emojis_on": True, "emoji_pct": 0}, False, "emoji stripped (0% roll lost)"),
+                              ({"emojis_on": True, "emoji_pct": 100}, True, "emoji kept (100% roll won)"),
+                              ({"emojis_on": True}, True, "emoji kept (Remove emojis off)"),
+                              ({}, False, "emoji stripped (Remove emojis on)")):
         r, _ = _post({**_body([("out", "heyy"), ("in", "lol ur funny")]), "tuning": tuning},
                      FakeLLM(reply="omg ur funny 😂"))
         assert r.status_code == 200, r.text
@@ -701,7 +702,7 @@ def case_gif_never_repeats_tag():
     r, llm = _jev_post(FakeInfoJev(0.95, 0.1), "omg stop 😏\nSTICKER: flirty", {"gif_only_pct": 0},
                        msgs=msgs, fan_state=st)
     got = r.json()
-    assert r.status_code == 200 and got["parts"][0] == "omg stop 😏", got["parts"]
+    assert r.status_code == 200 and got["parts"][0] == "omg stop", got["parts"]
     assert got["parts"][1]["tag"] == "laugh" and got["fan_state"]["gif"]["tag"] == "laugh", got["parts"]
     sys = llm.writer_systems()[-1]
     assert "CAT STICKER" in sys and "- flirty:" not in sys and "- laugh:" in sys, sys[-900:]
@@ -788,13 +789,68 @@ def case_route_is_gated_by_the_welcome_chat_page():
     assert permissions.PAGE_MAP["/growth/get-to-know-fans"][0] == "Welcome chat"
 
 
-def case_one_turn_per_account_at_a_time():
-    api._running.add(A)
-    try:
-        r, llm = _post(_body(chat_id="different-window"))
-    finally:
-        api._running.discard(A)
-    assert r.status_code == 409 and llm.calls == [], r.text
+def _direct(go):
+    api._turns.clear()
+    with patch.object(api, "assert_account_owned", lambda _a: None), patch.object(api, "agency_chatter", lambda: None):
+        return asyncio.run(go())
+
+
+def _turn(chat_id: str = "c1", text: str = "hey u") -> api.TestTurn:
+    return api.TestTurn(**_body([("in", text)], chat_id=chat_id))
+
+
+def _status(aw) -> int:
+    async def go():
+        try:
+            await aw
+        except api.HTTPException as e:
+            return e.status_code
+        return 200
+    return go()
+
+
+def case_a_retry_of_the_same_turn_joins_the_running_reply_and_another_turn_gets_409():
+    runs: list[str] = []
+
+    async def go():
+        gate = asyncio.Event()
+
+        async def run(body):
+            runs.append(body.chat_id)
+            await gate.wait()
+            return {"parts": [REPLY]}
+        with patch.object(api, "_run", run):
+            dropped = asyncio.ensure_future(api.welcome_chatter_test_turn(_turn()))
+            await asyncio.sleep(0)
+            dropped.cancel()
+            first = asyncio.ensure_future(api.welcome_chatter_test_turn(_turn()))
+            retry = asyncio.ensure_future(api.welcome_chatter_test_turn(_turn()))
+            await asyncio.sleep(0)
+            other_window = await _status(api.welcome_chatter_test_turn(_turn(chat_id="c2")))
+            other_text = await _status(api.welcome_chatter_test_turn(_turn(text="new words")))
+            gate.set()
+            got = await asyncio.gather(first, retry)
+            late = await api.welcome_chatter_test_turn(_turn())
+        return other_window, other_text, got, late
+    other_window, other_text, got, late = _direct(go)
+    assert (other_window, other_text) == (409, 409) and runs == ["c1"], (other_window, other_text, runs)
+    assert got == [{"parts": [REPLY]}] * 2 and late == {"parts": [REPLY]}, (got, late)
+
+
+def case_a_failed_turn_is_not_kept_so_retry_runs_it_again():
+    runs: list[int] = []
+
+    async def go():
+        async def run(_body):
+            runs.append(1)
+            if len(runs) == 1:
+                raise api.HTTPException(status_code=502, detail="The AI reply failed. Retry.")
+            if len(runs) == 2:
+                raise LLMCapExceeded(A, 100, 200)
+            return {"parts": [REPLY]}
+        with patch.object(api, "_run", run):
+            return [await _status(api.welcome_chatter_test_turn(_turn())) for _ in range(3)]
+    assert _direct(go) == [502, 429, 200] and len(runs) == 3, runs
 
 
 def case_shared_cutoff_predicate():
@@ -981,7 +1037,7 @@ def case_rules_route_renders_effective_settings():
 RATING = "omg ok wow 😳\nthat's honestly so nice\nlove how thick it looks\n9/10 easy"
 
 
-RICH_RATING = wcfi_style.rating_html(RATING)
+RICH_RATING = wcfi_style.rating_html(RATING.replace(" 😳", ""))
 CAPTION_HTML = wcfi_style.caption(wcfi_settings.RATE_DISCOUNT_HEADLINE, wcfi_settings.RATE_DISCOUNT_CAPTION, 60, True)
 
 

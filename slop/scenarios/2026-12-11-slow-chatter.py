@@ -15,11 +15,11 @@ TIMEOUT_S = LIMIT_S
 
 def preflight(params: dict) -> None:
     try:
-        sc.parse_knobs(params)
+        k = sc.parse_knobs(params)
     except ValueError as e:
         print(f"slop: slow-chatter: {e}", file=sys.stderr, flush=True)
         raise SystemExit(2) from None
-    msg = sc.held(Path("/proc/loadavg").read_text(), Path("/proc/meminfo").read_text())
+    msg = sc.held(Path("/proc/loadavg").read_text(), Path("/proc/meminfo").read_text(), sc.min_avail_kb(k["profile"]))
     if msg:
         print(msg, flush=True)
         raise SystemExit(75)
@@ -27,5 +27,4 @@ def preflight(params: dict) -> None:
 
 async def run(ctx) -> None:
     k = sc.parse_knobs(ctx.params)
-    ran, later = journeys(k["journey"])
-    await drive(ctx, k["profile"], k["docs"], ran, later)
+    await drive(ctx, k["profile"], k["docs"], journeys(k["journey"]), shell=k["shell"])

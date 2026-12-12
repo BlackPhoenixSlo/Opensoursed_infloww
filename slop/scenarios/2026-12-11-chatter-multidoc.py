@@ -28,4 +28,4 @@ def preflight(params: dict) -> None:
 
 
 async def run(ctx) -> None:
-    await drive(ctx, PROFILE, DOCS, JOURNEYS, [], flip=True)
+    await drive(ctx, PROFILE, DOCS, JOURNEYS, flip=True)

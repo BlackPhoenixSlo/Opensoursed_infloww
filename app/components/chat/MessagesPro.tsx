@@ -113,7 +113,11 @@ export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {
     if (start === "press") pressHold.set(true);
     dispatchSelection(start === "press" ? { type: "press", sel, msg } : { type: "select", sel });
   }, [deepLink, selected, qc, pressHold]);
-  useEffect(() => chatOpenAbandon, []);
+  useEffect(() => {
+    if (deepLink) chatOpenStart(deepLink.accountId, deepLink.fanId, "link", threadCached(qc.getQueryData(["messages", deepLink.accountId, deepLink.fanId])));
+    return chatOpenAbandon;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const sortedRows = useRef<readonly OFChatItem[]>([]);
   const afterSend = useCallback((jump: boolean) => {
@@ -123,7 +127,7 @@ export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {
     else if (next.chat.lastMessage) notifyWarmer(qc)({ accountId: next.accountId, fanId: next.fanId, msg: next.chat.lastMessage });
   }, [selected, handleSelect, qc]);
 
-  const handleActivateTab = useCallback((tab: FanTab, timed = true) => {
+  const handleActivateTab = useCallback((tab: FanTab, start: OpenStart = "click") => {
     if (selected && selected.accountId === tab.accountId && sameUserId(selected.fanId, tab.fanId)) return;
     if (scope.kind === "model" && scope.accountId !== tab.accountId) {
       setScope({ kind: "model", accountId: tab.accountId });
@@ -132,7 +136,7 @@ export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {
     handleSelect({
       ...link,
       chat: deepLinkChat(link, qc.getQueryData<OFUserName | null>(ofUserNameKey(tab.accountId, tab.fanId))),
-    }, timed ? "click" : null);
+    }, start);
   }, [selected, scope, setScope, handleSelect, qc]);
 
   const { open: openFanTab, close: closeFanTab, employeeKey: fanTabsEmployeeKey } = useFanTabs();
@@ -188,7 +192,7 @@ export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {
   const backToList = useChatBackEntry(!desktop, selected !== null, clearSelection);
 
   const handleClosedTab = useCallback((next: FanTab | null) => {
-    if (next) handleActivateTab(next, false);
+    if (next) handleActivateTab(next, "tab");
     else clearSelection();
   }, [handleActivateTab, clearSelection]);
 

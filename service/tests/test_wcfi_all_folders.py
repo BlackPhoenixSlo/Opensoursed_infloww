@@ -313,7 +313,7 @@ async def case_editor_saved_price_counts_as_a_configured_close():
 async def case_folder_only_close_uses_the_saved_caption():
     cap = {"closing_ppv_text": "my caption", "closing_ppv_price_cents": 1500, "closing_offers": OFFERS}
     table = [("small offer", {**cap, "bundle_photos": 0, "bundle_videos": 0}, "offer", lambda t: t == "my caption"),
-             ("topped-up bundle", {**cap, **SMALL, **ON}, "bundle", lambda t: t.startswith("my caption\n\n"))]
+             ("topped-up bundle", {**cap, **SMALL, **ON}, "bundle", lambda t: "<strong>my caption</strong></span></p><p>" in t)]
     for i, (name, payload, rung, check) in enumerate(table):
         aid, fan = f"acc_af7c_{i}", 9720 + i
         await _seed_done(aid, fan)

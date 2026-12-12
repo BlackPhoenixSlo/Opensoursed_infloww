@@ -1514,14 +1514,21 @@ A flow with a `README.<flow>.md` lists its scenarios there (every one: `ls slop/
 - `2026-12-11-slow-chatter` (`OF_WIRE`, UI, prod build, desktop 1600x1000, `TIMEOUT_S` 900 with stack start): a
   chatter on a slow machine. Slow typing is not reproduced at CPU x6 (keydown → next paint p95 ~56 ms/char at load
   3.5), so its budgets are regression guards only; fix tickets are proven by unit tests + prod rows. Knobs, checked
-  by `preflight` before the stack boots (anything else exits 2): `profile` (slow-cpu), `docs` (1 or 3), `journey`
-  (default all). Preflight holds (exit 75, `held: <loadavg> MemAvailable`) at 1-min load > 16 or MemAvailable < 6 GB;
+  by `preflight` before the stack boots (anything else exits 2): `profile` (slow-cpu, slow-net, lossy-net, slow-both,
+  lowmem), `docs` (1 or 3), `journey` (default all), `shell` (browser; `installed` makes every document's
+  `matchMedia("(display-mode: standalone)")` match: CDP `setEmulatedMedia` ignores display-mode on this Chromium,
+  measured). `lowmem` = the baseline chatter laptop with other apps open: CPU x2, the browser launched inside a
+  transient `systemd-run --user --scope` (MemoryMax 8G, CPUs 0-7 via `taskset`: cpuset is not delegated to the user
+  manager) beside a 4 GB filler (`lib/lowmem.py`), the applied cap read back from the kernel; it holds below 12 GB
+  MemAvailable. Preflight holds (exit 75, `held: <loadavg> MemAvailable`) at 1-min load > 16 or MemAvailable < 6 GB;
   1-min load > 16 at the throttle start or at the end → `held: load <throttle> <end>`, exit 75, no verdict.
   Long-shift seed first (`lib/long_shift.py`: 100 read chats x 30 messages + 10 unread inside the 4 loaded pages,
   each read chat opened through the UI at 1x CPU, the RQ snapshot persisted; chats visited, chats held in the live
   query cache, snapshot bytes and queries per uncapped family logged); fewer than 95 held → exit 75 `held: seed`.
-  Then CDP CPU rate 6 and journeys type / send / open / filter / inbox against budget ids (panes/freeze/emoji arrive
-  with 04a/04b). An unmeasured budget always fails; a measured miss passes as `(known)` only when
+  Then the profile's CDP CPU rate and journeys type / send / open / filter / panes / freeze / emoji / inbox against
+  budget ids. `freeze`: zero-network clicks (Reply, quick emoji, filter pill, Back) → painted effect, worst =
+  `click.local`; 40 chars typed, worst keystroke → echo = `type.max`. `emoji`: picker click → `[data-emoji-popover]`
+  painted = `emoji.open`, trigger + settled shots. An unmeasured budget always fails; a measured miss passes as `(known)` only when
   `lib/slow_chatter_known.json` lists it for a label the run can print (or `*`) with a reason, `measured_ms` (a run
   of the current head under the load cap) and `max_ms` (default 1.5x measured, rounded up to 10 ms); a value above
   `max_ms` fails even when listed. Summary: `(known) measured X, budget B, ceiling C`. `send.bubble` = Send `click`

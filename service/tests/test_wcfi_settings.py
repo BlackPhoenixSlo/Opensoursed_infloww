@@ -209,7 +209,7 @@ def case_nopic_knobs():
 
 
 def case_gif_and_emoji_knobs():
-    assert (DEFAULTS.gifs_on, DEFAULTS.gif_pct, DEFAULTS.emojis_on, DEFAULTS.emoji_pct) == (True, None, True, None)
+    assert (DEFAULTS.gifs_on, DEFAULTS.gif_pct, DEFAULTS.emojis_on, DEFAULTS.emoji_pct) == (True, None, False, None)
     s = Settings.from_steps({"tuning": {"gifs_on": False, "gif_pct": 30, "emojis_on": False, "emoji_pct": 70.0}})
     assert (s.gifs_on, s.gif_pct, s.emojis_on, s.emoji_pct) == (False, 30, False, 70), s
     assert type(s.emoji_pct) is int

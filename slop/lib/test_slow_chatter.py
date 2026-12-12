@@ -117,18 +117,23 @@ def test_keystroke_needs_every_char(echo, chars, want):
 
 
 @pytest.mark.parametrize("params, want", [
-    ({}, {"profile": "slow-cpu", "docs": 1, "journey": "all"}),
-    ({"profile": "slow-cpu", "docs": "3", "journey": "send"}, {"profile": "slow-cpu", "docs": 3, "journey": "send"}),
-    ({"journey": "emoji"}, {"profile": "slow-cpu", "docs": 1, "journey": "emoji"}),
-    ({"profile": "slow-both", "journey": "panes"}, {"profile": "slow-both", "docs": 1, "journey": "panes"}),
-    ({"profile": "lossy-net"}, {"profile": "lossy-net", "docs": 1, "journey": "all"}),
+    ({}, {"profile": "slow-cpu", "docs": 1, "journey": "all", "shell": "browser"}),
+    ({"profile": "slow-cpu", "docs": "3", "journey": "send"},
+     {"profile": "slow-cpu", "docs": 3, "journey": "send", "shell": "browser"}),
+    ({"journey": "emoji"}, {"profile": "slow-cpu", "docs": 1, "journey": "emoji", "shell": "browser"}),
+    ({"profile": "slow-both", "journey": "panes"},
+     {"profile": "slow-both", "docs": 1, "journey": "panes", "shell": "browser"}),
+    ({"profile": "lossy-net"}, {"profile": "lossy-net", "docs": 1, "journey": "all", "shell": "browser"}),
+    ({"profile": "lowmem"}, {"profile": "lowmem", "docs": 1, "journey": "all", "shell": "browser"}),
+    ({"shell": "installed", "journey": "freeze"},
+     {"profile": "slow-cpu", "docs": 1, "journey": "freeze", "shell": "installed"}),
 ])
 def test_parse_knobs(params, want):
     assert sc.parse_knobs(params) == want
 
 
 @pytest.mark.parametrize("params", [
-    {"known": "/tmp/k.json"}, {"chats": "20"}, {"docs": "2"}, {"docs": "x"}, {"profile": "lowmem"},
+    {"known": "/tmp/k.json"}, {"chats": "20"}, {"docs": "2"}, {"docs": "x"}, {"shell": "app"},
     {"profile": "fast"}, {"journey": "nope"}])
 def test_parse_knobs_rejects(params):
     with pytest.raises(ValueError):
@@ -149,6 +154,14 @@ def test_held(load, avail_kb, held):
     assert (msg is not None) == held
     if held:
         assert msg.startswith("held: ") and load.split()[0] in msg and str(avail_kb) in msg
+
+
+@pytest.mark.parametrize("profile, avail_kb, held", [
+    ("lowmem", 12 * 1024 * 1024, False), ("lowmem", 12 * 1024 * 1024 - 1, True),
+    ("slow-cpu", 12 * 1024 * 1024 - 1, False)])
+def test_lowmem_holds_below_12_gb(profile, avail_kb, held):
+    msg = sc.held("3.10 2.00 1.00 1/100 5", MEM.format(avail_kb), sc.min_avail_kb(profile))
+    assert (msg is not None) == held
 
 
 @pytest.mark.parametrize("held_chats, visited, ok", [(100, 100, True), (95, 100, True), (94, 100, False),
@@ -222,7 +235,7 @@ def test_judge_records_the_ceiling_it_failed_against():
 
 @pytest.mark.parametrize("profile, cpu, net, loss", [
     ("slow-cpu", 6, None, False), ("slow-net", 1, "jp-bad", False), ("lossy-net", 1, "jp-mobile", True),
-    ("slow-both", 6, "jp-bad", False)])
+    ("slow-both", 6, "jp-bad", False), ("lowmem", 2, None, False)])
 def test_profiles_bound_to_ticket(profile, cpu, net, loss):
     p = sc.PROFILES[profile]
     assert (p["cpu"], p["net"], p["loss"]) == (cpu, net, loss)
@@ -255,3 +268,35 @@ def test_results_of_maps_panes():
     out = {"panes": {"vault_ms": 75.5, "vault_closed": True, "scripts_ms": 52.1, "scripts_closed": True}}
     assert results_of(out, {"panes"}) == {"vault.open": 75.5, "scripts.open": 52.1}
     assert results_of({}, {"panes"}) == {"vault.open": None, "scripts.open": None}
+
+
+def test_lowmem_is_the_baseline_laptop_with_other_apps_open():
+    assert sc.PROFILES["lowmem"]["mem"] == {"max": "8G", "cpus": "0-7", "filler_mb": 4096}
+    assert not any("mem" in p for name, p in sc.PROFILES.items() if name != "lowmem")
+
+
+def test_every_journey_is_built():
+    from slop.lib.slow_chatter_drive import journeys
+    assert journeys("all") == set(sc.JOURNEYS)
+    assert journeys("emoji") == {"emoji"}
+
+
+CLICKS = {"reply": 120.0, "quick_emoji": 80.5, "back": 210.2, "filter_pill": 95.0}
+
+
+@pytest.mark.parametrize("freeze, want", [
+    ({"clicks_ms": CLICKS, "type": {"chars": 3, "echo_ms": [10.0, 250.5, 30.0]}},
+     {"click.local": 210.2, "type.max": 250.5}),
+    ({"clicks_ms": {**CLICKS, "back": None}, "type": {"chars": 3, "echo_ms": [10.0, 30.0]}},
+     {"click.local": None, "type.max": None}),
+    ({"clicks_ms": {"reply": 50.0}, "type": {"chars": 0, "echo_ms": []}}, {"click.local": None, "type.max": None}),
+    (None, {"click.local": None, "type.max": None})])
+def test_results_of_maps_freeze(freeze, want):
+    from slop.lib.slow_chatter_drive import results_of
+    assert results_of({"freeze": freeze} if freeze else {}, {"freeze"}) == want
+
+
+def test_results_of_maps_emoji():
+    from slop.lib.slow_chatter_drive import results_of
+    assert results_of({"emoji": {"open_ms": 140.2}}, {"emoji"}) == {"emoji.open": 140.2}
+    assert results_of({}, {"emoji"}) == {"emoji.open": None}

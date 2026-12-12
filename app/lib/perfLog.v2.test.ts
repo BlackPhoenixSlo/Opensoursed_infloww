@@ -612,3 +612,13 @@ it("chat.list status and chat.open inputDelayMs never take the legacy shape", as
   const rows = legacy.filter((e) => e.kind === "chat.list" || e.kind === "chat.open");
   expect(rows.map((e) => [e.kind, e.meta?.status, e.meta?.inputDelayMs])).toEqual([["chat.open", undefined, undefined]]);
 });
+
+it("chat.open start keeps every way a chat opens: inbox press/click, Focus, closed tab, deep link", async () => {
+  const p = await boot();
+  await signIn(p);
+  const starts = ["press", "click", "focus", "tab", "link", "bogus"];
+  for (const start of starts) p.perfLog(p.perfOpId("chat.open"), "chat.open", "start", { accountId: "301", start });
+  await run(10_000);
+  const sent = p.sent().filter((s) => s.ok).flatMap((s) => s.body.events).filter((e) => e.kind === "chat.open");
+  expect(sent.map((e) => e.meta?.start)).toEqual(["press", "click", "focus", "tab", "link", undefined]);
+});

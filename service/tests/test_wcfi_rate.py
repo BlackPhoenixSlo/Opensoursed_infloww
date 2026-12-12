@@ -44,7 +44,7 @@ from fans import _pic_rating, _pic_rating_json  # noqa: E402
 
 KIND = "welcome_chatter_for_info"
 CLOSING = {"closing_ppv_text": "a little goodbye gift 😘", "closing_ppv_media_ids": [501, 502],
-           "closing_ppv_price_cents": 1500, "tuning": {"sell_on": False, "react_first_on": False}}
+           "closing_ppv_price_cents": 1500, "tuning": {"sell_on": False, "react_first_on": False, "emojis_on": True}}
 READ_PIC = pic_rating.read_pic
 RATING = "omg ok wow 😳\nthat's honestly so nice\nlove how thick it looks\n9/10 easy"
 CHAT = "hehe what are you up to tonight"
@@ -878,7 +878,31 @@ async def case_read_pic_uses_235b_and_falls_back_to_the_describe():
         replies["mode"], calls[:] = mode, []
         got = await REAL_READ("acc_x", _jpeg(), fan_id=1, words="")
         assert got.desc == "a 30B read" and got.fields == pic_rating.blank_fields() and got.face is None, (mode, got)
-        assert calls == [pic_rating.READ_MODEL, "describe"], (mode, calls)
+        tried = [pic_rating.READ_MODEL, pic_rating.READ_FALLBACK_MODEL] if mode == "down" else [pic_rating.READ_MODEL]
+        assert calls == [*tried, "describe"], (mode, calls)
+
+
+async def case_a_slow_235b_read_is_cut_and_the_30b_reads_the_same_prompt():
+    calls: list[dict] = []
+    good = {"description": "a hard cut dick", "state": "hard", "circumcised": "cut", "upside_down": False,
+            "face_visible": "no", "face_and_dick_same_photo": "no", "looks_adult": "n/a"}
+
+    async def chat(**kw):
+        calls.append(kw)
+        if kw["model"] == pic_rating.READ_MODEL:
+            raise llm_client.LLMHTTPError("deepinfra request error: ReadTimeout: ")
+        return SimpleNamespace(content=json.dumps(good), call_id=1)
+
+    async def describe(*_a, **_k):
+        raise AssertionError("fell back to the prose describe")
+    llm_client.chat, inbound_describe.describe_images = chat, describe
+    got = await REAL_READ("acc_x", _jpeg(), fan_id=1, words="rate it")
+    assert [c["model"] for c in calls] == [pic_rating.READ_MODEL, pic_rating.READ_FALLBACK_MODEL], calls
+    assert all(c["timeout_s"] == pic_rating.READ_TIMEOUT_S == 30 and c["max_attempts"] == 1 for c in calls), calls
+    assert calls[0]["messages"] == calls[1]["messages"], calls
+    assert calls[0]["messages"][0]["content"][0]["text"].startswith(pic_rating.READ_PROMPT), calls
+    assert got.model == pic_rating.READ_FALLBACK_MODEL and got.fields["state"] == "hard", got
+    assert got.face["looks_adult"] == "n/a" and pic_rating.age_read(got), got.face
 
 
 def _upside_down_jpeg() -> str:

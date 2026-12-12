@@ -210,6 +210,15 @@ describe("send while the request is out", () => {
     expect(done.inFlight).toBe(false);
   });
 
+  it("a dropped request keeps his queued lines while it re-posts; a second drop hands them back", () => {
+    const s0 = run(asked("hi"), ...say("two"));
+    const drop: WelcomeTurnAction = { type: "dropped", chatId: "c1", seq: s0.seq, error: "Load failed", visible: true };
+    const s = run(s0, drop);
+    expect(s).toMatchObject({ inFlight: true, error: null, rejoined: s0.seq, lines: s0.lines });
+    const gone = run(s, drop);
+    expect(gone).toMatchObject({ inFlight: false, error: "Load failed", text: "two", lines: NO_LINES });
+  });
+
   it("a stale result is ignored and the queue stays", () => {
     const s0 = run(asked("hi"), ...say("two"));
     const s = run(s0, { type: "result", chatId: "c1", seq: s0.seq - 1, result: reply(["a"]) });

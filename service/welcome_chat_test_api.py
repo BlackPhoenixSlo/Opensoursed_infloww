@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+import hashlib
 import json
 import math
 import random
@@ -756,7 +758,25 @@ def _turn_view(t, parts: list[str], asked_key: str | None, gif: dict[str, Any]) 
             "gif": gif, "extract_ran": t.extract_ran, "asked": asked_key, "emoji": t.emoji}
 
 
-_running: set[str] = set()
+TurnKey = tuple[str, str, str]
+_TURN_KEEP_S = 120.0
+_turns: dict[TurnKey, asyncio.Task] = {}
+
+
+def _turn_key(body: TestTurn) -> TurnKey:
+    return body.account_id, body.chat_id, hashlib.sha256(body.model_dump_json().encode()).hexdigest()
+
+
+def _forget(key: TurnKey, task: asyncio.Task) -> None:
+    if _turns.get(key) is task:
+        del _turns[key]
+
+
+def _turn_done(key: TurnKey, task: asyncio.Task) -> None:
+    if task.cancelled() or task.exception() is not None:
+        _forget(key, task)
+    else:
+        task.get_loop().call_later(_TURN_KEEP_S, _forget, key, task)
 
 
 @router.post("/admin/welcome-chatter/test/turn")
@@ -767,16 +787,21 @@ async def welcome_chatter_test_turn(body: TestTurn) -> dict[str, Any]:
         raise HTTPException(status_code=403, detail="Test chat is for the owner only.")
     if body.tuning is not None and (errors := wcfi_settings.validate(body.tuning)):
         raise HTTPException(status_code=422, detail=wcfi_settings.error_detail(errors))
-    claim = body.account_id
-    if claim in _running:
-        raise HTTPException(status_code=409, detail="A test chat for this creator is still replying.")
-    _running.add(claim)
+    key = _turn_key(body)
+    loop = asyncio.get_running_loop()
+    for k in [k for k, t in _turns.items() if t.get_loop() is not loop]:
+        del _turns[k]
+    task = _turns.get(key)
+    if task is None:
+        if any(k[0] == key[0] and not t.done() for k, t in _turns.items()):
+            raise HTTPException(status_code=409, detail="A test chat for this creator is still replying.")
+        task = asyncio.ensure_future(_run(body))
+        _turns[key] = task
+        task.add_done_callback(lambda t: _turn_done(key, t))
     try:
-        return await _run(body)
+        return await asyncio.shield(task)
     except LLMCapExceeded as e:
         raise HTTPException(status_code=429, detail=_CAP_DETAIL) from e
-    finally:
-        _running.discard(claim)
 
 
 @router.get("/admin/welcome-chatter/rules")

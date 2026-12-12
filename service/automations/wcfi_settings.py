@@ -123,7 +123,7 @@ class Settings:
     gif_pct: int | None = None
     gif_ladder: tuple[float, ...] = GIF_LADDER
     gif_only_pct: int = GIF_ONLY_PCT
-    emojis_on: bool = True
+    emojis_on: bool = False
     emoji_pct: int | None = None
     rate_pic: bool = True
     rate_after_exchanges: int = 2

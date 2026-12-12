@@ -6,7 +6,7 @@ export const WAIT_KINDS: readonly WaitKind[] = ["wait.inbox.grey", "wait.inbox.l
 
 export const CHAT_OPEN_KEY = "chat.open";
 export const MODEL_SWITCH_KEY = "model.switch";
-export type OpenStart = "press" | "click";
+export type OpenStart = "press" | "click" | "focus" | "tab" | "link";
 export type WarmTrigger = "hover" | "focus" | "press";
 export type WarmHit = "hit" | "miss" | "partial";
 export type WarmedBy = "hover" | "prefetch" | "none";

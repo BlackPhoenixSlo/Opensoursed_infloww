@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  automationWelcome, botLine, buildTurnPayload, canAttach, canBuy, canSend, chatTitle, earlyLine, endError, endLine, fanCardRows, FAN_NAME_MAX, FAN_TEXT_MAX, gifLine, GRADUATED_MARK, initWelcomeTest, latestRating, nextPick, paceLine, pickLine,
-  progressLine, rateLine, sellLine, settingsLine, signalLine, welcomeTestReducer,
+  automationWelcome, botLine, buildTurnPayload, canAttach, canBuy, canSend, chatTitle, droppedRequest, earlyLine, endError, endLine, fanCardRows, FAN_NAME_MAX, FAN_TEXT_MAX, gifLine, GRADUATED_MARK, initWelcomeTest, latestRating, nextPick, paceLine, pickLine,
+  progressLine, rateLine, rejoining, sellLine, settingsLine, signalLine, welcomeTestReducer,
   type Part, type RateView, type SellView, type SignalView, type TurnMeta, type TurnResponse, type WelcomeTestAction, type WelcomeTestState,
 } from "./welcomeTestChat";
 
@@ -124,6 +124,49 @@ describe("welcomeTestReducer", () => {
   it("retry is ignored unless a failure is showing", () => {
     const s = opened();
     expect(welcomeTestReducer(s, { type: "retry" })).toBe(s);
+  });
+
+  const drop = (s: WelcomeTestState, visible: boolean, error = "Load failed"): WelcomeTestAction =>
+    ({ type: "dropped", chatId: "c1", seq: s.seq, error, visible });
+
+  it.each<[string, boolean, WelcomeTestAction[], { inFlight: boolean; error: string | null; rejoin: boolean }]>([
+    ["dropped while visible re-posts at once", true, [], { inFlight: true, error: null, rejoin: true }],
+    ["dropped while hidden waits", false, [], { inFlight: true, error: null, rejoin: false }],
+    ["dropped while hidden re-posts when shown", false, [{ type: "visible" }], { inFlight: true, error: null, rejoin: true }],
+    ["a second drop of the re-post shows the error", true, [{ type: "dropped", chatId: "c1", seq: 2, error: "Load failed", visible: true }],
+      { inFlight: false, error: "Load failed", rejoin: false }],
+  ])("%s", (_n, visible, then, want) => {
+    const s0 = run(opened(), typed("hey"), { type: "send" });
+    const s = run(s0, drop(s0, visible), ...then);
+    expect(s).toMatchObject({ inFlight: want.inFlight, error: want.error, seq: s0.seq, messages: s0.messages });
+    expect(rejoining(s)).toBe(want.rejoin);
+    expect(buildTurnPayload(s, "acc")).toEqual(buildTurnPayload(s0, "acc"));
+  });
+
+  it.each<[string, (s: WelcomeTestState) => WelcomeTestAction]>([
+    ["another chat", (s) => ({ type: "dropped", chatId: "old", seq: s.seq, error: "x", visible: true })],
+    ["an older seq", (s) => ({ type: "dropped", chatId: "c1", seq: s.seq - 1, error: "x", visible: true })],
+  ])("ignores a drop from %s", (_n, act) => {
+    const s = run(opened(), typed("hey"), { type: "send" });
+    expect(welcomeTestReducer(s, act(s))).toBe(s);
+  });
+
+  it("visible without a dropped request does nothing", () => {
+    const s = run(opened(), typed("hey"), { type: "send" });
+    expect(welcomeTestReducer(s, { type: "visible" })).toBe(s);
+    const idle = opened();
+    expect(welcomeTestReducer(idle, { type: "visible" })).toBe(idle);
+  });
+
+  it.each<[string, unknown, boolean]>([
+    ["network TypeError", new TypeError("Load failed"), true],
+    ["abort", new DOMException("aborted", "AbortError"), true],
+    ["gateway 504 page", { status: 504, body: "<html>timeout</html>" }, true],
+    ["server 502 with detail", { status: 502, body: { detail: "The AI reply failed. Retry." } }, false],
+    ["409 busy", { status: 409, body: { detail: "A test chat for this creator is still replying." } }, false],
+    ["429 cap", { status: 429, body: null }, false],
+  ])("droppedRequest: %s", (_n, e, want) => {
+    expect(droppedRequest(e)).toBe(want);
   });
 });
 

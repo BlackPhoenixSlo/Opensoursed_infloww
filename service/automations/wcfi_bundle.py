@@ -5,6 +5,7 @@ import logging
 import random
 import re
 import time
+from html import escape
 from collections.abc import Collection
 from typing import Any, NamedTuple
 
@@ -24,6 +25,8 @@ from vault_ai_effective import effective_value
 
 from . import wcfi_offers
 
+HEAD_STYLE, COUNTS_STYLE = "m-editor-fs__l", "m-editor-fc__blue-1"
+
 log = logging.getLogger("of-relay.automation.wcfi_bundle")
 
 PURPOSE = "welcome_bundle_caption"
@@ -38,17 +41,19 @@ TEMPERATURE = 0.6
 _CHUNK = 500
 VAULT_TTL_S = 300
 
+AS_HER = ("The notes describe her as she/her; turn that into I/my (\"she looks back over her shoulder\" -> "
+          "\"me looking back over my shoulder\"). Never write she, her or herself.")
 RULES = (
-    "You write the teaser lines of a paid chat set a creator sends one fan, first person, in her "
-    "lowercase texting voice. The set is a tease: sfw and suggestive photos and videos, a lil sneak peek.\n"
+    "You write the teaser lines of a paid chat set a creator sends one fan. You ARE her: write as I, me, my, "
+    "in her lowercase texting voice. " + AS_HER + " The set is a tease: sfw and suggestive photos and videos, a lil sneak peek.\n"
     "Write {lo} or {hi} short lines (each at most {chars} characters) that tease what is inside, from the "
     "item notes below (they are the facts); tie one line to what he likes when it fits.\n"
     "Never call it explicit, nude, naked, uncensored or exclusive. Never name a price, a count or a number, "
     "and never say pics, vids, photos or videos: the counts line above your lines already says what is inside. "
     "At most one emoji per line.\n")
 RULES_EXPLICIT = (
-    "You write the teaser lines of a paid chat set a creator sends one fan, first person, in her "
-    "lowercase texting voice. The set is explicit: some of it shows more than a tease, as the item notes say.\n"
+    "You write the teaser lines of a paid chat set a creator sends one fan. You ARE her: write as I, me, my, "
+    "in her lowercase texting voice. " + AS_HER + " The set is explicit: some of it shows more than a tease, as the item notes say.\n"
     "Write {lo} or {hi} short lines (each at most {chars} characters) that tease what is inside, from the "
     "item notes below (they are the facts); you may say plainly what the set is, never more than the notes show; "
     "tie one line to what he likes when it fits.\n"
@@ -59,6 +64,7 @@ JSON_CONTRACT = 'Respond with STRICT JSON only: {"lines": ["...", "..."]}.'
 NOTES_HEAD = "WHAT IS IN THE SET (one note per item)"
 FALLBACK_LINES = ("a lil sneak peek of me 🙈", "picked these with u in mind 😘")
 
+_THIRD = re.compile(r"\b(?:she|she's|shes|her|hers|herself)\b", re.I)
 _JSON_OBJ_RE = re.compile(r"\{.*\}", re.DOTALL)
 _BULLET = re.compile(r"^[\s•\-*·]+")
 _NUMBER = re.compile(
@@ -365,14 +371,24 @@ async def assemble(account_id: str, fan_id: int, offers: list[wcfi_offers.Offer]
     return b._replace(topped=any(m not in own for m in b.media_ids)), info
 
 
+def _esc(s: str) -> str:
+    return escape(s, quote=False)
+
+
 def counts_line(photos: int, videos: int) -> str:
     parts = [f"{n} {word}{'s' * (n != 1)}" for n, word in ((photos, "pic"), (videos, "vid")) if n]
     return " + ".join(parts) + " inside 👀"
 
 
 def render(head: str, photos: int, videos: int, lines: list[str]) -> str:
-    body = "\n".join([counts_line(photos, videos), *(f"• {ln}" for ln in lines)])
-    return f"{head}\n\n{body}" if head.strip() else body
+    body = "<br>".join([f'<span class="{COUNTS_STYLE}"><strong>{_esc(counts_line(photos, videos))}</strong></span>',
+                        *(f"• {_esc(ln)}" for ln in lines)])
+    top = f'<p><span class="{HEAD_STYLE}"><strong>{_esc(head.strip())}</strong></span></p>' if head.strip() else ""
+    return f"{top}<p>{body}</p>"
+
+
+def third_person(line: str) -> bool:
+    return bool(_THIRD.search(line))
 
 
 def him_lines(name: str, fetishes: str, likes: str) -> list[str]:
@@ -436,6 +452,8 @@ async def teaser_lines(account_id: str, fan_id: int, model: str, notes: list[str
         return list(FALLBACK_LINES), "template: content claim"
     if any(prices(ln) for ln in lines):
         return list(FALLBACK_LINES), "template: number"
+    if any(third_person(ln) for ln in lines):
+        return list(FALLBACK_LINES), "template: third person"
     if scan_offplatform("\n".join(lines), rivals=platforms.for_account(account_id).offplatform_rivals):
         return list(FALLBACK_LINES), "template: outbound guard"
     ctx = _reply_shape.ShapeCtx(

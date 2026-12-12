@@ -20,7 +20,7 @@ vi.mock("@/contexts/ChatterContext", async (importOriginal) => ({
 
 import GetToKnowFansPage from "@/components/automations/GetToKnowFansPage";
 import { MEDIA_PLACEHOLDER } from "@/lib/mediaUrl";
-import { relay } from "@/lib/relay";
+import { relay, RelayError } from "@/lib/relay";
 import { makeTestQueryClient, renderWithProviders } from "@/test-utils";
 
 const ACC = "8000186";
@@ -264,13 +264,27 @@ describe("Welcome chat", () => {
 
   it("Test chat: a failed turn shows the error and Retry", async () => {
     serve("Name: Mia", true);
-    relayPost.mockRejectedValueOnce(new Error("Today's AI limit for this creator is reached."));
+    const cap = "Today's AI limit for this creator is reached.";
+    relayPost.mockRejectedValueOnce(new RelayError(429, { detail: cap }, cap));
     renderWithProviders(<GetToKnowFansPage />, makeTestQueryClient());
     fireEvent.click(await screen.findByRole("button", { name: "Start" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("AI limit");
     relayPost.mockResolvedValueOnce({ done: false, parts: ["hii"], typing_s: [0], fan_state: {}, facts: {}, fan_msg_n: 0, cutoff: 10 });
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("hii")).toBeInTheDocument();
+  });
+
+  it("Test chat: a dropped connection re-posts the same turn once and shows the reply", async () => {
+    serve("Name: Mia", true);
+    relayPost.mockRejectedValueOnce(new TypeError("Load failed"));
+    relayPost.mockResolvedValueOnce({ done: false, parts: ["hii"], typing_s: [0], fan_state: {}, facts: {}, fan_msg_n: 0, cutoff: 10 });
+    renderWithProviders(<GetToKnowFansPage />, makeTestQueryClient());
+    fireEvent.click(await screen.findByRole("button", { name: "Start" }));
+    expect(await screen.findByText("hii")).toBeInTheDocument();
+    const turns = relayPost.mock.calls.filter(([path]) => path === "/admin/welcome-chatter/test/turn");
+    expect(turns).toHaveLength(2);
+    expect(turns[1][1]).toEqual(turns[0][1]);
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("settings: a question moved + turned off saves as tuning, and the graph loads from the account's Cell", async () => {

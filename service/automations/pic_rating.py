@@ -57,6 +57,8 @@ FLATTERING = ("huge", "big", "nice", "cute")
 SCORES = {"huge": 10, "big": 9, "nice": 8.5, "cute": 8}
 _NOT_PHOTO = ("video", "gif", "audio")
 READ_MODEL = "qwen3-vl-235b"
+READ_FALLBACK_MODEL = "qwen3-vl-30b"
+READ_TIMEOUT_S = 30.0
 UNCLEAR = "unclear"
 TRUST_READ = (UNCLEAR, "not_dick_pic")
 FALLBACK = "nice"
@@ -833,15 +835,20 @@ async def flag_fan(s, account_id: str, fan_id: int, now: datetime, *,
 async def _read_235b(account_id: str, image: str, prompt: str, *, fan_id: int | None,
                      purpose: str) -> tuple[PicRead, bool] | None:
     content = [{"type": "text", "text": prompt}, {"type": "image_url", "image_url": {"url": image}}]
-    try:
-        res = await run_slot.freed(llm_client.chat(
-            model=READ_MODEL, messages=[{"role": "user", "content": content}], purpose=purpose,
-            account_id=account_id, fan_id=fan_id, temperature=0.2), budget_s=INLINE_MAX_S)
-        raw = (res.content or "").strip()
-    except (LLMConfigError, LLMCapExceeded):
-        raise
-    except LLMError:
-        log.warning("welcome rate 235B read failed account=%s", account_id, exc_info=True)
+    raw = ""
+    for model in (READ_MODEL, READ_FALLBACK_MODEL):
+        try:
+            res = await run_slot.freed(llm_client.chat(
+                model=model, messages=[{"role": "user", "content": content}], purpose=purpose,
+                account_id=account_id, fan_id=fan_id, temperature=0.2,
+                timeout_s=READ_TIMEOUT_S, max_attempts=1), budget_s=INLINE_MAX_S)
+            raw = (res.content or "").strip()
+            break
+        except (LLMConfigError, LLMCapExceeded):
+            raise
+        except LLMError:
+            log.warning("welcome rate %s read failed account=%s", model, account_id, exc_info=True)
+    else:
         return None
     if is_refusal(raw):
         return None
@@ -849,7 +856,7 @@ async def _read_235b(account_id: str, image: str, prompt: str, *, fan_id: int | 
     if not desc:
         return None
     obj = _json_obj(raw)
-    return read_of(desc, fields, READ_MODEL, raw=raw_view(obj), face=face_of(obj)), upside_down
+    return read_of(desc, fields, model, raw=raw_view(obj), face=face_of(obj)), upside_down
 
 
 async def read_pic(account_id: str, image: str, *, fan_id: int | None, words: str,

@@ -24,6 +24,7 @@ from automations import wcfi_offers as wo, wcfi_sell  # noqa: E402
 from automations.fan_state import fan_state  # noqa: E402
 from db.engine import get_session  # noqa: E402
 from db.models import Fan, Message, SkipList, VaultSend  # noqa: E402
+from of_rich_text import is_of_html, sanitize_of_html  # noqa: E402
 from automations import wcfi_caption  # noqa: E402
 from _gc_fixtures import _add_msgs, _enable_welcome, _patch_llm, _seed_account, _seed_fan, _use_fake  # noqa: E402
 
@@ -782,8 +783,18 @@ def case_bundle_caption_parse_and_render():
         assert not wb.claims(clean), clean
     assert wb.counts_line(25, 7) == "25 pics + 7 vids inside 👀"
     assert wb.counts_line(1, 0) == "1 pic inside 👀" and wb.counts_line(0, 1) == "1 vid inside 👀"
-    assert wb.render("for u 🙈", 25, 7, ["a", "b"]) == "for u 🙈\n\n25 pics + 7 vids inside 👀\n• a\n• b"
-    assert wb.render(" ", 3, 0, ["a"]) == "3 pics inside 👀\n• a"
+    full = wb.render("for u 🙈", 25, 7, ["a", "b<3"])
+    assert full == ('<p><span class="m-editor-fs__l"><strong>for u 🙈</strong></span></p>'
+                    '<p><span class="m-editor-fc__blue-1"><strong>25 pics + 7 vids inside 👀</strong></span>'
+                    '<br>• a<br>• b&lt;3</p>'), full
+    assert wb.render(" ", 3, 0, ["a"]) == '<p><span class="m-editor-fc__blue-1"><strong>3 pics inside 👀</strong></span><br>• a</p>'
+    assert sanitize_of_html(full) == full and is_of_html(full)
+    for third in ("she looks back over her shoulder", "holding her top", "She's deciding", "all herself"):
+        assert wb.third_person(third), third
+    for mine in ("me looking back over my shoulder", "the hero shot", "shell pink set", "where u at"):
+        assert not wb.third_person(mine), mine
+    for explicit in (False, True):
+        assert "I, me, my" in wb.system(explicit) and "Never write she, her or herself" in wb.system(explicit)
     assert wb.him_lines("Jack", "feet", "boobs") == ["his name: Jack", "into: feet", "likes: boobs"]
     assert wb.him_lines("", "", "") == []
 
@@ -829,6 +840,9 @@ async def case_teaser_lines_guards_and_fallbacks():
     with patch.object(llm_client, "chat", FakeWriter(["ok", "x" * 80])):
         got = await wb.teaser_lines("a", 1, "deepseek-v4-flash", ["x"], [], banned_words=[], restrict_lang=None, v=_voice.HER)
         assert got[1] == "template: bad writer reply", got
+    with patch.object(llm_client, "chat", FakeWriter(["caught mid-undress", "she's holding her top"])):
+        got = await wb.teaser_lines("a", 1, "deepseek-v4-flash", ["x"], [], banned_words=[], restrict_lang=None, v=_voice.HER)
+        assert got == (list(wb.FALLBACK_LINES), "template: third person"), got
     assert "never say pics, vids, photos or videos" in wb.system(), wb.system()
 
 
@@ -1092,7 +1106,7 @@ async def case_topped_up_bundle_drops_the_offer_caption():
     res, fake = await _close(aid, fan, {"closing_offers": OFFERS, "bundle_photos": 33, "bundle_videos": 7},
                              FakeOfferJev("offer_1"), folders=BIG)
     from automations import welcome_chatter_for_info as wc
-    assert fake.sent[0][1].startswith(wc._CLOSING_PPV_DEFAULT_TEXT + "\n\n33 pics"), fake.sent
+    assert fake.sent[0][1] == wb.render(wc._CLOSING_PPV_DEFAULT_TEXT, 33, 7, list(wb.FALLBACK_LINES)), fake.sent
 
 
 async def case_close_record_stores_the_arm_and_the_media():

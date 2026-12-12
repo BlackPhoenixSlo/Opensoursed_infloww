@@ -104,7 +104,7 @@ def _flags(cfg) -> dict[str, dict[str, Any]]:
                        else "GIF ladder off", "default": _ladder(d.gif_ladder)},
         "gif_only_pct": {"key": "gif_only_pct", "label": f"GIF-only {s.gif_only_pct}%" if s.gifs_on
                          else "GIF-only off", "default": f"{d.gif_only_pct}%"},
-        "emojis_on": {"key": "emojis_on", "label": "Emojis " + _pct_label(s.emojis_on, s.emoji_pct), "default": "on"},
+        "emojis_on": {"key": "emojis_on", "label": "Emojis " + _pct_label(s.emojis_on, s.emoji_pct), "default": "off"},
         "rate_pic": {"key": "rate_pic", "label": "Rate his pic " + (
             "on" if cfg.rate_on else "off" if not s.rate_pic else "off (no closing PPV or no Qwen/Jev key)"),
             "default": "on"},
