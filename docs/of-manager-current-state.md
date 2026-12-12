@@ -1,5 +1,7 @@
 # OF Manager, automations and theme: current state (2026-10-18)
 
+> **Historical snapshot (2026-10-18, re-checked 2026-10-20; Stale as of 2026-12-12):** retained for §0 pixel measurements cited by `docs/infloww-of-manager-rea.md`. `app/admin/manage/page.tsx` no longer exists and `ofMirrorFeeds.ts` was split into `ofMirrorFeeds*.ts`. See `docs/routes.md` and `docs/infloww-parity-matrix.md` for current state.
+
 Research snapshot for "fix the OF manager and the rest of automations, and match Infloww's colours".
 Main at `2e6d8035`.
 

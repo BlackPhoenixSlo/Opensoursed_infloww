@@ -208,6 +208,16 @@ def case_nopic_knobs():
     assert lim["rate_nopic_asks"] == [0, 5] and lim["rate_nopic_wait_min"] == [15, 1440], lim
 
 
+def case_second_discount_trigger_choice():
+    assert DEFAULTS.second_discount_when == "any" and DEFAULTS.to_json()["second_discount_when"] == "any"
+    for when in ws.SECOND_DISCOUNT_WHEN:
+        assert Settings.from_steps({"tuning": {"second_discount_when": when}}).second_discount_when == when
+        assert ws.validate({"second_discount_when": when}) == {}
+    for bad in ("sometimes", 1, None, ["any"]):
+        assert Settings.from_steps({"tuning": {"second_discount_when": bad}}).second_discount_when == "any", bad
+        assert ws.validate({"second_discount_when": bad}) == {"second_discount_when": "must be one of any, ask, never"}
+
+
 def case_gif_and_emoji_knobs():
     assert (DEFAULTS.gifs_on, DEFAULTS.gif_pct, DEFAULTS.emojis_on, DEFAULTS.emoji_pct) == (True, None, False, None)
     s = Settings.from_steps({"tuning": {"gifs_on": False, "gif_pct": 30, "emojis_on": False, "emoji_pct": 70.0}})

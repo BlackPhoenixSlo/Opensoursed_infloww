@@ -12,11 +12,9 @@ import {
 } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
-import {
-  AUTH_SNAPSHOT_KEY, AUTH_SNAPSHOT_REFRESH_MS, readAuthSnapshotRecord, writeAuthSnapshot,
-} from "@/lib/authSnapshot";
+import { readAuthSnapshotRecord, writeAuthSnapshot } from "@/lib/authSnapshot";
 import { runIdentityResets } from "@/lib/identityReset";
-import { dropStoredCaches, registerStoredCache } from "@/lib/storageSync";
+import { dropStoredCaches } from "@/lib/storageSync";
 import { clearInline, takeInline } from "@/lib/inlineBoot";
 import { clearScopedEtagCache } from "@/lib/etagCache";
 import { ME_PATH } from "@/lib/bootPaths";
@@ -154,7 +152,6 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
   const [session, setSession] = useState(initialUserSession);
   const sessionRef = useRef(initialUserSession);
   const probeGen = useRef(0);
-  const lastSnapRef = useRef<{ userJson: string; at: number } | null>(null);
   const queryClient = useQueryClient();
 
   const send = useCallback(function send(action: UserSessionAction) {
@@ -162,25 +159,9 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
     sessionRef.current = state;
     for (const fx of effects) {
       switch (fx.type) {
-        case "wipeCaches":
-          lastSnapRef.current = null;
-          void wipeIdentityCaches(queryClient);
-          break;
+        case "wipeCaches": void wipeIdentityCaches(queryClient); break;
         case "dropInline": clearInline(); break;
-        case "snapshot": {
-          if (!fx.user || !fx.user.user_id || fx.user.impersonating) {
-            lastSnapRef.current = null;
-            writeAuthSnapshot(fx.user);
-            break;
-          }
-          const userJson = JSON.stringify(fx.user);
-          const prev = lastSnapRef.current;
-          const now = Date.now();
-          if (prev && prev.userJson === userJson && now - prev.at < AUTH_SNAPSHOT_REFRESH_MS) break;
-          writeAuthSnapshot(fx.user);
-          lastSnapRef.current = { userJson, at: now };
-          break;
-        }
+        case "snapshot": writeAuthSnapshot(fx.user); break;
         case "dropProbes": probeGen.current += 1; break;
         case "retryBoot": {
           const gen = probeGen.current;
@@ -204,9 +185,7 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     // In the effect, not a lazy useState: the server has no localStorage, so seeding first render would be a hydration mismatch.
-    const rec = readAuthSnapshotRecord();
-    lastSnapRef.current = rec ? { userJson: JSON.stringify(rec.user), at: rec.at } : null;
-    send({ type: "bootStart", snapshot: rec?.user ?? null });
+    send({ type: "bootStart", snapshot: readAuthSnapshotRecord()?.user ?? null });
   }, [send]);
 
   useEffect(() => {
@@ -215,18 +194,11 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
     const onVisibility = () => {
       if (typeof document !== "undefined" && document.visibilityState === "visible") revalidate();
     };
-    const onStorage = (e: StorageEvent) => {
-      if (e.key === null || e.key === AUTH_SNAPSHOT_KEY) lastSnapRef.current = null;
-    };
-    const dropSnap = registerStoredCache(() => { lastSnapRef.current = null; });
     window.addEventListener("focus", revalidate);
     document.addEventListener("visibilitychange", onVisibility);
-    window.addEventListener("storage", onStorage);
     return () => {
-      dropSnap();
       window.removeEventListener("focus", revalidate);
       document.removeEventListener("visibilitychange", onVisibility);
-      window.removeEventListener("storage", onStorage);
     };
   }, [send]);
 

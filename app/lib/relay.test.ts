@@ -559,8 +559,9 @@ describe("cell mode", () => {
     expect(urls(h)).toEqual(["/auth/me"]);
   });
 
-  it("mints before the first cell-mode call of a page, then renews every 5 min", async () => {
+  it("mints before the first cell-mode call of a page, then renews every hour", async () => {
     vi.useFakeTimers();
+    vi.spyOn(Math, "random").mockReturnValue(0.5);
     meta();
     const f = byUrl({ "/auth/actor": [200], "/admin/chats/recent": [200] });
     vi.stubGlobal("fetch", f);
@@ -571,6 +572,7 @@ describe("cell mode", () => {
     await vi.advanceTimersByTimeAsync(1);
     await vi.advanceTimersByTimeAsync(ACTOR_RENEW_MS);
     expect(urls(f)).toEqual(["/auth/actor", "/admin/chats/recent", "/admin/chats/recent", "/auth/actor", "/auth/actor"]);
+    vi.mocked(Math.random).mockRestore();
   });
 
   it("env unset: a 401 is returned as is, no renewal, no timer", async () => {

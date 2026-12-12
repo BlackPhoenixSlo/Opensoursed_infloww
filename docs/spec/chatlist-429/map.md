@@ -1,5 +1,7 @@
 # Chat-list deep-page 429s — wayfinder map
 
+> **Status (2026-12-12):** Shipped (`X-List-Intent` / `X-List-Caller` live in `app/` and `service/`). Retained for owner decisions and adversary review record.
+
 ## Destination
 A decided, ticketed fix plan so the inbox chat list never auto-loads pages a chatter did not ask for, stops OF rate-limiting a busy Creator on hops, and keeps deeper pages reachable on demand. Bundle the owner approved 2026-11-26: dynamic 2–4 page auto-load cap, trim cached deep pages, dedupe page requests, caller tag, relay refusal of page ≥5 without an explicit click, no long 429 hold. Plus a verdict on each out-of-the-box idea.
 ASSUMPTION: destination is the plan only (no code); rejected reading: "build it now" — no `--execute` given.

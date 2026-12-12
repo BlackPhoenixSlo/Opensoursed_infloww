@@ -8,7 +8,7 @@ import {
   accountLive, allLive, blocked, cellBusReducer, downAccounts, INITIAL_CELL_BUS, liveChanges, protoOf, streamDiff, streamedPlan,
   INITIAL_MAP_LOAD, mapLoadReducer, type CellBusState, type Proto,
 } from "./cellBusReducer";
-import { onActorRenewed, renewActorOutcome } from "./actorRenew";
+import { onActorRenewed, renewActorOutcome, wakeDelay } from "./actorRenew";
 import { cellMode } from "./cellFlag";
 import { sseLost, watchSse } from "./chatterFacts";
 import { currentCellMap, loadCellMap, noteCellLive, onCellMap, onCellsUp, setStreamGrey } from "./cellMap";
@@ -111,9 +111,13 @@ class Stream {
       case "NotifyConnected":
         this.host.streamState(this, fx.link);
         return;
-      case "Renew":
-        if (this.cell !== undefined) void renewActorOutcome().then((o) => { if (o !== "ok") this.send({ type: "RenewFailed", outcome: o }); });
+      case "Renew": {
+        if (this.cell === undefined) return;
+        const go = () => void renewActorOutcome().then((o) => { if (o !== "ok") this.send({ type: "RenewFailed", outcome: o }); });
+        const ms = wakeDelay(this.host.jitter);
+        if (ms > 0) setTimeout(go, ms); else go();
         return;
+      }
     }
   }
 

@@ -69,7 +69,7 @@ export function OfferRows({ accountId, offers, allFolders, price, prices, photos
         </p>
         {(allFolders || offers.length > 0) && (
           <NoneDescribedWarning accountId={accountId}
-            text="None of her vault items are described yet, so the close has nothing to sell." />
+            text="None of the vault items are described yet, so the close has nothing to sell." />
         )}
       </div>
       <details className="space-y-3">

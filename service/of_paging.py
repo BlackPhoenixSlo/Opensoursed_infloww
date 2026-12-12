@@ -13,12 +13,12 @@ ROSTER_PAGE = 50  # OF caps subscriber pages low; offset math is len-based
 MAX_PAGES = 200
 
 
-def _items(r) -> list:
+def page_items(r) -> list:
     return (r.get("list") or []) if isinstance(r, dict) else (r or [])
 
 
 def take_page(r, seen: set) -> tuple[list[dict], int, bool]:
-    items = _items(r)
+    items = page_items(r)
     rows: list[dict] = []
     for it in items:
         if not isinstance(it, dict):
@@ -111,7 +111,7 @@ def _valid_id(row) -> int | None:
 
 def _one_page_member_ids(client, list_id, page: int) -> tuple[set[int], bool]:
     r = client.list_users_in(list_id, limit=page, offset=0)
-    items = _items(r)
+    items = page_items(r)
     got = [_valid_id(it) for it in items]
     ids = {i for i in got if i is not None}
     complete = isinstance(r, dict) and r.get("hasMore") is False and None not in got
@@ -139,7 +139,7 @@ def list_member_ids(client, list_id, *, list_page: int | None, **paging) -> tupl
 
     def fetch(off):
         r = client.list_users_in(list_id, limit=LIST_PAGE, offset=off)
-        items = _items(r)
+        items = page_items(r)
         pages[:] = [*pages[-1:], [it.get("id") for it in items if isinstance(it, dict)]]
         return r
     ids, incomplete = ids_from_pages(fetch, **paging)

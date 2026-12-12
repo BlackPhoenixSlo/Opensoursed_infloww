@@ -1,5 +1,7 @@
 # Support chat photos (owner 2026-11-28)
 
+> **Status (2026-12-12):** Shipped (`service/support_hub.py` photo routes + CRM SupportPanel). Retained for owner decisions P1–P10 and F1 amendments.
+
 Owner: "add option to all to append photos" — CRM users (Support tab in help widget) and the owner (hub at inflowwww.com/support, also proxied from other hosts) can attach photos to a support message.
 
 ## Decisions

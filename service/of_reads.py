@@ -180,7 +180,7 @@ class ReadsMixin:
     def subscribers(self, *, type: str = "active", limit: int = 10, offset: int = 0,
                     sort: str = "-users.last_activity", filter: str | None = None,
                     online: bool | None = None, min_spent: int | None = None,
-                    min_tips: int | None = None) -> dict:
+                    min_tips: int | None = None) -> dict | list:
         params: dict[str, Any] = {"type": type, "limit": limit, "offset": offset, "sort": sort}
         if filter:
             params["filter"] = filter

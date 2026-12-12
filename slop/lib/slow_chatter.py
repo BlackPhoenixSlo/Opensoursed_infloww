@@ -97,6 +97,11 @@ def seed_ok(held_chats: int, visited: int, total: int) -> bool:
     return visited >= need and held_chats >= need
 
 
+def loss_ok(stats: dict | None) -> bool:
+    s = stats or {}
+    return (s.get("requests") or 0) > 0 and (s.get("aborted") or 0) > 0
+
+
 def worst(samples: list[dict], key: str, n: int) -> float | None:
     vals = [s.get(key) for s in samples]
     if not n or len(vals) < n or any(v is None for v in vals):

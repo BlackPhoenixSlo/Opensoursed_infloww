@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RelayError } from "./relay";
 import type { CellMap } from "./cellInbox";
 import { APPLY_WINDOW_MS } from "./eventBusReducer";
-import { ACTOR_RENEW_MS } from "./actorRenew";
+import { renewGap } from "./actorRenew";
 import { fakeRelay, moneyToast } from "../test-support/fakeRelay";
 
 const MAP: CellMap = {
@@ -50,6 +50,7 @@ const of = (cell: string) => open().find((e) => e.url.includes(`cell=${cell}`))!
 beforeEach(() => {
   vi.useFakeTimers();
   vi.resetModules();
+  vi.spyOn(Math, "random").mockReturnValue(0);
   FakeEventSource.all = [];
   grey.mockClear();
   live.mockClear();
@@ -84,6 +85,7 @@ afterEach(async () => {
   bus = null;
   (await import("./actorRenew")).resetActorRenewal();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   vi.useRealTimers();
 });
 
@@ -266,6 +268,17 @@ describe("a Cell stream refused for a stale pass", () => {
     bus.unwatch();
   });
 
+  it("a grant change refuses every tab at once: this tab's renew waits its own spread (0-5 s)", async () => {
+    vi.mocked(Math.random).mockReturnValue(1);
+    const bus = await live();
+    refuse(of("s01"));
+    await vi.advanceTimersByTimeAsync(4_999);
+    expect(renews()).toBe(0);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(renews()).toBe(1);
+    bus.unwatch();
+  });
+
   it("Cell outage with Control up: renew works, still refused, five wakes: one renew in total", async () => {
     const bus = await live();
     refuse(of("s01"));
@@ -317,8 +330,8 @@ describe("a Cell stream refused for a stale pass", () => {
   });
 
   it("a failed renew asks again 30 s after it failed; Control back: the stream reopens with no click, keepFresh never ran", async () => {
-    const intervals = vi.spyOn(globalThis, "setInterval");
-    const keptFresh = () => intervals.mock.calls.some(([, ms]) => ms === ACTOR_RENEW_MS);
+    const timeouts = vi.spyOn(globalThis, "setTimeout");
+    const keptFresh = () => timeouts.mock.calls.some(([, ms]) => ms === renewGap(Infinity, 0));
     const bus = await refusedRenewFailed();
     renewStatus = 200;
     await stalePass(5_000);
@@ -333,6 +346,7 @@ describe("a Cell stream refused for a stale pass", () => {
     expect(of("s01").url).toBe("/events?scope=all&lease=1&last_event_id=s01.1&cell=s01");
     expect(keptFresh()).toBe(false);
     await (await import("./actorRenew")).fetchRenewing("/x", {});
+    await vi.advanceTimersByTimeAsync(0);
     expect(keptFresh()).toBe(true);
     bus.unwatch();
   });

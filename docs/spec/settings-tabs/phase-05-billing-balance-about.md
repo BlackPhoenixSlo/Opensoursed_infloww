@@ -1,5 +1,7 @@
 # Phase 05 — Billing, Your Balance, About Inflowwww
 
+> **Updated 2026-12-12:** Shipped, then **Your Balance** (`app/components/settings/BalanceTab.tsx`) was removed in `#448` (`16725ae705`). Billing (`BillingTab.tsx`) and About (`AboutTab.tsx`) remain live.
+
 **Objective.** The three remaining unbuilt Settings tabs (Billing, Your Balance, About Inflowwww; `SETTINGS_TABS` rows 5, 6 and 11) render real Panels, so no Settings tab is unbuilt: `NotBuiltYet` is gone from the Settings route and no non-legacy `SETTINGS_TABS` entry is `notBuilt`.
 
 ## Measured gap table

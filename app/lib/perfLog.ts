@@ -116,7 +116,6 @@ function shortTab(id: string): string {
 let consoleFlag: boolean | null = null;
 
 function consoleOn(): boolean {
-  if ((window as Window & { __perfConsole?: boolean }).__perfConsole) return true;
   if (consoleFlag === null) {
     try { consoleFlag = window.localStorage.getItem(CONSOLE_KEY) != null; } catch { consoleFlag = false; }
   }
@@ -430,11 +429,6 @@ export const EARLY_STASH_KEY = "chatterly:perf-early-v2";
 export const EARLY_ADOPTED_KEY = "chatterly:perf-early-adopted-v2";
 const EARLY_STASH_MAX_BYTES = 48 * 1024;
 let v2IdleScheduled = false;
-let earlyStashVer = 0;
-
-export function earlyStashVersion(): number {
-  return earlyStashVer;
-}
 
 function consumeAdoptedMaxSeq(docId: string): number {
   if (typeof localStorage === "undefined") return -1;
@@ -494,10 +488,7 @@ function stashEarlyOutbox(): void {
     const next = [...list, entry];
     let json = JSON.stringify(next);
     if (json.length > EARLY_STASH_MAX_BYTES) json = JSON.stringify([entry]);
-    if (json.length <= EARLY_STASH_MAX_BYTES) {
-      localStorage.setItem(EARLY_STASH_KEY, json);
-      earlyStashVer += 1;
-    }
+    if (json.length <= EARLY_STASH_MAX_BYTES) localStorage.setItem(EARLY_STASH_KEY, json);
   } catch { }
 }
 

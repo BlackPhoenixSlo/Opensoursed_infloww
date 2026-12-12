@@ -115,7 +115,7 @@ Control finds the Clock event's time on each Creator; each Creator's Cell moves 
 
 Say "yes, Release 1 features signed" in the build chat.
 We record your name, the date and the table's fingerprint
-(short form: `caca26e5ea59fd16`).
+(short form: `bd8d52aabef9653f`).
 Any change to the table needs a new yes.
 
 ## What is in each part
@@ -533,7 +533,7 @@ Generated from `service/cell_features.json` by
 
 </details>
 
-<details><summary>Team and access (works; 36 routes, 2 jobs)</summary>
+<details><summary>Team and access (works; 36 routes, 3 jobs)</summary>
 
 - `DELETE /admin/chatters/invites/{token}`
 - `DELETE /admin/employee-groups/{group_id}`
@@ -572,6 +572,7 @@ Generated from `service/cell_features.json` by
 - `PUT /admin/employees/{employee_id}/setup`
 - `PUT /admin/users/{user_id}/llm-keys`
 - `agency-copy-poll`
+- `control-grant-gen`
 - `grant-age-watch`
 
 </details>

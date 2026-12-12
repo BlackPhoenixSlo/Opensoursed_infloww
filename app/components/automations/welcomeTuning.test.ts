@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  buildTuning, defaultDraft, draftOf, firstTuningError, isDefault, sameTuning, tuningErrors, tuningMetaOf, tuningReducer,
+  buildTuning, defaultDraft, draftOf, firstTuningError, isDefault, sameTuning, SECOND_DISCOUNT_WHEN, tuningErrors, tuningMetaOf,
+  tuningReducer,
   type TuningAction, type TuningDraft, type TuningJson,
 } from "./welcomeTuning";
 
@@ -20,7 +21,7 @@ const DEFAULTS: TuningJson = {
   rate_discount_caption: "{pct}% off", rate_unclear_line: "clearer pls", bot_opener_pct: 50, gif_ladder: [0.7, 0.8, 0.9], gif_only_pct: 5, bot_opener_lines: ["im a bot", "rate it"], bot_rated_lines: ["rated already", "face too"], welcome_line: "hey bb",
   early_close: true, early_close_lead: 2, early_tease_turns: 1,
   haggle_tease_pct: 50, haggle_nudge_on: true, haggle_max_nudges: 2, rate_nopic_asks: 2, rate_nopic_wait_min: 120, rate_nopic_caption: "{pct}% off anyway", rate_reask_line: "send it",
-  sell_on: true, sell_min: 2, sell_max: 7, sell_pct: 100, personal_caption_on: true, personal_ask_on: true, rate_discount_headline: "{pct}% OFF", rich_rate_on: true, react_first_on: true,
+  sell_on: true, sell_min: 2, sell_max: 7, sell_pct: 100, personal_caption_on: true, personal_ask_on: true, rate_discount_headline: "{pct}% OFF", rich_rate_on: true, react_first_on: true, second_discount_when: "any",
 };
 const META = tuningMetaOf({ default: DEFAULTS, limits: {
   max_turns: [1, 60], reply_temperature: [0, 1.5], reply_max_chars: [100, 1000], history_tail: [1, 40],
@@ -264,6 +265,38 @@ describe("buildTuning: only the changes", () => {
     const back = draftOf(buildTuning(d, META), META);
     expect(sameTuning(back, d, META)).toBe(true);
     expect(isDefault(back, D0, "questions")).toBe(false);
+  });
+});
+
+describe("2nd discount opens when", () => {
+  it.each<[string, unknown, string]>([
+    ["default", undefined, "any"],
+    ["stored ask", { second_discount_when: "ask" }, "ask"],
+    ["stored never", { second_discount_when: "never" }, "never"],
+    ["bad → default", { second_discount_when: "sometimes" }, "any"],
+    ["not a string → default", { second_discount_when: 1 }, "any"],
+  ])("draftOf %s", (_n, stored, want) => {
+    expect(draftOf(stored, META).second_discount_when).toBe(want);
+  });
+  it("follows the server default", () => {
+    const meta = { ...META, defaults: { ...META.defaults, second_discount_when: "ask" as const } };
+    expect(draftOf(undefined, meta).second_discount_when).toBe("ask");
+    expect(draftOf({ second_discount_when: "sometimes" }, meta).second_discount_when).toBe("ask");
+    expect(buildTuning(draftOf(undefined, meta), meta)).not.toHaveProperty("second_discount_when");
+  });
+  it.each<["ask" | "never"]>([["ask"], ["never"]])("%s: only that key stored, Reset drops it", (v) => {
+    const d = run({ type: "second_discount_when", v });
+    expect(buildTuning(d, META)).toEqual({ second_discount_when: v });
+    expect(isDefault(d, D0, "second_discount_when")).toBe(false);
+    expect(firstTuningError(d, META)).toBeNull();
+    const back = tuningReducer(d, { type: "reset", field: "second_discount_when", defaults: D0 });
+    expect(back.second_discount_when).toBe("any");
+    expect(buildTuning(back, META)).toEqual({});
+    expect(sameTuning(draftOf(buildTuning(d, META), META), d, META)).toBe(true);
+  });
+  it("options: any is the first and default", () => {
+    expect(SECOND_DISCOUNT_WHEN.map((o) => o.value)).toEqual(["any", "ask", "never"]);
+    expect(SECOND_DISCOUNT_WHEN[0].label).toBe("Any message");
   });
 });
 

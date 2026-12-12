@@ -261,7 +261,7 @@ describe("with a relay that cannot order sends", () => {
     expect(chatPosts().map(([, body]) => (body as { text: string }).text)).toEqual(["first", "second"]);
   });
 
-  it("lets the next same-fan POST through after a stalled POST", async () => {
+  it("a stalled POST holds the next same-fan POSTs 3 s at most, not stacked, and the held one names no op", async () => {
     vi.useFakeTimers();
     let finish!: (receipt: unknown) => void;
     vi.mocked(relay.post).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
@@ -271,12 +271,14 @@ describe("with a relay that cannot order sends", () => {
       await act(async () => {
         void result.current.send({ text: "first" });
         void result.current.send({ text: "second" });
-        await vi.advanceTimersByTimeAsync(64_999);
+        void result.current.send({ text: "third" });
+        await vi.advanceTimersByTimeAsync(2_999);
       });
       expect(chatPosts()).toHaveLength(1);
       await act(async () => { await vi.advanceTimersByTimeAsync(1); });
-      expect(chatPosts().map(([, body]) => (body as { text: string }).text)).toEqual(["first", "second"]);
-      expect(hookHandle.reconcileLocal).toHaveBeenCalledTimes(1);
+      expect(chatPosts().map(([, body]) => (body as { text: string }).text)).toEqual(["first", "second", "third"]);
+      expect(chatPosts()[1][2]?.afterOp).toBeUndefined();
+      expect(hookHandle.reconcileLocal).toHaveBeenCalledTimes(2);
     } finally {
       await act(async () => { finish({ id: 998, media: [] }); });
       vi.useRealTimers();
@@ -308,7 +310,7 @@ it("blocks the same script step across remount, while allowing another step or f
     await act(async () => { finish({ id: 998, media: [] }); await sending; });
   }
   expect(vi.mocked(relay.post).mock.calls.filter(([path]) => path.endsWith("/messages")).map(([path, body]) =>
-    [path, (body as { text: string }).text])).toEqual([
+    [path, (body as { text: string }).text]).sort()).toEqual([
     [`/api/of/v2/chats/${FAN}/messages`, "first"],
     [`/api/of/v2/chats/${FAN}/messages`, "first"],
     [`/api/of/v2/chats/${OTHER}/messages`, "first"],

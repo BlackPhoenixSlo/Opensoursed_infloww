@@ -236,6 +236,18 @@ describe("UserContext boot against an unreachable relay", () => {
     }
   });
 
+  it("a same-tab snapshot wipe is rewritten on the next same-user answer", async () => {
+    const key = "chatterly:auth-snapshot:v1";
+    fetchMock.mockResolvedValue(jsonRes(ALICE));
+    renderProvider();
+    expect(await screen.findByText("alice")).toBeInTheDocument();
+    await vi.waitFor(() => expect(window.localStorage.getItem(key)).not.toBeNull());
+    window.localStorage.removeItem(key);
+    act(() => { window.dispatchEvent(new Event("focus")); });
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(window.localStorage.getItem(key)).not.toBeNull());
+  });
+
   it("a focus on the retry state probes nothing: only Retry re-runs the boot", async () => {
     fetchMock.mockRejectedValueOnce(new TypeError("Failed to fetch")).mockResolvedValue(jsonRes(ALICE));
     renderProvider();

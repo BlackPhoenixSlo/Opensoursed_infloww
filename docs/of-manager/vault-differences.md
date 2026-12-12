@@ -9,6 +9,8 @@ No live OF tab was driven on the Vault, so nothing below was watched on onlyfans
 
 ## Needs action
 
+> **Closed 2026-12-12.** `b199b415` (Folder Search `query` and Go to date `beforePublishDate`) is merged on `main`. Original 2026-10-17 note:
+
 - **Relay on 8787 runs main.** Folder Search (`query`) and Go to date (`beforePublishDate`) need relay code from
   b199b415. Until the relay runs it, both are ignored silently and show unfiltered results.
 

@@ -1,5 +1,7 @@
 # Help bot "Do it for me" mode (pilot: Auto mass)
 
+> **Status (2026-12-12):** Shipped (`POST /admin/assistant/draft` live; later extended by Ultra mode). Retained for safety rules and decision log D1–D6.
+
 Owner ask 2026-11-11: the help bot opens the right page/window and fills the form for you, with a visible
 mouse clicking and typing. Q&A bot stays read-only and offers the swap. Pilot goal phrase:
 "auto mass to fans every hour, delete after, everyone except mass-exclude, SFW folder, 10 captions, leave it off".

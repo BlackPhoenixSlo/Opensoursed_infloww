@@ -89,7 +89,7 @@ def second_discount_pct(f, settings) -> int | None:
 
 
 def second_discount_open(f, settings) -> bool:
-    return second_discount_pct(f, settings) is not None
+    return settings.second_discount_when != "never" and second_discount_pct(f, settings) is not None
 
 
 OFFER_ARM: wcfi_decide.HaggleArm = "offer"

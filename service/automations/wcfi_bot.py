@@ -215,8 +215,16 @@ def rated_ask(t: _Turn) -> bool:
 def discount_ask_due(f, c, settings, now: datetime | None = None) -> bool:
     return bool(_rated_ask_ready(f, c, now) and not getattr(c, "turn_photo", False)
                 and wcfi_rate.discounts(wcfi_rate.state_of(f)) == 1
-                and wcfi_rate.second_discount_open(f, settings)
-                and (price_ask(c) or pic_rating.last_rating(f) is None and bot_ask(c)))
+                and wcfi_rate.second_discount_open(f, settings) and _discount_ask_trigger(f, c, settings))
+
+
+def _discount_ask_trigger(f, c, settings) -> bool:
+    from . import wcfi_signals
+    rated, sig = pic_rating.last_rating(f) is not None, wcfi_signals.answer(c)
+    if (settings.second_discount_when == "any" and _turn_text(his_turn(c)).strip() and wcfi_signals.talk_ok(sig)
+            and not wcfi_signals.human_since_done(f, c) and not (rated and settings.bot_rated_lines and sig.bot)):
+        return True
+    return price_ask(c) or not rated and bot_ask(c)
 
 
 def discount_ask_lines(account_id: str, f, settings) -> list[str]:

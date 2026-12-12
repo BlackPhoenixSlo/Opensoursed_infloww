@@ -113,6 +113,10 @@ _PAYLOAD_CAP_INTERVAL_S = int(os.environ.get("PAYLOAD_CAP_INTERVAL_S", str(60 * 
 _PAYLOAD_EVICT_BATCH = int(os.environ.get("PAYLOAD_EVICT_BATCH", "2000"))
 # Unconditional age cap, every tick: the byte budget never fired while event_inbox accreted 360k rows / 421 MB. 0 = budget-only.
 _EVENT_INBOX_MAX_AGE_S = int(os.environ.get("EVENT_INBOX_MAX_AGE_S", str(2 * 24 * 60 * 60)))
+# OF re-sends old toasts on connect: a pruned claim key would alert that tip again.
+_TOAST_CLAIM_KEEP_S = int(os.environ.get("TOAST_CLAIM_KEEP_S", str(14 * 24 * 60 * 60)))
+_PRUNABLE = ("received_at < ? AND NOT (event_type = 'toasts' AND provider_event_id IS NOT NULL"
+             " AND received_at >= ?)")
 # One-time auto_vacuum=INCREMENTAL conversion (heavy full VACUUM): flip on for a single off-peak restart, then unset.
 _PAYLOAD_VACUUM_ON_START = os.environ.get("PAYLOAD_VACUUM_ON_START", "0") == "1"
 _PAYLOAD_INCR_VACUUM_PAGES = int(os.environ.get("PAYLOAD_INCR_VACUUM_PAGES", "20000"))
@@ -145,7 +149,7 @@ async def evict_payloads_once(
     if not _is_sqlite:
         return {"skipped": 1}
 
-    cutoff = _floor_cutoff_str(floor)
+    cutoff, keep = _floor_cutoff_str(floor), _floor_cutoff_str(_TOAST_CLAIM_KEEP_S)
     deleted_events = freed = 0
 
     async with engine.connect() as conn:
@@ -158,17 +162,17 @@ async def evict_payloads_once(
                 row = (await conn.exec_driver_sql(
                     "SELECT COALESCE(SUM(LENGTH(payload_json)), 0), COUNT(*) FROM "
                     "(SELECT payload_json FROM event_inbox "
-                    " WHERE received_at < ? ORDER BY rowid ASC LIMIT ?)",
-                    (cutoff, bsize),
+                    f" WHERE {_PRUNABLE} ORDER BY rowid ASC LIMIT ?)",
+                    (cutoff, keep, bsize),
                 )).first()
                 nbytes, cnt = int(row[0] or 0), int(row[1] or 0)
                 if cnt == 0:
                     break
                 await conn.exec_driver_sql(
                     "DELETE FROM event_inbox WHERE rowid IN "
-                    "(SELECT rowid FROM event_inbox WHERE received_at < ? "
+                    f"(SELECT rowid FROM event_inbox WHERE {_PRUNABLE} "
                     " ORDER BY rowid ASC LIMIT ?)",
-                    (cutoff, bsize),
+                    (cutoff, keep, bsize),
                 )
                 deleted_events += cnt
                 freed += nbytes
@@ -198,16 +202,16 @@ async def prune_event_inbox_once(
     if not _is_sqlite or age <= 0:
         return {"deleted_events": 0, "skipped": int(age <= 0)}
 
-    cutoff = _floor_cutoff_str(age)
+    cutoff, keep = _floor_cutoff_str(age), _floor_cutoff_str(_TOAST_CLAIM_KEEP_S)
     deleted = 0
     async with engine.connect() as conn:
         await conn.execution_options(isolation_level="AUTOCOMMIT")
         while True:
             res = await conn.exec_driver_sql(
                 "DELETE FROM event_inbox WHERE rowid IN "
-                "(SELECT rowid FROM event_inbox WHERE received_at < ? "
+                f"(SELECT rowid FROM event_inbox WHERE {_PRUNABLE} "
                 " ORDER BY rowid ASC LIMIT ?)",
-                (cutoff, bsize),
+                (cutoff, keep, bsize),
             )
             n = int(res.rowcount or 0)
             deleted += n

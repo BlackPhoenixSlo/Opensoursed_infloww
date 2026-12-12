@@ -388,6 +388,24 @@ def case_legacy_pending_leaves_survive_upgrade_and_retry_until_approved():
     engine.dispose()
 
 
+def case_legacy_leaves_drain_on_a_cell_whose_table_predates_failure():
+    path = str(_dir / "legacy-no-failure.db")
+    with contextlib.closing(sqlite3.connect(path)) as db, db:
+        db.execute("CREATE TABLE left_pending (account_id VARCHAR NOT NULL PRIMARY KEY, platform VARCHAR NOT NULL,"
+                   " left_at DATETIME NOT NULL, by_user_id VARCHAR)")
+        db.execute("CREATE TABLE account_purges (account_id TEXT PRIMARY KEY)")
+        db.execute("INSERT INTO left_pending VALUES ('nf-ready', 'onlyfans', CURRENT_TIMESTAMP, 'owner-1'),"
+                   " ('nf-old', 'onlyfans', '2000-01-01', 'owner-1')")
+    env = {**DATA, "OI_ACCOUNTS": f"{DATA['OI_ACCOUNTS']},onlyfans:nf-ready,onlyfans:nf-old"}
+    with _env(env), _control_answers(_approve()) as seen:
+        assert asyncio.run(left_creators.resend_legacy_once(path)) is False
+        assert asyncio.run(left_creators.resend_legacy_once(path)) is False
+    assert [json.loads(r.content)["account_id"] for r in seen] == ["nf-ready"]
+    with contextlib.closing(sqlite3.connect(path)) as db:
+        assert db.execute("SELECT account_id, failure FROM left_pending").fetchall() == [
+            ("nf-old", "needs-owner: retry window expired")]
+
+
 def case_legacy_leave_waits_for_its_unfinished_local_purge():
     aid = "legacy-marked"
     path = _dir / "legacy-marked.db"

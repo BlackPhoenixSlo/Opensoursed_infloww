@@ -1,5 +1,7 @@
 # Support chat (owner 2026-11-27)
 
+> **Status (2026-12-12):** Shipped (`service/support_hub.py`, `/support`, `/admin/support/*`). Retained for owner decisions D1–D7.
+
 Goal: AE has only 2 of its chatters using the CRM; owner wants to ask every chatter (every agency, every instance) what is missing. Chatters write to support from inside the CRM; owner reads/replies from ONE central page `https://inflowwww.com/support` (password, from env), and can press "Summarise all" for an AI digest of what users say is missing/blocking.
 
 ## Decisions

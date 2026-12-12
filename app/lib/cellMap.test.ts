@@ -273,6 +273,7 @@ describe("a refused Cell stream with the real Cell map", () => {
   beforeEach(async () => {
     vi.useFakeTimers();
     vi.resetModules();
+    vi.spyOn(Math, "random").mockReturnValue(0);
     refusing = new Set();
     livez = "ready";
     renewStatus = 200;

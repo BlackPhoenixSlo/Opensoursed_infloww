@@ -1,11 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { clearAuthSnapshot, readAuthSnapshot, writeAuthSnapshot } from "./authSnapshot";
+import { clearAuthSnapshot, readAuthSnapshotRecord, writeAuthSnapshot } from "./authSnapshot";
 
 import type { AuthedUserDTO } from "@/contexts/UserContext";
 
 const USER: AuthedUserDTO = { user_id: "u-1", username: "ann" };
 const KEY = "chatterly:auth-snapshot:v1";
+const readAuthSnapshot = () => readAuthSnapshotRecord()?.user ?? null;
 
 describe("authSnapshot", () => {
   beforeEach(() => {

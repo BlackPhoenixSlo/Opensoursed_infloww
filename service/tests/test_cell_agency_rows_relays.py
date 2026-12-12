@@ -241,6 +241,7 @@ def case_fresh_mirror_needs_no_cell_write_and_restore_floors_ids() -> None:
         _wait(lambda: _max(f.db["s03"]) == late2)
         assert late2 > late1 > top
         old_epoch = _epoch(f.db["s03"])
+        old_gen = _q(f.db["s03"], "SELECT grant_gen FROM cell_meta")[0][0]
 
         f.stop("s01", "s03")
         for suffix in ("", "-wal", "-shm"):
@@ -252,6 +253,7 @@ def case_fresh_mirror_needs_no_cell_write_and_restore_floors_ids() -> None:
         assert out.returncode == 0 and out.stdout.startswith("AGENCY-COPY-EPOCH "), (out.stdout, out.stderr)
         new_epoch = int(out.stdout.split()[1])
         assert new_epoch > old_epoch
+        assert _q(f.db["s01"], "SELECT grant_gen FROM agency_copy_version")[0][0] > old_gen
         assert _max(f.db["s01"]) == top
 
         f.start("s01", "s02")

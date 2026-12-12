@@ -12,6 +12,7 @@ import cell_stats
 from auth import get_request_user
 from chatters import get_request_chatter
 from of_client import READ_TIMING
+from request_priority import request_priority
 
 log = logging.getLogger("of-relay")
 _SKIP = frozenset({"/livez", "/health"})
@@ -71,14 +72,15 @@ def _slow_ms() -> float:
         return 1000.0
 
 
-def _server_timing(t: dict) -> bytes | None:
+def _server_timing(t: dict, total_ms: int) -> bytes | None:
     ms = lambda k: int(t.get(k, 0.0) * 1000)  # noqa: E731
     try:
         up, calls = max(0, ms("call_s") - ms("signed_wait_s")), int(max(t.get("of_calls", 0), t.get("up_calls", 0)))
         db = f", db;dur={ms('db_s')}" if "db_s" in t else ""
     except (TypeError, ValueError, OverflowError):
         return None
-    return f"up;dur={up}, upn;dur={calls}, lane;dur={ms('lane_wait_s')}, sign;dur={ms('signed_wait_s')}{db}".encode()
+    return (f"up;dur={up}, upn;dur={calls}, lane;dur={ms('lane_wait_s')}, sign;dur={ms('signed_wait_s')}{db}"
+            f", total;dur={total_ms}").encode()
 
 
 class RequestLog:
@@ -101,7 +103,7 @@ class RequestLog:
                 status = msg["status"]
                 stream = any(k.lower() == b"content-type" and v.startswith(b"text/event-stream")
                              for k, v in msg.get("headers", ()))
-                st = None if stream else _server_timing(timing)
+                st = None if stream else _server_timing(timing, int((time.perf_counter() - t0) * 1000))
                 added = [(b"x-request-id", rid.encode())] + ([(b"server-timing", st)] if st else [])
                 msg = {**msg, "headers": [*msg.get("headers", ()), *added]}
             elif msg["type"] == "http.response.body" and not msg.get("more_body", False):
@@ -125,7 +127,9 @@ class RequestLog:
                 extra = {"user": user and user.id, "chatter": chatter and chatter.id,
                          "acct": _clean(str(params.get("account_id") or params.get("aid") or "").encode())
                          or _clean(hdrs.get(b"x-account-id")),
-                         "stream": stream and "1"}
+                         "stream": stream and "1",
+                         "pri": request_priority(scope["path"], (hdrs.get(b"x-priority") or b"").decode("latin-1"))
+                         == "background" and "bg"}
                 tail = "".join(f" {k}={v}" for k, v in extra.items() if v)
                 level = logging.WARNING if not stream and ms > _slow_ms() else logging.INFO
                 log.log(level, "req id=%s method=%s path=%s status=%s ms=%.1f%s q=%s",

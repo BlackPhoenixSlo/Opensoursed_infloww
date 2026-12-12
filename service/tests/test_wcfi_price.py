@@ -30,7 +30,7 @@ from test_wcfi_rate import _say as _rate_say  # noqa: E402
 NOW = datetime(2026, 12, 10, 12, 0)
 CLOSE = {"price_cents": 9500, "media_ids": [501, 502], "bundle": {"photos": 4, "videos": 2}}
 REC = {"bucket": "big", "score": 9, "desc": "d", "fields": {}, "at": "2026-12-10T11:00:00"}
-S = wcfi_settings.Settings.from_steps({"tuning": {"haggle_tease_pct": 0}})
+S = wcfi_settings.Settings.from_steps({"tuning": {"haggle_tease_pct": 0, "second_discount_when": "ask"}})
 HOUR = timedelta(hours=1)
 STALE = wcfi_rate.TTL + HOUR
 PRICE = wcfi_signals.PRICE

@@ -143,9 +143,28 @@ def case_slow_threshold_flips_to_warning():
 
 def case_server_timing_on_plain_responses_never_on_streams():
     plain = CLIENT.get("/__reqlog/123456789/echo")
-    assert plain.headers["server-timing"] == "up;dur=0, upn;dur=0, lane;dur=0, sign;dur=0", plain.headers
+    assert re.fullmatch(r"up;dur=0, upn;dur=0, lane;dur=0, sign;dur=0, total;dur=\d+", plain.headers["server-timing"]), \
+        plain.headers
     sse = CLIENT.get("/__reqlog_sse")
     assert "server-timing" not in sse.headers and sse.headers.get("x-request-id"), sse.headers
+
+
+def case_total_is_the_whole_server_time_to_first_byte():
+    t0 = time.perf_counter()
+    r = CLIENT.get("/__reqlog_slow")
+    wall = (time.perf_counter() - t0) * 1000
+    parts = dict(p.split(";dur=") for p in r.headers["server-timing"].split(", "))
+    total = int(parts.pop("total"))
+    assert 20 <= total <= wall and all(total >= int(v) for v in parts.values()), (total, wall, parts)
+
+
+def case_background_request_line_says_pri_bg():
+    _r, bg = _logged(CLIENT, "/__reqlog/12345678/echo", headers={"X-Priority": "Background"})
+    _r, user = _logged(CLIENT, "/__reqlog/12345678/echo", headers={"X-Priority": "user"})
+    assert bg[0][1].endswith(" acct=12345678 pri=bg q=-"), bg
+    assert " pri=" not in user[0][1], user
+    _r, forced = _logged(CLIENT, server._ONLINE_IDS_PATH, headers={"X-Account-Id": "12345678"})
+    assert " pri=bg " in forced[0][1] and f"path={server._ONLINE_IDS_PATH} " in forced[0][1], forced
 
 
 def case_bad_timing_value_skips_server_timing_but_serves_the_request():

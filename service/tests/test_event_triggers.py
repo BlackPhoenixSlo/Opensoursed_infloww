@@ -260,20 +260,6 @@ async def case_a_subscribed_toast_pokes_the_welcome_and_promo_and_other_toasts_d
         assert p.seen[-2:] == [("evt_toast2", WELCOME), ("evt_toast2", PROMO)], p.seen
 
 
-async def case_w30_f28_replayed_subscribe_toast_pokes_once():
-    def frame(*ids):
-        return {"toasts": [{"type": "subscribed", **({} if i is None else {"id": i})} for i in ids],
-                "__account_id": "evt_replay"}
-    with _Pokes() as p:
-        await event_transcoder.transcode(frame(901))
-        assert p.seen == [("evt_replay", WELCOME), ("evt_replay", PROMO)], p.seen
-        await event_transcoder.transcode(frame(901))
-        assert len(p.seen) == 2, f"a replay poked again: {p.seen}"
-        await event_transcoder.transcode(frame(901, 902))
-        await event_transcoder.transcode(frame(None))
-        assert len(p.seen) == 6, p.seen
-
-
 def _gate(aid, claims, *, cap=50, preempt=True, age_s=0.0, ends_in_s=None):
     fin = None if ends_in_s is None else \
         (datetime.utcnow() + timedelta(seconds=ends_in_s)).isoformat() + "+00:00"

@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections import deque
 from datetime import datetime, timezone
 from typing import Any, Callable
 
@@ -36,9 +35,6 @@ _queue_finishes: dict[str, td.Ring] = {}
 log = logging.getLogger("of-relay.transcode")
 
 _seen_unknown: set[tuple[str, tuple[str, ...]]] = set()
-# A reconnect replays toasts: remember the last ids per Creator so a toast counts once.
-_TOAST_IDS_KEPT = 64
-_toast_ids: dict[str, deque] = {}
 
 
 _parse_iso = td.parse_iso
@@ -115,7 +111,7 @@ async def _transcode_toast(account_id: Any, payload: Any) -> None:
     await _touch_fan_from_event(account_id, payload)
     if account_id:
         relay_cache.invalidate_money_feeds(str(account_id))
-        n = _subscribe_toasts(payload, str(account_id))
+        n = _subscribe_toasts(payload)
         if n:
             from automation_executor import poke_rule
             from automations.promo_reactivate import should_poke
@@ -125,20 +121,9 @@ async def _transcode_toast(account_id: Any, payload: Any) -> None:
     _log_unknown("toasts", payload)
 
 
-def _subscribe_toasts(payload: Any, account_id: str) -> int:
+def _subscribe_toasts(payload: Any) -> int:
     items = payload if isinstance(payload, list) else [payload]
-    seen = _toast_ids.setdefault(account_id, deque(maxlen=_TOAST_IDS_KEPT))
-    n = 0
-    for t in items:
-        if not (isinstance(t, dict) and str(t.get("type") or "").startswith("subscri")):
-            continue
-        tid = t.get("id")
-        if tid is not None:
-            if tid in seen:
-                continue
-            seen.append(tid)
-        n += 1
-    return n
+    return sum(isinstance(t, dict) and str(t.get("type") or "").startswith("subscri") for t in items)
 
 
 async def _touch_fan_from_event(account_id: Any, payload: Any) -> None:

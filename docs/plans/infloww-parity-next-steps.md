@@ -1,5 +1,7 @@
 # Infloww parity: next steps
 
+> **Completed (verified 2026-12-12):** `t3code/recreate-infloww-ui-prompt` was merged on 2026-10-17 and the parity phases shipped. Retained for binding product requirements cited by `CONTEXT.md` and `docs/plans/fleet-live-proofs/`. Note: `docs/direct-login/` mentioned in the branch inventory below was deleted 2026-12-12 (superseded by Browserbase remote login).
+
 Goal plan for `/spec-auto docs/plans/infloww-parity-next-steps.md`. It covers the work that remains after the three original runs (OF Manager connectors, Messages Pro parity, Settings tabs) and the Messages Pro look-and-feel run, reconciled against the repository on 2026-10-16. Each `Phase <n>` heading becomes one spec.
 
 ASSUMPTION: this plan was derived from the root file `nestStepsInflowCopy.txt` (the parked roadmap "NEXT STEPS: INFLOWW PARITY + PRODUCT IMPROVEMENTS") because the invoked path did not exist. A byte-identical copy of that roadmap also sits untracked at `docs/plans/infloww-parity-next-steps.md` in the `t3code/recreate-infloww-ui-prompt` worktree (`diff` exits 0). Overturned if the owner supplies a different plan.

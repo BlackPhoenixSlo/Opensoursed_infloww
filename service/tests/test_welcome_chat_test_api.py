@@ -10,6 +10,7 @@ import base64  # noqa: E402
 import html  # noqa: E402
 import io  # noqa: E402
 import json  # noqa: E402
+import os  # noqa: E402
 import time  # noqa: E402
 from contextlib import nullcontext  # noqa: E402
 from datetime import datetime, timedelta
@@ -1027,14 +1028,24 @@ def case_rules_route_renders_effective_settings():
     assert [r for r in scene["rows"] if r[0] in wpa.SCENE_LINES] == [[k, v] for k, v in wpa.SCENE_LINES.items()]
     assert {("done", "bot_opener"), ("bot_opener", "rate")} <= edges, edges
     assert {f["key"] for f in nodes["bot_opener"]["flags"]} == {"bot_opener_pct", "bot_opener_lines",
-                                                                 "bot_rated_lines"}
+                                                                 "bot_rated_lines", "second_discount_when"}
     assert "hahahah im a bot" in str(nodes["bot_opener"]["blocks"]), nodes["bot_opener"]
     assert wcfi_settings.DISCOUNT_ASK_LINES[-1] in str(nodes["bot_opener"]["blocks"]), nodes["bot_opener"]
     assert got["settings"]["reply_temperature"] == 0.5, got["settings"]
     assert OWNER_A.get(f"/admin/welcome-chatter/rules?account_id={B}").status_code == 403
 
 
-RATING = "omg ok wow 😳\nthat's honestly so nice\nlove how thick it looks\n9/10 easy"
+def case_rules_package_ask_row_follows_the_2nd_discount_setting():
+    for when, has, lacks in (("any", "sends any text", "opens on nothing"),
+                             ("ask", "asks for another discount", "sends any text"),
+                             ("never", "2nd discount opens on nothing (off)", "exactly 1 discount PPV, the 2nd")):
+        _rule({**PPV, "tuning": {"second_discount_when": when}})
+        nodes = {n["id"]: n for n in OWNER_A.get(f"/admin/welcome-chatter/rules?account_id={A}").json()["nodes"]}
+        blocks = str(nodes["bot_opener"]["blocks"])
+        assert has in blocks and lacks not in blocks, (when, blocks)
+
+
+RATING ="omg ok wow 😳\nthat's honestly so nice\nlove how thick it looks\n9/10 easy"
 
 
 RICH_RATING = wcfi_style.rating_html(RATING.replace(" 😳", ""))
@@ -1754,8 +1765,9 @@ DISCOUNT_LINES = [x.replace("{pct}", "60") for x in wcfi_settings.DISCOUNT_ASK_L
 DISCOUNT_SENT = [DISCOUNT_LINES[0].removesuffix(" 😈"), wcfi_style.bold_pct(DISCOUNT_LINES[1])]
 
 
-def _discounted():
-    _rule({**PPV, "max_fan_messages": 10})
+def _discounted(when: str | None = None, **tuning):
+    tuning = {**tuning, **({} if when is None else {"second_discount_when": when})}
+    _rule({**PPV, "max_fan_messages": 10, **({"tuning": tuning} if tuning else {})})
     msgs = [*MSGS5, ("out", "a lil gift 😘"), ("in", "here u go")]
     with _Rate("big"):
         got = _post(_step(msgs, STEP, photo=_jpeg()), FakeLLM(reply=RATING))[0].json()
@@ -1764,16 +1776,41 @@ def _discounted():
 
 
 def case_discounted_fan_saying_anything_else_gets_silence_and_stays_eligible():
-    msgs, st = _discounted()
+    msgs, st = _discounted("ask")
     msgs = [*msgs, ("in", "thanks babe")]
     with _Rate():
         r, llm = _post(_body(msgs, fan_state=st))
     got = r.json()
-    assert got["done"] is False and got["parts"] == [] and llm.calls == [], got
+    assert got["done"] is False and got["parts"] == [] and llm.calls == [] and got["graduated"], got
+    assert got["reopen"] == "ask", got
     msgs = [*msgs, ("in", "any cheaper?")]
     with _Rate():
         got = _post(_body(msgs, fan_state=got["fan_state"]))[0].json()
     assert got["done"] is False and got["parts"] == DISCOUNT_SENT and got["bot"]["step"] == "rated_ask", got
+
+
+def case_discounted_fan_message_reopens_the_chat_by_trigger_setting():
+    rows = (("any", "Is the content the same", True), ("any", "Heey", True), (None, "Heey", True),
+            ("ask", "Is the content the same", False), ("never", "Heey", False), ("never", "any cheaper?", False))
+    for when, said, asks in rows:
+        msgs, st = _discounted(when)
+        with _Rate():
+            got = _post(_body([*msgs, ("in", said)], fan_state=st))[0].json()
+        assert got["done"] is False and got["reopen"] == (when or "any"), (when, said, got)
+        if asks:
+            assert got["parts"] == DISCOUNT_SENT and not got.get("graduated"), (when, said, got)
+            assert got["bot"]["step"] == "rated_ask" and got["fan_state"]["bot"]["discount_ask"] is True, got
+        else:
+            assert got["graduated"] and not set(DISCOUNT_SENT) & set(got["parts"]), (when, said, got)
+
+
+def case_discounted_emoji_only_turn_reopens_only_while_jev_is_on():
+    for env, asks in (("1", True), ("0", False)):
+        msgs, st = _discounted()
+        with _Rate(), patch.dict(os.environ, {"WCFI_JEV_SIGNALS": env}):
+            got = _post(_body([*msgs, ("in", "😍😍")], fan_state=st))[0].json()
+        assert (got["parts"] == DISCOUNT_SENT) is asks, (env, got)
+        assert asks or (got["graduated"] and not set(DISCOUNT_SENT) & set(got["parts"])), (env, got)
 
 
 def case_discounted_fan_photo_with_a_cheaper_ask_is_screened_first():

@@ -303,6 +303,48 @@ def test_inbox_row_dedup_key(persistable, want):
     assert pid("t", persistable) == want
 
 
+@table("aid, toast, want", [
+    (A, {"id": 9300}, f"toasts:{A}:9300"),
+    (A, {"id": " 9300 "}, f"toasts:{A}:9300"),
+    (B, {"id": 9300}, f"toasts:{B}:9300"),
+    (None, {"id": 9300}, None),
+    ("", {"id": 9300}, None),
+    (A, {"id": 0}, None),
+    (A, {"id": -4}, None),
+    (A, {"id": ""}, None),
+    (A, {"id": "  "}, None),
+    (A, {"id": True}, None),
+    (A, {"id": False}, None),
+    (A, {"id": {}}, None),
+    (A, {"id": 1.5}, None),
+    (A, {"type": "tip"}, None),
+    (A, "odd", None),
+])
+def test_toast_key(aid, toast, want):
+    assert ed.toast_key(aid, toast) == want
+
+
+@table("aid, payload, rows", [
+    (A, {"toasts": [{"id": 9300, "type": "tip"}]}, [(f"toasts:{A}:9300", [9300])]),
+    (A, {"toasts": [{"id": 1}, {"type": "x"}, {"id": "2"}, {"id": 1}, {"id": 0}]},
+     [(f"toasts:{A}:1", [1]), (f"toasts:{A}:2", ["2"]), (None, [None, 0])]),
+    (None, {"toasts": [{"id": 1}]}, [(None, [1])]),
+    (A, {"toasts": []}, [(None, [])]),
+    (A, {"toasts": "odd"}, [(None, None)]),
+])
+def test_toast_rows_one_per_keyed_item(aid, payload, rows):
+    got = ed.toast_rows(aid, payload)
+    ids = lambda p: [t.get("id") for t in p["toasts"]] if isinstance(p["toasts"], list) else None
+    assert [(r["provider_event_id"], ids(r["payload"])) for r in got] == rows
+    assert all(r["account_id"] == aid and r["event_type"] == "toasts" for r in got)
+
+
+def test_persist_plan_toasts_split_and_claimed_skipped():
+    claimed = ed.PersistItem(A, "toasts", None, {})
+    frame = ed.PersistItem(A, "toasts", {"toasts": [{"id": 7}, {"type": "x"}]}, {})
+    assert [r["provider_event_id"] for r in ed.persist_plan([claimed, frame, item(A, "a")])] == [f"toasts:{A}:7", None, None]
+
+
 OWNER, OTHER = "owner-1", "owner-2"
 CLAMP = frozenset({A})
 

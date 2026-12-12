@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import _harness
 
+import asyncio  # noqa: E402
 import contextlib  # noqa: E402
 import hashlib  # noqa: E402
 import http.client  # noqa: E402
@@ -269,7 +270,7 @@ def case_grant_age_cold_boot_revoke_partition_and_outage() -> None:
         assert _read(cell, tok)[0] == 200 and _read(cell, tok, NOVA_B)[0] == 200, _read(cell, tok)
         assert _key_read(cell, key)[0] == 200, _key_read(cell, key)
         cl = json.loads(actor_token._unb64(tok.split(".")[0]))
-        expired = _forge(root, {**cl, "iat": now - 2000, "exp": now - 1100})
+        expired = _forge(root, {**cl, "iat_ms": (now - 2000) * 1000, "iat": now - 2000, "exp": now - 1100})
         st, raw = _read(cell, expired)
         assert (st, json.loads(raw)["detail"]["error"]) == (401, "actor_expired"), "expiry with a current copy: renew"
 
@@ -380,7 +381,7 @@ def case_lapsed_send_permit_reads_go_on_writes_paused() -> None:
         stream = _Stream(cell.port, tok)
         cl = json.loads(actor_token._unb64(tok.split(".")[0]))
         now = int(time.time())
-        expired = _forge(root, {**cl, "iat": now - 2000, "exp": now - 1100})
+        expired = _forge(root, {**cl, "iat_ms": (now - 2000) * 1000, "iat": now - 2000, "exp": now - 1100})
         like = lambda: _ask(cell.port, "POST", "/api/of/v2/messages/7/like",  # noqa: E731
                             {**_jar(oi_actor=tok), "X-Account-Id": NOVA_A})
         st, _h, raw = like()
@@ -415,5 +416,221 @@ def case_grant_check_in_process() -> None:
         agency_copy._held = saved
         actor_token.DATA = False
 
+
+
+def case_aged_copy_refuses_health_to_a_presented_pass() -> None:
+    import agency_copy
+    from starlette.requests import Request
+    saved = agency_copy._held
+
+    def ask(path: str, cookie: str | None, bearer: str | None = None):
+        headers = [(b"cookie", f"{actor_token.COOKIE}={cookie}".encode())] if cookie else []
+        headers += [(b"authorization", f"Bearer {bearer}".encode())] if bearer else []
+        qs = path.partition("?")[2].encode()
+        return actor_token.aged_refusal(Request({"type": "http", "method": "GET", "path": path.partition("?")[0],
+                                                 "query_string": qs, "headers": headers}))
+    try:
+        actor_token.DATA = True
+        agency_copy._held = (time.time() - 10_000, 5)
+        assert agency_copy.aged()
+        assert ask("/health", None) is None, "a cookie-less probe stays open"
+        assert ask("/livez", "x.y") is None
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        key = Ed25519PrivateKey.generate()
+        actor_token._private, actor_token._public = key, key.public_key()
+        assert ask("/health?all_accounts=1", None, actor_token.mint_call("health")) is None, \
+            "Control's signed /health call refused on an aged copy"
+        for bearer in ("oi_owner_unknown", "a.b.c"):
+            got = ask("/health?all_accounts=1", None, bearer)
+            assert got is not None and got.status_code == 503, (bearer, "a non-Control Bearer skipped the aged gate")
+        got = ask("/health?all_accounts=1&cell=s02", "x.y")
+        assert got is not None and got.status_code == 503 and b"grant_age_exceeded" in got.body, \
+            "a pass on /health skipped the aged gate"
+    finally:
+        agency_copy._held = saved
+        actor_token.DATA = False
+        actor_token._private = actor_token._public = None
+
+
+def case_control_gen_rides_out_a_lock_fails_closed_after_n_s_and_recovers() -> None:
+    import agency_copy
+    saved = agency_copy._control, agency_copy.CONTROL_GEN_FAIL_S, actor_token.ROLE, actor_token.DATA
+    with tempfile.TemporaryDirectory() as d:
+        path = f"{d}/control.db"
+        with contextlib.closing(sqlite3.connect(path)) as db, db:
+            db.execute("CREATE TABLE agency_copy_version (epoch INTEGER, version INTEGER, grant_gen INTEGER)")
+            db.execute("INSERT INTO agency_copy_version VALUES (1, 1, 5)")
+
+        def lock(seconds: float) -> None:
+            with contextlib.closing(sqlite3.connect(path, isolation_level=None)) as db:
+                db.execute("BEGIN EXCLUSIVE")
+                time.sleep(seconds)
+                db.execute("ROLLBACK")
+
+        async def run() -> None:
+            task = asyncio.create_task(agency_copy.watch_control_gen(path, tick_s=0.1))
+            try:
+                await asyncio.sleep(0.3)
+                assert agency_copy.control_grant_gen() == 5 and not actor_token.moved(5)
+                holder = threading.Thread(target=lock, args=(5.0,))
+                holder.start()
+                worst, closed, end = 0.0, False, time.monotonic() + 4.8
+                while time.monotonic() < end:
+                    t = time.perf_counter()
+                    closed |= actor_token.moved(5)
+                    worst = max(worst, time.perf_counter() - t)
+                    await asyncio.sleep(0.05)
+                assert time.monotonic() - agency_copy._control[0] > 4, "the lock never failed a read"
+                holder.join()
+                assert not closed, "a 5 s lock closed a stream"
+                assert worst < 0.05, ("a stream tick waited on the lock", worst)
+                agency_copy.CONTROL_GEN_FAIL_S = 1.0
+                holder = threading.Thread(target=lock, args=(2.0,))
+                holder.start()
+                await asyncio.sleep(1.8)
+                assert agency_copy.control_grant_gen() is None and actor_token.moved(5), "failure past N s stays open"
+                holder.join()
+                await asyncio.sleep(0.8)
+                assert agency_copy.control_grant_gen() == 5 and not actor_token.moved(5), "no recovery"
+            finally:
+                task.cancel()
+        try:
+            actor_token.ROLE, actor_token.DATA = "control", False
+            asyncio.run(run())
+        finally:
+            agency_copy._control, agency_copy.CONTROL_GEN_FAIL_S, actor_token.ROLE, actor_token.DATA = saved
+
+
+
+def case_control_gen_reader_survives_an_unexpected_error() -> None:
+    import agency_copy
+    saved = agency_copy._control, agency_copy._read_grant_gen, actor_token.ROLE, actor_token.DATA
+    calls = []
+
+    def flaky(path: str) -> int:
+        calls.append(path)
+        if len(calls) == 2:
+            raise RuntimeError("unexpected")
+        return 5
+
+    async def run() -> None:
+        task = asyncio.create_task(agency_copy.watch_control_gen("x", tick_s=0.05))
+        try:
+            await asyncio.sleep(0.5)
+            assert len(calls) > 3 and not task.done(), ("the reader died on an unexpected error", len(calls))
+            assert agency_copy.control_grant_gen() == 5 and not actor_token.moved(5)
+        finally:
+            task.cancel()
+    try:
+        actor_token.ROLE, actor_token.DATA = "control", False
+        agency_copy._read_grant_gen = flaky
+        asyncio.run(run())
+    finally:
+        agency_copy._control, agency_copy._read_grant_gen, actor_token.ROLE, actor_token.DATA = saved
+
+
+def case_control_gen_reader_logs_only_state_changes() -> None:
+    import logging
+
+    import agency_copy
+    saved = agency_copy._control, agency_copy._read_grant_gen, agency_copy._control_failing
+    lines: list[str] = []
+    handler = logging.Handler()
+    handler.emit = lambda r: lines.append(r.getMessage())
+    reads = iter([sqlite3.OperationalError("locked")] * 5 + [5, 5])
+
+    def read(path: str) -> int:
+        v = next(reads)
+        if isinstance(v, Exception):
+            raise v
+        return v
+    agency_copy.log.addHandler(handler)
+    try:
+        agency_copy._read_grant_gen = read
+        for _ in range(5):
+            agency_copy.read_control_gen("x")
+        assert len(lines) == 1 and "unreadable" in lines[0], lines
+        agency_copy.read_control_gen("x")
+        agency_copy.read_control_gen("x")
+        assert len(lines) == 2 and "readable again" in lines[1], lines
+    finally:
+        agency_copy.log.removeHandler(handler)
+        agency_copy._control, agency_copy._read_grant_gen, agency_copy._control_failing = saved
+
+
+def case_grant_gen_moves_on_split_default_and_restore_not_on_shift_edits() -> None:
+    import agency_copy
+    import actor_token
+    saved = agency_copy._control, actor_token.ROLE, actor_token.DATA
+    with tempfile.TemporaryDirectory() as t:
+        path = f"{t}/c.db"
+        with contextlib.closing(sqlite3.connect(path)) as db, db:
+            db.execute("CREATE TABLE user_settings (user_id TEXT, tab TEXT, config_json TEXT, updated_at TEXT,"
+                       " PRIMARY KEY (user_id, tab))")
+            db.execute("CREATE TABLE shift_assignments (shift_id INTEGER, employee_id INTEGER, account_id TEXT)")
+            db.execute("CREATE TABLE employees (id INTEGER PRIMARY KEY, display_name TEXT, is_active INTEGER,"
+                       " user_id TEXT)")
+        agency_copy.install(f"sqlite:///{path}", "control")
+
+        def gen() -> int:
+            with contextlib.closing(sqlite3.connect(path)) as db:
+                return db.execute("SELECT grant_gen FROM agency_copy_version").fetchone()[0]
+
+        def run(sql: str) -> int:
+            g = gen()
+            with contextlib.closing(sqlite3.connect(path)) as db, db:
+                db.execute(sql)
+            return gen() - g
+        assert run("INSERT INTO user_settings VALUES ('u1', 'layout', '{}', '')") == 0
+        assert run("INSERT INTO user_settings VALUES ('u1', 'split_inbox_default', '{}', '')") == 1
+        assert run("UPDATE user_settings SET config_json = '{\"group_count\": 2}' WHERE tab = 'split_inbox_default'") == 1
+        assert run("INSERT INTO user_settings VALUES ('u1', 'roles', '{}', '')") == 1
+        assert run("INSERT INTO shift_assignments VALUES (1, 1, 'a1')") == 0, "a shift edit ended every pass"
+
+        live = gen()
+        with contextlib.closing(sqlite3.connect(path)) as db, db:
+            db.execute("UPDATE agency_copy_version SET grant_gen = 1")
+        agency_copy.bump_epoch(path)
+        try:
+            actor_token.ROLE, actor_token.DATA = "control", False
+            agency_copy.read_control_gen(path)
+            for ggen in range(1, live + 1):
+                assert actor_token.moved(ggen), f"pass from before the restore (ggen {ggen}) outlived it"
+        finally:
+            agency_copy._control, actor_token.ROLE, actor_token.DATA = saved
+
+def case_cookie_stream_gen_is_taken_before_the_identity_load() -> None:
+    import agency_copy
+    import auth
+    import chatter_identity_cache as ic
+    import chatters
+    from starlette.requests import Request
+    from starlette.responses import Response
+    saved = agency_copy._control, actor_token.ROLE, actor_token.DATA, auth._ACTOR, chatters.load_identity
+
+    async def load(chatter_id: str):
+        agency_copy._control = (time.monotonic(), 6)
+        ident = chatters.ChatterIdentity(chatter_id, "ann", None, None, frozenset({"o1"}), frozenset({"a1"}))
+        return ic.CachedIdentity(ident, None, datetime.utcnow())
+
+    seen: dict = {}
+
+    async def call_next(request):
+        seen["gen"], seen["chatter"] = request.state.chatter_gen, chatters.get_request_chatter()
+        return Response("ok")
+    try:
+        actor_token.ROLE, actor_token.DATA, auth._ACTOR = "control", False, actor_token
+        agency_copy._control = (time.monotonic(), 5)
+        chatters.load_identity = load
+        ic.invalidate()
+        cookie = f"{chatters.COOKIE_NAME}={chatters._make_cookie('c1')}".encode()
+        asyncio.run(chatters.chatter_session_middleware(Request({
+            "type": "http", "method": "GET", "path": "/events", "query_string": b"",
+            "headers": [(b"cookie", cookie)]}), call_next))
+        assert seen["chatter"] is not None and seen["gen"] == 5, seen
+        assert actor_token.moved(seen["gen"]), "a removal during the identity load left the stream current"
+    finally:
+        agency_copy._control, actor_token.ROLE, actor_token.DATA, auth._ACTOR, chatters.load_identity = saved
+        ic.invalidate()
 
 _harness.run()

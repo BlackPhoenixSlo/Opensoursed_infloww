@@ -170,6 +170,12 @@ def test_seed_held(held_chats, visited, ok):
     assert sc.seed_ok(held_chats, visited, 100) == ok
 
 
+@pytest.mark.parametrize("stats, ok", [(None, False), ({}, False), ({"requests": 0, "aborted": 0}, False),
+                                       ({"requests": 40, "aborted": 0}, False), ({"requests": 40, "aborted": 2}, True)])
+def test_lossy_run_needs_injected_loss(stats, ok):
+    assert sc.loss_ok(stats) == ok
+
+
 def _row(kind, phase, fg=None, err=None):
     return {"kind": kind, "phase": phase, "fg_ms": fg, "meta": {"errName": err} if err else None}
 

@@ -551,7 +551,8 @@ async def _turn_of(body: TestTurn, fan_id: int) -> dict[str, Any]:
                 "fan_state": _state_of(f, typo, gif_state, rs, bot), "facts": _facts_of(f),
                 "nickname": build_structured_nickname(f),
                 "rate": rate, "bot": bot_view, "early": early_view, "fan_msg_n": c.fan_msg_n,
-                "cutoff": cfg.max_fan_messages, "signal": _signal_view(c.signal), **override}
+                "cutoff": cfg.max_fan_messages, "signal": _signal_view(c.signal),
+                "reopen": cfg.settings.second_discount_when, **override}
 
     async def close(reason: str, rs: RateState | None, bot: BotState | None,
                     rate: dict[str, Any] | None, bot_view: dict[str, Any] | None) -> dict[str, Any]:

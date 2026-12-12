@@ -525,7 +525,7 @@ async def _apply_impersonation(imp_cookie: str | None, s, row: User, now: dateti
 async def apply_actor(s, claims) -> bool:
     rows = {r.id: r for r in (await s.execute(select(User).where(User.id.in_({claims.id, claims.eff_id})))).scalars()}
     real, eff = rows.get(claims.id), rows.get(claims.eff_id)
-    if real is None or eff is None or session_stamps.session_revoked(claims.iat * 1000, real.sessions_valid_after):
+    if real is None or eff is None or session_stamps.session_revoked(claims.iat_ms, real.sessions_valid_after):
         return False
     import agency_copy
     if not cell_mode.front() and await agency_copy.owner_missing(s, {real.id, eff.id}):

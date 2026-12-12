@@ -1,5 +1,7 @@
 # Phase 00 — Merge the finished runs, fix stale docs, publish the route matrix
 
+> **Completed (verified 2026-12-12):** `t3code/recreate-infloww-ui-prompt` merged 2026-10-17; Settings tabs, Messages Pro, and OF Manager are live on `main`. Retained as historical spec cited by `CONTEXT.md`.
+
 **Objective.** `main` holds the four finished efforts through one local `merge:` commit, every Effort suite is green on one commit of the Merged tree, the inventory no longer says S4S was dropped, and `docs/infloww-parity-matrix.md` grades every Inventory section and sub-screen.
 
 ## Problem Statement

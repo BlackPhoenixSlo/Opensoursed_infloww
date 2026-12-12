@@ -767,7 +767,7 @@ Leaves: `$R1/ae-live.toml` → the final map; `$R1/ae-live.env`; `/root/aso-test
 
 ## Later: relocate Cell 2 (78)
 
-**M-1. Cell 2 moves whole to a new slot on box A.** (OWNER RUNS at a quiet hour, ~5 min. Steps and pre-move checks are ticket 78's; not built yet)
+**M-1. Cell 2 moves whole to a new slot on box A.** (OWNER RUNS at a quiet hour, ~5 min. Updated 2026-12-12: `fleet.py move` and pre-move checks are built in `deploy/fleet/cell_move.py`; previously noted as ticket 78 not built yet.)
 
 ```sh
 . "$HOME/.config/openinfloww/release1/lib.sh"

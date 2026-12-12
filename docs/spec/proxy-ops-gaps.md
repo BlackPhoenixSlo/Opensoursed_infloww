@@ -1,5 +1,7 @@
 # Proxy sweep/ops gaps (12-09 audit leftovers)
 
+> **Status (2026-12-12):** Shipped (`scripts/proxy-health/collisions_daily.py`, `proxy_billing.py`, and `proxy_speed.pool_signal` / `proxy_pool` are live). Retained for Codex/Fable review record.
+
 Plan: brief from thread "CRM Lag and Direct OnlyFans Replies" (12-09). Not redone: #1870, #1895, #1874. Out of bounds: `service/proxies.py`, `service/proxy_health*.py`, picker/failover code (branch t3/speed-aware-proxy-failover owns it).
 
 Hard rules: no proxy hosts/ports/creds written anywhere (labels only); no provider keys logged; no prod writes; launchd schedule unchanged; job stays on the Mac.

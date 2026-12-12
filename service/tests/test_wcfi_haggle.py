@@ -155,11 +155,14 @@ def case_content_lane_rows():
     assert (got.quoted_cents, got.lines, got.trigger) == (600, CONTENT, "content"), got
 
 
+ASK_ONLY = wcfi_settings.Settings.from_steps({"tuning": {"second_discount_when": "ask"}})
+
+
 def case_one_detector_for_both_lanes():
     c = _rated_turn(_disc_fan(), "gimme for 3$").c
     for price in (False, True):
         c.signal = wcfi_signals.Signal(price, {}, None)
-        assert wcfi_bot.discount_ask_due(_disc_fan(), c, wcfi_settings.DEFAULTS) is price
+        assert wcfi_bot.discount_ask_due(_disc_fan(), c, ASK_ONLY) is price
         got = _said(_unrated(), [("in", "gimme for 3$")], S0, keys=True,
                               price=wcfi_signals.answer(c).price_ask)
         assert (got is not None) is price, got

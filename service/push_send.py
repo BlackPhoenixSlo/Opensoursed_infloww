@@ -223,7 +223,7 @@ async def _dispatch() -> None:
                 continue
             marks = await _creator_marks()
             notices = [replace(n, creator=marks.get(n.account_id)) for n in notices]
-            durable = "purchase_notified" in frame
+            durable = "purchase_notified" in frame or "toasts" in frame
             plat = {n.account_id: await _platform(n.account_id) for n in notices}
             _n["no_platform"] += sum(plat[n.account_id] is None for n in notices)
             notices = [n for n in notices if plat[n.account_id] is not None]

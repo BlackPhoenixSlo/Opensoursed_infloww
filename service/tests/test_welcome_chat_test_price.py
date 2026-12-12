@@ -37,8 +37,8 @@ def _jev(p: float = .9, error: bool = False):
     return jev, patch.object(wcfi_signals, "_ask", jev)
 
 
-def _discounted_turn(text: str, jev_patch):
-    msgs, st = _discounted()
+def _discounted_turn(text: str, jev_patch, when: str | None = None):
+    msgs, st = _discounted(when)
     with jev_patch, _Rate():
         r, llm = _post(_body([*msgs, ("in", text)], fan_state=st), jev=None)
     assert r.status_code == 200, r.text
@@ -62,11 +62,11 @@ def case_a_jev_no_or_a_missing_answer_gets_the_graduated_marker():
     for text, kw, fallback in (("can I get it lil lowwer", {"p": .1}, None), ("any cheaper?", {"p": .1}, None),
                                ("can I get it lil lowwer", {"error": True}, "no_key")):
         jev, p = _jev(**kw)
-        got, llm = _discounted_turn(text, p)
+        got, llm = _discounted_turn(text, p, "ask")
         assert got["parts"] == [] and got.get("graduated") is True and llm.calls == [], (text, got)
         assert len(jev.calls) == 1 and got["signal"] == {"fired": [], "fallback": fallback}, got["signal"]
     jev, p = _jev(error=True)
-    got, llm = _discounted_turn("any cheaper?", p)
+    got, llm = _discounted_turn("any cheaper?", p, "ask")
     assert got["parts"] == [] and got.get("graduated") is True and llm.calls == [], got
     assert got["signal"] == {"fired": [], "fallback": "no_key"}, got["signal"]
 
@@ -74,9 +74,9 @@ def case_a_jev_no_or_a_missing_answer_gets_the_graduated_marker():
 def case_kill_switch_sends_no_price_line_without_a_jev_call():
     jev, p = _jev(.9)
     with patch.dict(os.environ, {"WCFI_JEV_SIGNALS": "0"}):
-        got, _ = _discounted_turn("can I get it lil lowwer", p)
+        got, _ = _discounted_turn("can I get it lil lowwer", p, "ask")
         assert got.get("graduated") is True and got["signal"] == {"fired": [], "fallback": "off"}, got
-        got, _ = _discounted_turn("any cheaper?", p)
+        got, _ = _discounted_turn("any cheaper?", p, "ask")
         assert got.get("graduated") is True and got["signal"] == {"fired": [], "fallback": "off"}, got
     assert jev.calls == [], jev.calls
 

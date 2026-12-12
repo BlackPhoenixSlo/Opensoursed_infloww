@@ -10,6 +10,7 @@ from typing import Any, Awaitable, Callable
 
 import of_call_counter
 import of_pacing
+import of_paging
 import platforms
 import relay_cache
 import relay_coalesce
@@ -148,7 +149,11 @@ def _warm_page(aid: str, client: OFClient, stop: Event) -> tuple[list[dict], boo
 
     with of_pacing.read_budget(READ_BUDGET_S), of_call_counter.caller("walk:online_warm"):
         page = of_pacing.absorb_429(aid, attempt, prio=of_pacing.BACKGROUND)
-    return page["list"], bool(page.get("hasMore"))
+    if isinstance(page, list):
+        return of_paging.page_items(page), len(page) >= WARM_PAGE
+    if isinstance(page, dict) and isinstance(page.get("list"), list):
+        return of_paging.page_items(page), bool(page.get("hasMore"))
+    raise ValueError(f"subscribers page is {type(page).__name__}")
 
 
 async def warm_one(aid: str) -> str:

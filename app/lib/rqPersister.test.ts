@@ -155,6 +155,17 @@ describe("rqPersister", () => {
     expect(await p.restoreClient()).toBeUndefined();
   });
 
+  it("a write after another tab cleared the cache resets the known-empty marker", async () => {
+    const p = createIdbPersister();
+    await p.persistClient(snapshot(5));
+    window.localStorage.setItem(HAS_CACHE_KEY, "0");
+    data.clear();
+    const next = { ...snapshot(6), buster: "next" };
+    await p.persistClient(next);
+    expect(window.localStorage.getItem(HAS_CACHE_KEY)).toBeNull();
+    expect(await createIdbPersister().restoreClient()).toEqual(next);
+  });
+
   it("a known-empty marker skips the IndexedDB read; an absent one still restores", async () => {
     const p = createIdbPersister();
     data.set("cache", JSON.stringify(snapshot(4)));

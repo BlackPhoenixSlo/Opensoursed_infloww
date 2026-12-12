@@ -3,15 +3,19 @@ from __future__ import annotations
 
 import _harness  # MUST be first (binds a temp DB; this file never touches it)
 
-from datetime import datetime, timedelta  # noqa: E402
+from datetime import datetime, timedelta, timezone  # noqa: E402
 
 from session_stamps import blocks_write, impersonation_verdict, session_verdict  # noqa: E402
 
 IDLE, TOUCH, IMP_TTL = 30 * 24 * 3600, 300, 3600
 NOW = datetime(2026, 10, 31, 12, 0, 0)
 NOW_S = int(NOW.timestamp())
-ISSUED = int((NOW - timedelta(days=1)).timestamp() * 1000)
+ISSUED = int((NOW - timedelta(days=1)).replace(tzinfo=timezone.utc).timestamp() * 1000)
 EPS = timedelta(microseconds=1)
+
+
+def stamp(ms: int) -> datetime:
+    return datetime.fromtimestamp(ms / 1000, timezone.utc).replace(tzinfo=None)
 
 
 def ago(**kw) -> datetime:
@@ -27,9 +31,9 @@ TABLE = [
     ("idle boundary exactly 30 d: touch", ISSUED, None, ago(seconds=IDLE), "touch"),
     ("just past 30 d: expired", ISSUED, None, ago(seconds=IDLE) - EPS, "expired"),
     ("revoked after issue: expired", ISSUED, ago(hours=1), NOW, "expired"),
-    ("revoked at the issue ms: ok", ISSUED, datetime.fromtimestamp(ISSUED / 1000), NOW, "ok"),
+    ("revoked at the issue ms: ok", ISSUED, stamp(ISSUED), NOW, "ok"),
     ("revoked 1 ms after issue: expired", ISSUED,
-     datetime.fromtimestamp((ISSUED + 1) / 1000), NOW, "expired"),
+     stamp(ISSUED + 1), NOW, "expired"),
     ("revoked before issue, stale stamp: touch", ISSUED, ago(days=2), ago(hours=1), "touch"),
     ("revoked and idle: expired", ISSUED, ago(hours=1), ago(days=31), "expired"),
 ]

@@ -3,9 +3,9 @@ import { persistJSON, readJSON } from "./persist";
 import type { AuthedUserDTO } from "@/contexts/UserContext";
 
 // `chatterly:` prefix is load-bearing: wipeIdentityStorage() sweeps it on every identity flip, so no snapshot outlives its principal.
-export const AUTH_SNAPSHOT_KEY = "chatterly:auth-snapshot:v1";
+const AUTH_SNAPSHOT_KEY = "chatterly:auth-snapshot:v1";
 const SNAPSHOT_TTL_MS = 3 * 24 * 60 * 60 * 1000;
-export const AUTH_SNAPSHOT_REFRESH_MS = 6 * 60 * 60 * 1000;
+const AUTH_SNAPSHOT_REFRESH_MS = 6 * 60 * 60 * 1000;
 
 export interface AuthSnapshot {
   at: number;
@@ -23,16 +23,14 @@ export function readAuthSnapshotRecord(): AuthSnapshot | null {
   return { at: parsed.at, user: u };
 }
 
-export function readAuthSnapshot(): AuthedUserDTO | null {
-  return readAuthSnapshotRecord()?.user ?? null;
-}
-
 export function writeAuthSnapshot(user: AuthedUserDTO | null): void {
   // Server-confirmed principals only; a stale impersonation overlay would misreport who the founder acts as.
   if (!user || !user.user_id || user.impersonating) {
     clearAuthSnapshot();
     return;
   }
+  const prev = readAuthSnapshotRecord();
+  if (prev && Date.now() - prev.at < AUTH_SNAPSHOT_REFRESH_MS && JSON.stringify(prev.user) === JSON.stringify(user)) return;
   persistJSON(AUTH_SNAPSHOT_KEY, { at: Date.now(), user } satisfies AuthSnapshot);
 }
 

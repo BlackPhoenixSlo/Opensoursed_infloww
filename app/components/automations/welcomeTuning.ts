@@ -8,8 +8,9 @@ export type TextKey = "rate_ask_line" | "rate_discount_caption" | "rate_unclear_
 export type SwitchKey = "gifs_on" | "emojis_on" | "early_close" | "haggle_nudge_on" | "sell_on" | "personal_caption_on"
   | "personal_ask_on" | "rich_rate_on" | "react_first_on";
 export type PctKey = "gif_pct" | "emoji_pct";
-export type TuningField =
-  NumKey | ListKey | SwitchKey | PctKey | TextKey | "questions" | "pace_on" | "think_s" | "rate_pic" | "gif_ladder";
+export type SecondDiscountWhen = "any" | "ask" | "never";
+export type TuningField = NumKey | ListKey | SwitchKey | PctKey | TextKey | "questions" | "pace_on" | "think_s"
+  | "rate_pic" | "gif_ladder" | "second_discount_when";
 
 export interface QuestionJson { key: string; on?: boolean; wording?: string[] }
 export interface TuningJson {
@@ -58,6 +59,7 @@ export interface TuningJson {
   rate_discount_headline: string;
   rich_rate_on: boolean;
   react_first_on: boolean;
+  second_discount_when: SecondDiscountWhen;
 }
 export interface TuningMeta {
   defaults: TuningJson;
@@ -113,6 +115,7 @@ export interface TuningDraft {
   rate_discount_headline: string;
   rich_rate_on: boolean;
   react_first_on: boolean;
+  second_discount_when: SecondDiscountWhen;
 }
 
 export type TuningAction =
@@ -123,6 +126,7 @@ export type TuningAction =
   | { type: "pct"; k: PctKey; v: string }
   | { type: "ladder"; v: string }
   | { type: "rate_pic"; on: boolean }
+  | { type: "second_discount_when"; v: SecondDiscountWhen }
   | { type: "think"; kind: string; i: 0 | 1; v: string }
   | { type: "q_on"; key: string; on: boolean }
   | { type: "q_move"; key: string; dir: -1 | 1 }
@@ -143,6 +147,12 @@ const minLines = (k: ListKey) => (EMPTY_OK_LISTS.includes(k) ? 0 : 1);
 export const SWITCH_KEYS: SwitchKey[] = ["gifs_on", "emojis_on", "early_close", "haggle_nudge_on", "sell_on",
   "personal_caption_on", "personal_ask_on", "rich_rate_on", "react_first_on"];
 export const PCT_KEYS: PctKey[] = ["gif_pct", "emoji_pct"];
+export const SECOND_DISCOUNT_WHEN: { value: SecondDiscountWhen; label: string }[] = [
+  { value: "any", label: "Any message" },
+  { value: "ask", label: "Price ask or bot question" },
+  { value: "never", label: "Never" },
+];
+const whenOk = (v: unknown): v is SecondDiscountWhen => SECOND_DISCOUNT_WHEN.some((o) => o.value === v);
 export const TEXT_KEYS: TextKey[] = ["rate_ask_line", "rate_discount_caption", "rate_unclear_line", "welcome_line",
   "rate_nopic_caption", "rate_reask_line", "rate_discount_headline"];
 
@@ -261,6 +271,7 @@ export function draftOf(stored: unknown, meta: TuningMeta, legacyHistoryTail?: u
     rate_discount_headline: text(t.rate_discount_headline, d.rate_discount_headline),
     rich_rate_on: bool(t.rich_rate_on, d.rich_rate_on),
     react_first_on: bool(t.react_first_on, d.react_first_on),
+    second_discount_when: whenOk(t.second_discount_when) ? t.second_discount_when : d.second_discount_when,
   };
 }
 
@@ -290,6 +301,8 @@ export function tuningReducer(d: TuningDraft, a: TuningAction): TuningDraft {
       return { ...d, gif_ladder: a.v };
     case "rate_pic":
       return { ...d, rate_pic: a.on };
+    case "second_discount_when":
+      return { ...d, second_discount_when: a.v };
     case "think": {
       const cur = d.think_s[a.kind];
       if (!cur) return d;
@@ -360,7 +373,7 @@ const LABELS: Record<TuningField, string> = {
   sell_on: "Sell bubbles", sell_min: "Bubbles min", sell_max: "Bubbles max", sell_pct: "Sell bubbles %",
   personal_caption_on: "Personal caption", personal_ask_on: "Personal ask",
   rate_discount_headline: "Discount headline", rich_rate_on: "Rich rating",
-  react_first_on: "React first",
+  react_first_on: "React first", second_discount_when: "2nd discount opens when",
 };
 
 export function tuningErrors(d: TuningDraft, meta: TuningMeta): Partial<Record<TuningField, string>> {
@@ -411,6 +424,7 @@ export function buildTuning(d: TuningDraft, meta: TuningMeta): Partial<TuningJso
   for (const k of SWITCH_KEYS) if (d[k] !== def[k]) out[k] = d[k];
   for (const k of PCT_KEYS) if (!isDefault(d, def, k)) out[k] = pctValue(d[k]);
   if (d.rate_pic !== def.rate_pic) out.rate_pic = d.rate_pic;
+  if (d.second_discount_when !== def.second_discount_when) out.second_discount_when = d.second_discount_when;
   for (const k of TEXT_KEYS) if (d[k].trim() !== def[k]) out[k] = d[k].trim();
   const ladder = parseLadder(d.gif_ladder, meta.limits.ladder_max);
   if (ladder && !isDefault(d, def, "gif_ladder")) out.gif_ladder = ladder;

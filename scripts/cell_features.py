@@ -130,7 +130,7 @@ RULES: list[tuple[str, str | None, str, list[str], list[str], list[str]]] = [
     ("Team and access", None,
      "Access edits can name several Creators: a down Cell's Creators are marked missing.",
      ["/admin/employees", "/admin/employee-groups", "/admin/chatters", "/admin/users", "/admin/impersonate",
-      "/chatter/me", "/admin/audit", "GET /fleet/agency-copy"], ["agency-copy-poll", "grant-age-watch"], []),
+      "/chatter/me", "/admin/audit", "GET /fleet/agency-copy"], ["agency-copy-poll", "control-grant-gen", "grant-age-watch"], []),
     ("Shifts and clock-in", None, "Works as today.",
      ["/admin/shifts"], ["clock-in-missed"], []),
     ("Agency settings and alerts", None, "Works as today.",

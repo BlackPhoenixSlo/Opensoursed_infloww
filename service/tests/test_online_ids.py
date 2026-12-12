@@ -280,6 +280,32 @@ def case_warm_reads_one_page_and_stores_it_partial_and_stale():
     assert value["partial"] is True and len(value["ids"]) == 20, value
 
 
+class _BareList(_Fake):
+    def subscribers(self, **kw):
+        return super().subscribers(**kw)["list"]
+
+
+def case_warm_stores_a_bare_list_page():
+    full = _BareList(50)
+    _use(full)
+    assert _warm(full) == "warmed", "OF answers /subscriptions/subscribers with a bare list"
+    value, _ = relay_cache.peek_with_expiry(online_ids.NS, "7001", ())
+    assert value["partial"] is True and len(value["ids"]) == 20, value
+    short = _BareList(3)
+    _use(short)
+    assert _warm(short) == "warmed"
+    assert relay_cache.peek_fresh(online_ids.NS, "7001", ())["ids"] == [str(BIG + i) for i in range(3)]
+
+
+def case_warm_never_stores_an_unreadable_page_as_nobody_online():
+    for answer in (None, {"hasMore": False}, "x"):
+        fake = _Fake(3)
+        fake.subscribers = lambda _a=answer, **_k: _a
+        _use(fake)
+        assert _warm(fake) == "failed", answer
+        assert relay_cache.peek(online_ids.NS, "7001", ()) is None, answer
+
+
 def case_fenced_provisional_put_normalizes_extras_and_is_expired():
     _use(_Fake(0))
     with relay_cache.write_fence(online_ids.NS, "7001", ["roster"]) as fence:

@@ -9,6 +9,8 @@ import {
   holdDraftExtras, holdStaleReload, STALE_CHECK_MS, STALE_FETCH_GAP_MS, STALE_INPUT_IDLE_MS, STALE_RELOAD_GAP_MS, STALE_WRITE_IDLE_MS,
   staleVerdict, watchStaleBuild, type LiveBuild, type StaleInput,
 } from "@/lib/staleTab";
+import { postLease, VIEW_LEASE_RENEW_MS } from "@/lib/viewLease";
+import { leaseBody, nextSend, startLease, viewLeaseReducer, type ViewLeaseState } from "@/lib/viewLeaseState";
 
 vi.mock("@/lib/deployNotice", async (orig) => ({ ...await orig<typeof import("@/lib/deployNotice")>(), dispatchDeployNotice: vi.fn() }));
 
@@ -110,15 +112,28 @@ describe("watchStaleBuild", () => {
     stop();
   });
 
-  it("a hidden tab off the chat pages (vault-pro) only gets the banner", async () => {
+  it.each(["/vault-pro", "/analytics/chat-export", "/analytics/message-dashboard"])("a hidden tab off the chat pages (%s) only gets the banner", async (path) => {
     const reload = vi.fn();
     vis = "hidden";
-    history.replaceState(null, "", "/vault-pro");
+    history.replaceState(null, "", path);
     const stop = watchStaleBuild({ live: async () => on(B), mine: A, reload, random: () => IDLE_AT });
     await firstCheck();
     stop();
     expect(reload).not.toHaveBeenCalled();
     expect(dispatch).toHaveBeenCalledTimes(1);
+  });
+
+  it("a hidden idle /group tab reloads like a chat page, its pane drafts flushed", async () => {
+    const reload = vi.fn();
+    vis = "hidden";
+    history.replaceState(null, "", "/group?slots=acc:7");
+    setPerfIdentity("chatter", "c1");
+    writeChatDraft("acc", 7 as never, "pane text");
+    const stop = watchStaleBuild({ live: async () => on(B), mine: A, reload, random: () => IDLE_AT });
+    await firstCheck();
+    stop();
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect([...Array(sessionStorage.length)].map((_, i) => sessionStorage.key(i)).some((k) => k?.startsWith("mp:draft:"))).toBe(true);
   });
 
   it("recent key input blocks the reload; once the tab sits 5 min without input the next tick re-asks the server once, then reloads", async () => {
@@ -284,5 +299,92 @@ describe("watchStaleBuild", () => {
     stop();
     expect(live).toHaveBeenCalledTimes(1);
     expect(dispatch).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("hidden idle tab with a view lease running (ticket 34)", () => {
+  let vis: DocumentVisibilityState = "visible";
+  const at6min = () => 0.6;
+  const MIN = 60_000;
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW);
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => vis });
+    sessionStorage.clear();
+    localStorage.clear();
+    clearSendStash();
+    vi.mocked(dispatchDeployNotice).mockClear();
+    vis = "visible";
+    history.replaceState(null, "", "/messages-pro/acc/7");
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    document.body.innerHTML = "";
+    history.replaceState(null, "", "/");
+  });
+
+  const leaseRunning = () => {
+    const fetch = vi.fn(async (url: string, _init?: RequestInit) => new Response(JSON.stringify({ leased: ["acc"], ttl_s: 60, warm: "none" }),
+      { headers: { "content-type": "application/json" } }));
+    vi.stubGlobal("fetch", fetch);
+    let state: ViewLeaseState = { ...startLease(1), ready: true, openSent: true, sources: { selected: ["acc"] } };
+    const timer = setInterval(() => {
+      if (nextSend(state)) void postLease(leaseBody(state, "t1"), state.opens);
+    }, VIEW_LEASE_RENEW_MS);
+    const posts = () => fetch.mock.calls.filter(([u]) => String(u).includes("/admin/view-lease")).length;
+    return {
+      posts,
+      hide: () => { vis = "hidden"; state = viewLeaseReducer(state, { type: "Hidden", at: Date.now() }); },
+      stop: () => clearInterval(timer),
+    };
+  };
+
+  it("hidden 6 min idle, lease posting until the hide, newer live build → reload, lease posts stop while hidden", async () => {
+    const reload = vi.fn();
+    const lease = leaseRunning();
+    const stop = watchStaleBuild({ live: async () => ({ id: B, staleReload: true }), mine: A, reload, random: at6min });
+    await vi.advanceTimersByTimeAsync(30_000);
+    const before = lease.posts();
+    lease.hide();
+    await vi.advanceTimersByTimeAsync(6 * MIN - 30_000);
+    stop();
+    lease.stop();
+    expect(before).toBeGreaterThan(0);
+    expect(lease.posts()).toBe(before);
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(sessionStorage.getItem(RELOAD_CAUSE_KEY)).toMatch(/^stale_build@/);
+  });
+
+  it("same, but the chatter typed unsent text into the Composer under 5 min ago → no reload, draft kept", async () => {
+    const reload = vi.fn();
+    const lease = leaseRunning();
+    const stop = watchStaleBuild({ live: async () => ({ id: B, staleReload: true }), mine: A, reload, random: at6min });
+    await vi.advanceTimersByTimeAsync(30_000);
+    lease.hide();
+    await vi.advanceTimersByTimeAsync(3 * MIN);
+    const box = document.createElement("textarea");
+    document.body.append(box);
+    box.value = "half typed";
+    writeChatDraft("acc", 7 as never, box.value);
+    box.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true }));
+    await vi.advanceTimersByTimeAsync(3 * MIN - 30_000);
+    stop();
+    lease.stop();
+    expect(reload).not.toHaveBeenCalled();
+    expect(vi.mocked(dispatchDeployNotice)).toHaveBeenCalledTimes(1);
+    expect(readChatDraft("acc", 7 as never)).toBe("half typed");
+  });
+
+  it("visible tab, 6 min idle, lease running → banner only", async () => {
+    const reload = vi.fn();
+    const lease = leaseRunning();
+    const stop = watchStaleBuild({ live: async () => ({ id: B, staleReload: true }), mine: A, reload, random: at6min });
+    await vi.advanceTimersByTimeAsync(6 * MIN);
+    stop();
+    lease.stop();
+    expect(lease.posts()).toBeGreaterThan(0);
+    expect(reload).not.toHaveBeenCalled();
+    expect(vi.mocked(dispatchDeployNotice)).toHaveBeenCalledTimes(1);
   });
 });

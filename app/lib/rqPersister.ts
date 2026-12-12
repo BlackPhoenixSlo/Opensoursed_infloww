@@ -64,13 +64,11 @@ async function run<T>(mode: IDBTransactionMode, op: (s: IDBObjectStore) => IDBRe
 export function createIdbPersister(): Persister {
   let seenGen = clearGen;
   let lastSavedKey: string | null = null;
-  let emptyMarked: boolean | null = null;
 
   const syncGen = () => {
     if (seenGen === clearGen) return;
     seenGen = clearGen;
     lastSavedKey = null;
-    emptyMarked = true;
   };
 
   return {
@@ -87,23 +85,17 @@ export function createIdbPersister(): Persister {
       await run("readwrite", (s) => s.put(body, KEY))
         .then(() => {
           lastSavedKey = key;
-          if (emptyMarked !== false) {
-            setHasCache(true);
-            emptyMarked = false;
-          }
+          if (knownEmpty()) setHasCache(true);
           notePersisted();
         })
         .catch(() => {});
     },
     async restoreClient() {
       syncGen();
-      const empty = knownEmpty();
-      emptyMarked = empty;
-      if (empty) return undefined;
+      if (knownEmpty()) return undefined;
       const raw = await run("readonly", (s) => s.get(KEY) as IDBRequest<string | undefined>);
       if (!raw) {
         setHasCache(false);
-        emptyMarked = true;
         lastSavedKey = null;
         return undefined;
       }

@@ -219,6 +219,8 @@ def _legacy_pending(path: str) -> list[tuple[str, str, str | None, bool, bool]]:
     with contextlib.closing(creator_links.connect(path)) as db:
         if not db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'left_pending'").fetchone():
             return []
+        if not any(r[1] == "failure" for r in db.execute("PRAGMA table_info(left_pending)")):
+            db.execute("ALTER TABLE left_pending ADD COLUMN failure TEXT")
         unmarked = account_purge.unmarked_sql()
         return db.execute(f"SELECT account_id, platform, by_user_id, {unmarked},"
                           " COALESCE(julianday(left_at) <= julianday('now', '-7 days'), 1)"

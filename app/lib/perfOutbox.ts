@@ -419,18 +419,6 @@ function defaultShared(): Shared | null {
 
 const offKey = (principal: string) => `perf-outbox-off:${principal}`;
 const OFF_PREFIX = "perf-outbox-off:";
-const sharedOffListeners = new WeakMap<Shared, Set<(principal: string, at: number | null) => void>>();
-const storeOffListeners = new WeakMap<OutboxStore, Set<(principal: string, off: boolean) => void>>();
-
-function notifySharedOff(shared: Shared | null, principal: string, at: number | null): void {
-  if (!shared) return;
-  sharedOffListeners.get(shared)?.forEach((fn) => fn(principal, at));
-}
-
-function notifyStoreOff(store: OutboxStore | null, principal: string, off: boolean): void {
-  if (!store) return;
-  storeOffListeners.get(store)?.forEach((fn) => fn(principal, off));
-}
 
 const FAILED = Symbol("failed");
 
@@ -455,29 +443,6 @@ export function createPerfOutbox(deps: PerfOutboxDeps) {
   const offCache = new Map<string, number | null>();
   const storeOff = new Set<string>();
 
-  const onOffUpdate = (principal: string, at: number | null) => {
-    offCache.set(principal, at);
-  };
-  const onStoreOff = (principal: string, off: boolean) => {
-    if (off) storeOff.add(principal);
-    else storeOff.delete(principal);
-  };
-  if (shared) {
-    let set = sharedOffListeners.get(shared);
-    if (!set) {
-      set = new Set();
-      sharedOffListeners.set(shared, set);
-    }
-    set.add(onOffUpdate);
-  }
-  if (initialStore) {
-    let set = storeOffListeners.get(initialStore);
-    if (!set) {
-      set = new Set();
-      storeOffListeners.set(initialStore, set);
-    }
-    set.add(onStoreOff);
-  }
   const winStorage = typeof window !== "undefined" ? (() => {
     try { return window.localStorage; } catch { return null; }
   })() : null;
@@ -638,7 +603,6 @@ export function createPerfOutbox(deps: PerfOutboxDeps) {
 
   function markOff(principal: string, at: number | null) {
     offCache.set(principal, at);
-    notifySharedOff(shared, principal, at);
     try {
       if (at === null) shared?.removeItem(offKey(principal));
       else shared?.setItem(offKey(principal), String(at));
@@ -769,7 +733,6 @@ export function createPerfOutbox(deps: PerfOutboxDeps) {
     if (principal !== null) {
       markOff(principal, now());
       storeOff.add(principal);
-      notifyStoreOff(initialStore, principal, true);
     }
     dispatch({ type: "captureOff" });
     await serial(async () => {
@@ -794,7 +757,6 @@ export function createPerfOutbox(deps: PerfOutboxDeps) {
     if (principal === null) return;
     markOff(principal, null);
     storeOff.delete(principal);
-    notifyStoreOff(initialStore, principal, false);
     await serial(async () => {
       const key = markerKey(principal);
       if (persistedKnown && !persistedKeys.has(key)) return;
@@ -806,6 +768,16 @@ export function createPerfOutbox(deps: PerfOutboxDeps) {
   function retryNow(): Promise<void> {
     dispatch({ type: "retryNow", now: now() });
     return flush();
+  }
+
+  let lastWakeScan = -Infinity;
+  function wake(): Promise<void> {
+    const t = now();
+    if (t - lastWakeScan >= ADOPT_AFTER_MS) {
+      lastWakeScan = t;
+      void scan();
+    }
+    return retryNow();
   }
 
   function setDegraded(on: boolean): void {
@@ -830,16 +802,14 @@ export function createPerfOutbox(deps: PerfOutboxDeps) {
     scan,
     hidden: unload,
     pagehide: unload,
-    online: retryNow,
-    visible: retryNow,
+    online: wake,
+    visible: wake,
     captureOff,
     captureOn,
     dispose() {
       for (const t of [retryTimer, scanTimer]) if (t) clearTimeout(t);
       if (saveTimer) clearInterval(saveTimer);
       retryTimer = scanTimer = saveTimer = null;
-      if (shared) sharedOffListeners.get(shared)?.delete(onOffUpdate);
-      if (initialStore) storeOffListeners.get(initialStore)?.delete(onStoreOff);
       if (listenStorage) window.removeEventListener("storage", onStorage);
     },
   };

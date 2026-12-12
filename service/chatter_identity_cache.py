@@ -13,13 +13,14 @@ TTL_S = float(os.environ.get("CHATTERLY_CHATTER_IDENTITY_TTL_S", "30"))
 
 class CachedIdentity:
 
-    __slots__ = ("identity", "sessions_valid_after", "last_seen_at", "loaded_at")
+    __slots__ = ("identity", "sessions_valid_after", "last_seen_at", "loaded_at", "grant_gen")
 
     def __init__(self, identity: "ChatterIdentity", sessions_valid_after: datetime | None, last_seen_at: datetime):
         self.identity = identity
         self.sessions_valid_after = sessions_valid_after
         self.last_seen_at = last_seen_at
         self.loaded_at = time.monotonic()
+        self.grant_gen: int | None = None
 
 
 # Process-local: one relay serves a deploy; display_name/color may lag up to the TTL

@@ -2052,7 +2052,8 @@ async def case_an_ungranted_closing_cut_fan_gets_no_typing_ppv_or_skiplist_row()
             assert (got, closed) == (("skipped", _SEND_LACKS, (), None), 0), got
             assert (seen, _unexpected_calls("welcome_chatter_for_info", fake), listed) == ([], set(), []), fake.calls
         else:
-            assert (got[:2], closed, seen) == (("ok", None), 1, []), (got, closed, seen)
+            assert (got[:2], closed, seen) == (("ok", None), 1, ["welcome_chatter_for_info.hold_with_typing"]), \
+                (got, closed, seen)
 
 
 async def case_a_refused_paid_part_holds_nothing_before_it_and_onlyfans_holds_and_sends():

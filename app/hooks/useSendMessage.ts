@@ -45,7 +45,7 @@ export interface SendOutcome {
 let nextTempId = -1;
 
 let nextPlaceholderId = -1_000_000_000;
-const POST_QUEUE_WAIT_MS = 65_000;
+const PREV_WAIT_MS = 3_000;
 interface ChatPost { opId: string; afterOp?: string; dispatched: Promise<void>; done: Promise<void> }
 const chatPosts = new Map<string, ChatPost[]>();
 const orderedAccounts = new Map<string, boolean>();
@@ -211,21 +211,28 @@ export function useSendMessage(opts: UseSendMessageOpts) {
       const done = new Promise<void>((resolve) => { finish = resolve; });
       const mine: ChatPost = { opId: entry.opId, dispatched, done };
       line.push(mine);
-      let queueTimer: ReturnType<typeof setTimeout> | undefined;
+      let capTimer: ReturnType<typeof setTimeout> | undefined;
+      let late = false;
       const ctx: RelayContext = {
         accountId: capturedAccountId, employeeId, opId: entry.opId, ordered: undefined, rid: undefined, up: perf.opId ? [perf.opId] : undefined,
       };
       try {
         markSendQueued(perf);
-        await previous?.dispatched;
-        const ordered = orderedAccounts.get(capturedAccountId) === true;
-        if (previous) markSendQueueOn(perf, ordered ? "post" : "answer");
-        if (!ordered) await previous?.done;
+        if (previous) {
+          const capped = new Promise<void>((resolve) => {
+            capTimer = setTimeout(() => { late = true; resolve(); }, PREV_WAIT_MS);
+          });
+          await Promise.race([previous.dispatched, capped]);
+          const ordered = orderedAccounts.get(capturedAccountId) === true;
+          markSendQueueOn(perf, ordered ? "post" : "answer");
+          if (!ordered) await Promise.race([previous.done, capped]);
+          clearTimeout(capTimer);
+        }
         if (sendStash.get(tempId) !== entry) {
           sendPerfFailed(perf, "cancelled");
           return { reason: "Send cancelled" };
         }
-        ctx.afterOp = mine.afterOp = afterOpFor(line, mine);
+        ctx.afterOp = mine.afterOp = late ? undefined : afterOpFor(line, mine);
         markSendPosting(perf);
         const posting = relay.post<OFMessage | { status: "reconciled" }>(
           `/api/of/v2/chats/${capturedFanId}/messages`,
@@ -233,7 +240,6 @@ export function useSendMessage(opts: UseSendMessageOpts) {
           ctx,
         );
         dispatch();
-        queueTimer = setTimeout(finish, POST_QUEUE_WAIT_MS);
         const server = await posting;
         markSendAnswered(perf);
         if (!server) throw new Error("Message send returned no receipt");
@@ -291,7 +297,7 @@ export function useSendMessage(opts: UseSendMessageOpts) {
         settleChatList(qc, capturedAccountId, capturedFanId, tempId, echoed ? { id: null } : failure.uncertain ? "uncertain" : "failed");
         return failure;
       } finally {
-        clearTimeout(queueTimer);
+        clearTimeout(capTimer);
         learnSendOrder(capturedAccountId, ctx.ordered);
         dispatch();
         finish();

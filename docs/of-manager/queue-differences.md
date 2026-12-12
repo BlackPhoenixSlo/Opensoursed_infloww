@@ -5,6 +5,8 @@ The edit-post, edit-message, reschedule and save-for-later request shapes were c
 
 ## Blocking: Save doesn't work on the owner's app yet
 
+> **Closed 2026-12-12.** All four routes (`PUT /api/of/v2/queue/posts/{post_id}`, `GET` and `PUT /api/of/v2/messages/queue/{queue_id:int}`, `POST /api/of/v2/messages/queue/later`) are merged on `main` (`service/tests/test_route_order.golden.json`). `service/tests/test_mass_exclude` below no longer exists. Original 2026-10-17 note retained for context:
+
 - The :8787 relay runs `main`'s code, which doesn't have the new routes:
   - `PUT /api/of/v2/queue/posts/{id}`
   - `GET` and `PUT /api/of/v2/messages/queue/{id}`

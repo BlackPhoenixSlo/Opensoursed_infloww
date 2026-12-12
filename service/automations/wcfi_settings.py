@@ -64,6 +64,7 @@ GIF_LADDER = (0.7, 0.8, 0.9)
 LADDER_MAX = 5
 GIF_ONLY_PCT = 5
 SELL_MIN, SELL_MAX, SELL_PCT, SELL_CAP = 2, 7, 100, 10
+SECOND_DISCOUNT_WHEN = ("any", "ask", "never")
 
 LIMITS: dict[str, tuple[float, float]] = {
     "max_turns": (1, 60), "reply_temperature": (0.0, 1.5), "reply_max_chars": (100, 1000),
@@ -88,11 +89,12 @@ _LINES = ("rate_ask_line", "rate_discount_caption", "rate_unclear_line", "welcom
 _SWITCHES = ("pace_on", "gifs_on", "emojis_on", "rate_pic", "early_close", "haggle_nudge_on", "sell_on",
              "personal_caption_on", "personal_ask_on", "rich_rate_on", "react_first_on")
 _PCTS = ("gif_pct", "emoji_pct")
+_CHOICES = {"second_discount_when": SECOND_DISCOUNT_WHEN}
 KEYS = ("max_turns", "questions", *_LISTS, "reply_temperature", "reply_max_chars", "history_tail",
         "read_wpm", "think_s", *_SWITCHES, *_PCTS, "rate_after_exchanges", "rate_discount_pct", *_LINES,
         "bot_opener_pct", "gif_ladder", "gif_only_pct", "early_close_lead", "early_tease_turns", "haggle_tease_pct",
         "haggle_max_nudges", "sell_min", "sell_max", "sell_pct", "rate_nopic_asks", "rate_nopic_wait_min",
-        "rate_nopic_caption", "rate_reask_line")
+        "rate_nopic_caption", "rate_reask_line", *_CHOICES)
 _LEGACY = ("gif_first_by",)
 DEFAULT_THINK = tuple(wp.THINK_S[k] for k in wp.KINDS)
 
@@ -154,6 +156,7 @@ class Settings:
     personal_ask_on: bool = True
     rich_rate_on: bool = True
     react_first_on: bool = True
+    second_discount_when: str = "any"
     ask_order: tuple[str, ...] = field(init=False, repr=False, compare=False)
     _lines: dict[str, str] = field(init=False, repr=False, compare=False)
 
@@ -206,6 +209,9 @@ class Settings:
         for k in _LINES:
             if _text_ok(raw.get(k)):
                 kw[k] = raw[k].strip()
+        for k, opts in _CHOICES.items():
+            if raw.get(k) in opts:
+                kw[k] = raw[k]
         if _ladder_ok(raw.get("gif_ladder")):
             kw["gif_ladder"] = tuple(float(x) for x in raw["gif_ladder"])
         think = raw.get("think_s")
@@ -239,7 +245,7 @@ class Settings:
                 "sell_on": self.sell_on, "sell_min": self.sell_min, "sell_max": self.sell_max,
                 "sell_pct": self.sell_pct, "personal_caption_on": self.personal_caption_on,
                 "personal_ask_on": self.personal_ask_on, "rich_rate_on": self.rich_rate_on,
-                "react_first_on": self.react_first_on}
+                "react_first_on": self.react_first_on, "second_discount_when": self.second_discount_when}
 
 
 def canonical_steps(steps: dict) -> dict:
@@ -351,6 +357,9 @@ def validate(tuning: Any) -> dict[str, str]:
     for k in _LINES:
         if k in tuning and not _text_ok(tuning[k]):
             errors[k] = f"1 to {TEXT_MAX} characters"
+    for k, opts in _CHOICES.items():
+        if k in tuning and tuning[k] not in opts:
+            errors[k] = "must be one of " + ", ".join(opts)
     if "think_s" in tuning:
         errors.update(_think_errors(tuning["think_s"]))
     lo, hi = tuning.get("sell_min", SELL_MIN), tuning.get("sell_max", SELL_MAX)

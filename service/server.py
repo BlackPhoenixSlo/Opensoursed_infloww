@@ -658,9 +658,7 @@ async def _deactivated_write_guard(request: Request, call_next):
 
 
 def _request_priority(request: Request) -> str:
-    if getattr(getattr(request, "url", None), "path", None) in _BACKGROUND_ONLY_READ_PATHS:
-        return "background"
-    return (request.headers.get("x-priority") or "user").lower()
+    return request_priority(getattr(getattr(request, "url", None), "path", None), request.headers.get("x-priority"))
 
 
 async def _bg_admission_route(request: Request, call_next):
@@ -1444,6 +1442,8 @@ async def _start_event_pumps() -> None:
             _spawn_bg(public_links.backfill_forever(), "public-link-backfill")
         log.info("Cells: agency copy %s triggers %s", role, agency_copy.install(sync_database_url(), role))
         if role == "control":
+            agency_copy.read_control_gen(agency_copy.db_path(sync_database_url()))
+            _spawn_bg(agency_copy.watch_control_gen(agency_copy.db_path(sync_database_url())), "control-grant-gen")
             import employees
             try:
                 log.info("Cells: agency rows backfilled for %d owner(s)", await employees.backfill_agency_rows())
@@ -4277,8 +4277,7 @@ def of_user_videos(user_id: str, limit: int = Query(10, ge=1, le=50), offset: in
 
 
 
-_ONLINE_IDS_PATH = "/api/of/v2/subscribers/online-ids"
-_BACKGROUND_ONLY_READ_PATHS = frozenset({_ONLINE_IDS_PATH})
+from request_priority import ONLINE_IDS_PATH as _ONLINE_IDS_PATH, request_priority  # noqa: E402
 
 
 @app.get(_ONLINE_IDS_PATH)
@@ -6542,6 +6541,10 @@ async def sse_events(
                 if user is not None
                 else chatter.owner_user_ids | {sessions_audience("chatter", chatter.id)}
                 if chatter is not None else frozenset())
+    since_gen = getattr(request.state, "chatter_gen", None) if _CELL_BOOT and claims is None else None
+    if _CELL_BOOT and claims is None and chatter is not None and since_gen is None and actor_token.ROLE == "control":
+        return JSONResponse({"detail": {"error": "grant_gen_unavailable"}}, status_code=503,
+                            headers={"Cache-Control": "no-store"})
     readable = await _chats_readable(accounts) if chatter is not None else None
     if chatter is not None:
         await split_inbox.warm(accounts or ())
@@ -6549,7 +6552,7 @@ async def sse_events(
                       last_event_id=request.headers.get("last-event-id") or last_event_id,
                       tab=is_app_tab(lease, request.headers.get("referer")), readable=readable,
                       granted_at=granted_at, chatter=chatter.id if chatter is not None else None,
-                      expires_at=claims.exp if claims is not None else None)
+                      actor=claims, since_gen=since_gen)
     import view_lease
     legacy = view_lease.legacy_stream_ids(lease, request.headers.get("referer"), accounts,
                                           account_registry.is_watcher) if scope not in BADGE_SCOPES else frozenset()

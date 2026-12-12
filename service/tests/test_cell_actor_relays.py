@@ -214,7 +214,7 @@ def case_one_sign_in_on_control_reads_on_the_data_cell() -> None:
         tok = _renew(ctl, {"chatterly_session": session})
         cl = _claims(tok)
         assert cl["kind"] == "user" and cl["id"] == owner == cl["eff_id"] and cl["ro"] is False, cl
-        assert cl["agency"] == "acme" and cl["exp"] - cl["iat"] <= 900 and cl["ggen"] == gen, cl
+        assert cl["agency"] == "acme" and cl["exp"] - cl["iat"] == actor_token.TTL_S and cl["ggen"] == gen, cl
         with contextlib.closing(sqlite3.connect(db["s02"], timeout=30)) as c, c:
             c.execute(
                 "INSERT INTO priority_mass_runs (id, account_id, status, text, media_json, previews_json, "
@@ -243,21 +243,28 @@ def case_one_sign_in_on_control_reads_on_the_data_cell() -> None:
 
         st, _h, raw = _ask_h(ctl, "POST", "/auth/actor", _jar(oi_actor=tok))
         assert (st, _err(raw)) == (401, "session_required"), "a token alone must not renew itself"
+        for site in ("cross-site", "same-site"):
+            st, h, raw = _ask_h(ctl, "POST", "/auth/actor", {**_jar(oi_actor=tok), "Sec-Fetch-Site": site})
+            assert (st, _err(raw)) == (403, "cross_site"), (site, st, raw[:200])
+            assert not h.get_all("set-cookie"), (site, "a cross-site POST cleared the pass")
+        st, _h, _raw = _ask_h(ctl, "POST", "/auth/actor", {**_jar(chatterly_session=session),
+                                                           "Sec-Fetch-Site": "same-origin"})
+        assert st == 200, ("a same-origin renew refused", st)
         st, _h, _raw = _ask_h(cell, "POST", "/auth/actor", _jar(chatterly_session=session, oi_actor=tok))
         assert st == 404, ("a data Cell must not mint", st)
 
         now = int(time.time())
-        expired = _forge(root, {**cl, "iat": now - 2000, "exp": now - 1100})
+        expired = _forge(root, {**cl, "iat_ms": (now - 2000) * 1000, "iat": now - 2000, "exp": now - 1100})
         assert _read(cell, expired) == (401, "actor_expired"), _read(cell, expired)
         import urllib.request
         issued = int(time.time())
-        short = _forge(root, {**cl, "iat": issued, "exp": issued + 3})
+        short = _forge(root, {**cl, "iat_ms": issued * 1000, "iat": issued, "exp": issued + 3})
         req = urllib.request.Request(f"http://127.0.0.1:{cell}/events", headers=_jar(oi_actor=short))
         with urllib.request.urlopen(req, timeout=5) as stream:
             assert stream.status == 200 and stream.readline().startswith(b":")
             stream.read()
             assert time.time() >= issued + 3
-        too_long = _forge(root, {**cl, "iat": now, "exp": now + 3600})
+        too_long = _forge(root, {**cl, "iat_ms": now * 1000, "iat": now, "exp": now + actor_token.TTL_S + 1})
         assert _read(cell, too_long) == (401, "actor_invalid")
         other = _forge(root, {**cl, "agency": "other"})
         assert _read(cell, other) == (401, "actor_invalid")
@@ -349,6 +356,7 @@ def case_chatter_and_impersonation_tokens() -> None:
         itok = _renew(ctl, {"chatterly_session": founder, "chatterly_impersonate": imp})
         cl = _claims(itok)
         assert cl["ro"] is True and cl["eff_id"] == owner and cl["id"] != owner, cl
+        assert cl["exp"] - cl["iat"] <= actor_token.LEGACY_TTL_S, ("impersonation pass outlives its stop", cl)
         assert _read(cell, itok) == (200, None), "impersonated read on the data Cell"
         st, _h, raw = _ask_h(cell, "PATCH", f"/admin/accounts/{NOVA_A}", _jar(oi_actor=itok), {"color": "#123456"})
         assert st == 403 and b"read-only while impersonating" in raw, (st, raw[:200])
@@ -357,6 +365,195 @@ def case_chatter_and_impersonation_tokens() -> None:
         st, h, _raw = _ask_h(ctl, "DELETE", "/admin/impersonate", _jar(chatterly_session=founder,
                                                                          chatterly_impersonate=imp))
         assert st == 200 and _set_cookies(h).get("oi_actor") == '""', "impersonate stop left the read-only token"
+
+
+def case_removed_or_narrowed_chatter_loses_a_live_pass_at_once() -> None:
+    import threading
+    import urllib.request
+    with _cells() as (port, db, root, placement, _restart):
+        ctl, cell = port["s01"], port["s02"]
+        st, h, raw = _ask_h(ctl, "POST", "/auth/register", body={"username": "acmeowner", "password": "Owner-Pw-77"})
+        owner, session = json.loads(raw)["user_id"], _set_cookies(h)["chatterly_session"]
+        with contextlib.closing(sqlite3.connect(db["s01"], timeout=30)) as c, c:
+            c.executemany("INSERT INTO accounts (id, is_active_default) VALUES (?, 1)", [(NOVA_A,), (NOVA_B,)])
+            c.executemany("INSERT INTO user_accounts (user_id, account_id) VALUES (?, ?)",
+                          [(owner, NOVA_A), (owner, NOVA_B)])
+        st, _h, raw = _ask_h(ctl, "POST", "/admin/chatters/invite", _jar(chatterly_session=session))
+        st, h, raw = _ask_h(ctl, "POST", f"/chatter/register?token={json.loads(raw)['token']}",
+                            body={"username": "ann", "password": "Chatter-Pw-77"})
+        assert st == 200, (st, raw[:300])
+        chatter_id, chatter = json.loads(raw)["chatter_id"], _set_cookies(h)["chatterly_chatter_session"]
+
+        def access(ids: list[str]) -> int:
+            st, _h, raw = _ask_h(ctl, "PUT", f"/admin/chatters/{chatter_id}/account-access",
+                                 _jar(chatterly_session=session), {"account_ids": ids})
+            assert st == 200, (st, raw[:300])
+            return synced()
+
+        def synced() -> int:
+            gen = _q(db["s01"], "SELECT grant_gen FROM agency_copy_version")[0][0]
+            _wait(lambda: _q(db["s02"], "SELECT grant_gen FROM cell_meta")[0][0] == gen, 30)
+            return gen
+
+        def watch(tok: str) -> list[float]:
+            ended: list[float] = []
+            req = urllib.request.Request(f"http://127.0.0.1:{cell}/events", headers=_jar(oi_actor=tok))
+            stream = urllib.request.urlopen(req, timeout=60)
+            assert stream.status == 200 and stream.readline().startswith(b":")
+
+            def drain() -> None:
+                with contextlib.suppress(OSError), stream:
+                    stream.read()
+                ended.append(time.monotonic())
+
+            threading.Thread(target=drain, daemon=True).start()
+            return ended
+
+        def closes(ended: list[float], what: str) -> None:
+            at = time.monotonic()
+            _wait(lambda: bool(ended), 10)
+            assert ended[0] - at < 5, (what, ended[0] - at)
+
+        gen = access([NOVA_A, NOVA_B])
+        tok = _renew(ctl, {"chatterly_chatter_session": chatter})
+        cl = _claims(tok)
+        assert cl["kind"] == "chatter" and cl["exp"] - cl["iat"] == actor_token.TTL_S, cl
+        assert _read(cell, tok, NOVA_B) == (200, None), _read(cell, tok, NOVA_B)
+
+        ended = watch(tok)
+        with contextlib.closing(sqlite3.connect(db["s01"], timeout=30)) as c, c:
+            c.execute("DELETE FROM chatter_account_access WHERE chatter_id = ? AND account_id = ?", (chatter_id, NOVA_B))
+        assert synced() > gen
+        closes(ended, "a grant change with no event frame left /events open on the old pass")
+        assert _read(cell, tok, NOVA_B) == (401, "actor_stale"), _read(cell, tok, NOVA_B)
+
+        gen = access([NOVA_A, NOVA_B])
+        tok = _renew(ctl, {"chatterly_chatter_session": chatter})
+        assert access([NOVA_A]) > gen, "narrowing a chatter's Creators did not bump grant_gen"
+        assert _read(cell, tok, NOVA_B) == (401, "actor_stale"), "narrowed chatter kept a Creator on a live pass"
+        tok = _renew(ctl, {"chatterly_chatter_session": chatter})
+        assert _read(cell, tok) == (200, None) and _read(cell, tok, NOVA_B)[0] == 403
+
+        ended = watch(tok)
+        emp = _q(db["s01"], "SELECT id FROM employees WHERE chatter_id = ? AND user_id = ?", (chatter_id, owner))
+        assert len(emp) == 1, emp
+        before = _q(db["s01"], "SELECT grant_gen FROM agency_copy_version")[0][0]
+        st, _h, raw = _ask_h(ctl, "DELETE", f"/admin/employees/{emp[0][0]}?remove=true", _jar(chatterly_session=session))
+        assert st == 200, (st, raw[:300])
+        assert (gen := synced()) > before, "removing a chatter did not bump grant_gen"
+        closes(ended, "removed chatter's /events stayed open on a live pass")
+        assert _read(cell, tok) == (401, "actor_stale"), _read(cell, tok)
+        assert _sse_status(cell, tok) == 401
+        st, _h, raw = _ask_h(ctl, "POST", "/auth/actor", _jar(chatterly_chatter_session=chatter))
+        assert st == 401, ("removed chatter renewed a pass", st, raw[:200])
+        fresh = _forge(root, {**_claims(tok), "ggen": gen})
+        assert _read(cell, fresh) == (401, "actor_revoked"), ("removed chatter read with a current pass",
+                                                             _read(cell, fresh))
+
+
+def case_role_or_admin_change_ends_a_live_pass_on_cell_and_control() -> None:
+    import threading
+    import urllib.request
+    with _cells() as (port, db, root, placement, _restart):
+        ctl, cell = port["s01"], port["s02"]
+        st, h, raw = _ask_h(ctl, "POST", "/auth/register", body={"username": "acmeowner", "password": "Owner-Pw-77"})
+        owner, session = json.loads(raw)["user_id"], _set_cookies(h)["chatterly_session"]
+        with contextlib.closing(sqlite3.connect(db["s01"], timeout=30)) as c, c:
+            c.execute("INSERT INTO accounts (id, is_active_default) VALUES (?, 1)", (NOVA_A,))
+            c.execute("INSERT INTO user_accounts (user_id, account_id) VALUES (?, ?)", (owner, NOVA_A))
+        st, _h, raw = _ask_h(ctl, "POST", "/admin/chatters/invite", _jar(chatterly_session=session))
+        st, h, raw = _ask_h(ctl, "POST", f"/chatter/register?token={json.loads(raw)['token']}",
+                            body={"username": "ann", "password": "Chatter-Pw-77"})
+        assert st == 200, (st, raw[:300])
+        chatter_id, chatter = json.loads(raw)["chatter_id"], _set_cookies(h)["chatterly_chatter_session"]
+        st, _h, raw = _ask_h(ctl, "PUT", f"/admin/chatters/{chatter_id}/account-access",
+                             _jar(chatterly_session=session), {"account_ids": [NOVA_A]})
+        assert st == 200, (st, raw[:300])
+        emp = _q(db["s01"], "SELECT id FROM employees WHERE chatter_id = ? AND user_id = ?", (chatter_id, owner))[0][0]
+
+        def gen_now() -> int:
+            return _q(db["s01"], "SELECT grant_gen FROM agency_copy_version")[0][0]
+
+        def synced() -> int:
+            gen = gen_now()
+            _wait(lambda: _q(db["s02"], "SELECT grant_gen FROM cell_meta")[0][0] == gen, 30)
+            return gen
+
+        def watch(at: int, tok: str, session: str | None = None) -> list[float]:
+            ended: list[float] = []
+            stream = urllib.request.urlopen(urllib.request.Request(
+                f"http://127.0.0.1:{at}/events",
+                headers=_jar(chatterly_chatter_session=session, oi_actor=tok)), timeout=60)
+            assert stream.status == 200 and stream.readline().startswith(b":")
+
+            def drain() -> None:
+                with contextlib.suppress(OSError), stream:
+                    stream.read()
+                ended.append(time.monotonic())
+
+            threading.Thread(target=drain, daemon=True).start()
+            return ended
+
+        def ends(ended: list[float], what: str) -> None:
+            at = time.monotonic()
+            _wait(lambda: bool(ended), 10)
+            assert ended[0] - at < 5, (what, ended[0] - at)
+
+        def change(what: str, act) -> None:
+            synced()
+            tok = _renew(ctl, {"chatterly_chatter_session": chatter})
+            assert _read(cell, tok)[0] in (200, 403), (what, "pass not live", _read(cell, tok))
+            on_cell, on_ctl, on_browser = watch(cell, tok), watch(ctl, tok), watch(ctl, tok, chatter)
+            before = gen_now()
+            act()
+            assert synced() > before, f"{what} did not bump grant_gen"
+            ends(on_cell, f"{what}: data Cell /events stayed open on the old pass")
+            ends(on_ctl, f"{what}: Control /events stayed open on the old pass")
+            ends(on_browser, f"{what}: Control /events on session cookie + pass stayed open")
+            assert _read(cell, tok) == (401, "actor_stale"), (what, _read(cell, tok))
+
+        def put_roles() -> None:
+            st, _h, raw = _ask_h(ctl, "GET", "/admin/settings/roles", _jar(chatterly_session=session))
+            blob = json.loads(raw)["config"]
+            roles = [r for r in blob.get("roles") or [] if r.get("id") != "nomsg"]
+            blob["roles"] = [*roles, {"id": "nomsg", "name": "No chats", "scope": "self", "pages": ["/"]}]
+            st, _h, raw = _ask_h(ctl, "PUT", "/admin/settings/roles", _jar(chatterly_session=session), blob)
+            assert st == 200, (st, raw[:300])
+
+        def assign() -> None:
+            st, _h, raw = _ask_h(ctl, "PUT", f"/admin/employees/{emp}/setup", _jar(chatterly_session=session),
+                                 {"role_id": "nomsg"})
+            assert st == 200, (st, raw[:300])
+
+        def roles_by_sql() -> None:
+            with contextlib.closing(sqlite3.connect(db["s01"], timeout=30)) as c, c:
+                c.execute("UPDATE user_settings SET config_json = json_set(config_json, '$.enforce', json('true'))"
+                          " WHERE user_id = ? AND tab = 'roles'", (owner,))
+
+        def demote() -> None:
+            with contextlib.closing(sqlite3.connect(db["s01"], timeout=30)) as c, c:
+                c.execute("UPDATE users SET is_admin = 1 - COALESCE(is_admin, 0) WHERE id = ?", (owner,))
+
+        change("PUT /admin/settings/roles", put_roles)
+        change("PUT /admin/employees/{id}/setup role_id", assign)
+        change("a roles row written with no event frame", roles_by_sql)
+        def reset_password() -> None:
+            st, _h, raw = _ask_h(ctl, "POST", f"/admin/employees/{emp}/password", _jar(chatterly_session=session),
+                                 {"password": "Chatter-Pw-88"})
+            assert st == 200, (st, raw[:300])
+
+        change("users.is_admin flip", demote)
+        change("POST /admin/employees/{id}/password", reset_password)
+        assert _ask_h(ctl, "POST", "/auth/actor", _jar(chatterly_chatter_session=chatter))[0] == 401
+        st, h, raw = _ask_h(ctl, "POST", "/chatter/login", body={"username": "ann", "password": "Chatter-Pw-88"})
+        assert st == 200, (st, raw[:300])
+        chatter = _set_cookies(h)["chatterly_chatter_session"]
+
+        def deactivate() -> None:
+            st, _h, raw = _ask_h(ctl, "DELETE", f"/admin/employees/{emp}", _jar(chatterly_session=session))
+            assert st == 200, (st, raw[:300])
+
+        change("DELETE /admin/employees/{id} without remove", deactivate)
 
 
 def _backup(src: str, dst: str) -> None:
@@ -411,7 +608,7 @@ def case_older_control_restore_keeps_owner_rows_and_denies_access() -> None:
         assert _q(db["s02"], "SELECT text FROM agency_notifications WHERE agency_user_id = ?", (owner,)) == [
             ("Nova expired",)], "Cell-local CASCADE child deleted by the older copy"
         assert _q(db["s02"], "SELECT user_id FROM agency_copy_missing_owners") == [(owner,)]
-        assert _read(cell, tok) == (401, "actor_revoked"), _read(cell, tok)
+        assert _read(cell, tok) == (401, "actor_stale"), ("a pre-restore pass outlived the restore", _read(cell, tok))
         assert _sse_status(cell, tok) == 401
         st, h, _raw = _ask_h(cell, "POST", "/auth/sign-in", body={"username": "lateowner", "password": "Owner-Pw-77"})
         assert st != 200 and not _set_cookies(h), ("signed in on the data Cell", st)
@@ -423,6 +620,8 @@ def case_older_control_restore_keeps_owner_rows_and_denies_access() -> None:
         epoch = restart("s01", lambda: _restore_control(db["s01"], newer))
         _wait(lambda: _q(db["s02"], "SELECT copy_epoch FROM cell_meta")[0][0] == epoch, 30)
         assert _q(db["s02"], "SELECT user_id FROM agency_copy_missing_owners") == []
+        assert _read(cell, tok) == (401, "actor_stale"), ("a pre-restore pass outlived the restore", _read(cell, tok))
+        tok = _renew(ctl, {"chatterly_session": session})
         assert _read(cell, tok) == (200, None), _read(cell, tok)
         assert _sse_status(cell, tok) == 200
         assert _q(db["s02"], "SELECT text FROM agency_notifications WHERE agency_user_id = ?", (owner,)) == [

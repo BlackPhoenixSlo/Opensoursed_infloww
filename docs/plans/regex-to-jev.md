@@ -2,6 +2,8 @@
 
 Owner 2026-12-11: "looking at data we need jev, regex never good" and "all regex used has to have jev". Later the same day, after seeing the ticket table with the bot-question / content-ask ticket parked on regex: "Ok you can keep regex 17/16 fir age gap just that and jev for the rest".
 
+> **Updated 2026-12-12:** Shipped via PRs #2116, #2124, #2133 (`rwl/W61-jevgate`), and #2140 (`feat/regex-to-jev`, tickets through 25; deferred item 13 draft-guard regex deletion awaits union data). Original plan status:
+
 Status: plan, reviewed by Fable, Gemini and Codex (record at the end). Nothing here is built yet except the price-ask question in PR #2078, which still runs regex first.
 
 ## Why

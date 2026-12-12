@@ -133,11 +133,15 @@ def due(f, c, settings, *, now: datetime, payer: bool = False, blocked: bool = F
     if (f.automation_paused_until and f.automation_paused_until > now) or should_skip_muted_creator(f) \
             or pic_rating.flagged(f):
         return None
-    done = pic_rating.parse_iso(wcfi_rate.state_of(f).get("done_at"))
-    op = getattr(c, "last_operator_key", None)
-    if done is not None and op is not None and op[0] >= done:
+    if human_since_done(f, c):
         return None
     return wcfi_price._ppv(f, c, settings, now)
+
+
+def human_since_done(f, c) -> bool:
+    done = pic_rating.parse_iso(wcfi_rate.state_of(f).get("done_at"))
+    op = getattr(c, "last_operator_key", None)
+    return done is not None and op is not None and op[0] >= done
 
 
 def minor_due(f, c, *, now: datetime, blocked: bool = False) -> bool:
@@ -215,8 +219,12 @@ NO_CALL = frozenset({"off", "no_key", "dry_run"})
 DRY_RUN = Signal(False, {}, "dry_run", talk_fallback="dry_run")
 
 
+def talk_ok(sig: Signal) -> bool:
+    return sig.talk_fallback is None
+
+
 def money_ok(sig: Signal) -> bool:
-    return not sig.bot and sig.talk_fallback is None
+    return not sig.bot and talk_ok(sig)
 
 
 def held_steps(sig: Signal) -> frozenset[str]:

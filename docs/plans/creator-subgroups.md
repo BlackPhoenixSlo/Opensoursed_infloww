@@ -14,7 +14,7 @@ every Creator.
   already equals their allowed Creators.
 - Creator grouping: only a UI "Tag" (`app/lib/creatorProfiles.ts`), not enforced.
 - Dashboard: owner stats total all Creators (`service/stats.py`); sales accept `group_id` (`service/stats_sales_records.py`).
-- Boxes: one relay = one DB = one whole agency (`deploy/fleet/README.md`). Only
+- Boxes: one relay = one DB = one whole agency (`deploy/fleet/README.md`). *(Stale as of 2026-12-12: Cell mode now splits one agency across Cells on one or more Boxes, see `docs/runbooks/cell-mode-release-1.md`; Creator subgroups themselves remain unbuilt.)* Only
   cross-shard call is fleet `whois` (`service/fleet_api.py`, `FLEET_SECRET`).
 
 ## Smallest change set when needed

@@ -103,6 +103,7 @@ JOBS = {
     "bell-notices-to-control": ("cell_local", "none", "data Cell posts its agency_notifications rows to control's bell; reads only that table"),
     "s4s-sync": ("cell_local", "none", "data Cell sends its S4S profiles and slot outcomes to control and takes "
                                        "its Creators' S4S orders (ticket 137)"),
+    "control-grant-gen": ("cell_local", "none", "Control reads its own agency_copy_version.grant_gen into memory; writes nothing"),
     "grant-age-watch": ("cell_local", "none", "data Cell past its Grant age ends open streams; reads only memory"),
     "public-link-backfill": ("agency", "none", "Control asks every Cell for its tracking slugs and share keys and "
                                                "fills its public_keys index and records clashes in public_key_conflicts"),

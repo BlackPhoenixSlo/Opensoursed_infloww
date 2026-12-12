@@ -44,7 +44,9 @@ from fans import _pic_rating, _pic_rating_json  # noqa: E402
 
 KIND = "welcome_chatter_for_info"
 CLOSING = {"closing_ppv_text": "a little goodbye gift 😘", "closing_ppv_media_ids": [501, 502],
-           "closing_ppv_price_cents": 1500, "tuning": {"sell_on": False, "react_first_on": False, "emojis_on": True}}
+           "closing_ppv_price_cents": 1500,
+           "tuning": {"sell_on": False, "react_first_on": False, "emojis_on": True}}
+ASK_ONLY = {"second_discount_when": "ask"}
 READ_PIC = pic_rating.read_pic
 RATING = "omg ok wow 😳\nthat's honestly so nice\nlove how thick it looks\n9/10 easy"
 CHAT = "hehe what are you up to tonight"
@@ -285,7 +287,7 @@ async def case_chat_then_two_asks_then_no_pic_discount():
     assert st["done_reason"] == "rated_nopic" and st["discount_at"] and not st.get("rated_at"), st
     await _say(aid, fid, "ok")
     n = len(fake.sent)
-    await _tick(aid)
+    await _tick(aid, tuning=ASK_ONLY)
     assert len(fake.sent) == n and all(t != NOPIC for t in _texts(fake)[:-1]), fake.sent
     assert fakes.jev == []
 
@@ -454,7 +456,7 @@ async def case_pic_before_ask_rates_then_discount_ppv():
     assert got["bucket"] == "big" and got["score"] == 9 and got["fields"]["stands_out"] == ["veins"], got
     n = len(fake.sent)
     await _say(aid, fid, "thanks")
-    await _tick(aid)
+    await _tick(aid, tuning=ASK_ONLY)
     assert len(fake.sent) == n, fake.sent[n:]
 
 
@@ -1621,7 +1623,7 @@ async def case_a_new_pic_after_the_rating_and_discount_is_compared_with_no_new_o
     assert st["rating"]["fields"]["state"] == "soft" and st["history"][0]["fields"]["state"] == "hard", st
     assert st["done_reason"] == "rated" and st["discount_at"], st
     await _say(aid, fid, "thanks")
-    await _tick(aid)
+    await _tick(aid, tuning=ASK_ONLY)
     assert len(fake.sent) == n + 1, fake.sent
 
 

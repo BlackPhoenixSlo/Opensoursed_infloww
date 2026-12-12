@@ -317,11 +317,11 @@ describe("chat.send wiring", () => {
   it("useSendMessage stores the send's OF time and our DB time from its Server-Timing", async () => {
     const done = await sendWith(async (ctx) => {
       vi.stubGlobal("fetch", vi.fn(async () => new Response("{\"id\":1002}", { status: 200, headers: {
-        "content-type": "application/json", "x-request-id": RID, "server-timing": "up;dur=640, upn;dur=1, lane;dur=3, sign;dur=0, db;dur=12",
+        "content-type": "application/json", "x-request-id": RID, "server-timing": "up;dur=640, upn;dur=1, lane;dur=3, sign;dur=0, db;dur=12, total;dur=671",
       } })));
       return request("/api/of/v2/chats/9/messages", { method: "POST", body: "{}" }, ctx);
     });
-    expect(done).toMatchObject({ phase: "done", meta: { confirmed: true, upMs: 640, upCalls: 1, laneMs: 3, signMs: 0, dbMs: 12 } });
+    expect(done).toMatchObject({ phase: "done", meta: { confirmed: true, upMs: 640, upCalls: 1, laneMs: 3, signMs: 0, dbMs: 12, serverMs: 671 } });
     expect(done.meta).not.toHaveProperty("rid");
   });
 

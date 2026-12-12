@@ -29,7 +29,7 @@ CONTROL = frozenset({
     "leak_watch_tombstone", "leak_watch_opt_out", "leak_watch_auto_skip",
 })
 CONTROL_PREFIX = "bio_"
-CELL_MODE_ONLY_JOBS = frozenset({"agency-copy-poll", "bell-notices-to-control", "grant-age-watch", "public-link-backfill",
+CELL_MODE_ONLY_JOBS = frozenset({"agency-copy-poll", "bell-notices-to-control", "control-grant-gen", "grant-age-watch", "public-link-backfill",
                                  "reservation-activation-retry", "s4s-sync", "creator-leave-resend"})
 LOCAL_BUT_REQUIRED = frozenset({"actions", "agency_notifications"})
 MODES = ("block", "record")

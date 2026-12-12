@@ -159,9 +159,9 @@ async def case_ledger_send_reports_db_time() -> None:
 
 
 def case_db_part_only_when_timed() -> None:
-    assert b"db;" not in request_log._server_timing({"call_s": 0.5, "of_calls": 1})
-    assert request_log._server_timing({"call_s": 0.5, "of_calls": 1, "db_s": 0.012}) \
-        == b"up;dur=500, upn;dur=1, lane;dur=0, sign;dur=0, db;dur=12"
+    assert b"db;" not in request_log._server_timing({"call_s": 0.5, "of_calls": 1}, 510)
+    assert request_log._server_timing({"call_s": 0.5, "of_calls": 1, "db_s": 0.012}, 530) \
+        == b"up;dur=500, upn;dur=1, lane;dur=0, sign;dur=0, db;dur=12, total;dur=530"
 
 
 async def case_db_time_lands_in_the_request() -> None:

@@ -1,5 +1,7 @@
 # Vault picker: bought / sent badges (AE report 2026-11-23)
 
+> **Status (2026-12-12):** Shipped (`POST /admin/vault/fan-history/sync` and bought/sent badge labels live). Retained for Codex review decisions.
+
 Chatters can't tell in the picker which media a fan already bought/was sent.
 
 ## What exists (measured, code read)

@@ -1,5 +1,7 @@
 # Infloww parity: round 2 — match the Infloww bundle on eight pages, move auto mass messages to My Automations, demote the Drive import
 
+> **Completed (verified 2026-12-12):** All round-2 layout/automation phases shipped. Retained for binding owner decisions (2026-10-16, 2026-10-17).
+
 Goal plan for `/spec-auto docs/plans/infloww-parity-round-2.md --execute --tickets 999`. It follows `docs/plans/infloww-parity-next-steps.md` (run 20261015T230107Z; `.scratch/infloww-parity-next-steps/RUN.md`), whose sign-off graded 37 of 79 Parity matrix rows `unverified` and named eight pages whose layout does not match Infloww. The layout truth is now the real Infloww dashboard bundle, read with REA; the Clone is secondary. The owner's decisions of 2026-10-16 and 2026-10-17 (below) are binding and are not re-opened by any Phase.
 
 ## Owner decisions (binding, 2026-10-16, 2026-10-17)

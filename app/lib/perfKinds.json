@@ -42,6 +42,7 @@
       "upCalls": "int",
       "laneMs": "num",
       "signMs": "num",
+      "serverMs": "num",
       "rid": "rid"
     },
     "chat.messages": {
@@ -58,6 +59,7 @@
       "upCalls": "int",
       "laneMs": "num",
       "signMs": "num",
+      "serverMs": "num",
       "rid": "rid"
     },
     "chat.send": {
@@ -86,6 +88,7 @@
       "laneMs": "num",
       "signMs": "num",
       "dbMs": "num",
+      "serverMs": "num",
       "translateMs": "num",
       "checkMs": "num",
       "mediaWaitMs": "num",
@@ -140,6 +143,7 @@
       "upCalls": "int",
       "laneMs": "num",
       "signMs": "num",
+      "serverMs": "num",
       "rid": "rid"
     },
     "interaction.slow": {

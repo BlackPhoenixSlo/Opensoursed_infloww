@@ -1,7 +1,7 @@
 "use client";
 
 import { currentCellMap } from "@/lib/cellMap";
-import { EARLY_ADOPTED_KEY, EARLY_STASH_KEY, earlyStashVersion, type PerfEvent, type PerfTabContext } from "@/lib/perfLog";
+import { EARLY_ADOPTED_KEY, EARLY_STASH_KEY, type PerfEvent, type PerfTabContext } from "@/lib/perfLog";
 import { byteLen, eventId, packChunks } from "@/lib/perfPack";
 import {
   ADOPT_AFTER_MS, CHUNK_BYTES, CHUNK_EVENTS, type ChunkEnv, createPerfOutbox, eventBytes, idbStore, jitterMs,
@@ -95,7 +95,6 @@ interface StashedDoc {
 
 const EARLY_CHUNK_BASE = 1_000_000;
 let earlyStashMaybePresent = true;
-let seenEarlyStashVer = -1;
 let stashListenerBound = false;
 
 function watchEarlyStash(): void {
@@ -131,9 +130,7 @@ function adoptEarlyStash(
 ): Promise<boolean> {
   if (!store || typeof localStorage === "undefined") return Promise.resolve(false);
   watchEarlyStash();
-  const ver = earlyStashVersion();
-  if (!earlyStashMaybePresent && ver === seenEarlyStashVer) return Promise.resolve(false);
-  seenEarlyStashVer = ver;
+  if (!earlyStashMaybePresent) return Promise.resolve(false);
   let raw: string | null = null;
   try { raw = localStorage.getItem(EARLY_STASH_KEY); } catch { return Promise.resolve(false); }
   if (!raw) {

@@ -57,13 +57,26 @@ def case_round_trip_and_claims() -> None:
         now = time.time()
         tok = actor_token.mint("user", "u1", ggen=7, now=now)
         c, why = actor_token.verify(tok, now)
-        assert why == "" and c == actor_token.Claims("acme", "user", "u1", "u1", False, int(now), int(now) + 900, 7), c
+        assert why == "" and c == actor_token.Claims("acme", "user", "u1", "u1", False, int(now), int(now) + 86400, 7,
+                                                     iat_ms=int(now * 1000)), c
         imp, _ = actor_token.verify(actor_token.mint("user", "u1", ggen=7, eff_id="u2", now=now), now)
         assert imp.ro is True and imp.eff_id == "u2"
         capped, _ = actor_token.verify(actor_token.mint("user", "u1", ggen=7, eff_id="u2", now=now,
                                                         until=int(now) + 60), now)
         assert capped.exp == int(now) + 60, "impersonation TTL must cap the token"
-        assert actor_token.verify(tok, now + 900)[1] == "actor_expired"
+        assert imp.exp - imp.iat <= actor_token.LEGACY_TTL_S, "a stopped impersonation must not outlive 15 min"
+
+        def signed(**over) -> str:
+            body = {"v": actor_token.VERSION, "agency": "acme", "kind": "user", "id": "u1", "eff_id": "u1",
+                    "ro": False, "iat": int(now), "exp": int(now) + 86400, "ggen": 7, **over}
+            raw = json.dumps(body, separators=(",", ":"), sort_keys=True).encode()
+            return f"{actor_token._b64(raw)}.{actor_token._b64(actor_token._private.sign(raw))}"
+        assert actor_token.verify(signed(), now)[0] is not None
+        assert actor_token.verify(signed(accounts=["a1"]), now)[1] == "actor_invalid", "long pass with legacy accounts"
+        assert actor_token.verify(signed(eff_id="u2", ro=True), now)[1] == "actor_invalid", "long impersonation pass"
+        assert actor_token.verify(signed(accounts=["a1"], exp=int(now) + 900), now)[0] is not None
+        assert actor_token.verify(tok, int(now) + 86399)[0] is not None, "a chatter pass lasts a day"
+        assert actor_token.verify(tok, int(now) + 86400)[1] == "actor_expired"
         assert actor_token.verify(tok, now - 120)[1] == "actor_invalid", "issued in the future"
         p, s = tok.split(".")
         forged = actor_token._b64(json.dumps({**json.loads(actor_token._unb64(p)), "id": "root"}).encode())
@@ -107,7 +120,8 @@ def case_refusal_is_hard_only_on_data_cells() -> None:
         r = actor_token.refused("/admin/chats/recent", "actor_stale")
         assert r is not None and r.status_code == 401 and json.loads(r.body) == {"detail": {"error": "actor_stale"}}
         assert r.headers["cache-control"] == "no-store"
-        for p in ("/livez", "/health", "/fleet/agency-copy", "/share/x", "/t/x", "/auth/me", "/chatter/me"):
+        assert actor_token.refused("/health", "actor_stale") is not None, "a stale pass on /health must renew"
+        for p in ("/livez", "/fleet/agency-copy", "/share/x", "/t/x", "/auth/me", "/chatter/me"):
             assert actor_token.refused(p, "actor_stale") is None, p
     with _role("control", key=True):
         actor_token.configure("acme")
@@ -138,6 +152,78 @@ def case_only_control_signs_cell_calls() -> None:
             raise AssertionError("a data Cell signed a Cell call")
         except RuntimeError:
             pass
+
+
+def case_grant_change_ends_an_open_stream_without_its_frame() -> None:
+    import asyncio
+    import agency_copy
+    import events
+    with _role("control", key=True) as (pub, _d):
+        actor_token.configure("acme")
+        claims, _ = actor_token.verify(actor_token.mint("chatter", "c1", ggen=7))
+    old = agency_copy._held
+
+    class _Req:
+        headers: dict = {}
+
+        async def is_disconnected(self) -> bool:
+            return False
+
+    async def drive() -> float:
+        gen = events.sse_stream(_Req(), "all", accounts=frozenset(), agencies=frozenset({"o1"}), actor=claims)
+        await gen.__anext__()
+        await gen.__anext__()
+        agency_copy._held = (time.time(), 8)
+        t0 = time.monotonic()
+        with contextlib.suppress(StopAsyncIteration):
+            while time.monotonic() - t0 < 5:
+                await asyncio.wait_for(gen.__anext__(), 5)
+        return time.monotonic() - t0
+
+    with _role("data", key=False, pub=pub):
+        actor_token.configure("acme")
+        agency_copy._held = (time.time(), 7)
+        try:
+            took = asyncio.run(drive())
+        finally:
+            agency_copy._held = old
+    assert took < 2.5, f"stream outlived a grant_gen bump by {took:.1f} s (no frame sent)"
+
+
+def case_pass_revocation_splits_the_same_second_by_ms() -> None:
+    from datetime import datetime, timezone
+    import session_stamps
+    with _role("control", key=True):
+        actor_token.configure("acme")
+        stamp = datetime(2026, 12, 12, 10, 0, 0, 500000)
+        t = stamp.replace(tzinfo=timezone.utc).timestamp()
+        before, _ = actor_token.verify(actor_token.mint("user", "u1", ggen=1, now=t - 0.2), t)
+        after, _ = actor_token.verify(actor_token.mint("user", "u1", ggen=1, now=t + 0.2), t)
+        assert before.iat == after.iat, (before, after)
+        assert session_stamps.session_revoked(before.iat_ms, stamp), "pass minted before the revoke in its second lived"
+        assert not session_stamps.session_revoked(after.iat_ms, stamp), "pass minted after the revoke in its second refused"
+
+
+def case_pass_revocation_ignores_the_host_timezone() -> None:
+    from datetime import datetime, timezone
+    import session_stamps
+    old = os.environ.get("TZ")
+    os.environ["TZ"] = "Europe/Ljubljana"
+    time.tzset()
+    try:
+        revoked_at = datetime.utcnow()
+        iat = int(time.time()) - 1800
+        assert session_stamps.session_revoked(iat * 1000, revoked_at), "a pass minted before revocation outlived it (UTC+1 host)"
+        assert not session_stamps.session_revoked((iat + 3600) * 1000, revoked_at)
+        spring = datetime(2026, 3, 29, 3, 10)
+        before = int(datetime(2026, 3, 29, 2, 30, tzinfo=timezone.utc).timestamp())
+        assert session_stamps.session_revoked(before * 1000, spring), "DST spring-forward hour: a pass from before the revoke lived"
+        assert not session_stamps.session_revoked((before + 3600) * 1000, spring)
+    finally:
+        os.environ.pop("TZ", None)
+        if old is not None:
+            os.environ["TZ"] = old
+        time.tzset()
 
 
 _harness.run()

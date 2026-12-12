@@ -1,5 +1,7 @@
 import { type PicFields, type PicRatingView, probsLine } from "@/lib/picRating";
 
+import { type SecondDiscountWhen } from "./welcomeTuning";
+
 export type Dir = "in" | "out";
 export interface Bubble { dir: Dir; text: string; gif?: string; tag?: string; photo?: string; ppv?: ClosingPpv; sell?: true; unsent?: true }
 export type Part = string | { gif: string; tag: string };
@@ -61,6 +63,7 @@ interface TurnCommon {
   early?: EarlyView | null;
   sell?: SellView | null;
   signal?: SignalView | null;
+  reopen?: SecondDiscountWhen;
 }
 export type TurnResponse =
   | (TurnCommon & { done: false; parts: Part[]; turn?: TurnMeta; closing_ppv?: ClosingPpv | null; graduated?: true })
@@ -89,6 +92,7 @@ export interface WelcomeTestState {
   turns: Record<number, TurnMeta>;
   signals: Record<number, SignalView>;
   marks: number[];
+  reopen: SecondDiscountWhen;
   fanMsgN: number;
   cutoff: number | null;
   text: string;
@@ -128,7 +132,7 @@ export const FAN_TEXT_MAX = 2000;
 export const FAN_NAME_MAX = 60;
 
 export const initWelcomeTest = (): WelcomeTestState => ({
-  chatId: null, seq: 0, messages: [], fanState: {}, facts: {}, fanName: "JerkKing6767", nickname: "", turns: {}, signals: {}, marks: [], fanMsgN: 0, cutoff: null, text: "",
+  chatId: null, seq: 0, messages: [], fanState: {}, facts: {}, fanName: "JerkKing6767", nickname: "", turns: {}, signals: {}, marks: [], reopen: "any", fanMsgN: 0, cutoff: null, text: "",
   inFlight: false, dropped: 0, rejoined: 0, error: null, ended: null, sell: null, rate: null, photo: null, turnPhoto: null, buying: false,
   bot: null, early: null, ratingJson: null, welcome: null, picking: 0,
 });
@@ -207,6 +211,7 @@ export function welcomeTestReducer(s: WelcomeTestState, a: WelcomeTestAction): W
         ...s, inFlight: false, turnPhoto: null, buying: false, fanState: r.fan_state, facts: r.facts, nickname: r.nickname ?? s.nickname, fanMsgN: r.fan_msg_n,
         cutoff: r.cutoff, rate: r.rate ?? s.rate, bot: r.bot ?? null, early: r.early ?? s.early,
         sell: r.sell === undefined ? s.sell : r.sell, ratingJson: r.rate?.json ?? r.bot?.json ?? s.ratingJson,
+        reopen: r.reopen ?? s.reopen,
       };
       const out = (r.parts ?? []).map(bubbleOf);
       const disc = r.rate?.discount_ppv ?? r.bot?.discount_ppv;
@@ -272,8 +277,13 @@ const RATE_ENDS: Partial<Record<EndReason, string>> = {
   graduated: "Rate his pic is off — graduated, your team takes over",
 };
 
-export const GRADUATED_MARK =
-  "Welcome chat ends here — the fan moves to the normal chat automations; only a bot question or a cheaper-price ask re-opens it";
+const GRADUATED_MARKS: Record<SecondDiscountWhen, string> = {
+  any: "Welcome chat ends here — the fan moves to the normal chat automations; a bot question or any message while one discount is unbought re-opens it",
+  ask: "Welcome chat ends here — the fan moves to the normal chat automations; only a bot question or a cheaper-price ask re-opens it",
+  never: "Welcome chat ends here — the fan moves to the normal chat automations; 2nd discount is off, only a bot question re-opens it",
+};
+
+export const graduatedMark = (s: WelcomeTestState): string => GRADUATED_MARKS[s.reopen];
 
 export function endLine(s: WelcomeTestState): string | null {
   if (!s.ended || endError(s)) return null;
@@ -287,19 +297,19 @@ export function endError(s: WelcomeTestState): { text: string; describe: boolean
   if (!m || m.why === "not_set") return null;
   const items = m.items ?? 0, described = m.described ?? 0;
   if (m.why === "nothing_left") {
-    return { text: "No closing PPV: everything in the folders she sells from was already sent to him or he owns it.", describe: false };
+    return { text: "No closing PPV: everything in the folders this rule sells from was already sent to him or he owns it.", describe: false };
   }
   if (items === 0) {
-    return { text: "No closing PPV: her vault has no pics or vids yet, so there is nothing to sell.", describe: false };
+    return { text: "No closing PPV: the vault has no pics or vids yet, so there is nothing to sell.", describe: false };
   }
   if (m.why === "not_described") {
     return {
-      text: `No closing PPV: none of her ${count(items)} vault items are described yet, so there is nothing to sell. Describe the vault first.`,
+      text: `No closing PPV: none of the ${count(items)} vault items are described yet, so there is nothing to sell. Describe the vault first.`,
       describe: true,
     };
   }
   return {
-    text: `No closing PPV: only ${count(described)} of her ${count(items)} vault items are described and none fits a tease PPV. Describe more of the vault.`,
+    text: `No closing PPV: only ${count(described)} of the ${count(items)} vault items are described and none fits a tease PPV. Describe more of the vault.`,
     describe: described < items,
   };
 }
@@ -339,12 +349,17 @@ export function earlyLine(s: WelcomeTestState): string | null {
   return e.step === "tease" ? `${line} · teasing, closing PPV next` : line;
 }
 
-const STEP_LABEL: Record<RateStep, string> = {
+const STEP_LABEL: Record<Exclude<RateStep, "rated">, string> = {
   chat: "chatting", ask: "asked for a pic", offer: "offered a discount for his pic",
   tease: "teased, discount offer next", nudge: "nudged him for his pic", rate: "rating his pic", reask: "asked for a clearer pic",
-  rated: "rated, discount PPV sent — graduated, only a bot or cheaper-price ask gets a reply",
   graduate: "graduating", finish: "finishing", nopic: "no pic yet, discount anyway",
   rated_nopic: "no pic after the asks, discount PPV sent anyway — graduated",
+};
+
+const RATED_STEP: Record<SecondDiscountWhen, string> = {
+  any: "rated, discount PPV sent — his next message gets a reply + the 2nd discount ask",
+  ask: "rated, discount PPV sent — graduated, only a bot or cheaper-price ask gets a reply",
+  never: "rated, discount PPV sent — graduated, only a bot question gets a reply",
 };
 
 const TRIGGER_LABEL: Record<NonNullable<RateView["trigger"]>, string> = { haggle: "discount ask", content: "content ask" };
@@ -352,7 +367,7 @@ const TRIGGER_LABEL: Record<NonNullable<RateView["trigger"]>, string> = { haggle
 export function rateLine(s: WelcomeTestState): string | null {
   const r = s.rate;
   if (!r) return null;
-  const step = r.asked && r.step === "chat" ? "asked, waiting for a pic" : STEP_LABEL[r.step];
+  const step = r.asked && r.step === "chat" ? "asked, waiting for a pic" : r.step === "rated" ? RATED_STEP[s.reopen] : STEP_LABEL[r.step];
   const parts = [`Rate step: ${step}`];
   if (r.trigger) parts.push(`${TRIGGER_LABEL[r.trigger]} → rate offer`);
   if (r.arm) parts.push(`arm ${r.arm}`);

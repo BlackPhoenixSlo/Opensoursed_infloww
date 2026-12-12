@@ -20,10 +20,12 @@ log = logging.getLogger("of-relay.actor-token")
 
 COOKIE = "oi_actor"
 VERSION = 1
-TTL_S = 900
+TTL_S = 86400
+# A legacy Cell never sees Control's grant_gen and a stopped impersonation only drops its cookie, so expiry is their only revocation.
+LEGACY_TTL_S = 900
 SKEW_S = 60
 # Only data cells hard-refuse a bad token; these stay as without a cookie so probes, share links and the Agency copy work.
-_AGED_OPEN = ("/health", "/livez", "/fleet/", "/t/", "/share/", "/api/cell/hold", "/.well-known/")
+_AGED_OPEN = ("/livez", "/fleet/", "/t/", "/share/", "/api/cell/hold", "/.well-known/")
 _OPEN = (*_AGED_OPEN, "/auth/", "/chatter/")
 
 ROLE = os.environ.get("OI_CELL_ROLE", "")
@@ -87,16 +89,19 @@ class Claims:
     exp: int
     ggen: int
     accounts: frozenset[str] = frozenset()
+    iat_ms: int = 0
 
 
 def mint(kind: str, pid: str, *, ggen: int, eff_id: str | None = None, now: float | None = None,
          until: int | None = None, accounts: frozenset[str] = frozenset()) -> str:
     if _private is None:
         raise RuntimeError("only the Control cell mints Actor tokens")
-    iat = int(now if now is not None else time.time())
+    iat_ms = int((now if now is not None else time.time()) * 1000)
+    iat = iat_ms // 1000
     eff = eff_id or pid
+    exp = iat + (LEGACY_TTL_S if accounts or eff != pid else TTL_S)
     body = {"v": VERSION, "agency": _agency, "kind": kind, "id": pid, "eff_id": eff, "ro": eff != pid,
-            "iat": iat, "exp": min(iat + TTL_S, until if until is not None else iat + TTL_S), "ggen": int(ggen)}
+            "iat": iat, "iat_ms": iat_ms, "exp": min(exp, until if until is not None else exp), "ggen": int(ggen)}
     if accounts:
         body["accounts"] = sorted(accounts)
     payload = json.dumps(body, separators=(",", ":"), sort_keys=True).encode()
@@ -123,7 +128,9 @@ def verify(raw: str, now: float | None = None) -> tuple[Claims | None, str]:
           and (d["kind"] == "user" or not d["ro"])
           and isinstance(d.get("accounts", []), list)
           and all(isinstance(a, str) for a in d.get("accounts", []))
-          and all(_int(d.get(k)) for k in ("iat", "exp", "ggen")) and 0 < d["exp"] - d["iat"] <= TTL_S)
+          and all(_int(d.get(k)) for k in ("iat", "exp", "ggen"))
+          and ("iat_ms" not in d or (_int(d["iat_ms"]) and d["iat_ms"] // 1000 == d["iat"]))
+          and 0 < d["exp"] - d["iat"] <= (LEGACY_TTL_S if d.get("accounts") or d["ro"] else TTL_S))
     if not ok:
         return None, "actor_invalid"
     t = now if now is not None else time.time()
@@ -132,7 +139,7 @@ def verify(raw: str, now: float | None = None) -> tuple[Claims | None, str]:
     if t >= d["exp"]:
         return None, "actor_expired"
     return Claims(d["agency"], d["kind"], d["id"], d["eff_id"], d["ro"], d["iat"], d["exp"], d["ggen"],
-                  frozenset(d.get("accounts", []))), ""
+                  frozenset(d.get("accounts", [])), d.get("iat_ms", d["iat"] * 1000)), ""
 
 
 _CALL_DOMAIN = b"oi-control-call\n"
@@ -148,20 +155,26 @@ def mint_call(aud: str, now: float | None = None) -> str:
     return f"{_b64(payload)}.{_b64(_private.sign(_CALL_DOMAIN + payload))}"
 
 
-def call_ok(authorization: str | None, aud: str, now: float | None = None) -> bool:
+def _call(authorization: str | None, now: float | None = None) -> dict | None:
     if _public is None:
-        return False
+        return None
     try:
         p64, s64 = (authorization or "").removeprefix("Bearer ").strip().split(".")
         payload = _unb64(p64)
         _public.verify(_unb64(s64), _CALL_DOMAIN + payload)
         d = json.loads(payload)
     except (ValueError, InvalidSignature):
-        return False
+        return None
     t = now if now is not None else time.time()
-    return (isinstance(d, dict) and d.get("v") == VERSION and d.get("agency") == _agency and d.get("aud") == aud
-            and _int(d.get("iat")) and _int(d.get("exp")) and 0 < d["exp"] - d["iat"] <= CALL_TTL_S
-            and d["iat"] <= t + SKEW_S and t < d["exp"])
+    ok = (isinstance(d, dict) and d.get("v") == VERSION and d.get("agency") == _agency
+          and _int(d.get("iat")) and _int(d.get("exp")) and 0 < d["exp"] - d["iat"] <= CALL_TTL_S
+          and d["iat"] <= t + SKEW_S and t < d["exp"])
+    return d if ok else None
+
+
+def call_ok(authorization: str | None, aud: str, now: float | None = None) -> bool:
+    d = _call(authorization, now)
+    return d is not None and d.get("aud") == aud
 
 
 async def grant_gen(s) -> int | None:
@@ -172,7 +185,8 @@ async def grant_gen(s) -> int | None:
 def aged_refusal(request):
     if not DATA or request.url.path.startswith(_AGED_OPEN):
         return None
-    if COOKIE not in request.cookies and not request.headers.get("authorization"):
+    auth = request.headers.get("authorization")
+    if COOKIE not in request.cookies and (not auth or _call(auth) is not None):
         return None
     import agency_copy
     if not agency_copy.aged():
@@ -181,12 +195,24 @@ def aged_refusal(request):
                         headers={"Cache-Control": "no-store"})
 
 
-def stream_refusal(claims: Claims | None):
-    if not DATA or claims is None:
-        return None
+def held_gen() -> int | None:
     import agency_copy
-    gen = agency_copy.held_grant_gen()
-    return None if gen is None or gen <= claims.ggen else refused("/events", "actor_stale")
+    if DATA:
+        return agency_copy.held_grant_gen()
+    return agency_copy.control_grant_gen() if ROLE == "control" else None
+
+
+def moved(ggen: int | None) -> bool:
+    if ggen is None or not (DATA or ROLE == "control"):
+        return False
+    gen = held_gen()
+    if gen is None:
+        return not DATA
+    return gen > ggen
+
+
+def stream_refusal(claims: Claims | None):
+    return refused("/events", "actor_stale") if claims is not None and moved(claims.ggen) else None
 
 
 def is_open(path: str) -> bool:
@@ -225,6 +251,8 @@ async def resolve(request):
     if not is_data and (claims.kind == "user" or request.method not in ("GET", "HEAD", "OPTIONS")):
         return None
     from db.engine import get_session
+    if legacy and not claims.accounts:
+        return refused(request.url.path, "actor_stale")
     if not legacy:
         if DATA:
             import agency_copy
@@ -255,13 +283,14 @@ async def chatter_identity(claims: Claims):
         if entry is None:
             return None
         identity_cache.store(claims.id, entry, gen)
-    if session_revoked(claims.iat * 1000, entry.sessions_valid_after):
+    if session_revoked(claims.iat_ms, entry.sessions_valid_after):
         return None
     return entry.identity.scoped(claims.accounts) if cell_mode.front() else entry.identity
 
 
 def clear(response) -> None:
-    response.delete_cookie(COOKIE, samesite="lax")
+    import auth
+    response.delete_cookie(COOKIE, samesite="lax", httponly=True, secure=auth.cookie_secure(), path="/")
 
 
 def set_cookie(response, token: str, exp: int) -> None:
@@ -293,6 +322,9 @@ def router() -> APIRouter:
         import auth
         import chatters
         from db.engine import get_session
+        # Absent on old browsers and non-browser clients, which hold no victim cookie to clear.
+        if request.headers.get("sec-fetch-site", "same-origin") != "same-origin":
+            raise HTTPException(status_code=403, detail={"error": "cross_site"})
         if _private is None:
             raise HTTPException(status_code=503, detail={"error": "actor_key_missing"})
         user, chatter = auth.get_request_user(), chatters.get_request_chatter()

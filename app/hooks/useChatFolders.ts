@@ -24,7 +24,6 @@ interface FoldersResp {
   hasMore?: boolean;
 }
 
-// trailing "all" is vestigial but kept so existing browsers re-hydrate their persisted folder list; invalidators match the prefix
 const FOLDERS_KEY = (accountId: string | null) =>
   ["chat-folders", accountId ?? "", "all"] as const;
 

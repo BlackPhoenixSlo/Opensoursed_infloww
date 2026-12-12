@@ -120,6 +120,8 @@ def _flags(cfg) -> dict[str, dict[str, Any]]:
             f"Discount anyway after {s.rate_nopic_asks} asks or {s.rate_nopic_wait_min} min quiet"
             if s.rate_nopic_asks else "No pic, no discount"),
             "default": f"{d.rate_nopic_asks} asks, {d.rate_nopic_wait_min} min"},
+        "second_discount_when": {"key": "second_discount_when", "label": "2nd discount opens on " + _WHEN[
+            s.second_discount_when], "default": _WHEN[d.second_discount_when]},
         "bot_opener_pct": {"key": "bot_opener_pct", "label": "Bot opener " + (
             f"{s.bot_opener_pct}% of new fans + fans who ask if they're talking to a bot"
             if wcfi_bot.bot_allowed(cfg)
@@ -131,6 +133,9 @@ def _flags(cfg) -> dict[str, dict[str, Any]]:
                             if s.bot_rated_lines else "Rated-fan bot lines off",
                             "default": f"{len(d.bot_rated_lines)} lines"},
     }
+
+
+_WHEN = {"any": "any message", "ask": "a price ask or bot question", "never": "nothing (off)"}
 
 
 def _pct_label(on: bool, pct: int | None) -> str:
@@ -446,10 +451,17 @@ def nodes(cfg) -> list[dict[str, Any]]:
                               ["he has a rating already and asks if he's talking to a bot", "the rated-fan lines "
                                "below once (none set: normal reply); saved with trigger \"asked_rated\", lane open "
                                f"{int(wr.TTL.total_seconds() // 3600)} h from his ask"],
-                              ["he has a rating and exactly 1 discount PPV, the 2nd one still open, and asks for "
-                               "another discount / a cheaper price (the Price objection Jev call in Rate his pic; no TypeSafe key, "
-                               "error or WCFI_JEV_SIGNALS=0: off; a bot question that "
-                               "turn takes the rated-fan lines), Qwen/Jev keys set, even if the persona forbids AI",
+                              ["2nd discount opens on nothing (off)", "no package ask and no 2nd discount PPV; a "
+                               "bot question still gets the rated-fan lines"]
+                              if s.second_discount_when == "never" else
+                              ["he has a rating and exactly 1 discount PPV, the 2nd one still open, and "
+                               + {"any": "sends any text, no human reply since the close (no TypeSafe key, Jev error or "
+                                         "WCFI_JEV_SIGNALS=0: off; a bot question that turn takes the rated-fan lines "
+                                         "when set)",
+                                  "ask": "asks for another discount / a cheaper price (the Price objection Jev call in "
+                                         "Rate his pic; no TypeSafe key, error or WCFI_JEV_SIGNALS=0: off; a bot "
+                                         "question that turn takes the rated-fan lines)"}[s.second_discount_when]
+                               + ", Qwen/Jev keys set, even if the persona forbids AI",
                                "the package ask lines below once ({pct} = the 2nd discount PPV's real %), same lane "
                                "as the rated-fan lines; its package rating sends that PPV (max 2 ever); a photo "
                                "that turn is screened and re-rated first, no ask"],
@@ -489,7 +501,7 @@ def nodes(cfg) -> list[dict[str, Any]]:
                _list("Saved", ["arm + time in fan_state `_welcome_opener` before the send, delivery time + message "
                                "ids once it lands (both arms), the rating there too; results card compares delivered "
                                "arms (fans who asked counted apart), pics = a photo from him after the opener landed"], f"{_WT}:assign")],
-              [fl["bot_opener_pct"], fl["bot_opener_lines"], fl["bot_rated_lines"]]),
+              [fl["bot_opener_pct"], fl["bot_opener_lines"], fl["bot_rated_lines"], fl["second_discount_when"]]),
         _node("goal", "Goal slot", "decide",
               "Picks this message's goal: ask one question, take a breather, answer him, or just chat.",
               [_table("Pick", [["when", "goal"],

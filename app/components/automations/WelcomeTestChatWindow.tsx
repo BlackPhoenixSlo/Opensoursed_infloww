@@ -5,7 +5,7 @@ import { useEffect, useReducer, useRef, useState, type ChangeEvent, type Keyboar
 
 import { PHOTO_TYPES, readPhoto } from "@/components/automations/FullAiTestChatWindows";
 import {
-  botLine, buildTurnPayload, canAttach, canBuy, chatTitle, droppedRequest, earlyLine, endError, endLine, fanCardRows, FAN_NAME_MAX, GRADUATED_MARK, FAN_TEXT_MAX, gifLine, latestRating, nextPick, paceLine, photoStep as isPhotoStep,
+  botLine, buildTurnPayload, canAttach, canBuy, chatTitle, droppedRequest, earlyLine, endError, endLine, fanCardRows, FAN_NAME_MAX, graduatedMark, FAN_TEXT_MAX, gifLine, latestRating, nextPick, paceLine, photoStep as isPhotoStep,
   pickLine, progressLine, rateLine, rejoining, sellLine, settingsLine, signalLine,
   type Bubble, type ClosingPpv, type TurnPayload, type TurnResponse, type WelcomeTestState,
 } from "@/components/automations/welcomeTestChat";
@@ -164,7 +164,7 @@ export function WelcomeTestChat({ accountId, media, tuning = null, unsaved = fal
                 <p data-testid="signal" className={cn(G.meta, "text-right text-muted")}>{signalLine(state.signals[i])}</p>
               )}
               {state.marks.includes(i) && (
-                <p data-testid="graduated-mark" className={cn(G.endLine, "text-muted")}>{GRADUATED_MARK}</p>
+                <p data-testid="graduated-mark" className={cn(G.endLine, "text-muted")}>{graduatedMark(state)}</p>
               )}
             </div>
           ))}

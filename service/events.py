@@ -8,7 +8,7 @@ import os
 import sys
 import time
 from datetime import datetime, timedelta
-from typing import Any, AsyncIterator, Awaitable, Callable
+from typing import TYPE_CHECKING, Any, AsyncIterator, Awaitable, Callable
 
 from fastapi import Request
 
@@ -22,6 +22,9 @@ import relay_hooks
 import push_send
 import split_inbox
 from db import write_telemetry
+
+if TYPE_CHECKING:
+    from actor_token import Claims
 
 log = logging.getLogger("of-relay.events")
 
@@ -276,11 +279,18 @@ async def handle_event(event: dict) -> None:
         await _forward_typing(account_id, event.get("typing"))
 
     persistable = {k: v for k, v in event.items() if not k.startswith("__")} if isinstance(event, dict) else {}
+    if event_type == "toasts" and isinstance(event, dict) and not event.get(td.REPLAY):
+        await _detached(_deliver_toasts(account_id, event, persistable), "toast delivery")
+        return
 
     if isinstance(event, dict) and event.get(td.REPLAY):
         events_persist.enqueue(account_id, event_type, persistable, event)
         return
 
+    await _go_live(account_id, event_type, event, persistable)
+
+
+async def _go_live(account_id: str | None, event_type: str | None, event: dict, persistable: dict | None) -> None:
     await event_transcoder.announce_live(event)
     # Update message readers before fan-out so a refetch sees the event
     relay_hooks.fire_inbound_message(account_id, event_type, event)
@@ -291,6 +301,56 @@ async def handle_event(event: dict) -> None:
     events_persist.enqueue(account_id, event_type, persistable, event, prior)
 
     await broadcast(event)
+
+
+CLAIM_TIMEOUT_S = 1.0
+_TOAST_KEYS_MAX = 4096
+_toast_keys: dict[str, None] = {}
+
+
+async def _deliver_toasts(account_id: str | None, event: dict, persistable: dict) -> None:
+    event, persistable = await _claim_toasts(account_id, event, persistable)
+    if event is None:
+        return
+    try:
+        await _go_live(account_id, "toasts", event, persistable)
+    except Exception:
+        log.error("toast live path failed account=%s, broadcasting anyway", account_id, exc_info=True)
+        await broadcast(event)
+
+
+# OF re-sends toasts on connect, re-batched and on each socket; the first insert of an item's key claims its alert.
+async def _claim_toasts(account_id: str | None, event: dict, persistable: dict) -> tuple[dict | None, dict | None]:
+    items = event.get("toasts")
+    keys = [ed.toast_key(account_id, t) for t in items] if isinstance(items, list) else []
+    if not any(keys):
+        return event, persistable
+    if _closing:
+        return event, None
+    first = {k: t for t, k in reversed(list(zip(items, keys))) if k}
+    new = [k for k in dict.fromkeys(keys) if k and k not in _toast_keys]
+    _toast_keys.update(dict.fromkeys(new))
+    while len(_toast_keys) > _TOAST_KEYS_MAX:
+        del _toast_keys[next(iter(_toast_keys))]
+    claimed, failed = set(), False
+    if new:
+        from db.repo import claim_events
+        rows = [ed.inbox_row(account_id, "toasts", {**persistable, "toasts": [first[k]]}, k) for k in new]
+        try:
+            claimed = await asyncio.wait_for(claim_events(rows), CLAIM_TIMEOUT_S)
+        except Exception:
+            log.warning("toast claim failed, delivering unclaimed", exc_info=True)
+            claimed, failed = set(new), True
+    fresh, store, taken = [], [], set()
+    for t, k in zip(items, keys):
+        if k is None or (k in claimed and k not in taken):
+            taken.add(k)
+            fresh.append(t)
+            if k is None or failed:
+                store.append(t)
+    if not fresh:
+        return None, None
+    return ({**event, "toasts": fresh} if len(fresh) < len(items) else event), ({**persistable, "toasts": store} if store else None)
 
 
 _BUMPED_MAX = 4096
@@ -329,19 +389,24 @@ def bump_head(account_id: str, lm: dict) -> None:
 
 
 async def handle_strict(event: dict, claim: Callable[[], bool], *, retry: bool = False) -> bool:
-    task = asyncio.create_task(_strict(event, claim, retry=retry))
-    _publishing.add(task)
-    task.add_done_callback(_strict_done)
-    return await asyncio.shield(task)
+    return await _detached(_strict(event, claim, retry=retry), "strict publish")
 
 
 _publishing: set[asyncio.Task] = set()
 
 
-def _strict_done(task: asyncio.Task) -> None:
+# Shielded: the caller's cancel (pump restart, shutdown) must not cut a publish that already claimed its event.
+async def _detached(coro: Awaitable[Any], what: str) -> Any:
+    task = asyncio.ensure_future(coro)
+    _publishing.add(task)
+    task.add_done_callback(lambda t: _detached_done(t, what))
+    return await asyncio.shield(task)
+
+
+def _detached_done(task: asyncio.Task, what: str) -> None:
     _publishing.discard(task)
     if not task.cancelled() and (e := task.exception()) is not None:
-        log.error("strict publish failed", exc_info=e)
+        log.error("%s failed", what, exc_info=e)
 
 
 async def _strict(event: dict, claim: Callable[[], bool], *, retry: bool) -> bool:
@@ -637,8 +702,9 @@ async def sse_stream(
     request: Request, scope: str, *, accounts: frozenset[str] | None = None,
     agencies: frozenset[str] = frozenset(), last_event_id: str | None = None, tab: bool = False,
     readable: frozenset[str] | None = None, granted_at: int | None = None, chatter: str | None = None,
-    expires_at: int | None = None,
+    actor: Claims | None = None, since_gen: int | None = None,
 ) -> AsyncIterator[bytes]:
+    import actor_token
     import deploy_notice
     import shared_refresher
     fresh_on = shared_refresher.ENABLED
@@ -651,8 +717,10 @@ async def sse_stream(
                        project=lambda frame: _for(sub, frame))
     q = sub.q
 
+    since = actor.ggen if actor is not None else since_gen
+
     def expired() -> bool:
-        return expires_at is not None and time.time() >= expires_at
+        return (actor is not None and time.time() >= actor.exp) or actor_token.moved(since)
 
     last_ping_maps: tuple[dict[str, int], dict[str, int]] | None = None
     beat_num = 0

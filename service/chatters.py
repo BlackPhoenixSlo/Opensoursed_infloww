@@ -237,13 +237,17 @@ async def load_identity(chatter_id: str) -> "identity_cache.CachedIdentity | Non
 LAST_SEEN_TOUCH_S = 300
 
 
-async def _session_identity(chatter_id: str, issued: int) -> tuple[ChatterIdentity | None, bool]:
+async def _session_identity(chatter_id: str, issued: int,
+                            grant_gen: int | None = None) -> tuple[ChatterIdentity | None, bool]:
     entry = identity_cache.get(chatter_id)
+    if entry is not None and grant_gen is not None and entry.grant_gen != grant_gen:
+        entry = None
     if entry is None:
         gen = identity_cache.generation()
         entry = await load_identity(chatter_id)
         if entry is None:
             return None, False
+        entry.grant_gen = grant_gen
         identity_cache.store(chatter_id, entry, gen)
     now = datetime.utcnow()
     verdict = session_verdict(issued, entry.sessions_valid_after, entry.last_seen_at, now,
@@ -711,7 +715,8 @@ async def chatter_session_middleware(request: Request, call_next):
     if cookie:
         parsed = parse_cookie_issued(cookie)
         if parsed:
-            identity, expired = await _session_identity(*parsed)
+            gen = request.state.chatter_gen = _ACTOR.held_gen() if _ACTOR is not None else None
+            identity, expired = await _session_identity(*parsed, gen)
             if identity is not None:
                 _request_chatter.set(identity)
     claims = getattr(request.state, "oi_actor", None) if _ACTOR is not None else None

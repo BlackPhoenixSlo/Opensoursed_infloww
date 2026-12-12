@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from datetime import datetime
+import time
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
 
@@ -19,11 +20,12 @@ def sign(payload: str, scope: str = "") -> str:
 
 
 def now_ms() -> int:
-    return int(datetime.utcnow().timestamp() * 1000)
+    return int(time.time() * 1000)
 
 
+# Stored stamps are naive UTC; reading them as host-local breaks on non-UTC hosts (and in the DST gap).
 def session_revoked(issued: int, valid_after: datetime | None) -> bool:
-    return valid_after is not None and issued < int(valid_after.timestamp() * 1000)
+    return valid_after is not None and issued < int(valid_after.replace(tzinfo=timezone.utc).timestamp() * 1000)
 
 
 def session_verdict(

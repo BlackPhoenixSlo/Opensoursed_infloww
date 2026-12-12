@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  automationWelcome, botLine, buildTurnPayload, canAttach, canBuy, canSend, chatTitle, droppedRequest, earlyLine, endError, endLine, fanCardRows, FAN_NAME_MAX, FAN_TEXT_MAX, gifLine, GRADUATED_MARK, initWelcomeTest, latestRating, nextPick, paceLine, pickLine,
+  automationWelcome, botLine, buildTurnPayload, canAttach, canBuy, canSend, chatTitle, droppedRequest, earlyLine, endError, endLine, fanCardRows, FAN_NAME_MAX, FAN_TEXT_MAX, gifLine, graduatedMark, initWelcomeTest, latestRating, nextPick, paceLine, pickLine,
   progressLine, rateLine, rejoining, sellLine, settingsLine, signalLine, welcomeTestReducer,
   type Part, type RateView, type SellView, type SignalView, type TurnMeta, type TurnResponse, type WelcomeTestAction, type WelcomeTestState,
 } from "./welcomeTestChat";
@@ -78,15 +78,15 @@ describe("welcomeTestReducer", () => {
   it.each([
     ["not_set", { why: "not_set" }, "Chat ended (no closing PPV set)", null],
     ["not_described", { why: "not_described", items: 3099, described: 0 }, null,
-      { text: "No closing PPV: none of her 3,099 vault items are described yet, so there is nothing to sell. Describe the vault first.", describe: true }],
+      { text: "No closing PPV: none of the 3,099 vault items are described yet, so there is nothing to sell. Describe the vault first.", describe: true }],
     ["empty vault", { why: "not_described", items: 0, described: 0 }, null,
-      { text: "No closing PPV: her vault has no pics or vids yet, so there is nothing to sell.", describe: false }],
+      { text: "No closing PPV: the vault has no pics or vids yet, so there is nothing to sell.", describe: false }],
     ["no_tease", { why: "no_tease", items: 3099, described: 40 }, null,
-      { text: "No closing PPV: only 40 of her 3,099 vault items are described and none fits a tease PPV. Describe more of the vault.", describe: true }],
+      { text: "No closing PPV: only 40 of the 3,099 vault items are described and none fits a tease PPV. Describe more of the vault.", describe: true }],
     ["no_tease all described", { why: "no_tease", items: 5, described: 5 }, null,
-      { text: "No closing PPV: only 5 of her 5 vault items are described and none fits a tease PPV. Describe more of the vault.", describe: false }],
+      { text: "No closing PPV: only 5 of the 5 vault items are described and none fits a tease PPV. Describe more of the vault.", describe: false }],
     ["nothing_left", { why: "nothing_left", items: 30, described: 30 }, null,
-      { text: "No closing PPV: everything in the folders she sells from was already sent to him or he owns it.", describe: false }],
+      { text: "No closing PPV: everything in the folders this rule sells from was already sent to him or he owns it.", describe: false }],
   ] as const)("no closing PPV, %s", (_name, missing, line, err) => {
     const s0 = run(opened(), typed("hey"), { type: "send" });
     const s = run(s0, result(s0, { ...closed(null), closing_missing: missing } as TurnResponse));
@@ -183,7 +183,20 @@ describe("graduated marker", () => {
     const s7 = run(s6, typed("nah"), { type: "send" });
     expect(run(s7, result(s7, reply([], { graduated: true }))).marks).toEqual([2, 6]);
     expect(run(s4, start).marks).toEqual([]);
-    expect(GRADUATED_MARK).toContain("normal chat automations");
+    expect(graduatedMark(s2)).toContain("any message while one discount is unbought");
+  });
+
+  it.each<["any" | "ask" | "never", string]>([
+    ["any", "Welcome chat ends here — the fan moves to the normal chat automations; a bot question or any message while one discount is unbought re-opens it"],
+    ["ask", "Welcome chat ends here — the fan moves to the normal chat automations; only a bot question or a cheaper-price ask re-opens it"],
+    ["never", "Welcome chat ends here — the fan moves to the normal chat automations; 2nd discount is off, only a bot question re-opens it"],
+  ])("the mark follows the server's 2nd-discount setting: %s", (reopen, want) => {
+    const s1 = run(opened(), typed("thanks"), { type: "send" });
+    const s2 = run(s1, result(s1, reply([], { graduated: true, reopen })));
+    expect(s2.reopen).toBe(reopen);
+    expect(graduatedMark(s2)).toBe(want);
+    const s3 = run(s2, typed("ok"), { type: "send" });
+    expect(run(s3, result(s3, reply(["hm"]))).reopen).toBe(reopen);
   });
 
   it("a silent turn without graduated adds no marker", () => {
@@ -654,7 +667,10 @@ describe("bot opener", () => {
     })));
     expect(s2.messages.slice(-2)).toEqual([{ dir: "out", text: "wow\n9/10" }, { dir: "out", text: disc.text, ppv: disc }]);
     expect(s2.ended).toBeNull();
-    expect(rateLine(s2)).toContain("Rate step: rated, discount PPV sent — graduated, only a bot or cheaper-price ask gets a reply");
+    expect(rateLine(s2)).toContain("Rate step: rated, discount PPV sent — his next message gets a reply + the 2nd discount ask");
+    const lines = (["ask", "never"] as const).map((reopen) => rateLine({ ...s2, reopen }));
+    expect(lines[0]).toContain("Rate step: rated, discount PPV sent — graduated, only a bot or cheaper-price ask gets a reply");
+    expect(lines[1]).toContain("Rate step: rated, discount PPV sent — graduated, only a bot question gets a reply");
     expect(canBuy(s2)).toBe(false);
     const quiet = run(s2, typed("thanks"), { type: "send" });
     const s2b = run(quiet, result(quiet, reply([], { fan_state: settled })));

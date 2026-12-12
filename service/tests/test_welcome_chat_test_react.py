@@ -9,7 +9,8 @@ import json  # noqa: E402
 
 from automations import wcfi_settings  # noqa: E402
 from automations._bubbles import _strip_html  # noqa: E402
-from test_welcome_chat_test_api import MSGS5, PPV, STEP, FakeLLM, _body, _post, _Rate, _rule, _step  # noqa: E402
+from test_welcome_chat_test_api import (DISCOUNT_SENT, MSGS5, PPV, STEP, FakeLLM, _body, _discounted, _post,  # noqa: E402
+                                        _Rate, _rule, _step)
 
 REACT = "haha a man of systems i like that"
 ON = {**PPV, "tuning": {"react_first_on": True}}
@@ -57,6 +58,16 @@ def case_react_off_and_pre_close_have_no_reaction_or_context():
     with _Rate():
         r, llm = _post(_body(MSGS5[:3]), FakeLLM(reply=REACT))
     assert r.status_code == 200 and all("CONTEXT (to understand him only" not in json.dumps(c) for c in llm.calls), r.text
+
+
+def case_discounted_fan_saying_anything_gets_a_reaction_then_the_package_ask():
+    msgs, st = _discounted(react_first_on=True)
+    with _Rate():
+        r, llm = _post(_body([*msgs, ("in", "Is the content the same")], fan_state=st), FakeLLM(reply=REACT))
+    got = r.json()
+    assert got["parts"] == [REACT, *DISCOUNT_SENT] and not got.get("graduated"), got
+    calls = _react_calls(llm)
+    assert len(calls) == 1 and "Is the content the same" in calls[0], calls
 
 
 if __name__ == "__main__":

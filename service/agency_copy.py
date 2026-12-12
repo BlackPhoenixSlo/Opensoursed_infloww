@@ -71,9 +71,12 @@ LOCAL = {"users": ("last_seen_at",), "chatters": ("last_seen_at",), "owner_token
 # NOT NULL columns a Cell never receives, filled only when a row is first inserted; '!' is never a valid hash.
 _FILL = {"password": lambda r: "!", "last_seen_at": lambda r: r.get("created_at")}
 GRANT_ANY = ("user_accounts", "chatter_account_access", "chatter_folder_access", "employee_account_access",
-             "shift_assignments", "chatter_users")
+             "chatter_users")
 # Revokes on the principal rows move grant_gen too, so a token minted before a deactivate or sign-out-everywhere is old.
 GRANT_REVOKE = {"users": ("sessions_valid_after",), "chatters": ("is_active", "sessions_valid_after")}
+# Role and admin edits change what a pass may read without touching a grant row.
+GRANT_ROWS = {"user_settings": "\"tab\" IN ('roles', 'split_inbox_default')"}
+GRANT_COLS = {"users": ("is_admin",)}
 PEOPLE = {"users": ("user", "id"), "chatters": ("chatter", "id"),
           "chatter_users": ("chatter", "chatter_id"), "chatter_account_access": ("chatter", "chatter_id"),
           "chatter_folder_access": ("chatter", "chatter_id"), "employees": ("employee", "id"),
@@ -172,7 +175,8 @@ def version_triggers(db: sqlite3.Connection) -> dict[str, str]:
         if t not in present:
             continue
         wire = _wire(db, t)
-        revoke = [c for c in GRANT_REVOKE.get(t, ()) if c in wire]
+        revoke = [c for c in (*GRANT_REVOKE.get(t, ()), *GRANT_COLS.get(t, ())) if c in wire]
+        rows = GRANT_ROWS.get(t)
         for op in ("insert", "delete", "update"):
             grant = t in GRANT_ANY or (t in GRANT_REVOKE and op == "delete")
             on = f'UPDATE OF {", ".join(chr(34) + c + chr(34) for c in wire)}' if op == "update" else op.upper()
@@ -181,6 +185,10 @@ def version_triggers(db: sqlite3.Connection) -> dict[str, str]:
             if op == "update" and not grant and revoke:
                 moved = " OR ".join(f'OLD."{c}" IS NOT NEW."{c}"' for c in revoke)
                 body += f" UPDATE agency_copy_version SET grant_gen = grant_gen + 1 WHERE {moved};"
+            if rows and not grant:
+                sides = {"insert": ("NEW",), "delete": ("OLD",), "update": ("OLD", "NEW")}[op]
+                hit = " OR ".join(f"{side}.{rows}" for side in sides)
+                body += f" UPDATE agency_copy_version SET grant_gen = grant_gen + 1 WHERE {hit};"
             out[f"{_VER}{t}_{op}"] = f'CREATE TRIGGER "{_VER}{t}_{op}" AFTER {on} ON "{t}" BEGIN {body} END'
     return out
 
@@ -301,7 +309,8 @@ def bump_epoch(path: str) -> int:
         db.execute("BEGIN IMMEDIATE")
         old = db.execute("SELECT epoch FROM agency_copy_version").fetchone()[0]
         new = max(int(old) + 1, int(time.time()))
-        db.execute("UPDATE agency_copy_version SET epoch = ?", (new,))
+        # A restored backup holds a lower grant_gen than passes minted after it; jump past every gen it could have reached.
+        db.execute("UPDATE agency_copy_version SET epoch = ?, grant_gen = MAX(grant_gen + 1, ?)", (new, new))
         _floor_tables(db)
         db.execute("UPDATE employee_floor SET pending = 1")
         db.execute("DELETE FROM employee_floor_reports")
@@ -776,6 +785,45 @@ def held_grant_gen() -> int | None:
     return _held[1]
 
 
+CONTROL_GEN_READ_S = 0.5
+# Longer than routine lock spells (backup, VACUUM, migrations); a pass still ends within this after a revoke.
+CONTROL_GEN_FAIL_S = 60.0
+_control: tuple[float, int | None] = (0.0, None)
+
+
+def _read_grant_gen(path: str) -> int:
+    with contextlib.closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=CONTROL_GEN_READ_S)) as db:
+        return int(db.execute("SELECT grant_gen FROM agency_copy_version").fetchone()[0])
+
+
+_control_failing = False
+
+
+def read_control_gen(path: str) -> None:
+    global _control, _control_failing
+    try:
+        _control = (time.monotonic(), _read_grant_gen(path))
+    except Exception:
+        if not _control_failing:
+            log.exception("Cells: Control grant_gen unreadable; held %s", control_grant_gen())
+        _control_failing = True
+        return
+    if _control_failing:
+        log.warning("Cells: Control grant_gen readable again (%s)", _control[1])
+    _control_failing = False
+
+
+async def watch_control_gen(path: str, tick_s: float = 1.0) -> None:
+    while True:
+        await asyncio.to_thread(read_control_gen, path)
+        await asyncio.sleep(tick_s)
+
+
+def control_grant_gen(now: float | None = None) -> int | None:
+    at, gen = _control
+    return gen if gen is not None and (now if now is not None else time.monotonic()) - at <= CONTROL_GEN_FAIL_S else None
+
+
 async def watch_grant_age(tick_s: float = 1.0) -> None:
     import events
     was = None
@@ -807,7 +855,7 @@ def _notify_apply(path: str, changed: set[str], revoked: set[tuple[str, str]]) -
     import permission_cache
     if changed or revoked:
         permission_cache.invalidate()
-    grants = changed & (set(GRANT_ANY) | set(GRANT_REVOKE) | {"employees", "employee_groups", "shifts"})
+    grants = changed & (set(GRANT_ANY) | set(GRANT_REVOKE) | {"employees", "employee_groups", "shifts", "shift_assignments"})
     if grants or revoked:
         chatter_identity_cache.invalidate()
     for t, pid in revoked:
@@ -832,8 +880,10 @@ async def _reload_runtime(path: str, changed: set[str]) -> None:
     if "user_settings" in changed:
         import split_inbox
         for owner in _owners(path):
-            with contextlib.suppress(Exception):
+            try:
                 await split_inbox.default_changed(owner)
+            except Exception:
+                log.exception("Agency copy committed; split inbox default not reloaded for %s", owner)
         changed.remove("user_settings")
     if "runtime_switches" in changed:
         import runtime_switches

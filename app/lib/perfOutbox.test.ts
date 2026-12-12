@@ -311,6 +311,8 @@ describe("createPerfOutbox", () => {
   };
   const sharedOf = (m: Map<string, string>) => ({ ...sessionOf(m), removeItem: (k: string) => void m.delete(k) });
   const ticks = async () => { for (let i = 0; i < 5; i++) await Promise.resolve(); };
+  const otherTabsSee = (key: string) =>
+    window.dispatchEvent(new StorageEvent("storage", { key, newValue: window.localStorage.getItem(key) }));
   const storedEvents = async (store: OutboxStore) =>
     (await store.list()).flatMap((r) => r.value.events.map((e) => `${e.kind}:${e.phase}`));
 
@@ -330,19 +332,20 @@ describe("createPerfOutbox", () => {
   it("unload mid-outage writes nothing once another tab turned capture off", async () => {
     const l = dying();
     const store = memoryStore();
-    const shared = sharedOf(new Map());
-    const mk = (docId: string) => createPerfOutbox({ docId, store, send: async () => ({ status: 0 }), locks: l.locks, session: null, shared, now: () => T0, rand: () => 0.5 });
+    const mk = (docId: string) => createPerfOutbox({ docId, store, send: async () => ({ status: 0 }), locks: l.locks, session: null, shared: window.localStorage, now: () => T0, rand: () => 0.5 });
     const [a, b] = [mk("d1"), mk("d2")];
     await a.setPrincipal("user:1", true);
     await b.setPrincipal("user:1", true);
     b.add([ev("chat.open", "start")]);
     await a.captureOff();
+    otherTabsSee("perf-outbox-off:user:1");
     l.alive = false;
     void b.pagehide();
     await ticks();
     expect(await keysIn(store)).toEqual(["user:1:capture-off"]);
     a.dispose();
     b.dispose();
+    window.localStorage.clear();
   });
 
   it("unload mid-outage drops events older than 24 h", async () => {
@@ -520,6 +523,24 @@ describe("createPerfOutbox", () => {
     tabB.dispose();
   });
 
+  it("a row orphaned after this tab booted is adopted when the tab comes back into view", async () => {
+    const store = memoryStore();
+    const c = clock();
+    const b = sender([]);
+    const tabB = createPerfOutbox({ docId: "d2", store, send: b.send, now: () => c.now(), rand: () => 0.5 });
+    await tabB.setPrincipal("user:1", true);
+    const a = sender([{ status: 0 }]);
+    const tabA = createPerfOutbox({ docId: "d1", store, send: a.send, now: () => c.now(), rand: () => 0.5 });
+    await tabA.setPrincipal("user:1", true);
+    tabA.add(many(3));
+    await tabA.flush();
+    tabA.dispose();
+    c.t += ADOPT_AFTER_MS + 1;
+    await tabB.visible();
+    await vi.waitFor(() => expect(b.sent).toHaveLength(1));
+    tabB.dispose();
+  });
+
   it("send waiting on a lock does not go out after the principal changed", async () => {
     let release!: () => void;
     const locks = fakeLocks({ gate: new Promise<void>((r) => { release = r; }) });
@@ -549,6 +570,7 @@ describe("createPerfOutbox", () => {
     e.box.add(many(2));
     expect(await keysIn(store)).toEqual(["user:1:d2:0"]);
     await a.box.captureOff();
+    window.dispatchEvent(new StorageEvent("storage", { key: "perf-outbox-off:user:1", newValue: window.localStorage.getItem("perf-outbox-off:user:1") }));
     c.t += HEARTBEAT_MS;
     await b.box.persist();
     await d.box.persist();
@@ -560,6 +582,7 @@ describe("createPerfOutbox", () => {
     expect([b.s.sent, d.s.sent, e.s.sent]).toEqual([[], [], []]);
     expect(await keysIn(store)).toEqual(["user:1:capture-off"]);
     for (const t of [a, b, d, e]) t.box.dispose();
+    window.localStorage.clear();
   });
 
   it("capture:false deletes this principal's chunks, other documents included", async () => {

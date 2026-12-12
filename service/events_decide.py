@@ -420,11 +420,22 @@ def decide_stream(st: Stream, ev: Deliver) -> tuple[Stream, StreamEffect]:
 UNPERSISTED_TYPES = frozenset({"typing"})
 
 
-def inbox_row(account_id: Optional[str], event_type: Optional[str], payload: Any) -> dict:
+def toast_key(account_id: Optional[str], toast: Any) -> Optional[str]:
+    tid = toast.get("id") if isinstance(toast, dict) else None
+    if not account_id or isinstance(tid, bool):
+        return None
+    if isinstance(tid, int) and tid > 0:
+        return f"toasts:{account_id}:{tid}"
+    if isinstance(tid, str) and tid.strip():
+        return f"toasts:{account_id}:{tid.strip()}"
+    return None
+
+
+def inbox_row(account_id: Optional[str], event_type: Optional[str], payload: Any,
+              provider_id: Optional[str] = None) -> dict:
     event_type = event_type or "unknown"
     # OF's top-level `id` is the dedup key so reconnect replays don't double-write.
-    provider_id = None
-    if isinstance(payload, dict):
+    if provider_id is None and isinstance(payload, dict):
         for k in ("id", "messageId", "eventId"):
             v = payload.get(k)
             if v is not None:
@@ -432,6 +443,23 @@ def inbox_row(account_id: Optional[str], event_type: Optional[str], payload: Any
                 break
     return {"account_id": account_id, "source": "of_ws", "event_type": event_type,
             "payload": payload, "provider_event_id": provider_id}
+
+
+def toast_rows(account_id: Optional[str], payload: Any) -> list[dict]:
+    items = payload.get("toasts") if isinstance(payload, dict) else None
+    if not isinstance(items, list):
+        return [inbox_row(account_id, "toasts", payload)]
+    rows, rest, seen = [], [], set()
+    for t in items:
+        k = toast_key(account_id, t)
+        if k is None:
+            rest.append(t)
+        elif k not in seen:
+            seen.add(k)
+            rows.append(inbox_row(account_id, "toasts", {**payload, "toasts": [t]}, k))
+    if rest or not rows:
+        rows.append(inbox_row(account_id, "toasts", {**payload, "toasts": rest}))
+    return rows
 
 
 def can_stub_chat_view(filter: str | None, list_id: str | None, query: str | None) -> bool:
@@ -452,12 +480,13 @@ PriorInboxRow = dict | None | InboxRowUnpatched
 class PersistItem(NamedTuple):
     account_id: Optional[str]
     event_type: Optional[str]
-    persistable: dict
+    persistable: Optional[dict]
     event: dict
     inbound_dm: bool = False
     prior: PriorInboxRow = InboxRowUnpatched.VALUE
 
 
 def persist_plan(batch: list[PersistItem]) -> list[dict]:
-    return [inbox_row(it.account_id, it.event_type, it.persistable)
-            for it in batch if it.event_type not in UNPERSISTED_TYPES]
+    return [row for it in batch if it.event_type not in UNPERSISTED_TYPES and it.persistable is not None
+            for row in (toast_rows(it.account_id, it.persistable) if it.event_type == "toasts"
+                        else [inbox_row(it.account_id, it.event_type, it.persistable)])]

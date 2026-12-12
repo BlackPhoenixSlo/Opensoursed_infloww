@@ -9,13 +9,13 @@ import time
 from collections.abc import Callable
 from typing import Any, TypeVar
 
-from fastapi import HTTPException
 from starlette.requests import Request
 
 T = TypeVar("T")
 
-# The app fires a send once the one before has started its request: 2 s covers arrival skew, and caps the stall if it never comes.
-GRACE_S = 2.0
+# Best-effort order, latency wins: 1 s covers arrival skew (the app posts after the one before started), 3 s a normal ~1.3 s OF send.
+GRACE_S = 1.0
+WAIT_S = 3.0
 _POLL_S = 0.25
 _KEPT = 4096
 _ROUTE = re.compile(r"/api/of/v2/chats/([^/]+)/messages")
@@ -23,10 +23,10 @@ _STATE = "send_order"
 
 
 class _Turn:
-    __slots__ = ("here", "seen", "left", "via")
+    __slots__ = ("here", "seen", "left", "via", "at")
 
     def __init__(self) -> None:
-        self.here, self.seen, self.left, self.via = 0, False, asyncio.Event(), None
+        self.here, self.seen, self.left, self.via, self.at = 0, False, asyncio.Event(), None, None
 
 
 _turns: collections.OrderedDict[tuple[str, str, str], _Turn] = collections.OrderedDict()
@@ -52,7 +52,7 @@ class Order:
         self._turn = _turn(account, target, op) if op else None
         if self._turn is not None:
             self._turn.here += 1
-            self._turn.seen, self._turn.via = True, None
+            self._turn.seen, self._turn.via, self._turn.at = True, None, None
             self._turn.left.clear()
 
     def _leave(self, wired: bool) -> None:
@@ -75,6 +75,8 @@ class Order:
                 if self._closed:
                     raise RuntimeError("send abandoned before it went out")
                 self._wired = True
+                if self._turn is not None:
+                    self._turn.at = time.monotonic()
             try:
                 return fn()
             finally:
@@ -95,26 +97,28 @@ class Order:
             return
         after, turn = self.after, _turn(self.account, self.target, self.after)
         visited = {self._turn, turn}
-        grace, armed = time.monotonic() + GRACE_S, turn.left
+        start = time.monotonic()
+        cap = min(deadline, start + WAIT_S)
+        grace, armed = start + GRACE_S, turn.left
         while not turn.left.is_set() and not self.gone.is_set():
             if not turn.seen and turn.via is not None and (via := _turn(self.account, self.target, turn.via)) not in visited:
-                after, turn = turn.via, via
+                after, turn, armed = turn.via, via, via.left
                 visited.add(turn)
                 continue
             now = time.monotonic()
-            if turn.left is not armed:
-                grace, armed = now + GRACE_S, turn.left
-            if now >= deadline:
-                raise HTTPException(status_code=504, detail={
-                    "upstream_status": "send_window_expired",
-                    "upstream_body": "The message before this one is still sending. Nothing went out."})
-            until = deadline
+            limit = cap if turn.at is None else min(cap, turn.at + WAIT_S)
+            if turn.left is not armed or now >= limit:
+                break
+            until = limit
             if not turn.seen:
                 op = send_ops.op_id(platform, account, "composer", self.target, after)
-                state = await asyncio.to_thread(send_ops.op_state, account, op)
+                try:
+                    state = await asyncio.wait_for(asyncio.to_thread(send_ops.op_state, account, op), limit - now)
+                except TimeoutError:
+                    break
                 if state not in (None, "claimed") or state is None and now >= grace:
                     break
-                until = min(deadline, grace if state is None else now + _POLL_S)
+                until = min(limit, grace if state is None else now + _POLL_S)
             await _first(turn.left, self.gone, until - now)
         if self.gone.is_set():
             raise send_ops.SendRefused(499, "client_gone")

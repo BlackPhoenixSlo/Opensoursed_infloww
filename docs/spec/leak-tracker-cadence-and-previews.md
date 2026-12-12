@@ -1,5 +1,7 @@
 # Leak tracker — weekly cadence with manual refresh, and blurred previews
 
+> **Status (2026-12-12):** CRM slice shipped (`this_week`, `next_refresh_at` live in `app/app/creators/leaks/`). Retained for owner decisions (2026-11-28) and contract record.
+
 **Objective.** A connected Creator is scanned once on connect, then once a week on its Weekly slot, and again whenever an Owner or Admin presses "Refresh now" (at most once a day per Creator). The page's day view becomes a week view. Google image and video previews ship on by default, blurred until the viewer clicks a tile.
 
 Amends Phase 2 (`docs/spec/phase-02-leak-tracker-discovery-and-budget.md`: daily lanes, Today strip, previews) and Phase 1's daily pass. Owner decisions 2026-11-28 (rung 2), recorded in `docs/spec/plan-review-leak-tracker.md`:

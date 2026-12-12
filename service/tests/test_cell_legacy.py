@@ -246,7 +246,7 @@ def case_old_relay_answers_as_legacy_cell_only_through_the_front_door() -> None:
                              session, {"account_ids": [CANARY]})
         assert st == 200, (st, raw[:300])
         renewed = _renew(ctl, {"chatterly_chatter_session": seed["chatter"]})
-        assert _recent(old, NOVA_A, {**FRONT, **_jar(oi_actor=renewed)})[0] == 403
+        assert _recent(old, NOVA_A, {**FRONT, **_jar(oi_actor=renewed)}) == (401, "actor_stale"), "no legacy Creator left: refused"
 
         import send_ops
         for suffix, kind, body in (("", "composer", {"text": "test"}), (
@@ -354,13 +354,58 @@ def case_old_relay_answers_as_legacy_cell_only_through_the_front_door() -> None:
         with patch.object(actor_token, "_agency", "acme"), patch.object(
                 actor_token, "_private", load_pem_private_key(key.read_bytes(), password=None)):
             expires = int(time.time()) + 5
-            short = actor_token.mint("user", seed["owner"], ggen=0, until=expires)
+            short = actor_token.mint("user", seed["owner"], ggen=0, until=expires, accounts=frozenset({NOVA_A}))
         req = urllib.request.Request(f"http://127.0.0.1:{old}/events?lease=1",
                                      headers={**FRONT, **_jar(oi_actor=short)})
         with urllib.request.urlopen(req, timeout=10) as stream:
             assert stream.status == 200
             assert b"connected" in stream.read()
         assert time.time() >= expires
+
+
+def case_removed_chatter_loses_a_legacy_cell_within_the_short_pass() -> None:
+    with _pair() as (port, root, seed, fake):
+        old, ctl = port["s00"], port["s01"]
+        session = _jar(chatterly_session=seed["session"])
+        ctok = _renew(ctl, {"chatterly_chatter_session": seed["chatter"]})
+        cl = json.loads(actor_token._unb64(ctok.split(".")[0]))
+        assert cl["accounts"] == [NOVA_A], cl
+        assert cl["exp"] - cl["iat"] <= actor_token.LEGACY_TTL_S == 900, \
+            ("a legacy Cell never sees Control's grant_gen, so its pass must stay short", cl["exp"] - cl["iat"])
+        owner = json.loads(actor_token._unb64(_renew(ctl, {"chatterly_session": seed["session"]}).split(".")[0]))
+        assert owner["exp"] - owner["iat"] <= actor_token.LEGACY_TTL_S, owner
+        got = _recent(old, NOVA_A, {**FRONT, **_jar(oi_actor=ctok)})
+        assert got[0] == 200, ("live pass", got)
+
+        emp = [r[0] for r in sqlite3.connect(root / "s01/relay.db").execute(
+            "SELECT id FROM employees WHERE chatter_id = ? AND user_id = ?", (seed["chatter_id"], seed["owner"]))]
+        assert len(emp) == 1, emp
+        st, _h, raw = _ask_h(ctl, "DELETE", f"/admin/employees/{emp[0]}?remove=true", session)
+        assert st == 200, (st, raw[:300])
+        st, _h, raw = _ask_h(ctl, "POST", "/auth/actor", _jar(chatterly_chatter_session=seed["chatter"]))
+        assert st == 401, ("removed chatter renewed a pass", st, raw[:200])
+
+        key = root / "keys/actor_ed25519.pem"
+        from cryptography.hazmat.primitives.serialization import load_pem_private_key
+        from unittest.mock import patch
+        with patch.object(actor_token, "_agency", "acme"), patch.object(
+                actor_token, "_private", load_pem_private_key(key.read_bytes(), password=None)):
+            short = actor_token.mint("chatter", seed["chatter_id"], ggen=0, until=int(time.time()) + 2,
+                                     accounts=frozenset({NOVA_A}))
+            day = actor_token.mint("chatter", seed["chatter_id"], ggen=0, accounts=frozenset())
+        assert json.loads(actor_token._unb64(day.split(".")[0]))["exp"] - int(time.time()) > 3600, \
+            "a pass with no legacy Creator keeps the full day"
+        seen = {}
+        for path in ("/admin/accounts", "/admin/chatters", "/admin/chats/recent?limit=5", "/admin/vault/categories", "/events"):
+            st, _h, raw = _ask_h(old, "GET", path, {**FRONT, **_jar(oi_actor=day)})
+            seen[path] = (st, raw)
+        assert all(st == 401 and str(_err(raw)).startswith("actor_") for st, raw in seen.values()), \
+            ("a day pass with no legacy Creator answered on the legacy Cell", seen)
+        got = _recent(old, NOVA_A, {**FRONT, **_jar(oi_actor=short)})
+        assert got[0] == 200, ("short pass", got)
+        time.sleep(3)
+        got = _recent(old, NOVA_A, {**FRONT, **_jar(oi_actor=short)})
+        assert got[0] == 401 and str(got[1]).startswith("actor_"), ("expired legacy pass still read", got)
 
 
 def _refuses(env: dict, why: str) -> None:

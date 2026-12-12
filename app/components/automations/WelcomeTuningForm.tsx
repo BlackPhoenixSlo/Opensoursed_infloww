@@ -5,13 +5,13 @@ import { useId, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 
 import { FormBlock, ROW, SwitchRow } from "@/components/automations/automationPage";
-import { IfButton, IfInput, IfTextArea } from "@/components/ui/infloww";
+import { IfButton, IfInput, IfSelect, IfTextArea } from "@/components/ui/infloww";
 import { cn } from "@/lib/utils";
 
 import {
   EMPTY_OK_LISTS, isDefault, knobFieldId, wordingEdited, KIND_LABELS, LOCATION_LINES, QUESTION_LABELS,
-  type ListKey, type NumKey, type PctKey, type SwitchKey, type TextKey, type TuningAction, type TuningDraft,
-  type TuningField, type TuningMeta,
+  SECOND_DISCOUNT_WHEN, type ListKey, type NumKey, type PctKey, type SecondDiscountWhen, type SwitchKey, type TextKey,
+  type TuningAction, type TuningDraft, type TuningField, type TuningMeta,
 } from "./welcomeTuning";
 
 const NUMBER = "w-24";
@@ -77,6 +77,21 @@ function NumField({ k, label, hint, step, row, ...p }: Props & {
   );
 }
 
+function WhenField(p: Props) {
+  const label = "2nd discount opens when";
+  const def = SECOND_DISCOUNT_WHEN.find((o) => o.value === p.defaults.second_discount_when)?.label;
+  return (
+    <div className="flex flex-wrap items-center gap-2 text-[14px] text-fg">
+      <span>{label}</span>
+      <IfSelect<SecondDiscountWhen> id={knobFieldId("second_discount_when")} aria-label={label}
+        value={p.d.second_discount_when} options={SECOND_DISCOUNT_WHEN} className="w-[220px]"
+        onChange={(v) => p.edit({ type: "second_discount_when", v })} />
+      <span className={HINT}>after the rated discount PPV, if he hasn&apos;t bought (default {def})</span>
+      <Reset {...p} field="second_discount_when" label={label} />
+    </div>
+  );
+}
+
 function KnobSwitch({ field, label, hint, checked, onChange, children, ...p }: Props & {
   field: TuningField; label: string; hint: string; checked: boolean; onChange: (on: boolean) => void; children?: ReactNode;
 }) {
@@ -109,6 +124,7 @@ export function ImportantSettings({ fromAutomation, ...p }: Props & { fromAutoma
         <NumField {...p} k="rate_discount_pct" label="Discount %" hint="off the closing PPV price, never under $3" />
         <NumField {...p} k="rate_nopic_asks" label="Asks before discount anyway"
           hint="pic asks with no pic before the discount goes out anyway; 0 = no pic, no discount" />
+        <WhenField {...p} />
       </KnobSwitch>
       <NumField {...p} row k="max_turns" label="Max replies" hint="our replies before it ends even if info is missing" />
       <NumField {...p} row k="bot_opener_pct" label="Bot opener %"

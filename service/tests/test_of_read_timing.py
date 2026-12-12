@@ -151,7 +151,7 @@ def case_each_timed_route_logs_one_line_with_every_field():
         assert (kv["caller"], kv["intent"], kv["offset"], kv["limit"], kv["upstream"]) == ("-",) * 5, kv
 
 
-_SERVER_TIMING = re.compile(r"up;dur=(\d+), upn;dur=(\d+), lane;dur=(\d+), sign;dur=(\d+)")
+_SERVER_TIMING = re.compile(r"up;dur=(\d+), upn;dur=(\d+), lane;dur=(\d+), sign;dur=(\d+), total;dur=\d+")
 
 
 def _server_timing(path: str) -> tuple[int, ...]:

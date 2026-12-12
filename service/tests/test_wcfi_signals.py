@@ -811,6 +811,9 @@ async def _saved(aid: str, fid: int) -> dict:
         return fan_state(f, KEY)
 
 
+ASK_ONLY = {"second_discount_when": "ask"}
+
+
 @_jev_stubbed
 async def case_live_sweeps_ask_once_per_inbound_and_keep_the_answer():
     aid, fid = "acc_sig1", 19_201
@@ -819,10 +822,10 @@ async def case_live_sweeps_ask_once_per_inbound_and_keep_the_answer():
         await _closed_and_discounted(aid, fid)
         assert jev.price == [], jev.calls
         mid = await _say(aid, fid, "can I get it lil lowwer")
-        await _bot_tick(aid, replans=1, jev=None)
+        await _bot_tick(aid, replans=1, jev=None, tuning=ASK_ONLY)
         assert jev.price == [], jev.calls
         for _ in range(3):
-            await _bot_tick(aid, jev=None)
+            await _bot_tick(aid, jev=None, tuning=ASK_ONLY)
         assert len(jev.price) == 1, jev.calls
         st = jev.price[0]
         assert st["fan_new_messages"] == "can I get it lil lowwer" and st["ppv"].endswith("not bought"), st
@@ -831,8 +834,8 @@ async def case_live_sweeps_ask_once_per_inbound_and_keep_the_answer():
         saved = await _saved(aid, fid)
         assert saved["turn"] == [str(mid)] and saved["versions"]["price_reaction"] == "3620c9a9e886", saved
         mid2 = await _say(aid, fid, "pls")
-        await _bot_tick(aid, jev=None)
-        await _bot_tick(aid, jev=None)
+        await _bot_tick(aid, jev=None, tuning=ASK_ONLY)
+        await _bot_tick(aid, jev=None, tuning=ASK_ONLY)
     assert len(jev.price) == 2 and (await _saved(aid, fid))["turn"] == [str(mid), str(mid2)], jev.calls
 
 

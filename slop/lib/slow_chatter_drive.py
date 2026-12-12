@@ -74,6 +74,7 @@ C_SHELL = ('shell=installed: every document\'s app code sees matchMedia("(displa
            "stored tab.machine rows say shell=installed")
 C_LOWMEM = ("lowmem: browser + filler run in one transient systemd scope; memory.max, swap off (max and current 0), "
             "CPU affinity and filler RSS read back from the kernel match the profile, logged")
+C_LOSS = "lossy-net: CDP Fetch saw requests and aborted at least one of them, logged"
 STANDALONE_JS = r"""(() => {
   const real = window.matchMedia.bind(window);
   window.matchMedia = (q) => {
@@ -622,7 +623,7 @@ async def drive(ctx, profile: str, docs: int, ran: set[str], flip: bool = False,
     mem = prof.get("mem")
     installed = shell == "installed"
     required = [C_SEED, C_LIMIT, C_JUDGE, *([C_DOCS] if docs > 1 else []), *([C_FLIP] if flip else []),
-                *([C_SHELL] if installed else []), *([C_LOWMEM] if mem else [])]
+                *([C_SHELL] if installed else []), *([C_LOWMEM] if mem else []), *([C_LOSS] if prof["loss"] else [])]
     aid, fans = await long_shift.world(ctx, CHATS, MSGS, UNREAD)
     if "panes" in ran:
         seed_panes(ctx, aid)
@@ -744,6 +745,9 @@ async def drive(ctx, profile: str, docs: int, ran: set[str], flip: bool = False,
                   and set(machine["stored"]) == {"installed"}, standalone=st, tab_machine=machine)
     if mem:
         ctx.check(C_LOWMEM, lowmem.ok(out.get("lowmem") or {}, mem), applied=out.get("lowmem"), profile=mem)
+    if prof["loss"]:
+        ls = out.get("loss") or {}
+        ctx.check(C_LOSS, sc.loss_ok(ls), **{k: ls.get(k) for k in ("seed", "requests", "aborted")})
     for b, v in results.items():
         ctx.check(sc.budget_line(b, v, verdict, run_label), sc.within(b, v) or any(
             x["budget"] == b for x in verdict["known"]))

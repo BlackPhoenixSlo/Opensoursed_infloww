@@ -132,9 +132,9 @@ def _heard(c, price: bool = False) -> wcfi_signals.Signal:
                                said[wcfi_signals.CONTENT]["true"] > .5)
 
 
-def _rated_turn(f, text="are you a bot", *, lines=None, bot_on=True, blocked=False, keys=True):
-    settings = wcfi_settings.DEFAULTS if lines is None else wcfi_settings.Settings.from_steps(
-        {"tuning": {"bot_rated_lines": lines}})
+def _rated_turn(f, text="are you a bot", *, lines=None, bot_on=True, blocked=False, keys=True, when=None):
+    settings = wcfi_settings.Settings.from_steps({"tuning": {**({} if lines is None else {"bot_rated_lines": lines}),
+                                                             **({} if when is None else {"second_discount_when": when})}})
     why = "no_keys" if not keys else "forbids" if blocked else None
     cfg = type("C", (), {"rate_keys": keys, "bot_on": bot_on, "bot_blocked": why is not None, "settings": settings,
                          "bot_blocked_why": why, "account_id": "x"})()
@@ -1600,7 +1600,8 @@ async def case_discount_ask_pick_table():
         (_disc_fan(rate={"close_at": "x", "done_at": None}), ask, {}, (None, None)),
         (_disc_fan(close=None), ask, {}, (None, None)),
         (_disc_fan({"asked_rated_at": "2026-12-01T00:00:00"}), ask, {}, (None, None)),
-        (_disc_fan(), "thanks for the discount", {}, (None, None)),
+        (_disc_fan(), "thanks for the discount", {"when": "ask"}, (None, None)),
+        (_disc_fan(), "thanks for the discount", {}, (bot, asked)),
         (_disc_fan(), "any cheaper? are you a bot", {"blocked": True}, (None, "blocked")),
         (_disc_fan(resume), "hey", {"blocked": True}, (bot, asked)),
         (_disc_fan(resume), "hey", {"bot_on": False}, (bot, asked)),
@@ -1621,6 +1622,34 @@ async def case_discount_ask_pick_table():
     photo = _rated_turn(_disc_fan(), ask)
     photo.c.turn_photo = True
     assert not wcfi_bot.discount_ask(photo) and not wcfi_bot.rated_lane(_disc_fan(), photo.c, s, allowed=True, keys=True)
+
+
+async def case_second_discount_trigger_table():
+    bot, asked = wcfi_bot.BOT, wcfi_bot.ASKED_RATED
+    content, hey, price, botq = "Is the content the same", "Heey", "can I get it for 3%", "are you a bot"
+    disc, rated, none = (bot, asked, True), (bot, asked, False), (None, None, False)
+    rows = [
+        ("any", content, disc), ("any", hey, disc), ("any", price, disc), ("any", botq, rated),
+        ("ask", content, none), ("ask", hey, none), ("ask", price, disc), ("ask", botq, rated),
+        ("never", content, none), ("never", hey, none), ("never", price, none), ("never", botq, rated),
+    ]
+    for when, text, want in rows:
+        t = _rated_turn(_disc_fan(), text, when=when)
+        got = (*await wcfi_bot.pick(t), wcfi_bot.discount_ask(t))
+        assert got == want, (when, text, got)
+        assert wcfi_bot.rated_lane(_disc_fan(), t.c, t.cfg.settings, allowed=False, keys=True) is want[2], (when, text)
+    for why in ("no_key", "off", "unseen"):
+        t = _rated_turn(_disc_fan(), hey, when="any")
+        t.c.signal = t.c.signal._replace(talk_fallback=why)
+        assert await wcfi_bot.pick(t) == (None, None) and not wcfi_bot.discount_ask(t), why
+    for when in wcfi_settings.SECOND_DISCOUNT_WHEN:
+        assert not wcfi_bot.discount_ask(_rated_turn(_disc_fan(rate={"discount2_at": "b"}), hey, when=when)), when
+    assert await wcfi_bot.pick(_rated_turn(_disc_fan(), "", when="any")) == (None, None)
+    bare = _rated_turn(_disc_fan(), botq, lines=[], when="any")
+    assert await wcfi_bot.pick(bare) == (bot, asked) and wcfi_bot.discount_ask(bare)
+    never = wcfi_settings.Settings.from_steps({"tuning": {"second_discount_when": "never"}})
+    assert not wcfi_rate.rating_discount_due(_disc_fan(), never, first=False, second=True)
+    assert wcfi_rate.rating_discount_due(_disc_fan(), wcfi_settings.DEFAULTS, first=False, second=True)
 
 
 def case_discount_ask_promises_the_offer_the_ppv_gives():
@@ -1672,6 +1701,42 @@ async def case_discounted_fan_asking_cheaper_gets_the_package_ask_then_the_secon
         await _say(aid, fid, text)
         await _tick(aid)
         assert not set(DISC_SENT) & set(_texts(fake)[n:]) and len(_ppvs(fake)) == 3, fake.sent[n:]
+
+
+@_jev_stubbed
+async def case_discounted_fan_saying_anything_gets_the_package_ask_by_trigger_setting():
+    rows = (("any", "Is the content the same", False, True), ("any", "Heey", False, True),
+            ("ask", "Is the content the same", False, False), ("never", "Heey", False, False),
+            ("never", "can I get it for 3%", False, False), ("any", "Is the content the same", True, False))
+    for i, (when, text, bought, asks) in enumerate(rows):
+        aid, fid = f"acc_disc_when_{i}", 17_900 + i * 20
+        fake, _ = await _closed_and_discounted(aid, fid)
+        if bought:
+            await _mark_paid(aid, fid, int((await _rated(aid, fid))["discount_msg_id"]))
+        n = len(fake.sent)
+        await _say(aid, fid, text)
+        await _tick(aid, tuning={"second_discount_when": when})
+        sent = _texts(fake)[n:]
+        assert (sent[-len(DISC_SENT):] == DISC_SENT) is asks, (when, text, fake.sent[n:])
+        assert len(_ppvs(fake)) == 2 and (asks or not set(DISC_SENT) & set(sent)), (when, text, fake.sent[n:])
+        if bought:
+            assert fake.sent[n:] == [], fake.sent[n:]
+
+
+async def case_emoji_only_turn_gets_the_package_ask_only_while_jev_is_on_with_a_key():
+    rows = (("1", True, True), ("0", True, False), ("1", False, False))
+    for i, (env, key, asks) in enumerate(rows):
+        aid, fid = f"acc_disc_emoji_{i}", 18_100 + i * 20
+        fake, _ = await _closed_and_discounted(aid, fid)
+        n = len(fake.sent)
+        await _say(aid, fid, "😍😍")
+        with patch.dict(os.environ, {"WCFI_JEV_SIGNALS": env}), \
+                patch.object(wcfi_signals._jev, "has_key", AsyncMock(return_value=key)), \
+                patch.object(pic_rating, "keys_ready", AsyncMock(return_value=key)):
+            await _tick(aid, tuning={"second_discount_when": "any"})
+        sent = _texts(fake)[n:]
+        assert (sent[-len(DISC_SENT):] == DISC_SENT) is asks, (env, key, fake.sent[n:])
+        assert asks or not set(DISC_SENT) & set(sent), (env, key, fake.sent[n:])
 
 
 @_jev_stubbed

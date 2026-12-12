@@ -982,6 +982,7 @@
  "bell-notices-to-control":{"scope":"cell_local","iterates":"none","why":"data Cell posts its agency_notifications rows to control's bell; reads only that table","hint":{"kind":"task","rule":"named"}},
  "chat-sweep-cadence":{"scope":"model","iterates":"registry","why":"per-Creator chat sweep","hint":{"kind":"task","rule":"named"}},
  "clock-in-missed":{"scope":"agency","iterates":"db","why":"agency shifts and clock events; control Cell only","hint":{"kind":"task","rule":"named"}},
+ "control-grant-gen":{"scope":"cell_local","iterates":"none","why":"Control reads its own agency_copy_version.grant_gen into memory; writes nothing","hint":{"kind":"task","rule":"named"}},
  "creator-leave-resend":{"scope":"cell_local","iterates":"db","why":"drains the legacy Creator leave outbox on data Cells","hint":{"kind":"task","rule":"named"}},
  "fanvue-webhook-replay":{"scope":"model","iterates":"db","why":"per-Creator Fanvue webhook replay after boot; single-box Relay only","hint":{"kind":"task","rule":"named"}},
  "full-ai-catchup-boot":{"scope":"model","iterates":"db","why":"per-Creator Full AI catch-up after boot","hint":{"kind":"task","rule":"named"}},

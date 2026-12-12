@@ -35,22 +35,37 @@ async def ensure_user_account_link(user_id: str, account_id: str) -> None:
 
 
 
-async def insert_events(rows: list[dict[str, Any]]) -> None:
-    if not rows:
-        return
-    values = [{
+def _values(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [{
         "account_id": r["account_id"],
         "source": r["source"],
         "provider_event_id": r["provider_event_id"],
         "event_type": r["event_type"],
         "payload_json": dump_capped(r["payload"]),
     } for r in rows]
+
+
+async def insert_events(rows: list[dict[str, Any]]) -> None:
+    if not rows:
+        return
     from db import of_writer
-    await of_writer.write(_insert_events_on, values)
+    await of_writer.write(_insert_events_on, _values(rows))
 
 
-async def _insert_events_on(s, items: list) -> list:
-    account_ids = {row["account_id"] for values in items for row in values if row["account_id"] is not None}
+async def claim_events(rows: list[dict[str, Any]]) -> set[str]:
+    from db import of_writer
+    return await of_writer.write(_claim_events_on, _values(rows))
+
+
+def _insert_inbox():
+    return sqlite_insert(EventInbox).on_conflict_do_nothing(
+        index_elements=["source", "provider_event_id"],
+        # index_where must name the partial index's WHERE, or SQLite rejects the ON CONFLICT.
+        index_where=EventInbox.provider_event_id.isnot(None),
+    )
+
+
+async def _writable(s, account_ids: set) -> set:
     blocked = set()
     for aid in sorted(account_ids):
         try:
@@ -66,19 +81,27 @@ async def _insert_events_on(s, items: list) -> list:
             sqlite_insert(Account).on_conflict_do_nothing(index_elements=["id"]),
             [{"id": a, "is_active_default": False} for a in writable],
         )
+    return blocked
+
+
+async def _insert_events_on(s, items: list) -> list:
+    blocked = await _writable(s, {row["account_id"] for values in items for row in values if row["account_id"] is not None})
     for values in items:
         values = [row for row in values if row["account_id"] not in blocked]
-        if not values:
-            continue
-        await s.execute(
-            sqlite_insert(EventInbox).on_conflict_do_nothing(
-                index_elements=["source", "provider_event_id"],
-                # index_where must name the partial index's WHERE, or SQLite rejects the ON CONFLICT.
-                index_where=EventInbox.provider_event_id.isnot(None),
-            ),
-            values,
-        )
+        if values:
+            await s.execute(_insert_inbox(), values)
     return [None] * len(items)
+
+
+async def _claim_events_on(s, items: list) -> list:
+    out = []
+    for values in items:
+        if await _writable(s, {row["account_id"] for row in values if row["account_id"] is not None}):
+            out.append(set())
+            continue
+        res = await s.execute(_insert_inbox().values(values).returning(EventInbox.provider_event_id))
+        out.append(set(res.scalars()))
+    return out
 
 
 async def mark_event_processed(
