@@ -8,6 +8,7 @@ import { hashKey, useQueryClient, type QueryClient } from "@tanstack/react-query
 
 import { invalidateFanvueChat } from "@/components/fanvue-manager/chatRead";
 import { vaultHistoryKey } from "@/hooks/useFanVaultHistory";
+import { isMsgAttributionKey } from "@/hooks/useChatAttribution";
 import { refreshFanSent } from "@/lib/savedRepliesKeys";
 import { eventBus, type EventEnvelope } from "@/lib/events";
 import { useRosterCountActions } from "@/hooks/useRosterCounts";
@@ -331,6 +332,7 @@ export function useInboxRealtime() {
       const allowed = allowedRef.current;
       if (allowed.size > 0 && !allowed.has(accountId)) return;
       void refreshFanSent(qc, accountId, fanId);
+      void qc.invalidateQueries({ predicate: (q) => isMsgAttributionKey(q.queryKey, accountId, fanId) });
       const reply = parseReply(env.chat_responded);
       if (reply) applyCachedReply(qc, accountId, reply);
     });

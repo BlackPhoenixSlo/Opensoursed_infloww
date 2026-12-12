@@ -537,22 +537,24 @@ describe("scope", () => {
     expect(opens(fired)).toEqual(wantOpens);
   });
 
-  describe("a Creator switch resumes only from a position that changed within STALE_MS, and never resyncs", () => {
-    const rows: [string, () => BusState, number, string][] = [
-      ["position changed 10 s ago: resume from it", live, T + 10_000, "e1.1"],
-      ["position changed STALE_MS ago: resume from it", live, T + STALE_MS, "e1.1"],
-      ["position changed 46 s ago, id-less pings since: fresh open", () => settle(live(), [frame(T + 20_000), frame(T + 40_000)]).state, T + 46_000, ""],
-      ["same id 46 s ago, a ping naming it again 6 s ago: resume from it", () => settle(live(), [frame(T + 20_000), frame(T + 40_000, [], "e1.1")]).state, T + 46_000, "e1.1"],
-      ["a ping naming the head 6 s ago, 10 min after the last event: resume from the head", () => settle(live(), [frame(T + 594_000, [], "e1.9")]).state, T + 600_000, "e1.9"],
-      ["no position after an Opened: fresh open", () => settle(opened(), [{ type: "Opened", now: T, ready: OPEN }, frame(T)]).state, T + 10_000, ""],
-      ["no position, never opened: fresh open", opened, T + 10_000, ""],
-      ["a new stream seeded with a position that changed 46 s ago: fresh open", () => ({ ...initialBusState, lastEventId: "c.5", lastIdAt: T - 46_000 }), T, ""],
+  describe("a Creator switch resumes only from a position that changed within STALE_MS; its own open never resyncs, a failed connect + retry with no cursor after an earlier Opened does", () => {
+    const rows: [string, () => BusState, number, string, number][] = [
+      ["position changed 10 s ago: resume from it", live, T + 10_000, "e1.1", 0],
+      ["position changed STALE_MS ago: resume from it", live, T + STALE_MS, "e1.1", 0],
+      ["position changed 46 s ago, id-less pings since: fresh open", () => settle(live(), [frame(T + 20_000), frame(T + 40_000)]).state, T + 46_000, "", 1],
+      ["same id 46 s ago, a ping naming it again 6 s ago: resume from it", () => settle(live(), [frame(T + 20_000), frame(T + 40_000, [], "e1.1")]).state, T + 46_000, "e1.1", 0],
+      ["a ping naming the head 6 s ago, 10 min after the last event: resume from the head", () => settle(live(), [frame(T + 594_000, [], "e1.9")]).state, T + 600_000, "e1.9", 0],
+      ["no position after an Opened: fresh open", () => settle(opened(), [{ type: "Opened", now: T, ready: OPEN }, frame(T)]).state, T + 10_000, "", 1],
+      ["no position, never opened: fresh open", opened, T + 10_000, "", 0],
+      ["a new stream seeded with a position that changed 46 s ago: fresh open", () => ({ ...initialBusState, lastEventId: "c.5", lastIdAt: T - 46_000 }), T, "", 0],
     ];
-    it.each(rows)("%s", (_n, from, at, wantId) => {
+    const resyncs = (fx: BusEffect[]) => applied(fx).filter(([t]) => t === "resync").length;
+    it.each(rows)("%s", (_n, from, at, wantId, wantRetryResyncs) => {
       const d = settle(from(), [scopeTo("model:7", at), restartFired]);
       expect(opens(d.effects).map((o) => o.lastEventId)).toEqual([wantId]);
+      expect(resyncs(settle(d.state, [{ type: "Opened", now: at + 1, ready: OPEN }, { type: "Opened", now: at + 2, ready: OPEN }]).effects)).toBe(0);
       const after = settle(d.state, [giveUp, retryFired, { type: "Opened", now: at + 1, ready: OPEN }, { type: "Opened", now: at + 2, ready: OPEN }]);
-      expect(applied([...d.effects, ...after.effects]).filter(([t]) => t === "resync")).toEqual([]);
+      expect(resyncs([...d.effects, ...after.effects])).toBe(wantRetryResyncs);
     });
   });
 

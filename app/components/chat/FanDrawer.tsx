@@ -839,6 +839,7 @@ export function FanDrawer({
               type="button"
               role="tab"
               id={`${uid}-tab-${t}`}
+              data-track={t === "sales" ? "drawer-tab-sales" : t === "notes" ? "drawer-tab-notes" : "drawer-tab-insights"}
               aria-selected={tab === t}
               title={TAB_HINT[t]}
               onPointerEnter={() => {

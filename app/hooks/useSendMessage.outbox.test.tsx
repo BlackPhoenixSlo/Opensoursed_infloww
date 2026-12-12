@@ -12,6 +12,7 @@ const stalled = vi.hoisted(() => () => new Promise<never>(() => {}));
 vi.mock("@/lib/relay", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/lib/relay")>(),
   relay: { get: vi.fn(), uploadFile: vi.fn(), post: vi.fn(() => Promise.resolve({ id: 999, media: [] })) },
+  relayOrdersSends: vi.fn(() => true),
 }));
 vi.mock("@/lib/events", () => ({ eventBus: { isConnected: () => false, onStateChange: () => () => {} } }));
 vi.mock("@/contexts/EmployeeContext", () => ({ useEmployee: () => ({ current: { id: 3 } }) }));
@@ -77,7 +78,7 @@ describe("same-fan order", () => {
   it.each([
     ["returns", (f: { ok: (v: unknown) => void }) => f.ok({ id: 1001, media: [] })],
     ["fails", (f: { no: (e: unknown) => void }) => f.no(new Error("refused"))],
-  ] as const)("the 2nd POST waits for the 1st and goes once the 1st %s", async (_n, end) => {
+  ] as const)("the 2nd POST goes before the 1st answers and names it; once the 1st %s nothing names it", async (_n, end) => {
     const first = { ok: (_v: unknown) => {}, no: (_e: unknown) => {} };
     vi.mocked(relay.post).mockImplementationOnce(() => new Promise((ok, no) => { first.ok = ok; first.no = no; }));
     const { result } = renderHook(() => useSendMessage({ accountId: ACCT, fanId: FAN, hookHandle: stubHandle() }), { wrapper });
@@ -86,10 +87,12 @@ describe("same-fan order", () => {
       void result.current.send({ text: "second" });
     });
     await flush();
-    expect(texts()).toEqual(["first"]);
-    await act(async () => { end(first as never); });
-    await flush();
     expect(texts()).toEqual(["first", "second"]);
+    const [[, , one], [, , two]] = msgPosts();
+    expect(two?.afterOp).toBe(one?.opId);
+    await act(async () => { end(first as never); });
+    await act(async () => { await result.current.send({ text: "third" }); });
+    expect(msgPosts()[2][2]?.afterOp).toBeUndefined();
     expect([locks.mock.calls.length, idbOpen.mock.calls.length]).toEqual([0, 0]);
   });
 

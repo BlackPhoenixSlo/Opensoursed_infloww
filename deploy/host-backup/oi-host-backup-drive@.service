@@ -1,0 +1,15 @@
+[Unit]
+Description=Daily Drive copy of stack %i
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+Environment=RCLONE_CONFIG=/root/.config/rclone/rclone.conf
+ExecStart=/usr/local/bin/oi-host-backup daily %i
+Nice=19
+IOSchedulingClass=idle
+CPUQuota=150%
+IOReadBandwidthMax=/ 80M
+IOWriteBandwidthMax=/ 80M
+TimeoutStartSec=3h

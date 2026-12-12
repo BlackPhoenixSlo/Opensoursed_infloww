@@ -4,7 +4,7 @@
 import { useCallback, useRef, useState, useSyncExternalStore } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
-import { isGatewayDown, relay, RelayError, sendTransportOutcome, type OFMedia, type OFMessage, type RelayContext, type SendMessageBody, type VaultMedia } from "@/lib/relay";
+import { isGatewayDown, relay, relayOrdersSends, RelayError, sendTransportOutcome, type OFMedia, type OFMessage, type RelayContext, type SendMessageBody, type VaultMedia } from "@/lib/relay";
 import { type FanId } from "@/lib/fanId";
 import { relayNow } from "@/lib/ageClock";
 import { bumpAfterSend, patchChatCaches, settleSentRow, type SentMessage } from "@/lib/chatsCache";
@@ -24,6 +24,7 @@ import {
 import { markScriptSent, refreshFanSent } from "@/lib/savedRepliesKeys";
 import { episodeSendAccepted, episodeSendRefused } from "./useUpdateEpisode";
 import { EXECUTOR_MAX_MINUTES } from "@/lib/sendLimits";
+import { msgAttributionKey } from "./useChatAttribution";
 import { useChatMessages } from "./useChatMessages";
 import { scheduledSendsKey } from "./useServerScheduledSends";
 import { afterPaint } from "./useVisibleWait";
@@ -44,8 +45,18 @@ export interface SendOutcome {
 let nextTempId = -1;
 
 let nextPlaceholderId = -1_000_000_000;
-const pendingPosts = new Map<string, Promise<void>>();
 const POST_QUEUE_WAIT_MS = 65_000;
+interface ChatPost { opId: string; afterOp?: string; dispatched: Promise<void>; done: Promise<void> }
+const chatPosts = new Map<string, ChatPost[]>();
+
+function afterOpFor(line: ChatPost[], mine: ChatPost): string | undefined {
+  for (let i = line.indexOf(mine) - 1; i >= 0; i--) {
+    let p: ChatPost | undefined = line[i];
+    for (let n = 0; p && p.afterOp !== mine.opId && n < line.length; n++) p = line.find((q) => q.opId === p!.afterOp);
+    if (!p) return line[i].opId;
+  }
+  return undefined;
+}
 
 const STEP_SENDING: SendFailure = { reason: "This script step is still sending" };
 const STEP_UNCERTAIN: SendFailure = { uncertain: true, reason: "This script step may have sent. Check the chat." };
@@ -186,28 +197,38 @@ export function useSendMessage(opts: UseSendMessageOpts) {
     ): Promise<SendFailure | null> => {
       setInflight((n) => n + 1);
       const key = JSON.stringify([capturedAccountId, String(capturedFanId)]);
-      const previous = pendingPosts.get(key) ?? Promise.resolve();
-      let release!: () => void;
-      const tail = new Promise<void>((resolve) => { release = resolve; });
-      pendingPosts.set(key, tail);
+      const line = chatPosts.get(key) ?? [];
+      chatPosts.set(key, line);
+      const previous = line.at(-1);
+      let dispatch!: () => void;
+      let finish!: () => void;
+      const dispatched = new Promise<void>((resolve) => { dispatch = resolve; });
+      const done = new Promise<void>((resolve) => { finish = resolve; });
+      const mine: ChatPost = { opId: entry.opId, dispatched, done };
+      line.push(mine);
       let queueTimer: ReturnType<typeof setTimeout> | undefined;
-      const ctx: RelayContext = { accountId: capturedAccountId, employeeId, opId: entry.opId, rid: undefined };
+      const ctx: RelayContext = {
+        accountId: capturedAccountId, employeeId, opId: entry.opId, afterOp: undefined, rid: undefined, up: perf.opId ? [perf.opId] : undefined,
+      };
       try {
         markSendQueued(perf);
-        await previous;
+        await previous?.dispatched;
+        if (!relayOrdersSends()) await previous?.done;
         if (sendStash.get(tempId) !== entry) {
           sendPerfFailed(perf, "cancelled");
           return { reason: "Send cancelled" };
         }
+        ctx.afterOp = mine.afterOp = afterOpFor(line, mine);
         markSendPosting(perf);
-        queueTimer = setTimeout(release, POST_QUEUE_WAIT_MS);
-        const server = await relay.post<OFMessage | { status: "reconciled" }>(
+        const posting = relay.post<OFMessage | { status: "reconciled" }>(
           `/api/of/v2/chats/${capturedFanId}/messages`,
           body,
           ctx,
         );
+        dispatch();
+        queueTimer = setTimeout(finish, POST_QUEUE_WAIT_MS);
+        const server = await posting;
         markSendAnswered(perf);
-        release();
         if (!server) throw new Error("Message send returned no receipt");
         if (!("id" in server)) {
           if (server.status !== "reconciled") throw new Error("Message send returned no receipt");
@@ -219,7 +240,7 @@ export function useSendMessage(opts: UseSendMessageOpts) {
           settleChatList(qc, capturedAccountId, capturedFanId, tempId, { id: server.id });
           recordVaultSends(qc, capturedAccountId, capturedFanId, server, body.price ?? 0);
         }
-        qc.invalidateQueries({ queryKey: ["msg-attribution", capturedAccountId, capturedFanId] });
+        qc.invalidateQueries({ queryKey: msgAttributionKey(capturedAccountId, capturedFanId) });
         const firstReceipt = !sendStash.delivered(tempId);
         sendStash.sent(tempId, shownPreviews(qc, tempId));
         if (firstReceipt && body.saved_reply_id != null) {
@@ -260,12 +281,14 @@ export function useSendMessage(opts: UseSendMessageOpts) {
         const echoed = failure.uncertain
           && echoSettled(qc.getQueryData<OFMessage[]>(["messages", capturedAccountId, capturedFanId]), tempId);
         failLocal(tempId, failure);
-        if (!echoed) settleChatList(qc, capturedAccountId, capturedFanId, tempId, failure.uncertain ? "uncertain" : "failed");
+        settleChatList(qc, capturedAccountId, capturedFanId, tempId, echoed ? { id: null } : failure.uncertain ? "uncertain" : "failed");
         return failure;
       } finally {
         clearTimeout(queueTimer);
-        release();
-        if (pendingPosts.get(key) === tail) pendingPosts.delete(key);
+        dispatch();
+        finish();
+        line.splice(line.indexOf(mine), 1);
+        if (line.length === 0 && chatPosts.get(key) === line) chatPosts.delete(key);
         setInflight((n) => n - 1);
       }
     },

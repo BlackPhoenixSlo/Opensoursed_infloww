@@ -3,7 +3,7 @@
 
 import { useState } from "react";
 
-import { SwitchRow } from "@/components/automations/automationPage";
+import { FormBlock, SwitchRow } from "@/components/automations/automationPage";
 import { Sparkles } from "lucide-react";
 
 import { IfModal } from "@/components/ui/ifModal";
@@ -12,11 +12,10 @@ import { dropSaved, styleBoxes, type StyleEngine } from "@/components/automation
 import type { Saved } from "@/components/automations/sentDraft";
 import { useSaveStyleConfig, useStyleConfig, type StyleConfig } from "@/hooks/useStyleConfig";
 
-export function HumanStyleButton({ engine, accountId }: { engine: StyleEngine; accountId: string }) {
+function HumanStyleSwitches({ engine, accountId }: { engine: StyleEngine; accountId: string }) {
   const q = useStyleConfig(accountId);
   const m = useSaveStyleConfig(accountId);
   const [edits, setEdits] = useState<StyleConfig>({});
-  const [open, setOpen] = useState(false);
   const v: StyleConfig = { ...q.data?.defaults, ...q.data?.config, ...edits };
   const set = (k: keyof StyleConfig, on: boolean) => {
     const sent = { [k]: on } as StyleConfig;
@@ -24,20 +23,33 @@ export function HumanStyleButton({ engine, accountId }: { engine: StyleEngine; a
     const settle = () => setEdits((prev) => dropSaved(prev, sent));
     m.mutateAsync(sent).then(settle, settle);
   };
+  if (!q.data) return q.error ? <p className="text-[12px] text-err">{q.error.message}</p> : null;
+  return (
+    <div className="space-y-4">
+      {styleBoxes(engine).map(({ key, label, hint, parent }) => (
+        <SwitchRow key={key} label={label} hint={hint} checked={!!v[key]}
+          disabled={!!parent && !v[parent]} onChange={(on) => set(key, on)} />
+      ))}
+      {m.error && <p className="text-[12px] text-err">{m.error.message}</p>}
+    </div>
+  );
+}
+
+export function HumanStyleBlock(props: { engine: StyleEngine; accountId: string }) {
+  return <FormBlock title="Human style"><HumanStyleSwitches {...props} /></FormBlock>;
+}
+
+export function HumanStyleButton(props: { engine: StyleEngine; accountId: string }) {
+  const loaded = !!useStyleConfig(props.accountId).data;
+  const [open, setOpen] = useState(false);
   return (
     <>
-      <button type="button" className={LEARN} onClick={() => setOpen(true)} disabled={!q.data}>
+      <button type="button" className={LEARN} onClick={() => setOpen(true)} disabled={!loaded}>
         <Sparkles className="h-4 w-4" aria-hidden /><span className="max-sm:sr-only">Human style</span>
       </button>
       {open && (
         <IfModal title="Human style" onClose={() => setOpen(false)} maskClosable>
-          <div className="space-y-4">
-            {styleBoxes(engine).map(({ key, label, hint, parent }) => (
-              <SwitchRow key={key} label={label} hint={hint} checked={!!v[key]}
-                disabled={!!parent && !v[parent]} onChange={(on) => set(key, on)} />
-            ))}
-            {m.error && <p className="text-[12px] text-err">{m.error.message}</p>}
-          </div>
+          <HumanStyleSwitches {...props} />
         </IfModal>
       )}
     </>

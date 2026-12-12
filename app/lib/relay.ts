@@ -90,6 +90,7 @@ export interface RelayContext {
   intent?: "explicit";
   opId?: string;
   opPart?: number;
+  afterOp?: string;
   rid?: string;
   up?: readonly string[];
 }
@@ -118,6 +119,7 @@ function buildHeaders(cells: boolean, init?: RequestInit, ctx?: RelayContext): H
   if (ctx?.intent) headers.set("X-List-Intent", ctx.intent);
   if (ctx?.opId) headers.set("X-Op-Id", ctx.opId);
   if (ctx?.opId && ctx.opPart) headers.set("X-Op-Part", String(ctx.opPart));
+  if (ctx?.afterOp) headers.set("X-After-Op", ctx.afterOp);
   // FormData: the browser must set Content-Type itself for the multipart boundary.
   if (init?.body && !(init.body instanceof FormData) && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
@@ -389,6 +391,12 @@ const FETCH_PRIORITY = (() => {
   return read;
 })();
 
+let sendsOrdered = false;
+
+export function relayOrdersSends(): boolean {
+  return sendsOrdered;
+}
+
 export async function request<T = unknown>(
   path: string,
   init?: RequestInit,
@@ -433,6 +441,7 @@ export async function request<T = unknown>(
     const res = await send(url, { cache: fetchCache, ...priority, ...init, headers, credentials: "same-origin" });
     const rid = res.headers?.get("x-request-id") ?? undefined;
     if (ctx && "rid" in ctx) ctx.rid = rid;
+    if (ctx && "afterOp" in ctx) sendsOrdered = res.headers?.get("x-after-op") != null;
     noteUpstream(ctx?.up, res.headers?.get("server-timing"), rid);
     if (res.status === 401) clearScopedEtagCache();
     if (res.status === 304 && cachedEtag) {

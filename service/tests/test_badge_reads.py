@@ -1472,4 +1472,216 @@ async def case_unread_filter_click_answers_from_the_badge_read():
         assert relay_cache.peek("list_chats", A, utd.UNREAD_VIEW_KEY) is None, "dropped mid-read: no seed"
 
 
+
+def _no_holds() -> None:
+    app_open_warm._exits.clear()
+    of_pacing._gates.clear()
+    server._CHATS_429_HOLD._held.clear()
+
+
+async def _unread_click() -> int:
+    request = server._request_ctx.set(None)
+    try:
+        with _swap(server, "_active_for", lambda _req: lambda: A):
+            return (await server.unread_click_refresh())["pages"]
+    finally:
+        server._request_ctx.reset(request)
+
+
+async def _click_settled() -> None:
+    for task in list(badge_reads._clicks.values()):
+        await task
+
+
+def _held_unread(rows: list, asked_at: int, more: bool = True) -> None:
+    import unread_total_decide as utd
+    relay_cache.put("list_chats", A, utd.UNREAD_VIEW_KEY, {"list": rows, "hasMore": more, "asked_at": asked_at}, 600)
+
+
+def _aged(fan: int) -> dict:
+    return {**_row(fan), "lastMessage": {"id": fan * 10, "createdAt": _iso(int(time.time() * 1000) - 600_000)}}
+
+
+def _unread_view_fans() -> tuple[list, bool]:
+    import unread_total_decide as utd
+    held = relay_cache.peek("list_chats", A, utd.UNREAD_VIEW_KEY)
+    return [r["withUser"]["id"] for r in held["list"]], held["hasMore"]
+
+
+async def case_unread_click_reads_one_page_when_the_list_is_young():
+    wire = _Wire(unread=[_row(1000 + i) for i in range(35)])
+    with _world(wire) as (clock, _pub, _lines):
+        _no_holds()
+        _held_unread([_aged(3000 + i) for i in range(24)], clock.t - 19_999)
+        assert await _unread_click() == 1
+        await _click_settled()
+        assert [(q["filter"], q["limit"], q["offset"]) for _p, q in wire.calls] == [("unread", "10", "0")]
+        assert _unread_view_fans()[0] == [1000 + i for i in range(10)] + [3000 + i for i in range(15)]
+
+
+async def case_unread_click_reads_two_pages_when_old_or_missing():
+    for why, asked_at in (("20 s old", -20_000), ("no saved copy", None)):
+        wire = _Wire(unread=[_row(1000 + i) for i in range(35)])
+        with _world(wire) as (clock, _pub, _lines):
+            _no_holds()
+            if asked_at is not None:
+                _held_unread([_row(F)], clock.t + asked_at)
+            assert await _unread_click() == 2, why
+            await _click_settled()
+            assert [(q["limit"], q["offset"]) for _p, q in wire.calls] == [("10", "0"), ("10", "10")], why
+
+
+async def case_unread_click_skips_while_held():
+    import unread_total_decide as utd
+    exc = OFAPIError(429, "slow down")
+    legs = (
+        ("list 429 hold", lambda: server._CHATS_429_HOLD.hold(("list_chats", A, *utd.UNREAD_VIEW_KEY), exc, 5)),
+        ("exit 429 hold", lambda: app_open_warm.hold(A, 30)),
+    )
+    for why, hold in legs:
+        wire = _Wire(unread=[_row(F)])
+        with _world(wire) as (_clock, _pub, _lines):
+            _no_holds()
+            hold()
+            try:
+                assert await _unread_click() == 0, why
+                await _click_settled()
+                assert wire.calls == [], (why, wire.calls)
+            finally:
+                _no_holds()
+    wire = _Wire(unread=[_row(F)])
+    with _world(wire), _swap(of_pacing, "cooling", lambda _aid, *_a: True):
+        _no_holds()
+        assert await _unread_click() == 0 and wire.calls == [], "pacing gate cooling"
+
+
+async def case_unread_click_overwrites_a_busy_head():
+    wire = _Wire(unread=[_row(1000 + i) for i in range(35)])
+    with _world(wire) as (clock, _pub, _lines):
+        _no_holds()
+        _held_unread([_row(1005)] + [_aged(3000 + i) for i in range(24)], clock.t - 60_000)
+        assert await _unread_click() == 2
+        await _click_settled()
+        fans, more = _unread_view_fans()
+        assert fans == [1000 + i for i in range(20)] + [3000 + i for i in range(5)], fans
+        assert more is True
+
+
+async def case_unread_click_dedupes_in_flight():
+    wire = _Wire(unread=[_row(F)])
+    with _world(wire) as (_clock, _pub, _lines):
+        _no_holds()
+        assert await _unread_click() == 2
+        assert await _unread_click() == 0, "a second click while the first reads"
+        await _click_settled()
+        assert len(wire.calls) == 1, wire.calls
+        assert _unread_view_fans() == ([F], False)
+
+
+async def case_unread_click_yields_to_a_write_mid_read():
+    import unread_total_decide as utd
+    wire = _Wire(unread=[_row(F)])
+    answer = wire._answer
+
+    def drop_mid_read(method, url):
+        relay_cache.invalidate("list_chats", A)
+        return answer(method, url)
+
+    wire._answer = drop_mid_read
+    with _world(wire) as (clock, _pub, _lines):
+        _no_holds()
+        _held_unread([_row(G)], clock.t - 60_000)
+        assert await _unread_click() == 2
+        await _click_settled()
+        assert len(wire.calls) == 1
+        assert relay_cache.peek("list_chats", A, utd.UNREAD_VIEW_KEY) is None, "fenced out: no put"
+
+
+async def case_unread_click_writes_nothing_when_the_tail_falls_short():
+    import unread_total_decide as utd
+    wire = _Wire(unread=[_row(1000 + i) for i in range(35)])
+    with _world(wire) as (clock, _pub, _lines):
+        _no_holds()
+        _held_unread([_aged(3000 + i) for i in range(4)], clock.t - 60_000)
+        before = relay_cache.peek("list_chats", A, utd.UNREAD_VIEW_KEY)
+        assert await _unread_click() == 2
+        await _click_settled()
+        assert len(wire.calls) == 2
+        assert relay_cache.peek("list_chats", A, utd.UNREAD_VIEW_KEY) == before, "20 fresh + 4 old < 25: no put"
+
+
+async def case_unread_click_keeps_the_old_tails_age():
+    wire = _Wire(unread=[_row(1000 + i) for i in range(35)])
+    with _world(wire) as (clock, _pub, _lines):
+        _no_holds()
+        _held_unread([_aged(3000 + i) for i in range(24)], clock.t - 19_000)
+        assert await _unread_click() == 1
+        await _click_settled()
+        clock.t += badge_reads.CLICK_FRESH_MS
+        _no_holds()
+        assert await _unread_click() == 2, "the tail was never re-read: the next click reads 2 pages"
+
+
+async def case_unread_click_toggles_read_once_per_window():
+    wire = _Wire(unread=[_row(1000 + i) for i in range(35)])
+    with _world(wire) as (clock, _pub, _lines):
+        _no_holds()
+        assert await _unread_click() == 2
+        await _click_settled()
+        calls = len(wire.calls)
+        clock.t += badge_reads.CLICK_FRESH_MS - 1
+        assert await _unread_click() == 0 and len(wire.calls) == calls, "All/Unread toggles inside 20 s: 0 calls"
+        clock.t += 1
+        assert await _unread_click() == 2
+
+
+async def case_unread_click_reads_what_a_complete_copy_needs():
+    for why, held_n, wire_n, pages in (("15 held, fresh", 15, 16, 2), ("5 held, fresh", 5, 6, 1)):
+        wire = _Wire(unread=[_row(1000 + i) for i in range(wire_n)])
+        with _world(wire) as (clock, _pub, _lines):
+            _no_holds()
+            _held_unread([_row(1001 + i) for i in range(held_n)], clock.t - 1_000, more=False)
+            assert await _unread_click() == pages, why
+            await _click_settled()
+            assert _unread_view_fans() == ([1000 + i for i in range(wire_n)], False), why
+
+
+async def case_unread_click_skips_a_complete_copy_no_read_can_land():
+    wire = _Wire(unread=[_row(1000 + i) for i in range(22)])
+    with _world(wire) as (clock, _pub, _lines):
+        _no_holds()
+        _held_unread([_row(1000 + i) for i in range(22)], clock.t - 60_000, more=False)
+        assert await _unread_click() == 0 and wire.calls == []
+
+
+async def case_unread_click_off_with_the_kill_switch():
+    wire = _Wire(unread=[_row(F)])
+    with _world(wire, knob="off") as (_clock, _pub, _lines):
+        _no_holds()
+        assert await _unread_click() == 0 and wire.calls == []
+
+
+async def case_unread_click_skips_while_a_badge_read_runs():
+    wire = _Wire(unread=[_row(F)])
+    with _world(wire) as (_clock, _pub, _lines):
+        _no_holds()
+        badge = asyncio.create_task(asyncio.sleep(60), name=f"badge-read:{A}")
+        badge_reads._reading[A] = badge
+        try:
+            assert await _unread_click() == 0
+        finally:
+            badge.cancel()
+            badge_reads._reading.pop(A, None)
+        await _click_settled()
+        assert wire.calls == []
+
+
+async def case_unread_click_skips_non_onlyfans_accounts():
+    import platforms
+    wire = _Wire(unread=[_row(F)])
+    with _world(wire), _swap(platforms, "for_account", lambda _aid: platforms.get("fansly")):
+        _no_holds()
+        assert await _unread_click() == 0 and wire.calls == []
+
+
 _harness.run()

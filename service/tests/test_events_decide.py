@@ -421,6 +421,16 @@ def test_ended_since(frames, since, evicted, wants, expected):
     assert ed.ended_since(_ended_rings(*frames, evicted=evicted), since, lambda f: wants) is expected
 
 
+@table("queue_empty, batch_open, lost, expected", [
+    (True, False, False, f"{E}.3"),
+    (False, False, False, None),
+    (True, True, False, None),
+    (True, False, True, None),
+])
+def test_ping_eid(queue_empty, batch_open, lost, expected):
+    assert ed.ping_eid(Rings(E, 3), queue_empty, batch_open, lost) == expected
+
+
 if __name__ == "__main__":
     n = 0
     for name, fn in list(globals().items()):

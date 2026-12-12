@@ -12,6 +12,7 @@ import {
   routePreloadTask,
   STEP_GAP_MS,
   STEP_IDLE_TIMEOUT_MS,
+  TASK_TIMEOUT_MS,
 } from "./idlePreload";
 
 function createHarness(opts?: {
@@ -219,6 +220,20 @@ describe("createIdlePreloadScheduler", () => {
     h.setHidden(false);
     await vi.advanceTimersByTimeAsync(32 + INITIAL_SETTLE_MS + IDLE_TIMEOUT_MS);
     expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it("a task that never settles stops holding the queue after TASK_TIMEOUT_MS", async () => {
+    const h = createHarness();
+    const nextRun = vi.fn();
+    h.scheduler.enqueue([
+      { key: "hung", priority: 1, run: () => new Promise(() => {}) },
+      { key: "next", priority: 2, run: nextRun },
+    ]);
+    await vi.advanceTimersByTimeAsync(32 + INITIAL_SETTLE_MS + IDLE_TIMEOUT_MS);
+    await vi.advanceTimersByTimeAsync(STEP_GAP_MS + STEP_IDLE_TIMEOUT_MS);
+    expect(nextRun).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(TASK_TIMEOUT_MS + STEP_GAP_MS + STEP_IDLE_TIMEOUT_MS);
+    expect(nextRun).toHaveBeenCalledTimes(1);
   });
 
   it("swallows chunk load failures without unhandled rejections and allows explicit retry later", async () => {

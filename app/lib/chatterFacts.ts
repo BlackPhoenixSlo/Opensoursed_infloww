@@ -112,12 +112,17 @@ export function shellFacts(): Meta {
   return { shell: installed ? "installed" : "tab" };
 }
 
-function heap(): Meta {
-  const m = (performance as Performance & { memory?: { usedJSHeapSize?: number; jsHeapSizeLimit?: number } }).memory;
-  return {
-    heapUsedMb: num(m?.usedJSHeapSize) ? round1(m.usedJSHeapSize / MB) : undefined,
-    heapLimitMb: num(m?.jsHeapSizeLimit) ? round1(m.jsHeapSizeLimit / MB) : undefined,
-  };
+export function heap(): { heapUsedMb?: number; heapLimitMb?: number } {
+  try {
+    const m = typeof performance === "undefined" ? undefined
+      : (performance as Performance & { memory?: { usedJSHeapSize?: number; jsHeapSizeLimit?: number } }).memory;
+    return {
+      ...(num(m?.usedJSHeapSize) ? { heapUsedMb: round1(m.usedJSHeapSize / MB) } : {}),
+      ...(num(m?.jsHeapSizeLimit) ? { heapLimitMb: round1(m.jsHeapSizeLimit / MB) } : {}),
+    };
+  } catch {
+    return {};
+  }
 }
 
 export function syncFacts(): Meta {

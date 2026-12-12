@@ -5,6 +5,7 @@ import { useCallback } from "react";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 
 import { refreshFanSent } from "@/lib/savedRepliesKeys";
+import { msgAttributionKey } from "@/hooks/useChatAttribution";
 import { dropSeedMessage } from "@/hooks/useChatMessagesLocal";
 import { relay, RelayError, type OFMessage } from "@/lib/relay";
 import { isValidFanId, type FanId } from "@/lib/fanId";
@@ -57,7 +58,7 @@ export function useUnsendMessage(accountId: string | null, fanId: FanId | null) 
           // OF answers {"success": true}; a 2xx without it is a refusal.
           if (resp?.success !== true) throw new Error(NOT_CONFIRMED);
           dropSeedMessage(qc, accountId, fanId, id);
-          qc.invalidateQueries({ queryKey: ["msg-attribution", accountId, fanId] });
+          qc.invalidateQueries({ queryKey: msgAttributionKey(accountId, fanId) });
           void refreshFanSent(qc, accountId, fanId);
           return resp;
         } catch (err) {

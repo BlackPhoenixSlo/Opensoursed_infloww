@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import hashlib
 import json
 import logging
@@ -266,6 +267,19 @@ def _replayed_send(state: str, result: str | None) -> Sent:
     return Sent(json.loads(result) if result else None, True)
 
 
+def _db_timed(fn):
+    @functools.wraps(fn)
+    def timed(*args, **kwargs):
+        from of_client import timing_add
+        t0 = time.monotonic()
+        try:
+            return fn(*args, **kwargs)
+        finally:
+            timing_add("db_s", time.monotonic() - t0)
+    return timed
+
+
+@_db_timed
 def _claim(platform: str, account: str, op: str, kind: str, target: str, dig: str,
            epoch: int | None) -> Sent | None:
     import cell_hold
@@ -426,6 +440,7 @@ def record_uncertain(db: sqlite3.Connection, platform: str, account: str, kind: 
          data_gen, upstream_id, json.dumps(result)))
 
 
+@_db_timed
 def _finish(account: str, op: str, state: str, budget: send_tripwire.Budget, result: Any = None) -> None:
     head = result[0] if isinstance(result, (list, tuple)) and result else result
     upstream = head.get("id") if isinstance(head, dict) else None
@@ -683,6 +698,15 @@ async def adispatch(platform: str, account: str, op: str, kind: str, target: str
     result = await claim.awire(send_fn)
     await asyncio.to_thread(claim.done, result)
     return Sent(result, False)
+
+
+def op_state(account: str, op: str) -> str | None:
+    try:
+        with contextlib.closing(_connect()) as db:
+            row = db.execute("SELECT state FROM send_ops WHERE account=? AND op_id=?", (str(account), op)).fetchone()
+    except sqlite3.Error:
+        return None
+    return row[0] if row else None
 
 
 def cells() -> bool:

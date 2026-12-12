@@ -454,12 +454,13 @@ export function pushArrival(raw: unknown, now = Date.now()): Arrival | null {
 }
 
 export function deliverPushNotice(
-  raw: unknown, settingsFor: (aid: string, arrival: Arrival) => NotifSettings | null,
+  raw: unknown, settingsFor: (aid: string) => NotifSettings,
+  takes: (arrival: Arrival) => boolean,
   allows: (arrival: Arrival) => Verdict = () => true,
 ): boolean {
   const a = pushArrival(raw);
-  const settings = a && settingsFor(a.accountId, a);
-  if (!a || !settings) return false;
+  if (!a || !takes(a)) return false;
+  const settings = settingsFor(a.accountId);
   whenAllowed(allows(a), () => { if (claimUnseen(a.accountId, a.id)) pingNotification(settings, a); });
   return true;
 }

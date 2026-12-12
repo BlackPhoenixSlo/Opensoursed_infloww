@@ -1,4 +1,5 @@
-const isString = (n) => n?.type === "Literal" && typeof n.value === "string";
+const isString = (n) => (n?.type === "Literal" && typeof n.value === "string")
+  || (n?.type === "ConditionalExpression" && isString(n.consequent) && isString(n.alternate));
 
 const rule = {
   meta: {

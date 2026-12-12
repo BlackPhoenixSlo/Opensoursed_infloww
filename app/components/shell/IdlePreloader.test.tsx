@@ -100,7 +100,7 @@ describe("IdlePreloader", () => {
     expect(state.prefetch).toHaveBeenCalledWith("/messages-pro", { kind: "full" });
   });
 
-  it("full-prefetches /growth/vault-pro instead of /messages-pro for an owner on /", async () => {
+  it("full-prefetches /messages-pro first for an owner on / too", async () => {
     state.chatterOnly = false;
     state.grantedPages = null;
     const qc = new QueryClient();
@@ -115,7 +115,6 @@ describe("IdlePreloader", () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(40 + INITIAL_SETTLE_MS + IDLE_TIMEOUT_MS);
     });
-    expect(state.prefetch).toHaveBeenCalledWith("/growth/vault-pro", { kind: "full" });
-    expect(state.prefetch).not.toHaveBeenCalledWith("/messages-pro", { kind: "full" });
+    expect(state.prefetch).toHaveBeenCalledWith("/messages-pro", { kind: "full" });
   });
 });

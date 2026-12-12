@@ -4,7 +4,7 @@
 import { useQuery } from "@tanstack/react-query";
 
 import { relay } from "@/lib/relay";
-import { type FanId } from "@/lib/fanId";
+import { sameUserId, type FanId } from "@/lib/fanId";
 
 export interface AttributionEntry {
   employee_id: number | null;
@@ -21,13 +21,25 @@ export interface AttributionResponse {
   by_msg_id: Record<string, AttributionEntry>;
 }
 
+const MSG_ATTRIBUTION = "msg-attribution";
+
+export function msgAttributionKey(accountId: string | null, fanId: FanId | null, oldestId?: number | null) {
+  return oldestId === undefined ? [MSG_ATTRIBUTION, accountId, fanId] : [MSG_ATTRIBUTION, accountId, fanId, oldestId];
+}
+
+export function isMsgAttributionKey(key: readonly unknown[], accountId: string, fanId: FanId): boolean {
+  const [kind, acct, fan] = key;
+  return kind === MSG_ATTRIBUTION && acct === accountId && (typeof fan === "number" || typeof fan === "string")
+    && sameUserId(fan, fanId);
+}
+
 export function useChatAttribution(
   accountId: string | null,
   fanId: FanId | null,
   oldestId: number | null,
 ) {
   return useQuery<AttributionResponse>({
-    queryKey: ["msg-attribution", accountId, fanId, oldestId],
+    queryKey: msgAttributionKey(accountId, fanId, oldestId),
     enabled: !!accountId && fanId != null,
     queryFn: () => {
       const params = new URLSearchParams();

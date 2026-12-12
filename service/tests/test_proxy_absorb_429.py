@@ -245,11 +245,11 @@ async def case_send_bookkeeping_once_for_two_429s():
         session.add(Account(id=AID, nickname=AID))
         await session.commit()
 
-    req = types.SimpleNamespace(method="POST", headers={"x-account-id": AID}, query_params={})
+    req = types.SimpleNamespace(method="POST", headers={"x-account-id": AID}, query_params={}, state=types.SimpleNamespace())
     token = server._request_ctx.set(req)
     try:
         with patch.object(server, "_load_client", return_value=client):
-            result = await server.send_message(req, 42, server.SendMessageBody(text="hello"))
+            result = await _harness.call_route(server.send_message, req, 42, server.SendMessageBody(text="hello"))
         assert result["id"] == 41234
         assert len(posts) == 3 and posts[0] == posts[1] == posts[2]
         assert dm_rate.snapshot()[AID]["now"] == 1
@@ -281,12 +281,12 @@ async def case_cotag_recovery_does_not_replay_on_429():
         raise AssertionError("co-tag recovery replayed")
 
     client.post_json = post
-    req = types.SimpleNamespace(method="POST", headers={"x-account-id": AID}, query_params={})
+    req = types.SimpleNamespace(method="POST", headers={"x-account-id": AID}, query_params={}, state=types.SimpleNamespace())
     token = server._request_ctx.set(req)
     try:
         with patch.object(server, "_load_client", return_value=client):
             try:
-                await server.send_message(req, 43, server.SendMessageBody(text="hello"))
+                await _harness.call_route(server.send_message, req, 43, server.SendMessageBody(text="hello"))
             except HTTPException as e:
                 assert e.status_code == 502 and e.detail["upstream_status"] == 429
             else:

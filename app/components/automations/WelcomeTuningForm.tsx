@@ -115,8 +115,8 @@ export function ImportantSettings({ fromAutomation, ...p }: Props & { fromAutoma
         hint="share of new fans whose first reply is the bot opener lines; 0 = only when he asks if it's a bot" />
       <KnobSwitch {...p} field="gifs_on" label="GIFs" hint="reaction GIFs when Jev says one fits"
         checked={d.gifs_on} onChange={(on) => edit({ type: "switch", k: "gifs_on", on })} />
-      <KnobSwitch {...p} field="emojis_on" label="Emojis" hint="off = emojis are removed from every reply"
-        checked={d.emojis_on} onChange={(on) => edit({ type: "switch", k: "emojis_on", on })} />
+      <KnobSwitch {...p} field="emojis_on" label="Remove emojis" hint="on = every emoji is removed from replies"
+        checked={!d.emojis_on} onChange={(on) => edit({ type: "switch", k: "emojis_on", on: !on })} />
       <KnobSwitch {...p} field="pace_on" label="Human timing" hint="waits and types like a person before each bubble"
         checked={d.pace_on} onChange={(on) => edit({ type: "pace_on", on })} />
     </FormBlock>

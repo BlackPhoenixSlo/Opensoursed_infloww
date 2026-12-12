@@ -66,6 +66,7 @@ _muted: dict[tuple[str, int], tuple[bool, int]] = {}
 _intents: dict[str, tuple[decide.Intent, ...]] = {}
 _intent_ids = itertools.count(1)
 _reads: set[asyncio.Task] = set()  # held: a bare task may be collected
+_reading: dict[str, asyncio.Task] = {}
 _proxy_down: frozenset[str] = frozenset()
 _proxy_at: int | None = None
 _polled: dict[str, int] = {}
@@ -493,11 +494,14 @@ async def tick() -> None:
             read = _queue_read(aid) if verdict.queue else _read(aid, "poll" if aid in down else "frame")
             t = asyncio.create_task(read, name=f"badge-read:{aid}")
             _reads.add(t)
+            _reading[aid] = t
             t.add_done_callback(lambda _t, a=aid: _read_done(_t, a))
 
 
 def _read_done(task: asyncio.Task, account_id: str) -> None:
     _reads.discard(task)
+    if _reading.get(account_id) is task:
+        del _reading[account_id]
     sent_at = None if task.cancelled() or task.exception() is not None else task.result()
     with _lock:
         _first_read_events.pop(account_id, None)
@@ -505,7 +509,7 @@ def _read_done(task: asyncio.Task, account_id: str) -> None:
             _gates[account_id] = decide.done(_gates[account_id], sent_at)
 
 
-def _list_unread(account_id: str) -> _List:
+def _list_unread(account_id: str, pages_max: int = 2) -> _List:
     client = relay_host.load_client(account_id)
     with relay_host.priority_lane_background(account_id):
         asked_at = _clock()
@@ -513,7 +517,7 @@ def _list_unread(account_id: str) -> _List:
             frames_at_ask = _frame_n.get(account_id, 0)
         pages: list[list] = []
         has_more, failed, sent_at = False, None, None
-        for offset in (0, PAGE):
+        for offset in (0, PAGE)[:pages_max]:
             if offset and (len(pages[0]) < PAGE or not has_more):
                 break
             try:
@@ -585,32 +589,49 @@ async def _read(account_id: str, kind: str) -> int | None:
         return await _read_fenced(account_id, kind, fence)
 
 
-def _unread_view(got: _List) -> dict | None:
+def _complete_view(got: _List) -> dict | None:
     if got.has_more or got.partial or got.failed is not None:
         return None
     return {"list": got.rows, "hasMore": False, "asked_at": got.asked_at}
 
 
+def _unread_view(got: _List, held: Any) -> dict | None:
+    if (view := _complete_view(got)) is not None:
+        return view
+    old = held if isinstance(held, dict) else {}
+    fresh = {window_fan_id(r) for r in got.rows}
+    floor = utd.created_ms(got.rows[-1]) if got.rows else None
+    tail = [r for r in old.get("list") or () if floor is not None and window_fan_id(r) not in fresh
+            and (at := utd.created_ms(r)) is not None and at < floor]
+    rows = (got.rows + tail)[:utd.WINDOW]
+    if len(rows) < utd.WINDOW:
+        return None
+    old_at = old.get("asked_at")
+    asked_at = min(old_at, got.asked_at) if tail and isinstance(old_at, (int, float)) else got.asked_at
+    return {"list": rows, "hasMore": True, "asked_at": asked_at}
+
+
+async def _walk_unread(aid: str, caller: str, log_as: str, pages: int = 2) -> tuple[_List | None, bool]:
+    try:
+        got = await of_pacing.walk(aid, caller, lambda: asyncio.to_thread(_list_unread, aid, pages))
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:  # noqa: BLE001 — a failed read flips nothing; the next frame or click asks again
+        log.info("%s_failed account=%s error=%s", log_as, aid, type(exc).__name__)
+        return None, _hold(aid, exc)
+    finally:
+        app_open_warm.note_read(aid)
+    return got, got.failed is not None and _hold(aid, got.failed)
+
+
 async def _read_fenced(account_id: str, kind: str, fence: int) -> int | None:
     aid = account_id
-    exit_held = False
     with _lock:
         retry = aid in _retry_due
         _retry_due.discard(aid)
         if aid not in _sets:
             _first_read_events[aid] = decide.UnreadSet(_clock() - 1)
-    try:
-        got = await of_pacing.walk(aid, "badge_attribution", lambda: asyncio.to_thread(_list_unread, aid))
-    except asyncio.CancelledError:
-        raise
-    except Exception as exc:  # noqa: BLE001 — a failed read flips nothing; the next frame asks again
-        got = None
-        log.info("badge_read_failed account=%s error=%s", aid, type(exc).__name__)
-        exit_held = _hold(aid, exc)
-    finally:
-        app_open_warm.note_read(aid)
-    if got is not None and got.failed is not None:
-        exit_held = _hold(aid, got.failed)
+    got, exit_held = await _walk_unread(aid, "badge_attribution", "badge_read")
     if exit_held and not retry:
         with _lock:
             _retry_due.add(aid)
@@ -635,7 +656,7 @@ async def _read_fenced(account_id: str, kind: str, fence: int) -> int | None:
     if decide.settles(got.calls, mismatch):
         counter, complete, mismatch = await _settle(aid, decide._counted(got.rows), counter,
                                                    asked_at, got.frames_at_ask)
-    view = _unread_view(got) if relay_cache.fence_holds(fence) else None
+    view = _complete_view(got) if relay_cache.fence_holds(fence) else None
     from accounts_admin_api import held_window
     flips: list[tuple[int, int]] = []
     r: int | None = None
@@ -673,6 +694,61 @@ async def _read_fenced(account_id: str, kind: str, fence: int) -> int | None:
              "restricted=%s", aid, kind, got.calls, len(got.rows), "-" if counter is None else counter,
              int(complete), int(mismatch), len(flips), "-" if r is None else r)
     return got.sent_at
+
+
+CLICK_FRESH_MS = 20_000
+_clicks: dict[str, asyncio.Task] = {}
+_clicked_at: dict[str, int] = {}
+
+
+def click_pages(held: Any, now: int) -> int:
+    at = held.get("asked_at") if isinstance(held, dict) else None
+    pages = 1 if isinstance(at, (int, float)) and now - at < CLICK_FRESH_MS else 2
+    if isinstance(held, dict) and held.get("hasMore") is False:
+        n = len(held.get("list") or ())
+        return 0 if n > 2 * PAGE else max(pages, 1 if n < PAGE else 2)
+    return pages
+
+
+def click_refresh(account_id: str) -> int:
+    aid = str(account_id)
+    if not ENABLED:
+        return 0
+    running = _clicks.get(aid)
+    if running is not None and not running.done():
+        return 0
+    badge = _reading.get(aid)
+    if badge is not None and not badge.done():
+        return 0
+    if of_pacing.cooling(aid) or app_open_warm.exit_held_s(aid) > 0:
+        return 0
+    now = _clock()
+    if now - _clicked_at.get(aid, now - CLICK_FRESH_MS) < CLICK_FRESH_MS:
+        return 0
+    pages = click_pages(relay_cache.peek("list_chats", aid, utd.UNREAD_VIEW_KEY), now)
+    if not pages:
+        return 0
+    _clicked_at[aid] = now
+    task = _clicks[aid] = asyncio.create_task(_click_read(aid, pages), name=f"unread-click:{aid}")
+    task.add_done_callback(lambda t, a=aid: _click_done(t, a))
+    return pages
+
+
+def _click_done(task: asyncio.Task, aid: str) -> None:
+    if _clicks.get(aid) is task:
+        del _clicks[aid]
+
+
+async def _click_read(aid: str, pages: int) -> None:
+    with relay_cache.write_fence("list_chats", aid, utd.UNREAD_VIEW_KEY) as fence:
+        got, _ = await _walk_unread(aid, "unread_click", "unread_click", pages)
+        if got is None:
+            return
+        view = _unread_view(got, relay_cache.peek("list_chats", aid, utd.UNREAD_VIEW_KEY))
+        put = view is not None and relay_cache.put("list_chats", aid, utd.UNREAD_VIEW_KEY, view,
+                                                   relay_host.list_chats_ttl(), fence=fence)
+    log.info("unread_click account=%s pages=%d calls=%d rows=%d put=%d", aid, pages, got.calls,
+             len(got.rows), int(put))
 
 
 def _walk_calls(account_id: str, kind: str) -> int:

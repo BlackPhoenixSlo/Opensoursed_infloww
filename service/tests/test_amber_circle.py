@@ -299,9 +299,9 @@ async def case_restrict_moves_amber_and_r():
         writer = _Writer()
         async with _unrestricted_after(M, F):
             with _routes(writer, clock):
-                await server.of_restrict_user(M, request=None, ack=False, hide=False)
+                await _harness.call_route(server.of_restrict_user, M, request=None, ack=False, hide=False)
                 assert (_slot()["n"], _slot()["amber"]) == (1, 0), ("restrict owed M: amber -1, red holds", _slot())
-                await server.of_restrict_user(F, request=None, ack=False, hide=False)
+                await _harness.call_route(server.of_restrict_user, F, request=None, ack=False, hide=False)
                 assert (_slot()["n"], _slot()["amber"]) == (0, 0), ("restrict unread F: R +1 at once", _slot())
                 assert badge_reads.restricted_unread(A) == 1
                 await server.of_unrestrict_user(F, request=None, unhide=False)
@@ -323,7 +323,7 @@ async def case_restrict_badge_reads_off():
         writer = _Writer()
         async with _unrestricted_after(M, F):
             with _routes(writer, clock):
-                await server.of_restrict_user(F, request=None, ack=False, hide=False)
+                await _harness.call_route(server.of_restrict_user, F, request=None, ack=False, hide=False)
                 assert (_slot()["n"], _slot()["amber"]) == (0, 1), ("restrict unread F: R +1 at once", _slot())
                 await _land_window([_row(M), _row(F, unread=1)])
                 await server.of_unrestrict_user(F, request=None, unhide=False)
@@ -339,7 +339,7 @@ async def case_lift_restores_amber_no_window_read():
         writer = _Writer()
         async with _unrestricted_after(M):
             with _routes(writer, clock):
-                await server.of_restrict_user(M, request=None, ack=False, hide=False)
+                await _harness.call_route(server.of_restrict_user, M, request=None, ack=False, hide=False)
                 assert _slot()["amber"] == 0, ("restrict owed M: amber -1", _slot())
                 held = relay_cache.peek("list_chats", A, WINDOW_KEY)
                 assert held is not None, "the route patches the held window, never drops it"
@@ -954,7 +954,7 @@ async def case_mass_clears_amber():
 async def case_send_clears_amber_before_echo():
     with _world(_Wire(), "off") as (clock, _), _routes(_Writer(), clock), _quiet_hooks():
         await _land_window([_row(F)])
-        await server.send_message(None, F, server.SendMessageBody(text="answered"))
+        await _harness.call_route(server.send_message, None, F, server.SendMessageBody(text="answered"))
         assert _slot()["amber"] == 0, _slot()
         assert _held_window() is None
 
@@ -964,7 +964,7 @@ async def case_restrict_ack_hide_clears_amber():
     with _world(_Wire(), "off") as (clock, _), _routes(writer, clock), _quiet_hooks():
         await _land_window([_row(F), _row(M)])
         async with _unrestricted_after(F):
-            result = await server.of_restrict_user(F, request=None, ack=True, hide=True)
+            result = await _harness.call_route(server.of_restrict_user, F, request=None, ack=True, hide=True)
             assert result["acked"] and result["hidden"], result
             assert _slot()["amber"] == 1, _slot()
 
@@ -973,7 +973,7 @@ async def case_restrict_hide_removes_cached_row():
     with _world(_Wire()) as (clock, _), _routes(_Writer(), clock):
         await _land_window([_row(F), _row(M)])
         async with _unrestricted_after(F):
-            assert (await server.of_restrict_user(F, request=None, ack=False, hide=True))["hidden"]
+            assert (await _harness.call_route(server.of_restrict_user, F, request=None, ack=False, hide=True))["hidden"]
             held = _held_window()
             assert held is None or F not in {r["withUser"]["id"] for r in held["list"]}, held
             assert _slot()["amber"] == 1, _slot()
@@ -993,7 +993,7 @@ async def case_unhide_then_page0_get_restores_amber():
         await _land_window([_row(F), _row(M)])
         assert _slot()["amber"] == 2, _slot()
         async with _unrestricted_after(F):
-            await server.of_restrict_user(F, request=None, ack=False, hide=True)
+            await _harness.call_route(server.of_restrict_user, F, request=None, ack=False, hide=True)
             await server.of_unrestrict_user(F, request=None, unhide=True)
             assert _held_window() is None and _slot()["amber"] == 1, _slot()
             await server.list_chats(limit=25, offset=0, order="recent", filter=None, list_id=None,
@@ -1014,7 +1014,7 @@ async def case_lift_corrects_newer_attribution_row():
     with _world(wire) as (clock, _), _routes(_Writer(), clock):
         await _land_window([_row(F, unread=1)])
         async with _unrestricted_after(F):
-            await server.of_restrict_user(F, request=None, ack=False, hide=False)
+            await _harness.call_route(server.of_restrict_user, F, request=None, ack=False, hide=False)
             clock.t += 1000
             await badge_reads._read(A, "frame")
             assert badge_reads.restricted_unread(A) == 1
@@ -1158,7 +1158,7 @@ async def case_reply_patches_window_and_badges_without_of_read():
         await _warm_other_list_and_count()
         before = await accounts_admin_api._compute_roster_count_of(A)
         assert (before["unread"], before["owe_reply"]) == (1, 2), before
-        sent = await server.send_message(None, F, server.SendMessageBody(text="answered"))
+        sent = await _harness.call_route(server.send_message, None, F, server.SendMessageBody(text="answered"))
         held = _held_window()
         assert held is not None, "our reply patches the window, never drops it"
         top = held["list"][0]
@@ -1190,7 +1190,7 @@ async def case_reply_clears_unread_with_unread_total_unset():
     with _world(_Wire(), unread_total_enabled=False) as (clock, _), _quiet_hooks():
         with _routes(_IdWriter(clock), clock):
             await _land_window([_row(F, unread=1)])
-            await server.send_message(None, F, server.SendMessageBody(text="answered"))
+            await _harness.call_route(server.send_message, None, F, server.SendMessageBody(text="answered"))
         row = _held_window()["list"][0]
         assert not row["hasUnread"] and row["unreadMessagesCount"] == 0, row
 
@@ -1201,7 +1201,7 @@ async def case_reply_preserves_newer_inbound_with_unread_total_unset():
         row["lastMessage"]["createdAt"] = _iso(clock.t + 5000)
         with _routes(_IdWriter(clock), clock):
             await _land_window([row])
-            await server.send_message(None, F, server.SendMessageBody(text="answered"))
+            await _harness.call_route(server.send_message, None, F, server.SendMessageBody(text="answered"))
         assert _held_window()["list"] == [row]
 
 

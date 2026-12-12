@@ -18,7 +18,8 @@ def _fan(**set_) -> SimpleNamespace:
     base = dict.fromkeys(("real_name", "custom_nickname", "his_age", "home_country", "home_city",
                           "occupation", "hobbies", "fetishes", "recent_events"), "")
     rest = dict(likes_boobs=False, likes_ass=False, turn_counter=0, persona_claims_json=None,
-                generated_nickname=None, of_display_name=None, of_username=None, language=None)
+                generated_nickname=None, of_display_name=None, of_username=None, language=None,
+                custom_fields=None)
     return SimpleNamespace(**{**base, **rest, **set_})
 
 

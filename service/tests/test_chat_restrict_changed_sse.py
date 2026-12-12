@@ -10,6 +10,7 @@ import events  # noqa: E402
 import events_decide as ed  # noqa: E402
 import server  # noqa: E402
 from automations import _common  # noqa: E402
+from starlette.background import BackgroundTasks  # noqa: E402
 
 AID, FAN = "acct-restrict", 9002
 
@@ -55,7 +56,7 @@ def _run(route, *args, client=None, **kw):
 
 
 def _restrict(client=None):
-    return _run(server.of_restrict_user, FAN, None, ack=False, hide=True, client=client)
+    return _run(server.of_restrict_user, FAN, None, BackgroundTasks(), ack=False, hide=True, client=client)
 
 
 def _lift(client=None):

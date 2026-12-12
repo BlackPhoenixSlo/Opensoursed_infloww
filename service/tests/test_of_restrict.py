@@ -70,7 +70,7 @@ class _Ctx:
         self._orig = {}
 
     def __enter__(self):
-        async def _fake_send(request, chat_id, body):
+        async def _fake_send(request, chat_id, body, later):
             if self._ack_send_fails:
                 raise RuntimeError("cannot message this user")
             self.acks.append((int(chat_id), body.text))
@@ -105,7 +105,7 @@ async def case_restrict_acks_then_restricts_then_hides():
         from sqlalchemy import delete
         await s.execute(delete(SkipList).where(SkipList.account_id == AID))
     with _Ctx() as ctx:
-        out = await server.of_restrict_user(FAN, request=None)
+        out = await _harness.call_route(server.of_restrict_user, FAN, request=None)
     assert out["ok"] and out["restricted"] and out["acked"] and out["hidden"], out
     assert ctx.acks == [(FAN, ".")], ctx.acks
     assert ctx.mark_reads == [FAN], ctx.mark_reads
@@ -120,7 +120,7 @@ async def case_restrict_acks_then_restricts_then_hides():
 
 async def case_second_restrict_does_not_resend_ack():
     with _Ctx() as ctx:
-        out = await server.of_restrict_user(FAN, request=None)
+        out = await _harness.call_route(server.of_restrict_user, FAN, request=None)
     assert out["ok"] and out["acked"] is False and out["hidden"], out
     assert ctx.acks == [] and ctx.mark_reads == [], (ctx.acks, ctx.mark_reads)
     assert ctx.client.calls == [("restrict", FAN), ("hide", FAN)], ctx.client.calls
@@ -129,7 +129,7 @@ async def case_second_restrict_does_not_resend_ack():
 async def case_ack_failure_still_restricts():
     await set_of_restricted_skip(AID, FAN, False)
     with _Ctx(ack_send_fails=True) as ctx:
-        out = await server.of_restrict_user(FAN, request=None)
+        out = await _harness.call_route(server.of_restrict_user, FAN, request=None)
     assert out["ok"] and out["restricted"] and out["acked"] is False, out
     assert ctx.mark_reads == [FAN], ctx.mark_reads
     assert ctx.client.calls == [("restrict", FAN), ("hide", FAN)], ctx.client.calls
@@ -139,14 +139,14 @@ async def case_ack_failure_still_restricts():
 async def case_hide_failure_still_restricts_and_hide_is_optional():
     await set_of_restricted_skip(AID, FAN, False)
     with _Ctx(hide_fails=True) as ctx:
-        out = await server.of_restrict_user(FAN, request=None)
+        out = await _harness.call_route(server.of_restrict_user, FAN, request=None)
     assert out["ok"] and out["restricted"] and out["hidden"] is False, out
     assert ctx.client.calls == [("restrict", FAN)], ctx.client.calls
     assert await _reason(FAN) == OF_RESTRICTED_REASON
 
     await set_of_restricted_skip(AID, FAN, False)
     with _Ctx() as ctx:
-        out = await server.of_restrict_user(FAN, request=None, hide=False)
+        out = await _harness.call_route(server.of_restrict_user, FAN, request=None, hide=False)
     assert out["ok"] and out["hidden"] is False, out
     assert ctx.client.calls == [("restrict", FAN)], ctx.client.calls
 

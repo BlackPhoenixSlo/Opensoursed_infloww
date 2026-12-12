@@ -31,7 +31,7 @@ export function IdlePreloader() {
       () => restoringRef.current || qc.isFetching() > 0,
     );
     const unsub = qc.getQueryCache().subscribe(() => {
-      if (!restoringRef.current && qc.isFetching() === 0) {
+      if (idlePreloader.hasPending() && !restoringRef.current && qc.isFetching() === 0) {
         idlePreloader.poke();
       }
     });

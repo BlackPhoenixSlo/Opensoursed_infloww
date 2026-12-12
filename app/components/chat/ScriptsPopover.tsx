@@ -42,6 +42,7 @@ function TabStrip<K extends string>({ label, tabs, selected, onSelect, keepFocus
           key={key}
           type="button"
           role="tab"
+          data-track="script-tab"
           aria-selected={selected === key}
           onMouseDown={hold ? keepFocus : undefined}
           onClick={() => onSelect(key)}
@@ -139,6 +140,7 @@ function Cards({ rows, accountId, expanded, sent = NO_FAN_SENT, now = 0, onItemC
                   aria-label={name}
                   onClick={() => onItemClick(t)}
                   onDoubleClick={() => onItemDoubleClick?.(t)}
+                  data-track="script-card"
                   className={cn("w-full flex text-left hover:bg-bg-elev-1 transition-colors", label != null && "rounded-lg")}
                 >
                   {body}

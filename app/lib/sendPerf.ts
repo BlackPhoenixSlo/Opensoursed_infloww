@@ -3,6 +3,8 @@ import { RelayError, type RelayContext } from "@/lib/relay";
 import {
   nowMs, perfError, perfLog, perfOpId, perfPaintOnce, perfPaintPending, perfPainted,
 } from "@/lib/perfLog";
+import { heap } from "@/lib/chatterFacts";
+import { takeNoted, type Upstream } from "@/lib/perfUpstream";
 
 export const SEND_KIND = "chat.send";
 const SCRIPTS_OPEN = "scripts.open";
@@ -121,18 +123,9 @@ export function markSendAnswered(p: SendPerf): void {
   });
 }
 
-const MB = 1024 * 1024;
-const mb = (bytes: number) => Math.round((bytes / MB) * 10) / 10;
-
-function heap(totalMs: number): { heapUsedMb?: number; heapLimitMb?: number } {
+function slowHeap(totalMs: number): { heapUsedMb?: number; heapLimitMb?: number } {
   const budget = BUDGET_MS[SEND_KIND];
-  if (budget == null || totalMs <= budget || typeof performance === "undefined") return {};
-  try {
-    const mem = (performance as Performance & { memory?: { usedJSHeapSize: number; jsHeapSizeLimit: number } }).memory;
-    return mem ? { heapUsedMb: mb(mem.usedJSHeapSize), heapLimitMb: mb(mem.jsHeapSizeLimit) } : {};
-  } catch {
-    return {};
-  }
+  return budget == null || totalMs <= budget ? {} : heap();
 }
 
 function span(name: string, from: number | null | undefined, to: number, totalMs: number): Record<string, number> {
@@ -150,17 +143,23 @@ function timings(p: SendPerf, now = Date.now(), done = false) {
     postMs: p.postAt == null ? null : now - p.postAt,
     totalMs,
     ...span("queueMs", p.queueAt, p.postAt ?? now, totalMs),
-    ...(p.postAt != null ? { ...span("netMs", p.postAt, p.answerAt ?? now, totalMs), path: "direct" as const } : {}),
+    ...(p.postAt != null ? span("netMs", p.postAt, p.answerAt ?? now, totalMs) : {}),
     ...(done ? span("reconcileMs", p.answerAt, now, totalMs) : {}),
     ...(p.inputDelayMs != null ? { inputDelayMs: p.inputDelayMs } : {}),
-    ...heap(totalMs),
+    ...slowHeap(totalMs),
   };
+}
+
+function upstream(p: SendPerf): Partial<Upstream> {
+  const up = p.opId ? takeNoted(p.opId) : null;
+  if (up) delete up.rid;
+  return up ?? {};
 }
 
 export function sendPerfDone(p: SendPerf, rid?: string): void {
   bestEffort(() => {
     const t = timings(p, Date.now(), true);
-    perfLog(p.opId, SEND_KIND, "done", { ...t, confirmed: true, ...spanRid(SEND_KIND, rid, false, t.postMs) });
+    perfLog(p.opId, SEND_KIND, "done", { ...t, ...upstream(p), confirmed: true, ...spanRid(SEND_KIND, rid, false, t.postMs) });
   });
 }
 
@@ -169,7 +168,7 @@ export function sendPerfFailed(
 ): void {
   bestEffort(() => {
     const meta = {
-      ...timings(p), outcome, ...(status != null ? { status } : {}), ...spanRid(SEND_KIND, extra.rid, true, null),
+      ...timings(p), ...upstream(p), outcome, ...(status != null ? { status } : {}), ...spanRid(SEND_KIND, extra.rid, true, null),
     };
     if (extra.uncertain) perfLog(p.opId, SEND_KIND, "done", { ...meta, confirmed: false });
     else perfError(p.opId, SEND_KIND, meta);

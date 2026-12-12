@@ -42,6 +42,7 @@ class Stream {
   private staleCheckTimer: ReturnType<typeof setInterval> | null = null;
   private disposed = false;
   private lag = lagInit();
+  private sseId = "";
 
   constructor(private host: Host, readonly cell: string | undefined, private clock: boolean, cursor?: { id: string; at: number }) {
     if (cursor) this.state = { ...initialBusState, lastEventId: cursor.id, lastIdAt: cursor.at };
@@ -119,6 +120,7 @@ class Stream {
     const es = new EventSource(url);
     watchSse(this, es);
     this.es = es;
+    this.sseId = "";
     if (!this.staleCheckTimer) {
       this.staleCheckTimer = setInterval(
         () => this.send({ type: "StaleTick", now: Date.now(), ready: this.ready() }), TICK_MS);
@@ -148,11 +150,13 @@ class Stream {
     es.addEventListener(type, (msg) => this.frame(msg as MessageEvent, (raw) => [[type, parse(raw)]]));
   }
 
-  private frame(msg: MessageEvent, read: (raw: string, at: number) => Queued[], id = msg.lastEventId) {
+  private frame(msg: MessageEvent, read: (raw: string, at: number) => Queued[], id?: string) {
+    const idLine = msg.lastEventId !== this.sseId ? msg.lastEventId : "";
+    this.sseId = msg.lastEventId;
     const at = recvNow();
     const events = read(msg.data, at);
     this.stamp(events, at);
-    this.send({ type: "Frame", now: Date.now(), ready: this.ready(), id, events });
+    this.send({ type: "Frame", now: Date.now(), ready: this.ready(), id: id ?? idLine, events });
   }
 
   private stamp(events: Queued[], at: number) {

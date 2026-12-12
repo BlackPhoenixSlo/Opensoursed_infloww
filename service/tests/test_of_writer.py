@@ -146,6 +146,19 @@ async def case_snapshot_allows_writer_and_keeps_original_view():
         assert await reader.scalar(query) == "9999102"
 
 
+async def case_direct_write_is_held_until_done():
+    assert not of_writer.running()
+
+    async def run(_conn, items):
+        return items
+
+    fut = of_writer.submit(run, "x")
+    assert fut in of_writer._direct_tasks, "a bare ensure_future task may be collected mid-write"
+    assert await fut == "x"
+    await asyncio.sleep(0)
+    assert fut not in of_writer._direct_tasks
+
+
 _harness.run(
     case_one_transaction_and_coalesced_unread,
     case_per_chat_order_dm_read_dm,
@@ -153,4 +166,5 @@ _harness.run(
     case_bad_op_fails_alone,
     case_stop_flushes_queued,
     case_snapshot_allows_writer_and_keeps_original_view,
+    case_direct_write_is_held_until_done,
 )

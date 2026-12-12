@@ -9,7 +9,7 @@ import { proxyImage } from "@/lib/mediaUrl";
 
 import { messagesPaintKey, useChatMessages } from "@/hooks/useChatMessages";
 import { fetchOlderSeed, hasRealHistory, mergePendingSeed, mergeSeedIntoMessages, savedRowsOnly, useChatMessagesLocal, useSeedIntoThread } from "@/hooks/useChatMessagesLocal";
-import { useChatAttribution } from "@/hooks/useChatAttribution";
+import { msgAttributionKey, useChatAttribution } from "@/hooks/useChatAttribution";
 import { useChatScreen } from "@/hooks/useChatScreen";
 import { OPEN_DIALOG, OS_EDGE_PX, useSwipe } from "@/hooks/useSwipe";
 import { useSendMessage, type SendStatus } from "@/hooks/useSendMessage";
@@ -415,7 +415,7 @@ export function ChatSurface({
     );
     if (ask.length > 0) {
       noteAsks(attributionAsked.current, ask, now);
-      qc.invalidateQueries({ queryKey: ["msg-attribution", accountId, fanId] });
+      qc.invalidateQueries({ queryKey: msgAttributionKey(accountId, fanId) });
     }
     if (recheckAt == null) return;
     const t = setTimeout(() => setAttributionRecheck((n) => n + 1), recheckAt - now);

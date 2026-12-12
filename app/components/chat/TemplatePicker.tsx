@@ -439,6 +439,7 @@ export function TemplatePicker({
                   type="button"
                   onClick={() => onItemClick(t)}
                   onDoubleClick={() => onItemDoubleClick(t)}
+                  data-track="script-card"
                   className="w-full text-left px-3 py-2 border-b border-border/40 hover:bg-bg-elev-1 transition-colors"
                 >
                   <div className="flex items-center flex-wrap md:flex-nowrap gap-x-2 gap-y-0.5 mb-0.5">
@@ -520,6 +521,7 @@ export function TemplatePicker({
         ref={buttonRef}
         type="button"
         onClick={togglePill}
+        data-track="scripts"
         disabled={!accountId}
         title="Insert saved template"
         className={messagesPro ? cn(PILL, "bg-[var(--inf-scripts-pill,var(--color-bg-elev-2))] text-[var(--inf-accent-text,var(--color-accent))]") : cn(

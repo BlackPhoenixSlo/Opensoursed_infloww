@@ -206,6 +206,8 @@ describe("turn timing", () => {
     ["no Jev, timing off", { ...META, jev: null, extract_ran: false, asked: null,
       pace: { ...META.pace, on: false, kind: "standard", typing_s: [] } },
       "standard (no Jev) · read 1.5s + think 6s = 7.5s · AI took 3.2s · timing off, would wait 4.3s · typing 0s · facts skipped · asked nothing"],
+    ["emoji report", { ...META, emoji: "emoji kept (Remove emojis off)" },
+      "complex · read 1.5s + think 6s = 7.5s · AI took 3.2s · wait 4.3s · typing 2s + 3.2s · facts checked · asked job · emoji kept (Remove emojis off)"],
   ])("paceLine: %s", (_n, meta, want) => {
     expect(paceLine(meta)).toBe(want);
   });

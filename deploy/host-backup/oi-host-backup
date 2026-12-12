@@ -1,0 +1,203 @@
+#!/usr/bin/env python3
+from __future__ import annotations
+
+import datetime as dt
+import fcntl
+import hashlib
+import json
+import os
+import re
+import shutil
+import signal
+import sqlite3
+import subprocess
+import sys
+import tempfile
+from contextlib import closing
+from pathlib import Path
+
+CONF = Path(os.environ.get("OI_HB_CONF", "/etc/oi-host-backup"))
+OUT = Path(os.environ.get("OI_HB_OUT", "/root/backups/hourly"))
+STATE = Path(os.environ.get("OI_HB_STATE", "/var/lib/oi/host-backup"))
+LOCK = Path(os.environ.get("OI_HB_LOCK", "/run/lock/oi-host-backup.lock"))
+DRIVE = os.environ.get("OI_HB_DRIVE", "gdrive:Inflowwww-backups")
+KEEP = os.environ.get("OI_HB_DRIVE_KEEP", "7d")
+BWLIMIT = os.environ.get("OI_HB_BWLIMIT", "20M")
+SPARE_GB = int(os.environ.get("OI_HB_SPARE_GB", "10"))
+RCLONE = os.environ.get("RCLONE", "rclone")
+CONFIG_FILES = (".env", "docker-compose.override.yml", "service/proxies.json")
+CONFIG_DIRS = ("service/secrets", "service/sessions")
+SMALL = 10 * 2**20
+NAME_RE = re.compile(r"[a-z][a-z0-9-]{0,30}")
+
+
+def log(msg: str) -> None:
+    print(f"{dt.datetime.now(dt.timezone.utc):%Y-%m-%dT%H:%M:%SZ} oi-host-backup {msg}", flush=True)
+
+
+def stamp() -> str:
+    return dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+
+
+def stack_dir(name: str) -> Path:
+    if not NAME_RE.fullmatch(name):
+        raise ValueError(f"bad name {name!r}")
+    env = dict(line.split("=", 1) for line in (CONF / f"{name}.env").read_text().splitlines()
+               if "=" in line and not line.lstrip().startswith("#"))
+    d = Path(env.get("STACK_DIR", "").strip())
+    if not d.is_absolute() or not (d / "service" / "data").is_dir():
+        raise ValueError(f"{name}: STACK_DIR has no service/data")
+    return d
+
+
+def live_dbs(d: Path) -> list[Path]:
+    out = []
+    for p in sorted((d / "service" / "data").glob("*.db")):
+        if p.is_file() and not p.is_symlink() and p.stat().st_size > 0:
+            with p.open("rb") as f:
+                if f.read(16) == b"SQLite format 3\x00":
+                    out.append(p)
+    return out
+
+
+def check(db: Path) -> str:
+    with closing(sqlite3.connect(f"{db.resolve().as_uri()}?mode=ro", uri=True)) as c:
+        return c.execute("PRAGMA integrity_check").fetchone()[0]
+
+
+def copy_db(src: Path, dst: Path) -> str:
+    tmp = dst.with_name(f".{dst.name}.tmp")
+    tmp.unlink(missing_ok=True)
+    try:
+        with closing(sqlite3.connect(f"{src.resolve().as_uri()}?mode=ro", uri=True, timeout=60)) as s, \
+                closing(sqlite3.connect(tmp)) as d:
+            s.backup(d)
+            d.execute("PRAGMA journal_mode=delete")
+        ok = check(tmp)
+        if ok != "ok":
+            return ok
+        with tmp.open("rb") as f:
+            os.fsync(f.fileno())
+        os.replace(tmp, dst)
+        return ok
+    finally:
+        tmp.unlink(missing_ok=True)
+        for sfx in ("-wal", "-shm", "-journal"):
+            Path(f"{tmp}{sfx}").unlink(missing_ok=True)
+
+
+def hourly(name: str) -> list[Path] | None:
+    d = stack_dir(name)
+    dbs = live_dbs(d)
+    if not dbs:
+        log(f"FAIL {name}: no DB in {d}/service/data")
+        return None
+    out = OUT / name
+    out.mkdir(parents=True, exist_ok=True)
+    need = sum(p.stat().st_size for p in dbs) + SPARE_GB * 2**30
+    if shutil.disk_usage(out).free < need:
+        log(f"FAIL {name}: free disk < DBs + {SPARE_GB}G")
+        return None
+    t0, copies, bad = dt.datetime.now().timestamp(), [], []
+    for db in dbs:
+        ok = copy_db(db, out / db.name)
+        if ok != "ok":
+            bad.append(f"{db.name}: {ok[:120]}")
+        copies.append(out / db.name)
+    if bad:
+        log(f"FAIL {name} integrity_check (previous copies kept): {'; '.join(bad)}")
+        return None
+    STATE.mkdir(parents=True, exist_ok=True)
+    (STATE / f"{name}-hourly-ok").write_text(stamp() + "\n")
+    log(f"ok {name} hourly {' '.join(f'{p.name}={p.stat().st_size // 2**20}MB' for p in copies)} "
+        f"{int(dt.datetime.now().timestamp() - t0)}s")
+    return copies
+
+
+def config_paths(d: Path) -> list[str]:
+    rels = [r for r in CONFIG_FILES if (d / r).is_file()]
+    rels += [r for r in CONFIG_DIRS if (d / r).is_dir()]
+    rels += [p.relative_to(d).as_posix() for p in sorted((d / "service" / "data").iterdir())
+             if p.is_file() and not p.is_symlink() and not re.search(r"\.db(-wal|-shm|-journal)?$", p.name)
+             and p.stat().st_size <= SMALL]
+    return rels
+
+
+def md5(p: Path) -> str:
+    h = hashlib.md5()
+    with p.open("rb") as f:
+        for b in iter(lambda: f.read(1 << 20), b""):
+            h.update(b)
+    return h.hexdigest()
+
+
+def rclone(*args: str, **kw) -> subprocess.CompletedProcess:
+    return subprocess.run([RCLONE, *args], check=True, text=True, **kw)
+
+
+def drive_ready() -> bool:
+    try:
+        conf = json.loads(rclone("config", "dump", capture_output=True).stdout)
+    except (OSError, subprocess.CalledProcessError, json.JSONDecodeError):
+        return False
+    return bool(conf.get(DRIVE.split(":", 1)[0], {}).get("token"))
+
+
+def daily(name: str) -> bool:
+    if not drive_ready():
+        log(f"FAIL {name}: no Drive token in rclone config")
+        return False
+    copies = hourly(name)
+    if copies is None:
+        return False
+    d, s = stack_dir(name), stamp()
+    arc_name = f"{name}-{s}.tar.zst"
+    with tempfile.TemporaryDirectory(prefix=".drive-", dir=OUT / name) as tmp:
+        man = {"stamp": s, "stack": name, "dbs": {p.name: {"bytes": p.stat().st_size, "integrity_check": "ok"}
+                                                  for p in copies}, "config": config_paths(d)}
+        (Path(tmp) / "manifest.json").write_text(json.dumps(man, indent=1, sort_keys=True))
+        arc = Path(tmp) / arc_name
+        tar = subprocess.Popen(["tar", "-cf", "-", "-C", tmp, "manifest.json", "-C", str(OUT / name),
+                                *[p.name for p in copies], "-C", str(d), *man["config"]], stdout=subprocess.PIPE)
+        subprocess.run(["zstd", "-q", "-T2", "-3", "-o", str(arc)], stdin=tar.stdout, check=True)
+        if tar.wait() != 0:
+            raise subprocess.CalledProcessError(tar.returncode, "tar")
+        dest = f"{DRIVE}/{name}"
+        rclone("copy", "--checksum", "--drive-chunk-size", "128M", "--retries", "60", "--retries-sleep", "60s", "--bwlimit", BWLIMIT, "--tpslimit", "4", str(arc), dest)
+        remote = json.loads(rclone("lsjson", "--stat", "--hash", f"{dest}/{arc_name}", capture_output=True).stdout)
+        hashes = {k.lower(): v for k, v in ((remote or {}).get("Hashes") or {}).items()}
+        if remote.get("Size") != arc.stat().st_size or hashes.get("md5") != md5(arc):
+            log(f"FAIL {name}: could not verify {arc_name} on Drive")
+            return False
+        size = arc.stat().st_size
+    (STATE / f"{name}-drive-ok").write_text(s + "\n")
+    pat = re.compile(rf"{re.escape(name)}-[0-9]{{8}}T[0-9]{{6}}Z\.tar\.zst")
+    old = rclone("lsf", "--files-only", "--max-depth", "1", "--min-age", KEEP, f"{dest}/", capture_output=True)
+    for f in old.stdout.split():
+        if pat.fullmatch(f) and f != arc_name:
+            rclone("deletefile", "--drive-use-trash=false", f"{dest}/{f}")
+    log(f"ok {name} drive {arc_name} size={size // 2**20}MB")
+    return True
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) != 3 or argv[1] not in ("hourly", "daily"):
+        print("usage: oi-host-backup hourly|daily NAME", file=sys.stderr)
+        return 2
+    LOCK.parent.mkdir(parents=True, exist_ok=True)
+    with LOCK.open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        ok = hourly(argv[2]) is not None if argv[1] == "hourly" else daily(argv[2])
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+    try:
+        sys.exit(main(sys.argv))
+    except (OSError, ValueError, sqlite3.Error) as e:
+        log(f"FAIL {e}")
+        sys.exit(1)
+    except subprocess.CalledProcessError as e:
+        log(f"FAIL {e.cmd if isinstance(e.cmd, str) else ' '.join(map(str, e.cmd[:2]))} rc={e.returncode}")
+        sys.exit(1)

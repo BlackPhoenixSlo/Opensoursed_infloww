@@ -5,6 +5,7 @@ import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useReducer, useRef
 import { useQueryClient } from "@tanstack/react-query";
 
 import { cn } from "@/lib/utils";
+import { enqueueIdleChunks } from "@/lib/idlePreload";
 import { nowMs } from "@/lib/perfLog";
 import { noteSendInput, scriptsStepPainted } from "@/lib/sendPerf";
 import { afterPaint } from "@/hooks/useVisibleWait";
@@ -158,6 +159,7 @@ export function Composer({
   };
   const view = composerView(draft, { ...sendCtx, uploadChips: uploads.chips.length });
   const ppvLoad = useLazyModuleState(ppvSectionMod, view.ppvRowOpen, false);
+  useEffect(() => enqueueIdleChunks([ppvSectionMod], 2), []);
   const ppvSection = ppvLoad.mod;
   const richEditorMod = useLazyModule(richTextEditorMod, richOn);
   useLayoutEffect(() => {
@@ -775,6 +777,7 @@ export function Composer({
                 <button
                   type="button"
                   onClick={() => void onPickScript(nextStep.picked, false, nowMs())}
+                  data-track="script-step"
                   title="Tap to load this step into the composer"
                   className="flex flex-1 min-w-0 items-center text-left cursor-pointer rounded hover:bg-accent/15 focus:outline-none focus:ring-2 focus:ring-accent/50"
                 >
@@ -795,6 +798,7 @@ export function Composer({
                 <button
                   type="button"
                   data-testid="script-skip"
+                  data-track="script-skip"
                   disabled={loadedStep}
                   onClick={() => scripts.skip(nextStep.scriptId, nextStep.step)}
                   className="ml-2 shrink-0 whitespace-nowrap text-fg-dim enabled:hover:text-fg disabled:opacity-50"

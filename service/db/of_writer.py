@@ -85,6 +85,9 @@ async def write(run: Run, item: Any, *, key: Hashable | None = None) -> Any:
     return await submit(run, item, key=key)
 
 
+_direct_tasks: set[asyncio.Future] = set()
+
+
 async def _direct(run: Run, item: Any) -> Any:
     async with immediate() as conn:
         return (await run(conn, [item]))[0]
@@ -94,7 +97,10 @@ async def _direct(run: Run, item: Any) -> Any:
 def submit(run: Run, item: Any, *, key: Hashable | None = None) -> asyncio.Future:
     global _queued
     if not running():
-        return asyncio.ensure_future(_direct(run, item))
+        t = asyncio.ensure_future(_direct(run, item))
+        _direct_tasks.add(t)
+        t.add_done_callback(_direct_tasks.discard)
+        return t
     fut = asyncio.get_running_loop().create_future()
     e = _last.get(key) if key is not None else None
     if e is not None and e.run is run:

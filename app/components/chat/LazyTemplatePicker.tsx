@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { MessageCircle } from "lucide-react";
 
+import { enqueueIdleChunks } from "@/lib/idlePreload";
 import { preloadQuietly, useLazyModule } from "@/lib/lazyModule";
 import { cn } from "@/lib/utils";
 import { PILL, PILL_ICON, PILL_LABEL } from "./ComposerToolbar";
@@ -19,6 +20,10 @@ export function LazyTemplatePicker(props: TemplatePickerProps) {
     preloadQuietly(templatePickerMod);
     if (props.messagesPro) preloadQuietly(scriptsPopoverMod);
   };
+  useEffect(
+    () => enqueueIdleChunks(props.messagesPro ? [templatePickerMod, scriptsPopoverMod] : [templatePickerMod], 2),
+    [props.messagesPro],
+  );
   useEffect(() => {
     if (props.slashQuery != null) {
       preloadQuietly(templatePickerMod);

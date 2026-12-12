@@ -1,0 +1,10 @@
+[Unit]
+Description=Hourly verified SQLite copy of stack %i
+
+[Timer]
+OnCalendar=hourly
+RandomizedDelaySec=10min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -1,7 +1,7 @@
 "use client";
 
 
-import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useSyncExternalStore } from "react";
 import {
   focusManager,
   hashKey,
@@ -48,6 +48,8 @@ import {
 } from "./chatListLoadMore";
 
 const PAGE_SIZE = CHATS_PAGE;
+export const UNREAD_REFRESH_PATH = "/api/of/v2/chats/unread-refresh";
+export const UNREAD_CLICK_REPAINT_MS = 6_000;
 
 export function shareChatPages(prev: unknown, next: unknown): unknown {
   const p = prev as InfiniteData<StampedPage> | undefined;
@@ -601,6 +603,7 @@ function useHeadPagePoll(args: {
   const qc = useQueryClient();
   const latest = useRef(args);
   latest.current = args;
+  const nudge = useRef(() => {});
 
   const { enabled, queryKey } = args;
   const keyHash = hashKey(queryKey);
@@ -690,6 +693,7 @@ function useHeadPagePoll(args: {
       });
     }) : () => {};
 
+    nudge.current = () => { if (!cancelled) run(); };
     schedule();
     const offFocus = focusManager.subscribe(() => queueMicrotask(() => schedule()));
     document.addEventListener("visibilitychange", onReturn);
@@ -697,6 +701,7 @@ function useHeadPagePoll(args: {
     window.addEventListener("pageshow", onPageShow);
     return () => {
       cancelled = true;
+      nudge.current = () => {};
       if (timer) clearTimeout(timer);
       clearTimeout(returnTimer);
       offResume();
@@ -706,6 +711,7 @@ function useHeadPagePoll(args: {
       window.removeEventListener("pageshow", onPageShow);
     };
   }, [enabled, keyHash, qc]);
+  return nudge;
 }
 
 export function chatListAccountKey(scope: Scope, accounts: ReadonlyArray<{ id: string }>): string {
@@ -771,10 +777,10 @@ export function useChatList(params: ChatListParams = {}) {
   const eligibleFallbackRows = useCallback((rows: OFChatItem[]) => {
     const kept = rows.filter((row) => {
       const aid = chatAccountOf(row, scopedId) ?? "";
-      return includesChat(row) && honours(row.__accountId) && (!placed || placed.has(aid));
+      return isMember(aid) && honours(row.__accountId) && (!placed || placed.has(aid));
     });
     return kept.length === rows.length ? rows : kept;
-  }, [honours, includesChat, placed, scopedId]);
+  }, [honours, isMember, placed, scopedId]);
 
   const accountKey = chatListAccountKey(scope, accounts);
 
@@ -845,7 +851,7 @@ export function useChatList(params: ChatListParams = {}) {
         const rows = eligibleFallbackRows(page.rows);
         return rows === page.rows ? page : { ...page, rows };
       });
-      if (previous.pages.some((p) => p.rows.length > 0) && pages.every((p) => p.rows.length === 0)) return undefined;
+      if (placed && previous.pages.some((p) => p.rows.length > 0) && pages.every((p) => p.rows.length === 0)) return undefined;
       return pages.every((page, i) => page === previous.pages[i]) ? previous : { ...previous, pages };
     },
     structuralSharing: commitChatPages(qc, queryKey, shareChatPages),
@@ -865,7 +871,22 @@ export function useChatList(params: ChatListParams = {}) {
   };
   const live = () => (cellMap ? readFrom.every((id) => eventBus.isConnected(id)) : eventBus.isConnected());
 
-  useHeadPagePoll({ enabled: enabled && readFrom.length > 0, queryKey, fetchHead, live });
+  const pollNow = useHeadPagePoll({ enabled: enabled && readFrom.length > 0, queryKey, fetchHead, live });
+
+  const [unreadClicks, unreadClicked] = useReducer((n: number) => n + 1, 0);
+  const unreadClicksDone = useRef(0);
+  useEffect(() => {
+    if (unreadClicksDone.current === unreadClicks || !enabled || filter !== "unread") return;
+    unreadClicksDone.current = unreadClicks;
+    if (listId || query || order !== "recent" || !readFrom.length) return;
+    let started = false;
+    for (const accountId of readFrom) {
+      relay.get<{ pages?: number }>(UNREAD_REFRESH_PATH, { accountId, priority: "background" })
+        .then((r) => { if ((r?.pages ?? 0) > 0) started = true; }, () => {});
+    }
+    const t = setTimeout(() => { if (started) pollNow.current(); }, UNREAD_CLICK_REPAINT_MS);
+    return () => clearTimeout(t);
+  }, [unreadClicks, enabled, keyHash]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const rows = useMemo(() => {
     const out: OFChatItem[] = [];
@@ -959,5 +980,6 @@ export function useChatList(params: ChatListParams = {}) {
     gated,
     canUseSeed: q.isPending && !gated,
     unknownAccount,
+    unreadClicked,
   };
 }

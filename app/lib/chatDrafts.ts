@@ -10,7 +10,7 @@ import { onPerfIdentity, perfPrincipal } from "@/lib/perfIdentity";
 const drafts = new Map<string, string>();
 const riches = new Map<string, ChatRich>();
 const listeners = new Map<string, Set<() => void>>();
-const owners = new Map<string, { who: string; at: number }>();
+const owners = new Map<string, { who: string | null; at: number }>();
 const held = new Map<string, Stored>();
 const stored = new Set<string>();
 
@@ -53,7 +53,9 @@ export function hydrateChatDrafts(store: Storage | null = tabStore()): void {
 }
 
 export function adoptChatDrafts(who: string | null, store: Storage | null = tabStore()): void {
-  if (!who || !held.size) return;
+  if (!who) return;
+  for (const o of owners.values()) o.who ??= who;
+  if (!held.size) return;
   for (const [key, v] of held) {
     if (v.who === who && !drafts.has(key)) {
       drafts.set(key, v.text);
@@ -67,7 +69,7 @@ export function adoptChatDrafts(who: string | null, store: Storage | null = tabS
 
 export function flushChatDrafts(store: Storage | null = tabStore()): void {
   if (!store) return;
-  const keep = [...owners].filter(([key]) => drafts.has(key)).sort((a, b) => b[1].at - a[1].at).slice(0, KEEP);
+  const keep = [...owners].filter(([key, o]) => o.who && drafts.has(key)).sort((a, b) => b[1].at - a[1].at).slice(0, KEEP);
   const kept = new Set(keep.map(([key]) => key));
   for (const key of [...stored]) if (!kept.has(key) && !held.has(key)) drop(store, key);
   for (const [key, { who, at }] of keep) {
@@ -100,9 +102,7 @@ export function writeChatDraft(accountId: string, fanId: FanId, text: string): v
   if ((drafts.get(key) ?? "") === next) return;
   if (next) {
     drafts.set(key, next);
-    const who = perfPrincipal();
-    if (who) owners.set(key, { who, at: Date.now() });
-    else owners.delete(key);
+    owners.set(key, { who: perfPrincipal(), at: Date.now() });
   } else {
     drafts.delete(key);
     owners.delete(key);
@@ -146,6 +146,8 @@ export function writeChatRich(accountId: string | null, fanId: FanId | null, ric
   if (!key) return;
   if (rich) riches.set(key, rich);
   else riches.delete(key);
+  const o = owners.get(key);
+  if (o) o.at = Date.now();
 }
 
 export function useChatDraft(accountId: string | null, fanId: FanId | null): [string, Dispatch<SetStateAction<string>>] {

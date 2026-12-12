@@ -130,6 +130,16 @@ describe("MessageList window", () => {
     expect(has(container, N + 1)).toBe(true);
   });
 
+  it("a vanished oldest row hands the window to its successor instead of rendering everything", () => {
+    const base = rows(N);
+    const { container, rerender } = renderWithProviders(list(base));
+    const first = N - THREAD_WINDOW + 1;
+    rerender(list(base.filter((m) => m.id !== first)));
+    expect(has(container, first + 1)).toBe(true);
+    expect(has(container, first - 1)).toBe(false);
+    expect(has(container, 1)).toBe(false);
+  });
+
   it("jumping to a hidden quoted message renders it and scrolls to it", () => {
     const scrolled: string[] = [];
     Object.defineProperty(Element.prototype, "scrollIntoView", {

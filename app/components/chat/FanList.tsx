@@ -324,6 +324,10 @@ export function FanList({
 
   const qRef = useRef(q);
   qRef.current = q;
+  const pickChip = useCallback((next: ActiveChip) => {
+    if (next.kind === "builtin" && next.key === "unread") qRef.current.unreadClicked();
+    setPicked(next);
+  }, []);
   const visibleRowsRef = useRef(0);
   const loadMore = useCallback((caller: ListCaller) => qRef.current.loadMore(caller, visibleRowsRef.current), []);
 
@@ -847,7 +851,7 @@ export function FanList({
           sortMode={sortMode}
           onSortModeChange={setSortMode}
           active={active}
-          onActiveChange={setPicked}
+          onActiveChange={pickChip}
           unreadCount={unreadCount ?? 0}
           unreadAge={unreadAge}
           activeCount={activeCount}

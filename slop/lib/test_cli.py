@@ -805,6 +805,17 @@ def test_preflight_exit_stops_before_the_stack(monkeypatch, tmp_path):
     assert e.value.code == 75 and not entered and seen == [{"docs": "3"}]
 
 
+def test_preflight_error_is_that_scenarios_infra_not_a_crash(monkeypatch, tmp_path):
+    entered = []
+
+    def preflight(params):
+        raise OSError("no /proc/loadavg")
+    ev, _clock = _phased(monkeypatch, tmp_path, None, enter=lambda *_a: entered.append(1), mod={"preflight": preflight})
+    assert cli.main() == 3
+    _run, m, _ph = _phases_of(ev)
+    assert not entered and "OSError: no /proc/loadavg" in m["infra"], m["infra"]
+
+
 def test_params_record_the_users_the_scenario_logs_in(monkeypatch, tmp_path):
     async def run(ctx):
         pass

@@ -80,7 +80,12 @@
       "path": ["direct", "wait", "replay"],
       "inputDelayMs": "num",
       "heapUsedMb": "num",
-      "heapLimitMb": "num"
+      "heapLimitMb": "num",
+      "upMs": "num",
+      "upCalls": "int",
+      "laneMs": "num",
+      "signMs": "num",
+      "dbMs": "num"
     },
     "vault.open": {
       "accountId": "account",
@@ -133,7 +138,9 @@
     "interaction.slow": {
       "name": [
         "button", "link", "checkbox", "radio", "switch", "tab", "menuitem", "option", "combobox", "listbox",
-        "textbox", "searchbox", "slider", "spinbutton", "gridcell", "row", "treeitem", "dialog", "menu", "img"
+        "textbox", "searchbox", "slider", "spinbutton", "gridcell", "row", "treeitem", "dialog", "menu", "img",
+        "send", "send-next", "clear", "ppv", "vault", "upload", "schedule", "scripts",
+        "script-card", "script-tab", "script-step", "script-skip", "drawer-tab-insights", "drawer-tab-sales", "drawer-tab-notes", "fan-row"
       ],
       "count": "int"
     },
@@ -183,7 +190,8 @@
     "dm.bubble": {"accountId": "account", "outcome": ["usable", "na"], "excessMs": "num", "paintMs": "num"},
     "input": {
       "name": [
-        "send", "emoji",
+        "send", "emoji", "send-next", "clear", "ppv", "vault", "upload", "schedule", "scripts",
+        "script-card", "script-tab", "script-step", "script-skip", "drawer-tab-insights", "drawer-tab-sales", "drawer-tab-notes", "fan-row",
         "role:button", "role:link", "role:checkbox", "role:radio", "role:switch", "role:tab", "role:menuitem",
         "role:option", "role:combobox", "role:listbox", "role:textbox", "role:searchbox", "role:slider",
         "role:spinbutton", "role:gridcell", "role:row", "role:treeitem", "role:dialog", "role:menu", "role:img",

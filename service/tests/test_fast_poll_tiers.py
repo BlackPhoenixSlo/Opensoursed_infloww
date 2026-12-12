@@ -560,4 +560,59 @@ async def case_fleet_reconnect_runs_five_at_a_time():
     assert peak[0] <= 5, peak
 
 
+@contextlib.asynccontextmanager
+async def _failing_feed(gate: asyncio.Event, failures: list[str]):
+    async def _tick(aid):
+        await gate.wait()
+        raise RuntimeError("feed down")
+
+    async def _fail(aid, *_a, **_k):
+        failures.append(aid)
+    saved = ti._record_failure
+    ti._record_failure = _fail
+    try:
+        async with _patched(_tick, live=[AUTO]):
+            _wired()
+            yield
+    finally:
+        ti._record_failure = saved
+
+
+async def case_reconnect_poll_failure_is_recorded():
+    _all_polled_long_ago()
+    gate, failures = asyncio.Event(), []
+    gate.set()
+    async with _failing_feed(gate, failures):
+        await _reconnect(AUTO)
+    assert failures == [AUTO], failures
+
+
+async def case_a_joined_failure_is_recorded_once():
+    _all_polled_long_ago()
+    gate, failures = asyncio.Event(), []
+    async with _failing_feed(gate, failures):
+        relay_hooks.fire_socket_reconnected(AUTO)
+        while AUTO not in pp._poll_inflight:
+            await asyncio.sleep(0.01)
+        joined = asyncio.ensure_future(pp._run_poll(AUTO, "fast", lambda st: decide.polled(st, time.monotonic())))
+        await asyncio.sleep(0)
+        gate.set()
+        await joined
+        await _reconnect()
+    assert failures == [AUTO], failures
+
+
+async def case_poll_now_failure_is_recorded_once():
+    _all_polled_long_ago()
+    gate, failures = asyncio.Event(), []
+    async with _failing_feed(gate, failures):
+        a = asyncio.ensure_future(pp.poll_now(AUTO))
+        b = asyncio.ensure_future(pp.poll_now(AUTO))
+        while AUTO not in pp._poll_inflight:
+            await asyncio.sleep(0.01)
+        await asyncio.sleep(0.1)
+        gate.set()
+        assert await a is None and await b is None
+    assert failures == [AUTO], failures
+
 _harness.run()

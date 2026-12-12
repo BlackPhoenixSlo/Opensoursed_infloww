@@ -3,12 +3,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   idlePreloader,
+  IDLE_TIMEOUT_MS,
   INITIAL_SETTLE_MS,
   STEP_GAP_MS,
   STEP_IDLE_TIMEOUT_MS,
 } from "@/lib/idlePreload";
 import { lazyModule } from "@/lib/lazyModule";
-import { IDLE_CHUNK_TIMEOUT_MS, useIdleChunkPreload } from "./idleChunkPreload";
+import { useIdleChunkPreload } from "./idleChunkPreload";
 
 function fakeChunks(fail?: number) {
   const loads = [0, 1, 2, 3].map((i) =>
@@ -23,7 +24,7 @@ async function flush(ms = 0) {
   });
 }
 
-const FIRST_TICK = 40 + INITIAL_SETTLE_MS + IDLE_CHUNK_TIMEOUT_MS;
+const FIRST_TICK = 40 + INITIAL_SETTLE_MS + IDLE_TIMEOUT_MS;
 const NEXT_TICK = STEP_GAP_MS + STEP_IDLE_TIMEOUT_MS;
 
 describe("useIdleChunkPreload", () => {

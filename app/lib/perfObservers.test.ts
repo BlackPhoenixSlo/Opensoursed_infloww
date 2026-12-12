@@ -72,6 +72,16 @@ describe("perfObservers", () => {
     expect(JSON.stringify(out)).not.toContain("secret");
   });
 
+  it("input names a chat button by its data-track", () => {
+    const po = fakePO(["event"]);
+    const { obs, out } = setup();
+    obs.start();
+    document.body.innerHTML = '<button data-track="script-step"><span id="s">secret</span></button>';
+    po.deliver("event", [{ duration: 250, interactionId: 1, target: document.getElementById("s") }]);
+    obs.flush();
+    expect(out).toEqual([["input", { name: "script-step", durationMs: 250 }]]);
+  });
+
   it("flush runs in requestIdleCallback with a 2 s timeout", () => {
     const po = fakePO(["event"]);
     const ric = vi.fn((_cb: () => void, _o: { timeout: number }) => 1);

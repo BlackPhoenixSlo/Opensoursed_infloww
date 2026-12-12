@@ -238,6 +238,7 @@ def case_slow_interaction_name_only_from_the_registry():
     clean = diag_api.perflog_clean_meta
     assert clean("interaction.slow", {"name": "Sentinel_Q7", "count": 2}) == {"count": 2}
     assert clean("interaction.slow", {"name": "button", "count": 1}) == {"name": "button", "count": 1}
+    assert clean("interaction.slow", {"name": "send-next", "count": 1}) == {"name": "send-next", "count": 1}
 
 
 def case_recent_survives_a_truncated_row_stored_before_the_fix():

@@ -16,6 +16,7 @@ describe("local/data-track-literal", () => {
   it.each([
     ["string literal", 'data-track="send"'],
     ["literal in braces", 'data-track={"send"}'],
+    ["choice of literals", 'data-track={x === "a" ? "a" : x === "b" ? "b" : "c"}'],
     ["no data-track", 'data-x={x}'],
   ])("valid: %s", async (_n, attr) => {
     expect(await hits(attr)).toEqual([]);
@@ -24,6 +25,7 @@ describe("local/data-track-literal", () => {
   it.each([
     ["variable", "data-track={x}"],
     ["template", "data-track={`s${x}`}"],
+    ["choice with a variable branch", 'data-track={x === "a" ? "a" : x}'],
     ["no value", "data-track"],
   ])("invalid: %s", async (_n, attr) => {
     expect(await hits(attr)).toHaveLength(1);

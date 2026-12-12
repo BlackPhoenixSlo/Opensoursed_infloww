@@ -82,9 +82,9 @@ def case_send_route_passes_the_release_form_fields():
     rc.invalidate = lambda *a, **k: None
     try:
         body = server.SendMessageBody(text="hi", tagged_users=[501], rf_guest=[77], rf_partner=[88, 89])
-        asyncio.run(server.send_message(request=None, chat_id=FAN, body=body))
+        asyncio.run(_harness.call_route(server.send_message, request=None, chat_id=FAN, body=body))
         plain = server.SendMessageBody(text="plain")
-        asyncio.run(server.send_message(request=None, chat_id=FAN, body=plain))
+        asyncio.run(_harness.call_route(server.send_message, request=None, chat_id=FAN, body=plain))
     finally:
         (server._get_client, server._resolve_account_id, server._reject_if_resale, img_api._pin_sent_media,
          employees.resolve_outbound_employee_id, rc.invalidate) = orig

@@ -9,6 +9,7 @@ import types
 from pathlib import Path
 from unittest.mock import patch
 
+import _harness
 from _send_kill import Driver, Wire, db_row, seed_account
 
 
@@ -36,7 +37,7 @@ async def _composer_setup(aid: str, wire: Wire):
 
 async def _composer_send(ctx):
     import server
-    await _call_route(ctx, lambda srv: srv.send_message(
+    await _call_route(ctx, lambda srv: _harness.call_route(srv.send_message,
         ctx["req"], ctx["fan"], server.SendMessageBody(text="hey from the composer")))
 
 
@@ -63,7 +64,7 @@ async def _composer_shim_setup(aid: str, wire: Wire):
 
 
 async def _restrict_ack(ctx):
-    await _call_route(ctx, lambda srv: srv.of_restrict_user(
+    await _call_route(ctx, lambda srv: _harness.call_route(srv.of_restrict_user,
         ctx["fan"], ctx["req"], ack=True, hide=False))
 
 

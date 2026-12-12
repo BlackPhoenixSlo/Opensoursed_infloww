@@ -10,7 +10,7 @@ import { relayNow } from "@/lib/ageClock";
 import { UNREAD_VIEW_MAX_AGE_MS } from "@/lib/chatsCache";
 import { AllPlatformsContext, PLATFORM_KEY, resetPlatformForTests, setPlatform } from "@/lib/platform";
 import { renderWithProviders, settled } from "@/test-utils";
-import { cachedUnreadView } from "@/hooks/useChatList";
+import { UNREAD_REFRESH_PATH, cachedUnreadView } from "@/hooks/useChatList";
 import { useChatMessages } from "@/hooks/useChatMessages";
 import { useInboxRealtime } from "@/hooks/useInboxRealtime";
 import { PREFETCH_IDLE_TIMEOUT_MS, PREFETCH_QUIET_MS } from "@/hooks/useUnreadMessagesPrefetch";
@@ -343,6 +343,19 @@ describe("FanList", () => {
       }));
     });
     expect(await screen.findByRole("button", { name: "Unread 2" })).toBeInTheDocument();
+  });
+
+  it("an Unread chip click asks the relay once for a background Unread refresh; the mount does not", async () => {
+    routeRelay("filter=unread", () => ({ list: [], hasMore: false }));
+    routeRelay("unread-refresh", () => ({ pages: 2 }));
+    serveChats(CHATS);
+    renderFanList();
+    await rowOf("Fixture Fan Three");
+    const refreshes = () => relayGet.mock.calls.filter(([path]) => path === UNREAD_REFRESH_PATH);
+    expect(refreshes()).toEqual([]);
+    await userEvent.setup().click(screen.getByRole("button", { name: /^Unread \d/ }));
+    await vi.waitFor(() => expect(refreshes()).toHaveLength(1));
+    expect(refreshes()[0][1]).toMatchObject({ accountId: ACCOUNT_ID, priority: "background" });
   });
 
   it("a chat read elsewhere leaves the Unread badge once the Unread list, read live and complete, no longer holds it, on every chip after; All's cache is left alone", async () => {

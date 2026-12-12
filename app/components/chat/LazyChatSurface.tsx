@@ -12,8 +12,6 @@ import { chatSurfaceMod } from "./chatChunks";
 
 type ChatSurfaceModule = typeof import("./ChatSurface");
 
-export { chatSurfaceMod };
-
 export function preloadChatSurface(): void {
   preloadQuietly(chatSurfaceMod);
 }

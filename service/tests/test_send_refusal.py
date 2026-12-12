@@ -116,7 +116,7 @@ def _near_body(**kw) -> dict:
 async def _call(route: str, req, fields: dict):
     try:
         if route == "composer":
-            return 200, await server.send_message(req, FAN, server.SendMessageBody(text="hi", **fields))
+            return 200, await _harness.call_route(server.send_message, req, FAN, server.SendMessageBody(text="hi", **fields))
         if route == "schedule":
             return 200, await server.of_schedule_message(FAN, req, server._ScheduleMessageBody(**_schedule_body(**fields)))
         return 200, await server.create_scheduled_send(req, server._ScheduledSendBody(**_near_body(**fields)))

@@ -71,10 +71,14 @@ def _slow_ms() -> float:
         return 1000.0
 
 
-def _server_timing(t: dict) -> bytes:
+def _server_timing(t: dict) -> bytes | None:
     ms = lambda k: int(t.get(k, 0.0) * 1000)  # noqa: E731
-    up, calls = max(0, ms("call_s") - ms("signed_wait_s")), int(max(t.get("of_calls", 0), t.get("up_calls", 0)))
-    return f"up;dur={up}, upn;dur={calls}, lane;dur={ms('lane_wait_s')}, sign;dur={ms('signed_wait_s')}".encode()
+    try:
+        up, calls = max(0, ms("call_s") - ms("signed_wait_s")), int(max(t.get("of_calls", 0), t.get("up_calls", 0)))
+        db = f", db;dur={ms('db_s')}" if "db_s" in t else ""
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return f"up;dur={up}, upn;dur={calls}, lane;dur={ms('lane_wait_s')}, sign;dur={ms('signed_wait_s')}{db}".encode()
 
 
 class RequestLog:
@@ -97,7 +101,8 @@ class RequestLog:
                 status = msg["status"]
                 stream = any(k.lower() == b"content-type" and v.startswith(b"text/event-stream")
                              for k, v in msg.get("headers", ()))
-                added = [(b"x-request-id", rid.encode())] + ([] if stream else [(b"server-timing", _server_timing(timing))])
+                st = None if stream else _server_timing(timing)
+                added = [(b"x-request-id", rid.encode())] + ([(b"server-timing", st)] if st else [])
                 msg = {**msg, "headers": [*msg.get("headers", ()), *added]}
             elif msg["type"] == "http.response.body" and not msg.get("more_body", False):
                 done = time.perf_counter()

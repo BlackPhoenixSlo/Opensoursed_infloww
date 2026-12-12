@@ -19,6 +19,8 @@ describe("parseServerTiming", () => {
     ["no upn", "up;dur=7", null],
     ["non-numeric", "up;dur=abc, upn;dur=1", null],
     ["negative", "up;dur=-5, upn;dur=1", null],
+    ["send with our DB time", "up;dur=640, upn;dur=1, lane;dur=0, sign;dur=0, db;dur=12",
+      { upMs: 640, upCalls: 1, laneMs: 0, signMs: 0, dbMs: 12 }],
   ])("%s", (_name, header, want) => {
     expect(parseServerTiming(header)).toEqual(want);
   });
@@ -32,6 +34,7 @@ describe("fan-out across one op", () => {
     ["max ms, sum calls, slowest rid", a, b, { upMs: 900, upCalls: 3, laneMs: 10, signMs: 7, rid: "bbbbbbbbbb" }],
     ["order does not matter", b, a, { upMs: 900, upCalls: 3, laneMs: 10, signMs: 7, rid: "bbbbbbbbbb" }],
     ["first answer keeps its rid over a cache hit", a, { ...zero, rid: "cccccccccc" }, { ...a, rid: "aaaaaaaaaa" }],
+    ["db time folds by max", { ...a, dbMs: 4 }, b, { upMs: 900, upCalls: 3, laneMs: 10, signMs: 7, dbMs: 4, rid: "bbbbbbbbbb" }],
   ])("%s", (_name, x, y, want) => {
     expect(foldUpstream(x, y)).toEqual(want);
   });
@@ -41,7 +44,7 @@ describe("fan-out across one op", () => {
     noteUpstream(["op:1"], "up;dur=700, upn;dur=1, lane;dur=3, sign;dur=0", "bbbbbbbbbb");
     noteUpstream(["op:1"], "up;dur=0, upn;dur=0, lane;dur=0, sign;dur=0", "cccccccccc");
     expect(takeUpstream("op:1")).toEqual({ upMs: 700, upCalls: 2, laneMs: 3, signMs: 0, rid: "bbbbbbbbbb" });
-    expect(takeUpstream("op:1")).toEqual(zero);
+    expect(takeUpstream("op:1")).toBeNull();
   });
 });
 
@@ -66,12 +69,20 @@ describe("relay request carries Server-Timing onto the perf event", () => {
     expect(events.at(-1)?.meta).toMatchObject({ upMs: 1200, upCalls: 3, laneMs: 30, signMs: 4, rid: "b2b2b2b2b2", count: 3 });
   });
 
-  it("an answer from the client cache, with no request, stores upCalls=0", () => {
+  it("no Server-Timing seen for the op stores no upstream fields, not zeros", () => {
     const op = perfOpId("chat.messages");
     perfDelivered(op, "chat.messages", { count: 20 });
-    const meta = events.at(-1)?.meta;
-    expect(meta).toMatchObject({ upMs: 0, upCalls: 0, laneMs: 0, signMs: 0, count: 20 });
-    expect(meta).not.toHaveProperty("rid");
+    const meta = events.at(-1)?.meta ?? {};
+    expect(meta).toMatchObject({ count: 20 });
+    for (const k of ["upMs", "upCalls", "laneMs", "signMs", "rid"]) expect(meta).not.toHaveProperty(k);
+  });
+
+  it("a relay cache answer (up=0 header) still stores explicit zeros", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => answer("up;dur=0, upn;dur=0, lane;dur=0, sign;dur=0", "f6f6f6f6f6")));
+    const op = perfOpId("chat.messages");
+    await request("/api/of/v2/chats/7/messages", undefined, { accountId: "1", up: [op] });
+    perfDelivered(op, "chat.messages", { count: 1 });
+    expect(events.at(-1)?.meta).toMatchObject({ upMs: 0, upCalls: 0, laneMs: 0, signMs: 0, rid: "f6f6f6f6f6" });
   });
 
   it("an error still says where the time went", async () => {
@@ -92,7 +103,7 @@ describe("relay request carries Server-Timing onto the perf event", () => {
     chatOpenStart("2", 22);
     const ended = events.filter((e) => e.kind === "chat.open" && e.phase === "error");
     expect(ended.at(-1)?.meta).toMatchObject({ upMs: 2400, upCalls: 1, rid: "d4d4d4d4d4" });
-    expect(takeUpstream(chatUpKey("2", 22))).toEqual({ upMs: 0, upCalls: 0, laneMs: 0, signMs: 0 });
+    expect(takeUpstream(chatUpKey("2", 22))).toBeNull();
     resetVisibleWaitForTests();
   });
 

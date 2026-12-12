@@ -369,7 +369,7 @@ async def case_crm_send_through_the_route_stamps_the_chatter_once_and_its_echo_k
     req = kc.request({"x-employee-id": str(person_id)})
     with kc.cells(on=False), kc.route(req, kc.client(http)), \
             patch.object(server.account_registry, "get_account", lambda aid: {"id": aid, "nickname": aid}):
-        sent = await server.send_message(req, fan, server.SendMessageBody(text="on it", media_files=[11]))
+        sent = await _harness.call_route(server.send_message, req, fan, server.SendMessageBody(text="on it", media_files=[11]))
     echo = _echo(fan, sent["id"], text="on it", media=[{"id": 11, "type": "photo", "canView": True}])
     await et.transcode({**echo, "__account_id": kc.AID})
     async with get_session() as s:

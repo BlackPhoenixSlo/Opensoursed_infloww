@@ -65,6 +65,7 @@ export const ComposerButtonRow = memo(function ComposerButtonRow({
           onFocus={() => preloadQuietly(ppvSectionMod)}
           onPointerDown={() => preloadQuietly(ppvSectionMod)}
           onClick={ppvHeld ? undefined : onTogglePpv}
+          data-track="ppv"
           disabled={disabled}
           // aria-disabled, not disabled: hover and focus still show why.
           aria-disabled={ppvHeld || undefined}
@@ -126,6 +127,7 @@ export const ComposerToolbar = memo(function ComposerToolbar({
         onFocus={() => preloadQuietly(ppvSectionMod)}
         onPointerDown={() => preloadQuietly(ppvSectionMod)}
         onClick={() => fileRef.current?.click()}
+        data-track="upload"
         disabled={vaultDisabled}
         aria-label="Upload"
         title="Upload from computer"
@@ -154,6 +156,7 @@ export const ComposerToolbar = memo(function ComposerToolbar({
         onFocus={() => { preloadQuietly(ppvSectionMod); preloadQuietly(vaultPickerMod); }}
         onPointerDown={() => { preloadQuietly(ppvSectionMod); preloadQuietly(vaultPickerMod); onVaultPointerDown?.(); }}
         onClick={onVault}
+        data-track="vault"
         disabled={vaultDisabled}
         aria-label="Vault"
         title="Pick from vault"
@@ -167,6 +170,7 @@ export const ComposerToolbar = memo(function ComposerToolbar({
         onFocus={() => preloadQuietly(ppvSectionMod)}
         onPointerDown={() => preloadQuietly(ppvSectionMod)}
         onClick={onCalendar}
+        data-track="schedule"
         disabled={disabled}
         aria-label="Schedule"
         title="Schedule send for later"
@@ -200,6 +204,7 @@ export const ComposerToolbar = memo(function ComposerToolbar({
           <button
             type="button"
             onClick={onClear}
+            data-track="clear"
             disabled={disabled}
             aria-label="Clear message"
             title="Clear the message"
@@ -220,6 +225,7 @@ export const ComposerToolbar = memo(function ComposerToolbar({
             onClick={onSendNext}
             disabled={!canSend}
             data-testid="send-next"
+            data-track="send-next"
             aria-label={`${sendLabel} & next`}
             title={sendBlockedReason || `${sendLabel}, then the next fan (⌘/Ctrl+Enter)`}
             className={cn(
@@ -240,6 +246,7 @@ export const ComposerToolbar = memo(function ComposerToolbar({
         <button
           type="button"
           onClick={onSend}
+          data-track="send"
           disabled={!canSend}
           aria-label={sendShort ? sendLabel : undefined}
           title={sendBlockedReason || `Enter to send · Shift+Enter for newline${jumpKey ? " · ⌥/Alt+Enter to send, then the next unread" : ""}`}

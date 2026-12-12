@@ -329,6 +329,19 @@ describe("tab load rows", () => {
     await vi.advanceTimersByTimeAsync(1_000);
     expect(s.of("tab.machine")[0].heapUsedMb).toBe(300);
   });
+
+  it("a throwing performance.memory still sends the tab.machine row, without heap", async () => {
+    stubMachine();
+    const f = await load();
+    stubProbes(f);
+    const s = spyDeps();
+    Object.defineProperty(performance, "memory", { configurable: true, get: () => { throw new Error("blocked"); } });
+    f.startChatterFacts(s.deps);
+    await vi.advanceTimersByTimeAsync(1_000);
+    const [row] = s.of("tab.machine");
+    expect(row).toBeDefined();
+    for (const k of ["heapUsedMb", "heapLimitMb"]) expect(row).not.toHaveProperty(k);
+  });
 });
 
 describe("measuring a slow machine does not make it slower", () => {

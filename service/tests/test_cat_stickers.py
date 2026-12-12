@@ -98,6 +98,10 @@ def case_prompt_block_and_pick():
     for tag in cs.TAGS:
         assert f"- {tag}:" in allow, f"{tag} missing from prompt block"
     assert "ONLY the STICKER line" not in allow.split("THIS message")[0] or True
+    assert "- flirty:" in allow and "- flirty:" not in cs.prompt_block("allow", avoid="flirty")
+    assert [cs.not_repeat(t, last) for t, last in (("shy", "flirty"), ("flirty", "flirty"), ("laugh", "laugh"),
+                                                   (None, "laugh"), ("laugh", None))] == [
+        "shy", "laugh", "flirty", None, "laugh"]
     solo = cs.prompt_block("solo")
     assert "THIS message" in solo and allow in solo[:len(allow) + 9], \
         "solo = allow block + the solo nudge"

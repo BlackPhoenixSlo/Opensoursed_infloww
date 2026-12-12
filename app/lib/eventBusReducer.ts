@@ -45,6 +45,7 @@ export interface BusState {
   graceUntil: number;
   resyncOnOpen: boolean;
   opened: boolean;
+  switchOpen: boolean;
   renew: "none" | "waiting" | "failed" | "worked";
   renewAskedAt: number;
   refused: boolean;
@@ -58,7 +59,7 @@ export interface BusState {
 }
 
 export const initialBusState: BusState = {
-  scope: null, paused: false, gen: 1, lastEventId: "", lastIdAt: 0, lastEventAt: 0, quietSince: 0, lastTickAt: 0, graceUntil: 0, resyncOnOpen: false, opened: false, renew: "none", renewAskedAt: 0, refused: false, reported: false,
+  scope: null, paused: false, gen: 1, lastEventId: "", lastIdAt: 0, lastEventAt: 0, quietSince: 0, lastTickAt: 0, graceUntil: 0, resyncOnOpen: false, opened: false, switchOpen: false, renew: "none", renewAskedAt: 0, refused: false, reported: false,
   retryMs: RETRY_MIN_MS, retry: null, restart: null, flush: null, nextToken: 1, arrivals: [],
 };
 
@@ -125,7 +126,7 @@ export function decide(state: BusState, ev: BusInput): Decision {
     }
     case "RestartFired":
       if (state.restart !== ev.token) return none(state);
-      return reconnect({ ...state, restart: null, opened: false });
+      return reconnect({ ...state, restart: null, switchOpen: true });
     case "Pause":
       if (state.paused) return none(state);
       return reconnect({ ...state, paused: true });
@@ -173,7 +174,7 @@ export function follow(state: BusState, ev: FollowUp, ready: number | null): Dec
     case "Connect":
       if (state.gen !== ev.gen || !canOpen(state)) return none(state);
       return {
-        state: { ...state, resyncOnOpen: state.opened && !state.lastEventId },
+        state: { ...state, resyncOnOpen: state.opened && !state.lastEventId && !state.switchOpen, switchOpen: false },
         effects: [{ type: "Open", scope: state.scope, lastEventId: state.lastEventId, gen: state.gen }],
       };
     case "Admit":

@@ -7,7 +7,7 @@ import { dehydrate, hydrate, QueryClient, QueryClientProvider } from "@tanstack/
 
 import { scriptSendBlock, useSendMessage } from "@/hooks/useSendMessage";
 import { rosterCountsKey, resetRosterCountsModuleState } from "@/hooks/useRosterCounts";
-import { relay, RelayError, sendTransportOutcome, type OFChatItem, type OFMessage, type VaultMedia } from "@/lib/relay";
+import { relay, relayOrdersSends, RelayError, sendTransportOutcome, type OFChatItem, type OFMessage, type VaultMedia } from "@/lib/relay";
 import { failMsg } from "@/lib/threadCache";
 import { BubbleStatusRow } from "@/components/chat/BubbleMeta";
 import { sendStash } from "@/lib/sendStash";
@@ -20,6 +20,7 @@ import { previewText } from "@/components/chat/fanRowPreview";
 vi.mock("@/lib/relay", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/lib/relay")>(),
   relay: { get: vi.fn(), uploadFile: vi.fn(), post: vi.fn(() => Promise.resolve({ id: 999, media: [] })) },
+  relayOrdersSends: vi.fn(() => true),
 }));
 vi.mock("@/lib/events", () => ({
   eventBus: { isConnected: () => false, onStateChange: () => () => {} },
@@ -128,7 +129,9 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.clearAllMocks(); perf.events.length = 0; perf.throwOn = null; });
 
-it.each([false, true])("serializes same-fan POSTs when the first rejects: %s", async (rejects) => {
+const chatPosts = () => vi.mocked(relay.post).mock.calls.filter(([p]) => String(p).endsWith("/messages"));
+
+it.each([false, true])("fires a same-fan POST before the first answers, ordered after it (first rejects: %s)", async (rejects) => {
   let finish!: () => void;
   vi.mocked(relay.post).mockImplementationOnce(() => new Promise((resolve, reject) => {
     finish = () => rejects ? reject(new TypeError("Failed to fetch")) : resolve({ id: 998, media: [] });
@@ -142,15 +145,126 @@ it.each([false, true])("serializes same-fan POSTs when the first rejects: %s", a
     void result.current.first.send({ text: "first" });
     void result.current.second.send({ text: "second" });
   });
-  const queued = vi.mocked(relay.post).mock.calls.map(([, body]) => body);
-  expect(hookHandle.appendLocal).toHaveBeenCalledTimes(2);
+  const [[, one, first], [, two, second]] = chatPosts();
+  expect([one, two]).toEqual([expect.objectContaining({ text: "first" }), expect.objectContaining({ text: "second" })]);
+  expect(first?.afterOp).toBeUndefined();
+  expect(second?.afterOp).toBe(first?.opId);
   await act(async () => finish());
+  await act(async () => { await result.current.first.send({ text: "third" }); });
+  expect(chatPosts()[2][2]?.afterOp).toBeUndefined();
+});
 
-  expect(queued).toEqual([expect.objectContaining({ text: "first" })]);
-  expect(relay.post).toHaveBeenCalledTimes(2);
-  expect(relay.post).toHaveBeenLastCalledWith(
-    expect.any(String), expect.objectContaining({ text: "second" }), expect.anything(),
-  );
+it("back-to-back GIFs both post at once, the second naming the first", async () => {
+  const answers: Array<() => void> = [];
+  const held = (_p: string, body: unknown) => new Promise((resolve) => {
+    answers.push(() => resolve({ id: Number((body as { giphy_id: string }).giphy_id), media: [] }));
+  });
+  vi.mocked(relay.post).mockImplementationOnce(held).mockImplementationOnce(held);
+  const handle = stubHandle();
+  const { result } = renderHook(() => useSendMessage({ accountId: ACCT, fanId: FAN, hookHandle: handle }), { wrapper });
+  let sends: Array<Promise<unknown>> = [];
+  await act(async () => {
+    sends = [result.current.send({ text: "", giphyId: "1" }), result.current.send({ text: "", giphyId: "2" })];
+  });
+  const posts = chatPosts();
+  expect(posts.map(([, body]) => (body as { giphy_id: string }).giphy_id)).toEqual(["1", "2"]);
+  expect(posts[1][2]?.afterOp).toBe(posts[0][2]?.opId);
+  await act(async () => { answers.forEach((answer) => answer()); await Promise.all(sends); });
+  expect(vi.mocked(handle.reconcileLocal).mock.calls.map(([tempId, msg]) => [tempId, msg.id]))
+    .toEqual([[expect.any(Number), 1], [expect.any(Number), 2]]);
+});
+
+it("failures answered out of order land on their own bubbles, each with Retry", async () => {
+  const fail: Array<(e: unknown) => void> = [];
+  const held = () => new Promise((_resolve, reject) => { fail.push(reject); });
+  vi.mocked(relay.post).mockImplementationOnce(held).mockImplementationOnce(held);
+  const handle = stubHandle();
+  const { result } = renderHook(() => useSendMessage({ accountId: ACCT, fanId: FAN, hookHandle: handle }), { wrapper });
+  let sends: Array<Promise<Awaited<ReturnType<typeof result.current.send>>>> = [];
+  await act(async () => { sends = [result.current.send({ text: "hi" }), result.current.send({ text: "ppv", price: 5 })]; });
+  expect(fail).toHaveLength(2);
+  const price = "This fan already paid for video in this message. Remove it, or send at price 0.";
+  await act(async () => {
+    fail[1](new RelayError(409, { detail: { error: "owned_video", message: price } }));
+    fail[0](new RelayError(502, { detail: { upstream_status: 400, upstream_body: JSON.stringify({ error: { message: "User is not subscribed" } }) } }));
+    await Promise.all(sends);
+  });
+  const [hi, ppv] = await Promise.all(sends);
+  expect(vi.mocked(handle.failLocal).mock.calls).toEqual(expect.arrayContaining([
+    [hi!.tempId, { reason: "User is not subscribed" }],
+    [ppv!.tempId, { reason: price, refusedMediaIds: undefined }],
+  ]));
+  for (const { tempId, failure } of [hi!, ppv!]) {
+    const msg = failMsg([{ id: tempId, _tempId: tempId, text: "x" } as OFMessage], tempId, failure!)[0];
+    const view = renderUi(<BubbleStatusRow msg={msg} side="right" scheduled={false} pending={false} failed onRetry={() => {}} />);
+    expect(view.queryByRole("button", { name: /retry/ })).not.toBeNull();
+    view.unmount();
+  }
+  await act(async () => { expect((await result.current.retry(hi!.tempId)).sent).toBe(true); });
+  const retried = chatPosts()[2][2];
+  expect(retried?.opId).toBe(chatPosts()[0][2]?.opId);
+  expect(retried?.afterOp).toBeUndefined();
+});
+
+it("a retry never names a send that is itself waiting on the retried one", async () => {
+  const held: Array<{ ok: (v: unknown) => void; no: (e: unknown) => void }> = [];
+  const hold = () => new Promise((ok, no) => { held.push({ ok, no }); });
+  vi.mocked(relay.post).mockImplementationOnce(hold).mockImplementationOnce(hold);
+  const { result } = renderHook(() => useSendMessage({ accountId: ACCT, fanId: FAN, hookHandle: stubHandle() }), { wrapper });
+  let sends: Array<Promise<Awaited<ReturnType<typeof result.current.send>>>> = [];
+  await act(async () => { sends = [result.current.send({ text: "x" }), result.current.send({ text: "y" })]; });
+  const [[, , x], [, , y]] = chatPosts();
+  expect(y?.afterOp).toBe(x?.opId);
+  const unsub = { detail: { upstream_status: 400, upstream_body: JSON.stringify({ error: { message: "User is not subscribed" } }) } };
+  await act(async () => { held[0].no(new RelayError(502, unsub)); await sends[0]; });
+  const failed = await sends[0];
+  await act(async () => { await result.current.retry(failed!.tempId); });
+  const retried = chatPosts()[2][2];
+  expect(retried?.opId).toBe(x?.opId);
+  expect(retried?.afterOp).toBeUndefined();
+  await act(async () => { held[1].ok({ id: 2, media: [] }); await sends[1]; });
+});
+
+describe("with a relay that cannot order sends", () => {
+  beforeEach(() => { vi.mocked(relayOrdersSends).mockReturnValue(false); });
+  afterEach(() => { vi.mocked(relayOrdersSends).mockReturnValue(true); });
+
+  it.each([false, true])("the 2nd same-fan POST waits for the 1st reply (first rejects: %s)", async (rejects) => {
+    let finish!: () => void;
+    vi.mocked(relay.post).mockImplementationOnce(() => new Promise((resolve, reject) => {
+      finish = () => rejects ? reject(new TypeError("Failed to fetch")) : resolve({ id: 998, media: [] });
+    }));
+    const { result } = renderHook(() => useSendMessage({ accountId: ACCT, fanId: FAN, hookHandle: stubHandle() }), { wrapper });
+    await act(async () => {
+      void result.current.send({ text: "first" });
+      void result.current.send({ text: "second" });
+    });
+    expect(chatPosts().map(([, body]) => (body as { text: string }).text)).toEqual(["first"]);
+    await act(async () => finish());
+    expect(chatPosts().map(([, body]) => (body as { text: string }).text)).toEqual(["first", "second"]);
+  });
+
+  it("lets the next same-fan POST through after a stalled POST", async () => {
+    vi.useFakeTimers();
+    let finish!: (receipt: unknown) => void;
+    vi.mocked(relay.post).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    const hookHandle = stubHandle();
+    const { result } = renderHook(() => useSendMessage({ accountId: ACCT, fanId: FAN, hookHandle }), { wrapper });
+    try {
+      await act(async () => {
+        void result.current.send({ text: "first" });
+        void result.current.send({ text: "second" });
+        await vi.advanceTimersByTimeAsync(64_999);
+      });
+      expect(chatPosts()).toHaveLength(1);
+      await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+      expect(chatPosts().map(([, body]) => (body as { text: string }).text)).toEqual(["first", "second"]);
+      expect(hookHandle.reconcileLocal).toHaveBeenCalledTimes(1);
+    } finally {
+      await act(async () => { finish({ id: 998, media: [] }); });
+      vi.useRealTimers();
+    }
+  });
 });
 
 it("blocks the same script step across remount, while allowing another step or fan", async () => {
@@ -179,8 +293,8 @@ it("blocks the same script step across remount, while allowing another step or f
   expect(vi.mocked(relay.post).mock.calls.filter(([path]) => path.endsWith("/messages")).map(([path, body]) =>
     [path, (body as { text: string }).text])).toEqual([
     [`/api/of/v2/chats/${FAN}/messages`, "first"],
-    [`/api/of/v2/chats/${OTHER}/messages`, "first"],
     [`/api/of/v2/chats/${FAN}/messages`, "first"],
+    [`/api/of/v2/chats/${OTHER}/messages`, "first"],
   ]);
 });
 
@@ -212,30 +326,6 @@ it.each([false, true])("holds a scheduled step through its enqueue (uncertain: %
   if (uncertain) expect(block?.uncertain).toBe(true);
   else expect(block).toBeUndefined();
   expect(relay.post).toHaveBeenCalledTimes(1);
-});
-
-it("lets the next same-fan POST through after a stalled POST", async () => {
-  vi.useFakeTimers();
-  let finish!: (receipt: unknown) => void;
-  vi.mocked(relay.post).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
-  const hookHandle = stubHandle();
-  const { result } = renderHook(() => useSendMessage({ accountId: ACCT, fanId: FAN, hookHandle }), { wrapper });
-  try {
-    await act(async () => {
-      void result.current.send({ text: "first" });
-      void result.current.send({ text: "second" });
-      await vi.advanceTimersByTimeAsync(64_999);
-    });
-    expect(relay.post).toHaveBeenCalledTimes(1);
-    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
-    expect(vi.mocked(relay.post).mock.calls.map(([, body]) => body)).toEqual([
-      expect.objectContaining({ text: "first" }), expect.objectContaining({ text: "second" }),
-    ]);
-    expect(hookHandle.reconcileLocal).toHaveBeenCalledTimes(1);
-  } finally {
-    await act(async () => { finish({ id: 998, media: [] }); });
-    vi.useRealTimers();
-  }
 });
 
 describe("useSendMessage chat-list cache scoping", () => {
@@ -355,6 +445,34 @@ describe("useSendMessage chat-list preview after a lost ack", () => {
     const restored = new QueryClient();
     hydrate(restored, saved);
     expect(previewText(restored.getQueryData<Infinite>(KEY_UNFILTERED)!.pages[0].rows[0])).toBe("not confirmed:");
+  });
+});
+
+describe("useSendMessage lost ack whose echo already landed", () => {
+  it("the row it patched after paint ends settled, never stuck pending", async () => {
+    client.setQueryData(KEY_UNFILTERED, infinite([chatRow(OTHER), chatRow(FAN)]));
+    const frames: (FrameRequestCallback | null)[] = [];
+    const raf = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => frames.push(cb));
+    const caf = vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id) => { if (id) frames[id - 1] = null; });
+    const handle = stubHandle();
+    vi.mocked(relay.post).mockImplementationOnce(async () => {
+      const opt = vi.mocked(handle.appendLocal).mock.calls[0][0] as OFMessage;
+      client.setQueryData(["messages", ACCT, FAN], [{ ...opt, id: 555 }]);
+      throw new TypeError("Failed to fetch");
+    });
+    try {
+      const { result } = renderHook(
+        () => useSendMessage({ accountId: ACCT, fanId: FAN, fromUserId: 100, fromUserName: "you", hookHandle: handle }),
+        { wrapper },
+      );
+      await act(async () => { await result.current.send({ text: "echoed first" }); });
+      act(() => { for (let i = 0; i < frames.length; i++) frames[i]?.(0); });
+      const top = client.getQueryData<Infinite>(KEY_UNFILTERED)!.pages[0].rows[0];
+      expect([top.withUser.id, top.lastMessage?.text, top.lastMessage?._sendState]).toEqual([FAN, "echoed first", undefined]);
+    } finally {
+      raf.mockRestore();
+      caf.mockRestore();
+    }
   });
 });
 
@@ -875,7 +993,7 @@ describe("useSendMessage chat.send timing", () => {
     expect(sendEvents()[1].meta).toMatchObject({ confirmed: false });
   });
 
-  it("splits a send into queue, net and reconcile, path direct, no outbox fields", async () => {
+  it("splits a send into queue, net and reconcile, no path or outbox fields", async () => {
     const now = 1_000_000;
     const clock = vi.spyOn(Date, "now").mockReturnValue(now);
     try {
@@ -890,10 +1008,10 @@ describe("useSendMessage chat.send timing", () => {
       await act(async () => { sends = [result.current.send({ text: "one" }), result.current.send({ text: "two" })]; await Promise.resolve(); });
       clock.mockReturnValue(now + 3_000);
       await act(async () => { answerFirst({ id: 1, media: [] } as unknown as OFMessage); await Promise.all(sends); });
-      const [first, second] = sendEvents().filter((e) => e.phase === "done");
-      expect(first.meta).toMatchObject({ queueMs: 0, netMs: 3_000, reconcileMs: 700, path: "direct" });
-      expect(second.meta).toMatchObject({ queueMs: 3_700, netMs: 500, reconcileMs: 700, path: "direct", totalMs: 4_900 });
-      for (const f of ["holdMs", "preIdbMs", "postIdbMs"]) expect(second.meta).not.toHaveProperty(f);
+      const [second, first] = sendEvents().filter((e) => e.phase === "done");
+      expect(first.meta).toMatchObject({ queueMs: 0, netMs: 3_000, reconcileMs: 700, totalMs: 3_700 });
+      expect(second.meta).toMatchObject({ queueMs: 0, netMs: 4_200, reconcileMs: 700, totalMs: 4_900 });
+      for (const f of ["holdMs", "preIdbMs", "postIdbMs", "path"]) expect(second.meta).not.toHaveProperty(f);
     } finally {
       clock.mockRestore();
     }
@@ -925,7 +1043,7 @@ describe("useSendMessage chat.send timing", () => {
     const result = render();
     await act(async () => { await result.current.send({ text: "x" }); });
     const errEv = sendEvents().find((e) => e.phase === "error")!;
-    expect(errEv.meta).toMatchObject({ netMs: expect.any(Number), queueMs: expect.any(Number), path: "direct" });
+    expect(errEv.meta).toMatchObject({ netMs: expect.any(Number), queueMs: expect.any(Number) });
     expect(errEv.meta).not.toHaveProperty("reconcileMs");
   });
 

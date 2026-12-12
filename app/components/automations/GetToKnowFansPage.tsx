@@ -2,6 +2,7 @@
 
 
 import { useMemo, useReducer, useState } from "react";
+import { flushSync } from "react-dom";
 
 import { AiKeyNotice } from "@/components/AiKeyNotice";
 import { AiRulesDiagram } from "@/components/automations/AiRulesPage";
@@ -10,7 +11,7 @@ import {
   FormBlock, NoCreator, useAutomationCreator,
 } from "@/components/automations/automationPage";
 import { HeaderSwitch } from "@/components/automations/HeaderSwitch";
-import { HumanStyleButton, usePageSave } from "@/components/automations/HumanStyleBlock";
+import { HumanStyleBlock, usePageSave } from "@/components/automations/HumanStyleBlock";
 import { FormSkeleton, ModelInfoBlock } from "@/components/automations/ModelInfoBlock";
 import { unsaved } from "@/components/automations/sentDraft";
 import { ClosingResults, OfferRows } from "@/components/automations/WelcomeOffers";
@@ -24,6 +25,7 @@ import { useOptionalChatter } from "@/contexts/ChatterContext";
 import { useOptionalUser } from "@/contexts/UserContext";
 import type { CreatorPick } from "@/components/shell/CreatorRail";
 import { PageFrame } from "@/components/shell/PageFrame";
+import { IfModal } from "@/components/ui/ifModal";
 import { IfButton, IfInput, IfLearn, IfTextArea, SaveRow } from "@/components/ui/infloww";
 import {
   useAutomationKinds, useAutomationRules, useSaveRule, useSwitchKind, type AutomationKind, type AutomationRule,
@@ -63,7 +65,6 @@ function GetToKnowFans({ accountId, creators }: { accountId: string; creators: C
   const actions = (
     <>
       {learn(meta?.summary || BLURB)}
-      <HumanStyleButton engine={KIND} accountId={accountId} />
       <HeaderSwitch label={TITLE} checked={on} disabled={!rulesQ.isSuccess} loading={switchM.isPending}
         onChange={(enable) => switchM.mutate({ kind: KIND, enable })} />
     </>
@@ -111,6 +112,7 @@ function RuleSettings({ accountId, rule, meta, welcomeFrom }: {
   const [state, dispatch] = useReducer(gtkfReducer, initial);
   const [saves, setSaves] = useState(0);
   const [moreOpen, setMoreOpen] = useState(false);
+  const [graphOpen, setGraphOpen] = useState(false);
   const user = useOptionalUser()?.user;
   const chatter = useOptionalChatter()?.chatter;
   const chatterOnly = !user && !!chatter;
@@ -177,9 +179,10 @@ function RuleSettings({ accountId, rule, meta, welcomeFrom }: {
           photos={photos} videos={videos} limits={lim} edit={verdict.edit} />
       </FormBlock>
 
+      {tuningProps && <ImportantSettings {...tuningProps} fromAutomation={welcomeFrom} />}
+      <HumanStyleBlock engine={KIND} accountId={accountId} />
       {tuningProps && (
         <>
-          <ImportantSettings {...tuningProps} fromAutomation={welcomeFrom} />
           <MoreSettings open={moreOpen} setOpen={setMoreOpen}>
             <QuestionsBlock {...tuningProps} />
             <StyleBlocks {...tuningProps} />
@@ -200,13 +203,19 @@ function RuleSettings({ accountId, rule, meta, welcomeFrom }: {
 
       <ClosingResults accountId={accountId} />
 
-      <FormBlock title="AI graph">
-        <p className="text-[12px] text-muted">
-          How one turn runs, with the saved settings. Click a card for its prompts; an edit chip jumps to its setting.
-        </p>
-        <AiRulesDiagram load={loadRules} loadKey={`${accountId}:${saves}`} onFlag={(key) => focusKnob(key, () => setMoreOpen(true))}
-          boxClassName="h-[70dvh] min-h-[360px]" />
-      </FormBlock>
+      <div>
+        <IfButton onClick={() => setGraphOpen(true)}>How the chat works</IfButton>
+      </div>
+      {graphOpen && (
+        <IfModal title="How the chat works" width={1100} onClose={() => setGraphOpen(false)} maskClosable>
+          <p className="mb-3 text-[12px] text-muted">
+            How one turn runs, with the saved settings. Click a card for its prompts; an edit chip jumps to its setting.
+          </p>
+          <AiRulesDiagram load={loadRules} loadKey={`${accountId}:${saves}`}
+            onFlag={(key) => { flushSync(() => setGraphOpen(false)); focusKnob(key, () => setMoreOpen(true)); }}
+            boxClassName="h-[70dvh] min-h-[360px]" />
+        </IfModal>
+      )}
 
       {!chatterOnly && (
         <FormBlock title="Test chat">

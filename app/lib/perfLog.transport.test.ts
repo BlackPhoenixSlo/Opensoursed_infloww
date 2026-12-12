@@ -222,6 +222,32 @@ it("Event Timing present: counts slow interactions only, named by data-track or 
   expect(JSON.stringify(p.sent())).not.toContain("secret");
 });
 
+it("slow interaction names its data-track button, never label text", async () => {
+  let deliver: (entries: object[]) => void = () => {};
+  class FakeObserver {
+    static supportedEntryTypes = ["event"];
+    constructor(cb: (list: { getEntries: () => object[] }) => void) {
+      deliver = (entries) => cb({ getEntries: () => entries });
+    }
+    observe() {}
+  }
+  vi.stubGlobal("PerformanceObserver", FakeObserver);
+  const p = await boot();
+  document.body.innerHTML = '<button data-track="vault"><svg><path id="a"/></svg></button>'
+    + '<button data-track="Sentinel_Q7" id="b">x</button><button aria-label="Open chat with Sentinel_Q7" id="c">x</button>';
+  const at = (id: string) => document.getElementById(id);
+  deliver([
+    { duration: 240, interactionId: 1, target: at("a") },
+    { duration: 260, interactionId: 2, target: at("a") },
+    { duration: 300, interactionId: 3, target: at("b") },
+    { duration: 300, interactionId: 4, target: at("c") },
+  ]);
+  window.dispatchEvent(new Event("pagehide"));
+  const slow = p.sent().flatMap((s) => s.events).filter((e) => e.kind === "interaction.slow");
+  expect(slow.map((e) => [e.meta?.name, e.meta?.count])).toEqual([["vault", 2], ["button", 2]]);
+  expect(JSON.stringify(p.sent())).not.toContain("Sentinel");
+});
+
 it("perfFgNow excludes hidden-tab time", async () => {
   let now = 1000;
   vi.spyOn(performance, "now").mockImplementation(() => now);

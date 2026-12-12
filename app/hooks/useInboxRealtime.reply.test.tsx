@@ -91,6 +91,18 @@ describe("useInboxRealtime — chat_responded", () => {
     expect(relay.get).not.toHaveBeenCalled();
   });
 
+  it("refetches that chat's sender labels: the server announces the reply only after writing them", () => {
+    const own = ["msg-attribution", A, String(FAN), null];
+    const others = [["msg-attribution", A, 5, null], ["msg-attribution", B, FAN, null]];
+    for (const key of [own, ...others]) client.setQueryData(key, { by_msg_id: {} });
+    renderHook(() => useInboxRealtime(), { wrapper });
+
+    fire(replied(A));
+
+    expect(client.getQueryState(own)?.isInvalidated).toBe(true);
+    for (const key of others) expect(client.getQueryState(key)?.isInvalidated).toBe(false);
+  });
+
   it("the same event twice (or after this tab's own bump) moves nothing more", () => {
     client.setQueryData(ALL_KEY, infinite([chatRow(FAN, A, "fan", 2)]));
     client.setQueryData(rosterCountsKey("anon"), { value: { counts: { [A]: { unread: 4, owe_reply: 0 } } }, missing: [] });

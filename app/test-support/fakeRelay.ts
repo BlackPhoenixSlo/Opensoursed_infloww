@@ -12,9 +12,9 @@ export interface FakeRelayOpts {
 }
 
 export const RING_MAX = 256;
-const MONEY = new Set(["tip", "tips", "purchase", "purchases", "paided_message"]);
-const UNRINGED = new Set(["chat_bumped", "chat_typing"]);
-const ANY_SCOPE = new Set(["creator_warmed", "creator_refreshed", "chat_read_changed", "chat_restrict_changed",
+export const MONEY = new Set(["tip", "tips", "purchase", "purchases", "paided_message"]);
+export const UNRINGED = new Set(["chat_bumped", "chat_typing"]);
+export const ANY_SCOPE = new Set(["creator_warmed", "creator_refreshed", "chat_read_changed", "chat_restrict_changed",
   "chat_responded", "transaction_recorded", "purchase_notified", "toasts", "chat_bumped"]);
 
 export const moneyToast = (n: number) => ({ n, toasts: [{ type: "tip" }] });

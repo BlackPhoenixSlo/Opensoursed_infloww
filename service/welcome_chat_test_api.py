@@ -15,6 +15,7 @@ from sqlalchemy import select
 import inbound_describe
 import llm_client
 from auth import assert_account_owned
+from automation_catalog import create_payload
 from automation_registry import kind_family
 from automations import _language, cat_stickers, full_ai_photo, wcfi_decide
 from automations import pic_rating, wcfi_bot, wcfi_early, wcfi_offers, wcfi_rate, wcfi_rules, wcfi_sell, wcfi_settings
@@ -230,6 +231,8 @@ async def _rule_steps(account_id: str) -> dict[str, Any]:
                 AutomationRule.account_id == account_id, AutomationRule.kind.in_(kind_family(KIND)))
             .order_by(AutomationRule.is_enabled.desc(), AutomationRule.id).limit(1)
         )).scalar_one_or_none()
+    if raw is None:
+        return {**create_payload(KIND), "closing_ppv_price_cents": wc._CLOSING_PPV_DEFAULT_PRICE_CENTS}
     try:
         steps = json.loads(raw or "{}")
     except ValueError:
@@ -678,7 +681,8 @@ async def _turn_of(body: TestTurn, fan_id: int) -> dict[str, Any]:
         return reply(rs, bot, rate, bot_view, await _react(t, cfg.settings.bot_opener_lines, capped, typo))
     lang = _language.resolve_language(cfg.account_lang, None)
     if gif_state is not None:
-        put_fan_state(f, wc.GIF_KEY, {"sent_at": gif_state.at.isoformat(), "n": gif_state.n})
+        put_fan_state(f, wc.GIF_KEY, {"sent_at": gif_state.at.isoformat(), "n": gif_state.n,
+                                      "tag": gif_state.tag})
     gif_mode, gif_why = wc._turn_gif_mode(t, opener)
     gif_mode = "skip" if c.rate == "nudge" else wc.gif_mode_when_asking(gif_mode, c.tease_n)
     gen = await wcfi_rate.turn_generate(c, wc._turn_generate(t, asked, opener, lang, gif_mode, purpose=PURPOSE,
@@ -731,7 +735,7 @@ def _turn_view(t, parts: list[str], asked_key: str | None, gif: dict[str, Any]) 
     return {"pace": {**plan.to_json(), "on": s.pace_on},
             "jev": None if info is None else {"kind": info.kind, "pick": info.pick, "fired": list(info.fired),
                                               "gif_fits": info.gif_fits, "gif_alone": info.gif_alone},
-            "gif": gif, "extract_ran": t.extract_ran, "asked": asked_key}
+            "gif": gif, "extract_ran": t.extract_ran, "asked": asked_key, "emoji": t.emoji}
 
 
 _running: set[str] = set()

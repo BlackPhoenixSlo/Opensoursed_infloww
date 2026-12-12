@@ -237,7 +237,7 @@ class _SideEffects:
     def installed(self):
         import automation_executor
 
-        async def send(_req, user_id, body):
+        async def send(_req, user_id, body, **_kw):
             self.seen.append(("send", user_id, body.text))
             return {"id": 1}
 

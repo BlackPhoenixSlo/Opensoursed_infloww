@@ -3,9 +3,9 @@
 import { useEffect, useSyncExternalStore } from "react";
 
 import type { FanId } from "@/lib/fanId";
-import { onIdle } from "@/lib/idle";
+import { enqueueIdlePreload } from "@/lib/idlePreload";
 import { lazyModule } from "@/lib/lazyModule";
-import { loadNoClick, NO_CLICK_IDLE_MS } from "@/lib/noClickModule";
+import { loadNoClick, noClickWarmTask } from "@/lib/noClickModule";
 import { readNotifSettings } from "@/lib/notifSettings";
 
 const osNotifyMod = lazyModule(() => import("@/lib/osNotify"));
@@ -85,10 +85,10 @@ function restoreReminder(key: string) {
 
 export function useReminder(key: string | null): Reminder | undefined {
   useEffect(() => { if (key) restoreReminder(key); }, [key]);
-  useEffect(() => onIdle(() => {
-    void loadNoClick(osNotifyMod, "os_notify");
-    void loadNoClick(alertSoundsMod, "alert_sounds");
-  }, NO_CLICK_IDLE_MS), []);
+  useEffect(() => enqueueIdlePreload([
+    noClickWarmTask(osNotifyMod, "os_notify"),
+    noClickWarmTask(alertSoundsMod, "alert_sounds"),
+  ]), []);
   return useSyncExternalStore(
     subscribe,
     () => (key ? reminders.get(key) : undefined),

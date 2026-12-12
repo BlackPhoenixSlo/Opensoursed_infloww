@@ -22,8 +22,14 @@ export function cellToken(m: CellMap): string {
   return `@${m.actor}:${m.grant_gen}:${m.placement_gen ?? ""}`;
 }
 
+function splitAccountKey(accountKey: string): { accounts: string; token: string } {
+  const at = accountKey.lastIndexOf(",");
+  const token = accountKey.slice(at + 1);
+  return token.startsWith("@") ? { accounts: accountKey.slice(0, Math.max(at, 0)), token } : { accounts: accountKey, token: "" };
+}
+
 export function tokenOf(accountKey: string): string {
-  return accountKey.split(",").find((p) => p.startsWith("@")) ?? "";
+  return splitAccountKey(accountKey).token;
 }
 
 export function actorOfToken(accountKey: string): string {
@@ -35,8 +41,7 @@ export function actorOfToken(accountKey: string): string {
 }
 
 export function accountsWithoutToken(accountKey: string): string {
-  const parts = accountKey.split(",");
-  return parts[parts.length - 1]?.startsWith("@") ? parts.slice(0, -1).join(",") : accountKey;
+  return splitAccountKey(accountKey).accounts;
 }
 
 export function groupByCell(accounts: readonly string[], m: CellMap): [string, string[]][] {

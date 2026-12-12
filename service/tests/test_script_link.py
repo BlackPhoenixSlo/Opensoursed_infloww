@@ -69,7 +69,7 @@ async def _post(of, fan: int, aid: str = AID, op: str | None = None, **fields):
     req = kc.request(headers)
     with kc.route(req, of):
         try:
-            return 200, await server.send_message(req, fan, server.SendMessageBody(text="hi", **fields))
+            return 200, await _harness.call_route(server.send_message, req, fan, server.SendMessageBody(text="hi", **fields))
         except HTTPException as e:
             return e.status_code, e.detail
 

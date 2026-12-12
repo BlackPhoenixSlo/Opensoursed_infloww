@@ -151,6 +151,11 @@ def head_id(st: Rings) -> str:
     return f"{st.epoch}.{st.seq}"
 
 
+# A position past a frame still queued or batched for this window would skip that frame on resume.
+def ping_eid(st: Rings, queue_empty: bool, batch_open: bool, lost: bool) -> str | None:
+    return head_id(st) if queue_empty and not batch_open and not lost else None
+
+
 def rate_now(st: Stream, now: float) -> float:
     return st.rate * math.exp((st.rate_at - now) / RATE_TAU_S)
 

@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   nextGen, API_KEY_ERROR_EVENT, ApiKeyError, RelayError, STALE_CELL_GEN_EVENT, chatListRetry, describeLoadError, isDeepRefused,
-  isRateLimited, isUnknownAccount, prefetchScreenBundle, queryRetry, relay, relayFile, request, resetCellGens, shownThreadError, threadRetryDelay,
+  isRateLimited, isUnknownAccount, prefetchScreenBundle, queryRetry, relay, relayFile, relayOrdersSends, request, resetCellGens, shownThreadError, threadRetryDelay,
   type ApiKeyErrorPayload,
 } from "@/lib/relay";
 import { isPlatformLacks } from "@/lib/refusalDetail";
@@ -206,6 +206,24 @@ describe("parseResponse › API-key errors", () => {
     expect(err).toBeInstanceOf(RelayError);
     expect(err).not.toBeInstanceOf(ApiKeyError);
     expect(on).not.toHaveBeenCalled();
+  });
+});
+
+
+describe("request › send order support", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const answer = async (headers: Record<string, string>, status = 200, ctx: object = { opId: "a", afterOp: undefined }) => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status, headers })));
+    await request("/api/of/v2/chats/1/messages", { method: "POST", body: "{}" }, ctx).catch(() => {});
+    return relayOrdersSends();
+  };
+
+  it("learns it from each send's answer, a refusal included, and drops it when a relay stops saying so", async () => {
+    expect(await answer({ "X-After-Op": "1" })).toBe(true);
+    expect(await answer({}, 200, { opId: "b" })).toBe(true);
+    expect(await answer({})).toBe(false);
+    expect(await answer({ "X-After-Op": "1" }, 409)).toBe(true);
+    expect(await answer({}, 502)).toBe(false);
   });
 });
 

@@ -197,4 +197,24 @@ describe("chatDrafts", () => {
     expect(h.result.current[0]).toBe("");
     expect(readChatDraft(A, 200000003)).toBe("");
   });
+
+  it("a draft typed before sign-in resolves is stored for the person who then signs in", () => {
+    writeChatDraft(A, 200000001, "typed while identity loads");
+    hide();
+    expect(stored(200000001)).toBeNull();
+    act(() => setPerfIdentity("chatter", "c1"));
+    hide();
+    expect(stored(200000001)).toMatchObject({ who: "c:c1", text: "typed while identity loads" });
+  });
+
+  it("a rich-only edit counts as the newest draft for the 50-draft cut", () => {
+    setPerfIdentity("chatter", "c1");
+    const now = vi.spyOn(Date, "now");
+    for (let i = 1; i <= 51; i++) { now.mockReturnValue(1_000 + i); writeChatDraft(A, i, `d${i}`); }
+    now.mockReturnValue(5_000);
+    writeChatRich(A, 1, { html: "<b>d1</b>", plain: "d1" });
+    hide();
+    expect(stored(1)?.text).toBe("d1");
+    expect(sessionStorage.getItem(chatDraftKey(A, 2))).toBeNull();
+  });
 });

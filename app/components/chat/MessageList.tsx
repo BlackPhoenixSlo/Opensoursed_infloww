@@ -1,7 +1,7 @@
 "use client";
 
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, type ReactNode } from "react";
 
 import { describeLoadError, isRateLimited, type OFMessage } from "@/lib/relay";
 import { type FanId } from "@/lib/fanId";
@@ -28,7 +28,7 @@ import {
   dateDividerLabel, DateSeparator, localDateKey, messageRuns, resolveSide, type RunLabel,
 } from "./messageListParts";
 import { useThreadTranslations, type ThreadTranslations } from "./useDetectedFanLanguage";
-import { grownAnchor, includeAnchor, settleAnchor, windowStart, type WindowAnchor } from "./threadWindow";
+import { THREAD_WINDOW_INIT, threadWindowReducer, windowStart } from "./threadWindow";
 import { useThreadPin } from "./useThreadPin";
 
 export { dateDividerLabel, messageRuns, type RunLabel } from "./messageListParts";
@@ -118,14 +118,14 @@ export function MessageList(props: MessageListProps) {
   const [fanLanguage] = useFanLanguage(accountId, fanId ?? null);
   const [target] = useTranslateTarget();
   const [hideOriginal] = useHideOriginal();
-  const [anchor, setAnchor] = useState<WindowAnchor>(undefined);
-  const [jumpReq, setJumpReq] = useState<{ id: string } | null>(null);
-  const want = includeAnchor(messages, includeAnchor(messages, settleAnchor(messages, anchor, headSettled), highlightId), jumpReq?.id);
-  if (want !== anchor) setAnchor(want);
-  const start = windowStart(messages, want);
+  const [win, dispatchWin] = useReducer(threadWindowReducer, THREAD_WINDOW_INIT);
+  const settle = { type: "settle", messages, headSettled, highlightId } as const;
+  const settled = threadWindowReducer(win, settle);
+  if (settled !== win) dispatchWin(settle);
+  const start = windowStart(messages, settled.anchor);
   const shown = useMemo(() => (start > 0 ? messages.slice(start) : messages), [messages, start]);
   const moreAbove = start > 0 || hasOlder;
-  const loadOlder = () => (start > 0 ? setAnchor(grownAnchor(messages, want)) : onLoadOlder());
+  const loadOlder = () => (start > 0 ? dispatchWin({ type: "grow", messages }) : onLoadOlder());
   const localTranslations = useThreadTranslations(shown, ownerUserId, translateOn && !translations, accountId, fanId ?? null, fanLanguage, target);
   const translationCache = translations ?? localTranslations;
   const hasOutgoingMedia = useMemo(
@@ -137,9 +137,9 @@ export function MessageList(props: MessageListProps) {
   const { containerRef, topSentinelRef, showJumpLatest, autoPinActive, jumpToLatest, jumpToMessage } =
     useThreadPin({ messages: shown, hasOlder: moreAbove, loadingOlder, olderFailed, headSettled, onLoadOlder: loadOlder });
   useEffect(() => {
-    if (jumpReq) jumpToMessage(jumpReq.id);
-  }, [jumpReq, jumpToMessage]);
-  const requestJump = useCallback((id: number | string) => setJumpReq({ id: String(id) }), []);
+    if (win.jump) jumpToMessage(win.jump.id);
+  }, [win.jump, jumpToMessage]);
+  const requestJump = useCallback((id: number | string) => dispatchWin({ type: "jump", id: String(id) }), []);
 
   const handlersRef = useRef(props);
   useLayoutEffect(() => { handlersRef.current = props; });

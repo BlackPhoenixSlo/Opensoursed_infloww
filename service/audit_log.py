@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import json
 import logging
+import functools
 from datetime import datetime
 
 from fastapi import Request
+from starlette.background import BackgroundTask
 
 import notifications_api
 import request_failures
@@ -59,9 +61,16 @@ AUDIT_ACCOUNT = "audit_account_id"
 
 AUDIT_KEYS_ONLY = "audit_keys_only"
 
+AUDIT_AFTER_REPLY = "audit_after_reply"
+
 
 def credential_write(request: Request) -> None:
     setattr(request.state, AUDIT_KEYS_ONLY, True)
+
+
+def after_reply(request: Request | None) -> None:
+    if request is not None:
+        setattr(request.state, AUDIT_AFTER_REPLY, True)
 
 
 def audit_action(method: str, path: str) -> str:
@@ -107,25 +116,39 @@ async def audit_middleware(request: Request, call_next):
     response = await call_next(request)
 
     action = audit_decision(method, path, response.status_code, should_audit=should_audit)
-    if action is not None:
-        try:
-            account_id = _request_account(request)
-            emp_id = await _actor_employee_id(request, path, account_id)
-            await _write_action(
-                employee_id=emp_id,
-                account_id=account_id,
-                action=action,
-                payload_json=binary_payload_snapshot if binary_payload_snapshot is not None else _safe_snapshot(
-                    body_bytes, keys_only=getattr(request.state, AUDIT_KEYS_ONLY, False)),
-                target_type=None,
-                target_id=_extract_target_id(path),
-            )
-            if notice_step is not None:
-                await notice_step(body_bytes, emp_id, account_id)
-        except Exception:
-            log.exception("audit write failed (path=%s)", path)
-
+    if action is None:
+        return response
+    from chatters import get_request_chatter
+    # Inline, not in the deferred write: identity and `via` are request contextvars, reset once the hooks return.
+    who = (get_request_user(), get_request_chatter(), request_via())
+    write = functools.partial(_write_audit, request, path, action, who, notice_step, body_bytes, binary_payload_snapshot)
+    if getattr(request.state, AUDIT_AFTER_REPLY, False):
+        response.background = BackgroundTask(write)
+    else:
+        await write()
     return response
+
+
+async def _write_audit(request: Request, path: str, action: str, who: tuple, notice_step, body_bytes: bytes,
+                       binary_payload_snapshot: str | None) -> None:
+    user, chatter, via = who
+    try:
+        account_id = _request_account(request)
+        emp_id = await _actor_employee_id(request, path, account_id, user, chatter)
+        await _write_action(
+            employee_id=emp_id,
+            account_id=account_id,
+            action=action,
+            payload_json=binary_payload_snapshot if binary_payload_snapshot is not None else _safe_snapshot(
+                body_bytes, keys_only=getattr(request.state, AUDIT_KEYS_ONLY, False)),
+            target_type=None,
+            target_id=_extract_target_id(path),
+            via=via,
+        )
+        if notice_step is not None:
+            await notice_step(body_bytes, emp_id, account_id)
+    except Exception:
+        log.exception("audit write failed (path=%s)", path)
 
 
 def _request_account(request: Request) -> str | None:
@@ -134,16 +157,13 @@ def _request_account(request: Request) -> str | None:
     return request.headers.get("x-account-id") or request.query_params.get("account_id")
 
 
-async def _actor_employee_id(request: Request, path: str, account_id: str | None) -> int | None:
+async def _actor_employee_id(request: Request, path: str, account_id: str | None, user, chatter) -> int | None:
     import employees
     emp_id_raw = request.headers.get("x-employee-id")
     emp_id: int | None = None
     if emp_id_raw and emp_id_raw.isdigit():
         emp_id = int(emp_id_raw)
-    user = get_request_user()
     if user is None:
-        from chatters import get_request_chatter as _grc
-        chatter = _grc()
         if chatter is not None:
             if emp_id is not None:
                 employees._warn_chatter_header_ignored_once()
@@ -288,7 +308,7 @@ async def _note_failure(request: Request, response, status: int, detail: str | N
 async def _write_action(
     *, employee_id: int | None, account_id: str | None,
     action: str, payload_json: str | None,
-    target_type: str | None, target_id: str | None,
+    target_type: str | None, target_id: str | None, via: str | None,
 ) -> None:
     async with get_session() as s:
         s.add(Action(
@@ -299,7 +319,7 @@ async def _write_action(
             target_id=target_id,
             payload_json=payload_json,
             at=datetime.utcnow(),
-            via=request_via(),
+            via=via,
         ))
 
 

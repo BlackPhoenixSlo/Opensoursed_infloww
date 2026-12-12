@@ -251,8 +251,21 @@ describe("Welcome chat", () => {
     await waitFor(() => expect(relayPatch).toHaveBeenCalledTimes(1));
     expect(relayPatch.mock.calls[0][1].payload.tuning).toEqual({
       reply_temperature: 0.5, questions: [{ key: "job", on: true }, { key: "name", on: false }] });
-    expect(relayGet).toHaveBeenCalledWith(`/admin/welcome-chatter/rules?account_id=${ACC}`,
-      expect.objectContaining({ accountId: ACC }));
+    expect(relayGet).not.toHaveBeenCalledWith(`/admin/welcome-chatter/rules?account_id=${ACC}`, expect.anything());
+    fireEvent.click(screen.getByRole("button", { name: "How the chat works" }));
+    expect(screen.getByRole("dialog", { name: "How the chat works" })).toBeInTheDocument();
+    await waitFor(() => expect(relayGet).toHaveBeenCalledWith(`/admin/welcome-chatter/rules?account_id=${ACC}`,
+      expect.objectContaining({ accountId: ACC })));
+  });
+
+  it("Human style switches sit inline under the main settings, before Show more settings", async () => {
+    serve("Name: Mia", true, true);
+    renderWithProviders(<GetToKnowFansPage />, makeTestQueryClient());
+    const nonNative = await screen.findByRole("switch", { name: "Non-native English" });
+    expect(nonNative).toHaveAttribute("aria-checked", "true");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    const more = screen.getByRole("button", { name: "Show more settings" });
+    expect(nonNative.compareDocumentPosition(more) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("settings: reply timing off + a think range save as tuning", async () => {

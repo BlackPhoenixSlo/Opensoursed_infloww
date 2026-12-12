@@ -1,5 +1,5 @@
 import { onIdle, onUserInput, USER_INPUT_EVENTS } from "@/lib/idle";
-import { preloadQuietlyAsync, type LazyModule } from "@/lib/lazyModule";
+import type { LazyModule } from "@/lib/lazyModule";
 
 export const INITIAL_SETTLE_MS = 400;
 export const NETWORK_SETTLE_MS = 250;
@@ -8,6 +8,7 @@ export const STEP_GAP_MS = 120;
 export const ROUTE_SETTLE_MS = 350;
 export const IDLE_TIMEOUT_MS = 1200;
 export const STEP_IDLE_TIMEOUT_MS = 400;
+export const TASK_TIMEOUT_MS = 30_000;
 const BUSY_RECHECK_MS = 1500;
 
 const INTERRUPT_EVENTS = [...USER_INPUT_EVENTS.filter((e) => e !== "pointermove"), "scroll"] as const;
@@ -22,10 +23,6 @@ export interface IdlePreloadTask {
   priority?: number;
   settleMs?: number;
   run: () => void | Promise<unknown>;
-}
-
-export interface RoutePrefetcher {
-  prefetch: (href: string, options?: { kind: never }) => void;
 }
 
 const FULL_PREFETCH = { kind: "full" as never };
@@ -55,6 +52,7 @@ export interface IdlePreloadScheduler {
   enqueue: (tasks: readonly IdlePreloadTask[]) => () => void;
   setNetworkBusy: (probe: () => boolean) => () => void;
   poke: () => void;
+  hasPending: () => boolean;
   hasAttempted: (key: string) => boolean;
   reset: () => void;
 }
@@ -95,7 +93,7 @@ export function chunkPreloadTask(
   return {
     key: chunkKey(mod, opts?.key),
     priority: opts?.priority ?? 2,
-    run: () => preloadQuietlyAsync(mod),
+    run: () => mod.preload(),
   };
 }
 
@@ -268,10 +266,18 @@ export function createIdlePreloadScheduler(deps: IdlePreloadDeps = {}): IdlePrel
     attempted.add(entry.task.key);
     running = true;
     firstDispatched = true;
+    let stopWait: (() => void) | undefined;
     try {
-      await Promise.resolve(entry.task.run()).catch(() => {});
+      await Promise.race([
+        entry.task.run(),
+        new Promise<void>((done) => {
+          const t = setTimeout(done, TASK_TIMEOUT_MS);
+          stopWait = () => clearTimeout(t);
+        }),
+      ]);
     } catch {
     }
+    stopWait?.();
     if (gen !== generation) return;
     running = false;
     const gap = entry.task.settleMs ?? STEP_GAP_MS;
@@ -353,6 +359,9 @@ export function createIdlePreloadScheduler(deps: IdlePreloadDeps = {}): IdlePrel
     },
     poke() {
       if (!running && pending.size > 0) schedule();
+    },
+    hasPending() {
+      return pending.size > 0;
     },
     hasAttempted(key) {
       return attempted.has(key);

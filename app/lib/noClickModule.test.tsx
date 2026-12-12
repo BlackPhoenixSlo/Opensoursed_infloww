@@ -72,4 +72,21 @@ describe("a module that shows with no click", () => {
     expect(banner()).toBe("done");
     expect(rejections).toEqual([]);
   });
+
+  it("an idle warm-up that fails records the miss row but raises no banner; the module's own load still can", async () => {
+    const { nc, lazyModule, misses, banner } = await kit();
+    let tries = 0;
+    const flaky = lazyModule<{ ok: boolean }>(() => { tries++; return Promise.reject(new Error(CHUNK_GONE)); });
+    const { rerender } = renderHook(({ want }) => nc.useNoClickModule(flaky, "idle_overlay", want), { initialProps: { want: false } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(nc.NO_CLICK_IDLE_MS); });
+    expect(tries).toBe(1);
+    expect(misses()).toEqual(["idle_overlay"]);
+    expect(banner()).toBe("idle");
+    rerender({ want: true });
+    await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+    expect(tries).toBe(2);
+    expect(misses()).toEqual(["idle_overlay"]);
+    expect(banner()).toBe("done");
+    expect(rejections).toEqual([]);
+  });
 });

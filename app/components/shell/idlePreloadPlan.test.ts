@@ -62,7 +62,7 @@ describe("buildIdlePreloadPlan", () => {
     expect(keys).toHaveLength(1);
   });
 
-  it("on / for an owner on desktop, preloads owner routes including plugin routes and skips /messages-pro", () => {
+  it("on / for an owner on desktop, preloads Messages Pro and owner routes including plugin routes", () => {
     const keys = keysOf({
       pathname: "/",
       chatterOnly: false,
@@ -71,7 +71,8 @@ describe("buildIdlePreloadPlan", () => {
       platform: "onlyfans",
       prefetch,
     });
-    expect(keys).toEqual([
+    expect(keys.filter((k) => k.startsWith("route:"))).toEqual([
+      "route:/messages-pro",
       "route:/growth/vault-pro",
       "route:/settings/account",
       "route:/growth/plugin-route",
@@ -89,14 +90,15 @@ describe("buildIdlePreloadPlan", () => {
       platform: "fansly",
       prefetch,
     });
-    expect(keys).toEqual([
+    expect(keys.filter((k) => k.startsWith("route:"))).toEqual([
+      "route:/messages-pro",
       "route:/growth/vault-pro",
       "route:/settings/account",
       "route:/creators",
     ]);
   });
 
-  it("on / for an owner on phone, stays lean: mobile drawer, Vault Pro, and Settings only", () => {
+  it("on / for an owner on phone, stays lean: mobile drawer, Messages Pro + ChatSurface, Vault Pro, and Settings only", () => {
     const keys = keysOf({
       pathname: "/",
       chatterOnly: false,
@@ -106,10 +108,11 @@ describe("buildIdlePreloadPlan", () => {
       prefetch,
     });
     expect(keys.filter((k) => k.startsWith("route:"))).toEqual([
+      "route:/messages-pro",
       "route:/growth/vault-pro",
       "route:/settings/account",
     ]);
-    expect(keys).toHaveLength(3);
+    expect(keys).toHaveLength(5);
   });
 
   it("on /messages-pro warms composer overlays and skips popout mode routes", () => {

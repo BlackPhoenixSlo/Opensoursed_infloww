@@ -119,7 +119,7 @@ async def post(http: FakeHttp, fan: int, op: str | None, text: str = "hi from th
     req = request({"x-op-id": op} if op else {})
     with route(req, client(http)):
         try:
-            return 200, await server.send_message(req, fan, server.SendMessageBody(text=text))
+            return 200, await _harness.call_route(server.send_message, req, fan, server.SendMessageBody(text=text))
         except HTTPException as e:
             return e.status_code, e.detail
 
@@ -354,13 +354,13 @@ async def kill(point: str) -> list[Check]:
         at_kill["row"] = row(fan, anchor)
         raise Killed()
 
-    async def die_after_update(*_a, **_k):
+    def die_after_update(*_a, **_k):
         at_kill["row"] = row(fan, anchor)
         raise Killed()
 
     http = FakeHttp({"after_claim": die_before, "accepted": die_after_accept, "after_update": accept}[point])
     killed = False
-    with patch.object(server, "_record_fan_send", die_after_update) if point == "after_update" \
+    with patch.object(server, "_settle_fan_send", die_after_update) if point == "after_update" \
             else contextlib.nullcontext():
         try:
             await post(http, fan, anchor)

@@ -21,7 +21,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import httpx
-from fastapi import Body, Depends, FastAPI, HTTPException, Query, Request
+from fastapi import BackgroundTasks, Body, Depends, FastAPI, HTTPException, Query, Request
 from fastapi import Path as PathParam
 from fastapi.exception_handlers import http_exception_handler, request_validation_exception_handler
 from fastapi.encoders import jsonable_encoder
@@ -105,6 +105,7 @@ from audit_log import AUDIT_KEYS_ONLY as _AUDIT_KEYS_ONLY  # noqa: E402
 from audit_log import credential_write as _credential_write  # noqa: E402
 from permissions import role_enforcement_middleware  # noqa: E402
 from http_hooks import HookChain  # noqa: E402
+import send_order  # noqa: E402
 from fans import router as _fans_router  # noqa: E402
 from fan_insights_api import router as _fan_insights_router  # noqa: E402
 from messages import (  # noqa: E402
@@ -244,7 +245,7 @@ import split_inbox  # noqa: E402
 import thread_heads  # noqa: E402
 import open_catchup  # noqa: E402
 import unread_total  # noqa: E402  # registers `values.unread_total` with the Shared refresher (UNREAD_TOTAL); on_reply
-from unread_total_decide import WINDOW, WINDOW_KEY  # noqa: E402
+from unread_total_decide import UNREAD_VIEW_KEY, WINDOW, WINDOW_KEY  # noqa: E402
 
 
 def _kick_db_sync(reason: str) -> None:
@@ -304,6 +305,7 @@ app.add_middleware(
 # A hook added LAST runs OUTERMOST (Starlette ordering); the comments at each site rely on it.
 _http_hooks = HookChain()
 app.add_middleware(BaseHTTPMiddleware, dispatch=_http_hooks.dispatch)
+app.add_middleware(send_order.Track)
 # Outside the hook chain: a `Bearer ifw_` request loses Cookie and X-Employee-Id before any hook sees a cookie identity beside a token.
 app.add_middleware(_token_auth.StripCookieIdentities)
 
@@ -3173,6 +3175,17 @@ async def list_chats(
     return await thread_heads.with_heads(aid, rows_out) if heads and offset == 0 and plain_view else rows_out
 
 
+@app.get("/api/of/v2/chats/unread-refresh")
+async def unread_click_refresh() -> dict[str, int]:
+    import badge_reads
+    aid = _current_aid()
+    if platforms.for_account(aid) is not platforms.ONLYFANS:
+        return {"pages": 0}
+    if _CHATS_429_HOLD.check(("list_chats", aid, *UNREAD_VIEW_KEY)) is not None:
+        return {"pages": 0}
+    return {"pages": badge_reads.click_refresh(aid)}
+
+
 async def _chat_rows_out(aid: str, resp: dict[str, Any]) -> dict[str, Any]:
     scanned = len(resp.get("list") or resp.get("chats") or [])
     resp = split_inbox.filter_rows({**resp, "scanned": scanned}, await split_inbox.chatter_inbox_filter(aid))
@@ -3696,90 +3709,115 @@ async def send_message(
     request: Request,
     chat_id: int,
     body: SendMessageBody = Body(...),
+    *,
+    later: BackgroundTasks,
 ) -> dict[str, Any]:
     """Send a message to a fan. `chat_id` is the fan's user id (same id used
     everywhere else in this API).
 
-    After OF returns 200, immediately writes a `messages` row stamped with
+    After OF returns 200 and the reply is sent, writes a `messages` row stamped with
     `sent_by_employee_id` from the `X-Employee-Id` header (or the system
     Automation employee when the header is absent). The transcoder skips
     outbound chat_message events on purpose; this is the single producer
     of outbound rows."""
-    started = _time_mod.monotonic()
-    account_id = _resolve_account_id(request)
-    side_effect_gate.raise_if_refused(side_effect_gate.live_check_fan(account_id, "send_message", chat_id),
-                                      "send message", account_id=account_id)
-    p = _refuse_send(account_id, body, chat_id)
-    routed = side_effect_gate.dm_method(p, body.model_dump())
-    ledger = routed != "send_message"
-    _refuse_unknown_chat(p, account_id, chat_id)
-    import send_ops
-    if ledger and body.price > 0 and not request.headers.get("x-op-id", "").strip():
-        raise send_ops.SendRefused(409, "no_anchor")
-    # Read BEFORE _proxy: its lambda has no request scope.
-    from employees import resolve_outbound_employee_id
-    employee_id = await resolve_outbound_employee_id(request, account_id)
+    order = send_order.of(request, chat_id)
+    try:
+        started = _time_mod.monotonic()
+        account_id = _resolve_account_id(request)
+        side_effect_gate.raise_if_refused(side_effect_gate.live_check_fan(account_id, "send_message", chat_id),
+                                          "send message", account_id=account_id)
+        p = _refuse_send(account_id, body, chat_id)
+        routed = side_effect_gate.dm_method(p, body.model_dump())
+        ledger = routed != "send_message"
+        _refuse_unknown_chat(p, account_id, chat_id)
+        import send_ops
+        if ledger and body.price > 0 and not request.headers.get("x-op-id", "").strip():
+            raise send_ops.SendRefused(409, "no_anchor")
+        # Read BEFORE _proxy: its lambda has no request scope.
+        from employees import resolve_outbound_employee_id
+        db_at = _time_mod.monotonic()
+        employee_id = await resolve_outbound_employee_id(request, account_id)
+        await _reject_if_resale(account_id, int(chat_id), body)
+        timing_add("db_s", _time_mod.monotonic() - db_at)
 
-    await _reject_if_resale(account_id, int(chat_id), body)
+        before_send_at = read_flip.now_ms()
 
-    before_send_at = read_flip.now_ms()
+        def send():
+            fields = dict(
+                text=body.text,
+                locked_text=body.locked_text,
+                price=body.price,
+                media_files=body.media_files,
+                previews=body.previews,
+                is_forward=body.is_forward,
+                reply_to_message_id=body.reply_to_message_id,
+                tagged_users=body.tagged_users,
+                giphy_id=body.giphy_id,
+                rf_guest=body.rf_guest,
+                rf_partner=body.rf_partner,
+                # A human composing has the tag picker, so their choice stands; media_cotag auto-tags the automated senders.
+                auto_tag=False,
+            )
+            # Fansly shim, demo FakeOF and slop's offline client answer send_message only.
+            if not isinstance(_proxy(_get_client), SendsMixin):
+                return _proxy(lambda: _get_client().send_message(chat_id, **fields), write=True)
+            prepared_chat_id, path, payload, retry_plan = _proxy(
+                lambda: _get_client().prepare_message(chat_id, **fields, accept_consent=body.accept_consent))
+            try:
+                return _proxy(lambda: _get_client().post_message(prepared_chat_id, path, payload, retry_plan),
+                              send=retry_plan is None, started=started)
+            except HTTPException as exc:
+                of_consent.tag_refusal(exc.detail, payload)
+                raise
 
-    def send():
-        fields = dict(
-            text=body.text,
-            locked_text=body.locked_text,
-            price=body.price,
-            media_files=body.media_files,
-            previews=body.previews,
-            is_forward=body.is_forward,
-            reply_to_message_id=body.reply_to_message_id,
-            tagged_users=body.tagged_users,
-            giphy_id=body.giphy_id,
-            rf_guest=body.rf_guest,
-            rf_partner=body.rf_partner,
-            # A human composing has the tag picker, so their choice stands; media_cotag auto-tags the automated senders.
-            auto_tag=False,
-        )
-        # Fansly shim, demo FakeOF and slop's offline client answer send_message only.
-        if not isinstance(_proxy(_get_client), SendsMixin):
-            return _proxy(lambda: _get_client().send_message(chat_id, **fields), write=True)
-        prepared_chat_id, path, payload, retry_plan = _proxy(
-            lambda: _get_client().prepare_message(chat_id, **fields, accept_consent=body.accept_consent))
         try:
-            return _proxy(lambda: _get_client().post_message(prepared_chat_id, path, payload, retry_plan),
-                          send=retry_plan is None, started=started)
-        except HTTPException as exc:
-            of_consent.tag_refusal(exc.detail, payload)
+            anchor = send_ops.anchor(request, "composer", ledger=ledger)
+            platform = account_registry.get_platform(account_id)
+            await order.wait(platform, account_id, started + of_pacing.SEND_BUDGET_S)
+            if anchor:
+                dig = send_ops.digest(body.model_dump(exclude={"saved_reply_id", "accept_consent"}))
+                op = send_ops.op_id(platform, account_id, "composer", str(chat_id), anchor)
+                result, replay = await asyncio.to_thread(order.wire(
+                    lambda: send_ops.dispatch(platform, account_id, op, "composer", str(chat_id), dig, send, ledger=ledger)))
+                if replay:
+                    return send_ops.manual_json(result, explicit_reconciliation=True)
+            else:
+                send_ops.check_admission()
+                result = await asyncio.to_thread(order.wire(send))
+        except HTTPException as e:
+            relay_hooks.fire_send_failed(account_id, int(chat_id), e)
             raise
 
-    try:
-        anchor = send_ops.anchor(request, "composer", ledger=ledger)
-        if anchor:
-            platform = account_registry.get_platform(account_id)
-            result, replay = await asyncio.to_thread(
-                send_ops.dispatch, platform, account_id,
-                send_ops.op_id(platform, account_id, "composer", str(chat_id), anchor),
-                "composer", str(chat_id), send_ops.digest(body.model_dump(exclude={"saved_reply_id", "accept_consent"})),
-                send, ledger=ledger)
-            if replay:
-                return send_ops.manual_json(result, explicit_reconciliation=True)
-        else:
-            send_ops.check_admission()
-            result = await asyncio.to_thread(send)
-    except HTTPException as e:
-        relay_hooks.fire_send_failed(account_id, int(chat_id), e)
-        raise
-
-    await _record_fan_send(account_id, int(chat_id), result, employee_id=employee_id, price=body.price,
-                           before_send_at=before_send_at, saved_reply_id=body.saved_reply_id)
-    return result
+        _settle_fan_send(account_id, int(chat_id), result, before_send_at)
+        later.add_task(_after_fan_send, account_id, int(chat_id), result, employee_id=employee_id, price=body.price,
+                       saved_reply_id=body.saved_reply_id)
+        _audit_log.after_reply(request)
+        return result
+    finally:
+        order.close()
 
 
 async def _record_fan_send(account_id: str, fan_id: int, result: Any, *,
                            employee_id: int | None, price: float, before_send_at: int,
                            saved_reply_id: int | None) -> None:
+    _settle_fan_send(account_id, fan_id, result, before_send_at)
+    await _after_fan_send(account_id, fan_id, result, employee_id=employee_id, price=price,
+                          saved_reply_id=saved_reply_id)
+
+
+def _settle_fan_send(account_id: str, fan_id: int, result: Any, before_send_at: int) -> None:
     # A reply reads an unread chat: prior state peeked before the bust below, before an awaited write lets the WS echo drop it.
     read_flip.after_reply(account_id, fan_id, before_send_at)
+    # Settled before the reply and before `chat_responded`: a list read after either must be fresh; the WS echo of our send can lag or be missed.
+    read_flip.reply_landed(account_id, fan_id, result)
+    try:
+        relay_cache.invalidate("chat_media", account_id, match=lambda ex: ex[0] == fan_id)
+    except Exception:  # noqa: BLE001
+        log.debug("chat_media invalidation skipped (chat_id=%s)", fan_id, exc_info=True)
+
+
+async def _after_fan_send(account_id: str, fan_id: int, result: Any, *,
+                          employee_id: int | None, price: float, saved_reply_id: int | None) -> None:
     # Best-effort: the OF send already succeeded; never raise.
     try:
         from attribution import write_outbound_attribution
@@ -3801,12 +3839,7 @@ async def _record_fan_send(account_id: str, fan_id: int, result: Any, *,
     except Exception:
         log.exception("attribution write failed (chat_id=%s)", fan_id)
 
-    # Settled before the announcement: a list read after `chat_responded` must be fresh; the WS echo of our send can lag or be missed.
-    read_flip.reply_landed(account_id, fan_id, result)
-    try:
-        relay_cache.invalidate("chat_media", account_id, match=lambda ex: ex[0] == fan_id)
-    except Exception:  # noqa: BLE001
-        log.debug("chat_media invalidation skipped (chat_id=%s)", fan_id, exc_info=True)
+    # After the attribution write: the app refetches the sender label and Script links on this event.
     await publish_chat_responded(account_id=account_id, fan_id=int(fan_id), employee_id=employee_id,
                                  message=result)
 
@@ -5344,7 +5377,7 @@ async def restrict_landed(aid: str, user_id: int, restricted: bool, *, visibilit
 
 
 @app.post("/api/of/v2/users/{user_id}/restrict")
-async def of_restrict_user(user_id: int, request: Request, ack: bool = Query(True),
+async def of_restrict_user(user_id: int, request: Request, later: BackgroundTasks, ack: bool = Query(True),
                            hide: bool = Query(True)) -> dict:
     """Restrict a user on OnlyFans (their messages stop being delivered to us),
     with the inbox left CLEAN — restricting is how operators silence promo-spam
@@ -5375,7 +5408,7 @@ async def of_restrict_user(user_id: int, request: Request, ack: bool = Query(Tru
     acked = False
     if ack and int(user_id) not in await load_of_restricted_ids(account_id):
         try:
-            await send_message(request, user_id, SendMessageBody(text="."))
+            await send_message(request, user_id, SendMessageBody(text="."), later=later)
             acked = True
         except Exception:
             log.warning("restrict ack send failed (account=%s fan=%s) — restricting anyway",

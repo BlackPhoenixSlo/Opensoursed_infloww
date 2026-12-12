@@ -44,6 +44,7 @@ export interface TurnMeta {
   gif?: GifMeta;
   extract_ran: boolean;
   asked: string | null;
+  emoji?: string | null;
 }
 
 export interface BotView extends PicSeen {
@@ -372,6 +373,7 @@ export function paceLine(t: TurnMeta): string {
     `typing ${typing}`,
     t.extract_ran ? "facts checked" : "facts skipped",
     t.asked ? `asked ${t.asked}` : "asked nothing",
+    ...(t.emoji ? [t.emoji] : []),
   ].join(" · ");
 }
 

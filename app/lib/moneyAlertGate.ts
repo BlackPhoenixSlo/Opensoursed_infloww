@@ -26,3 +26,32 @@ export function fanInPickedSplit(
   if (cached) return inSplit(picks, aid, fanId, cached);
   return qc.fetchQuery(splitInboxQueryOptions(aid)).then((r) => inSplit(picks, aid, fanId, r), () => inSplit(picks, aid, fanId, undefined));
 }
+
+export interface AlertCtx {
+  activeIds: ReadonlySet<string>;
+  targets: readonly string[];
+  inGroup: (aid: string) => boolean;
+  displayed: (aid: string, fanId: FanId | null | undefined) => boolean;
+  inSplit: (aid: string, fanId: FanId, resolvedHere: boolean) => Verdict;
+}
+
+export interface AlertArrival {
+  aid: string;
+  money: boolean;
+  fanId: FanId | null | undefined;
+  resolvedHere?: boolean;
+  anyFan?: boolean;
+}
+
+export function alertInScope(ctx: AlertCtx, aid: string, money: boolean): boolean {
+  return money ? ctx.activeIds.has(aid) : ctx.targets.includes(aid);
+}
+
+export function alertShows(ctx: AlertCtx, a: AlertArrival): Verdict {
+  if (!alertInScope(ctx, a.aid, a.money)) return false;
+  if (!a.money) return (a.anyFan === true && a.fanId == null) || ctx.displayed(a.aid, a.fanId);
+  if (!ctx.inGroup(a.aid)) return false;
+  return a.fanId == null
+    ? ctx.targets.includes(a.aid) && ctx.displayed(a.aid, null)
+    : ctx.inSplit(a.aid, a.fanId, a.resolvedHere === true);
+}

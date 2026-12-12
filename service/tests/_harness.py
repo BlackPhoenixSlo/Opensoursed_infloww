@@ -385,6 +385,14 @@ def bootstrap() -> None:
     asyncio.run(_load_switches())
 
 
+async def call_route(fn, *args, **kwargs):
+    from starlette.background import BackgroundTasks
+    later = BackgroundTasks()
+    out = await fn(*args, later=later, **kwargs)
+    await later()
+    return out
+
+
 def unpace_of_writes(fn) -> None:
     kw = fn.__kwdefaults__ or {}
     assert "min_gap_s" in kw, f"{fn.__qualname__} has no min_gap_s keyword default to zero"

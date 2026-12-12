@@ -215,18 +215,25 @@ def _is_him(voice: str) -> bool:
 
 FORCED = ("force", "force_solo")
 FALLBACK_TAG = "flirty"
+REPEAT_FALLBACK_TAG = "laugh"
 
 
 def has_gifs(tag: str | None, voice: str = "her") -> bool:
     return bool(tag) and bool(_CATALOG_HIM.get(tag) if _is_him(voice) else _CATALOG.get(tag, ("", ()))[1])
 
 
-def prompt_block(mode: str, voice: str = "her") -> str:
+def not_repeat(tag: str | None, last: str | None) -> str | None:
+    if tag is None or tag != last:
+        return tag
+    return FALLBACK_TAG if FALLBACK_TAG != last else REPEAT_FALLBACK_TAG
+
+
+def prompt_block(mode: str, voice: str = "her", avoid: str | None = None) -> str:
     if mode not in ("allow", "solo", *FORCED):
         return ""
     male = _is_him(voice)
     items = [(t, w) for t, (w, _) in _CATALOG.items()
-             if not male or t in _CATALOG_HIM]
+             if (not male or t in _CATALOG_HIM) and t != avoid]
     tag_lines = "\n".join(f"- {t}: {when}" for t, when in items)
     frame = ("the kind you fire off when a word would be too much"
              if male else "the kind real girls spam in texts")

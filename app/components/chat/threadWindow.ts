@@ -36,3 +36,38 @@ export function includeAnchor(
   if (i < 0 || i >= windowStart(messages, anchor)) return anchor;
   return anchorAt(messages, i - 2);
 }
+
+export type ThreadWindow = { anchor: WindowAnchor; at: number; jump: { id: string } | null };
+export const THREAD_WINDOW_INIT: ThreadWindow = { anchor: undefined, at: -1, jump: null };
+
+export type ThreadWindowAction =
+  | { type: "settle"; messages: readonly OFMessage[]; headSettled: boolean; highlightId?: string | number | null }
+  | { type: "grow"; messages: readonly OFMessage[] }
+  | { type: "jump"; id: string };
+
+function liveAnchor(messages: readonly OFMessage[], { anchor, at }: ThreadWindow): WindowAnchor {
+  if (typeof anchor !== "string" || messages.some((m) => String(m.id) === anchor)) return anchor;
+  const i = Math.min(at, messages.length - 1);
+  return i < 0 ? undefined : anchorAt(messages, i);
+}
+
+function place(state: ThreadWindow, messages: readonly OFMessage[], anchor: WindowAnchor): ThreadWindow {
+  const at = typeof anchor === "string" ? messages.findIndex((m) => String(m.id) === anchor) : -1;
+  return anchor === state.anchor && at === state.at ? state : { ...state, anchor, at };
+}
+
+export function threadWindowReducer(state: ThreadWindow, action: ThreadWindowAction): ThreadWindow {
+  switch (action.type) {
+    case "settle": {
+      const m = action.messages;
+      let a = settleAnchor(m, liveAnchor(m, state), action.headSettled);
+      a = includeAnchor(m, a, action.highlightId);
+      a = includeAnchor(m, a, state.jump?.id);
+      return place(state, m, a);
+    }
+    case "grow":
+      return place(state, action.messages, grownAnchor(action.messages, liveAnchor(action.messages, state)));
+    case "jump":
+      return { ...state, jump: { id: action.id } };
+  }
+}

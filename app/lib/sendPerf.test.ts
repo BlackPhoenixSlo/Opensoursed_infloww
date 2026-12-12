@@ -200,7 +200,7 @@ describe("chat.send", () => {
     clock.mockReturnValue(now + 1_900);
     sendPerfDone(p);
     expect(of("chat.send").at(-1)!.meta).toMatchObject({
-      queueMs: 1_200, netMs: 300, reconcileMs: 400, path: "direct", uploadWaitMs: 1_200, postMs: 700, totalMs: 1_900,
+      queueMs: 1_200, netMs: 300, reconcileMs: 400, uploadWaitMs: 1_200, postMs: 700, totalMs: 1_900,
     });
   });
 
@@ -309,6 +309,23 @@ describe("chat.send wiring", () => {
       return Promise.resolve({ id: 1000, media: [] });
     });
     expect(slow).toMatchObject({ phase: "done", meta: { confirmed: true, rid: RID } });
+  });
+
+  it("useSendMessage stores the send's OF time and our DB time from its Server-Timing", async () => {
+    const done = await sendWith(async (ctx) => {
+      vi.stubGlobal("fetch", vi.fn(async () => new Response("{\"id\":1002}", { status: 200, headers: {
+        "content-type": "application/json", "x-request-id": RID, "server-timing": "up;dur=640, upn;dur=1, lane;dur=3, sign;dur=0, db;dur=12",
+      } })));
+      return request("/api/of/v2/chats/9/messages", { method: "POST", body: "{}" }, ctx);
+    });
+    expect(done).toMatchObject({ phase: "done", meta: { confirmed: true, upMs: 640, upCalls: 1, laneMs: 3, signMs: 0, dbMs: 12 } });
+    expect(done.meta).not.toHaveProperty("rid");
+  });
+
+  it("a send with no Server-Timing stores no upstream keys", async () => {
+    const done = await sendWith(() => Promise.resolve({ id: 1003, media: [] }));
+    expect(done.meta).not.toHaveProperty("upMs");
+    expect(done.meta).not.toHaveProperty("dbMs");
   });
 
   it("useSendMessage starts the clock at the clickedAt it is handed and keeps it out of the POST", async () => {

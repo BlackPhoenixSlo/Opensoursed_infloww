@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from typing import Callable
 
 import account_health
 from cadence import boot_grace
@@ -52,7 +53,12 @@ _HOLD_END_PAD_S = 0.01
 async def _poll_once(account_id: str, tier: Tier) -> dict:
     started = time.monotonic()
     _poll_state[account_id] = poll_decide.started(_poll_state.get(account_id), started)
-    r = await run_fast_tick(account_id)
+    try:
+        r = await run_fast_tick(account_id)
+    # Record, don't just log: the Fansly lane raises on a feed failure by design, so an unrecorded catch let a dead session fail 120 times an hour, never pause, never show on the dashboard.
+    except Exception as e:
+        await ti._record_failure(account_id, e)
+        raise
     answered = time.monotonic()
     outcome = r.get("outcome")
     if outcome is None:
@@ -147,8 +153,8 @@ async def poll_now(account_id: str) -> dict | None:
 
 _reconnect_tasks: set[asyncio.Task] = set()
 _reconnect_pending: set[str] = set()
-_reconnect_limit: tuple[asyncio.AbstractEventLoop, asyncio.Semaphore] | None = None
 _reconnect_next_start = 0.0
+_poll_limit: tuple[asyncio.AbstractEventLoop, asyncio.Semaphore] | None = None
 
 
 def socket_reconnected(account_id: str) -> None:
@@ -164,30 +170,40 @@ def socket_reconnected(account_id: str) -> None:
     t.add_done_callback(_reconnect_tasks.discard)
 
 
-def _reconnect_sem() -> asyncio.Semaphore:
-    global _reconnect_limit
+def _limiter() -> asyncio.Semaphore:
+    global _poll_limit
     loop = asyncio.get_running_loop()
-    if _reconnect_limit is None or _reconnect_limit[0] is not loop:
-        _reconnect_limit = (loop, asyncio.Semaphore(_FAST_POLL_CONCURRENCY))
-    return _reconnect_limit[1]
+    if _poll_limit is None or _poll_limit[0] is not loop:
+        _poll_limit = (loop, asyncio.Semaphore(_FAST_POLL_CONCURRENCY))
+    return _poll_limit[1]
+
+
+async def _run_poll(account_id: str, tier: Tier, mark: Callable[[PollState | None], PollState]) -> None:
+    try:
+        task = _single_flight(account_id, tier)
+        if task is None:
+            return
+        _poll_state[account_id] = mark(_poll_state.get(account_id))
+        await asyncio.shield(task)
+    except Exception:
+        log.warning("ingest_tx_fast_cycle_account_failed account=%s", account_id, exc_info=True)
 
 
 async def _poll_after_reconnect(account_id: str, delay: float) -> None:
     try:
         await asyncio.sleep(delay)
-        async with _reconnect_sem():
-            tier = await _poll_tier(account_id)
-            while (inflight := _poll_inflight.get(account_id)) is not None and not inflight.done():
-                await asyncio.wait({inflight})
-            now = time.monotonic()
-            if not poll_decide.reconnect_poll(_poll_state.get(account_id), tier, now):
-                return
-            t = _single_flight(account_id, tier)
-            if t is None:
-                return
-            _poll_state[account_id] = poll_decide.reconnect_polled(_poll_state.get(account_id), now)
+        tier = await _poll_tier(account_id)
+        while (inflight := _poll_inflight.get(account_id)) is not None and not inflight.done():
+            await asyncio.wait({inflight})
+        now = time.monotonic()
+        if not poll_decide.reconnect_poll(_poll_state.get(account_id), tier, now):
+            return
+
+        def _mark(st: PollState | None) -> PollState:
             log.info("ingest_tx_reconnect_poll account=%s tier=%s", account_id, tier)
-            await asyncio.wait({t})
+            return poll_decide.reconnect_polled(st, now)
+        async with _limiter():
+            await _run_poll(account_id, tier, _mark)
     except Exception:
         log.warning("ingest_tx_reconnect_poll_failed account=%s", account_id, exc_info=True)
     finally:
@@ -216,23 +232,10 @@ async def start_fast_poll() -> None:
                 elif poll_decide.due(state, t, cycle_started) and not await ti._is_paused(aid):
                     due_now.append((t != "fast", aid, t))
             due_now.sort(key=lambda x: x[0])
-            sem = asyncio.Semaphore(_FAST_POLL_CONCURRENCY)
-
             async def _fast(i: int, aid: str, t: Tier) -> None:
                 await asyncio.sleep(i * _FAST_POLL_STAGGER_S)
-                async with sem:
-                    try:
-                        task = _single_flight(aid, t)
-                        if task is None:
-                            return
-                        _poll_state[aid] = poll_decide.polled(_poll_state.get(aid), cycle_started)
-                        await task
-                    # Record, don't just log: the Fansly lane raises on a feed failure by design, so an unrecorded catch let a dead session fail 120 times an hour, never pause, never show on the dashboard.
-                    except Exception as e:
-                        log.warning(
-                            "ingest_tx_fast_cycle_account_failed account=%s",
-                            aid, exc_info=True)
-                        await ti._record_failure(aid, e)
+                async with _limiter():
+                    await _run_poll(aid, t, lambda st: poll_decide.polled(st, cycle_started))
 
             await asyncio.gather(*(_fast(i, a, t) for i, (_, a, t) in enumerate(due_now)))
             elapsed = time.monotonic() - cycle_started

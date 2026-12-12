@@ -4,6 +4,7 @@
 import { useEffect } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
+import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { moreLabel } from "@/components/chat/msgNotif";
 import { FanOnlineDot, ONLINE_DOT_TOP_RIGHT } from "@/components/chat/OnlineDot";
 import { useOptionalChatter } from "@/contexts/ChatterContext";
@@ -128,7 +129,9 @@ function ToastStack() {
   return (
     <div className="fixed top-[var(--chrome-top)] left-2 right-2 sm:left-auto sm:right-3 z-[60] flex flex-col gap-2 pointer-events-none [&>*:nth-child(n+3)]:hidden sm:[&>*:nth-child(n+3)]:block">
       {toasts.slice().reverse().map((t) => (
-        <ToastCard key={`${t.accountId ?? "app"}:${t.id}`} t={t} />
+        <ErrorBoundary key={`${t.accountId ?? "app"}:${t.id}`} scope="toast-card" fallback={null}>
+          <ToastCard t={t} />
+        </ErrorBoundary>
       ))}
     </div>
   );
@@ -172,7 +175,7 @@ export function NotificationToaster() {
     <>
       <NotificationDeltaPoller />
       <InboxRealtimeListener />
-      <ClockInReminderHost />
+      <ErrorBoundary scope="clock-in-reminder" fallback={null}><ClockInReminderHost /></ErrorBoundary>
       <NoticeBridge />
       <ToastStack />
     </>

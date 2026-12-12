@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 from typing import Any
 
 from automation_registry import load_automation_plugins, registered_kinds
@@ -348,6 +349,10 @@ _CREATE_PAYLOAD: dict[str, dict[str, Any]] = {
     "auto_follow": {"action": "follow", "targets": {"source": "expired"}, "dry_run": False},
     "welcome_chatter_for_info": {"closing_all_folders": True},
 }
+
+
+def create_payload(kind: str) -> dict[str, Any]:
+    return copy.deepcopy(_CREATE_PAYLOAD.get(kind, {}))
 
 
 def _kind_catalog() -> list[dict[str, Any]]:

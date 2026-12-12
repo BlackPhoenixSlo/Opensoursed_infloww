@@ -555,6 +555,25 @@ describe("eventBus head id (the relay names its newest id at open and with every
     expect(live()[0].url).toBe("/events?scope=all&lease=1&last_event_id=e1.7");
   });
 
+  it("a frame with no id line (EventSource repeats the last id) does not keep an old cursor fresh: a switch 46 s on opens fresh", async () => {
+    const { eventBus: bus } = await import("./events");
+    bus.on("toasts", () => {});
+    bus.on("chat_typing", () => {});
+    bus.setScope("all");
+    vi.advanceTimersByTime(50);
+    const es = live()[0];
+    es.onopen?.();
+    es.emit("toasts", "e1.1");
+    for (let i = 0; i < 9; i++) {
+      vi.advanceTimersByTime(5_000);
+      es.emit("chat_typing", "e1.1");
+    }
+    vi.advanceTimersByTime(1_000);
+    bus.setScope("model:7");
+    vi.advanceTimersByTime(50);
+    expect(live().map((e) => e.url)).toEqual(["/events?scope=model%3A7&lease=1"]);
+  });
+
   it("the head frame and an id-carrying ping use the old `ping` type: every listener (old builds' too) sees nothing new", async () => {
     const { eventBus: bus } = await import("./events");
     const seen: [string, unknown][] = [];

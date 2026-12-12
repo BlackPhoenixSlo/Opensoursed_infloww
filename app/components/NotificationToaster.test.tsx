@@ -1534,3 +1534,30 @@ describe("Msg notif on Messages Pro / Focus", () => {
     expect(cards(container)).toHaveLength(0);
   });
 });
+
+describe("NotificationToaster — a bad toast never kills the realtime listeners", () => {
+  it("one throwing toast card leaves later toasts and the inbox listener alive", async () => {
+    mockAccountId = "120";
+    const Comp = await loadComponent();
+    const { ErrorBoundary } = await import("@/components/ErrorBoundary");
+    const store = await import("@/components/toastStore");
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const Wrapped = () => <ErrorBoundary scope="notification-toaster" fallback={null}><Comp /></ErrorBoundary>;
+    const { container } = renderToaster(Wrapped);
+
+    act(() => {
+      store.pushToast({
+        id: "bad", accountId: "120", typeKey: null, rawType: "x",
+        user: { id: 1, name: { boom: true } as unknown as string },
+        text: "bad toast", createdAt: Date.now(), bubble: false, href: null, expiresAt: Date.now() + 60_000,
+      });
+    });
+
+    fire("api2_chat_message", {
+      __account_id: "120",
+      api2_chat_message: { createdAt: nowIso(), id: 1200, text: "after the bad one", fromUser: { id: 781, name: "Okay" } },
+    });
+    expect(findToastByText(container, "after the bad one")).not.toBeNull();
+    errSpy.mockRestore();
+  });
+});

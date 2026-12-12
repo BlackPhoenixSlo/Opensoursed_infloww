@@ -115,7 +115,7 @@ Control finds the Clock event's time on each Creator; each Creator's Cell moves 
 
 Say "yes, Release 1 features signed" in the build chat.
 We record your name, the date and the table's fingerprint
-(short form: `14c3971320282c30`).
+(short form: `caca26e5ea59fd16`).
 Any change to the table needs a new yes.
 
 ## What is in each part
@@ -633,7 +633,7 @@ Generated from `service/cell_features.json` by
 
 </details>
 
-<details><summary>Chat with a fan (works; 51 routes, 4 send kinds)</summary>
+<details><summary>Chat with a fan (works; 52 routes, 4 send kinds)</summary>
 
 - `DELETE /api/of/v2/chats/{chat_id}`
 - `DELETE /api/of/v2/chats/{chat_id}/hide`
@@ -656,6 +656,7 @@ Generated from `service/cell_features.json` by
 - `GET /api/of/v2/automation-restrict/{fan_id}`
 - `GET /api/of/v2/chats`
 - `GET /api/of/v2/chats/folders`
+- `GET /api/of/v2/chats/unread-refresh`
 - `GET /api/of/v2/chats/{chat_id}`
 - `GET /api/of/v2/chats/{chat_id}/media`
 - `GET /api/of/v2/chats/{chat_id}/media/{kind}`

@@ -97,7 +97,7 @@
  "restrict_ack": {
   "pre_write": {"mark": "n/a: restrict acknowledgement precedes the durable skip row", "accepts": 1, "by": {"first": 0, "tick": 0, "retry": 0, "resend": 1}, "restart": {}, "tick": {}, "retry_refused": []},
   "accepted": {"mark": "reached", "accepts": 2, "by": {"first": 1, "tick": 0, "retry": 0, "resend": 1}, "restart": {}, "tick": {}, "retry_refused": []},
-  "after_update": {"mark": "reached", "accepts": 2, "by": {"first": 1, "tick": 0, "retry": 0, "resend": 1}, "restart": {}, "tick": {}, "retry_refused": []}
+  "after_update": {"mark": "reached", "accepts": 1, "by": {"first": 1, "tick": 0, "retry": 0, "resend": 0}, "restart": {}, "tick": {}, "retry_refused": []}
  },
  "scheduled_send": {
   "pre_write": {"mark": "reached", "accepts": 0, "by": {"first": 0, "tick": 0, "retry": 0, "resend": 0}, "restart": {"automation_runs": ["error"], "scheduled_jobs": ["error"]}, "tick": {"automation_runs": ["error"], "scheduled_jobs": ["error"]}, "retry_refused": []},

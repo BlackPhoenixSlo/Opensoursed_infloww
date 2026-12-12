@@ -1,12 +1,5 @@
-import {
-  chatSearchMod,
-  chatSurfaceMod,
-  emojiPopoverMod,
-  fanDrawerMod,
-  richTextEditorMod,
-  templatePickerMod,
-  vaultPickerMod,
-} from "@/components/chat/chatChunks";
+import { chatSurfaceMod, templatePickerMod } from "@/components/chat/chatChunks";
+import { IDLE_CHUNKS } from "@/components/chat/idleChunkPreload";
 import { ppvSectionMod } from "@/components/chat/chatSurfaceChunks";
 import { scriptsPopoverMod } from "@/components/chat/scriptsPopoverChunk";
 import { massMessageComposerMod } from "@/components/compose/massMessageChunk";
@@ -62,17 +55,16 @@ export function buildIdlePreloadPlan(ctx: IdlePreloadContext): IdlePreloadTask[]
     if (chatterOnly) {
       if (allowed(MESSAGES_PRO)) {
         addRoute(MESSAGES_PRO, 1);
-        addChunk(chatSurfaceMod, 1);
         if (desktop) {
-          addChunk(fanDrawerMod, 1);
-          addChunk(vaultPickerMod, 1);
+          for (const c of IDLE_CHUNKS) addChunk(c, 1);
           addChunk(ppvSectionMod, 2);
-          addChunk(chatSearchMod, 2);
-          addChunk(emojiPopoverMod, 2);
-          addChunk(richTextEditorMod, 2);
+        } else {
+          addChunk(chatSurfaceMod, 1);
         }
       }
     } else {
+      addRoute(MESSAGES_PRO, 1);
+      addChunk(chatSurfaceMod, 1);
       addRoute(VAULT_PRO, 1);
       addRoute(SETTINGS_ACCOUNT, 1, false);
       if (desktop) {

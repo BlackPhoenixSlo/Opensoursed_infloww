@@ -362,6 +362,37 @@ def case_no_rule_uses_defaults():
     assert r.status_code == 200 and got["done"] is False and got["cutoff"] == 10, got
 
 
+def case_no_rule_closes_from_all_folders():
+    from unittest.mock import patch
+    from automations import wcfi_bundle as wb
+    from automations import wcfi_offers as wo
+    _rule(None)
+    feet = wo.Offer("feet", ("vf:7",), "")
+
+    async def pool(_aid):
+        return wb.Vault({}, (feet,))
+
+    async def folder(_aid, ref):
+        return [31, 32] if ref == "vf:7" else []
+
+    async def no_dupes(_aid):
+        return []
+
+    async def items(_aid, ids, _tiers=wb.TEASE_TIERS, _drops=None):
+        return {m: wb.Tease("photo", "") for m in ids}
+
+    async def pick(thread, facts, labels, aid, *, timeout_s):
+        return 0, "offer_1", 0.8
+    msgs = [("in", "pretty good thanks") if i % 2 == 0 else ("out", "nice") for i in range(19)]
+    with patch.object(wb, "vault_pool", pool), patch.object(wo, "folder_media", folder), \
+            patch.object(wo, "dupe_groups", no_dupes), patch.object(wb, "tease_items", items), \
+            patch.object(ij, "pick_offer", pick):
+        r, _ = _post(_body(msgs))
+    got = r.json()
+    assert r.status_code == 200 and got["done"] is True, got
+    assert got["closing_ppv"] and got["closing_ppv"]["offer"] == "feet", got
+
+
 def case_no_jev_no_gif():
     _rule(PPV)
     r, llm = _post(_body([("in", "hello there you")]), FakeLLM(reply="hii\nSTICKER: laugh"))
@@ -497,7 +528,7 @@ def case_gif_ladder_across_turns():
     asked_3 = (("out", "omg stop, whats ur name?"), ("in", "tom"), ("out", "where u from?"), ("in", "ohio"),
                ("out", "what do u do?"), ("in", "haha"))
     solo, _ = turn(0.9, st, {"gif_only_pct": 100}, more=asked_3)
-    assert [p["tag"] for p in solo["parts"]] == [cat_stickers.FALLBACK_TAG], solo["parts"]
+    assert [p["tag"] for p in solo["parts"]] == ["laugh"], "fallback never repeats his last tag"
     assert {k: solo["turn"]["gif"][k] for k in ("mode", "why")} == {"mode": "force_solo",
                                                                    "why": "#2, Jev fits 0.90 ≥ 0.80"}
     he_asks, _ = turn(0.9, st, {"gif_only_pct": 100}, more=(*asked_3[:-1], ("in", "haha what about u?")))
@@ -598,12 +629,28 @@ def case_account_switches_win():
 
 def case_emojis_off_and_pct():
     _rule(PPV)
-    for tuning, kept in (({"emojis_on": False}, False), ({"emoji_pct": 0}, False), ({"emoji_pct": 100}, True),
-                         ({}, True)):
+    for tuning, kept, why in (({"emojis_on": False}, False, "emoji stripped (Remove emojis on)"),
+                              ({"emoji_pct": 0}, False, "emoji stripped (0% roll lost)"),
+                              ({"emoji_pct": 100}, True, "emoji kept (100% roll won)"),
+                              ({}, True, "emoji kept (Remove emojis off)")):
         r, _ = _post({**_body([("out", "heyy"), ("in", "lol ur funny")]), "tuning": tuning},
                      FakeLLM(reply="omg ur funny 😂"))
         assert r.status_code == 200, r.text
         assert r.json()["parts"] == (["omg ur funny 😂"] if kept else ["omg ur funny"]), (tuning, r.json()["parts"])
+        assert r.json()["turn"]["emoji"] == why, (tuning, r.json()["turn"])
+
+
+def case_gif_never_repeats_tag():
+    _rule(PPV)
+    st = {"gif": {"at": "2026-01-01T00:00:00", "tag": "flirty", "n": 1}}
+    msgs = (("out", "heyy"), ("in", "lol ur funny"), ("out", "omg stop"), ("in", "haha"))
+    r, llm = _jev_post(FakeInfoJev(0.95, 0.1), "omg stop 😏\nSTICKER: flirty", {"gif_only_pct": 0},
+                       msgs=msgs, fan_state=st)
+    got = r.json()
+    assert r.status_code == 200 and got["parts"][0] == "omg stop 😏", got["parts"]
+    assert got["parts"][1]["tag"] == "laugh" and got["fan_state"]["gif"]["tag"] == "laugh", got["parts"]
+    sys = llm.writer_systems()[-1]
+    assert "CAT STICKER" in sys and "- flirty:" not in sys and "- laugh:" in sys, sys[-900:]
 
 
 def case_cap_is_429():

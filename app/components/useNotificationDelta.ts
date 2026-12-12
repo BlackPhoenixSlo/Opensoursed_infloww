@@ -18,7 +18,7 @@ import { resolveChatTarget } from "@/hooks/useInboxRealtime";
 import { isValidFanId, type FanId } from "@/lib/fanId";
 import { inboxGroupStorageKey, readInboxPicks } from "@/lib/inboxGroupPicks";
 import { groupIncludes } from "@/lib/modelGroups";
-import { fanInPickedSplit, whenAllowed, type Verdict } from "@/lib/moneyAlertGate";
+import { alertInScope, alertShows, fanInPickedSplit, whenAllowed, type AlertCtx } from "@/lib/moneyAlertGate";
 import { notificationHref } from "@/lib/notificationLink";
 import { listenPushNotices, primePush, pushSupported, syncPush } from "@/lib/webPush";
 import { playAlertOnce } from "@/lib/alertSounds";
@@ -106,13 +106,13 @@ export function useNotificationDelta(): void {
   }, [active, settings]);
   const groupIds = useActiveModelGroupIds();
   const employeeKey = useEmployeeKey();
-  const moneyShows = useMemo(() => {
+  const alertCtx = useMemo(() => {
     const inGroup = groupIncludes(groupIds, accountId);
     const picksKey = employeeKey === null ? null : inboxGroupStorageKey(employeeKey);
-    return (aid: string, fanId: FanId | null | undefined, resolvedHere = false): Verdict =>
-      activeIds.has(aid) && inGroup(aid) && (fanId == null
-        ? currentTargets.current.includes(aid) && allowsDisplayedInbox(aid, null)
-        : fanInPickedSplit(qc, readInboxPicks(picksKey), aid, fanId, resolvedHere));
+    return (): AlertCtx => ({
+      activeIds, targets: currentTargets.current, inGroup, displayed: allowsDisplayedInbox,
+      inSplit: (aid, fanId, resolvedHere) => fanInPickedSplit(qc, readInboxPicks(picksKey), aid, fanId, resolvedHere),
+    });
   }, [qc, activeIds, groupIds, accountId, employeeKey]);
 
   useEffect(() => {
@@ -129,7 +129,7 @@ export function useNotificationDelta(): void {
         const frame = toastArrival(aid, raw);
         if (!frame) continue;
         const money = isMoney(frame.typeKey);
-        if (money ? !activeIds.has(aid) : !inScope) continue;
+        if (!alertInScope(alertCtx(), aid, money)) continue;
         if (frame.user.id != null) seedName(qc, aid, frame.user.id, frame.user);
         const arrival = namedArrival(qc, frame);
         const { id, typeKey, user } = arrival;
@@ -145,8 +145,7 @@ export function useNotificationDelta(): void {
             if (claimUnseen(aid, id)) pingNotification(settingsFor(aid), resolved);
             playSaleSound(settingsFor(aid), resolved);
           };
-          if (money) whenAllowed(moneyShows(aid, resolvedId, user.id == null), show);
-          else if (currentTargets.current.includes(aid) && allowsDisplayedInbox(aid, resolvedId)) show();
+          whenAllowed(alertShows(alertCtx(), { aid, money, fanId: resolvedId, resolvedHere: user.id == null }), show);
         };
         if (user.id == null && user.username) {
           resolveUsernameId(aid, user.username, qc).then((resolvedId) => {
@@ -161,7 +160,7 @@ export function useNotificationDelta(): void {
       }
     });
     return off;
-  }, [qc, settingsFor, ready, targetIds, activeIds, moneyShows]);
+  }, [qc, settingsFor, ready, targetIds, activeIds, alertCtx]);
 
   useEffect(() => {
     if (!ready) return;
@@ -209,23 +208,26 @@ export function useNotificationDelta(): void {
       // notif_id is OF's real id: the rail and bell dedupe on it, so this ping and the feed row collapse into one.
       const arrival = namedArrival(qc, purchaseArrival(aid, { ...p, notif_id: p.notif_id, fan_id: fanId }));
       mirrorNotification(arrival);
-      whenAllowed(moneyShows(aid, fanId), () => {
+      whenAllowed(alertShows(alertCtx(), { aid, money: true, fanId }), () => {
         if (claimUnseen(aid, arrival.id)) pingNotification(settingsFor(aid), arrival);
         playSaleSound(settingsFor(aid), arrival);
       });
       seedMoneyList(qc, arrival);
     });
     return off;
-  }, [qc, settingsFor, ready, targetIds, activeIds, moneyShows]);
+  }, [qc, settingsFor, ready, activeIds, alertCtx]);
 
   useEffect(() => {
     if (!ready) return;
     return listenPushNotices((raw) =>
-      deliverPushNotice(raw,
-        (aid, a) => ((isMoney(a.typeKey) ? activeIds.has(aid) : targetIds.includes(aid)) ? settingsFor(aid) : null),
-        (a) => isMoney(a.typeKey) ? moneyShows(a.accountId, a.user.id)
-          : (a.user.id == null || allowsDisplayedInbox(a.accountId, a.user.id)) && arbitrateMsgNotif({ kind: "push", arrival: a })));
-  }, [settingsFor, ready, targetIds, activeIds, moneyShows]);
+      deliverPushNotice(raw, settingsFor,
+        (a) => alertInScope(alertCtx(), a.accountId, isMoney(a.typeKey)),
+        (a) => {
+          const money = isMoney(a.typeKey);
+          const v = alertShows(alertCtx(), { aid: a.accountId, money, fanId: a.user.id, anyFan: true });
+          return v === true && !money ? arbitrateMsgNotif({ kind: "push", arrival: a }) : v;
+        }));
+  }, [settingsFor, ready, alertCtx]);
 
   useEffect(() => {
     if (!ready) return;

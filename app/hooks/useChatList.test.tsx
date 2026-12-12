@@ -56,7 +56,7 @@ vi.mock("@/hooks/useServerScheduledSends", () => ({
 }));
 
 import {
-  IDLE_POLL_MS, chatsQueryKey, headPollDelay, prefetchModelChatList, refreshChatHead, shareChatPages, useCachedChatPages,
+  IDLE_POLL_MS, UNREAD_CLICK_REPAINT_MS, UNREAD_REFRESH_PATH, chatsQueryKey, headPollDelay, prefetchModelChatList, refreshChatHead, shareChatPages, useCachedChatPages,
   useChatList, type ChatListFilter,
 } from "@/hooks/useChatList";
 import { ViewLeaseHeartbeat } from "@/components/ViewLeaseHeartbeat";
@@ -71,6 +71,7 @@ import { RelayError, chatListRetry, relay, type OFChatItem } from "@/lib/relay";
 import { PLATFORM_KEY, resetPlatformForTests, setPlatform } from "@/lib/platform";
 import { noteRoster, resetUnknownAccounts } from "@/lib/unknownAccounts";
 import type { RosterSource } from "@/hooks/useAccountRow";
+import { ModelGroupsContext, type ModelGroupsHandle } from "@/lib/modelGroups";
 
 const CHATTER: RosterSource = { kind: "chatter" };
 const relayGet = relay.get as unknown as Mock;
@@ -87,6 +88,7 @@ function row(id: number, createdAt: string): OFChatItem {
 }
 
 let serve: (accountId: string, offset: number) => { list: OFChatItem[]; hasMore: boolean };
+let refreshPages = 2;
 
 interface ChatCall { offset: number; filter: string | null; accountId?: string; refresh?: boolean }
 
@@ -142,8 +144,10 @@ beforeEach(() => {
   mockScope = { kind: "model", accountId: "acct-a" };
   mockAccounts = [{ id: "acct-a" }];
   serve = () => ({ list: [], hasMore: false });
+  refreshPages = 2;
   relayGet.mockReset();
   relayGet.mockImplementation(async (path: string, ctx?: { accountId?: string }) => {
+    if (path === UNREAD_REFRESH_PATH) return { pages: refreshPages };
     if (path.startsWith("/admin/fans/")) {
       const ids = (new URLSearchParams(path.split("?")[1] ?? "").get("ids") ?? "")
         .split(",").filter(Boolean);
@@ -703,6 +707,74 @@ describe("useInboxRealtime: a new fan's DM names his inserted row", () => {
   });
 });
 
+describe("useChatList: an Unread click asks OF for a fresh head in the background", () => {
+  const refreshes = () => relayGet.mock.calls.filter((c) => c[0] === UNREAD_REFRESH_PATH);
+  const unreadHeads = () => chatCalls().filter((c) => c.filter === "unread");
+
+  async function cachedUnreadThenAll() {
+    serve = () => ({ list: [{ ...row(10, "2026-08-25T10:00:00Z"), unreadMessagesCount: 1 }], hasMore: true });
+    const h = renderHook(({ filter }) => useChatList({ filter }), {
+      wrapper, initialProps: { filter: "unread" as ChatListFilter | null },
+    });
+    await until("unread rows", () => h.result.current.data.length === 1);
+    h.rerender({ filter: null });
+    await until("all rows", () => h.result.current.isSuccess && !h.result.current.isPlaceholderData);
+    relayGet.mockClear();
+    return h;
+  }
+
+  it("sends one background trigger per click, then one head read of the Unread list after the repaint delay", async () => {
+    const h = await cachedUnreadThenAll();
+    act(() => {
+      h.result.current.unreadClicked();
+      h.rerender({ filter: "unread" });
+    });
+    await settle();
+    expect(refreshes()).toEqual([[UNREAD_REFRESH_PATH, { accountId: "acct-a", priority: "background" }]]);
+    expect(unreadHeads()).toEqual([]);
+    await settle(UNREAD_CLICK_REPAINT_MS - 2);
+    expect(unreadHeads()).toEqual([]);
+    await settle(2);
+    expect(unreadHeads()).toEqual([expect.objectContaining({ offset: 0, filter: "unread" })]);
+    await settle(20_000);
+    expect(refreshes()).toHaveLength(1);
+    expect(unreadHeads()).toHaveLength(1);
+  });
+
+  it("no head read when every account answered pages 0 (nothing was asked of OF)", async () => {
+    const h = await cachedUnreadThenAll();
+    refreshPages = 0;
+    act(() => {
+      h.result.current.unreadClicked();
+      h.rerender({ filter: "unread" });
+    });
+    await settle(UNREAD_CLICK_REPAINT_MS * 2);
+    expect(refreshes()).toHaveLength(1);
+    expect(unreadHeads()).toEqual([]);
+  });
+
+  it("a mount or a poll of the Unread list never sends the trigger", async () => {
+    const h = renderHook(() => useChatList({ filter: "unread" }), { wrapper });
+    await until("fetched", () => h.result.current.isSuccess);
+    await settle(POLL_MS + 1);
+    expect(unreadHeads().length).toBeGreaterThan(1);
+    expect(refreshes()).toEqual([]);
+  });
+
+  it("leaving Unread before the repaint drops the head read", async () => {
+    const h = await cachedUnreadThenAll();
+    act(() => {
+      h.result.current.unreadClicked();
+      h.rerender({ filter: "unread" });
+    });
+    await settle(1_000);
+    h.rerender({ filter: null });
+    await settle(UNREAD_CLICK_REPAINT_MS * 2);
+    expect(refreshes()).toHaveLength(1);
+    expect(unreadHeads()).toEqual([]);
+  });
+});
+
 describe("useChatList OF params: order, OF's own filters, enabled (the OF mirror's chat list)", () => {
   it("order=old is sent, lists the oldest chat first and gets its own key (the default key is unchanged)", async () => {
     serve = () => ({ list: [row(1, "2026-08-25T10:00:00Z"), row(2, "2026-08-20T10:00:00Z"), row(3, "2026-08-22T10:00:00Z")], hasMore: false });
@@ -1040,6 +1112,26 @@ describe("useChatList placeholderData: which previous rows stand in", () => {
     await settle();
     expect(h.result.current.isPlaceholderData).toBe(true);
     expect(h.result.current.data.map((c) => c.withUser.id)).toEqual([1, 2]);
+  });
+
+  it("single box: a group that drops every held row keeps an empty placeholder, not a skeleton", async () => {
+    mockScope = { kind: "all" };
+    mockAccounts = [{ id: "acct-a" }, { id: "acct-b" }];
+    let includes = (_id: string) => true;
+    const groups = () => ({ empty: false, includes }) as unknown as ModelGroupsHandle;
+    const grouped = ({ children }: { children: ReactNode }) =>
+      wrapper({ children: <ModelGroupsContext.Provider value={groups()}>{children}</ModelGroupsContext.Provider> });
+    serve = (aid) => ({ list: aid === "acct-a" ? [row(1, "2026-08-25T10:00:00Z")] : [row(2, "2026-08-25T09:00:00Z")], hasMore: false });
+    const h = renderHook(() => useChatList(), { wrapper: grouped });
+    await until("both accounts' rows", () => h.result.current.data.length === 2);
+
+    serve = () => new Promise(() => {}) as unknown as ReturnType<typeof serve>;
+    includes = () => false;
+    mockAccounts = [{ id: "acct-b" }];
+    h.rerender();
+    await settle();
+    expect(h.result.current.isPlaceholderData).toBe(true);
+    expect(h.result.current.data).toEqual([]);
   });
 });
 

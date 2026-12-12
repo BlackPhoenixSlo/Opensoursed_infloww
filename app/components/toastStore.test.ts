@@ -529,28 +529,29 @@ describe("pushArrival / deliverPushNotice: a push the service worker left to thi
   describe("delivered through the lanes' dedupe", () => {
     beforeEach(() => { vi.useFakeTimers(); window.localStorage.clear(); clearNotifHistory(); });
     afterEach(() => { act(() => { vi.runAllTimers(); }); vi.useRealTimers(); });
-    const inScope = (aid: string) => (aid === "pn" ? { ...DEFAULT_NOTIF_SETTINGS, enabled: true } : null);
+    const on = () => ({ ...DEFAULT_NOTIF_SETTINGS, enabled: true });
+    const inScope = (a: { accountId: string }) => a.accountId === "pn";
     it("a notice the lane already delivered is taken (acked) but dropped; a new one toasts once", () => {
       const { result } = renderHook(() => useToastStack());
       expect(claimUnseen("pn", "m1")).toBe(true);
       let took = false;
-      act(() => { took = deliverPushNotice({ ...payload, tag: "pn:m1", account_id: "pn" }, inScope); });
+      act(() => { took = deliverPushNotice({ ...payload, tag: "pn:m1", account_id: "pn" }, on, inScope); });
       expect(took).toBe(true);
       expect(result.current.filter((t) => t.accountId === "pn")).toEqual([]);
 
-      act(() => { deliverPushNotice({ ...payload, tag: "pn:m2", account_id: "pn" }, inScope); });
-      act(() => { deliverPushNotice({ ...payload, tag: "pn:m2", account_id: "pn" }, inScope); });
+      act(() => { deliverPushNotice({ ...payload, tag: "pn:m2", account_id: "pn" }, on, inScope); });
+      act(() => { deliverPushNotice({ ...payload, tag: "pn:m2", account_id: "pn" }, on, inScope); });
       expect(result.current.filter((t) => t.accountId === "pn").map((t) => t.id)).toEqual(["m2"]);
       expect(claimUnseen("pn", "m2")).toBe(false);
     });
 
-    it("a Creator out of this page's scope, or no Creator: not taken (the worker shows it), nothing toasted or claimed", () => {
+    it("a Creator the page does not take (takes=false), or no Creator: not taken (the worker shows it), nothing toasted or claimed", () => {
       const { result } = renderHook(() => useToastStack());
       let took = [true, true];
       act(() => {
         took = [
-          deliverPushNotice({ ...payload, tag: "out:m3", account_id: "out" }, inScope),
-          deliverPushNotice({ v: 1, tag: "test:1", title: "test" }, inScope),
+          deliverPushNotice({ ...payload, tag: "out:m3", account_id: "out" }, on, inScope),
+          deliverPushNotice({ v: 1, tag: "test:1", title: "test" }, on, inScope),
         ];
       });
       expect(took).toEqual([false, false]);

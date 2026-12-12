@@ -373,11 +373,11 @@ def run_one(name: str, path: Path, args, params, *, fault: str | None = None, ta
     try:
         mod = load(path)
         ui, shards = knobs(mod, args, params)
+        if hasattr(mod, "preflight"):
+            mod.preflight(params)
     except Exception:
         mod, ui, shards = None, False, 1
         load_error = traceback.format_exc()
-    if mod is not None and hasattr(mod, "preflight"):
-        mod.preflight(params)
     timeout = scenario_timeout(mod, args.timeout)
     args.users = scenario_users(mod, args.users)
     p = {**run_knobs(name, args, params, ui, shards, fault), **_git(), "source_id": source_id,

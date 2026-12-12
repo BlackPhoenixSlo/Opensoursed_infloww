@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import type { OFMessage } from "@/lib/relay";
 import {
-  grownAnchor, includeAnchor, settleAnchor, THREAD_WINDOW, THREAD_WINDOW_STEP, windowStart,
+  grownAnchor, includeAnchor, settleAnchor, THREAD_WINDOW, THREAD_WINDOW_INIT, THREAD_WINDOW_STEP,
+  threadWindowReducer, windowStart, type ThreadWindow, type ThreadWindowAction,
 } from "./threadWindow";
 
 const rows = (n: number) => Array.from({ length: n }, (_, i) => ({ id: i + 1 }) as OFMessage);
@@ -64,5 +65,35 @@ describe("includeAnchor", () => {
     expect(includeAnchor(list, "29", 35)).toBe("29");
     expect(includeAnchor(list, "29", 999)).toBe("29");
     expect(includeAnchor(list, "29", null)).toBe("29");
+  });
+});
+
+describe("threadWindowReducer", () => {
+  const list = rows(40);
+  const settle = (messages: OFMessage[], extra: Partial<{ headSettled: boolean; highlightId: number }> = {}) =>
+    ({ type: "settle", messages, headSettled: false, ...extra }) as ThreadWindowAction;
+  const run = (actions: ThreadWindowAction[]) => actions.reduce(threadWindowReducer, THREAD_WINDOW_INIT);
+  const start = (s: ThreadWindow, messages: OFMessage[]) => windowStart(messages, s.anchor);
+  const without = (id: number) => list.filter((m) => m.id !== id);
+
+  it.each<[string, ThreadWindowAction[], OFMessage[], number]>([
+    ["settle: newest window", [settle(list)], list, 40 - N],
+    ["grow: one step up", [settle(list), { type: "grow", messages: list }], list, 40 - N - THREAD_WINDOW_STEP],
+    ["highlight widens to it", [settle(list, { highlightId: 10 })], list, 7],
+    ["jump widens to it", [settle(list), { type: "jump", id: "5" }, settle(list)], list, 2],
+    ["appended row joins", [settle(list), settle([...list, { id: 41 } as OFMessage])], [...list, { id: 41 } as OFMessage], 40 - N],
+    ["vanished anchor hands over to its successor", [settle(list), settle(without(29))], without(29), 28],
+    ["vanished grown anchor keeps the grown size", [settle(list), { type: "grow", messages: list }, settle(without(5))], without(5), 4],
+    ["grow after a vanished anchor still steps from it", [settle(list), { type: "grow", messages: without(29) }], without(29), 28 - THREAD_WINDOW_STEP],
+    ["emptied list: undecided again", [settle(list), settle([])], [], 0],
+  ])("%s", (_, actions, messages, want) => {
+    expect(start(run(actions), messages)).toBe(want);
+  });
+
+  it("settle is idempotent (no render loop)", () => {
+    for (const [prior, a] of [[[], settle(list)], [[settle(list)], settle(without(29))], [[], settle(rows(3))]] as const) {
+      const once = threadWindowReducer(run([...prior]), a);
+      expect(threadWindowReducer(once, a)).toBe(once);
+    }
   });
 });

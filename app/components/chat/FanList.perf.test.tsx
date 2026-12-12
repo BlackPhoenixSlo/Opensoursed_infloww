@@ -522,13 +522,13 @@ it("second open cancels the first chat.open; an empty thread settles the second 
   view.rerender(thread({}));
   await frames();
   expect(terminal()).toEqual([
-    { opId: first.opId, phase: "error", meta: { upMs: 0, upCalls: 0, laneMs: 0, signMs: 0, accountId: UP.id, start: "click", warm: "miss", warmedBy: "none", fgMs: expect.any(Number), errName: "aborted" } },
+    { opId: first.opId, phase: "error", meta: { accountId: UP.id, start: "click", warm: "miss", warmedBy: "none", fgMs: expect.any(Number), errName: "aborted" } },
   ]);
   view.rerender(thread({ fetchSettled: true }));
   await screen.findByText("No messages yet");
   await waitFor(() => expect(terminal()).toEqual([
-    { opId: first.opId, phase: "error", meta: { upMs: 0, upCalls: 0, laneMs: 0, signMs: 0, accountId: UP.id, start: "click", warm: "miss", warmedBy: "none", fgMs: expect.any(Number), errName: "aborted" } },
-    { opId: second.opId, phase: "done", meta: { upMs: 0, upCalls: 0, laneMs: 0, signMs: 0, accountId: DOWN.id, start: "click", warm: "miss", warmedBy: "none", fgMs: expect.any(Number), empty: true } },
+    { opId: first.opId, phase: "error", meta: { accountId: UP.id, start: "click", warm: "miss", warmedBy: "none", fgMs: expect.any(Number), errName: "aborted" } },
+    { opId: second.opId, phase: "done", meta: { accountId: DOWN.id, start: "click", warm: "miss", warmedBy: "none", fgMs: expect.any(Number), empty: true } },
   ]));
   expect(JSON.stringify(rows("chat.open"))).not.toContain("200000002");
 });

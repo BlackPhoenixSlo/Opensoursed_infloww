@@ -1,0 +1,13 @@
+[Unit]
+Description=Hourly verified SQLite copy of stack %i
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/oi-host-backup hourly %i
+Nice=19
+IOSchedulingClass=idle
+CPUQuota=100%
+IOReadBandwidthMax=/ 80M
+IOWriteBandwidthMax=/ 80M
+TimeoutStartSec=50min

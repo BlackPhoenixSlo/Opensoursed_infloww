@@ -18,6 +18,7 @@ CLIENT = _harness.make_client()
 import diag_api  # noqa: E402
 import request_log  # noqa: E402
 import server  # noqa: E402
+from of_client import READ_TIMING  # noqa: E402
 
 IDS = fx.seed_two_agencies()
 OWNER_A = fx.login_owner("agency_a_owner")
@@ -39,6 +40,12 @@ async def _sse():
     async def frames():
         yield b"data: one\n\n"
     return StreamingResponse(frames(), media_type="text/event-stream")
+
+
+@server.app.get("/__reqlog_bad_timing/{v}")
+async def _bad_timing(v: str):
+    READ_TIMING.get()["call_s"] = {"str": "x", "nan": float("nan"), "inf": float("inf")}[v]
+    return {"ok": True}
 
 
 @server.app.get("/__reqlog_boom")
@@ -139,6 +146,13 @@ def case_server_timing_on_plain_responses_never_on_streams():
     assert plain.headers["server-timing"] == "up;dur=0, upn;dur=0, lane;dur=0, sign;dur=0", plain.headers
     sse = CLIENT.get("/__reqlog_sse")
     assert "server-timing" not in sse.headers and sse.headers.get("x-request-id"), sse.headers
+
+
+def case_bad_timing_value_skips_server_timing_but_serves_the_request():
+    for v in ("str", "nan", "inf"):
+        r = CLIENT.get(f"/__reqlog_bad_timing/{v}")
+        assert r.status_code == 200 and r.json() == {"ok": True}, (v, r.status_code, r.text)
+        assert "server-timing" not in r.headers and r.headers.get("x-request-id"), (v, r.headers)
 
 
 def case_404_gets_a_line_and_the_header():

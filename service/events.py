@@ -659,8 +659,7 @@ async def sse_stream(
 
     def beat() -> bytes:
         nonlocal last_ping_maps, beat_num
-        # A position past a frame still queued or batched for this window would skip that frame on resume.
-        eid = ed.head_id(_ring) if q.empty() and sub.open is None and not sub.lost else None
+        eid = ed.ping_eid(_ring, q.empty(), sub.open is not None, sub.lost)
         if not fresh_on:
             return ew.ping(time.time(), eid=eid)
         prev = None if beat_num % 3 == 0 else last_ping_maps

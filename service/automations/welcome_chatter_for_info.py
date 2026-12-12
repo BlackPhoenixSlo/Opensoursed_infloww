@@ -43,7 +43,7 @@ from ._prompt_rules import (
     NO_NARRATION_RULE, ONPLATFORM_GUARDRAIL,
     STYLE_3LINE, STYLE_BRIEF, STYLE_MAX_BUBBLES, account_guardrail,
 )
-from ._textutil import is_substantive_msg, nonempty
+from ._textutil import has_emoji, is_substantive_msg, nonempty
 from ._style_flags import (
     load_consistency_flags, load_factground_flag, load_nonnative_flags,
     load_painful_texting_flag, load_spacing_flags, load_strip_emojis, load_style_flags,
@@ -557,7 +557,7 @@ def _build_messages(persona: str, f: Fan, c: _Candidate,
                  "Never write this instruction out as the message.")
     humanizer = f"\n\n{v.humanizer}" if style_on else v.emoji_vocab
     nonnative = f"\n\n{NONNATIVE_REGISTER}" if nonnative_on and lang == "en" else ""
-    _sticker_block = cat_stickers.prompt_block(sticker_mode, v.voice)
+    _sticker_block = cat_stickers.prompt_block(sticker_mode, v.voice, avoid=last_gif_tag(f))
     stickers = f"\n\n{_sticker_block}" if _sticker_block else ""
 
     offer_clause = "" if turn_instruction is not None else "don't offer pics or videos yet; "
@@ -1538,6 +1538,7 @@ class _Turn:
     began_at: datetime | None = None
     info: Info | None = None
     extract_ran: bool = False
+    emoji: str | None = None
     sent_ids: set[int | str] = field(default_factory=set)
     last_sent: str = ""
     gif_ids: set[int | str] = field(default_factory=set)
@@ -1939,6 +1940,10 @@ def gif_count(f: Fan | None) -> int:
     return n if isinstance(n, int) and n >= 0 else int(bool(st.get("sent_at")))
 
 
+def last_gif_tag(f: Fan | None) -> str | None:
+    return fan_state(f, GIF_KEY).get("tag") or None
+
+
 def _fan_turn_text(c: _Candidate) -> str:
     return " ".join(wcfi_bot.turn_texts(wcfi_bot.his_turn(c)))
 
@@ -2067,6 +2072,17 @@ async def _turn_generate(t: _Turn, asked: set, opener, fan_lang: str, sticker_mo
     return raw, presented
 
 
+def emoji_verdict(account_strips: bool, s: Settings, seed: str) -> tuple[bool, str]:
+    if account_strips:
+        return True, "account strips emojis"
+    if not s.emojis_on:
+        return True, "Remove emojis on"
+    if s.emoji_pct is None:
+        return False, "Remove emojis off"
+    hit = wcfi_settings.pct_hit(s.emoji_pct, f"emojipct:{seed}")
+    return not hit, f"{s.emoji_pct}% roll {'won' if hit else 'lost'}"
+
+
 async def _turn_tag_and_finalize(t: _Turn, raw: str, sticker_mode: str, fan_lang: str = "en",
                                  purpose: str = _PURPOSE):
     cfg, account_id, fan_id = t.cfg, t.cfg.account_id, t.c.fan_id
@@ -2078,11 +2094,11 @@ async def _turn_tag_and_finalize(t: _Turn, raw: str, sticker_mode: str, fan_lang
             log.info("welcome_chatter_for_info forced gif without a usable tag, using %s account=%s fan=%s",
                      cat_stickers.FALLBACK_TAG, account_id, fan_id)
             sticker_tag = cat_stickers.FALLBACK_TAG
+        sticker_tag = cat_stickers.not_repeat(sticker_tag, last_gif_tag(t.f))
         if sticker_mode == "force_solo":
             raw = ""
-    s = cfg.settings
-    strip_emoji_on = (cfg.strip_emoji_on or not s.emojis_on
-                      or not wcfi_settings.pct_hit(s.emoji_pct, f"emojipct:{_turn_seed(t)}"))
+    strip_emoji_on, why = emoji_verdict(cfg.strip_emoji_on, cfg.settings, _turn_seed(t))
+    t.emoji = (f"emoji {'stripped' if strip_emoji_on else 'kept'} ({why})") if has_emoji(raw) else None
     raw, _leak = await finalize_draft(
         raw, account_id=account_id, fan_id=fan_id, purpose=purpose,
         consistency=ConsistencyCtx(
@@ -2337,7 +2353,8 @@ async def _turn_send_sticker(t: _Turn, sticker_tag, parts: list[str]) -> bool:
         await _record_send(account_id, fan_id, s_msg_id, result, "")
     cat_stickers.mark_sent(account_id, fan_id,
                            tag=sticker_tag, gif_id=gid)
-    mark = {"sent_at": fan_state(t.f, GIF_KEY).get("sent_at") or t.now.isoformat(), "n": gif_count(t.f) + 1}
+    mark = {"sent_at": fan_state(t.f, GIF_KEY).get("sent_at") or t.now.isoformat(), "n": gif_count(t.f) + 1,
+            "tag": sticker_tag}
     put_fan_state(t.f, GIF_KEY, mark)
     await set_fan_state(account_id, fan_id, GIF_KEY, mark)
     t.sent_ok = True

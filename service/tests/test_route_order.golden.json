@@ -1,4 +1,4 @@
-{"openapi_sha1": "09adaa1e884836fe1a1362a43a42084540250efe",
+{"openapi_sha1": "c97672c0f9cbb198f3ba0ac78146080e3cbd0bae",
  "routes": [
   ["GET,HEAD", "/openapi.json", "openapi"],
   ["GET,HEAD", "/docs", "swagger_ui_html"],
@@ -474,6 +474,7 @@
   ["GET", "/admin/coalesce/stats", "admin_coalesce_stats"],
   ["GET", "/admin/storyboard/stats", "admin_storyboard_stats"],
   ["GET", "/api/of/v2/chats", "list_chats"],
+  ["GET", "/api/of/v2/chats/unread-refresh", "unread_click_refresh"],
   ["GET", "/api/of/v2/chats/folders", "chat_folders"],
   ["PATCH", "/api/of/v2/lists/{list_id}/pin-chat", "pin_list_to_chat"],
   ["GET", "/api/of/v2/chats/{chat_id}/messages", "get_messages"],

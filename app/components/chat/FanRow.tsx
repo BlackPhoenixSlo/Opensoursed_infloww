@@ -116,6 +116,7 @@ export const FanRow = memo(function FanRow({
       <button
         type="button"
         data-chat-row
+        data-track="fan-row"
         data-fan-row={`${accountId}:${c.withUser.id}`}
         data-last-msg-id={c.lastMessage?.id}
         data-stale={stale || undefined}

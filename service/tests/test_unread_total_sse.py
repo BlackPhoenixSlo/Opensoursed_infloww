@@ -488,7 +488,7 @@ async def case_reply_into_unread_then_mark_read_minus_one_once():
         with _world(wire) as pub, _quiet_hooks():
             await _confirmed(wire, pub)
             await _hold_window([_row(FAN, True)])
-            await server.send_message(request=None, chat_id=FAN, body=server.SendMessageBody(text="hi"))
+            await _harness.call_route(server.send_message, request=None, chat_id=FAN, body=server.SendMessageBody(text="hi"))
             assert relay_cache.peek("list_chats", A, WINDOW_KEY) is None, "the send route dropped the window"
             await _settle()
             assert _ns(pub) == [2], ("the reply moved it", pub)
@@ -957,7 +957,7 @@ async def case_send_frame_before_response():
                 return answer(method, url)
 
             wire._answer = send
-            await server.send_message(request=None, chat_id=FAN, body=server.SendMessageBody(text="hi"))
+            await _harness.call_route(server.send_message, request=None, chat_id=FAN, body=server.SendMessageBody(text="hi"))
             await _settle()
             assert _slot()["n"] == 2 and _ns(pub) == [2], (pub, _slot())
 

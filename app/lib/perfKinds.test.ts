@@ -282,3 +282,31 @@ describe("perfLog ingest body", () => {
     expect(info).toHaveBeenCalledTimes(1);
   });
 });
+
+function trackValues(): string[] {
+  const out: string[] = [];
+  const strings = (e: ts.Expression): string[] => ts.isStringLiteralLike(e) ? [e.text]
+    : ts.isConditionalExpression(e) ? [...strings(e.whenTrue), ...strings(e.whenFalse)] : [`non-literal ${e.getText()}`];
+  for (const f of ["app", "components", "hooks", "lib"].flatMap((d) => sources(join(APP, d))).filter((f) => f.endsWith("x"))) {
+    const src = readFileSync(f, "utf8");
+    if (!src.includes("data-track")) continue;
+    const visit = (n: ts.Node): void => {
+      if (ts.isJsxAttribute(n) && n.name.getText() === "data-track" && n.initializer) {
+        const v = n.initializer;
+        out.push(...(ts.isJsxExpression(v) && v.expression ? strings(v.expression) : ts.isStringLiteral(v) ? [v.text] : ["?"]));
+      }
+      ts.forEachChild(n, visit);
+    };
+    visit(ts.createSourceFile(f, src, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX));
+  }
+  return out;
+}
+
+describe("data-track", () => {
+  it("every data-track value names both slow interactions and input events", () => {
+    const used = trackValues();
+    expect(used).toEqual(expect.arrayContaining(["send", "ppv", "vault", "script-step", "send-next", "fan-row", "drawer-tab-sales"]));
+    expect(used.filter((n) => !REGISTRY.kinds["interaction.slow"].name.includes(n))).toEqual([]);
+    expect(used.filter((n) => !REGISTRY.kinds.input.name.includes(n))).toEqual([]);
+  });
+});
