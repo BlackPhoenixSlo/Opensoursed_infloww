@@ -9,6 +9,7 @@ import { CAPPED_KINDS, createObservers, type EventEntry, rollingCap } from "@/li
 import { takeReloadCause, uaFamily } from "@/lib/reloadCause";
 import { byteLen, eventId, packChunks } from "@/lib/perfPack";
 import type { PerfV2Handle } from "@/lib/perfV2Runtime";
+import { takeUpstream } from "@/lib/perfUpstream";
 import { type FgState, fgInit, fgMsAt, fgReduce, slowInit, slowName, slowReduce } from "@/lib/perfSignals";
 
 export type PerfPhase =
@@ -174,6 +175,8 @@ export function nowMs(): number {
 }
 
 let opCounter = 0;
+const UP_KINDS = new Set(["chat.list", "chat.messages"]);
+
 export function perfOpId(scope: string): string {
   opCounter += 1;
   return `${scope}:${opCounter}:${Math.random().toString(36).slice(2, 6)}`;
@@ -186,7 +189,8 @@ export function perfLog(
   meta?: Record<string, unknown>,
   ts: number = nowMs(),
 ): void {
-  emit({ opId, kind, phase, ts, meta });
+  const up = UP_KINDS.has(kind) && (phase === "delivered" || phase === "error") ? takeUpstream(opId) : null;
+  emit({ opId, kind, phase, ts, meta: up ? { ...up, ...meta } : meta });
 }
 
 export function perfDelivered(opId: string, kind: string, meta?: Record<string, unknown>): void {
@@ -300,8 +304,8 @@ const POST_MAX = 500;
 const PENDING_MAX = 5000;
 const KEEPALIVE_CHUNK_BYTES = 60_000;
 export const LEGACY_DROPS: Record<string, readonly string[]> = {
-  tab: ["reloadCause", "ua"], "chat.list": ["status"], "chat.messages": [],
-  "chat.open": ["warm", "warmedBy", "inputDelayMs"],
+  tab: ["reloadCause", "ua"], "chat.list": ["status", "upMs", "upCalls", "laneMs", "signMs", "rid"], "chat.messages": ["upMs", "upCalls", "laneMs", "signMs", "rid"],
+  "chat.open": ["warm", "warmedBy", "inputDelayMs", "upMs", "upCalls", "laneMs", "signMs", "rid"],
   "chat.send": [
     "confirmed", "rid", "holdMs", "queueMs", "preIdbMs", "netMs", "postIdbMs", "reconcileMs", "path", "inputDelayMs",
     "heapUsedMb", "heapLimitMb",

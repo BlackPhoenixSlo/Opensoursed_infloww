@@ -560,8 +560,8 @@ describe("background reads peek (a plain head read marks the chat read on OF)", 
     await prefetchChatMessages(client, ACCT, 43, { user: true, yieldOnOpen: false });
     expect(paths()).toEqual([`${head}&peek=1`, `/api/of/v2/chats/43/messages?limit=30&order=desc&peek=1`]);
     expect(relayGet.mock.calls.map((c) => c[1])).toEqual([
-      { accountId: ACCT, priority: "background" },
-      { accountId: ACCT, priority: undefined },
+      { accountId: ACCT, priority: "background", up: [`chat:${ACCT}:${FAN}`] },
+      { accountId: ACCT, priority: undefined, up: [`chat:${ACCT}:43`] },
     ]);
   });
 
@@ -596,8 +596,8 @@ describe("prefetchChatMessages", () => {
 
     await waitFor(() => expect(ids(client.getQueryData(KEY))).toEqual(["1", "2"]));
     expect(relayGet.mock.calls.map((c) => c[1])).toEqual([
-      { accountId: ACCT, priority: "background" },
-      { accountId: ACCT },
+      { accountId: ACCT, priority: "background", up: [`chat:${ACCT}:${FAN}`] },
+      { accountId: ACCT, up: [`chat:${ACCT}:${FAN}`, expect.any(String)] },
     ]);
     expect(signals[0]?.aborted).toBe(true);
   });
@@ -617,7 +617,7 @@ describe("prefetchChatMessages", () => {
     renderHook(() => useChatMessages({ accountId: ACCT, fanId: FAN }), { wrapper });
     await waitFor(() => expect(relayGet).toHaveBeenCalledTimes(2));
     expect(signals[0]?.aborted).toBe(true);
-    expect(relayGet.mock.calls[1][1]).toEqual({ accountId: ACCT });
+    expect(relayGet.mock.calls[1][1]).toEqual({ accountId: ACCT, up: [`chat:${ACCT}:${FAN}`, expect.any(String)] });
     expect(ids(client.getQueryData(KEY))).toEqual(["3"]);
 
     land();
@@ -654,8 +654,8 @@ describe("prefetchChatMessages", () => {
 
     await waitFor(() => expect(ids(client.getQueryData(KEY))).toEqual(["1", "2"]));
     expect(relayGet.mock.calls.map((c) => c[1])).toEqual([
-      { accountId: ACCT, priority: "background" },
-      { accountId: ACCT },
+      { accountId: ACCT, priority: "background", up: [`chat:${ACCT}:${FAN}`] },
+      { accountId: ACCT, up: [`chat:${ACCT}:${FAN}`, expect.any(String)] },
     ]);
     expect(relayGet.mock.calls[1][0]).toBe(`/api/of/v2/chats/${FAN}/messages?limit=30&order=desc`);
     expect(signals[0]?.aborted).toBe(true);
@@ -1033,8 +1033,8 @@ describe("peek: background reads never mark the chat read on OF", () => {
     await prefetchChatMessages(client, ACCT, FAN, { staleTime: 0 });
     await prefetchChatMessages(client, ACCT, FAN, { staleTime: 0, user: true });
     expect(relayGet.mock.calls.map((c) => c[1])).toEqual([
-      { accountId: ACCT, priority: "background" },
-      { accountId: ACCT },
+      { accountId: ACCT, priority: "background", up: [`chat:${ACCT}:${FAN}`] },
+      { accountId: ACCT, up: [`chat:${ACCT}:${FAN}`] },
     ]);
     expect(urls().every((u) => u.includes("peek=1"))).toBe(true);
     expect(urls()).toHaveLength(2);

@@ -428,14 +428,10 @@ def _fanout(event: dict, *, ring: bool = True) -> int:
         for sub in subs:
             _put(sub, frame)
         return len(subs)
-    if kind in ed.UNRINGED_TYPES:
-        frame.eid = None
-    else:
-        if ring:
-            _ring = ed.decide_ring(_ring, ed.Published(frame))
-            frame.eid = ed.head_id(_ring)
-        else:
-            frame.eid = None
+    nxt = ed.decide_ring(_ring, ed.Published(frame)) if ring else _ring
+    frame.eid = None if nxt is _ring else ed.head_id(nxt)
+    _ring = nxt
+    if kind not in ed.UNRINGED_TYPES:
         push_send.offer(frame)
 
     knobs = _knobs()

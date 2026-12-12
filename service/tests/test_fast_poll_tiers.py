@@ -5,12 +5,14 @@ _harness.bootstrap()
 
 import asyncio  # noqa: E402
 import contextlib  # noqa: E402
+import logging  # noqa: E402
 import dataclasses  # noqa: E402
 import time  # noqa: E402
 import types  # noqa: E402
 from datetime import datetime  # noqa: E402
 
 import platforms  # noqa: E402
+import relay_hooks  # noqa: E402
 import purchase_poll_decide as decide  # noqa: E402
 import purchase_poll as pp  # noqa: E402
 import transaction_ingest as ti  # noqa: E402
@@ -411,6 +413,151 @@ async def case_catch_up_after_a_gap():
     pp._poll_state[AUTO] = decide.PollState(now - decide.SLOW_S, now - decide.SLOW_S)
     await _one_cycle(poll=_poll, live=[AUTO])
     assert read == [decide.CATCHUP_MAX_PAGES, 1, decide.CATCHUP_MAX_PAGES], read
+
+
+
+class _Lines(logging.Handler):
+    def __init__(self):
+        super().__init__(logging.INFO)
+        self.lines: list[str] = []
+
+    def emit(self, record):
+        self.lines.append(record.getMessage())
+
+
+@contextlib.contextmanager
+def _reconnect_lines():
+    h = _Lines()
+    lg = logging.getLogger("of-relay.ingest_tx")
+    lg.addHandler(h)
+    saved = lg.level
+    lg.setLevel(logging.INFO)
+    try:
+        yield h.lines
+    finally:
+        lg.removeHandler(h)
+        lg.setLevel(saved)
+
+
+def _poll_lines(lines: list[str]) -> list[str]:
+    return [ln for ln in lines if ln.startswith("ingest_tx_reconnect_poll ")]
+
+
+def _wired():
+    if not any(getattr(h, "__module__", "") == "purchase_poll_wiring" for h in relay_hooks.socket_reconnected):
+        relay_hooks.import_wirings()
+    assert sum(getattr(h, "__module__", "") == "purchase_poll_wiring" for h in relay_hooks.socket_reconnected) == 1
+
+
+async def _reconnect(*aids: str) -> None:
+    _wired()
+    for a in aids:
+        relay_hooks.fire_socket_reconnected(a)
+    while pp._reconnect_tasks:
+        await asyncio.gather(*list(pp._reconnect_tasks))
+
+
+def _ok_tick(reads: list[str]):
+    async def _tick(aid):
+        reads.append(aid)
+        return {"outcome": decide.Outcome("ok")}
+    return _tick
+
+
+async def case_socket_reconnect_polls_once_per_minute():
+    _all_polled_long_ago()
+    reads: list[str] = []
+    DEAD[OFF] = "2fa"
+    try:
+        async with _patched(_ok_tick(reads), live=[AUTO, IDLE, OFF]):
+            for _ in range(5):
+                await _reconnect(AUTO)
+            assert reads == [AUTO], reads
+            await _reconnect(IDLE, OFF, LEASED)
+            assert reads == [AUTO, IDLE], "Idle polled; dead session and no live session: none"
+            pp._poll_state[AUTO] = dataclasses.replace(
+                pp._poll_state[AUTO], last_reconnect_s=time.monotonic() - decide.RECONNECT_GAP_S)
+            await _reconnect(AUTO)
+            assert reads == [AUTO, IDLE, AUTO], "a minute on: one more"
+    finally:
+        DEAD.pop(OFF, None)
+
+
+async def case_reconnect_skips_held_and_paused():
+    _all_polled_long_ago()
+    now = time.monotonic()
+    pp._poll_state[AUTO] = decide.after(pp._poll_state[AUTO], decide.Outcome("unauthorized"), now, now)
+    held, idle = pp._poll_state[AUTO], pp._poll_state[QUIET]
+    reads: list[str] = []
+
+    async def _paused(aid):
+        return aid == QUIET
+    with _reconnect_lines() as lines:
+        async with _patched(_ok_tick(reads), live=[AUTO, QUIET]):
+            ti._is_paused = _paused
+            await _reconnect(AUTO, QUIET)
+    assert reads == [], reads
+    assert _poll_lines(lines) == [], lines
+    assert pp._poll_state[AUTO] == held and pp._poll_state[QUIET] == idle, "allowance untouched"
+
+
+async def case_two_reconnects_in_one_tick_poll_once():
+    _all_polled_long_ago()
+    reads: list[str] = []
+    with _reconnect_lines() as lines:
+        async with _patched(_ok_tick(reads), live=[AUTO]):
+            await _reconnect(AUTO, AUTO)
+    assert reads == [AUTO], reads
+    assert len(_poll_lines(lines)) == 1, lines
+    assert pp._poll_state[AUTO].last_reconnect_s is not None
+
+
+async def case_reconnect_waits_for_the_poll_in_flight():
+    _all_polled_long_ago()
+    feed: list[str] = []
+    reads: list[list[str]] = []
+    gate = asyncio.Event()
+
+    async def _tick(aid):
+        reads.append(list(feed))
+        if len(reads) == 1:
+            await gate.wait()
+        return {"outcome": decide.Outcome("ok")}
+    with _reconnect_lines() as lines:
+        async with _patched(_tick, live=[AUTO]):
+            pp._poll_inflight.clear()
+            in_flight = pp._single_flight(AUTO, "fast")
+            while not reads:
+                await asyncio.sleep(0)
+            feed.append("sale")
+            _wired()
+            relay_hooks.fire_socket_reconnected(AUTO)
+            await asyncio.sleep(0.3)
+            assert pp._poll_state[AUTO].last_reconnect_s is None, "joining the poll in flight spends nothing"
+            gate.set()
+            await in_flight
+            await _reconnect()
+    assert reads == [[], ["sale"]], reads
+    assert len(_poll_lines(lines)) == 1, lines
+    assert pp._poll_state[AUTO].last_reconnect_s is not None
+
+
+async def case_fleet_reconnect_runs_five_at_a_time():
+    fleet = [f"89{i:02d}" for i in range(12)]
+    pp._poll_state.clear()
+    running, peak, reads = [0], [0], []
+
+    async def _tick(aid):
+        running[0] += 1
+        peak[0] = max(peak[0], running[0])
+        await asyncio.sleep(0.05)
+        running[0] -= 1
+        reads.append(aid)
+        return {"outcome": decide.Outcome("ok")}
+    async with _patched(_tick, live=fleet):
+        await _reconnect(*fleet)
+    assert sorted(reads) == fleet, reads
+    assert peak[0] <= 5, peak
 
 
 _harness.run()

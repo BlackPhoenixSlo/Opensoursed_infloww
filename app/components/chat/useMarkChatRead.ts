@@ -138,7 +138,7 @@ export function useMarkChatRead({ accountId, fanId, markRead, platformReady, hel
       // StrictMode re-runs this effect: one pair per open.
       if (hold?.held() || openKey.current === key) return;
       openKey.current = key;
-      // Local marker fires even when OF thinks it read (not gated on hasUnread); the OF marker fires on every open, a warm page can be stale.
+      // Local marker fires even when OF thinks it read (not gated on hasUnread).
       mark();
     };
     open();

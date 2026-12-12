@@ -589,8 +589,8 @@ it("chat.send carrying the send split never takes the legacy shape", async () =>
 it("legacy drops are exactly the fields an old server would reject or lose", async () => {
   const p = await boot();
   expect(p.LEGACY_DROPS).toEqual({
-    tab: ["reloadCause", "ua"], "chat.list": ["status"], "chat.messages": [],
-    "chat.open": ["warm", "warmedBy", "inputDelayMs"],
+    tab: ["reloadCause", "ua"], "chat.list": ["status", "upMs", "upCalls", "laneMs", "signMs", "rid"], "chat.messages": ["upMs", "upCalls", "laneMs", "signMs", "rid"],
+    "chat.open": ["warm", "warmedBy", "inputDelayMs", "upMs", "upCalls", "laneMs", "signMs", "rid"],
     "chat.send": [
       "confirmed", "rid", "holdMs", "queueMs", "preIdbMs", "netMs", "postIdbMs", "reconcileMs", "path", "inputDelayMs",
       "heapUsedMb", "heapLimitMb",

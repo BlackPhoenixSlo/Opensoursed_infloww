@@ -189,11 +189,11 @@ async function fetchPage(
   if (listId) qs.set("list_id", listId);
   if (query) qs.set("query", query);
   const path = `/api/of/v2/chats?${qs.toString()}`;
-  const tag = { caller, ...(intent ? { intent } : {}) };
+  const opId = perfOpId("chat.list");
+  const tag = { caller, ...(intent ? { intent } : {}), up: [opId] };
   const stamp = { session: SESSION, askedAt: relayNow(), askedSeq: localSeq(), ...(relayOffsetKnown() ? {} : { askedAtGuess: true as const }) };
   if (readFrom.length === 0) return { rows: [], hasMore: false, moreAccounts: [], scanned: 0, ...stamp };
 
-  const opId = perfOpId("chat.list");
   perfLog(opId, "chat.list", "requested", {
     scope: scope.kind, offset, limit, filter, hasList: !!listId, query,
     phase: offset === 0 ? "initial" : "page",
@@ -297,7 +297,7 @@ async function fetchCellsPage(
   m: CellMap, readFrom: readonly string[], offset: number, qs: URLSearchParams, qc: QueryClient, roster: RosterSourceLike,
   { bundle, refresh, retryCells, priority, order, signal, tag, cellCursors, limit, seen, deferAnswer, cellQuery }: {
     bundle: boolean; refresh: boolean; retryCells: boolean; priority: "user" | "background"; order: ChatListOrder; signal?: AbortSignal;
-    tag: { caller: ListCaller; intent?: "explicit" }; cellCursors?: Record<string, number>; limit: number; seen: Seen;
+    tag: { caller: ListCaller; intent?: "explicit"; up?: readonly string[] }; cellCursors?: Record<string, number>; limit: number; seen: Seen;
     deferAnswer?: (settle: (merged: boolean) => void) => void;
     cellQuery?: Query;
   },
@@ -336,7 +336,7 @@ async function fetchCellsPage(
       if (!canBundle || excluded?.has(id)) readDirect(id);
     }
     if (canBundle) {
-      const answer = await cellBundle(m, cell, bundled, first, s, tag.caller);
+      const answer = await cellBundle(m, cell, bundled, first, s, tag.caller, tag.up);
       s.throwIfAborted();
       const b = bundleChats(answer);
       if (first === 0 && cellScopeToken() === cellToken(m)) {

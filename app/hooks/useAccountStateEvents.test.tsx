@@ -31,13 +31,16 @@ vi.mock("@/lib/events", () => ({
 type StreamFn = (c: { connected: boolean; accounts: readonly string[] | null }) => void;
 const streamListeners = new Set<StreamFn>();
 let cells = false;
+let extraPlaced: { platform: string; account_id: string; cell: string }[] = [];
+let mapLoaded = true;
 const refresh = vi.fn();
 vi.mock("@/lib/cellFlag", () => ({ cellMode: () => cells }));
 vi.mock("@/lib/cellMap", async (orig) => ({
   ...(await orig<object>()),
   refreshCellMap: () => refresh(),
-  currentCellMap: () => (cells ? {
-    accounts: [{ platform: "onlyfans", account_id: "10", cell: "s01" }, { platform: "onlyfans", account_id: "20", cell: "s02" }],
+  currentCellMap: () => (cells && mapLoaded ? {
+    accounts: [{ platform: "onlyfans", account_id: "10", cell: "s01" }, { platform: "onlyfans", account_id: "20", cell: "s02" },
+      ...extraPlaced],
   } : null),
 }));
 
@@ -82,7 +85,7 @@ function mount(qc = makeTestQueryClient()) {
 
 describe("useAccountStateEvents", () => {
   beforeEach(() => {
-    vi.useFakeTimers(); handlers.clear(); stateListeners.clear(); streamListeners.clear(); paused = false; cells = false;
+    vi.useFakeTimers(); handlers.clear(); stateListeners.clear(); streamListeners.clear(); paused = false; cells = false; extraPlaced = []; mapLoaded = true;
   });
   afterEach(() => { vi.useRealTimers(); });
 
@@ -434,6 +437,43 @@ describe("useAccountStateEvents", () => {
       expect(hit(qc, spy)).toEqual([["chat-messages", "10", "5"], ["scheduled-sends", "10"]]);
     });
 
+    const money = (keys: () => unknown[]) => keys().filter((k) => Array.isArray(k) && k[0] === "notif-list");
+
+    it("a Cell's resync refreshes only that Cell's money lists, once per account per window", () => {
+      const qc = seeded();
+      const { spy, keys } = mount(qc);
+      emit("resync", { accounts: ["20"], cell: "s02" });
+      expect(money(keys)).toEqual([["notif-list", "20"]]);
+      spy.mockClear();
+      emit("resync", { accounts: ["10"], cell: "s01" });
+      emit("resync", { accounts: ["10"], cell: "s01" });
+      expect(money(keys)).toEqual([]);
+      act(() => { vi.advanceTimersByTime(RESYNC_MIN_MS); });
+      expect(money(keys)).toEqual([["notif-list", "10"]]);
+    });
+
+    it("a model stream's resync refreshes the money list of every Creator on its Cell; chats stay the named one's", () => {
+      extraPlaced = [{ platform: "onlyfans", account_id: "30", cell: "s01" }];
+      const qc = seeded();
+      qc.setQueryData(["chat-messages", "30", "5"], 1);
+      qc.setQueryData(["notif-list", "30", "tip"], 1);
+      const { spy, keys } = mount(qc);
+      emit("resync", { accounts: ["10"], cell: "s01" });
+      expect(money(keys)).toEqual([["notif-list", "10"], ["notif-list", "30"]]);
+      expect(hit(qc, spy)).toEqual([["chat-messages", "10", "5"], ["scheduled-sends", "10"]]);
+    });
+
+    it("with the Cell map not loaded, a Cell's resync refreshes only the Creators it names, never the bare money prefix", () => {
+      mapLoaded = false;
+      refresh.mockResolvedValue(undefined);
+      const qc = seeded();
+      const { keys } = mount(qc);
+      emit("resync", { accounts: ["20"], cell: "s02" });
+      emit("resync", { accounts: ["10"], cell: "s01", data_gen: 2 });
+      act(() => { vi.advanceTimersByTime(RESYNC_MIN_MS); });
+      expect(money(keys)).toEqual([["notif-list", "20"], ["notif-list", "10"]]);
+    });
+
     it("control's resync refetches agency reads only", () => {
       const qc = seeded();
       const { spy } = mount(qc);
@@ -627,7 +667,7 @@ describe("chat_bumped: the tab's +1 the moment a fan writes", () => {
     expect([pendingCount(bumps, "10"), pendingCount(bumps, "20")]).toEqual(expected);
   });
 
-  it("a badges stream's resync resets that Cell's +1s and refetches only roster-counts", () => {
+  it("a badges stream's resync resets that Cell's +1s and refetches roster-counts and the money list, once each", () => {
     cells = true;
     badgesCells.add("s03");
     refresh.mockClear();
@@ -639,8 +679,23 @@ describe("chat_bumped: the tab's +1 the moment a fan writes", () => {
     act(() => { vi.advanceTimersByTime(2 * RESYNC_MIN_MS); });
     const bumps = qc.getQueryData<RosterBumps>(ROSTER_BUMPS_KEY);
     expect([pendingCount(bumps, "10"), pendingCount(bumps, "20")]).toEqual([1, 0]);
-    expect(keys()).toEqual([["roster-counts"]]);
+    expect(keys()).toEqual([["roster-counts"], ["notif-list", "20"]]);
     expect(refresh).not.toHaveBeenCalled();
+    badgesCells.clear();
+  });
+
+  it("a burst of badges resyncs refetches the money list once now and once at the throttle's end", () => {
+    cells = true;
+    badgesCells.add("s03").add("s04");
+    const qc = makeTestQueryClient();
+    const { keys } = mount(qc);
+    const money = () => keys().filter((k) => JSON.stringify(k) === '["notif-list","20"]').length;
+    for (const cell of ["s03", "s04", "s03"]) emit("resync", { accounts: ["20"], cell, data_gen: 2 });
+    expect(money()).toBe(1);
+    act(() => { vi.advanceTimersByTime(RESYNC_MIN_MS); });
+    expect(money()).toBe(2);
+    act(() => { vi.advanceTimersByTime(3 * RESYNC_MIN_MS); });
+    expect(money()).toBe(2);
     badgesCells.clear();
   });
 });

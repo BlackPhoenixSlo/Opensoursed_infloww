@@ -22,7 +22,7 @@ import { useAccounts, useActiveAccounts } from "@/hooks/useAccounts";
 import { type AccountMeta } from "@/lib/relay";
 import { accountPresentation } from "@/lib/capabilityPresentation";
 import { cn } from "@/lib/utils";
-import { onPopoutClick } from "@/lib/navData";
+import { onPopoutClick } from "@/lib/popoutRoute";
 import { fmtAgo, fmtCents } from "@/lib/format";
 import { SkeletonRows } from "@/components/ui/Skeleton";
 import { usePagedFilters } from "@/hooks/pagedFilters";

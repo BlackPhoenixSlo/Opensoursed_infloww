@@ -96,10 +96,8 @@ export function BubbleStatusRow({ msg, side, scheduled, pending, failed, onRetry
       {scheduled && (
         <ScheduledStatus fireAt={msg._fireAt ?? msg.createdAt} mediaCount={msg.mediaCount ?? 0} />
       )}
-      {pending && !scheduled && (msg._queued
-        ? <span className="text-fg-dim">Waiting to send</span>
-        : <span className="text-warn">{msg._uploading ? "uploading…" : "sending…"}</span>)}
-      {pending && !scheduled && (msg._uploading || msg._queued) && onDiscard && <DiscardButton msg={msg} onDiscard={onDiscard} />}
+      {pending && !scheduled && <span className="text-warn">{msg._uploading ? "uploading…" : "sending…"}</span>}
+      {pending && !scheduled && msg._uploading && onDiscard && <DiscardButton msg={msg} onDiscard={onDiscard} />}
       {scheduled && onCancelScheduled && msg._scheduleJobId != null && (
         <button
           type="button"

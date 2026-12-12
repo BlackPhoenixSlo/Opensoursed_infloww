@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { Bot } from "lucide-react";
 
 import type { FanId } from "@/lib/fanId";
+import { onIdle } from "@/lib/idle";
 import { lazyModule, preloadQuietly, useLazyModule } from "@/lib/lazyModule";
 import { MP } from "@/lib/messagesPro";
 import { cn } from "@/lib/utils";
@@ -26,6 +27,7 @@ export function CopilotPicker({ accountId, fanId, onPick, control }: CopilotPick
   const rootRef = useRef<HTMLDivElement | null>(null);
   const panelMod = useLazyModule(copilotPanelMod, open);
   const preload = () => preloadQuietly(copilotPanelMod);
+  useEffect(() => onIdle(() => preloadQuietly(copilotPanelMod), 3000), []);
 
   useEffect(() => {
     if (!open) return;

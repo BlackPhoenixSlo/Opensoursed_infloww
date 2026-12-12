@@ -137,15 +137,15 @@ function AssistantPanelContent({
     );
   }
 
-  const send = () => {
+  const send = async () => {
     if (!canSend) return;
     const q = draft.trim().slice(0, MAX_QUESTION_CHARS);
-    const hit = command(q);
+    setDraft("");
+    const hit = await command(q);
     if (hit) {
       if (hit.kind !== "theme") leave?.();
     } else if (doOn) sendDo(q);
     else ask(q);
-    setDraft("");
   };
   const offersDo = (body: string) => !!answer && answer.findPaths(body, openPages).some((h) => flowForHref(h.href) !== null);
 
@@ -328,7 +328,7 @@ function AssistantPanelContent({
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !e.shiftKey) {
                   e.preventDefault();
-                  send();
+                  void send();
                 }
               }}
               placeholder={doOn ? "What should I set up?" : "Ask a question…"}
@@ -343,7 +343,7 @@ function AssistantPanelContent({
             />
             <button
               type="button"
-              onClick={send}
+              onClick={() => void send()}
               disabled={!canSend}
               className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-fg text-panel transition-opacity disabled:opacity-25"
               aria-label="Ask"

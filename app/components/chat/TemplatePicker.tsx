@@ -28,7 +28,7 @@ import { PILL, PILL_ICON, PILL_LABEL } from "./ComposerToolbar";
 import { fmtPrice } from "@/lib/format";
 import { ofPlainText } from "@/lib/ofRichText";
 import { OfRichText } from "./OfRichText";
-import { fromLocal, templateMediaToVault, type PickedTemplate } from "./pickedTemplate";
+import { fromLocal, type PickedTemplate } from "./pickedTemplate";
 import { scriptsPopoverMod } from "./scriptsPopoverChunk";
 import { entriesWithStats } from "@/components/growth/scriptStats";
 import {
@@ -36,7 +36,7 @@ import {
   sourceVisible, type PopoverItem,
 } from "./scriptsPopoverState";
 
-export { fromLocal, templateMediaToVault, type PickedTemplate };
+export type { PickedTemplate };
 
 function fromOF(t: OFMessageTemplate): PickedTemplate {
   return {

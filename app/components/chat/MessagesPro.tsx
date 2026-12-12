@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "r
 import { useIsRestoring, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import type { FanListSelection } from "@/components/chat/FanList";
-import { LazyFanList } from "@/components/chat/LazyFanList";
+import { LazyFanList, warmFanList } from "@/components/chat/LazyFanList";
 import { LazyChatSurface, preloadChatSurface } from "@/components/chat/LazyChatSurface";
 import { FanTabsRow } from "@/components/chat/FanTabsRow";
 import { InflowwPalette } from "@/components/chat/InflowwPalette";
@@ -59,6 +59,7 @@ export interface MessagesProDeepLink {
 
 export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {}) {
   useEffect(preloadChatSurface, []);
+  useEffect(warmFanList, []);
   const [selState, dispatchSelection] = useReducer(
     messagesProSelectionReducer,
     deepLink,

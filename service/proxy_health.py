@@ -614,6 +614,7 @@ def _failover(label: str, sent: dict[str, Any] | None = None) -> list[str]:
     held = held_ids(dead=reasons.get(label) == "down", refusing=_refusing(label))
     deactivated = account_health.write_gate_snapshot()
     stay = [aid for aid in (proxies.ids_on(p) if p else []) if aid in held and aid not in deactivated]
+    braked = held if p is None or proxies.is_pool(p) else frozenset(held) | deactivated
     with _tele_lock:
         if e := _tele.get(label):
             e["bursts"].clear()
@@ -636,7 +637,7 @@ def _failover(label: str, sent: dict[str, Any] | None = None) -> list[str]:
 
     def attempt(bad: set[str], avoid: frozenset[str]) -> dict[str, str] | None:
         return proxy_failover.failover_pool(label, bad=bad, geo=last_geo, verify=verify, deactivated=deactivated,
-                                            braked=held, avoid=avoid, hold=hold, speed=fresh_ttfb, sent=sent)
+                                            braked=braked, avoid=avoid, hold=hold, speed=fresh_ttfb, sent=sent)
     moved = attempt(unusable | excluded, avoid_labels())
     never = policy.never()
     own = {q.get("label") for q in proxy_group.failover_group(proxies.load(), p)} if p else set()

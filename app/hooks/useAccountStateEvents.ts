@@ -317,17 +317,29 @@ export function useAccountStateEvents(): void {
       cellResynced = new Set();
       controlResynced = false;
       const hit = (q: Query) => (control && resyncAction(q.queryKey, new Set(), placed) === "invalidate")
-        || (accounts.size > 0 && !(q.queryKey[0] === "chats" && q.queryKey[1] === "all")
+        || (accounts.size > 0 && !(q.queryKey[0] === "chats" && q.queryKey[1] === "all") && q.queryKey[0] !== "notif-list"
           && resyncAction(q.queryKey, accounts, placed) === "invalidate");
       void invalidateVaultQueries(qc, { predicate: hit });
       if (accounts.size) void import("@/hooks/useChatList").then((m) => m.spliceCellHeads(qc, roster, accounts, placed)).catch(() => {});
     }, RESYNC_MIN_MS);
+    let moneyResynced = new Set<string>();
+    const moneyResync = throttle(() => {
+      const accounts = moneyResynced;
+      moneyResynced = new Set();
+      for (const id of accounts) void qc.invalidateQueries({ queryKey: ["notif-list", id] });
+    }, RESYNC_MIN_MS);
+    const resyncMoney = (cell: unknown, named: string[]) => {
+      const placed = (cellMode() && currentCellMap()?.accounts.filter((a) => a.cell === cell)) || [];
+      for (const id of [...named, ...placed.map((a) => a.account_id)]) moneyResynced.add(String(id));
+      moneyResync.call();
+    };
     offs.push(eventBus.on("resync", (e: EventEnvelope) => {
       const named = Array.isArray(e.accounts) ? e.accounts.map(String) : null;
       dispatchRosterBumps(qc, { type: "reset", accountIds: named?.length ? named : null });
-      // A badges stream carries no chat frames: its gap can only have missed badge moves, never a chat's rows.
+      // A badges stream carries no chat frames: its gap can only have missed badge moves and money frames.
       if (typeof e.cell === "string" && eventBus.badgesOnly(e.cell)) {
         void qc.invalidateQueries({ queryKey: ["roster-counts"] });
+        resyncMoney(e.cell, named ?? []);
         return;
       }
       if (!Array.isArray(e.accounts)) return resync.call();
@@ -337,7 +349,8 @@ export function useAccountStateEvents(): void {
       if (!e.accounts.length || e.cell === currentCellMap()?.control) controlResynced = true;
       for (const id of e.accounts) cellResynced.add(String(id));
       cellResync.call();
-    }), resync.cancel, cellResync.cancel);
+      resyncMoney(e.cell, named ?? []);
+    }), resync.cancel, cellResync.cancel, moneyResync.cancel);
 
     const sale = throttle(
       () => void qc.invalidateQueries({ predicate: (q) => refetchedOnSale(q.queryKey) }), SALES_MIN_MS);

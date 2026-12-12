@@ -82,10 +82,19 @@ def running() -> bool:
 
 
 async def write(run: Run, item: Any, *, key: Hashable | None = None) -> Any:
+    return await submit(run, item, key=key)
+
+
+async def _direct(run: Run, item: Any) -> Any:
+    async with immediate() as conn:
+        return (await run(conn, [item]))[0]
+
+
+# Enqueues before returning, so per-key order matches call order even when the caller never awaits.
+def submit(run: Run, item: Any, *, key: Hashable | None = None) -> asyncio.Future:
     global _queued
     if not running():
-        async with immediate() as conn:
-            return (await run(conn, [item]))[0]
+        return asyncio.ensure_future(_direct(run, item))
     fut = asyncio.get_running_loop().create_future()
     e = _last.get(key) if key is not None else None
     if e is not None and e.run is run:
@@ -99,7 +108,7 @@ async def write(run: Run, item: Any, *, key: Hashable | None = None) -> Any:
     _queued += 1
     write_telemetry.writer_queued(_queued)
     _wake.set()
-    return await fut
+    return fut
 
 
 def _take() -> list[_Entry]:

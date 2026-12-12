@@ -11,7 +11,7 @@ import { ofPreviewText } from "@/lib/ofRichText";
 import { fmtRelTime } from "@/lib/utils";
 
 import type { PaidMessageRow } from "@/hooks/usePaidMessages";
-import { onPopoutClick } from "@/lib/navData";
+import { onPopoutClick } from "@/lib/popoutRoute";
 
 interface Props {
   row: PaidMessageRow;

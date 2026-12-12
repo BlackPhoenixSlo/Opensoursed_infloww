@@ -1,4 +1,5 @@
 import { keptPrincipalKey } from "./principalKey";
+import { readStored } from "./storageSync";
 
 export type InboxGroupPicks = Readonly<Record<string, number>>;
 
@@ -31,6 +32,10 @@ export function withInboxGroup(picks: InboxGroupPicks, scopeKey: string, group: 
 
 export function withInboxGroups(picks: InboxGroupPicks, updates: Readonly<Record<string, number | null>>): InboxGroupPicks {
   return Object.entries(updates).reduce((cur, [key, group]) => withInboxGroup(cur, key, group), picks);
+}
+
+export function readInboxPicks(storageKey: string | null, raw = readStored(storageKey)): InboxGroupPicks {
+  return migrateLegacyPicks(parseInboxGroupPicks(raw));
 }
 
 export function migrateLegacyPicks(picks: InboxGroupPicks): InboxGroupPicks {

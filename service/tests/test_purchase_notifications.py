@@ -476,6 +476,21 @@ async def case_pop_up_window_is_ten_minutes() -> None:
         assert await _is_paid(msg, fan), f"{age_min} min: still flips is_paid"
 
 
+async def case_late_flip_pokes_followup_without_pop_up() -> None:
+    import automation_executor
+    fan, msg = 5609, 991109
+    await _seed(msg_id=msg, fan_id=fan)
+    poked: list = []
+    real = automation_executor.poke_rule
+    automation_executor.poke_rule = lambda acc, kind: poked.append((acc, kind))
+    try:
+        got = await _poll_watched(_fresh_notif(900109, fan_id=fan, msg_id=msg, age_s=30 * 60))
+    finally:
+        automation_executor.poke_rule = real
+    assert got == [], f"a 30 min old sale must not pop up, got {got}"
+    assert poked == [(_ACC, "purchase_followup")], f"a 30 min old flip must poke the follow-up, got {poked}"
+
+
 def _ringed(notif_id: str) -> int:
     return sum(1 for ring in events._ring.rings.values() for _seq, f in ring
                if (f.get("purchase_notified") or {}).get("notif_id") == notif_id)
@@ -910,6 +925,7 @@ _harness.run(
     case_a_buy_with_nobody_watching_pings_when_a_tab_arrives,
     case_an_all_scope_tab_counts_as_somebody_watching,
     case_pop_up_window_is_ten_minutes,
+    case_late_flip_pokes_followup_without_pop_up,
     case_unheard_polls_ring_the_sale_once,
     case_a_reconnect_replays_an_unheard_sale_once,
     case_live_frame_announces_then_poll_stays_silent,

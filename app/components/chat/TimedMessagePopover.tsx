@@ -4,6 +4,7 @@ import { useEffect, useId, useState } from "react";
 import { AlarmClock } from "lucide-react";
 
 import type { FanId } from "@/lib/fanId";
+import { onIdle } from "@/lib/idle";
 import { lazyModule, preloadQuietly, useLazyModule } from "@/lib/lazyModule";
 import { MP } from "@/lib/messagesPro";
 import { cn } from "@/lib/utils";
@@ -85,6 +86,7 @@ export function TimedMessagePopover(props: TimedMessagePopoverProps) {
   const id = useId();
   const mod = useLazyModule(panelMod, open);
   const preload = () => preloadQuietly(panelMod);
+  useEffect(() => onIdle(() => preloadQuietly(panelMod), 3000), []);
 
   return (
     <div ref={rootRef} className="relative">

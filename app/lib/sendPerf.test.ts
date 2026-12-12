@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { act, cleanup, fireEvent, renderHook, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, createEvent, fireEvent, renderHook, screen, waitFor } from "@testing-library/react";
 import { createElement, type ReactNode } from "react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -33,8 +33,8 @@ import { nowMs, perfLogSubscribe, type PerfEvent } from "@/lib/perfLog";
 import { RelayError, request, type OFMessage, type RelayContext } from "@/lib/relay";
 import { renderWithProviders } from "@/test-utils";
 import {
-  classifySendError, markSendPosting, readRid, readWithRid, sendPerfDone, sendPerfFailed,
-  sendPerfPainted, startSendPerf, worstRead,
+  classifySendError, eventMs, markSendAnswered, markSendPosting, markSendQueued, noteSendInput, readRid, readWithRid, sendPerfDone,
+  sendPerfFailed, sendPerfPainted, startSendPerf, worstRead,
 } from "./sendPerf";
 
 const RID = "a1b2c3d4e5";
@@ -122,6 +122,125 @@ describe("chat.send", () => {
     expect(of("chat.send")[1].ts).toBe(nowMs());
     startSendPerf("acct-1", false, false, undefined, nowMs() + 50);
     expect(of("chat.send")[2].ts).toBe(nowMs());
+  });
+
+  it("inputDelayMs is handler start minus the event timeStamp on one clock", () => {
+    vi.spyOn(performance, "timeOrigin", "get").mockReturnValue(1_000_000);
+    expect(eventMs(250)).toBe(1_000_250);
+    noteSendInput(1_000_268, 250);
+    noteSendInput(1_000_100, 250);
+    const p = startSendPerf("acct-1", false, false, undefined, 1_000_268);
+    markSendPosting(p);
+    sendPerfDone(p);
+    expect(of("chat.send").at(-1)!.meta).toMatchObject({ inputDelayMs: 18 });
+    sendPerfDone(startSendPerf("acct-1", false, false, undefined, 1_000_268));
+    sendPerfDone(startSendPerf("acct-1", false, false, undefined, 1_000_100));
+    sendPerfDone(startSendPerf("acct-1", false));
+    for (const e of of("chat.send").filter((x) => x.phase === "done").slice(1)) expect(e.meta).not.toHaveProperty("inputDelayMs");
+  });
+
+  it.each([
+    ["0", 0], ["negative", -5], ["NaN", NaN], ["-Infinity", -Infinity], ["in the future", 300], ["over 60 s old", 1],
+  ])("a %s event timeStamp leaves inputDelayMs out", (_l, ts) => {
+    vi.spyOn(performance, "timeOrigin", "get").mockReturnValue(1_000_000);
+    const clickedAt = ts === 1 ? 1_070_000 : 1_000_268;
+    noteSendInput(clickedAt, ts);
+    sendPerfDone(startSendPerf("acct-1", false, false, undefined, clickedAt));
+    expect(of("chat.send").at(-1)!.meta).not.toHaveProperty("inputDelayMs");
+  });
+
+  it.each([
+    ["negative queue", { queueAt: 1_500, postAt: 1_200 }, ["queueMs"]],
+    ["queue over total", { queueAt: -10_000, postAt: 1_200 }, ["queueMs"]],
+    ["negative net", { postAt: 1_200, answerAt: 1_100 }, ["netMs"]],
+    ["reconcile over total", { postAt: 1_200, answerAt: 1_300, startedAt: 1_800 }, ["reconcileMs"]],
+  ] as const)("a %s split is left out", (_l, marks, gone) => {
+    vi.spyOn(Date, "now").mockReturnValue(2_000);
+    const p = { ...startSendPerf("acct-1", false), startedAt: 1_000, ...marks };
+    sendPerfDone(p);
+    const meta = of("chat.send").at(-1)!.meta;
+    for (const f of gone) expect(meta).not.toHaveProperty(f);
+  });
+
+  it("a send cancelled while queued keeps its queueMs up to the end", () => {
+    const now = 2_000_000;
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+    const p = startSendPerf("acct-1", false);
+    markSendQueued(p);
+    clock.mockReturnValue(now + 800);
+    sendPerfFailed(p, "cancelled");
+    const meta = of("chat.send").at(-1)!.meta;
+    expect(meta).toMatchObject({ queueMs: 800, totalMs: 800 });
+    for (const f of ["netMs", "path"]) expect(meta).not.toHaveProperty(f);
+  });
+
+  it("a throwing performance.memory getter keeps the slow row", () => {
+    Object.defineProperty(performance, "memory", { get: () => { throw new Error("shim"); }, configurable: true });
+    onTestFinished(() => { delete (performance as { memory?: unknown }).memory; });
+    const now = 5_000_000;
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+    const p = startSendPerf("acct-1", false);
+    markSendPosting(p);
+    clock.mockReturnValue(now + 3_000);
+    sendPerfDone(p);
+    const done = of("chat.send").at(-1)!;
+    expect(done).toMatchObject({ phase: "done", meta: { totalMs: 3_000 } });
+    expect(done.meta).not.toHaveProperty("heapUsedMb");
+  });
+
+  it("queue, net and reconcile split the send between its marks", () => {
+    const now = 2_000_000;
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+    const p = startSendPerf("acct-1", false);
+    markSendQueued(p);
+    clock.mockReturnValue(now + 1_200);
+    markSendPosting(p);
+    clock.mockReturnValue(now + 1_500);
+    markSendAnswered(p);
+    clock.mockReturnValue(now + 1_900);
+    sendPerfDone(p);
+    expect(of("chat.send").at(-1)!.meta).toMatchObject({
+      queueMs: 1_200, netMs: 300, reconcileMs: 400, path: "direct", uploadWaitMs: 1_200, postMs: 700, totalMs: 1_900,
+    });
+  });
+
+  it("a send cancelled before its POST has no split fields", () => {
+    const p = startSendPerf("acct-1", false);
+    sendPerfFailed(p, "cancelled");
+    const meta = of("chat.send").at(-1)!.meta;
+    for (const f of ["queueMs", "netMs", "reconcileMs", "path"]) expect(meta).not.toHaveProperty(f);
+  });
+
+  it.each([
+    ["slow, heap readable", 5_000, true, { heapUsedMb: 48.5, heapLimitMb: 4096 }],
+    ["fast, heap readable", 10, true, null],
+    ["slow, no performance.memory", 5_000, false, null],
+  ] as const)("heap fields: %s", (_l, ms, readable, want) => {
+    const now = 3_000_000;
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+    const mem = { usedJSHeapSize: 48.5 * 1024 * 1024, jsHeapSizeLimit: 4096 * 1024 * 1024, totalJSHeapSize: 0 };
+    if (readable) Object.defineProperty(performance, "memory", { value: mem, configurable: true });
+    onTestFinished(() => { delete (performance as { memory?: unknown }).memory; });
+    const p = startSendPerf("acct-1", false);
+    markSendPosting(p);
+    clock.mockReturnValue(now + ms);
+    sendPerfDone(p);
+    const meta = of("chat.send").at(-1)!.meta;
+    if (want) expect(meta).toMatchObject(want);
+    else for (const f of ["heapUsedMb", "heapLimitMb"]) expect(meta).not.toHaveProperty(f);
+  });
+
+  it("a slow failed send carries heap too", () => {
+    Object.defineProperty(performance, "memory", {
+      value: { usedJSHeapSize: 10 * 1024 * 1024, jsHeapSizeLimit: 2048 * 1024 * 1024 }, configurable: true,
+    });
+    onTestFinished(() => { delete (performance as { memory?: unknown }).memory; });
+    const now = 4_000_000;
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+    const p = startSendPerf("acct-1", false);
+    clock.mockReturnValue(now + 2_000);
+    sendPerfFailed(p, "transport", undefined, { uncertain: true });
+    expect(of("chat.send").at(-1)!.meta).toMatchObject({ heapUsedMb: 10, heapLimitMb: 2048 });
   });
 
   it("a 200 under budget stores no rid, over budget stores it", () => {
@@ -232,6 +351,24 @@ describe("chat.send wiring", () => {
     await act(async () => { fireEvent.keyDown(box, { key: "Enter" }); });
     await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
     expect(of("chat.send")[0].ts).toBe(clickedAt);
+  });
+
+  it.each(["Enter", "Send click"] as const)("the Composer notes the %s input delay from the event timeStamp", async (how) => {
+    const t0 = performance.now();
+    vi.spyOn(performance, "now").mockReturnValue(t0);
+    const { onSend } = await renderComposer();
+    onSend.mockImplementation(async (args) => {
+      const p = startSendPerf("acct-1", false, false, undefined, args.clickedAt);
+      sendPerfDone(p);
+    });
+    const box = screen.getByPlaceholderText('Press "/" + keyword to quickly search scripts');
+    fireEvent.change(box, { target: { value: "Synthetic hi" } });
+    const el = how === "Enter" ? box : screen.getByRole("button", { name: /^Send$/ });
+    const ev = how === "Enter" ? createEvent.keyDown(el, { key: "Enter" }) : createEvent.click(el);
+    Object.defineProperty(ev, "timeStamp", { value: t0 - 30 });
+    await act(async () => { fireEvent(el, ev); });
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+    expect(of("chat.send").at(-1)!.meta).toMatchObject({ inputDelayMs: 30 });
   });
 
   it("the Composer hands the Vault click time to the picker", async () => {

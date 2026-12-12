@@ -8,16 +8,17 @@ import { isGatewayDown, relay, RelayError, sendTransportOutcome, type OFMedia, t
 import { type FanId } from "@/lib/fanId";
 import { relayNow } from "@/lib/ageClock";
 import { bumpAfterSend, patchChatCaches, settleSentRow, type SentMessage } from "@/lib/chatsCache";
-import { ATTACH_AGAIN_REASON, parseSendFailure, plainReason, UNCERTAIN, type SendFailure } from "@/lib/sendFailure";
+import { parseSendFailure, plainReason, UNCERTAIN, type SendFailure } from "@/lib/sendFailure";
 import { detailText, isPlatformLacks, namesLack, namesPlatform } from "@/lib/refusalDetail";
 import { accountPlatform } from "@/lib/platformTable";
 import { cachedAccountRow, useRosterRef } from "@/hooks/useAccountRow";
 import { useEmployee } from "@/contexts/EmployeeContext";
 import { uploadErrorText, uploadToVault, type PendingUpload } from "@/hooks/useComposerUploads";
+import { echoSettled } from "@/lib/threadCache";
 import { sendStash, type RetryOpts, type ScriptSendStep, type SendInput, type StashEntry } from "@/lib/sendStash";
 import { newOpId, sendKey, withRetainedOp, type RetainedOps } from "@/lib/opId";
 import {
-  classifySendError, markSendPosting, sendPerfDone, sendPerfFailed, startSendPerf, type SendPerf,
+  classifySendError, markSendAnswered, markSendPosting, markSendQueued, sendPerfDone, sendPerfFailed, startSendPerf, type SendPerf,
 } from "@/lib/sendPerf";
 
 import { markScriptSent, refreshFanSent } from "@/lib/savedRepliesKeys";
@@ -25,6 +26,7 @@ import { episodeSendAccepted, episodeSendRefused } from "./useUpdateEpisode";
 import { EXECUTOR_MAX_MINUTES } from "@/lib/sendLimits";
 import { useChatMessages } from "./useChatMessages";
 import { scheduledSendsKey } from "./useServerScheduledSends";
+import { afterPaint } from "./useVisibleWait";
 
 export { EXECUTOR_MAX_MINUTES };
 
@@ -191,6 +193,7 @@ export function useSendMessage(opts: UseSendMessageOpts) {
       let queueTimer: ReturnType<typeof setTimeout> | undefined;
       const ctx: RelayContext = { accountId: capturedAccountId, employeeId, opId: entry.opId, rid: undefined };
       try {
+        markSendQueued(perf);
         await previous;
         if (sendStash.get(tempId) !== entry) {
           sendPerfFailed(perf, "cancelled");
@@ -203,6 +206,7 @@ export function useSendMessage(opts: UseSendMessageOpts) {
           body,
           ctx,
         );
+        markSendAnswered(perf);
         release();
         if (!server) throw new Error("Message send returned no receipt");
         if (!("id" in server)) {
@@ -226,6 +230,7 @@ export function useSendMessage(opts: UseSendMessageOpts) {
         episodeSendAccepted(entry.input, entry.files.length, capturedAccountId, capturedFanId);
         return null;
       } catch (err) {
+        markSendAnswered(perf);
         const transport = sendTransportOutcome(err);
         const { outcome, status } = classifySendError(err, isGatewayDown(err, { includeBare500: true }));
         let failure: SendFailure;
@@ -252,8 +257,10 @@ export function useSendMessage(opts: UseSendMessageOpts) {
           failure.updating = true;
           episodeSendRefused(entry.input, entry.files.length, capturedAccountId, capturedFanId);
         }
+        const echoed = failure.uncertain
+          && echoSettled(qc.getQueryData<OFMessage[]>(["messages", capturedAccountId, capturedFanId]), tempId);
         failLocal(tempId, failure);
-        settleChatList(qc, capturedAccountId, capturedFanId, tempId, failure.uncertain ? "uncertain" : "failed");
+        if (!echoed) settleChatList(qc, capturedAccountId, capturedFanId, tempId, failure.uncertain ? "uncertain" : "failed");
         return failure;
       } finally {
         clearTimeout(queueTimer);
@@ -341,7 +348,7 @@ export function useSendMessage(opts: UseSendMessageOpts) {
         ...uploads.map((u) => placeholderMedia(u.file, u.previewUrl)),
       ].map(vaultToOFMedia);
       appendLocal(optimisticMessage(tempId, rest, optimisticMedia, uploads.length > 0));
-      patchChatListAfterSend(qc, capturedAccountId, capturedFanId, {
+      patchChatListAfterPaint(qc, capturedAccountId, capturedFanId, {
         // Raw account id, not Number(): a Fansly snowflake is past 2^53 and the yellow unanswered dot would return.
         fromUserId: fromUserId ?? capturedAccountId,
         fromUserName: fromUserName ?? "you",
@@ -443,12 +450,6 @@ export function useSendMessage(opts: UseSendMessageOpts) {
         onSettled?.("failed");
         return { sent: false, failure: UNCERTAIN };
       }
-      if (entry.attachAgain) {
-        const failure: SendFailure = { reason: ATTACH_AGAIN_REASON };
-        failLocal(tempId, failure);
-        onSettled?.("failed");
-        return { sent: false, failure };
-      }
       const { input } = entry;
       const failure = scriptSendBlock(accountId, fanId, input.script);
       if (failure) {
@@ -525,6 +526,19 @@ export function patchChatListAfterSend(
   patchChatCaches(qc, accountId, (data, { key }) => bumpAfterSend(key, data, accountId, fanId, msg, nowIso));
 }
 
+const pendingListPatch = new Map<number, () => void>();
+
+// The chat list's raw QueryCache listeners re-render FanList, FanTabs, FanDrawer and the money rail synchronously
+// inside the Enter keydown; run them after the bubble paints. settleChatList flushes first so the order holds.
+function patchChatListAfterPaint(qc: ReturnType<typeof useQueryClient>, accountId: string, fanId: FanId, msg: SentMessage & { tempId: number }): void {
+  const run = () => {
+    pendingListPatch.delete(msg.tempId);
+    patchChatListAfterSend(qc, accountId, fanId, msg);
+  };
+  const cancel = afterPaint(run);
+  pendingListPatch.set(msg.tempId, () => { cancel(); run(); });
+}
+
 function shownPreviews(qc: ReturnType<typeof useQueryClient>, tempId: number): Set<string> {
   const shown = new Set<string>();
   for (const [, thread] of qc.getQueriesData<OFMessage[]>({ queryKey: ["messages"] })) {
@@ -543,5 +557,6 @@ function settleChatList(
   qc: ReturnType<typeof useQueryClient>, accountId: string, fanId: FanId, tempId: number,
   outcome: Parameters<typeof settleSentRow>[4],
 ): void {
+  pendingListPatch.get(tempId)?.();
   patchChatCaches(qc, accountId, (data) => settleSentRow(data, accountId, fanId, tempId, outcome));
 }

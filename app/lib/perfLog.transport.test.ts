@@ -93,9 +93,9 @@ it("seq strictly increasing per document across flushes and the unload beacon", 
   const p = await boot();
   for (let i = 0; i < 50; i++) p.perfLog(p.op(), "chat.list", "requested");
   await tick();
-  p.perfLog(p.perfOpId("chat.messages"), "chat.messages", "delivered", { seq: 999, docId: "0f8e2a4c-1b3d-4e5f-8a9b-0c1d2e3f4a5b" });
+  p.perfLog(p.perfOpId("chat.messages"), "chat.messages", "requested", { seq: 999, docId: "0f8e2a4c-1b3d-4e5f-8a9b-0c1d2e3f4a5b" });
   p.perfLog(p.perfOpId("unregistered.kind"), "unregistered.kind", "requested", { seq: 5 });
-  p.perfLog(p.perfOpId("chat.list"), "chat.list", "delivered");
+  p.perfLog(p.perfOpId("chat.list"), "chat.list", "painted");
   window.dispatchEvent(new Event("pagehide"));
   const sent = p.sent();
   expect(sent).toHaveLength(2);
@@ -288,7 +288,7 @@ it("no answer (offline, rejected fetch): chunk re-queued, sent once on recovery"
   many(p, 50);
   await tick();
   expect(p.sent().map((s) => s.ok)).toEqual([false]);
-  p.perfLog(p.op(), "chat.list", "delivered");
+  p.perfLog(p.op(), "chat.list", "painted");
   window.dispatchEvent(new Event("pagehide"));
   await tick();
   window.dispatchEvent(new Event("pagehide"));

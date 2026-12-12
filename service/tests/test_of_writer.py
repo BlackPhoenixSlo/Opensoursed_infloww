@@ -74,9 +74,39 @@ async def case_per_chat_order_dm_read_dm():
         return await messages.mark_chat_read(A, fan)
 
     _, r, _ = await asyncio.gather(et.transcode(_dm(fan, 20)), read(), et.transcode(_dm(fan, 21)))
-    assert r["cleared"] is True, r
-    assert await _unread(fan) == 1, "the DM after the read stays unread"
+    assert r["queued"] is True, r
     await of_writer.stop()
+    assert await _unread(fan) == 1, "the DM after the read stays unread"
+
+
+async def case_mark_read_answers_before_the_writer_commits():
+    import relay_cache
+    await _setup()
+    fan = 505
+    await et.transcode(_dm(fan, 50))
+    gate, busy = asyncio.Event(), asyncio.Event()
+
+    async def hold(conn, items):
+        busy.set()
+        await gate.wait()
+        return [None] * len(items)
+
+    held = asyncio.ensure_future(of_writer.write(hold, 1))
+    await busy.wait()
+    busted = []
+    orig = relay_cache.invalidate
+    relay_cache.invalidate = lambda name, aid, **kw: busted.append((name, aid))
+    try:
+        r = await asyncio.wait_for(messages.mark_chat_read(A, fan), 0.5)
+        assert r["queued"] is True, r
+        assert await _unread(fan) == 1, "not written yet: the writer is busy"
+        gate.set()
+        await held
+        await of_writer.stop()
+    finally:
+        relay_cache.invalidate = orig
+    assert await _unread(fan) == 0
+    assert ("roster_count", A) in busted, busted
 
 
 async def case_bad_op_fails_alone():
@@ -119,6 +149,7 @@ async def case_snapshot_allows_writer_and_keeps_original_view():
 _harness.run(
     case_one_transaction_and_coalesced_unread,
     case_per_chat_order_dm_read_dm,
+    case_mark_read_answers_before_the_writer_commits,
     case_bad_op_fails_alone,
     case_stop_flushes_queued,
     case_snapshot_allows_writer_and_keeps_original_view,

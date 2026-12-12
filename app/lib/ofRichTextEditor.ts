@@ -6,8 +6,6 @@ import {
   editorPlain, foldBlankParagraphs, hasHtml, hasOfFormatting, ofPlain, ofText, plainToOfHtml, sanitizeOfHtml,
 } from "@/lib/ofRichText";
 
-export { editorPlain };
-
 export const editorHtmlOf = (value: string): string => (hasHtml(value) ? ofText(value) : plainToOfHtml(value));
 
 const GAP = "\u200b";

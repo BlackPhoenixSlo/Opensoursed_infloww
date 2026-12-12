@@ -3,7 +3,6 @@
 import { useEffect } from "react";
 
 import LazyClockDialog from "@/components/shifts/LazyClockDialog";
-import { useAccessChangeNotices } from "@/hooks/useAccessChangeNotices";
 import { useClock, useMyShifts } from "@/lib/shiftsClock";
 import { TOAST_TTL_MS, pushToast } from "./toastStore";
 
@@ -26,7 +25,6 @@ function claimReminder(key: string): boolean {
 
 // Ignores the notification Settings toggles, the bell badge and history; the agency's clock_in_reminder is its only switch.
 export function ClockInReminder({ chatterId }: { chatterId: string | null }) {
-  useAccessChangeNotices();
   const me = useMyShifts(!!chatterId);
   const clock = useClock(!!chatterId);
   const act = clock.act;

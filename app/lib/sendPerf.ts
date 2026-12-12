@@ -17,6 +17,29 @@ export interface SendPerf {
   hasMedia: boolean;
   startedAt: number;
   postAt: number | null;
+  queueAt?: number;
+  answerAt?: number;
+  inputDelayMs?: number;
+}
+
+export function eventMs(timeStamp: number): number | undefined {
+  if (!Number.isFinite(timeStamp) || timeStamp <= 0) return undefined;
+  const origin = typeof performance === "undefined" ? undefined : performance.timeOrigin;
+  return typeof origin === "number" ? origin + timeStamp : undefined;
+}
+
+const INPUT_KEEP = 16;
+const INPUT_DELAY_MAX_MS = 60_000;
+const inputDelays = new Map<number, number>();
+
+export function noteSendInput(clickedAt: number, timeStamp: number | undefined): void {
+  bestEffort(() => {
+    const at = timeStamp == null ? undefined : eventMs(timeStamp);
+    const delay = at == null ? NaN : clickedAt - at;
+    if (!(delay >= 0 && delay <= INPUT_DELAY_MAX_MS)) return;
+    inputDelays.set(clickedAt, delay);
+    if (inputDelays.size > INPUT_KEEP) inputDelays.delete(inputDelays.keys().next().value!);
+  });
 }
 
 function bestEffort(emit: () => void): void {
@@ -63,6 +86,12 @@ export function startSendPerf(
   accountId: string, hasMedia: boolean, retry = false, tempId?: number, clickedAt?: number,
 ): SendPerf {
   const p: SendPerf = { opId: "", accountId, hasMedia, startedAt: Date.now(), postAt: null };
+  if (clickedAt != null) {
+    bestEffort(() => {
+      p.inputDelayMs = inputDelays.get(clickedAt);
+      inputDelays.delete(clickedAt);
+    });
+  }
   bestEffort(() => {
     const age = clickedAt == null ? -1 : nowMs() - clickedAt;
     p.opId = perfOpId(SEND_KIND);
@@ -78,24 +107,59 @@ export function sendPerfPainted(tempId: number): void {
   bestEffort(() => perfPaintOnce(sendPaintKey(tempId), SEND_KIND));
 }
 
+export function markSendQueued(p: SendPerf): void {
+  bestEffort(() => { p.queueAt = Date.now(); });
+}
+
 export function markSendPosting(p: SendPerf): void {
   p.postAt = Date.now();
 }
 
-function timings(p: SendPerf) {
-  const now = Date.now();
+export function markSendAnswered(p: SendPerf): void {
+  bestEffort(() => {
+    if (p.postAt != null && p.answerAt == null) p.answerAt = Date.now();
+  });
+}
+
+const MB = 1024 * 1024;
+const mb = (bytes: number) => Math.round((bytes / MB) * 10) / 10;
+
+function heap(totalMs: number): { heapUsedMb?: number; heapLimitMb?: number } {
+  const budget = BUDGET_MS[SEND_KIND];
+  if (budget == null || totalMs <= budget || typeof performance === "undefined") return {};
+  try {
+    const mem = (performance as Performance & { memory?: { usedJSHeapSize: number; jsHeapSizeLimit: number } }).memory;
+    return mem ? { heapUsedMb: mb(mem.usedJSHeapSize), heapLimitMb: mb(mem.jsHeapSizeLimit) } : {};
+  } catch {
+    return {};
+  }
+}
+
+function span(name: string, from: number | null | undefined, to: number, totalMs: number): Record<string, number> {
+  if (from == null) return {};
+  const ms = to - from;
+  return ms >= 0 && ms <= totalMs ? { [name]: ms } : {};
+}
+
+function timings(p: SendPerf, now = Date.now(), done = false) {
+  const totalMs = now - p.startedAt;
   return {
     accountId: p.accountId,
     hasMedia: p.hasMedia,
     uploadWaitMs: (p.postAt ?? now) - p.startedAt,
     postMs: p.postAt == null ? null : now - p.postAt,
-    totalMs: now - p.startedAt,
+    totalMs,
+    ...span("queueMs", p.queueAt, p.postAt ?? now, totalMs),
+    ...(p.postAt != null ? { ...span("netMs", p.postAt, p.answerAt ?? now, totalMs), path: "direct" as const } : {}),
+    ...(done ? span("reconcileMs", p.answerAt, now, totalMs) : {}),
+    ...(p.inputDelayMs != null ? { inputDelayMs: p.inputDelayMs } : {}),
+    ...heap(totalMs),
   };
 }
 
 export function sendPerfDone(p: SendPerf, rid?: string): void {
   bestEffort(() => {
-    const t = timings(p);
+    const t = timings(p, Date.now(), true);
     perfLog(p.opId, SEND_KIND, "done", { ...t, confirmed: true, ...spanRid(SEND_KIND, rid, false, t.postMs) });
   });
 }

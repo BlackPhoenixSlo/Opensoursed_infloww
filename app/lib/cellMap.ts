@@ -539,13 +539,13 @@ export async function eachCell<T>(read: CellRead<T>, { exclude = false }: { excl
 }
 
 export function cellBundle(m: CellMap, cell: string, accounts: readonly string[], cursor: number, signal: AbortSignal,
-  caller?: ListCaller): Promise<unknown> {
+  caller?: ListCaller, up?: readonly string[]): Promise<unknown> {
   const key = `${cellToken(m)}|${cell}|${cursor}|${accounts.join(",")}`;
   let f = bundleFlights.get(key);
   if (!f) {
     const qs = new URLSearchParams({ cursor: String(cursor), accounts: accounts.join(","), deadline_ms: String(CELL_DEADLINE_MS) });
     let page: FirstPage | undefined;
-    const flight = relay.get(`/admin/screens/inbox?${qs}`, { cellId: cell, ...(caller ? { caller } : {}) }, AbortSignal.timeout(CELL_PAINT_MS))
+    const flight = relay.get(`/admin/screens/inbox?${qs}`, { cellId: cell, ...(caller ? { caller } : {}), up }, AbortSignal.timeout(CELL_PAINT_MS))
       .finally(() => {
         bundleFlights.delete(key);
         if (page) for (const id of accounts) firstPages.get(id)?.delete(page);

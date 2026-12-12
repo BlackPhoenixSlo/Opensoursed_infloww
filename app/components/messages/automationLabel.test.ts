@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { automationLabel } from "./MessageRowGeneric";
+import { automationLabel } from "@/lib/automationLabel";
 
 describe("automationLabel", () => {
   it.each([

@@ -313,8 +313,7 @@ export function visibleEntries(
   return { rows: items.filter((i) => i.fixed || kept.has(i)), left: Math.max(0, named.length - upTo) };
 }
 
-import { NO_STEP, sequenceSteps } from "@/lib/sequenceSteps";
-export { NO_STEP, sequenceSteps };
+import { sequenceSteps } from "@/lib/sequenceSteps";
 
 export function firstGap(rows: readonly SavedReply[]): number | null {
   const steps = new Set(rows.map((r) => r.script_step ?? 0));

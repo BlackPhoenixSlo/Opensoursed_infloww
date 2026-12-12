@@ -5,15 +5,20 @@ import { useEffect, useMemo, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import type { QueryClient } from "@tanstack/react-query";
 
+import { useActiveModelGroupIds } from "@/contexts/ModelGroupContext";
 import { useScope } from "@/contexts/ScopeContext";
 import { useActiveAccounts } from "@/hooks/useAccounts";
-import { alertFresh, saleSoundFresh } from "@/lib/alertFresh";
+import { alertFresh, SALE_SOUND_FRESH_MS, saleSoundFresh } from "@/lib/alertFresh";
 import { useDeferredMount } from "@/hooks/useDeferredMount";
+import { useEmployeeKey } from "@/hooks/useEmployeeKey";
 import { allowsDisplayedInbox } from "@/hooks/useInboxPickGate";
 import { useNotificationSettings } from "@/hooks/useNotificationSettings";
 import { eventBus, type EventEnvelope } from "@/lib/events";
 import { resolveChatTarget } from "@/hooks/useInboxRealtime";
 import { isValidFanId, type FanId } from "@/lib/fanId";
+import { inboxGroupStorageKey, readInboxPicks } from "@/lib/inboxGroupPicks";
+import { groupIncludes } from "@/lib/modelGroups";
+import { fanInPickedSplit, whenAllowed, type Verdict } from "@/lib/moneyAlertGate";
 import { notificationHref } from "@/lib/notificationLink";
 import { listenPushNotices, primePush, pushSupported, syncPush } from "@/lib/webPush";
 import { playAlertOnce } from "@/lib/alertSounds";
@@ -45,7 +50,7 @@ import {
 function playSaleSound(s: NotifSettings, n: Arrival): void {
   if (!isMoney(n.typeKey) || !saleSoundFresh(n.createdMs)) return;
   if (s.enabled && s.sounds.sale.on && claimUnseen(`${n.accountId}#sound`, n.id)) {
-    playAlertOnce(`${n.accountId}:${n.id}`, s.sounds.sale.sound);
+    playAlertOnce(`${n.accountId}:${n.id}`, s.sounds.sale.sound, SALE_SOUND_FRESH_MS);
   }
 }
 
@@ -99,6 +104,16 @@ export function useNotificationDelta(): void {
     const off = { ...settings, enabled: false };
     return (aid: string) => (platformOn(settings, accountOf.get(aid)) ? settings : off);
   }, [active, settings]);
+  const groupIds = useActiveModelGroupIds();
+  const employeeKey = useEmployeeKey();
+  const moneyShows = useMemo(() => {
+    const inGroup = groupIncludes(groupIds, accountId);
+    const picksKey = employeeKey === null ? null : inboxGroupStorageKey(employeeKey);
+    return (aid: string, fanId: FanId | null | undefined, resolvedHere = false): Verdict =>
+      activeIds.has(aid) && inGroup(aid) && (fanId == null
+        ? currentTargets.current.includes(aid) && allowsDisplayedInbox(aid, null)
+        : fanInPickedSplit(qc, readInboxPicks(picksKey), aid, fanId, resolvedHere));
+  }, [qc, activeIds, groupIds, accountId, employeeKey]);
 
   useEffect(() => {
     if (!ready) return;
@@ -113,7 +128,8 @@ export function useNotificationDelta(): void {
       for (const raw of arr) {
         const frame = toastArrival(aid, raw);
         if (!frame) continue;
-        if (!inScope && !isMoney(frame.typeKey)) continue;
+        const money = isMoney(frame.typeKey);
+        if (money ? !activeIds.has(aid) : !inScope) continue;
         if (frame.user.id != null) seedName(qc, aid, frame.user.id, frame.user);
         const arrival = namedArrival(qc, frame);
         const { id, typeKey, user } = arrival;
@@ -123,26 +139,29 @@ export function useNotificationDelta(): void {
         seedMoneyList(qc, arrival);
 
         const ping = (resolvedId: FanId | null | undefined) => {
-          if (!currentTargets.current.includes(aid) || !allowsDisplayedInbox(aid, resolvedId)) return;
-          const resolved = resolvedId == null ? arrival : { ...arrival, user: { ...user, id: resolvedId },
-            href: notificationHref(aid, { ...user, id: resolvedId }, { refresh: isMoney(typeKey) }) };
-          if (claimUnseen(aid, id)) pingNotification(settingsFor(aid), resolved);
-          playSaleSound(settingsFor(aid), resolved);
+          const show = () => {
+            const resolved = resolvedId == null ? arrival : { ...arrival, user: { ...user, id: resolvedId },
+              href: notificationHref(aid, { ...user, id: resolvedId }, { refresh: money }) };
+            if (claimUnseen(aid, id)) pingNotification(settingsFor(aid), resolved);
+            playSaleSound(settingsFor(aid), resolved);
+          };
+          if (money) whenAllowed(moneyShows(aid, resolvedId, user.id == null), show);
+          else if (currentTargets.current.includes(aid) && allowsDisplayedInbox(aid, resolvedId)) show();
         };
-        if (inScope && user.id == null && user.username) {
+        if (user.id == null && user.username) {
           resolveUsernameId(aid, user.username, qc).then((resolvedId) => {
             ping(resolvedId);
             if (resolvedId == null) return;
             patchNotifHistoryUser(aid, id, { id: resolvedId });
             patchMoneyListUser(qc, aid, typeKey, id, { id: resolvedId });
           });
-        } else if (inScope) {
+        } else {
           ping(user.id);
         }
       }
     });
     return off;
-  }, [qc, settingsFor, ready, targetIds, activeIds]);
+  }, [qc, settingsFor, ready, targetIds, activeIds, moneyShows]);
 
   useEffect(() => {
     if (!ready) return;
@@ -182,8 +201,7 @@ export function useNotificationDelta(): void {
     // The only money event with no push path of its own; fed off OF's live new_message frame and the purchases feed, not the late transactions ledger.
     const off = eventBus.on("purchase_notified", (env: EventEnvelope) => {
       const aid = env.__account_id;
-      const inScope = !!aid && targetIds.includes(aid);
-      if (!aid || (!inScope && !activeIds.has(aid))) return;
+      if (!aid || !activeIds.has(aid)) return;
       const p = env.purchase_notified as Partial<PurchaseNotified> | undefined;
       const fanId = p?.fan_id;
       if (!p?.notif_id || !isValidFanId(fanId)) return;
@@ -191,20 +209,23 @@ export function useNotificationDelta(): void {
       // notif_id is OF's real id: the rail and bell dedupe on it, so this ping and the feed row collapse into one.
       const arrival = namedArrival(qc, purchaseArrival(aid, { ...p, notif_id: p.notif_id, fan_id: fanId }));
       mirrorNotification(arrival);
-      const ping = inScope && allowsDisplayedInbox(aid, fanId);
-      if (ping && claimUnseen(aid, arrival.id)) pingNotification(settingsFor(aid), arrival);
-      if (ping) playSaleSound(settingsFor(aid), arrival);
+      whenAllowed(moneyShows(aid, fanId), () => {
+        if (claimUnseen(aid, arrival.id)) pingNotification(settingsFor(aid), arrival);
+        playSaleSound(settingsFor(aid), arrival);
+      });
       seedMoneyList(qc, arrival);
     });
     return off;
-  }, [qc, settingsFor, ready, targetIds, activeIds]);
+  }, [qc, settingsFor, ready, targetIds, activeIds, moneyShows]);
 
   useEffect(() => {
     if (!ready) return;
     return listenPushNotices((raw) =>
-      deliverPushNotice(raw, (aid) => (targetIds.includes(aid) ? settingsFor(aid) : null),
-        (a) => (a.user.id == null || allowsDisplayedInbox(a.accountId, a.user.id)) && arbitrateMsgNotif({ kind: "push", arrival: a })));
-  }, [settingsFor, ready, targetIds]);
+      deliverPushNotice(raw,
+        (aid, a) => ((isMoney(a.typeKey) ? activeIds.has(aid) : targetIds.includes(aid)) ? settingsFor(aid) : null),
+        (a) => isMoney(a.typeKey) ? moneyShows(a.accountId, a.user.id)
+          : (a.user.id == null || allowsDisplayedInbox(a.accountId, a.user.id)) && arbitrateMsgNotif({ kind: "push", arrival: a })));
+  }, [settingsFor, ready, targetIds, activeIds, moneyShows]);
 
   useEffect(() => {
     if (!ready) return;

@@ -2,6 +2,7 @@
 
 
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
 
 import { relay } from "@/lib/relay";
 import { type FanId } from "@/lib/fanId";
@@ -38,6 +39,7 @@ export function fanHistorySyncKey(accountId: string | null, fanId: FanId | null)
 }
 
 const FAN_HISTORY_SYNC_STALE_MS = 10 * 60_000;
+export const FAN_HISTORY_SYNC_WAIT_MS = 3_000;
 
 export function fanHistorySyncQuery(qc: QueryClient, accountId: string, fanId: FanId) {
   return {
@@ -66,10 +68,14 @@ export async function syncFanVaultHistory(
 ): Promise<{ ok: boolean; history: FanVaultHistoryResp | undefined }> {
   if (!accountId || fanId == null) return { ok: true, history: undefined };
   let ok = true;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const capped = new Promise<"timeout">((resolve) => { timer = setTimeout(() => resolve("timeout"), FAN_HISTORY_SYNC_WAIT_MS); });
   try {
-    await qc.fetchQuery(fanHistorySyncQuery(qc, accountId, fanId));
+    if ((await Promise.race([qc.fetchQuery(fanHistorySyncQuery(qc, accountId, fanId)), capped])) === "timeout") ok = false;
   } catch {
     ok = false;
+  } finally {
+    clearTimeout(timer);
   }
   return { ok, history: qc.getQueryData<FanVaultHistoryResp>(vaultHistoryKey(accountId, fanId)) };
 }
@@ -84,6 +90,23 @@ export function useFanHistorySync(
     ...fanHistorySyncQuery(qc, accountId ?? "", fanId ?? ""),
     enabled: enabled && !!accountId && fanId != null,
   });
+}
+
+export function useFanHistorySyncBlocking(
+  accountId: string | null,
+  fanId: FanId | null,
+  enabled = true,
+): { blocking: boolean; checking: boolean } {
+  const q = useFanHistorySync(accountId, fanId, enabled);
+  const [waitOver, setWaitOver] = useState(false);
+  useEffect(() => {
+    setWaitOver(false);
+    if (!enabled) return;
+    const t = setTimeout(() => setWaitOver(true), FAN_HISTORY_SYNC_WAIT_MS);
+    return () => clearTimeout(t);
+  }, [enabled, accountId, fanId]);
+  const checking = enabled && !!accountId && fanId != null && q.isFetching;
+  return { blocking: checking && !waitOver, checking };
 }
 
 export async function setVaultHistory(

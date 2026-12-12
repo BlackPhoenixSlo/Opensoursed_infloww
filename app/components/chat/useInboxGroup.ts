@@ -2,9 +2,9 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 
-import { readInboxPicks, useDisplayedInboxPickGate, useEffectiveInbox } from "@/hooks/useInboxPickGate";
+import { useDisplayedInboxPickGate, useEffectiveInbox } from "@/hooks/useInboxPickGate";
 import { chatAccountOf } from "@/lib/chatsCache";
-import { INBOX_GROUP_EVENT, withInboxGroups, type InboxGroupPicks } from "@/lib/inboxGroupPicks";
+import { INBOX_GROUP_EVENT, readInboxPicks, withInboxGroups, type InboxGroupPicks } from "@/lib/inboxGroupPicks";
 import { pickEveryModel } from "@/lib/splitInbox";
 import { writeStored } from "@/lib/storageSync";
 import type { OFChatItem } from "@/lib/relay";

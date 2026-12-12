@@ -30,6 +30,7 @@ export function ssePoll(liveMs: number, offlineMs: number): () => number {
 interface Host {
   byType: Map<string, Set<Listener>>;
   emit(type: string, e: EventEnvelope): void;
+  accountsOf(cell: string): readonly string[];
   streamState(s: Stream, connected: boolean): void;
   socketErrored(s: Stream): void;
 }
@@ -41,8 +42,8 @@ class Stream {
   private disposed = false;
   private lag = lagInit();
 
-  constructor(private host: Host, readonly cell: string | undefined, private clock: boolean, private savedCursor = "") {
-    if (savedCursor) this.state = { ...initialBusState, lastEventId: savedCursor };
+  constructor(private host: Host, readonly cell: string | undefined, private clock: boolean, cursor?: { id: string; at: number }) {
+    if (cursor) this.state = { ...initialBusState, lastEventId: cursor.id, lastIdAt: cursor.at };
   }
 
   connected(): boolean {
@@ -80,8 +81,7 @@ class Stream {
     switch (fx.type) {
       case "Open":
         this.lag = lagReduce(this.lag, { type: "open" }).state;
-        this.open(eventsUrl(fx.scope, resolveShareToken(), fx.lastEventId || this.savedCursor, this.cell), fx.gen);
-        this.savedCursor = "";
+        this.open(eventsUrl(fx.scope, resolveShareToken(), fx.lastEventId, this.cell), fx.gen);
         return;
       case "Close":
         this.es?.close();
@@ -102,7 +102,7 @@ class Stream {
         this.run(follow(this.state, fx.event, this.ready()));
         return;
       case "Apply":
-        this.applyAll(fx.events);
+        this.applyAll(this.cell === undefined ? fx.events : fx.events.map((q) => this.namedResync(q, this.cell!)));
         return;
       case "NotifyConnected":
         this.host.streamState(this, fx.connected);
@@ -169,6 +169,10 @@ class Stream {
     return fresh && typeof fresh === "object" && !Array.isArray(fresh) ? [["ping", p]] : [];
   }
 
+  private namedResync([type, e]: Queued, cell: string): Queued {
+    return type === "resync" && e.cell === undefined ? [type, { ...e, cell, accounts: [...this.host.accountsOf(cell)] }] : [type, e];
+  }
+
   private applyAll(events: Queued[]) {
     if (!events.length) return;
     if (events.length === 1) {
@@ -208,7 +212,7 @@ function pageProto(): Proto {
 class EventBus implements Host {
   byType = new Map<string, Set<Listener>>();
   private streams = new Map<string, Stream>();
-  private cursors = new Map<string, string>();
+  private cursors = new Map<string, { id: string; at: number }>();
   private scope: Scope | null = null;
   private paused = false;
   private cells: CellBusState = INITIAL_CELL_BUS;
@@ -249,7 +253,7 @@ class EventBus implements Host {
   setScope(scope: Scope) {
     this.scope = scope;
     if (!cellMode()) {
-      this.legacy().send({ type: "SetScope", scope });
+      this.legacy().send({ type: "SetScope", scope, now: Date.now() });
       return;
     }
     this.resetMapLoad();
@@ -309,6 +313,10 @@ class EventBus implements Host {
     const wild = this.byType.get("*");
     if (exact) for (const fn of exact) safe(fn, parsed, type);
     if (wild) for (const fn of wild) safe(fn, parsed, type);
+  }
+
+  accountsOf(cell: string): readonly string[] {
+    return this.cells.planned.find((p) => p.cell === cell)?.accounts ?? [];
   }
 
   streamState(s: Stream, connected: boolean) {
@@ -376,17 +384,17 @@ class EventBus implements Host {
     const diff = streamDiff(prev.planned, this.cells.planned);
     for (const cell of diff.close) {
       const stream = this.streams.get(cell);
-      if (sameGrant && stream?.state.lastEventId) this.cursors.set(cell, stream.state.lastEventId);
+      if (sameGrant && stream?.state.lastEventId) this.cursors.set(cell, { id: stream.state.lastEventId, at: stream.state.lastIdAt });
       stream?.dispose();
       this.streams.delete(cell);
     }
-    for (const p of diff.rescope) this.streams.get(p.cell)?.send({ type: "SetScope", scope: p.scope });
+    for (const p of diff.rescope) this.streams.get(p.cell)?.send({ type: "SetScope", scope: p.scope, now: Date.now() });
     for (const p of diff.open) {
       const s = new Stream(this, p.cell, p.cell === m.control, this.cursors.get(p.cell));
       this.cursors.delete(p.cell);
       this.streams.set(p.cell, s);
       if (this.paused) s.send({ type: "Pause" });
-      s.send({ type: "SetScope", scope: p.scope });
+      s.send({ type: "SetScope", scope: p.scope, now: Date.now() });
     }
     this.publish(prev);
   }

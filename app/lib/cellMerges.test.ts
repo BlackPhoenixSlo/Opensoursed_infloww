@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  floorDiv, mergeChattingSeries, mergeChattingStats, mergeProxies, mergeCoverage, mergeIngestHealth, mergeRecent, mergeRosterCounts, mergeSalesAttr, newestLiveRev,
+  floorDiv, mergeChattingSeries, mergeChattingStats, mergeProxies, mergeCoverage, mergeIngestHealth, mergeRecent, mergeSalesAttr, newestLiveRev,
   pyRound2, pyRoundInt,
 } from "./cellMerges";
+import { mergeRosterCounts } from "./rosterMerge";
 import VECTORS from "./cellMerges.vectors.json";
 import type { RosterCountsResp } from "@/hooks/useRosterCounts";
 import type { ChattingSeriesResp, ChattingStatsResp, SaleNeedingAttribution, UnattributedRecentRow } from "@/hooks/useStats";

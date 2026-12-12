@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { RelayError } from "./relay";
 import type { CellMap } from "./cellInbox";
+import { APPLY_WINDOW_MS } from "./eventBusReducer";
+import { fakeRelay, moneyToast } from "../test-support/fakeRelay";
 
 const MAP: CellMap = {
   actor: "admin:1", grant_gen: 1, placement_gen: 2, cells: ["s01", "s02"], control: "c0",
@@ -368,6 +370,61 @@ describe("one stream per Cell", () => {
     expect(open()[0]).toBe(before[0]);
   });
 
+  describe("a Creator switch rescopes two Cells' streams", () => {
+    async function onModel10() {
+      const relays = { s01: fakeRelay("a"), s02: fakeRelay("b") };
+      const { eventBus } = await import("./events");
+      bus = eventBus;
+      const got: Record<string, string[]> = { toasts: [], api2_chat_message: [] };
+      for (const t of Object.keys(got)) eventBus.on(t, (e) => got[t].push(String(e.n)));
+      eventBus.setScope("model:10");
+      vi.advanceTimersByTime(50);
+      for (const c of ["s01", "s02"] as const) { of(c).onopen?.(); relays[c].accept(of(c)); }
+      return { bus: eventBus, relays, got };
+    }
+
+    it("a money frame sent while a Cell's new stream is still opening is delivered once", async () => {
+      const { bus, relays, got } = await onModel10();
+      relays.s02.publish("toasts", "20", moneyToast(1));
+      bus.setScope("model:20");
+      relays.s02.publish("toasts", "20", moneyToast(2));
+      vi.advanceTimersByTime(50);
+      relays.s02.publish("toasts", "20", moneyToast(3));
+      for (const c of ["s01", "s02"] as const) relays[c].accept(of(c));
+      relays.s02.publish("toasts", "20", moneyToast(4));
+      vi.advanceTimersByTime(APPLY_WINDOW_MS);
+      expect(of("s02").url).toBe("/events?scope=model%3A20&lease=1&last_event_id=b.2&cell=s02");
+      expect(got.toasts).toEqual(["1", "2", "3", "4"]);
+    });
+
+    it("no frame is applied twice across switches", async () => {
+      const { bus, relays, got } = await onModel10();
+      relays.s01.publish("api2_chat_message", "10", { n: 1 });
+      relays.s02.publish("toasts", "20", moneyToast(2));
+      relays.s02.publish("api2_chat_message", "20", { n: 3 });
+      for (const scope of ["model:20", "model:10", "model:20"] as const) {
+        bus.setScope(scope);
+        vi.advanceTimersByTime(50);
+        for (const c of ["s01", "s02"] as const) relays[c].accept(of(c));
+        vi.advanceTimersByTime(APPLY_WINDOW_MS);
+      }
+      expect(Object.values(got).flatMap((ns) => ns.filter((n, i) => ns.indexOf(n) !== i))).toEqual([]);
+      expect(got).toEqual({ toasts: ["2"], api2_chat_message: ["1", "3"] });
+    });
+  });
+
+  it("a resync the bus raises for one Cell's stream names that Cell and its Creators", async () => {
+    const bus = await started();
+    const got: unknown[] = [];
+    bus.on("resync", (e) => got.push(e));
+    for (const c of ["c0", "s01", "s02"]) of(c).onopen?.();
+    of("c0").emit("toasts", "e1.1");
+    bus.pause();
+    bus.resume();
+    for (const c of ["c0", "s01", "s02"]) of(c).onopen?.();
+    expect(got).toEqual([{ cell: "s01", accounts: ["10"] }, { cell: "s02", accounts: ["20"] }]);
+  });
+
   it("resumes a Cell cursor after the Cell leaves the plan and returns", async () => {
     const bus = await started();
     of("s01").emit("toasts", "e1.7");
@@ -378,6 +435,18 @@ describe("one stream per Cell", () => {
     bus.setScope("all");
     vi.advanceTimersByTime(50);
     expect(of("s01").url).toBe("/events?scope=all&lease=1&last_event_id=e1.7&cell=s01");
+  });
+
+  it("a Cell cursor that has not moved for over STALE_MS is not resumed when the Cell returns", async () => {
+    const bus = await started();
+    of("s01").emit("toasts", "e1.7");
+    map = { ...MAP, cells: ["s02"] };
+    bus.setScope("all");
+    vi.setSystemTime(Date.now() + 46_000);
+    map = MAP;
+    bus.setScope("all");
+    vi.advanceTimersByTime(50);
+    expect(of("s01").url).toBe("/events?scope=all&lease=1&cell=s01");
   });
 
   it("events from every Cell reach the same listeners", async () => {

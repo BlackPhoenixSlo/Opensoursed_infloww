@@ -134,6 +134,13 @@ def case_slow_threshold_flips_to_warning():
     assert lines[0][0] == logging.INFO, lines
 
 
+def case_server_timing_on_plain_responses_never_on_streams():
+    plain = CLIENT.get("/__reqlog/123456789/echo")
+    assert plain.headers["server-timing"] == "up;dur=0, upn;dur=0, lane;dur=0, sign;dur=0", plain.headers
+    sse = CLIENT.get("/__reqlog_sse")
+    assert "server-timing" not in sse.headers and sse.headers.get("x-request-id"), sse.headers
+
+
 def case_404_gets_a_line_and_the_header():
     r, lines = _logged(CLIENT, "/no/such/route")
     assert r.status_code == 404, r.status_code

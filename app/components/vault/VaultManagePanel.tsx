@@ -45,8 +45,9 @@ const vaultFlagsReviewMod = lazyModule(() => import("@/components/vault/VaultFla
 const vaultAiFoldersMod = lazyModule(() => import("@/components/vault/VaultAiFoldersModal"));
 const vaultInternalFoldersMod = lazyModule(() => import("@/components/vault/VaultInternalFoldersModal"));
 
-export function preloadVaultExtras(): Promise<unknown> {
-  return Promise.all([vaultExtrasMod.preload(), vaultSettingsMod.preload()]).catch(() => undefined);
+export function preloadVaultExtras(): void {
+  preloadQuietly(vaultExtrasMod);
+  preloadQuietly(vaultSettingsMod);
 }
 
 export function preloadVaultOverlays(): Promise<unknown> {

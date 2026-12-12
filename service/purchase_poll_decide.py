@@ -20,6 +20,7 @@ BACKOFF_MAX_S = max(BACKOFF_BASE_S, env_float("PURCHASES_BACKOFF_MAX_S", 900.0, 
 BACKOFF_DEMAND_MAX_S = env_float("PURCHASES_BACKOFF_DEMAND_MAX_S", 120.0, 1.0)
 CATCHUP_MAX_PAGES = int(env_float("PURCHASES_CATCHUP_MAX_PAGES", 3.0, 1.0))
 SELECT_MIN_AGE_S = FAST_S / 6
+RECONNECT_GAP_S = 60.0
 
 OutcomeKind = Literal["ok", "rate_limited", "unauthorized", "dead", "error"]
 
@@ -39,6 +40,7 @@ class PollState:
     held_at: float | None = None
     hold_s: float = 0.0
     last_started_s: float | None = None
+    last_reconnect_s: float | None = None
 
 
 def tier(leased: bool, seller: bool) -> Tier:
@@ -98,6 +100,16 @@ def started(state: PollState | None, now: float) -> PollState:
 
 def polled(state: PollState | None, now: float) -> PollState:
     return replace(state or PollState(), last_s=now)
+
+
+def reconnect_poll(state: PollState | None, t: Tier | None, now: float) -> bool:
+    if t is None or held(state, t, now, 0.0):
+        return False
+    return state is None or state.last_reconnect_s is None or now - state.last_reconnect_s >= RECONNECT_GAP_S
+
+
+def reconnect_polled(state: PollState | None, now: float) -> PollState:
+    return replace(state or PollState(), last_reconnect_s=now)
 
 
 def first_idle_state(account_id: str, now: float, state: PollState | None) -> PollState:

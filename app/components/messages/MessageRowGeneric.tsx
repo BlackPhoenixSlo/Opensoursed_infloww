@@ -13,9 +13,7 @@ import { cn, fmtRelTime } from "@/lib/utils";
 
 import { automationLabel } from "@/lib/automationLabel";
 import type { PaidMessageRow } from "@/hooks/usePaidMessages";
-import { onPopoutClick } from "@/lib/navData";
-
-export { automationLabel };
+import { onPopoutClick } from "@/lib/popoutRoute";
 
 interface Props {
   row: PaidMessageRow;

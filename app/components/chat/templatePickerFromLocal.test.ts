@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { fromLocal } from "@/components/chat/TemplatePicker";
+import { fromLocal } from "@/components/chat/pickedTemplate";
 import type { SavedReply } from "@/lib/relay";
 
 const row = (text: string) => ({ id: 1, account_id: "a", text, price: 0, locked_text: false, media: [] }) as SavedReply;

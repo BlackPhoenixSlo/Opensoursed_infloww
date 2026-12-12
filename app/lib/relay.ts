@@ -14,6 +14,7 @@ import { relayAnswered, relayUnreachable } from "@/lib/relayUpdating";
 import type { GiphyResponse } from "./relayTypes";
 import { detailText, isPlatformLacks, namesPlatform } from "@/lib/refusalDetail";
 import { platformRow, type AccountPlatform } from "@/lib/platformTable";
+import { noteUpstream } from "@/lib/perfUpstream";
 export type * from "./relayTypes";
 export { SALARY_FREQUENCIES, toChoice } from "./relayTypes";
 
@@ -90,6 +91,7 @@ export interface RelayContext {
   opId?: string;
   opPart?: number;
   rid?: string;
+  up?: readonly string[];
 }
 
 
@@ -405,7 +407,7 @@ export async function request<T = unknown>(
   const local = method === "GET" && !headers.has("X-Employee-Id");
   const read = local && !readFence && ctx?.intent !== "explicit" ? cellJoinable(screenRead(url, ctx?.accountId ?? null), cells) : null;
   if (read) {
-    const o = await screenJoin(read, (p, ms) => bundleGet(p, ms, ctx?.caller), init?.signal);
+    const o = await screenJoin(read, (p, ms) => bundleGet(p, ms, ctx?.caller, ctx?.up), init?.signal);
     if (o.kind === "body") return o.body as T;
     if (o.kind === "error") {
       return parseResponse<T>(new Response(JSON.stringify({ detail: o.detail }), { status: o.status }));
@@ -429,7 +431,9 @@ export async function request<T = unknown>(
     const send = cells ? fetchRenewing : fetch;
     const fetchCache = cachedEtag ? "no-store" : cache;
     const res = await send(url, { cache: fetchCache, ...priority, ...init, headers, credentials: "same-origin" });
-    if (ctx && "rid" in ctx) ctx.rid = res.headers?.get("x-request-id") ?? undefined;
+    const rid = res.headers?.get("x-request-id") ?? undefined;
+    if (ctx && "rid" in ctx) ctx.rid = rid;
+    noteUpstream(ctx?.up, res.headers?.get("server-timing"), rid);
     if (res.status === 401) clearScopedEtagCache();
     if (res.status === 304 && cachedEtag) {
       learnCellGen(account, res, cells);
@@ -456,10 +460,10 @@ function cellJoinable(read: Read | null, cells: boolean): Read | null {
   return !cells || read?.bundle?.kind === "chat" ? read : null;
 }
 
-function bundleGet(p: string, timeoutMs: number, caller?: ListCaller): Promise<unknown> {
+function bundleGet(p: string, timeoutMs: number, caller?: ListCaller, up?: readonly string[]): Promise<unknown> {
   const f = relayFocus();
   return request(
-    f ? withQuery(p, { focus: f }) : p, { method: "GET", signal: AbortSignal.timeout(timeoutMs) }, { caller },
+    f ? withQuery(p, { focus: f }) : p, { method: "GET", signal: AbortSignal.timeout(timeoutMs) }, { caller, up },
   ).then(
     (body) => { dispatchSchedule({ type: "reserve", on: false }); return body; },
     (e: unknown) => { dispatchSchedule({ type: "reserve", on: true }); throw e; },

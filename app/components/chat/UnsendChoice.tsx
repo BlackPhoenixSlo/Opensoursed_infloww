@@ -1,12 +1,13 @@
 "use client";
 
-import { useCallback, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 
 import { useActionAllowed } from "@/components/shell/useGrantedPages";
 import { ifAlert, ifConfirm } from "@/components/ui/ifConfirm";
 import type { useUnsendMessage } from "@/hooks/useUnsendMessage";
 import { errText } from "@/lib/errText";
-import { lazyModule, useLazyModule } from "@/lib/lazyModule";
+import { onIdle } from "@/lib/idle";
+import { lazyModule, preloadQuietly, useLazyModule } from "@/lib/lazyModule";
 import type { OFMessage } from "@/lib/relay";
 
 const dialogMod = lazyModule(() => import("./UnsendChoiceDialog"));
@@ -20,6 +21,7 @@ export function useUnsendChoice(unsender: Unsender): { onUnsend: ((msg: OFMessag
   const promptedQueuesRef = useRef<Set<number>>(new Set());
   const [ask, setAsk] = useState<OFMessage | null>(null);
   const mod = useLazyModule(dialogMod, ask !== null);
+  useEffect(() => (allowed ? onIdle(() => preloadQuietly(dialogMod), 3000) : undefined), [allowed]);
 
   const run = useCallback(async (msg: OFMessage, scope: UnsendScope | null) => {
     let resp: Awaited<ReturnType<Unsender["unsendOne"]>> = null;

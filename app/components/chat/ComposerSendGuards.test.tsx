@@ -54,43 +54,9 @@ describe("Composer: send guards", () => {
     expect(screen.queryByText(/Wait 3 seconds/)).toBeNull();
   });
 
-  it("the draft stays until this send is saved to the outbox, with Send off meanwhile", async () => {
+  it("the draft clears at once on Send", async () => {
     const user = userEvent.setup();
-    let save!: () => void;
-    const saved = new Promise<void>((r) => { save = r; });
-    const order: string[] = [];
-    const untilSaved = vi.fn(() => { order.push("saved?"); return saved; });
-    const { onSend } = await renderComposer({ fanId: 501, untilSaved });
-    onSend.mockImplementation(async () => { order.push("send"); });
-    await user.type(textbox(), "keep me");
-    await user.click(sendButton());
-    expect(onSend).toHaveBeenCalledTimes(1);
-    expect(textbox().value).toBe("keep me");
-    expect(sendButton().disabled).toBe(true);
-    await user.click(sendButton());
-    expect(onSend).toHaveBeenCalledTimes(1);
-    expect(order).toEqual(["send", "saved?"]);
-    save();
-    await waitFor(() => expect(textbox().value).toBe(""));
-    expect(onSend).toHaveBeenCalledTimes(1);
-  });
-
-  it("text typed after Send while the save runs survives; only the sent text clears", async () => {
-    const user = userEvent.setup();
-    let save!: () => void;
-    const saved = new Promise<void>((r) => { save = r; });
-    const { onSend } = await renderComposer({ fanId: 501, untilSaved: () => saved });
-    await user.type(textbox(), "first{Enter}");
-    expect(onSend).toHaveBeenCalledWith({ text: "first", clickedAt: expect.any(Number) });
-    await user.type(textbox(), "second");
-    save();
-    await waitFor(() => expect(textbox().value).toBe("second"));
-    expect(onSend).toHaveBeenCalledTimes(1);
-  });
-
-  it("no save to wait on (no outbox, or it timed out) → the draft clears at once", async () => {
-    const user = userEvent.setup();
-    const { onSend } = await renderComposer({ fanId: 501, untilSaved: () => null });
+    const { onSend } = await renderComposer({ fanId: 501 });
     await user.type(textbox(), "go{Enter}");
     expect(onSend).toHaveBeenCalledTimes(1);
     await waitFor(() => expect(textbox().value).toBe(""));

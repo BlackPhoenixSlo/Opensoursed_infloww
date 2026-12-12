@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 
+import { missingCells, relaysOf, type RelayPart } from "@/lib/cellRelays";
 import {
-  auditAcross, mergeAudit, mergeAutomations, mergeErrors, mergeGrants, mergeKeyStatus, mergeRuns, missingCells,
-  partsOf, relaysOf, settleAll, type RelayPart,
+  auditAcross, mergeAudit, mergeAutomations, mergeErrors, mergeGrants, mergeKeyStatus, mergeRuns, partsOf, settleAll,
 } from "@/lib/relayParts";
 
 const ok = <T,>(cell: string | null, value: T, control = cell === "s01"): RelayPart<T> =>

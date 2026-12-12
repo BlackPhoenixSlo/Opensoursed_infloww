@@ -16,7 +16,7 @@ import { revalidateVaultLists, revalidateVaultMediaFirstPage, useChatterFolderAc
 import { useThumbAutoRefresh } from "@/hooks/useThumbAutoRefresh";
 import { SUMMARY_WAIT_MS, useOfRefresh, vaultPickerSource } from "@/hooks/vaultRefresh";
 import { useMirrorItems, useOfSearch, useVaultCacheSummary } from "@/hooks/useVaultCacheRead";
-import { useFanHistorySync, useFanVaultHistory } from "@/hooks/useFanVaultHistory";
+import { useFanHistorySyncBlocking, useFanVaultHistory } from "@/hooks/useFanVaultHistory";
 import { useVaultMediaStats } from "@/hooks/useVaultMediaStats";
 import { useWallMedia } from "@/hooks/useWallMedia";
 import { useVaultUsedMedia } from "@/hooks/useVaultUsedMedia";
@@ -184,8 +184,7 @@ export function VaultPicker(props: VaultPickerProps) {
     setCosmeticReady(true);
   }, [open, vault.isLoading, cosmeticReady]);
   const historyQ = useFanVaultHistory(accountId, fanId ?? null, open && cosmeticReady);
-  const historySyncQ = useFanHistorySync(accountId, fanId ?? null, open);
-  const historySyncing = open && !!accountId && fanId != null && historySyncQ.isFetching;
+  const { blocking: historySyncing, checking: historyChecking } = useFanHistorySyncBlocking(accountId, fanId ?? null, open);
   const historyMap = historyQ.data?.by_media ?? {};
   const statsQ = useVaultMediaStats(accountId, open && (cosmeticReady || isStatsSort(sort)));
   const statsMap = statsQ.data?.by_media;
@@ -677,10 +676,10 @@ export function VaultPicker(props: VaultPickerProps) {
               ? "No items selected"
               : `${attachableCount} item${attachableCount === 1 ? "" : "s"} selected`}
           </span>
-          {historySyncing && (
+          {historyChecking && (
             <span role="status" className="text-[12px] text-fg-dim inline-flex items-center gap-1.5">
               <Loader2 className="h-3.5 w-3.5 animate-spin text-accent" aria-hidden />
-              Checking purchases…
+              {historySyncing ? "Checking purchases…" : "Still checking purchases, owned marks may be missing"}
             </span>
           )}
           <div className="ml-auto flex items-center gap-2">

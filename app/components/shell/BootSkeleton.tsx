@@ -1,4 +1,5 @@
 import { Skeleton, TableSkeleton } from "@/components/ui/Skeleton";
+import { useLazyModuleState } from "@/lib/lazyModule";
 import { navDataMod } from "@/lib/navDataLazy";
 import { hasCreatorColumn, rendersAlone } from "@/lib/popoutRoute";
 import { useNativeShellConfirmed } from "@/lib/nativeShell";
@@ -45,7 +46,7 @@ export default function BootSkeleton({ pathname }: { pathname: string }) {
           ))}
         </div>
         <main className="flex-1 min-w-0 min-h-[calc(100dvh-var(--chrome-top))] bg-bg rounded-tl-xl overflow-clip">
-          {pathname === "/" ? <DashboardBoot /> : <PageBoot title={navDataMod.current?.findNavLabel(pathname)} />}
+          {pathname === "/" ? <DashboardBoot /> : <PageBoot pathname={pathname} />}
         </main>
       </div>
     </Frame>
@@ -118,7 +119,8 @@ function DashboardBoot() {
   );
 }
 
-function PageBoot({ title }: { title?: string }) {
+function PageBoot({ pathname }: { pathname: string }) {
+  const title = useLazyModuleState(navDataMod, true, false).mod?.findNavLabel(pathname);
   return (
     <div className="min-w-0">
       <div className="flex h-12 items-center border-b border-border bg-bg px-6">

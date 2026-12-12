@@ -168,12 +168,25 @@ def test_an_agency_ring_overflow_resyncs_every_stream():
 
 
 def test_replay_coalesces_within_a_chunk_only():
-    st = publish(Rings(E), typing(A, 7, 1), dm(A, 2), typing(A, 7, 3), typing(A, 8, 4))
+    def q(job: int, n: int) -> dict:
+        return {"chat_queue_update": {"id": job, "n": n}, "__account_id": A}
+    st = publish(Rings(E), q(7, 1), dm(A, 2), q(7, 3), q(8, 4))
     (emit, head) = connect(st, f"{E}.0")
     assert [(ed.first_key(f), f[ed.first_key(f)].get("n") or f[ed.first_key(f)]["id"]) for f in emit.frames] == [
-        ("api2_chat_message", 2), ("chat_typing", 3), ("chat_typing", 4)]
+        ("api2_chat_message", 2), ("chat_queue_update", 3), ("chat_queue_update", 4)]
     chunks = connect(st, f"{E}.0", knobs=OFF)
     assert len([e for e in chunks if isinstance(e, Emit)]) == 4, "one frame per chunk: nothing to coalesce"
+
+
+def test_a_typing_flood_never_pushes_a_missed_sale_out_of_the_ring():
+    sale = {"purchase_notified": {"id": 9}, "__account_id": A}
+    st = publish(Rings(E), dm(A, 1), dm(A, 2), sale, *(typing(A, 7, n) for n in range(300)))
+    effects = connect(st, f"{E}.1")
+    assert Resync() not in effects
+    assert [ed.first_key(f) for e in effects if isinstance(e, Emit) for f in e.frames] == [
+        "api2_chat_message", "purchase_notified"]
+    assert [ed.first_key(f) for _, f in st.rings[A]] == ["api2_chat_message"] * 2 + ["purchase_notified"]
+    assert effects[-1] == Head(f"{E}.3"), "typing takes no event id"
 
 
 def test_decide_ring_never_mutates_its_input():
@@ -396,18 +409,16 @@ _END = {"permissions_changed": {}}
 _OTHER = {"chat_responded": {"fan_id": 1}}
 
 
-def test_ended_since(frames, since, evicted, wants, expected):
-    assert ed.ended_since(_ended_rings(*frames, evicted=evicted), since, lambda f: wants) is expected
-
-
-test_ended_since.rows = [
+@table("frames, since, evicted, wants, expected", [
     ((_END,), 1, None, True, False),
     ((_OTHER, _END), 1, None, True, True),
     ((_OTHER, _END), 1, None, False, False),
     ((_END, _OTHER), 1, None, True, False),
     ((), 5, 5, True, False),
     ((), 5, 6, True, True),
-]
+])
+def test_ended_since(frames, since, evicted, wants, expected):
+    assert ed.ended_since(_ended_rings(*frames, evicted=evicted), since, lambda f: wants) is expected
 
 
 if __name__ == "__main__":

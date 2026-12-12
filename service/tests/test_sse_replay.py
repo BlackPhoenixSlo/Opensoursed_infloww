@@ -158,6 +158,27 @@ async def case_ring_overflow_resyncs():
         events.ed.RING_MAX = old
 
 
+async def case_typing_is_live_only_and_never_pushes_a_missed_sale_out():
+    _reset()
+    gen = _stream()
+    _, head = await _frames(gen, 2)
+    await events.broadcast({"chat_typing": {"fan_id": 7}, "__account_id": A})
+    (live,) = await _frames(gen, 1)
+    assert live["event"] == "chat_typing" and "id" not in live, live
+    await gen.aclose()
+
+    await events.broadcast(_msg(A, 1))
+    await events.broadcast({"purchase_notified": {"id": 9}, "__account_id": A})
+    for fan in range(300):
+        await events.broadcast({"chat_typing": {"fan_id": fan}, "__account_id": A})
+    gen = _stream(head["id"])
+    got = await _frames(gen, 3)
+    assert got[1].get("event") == "batch", got[1]
+    assert [m["type"] for m in json.loads(got[1]["data"])] == ["api2_chat_message", "purchase_notified"], got[1]
+    assert set(got[2]) == {"id"}, got[2]
+    await gen.aclose()
+
+
 async def case_any_scope_replay_reaches_a_model_scoped_tab():
     _reset()
     clamp = frozenset({A, B})

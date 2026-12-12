@@ -13,17 +13,14 @@ import type { FanListButtons } from "./FanListButtons";
 type FanListPaneModule = typeof import("./FanListPane");
 
 export const fanListMod = lazyModule<FanListPaneModule>(() => import("./FanListPane"));
-if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
-  if (window.matchMedia(LG).matches) preloadQuietly(fanListMod);
-  else onIdle(() => preloadQuietly(fanListMod), 2000);
+export function warmFanList(): (() => void) | undefined {
+  if (typeof window.matchMedia !== "function") return;
+  if (!window.matchMedia(LG).matches) return onIdle(() => preloadQuietly(fanListMod), 2000);
+  preloadQuietly(fanListMod);
 }
 
 export function preloadFanList(): void {
   preloadQuietly(fanListMod);
-}
-
-export function primeFanList(mod: FanListPaneModule): void {
-  fanListMod.prime(mod);
 }
 
 export function LazyFanList({

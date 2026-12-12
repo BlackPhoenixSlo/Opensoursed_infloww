@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactElement } from "react";
+import { SALE_SOUND_FRESH_MS } from "@/lib/alertFresh";
 
 import {
   DEFAULT_NOTIF_SETTINGS,
@@ -23,6 +24,13 @@ let mockPushLive = false;
 let mockGroup: number | null = null;
 let mockPicked: (accountId: string, fanId?: string | number | null) => boolean = () => true;
 let pushNotice: ((raw: unknown) => boolean) | null = null;
+let mockDesktop = true;
+const EMPLOYEE = "e1";
+const setModelGroup = (...ids: string[]) => window.localStorage.setItem(`chatterly:modelGroups:${EMPLOYEE}`,
+  JSON.stringify({ groups: [{ id: "g", name: "G", accountIds: ids }], active: "g" }));
+const setInboxPicks = (picks: Record<string, number>) =>
+  window.localStorage.setItem(`chatterly:inboxGroup:${EMPLOYEE}`, JSON.stringify(picks));
+const splitOf = (aid: string, groupCount = 2) => ({ account_id: aid, config: { group_count: groupCount, assignments: {} }, my_group: null });
 const mockPlayAlertOnce = vi.fn();
 const mockOsNotify = vi.fn(async () => {});
 const nowIso = () => new Date().toISOString();
@@ -68,6 +76,8 @@ async function loadComponent(
     }),
   }));
 
+  vi.doMock("@/hooks/useEmployeeKey", () => ({ useEmployeeKey: () => EMPLOYEE, usePrincipalId: () => EMPLOYEE }));
+
   vi.doMock("@/hooks/useDeferredMount", () => ({
     useDeferredMount: () => true,
   }));
@@ -83,7 +93,7 @@ async function loadComponent(
   if (realAccounts) vi.doUnmock("@/hooks/useAccounts");
   else {
     vi.doMock("@/hooks/useAccounts", () => ({
-      useActiveAccounts: () => mockActive,
+      useActiveAccounts: () => (mockActive.length || mockAccountId === null ? mockActive : [{ id: mockAccountId, has_session: true }]),
     }));
   }
 
@@ -157,6 +167,11 @@ beforeEach(() => {
   mockSession = { user: null, chatter: null };
   mockPushLive = false;
   mockPicked = () => true;
+  mockGroup = null;
+  mockDesktop = true;
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: mockDesktop, media: query, addEventListener() {}, removeEventListener() {},
+  }));
   pushNotice = null;
   mockRelayGet = vi.fn(async (path: string) => {
     throw new Error(`unmocked GET ${path}`);
@@ -165,6 +180,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   vi.clearAllMocks();
   vi.resetModules();
   vi.useRealTimers();
@@ -286,14 +302,15 @@ describe("NotificationToaster — inbound api2_chat_message bubble", () => {
 
   it("resolves username-only tips before pinging a picked group", async () => {
     mockAccountId = "104";
+    mockActive = [{ id: "104", has_session: true }];
     mockSettings = { ...DEFAULT_NOTIF_SETTINGS, enabled: true, toast: { ...DEFAULT_NOTIF_SETTINGS.toast, tip: true } };
-    mockPicked = (_aid, fanId) => String(fanId) !== "781";
-    const { container } = renderToaster(await loadComponent());
+    setInboxPicks({ "104": 1 });
+    const { container, qc } = renderToaster(await loadComponent());
+    qc.setQueryData(["split-inbox", "104"], splitOf("104"));
     mockRelayGet.mockResolvedValue({ id: 781, username: "outgroup" });
     fire("toasts", { __account_id: "104", toasts: [{ id: 1007, type: "tip", text: "off-group tip", user: { username: "outgroup" } }] });
     await waitFor(() => expect(readNotifHistory()["104"]?.find((row) => row.id === "1007")?.user.id).toBe(781));
     expect(findToastByText(container, "off-group tip")).toBeNull();
-    mockPicked = () => true;
   });
 
   it("mirrors username-only tips after failed lookups, but pings only Creators in the displayed group", async () => {
@@ -303,7 +320,7 @@ describe("NotificationToaster — inbound api2_chat_message bubble", () => {
       ...DEFAULT_NOTIF_SETTINGS, enabled: true, toast: { ...DEFAULT_NOTIF_SETTINGS.toast, tip: true },
       sounds: { ...DEFAULT_NOTIF_SETTINGS.sounds, sale: { ...DEFAULT_NOTIF_SETTINGS.sounds.sale, on: true } },
     };
-    mockPicked = (aid) => aid === "104";
+    setModelGroup("104");
     const { container } = renderToaster(await loadComponent());
     await act(async () => {
       fire("toasts", { __account_id: "104", toasts: [{ id: 1008, type: "tip", text: "member tip", user: { username: "missing-member" } }] });
@@ -596,13 +613,15 @@ describe("NotificationToaster — a live sale notes when this tab got it", () =>
 });
 
 describe("NotificationToaster — another accessible Creator's money, in a tab scoped to one", () => {
+  const SALE_ON: NotifSettings = { ...DEFAULT_NOTIF_SETTINGS, enabled: true, osPing: false,
+    sounds: { ...DEFAULT_NOTIF_SETTINGS.sounds, sale: { on: true, sound: "s3" } } };
   const OLD_ROW = { id: 1, type: "tip", text: "older", createdAt: "2026-01-01T00:00:00.000Z" };
   const active = (...ids: string[]) => ids.map((id) => ({ id, platform: "onlyfans" as const, has_session: true }));
 
-  it("toasts lane: a tip → no toast, recorded, seeded into the cached tip list", async () => {
+  it("toasts lane: a tip → toast + sale sound, recorded, seeded into the cached tip list", async () => {
     mockAccountId = "710";
     mockActive = active("710", "711");
-    mockSettings = { ...DEFAULT_NOTIF_SETTINGS, enabled: true, osPing: false };
+    mockSettings = SALE_ON;
     const Comp = await loadComponent();
     const { container, qc } = renderToaster(Comp);
     qc.setQueryData(["notif-list", "711", "tip"], [OLD_ROW]);
@@ -612,31 +631,34 @@ describe("NotificationToaster — another accessible Creator's money, in a tab s
       toasts: [{ id: 7101, type: "tip", text: "tipped you $10", data: { relatedUser: { id: 781, name: "Away" } } }],
     });
 
-    expect(container.querySelector("div.bg-panel")).toBeNull();
+    expect(findToastByText(container, "tipped you $10")).not.toBeNull();
     expect(readNotifHistory()["711"]?.map((e) => e.id)).toEqual(["7101"]);
     const list = qc.getQueryData<{ id: unknown }[]>(["notif-list", "711", "tip"]);
     expect(list?.map((r) => String(r.id))).toEqual(["7101", "1"]);
-    expect(mockPlayAlertOnce).not.toHaveBeenCalled();
+    expect(mockPlayAlertOnce.mock.calls).toEqual([["711:7101", "s3", SALE_SOUND_FRESH_MS]]);
   });
 
-  it("toasts lane: not money, or named by @username only → nothing recorded, nothing read", async () => {
+  it("toasts lane: not money → nothing; money named by @username only → looked up, then its split read, toast", async () => {
     mockAccountId = "712";
     mockActive = active("712", "713");
+    mockRelayGet.mockImplementation(async (path: string) =>
+      path.startsWith("/admin/split-inbox") ? splitOf("713") : { id: 7820, username: "u7132" });
     const Comp = await loadComponent();
     const { container } = renderToaster(Comp);
 
     fire("toasts", { __account_id: "713", toasts: [{ id: 7131, type: "favorited", text: "liked", data: { relatedUser: { id: 782 } } }] });
     fire("toasts", { __account_id: "713", toasts: [{ id: 7132, type: "tip", text: "tipped you $3", data: { relatedUser: { username: "u7132" } } }] });
 
-    expect(container.querySelector("div.bg-panel")).toBeNull();
+    expect(findToastByText(container, "liked")).toBeNull();
+    await waitFor(() => expect(findToastByText(container, "tipped you $3")).not.toBeNull());
     expect(readNotifHistory()["713"]?.map((e) => e.id)).toEqual(["7132"]);
-    expect(mockRelayGet).not.toHaveBeenCalled();
+    expect(mockRelayGet.mock.calls.map(([path]) => path)).toEqual(["/api/of/v2/users/u7132", "/admin/split-inbox?account_id=713"]);
   });
 
-  it("purchase lane: a PPV unlock → no toast, recorded, seeded into the cached purchases list", async () => {
+  it("purchase lane: a PPV unlock → toast + sale sound, recorded, seeded into the cached purchases list", async () => {
     mockAccountId = "714";
     mockActive = active("714", "715");
-    mockSettings = { ...DEFAULT_NOTIF_SETTINGS, enabled: true, osPing: false };
+    mockSettings = SALE_ON;
     const Comp = await loadComponent();
     const { container, qc } = renderToaster(Comp);
     qc.setQueryData(["notif-list", "715", "purchases"], [OLD_ROW]);
@@ -646,11 +668,211 @@ describe("NotificationToaster — another accessible Creator's money, in a tab s
       purchase_notified: { notif_id: "7151", fan_id: 783, message_id: 9, amount_cents: 500, created_at: RECENT_OF_TS, name: "Away" },
     });
 
-    expect(container.querySelector("div.bg-panel")).toBeNull();
+    expect(container.querySelector("div.bg-panel")).not.toBeNull();
+    expect(mockPlayAlertOnce.mock.calls).toEqual([["715:7151", "s3", SALE_SOUND_FRESH_MS]]);
     expect(readNotifHistory()["715"]?.map((e) => e.id)).toEqual(["7151"]);
     expect(qc.getQueryData<{ id: unknown }[]>(["notif-list", "715", "purchases"])?.map((r) => String(r.id)))
       .toEqual(["7151", "1"]);
   });
+
+  it("a Creator outside the chatter's model group: no toast, no sound, still recorded", async () => {
+    mockAccountId = "716";
+    mockActive = active("716", "717");
+    mockSettings = SALE_ON;
+    setModelGroup("716");
+    const Comp = await loadComponent();
+    const { container } = renderToaster(Comp);
+
+    fire("toasts", { __account_id: "717", toasts: [{ id: 7171, type: "tip", text: "tipped you $7", data: { relatedUser: { id: 784 } } }] });
+    fire("purchase_notified", {
+      __account_id: "717",
+      purchase_notified: { notif_id: "7172", fan_id: 784, message_id: 9, amount_cents: 500, created_at: RECENT_OF_TS, name: "Hidden" },
+    });
+
+    expect(container.querySelector("div.bg-panel")).toBeNull();
+    expect(mockPlayAlertOnce).not.toHaveBeenCalled();
+    expect(readNotifHistory()["717"]?.map((e) => e.id).sort()).toEqual(["7171", "7172"]);
+  });
+
+  it("a DM on the other Creator: no pop-up", async () => {
+    mockAccountId = "718";
+    mockActive = active("718", "719");
+    mockSettings = settingsWith({ toastMessage: true, bubbleMessage: false });
+    const Comp = await loadComponent();
+    const { container } = renderToaster(Comp);
+
+    fire("api2_chat_message", {
+      __account_id: "719",
+      api2_chat_message: { createdAt: nowIso(), id: 7191, text: "dm on the other creator", fromUser: { id: 785, name: "Other" } },
+    });
+
+    expect(findToastByText(container, "dm on the other creator")).toBeNull();
+    expect(container.querySelector("div.bg-panel")).toBeNull();
+  });
+});
+
+describe("NotificationToaster — money alert gate (real model group + split inbox, no fan list)", () => {
+  const SALE_ON: NotifSettings = { ...DEFAULT_NOTIF_SETTINGS, enabled: true, osPing: false,
+    toast: { ...DEFAULT_NOTIF_SETTINGS.toast, tip: true, purchases: true },
+    sounds: { ...DEFAULT_NOTIF_SETTINGS.sounds, sale: { on: true, sound: "s3" } } };
+  const active = (...ids: string[]) => ids.map((id) => ({ id, platform: "onlyfans" as const, has_session: true }));
+  const tip = (aid: string, id: number, user: object) =>
+    fire("toasts", { __account_id: aid, toasts: [{ id, type: "tip", text: `tip ${id}`, createdAt: nowIso(), data: { relatedUser: user } }] });
+  const buy = (aid: string, notif: string, fan: number) => fire("purchase_notified", {
+    __account_id: aid, purchase_notified: { notif_id: notif, fan_id: fan, message_id: 9, amount_cents: 500, created_at: nowIso(), name: "Buyer" },
+  });
+  const salePush = (aid: string, notif: string, fan: number) => {
+    let took: boolean | undefined;
+    act(() => { took = pushNotice?.({ v: 1, tag: `${aid}:${notif}`, title: "Buyer", body: "Unlocked your PPV — $5", type: "purchases",
+      account_id: aid, href: `/messages-pro/${aid}/${fan}?refresh=media&fanTab=Buyer` }); });
+    return took;
+  };
+  const panels = (c: HTMLElement) => c.querySelectorAll("div.bg-panel").length;
+
+  beforeEach(() => {
+    mockAccountId = "720";
+    mockActive = active("720", "721");
+    mockSettings = SALE_ON;
+    mockPicked = () => { throw new Error("money must not read the registered inbox gate"); };
+  });
+
+  it("(a) model group excludes B → no toast, no sound, recorded", async () => {
+    setModelGroup("720");
+    const { container } = renderToaster(await loadComponent());
+    tip("721", 7211, { id: 790 });
+    buy("721", "7212", 790);
+    expect(panels(container)).toBe(0);
+    expect(mockPlayAlertOnce).not.toHaveBeenCalled();
+    expect(readNotifHistory()["721"]?.map((e) => e.id).sort()).toEqual(["7211", "7212"]);
+  });
+
+  it("(a) a model group on a phone does not apply, as in the top bar", async () => {
+    mockDesktop = false;
+    setModelGroup("720");
+    const { container } = renderToaster(await loadComponent());
+    buy("721", "7213", 790);
+    expect(panels(container)).toBe(1);
+  });
+
+  it("(b) group includes B, window scoped to A, no fan list → toast + sound", async () => {
+    setModelGroup("720", "721");
+    const { container } = renderToaster(await loadComponent());
+    tip("721", 7221, { id: 790 });
+    expect(findToastByText(container, "tip 7221")).not.toBeNull();
+    expect(mockPlayAlertOnce.mock.calls).toEqual([["721:7221", "s3", SALE_SOUND_FRESH_MS]]);
+  });
+
+  it("(c) @username-only tip on B: fan outside the picked split → no pop; inside → pop", async () => {
+    setInboxPicks({ "721": 1 });
+    const { container, qc } = renderToaster(await loadComponent());
+    qc.setQueryData(["split-inbox", "721"], splitOf("721"));
+    mockRelayGet.mockImplementation(async (path: string) =>
+      path.endsWith("/out") ? { id: 791, username: "out" } : { id: 790, username: "in" });
+    tip("721", 7231, { username: "out" });
+    tip("721", 7232, { username: "in" });
+    await waitFor(() => expect(findToastByText(container, "tip 7232")).not.toBeNull());
+    await waitFor(() => expect(readNotifHistory()["721"]?.find((e) => e.id === "7231")?.user.id).toBe(791));
+    expect(findToastByText(container, "tip 7231")).toBeNull();
+    expect(mockPlayAlertOnce.mock.calls).toEqual([["721:7232", "s3", SALE_SOUND_FRESH_MS]]);
+  });
+
+  it("(c) a Creator's split is read only when its money arrives, not at load", async () => {
+    setInboxPicks({ "721": 1 });
+    const splitReads = () => mockRelayGet.mock.calls.filter(([path]) => String(path).startsWith("/admin/split-inbox"));
+    mockRelayGet.mockImplementation(async (path: string) => {
+      if (path.startsWith("/admin/split-inbox")) return splitOf("721");
+      throw new Error(`unmocked GET ${path}`);
+    });
+    const { container } = renderToaster(await loadComponent());
+    expect(splitReads()).toHaveLength(0);
+    buy("721", "7241", 791);
+    buy("721", "7242", 790);
+    await waitFor(() => expect(panels(container)).toBe(1));
+    expect(splitReads().map(([path]) => path)).toEqual(["/admin/split-inbox?account_id=721"]);
+    expect(mockPlayAlertOnce.mock.calls).toEqual([["721:7242", "s3", SALE_SOUND_FRESH_MS]]);
+  });
+
+  it.each([["A", "720", 0], ["B", "721", 1]])(
+    "(r2-1) a money entry whose fan stays unknown, in a window scoped to %s → pops only in B's own window, recorded either way", async (_l, scope, shown) => {
+      mockAccountId = scope;
+      mockPicked = () => true;
+      mockRelayGet.mockImplementation(async (path: string) => { throw new Error(`lookup fails: ${path}`); });
+      const { container } = renderToaster(await loadComponent());
+      tip("721", 7301, { username: "ghost" });
+      await waitFor(() => expect(mockRelayGet).toHaveBeenCalledWith(expect.stringContaining("/users/ghost"), expect.anything()));
+      await new Promise((r) => setTimeout(r, 0));
+      tip("721", 7302, { name: "Anon" });
+      expect(panels(container)).toBe(shown * 2);
+      expect(mockPlayAlertOnce).toHaveBeenCalledTimes(shown * 2);
+      expect(readNotifHistory()["721"]?.map((e) => e.id).sort()).toEqual(["7301", "7302"]);
+    });
+
+  it("(r2-2) bound by the server to group 1 on B, no saved pick: a @username tip from a group-2 fan → nothing; group-1 fan → one toast; no split read at load", async () => {
+    const splitReads = () => mockRelayGet.mock.calls.filter(([path]) => String(path).startsWith("/admin/split-inbox"));
+    mockRelayGet.mockImplementation(async (path: string) => {
+      if (path.startsWith("/admin/split-inbox")) return { ...splitOf("721"), my_group: 1 };
+      return path.endsWith("/out") ? { id: 791, username: "out" } : { id: 790, username: "in" };
+    });
+    const { container } = renderToaster(await loadComponent());
+    expect(splitReads()).toHaveLength(0);
+    tip("721", 7311, { username: "out" });
+    tip("721", 7312, { username: "in" });
+    await waitFor(() => expect(findToastByText(container, "tip 7312")).not.toBeNull());
+    await waitFor(() => expect(readNotifHistory()["721"]?.find((e) => e.id === "7311")?.user.id).toBe(791));
+    expect(findToastByText(container, "tip 7311")).toBeNull();
+    expect(mockPlayAlertOnce.mock.calls).toEqual([["721:7312", "s3", SALE_SOUND_FRESH_MS]]);
+    expect(splitReads().map(([path]) => path)).toEqual(["/admin/split-inbox?account_id=721"]);
+  });
+
+  it("(r2-2) a fan id the server sent keeps today's path: no split read without a saved pick", async () => {
+    const { container } = renderToaster(await loadComponent());
+    buy("721", "7321", 791);
+    tip("721", 7322, { id: 791 });
+    expect(panels(container)).toBe(2);
+    expect(mockRelayGet).not.toHaveBeenCalled();
+  });
+
+  it("(d) one sale on B on both lanes → one toast, one sound", async () => {
+    const { container } = renderToaster(await loadComponent());
+    fire("toasts", { __account_id: "721", toasts: [{ id: 7251, type: "purchases", text: "Unlocked your PPV — $5", createdAt: nowIso(),
+      data: { relatedUser: { id: 790, name: "Buyer" } } }] });
+    buy("721", "7251", 790);
+    expect(panels(container)).toBe(1);
+    expect(mockPlayAlertOnce.mock.calls).toEqual([["721:7251", "s3", SALE_SOUND_FRESH_MS]]);
+  });
+
+  it.each([["push first", true], ["live first", false]])("%s: a sale on B in a window scoped to A → one toast, one sound, push handled",
+    async (_label, pushFirst) => {
+      const { container } = renderToaster(await loadComponent());
+      const took = pushFirst ? salePush("721", "7261", 790) : (buy("721", "7261", 790), salePush("721", "7261", 790));
+      if (pushFirst) {
+        expect(panels(container)).toBe(1);
+        buy("721", "7261", 790);
+      }
+      expect(took).toBe(true);
+      expect(panels(container)).toBe(1);
+      expect(mockPlayAlertOnce.mock.calls).toEqual([["721:7261", "s3", SALE_SOUND_FRESH_MS]]);
+    });
+
+  it("a push for B outside the model group is claimed in the page and shows nothing", async () => {
+    setModelGroup("720");
+    const { container } = renderToaster(await loadComponent());
+    expect(salePush("721", "7271", 790)).toBe(true);
+    buy("721", "7271", 790);
+    expect(panels(container)).toBe(0);
+    expect(mockPlayAlertOnce).not.toHaveBeenCalled();
+  });
+
+  it.each([["another window's", "720"], ["its own scoped window's", "722"]])(
+    "(e) a Creator not in the active set, in %s view → no toast, no sound, no history row", async (_label, scope) => {
+      mockAccountId = scope;
+      const { container } = renderToaster(await loadComponent());
+      tip("722", 7281, { id: 790 });
+      buy("722", "7282", 790);
+      expect(panels(container)).toBe(0);
+      expect(mockPlayAlertOnce).not.toHaveBeenCalled();
+      expect(readNotifHistory()["722"] ?? []).toEqual([]);
+    });
 });
 
 describe("NotificationToaster — per-platform switches", () => {
@@ -805,8 +1027,8 @@ describe("NotificationToaster — purchase_notified PPV unlock", () => {
   });
 
   it.each([
-    ["360 s old (the slow poll's catch) toasts and plays the sale sound", "407", 360, true],
-    ["480 s old toasts without the sound", "408", 480, false],
+    ["9 min old (inside the server pop-up window) toasts and plays the sale sound", "407", 540, true],
+    ["11 min old toasts without the sound", "408", 660, false],
   ] as const)("%s", async (_l, aid, ageS, sound) => {
     mockAccountId = aid;
     const base = settingsForPurchases(true);
@@ -817,7 +1039,7 @@ describe("NotificationToaster — purchase_notified PPV unlock", () => {
     fireBuy(aid, unlock({ notif_id: `9${aid}`, created_at: new Date(Date.now() - ageS * 1000).toISOString() }));
 
     expect(findToastByText(container, "Unlocked your PPV — $8.20")).not.toBeNull();
-    expect(mockPlayAlertOnce.mock.calls).toEqual(sound ? [[`${aid}:9${aid}`, "s12"]] : []);
+    expect(mockPlayAlertOnce.mock.calls).toEqual(sound ? [[`${aid}:9${aid}`, "s12", SALE_SOUND_FRESH_MS]] : []);
   });
 
   it("a payload with no notification id is ignored — it could not dedupe", async () => {
@@ -1035,7 +1257,7 @@ describe("NotificationToaster — Web Push", () => {
     fire("purchase_notified", buy);
     fire("purchase_notified", buy);
     expect(count(container, "Unlocked your PPV")).toBe(1);
-    expect(mockPlayAlertOnce.mock.calls).toEqual([["900:9060", "s12"]]);
+    expect(mockPlayAlertOnce.mock.calls).toEqual([["900:9060", "s12", SALE_SOUND_FRESH_MS]]);
   });
 
   it("sale sound ignores a replayed old purchase and plays a fresh purchase once", async () => {
@@ -1049,7 +1271,7 @@ describe("NotificationToaster — Web Push", () => {
     const fresh = buy("9062", new Date().toISOString());
     fire("purchase_notified", fresh);
     fire("purchase_notified", fresh);
-    expect(mockPlayAlertOnce.mock.calls).toEqual([["900:9062", "s12"]]);
+    expect(mockPlayAlertOnce.mock.calls).toEqual([["900:9062", "s12", SALE_SOUND_FRESH_MS]]);
   });
 
   it("sale sound: a tip plays it, a DM does not", async () => {
@@ -1059,7 +1281,7 @@ describe("NotificationToaster — Web Push", () => {
     fire("api2_chat_message", dm(9070, "just a dm"));
     expect(mockPlayAlertOnce).not.toHaveBeenCalled();
     fire("toasts", { __account_id: "900", toasts: [{ id: 9071, type: "tip", text: "tipped you $10", data: { relatedUser: { id: 779, name: "Tipper" } } }] });
-    expect(mockPlayAlertOnce.mock.calls).toEqual([["900:9071", "s3"]]);
+    expect(mockPlayAlertOnce.mock.calls).toEqual([["900:9071", "s3", SALE_SOUND_FRESH_MS]]);
   });
 
   it("sale sound off by the master switch → silent tip", async () => {

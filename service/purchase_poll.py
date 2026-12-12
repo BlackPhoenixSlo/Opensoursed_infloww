@@ -145,6 +145,55 @@ async def poll_now(account_id: str) -> dict | None:
         return None
 
 
+_reconnect_tasks: set[asyncio.Task] = set()
+_reconnect_pending: set[str] = set()
+_reconnect_limit: tuple[asyncio.AbstractEventLoop, asyncio.Semaphore] | None = None
+_reconnect_next_start = 0.0
+
+
+def socket_reconnected(account_id: str) -> None:
+    global _reconnect_next_start
+    if account_id in _reconnect_pending:
+        return
+    _reconnect_pending.add(account_id)
+    now = time.monotonic()
+    delay = max(0.0, _reconnect_next_start - now)
+    _reconnect_next_start = now + delay + _FAST_POLL_STAGGER_S
+    t = asyncio.ensure_future(_poll_after_reconnect(account_id, delay))
+    _reconnect_tasks.add(t)
+    t.add_done_callback(_reconnect_tasks.discard)
+
+
+def _reconnect_sem() -> asyncio.Semaphore:
+    global _reconnect_limit
+    loop = asyncio.get_running_loop()
+    if _reconnect_limit is None or _reconnect_limit[0] is not loop:
+        _reconnect_limit = (loop, asyncio.Semaphore(_FAST_POLL_CONCURRENCY))
+    return _reconnect_limit[1]
+
+
+async def _poll_after_reconnect(account_id: str, delay: float) -> None:
+    try:
+        await asyncio.sleep(delay)
+        async with _reconnect_sem():
+            tier = await _poll_tier(account_id)
+            while (inflight := _poll_inflight.get(account_id)) is not None and not inflight.done():
+                await asyncio.wait({inflight})
+            now = time.monotonic()
+            if not poll_decide.reconnect_poll(_poll_state.get(account_id), tier, now):
+                return
+            t = _single_flight(account_id, tier)
+            if t is None:
+                return
+            _poll_state[account_id] = poll_decide.reconnect_polled(_poll_state.get(account_id), now)
+            log.info("ingest_tx_reconnect_poll account=%s tier=%s", account_id, tier)
+            await asyncio.wait({t})
+    except Exception:
+        log.warning("ingest_tx_reconnect_poll_failed account=%s", account_id, exc_info=True)
+    finally:
+        _reconnect_pending.discard(account_id)
+
+
 async def start_fast_poll() -> None:
     log.info("ingest_tx_fast_poll_started tick=%ds slow=%ds limit=%d",
              poll_decide.FAST_S, poll_decide.SLOW_S, _FAST_PAGE_LIMIT)

@@ -216,8 +216,6 @@ export const FANVUE_ENTRIES_DATA: NavLinkData[] = [
   { label: "My Automations", href: `${FANVUE_BASE}/automations`, flag: "fanvue_manager", anyOf: AUTOMATION_PAGES, control: "nav#/automations" },
 ];
 
-export { isFanvuePath } from "@/lib/popoutRoute";
-
 export const PRIVACY_MANAGER_LINKS: NavLinkData[] = [
   { label: "Homepage", href: "/privacy-manager/home", flag: "privacy_manager", permission: "/of-manager/home" },
   { label: "Profile", href: "/privacy-manager/profile", flag: "privacy_manager", permission: "/of-manager/profile" },
@@ -382,8 +380,3 @@ export function visibleSidebar<N extends NavNodeData>(nodes: N[], f: NavFilter):
   }
   return out;
 }
-
-export {
-  fanDeepLinkHref, hasCreatorColumn, isPopoutRoute, onPopoutClick, openPopout,
-  POPOUT_FEATURES, POPOUT_WINDOW, rendersAlone,
-} from "@/lib/popoutRoute";

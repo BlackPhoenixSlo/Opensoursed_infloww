@@ -742,7 +742,11 @@ describe("useChatList: a filter a Creator's Platform cannot honour reads nothing
   const FAN_OF: Record<string, number> = { "acct-a": 1, "acct-b": 2, "acct-f": 3 };
   const sent = () => relayGet.mock.calls
     .filter((c) => String(c[0]).startsWith("/api/of/v2/chats"))
-    .map((c) => [c[0], c[1]]);
+    .map((c) => {
+      const { up, ...ctx } = c[1] as { up?: string[] };
+      expect(up).toEqual([expect.any(String)]);
+      return [c[0], ctx];
+    });
   const asFansly = (id: string) => client.setQueryData(["chatter", "self", "accounts"], [{ account_id: id, platform: "fansly" }]);
   beforeEach(() => {
     serve = (aid) => ({ list: [row(FAN_OF[aid], "2026-08-25T10:00:00Z")], hasMore: false });

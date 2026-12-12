@@ -229,8 +229,8 @@ SSE_TYPES = frozenset({
 
 ANY_SCOPE_TYPES = frozenset({"creator_warmed", "creator_refreshed", "chat_read_changed", "chat_restrict_changed",
                              "chat_responded", "transaction_recorded", "purchase_notified", "toasts", "chat_bumped"})
-# The app resets its +1 overlay on reconnect and refetches the roster, so a replayed bump would count twice.
-UNRINGED_TYPES = frozenset({"chat_bumped"})
+# Live only: a replayed bump counts twice (the app resets its +1s on reconnect), a replayed typing dot is stale.
+UNRINGED_TYPES = frozenset({"chat_bumped", "chat_typing"})
 MONEY_TOAST_TYPES = frozenset({"tip", "tips", "purchase", "purchases", "paided_message"})
 
 # Another creator's home-feed frames were ~82% of WS traffic (measured, 8,451 of 10,308 rows) and nothing reads them; the account's OWN post_published is kept.
@@ -338,6 +338,8 @@ def _missed(st: Rings, last_id: Optional[str], sees: Callable[[str], bool],
 
 
 def decide_ring(st: Rings, ev: Published) -> Rings:
+    if first_key(ev.frame) in UNRINGED_TYPES:
+        return st
     seq = st.seq + 1
     key = ring_key(ev.frame)
     ring = st.rings.get(key, ())

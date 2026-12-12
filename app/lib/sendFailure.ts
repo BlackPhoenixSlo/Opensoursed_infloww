@@ -14,7 +14,6 @@ export const PAUSED: SendFailure = { reason: PAUSED_REASON, paused: true };
 export const notYetReason = (platform = "this platform") => `Not available on ${platform} yet`;
 export const lacksReason = (platform = "This platform") => `${platform} doesn't support this`;
 export const NOT_YET_REASON = notYetReason();
-export const ATTACH_AGAIN_REASON = "The upload didn't finish — attach the file again";
 export const UNREACHABLE_REASON = "Can't reach the platform right now.";
 export const TIMED_OUT_REASON = "The platform timed out.";
 const TRANSPORT_REASON = new Map<unknown, string>([

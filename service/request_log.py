@@ -11,6 +11,7 @@ from urllib.parse import unquote_plus
 import cell_stats
 from auth import get_request_user
 from chatters import get_request_chatter
+from of_client import READ_TIMING
 
 log = logging.getLogger("of-relay")
 _SKIP = frozenset({"/livez", "/health"})
@@ -70,6 +71,12 @@ def _slow_ms() -> float:
         return 1000.0
 
 
+def _server_timing(t: dict) -> bytes:
+    ms = lambda k: int(t.get(k, 0.0) * 1000)  # noqa: E731
+    up, calls = max(0, ms("call_s") - ms("signed_wait_s")), int(max(t.get("of_calls", 0), t.get("up_calls", 0)))
+    return f"up;dur={up}, upn;dur={calls}, lane;dur={ms('lane_wait_s')}, sign;dur={ms('signed_wait_s')}".encode()
+
+
 class RequestLog:
     def __init__(self, app, redact=lambda path: path):
         self.app, self.redact = app, redact
@@ -81,6 +88,8 @@ class RequestLog:
         rid = _clean(hdrs.get(b"x-request-id")) or _new_rid()
         scope.setdefault("state", {})["request_id"] = rid
         t0, done, status, stream = time.perf_counter(), None, 500, False
+        timing: dict = {}
+        timing_token = READ_TIMING.set(timing)
 
         async def send_wrap(msg):
             nonlocal done, status, stream
@@ -88,7 +97,8 @@ class RequestLog:
                 status = msg["status"]
                 stream = any(k.lower() == b"content-type" and v.startswith(b"text/event-stream")
                              for k, v in msg.get("headers", ()))
-                msg = {**msg, "headers": [*msg.get("headers", ()), (b"x-request-id", rid.encode())]}
+                added = [(b"x-request-id", rid.encode())] + ([] if stream else [(b"server-timing", _server_timing(timing))])
+                msg = {**msg, "headers": [*msg.get("headers", ()), *added]}
             elif msg["type"] == "http.response.body" and not msg.get("more_body", False):
                 done = time.perf_counter()
             await send(msg)
@@ -96,6 +106,7 @@ class RequestLog:
         try:
             await self.app(scope, receive, send_wrap)
         finally:
+            READ_TIMING.reset(timing_token)
             ms = ((done or time.perf_counter()) - t0) * 1000
             route = scope.get("route")
             path = getattr(route, "path_format", None) or getattr(route, "path", None)

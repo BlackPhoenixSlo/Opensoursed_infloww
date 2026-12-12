@@ -1,6 +1,6 @@
 import type { SavedReplyDraft } from "@/hooks/useSavedReplies";
 import type { FanVaultEntry } from "@/hooks/useFanVaultHistory";
-import type { PickedTemplate } from "@/components/chat/TemplatePicker";
+import type { PickedTemplate } from "@/components/chat/pickedTemplate";
 import type { OFMessage } from "@/lib/relay";
 import { vaultFilesFromChat } from "@/lib/vaultFiles";
 import { giphyUrl } from "@/lib/ofMedia";

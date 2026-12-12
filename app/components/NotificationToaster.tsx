@@ -8,6 +8,7 @@ import { moreLabel } from "@/components/chat/msgNotif";
 import { FanOnlineDot, ONLINE_DOT_TOP_RIGHT } from "@/components/chat/OnlineDot";
 import { useOptionalChatter } from "@/contexts/ChatterContext";
 import { useOptionalUser } from "@/contexts/UserContext";
+import { useAccessChangeNotices } from "@/hooks/useAccessChangeNotices";
 import { useInboxRealtime } from "@/hooks/useInboxRealtime";
 import { lazyModule, useLazyModuleState } from "@/lib/lazyModule";
 import { proxyImage } from "@/lib/mediaUrl";
@@ -166,6 +167,7 @@ function NoticeBridge() {
 }
 
 export function NotificationToaster() {
+  useAccessChangeNotices();
   return (
     <>
       <NotificationDeltaPoller />

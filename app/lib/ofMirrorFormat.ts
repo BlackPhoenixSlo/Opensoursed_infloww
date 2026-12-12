@@ -5,7 +5,7 @@ import {
   COLOR_CLASSES, COLORS, DROP_CONTENT, runsHtml, SIZE_CLASSES, SIZES, type Run,
 } from "@/lib/ofRichTokens";
 
-export { COLOR_CLASSES, COLORS, DROP_CONTENT, runsHtml, SIZE_CLASSES, SIZES, type Run };
+export { COLOR_CLASSES, COLORS, SIZE_CLASSES, SIZES };
 const COLOR_RE = { test: (c: string) => COLOR_CLASSES.has(c) };
 const SIZE_RE = { test: (c: string) => SIZE_CLASSES.has(c) };
 

@@ -10,7 +10,7 @@ import { useSplitInboxes } from "@/hooks/useSplitInbox";
 import { cellMode } from "@/lib/cellFlag";
 import type { FanId } from "@/lib/fanId";
 import {
-  INBOX_GROUP_EVENT, inboxGroupStorageKey, migrateLegacyPicks, parseInboxGroupPicks, type InboxGroupPicks,
+  INBOX_GROUP_EVENT, inboxGroupStorageKey, readInboxPicks, type InboxGroupPicks,
 } from "@/lib/inboxGroupPicks";
 import { effectiveInboxScope } from "@/lib/splitInbox";
 import { readStored, subscribeToStorage } from "@/lib/storageSync";
@@ -39,10 +39,6 @@ export function useInboxCreators(): readonly string[] {
   const { scope } = useScope();
   const accounts = usePlatformAccounts(undefined, cellMode());
   return useMemo(() => scope.kind === "model" ? [scope.accountId] : accounts.map((a) => a.id), [scope, accounts]);
-}
-
-export function readInboxPicks(storageKey: string | null, raw = readStored(storageKey)): InboxGroupPicks {
-  return migrateLegacyPicks(parseInboxGroupPicks(raw));
 }
 
 export function useEffectiveInbox(accountIds: readonly string[], transient?: InboxGroupPicks) {

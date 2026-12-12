@@ -1,6 +1,6 @@
 import { sendKey, withRetainedOp } from "@/lib/opId";
 import { fanSentKey } from "@/hooks/useSavedReplies";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { act, cleanup, render as renderUi, renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { dehydrate, hydrate, QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -11,6 +11,7 @@ import { relay, RelayError, sendTransportOutcome, type OFChatItem, type OFMessag
 import { failMsg } from "@/lib/threadCache";
 import { BubbleStatusRow } from "@/components/chat/BubbleMeta";
 import { sendStash } from "@/lib/sendStash";
+import { noteSendInput } from "@/lib/sendPerf";
 import { UNCERTAIN_REASON } from "@/lib/sendFailure";
 import { chatterAccountsQuery } from "@/lib/chatterAccounts";
 import { snapshotOptions } from "@/lib/persistPolicy";
@@ -62,6 +63,7 @@ vi.mock("@/lib/perfLog", () => {
     perf.events.push({ opId, kind, phase, meta });
   };
   return {
+    nowMs: () => Date.now(),
     perfOpId: (scope: string) => `${scope}:${++perf.n}`,
     perfLog: push,
     perfDelivered: (opId: string, kind: string, meta?: Record<string, unknown>) => push(opId, kind, "delivered", meta),
@@ -272,6 +274,36 @@ describe("useSendMessage chat-list cache scoping", () => {
     const absent = client.getQueryData<Infinite>(KEY_FILTERED_ABSENT)!;
     expect(rowIds(absent)).toEqual([OTHER]);
     expect(absent.pages[0].rows[0].lastMessage?.text).toBe("old");
+  });
+
+  it("patches the chat list after the bubble's paint, and a settle before that paint patches first", async () => {
+    client.setQueryData(KEY_UNFILTERED, infinite([chatRow(OTHER), chatRow(FAN)]));
+    const frames: FrameRequestCallback[] = [];
+    const raf = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => frames.push(cb));
+    let finish!: (v: unknown) => void;
+    vi.mocked(relay.post).mockImplementationOnce(() => new Promise((r) => { finish = r; }));
+    try {
+      const { result } = renderHook(
+        () => useSendMessage({ accountId: ACCT, fanId: FAN, fromUserId: 100, fromUserName: "you", hookHandle: stubHandle() }),
+        { wrapper },
+      );
+      let sending!: Promise<unknown>;
+      act(() => { sending = result.current.send({ text: "after paint" })!; });
+      expect(rowIds(client.getQueryData<Infinite>(KEY_UNFILTERED)!)).toEqual([OTHER, FAN]);
+      act(() => { frames.shift()!(0); frames.shift()!(0); });
+      const top = client.getQueryData<Infinite>(KEY_UNFILTERED)!.pages[0].rows[0];
+      expect([top.withUser.id, top.lastMessage?.text, top.lastMessage?._sendState]).toEqual([FAN, "after paint", "pending"]);
+
+      await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
+      await act(async () => { finish({ id: 777, media: [] }); await sending; });
+
+      await act(async () => { await result.current.send({ text: "settled first" }); });
+      expect(frames.length).toBeGreaterThan(0);
+      const settled = client.getQueryData<Infinite>(KEY_UNFILTERED)!.pages[0].rows[0];
+      expect([settled.withUser.id, settled.lastMessage?.text, settled.lastMessage?._sendState]).toEqual([FAN, "settled first", undefined]);
+    } finally {
+      raf.mockRestore();
+    }
   });
 
   it("does not bleed the patch into another account's chat-list cache", async () => {
@@ -841,6 +873,108 @@ describe("useSendMessage chat.send timing", () => {
     await act(async () => { await result.current.send({ text: "hi" }); });
     expect(sendEvents().map((e) => e.phase)).toEqual(["requested", "done"]);
     expect(sendEvents()[1].meta).toMatchObject({ confirmed: false });
+  });
+
+  it("splits a send into queue, net and reconcile, path direct, no outbox fields", async () => {
+    const now = 1_000_000;
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+    try {
+      let answerFirst!: (m: OFMessage) => void;
+      vi.mocked(relay.post)
+        .mockImplementationOnce(() => new Promise((r) => { answerFirst = r as (m: OFMessage) => void; }))
+        .mockImplementationOnce(() => { clock.mockReturnValue(now + 4_200); return Promise.resolve({ id: 2, media: [] } as unknown as OFMessage); });
+      const handle = stubHandle();
+      vi.mocked(handle.reconcileLocal).mockImplementation(() => { clock.mockReturnValue(Date.now() + 700); });
+      const result = render(handle);
+      let sends: Array<Promise<unknown>> = [];
+      await act(async () => { sends = [result.current.send({ text: "one" }), result.current.send({ text: "two" })]; await Promise.resolve(); });
+      clock.mockReturnValue(now + 3_000);
+      await act(async () => { answerFirst({ id: 1, media: [] } as unknown as OFMessage); await Promise.all(sends); });
+      const [first, second] = sendEvents().filter((e) => e.phase === "done");
+      expect(first.meta).toMatchObject({ queueMs: 0, netMs: 3_000, reconcileMs: 700, path: "direct" });
+      expect(second.meta).toMatchObject({ queueMs: 3_700, netMs: 500, reconcileMs: 700, path: "direct", totalMs: 4_900 });
+      for (const f of ["holdMs", "preIdbMs", "postIdbMs"]) expect(second.meta).not.toHaveProperty(f);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("an upload wait stays out of queueMs", async () => {
+    const now = 1_000_000;
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+    try {
+      let land!: (m: VaultMedia[]) => void;
+      const done = new Promise<VaultMedia[]>((r) => { land = r; });
+      const file = new File(["x"], "a.jpg", { type: "image/jpeg" });
+      const result = render();
+      await act(async () => {
+        await result.current.send({ text: "pic", uploads: [{ file, previewUrl: null, done, cancel: () => {} }] });
+      });
+      clock.mockReturnValue(now + 4_000);
+      await act(async () => { land([{ id: 5, type: "photo", files: null }]); await done; });
+      await act(async () => { await Promise.resolve(); });
+      const del = sendEvents().find((e) => e.phase === "done")!;
+      expect(del.meta).toMatchObject({ uploadWaitMs: 4_000, queueMs: 0, netMs: 0, reconcileMs: 0 });
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("a send that fails on the wire logs netMs and no reconcileMs", async () => {
+    vi.mocked(relay.post).mockRejectedValueOnce(new RelayError(400, { detail: { message: "no" } }));
+    const result = render();
+    await act(async () => { await result.current.send({ text: "x" }); });
+    const errEv = sendEvents().find((e) => e.phase === "error")!;
+    expect(errEv.meta).toMatchObject({ netMs: expect.any(Number), queueMs: expect.any(Number), path: "direct" });
+    expect(errEv.meta).not.toHaveProperty("reconcileMs");
+  });
+
+  it("carries the input delay noted at the click to the done row", async () => {
+    const origin = vi.spyOn(performance, "timeOrigin", "get").mockReturnValue(0);
+    onTestFinished(() => origin.mockRestore());
+    const clickedAt = Date.now();
+    noteSendInput(clickedAt, clickedAt - 40);
+    const result = render();
+    await act(async () => { await result.current.send({ text: "hi", clickedAt }); });
+    const [req, done] = sendEvents();
+    expect(req).toMatchObject({ phase: "requested" });
+    expect(req.opId).toMatch(/^chat\.send:/);
+    expect(done).toMatchObject({ opId: req.opId, phase: "done", meta: { inputDelayMs: 40 } });
+  });
+
+  it.each(["markSendQueued", "markSendAnswered"])("a throw at %s leaves the send delivered and confirmed", async (mark) => {
+    const real = Date.now.bind(Date);
+    let thrown = 0;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => {
+      if (new Error().stack?.includes(mark)) { thrown += 1; throw new Error("clock broke"); }
+      return real();
+    });
+    onTestFinished(() => clock.mockRestore());
+    const handle = stubHandle();
+    const result = render(handle);
+    let outcome: Awaited<ReturnType<typeof result.current.send>>;
+    await act(async () => { outcome = await result.current.send({ text: "hi" }); });
+    expect(outcome!).toMatchObject({ failure: null });
+    expect(handle.reconcileLocal).toHaveBeenCalledTimes(1);
+    expect(handle.failLocal).not.toHaveBeenCalled();
+    expect(sendEvents().map((e) => e.phase)).toEqual(["requested", "done"]);
+    expect(sendEvents()[1].meta).toMatchObject({ confirmed: true });
+    expect(thrown).toBeGreaterThan(0);
+  });
+
+  it("a failed POST ends netMs at the wire failure, not after error handling", async () => {
+    const now = 1_000_000;
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+    onTestFinished(() => clock.mockRestore());
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => { clock.mockReturnValue(now + 2_500); });
+    onTestFinished(() => warn.mockRestore());
+    vi.mocked(relay.post).mockImplementationOnce(() => {
+      clock.mockReturnValue(now + 2_000);
+      return Promise.reject(new RelayError(400, { detail: { message: "no" } }));
+    });
+    const result = render();
+    await act(async () => { await result.current.send({ text: "x" }); });
+    expect(sendEvents().find((e) => e.phase === "error")!.meta).toMatchObject({ netMs: 2_000, totalMs: 2_500 });
   });
 
   it("Retry is a new telemetry attempt but keeps the send X-Op-Id", async () => {

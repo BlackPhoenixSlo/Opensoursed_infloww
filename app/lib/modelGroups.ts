@@ -74,6 +74,10 @@ export function activeModelGroup(store: ModelGroups): ModelGroup | null {
   return store.groups.find((g) => g.id === store.active) ?? null;
 }
 
+export function groupIncludes(ids: ReadonlySet<string> | null, scopedId: string | null): (accountId: string) => boolean {
+  return ids === null ? everyCreator : (id) => id === scopedId || ids.has(id);
+}
+
 export function inModelGroup<T extends { id: string }>(accounts: T[], ids: ReadonlySet<string> | null): T[] {
   return ids === null ? accounts : accounts.filter((a) => ids.has(a.id));
 }

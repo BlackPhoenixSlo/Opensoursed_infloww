@@ -1,3 +1,4 @@
+import { whenAllowed, type Verdict } from "@/lib/moneyAlertGate";
 import { useEffect, useState } from "react";
 import type { QueryClient } from "@tanstack/react-query";
 
@@ -453,12 +454,12 @@ export function pushArrival(raw: unknown, now = Date.now()): Arrival | null {
 }
 
 export function deliverPushNotice(
-  raw: unknown, settingsFor: (aid: string) => NotifSettings | null,
-  allows: (arrival: Arrival) => boolean = () => true,
+  raw: unknown, settingsFor: (aid: string, arrival: Arrival) => NotifSettings | null,
+  allows: (arrival: Arrival) => Verdict = () => true,
 ): boolean {
   const a = pushArrival(raw);
-  const settings = a && settingsFor(a.accountId);
+  const settings = a && settingsFor(a.accountId, a);
   if (!a || !settings) return false;
-  if (allows(a) && claimUnseen(a.accountId, a.id)) pingNotification(settings, a);
+  whenAllowed(allows(a), () => { if (claimUnseen(a.accountId, a.id)) pingNotification(settings, a); });
   return true;
 }

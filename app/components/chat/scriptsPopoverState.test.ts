@@ -7,7 +7,7 @@ import {
   scriptsPopoverReducer, sentBadge, slashRows, slashSheet, sourceVisible,
   type Action, type PopoverEntries, type PopoverItem, type PopoverState, type SlashTab,
 } from "./scriptsPopoverState";
-import { fromLocal, type PickedTemplate } from "./TemplatePicker";
+import { fromLocal, type PickedTemplate } from "./pickedTemplate";
 
 const run = (actions: Action[], from: PopoverState = INITIAL) => actions.reduce(scriptsPopoverReducer, from);
 

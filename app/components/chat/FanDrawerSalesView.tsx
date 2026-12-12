@@ -13,9 +13,7 @@ import {
   fmtFullDateTime, formatAccounting,
   type LightboxMedia, type PpvPoint, type PpvSaleThumb,
 } from "./fanDrawerSales";
-import { PricePill, UnsoldPpvsSection } from "./FanDrawerUnsoldSection";
-
-export { UnsoldPpvsSection };
+import { PricePill } from "./FanDrawerUnsoldSection";
 
 const INITIAL_SALE_ROWS = 3;
 

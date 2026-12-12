@@ -33,10 +33,10 @@ function fire(key: string, fireAt: number) {
   publish();
   const settings = readNotifSettings();
   if (settings.osPing && !document.hasFocus()) {
-    void import("@/lib/osNotify").then(({ osNotify }) => osNotify({ id: key, title: "Timed reminder", body: "Time's up" }));
+    void import("@/lib/osNotify").then(({ osNotify }) => osNotify({ id: key, title: "Timed reminder", body: "Time's up" })).catch(() => {});
   }
   if (settings.sounds.reminder.on) {
-    void import("@/lib/alertSounds").then(({ playAlertOnce }) => playAlertOnce(key, settings.sounds.reminder.sound));
+    void import("@/lib/alertSounds").then(({ playAlertOnce }) => playAlertOnce(key, settings.sounds.reminder.sound)).catch(() => {});
   }
 }
 

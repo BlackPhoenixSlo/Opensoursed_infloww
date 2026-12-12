@@ -1,6 +1,6 @@
-import { missingCells, relaysOf, type Merged, type RelayPart } from "@/lib/cellRelays";
+import { missingCells, type Merged, type RelayPart } from "@/lib/cellRelays";
 
-export { missingCells, relaysOf, type Merged, type RelayPart };
+export type { Merged };
 
 export type Tagged<R> = R & { cell: string | null };
 

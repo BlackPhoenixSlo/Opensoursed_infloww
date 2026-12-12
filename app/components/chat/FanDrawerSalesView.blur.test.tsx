@@ -5,7 +5,8 @@ import { type FanChatMediaItem } from "@/hooks/useFanChatMedia";
 import { minorDigits } from "@/lib/format";
 import { ppvTimeline } from "./fanDrawerSales";
 import { PpvTimelineChart } from "./PpvTimelineChart";
-import { MediaLightbox, PpvSalesSection, UnsoldPpvsSection } from "./FanDrawerSalesView";
+import { MediaLightbox, PpvSalesSection } from "./FanDrawerSalesView";
+import { UnsoldPpvsSection } from "./FanDrawerUnsoldSection";
 
 const item: FanChatMediaItem = {
   id: 1, text: "hi", price: 10, isFree: false, isOpened: false, isFromQueue: false,

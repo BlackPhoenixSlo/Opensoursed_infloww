@@ -68,7 +68,3 @@ export function useLazyModuleState<T>(m: LazyModule<T>, want = true, rethrow = t
 export function useLazyModule<T>(m: LazyModule<T>, want = true): T | undefined {
   return useLazyModuleState(m, want).mod;
 }
-
-export function useLazyModuleQuiet<T>(m: LazyModule<T>, want = true): T | undefined {
-  return useLazyModuleState(m, want, false).mod;
-}

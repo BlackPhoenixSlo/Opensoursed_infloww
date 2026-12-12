@@ -17,6 +17,7 @@ const restartFired: Make = (s) => ({ type: "RestartFired", token: s.restart! });
 const retryFired: Make = (s) => ({ type: "RetryFired", token: s.retry! });
 const flushFired: Make = (s) => ({ type: "Flush", token: s.flush!.token });
 const giveUp: Make = (s) => ({ type: "Errored", now: T, ready: CLOSED, gen: s.gen });
+const scopeTo = (scope: Scope, now = T): BusInput => ({ type: "SetScope", scope, now });
 const frame = (now: number, events: Queued[] = [], id = ""): BusInput => ({ type: "Frame", now, ready: OPEN, id, events });
 
 function settle(start: BusState, inputs: Make[], listener: (fx: BusEffect) => Make[] = () => []): Decision {
@@ -60,7 +61,7 @@ function once(when: (fx: BusEffect) => boolean, call: Make[]): (fx: BusEffect) =
   };
 }
 
-const opened = () => settle(initialBusState, [{ type: "SetScope", scope: "all" }, restartFired]).state;
+const opened = () => settle(initialBusState, [scopeTo("all"), restartFired]).state;
 const live = () => settle(opened(), [{ type: "Opened", now: T, ready: OPEN }, frame(T, [], "e1.1")]).state;
 
 const kinds = (fx: BusEffect[]) => fx.map((e) => e.type);
@@ -191,7 +192,7 @@ describe("renew on a refused open", () => {
 describe("pause / resume", () => {
   it.each<[string, Make[]]>([
     ["RetryFired after Pause", [{ type: "Pause" }]],
-    ["RetryFired after Pause then a scope change", [{ type: "Pause" }, { type: "SetScope", scope: "model:7" }, restartFired]],
+    ["RetryFired after Pause then a scope change", [{ type: "Pause" }, scopeTo("model:7"), restartFired]],
   ])("%s is a no-op", (_n, before) => {
     const armed = step(live(), giveUp).state;
     const s = settle(armed, before).state;
@@ -210,9 +211,9 @@ describe("pause / resume", () => {
   it.each<[string, Make[], { scope: Scope; lastEventId: string }[]]>([
     ["resume reopens from the last event id", [{ type: "Pause" }, { type: "Resume" }],
       [{ scope: "all", lastEventId: "e1.1" }]],
-    ["a scope change while paused opens nothing", [{ type: "Pause" }, { type: "SetScope", scope: "model:7" }, restartFired], []],
+    ["a scope change while paused opens nothing", [{ type: "Pause" }, scopeTo("model:7"), restartFired], []],
     ["…and resume then opens the new scope, from the last event id",
-      [{ type: "Pause" }, { type: "SetScope", scope: "model:7" }, restartFired, { type: "Resume" }],
+      [{ type: "Pause" }, scopeTo("model:7"), restartFired, { type: "Resume" }],
       [{ scope: "model:7", lastEventId: "e1.1" }]],
     ["pause twice, resume once", [{ type: "Pause" }, { type: "Pause" }, { type: "Resume" }],
       [{ scope: "all", lastEventId: "e1.1" }]],
@@ -236,14 +237,14 @@ describe("listeners that call back into the bus", () => {
   const isApplyOf = (type: string) => (fx: BusEffect) => fx.type === "Apply" && fx.events[0][0] === type;
   const isNotify = (fx: BusEffect) => fx.type === "NotifyConnected";
 
-  it.each<[string, Make[], Make, boolean]>([
-    ["Pause", [], { type: "Pause" }, false],
-    ["RetryFired", [giveUp], retryFired, true],
-  ])("a reconnect (%s) with a queue stops at its Apply; the teardown is a follow-up", (_n, setup, trigger, resume) => {
+  it.each<[string, Make[], Make]>([
+    ["Pause", [], { type: "Pause" }],
+    ["RetryFired", [giveUp], retryFired],
+  ])("a reconnect (%s) with a queue stops at its Apply; the teardown is a follow-up", (_n, setup, trigger) => {
     const s = settle(queued(), setup).state;
     const d = decide(s, build(trigger, s));
     expect(kinds(d.effects)).toEqual(["Apply", "Then"]);
-    expect(thenOf(d)).toEqual({ type: "Teardown", resume });
+    expect(thenOf(d)).toEqual({ type: "Teardown" });
   });
 
   it("a frame that changes the connected state admits its events after the state listeners", () => {
@@ -254,7 +255,7 @@ describe("listeners that call back into the bus", () => {
 
   it.each<[string, () => BusState, Make[], (fx: BusEffect) => boolean, Make[], BusEffect["type"][], EventEnvelope[]]>([
     ["a pause from the flush's Apply, before the restart's teardown: no socket opened",
-      queued, [{ type: "SetScope", scope: "model:7" }, restartFired], isApplyOf("api2_chat_message"), [{ type: "Pause" }],
+      queued, [scopeTo("model:7"), restartFired], isApplyOf("api2_chat_message"), [{ type: "Pause" }],
       ["After", "Apply", "Close", "NotifyConnected", "Close"], []],
     ["a pause from an `__error` listener: no retry armed",
       live, [giveUp], isApplyOf("__error"), [{ type: "Pause" }],
@@ -357,7 +358,7 @@ describe("staleness", () => {
   });
 
   it("guard: a scope restart armed: the stale tick leaves the reopen to it", () => {
-    const s = step(live(), { type: "SetScope", scope: "model:7" }).state;
+    const s = step(live(), scopeTo("model:7")).state;
     expect(s.restart).not.toBeNull();
     expect(reopens(settle(s, [tick(T + STALE_MS), tick(T + 10 * STALE_MS)]).effects)).toEqual([]);
   });
@@ -426,10 +427,10 @@ describe("staleness", () => {
       expect(opens(d.effects)).toEqual([]);
     });
 
-    it("SetScope from the down callback: nothing opens on the new scope with the old cursor; the restart opens it fresh", () => {
-      const d = settle(live(), [tick(T + STALE_MS)], once(isDown, [{ type: "SetScope", scope: "model:7" }]));
+    it("SetScope from the down callback: nothing opens on the new scope until the restart, which opens it from the cursor", () => {
+      const d = settle(live(), [tick(T + STALE_MS)], once(isDown, [scopeTo("model:7")]));
       expect(opens(d.effects)).toEqual([]);
-      expect(opens(step(d.state, restartFired).effects)).toEqual([{ scope: "model:7", lastEventId: "" }]);
+      expect(opens(step(d.state, restartFired).effects)).toEqual([{ scope: "model:7", lastEventId: "e1.1" }]);
     });
   });
 
@@ -494,7 +495,7 @@ describe("adaptive apply", () => {
   it.each<[string, Make[], BusEffect["type"][], Queued[]]>([
     ["Flush", [flushFired], ["Apply"], six],
     ["Pause", [{ type: "Pause" }], ["Apply", "Close", "NotifyConnected"], six],
-    ["RestartFired after SetScope", [{ type: "SetScope", scope: "model:7" }, restartFired],
+    ["RestartFired after SetScope", [scopeTo("model:7"), restartFired],
       ["After", "Apply", "Close", "NotifyConnected", "Open"], six],
     ["RetryFired", [giveUp, retryFired],
       ["NotifyConnected", "Apply", "After", "Renew", "Apply", "Close", "Open"], [["__error", { readyState: CLOSED }], ...six]],
@@ -519,13 +520,13 @@ describe("scope", () => {
   it.each<[string, BusState, Scope[], number[], BusEffect["type"][], { scope: Scope; lastEventId: string }[]]>([
     ["first scope: one Open after the restart, no last id", initialBusState, ["all"], [RESTART_MS],
       ["Close", "Open"], [{ scope: "all", lastEventId: "" }]],
-    ["new scope: Close, then Open of the new scope without the last id", live(), ["model:7"], [RESTART_MS],
-      ["Close", "NotifyConnected", "Open"], [{ scope: "model:7", lastEventId: "" }]],
+    ["new scope: Close, then Open of the new scope from the last id", live(), ["model:7"], [RESTART_MS],
+      ["Close", "NotifyConnected", "Open"], [{ scope: "model:7", lastEventId: "e1.1" }]],
     ["rapid switches: only the last restart acts, on the last scope", live(), ["model:7", "model:8"], [RESTART_MS, RESTART_MS],
-      ["Close", "NotifyConnected", "Open"], [{ scope: "model:8", lastEventId: "" }]],
+      ["Close", "NotifyConnected", "Open"], [{ scope: "model:8", lastEventId: "e1.1" }]],
     ["the same scope is a no-op", live(), ["all"], [], [], []],
   ])("%s", (_n, from, scopes, wantDelays, wantKinds, wantOpens) => {
-    const d = settle(from, scopes.map((scope): Make => ({ type: "SetScope", scope })));
+    const d = settle(from, scopes.map((scope): Make => scopeTo(scope)));
     const restarts = d.effects.flatMap((e) =>
       (e.type === "After" && e.fire.type === "RestartFired" ? [{ ms: e.ms, token: e.fire.token }] : []));
     expect(restarts.map((r) => r.ms)).toEqual(wantDelays);
@@ -536,9 +537,52 @@ describe("scope", () => {
     expect(opens(fired)).toEqual(wantOpens);
   });
 
+  describe("a Creator switch resumes only from a position that changed within STALE_MS, and never resyncs", () => {
+    const rows: [string, () => BusState, number, string][] = [
+      ["position changed 10 s ago: resume from it", live, T + 10_000, "e1.1"],
+      ["position changed STALE_MS ago: resume from it", live, T + STALE_MS, "e1.1"],
+      ["position changed 46 s ago, id-less pings since: fresh open", () => settle(live(), [frame(T + 20_000), frame(T + 40_000)]).state, T + 46_000, ""],
+      ["no position after an Opened: fresh open", () => settle(opened(), [{ type: "Opened", now: T, ready: OPEN }, frame(T)]).state, T + 10_000, ""],
+      ["no position, never opened: fresh open", opened, T + 10_000, ""],
+      ["a new stream seeded with a position that changed 46 s ago: fresh open", () => ({ ...initialBusState, lastEventId: "c.5", lastIdAt: T - 46_000 }), T, ""],
+    ];
+    it.each(rows)("%s", (_n, from, at, wantId) => {
+      const d = settle(from(), [scopeTo("model:7", at), restartFired]);
+      expect(opens(d.effects).map((o) => o.lastEventId)).toEqual([wantId]);
+      const after = settle(d.state, [giveUp, retryFired, { type: "Opened", now: at + 1, ready: OPEN }, { type: "Opened", now: at + 2, ready: OPEN }]);
+      expect(applied([...d.effects, ...after.effects]).filter(([t]) => t === "resync")).toEqual([]);
+    });
+  });
+
+  describe("one resume rule for a reopen on the same scope: a cursor resumes; no cursor after an Opened resyncs once; a first open does neither", () => {
+    const seeded = (cursor: string): BusState => ({ ...initialBusState, lastEventId: cursor, lastIdAt: T });
+    const first = (cursor: string) => settle(seeded(cursor), [scopeTo("all"), restartFired]).state;
+    const wasOpen = (cursor: string) => settle(first(cursor), [{ type: "Opened", now: T, ready: OPEN }]).state;
+    const reopens: [string, Make[]][] = [
+      ["Pause + Resume", [{ type: "Pause" }, { type: "Resume" }]],
+      ["a failed connect + its retry", [giveUp, retryFired]],
+    ];
+    const rows: [string, () => BusState, Make[], string, number][] = [
+      ["first open, seeded cursor", () => seeded("c.5"), [scopeTo("all"), restartFired], "c.5", 0],
+      ["first open, no cursor", () => initialBusState, [scopeTo("all"), restartFired], "", 0],
+      ...reopens.flatMap(([name, how]): [string, () => BusState, Make[], string, number][] => [
+        [`${name}, cursor, opened before`, () => wasOpen("c.5"), how, "c.5", 0],
+        [`${name}, cursor, never opened`, () => first("c.5"), how, "c.5", 0],
+        [`${name}, no cursor, opened before`, () => wasOpen(""), how, "", 1],
+        [`${name}, no cursor, never opened`, () => first(""), how, "", 0],
+      ]),
+    ];
+    it.each(rows)("%s", (_n, from, how, wantId, wantResyncs) => {
+      const d = settle(from(), how);
+      expect(opens(d.effects).map((o) => o.lastEventId)).toEqual([wantId]);
+      const after = settle(d.state, [{ type: "Opened", now: T + 1, ready: OPEN }, { type: "Opened", now: T + 2, ready: OPEN }]);
+      expect(applied([...d.effects, ...after.effects]).filter(([t]) => t === "resync")).toHaveLength(wantResyncs);
+    });
+  });
+
   it("a scope change cancels an armed retry", () => {
     const armed = step(live(), giveUp).state;
-    const s = settle(armed, [{ type: "SetScope", scope: "model:7" }, restartFired]).state;
+    const s = settle(armed, [scopeTo("model:7"), restartFired]).state;
     expect(step(s, { type: "RetryFired", token: armed.retry! }).effects).toEqual([]);
   });
 });

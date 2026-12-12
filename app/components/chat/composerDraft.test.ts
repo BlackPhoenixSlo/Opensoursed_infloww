@@ -4,7 +4,7 @@ import type { VaultMedia } from "@/lib/relay";
 import { PRICE_NOTE } from "@/lib/sendGuards";
 
 import {
-  EMPTY_DRAFT, FAILED_UPLOAD_NOTE, PAID_EMPTY_NOTE, afterRefusedSchedule, type LiveDraft, buildSendArgs, canSend, composerDraft, composerView, editsAfterSend,
+  EMPTY_DRAFT, FAILED_UPLOAD_NOTE, PAID_EMPTY_NOTE, afterRefusedSchedule, type LiveDraft, buildSendArgs, canSend, composerDraft, composerView,
   effectivePreviewCount, isEmptyDraft, isScheduling, quickScriptInsertReason, richText, sendBlockedReason, sentReplyId,
   type ComposerDraft, type DraftAction, type SendCtx, type ViewCtx,
 } from "./composerDraft";
@@ -451,21 +451,5 @@ describe("quickScriptInsertReason", () => {
     { vaultMedia: true, historyLoaded: false, placeholder: false, sensitive: true, expected: "Sensitive words" },
   ])("returns $expected with vault media $vaultMedia, history loaded $historyLoaded, sensitive $sensitive", ({ expected, ...input }) => {
     expect(quickScriptInsertReason(input)).toBe(expected);
-  });
-});
-
-describe("editsAfterSend: what was typed while the send was being saved", () => {
-  const a = media(1), b = media(2);
-  const sent = { text: "first", draft: draft({ attached: [a], price: "5" }) };
-  it.each([
-    ["untouched", sent, null],
-    ["typed on after it", { text: "first second", draft: sent.draft }, { text: "second", attached: [] }],
-    ["rewrote it", { text: "other", draft: sent.draft }, { text: "other", attached: [] }],
-    ["added media", { text: "first", draft: draft({ attached: [a, b], price: "5" }) }, { text: "", attached: [b] }],
-  ])("%s", (_, now, want) => {
-    const got = editsAfterSend(sent, now);
-    if (want === null) return expect(got).toBeNull();
-    expect(got && { text: got.text, attached: got.draft.attached }).toEqual(want);
-    expect(got?.draft.price).toBe("");
   });
 });

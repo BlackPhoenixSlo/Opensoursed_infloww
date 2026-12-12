@@ -7,7 +7,7 @@ import { useAccounts, useUngroupedPlatformAccounts } from "@/hooks/useAccounts";
 import { useEmployeeKey } from "@/hooks/useEmployeeKey";
 import { useIsDesktop } from "@/hooks/useIsDesktop";
 import {
-  activeModelGroup, everyCreator, inModelGroup, MODEL_GROUP_EVENT, ModelGroupsContext, modelGroupStorageKey, parseModelGroups,
+  activeModelGroup, groupIncludes, inModelGroup, MODEL_GROUP_EVENT, ModelGroupsContext, modelGroupStorageKey, parseModelGroups,
   withActiveModelGroup, withModelGroup, withoutModelGroup, type ModelGroup, type ModelGroups, type ModelGroupsHandle,
 } from "@/lib/modelGroups";
 import { readStored, subscribeToStorage, writeStored } from "@/lib/storageSync";
@@ -16,13 +16,23 @@ export { useModelGroups, useModelGroupMember, type ModelGroupsHandle } from "@/l
 
 const subscribe = subscribeToStorage(MODEL_GROUP_EVENT);
 
-export function ModelGroupProvider({ children }: { children: ReactNode }) {
+function useStoredModelGroups() {
   const desktop = useIsDesktop();
   const employeeKey = useEmployeeKey();
   const storageKey = employeeKey === null ? null : modelGroupStorageKey(employeeKey);
   const raw = useSyncExternalStore(subscribe, () => readStored(storageKey), () => null);
   const store = useMemo(() => parseModelGroups(raw), [raw]);
   const saved = activeModelGroup(store);
+  return { storageKey, store, active: desktop ? saved : null };
+}
+
+export function useActiveModelGroupIds(): ReadonlySet<string> | null {
+  const { active } = useStoredModelGroups();
+  return useMemo(() => active ? new Set(active.accountIds) : null, [active]);
+}
+
+export function ModelGroupProvider({ children }: { children: ReactNode }) {
+  const { storageKey, store, active } = useStoredModelGroups();
   const roster = useUngroupedPlatformAccounts(true);
   const rosterPending = useAccounts().isPending;
   const { scope } = useScope();
@@ -44,13 +54,12 @@ export function ModelGroupProvider({ children }: { children: ReactNode }) {
   }, [update]);
   const remove = useCallback((id: string) => update((s) => withoutModelGroup(s, id)), [update]);
 
-  const active = desktop ? saved : null;
   const savedIds = useMemo(() => active ? new Set(active.accountIds) : null, [active]);
   const ids = useMemo(() => savedIds === null || rosterPending
     ? savedIds
     : new Set(inModelGroup(roster, savedIds).map((account) => account.id)), [roster, rosterPending, savedIds]);
   const scopedId = scope.kind === "model" ? scope.accountId : null;
-  const includes = useMemo(() => ids === null ? everyCreator : (id: string) => id === scopedId || ids.has(id), [ids, scopedId]);
+  const includes = useMemo(() => groupIncludes(ids, scopedId), [ids, scopedId]);
   const empty = !rosterPending && ids?.size === 0;
   const handle = useMemo<ModelGroupsHandle>(() => ({
     groups: store.groups, active, roster, rosterPending, empty, includes, ready: storageKey !== null, pick, save, remove,

@@ -17,7 +17,7 @@ export function useGrantedPages(enabled = true): Set<string> | null {
   return useMemo(() => {
     if (!enabled) return null;
     if (!chatterOnly) return pages ? new Set(pages) : null;
-    if (!nav) return null;
+    if (!nav) return new Set();
     return nav.sessionGrantedPages(true, { pages, opt_in: optIn });
   }, [enabled, chatterOnly, pages, optIn, nav]);
 }

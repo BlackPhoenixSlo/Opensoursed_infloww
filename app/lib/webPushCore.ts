@@ -1,28 +1,31 @@
 "use client";
 
-import { inNativeShell, nativePlatform, shellTopic } from "@/lib/nativeShell";
-import { hasShellNotify } from "@/lib/osNotify";
+import { lazyModule } from "@/lib/lazyModule";
+import { inNativeShell } from "@/lib/nativeShell";
 import { pushBody, pushWanted } from "@/lib/pushPrefs";
-import { swEnabled } from "@/lib/registerImageSW";
 import { relay, RelayError, relayReason } from "@/lib/relay";
 import type { NotifSettings } from "@/lib/notifSettings";
-import type { PushCore, PushKey, PushState, PushTransport, TestPushResult } from "./webPush";
+import {
+  KEY_CHANGED,
+  NOT_READY,
+  OPTED_OUT,
+  SYNC_DEBOUNCE_MS,
+  nativeSupportedQuick,
+  webSupported,
+  why,
+  type PushCore,
+  type PushKey,
+  type PushState,
+  type PushTransport,
+  type TestPushResult,
+} from "./webPush";
 
-export const SYNC_DEBOUNCE_MS = 1_000;
 const READY_MS = 5_000;
 const DRAIN_MS = 3_000;
-export const LEAVE_MS = 5_000;
-export const NOT_READY = "push is still starting, try again";
-export const KEY_CHANGED = "the relay's push key changed, tap again";
 const LOGGED_OUT = "signed out meanwhile";
-export const OPTED_OUT = "alerts were turned off meanwhile";
 const OFF = "off";
 
 const dropped = (e: unknown) => e instanceof Error && (e.message === LOGGED_OUT || e.message === OPTED_OUT);
-
-export function why(e: unknown): string {
-  return relayReason(e) ?? (e instanceof Error ? e.message : String(e));
-}
 
 async function registration(): Promise<ServiceWorkerRegistration> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -155,8 +158,7 @@ export function createWebPushRuntime(
   const failed = (e: unknown) => { if (!dropped(e)) set({ failed: why(e) }); };
 
   const web: PushTransport = {
-    supported: () => typeof window !== "undefined" && swEnabled() && "serviceWorker" in navigator &&
-      "PushManager" in window && typeof Notification !== "undefined" && !hasShellNotify(),
+    supported: webSupported,
     permission: () => (typeof Notification === "undefined" ? null : Notification.permission),
     prime: async () => { await ready(); },
     primed: () => key !== null && reg !== null,
@@ -211,31 +213,18 @@ export function createWebPushRuntime(
     failed,
   };
 
-  let native: PushTransport | null = null;
-  let nativePromise: Promise<PushTransport> | null = null;
-
-  function loadNativeTransport(): Promise<PushTransport> {
-    if (native) return Promise.resolve(native);
-    nativePromise ??= import("./nativePush").then((m) => {
-      native ??= m.nativeTransport(nativeCore);
-      return native;
-    });
-    return nativePromise;
-  }
-
-  function nativeSupportedQuick(): boolean {
-    if (typeof window === "undefined") return false;
-    const p = nativePlatform();
-    return Boolean(window.Capacitor?.Plugins?.PushNotifications && shellTopic() && (p === "ios" || p === "android"));
-  }
+  const nativeLazy = lazyModule(() => import("./nativePush").then((m) => m.nativeTransport(nativeCore)));
+  const loadNativeTransport = nativeLazy.preload;
 
   function pushSupported(): boolean {
     if (!inNativeShell()) return web.supported();
+    const native = nativeLazy.current;
     return native ? native.supported() : nativeSupportedQuick();
   }
 
   function pushPermission(): NotificationPermission | null {
     if (!inNativeShell()) return web.permission();
+    const native = nativeLazy.current;
     return native ? native.permission() : null;
   }
 
@@ -245,6 +234,7 @@ export function createWebPushRuntime(
 
   function canTurnOffSync(): boolean {
     if (!inNativeShell()) return web.supported();
+    const native = nativeLazy.current;
     if (native) return native.supported() || native.owed();
     return true;
   }
@@ -353,7 +343,7 @@ export function createWebPushRuntime(
   async function forgetPush(): Promise<void> {
     generation++;
     closed = true;
-    (inNativeShell() ? native : web)?.cancel(new Error(LOGGED_OUT));
+    (inNativeShell() ? nativeLazy.current : web)?.cancel(new Error(LOGGED_OUT));
     if (syncTimer) clearTimeout(syncTimer);
     syncTimer = null;
     syncForce = false;
@@ -367,18 +357,9 @@ export function createWebPushRuntime(
     }
   }
 
-  async function leaveServer(to: string, go: (url: string) => void = (u) => window.location.replace(u)): Promise<void> {
-    let cap: ReturnType<typeof setTimeout> | undefined;
-    const cleanup = (async () => {
-      await forgetPush();
-      await (await transportAsync()).unsubscribe();
-    })().catch(() => undefined);
-    try {
-      await Promise.race([cleanup, new Promise<void>((r) => { cap = setTimeout(r, LEAVE_MS); })]);
-    } finally {
-      clearTimeout(cap);
-      go(to);
-    }
+  async function leave(): Promise<void> {
+    await forgetPush();
+    await (await transportAsync()).unsubscribe();
   }
 
   async function showLocalNotification(title: string, options: NotificationOptions): Promise<void> {
@@ -400,7 +381,7 @@ export function createWebPushRuntime(
     closed = false;
     lastSettings = null;
     web.reset();
-    native?.reset();
+    nativeLazy.current?.reset();
     primeFailure = null;
   }
 
@@ -413,7 +394,7 @@ export function createWebPushRuntime(
     syncPush,
     syncPushImmediate,
     forgetPush,
-    leaveServer,
+    leave,
     showLocalNotification,
     testPush,
     reset,

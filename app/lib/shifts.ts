@@ -7,8 +7,7 @@ import { relay, RelayError } from "@/lib/relay";
 import type { Subtotal } from "@/lib/format";
 import { addRecordSales, addTimesheetSales, cellShiftSales, type CellShiftSales, type ShiftEventWire } from "@/lib/shiftCellSales";
 import {
-  CLOCK_STATUS_KEY, CLOCK_TEXT, MY_SHIFTS_KEY, SHIFTS_POLL_MS, browserTimeZone, clockAction, clockHeartbeat, clockIn,
-  clockOut, useClock, useClockStatus, useMyShifts,
+  CLOCK_STATUS_KEY, CLOCK_TEXT, MY_SHIFTS_KEY, SHIFTS_POLL_MS, clockAction, useClock, useMyShifts,
   type ClockEvent, type ClockStatus, type MyShiftOccurrence, type MyShifts, type MyShiftsAccount, type WeekStart,
 } from "./shiftsClock";
 import {
@@ -16,10 +15,7 @@ import {
   type ShiftWeekFilter, type TimesheetGroup,
 } from "./shiftsTime";
 
-export {
-  CLOCK_STATUS_KEY, CLOCK_TEXT, MY_SHIFTS_KEY, SHIFTS_POLL_MS, browserTimeZone, clockAction, clockHeartbeat, clockIn,
-  clockOut, useClock, useClockStatus, useMyShifts,
-};
+export { CLOCK_STATUS_KEY, CLOCK_TEXT, MY_SHIFTS_KEY, SHIFTS_POLL_MS, clockAction, useClock, useMyShifts };
 export type { ClockEvent, ClockStatus, MyShiftOccurrence, MyShifts, MyShiftsAccount, WeekStart };
 export {
   addDays, calcMinutes, clockRecordsPath, convertSeconds, dayMonth, fmtHours,

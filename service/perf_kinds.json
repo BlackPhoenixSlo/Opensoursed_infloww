@@ -37,7 +37,12 @@
       "hasMore": "bool",
       "failed": "int",
       "fromSeed": "bool",
-      "status": "int"
+      "status": "int",
+      "upMs": "num",
+      "upCalls": "int",
+      "laneMs": "num",
+      "signMs": "num",
+      "rid": "rid"
     },
     "chat.messages": {
       "accountId": "account",
@@ -48,7 +53,12 @@
       "progressed": "bool",
       "ofSettled": "bool",
       "aborted": "bool",
-      "timedOut": "bool"
+      "timedOut": "bool",
+      "upMs": "num",
+      "upCalls": "int",
+      "laneMs": "num",
+      "signMs": "num",
+      "rid": "rid"
     },
     "chat.send": {
       "accountId": "account",
@@ -113,7 +123,12 @@
       "empty": "bool",
       "warm": ["hit", "miss", "partial"],
       "warmedBy": ["hover", "prefetch", "none"],
-      "inputDelayMs": "num"
+      "inputDelayMs": "num",
+      "upMs": "num",
+      "upCalls": "int",
+      "laneMs": "num",
+      "signMs": "num",
+      "rid": "rid"
     },
     "interaction.slow": {
       "name": [

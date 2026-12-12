@@ -1,6 +1,7 @@
 import {
-  ALL, NO_STEP, sequenceSteps, sidebarItems, UNCATEGORIZED, type EntryKind, type SeqSort, type SidebarItem,
+  ALL, sidebarItems, UNCATEGORIZED, type EntryKind, type SeqSort, type SidebarItem,
 } from "@/components/growth/scriptsPageState";
+import { NO_STEP, sequenceSteps } from "@/lib/sequenceSteps";
 import type { ScriptSourceSlot } from "@/lib/chatSlots";
 import { filterByQuery as filterBy, lowerFieldsCache, needleOf, rankByQuery as rankBy, scriptName } from "@/lib/scriptSearch";
 import { fmtAgo, fmtDateTime, fmtPrice } from "@/lib/format";

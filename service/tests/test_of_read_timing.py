@@ -151,6 +151,29 @@ def case_each_timed_route_logs_one_line_with_every_field():
         assert (kv["caller"], kv["intent"], kv["offset"], kv["limit"], kv["upstream"]) == ("-",) * 5, kv
 
 
+_SERVER_TIMING = re.compile(r"up;dur=(\d+), upn;dur=(\d+), lane;dur=(\d+), sign;dur=(\d+)")
+
+
+def _server_timing(path: str) -> tuple[int, ...]:
+    r = OWNER_A.get(path, headers={"X-Account-Id": A})
+    assert r.status_code == 200, r.text
+    m = _SERVER_TIMING.fullmatch(r.headers.get("server-timing", ""))
+    assert m, f"ids or junk in Server-Timing: {r.headers.get('server-timing')!r}"
+    return tuple(map(int, m.groups()))
+
+
+def case_server_timing_splits_upstream_from_a_cache_hit():
+    for path, of_path in (("/api/of/v2/chats?limit=10", "/api2/v2/chats"),
+                          ("/api/of/v2/chats/77/messages", "/api2/v2/chats/77/messages")):
+        fake = _fresh()
+        fake.delay_s = 0.05
+        up, calls, _lane, _sign = _server_timing(path)
+        assert up >= 40 and calls == 1 == fake.gets(of_path), (path, up, calls, fake.calls)
+        if of_path == "/api2/v2/chats":
+            assert _server_timing(path)[:2] == (0, 0), "a cache hit says up=0, upn=0"
+            assert fake.gets(of_path) == 1, fake.calls
+
+
 def case_chats_line_carries_caller_intent_offset_limit():
     for headers, caller, intent in (({}, "-", "-"), ({"X-List-Caller": "Scroll"}, "scroll", "-"),
                                     ({"X-List-Caller": "bogus", "X-List-Intent": "EXPLICIT"}, "other", "explicit")):

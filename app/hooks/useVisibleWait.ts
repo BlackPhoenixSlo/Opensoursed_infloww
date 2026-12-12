@@ -6,6 +6,7 @@ import { currentCellMap } from "@/lib/cellMap";
 import type { FanId } from "@/lib/fanId";
 import { perfErrName } from "@/lib/perfKinds";
 import { perfFgNow, perfIngestOff, perfLog, perfOpId } from "@/lib/perfLog";
+import { chatUpKey, takeUpstream } from "@/lib/perfUpstream";
 import {
   CHAT_OPEN_KEY, chatOpenOf, type InboxCreator, type InboxLoad, inboxLoadStep, MODEL_SWITCH_KEY, nextCheckpointIn, spansInit,
   spansReduce, type OpenStart, type SpanAction, type SpanRow, type SwitchState, type ThreadState, type UpdateKind, WAIT_KINDS,
@@ -17,10 +18,18 @@ let checkpointTimer: ReturnType<typeof setTimeout> | null = null;
 let owners = 0;
 const listeners = new Set<() => void>();
 const NONE: readonly string[] = [];
+const openUpKeys = new Map<string, string>();
+
+function openMeta(r: SpanRow): Record<string, unknown> | undefined {
+  if (r.phase !== "done" && r.phase !== "error") return r.meta;
+  const key = openUpKeys.get(r.opId);
+  openUpKeys.delete(r.opId);
+  return { ...takeUpstream(key), ...r.meta };
+}
 
 function emit(r: SpanRow): void {
   switch (r.kind) {
-    case "chat.open": return perfLog(r.opId, "chat.open", r.phase, r.meta);
+    case "chat.open": return perfLog(r.opId, "chat.open", r.phase, openMeta(r));
     case "chat.warm": return perfLog(r.opId, "chat.warm", r.phase, r.meta);
     case "model.switch": return perfLog(r.opId, "model.switch", r.phase, r.meta);
     case "wait.update.modal": return perfLog(r.opId, "wait.update.modal", r.phase, r.meta);
@@ -58,6 +67,7 @@ function subscribe(l: () => void): () => void {
 
 export function resetVisibleWaitForTests(): void {
   spans = spansInit();
+  openUpKeys.clear();
   if (checkpointTimer != null) clearTimeout(checkpointTimer);
   checkpointTimer = null;
 }
@@ -65,9 +75,14 @@ export function resetVisibleWaitForTests(): void {
 const chatView = (accountId: string, fanId: FanId) => `${accountId}:${String(fanId)}`;
 
 export function chatOpenStart(accountId: string, fanId: FanId, start: OpenStart = "click", cached = false): void {
+  const opId = perfOpId("chat.open");
+  const upKey = chatUpKey(accountId, fanId);
+  takeUpstream(upKey);
+  if (openUpKeys.size >= 20) openUpKeys.delete(openUpKeys.keys().next().value!);
+  openUpKeys.set(opId, upKey);
   dispatch({
     type: "start", key: CHAT_OPEN_KEY, kind: "chat.open", view: chatView(accountId, fanId),
-    opId: perfOpId("chat.open"), accountId, fg: perfFgNow(), start, cached, at: Date.now(),
+    opId, accountId, fg: perfFgNow(), start, cached, at: Date.now(),
   });
 }
 

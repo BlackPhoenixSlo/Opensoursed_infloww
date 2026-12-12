@@ -10,7 +10,7 @@ import { ofPreviewText } from "@/lib/ofRichText";
 import { fmtRelTime } from "@/lib/utils";
 
 import type { TipsListRow } from "@/hooks/useTipsList";
-import { onPopoutClick } from "@/lib/navData";
+import { onPopoutClick } from "@/lib/popoutRoute";
 
 interface Props {
   row: TipsListRow;

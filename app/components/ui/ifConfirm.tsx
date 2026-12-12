@@ -54,7 +54,7 @@ export function IfConfirmHost() {
     };
   }, []);
   const ask = queue[0];
-  const { mod, failed } = useLazyModuleState(confirmModalMod, !!ask);
+  const { mod, failed } = useLazyModuleState(confirmModalMod, !!ask, false);
   useEffect(() => {
     if (!ask || !failed) return;
     if (ask.alert) {

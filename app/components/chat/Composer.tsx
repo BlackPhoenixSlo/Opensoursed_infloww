@@ -6,7 +6,7 @@ import { useQueryClient } from "@tanstack/react-query";
 
 import { cn } from "@/lib/utils";
 import { nowMs } from "@/lib/perfLog";
-import { scriptsStepPainted } from "@/lib/sendPerf";
+import { noteSendInput, scriptsStepPainted } from "@/lib/sendPerf";
 import { afterPaint } from "@/hooks/useVisibleWait";
 import { MP } from "@/lib/messagesPro";
 import { type VaultMedia } from "@/lib/relay";
@@ -38,7 +38,7 @@ import { useCanOrFallback, useCapability } from "@/hooks/useCan";
 import { refusalOf, type Presentation } from "@/lib/capabilityPresentation";
 import { TagCreatorsPicker, TaggedCreatorChips, type TaggedCreatorChoice } from "./TagCreatorsPicker";
 import {
-  EMPTY_DRAFT, PLACEHOLDER_REASON, afterRefusedSchedule, buildSendArgs, editsAfterSend, richFromEditor, richText, canBeFreePreview, canSend, composerDraft, isEmptyLiveDraft,
+  EMPTY_DRAFT, PLACEHOLDER_REASON, afterRefusedSchedule, buildSendArgs, richFromEditor, richText, canBeFreePreview, canSend, composerDraft, isEmptyLiveDraft,
   composerView, isExpired, quickScriptInsertReason, sameIntent, sendBlocked, sendIntent, type FullDraft, type ScriptRecipient, type SendArgs,
 } from "./composerDraft";
 import { gifPlan, scheduledToast } from "./composerSubmit";
@@ -62,7 +62,8 @@ import { compileWords, matchSensitiveWords, useSensitiveWords } from "@/lib/sens
 import { useDebouncedKey } from "@/hooks/useDebouncedKey";
 import { useStableHandler } from "@/hooks/useStableHandler";
 import { ifConfirm } from "@/components/ui/ifConfirm";
-import { useLazyModule } from "@/lib/lazyModule";
+import { onIdle } from "@/lib/idle";
+import { preloadQuietly, useLazyModule, useLazyModuleState } from "@/lib/lazyModule";
 import { richTextEditorMod, vaultPickerMod } from "./chatChunks";
 import { gifPickerStripMod, ppvSectionMod } from "./chatSurfaceChunks";
 
@@ -80,7 +81,6 @@ export interface ComposerProps {
   fanSpokeLastAt?: string | null;
   fanName?: string | null;
   onSend: (args: SendArgs & { script?: ScriptSendStep }) => void | Promise<SendOutcome | undefined | void>;
-  untilSaved?: () => Promise<unknown> | null;
   disabled?: boolean;
   inflight?: number;
   placeholder?: string;
@@ -103,9 +103,10 @@ export interface ComposerProps {
 
 const IDLE: OutboundSendStatus = { kind: "idle" };
 const SENSITIVE_SCAN_MS = 150;
+const NO_HITS: string[] = [];
 
 export function Composer({
-  accountId, fanId, fanSpokeLastAt = null, fanName = null, onSend, untilSaved, disabled, inflight = 0, placeholder,
+  accountId, fanId, fanSpokeLastAt = null, fanName = null, onSend, disabled, inflight = 0, placeholder,
   canSend: chatCanSend = true, cannotSendReason,
   quoted, onClearQuoted,
   composerApiRef, onAdvance, onHoldChange, enterAdvances, afterSend, detectedLanguage: detected = null, detecting = false, detectionFailed = false, scriptName = null,
@@ -157,7 +158,9 @@ export function Composer({
     text, disabled, chatCanSend, uploading: uploads.uploading, uploadFailed: !!uploads.failed, now: Date.now(),
   };
   const view = composerView(draft, { ...sendCtx, uploadChips: uploads.chips.length });
-  const ppvSection = useLazyModule(ppvSectionMod, view.ppvRowOpen);
+  const ppvLoad = useLazyModuleState(ppvSectionMod, view.ppvRowOpen, false);
+  const ppvSection = ppvLoad.mod;
+  useEffect(() => onIdle(() => preloadQuietly(ppvSectionMod), 2000), []);
   const richEditorMod = useLazyModule(richTextEditorMod, richOn);
   useLayoutEffect(() => {
     if (richOn && richEditorMod && wantRichFocusRef.current) {
@@ -182,7 +185,6 @@ export function Composer({
   const { sends: awaySends } = useAwaySends();
   const awayTranslating = awaySends.some((s) => s.phase === "translating" && isAwaySendHere(s, accountId, fanId));
   const translating = outSend.kind === "translating" || awayTranslating;
-  const saving = outSend.kind === "saving";
   const intent = sendIntent(draft, {
     text, allowRich, accountId, fanId, quoteId: quoted?.messageId, target, sendTranslated,
     language: outbound.target ?? detected,
@@ -209,10 +211,11 @@ export function Composer({
   const sensitiveWords = useSensitiveWords(accountId).data?.words;
   const compiledWords = useMemo(() => compileWords(sensitiveWords ?? []), [sensitiveWords]);
   const scanText = useDebouncedKey(text ? `${text}\n${outbound.translated ?? ""}` : "", SENSITIVE_SCAN_MS);
-  const sensitiveHits = useMemo(
-    () => (scanText ? matchSensitiveWords(scanText, compiledWords) : []),
+  const scannedHits = useMemo(
+    () => (scanText ? matchSensitiveWords(scanText, compiledWords) : NO_HITS),
     [scanText, compiledWords],
   );
+  const sensitiveHits = text ? scannedHits : NO_HITS;
 
   const reorder = useReorder(attached, (next) => act({ type: "reorder", attached: next }), (m) => m.id);
   const blocked = !chatCanSend;
@@ -258,8 +261,8 @@ export function Composer({
     readChatDraft(accountId, fanId).trim() === text.trim() &&
     (!allowRich || (readChatRich(accountId, fanId)?.html ?? null) === (draft.rich?.html ?? null));
 
-  async function submit(opts?: SubmitOpts, preview?: { kind: "preview"; text: string }) {
-    if (translating || saving) return false;
+  async function submit(opts?: SubmitOpts, preview?: { kind: "preview"; text: string }, inputTs?: number) {
+    if (translating) return false;
     const clickedAt = nowMs();
     const body = (preview?.text ?? text).trim();
     if (!preview && !opts?.english && outSend.kind === "failed" && outSend.draft === body &&
@@ -292,7 +295,10 @@ export function Composer({
       return;
     }
     if (plan.kind === "blocked") return setOutSend({ kind: "too-long", draft: body, opts: opts ?? {} });
-    if (!args.scheduledAt) args.clickedAt = clickedAt;
+    if (!args.scheduledAt) {
+      args.clickedAt = clickedAt;
+      noteSendInput(clickedAt, inputTs);
+    }
     if (plan.kind === "translate") {
       setOutSend({ kind: "translating" });
       const awayId = startAwaySend({ accountId, fanId, fanName });
@@ -356,24 +362,14 @@ export function Composer({
       if (pending.length > 0) args.uploads = pending;
     }
     const sending = (async () => onSend(script ? { ...args, script } : args))();
-    const saving = args.scheduledAt ? null : untilSaved?.();
-    if (saving) void sending.catch(() => {});
     if (away) {
-      await saving?.catch(() => {});
       if (accountId && stillDrafted()) {
         writeChatDraft(accountId, fanId, "");
         writeChatRich(accountId, fanId, null);
       }
       dispatchAwaySends({ type: "ended", id: awayId });
     } else {
-      if (saving) {
-        setOutSend({ kind: "saving" });
-        await saving.catch(() => {});
-        setOutSend(IDLE);
-      }
-      const typed = saving && liveRef.current ? editsAfterSend(refused, liveRef.current.fullDraft) : null;
       emptyComposer("sent");
-      if (typed) putBack(typed);
       focusInput();
       const go = opts?.next === "advance" ? () => onAdvance?.(1)
         : opts?.next === "jump" && afterSend ? () => afterSend(true) : undefined;
@@ -440,7 +436,7 @@ export function Composer({
     if (outboundTranslationKey(e, outbound, editText, (t) => sendTranslation(t, advance))) return;
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
-      submit({ next: advance ? "advance" : e.altKey && !e.ctrlKey && !e.metaKey ? "jump" : undefined });
+      submit({ next: advance ? "advance" : e.altKey && !e.ctrlKey && !e.metaKey ? "jump" : undefined }, undefined, e.timeStamp);
     }
     queue.arrowKey(e, text === "" && !quoted);
   }
@@ -601,7 +597,7 @@ export function Composer({
     if (accountId) afterPaint(() => scriptsStepPainted(accountId, at));
   });
 
-  const canSendNow = view.canSend && !translating && !saving;
+  const canSendNow = view.canSend && !translating;
   const verb = view.scheduling ? "Schedule" : "Send";
   const sendingIn = text.trim() ? target : null;
   const sendLabel = translating ? "Translating…" : sendingIn ? `${verb} in ${languageName(sendingIn)}` : verb;
@@ -619,8 +615,8 @@ export function Composer({
   const vault = useStableHandler(openVault);
   const vaultPointerDown = useStableHandler(warmVaultHistory);
   const calendar = useStableHandler(() => act({ type: "schedule", open: !scheduleOpen }));
-  const send = useStableHandler(() => submit());
-  const sendNext = useStableHandler(() => submit({ next: "advance" }));
+  const send = useStableHandler((e?: { timeStamp: number }) => submit(undefined, undefined, e?.timeStamp));
+  const sendNext = useStableHandler((e?: { timeStamp: number }) => submit({ next: "advance" }, undefined, e?.timeStamp));
   const clear = useStableHandler(clearDraft);
   const toggleOutbound = useStableHandler(() => outbound.toggle());
   const toggleAa = useStableHandler(onAa);
@@ -897,6 +893,12 @@ export function Composer({
         {quoted && (
           <div className={MP.ours.Composer.reply}>
             <ReplyStrip quoted={quoted} onCancel={() => onClearQuoted?.()} />
+          </div>
+        )}
+        {view.ppvRowOpen && ppvLoad.failed && (
+          <div role="alert" className="flex items-center gap-2 px-3 py-1.5 text-xs text-fg-dim">
+            PPV row failed to load
+            <button type="button" onClick={ppvLoad.retry} className="text-accent underline">Retry</button>
           </div>
         )}
         {view.ppvRowOpen && ppvSection && (

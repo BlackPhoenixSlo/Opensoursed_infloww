@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import _harness  # MUST be first: binds temp DB
 
+import dataclasses  # noqa: E402
+
 import purchase_poll_decide as d  # noqa: E402
 from purchase_poll_decide import PollState  # noqa: E402
 
@@ -160,6 +162,39 @@ def case_catch_up_after_a_gap():
     assert not d.catch_up(ok, 160.0), "fast + one tick: no"
     assert d.catch_up(ok, 160.1), "longer: page back"
     assert d.catch_up(ok, 100.0 + d.SLOW_S), "an Idle Creator's slow gap: page back"
+
+
+def case_reconnect_poll_table():
+    gap = d.RECONNECT_GAP_S
+    assert gap == 60.0
+    once = d.reconnect_polled(None, 100.0)
+    held401 = _after(d.PollState(90.0), d.Outcome("unauthorized"), 95.0)
+    rows = [
+        (None, "fast", 100.0, True, "a drop and back: one poll"),
+        (None, "slow", 100.0, True, "an Idle Creator too: the slow tier polls it"),
+        (None, None, 100.0, False, "no tier polls it (dead, deactivated, paused): none"),
+        (once, "fast", 100.0 + gap - 0.1, False, "again inside the minute: none"),
+        (once, "fast", 100.0 + gap, True, "a minute on: one more"),
+        (held401, "fast", 100.0, False, "401 held: none"),
+        (held401, "slow", 100.0, False, "401 held, Idle: none"),
+    ]
+    for state, tier, now, want, why in rows:
+        assert d.reconnect_poll(state, tier, now) is want, why
+    assert d.reconnect_polled(held401, 7.0) == dataclasses.replace(held401, last_reconnect_s=7.0)
+
+
+def case_five_reconnects_in_a_minute_poll_once():
+    st, polls = None, 0
+    for now in (0.0, 1.0, 3.0, 7.0, 15.0, 59.9):
+        if d.reconnect_poll(st, "fast", now):
+            st, polls = d.reconnect_polled(st, now), polls + 1
+    assert polls == 1, polls
+    hour = [i * 1.0 for i in range(3600)]
+    st, polls = None, 0
+    for now in hour:
+        if d.reconnect_poll(st, "fast", now):
+            st, polls = d.reconnect_polled(st, now), polls + 1
+    assert polls == 60, f"worst case, a flap every second for an hour: {polls}"
 
 
 _harness.run()

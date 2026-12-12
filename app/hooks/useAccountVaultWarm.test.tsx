@@ -20,7 +20,8 @@ vi.mock("@/lib/perfLog", async (orig) => ({
 }));
 
 import { fetchSort, initialFilters } from "@/components/chat/vaultPickerFilters";
-import { prefetchAccountVault, useAccountVaultWarm } from "@/hooks/useAccountVaultWarm";
+import { prefetchAccountVault } from "@/hooks/accountVaultPrefetch";
+import { useAccountVaultWarm } from "@/hooks/useAccountVaultWarm";
 import { mirrorItemsQuery } from "@/hooks/useVaultCache";
 import { useVaultMedia, vaultMediaQuery } from "@/hooks/useVaultMedia";
 import { makeTestQueryClient } from "@/test-utils";

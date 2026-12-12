@@ -54,7 +54,7 @@ it("an op that spans a sign-in change keeps the actor of its first phase", async
     setPerfIdentity("chatter", "a");
     perfLog("span:1:x", "chat.list", "requested");
     setPerfIdentity("chatter", "b");
-    perfLog("span:1:x", "chat.list", "delivered");
+    perfLog("span:1:x", "chat.list", "later");
     perfLog("span:1:x", "chat.list", "painted");
     perfLog("span:1:x", "chat.list", "requested");
     for (let i = 0; i < 46; i++) perfLog(`b2:${i}:x`, "chat.list", "requested");

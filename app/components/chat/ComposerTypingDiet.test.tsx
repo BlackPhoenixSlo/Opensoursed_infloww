@@ -104,6 +104,16 @@ describe("Composer: per-keystroke work", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it("clearing the box mid-burst drops the warning before the scan delay ends", async () => {
+    const { user } = await settledComposer();
+    await user.type(textbox(), "pay me on venmo");
+    await act(async () => { vi.advanceTimersByTime(200); });
+    await user.type(textbox(), " now");
+    expect(screen.getByRole("alert")).toBeTruthy();
+    await user.clear(textbox());
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("Enter right after typing a listed word still sends it with the warning rule unchanged", async () => {
     const { user, onSend } = await settledComposer();
     await user.type(textbox(), "venmo{Enter}");

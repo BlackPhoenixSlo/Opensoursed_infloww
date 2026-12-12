@@ -11,8 +11,6 @@ import { IfDateInput } from "@/components/ui/ifDateInput";
 import { NotWiredNote, useGreyTap } from "./NotWired";
 import { FIELD, FIELD_BOX, toLocalInput } from "./ppvField";
 
-export { FIELD, toLocalInput };
-
 export interface PpvRowProps {
   price: string;
   onPrice: (raw: string) => void;

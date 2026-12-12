@@ -2474,6 +2474,7 @@ def _proxy(call, *, client: OFClient | None = None, send: bool = False, started:
                     return call()
                 finally:
                     timing_add("call_s", _time_mod.monotonic() - t_call)
+                    timing_add("up_calls", 1)
         if send_deadline is not None:
             previous = PRE_DISPATCH.get()
 
@@ -2594,6 +2595,11 @@ def _of_read_timing(route: str, aid: str | None, chat_id: int | None = None):
     finally:
         READ_TIMING.reset(token)
         try:
+            if (parent := READ_TIMING.get()) is not None:
+                for k in ("of_calls", "up_calls"):
+                    parent[k] = parent.get(k, 0) + t.get(k, 0)
+                for k in ("call_s", "lane_wait_s", "signed_wait_s"):
+                    parent[k] = max(parent.get(k, 0.0), t.get(k, 0.0))
             end = _time_mod.monotonic()
             ms = lambda s: int(round(s * 1000))  # noqa: E731
             post0 = t.get("_post_t0")

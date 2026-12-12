@@ -33,6 +33,7 @@ import {
 const DETAIL_ROWS_LOOKAHEAD = 3;
 const DETAIL_ROWS_MAX = 12;
 const DETAIL_REFRESH_MIN_GAP_MS = 10_000;
+const CACHED_ROW_FRESH_MS = 60_000;
 const LIST_STALE_MS = 5 * 60_000;
 const LIST_SAFETY_POLL_MS = 10 * 60_000;
 const LIST_ROOTS = ["notif-list"] as const;
@@ -317,16 +318,25 @@ export function useMoneyRailFeed({
     type Page = { rows: OFChatItem[] };
     type Infinite = { pages?: Page[] };
     const map = new Map<string, OFChatItem>();
+    const freshKeys = new Set<string>();
+    const now = Date.now();
     for (const q of qc.getQueryCache().findAll({ queryKey: ["chats"] })) {
       const data = q.state.data as Infinite | undefined;
+      // ["chats"] is restored from IDB: a row from an old session must not stand in for the live detail read.
+      const fresh = now - q.state.dataUpdatedAt < CACHED_ROW_FRESH_MS;
       for (const p of data?.pages ?? []) {
         for (const c of p.rows ?? []) {
           const aid = c.__accountId ?? "";
-          if (aid && c.withUser?.id) map.set(`${aid}:${c.withUser.id}`, c);
+          if (!aid || !c.withUser?.id) continue;
+          const key = `${aid}:${c.withUser.id}`;
+          const live = fresh && !!c.lastMessage;
+          if (!live && freshKeys.has(key)) continue;
+          map.set(key, c);
+          if (live) freshKeys.add(key);
         }
       }
     }
-    return map;
+    return { rows: map, freshKeys };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [qc, chatsCacheTick]);
 
@@ -337,7 +347,7 @@ export function useMoneyRailFeed({
         // background: up to 12 OF calls per account re-fired on each SSE money event; 'user' priority would crowd out real clicks in the per-account lane.
         `/api/of/v2/chats/${fanId}`, { accountId: aid, priority: "background" },
       ),
-      enabled: hydrated && !cachedChats.get(`${aid}:${fanId}`)?.lastMessage,
+      enabled: hydrated && !cachedChats.freshKeys.has(`${aid}:${fanId}`),
       staleTime: 60_000,
       refetchOnWindowFocus: false,
     })),
@@ -361,8 +371,8 @@ export function useMoneyRailFeed({
     const map = new Map<string, ReplyState>();
     detailTargets.forEach((t, i) => {
       const key = `${t.aid}:${t.fanId}`;
-      const cached = cachedChats.get(key) ?? null;
-      const detail = cached?.lastMessage ? null : (chatQueries[i]?.data ?? null);
+      const cached = cachedChats.rows.get(key) ?? null;
+      const detail = cachedChats.freshKeys.has(key) ? null : (chatQueries[i]?.data ?? null);
       const st = replyStateOf(detail, cached, t.aid, lastOutboundOf(attribQueries[i]?.data));
       if (st) map.set(key, st);
     });

@@ -2,6 +2,7 @@
 
 import { useSyncExternalStore } from "react";
 
+import { lazyModule } from "@/lib/lazyModule";
 import { inNativeShell, nativePlatform, shellTopic } from "@/lib/nativeShell";
 import { openNotification } from "@/lib/notificationLink";
 import { hasShellNotify } from "@/lib/osNotify";
@@ -82,22 +83,14 @@ function loadRuntime(): Promise<Runtime> {
   runtimePromise ??= import("./webPushCore").then((m) => {
     runtime ??= m.createWebPushRuntime(() => state, set);
     return runtime;
+  }, (e: unknown) => {
+    runtimePromise = null;
+    throw e;
   });
   return runtimePromise;
 }
 
-type NativeMod = typeof import("./nativePush");
-let nativeMod: NativeMod | null = null;
-let nativeModPromise: Promise<NativeMod> | null = null;
-
-function loadNative(): Promise<NativeMod> {
-  if (nativeMod) return Promise.resolve(nativeMod);
-  nativeModPromise ??= import("./nativePush").then((m) => {
-    nativeMod = m;
-    return m;
-  });
-  return nativeModPromise;
-}
+const nativeModLazy = lazyModule(() => import("./nativePush"));
 
 export function isPushLive(): boolean {
   return state.id !== null;
@@ -123,14 +116,20 @@ export function why(e: unknown): string {
   return relayReason(e) ?? (e instanceof Error ? e.message : String(e));
 }
 
-export function pushSupported(): boolean {
-  if (runtime) return runtime.pushSupported();
-  if (inNativeShell()) {
-    const p = nativePlatform();
-    return Boolean(typeof window !== "undefined" && window.Capacitor?.Plugins?.PushNotifications && shellTopic() && (p === "ios" || p === "android"));
-  }
+export function nativeSupportedQuick(): boolean {
+  if (typeof window === "undefined") return false;
+  const p = nativePlatform();
+  return Boolean(window.Capacitor?.Plugins?.PushNotifications && shellTopic() && (p === "ios" || p === "android"));
+}
+
+export function webSupported(): boolean {
   return typeof window !== "undefined" && swEnabled() && "serviceWorker" in navigator &&
     "PushManager" in window && typeof Notification !== "undefined" && !hasShellNotify();
+}
+
+export function pushSupported(): boolean {
+  if (runtime) return runtime.pushSupported();
+  return inNativeShell() ? nativeSupportedQuick() : webSupported();
 }
 
 export function pushPermission(): NotificationPermission | null {
@@ -140,7 +139,7 @@ export function pushPermission(): NotificationPermission | null {
 }
 
 export function primePush(opts?: { retryNative?: boolean }): Promise<void> {
-  return runtime ? runtime.primePush(opts) : loadRuntime().then((r) => r.primePush(opts));
+  return runtime ? runtime.primePush(opts) : loadRuntime().then((r) => r.primePush(opts), () => undefined);
 }
 
 export function subscribePush(settings: NotifSettings, opts?: { retryNative?: boolean }): Promise<string> {
@@ -178,7 +177,7 @@ export function syncPush(settings: NotifSettings, { force = false }: { force?: b
     if (!req || closedBeforeLoad) return;
     void loadRuntime().then((r) => {
       if (!closedBeforeLoad) r.syncPushImmediate(req.settings, req.force);
-    });
+    }, () => {});
   }, SYNC_DEBOUNCE_MS);
 }
 
@@ -195,11 +194,18 @@ export function forgetPush(): Promise<void> {
     return Promise.resolve();
   }
   set({ id: null });
-  return loadRuntime().then((r) => r.forgetPush());
+  return loadRuntime().then((r) => r.forgetPush(), () => { closedBeforeLoad = true; });
 }
 
 export async function leaveServer(to: string, go: (url: string) => void = (u) => window.location.replace(u)): Promise<void> {
-  return (await loadRuntime()).leaveServer(to, go);
+  let cap: ReturnType<typeof setTimeout> | undefined;
+  const cleanup = loadRuntime().then((r) => r.leave()).catch(() => undefined);
+  try {
+    await Promise.race([cleanup, new Promise<void>((r) => { cap = setTimeout(r, LEAVE_MS); })]);
+  } finally {
+    clearTimeout(cap);
+    go(to);
+  }
 }
 
 export async function showLocalNotification(title: string, options: NotificationOptions): Promise<void> {
@@ -249,6 +255,7 @@ export function listenNotificationClicks(): () => void {
     }
   });
   if (!inNativeShell()) return offWorker;
+  const nativeMod = nativeModLazy.current;
   if (nativeMod) {
     const offNative = nativeMod.listenNativeTaps(openNotification);
     return () => {
@@ -258,10 +265,10 @@ export function listenNotificationClicks(): () => void {
   }
   let stopped = false;
   let offNative: (() => void) | null = null;
-  void loadNative().then((m) => {
+  void nativeModLazy.preload().then((m) => {
     if (stopped) return;
     offNative = m.listenNativeTaps(openNotification);
-  });
+  }, () => {});
   return () => {
     stopped = true;
     offWorker();

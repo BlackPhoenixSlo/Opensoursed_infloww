@@ -124,29 +124,52 @@ function schedule(ac: AudioContext, sound: AlertSound): boolean {
   }
 }
 
-// Lock hold covers SSE delivery skew between windows so one window plays each arrival.
+function running(ac: AudioContext): boolean {
+  return ac.state === "running";
+}
+
+function canPlay(): Promise<boolean> {
+  const ac = audioContext();
+  if (!ac) return Promise.resolve(false);
+  if (running(ac)) return Promise.resolve(true);
+  const askedAt = Date.now();
+  return new Promise((done) => {
+    const timer = setTimeout(() => done(false), RESUME_STALE_MS);
+    ac.resume().then(
+      () => { clearTimeout(timer); done(running(ac) && Date.now() - askedAt < RESUME_STALE_MS); },
+      () => { clearTimeout(timer); done(false); },
+    );
+  });
+}
+
 const HOLD_MS = 10_000;
 const GAP_MS = 1_000;
-let lastAt = 0;
+const MAX_QUEUED = 3;
+let nextAt = 0;
 
 function playGapped(id: AlertSoundId): void {
   const now = Date.now();
-  if (now - lastAt < GAP_MS) return;
-  lastAt = now;
-  playAlertSound(id);
+  const at = Math.max(now, nextAt);
+  if (at - now > MAX_QUEUED * GAP_MS) return;
+  nextAt = at + GAP_MS;
+  if (at === now) playAlertSound(id);
+  else setTimeout(() => playAlertSound(id), at - now);
 }
 
-export function playAlertOnce(key: string, id: AlertSoundId): void {
+// The lock hold must outlast delivery skew between windows (a sale passes holdMs = its freshness window), or a late window rings it again.
+export function playAlertOnce(key: string, id: AlertSoundId, holdMs = HOLD_MS): void {
   const locks = typeof navigator !== "undefined" ? navigator.locks : undefined;
   if (!locks?.request) {
     playGapped(id);
     return;
   }
-  locks
-    .request(`chatterly-alert-sound:${key}`, { ifAvailable: true }, async (lock) => {
-      if (!lock) return;
+  void canPlay().then((ok) => {
+    if (!ok) return;
+    return locks.request(`chatterly-alert-sound:${key}`, { ifAvailable: true }, async (lock) => {
+      const ac = audioContext();
+      if (!lock || !ac || !running(ac)) return;
       playGapped(id);
-      await new Promise((r) => setTimeout(r, HOLD_MS));
-    })
-    .catch(() => {});
+      await new Promise((r) => setTimeout(r, holdMs));
+    });
+  }).catch(() => {});
 }

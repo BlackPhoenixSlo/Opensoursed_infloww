@@ -38,11 +38,13 @@ export interface BusState {
   paused: boolean;
   gen: number;
   lastEventId: string;
+  lastIdAt: number;
   lastEventAt: number;
   quietSince: number;
   lastTickAt: number;
   graceUntil: number;
   resyncOnOpen: boolean;
+  opened: boolean;
   renew: "none" | "waiting" | "failed" | "worked";
   renewAskedAt: number;
   refused: boolean;
@@ -56,12 +58,12 @@ export interface BusState {
 }
 
 export const initialBusState: BusState = {
-  scope: null, paused: false, gen: 1, lastEventId: "", lastEventAt: 0, quietSince: 0, lastTickAt: 0, graceUntil: 0, resyncOnOpen: false, renew: "none", renewAskedAt: 0, refused: false, reported: false,
+  scope: null, paused: false, gen: 1, lastEventId: "", lastIdAt: 0, lastEventAt: 0, quietSince: 0, lastTickAt: 0, graceUntil: 0, resyncOnOpen: false, opened: false, renew: "none", renewAskedAt: 0, refused: false, reported: false,
   retryMs: RETRY_MIN_MS, retry: null, restart: null, flush: null, nextToken: 1, arrivals: [],
 };
 
 export type BusInput =
-  | { type: "SetScope"; scope: Scope }
+  | { type: "SetScope"; scope: Scope; now: number }
   | { type: "RestartFired"; token: number }
   | { type: "Pause" }
   | { type: "Resume" }
@@ -76,8 +78,8 @@ export type BusInput =
   | { type: "Woke"; now: number };
 
 export type FollowUp =
-  | { type: "Teardown"; resume: boolean }
-  | { type: "Connect"; resume: boolean; gen: number }
+  | { type: "Teardown" }
+  | { type: "Connect"; gen: number }
   | { type: "Admit"; now: number; events: Queued[] }
   | { type: "ReportError"; gen: number; now: number }
   | { type: "MaybeRetry"; gen: number; now: number };
@@ -115,25 +117,25 @@ export function decide(state: BusState, ev: BusInput): Decision {
       if (state.scope === ev.scope) return none(state);
       const token = state.nextToken;
       return {
-        state: { ...state, scope: ev.scope, restart: token, nextToken: token + 1 },
+        state: { ...state, scope: ev.scope, lastEventId: ev.now - state.lastIdAt <= STALE_MS ? state.lastEventId : "", restart: token, nextToken: token + 1 },
         effects: [{ type: "After", ms: RESTART_MS, fire: { type: "RestartFired", token } }],
       };
     }
     case "RestartFired":
       if (state.restart !== ev.token) return none(state);
-      return reconnect({ ...state, restart: null }, false);
+      return reconnect({ ...state, restart: null, opened: false });
     case "Pause":
       if (state.paused) return none(state);
-      return reconnect({ ...state, paused: true }, false);
+      return reconnect({ ...state, paused: true });
     case "Resume":
       if (!state.paused) return none(state);
-      return reconnect({ ...state, paused: false, renew: "none", renewAskedAt: 0 }, true);
+      return reconnect({ ...state, paused: false, renew: "none", renewAskedAt: 0 });
     case "RetryFired":
       if (state.retry !== ev.token) return none(state);
-      return reconnect(state, true);
+      return reconnect(state);
         // deliberately no freshness bump: a reopened socket over a hung pump stays "disconnected"
     case "Opened": {
-      const d = notify({ ...alive(state, ev.now), retryMs: RETRY_MIN_MS, resyncOnOpen: false, renew: "none", refused: false }, ev.ready, ev.now);
+      const d = notify({ ...alive(state, ev.now), retryMs: RETRY_MIN_MS, resyncOnOpen: false, opened: true, renew: "none", refused: false }, ev.ready, ev.now);
       if (!state.resyncOnOpen) return d;
       return { state: d.state, effects: [...d.effects, { type: "Apply", events: [["resync", {}]] }] };
     }
@@ -141,7 +143,7 @@ export function decide(state: BusState, ev: BusInput): Decision {
       return then(notify({ ...alive(state, ev.now), lastEventAt: 0 }, ev.ready, ev.now), { type: "ReportError", gen: ev.gen, now: ev.now });
     case "Frame":
       return then(
-        notify({ ...alive(state, ev.now), lastEventId: ev.id || state.lastEventId, lastEventAt: ev.now }, ev.ready, ev.now),
+        notify({ ...alive(state, ev.now), lastEventId: ev.id || state.lastEventId, lastIdAt: ev.id ? ev.now : state.lastIdAt, lastEventAt: ev.now }, ev.ready, ev.now),
         { type: "Admit", now: ev.now, events: ev.events });
     case "StaleTick":
       return staleTick(state, ev.ready, ev.now);
@@ -150,7 +152,7 @@ export function decide(state: BusState, ev: BusInput): Decision {
       return flushPending(state);
     case "PassRenewed":
       if (!state.refused || state.paused) return none(state);
-      return reconnect({ ...state, refused: false, renew: state.renew === "none" ? "none" : "worked" }, true);
+      return reconnect({ ...state, refused: false, renew: state.renew === "none" ? "none" : "worked" });
     case "RenewFailed":
       return state.renew === "waiting" ? none({ ...state, renew: "failed" }) : none(state);
     case "Woke":
@@ -164,13 +166,13 @@ export function follow(state: BusState, ev: FollowUp, ready: number | null): Dec
     case "Teardown": {
       const gen = state.gen + 1;
       const d = report({ ...state, gen, lastEventAt: 0, quietSince: 0, graceUntil: 0 }, false);
-      return then({ state: d.state, effects: [{ type: "Close" }, ...d.effects] }, { type: "Connect", resume: ev.resume, gen });
+      return then({ state: d.state, effects: [{ type: "Close" }, ...d.effects] }, { type: "Connect", gen });
     }
     case "Connect":
-      if (state.gen !== ev.gen || !state.scope || state.paused || state.restart !== null) return none(state);
+      if (state.gen !== ev.gen || !canOpen(state)) return none(state);
       return {
-        state: { ...state, resyncOnOpen: ev.resume && !state.lastEventId },
-        effects: [{ type: "Open", scope: state.scope, lastEventId: ev.resume ? state.lastEventId : "", gen: state.gen }],
+        state: { ...state, resyncOnOpen: state.opened && !state.lastEventId },
+        effects: [{ type: "Open", scope: state.scope, lastEventId: state.lastEventId, gen: state.gen }],
       };
     case "Admit":
       return admit(state, ev.events, ev.now);
@@ -194,6 +196,10 @@ export function follow(state: BusState, ev: FollowUp, ready: number | null): Dec
   }
 }
 
+function canOpen(s: BusState): s is BusState & { scope: Scope } {
+  return !!s.scope && !s.paused && s.restart === null;
+}
+
 function none(state: BusState): Decision {
   return { state, effects: [] };
 }
@@ -202,22 +208,22 @@ function then(d: Decision, event: FollowUp): Decision {
   return { state: d.state, effects: [...d.effects, { type: "Then", event }] };
 }
 
-function reconnect(state: BusState, resume: boolean): Decision {
-  return then(flushPending({ ...state, retry: null }), { type: "Teardown", resume });
+function reconnect(state: BusState): Decision {
+  return then(flushPending({ ...state, retry: null }), { type: "Teardown" });
 }
 
 // A half-open socket (Wi-Fi switch, sleep, NAT timeout) never errors, so silence is the only signal to reopen
 function staleTick(state: BusState, ready: number | null, now: number): Decision {
   const late = state.lastTickAt > 0 && now - state.lastTickAt > LATE_TICK_MS;
   const s = { ...state, lastTickAt: now };
-  const watched = (ready === OPEN || ready === CONNECTING) && !s.paused && s.retry === null && s.restart === null && !!s.scope;
+  const watched = (ready === OPEN || ready === CONNECTING) && s.retry === null && canOpen(s);
   if (!watched) return notify({ ...s, graceUntil: 0 }, ready, now);
   if (s.quietSince === 0) return notify({ ...s, quietSince: now }, ready, now);
   if (now - s.quietSince < STALE_MS) return notify(s, ready, now);
   if (s.graceUntil > now) return none(s);
   // A late tick may run ahead of a ping queued during the freeze: give that ping a grace to land
   if (s.graceUntil === 0 && late) return none({ ...s, graceUntil: now + GRACE_MS });
-  return reconnect(s, true);
+  return reconnect(s);
 }
 
 function alive(s: BusState, now: number): BusState {

@@ -6,19 +6,11 @@ import { useQueryClient, type QueryClient, type QueryKey } from "@tanstack/react
 import { useOptionalChatter } from "@/contexts/ChatterContext";
 import { useOptionalUser } from "@/contexts/UserContext";
 import { lazyModule } from "@/lib/lazyModule";
-import type { VaultMedia } from "@/lib/relay";
 import { isChatterOnly } from "@/lib/session";
 
 const VAULT_RETRY_MS = 60_000;
 const VAULT_WARM_TTL_MS = 5 * 60_000;
 const prefetchMod = lazyModule(() => import("./accountVaultPrefetch"));
-
-export async function prefetchAccountVault(
-  qc: QueryClient, accountId: string, opts: { chatterOnly: boolean },
-): Promise<{ list: VaultMedia[]; fetched: boolean; key?: QueryKey } | null> {
-  const { prefetchAccountVault: run } = await prefetchMod.preload();
-  return run(qc, accountId, opts);
-}
 
 type Warm = { thumbs: boolean };
 const inFlight = new WeakMap<QueryClient, Map<string, Warm>>();

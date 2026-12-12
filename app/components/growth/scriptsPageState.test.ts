@@ -5,11 +5,12 @@ import type { SavedReply, SavedReplySequenceMeta } from "@/lib/relay";
 import {
   ALL, INITIAL, UNCATEGORIZED, activeEntry, byName, chipsOf, entryIds, firstGap, kindOf, livePending, neighbour,
   nextStep, scriptRows, scriptsPageReducer, searchIdle, searchRows, visibleEntries, selectionOf, sequenceDates, sequenceHeader, sequenceOrder,
-  sequenceSteps, sequencesOf, showsChips, sidebarItems, tagCountsOf, tagOrder,
+  sequencesOf, showsChips, sidebarItems, tagCountsOf, tagOrder,
   type Action, type EntryKind, type Modal, type ScriptsPageState, type SearchField, type SeqSort, type SidebarItem, type SortBy,
   type SortOrder, type View,
 } from "./scriptsPageState";
 import { INITIAL_FILL, fillKey } from "./scriptFillState";
+import { sequenceSteps } from "@/lib/sequenceSteps";
 
 const TAGS = [ALL, "Night", "Opener", "VIP", UNCATEGORIZED];
 const SEQS = ["A", "B", "C"];

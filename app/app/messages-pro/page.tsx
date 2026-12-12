@@ -2,14 +2,14 @@
 
 
 import * as fanListPaneModule from "@/components/chat/FanListPane";
-import { primeFanList } from "@/components/chat/LazyFanList";
+import { fanListMod } from "@/components/chat/LazyFanList";
 import { MessagesPro } from "@/components/chat/MessagesPro";
 import { ModelGroupProvider } from "@/contexts/ModelGroupContext";
 import { useScope } from "@/contexts/ScopeContext";
 import { useScreen } from "@/lib/screenBundle";
 import type { Screen } from "@/lib/screenKey";
 
-primeFanList(fanListPaneModule);
+fanListMod.prime(fanListPaneModule);
 
 const INBOX: Screen = { kind: "inbox", cursor: 0 };
 

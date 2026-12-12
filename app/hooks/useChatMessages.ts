@@ -8,8 +8,9 @@ import { relay, type OFMessage, type OFMessagesResp } from "@/lib/relay";
 import { compareFanIds, isValidFanId, sameUserId, type FanId } from "@/lib/fanId";
 import type { SendFailure } from "@/lib/sendFailure";
 import { eventBus } from "@/lib/events";
-import { appendMsg, dropMsg, dropTombstoned, failMsg, queueMsg, reconcileMsg, THREAD_KEEP, toUtcIso, trimThread } from "@/lib/threadCache";
+import { appendMsg, dropMsg, dropTombstoned, failMsg, reconcileMsg, THREAD_KEEP, toUtcIso, trimThread } from "@/lib/threadCache";
 import { perfDelivered, perfError, perfLog, perfOpId, perfPaintPending } from "@/lib/perfLog";
+import { chatUpKey } from "@/lib/perfUpstream";
 import { newestThumbs, preloadImages } from "@/lib/ofMedia";
 import { asBackground, useYieldOnOpen } from "@/lib/yieldOnOpen";
 import { savedRowsOnly, seedKey } from "./useChatMessagesLocal";
@@ -63,11 +64,11 @@ function headCursor(head: ThreadHead | undefined, data: OFMessage[] | undefined)
 async function fetchHeadPage(
   accountId: string,
   fanId: FanId,
-  { priority, signal, peek = false }: { priority?: "background"; signal?: AbortSignal; peek?: boolean } = {},
+  { priority, signal, peek = false, opId }: { priority?: "background"; signal?: AbortSignal; peek?: boolean; opId?: string } = {},
 ): Promise<{ list: OFMessage[]; hasMore: boolean; cursor: FanId | null }> {
   const resp = await relay.get<OFMessagesResp>(
     `/api/of/v2/chats/${fanId}/messages?limit=${PAGE_SIZE}&order=desc${peek ? "&peek=1" : ""}`,
-    { accountId, priority },
+    { accountId, priority, up: [chatUpKey(accountId, fanId), ...(opId ? [opId] : [])] },
     signal,
   );
   const list = (resp.list || []).slice().reverse();
@@ -177,7 +178,7 @@ export function useChatMessages({
       });
       if (cold) perfPaintPending(messagesPaintKey(accountId, fanId), opId);
       try {
-        const { list, hasMore: more, cursor } = await fetchHeadPage(accountId, fanId, { signal, peek });
+        const { list, hasMore: more, cursor } = await fetchHeadPage(accountId, fanId, { signal, peek, opId });
         if (chatRef.current === `${accountId}:${fanId}`) {
           lowerCursor(cursor);
           dispatchPager({ type: "head", hasMore: more, settled: oldestCursorRef.current != null || !more });
@@ -237,7 +238,7 @@ export function useChatMessages({
     try {
       const resp = await relay.get<OFMessagesResp>(
         `/api/of/v2/chats/${fanId}/messages?limit=${PAGE_SIZE}&order=desc&before_id=${oldest}`,
-        { accountId },
+        { accountId, up: [opId] },
         ctrl.signal,
       );
       const older = (resp.list || []).slice().reverse();
@@ -291,11 +292,6 @@ export function useChatMessages({
     [qc, queryKey],
   );
 
-  const queueLocal = useCallback(
-    (tempId: number) => { qc.setQueryData<OFMessage[]>(queryKey, (prev = []) => queueMsg(prev, tempId)); },
-    [qc, queryKey],
-  );
-
   const dropLocal = useCallback(
     (tempId: number) => { qc.setQueryData<OFMessage[]>(queryKey, (prev = []) => dropMsg(prev, tempId)); },
     [qc, queryKey],
@@ -316,7 +312,6 @@ export function useChatMessages({
     appendLocal,
     reconcileLocal,
     failLocal,
-    queueLocal,
     dropLocal,
   };
 }

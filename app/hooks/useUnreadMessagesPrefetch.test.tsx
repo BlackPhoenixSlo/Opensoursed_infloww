@@ -378,7 +378,7 @@ describe("useUnreadMessagesPrefetch: the idle tiers", () => {
     expect(warm.aborted).toBe(true);
     const userRead = ofCalls()[4];
     expect(userRead[0]).toBe("/api/of/v2/chats/4/messages?limit=30&order=desc");
-    expect(userRead[1]).toEqual({ accountId: "acct-a", priority: undefined });
+    expect(userRead[1]).toEqual({ accountId: "acct-a", priority: undefined, up: ["chat:acct-a:4", "op"] });
     await until("the open's read fails", () => open.result.current.isError);
     open.unmount();
     await settle();

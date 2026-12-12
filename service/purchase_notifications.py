@@ -177,6 +177,7 @@ _CATCHUP_UNFINISHED: set[str] = set()
 
 # Owner decision: an older sale is still in the notification box, a pop-up past 10 min is noise. Also bounds re-alerts after a restart.
 _ANNOUNCE_MAX_AGE_S = 10 * 60
+_FOLLOWUP_MAX_AGE_S = 2 * 60 * 60
 
 
 def _remember(memo: dict[_NotifKey, None], key: _NotifKey) -> None:
@@ -189,7 +190,7 @@ def _is_done(key: _NotifKey) -> bool:
     return key.notif_id is not None and key in _DONE_NOTIFS
 
 
-def _is_fresh(created_at: Any) -> bool:
+def _is_fresh(created_at: Any, max_age_s: int | None = None) -> bool:
     raw = str(created_at or "").strip()
     if not raw:
         return True
@@ -199,7 +200,7 @@ def _is_fresh(created_at: Any) -> bool:
         return True
     if ts.tzinfo is None:
         ts = ts.replace(tzinfo=timezone.utc)
-    return (datetime.now(timezone.utc) - ts).total_seconds() <= _ANNOUNCE_MAX_AGE_S
+    return (datetime.now(timezone.utc) - ts).total_seconds() <= (_ANNOUNCE_MAX_AGE_S if max_age_s is None else max_age_s)
 
 
 def _should_announce(key: _NotifKey, created_at: Any) -> bool:
@@ -318,7 +319,7 @@ async def _apply_chat(account_id: str, n: Any, out: dict[str, int],
                                parsed["message_id"])
     ):
         _remember(_DONE_NOTIFS, key)
-        return _is_fresh(parsed["created_at"])
+        return _is_fresh(parsed["created_at"], _FOLLOWUP_MAX_AGE_S)
     return False
 
 

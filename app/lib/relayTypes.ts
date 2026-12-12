@@ -209,7 +209,6 @@ export interface OFMessage {
   canUnsendQueue?: boolean;
   _pending?: boolean;
   _uploading?: boolean;
-  _queued?: boolean;
   _failed?: boolean;
   _failedReason?: string;
   _failedMediaIds?: number[];
@@ -218,6 +217,7 @@ export interface OFMessage {
   _failedUpdating?: boolean;
   _failedConsent?: boolean;
   _tempId?: number;
+  _echo?: OFMessage;
   _isFutureScheduled?: boolean;
   _fireAt?: string;
   _scheduleJobId?: number;

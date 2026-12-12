@@ -8,6 +8,7 @@ import random  # noqa: E402
 import threading  # noqa: E402
 
 
+import account_health  # noqa: E402
 import proxies  # noqa: E402
 import proxy_failover  # noqa: E402
 import proxy_health  # noqa: E402
@@ -303,6 +304,20 @@ def case_failover_of_a_custom_proxy_moves_its_creators_to_the_owners_answering_p
     assert all(_on(x) == [] for x in (*pool, b, shared)), "never the pool, agency-b or the shared proxy"
     assert set(w.probed) <= {a, a2}, f"only the owner's own proxies probed: {w.probed}"
     assert proxy_health.snapshot(a)["failed_over"] == 2
+
+
+def case_custom_failover_leaves_a_deactivated_creator_off_the_owners_spare():
+    _custom_set()
+    a = _custom("a-dead", "agency-a", "11", "12")
+    a2 = _custom("a-spare", "agency-a")
+    gate = account_health._writes_off
+    account_health._writes_off = frozenset({"12"})
+    try:
+        with _Watch(*DOWN_PROBES):
+            _fail(a)
+    finally:
+        account_health._writes_off = gate
+    assert _on(a2) == ["11"] and _on(a) == ["12"], f"off Creator never moved onto a spare: {_on(a)} {_on(a2)}"
 
 
 def case_custom_failover_with_no_other_answering_owner_proxy_moves_nobody():

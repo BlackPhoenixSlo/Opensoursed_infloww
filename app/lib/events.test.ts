@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { RETRY_MAX_MS, RETRY_MIN_MS, STALE_MS } from "./eventBusReducer";
+import { APPLY_WINDOW_MS, RETRY_MAX_MS, RETRY_MIN_MS, STALE_MS } from "./eventBusReducer";
+import { fakeRelay, moneyToast } from "../test-support/fakeRelay";
 
 class FakeEventSource {
   static OPEN = 1;
@@ -61,6 +62,61 @@ describe("eventBus pause / resume", () => {
 
     bus.resume();
     expect(live().map((e) => e.url)).toEqual(["/events?scope=model%3A7&lease=1"]);
+  });
+});
+
+describe("eventBus Creator switch", () => {
+  async function onModel10() {
+    const relay = fakeRelay();
+    const { eventBus: bus } = await import("./events");
+    const got: Record<string, string[]> = { toasts: [], api2_chat_message: [], chat_bumped: [], resync: [] };
+    for (const t of Object.keys(got)) bus.on(t, (e) => got[t].push(String(e.n)));
+    bus.setScope("model:10");
+    vi.advanceTimersByTime(50);
+    relay.accept(FakeEventSource.all[0]);
+    return { bus, relay, got };
+  }
+
+  it("a money frame sent while the new scope's stream is still opening is delivered once", async () => {
+    const { bus, relay, got } = await onModel10();
+    relay.publish("toasts", "20", moneyToast(1));
+    bus.setScope("model:20");
+    relay.publish("toasts", "20", moneyToast(2));
+    vi.advanceTimersByTime(50);
+    relay.publish("toasts", "20", moneyToast(3));
+    relay.accept(live()[0]);
+    relay.publish("toasts", "20", moneyToast(4));
+    vi.advanceTimersByTime(APPLY_WINDOW_MS);
+    expect(live().map((e) => e.url)).toEqual(["/events?scope=model%3A20&lease=1&last_event_id=e1.2"]);
+    expect(got.toasts).toEqual(["1", "2", "3", "4"]);
+  });
+
+  it("no frame is applied twice across switches: what the old scope showed is not replayed", async () => {
+    const { bus, relay, got } = await onModel10();
+    relay.publish("api2_chat_message", "10", { n: 1 });
+    relay.publish("toasts", "20", moneyToast(2));
+    relay.publish("api2_chat_message", "20", { n: 3 });
+    relay.publish("chat_bumped", "10", { n: 4 });
+    for (const scope of ["model:20", "model:10", "model:20"] as const) {
+      bus.setScope(scope);
+      vi.advanceTimersByTime(50);
+      relay.accept(live()[0]);
+      vi.advanceTimersByTime(APPLY_WINDOW_MS);
+    }
+    expect(Object.values(got).flatMap((ns) => ns.filter((n, i) => ns.indexOf(n) !== i))).toEqual([]);
+    expect(got).toEqual({ toasts: ["2"], api2_chat_message: ["1", "3"], chat_bumped: ["4"], resync: [] });
+  });
+
+  it("a relay restart during the switch: its one resync, nothing replayed", async () => {
+    const { bus, relay, got } = await onModel10();
+    relay.publish("toasts", "20", moneyToast(1));
+    bus.setScope("model:20");
+    vi.advanceTimersByTime(50);
+    const restarted = fakeRelay("e2");
+    restarted.accept(live()[0]);
+    restarted.publish("toasts", "20", moneyToast(2));
+    vi.advanceTimersByTime(APPLY_WINDOW_MS);
+    expect(got).toEqual({ toasts: ["1", "2"], api2_chat_message: [], chat_bumped: [], resync: ["undefined"] });
   });
 });
 
@@ -132,16 +188,17 @@ describe("eventBus dead stream (open socket, no frames)", () => {
     expect(live().map((e) => e.url)).toEqual(["/events?scope=all&lease=1&last_event_id=e1.41"]);
   });
 
-  it("setScope from the down callback: no socket on the new scope with the old cursor; the restart opens it fresh", async () => {
+  it("setScope from the down callback: one socket on the new scope, opened by the restart from the cursor", async () => {
     const bus = await connected();
     FakeEventSource.all[0].onopen?.();
     FakeEventSource.all[0].emit("toasts", "e1.41");
     let switched = false;
     bus.onStateChange((up) => { if (!up && !switched) { switched = true; bus.setScope("model:7"); } });
     vi.advanceTimersByTime(STALE_MS + 5_000);
-    expect(FakeEventSource.all.map((e) => e.url)).not.toContain("/events?scope=model%3A7&lease=1&last_event_id=e1.41");
     vi.advanceTimersByTime(50);
-    expect(live().map((e) => e.url)).toEqual(["/events?scope=model%3A7&lease=1"]);
+    expect(FakeEventSource.all.filter((e) => e.url.includes("model")).map((e) => e.url))
+      .toEqual(["/events?scope=model%3A7&lease=1&last_event_id=e1.41"]);
+    expect(live()).toHaveLength(1);
   });
 
   it("guard: paused: no reopen however long the silence", async () => {

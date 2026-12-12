@@ -29,6 +29,7 @@ import { exportRunBody } from "./doExport";
 import { editApplyBody, editResultsOf } from "./massEdit";
 import { doOfferOf, doRunReducer, draftFrom, initialDoRun, previousOf, type DoOffer, type DoRun } from "./doRunReducer";
 import type { PrepassHit } from "./prepass";
+type Prepass = typeof import("./prepass");
 import { NO_SUPPORT, SUPPORT_POLL_MS, supportStatusOf, type SupportStatus } from "./supportReducer";
 
 const doRunnerHost = lazyModule(() => import("./DoRunnerHost"));
@@ -43,7 +44,7 @@ export const HELP_PATH = "/help-center";
 export interface AssistantState extends Pick<AssistantCore, "hydrated" | "open" | "unread" | "active" | "held"> {
   toggle: () => void;
   ask: (question: string) => void;
-  command: (question: string) => PrepassHit | null;
+  command: (question: string) => Promise<PrepassHit | null>;
   accountId: Focus | undefined;
   accounts: AccountMeta[];
   rosterLoaded: boolean;
@@ -259,14 +260,16 @@ export function AssistantProvider({
   const chatterOnly = isChatterOnly(user, chatter);
   const isMaster = user?.is_admin === true;
   const prepassUi = useLazyModule(prepassMod, open || pathname === HELP_PATH);
-  const navFilter = useMemo(() => (prepassUi ? {
-    chatterOnly, grantedPages: prepassUi.sessionGrantedPages(chatterOnly, appliedSettings?.permissions), master: isMaster, flags,
-  } : null), [prepassUi, chatterOnly, appliedSettings?.permissions, flags, isMaster]);
+  const filterOf = useCallback((p: Prepass) => ({
+    chatterOnly, grantedPages: p.sessionGrantedPages(chatterOnly, appliedSettings?.permissions), master: isMaster, flags,
+  }), [chatterOnly, appliedSettings?.permissions, flags, isMaster]);
+  const navFilter = useMemo(() => (prepassUi ? filterOf(prepassUi) : null), [prepassUi, filterOf]);
   const commandTargets = useMemo(() => (prepassUi && navFilter ? prepassUi.commandLinks(navFilter) : EMPTY_TARGETS), [prepassUi, navFilter]);
   const openPages = useMemo(() => (prepassUi && navFilter ? prepassUi.openablePages(navFilter) : EMPTY_PAGES), [prepassUi, navFilter]);
-  const command = useCallback((question: string): PrepassHit | null => {
-    if (!prepassUi) return null;
-    const hit = prepassUi.prepass(question, commandTargets);
+  const command = useCallback(async (question: string): Promise<PrepassHit | null> => {
+    const p = prepassUi ?? await prepassMod.preload().catch(() => undefined);
+    if (!p) return null;
+    const hit = p.prepass(question, p === prepassUi ? commandTargets : p.commandLinks(filterOf(p)));
     if (!hit) return null;
     doDispatch({ type: "exit" });
     const id = nextId.current++;
@@ -276,11 +279,11 @@ export function AssistantProvider({
     const done = (answer: string) => dispatch({ type: "settled", id, answer, error: null, rowId: null });
     if (hit.kind === "navigate") {
       router.push(hit.href);
-      done(prepassUi.confirmation(hit));
+      done(p.confirmation(hit));
     } else if (hit.kind === "theme") {
       const next = hit.theme === "toggle" ? (theme === "dark" ? "light" : "dark") : hit.theme;
       setTheme(next);
-      done(prepassUi.confirmation(hit, next));
+      done(p.confirmation(hit, next));
     } else if (!focus) {
       done(`Pick a model first — @${hit.handle}'s chat belongs to one model.`);
     } else {
@@ -288,12 +291,12 @@ export function AssistantProvider({
         .then((u) => {
           if (u?.id == null || u.id === "") throw new Error("no such fan");
           router.push(fanDeepLinkHref(focus, u.id));
-          done(prepassUi.confirmation(hit));
+          done(p.confirmation(hit));
         })
         .catch(() => done(`Couldn't find @${hit.handle} on this model.`));
     }
     return hit;
-  }, [prepassUi, commandTargets, accountId, active, router, theme, setTheme, employeeId]);
+  }, [prepassUi, commandTargets, filterOf, accountId, active, router, theme, setTheme, employeeId]);
 
   const doCallbacks = useMemo<DoCallbacks>(() => ({
     start: () => startRun("start"),

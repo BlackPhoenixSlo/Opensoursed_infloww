@@ -5,7 +5,7 @@ import { useMemo, type ReactNode } from "react";
 import Link from "next/link";
 import { Check, MessageSquare, X } from "lucide-react";
 
-import { automationLabel } from "@/components/messages/MessageRowGeneric";
+import { automationLabel } from "@/lib/automationLabel";
 import UnsendMessageButton, { canOfferUnsend } from "@/components/messages/UnsendMessageButton";
 import { AccountAvatarPicture } from "@/components/ui/AccountAvatarPicture";
 import { EmptyState, IF_TABLE } from "@/components/ui/infloww";
@@ -16,7 +16,7 @@ import type { PaidMessageRow } from "@/hooks/usePaidMessages";
 import { parseUtc } from "@/lib/format";
 import { fmtPrice } from "@/lib/messageFormat";
 import { ofPreviewText } from "@/lib/ofRichText";
-import { onPopoutClick } from "@/lib/navData";
+import { onPopoutClick } from "@/lib/popoutRoute";
 import { cn } from "@/lib/utils";
 import { InfoTip } from "@/components/ui/InfoTip";
 

@@ -712,30 +712,31 @@ async def _reconcile_chats(conn, items: list) -> list:
 
 @router.post("/admin/messages/{account_id}/{fan_id}/mark-read")
 async def mark_chat_read(account_id: str, fan_id: int) -> dict[str, Any]:
-    """LOCAL read-marker — zeroes `chats.unread_count` for this pair.
+    """LOCAL read-marker — zeroes `chats.unread_count` for this pair. Does NOT call OF.
 
-    Does NOT call OF. The relay endpoint that POSTs to OF's chat read
-    endpoint is responsible for the upstream side; this just keeps our
-    inbox badge from lying after the user has clearly seen the messages.
-    The inbox calls this on EVERY chat open (no OF round-trip) so a chat the
-    chatter reads but doesn't reply to flips from the roster's blue (unread)
-    count to orange (owe reply) immediately, even when OF already considered
-    it read (so our `reconcile_chats_from_of` left nothing to clear).
-
-    The WHERE guards on `unread_count > 0` so the rowcount tells the caller
-    whether anything ACTUALLY changed — a chat opened with nothing locally
-    unread returns `cleared=false`, letting the UI skip a needless roster
-    refetch."""
+    The inbox calls this on every chat open (OF may already consider it read), so a chat read
+    without a reply flips from blue (unread) to orange (owe reply). Answers once the write is
+    queued, not committed: the open must never wait on the DB writer, and the row is a
+    best-effort cache of OF that the next OF read corrects."""
     assert_account_owned(account_id)
     # Read state goes through the OF-cache writer, in order with this chat's queued DMs.
     from db import of_writer  # noqa: PLC0415
-    cleared = await of_writer.write(_clear_unread, (account_id, int(fan_id)),
-                                    key=(account_id, int(fan_id)))
-    if cleared:
+    key = (account_id, int(fan_id))
+    of_writer.submit(_clear_unread, key, key=key).add_done_callback(
+        lambda fut: _after_clear(account_id, fan_id, fut))
+    return {"account_id": account_id, "fan_id": fan_id, "queued": True}
+
+
+def _after_clear(account_id: str, fan_id: int, fut: asyncio.Future) -> None:
+    if fut.cancelled():
+        return
+    if (exc := fut.exception()) is not None:
+        log.warning("local mark-read failed account=%s fan=%s: %s", account_id, fan_id, exc)
+        return
+    if fut.result():
         # Roster unread badge is a 5-min OF cache only the WS pump busts; a read isn't a message, so bust it.
         import relay_cache  # noqa: PLC0415 — defer; avoids an import cycle at module load
         relay_cache.invalidate("roster_count", account_id)
-    return {"account_id": account_id, "fan_id": fan_id, "cleared": cleared}
 
 
 async def _clear_unread(conn, items: list) -> list:
