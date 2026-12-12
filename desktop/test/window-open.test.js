@@ -97,3 +97,14 @@ test("openInMessagesProWindow: nothing for no window, another route or another o
     assert.deepStrictEqual(win.calls, { loads: [], scripts: [] });
   }
 });
+
+test("openInMessagesProWindow: names the load before it replaces the page, never an in-place open", async () => {
+  const noted = [];
+  const inPlace = fakeWindow();
+  openInMessagesProWindow(inPlace, "/messages-pro/a/1", APP, () => {}, (w) => noted.push(w));
+  const loaded = fakeWindow({ taken: false });
+  openInMessagesProWindow(loaded, "/messages-pro/a/2", APP, () => {}, (w) => noted.push([w.calls.loads.length]));
+  await settle();
+  assert.deepStrictEqual(noted, [[0]]);
+  assert.deepStrictEqual(loaded.calls.loads, [`${APP}/messages-pro/a/2`]);
+});

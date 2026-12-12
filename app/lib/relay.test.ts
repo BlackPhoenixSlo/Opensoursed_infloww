@@ -1,6 +1,8 @@
 import { cleanup, renderHook } from "@testing-library/react";
 import { resetCellFlagForTests } from "@/lib/cellFlag";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { QueryClient } from "@tanstack/react-query";
+import { resyncInvalidate } from "@/lib/resyncMark";
 
 import {
   nextGen, API_KEY_ERROR_EVENT, ApiKeyError, RelayError, STALE_CELL_GEN_EVENT, chatListRetry, describeLoadError, isDeepRefused,
@@ -777,4 +779,28 @@ it.each([
   ["3", null, "stale", undefined],
 ] as const)("nextGen(%s, %s, %s) returns %s", (known, header, phase, expected) => {
   expect(nextGen(known, header, phase)).toBe(expected);
+});
+
+describe("a resync's refetch reads as background", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("a GET started inside the resync's invalidate sends X-Priority background; one after it, or a write, does not", async () => {
+    const sent: Record<string, string | null> = {};
+    vi.stubGlobal("fetch", vi.fn(async (u: string, init: RequestInit) => {
+      sent[`${init.method ?? "GET"} ${u.split("?")[0]}`] = new Headers(init.headers).get("X-Priority");
+      return new Response("{}", { status: 200 });
+    }));
+    const qc = new QueryClient();
+    const reads: Promise<unknown>[] = [];
+    resyncInvalidate(qc, {}, () => {
+      reads.push(relay.get("/api/of/v2/chats/1/pinned", { accountId: "a1" }));
+      reads.push(request("/api/of/v2/chats/1/x", { method: "POST" }, { accountId: "a1" }));
+      return Promise.resolve();
+    });
+    reads.push(relay.get("/api/of/v2/chats/1/folders", { accountId: "a1" }));
+    await Promise.all(reads);
+    expect(sent).toEqual({
+      "GET /api/of/v2/chats/1/pinned": "background", "POST /api/of/v2/chats/1/x": null, "GET /api/of/v2/chats/1/folders": null,
+    });
+  });
 });

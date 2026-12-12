@@ -1,6 +1,10 @@
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import os
+import sqlite3
+import time
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from pathlib import Path
@@ -162,6 +166,9 @@ _pooled = (
 )
 
 
+WAL_LIMIT_BYTES = 64 * 1024 * 1024
+
+
 def _set_sqlite_pragmas(dbapi_conn, connection_record) -> None:
     cur = dbapi_conn.cursor()
     cur.execute("PRAGMA journal_mode=WAL")
@@ -171,7 +178,7 @@ def _set_sqlite_pragmas(dbapi_conn, connection_record) -> None:
     cur.execute("PRAGMA busy_timeout=30000")
     cur.execute("PRAGMA mmap_size=268435456")
     cur.execute("PRAGMA temp_store=MEMORY")
-    cur.execute("PRAGMA journal_size_limit=67108864")
+    cur.execute(f"PRAGMA journal_size_limit={WAL_LIMIT_BYTES}")
     cur.close()
     connection_record.info["perf"] = _attach_perf(dbapi_conn)
 
@@ -308,6 +315,28 @@ async def optimize() -> None:
     async with engine.connect() as conn:
         await conn.execute(text(f"PRAGMA analysis_limit={_ANALYSIS_LIMIT}"))
         await conn.execute(text("PRAGMA optimize"))
+
+
+# journal_size_limit only shrinks the WAL when a pooled connection restarts it; raw sqlite3 writers (send_ops, cell_hold, …) restart it too and never shrink it.
+def trim_wal_sync(db_path: str, limit: int = WAL_LIMIT_BYTES, tries: int = 5) -> tuple[int, int, int] | None:
+    wal = db_path + "-wal"
+    if not os.path.exists(wal) or os.path.getsize(wal) <= limit:
+        return None
+    with contextlib.closing(sqlite3.connect(db_path, timeout=0, isolation_level=None)) as db:
+        db.execute("PRAGMA busy_timeout=0")
+        for _ in range(tries):
+            got = tuple(db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone())
+            if got[0] == 0:
+                break
+            time.sleep(0.2)
+    return got
+
+
+async def trim_wal() -> tuple[int, int, int] | None:
+    if not _is_sqlite or ":memory:" in DATABASE_URL or "mode=memory" in DATABASE_URL:
+        return None
+    from sqlalchemy.engine import make_url
+    return await asyncio.to_thread(trim_wal_sync, make_url(sync_database_url()).database)
 
 
 async def init_db() -> None:

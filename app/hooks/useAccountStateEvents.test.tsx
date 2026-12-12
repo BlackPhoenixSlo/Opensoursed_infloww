@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, QueryObserver } from "@tanstack/react-query";
 
 type Handler = (e: Record<string, unknown>, type: string) => void;
 const handlers = new Map<string, Set<Handler>>();
@@ -59,6 +59,7 @@ vi.mock("@/contexts/ChatterContext", async (orig) => ({
 import { makeTestQueryClient } from "@/test-utils";
 import { useAccounts } from "@/hooks/useAccounts";
 import { relay } from "@/lib/relay";
+import { resyncPending } from "@/lib/resyncMark";
 import { isArmed, resetReadGate } from "@/lib/ofReadGate";
 import { resetRosterCountsModuleState } from "./useRosterCounts";
 import { ROSTER_BUMPS_KEY } from "./useRosterBumps";
@@ -418,6 +419,22 @@ describe("useAccountStateEvents", () => {
       for (const k of CACHED) qc.setQueryData(k, 1);
       return qc;
     };
+
+    it("a Cell's resync tags the on-screen reads it refetches as resync work; others and a later chatter refetch stay user", () => {
+      const qc = seeded();
+      const seen: Array<[unknown, boolean]> = [];
+      const q = (k: readonly unknown[]) => qc.getQueryCache().find({ queryKey: k, exact: true });
+      const watch = (queryKey: readonly unknown[]) =>
+        new QueryObserver(qc, { queryKey, queryFn: () => { seen.push([queryKey[1], resyncPending(q(queryKey))]); return 1; }, staleTime: Infinity })
+          .subscribe(() => {});
+      const offs = [watch(["chat-messages", "20", "5"]), watch(["chat-messages", "10", "5"])];
+      mount(qc).spy.mockRestore();
+      emit("resync", { accounts: ["20"], cell: "s02" });
+      expect(seen).toEqual([["20", true]]);
+      act(() => { void qc.invalidateQueries({ queryKey: ["chat-messages"] }); });
+      expect(seen.slice(1)).toEqual([["20", false], ["10", false]]);
+      offs.forEach((off) => off());
+    });
 
     it("a Cell's resync refetches only its Creators' reads", () => {
       const qc = seeded();

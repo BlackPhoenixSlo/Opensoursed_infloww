@@ -52,6 +52,9 @@ app.whenReady().then(() => applyAfterReady(app, ADVANCED));
 
 const { SCHEME, parseDeepLink, deepLinkFromArgv, chatLinkForUrl } = require("./lib/deeplink");
 const { createReloadLimiter, routeToRemember } = require("./lib/recovery");
+const { createReloadCauses, causeFromArgv, relaunchArgs } = require("./lib/reload-cause");
+const reloadCauses = createReloadCauses();
+let startCause = causeFromArgv(process.argv);
 
 let pendingRoute = null;
 let loadStarted = false;
@@ -96,7 +99,7 @@ function openRoute(route) {
   if (!isConfigured()) return openSettingsWindow();
   if (!loadStarted) return;
   if (mainWindow && !mainWindow.isDestroyed()) focusWindow(mainWindow);
-  loadApp();
+  loadApp("desktop_open_chat");
 }
 
 const childWindows = new Set();
@@ -106,7 +109,8 @@ function closeChildWindows() {
 
 let messagesProWindow = null;
 function openInMessagesPro(route) {
-  return openInMessagesProWindow(messagesProWindow, route, originOf(currentConfig().base), focusWindow);
+  return openInMessagesProWindow(messagesProWindow, route, originOf(currentConfig().base), focusWindow, (w) =>
+    reloadCauses.note(w.webContents.id, "desktop_open_chat"));
 }
 
 let mainWindow = null;
@@ -246,6 +250,9 @@ function hardenContents(contents) {
   // top-level only, not will-frame-navigate: ejecting cross-origin iframes (recaptcha, payment on the OF login page) to the OS browser would break them
   contents.on("will-navigate", guardNavigation);
   contents.on("will-redirect", guardNavigation);
+  contents.on("did-fail-load", (_e, errorCode, _desc, _url, isMainFrame) => {
+    if (isMainFrame && errorCode !== -3) reloadCauses.drop(contents.id);
+  });
 
   // same-origin -> in-app child window on the shared partition (keeps group-view popouts + BroadcastChannel working); else OS browser, never a new in-app window
   contents.setWindowOpenHandler((details) => {
@@ -470,16 +477,16 @@ function createMainWindow() {
 
   const win = mainWindow;
   const reloads = createReloadLimiter();
-  const recover = () => {
+  const recover = (cause) => {
     if (win.isDestroyed() || wc.isDestroyed()) return;
-    if (reloads.tryReload()) loadApp();
+    if (reloads.tryReload()) loadApp(cause);
     else showLoadProblem("The app stopped responding.", "");
   };
   wc.on("render-process-gone", (_e, details) => {
     // A tick later: an event fired mid-destroy (logout) must see isDestroyed and never revive the window.
-    if (details && details.reason !== "clean-exit") setImmediate(recover);
+    if (details && details.reason !== "clean-exit") setImmediate(recover, "desktop_crash");
   });
-  wc.on("unresponsive", recover);
+  wc.on("unresponsive", () => recover("desktop_unresponsive"));
 
   return mainWindow;
 }
@@ -500,7 +507,7 @@ function currentRoute() {
   return routeToRemember(mainWindow.webContents.getURL(), originOf(currentConfig().base));
 }
 
-async function loadApp() {
+async function loadApp(cause) {
   loadStarted = true;
   const route = pendingRoute || currentRoute();
   const target = await computeLoadUrl(route);
@@ -509,8 +516,12 @@ async function loadApp() {
     return;
   }
   if (pendingRoute === route) pendingRoute = null;
-  if (!mainWindow || mainWindow.isDestroyed()) createMainWindow();
+  const reopening = !!mainWindow && !mainWindow.isDestroyed();
+  if (!reopening) createMainWindow();
   const wc = mainWindow.webContents;
+  const noted = reopening ? cause : startCause;
+  if (!reopening) startCause = undefined;
+  if (noted) reloadCauses.note(wc.id, noted);
   let status = 0;
   const onNavigate = (_e, _url, code) => (status = code);
   let blockedRedirect = "";
@@ -523,6 +534,7 @@ async function loadApp() {
     await mainWindow.loadURL(target);
   } catch (err) {
     if (IS_DEV) console.warn("[loadApp] loadURL rejected:", err && err.message);
+    if (blockedRedirect) reloadCauses.drop(wc.id);
     if (blockedRedirect) showLoadProblem(`The server redirected to ${displayUrl(blockedRedirect)}.`, target);
     return;
   } finally {
@@ -608,16 +620,31 @@ function openSettingsWindow(problem) {
 
 // the UI hydrates a PERSISTED React-Query cache (localStorage chatterly-rq-cache); a plain reload shows the stale account list
 function reloadMainAfterCapture() {
-  if (!mainWindow || mainWindow.isDestroyed()) return;
-  mainWindow.webContents
-    .executeJavaScript("try{localStorage.removeItem('chatterly-rq-cache');}catch(e){}; location.reload();")
-    .catch(() => {
+  reloadMain("desktop_capture", (wc) =>
+    wc.executeJavaScript("try{localStorage.removeItem('chatterly-rq-cache');}catch(e){}; location.reload();").catch(() => {
       try {
-        mainWindow.webContents.reload();
+        wc.reload();
       } catch {
       }
-    });
+    }));
 }
+
+function reloadMain(cause, how = (wc) => wc.reload()) {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  reloadCauses.note(mainWindow.webContents.id, cause);
+  how(mainWindow.webContents);
+}
+
+ipcMain.on("shell:take-reload-cause", (event) => {
+  let cause = "";
+  try {
+    if (isAppOrigin(event.senderFrame ? event.senderFrame.url : "", originOf(currentConfig().base))) {
+      cause = reloadCauses.take(event.sender.id);
+    }
+  } catch {
+  }
+  event.returnValue = cause;
+});
 
 async function clearSession() {
   const ses = session.fromPartition(PARTITION);
@@ -688,7 +715,7 @@ ipcMain.handle("config:save", async (event, incoming) => {
   settingsWindow = null;
   settingsShowsProblem = false;
   if (closing && !closing.isDestroyed()) closing.close();
-  await loadApp();
+  await loadApp("desktop_reconnect");
   showMain();
   startBackground();
   return { ok: true };
@@ -698,7 +725,7 @@ ipcMain.handle("app:restart", (event, incoming) => {
   if (!isTrustedLocalSender(event)) return;
   const patch = advancedPatch(incoming);
   if (Object.keys(patch).length) store.setMany(patch);
-  app.relaunch();
+  app.relaunch({ args: relaunchArgs(process.argv.slice(1), currentChatLink()) });
   app.exit(0);
 });
 
@@ -891,7 +918,7 @@ function buildMenu() {
     label: "Re-seed Login / Fix Access",
     click: async () => {
       store.set("seededFor", "");
-      await loadApp();
+      await loadApp("desktop_reconnect");
     },
   };
   const settings = { label: "Settings…", accelerator: "CmdOrCtrl+,", click: () => openSettingsWindow() };
@@ -958,9 +985,9 @@ function buildMenu() {
         {
           label: "Reload",
           accelerator: "CmdOrCtrl+R",
-          click: () => mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents.reload(),
+          click: () => reloadMain("desktop_reload"),
         },
-        { label: "Reconnect", click: () => loadApp() },
+        { label: "Reconnect", click: () => loadApp("desktop_reconnect") },
         { type: "separator" },
         { role: "resetZoom" },
         { role: "zoomIn" },
@@ -999,7 +1026,7 @@ async function clearCacheAndRelaunch() {
     .fromPartition(PARTITION)
     .clearCache()
     .catch((err) => console.error("[help] clearCache failed:", err && err.message));
-  app.relaunch();
+  app.relaunch({ args: relaunchArgs(process.argv.slice(1), currentChatLink()) });
   app.exit(0);
 }
 
@@ -1074,3 +1101,5 @@ app.on("before-quit", () => {
 app.on("window-all-closed", () => {
   if (process.platform !== "darwin") app.quit();
 });
+
+module.exports = { reloadCauses, reloadMainAfterCapture, openInMessagesPro };

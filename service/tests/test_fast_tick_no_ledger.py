@@ -28,7 +28,7 @@ async def case_fast_tick_skips_ledger_keeps_purchases():
     spy = _LedgerSpy()
     polled = []
 
-    async def _poll(account_id, client, *, limit, pages=1):
+    async def _poll(account_id, client, *, limit, pages=1, urgent=False):
         polled.append((account_id, client, limit))
         return {"outcome": Outcome("ok")}
 

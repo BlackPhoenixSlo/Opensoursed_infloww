@@ -19,6 +19,7 @@ import { useScope, type Scope } from "@/contexts/ScopeContext";
 import { eventBus } from "@/lib/events";
 import { cellMode } from "@/lib/cellFlag";
 import { onResumeWarm } from "@/lib/viewLease";
+import { resyncPending } from "@/lib/resyncMark";
 import { isDeepRefused, isExpiredSession, isRateLimited, isUnknownAccount, relay, relayFocus, RelayError, type OFChatItem, type OFChatsResp, type AccountMeta } from "@/lib/relay";
 import { accountWaitKey, controlWatch } from "@/lib/controlWait";
 import { askCells, cellBundle, cellIsDown, cellScopeToken, currentCellMap, forgetCellInbox, noteAccountRead, useCellMap, useInboxCellStatus } from "@/lib/cellMap";
@@ -45,7 +46,7 @@ import { useRosterRef, type RosterSourceLike } from "./useAccountRow";
 import { enrichWithUsers } from "./fanNames";
 import { seedThreadHeads, type ThreadHead } from "./useChatMessagesLocal";
 import {
-  initialLoadMore, listCaller, loadMoreReducer, mayAutoPage, pendingFor, startedBy, type Busy, type ListCaller, type LoadMoreAction, type Pending,
+  initialLoadMore, listCaller, listPriority, loadMoreReducer, mayAutoPage, pendingFor, startedBy, type Busy, type ListCaller, type LoadMoreAction, type Pending,
 } from "./chatListLoadMore";
 
 const PAGE_SIZE = CHATS_PAGE;
@@ -511,7 +512,7 @@ export async function refreshChatHead(
     if (!ids.length) return;
     const head = await fetchPage(
       scope, ids, 0, filter, listId, search, limit, qc,
-      { roster, priority: "user", order, caller: "warmup", queryKey: key },
+      { roster, priority: "background", order, caller: "warmup", queryKey: key },
     );
     qc.setQueryData<InfiniteData<StampedPage>>(key, (prev) => withHead(prev, head));
   }));
@@ -835,6 +836,7 @@ export function useChatList(params: ChatListParams = {}) {
         scope, readFrom, offset, filter, listId, query, limit, qc,
         // Only a search may read ctx.signal: React Query cancels a fetch whose signal was read once its key loses its last observer, dropping a next page in flight.
         { roster, refresh: bypass, retryCells: refreshOnceRef.current && !fetchMore, order, signal: query ? ctx.signal : undefined, caller, intent: pending?.explicit ? "explicit" : undefined,
+          priority: listPriority(caller, resyncPending(qc.getQueryCache().find({ queryKey: ctx.queryKey, exact: true }))),
           cellCursors: typeof param === "object" ? param.cellCursors : undefined, queryKey: ctx.queryKey },
       );
     },

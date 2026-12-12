@@ -24,7 +24,7 @@ function sameOriginOpen({ url, disposition, features }, messagesProOpen) {
 // Handed to the mounted page in place: no reload, and a second click cannot cancel the first.
 const IN_PLACE_KEY = "__inflowwOpenNotification";
 
-function openInMessagesProWindow(win, route, appOrigin, focus) {
+function openInMessagesProWindow(win, route, appOrigin, focus, beforeLoad = () => {}) {
   if (!win || win.isDestroyed() || !appOrigin) return false;
   let target;
   try {
@@ -33,7 +33,11 @@ function openInMessagesProWindow(win, route, appOrigin, focus) {
     return false;
   }
   if (target.origin !== appOrigin || !isMessagesProRoute(target.pathname)) return false;
-  const load = () => (win.isDestroyed() ? undefined : win.loadURL(target.href).catch(() => {}));
+  const load = () => {
+    if (win.isDestroyed()) return;
+    beforeLoad(win);
+    win.loadURL(target.href).catch(() => {});
+  };
   let showing = "";
   let at = "";
   try {

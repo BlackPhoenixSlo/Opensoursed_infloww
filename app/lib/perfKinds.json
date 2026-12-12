@@ -22,7 +22,7 @@
       "domContentLoadedMs": "num",
       "loadEventEndMs": "num",
       "responseEndMs": "num",
-      "reloadCause": ["chunk_error", "deploy_notice", "stale_build", "signed_in", "logout", "desktop_main", "username_link", "build_changed", "unrecorded", "discarded", "other"],
+      "reloadCause": ["chunk_error", "deploy_notice", "stale_build", "signed_in", "logout", "desktop_main", "username_link", "build_changed", "desktop_crash", "desktop_unresponsive", "desktop_reload", "desktop_capture", "desktop_reconnect", "desktop_relaunch", "desktop_open_chat", "unrecorded", "discarded", "other"],
       "ua": ["chrome", "edge", "safari", "firefox", "samsung", "opera", "other"]
     },
     "chat.list": {

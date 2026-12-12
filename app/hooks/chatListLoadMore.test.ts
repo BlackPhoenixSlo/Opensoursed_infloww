@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  GESTURE_GAP_MS, initialLoadMore, listCaller, mayAutoPage, pendingFor, scrollGesture, scrollIntent, type IntentEvent, loadMoreReducer, startedBy,
+  GESTURE_GAP_MS, initialLoadMore, listCaller, listPriority, mayAutoPage, pendingFor, scrollGesture, scrollIntent, type IntentEvent, loadMoreReducer, startedBy,
   type Busy, type ListCaller, type LoadMoreState, type Pending,
 } from "./chatListLoadMore";
 
@@ -21,6 +21,22 @@ describe("listCaller", () => {
     ["next page under a search, no starter", { fetchMore: true, query: true, cached: true, offset: 25 }, "auto"],
   ])("%s → %s", (_n, change, want) => {
     expect(listCaller({ ...base, ...change })).toBe(want);
+  });
+});
+
+describe("listPriority", () => {
+  it.each<[ListCaller, boolean, "user" | "background"]>([
+    ["mount", false, "user"],
+    ["search", false, "user"],
+    ["replay", false, "user"],
+    ["replay", true, "background"],
+    ["refresh", true, "user"],
+    ["loadmore", true, "user"],
+    ["scroll", true, "user"],
+    ["autofill", true, "user"],
+    ["auto", true, "user"],
+  ])("%s, resync %s → %s", (caller, resync, want) => {
+    expect(listPriority(caller, resync)).toBe(want);
   });
 });
 

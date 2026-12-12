@@ -1013,5 +1013,6 @@
  "tx-ingest-fast-poll":{"scope":"model","iterates":"db","why":"per-Creator purchase poll from live_account_ids","hint":{"kind":"task","rule":"named"}},
  "tx-ingest-supervisor":{"scope":"model","iterates":"db","why":"per-Creator ledger ingest","hint":{"kind":"task","rule":"named"}},
  "vault-collect":{"scope":"model","iterates":"registry","why":"per-Creator vault collect","hint":{"kind":"task","rule":"named"}},
- "vault-sweep":{"scope":"cell_local","iterates":"none","why":"vault spool sweep on this Relay","hint":{"kind":"task","rule":"named"}}
+ "vault-sweep":{"scope":"cell_local","iterates":"none","why":"vault spool sweep on this Relay","hint":{"kind":"task","rule":"named"}},
+ "wal-trim":{"scope":"cell_local","iterates":"none","why":"WAL checkpoint(TRUNCATE) on this DB","hint":{"kind":"task","rule":"named"}}
 }}

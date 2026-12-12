@@ -238,6 +238,7 @@ ANY_SCOPE_TYPES = frozenset({"creator_warmed", "creator_refreshed", "chat_read_c
 # Live only: a replayed bump counts twice (the app resets its +1s on reconnect), a replayed typing dot is stale.
 UNRINGED_TYPES = frozenset({"chat_bumped", "chat_typing"})
 MONEY_TOAST_TYPES = frozenset({"tip", "tips", "purchase", "purchases", "paided_message"})
+NEW_SUB_TYPES = frozenset({"new_subscriber", "new_subscriber_trial"})
 # An idle app tab reopens on "money": chat text stripped and no lease like "badges", but in no tab clamp (no OF read, no badge snapshot); gets only sale, tip and new-subscriber frames.
 BADGE_SCOPES = frozenset({"badges", "money"})
 IDLE_TOAST_TYPES = MONEY_TOAST_TYPES | {"subscribed", "subscriber", "subscription"}
@@ -307,9 +308,16 @@ def is_idle_money(event: Mapping) -> bool:
         isinstance(t, dict) and str(t.get("type") or "").lower() in IDLE_TOAST_TYPES for t in body))
 
 
+def is_new_sub_toast(event: Mapping) -> bool:
+    items = event.get("toasts")
+    return isinstance(items, list) and any(
+        isinstance(t, dict) and str(t.get("type") or "").lower() == "subscribed" and t.get("subType") in NEW_SUB_TYPES
+        for t in items)
+
+
 def any_scope(event: Mapping) -> bool:
     kind = first_key(event)
-    return kind in ANY_SCOPE_TYPES and (kind != "toasts" or is_money_toast(event))
+    return kind in ANY_SCOPE_TYPES and (kind != "toasts" or is_money_toast(event) or is_new_sub_toast(event))
 
 
 def is_relay_broadcast(event: Mapping) -> bool:

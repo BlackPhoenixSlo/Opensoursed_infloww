@@ -21,6 +21,7 @@ export interface PushPayload {
   account_id?: string;
   icon?: string;
   at?: number;
+  sub?: number;
 }
 
 export interface PushState {

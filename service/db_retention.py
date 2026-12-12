@@ -106,6 +106,20 @@ async def _db_optimize_loop() -> None:
     await relay_host.periodic("sqlite optimize", _DB_OPTIMIZE_INTERVAL_S, _db_optimize)
 
 
+_WAL_TRIM_INTERVAL_S = 10 * 60
+
+
+async def _wal_trim() -> None:
+    from db.engine import trim_wal
+    got = await trim_wal()
+    if got is not None:
+        log.info("wal-trim: checkpoint(TRUNCATE) -> %s", got)
+
+
+async def _wal_trim_loop() -> None:
+    await relay_host.periodic("wal trim", _WAL_TRIM_INTERVAL_S, _wal_trim)
+
+
 # Cap is driven off logical bytes (SUM(LENGTH)), not file size: auto_vacuum is off so the file plateaus. event_inbox only; never touches messages/fans/transactions, nor anything newer than the retention floor.
 _PAYLOAD_BUDGET_BYTES = int(os.environ.get("PAYLOAD_BUDGET_BYTES", str(300_000_000)))
 _PAYLOAD_RETAIN_FLOOR_S = int(os.environ.get("EVENT_INBOX_RETAIN_FLOOR_S", str(2 * 24 * 60 * 60)))

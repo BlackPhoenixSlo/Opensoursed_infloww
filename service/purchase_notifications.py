@@ -381,27 +381,27 @@ def feed_outcome(exc: BaseException) -> Outcome:
     return Outcome("error")
 
 
-def _of_lane(account_id: str):
+def _of_lane(account_id: str, urgent: bool):
     for name in ("service.server", "server"):
         lane = getattr(sys.modules.get(name), "_priority_lane_background", None)
         if lane is not None:
-            return lane(str(account_id))
+            return lane(str(account_id), urgent=urgent)
     return contextlib.nullcontext()
 
 
-def _fetch_feed_in_lane(account_id: str, client: Any, limit: int, offset: int) -> list:
-    with _of_lane(account_id):
+def _fetch_feed_in_lane(account_id: str, client: Any, limit: int, offset: int, urgent: bool = False) -> list:
+    with _of_lane(account_id, urgent):
         return _fetch_feed(client, limit, offset)
 
 
 async def poll_purchases(account_id: str, client: Any, *, limit: int = 10,
-                         pages: int = 1) -> dict[str, Any]:
+                         pages: int = 1, urgent: bool = False) -> dict[str, Any]:
     totals = {"seen": 0, "flipped": 0, "posts": 0, "stamped": 0}
     catch_up = int(pages) > 1
     resume = catch_up and str(account_id) in _CATCHUP_UNFINISHED
     try:
         for page in range(max(1, int(pages))):
-            items = await asyncio.to_thread(_fetch_feed_in_lane, account_id, client, limit, page * int(limit))
+            items = await asyncio.to_thread(_fetch_feed_in_lane, account_id, client, limit, page * int(limit), urgent)
             got = await _handle_items(account_id, client, items, announce=True)
             known = got.pop("known")
             for k, v in got.items():

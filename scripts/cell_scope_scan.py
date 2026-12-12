@@ -141,6 +141,7 @@ JOBS = {
     "payload-size-cap": ("cell_local", "none", "row retention on this DB"),
     "audit-retention-evictor": ("cell_local", "none", "row retention on this DB"),
     "sqlite-optimize": ("cell_local", "none", "PRAGMA optimize on this DB"),
+    "wal-trim": ("cell_local", "none", "WAL checkpoint(TRUNCATE) on this DB"),
 }
 
 FILES = {

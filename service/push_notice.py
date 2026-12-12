@@ -8,6 +8,7 @@ from html import unescape
 from typing import Any, Mapping, Protocol
 
 from brand import BRAND_ICON as ICON, BRAND_NAME
+from events_decide import NEW_SUB_TYPES
 
 BODY_MAX = 180
 TITLE_MAX = 120
@@ -29,6 +30,7 @@ class Notice:
     sender: Mapping[str, Any] | None = None
     creator: str | None = None
     at_ms: int | None = None
+    new_sub: bool = False
 
     @property
     def tag(self) -> str:
@@ -277,7 +279,8 @@ def _toast(aid: str, t: Any, frame: Mapping[str, Any]) -> Notice | None:
     href = notification_href(aid, user, refresh=type_key in MONEY)
     mid = t.get("messageId") if type_key == "tip" else None
     nid = "m" + _js_str(mid) if isinstance(mid, int) and not isinstance(mid, bool) else _js_str(t.get("id"))
-    return _notice(aid, nid, type_key, raw_type, user, text, href, _at_ms(t.get("createdAt"), frame))
+    n = _notice(aid, nid, type_key, raw_type, user, text, href, _at_ms(t.get("createdAt"), frame))
+    return replace(n, new_sub=True) if type_key == "subscribed" and t.get("subType") in NEW_SUB_TYPES else n
 
 
 def notices_for(frame: Mapping[str, Any]) -> list[Notice]:
@@ -317,6 +320,8 @@ def payload(n: Notice) -> dict[str, Any]:
         del out["account_id"]
     if n.at_ms is not None:
         out["at"] = n.at_ms
+    if n.new_sub:
+        out["sub"] = 1
     return out
 
 

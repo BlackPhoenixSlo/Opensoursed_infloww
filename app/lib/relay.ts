@@ -1,5 +1,6 @@
 import type { ListCaller } from "@/hooks/chatListLoadMore";
 import { cellMode } from "@/lib/cellFlag";
+import { inResyncRefetch } from "@/lib/resyncMark";
 import { resolveShareToken } from "@/lib/shareToken";
 import { admissible, initialSchedule, scheduleReducer, type Action as ScheduleAction } from "@/lib/relaySchedule";
 import { takeInline } from "@/lib/inlineBoot";
@@ -400,16 +401,21 @@ export function relayWriteIdleMs(now = Date.now()): number {
   return writesInFlight > 0 ? 0 : now - lastWriteDone;
 }
 
+export function relayPriority(ctx: RelayContext | undefined, method = "GET"): "user" | "background" {
+  return ctx?.priority ?? (method === "GET" && inResyncRefetch() ? "background" : "user");
+}
+
 export async function request<T = unknown>(
   path: string,
   init?: RequestInit,
   ctx?: RelayContext,
   opts?: { refresh?: boolean },
 ): Promise<T> {
+  const method = (init?.method ?? "GET").toUpperCase();
+  if (!ctx?.priority && relayPriority(ctx, method) === "background") ctx = { ...ctx, priority: "background" };
   const url = buildUrl(path, ctx, opts);
   const cells = cellMode();
   const headers = buildHeaders(cells, init, ctx);
-  const method = (init?.method ?? "GET").toUpperCase();
   const account = routed(url, headers, method, cells);
   const readFence = cells && account && method === "GET" ? fenced.get(account) : undefined;
   // Creator-scoped calls share a URL, and Chrome's per-URL cache lock serialises parallel GETs (measured 20 calls: 4.2 s vs 0.29 s); no-store skips the lock.

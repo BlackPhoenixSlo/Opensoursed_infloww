@@ -79,6 +79,8 @@ async def release_fan_lease(account_id: str, fan_id: int, *,
 async def _sweep_expired_leases() -> int:
     now = datetime.utcnow()
     async with get_session() as s:
+        if (await s.execute(select(FanLease.fan_id).where(FanLease.leased_until < now).limit(1))).first() is None:
+            return 0
         res = await s.execute(
             delete(FanLease).where(FanLease.leased_until < now)
         )

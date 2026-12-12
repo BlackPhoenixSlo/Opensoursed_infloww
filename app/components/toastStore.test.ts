@@ -652,7 +652,7 @@ describe("windows on one stream, only the focused one also fed the Web Push", ()
       const push = () => {
         if (w !== 0) return;
         s.deliverPushNotice(raw, () => ({ ...DEFAULT_NOTIF_SETTINGS, enabled: true }), () => true, (a) => {
-          const sale = s.pushedSale(a);
+          const sale = s.pushedCard(a);
           if (sale) ring(sale);
           return true;
         });

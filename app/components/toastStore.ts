@@ -543,11 +543,12 @@ export function pushArrival(raw: unknown, now = relayNow()): Arrival | null {
     createdMs: now,
     href,
     ...(at === undefined ? {} : { pushedAt: at }),
+    ...(p.sub === 1 && mapOfTypeToKey(rawType) === "subscribed" ? { newSubscriber: true } : {}),
   };
 }
 
 // No `at` (a relay before it sent one): the push may be hours old, so it stays silent. Read-only like every push: the id is the stream's.
-export function pushedSale(a: Arrival): Arrival | null {
+export function pushedCard(a: Arrival): Arrival | null {
   const at = a.pushedAt;
   if (at === undefined || (a.typeKey === "tip" && !isChatId(a.id))) return null;
   return { ...a, id: idsOf(a)[0], createdMs: at };

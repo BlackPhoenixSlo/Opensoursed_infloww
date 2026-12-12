@@ -195,6 +195,7 @@ def _ticks() -> dict:
         "payload-size-cap": db_retention._payload_size_cap_sweep,
         "audit-retention-evictor": db_retention._audit_retention_sweep,
         "sqlite-optimize": optimize,
+        "wal-trim": db_retention._wal_trim,
         "proxy-health-probe": lambda: asyncio.to_thread(proxy_health.probe_all),
         "clock-in-missed": notifications_api.tick,
         "link-figures-prewarm": link_prewarm.prewarm_all,

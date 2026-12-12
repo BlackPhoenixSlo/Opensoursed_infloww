@@ -127,3 +127,67 @@ class BgLease:
             self._cond.notify_all()
         if free:
             self.lane.release()
+
+
+class UserFirstLane:
+
+    USER_STREAK = 4
+
+    def __init__(self, cap: int) -> None:
+        self.cap = self._value = cap
+        self._streak = 0
+        self._lock = threading.Lock()
+        self._users: collections.deque[threading.Event] = collections.deque()
+        self._background: collections.deque[threading.Event] = collections.deque()
+
+    def acquire(self, blocking: bool = True, *, user: bool = True) -> bool:
+        with self._lock:
+            if self._value > 0:
+                self._value -= 1
+                return True
+            if not blocking:
+                return False
+            wake = threading.Event()
+            queue = self._users if user else self._background
+            queue.append(wake)
+        try:
+            wake.wait()
+        except BaseException:
+            with self._lock:
+                granted = wake not in queue
+                if not granted:
+                    queue.remove(wake)
+            if granted:
+                self.release()
+            raise
+        return True
+
+    def side(self, user: bool) -> _LaneSide:
+        return _LaneSide(self, user)
+
+    def release(self) -> None:
+        with self._lock:
+            if self._background and (not self._users or self._streak >= self.USER_STREAK):
+                queue, self._streak = self._background, 0
+            else:
+                queue = self._users
+                if self._background:
+                    self._streak += 1
+            if not queue:
+                if self._value >= self.cap:
+                    raise ValueError("UserFirstLane released too many times")
+                self._value += 1
+                return
+            wake = queue.popleft()
+        wake.set()
+
+
+class _LaneSide:
+
+    __slots__ = ("lane", "user")
+
+    def __init__(self, lane: UserFirstLane, user: bool) -> None:
+        self.lane, self.user = lane, user
+
+    def acquire(self, blocking: bool = True) -> bool:
+        return self.lane.acquire(blocking, user=self.user)

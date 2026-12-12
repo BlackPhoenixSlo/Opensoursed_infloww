@@ -84,6 +84,16 @@ def test_creator_marks_only_for_shared_names():
 
 
 
+def test_payload_marks_a_new_subscriber_only():
+    def sub(sub_type):
+        t = {"id": 7, "type": "subscribed", "text": "x", "data": {"relatedUser": {"id": 9}}}
+        return pn.payload(pn.notices_for({"toasts": [{**t, "subType": sub_type}], "__account_id": "1"})[0])
+    assert sub("new_subscriber")["sub"] == 1 and sub("new_subscriber_trial")["sub"] == 1
+    assert "sub" not in sub("returning_subscriber") and "sub" not in sub(None)
+    tip = {"toasts": [{"id": 8, "type": "tip", "subType": "new_subscriber", "text": "x"}], "__account_id": "1"}
+    assert "sub" not in pn.payload(pn.notices_for(tip)[0])
+
+
 def test_payload_at_is_the_sale_time():
     st = 1_765_000_000_000
     toast = {"toasts": [{"id": 5, "type": "tip", "text": "x", "createdAt": "2026-12-12T10:00:00+00:00"},

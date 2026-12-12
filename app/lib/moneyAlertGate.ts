@@ -38,18 +38,23 @@ export interface AlertCtx {
 export interface AlertArrival {
   aid: string;
   money: boolean;
+  newSubscriber?: boolean;
   fanId: FanId | null | undefined;
   resolvedHere?: boolean;
   anyFan?: boolean;
 }
 
-export function alertInScope(ctx: AlertCtx, aid: string, money: boolean): boolean {
-  return money ? ctx.activeIds.has(aid) : ctx.targets.includes(aid);
+export const knownNewSub = (newSubscriber: boolean | undefined, fanId: FanId | null | undefined): boolean =>
+  newSubscriber === true && fanId != null;
+
+export function alertInScope(ctx: AlertCtx, aid: string, money: boolean, newSubscriber = false): boolean {
+  return money || newSubscriber ? ctx.activeIds.has(aid) : ctx.targets.includes(aid);
 }
 
 export function alertShows(ctx: AlertCtx, a: AlertArrival): Verdict {
-  if (!alertInScope(ctx, a.aid, a.money)) return false;
-  if (!a.money) return (a.anyFan === true && a.fanId == null) || ctx.displayed(a.aid, a.fanId);
+  const sub = knownNewSub(a.newSubscriber, a.fanId);
+  if (!alertInScope(ctx, a.aid, a.money, sub)) return false;
+  if (!a.money && !sub) return (a.anyFan === true && a.fanId == null) || ctx.displayed(a.aid, a.fanId);
   if (!ctx.inGroup(a.aid)) return false;
   return a.fanId == null
     ? ctx.targets.includes(a.aid) && ctx.displayed(a.aid, null)

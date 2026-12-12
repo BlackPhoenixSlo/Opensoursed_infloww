@@ -330,9 +330,12 @@ async def tick(now: datetime | None = None) -> int:
     now = now or datetime.utcnow()
     async with get_session() as s:
         old = (AgencyNotification.created_at < now - RETENTION) & (AgencyNotification.kind != PINNED_KIND)
-        lost_unread = (await s.execute(select(AgencyNotification.agency_user_id).where(
-            old, AgencyNotification.read_at.is_(None)).distinct())).scalars().all()
-        await s.execute(delete(AgencyNotification).where(old))
+        if (await s.execute(select(AgencyNotification.id).where(old).limit(1))).first() is not None:
+            lost_unread = (await s.execute(select(AgencyNotification.agency_user_id).where(
+                old, AgencyNotification.read_at.is_(None)).distinct())).scalars().all()
+            await s.execute(delete(AgencyNotification).where(old))
+        else:
+            lost_unread = []
         agencies = (await s.execute(select(SettingsVersion.user_id).where(
             SettingsVersion.tab == "time-tracking").distinct())).scalars().all()
     await push_unread(lost_unread)

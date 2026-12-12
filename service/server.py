@@ -131,7 +131,7 @@ import online_ids  # noqa: E402
 import of_call_counter  # noqa: E402  # every OF call counted (Caller kind, path, Creator, status), to a file
 import stats_file  # noqa: E402  # lane-stats file: path, read, tmp + os.replace
 import relay_coalesce  # noqa: E402  # in-flight dedup for idempotent OF GETs (Stage B-2)
-from bg_lane import BgLane, BgLease  # noqa: E402  # a Creator's background sub-cap, loop + threads
+from bg_lane import BgLane, BgLease, UserFirstLane  # noqa: E402  # a Creator's lanes: background sub-cap (loop + threads), user-first total
 import relay_hooks  # noqa: E402
 import send_tripwire  # noqa: E402
 import side_effect_gate  # noqa: E402
@@ -1565,6 +1565,7 @@ async def _start_event_pumps() -> None:
     asyncio.create_task(db_retention._payload_size_cap_loop(), name="payload-size-cap")
     asyncio.create_task(db_retention._audit_retention_evictor_loop(), name="audit-retention-evictor")
     asyncio.create_task(db_retention._db_optimize_loop(), name="sqlite-optimize")
+    asyncio.create_task(db_retention._wal_trim_loop(), name="wal-trim")
 
     asyncio.create_task(proxy_health.probe_loop(), name="proxy-health-probe")
     asyncio.create_task(proxy_health.rebalance_loop(), name="proxy-rebalance")
@@ -2003,7 +2004,7 @@ _EXECUTOR_THREADS = lane_config.resolve(
     max(_FLEET_ACCOUNTS, _accounts_on_disk()) * _ACCOUNT_LANE_TOTAL + _EXECUTOR_HEADROOM,
 )
 _account_lanes_lock = threading.Lock()
-_account_lanes: dict[str, tuple[threading.BoundedSemaphore, BgLane]] = {}
+_account_lanes: dict[str, tuple[UserFirstLane, BgLane]] = {}
 _lane_stats_lock = threading.Lock()
 _lane_stats_since = _time_mod.monotonic()
 
@@ -2265,12 +2266,12 @@ async def _bg_admission(request: Request | None = None, *, own: bool = False):
 relay_coalesce.admission = lambda own=False: _bg_admission(own=own)
 
 
-def _lanes_for(account_id: str) -> tuple[threading.BoundedSemaphore, BgLane]:
+def _lanes_for(account_id: str) -> tuple[UserFirstLane, BgLane]:
     with _account_lanes_lock:
         pair = _account_lanes.get(account_id)
         if pair is None:
             pair = (
-                threading.BoundedSemaphore(_ACCOUNT_LANE_TOTAL),
+                UserFirstLane(_ACCOUNT_LANE_TOTAL),
                 BgLane(_ACCOUNT_LANE_BACKGROUND),
             )
             _account_lanes[account_id] = pair
@@ -2355,7 +2356,7 @@ def _priority_lane(account_id: str | None, priority: str | None = None):
     release_bg, waited = _take_bg(account_id, background) if priority == "background" else (None, 0.0)
     total_held = entered = False
     try:
-        waited += _lane_acquire(total, account_id, "total")
+        waited += _lane_acquire(total.side(priority != "background"), account_id, "total")
         total_held = True
         timing_add("lane_wait_s", waited)
         _lane_entered(account_id, priority, waited, release_bg is not None)
@@ -2849,8 +2850,8 @@ import img_api  # noqa: E402
 
 
 @contextlib.contextmanager
-def _priority_lane_background(account_id: str):
-    with _priority_lane(account_id, priority="background"):
+def _priority_lane_background(account_id: str, *, urgent: bool = False):
+    with _priority_lane(account_id, priority="user" if urgent else "background"):
         yield
 
 

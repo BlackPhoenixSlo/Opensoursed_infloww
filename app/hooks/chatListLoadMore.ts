@@ -48,6 +48,10 @@ export function listCaller(a: {
   return a.query ? "search" : "mount";
 }
 
+export function listPriority(caller: ListCaller, resync: boolean): "user" | "background" {
+  return caller === "replay" && resync ? "background" : "user";
+}
+
 export type Busy = "idle" | "walk" | "next";
 
 export interface Pending { caller: ListCaller; explicit: boolean }

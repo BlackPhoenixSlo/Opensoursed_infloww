@@ -13,6 +13,7 @@ import { ofUserFullKey, type OFUser } from "@/hooks/useOFUser";
 import { eventBus, type EventEnvelope } from "@/lib/events";
 import { APPLIED_SETTINGS_KEY } from "@/lib/appliedSettings";
 import { invalidateVaultQueries } from "@/lib/vaultInvalidation";
+import { resyncInvalidate } from "@/lib/resyncMark";
 import { resyncAction } from "@/lib/cellBusReducer";
 import { cellMode } from "@/lib/cellFlag";
 import { cellScopeToken, refreshCellMap, currentCellMap, onCellMap, onFollowUp } from "@/lib/cellMap";
@@ -307,7 +308,7 @@ export function useAccountStateEvents(): void {
       if (e.__account_id && flip) flipCachedRestrict(qc, e.__account_id, flip);
     }));
 
-    const resync = throttle(() => void invalidateVaultQueries(qc), RESYNC_MIN_MS);
+    const resync = throttle(() => resyncInvalidate(qc, {}, () => invalidateVaultQueries(qc)), RESYNC_MIN_MS);
     let cellResynced = new Set<string>();
     let controlResynced = false;
     const cellResync = throttle(() => {
@@ -319,7 +320,7 @@ export function useAccountStateEvents(): void {
       const hit = (q: Query) => (control && resyncAction(q.queryKey, new Set(), placed) === "invalidate")
         || (accounts.size > 0 && !(q.queryKey[0] === "chats" && q.queryKey[1] === "all") && q.queryKey[0] !== "notif-list"
           && resyncAction(q.queryKey, accounts, placed) === "invalidate");
-      void invalidateVaultQueries(qc, { predicate: hit });
+      resyncInvalidate(qc, { predicate: hit }, () => invalidateVaultQueries(qc, { predicate: hit }));
       if (accounts.size) void import("@/hooks/useChatList").then((m) => m.spliceCellHeads(qc, roster, accounts, placed)).catch(() => {});
     }, RESYNC_MIN_MS);
     let moneyResynced = new Set<string>();
@@ -365,7 +366,9 @@ export function useAccountStateEvents(): void {
       const named = new Set(accounts);
       const mine = (roots: QueryKey[]) => (q: Query) => roots.some((r) => r.every((p, i) => q.queryKey[i] === p))
         && resyncAction(q.queryKey, named, placed) === "invalidate";
-      if (was.get(id) && !connected && !eventBus.isPaused()) void qc.invalidateQueries({ predicate: mine(SSE_POLLED) });
+      if (was.get(id) && !connected && !eventBus.isPaused()) {
+        resyncInvalidate(qc, { predicate: mine(SSE_POLLED) }, () => qc.invalidateQueries({ predicate: mine(SSE_POLLED) }));
+      }
       was.set(id, connected);
     }));
 

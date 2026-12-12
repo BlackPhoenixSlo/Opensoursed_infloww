@@ -519,7 +519,7 @@ LAST_CLOSED_WITHIN = timedelta(hours=24)
 
 # For a chatter in several Agencies can_clock is true if any allows it and auto_clock_out_minutes is the smallest, so the heartbeat is never slower than the strictest policy.
 # A read never creates an Employee row: with none yet, nothing is open and the role reads as unassigned.
-async def _status() -> dict[str, Any]:
+async def _status(*, touch_heartbeat: bool = False) -> dict[str, Any]:
     user, chatter = _signed_in()
     if user is None and not chatter.owner_user_ids:
         raise HTTPException(status_code=403, detail="chatter is not linked to an agency")
@@ -527,13 +527,25 @@ async def _status() -> dict[str, Any]:
     now = datetime.utcnow()
     async with get_session() as s:
         rows = await _my_employees(s, user, chatter)
-        mine = (ClockEvent.employee_id.in_([e.id for e in rows.values()]), ClockEvent.agency_user_id.in_(agencies))
-        opened = (await s.execute(select(ClockEvent).where(*mine, ClockEvent.out_utc.is_(None))
-                                  .order_by(ClockEvent.in_utc.desc(), ClockEvent.id.desc()))).scalars().first()
-        closed = (await s.execute(select(ClockEvent).where(
-            *mine, ClockEvent.out_utc.is_not(None), ClockEvent.out_utc >= now - LAST_CLOSED_WITHIN,
-        ).order_by(ClockEvent.out_utc.desc(), ClockEvent.id.desc()))).scalars().first()
+        if rows:
+            mine = (ClockEvent.employee_id.in_([e.id for e in rows.values()]), ClockEvent.agency_user_id.in_(agencies))
+            open_events = list((await s.execute(select(ClockEvent).where(*mine, ClockEvent.out_utc.is_(None))
+                                                .order_by(ClockEvent.in_utc.desc(), ClockEvent.id.desc()))).scalars().all())
+            opened = open_events[0] if open_events else None
+            closed = (await s.execute(select(ClockEvent).where(
+                *mine, ClockEvent.out_utc.is_not(None), ClockEvent.out_utc >= now - LAST_CLOSED_WITHIN,
+            ).order_by(ClockEvent.out_utc.desc(), ClockEvent.id.desc()))).scalars().first()
+        else:
+            open_events = []
+            opened = None
+            closed = None
         policies = {agency: await _time_tracking(s, agency) for agency in agencies}
+        if touch_heartbeat and open_events:
+            touch_ids = [ev.id for ev in open_events if policies[ev.agency_user_id].enabled]
+            if touch_ids:
+                await s.execute(update(ClockEvent).where(
+                    ClockEvent.id.in_(touch_ids), ClockEvent.out_utc.is_(None),
+                ).values(last_seen_utc=now).execution_options(synchronize_session=False))
         reasons = {agency: await _clock_gate(s, policies[agency], agency, rows.get(agency), user is not None)
                    for agency in agencies}
 
@@ -570,16 +582,7 @@ async def clock_heartbeat() -> dict[str, Any]:
     tracking is off, so the sweep still closes an event left open there.
     Left out of the audit middleware's generic rows
     (employees._AUDIT_SKIP_PREFIXES)."""
-    user, chatter = _signed_in()
-    async with get_session() as s:
-        rows = {agency: emp for agency, emp in (await _my_employees(s, user, chatter)).items()
-                if (await _time_tracking(s, agency)).enabled}
-        if rows:
-            await s.execute(update(ClockEvent).where(
-                ClockEvent.employee_id.in_([e.id for e in rows.values()]),
-                ClockEvent.agency_user_id.in_(list(rows)), ClockEvent.out_utc.is_(None),
-            ).values(last_seen_utc=datetime.utcnow()).execution_options(synchronize_session=False))
-    return await _status()
+    return await _status(touch_heartbeat=True)
 
 
 

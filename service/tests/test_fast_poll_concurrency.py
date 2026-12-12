@@ -105,9 +105,9 @@ async def case_feed_read_holds_the_account_lane():
     reads: list[bool] = []
 
     @contextlib.contextmanager
-    def _lane(aid):
+    def _lane(aid, urgent=False):
         nonlocal inside
-        held.append(aid)
+        held.append((aid, urgent))
         inside = True
         try:
             yield
@@ -122,15 +122,19 @@ async def case_feed_read_holds_the_account_lane():
     fake = types.SimpleNamespace(_priority_lane_background=_lane)
     prev = sys.modules.get("server")
     sys.modules["server"] = fake
+    prev_client = ti._client_for
+    ti._client_for = lambda _aid: _Client()
     try:
-        await pn.poll_purchases("9001", _Client())
+        await pp.run_fast_tick("9001")
+        await pn.poll_purchases("9001", _Client(), limit=50)
     finally:
+        ti._client_for = prev_client
         if prev is None:
             sys.modules.pop("server", None)
         else:
             sys.modules["server"] = prev
-    assert held == ["9001"], held
-    assert reads == [True], "the OF read must run inside the lane"
+    assert held == [("9001", True), ("9001", False)], "only the sale poll may take the lane as user (the ledger walk's call stays background)"
+    assert reads == [True, True], "the OF read must run inside the lane"
 
 
 _harness.run()

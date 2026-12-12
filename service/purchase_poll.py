@@ -37,7 +37,7 @@ async def run_fast_tick(account_id: str) -> dict:
     pages = (poll_decide.CATCHUP_MAX_PAGES
              if poll_decide.catch_up(_poll_state.get(account_id), time.monotonic()) else 1)
     r = await purchase_notifications.poll_purchases(
-        account_id, client, limit=_FAST_PAGE_LIMIT, pages=pages)
+        account_id, client, limit=_FAST_PAGE_LIMIT, pages=pages, urgent=True)
     return {"rows_inserted": 0, "rows_patched": 0, "outcome": r["outcome"]}
 
 

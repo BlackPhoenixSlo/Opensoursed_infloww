@@ -401,7 +401,7 @@ async def case_held_past_next_tick_starts_at_the_hold_end():
 async def case_catch_up_after_a_gap():
     read: list[int] = []
 
-    async def _poll(account_id, client, *, limit, pages=1):
+    async def _poll(account_id, client, *, limit, pages=1, urgent=False):
         read.append(pages)
         return {"seen": 0, "flipped": 0, "posts": 0, "stamped": 0, "outcome": decide.Outcome("ok")}
     view_lease._holders.clear()

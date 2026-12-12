@@ -54,6 +54,15 @@ describe("reloadCause", () => {
     ["username_link@" + NOW, "navigate", false, "username_link"],
     ["signed_in@" + NOW, "reload", false, "unrecorded"],
     ["desktop_main@" + NOW, "back_forward", false, undefined],
+    ["desktop_crash@" + NOW, "navigate", false, "desktop_crash"],
+    ["desktop_unresponsive@" + NOW, "reload", false, "desktop_unresponsive"],
+    ["desktop_reload@" + NOW, "reload", false, "desktop_reload"],
+    ["desktop_capture@" + NOW, "reload", false, "desktop_capture"],
+    ["desktop_reconnect@" + NOW, "navigate", false, "desktop_reconnect"],
+    ["desktop_relaunch@" + NOW, "navigate", false, "desktop_relaunch"],
+    ["desktop_open_chat@" + NOW, "navigate", false, "desktop_open_chat"],
+    ["desktop_crash@" + NOW, "back_forward", false, undefined],
+    ["desktop_reload@" + (NOW - 31_000), "reload", false, "unrecorded"],
   ])("take %j on a %j navigation (discarded %j) → %j and clears it", (stored, navType, discarded, want) => {
     sessionStorage.setItem(RELOAD_CAUSE_KEY, stored);
     expect(takeReloadCause(navType, NOW, discarded)).toBe(want);

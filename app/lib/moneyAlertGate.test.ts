@@ -27,6 +27,14 @@ describe("alertShows: one gate for every alert lane", () => {
     ["non-money, unknown fan", { aid: "a", money: false, fanId: null }, false],
     ["non-money push, unknown fan", { aid: "a", money: false, fanId: undefined, anyFan: true }, true],
     ["non-money push, known fan not displayed", { aid: "a", money: false, fanId: 2, anyFan: true }, false],
+    ["new sub, active Creator that is not the open one, fan in split", { aid: "b", money: false, newSubscriber: true, fanId: 1 }, true],
+    ["new sub, open Creator, fan not displayed yet but in split", { aid: "a", money: false, newSubscriber: true, fanId: 1 }, true],
+    ["new sub, fan outside the picked split", { aid: "b", money: false, newSubscriber: true, fanId: 2 }, false],
+    ["new sub, fan the browser resolved", { aid: "b", money: false, newSubscriber: true, fanId: 2, resolvedHere: true }, true],
+    ["new sub, Creator outside the model group", { aid: "off-group", money: false, newSubscriber: true, fanId: 1 }, false],
+    ["new sub, Creator not active", { aid: "z", money: false, newSubscriber: true, fanId: 1 }, false],
+    ["new sub, unknown fan, Creator outside the scope", { aid: "b", money: false, newSubscriber: true, fanId: null }, false],
+    ["like/follow, active but outside the scope, fan displayed", { aid: "b", money: false, newSubscriber: false, fanId: 1 }, false],
   ];
   it.each(rows)("%s", (_n, a, want) => {
     expect(alertShows(ctx(), a)).toBe(want);
@@ -47,5 +55,9 @@ describe("alertShows: one gate for every alert lane", () => {
     ["a", false, true], ["b", false, false],
   ] as const)("alertInScope(%s, money=%s) = %s", (aid, money, want) => {
     expect(alertInScope(ctx(), aid, money)).toBe(want);
+  });
+
+  it.each([["a", true], ["b", true], ["off-group", true], ["z", false]] as const)("alertInScope(%s, new sub) = %s", (aid, want) => {
+    expect(alertInScope(ctx(), aid, false, true)).toBe(want);
   });
 });

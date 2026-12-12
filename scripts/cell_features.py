@@ -211,7 +211,7 @@ RULES: list[tuple[str, str | None, str, list[str], list[str], list[str]]] = [
       "/admin/streams", "/admin/system", "/admin/secrets", "/admin/automation-kinds", "/img", "GET /api/cell/hold",
       *ROOT_PATHS],
      ["runtime-switches-load", "storyboard-evictor", "img-cache-evictor", "perflog-evictor",
-      "payload-size-cap", "audit-retention-evictor", "sqlite-optimize", "of-learned-words"], []),
+      "payload-size-cap", "audit-retention-evictor", "sqlite-optimize", "of-learned-words", "wal-trim"], []),
 ]
 
 

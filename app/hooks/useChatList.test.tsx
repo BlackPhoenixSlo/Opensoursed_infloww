@@ -68,6 +68,7 @@ import { applyCachedReply } from "@/hooks/useInboxRealtime";
 import { patchChatListAfterSend } from "@/hooks/useSendMessage";
 import { setRelayOffset } from "@/lib/ageClock";
 import { RelayError, chatListRetry, relay, type OFChatItem } from "@/lib/relay";
+import { resyncInvalidate } from "@/lib/resyncMark";
 import { PLATFORM_KEY, resetPlatformForTests, setPlatform } from "@/lib/platform";
 import { noteRoster, resetUnknownAccounts } from "@/lib/unknownAccounts";
 import type { RosterSource } from "@/hooks/useAccountRow";
@@ -1847,6 +1848,56 @@ describe("chat-list paging budget, replay cap and caller tags (chatlist-429 01-0
     await settle();
     expect(tagged().map((c) => [c.offset, c.caller])).toEqual([[0, "replay"], [25, "replay"], [0, "warmup"]]);
     expect(h.result.current.data.map((c) => c.withUser.id)).toEqual([999, 125]);
+  });
+
+  const priorities = () => relayGet.mock.calls
+    .filter((c) => String(c[0]).startsWith("/api/of/v2/chats"))
+    .map((c) => [(c[1] as { caller?: string }).caller, (c[1] as { priority?: string }).priority]);
+
+  it("a resync re-read of a list on screen and the warm-up head refresh go background; a cold mount and a stale walk stay user", async () => {
+    serve = (_a, offset) => at(offset, [offset + 1], false);
+    const h = renderHook(() => useChatList(), { wrapper });
+    await until("mounted", () => priorities().length === 1 && !h.result.current.isFetching);
+    await act(async () => resyncInvalidate(client, { queryKey: MODEL_KEY }, () => client.invalidateQueries({ queryKey: MODEL_KEY })));
+    await until("resync re-read", () => priorities().length === 2 && !h.result.current.isFetching);
+    await refreshChatHead(client, CHATTER, { kind: "model", accountId: "acct-a" }, [{ id: "acct-a" }]);
+    expect(priorities()).toEqual([["mount", "user"], ["replay", "background"], ["warmup", "background"]]);
+  });
+
+  it("the re-read after the chatter's own action (hide, restrict) stays user, also right after a resync landed", async () => {
+    serve = (_a, offset) => at(offset, [offset + 1], false);
+    const h = renderHook(() => useChatList(), { wrapper });
+    await until("mounted", () => priorities().length === 1 && !h.result.current.isFetching);
+    await act(async () => resyncInvalidate(client, { queryKey: MODEL_KEY }, () => client.invalidateQueries({ queryKey: MODEL_KEY })));
+    await until("resync re-read", () => priorities().length === 2 && !h.result.current.isFetching);
+    await act(async () => { await client.invalidateQueries({ queryKey: ["chats"] }); });
+    await until("action re-read", () => priorities().length === 3 && !h.result.current.isFetching);
+    expect(priorities()).toEqual([["mount", "user"], ["replay", "background"], ["replay", "user"]]);
+  });
+
+  it("the chatter's own action while the resync re-read is still queued: its re-read stays user", async () => {
+    serve = (_a, offset) => at(offset, [offset + 1], false);
+    const h = renderHook(() => useChatList(), { wrapper });
+    await until("mounted", () => priorities().length === 1 && !h.result.current.isFetching);
+    const gates: Array<() => void> = [];
+    serve = (_a, offset) => new Promise((r) => gates.push(() => r(at(offset, [offset + 1], false)))) as unknown as Served;
+    await act(async () => resyncInvalidate(client, { queryKey: MODEL_KEY }, () => client.invalidateQueries({ queryKey: MODEL_KEY })));
+    await until("resync re-read queued", () => priorities().length === 2);
+    let action!: Promise<void>;
+    await act(async () => { action = client.invalidateQueries({ queryKey: ["chats"] }); });
+    await until("action re-read", () => priorities().length === 3);
+    serve = (_a, offset) => at(offset, [offset + 1], false);
+    await act(async () => { while (gates.length) gates.shift()!(); await action; });
+    await until("settled", () => !h.result.current.isFetching);
+    expect(priorities()).toEqual([["mount", "user"], ["replay", "background"], ["replay", "user"]]);
+  });
+
+  it("a time-stale walk over cached pages (no resync) stays user", async () => {
+    cache([[1]]);
+    serve = (_a, offset) => at(offset, [offset + 100], false);
+    const h = renderHook(() => useChatList(), { wrapper });
+    await until("walk landed", () => priorities().length === 1 && !h.result.current.isFetching);
+    expect(priorities()).toEqual([["replay", "user"]]);
   });
 });
 

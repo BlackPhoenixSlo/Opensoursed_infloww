@@ -29,6 +29,14 @@ try {
   console.error("[preload] bridge failed:", err && err.message);
 }
 
+try {
+  const cause = ipcRenderer.sendSync("shell:take-reload-cause");
+  if (cause && window.sessionStorage.getItem("chatterly:reload-cause") === null) {
+    window.sessionStorage.setItem("chatterly:reload-cause", cause);
+  }
+} catch {
+}
+
 const CONNECT_ID = "infloww-rea-connect-of";
 
 function makeConnectButton() {

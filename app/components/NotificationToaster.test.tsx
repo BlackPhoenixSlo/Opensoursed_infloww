@@ -900,6 +900,46 @@ describe("NotificationToaster — money alert gate (real model group + split inb
     expect(mockPlayAlertOnce).not.toHaveBeenCalled();
   });
 
+  describe("a new-sub push for B in a window scoped to A: taken only when it can show", () => {
+    const subPush = (id: string, extra: object) => {
+      let took: boolean | undefined;
+      act(() => { took = pushNotice?.({ v: 1, tag: `721:${id}`, title: "Newbie", body: "subscribed to your profile!", type: "subscribed",
+        account_id: "721", at: Date.now(), ...extra }); });
+      return took;
+    };
+    const href = "/messages-pro/721/790?fanTab=Newbie";
+    const subFrame = (id: number) => fire("toasts", { __account_id: "721", toasts: [{ id, type: "subscribed", subType: "new_subscriber",
+      text: "subscribed to your profile!", createdAt: nowIso(), data: { relatedUser: { id: 790, name: "Newbie" } } }] });
+    beforeEach(() => { mockSettings = { ...SALE_ON, toast: { ...SALE_ON.toast, subscribed: true } }; });
+
+    it("new sub, fan known → taken, one toast + bell row; its stream frame after adds no second toast, no sale sound", async () => {
+      const { container } = renderToaster(await loadComponent());
+      expect(subPush("7401", { sub: 1, href })).toBe(true);
+      expect(panels(container)).toBe(1);
+      expect([...(readNotifPopped()["721"] ?? [])]).toEqual(["7401"]);
+      subFrame(7401);
+      expect(panels(container)).toBe(1);
+      expect(mockPlayAlertOnce).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["a renewal (no sub mark)", { href }],
+      ["a new sub with no fan id (the split cannot be checked)", { sub: 1 }],
+    ])("%s → not taken: the service worker shows it, as today", async (_l, extra) => {
+      const { container } = renderToaster(await loadComponent());
+      expect(subPush("7402", extra)).toBe(false);
+      expect(panels(container)).toBe(0);
+    });
+
+    it("new sub outside the chatter's model group → claimed and hidden, like a sale", async () => {
+      setModelGroup("720");
+      const { container } = renderToaster(await loadComponent());
+      expect(subPush("7403", { sub: 1, href })).toBe(true);
+      expect(panels(container)).toBe(0);
+      expect(readNotifPopped()["721"] ?? new Set()).toEqual(new Set());
+    });
+  });
+
   it.each([["another window's", "720"], ["its own scoped window's", "722"]])(
     "(e) a Creator not in the active set, in %s view → no toast, no sound, no history row", async (_label, scope) => {
       mockAccountId = scope;
@@ -1548,7 +1588,7 @@ describe("PopNotif on Messages Pro / Focus", () => {
       const on = await run(true);
       expect(off.red).toEqual([]);
       expect(off.plain.map(([k]) => k)).toEqual(
-        ["100:8901", "100:8902", "100:8905", "100:8906", "100:8908", "100:8912", "100:m8903", "100:m8910", "200:8911"]);
+        ["100:8901", "100:8902", "100:8905", "100:8906", "100:8908", "100:8912", "100:m8903", "100:m8910", "200:8907", "200:8911"]);
       expect(off.acks).toEqual([["sale push", true], ["Luna subscriber push", false], ["tip push", true]]);
       expect(off.sounds.length).toBeGreaterThan(0);
       expect(off.os.length).toBeGreaterThan(0);
@@ -1558,7 +1598,86 @@ describe("PopNotif on Messages Pro / Focus", () => {
       expect(on.sounds).toEqual(off.sounds);
       expect(on.acks).toEqual(off.acks);
       expect(on.red).toEqual([
-        ["100:pop:8901", "Ava"], ["100:pop:8902", "Ava"], ["100:pop:8905", "Ava"], ["100:pop:m8903", "Ava"], ["200:pop:8911", "Luna"]]);
+        ["100:pop:8901", "Ava"], ["100:pop:8902", "Ava"], ["100:pop:8905", "Ava"], ["100:pop:m8903", "Ava"], ["200:pop:8907", "Luna"], ["200:pop:8911", "Luna"]]);
+    });
+  });
+
+  describe("a new sub on another top-bar Creator, in a window scoped to one", () => {
+    const subOn = (aid: string, id: number, fan: number, subType = "new_subscriber", type = "subscribed") =>
+      fire("toasts", { __account_id: aid, toasts: [{ id, type, subType, text: `sub ${id}`, createdAt: nowIso(), data: { relatedUser: { id: fan, name: "Newbie" } } }] });
+    const popped = (aid: string) => [...(readNotifPopped()[aid] ?? [])].sort();
+
+    beforeEach(() => {
+      mockActive = [{ id: "100", nickname: "Ava", has_session: true }, { id: "200", nickname: "Luna", has_session: true }];
+      window.localStorage.setItem("chatterly:msg-notif:v1", "1");
+    });
+
+    it("assigned Creator, fan in the picked split → card + bell row; no sale sound", async () => {
+      setInboxPicks({ "200": 1 });
+      const { container, qc } = renderToaster(await loadScreen());
+      qc.setQueryData(["split-inbox", "200"], splitOf("200"));
+      subOn("200", 9601, 790);
+      await waitFor(() => expect(cards(container).map((c) => c.textContent)).toEqual([expect.stringContaining("Luna")]));
+      expect(popped("200")).toEqual(["9601"]);
+      expect(mockPlayAlertOnce).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["a fan outside the picked split", () => setInboxPicks({ "200": 1 }), 791],
+      ["a Creator outside the chatter's model group", () => setModelGroup("100"), 790],
+    ])("%s → no card, no bell row, still recorded", async (_l, assign, fan) => {
+      assign();
+      const { container, qc } = renderToaster(await loadScreen());
+      qc.setQueryData(["split-inbox", "200"], splitOf("200"));
+      subOn("200", 9602, fan);
+      await new Promise((r) => setTimeout(r, 0));
+      expect(cards(container)).toHaveLength(0);
+      expect(popped("200")).toEqual([]);
+      expect(readNotifHistory()["200"]?.map((e) => e.id)).toEqual(["9602"]);
+    });
+
+    it("a returning sub, a like or a follow on the other Creator keep today's scope: dropped", async () => {
+      const { container } = renderToaster(await loadScreen());
+      subOn("200", 9603, 790, "returning_subscriber");
+      subOn("200", 9604, 790, "", "favorited");
+      subOn("200", 9605, 790, "", "followed");
+      expect(cards(container)).toHaveLength(0);
+      expect(plain(container)).toHaveLength(0);
+      expect(popped("200")).toEqual([]);
+      expect(readNotifHistory()["200"] ?? []).toEqual([]);
+    });
+
+    const push200 = (id: string, href: string) => {
+      let took: boolean | undefined;
+      act(() => { took = pushNotice?.({ v: 1, tag: `200:${id}`, title: "Newbie", body: "subscribed to your profile!", type: "subscribed",
+        account_id: "200", at: Date.now(), sub: 1, href }); });
+      return took;
+    };
+
+    it("pushed new sub, fan known → one red card + the usual one plain toast + one bell row; its stream frame adds none", async () => {
+      setInboxPicks({ "200": 1 });
+      const { container, qc } = renderToaster(await loadScreen());
+      qc.setQueryDefaults(["split-inbox"], { gcTime: Infinity });
+      qc.setQueryData(["split-inbox", "200"], splitOf("200"));
+      expect(push200("9606", "/messages-pro/200/790?fanTab=Newbie")).toBe(true);
+      await waitFor(() => expect(cards(container).map((c) => c.textContent)).toEqual([expect.stringContaining("Luna")]));
+      expect(plain(container)).toHaveLength(1);
+      expect(popped("200")).toEqual(["9606"]);
+      subOn("200", 9606, 790);
+      await new Promise((r) => setTimeout(r, 0));
+      expect([cards(container).length, plain(container).length]).toEqual([1, 1]);
+    });
+
+    it("username-only new sub: push left to the service worker, its stream frame shows nothing and looks nobody up", async () => {
+      const { container } = renderToaster(await loadScreen());
+      expect(push200("9607", "/u/newbie")).toBe(false);
+      fire("toasts", { __account_id: "200", toasts: [{ id: 9607, type: "subscribed", subType: "new_subscriber", text: "sub",
+        createdAt: nowIso(), data: { relatedUser: { username: "newbie" } } }] });
+      await new Promise((r) => setTimeout(r, 0));
+      expect(cards(container)).toHaveLength(0);
+      expect(plain(container)).toHaveLength(0);
+      expect(popped("200")).toEqual([]);
+      expect(mockRelayGet.mock.calls.filter(([path]) => String(path).includes("newbie"))).toEqual([]);
     });
   });
 
