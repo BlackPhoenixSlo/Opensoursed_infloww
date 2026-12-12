@@ -171,6 +171,7 @@ def _set_sqlite_pragmas(dbapi_conn, connection_record) -> None:
     cur.execute("PRAGMA busy_timeout=30000")
     cur.execute("PRAGMA mmap_size=268435456")
     cur.execute("PRAGMA temp_store=MEMORY")
+    cur.execute("PRAGMA journal_size_limit=67108864")
     cur.close()
     connection_record.info["perf"] = _attach_perf(dbapi_conn)
 

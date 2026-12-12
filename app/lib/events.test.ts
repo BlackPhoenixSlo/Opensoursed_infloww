@@ -65,6 +65,77 @@ describe("eventBus pause / resume", () => {
   });
 });
 
+describe("eventBus idle window", () => {
+  const sale = (id: number) => ({ n: id, toasts: [{ id, type: "purchases" }] });
+  async function idleOn() {
+    const relay = fakeRelay("e1");
+    const { eventBus: bus } = await import("./events");
+    const got: Record<string, string[]> = { toasts: [], purchase_notified: [], api2_chat_message: [], resync: [] };
+    for (const t of Object.keys(got)) bus.on(t, (e) => got[t].push(String(e.n)));
+    bus.setScope("all");
+    vi.advanceTimersByTime(50);
+    relay.accept(live()[0]);
+    relay.publish("api2_chat_message", "7", { n: 1 });
+    bus.idle(true);
+    relay.accept(live()[0]);
+    return { bus, relay, got };
+  }
+
+  it("idle: one money-scope stream, sales arrive at once, new messages are not sent; waking replays the rest, no sale twice", async () => {
+    const { bus, relay, got } = await idleOn();
+    expect(live().map((e) => e.url)).toEqual(["/events?scope=money&lease=1&last_event_id=e1.1"]);
+    expect(bus.isPaused()).toBe(true);
+    relay.publish("api2_chat_message", "7", { n: 2 });
+    relay.publish("toasts", "7", sale(3));
+    relay.publish("purchase_notified", "7", { n: 4, purchase_notified: { notif_id: "p4", fan_id: 9 } });
+    relay.publish("toasts", "7", { n: 6, toasts: [{ id: 6, type: "subscribed" }] });
+    vi.advanceTimersByTime(APPLY_WINDOW_MS);
+    expect(got).toEqual({ toasts: ["3", "6"], purchase_notified: ["4"], api2_chat_message: ["1"], resync: [] });
+
+    bus.idle(false);
+    expect(live().map((e) => e.url)).toEqual(["/events?scope=all&lease=1&last_event_id=e1.1"]);
+    relay.accept(live()[0]);
+    relay.publish("toasts", "7", sale(5));
+    vi.advanceTimersByTime(APPLY_WINDOW_MS);
+    expect(got).toEqual({ toasts: ["3", "6", "5"], purchase_notified: ["4"], api2_chat_message: ["1", "2"], resync: [] });
+    expect(bus.isPaused()).toBe(false);
+  });
+
+  it("a sale sent before the idle stream opened replays to it once, and is not shown again on waking", async () => {
+    const relay = fakeRelay("e1");
+    const { eventBus: bus } = await import("./events");
+    const got: string[] = [];
+    bus.on("toasts", (e) => got.push(String(e.n)));
+    bus.setScope("all");
+    vi.advanceTimersByTime(50);
+    relay.accept(live()[0]);
+    relay.publish("api2_chat_message", "7", { n: 1 });
+    bus.idle(true);
+    relay.publish("toasts", "7", sale(2));
+    relay.accept(live()[0]);
+    bus.idle(false);
+    relay.accept(live()[0]);
+    vi.advanceTimersByTime(APPLY_WINDOW_MS);
+    expect(got).toEqual(["2"]);
+  });
+
+  it("dead stream while idle: reopened on the money scope by the stale rule, sales sent meanwhile replay once", async () => {
+    const { bus, relay, got } = await idleOn();
+    const dead = live()[0];
+    dead.readyState = 0;
+    relay.publish("toasts", "7", sale(3));
+    relay.publish("api2_chat_message", "7", { n: 4 });
+    vi.advanceTimersByTime(STALE_MS + 10_000);
+    const fresh = live().filter((e) => e !== dead);
+    expect(fresh.map((e) => e.url)).toEqual(["/events?scope=money&lease=1&last_event_id=e1.1"]);
+    relay.accept(fresh[0]);
+    vi.advanceTimersByTime(APPLY_WINDOW_MS);
+    expect(got.toasts).toEqual(["3"]);
+    expect(got.api2_chat_message).toEqual(["1"]);
+    expect(bus.isPaused()).toBe(true);
+  });
+});
+
 describe("eventBus Creator switch", () => {
   async function onModel10() {
     const relay = fakeRelay("e1", { accounts: ["10", "20"] });

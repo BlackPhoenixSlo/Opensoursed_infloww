@@ -15,11 +15,14 @@ MIN_AVAIL_KB = 6 * 1024 * 1024
 SEED_MIN_HELD = 95
 
 PROFILES: dict[str, dict] = {
-    "slow-cpu": {"cpu": 6, "net": None},
+    "slow-cpu": {"cpu": 6, "net": None, "loss": False},
+    "slow-net": {"cpu": 1, "net": "jp-bad", "loss": False},
+    "lossy-net": {"cpu": 1, "net": "jp-mobile", "loss": True},
+    "slow-both": {"cpu": 6, "net": "jp-bad", "loss": False},
 }
-FUTURE_PROFILES = ("slow-net", "lossy-net", "slow-both", "lowmem")
+FUTURE_PROFILES = ("lowmem",)
 JOURNEYS = ("type", "send", "open", "filter", "inbox", "panes", "freeze", "emoji")
-BUILT = ("type", "send", "open", "filter", "inbox")
+BUILT = ("type", "send", "open", "filter", "inbox", "panes")
 
 BUDGETS: dict[str, tuple[float | None, str]] = {
     "type.keystroke": (50, "keydown → next paint (second animation frame) p95, every char echoed"),
@@ -46,6 +49,17 @@ def label(profile: str, docs: int, hidden: int = 0) -> str:
     return f"{profile}{MULTI}" if hidden == docs - 1 else f"{profile}+{docs}-docs-{hidden}-hidden"
 
 
+def flip_hidden(flips: list[dict]) -> int:
+    return len({f["doc"] for f in flips if f["state"] == "hidden"})
+
+
+def flip_ok(flips: list[dict], min_flips: int) -> tuple[bool, int]:
+    doc2 = [f["state"] for f in flips if f["doc"] == 2]
+    changes = sum(1 for a, b in zip(doc2, doc2[1:]) if a != b)
+    rest = [f["state"] for f in flips if f["doc"] > 2]
+    return changes >= min_flips and all(x == "hidden" for x in rest), changes
+
+
 def parse_knobs(params: dict) -> dict:
     extra = sorted(set(params) - set(KNOBS))
     if extra:
@@ -53,7 +67,7 @@ def parse_knobs(params: dict) -> dict:
     profile = str(params.get("profile", "slow-cpu"))
     if profile not in PROFILES:
         raise ValueError(f"profile={profile}: built here {sorted(PROFILES)}; {', '.join(FUTURE_PROFILES)} "
-                         "arrive with tickets 04a/04b")
+                         "arrives with ticket 04b")
     docs = str(params.get("docs", "1"))
     if docs not in {str(d) for d in DOCS}:
         raise ValueError(f"docs={docs}: one of {', '.join(map(str, DOCS))}")

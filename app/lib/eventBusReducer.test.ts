@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   APPLY_WINDOW_MS, CLOSED, CONNECTING, GRACE_MS, HOT_EVENTS_PER_S, OPEN, RATE_SPAN_MS, RENEW_GAP_MS, RESTART_MS, RETRY_MIN_MS, STALE_MS, TICK_MS,
-  decide, eventsUrl, follow, initialBusState,
+  decide, eventsUrl, follow, initialBusState, moneyIds,
   type BusEffect, type BusInput, type BusState, type Decision, type EventEnvelope, type FollowUp, type Queued, type Scope,
 } from "./eventBusReducer";
 
@@ -279,6 +279,145 @@ describe("pause / resume", () => {
   it("resume after a give-up starts the backoff where it was (only Opened resets it)", () => {
     const { s } = failNTimes(opened(), 2);
     expect(retries(settle(s, [{ type: "Pause" }, { type: "Resume" }, giveUp]).effects)).toEqual([20_000]);
+  });
+});
+
+describe("idle window: money only", () => {
+  const IDLE: BusInput = { type: "Idle" };
+  const wake = (from: string | null, skip: string[] = []): BusInput =>
+    ({ type: "Active", from, now: T + 600_000, skip: new Set(skip) });
+  const sale = (id: number | string, aid = "7"): Queued => ["toasts", { __account_id: aid, toasts: [{ id, type: "purchases" }] }];
+  const ppv = (id: string, aid = "7"): Queued => ["purchase_notified", { __account_id: aid, purchase_notified: { notif_id: id, fan_id: 9 } }];
+  const ping: Queued = ["ping", { fresh: { 7: 1 } }];
+  const tipDm = (id: number, aid = "7"): Queued => ["api2_chat_message", { __account_id: aid, api2_chat_message: { id, isTip: true, fromUser: { id: 9 } } }];
+  const toastOf = (id: number, type: string): Queued => ["toasts", { __account_id: "7", toasts: [{ id, type }] }];
+  const pingFrame = (now: number, id = ""): BusInput => ({ type: "Frame", now, ready: OPEN, id, events: [ping], ping: true });
+  const idleLive = () => settle(live(), [IDLE, { type: "Opened", now: T, ready: OPEN }]).state;
+
+  it("going idle reopens the stream on the relay's money scope from the newest cursor", () => {
+    expect(opens(step(live(), IDLE).effects)).toEqual([{ scope: "money", lastEventId: "e1.1" }]);
+  });
+
+  it.each<[string, Queued[], Queued[]]>([
+    ["a sale toast passes", [sale(1)], [sale(1)]],
+    ["a PPV purchase passes", [ppv("p1")], [ppv("p1")]],
+    ["a new message is dropped", [dm(1)], []],
+    ["a ping is dropped (its badge map would refetch account lists)", [ping], []],
+    ["a mixed batch keeps only the money, in order", [dm(1), sale(1), ping, ppv("p1"), dm(2)], [sale(1), ppv("p1")]],
+    ["a resync frame is dropped", [["resync", {}]], []],
+    ["a chat tip passes (the only live tip frame off OnlyFans)", [tipDm(5)], [tipDm(5)]],
+    ["a tip's chat bump passes, a plain bump is dropped",
+      [["chat_bumped", { chat_bumped: { fan_id: "9", is_tip: true } }], ["chat_bumped", { chat_bumped: { fan_id: "9" } }]],
+      [["chat_bumped", { chat_bumped: { fan_id: "9", is_tip: true } }]]],
+    ...["subscribed", "Subscriber", "subscription"].map((t): [string, Queued[], Queued[]] =>
+      [`a new-subscriber toast named "${t}" passes`, [toastOf(1, t)], [toastOf(1, t)]]),
+    ["a toasts frame keeps only its money items (a like item would ask OF for its username)",
+      [["toasts", { __account_id: "7", toasts: [{ id: 1, type: "favorited" }, { id: 2, type: "tip" }] }]],
+      [["toasts", { __account_id: "7", toasts: [{ id: 2, type: "tip" }] }]]],
+    ["a toasts frame with no money item is dropped", [toastOf(1, "commented")], []],
+  ])("while idle, %s", (_n, events, want) => {
+    expect(applied(step(idleLive(), frame(T + 1, events, "e1.2")).effects)).toEqual(want);
+  });
+
+  it("a frame while idle counts as life and moves the cursor", () => {
+    const d = step(idleLive(), frame(T + 1, [dm(1)], "e1.2"));
+    expect(d.state.lastEventId).toBe("e1.2");
+    expect(d.state.lastEventAt).toBe(T + 1);
+  });
+
+  it("awake again: reopens the full scope from the cursor the bus kept at idle start", () => {
+    const d = settle(idleLive(), [frame(T + 1, [sale(1)], "e1.3"), wake("e1.1")]);
+    expect(opens(d.effects)).toEqual([{ scope: "all", lastEventId: "e1.1" }]);
+    expect(d.state.idle).toBe(false);
+  });
+
+  it("the wake replay skips money already shown, keeps the rest; new money passes", () => {
+    const woke = settle(idleLive(), [wake("e1.1", ["7:t:1", "7:p:p1"]), { type: "Opened", now: T + 3, ready: OPEN }]).state;
+    const d = settle(woke, [frame(T + 4, [dm(1), sale(1), ppv("p1"), sale(2), ppv("p2")], "e1.9"), flushFired]);
+    expect(applied(d.effects)).toEqual([dm(1), sale(2), ppv("p2")]);
+  });
+
+  it("the first ping ends the replay: the skip list is dropped, later frames are not checked", () => {
+    const woke = settle(idleLive(), [wake("e1.1", ["7:t:1"]), { type: "Opened", now: T + 3, ready: OPEN }]).state;
+    const s = step(woke, pingFrame(T + 4, "e1.9")).state;
+    expect(s.skip).toBeNull();
+    expect(applied(step(s, frame(T + 5, [sale(1)])).effects)).toEqual([sale(1)]);
+  });
+
+  it("dedupe is per Creator: the same OF id on another Creator is not skipped", () => {
+    const woke = step(idleLive(), wake("e1.1", ["7:t:1"])).state;
+    expect(applied(step(woke, frame(T + 2, [sale(1, "8")])).effects)).toEqual([sale(1, "8")]);
+  });
+
+  it("a toast with several items is skipped only when every item was shown", () => {
+    const two: Queued = ["toasts", { __account_id: "7", toasts: [{ id: 1 }, { id: 2 }] }];
+    const woke = step(idleLive(), wake("e1.1", ["7:t:1"])).state;
+    expect(applied(step(woke, frame(T + 2, [two])).effects)).toEqual([two]);
+  });
+
+  it("money still waiting in the apply window when the tab wakes is skipped in the replay too", () => {
+    const busy = step(idleLive(), frame(T + 1, [sale(1), sale(2), tipDm(5)], "e1.2")).state;
+    expect(busy.flush?.events).toHaveLength(3);
+    const d = step(busy, wake("e1.1"));
+    expect(applied(d.effects)).toEqual([sale(1), sale(2), tipDm(5)]);
+    expect([...(d.state.skip ?? [])]).toEqual(["7:t:1", "7:t:2", "7:m:5"]);
+  });
+
+  it.each<[string, string | null, Make[], { scope: Scope; lastEventId: string }[], Queued[]]>([
+    ["a cursor: the switched stream still replays from it", "e1.1", [], [{ scope: "model:7", lastEventId: "e1.1" }], []],
+    ["no cursor: the switched stream still resyncs on open", null, [{ type: "Opened", now: T + 600_010, ready: OPEN }],
+      [{ scope: "model:7", lastEventId: "" }], [["resync", {}]]],
+  ])("waking, then a Creator tab click before the first frame: %s", (_n, from, after, wantOpen, wantApplied) => {
+    const woke = step(idleLive(), wake(from)).state;
+    const d = settle(woke, [scopeTo("model:7", T + 600_005), restartFired, ...after]);
+    expect(opens(d.effects)).toEqual(wantOpen);
+    expect(applied(d.effects)).toEqual(wantApplied);
+  });
+
+  it("no cursor at idle start: waking resyncs on open", () => {
+    const s = settle(idleLive(), [frame(T + 1, [sale(1)], "e1.2"), wake(null)]).state;
+    expect(s.lastEventId).toBe("");
+    expect(applied(step(s, { type: "Opened", now: T + 2, ready: OPEN }).effects)).toEqual([["resync", {}]]);
+  });
+
+  it("a resync owed on open while idle is held back (waking replays or resyncs)", () => {
+    const s = settle(opened(), [{ type: "Opened", now: T, ready: OPEN }, IDLE, giveUp, retryFired]).state;
+    expect(s.resyncOnOpen).toBe(true);
+    expect(applied(step(s, { type: "Opened", now: T + 1, ready: OPEN }).effects)).toEqual([]);
+  });
+
+  it("dead stream while idle: the watchdog reopens it on the money scope from the newest cursor; money still flows", () => {
+    const s = step(idleLive(), frame(T + 1, [sale(1)], "e1.2")).state;
+    const d = settle(s, Array.from({ length: STALE_MS / TICK_MS + 1 }, (_, i): BusInput => ({ type: "StaleTick", now: T + 2 + i * TICK_MS, ready: OPEN })));
+    expect(kinds(d.effects)).toContain("Close");
+    expect(opens(d.effects)).toEqual([{ scope: "money", lastEventId: "e1.2" }]);
+    expect(applied(step(d.state, frame(T + 3 + STALE_MS, [dm(2), sale(5)], "e1.3")).effects)).toEqual([sale(5)]);
+  });
+
+  it("a scope change while idle reopens on money, not on the new scope", () => {
+    const d = settle(idleLive(), [scopeTo("model:7", T + 1), restartFired]);
+    expect(opens(d.effects)).toEqual([{ scope: "money", lastEventId: "e1.1" }]);
+    expect(opens(step(d.state, wake("e1.1")).effects)).toEqual([{ scope: "model:7", lastEventId: "e1.1" }]);
+  });
+
+  it.each<[string, Make[], { scope: Scope; lastEventId: string }[]]>([
+    ["idle twice: one money reopen", [IDLE, IDLE], [{ scope: "money", lastEventId: "e1.1" }]],
+    ["awake while not idle is a no-op", [wake("e1.1")], []],
+    ["paused and idle: nothing opens until Resume, which opens the full scope from the idle-start cursor",
+      [{ type: "Pause" }, IDLE, frame(T + 1, [], "e1.2"), wake("e1.1"), { type: "Resume" }], [{ scope: "all", lastEventId: "e1.1" }]],
+  ])("%s", (_n, evs, want) => {
+    expect(opens(settle(live(), evs).effects)).toEqual(want);
+  });
+
+  it.each<[string, Queued, string[]]>([
+    ["toast items", ["toasts", { __account_id: "7", toasts: [{ id: 1 }, { id: "x" }, { nope: 1 }, null] }], ["7:t:1", "7:t:x"]],
+    ["purchase", ppv("p1"), ["7:p:p1"]],
+    ["purchase without an id", ["purchase_notified", { __account_id: "7", purchase_notified: {} }], []],
+    ["a message", dm(1), []],
+    ["a chat tip", tipDm(5), ["7:m:5"]],
+    ["a plain chat message with an id", ["api2_chat_message", { __account_id: "7", api2_chat_message: { id: 6 } }], []],
+  ])("moneyIds: %s", (_n, q, want) => {
+    expect(moneyIds(q)).toEqual(want);
   });
 });
 

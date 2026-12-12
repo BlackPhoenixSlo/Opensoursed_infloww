@@ -131,7 +131,7 @@ function ToastStack() {
     { key: "pop", list: toasts.filter((t) => t.pop) },
   ].filter((l) => l.list.length > 0);
   return (
-    <div className="fixed top-[var(--chrome-top)] left-2 right-2 sm:left-auto sm:right-3 z-[60] flex flex-col gap-2 pointer-events-none">
+    <div className="fixed top-[var(--chrome-top)] left-2 right-2 sm:left-auto sm:right-3 z-[90] flex flex-col gap-2 pointer-events-none">
       {lanes.map((l) => (
         <div key={l.key} className="flex flex-col gap-2 [&>*:nth-child(n+3)]:hidden sm:[&>*:nth-child(n+3)]:block">
           {l.list.slice().reverse().map((t) => (

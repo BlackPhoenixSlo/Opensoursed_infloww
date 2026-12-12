@@ -894,6 +894,35 @@ def assign_pool(account_id: str, *, bad: set[str], dead: set[str], due: set[str]
     return target, False
 
 
+def park_pool(account_id: str, *, slow: AbstractSet[str], bad: AbstractSet[str],
+              foreign: AbstractSet[str] = frozenset(),
+              rng: random.Random | None = None) -> tuple[dict[str, Any] | None, bool]:
+    aid = str(account_id)
+    rng = rng or random
+    with _lock:
+        data = _load_for_write()
+        current = _pool_entry_of(data, aid)
+        if current is not None and current.get("label") in slow and current.get("label") not in bad:
+            return current, True
+        spots = [p for p in data["proxies"]
+                 if is_pool(p) and p.get("label") in slow and p.get("label") not in bad]
+        if not spots:
+            if current is None:
+                return None, True
+            current["assigned_account_ids"] = [x for x in ids_on(current) if x != aid]
+            _sync_legacy_singular(current)
+            save(data)
+            return None, False
+        key, used = _loads(data, frozenset(), skip=aid)
+
+        def rank(p: dict[str, Any]) -> tuple[bool, int]:
+            return p.get("label") in foreign, used.get(key(p), 0)
+        least = min(map(rank, spots))
+        target = _bind(data, rng.choice([p for p in spots if rank(p) == least])["label"], aid)
+        save(data)
+        return target, False
+
+
 REBALANCE_PROBES = 2
 
 

@@ -30,6 +30,7 @@ def case_states():
         ([("model:" + C, F({A, B}), False)], {A: d.BADGES, B: d.BADGES, C: d.NONE},
          "focus outside the set shows nothing"),
         ([("badges", F({C}), False)], {A: d.NONE, B: d.NONE, C: d.BADGES}, "badges tab"),
+        ([("money", F({C}), False)], {A: d.NONE, B: d.NONE, C: d.NONE}, "an idle tab (money scope) watches nothing"),
         ([("badges", F({A}), False), ("model:" + A, F({A}), False)], {A: d.OPEN, B: d.NONE, C: d.NONE},
          "open beats badges"),
         ([("model:" + A, F({A, B}), True), ("badges", F({C}), True)], {A: d.OPEN, B: d.NONE, C: d.NONE},

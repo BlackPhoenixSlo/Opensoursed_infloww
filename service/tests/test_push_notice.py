@@ -83,6 +83,29 @@ def test_creator_marks_only_for_shared_names():
     assert pn.payload(replace(n, creator="Nora Rae · Fansly"))["title"] == f"{n.title} · Nora Rae · Fansly"
 
 
+
+def test_payload_at_is_the_sale_time():
+    st = 1_765_000_000_000
+    toast = {"toasts": [{"id": 5, "type": "tip", "text": "x", "createdAt": "2026-12-12T10:00:00+00:00"},
+                        {"id": 6, "type": "tip", "text": "y"}], "__account_id": "1", "__st": st}
+    a, b = pn.notices_for(toast)
+    assert pn.payload(a)["at"] == 1_797_069_600_000, "OF's createdAt wins"
+    assert pn.payload(b)["at"] == st, "no createdAt: the relay's send time"
+    buy = {"purchase_notified": {"notif_id": "n1", "fan_id": 9, "created_at": "2026-12-12 10:00:00"},
+           "__account_id": "1", "__st": st}
+    assert pn.payload(pn.notices_for(buy)[0])["at"] == 1_797_069_600_000, "naive time is UTC"
+    bad = {"purchase_notified": {"notif_id": "n1", "fan_id": 9, "created_at": "soon"}, "__account_id": "1", "__st": st}
+    assert pn.payload(pn.notices_for(bad)[0])["at"] == st
+    dm = {"api2_chat_message": {"id": 1, "fromUser": {"id": 9, "name": "T"}, "text": "hi"}, "__account_id": "1",
+          "__st": st}
+    assert "at" not in pn.payload(pn.notices_for(dm)[0]), "no reader for a DM's time"
+    tip = {"api2_chat_message": {"id": 2, "fromUser": {"id": 9, "name": "T"}, "isTip": True, "tipAmount": 5,
+                                 "createdAt": "2026-12-12T10:00:00Z"}, "__account_id": "1", "__st": st}
+    assert pn.payload(pn.notices_for(tip)[0])["at"] == 1_797_069_600_000, "a chat tip is a sale: it carries its time"
+    no_time = {**tip, "api2_chat_message": {k: v for k, v in tip["api2_chat_message"].items() if k != "createdAt"}}
+    assert pn.payload(pn.notices_for(no_time)[0])["at"] == st
+    assert "at" not in pn.payload(pn.notices_for({**toast, "__st": None, "toasts": toast["toasts"][1:]})[0])
+
 def test_fmt_price():
     assert [pn.fmt_price(c) for c in (700, 750, 123456, None)] == ["$7", "$7.50", "$1,234.56", "—"]
 

@@ -121,7 +121,7 @@ import vault_ingest  # noqa: E402  # a finished import -> mirror rows (the grid 
 import vault_upload  # noqa: E402  # batch vault import (spool -> OF -> clear spool)
 import vault_ai_api  # noqa: E402  # an import's per-file details -> mirror rows
 import gdrive  # noqa: E402  # the Drive key's reader, for the import card's on/off flag
-from events_decide import is_plain_chat_view  # noqa: E402
+from events_decide import BADGE_SCOPES, is_plain_chat_view  # noqa: E402
 import chat_window  # noqa: E402
 import relay_cache  # noqa: E402  # in-process TTL cache for hot-path OF endpoints (Stage C will wire call-sites)
 import of_consent  # noqa: E402
@@ -1341,22 +1341,12 @@ async def _close_streams_on_term() -> None:
     signal.signal(signal.SIGTERM, _on_term)
 
 
-async def _rebind_deactivated_proxies(off: frozenset[str]) -> None:
-    try:
-        if not proxy_registry.pool_entries():
-            return
-    except Exception:
-        log.exception("could not read proxy pool for deactivated Creator rebind")
-        return
+async def _park_deactivated_proxies(off: frozenset[str]) -> None:
     for aid in off:
         try:
-            session = account_registry.latest_session_path(aid)
-            route = proxy_registry.egress(proxy_registry.registry(), aid, session.name if session else None)
-            if isinstance(route, proxy_registry.Direct):
-                await asyncio.to_thread(proxy_health.assign_pool, aid)
-                log.info("restored proxy binding for deactivated Creator %s", aid)
+            await asyncio.to_thread(proxy_health.park_deactivated, aid)
         except Exception:
-            log.exception("could not restore proxy binding for deactivated Creator %s", aid)
+            log.exception("could not park proxy for deactivated Creator %s", aid)
 
 
 @app.on_event("startup")
@@ -1389,7 +1379,7 @@ async def _start_event_pumps() -> None:
     async def _vault_sweep_loop(gate_loaded: bool) -> None:
         while True:
             if gate_loaded and (off := account_health.write_gate_snapshot()):
-                await _rebind_deactivated_proxies(off)
+                await _park_deactivated_proxies(off)
             await _vault_sweep_once()
             await asyncio.sleep(3600)
 
@@ -6561,7 +6551,7 @@ async def sse_events(
                       expires_at=claims.exp if claims is not None else None)
     import view_lease
     legacy = view_lease.legacy_stream_ids(lease, request.headers.get("referer"), accounts,
-                                          account_registry.is_watcher) if scope != "badges" else frozenset()
+                                          account_registry.is_watcher) if scope not in BADGE_SCOPES else frozenset()
     if legacy:
         log.info("view_lease_legacy_stream creators=%d", len(legacy))
     stream = view_lease.legacy_held(body, legacy) if legacy else body

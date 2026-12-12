@@ -504,12 +504,47 @@ def _stall_held() -> set[str]:
 ATTACH_PROBE_TIMEOUT_S = 5
 
 
-def assign_pool(account_id: str, rng: random.Random | None = None) -> tuple[dict[str, Any], bool]:
+def park_pool(account_id: str, rng: random.Random | None = None) -> tuple[dict[str, Any] | None, bool]:
+    marks = proxies.quality_marks() if marks_live() else {}
+    target, kept = proxies.park_pool(account_id, slow={lb for lb, kind in marks.items() if kind == "slow"},
+                                     bad=unusable_labels(bad_reasons()), foreign=proxy_holds.foreign_labels(), rng=rng)
+    if not kept:
+        log.info("proxy park: deactivated %s -> %s", account_id, target.get("label") if target else "none")
+    return target, kept
+
+
+def _pool_or_direct(account_id: str) -> proxies.Proxy | proxies.Direct | None:
+    import accounts
+    if not proxies.pool_entries():
+        return None
+    session = accounts.latest_session_path(account_id)
+    route = proxies.egress(proxies.registry(), account_id, session.name if session else None)
+    if isinstance(route, proxies.Direct) or (isinstance(route, proxies.Proxy) and proxies.is_pool(route.entry)):
+        return route
+    return None
+
+
+def park_deactivated(account_id: str) -> None:
+    if _pool_or_direct(account_id) is not None:
+        park_pool(account_id)
+
+
+def unpark(account_id: str) -> None:
+    route = _pool_or_direct(account_id)
+    if isinstance(route, proxies.Direct) or (route is not None and route.entry.get("quality") == "slow"):
+        assign_pool(account_id, leave=True)
+
+
+def assign_pool(account_id: str, rng: random.Random | None = None, *,
+                leave: bool = False) -> tuple[dict[str, Any] | None, bool]:
+    if not leave and str(account_id) in account_health.write_gate_snapshot():
+        return park_pool(account_id, rng)
     reasons = bad_reasons()
     cur = proxies._pool_entry_of(proxies.load(), str(account_id))
     cur_label = cur.get("label") if cur else None
+    due = _due_labels() | ({cur_label} if leave and cur_label else set())
     target, kept = proxies.assign_pool(account_id, bad=unusable_labels(reasons) | excluded_labels(),
-                                       dead={lb for lb, why in reasons.items() if why == "down"}, due=_due_labels(),
+                                       dead={lb for lb, why in reasons.items() if why == "down"}, due=due,
                                        held=_stall_held(), hold=_herd_vetoed,
                                        geo=last_geo, speed=fresh_ttfb,
                                        verify=lambda p: verify_pick(p, timeout_s=ATTACH_PROBE_TIMEOUT_S, region=False),
@@ -614,7 +649,7 @@ def _failover(label: str, sent: dict[str, Any] | None = None) -> list[str]:
     held = held_ids(dead=reasons.get(label) == "down", refusing=_refusing(label))
     deactivated = account_health.write_gate_snapshot()
     stay = [aid for aid in (proxies.ids_on(p) if p else []) if aid in held and aid not in deactivated]
-    braked = held if p is None or proxies.is_pool(p) else frozenset(held) | deactivated
+    braked = frozenset(held) | deactivated
     with _tele_lock:
         if e := _tele.get(label):
             e["bursts"].clear()
@@ -631,6 +666,9 @@ def _failover(label: str, sent: dict[str, Any] | None = None) -> list[str]:
         if not ok:
             failed.add(p.get("label") or "")
         return ok
+
+    for aid in deactivated.intersection(proxies.ids_on(p) if p else []):
+        park_pool(aid)
 
     def hold() -> bool:
         return not policy.ready(label) or _failover_held(label)

@@ -94,6 +94,8 @@ async def case_sqlite_pragmas_on_connect():
     async with db_async_engine.connect() as conn:
         temp_store = (await conn.execute(text("PRAGMA temp_store"))).scalar()
         mmap = (await conn.execute(text("PRAGMA mmap_size"))).scalar()
+        jsl = (await conn.execute(text("PRAGMA journal_size_limit"))).scalar()
+    assert jsl == 67108864, f"journal_size_limit={jsl}"
     assert temp_store == 2, f"temp_store={temp_store} (2 = MEMORY)"
     assert mmap == 268435456, f"mmap_size={mmap}"
     await db_optimize()

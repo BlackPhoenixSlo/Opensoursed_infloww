@@ -20,6 +20,7 @@ export interface PushPayload {
   type?: string;
   account_id?: string;
   icon?: string;
+  at?: number;
 }
 
 export interface PushState {
@@ -276,12 +277,12 @@ export function listenNotificationClicks(): () => void {
   };
 }
 
-export function listenPushNotices(onNotice: (payload: unknown) => boolean): () => void {
+export function listenPushNotices(onNotice: (payload: PushPayload | null) => boolean): () => void {
   return onWorkerMessage((d, e) => {
     if (d.type !== "push-notice") return;
     let took = false;
     try {
-      took = onNotice(d.payload) === true;
+      took = onNotice(d.payload && typeof d.payload === "object" ? (d.payload as PushPayload) : null) === true;
     } finally {
       e.ports?.[0]?.postMessage(took);
     }

@@ -36,7 +36,16 @@ async def case_union_of_tab_clamps_minus_watchers():
             await events.unsubscribe("all", q)
 
 
+async def case_idle_money_tab_is_no_tab_clamp():
+    q = await events.subscribe("money", accounts=frozenset({A}), tab=True)
+    try:
+        assert events.open_tab_accounts() == frozenset() and events.badge_tab_accounts() == frozenset()
+    finally:
+        await events.unsubscribe("money", q)
+
+
 async def case_badges_tab_publishes_but_schedules_no_read():
+    scope = "badges"
     import app_open_warm
     import shared_refresher
     import shared_refresher_decide
@@ -64,7 +73,7 @@ async def case_badges_tab_publishes_but_schedules_no_read():
     accounts.is_watcher = lambda aid: False
     qs = []
     try:
-        qs.append(await events.subscribe("badges", accounts=frozenset({A}), tab=True))
+        qs.append(await events.subscribe(scope, accounts=frozenset({A}), tab=True))
         assert events.open_tab_accounts() == frozenset() and events.badge_tab_accounts() == frozenset({A})
         for _ in range(3):
             await shared_refresher.tick()
@@ -80,7 +89,7 @@ async def case_badges_tab_publishes_but_schedules_no_read():
         assert set(reads) == {A, B}, "a streamed tab on the same Creators schedules reads as before"
     finally:
         for q in qs:
-            await events.unsubscribe("badges", q)
+            await events.unsubscribe(scope, q)
         (app_open_warm.refresh, transaction_ingest.live_account_ids, events.publish, shared_refresher._state,
          accounts.is_watcher, account_health.dead_session_map) = saved
         shared_refresher._clock = saved_clock

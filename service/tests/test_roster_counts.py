@@ -192,6 +192,39 @@ async def case_reconcile_runs_in_the_of_writer_never_backwards():
         assert (await s.get(Message, (B, 21, 2101))).direction == "in"
 
 
+async def case_reconcile_stores_only_the_slim_frame():
+    import json
+
+    from messages import reconcile_chats_from_of
+    from of_shapes import MAX_STILLS
+
+    me = "4040"
+    photo = lambda i: {"id": i, "type": "photo", "canView": True,  # noqa: E731
+                       "files": {"full": {"url": f"https://cdn2.onlyfans.com/f/{i}.jpg?" + "x" * 300},
+                                 "thumb": {"url": f"https://cdn2.onlyfans.com/t/{i}.jpg"}}}
+    async with get_session() as s:
+        s.add(Account(id=me, nickname=me))
+        await s.commit()
+
+    def head(fan, lm_id, from_id, **lm):
+        return {"withUser": {"id": fan}, "unreadMessagesCount": 0,
+                "lastMessage": {"id": lm_id, "fromUser": {"id": from_id, "name": "x" * 200}, "text": "<p>hi</p>",
+                                "createdAt": "2026-06-21T12:00:00+00:00", **lm}}
+
+    await reconcile_chats_from_of(me, [
+        head(31, 3101, int(me), isFromQueue=True, queueId=7712345, price=25,
+             media=[photo(i) for i in range(6)], previews=list(range(6))),
+        head(32, 3201, 32, media=[photo(i) for i in range(6)], mediaCount=6),
+        head(33, 3301, 33, isFromQueue=False),
+    ], None)
+    async with get_session() as s:
+        raws = [(await s.get(Message, (me, fan, mid))).raw_json for fan, mid in ((31, 3101), (32, 3201), (33, 3301))]
+    assert json.loads(raws[0]) == {"queueId": 7712345}, raws[0]
+    stills = json.loads(raws[1])
+    assert list(stills) == ["media"] and len(stills["media"]) == MAX_STILLS, raws[1]
+    assert raws[2] is None, raws[2]
+
+
 async def case_roster_bust_recomputes_only_target():
 
     class _User:
@@ -901,6 +934,7 @@ _harness.run(
     case_fold_exclusion_is_the_one_predicate,
     case_reconcile_pulls_of_read_state_into_local,
     case_reconcile_runs_in_the_of_writer_never_backwards,
+    case_reconcile_stores_only_the_slim_frame,
     case_roster_bust_recomputes_only_target,
     case_roster_counts_skip_a_watcher,
     case_assemble_tops_up_past_of_page_cap,

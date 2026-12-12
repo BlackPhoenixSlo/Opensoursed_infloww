@@ -175,8 +175,8 @@ def tab_scopes(user_id: str | None, chatter_id: str | None) -> list[tuple[str, f
 
 
 def _tab_clamps(badges: bool = True) -> set[str]:
-    return {a for s in list(_subs.values()) if s.tab and s.accounts is not None and (badges or s.scope != "badges")
-            for a in s.accounts}
+    return {a for s in list(_subs.values()) if s.tab and s.accounts is not None and s.scope != "money"
+            and (badges or s.scope != "badges") for a in s.accounts}
 
 
 def _ping_maps(sub: _Sub, shared_refresher) -> tuple[dict[str, int], dict[str, int]]:

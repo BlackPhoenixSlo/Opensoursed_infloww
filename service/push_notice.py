@@ -3,6 +3,7 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import dataclass, replace
+from datetime import datetime, timezone
 from html import unescape
 from typing import Any, Mapping, Protocol
 
@@ -27,6 +28,7 @@ class Notice:
     fan_id: Any = None
     sender: Mapping[str, Any] | None = None
     creator: str | None = None
+    at_ms: int | None = None
 
     @property
     def tag(self) -> str:
@@ -283,13 +285,27 @@ def notices_for(frame: Mapping[str, Any]) -> list[Notice]:
         return []
     aid = str(aid)
     if "api2_chat_message" in frame:
-        return _dm(aid, frame)
+        msg = frame.get("api2_chat_message")
+        return [replace(n, at_ms=_at_ms(msg.get("createdAt"), frame)) if n.type_key == "tip" else n for n in _dm(aid, frame)]
     if "purchase_notified" in frame:
-        return _purchase(aid, frame)
+        p = frame.get("purchase_notified")
+        return [replace(n, at_ms=_at_ms(p.get("created_at"), frame)) for n in _purchase(aid, frame)]
     toasts = frame.get("toasts")
     if isinstance(toasts, list):
-        return [n for n in (_toast(aid, t) for t in toasts) if n is not None]
+        return [replace(n, at_ms=_at_ms(t.get("createdAt"), frame))
+                for t in toasts if (n := _toast(aid, t)) is not None]
     return []
+
+
+def _at_ms(created: Any, frame: Mapping[str, Any]) -> int | None:
+    if isinstance(created, str) and created:
+        try:
+            d = datetime.fromisoformat(created.replace("Z", "+00:00"))
+            return int((d if d.tzinfo else d.replace(tzinfo=timezone.utc)).timestamp() * 1000)
+        except ValueError:
+            pass
+    st = frame.get("__st")
+    return int(st) if isinstance(st, (int, float)) and not isinstance(st, bool) and math.isfinite(st) else None
 
 
 def payload(n: Notice) -> dict[str, Any]:
@@ -299,6 +315,8 @@ def payload(n: Notice) -> dict[str, Any]:
            "type": n.raw_type, "account_id": n.account_id, "icon": ICON}
     if not n.account_id:
         del out["account_id"]
+    if n.at_ms is not None:
+        out["at"] = n.at_ms
     return out
 
 

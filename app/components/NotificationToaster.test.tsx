@@ -17,6 +17,7 @@ let readNotifPopped: typeof readFirstPopped = readFirstPopped;
 
 let mockSettings: NotifSettings;
 let mockAccountId: string | null;
+let mockIdle = false;
 let mockActive: { id: string; platform?: "onlyfans" | "fansly" | null; has_session: boolean; nickname?: string }[];
 type Handler = (env: unknown, rawType?: string) => void;
 let handlers: Map<string, Set<Handler>>;
@@ -68,6 +69,7 @@ async function loadComponent(
         set.add(fn);
         return () => set!.delete(fn);
       },
+      isPaused: () => mockIdle,
     },
   }));
 
@@ -166,6 +168,7 @@ beforeEach(() => {
   window.localStorage.clear();
   mockSettings = settingsWith({ toastMessage: true, bubbleMessage: false });
   mockAccountId = "100";
+  mockIdle = false;
   mockActive = [];
   mockSession = { user: null, chatter: null };
   mockPushLive = false;
@@ -657,6 +660,16 @@ describe("NotificationToaster — another accessible Creator's money, in a tab s
     await waitFor(() => expect(findToastByText(container, "tipped you $3")).not.toBeNull());
     expect(readNotifHistory()["713"]?.map((e) => e.id)).toEqual(["7132"]);
     expect(mockRelayGet.mock.calls.map(([path]) => path)).toEqual(["/api/of/v2/users/u7132", "/admin/split-inbox?account_id=713"]);
+  });
+
+  it("idle window: a tip named by @username only still pops, and asks OF nothing", async () => {
+    mockAccountId = "713";
+    mockActive = active("713");
+    mockIdle = true;
+    const { container } = renderToaster(await loadComponent());
+    fire("toasts", { __account_id: "713", toasts: [{ id: 7133, type: "tip", text: "tipped you $4", data: { relatedUser: { username: "u7133" } } }] });
+    await waitFor(() => expect(findToastByText(container, "tipped you $4")).not.toBeNull());
+    expect(mockRelayGet.mock.calls.filter(([path]) => String(path).startsWith("/api/of/"))).toEqual([]);
   });
 
   it("purchase lane: a PPV unlock → toast + sale sound, recorded, seeded into the cached purchases list", async () => {
@@ -1707,9 +1720,9 @@ describe("PopNotif on Messages Pro / Focus", () => {
 
     const chat = () => chatTip(5300);
     const frame = () => rows("100", tipRow(8300, 5300));
-    const tipPush = (tag: string) => {
+    const tipPush = (tag: string, at?: number) => {
       let took: boolean | undefined;
-      act(() => { took = pushNotice?.({ v: 1, tag, title: "Tipper", body: "Tipped you $10", type: "tip", account_id: "100", href: "/messages-pro/100/777?refresh=media&fanTab=Tipper" }); });
+      act(() => { took = pushNotice?.({ v: 1, tag, title: "Tipper", body: "Tipped you $10", type: "tip", account_id: "100", href: "/messages-pro/100/777?refresh=media&fanTab=Tipper", at }); });
       expect(took).toBe(true);
     };
     const pushM = () => tipPush("100:m5300");
@@ -1757,6 +1770,24 @@ describe("PopNotif on Messages Pro / Focus", () => {
         const { container, qc, bell } = await once(() => { for (const s of steps) s(); });
         expect([plain(container).length, cards(container).length, mockPlayAlertOnce.mock.calls.length, (await railRows(qc)).length, bell]).toEqual(want);
       });
+
+    const atPush = (tag: string) => () => tipPush(tag, Date.now());
+    it.each([
+      ...orders.map(([l, st]) => [`linked: ${l}`, st.map((f) => (f === pushM ? atPush("100:m5300") : f))]),
+      ["unlinked: push, toasts, chat", [atPush("100:8700"), uFrame, uChat, atPush("100:m5700")]],
+      ["unlinked: push, chat, toasts", [atPush("100:8700"), uChat, uFrame, atPush("100:m5700")]],
+      ["unlinked: chat push, chat, toasts", [atPush("100:m5700"), uChat, uFrame, atPush("100:8700")]],
+      ["unlinked: chat, toasts, both pushes", [uChat, uFrame, atPush("100:8700"), atPush("100:m5700")]],
+      ["unlinked: toasts, push, chat", [uFrame, atPush("100:8700"), uChat, atPush("100:m5700")]],
+    ] as [string, (() => void)[]][])("a tip whose push carries its time (%s) → one card, one sound", async (_label, steps) => {
+      const { container } = await once(() => { for (const s of steps) s(); });
+      expect([cards(container).length, mockPlayAlertOnce.mock.calls.length]).toEqual([1, 1]);
+    });
+
+    it("a post tip known only by its push (toast id, no chat message) → plain toast, no card, no sound", async () => {
+      const { container } = await once(atPush("100:8700"));
+      expect([plain(container).length, cards(container).length, mockPlayAlertOnce.mock.calls.length]).toEqual([1, 0, 0]);
+    });
 
     it.each([
       ["post tip, then a same-amount chat tip", () => { rows("100", postTip(8700)); uChat(); }],
@@ -1927,6 +1958,53 @@ describe("PopNotif on Messages Pro / Focus", () => {
     } finally {
       window.removeEventListener(NOTIF_ARRIVED_EVENT, arrived);
     }
+  });
+
+  describe("a sale that reaches the window only by push (stream idle-paused or down)", () => {
+    const pushAt = (tag: string, at: number | undefined) => {
+      let took: boolean | undefined;
+      act(() => { took = pushNotice?.({ v: 1, tag, title: "Buyer", body: "Unlocked your PPV — $5", type: "purchases", account_id: "100", href: "/messages-pro/100/777?refresh=media&fanTab=Buyer", ...(at === undefined ? {} : { at }) }); });
+      return took;
+    };
+    beforeEach(() => { withSaleSound(); });
+
+    it("fresh (its sale time from the relay's `at`): one card and the sale sound once; the late frame adds neither", async () => {
+      const { container } = renderToaster(await loadScreen());
+      expect(pushAt("100:8601", Date.now() - 5_000)).toBe(true);
+      expect(cards(container)).toHaveLength(1);
+      expect(mockPlayAlertOnce.mock.calls).toEqual([["100:8601", "s12", SALE_SOUND_FRESH_MS]]);
+      sale("8601");
+      expect(pushAt("100:8601", Date.now() - 5_000)).toBe(true);
+      expect(cards(container)).toHaveLength(1);
+      expect(plain(container)).toHaveLength(1);
+      expect(mockPlayAlertOnce).toHaveBeenCalledTimes(1);
+    });
+
+    it("stream frame first, then the push of the same sale: one card, the sound once", async () => {
+      const { container } = renderToaster(await loadScreen());
+      sale("8603");
+      expect(pushAt("100:8603", Date.now() - 5_000)).toBe(true);
+      expect(cards(container)).toHaveLength(1);
+      expect(plain(container)).toHaveLength(1);
+      expect(mockPlayAlertOnce.mock.calls).toEqual([["100:8603", "s12", SALE_SOUND_FRESH_MS]]);
+    });
+
+    it.each([["2 min fast", 2 * 60_000], ["2 min slow", -2 * 60_000]])(
+      "this window's clock %s against the relay's `at`: still inside the ±10 min sale-sound window, rings once", async (_l, skew) => {
+        const { container } = renderToaster(await loadScreen());
+        expect(pushAt("100:8604", Date.now() - skew - 5_000)).toBe(true);
+        expect(cards(container)).toHaveLength(1);
+        expect(mockPlayAlertOnce).toHaveBeenCalledTimes(1);
+      });
+
+    it.each([["old (45 min)", Date.now() - 45 * 60_000], ["no `at` (older relay)", undefined]])(
+      "%s: the toast, but no card and no sound", async (_l, at) => {
+        const { container } = renderToaster(await loadScreen());
+        expect(pushAt("100:8602", at)).toBe(true);
+        expect(plain(container)).toHaveLength(1);
+        expect(cards(container)).toHaveLength(0);
+        expect(mockPlayAlertOnce).not.toHaveBeenCalled();
+      });
   });
 
   describe("a window scoped to Ava, events on Luna", () => {

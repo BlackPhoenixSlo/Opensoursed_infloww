@@ -832,6 +832,13 @@ async def admin_accounts_remove(account_id: str) -> dict[str, Any]:
     return {"ok": True}
 
 
+async def _repark(step, account_id: str) -> None:
+    try:
+        await asyncio.to_thread(step, account_id)
+    except Exception:
+        log.exception("proxy %s failed for %s", step.__name__, account_id)
+
+
 class _AccountActiveBody(BaseModel):
     active: bool
 
@@ -850,11 +857,14 @@ async def admin_accounts_set_active(
     the ledger polls, the chat-link seed and the automation executor on their
     next pass (each subtracts `account_health.deactivated_ids()`); OF-proxy
     writes to it answer 409 (`_deactivated_write_guard`). Every listing keeps
-    it, stamped `is_active: false`. Proxy bindings stay in place for carrier
-    cleanup and resumption. Billing and seat counts do not change —
+    it, stamped `is_active: false`. Its Inflowwww proxy moves to a `slow`-marked
+    one (reads and carrier cleanup keep a proxy), or to none when no slow one
+    is usable; a custom proxy stays. Billing and seat counts do not change —
     Infloww's own warning: fees still apply.
 
-    Activate clears it; the pump supervisor restarts the pump within 15s.
+    Activate first moves a parked Creator (slow proxy or none on a pool relay)
+    to a fresh Inflowwww proxy, then clears it; the pump supervisor restarts
+    the pump within 15s.
     Jobs that fell due while it was off are cancelled as missed
     (`automation_executor.cancel_jobs_missed_while_off`), and a gap longer than
     the ledger's recent window is backfilled
@@ -870,12 +880,15 @@ async def admin_accounts_set_active(
         await account_health.deactivate(account_id)
         _stop_account_pump(account_id)
         _invalidate_client(account_id)
+        await _repark(proxy_health.park_deactivated, account_id)
         return {"ok": True, "account_id": account_id, "is_active": False}
     # Cancel jobs that fell due while off before activate(), while the flag still holds the executor off them.
     off_since = await account_health.deactivated_since(account_id)
     if off_since is not None:
         from automation_executor import cancel_jobs_missed_while_off
         await cancel_jobs_missed_while_off(account_id, off_since)
+    if off_since is not None:
+        await _repark(proxy_health.unpark, account_id)
     since = await account_health.activate(account_id)
     if since is not None:
         from transaction_ingest import backfill_after_reactivation

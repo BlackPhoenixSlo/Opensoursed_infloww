@@ -20,7 +20,7 @@ import { inboxGroupStorageKey, readInboxPicks } from "@/lib/inboxGroupPicks";
 import { groupIncludes } from "@/lib/modelGroups";
 import { alertInScope, alertShows, fanInPickedSplit, whenAllowed, type AlertCtx } from "@/lib/moneyAlertGate";
 import { notificationHref } from "@/lib/notificationLink";
-import { listenPushNotices, primePush, pushSupported, syncPush } from "@/lib/webPush";
+import { listenPushNotices, primePush, pushSupported, syncPush, type PushPayload } from "@/lib/webPush";
 import { playAlertOnce } from "@/lib/alertSounds";
 import { arbitrateMsgNotif, eventCards } from "@/components/chat/msgNotif";
 import type { NotificationItem, NotificationUser } from "@/lib/moneyRailStorage";
@@ -52,6 +52,7 @@ import {
   type Arrival,
   type PurchaseNotified,
 } from "./toastStore";
+import { isChatId } from "@/lib/tipIdentity";
 
 const stOf = (env: EventEnvelope): number | undefined =>
   typeof env.__st === "number" && Number.isFinite(env.__st) ? env.__st : undefined;
@@ -62,6 +63,14 @@ function playSaleSound(s: NotifSettings, n: Arrival): void {
     playAlertOnce(`${n.accountId}:${n.id}`, s.sounds.sale.sound, SALE_SOUND_FRESH_MS);
   }
 }
+
+// No `at` (a relay before it sent one): the push may be hours old, so it stays silent.
+export function pushedSale(raw: PushPayload | null, a: Arrival): Arrival | null {
+  const at = raw?.at;
+  return typeof at === "number" && Number.isFinite(at) ? { ...a, createdMs: at } : null;
+}
+
+const pairsWithStream = (a: Arrival) => a.typeKey !== "tip" || isChatId(a.id);
 
 // Seed the SSE row into the rail's cached list (same id as OF's feed row); the history mirror alone loses a sale to DM churn.
 function seedMoneyList(qc: QueryClient, n: Arrival): void {
@@ -163,7 +172,7 @@ export function useNotificationDelta(): void {
             };
             whenAllowed(alertShows(alertCtx(), { aid, money, fanId: resolvedId, resolvedHere: user.id == null }), show);
           };
-          if (user.id == null && user.username) {
+          if (user.id == null && user.username && !eventBus.isPaused()) {
             resolveUsernameId(aid, user.username, qc).then((resolvedId) => {
               ping(resolvedId);
               if (resolvedId == null) return;
@@ -268,6 +277,15 @@ export function useNotificationDelta(): void {
         (a) => {
           const money = isMoney(a.typeKey);
           const v = alertShows(alertCtx(), { aid: a.accountId, money, fanId: a.user.id, anyFan: true });
+          const timed = money ? pushedSale(raw, a) : null;
+          const sale = timed && pairsWithStream(timed) ? oneTip({ ...timed, ids: undefined }, timed.createdMs) : null;
+          if (sale) {
+            const card = eventCards();
+            whenAllowed(v, () => {
+              playSaleSound(settingsFor(sale.accountId), sale);
+              card(sale, sale.createdMs, true);
+            });
+          }
           return v === true && !money ? arbitrateMsgNotif({ kind: "push", arrival: a }) : v;
         }));
   }, [settingsFor, ready, alertCtx]);

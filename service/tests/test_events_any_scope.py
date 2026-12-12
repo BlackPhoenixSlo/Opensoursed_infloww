@@ -22,6 +22,7 @@ except ImportError:
 
 A, B, C = "9201", "9202", "9301"
 MINE = frozenset({A, B})
+E = "ep"
 OWNER = "owner-1"
 
 
@@ -55,6 +56,10 @@ def read(aid) -> dict:
 
 def dm(aid) -> dict:
     return {"api2_chat_message": {"id": 1, "fromUser": {"id": 7}}, "__account_id": aid}
+
+
+def chat_tip(aid, fan=7) -> dict:
+    return {"api2_chat_message": {"id": 1, "isTip": True, "tipAmount": 5, "fromUser": {"id": fan}}, "__account_id": aid}
 
 
 @table("scope, accounts, event, wanted", [
@@ -111,9 +116,51 @@ def dm(aid) -> dict:
     ("badges", MINE, {"creator_warmed": {"account_id": B}, "__agency": OWNER}, True),
     ("badges", MINE, {"creator_warmed": {"account_id": B}, "__agency": "owner-2"}, False),
     (f"model:{A}", MINE, {"creator_warmed": {"account_id": B}, "__agency": "owner-2"}, False),
+    ("money", MINE, toast(A, "tip"), True),
+    ("money", MINE, toast(B, "purchases"), True),
+    ("money", MINE, toast(B, "subscribed"), True),
+    ("money", MINE, toast(B, "subscriber"), True),
+    ("money", MINE, toast(B, "Subscription"), True),
+    ("money", MINE, chat_tip(A), True),
+    ("money", MINE, chat_tip(C), False),
+    ("money", MINE, chat_tip(A, fan=A), False),
+    ("money", MINE, {"api2_chat_message": {"id": 1, "isTip": False, "fromUser": {"id": 7}}, "__account_id": A}, False),
+    ("money", MINE, {"chat_bumped": {"fan_id": "7", "is_tip": True}, "__account_id": A}, True),
+    ("money", MINE, toast(B, "favorited", "subscribed"), True),
+    ("money", MINE, bought(B), True),
+    ("money", None, bought(C), True),
+    ("money", MINE, bought(C), False),
+    ("money", MINE, toast(C, "tip"), False),
+    ("money", frozenset(), toast(A, "tip"), False),
+    ("money", MINE, toast(B, "favorited"), False),
+    ("money", MINE, tx(A), False),
+    ("money", MINE, warmed(A), False),
+    ("money", MINE, refreshed(A), False),
+    ("money", MINE, read(A), False),
+    ("money", MINE, replied(A), False),
+    ("money", MINE, dm(A), False),
+    ("money", MINE, {"chat_bumped": {"fan_id": 7}, "__account_id": A}, False),
+    ("money", MINE, {"chat_typing": {"fan_id": 7}, "__account_id": A}, False),
+    ("money", None, {"deploy_notice": {"at": 1}}, False),
+    ("money", MINE, {"sessions_revoked": {}, "__agency": OWNER}, True),
 ])
 def test_any_scope(scope, accounts, event, wanted):
     assert ed.wants(scope, accounts, frozenset({OWNER}), event) is wanted, (scope, accounts, event)
+
+
+def test_money_scope_replays_only_money_and_sees_a_lost_sub_toast():
+    st = ed.Rings(E)
+    for f in (dm(A), toast(A, "subscribed"), bought(A), warmed(A)):
+        st = ed.decide_ring(st, ed.Published(f))
+    out = ed.replay(st, f"{E}.0", lambda k: ed.sees("money", MINE, k), lambda f: ed.wants("money", MINE, frozenset(), f),
+                    ed.Knobs(0, 0, 0), sees_any=lambda k: ed.sees("money", MINE, k, any_scope=True))
+    emitted = [f for e in out if isinstance(e, ed.Emit) for f in e.frames]
+    assert [ed.first_key(f) for f in emitted] == ["toasts", "purchase_notified"]
+    for _ in range(ed.RING_MAX):
+        st = ed.decide_ring(st, ed.Published(toast(A, "subscribed")))
+    lost = ed.replay(st, f"{E}.1", lambda k: ed.sees("money", MINE, k), lambda f: ed.wants("money", MINE, frozenset(), f),
+                     ed.Knobs(0, 0, 0), sees_any=lambda k: ed.sees("money", MINE, k, any_scope=True))
+    assert isinstance(lost[0], ed.Resync)
 
 
 def test_types():

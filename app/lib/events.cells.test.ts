@@ -524,6 +524,53 @@ describe("one stream per Cell", () => {
     expect(of("s01").url).toBe("/events?scope=all&lease=1&last_event_id=e1.7&cell=s01");
   });
 
+  it("a Cell stream rebuilt while idle: waking replays from the idle-start cursor, no lost DM, no sale twice", async () => {
+    const bus = await started();
+    const got: string[] = [];
+    bus.on("toasts", (e) => got.push(`sale ${e.n}`));
+    bus.on("api2_chat_message", (e) => got.push(`dm ${e.n}`));
+    for (const c of ["c0", "s01", "s02"]) { of(c).onopen?.(); of(c).emit("api2_chat_message", `${c}.1`, '{"n":0}'); }
+    got.length = 0;
+    bus.idle(true);
+    expect(of("s01").url).toBe("/events?scope=money&lease=1&last_event_id=s01.1&cell=s01");
+    of("s01").emit("toasts", "s01.3", '{"n":3,"__account_id":"10","toasts":[{"id":3,"type":"purchases"}]}');
+    map = { ...MAP, cells: ["s02"] };
+    bus.setScope("all");
+    map = MAP;
+    bus.setScope("all");
+    vi.advanceTimersByTime(50);
+    expect(of("s01").url).toBe("/events?scope=money&lease=1&last_event_id=s01.3&cell=s01");
+    bus.idle(false);
+    expect(of("s01").url).toBe("/events?scope=all&lease=1&last_event_id=s01.1&cell=s01");
+    const s01 = of("s01");
+    s01.onopen?.();
+    s01.emit("batch", "s01.3", JSON.stringify([
+      { type: "api2_chat_message", data: { n: 2, __account_id: "10" } },
+      { type: "toasts", data: { n: 3, __account_id: "10", toasts: [{ id: 3, type: "purchases" }] } },
+    ]));
+    s01.emit("ping", "", '{"id":"s01.3"}');
+    s01.emit("toasts", "s01.4", '{"n":4,"__account_id":"10","toasts":[{"id":3,"type":"purchases"},{"id":4,"type":"tip"}]}');
+    vi.advanceTimersByTime(APPLY_WINDOW_MS);
+    expect(got).toEqual(["sale 3", "dm 2", "sale 4"]);
+    bus.pause();
+  });
+
+  it("a Cell closed while idle and back after waking never resumes from its money-scope cursor", async () => {
+    const bus = await started();
+    of("s01").onopen?.();
+    of("s01").emit("api2_chat_message", "s01.1", '{"n":0}');
+    bus.idle(true);
+    of("s01").emit("toasts", "s01.3", '{"n":3,"__account_id":"10","toasts":[{"id":3,"type":"purchases"}]}');
+    map = { ...MAP, cells: ["s02"] };
+    bus.setScope("all");
+    expect(of("s01")).toBeUndefined();
+    bus.idle(false);
+    map = MAP;
+    bus.setScope("all");
+    vi.advanceTimersByTime(50);
+    expect(of("s01").url).toBe("/events?scope=all&lease=1&cell=s01");
+  });
+
   it("a Cell cursor that has not moved for over STALE_MS is not resumed when the Cell returns", async () => {
     const bus = await started();
     of("s01").emit("toasts", "e1.7");

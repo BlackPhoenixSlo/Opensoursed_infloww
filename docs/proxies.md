@@ -170,6 +170,14 @@ its chat WebSocket pump is running, restarts it, so the socket reconnects on the
 route (`ws-pump[<id>]: proxy changed, reconnecting on the new route`) together with the
 REST calls. Before, the socket stayed on the old route until the relay restarted.
 
+Deactivated Creators never hold a fast pool proxy (owner 2026-12-11). Deactivate, the hourly
+vault-sweep pass (and boot), `assign` and an outage failover park a pool-bound or unbound
+deactivated Creator on a `slow`-marked pool proxy (Quality mark, below) that is not down,
+preferring one no other Cell holds, then the least held; no usable slow proxy = no proxy (its
+reads and carrier cleanup are refused until one appears, never sent direct). A custom or legacy
+session proxy is left alone. Activate first moves a parked Creator (on a `slow` proxy, or
+unbound on a pool relay) to a fresh pool proxy the way `assign` picks one, then lifts the flag.
+
 ## Health, failover and recheck
 
 ADR-0030. `service/proxy_health.py` keeps one state per proxy label, in memory (a restart

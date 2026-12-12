@@ -22,6 +22,12 @@ export const moneyToast = (n: number) => ({ n, toasts: [{ type: "tip" }] });
 const isMoney = (e: Sent) => e.type === "toasts" && Array.isArray(e.data.toasts)
   && e.data.toasts.some((t: { type?: unknown }) => MONEY.has(String(t?.type)));
 const anyScope = (e: Sent) => ANY_SCOPE.has(e.type) && (e.type !== "toasts" || isMoney(e));
+const SUBSCRIBED = new Set(["subscribed", "subscriber", "subscription"]);
+const idleMoney = (e: Sent) => e.type === "purchase_notified"
+  || (e.type === "api2_chat_message" && (e.data.api2_chat_message as { isTip?: unknown } | undefined)?.isTip === true)
+  || (e.type === "chat_bumped" && (e.data.chat_bumped as { is_tip?: unknown } | undefined)?.is_tip === true)
+  || (e.type === "toasts" && Array.isArray(e.data.toasts)
+    && e.data.toasts.some((t: { type?: unknown }) => MONEY.has(String(t?.type)) || SUBSCRIBED.has(String(t?.type).toLowerCase())));
 
 export function fakeRelay(epoch = "e1", opts: FakeRelayOpts = {}) {
   const rings = new Map<string, Sent[]>();
@@ -34,10 +40,12 @@ export function fakeRelay(epoch = "e1", opts: FakeRelayOpts = {}) {
   const granted = (account: string) => opts.accounts === undefined || opts.accounts.includes(account);
   const seesKey = (scope: string, account: string, any: boolean) => {
     if (scope !== "all" && scope !== `model:${account}`
-      && !(any && (scope === "badges" || (scope.startsWith("model:") && opts.accounts !== undefined)))) return false;
+      && !(any && (scope === "badges" || scope === "money" || (scope.startsWith("model:") && opts.accounts !== undefined)))) return false;
     return granted(account);
   };
-  const sees = (s: RelaySocket, e: Sent) => seesKey(scopeOf(s), e.account, anyScope(e));
+  const sees = (s: RelaySocket, e: Sent) => scopeOf(s) === "money"
+    ? idleMoney(e) && seesKey("money", e.account, true)
+    : seesKey(scopeOf(s), e.account, anyScope(e));
   const send = (s: RelaySocket, e: Sent) =>
     s.emit(e.type, e.seq === null ? "" : `${epoch}.${e.seq}`, JSON.stringify({ ...e.data, __account_id: e.account }));
   const resync = (s: RelaySocket) => {
@@ -82,7 +90,7 @@ export function fakeRelay(epoch = "e1", opts: FakeRelayOpts = {}) {
         if (ring.length === RING_MAX) {
           const dropped = ring.shift()!;
           evicted.set(account, dropped.seq!);
-          if (anyScope(dropped)) evictedAny.set(account, dropped.seq!);
+          if (anyScope(dropped) || idleMoney(dropped)) evictedAny.set(account, dropped.seq!);
         }
         rings.set(account, [...ring, e]);
       }

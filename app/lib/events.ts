@@ -2,7 +2,7 @@ import { notifyManager } from "@tanstack/react-query";
 
 import {
   type BusEffect, type BusInput, type BusState, type Decision, type EventEnvelope, type Queued, type Scope,
-  decide, eventsUrl, follow, initialBusState, isConnected, TICK_MS,
+  decide, eventsUrl, follow, HEARD_MAX, initialBusState, isConnected, moneyIds, TICK_MS,
 } from "./eventBusReducer";
 import {
   accountLive, allLive, blocked, cellBusReducer, downAccounts, INITIAL_CELL_BUS, liveChanges, protoOf, streamDiff, streamedPlan,
@@ -137,7 +137,7 @@ class Stream {
     es.addEventListener("ping", (msg) => {
       const p = parse((msg as MessageEvent).data);
       // EventSource repeats the last id on a ping without one; only the relay's `id` in the data is a new position.
-      this.frame(msg as MessageEvent, (_raw, at) => this.pingEvents(p, at), typeof p.id === "string" ? p.id : "");
+      this.frame(msg as MessageEvent, (_raw, at) => this.pingEvents(p, at), typeof p.id === "string" ? p.id : "", true);
     });
     es.addEventListener("batch", (msg) => this.frame(msg as MessageEvent, (raw) => this.batchMembers(raw)));
 
@@ -151,13 +151,13 @@ class Stream {
     es.addEventListener(type, (msg) => this.frame(msg as MessageEvent, (raw) => [[type, parse(raw)]]));
   }
 
-  private frame(msg: MessageEvent, read: (raw: string, at: number) => Queued[], id?: string) {
+  private frame(msg: MessageEvent, read: (raw: string, at: number) => Queued[], id?: string, ping?: true) {
     const idLine = msg.lastEventId !== this.sseId ? msg.lastEventId : "";
     this.sseId = msg.lastEventId;
     const at = recvNow();
     const events = read(msg.data, at);
     this.stamp(events, at);
-    this.send({ type: "Frame", now: Date.now(), ready: this.ready(), id: id ?? idLine, events });
+    this.send({ type: "Frame", now: Date.now(), ready: this.ready(), id: id ?? idLine, events, ...(ping && { ping }) });
   }
 
   private stamp(events: Queued[], at: number) {
@@ -227,6 +227,9 @@ class EventBus implements Host {
   private cursors = new Map<string, { id: string; at: number }>();
   private scope: Scope | null = null;
   private paused = false;
+  private idling = false;
+  private idleFrom = new Map<string, string | null>();
+  private heard = new Set<string>();
   private cells: CellBusState = INITIAL_CELL_BUS;
   private map: CellMap | null = null;
   private watching: (() => void)[] | null = null;
@@ -307,12 +310,32 @@ class EventBus implements Host {
     for (const s of this.streams.values()) s.send({ type: "Resume" });
   }
 
+  idle(on: boolean) {
+    if (on === this.idling) return;
+    this.idling = on;
+    if (on) {
+      this.heard.clear();
+      for (const [key, s] of this.streams) this.noteIdleFrom(key, s);
+      for (const s of this.streams.values()) s.send({ type: "Idle" });
+      return;
+    }
+    const skip: ReadonlySet<string> = new Set(this.heard);
+    for (const [key, s] of this.streams) s.send({ type: "Active", from: this.idleFrom.get(key) ?? null, now: Date.now(), skip });
+    for (const key of this.idleFrom.keys()) if (!this.streams.has(key)) this.cursors.delete(key);
+    this.idleFrom.clear();
+    this.heard.clear();
+  }
+
+  private noteIdleFrom(key: string, s: Stream) {
+    if (!this.idleFrom.has(key)) this.idleFrom.set(key, s.state.lastEventId || null);
+  }
+
   badgesOnly(cell: string): boolean {
     return this.cells.planned.some((p) => p.cell === cell && p.scope === "badges");
   }
 
   isPaused(): boolean {
-    return this.paused;
+    return this.paused || this.idling;
   }
 
   on(type: string, fn: Listener): () => void {
@@ -327,10 +350,18 @@ class EventBus implements Host {
   }
 
   emit(type: string, parsed: EventEnvelope) {
+    if (this.idling) this.hear(moneyIds([type, parsed]));
     const exact = this.byType.get(type);
     const wild = this.byType.get("*");
     if (exact) for (const fn of exact) safe(fn, parsed, type);
     if (wild) for (const fn of wild) safe(fn, parsed, type);
+  }
+
+  private hear(ids: string[]) {
+    for (const id of ids) {
+      this.heard.add(id);
+      if (this.heard.size > HEARD_MAX) this.heard.delete(this.heard.values().next().value!);
+    }
   }
 
   accountsOf(cell: string): readonly string[] {
@@ -359,6 +390,7 @@ class EventBus implements Host {
       s = new Stream(this, undefined, true);
       this.streams.set("", s);
       if (this.paused) s.send({ type: "Pause" });
+      if (this.idling) { this.noteIdleFrom("", s); s.send({ type: "Idle" }); }
     }
     return s;
   }
@@ -411,7 +443,7 @@ class EventBus implements Host {
     }
     this.resetMapLoad();
     const sameGrant = this.map?.actor === m.actor && this.map.grant_gen === m.grant_gen;
-    if (!sameGrant) this.cursors.clear();
+    if (!sameGrant) { this.cursors.clear(); this.idleFrom.clear(); }
     this.map = m;
     const prev = this.cells;
     this.cells = cellBusReducer(prev, { type: "Plan", map: m, scope: this.scope, proto: pageProto() });
@@ -428,6 +460,7 @@ class EventBus implements Host {
       this.cursors.delete(p.cell);
       this.streams.set(p.cell, s);
       if (this.paused) s.send({ type: "Pause" });
+      if (this.idling) { this.noteIdleFrom(p.cell, s); s.send({ type: "Idle" }); }
       s.send({ type: "SetScope", scope: p.scope, now: Date.now() });
     }
     this.publish(prev);

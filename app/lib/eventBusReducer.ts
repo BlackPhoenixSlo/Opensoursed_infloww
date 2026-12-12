@@ -1,4 +1,4 @@
-export type Scope = "all" | "badges" | `model:${string}`;
+export type Scope = "all" | "badges" | "money" | `model:${string}`;
 
 export interface EventEnvelope {
   __account_id?: string;
@@ -32,9 +32,37 @@ function envNum(v: string | undefined, fallback: number): number {
 
 export type Queued = [string, EventEnvelope];
 
+export const HEARD_MAX = 500;
+const IDLE_TOAST_TYPES: ReadonlySet<string> = new Set(["tip", "tips", "purchase", "purchases", "paided_message", "subscribed", "subscriber", "subscription"]);
+const idleToast = (t: unknown) => !!t && typeof t === "object" && IDLE_TOAST_TYPES.has(String((t as { type?: unknown }).type ?? "").toLowerCase());
+const chatTip = (e: EventEnvelope) => (e.api2_chat_message as { isTip?: unknown; id?: unknown } | undefined);
+
+export function idleMoney(q: Queued): Queued | null {
+  const [type, e] = q;
+  if (type === "purchase_notified") return q;
+  if (type === "api2_chat_message") return chatTip(e)?.isTip === true ? q : null;
+  if (type === "chat_bumped") return (e.chat_bumped as { is_tip?: unknown } | undefined)?.is_tip === true ? q : null;
+  if (type !== "toasts" || !Array.isArray(e.toasts)) return null;
+  const items = e.toasts.filter(idleToast);
+  return !items.length ? null : items.length === e.toasts.length ? q : [type, { ...e, toasts: items }];
+}
+
+export function moneyIds([type, e]: Queued): string[] {
+  const aid = String(e.__account_id ?? "");
+  if (type === "toasts" && Array.isArray(e.toasts)) {
+    return e.toasts.flatMap((t) => (t && typeof t === "object" && (t as { id?: unknown }).id != null ? [`${aid}:t:${String((t as { id: unknown }).id)}`] : []));
+  }
+  const m = type === "api2_chat_message" ? chatTip(e) : undefined;
+  if (m) return m.isTip === true && m.id != null ? [`${aid}:m:${String(m.id)}`] : [];
+  const p = type === "purchase_notified" ? (e.purchase_notified as { notif_id?: unknown } | undefined) : undefined;
+  return p?.notif_id != null ? [`${aid}:p:${String(p.notif_id)}`] : [];
+}
+
 export interface BusState {
   scope: Scope | null;
   paused: boolean;
+  idle: boolean;
+  skip: ReadonlySet<string> | null;
   gen: number;
   lastEventId: string;
   lastIdAt: number;
@@ -61,7 +89,7 @@ export interface BusState {
 }
 
 export const initialBusState: BusState = {
-  scope: null, paused: false, gen: 1, lastEventId: "", lastIdAt: 0, lastEventAt: 0, quietSince: 0, lastTickAt: 0, graceUntil: 0, resyncOnOpen: false, opened: false, switchOpen: false, renew: "none", renewAskedAt: 0, renewDue: null, renewArmed: false, jitter: 0, refused: false, reported: false,
+  scope: null, paused: false, idle: false, skip: null, gen: 1, lastEventId: "", lastIdAt: 0, lastEventAt: 0, quietSince: 0, lastTickAt: 0, graceUntil: 0, resyncOnOpen: false, opened: false, switchOpen: false, renew: "none", renewAskedAt: 0, renewDue: null, renewArmed: false, jitter: 0, refused: false, reported: false,
   retryMs: RETRY_MIN_MS, retry: null, restart: null, flush: null, nextToken: 1, arrivals: [],
 };
 
@@ -70,9 +98,11 @@ export type BusInput =
   | { type: "RestartFired"; token: number }
   | { type: "Pause" }
   | { type: "Resume" }
+  | { type: "Idle" }
+  | { type: "Active"; from: string | null; now: number; skip: ReadonlySet<string> }
   | { type: "Opened"; now: number; ready: number | null }
   | { type: "Errored"; now: number; ready: number | null; gen: number }
-  | { type: "Frame"; now: number; ready: number | null; id: string; events: Queued[] }
+  | { type: "Frame"; now: number; ready: number | null; id: string; events: Queued[]; ping?: true }
   | { type: "RetryFired"; token: number }
   | { type: "StaleTick"; now: number; ready: number | null }
   | { type: "Flush"; token: number }
@@ -136,21 +166,31 @@ export function decide(state: BusState, ev: BusInput): Decision {
     case "Resume":
       if (!state.paused) return none(state);
       return reconnect({ ...state, ...episodeOver(state), paused: false });
+    case "Idle":
+      if (state.idle) return none(state);
+      return reconnect({ ...state, idle: true, skip: null });
+    case "Active": {
+      if (!state.idle) return none(state);
+      const skip = new Set([...ev.skip, ...(state.flush?.events.flatMap(moneyIds) ?? [])]);
+      return reconnect({ ...state, idle: false, lastEventId: ev.from ?? "", lastIdAt: ev.from ? ev.now : 0, skip: skip.size ? skip : null });
+    }
     case "RetryFired":
       if (state.retry !== ev.token) return none(state);
       return reconnect(state, "error");
         // deliberately no freshness bump: a reopened socket over a hung pump stays "disconnected"
     case "Opened": {
       const d = notify({ ...alive(state, ev.now), retryMs: RETRY_MIN_MS, resyncOnOpen: false, opened: true, ...episodeOver(state), refused: false }, ev.ready, ev.now);
-      if (!state.resyncOnOpen) return d;
+      if (!state.resyncOnOpen || state.idle) return d;
       return { state: d.state, effects: [...d.effects, { type: "Apply", events: [["resync", {}]] }] };
     }
     case "Errored":
       return then(notify({ ...alive(state, ev.now), lastEventAt: 0 }, ev.ready, ev.now), { type: "ReportError", gen: ev.gen, now: ev.now });
-    case "Frame":
+    case "Frame": {
+      const events = sift(state, ev.events);
       return then(
-        notify({ ...alive(state, ev.now), lastEventId: ev.id || state.lastEventId, lastIdAt: ev.id ? ev.now : state.lastIdAt, lastEventAt: ev.now }, ev.ready, ev.now),
-        { type: "Admit", now: ev.now, events: ev.events });
+        notify({ ...alive(state, ev.now), skip: ev.ping ? null : state.skip, lastEventId: ev.id || state.lastEventId, lastIdAt: ev.id ? ev.now : state.lastIdAt, lastEventAt: ev.now }, ev.ready, ev.now),
+        { type: "Admit", now: ev.now, events });
+    }
     case "StaleTick":
       return staleTick(state, ev.ready, ev.now);
     case "Flush":
@@ -188,8 +228,8 @@ export function follow(state: BusState, ev: FollowUp, ready: number | null): Dec
     case "Connect":
       if (state.gen !== ev.gen || !canOpen(state)) return none(state);
       return {
-        state: { ...state, resyncOnOpen: state.opened && !state.lastEventId && !state.switchOpen, switchOpen: false },
-        effects: [{ type: "Open", scope: state.scope, lastEventId: state.lastEventId, gen: state.gen }],
+        state: { ...state, resyncOnOpen: state.resyncOnOpen || (state.opened && !state.lastEventId && !state.switchOpen), switchOpen: false },
+        effects: [{ type: "Open", scope: state.idle ? "money" : state.scope, lastEventId: state.lastEventId, gen: state.gen }],
       };
     case "Admit":
       return admit(state, ev.events, ev.now);
@@ -211,6 +251,14 @@ export function follow(state: BusState, ev: FollowUp, ready: number | null): Dec
       };
     }
   }
+}
+
+// `skip` lives until the first ping, which the relay sends only after the wake replay
+function sift(s: BusState, events: Queued[]): Queued[] {
+  if (s.idle) return events.flatMap((q) => { const m = idleMoney(q); return m ? [m] : []; });
+  const skip = s.skip;
+  if (!skip) return events;
+  return events.filter((q) => { const ids = moneyIds(q); return !ids.length || ids.some((id) => !skip.has(id)); });
 }
 
 function episodeOver(s: BusState): Pick<BusState, "renew" | "renewDue" | "renewArmed"> {

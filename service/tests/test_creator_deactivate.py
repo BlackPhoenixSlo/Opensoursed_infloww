@@ -13,7 +13,6 @@ import uuid  # noqa: E402
 from contextlib import contextmanager  # noqa: E402
 from datetime import datetime, timedelta  # noqa: E402
 from pathlib import Path  # noqa: E402
-from threading import Event  # noqa: E402
 from unittest.mock import patch  # noqa: E402
 
 from fastapi import HTTPException  # noqa: E402
@@ -588,23 +587,46 @@ def _proxy_registry(pool_size):
         yield [p["label"] for p in proxies.pool_entries()]
 
 
-async def case_deactivate_keeps_proxy_for_carrier_cleanup() -> None:
+async def case_deactivate_parks_on_slow_proxy_and_reactivate_leaves_it() -> None:
     owner = _login("/auth/login", "boss")
-    with _proxy_registry(1) as (pool,):
-        proxies.assign_account(pool, OFF)
+    with _proxy_registry(3) as (fast, slow, busy), patch.object(proxy_health, "verify_pick", return_value=True):
+        proxies.set_quality_marks({slow: "slow", busy: "slow"})
+        proxies.assign_account(busy, ON)
+        proxies.assign_account(fast, OFF)
         assert owner.post(f"/admin/accounts/{OFF}/active", json={"active": False}).status_code == 200
-        route = proxies.egress(proxies.registry(), OFF)
-        assert isinstance(route, proxies.Proxy), route
+        assert proxies.get_for_account(OFF)["label"] == slow
         wire = _Wired()
         of_client.remove_carrier(wire.client(OFF), 9001)
         assert wire.sent == ["DELETE /api2/v2/posts/:id"]
+        assert owner.post(f"/admin/accounts/{OFF}/active", json={"active": True}).status_code == 200
+        assert proxies.get_for_account(OFF)["label"] == fast
+
+
+async def case_deactivate_without_slow_proxy_releases_and_reactivate_rebinds() -> None:
+    owner = _login("/auth/login", "boss")
+    with (
+        _proxy_registry(1) as (pool,),
+        tempfile.TemporaryDirectory() as td,
+        patch.object(proxy_health, "verify_pick", return_value=True),
+    ):
+        proxies.assign_account(pool, OFF)
+        assert owner.post(f"/admin/accounts/{OFF}/active", json={"active": False}).status_code == 200
+        assert proxies.get_for_account(OFF) is None
+        try:
+            _client_proxy(_session_file(td))
+        except proxies.EgressRefused:
+            pass
+        else:
+            raise AssertionError("released deactivated Creator built a direct client")
+        proxy_health.assign_pool(OFF)
+        assert proxies.get_for_account(OFF) is None
         assert owner.post(f"/admin/accounts/{OFF}/active", json={"active": True}).status_code == 200
         assert proxies.get_for_account(OFF)["label"] == pool
 
 
 async def case_toggle_preserves_direct_and_manual_routing() -> None:
     owner = _login("/auth/login", "boss")
-    for pool_size, label in ((1, None), (0, None), (0, "mine")):
+    for pool_size, label in ((0, None), (0, "mine"), (1, "mine")):
         with _proxy_registry(pool_size):
             if label:
                 proxies.upsert({"label": label, "host": "custom.invalid", "port": 9000})
@@ -640,7 +662,7 @@ async def case_empty_pool_skips_rebind() -> None:
     try:
         with _proxy_registry(0), tempfile.TemporaryDirectory() as td, patch.object(proxy_health, "verify_pick") as probe:
             assert _client_proxy(_session_file(td)) is None
-            await server._rebind_deactivated_proxies(account_health.write_gate_snapshot())
+            await server._park_deactivated_proxies(account_health.write_gate_snapshot())
             assert proxies.get_for_account(OFF) is None
             probe.assert_not_called()
     finally:
@@ -661,7 +683,7 @@ async def case_rebind_preserves_legacy_session_proxy() -> None:
             proxies.assign("mine", path.name)
             with patch.object(account_registry, "ACCOUNTS_DIR", Path(td)):
                 assert account_registry.latest_session_path(OFF) == path
-                await server._rebind_deactivated_proxies(account_health.write_gate_snapshot())
+                await server._park_deactivated_proxies(account_health.write_gate_snapshot())
             assert _client_proxy(path) == "mine"
             assert proxies.get_for_account(OFF) is None
             probe.assert_not_called()
@@ -694,8 +716,13 @@ async def case_failover_ignores_deactivated_pool_occupancy() -> None:
             assert proxies.get_for_account(OFF)["label"] == p1
 
             proxies.assign_account(source, OFF)
-            assert proxy_health._failover(source) == [OFF]
-            assert proxies.get_for_account(OFF)["label"] != source
+            assert proxy_health._failover(source) == []
+            assert proxies.get_for_account(OFF) is None
+
+            proxies.set_quality_marks({p2: "slow"})
+            proxies.assign_account(source, OFF)
+            assert proxy_health._failover(source) == []
+            assert proxies.get_for_account(OFF)["label"] == p2
     finally:
         await account_health.activate(OFF)
 
@@ -712,15 +739,10 @@ async def _cancel_new_background_tasks(before):
     await asyncio.gather(*tasks, return_exceptions=True)
 
 
-async def case_startup_rebinds_before_sweep_without_blocking_boot() -> None:
+async def case_startup_parks_before_sweep() -> None:
     loop = asyncio.get_running_loop()
-    probing, swept = asyncio.Event(), asyncio.Event()
-    release = Event()
+    swept = asyncio.Event()
     routes = []
-
-    def verify(_, **kwargs):
-        loop.call_soon_threadsafe(probing.set)
-        return release.wait(10)
 
     def sweep(_):
         routes.append(proxies.egress(proxies.registry(), OFF))
@@ -728,33 +750,18 @@ async def case_startup_rebinds_before_sweep_without_blocking_boot() -> None:
         return {}
 
     await account_health.deactivate(OFF)
-    with _proxy_registry(1) as (pool,), tempfile.TemporaryDirectory() as td, patch.object(
-        proxy_health, "verify_pick", side_effect=verify
-    ), patch.object(
+    with _proxy_registry(2) as (fast, slow), patch.object(proxy_health, "verify_pick") as probe, patch.object(
         vault_upload, "sweep", side_effect=sweep
     ), patch.object(account_health, "deactivated_ids", wraps=account_health.deactivated_ids) as read_off:
+        proxies.set_quality_marks({slow: "slow"})
         before = set(server._bg_tasks)
-        boot = asyncio.create_task(_run_registered_startup())
         try:
-            await asyncio.wait_for(probing.wait(), 5)
-            await asyncio.wait_for(asyncio.shield(boot), 2)
-            assert account_health.refuses_writes(OFF)
-            assert not swept.is_set()
-            path = _session_file(td)
-            try:
-                _client_proxy(path)
-            except proxies.EgressRefused:
-                pass
-            else:
-                raise AssertionError("unbound deactivated Creator built a direct client")
-            release.set()
+            await _run_registered_startup()
             await asyncio.wait_for(swept.wait(), 5)
-            assert isinstance(routes[0], proxies.Proxy)
-            assert _client_proxy(path) == pool
+            assert isinstance(routes[0], proxies.Proxy) and routes[0].entry["label"] == slow, routes
+            probe.assert_not_called()
             read_off.assert_awaited_once()
         finally:
-            release.set()
-            await boot
             await _cancel_new_background_tasks(before)
             await account_health.activate(OFF)
 
@@ -779,13 +786,23 @@ async def case_startup_retries_failed_rebind() -> None:
             loop.call_soon_threadsafe(swept_twice.set)
         return {}
 
+    park = proxy_health.park_deactivated
+    tries = []
+
+    def flaky_park(aid):
+        tries.append(aid)
+        if len(tries) == 1:
+            raise OSError("registry busy")
+        park(aid)
+
     await account_health.deactivate(OFF)
     with (
-        _proxy_registry(1),
-        patch.object(proxy_health, "verify_pick", side_effect=[OSError("probe failed"), True]),
+        _proxy_registry(1) as (pool,),
+        patch.object(proxy_health, "park_deactivated", side_effect=flaky_park),
         patch.object(vault_upload, "sweep", side_effect=sweep),
         patch.object(asyncio, "sleep", side_effect=advance_once),
     ):
+        proxies.set_quality_marks({pool: "slow"})
         before = set(server._bg_tasks)
         try:
             await _run_registered_startup()
@@ -806,11 +823,12 @@ async def case_startup_gate_failure_skips_rebind() -> None:
 
     await account_health.deactivate(OFF)
     with (
-        _proxy_registry(1),
+        _proxy_registry(1) as (pool,),
         patch.object(account_health, "load_write_gate", side_effect=RuntimeError("gate failed")),
         patch.object(proxy_health, "verify_pick") as probe,
         patch.object(vault_upload, "sweep", side_effect=sweep),
     ):
+        proxies.set_quality_marks({pool: "slow"})
         before = set(server._bg_tasks)
         try:
             await _run_registered_startup()

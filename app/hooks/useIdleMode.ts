@@ -20,7 +20,7 @@ export function useIdleMode(): boolean {
     const resume = () => {
       paused = false;
       focusManager.setFocused(undefined);
-      eventBus.resume();
+      eventBus.idle(false);
     };
     const onInput = () => {
       lastInput = Date.now();
@@ -32,7 +32,7 @@ export function useIdleMode(): boolean {
     const timer = setInterval(() => {
       if (paused || Date.now() - lastInput < IDLE_AFTER_MS) return;
       paused = true;
-      eventBus.pause();
+      eventBus.idle(true);
       focusManager.setFocused(false);
       setIdle(true);
     }, IDLE_CHECK_MS);

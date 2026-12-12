@@ -2,6 +2,7 @@ import json
 
 import pytest
 
+from slop.lib import net as netlib
 from slop.lib import slow_chatter as sc
 
 ENTRY = {"budget": "send.bubble", "profile": "slow-cpu", "reason": "measured 180 ms", "measured_ms": 180, "max_ms": 270}
@@ -119,13 +120,15 @@ def test_keystroke_needs_every_char(echo, chars, want):
     ({}, {"profile": "slow-cpu", "docs": 1, "journey": "all"}),
     ({"profile": "slow-cpu", "docs": "3", "journey": "send"}, {"profile": "slow-cpu", "docs": 3, "journey": "send"}),
     ({"journey": "emoji"}, {"profile": "slow-cpu", "docs": 1, "journey": "emoji"}),
+    ({"profile": "slow-both", "journey": "panes"}, {"profile": "slow-both", "docs": 1, "journey": "panes"}),
+    ({"profile": "lossy-net"}, {"profile": "lossy-net", "docs": 1, "journey": "all"}),
 ])
 def test_parse_knobs(params, want):
     assert sc.parse_knobs(params) == want
 
 
 @pytest.mark.parametrize("params", [
-    {"known": "/tmp/k.json"}, {"chats": "20"}, {"docs": "2"}, {"docs": "x"}, {"profile": "slow-net"},
+    {"known": "/tmp/k.json"}, {"chats": "20"}, {"docs": "2"}, {"docs": "x"}, {"profile": "lowmem"},
     {"profile": "fast"}, {"journey": "nope"}])
 def test_parse_knobs_rejects(params):
     with pytest.raises(ValueError):
@@ -215,3 +218,40 @@ def test_load_known_rejects_two_entries_for_one_budget_and_label(tmp_path):
 def test_judge_records_the_ceiling_it_failed_against():
     verdict = sc.judge({"send.bubble": 300}, [ENTRY], "slow-cpu")
     assert verdict["fail"] == [{"budget": "send.bubble", "value": 300, "limit": 100, "max_ms": 270}]
+
+
+@pytest.mark.parametrize("profile, cpu, net, loss", [
+    ("slow-cpu", 6, None, False), ("slow-net", 1, "jp-bad", False), ("lossy-net", 1, "jp-mobile", True),
+    ("slow-both", 6, "jp-bad", False)])
+def test_profiles_bound_to_ticket(profile, cpu, net, loss):
+    p = sc.PROFILES[profile]
+    assert (p["cpu"], p["net"], p["loss"]) == (cpu, net, loss)
+    assert net is None or not netlib.is_wire(net)
+
+
+def _flips(doc2: list[str], doc3: list[str]) -> list[dict]:
+    return [{"doc": 2, "state": x} for x in doc2] + [{"doc": 3, "state": x} for x in doc3]
+
+
+@pytest.mark.parametrize("doc2, doc3, ok, changes", [
+    (["hidden", "visible", "hidden", "visible", "hidden"], ["hidden"], True, 4),
+    (["hidden", "visible", "hidden", "visible"], ["hidden"], False, 3),
+    (["hidden", "visible", "hidden", "visible", "hidden"], ["hidden", "visible"], False, 4),
+    ([], [], False, 0)])
+def test_flip_ok(doc2, doc3, ok, changes):
+    assert sc.flip_ok(_flips(doc2, doc3), 4) == (ok, changes)
+
+
+@pytest.mark.parametrize("doc2, doc3, want", [
+    (["hidden", "visible"], ["hidden"], "slow-cpu+multi-doc"),
+    (["visible"], ["hidden"], "slow-cpu+3-docs-1-hidden"),
+    ([], [], "slow-cpu+3-docs-0-hidden")])
+def test_label_counts_docs_the_flipper_hid(doc2, doc3, want):
+    assert sc.label("slow-cpu", 3, sc.flip_hidden(_flips(doc2, doc3))) == want
+
+
+def test_results_of_maps_panes():
+    from slop.lib.slow_chatter_drive import results_of
+    out = {"panes": {"vault_ms": 75.5, "vault_closed": True, "scripts_ms": 52.1, "scripts_closed": True}}
+    assert results_of(out, {"panes"}) == {"vault.open": 75.5, "scripts.open": 52.1}
+    assert results_of({}, {"panes"}) == {"vault.open": None, "scripts.open": None}

@@ -690,7 +690,7 @@ async def case_a_unique_broadcast_poll_copy_is_hidden_but_a_matching_dm_stays_vi
     rows = [(c["withUser"]["id"], c["lastMessage"]["id"]) for c in heads]
     async with get_session() as s:
         frames = [json.loads((await s.get(Message, (A, f, m))).raw_json) for f, m in rows]
-    assert [(f["id"], f["isFromQueue"]) for f in frames] == [(rows[0][1], True), (rows[1][1], False)], frames
+    assert frames == [{"isFromQueue": True}, {"isFromQueue": False}], frames
     with patch.dict(os.environ, _env(_unsend_grant(key))):
         r = _http.delete(f"/api/of/v2/messages/queue/{q}", headers={"X-Account-Id": A})
     assert (r.status_code, r.json()) == (200, {"success": True}), r.text

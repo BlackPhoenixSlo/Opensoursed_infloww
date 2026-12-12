@@ -23,8 +23,7 @@ from auth import assert_account_owned, assert_employee_filter_owned, clamp_accou
 from agency_context import read_agency_user_id
 from stats_window import report_scope_ids
 from of_coerce import json_list
-from jsonsafe import dump_capped
-from of_shapes import DIM_KEYS, media_urls
+from of_shapes import DIM_KEYS, media_urls, slim_frame
 from side_effect_gate import raise_if_refused
 from messages_query import (  # noqa: F401 — some re-exported (tests: messages._collapsed_mass_rows)
     _CSV_HEADER, _apply_dashboard_filters, _build_messages_query, _collapsed_mass_rows,
@@ -627,6 +626,7 @@ async def _reconcile_chats(conn, items: list) -> list:
     out = []
     for own, of_chats, fence, keep_newer in items:
         msgs, rows, outbound = [], [], []
+        queue_flag = platforms.for_account(own).unsends_mass_by_record
         for c in of_chats:
             fan_id = (c.get("withUser") or {}).get("id")
             if fan_id is None:
@@ -641,7 +641,7 @@ async def _reconcile_chats(conn, items: list) -> list:
                 msgs.append(dict(account_id=own, fan_id=fan_id, message_id=int(lm_id),
                                  direction=direction, body=(lm.get("text") or ""),
                                  created_at=parse_iso(lm.get("createdAt"), utc=False) or datetime.utcnow(),
-                                 raw_json=dump_capped(lm) if isinstance(lm.get("isFromQueue"), bool) else None))
+                                 raw_json=slim_frame(lm, inbound=direction == "in", queue_flag=queue_flag)))
                 # Fastest place we see OF's real id for an un-echoed optimistic send (scrape is hours behind).
                 if direction == "out":
                     outbound.append(fan_id)

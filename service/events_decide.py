@@ -238,6 +238,9 @@ ANY_SCOPE_TYPES = frozenset({"creator_warmed", "creator_refreshed", "chat_read_c
 # Live only: a replayed bump counts twice (the app resets its +1s on reconnect), a replayed typing dot is stale.
 UNRINGED_TYPES = frozenset({"chat_bumped", "chat_typing"})
 MONEY_TOAST_TYPES = frozenset({"tip", "tips", "purchase", "purchases", "paided_message"})
+# An idle app tab reopens on "money": a badge tab (no OF reads) that gets only sale, tip and new-subscriber frames.
+BADGE_SCOPES = frozenset({"badges", "money"})
+IDLE_TOAST_TYPES = MONEY_TOAST_TYPES | {"subscribed", "subscriber", "subscription"}
 
 # Another creator's home-feed frames were ~82% of WS traffic (measured, 8,451 of 10,308 rows) and nothing reads them; the account's OWN post_published is kept.
 FEED_POST_TYPES = frozenset({
@@ -277,7 +280,7 @@ def typing_due(last_at: Optional[float], now: float, throttle: float) -> bool:
 def sees(scope: str, accounts: Optional[frozenset], account_id: Any, any_scope: bool = False) -> bool:
     aid = str(account_id)
     if scope != "all" and scope != f"model:{aid}":
-        if not (any_scope and (scope == "badges" or (scope.startswith("model:") and accounts is not None))):
+        if not (any_scope and (scope in BADGE_SCOPES or (scope.startswith("model:") and accounts is not None))):
             return False
     return accounts is None or aid in accounts
 
@@ -286,6 +289,18 @@ def is_money_toast(event: Mapping) -> bool:
     items = event.get("toasts")
     return isinstance(items, list) and any(
         isinstance(t, dict) and str(t.get("type") or "").lower() in MONEY_TOAST_TYPES for t in items)
+
+
+def is_idle_money(event: Mapping) -> bool:
+    from event_transcode_decide import is_inbound_dm
+    kind = first_key(event)
+    body = event.get(kind) if kind else None
+    if kind == "api2_chat_message":
+        return isinstance(body, dict) and body.get("isTip") is True and is_inbound_dm(event)
+    if kind == "chat_bumped":
+        return isinstance(body, dict) and body.get("is_tip") is True
+    return kind == "purchase_notified" or (kind == "toasts" and isinstance(body, list) and any(
+        isinstance(t, dict) and str(t.get("type") or "").lower() in IDLE_TOAST_TYPES for t in body))
 
 
 def any_scope(event: Mapping) -> bool:
@@ -305,13 +320,15 @@ def wants(scope: str, accounts: Optional[frozenset], agencies: frozenset, event:
     account_id = event.get("__account_id")
     if account_id is None:
         return scope == "all" and accounts is None
+    if scope == "money":
+        return is_idle_money(event) and sees(scope, accounts, account_id, True)
     return sees(scope, accounts, account_id, any_scope(event))
 
 
 def strips_message(scope: str, readable: Optional[frozenset], event: Mapping) -> bool:
     body = event.get("chat_responded")
     return (isinstance(body, dict) and "message" in body
-            and (scope == "badges" or (readable is not None and str(event.get("__account_id")) not in readable)))
+            and (scope in BADGE_SCOPES or (readable is not None and str(event.get("__account_id")) not in readable)))
 
 
 def _missed(st: Rings, last_id: Optional[str], sees: Callable[[str], bool],
@@ -353,7 +370,7 @@ def decide_ring(st: Rings, ev: Published) -> Rings:
     if len(ring) == RING_MAX:
         dropped, frame = ring[0]
         evicted = {**evicted, key: dropped}
-        if isinstance(frame, Mapping) and any_scope(frame):
+        if isinstance(frame, Mapping) and (any_scope(frame) or is_idle_money(frame)):
             evicted_any = {**evicted_any, key: dropped}
         ring = ring[1:]
     return Rings(st.epoch, seq, {**st.rings, key: ring + ((seq, ev.frame),)}, evicted, evicted_any)

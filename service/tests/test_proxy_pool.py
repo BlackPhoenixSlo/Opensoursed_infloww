@@ -290,6 +290,25 @@ def case_removed_proxy_is_repicked():
         raise AssertionError("an empty pool must raise")
 
 
+def case_park_pool_table():
+    _reset(f"{L1}\n{L2}\n{L3}")
+    a, b, c = (e["label"] for e in proxy_registry.pool_entries())
+    proxy_registry.assign_account(a, CREATOR_A)
+    proxy_registry.assign_account(b, "busy")
+    park = proxy_registry.park_pool
+    assert park(CREATOR_A, slow={b, c}, bad=set(), rng=random.Random(0))[0]["label"] == c
+    assert park(CREATOR_A, slow={b, c}, bad=set()) == (proxy_registry.get_by_label(c), True)
+    assert park(CREATOR_A, slow={b, c}, bad={c})[0]["label"] == b
+    proxy_registry.assign_account(a, CREATOR_A)
+    assert park(CREATOR_A, slow={b, c}, bad=set(), foreign={c})[0]["label"] == b
+    assert park(CREATOR_A, slow={a}, bad={a}) == (None, False)
+    assert proxy_registry.get_for_account(CREATOR_A) is None
+    assert park(CREATOR_A, slow=set(), bad=set()) == (None, True)
+    proxy_registry.assign_account("mine", CREATOR_B)
+    assert park(CREATOR_B, slow=set(), bad=set()) == (None, True)
+    assert proxy_registry.get_for_account(CREATOR_B)["label"] == "mine"
+
+
 def case_list_hides_pool():
     _reset(f"{L1},{L2},{L3}")
     proxy_health.assign_pool(CREATOR_A)
