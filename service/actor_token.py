@@ -256,8 +256,9 @@ async def resolve(request):
     if not legacy:
         if DATA:
             import agency_copy
-            gen = agency_copy.held_grant_gen()
+            gen = request.state.grant_gen = agency_copy.held_grant_gen()
         else:
+            request.state.grant_gen = held_gen()
             async with get_session() as s:
                 gen = await grant_gen(s)
         if gen is None or claims.ggen < gen:
@@ -334,6 +335,12 @@ def router() -> APIRouter:
             raise HTTPException(status_code=401, detail={"error": "session_required"})
         async with get_session() as s:
             gen = int(await grant_gen(s) or 0)
+        if user is None and getattr(request.state, "chatter_gen", None) != gen:
+            entry = await chatters.load_identity(chatter.id)
+            if entry is None:
+                clear(response)
+                raise HTTPException(status_code=401, detail={"error": "session_required"})
+            chatter = entry.identity
         placement = _placement()
         legacy_ids = {sid for sid, c in placement["cells"].items() if c.get("legacy")}
         scoped = frozenset(a.partition(":")[2] for a, sid in placement["accounts"].items() if sid in legacy_ids)

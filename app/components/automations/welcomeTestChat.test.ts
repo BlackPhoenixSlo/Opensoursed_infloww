@@ -165,6 +165,11 @@ describe("welcomeTestReducer", () => {
     ["server 502 with detail", { status: 502, body: { detail: "The AI reply failed. Retry." } }, false],
     ["409 busy", { status: 409, body: { detail: "A test chat for this creator is still replying." } }, false],
     ["429 cap", { status: 429, body: null }, false],
+    ["503 empty", { status: 503, body: "" }, true],
+    ["500 without detail", { status: 500, body: "Internal Server Error" }, false],
+    ["server 504 deadline with detail", { status: 504, body: { detail: "The AI reply took too long. Retry." } }, false],
+    ["client bug", new Error("x is undefined"), false],
+    ["null rejection", null, false],
   ])("droppedRequest: %s", (_n, e, want) => {
     expect(droppedRequest(e)).toBe(want);
   });

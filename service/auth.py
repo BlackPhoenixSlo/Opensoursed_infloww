@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hmac
+import json
 import logging
 import os
 
@@ -17,7 +18,7 @@ log = logging.getLogger("of-relay.auth")
 from fastapi import APIRouter, Body, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import case, delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 
 import cell_mode
@@ -64,16 +65,17 @@ _request_user: ContextVar["AuthedUser | None"] = ContextVar(
 
 class AuthedUser:
 
-    __slots__ = ("id", "username", "account_ids", "is_admin")
+    __slots__ = ("id", "username", "account_ids", "is_admin", "created_at")
 
     def __init__(
         self, id_: str, username: str, account_ids: frozenset[str],
-        is_admin: bool = False,
+        is_admin: bool = False, created_at: datetime | None = None,
     ):
         self.id = id_
         self.username = username
         self.account_ids = cell_mode.clamp(account_ids)
         self.is_admin = is_admin
+        self.created_at = created_at
 
 
 _request_token: ContextVar["tuple[int, str] | None"] = ContextVar(
@@ -423,10 +425,12 @@ async def me() -> AuthResp | None:
     if u is None:
         return None
     imp = get_impersonation()
-    async with get_session() as s:
-        created = (await s.execute(
-            select(User.created_at).where(User.id == u.id)
-        )).scalar_one_or_none()
+    created = u.created_at
+    if created is None:
+        async with get_session() as s:
+            created = (await s.execute(
+                select(User.created_at).where(User.id == u.id)
+            )).scalar_one_or_none()
     return AuthResp(
         user_id=u.id,
         username=u.username,
@@ -466,6 +470,54 @@ async def _touch_last_seen(user_id: str, now: datetime) -> None:
 from typing import NamedTuple  # noqa: E402  (used by this region only)
 
 
+class _OwnerSession(NamedTuple):
+    id: str
+    username: str
+    is_admin: bool
+    sessions_valid_after: datetime | None
+    last_seen_at: datetime
+    created_at: datetime | None
+    db_account_ids: frozenset[str]
+
+
+def _owner_account_ids(entry: _OwnerSession) -> frozenset[str]:
+    if entry.is_admin:
+        import accounts as _registry
+        return _registry.account_ids() | entry.db_account_ids
+    return entry.db_account_ids
+
+
+async def _get_owner_session(user_id: str) -> _OwnerSession | None:
+    all_accounts_sq = select(func.json_group_array(UserAccount.account_id)).scalar_subquery()
+    own_accounts_sq = select(func.json_group_array(UserAccount.account_id)).where(
+        UserAccount.user_id == User.id
+    ).scalar_subquery()
+    async with get_session() as s:
+        row = (await s.execute(
+            select(
+                User.id,
+                User.username,
+                User.is_admin,
+                User.sessions_valid_after,
+                User.last_seen_at,
+                User.created_at,
+                case((User.is_admin.is_(True), all_accounts_sq), else_=own_accounts_sq).label("accounts_json"),
+            ).where(User.id == user_id)
+        )).first()
+    if row is None:
+        return None
+    raw_ids = json.loads(row.accounts_json) if row.accounts_json else ()
+    return _OwnerSession(
+        id=row.id,
+        username=row.username,
+        is_admin=bool(row.is_admin),
+        sessions_valid_after=row.sessions_valid_after,
+        last_seen_at=row.last_seen_at,
+        created_at=row.created_at,
+        db_account_ids=frozenset(str(a) for a in raw_ids if a is not None),
+    )
+
+
 class _CookieClears(NamedTuple):
     session: bool = False
     impersonate: bool = False
@@ -477,47 +529,47 @@ async def _resolve_session(request: Request) -> _CookieClears:
     if not parsed:
         return _CookieClears()
     user_id, issued = parsed
-    async with get_session() as s:
-        row = (await s.execute(select(User).where(User.id == user_id))).scalar_one_or_none()
-        if row is None:
-            return _CookieClears()
-        now = datetime.utcnow()
-        verdict = session_verdict(
-            issued, row.sessions_valid_after, row.last_seen_at, now,
-            max_idle_s=SESSION_INACTIVITY_SECONDS, touch_s=LAST_SEEN_TOUCH_S,
-        )
-        if verdict == "expired":
-            return _CookieClears(session=True)
-        is_admin = bool(getattr(row, "is_admin", False))
-        account_ids = await account_ids_for(s, user_id, is_admin)
-        if verdict == "touch":
-            await _touch_last_seen(user_id, now)
-        _request_user.set(AuthedUser(row.id, row.username, account_ids, is_admin))
-        imp_cookie = request.cookies.get(IMPERSONATE_COOKIE_NAME)
-        return _CookieClears(impersonate=await _apply_impersonation(imp_cookie, s, row, now))
+    entry = await _get_owner_session(user_id)
+    if entry is None:
+        return _CookieClears()
+    now = datetime.utcnow()
+    verdict = session_verdict(
+        issued, entry.sessions_valid_after, entry.last_seen_at, now,
+        max_idle_s=SESSION_INACTIVITY_SECONDS, touch_s=LAST_SEEN_TOUCH_S,
+    )
+    if verdict == "expired":
+        return _CookieClears(session=True)
+    if verdict == "touch":
+        await _touch_last_seen(user_id, now)
+    _request_user.set(AuthedUser(
+        entry.id, entry.username, _owner_account_ids(entry), entry.is_admin, entry.created_at,
+    ))
+    imp_cookie = request.cookies.get(IMPERSONATE_COOKIE_NAME)
+    return _CookieClears(impersonate=await _apply_impersonation(imp_cookie, entry, now))
 
 
-async def _apply_impersonation(imp_cookie: str | None, s, row: User, now: datetime) -> bool:
+async def _apply_impersonation(imp_cookie: str | None, entry: _OwnerSession, now: datetime) -> bool:
     if not imp_cookie:
         return False
     parsed = _parse_impersonate_cookie(imp_cookie)
     verdict = session_stamps.impersonation_verdict(
-        parsed, now, row.id, ttl=IMPERSONATE_TTL_SECONDS,
+        parsed, now, entry.id, ttl=IMPERSONATE_TTL_SECONDS,
     )
     if verdict == "clear" or parsed is None:
         return True
     imp_uid = parsed[0]
-    imp_row = (await s.execute(select(User).where(User.id == imp_uid))).scalar_one_or_none()
-    if imp_row is None:
+    imp_entry = await _get_owner_session(imp_uid)
+    if imp_entry is None:
         return True
-    imp_is_admin = bool(getattr(imp_row, "is_admin", False))
-    imp_account_ids = await account_ids_for(s, imp_uid, imp_is_admin)
-    _request_user.set(AuthedUser(imp_row.id, imp_row.username, imp_account_ids, imp_is_admin))
+    _request_user.set(AuthedUser(
+        imp_entry.id, imp_entry.username, _owner_account_ids(imp_entry),
+        imp_entry.is_admin, imp_entry.created_at,
+    ))
     _impersonation.set(Impersonation(
-        real_user_id=row.id,
-        real_username=row.username,
-        impersonated_user_id=imp_row.id,
-        impersonated_username=imp_row.username,
+        real_user_id=entry.id,
+        real_username=entry.username,
+        impersonated_user_id=imp_entry.id,
+        impersonated_username=imp_entry.username,
     ))
     return False
 
@@ -532,7 +584,9 @@ async def apply_actor(s, claims) -> bool:
         return False
     is_admin = bool(getattr(eff, "is_admin", False))
     ids = await account_ids_for(s, eff.id, is_admin)
-    _request_user.set(AuthedUser(eff.id, eff.username, ids & claims.accounts if cell_mode.front() else ids, is_admin))
+    _request_user.set(AuthedUser(
+        eff.id, eff.username, ids & claims.accounts if cell_mode.front() else ids, is_admin, eff.created_at,
+    ))
     if claims.ro:
         _impersonation.set(Impersonation(real.id, real.username, eff.id, eff.username))
     return True
@@ -580,6 +634,8 @@ async def session_middleware(request: Request, call_next):
         if _ACTOR is not None and cell_mode.front():
             return _ACTOR.refusal_response("actor_missing")
         return await _token_request(request, call_next, token)
+    if request.url.path == "/livez":
+        return await call_next(request)
     clears = _CookieClears() if _ACTOR is not None and _ACTOR.data() else await _resolve_session(request)
     if (_ACTOR is not None and cell_mode.cells_on() and _request_user.get() is None
             and (refused := await _ACTOR.resolve(request))):

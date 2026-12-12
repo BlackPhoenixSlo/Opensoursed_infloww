@@ -2707,7 +2707,7 @@ def is_paid_ratchet(is_paid: bool | None):
     return case((Message.is_paid.is_(True), True), else_=is_paid)
 
 
-def raw_json_merge(raw: str | None):
+def raw_json_merge(raw: Any):
     if raw is None:
         return Message.raw_json
     media = "$.media"
@@ -2721,7 +2721,10 @@ def raw_json_merge(raw: str | None):
     ).exists()
     keep_media = (func.json_array_length(Message.raw_json, media) > func.json_array_length(raw, media)) & ~non_slim
     patch = case((keep_media, func.json_remove(raw, media)), else_=raw)
-    return case((func.json_valid(Message.raw_json) == 1, func.json_patch(Message.raw_json, patch)), else_=raw)
+    merged = case((func.json_valid(Message.raw_json) == 1, func.json_patch(Message.raw_json, patch)), else_=raw)
+    if isinstance(raw, str):
+        return merged
+    return case((raw.is_(None), Message.raw_json), else_=merged)
 
 
 class PushSubscription(Base):

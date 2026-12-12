@@ -6,7 +6,7 @@ import type { WaitCause } from "@/lib/perfSpans";
 export const CELL_PAINT_MS = 3_500;
 export const CELL_DEADLINE_MS = 2_250;
 export const ROSTER_WAIT_MS = 1_000;
-export const FOLLOW_UP_MS = [3_000, 7_000, 20_000] as const;
+export const FOLLOW_UP_MS = [3_000, 7_000, 20_000, 60_000, 90_000] as const;
 
 export interface PlacedAccount { platform: string; account_id: string; cell: string }
 export interface CellMap {
@@ -63,7 +63,7 @@ interface CellFetch {
   late: boolean;
   recovering: boolean;
   failed: readonly string[];
-  misses: Readonly<Record<string, { count: number; retryable: boolean }>>;
+  misses: Readonly<Record<string, { count: number; retryable: boolean; rereading?: boolean }>>;
 }
 export interface CellsState { scope: string; cells: Readonly<Record<string, Readonly<Record<number, CellFetch>>>> }
 export const INITIAL_CELLS: CellsState = { scope: "", cells: {} };
@@ -118,11 +118,13 @@ export function cellsReducer(s: CellsState, a: Action): CellsState {
     const asked = new Set(a.asked.filter((id) => was.accounts.includes(id)));
     const misses = { ...was.misses };
     for (const id of asked) delete misses[id];
-    const retryable = new Set(union(a.retryable, a.refreshing ?? []));
+    const rereading = new Set(a.refreshing ?? []);
+    const retryable = new Set(union(a.retryable, [...rereading]));
     for (const id of union(a.failed, [...retryable])) {
       if (asked.has(id)) misses[id] = {
         count: Math.min((was.misses[id]?.count ?? 0) + 1, FOLLOW_UP_MS.length + 1),
         retryable: retryable.has(id),
+        ...(rereading.has(id) && { rereading: true }),
       };
     }
     const previousFailures = unavailable(was) ? was.accounts : was.failed;
@@ -168,6 +170,18 @@ export function loadingAccounts(s: CellsState, offset?: number): ReadonlySet<str
       for (const id of pending) {
         if (!page.failed.includes(id) && !spent(page.misses[id]?.count ?? 0)) out.add(id);
       }
+    }
+  }
+  return out;
+}
+
+export function rereadingAccounts(s: CellsState): ReadonlySet<string> {
+  const out = new Set<string>();
+  for (const page of Object.values(s.cells).flatMap(Object.values)) {
+    if (unavailable(page)) continue;
+    for (const id of Object.keys(page.misses)) {
+      const miss = page.misses[id];
+      if (miss.rereading && !page.failed.includes(id) && !spent(miss.count)) out.add(id);
     }
   }
   return out;
@@ -254,7 +268,9 @@ export function bundleChats(body: unknown): BundleRead {
       if (ans.refreshing === true) refreshing.push(ans.accountId);
     }
     const status = (ans.detail as { upstream_status?: unknown } | null)?.upstream_status;
-    if (ans.status === 504 && status === "bundle_deadline") retryable.push(ans.accountId);
+    if ((ans.status === 504 && status === "bundle_deadline") || ans.status === 429 || status === 429) {
+      retryable.push(ans.accountId);
+    }
     if (isExpiredSession(ans.status, status)) expired.push(ans.accountId);
     if (ans.status === 404 && isUnknownDetail(ans.detail)) gone.push(ans.accountId);
     else if (ans.status === 404 && ans.read === "*") unsupported.push(ans.accountId);

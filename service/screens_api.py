@@ -144,7 +144,8 @@ async def _serve(outer: Request, read: Read, sem: asyncio.Semaphore, focus: str 
             if last is not None and time.time() - last[0] <= STALE_MAX_S:
                 _keep(asyncio.ensure_future(_refresh(srv, read, inner)))
                 return _Done(read, value=last[1], refreshing=True)
-            return _Done(read, value=await _shared(read, inner))
+            value = await _shared(read, inner)
+            return _Done(read, value=value, refreshing=isinstance(value, dict) and value.get("refreshing") is True)
         except HTTPException as e:
             return _Done(read, status=e.status_code, detail=e.detail)
         except Exception as e:  # noqa: BLE001  one Creator's bug must not sink the screen
@@ -403,7 +404,8 @@ async def inbox_screen(
     reads: list[Read] = []
     def chats():
         return srv.list_chats(limit=CHATS_PAGE, offset=cursor, order="recent", filter=None,
-                              list_id=None, query=None, search=None, refresh=False, heads=False)
+                              list_id=None, query=None, search=None, refresh=False, heads=False,
+                              refetches_refreshing=cells)
 
     path = "/api/of/v2/chats"
     params = {"limit": CHATS_PAGE, "offset": cursor, "order": "recent"}

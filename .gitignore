@@ -194,6 +194,8 @@ docker-compose.override.yml
 # so an `add -A` sweep is one command from publishing them.
 service/priority_lane_stats.json
 priority_lane_stats.json
+of_call_stats.json
+*.list_windows.json
 
 # Phase backups taken during the Fansly go-live (live account data, ~1.2G each)
 service/chatterly.pre-*.db

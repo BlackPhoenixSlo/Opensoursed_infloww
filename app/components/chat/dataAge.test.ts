@@ -148,12 +148,12 @@ describe("badgeAge", () => {
     const state = stateOf(held("a", 30 * MIN, LEASE, { at: null, values: {} }), held("b", 30 * MIN, LEASE));
     const count = () => 1;
     const shown = ["a", "b"];
-    const plain = badgeUnread(state, shown, count, { ready: true, search: false });
+    const plain = badgeUnread(state, shown, count, { ready: true, search: false, rereading: new Set() });
     expect(plain.fallback).toEqual(["a"]);
     expect(badgeAge(unreadBadgeSources(state, plain.fromTotal), state, new Set(), T, 0)?.of).toBe(1);
-    const search = badgeUnread(state, shown, count, { ready: true, search: true });
+    const search = badgeUnread(state, shown, count, { ready: true, search: true, rereading: new Set() });
     expect(badgeAge(unreadBadgeSources(state, search.fromTotal), state, new Set(), T, 0)).toBeNull();
-    const notYet = badgeUnread(state, shown, count, { ready: false, search: false });
+    const notYet = badgeUnread(state, shown, count, { ready: false, search: false, rereading: new Set() });
     expect(badgeAge(unreadBadgeSources(state, notYet.fromTotal), state, new Set(), T, 0)).toBeNull();
   });
 

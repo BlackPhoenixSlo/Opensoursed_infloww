@@ -7,11 +7,10 @@ import time
 from datetime import datetime, timedelta
 from typing import NamedTuple
 
-from sqlalchemy import delete, select
 from sqlalchemy.exc import OperationalError
 from starlette.routing import Match
 
-from db.engine import get_session
+from db.engine import delete_if_any, get_session
 from db.models import RequestFailure
 
 log = logging.getLogger("of-relay.request_failures")
@@ -157,9 +156,5 @@ async def drain() -> int:
 
 
 async def prune() -> int:
-    cutoff = _now() - RETAIN
     async with get_session() as s:
-        if (await s.execute(select(RequestFailure.last_at).where(RequestFailure.last_at < cutoff).limit(1))).first() is None:
-            return 0
-        res = await s.execute(delete(RequestFailure).where(RequestFailure.last_at < cutoff))
-        return res.rowcount or 0
+        return await delete_if_any(s, RequestFailure, RequestFailure.last_at < _now() - RETAIN)

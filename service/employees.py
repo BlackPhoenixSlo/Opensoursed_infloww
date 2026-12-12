@@ -908,6 +908,11 @@ async def resolve_chatter_employee_id(
             chatter_id,
         )
         return None
+    import permission_cache
+    ckey = ("chatter_emp", chatter_id, account_id, tuple(sorted(owner_user_ids)))
+    if (cached := permission_cache.get(ckey)) is not None:
+        return cached
+    gen = permission_cache.generation()
     try:
         async with get_session() as s:
             holders = await _sorted_holder_owner_ids(s, account_id, owner_user_ids)
@@ -926,9 +931,12 @@ async def resolve_chatter_employee_id(
             chatter_id, account_id,
         )
         return None
-    return await get_or_create_mirror_employee(
+    emp_id = await get_or_create_mirror_employee(
         chatter_id, owner_id, display_name=display_name, color=color,
     )
+    if emp_id is not None:
+        permission_cache.store(ckey, emp_id, gen)
+    return emp_id
 
 
 async def _sorted_holder_owner_ids(
@@ -1012,10 +1020,16 @@ async def get_or_create_mirror_employee(
     color: str | None,
 ) -> int | None:
     # SELECT/INSERT/catch IntegrityError, not ON CONFLICT: uq_employees_chatter_owner is missing on boxes built via create_all (silent insert failure, NULL attribution).
+    import permission_cache
+    mkey = ("mirror_emp", chatter_id, owner_user_id)
+    if (cached := permission_cache.get(mkey)) is not None:
+        return cached
+    gen = permission_cache.generation()
     try:
         async with get_session() as s:
             existing = await mirror_id(s, chatter_id, owner_user_id)
             if existing is not None:
+                permission_cache.store(mkey, existing, gen)
                 return existing
             if role() == "data":
                 log.warning("chatter→emp: no Mirror Employee for chatter=%s owner=%s on this data Cell; "
@@ -1092,24 +1106,27 @@ def _warn_automation_missing_once() -> None:
 
 
 async def get_automation_employee_id() -> int:
-    global _automation_emp_id_cache
+    import permission_cache
     in_test = "PYTEST_CURRENT_TEST" in os.environ
-    if _automation_emp_id_cache is not None and not in_test:
-        return _automation_emp_id_cache
-    async with get_session() as s:
-        row = (await s.execute(
-            select(Employee.id).where(
-                Employee.display_name == "Automation",
-                Employee.is_active == False,  # noqa: E712 — SQL equality, not Python is-comparison
-            )
-        )).scalar_one_or_none()
+    key = ("automation_emp_id",)
+    if not in_test and (hit := permission_cache.get(key)) is not None:
+        row = hit[0]
+    else:
+        gen = permission_cache.generation()
+        async with get_session() as s:
+            row = (await s.execute(
+                select(Employee.id).where(
+                    Employee.display_name == "Automation",
+                    Employee.is_active == False,  # noqa: E712 — SQL equality, not Python is-comparison
+                )
+            )).scalar_one_or_none()
+        if not in_test:
+            permission_cache.store(key, (row,), gen)
     if row is None:
         raise LookupError(
             "Automation employee not found. Migration 0011 must run before "
             "this helper. Caller should handle this gracefully."
         )
-    if not in_test:
-        _automation_emp_id_cache = row
     return row
 
 

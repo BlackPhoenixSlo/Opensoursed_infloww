@@ -108,12 +108,19 @@ def reserve(path: str, cell: str, platform: str, account_id: str, state: str,
                    " cell = excluded.cell, state = excluded.state, expires_at = excluded.expires_at,"
                    " readd_by = excluded.readd_by",
                    (account_id, platform, cell, got, expires, readd_by))
+        rejoined = False
         if state == "pending":
             creator_links.bump(db, account_id)
         elif tomb.left:
             left_creators.rejoin(db, account_id, platform, readd_by)
+            rejoined = True
         gen = creator_links.get(account_id, db)
         db.execute("COMMIT")
+    if rejoined:
+        import chatter_identity_cache
+        import permission_cache
+        permission_cache.invalidate()
+        chatter_identity_cache.invalidate()
     return 200, {"account_id": account_id, "platform": platform, "cell": cell, "state": got, "expires_at": expires,
                  "link_gen": gen}
 

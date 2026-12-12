@@ -251,6 +251,11 @@ async def purge_account(account_id: str, *, final_sweep_delay: float) -> dict[st
         await _pass(aid, tables, frozen, counts)
         row = await _drop_account_row(aid, frozen)
         await clear_mark(aid)
+        if counts:
+            import chatter_identity_cache
+            import permission_cache
+            permission_cache.invalidate()
+            chatter_identity_cache.invalidate()
         log.info("account purge of %s done: %d row(s) over %d table(s), accounts row %s",
                  aid, sum(counts.values()), len(counts), row)
         return counts

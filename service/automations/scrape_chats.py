@@ -93,77 +93,118 @@ def _systemic_failure(e: BaseException) -> bool:
 
 
 
-async def _upsert_message(
-    s, account_id: str, fan_id: int, own_user_id: str, m: dict, *, peek_head: bool = False,
-) -> None:
+_UPSERT_MSG_CHUNK = 45
+
+
+def _message_row(account_id: str, fan_id: int, own_user_id: str, m: dict, *, queue_flag: bool) -> dict[str, Any] | None:
     message_id = m.get("id")
     if message_id is None:
-        return
+        return None
     from_user = m.get("fromUser") or {}
     from_id = from_user.get("id")
     direction = "out" if str(from_id) == str(own_user_id) else "in"
-
     created_at = _parse_iso(m.get("createdAt")) or datetime.utcnow()
     price_cents = _to_cents(m.get("price"))
     media_ids = _media_ids(m.get("media"))
-    is_paid = m.get("isOpened") if price_cents > 0 else None
+    paid = m.get("isOpened") if price_cents > 0 else None
     sender_name = (from_user.get("name") or from_user.get("username") or "")[:255]
     body = m.get("text") or ""
-    raw = slim_frame(m, inbound=direction == "in",
-                     queue_flag=platforms.for_account(account_id).unsends_mass_by_record)
-
-    updates = {
+    raw = slim_frame(m, inbound=direction == "in", queue_flag=queue_flag)
+    return {
+        "account_id": str(account_id),
+        "fan_id": int(fan_id),
+        "message_id": int(message_id),
+        "direction": direction,
+        "sender_name": sender_name,
         "body": body,
-        # True never reverts: writing is_paid straight through erased real sales once a purchase aged off the feed.
-        "is_paid": is_paid_ratchet(is_paid),
-        "is_tip": bool(m.get("isTip")),
-        "is_unsent": Message.is_unsent | bool(m.get("isUnsent")),
+        "media_ids": json.dumps(media_ids),
         "media_count": int(m.get("mediaCount") or 0),
-        "price_cents": case((func.coalesce(Message.price_cents, 0) == 0, price_cents),
-                            else_=Message.price_cents),
-        "media_ids": case((Message.media_ids == "[]", json.dumps(media_ids)),
-                          else_=Message.media_ids),
-        "raw_json": raw_json_merge(raw),
+        "price_cents": price_cents,
+        "is_paid": paid,
+        "is_tip": bool(m.get("isTip")),
+        "purchased_at": _parse_iso(m.get("openedAt")) if paid else None,
+        "is_unsent": bool(m.get("isUnsent")),
+        "raw_json": raw,
+        "created_at": created_at,
     }
-    if peek_head and direction == "in":
-        await s.execute(update(Message).where(
-            Message.account_id == str(account_id), Message.fan_id == int(fan_id),
-            Message.message_id == int(message_id),
-        ).values(**updates))
-        return
 
-    stmt = (
-        sqlite_insert(Message)
-        .values(
-            account_id=str(account_id),
-            fan_id=int(fan_id),
-            message_id=int(message_id),
-            direction=direction,
-            sender_name=sender_name,
-            body=body,
-            media_ids=json.dumps(media_ids),
-            media_count=int(m.get("mediaCount") or 0),
-            price_cents=price_cents,
-            is_paid=is_paid,
-            is_tip=bool(m.get("isTip")),
-            purchased_at=_parse_iso(m.get("openedAt")) if is_paid else None,
-            is_unsent=bool(m.get("isUnsent")),
-            raw_json=raw,
-            created_at=created_at,
-        )
-        .on_conflict_do_update(
+
+async def _upsert_message_rows(s, rows: list[dict[str, Any]]) -> None:
+    for i in range(0, len(rows), _UPSERT_MSG_CHUNK):
+        chunk = rows[i : i + _UPSERT_MSG_CHUNK]
+        ins = sqlite_insert(Message).values(chunk)
+        ex = ins.excluded
+        stmt = ins.on_conflict_do_update(
             index_elements=["account_id", "fan_id", "message_id"],
-            set_=updates,
+            set_={
+                "body": ex.body,
+                # True never reverts: writing is_paid straight through erased real sales once a purchase aged off the feed.
+                "is_paid": is_paid_ratchet(ex.is_paid),
+                "is_tip": ex.is_tip,
+                "is_unsent": Message.is_unsent | ex.is_unsent,
+                "media_count": ex.media_count,
+                "price_cents": case((func.coalesce(Message.price_cents, 0) == 0, ex.price_cents),
+                                    else_=Message.price_cents),
+                "media_ids": case((Message.media_ids == "[]", ex.media_ids), else_=Message.media_ids),
+                "raw_json": raw_json_merge(ex.raw_json),
+            },
         )
+        await s.execute(stmt)
+
+
+async def _update_peek_message(s, row: dict[str, Any]) -> None:
+    await s.execute(update(Message).where(
+        Message.account_id == row["account_id"], Message.fan_id == row["fan_id"],
+        Message.message_id == row["message_id"],
+    ).values(
+        body=row["body"],
+        is_paid=is_paid_ratchet(row["is_paid"]),
+        is_tip=row["is_tip"],
+        is_unsent=Message.is_unsent | row["is_unsent"],
+        media_count=row["media_count"],
+        price_cents=case((func.coalesce(Message.price_cents, 0) == 0, row["price_cents"]),
+                         else_=Message.price_cents),
+        media_ids=case((Message.media_ids == "[]", row["media_ids"]), else_=Message.media_ids),
+        raw_json=raw_json_merge(row["raw_json"]),
+    ))
+
+
+async def _upsert_message(
+    s, account_id: str, fan_id: int, own_user_id: str, m: dict, *, peek_head: bool = False,
+) -> None:
+    row = _message_row(
+        account_id, fan_id, own_user_id, m,
+        queue_flag=platforms.for_account(account_id).unsends_mass_by_record,
     )
-    await s.execute(stmt)
+    if row is None:
+        return
+    if peek_head and row["direction"] == "in":
+        await _update_peek_message(s, row)
+        return
+    await _upsert_message_rows(s, [row])
 
 
 async def _upsert_page(conn, items: list) -> list:
+    upserts: list[dict[str, Any]] = []
+    peeks: list[dict[str, Any]] = []
+    flags: dict[str, bool] = {}
     for account_id, fan_id, own_user_id, rows, peek_head in items:
+        aid = str(account_id)
+        if aid not in flags:
+            flags[aid] = platforms.for_account(aid).unsends_mass_by_record
+        qflag = flags[aid]
         for m in rows:
-            await _upsert_message(conn, account_id, fan_id, own_user_id, m,
-                                  peek_head=peek_head)
+            row = _message_row(aid, fan_id, own_user_id, m, queue_flag=qflag)
+            if row is None:
+                continue
+            if peek_head and row["direction"] == "in":
+                peeks.append(row)
+            else:
+                upserts.append(row)
+    if upserts:
+        await _upsert_message_rows(conn, upserts)
+    for row in peeks:
+        await _update_peek_message(conn, row)
     return [None] * len(items)
 
 
@@ -671,9 +712,14 @@ async def _scrape_one_chat(
             last_in_at=last_in_at, last_out_at=last_out_at,
             is_muted=is_muted,
         )
-        for m in collected:
-            if not (no_thread and int(m["id"]) in existing):
-                await _upsert_message(s, account_id, fan_id, own_user_id, m)
+        qflag = platforms.for_account(account_id).unsends_mass_by_record
+        batch = [
+            row for m in collected
+            if not (no_thread and int(m["id"]) in existing)
+            and (row := _message_row(account_id, fan_id, own_user_id, m, queue_flag=qflag)) is not None
+        ]
+        if batch:
+            await _upsert_message_rows(s, batch)
         from attribution import adopt_thread_placeholders
         await adopt_thread_placeholders(s, account_id=str(account_id),
                                         fan_id=int(fan_id))

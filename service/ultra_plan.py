@@ -116,10 +116,11 @@ async def _loop(plan_id: str, request: str, owner_user_id: str, owned: frozenset
         else:
             status, error = ("capped" if fail[0] else "failed"), fail[1]
     finally:
-        _TASKS.pop(plan_id, None)
         try:
             await asyncio.shield(ultra_run.flip(plan_id, "planning", {
                 "status": status, "finished_at": datetime.utcnow(),
                 "plan_json": _body(upd.progress(turns, last, error))}))
         except Exception:
             log.exception("ultra planning %s: could not save its end", plan_id)
+        finally:
+            _TASKS.pop(plan_id, None)

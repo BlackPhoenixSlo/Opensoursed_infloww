@@ -527,27 +527,21 @@ async def _status(*, touch_heartbeat: bool = False) -> dict[str, Any]:
     now = datetime.utcnow()
     async with get_session() as s:
         rows = await _my_employees(s, user, chatter)
-        if rows:
-            mine = (ClockEvent.employee_id.in_([e.id for e in rows.values()]), ClockEvent.agency_user_id.in_(agencies))
-            open_events = list((await s.execute(select(ClockEvent).where(*mine, ClockEvent.out_utc.is_(None))
-                                                .order_by(ClockEvent.in_utc.desc(), ClockEvent.id.desc()))).scalars().all())
-            opened = open_events[0] if open_events else None
-            closed = (await s.execute(select(ClockEvent).where(
-                *mine, ClockEvent.out_utc.is_not(None), ClockEvent.out_utc >= now - LAST_CLOSED_WITHIN,
-            ).order_by(ClockEvent.out_utc.desc(), ClockEvent.id.desc()))).scalars().first()
-        else:
-            open_events = []
-            opened = None
-            closed = None
+        mine = (ClockEvent.employee_id.in_([e.id for e in rows.values()]), ClockEvent.agency_user_id.in_(agencies))
+        open_events = (await s.execute(select(ClockEvent).where(*mine, ClockEvent.out_utc.is_(None))
+                                       .order_by(ClockEvent.in_utc.desc(), ClockEvent.id.desc()))).scalars().all()
+        opened = open_events[0] if open_events else None
+        closed = (await s.execute(select(ClockEvent).where(
+            *mine, ClockEvent.out_utc.is_not(None), ClockEvent.out_utc >= now - LAST_CLOSED_WITHIN,
+        ).order_by(ClockEvent.out_utc.desc(), ClockEvent.id.desc()))).scalars().first()
         policies = {agency: await _time_tracking(s, agency) for agency in agencies}
-        if touch_heartbeat and open_events:
-            touch_ids = [ev.id for ev in open_events if policies[ev.agency_user_id].enabled]
-            if touch_ids:
-                await s.execute(update(ClockEvent).where(
-                    ClockEvent.id.in_(touch_ids), ClockEvent.out_utc.is_(None),
-                ).values(last_seen_utc=now).execution_options(synchronize_session=False))
         reasons = {agency: await _clock_gate(s, policies[agency], agency, rows.get(agency), user is not None)
                    for agency in agencies}
+        touch_ids = [ev.id for ev in open_events if policies[ev.agency_user_id].enabled] if touch_heartbeat else []
+        if touch_ids:
+            await s.execute(update(ClockEvent).where(
+                ClockEvent.id.in_(touch_ids), ClockEvent.out_utc.is_(None),
+            ).values(last_seen_utc=now).execution_options(synchronize_session=False))
 
     if len(agencies) == 1:
         reason = reasons[agencies[0]]

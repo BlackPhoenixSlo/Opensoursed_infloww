@@ -895,12 +895,14 @@ def assign_pool(account_id: str, *, bad: set[str], dead: set[str], due: set[str]
 
 
 def park_pool(account_id: str, *, slow: AbstractSet[str], bad: AbstractSet[str],
-              foreign: AbstractSet[str] = frozenset(),
+              foreign: AbstractSet[str] = frozenset(), keep_custom: bool = True,
               rng: random.Random | None = None) -> tuple[dict[str, Any] | None, bool]:
     aid = str(account_id)
     rng = rng or random
     with _lock:
         data = _load_for_write()
+        if keep_custom and any(aid in ids_on(p) and not is_pool(p) for p in data["proxies"]):
+            return None, True
         current = _pool_entry_of(data, aid)
         if current is not None and current.get("label") in slow and current.get("label") not in bad:
             return current, True

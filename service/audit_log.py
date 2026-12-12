@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import functools
 from datetime import datetime
 
 from fastapi import Request
+from sqlalchemy import insert
 from starlette.background import BackgroundTask
 
 import notifications_api
@@ -305,22 +307,92 @@ async def _note_failure(request: Request, response, status: int, detail: str | N
         log.exception("request failure record failed (path=%s)", request.url.path)
 
 
+_ACTION_BATCH_MAX = 100
+_action_pending: list[tuple[dict, asyncio.Future]] = []
+_action_draining = False
+_action_loop: asyncio.AbstractEventLoop | None = None
+
+
+async def _commit_actions(rows: list[dict]) -> None:
+    async with get_session() as s:
+        await s.execute(insert(Action).values(rows))
+
+
+async def _drain_actions(*, yield_once: bool = False) -> None:
+    global _action_draining
+    try:
+        if yield_once:
+            await asyncio.sleep(0)
+        while _action_pending:
+            chunk = _action_pending[:_ACTION_BATCH_MAX]
+            del _action_pending[:_ACTION_BATCH_MAX]
+            try:
+                await _commit_actions([row for row, _ in chunk])
+            except asyncio.CancelledError:
+                _action_pending[:0] = [c for c in chunk if not c[1].done()]
+                raise
+            except Exception as exc:  # noqa: BLE001
+                if len(chunk) == 1:
+                    for _, fut in chunk:
+                        if not fut.done():
+                            fut.set_exception(exc)
+                    continue
+                for idx, (row, fut) in enumerate(chunk):
+                    try:
+                        await _commit_actions([row])
+                    except asyncio.CancelledError:
+                        _action_pending[:0] = [c for c in chunk[idx:] if not c[1].done()]
+                        raise
+                    except Exception as row_exc:  # noqa: BLE001
+                        if not fut.done():
+                            fut.set_exception(row_exc)
+                    else:
+                        if not fut.done():
+                            fut.set_result(None)
+                continue
+            for _, fut in chunk:
+                if not fut.done():
+                    fut.set_result(None)
+    finally:
+        _action_draining = False
+        if _action_pending:
+            loop = asyncio.get_running_loop()
+            if not loop.is_closed():
+                _action_draining = True
+                loop.create_task(_drain_actions(), name="audit-log-writer")
+
+
 async def _write_action(
     *, employee_id: int | None, account_id: str | None,
     action: str, payload_json: str | None,
     target_type: str | None, target_id: str | None, via: str | None,
 ) -> None:
-    async with get_session() as s:
-        s.add(Action(
-            employee_id=employee_id,
-            account_id=account_id,
-            action=action,
-            target_type=target_type,
-            target_id=target_id,
-            payload_json=payload_json,
-            at=datetime.utcnow(),
-            via=via,
-        ))
+    global _action_draining, _action_loop
+    row = {
+        "employee_id": employee_id,
+        "account_id": account_id,
+        "action": action,
+        "target_type": target_type,
+        "target_id": target_id,
+        "payload_json": payload_json,
+        "at": datetime.utcnow(),
+        "via": via,
+    }
+    loop = asyncio.get_running_loop()
+    if _action_loop is not loop:
+        _action_pending.clear()
+        _action_draining = False
+        _action_loop = loop
+    fut = loop.create_future()
+    _action_pending.append((row, fut))
+    try:
+        if not _action_draining:
+            _action_draining = True
+            await _drain_actions(yield_once=True)
+        await fut
+    except asyncio.CancelledError:
+        fut.cancel()
+        raise
 
 
 # `code`/`ticket` are secret only at top level (2FA sign-in); a nested `code` is an OF country code.

@@ -334,16 +334,20 @@ def admin_proxies_pool_assign(body: _PoolBody = Body(...)) -> dict[str, Any]:
     """Put an account on an Inflowwww proxy: kept if it already holds one
     unless its failover is due, else the least-used one that answers a probe,
     or the least-used not bad when none answers, or the least-used when every
-    pool proxy is bad (proxy_health.assign_pool). The answer names no host,
-    label or credentials. 409 only when the env pool is empty (nothing bound)."""
+    pool proxy is bad (proxy_health.assign_pool). A deactivated Creator only
+    parks on a slow one. The answer names no host, label or credentials. 409
+    when the env pool is empty, or no_slow_proxy when a deactivated Creator
+    ends on no Inflowwww proxy."""
     assert_account_owned(body.account_id)
     try:
-        _, kept = proxy_health.assign_pool(body.account_id)
+        target, kept = proxy_health.assign_pool(body.account_id)
     except LookupError as e:
         raise HTTPException(status_code=409, detail=str(e))
     if not kept:
         _invalidate_client()
         _kick_db_sync("proxy-pool-assign")
+    if target is None:
+        raise HTTPException(status_code=409, detail={"error": "no_slow_proxy"})
     return {"ok": True, "kept": kept}
 
 

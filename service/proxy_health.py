@@ -504,10 +504,12 @@ def _stall_held() -> set[str]:
 ATTACH_PROBE_TIMEOUT_S = 5
 
 
-def park_pool(account_id: str, rng: random.Random | None = None) -> tuple[dict[str, Any] | None, bool]:
+def park_pool(account_id: str, rng: random.Random | None = None, *,
+              keep_custom: bool = True) -> tuple[dict[str, Any] | None, bool]:
     marks = proxies.quality_marks() if marks_live() else {}
     target, kept = proxies.park_pool(account_id, slow={lb for lb, kind in marks.items() if kind == "slow"},
-                                     bad=unusable_labels(bad_reasons()), foreign=proxy_holds.foreign_labels(), rng=rng)
+                                     bad=unusable_labels(bad_reasons()), foreign=proxy_holds.foreign_labels(),
+                                     keep_custom=keep_custom, rng=rng)
     if not kept:
         log.info("proxy park: deactivated %s -> %s", account_id, target.get("label") if target else "none")
     return target, kept
@@ -538,7 +540,7 @@ def unpark(account_id: str) -> None:
 def assign_pool(account_id: str, rng: random.Random | None = None, *,
                 leave: bool = False) -> tuple[dict[str, Any] | None, bool]:
     if not leave and str(account_id) in account_health.write_gate_snapshot():
-        return park_pool(account_id, rng)
+        return park_pool(account_id, rng, keep_custom=False)
     reasons = bad_reasons()
     cur = proxies._pool_entry_of(proxies.load(), str(account_id))
     cur_label = cur.get("label") if cur else None

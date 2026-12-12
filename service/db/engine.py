@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import AsyncIterator
 
 from dotenv import load_dotenv
-from sqlalchemy import Engine, MetaData, create_engine, event
+from sqlalchemy import Engine, MetaData, create_engine, delete, event, literal, select
 from sqlalchemy import exc as sqla_exc
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
@@ -35,7 +35,7 @@ def sync_database_url(url: str | None = None) -> str:
     return (DATABASE_URL if url is None else url).replace("+aiosqlite", "").replace("+asyncpg", "")
 
 
-def perf_db_path(url: str | None = None) -> Path | None:
+def sidecar_path(suffix: str, url: str | None = None) -> Path | None:
     from sqlalchemy.engine import make_url
 
     u = sync_database_url(url)
@@ -45,7 +45,14 @@ def perf_db_path(url: str | None = None) -> Path | None:
     if not db:
         return None
     p = Path(db)
-    return p.with_name(f"{p.stem}.perf_events.db")
+    side = p.with_name(f"{p.stem}{suffix}")
+    if side == p:
+        raise ValueError(f"sidecar {suffix!r} would overwrite the DB {p}")
+    return side
+
+
+def perf_db_path(url: str | None = None) -> Path | None:
+    return sidecar_path(".perf_events.db", url)
 
 
 PERF_DB = perf_db_path()
@@ -201,6 +208,34 @@ def null_pool_sync_engine() -> Engine:
     return made
 
 
+def _install_fast_sqlite_isolation(sync_engine) -> None:
+    dialect = sync_engine.dialect
+    orig = dialect.set_isolation_level
+    read_uncommitted: set[int] = set()
+
+    def _set(dbapi_connection, level):
+        cid = id(dbapi_connection)
+        if level == "AUTOCOMMIT":
+            dbapi_connection.isolation_level = None
+            return
+        if level == "SERIALIZABLE" and cid not in read_uncommitted:
+            dbapi_connection.isolation_level = ""
+            return
+        orig(dbapi_connection, level)
+        if level == "READ UNCOMMITTED":
+            read_uncommitted.add(cid)
+        else:
+            read_uncommitted.discard(cid)
+
+    dialect.set_isolation_level = _set
+
+    def _on_close(dbapi_connection, _rec) -> None:
+        read_uncommitted.discard(id(dbapi_connection))
+
+    event.listen(sync_engine.pool, "close", _on_close)
+    event.listen(sync_engine.pool, "close_detached", _on_close)
+
+
 def _make_engine(url: str, pooled: bool) -> AsyncEngine:
     made = create_async_engine(
         url,
@@ -212,6 +247,7 @@ def _make_engine(url: str, pooled: bool) -> AsyncEngine:
         **(_POOL_ARGS if pooled else {}),
     )
     if url.startswith("sqlite"):
+        _install_fast_sqlite_isolation(made.sync_engine)
         event.listen(made.sync_engine, "connect", _set_sqlite_pragmas)
         event.listen(made.sync_engine, "checkout", _reattach_perf)
     return made
@@ -237,6 +273,13 @@ async def get_session() -> AsyncIterator[AsyncSession]:
         except Exception:
             await session.rollback()
             raise
+
+
+# SQLite takes the write lock for a DELETE even when it matches no row; probe first so idle pruners never block writers.
+async def delete_if_any(s: AsyncSession, model, *where) -> int:
+    if (await s.execute(select(literal(1)).select_from(model).where(*where).limit(1))).first() is None:
+        return 0
+    return (await s.execute(delete(model).where(*where))).rowcount or 0
 
 
 # Drop each only once its replacement exists, so a failed CREATE never leaves the table without both.

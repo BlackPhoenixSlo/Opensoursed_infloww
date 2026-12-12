@@ -16,7 +16,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 import events
 import platforms
 from auth import get_request_user, require_user
-from db.engine import get_session
+from db.engine import delete_if_any, get_session
 from db.models import (
     Account, AgencyNotification, ClockEvent, Employee, Fan, SettingsVersion, Shift, ShiftAssignment, User,
     UserAccount,
@@ -330,12 +330,9 @@ async def tick(now: datetime | None = None) -> int:
     now = now or datetime.utcnow()
     async with get_session() as s:
         old = (AgencyNotification.created_at < now - RETENTION) & (AgencyNotification.kind != PINNED_KIND)
-        if (await s.execute(select(AgencyNotification.id).where(old).limit(1))).first() is not None:
-            lost_unread = (await s.execute(select(AgencyNotification.agency_user_id).where(
-                old, AgencyNotification.read_at.is_(None)).distinct())).scalars().all()
-            await s.execute(delete(AgencyNotification).where(old))
-        else:
-            lost_unread = []
+        lost_unread = (await s.execute(select(AgencyNotification.agency_user_id).where(
+            old, AgencyNotification.read_at.is_(None)).distinct())).scalars().all()
+        await delete_if_any(s, AgencyNotification, old)
         agencies = (await s.execute(select(SettingsVersion.user_id).where(
             SettingsVersion.tab == "time-tracking").distinct())).scalars().all()
     await push_unread(lost_unread)

@@ -106,6 +106,7 @@ def _post(body: dict, llm: FakeLLM | None = None, client=OWNER_A, jev=price_jev)
         raise AssertionError("the test chat built an OF client")
     llm_client.chat, ax._make_client = llm, no_client
     before = _db(_snapshot)
+    api._turns.clear()
     try:
         with nullcontext() if jev is None else patch.object(wcfi_signals, "_ask", jev), \
                 nullcontext() if jev is None else patch.object(jev_lib, "has_key", AsyncMock(return_value=True)):
@@ -852,6 +853,23 @@ def case_a_failed_turn_is_not_kept_so_retry_runs_it_again():
         with patch.object(api, "_run", run):
             return [await _status(api.welcome_chatter_test_turn(_turn())) for _ in range(3)]
     assert _direct(go) == [502, 429, 200] and len(runs) == 3, runs
+
+
+def case_a_hung_turn_times_out_and_frees_the_creator():
+    runs: list[str] = []
+
+    async def go():
+        async def run(body):
+            runs.append(body.chat_id)
+            if body.chat_id == "c1":
+                await asyncio.Event().wait()
+            return {"parts": [REPLY]}
+        with patch.object(api, "_run", run), patch.object(api, "_TURN_DEADLINE_S", 0.05):
+            hung = await _status(api.welcome_chatter_test_turn(_turn()))
+            nxt = await api.welcome_chatter_test_turn(_turn(chat_id="c2"))
+        return hung, nxt
+    hung, nxt = _direct(go)
+    assert hung == 504 and nxt == {"parts": [REPLY]} and runs == ["c1", "c2"], (hung, nxt, runs)
 
 
 def case_shared_cutoff_predicate():

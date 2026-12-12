@@ -619,8 +619,22 @@ async def reconcile_chats_from_of(account_id: str, of_chats: list[dict], fence: 
     return n
 
 
+_MSG_INSERT_CHUNK = 50
+_CHAT_INSERT_CHUNK = 80
+
+
+def _chunks(rows: list[dict], size: int):
+    for i in range(0, len(rows), size):
+        yield rows[i : i + size]
+
+
 async def _reconcile_chats(conn, items: list) -> list:
-    from attribution import adopt_thread_placeholders, synthetic_msg_id_clause
+    from attribution import (
+        _MASS_PLACEHOLDER_BASE,
+        _MASS_PLACEHOLDER_CEIL,
+        adopt_thread_placeholders,
+        synthetic_msg_id_clause,
+    )
     from read_flip import Head
 
     out = []
@@ -648,9 +662,9 @@ async def _reconcile_chats(conn, items: list) -> list:
             head = Head.from_row(c)
             rows.append(dict(account_id=own, fan_id=fan_id, unread_count=int(c.get("unreadMessagesCount") or 0),
                              **(head._asdict() if head else dict.fromkeys(Head._fields))))
-        if msgs:
-            await conn.execute(sqlite_insert(Message).on_conflict_do_nothing(
-                index_elements=["account_id", "fan_id", "message_id"]), msgs)
+        for chunk in _chunks(msgs, _MSG_INSERT_CHUNK):
+            await conn.execute(sqlite_insert(Message).values(chunk).on_conflict_do_nothing(
+                index_elements=["account_id", "fan_id", "message_id"]))
         if outbound and fence is not None:
             # The Message insert above holds the write lock, so these revs stay current until commit.
             now = dict((await conn.execute(select(Chat.fan_id, Chat.rev).where(
@@ -658,31 +672,40 @@ async def _reconcile_chats(conn, items: list) -> list:
             outbound = [f for f in outbound if f in fence.revs and now.get(f) == fence.revs[f]]
         adopted: dict[int, int] = {}
         if outbound:
-            s = AsyncSession(bind=conn, expire_on_commit=False)
-            try:
-                for fan_id in outbound:
-                    await adopt_thread_placeholders(s, account_id=own, fan_id=fan_id)
-                await s.flush()
-            finally:
-                await s.close()
-            if fence is not None:
-                # Adoption is this fetch's own write: the follow below runs from the rev it left, not a stranger's.
-                adopted = dict((await conn.execute(select(Chat.fan_id, Chat.rev).where(
-                    Chat.account_id == own, Chat.fan_id.in_(outbound)))).all())
+            stub_fans = set((await conn.execute(select(Message.fan_id).distinct().where(
+                Message.account_id == own,
+                Message.fan_id.in_(outbound),
+                Message.message_id >= _MASS_PLACEHOLDER_BASE,
+                Message.message_id < _MASS_PLACEHOLDER_CEIL,
+            ))).scalars())
+            if stub_fans:
+                s = AsyncSession(bind=conn, expire_on_commit=False)
+                try:
+                    for fan_id in outbound:
+                        if fan_id in stub_fans:
+                            await adopt_thread_placeholders(s, account_id=own, fan_id=fan_id)
+                    await s.flush()
+                finally:
+                    await s.close()
+                if fence is not None:
+                    # Adoption is this fetch's own write: the follow below runs from the rev it left, not a stranger's.
+                    adopted = dict((await conn.execute(select(Chat.fan_id, Chat.rev).where(
+                        Chat.account_id == own, Chat.fan_id.in_(list(stub_fans))))).all())
         if rows and fence is not None:
-            await conn.execute(sqlite_insert(Chat).on_conflict_do_nothing(index_elements=["account_id", "fan_id"]),
-                               rows)
+            for chunk in _chunks(rows, _CHAT_INSERT_CHUNK):
+                await conn.execute(
+                    sqlite_insert(Chat).values(chunk).on_conflict_do_nothing(index_elements=["account_id", "fan_id"]))
         elif rows:
             guarded = [r for r in rows if keep_newer and r["last_message_id"] is not None]
             unread = [{k: r[k] for k in ("account_id", "fan_id", "unread_count")}
                       for r in rows if not (keep_newer and r["last_message_id"] is not None)]
-            if unread:
-                ins = sqlite_insert(Chat)
+            for chunk in _chunks(unread, _CHAT_INSERT_CHUNK):
+                ins = sqlite_insert(Chat).values(chunk)
                 await conn.execute(ins.on_conflict_do_update(
                     index_elements=["account_id", "fan_id"],
-                    set_={"unread_count": ins.excluded.unread_count, "rev": CHAT_REV_BUMP}), unread)
-            if guarded:
-                ins = sqlite_insert(Chat)
+                    set_={"unread_count": ins.excluded.unread_count, "rev": CHAT_REV_BUMP}))
+            for chunk in _chunks(guarded, _CHAT_INSERT_CHUNK):
+                ins = sqlite_insert(Chat).values(chunk)
                 ex = ins.excluded
                 synthetic = synthetic_msg_id_clause(Chat.last_message_id)
                 await conn.execute(ins.on_conflict_do_update(
@@ -691,10 +714,10 @@ async def _reconcile_chats(conn, items: list) -> list:
                     where=or_(Chat.last_message_id.is_(None),
                               ~synthetic & (Chat.last_message_id <= ex.last_message_id),
                               synthetic & or_(Chat.last_message_at.is_(None),
-                                              Chat.last_message_at <= ex.last_message_at))), guarded)
+                                              Chat.last_message_at <= ex.last_message_at))))
             last = [r for r in rows if r["last_message_id"] is not None]
-            if last:
-                ins = sqlite_insert(Chat)
+            for chunk in _chunks(last, _CHAT_INSERT_CHUNK):
+                ins = sqlite_insert(Chat).values(chunk)
                 ex = ins.excluded
                 newer = Chat.last_message_id < ex.last_message_id
                 if keep_newer:
@@ -705,7 +728,7 @@ async def _reconcile_chats(conn, items: list) -> list:
                     index_elements=["account_id", "fan_id"],
                     set_={"last_message_id": ex.last_message_id, "last_message_at": ex.last_message_at,
                           "last_message_preview": ex.last_message_preview, "rev": CHAT_REV_BUMP},
-                    where=or_(Chat.last_message_id.is_(None), newer)), last)
+                    where=or_(Chat.last_message_id.is_(None), newer)))
         out.append((len(rows), adopted))
     return out
 

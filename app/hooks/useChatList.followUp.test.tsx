@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import type { StampedPage } from "@/lib/chatsCache";
 import { resetCellFlagForTests } from "@/lib/cellFlag";
+import { FOLLOW_UP_MS } from "@/lib/cellInbox";
 import { askCells, forgetCellMap, loadCellMap, onFollowUp, useDownCells } from "@/lib/cellMap";
 import { relay, RelayError } from "@/lib/relay";
 import { followUpCellPage, spliceCellHeads, useChatList } from "./useChatList";
@@ -117,14 +118,12 @@ it("backs off even when a follow-up listener has no active inbox to repair", asy
   const off = onFollowUp(listener);
   try {
     await askCells(await loadCellMap(), ["10"], undefined, async () => ({ value: null, partial: ["10"], retryable: ["10"] }));
-    await vi.advanceTimersByTimeAsync(3_000);
-    expect(listener).toHaveBeenCalledTimes(1);
-    await vi.advanceTimersByTimeAsync(7_000);
-    expect(listener).toHaveBeenCalledTimes(2);
-    await vi.advanceTimersByTimeAsync(20_000);
-    expect(listener).toHaveBeenCalledTimes(3);
-    await vi.advanceTimersByTimeAsync(30_000);
-    expect(listener).toHaveBeenCalledTimes(3);
+    for (const [i, delay] of FOLLOW_UP_MS.entries()) {
+      await vi.advanceTimersByTimeAsync(delay);
+      expect(listener).toHaveBeenCalledTimes(i + 1);
+    }
+    await vi.advanceTimersByTimeAsync(300_000);
+    expect(listener).toHaveBeenCalledTimes(FOLLOW_UP_MS.length);
   } finally {
     off();
   }
@@ -309,12 +308,12 @@ it.each([
     else await waitFor(checkRows);
     expect(warnings(result.current.inbox)).toEqual(scenario === "recovered" ? [[], []] : pending);
     if (initial === "deadline") {
-      await act(async () => { await vi.advanceTimersByTimeAsync(7_001); });
-      expect(warnings(result.current.inbox)).toEqual([[], ["10"]]);
-      await act(async () => { await vi.advanceTimersByTimeAsync(20_001); });
-      expect(warnings(result.current.inbox)).toEqual([["10"], []]);
-      await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
-      expect(bundleTailReads.mock.calls).toEqual([["25"], ["25"], ["25"]]);
+      for (const [i, delay] of FOLLOW_UP_MS.slice(1).entries()) {
+        await act(async () => { await vi.advanceTimersByTimeAsync(delay + 1); });
+        expect(warnings(result.current.inbox)).toEqual(i === FOLLOW_UP_MS.length - 2 ? [["10"], []] : [[], ["10"]]);
+      }
+      await act(async () => { await vi.advanceTimersByTimeAsync(300_000); });
+      expect(bundleTailReads.mock.calls).toEqual(FOLLOW_UP_MS.map(() => ["25"]));
     }
     expect(result.current.down.map((cell) => cell.cell)).toEqual(scenario === "timeout" ? ["a"] : []);
   } finally {

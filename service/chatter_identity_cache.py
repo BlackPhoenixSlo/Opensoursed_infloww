@@ -9,6 +9,7 @@ if TYPE_CHECKING:
     from chatters import ChatterIdentity
 
 TTL_S = float(os.environ.get("CHATTERLY_CHATTER_IDENTITY_TTL_S", "30"))
+MAX_ENTRIES = 4096
 
 
 class CachedIdentity:
@@ -45,6 +46,8 @@ def generation() -> int:
 def store(chatter_id: str, entry: CachedIdentity, gen: int) -> None:
     if TTL_S <= 0:
         return
+    if len(_entries) >= MAX_ENTRIES:
+        _entries.clear()
     _entries[chatter_id] = entry
     if gen != _gen:
         _entries.pop(chatter_id, None)

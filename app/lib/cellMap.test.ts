@@ -82,6 +82,24 @@ describe("askCells", () => {
     expect(got.map((r) => [r.cell, r.ok])).toEqual([["s02", false], ["s03", true]]);
   });
 
+  it("only a Creator answered from a restored window is re-read; a deadline/429 retry only loads", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.spyOn(relay, "get").mockResolvedValue(MAP);
+      await loadCellMap();
+      const { result, unmount } = renderHook(() => useInboxCellStatus(undefined));
+      await act(async () => {
+        await askCells(MAP, ["10", "20"], undefined, async ({ cell }) => cell === "s02"
+          ? { value: cell, partial: [], refreshing: ["10"] }
+          : { value: cell, partial: ["20"], retryable: ["20"] });
+      });
+      expect([[...result.current.loading].sort(), [...result.current.rereading]]).toEqual([["10", "20"], ["10"]]);
+      unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("an outer abort is rethrown, not counted against a Cell", async () => {
     const ac = new AbortController();
     ac.abort();

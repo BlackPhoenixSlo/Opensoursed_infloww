@@ -5,7 +5,8 @@ import { QueryClient } from "@tanstack/react-query";
 import type { Scope } from "@/contexts/ScopeContext";
 import { RelayError, type AccountMeta, type OFChatItem } from "@/lib/relay";
 import { resetCellFlagForTests } from "@/lib/cellFlag";
-import { forgetCellMap, useGreyAccounts } from "@/lib/cellMap";
+import { FOLLOW_UP_MS } from "@/lib/cellInbox";
+import { forgetCellMap, setStreamGrey, useGreyAccounts } from "@/lib/cellMap";
 import { renderWithProviders } from "@/test-utils";
 import { observerStub, relayGet, resetComposerHarness, routeRelay } from "./composerTestHarness";
 import { FanList } from "./FanList";
@@ -135,6 +136,18 @@ it("All inbox: a Creator whose Cell goes down keeps its cached rows in full colo
   expect(screen.getByText("Fan On Down")).toBeInTheDocument();
   expect(row()).toBeNull();
   expect(screen.getByText("Fan On Up").closest("[data-stale]")).toBeNull();
+}, 15_000);
+
+it("All inbox: a Cell's stream reconnecting keeps answered rows in full colour with a quiet hint", async () => {
+  s03Down = false;
+  renderWithProviders(<FanList selected={null} onSelect={vi.fn()} />, new QueryClient({ defaultOptions: { queries: { retry: false } } }));
+  await screen.findByText("Fan On Down", undefined, { timeout: 4_000 });
+  act(() => setStreamGrey(new Set([DOWN.id])));
+  expect(await screen.findByText("Live updates reconnecting: Nova Down.")).toBeInTheDocument();
+  expect(screen.getByText("Fan On Down").closest("[data-stale]")).toBeNull();
+  expect(screen.queryByText(/Not loaded right now/)).toBeNull();
+  act(() => setStreamGrey(new Set()));
+  await waitFor(() => expect(screen.queryByText(/Live updates reconnecting/)).toBeNull());
 }, 15_000);
 
 it("warms a fresh Creator thread after skipping its held All inbox row", async () => {
@@ -319,6 +332,8 @@ it("All inbox: chats past the bundle deadline are 'Still loading' while follow-u
     expect(await screen.findByText(/Still loading: Nova Down/)).toBeInTheDocument();
     expect(screen.queryByText(/Not loaded right now/)).toBeNull();
     await act(async () => { await vi.advanceTimersByTimeAsync(31_000); });
+    expect(screen.getByText(/Still loading: Nova Down/)).toBeInTheDocument();
+    await act(async () => { await vi.advanceTimersByTimeAsync(FOLLOW_UP_MS.reduce<number>((a, b) => a + b, 0) - 30_000); });
     expect(await screen.findByText(/Not loaded right now: Nova Down\./)).toBeInTheDocument();
     expect(screen.queryByText(/Still loading/)).toBeNull();
   } finally {

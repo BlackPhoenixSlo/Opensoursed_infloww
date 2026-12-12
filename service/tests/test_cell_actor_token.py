@@ -170,7 +170,7 @@ def case_grant_change_ends_an_open_stream_without_its_frame() -> None:
             return False
 
     async def drive() -> float:
-        gen = events.sse_stream(_Req(), "all", accounts=frozenset(), agencies=frozenset({"o1"}), actor=claims)
+        gen = events.sse_stream(_Req(), "all", accounts=frozenset(), agencies=frozenset({"o1"}), actor=claims, since_gen=7)
         await gen.__anext__()
         await gen.__anext__()
         agency_copy._held = (time.time(), 8)
@@ -224,6 +224,39 @@ def case_pass_revocation_ignores_the_host_timezone() -> None:
         if old is not None:
             os.environ["TZ"] = old
         time.tzset()
+
+
+def case_renew_reloads_a_chatter_cached_at_an_older_gen() -> None:
+    import asyncio
+    from unittest.mock import patch
+
+    import chatter_identity_cache as ic
+    import chatters
+    from datetime import datetime
+    from starlette.requests import Request
+    from starlette.responses import Response
+
+    def ident(accounts: set[str]):
+        return chatters.ChatterIdentity("c1", "ann", None, None, frozenset({"o1"}), frozenset(accounts))
+
+    async def gen(_s):
+        return 6
+
+    async def load(_cid):
+        return ic.CachedIdentity(ident({"a2"}), None, datetime(2026, 1, 1))
+    doc = {"accounts": {"onlyfans:a1": "L", "onlyfans:a2": "L"}, "cells": {"L": {"legacy": True}}}
+    with _role("control", key=True):
+        actor_token.configure("acme")
+        renew = next(r.endpoint for r in actor_token.router().routes if r.path == "/auth/actor")
+        req = Request({"type": "http", "method": "POST", "path": "/auth/actor", "query_string": b"", "headers": []})
+        req.state.chatter_gen = 5
+        with patch.object(chatters, "get_request_chatter", return_value=ident({"a1", "a2"})), \
+                patch.object(chatters, "load_identity", load), patch.object(actor_token, "grant_gen", gen), \
+                patch.object(actor_token, "_placement", return_value=doc):
+            body = asyncio.run(renew(req, resp := Response()))
+        tok = resp.headers["set-cookie"].split(";")[0].partition("=")[2]
+        claims, _ = actor_token.verify(tok)
+        assert body["ggen"] == 6 and claims.accounts == frozenset({"a2"}), (body, claims)
 
 
 _harness.run()

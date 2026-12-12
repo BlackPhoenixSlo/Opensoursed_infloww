@@ -1473,8 +1473,10 @@ async def _start_event_pumps() -> None:
         purges = await account_purge.load_pending()
     except Exception:
         log.exception("pending Creator purges not loaded: removed Creators keep their rows until the next start")
+        await asyncio.to_thread(chat_window.drop_snapshot)
     else:
         _spawn_bg(account_registry.resume_removals(purges), "account-purge-resume")
+        await _restore_chat_list_windows()
 
     import runtime_switches
     try:
@@ -1749,6 +1751,18 @@ async def _stop_event_pumps() -> None:
         await _db_engine.dispose()
     # Last: catches the OF calls a send finished inside the drain above.
     of_call_counter.flush()
+
+
+async def _restore_chat_list_windows() -> None:
+    try:
+        await chat_window.restore_windows(_LIST_CHATS_SWR)
+    except Exception:
+        log.warning("chat list windows not restored", exc_info=True)
+
+
+@app.on_event("shutdown")
+async def _save_chat_list_windows() -> None:
+    await asyncio.to_thread(chat_window.save_windows, _LIST_CHATS_SWR)
 
 
 _proxy_clients: ContextVar[list[OFClient] | None] = ContextVar("proxy_clients", default=None)
@@ -3086,6 +3100,7 @@ async def list_chats(
     search: str | None = Query(None, description="Alias for `query` (back-compat)"),
     refresh: bool = Query(False, alias="refresh"),
     heads: bool = Query(True, include_in_schema=False),
+    refetches_refreshing: bool = Query(False, include_in_schema=False),
 ) -> dict[str, Any]:
     aid = _current_aid()
     refresh = _refresh_honoured(aid, refresh)
@@ -3139,6 +3154,8 @@ async def list_chats(
                     await asyncio.wait({settle}, timeout=_SETTLE_WAIT_S)
         return value
     held_before = chat_window.held_window(aid) if is_badge_window else None
+    restored = relay_cache.peek("list_chats", aid, WINDOW_KEY) \
+        if is_badge_window and relay_cache.is_unconfirmed("list_chats", aid, WINDOW_KEY) else None
     with _of_read_timing("chats", aid) as t:
         t.update(caller=chats_page.list_caller(_list_header("x-list-caller")),
                  intent=chats_page.list_intent(_list_header("x-list-intent")), offset=offset, limit=limit)
@@ -3147,8 +3164,11 @@ async def list_chats(
         resp, _ = await _cached_or_held_on_429(
             "list_chats", aid, list_key,
             ttl_seconds=_LIST_CHATS_TTL, fetcher=_fetch, bypass=refresh,
-            stale_while_revalidate=_LIST_CHATS_SWR,
+            stale_while_revalidate=_LIST_CHATS_SWR
+            if restored is None or refetches_refreshing else 0.0,
         )
+        unconfirmed = is_badge_window and (
+            (restored is not None and resp is restored) or relay_cache.is_unconfirmed("list_chats", aid, WINDOW_KEY))
         _timing_post_start()
         # Refresh on the plain view drops the cached badge fold, else the badge serves pre-refresh counts for its TTL.
         if refresh and offset == 0 and plain_view:
@@ -3166,7 +3186,8 @@ async def list_chats(
             rows_out, _ = await asyncio.gather(_chat_rows_out(aid, resp), _fold())
         else:
             rows_out = await _chat_rows_out(aid, resp)
-    return await thread_heads.with_heads(aid, rows_out) if heads and offset == 0 and plain_view else rows_out
+    out = await thread_heads.with_heads(aid, rows_out) if heads and offset == 0 and plain_view else rows_out
+    return chat_window.refreshing_page(out) if unconfirmed else out
 
 
 @app.get("/api/of/v2/chats/unread-refresh")
@@ -6542,8 +6563,8 @@ async def sse_events(
                 if user is not None
                 else chatter.owner_user_ids | {sessions_audience("chatter", chatter.id)}
                 if chatter is not None else frozenset())
-    since_gen = getattr(request.state, "chatter_gen", None) if _CELL_BOOT and claims is None else None
-    if _CELL_BOOT and claims is None and chatter is not None and since_gen is None and actor_token.ROLE == "control":
+    since_gen = getattr(request.state, "chatter_gen" if claims is None else "grant_gen", None) if _CELL_BOOT else None
+    if _CELL_BOOT and chatter is not None and since_gen is None and actor_token.ROLE == "control":
         return JSONResponse({"detail": {"error": "grant_gen_unavailable"}}, status_code=503,
                             headers={"Cache-Control": "no-store"})
     readable = await _chats_readable(accounts) if chatter is not None else None

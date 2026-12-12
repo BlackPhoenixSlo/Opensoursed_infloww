@@ -104,6 +104,7 @@ def _post(tuning: dict | None = None, msgs=MSGS, *, llm: bool = False, **extra) 
     body = {"account_id": A, "chat_id": "s1", "messages": [{"dir": d, "text": t} for d, t in msgs],
             "fan_state": {}, **({"tuning": tuning} if tuning is not None else {}), **extra}
     before = _db(_snapshot)
+    api._turns.clear()
     with patch.object(llm_client, "chat", no_llm), patch.object(ax, "_make_client", no_client), \
             patch.object(tenant_keys, "typesafe_key_for", no_key):
         r = OWNER_A.post(TURN, json=body)

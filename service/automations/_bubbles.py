@@ -205,20 +205,15 @@ def split_for_bubbles(text: str, max_bubbles: int = 2, rng=None,
     _rng = rng if rng is not None else random
     text = text.strip()
     segs = emoji_segments(text) if split != "single" else []
-    if 1 < len(segs) <= max_bubbles and (split == "clause" or max_bubbles >= 3 or "\n" not in text):
+    if 1 < len(segs) <= max_bubbles and (_shaped(split, max_bubbles) or "\n" not in text):
         return _split_at_emoji(segs, max_bubbles, _rng, split)
     text = unbreak(text)
     # Not max_bubbles=1 (non-style path truncates, drops content); merge instead. Humans return single-bubble ~64% at every gap length.
     if split == "single" and text:
         units = _break_units(text)
         return [_strip_dash(_casual_join(units) if units else text)]
-    if split == "clause":
-        return _split_clauses(text, max_bubbles)
-    if max_bubbles >= 3:                         # STYLE MODE
-        parts = _break_units(text)
-        parts = _group_to_target(parts, _strategy_target(parts, max_bubbles, _rng))
-        if parts:
-            return [_strip_dash(p) for p in parts]
+    if _shaped(split, max_bubbles) and (parts := _split_one(text, max_bubbles, _rng, split)):
+        return parts if split == "clause" else [_strip_dash(p) for p in parts]
     if "\n" in text:
         parts = [p.strip() for p in text.split("\n") if p.strip()][:max_bubbles]
         return [_strip_dash(p) for p in parts] or [_strip_dash(text)]
@@ -244,19 +239,25 @@ def split_for_bubbles(text: str, max_bubbles: int = 2, rng=None,
     return [_strip_dash(text)]
 
 
+def _shaped(split: SplitMode, max_bubbles: int) -> bool:
+    return split == "clause" or max_bubbles >= 3
+
+
+def _split_one(text: str, cap: int, rng, split: SplitMode) -> list[str]:
+    if split == "clause":
+        return _split_clauses(text, cap)
+    units = _break_units(text)
+    return _group_to_target(units, _strategy_target(units, cap, rng))
+
+
 def _split_at_emoji(segs: list[str], max_bubbles: int, rng, split: SplitMode) -> list[str]:
     out: list[str] = []
+    shaped = _shaped(split, max_bubbles)
     for i, seg in enumerate(segs):
         budget = max_bubbles - len(out) - (len(segs) - i - 1)
-        if split == "clause":
-            parts = _split_clauses(seg, budget)
-        elif max_bubbles >= 3:
-            units = _break_units(seg)
-            parts = _group_to_target(units, _strategy_target(units, budget, rng)) or [seg]
-        else:
-            parts = [seg]
+        parts = (_split_one(seg, budget, rng, split) or [seg]) if shaped else [seg]
         out += [_strip_dash(p) for p in parts]
-    return _cap_one_question(out) if split == "clause" or max_bubbles >= 3 else out
+    return _cap_one_question(out) if shaped else out
 
 
 _CLAUSE_END_RE = re.compile(r"(?:\.{2,}|…|[?!]+|[,.])(?=\s|$)")

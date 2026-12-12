@@ -556,6 +556,43 @@ def case_a_chat_write_discards_the_held_window():
     assert server.relay_cache.peek_held("list_chats", A1, WINDOW_KEY) is None
 
 
+def case_a_restored_window_answers_refreshing_without_online_dots():
+    import relay_cache
+    import screens_api
+    from unread_total_decide import WINDOW_KEY
+    old = {"list": [{"withUser": {"id": 4242, "isOnline": True}, "isOnline": True, "unreadMessagesCount": 0}],
+           "hasMore": False, "asked_at": 1, "fetched_at": 2}
+
+    def restored():
+        _use(a1=FakeOF(A1), a2=FakeOF(A2))
+        FAKES[A1].slow_s, FAKES[A1].slow_on = 0.5, {"chats"}
+        relay_cache.put("list_chats", A1, WINDOW_KEY, old, 0.0, unconfirmed=True)
+
+    def offline(page: dict) -> bool:
+        return all("isOnline" not in r and "isOnline" not in r["withUser"] for r in page["list"])
+
+    restored()
+    with patch.object(screens_api, "cell_mode", Mock(cells_on=lambda: True)):
+        got = _inbox(OWNER_A)
+        assert {"accountId": A1, "read": "chats"} in got["refreshing"], got["refreshing"]
+        assert _ids(got["chats"][A1]) == [4242] and offline(got["chats"][A1]), got["chats"][A1]
+        time.sleep(1.0)
+        screens_api._SHARED.clear()
+        screens_api._LAST.clear()
+        follow = _inbox(OWNER_A, accounts=A1)
+        assert follow["refreshing"] == [] and 4242 not in _ids(follow["chats"][A1]), follow
+
+    restored()
+    screens_api._SHARED.clear()
+    screens_api._LAST.clear()
+    got = _inbox(OWNER_A)
+    assert got["refreshing"] == [] and 4242 not in _ids(got["chats"][A1]), "non-Cells bundle never re-asks"
+
+    restored()
+    status, body = _get(OWNER_A, "/api/of/v2/chats", A1, limit=25, offset=0, order="recent")
+    assert status == 200 and "refreshing" not in body and 4242 not in _ids(body), "direct read never re-asks"
+
+
 def case_a_late_chats_read_with_nothing_held_stays_late():
     import relay_cache
     import screens_api

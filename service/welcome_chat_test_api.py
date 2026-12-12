@@ -761,6 +761,7 @@ def _turn_view(t, parts: list[str], asked_key: str | None, gif: dict[str, Any]) 
 
 TurnKey = tuple[str, str, str]
 _TURN_KEEP_S = 120.0
+_TURN_DEADLINE_S = 180.0
 _turns: dict[TurnKey, asyncio.Task] = {}
 
 
@@ -771,6 +772,13 @@ def _turn_key(body: TestTurn) -> TurnKey:
 def _forget(key: TurnKey, task: asyncio.Task) -> None:
     if _turns.get(key) is task:
         del _turns[key]
+
+
+async def _bounded_run(body: TestTurn) -> dict[str, Any]:
+    try:
+        return await asyncio.wait_for(_run(body), _TURN_DEADLINE_S)
+    except TimeoutError as e:
+        raise HTTPException(status_code=504, detail="The AI reply took too long. Retry.") from e
 
 
 def _turn_done(key: TurnKey, task: asyncio.Task) -> None:
@@ -789,14 +797,11 @@ async def welcome_chatter_test_turn(body: TestTurn) -> dict[str, Any]:
     if body.tuning is not None and (errors := wcfi_settings.validate(body.tuning)):
         raise HTTPException(status_code=422, detail=wcfi_settings.error_detail(errors))
     key = _turn_key(body)
-    loop = asyncio.get_running_loop()
-    for k in [k for k, t in _turns.items() if t.get_loop() is not loop]:
-        del _turns[k]
     task = _turns.get(key)
     if task is None:
         if any(k[0] == key[0] and not t.done() for k, t in _turns.items()):
             raise HTTPException(status_code=409, detail="A test chat for this creator is still replying.")
-        task = asyncio.ensure_future(_run(body))
+        task = asyncio.ensure_future(_bounded_run(body))
         _turns[key] = task
         task.add_done_callback(lambda t: _turn_done(key, t))
     try:

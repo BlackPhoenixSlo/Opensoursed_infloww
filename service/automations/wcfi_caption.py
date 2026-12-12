@@ -86,17 +86,26 @@ def facts_head(f: Any, fan_id: int) -> str | None:
     return random.Random(f"caption:{int(fan_id)}").choice(pool).format(**used)
 
 
+def _unsafe(line: str) -> bool:
+    return (not _LETTER.search(line) or wcfi_bundle.prices(line) or wcfi_bundle.third_person(line)
+            or bool(_PROMISE.search(line.lower()))
+            or any(apply_word_restriction(line, spanish=es) != line for es in (False, True)))
+
+
+def _unbanned(line: str, banned_words: list[str]) -> str | None:
+    _, hits = filter_banned([line], banned_words, "block")
+    return None if hits else line
+
+
 async def personal(f: Any, *, account_id: str, fan_id: int, banned_words: list[str],
                    v: _voice.VoiceBlocks) -> str | None:
     head = facts_head(f, fan_id)
-    if head is None or wcfi_bundle.prices(head) or any(apply_word_restriction(head, spanish=es) != head
-                                                       for es in (False, True)):
+    if head is None or _unsafe(head):
         return None
     draft, leak = await finalize_draft(head, account_id=account_id, fan_id=fan_id, purpose=PURPOSE, v=v)
     if leak or draft != head:
         return None
-    _, hits = filter_banned([head], banned_words, "block")
-    return None if hits else head
+    return _unbanned(head, banned_words)
 
 
 def chat_messages(messages: list[tuple[str, str]], v: _voice.VoiceBlocks, lang: str) -> list[dict[str, str]] | None:
@@ -127,9 +136,6 @@ async def from_chat(messages: list[tuple[str, str]], *, account_id: str, fan_id:
         return None
     line, leak = await finalize_draft(raw, account_id=account_id, fan_id=fan_id, purpose=CHAT_PURPOSE, v=v)
     line = line.strip()
-    if (leak or not _LETTER.search(line) or wcfi_bundle.prices(line) or wcfi_bundle.third_person(line)
-            or _PROMISE.search(line.lower())
-            or any(apply_word_restriction(line, spanish=es) != line for es in (False, True))):
+    if leak or _unsafe(line):
         return None
-    _, hits = filter_banned([line], banned_words, "block")
-    return None if hits else line
+    return _unbanned(line, banned_words)

@@ -159,7 +159,7 @@ function ScopeProbe() {
 }
 
 function CreatorTabs() {
-  return <CreatorTabsView twoRows={useTwoRows().twoRows} />;
+  return <CreatorTabsView pref={useTwoRows().pref} />;
 }
 
 function renderStrip() {
@@ -1063,17 +1063,21 @@ describe("CreatorTabs: density and rows", () => {
   }
   const tablist = () => screen.getByRole("tablist", { name: "Creator tabs" });
   const oneRow = () => window.localStorage.setItem(tabsKey(EMP_A.id), JSON.stringify({ order: [], closed: [], oneRow: true }));
+  const twoRowsOn = () => window.localStorage.setItem(tabsKey(EMP_A.id), JSON.stringify({ order: [], closed: [], twoRows: true }));
 
   function renderHeader() {
     renderWithProviders(<ScopeProvider><WindowHeader accountId={null} /></ScopeProvider>);
     return screen.getByTestId("mp-rows-switch");
   }
 
-  it("defaults Rows on and persists a click only for the current Employee", async () => {
+  it("defaults Rows to auto (off while one row fits) and persists a click only for the current Employee", async () => {
     const other = JSON.stringify({ order: [AMY], closed: [] });
     localStorage.setItem(tabsKey(EMP_B.id), other);
     const rows = renderHeader();
+    expect(rows).toHaveAttribute("aria-checked", "false");
+    await userEvent.click(rows);
     expect(rows).toHaveAttribute("aria-checked", "true");
+    expect(JSON.parse(localStorage.getItem(tabsKey(EMP_A.id))!)).toMatchObject({ twoRows: true });
     await userEvent.click(rows);
     expect(rows).toHaveAttribute("aria-checked", "false");
     expect(JSON.parse(localStorage.getItem(tabsKey(EMP_A.id))!)).toMatchObject({ oneRow: true });
@@ -1092,14 +1096,16 @@ describe("CreatorTabs: density and rows", () => {
       setItem.call(this, key, value);
     });
     try {
-      await userEvent.click(rows);
       expect(rows).toHaveAttribute("aria-checked", "false");
-      expect(tablist()).toHaveAttribute("data-rows", "1");
+      await userEvent.click(rows);
+      expect(rows).toHaveAttribute("aria-checked", "true");
+      expect(tablist()).toHaveAttribute("data-rows", "2");
       expect(localStorage.getItem(tabsKey(EMP_A.id))).toBeNull();
       write.mockRestore();
       await userEvent.click(rows);
-      expect(rows).toHaveAttribute("aria-checked", "true");
-      expect(JSON.parse(localStorage.getItem(tabsKey(EMP_A.id))!)).toEqual({ order: [], closed: [] });
+      expect(rows).toHaveAttribute("aria-checked", "false");
+      expect(tablist()).toHaveAttribute("data-rows", "1");
+      expect(JSON.parse(localStorage.getItem(tabsKey(EMP_A.id))!)).toEqual({ order: [], closed: [], oneRow: true });
     } finally {
       write.mockRestore();
     }
@@ -1113,6 +1119,7 @@ describe("CreatorTabs: density and rows", () => {
     expect(within(grid).getAllByRole("switch").map((s) => s.textContent)).toEqual(["Rows", "BoxNotif", "SFW", "PopNotif"]);
     expect(screen.queryByRole("group", { name: "Notifications switches" })).toBeNull();
 
+    await userEvent.click(rows);
     await userEvent.click(rows);
     expect(screen.getByTestId("mp-header-controls")).toHaveAttribute("data-stacked", "false");
     const pair = within(screen.getByRole("group", { name: "Notifications switches" }));
@@ -1128,7 +1135,24 @@ describe("CreatorTabs: density and rows", () => {
     expect(tablist().dataset).toMatchObject({ density: "full", rows: "1" });
   });
 
-  it("names do not fit in one row: two rows keep the names", async () => {
+  it("auto, few Creators: one row with short names, Rows reads off", async () => {
+    stripWidth(300);
+    const rows = renderHeader();
+    await screen.findByRole("tab", { name: "Zed Creator 3 unread" });
+    expect(tablist().dataset).toMatchObject({ density: "short", rows: "1" });
+    expect(rows).toHaveAttribute("aria-checked", "false");
+  });
+
+  it("auto, too many Creators for letters: two rows, Rows reads on", async () => {
+    stripWidth(100);
+    const rows = renderHeader();
+    await screen.findByRole("tab", { name: "Zed Creator 3 unread" });
+    expect(tablist().dataset).toMatchObject({ rows: "2" });
+    expect(rows).toHaveAttribute("aria-checked", "true");
+  });
+
+  it("Rows turned on, names do not fit in one row: two rows keep the names", async () => {
+    twoRowsOn();
     stripWidth(300);
     renderStrip();
     const zed = await screen.findByRole("tab", { name: "Zed Creator 3 unread" });
@@ -1162,15 +1186,17 @@ describe("CreatorTabs: density and rows", () => {
     expect(zed).toHaveAccessibleName(/Fansly/);
   });
 
-  it("too narrow even for circles: tight drops the unread circle from view, the awaiting-reply circle stays", async () => {
+  it("too narrow even for circles: tight keeps both circles in view, unread on top, awaiting reply under it", async () => {
     COUNTS[ZED] = { unread: 3, owe_reply: 2 };
     onTestFinished(() => { COUNTS[ZED] = { unread: 3, owe_reply: 0 }; });
     stripWidth(100);
     renderStrip();
     const zed = await screen.findByRole("tab", { name: "Zed Creator 3 unread 2 awaiting reply" });
     expect(tablist().dataset).toMatchObject({ density: "tight", rows: "2" });
-    expect(within(zed).getByText("3").closest(".sr-only")).not.toBeNull();
+    expect(within(zed).getByText("3").closest(".sr-only")).toBeNull();
+    expect(within(zed).getByText("3")).toHaveClass("top-0.5");
     expect(within(zed).getByText("2").closest(".sr-only")).toBeNull();
+    expect(within(zed).getByText("2")).toHaveClass("bottom-0.5");
   });
 
   it("the saved one-row choice survives closing a tab, a sort and a reorder", async () => {

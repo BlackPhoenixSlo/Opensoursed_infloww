@@ -27,7 +27,7 @@ import { usePrincipalId } from "@/hooks/useEmployeeKey";
 import { ofUserNameKey, useOFUserNameMap, type OFUserName } from "@/hooks/useOFUser";
 import { useRecentChatsLocal } from "@/hooks/useRecentChatsLocal";
 import { cellMode } from "@/lib/cellFlag";
-import { downKey, useCellMap, useDownAccounts, useDownCells } from "@/lib/cellMap";
+import { downKey, useCellMap, useDownAccounts, useDownCells, useStreamReconnecting } from "@/lib/cellMap";
 import CellDownNote from "@/components/cells/CellDownNote";
 import { perfPaintOnce } from "@/lib/perfLog";
 import { chatWarm, useInboxCreatorOutcomes, useModelSwitchSettle, useVisibleWait } from "@/hooks/useVisibleWait";
@@ -505,8 +505,9 @@ export function FanList({
       todaysUnread(groupChipBase, groupUnreadView, { isOwed: isUnresponded }, creators, accountOf);
     // A Creator's held unread_total counts the whole inbox, not the picked group.
     const totals = inbox.inGroup ? NO_TOTALS : freshness;
-    return badgeUnread(totals, shownCreators, fallback, { ready: badgeIsReady, search: !!query });
-  }, [freshness, shownCreators, groupChipBase, groupUnreadView, isUnresponded, singleAcctId, badgeIsReady, query, inbox.inGroup]);
+    return badgeUnread(totals, shownCreators, fallback, { ready: badgeIsReady, search: !!query, rereading: q.rereading });
+  }, [freshness, shownCreators, groupChipBase, groupUnreadView, isUnresponded, singleAcctId, badgeIsReady, query, inbox.inGroup,
+    q.rereading]);
   const unreadCount = unreadBadge.n;
   // Its "as of" (dataAge `badgeAge`): only the Creators counted from a held total, none under a search or before a
   // number; a Dead-session Creator is left out.
@@ -755,6 +756,10 @@ export function FanList({
   const cellMap = useCellMap();
   const firstFetching = q.isFetching && !q.isFetchingMore;
   const readFromKey = q.readFrom.join(",");
+  const streamHeld = useStreamReconnecting();
+  const reconnectingCreators = useMemo(() => (readFromKey ? readFromKey.split(",") : [])
+    .filter((id) => streamHeld.has(id))
+    .map((id) => accountChips.get(id)?.name ?? id).sort(), [readFromKey, streamHeld, accountChips]);
   const views = useMemo(() => {
     const shown = new Set(displayRows.map((c) => chatAccountOf(c, singleAcctId) ?? ""));
     const settling = firstFetching || !q.isFetched;
@@ -904,6 +909,11 @@ export function FanList({
         {greyCreators.length > 0 && (
           <p role="status" data-cells-partial className="px-4 py-2 text-xs text-warn">
             Not loaded right now: {greyCreators.join(", ")}. Their chats may be out of date.
+          </p>
+        )}
+        {reconnectingCreators.length > 0 && (
+          <p role="status" data-stream-reconnecting className="px-4 py-2 text-xs text-fg-dim">
+            Live updates reconnecting: {reconnectingCreators.join(", ")}.
           </p>
         )}
         {loadingCreators.length > 0 && (

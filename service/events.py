@@ -717,10 +717,8 @@ async def sse_stream(
                        project=lambda frame: _for(sub, frame))
     q = sub.q
 
-    since = actor.ggen if actor is not None else since_gen
-
     def expired() -> bool:
-        return (actor is not None and time.time() >= actor.exp) or actor_token.moved(since)
+        return (actor is not None and time.time() >= actor.exp) or actor_token.moved(since_gen)
 
     last_ping_maps: tuple[dict[str, int], dict[str, int]] | None = None
     beat_num = 0

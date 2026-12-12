@@ -3,7 +3,7 @@ from __future__ import annotations
 import math
 import random
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Literal, get_args
 
 from . import _welcome_pace as wp
 
@@ -64,7 +64,8 @@ GIF_LADDER = (0.7, 0.8, 0.9)
 LADDER_MAX = 5
 GIF_ONLY_PCT = 5
 SELL_MIN, SELL_MAX, SELL_PCT, SELL_CAP = 2, 7, 100, 10
-SECOND_DISCOUNT_WHEN = ("any", "ask", "never")
+SecondDiscountWhen = Literal["any", "ask", "never"]
+SECOND_DISCOUNT_WHEN: tuple[SecondDiscountWhen, ...] = get_args(SecondDiscountWhen)
 
 LIMITS: dict[str, tuple[float, float]] = {
     "max_turns": (1, 60), "reply_temperature": (0.0, 1.5), "reply_max_chars": (100, 1000),
@@ -156,7 +157,7 @@ class Settings:
     personal_ask_on: bool = True
     rich_rate_on: bool = True
     react_first_on: bool = True
-    second_discount_when: str = "any"
+    second_discount_when: SecondDiscountWhen = "any"
     ask_order: tuple[str, ...] = field(init=False, repr=False, compare=False)
     _lines: dict[str, str] = field(init=False, repr=False, compare=False)
 

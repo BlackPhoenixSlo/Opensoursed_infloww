@@ -45,7 +45,7 @@ export interface UnreadBadge {
 
 export function badgeUnread(
   state: CreatorFreshnessState, shownCreators: readonly string[], fallbackCount: Fallback,
-  gate: { ready: boolean; search: boolean },
+  gate: { ready: boolean; search: boolean; rereading: ReadonlySet<string> },
 ): UnreadBadge {
   if (!gate.ready) return { n: null, fromTotal: [], fallback: [] };
   if (gate.search) return { n: fallbackCount(null), fromTotal: [], fallback: [...shownCreators] };
@@ -56,6 +56,7 @@ export function badgeUnread(
     const t = heldTotal(state, aid);
     if (t) { fromTotal.push(aid); sum += t.n; } else fallback.push(aid);
   }
+  if (fallback.some((aid) => gate.rereading.has(aid))) return { n: null, fromTotal: [], fallback: [] };
   if (fromTotal.length === 0) return { n: fallbackCount(null), fromTotal, fallback };
   return { n: sum + (fallback.length ? fallbackCount(new Set(fallback)) : 0), fromTotal, fallback };
 }

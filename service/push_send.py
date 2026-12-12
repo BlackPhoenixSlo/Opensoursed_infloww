@@ -412,15 +412,10 @@ async def _record_sent(sub_id: str, tag: str, bound: Binding) -> None:
 
 
 async def _prune_sent() -> int:
-    from sqlalchemy import delete, select
-    from db.engine import get_session
+    from db.engine import delete_if_any, get_session
     from db.models import PushSent
-    cutoff = datetime.utcnow() - timedelta(seconds=pd.DEDUPE_TTL_S)
     async with get_session() as s:
-        if (await s.execute(select(PushSent.sub_id).where(PushSent.sent_at < cutoff).limit(1))).first() is None:
-            return 0
-        r = await s.execute(delete(PushSent).where(PushSent.sent_at < cutoff))
-    return r.rowcount or 0
+        return await delete_if_any(s, PushSent, PushSent.sent_at < datetime.utcnow() - timedelta(seconds=pd.DEDUPE_TTL_S))
 
 
 async def _prune_sent_loop() -> None:

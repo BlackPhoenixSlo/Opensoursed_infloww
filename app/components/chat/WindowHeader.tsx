@@ -86,9 +86,9 @@ function SfwSwitch() {
 function HeaderControls({ actions, translate, rows }: {
   actions: ReactNode;
   translate: ReactNode;
-  rows: { twoRows: boolean; setTwoRows: (on: boolean) => void } | null;
+  rows: { twoRows: boolean; stacked: boolean; setTwoRows: (on: boolean) => void } | null;
 }) {
-  const stacked = rows?.twoRows === true;
+  const stacked = rows?.stacked === true;
   return (
     <div data-testid="mp-header-controls" data-stacked={stacked}
       className={cn(O.controls, G.right, "ml-auto self-center flex shrink-0 items-center")}>
@@ -98,7 +98,7 @@ function HeaderControls({ actions, translate, rows }: {
       {translate}
       <div data-testid="mp-header-toggles"
         className={stacked ? cn(O.toggleGrid, "grid grid-cols-2 justify-items-center") : cn(G.right, "flex items-center")}>
-        {rows && <RowsSwitch {...rows} />}
+        {rows && <RowsSwitch twoRows={rows.twoRows} setTwoRows={rows.setTwoRows} />}
         {stacked ? (
           <>
             <RailSwitch />
@@ -124,13 +124,14 @@ export function WindowHeader({ actions, tabs = true, accountId }: {
   tabs?: boolean;
   accountId: string | null;
 }) {
-  const rows = useTwoRows();
+  const { pref, setTwoRows } = useTwoRows();
   const [stripRows, setStripRows] = useState(1);
+  const rows = { twoRows: pref === "auto" ? stripRows === 2 : pref === "two", stacked: pref !== "one", setTwoRows };
   const translate = <HeaderTranslate accountId={accountId} />;
   return (
     <div role="region" aria-label="Window header" data-strip-rows={tabs ? stripRows : 1} className={cn(G.bar, tabs && "h-auto", "group/hdr flex items-end bg-[var(--inf-window,var(--color-bg))] border-[var(--inf-rule,var(--color-border))]")}>
       {tabs && <AllModelsTab />}
-      {tabs && <CreatorTabs twoRows={rows.twoRows} onRows={setStripRows} />}
+      {tabs && <CreatorTabs pref={pref} onRows={setStripRows} />}
       <HeaderControls actions={actions} translate={translate} rows={tabs ? rows : null} />
     </div>
   );

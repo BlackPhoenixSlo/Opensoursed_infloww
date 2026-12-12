@@ -48,19 +48,19 @@ describe("badgeReady (first paint, rule 3)", () => {
 });
 
 describe("badgeUnread", () => {
-  const go = { ready: true, search: false };
+  const go = { ready: true, search: false, rereading: new Set<string>() };
   const fallback = () => vi.fn<Fallback>((creators) => (creators === null ? 2 : creators.size));
 
   it("before the network answer: no number, nothing counted", () => {
     const f = fallback();
-    expect(badgeUnread(store(snap("a", total(7))), ["a"], f, { ready: false, search: false }))
+    expect(badgeUnread(store(snap("a", total(7))), ["a"], f, { ...go, ready: false }))
       .toEqual({ n: null, fromTotal: [], fallback: [] });
     expect(f).not.toHaveBeenCalled();
   });
 
   it("under a search: today's rule over every row, held totals ignored", () => {
     const f = fallback();
-    expect(badgeUnread(store(snap("a", total(7))), ["a", "b"], f, { ready: true, search: true }))
+    expect(badgeUnread(store(snap("a", total(7))), ["a", "b"], f, { ...go, search: true }))
       .toEqual({ n: 2, fromTotal: [], fallback: ["a", "b"] });
     expect(f).toHaveBeenCalledWith(null);
   });
@@ -88,6 +88,15 @@ describe("badgeUnread", () => {
       { n: 2, fromTotal: [], fallback: ["a"] }],
   ])("%s", (_name, state, shown, want) => {
     expect(badgeUnread(state, shown, fallback(), go)).toEqual(want);
+  });
+
+  it("a Creator still being re-read (refreshing rows) without a total: no number, its rows not counted", () => {
+    const f = fallback();
+    expect(badgeUnread(store(snap("a", total(7))), ["a", "b"], f, { ...go, rereading: new Set(["b"]) }))
+      .toEqual({ n: null, fromTotal: [], fallback: [] });
+    expect(f).not.toHaveBeenCalled();
+    expect(badgeUnread(store(snap("a", total(7))), ["a", "b"], fallback(), { ...go, rereading: new Set(["a"]) }))
+      .toEqual({ n: 8, fromTotal: ["a"], fallback: ["b"] });
   });
 
   it("asks today's rule only for the Creators without a total", () => {

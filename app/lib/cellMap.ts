@@ -11,12 +11,13 @@ import { relay, RelayError, STALE_CELL_GEN_EVENT } from "@/lib/relay";
 import { relaysOf, type RelayPart } from "@/lib/cellRelays";
 import {
   CELL_DEADLINE_MS, CELL_PAINT_MS, cellsReducer, cellToken, followUps, greyAccounts, groupByCell, INITIAL_CELLS, inboxCauses,
-  loadingAccounts, type Action, type CellMap, type CellsState, type PlacedAccount,
+  loadingAccounts, rereadingAccounts, type Action, type CellMap, type CellsState, type PlacedAccount,
 } from "@/lib/cellInbox";
 import {
   bannerOn, CELL_PROBE_MS, cellReadiness, CELLS_OK, cellUpdatingReducer, chipAccounts, cellVerdict, type CellUpdating, type CellVerdict,
 } from "@/lib/cellUpdating";
 import type { WaitCause } from "@/lib/perfSpans";
+import { heldAccounts, holdExpiry, holdReducer, inboxReads, INITIAL_HOLD, type HoldAction, type HoldState } from "@/lib/streamHold";
 
 // Never persisted: a revoke bumps grant_gen, and a stale copy would key the inbox to the pre-revoke cache.
 let map: CellMap | null = null;
@@ -31,6 +32,8 @@ type Source = "inbox" | "roster" | "seed";
 const initialSources: Record<Source, CellsState> = { inbox: INITIAL_CELLS, roster: INITIAL_CELLS, seed: INITIAL_CELLS };
 let sources = { ...initialSources };
 const inboxQueries = new Map<Query, CellsState>();
+let hold: HoldState = INITIAL_HOLD;
+let holdTimer: ReturnType<typeof setTimeout> | undefined;
 
 function refreshOnStale(event: Event) {
   const reason = (event as CustomEvent).detail?.reason;
@@ -39,11 +42,13 @@ function refreshOnStale(event: Event) {
 let grey: ReadonlySet<string> = new Set();
 let loading: ReadonlySet<string> = new Set();
 let sharedLoading: ReadonlySet<string> = new Set();
+let sharedRereading: ReadonlySet<string> = new Set();
 let sharedGrey: ReadonlySet<string> = new Set();
 let upd: CellUpdating = CELLS_OK;
 let downCells: readonly DownCell[] = [];
 let mapGrey: readonly string[] = [];
 let streamGrey: ReadonlySet<string> = new Set();
+let reconnecting: ReadonlySet<string> = new Set();
 let sharedCauses: ReadonlyMap<string, WaitCause> = new Map();
 const listeners = new Set<() => void>();
 const emit = () => { for (const l of listeners) l(); };
@@ -78,6 +83,7 @@ export function refreshCellMap(stale = false): Promise<CellMap> {
     if (!map || cellToken(map) !== cellToken(m)) {
       sources = { ...initialSources };
       inboxQueries.clear();
+      hold = { ...INITIAL_HOLD, downSince: hold.downSince };
       upd = cellUpdatingReducer(CELLS_OK, { type: "cells", cells: m.accounts.map((a) => a.cell) });
       for (const t of probes.values()) clearTimeout(t);
       probes.clear();
@@ -123,6 +129,8 @@ export function forgetCellMap(): void {
   staleBypassUsed = false;
   if (typeof window !== "undefined") window.removeEventListener(STALE_CELL_GEN_EVENT, refreshOnStale);
   sources = { ...initialSources };
+  hold = INITIAL_HOLD;
+  clearTimeout(holdTimer);
   inboxQueries.clear();
   upd = CELLS_OK;
   for (const t of probes.values()) clearTimeout(t);
@@ -136,7 +144,9 @@ export function forgetCellMap(): void {
   sharedGrey = new Set();
   loading = new Set();
   sharedLoading = new Set();
+  sharedRereading = new Set();
   streamGrey = new Set();
+  reconnecting = new Set();
   sharedCauses = new Map();
   mapGrey = [];
   bundleFlights.clear();
@@ -191,7 +201,9 @@ function regrey(): boolean {
   const fallback = (select: (s: CellsState) => ReadonlySet<string>) =>
     [...select(sources.roster), ...select(sources.seed)].filter((id) => !answered.has(id));
   const down = chipAccounts(upd, map?.accounts ?? []);
-  const shared = new Set([...greyAccounts(sources.inbox), ...fallback(greyAccounts), ...streamGrey, ...mapGrey]);
+  const onDownCell = new Set(down.flatMap((d) => d.accounts.map((a) => a.account_id)));
+  const held = new Set([...heldAccounts(hold, Date.now())].filter((id) => streamGrey.has(id) && !onDownCell.has(id)));
+  const shared = new Set([...greyAccounts(sources.inbox), ...fallback(greyAccounts), ...[...streamGrey].filter((id) => !held.has(id)), ...mapGrey]);
   const sharedChanged = !sameAccounts(shared, sharedGrey);
   if (sharedChanged) sharedGrey = shared;
   const g = new Set([...shared, ...[...inboxQueries.values()].flatMap((s) => [...greyAccounts(s)])]);
@@ -206,10 +218,16 @@ function regrey(): boolean {
   const causes = firstCause(mapGrey, streamGrey, inboxCauses(sources.inbox), [...fallback(greyAccounts), ...fallback(loadingAccounts)]);
   const causesChanged = !sameCauses(causes, sharedCauses);
   if (causesChanged) sharedCauses = causes;
+  const rereading = rereadingAccounts(sources.inbox);
+  const rereadingChanged = !sameAccounts(rereading, sharedRereading);
+  if (rereadingChanged) sharedRereading = rereading;
   if (sharedLoadingChanged) sharedLoading = sharedPending;
   if (loadingChanged) loading = pending;
   if (greyChanged) grey = g;
-  return !downSame || sharedChanged || greyChanged || sharedLoadingChanged || loadingChanged || causesChanged;
+  const shown = new Set([...held].filter((id) => !g.has(id) && !pending.has(id)));
+  const heldChanged = !sameAccounts(shown, reconnecting);
+  if (heldChanged) reconnecting = shown;
+  return heldChanged || !downSame || sharedChanged || greyChanged || sharedLoadingChanged || loadingChanged || causesChanged || rereadingChanged;
 }
 
 const upListeners = new Set<(cell: string) => void>();
@@ -227,11 +245,11 @@ export function onCellsUp(fn: (cell: string) => void): () => void {
   return () => { upListeners.delete(fn); };
 }
 
-function noteOutcome(cell: string, down: boolean, scope = cellScopeToken()): void {
-  if (!map || scope !== cellToken(map)) return;
+function noteOutcome(cell: string, down: boolean, scope = cellScopeToken()): boolean {
+  if (!map || scope !== cellToken(map)) return false;
   if (!down) doubts.delete(cell);
   const next = cellUpdatingReducer(upd, down ? { type: "down", cell } : { type: "ready", cell });
-  if (next === upd) return;
+  if (next === upd) return false;
   upd = next;
   if (down) {
     outages.set(cell, ++outageSeq);
@@ -246,6 +264,7 @@ function noteOutcome(cell: string, down: boolean, scope = cellScopeToken()): voi
   }
   if (regrey()) emit();
   if (!down) for (const fn of upListeners) fn(cell);
+  return true;
 }
 
 export function noteCellLive(cell: string, live: boolean): void {
@@ -267,16 +286,20 @@ async function downIfNotLive(cell: string): Promise<void> {
 
 const timedOut = (e: unknown) => (e as Error | null)?.name === "TimeoutError";
 
-function noteVerdict(cell: string, verdict: CellVerdict, scope = cellScopeToken()): void {
-  if (verdict === "down") noteOutcome(cell, true, scope);
-  else if (verdict === "check" && scope === cellScopeToken()) void downIfNotLive(cell);
+function noteVerdict(cell: string, verdict: CellVerdict, scope = cellScopeToken()): boolean {
+  if (verdict === "down") return noteOutcome(cell, true, scope);
+  if (verdict === "check" && scope === cellScopeToken()) void downIfNotLive(cell);
+  return false;
 }
 
 export function noteAccountRead(accountId: string, error?: unknown, controlWait = false): void {
   const cell = map?.accounts.find((a) => a.account_id === accountId)?.cell;
   if (!cell) return;
-  if (error === undefined) return noteOutcome(cell, false);
-  noteVerdict(cell, cellVerdict({ down: cellIsDown(error), timedOut: timedOut(error), controlWait }));
+  const prev = hold;
+  reduceHold(error === undefined ? { type: "read", ok: [accountId], failed: [] } : { type: "read", ok: [], failed: [accountId] });
+  const ran = error === undefined ? noteOutcome(cell, false)
+    : noteVerdict(cell, cellVerdict({ down: cellIsDown(error), timedOut: timedOut(error), controlWait }));
+  if (!ran && hold !== prev && regrey()) emit();
 }
 
 function probeLater(cell: string, ms = CELL_PROBE_MS): void {
@@ -315,6 +338,8 @@ function dispatch(a: Action, source: Source, query?: Query): void {
   const prev = query ? inboxQueries.get(query) ?? INITIAL_CELLS : sources[source];
   const next = cellsReducer(prev, a);
   if (next === prev) return;
+  const reads = inboxReads(prev, a);
+  if (reads) reduceHold(reads);
   if (query) inboxQueries.set(query, next);
   else sources[source] = next;
   if (source === "inbox") armFollowUps();
@@ -366,9 +391,27 @@ function armFollowUps(): void {
   }
 }
 
+function reduceHold(a: HoldAction): void {
+  const next = holdReducer(hold, a);
+  if (next === hold) return;
+  hold = next;
+  armHold();
+}
+
+function armHold(): void {
+  clearTimeout(holdTimer);
+  const at = holdExpiry(hold, Date.now());
+  if (at !== null) holdTimer = setTimeout(() => { if (regrey()) emit(); armHold(); }, at - Date.now());
+}
+
 export function setStreamGrey(ids: ReadonlySet<string>): void {
   streamGrey = ids;
+  reduceHold({ type: "stream", down: ids, now: Date.now() });
   if (regrey()) emit();
+}
+
+export function useStreamReconnecting(): ReadonlySet<string> {
+  return useSyncExternalStore(subscribe, () => reconnecting, () => reconnecting);
 }
 
 export function useGreyAccounts(): ReadonlySet<string> {
@@ -380,7 +423,7 @@ export function useLoadingAccounts(): ReadonlySet<string> {
 }
 
 export function useInboxCellStatus(query: Query | undefined): {
-  grey: ReadonlySet<string>; loading: ReadonlySet<string>; inbox?: CellsState; causes: ReadonlyMap<string, WaitCause>;
+  grey: ReadonlySet<string>; loading: ReadonlySet<string>; rereading: ReadonlySet<string>; inbox?: CellsState; causes: ReadonlyMap<string, WaitCause>;
 } {
   const snapshot = () => query ? sharedGrey : grey;
   const pendingSnapshot = () => query ? sharedLoading : loading;
@@ -388,12 +431,14 @@ export function useInboxCellStatus(query: Query | undefined): {
   const pending = useSyncExternalStore(subscribe, pendingSnapshot, pendingSnapshot);
   const inbox = useSyncExternalStore(subscribe, () => query && inboxQueries.get(query), () => undefined);
   const why = useSyncExternalStore(subscribe, () => sharedCauses, () => sharedCauses);
+  const sharedReread = useSyncExternalStore(subscribe, () => sharedRereading, () => sharedRereading);
   return useMemo(() => ({
     grey: inbox ? new Set([...shared, ...greyAccounts(inbox)]) : shared,
     loading: inbox ? new Set([...pending, ...loadingAccounts(inbox)]) : pending,
+    rereading: inbox ? new Set([...sharedReread, ...rereadingAccounts(inbox)]) : sharedReread,
     inbox,
     causes: inbox ? queryCauses(why, inboxCauses(inbox)) : why,
-  }), [shared, pending, inbox, why]);
+  }), [shared, pending, inbox, why, sharedReread]);
 }
 
 export function useDownCells(): readonly DownCell[] {

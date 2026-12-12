@@ -832,7 +832,7 @@ async def flag_fan(s, account_id: str, fan_id: int, now: datetime, *,
         .on_conflict_do_nothing(index_elements=["account_id", "fan_id"]))
 
 
-async def _read_235b(account_id: str, image: str, prompt: str, *, fan_id: int | None,
+async def _read_vl(account_id: str, image: str, prompt: str, *, fan_id: int | None,
                      purpose: str) -> tuple[PicRead, bool] | None:
     content = [{"type": "text", "text": prompt}, {"type": "image_url", "image_url": {"url": image}}]
     raw = ""
@@ -862,14 +862,14 @@ async def _read_235b(account_id: str, image: str, prompt: str, *, fan_id: int | 
 async def read_pic(account_id: str, image: str, *, fan_id: int | None, words: str,
                    purpose: str = inbound_describe.PURPOSE) -> PicRead | None:
     prompt = READ_PROMPT + (f"\n\nWhat he wrote with it:\n{words.strip()[:400]}" if words.strip() else "")
-    first = await _read_235b(account_id, image, prompt, fan_id=fan_id, purpose=purpose)
+    first = await _read_vl(account_id, image, prompt, fan_id=fan_id, purpose=purpose)
     if first is not None:
         read, upside_down = first
         if minor_read(read):
             return read
         if (upside_down or not saw_penis(read.fields)) and (turned := flip(image)):
             try:
-                again = await _read_235b(account_id, turned, prompt, fan_id=fan_id, purpose=purpose)
+                again = await _read_vl(account_id, turned, prompt, fan_id=fan_id, purpose=purpose)
             except Exception:  # noqa: BLE001
                 log.warning("welcome rate turned read failed account=%s", account_id, exc_info=True)
                 again = None

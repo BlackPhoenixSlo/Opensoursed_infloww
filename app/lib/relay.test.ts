@@ -1,7 +1,7 @@
 import { cleanup, renderHook } from "@testing-library/react";
 import { resetCellFlagForTests } from "@/lib/cellFlag";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { QueryClient } from "@tanstack/react-query";
+import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { resyncInvalidate } from "@/lib/resyncMark";
 
 import {
@@ -788,17 +788,21 @@ describe("a resync's refetch reads as background", () => {
     const sent: Record<string, string | null> = {};
     vi.stubGlobal("fetch", vi.fn(async (u: string, init: RequestInit) => {
       sent[`${init.method ?? "GET"} ${u.split("?")[0]}`] = new Headers(init.headers).get("X-Priority");
-      return new Response("{}", { status: 200 });
+      return new Response("{}", { status: 200, headers: { "x-request-id": `r${Object.keys(sent).length}` } });
     }));
     const qc = new QueryClient();
-    const reads: Promise<unknown>[] = [];
-    resyncInvalidate(qc, {}, () => {
-      reads.push(relay.get("/api/of/v2/chats/1/pinned", { accountId: "a1" }));
-      reads.push(request("/api/of/v2/chats/1/x", { method: "POST" }, { accountId: "a1" }));
-      return Promise.resolve();
-    });
-    reads.push(relay.get("/api/of/v2/chats/1/folders", { accountId: "a1" }));
-    await Promise.all(reads);
+    const ctx: RelayContext = { accountId: "a1", rid: undefined };
+    const off = new QueryObserver(qc, { queryKey: ["pinned"], staleTime: Infinity, queryFn: () => Promise.all([
+      relay.get("/api/of/v2/chats/1/pinned", ctx),
+      request("/api/of/v2/chats/1/x", { method: "POST" }, { accountId: "a1" }),
+    ]) }).subscribe(() => {});
+    await vi.waitFor(() => expect(qc.isFetching()).toBe(0));
+    ctx.rid = undefined;
+    resyncInvalidate(qc);
+    await relay.get("/api/of/v2/chats/1/folders", { accountId: "a1" });
+    await vi.waitFor(() => expect(qc.isFetching()).toBe(0));
+    off();
+    expect(ctx.rid).toMatch(/^r\d/);
     expect(sent).toEqual({
       "GET /api/of/v2/chats/1/pinned": "background", "POST /api/of/v2/chats/1/x": null, "GET /api/of/v2/chats/1/folders": null,
     });

@@ -43,13 +43,26 @@ describe("a resync's refetch of on-screen reads", () => {
     const reads = new Set(calls.map(([p]) => p));
     expect(reads.size).toBeGreaterThanOrEqual(4);
     calls.length = 0;
-    act(() => resyncInvalidate(qc, {}, () => qc.invalidateQueries()));
+    act(() => resyncInvalidate(qc));
     await waitFor(() => expect(qc.isFetching()).toBe(0));
     expect(new Set(calls.map(([p]) => p))).toEqual(reads);
     expect(calls.filter(([, bg]) => !bg)).toEqual([]);
     calls.length = 0;
     await act(async () => { await qc.invalidateQueries(); });
     expect(calls.length).toBeGreaterThanOrEqual(reads.size);
+    expect(calls.filter(([, bg]) => bg)).toEqual([]);
+  });
+
+  it("keeps a chatter's refetch already in flight user", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={qc}>{children}</QueryClientProvider>;
+    renderHook(() => { useChatPinned("a1", 5); useChatFolders("a1"); }, { wrapper });
+    await waitFor(() => expect(qc.isFetching()).toBe(0));
+    const reads = new Set(calls.map(([p]) => p));
+    calls.length = 0;
+    act(() => { void qc.invalidateQueries(); resyncInvalidate(qc); });
+    await waitFor(() => expect(qc.isFetching()).toBe(0));
+    expect(new Set(calls.map(([p]) => p))).toEqual(reads);
     expect(calls.filter(([, bg]) => bg)).toEqual([]);
   });
 });

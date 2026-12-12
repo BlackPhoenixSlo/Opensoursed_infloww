@@ -137,6 +137,18 @@ _ROLLUP_COLS = ("account_id", "occurred_at", "kind", "status", "message_id", "am
 _MSG_COLS = ("account_id", "fan_id", "message_id", "direction", "created_at", "sent_by_employee_id",
              "automation_kind", "mass_run_id")
 
+def _msg_affects_tx(r: str) -> str:
+    return (
+        f"(({r}.sent_by_employee_id IS NOT NULL OR {r}.automation_kind IS NOT NULL) AND ("
+        f"EXISTS (SELECT 1 FROM transactions t WHERE t.account_id = {r}.account_id "
+        f"AND t.fan_id = {r}.fan_id AND t.message_id = {r}.message_id AND t.message_id IS NOT NULL) "
+        f"OR ({human_send(r)} AND EXISTS (SELECT 1 FROM transactions t "
+        f"WHERE t.account_id = {r}.account_id AND t.fan_id = {r}.fan_id AND t.fan_id IS NOT NULL "
+        f"AND t.kind IN {_REVENUE} AND t.occurred_at >= {r}.created_at "
+        f"AND t.occurred_at <= {_shift(f'{r}.created_at', CONVERTERS_WINDOW_MAX_S)}))))"
+    )
+
+
 # No trigger relies on another's firing order.
 TRIGGERS: dict[str, str] = {
     "trg_tx_credit_ins": ("AFTER INSERT ON transactions BEGIN "
@@ -145,13 +157,13 @@ TRIGGERS: dict[str, str] = {
     "trg_tx_credit_upd": (f"AFTER UPDATE OF {', '.join(_CREDIT_KEYS)} ON transactions "
                           f"WHEN {_changed(_CREDIT_KEYS)} BEGIN "
                           + "; ".join(_credit("WHERE id = NEW.id")) + "; END"),
-    "trg_msg_credit_ins": "AFTER INSERT ON messages BEGIN "
-                          + "; ".join(_recredit_for_message("NEW")) + "; END",
+    "trg_msg_credit_ins": (f"AFTER INSERT ON messages WHEN {_msg_affects_tx('NEW')} BEGIN "
+                           + "; ".join(_recredit_for_message("NEW")) + "; END"),
     "trg_msg_credit_upd": (f"AFTER UPDATE OF {', '.join(_MSG_COLS)} ON messages "
-                           f"WHEN {_changed(_MSG_COLS)} BEGIN "
+                           f"WHEN ({_changed(_MSG_COLS)}) AND ({_msg_affects_tx('OLD')} OR {_msg_affects_tx('NEW')}) BEGIN "
                            + "; ".join(_recredit_for_message("OLD") + _recredit_for_message("NEW")) + "; END"),
-    "trg_msg_credit_del": "AFTER DELETE ON messages BEGIN "
-                          + "; ".join(_recredit_for_message("OLD")) + "; END",
+    "trg_msg_credit_del": (f"AFTER DELETE ON messages WHEN {_msg_affects_tx('OLD')} BEGIN "
+                           + "; ".join(_recredit_for_message("OLD")) + "; END"),
     "trg_tx_rollup_upd": (f"AFTER UPDATE OF {', '.join(_ROLLUP_COLS)} ON transactions "
                           f"WHEN {_changed(_ROLLUP_COLS)} BEGIN "
                           + "; ".join(f"{_upsert(t, 'OLD', '-')}; {_upsert(t, 'NEW', '+')}; "

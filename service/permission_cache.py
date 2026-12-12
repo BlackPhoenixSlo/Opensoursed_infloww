@@ -1,29 +1,95 @@
 from __future__ import annotations
 
 import os
+import re
 import time
 from collections.abc import Hashable
 from itertools import chain
 from typing import Any
 
 from sqlalchemy import event
+from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import TextClause
 
 from db import engine as db_engine
 
-TTL_S = float(os.environ.get("CHATTERLY_PERMISSION_CACHE_TTL_S", "15"))
+TTL_S = min(15.0, float(os.environ.get("CHATTERLY_PERMISSION_CACHE_TTL_S", "15")))
 MAX_ENTRIES = 4096
-TABLES = frozenset({"user_settings", "settings_versions", "employees", "user_accounts", "chatter_account_access"})
+TABLES = frozenset({
+    "user_settings",
+    "settings_versions",
+    "employees",
+    "users",
+    "user_accounts",
+    "chatter_account_access",
+})
+_WRITE_TABLE_RE = re.compile(
+    r"^\s*(?:INSERT(?:\s+OR\s+\w+)?\s+INTO|REPLACE\s+INTO|UPDATE(?:\s+OR\s+\w+)?|DELETE\s+FROM)\s+[\"`\[]?(\w+)",
+    re.IGNORECASE,
+)
+_WRITE_START = frozenset({"I", "i", "U", "u", "D", "d", "R", "r"})
 
 _entries: dict[Hashable, tuple[float, Any]] = {}
 _gen = 0
+_caches: list["TableCache"] = []
+_watched_tables: set[str] = set(TABLES)
+_conn_stale: dict[int, set[str]] = {}
+
+
+class TableCache:
+    __slots__ = ("tables", "max_entries", "_entries", "_gen")
+
+    def __init__(self, tables: frozenset[str], max_entries: int = MAX_ENTRIES):
+        self.tables = tables
+        self.max_entries = max_entries
+        self._entries: dict[Hashable, tuple[float, Any]] = {}
+        self._gen = 0
+        _caches.append(self)
+        _watched_tables.update(tables)
+
+    def invalidate(self) -> None:
+        self._gen += 1
+        self._entries.clear()
+
+    def generation(self) -> int:
+        return self._gen
+
+    def get(self, key: tuple) -> Any | None:
+        if TTL_S <= 0:
+            return None
+        hit = self._entries.get((db_engine.engine.url, *key))
+        if hit is None or time.monotonic() - hit[0] >= TTL_S:
+            return None
+        return hit[1]
+
+    def store(self, key: tuple, value: Any, gen: int) -> None:
+        if TTL_S <= 0:
+            return
+        full = (db_engine.engine.url, *key)
+        if len(self._entries) >= self.max_entries:
+            self._entries.clear()
+        self._entries[full] = (time.monotonic(), value)
+        if gen != self._gen:
+            self._entries.pop(full, None)
 
 
 def invalidate() -> None:
     global _gen
     _gen += 1
     _entries.clear()
+    for cache in _caches:
+        cache.invalidate()
+
+
+def invalidate_tables(tables: set[str] | frozenset[str]) -> None:
+    global _gen
+    if tables & TABLES:
+        _gen += 1
+        _entries.clear()
+    for cache in _caches:
+        if tables & cache.tables:
+            cache.invalidate()
 
 
 def get(key: tuple) -> Any | None:
@@ -51,16 +117,44 @@ def store(key: tuple, value: Any, gen: int) -> None:
         _entries.pop(full, None)
 
 
-def _mark(session: Session) -> None:
-    session.info["permission_cache_stale"] = True
-    invalidate()
+def session_dirty(session: Session | None, tables: frozenset[str]) -> bool:
+    if session is None:
+        return False
+    for obj in (session, getattr(session, "sync_session", None)):
+        if obj is None:
+            continue
+        info = getattr(obj, "info", None)
+        if info:
+            stale = info.get("permission_cache_stale_tables")
+            if stale and (stale & tables):
+                return True
+            if (tables & TABLES) and info.get("permission_cache_stale"):
+                return True
+        if any(
+            getattr(o, "__tablename__", None) in tables
+            for o in chain(getattr(obj, "new", ()), getattr(obj, "dirty", ()), getattr(obj, "deleted", ()))
+        ):
+            return True
+    return False
+
+
+def _mark(session: Session, tables: set[str]) -> None:
+    stale = session.info.setdefault("permission_cache_stale_tables", set())
+    stale.update(tables)
+    invalidate_tables(tables)
+
+
+def _mark_conn(conn, tables: set[str]) -> None:
+    _conn_stale.setdefault(id(conn), set()).update(tables)
+    invalidate_tables(tables)
 
 
 @event.listens_for(Session, "after_flush")
 def _after_flush(session: Session, _ctx) -> None:
-    if any(getattr(o, "__tablename__", None) in TABLES
-           for o in chain(session.new, session.dirty, session.deleted)):
-        _mark(session)
+    hit = {t for o in chain(session.new, session.dirty, session.deleted)
+           if (t := getattr(o, "__tablename__", None)) in _watched_tables}
+    if hit:
+        _mark(session, hit)
 
 
 @event.listens_for(Session, "do_orm_execute")
@@ -70,14 +164,52 @@ def _do_orm_execute(state) -> None:
     stmt = state.statement
     if isinstance(stmt, TextClause):
         sql = stmt.text.lstrip().lower()
-        if sql.startswith(("insert", "update", "delete", "replace")) and any(t in sql for t in TABLES):
-            _mark(state.session)
-    elif getattr(getattr(stmt, "table", None), "name", None) in TABLES:
-        _mark(state.session)
+        if sql.startswith(("insert", "update", "delete", "replace")):
+            hit = {t for t in _watched_tables if t in sql}
+            if hit:
+                _mark(state.session, hit)
+    elif (t := getattr(getattr(stmt, "table", None), "name", None)) in _watched_tables:
+        _mark(state.session, {t})
 
 
 # Again after commit: a read between the write and its commit saw the old rows
 @event.listens_for(Session, "after_commit")
 def _after_commit(session: Session) -> None:
-    if session.info.pop("permission_cache_stale", False):
-        invalidate()
+    if (stale := session.info.pop("permission_cache_stale_tables", None)):
+        invalidate_tables(stale)
+
+
+@event.listens_for(Session, "after_rollback")
+def _after_rollback(session: Session) -> None:
+    if (stale := session.info.pop("permission_cache_stale_tables", None)):
+        invalidate_tables(stale)
+
+
+@event.listens_for(Engine, "before_cursor_execute")
+def _before_cursor_execute(conn, _cursor, statement: str, _params, _ctx, _many) -> None:
+    s = statement.lstrip()
+    if not s:
+        return
+    c0 = s[0]
+    if c0 in _WRITE_START:
+        m = _WRITE_TABLE_RE.match(s)
+        if m is not None and (t := m.group(1).lower()) in _watched_tables:
+            _mark_conn(conn, {t})
+    elif c0 in ("W", "w"):
+        low = s.lower()
+        if any(k in low for k in ("insert ", "update ", "delete ", "replace ")):
+            hit = {t for t in _watched_tables if t in low}
+            if hit:
+                _mark_conn(conn, hit)
+
+
+@event.listens_for(Engine, "commit")
+def _on_engine_commit(conn) -> None:
+    if (stale := _conn_stale.pop(id(conn), None)):
+        invalidate_tables(stale)
+
+
+@event.listens_for(Engine, "rollback")
+def _on_engine_rollback(conn) -> None:
+    if (stale := _conn_stale.pop(id(conn), None)):
+        invalidate_tables(stale)

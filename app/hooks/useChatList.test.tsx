@@ -1858,7 +1858,7 @@ describe("chat-list paging budget, replay cap and caller tags (chatlist-429 01-0
     serve = (_a, offset) => at(offset, [offset + 1], false);
     const h = renderHook(() => useChatList(), { wrapper });
     await until("mounted", () => priorities().length === 1 && !h.result.current.isFetching);
-    await act(async () => resyncInvalidate(client, { queryKey: MODEL_KEY }, () => client.invalidateQueries({ queryKey: MODEL_KEY })));
+    await act(async () => resyncInvalidate(client, { queryKey: MODEL_KEY }));
     await until("resync re-read", () => priorities().length === 2 && !h.result.current.isFetching);
     await refreshChatHead(client, CHATTER, { kind: "model", accountId: "acct-a" }, [{ id: "acct-a" }]);
     expect(priorities()).toEqual([["mount", "user"], ["replay", "background"], ["warmup", "background"]]);
@@ -1868,7 +1868,7 @@ describe("chat-list paging budget, replay cap and caller tags (chatlist-429 01-0
     serve = (_a, offset) => at(offset, [offset + 1], false);
     const h = renderHook(() => useChatList(), { wrapper });
     await until("mounted", () => priorities().length === 1 && !h.result.current.isFetching);
-    await act(async () => resyncInvalidate(client, { queryKey: MODEL_KEY }, () => client.invalidateQueries({ queryKey: MODEL_KEY })));
+    await act(async () => resyncInvalidate(client, { queryKey: MODEL_KEY }));
     await until("resync re-read", () => priorities().length === 2 && !h.result.current.isFetching);
     await act(async () => { await client.invalidateQueries({ queryKey: ["chats"] }); });
     await until("action re-read", () => priorities().length === 3 && !h.result.current.isFetching);
@@ -1881,7 +1881,7 @@ describe("chat-list paging budget, replay cap and caller tags (chatlist-429 01-0
     await until("mounted", () => priorities().length === 1 && !h.result.current.isFetching);
     const gates: Array<() => void> = [];
     serve = (_a, offset) => new Promise((r) => gates.push(() => r(at(offset, [offset + 1], false)))) as unknown as Served;
-    await act(async () => resyncInvalidate(client, { queryKey: MODEL_KEY }, () => client.invalidateQueries({ queryKey: MODEL_KEY })));
+    await act(async () => resyncInvalidate(client, { queryKey: MODEL_KEY }));
     await until("resync re-read queued", () => priorities().length === 2);
     let action!: Promise<void>;
     await act(async () => { action = client.invalidateQueries({ queryKey: ["chats"] }); });

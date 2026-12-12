@@ -91,6 +91,10 @@ def rejoin(db: sqlite3.Connection, account_id: str, platform: str, readd_by: str
         db.execute("INSERT INTO accounts (id, is_active_default) SELECT ?, 0"
                    " WHERE NOT EXISTS (SELECT 1 FROM accounts WHERE id = ?)", (account_id, account_id))
         db.execute("INSERT OR IGNORE INTO user_accounts (user_id, account_id) VALUES (?, ?)", (readd_by, account_id))
+        import chatter_identity_cache
+        import permission_cache
+        permission_cache.invalidate()
+        chatter_identity_cache.invalidate()
     forget(db, account_id, platform)
 
 

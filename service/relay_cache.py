@@ -82,6 +82,8 @@ _ns_grace: dict[str, float] = {}
 
 
 _held_for: dict[tuple[str, tuple], float] = {}
+# Restored from disk, not yet re-read from OF: never held, dropped by the first failed fetch.
+_unconfirmed: set[tuple[str, str, tuple]] = set()
 
 
 def _dead(key: tuple[str, str, tuple], expires_at: float, now: float) -> bool:
@@ -118,7 +120,7 @@ def _maintain(keep: tuple[str, str, tuple]) -> None:
     for k, entry in list(_cache.items()):
         if k != keep and _dead(k, entry[1], now):
             removed = _cache.pop(k, None)
-            if removed is not None and not _held_dead(k, removed[1], now):
+            if removed is not None and k not in _unconfirmed and not _held_dead(k, removed[1], now):
                 _held[k] = removed
     for k, entry in list(_held.items()):
         if k in _cache or _held_dead(k, entry[1], now):
@@ -132,6 +134,7 @@ def _maintain(keep: tuple[str, str, tuple]) -> None:
     for k in list(_written):
         if k not in _cache:
             _written.pop(k, None)
+    _unconfirmed.intersection_update(_cache.keys())
     low_water = int(_MAX_ENTRIES * _LOW_WATER_RATIO)
     held_budget = _MAX_ENTRIES - low_water
     if over_cap:
@@ -167,9 +170,10 @@ def _evict_to(low_water: int, keep: tuple[str, str, tuple]) -> int:
         if len(_cache) + ordinary_count + min(protected_count, held_budget) <= low_water:
             break
         entry = _cache.pop(key, None)
-        if entry is not None and _holds(key):
+        if entry is not None and _holds(key) and key not in _unconfirmed:
             _held[key] = entry
             protected_count += 1
+        _unconfirmed.discard(key)
         for priority in ("user", "background"):
             lock_key = _LockKey(key, priority)
             if _idle_lock(lock_key):
@@ -271,6 +275,9 @@ async def _fetch_locked(
                 async with relay_coalesce.admission():
                     value = await asyncio.to_thread(fetcher)
         except Exception as e:
+            if key in _unconfirmed:
+                _unconfirmed.discard(key)
+                _cache.pop(key, None)
             if namespace not in _failure_hold or seq0 in _active_fetches:
                 _failed[lkey] = (e, time.monotonic())
             raise
@@ -282,6 +289,7 @@ async def _fetch_locked(
         if current and seq0 > _written.get(key, -1):
             _cache[key] = (value, time.monotonic() + float(ttl_seconds))
             _written[key] = seq0
+            _unconfirmed.discard(key)
         _maintain(keep=key)
         return value
 
@@ -311,22 +319,24 @@ def fence_holds(fence: int) -> bool:
 
 
 def put(namespace: str, account_id: str, key_extras: Sequence[Any], value: Any, ttl_seconds: float,
-        *, fence: int | None = None, provisional: bool = False) -> bool:
+        *, fence: int | None = None, provisional: bool = False, unconfirmed: bool = False) -> bool:
     key = (namespace, account_id, tuple(key_extras))
     if fence is not None and (_active_fetches.get(fence) != key or fence <= _written.get(key, -1)):
         return False
     if provisional and peek_fresh(*key) is not None:
         return False
     _cache[key] = (value, time.monotonic() + (0 if provisional else ttl_seconds))
+    (_unconfirmed.add if unconfirmed else _unconfirmed.discard)(key)
     if not provisional:
         _written[key] = next(_fetch_seq) if fence is None else fence
     _maintain(keep=key)
     return True
 
 
-def retain(namespace: str, *, expired_for: float, failures_for: float) -> None:
+def retain(namespace: str, *, expired_for: float, failures_for: float | None = None) -> None:
     _ns_grace[namespace] = max(expired_for, _ns_grace.get(namespace, 0.0))
-    _failure_hold[namespace] = max(failures_for, _failure_hold.get(namespace, 0.0))
+    if failures_for is not None:
+        _failure_hold[namespace] = max(failures_for, _failure_hold.get(namespace, 0.0))
 
 
 def hold_for(namespace: str, key_extras: Sequence[Any], seconds: float) -> None:
@@ -335,6 +345,10 @@ def hold_for(namespace: str, key_extras: Sequence[Any], seconds: float) -> None:
 
 def peek_with_expiry(namespace: str, account_id: str, key_extras: tuple) -> tuple[Any, float] | None:
     return _cache.get((namespace, account_id, tuple(key_extras)))
+
+
+def is_unconfirmed(namespace: str, account_id: str, key_extras: tuple) -> bool:
+    return (namespace, account_id, tuple(key_extras)) in _unconfirmed
 
 
 def peek(namespace: str, account_id: str, key_extras: tuple) -> Any | None:
@@ -349,8 +363,16 @@ def peek_fresh(namespace: str, account_id: str, key_extras: tuple) -> Any | None
 
 def peek_held(namespace: str, account_id: str, key_extras: tuple) -> Any | None:
     key = (namespace, account_id, tuple(key_extras))
-    entry = _cache.get(key) or _held.get(key)
+    entry = None if key in _unconfirmed else _cache.get(key) or _held.get(key)
     return entry[0] if entry is not None and not _held_dead(key, entry[1], time.monotonic()) else None
+
+
+def export_live(namespace: str, key_extras: Sequence[Any], grace: float) -> list[tuple[str, Any, float]]:
+    now_m, now_w = time.monotonic(), time.time()
+    extras = tuple(key_extras)
+    return [(aid, value, now_w + (expires_at - now_m))
+            for (ns, aid, ex), (value, expires_at) in list(_cache.items())
+            if ns == namespace and ex == extras and expires_at + grace > now_m]
 
 
 # Call only after the DB commit (same for patch): before it, a concurrent miss can re-cache pre-commit state.
@@ -371,8 +393,9 @@ def invalidate(
             _held.pop(key, None)
     for key in [k for k in list(_cache) if hit(k)]:
         entry = _cache.pop(key, None)
-        if keep_held and entry is not None:
+        if keep_held and entry is not None and key not in _unconfirmed:
             _held[key] = entry
+        _unconfirmed.discard(key)
         removed += 1
     if removed:
         log.debug(
@@ -396,6 +419,10 @@ def patch(
         for key in [k for k in list(store) if k[0] == namespace and k[1] == account_id]:
             entry = store.get(key)
             if entry is None:
+                continue
+            if key in _unconfirmed:
+                store.pop(key, None)
+                _unconfirmed.discard(key)
                 continue
             value, expires_at = entry
             try:
@@ -438,6 +465,7 @@ def invalidate_account(account_id: str) -> int:
         _fence_fetches(ns, account_id)
     for key in to_drop:
         _cache.pop(key, None)
+        _unconfirmed.discard(key)
     for key in [k for k in list(_held) if k[1] == account_id]:
         _held.pop(key, None)
     if to_drop:

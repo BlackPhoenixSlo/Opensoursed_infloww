@@ -307,6 +307,10 @@ def case_park_pool_table():
     proxy_registry.assign_account("mine", CREATOR_B)
     assert park(CREATOR_B, slow=set(), bad=set()) == (None, True)
     assert proxy_registry.get_for_account(CREATOR_B)["label"] == "mine"
+    assert park(CREATOR_B, slow={a, b, c}, bad=set()) == (None, True)
+    assert proxy_registry.get_for_account(CREATOR_B)["label"] == "mine", "parking stripped a custom binding"
+    assert park(CREATOR_B, slow={c}, bad=set(), keep_custom=False)[0]["label"] == c
+    assert proxy_registry.get_for_account(CREATOR_B)["label"] == c
 
 
 def case_list_hides_pool():
@@ -447,6 +451,10 @@ def case_pool_routes():
     assert proxy_registry.REGISTRY_PATH.read_bytes() == before
     r = OWNER_A.post("/admin/proxy-pool/unbind", json={"account_id": CREATOR_A})
     assert r.json() == {"ok": True, "removed": True} and proxy_registry.get_for_account(CREATOR_A) is None
+    from unittest.mock import patch
+    with patch.object(proxy_health.account_health, "write_gate_snapshot", return_value=frozenset({CREATOR_A})):
+        r = OWNER_A.post("/admin/proxy-pool/assign", json={"account_id": CREATOR_A})
+    assert r.status_code == 409 and r.json()["detail"] == {"error": "no_slow_proxy"}, r.text
     proxy_registry.sync_pool("none")
     r = OWNER_A.post("/admin/proxy-pool/assign", json={"account_id": CREATOR_A})
     assert r.status_code == 409, r.text

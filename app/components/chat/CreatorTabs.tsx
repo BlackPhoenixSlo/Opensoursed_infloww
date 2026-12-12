@@ -28,7 +28,7 @@ import { OweMiniBadge, UnreadMiniBadge } from "./UnreadMiniBadge";
 import { useCreatorTabs, useShownCreatorTabs, type CreatorSort, type CreatorTabsStore } from "./useCreatorTabs";
 import { useFanListMenu } from "./useFanListMenu";
 import { NO_CHATTER_TITLE, NO_MARK, NOBODY_TITLE, type WatchMark } from "./watchMark";
-import { stripLayout, TAB_MAX_PX, useStripWidth, type Density } from "./stripLayout";
+import { stripLayout, TAB_MAX_PX, useStripWidth, type Density, type RowsPref } from "./stripLayout";
 
 const G = MP.creatorTabs;
 const O = MP.ours.CreatorTabs;
@@ -63,7 +63,7 @@ function MarkWords({ mark }: { mark: LiveMark | null }) {
 
 type FocusTarget = { tab: string } | "add" | null;
 
-export function CreatorTabs({ twoRows, onRows }: { twoRows: boolean; onRows?: (rows: number) => void }) {
+export function CreatorTabs({ pref, onRows }: { pref: RowsPref; onRows?: (rows: number) => void }) {
   const store = useCreatorTabs();
   const { ready, close, reopen, reorder, sort, setSort } = store;
   const { open, circles, ambers, marks, missing } = useShownCreatorTabs(store);
@@ -72,7 +72,7 @@ export function CreatorTabs({ twoRows, onRows }: { twoRows: boolean; onRows?: (r
   const { warm, hoverThen, clearHover } = useCreatorWarmUp();
   const activeId = scope.kind === "model" ? scope.accountId : null;
   const strip = useMoreToRight(open.length);
-  const { density, rows, columns } = stripLayout(useStripWidth(strip.ref), open.length, twoRows);
+  const { density, rows, columns } = stripLayout(useStripWidth(strip.ref), open.length, pref);
   useLayoutEffect(() => { onRows?.(rows); }, [rows, onRows]);
 
   const tabRefs = useRef(new Map<string, HTMLButtonElement>());
@@ -131,7 +131,7 @@ export function CreatorTabs({ twoRows, onRows }: { twoRows: boolean; onRows?: (r
   return (
     <>
       {missing?.length > 0 && <MissingCells cells={missing} />}
-      <div data-testid="mp-tab-tools" className={cn("self-center flex items-center", twoRows && O.tabToolsStacked)}>
+      <div data-testid="mp-tab-tools" className={cn("self-center flex items-center", pref !== "one" && O.tabToolsStacked)}>
         <SortTabs sort={sort} onSort={setSort} />
       </div>
       <div ref={strip.ref} role="tablist" aria-label="Creator tabs" data-density={density} data-rows={rows}

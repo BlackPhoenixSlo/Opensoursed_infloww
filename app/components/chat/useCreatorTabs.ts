@@ -14,6 +14,7 @@ import { eventBus } from "@/lib/events";
 import type { AccountMeta } from "@/lib/relay";
 import { createKeyedStorage } from "@/lib/storageSync";
 import { amberCircle, type AmberCircle } from "./amberCircle";
+import type { RowsPref } from "./stripLayout";
 import { redCircle, shownUnread, withBumps, type RedCircle } from "./redCircle";
 import { watchMark, type WatchMark } from "./watchMark";
 
@@ -78,7 +79,7 @@ export function useShownCreatorTabs(store: CreatorTabsStore): {
   return { open: shown, circles, ambers, marks, missing, known: ready && (sort !== "unread" || settled) };
 }
 
-type SavedTabs = { order: string[]; closed: string[]; sort?: CreatorSort; oneRow?: true };
+type SavedTabs = { order: string[]; closed: string[]; sort?: CreatorSort; oneRow?: true; twoRows?: true };
 
 const KEY_PREFIX = "chatterly:creator-tabs:v1:";
 const EVENT = "chatterly-creator-tabs-change";
@@ -92,9 +93,9 @@ function isIdList(v: unknown): v is string[] {
 
 function isSavedTabs(v: unknown): v is SavedTabs {
   if (typeof v !== "object" || v === null) return false;
-  const { order, closed, sort, oneRow } = v as Record<string, unknown>;
+  const { order, closed, sort, oneRow, twoRows } = v as Record<string, unknown>;
   return isIdList(order) && isIdList(closed) && (sort === undefined || SORTS.includes(sort as CreatorSort))
-    && (oneRow === undefined || oneRow === true);
+    && (oneRow === undefined || oneRow === true) && (twoRows === undefined || twoRows === true);
 }
 
 function parseSavedTabs(raw: string | null): SavedTabs {
@@ -141,9 +142,10 @@ function useSavedTabs() {
 export function useTwoRows() {
   const { saved, update } = useSavedTabs();
   const setTwoRows = useCallback((on: boolean) => {
-    update(({ oneRow: _dropped, ...rest }) => (on ? rest : { ...rest, oneRow: true }));
+    update(({ oneRow: _one, twoRows: _two, ...rest }) => (on ? { ...rest, twoRows: true } : { ...rest, oneRow: true }));
   }, [update]);
-  return { twoRows: saved.oneRow !== true, setTwoRows };
+  const pref: RowsPref = saved.oneRow ? "one" : saved.twoRows ? "two" : "auto";
+  return { pref, setTwoRows };
 }
 
 export function useCreatorTabs(): CreatorTabsStore {

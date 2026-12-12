@@ -633,4 +633,54 @@ def case_cookie_stream_gen_is_taken_before_the_identity_load() -> None:
         agency_copy._control, actor_token.ROLE, actor_token.DATA, auth._ACTOR, chatters.load_identity = saved
         ic.invalidate()
 
+
+def case_pass_stream_ends_on_the_cells_held_gen_not_the_passes() -> None:
+    import agency_copy
+    import events
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from starlette.requests import Request
+    saved = (agency_copy._held, agency_copy._control, actor_token.ROLE, actor_token.DATA, actor_token._private,
+             actor_token._public, actor_token._agency)
+
+    def request(tok: str) -> Request:
+        return Request({"type": "http", "method": "GET", "path": "/events", "query_string": b"",
+                        "headers": [(b"cookie", f"{actor_token.COOKIE}={tok}".encode())]})
+    try:
+        key = Ed25519PrivateKey.generate()
+        actor_token._private, actor_token._public, actor_token._agency = key, key.public_key(), "acme"
+        tok = actor_token.mint("chatter", "c1", ggen=5)
+        actor_token.ROLE, actor_token.DATA = "data", True
+        agency_copy._held = (time.time(), 3)
+        req = request(tok)
+        assert asyncio.run(actor_token.resolve(req)) is None
+        assert req.state.grant_gen == 3, "pass stream keyed to the pass's gen, not the gen its reads were taken at"
+        agency_copy._held = (time.time(), 4)
+        stream = events.sse_stream(req, "all", actor=req.state.oi_actor, since_gen=req.state.grant_gen)
+        try:
+            asyncio.run(stream.__anext__())
+            raise AssertionError("a revoke the lagging Cell applied after the stream opened left it open")
+        except StopAsyncIteration:
+            pass
+        actor_token.ROLE, actor_token.DATA = "control", False
+        agency_copy._control = (0.0, None)
+        req = request(tok)
+        with _patched_grant_gen(5):
+            assert asyncio.run(actor_token.resolve(req)) is None
+        assert req.state.grant_gen is None, "Control pass stream opened with its gen unreadable"
+    finally:
+        (agency_copy._held, agency_copy._control, actor_token.ROLE, actor_token.DATA, actor_token._private,
+         actor_token._public, actor_token._agency) = saved
+
+
+@contextlib.contextmanager
+def _patched_grant_gen(gen: int):
+    async def read(_s):
+        return gen
+    saved = actor_token.grant_gen
+    actor_token.grant_gen = read
+    try:
+        yield
+    finally:
+        actor_token.grant_gen = saved
+
 _harness.run()

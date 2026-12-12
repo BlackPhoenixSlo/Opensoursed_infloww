@@ -110,14 +110,14 @@ export function buildUrl(path: string, ctx?: RelayContext, opts?: { refresh?: bo
   return url.pathname + url.search;
 }
 
-function buildHeaders(cells: boolean, init?: RequestInit, ctx?: RelayContext): Headers {
+function buildHeaders(cells: boolean, init?: RequestInit, ctx?: RelayContext, background = ctx?.priority === "background"): Headers {
   const headers = new Headers(init?.headers);
   if (!headers.has("Accept")) headers.set("Accept", "application/json");
   if (ctx?.employeeId != null) headers.set("X-Employee-Id", String(ctx.employeeId));
   if (ctx?.accountId) headers.set("X-Account-Id", String(ctx.accountId));
   if (cells && ctx?.cellAccountId && !ctx.accountId) headers.set("X-Account-Id", ctx.cellAccountId);
   if (ctx?.cellId) headers.set("X-Cell-Id", ctx.cellId);
-  if (ctx?.priority === "background") headers.set("X-Priority", "background");
+  if (background) headers.set("X-Priority", "background");
   if (ctx?.caller) headers.set("X-List-Caller", ctx.caller);
   if (ctx?.intent) headers.set("X-List-Intent", ctx.intent);
   if (ctx?.opId) headers.set("X-Op-Id", ctx.opId);
@@ -412,10 +412,10 @@ export async function request<T = unknown>(
   opts?: { refresh?: boolean },
 ): Promise<T> {
   const method = (init?.method ?? "GET").toUpperCase();
-  if (!ctx?.priority && relayPriority(ctx, method) === "background") ctx = { ...ctx, priority: "background" };
+  const background = relayPriority(ctx, method) === "background";
   const url = buildUrl(path, ctx, opts);
   const cells = cellMode();
-  const headers = buildHeaders(cells, init, ctx);
+  const headers = buildHeaders(cells, init, ctx, background);
   const account = routed(url, headers, method, cells);
   const readFence = cells && account && method === "GET" ? fenced.get(account) : undefined;
   // Creator-scoped calls share a URL, and Chrome's per-URL cache lock serialises parallel GETs (measured 20 calls: 4.2 s vs 0.29 s); no-store skips the lock.
@@ -433,7 +433,6 @@ export async function request<T = unknown>(
   const inline = local && !scoped ? takeInline(url) : null;
   const answered = inline && await abortable(inline, init?.signal);
   if (answered) return parseResponse<T>(answered);
-  const background = ctx?.priority === "background";
   const bgRead = background && !ctx?.unqueued && url.startsWith("/api/of/") && method === "GET";
   if (bgRead) await screenSettled(init?.signal);
   const release = bgRead ? await admitBackground(ctx?.accountId ?? null, init?.signal, read != null) : null;

@@ -113,6 +113,7 @@ async def case_guard_chain_drops_leaks_banned_words_and_numbers():
         ("of restricted job, place", {"home_city": "Austin", "occupation": "dog walker"}, [], None),
         ("spanish restricted job", {"real_name": "Jack", "occupation": "menor de edad"}, [], None),
         ("spanish restricted name", {"real_name": "Menor", "home_city": "Austin"}, [], None),
+        ("third person job", {"real_name": "Jack", "occupation": "her driver"}, [], None),
         ("clean", {"real_name": "Jack", "home_city": "Austin"}, ["boston"], "jack from austin"),
     ]
     for name, facts, banned, want in table:

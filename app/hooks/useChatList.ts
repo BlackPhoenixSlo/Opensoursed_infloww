@@ -912,7 +912,7 @@ export function useChatList(params: ChatListParams = {}) {
   const cellQuery = cellMap && scope.kind === "all" ? qc.getQueryCache().get(keyHash) : undefined;
   const cellStatus = useInboxCellStatus(cellQuery);
   const readFromKey = readFrom.join(",");
-  const { grey, loading, causes } = useMemo(() => {
+  const { grey, loading, rereading, causes } = useMemo(() => {
     const grey = new Set(cellStatus.grey);
     if (cellQuery && q.data && !q.isPlaceholderData) {
       q.data.pages.forEach((page, index) => {
@@ -927,7 +927,8 @@ export function useChatList(params: ChatListParams = {}) {
     const shown = readFromKey ? new Set(readFromKey.split(",")) : null;
     if (shown) for (const id of grey) if (!shown.has(id)) grey.delete(id);
     const loading = new Set([...cellStatus.loading].filter((id) => !grey.has(id) && (!shown || shown.has(id))));
-    return { grey, loading, causes: waitCauses([...grey, ...loading], cellStatus.causes) };
+    const rereading = new Set([...loading].filter((id) => cellStatus.rereading.has(id)));
+    return { grey, loading, rereading, causes: waitCauses([...grey, ...loading], cellStatus.causes) };
   }, [cellQuery, cellStatus, limit, q.data, q.isPlaceholderData, readFromKey]);
   const fetchedLive = enabled && !q.isPlaceholderData && q.data?.pages[0]?.session === SESSION;
   const unsettled = useMemo(() => new Set(q.data?.pages.flatMap((page) => page.missing ?? [])), [q.data]);
@@ -969,6 +970,7 @@ export function useChatList(params: ChatListParams = {}) {
     data: rows,
     grey,
     loading,
+    rereading,
     causes,
     failed,
     readFrom,

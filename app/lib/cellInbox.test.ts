@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { OFChatItem } from "@/lib/relayTypes";
 import {
-  accountsWithoutToken, actorOfToken, answeredAccounts, bundleChats, cellsReducer, cellToken, compareCellChats, FOLLOW_UP_MS, followUps, greyAccounts, groupByCell, INITIAL_CELLS, loadingAccounts,
+  accountsWithoutToken, actorOfToken, answeredAccounts, bundleChats, cellsReducer, cellToken, compareCellChats, FOLLOW_UP_MS, followUps, greyAccounts, groupByCell, INITIAL_CELLS, loadingAccounts, rereadingAccounts,
   mergeCellRows, spliceHead, tokenOf, type Action, type CellMap, type CellsState,
 } from "./cellInbox";
 
@@ -106,6 +106,7 @@ describe("cellsReducer", () => {
   const followed = (asked: string[], partial: string[], refreshing: string[] = [], failed: string[] = []): Action =>
     ({ type: "followedUp", offset: 0, scope: S, cell: "s02", asked, retryable: partial, refreshing, failed });
   const failed: Action = { type: "followUpFailed", asked: ["10", "11", "12"], offset: 0, scope: S, cell: "s02" };
+  const rep = (a: Action | Action[], n: number = FOLLOW_UP_MS.length): Action[] => Array.from({ length: n }).flatMap(() => a);
   const view = (s: CellsState) => ({
     grey: [...greyAccounts(s)].sort(), loading: [...loadingAccounts(s)].sort(), accounts: s.cells.s02?.[0]?.accounts,
     due: followUps(s).map((f) => `${f.cell}:${[...f.accounts].sort()}@${f.delayMs}`),
@@ -118,7 +119,7 @@ describe("cellsReducer", () => {
     ["a held (refreshing) answer is loading until its follow-up, never grey", [ask("s02", ["10", "11"]), answered([], ["10"])],
       { grey: [], loading: ["10"], accounts: ["10", "11"], due: [`s02:10@${FOLLOW_UP_MS[0]}`] }],
     ["a held answer whose follow-ups all fail → grey once spent",
-      [ask("s02", ["10", "11"]), answered([], ["10"]), failed, failed, failed],
+      [ask("s02", ["10", "11"]), answered([], ["10"]), ...rep(failed)],
       { grey: ["10"], loading: [], accounts: ["10", "11"], due: [] }],
     ["a follow-up that loads clears it and keeps the Cell's accounts",
       [ask("s02", ["10", "11", "12"]), answered(["11", "12"]), followed(["11", "12"], [])],
@@ -138,37 +139,34 @@ describe("cellsReducer", () => {
     ["a failed follow-up keeps loading and backs off", [ask("s02", ["10", "11"]), answered(["11"]), failed],
       { grey: [], loading: ["11"], accounts: ["10", "11"], due: [`s02:11@${FOLLOW_UP_MS[1]}`] }],
     ["follow-ups run out → grey",
-      [ask("s02", ["10", "11"]), answered(["11"]), followed(["11"], ["11"]), failed, followed(["11"], ["11"])],
+      [ask("s02", ["10", "11"]), answered(["11"]), followed(["11"], ["11"]), failed, ...rep(followed(["11"], ["11"]), FOLLOW_UP_MS.length - 2)],
       { grey: ["11"], loading: [], accounts: ["10", "11"], due: [] }],
     ["follow-ups run out, then a full ask still late → still grey, no more follow-ups",
-      [ask("s02", ["10", "11"]), answered(["11"]), followed(["11"], ["11"]), followed(["11"], ["11"]), followed(["11"], ["11"]),
+      [ask("s02", ["10", "11"]), answered(["11"]), ...rep(followed(["11"], ["11"])),
         ask("s02", ["10", "11"]), answered(["11"])],
       { grey: ["11"], loading: [], accounts: ["10", "11"], due: [] }],
     ["a terminal answer cannot reset a spent budget",
-      [ask("s02", ["10", "11"]), answered(["11"]), failed, failed, failed, ask("s02", ["10", "11"]),
+      [ask("s02", ["10", "11"]), answered(["11"]), ...rep(failed), ask("s02", ["10", "11"]),
         answered([], [], ["11"]), ask("s02", ["10", "11"]), answered(["11"])],
       { grey: ["11"], loading: [], accounts: ["10", "11"], due: [] }],
-    ["follow-ups run out, then it loads → cleared", [ask("s02", ["10", "11"]), answered(["11"]), failed, failed, failed,
+    ["follow-ups run out, then it loads → cleared", [ask("s02", ["10", "11"]), answered(["11"]), ...rep(failed),
       ask("s02", ["10", "11"]), answered([])],
       { grey: [], loading: [], accounts: ["10", "11"], due: [] }],
-    ["follow-ups run out, then a follow-up loads it → cleared", [ask("s02", ["10", "11"]), answered(["11"]), failed, failed,
-      failed, ask("s02", ["10", "11"]), answered(["11"]), followed(["11"], [])],
+    ["follow-ups run out, then a follow-up loads it → cleared", [ask("s02", ["10", "11"]), answered(["11"]), ...rep(failed), ask("s02", ["10", "11"]), answered(["11"]), followed(["11"], [])],
       { grey: [], loading: [], accounts: ["10", "11"], due: [] }],
-    ["follow-ups run out, then an explicit Retry → loading again", [ask("s02", ["10", "11"]), answered(["11"]), failed, failed,
-      failed, { type: "ask", offset: 0, scope: S, cell: "s02", accounts: ["10", "11"], retry: true }],
+    ["follow-ups run out, then an explicit Retry → loading again", [ask("s02", ["10", "11"]), answered(["11"]), ...rep(failed), { type: "ask", offset: 0, scope: S, cell: "s02", accounts: ["10", "11"], retry: true }],
       { grey: [], loading: ["11"], accounts: ["10", "11"], due: [] }],
     ["a subset ask cannot clear another Creator's retry",
       [ask("s02", ["10", "11"]), answered(["11"]), ask("s02", ["10"]), { ...answered([]), asked: ["10"] }],
       { grey: [], loading: ["11"], accounts: ["10", "11"], due: [`s02:11@${FOLLOW_UP_MS[0]}`] }],
-    ["an explicit full retry resets the follow-ups", [ask("s02", ["10", "11"]), answered(["11"]), failed, failed, failed,
+    ["an explicit full retry resets the follow-ups", [ask("s02", ["10", "11"]), answered(["11"]), ...rep(failed),
       { ...ask("s02", ["10", "11"]), retry: true }, answered(["11"])],
       { grey: [], loading: ["11"], accounts: ["10", "11"], due: [`s02:11@${FOLLOW_UP_MS[0]}`] }],
     ["a re-ask still late spends a follow-up", [ask("s02", ["10", "11"]), answered(["11"]), ask("s02", ["10", "11"]),
       answered(["11"])],
       { grey: [], loading: ["11"], accounts: ["10", "11"], due: [`s02:11@${FOLLOW_UP_MS[1]}`] }],
     ["re-asks alone run the budget out → grey", [ask("s02", ["10", "11"]), answered(["11"]),
-      ask("s02", ["10", "11"]), answered(["11"]), ask("s02", ["10", "11"]), answered(["11"]),
-      ask("s02", ["10", "11"]), answered(["11"])],
+      ...rep([ask("s02", ["10", "11"]), answered(["11"])])],
       { grey: ["11"], loading: [], accounts: ["10", "11"], due: [] }],
     ["a failed read stays grey past the wait of a re-ask", [ask("s02", ["10", "11"]), answered(["11"], [], ["11"]),
       ask("s02", ["10", "11"]), { type: "late", offset: 0, scope: S, cell: "s02" }],
@@ -180,11 +178,11 @@ describe("cellsReducer", () => {
       followed(["11"], ["11"])],
       { grey: [], loading: ["11"], accounts: ["10", "11"], due: [`s02:11@${FOLLOW_UP_MS[1]}`] }],
     ["each Creator gets its own follow-ups: a head poll missing both greys only the spent one",
-      [ask("s02", ["10", "11", "12"]), answered(["11"]), followed(["11"], ["11"]), followed(["11"], ["11"]),
+      [ask("s02", ["10", "11", "12"]), answered(["11"]), ...rep(followed(["11"], ["11"]), FOLLOW_UP_MS.length - 1),
         ask("s02", ["10", "11", "12"]), answered(["11", "12"])],
       { grey: ["11"], loading: ["12"], accounts: ["10", "11", "12"], due: [`s02:12@${FOLLOW_UP_MS[0]}`] }],
     ["held rows on every follow-up → grey once spent", [ask("s02", ["10", "11"]), answered([], ["10"]),
-      followed(["10"], [], ["10"]), followed(["10"], [], ["10"]), followed(["10"], [], ["10"])],
+      ...rep(followed(["10"], [], ["10"]))],
       { grey: ["10"], loading: [], accounts: ["10", "11"], due: [] }],
     ["nothing is due while a full ask is in flight; partial stays loading",
       [ask("s02", ["10", "11"]), answered(["11"]), ask("s02", ["10", "11"])],
@@ -222,6 +220,14 @@ describe("cellsReducer", () => {
     const next = cellsReducer(s, { ...answered([]), offset: 25 });
     expect([...loadingAccounts(next, 0)]).toEqual(["11"]);
     expect([...loadingAccounts(next, 25)]).toEqual([]);
+  });
+
+  it("only Creators answered from a restored window count as re-read; deadline and 429 retries do not", () => {
+    const s = run([ask("s02", ["10", "11", "12"]),
+      { type: "answered", offset: 0, scope: S, cell: "s02", asked: ["10", "11", "12"], failed: [], retryable: ["11", "12"], refreshing: ["10"] }]);
+    expect([[...loadingAccounts(s)].sort(), [...rereadingAccounts(s)]]).toEqual([["10", "11", "12"], ["10"]]);
+    const next = cellsReducer(s, { type: "followedUp", offset: 0, scope: S, cell: "s02", asked: ["10"], failed: [], retryable: ["10"] });
+    expect([[...loadingAccounts(next)].sort(), [...rereadingAccounts(next)]]).toEqual([["10", "11", "12"], []]);
   });
 
   it("a follow-up for another scope keeps the same state object", () => {
@@ -294,8 +300,10 @@ describe("bundleChats", () => {
       { accountId: "10", read: "chats", status: 502, detail: { upstream_status: 401 } },
       { accountId: "11", read: "chats", status: 504, detail: { upstream_status: "bundle_deadline" } },
       { accountId: "12", read: "chats", body: { list: [] }, refreshing: true },
+      { accountId: "13", read: "chats", status: 503, detail: { upstream_status: 429 } },
+      { accountId: "14", read: "chats", status: 429, detail: "rate limited" },
     ] });
-    expect(got.retryable).toEqual(["11"]);
+    expect(got.retryable).toEqual(["11", "13", "14"]);
     expect(got.expired).toEqual(["10"]);
     expect(got.refreshing).toEqual(["12"]);
   });

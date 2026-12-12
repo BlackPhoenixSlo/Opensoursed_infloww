@@ -164,10 +164,12 @@ const isCurrent = (s: WelcomeTestState, a: { chatId: string; seq: number }) =>
 
 export const rejoining = (s: WelcomeTestState): boolean => s.inFlight && s.rejoined === s.seq;
 
+const GATEWAY_DROPS = new Set([502, 503, 504]);
+
 export function droppedRequest(e: unknown): boolean {
+  if (e instanceof TypeError || (e instanceof DOMException && e.name === "AbortError")) return true;
   const r = e as { status?: unknown; body?: unknown } | null;
-  if (typeof r?.status !== "number") return true;
-  return r.status >= 500 && (r.body as { detail?: unknown } | null)?.detail == null;
+  return typeof r?.status === "number" && GATEWAY_DROPS.has(r.status) && (r.body as { detail?: unknown } | null)?.detail == null;
 }
 
 const bubbleOf = (p: Part): Bubble =>

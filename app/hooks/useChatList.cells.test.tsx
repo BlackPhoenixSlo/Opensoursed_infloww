@@ -291,7 +291,8 @@ it("one Creator's view never greys on other Creators' trouble", async () => {
   expect([...hook.result.current.all].sort()).toEqual(["20", "30"]);
   expect([...hook.result.current.list.grey]).toEqual([]);
   act(() => setStreamGrey(new Set(["10", "30"])));
-  expect([...hook.result.current.list.grey]).toEqual(["10"]);
+  expect([...hook.result.current.list.grey]).toEqual([]);
+  expect([...hook.result.current.all]).toEqual(["30"]);
 });
 
 it.each<[string, { kind: "all" } | { kind: "model"; accountId: string }]>([
