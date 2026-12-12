@@ -339,6 +339,20 @@ def test_toast_rows_one_per_keyed_item(aid, payload, rows):
     assert all(r["account_id"] == aid and r["event_type"] == "toasts" for r in got)
 
 
+@table("keys, claimed, failed, fresh, store", [
+    (["a", "b"], {"a", "b"}, False, [0, 1], []),
+    (["a", "b"], {"b"}, False, [1], []),
+    (["a", "b"], set(), False, [], []),
+    (["a", None, "a"], {"a"}, False, [0, 1], [1]),
+    (["a", "b", "a"], {"a", "b"}, True, [0, 1], [0, 1]),
+    ([None, None], set(), False, [0, 1], [0, 1]),
+])
+def test_toast_claim_plan(keys, claimed, failed, fresh, store):
+    items = [{"i": i} for i in range(len(keys))]
+    got = ed.toast_claim_plan(items, keys, claimed, failed)
+    assert got == ([items[i] for i in fresh], [items[i] for i in store]), got
+
+
 def test_persist_plan_toasts_split_and_claimed_skipped():
     claimed = ed.PersistItem(A, "toasts", None, {})
     frame = ed.PersistItem(A, "toasts", {"toasts": [{"id": 7}, {"type": "x"}]}, {})

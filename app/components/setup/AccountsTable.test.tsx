@@ -500,6 +500,36 @@ describe("connectivity", () => {
   });
 });
 
+describe("AccountsTable — Finish setup", () => {
+  it("an unfinished Creator shows Finish setup; it opens Edit, and Save clears it", async () => {
+    relayGet.mockImplementation((path: string) => {
+      if (path === "/admin/accounts") {
+        return Promise.resolve({ accounts: [
+          { id: "acct-u", nickname: "Cheyenne", has_session: true, is_active: true },
+          { id: "acct-f", nickname: "Done", has_session: true, is_active: true },
+        ], active_account_id: null });
+      }
+      if (path.startsWith("/health")) return Promise.resolve({ ok: true, accounts: [] });
+      if (path === "/admin/proxies") return Promise.resolve({ proxies: [] });
+      if (path === "/admin/settings/account") return Promise.resolve({ tab: "account", config: { creators: { profiles: {
+        "acct-u": { name: "Cheyenne", gender: "Female", unfinished: true }, "acct-f": { name: "Done", gender: "Female" },
+      } } } });
+      return Promise.resolve({});
+    });
+    relayPut.mockImplementation((_p: string, body: unknown) => Promise.resolve({ tab: "account", config: body }));
+    render(<AccountsTable />, { wrapper });
+    const finish = await screen.findAllByRole("button", { name: "Finish setup" });
+    expect(finish).toHaveLength(1);
+    fireEvent.click(finish[0]);
+    const dlg = await screen.findByRole("dialog", { name: "Edit account details" });
+    fireEvent.click(within(dlg).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(relayPut).toHaveBeenCalled());
+    const body = relayPut.mock.calls.find(([p]) => p === "/admin/settings/account")![1] as { creators: { profiles: Record<string, object> } };
+    expect(body.creators.profiles["acct-u"]).not.toHaveProperty("unfinished", true);
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Finish setup" })).not.toBeInTheDocument());
+  });
+});
+
 describe("AccountsTable modals — Escape", () => {
   function serve() {
     relayGet.mockImplementation((path: string) => {
@@ -544,7 +574,8 @@ describe("AccountsTable modals — Escape", () => {
 
 describe("AddCreatorModal — Done on the linked step", () => {
   it("a double-click saves the account details once, then closes", async () => {
-    let release = () => {};
+    const held: (() => void)[] = [];
+    const release = () => { while (held.length) held.shift()!(); };
     relayGet.mockImplementation((p: string) => p === "/admin/settings/account"
       ? Promise.resolve({ tab: "account", config: { language: "en" } })
       : p === "/admin/proxies" ? Promise.resolve({ proxies: [], pool: { size: 0, account_ids: [] }, accounts: [] })
@@ -552,7 +583,7 @@ describe("AddCreatorModal — Done on the linked step", () => {
     relayPost.mockImplementation((p: string) => Promise.resolve(p === "/admin/session/bootstrap"
       ? { account_id: "acct-new", user_id: 7, session_file: "s.json", x_of_rev: "rev-1" } : {}));
     relayPut.mockImplementation((_p: string, body: unknown) =>
-      new Promise((r) => { release = () => r({ tab: "account", config: body }); }));
+      new Promise((r) => held.push(() => r({ tab: "account", config: body }))));
     const onClose = vi.fn();
     render(<AddCreatorModal extInstalled={null} onClose={onClose} />, { wrapper });
     const d = () => screen.getByRole("dialog");
@@ -573,9 +604,11 @@ describe("AddCreatorModal — Done on the linked step", () => {
     await within(d()).findByText("Account details");
     const done = btn("Done");
     act(() => { done.click(); done.click(); });
-    await waitFor(() => expect(relayPut).toHaveBeenCalled());
+    await waitFor(() => expect(relayPut).toHaveBeenCalledTimes(1));
+    await act(async () => { release(); });
+    await waitFor(() => expect(relayPut).toHaveBeenCalledTimes(2));
     await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
-    expect(relayPut.mock.calls.filter(([p]) => p === "/admin/settings/account")).toHaveLength(1);
+    expect(relayPut.mock.calls.filter(([p]) => p === "/admin/settings/account")).toHaveLength(2);
     expect(relayPatch).toHaveBeenCalledWith("/admin/accounts/acct-new", { nickname: "Bella" });
     expect(relayPut).toHaveBeenCalledWith("/admin/settings/account", expect.objectContaining({
       creators: expect.objectContaining({ profiles: expect.objectContaining({ "acct-new": expect.objectContaining({ name: "Bella", gender: "Female" }) }) }),
@@ -809,7 +842,7 @@ describe("AddCreatorModal — sign-in and link guards", () => {
     await waitFor(() => expect(relayGet).toHaveBeenCalledWith("/admin/settings/account"));
     await paste();
     await waitFor(() => expect(relayPut).toHaveBeenCalledWith("/admin/settings/account", {
-      creators: { profiles: { "acct-d": { name: "Nova", gender: "Female", avatar: undefined } }, drafts: [] },
+      creators: { profiles: { "acct-d": { name: "Nova", gender: "Female", avatar: undefined, unfinished: true } }, drafts: [] },
     }));
   });
 
@@ -912,6 +945,23 @@ describe("AddCreatorModal — sign-in and link guards", () => {
     const posts = relayPost.mock.calls.map(([p]) => p);
     expect(posts).not.toContain("/admin/proxy-pool/assign");
     expect(posts.filter((p) => String(p).startsWith("/admin/reload-session"))).toHaveLength(0);
+  });
+
+  it("closing after the account links keeps the Creator, marked unfinished", async () => {
+    route();
+    relayPost.mockImplementation((p: string) => Promise.resolve(p === "/admin/session/bootstrap"
+      ? { account_id: "acct-u", user_id: 7, session_file: "s.json", x_of_rev: "r" } : {}));
+    relayPut.mockImplementation((_p: string, body: unknown) => Promise.resolve({ tab: "account", config: body }));
+    const onClose = vi.fn();
+    render(<AddCreatorModal extInstalled={null} onClose={onClose} />, { wrapper });
+    await waitFor(() => expect(relayGet).toHaveBeenCalledWith("/admin/settings/account"));
+    throughDetails();
+    await paste();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(onClose).toHaveBeenCalled();
+    await waitFor(() => expect(relayPut).toHaveBeenCalledWith("/admin/settings/account", {
+      language: "en", creators: { profiles: { "acct-u": { name: "Bella", gender: "Female", avatar: undefined, unfinished: true } }, drafts: [] },
+    }));
   });
 
   it("Done refuses to save while the settings are not loaded: the modal stays open", async () => {

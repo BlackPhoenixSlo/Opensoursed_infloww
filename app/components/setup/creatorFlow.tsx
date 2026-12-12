@@ -222,7 +222,9 @@ export function useSaveAccountDetails(profiles: ReturnType<typeof useCreatorProf
         const ids = want ? [...e.account_ids, accountId] : e.account_ids.filter((x) => x !== accountId);
         await relay.put(`/admin/employees/${e.id}/access`, { account_ids: ids });
       }
-      const profile: CreatorProfile = { ...creator, tag: details.tag.trim() || undefined, notes: details.notes.trim() || undefined };
+      const profile: CreatorProfile = {
+        ...creator, tag: details.tag.trim() || undefined, notes: details.notes.trim() || undefined, unfinished: undefined,
+      };
       await profiles.linkAccount(accountId, profile, draftId);
     },
     onSettled: () => {

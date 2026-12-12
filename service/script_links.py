@@ -7,13 +7,12 @@ from hashlib import blake2b
 from json import dumps
 from typing import Any, NamedTuple
 
-from sqlalchemy import and_, delete, func, select, update
+from sqlalchemy import and_, delete, func, or_, select, update
 
 import platforms
 from attribution_backfill import TRACKED_STATUSES
 from db.engine import get_session
 from db.models import Message, SavedReply, Transaction as T
-from db.of_writer import snapshot_session
 from isotime import iso_z
 from of_rich_text import of_plain
 
@@ -187,6 +186,13 @@ _TEXT_INDEX_CACHE: OrderedDict[bytes, dict[tuple[str, int], _Step | None]] = Ord
 
 
 async def _text_index(s: Any, account_id: str) -> dict[tuple[str, int], _Step | None]:
+    import read_cache
+    tables = ("saved_replies",)
+    ckey = ("script_text_index", account_id)
+    hit, cached = read_cache.get(tables, ckey, s=s)
+    if hit:
+        return cached
+    st = read_cache.stamp(tables)
     result = await s.execute(select(SavedReply.text, SavedReply.price_cents, *STEP_COLUMNS)
                              .where(SavedReply.account_id == account_id).order_by(SavedReply.id))
     rows = tuple(tuple(row) for row in result)
@@ -199,6 +205,7 @@ async def _text_index(s: Any, account_id: str) -> dict[tuple[str, int], _Step | 
             _TEXT_INDEX_CACHE.popitem(last=False)
     else:
         _TEXT_INDEX_CACHE.move_to_end(key)
+    read_cache.store(tables, ckey, index, st, s=s)
     return index
 
 
@@ -212,36 +219,42 @@ def _build_text_index(rows: tuple) -> dict[tuple[str, int], _Step | None]:
     return index
 
 
-async def _text_sends(s: Any, account_id: str, *scope: Any) -> list[_Match]:
-    from automations._reserved_scripts import is_reserved_name
-    loose = (await s.execute(select(Message.body, *SEND_COLUMNS).select_from(_linked()).where(
-        *scope, Message.saved_reply_id.is_(None), Message.body != "",
-    ))).all()
-    if not loose:
-        return []
-    index = await _text_index(s, account_id)
-    matches = []
-    for body, *columns in loose:
-        send = _Send(*columns)
-        step = index.get((text_key(body), send.price))
-        if step is not None and step.script_id is not None and not is_reserved_name(step.script_id):
-            matches.append(_Match(send, step, "text"))
-    return matches
-
-
 async def fan_sent(account_id: str, fan_id: int) -> list[dict[str, Any]]:
-    linked = _linked().join(SavedReply.__table__, and_(
-        SavedReply.id == Message.saved_reply_id, SavedReply.account_id == Message.account_id))
+    from automations._reserved_scripts import is_reserved_name
+
     scope = (Message.account_id == account_id, Message.fan_id == fan_id,
              Message.direction == "out", Message.is_unsent.is_(False))
-    async with snapshot_session() as s:
-        rows = await s.execute(select(*SEND_COLUMNS, *STEP_COLUMNS).select_from(linked).where(
-            *scope, SavedReply.script_id.is_not(None),
-        ))
-        stamped = [_Match(_Send(*r[:len(SEND_COLUMNS)]), _Step(*r[len(SEND_COLUMNS):]), "link") for r in rows]
-        sends = sorted(stamped + await _text_sends(s, account_id, *scope),
-                       key=lambda match: (match.send.at, match.send.message_id), reverse=True)
-        linkage = not platforms.lacks_for_account(account_id, platforms.Lack.PURCHASE_LINKAGE)
+    linkage = not platforms.lacks_for_account(account_id, platforms.Lack.PURCHASE_LINKAGE)
+    joined = _linked().outerjoin(SavedReply.__table__, and_(
+        SavedReply.id == Message.saved_reply_id, SavedReply.account_id == Message.account_id))
+    async with get_session() as s:
+        rows = (await s.execute(
+            select(Message.saved_reply_id, Message.body, *SEND_COLUMNS, *STEP_COLUMNS)
+            .select_from(joined)
+            .where(*scope, or_(
+                SavedReply.script_id.is_not(None),
+                and_(Message.saved_reply_id.is_(None), Message.body != ""),
+            ))
+        )).all()
+        n_send = len(SEND_COLUMNS)
+        sends: list[_Match] = []
+        loose: list[tuple[str, _Send]] = []
+        for r in rows:
+            saved_reply_id, body = r[0], r[1]
+            send = _Send(*r[2:2 + n_send])
+            if saved_reply_id is not None:
+                step = _Step(*r[2 + n_send:])
+                if step.id is not None and step.script_id is not None:
+                    sends.append(_Match(send, step, "link"))
+            elif body:
+                loose.append((body, send))
+        if loose:
+            index = await _text_index(s, account_id)
+            for body, send in loose:
+                step = index.get((text_key(body), send.price))
+                if step is not None and step.script_id is not None and not is_reserved_name(step.script_id):
+                    sends.append(_Match(send, step, "text"))
+        sends.sort(key=lambda match: (match.send.at, match.send.message_id), reverse=True)
         priced = linkage and any(match.send.price > 0 for match in sends)
         ledger_status, paired = await _receipt_pairs(s, account_id, fan_id) if priced else ({}, set())
     out: dict[int, dict[str, Any]] = {}

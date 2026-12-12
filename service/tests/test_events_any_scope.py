@@ -42,8 +42,8 @@ def toast(aid, *types: str) -> dict:
     return {"toasts": [{"id": i, "type": t, "text": "x"} for i, t in enumerate(types)], "__account_id": aid}
 
 
-def sub(aid, sub_type: str = "new_subscriber") -> dict:
-    return {"toasts": [{"id": 1, "type": "subscribed", "subType": sub_type, "text": "x"}], "__account_id": aid}
+def sub(aid, sub_type: str = "new_subscriber", raw: str = "subscribed") -> dict:
+    return {"toasts": [{"id": 1, "type": raw, "subType": sub_type, "text": "x"}], "__account_id": aid}
 
 
 def replied(aid) -> dict:
@@ -94,6 +94,8 @@ def chat_tip(aid, fan=7) -> dict:
     (f"model:{A}", MINE, toast(B, "subscribed", "commented"), False),
     (f"model:{A}", MINE, sub(B), True),
     (f"model:{A}", MINE, sub(B, "new_subscriber_trial"), True),
+    (f"model:{A}", MINE, sub(B, raw="subscriber"), True),
+    (f"model:{A}", MINE, sub(B, raw="Subscription"), True),
     (f"model:{A}", MINE, sub(B, "returning_subscriber"), False),
     (f"model:{A}", MINE, sub(C), False),
     (f"model:{A}", None, sub(B), False),

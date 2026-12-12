@@ -3,7 +3,7 @@ import { useCallback, useRef, useState } from "react";
 
 import type { AccountDetails, useSaveAccountDetails } from "@/components/setup/creatorFlow";
 import type { LinkContext, Resume } from "@/components/setup/fanvueConnect";
-import type { CreatorDetails } from "@/lib/creatorProfiles";
+import type { CreatorDetails, CreatorProfile } from "@/lib/creatorProfiles";
 import { PLATFORMS, platformRow, type LoginMethod, type Platform } from "@/lib/platformTable";
 import type { Employee } from "@/lib/relay";
 
@@ -162,6 +162,15 @@ export function wizardReducer(state: WizardState, action: WizardAction): WizardS
     case "resumeUsed":
       return state.resume ? { ...state, resume: undefined } : state;
   }
+}
+
+export function linkTimeWrite(
+  s: Pick<WizardState, "recovery" | "draftId" | "details">, hasProfile: boolean,
+): { profile: CreatorProfile } | "dropDraft" | null {
+  if (s.recovery) return null;
+  if (hasProfile) return s.draftId ? "dropDraft" : null;
+  const { name, gender, avatar } = s.details;
+  return { profile: { name, gender, avatar, unfinished: true } };
 }
 
 export const profileName = (me: { name?: string | null; username?: string | null } | null | undefined): string =>

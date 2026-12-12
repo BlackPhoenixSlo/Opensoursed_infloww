@@ -171,13 +171,13 @@ async def evict_payloads_once(
         before = await _payload_bytes(conn)
         over = before - budget
 
-        if over > 0:
+        for claim_keys_until in (keep, cutoff):
             while freed < over:
                 row = (await conn.exec_driver_sql(
                     "SELECT COALESCE(SUM(LENGTH(payload_json)), 0), COUNT(*) FROM "
                     "(SELECT payload_json FROM event_inbox "
                     f" WHERE {_PRUNABLE} ORDER BY rowid ASC LIMIT ?)",
-                    (cutoff, keep, bsize),
+                    (cutoff, claim_keys_until, bsize),
                 )).first()
                 nbytes, cnt = int(row[0] or 0), int(row[1] or 0)
                 if cnt == 0:
@@ -186,7 +186,7 @@ async def evict_payloads_once(
                     "DELETE FROM event_inbox WHERE rowid IN "
                     f"(SELECT rowid FROM event_inbox WHERE {_PRUNABLE} "
                     " ORDER BY rowid ASC LIMIT ?)",
-                    (cutoff, keep, bsize),
+                    (cutoff, claim_keys_until, bsize),
                 )
                 deleted_events += cnt
                 freed += nbytes

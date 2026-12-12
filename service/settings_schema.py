@@ -8,7 +8,9 @@ from zoneinfo import available_timezones
 
 from sqlalchemy import select
 
+from db.engine import get_session
 from db.models import VERSIONED_SETTINGS_TABS, SettingsVersion, UserSetting
+import permission_cache
 from tx_rollup import CONVERTERS_WINDOW_MAX_S, CONVERTERS_WINDOW_MIN_S
 
 Error = tuple[str, str]
@@ -312,9 +314,33 @@ def _loads(raw: str | None) -> dict[str, Any]:
     return loaded if isinstance(loaded, dict) else {}
 
 
+_SETTINGS_TABLES = frozenset({"user_settings", "settings_versions"})
+
+
+def all_tabs_cached(user_id: str) -> bool:
+    return permission_cache.get(("user_settings_all", user_id)) is not None
+
+
 async def read_blob(s, user_id: str, tab: str) -> dict[str, Any]:
     if tab in VERSIONED_SETTINGS_TABS:
         return blob_at(await versions(s, user_id, tab), datetime.utcnow())
+    if not permission_cache.session_dirty(s, _SETTINGS_TABLES):
+        key = ("user_settings_all", user_id)
+        if (hit := permission_cache.get(key)) is not None:
+            return _loads(hit.get(tab))
+        gen = permission_cache.generation()
+        if s is None:
+            async with get_session() as fresh:
+                rows = (await fresh.execute(
+                    select(UserSetting.tab, UserSetting.config_json).where(UserSetting.user_id == user_id)
+                )).all()
+        else:
+            rows = (await s.execute(
+                select(UserSetting.tab, UserSetting.config_json).where(UserSetting.user_id == user_id)
+            )).all()
+        by_tab = {t: cj for t, cj in rows}
+        permission_cache.store(key, by_tab, gen)
+        return _loads(by_tab.get(tab))
     row = await s.get(UserSetting, (user_id, tab))
     return _loads(row.config_json if row is not None else None)
 
@@ -327,12 +353,24 @@ async def version_rows(s, user_id: str, tab: str) -> list[SettingsVersion]:
 
 
 async def versions(s, user_id: str, tab: str) -> list[tuple[datetime, dict[str, Any]]]:
-    out: list[tuple[datetime, dict[str, Any]]] = []
-    for row in await version_rows(s, user_id, tab):
-        if out and out[-1][0] == row.effective_from:
-            out.pop()
-        out.append((row.effective_from, _loads(row.config_json)))
-    return out
+    dirty = permission_cache.session_dirty(s, _SETTINGS_TABLES)
+    key = ("settings_versions", user_id, tab)
+    if not dirty and (hit := permission_cache.get(key)) is not None:
+        return [(at, _loads(cj)) for at, cj in hit]
+    gen = permission_cache.generation()
+    if s is None:
+        async with get_session() as fresh:
+            rows = await version_rows(fresh, user_id, tab)
+    else:
+        rows = await version_rows(s, user_id, tab)
+    raw_out: list[tuple[datetime, str | None]] = []
+    for row in rows:
+        if raw_out and raw_out[-1][0] == row.effective_from:
+            raw_out.pop()
+        raw_out.append((row.effective_from, row.config_json))
+    if not dirty:
+        permission_cache.store(key, tuple(raw_out), gen)
+    return [(at, _loads(cj)) for at, cj in raw_out]
 
 
 def blob_at(versions: list[tuple[datetime, dict[str, Any]]], ts: datetime) -> dict[str, Any]:

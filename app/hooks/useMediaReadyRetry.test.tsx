@@ -2,7 +2,7 @@ import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { OFMedia, OFMessage } from "@/lib/relay";
-import { mediaProcessing, processingKey, retryDelay, RETRY_DELAYS_MS, useMediaReadyRetry } from "./useMediaReadyRetry";
+import { mediaProcessing, nextRetryDelay, processingKey, RETRY_AT_MS, useMediaReadyRetry } from "./useMediaReadyRetry";
 
 const NOW = Date.parse("2026-12-12T05:05:40Z");
 const fresh = { url: null as unknown as string };
@@ -39,36 +39,67 @@ describe("processingKey", () => {
   ])("%s", (_n, list, want) => expect(processingKey(list, NOW)).toBe(want));
 });
 
-it("backs off then stops at ~2 min", () => {
-  expect(RETRY_DELAYS_MS.map((_, i) => retryDelay(i))).toEqual([3_000, 6_000, 12_000, 24_000, 30_000, 45_000]);
-  expect(RETRY_DELAYS_MS.reduce((a, b) => a + b, 0)).toBe(120_000);
-  expect(retryDelay(RETRY_DELAYS_MS.length)).toBeNull();
+describe("nextRetryDelay", () => {
+  it.each<[number, number | null]>([
+    [0, 3_000],
+    [3_000, 6_000],
+    [10_000, 11_000],
+    [119_000, 1_000],
+    [120_000, null],
+    [600_000, null],
+  ])("age %i ms waits %s", (age, want) => expect(nextRetryDelay(NOW - age, NOW)).toBe(want));
 });
 
 describe("useMediaReadyRetry", () => {
   beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(NOW); });
   afterEach(() => vi.useRealTimers());
 
+  const born = "2026-12-12T05:05:40Z";
+
   it("re-pulls the chat on backoff until the voice note is ready", () => {
     const refetch = vi.fn();
-    const { rerender } = renderHook(({ list }) => useMediaReadyRetry("a:1", list, NOW, refetch), { initialProps: { list: [msg()] } });
+    const { rerender } = renderHook(({ list }) => useMediaReadyRetry("a:1", list, NOW, refetch), { initialProps: { list: [msg({ createdAt: born })] } });
     act(() => { vi.advanceTimersByTime(2_999); });
     expect(refetch).not.toHaveBeenCalled();
     act(() => { vi.advanceTimersByTime(1); });
     expect(refetch).toHaveBeenCalledTimes(1);
     act(() => { vi.advanceTimersByTime(6_000); });
     expect(refetch).toHaveBeenCalledTimes(2);
-    rerender({ list: [settled()] });
+    rerender({ list: [msg({ createdAt: born, media: [voice({ isReady: true, files: { full: ready } })] })] });
     act(() => { vi.advanceTimersByTime(120_000); });
     expect(refetch).toHaveBeenCalledTimes(2);
   });
 
   it("gives up after the last delay", () => {
     const refetch = vi.fn();
-    const list = [msg()];
+    const list = [msg({ createdAt: born })];
     renderHook(() => useMediaReadyRetry("a:1", list, NOW, refetch));
     for (let i = 0; i < 10; i++) act(() => { vi.advanceTimersByTime(60_000); });
-    expect(refetch).toHaveBeenCalledTimes(RETRY_DELAYS_MS.length);
+    expect(refetch).toHaveBeenCalledTimes(RETRY_AT_MS.length);
+  });
+
+  it("a remount or a changed waiting set past the ladder does not re-arm", () => {
+    const refetch = vi.fn();
+    const first = renderHook(() => useMediaReadyRetry("a:1", [msg({ createdAt: born })], NOW, refetch));
+    act(() => { vi.advanceTimersByTime(130_000); });
+    expect(refetch).toHaveBeenCalledTimes(RETRY_AT_MS.length);
+    first.unmount();
+    const later = NOW + 130_000;
+    const { rerender } = renderHook(({ list }) => useMediaReadyRetry("a:1", list, later, refetch),
+      { initialProps: { list: [msg({ createdAt: born })] } });
+    rerender({ list: [msg({ createdAt: born }), msg({ id: 102, createdAt: born })] });
+    act(() => { vi.advanceTimersByTime(120_000); });
+    expect(refetch).toHaveBeenCalledTimes(RETRY_AT_MS.length);
+  });
+
+  it("a remount mid-ladder resumes at the message's age", () => {
+    const refetch = vi.fn();
+    vi.setSystemTime(NOW + 10_000);
+    renderHook(() => useMediaReadyRetry("a:1", [msg({ createdAt: born })], NOW + 10_000, refetch));
+    act(() => { vi.advanceTimersByTime(10_999); });
+    expect(refetch).not.toHaveBeenCalled();
+    act(() => { vi.advanceTimersByTime(1); });
+    expect(refetch).toHaveBeenCalledTimes(1);
   });
 
   it("stops when the chat closes", () => {

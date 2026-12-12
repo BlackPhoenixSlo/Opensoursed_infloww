@@ -18,6 +18,7 @@ from automation_registry import canonical_kind, kind_family
 import events
 import run_decide
 import send_ops
+import permission_cache
 from side_effect_gate import write_refusal
 
 log = logging.getLogger("of-relay.automation")
@@ -216,17 +217,55 @@ async def rule_is_live(s, rule_id: int) -> bool:
     return rule is not None and bool(rule.is_enabled)
 
 
-async def enabled_rule_id(account_id: str, kind: str, *, session=None) -> int | None:
+class EnabledRule(NamedTuple):
+    id: int
+    account_id: str
+    kind: str
+    trigger_json: str | None
+    steps_json: str | None
+    quiet_hours_json: str | None
+
+
+_RULES_TABLES = frozenset({"automation_rules"})
+_rules_cache = permission_cache.TableCache(_RULES_TABLES)
+
+
+async def enabled_rules_snapshot(*, session=None) -> tuple[EnabledRule, ...]:
+    dirty = permission_cache.session_dirty(session, _RULES_TABLES)
+    key = ("enabled_rules",)
+    if not dirty and (hit := _rules_cache.get(key)) is not None:
+        return hit
+    gen = _rules_cache.generation()
+    stmt = (
+        select(
+            AutomationRule.id,
+            AutomationRule.account_id,
+            AutomationRule.kind,
+            AutomationRule.trigger_json,
+            AutomationRule.steps_json,
+            AutomationRule.quiet_hours_json,
+        )
+        .where(AutomationRule.is_enabled.is_(True))
+        .order_by(AutomationRule.id)
+    )
     if session is None:
         async with get_session() as s:
-            return await enabled_rule_id(account_id, kind, session=s)
-    return (await session.execute(
-        select(AutomationRule.id).where(
-            AutomationRule.account_id == str(account_id),
-            AutomationRule.kind.in_(kind_family(kind)),
-            AutomationRule.is_enabled.is_(True),
-        ).order_by(AutomationRule.id).limit(1)
-    )).scalar_one_or_none()
+            rows = (await s.execute(stmt)).all()
+    else:
+        rows = (await session.execute(stmt)).all()
+    snap = tuple(EnabledRule(int(r[0]), str(r[1]), r[2], r[3], r[4], r[5]) for r in rows)
+    if not dirty:
+        _rules_cache.store(key, snap, gen)
+    return snap
+
+
+async def enabled_rule_id(account_id: str, kind: str, *, session=None) -> int | None:
+    aid = str(account_id)
+    kinds = set(kind_family(kind))
+    for rule in await enabled_rules_snapshot(session=session):
+        if rule.account_id == aid and rule.kind in kinds:
+            return rule.id
+    return None
 
 
 # Follow-on drips/resends carry the rule id so OFF reaches them but are not the rule firing: the cadence anchor skips them.

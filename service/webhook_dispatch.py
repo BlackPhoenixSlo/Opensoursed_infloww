@@ -21,6 +21,7 @@ from db.models import (
 import automation_executor as ax
 import platforms
 import relay_hooks
+import permission_cache
 import webhook_dispatch_decide as decide
 from side_effect_gate import burst_refusal
 from automation_registry import kind_family
@@ -58,19 +59,39 @@ async def _reader(s):
             yield fresh
 
 
-async def _load_config(account_id: str, *, s=None) -> dict | None:
-    async with _reader(s) as s:
-        cfg = await s.get(AccountAiConfig, str(account_id))
-    if cfg is None or not cfg.webhook_config_json:
+_AI_CFG_TABLES = frozenset({"account_ai_config"})
+_MASS_RUN_TABLES = frozenset({"mass_runs"})
+_ai_cfg_cache = permission_cache.TableCache(_AI_CFG_TABLES)
+_mass_run_cache = permission_cache.TableCache(_MASS_RUN_TABLES)
+_MISSING = object()
+
+
+def _parse_webhook_config(account_id: str, raw: str | None) -> dict | None:
+    if not raw:
         return None
     try:
-        data = json.loads(cfg.webhook_config_json) or {}
+        data = json.loads(raw) or {}
     except Exception:
         log.warning("bad_webhook_config_json account=%s", account_id, exc_info=True)
         return None
     if not (isinstance(data, dict) and data.get("enabled")):
         return None
     return data
+
+
+async def _load_config(account_id: str, *, s=None) -> dict | None:
+    aid = str(account_id)
+    dirty = permission_cache.session_dirty(s, _AI_CFG_TABLES)
+    key = ("wh_cfg", aid)
+    if not dirty and (hit := _ai_cfg_cache.get(key)) is not None:
+        return None if hit is _MISSING else _parse_webhook_config(account_id, hit)
+    gen = _ai_cfg_cache.generation()
+    async with _reader(s) as r:
+        cfg = await r.get(AccountAiConfig, aid)
+    raw = cfg.webhook_config_json if cfg is not None and cfg.webhook_config_json else None
+    if not dirty:
+        _ai_cfg_cache.store(key, raw if raw is not None else _MISSING, gen)
+    return _parse_webhook_config(account_id, raw)
 
 
 def _response_delay(cfg: dict) -> float:
@@ -209,15 +230,24 @@ async def _blasted_recently(account_id: str, *, s=None) -> bool:
     from event_transcoder import blasted_within
     if blasted_within(account_id, seconds=_BLAST_SCRAPE_WINDOW.total_seconds()):
         return True
-    async with _reader(s) as s:
-        hit = (await s.execute(
+    aid = str(account_id)
+    dirty = permission_cache.session_dirty(s, _MASS_RUN_TABLES)
+    key = ("blasted", aid)
+    if not dirty and (hit := _mass_run_cache.get(key)) is not None:
+        return hit
+    gen = _mass_run_cache.generation()
+    async with _reader(s) as r:
+        hit = (await r.execute(
             select(MassRun.id).where(
-                MassRun.account_id == str(account_id),
+                MassRun.account_id == aid,
                 MassRun.sent_at.is_not(None),
                 MassRun.sent_at >= datetime.utcnow() - _BLAST_SCRAPE_WINDOW,
             ).limit(1)
         )).first()
-    return hit is not None
+    val = hit is not None
+    if not dirty:
+        _mass_run_cache.store(key, val, gen)
+    return val
 
 
 async def _scrape_allowed(account_id: str, *, s=None) -> bool:
@@ -278,13 +308,31 @@ GEN_INFO_PICK_SOURCE = "gen_info_pick"
 
 
 async def history_deferred(account_id: str, fan_id: int, *, s=None) -> bool:
+    import read_cache
+    aid, fid = str(account_id), int(fan_id)
+    tables = ("scrape_history",)
+    key = ("deferred_fans", aid)
+    if read_cache.session_dirty(s, tables):
+        async with _reader(s) as s:
+            at = (await s.execute(
+                select(ScrapeHistory.history_deferred_at).where(
+                    ScrapeHistory.account_id == aid,
+                    ScrapeHistory.fan_id == fid)
+            )).scalar_one_or_none()
+        return at is not None
+    hit, cached = read_cache.get(tables, key, s=s)
+    if hit:
+        return fid in cached
+    st = read_cache.stamp(tables)
     async with _reader(s) as s:
-        at = (await s.execute(
-            select(ScrapeHistory.history_deferred_at).where(
-                ScrapeHistory.account_id == str(account_id),
-                ScrapeHistory.fan_id == int(fan_id))
-        )).scalar_one_or_none()
-    return at is not None
+        rows = (await s.execute(
+            select(ScrapeHistory.fan_id).where(
+                ScrapeHistory.account_id == aid,
+                ScrapeHistory.history_deferred_at.is_not(None))
+        )).scalars().all()
+    deferred = frozenset(int(x) for x in rows)
+    read_cache.store(tables, key, deferred, st, s=s)
+    return fid in deferred
 
 
 async def backfill_if_deferred(account_id: str, fan_id: int, at: int) -> None:
@@ -301,6 +349,15 @@ async def backfill_if_deferred(account_id: str, fan_id: int, at: int) -> None:
 
 
 async def _dispatch_inbound(account_id: str, fan_id: int, message_id: int) -> None:
+    aid = str(account_id)
+    from event_transcoder import blasted_within
+    if (
+        not blasted_within(account_id, seconds=_BLAST_SCRAPE_WINDOW.total_seconds())
+        and _mass_run_cache.get(("blasted", aid)) is False
+        and (cached_cfg := _ai_cfg_cache.get(("wh_cfg", aid))) is not None
+        and (cached_cfg is _MISSING or _parse_webhook_config(account_id, cached_cfg) is None)
+    ):
+        return
     async with get_session() as s:
         try:
             blasted = await _blasted_recently(account_id, s=s)

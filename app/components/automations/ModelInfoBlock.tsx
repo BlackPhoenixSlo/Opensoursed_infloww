@@ -116,7 +116,7 @@ function ModelInfoForm({ accountId, resp, draftFromImages, saveNote }: {
           {draft.notes.map((n) => <li key={n}>{n}</li>)}
         </ul>
       )}
-      {draft.notes.includes(NEED_DESCRIBE) && <DescribeVaultButton accountId={accountId} />}
+      {draft.needDescribe && <DescribeVaultButton accountId={accountId} />}
     </>
   );
 }

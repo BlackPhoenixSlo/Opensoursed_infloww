@@ -225,13 +225,18 @@ function markSeeded() {
 }
 
 
+function blockNavigation(event) {
+  event.preventDefault();
+  if (event.isMainFrame !== false) reloadCauses.drop(event.sender.id);
+}
+
 function guardNavigation(event, url) {
   const appOrigin = originOf(currentConfig().base);
   let u;
   try {
     u = new URL(url);
   } catch {
-    event.preventDefault();
+    blockNavigation(event);
     return;
   }
   if (appOrigin && u.origin === appOrigin) return;
@@ -242,7 +247,7 @@ function guardNavigation(event, url) {
   }
   // Matching the last two hostname labels keeps OF capture login redirects in-window.
   if (curHost && u.hostname && regDomain(u.hostname) === regDomain(curHost)) return;
-  event.preventDefault();
+  blockNavigation(event);
   if (EXTERNAL_SCHEMES.has(u.protocol)) shell.openExternal(url);
 }
 
@@ -534,7 +539,6 @@ async function loadApp(cause) {
     await mainWindow.loadURL(target);
   } catch (err) {
     if (IS_DEV) console.warn("[loadApp] loadURL rejected:", err && err.message);
-    if (blockedRedirect) reloadCauses.drop(wc.id);
     if (blockedRedirect) showLoadProblem(`The server redirected to ${displayUrl(blockedRedirect)}.`, target);
     return;
   } finally {

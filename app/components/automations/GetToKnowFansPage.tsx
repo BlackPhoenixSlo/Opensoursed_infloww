@@ -23,6 +23,7 @@ import {
 } from "@/components/automations/WelcomeTuningForm";
 import { useOptionalChatter } from "@/contexts/ChatterContext";
 import { useOptionalUser } from "@/contexts/UserContext";
+import { isChatterOnly } from "@/lib/session";
 import type { CreatorPick } from "@/components/shell/CreatorRail";
 import { PageFrame } from "@/components/shell/PageFrame";
 import { IfModal } from "@/components/ui/ifModal";
@@ -61,7 +62,7 @@ function GetToKnowFans({ accountId, creators }: { accountId: string; creators: C
   const rule = rules.find((r) => r.is_enabled) ?? rules[0] ?? null;
   const on = rules.some((r) => r.is_enabled);
   const meta = kindsQ.data?.find((k) => k.kind === KIND);
-  const chatterOnly = !useOptionalUser()?.user && !!useOptionalChatter()?.chatter;
+  const chatterOnly = isChatterOnly(useOptionalUser()?.user, useOptionalChatter()?.chatter);
 
   const actions = (
     <>
@@ -96,7 +97,8 @@ function GetToKnowFans({ accountId, creators }: { accountId: string; creators: C
 
         {/* Not keyed by rule: the switch creating or parking the rule must never re-seed typed settings. */}
         {rulesQ.data !== undefined && meta && (
-          <RuleSettings accountId={accountId} rule={rule} meta={meta} welcomeFrom={automationWelcome(rulesQ.data)} />
+          <RuleSettings accountId={accountId} rule={rule} meta={meta} welcomeFrom={automationWelcome(rulesQ.data)}
+            chatterOnly={chatterOnly} />
         )}
 
         <ModelInfoBlock accountId={accountId} draftFromImages={!chatterOnly} />
@@ -105,8 +107,8 @@ function GetToKnowFans({ accountId, creators }: { accountId: string; creators: C
   );
 }
 
-function RuleSettings({ accountId, rule, meta, welcomeFrom }: {
-  accountId: string; rule: AutomationRule | null; meta: AutomationKind; welcomeFrom: string | null;
+function RuleSettings({ accountId, rule, meta, welcomeFrom, chatterOnly }: {
+  accountId: string; rule: AutomationRule | null; meta: AutomationKind; welcomeFrom: string | null; chatterOnly: boolean;
 }) {
   const saveM = useSaveRule(accountId);
   const [initial] = useState(() => initState(rule ? rule.payload ?? {} : undefined, meta));
@@ -114,9 +116,6 @@ function RuleSettings({ accountId, rule, meta, welcomeFrom }: {
   const [saves, setSaves] = useState(0);
   const [moreOpen, setMoreOpen] = useState(false);
   const [graphOpen, setGraphOpen] = useState(false);
-  const user = useOptionalUser()?.user;
-  const chatter = useOptionalChatter()?.chatter;
-  const chatterOnly = !user && !!chatter;
   const { cutoff, media, caption, price, offers, allFolders, prices, photos, videos } = state.draft;
   const lim = limitsOf(meta);
   const { cutMin, cutMax } = lim;
@@ -126,7 +125,7 @@ function RuleSettings({ accountId, rule, meta, welcomeFrom }: {
   const verdict = usePageSave(saveM, unsaved(state), dispatch);
   const invalid = invalidReason(state.draft, lim);
   const draftTuning = state.draft.tuning;
-  const baseTuning = (state.sent ?? initial.draft).tuning;
+  const baseTuning = state.sent?.tuning;
   const tuningProps = draftTuning && defaults && tuningMeta
     ? { d: draftTuning, defaults, meta: tuningMeta, edit: (a: TuningAction) => verdict.edit({ type: "tuning", a }) }
     : null;
@@ -177,7 +176,7 @@ function RuleSettings({ accountId, rule, meta, welcomeFrom }: {
           )}
         </div>
         <OfferRows accountId={accountId} offers={offers} allFolders={allFolders} price={price} prices={prices}
-          photos={photos} videos={videos} limits={lim} edit={verdict.edit} />
+          photos={photos} videos={videos} limits={lim} edit={verdict.edit} chatterOnly={chatterOnly} />
       </FormBlock>
 
       {tuningProps && <ImportantSettings {...tuningProps} fromAutomation={welcomeFrom} />}

@@ -90,6 +90,7 @@ from job_queue import (  # noqa: F401 — re-exports
     cancel_jobs_missed_while_off,
     current_rule_id,
     enabled_rule_id,
+    enabled_rules_snapshot,
     enqueue_followup,
     enqueue_job,
     rule_is_live,
@@ -373,26 +374,43 @@ def _held_accounts(pairs, notes: _HoldNotes | None) -> set[str]:
 async def _due_job_pairs(notes: _HoldNotes | None = None) -> list[dispatch_plan.Pair]:
     now = datetime.utcnow()
     off = await account_health.deactivated_ids()
-    auto_emp = await _automation_employee()
     per_fan = [k for kind in _PER_FAN_KINDS for k in kind_family(kind)]
     fan = case((ScheduledJob.kind.in_(per_fan), JOB_FAN), else_=None)
     async with get_session() as s:
-        rows = (
+        raw = (
             await s.execute(
                 select(ScheduledJob.account_id, ScheduledJob.kind,
-                       func.max(case((_by_operator(auto_emp), 1), else_=0)),
+                       ScheduledJob.created_by_employee_id,
                        func.min(ScheduledJob.run_at), fan)
                 .where(
                     ScheduledJob.status == "pending",
                     ScheduledJob.run_at <= now,
                     *(_owned_only(ScheduledJob.account_id) if _CELLS else ()),
                 )
-                .group_by(ScheduledJob.account_id, ScheduledJob.kind, fan)
+                .group_by(ScheduledJob.account_id, ScheduledJob.kind,
+                          ScheduledJob.created_by_employee_id, fan)
             )
         ).all()
+        if not raw:
+            return []
+        auto_emp = await _automation_employee()
+        grouped: dict[tuple, list] = {}
+        for acct, kind, emp_id, run_at, fan_val in raw:
+            key = (acct, kind, fan_val)
+            is_op = emp_id is not None and emp_id != auto_emp
+            ep = _epoch(run_at)
+            cur = grouped.get(key)
+            if cur is None:
+                grouped[key] = [is_op, ep]
+            else:
+                if is_op:
+                    cur[0] = True
+                if ep < cur[1]:
+                    cur[1] = ep
+        rows = [(k[0], k[1], v[0], v[1], k[2]) for k, v in grouped.items()]
         held = _held_accounts(((r[0], r[1]) for r in rows), notes) if _CELLS else frozenset()
     return [dispatch_plan.Pair(r[0], r[1], bool(r[2]) and canonical_kind(r[1]) in _OPERATOR_KINDS,
-                               _epoch(r[3]), r[4])
+                               r[3], r[4])
             for r in rows if r[0] not in off and str(r[0]) not in held]
 
 
@@ -448,15 +466,12 @@ async def _materialize_due_rules(notes: _HoldNotes | None = None) -> int:
     poked = set(_poked)
     _poked.clear()
     offsets: dict[str, int | None] = {}
+    all_rules = await enabled_rules_snapshot()
+    owned = cell_mode.owned_set() if _CELLS else None
+    rules = [r for r in all_rules if owned is None or r.account_id in owned]
+    if not rules:
+        return 0
     async with get_session() as s:
-        rules = (
-            await s.execute(
-                select(AutomationRule).where(
-                    AutomationRule.is_enabled.is_(True),
-                    *(_owned_only(AutomationRule.account_id) if _CELLS else ()),
-                )
-            )
-        ).scalars().all()
         held = _held_accounts(((r.account_id, r.kind) for r in rules), notes) if _CELLS else frozenset()
         for rule in rules:
             if str(rule.account_id) in held or platforms.sweep_refusal(str(rule.account_id), rule.kind):
@@ -526,7 +541,11 @@ async def _materialize_due_rules(notes: _HoldNotes | None = None) -> int:
                 case dispatch_plan.Skip():
                     continue
                 case dispatch_plan.Disable(runs=runs, limit=limit):
-                    rule.is_enabled = False
+                    await s.execute(
+                        update(AutomationRule)
+                        .where(AutomationRule.id == rule.id)
+                        .values(is_enabled=False)
+                    )
                     log.info("automation_rule_run_limit_reached rule_id=%s runs=%s/%s",
                              rule.id, runs, limit)
                     continue
@@ -944,11 +963,21 @@ async def _reconcile_orphans() -> None:
 
 
 async def _active_models() -> int:
+    import read_cache
+    owned = frozenset(cell_mode.owned_set() or ()) if _CELLS else None
+    tables = ("accounts", "account_health")
+    ckey = ("active_models", _CELLS, owned)
+    hit, cached = read_cache.get(tables, ckey)
+    if hit:
+        return cached
+    st = read_cache.stamp(tables)
     off = select(AccountHealth.account_id).where(AccountHealth.deactivated_at.is_not(None))
     async with get_session() as s:
-        return int((await s.execute(
+        count = int((await s.execute(
             select(func.count()).select_from(Account).where(Account.id.not_in(off), *_owned_only(Account.id))
         )).scalar_one())
+    read_cache.store(tables, ckey, count, st)
+    return count
 
 
 async def _size_slots(pool: run_slot.SlotPool, knob: str, auto, event: str) -> None:

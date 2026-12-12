@@ -27,7 +27,7 @@ describe("personaDraftReducer", () => {
 
   it("serverText sets both fields", () => {
     expect(run([{ type: "serverText", text: "Age: 24" }]))
-      .toEqual({ text: "Age: 24", savedText: "Age: 24", phase: "idle", error: null, notes: [] });
+      .toEqual({ text: "Age: 24", savedText: "Age: 24", phase: "idle", error: null, notes: [], needDescribe: false });
   });
 });
 
@@ -57,8 +57,8 @@ describe("draft from the Creator's images (click / confirm / cancel / draftOk / 
     ["confirm then draftOk replaces his persona, unsaved", mia(), [click, { type: "confirm" }, { type: "draftOk", text: DRAFTED, notes: [] }],
       { phase: "idle", text: DRAFTED, savedText: "Name: Mia", dirty: true }],
     ["draftEmpty shows its note and keeps the text", mia(), [click, { type: "confirm" }, { type: "draftEmpty", note: NEED }],
-      { phase: "idle", text: "Name: Mia", notes: [NEED], error: null, dirty: false }],
-    ["a new click clears the last notes", blank(), [click, { type: "draftEmpty", note: NEED }, click], { phase: "drafting", notes: [] }],
+      { phase: "idle", text: "Name: Mia", notes: [NEED], needDescribe: true, error: null, dirty: false }],
+    ["a new click clears the last notes", blank(), [click, { type: "draftEmpty", note: NEED }, click], { phase: "drafting", notes: [], needDescribe: false }],
     ["draftFail keeps the text and shows the error", blank(),
       [{ type: "click", template: TEMPLATE }, { type: "draftFail", error: "The AI provider failed. Try again." }],
       { phase: "error", text: TEMPLATE, error: "The AI provider failed. Try again." }],

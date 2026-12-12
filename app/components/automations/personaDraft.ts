@@ -8,6 +8,7 @@ export interface PersonaDraft {
   phase: Phase;
   error: string | null;
   notes: string[];
+  needDescribe: boolean;
 }
 
 export interface PersonaDraftResp {
@@ -50,16 +51,16 @@ export function personaDraftReducer(state: PersonaDraft, action: Action): Person
     case "draftOk":
       return state.phase === "drafting" ? { ...state, text: action.text, phase: "idle", notes: action.notes } : state;
     case "draftEmpty":
-      return state.phase === "drafting" ? { ...state, phase: "idle", notes: [action.note] } : state;
+      return state.phase === "drafting" ? { ...state, phase: "idle", notes: [action.note], needDescribe: true } : state;
     case "draftFail":
       return state.phase === "drafting" ? { ...state, phase: "error", error: action.error } : state;
   }
 }
 
-const startDrafting = (state: PersonaDraft): PersonaDraft => ({ ...state, phase: "drafting", error: null, notes: [] });
+const startDrafting = (state: PersonaDraft): PersonaDraft => ({ ...state, phase: "drafting", error: null, notes: [], needDescribe: false });
 
 export const initPersonaDraft = (text: string): PersonaDraft =>
-  personaDraftReducer({ text: "", savedText: "", phase: "idle", error: null, notes: [] }, { type: "serverText", text });
+  personaDraftReducer({ text: "", savedText: "", phase: "idle", error: null, notes: [], needDescribe: false }, { type: "serverText", text });
 
 export const BUSY_LINE = "Describing up to 6 photos, then drafting…";
 export const busyLine = (state: PersonaDraft): string | null => (state.phase === "drafting" ? BUSY_LINE : null);

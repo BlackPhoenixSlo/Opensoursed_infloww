@@ -68,7 +68,7 @@ class _Lanes:
         return item
 
 
-def enqueue(account_id: str | None, event_type: str | None, persistable: dict, event: dict,
+def enqueue(account_id: str | None, event_type: str | None, persistable: dict | None, event: dict,
             prior: ed.PriorInboxRow = ed.InboxRowUnpatched.VALUE) -> None:
     global _persist_drops, _persist_dm_drops
     if _persist_queue is not None:

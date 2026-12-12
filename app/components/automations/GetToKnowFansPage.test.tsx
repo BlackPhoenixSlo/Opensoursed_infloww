@@ -180,6 +180,37 @@ describe("Welcome chat", () => {
     vi.unstubAllGlobals();
   });
 
+  it("an undescribed vault warns everyone; only the owner gets the paid Describe vault button", async () => {
+    for (const chatter of [false, true]) {
+      cleanup(); who.chatter = chatter; serve(null);
+      const served = relayGet.getMockImplementation()!;
+      relayGet.mockImplementation(async (path: string, ...rest: unknown[]) =>
+        path.startsWith("/admin/vault-ai/describe-all/plan?") ? { total: 40, undescribed: 40, restage: 40, prompt_version: "v2" }
+          : path.startsWith("/admin/vault-ai/describe-all/status?") ? { running: false, progress: null }
+            : served(path, ...rest));
+      renderWithProviders(<GetToKnowFansPage />, makeTestQueryClient());
+      expect(await screen.findByText(/close has nothing to sell/)).toBeInTheDocument();
+      expect(screen.queryAllByRole("button", { name: "Describe vault" })).toHaveLength(chatter ? 0 : 1);
+    }
+  });
+
+  it("a save from the floating pill that fails keeps the pill up with the error", async () => {
+    vi.stubGlobal("IntersectionObserver", class {
+      constructor(private cb: IntersectionObserverCallback) {}
+      observe() { this.cb([{ isIntersecting: false } as IntersectionObserverEntry], this as never); }
+      disconnect() {}
+    });
+    serve("Name: Mia", true);
+    relayPatch.mockRejectedValue(new Error("rule save down"));
+    renderWithProviders(<GetToKnowFansPage />, makeTestQueryClient());
+    fireEvent.change(await screen.findByRole("spinbutton", { name: "Message cutoff" }), { target: { value: "12" } });
+    fireEvent.click(within(await screen.findByRole("region", { name: "Unsaved changes" })).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(relayPatch).toHaveBeenCalledTimes(1));
+    const float = await screen.findByRole("region", { name: "Unsaved changes" });
+    expect(await within(float).findByText("rule save down")).toBeInTheDocument();
+    vi.unstubAllGlobals();
+  });
+
   it("does not show Saved over a cutoff typed while the rule save was in flight", async () => {
     serve("Name: Mia", true);
     let land!: (v: unknown) => void;

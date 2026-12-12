@@ -1600,12 +1600,8 @@ async def _seller_account_ids() -> set[str]:
     on screen (an online admin made every Creator fast). The 15-min supervisor, the ledger's only
     writer, never consulted this gate.
     """
-    async with get_session() as s:
-        selling = {r[0] for r in (await s.execute(
-            select(AutomationRule.account_id)
-            .where(AutomationRule.kind.in_(_SELLING_KINDS),
-                   AutomationRule.is_enabled.is_(True))
-        )).all()}
+    from job_queue import enabled_rules_snapshot
+    selling = {r.account_id for r in await enabled_rules_snapshot() if r.kind in _SELLING_KINDS}
     # A Full AI Creator in Mode live sells off the feed too (ticket 90): Seller-tier fast.
     from automations import full_ai_live      # lazy: the automation stack imports this module
     return selling | await full_ai_live.live_accounts()

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { alertInScope, alertShows, type AlertArrival, type AlertCtx } from "./moneyAlertGate";
+import { alertInScope, alertShows, isCardAlert, type AlertArrival, type AlertCtx } from "./moneyAlertGate";
 
 const ctx = (over: Partial<AlertCtx> = {}): AlertCtx => ({
   activeIds: new Set(["a", "b", "off-group"]),
@@ -51,13 +51,17 @@ describe("alertShows: one gate for every alert lane", () => {
   });
 
   it.each([
-    ["a", true, true], ["b", true, true], ["z", true, false],
+    ["a", true, true], ["b", true, true], ["off-group", true, true], ["z", true, false],
     ["a", false, true], ["b", false, false],
-  ] as const)("alertInScope(%s, money=%s) = %s", (aid, money, want) => {
-    expect(alertInScope(ctx(), aid, money)).toBe(want);
+  ] as const)("alertInScope(%s, card=%s) = %s", (aid, card, want) => {
+    expect(alertInScope(ctx(), aid, card)).toBe(want);
   });
 
-  it.each([["a", true], ["b", true], ["off-group", true], ["z", false]] as const)("alertInScope(%s, new sub) = %s", (aid, want) => {
-    expect(alertInScope(ctx(), aid, false, true)).toBe(want);
+  it.each([
+    [true, undefined, null, true], [true, false, 1, true],
+    [false, true, 1, true], [false, true, null, false], [false, true, undefined, false],
+    [false, false, 1, false], [false, undefined, 1, false],
+  ] as const)("isCardAlert(money=%s, newSub=%s, fan=%s) = %s", (money, sub, fan, want) => {
+    expect(isCardAlert(money, sub, fan)).toBe(want);
   });
 });

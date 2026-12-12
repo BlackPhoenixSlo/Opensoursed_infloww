@@ -1086,6 +1086,15 @@ describe("CreatorTabs: density and rows", () => {
       .toEqual([tabsKey(EMP_A.id), tabsKey(EMP_B.id)]);
   });
 
+  it("Rows title names the rule of the current mode", async () => {
+    const rows = renderHeader();
+    expect(rows).toHaveAttribute("title", expect.stringMatching(/^Auto: .*one row would hide every name/));
+    await userEvent.click(rows);
+    expect(rows).toHaveAttribute("title", "Creator tabs use two rows when names do not fit in one");
+    await userEvent.click(rows);
+    expect(rows).toHaveAttribute("title", "Creator tabs stay in one row");
+  });
+
   it("keeps the Rows choice for the session when storage refuses a write", async () => {
     stripWidth(300);
     const rows = renderHeader();

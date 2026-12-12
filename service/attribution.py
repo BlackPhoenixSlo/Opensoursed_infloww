@@ -78,6 +78,8 @@ async def _advance_chat_preview(
         else:
             async with get_session() as s:
                 await s.execute(stmt)
+        import messages as _messages_mod
+        _messages_mod.forget_reconciled_chat(str(account_id), int(fan_id))
     except Exception:
         log.debug(
             "chat preview advance skipped (account=%s fan=%s msg=%s)",
@@ -130,10 +132,17 @@ async def _mass_sender_tag(sent_by_employee_id: int | None, auto_id: int | None)
     try:
         if auto_id is not None and int(sent_by_employee_id) == int(auto_id):
             return ""
-        from db.models import Employee
-        async with get_session() as s:
-            emp = await s.get(Employee, int(sent_by_employee_id))
-        slug = _slug_sender(emp.display_name) if emp is not None else ""
+        import read_cache
+        emp_key = ("emp_display_name", int(sent_by_employee_id))
+        hit, name = read_cache.get(("employees",), emp_key)
+        if not hit:
+            st = read_cache.stamp(("employees",))
+            from db.models import Employee
+            async with get_session() as s:
+                emp = await s.get(Employee, int(sent_by_employee_id))
+            name = emp.display_name if emp is not None else ""
+            read_cache.store(("employees",), emp_key, name, st)
+        slug = _slug_sender(name) if name else ""
         return f"mass-{slug}" if slug else ""
     except Exception:
         log.debug("mass_sender_tag resolve failed (emp=%s)",
@@ -285,20 +294,22 @@ async def write_outbound_attribution(
                     conn=conn,
                 )
             else:
-                hook_at = (await conn.execute(select(Message.created_at).where(
-                    Message.account_id == str(account_id), Message.fan_id == int(fan_id),
-                    Message.message_id == int(message_id),
-                ))).scalar_one_or_none() or created_at
                 # Somebody inserted this row first (the WS pump, with NULL automation_kind): tag it anyway, a NULL kind reads as a HUMAN send and mutes the bot on that fan.
                 # coalesce keeps the first writer's value; body/media/raw_json stay untouched (the pump has the real OF payload).
                 ours = {"sent_by_employee_id": sent_by_employee_id, "automation_kind": automation_kind,
                         "mass_run_id": mass_run_id, "funnel_step": funnel_step}
                 have = {k: v for k, v in ours.items() if v is not None}
                 if have:
-                    await conn.execute(update(Message).where(
+                    hook_at = (await conn.execute(update(Message).where(
                         Message.account_id == str(account_id), Message.fan_id == int(fan_id),
                         Message.message_id == int(message_id),
-                    ).values(**{k: func.coalesce(getattr(Message, k), v) for k, v in have.items()}))
+                    ).values(**{k: func.coalesce(getattr(Message, k), v) for k, v in have.items()})
+                    .returning(Message.created_at))).scalar_one_or_none() or created_at
+                else:
+                    hook_at = (await conn.execute(select(Message.created_at).where(
+                        Message.account_id == str(account_id), Message.fan_id == int(fan_id),
+                        Message.message_id == int(message_id),
+                    ))).scalar_one_or_none() or created_at
             # Not gated on a new row: an echo or a scrape may have inserted it.
             if yield_s > 0:
                 try:
@@ -492,6 +503,8 @@ async def adopt_thread_placeholders(s, *, account_id: str, fan_id: int) -> int:
                 )
             )
             await s.delete(ph)
+            import messages as _messages_mod
+            _messages_mod.forget_reconciled_chat(str(account_id), int(fan_id))
             adopted += 1
         return adopted
     except Exception:

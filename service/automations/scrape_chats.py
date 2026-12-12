@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import time
+from collections import OrderedDict
 from datetime import datetime
 from typing import Any, Callable, Literal, NamedTuple
 
@@ -19,12 +20,13 @@ import platforms
 from automations.scrape_chats_decide import history_plan, hold_ascending, inbound_since, new_unread_marker
 from automation_executor import _media_ids, _parse_iso, _strip_html, _to_cents
 from automation_registry import register
-from db import of_writer
+from db import engine as db_engine, of_writer
 from db.engine import get_session
 from db.models import (CHAT_REV_BUMP, Chat, Fan, Message, ScrapeHistory, SkipList, Transaction, is_paid_ratchet,
                        raw_json_merge)
 import of_call_counter
 import of_pacing
+import permission_cache
 from of_shapes import slim_frame
 from of_client import OFAPIError, OFClient, proxy_refused
 
@@ -152,8 +154,8 @@ async def _upsert_message_rows(s, rows: list[dict[str, Any]]) -> None:
         await s.execute(stmt)
 
 
-async def _update_peek_message(s, row: dict[str, Any]) -> None:
-    await s.execute(update(Message).where(
+async def _update_peek_message(s, row: dict[str, Any]) -> bool:
+    res = await s.execute(update(Message).where(
         Message.account_id == row["account_id"], Message.fan_id == row["fan_id"],
         Message.message_id == row["message_id"],
     ).values(
@@ -167,6 +169,21 @@ async def _update_peek_message(s, row: dict[str, Any]) -> None:
         media_ids=case((Message.media_ids == "[]", row["media_ids"]), else_=Message.media_ids),
         raw_json=raw_json_merge(row["raw_json"]),
     ))
+    return bool(res.rowcount)
+
+
+_PAGE_SEEN_TTL_S = 15.0
+_PAGE_SEEN_MAX = 4096
+_PAGE_GUARD = permission_cache.TableCache(frozenset())
+_SEEN_PAGE_ROWS: OrderedDict[tuple[Any, str, int, int, bool], tuple[float, int, tuple]] = OrderedDict()
+
+
+def _row_fp(row: dict[str, Any]) -> tuple:
+    return (
+        row["direction"], row["sender_name"], row["body"], row["media_ids"],
+        row["media_count"], row["price_cents"], row["is_paid"], row["is_tip"],
+        row["purchased_at"], row["is_unsent"], row["raw_json"], row["created_at"],
+    )
 
 
 async def _upsert_message(
@@ -186,36 +203,116 @@ async def _upsert_message(
 
 async def _upsert_page(conn, items: list) -> list:
     upserts: list[dict[str, Any]] = []
-    peeks: list[dict[str, Any]] = []
-    flags: dict[str, bool] = {}
-    for account_id, fan_id, own_user_id, rows, peek_head in items:
-        aid = str(account_id)
-        if aid not in flags:
-            flags[aid] = platforms.for_account(aid).unsends_mass_by_record
-        qflag = flags[aid]
-        for m in rows:
-            row = _message_row(aid, fan_id, own_user_id, m, queue_flag=qflag)
-            if row is None:
-                continue
-            if peek_head and row["direction"] == "in":
-                peeks.append(row)
+    peeks: list[tuple[int, dict[str, Any]]] = []
+    out: list[set[int]] = [set() for _ in items]
+    for idx, batch in enumerate(items):
+        for row, is_peek in batch:
+            if is_peek:
+                peeks.append((idx, row))
             else:
                 upserts.append(row)
+                out[idx].add(row["message_id"])
     if upserts:
         await _upsert_message_rows(conn, upserts)
-    for row in peeks:
-        await _update_peek_message(conn, row)
-    return [None] * len(items)
+    for idx, row in peeks:
+        if await _update_peek_message(conn, row):
+            out[idx].add(row["message_id"])
+    return out
+
+
+def _page_row_matches_db(row: dict[str, Any], ex: Any) -> bool:
+    return (
+        ex.body == row["body"]
+        and ex.media_count == row["media_count"]
+        and bool(ex.is_tip) == bool(row["is_tip"])
+        and (ex.media_ids != "[]" or ex.media_ids == row["media_ids"])
+        and ((ex.price_cents or 0) != 0 or ex.price_cents == row["price_cents"])
+        and (bool(ex.is_paid) or not row["is_paid"])
+        and (bool(ex.is_unsent) or not row["is_unsent"])
+        and (row["raw_json"] is None or ex.raw_json == row["raw_json"])
+    )
+
+
+async def _filter_unchanged_page_rows(
+    aid: str, fid: int, pending: list[tuple[dict[str, Any], bool, tuple]],
+) -> tuple[list[tuple[dict[str, Any], bool, tuple]], list[tuple[dict[str, Any], bool, tuple]]]:
+    mids = [row["message_id"] for row, _, _ in pending]
+    try:
+        async with get_session() as s:
+            existing = (await s.execute(
+                select(
+                    Message.message_id, Message.body, Message.media_ids, Message.media_count,
+                    Message.price_cents, Message.is_paid, Message.is_tip, Message.is_unsent,
+                    Message.raw_json,
+                ).where(Message.account_id == aid, Message.fan_id == fid, Message.message_id.in_(mids))
+            )).all()
+    except Exception:  # noqa: BLE001
+        return pending, []
+    by_id = {r.message_id: r for r in existing}
+    to_write: list[tuple[dict[str, Any], bool, tuple]] = []
+    already_saved: list[tuple[dict[str, Any], bool, tuple]] = []
+    for item in pending:
+        row, is_peek, _ = item
+        ex = by_id.get(row["message_id"])
+        if ex is None:
+            if not is_peek:
+                to_write.append(item)
+        elif _page_row_matches_db(row, ex):
+            already_saved.append(item)
+        else:
+            to_write.append(item)
+    return to_write, already_saved
 
 
 async def save_thread_page(
     account_id: str, fan_id: int, own_user_id: str, rows: list[dict], *, peek_head: bool = False,
 ) -> None:
-    try:
-        await of_writer.write(_upsert_page, (str(account_id), int(fan_id), str(own_user_id), rows, peek_head),
-                              key=(str(account_id), int(fan_id)))
-    except Exception:  # noqa: BLE001
-        log.warning("chat_history_save_failed account=%s chat=%s", account_id, fan_id, exc_info=True)
+    aid, fid, own_str = str(account_id), int(fan_id), str(own_user_id)
+    qflag = platforms.for_account(aid).unsends_mass_by_record
+    ttl = min(_PAGE_SEEN_TTL_S, permission_cache.TTL_S)
+    now_mono = time.monotonic()
+    gen = _PAGE_GUARD.generation()
+    db_url = db_engine.engine.url
+    pending: list[tuple[dict[str, Any], bool, tuple]] = []
+    for m in rows:
+        row = _message_row(aid, fid, own_str, m, queue_flag=qflag)
+        if row is None:
+            continue
+        is_peek = bool(peek_head and row["direction"] == "in")
+        fp = _row_fp(row)
+        if ttl > 0:
+            ckey = (db_url, aid, fid, row["message_id"], is_peek)
+            hit = _SEEN_PAGE_ROWS.get(ckey)
+            if hit is not None and now_mono - hit[0] < ttl and hit[1] == gen and hit[2] == fp:
+                _SEEN_PAGE_ROWS.move_to_end(ckey)
+                continue
+        pending.append((row, is_peek, fp))
+    if not pending:
+        return
+    to_write, already_saved = await _filter_unchanged_page_rows(aid, fid, pending)
+    saved: set[int] = set()
+    if to_write:
+        try:
+            saved = await of_writer.write(
+                _upsert_page, [(row, is_peek) for row, is_peek, _ in to_write], key=(aid, fid),
+            )
+        except Exception:  # noqa: BLE001
+            log.warning("chat_history_save_failed account=%s chat=%s", account_id, fan_id, exc_info=True)
+            return
+    if ttl > 0 and _PAGE_GUARD.generation() == gen:
+        ts = time.monotonic()
+        for row, is_peek, fp in already_saved:
+            ckey = (db_url, aid, fid, row["message_id"], is_peek)
+            _SEEN_PAGE_ROWS[ckey] = (ts, gen, fp)
+            _SEEN_PAGE_ROWS.move_to_end(ckey)
+        for row, is_peek, fp in to_write:
+            if row["message_id"] not in saved:
+                continue
+            ckey = (db_url, aid, fid, row["message_id"], is_peek)
+            _SEEN_PAGE_ROWS[ckey] = (ts, gen, fp)
+            _SEEN_PAGE_ROWS.move_to_end(ckey)
+        while len(_SEEN_PAGE_ROWS) > _PAGE_SEEN_MAX:
+            _SEEN_PAGE_ROWS.popitem(last=False)
 
 
 async def upsert_message(account_id: str, fan_id: int, own_user_id: str, m: dict) -> None:
@@ -377,6 +474,8 @@ async def _upsert_chat_and_history(
                 ),
             )
         await s.execute(chat_stmt)
+        import messages as _messages_mod
+        _messages_mod.forget_reconciled_chat(str(account_id), int(fan_id))
 
     now = datetime.utcnow()
     if deferred:

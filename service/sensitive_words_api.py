@@ -68,18 +68,30 @@ def _word_list(body: dict[str, Any]) -> list[Any]:
 
 @router.get("")
 async def list_words(account_id: str | None = Query(None)) -> dict[str, Any]:
+    import read_cache
     agencies = [c.agency_user_id for c in await agency_contexts(account_id=account_id)]
+    if not agencies:
+        return {"words": []}
+    with_learned = bool(account_id and of_learned_words.enabled() and platforms.of_word_list(account_id))
+    tables = ("sensitive_words", "of_learned_word_agencies") if with_learned else ("sensitive_words",)
+    key = ("sensitive_words", tuple(sorted(set(agencies))), with_learned)
+    hit, cached = read_cache.get(tables, key)
+    if hit:
+        return {"words": list(cached)}
+    st = read_cache.stamp(tables)
     async with get_session() as s:
         words = (await s.execute(
             select(SensitiveWord.word).where(SensitiveWord.agency_user_id.in_(agencies))
         )).scalars().all()
         learned = []
-        if account_id and agencies and of_learned_words.enabled() and platforms.of_word_list(account_id):
+        if with_learned:
             learned = (await s.scalars(select(OFLearnedWordAgency.word).where(
                 OFLearnedWordAgency.agency_user_id.in_(agencies)
             ))).all()
     unique = {w.lower(): w for w in [*learned, *words]}
-    return {"words": sorted(unique.values(), key=str.lower)}
+    ordered = tuple(sorted(unique.values(), key=str.lower))
+    read_cache.store(tables, key, ordered, st)
+    return {"words": list(ordered)}
 
 
 @router.post("/add")

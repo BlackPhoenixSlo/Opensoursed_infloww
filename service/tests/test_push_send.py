@@ -250,6 +250,16 @@ def restart_memory():
     events._toast_keys.clear()
 
 
+async def drain() -> None:
+    while events._publishing:
+        await asyncio.gather(*list(events._publishing), return_exceptions=True)
+
+
+async def handle(frame) -> None:
+    await events.handle_event(frame)
+    await drain()
+
+
 @contextlib.asynccontextmanager
 async def toast_run(types=("tip",)):
     b = Browser(OWNER_A, types=types)
@@ -267,7 +277,7 @@ async def toast_run(types=("tip",)):
 def test_rebatched_toasts_after_restart_alert_only_the_new_item():
     async def go():
         async with toast_run() as (b, fanout, svc):
-            await events.handle_event(toasts(tip(9300)))
+            await handle(toasts(tip(9300)))
             await _settle(lambda: len(b.got) == 1)
             assert await _rows(toast_rows(9300), 1)
             restart_memory()
@@ -275,8 +285,8 @@ def test_rebatched_toasts_after_restart_alert_only_the_new_item():
                 await s.execute(delete(PushSent))
             await push_send.stop()
             await _start(svc)
-            await events.handle_event(toasts(tip(9300)))
-            await events.handle_event(toasts(tip(9300), tip(9301, 6)))
+            await handle(toasts(tip(9300)))
+            await handle(toasts(tip(9300), tip(9301, 6)))
             assert fanned(fanout) == [[9300], [9301]], "only the item event_inbox lacks reaches a tab"
             await _settle(lambda: len(b.got) == 2)
             assert [p["tag"] for p in b.got] == [f"{A}:9300", f"{A}:9301"], b.got
@@ -287,8 +297,8 @@ def test_rebatched_toasts_after_restart_alert_only_the_new_item():
 def test_two_distinct_tips_both_alert():
     async def go():
         async with toast_run() as (b, fanout, svc):
-            await events.handle_event(toasts(tip(9310)))
-            await events.handle_event(toasts(tip(9311)))
+            await handle(toasts(tip(9310)))
+            await handle(toasts(tip(9311)))
             assert fanned(fanout) == [[9310], [9311]]
             await _settle(lambda: len(b.got) == 2)
             assert [p["tag"] for p in b.got] == [f"{A}:9310", f"{A}:9311"], b.got
@@ -299,9 +309,9 @@ def test_mixed_frame_keyed_unkeyed_and_duplicate_ids():
     async def go():
         async with toast_run() as (b, fanout, svc):
             idless = {"type": "tip", "text": "tipped you $1"}
-            await events.handle_event(toasts(tip(9360), idless, tip(9360), tip(0), tip(True)))
+            await handle(toasts(tip(9360), idless, tip(9360), tip(0), tip(True)))
             restart_memory()
-            await events.handle_event(toasts(tip(9360), idless))
+            await handle(toasts(tip(9360), idless))
             assert fanned(fanout) == [[9360, None, 0, True], [None]], "id-less or invalid ids never drop; a repeated id alerts once"
             assert len(await _rows(toast_rows(9360), 1)) == 1
             assert await _db(select(EventInbox).where(EventInbox.provider_event_id.in_([f"toasts:{A}:0", f"toasts:{A}:True"]))) == []
@@ -311,7 +321,7 @@ def test_mixed_frame_keyed_unkeyed_and_duplicate_ids():
 def test_same_toast_on_two_sockets_at_once_alerts_once():
     async def go():
         async with toast_run() as (b, fanout, svc):
-            await asyncio.gather(events.handle_event(toasts(tip(9330))), events.handle_event(toasts(tip(9330))))
+            await asyncio.gather(handle(toasts(tip(9330))), handle(toasts(tip(9330))))
             assert fanned(fanout) == [[9330]], "the toast is claimed once before fan-out"
             await _settle(lambda: len(b.got) == 1)
             assert [p["tag"] for p in b.got] == [f"{A}:9330"], b.got
@@ -343,11 +353,11 @@ def test_claims_in_one_writer_batch_are_atomic():
 def test_toast_claim_error_delivers_the_frame_whole():
     async def go():
         async with toast_run() as (b, fanout, svc):
-            await events.handle_event(toasts(tip(9320)))
+            await handle(toasts(tip(9320)))
             assert await _rows(toast_rows(9320), 1)
             restart_memory()
             with mock.patch("db.repo.claim_events", side_effect=RuntimeError("db down")):
-                await events.handle_event(toasts(tip(9320), tip(9321)))
+                await handle(toasts(tip(9320), tip(9321)))
             assert fanned(fanout) == [[9320], [9320, 9321]], "fail open: a claim error never drops a tip"
             assert len(await _rows(toast_rows(9321), 1)) == 1, "the delivered item's key is stored for the next replay"
     asyncio.run(go())
@@ -360,7 +370,7 @@ def test_slow_claim_delivers_within_the_bound():
                 await asyncio.sleep(30)
             with mock.patch("db.repo.claim_events", stuck), mock.patch.object(events, "CLAIM_TIMEOUT_S", 0.2):
                 t0 = time.monotonic()
-                await events.handle_event(toasts(tip(9370)))
+                await handle(toasts(tip(9370)))
                 took = time.monotonic() - t0
             assert took < 1.0 and fanned(fanout) == [[9370]], took
             await _settle(lambda: len(b.got) == 1)
@@ -394,7 +404,7 @@ def test_live_path_failure_still_alerts_a_claimed_toast():
                                             (events_persist, "enqueue")]):
             async with toast_run() as (b, fanout, svc):
                 with mock.patch.object(target, name, side_effect=RuntimeError("boom")):
-                    await events.handle_event(toasts(tip(9400 + i)))
+                    await handle(toasts(tip(9400 + i)))
                 assert fanned(fanout) == [[9400 + i]], name
                 assert len(await _db(toast_rows(9400 + i))) == 1
     asyncio.run(go())
@@ -405,11 +415,11 @@ def test_toast_during_shutdown_is_not_claimed():
         async with toast_run() as (b, fanout, svc):
             events._closing = True
             try:
-                await events.handle_event(toasts(tip(9390)))
+                await handle(toasts(tip(9390)))
             finally:
                 events._closing = False
             restart_memory()
-            await events.handle_event(toasts(tip(9390)))
+            await handle(toasts(tip(9390)))
             assert fanned(fanout) == [[9390], [9390]], "OF's replay after the restart alerts"
             assert len(await _rows(toast_rows(9390), 1)) == 1
     asyncio.run(go())
@@ -422,7 +432,7 @@ def test_replayed_sub_toast_pokes_no_automation():
                 welcomes = lambda: [c.args[1] for c in poke.call_args_list].count("send_welcome")
 
                 async def feed(*ids, want):
-                    await events.handle_event(toasts(*(sub(i) for i in ids)))
+                    await handle(toasts(*(sub(i) for i in ids)))
                     end = time.monotonic() + 3
                     while welcomes() < want and time.monotonic() < end:
                         await asyncio.sleep(0.01)
@@ -435,6 +445,33 @@ def test_replayed_sub_toast_pokes_no_automation():
                 restart_memory()
                 await feed(9395, 9396, want=2)
             assert fanned(fanout) == [[9395], [9396]]
+    asyncio.run(go())
+
+
+def test_slow_claim_never_blocks_the_socket_pump():
+    async def go():
+        async with toast_run() as (b, fanout, svc):
+            real = repo.claim_events
+
+            async def slow(rows):
+                await asyncio.sleep(0.3)
+                return await real(rows)
+            with mock.patch("db.repo.claim_events", slow):
+                t0 = time.monotonic()
+                await events.handle_event(toasts(tip(9410)))
+                took = time.monotonic() - t0
+                await drain()
+            assert took < 0.1, took
+            assert fanned(fanout) == [[9410]]
+            assert len(await _db(toast_rows(9410))) == 1
+    asyncio.run(go())
+
+
+def test_blocked_creator_toast_still_alerts():
+    async def go():
+        async with toast_run() as (b, fanout, svc):
+            await handle(toasts(tip(9420), aid="999000111"))
+            assert fanned(fanout) == [[9420]], "an unavailable Creator's claim fails open"
     asyncio.run(go())
 
 

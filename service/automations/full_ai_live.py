@@ -129,10 +129,8 @@ async def live_rule(account_id: str) -> int | None:
 
 async def live_accounts() -> set[str]:
     """Creators with an enabled `full_ai_chat` rule in Mode live (05's fast purchases poll)."""
-    async with get_session() as s:
-        rules = (await s.execute(select(AutomationRule.account_id, AutomationRule.trigger_json).where(
-            AutomationRule.kind == KIND, AutomationRule.is_enabled.is_(True)))).all()
-    return {str(aid) for aid, raw in rules if _is_live(raw)}
+    from job_queue import enabled_rules_snapshot
+    return {r.account_id for r in await enabled_rules_snapshot() if r.kind == KIND and _is_live(r.trigger_json)}
 
 
 def due(config: dict, dm) -> datetime:

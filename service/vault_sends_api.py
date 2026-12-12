@@ -126,11 +126,14 @@ def _plan_sends(items: list[_VaultBackfillItem], existing) -> tuple[dict[tuple[i
     return pending, flip, updated, skipped
 
 
+_VAULT_SEND_CHUNK = 80
+
+
 async def _upsert_sends(account_id: str, fan_id: int, items: list[_VaultBackfillItem]) -> tuple[int, int, int]:
     from db.engine import get_session
     from db.of_writer import immediate_session
     from db.models import VaultSend
-    from sqlalchemy import update
+    from sqlalchemy import insert, update
 
     msg_ids = {it.message_id for it in items}
     async with get_session() as s:
@@ -139,8 +142,22 @@ async def _upsert_sends(account_id: str, fan_id: int, items: list[_VaultBackfill
         return 0, updated, skipped
     async with immediate_session() as s:
         pending, flip, updated, skipped = _plan_sends(items, await _existing_sends(s, account_id, fan_id, msg_ids))
-        for fields in pending.values():
-            s.add(VaultSend(account_id=account_id, fan_id=fan_id, **fields))
+        if pending:
+            now = datetime.utcnow()
+            rows = [
+                {
+                    "account_id": account_id,
+                    "fan_id": fan_id,
+                    "media_id": f["media_id"],
+                    "message_id": f["message_id"],
+                    "price_cents": f["price_cents"],
+                    "was_purchased": f["was_purchased"],
+                    "sent_at": f.get("sent_at", now),
+                }
+                for f in pending.values()
+            ]
+            for i in range(0, len(rows), _VAULT_SEND_CHUNK):
+                await s.execute(insert(VaultSend).values(rows[i : i + _VAULT_SEND_CHUNK]))
         if flip:
             await s.execute(update(VaultSend).where(VaultSend.id.in_(flip)).values(was_purchased=True))
     return len(pending), updated, skipped
@@ -161,7 +178,30 @@ async def admin_vault_sends_backfill(body: _VaultBackfillBody = Body(...)) -> di
     assert_account_owned(body.account_id)
     if not body.items:
         return {"ok": True, "inserted": 0, "updated": 0, "skipped": 0}
+    pairs = [
+        (mid, item.message_id, bool(item.was_purchased))
+        for item in body.items
+        for mid in item.media_ids
+        if isinstance(mid, int) and mid > 0
+    ]
+    if not pairs:
+        return {"ok": True, "inserted": 0, "updated": 0, "skipped": 0}
+    import read_cache
+    tables = ("vault_sends",)
+    kkey = ("vault_sends_known", body.account_id, body.fan_id)
+    hit, known = read_cache.get(tables, kkey, mutation_only=True, account_id=body.account_id, fan_id=body.fan_id)
+    if hit and all((mid, msg_id) in known and (not bought or known[(mid, msg_id)]) for mid, msg_id, bought in pairs):
+        return {"ok": True, "inserted": 0, "updated": 0, "skipped": len(pairs)}
+    st = read_cache.stamp(tables, mutation_only=True, account_id=body.account_id, fan_id=body.fan_id)
     inserted, updated, skipped = await _upsert_sends(body.account_id, body.fan_id, body.items)
+    if updated == 0:
+        cur_hit, cur_known = read_cache.get(tables, kkey, mutation_only=True, account_id=body.account_id, fan_id=body.fan_id)
+        merged = dict(cur_known) if cur_hit else {}
+        for mid, msg_id, bought in pairs:
+            pair = (mid, msg_id)
+            merged[pair] = bool(merged.get(pair) or bought)
+        if len(merged) <= 2000:
+            read_cache.store(tables, kkey, merged, st, mutation_only=True, account_id=body.account_id, fan_id=body.fan_id)
     out: dict[str, Any] = {"ok": True, "inserted": inserted, "updated": updated, "skipped": skipped}
     if inserted or updated:
         out["history"] = await _fan_history(account_id=body.account_id, fan_id=body.fan_id)
@@ -427,6 +467,14 @@ async def admin_vault_fan_history(
 
 
 async def _fan_history(account_id: str, fan_id: int) -> dict[str, Any]:
+    import copy
+    import read_cache
+    tables = ("vault_sends", "transactions.core", "accounts")
+    key = ("vault_fan_history", account_id, fan_id)
+    hit, cached = read_cache.get(tables, key, account_id=account_id, fan_id=fan_id)
+    if hit:
+        return copy.deepcopy(cached)
+    st = read_cache.stamp(tables, account_id=account_id, fan_id=fan_id)
     from db.engine import get_session
     from db.models import Transaction, VaultSend
     from sqlalchemy import select
@@ -439,23 +487,43 @@ async def _fan_history(account_id: str, fan_id: int) -> dict[str, Any]:
         )
         sends = sends_res.scalars().all()
         if not sends:
-            return {"by_media": {}, "currency": currency}
+            out = {"by_media": {}, "currency": currency}
+            read_cache.store(tables, key, copy.deepcopy(out), st, account_id=account_id, fan_id=fan_id)
+            return out
 
         msg_ids = {s.message_id for s in sends if s.message_id is not None}
-        tx_by_msg: dict[int, list[Transaction]] = {}
+        tx_by_msg: dict[int, list[tuple[Any, int | None, Any]]] = {}
         if msg_ids:
-            tx_res = await s.execute(
-                select(Transaction)
-                .where(
-                    Transaction.account_id == account_id,
-                    Transaction.fan_id == fan_id,
-                    Transaction.message_id.in_(msg_ids),
-                ),
-            )
-            for t in tx_res.scalars().all():
-                if t.message_id is None:
-                    continue
-                tx_by_msg.setdefault(t.message_id, []).append(t)
+            tx_tables = ("transactions.core",)
+            any_key = ("tx_msg_any", account_id)
+            a_hit, has_tx = read_cache.get(tx_tables, any_key)
+            if not a_hit:
+                ast = read_cache.stamp(tx_tables)
+                has_tx = (await s.execute(
+                    select(Transaction.id).where(
+                        Transaction.account_id == account_id,
+                        Transaction.message_id.is_not(None),
+                    ).limit(1)
+                )).first() is not None
+                read_cache.store(tx_tables, any_key, has_tx, ast)
+            if has_tx:
+                sorted_mids = tuple(sorted(msg_ids))
+                tkey = ("tx_for_msgs", account_id, fan_id, sorted_mids)
+                t_hit, tx_rows = read_cache.get(tx_tables, tkey)
+                if not t_hit:
+                    tst = read_cache.stamp(tx_tables)
+                    res = (await s.execute(
+                        select(Transaction.id, Transaction.message_id, Transaction.amount_cents, Transaction.occurred_at)
+                        .where(
+                            Transaction.account_id == account_id,
+                            Transaction.fan_id == fan_id,
+                            Transaction.message_id.in_(sorted_mids),
+                        ),
+                    )).all()
+                    tx_rows = tuple((tid, mid, amt, occ) for tid, mid, amt, occ in res if mid is not None)
+                    read_cache.store(tx_tables, tkey, tx_rows, tst)
+                for tid, mid, amt, occ in tx_rows:
+                    tx_by_msg.setdefault(mid, []).append((tid, amt, occ))
 
         by_media: dict[str, dict[str, Any]] = {}
         seen_messages: dict[int, set[int]] = defaultdict(set)
@@ -483,16 +551,18 @@ async def _fan_history(account_id: str, fan_id: int) -> dict[str, Any]:
             if snd.message_id is None:
                 continue
             transactions = seen_transactions[snd.media_id]
-            for t in tx_by_msg.get(snd.message_id, []):
-                if t.id in transactions:
+            for tid, amt, occ in tx_by_msg.get(snd.message_id, []):
+                if tid in transactions:
                     continue
-                transactions.add(t.id)
+                transactions.add(tid)
                 entry["was_purchased"] = True
-                entry["total_paid_cents"] += t.amount_cents or 0
-                iso = t.occurred_at.isoformat() if t.occurred_at else None
+                entry["total_paid_cents"] += amt or 0
+                iso = occ.isoformat() if occ else None
                 if iso and (entry["last_purchase_at"] is None or iso > entry["last_purchase_at"]):
                     entry["last_purchase_at"] = iso
-        return {"by_media": by_media, "currency": currency}
+        out = {"by_media": by_media, "currency": currency}
+        read_cache.store(tables, key, copy.deepcopy(out), st, account_id=account_id, fan_id=fan_id)
+        return out
 
 
 

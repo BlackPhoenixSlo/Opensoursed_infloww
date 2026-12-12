@@ -136,13 +136,13 @@ def _sub_data(u: dict) -> tuple[datetime | None, datetime | None, bool | None, b
 
 
 async def _last_crawl(account_id: str) -> datetime | None:
+    aid = str(account_id)
+    crawl_at = select(SubscriberCrawl.crawled_at).where(SubscriberCrawl.account_id == aid).scalar_subquery()
+    snap_at = select(func.max(SubscriberSnapshot.seen_at)).where(
+        SubscriberSnapshot.account_id == aid
+    ).scalar_subquery()
     async with get_session() as s:
-        crawl = await s.get(SubscriberCrawl, str(account_id))
-        if crawl is not None:
-            return crawl.crawled_at
-        return (await s.execute(
-            select(func.max(SubscriberSnapshot.seen_at))
-            .where(SubscriberSnapshot.account_id == str(account_id)))).scalar()
+        return (await s.execute(select(func.coalesce(crawl_at, snap_at)))).scalar()
 
 
 async def last_crawl_was_empty(account_id: str) -> bool:
@@ -162,19 +162,32 @@ RENEW_SNAPSHOT_MAX_AGE = timedelta(days=1)
 
 async def renew_off_fan_ids(account_id, fan_ids, now: datetime) -> set[int]:
     ids = {int(i) for i in fan_ids}
-    crawl = await _last_crawl(account_id)
-    if not ids or crawl is None or now - crawl > RENEW_SNAPSHOT_MAX_AGE or platforms.renewal_withheld(account_id):
+    if not ids or platforms.renewal_withheld(account_id):
         return set()
-    async with get_session() as s:
-        rows = (await s.execute(
-            select(SubscriberSnapshot.fan_id).where(
-                SubscriberSnapshot.account_id == str(account_id),
-                SubscriberSnapshot.fan_id.in_(ids),
-                SubscriberSnapshot.seen_at == crawl,
-                SubscriberSnapshot.renew_on.is_(False),
-                or_(SubscriberSnapshot.expired_at.is_(None), SubscriberSnapshot.expired_at > now),
-            ))).all()
-    return {int(r[0]) for r in rows}
+    import read_cache
+    tables = ("subscriber_crawl", "subscriber_snapshot")
+    key = ("renew_off_snapshot", str(account_id))
+    hit, cached = read_cache.get(tables, key)
+    if hit:
+        crawl, pairs = cached
+    else:
+        st = read_cache.stamp(tables)
+        crawl = await _last_crawl(account_id)
+        if crawl is None:
+            pairs = ()
+        else:
+            async with get_session() as s:
+                rows = (await s.execute(
+                    select(SubscriberSnapshot.fan_id, SubscriberSnapshot.expired_at).where(
+                        SubscriberSnapshot.account_id == str(account_id),
+                        SubscriberSnapshot.seen_at == crawl,
+                        SubscriberSnapshot.renew_on.is_(False),
+                    ))).all()
+            pairs = tuple((int(r[0]), r[1]) for r in rows)
+        read_cache.store(tables, key, (crawl, pairs), st)
+    if crawl is None or now - crawl > RENEW_SNAPSHOT_MAX_AGE:
+        return set()
+    return {fid for fid, exp in pairs if fid in ids and (exp is None or exp > now)}
 
 
 _roster_locks: dict[str, asyncio.Lock] = {}

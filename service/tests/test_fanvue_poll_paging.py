@@ -674,6 +674,8 @@ async def case_e_a_durable_gap_is_swept_each_minute_until_its_row_commits():
     alias = fanvue_ids.to_alias(A, "message", held, sent_at_ms=fanvue_ids.iso_ms(held_at.isoformat()))
     async with get_session() as s:
         await s.execute(Message.__table__.delete().where(Message.account_id == A, Message.message_id == alias))
+    from automations import scrape_chats
+    scrape_chats._SEEN_PAGE_ROWS.clear()
     doc = json.loads(_cursor_file().read_text())
     doc["gaps"] = {str(alias): [_fan(fan), fanvue_ids.sent_ms(alias)]}
     _cursor_file().write_text(json.dumps(doc))

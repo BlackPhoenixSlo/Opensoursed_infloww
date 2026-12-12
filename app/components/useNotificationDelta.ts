@@ -18,7 +18,7 @@ import { resolveChatTarget } from "@/hooks/useInboxRealtime";
 import { isValidFanId, type FanId } from "@/lib/fanId";
 import { inboxGroupStorageKey, readInboxPicks } from "@/lib/inboxGroupPicks";
 import { groupIncludes } from "@/lib/modelGroups";
-import { alertInScope, alertShows, fanInPickedSplit, knownNewSub, whenAllowed, type AlertCtx } from "@/lib/moneyAlertGate";
+import { alertInScope, alertShows, fanInPickedSplit, isCardAlert, whenAllowed, type AlertCtx } from "@/lib/moneyAlertGate";
 import { notificationHref } from "@/lib/notificationLink";
 import { listenPushNotices, primePush, pushSupported, syncPush } from "@/lib/webPush";
 import { playAlertOnce } from "@/lib/alertSounds";
@@ -141,7 +141,7 @@ export function useNotificationDelta(): void {
         const frame = toastArrival(aid, raw, seenAt);
         if (!frame) continue;
         const money = isMoney(frame.typeKey);
-        if (!alertInScope(alertCtx(), aid, money, knownNewSub(frame.newSubscriber, frame.user.id))) continue;
+        if (!alertInScope(alertCtx(), aid, isCardAlert(money, frame.newSubscriber, frame.user.id))) continue;
         if (frame.user.id != null) seedName(qc, aid, frame.user.id, frame.user);
         const deliver = (arrival: Arrival) => {
           const { id, typeKey, user } = arrival;
@@ -158,7 +158,7 @@ export function useNotificationDelta(): void {
                 href: notificationHref(aid, { ...user, id: resolvedId }, { refresh: money }) };
               if (claimAllUnseen(resolved)) pingNotification(settingsFor(aid), resolved);
               playSaleSound(settingsFor(aid), resolved);
-              if (money || knownNewSub(arrival.newSubscriber, resolved.user.id)) card(resolved, resolved.createdMs);
+              if (isCardAlert(money, arrival.newSubscriber, resolved.user.id)) card(resolved, resolved.createdMs);
             };
             whenAllowed(alertShows(alertCtx(), { aid, money, newSubscriber: arrival.newSubscriber, fanId: resolvedId, resolvedHere: user.id == null }), show);
           };
@@ -259,11 +259,11 @@ export function useNotificationDelta(): void {
   useEffect(() => {
     return listenPushNotices((raw) =>
       deliverPushNotice(raw, settingsFor,
-        (a) => alertInScope(alertCtx(), a.accountId, isMoney(a.typeKey), knownNewSub(a.newSubscriber, a.user.id)),
+        (a) => alertInScope(alertCtx(), a.accountId, isCardAlert(isMoney(a.typeKey), a.newSubscriber, a.user.id)),
         (a) => {
           const money = isMoney(a.typeKey);
           const v = alertShows(alertCtx(), { aid: a.accountId, money, newSubscriber: a.newSubscriber, fanId: a.user.id, anyFan: true });
-          const pushed = money || knownNewSub(a.newSubscriber, a.user.id) ? pushedCard(a) : null;
+          const pushed = isCardAlert(money, a.newSubscriber, a.user.id) ? pushedCard(a) : null;
           if (pushed) {
             const card = eventCards();
             whenAllowed(v, () => {

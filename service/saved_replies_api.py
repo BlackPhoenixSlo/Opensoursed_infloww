@@ -138,6 +138,13 @@ async def admin_saved_replies_list(account_id: str = Query(...)) -> Response:
 
 
 async def _list_body(account_id: str) -> bytes:
+    import read_cache
+    tables = ("saved_replies", "vault_items")
+    key = ("saved_replies_body", account_id)
+    hit, cached = read_cache.get(tables, key)
+    if hit:
+        return cached
+    st = read_cache.stamp(tables)
     from db.engine import get_session
     from db.models import SavedReply, VaultItem
     from sqlalchemy import select
@@ -163,7 +170,9 @@ async def _list_body(account_id: str) -> bytes:
             )).scalars().all())
     for r, ids in zip(out, ids_by_row):
         r["removed_media_ids"] = [i for i in ids if i in removed]
-    return json.dumps({"list": out}, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
+    body = json.dumps({"list": out}, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
+    read_cache.store(tables, key, body, st)
+    return body
 
 
 @router.post("/admin/saved-replies")

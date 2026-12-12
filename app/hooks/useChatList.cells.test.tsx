@@ -295,6 +295,21 @@ it("one Creator's view never greys on other Creators' trouble", async () => {
   expect([...hook.result.current.all]).toEqual(["30"]);
 });
 
+it("a single Creator view with nothing to read never shows other Creators' waits", async () => {
+  scopeRef.current = { kind: "model", accountId: "10" };
+  markUnknown("10", seenNow());
+  get.mockImplementation(async (path) => {
+    if (path === "/auth/cells") return cellsMap as never;
+    throw new Error(path);
+  });
+  const hook = renderHook(() => ({ list: useChatList(), all: useGreyAccounts() }), { wrapper });
+  await waitFor(() => expect(hook.result.current.list.readFrom).toEqual([]));
+  act(() => setStreamGrey(new Set(["20", "30"])));
+  expect([...hook.result.current.all].sort()).toEqual(["20", "30"]);
+  expect([...hook.result.current.list.grey]).toEqual([]);
+  expect([...hook.result.current.list.loading]).toEqual([]);
+});
+
 it.each<[string, { kind: "all" } | { kind: "model"; accountId: string }]>([
   ["All Models", { kind: "all" }],
   ["single Creator", { kind: "model", accountId: "10" }],

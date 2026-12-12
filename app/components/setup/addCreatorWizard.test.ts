@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { act, renderHook } from "@testing-library/react";
 
 import {
-  addCreatorKey, buildAccountPayload, canBack, canClose, canNext, canPickPlatform, initialWizard, methodChoices, profileName, useWizardReducer,
+  addCreatorKey, buildAccountPayload, canBack, canClose, canNext, canPickPlatform, initialWizard, linkTimeWrite, methodChoices, profileName, useWizardReducer,
   wizardReducer, type LinkedStep, type Method, type WizardAction, type WizardState, type WizardStep,
 } from "@/components/setup/addCreatorWizard";
 import type { AccountDetails } from "@/components/setup/creatorFlow";
@@ -376,5 +376,19 @@ describe("useWizardReducer", () => {
     act(() => { took = result.current[1](method("extension")); });
     expect(took).toBe(false);
     expect(result.current[0]).toBe(before);
+  });
+});
+
+describe("linkTimeWrite: what a link saves before Done", () => {
+  const NOVA = { name: "Nova", gender: "Female" as const, avatar: "data:x" };
+  const UNFINISHED = { profile: { ...NOVA, unfinished: true } };
+  it.each([
+    ["new Creator, no profile yet", { recovery: false, details: NOVA }, false, UNFINISHED],
+    ["draft, no profile yet", { recovery: false, draftId: "d1", details: NOVA }, false, UNFINISHED],
+    ["draft, account already has a profile", { recovery: false, draftId: "d1", details: NOVA }, true, "dropDraft"],
+    ["new Creator, account already has a profile", { recovery: false, details: NOVA }, true, null],
+    ["Relink", { recovery: true, details: NOVA }, false, null],
+  ] as const)("%s", (_n, s, has, want) => {
+    expect(linkTimeWrite(s, has)).toEqual(want);
   });
 });

@@ -522,20 +522,31 @@ async def _watch(ids: list[str], principal: tuple[str, Any, list[str]] | None,
 async def _no_chatter(ids: list[str]) -> list[str]:
     from datetime import datetime, timedelta
     from sqlalchemy import select
+    import read_cache
     from db.engine import get_session
     from db.models import Chatter, ChatterAccountAccess as Grant, ChatterUser, Message, UserAccount
+    utables = ("user_accounts", "chatter_users", "chatters", "chatter_account_access")
+    ukey = ("no_chatter_unreached", tuple(sorted(set(ids))))
+    hit, unreached = read_cache.get(utables, ukey)
+    if not hit:
+        st = read_cache.stamp(utables)
+        async with get_session() as s:
+            owners = (await s.execute(select(UserAccount.user_id, UserAccount.account_id)
+                                      .where(UserAccount.account_id.in_(ids)))).all()
+            links = (await s.execute(select(ChatterUser.chatter_id, ChatterUser.user_id)
+                                     .join(Chatter, Chatter.id == ChatterUser.chatter_id)
+                                     .where(ChatterUser.user_id.in_({u for u, _ in owners}),
+                                            Chatter.is_active.is_(True)))).all()
+            grants = (await s.execute(select(Grant.chatter_id, Grant.user_id, Grant.account_id)
+                                      .where(Grant.chatter_id.in_({c for c, _ in links})))).all()
+        unreached = tuple(sorted(watch_decide.unreached(owners, links, grants)))
+        read_cache.store(utables, ukey, unreached, st)
+    if not unreached:
+        return []
+    since = datetime.utcnow() - timedelta(hours=24)
+    out = []
     async with get_session() as s:
-        owners = (await s.execute(select(UserAccount.user_id, UserAccount.account_id)
-                                  .where(UserAccount.account_id.in_(ids)))).all()
-        links = (await s.execute(select(ChatterUser.chatter_id, ChatterUser.user_id)
-                                 .join(Chatter, Chatter.id == ChatterUser.chatter_id)
-                                 .where(ChatterUser.user_id.in_({u for u, _ in owners}),
-                                        Chatter.is_active.is_(True)))).all()
-        grants = (await s.execute(select(Grant.chatter_id, Grant.user_id, Grant.account_id)
-                                  .where(Grant.chatter_id.in_({c for c, _ in links})))).all()
-        since = datetime.utcnow() - timedelta(hours=24)
-        out = []
-        for aid in sorted(watch_decide.unreached(owners, links, grants)):
+        for aid in unreached:
             hit = (await s.execute(select(Message.message_id).where(
                 Message.account_id == aid, Message.direction == "in", Message.created_at >= since).limit(1))).first()
             if hit is not None:

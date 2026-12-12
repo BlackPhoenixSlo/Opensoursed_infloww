@@ -20,12 +20,12 @@ TABLES = frozenset({
     "user_settings",
     "settings_versions",
     "employees",
-    "users",
     "user_accounts",
     "chatter_account_access",
 })
+_LEAD_SQL = re.compile(r"^(?:--[^\n]*\n|/\*.*?\*/|\s)*", re.DOTALL)
 _WRITE_TABLE_RE = re.compile(
-    r"^\s*(?:INSERT(?:\s+OR\s+\w+)?\s+INTO|REPLACE\s+INTO|UPDATE(?:\s+OR\s+\w+)?|DELETE\s+FROM)\s+[\"`\[]?(\w+)",
+    r"^\s*(?:INSERT(?:\s+OR\s+\w+)?\s+INTO|REPLACE\s+INTO|UPDATE(?:\s+OR\s+\w+)?|DELETE\s+FROM)\s+(?:main\.)?[\"`\[]?(\w+)",
     re.IGNORECASE,
 )
 _WRITE_START = frozenset({"I", "i", "U", "u", "D", "d", "R", "r"})
@@ -35,6 +35,12 @@ _gen = 0
 _caches: list["TableCache"] = []
 _watched_tables: set[str] = set(TABLES)
 _conn_stale: dict[int, set[str]] = {}
+_observers: list[Any] = []
+
+
+def register_write_observer(observer: Any) -> None:
+    if observer not in _observers:
+        _observers.append(observer)
 
 
 class TableCache:
@@ -155,6 +161,8 @@ def _after_flush(session: Session, _ctx) -> None:
            if (t := getattr(o, "__tablename__", None)) in _watched_tables}
     if hit:
         _mark(session, hit)
+    for obs in _observers:
+        obs.on_after_flush(session)
 
 
 @event.listens_for(Session, "do_orm_execute")
@@ -170,6 +178,8 @@ def _do_orm_execute(state) -> None:
                 _mark(state.session, hit)
     elif (t := getattr(getattr(stmt, "table", None), "name", None)) in _watched_tables:
         _mark(state.session, {t})
+    for obs in _observers:
+        obs.on_do_orm_execute(state)
 
 
 # Again after commit: a read between the write and its commit saw the old rows
@@ -177,39 +187,77 @@ def _do_orm_execute(state) -> None:
 def _after_commit(session: Session) -> None:
     if (stale := session.info.pop("permission_cache_stale_tables", None)):
         invalidate_tables(stale)
+    for obs in _observers:
+        obs.on_after_commit(session)
 
 
 @event.listens_for(Session, "after_rollback")
 def _after_rollback(session: Session) -> None:
     if (stale := session.info.pop("permission_cache_stale_tables", None)):
         invalidate_tables(stale)
+    for obs in _observers:
+        obs.on_after_rollback(session)
 
 
 @event.listens_for(Engine, "before_cursor_execute")
-def _before_cursor_execute(conn, _cursor, statement: str, _params, _ctx, _many) -> None:
+def _before_cursor_execute(conn, _cursor, statement: str, params, _ctx, many) -> None:
     s = statement.lstrip()
     if not s:
         return
+    if s[0] in ("-", "/"):
+        s = _LEAD_SQL.sub("", s, count=1)
+        if not s:
+            return
     c0 = s[0]
     if c0 in _WRITE_START:
         m = _WRITE_TABLE_RE.match(s)
-        if m is not None and (t := m.group(1).lower()) in _watched_tables:
-            _mark_conn(conn, {t})
+        target = m.group(1).lower() if m is not None else None
+        if target is not None and target in _watched_tables:
+            _mark_conn(conn, {target})
+        for obs in _observers:
+            obs.on_before_write_sql(conn, s, target, params, many)
     elif c0 in ("W", "w"):
         low = s.lower()
         if any(k in low for k in ("insert ", "update ", "delete ", "replace ")):
             hit = {t for t in _watched_tables if t in low}
             if hit:
                 _mark_conn(conn, hit)
+            for obs in _observers:
+                obs.on_before_write_sql(conn, s, None, params, many)
+
+
+@event.listens_for(Engine, "after_cursor_execute")
+def _after_cursor_execute(conn, cursor, statement: str, _params, _ctx, _many) -> None:
+    cid = id(conn)
+    has_pc = cid in _conn_stale
+    has_obs = any(obs.has_pending(cid) for obs in _observers)
+    if not has_pc and not has_obs:
+        return
+    s = statement.lstrip()
+    if s and s[0] in ("-", "/"):
+        s = _LEAD_SQL.sub("", s, count=1)
+    head = s[:10].upper()
+    is_commit = head.startswith("COMMIT")
+    is_rollback = head.startswith("ROLLBACK")
+    if has_pc and (is_commit or is_rollback):
+        if (stale := _conn_stale.pop(cid, None)):
+            invalidate_tables(stale)
+    if has_obs:
+        for obs in _observers:
+            obs.on_after_cursor_execute(conn, cursor, is_commit=is_commit, is_rollback=is_rollback)
 
 
 @event.listens_for(Engine, "commit")
 def _on_engine_commit(conn) -> None:
     if (stale := _conn_stale.pop(id(conn), None)):
         invalidate_tables(stale)
+    for obs in _observers:
+        obs.on_engine_commit(conn)
 
 
 @event.listens_for(Engine, "rollback")
 def _on_engine_rollback(conn) -> None:
     if (stale := _conn_stale.pop(id(conn), None)):
         invalidate_tables(stale)
+    for obs in _observers:
+        obs.on_engine_rollback(conn)

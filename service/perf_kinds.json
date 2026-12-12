@@ -133,7 +133,7 @@
     },
     "chat.open": {
       "accountId": "account",
-      "start": ["press", "click", "focus", "tab", "link"],
+      "start": ["press", "click", "focus", "tab", "link", "auto"],
       "fgMs": "num",
       "empty": "bool",
       "warm": ["hit", "miss", "partial"],

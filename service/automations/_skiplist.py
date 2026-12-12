@@ -85,19 +85,17 @@ async def load_hard_skip_ids(account_id) -> set[int]:
 
 
 async def is_hard_skipped(account_id, fan_id: int) -> bool:
-    from sqlalchemy import select
-    async with get_session() as s:
-        row = (await s.execute(
-            select(SkipList.fan_id).where(
-                SkipList.account_id == str(account_id),
-                SkipList.fan_id == int(fan_id),
-                SkipList.reason.in_(tuple(HARD_SKIP_REASONS)),
-            ).limit(1)
-        )).first()
-    return row is not None
+    return int(fan_id) in await load_hard_skip_ids(account_id)
 
 
 async def _load_skip_ids(account_id, reasons: frozenset) -> set[int]:
+    import read_cache
+    tables = ("skip_list",)
+    key = ("skip_ids", str(account_id), frozenset(reasons))
+    hit, cached = read_cache.get(tables, key)
+    if hit:
+        return set(cached)
+    st = read_cache.stamp(tables)
     from sqlalchemy import select
     async with get_session() as s:
         rows = (await s.execute(
@@ -106,7 +104,9 @@ async def _load_skip_ids(account_id, reasons: frozenset) -> set[int]:
                 SkipList.reason.in_(tuple(reasons)),
             )
         )).all()
-    return {int(r[0]) for r in rows}
+    found = frozenset(int(r[0]) for r in rows)
+    read_cache.store(tables, key, found, st)
+    return set(found)
 
 
 # Beats softer reasons but never of_restricted (stronger, drives the unread exclusion).
@@ -151,15 +151,7 @@ async def set_of_restricted_skip(account_id, fan_id, restricted: bool, *, now=No
 
 
 async def load_of_restricted_ids(account_id) -> set[int]:
-    from sqlalchemy import select
-    async with get_session() as s:
-        rows = (await s.execute(
-            select(SkipList.fan_id).where(
-                SkipList.account_id == str(account_id),
-                SkipList.reason == OF_RESTRICTED_REASON,
-            )
-        )).all()
-    return {int(r[0]) for r in rows}
+    return await _load_skip_ids(account_id, frozenset({OF_RESTRICTED_REASON}))
 
 
 async def automation_restrict_status(account_id, fan_id) -> dict:

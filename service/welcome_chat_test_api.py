@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 import math
 import random
 import time
@@ -12,7 +13,7 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
-from sqlalchemy import case, func, select
+from sqlalchemy import func, select
 
 import inbound_describe
 import llm_client
@@ -20,7 +21,7 @@ from auth import assert_account_owned
 from automation_catalog import create_payload
 from automation_registry import kind_family
 from automations import _language, cat_stickers, full_ai_photo, wcfi_decide
-from automations import pic_rating, wcfi_bot, wcfi_early, wcfi_offers, wcfi_rate, wcfi_rules, wcfi_sell, wcfi_settings
+from automations import pic_rating, wcfi_bot, wcfi_bundle, wcfi_early, wcfi_offers, wcfi_rate, wcfi_rules, wcfi_sell, wcfi_settings
 from automations import wcfi_personal_ask, wcfi_react, wcfi_signals, wcfi_style
 from automations._bubbles import _strip_html
 from automations import welcome_chatter_for_info as wc
@@ -32,9 +33,10 @@ from automations.names import build_structured_nickname, resolve_fan_name
 from automations.welcome_compose import _custom_message
 from automations.full_ai_test import test_fan_id
 from db.engine import get_session
-from db.models import AutomationRule, Fan, VaultItem
+from db.models import AutomationRule, Fan
 from llm_client import LLMCapExceeded
 from permissions import agency_chatter
+from vault_ai_vision_decide import describe_selection, live_describable, prompt_variant
 
 KIND = "welcome_chatter_for_info"
 PURPOSE = "welcome_chatter_test"
@@ -45,6 +47,7 @@ _TEXT_FIELDS = (*wc._EXTRACT_FIELDS, "recent_events", "persona_claims_json",
                 "persona_age_claimed", "persona_location_claimed", "persona_job_claimed")
 _TYPO_STATE_MAX = 4000
 
+log = logging.getLogger("of-relay.welcome_chat_test_api")
 router = APIRouter()
 
 
@@ -250,19 +253,30 @@ def _closing_view(ppv) -> dict[str, Any] | None:
             "bundle": None if ppv.bundle is None else {"photos": ppv.bundle[0], "videos": ppv.bundle[1]}}
 
 
+async def _offer_tease_left(aid: str, offers) -> bool:
+    try:
+        for o in offers:
+            ids = [m for ref in o.refs for m in await wcfi_offers.folder_media(aid, ref)]
+            if ids and await wcfi_bundle.tease_items(aid, ids, wcfi_bundle.tiers_of(o.explicit)):
+                return True
+    except Exception:  # noqa: BLE001 — offer_media degrades the same read to "no offer media"
+        log.exception("closing_missing offer read failed account=%s", aid)
+    return False
+
+
 async def _closing_missing(aid: str, steps: dict[str, Any], cfg) -> dict[str, Any]:
     if not wc._closing_set(cfg) and steps.get("closing_all_folders") is not True:
         return {"why": "not_set"}
     async with get_session() as s:
-        items, described = (await s.execute(select(
-            func.count(), func.coalesce(func.sum(case((VaultItem.describe_status == "described", 1), else_=0)), 0))
-            .where(VaultItem.account_id == str(aid), VaultItem.removed_at.is_(None),
-                   VaultItem.kind.in_(("photo", "video"))))).one()
-    if not described and cfg.closing is None:
-        why = "not_described"
+        items = (await s.execute(select(func.count()).where(live_describable(aid)))).scalar_one()
+        left = (await s.execute(select(func.count()).where(
+            describe_selection(aid, "undescribed", prompt_variant("v2"))))).scalar_one()
+    described = int(items) - int(left)
+    if cfg.closing is not None or await _offer_tease_left(aid, cfg.offers):
+        why = "nothing_left"
     else:
-        why = "nothing_left" if wc._closing_set(cfg) else "no_tease"
-    return {"why": why, "items": int(items), "described": int(described)}
+        why = "no_tease" if described else "not_described"
+    return {"why": why, "items": int(items), "described": described}
 
 
 async def _sell_view(t, ppv) -> dict[str, Any] | None:

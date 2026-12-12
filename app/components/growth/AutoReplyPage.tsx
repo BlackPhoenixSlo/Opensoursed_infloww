@@ -27,6 +27,7 @@ import {
 } from "@/hooks/useAutoreplyConfig";
 import { useAccountPlatform } from "@/hooks/useCan";
 import { copyPlatformName } from "@/lib/platform";
+import { isChatterOnly } from "@/lib/session";
 
 import {
   answersWith, autoReplyReducer, brainPayload, buildPayload, canSubmit, effortChoices, initState, LIMITS, numberText,
@@ -97,7 +98,7 @@ function AutoReplyFields({
   const switchM = useSwitchAutoreply(accountId);
   const brainM = useSaveAccountConfig(accountId);
   const brainBusy = useAccountConfigBusy(accountId);
-  const chatterOnly = !useOptionalUser()?.user && !!useOptionalChatter()?.chatter;
+  const chatterOnly = isChatterOnly(useOptionalUser()?.user, useOptionalChatter()?.chatter);
   const [state, dispatch] = useReducer(autoReplyReducer, undefined, () => initState({ ...defaults, ...stored }, brain));
   // One Save, two PUTs: pending until both settle, failed if either did, so a half-landed Save never reads "Saved".
   const saveM = useMutation<void, Error, { reply: AutoreplyConfig; brain: BrainConfig | null }>({

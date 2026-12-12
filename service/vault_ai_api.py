@@ -678,7 +678,19 @@ async def local_items(
     if allowed is not None and (internal_folder_id is not None or of_folder_id is None
                                 or of_folder_id not in allowed):
         return dict(_SOFT_DENY, list=[])
-    where = _listing_where(type, query, vault_tags.parse_tags(tags)) + ([_not_nude()] if not_nude else [])
+    import copy
+    import read_cache
+    parsed_tags = vault_tags.parse_tags(tags)
+    tables = ("vault_items", "vault_folder_items")
+    cache_key = (
+        "vault_local_items", account_id, type, query, sort,
+        internal_folder_id, of_folder_id, tuple(parsed_tags), not_nude, limit, offset,
+    )
+    hit, cached = read_cache.get(tables, cache_key)
+    if hit:
+        return copy.deepcopy(cached)
+    st = read_cache.stamp(tables)
+    where = _listing_where(type, query, parsed_tags) + ([_not_nude()] if not_nude else [])
 
     def _apply_common(st):
         return st.where(*where) if where else st
@@ -759,7 +771,9 @@ async def local_items(
             for item in rows[:limit]:
                 if _shown(item):
                     out.append(_overlay(item))
-    return {"list": out, "hasMore": has_more, "source": "mirror"}
+    res = {"list": out, "hasMore": has_more, "source": "mirror"}
+    read_cache.store(tables, cache_key, copy.deepcopy(res), st)
+    return res
 
 
 

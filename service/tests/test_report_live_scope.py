@@ -20,7 +20,7 @@ import auth  # noqa: E402
 import platforms  # noqa: E402
 import stats_window  # noqa: E402
 from db.engine import get_session  # noqa: E402
-from db.models import Account, Fan, Message, Transaction, UserAccount  # noqa: E402
+from db.models import Account, ChatterAccountAccess, Fan, Message, Transaction, UserAccount  # noqa: E402
 
 IDS = fx.seed_two_agencies()
 OWNER = fx.login_owner("agency_a_owner")
@@ -181,16 +181,22 @@ async def case_ledger_live_scope_preserves_watcher_from_registry():
 async def case_cell_chatter_roster_never_asks_cells_and_keeps_creators_it_cannot_judge():
     import chatters
     import leak_cells
+    from sqlalchemy import delete
     from unittest.mock import AsyncMock
 
-    actor = SimpleNamespace(id="report-chatter", owner_user_ids=frozenset({IDS["agency_a_owner"]}))
-    restrictions = {IDS["agency_a_owner"]: frozenset({LIVE, DEAD})}
-    with patch.object(chatters.cell_mode, "is_control", return_value=True), \
-            patch.object(chatters.cell_mode, "owned_set", return_value=frozenset({DEAD})), \
-            patch.object(leak_cells, "_ask", new=AsyncMock()) as ask, \
-            patch.object(chatters, "_account_restrictions_for", new=AsyncMock(return_value=restrictions)), \
-            patch.object(chatters, "get_request_chatter", return_value=actor):
-        roster = await chatters.me_accounts()
+    actor = SimpleNamespace(id=IDS["chatter_a"], owner_user_ids=frozenset({IDS["agency_a_owner"]}))
+    async with get_session() as s:
+        for aid in (LIVE, DEAD):
+            s.add(ChatterAccountAccess(chatter_id=actor.id, user_id=IDS["agency_a_owner"], account_id=aid))
+    try:
+        with patch.object(chatters.cell_mode, "is_control", return_value=True), \
+                patch.object(chatters.cell_mode, "owned_set", return_value=frozenset({DEAD})), \
+                patch.object(leak_cells, "_ask", new=AsyncMock()) as ask, \
+                patch.object(chatters, "get_request_chatter", return_value=actor):
+            roster = await chatters.me_accounts()
+    finally:
+        async with get_session() as s:
+            await s.execute(delete(ChatterAccountAccess).where(ChatterAccountAccess.chatter_id == actor.id))
     ask.assert_not_awaited()
     assert {a.account_id: a.in_reports for a in roster} == {LIVE: None, DEAD: False}
     assert not chatters._chatter_allowed_admin("/admin/accounts", "GET")
@@ -198,11 +204,9 @@ async def case_cell_chatter_roster_never_asks_cells_and_keeps_creators_it_cannot
 
 async def case_single_box_chatter_roster_judges_every_creator():
     import chatters
-    from unittest.mock import AsyncMock
 
-    actor = SimpleNamespace(id="report-chatter", owner_user_ids=frozenset({IDS["agency_a_owner"]}))
-    with patch.object(chatters, "_account_restrictions_for", new=AsyncMock(return_value={})), \
-            patch.object(chatters, "get_request_chatter", return_value=actor):
+    actor = SimpleNamespace(id=IDS["chatter_a"], owner_user_ids=frozenset({IDS["agency_a_owner"]}))
+    with patch.object(chatters, "get_request_chatter", return_value=actor):
         roster = await chatters.me_accounts()
     assert {a.account_id: a.in_reports for a in roster if a.account_id in CENTS} == {LIVE: True, DEAD: False, OFF: False, GONE: False}
 

@@ -239,6 +239,7 @@ ANY_SCOPE_TYPES = frozenset({"creator_warmed", "creator_refreshed", "chat_read_c
 UNRINGED_TYPES = frozenset({"chat_bumped", "chat_typing"})
 MONEY_TOAST_TYPES = frozenset({"tip", "tips", "purchase", "purchases", "paided_message"})
 NEW_SUB_TYPES = frozenset({"new_subscriber", "new_subscriber_trial"})
+SUB_TOAST_TYPES = frozenset({"subscribed", "subscriber", "subscription"})
 # An idle app tab reopens on "money": chat text stripped and no lease like "badges", but in no tab clamp (no OF read, no badge snapshot); gets only sale, tip and new-subscriber frames.
 BADGE_SCOPES = frozenset({"badges", "money"})
 IDLE_TOAST_TYPES = MONEY_TOAST_TYPES | {"subscribed", "subscriber", "subscription"}
@@ -308,11 +309,13 @@ def is_idle_money(event: Mapping) -> bool:
         isinstance(t, dict) and str(t.get("type") or "").lower() in IDLE_TOAST_TYPES for t in body))
 
 
+def is_new_sub(t: Any) -> bool:
+    return isinstance(t, Mapping) and str(t.get("type") or "").lower() in SUB_TOAST_TYPES and t.get("subType") in NEW_SUB_TYPES
+
+
 def is_new_sub_toast(event: Mapping) -> bool:
     items = event.get("toasts")
-    return isinstance(items, list) and any(
-        isinstance(t, dict) and str(t.get("type") or "").lower() == "subscribed" and t.get("subType") in NEW_SUB_TYPES
-        for t in items)
+    return isinstance(items, list) and any(is_new_sub(t) for t in items)
 
 
 def any_scope(event: Mapping) -> bool:
@@ -468,6 +471,17 @@ def toast_rows(account_id: Optional[str], payload: Any) -> list[dict]:
     if rest or not rows:
         rows.append(inbox_row(account_id, "toasts", {**payload, "toasts": rest}))
     return rows
+
+
+def toast_claim_plan(items: list, keys: list, claimed: Any, failed: bool) -> tuple[list, list]:
+    fresh, store, taken = [], [], set()
+    for t, k in zip(items, keys):
+        if k is None or (k in claimed and k not in taken):
+            taken.add(k)
+            fresh.append(t)
+            if k is None or failed:
+                store.append(t)
+    return fresh, store
 
 
 def can_stub_chat_view(filter: str | None, list_id: str | None, query: str | None) -> bool:

@@ -55,6 +55,16 @@ def _row(r: Any) -> dict[str, Any]:
 async def load(pairs: list[tuple[str, int]], per_chat: int = HEAD_MESSAGES) -> dict[tuple[str, int], list[dict]]:
     if not pairs:
         return {}
+    import copy
+    import read_cache
+    tables = ("messages",)
+    aids = {aid for aid, _ in pairs}
+    scope_aid = next(iter(aids)) if len(aids) == 1 else None
+    ckey = ("thread_heads", tuple(sorted(set(pairs))), per_chat)
+    hit, cached = read_cache.get(tables, ckey, account_id=scope_aid)
+    if hit:
+        return copy.deepcopy(cached)
+    st = read_cache.stamp(tables, account_id=scope_aid)
     where = seed_where()
     parts = [
         select(*_COLS)
@@ -72,6 +82,7 @@ async def load(pairs: list[tuple[str, int]], per_chat: int = HEAD_MESSAGES) -> d
     out: dict[tuple[str, int], list[dict]] = {}
     for r in rows:
         out.setdefault((r.account_id, r.fan_id), []).append(_row(r))
+    read_cache.store(tables, ckey, copy.deepcopy(out), st, account_id=scope_aid)
     return out
 
 

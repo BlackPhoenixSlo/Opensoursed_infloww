@@ -224,7 +224,7 @@ async function fetchPage(
         ...(splitVersion ? { splitVersions: { [accountId]: splitVersion } } : {}),
       };
     } catch (err) {
-      perfError(opId, "chat.list", { message: (err as Error)?.message });
+      perfError(opId, "chat.list", listErrorMeta(err));
       markIfUnknown(accountId, err, seen);
       noteAccountRead(accountId, err, watch?.waited());
       throw err;
@@ -259,7 +259,7 @@ async function fetchPage(
   const refused = results.find((r): r is PromiseRejectedResult =>
     r.status === "rejected" && (isDeepRefused(r.reason) || (offset > 0 && isRateLimited(r.reason))));
   if (refused) {
-    perfError(opId, "chat.list", { message: (refused.reason as Error)?.message });
+    perfError(opId, "chat.list", listErrorMeta(refused.reason));
     throw refused.reason;
   }
   const merged: OFChatItem[] = [];
@@ -289,6 +289,11 @@ async function fetchPage(
     ...(failed ? { partial: true, missing } : {}),
   };
 }
+
+const listErrorMeta = (err: unknown) => ({
+  message: (err as Error)?.message,
+  ...(err instanceof RelayError ? { status: err.status } : {}),
+});
 
 type CellPart = { accountId: string; rows: OFChatItem[]; hasMore: boolean; scanned: number };
 
@@ -924,12 +929,12 @@ export function useChatList(params: ChatListParams = {}) {
         for (const id of page.missing) if (!pending?.has(id) && !clean?.has(id)) grey.add(id);
       });
     }
-    const shown = readFromKey ? new Set(readFromKey.split(",")) : null;
+    const shown = readFromKey || scope.kind === "model" ? new Set(readFromKey ? readFromKey.split(",") : []) : null;
     if (shown) for (const id of grey) if (!shown.has(id)) grey.delete(id);
     const loading = new Set([...cellStatus.loading].filter((id) => !grey.has(id) && (!shown || shown.has(id))));
     const rereading = new Set([...loading].filter((id) => cellStatus.rereading.has(id)));
     return { grey, loading, rereading, causes: waitCauses([...grey, ...loading], cellStatus.causes) };
-  }, [cellQuery, cellStatus, limit, q.data, q.isPlaceholderData, readFromKey]);
+  }, [cellQuery, cellStatus, limit, q.data, q.isPlaceholderData, readFromKey, scope.kind]);
   const fetchedLive = enabled && !q.isPlaceholderData && q.data?.pages[0]?.session === SESSION;
   const unsettled = useMemo(() => new Set(q.data?.pages.flatMap((page) => page.missing ?? [])), [q.data]);
   const failed = useMemo(() => cellMap || q.isPlaceholderData ? NO_FAILED : unsettled, [cellMap, q.isPlaceholderData, unsettled]);

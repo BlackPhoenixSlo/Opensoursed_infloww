@@ -14,7 +14,7 @@ export { AddCreatorButton, AccountChip, DESKTOP_ONLY_LINE, LINKERS, ROW_LINK_TIT
 import LinkedCreatorProxy from "./LinkedCreatorProxy";
 import PasteCurlCard from "@/components/setup/PasteCurlCard";
 import {
-  buildAccountPayload, canBack, canClose, canNext, canPickPlatform, methodChoices, signInBusy, profileName, useWizardReducer, type Method,
+  buildAccountPayload, canBack, canClose, canNext, canPickPlatform, linkTimeWrite, methodChoices, signInBusy, profileName, useWizardReducer, type Method,
   type BusySource, type WizardState,
 } from "@/components/setup/addCreatorWizard";
 import { PLATFORMS, PLATFORM_NAME, hasSession, platformRow, type Platform, type PlatformRow } from "@/lib/platform";
@@ -142,10 +142,9 @@ export default function AddCreatorModal({ extInstalled, onClose, at, draft, link
       type: "linked", accountId: id, platform,
       account: { nickname: details.name, tag: profiles.profiles[id]?.tag ?? "", employeeIds: assignedIds(roster, id), notes: profiles.profiles[id]?.notes ?? "" },
     });
-    if (took && state.draftId) {
-      const write = profiles.profiles[id]
-        ? profiles.removeDraft(state.draftId)
-        : profiles.linkAccount(id, { name: details.name, gender: details.gender, avatar: details.avatar }, state.draftId);
+    const w = took ? linkTimeWrite(state, !!profiles.profiles[id]) : null;
+    if (w) {
+      const write = w === "dropDraft" ? profiles.removeDraft(state.draftId!) : profiles.linkAccount(id, w.profile, state.draftId);
       linkWrite.current = write.catch((e: Error) => toast(e.message, "err"));
     }
   };

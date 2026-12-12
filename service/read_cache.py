@@ -1,0 +1,640 @@
+from __future__ import annotations
+
+import os
+import re
+import time
+from collections import OrderedDict
+from collections.abc import Hashable, Iterable
+from typing import Any
+
+from sqlalchemy import inspect as sa_inspect
+from sqlalchemy.orm import Session
+from sqlalchemy.sql.elements import TextClause
+
+import permission_cache
+from db import engine as db_engine
+
+_MAX_TTL_S = 15.0
+TTL_S = min(_MAX_TTL_S, float(os.environ.get("CHATTERLY_READ_CACHE_TTL_S", "15")))
+MAX_ENTRIES = 4096
+
+_CASCADE_DELETE_TABLES = frozenset({"accounts", "users", "chatters"})
+_SCOPED_TABLES = frozenset({"messages", "fans", "vault_sends"})
+_TRIGGER_DEPS: dict[str, tuple[str, ...]] = {
+    "messages": ("transactions",),
+    "transactions": ("transactions.core",),
+    "of_learned_words": ("of_learned_word_agencies",),
+}
+_VIRTUAL_ALL: dict[str, tuple[str, ...]] = {
+    "fans": ("fans.customs_owed_at",),
+    "clock_events": ("clock_events.lifecycle",),
+}
+
+_entries: OrderedDict[Hashable, tuple[float, tuple, Any]] = OrderedDict()
+_table_gen: dict[str, int] = {}
+_table_mut_gen: dict[str, int] = {}
+_any_gen: dict[str, int] = {}
+_any_mut_gen: dict[str, int] = {}
+_acct_gen: dict[tuple[str, str], int] = {}
+_acct_mut_gen: dict[tuple[str, str], int] = {}
+_acct_any_gen: dict[tuple[str, str], int] = {}
+_acct_any_mut_gen: dict[tuple[str, str], int] = {}
+_pair_gen: dict[tuple[str, str, int], int] = {}
+_pair_mut_gen: dict[tuple[str, str, int], int] = {}
+_conn_info: dict[int, dict[str, Any]] = {}
+_global_gen = 0
+
+
+def _cinfo(conn) -> dict[str, Any]:
+    return _conn_info.setdefault(id(conn), {})
+
+
+def _pop_cinfo(conn) -> dict[str, Any] | None:
+    return _conn_info.pop(id(conn), None)
+
+
+_LEAD_SQL = re.compile(r"^(?:--[^\n]*\n|/\*.*?\*/|\s)*", re.DOTALL)
+_DML_TARGET = re.compile(
+    r"\b(?:INSERT(?:\s+OR\s+\w+)?\s+INTO|REPLACE\s+INTO|UPDATE(?:\s+OR\s+\w+)?|DELETE\s+FROM)"
+    r"\s+(?:main\.)?[\"`\[]?([A-Za-z_][A-Za-z0-9_]*)[\"`\]]?",
+    re.IGNORECASE,
+)
+_INSERT_COLS_RE = re.compile(
+    r"^INSERT(?:\s+OR\s+\w+)?\s+INTO\s+(?:main\.)?[\"`\[]?[A-Za-z_][A-Za-z0-9_]*[\"`\]]?\s*\(([^)]+)\)\s*VALUES\s*",
+    re.IGNORECASE,
+)
+_ONLY_LAST_SEEN_UPDATE = re.compile(
+    r"\bSET\s+[\"`\[]?last_seen_utc[\"`\]]?\s*=\s*[^,]+?(?:\bWHERE\b|$)",
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+def invalidate_all() -> None:
+    global _global_gen
+    _global_gen += 1
+    _entries.clear()
+    _acct_gen.clear()
+    _acct_mut_gen.clear()
+    _acct_any_gen.clear()
+    _acct_any_mut_gen.clear()
+    _pair_gen.clear()
+    _pair_mut_gen.clear()
+
+
+def _bump_scoped(d: dict, key: Any) -> bool:
+    if key not in d and len(d) >= MAX_ENTRIES:
+        invalidate_all()
+        return False
+    d[key] = d.get(key, 0) + 1
+    return True
+
+
+def invalidate_tables(
+    tables: Iterable[str],
+    *,
+    mutation: bool = True,
+    delete: bool = False,
+    follow_deps: bool = True,
+    scopes: frozenset[tuple[str, int | None]] | None = None,
+) -> None:
+    for raw in tables:
+        t = raw.lower()
+        if delete and t in _CASCADE_DELETE_TABLES:
+            invalidate_all()
+            return
+        if t in _SCOPED_TABLES and scopes:
+            _any_gen[t] = _any_gen.get(t, 0) + 1
+            if mutation:
+                _any_mut_gen[t] = _any_mut_gen.get(t, 0) + 1
+            for aid, fid in scopes:
+                if not _bump_scoped(_acct_any_gen, (t, aid)):
+                    return
+                if mutation and not _bump_scoped(_acct_any_mut_gen, (t, aid)):
+                    return
+                if fid is None:
+                    if not _bump_scoped(_acct_gen, (t, aid)):
+                        return
+                    if mutation and not _bump_scoped(_acct_mut_gen, (t, aid)):
+                        return
+                else:
+                    if not _bump_scoped(_pair_gen, (t, aid, fid)):
+                        return
+                    if mutation and not _bump_scoped(_pair_mut_gen, (t, aid, fid)):
+                        return
+        else:
+            _table_gen[t] = _table_gen.get(t, 0) + 1
+            _any_gen[t] = _any_gen.get(t, 0) + 1
+            if mutation:
+                _table_mut_gen[t] = _table_mut_gen.get(t, 0) + 1
+                _any_mut_gen[t] = _any_mut_gen.get(t, 0) + 1
+        if follow_deps:
+            for dep in _TRIGGER_DEPS.get(t, ()):
+                _table_gen[dep] = _table_gen.get(dep, 0) + 1
+                _any_gen[dep] = _any_gen.get(dep, 0) + 1
+                if mutation:
+                    _table_mut_gen[dep] = _table_mut_gen.get(dep, 0) + 1
+                    _any_mut_gen[dep] = _any_mut_gen.get(dep, 0) + 1
+
+
+def stamp(
+    tables: tuple[str, ...],
+    *,
+    mutation_only: bool = False,
+    account_id: str | None = None,
+    fan_id: int | None = None,
+) -> tuple:
+    t_gens = _table_mut_gen if mutation_only else _table_gen
+    a_gens = _any_mut_gen if mutation_only else _any_gen
+    acct_gens = _acct_mut_gen if mutation_only else _acct_gen
+    acct_any_gens = _acct_any_mut_gen if mutation_only else _acct_any_gen
+    pair_gens = _pair_mut_gen if mutation_only else _pair_gen
+    aid = str(account_id) if account_id is not None else None
+    fid = int(fan_id) if fan_id is not None else None
+    parts: list[Any] = [_global_gen, permission_cache.generation()]
+    for t in tables:
+        if t in _SCOPED_TABLES:
+            if aid is None:
+                parts.append((t_gens.get(t, 0), a_gens.get(t, 0)))
+            elif fid is None:
+                parts.append((t_gens.get(t, 0), acct_gens.get((t, aid), 0), acct_any_gens.get((t, aid), 0)))
+            else:
+                parts.append((t_gens.get(t, 0), acct_gens.get((t, aid), 0), pair_gens.get((t, aid, fid), 0)))
+        else:
+            parts.append(t_gens.get(t, 0))
+    return tuple(parts)
+
+
+def session_dirty(s: Any, tables: tuple[str, ...]) -> bool:
+    if s is None:
+        return False
+    base_tables = {t.split(".", 1)[0] for t in tables}
+    for obj in (s, getattr(s, "sync_session", None)):
+        if obj is None:
+            continue
+        info = getattr(obj, "info", None)
+        if info:
+            dirty = info.get("read_cache_dirty")
+            if dirty and ("*" in dirty or any(t in dirty for t in tables)):
+                return True
+            uncommitted = info.get("read_cache_uncommitted")
+            if uncommitted and (base_tables & uncommitted):
+                return True
+        for bucket in (getattr(obj, "new", ()), getattr(obj, "dirty", ()), getattr(obj, "deleted", ())):
+            if any(getattr(item, "__tablename__", None) in base_tables for item in bucket):
+                return True
+    return False
+
+
+def get(
+    tables: tuple[str, ...],
+    key: Hashable,
+    *,
+    s: Any = None,
+    mutation_only: bool = False,
+    account_id: str | None = None,
+    fan_id: int | None = None,
+) -> tuple[bool, Any]:
+    if TTL_S <= 0 or session_dirty(s, tables):
+        return False, None
+    full = (db_engine.engine.url, tables, mutation_only, account_id, fan_id, key)
+    hit = _entries.get(full)
+    if hit is None:
+        return False, None
+    ts, saved, value = hit
+    if (
+        time.monotonic() - ts >= TTL_S
+        or saved != stamp(tables, mutation_only=mutation_only, account_id=account_id, fan_id=fan_id)
+    ):
+        _entries.pop(full, None)
+        return False, None
+    _entries.move_to_end(full)
+    return True, value
+
+
+def store(
+    tables: tuple[str, ...],
+    key: Hashable,
+    value: Any,
+    before_stamp: tuple,
+    *,
+    s: Any = None,
+    mutation_only: bool = False,
+    account_id: str | None = None,
+    fan_id: int | None = None,
+) -> None:
+    if TTL_S <= 0 or session_dirty(s, tables):
+        return
+    if before_stamp != stamp(tables, mutation_only=mutation_only, account_id=account_id, fan_id=fan_id):
+        return
+    full = (db_engine.engine.url, tables, mutation_only, account_id, fan_id, key)
+    _entries[full] = (time.monotonic(), before_stamp, value)
+    _entries.move_to_end(full)
+    while len(_entries) > MAX_ENTRIES:
+        _entries.popitem(last=False)
+    if before_stamp != stamp(tables, mutation_only=mutation_only, account_id=account_id, fan_id=fan_id):
+        _entries.pop(full, None)
+
+
+def _record_dirty(
+    info: dict,
+    tables: Iterable[str],
+    *,
+    mutation: bool,
+    delete: bool,
+    scopes: frozenset[tuple[str, int | None]] | None = None,
+) -> None:
+    dirty = info.setdefault("read_cache_dirty", set())
+    mut_dirty = info.setdefault("read_cache_mut_dirty", set())
+    del_dirty = info.setdefault("read_cache_del_dirty", set())
+    scoped_map: dict[str, set[tuple[str, int | None]] | None] = info.setdefault("read_cache_scoped", {})
+    for raw in tables:
+        t = raw.lower()
+        for idx, tag in enumerate((t, *_TRIGGER_DEPS.get(t, ()))):
+            dirty.add(tag)
+            if mutation:
+                mut_dirty.add(tag)
+            if delete:
+                del_dirty.add(tag)
+            if idx == 0 and tag in _SCOPED_TABLES and scopes:
+                if tag in scoped_map:
+                    cur = scoped_map[tag]
+                    if cur is not None:
+                        cur.update(scopes)
+                else:
+                    scoped_map[tag] = set(scopes)
+            elif tag in _SCOPED_TABLES:
+                scoped_map[tag] = None
+
+
+def _flush_dirty(info: dict, *, rollback: bool = False) -> None:
+    info.pop("read_cache_uncommitted", None)
+    dirty = info.pop("read_cache_dirty", None)
+    mut_dirty = info.pop("read_cache_mut_dirty", None) or set()
+    del_dirty = info.pop("read_cache_del_dirty", None) or set()
+    scoped_map = info.pop("read_cache_scoped", None) or {}
+    if not dirty:
+        return
+    if "*" in dirty or (del_dirty & _CASCADE_DELETE_TABLES):
+        invalidate_all()
+        return
+    for t in dirty:
+        sc = None if rollback else scoped_map.get(t)
+        invalidate_tables(
+            (t,),
+            mutation=(rollback or t in mut_dirty),
+            delete=(t in del_dirty),
+            follow_deps=False,
+            scopes=frozenset(sc) if sc else None,
+        )
+
+
+def _virtual_tags_for_sql(targets: list[str], upper: str, is_del: bool, head: str) -> list[str]:
+    extra: list[str] = []
+    lower_set = {t.lower() for t in targets}
+    if "fans" in lower_set:
+        positional_insert = head.startswith("INSERT") and "(" not in upper.split("VALUES", 1)[0]
+        if is_del or head.startswith("REPLACE") or positional_insert or "CUSTOMS_OWED_AT" in upper:
+            extra.append("fans.customs_owed_at")
+    if "clock_events" in lower_set:
+        if is_del or head.startswith(("INSERT", "REPLACE", "WITH")):
+            extra.append("clock_events.lifecycle")
+        elif head.startswith("UPDATE") and not _ONLY_LAST_SEEN_UPDATE.search(upper):
+            extra.append("clock_events.lifecycle")
+    return extra
+
+
+def _extract_insert_scopes(s: str, params: Any, many: bool) -> frozenset[tuple[str, int | None]] | None:
+    if params is None:
+        return None
+    m = _INSERT_COLS_RE.match(s)
+    if m is None:
+        return None
+    cols = [c.strip().strip('"`[]').lower() for c in m.group(1).split(",")]
+    if "account_id" not in cols or "fan_id" not in cols:
+        return None
+    aid_col = cols.index("account_id")
+    fid_col = cols.index("fan_id")
+    ncols = len(cols)
+    rest = s[m.end():]
+    pos = 0
+    n = len(rest)
+    pidx = 0
+    offsets: list[tuple[int, int]] = []
+    while pos < n:
+        while pos < n and rest[pos] in " \t\r\n":
+            pos += 1
+        if pos >= n or rest[pos] != "(":
+            break
+        end = rest.find(")", pos + 1)
+        if end == -1:
+            return None
+        body = rest[pos + 1:end]
+        if "(" in body or "'" in body:
+            return None
+        toks = [tok.strip() for tok in body.split(",")]
+        if len(toks) != ncols:
+            return None
+        aid_p = fid_p = -1
+        for i, tok in enumerate(toks):
+            if tok == "?":
+                if i == aid_col:
+                    aid_p = pidx
+                elif i == fid_col:
+                    fid_p = pidx
+                pidx += 1
+            elif "?" in tok:
+                return None
+        if aid_p < 0 or fid_p < 0:
+            return None
+        offsets.append((aid_p, fid_p))
+        pos = end + 1
+        while pos < n and rest[pos] in " \t\r\n":
+            pos += 1
+        if pos < n and rest[pos] == ",":
+            pos += 1
+            continue
+        break
+    if not offsets:
+        return None
+    tail = rest[pos:].lstrip().upper()
+    if tail and not tail.startswith((";", "ON ", "ON\n", "ON\t", "RETURNING")):
+        return None
+    found: set[tuple[str, int | None]] = set()
+    if many:
+        if len(offsets) != 1 or not isinstance(params, (list, tuple)):
+            return None
+        aid_p, fid_p = offsets[0]
+        need = max(aid_p, fid_p)
+        for row in params:
+            if not isinstance(row, (list, tuple)) or len(row) <= need:
+                return None
+            aid, fid = row[aid_p], row[fid_p]
+            if not isinstance(aid, str) or not aid or not isinstance(fid, int) or isinstance(fid, bool):
+                return None
+            found.add((aid, fid))
+    else:
+        if not isinstance(params, (list, tuple)) or len(params) < pidx:
+            return None
+        for aid_p, fid_p in offsets:
+            aid, fid = params[aid_p], params[fid_p]
+            if not isinstance(aid, str) or not aid or not isinstance(fid, int) or isinstance(fid, bool):
+                return None
+            found.add((aid, fid))
+    return frozenset(found) if found else None
+
+
+def _orm_obj_scope(obj: Any, *, check_dirty: bool = False) -> tuple[str, int | None] | None:
+    if check_dirty:
+        st = sa_inspect(obj)
+        if ("account_id" in st.attrs and st.attrs["account_id"].history.has_changes()) or (
+            "fan_id" in st.attrs and st.attrs["fan_id"].history.has_changes()
+        ):
+            return None
+    aid = getattr(obj, "account_id", None)
+    fid = getattr(obj, "fan_id", None)
+    if isinstance(aid, str) and aid and isinstance(fid, int) and not isinstance(fid, bool):
+        return (aid, fid)
+    return None
+
+
+def _orm_insert_scopes(stmt: Any) -> frozenset[tuple[str, int | None]] | None:
+    rows: list[dict] = []
+    multi = getattr(stmt, "_multi_values", None)
+    if multi:
+        for batch in multi:
+            for item in batch:
+                if not isinstance(item, dict):
+                    return None
+                rows.append(item)
+    else:
+        vals = getattr(stmt, "_values", None)
+        if isinstance(vals, dict) and vals:
+            rows.append(vals)
+    if not rows:
+        return None
+    found: set[tuple[str, int | None]] = set()
+    for r in rows:
+        aid = fid = None
+        for k, v in r.items():
+            name = getattr(k, "name", str(k))
+            val = getattr(v, "value", v)
+            if name == "account_id":
+                aid = val
+            elif name == "fan_id":
+                fid = val
+        if not isinstance(aid, str) or not aid or not isinstance(fid, int) or isinstance(fid, bool):
+            return None
+        found.add((aid, fid))
+    return frozenset(found) if found else None
+
+
+def _emit_orm_bucket(
+    session: Session,
+    tables: set[str],
+    scoped: dict[str, set[tuple[str, int | None]] | None],
+    *,
+    mutation: bool,
+    delete: bool,
+) -> None:
+    for t in tables:
+        sc = scoped.get(t) if t in _SCOPED_TABLES else None
+        fsc = frozenset(sc) if sc else None
+        _record_dirty(session.info, (t,), mutation=mutation, delete=delete, scopes=fsc)
+        invalidate_tables((t,), mutation=mutation, delete=delete, scopes=fsc)
+
+
+def _add_scope(
+    scoped: dict[str, set[tuple[str, int | None]] | None],
+    t: str,
+    pair: tuple[str, int | None] | None,
+) -> None:
+    if t not in _SCOPED_TABLES:
+        return
+    if pair is None:
+        scoped[t] = None
+    elif t in scoped:
+        if scoped[t] is not None:
+            scoped[t].add(pair)
+    else:
+        scoped[t] = {pair}
+
+
+def _on_after_flush(session: Session) -> None:
+    ins: set[str] = set()
+    ins_sc: dict[str, set[tuple[str, int | None]] | None] = {}
+    mut: set[str] = set()
+    mut_sc: dict[str, set[tuple[str, int | None]] | None] = {}
+    dels: set[str] = set()
+    del_sc: dict[str, set[tuple[str, int | None]] | None] = {}
+    for obj in session.new:
+        t = getattr(obj, "__tablename__", None)
+        if t:
+            ins.add(t)
+            _add_scope(ins_sc, t, _orm_obj_scope(obj))
+            if t == "fans" and getattr(obj, "customs_owed_at", None) is not None:
+                ins.add("fans.customs_owed_at")
+            elif t == "clock_events":
+                ins.add("clock_events.lifecycle")
+    for obj in session.dirty:
+        t = getattr(obj, "__tablename__", None)
+        if t:
+            mut.add(t)
+            _add_scope(mut_sc, t, _orm_obj_scope(obj, check_dirty=True))
+            if t == "fans":
+                st = sa_inspect(obj)
+                if st.attrs["customs_owed_at"].history.has_changes():
+                    mut.add("fans.customs_owed_at")
+            elif t == "clock_events":
+                st = sa_inspect(obj)
+                if any(a.key != "last_seen_utc" and a.history.has_changes() for a in st.attrs):
+                    mut.add("clock_events.lifecycle")
+    for obj in session.deleted:
+        t = getattr(obj, "__tablename__", None)
+        if t:
+            dels.add(t)
+            _add_scope(del_sc, t, _orm_obj_scope(obj))
+            dels.update(_VIRTUAL_ALL.get(t, ()))
+    if ins:
+        _emit_orm_bucket(session, ins, ins_sc, mutation=False, delete=False)
+    if mut:
+        _emit_orm_bucket(session, mut, mut_sc, mutation=True, delete=False)
+    if dels:
+        _emit_orm_bucket(session, dels, del_sc, mutation=True, delete=True)
+
+
+def _on_do_orm_execute(state) -> None:
+    if state.is_select:
+        return
+    stmt = state.statement
+    if isinstance(stmt, TextClause):
+        _on_sql(state.session.info, stmt.text)
+        return
+    t = getattr(getattr(stmt, "table", None), "name", None)
+    if not t:
+        return
+    post = getattr(stmt, "_post_values_clause", None)
+    if post is not None and type(post).__name__ == "OnConflictDoNothing":
+        state.session.info.setdefault("read_cache_uncommitted", set()).add(t.lower())
+        return
+    kind = type(stmt).__name__.lower()
+    is_del = "delete" in kind
+    is_mut = is_del or "update" in kind or post is not None
+    tags = [t]
+    if is_del:
+        tags.extend(_VIRTUAL_ALL.get(t, ()))
+    elif t == "fans":
+        cols = {getattr(k, "name", str(k)) for k in (getattr(stmt, "_values", None) or ())}
+        if "customs_owed_at" in cols or not cols:
+            tags.append("fans.customs_owed_at")
+    elif t == "clock_events":
+        if "insert" in kind:
+            tags.append("clock_events.lifecycle")
+        elif "update" in kind:
+            cols = {getattr(k, "name", str(k)) for k in (getattr(stmt, "_values", None) or ())}
+            if cols != {"last_seen_utc"}:
+                tags.append("clock_events.lifecycle")
+    scopes = _orm_insert_scopes(stmt) if (t in _SCOPED_TABLES and "insert" in kind) else None
+    _record_dirty(state.session.info, tags, mutation=is_mut, delete=is_del, scopes=scopes)
+    invalidate_tables(tags, mutation=is_mut, delete=is_del, scopes=scopes)
+
+
+def _on_after_commit(session: Session) -> None:
+    _flush_dirty(session.info)
+
+
+def _on_after_rollback(session: Session) -> None:
+    _flush_dirty(session.info, rollback=True)
+
+
+def _on_sql(
+    info: dict | None,
+    statement: str,
+    *,
+    conn: Any = None,
+    defer_ignore: bool = False,
+    parsed_target: str | None = None,
+    params: Any = None,
+    many: bool = False,
+) -> None:
+    s = statement if parsed_target is not None else _LEAD_SQL.sub("", statement, count=1)
+    head = s[:12].upper()
+    if head.startswith(("SELECT", "PRAGMA", "BEGIN", "SAVEPOINT", "RELEASE", "EXPLAIN", "COMMIT", "ROLLBACK")):
+        return
+    if not head.startswith(("INSERT", "UPDATE", "DELETE", "REPLACE", "WITH")):
+        return
+    if info is None:
+        info = _cinfo(conn)
+    upper = s.upper()
+    is_del = head.startswith("DELETE") or (head.startswith("WITH") and "DELETE FROM" in upper)
+    is_ignore = head.startswith("INSERT") and (
+        ("ON CONFLICT" in upper and "DO NOTHING" in upper) or "OR IGNORE" in upper[:24]
+    )
+    is_mut = (
+        is_del
+        or head.startswith(("UPDATE", "REPLACE"))
+        or (head.startswith("WITH") and ("UPDATE " in upper or "REPLACE INTO" in upper))
+        or (head.startswith("INSERT") and "ON CONFLICT" in upper and "DO UPDATE" in upper)
+    )
+    targets = [parsed_target] if parsed_target is not None else _DML_TARGET.findall(s)
+    if targets:
+        scopes = None
+        if len(targets) == 1 and targets[0].lower() in _SCOPED_TABLES and head.startswith("INSERT"):
+            scopes = _extract_insert_scopes(s, params, many)
+        all_targets = [*targets, *_virtual_tags_for_sql(targets, upper, is_del, head)]
+        if defer_ignore and is_ignore:
+            info["read_cache_pending_ignore"] = (all_targets, scopes)
+            return
+        _record_dirty(info, all_targets, mutation=is_mut, delete=is_del, scopes=scopes)
+        invalidate_tables(all_targets, mutation=is_mut, delete=is_del, scopes=scopes)
+    else:
+        info.setdefault("read_cache_dirty", set()).add("*")
+        invalidate_all()
+
+
+class _Observer:
+    def on_after_flush(self, session: Session) -> None:
+        _on_after_flush(session)
+
+    def on_do_orm_execute(self, state) -> None:
+        _on_do_orm_execute(state)
+
+    def on_after_commit(self, session: Session) -> None:
+        _on_after_commit(session)
+
+    def on_after_rollback(self, session: Session) -> None:
+        _on_after_rollback(session)
+
+    def on_before_write_sql(self, conn, statement: str, target: str | None, params: Any = None, many: bool = False) -> None:
+        info = _conn_info.get(id(conn))
+        if info is not None:
+            info.pop("read_cache_pending_ignore", None)
+        _on_sql(info, statement, conn=conn, defer_ignore=True, parsed_target=target, params=params, many=many)
+
+    def has_pending(self, cid: int) -> bool:
+        return cid in _conn_info
+
+    def on_after_cursor_execute(self, conn, cursor, *, is_commit: bool, is_rollback: bool) -> None:
+        info = _conn_info.get(id(conn))
+        if info is not None:
+            pending = info.pop("read_cache_pending_ignore", None)
+            if pending and getattr(cursor, "rowcount", -1) != 0:
+                p_targets, p_scopes = pending
+                _record_dirty(info, p_targets, mutation=False, delete=False, scopes=p_scopes)
+                invalidate_tables(p_targets, mutation=False, delete=False, scopes=p_scopes)
+        if is_commit or is_rollback:
+            popped = _pop_cinfo(conn)
+            if popped is not None:
+                _flush_dirty(popped, rollback=is_rollback)
+
+    def on_engine_commit(self, conn) -> None:
+        popped = _pop_cinfo(conn)
+        if popped is not None:
+            _flush_dirty(popped)
+
+    def on_engine_rollback(self, conn) -> None:
+        popped = _pop_cinfo(conn)
+        if popped is not None:
+            _flush_dirty(popped, rollback=True)
+
+
+permission_cache.register_write_observer(_Observer())

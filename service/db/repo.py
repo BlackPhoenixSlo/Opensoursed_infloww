@@ -52,7 +52,7 @@ async def insert_events(rows: list[dict[str, Any]]) -> None:
     await of_writer.write(_insert_events_on, _values(rows))
 
 
-async def claim_events(rows: list[dict[str, Any]]) -> set[str]:
+async def claim_events(rows: list[dict[str, Any]]) -> set[str] | None:
     from db import of_writer
     return await of_writer.write(_claim_events_on, _values(rows))
 
@@ -77,10 +77,19 @@ async def _writable(s, account_ids: set) -> set:
         _logged_unregistered_creators.update(newly_blocked)
         log.warning("Dropping inbox events for unavailable Creators: %s", ", ".join(sorted(newly_blocked)))
     if writable := sorted(account_ids - blocked):
-        await s.execute(
-            sqlite_insert(Account).on_conflict_do_nothing(index_elements=["id"]),
-            [{"id": a, "is_active_default": False} for a in writable],
-        )
+        import read_cache
+        tables = ("accounts",)
+        missing = [a for a in writable if not read_cache.get(tables, ("account_row_known", a), s=s, mutation_only=True)[0]]
+        if missing:
+            st = read_cache.stamp(tables, mutation_only=True)
+            res = await s.execute(
+                sqlite_insert(Account)
+                .values([{"id": a, "is_active_default": False} for a in missing])
+                .on_conflict_do_nothing(index_elements=["id"])
+            )
+            if res.rowcount == 0:
+                for a in missing:
+                    read_cache.store(tables, ("account_row_known", a), True, st, mutation_only=True)
     return blocked
 
 
@@ -97,7 +106,7 @@ async def _claim_events_on(s, items: list) -> list:
     out = []
     for values in items:
         if await _writable(s, {row["account_id"] for row in values if row["account_id"] is not None}):
-            out.append(set())
+            out.append(None)
             continue
         res = await s.execute(_insert_inbox().values(values).returning(EventInbox.provider_event_id))
         out.append(set(res.scalars()))

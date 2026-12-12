@@ -299,6 +299,13 @@ class FanUpdateBody(BaseModel):
 async def load_fan_identities(account_id: str, fan_ids: set[int]) -> dict[int, dict[str, Any]]:
     if not fan_ids:
         return {}
+    import read_cache
+    tables = ("fans",)
+    key = ("fan_identities", account_id, frozenset(int(f) for f in fan_ids))
+    hit, cached = read_cache.get(tables, key, account_id=account_id)
+    if hit:
+        return {fid: dict(v) for fid, v in cached.items()}
+    st = read_cache.stamp(tables, account_id=account_id)
     out: dict[int, dict[str, Any]] = {}
     async with get_session() as s:
         rows = (await s.execute(
@@ -318,6 +325,7 @@ async def load_fan_identities(account_id: str, fan_ids: set[int]) -> dict[int, d
             "avatar": avatar,
             "customNickname": nickname,
         }
+    read_cache.store(tables, key, {fid: dict(v) for fid, v in out.items()}, st, account_id=account_id)
     return out
 
 
@@ -472,10 +480,29 @@ async def get_fan(account_id: str, fan_id: int) -> dict[str, Any]:
     drawer always has a row to edit — avoids 404-then-create dance from
     the UI."""
     assert_account_owned(account_id)
+    import copy
+    import read_cache
+    aid, fid = str(account_id), int(fan_id)
+    tables = ("fans", "fan_profiles", "transactions.core", "account_ai_config")
+    ckey = ("get_fan", aid, fid)
+    hit_cached, cached = read_cache.get(tables, ckey, account_id=aid, fan_id=fid)
+    if hit_cached:
+        return copy.deepcopy(cached)
+    st = read_cache.stamp(tables, account_id=aid, fan_id=fid)
+    tx_sub = _ledger_net_select(account_id, [fan_id]).subquery()
     async with get_session() as s:
-        f = await s.get(Fan, (account_id, fan_id))
-        if f is not None:
-            return await _fan_with_profile(s, f)
+        hit = (await s.execute(
+            select(Fan, FanProfile, tx_sub.c.total_net, tx_sub.c.tx_cnt, tx_sub.c.priced_cnt)
+            .outerjoin(FanProfile, (FanProfile.account_id == Fan.account_id) & (FanProfile.fan_id == Fan.fan_id))
+            .outerjoin(tx_sub, tx_sub.c.fan_id == Fan.fan_id)
+            .where(Fan.account_id == account_id, Fan.fan_id == fan_id)
+        )).first()
+        if hit is not None:
+            f, prof, total_net, tx_cnt, priced_cnt = hit
+            net = None if tx_cnt is None or tx_cnt != priced_cnt else int(total_net or 0)
+            out = await _fan_with_profile_loaded(s, f, prof, net)
+            read_cache.store(tables, ckey, copy.deepcopy(out), st, account_id=aid, fan_id=fid)
+            return out
     async with _fan_stub_session(account_id, fan_id) as (s, f):
         return await _fan_with_profile(s, f)
 
@@ -488,25 +515,44 @@ async def ledger_net_cents(s: AsyncSession, account_id: str, fan_id: int) -> int
     return (await ledger_net_by_fan(s, account_id, [fan_id])).get(fan_id)
 
 
+def _ledger_net_select(account_id: str, fan_ids: list[int]):
+    return (
+        select(
+            Transaction.fan_id.label("fan_id"),
+            func.sum(Transaction.net_cents).label("total_net"),
+            func.count().label("tx_cnt"),
+            func.count(Transaction.net_cents).label("priced_cnt"),
+        )
+        .where(
+            Transaction.account_id == account_id,
+            Transaction.fan_id.in_(fan_ids),
+            Transaction.status.in_(TRACKED_STATUSES),
+        )
+        .group_by(Transaction.fan_id)
+    )
+
+
 async def ledger_net_by_fan(s: AsyncSession, account_id: str, fan_ids: list[int]) -> dict[int, int | None]:
     if not fan_ids:
         return {}
-    rows = (await s.execute(
-        select(Transaction.fan_id, func.sum(Transaction.net_cents), func.count(), func.count(Transaction.net_cents))
-        .where(Transaction.account_id == account_id, Transaction.fan_id.in_(fan_ids),
-               Transaction.status.in_(TRACKED_STATUSES))
-        .group_by(Transaction.fan_id)
-    )).all()
+    rows = (await s.execute(_ledger_net_select(account_id, fan_ids))).all()
     return {int(fid): None if n != priced else int(total or 0) for fid, total, n, priced in rows}
 
 
-async def _fan_with_profile(s: AsyncSession, f: Fan) -> dict[str, Any]:
+async def _fan_with_profile_loaded(
+    s: AsyncSession, f: Fan, prof: "FanProfile | None", net_cents: int | None,
+) -> dict[str, Any]:
     row = _with_persona_claims(_row_to_dict(f), f)
     row["script_name"] = await _script_name(s, f)
-    row["lifetime_net_cents"] = await ledger_net_cents(s, f.account_id, f.fan_id)
-    prof = await s.get(FanProfile, (f.account_id, f.fan_id))
+    row["lifetime_net_cents"] = net_cents
     row["profile"] = _profile_block(prof, f.lifetime_spend_cents or 0)
     return row
+
+
+async def _fan_with_profile(s: AsyncSession, f: Fan) -> dict[str, Any]:
+    net = await ledger_net_cents(s, f.account_id, f.fan_id)
+    prof = await s.get(FanProfile, (f.account_id, f.fan_id))
+    return await _fan_with_profile_loaded(s, f, prof, net)
 
 
 def _profile_block(prof: "FanProfile | None", lifetime_spend_cents: int) -> dict[str, Any]:

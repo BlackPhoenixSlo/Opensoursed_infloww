@@ -24,6 +24,7 @@ export interface CreatorDetails {
 export interface CreatorProfile extends Partial<CreatorDetails> {
   tag?: string;
   notes?: string;
+  unfinished?: boolean;
 }
 
 export interface DraftCreator extends CreatorDetails {

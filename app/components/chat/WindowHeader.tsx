@@ -12,6 +12,7 @@ import { railVisibleOn, surfaceOf, withRailOn } from "@/lib/moneyRailStorage";
 import { cn } from "@/lib/utils";
 import { CreatorTabs } from "./CreatorTabs";
 import { useTwoRows } from "./useCreatorTabs";
+import type { RowsPref } from "./stripLayout";
 import { HeaderTranslate } from "./HeaderTranslate";
 import { MsgNotifSwitch } from "./MsgNotifSwitch";
 import { AllModelsTab } from "./MessagesProExtras";
@@ -47,7 +48,13 @@ export function RailSwitch({ inline = false }: { inline?: boolean }) {
   );
 }
 
-function RowsSwitch({ twoRows, setTwoRows }: { twoRows: boolean; setTwoRows: (on: boolean) => void }) {
+const ROWS_TITLE: Record<RowsPref, string> = {
+  auto: "Auto: creator tabs split into two rows only when one row would hide every name",
+  two: "Creator tabs use two rows when names do not fit in one",
+  one: "Creator tabs stay in one row",
+};
+
+function RowsSwitch({ pref, twoRows, setTwoRows }: { pref: RowsPref; twoRows: boolean; setTwoRows: (on: boolean) => void }) {
   return (
     <button
       type="button"
@@ -56,7 +63,7 @@ function RowsSwitch({ twoRows, setTwoRows }: { twoRows: boolean; setTwoRows: (on
       aria-label="Two rows of creator tabs"
       data-testid="mp-rows-switch"
       onClick={() => setTwoRows(!twoRows)}
-      title={twoRows ? "Creator tabs use two rows when names do not fit in one" : "Creator tabs stay in one row"}
+      title={ROWS_TITLE[pref]}
       className={cn(G.sfw, "flex flex-col items-center text-fg-dim hover:text-fg")}
     >
       <span className={G.sfwLabel}>Rows</span>
@@ -86,7 +93,7 @@ function SfwSwitch() {
 function HeaderControls({ actions, translate, rows }: {
   actions: ReactNode;
   translate: ReactNode;
-  rows: { twoRows: boolean; stacked: boolean; setTwoRows: (on: boolean) => void } | null;
+  rows: { pref: RowsPref; twoRows: boolean; stacked: boolean; setTwoRows: (on: boolean) => void } | null;
 }) {
   const stacked = rows?.stacked === true;
   return (
@@ -98,7 +105,7 @@ function HeaderControls({ actions, translate, rows }: {
       {translate}
       <div data-testid="mp-header-toggles"
         className={stacked ? cn(O.toggleGrid, "grid grid-cols-2 justify-items-center") : cn(G.right, "flex items-center")}>
-        {rows && <RowsSwitch twoRows={rows.twoRows} setTwoRows={rows.setTwoRows} />}
+        {rows && <RowsSwitch pref={rows.pref} twoRows={rows.twoRows} setTwoRows={rows.setTwoRows} />}
         {stacked ? (
           <>
             <RailSwitch />
@@ -126,7 +133,7 @@ export function WindowHeader({ actions, tabs = true, accountId }: {
 }) {
   const { pref, setTwoRows } = useTwoRows();
   const [stripRows, setStripRows] = useState(1);
-  const rows = { twoRows: pref === "auto" ? stripRows === 2 : pref === "two", stacked: pref !== "one", setTwoRows };
+  const rows = { pref, twoRows: pref === "auto" ? stripRows === 2 : pref === "two", stacked: pref !== "one", setTwoRows };
   const translate = <HeaderTranslate accountId={accountId} />;
   return (
     <div role="region" aria-label="Window header" data-strip-rows={tabs ? stripRows : 1} className={cn(G.bar, tabs && "h-auto", "group/hdr flex items-end bg-[var(--inf-window,var(--color-bg))] border-[var(--inf-rule,var(--color-border))]")}>

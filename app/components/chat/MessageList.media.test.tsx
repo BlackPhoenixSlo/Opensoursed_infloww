@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, waitFor } from "@testing-library/react";
 
 vi.mock("@/lib/relay", async (orig) =>
   (await import("./composerTestHarness")).mockRelayModule(await orig()));
@@ -173,6 +173,41 @@ describe("MessageList audio", () => {
     );
     expect(container.querySelector("audio")).toBeNull();
     expect(getByText("🔒")).toBeTruthy();
+  });
+
+  it.each<[string, Partial<OFMedia>, number, boolean]>([
+    ["fresh not-ready", { isReady: false, files: { full: { url: null as unknown as string } } }, 5_000, true],
+    ["errored", { hasError: true, files: null }, 5_000, false],
+    ["url-less and >10 min old", { files: null }, 11 * 60_000, false],
+    ["not-ready past the retry ladder", { isReady: false, files: null }, 3 * 60_000, false],
+  ])("url-less voice %s", (_label, over, age, processing) => {
+    const createdAt = new Date(Date.now() - age).toISOString();
+    const { container } = renderWithProviders(
+      <MessageList {...baseProps} ownerUserId={555}
+                   messages={[msg({ id: 6, fromUser: { id: 555 }, createdAt, media: [audio(over)] })]} />,
+    );
+    const tile = container.querySelector('[data-testid="message-audio"]')!;
+    expect(tile.querySelector("audio")).toBeNull();
+    expect(!!tile.querySelector('[data-testid="voice-processing"]')).toBe(processing);
+    expect(tile.textContent).toContain(processing ? "processing…" : "audio");
+  });
+
+  it("a mounted fresh voice drops processing… once the retry ladder ends", () => {
+    vi.useFakeTimers({ shouldAdvanceTime: false });
+    try {
+      const createdAt = new Date(Date.now() - 5_000).toISOString();
+      const { container } = renderWithProviders(
+        <MessageList {...baseProps} ownerUserId={555}
+                     messages={[msg({ id: 7, fromUser: { id: 555 }, createdAt, media: [audio({ isReady: false, files: null })] })]} />,
+      );
+      const tile = () => container.querySelector('[data-testid="message-audio"]')!;
+      expect(tile().textContent).toContain("processing…");
+      act(() => { vi.advanceTimersByTime(130_000); });
+      expect(tile().textContent).toContain("audio");
+      expect(tile().textContent).not.toContain("processing…");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("our PPV voice keeps its price badge", () => {

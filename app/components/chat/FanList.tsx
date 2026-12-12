@@ -752,10 +752,14 @@ export function FanList({
     .map((id) => accountChips.get(id)?.name ?? id).sort()), [greyIds, loadingIds, accountChips]);
   const { causes, failed } = q;
   const downCells = useDownCells();
-  const downShown = useMemo(() => cellMode() ? downCells.flatMap((d) => d.accounts.map((a) => a.account_id)).sort() : [], [downCells]);
   const cellMap = useCellMap();
   const firstFetching = q.isFetching && !q.isFetchingMore;
   const readFromKey = q.readFrom.join(",");
+  const downShown = useMemo(() => {
+    if (!cellMode()) return [];
+    const shown = new Set(readFromKey ? readFromKey.split(",") : []);
+    return downCells.flatMap((d) => d.accounts.map((a) => a.account_id)).filter((id) => shown.has(id)).sort();
+  }, [downCells, readFromKey]);
   const streamHeld = useStreamReconnecting();
   const reconnectingCreators = useMemo(() => (readFromKey ? readFromKey.split(",") : [])
     .filter((id) => streamHeld.has(id))

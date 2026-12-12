@@ -590,28 +590,50 @@ def case_fan_sent_uses_price_to_disambiguate_shared_text():
 
 
 def case_fan_sent_reads_one_snapshot_across_replace():
+    import sqlite3
+    from sqlalchemy import event as sa_event
+    from db.engine import engine
+
     _run(_wipe())
     caption = "same caption before and after replace"
     rid = _run(_step_text("Seq A", 1, caption))
     mid = _run(_send(rid, 1500, body=caption))
-    text_sends = script_links._text_sends
+    fired = False
+    db_path = engine.url.database
+    now_str = SENT.strftime("%Y-%m-%d %H:%M:%S")
 
-    async def replace_before_fallback(s, account_id, *scope):
-        async with get_session() as writer:
-            await script_links.delete_replies(writer, A, ids=[rid])
-            writer.add(SavedReply(id=rid + 1, account_id=A, text=caption, script_id="Seq A",
-                                  script_step=1, price_cents=1500))
-            writer.add(Transaction(account_id=A, fan_id=7, kind="ppv", message_id=mid, amount_cents=1500,
-                                   occurred_at=SENT, status="cleared"))
-            await writer.commit()
-        return await text_sends(s, account_id, *scope)
+    def replace_after_first_messages_read(_conn, _cursor, statement, *_a):
+        nonlocal fired
+        if fired or "FROM messages" not in statement or not statement.lstrip().upper().startswith("SELECT"):
+            return
+        fired = True
+        raw = sqlite3.connect(db_path, timeout=5.0)
+        try:
+            raw.execute("UPDATE messages SET saved_reply_id = NULL WHERE account_id = ? AND saved_reply_id = ?", (A, rid))
+            raw.execute("DELETE FROM saved_replies WHERE id = ?", (rid,))
+            raw.execute(
+                "INSERT INTO saved_replies (id, account_id, text, price_cents, locked_text, media_json, "
+                "tagged_users_json, previews_json, script_id, script_step, sent_count, created_at, updated_at) "
+                "VALUES (?, ?, ?, 1500, 0, '[]', '[]', '[]', 'Seq A', 1, 0, ?, ?)",
+                (rid + 1, A, caption, now_str, now_str),
+            )
+            raw.execute(
+                "INSERT INTO transactions (account_id, fan_id, kind, message_id, amount_cents, currency, "
+                "occurred_at, ingested_at, status, source) VALUES (?, 7, 'ppv', ?, 1500, 'USD', ?, ?, 'cleared', 'ws')",
+                (A, mid, now_str, now_str),
+            )
+            raw.commit()
+        finally:
+            raw.close()
 
-    script_links._text_sends = replace_before_fallback
+    sa_event.listen(engine.sync_engine, "after_cursor_execute", replace_after_first_messages_read)
     try:
-        assert [(x["id"], x["match"], x["sends"], x["bought"]) for x in _fan_sent()] == [
-            (rid, "link", 1, False)]
+        got = _fan_sent()
     finally:
-        script_links._text_sends = text_sends
+        sa_event.remove(engine.sync_engine, "after_cursor_execute", replace_after_first_messages_read)
+    assert fired, "expected after_cursor_execute hook to run on fan_sent's first FROM messages SELECT"
+    assert [(x["id"], x["match"], x["sends"], x["bought"]) for x in got] == [
+        (rid, "link", 1, False)], got
     assert [(x["id"], x["match"], x["sends"], x["bought"]) for x in _fan_sent()] == [
         (rid + 1, "text", 1, True)]
 

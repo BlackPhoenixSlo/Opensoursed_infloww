@@ -1,7 +1,7 @@
 "use client";
 
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import type { OFMedia, OFMessage } from "@/lib/relay";
 import { proxyImage } from "@/lib/mediaUrl";
@@ -17,6 +17,7 @@ import { clipUrl, isVideoMedia, mediaCountLabel, VideoTileMarks } from "@/compon
 import { ppvPriceLabel } from "@/components/chat/PpvStatus";
 import { MP } from "@/lib/messagesPro";
 import { fmtDuration } from "@/lib/format";
+import { inMediaWait, mediaProcessing, mediaWaitEndsAt } from "@/hooks/useMediaReadyRetry";
 import { VoicePlayer, voiceUrl } from "./VoicePlayer";
 
 const lightboxMod = lazyModule(() => import("./MessageMediaLightbox"));
@@ -52,6 +53,14 @@ export function MediaStrip({ msg, locked, accountId, isOutgoing, eagerMediaIds, 
   view: MediaView;
 }) {
   const items = msg.media ?? [];
+  const waitEnds = mediaWaitEndsAt(msg);
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const d = waitEnds - Date.now();
+    if (!(d > 0)) return;
+    const t = setTimeout(() => setNow(Date.now()), d);
+    return () => clearTimeout(t);
+  }, [waitEnds]);
   const { blurCls, compactMedia, fanVaultByMedia, fanVaultReady } = view;
   const isPPV = !!msg.price && msg.price > 0;
   const paid = isPPV && !!msg.isOpened;
@@ -155,7 +164,8 @@ export function MediaStrip({ msg, locked, accountId, isOutgoing, eagerMediaIds, 
               >
                 {overlays}
                 <span aria-hidden>🎤</span>
-                <VoicePlayer url={voiceUrl(m)} accountId={accountId} className="h-9 min-w-0 flex-1" />
+                <VoicePlayer url={voiceUrl(m)} accountId={accountId} className="h-9 min-w-0 flex-1"
+                             processing={mediaProcessing(m) && inMediaWait(msg, now) && now < waitEnds} />
                 {voiceLen && <span data-testid="voice-duration" className="text-xs tabular-nums opacity-80">{voiceLen}</span>}
               </div>
             );

@@ -23,8 +23,8 @@ from permissions import (
     _role, data_scope, denied_actions, denied_cards, enforced, granted_pages, narrowest_scope, opt_in_granted,
 )
 from settings_schema import (
-    CHATTING_PAGES, DEFAULT_ON_FLAGS, FANVUE_PAGE_OF, FLAGS, TABS, version_rows, versions, applied_blob,
-    blob_at, parse_blob, read_blob, with_fanvue,
+    CHATTING_PAGES, DEFAULT_ON_FLAGS, FANVUE_PAGE_OF, FLAGS, TABS, all_tabs_cached, version_rows,
+    versions, applied_blob, blob_at, parse_blob, read_blob, with_fanvue,
 )
 from vault import fresh_filter_enabled
 
@@ -313,9 +313,13 @@ async def get_applied(request: Request) -> dict[str, Any]:
     """
     account_id = request.headers.get("x-account-id") or None
     contexts = await agency_contexts(account_id=account_id)
-    async with get_session() as s:
-        parts = [await _applied_in(s, ctx) for ctx in contexts]
-        manual_ok = bool(account_id) and await org_translation_denial(s, contexts) is None
+    if all(all_tabs_cached(ctx.agency_user_id) for ctx in contexts):
+        parts = [await _applied_in(None, ctx) for ctx in contexts]
+        manual_ok = bool(account_id) and await org_translation_denial(None, contexts) is None
+    else:
+        async with get_session() as s:
+            parts = [await _applied_in(s, ctx) for ctx in contexts]
+            manual_ok = bool(account_id) and await org_translation_denial(s, contexts) is None
     allowed = manual_ok and account_registry.translate_on(account_id)
     manual_only = manual_ok and not allowed
     out = parts[0] if len(parts) == 1 else _merged(parts)

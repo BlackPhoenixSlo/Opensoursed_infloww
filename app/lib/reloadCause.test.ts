@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { CHUNK_ERROR_BOOT_SCRIPT } from "./chunkReloadScript";
-import { hardNavFor, RELOAD_CAUSE_KEY, reloadFor, takeReloadCause, uaFamily } from "./reloadCause";
+import REGISTRY from "./perfKinds.json";
+import { DESKTOP_CAUSES, hardNavFor, RELOAD_CAUSE_KEY, reloadFor, takeReloadCause, uaFamily } from "./reloadCause";
 
 afterEach(() => {
   sessionStorage.clear();
@@ -10,6 +11,11 @@ afterEach(() => {
 });
 
 describe("reloadCause", () => {
+  it("DESKTOP_CAUSES are exactly the registry's desktop_* causes bar desktop_main", () => {
+    const desktop = REGISTRY.kinds.tab.reloadCause.filter((c) => c.startsWith("desktop_") && c !== "desktop_main");
+    expect(desktop).toEqual([...DESKTOP_CAUSES]);
+  });
+
   it("the inline chunk-error handler writes chunk_error before it reloads", () => {
     const store = new Map<string, string>();
     const handlers: Record<string, (ev: unknown) => void> = {};

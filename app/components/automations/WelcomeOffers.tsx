@@ -14,10 +14,11 @@ import { knobFieldId } from "./welcomeTuning";
 
 const HINT = "text-[12px] text-muted";
 
-export function OfferRows({ accountId, offers, allFolders, price, prices, photos, videos, limits, edit }: {
+export function OfferRows({ accountId, offers, allFolders, price, prices, photos, videos, limits, edit, chatterOnly = false }: {
   accountId: string; offers: OfferDraft[]; allFolders: boolean; price: string; prices: string; photos: string; videos: string;
   limits: Pick<RuleLimits, "priceMin" | "priceMax" | "photosMax" | "videosMax" | "bundleMax">;
   edit: (a: GtkfEdit) => void;
+  chatterOnly?: boolean;
 }) {
   const folders = useSellFolders(accountId);
   const all = [...folders.vault, ...folders.of];
@@ -68,7 +69,7 @@ export function OfferRows({ accountId, offers, allFolders, price, prices, photos
           tease items are used.
         </p>
         {(allFolders || offers.length > 0) && (
-          <NoneDescribedWarning accountId={accountId}
+          <NoneDescribedWarning accountId={accountId} describe={!chatterOnly}
             text="None of the vault items are described yet, so the close has nothing to sell." />
         )}
       </div>

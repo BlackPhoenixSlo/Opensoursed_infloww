@@ -989,12 +989,6 @@ async def backfill_agency_rows() -> int:
     return len(owners)
 
 
-async def find_owner_employee_id(s, user) -> int | None:
-    return (await s.execute(select(Employee.id).where(
-        Employee.chatter_id == f"{OWNER_KEY_PREFIX}{user.id}", Employee.user_id == user.id,
-    ).order_by(Employee.id).limit(1))).scalar_one_or_none()
-
-
 async def mirror_id(s, chatter_id: str, owner_user_id: str) -> int | None:
     return (await s.execute(
         select(Employee.id).where(

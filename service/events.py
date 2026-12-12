@@ -280,7 +280,7 @@ async def handle_event(event: dict) -> None:
 
     persistable = {k: v for k, v in event.items() if not k.startswith("__")} if isinstance(event, dict) else {}
     if event_type == "toasts" and isinstance(event, dict) and not event.get(td.REPLAY):
-        await _detached(_deliver_toasts(account_id, event, persistable), "toast delivery")
+        _spawn(_deliver_toasts(account_id, event, persistable), "toast delivery")
         return
 
     if isinstance(event, dict) and event.get(td.REPLAY):
@@ -327,27 +327,19 @@ async def _claim_toasts(account_id: str | None, event: dict, persistable: dict) 
         return event, persistable
     if _closing:
         return event, None
-    first = {k: t for t, k in reversed(list(zip(items, keys))) if k}
-    new = [k for k in dict.fromkeys(keys) if k and k not in _toast_keys]
-    _toast_keys.update(dict.fromkeys(new))
-    while len(_toast_keys) > _TOAST_KEYS_MAX:
-        del _toast_keys[next(iter(_toast_keys))]
-    claimed, failed = set(), False
+    new = dict.fromkeys(k for k in keys if k and k not in _toast_keys)
+    _remember(_toast_keys, new, _TOAST_KEYS_MAX)
+    claimed: set[str] | None = set()
     if new:
         from db.repo import claim_events
-        rows = [ed.inbox_row(account_id, "toasts", {**persistable, "toasts": [first[k]]}, k) for k in new]
+        rows = ed.toast_rows(account_id, {**persistable, "toasts": [t for t, k in zip(items, keys) if k in new]})
         try:
             claimed = await asyncio.wait_for(claim_events(rows), CLAIM_TIMEOUT_S)
         except Exception:
             log.warning("toast claim failed, delivering unclaimed", exc_info=True)
-            claimed, failed = set(new), True
-    fresh, store, taken = [], [], set()
-    for t, k in zip(items, keys):
-        if k is None or (k in claimed and k not in taken):
-            taken.add(k)
-            fresh.append(t)
-            if k is None or failed:
-                store.append(t)
+            claimed = None
+    failed = claimed is None
+    fresh, store = ed.toast_claim_plan(items, keys, new if failed else claimed, failed)
     if not fresh:
         return None, None
     return ({**event, "toasts": fresh} if len(fresh) < len(items) else event), ({**persistable, "toasts": store} if store else None)
@@ -357,15 +349,19 @@ _BUMPED_MAX = 4096
 _bumped: dict[tuple[str, str, str], None] = {}
 
 
+def _remember(seen: dict, keys: Any, cap: int) -> None:
+    seen.update(dict.fromkeys(keys))
+    while len(seen) > cap:
+        del seen[next(iter(seen))]
+
+
 # The WS frame and the socket-open catch-up can both deliver one DM, in either order: it bumps once.
 def _first_bump(account_id: Any, frame: dict) -> bool:
     b = frame["chat_bumped"]
     key = (str(account_id), b["fan_id"], b["message_id"])
     if key in _bumped:
         return False
-    _bumped[key] = None
-    if len(_bumped) > _BUMPED_MAX:
-        del _bumped[next(iter(_bumped))]
+    _remember(_bumped, [key], _BUMPED_MAX)
     return True
 
 
@@ -395,12 +391,16 @@ async def handle_strict(event: dict, claim: Callable[[], bool], *, retry: bool =
 _publishing: set[asyncio.Task] = set()
 
 
-# Shielded: the caller's cancel (pump restart, shutdown) must not cut a publish that already claimed its event.
-async def _detached(coro: Awaitable[Any], what: str) -> Any:
+def _spawn(coro: Awaitable[Any], what: str) -> asyncio.Task:
     task = asyncio.ensure_future(coro)
     _publishing.add(task)
     task.add_done_callback(lambda t: _detached_done(t, what))
-    return await asyncio.shield(task)
+    return task
+
+
+# Shielded: the caller's cancel (pump restart, shutdown) must not cut a publish that already claimed its event.
+async def _detached(coro: Awaitable[Any], what: str) -> Any:
+    return await asyncio.shield(_spawn(coro, what))
 
 
 def _detached_done(task: asyncio.Task, what: str) -> None:
@@ -646,11 +646,19 @@ async def publish_chat_responded(
     try:
         by = ""
         if employee_id is not None:
-            from db.engine import get_session
-            from db.models import Employee
-            async with get_session() as s:
-                e = await s.get(Employee, int(employee_id))
-            by = e.display_name if e is not None else ""
+            import read_cache
+            emp_key = ("emp_display_name", int(employee_id))
+            hit, cached_by = read_cache.get(("employees",), emp_key)
+            if hit:
+                by = cached_by
+            else:
+                st = read_cache.stamp(("employees",))
+                from db.engine import get_session
+                from db.models import Employee
+                async with get_session() as s:
+                    e = await s.get(Employee, int(employee_id))
+                by = e.display_name if e is not None else ""
+                read_cache.store(("employees",), emp_key, by, st)
         body: dict[str, Any] = {"fan_id": int(fan_id), "by": by,
                                 "at": at if at is not None else int(time.time() * 1000)}
         if isinstance(message, dict) and message.get("id") is not None:

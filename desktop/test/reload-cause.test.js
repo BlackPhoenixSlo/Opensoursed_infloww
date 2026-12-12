@@ -42,7 +42,7 @@ test("a failed load drops the cause it was noted for", () => {
   assert.strictEqual(causes.take(3), "");
 });
 
-test("the registry's desktop causes are exactly these, so app/lib/reloadCause.ts (which derives them) and the relay keep each one", () => {
+test("the registry's desktop causes are exactly these, so app/lib/reloadCause.ts (pinned to the same registry) and the relay keep each one", () => {
   const root = path.join(__dirname, "..", "..");
   for (const file of ["app/lib/perfKinds.json", "service/perf_kinds.json"]) {
     const known = JSON.parse(fs.readFileSync(path.join(root, file), "utf8")).kinds.tab.reloadCause;

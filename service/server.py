@@ -6039,39 +6039,47 @@ async def list_scheduled_sends(request: Request, fan_id: int | None = None):
     from db.models import ScheduledJob
     from sqlalchemy import select
 
+    import read_cache
     account_id = _resolve_account_id(request)
-    async with get_session() as s:
-        rows = (await s.execute(
-            select(ScheduledJob)
-            .where(
-                ScheduledJob.account_id == account_id,
-                ScheduledJob.kind == "scheduled_send",
-                ScheduledJob.status.in_(("pending", "running")),
-            )
-            .order_by(ScheduledJob.run_at)
-        )).scalars().all()
-
-    out: list[dict[str, Any]] = []
-    for r in rows:
-        try:
-            p = json.loads(r.payload_json or "{}")
-        except Exception:
-            p = {}
-        row_fan = int(p.get("fan_id") or 0)
-        if not row_fan or (fan_id is not None and row_fan != fan_id):
-            continue
-        out.append({
-            "job_id": r.id,
-            "kind": "scheduled_send",
-            "fan_id": js_safe_id(row_fan),
-            "run_at": (r.run_at.isoformat() + "Z") if r.run_at else None,
-            "status": r.status,
-            "text": p.get("text") or "",
-            "price": p.get("price") or 0,
-            "locked_text": bool(p.get("locked_text")),
-            "media_count": len(p.get("media_files") or []),
-            "giphy_id": p.get("giphy_id"),
-        })
+    tables = ("scheduled_jobs",)
+    cache_key = ("scheduled_sends", account_id)
+    hit, cached = read_cache.get(tables, cache_key)
+    if not hit:
+        st = read_cache.stamp(tables)
+        async with get_session() as s:
+            rows = (await s.execute(
+                select(ScheduledJob)
+                .where(
+                    ScheduledJob.account_id == account_id,
+                    ScheduledJob.kind == "scheduled_send",
+                    ScheduledJob.status.in_(("pending", "running")),
+                )
+                .order_by(ScheduledJob.run_at)
+            )).scalars().all()
+        items: list[tuple[int, dict[str, Any]]] = []
+        for r in rows:
+            try:
+                p = json.loads(r.payload_json or "{}")
+            except Exception:
+                p = {}
+            row_fan = int(p.get("fan_id") or 0)
+            if not row_fan:
+                continue
+            items.append((row_fan, {
+                "job_id": r.id,
+                "kind": "scheduled_send",
+                "fan_id": js_safe_id(row_fan),
+                "run_at": (r.run_at.isoformat() + "Z") if r.run_at else None,
+                "status": r.status,
+                "text": p.get("text") or "",
+                "price": p.get("price") or 0,
+                "locked_text": bool(p.get("locked_text")),
+                "media_count": len(p.get("media_files") or []),
+                "giphy_id": p.get("giphy_id"),
+            }))
+        cached = tuple(items)
+        read_cache.store(tables, cache_key, cached, st)
+    out = [dict(item) for row_fan, item in cached if fan_id is None or row_fan == fan_id]
     return {"list": out}
 
 

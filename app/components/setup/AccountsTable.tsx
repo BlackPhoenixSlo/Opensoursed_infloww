@@ -53,6 +53,7 @@ import { useOptionalUser } from "@/contexts/UserContext";
 type Health = HealthAllResp["accounts"][number];
 
 const PAGE_SIZES = [10, 20, 50] as const;
+export const FINISH_SETUP = "Finish setup";
 
 export type RowConnectivity = Connectivity & { connected: boolean; cellDown?: true };
 const CELL_DOWN_CONN: RowConnectivity = {
@@ -548,6 +549,11 @@ function Row({
         <span className="truncate">{profile?.name || label}</span>
       )}
       {watcher && <Badge color="muted" title="Watcher account: reads what your Creators send; not a Creator">watcher</Badge>}
+      {profile?.unfinished && (
+        <button type="button" onClick={onEdit} className="shrink-0 whitespace-nowrap rounded bg-accent/15 px-1.5 py-0.5 text-[12px] font-medium text-accent hover:bg-accent/25">
+          {FINISH_SETUP}
+        </button>
+      )}
     </div>
   );
   const tag = profile?.tag ? <Badge color="muted">{profile.tag}</Badge> : null;

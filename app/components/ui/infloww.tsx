@@ -124,7 +124,7 @@ function useOffscreen(on: boolean) {
     if (!on || !el || typeof IntersectionObserver === "undefined") return;
     const io = new IntersectionObserver(([e]) => setAway(!e.isIntersecting));
     io.observe(el);
-    return () => io.disconnect();
+    return () => { io.disconnect(); setAway(false); };
   }, [on]);
   return [ref, on && away] as const;
 }
@@ -136,7 +136,7 @@ export function SaveRow({ save, onSave, disabled, warn, label = "Save", form, ch
   label?: string;
   children?: ReactNode;
 } & ({ onSave: () => void; form?: never } | { form: string; onSave?: never })) {
-  const [ref, floating] = useOffscreen(!!save.dirty);
+  const [ref, floating] = useOffscreen(save.dirty !== undefined && (save.dirty || save.pending || !!save.error));
   const button = (
     <IfButton type={form ? "submit" : "button"} form={form} variant="primary" onClick={onSave}
       disabled={save.pending || disabled} className="min-w-[76px]">
@@ -144,6 +144,7 @@ export function SaveRow({ save, onSave, disabled, warn, label = "Save", form, ch
     </IfButton>
   );
   const unsavedNote = save.dirty && !save.pending && <span className="text-[12px] text-muted">Unsaved changes</span>;
+  const errorNote = save.error && <span className="text-[12px] text-err">{save.error}</span>;
   return (
     <div ref={ref} className="flex items-center gap-3">
       {button}
@@ -151,9 +152,9 @@ export function SaveRow({ save, onSave, disabled, warn, label = "Save", form, ch
       {warn && <span className="text-[12px] text-warn">{warn}</span>}
       {unsavedNote}
       {save.saved && <span className="text-[12px] text-ok">Saved</span>}
-      {save.error && <span className="text-[12px] text-err">{save.error}</span>}
+      {errorNote}
       {floating && createPortal(
-        <div role="region" aria-label="Unsaved changes" data-save-float="" className={FLOAT}>{button}{unsavedNote}</div>,
+        <div role="region" aria-label="Unsaved changes" data-save-float="" className={FLOAT}>{button}{unsavedNote}{errorNote}</div>,
         document.body,
       )}
     </div>

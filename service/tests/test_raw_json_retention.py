@@ -51,10 +51,30 @@ async def case_toast_claim_keys_outlive_the_event_cap() -> None:
                              payload_json="{}", received_at=datetime.utcnow() - timedelta(days=days)))
         await s.commit()
     await db_retention.prune_event_inbox_once(max_age_s=2 * 86400, batch=1)
-    await db_retention.evict_payloads_once(budget_bytes=0, floor_s=2 * 86400, batch=1)
     async with get_session() as s:
         kept = sorted((await s.execute(select(EventInbox.provider_event_id))).scalars())
     assert kept == ["toasts:a:1", "toasts:a:3"], kept
+
+
+
+async def case_byte_budget_evicts_claim_keys_last_oldest_first() -> None:
+    async with get_session() as s:
+        await s.execute(EventInbox.__table__.delete())
+        await s.execute(Account.__table__.delete().where(Account.id == ACCT))
+        s.add(Account(id=ACCT))
+        for key, etype, days, body in (("toasts:a:2", "toasts", 5, "{}"), ("toasts:a:1", "toasts", 3, "{}"),
+                                       ("m:1", "api2_chat_message", 3, "x" * 100), ("toasts:a:3", "toasts", 0, "{}")):
+            s.add(EventInbox(account_id=ACCT, source="of_ws", event_type=etype, provider_event_id=key,
+                             payload_json=body, received_at=datetime.utcnow() - timedelta(days=days)))
+        await s.commit()
+
+    async def kept() -> list:
+        async with get_session() as s:
+            return sorted((await s.execute(select(EventInbox.provider_event_id))).scalars())
+    await db_retention.evict_payloads_once(budget_bytes=50, floor_s=2 * 86400, batch=1)
+    assert await kept() == ["toasts:a:1", "toasts:a:2", "toasts:a:3"]
+    got = await db_retention.evict_payloads_once(budget_bytes=4, floor_s=2 * 86400, batch=1)
+    assert await kept() == ["toasts:a:1", "toasts:a:3"] and not got["floor_bound"], got
 
 
 _harness.run()

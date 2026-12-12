@@ -99,6 +99,9 @@ async def set_local_unread(account_id: str, *, fan_id: int | None, value: int, a
                     _insert(_Chat).values(account_id=account_id, fan_id=fan_id, unread_count=value)
                     .on_conflict_do_nothing(index_elements=["account_id", "fan_id"]))).rowcount)
             await s.commit()
+            if landed:
+                import messages as _messages_mod
+                _messages_mod.forget_reconciled_chat(account_id, fan_id)
             return landed
     except Exception:
         log.warning("set_local_unread(%s, fan=%s) failed — best-effort", account_id, fan_id,
@@ -302,6 +305,9 @@ async def _settle_chat(aid: str, fan: int, unread: int, fence: Fence, head: Head
                 return False
             res = await s.execute(stmt)
             await s.commit()
+            if res.rowcount > 0:
+                import messages as _messages_mod
+                _messages_mod.forget_reconciled_chat(aid, fan)
             return res.rowcount > 0
     except Exception:
         log.warning("poll settle failed account=%s fan=%s", aid, fan, exc_info=True)

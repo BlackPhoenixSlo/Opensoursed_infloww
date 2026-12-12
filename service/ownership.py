@@ -6,7 +6,7 @@ import logging
 from datetime import datetime, timedelta
 from typing import Any, NamedTuple
 
-from sqlalchemy import select, update
+from sqlalchemy import literal, select, union_all, update
 
 from db.engine import get_session
 from db.models import (
@@ -35,41 +35,48 @@ def item_media(item: Any) -> list[int]:
 
 # Owned only, despite the name: a VaultSend's price_cents is the asked price, not proof of purchase; sent media stays resellable.
 async def owned_or_seen_media(account_id: str, fan_id: int) -> set[int]:
-    out: set[int] = set()
-    async with get_session() as s:
-        seen_ids = (await s.execute(
-            select(VaultSend.media_id).where(
-                VaultSend.account_id == str(account_id),
-                VaultSend.fan_id == int(fan_id),
-                VaultSend.was_purchased.is_(True))
-        )).scalars().all()
-        paid_rows = (await s.execute(
-            select(Message.media_ids).where(
-                Message.account_id == str(account_id),
-                Message.fan_id == int(fan_id),
-                Message.is_paid.is_(True))
-        )).all()
+    aid, fid = str(account_id), int(fan_id)
+    import read_cache
+    tables = ("vault_sends", "messages", "content_offers", "catalog_items")
+    ckey = ("owned_or_seen_media", aid, fid)
+    hit, cached = read_cache.get(tables, ckey, account_id=aid, fan_id=fid)
+    if hit:
+        return set(cached)
+    st = read_cache.stamp(tables, account_id=aid, fan_id=fid)
+    q = union_all(
+        select(VaultSend.media_id.label("mid"), literal(None).label("mids")).where(
+            VaultSend.account_id == aid,
+            VaultSend.fan_id == fid,
+            VaultSend.was_purchased.is_(True),
+        ),
+        select(literal(None).label("mid"), Message.media_ids.label("mids")).where(
+            Message.account_id == aid,
+            Message.fan_id == fid,
+            Message.is_paid.is_(True),
+        ),
         # A NON-FREE delivered content_offer survives a missed was_purchased flip and covers gate-off accounts.
-        delivered_items = (await s.execute(
-            select(ContentOffer.item_id).where(
-                ContentOffer.account_id == str(account_id),
-                ContentOffer.fan_id == int(fan_id),
-                ContentOffer.status == "delivered",
-                ContentOffer.resolved_by.in_(OWNED_RESOLVED_BY))
-        )).scalars().all()
-        owned_items = (await s.execute(
-            select(CatalogItem).where(
-                CatalogItem.id.in_([int(i) for i in delivered_items])))
-        ).scalars().all() if delivered_items else []
-        s.expunge_all()
-    out |= {int(x) for x in seen_ids}
-    for (mids_json,) in paid_rows:
-        try:
-            out |= {int(x) for x in json.loads(mids_json or "[]")}
-        except Exception:
-            continue
-    for it in owned_items:
-        out |= set(item_media(it))
+        select(literal(None).label("mid"), CatalogItem.media_ids.label("mids"))
+        .select_from(ContentOffer)
+        .join(CatalogItem, CatalogItem.id == ContentOffer.item_id)
+        .where(
+            ContentOffer.account_id == aid,
+            ContentOffer.fan_id == fid,
+            ContentOffer.status == "delivered",
+            ContentOffer.resolved_by.in_(OWNED_RESOLVED_BY),
+        ),
+    )
+    async with get_session() as s:
+        rows = (await s.execute(q)).all()
+    out: set[int] = set()
+    for mid, mids_json in rows:
+        if mid is not None:
+            out.add(int(mid))
+        elif mids_json:
+            try:
+                out |= {int(x) for x in json.loads(mids_json)}
+            except Exception:
+                continue
+    read_cache.store(tables, ckey, frozenset(out), st, account_id=aid, fan_id=fid)
     return out
 
 
@@ -110,13 +117,20 @@ async def resale_verdict(
         return ResaleVerdict("", [], [], 0)
     owned_all = await owned_or_seen_media(account_id, int(fan_id))
 
-    async with get_session() as s:
-        rows = (await s.execute(
-            select(VaultItem.media_id, VaultItem.kind).where(
-                VaultItem.account_id == str(account_id),
-                VaultItem.media_id.in_(sorted(target)))
-        )).all()
-    kinds = {int(m): (k or "") for m, k in rows}
+    import read_cache
+    sorted_ids = tuple(sorted(target))
+    vkey = ("vault_item_kinds", str(account_id), sorted_ids)
+    hit, kinds = read_cache.get(("vault_items",), vkey)
+    if not hit:
+        st = read_cache.stamp(("vault_items",))
+        async with get_session() as s:
+            rows = (await s.execute(
+                select(VaultItem.media_id, VaultItem.kind).where(
+                    VaultItem.account_id == str(account_id),
+                    VaultItem.media_id.in_(sorted_ids))
+            )).all()
+        kinds = {int(m): (k or "") for m, k in rows}
+        read_cache.store(("vault_items",), vkey, kinds, st)
     unknown = sorted(target - set(kinds))
     if unknown:
         log.warning("resale_verdict: %d media unknown to the vault mirror "

@@ -136,19 +136,38 @@ async def _load_media_for_messages(
 ) -> dict[int, list[dict[str, Any]]]:
     if not message_ids:
         return {}
-    rows = (
-        await s.execute(
-            select(MessageMedia).where(
-                MessageMedia.account_id == account_id,
-                MessageMedia.fan_id == fan_id,
-                MessageMedia.message_id.in_(message_ids),
+    import copy
+    import read_cache
+    tables = ("message_media",)
+    any_key = ("msg_media_any", account_id)
+    a_hit, has_any = read_cache.get(tables, any_key, s=s)
+    if not a_hit:
+        ast = read_cache.stamp(tables)
+        has_any = (await s.execute(
+            select(MessageMedia.fan_id).where(MessageMedia.account_id == account_id).limit(1)
+        )).first() is not None
+        read_cache.store(tables, any_key, has_any, ast, s=s)
+    if not has_any:
+        return {}
+    sorted_ids = tuple(sorted(set(message_ids)))
+    ckey = ("msg_media_page", account_id, int(fan_id), sorted_ids)
+    hit, cached = read_cache.get(tables, ckey, s=s)
+    if not hit:
+        st = read_cache.stamp(tables)
+        rows = (
+            await s.execute(
+                select(MessageMedia).where(
+                    MessageMedia.account_id == account_id,
+                    MessageMedia.fan_id == fan_id,
+                    MessageMedia.message_id.in_(sorted_ids),
+                )
             )
-        )
-    ).scalars().all()
-    out: dict[int, list[dict[str, Any]]] = {}
-    for mm in rows:
-        out.setdefault(mm.message_id, []).append(_media_to_dict(mm))
-    return out
+        ).scalars().all()
+        cached = {}
+        for mm in rows:
+            cached.setdefault(mm.message_id, []).append(_media_to_dict(mm))
+        read_cache.store(tables, ckey, cached, st, s=s)
+    return {mid: copy.deepcopy(items) for mid, items in cached.items()}
 
 
 async def reconcile_rest_media(
@@ -482,6 +501,14 @@ async def list_messages(
     client's fresh-page merge can't retire it. The chat UI is this endpoint's
     only consumer, and the OF fetch is the truth for anything older."""
     assert_account_owned(account_id)
+    import copy
+    import read_cache
+    tables = ("messages", "message_media")
+    ckey = ("list_messages", account_id, fan_id, limit, before_id)
+    hit, cached = read_cache.get(tables, ckey, account_id=account_id, fan_id=fan_id)
+    if hit:
+        return copy.deepcopy(cached)
+    st = read_cache.stamp(tables, account_id=account_id, fan_id=fan_id)
     async with get_session() as s:
         q = (
             select(Message)
@@ -498,11 +525,13 @@ async def list_messages(
         )
         items = [row_to_dict(m, media_by_msg.get(m.message_id, [])) for m in rows]
         next_before = items[-1]["message_id"] if len(items) == limit else None
-        return {
+        out = {
             "messages": items,
             "limit": limit,
             "next_before_id": next_before,
         }
+        read_cache.store(tables, ckey, copy.deepcopy(out), st, account_id=account_id, fan_id=fan_id)
+        return out
 
 
 @router.get("/admin/messages/{account_id}/{fan_id}/attribution")
@@ -520,8 +549,16 @@ async def list_message_attribution(
     `display_name=null` so the UI's "render only if truthy" guard skips
     them — never the literal string "null"."""
     assert_account_owned(account_id)
+    import copy
+    import read_cache
     async with get_session() as s:
         agency_id = await read_agency_user_id(account_id, db_session=s)
+        tables = ("messages", "employees", "mass_runs")
+        ckey = ("list_message_attribution", account_id, fan_id, agency_id, since_id, limit)
+        hit, cached = read_cache.get(tables, ckey, s=s, account_id=account_id, fan_id=fan_id)
+        if hit:
+            return copy.deepcopy(cached)
+        st = read_cache.stamp(tables, account_id=account_id, fan_id=fan_id)
         q = (
             select(
                 Message.message_id,
@@ -570,7 +607,9 @@ async def list_message_attribution(
             "unsent_reason": r.unsent_reason,
             "created_at": r.created_at.isoformat() if r.created_at else None,
         }
-    return {"by_msg_id": by_msg_id}
+    out = {"by_msg_id": by_msg_id}
+    read_cache.store(tables, ckey, copy.deepcopy(out), st, account_id=account_id, fan_id=fan_id)
+    return out
 
 
 def _as_int(v: Any) -> int | None:
@@ -602,21 +641,192 @@ async def _mass_runs_for(s: AsyncSession, account_id: str, rows: list,
             {r.queue_id: r for r in found if r.queue_id in queue_ids})
 
 
+_RECONCILE_TTL_S = 15.0
+_RECONCILE_MAX = 4096
+_RECONCILE_GUARD = None
+_RECONCILED_CHATS: dict[tuple[Any, str, int], tuple[float, int, int, tuple]] = {}
+_CHAT_EPOCHS: dict[tuple[str, int], int] = {}
+_RECONCILE_SEQ = 0
+_RECONCILE_GLOBAL_GEN = 0
+
+
+def forget_reconciled_chat(account_id: str, fan_id: int | None = None) -> None:
+    global _RECONCILE_SEQ, _RECONCILE_GLOBAL_GEN
+    aid = str(account_id)
+    if fan_id is None:
+        _RECONCILE_GLOBAL_GEN += 1
+        _RECONCILED_CHATS.clear()
+        return
+    fid = int(fan_id)
+    _RECONCILE_SEQ += 1
+    if len(_CHAT_EPOCHS) >= _RECONCILE_MAX:
+        _CHAT_EPOCHS.clear()
+        _RECONCILE_GLOBAL_GEN += 1
+        _RECONCILED_CHATS.clear()
+    _CHAT_EPOCHS[(aid, fid)] = _RECONCILE_SEQ
+    from db import engine as db_engine
+    _RECONCILED_CHATS.pop((db_engine.engine.url, aid, fid), None)
+
+
+def _chat_fp(own: str, c: dict, *, queue_flag: bool, fenced: bool, keep_newer: bool) -> tuple[int, tuple] | None:
+    from read_flip import Head
+    fan_id = (c.get("withUser") or {}).get("id")
+    if fan_id is None:
+        return None
+    fid = int(fan_id)
+    lm = c.get("lastMessage") or {}
+    lm_id = lm.get("id")
+    from_id = (lm.get("fromUser") or {}).get("id")
+    raw = None
+    if lm_id is not None and from_id is not None:
+        raw = slim_frame(lm, inbound=str(from_id) != own, queue_flag=queue_flag)
+    head = Head.from_row(c)
+    return fid, (
+        lm_id, from_id, lm.get("text") or "", lm.get("createdAt"), raw,
+        int(c.get("unreadMessagesCount") or 0), head, fenced, keep_newer,
+    )
+
+
+async def _filter_unchanged_reconcile(
+    own: str,
+    dirty_chats: list[dict],
+    dirty_fps: list[tuple[int, int, tuple]],
+    fence: Fence | None,
+    keep_newer: bool,
+) -> tuple[list[dict], list[tuple[int, int, tuple]], list[tuple[int, int, tuple]]]:
+    from attribution import _MASS_PLACEHOLDER_BASE, _MASS_PLACEHOLDER_CEIL, _SYNTHETIC_ID_CEIL
+    fan_ids = [fid for fid, _, _ in dirty_fps]
+    try:
+        async with get_session() as s:
+            chat_rows = (await s.execute(
+                select(Chat.fan_id, Chat.unread_count, Chat.last_message_id)
+                .where(Chat.account_id == own, Chat.fan_id.in_(fan_ids))
+            )).all()
+            chat_map = {r.fan_id: (r.unread_count, r.last_message_id) for r in chat_rows}
+            need_chat: list[bool] = []
+            for fid, _, fp in dirty_fps:
+                cur = chat_map.get(fid)
+                if cur is None:
+                    need_chat.append(True)
+                    continue
+                if fence is not None:
+                    need_chat.append(False)
+                    continue
+                cur_unread, cur_mid = cur
+                unread, head = fp[5], fp[6]
+                head_mid = head.last_message_id if head else None
+                is_synth = cur_mid is not None and _MASS_PLACEHOLDER_BASE <= cur_mid < _SYNTHETIC_ID_CEIL
+                unread_diff = cur_unread != unread and (
+                    not (keep_newer and head_mid is not None)
+                    or cur_mid is None or is_synth or cur_mid <= head_mid
+                )
+                head_diff = head_mid is not None and (cur_mid is None or is_synth or cur_mid < head_mid)
+                need_chat.append(unread_diff or head_diff)
+            if any(need_chat):
+                return dirty_chats, dirty_fps, []
+            msg_ids: set[int] = set()
+            outbound_fids: set[int] = set()
+            for fid, _, fp in dirty_fps:
+                lm_id, from_id = fp[0], fp[1]
+                if lm_id is not None and from_id is not None:
+                    msg_ids.add(int(lm_id))
+                    if str(from_id) == own:
+                        outbound_fids.add(fid)
+            existing_msgs: set[tuple[int, int]] = set()
+            stub_fans: set[int] = set()
+            if msg_ids or outbound_fids:
+                conds = []
+                if msg_ids:
+                    conds.append(Message.message_id.in_(msg_ids))
+                if outbound_fids:
+                    conds.append(and_(
+                        Message.fan_id.in_(outbound_fids),
+                        Message.message_id >= _MASS_PLACEHOLDER_BASE,
+                        Message.message_id < _MASS_PLACEHOLDER_CEIL,
+                    ))
+                for mf, mm in (await s.execute(
+                    select(Message.fan_id, Message.message_id).where(Message.account_id == own, or_(*conds))
+                )).all():
+                    existing_msgs.add((mf, mm))
+                    if _MASS_PLACEHOLDER_BASE <= mm < _MASS_PLACEHOLDER_CEIL:
+                        stub_fans.add(mf)
+    except Exception:  # noqa: BLE001
+        return dirty_chats, dirty_fps, []
+    write_chats: list[dict] = []
+    write_fps: list[tuple[int, int, tuple]] = []
+    unchanged_fps: list[tuple[int, int, tuple]] = []
+    for c, item in zip(dirty_chats, dirty_fps):
+        fid, _, fp = item
+        lm_id, from_id = fp[0], fp[1]
+        needs_msg = lm_id is not None and from_id is not None and (fid, int(lm_id)) not in existing_msgs
+        needs_stub = lm_id is not None and from_id is not None and str(from_id) == own and fid in stub_fans
+        if needs_msg or needs_stub:
+            write_chats.append(c)
+            write_fps.append(item)
+        else:
+            unchanged_fps.append(item)
+    return write_chats, write_fps, unchanged_fps
+
+
 async def reconcile_chats_from_of(account_id: str, of_chats: list[dict], fence: Fence | None = None, *,
                                   keep_newer_unread: bool = False) -> int:
     # OF's unreadMessagesCount is read-state truth; a fence (read_flip.capture, pre-fetch) lets read_flip settle unread+head, else keep_newer_unread keeps ours for a DM stored after OF's snapshot.
-    from db import of_writer  # noqa: PLC0415
+    import time
+    import permission_cache
+    from db import engine as db_engine, of_writer  # noqa: PLC0415
     import read_flip  # noqa: PLC0415
-    try:
-        n, adopted = await of_writer.write(_reconcile_chats, (str(account_id), of_chats, fence, keep_newer_unread))
-    except Exception:
-        log.warning("reconcile_chats_from_of(%s) failed — best-effort", account_id,
-                    exc_info=True)
-        return 0
+    own = str(account_id)
+    queue_flag = platforms.for_account(own).unsends_mass_by_record
+    ttl = min(_RECONCILE_TTL_S, permission_cache.TTL_S)
+    now_mono = time.monotonic()
+    global _RECONCILE_GUARD
+    if _RECONCILE_GUARD is None:
+        _RECONCILE_GUARD = permission_cache.TableCache(frozenset())
+    pgen = _RECONCILE_GUARD.generation()
+    ggen = _RECONCILE_GLOBAL_GEN
+    db_url = db_engine.engine.url
+    valid_count = 0
+    dirty_chats: list[dict] = []
+    dirty_fps: list[tuple[int, int, tuple]] = []
+    for c in of_chats:
+        parsed = _chat_fp(own, c, queue_flag=queue_flag, fenced=fence is not None, keep_newer=keep_newer_unread)
+        if parsed is None:
+            continue
+        valid_count += 1
+        fid, fp = parsed
+        ep = _CHAT_EPOCHS.get((own, fid), 0)
+        if ttl > 0:
+            hit = _RECONCILED_CHATS.get((db_url, own, fid))
+            if hit is not None and now_mono - hit[0] < ttl and hit[1] == pgen and hit[2] == ep and hit[3] == fp:
+                continue
+        dirty_chats.append(c)
+        dirty_fps.append((fid, ep, fp))
+    adopted: dict[int, int] = {}
+    stubbed: set[int] = set()
+    if dirty_chats:
+        write_chats, write_fps, unchanged_fps = await _filter_unchanged_reconcile(
+            own, dirty_chats, dirty_fps, fence, keep_newer_unread,
+        )
+        if write_chats:
+            try:
+                _, adopted, stubbed = await of_writer.write(_reconcile_chats, (own, write_chats, fence, keep_newer_unread))
+            except Exception:
+                log.warning("reconcile_chats_from_of(%s) failed — best-effort", account_id,
+                            exc_info=True)
+                return 0
+        cacheable = [*unchanged_fps, *write_fps]
+        if ttl > 0 and _RECONCILE_GUARD.generation() == pgen and _RECONCILE_GLOBAL_GEN == ggen:
+            ts = time.monotonic()
+            if len(_RECONCILED_CHATS) + len(cacheable) > _RECONCILE_MAX:
+                _RECONCILED_CHATS.clear()
+            for fid, ep, fp in cacheable:
+                if fid in adopted or fid in stubbed or _CHAT_EPOCHS.get((own, fid), 0) != ep:
+                    continue
+                _RECONCILED_CHATS[(db_url, own, fid)] = (ts, pgen, ep, fp)
     if fence is not None:
-        await read_flip.follow_platform_unread(str(account_id), of_chats,
+        await read_flip.follow_platform_unread(own, of_chats,
                                                dataclasses.replace(fence, revs={**fence.revs, **adopted}), "inbox")
-    return n
+    return valid_count
 
 
 _MSG_INSERT_CHUNK = 50
@@ -665,12 +875,15 @@ async def _reconcile_chats(conn, items: list) -> list:
         for chunk in _chunks(msgs, _MSG_INSERT_CHUNK):
             await conn.execute(sqlite_insert(Message).values(chunk).on_conflict_do_nothing(
                 index_elements=["account_id", "fan_id", "message_id"]))
+        held: list[int] = []
         if outbound and fence is not None:
             # The Message insert above holds the write lock, so these revs stay current until commit.
             now = dict((await conn.execute(select(Chat.fan_id, Chat.rev).where(
                 Chat.account_id == own, Chat.fan_id.in_(outbound)))).all())
+            held = [f for f in outbound if not (f in fence.revs and now.get(f) == fence.revs[f])]
             outbound = [f for f in outbound if f in fence.revs and now.get(f) == fence.revs[f]]
         adopted: dict[int, int] = {}
+        stub_fans: set[int] = set()
         if outbound:
             stub_fans = set((await conn.execute(select(Message.fan_id).distinct().where(
                 Message.account_id == own,
@@ -703,7 +916,8 @@ async def _reconcile_chats(conn, items: list) -> list:
                 ins = sqlite_insert(Chat).values(chunk)
                 await conn.execute(ins.on_conflict_do_update(
                     index_elements=["account_id", "fan_id"],
-                    set_={"unread_count": ins.excluded.unread_count, "rev": CHAT_REV_BUMP}))
+                    set_={"unread_count": ins.excluded.unread_count, "rev": CHAT_REV_BUMP},
+                    where=Chat.unread_count.is_not(ins.excluded.unread_count)))
             for chunk in _chunks(guarded, _CHAT_INSERT_CHUNK):
                 ins = sqlite_insert(Chat).values(chunk)
                 ex = ins.excluded
@@ -711,10 +925,12 @@ async def _reconcile_chats(conn, items: list) -> list:
                 await conn.execute(ins.on_conflict_do_update(
                     index_elements=["account_id", "fan_id"],
                     set_={"unread_count": ex.unread_count, "rev": CHAT_REV_BUMP},
-                    where=or_(Chat.last_message_id.is_(None),
-                              ~synthetic & (Chat.last_message_id <= ex.last_message_id),
-                              synthetic & or_(Chat.last_message_at.is_(None),
-                                              Chat.last_message_at <= ex.last_message_at))))
+                    where=and_(
+                        Chat.unread_count.is_not(ex.unread_count),
+                        or_(Chat.last_message_id.is_(None),
+                            ~synthetic & (Chat.last_message_id <= ex.last_message_id),
+                            synthetic & or_(Chat.last_message_at.is_(None),
+                                            Chat.last_message_at <= ex.last_message_at)))))
             last = [r for r in rows if r["last_message_id"] is not None]
             for chunk in _chunks(last, _CHAT_INSERT_CHUNK):
                 ins = sqlite_insert(Chat).values(chunk)
@@ -729,7 +945,7 @@ async def _reconcile_chats(conn, items: list) -> list:
                     set_={"last_message_id": ex.last_message_id, "last_message_at": ex.last_message_at,
                           "last_message_preview": ex.last_message_preview, "rev": CHAT_REV_BUMP},
                     where=or_(Chat.last_message_id.is_(None), newer)))
-        out.append((len(rows), adopted))
+        out.append((len(rows), adopted, stub_fans | set(held)))
     return out
 
 
@@ -745,6 +961,7 @@ async def mark_chat_read(account_id: str, fan_id: int) -> dict[str, Any]:
     # Read state goes through the OF-cache writer, in order with this chat's queued DMs.
     from db import of_writer  # noqa: PLC0415
     key = (account_id, int(fan_id))
+    forget_reconciled_chat(account_id, int(fan_id))
     of_writer.submit(_clear_unread, key, key=key).add_done_callback(
         lambda fut: _after_clear(account_id, fan_id, fut))
     return {"account_id": account_id, "fan_id": fan_id, "queued": True}
@@ -770,7 +987,10 @@ async def _clear_unread(conn, items: list) -> list:
             .where(Chat.account_id == account_id, Chat.fan_id == fan_id, Chat.unread_count > 0)
             .values(unread_count=0, rev=CHAT_REV_BUMP)
         )
-        out.append((res.rowcount or 0) > 0)
+        changed = (res.rowcount or 0) > 0
+        if changed:
+            forget_reconciled_chat(account_id, fan_id)
+        out.append(changed)
     return out
 
 

@@ -73,6 +73,13 @@ def is_owed(fan: "Fan | None") -> bool:
 
 # Seller engines build an exclude set without loading a Fan, so is_owed alone never brakes them.
 async def owed_fan_ids(account_id) -> set[int]:
+    import read_cache
+    tables = ("fans.customs_owed_at",)
+    key = ("customs_owed", str(account_id))
+    hit, cached = read_cache.get(tables, key)
+    if hit:
+        return set(cached)
+    st = read_cache.stamp(tables)
     from sqlalchemy import select
 
     from db.engine import get_session
@@ -85,7 +92,9 @@ async def owed_fan_ids(account_id) -> set[int]:
                 Fan.customs_owed_at.is_not(None),
             )
         )).all()
-    return {int(r[0]) for r in rows}
+    found = frozenset(int(r[0]) for r in rows)
+    read_cache.store(tables, key, found, st)
+    return set(found)
 
 
 # mark/clear mutate the row and do not commit: the caller owns the session.

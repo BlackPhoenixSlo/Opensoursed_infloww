@@ -17,7 +17,7 @@ from auth import get_request_user
 from db.engine import get_session, sync_database_url
 from db.models import Account, Action, ClockEvent, Employee, Shift, ShiftAssignment
 from employees import (
-    agency_context, find_owner_employee_id, get_owner_employee_id,
+    OWNER_KEY_PREFIX, agency_context, get_owner_employee_id,
 )
 from route_wire import parse_utc, wire
 from sales_attribution import event_sales
@@ -111,8 +111,9 @@ def _chatter_only():
 
 async def _my_employees(s, user, chatter) -> dict[str, Employee]:
     if user is not None:
-        own = await find_owner_employee_id(s, user)
-        emp = await s.get(Employee, own) if own is not None else None
+        emp = (await s.execute(select(Employee).where(
+            Employee.chatter_id == f"{OWNER_KEY_PREFIX}{user.id}", Employee.user_id == user.id,
+        ).order_by(Employee.id).limit(1))).scalar_one_or_none()
         return {user.id: emp} if emp is not None else {}
     return {e.user_id: e for e in (await s.execute(select(Employee).where(
         Employee.chatter_id == chatter.id, Employee.user_id.in_(chatter.owner_user_ids),
@@ -171,6 +172,8 @@ async def _assigned_shift_now(
 
 # Runs before each handler's own 401/403/404 checks; a refused request may still close an overdue event, which only writes what the next request would.
 async def _sweep_callers_agencies() -> None:
+    if cell_mode.cells_on() and not cell_mode.is_control():
+        return
     user = get_request_user()
     if user is not None:
         agencies = {user.id}
@@ -178,8 +181,29 @@ async def _sweep_callers_agencies() -> None:
         from chatters import get_request_chatter
         chatter = get_request_chatter()
         agencies = set(chatter.owner_user_ids) if chatter is not None else set()
-    if agencies:
-        await _auto_clock_out(agencies, datetime.utcnow())
+    if not agencies:
+        return
+    import read_cache
+    now = datetime.utcnow()
+    tables = ("clock_events.lifecycle", "user_settings", "settings_versions")
+    ckey = ("clock_open_deadlines", tuple(sorted(agencies)))
+    hit, deadlines = read_cache.get(tables, ckey)
+    if not hit:
+        st = read_cache.stamp(tables)
+        async with get_session() as s:
+            events = (await s.execute(
+                select(ClockEvent.agency_user_id, ClockEvent.in_utc, ClockEvent.last_seen_utc)
+                .where(ClockEvent.agency_user_id.in_(agencies), ClockEvent.out_utc.is_(None))
+            )).all()
+            if not events:
+                deadlines = ()
+            else:
+                mins = {a: timedelta(minutes=(await _time_tracking(s, a)).auto_clock_out_minutes)
+                        for a in {r[0] for r in events}}
+                deadlines = tuple(max(in_u, seen_u or in_u) + mins[a] for a, in_u, seen_u in events)
+        read_cache.store(tables, ckey, deadlines, st)
+    if any(now >= d for d in deadlines):
+        await _auto_clock_out(agencies, now)
 
 
 def due_clock_outs(
@@ -220,6 +244,12 @@ async def _auto_clock_out(agency_user_ids: set[str], now: datetime) -> None:
             return
         minutes = {a: timedelta(minutes=(await _time_tracking(s, a)).auto_clock_out_minutes)
                    for a in {ev.agency_user_id for ev in events}}
+        events = [
+            ev for ev in events
+            if max(ev.in_utc, ev.last_seen_utc or ev.in_utc) + minutes[ev.agency_user_id] <= now
+        ]
+        if not events:
+            return
         people = {ev.employee_id for ev in events if ev.employee_id is not None}
         latest = dict((await s.execute(latest_activity(people))).all()) if people else {}
         every_cell_reported_until = datetime.max
@@ -527,17 +557,41 @@ async def _status(*, touch_heartbeat: bool = False) -> dict[str, Any]:
     now = datetime.utcnow()
     async with get_session() as s:
         rows = await _my_employees(s, user, chatter)
-        mine = (ClockEvent.employee_id.in_([e.id for e in rows.values()]), ClockEvent.agency_user_id.in_(agencies))
-        open_events = (await s.execute(select(ClockEvent).where(*mine, ClockEvent.out_utc.is_(None))
-                                       .order_by(ClockEvent.in_utc.desc(), ClockEvent.id.desc()))).scalars().all()
-        opened = open_events[0] if open_events else None
-        closed = (await s.execute(select(ClockEvent).where(
-            *mine, ClockEvent.out_utc.is_not(None), ClockEvent.out_utc >= now - LAST_CLOSED_WITHIN,
-        ).order_by(ClockEvent.out_utc.desc(), ClockEvent.id.desc()))).scalars().first()
+        emp_ids = tuple(sorted(e.id for e in rows.values()))
+        if emp_ids:
+            import read_cache
+            ctables = ("clock_events.lifecycle",)
+            ckey = ("clock_status_rows", emp_ids, tuple(agencies))
+            hit, cached = read_cache.get(ctables, ckey, s=s)
+            if hit:
+                open_snaps, closed_snap = cached
+            else:
+                cst = read_cache.stamp(ctables)
+                mine = (ClockEvent.employee_id.in_(emp_ids), ClockEvent.agency_user_id.in_(agencies))
+                latest_closed_id = (
+                    select(ClockEvent.id).where(*mine, ClockEvent.out_utc.is_not(None))
+                    .order_by(ClockEvent.out_utc.desc(), ClockEvent.id.desc()).limit(1).scalar_subquery()
+                )
+                fetched = list((await s.execute(
+                    select(ClockEvent).where(*mine, or_(ClockEvent.out_utc.is_(None), ClockEvent.id == latest_closed_id))
+                )).scalars().all())
+                open_rows = sorted((ev for ev in fetched if ev.out_utc is None),
+                                   key=lambda ev: (ev.in_utc, ev.id), reverse=True)
+                closed_row = next((ev for ev in fetched if ev.out_utc is not None), None)
+                open_snaps = tuple((ev.id, ev.agency_user_id, _clock_json(ev)) for ev in open_rows)
+                closed_snap = (
+                    (closed_row.id, closed_row.out_utc, closed_row.close_reason)
+                    if closed_row is not None else None
+                )
+                read_cache.store(ctables, ckey, (open_snaps, closed_snap), cst, s=s)
+        else:
+            open_snaps = ()
+            closed_snap = None
+        opened_snap = open_snaps[0] if open_snaps else None
         policies = {agency: await _time_tracking(s, agency) for agency in agencies}
         reasons = {agency: await _clock_gate(s, policies[agency], agency, rows.get(agency), user is not None)
                    for agency in agencies}
-        touch_ids = [ev.id for ev in open_events if policies[ev.agency_user_id].enabled] if touch_heartbeat else []
+        touch_ids = [ev_id for ev_id, ag_id, _ in open_snaps if policies[ag_id].enabled] if touch_heartbeat else []
         if touch_ids:
             await s.execute(update(ClockEvent).where(
                 ClockEvent.id.in_(touch_ids), ClockEvent.out_utc.is_(None),
@@ -549,14 +603,17 @@ async def _status(*, touch_heartbeat: bool = False) -> dict[str, Any]:
     else:
         can_clock = any(r is None for r in reasons.values())
         reason = "pick_creator" if can_clock else next(iter(reasons.values()))
-    minutes = (policies[opened.agency_user_id].auto_clock_out_minutes if opened is not None
+    minutes = (policies[opened_snap[1]].auto_clock_out_minutes if opened_snap is not None
                else min(p.auto_clock_out_minutes for p in policies.values()))
+    last_closed = (
+        {"clock_event_id": closed_snap[0], "out_utc": wire(closed_snap[1]), "close_reason": closed_snap[2]}
+        if closed_snap is not None and closed_snap[1] >= now - LAST_CLOSED_WITHIN else None
+    )
     return {
         "can_clock": can_clock,
         "reason": reason,
-        "open": _clock_json(opened) if opened is not None else None,
-        "last_closed": ({"clock_event_id": closed.id, "out_utc": wire(closed.out_utc),
-                         "close_reason": closed.close_reason} if closed is not None else None),
+        "open": dict(opened_snap[2]) if opened_snap is not None else None,
+        "last_closed": last_closed,
         "auto_clock_out_minutes": minutes,
         "server_now": wire(now),
     }

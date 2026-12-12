@@ -74,6 +74,7 @@ import { noteRoster, resetUnknownAccounts } from "@/lib/unknownAccounts";
 import type { RosterSource } from "@/hooks/useAccountRow";
 import { ModelGroupsContext, type ModelGroupsHandle } from "@/lib/modelGroups";
 import { controlWaitsHeld } from "@/lib/controlWait";
+import { perfError } from "@/lib/perfLog";
 
 const CHATTER: RosterSource = { kind: "chatter" };
 const relayGet = relay.get as unknown as Mock;
@@ -2146,5 +2147,34 @@ describe("useChatList on Cells: the inbox bundle's splitInbox answers seed the s
     } finally {
       await done();
     }
+  });
+});
+
+describe("chat.list error rows carry the HTTP status when the error has one", () => {
+  const errorMeta = () => (perfError as Mock).mock.calls.filter((c) => c[1] === "chat.list").map((c) => c[2]);
+  beforeEach(() => (perfError as Mock).mockClear());
+
+  it.each<[string, Error, Record<string, unknown>]>([
+    ["a RelayError", new RelayError(503, {}), { message: "relay 503", status: 503 }],
+    ["a plain Error", new Error("boom"), { message: "boom" }],
+  ])("single Creator: %s", async (_name, err, meta) => {
+    serve = () => { throw err; };
+    const h = renderHook(() => useChatList(), { wrapper });
+    await until("failed", () => h.result.current.isError);
+    expect(errorMeta().at(-1)).toStrictEqual(meta);
+  });
+
+  it("All Models: the refusing Creator's status", async () => {
+    mockScope = { kind: "all" };
+    mockAccounts = [{ id: "acct-a" }, { id: "acct-b" }];
+    serve = (aid, offset) => {
+      if (offset > 0 && aid === "acct-b") throw new RelayError(429, {});
+      return { list: [{ ...row(aid === "acct-a" ? 10 + offset : 20 + offset, "2026-08-25T10:00:00Z"), __accountId: aid } as OFChatItem], hasMore: offset === 0 };
+    };
+    const h = renderHook(() => useChatList(), { wrapper });
+    await until("page 0", () => h.result.current.data.length === 2 && !h.result.current.isFetching);
+    await act(async () => { await h.result.current.loadMore("loadmore").catch(() => {}); });
+    await until("failed", () => h.result.current.isError);
+    expect(errorMeta().at(-1)).toStrictEqual({ message: "relay 429", status: 429 });
   });
 });

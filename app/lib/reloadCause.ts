@@ -3,12 +3,16 @@ import REGISTRY from "@/lib/perfKinds.json";
 type ProgrammaticReload = "chunk_error" | "deploy_notice" | "stale_build";
 const NAV_CAUSES = ["signed_in", "logout", "desktop_main", "username_link"] as const;
 export type HardNavCause = typeof NAV_CAUSES[number];
+export const DESKTOP_CAUSES = [
+  "desktop_crash", "desktop_unresponsive", "desktop_reload", "desktop_capture",
+  "desktop_reconnect", "desktop_relaunch", "desktop_open_chat",
+] as const;
+type DesktopCause = typeof DESKTOP_CAUSES[number];
 // unrecorded: a reload no app code asked for (browser reload button / F5); discarded: the browser dropped the tab.
-export type ReloadCause = ProgrammaticReload | HardNavCause | `desktop_${string}` | "build_changed" | "unrecorded" | "discarded" | "other";
+export type ReloadCause = ProgrammaticReload | HardNavCause | DesktopCause | "build_changed" | "unrecorded" | "discarded" | "other";
 export const RELOAD_CAUSE_KEY = "chatterly:reload-cause";
 const BUILD_KEY = "chatterly:loaded-build";
 const CAUSES: readonly string[] = REGISTRY.kinds.tab.reloadCause;
-const DESKTOP_CAUSES = CAUSES.filter((c) => c.startsWith("desktop_") && !(NAV_CAUSES as readonly string[]).includes(c));
 
 const UA: readonly [RegExp, string][] = [
   [/SamsungBrowser\//, "samsung"],
@@ -51,7 +55,7 @@ export function takeReloadCause(
     if (v !== null) sessionStorage.removeItem(RELOAD_CAUSE_KEY);
     const [cause, at] = (v ?? "").split("@");
     const age = now - Number(at);
-    const wants = DESKTOP_CAUSES.includes(cause) ? ["navigate", "reload"]
+    const wants = (DESKTOP_CAUSES as readonly string[]).includes(cause) ? ["navigate", "reload"]
       : (NAV_CAUSES as readonly string[]).includes(cause) ? ["navigate"] : ["reload"];
     if (CAUSES.includes(cause) && age >= 0 && age <= MAX_AGE_MS && (navType == null || wants.includes(navType))) {
       stored = cause as ReloadCause;

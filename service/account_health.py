@@ -5,15 +5,49 @@ import json
 import logging
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Callable
+from typing import Callable, NamedTuple
 
 from sqlalchemy import select, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from db.engine import get_session
 from db.models import AccountHealth
+import permission_cache
 
 log = logging.getLogger("of-relay.account-health")
+
+
+class _HealthRow(NamedTuple):
+    deactivated_at: datetime | None
+    session_dead_at: datetime | None
+    session_dead_reason: str | None
+    last_probe_at: datetime | None
+
+
+_health_cache = permission_cache.TableCache(frozenset({"account_health"}))
+
+
+async def _health_snapshot() -> dict[str, _HealthRow]:
+    key = ("all",)
+    if (hit := _health_cache.get(key)) is not None:
+        return hit
+    gen = _health_cache.generation()
+    async with get_session() as s:
+        rows = (await s.execute(
+            select(
+                AccountHealth.account_id,
+                AccountHealth.deactivated_at,
+                AccountHealth.session_dead_at,
+                AccountHealth.session_dead_reason,
+                AccountHealth.last_probe_at,
+            )
+        )).all()
+    snap = {
+        aid: _HealthRow(deact, dead_at, reason, last_probe)
+        for aid, deact, dead_at, reason, last_probe in rows
+    }
+    _health_cache.store(key, snap, gen)
+    return snap
 
 
 # Strict: only wrong_user (301), otp_required (101), no_session and a dead Fanvue grant flag an account; transient 429/5xx must never pause a healthy one.
@@ -65,12 +99,8 @@ def _wants_otp(exc: BaseException) -> bool:
 
 
 async def is_session_dead(account_id: str) -> bool:
-    async with get_session() as s:
-        dead_at = (await s.execute(
-            select(AccountHealth.session_dead_at)
-            .where(AccountHealth.account_id == account_id)
-        )).scalar_one_or_none()
-    return dead_at is not None
+    row = (await _health_snapshot()).get(account_id)
+    return row is not None and row.session_dead_at is not None
 
 
 async def mark_session_dead(account_id: str, reason: str, *, current: Callable[[], bool] | None = None) -> bool:
@@ -138,35 +168,27 @@ async def load_write_gate() -> None:
 
 
 async def deactivated_since(account_id: str) -> datetime | None:
-    async with get_session() as s:
-        return (await s.execute(
-            select(AccountHealth.deactivated_at)
-            .where(AccountHealth.account_id == account_id)
-        )).scalar_one_or_none()
+    row = (await _health_snapshot()).get(account_id)
+    return row.deactivated_at if row is not None else None
 
 
 async def is_deactivated(account_id: str) -> bool:
     return await deactivated_since(account_id) is not None
 
 
-_health_ids = select(AccountHealth.account_id)
-_deactivated = AccountHealth.deactivated_at.isnot(None)
-_unscannable_ids = _health_ids.where(_deactivated | AccountHealth.session_dead_at.isnot(None))
-
-
 async def deactivated_ids() -> set[str]:
-    async with get_session() as s:
-        return set(await s.scalars(_health_ids.where(_deactivated)))
+    snap = await _health_snapshot()
+    return {aid for aid, row in snap.items() if row.deactivated_at is not None}
 
 
 async def unscannable_ids() -> set[str]:
-    async with get_session() as s:
-        return set(await s.scalars(_unscannable_ids))
+    snap = await _health_snapshot()
+    return {aid for aid, row in snap.items() if row.deactivated_at is not None or row.session_dead_at is not None}
 
 
 async def is_unscannable(account_id: str) -> bool:
-    async with get_session() as s:
-        return await s.scalar(_unscannable_ids.where(AccountHealth.account_id == account_id)) is not None
+    row = (await _health_snapshot()).get(account_id)
+    return row is not None and (row.deactivated_at is not None or row.session_dead_at is not None)
 
 
 async def deactivate(account_id: str) -> bool:
@@ -213,18 +235,11 @@ NO_DEAD_SESSION = DeadSession()
 
 
 async def dead_session_map() -> dict[str, DeadSession]:
-    async with get_session() as s:
-        rows = (await s.execute(
-            select(
-                AccountHealth.account_id,
-                AccountHealth.session_dead_at,
-                AccountHealth.session_dead_reason,
-            )
-            .where(AccountHealth.session_dead_at.isnot(None))
-        )).all()
+    snap = await _health_snapshot()
     return {
-        aid: DeadSession(at=dead_at.isoformat() + "Z", reason=reason)
-        for aid, dead_at, reason in rows
+        aid: DeadSession(at=row.session_dead_at.isoformat() + "Z", reason=row.session_dead_reason)
+        for aid, row in snap.items()
+        if row.session_dead_at is not None
     }
 
 
@@ -245,24 +260,17 @@ def probe_interval_s(base_interval_s: int, dead_for: timedelta) -> int:
 
 async def due_probe_ids(base_interval_s: int) -> list[str]:
     now = datetime.utcnow()
-    async with get_session() as s:
-        rows = (await s.execute(
-            select(
-                AccountHealth.account_id,
-                AccountHealth.session_dead_at,
-                AccountHealth.last_probe_at,
-            )
-            .where(AccountHealth.session_dead_at.isnot(None))
-            # A deactivated Creator gets no OF call at all, the probe included.
-            .where(AccountHealth.deactivated_at.is_(None))
-        )).all()
+    snap = await _health_snapshot()
     due: list[str] = []
-    for aid, dead_at, last_probe in rows:
-        if last_probe is None:
+    for aid, row in snap.items():
+        # A deactivated Creator gets no OF call at all, the probe included.
+        if row.session_dead_at is None or row.deactivated_at is not None:
+            continue
+        if row.last_probe_at is None:
             due.append(aid)
             continue
-        wait_s = probe_interval_s(base_interval_s, now - dead_at)
-        if (now - last_probe).total_seconds() >= wait_s:
+        wait_s = probe_interval_s(base_interval_s, now - row.session_dead_at)
+        if (now - row.last_probe_at).total_seconds() >= wait_s:
             due.append(aid)
     return due
 

@@ -378,6 +378,26 @@ it("3 Creators (rows, grey, down): one inbox.creator row each with its outcome a
   }
 }, 20_000);
 
+it("a single Creator view logs no down wait for another Creator's down Cell", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    routeRelayExact("/auth/cells", () => ({ ...MAP, cells: ["s02", "s03", "s04"], accounts: [...MAP.accounts, { platform: "onlyfans", account_id: GONE.id, cell: "s04" }] }));
+    renderWithProviders(<FanList selected={null} onSelect={vi.fn()} />, new QueryClient({ defaultOptions: { queries: { retry: false } } }));
+    await screen.findByText("Fan On Up", undefined, { timeout: 4_000 });
+    await waitFor(() => expect(rows("wait.inbox.down").filter((r) => r.phase === "start").map((r) => r.meta?.accountId)).toEqual([GONE.id]), { timeout: 6_000 });
+    vi.mocked(perfLog).mockClear();
+    cleanup();
+    scope = { kind: "model", accountId: UP.id };
+    routeRelay("/api/of/v2/chats?", () => ({ list: [chat(UP.id, 200000001, "Fan On Up")], hasMore: false }));
+    renderWithProviders(<FanList selected={null} onSelect={vi.fn()} />, new QueryClient({ defaultOptions: { queries: { retry: false } } }));
+    await screen.findByText("Fan On Up", undefined, { timeout: 4_000 });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+    expect(rows("wait.inbox.down").filter((r) => r.phase === "start")).toEqual([]);
+  } finally {
+    vi.useRealTimers();
+  }
+}, 20_000);
+
 it("a Creator held by its Cell's deadline: loading and grey rows carry cause deadline on enter and leave; hidden stores none", async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   try {

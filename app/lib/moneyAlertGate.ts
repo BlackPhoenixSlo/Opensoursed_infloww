@@ -44,17 +44,17 @@ export interface AlertArrival {
   anyFan?: boolean;
 }
 
-export const knownNewSub = (newSubscriber: boolean | undefined, fanId: FanId | null | undefined): boolean =>
-  newSubscriber === true && fanId != null;
+export const isCardAlert = (money: boolean, newSubscriber: boolean | undefined, fanId: FanId | null | undefined): boolean =>
+  money || (newSubscriber === true && fanId != null);
 
-export function alertInScope(ctx: AlertCtx, aid: string, money: boolean, newSubscriber = false): boolean {
-  return money || newSubscriber ? ctx.activeIds.has(aid) : ctx.targets.includes(aid);
+export function alertInScope(ctx: AlertCtx, aid: string, cardAlert: boolean): boolean {
+  return cardAlert ? ctx.activeIds.has(aid) : ctx.targets.includes(aid);
 }
 
 export function alertShows(ctx: AlertCtx, a: AlertArrival): Verdict {
-  const sub = knownNewSub(a.newSubscriber, a.fanId);
-  if (!alertInScope(ctx, a.aid, a.money, sub)) return false;
-  if (!a.money && !sub) return (a.anyFan === true && a.fanId == null) || ctx.displayed(a.aid, a.fanId);
+  const cardAlert = isCardAlert(a.money, a.newSubscriber, a.fanId);
+  if (!alertInScope(ctx, a.aid, cardAlert)) return false;
+  if (!cardAlert) return (a.anyFan === true && a.fanId == null) || ctx.displayed(a.aid, a.fanId);
   if (!ctx.inGroup(a.aid)) return false;
   return a.fanId == null
     ? ctx.targets.includes(a.aid) && ctx.displayed(a.aid, null)

@@ -13,7 +13,7 @@ log = logging.getLogger("of-relay.chatters")
 
 from fastapi import APIRouter, Body, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
-from sqlalchemy import delete, select, update
+from sqlalchemy import and_, delete, exists, or_, select, update
 from sqlalchemy.exc import IntegrityError
 
 import account_health
@@ -548,11 +548,7 @@ def _require_chatter() -> "ChatterIdentity":
 async def _me_response(c: "ChatterIdentity | None") -> ChatterMeResp:
     if c is None:
         raise HTTPException(status_code=500, detail="chatter identity unavailable")
-    owners = await _owners_for(c)
-    async with get_session() as s:
-        created = (await s.execute(
-            select(Chatter.created_at).where(Chatter.id == c.id)
-        )).scalar_one_or_none()
+    owners, created = await _owners_and_created_for(c)
     return ChatterMeResp(
         chatter_id=c.id,
         username=c.username,
@@ -568,31 +564,58 @@ def _allowed(restrictions: dict[str, frozenset[str]], user_id: str, account_id: 
     return limit is None or account_id in limit
 
 
-async def _owners_for(c: "ChatterIdentity") -> list[OwnerDTO]:
-    if not c.owner_user_ids:
-        return []
-    async with get_session() as s:
-        user_rows = (await s.execute(
-            select(User.id, User.username).where(
-                User.id.in_(list(c.owner_user_ids))
-            )
-        )).all()
-        usernames = {r.id: r.username for r in user_rows}
+def _account_allowed_clause(chatter_id: str, user_id_col, account_id_col):
+    return or_(
+        ~exists(select(1).where(
+            ChatterAccountAccess.chatter_id == chatter_id,
+            ChatterAccountAccess.user_id == user_id_col,
+        )),
+        exists(select(1).where(
+            ChatterAccountAccess.chatter_id == chatter_id,
+            ChatterAccountAccess.user_id == user_id_col,
+            ChatterAccountAccess.account_id == account_id_col,
+        )),
+    )
 
-        acct_rows = (await s.execute(
+
+async def _owners_and_created_for(c: "ChatterIdentity") -> tuple[list[OwnerDTO], datetime | None]:
+    if not c.owner_user_ids:
+        async with get_session() as s:
+            created = (await s.execute(
+                select(Chatter.created_at).where(Chatter.id == c.id)
+            )).scalar_one_or_none()
+        return [], created
+    created_sq = select(Chatter.created_at).where(Chatter.id == c.id).scalar_subquery().label("chatter_created_at")
+    async with get_session() as s:
+        rows = (await s.execute(
             select(
-                UserAccount.user_id,
+                User.id.label("user_id"),
+                User.username,
                 UserAccount.account_id,
                 Account.nickname,
                 Account.color,
-            ).join(Account, Account.id == UserAccount.account_id, isouter=True)
-            .where(UserAccount.user_id.in_(list(c.owner_user_ids)))
+                created_sq,
+            )
+            .select_from(User)
+            .outerjoin(
+                UserAccount,
+                and_(
+                    UserAccount.user_id == User.id,
+                    _account_allowed_clause(c.id, User.id, UserAccount.account_id),
+                ),
+            )
+            .outerjoin(Account, Account.id == UserAccount.account_id)
+            .where(User.id.in_(list(c.owner_user_ids)))
         )).all()
-        restrictions = await _account_restrictions_for(s, c.id)
+        created = rows[0].chatter_created_at if rows else (await s.execute(
+            select(Chatter.created_at).where(Chatter.id == c.id)
+        )).scalar_one_or_none()
 
+    usernames: dict[str, str] = {}
     grouped: dict[str, list[OwnerAccountDTO]] = {uid: [] for uid in c.owner_user_ids}
-    for r in acct_rows:
-        if not _allowed(restrictions, r.user_id, r.account_id):
+    for r in rows:
+        usernames[r.user_id] = r.username
+        if r.account_id is None:
             continue
         grouped[r.user_id].append(OwnerAccountDTO(
             account_id=r.account_id,
@@ -605,7 +628,12 @@ async def _owners_for(c: "ChatterIdentity") -> list[OwnerDTO]:
         out.append(OwnerDTO(
             user_id=uid, username=usernames.get(uid, uid), accounts=accs,
         ))
-    return out
+    return out, created
+
+
+async def _owners_for(c: "ChatterIdentity") -> list[OwnerDTO]:
+    owners, _ = await _owners_and_created_for(c)
+    return owners
 
 
 async def _flat_accounts_for(c: "ChatterIdentity") -> list[FlatAccountDTO]:
@@ -622,17 +650,17 @@ async def _flat_accounts_for(c: "ChatterIdentity") -> list[FlatAccountDTO]:
             )
             .join(User, User.id == UserAccount.user_id)
             .join(Account, Account.id == UserAccount.account_id, isouter=True)
-            .where(UserAccount.user_id.in_(list(c.owner_user_ids)))
+            .where(
+                UserAccount.user_id.in_(list(c.owner_user_ids)),
+                _account_allowed_clause(c.id, UserAccount.user_id, UserAccount.account_id),
+            )
         )).all()
-        restrictions = await _account_restrictions_for(s, c.id)
     dead = await account_health.dead_session_map()
     off = await account_health.deactivated_ids()
     reports = {a["id"] for a in account_registry.list_accounts() if account_registry.in_reports(a, off, dead)}
     here = cell_mode.owned_set()
     seen: dict[str, FlatAccountDTO] = {}
     for r in rows:
-        if not _allowed(restrictions, r.user_id, r.account_id):
-            continue
         existing = seen.get(r.account_id)
         if existing is None or (r.username or "").lower() < existing.owner_username.lower():
             health = dead.get(r.account_id, account_health.NO_DEAD_SESSION)

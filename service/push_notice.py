@@ -8,7 +8,7 @@ from html import unescape
 from typing import Any, Mapping, Protocol
 
 from brand import BRAND_ICON as ICON, BRAND_NAME
-from events_decide import NEW_SUB_TYPES
+from events_decide import SUB_TOAST_TYPES, is_new_sub
 
 BODY_MAX = 180
 TITLE_MAX = 120
@@ -48,7 +48,7 @@ def type_key_of(raw: Any) -> str | None:
         return "tip"
     if t in ("purchase", "purchases", "paided_message"):
         return "purchases"
-    if t in ("subscribed", "subscriber", "subscription"):
+    if t in SUB_TOAST_TYPES:
         return "subscribed"
     if t in ("commented", "comment"):
         return "commented"
@@ -280,7 +280,7 @@ def _toast(aid: str, t: Any, frame: Mapping[str, Any]) -> Notice | None:
     mid = t.get("messageId") if type_key == "tip" else None
     nid = "m" + _js_str(mid) if isinstance(mid, int) and not isinstance(mid, bool) else _js_str(t.get("id"))
     n = _notice(aid, nid, type_key, raw_type, user, text, href, _at_ms(t.get("createdAt"), frame))
-    return replace(n, new_sub=True) if type_key == "subscribed" and t.get("subType") in NEW_SUB_TYPES else n
+    return replace(n, new_sub=True) if is_new_sub(t) else n
 
 
 def notices_for(frame: Mapping[str, Any]) -> list[Notice]:

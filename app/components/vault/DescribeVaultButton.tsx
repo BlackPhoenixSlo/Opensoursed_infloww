@@ -10,9 +10,6 @@ import { describeSweepText, useSweepStatus, useVaultSweep } from "@/hooks/useVau
 
 const n = (v: number) => v.toLocaleString("en-US");
 
-export const describedOf = (plan: { total: number; undescribed: number } | undefined): number | null =>
-  plan ? Math.max(0, plan.total - plan.undescribed) : null;
-
 export function describeAsk(left: number): string {
   return `Describe ${n(left)} vault item${left === 1 ? "" : "s"} with AI so the chats can sell them?\n\n` +
     `Estimated ~$${describeCostUsd(left).toFixed(2)} of LLM spend against today's cap.`;
@@ -28,6 +25,7 @@ export function DescribeVaultButton({ accountId }: { accountId: string }) {
     if (sweep.busy || !plan.data || left === 0) return;
     if (plan.data.cap?.capped) {
       await ifAlert(plan.data.cap.blocked_reason);
+      void plan.refetch();
       return;
     }
     if (!(await ifConfirm(describeAsk(left), { confirmLabel: "Describe" }))) return;
@@ -49,14 +47,14 @@ export function DescribeVaultButton({ accountId }: { accountId: string }) {
   );
 }
 
-export function NoneDescribedWarning({ accountId, text }: { accountId: string; text: string }) {
+export function NoneDescribedWarning({ accountId, text, describe = true }: { accountId: string; text: string; describe?: boolean }) {
   const plan = useDescribePlan(accountId, "v2");
   const running = !!useSweepStatus("describe-all", accountId).data?.running;
-  if (!running && (!plan.data || plan.data.total === 0 || describedOf(plan.data) !== 0)) return null;
+  if (!running && (!plan.data || plan.data.total === 0 || plan.data.total > plan.data.undescribed)) return null;
   return (
     <div data-testid="none-described" className="flex flex-wrap items-center gap-2">
       <p className="text-[12px] text-warn">{text}</p>
-      <DescribeVaultButton accountId={accountId} />
+      {describe && <DescribeVaultButton accountId={accountId} />}
     </div>
   );
 }

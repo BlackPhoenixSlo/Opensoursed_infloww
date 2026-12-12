@@ -306,13 +306,23 @@ async def push_unread(agencies: Sequence[str]) -> None:
 
 
 async def drop_pinned(account_id: str, agencies: Iterable[str] | None = None) -> int:
+    import read_cache
+    ag_key = None if agencies is None else tuple(sorted(set(agencies)))
+    tables = ("agency_notifications",)
+    ckey = ("no_pinned_notice", account_id, ag_key)
+    hit_none, _ = read_cache.get(tables, ckey)
+    if hit_none:
+        return 0
+    st = read_cache.stamp(tables)
     key = pinned_key(account_id)
     async with get_session() as s:
-        who = (select(User.id).scalar_subquery() if agencies is None else sorted(set(agencies)))
+        who = (select(User.id).scalar_subquery() if ag_key is None else list(ag_key))
         where = AgencyNotification.agency_user_id.in_(who) & (AgencyNotification.dedupe_key == key)
         hit = sorted(set((await s.execute(select(AgencyNotification.agency_user_id).where(where))).scalars().all()))
         if hit:
             await s.execute(delete(AgencyNotification).where(where))
+    if not hit:
+        read_cache.store(tables, ckey, True, st)
     await push_unread(hit)
     return len(hit)
 

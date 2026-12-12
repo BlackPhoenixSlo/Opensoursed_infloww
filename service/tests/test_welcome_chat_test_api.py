@@ -449,6 +449,50 @@ def case_all_folders_on_undescribed_vault_says_why():
         assert got["closing_missing"] == want, (steps, rows, got.get("closing_missing"))
 
 
+def case_offer_folder_without_tease_items_says_no_tease_not_nothing_left():
+    from automations import wcfi_bundle as wb
+    from automations import wcfi_offers as wo
+    msgs = [("in", "hey there"), ("out", "hii"), ("in", "how are you doing"), ("out", "good u?"),
+            ("in", "pretty good thanks")]
+
+    async def folder(_aid, ref):
+        return [9000, 9001, 9002] if ref == "vf:7" else []
+
+    async def no_dupes(_aid):
+        return []
+
+    async def pick(thread, facts, labels, aid, *, timeout_s):
+        return 0, "offer_1", 0.8
+
+    async def tease(_aid, ids, _tiers=wb.TEASE_TIERS, _drops=None):
+        return {m: wb.Tease("photo", "") for m in ids}
+
+    async def all_gone(_aid, _fan_id, **_kw):
+        return {9000, 9001, 9002}
+
+    async def unreadable(_aid, _ref):
+        raise ValueError("bad ref")
+    _rule({"max_fan_messages": 3, "closing_ppv_price_cents": 1000, "bundle_photos": 0, "bundle_videos": 0,
+           "closing_offers": [{"label": "spicy", "ref": "vf:7", "explicit": True}]})
+    for extra, want in (
+            ((), {"why": "no_tease", "items": 3, "described": 2}),
+            (((wb, "tease_items", tease), (wo, "gone_media", all_gone)), {"why": "nothing_left", "items": 3, "described": 2}),
+            (((wo, "folder_media", unreadable),), {"why": "no_tease", "items": 3, "described": 2})):
+        _vault_rows(3, 2)
+        try:
+            with patch.object(wo, "folder_media", folder), patch.object(wo, "dupe_groups", no_dupes), \
+                    patch.object(ij, "pick_offer", pick):
+                for mod, name, fn in extra:
+                    patch.object(mod, name, fn).start()
+                r, _ = _post(_body(msgs))
+        finally:
+            patch.stopall()
+            _vault_rows(0)
+        got = r.json()
+        assert r.status_code == 200 and got["closing_ppv"] is None, got
+        assert got["closing_missing"] == want, (want, got.get("closing_missing"))
+
+
 def case_no_jev_no_gif():
     _rule(PPV)
     r, llm = _post(_body([("in", "hello there you")]), FakeLLM(reply="hii\nSTICKER: laugh"))

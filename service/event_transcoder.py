@@ -360,6 +360,8 @@ async def _write_echo(conn, items: list) -> list:
                         ))
                     ),
                 ))
+                import messages as _messages_mod
+                _messages_mod.forget_reconciled_chat(row["account_id"], row["fan_id"])
             except Exception:
                 log.debug("echo preview advance skipped account=%s fan=%s msg=%s",
                           row["account_id"], row["fan_id"], mid, exc_info=True)
@@ -427,6 +429,8 @@ async def _write_dms(conn, items: list) -> list:
             "rev": CHAT_REV_BUMP if n_new else case((fwd, CHAT_REV_BUMP), else_=Chat.rev),
         },
     ))
+    import messages as _messages_mod
+    _messages_mod.forget_reconciled_chat(aid, fan_id)
 
     for p in plans:
         if p.tip_cents:
