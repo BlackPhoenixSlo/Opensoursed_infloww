@@ -94,6 +94,8 @@ def _post(tuning: dict | None = None, msgs=MSGS, *, llm: bool = False, **extra) 
         return ""
 
     async def no_llm(**kw):
+        if kw.get("purpose") == wcfi_caption.CHAT_PURPOSE:
+            return SimpleNamespace(content="", call_id=1)
         calls.append(kw)
         return SimpleNamespace(content="ok", call_id=1)
 

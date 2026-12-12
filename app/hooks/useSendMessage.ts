@@ -4,7 +4,7 @@
 import { useCallback, useRef, useState, useSyncExternalStore } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
-import { isGatewayDown, relay, relayOrdersSends, RelayError, sendTransportOutcome, type OFMedia, type OFMessage, type RelayContext, type SendMessageBody, type VaultMedia } from "@/lib/relay";
+import { isGatewayDown, relay, RelayError, sendTransportOutcome, type OFMedia, type OFMessage, type RelayContext, type SendMessageBody, type VaultMedia } from "@/lib/relay";
 import { type FanId } from "@/lib/fanId";
 import { relayNow } from "@/lib/ageClock";
 import { bumpAfterSend, patchChatCaches, settleSentRow, type SentMessage } from "@/lib/chatsCache";
@@ -48,6 +48,11 @@ let nextPlaceholderId = -1_000_000_000;
 const POST_QUEUE_WAIT_MS = 65_000;
 interface ChatPost { opId: string; afterOp?: string; dispatched: Promise<void>; done: Promise<void> }
 const chatPosts = new Map<string, ChatPost[]>();
+const orderedAccounts = new Map<string, boolean>();
+
+export function learnSendOrder(accountId: string, ordered: boolean | undefined): void {
+  if (ordered !== undefined) orderedAccounts.set(accountId, ordered);
+}
 
 function afterOpFor(line: ChatPost[], mine: ChatPost): string | undefined {
   for (let i = line.indexOf(mine) - 1; i >= 0; i--) {
@@ -208,12 +213,12 @@ export function useSendMessage(opts: UseSendMessageOpts) {
       line.push(mine);
       let queueTimer: ReturnType<typeof setTimeout> | undefined;
       const ctx: RelayContext = {
-        accountId: capturedAccountId, employeeId, opId: entry.opId, afterOp: undefined, rid: undefined, up: perf.opId ? [perf.opId] : undefined,
+        accountId: capturedAccountId, employeeId, opId: entry.opId, ordered: undefined, rid: undefined, up: perf.opId ? [perf.opId] : undefined,
       };
       try {
         markSendQueued(perf);
         await previous?.dispatched;
-        const ordered = relayOrdersSends();
+        const ordered = orderedAccounts.get(capturedAccountId) === true;
         if (previous) markSendQueueOn(perf, ordered ? "post" : "answer");
         if (!ordered) await previous?.done;
         if (sendStash.get(tempId) !== entry) {
@@ -287,6 +292,7 @@ export function useSendMessage(opts: UseSendMessageOpts) {
         return failure;
       } finally {
         clearTimeout(queueTimer);
+        learnSendOrder(capturedAccountId, ctx.ordered);
         dispatch();
         finish();
         line.splice(line.indexOf(mine), 1);

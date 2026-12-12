@@ -145,6 +145,7 @@ export interface OFMedia {
   videoSources?: Record<string, string | null> | null;
   duration?: number | null;
   hasError?: boolean;
+  isReady?: boolean;
   canView?: boolean | null;
   width?: number | null;
   height?: number | null;

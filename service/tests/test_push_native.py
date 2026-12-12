@@ -641,7 +641,7 @@ def test_native_employee_filtering_matches_browser():
                 await events.broadcast(purchase(5201))
                 await _settle()
             assert built.call_count == 1, built.call_count
-            n = pn.notices_for(purchase(5201))[0]
+            n = pn.notices_for({**purchase(5201), "__st": fake.calls[0][2]["at"]})[0] if fake.calls else None
             assert fake.calls == [(push_native.parse(ok.endpoint)[2], TOPIC, {**pn.payload(n), "sid": ok.id}, pn.urgency(n),
                                    push_send._client)], fake.calls
             split_inbox.remember(A, {"group_count": 2, "assignments": {}, "chatter_groups": {IDS["chatter_a"]: 2}})
@@ -817,7 +817,7 @@ def test_enabled_fcm_module_gets_puts_and_notices():
             assert (await _arows(id=r.json()["id"]))[0].endpoint == f"native:fcm:{TOPIC}:{FCM_TOKEN}"
             await events.broadcast(purchase(5601))
             await _settle(lambda: len(fcm.calls) == 1)
-            n = pn.notices_for(purchase(5601))[0]
+            n = pn.notices_for({**purchase(5601), "__st": fcm.calls[0][2]["at"]})[0] if fcm.calls else None
             assert fcm.calls == [(FCM_TOKEN, TOPIC, {**pn.payload(n), "sid": r.json()["id"]}, pn.urgency(n),
                                   push_send._client)], fcm.calls
             assert push_send.stats()["native"]["fcm"] == {"sent": 1, "failed": 0, "pruned": 0}

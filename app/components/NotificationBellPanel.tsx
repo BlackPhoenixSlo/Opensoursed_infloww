@@ -17,7 +17,6 @@ import { FAN_TABS_FULL_LABEL } from "@/components/chat/useFanTabs";
 import { usePushState } from "@/lib/webPush";
 import { PUSH_HINT, pushHintShown } from "./OsPingSettings";
 import { NotifSettingsPane } from "./NotifSettingsPane";
-import { isMoney } from "@/lib/notifText";
 import {
   ALL_FILTER,
   mapOfTypeToKey,
@@ -26,6 +25,7 @@ import {
   readNotifPopped,
   readNotifResponded,
   respondedAfter,
+  tracksPopped,
   writeNotifFilterId,
   type CachedNotification,
 } from "@/lib/notifSettings";
@@ -127,7 +127,7 @@ export function NotificationBellPanel({
         if (historyIds(c).some((id) => seenIds.has(`${aid}:${id}`))) continue;
         const key = c.typeKey ?? mapOfTypeToKey(c.type);
         if (wantKey && key !== wantKey) continue;
-        if (!own && !((isMoney(key) || key === "subscribed") && historyIds(c).some((id) => popped[aid].has(id)))) continue;
+        if (!own && !(tracksPopped(key) && historyIds(c).some((id) => popped[aid].has(id)))) continue;
         hasHistory = true;
         const ts = c.createdAt ? Date.parse(c.createdAt) || 0 : 0;
         const n: NotificationItem = {

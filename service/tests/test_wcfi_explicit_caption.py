@@ -46,6 +46,8 @@ class FakeWriter:
         self.calls: list[dict] = []
 
     async def __call__(self, **kw):
+        if kw.get("purpose") == wcfi_caption.CHAT_PURPOSE:
+            return SimpleNamespace(content="", call_id=1)
         if kw.get("purpose") != wb.PURPOSE:
             return SimpleNamespace(content="heyy what are you up to tonight? 😏", call_id=1)
         self.calls.append(kw)

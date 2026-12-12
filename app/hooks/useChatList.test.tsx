@@ -72,6 +72,7 @@ import { PLATFORM_KEY, resetPlatformForTests, setPlatform } from "@/lib/platform
 import { noteRoster, resetUnknownAccounts } from "@/lib/unknownAccounts";
 import type { RosterSource } from "@/hooks/useAccountRow";
 import { ModelGroupsContext, type ModelGroupsHandle } from "@/lib/modelGroups";
+import { controlWaitsHeld } from "@/lib/controlWait";
 
 const CHATTER: RosterSource = { kind: "chatter" };
 const relayGet = relay.get as unknown as Mock;
@@ -526,6 +527,18 @@ function fireInbound(fanId: number, text: string, createdAt: string) {
     }));
   });
 }
+
+it("single box: a model read in flight holds no Control watch", async () => {
+  let release!: () => void;
+  serve = () => ({ list: [], hasMore: false });
+  const get = relayGet.getMockImplementation()!;
+  relayGet.mockImplementation((path: string, ctx?: { accountId?: string }) =>
+    path.startsWith("/api/of/v2/chats") ? new Promise((r) => { release = () => r(get(path, ctx)); }) : get(path, ctx));
+  renderHook(() => useChatList(), { wrapper });
+  await until("chat read asked", () => chatCalls().length === 1);
+  expect(controlWaitsHeld()).toBe(0);
+  await act(async () => { release(); });
+});
 
 describe("headPollDelay", () => {
   it.each([

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  automationWelcome, botLine, buildTurnPayload, canAttach, canBuy, canSend, chatTitle, earlyLine, endLine, fanCardRows, FAN_NAME_MAX, FAN_TEXT_MAX, gifLine, GRADUATED_MARK, initWelcomeTest, latestRating, nextPick, paceLine, pickLine,
+  automationWelcome, botLine, buildTurnPayload, canAttach, canBuy, canSend, chatTitle, earlyLine, endError, endLine, fanCardRows, FAN_NAME_MAX, FAN_TEXT_MAX, gifLine, GRADUATED_MARK, initWelcomeTest, latestRating, nextPick, paceLine, pickLine,
   progressLine, rateLine, sellLine, settingsLine, signalLine, welcomeTestReducer,
   type Part, type RateView, type SellView, type SignalView, type TurnMeta, type TurnResponse, type WelcomeTestAction, type WelcomeTestState,
 } from "./welcomeTestChat";
@@ -73,6 +73,33 @@ describe("welcomeTestReducer", () => {
   it("a done result with no PPV set says so", () => {
     const s0 = run(opened(), typed("hey"), { type: "send" });
     expect(endLine(run(s0, result(s0, closed(null))))).toBe("Chat ended (no closing PPV set)");
+  });
+
+  it.each([
+    ["not_set", { why: "not_set" }, "Chat ended (no closing PPV set)", null],
+    ["not_described", { why: "not_described", items: 3099, described: 0 }, null,
+      { text: "No closing PPV: none of her 3,099 vault items are described yet, so there is nothing to sell. Describe the vault first.", describe: true }],
+    ["empty vault", { why: "not_described", items: 0, described: 0 }, null,
+      { text: "No closing PPV: her vault has no pics or vids yet, so there is nothing to sell.", describe: false }],
+    ["no_tease", { why: "no_tease", items: 3099, described: 40 }, null,
+      { text: "No closing PPV: only 40 of her 3,099 vault items are described and none fits a tease PPV. Describe more of the vault.", describe: true }],
+    ["no_tease all described", { why: "no_tease", items: 5, described: 5 }, null,
+      { text: "No closing PPV: only 5 of her 5 vault items are described and none fits a tease PPV. Describe more of the vault.", describe: false }],
+    ["nothing_left", { why: "nothing_left", items: 30, described: 30 }, null,
+      { text: "No closing PPV: everything in the folders she sells from was already sent to him or he owns it.", describe: false }],
+  ] as const)("no closing PPV, %s", (_name, missing, line, err) => {
+    const s0 = run(opened(), typed("hey"), { type: "send" });
+    const s = run(s0, result(s0, { ...closed(null), closing_missing: missing } as TurnResponse));
+    expect(s.ended?.missing).toEqual(missing);
+    expect(endLine(s)).toBe(line);
+    expect(endError(s)).toEqual(err);
+  });
+
+  it("a closing PPV that landed never shows the missing error", () => {
+    const s0 = run(opened(), typed("hey"), { type: "send" });
+    const s = run(s0, result(s0, { ...closed(PPV), closing_missing: { why: "not_described", items: 3 } } as TurnResponse));
+    expect(endError(s)).toBeNull();
+    expect(endLine(s)).toBe("Chat ended — your team takes over");
   });
 
   it("a failure shows the error; Retry resends the same transcript under a new seq", () => {

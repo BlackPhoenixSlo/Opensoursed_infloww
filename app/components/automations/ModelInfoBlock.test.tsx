@@ -71,6 +71,25 @@ describe("ModelInfoBlock › Make persona from the Creator's images", () => {
     expect(await screen.findByText("No described images yet. Run Prepare content or the vault describe first.")).toBeTruthy();
     expect((await box()).value).toBe(TEMPLATE);
   });
+
+  it("need_describe offers the vault describe; a good draft does not", async () => {
+    const cfg = { account_id: ACC, config: { persona: "Wren.", model_notes: null }, model_notes_template: TEMPLATE };
+    relayGet.mockImplementation(async (path: string) =>
+      path.startsWith("/admin/vault-ai/describe-all/plan?") ? { total: 40, undescribed: 40, restage: 40 }
+        : path.startsWith("/admin/vault-ai/describe-all/status?") ? { running: false, progress: null } : cfg);
+    relayPost.mockResolvedValue(resp());
+    renderWithProviders(<ModelInfoBlock accountId={ACC} draftFromImages />, makeTestQueryClient());
+    await box();
+    fireEvent.click(screen.getByRole("button", { name: BUTTON }));
+    await vi.waitFor(async () => expect((await box()).value).toBe(DRAFTED));
+    expect(screen.queryByRole("button", { name: "Describe vault" })).toBeNull();
+    relayPost.mockResolvedValue(resp({ text: "", need_describe: true, images_used: 0 }));
+    cleanup();
+    renderWithProviders(<ModelInfoBlock accountId={ACC} draftFromImages />, makeTestQueryClient());
+    await box();
+    fireEvent.click(screen.getByRole("button", { name: BUTTON }));
+    expect(await screen.findByRole("button", { name: "Describe vault" })).toBeTruthy();
+  });
 });
 
 describe("ModelInfoBlock › Default fan name", () => {

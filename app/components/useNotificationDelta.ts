@@ -20,7 +20,7 @@ import { inboxGroupStorageKey, readInboxPicks } from "@/lib/inboxGroupPicks";
 import { groupIncludes } from "@/lib/modelGroups";
 import { alertInScope, alertShows, fanInPickedSplit, whenAllowed, type AlertCtx } from "@/lib/moneyAlertGate";
 import { notificationHref } from "@/lib/notificationLink";
-import { listenPushNotices, primePush, pushSupported, syncPush, type PushPayload } from "@/lib/webPush";
+import { listenPushNotices, primePush, pushSupported, syncPush } from "@/lib/webPush";
 import { playAlertOnce } from "@/lib/alertSounds";
 import { arbitrateMsgNotif, eventCards } from "@/components/chat/msgNotif";
 import type { NotificationItem, NotificationUser } from "@/lib/moneyRailStorage";
@@ -45,6 +45,7 @@ import {
   oneTip,
   pingNotification,
   purchaseArrival,
+  pushedSale,
   readTip,
   resolveUsernameId,
   seedName,
@@ -52,7 +53,6 @@ import {
   type Arrival,
   type PurchaseNotified,
 } from "./toastStore";
-import { isChatId } from "@/lib/tipIdentity";
 
 const stOf = (env: EventEnvelope): number | undefined =>
   typeof env.__st === "number" && Number.isFinite(env.__st) ? env.__st : undefined;
@@ -63,14 +63,6 @@ function playSaleSound(s: NotifSettings, n: Arrival): void {
     playAlertOnce(`${n.accountId}:${n.id}`, s.sounds.sale.sound, SALE_SOUND_FRESH_MS);
   }
 }
-
-// No `at` (a relay before it sent one): the push may be hours old, so it stays silent.
-export function pushedSale(raw: PushPayload | null, a: Arrival): Arrival | null {
-  const at = raw?.at;
-  return typeof at === "number" && Number.isFinite(at) ? { ...a, createdMs: at } : null;
-}
-
-const pairsWithStream = (a: Arrival) => a.typeKey !== "tip" || isChatId(a.id);
 
 // Seed the SSE row into the rail's cached list (same id as OF's feed row); the history mirror alone loses a sale to DM churn.
 function seedMoneyList(qc: QueryClient, n: Arrival): void {
@@ -135,7 +127,6 @@ export function useNotificationDelta(): void {
   }, [qc, activeIds, groupIds, accountId, employeeKey]);
 
   useEffect(() => {
-    if (!ready) return;
     // Listener runs with the master toggle off: the history mirror feeds the bell and the rail; only pings are gated.
     const off = eventBus.on("toasts", (env: EventEnvelope) => {
       const aid = env.__account_id;
@@ -187,10 +178,9 @@ export function useNotificationDelta(): void {
       }
     });
     return off;
-  }, [qc, settingsFor, ready, targetIds, activeIds, alertCtx]);
+  }, [qc, settingsFor, targetIds, activeIds, alertCtx]);
 
   useEffect(() => {
-    if (!ready) return;
     // OF `toasts` does not carry DMs; mirror them here. Only a fan's inbound DM pings.
     const off = eventBus.on("api2_chat_message", (env: EventEnvelope) => {
       const card = eventCards();
@@ -224,10 +214,9 @@ export function useNotificationDelta(): void {
       deliver(tip ? oneTip(namedArrival(qc, frame), stOf(env), deliver) : namedArrival(qc, frame));
     });
     return off;
-  }, [qc, settingsFor, ready, targetIds, activeIds, alertCtx]);
+  }, [qc, settingsFor, targetIds, activeIds, alertCtx]);
 
   useEffect(() => {
-    if (!ready) return;
     return eventBus.on("chat_bumped", (env: EventEnvelope) => {
       const b = chatBump(env);
       if (!b?.isTip) return;
@@ -236,7 +225,7 @@ export function useNotificationDelta(): void {
       const tip = readTip(namedArrival(qc, dmArrival({ accountId: aid, fanId, fromId: fanId, msg: { id: messageId, isTip: true, createdAt } })));
       whenAllowed(alertShows(alertCtx(), { aid, money: true, fanId }), () => card(tip, createdAt, true));
     });
-  }, [qc, ready, alertCtx]);
+  }, [qc, alertCtx]);
 
   useEffect(() => eventBus.on("chat_responded", (env: EventEnvelope) => {
     const r = env.chat_responded as { fan_id?: FanId; by?: string; at?: number } | undefined;
@@ -246,7 +235,6 @@ export function useNotificationDelta(): void {
   }), []);
 
   useEffect(() => {
-    if (!ready) return;
     // The only money event with no push path of its own; fed off OF's live new_message frame and the purchases feed, not the late transactions ledger.
     const off = eventBus.on("purchase_notified", (env: EventEnvelope) => {
       const aid = env.__account_id;
@@ -267,18 +255,16 @@ export function useNotificationDelta(): void {
       seedMoneyList(qc, arrival);
     });
     return off;
-  }, [qc, settingsFor, ready, activeIds, alertCtx]);
+  }, [qc, settingsFor, activeIds, alertCtx]);
 
   useEffect(() => {
-    if (!ready) return;
     return listenPushNotices((raw) =>
       deliverPushNotice(raw, settingsFor,
         (a) => alertInScope(alertCtx(), a.accountId, isMoney(a.typeKey)),
         (a) => {
           const money = isMoney(a.typeKey);
           const v = alertShows(alertCtx(), { aid: a.accountId, money, fanId: a.user.id, anyFan: true });
-          const timed = money ? pushedSale(raw, a) : null;
-          const sale = timed && pairsWithStream(timed) ? oneTip({ ...timed, ids: undefined }, timed.createdMs) : null;
+          const sale = money ? pushedSale(a) : null;
           if (sale) {
             const card = eventCards();
             whenAllowed(v, () => {
@@ -288,7 +274,7 @@ export function useNotificationDelta(): void {
           }
           return v === true && !money ? arbitrateMsgNotif({ kind: "push", arrival: a }) : v;
         }));
-  }, [settingsFor, ready, alertCtx]);
+  }, [settingsFor, alertCtx]);
 
   useEffect(() => {
     if (!ready) return;

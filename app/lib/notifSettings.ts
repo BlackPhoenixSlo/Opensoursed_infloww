@@ -8,6 +8,7 @@ import type { FanId } from "@/lib/fanId";
 import type { Platform } from "@/lib/platform";
 import { accountPlatform, isPlatform } from "@/lib/platformTable";
 import type { AccountMeta } from "@/lib/relay";
+import { isMoney } from "@/lib/notifText";
 
 export type NotifTypeKey =
   | "message"
@@ -234,6 +235,8 @@ function notifyNotifHistoryChanged(): void {
 }
 
 export const historyIds = (c: CachedNotification): readonly string[] => [c.id, ...(c.alsoIds ?? [])];
+
+export const tracksPopped = (key: NotifTypeKey | null | undefined): boolean => isMoney(key) || key === "subscribed";
 
 export function noteNotifPopped(accountId: string, id: string): void {
   let ids = popped.get(accountId);

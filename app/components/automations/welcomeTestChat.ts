@@ -9,6 +9,7 @@ export interface ClosingPpv {
   text: string; price_cents: number; media_ids: number[]; offer?: string | null; why?: string;
   bundle?: { photos: number; videos: number } | null;
 }
+export interface ClosingMissing { why: "not_set" | "not_described" | "no_tease" | "nothing_left"; items?: number; described?: number }
 export interface SellView { arm: "sell" | "control" | "off"; n: number; parts: string[]; typing_s: number[] }
 export type FanState = Record<string, unknown> & { rate?: (Record<string, unknown> & { discounts?: number }) | null };
 export type Facts = Record<string, string | boolean>;
@@ -63,7 +64,7 @@ interface TurnCommon {
 }
 export type TurnResponse =
   | (TurnCommon & { done: false; parts: Part[]; turn?: TurnMeta; closing_ppv?: ClosingPpv | null; graduated?: true })
-  | (TurnCommon & { done: true; reason: EndReason; closing_ppv: ClosingPpv | null; parts?: Part[] });
+  | (TurnCommon & { done: true; reason: EndReason; closing_ppv: ClosingPpv | null; parts?: Part[]; closing_missing?: ClosingMissing | null });
 
 export interface TurnPayload {
   account_id: string;
@@ -93,7 +94,7 @@ export interface WelcomeTestState {
   text: string;
   inFlight: boolean;
   error: string | null;
-  ended: { reason: EndReason; ppv: ClosingPpv | null } | null;
+  ended: { reason: EndReason; ppv: ClosingPpv | null; missing?: ClosingMissing } | null;
   sell: SellView | null;
   rate: RateView | null;
   photo: string | null;
@@ -202,7 +203,7 @@ export function welcomeTestReducer(s: WelcomeTestState, a: WelcomeTestAction): W
         ? [{ dir: "out" as const, text: r.closing_ppv.text, ppv: r.closing_ppv },
           ...(r.sell?.parts ?? []).map((text) => ({ dir: "out" as const, text, sell: true as const }))] : [];
       if (r.done) {
-        return { ...base, messages: [...s.messages, ...out, ...extra, ...ppv], ended: { reason: r.reason, ppv: r.closing_ppv } };
+        return { ...base, messages: [...s.messages, ...out, ...extra, ...ppv], ended: { reason: r.reason, ppv: r.closing_ppv, ...(r.closing_missing ? { missing: r.closing_missing } : {}) } };
       }
       const messages = [...s.messages, ...ppv, ...out, ...extra];
       const turns = r.turn && out.length ? { ...s.turns, [messages.length - 1]: r.turn } : s.turns;
@@ -257,8 +258,32 @@ export const GRADUATED_MARK =
   "Welcome chat ends here — the fan moves to the normal chat automations; only a bot question or a cheaper-price ask re-opens it";
 
 export function endLine(s: WelcomeTestState): string | null {
-  if (!s.ended) return null;
+  if (!s.ended || endError(s)) return null;
   return RATE_ENDS[s.ended.reason] ?? (s.ended.ppv ? "Chat ended — your team takes over" : "Chat ended (no closing PPV set)");
+}
+
+const count = (v: number) => v.toLocaleString("en-US");
+
+export function endError(s: WelcomeTestState): { text: string; describe: boolean } | null {
+  const m = s.ended && !s.ended.ppv && !RATE_ENDS[s.ended.reason] ? s.ended.missing : undefined;
+  if (!m || m.why === "not_set") return null;
+  const items = m.items ?? 0, described = m.described ?? 0;
+  if (m.why === "nothing_left") {
+    return { text: "No closing PPV: everything in the folders she sells from was already sent to him or he owns it.", describe: false };
+  }
+  if (items === 0) {
+    return { text: "No closing PPV: her vault has no pics or vids yet, so there is nothing to sell.", describe: false };
+  }
+  if (m.why === "not_described") {
+    return {
+      text: `No closing PPV: none of her ${count(items)} vault items are described yet, so there is nothing to sell. Describe the vault first.`,
+      describe: true,
+    };
+  }
+  return {
+    text: `No closing PPV: only ${count(described)} of her ${count(items)} vault items are described and none fits a tease PPV. Describe more of the vault.`,
+    describe: described < items,
+  };
 }
 
 const BOT_STEP: Record<BotView["step"], string> = {

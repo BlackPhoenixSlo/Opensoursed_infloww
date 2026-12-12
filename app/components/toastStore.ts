@@ -15,12 +15,13 @@ import { isPushLive, type PushPayload } from "@/lib/webPush";
 import { fmtPrice } from "@/lib/format";
 import { isMoney, renderText } from "@/lib/notifText";
 import { BRAND_NAME } from "@/lib/brand";
-import { lookTip, seeTip, tipCents, type TipEntry } from "@/lib/tipIdentity";
+import { isChatId, lookTip, seeTip, tipCents, type TipEntry } from "@/lib/tipIdentity";
 import {
   appendNotifHistory,
   dispatchNotifArrived,
   mapOfTypeToKey,
   noteNotifPopped,
+  tracksPopped,
   type NotifSettings,
   type NotifTypeKey,
 } from "@/lib/notifSettings";
@@ -63,9 +64,9 @@ export const absorbed = (a: Arrival) => !!a.ownIds && a.id !== a.ownIds[0];
 const tipSeen = (a: Arrival, st?: number) =>
   ({ aid: a.accountId, fan: String(a.user.id), cents: tipCents(a.text), at: st, ids: idsOf(a), chatLink: linksChat(a) });
 
-export function readTip(a: Arrival): Arrival {
+export function readTip(a: Arrival, at?: number): Arrival {
   if (!isTipOf(a)) return a;
-  const ids = lookTip(tipEntries, tipSeen(a), relayNow());
+  const ids = lookTip(tipEntries, tipSeen(a, at), relayNow());
   return { ...a, id: ids[0], ids };
 }
 
@@ -278,6 +279,7 @@ export interface Arrival {
   ids?: readonly string[];
   ownIds?: readonly string[];
   newSubscriber?: boolean;
+  pushedAt?: number;
 }
 
 export function deliverDecision(settings: NotifSettings, n: Arrival, now = Date.now()): Toast | null {
@@ -318,7 +320,7 @@ export function mirrorNotification(n: Arrival): void {
 }
 
 export function pingNotification(settings: NotifSettings, n: Arrival): void {
-  noteNotifPopped(n.accountId, n.id);
+  if (tracksPopped(n.typeKey)) noteNotifPopped(n.accountId, n.id);
   const toast = deliverDecision(settings, n);
   if (!toast) return;
 
@@ -530,6 +532,7 @@ export function pushArrival(raw: unknown, now = relayNow()): Arrival | null {
   const href = typeof p.href === "string" && p.href.startsWith("/") && !p.href.startsWith("//") ? p.href : null;
   const rawType = typeof p.type === "string" ? p.type : "";
   const title = typeof p.title === "string" && p.title !== BRAND_NAME ? p.title : undefined;
+  const at = typeof p.at === "number" && Number.isFinite(p.at) ? p.at : undefined;
   return {
     id: tag.slice(aid.length + 1),
     accountId: aid,
@@ -539,7 +542,15 @@ export function pushArrival(raw: unknown, now = relayNow()): Arrival | null {
     text: typeof p.body === "string" ? p.body : "",
     createdMs: now,
     href,
+    ...(at === undefined ? {} : { pushedAt: at }),
   };
+}
+
+// No `at` (a relay before it sent one): the push may be hours old, so it stays silent. Read-only like every push: the id is the stream's.
+export function pushedSale(a: Arrival): Arrival | null {
+  const at = a.pushedAt;
+  if (at === undefined || (a.typeKey === "tip" && !isChatId(a.id))) return null;
+  return { ...a, id: idsOf(a)[0], createdMs: at };
 }
 
 export function deliverPushNotice(
@@ -549,7 +560,7 @@ export function deliverPushNotice(
 ): boolean {
   const pushed = pushArrival(raw);
   if (!pushed || !takes(pushed)) return false;
-  const a = isTipOf(pushed) ? { ...readTip(pushed), id: pushed.id } : pushed;
+  const a = isTipOf(pushed) ? { ...readTip(pushed, pushed.pushedAt), id: pushed.id } : pushed;
   const settings = settingsFor(a.accountId);
   whenAllowed(allows(a), () => { if (claimAllUnseen(a)) pingNotification(settings, a); });
   return true;

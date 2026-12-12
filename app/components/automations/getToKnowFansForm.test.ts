@@ -59,7 +59,7 @@ describe("initState", () => {
     ["closing_all_folders not exactly true: off", { closing_all_folders: "yes" },
       { cutoff: "10", media: [], caption: "one more for you", price: "10", ...BUNDLE_DEFAULTS, tuning: T0 }],
   ])("%s", (_name, p, want) => {
-    expect(initState(p, META)).toEqual({ draft: want, sent: null });
+    expect(initState(p, META)).toEqual({ draft: want, sent: want });
   });
 });
 
@@ -112,7 +112,7 @@ describe("unsaved: 'Saved' only while nothing changed since the last Save sent",
   const price: GtkfAction = { type: "field", k: "price", v: "15" };
   const media: GtkfAction = { type: "field", k: "media", v: [] };
   it.each<[string, GtkfAction[], boolean]>([
-    ["no Save yet", [], true],
+    ["fresh load", [], false],
     ["Save", [{ type: "saved" }], false],
     ["edit then Save", [cutoff, { type: "saved" }], false],
     ["cutoff edited while the save is in flight", [{ type: "saved" }, cutoff], true],

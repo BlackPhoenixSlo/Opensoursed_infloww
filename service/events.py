@@ -175,7 +175,7 @@ def tab_scopes(user_id: str | None, chatter_id: str | None) -> list[tuple[str, f
 
 
 def _tab_clamps(badges: bool = True) -> set[str]:
-    return {a for s in list(_subs.values()) if s.tab and s.accounts is not None and s.scope != "money"
+    return {a for s in list(_subs.values()) if s.tab and s.accounts is not None and ed.clamps_tab(s.scope)
             and (badges or s.scope != "badges") for a in s.accounts}
 
 

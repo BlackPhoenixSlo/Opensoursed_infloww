@@ -120,11 +120,74 @@ async def case_guard_chain_drops_leaks_banned_words_and_numbers():
         assert (got is None) if want is None else (got is not None and want in got), (name, got)
 
 
-async def _seed(aid: str, fan_id: int, facts: dict, msgs: int) -> None:
+NURSE = "i just got off work as a nurse lol"
+NURSE_LINE = "long shift saving lives huh 🙈 made this so my fav nurse can relax"
+POLAND_LINE = "a lil something all the way to poland just for u 😘"
+
+
+class FakeCaption:
+    def __init__(self, line: str | None = None, error: bool = False):
+        self.line, self.error, self.calls = line, error, []
+
+    async def __call__(self, **kw):
+        self.calls.append(kw)
+        if self.error:
+            raise RuntimeError("writer down")
+        return SimpleNamespace(content=self.line or "", call_id=1)
+
+
+async def _chat_head(messages, line=None, *, error=False, banned=(), lang="en"):
+    fake = FakeCaption(line, error)
+    with patch.object(llm_client, "chat", fake):
+        got = await cap.from_chat(messages, account_id="acc_pcc", fan_id=9, model="m", banned_words=list(banned),
+                                  v=_voice.HER, lang=lang)
+    return got, fake.calls
+
+
+async def case_chat_line_links_to_what_he_said_when_facts_give_none():
+    table = [
+        ("nurse", [("out", "what do u do for work?"), ("in", NURSE)], NURSE_LINE, NURSE),
+        ("typo place", [("out", "where u from babe?"), ("in", "Polans")], POLAND_LINE, "Polans"),
+        ("quoted reply", [("in", NURSE)], f'"{NURSE_LINE}"', NURSE),
+    ]
+    for name, messages, line, said in table:
+        got, calls = await _chat_head(messages, line)
+        assert got == line.strip('"'), (name, got)
+        kw = calls[0]
+        assert kw["purpose"] == cap.CHAT_PURPOSE and kw["model"] == "m", (name, kw)
+        assert f"FAN: {said}" in kw["messages"][1]["content"], (name, kw["messages"])
+        assert "girl" in kw["messages"][0]["content"] and "OUTPUT LANGUAGE" not in kw["messages"][0]["content"]
+    _, calls = await _chat_head([("in", NURSE)], NURSE_LINE, lang="pt")
+    assert "OUTPUT LANGUAGE" in calls[0]["messages"][0]["content"], calls
+
+
+async def case_chat_line_failing_a_guard_or_the_writer_gives_none():
+    said = [("in", NURSE)]
+    table = [
+        ("price", said, "only $5 for my fav nurse 🙈", (), False),
+        ("number word", said, "made u five pics nurse 🙈", (), False),
+        ("banned word", said, "made this for my fav nurse 🙈", ("nurse",), False),
+        ("promise", said, "free gift for my fav nurse 🙈", (), False),
+        ("refund", said, "nurse, refund if u dont love it 🙈", (), False),
+        ("off-platform", said, "add my snapchat nurse 🙈", (), False),
+        ("restricted word", said, "my fav teen nurse 🙈", (), False),
+        ("too long", said, "nurse " * 30, (), False),
+        ("empty", said, "", (), False),
+        ("no letters", said, "{}", (), False),
+        ("writer error", said, None, (), True),
+    ]
+    for name, messages, line, banned, error in table:
+        got, _ = await _chat_head(messages, line, error=error, banned=banned)
+        assert got is None, (name, got)
+    got, calls = await _chat_head([("out", "hey babe")], NURSE_LINE)
+    assert got is None and not calls, (got, calls)
+
+
+async def _seed(aid: str, fan_id: int, facts: dict, msgs: int, said: str = "i really love feet") -> None:
     await _seed_account(aid)
     await _enable_welcome(aid)
     await _seed_fan(aid, fan_id)
-    await _add_msgs(aid, fan_id, [("in", "i really love feet"), *(("in", f"msg {i}") for i in range(msgs - 1))])
+    await _add_msgs(aid, fan_id, [("in", said), *(("in", f"msg {i}") for i in range(msgs - 1))])
     async with get_session() as s:
         f = await s.get(Fan, (aid, fan_id))
         for k, v in {"his_age": "31", "hobbies": "hiking", "likes_boobs": True, "recent_events": '["a trip"]',
@@ -139,7 +202,12 @@ async def _seed(aid: str, fan_id: int, facts: dict, msgs: int) -> None:
 
 
 class FakeWriter:
+    def __init__(self, caption: str = NURSE_LINE):
+        self.caption = caption
+
     async def __call__(self, **kw):
+        if kw.get("purpose") == cap.CHAT_PURPOSE:
+            return SimpleNamespace(content=self.caption, call_id=1)
         if kw.get("purpose") != wb.PURPOSE:
             return SimpleNamespace(content="heyy what are you up to tonight? 😏", call_id=1)
         return SimpleNamespace(content=json.dumps({"lines": NUDE}), call_id=1)
@@ -153,8 +221,9 @@ class FakeOfferJev:
 
 
 async def _close(aid: str, fan_id: int, payload: dict, folders: dict | None = None, *, facts: dict | None = None,
-                 prep=None, msgs: int = 1) -> tuple[str, dict]:
-    await _seed(aid, fan_id, facts or {}, msgs)
+                 prep=None, msgs: int = 1, said: str = "i really love feet",
+                 caption: str = NURSE_LINE) -> tuple[str, dict]:
+    await _seed(aid, fan_id, facts or {}, msgs, said)
     if prep is not None:
         await prep(aid, fan_id)
     fake = _use_fake()
@@ -170,7 +239,7 @@ async def _close(aid: str, fan_id: int, payload: dict, folders: dict | None = No
         return []
     with patch.object(tenant_keys, "typesafe_key_for", key), patch.object(ij, "_client", lambda _k: FakeOfferJev()), \
             patch.object(wo, "folder_media", media), patch.object(wo, "dupe_groups", dupes), \
-            patch.object(llm_client, "chat", FakeWriter()):
+            patch.object(llm_client, "chat", FakeWriter(caption)):
         res = await run_once(aid, "welcome_chatter_for_info", payload=payload)
     assert res["status"] == "ok" and res["closing_ppvs_sent"] == 1, res
     _, text, kw = fake.sent[0]
@@ -188,17 +257,30 @@ async def case_standard_rung_gets_the_personal_head_as_whole_caption():
     assert text == head and kw["media_files"] == [501, 502], (text, head)
 
 
-async def case_thin_facts_or_knob_off_keep_the_configured_or_default_caption():
+async def case_no_facts_close_gets_the_chat_line_else_the_configured_or_default_caption():
+    none = {"real_name": None, "home_city": None, "home_country": None}
     table = [
-        ("knob off", "acc_pc2", 8802, {**STANDARD, **OFF}, {}, "standard gift"),
-        ("thin facts", "acc_pc3", 8803, dict(STANDARD), THIN, "standard gift"),
-        ("thin, no configured text", "acc_pc4", 8804, {**STANDARD, "closing_ppv_text": ""}, THIN,
-         wc._CLOSING_PPV_DEFAULT_TEXT),
-        ("hostile name", "acc_pc5", 8805, dict(STANDARD), {"real_name": "snapchat.com/jack"}, "standard gift"),
+        ("knob off", "acc_pc2", 8802, {**STANDARD, **OFF}, {}, NURSE, NURSE_LINE, "standard gift"),
+        ("thin facts: nurse", "acc_pc3", 8803, dict(STANDARD), THIN, NURSE, NURSE_LINE, NURSE_LINE),
+        ("typo place answer", "acc_pc11", 8811, dict(STANDARD), {**THIN, "occupation": None}, "Polans",
+         POLAND_LINE, POLAND_LINE),
+        ("hostile name", "acc_pc5", 8805, dict(STANDARD), {"real_name": "snapchat.com/jack"}, NURSE, NURSE_LINE,
+         NURSE_LINE),
+        ("chat line with a price", "acc_pc12", 8812, dict(STANDARD), none, NURSE, "only $5 nurse 🙈",
+         "standard gift"),
+        ("chat line banned, no configured text", "acc_pc4", 8804, {**STANDARD, "closing_ppv_text": ""}, THIN, NURSE,
+         "made this for my snapchat nurse 🙈", wc._CLOSING_PPV_DEFAULT_TEXT),
+        ("writer empty", "acc_pc13", 8813, dict(STANDARD), none, NURSE, "", "standard gift"),
     ]
-    for name, aid, fan, payload, facts, want in table:
-        text, _ = await _close(aid, fan, payload, facts=facts, msgs=10)
+    for name, aid, fan, payload, facts, said, line, want in table:
+        text, _ = await _close(aid, fan, payload, facts=facts, msgs=10, said=said, caption=line)
         assert text == want, (name, text)
+
+
+async def case_facts_template_still_wins_over_the_chat_line():
+    head = cap.facts_head(_fan(**FACTS), 8814)
+    text, _ = await _close("acc_pc14", 8814, dict(STANDARD), said=NURSE, caption=NURSE_LINE)
+    assert text == head and text != NURSE_LINE, text
 
 
 async def case_offer_rung_gets_the_personal_head_over_its_caption():

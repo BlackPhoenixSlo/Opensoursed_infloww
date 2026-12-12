@@ -479,6 +479,33 @@ it("forced empty-branch render with no grey span: no falseEmpty", () => {
   expect(rows("wait.inbox.grey")).toEqual([]);
 });
 
+function EmptyOrGrey({ ids, keepEmpty = false }: { ids: string[]; keepEmpty?: boolean }) {
+  const owner = useVisibleWait(ids);
+  return ids.length === 0 || keepEmpty ? <FanListEmpty owner={owner} /> : null;
+}
+
+it("settled empty list swapped out in the same commit a Creator turns grey: empty ends falseEmpty false, grey not flagged", () => {
+  const view = render(<EmptyOrGrey ids={[]} />);
+  view.rerender(<EmptyOrGrey ids={["c1"]} />);
+  expect(rows("wait.inbox.empty").map((r) => [r.phase, r.meta?.falseEmpty])).toEqual([["start", false], ["done", false]]);
+  expect(rows("wait.inbox.grey").filter((r) => r.meta?.falseEmpty)).toEqual([]);
+});
+
+it("empty text still on screen once a Creator turns grey: empty ends falseEmpty true and grey is flagged", () => {
+  const view = render(<EmptyOrGrey ids={[]} />);
+  view.rerender(<EmptyOrGrey ids={["c1"]} keepEmpty />);
+  view.unmount();
+  expect(rows("wait.inbox.empty").map((r) => [r.phase, r.meta?.falseEmpty])).toEqual([["start", false], ["done", true]]);
+  expect(rows("wait.inbox.grey").filter((r) => r.meta?.falseEmpty).map((r) => [r.phase, r.meta?.accountId])).toEqual([["waiting", "c1"]]);
+});
+
+it("empty text mounted in the same commit a Creator turns grey: empty ends falseEmpty true", () => {
+  const view = render(<EmptyOrGrey ids={["c1"]} keepEmpty />);
+  view.unmount();
+  expect(rows("wait.inbox.empty").filter((r) => r.phase === "done").map((r) => r.meta?.falseEmpty)).toEqual([true]);
+  expect(rows("wait.inbox.grey").filter((r) => r.meta?.falseEmpty).map((r) => r.meta?.accountId)).toEqual(["c1"]);
+});
+
 it("an empty inbox flags only its own grey Creators, not another mounted inbox's", () => {
   renderHook(() => useVisibleWait(["c1"]));
   const { result: { current: owner } } = renderHook(() => useVisibleWait(["c2"]));

@@ -5,9 +5,9 @@ import { act, cleanup, render as renderUi, renderHook } from "@testing-library/r
 import type { ReactNode } from "react";
 import { dehydrate, hydrate, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
-import { scriptSendBlock, useSendMessage } from "@/hooks/useSendMessage";
+import { learnSendOrder, scriptSendBlock, useSendMessage } from "@/hooks/useSendMessage";
 import { rosterCountsKey, resetRosterCountsModuleState } from "@/hooks/useRosterCounts";
-import { relay, relayOrdersSends, RelayError, sendTransportOutcome, type OFChatItem, type OFMessage, type VaultMedia } from "@/lib/relay";
+import { relay, RelayError, sendTransportOutcome, type OFChatItem, type RelayContext, type OFMessage, type VaultMedia } from "@/lib/relay";
 import { failMsg } from "@/lib/threadCache";
 import { BubbleStatusRow } from "@/components/chat/BubbleMeta";
 import { clearSendStash, sendStash } from "@/lib/sendStash";
@@ -21,7 +21,6 @@ import { previewText } from "@/components/chat/fanRowPreview";
 vi.mock("@/lib/relay", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/lib/relay")>(),
   relay: { get: vi.fn(), uploadFile: vi.fn(), post: vi.fn(() => Promise.resolve({ id: 999, media: [] })) },
-  relayOrdersSends: vi.fn(() => true),
 }));
 vi.mock("@/lib/events", () => ({
   eventBus: { isConnected: () => false, onStateChange: () => () => {} },
@@ -127,6 +126,7 @@ const rowIds = (inf: Infinite | undefined) =>
 
 beforeEach(() => {
   client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
+  learnSendOrder(ACCT, true);
 });
 afterEach(() => { cleanup(); vi.clearAllMocks(); perf.events.length = 0; perf.throwOn = null; });
 
@@ -226,9 +226,25 @@ it("a retry never names a send that is itself waiting on the retried one", async
   await act(async () => { held[1].ok({ id: 2, media: [] }); await sends[1]; });
 });
 
+it("presends only for an account whose own last send answer said its relay orders sends", async () => {
+  const held: Array<() => void> = [];
+  const hold = (ordered: boolean) => (_p: string, _b: unknown, ctx?: RelayContext) => new Promise((resolve) => {
+    held.push(() => { if (ctx && "ordered" in ctx) ctx.ordered = ordered; resolve({ id: held.length, media: [] }); });
+  });
+  vi.mocked(relay.post).mockImplementationOnce(hold(true)).mockImplementationOnce(hold(true)).mockImplementationOnce(hold(true));
+  const { result } = renderHook(() => useSendMessage({ accountId: "acct-unseen", fanId: FAN, hookHandle: stubHandle() }), { wrapper });
+  const texts = () => chatPosts().map(([, body]) => (body as { text: string }).text);
+  await act(async () => { void result.current.send({ text: "a" }); void result.current.send({ text: "b" }); });
+  expect(texts()).toEqual(["a"]);
+  await act(async () => { held[0](); });
+  await act(async () => { held[1](); });
+  await act(async () => { void result.current.send({ text: "c" }); void result.current.send({ text: "d" }); });
+  expect(texts()).toEqual(["a", "b", "c", "d"]);
+  await act(async () => { held[2](); });
+});
+
 describe("with a relay that cannot order sends", () => {
-  beforeEach(() => { vi.mocked(relayOrdersSends).mockReturnValue(false); });
-  afterEach(() => { vi.mocked(relayOrdersSends).mockReturnValue(true); });
+  beforeEach(() => { learnSendOrder(ACCT, false); });
 
   it.each([false, true])("the 2nd same-fan POST waits for the 1st reply (first rejects: %s)", async (rejects) => {
     let finish!: () => void;

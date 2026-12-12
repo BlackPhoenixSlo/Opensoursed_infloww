@@ -1,7 +1,7 @@
 import { notifyManager } from "@tanstack/react-query";
 
 import {
-  type BusEffect, type BusInput, type BusState, type Decision, type EventEnvelope, type Queued, type Scope,
+  type BusEffect, type BusInput, type BusState, type Decision, type EventEnvelope, type Link, type Queued, type Scope,
   decide, eventsUrl, follow, HEARD_MAX, initialBusState, isConnected, moneyIds, TICK_MS,
 } from "./eventBusReducer";
 import {
@@ -32,7 +32,7 @@ interface Host {
   byType: Map<string, Set<Listener>>;
   emit(type: string, e: EventEnvelope): void;
   accountsOf(cell: string): readonly string[];
-  streamState(s: Stream, connected: boolean): void;
+  streamState(s: Stream, link: Link): void;
   socketErrored(s: Stream): void;
   readonly jitter: number;
 }
@@ -109,10 +109,10 @@ class Stream {
         this.applyAll(this.cell === undefined ? fx.events : fx.events.map((q) => this.namedResync(q, this.cell!)));
         return;
       case "NotifyConnected":
-        this.host.streamState(this, fx.connected);
+        this.host.streamState(this, fx.link);
         return;
       case "Renew":
-        if (this.cell !== undefined) void renewActorOutcome().then((o) => { if (o !== "ok") this.send(o === "denied" ? { type: "RenewFailed", denied: true } : { type: "RenewFailed" }); });
+        if (this.cell !== undefined) void renewActorOutcome().then((o) => { if (o !== "ok") this.send({ type: "RenewFailed", outcome: o }); });
         return;
     }
   }
@@ -127,9 +127,10 @@ class Stream {
         () => this.send({ type: "StaleTick", now: Date.now(), ready: this.ready() }), TICK_MS);
     }
 
-    es.onopen = () => this.send({ type: "Opened", now: Date.now(), ready: this.ready() });
-    es.onmessage = (msg) => this.frame(msg, (raw) => [["message", parse(raw)]]);
+    es.onopen = () => { if (this.es === es) this.send({ type: "Opened", now: Date.now(), ready: this.ready() }); };
+    es.onmessage = (msg) => this.frame(es, msg, (raw) => [["message", parse(raw)]]);
     es.onerror = () => {
+      if (this.es !== es) return;
       this.host.socketErrored(this);
       this.send({ type: "Errored", now: Date.now(), ready: this.ready(), gen });
     };
@@ -137,9 +138,9 @@ class Stream {
     es.addEventListener("ping", (msg) => {
       const p = parse((msg as MessageEvent).data);
       // EventSource repeats the last id on a ping without one; only the relay's `id` in the data is a new position.
-      this.frame(msg as MessageEvent, (_raw, at) => this.pingEvents(p, at), typeof p.id === "string" ? p.id : "", true);
+      this.frame(es, msg as MessageEvent, (_raw, at) => this.pingEvents(p, at), typeof p.id === "string" ? p.id : "", true);
     });
-    es.addEventListener("batch", (msg) => this.frame(msg as MessageEvent, (raw) => this.batchMembers(raw)));
+    es.addEventListener("batch", (msg) => this.frame(es, msg as MessageEvent, (raw) => this.batchMembers(raw)));
 
     for (const type of this.host.byType.keys()) {
       if (NOT_NATIVE.has(type)) continue;
@@ -148,10 +149,11 @@ class Stream {
   }
 
   private attachNativeListener(es: EventSource, type: string) {
-    es.addEventListener(type, (msg) => this.frame(msg as MessageEvent, (raw) => [[type, parse(raw)]]));
+    es.addEventListener(type, (msg) => this.frame(es, msg as MessageEvent, (raw) => [[type, parse(raw)]]));
   }
 
-  private frame(msg: MessageEvent, read: (raw: string, at: number) => Queued[], id?: string, ping?: true) {
+  private frame(es: EventSource, msg: MessageEvent, read: (raw: string, at: number) => Queued[], id?: string, ping?: true) {
+    if (this.es !== es) return;
     const idLine = msg.lastEventId !== this.sseId ? msg.lastEventId : "";
     this.sseId = msg.lastEventId;
     const at = recvNow();
@@ -226,11 +228,11 @@ class EventBus implements Host {
   readonly jitter = Math.random();
   private cursors = new Map<string, { id: string; at: number }>();
   private scope: Scope | null = null;
-  private paused = false;
   private idling = false;
   private idleFrom = new Map<string, string | null>();
   private heard = new Set<string>();
   private cells: CellBusState = INITIAL_CELL_BUS;
+  private legacyUp = false;
   private map: CellMap | null = null;
   private watching: (() => void)[] | null = null;
   private mapRetry: ReturnType<typeof setTimeout> | null = null;
@@ -300,16 +302,6 @@ class EventBus implements Host {
     this.watching = null;
   }
 
-  pause() {
-    this.paused = true;
-    for (const s of this.streams.values()) s.send({ type: "Pause" });
-  }
-
-  resume() {
-    this.paused = false;
-    for (const s of this.streams.values()) s.send({ type: "Resume" });
-  }
-
   idle(on: boolean) {
     if (on === this.idling) return;
     this.idling = on;
@@ -321,7 +313,11 @@ class EventBus implements Host {
     }
     const skip: ReadonlySet<string> = new Set(this.heard);
     for (const [key, s] of this.streams) s.send({ type: "Active", from: this.idleFrom.get(key) ?? null, now: Date.now(), skip });
-    for (const key of this.idleFrom.keys()) if (!this.streams.has(key)) this.cursors.delete(key);
+    for (const [key, from] of this.idleFrom) {
+      if (this.streams.has(key)) continue;
+      if (from) this.cursors.set(key, { id: from, at: Date.now() });
+      else this.cursors.delete(key);
+    }
     this.idleFrom.clear();
     this.heard.clear();
   }
@@ -335,7 +331,7 @@ class EventBus implements Host {
   }
 
   isPaused(): boolean {
-    return this.paused || this.idling;
+    return this.idling;
   }
 
   on(type: string, fn: Listener): () => void {
@@ -368,20 +364,23 @@ class EventBus implements Host {
     return this.cells.planned.find((p) => p.cell === cell)?.accounts ?? [];
   }
 
-  streamState(s: Stream, connected: boolean) {
+  streamState(s: Stream, link: Link) {
+    const connected = link === "up";
     if (s.cell === undefined) {
+      if (connected === this.legacyUp) return;
+      this.legacyUp = connected;
       for (const { fn } of this.stateListeners) notify(fn, connected);
       for (const fn of this.streamListeners) safe2(fn, { connected, accounts: null });
       return;
     }
     if (connected) noteCellLive(s.cell, true);
     const prev = this.cells;
-    this.cells = cellBusReducer(prev, { type: "Live", cell: s.cell, live: connected });
+    this.cells = cellBusReducer(prev, { type: "Live", cell: s.cell, link });
     this.publish(prev);
   }
 
   socketErrored(s: Stream) {
-    if (s.cell !== undefined && !this.paused) noteCellLive(s.cell, false);
+    if (s.cell !== undefined) noteCellLive(s.cell, false);
   }
 
   private legacy(): Stream {
@@ -389,7 +388,6 @@ class EventBus implements Host {
     if (!s) {
       s = new Stream(this, undefined, true);
       this.streams.set("", s);
-      if (this.paused) s.send({ type: "Pause" });
       if (this.idling) { this.noteIdleFrom("", s); s.send({ type: "Idle" }); }
     }
     return s;
@@ -459,7 +457,6 @@ class EventBus implements Host {
       const s = new Stream(this, p.cell, p.cell === m.control, this.cursors.get(p.cell));
       this.cursors.delete(p.cell);
       this.streams.set(p.cell, s);
-      if (this.paused) s.send({ type: "Pause" });
       if (this.idling) { this.noteIdleFrom(p.cell, s); s.send({ type: "Idle" }); }
       s.send({ type: "SetScope", scope: p.scope, now: Date.now() });
     }

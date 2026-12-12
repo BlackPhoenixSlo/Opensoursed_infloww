@@ -21,6 +21,7 @@ import llm_client  # noqa: E402
 import send_ops  # noqa: E402
 from automation_executor import run_once  # noqa: E402
 from automations import _text_jev, pic_rating, wcfi_decide, wcfi_offers, wcfi_rate, wcfi_settings, wcfi_signals, wcfi_style  # noqa: E402
+from automations import wcfi_caption  # noqa: E402
 from automations._bubbles import _strip_html  # noqa: E402
 from automations._skiplist import (  # noqa: E402
     MANUAL_RESTRICT_REASON, OF_RESTRICTED_REASON, automation_restrict_status, set_of_restricted_skip,
@@ -103,6 +104,8 @@ class Fakes:
             return [_jpeg()]
 
         async def chat(**kw):
+            if kw.get("purpose") == wcfi_caption.CHAT_PURPOSE:
+                return SimpleNamespace(content="", call_id=1)
             self.llm.append(kw)
             system = kw["messages"][0]["content"]
             return SimpleNamespace(content=RATING if "rate it" in system else CHAT, call_id=1)

@@ -195,39 +195,127 @@ async def case_a_previous_still_claimed_after_a_restart_is_polled_until_it_settl
     assert s1 == s2 == 200 and _posted(http) == ["<p>claimed1</p>", "<p>polled2</p>"], (s1, s2, _posted(http))
 
 
-async def case_a_previous_refused_before_the_wire_lets_the_next_go_at_once():
-    fan, http, refuse = next(_fans), kc.FakeHttp(), asyncio.Event()
-    real = server._reject_if_resale
+def _refusing(*texts: str, times: int = 1):
+    refuse, real, left = asyncio.Event(), server._reject_if_resale, {t: times for t in texts}
 
     async def resale(account_id, fan_id, body):
-        if body.text == "resold":
+        if left.get(body.text, 0) > 0:
+            left[body.text] -= 1
             await refuse.wait()
             raise HTTPException(status_code=409, detail={"error": "owned_video"})
         await real(account_id, fan_id, body)
+    return refuse, patch.object(server, "_reject_if_resale", resale)
 
-    with _of(http), patch.object(server, "_reject_if_resale", resale):
+
+async def case_a_previous_refused_before_the_wire_holds_the_next_only_for_the_grace():
+    fan, http = next(_fans), kc.FakeHttp()
+    refuse, resale = _refusing("resold")
+    with _of(http), resale, patch.object(send_order, "GRACE_S", 0.6):
         first = asyncio.create_task(_send(fan, "resold"))
         await asyncio.sleep(0.05)
-        second = asyncio.create_task(_send(fan, "after-resale", "resold"))
-        await asyncio.sleep(0.3)
-        waited_for_first = not second.done() and not http.calls
         t0 = asyncio.get_running_loop().time()
+        second = asyncio.create_task(_send(fan, "after-resale", "resold"))
+        await asyncio.sleep(0.2)
+        waited_for_first = not second.done() and not http.calls
         refuse.set()
         (s1, _), (s2, _) = await first, await second
         took = asyncio.get_running_loop().time() - t0
     assert waited_for_first and s1 == 409 and s2 == 200, (waited_for_first, s1, s2)
-    assert took < send_order.GRACE_S / 2 and _posted(http) == ["<p>after-resale</p>"], (took, _posted(http))
+    assert 0.6 <= took < 1.5 and _posted(http) == ["<p>after-resale</p>"], (took, _posted(http))
     assert kc.row(fan, "resold") is None
+
+
+async def case_a_send_refused_before_the_wire_hands_its_wait_to_the_one_before():
+    fan, gate = next(_fans), threading.Event()
+    http = kc.FakeHttp(_held(gate))
+    refuse, resale = _refusing("b2")
+    with _of(http), resale:
+        first = asyncio.create_task(_send(fan, "a1"))
+        await _until(lambda: len(http.calls) == 1)
+        second = asyncio.create_task(_send(fan, "b2", "a1"))
+        await asyncio.sleep(0.05)
+        third = asyncio.create_task(_send(fan, "c3", "b2"))
+        await asyncio.sleep(0.05)
+        refuse.set()
+        s2, _ = await second
+        await asyncio.sleep(0.3)
+        on_wire = len(http.calls)
+        gate.set()
+        (s1, _), (s3, _) = await first, await asyncio.wait_for(third, 3)
+    assert on_wire == 1, ("the third went out beside the first", http.calls)
+    assert (s1, s2, s3) == (200, 409, 200) and _posted(http) == ["<p>a1</p>", "<p>c3</p>"], (s1, s2, s3, _posted(http))
+
+
+async def case_a_chain_of_refused_sends_hands_the_wait_back_to_the_first():
+    fan, gate = next(_fans), threading.Event()
+    http = kc.FakeHttp(_held(gate))
+    refuse, resale = _refusing("b2", "c3")
+    with _of(http), resale:
+        first = asyncio.create_task(_send(fan, "a1"))
+        await _until(lambda: len(http.calls) == 1)
+        refused = [asyncio.create_task(_send(fan, "b2", "a1")), asyncio.create_task(_send(fan, "c3", "b2"))]
+        await asyncio.sleep(0.05)
+        last = asyncio.create_task(_send(fan, "d4", "c3"))
+        await asyncio.sleep(0.05)
+        refuse.set()
+        statuses = [(await r)[0] for r in refused]
+        await asyncio.sleep(0.3)
+        on_wire = len(http.calls)
+        gate.set()
+        (s1, _), (s4, _) = await first, await asyncio.wait_for(last, 3)
+    assert on_wire == 1, ("the last went out beside the first", http.calls)
+    assert (s1, statuses, s4) == (200, [409, 409], 200) and _posted(http) == ["<p>a1</p>", "<p>d4</p>"], _posted(http)
+
+
+async def case_a_renewed_retry_of_a_refused_previous_still_goes_first():
+    fan, gate = next(_fans), threading.Event()
+    http = kc.FakeHttp(_held(gate))
+    refuse, resale = _refusing("a1")
+    with _of(http), resale, patch.object(send_order, "GRACE_S", 0.4):
+        first = asyncio.create_task(_send(fan, "a1"))
+        await asyncio.sleep(0.05)
+        second = asyncio.create_task(_send(fan, "b2", "a1"))
+        await asyncio.sleep(0.05)
+        refuse.set()
+        s1, _ = await first
+        retry = asyncio.create_task(_send(fan, "a1"))
+        await asyncio.sleep(0.8)
+        on_wire = len(http.calls)
+        gate.set()
+        (s_retry, _), (s2, _) = await retry, await asyncio.wait_for(second, 3)
+    assert on_wire == 1, ("the next went out before the renewed retry", http.calls)
+    assert (s1, s_retry, s2) == (409, 200, 200) and _posted(http) == ["<p>a1</p>", "<p>b2</p>"], _posted(http)
+
+
+async def case_a_retry_after_a_late_refusal_still_goes_before_a_long_waiting_next():
+    fan, gate = next(_fans), threading.Event()
+    http = kc.FakeHttp(_held(gate))
+    refuse, resale = _refusing("a1")
+    with _of(http), resale, patch.object(send_order, "GRACE_S", 0.4):
+        first = asyncio.create_task(_send(fan, "a1"))
+        await asyncio.sleep(0.05)
+        second = asyncio.create_task(_send(fan, "b2", "a1"))
+        await asyncio.sleep(0.6)
+        refuse.set()
+        s1, _ = await first
+        retry = asyncio.create_task(_send(fan, "a1"))
+        await asyncio.sleep(0.2)
+        on_wire = len(http.calls)
+        gate.set()
+        (s_retry, _), (s2, _) = await retry, await asyncio.wait_for(second, 3)
+    assert on_wire == 1, ("the next went out before the renewed retry", http.calls)
+    assert (s1, s_retry, s2) == (409, 200, 200) and _posted(http) == ["<p>a1</p>", "<p>b2</p>"], _posted(http)
 
 
 async def case_a_cancel_before_the_thread_starts_never_sends_or_releases_early():
     order = send_order.Order(kc.AID, "1", "cancelled", None)
     ran: list = []
     run = order.wire(lambda: ran.append(1))
+    left = send_order._turns[(kc.AID, "1", "cancelled")].left
     order.close()
     with contextlib.suppress(RuntimeError):
         run()
-    assert ran == [] and send_order._turns[(kc.AID, "1", "cancelled")].left.is_set()
+    assert ran == [] and left.is_set()
     order, gate = send_order.Order(kc.AID, "1", "wired", None), threading.Event()
     run = order.wire(lambda: gate.wait(5))
     going = asyncio.create_task(asyncio.to_thread(run))

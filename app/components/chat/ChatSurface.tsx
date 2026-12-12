@@ -8,6 +8,7 @@ import { fanName, fanSources } from "@/lib/fanName";
 import { proxyImage } from "@/lib/mediaUrl";
 
 import { messagesPaintKey, useChatMessages } from "@/hooks/useChatMessages";
+import { useMediaReadyRetry } from "@/hooks/useMediaReadyRetry";
 import { fetchOlderSeed, hasRealHistory, mergePendingSeed, mergeSeedIntoMessages, savedRowsOnly, useChatMessagesLocal, useSeedIntoThread } from "@/hooks/useChatMessagesLocal";
 import { msgAttributionKey, useChatAttribution } from "@/hooks/useChatAttribution";
 import { useChatScreen } from "@/hooks/useChatScreen";
@@ -126,6 +127,7 @@ export function ChatSurface({
     return () => clearTimeout(t);
   }, [openChat]);
   const threadSettled = handle.headSettled || handle.isError || cappedChat === openChat;
+  useMediaReadyRetry(openChat, handle.data, handle.dataUpdatedAt, handle.refetch);
 
   const meQ = useQuery({
     ...ofProfileQuery(accountId),

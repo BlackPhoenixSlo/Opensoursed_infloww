@@ -19,7 +19,7 @@ cmd, *args = sys.argv[1:]
 if cmd == "config":
     print('{"gdrive":{"token":"x"}}')
 elif cmd == "copy":
-    src, dst = [a for a in args if not a.startswith("-") and a not in ("20M", "4", "128M", "60", "60s")][-2:]
+    src, dst = args[-2:]
     local(dst).mkdir(parents=True, exist_ok=True); shutil.copy(src, local(dst))
 elif cmd == "lsjson":
     p = local(args[-1]); b = p.read_bytes()

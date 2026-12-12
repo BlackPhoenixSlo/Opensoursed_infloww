@@ -39,32 +39,6 @@ async function connected() {
 
 const live = () => FakeEventSource.all.filter((e) => e.readyState === FakeEventSource.OPEN);
 
-describe("eventBus pause / resume", () => {
-  it("resume reopens with the last event id", async () => {
-    const bus = await connected();
-    FakeEventSource.all[0].emit("toasts", "e1.41");
-
-    bus.pause();
-    expect(live()).toHaveLength(0);
-    expect(bus.isConnected()).toBe(false);
-
-    bus.resume();
-    expect(live()).toHaveLength(1);
-    expect(live()[0].url).toBe("/events?scope=all&lease=1&last_event_id=e1.41");
-  });
-
-  it("a scope change while paused waits for resume", async () => {
-    const bus = await connected();
-    bus.pause();
-    bus.setScope("model:7");
-    vi.advanceTimersByTime(50);
-    expect(live()).toHaveLength(0);
-
-    bus.resume();
-    expect(live().map((e) => e.url)).toEqual(["/events?scope=model%3A7&lease=1"]);
-  });
-});
-
 describe("eventBus idle window", () => {
   const sale = (id: number) => ({ n: id, toasts: [{ id, type: "purchases" }] });
   async function idleOn() {
@@ -206,21 +180,6 @@ describe("eventBus give-up (the shell hands `follow` the socket's readyState as 
     vi.advanceTimersByTime(1);
     expect(FakeEventSource.all.map((e) => e.url)).toEqual(["/events?scope=all&lease=1", "/events?scope=all&lease=1&last_event_id=e1.41"]);
   });
-
-  it("a state listener that pauses on the error: `__error` is {} (no socket), no retry", async () => {
-    const bus = await connected();
-    const es = FakeEventSource.all[0];
-    es.emit("toasts", "e1.41");
-    const errs: unknown[] = [];
-    bus.on("__error", (e) => errs.push(e));
-    bus.onStateChange((up) => { if (!up) bus.pause(); });
-    es.readyState = FakeEventSource.CLOSED;
-    es.onerror!();
-    expect(errs).toEqual([{}]);
-    expect(bus.isPaused()).toBe(true);
-    vi.advanceTimersByTime(2 * RETRY_MAX_MS);
-    expect(FakeEventSource.all).toHaveLength(1);
-  });
 });
 
 describe("eventBus dead stream (open socket, no frames)", () => {
@@ -249,16 +208,6 @@ describe("eventBus dead stream (open socket, no frames)", () => {
     expect(live().map((e) => e.url)).toEqual(["/events?scope=all&lease=1&last_event_id=e1.41"]);
   });
 
-  it("pause + resume from the down callback: one replacement socket, not two", async () => {
-    const bus = await connected();
-    FakeEventSource.all[0].onopen?.();
-    FakeEventSource.all[0].emit("toasts", "e1.41");
-    bus.onStateChange((up) => { if (!up) { bus.pause(); bus.resume(); } });
-    vi.advanceTimersByTime(STALE_MS + 5_000);
-    expect(FakeEventSource.all).toHaveLength(2);
-    expect(live().map((e) => e.url)).toEqual(["/events?scope=all&lease=1&last_event_id=e1.41"]);
-  });
-
   it("setScope from the down callback: one socket on the new scope, opened by the restart from the cursor", async () => {
     const bus = await connected();
     FakeEventSource.all[0].onopen?.();
@@ -271,44 +220,11 @@ describe("eventBus dead stream (open socket, no frames)", () => {
       .toEqual(["/events?scope=model%3A7&lease=1&last_event_id=e1.41"]);
     expect(live()).toHaveLength(1);
   });
-
-  it("guard: paused: no reopen however long the silence", async () => {
-    const bus = await connected();
-    FakeEventSource.all[0].emit("toasts", "e1.41");
-    bus.pause();
-    vi.advanceTimersByTime(10 * STALE_MS);
-    expect(FakeEventSource.all).toHaveLength(1);
-  });
 });
 
 type Member = { id: string; type: string; data: Record<string, unknown> };
 const dm = (n: number) => ({ api2_chat_message: { id: n }, __account_id: "7" });
 const batchOf = (members: Member[]) => JSON.stringify(members);
-
-describe("eventBus re-entrancy", () => {
-  it("a listener that pauses while queued events apply leaves the bus paused, with no socket", async () => {
-    vi.stubGlobal("requestAnimationFrame", () => 1);
-    const { eventBus } = await import("./events");
-    let pausedInside: boolean | null = null;
-    eventBus.on("api2_chat_message", (e) => {
-      if ((e as ReturnType<typeof dm>).api2_chat_message.id === 4) {
-        eventBus.pause();
-        pausedInside = eventBus.isPaused();
-      }
-    });
-    eventBus.setScope("all");
-    vi.advanceTimersByTime(50);
-    for (let n = 1; n <= 5; n++) FakeEventSource.all[0].emit("api2_chat_message", `e1.${n}`, JSON.stringify(dm(n)));
-    eventBus.setScope("model:7");
-    vi.advanceTimersByTime(50);
-    expect(pausedInside).toBe(true);
-    expect(eventBus.isPaused()).toBe(true);
-    expect(live()).toHaveLength(0);
-    expect(FakeEventSource.all).toHaveLength(1);
-    eventBus.resume();
-    expect(live().map((e) => e.url)).toEqual(["/events?scope=model%3A7&lease=1&last_event_id=e1.5"]);
-  });
-});
 
 describe("eventBus batch frames", () => {
   it("dispatches each member as its own event, in order, only to listeners of its type", async () => {
@@ -351,8 +267,8 @@ describe("eventBus batch frames", () => {
       { id: "e1.9", type: "toasts", data: { toasts: {} } },
     ]));
     expect(bus.isConnected()).toBe(true);
-    bus.pause();
-    bus.resume();
+    bus.idle(true);
+    bus.idle(false);
     expect(live()[0].url).toBe("/events?scope=all&lease=1&last_event_id=e1.9");
   });
 
@@ -607,8 +523,8 @@ describe("eventBus head id (the relay names its newest id at open and with every
     live()[0].onopen?.();
     relay.accept(live()[0]);
     vi.advanceTimersByTime(1_000);
-    bus.pause();
-    bus.resume();
+    bus.idle(true);
+    bus.idle(false);
     expect(live().map((e) => e.url)).toEqual(["/events?scope=all&lease=1&last_event_id=e1.3"]);
   });
 
@@ -621,8 +537,8 @@ describe("eventBus head id (the relay names its newest id at open and with every
     es.emit("ping", "e1.7", JSON.stringify({ id: "e1.7" }));
     es.emit("ping", "e1.7", JSON.stringify({ ts: 1 }));
     es.emit("ping", "e1.9", JSON.stringify({ ts: 1 }));
-    bus.pause();
-    bus.resume();
+    bus.idle(true);
+    bus.idle(false);
     expect(live()[0].url).toBe("/events?scope=all&lease=1&last_event_id=e1.7");
   });
 

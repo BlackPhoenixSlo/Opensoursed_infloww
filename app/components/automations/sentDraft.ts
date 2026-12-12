@@ -5,7 +5,7 @@ export interface SentState<D> {
 
 export type Saved = { type: "saved" };
 
-export const sentState = <D>(draft: D): SentState<D> => ({ draft, sent: null });
+export const sentState = <D>(draft: D): SentState<D> => ({ draft, sent: draft });
 
 // The edit fn returns a new draft each time, so an edit made while a save is in flight keeps "Saved" off.
 export const unsaved = <D>(s: SentState<D>) => s.draft !== s.sent;

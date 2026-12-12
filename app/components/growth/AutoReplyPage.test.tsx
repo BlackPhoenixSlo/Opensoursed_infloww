@@ -13,6 +13,11 @@ vi.mock("@/hooks/useAccounts", () => ({
   useActiveAccounts: () => accounts.list,
   useAccounts: () => ({ isLoading: false }),
 }));
+const who = vi.hoisted(() => ({ chatter: false }));
+vi.mock("@/contexts/ChatterContext", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/contexts/ChatterContext")>()),
+  useOptionalChatter: () => (who.chatter ? { chatter: { id: 1 } } : null),
+}));
 
 import AutoReplyPage, { noFoldersText } from "@/components/growth/AutoReplyPage";
 import { copyPlatformName, type Platform } from "@/lib/platform";
@@ -91,6 +96,7 @@ async function saved() {
 }
 
 beforeEach(() => {
+  who.chatter = false;
   get.mockReset();
   put.mockReset();
   accounts.list = [{ id: "acc-a", nickname: "Creator A", has_session: true }];
@@ -392,6 +398,17 @@ describe("AutoReplyPage", () => {
       mockReads({ brain: { model: "claude-opus-5-5" } });
       renderWithProviders(<AutoReplyPage />);
       expect(await pickAndSave("Default (deepseek-v4-flash)")).toMatchObject({ model: null, reasoning_effort: null });
+    });
+
+    it("Model info offers the draft from images to the owner, not to a chatter", async () => {
+      mockReads({ brain: {} });
+      renderWithProviders(<AutoReplyPage />);
+      expect(await screen.findByRole("button", { name: "Make persona from the Creator's images" })).toBeInTheDocument();
+
+      cleanup(); who.chatter = true;
+      renderWithProviders(<AutoReplyPage />);
+      await screen.findByRole("textbox", { name: "Model info" });
+      expect(screen.queryByRole("button", { name: "Make persona from the Creator's images" })).toBeNull();
     });
 
     it("offers the effort a model takes", async () => {

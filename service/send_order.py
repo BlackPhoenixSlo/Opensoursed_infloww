@@ -23,10 +23,10 @@ _STATE = "send_order"
 
 
 class _Turn:
-    __slots__ = ("here", "seen", "left")
+    __slots__ = ("here", "seen", "left", "via")
 
     def __init__(self) -> None:
-        self.here, self.seen, self.left = 0, False, asyncio.Event()
+        self.here, self.seen, self.left, self.via = 0, False, asyncio.Event(), None
 
 
 _turns: collections.OrderedDict[tuple[str, str, str], _Turn] = collections.OrderedDict()
@@ -52,15 +52,20 @@ class Order:
         self._turn = _turn(account, target, op) if op else None
         if self._turn is not None:
             self._turn.here += 1
-            self._turn.seen = True
+            self._turn.seen, self._turn.via = True, None
             self._turn.left.clear()
 
-    def _leave(self) -> None:
+    def _leave(self, wired: bool) -> None:
         turn, self._turn = self._turn, None
-        if turn is not None:
-            turn.here -= 1
-            if turn.here == 0:
-                turn.left.set()
+        if turn is None:
+            return
+        turn.here -= 1
+        if turn.here == 0 and wired:
+            turn.left.set()
+        elif turn.here == 0:
+            turn.seen, turn.via = False, self.after
+            woken, turn.left = turn.left, asyncio.Event()
+            woken.set()
 
     def wire(self, fn: Callable[[], T]) -> Callable[[], T]:
         loop = asyncio.get_running_loop()
@@ -74,7 +79,7 @@ class Order:
                 return fn()
             finally:
                 with contextlib.suppress(RuntimeError):
-                    loop.call_soon_threadsafe(self._leave)
+                    loop.call_soon_threadsafe(self._leave, True)
         return run
 
     def close(self) -> None:
@@ -82,23 +87,30 @@ class Order:
             self._closed = True
             if self._wired:
                 return
-        self._leave()
+        self._leave(False)
 
     async def wait(self, platform: str, account: str, deadline: float) -> None:
         import send_ops
         if self.after is None:
             return
-        turn = _turn(self.account, self.target, self.after)
-        op = send_ops.op_id(platform, account, "composer", self.target, self.after)
-        grace = time.monotonic() + GRACE_S
+        after, turn = self.after, _turn(self.account, self.target, self.after)
+        visited = {self._turn, turn}
+        grace, armed = time.monotonic() + GRACE_S, turn.left
         while not turn.left.is_set() and not self.gone.is_set():
+            if not turn.seen and turn.via is not None and (via := _turn(self.account, self.target, turn.via)) not in visited:
+                after, turn = turn.via, via
+                visited.add(turn)
+                continue
             now = time.monotonic()
+            if turn.left is not armed:
+                grace, armed = now + GRACE_S, turn.left
             if now >= deadline:
                 raise HTTPException(status_code=504, detail={
                     "upstream_status": "send_window_expired",
                     "upstream_body": "The message before this one is still sending. Nothing went out."})
             until = deadline
             if not turn.seen:
+                op = send_ops.op_id(platform, account, "composer", self.target, after)
                 state = await asyncio.to_thread(send_ops.op_state, account, op)
                 if state not in (None, "claimed") or state is None and now >= grace:
                     break

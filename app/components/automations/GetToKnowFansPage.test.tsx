@@ -12,6 +12,11 @@ vi.mock("@/components/automations/automationPage", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/components/automations/automationPage")>()),
   useAutomationCreator: () => ({ accountId: ACC, picker: null, loading: false }),
 }));
+const who = vi.hoisted(() => ({ chatter: false }));
+vi.mock("@/contexts/ChatterContext", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/contexts/ChatterContext")>()),
+  useOptionalChatter: () => (who.chatter ? { chatter: { id: 1 } } : null),
+}));
 
 import GetToKnowFansPage from "@/components/automations/GetToKnowFansPage";
 import { MEDIA_PLACEHOLDER } from "@/lib/mediaUrl";
@@ -62,6 +67,7 @@ const serve = (modelNotes: string | null, withRule = false, tuning = false) =>
   });
 
 beforeEach(() => {
+  who.chatter = false;
   relayGet.mockReset();
   relayPut.mockReset();
   relayPut.mockResolvedValue({ account_id: ACC, config: {} });
@@ -120,6 +126,17 @@ describe("Welcome chat", () => {
     expect(relayPatch).not.toHaveBeenCalled();
   });
 
+  it("Model info offers the draft from images to the owner, not to a chatter", async () => {
+    serve(null);
+    renderWithProviders(<GetToKnowFansPage />, makeTestQueryClient());
+    expect(await screen.findByRole("button", { name: "Make persona from the Creator's images" })).toBeInTheDocument();
+
+    cleanup(); who.chatter = true; serve(null);
+    renderWithProviders(<GetToKnowFansPage />, makeTestQueryClient());
+    await screen.findByRole("textbox", { name: "Model info" });
+    expect(screen.queryByRole("button", { name: "Make persona from the Creator's images" })).toBeNull();
+  });
+
   it("opens on the stored note, not the template", async () => {
     serve("Name: Mia");
     renderWithProviders(<GetToKnowFansPage />, makeTestQueryClient());
@@ -141,6 +158,26 @@ describe("Welcome chat", () => {
     await client.refetchQueries();
     await screen.findByText(/rules down/);
     expect((screen.getByRole("spinbutton", { name: "Message cutoff" }) as HTMLInputElement).value).toBe("12");
+  });
+
+  it("an unsaved edit with the Save row scrolled away floats a Save at the screen bottom; saving drops it", async () => {
+    vi.stubGlobal("IntersectionObserver", class {
+      constructor(private cb: IntersectionObserverCallback) {}
+      observe() { this.cb([{ isIntersecting: false } as IntersectionObserverEntry], this as never); }
+      disconnect() {}
+    });
+    serve("Name: Mia", true);
+    relayPatch.mockResolvedValue(RULE);
+    renderWithProviders(<GetToKnowFansPage />, makeTestQueryClient());
+    const cutoff = await screen.findByRole("spinbutton", { name: "Message cutoff" });
+    expect(screen.queryByRole("region", { name: "Unsaved changes" })).toBeNull();
+
+    fireEvent.change(cutoff, { target: { value: "12" } });
+    const float = await screen.findByRole("region", { name: "Unsaved changes" });
+    fireEvent.click(within(float).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(relayPatch).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Unsaved changes" })).toBeNull());
+    vi.unstubAllGlobals();
   });
 
   it("does not show Saved over a cutoff typed while the rule save was in flight", async () => {

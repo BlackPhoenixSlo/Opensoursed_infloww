@@ -238,7 +238,7 @@ ANY_SCOPE_TYPES = frozenset({"creator_warmed", "creator_refreshed", "chat_read_c
 # Live only: a replayed bump counts twice (the app resets its +1s on reconnect), a replayed typing dot is stale.
 UNRINGED_TYPES = frozenset({"chat_bumped", "chat_typing"})
 MONEY_TOAST_TYPES = frozenset({"tip", "tips", "purchase", "purchases", "paided_message"})
-# An idle app tab reopens on "money": a badge tab (no OF reads) that gets only sale, tip and new-subscriber frames.
+# An idle app tab reopens on "money": chat text stripped and no lease like "badges", but in no tab clamp (no OF read, no badge snapshot); gets only sale, tip and new-subscriber frames.
 BADGE_SCOPES = frozenset({"badges", "money"})
 IDLE_TOAST_TYPES = MONEY_TOAST_TYPES | {"subscribed", "subscriber", "subscription"}
 
@@ -271,6 +271,10 @@ def typing_fan_id(payload: Any) -> Optional[int]:
         except (TypeError, ValueError):
             continue
     return None
+
+
+def clamps_tab(scope: str) -> bool:
+    return scope != "money"
 
 
 def typing_due(last_at: Optional[float], now: float, throttle: float) -> bool:
@@ -321,7 +325,7 @@ def wants(scope: str, accounts: Optional[frozenset], agencies: frozenset, event:
     if account_id is None:
         return scope == "all" and accounts is None
     if scope == "money":
-        return is_idle_money(event) and sees(scope, accounts, account_id, True)
+        return is_idle_money(event) and (accounts is None or str(account_id) in accounts)
     return sees(scope, accounts, account_id, any_scope(event))
 
 

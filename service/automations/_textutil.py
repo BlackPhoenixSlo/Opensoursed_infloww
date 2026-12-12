@@ -21,7 +21,40 @@ _EMOJI_STRIP_RE = re.compile(rf"(?:{EMOJI_CLASS}|[\ufe00-\ufe0f\u200d])+")
 _EMOJI_WS_RE = re.compile(r"[ \t]{2,}")
 
 
-def strip_emojis(s: str) -> str:
+# Marks where a stripped mid-text emoji run stood so the bubble split still cuts there; split_for_bubbles consumes it.
+EMOJI_BREAK = "\u2063"
+_BREAK_RUN_RE = re.compile(rf"(?:{EMOJI_CLASS}|[\ufe00-\ufe0f\u200d])(?:[ \t]*(?:{EMOJI_CLASS}|[\ufe00-\ufe0f\u200d]))*")
+_BREAK_TAIL_RE = re.compile(r"[!?.…]*")
+_BREAK_GAP_RE = re.compile(r"[ \t]*[,;]?[ \t]*")
+_ALNUM_RE = re.compile(r"[^\W_]")
+
+
+def emoji_segments(s: str) -> list[str]:
+    out: list[str] = []
+    for piece in (s or "").split(EMOJI_BREAK):
+        start = 0
+        for m in _BREAK_RUN_RE.finditer(piece):
+            end = _BREAK_TAIL_RE.match(piece, m.end()).end()
+            gap = _BREAK_GAP_RE.match(piece, end).end()
+            line_start = max(start, piece.rfind("\n", 0, m.start()) + 1)
+            line_end = piece.find("\n", gap)
+            line_end = len(piece) if line_end < 0 else line_end
+            spaced = piece[m.start() - 1:m.start()].isspace() or gap > end
+            if spaced and _ALNUM_RE.search(piece, line_start, m.start()) and _ALNUM_RE.search(piece, gap, line_end):
+                out.append(piece[start:end].strip())
+                start = gap
+        if tail := piece[start:].strip():
+            out.append(tail)
+    return out
+
+
+def unbreak(s: str) -> str:
+    return (s or "").replace(EMOJI_BREAK, " ")
+
+
+def strip_emojis(s: str, *, breaks: bool = False) -> str:
+    if breaks:
+        return EMOJI_BREAK.join(p for seg in emoji_segments(s) if (p := strip_emojis(seg)))
     return _EMOJI_WS_RE.sub(" ", _EMOJI_STRIP_RE.sub("", s or "")).strip()
 
 

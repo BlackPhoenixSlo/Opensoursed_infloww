@@ -10,7 +10,7 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
-from sqlalchemy import select
+from sqlalchemy import case, func, select
 
 import inbound_describe
 import llm_client
@@ -30,7 +30,7 @@ from automations.names import build_structured_nickname, resolve_fan_name
 from automations.welcome_compose import _custom_message
 from automations.full_ai_test import test_fan_id
 from db.engine import get_session
-from db.models import AutomationRule, Fan
+from db.models import AutomationRule, Fan, VaultItem
 from llm_client import LLMCapExceeded
 from permissions import agency_chatter
 
@@ -246,6 +246,21 @@ def _closing_view(ppv) -> dict[str, Any] | None:
     return {"text": ppv.text, "price_cents": ppv.price_cents, "media_ids": list(ppv.media_ids),
             "offer": ppv.offer, "why": ppv.why,
             "bundle": None if ppv.bundle is None else {"photos": ppv.bundle[0], "videos": ppv.bundle[1]}}
+
+
+async def _closing_missing(aid: str, steps: dict[str, Any], cfg) -> dict[str, Any]:
+    if not wc._closing_set(cfg) and steps.get("closing_all_folders") is not True:
+        return {"why": "not_set"}
+    async with get_session() as s:
+        items, described = (await s.execute(select(
+            func.count(), func.coalesce(func.sum(case((VaultItem.describe_status == "described", 1), else_=0)), 0))
+            .where(VaultItem.account_id == str(aid), VaultItem.removed_at.is_(None),
+                   VaultItem.kind.in_(("photo", "video"))))).one()
+    if not described and cfg.closing is None:
+        why = "not_described"
+    else:
+        why = "nothing_left" if wc._closing_set(cfg) else "no_tease"
+    return {"why": why, "items": int(items), "described": int(described)}
 
 
 async def _sell_view(t, ppv) -> dict[str, Any] | None:
@@ -548,7 +563,10 @@ async def _turn_of(body: TestTurn, fan_id: int) -> dict[str, Any]:
         except wc._OfferUnavailable as e:
             raise HTTPException(status_code=502, detail="The offer selector failed. Retry.") from e
         sell = await _sell_view(t, ppv)
-        if not cfg.rate_on or ppv is None:
+        if ppv is None:
+            return reply(rs, bot, rate, bot_view, done=True, reason=reason, closing_ppv=None, sell=sell,
+                         closing_missing=await _closing_missing(aid, steps, cfg))
+        if not cfg.rate_on:
             return reply(rs, bot, rate, bot_view, done=True, reason=reason, closing_ppv=_closing_view(ppv), sell=sell)
         rs = RateState(close_n=len(body.messages), price_cents=ppv.price_cents, media_ids=list(ppv.media_ids))
         rate = _rate_view(cfg, rs, "chat")

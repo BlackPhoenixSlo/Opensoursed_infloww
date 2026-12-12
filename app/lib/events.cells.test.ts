@@ -112,7 +112,7 @@ describe("a Cell's stream and the Cell-down tracker", () => {
     expect(opened()).toBe(1);
     for (const fn of ups) fn("s01");
     expect(opened()).toBe(2);
-    bus.pause();
+    bus.unwatch();
   });
 
   it("a silent Cell stream reopens with its own cursor; the other Cells' streams stay", async () => {
@@ -123,16 +123,106 @@ describe("a Cell's stream and the Cell-down tracker", () => {
     expect(s01.readyState).toBe(2);
     expect(of("s01").url).toBe("/events?scope=all&lease=1&last_event_id=s01.1&cell=s01");
     expect([of("c0"), of("s02")]).toEqual([c0, s02]);
-    bus.pause();
+    bus.unwatch();
   });
+});
 
-  it("a pause tears the streams down without marking any Cell down", async () => {
+describe("planned reopens never grey a healthy Cell", () => {
+  const greyed = () => grey.mock.calls.filter(([ids]) => (ids as string[]).length).map(([ids]) => ids);
+  const sockets = (cell: string) => FakeEventSource.all.filter((e) => e.url.includes(`cell=${cell}`));
+  const latest = (cell: string) => sockets(cell).at(-1)!;
+  async function allLive() {
     const bus = await started();
     for (const c of ["c0", "s01", "s02"]) { of(c).onopen?.(); of(c).emit("toasts", `${c}.1`); }
+    grey.mockClear();
+    return bus;
+  }
+
+  it("a Creator switch rescopes two Cells: no grey, the switched Creator reads live again on its first frame", async () => {
+    const bus = await allLive();
+    const seen: boolean[] = [];
+    bus.onStateChange((up) => seen.push(up), "20");
+    bus.setScope("model:20");
+    vi.advanceTimersByTime(50);
+    expect(of("s02").url).toContain("scope=model%3A20");
+    of("s02").onopen?.();
+    of("s02").emit("ping", "", "{}");
+    expect(greyed()).toEqual([]);
+    expect(seen).toEqual([true, false, true]);
+    bus.unwatch();
+  });
+
+  it("idle and wake reopen every Cell: no grey", async () => {
+    const bus = await allLive();
+    bus.idle(true);
+    for (const c of ["c0", "s01", "s02"]) { of(c).onopen?.(); of(c).emit("ping", "", "{}"); }
+    bus.idle(false);
+    expect(greyed()).toEqual([]);
+    bus.unwatch();
+  });
+
+  it("a Cell already down stays grey through a Creator switch until a frame arrives", async () => {
+    const bus = await allLive();
+    const s02 = of("s02");
+    s02.readyState = 2;
+    s02.onerror?.();
+    expect(greyed().at(-1)).toEqual(["20"]);
+    bus.setScope("model:20");
+    vi.advanceTimersByTime(50);
+    expect(grey.mock.calls.at(-1)).toEqual([["20"]]);
+    of("s02").onopen?.();
+    expect(grey.mock.calls.at(-1)).toEqual([["20"]]);
+    of("s02").emit("ping", "", "{}");
+    expect(grey.mock.calls.at(-1)).toEqual([[]]);
+    bus.unwatch();
+  });
+
+  it("a planned reopen that never gets a frame greys at STALE_MS", async () => {
+    const bus = await allLive();
+    bus.setScope("model:20");
+    vi.advanceTimersByTime(50);
+    of("s02").onopen?.();
+    for (let t = 0; t < 40_000; t += 10_000) { vi.advanceTimersByTime(10_000); of("c0").emit("ping", "", "{}"); }
+    expect(greyed()).toEqual([]);
+    vi.advanceTimersByTime(10_000);
+    expect(greyed().at(-1)).toEqual(["20"]);
+    bus.unwatch();
+  });
+
+  it.each<[string, (es: FakeEventSource) => void]>([
+    ["errors in CONNECTING every 20 s", (es) => { es.readyState = 0; es.onerror?.(); }],
+    ["errors then opens empty every 20 s", (es) => { es.readyState = 0; es.onerror?.(); es.readyState = 1; es.onopen?.(); }],
+  ])("a frameless socket that %s is reopened at STALE_MS", async (_n, flap) => {
+    const bus = await allLive();
+    const s01 = of("s01");
+    for (let t = 0; t < 60_000; t += 10_000) {
+      vi.advanceTimersByTime(10_000);
+      of("c0").emit("ping", "", "{}");
+      of("s02").emit("ping", "", "{}");
+      if (t % 20_000 === 0 && s01.readyState !== 2) flap(s01);
+    }
+    expect(s01.readyState).toBe(2);
+    expect(sockets("s01")).toHaveLength(2);
+    expect(latest("s01").url).toBe("/events?scope=all&lease=1&last_event_id=s01.1&cell=s01");
+    bus.unwatch();
+  });
+
+  it("a replaced socket's late error or frame is ignored", async () => {
+    const bus = await allLive();
+    const old = of("s02");
+    bus.setScope("model:20");
+    vi.advanceTimersByTime(50);
+    of("s02").onopen?.();
+    of("s02").emit("ping", "", "{}");
     live.mockClear();
-    bus.pause();
-    expect(live).not.toHaveBeenCalledWith(expect.anything(), false);
-    bus.resume();
+    const opened = sockets("s02").length;
+    old.onerror?.();
+    old.emit("toasts", "stale.1");
+    expect(live).not.toHaveBeenCalledWith("s02", false);
+    expect(greyed()).toEqual([]);
+    expect(bus.isConnected("20")).toBe(true);
+    expect(sockets("s02")).toHaveLength(opened);
+    bus.unwatch();
   });
 });
 
@@ -173,7 +263,7 @@ describe("a Cell stream refused for a stale pass", () => {
     expect(renews()).toBe(1);
     expect(opens("s01")).toHaveLength(2);
     expect(of("s01").url).toBe("/events?scope=all&lease=1&last_event_id=s01.1&cell=s01");
-    bus.pause();
+    bus.unwatch();
   });
 
   it("Cell outage with Control up: renew works, still refused, five wakes: one renew in total", async () => {
@@ -188,7 +278,7 @@ describe("a Cell stream refused for a stale pass", () => {
     }
     await vi.advanceTimersByTimeAsync(60_000);
     expect(renews()).toBe(1);
-    bus.pause();
+    bus.unwatch();
   });
 
   it("Control down: no loop under the probe's kicks; online inside 30 s asks nothing; at 30 s one ask", async () => {
@@ -205,7 +295,7 @@ describe("a Cell stream refused for a stale pass", () => {
     expect(renews()).toBe(2);
     for (let i = 0; i < 5; i++) { visible(); await vi.advanceTimersByTimeAsync(500); }
     expect(renews()).toBe(2);
-    bus.pause();
+    bus.unwatch();
   });
 
   it("a wake while the renew waits: no second POST, no reopen; when it lands: exactly one reopen", async () => {
@@ -223,22 +313,7 @@ describe("a Cell stream refused for a stale pass", () => {
     release();
     await vi.advanceTimersByTimeAsync(0);
     expect(opens("s01")).toHaveLength(before + 1);
-    bus.pause();
-  });
-
-  it("idle pause: renew fails, pause, wake dropped, resume, refused: asks again once 30 s passed", async () => {
-    const bus = await refusedRenewFailed();
-    bus.pause();
-    window.dispatchEvent(new Event("online"));
-    await vi.advanceTimersByTimeAsync(5_000);
-    expect(renews()).toBe(1);
-    bus.resume();
-    refuse(of("s01"));
-    await vi.advanceTimersByTimeAsync(0);
-    expect(renews()).toBe(1);
-    await stalePass(30_000);
-    expect(renews()).toBe(2);
-    bus.pause();
+    bus.unwatch();
   });
 
   it("a failed renew asks again 30 s after it failed; Control back: the stream reopens with no click, keepFresh never ran", async () => {
@@ -259,7 +334,7 @@ describe("a Cell stream refused for a stale pass", () => {
     expect(keptFresh()).toBe(false);
     await (await import("./actorRenew")).fetchRenewing("/x", {});
     expect(keptFresh()).toBe(true);
-    bus.pause();
+    bus.unwatch();
   });
 
   it("signed out (401): one POST, then no more asks for minutes whatever wakes", async () => {
@@ -272,7 +347,7 @@ describe("a Cell stream refused for a stale pass", () => {
       visible();
     }
     expect(renews()).toBe(1);
-    bus.pause();
+    bus.unwatch();
   });
 
   it("three wakes inside 30 s of a failed renew: one POST", async () => {
@@ -284,7 +359,7 @@ describe("a Cell stream refused for a stale pass", () => {
     }
     await vi.advanceTimersByTimeAsync(0);
     expect(renews()).toBe(1);
-    bus.pause();
+    bus.unwatch();
   });
 
   it("Control down for minutes: asks never closer than 30 s, and keep asking", async () => {
@@ -298,7 +373,7 @@ describe("a Cell stream refused for a stale pass", () => {
     }
     expect(at.slice(1).every((t, i) => t - at[i] >= 30_000)).toBe(true);
     expect(seen).toBeGreaterThanOrEqual(5);
-    bus.pause();
+    bus.unwatch();
   });
 
   it("three Cell streams refused, Control down for minutes: one POST per round for the window", async () => {
@@ -318,7 +393,7 @@ describe("a Cell stream refused for a stale pass", () => {
     random.mockRestore();
     expect(renewAt.length).toBeGreaterThanOrEqual(4);
     expect(renewAt.slice(1).map((t, i) => t - renewAt[i]).every((g) => g >= 30_000)).toBe(true);
-    bus.pause();
+    bus.unwatch();
   });
 
   it("five Cell streams refused at once: one POST, each stream reopens once", async () => {
@@ -329,7 +404,7 @@ describe("a Cell stream refused for a stale pass", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(renews()).toBe(1);
     expect(cells.map((c) => opens(c).length)).toEqual([2, 2, 2, 2, 2]);
-    bus.pause();
+    bus.unwatch();
   });
 
   it.each<[string, (m: typeof import("./actorRenew")) => Promise<unknown>]>([
@@ -343,7 +418,7 @@ describe("a Cell stream refused for a stale pass", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(opens("s01")).toHaveLength(before + 1);
     expect(opens("s02")).toHaveLength(1);
-    bus.pause();
+    bus.unwatch();
   });
 
   it("guard: a healthy rollover (stream ends, browser reconnects) renews nothing", async () => {
@@ -356,7 +431,7 @@ describe("a Cell stream refused for a stale pass", () => {
     for (let t = 0; t < 60_000; t += 20_000) { await vi.advanceTimersByTimeAsync(20_000); s01.emit("ping", "", "{}"); }
     expect(renews()).toBe(0);
     expect(opens("s01")).toHaveLength(1);
-    bus.pause();
+    bus.unwatch();
   });
 });
 
@@ -401,8 +476,8 @@ describe("one stream per Cell", () => {
     const bus = await started();
     of("s01").emit("toasts", "e1.7");
     of("s02").emit("toasts", "e9.3");
-    bus.pause();
-    bus.resume();
+    bus.idle(true);
+    bus.idle(false);
     expect(of("s01").url).toBe("/events?scope=all&lease=1&last_event_id=e1.7&cell=s01");
     expect(of("s02").url).toBe("/events?scope=all&lease=1&last_event_id=e9.3&cell=s02");
   });
@@ -506,8 +581,8 @@ describe("one stream per Cell", () => {
     bus.on("resync", (e) => got.push(e));
     for (const c of ["c0", "s01", "s02"]) of(c).onopen?.();
     of("c0").emit("toasts", "e1.1");
-    bus.pause();
-    bus.resume();
+    bus.idle(true);
+    bus.idle(false);
     for (const c of ["c0", "s01", "s02"]) of(c).onopen?.();
     expect(got).toEqual([{ cell: "s01", accounts: ["10"] }, { cell: "s02", accounts: ["20"] }]);
   });
@@ -552,11 +627,12 @@ describe("one stream per Cell", () => {
     s01.emit("toasts", "s01.4", '{"n":4,"__account_id":"10","toasts":[{"id":3,"type":"purchases"},{"id":4,"type":"tip"}]}');
     vi.advanceTimersByTime(APPLY_WINDOW_MS);
     expect(got).toEqual(["sale 3", "dm 2", "sale 4"]);
-    bus.pause();
+    bus.unwatch();
   });
 
-  it("a Cell closed while idle and back after waking never resumes from its money-scope cursor", async () => {
+  it("a Cell closed while idle and back after waking resumes from its idle-start cursor, not its money-scope one", async () => {
     const bus = await started();
+    bus.on("api2_chat_message", () => {});
     of("s01").onopen?.();
     of("s01").emit("api2_chat_message", "s01.1", '{"n":0}');
     bus.idle(true);
@@ -568,7 +644,7 @@ describe("one stream per Cell", () => {
     map = MAP;
     bus.setScope("all");
     vi.advanceTimersByTime(50);
-    expect(of("s01").url).toBe("/events?scope=all&lease=1&cell=s01");
+    expect(of("s01").url).toBe("/events?scope=all&lease=1&last_event_id=s01.1&cell=s01");
   });
 
   it("a Cell cursor that has not moved for over STALE_MS is not resumed when the Cell returns", async () => {

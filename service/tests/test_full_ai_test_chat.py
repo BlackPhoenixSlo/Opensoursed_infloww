@@ -123,7 +123,7 @@ def case_strip_emojis_config():
         _store_config(A, {})
     kept, gone = (" ".join(p["text"] for p in x.json()["parts"]) for x in (ck, dr))
     assert "😏" in kept and "hii" in kept, kept
-    assert "😏" not in gone and "hii" in gone and "tonight" in gone, gone
+    assert "😏" not in gone and "hii" in gone and "what are u up" in gone, gone
     ck_row, dr_row = _rows(A, pair)
     assert "😏" not in json.dumps(_reply(dr_row)["parts"], ensure_ascii=False), _reply(dr_row)["parts"]
 

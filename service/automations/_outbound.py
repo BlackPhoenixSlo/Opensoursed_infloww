@@ -66,7 +66,7 @@ async def finalize_draft(
             leak = list(dict.fromkeys([*leak, *refix]))
         text = fixed
     if strip_emoji:
-        text = strip_emojis(text)
+        text = strip_emojis(text, breaks=True)
     return text, leak
 
 

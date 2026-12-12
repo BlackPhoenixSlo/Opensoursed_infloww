@@ -170,7 +170,7 @@ export function useFalseEmptyTripwire(owner: string | undefined, unanswered = fa
   useEffect(() => {
     if (owner) dispatch({ type: "falseEmpty", owner, unanswered, fg: perfFgNow() });
   });
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!owner) return;
     dispatch({ type: "empty", owner, shown: true, unanswered, opId: perfOpId("wait.inbox.empty"), fg: perfFgNow() });
     return () => dispatch({ type: "empty", owner, shown: false, opId: "", fg: perfFgNow() });

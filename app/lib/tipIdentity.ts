@@ -48,23 +48,25 @@ const findExact = (entries: readonly TipEntry[], aid: string, ids: readonly stri
 const pairable = (e: TipEntry, t: TipSeen, side: Side) =>
   opens(e, side) && (side === "toast" || !!e.chatLink) && e.aid === t.aid && e.fan === t.fan;
 
+function nearby(entries: readonly TipEntry[], t: TipSeen, side: Side, at: number, now: number): number[] {
+  if (t.cents == null || !saleSoundFresh(at, now)) return [];
+  const near = entries.flatMap((e, i) => (pairable(e, t, side) && e.cents === t.cents && Math.abs((e.at ?? Infinity) - at) <= TIP_PAIR_MS ? [i] : []));
+  return near.sort((a, b) => Math.abs((entries[a].at ?? Infinity) - at) - Math.abs((entries[b].at ?? Infinity) - at));
+}
+
 function guess(entries: readonly TipEntry[], t: TipSeen, now: number): number {
-  const at = t.at;
   const side = sideOf(t.ids);
-  if (at == null || t.cents == null || (side === "toast" && !t.chatLink) || !saleSoundFresh(at, now)) return -1;
-  const dt = (e: TipEntry) => Math.abs((e.at ?? Infinity) - at);
-  const near = entries.flatMap((e, i) => (pairable(e, t, side) && e.cents === t.cents && dt(e) <= TIP_PAIR_MS ? [i] : []));
-  return near.length ? near.reduce((a, i) => (dt(entries[i]) < dt(entries[a]) ? i : a)) : -1;
+  if (t.at == null || (side === "toast" && !t.chatLink)) return -1;
+  return nearby(entries, t, side, t.at, now)[0] ?? -1;
 }
 
 export function lookTip(entries: readonly TipEntry[], t: TipSeen, now: number): readonly string[] {
   const i = findExact(entries, t.aid, t.ids);
   if (i >= 0) return [...new Set([...idsOfEntry(entries[i]), ...t.ids])];
   const side = sideOf(t.ids);
-  if (t.cents == null || (side === "toast" && t.chatLink === false)) return t.ids;
-  const near = entries.filter((e) => pairable(e, t, side) && e.cents === t.cents
-    && e.at != null && saleSoundFresh(e.at, now));
-  return near.length === 1 ? [...idsOfEntry(near[0]), ...t.ids] : t.ids;
+  if (side === "toast" && t.chatLink === false) return t.ids;
+  const near = nearby(entries, t, side, t.at ?? now, now);
+  return near.length === 1 ? [...idsOfEntry(entries[near[0]]), ...t.ids] : t.ids;
 }
 
 export function seeTip(entries: readonly TipEntry[], t: TipSeen, now: number): TipSeeResult {

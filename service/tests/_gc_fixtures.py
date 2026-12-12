@@ -57,9 +57,11 @@ def _use_fake(folders: dict | None = None) -> FakeOF:
     return fake
 
 
-def _patch_llm(reply: str = "heyy what are you up to tonight? 😏") -> None:
+def _patch_llm(reply: str = "heyy what are you up to tonight? 😏", caption: str = "") -> None:
+    from automations.wcfi_caption import CHAT_PURPOSE
+
     async def _fake_chat(**kw):
-        return SimpleNamespace(content=reply, call_id=1)
+        return SimpleNamespace(content=caption if kw.get("purpose") == CHAT_PURPOSE else reply, call_id=1)
     llm_client.chat = _fake_chat  # type: ignore[attr-defined]
 
 

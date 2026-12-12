@@ -21,5 +21,5 @@ export function VoicePlayer({ url, accountId, mediaId, autoPlay, className }: {
   const src = proxyImage(url, accountId, mediaId);
   return src
     ? <audio src={src} controls autoPlay={autoPlay} preload="none" aria-label="Voice message" className={className} />
-    : <span className="text-xs opacity-70">audio</span>;
+    : <span role="status" data-testid="voice-processing" className="text-xs opacity-70 animate-pulse">processing…</span>;
 }

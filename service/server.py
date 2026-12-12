@@ -6515,6 +6515,7 @@ async def sse_events(
       ?scope=all                    — every event of the session's Creators
       ?scope=model:<account_id>     — only that Creator (403 if not the session's)
       ?scope=badges                 — only any-scope (badge) frames of the session's Creators
+      ?scope=money                  — idle app tab: only sale, tip and new-subscriber frames; no OF reads
 
     Only the session's Creators' events reach it (owner: its accounts;
     chatter: the union its Agencies grant), plus its Agencies' own events.

@@ -14,7 +14,7 @@ def case_module_is_pure() -> None:
     tree = ast.parse(Path(b.__file__).read_text(encoding="utf-8"))
     mods = {a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
     mods |= {n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
-    assert mods <= {"__future__", "re", "random", "typing"}, mods
+    assert mods <= {"__future__", "re", "random", "typing", "_textutil"}, mods
     from automations import _reply_shape as rs
     from automations import autoreply as ar
     from automations import welcome_chatter_for_info as wc
@@ -46,6 +46,33 @@ def case_split_for_bubbles_table() -> None:
         assert len(got) <= cap and not any("—" in p or "–" in p for p in got), got
     assert b._merge_orphans(["hey?", "😏"]) == ["hey? 😏"]
     assert b._cap_one_question(["oh yeah?", "how old r u?"]) == ["oh yeah", "how old r u?"]
+
+
+def case_mid_emoji_is_a_bubble_split_on_and_stripped() -> None:
+    from automations._textutil import EMOJI_BREAK, strip_emojis
+    rows = [
+        ("damn 😏 straight to business huh", 2, "auto",
+         ["damn 😏", "straight to business huh"], ["damn", "straight to business huh"]),
+        ("bet that keeps u busy 😌 where you from jack", 4, "auto",
+         ["bet that keeps u busy 😌", "where you from jack"], ["bet that keeps u busy", "where you from jack"]),
+        ("bet that keeps u busy 😌 where you from jack", 3, "clause",
+         ["bet that keeps u busy 😌", "where you from jack"], ["bet that keeps u busy", "where you from jack"]),
+        ("lol 😂 ok 😏 what u doing", 4, "auto", ["lol 😂", "ok 😏", "what u doing"], ["lol", "ok", "what u doing"]),
+        ("hey 😏 😂, ok then", 2, "auto", ["hey 😏 😂", "ok then"], ["hey", "ok then"]),
+        ("haha 😂! ok", 2, "auto", ["haha 😂!", "ok"], ["haha !", "ok"]),
+        ("hey whats up 😏", 2, "auto", ["hey whats up 😏"], ["hey whats up"]),
+        ("😏 hey whats up", 2, "auto", ["😏 hey whats up"], ["hey whats up"]),
+        ("😏😏", 4, "auto", ["😏😏"], [""]),
+        ("hey 😏\nwhat's up", 2, "auto", ["hey 😏", "what's up"], ["hey", "what's up"]),
+        ("lol 😂 ok 😏 what u doing", 2, "auto", ["lol 😂 ok 😏 what u doing"], ["lol ok what u doing"]),
+        ("damn 😏 straight to business huh", 1, "single",
+         ["damn 😏 straight to business huh"], ["damn straight to business huh"]),
+    ]
+    for text, cap, split, on, off in rows:
+        for mode, src, want in (("on", text, on), ("off", strip_emojis(text, breaks=True), off)):
+            got = b.split_for_bubbles(src, cap, rng=random.Random(0), split=split)
+            assert got == want, (mode, text, cap, split, got)
+            assert not any(EMOJI_BREAK in p for p in got), got
 
 
 def case_seeded_rng_is_deterministic() -> None:

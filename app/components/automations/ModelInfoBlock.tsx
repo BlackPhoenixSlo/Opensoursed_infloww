@@ -7,6 +7,7 @@ import { FormBlock } from "@/components/automations/automationPage";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { ifConfirm } from "@/components/ui/ifConfirm";
 import { IfButton, IfInput, IfTextArea, SaveRow, saveVerdict } from "@/components/ui/infloww";
+import { DescribeVaultButton } from "@/components/vault/DescribeVaultButton";
 import { useAccountConfig, useAccountConfigBusy, useSaveAccountConfig, type AccountConfigResp } from "@/hooks/useAccountConfig";
 import { relay } from "@/lib/relay";
 
@@ -115,6 +116,7 @@ function ModelInfoForm({ accountId, resp, draftFromImages, saveNote }: {
           {draft.notes.map((n) => <li key={n}>{n}</li>)}
         </ul>
       )}
+      {draft.notes.includes(NEED_DESCRIBE) && <DescribeVaultButton accountId={accountId} />}
     </>
   );
 }

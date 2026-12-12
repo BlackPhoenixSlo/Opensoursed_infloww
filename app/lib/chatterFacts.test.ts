@@ -862,7 +862,7 @@ describe("net.sse counts reconnect episodes", () => {
     return { ES, eventBus, reconnects };
   }
 
-  it("wired to the real event stream: lost + failed retry + reopen = 1; app pause/resume adds none", async () => {
+  it("wired to the real event stream: lost + failed retry + reopen = 1; app idle/wake adds none", async () => {
     const { ES, eventBus, reconnects } = await wiredBus();
     ES.all.at(-1)!.fire("open");
     ES.all.at(-1)!.fire("error");
@@ -872,8 +872,8 @@ describe("net.sse counts reconnect episodes", () => {
     ES.all.at(-1)!.fire("open");
     expect(ES.all.length).toBeGreaterThanOrEqual(3);
     await vi.advanceTimersByTimeAsync(20_000);
-    eventBus.pause();
-    eventBus.resume();
+    eventBus.idle(true);
+    eventBus.idle(false);
     await vi.advanceTimersByTimeAsync(50);
     ES.all.at(-1)!.fire("open");
     expect(reconnects()).toEqual([1]);

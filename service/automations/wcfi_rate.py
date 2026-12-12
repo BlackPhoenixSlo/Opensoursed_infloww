@@ -1082,7 +1082,7 @@ async def _discount(t, slot: int, *, since: datetime | None, anchor: datetime | 
     stamps = _NopicStamps(t, slot, others, still) if nopic else _DiscountStamps(t, slot, others)
     outcome = await wc._send_closing_ppv(t.client, aid, fid, ppv, dry_run=t.cfg.dry_run,
                                          check_turn=lambda: wc._check_turn(t, media=True), stamps=stamps,
-                                         revalidate=wc._bundle_recheck(t, ppv, hold=False, exclude_message_ids=exclude))
+                                         revalidate=wc._bundle_recheck(t, ppv, exclude_message_ids=exclude))
     if outcome == "sent":
         t.out.replies_sent += 1
         t.sent_ok = True

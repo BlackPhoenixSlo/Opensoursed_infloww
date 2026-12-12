@@ -209,7 +209,7 @@ async function fetchPage(
 
   if (scope.kind === "model") {
     const [accountId] = readFrom;
-    const watch = controlWatch([accountWaitKey(accountId)]);
+    const watch = cellMode() ? controlWatch([accountWaitKey(accountId)]) : null;
     try {
       const resp = await relay.get<ScannedChatsResponse>(
         path, { accountId, priority, ...tag }, signal, { refresh },
@@ -225,10 +225,10 @@ async function fetchPage(
     } catch (err) {
       perfError(opId, "chat.list", { message: (err as Error)?.message });
       markIfUnknown(accountId, err, seen);
-      noteAccountRead(accountId, err, watch.waited());
+      noteAccountRead(accountId, err, watch?.waited());
       throw err;
     } finally {
-      watch.end();
+      watch?.end();
     }
   }
 

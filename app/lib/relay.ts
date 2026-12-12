@@ -92,6 +92,7 @@ export interface RelayContext {
   opId?: string;
   opPart?: number;
   afterOp?: string;
+  ordered?: boolean;
   rid?: string;
   up?: readonly string[];
 }
@@ -392,12 +393,6 @@ const FETCH_PRIORITY = (() => {
   return read;
 })();
 
-let sendsOrdered = false;
-
-export function relayOrdersSends(): boolean {
-  return sendsOrdered;
-}
-
 let writesInFlight = 0;
 let lastWriteDone = -Infinity;
 
@@ -451,7 +446,7 @@ export async function request<T = unknown>(
     const res = cells ? await fetchRenewing(url, reqInit, waitKeys(ctx?.cellId, account)) : await fetch(url, reqInit);
     const rid = res.headers?.get("x-request-id") ?? undefined;
     if (ctx && "rid" in ctx) ctx.rid = rid;
-    if (ctx && "afterOp" in ctx) sendsOrdered = res.headers?.get("x-after-op") != null;
+    if (ctx && "ordered" in ctx) ctx.ordered = res.headers?.get("x-after-op") != null;
     noteUpstream(ctx?.up, res.headers?.get("server-timing"), rid);
     if (res.status === 401) clearScopedEtagCache();
     if (res.status === 304 && cachedEtag) {

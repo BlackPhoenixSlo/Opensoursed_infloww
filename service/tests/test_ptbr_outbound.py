@@ -256,7 +256,7 @@ async def case_finalize_draft_guards_negated_rival_profiles_before_stripping() -
     from automations._outbound import finalize_draft
     from automations._textutil import strip_emojis
 
-    deflections = {strip_emojis(text) for text in _voice.HER.off_deflections}
+    deflections = {strip_emojis(text, breaks=True) for text in _voice.HER.off_deflections}
     with _platforms({PRIV: "privacy"}):
         for text in _EMOJI_RIVAL_PROFILES:
             out, reasons = await finalize_draft(text, account_id=PRIV, fan_id=1, purpose="t", strip_emoji=True)
@@ -264,7 +264,7 @@ async def case_finalize_draft_guards_negated_rival_profiles_before_stripping() -
         out, reasons = await finalize_draft(
             _EMOJI_RIVAL_REFUSAL, account_id=PRIV, fan_id=1, purpose="t", strip_emoji=True,
         )
-    assert (out, reasons) == ("não tenho onlyfans , só privacy", [])
+    assert (out, reasons) == ("não tenho onlyfans\u2063só privacy", [])
 
 
 async def case_finalize_draft_rivals_keyed_on_platform() -> None:

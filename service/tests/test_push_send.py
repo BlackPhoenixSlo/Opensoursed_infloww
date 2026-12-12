@@ -162,7 +162,7 @@ def test_one_push_per_notice_headers_and_payload():
         await events.broadcast({"chat_responded": {}, "__account_id": A})
         await _settle()
         assert [p["tag"] for p in b.got] == [f"{A}:9001", f"{A}:m777"], b.got
-        assert b.got[0] == pn.payload(pn.notices_for(purchase(9001))[0])
+        assert b.got[0] == pn.payload(pn.notices_for({**purchase(9001), "__st": b.got[0]["at"]})[0])
         assert b.got[1]["type"] == "tip" and b.got[1]["body"] == "Tipped you $5"
         h = svc.reqs[0].headers
         assert h["ttl"] == "14400" and h["urgency"] == "high" and h["content-encoding"] == "aes128gcm"

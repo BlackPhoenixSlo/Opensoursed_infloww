@@ -61,6 +61,7 @@ function GetToKnowFans({ accountId, creators }: { accountId: string; creators: C
   const rule = rules.find((r) => r.is_enabled) ?? rules[0] ?? null;
   const on = rules.some((r) => r.is_enabled);
   const meta = kindsQ.data?.find((k) => k.kind === KIND);
+  const chatterOnly = !useOptionalUser()?.user && !!useOptionalChatter()?.chatter;
 
   const actions = (
     <>
@@ -98,7 +99,7 @@ function GetToKnowFans({ accountId, creators }: { accountId: string; creators: C
           <RuleSettings accountId={accountId} rule={rule} meta={meta} welcomeFrom={automationWelcome(rulesQ.data)} />
         )}
 
-        <ModelInfoBlock accountId={accountId} />
+        <ModelInfoBlock accountId={accountId} draftFromImages={!chatterOnly} />
       </div>
     </PageFrame>
   );

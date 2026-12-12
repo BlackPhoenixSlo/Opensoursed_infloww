@@ -100,14 +100,20 @@ describe("backoff", () => {
     ["CLOSED on the current socket", giveUp, [5_000], { readyState: CLOSED }],
     ["CONNECTING (the browser retries itself)",
       (s) => ({ type: "Errored", now: T, ready: CONNECTING, gen: s.gen }), [], { readyState: CONNECTING }],
-    ["CLOSED on an earlier socket", (s) => ({ type: "Errored", now: T, ready: CLOSED, gen: s.gen - 1 }), [], { readyState: CLOSED }],
     ["with no socket", (s) => ({ type: "Errored", now: T, ready: null, gen: s.gen }), [], {}],
   ])("an error, %s: retries armed %j, `__error` %j", (_n, err, armed, payload) => {
     const d = step(live(), err);
     expect(retries(d.effects)).toEqual(armed);
     expect(d.state.lastEventAt).toBe(0);
     expect(d.effects.slice(0, 2)).toEqual([
-      { type: "NotifyConnected", connected: false }, { type: "Apply", events: [["__error", payload]] }]);
+      { type: "NotifyConnected", link: "down" }, { type: "Apply", events: [["__error", payload]] }]);
+  });
+
+  it("an error from an earlier socket is ignored", () => {
+    const s = live();
+    const d = decide(s, { type: "Errored", now: T, ready: CLOSED, gen: s.gen - 1 });
+    expect(d.effects).toEqual([]);
+    expect(d.state).toBe(s);
   });
 
   it("a second give-up while a retry is armed arms nothing and keeps the delay", () => {
@@ -132,8 +138,8 @@ describe("renew on a refused open", () => {
   const wokeAt = (now: number): Make => ({ type: "Woke", now });
   const connecting: Make = (s) => ({ type: "Errored", now: T, ready: CONNECTING, gen: s.gen });
   const worked: Make = { type: "PassRenewed" };
-  const failed: Make = { type: "RenewFailed" };
-  const denied: Make = { type: "RenewFailed", denied: true };
+  const failed: Make = { type: "RenewFailed", outcome: "retry" };
+  const denied: Make = { type: "RenewFailed", outcome: "denied" };
   const flaps = (n: number) => Array.from({ length: n }, (_, i) => [refusedAt(T + i * 5_000), worked, openedAt(T + i * 5_000 + 1)]).flat();
   const wakes = (from: number, n: number, gap: number) => Array.from({ length: n }, (_, i) => wokeAt(from + i * gap));
 
@@ -155,10 +161,8 @@ describe("renew on a refused open", () => {
       [refusedAt(T), denied, ...wakes(T + RENEW_GAP_MS, 3, RENEW_GAP_MS), refusedAt(T + 2 * RENEW_GAP_MS)], 1],
     ["signed out, then a new scope: refused asks again",
       [refusedAt(T), denied, { type: "SetScope", scope: "badges", now: T + 1 }, (s) => ({ type: "RestartFired", token: s.restart! }), refusedAt(T + RENEW_GAP_MS)], 2],
-    ["signed out, idle Pause and Resume: still asks nothing",
-      [refusedAt(T), denied, { type: "Pause" }, { type: "Resume" }, refusedAt(T + RENEW_GAP_MS), wokeAt(T + 2 * RENEW_GAP_MS)], 1],
-    ["idle pause: renew fails, Pause, wake dropped, Resume, refused at 6 s and 30 s",
-      [refusedAt(T), failed, { type: "Pause" }, wokeAt(T + 5_000), { type: "Resume" }, refusedAt(T + 6_000), refusedAt(T + RENEW_GAP_MS)], 2],
+    ["signed out, signed back in, the stream opened, then refused: asks again",
+      [refusedAt(T), denied, openedAt(T + 1), refusedAt(T + RENEW_GAP_MS)], 2],
     ["guard: browser reconnecting itself (CONNECTING)", [connecting, connecting], 0],
     ["guard: CLOSED on an earlier socket", [(s) => ({ type: "Errored", now: T, ready: CLOSED, gen: s.gen - 1 })], 0],
   ])("%s: %i renew(s)", (_n, inputs, want) => {
@@ -201,7 +205,6 @@ describe("renew on a refused open", () => {
 
   it.each<[string, Make[]]>([
     ["Pause", [{ type: "Pause" }]],
-    ["Pause, Resume", [{ type: "Pause" }, { type: "Resume" }]],
     ["a fresh pass", [worked]],
     ["the stream opened", [retryFired, openedAt(T + 1)]],
   ])("%s cancels the armed RenewDue", (_n, inputs) => {
@@ -239,7 +242,7 @@ describe("renew on a refused open", () => {
   });
 });
 
-describe("pause / resume", () => {
+describe("pause", () => {
   it.each<[string, Make[]]>([
     ["RetryFired after Pause", [{ type: "Pause" }]],
     ["RetryFired after Pause then a scope change", [{ type: "Pause" }, scopeTo("model:7"), restartFired]],
@@ -259,26 +262,9 @@ describe("pause / resume", () => {
   });
 
   it.each<[string, Make[], { scope: Scope; lastEventId: string }[]]>([
-    ["resume reopens from the last event id", [{ type: "Pause" }, { type: "Resume" }],
-      [{ scope: "all", lastEventId: "e1.1" }]],
     ["a scope change while paused opens nothing", [{ type: "Pause" }, scopeTo("model:7"), restartFired], []],
-    ["…and resume then opens the new scope, from the last event id",
-      [{ type: "Pause" }, scopeTo("model:7"), restartFired, { type: "Resume" }],
-      [{ scope: "model:7", lastEventId: "e1.1" }]],
-    ["pause twice, resume once", [{ type: "Pause" }, { type: "Pause" }, { type: "Resume" }],
-      [{ scope: "all", lastEventId: "e1.1" }]],
-    ["resume while not paused is a no-op", [{ type: "Resume" }], []],
-    ["a frame without an id keeps the last one", [frame(T + 1), { type: "Pause" }, { type: "Resume" }],
-      [{ scope: "all", lastEventId: "e1.1" }]],
-    ["a frame with an id moves it", [frame(T + 1, [], "e1.2"), { type: "Pause" }, { type: "Resume" }],
-      [{ scope: "all", lastEventId: "e1.2" }]],
   ])("%s", (_n, evs, want) => {
     expect(opens(settle(live(), evs).effects)).toEqual(want);
-  });
-
-  it("resume after a give-up starts the backoff where it was (only Opened resets it)", () => {
-    const { s } = failNTimes(opened(), 2);
-    expect(retries(settle(s, [{ type: "Pause" }, { type: "Resume" }, giveUp]).effects)).toEqual([20_000]);
   });
 });
 
@@ -403,8 +389,6 @@ describe("idle window: money only", () => {
   it.each<[string, Make[], { scope: Scope; lastEventId: string }[]]>([
     ["idle twice: one money reopen", [IDLE, IDLE], [{ scope: "money", lastEventId: "e1.1" }]],
     ["awake while not idle is a no-op", [wake("e1.1")], []],
-    ["paused and idle: nothing opens until Resume, which opens the full scope from the idle-start cursor",
-      [{ type: "Pause" }, IDLE, frame(T + 1, [], "e1.2"), wake("e1.1"), { type: "Resume" }], [{ scope: "all", lastEventId: "e1.1" }]],
   ])("%s", (_n, evs, want) => {
     expect(opens(settle(live(), evs).effects)).toEqual(want);
   });
@@ -448,13 +432,10 @@ describe("listeners that call back into the bus", () => {
       ["After", "Apply", "Close", "NotifyConnected", "Close"], []],
     ["a pause from an `__error` listener: no retry armed",
       live, [giveUp], isApplyOf("__error"), [{ type: "Pause" }],
-      ["NotifyConnected", "Apply", "Close"], [{ readyState: CLOSED }]],
+      ["NotifyConnected", "Apply", "Close", "NotifyConnected"], [{ readyState: CLOSED }]],
     ["a pause from the error's state listener: `__error` reads the socket it left (none)",
       live, [giveUp], isNotify, [{ type: "Pause" }],
-      ["NotifyConnected", "Close", "Apply"], [{}]],
-    ["a resume from the pause's state listener: one socket opened, the pause's Connect superseded",
-      live, [{ type: "Pause" }], isNotify, [{ type: "Resume" }],
-      ["Close", "NotifyConnected", "Close", "Open"], []],
+      ["NotifyConnected", "Close", "NotifyConnected", "Apply"], [{}]],
   ])("%s", (_n, from, inputs, when, call, want, wantErrors) => {
     const d = settle(from(), inputs, once(when, call));
     expect(kinds(d.effects)).toEqual(want);
@@ -464,7 +445,7 @@ describe("listeners that call back into the bus", () => {
 });
 
 describe("staleness", () => {
-  const DOWN: BusEffect = { type: "NotifyConnected", connected: false };
+  const DOWN: BusEffect = { type: "NotifyConnected", link: "down" };
   it.each<[string, number, number | null, boolean, BusEffect[]]>([
     ["OPEN, frame 1 ms ago", T + 1, OPEN, true, []],
     ["OPEN, frame just inside STALE_MS", T + STALE_MS - 1, OPEN, true, []],
@@ -473,10 +454,10 @@ describe("staleness", () => {
     ["no frame for STALE_MS but no socket", T + STALE_MS, null, false, [DOWN]],
   ])("StaleTick, %s: connected=%s, no reopen", (_n, now, ready, connected, want) => {
     const s = live();
-    expect(s.reported).toBe(true);
+    expect(s.reported).toBe("up");
     const d = step(s, { type: "StaleTick", now, ready });
     expect(d.effects).toEqual(want);
-    expect(d.state.reported).toBe(connected);
+    expect(d.state.reported).toBe(connected ? "up" : "down");
   });
 
   const reopens = (fx: BusEffect[]) => fx.filter((e) => e.type === "Close" || e.type === "Open");
@@ -531,11 +512,10 @@ describe("staleness", () => {
   });
 
   it.each<[string, number | null]>([["no socket", null], ["a socket still reporting OPEN", OPEN]])(
-    "guard: paused bus, %s: no reopen however long the silence; Resume opens with the last event id", (_n, ready) => {
+    "guard: paused bus, %s: no reopen however long the silence", (_n, ready) => {
       const s = step(live(), { type: "Pause" }).state;
       const d = settle(s, [tick(T + STALE_MS, ready), tick(T + 10 * STALE_MS, ready)]);
       expect(reopens(d.effects)).toEqual([]);
-      expect(opens(step(d.state, { type: "Resume" }).effects)).toEqual([{ scope: "all", lastEventId: "e1.1" }]);
     });
 
   it("guard: a retry armed by the error path: the stale tick leaves the reopen to it", () => {
@@ -552,8 +532,8 @@ describe("staleness", () => {
     expect(reopens(settle(s, [tick(T + STALE_MS), tick(T + 10 * STALE_MS)]).effects)).toEqual([]);
   });
 
-  describe("the silence clock restarts on every sign of life", () => {
-    it("ticks before the first frame, frames for an hour, then Errored(CONNECTING): no reopen before STALE_MS from the error", () => {
+  describe("the silence clock restarts on a frame or a fresh socket's first open, never on the browser's own retries", () => {
+    it("ticks before the first frame, frames for an hour, then Errored(CONNECTING): reopens STALE_MS after the last frame", () => {
       const s0 = settle(opened(), [tick(T - TICK_MS, CONNECTING), opened_(T), frame(T, [], "e1.1")]).state;
       const pings = Array.from({ length: 180 }, (_, i) => frame(T + (i + 1) * 20_000));
       const hour = run(s0, merged(pings, ticks(TICK_MS, 3_600_000)));
@@ -561,8 +541,27 @@ describe("staleness", () => {
       const E = T + 3_600_000 + 1_000;
       const after = run(hour.s, [{ type: "Errored", now: E, ready: CONNECTING, gen: hour.s.gen },
         ...ticks(3_600_000 + TICK_MS, 3_600_000 + 2 * STALE_MS, TICK_MS, CONNECTING)]);
-      expect(after.reopenedAt[0]).toBeGreaterThanOrEqual(E - T + STALE_MS);
-      expect(after.reopenedAt[0]).toBeLessThan(E - T + STALE_MS + TICK_MS);
+      expect(after.reopenedAt[0]).toBeGreaterThanOrEqual(3_600_000 + STALE_MS);
+      expect(after.reopenedAt[0]).toBeLessThan(3_600_000 + STALE_MS + TICK_MS);
+    });
+
+    const connecting = (now: number): Make => (s) => ({ type: "Errored", now, ready: CONNECTING, gen: s.gen });
+    it.each<[string, (t: number) => Make[]]>([
+      ["Errored(CONNECTING) every 20 s", (t) => [connecting(T + t)]],
+      ["Errored(CONNECTING) then Opened every 20 s (empty 200s)", (t) => [connecting(T + t), opened_(T + t + 1)]],
+    ])("live, then %s with no frame: one stale reopen at STALE_MS, reported down; the next frame brings it back", (_n, loop) => {
+      let s = live();
+      const fx: BusEffect[] = [];
+      let reopenedAt = -1;
+      for (let t = TICK_MS; t <= 2 * STALE_MS && reopenedAt < 0; t += TICK_MS) {
+        const d = settle(s, [...(t % 20_000 === 0 ? loop(t) : []), tick(T + t, CONNECTING)]);
+        if (opens(d.effects).length) reopenedAt = t;
+        fx.push(...d.effects);
+        s = d.state;
+      }
+      expect(reopenedAt).toBe(STALE_MS);
+      expect(fx.filter((e) => e.type === "NotifyConnected")).toEqual([DOWN]);
+      expect(step(s, frame(T + STALE_MS + 1)).effects).toContainEqual({ type: "NotifyConnected", link: "up" });
     });
 
     it("a socket that sat in CONNECTING ~44 s, then opens: not closed before STALE_MS from the open", () => {
@@ -604,7 +603,7 @@ describe("staleness", () => {
   });
 
   describe("a stale reopen is one transition: close, report down once, then reopen", () => {
-    const isDown = (fx: BusEffect) => fx.type === "NotifyConnected" && !fx.connected;
+    const isDown = (fx: BusEffect) => fx.type === "NotifyConnected" && fx.link === "down";
 
     it("queued frames apply before the close, never after a Pause issued from the down callback", () => {
       const hot = settle(live(), [frame(T + 1, dms(1, 2, 3))]).state;
@@ -657,7 +656,47 @@ describe("staleness", () => {
       { type: "StaleTick", now: T + 5_000, ready: OPEN }, { type: "StaleTick", now: T + 10_000, ready: OPEN }], [true]],
   ])("NotifyConnected timing: %s", (_n, evs, want) => {
     const { effects } = settle(opened(), evs);
-    expect(effects.flatMap((e) => (e.type === "NotifyConnected" ? [e.connected] : []))).toEqual(want);
+    expect(effects.flatMap((e) => (e.type === "NotifyConnected" ? [e.link === "up"] : []))).toEqual(want);
+  });
+});
+
+describe("planned reopens (rescope, idle, wake, pause) are not outages", () => {
+  const notifies = (fx: BusEffect[]) => fx.flatMap((e) => (e.type === "NotifyConnected" ? [e.link] : []));
+  const down = () => step(live(), { type: "StaleTick", now: T + 1, ready: null }).state;
+  const wake: BusInput = { type: "Active", from: null, now: T, skip: new Set() };
+  const planned: [string, Make[]][] = [
+    ["SetScope + restart", [scopeTo("model:7"), restartFired]],
+    ["Idle", [{ type: "Idle" }]],
+    ["Idle + Active", [{ type: "Idle" }, wake]],
+  ];
+  const reopened = () => settle(live(), [scopeTo("model:7"), restartFired]).state;
+
+  it.each([...planned, ["Pause", [{ type: "Pause" }]] as [string, Make[]]])("%s on a live stream: reopening, never down", (_n, how) => {
+    expect(notifies(settle(live(), how).effects)).toEqual(["reopening"]);
+  });
+
+  it.each(planned)("%s on a down stream: stays down", (_n, how) => {
+    const s = down();
+    expect(s.reported).toBe("down");
+    const d = settle(s, how);
+    expect(notifies(d.effects)).toEqual([]);
+    expect(d.state.reported).toBe("down");
+  });
+
+  it("Pause on a down stream ends the outage", () => {
+    expect(notifies(step(down(), { type: "Pause" }).effects)).toEqual(["reopening"]);
+  });
+
+  it.each<[string, Make[], string[]]>([
+    ["its first frame: up", [frame(T + 1)], ["up"]],
+    ["Opened and ticks inside STALE_MS: still reopening", [{ type: "Opened", now: T + 1, ready: OPEN },
+      { type: "StaleTick", now: T + 5_000, ready: OPEN }, { type: "StaleTick", now: T + STALE_MS, ready: OPEN }], []],
+    ["Errored(CONNECTING): down", [(s) => ({ type: "Errored", now: T + 1, ready: CONNECTING, gen: s.gen })], ["down"]],
+    ["Errored(CLOSED): down", [(s) => ({ type: "Errored", now: T + 1, ready: CLOSED, gen: s.gen })], ["down"]],
+    ["silent past STALE_MS: stale reopen, down",
+      Array.from({ length: STALE_MS / TICK_MS + 1 }, (_, i): BusInput => ({ type: "StaleTick", now: T + 1 + i * TICK_MS, ready: CONNECTING })), ["down"]],
+  ])("a planned reopen, then %s", (_n, after, want) => {
+    expect(notifies(settle(reopened(), after).effects)).toEqual(want);
   });
 });
 
@@ -752,7 +791,6 @@ describe("scope", () => {
     const first = (cursor: string) => settle(seeded(cursor), [scopeTo("all"), restartFired]).state;
     const wasOpen = (cursor: string) => settle(first(cursor), [{ type: "Opened", now: T, ready: OPEN }]).state;
     const reopens: [string, Make[]][] = [
-      ["Pause + Resume", [{ type: "Pause" }, { type: "Resume" }]],
       ["a failed connect + its retry", [giveUp, retryFired]],
     ];
     const rows: [string, () => BusState, Make[], string, number][] = [

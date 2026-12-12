@@ -15,6 +15,8 @@ import { unsaved } from "@/components/automations/sentDraft";
 import { FormBlock, NoCreator, SwitchRow, useAutomationCreator } from "@/components/automations/automationPage";
 import type { CreatorPick } from "@/components/shell/CreatorRail";
 import { PageFrame } from "@/components/shell/PageFrame";
+import { useOptionalChatter } from "@/contexts/ChatterContext";
+import { useOptionalUser } from "@/contexts/UserContext";
 import { useAccountConfig, useAccountConfigBusy, useSaveAccountConfig, type AccountConfigResp, type BrainConfig } from "@/hooks/useAccountConfig";
 import {
   useAutoreplyConfig,
@@ -95,6 +97,7 @@ function AutoReplyFields({
   const switchM = useSwitchAutoreply(accountId);
   const brainM = useSaveAccountConfig(accountId);
   const brainBusy = useAccountConfigBusy(accountId);
+  const chatterOnly = !useOptionalUser()?.user && !!useOptionalChatter()?.chatter;
   const [state, dispatch] = useReducer(autoReplyReducer, undefined, () => initState({ ...defaults, ...stored }, brain));
   // One Save, two PUTs: pending until both settle, failed if either did, so a half-landed Save never reads "Saved".
   const saveM = useMutation<void, Error, { reply: AutoreplyConfig; brain: BrainConfig | null }>({
@@ -253,7 +256,7 @@ function AutoReplyFields({
 
         <SaveRow save={verdict} onSave={save} disabled={noSource || switchM.isPending || brainBusy} />
 
-        {brain && <ModelInfoBlock accountId={accountId} />}
+        {brain && <ModelInfoBlock accountId={accountId} draftFromImages={!chatterOnly} />}
       </div>
     </PageFrame>
   );

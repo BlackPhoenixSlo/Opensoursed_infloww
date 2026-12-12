@@ -84,6 +84,15 @@ export function cappedCount(n: number, limit: number): number {
   return limit > 0 ? Math.min(n, limit) : n;
 }
 
+// Cents per item, MEASURED 2026-08-05 on 18 real stills at DeepInfra's
+// live rates — not the bake-off's original figures. Those were taken when
+// A sent 3 frames and B sent 9; the duration ladder now applies to BOTH,
+// so A sends exactly as many images as B and saves only on the shorter
+// output. A was quoted at 0.011 and really costs ~0.05 — a 5x under-count
+// that made the cheap option look free.
+export const describeCostUsd = (n: number, promptVersion: "v1" | "v2" = "v2"): number =>
+  ((promptVersion === "v2" ? 0.052 : 0.046) * n) / 100;
+
 export async function onDescribeAll(
   mode: "new" | "restage" | "force",
   d: Pick<ManageDeps, "capReason" | "refetchPlan"> & {
@@ -103,13 +112,7 @@ export async function onDescribeAll(
   }
   if (mode !== "new") {
     const n = cappedCount(mode === "force" ? (d.plan?.total ?? 0) : (d.plan?.restage ?? 0), limit);
-    // Cents per item, MEASURED 2026-08-05 on 18 real stills at DeepInfra's
-    // live rates — not the bake-off's original figures. Those were taken when
-    // A sent 3 frames and B sent 9; the duration ladder now applies to BOTH,
-    // so A sends exactly as many images as B and saves only on the shorter
-    // output. A was quoted at 0.011 and really costs ~0.05 — a 5x under-count
-    // that made the cheap option look free.
-    const est = ((promptVersion === "v2" ? 0.052 : 0.046) * n) / 100;
+    const est = describeCostUsd(n, promptVersion);
     const what =
       mode === "force"
         ? `Re-describe ALL ${n} items`

@@ -86,7 +86,7 @@ describe("seeTip: one id per tip across the chat frame, the toasts frame and Web
 });
 
 describe("lookTip: a Web Push only reads the tip entries", () => {
-  const push = (id: string, cents: number | null, fan = "7"): TipSeen => ({ aid: "a", fan, cents, ids: [id] });
+  const push = (id: string, cents: number | null, fan = "7", at?: number): TipSeen => ({ aid: "a", fan, cents, at, ids: [id] });
   const after = (seen: TipSeen[]) => run(seen).at(-1)!.entries;
 
   it.each<[string, TipSeen[], TipSeen, number, string[]]>([
@@ -102,6 +102,8 @@ describe("lookTip: a Web Push only reads the tip entries", () => {
     ["push for another fan", [chat("m1", 0, 1500)], push("900", 1500, "8"), 1_000, ["900"]],
     ["push long after a stale chat tip never guesses", [chat("m1", 0, 1500)], push("900", 1500), 3_600_000, ["900"]],
     ["push next to a chat tip with no `__st` never guesses", [chat("m1", undefined, 1500)], push("900", 1500), 1_000, ["900"]],
+    ["push timed 7 min after an open toasts frame: outside the pair window, as the stream decides", [toast(["900"], 0, 1500)], push("m1", 1500, "7", 7 * 60_000), 7 * 60_000, ["m1"]],
+    ["push timed 2 min after its toasts frame, read 8 min on: the pair window runs on the push's time", [toast(["900"], 0, 1500)], push("m1", 1500, "7", 2 * 60_000), 8 * 60_000, ["900", "m1"]],
   ])("%s", (_name, seen, p, now, want) => {
     const entries = after(seen);
     const before = structuredClone(entries);

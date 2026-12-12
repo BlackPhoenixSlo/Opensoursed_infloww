@@ -67,5 +67,6 @@ export function usePageSave<E extends { type: string }>(
     edit: (a: E) => { if (m.isError) m.reset(); dispatch(a); },
     save: (run: () => void) => { dispatch({ type: "saved" }); run(); },
     ...saveVerdict({ isPending: m.isPending, isSuccess: m.isSuccess, error: m.error }, !pageUnsaved),
+    dirty: pageUnsaved,
   };
 }

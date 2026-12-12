@@ -18,6 +18,7 @@ from automations._common import (
 )
 from automations._outbound import finalize_draft
 from automations._prompt_rules import account_guardrail
+from automations._textutil import unbreak
 from automations._wordfilter import filter_banned, load_banned_words
 from automations.autoreply import (
     _fan_facts, _history, _load_persona, _transcript,
@@ -166,7 +167,7 @@ async def suggest(account_id: str, fan_id: int,
         text, _leak = await finalize_draft(opt, account_id=account_id,
                                            fan_id=int(fan_id), purpose=PURPOSE,
                                            strip_emoji=strip_emoji, v=v, offplatform_jev=False)
-        text = apply_word_restriction(text, restrict=restrict)[:_MAX_CHARS].strip()
+        text = apply_word_restriction(unbreak(text), restrict=restrict)[:_MAX_CHARS].strip()
         kept, _hits = filter_banned([text], banned, banned_mode)
         if kept and kept[0].strip():
             out.append(kept[0])

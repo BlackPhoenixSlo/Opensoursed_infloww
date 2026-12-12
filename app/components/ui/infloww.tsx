@@ -6,6 +6,7 @@ import {
   type ButtonHTMLAttributes, type HTMLAttributes, type LabelHTMLAttributes, type TextareaHTMLAttributes, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from "react";
+import { createPortal } from "react-dom";
 import { usePathname, useRouter } from "next/navigation";
 import { ArrowRight, BookOpen, Calendar, ChevronLeft, SlidersHorizontal } from "lucide-react";
 
@@ -106,11 +107,27 @@ export function IfCard({
 }
 
 
-export interface SaveVerdict { pending: boolean; saved: boolean; error: string | null }
+export interface SaveVerdict { pending: boolean; saved: boolean; error: string | null; dirty?: boolean }
 
 export const saveVerdict = (
   m: { isPending: boolean; isSuccess: boolean; error: Error | null }, clean = true,
 ): SaveVerdict => ({ pending: m.isPending, saved: m.isSuccess && clean, error: m.error ? m.error.message || "Save failed" : null });
+
+const FLOAT = "fixed bottom-[calc(env(safe-area-inset-bottom)+1rem)] left-1/2 z-30 flex -translate-x-1/2 items-center gap-3 "
+  + "rounded-xl border border-border bg-panel px-4 py-2 shadow-lg";
+
+function useOffscreen(on: boolean) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [away, setAway] = useState(false);
+  useEffect(() => {
+    const el = ref.current;
+    if (!on || !el || typeof IntersectionObserver === "undefined") return;
+    const io = new IntersectionObserver(([e]) => setAway(!e.isIntersecting));
+    io.observe(el);
+    return () => io.disconnect();
+  }, [on]);
+  return [ref, on && away] as const;
+}
 
 export function SaveRow({ save, onSave, disabled, warn, label = "Save", form, children }: {
   save: SaveVerdict;
@@ -119,16 +136,26 @@ export function SaveRow({ save, onSave, disabled, warn, label = "Save", form, ch
   label?: string;
   children?: ReactNode;
 } & ({ onSave: () => void; form?: never } | { form: string; onSave?: never })) {
+  const [ref, floating] = useOffscreen(!!save.dirty);
+  const button = (
+    <IfButton type={form ? "submit" : "button"} form={form} variant="primary" onClick={onSave}
+      disabled={save.pending || disabled} className="min-w-[76px]">
+      {save.pending ? "Saving…" : label}
+    </IfButton>
+  );
+  const unsavedNote = save.dirty && !save.pending && <span className="text-[12px] text-muted">Unsaved changes</span>;
   return (
-    <div className="flex items-center gap-3">
-      <IfButton type={form ? "submit" : "button"} form={form} variant="primary" onClick={onSave}
-        disabled={save.pending || disabled} className="min-w-[76px]">
-        {save.pending ? "Saving…" : label}
-      </IfButton>
+    <div ref={ref} className="flex items-center gap-3">
+      {button}
       {children}
       {warn && <span className="text-[12px] text-warn">{warn}</span>}
+      {unsavedNote}
       {save.saved && <span className="text-[12px] text-ok">Saved</span>}
       {save.error && <span className="text-[12px] text-err">{save.error}</span>}
+      {floating && createPortal(
+        <div role="region" aria-label="Unsaved changes" data-save-float="" className={FLOAT}>{button}{unsavedNote}</div>,
+        document.body,
+      )}
     </div>
   );
 }

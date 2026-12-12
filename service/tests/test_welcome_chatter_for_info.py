@@ -1132,7 +1132,7 @@ async def case_seeded_split_never_touches_the_global_rng():
     finally:
         _oac.random = orig
     # …and the seed genuinely drives the non-style outcome (not a constant split)
-    outs = {tuple(_oac.split_for_bubbles(raw, 2, rng=_r.Random(s))) for s in range(30)}
+    outs = {tuple(_oac.split_for_bubbles("lol 😂 ok 😏 what u doing", 2, rng=_r.Random(s))) for s in range(30)}
     assert len(outs) >= 2, f"the seed never changed the split: {outs}"
 
 

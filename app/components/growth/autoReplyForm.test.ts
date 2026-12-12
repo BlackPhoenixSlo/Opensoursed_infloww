@@ -171,7 +171,7 @@ describe("number text: as typed until blur, clamped in the draft and payload", (
 describe("unsaved: 'Saved' only while nothing changed since the last Save sent", () => {
   const delay: AutoReplyAction = { type: "number", k: "delay", raw: "9" };
   it.each<[string, AutoReplyAction[], boolean]>([
-    ["no Save yet", [], true],
+    ["fresh load", [], false],
     ["an edit, no Save yet", [delay], true],
     ["Save", [{ type: "saved" }], false],
     ["edit then Save", [delay, { type: "saved" }], false],

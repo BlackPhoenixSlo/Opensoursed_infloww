@@ -5,7 +5,7 @@ import { useEffect, useReducer, useRef, useState, type ChangeEvent, type Keyboar
 
 import { PHOTO_TYPES, readPhoto } from "@/components/automations/FullAiTestChatWindows";
 import {
-  botLine, buildTurnPayload, canAttach, canBuy, chatTitle, earlyLine, endLine, fanCardRows, FAN_NAME_MAX, GRADUATED_MARK, FAN_TEXT_MAX, gifLine, latestRating, nextPick, paceLine, photoStep as isPhotoStep,
+  botLine, buildTurnPayload, canAttach, canBuy, chatTitle, earlyLine, endError, endLine, fanCardRows, FAN_NAME_MAX, GRADUATED_MARK, FAN_TEXT_MAX, gifLine, latestRating, nextPick, paceLine, photoStep as isPhotoStep,
   pickLine, progressLine, rateLine, sellLine, settingsLine, signalLine,
   type Bubble, type ClosingPpv, type TurnResponse, type WelcomeTestState,
 } from "@/components/automations/welcomeTestChat";
@@ -18,6 +18,7 @@ import { PicRatingGrid } from "@/components/chat/PicRatingGrid";
 import { PPV_BORDER, PPV_FILL, ppvPriceLabel } from "@/components/chat/PpvStatus";
 import { MediaStrip } from "@/components/settings/MediaStrip";
 import { IfButton, IfTextArea } from "@/components/ui/infloww";
+import { DescribeVaultButton } from "@/components/vault/DescribeVaultButton";
 import { JsonBlock } from "@/components/ui/JsonBlock";
 import { MEDIA_PLACEHOLDER } from "@/lib/mediaUrl";
 import { MP } from "@/lib/messagesPro";
@@ -90,6 +91,7 @@ export function WelcomeTestChat({ accountId, media, tuning = null, unsaved = fal
   const started = state.chatId !== null;
   const progress = progressLine(state);
   const end = endLine(state);
+  const endErr = endError(state);
   const rate = rateLine(state);
   const early = earlyLine(state);
   const attachable = canAttach(state);
@@ -165,6 +167,12 @@ export function WelcomeTestChat({ accountId, media, tuning = null, unsaved = fal
             </div>
           )}
           {end && !busy && <p role="status" className={cn(G.endLine, "text-muted")}>{end}</p>}
+          {endErr && !busy && (
+            <div data-testid="end-error" className="flex flex-col items-center gap-2">
+              <p role="alert" className={cn(G.endLine, "text-err")}>{endErr.text}</p>
+              {endErr.describe && <DescribeVaultButton accountId={accountId} />}
+            </div>
+          )}
           {state.error && (
             <div className="flex items-center gap-2 text-xs text-err">
               <span role="alert">{state.error}</span>

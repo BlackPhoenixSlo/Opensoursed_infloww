@@ -304,7 +304,6 @@ describe("a refused Cell stream with the real Cell map", () => {
   });
 
   afterEach(async () => {
-    mods.eventBus.pause();
     mods.eventBus.unwatch();
     mods.cellMap.forgetCellMap();
     (await import("./actorRenew")).resetActorRenewal();

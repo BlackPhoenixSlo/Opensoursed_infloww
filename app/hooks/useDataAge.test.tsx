@@ -120,15 +120,15 @@ describe("useDataAge", () => {
     vi.stubGlobal("EventSource", class { readyState = 1; addEventListener() {} close() { this.readyState = 2; } });
     seed([{ id: "a", freshness: fresh("a", 30 * S) }]);
     const { container } = mount(<Chip aids={["a"]} log={[]} />);
-    eventBus.pause();
+    eventBus.idle(true);
     act(() => { vi.advanceTimersByTime(6 * MIN); });
-    act(() => { eventBus.resume(); });
+    act(() => { eventBus.idle(false); });
     expect(container.textContent).toMatch(/^as of 6 min\|/);
     act(() => {
       dispatchCreatorFreshness(qc, PRINCIPAL, { type: "confirmed", fresh: { a: Date.now() }, now: Date.now(), receivedAt: Date.now() });
     });
     expect(container.textContent).toBe("fresh");
-    eventBus.pause();
+    eventBus.idle(true);
   });
 
   it("kill switch: a seed without freshness after one with it → no age, no amber dot", () => {

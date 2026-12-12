@@ -17,7 +17,8 @@ const MAP: CellMap = {
 const run = (actions: CellBusAction[], from: CellBusState = INITIAL_CELL_BUS) => actions.reduce(cellBusReducer, from);
 const plan = (proto: "ok" | "h1" | "unknown" = "ok", scope: "all" | `model:${string}` = "all"): CellBusAction =>
   ({ type: "Plan", map: MAP, scope, proto });
-const live = (cell: string, v = true): CellBusAction => ({ type: "Live", cell, live: v });
+const live = (cell: string, v = true): CellBusAction => ({ type: "Live", cell, link: v ? "up" : "down" });
+const reopening = (cell: string): CellBusAction => ({ type: "Live", cell, link: "reopening" });
 
 describe("protoOf", () => {
   it.each([["h2", "ok"], ["h3", "ok"], ["h3-29", "ok"], ["http/1.1", "h1"], ["http/1.0", "h1"], ["", "unknown"],
@@ -79,6 +80,25 @@ describe("s02 stale, s01 + control live", () => {
   });
 });
 
+describe("s02 reopening on purpose (rescope, idle, wake)", () => {
+  const up = run([plan(), live("c0"), live("s01"), live("s02")]);
+  const s = cellBusReducer(up, reopening("s02"));
+  it("greys nothing", () => expect([...downAccounts(s)]).toEqual([]));
+  it("is not live: polling and listeners see it off until its first frame", () => {
+    expect(accountLive(s, "20")).toBe(false);
+    expect(allLive(s)).toBe(false);
+    expect(liveChanges(up, s)).toEqual([{ cell: "s02", live: false, accounts: ["20"] }]);
+  });
+  it("then down: greys, with no second off report", () => {
+    const down = cellBusReducer(s, live("s02", false));
+    expect([...downAccounts(down)]).toEqual(["20"]);
+    expect(liveChanges(s, down)).toEqual([]);
+  });
+  it("then up: one on report", () => {
+    expect(liveChanges(s, cellBusReducer(s, live("s02")))).toEqual([{ cell: "s02", live: true, accounts: ["20"] }]);
+  });
+});
+
 describe("cellBusReducer", () => {
   it("never-connected stream is not down (no grey before first open)", () => {
     expect([...downAccounts(run([plan()]))]).toEqual([]);
@@ -114,7 +134,7 @@ describe("cellBusReducer", () => {
   });
   it("re-plan keeps liveness of kept Cells, drops removed ones", () => {
     const s = run([plan(), live("s01"), live("s02"), { type: "Plan", map: { ...MAP, cells: ["s02"] }, scope: "model:20", proto: "ok" }]);
-    expect(s.live).toEqual({ s02: true });
+    expect(s.link).toEqual({ s02: "up" });
   });
 });
 

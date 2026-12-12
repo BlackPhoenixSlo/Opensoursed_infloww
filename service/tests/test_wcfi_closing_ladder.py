@@ -331,6 +331,20 @@ async def case_sent_close_keeps_why_and_rung():
     assert st["rung"] == "legacy" and st["why"] == "no offers: standard", st
 
 
+async def case_standard_close_types_before_the_ppv():
+    aid, fan = "acc_cl16", 8770
+    await _seed_done(aid, fan)
+    holds: list = []
+
+    async def hold(_t, delay, quiet, stop=None):
+        holds.append(delay)
+        return False
+    with patch.object(wc, "_hold_turn", hold):
+        _res, fake, seen = await _close(aid, dict(STANDARD), {})
+    assert seen[-1].bundle is None and len(fake.sent) == 1, (seen, fake.sent)
+    assert holds, "no typing hold before the standard closing PPV"
+
+
 async def case_already_sent_items_are_a_skip_reason():
     from db.models import VaultSend
     aid, fan = "acc_cl14", 8740

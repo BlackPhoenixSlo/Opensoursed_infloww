@@ -1066,7 +1066,8 @@ PpvOutcome = Literal["sent", "dry_run", "already", "owned", "ineligible", "uncer
 
 async def _send_closing_ppv(client, account_id: str, fan_id: int, ppv: _ClosingPPV, *, dry_run: bool,
                             stamps: PpvStamps, check_turn=_turn_is_ours,
-                            revalidate: Callable[[], Awaitable[bool]] | None = None) -> PpvOutcome:
+                            revalidate: Callable[[], Awaitable[bool]] | None = None,
+                            hold: Callable[[], Awaitable[object]] | None = None) -> PpvOutcome:
     """The caller holds the fan lease. "unsent" may retry up to _CLOSE_TRIES, "uncertain" never retries.
     "stale_payload" clears the pending stamp after revalidation rejects the held payload.
     Cell send refusals propagate."""
@@ -1091,6 +1092,8 @@ async def _send_closing_ppv(client, account_id: str, fan_id: int, ppv: _ClosingP
         replay_only = revalidate is not None and anchor is not None and await asyncio.to_thread(
             send_ops.started_automated, account_id, _CLOSING_KIND, str(fan_id), stamps.anchor(anchor))
         eligible = True
+        if hold is not None and not replay_only:
+            await hold()
         if revalidate is not None and not replay_only:
             eligible = await revalidate()
         else:
@@ -1681,11 +1684,15 @@ async def _standard_ppv(t: _Turn, why: str) -> _ClosingPPV | None:
 
 
 async def _head(t: _Turn, o: wcfi_offers.Offer | None = None) -> str:
-    if t.cfg.settings.personal_caption_on and (mine := await wcfi_caption.personal(
-            t.f, account_id=t.cfg.account_id, fan_id=t.c.fan_id, banned_words=t.cfg.banned_words,
-            v=t.cfg.voice_blocks)):
-        return mine
-    return (o.caption if o else "") or t.cfg.closing_text
+    cfg = t.cfg
+    if cfg.settings.personal_caption_on:
+        kw = {"account_id": cfg.account_id, "fan_id": t.c.fan_id, "banned_words": cfg.banned_words,
+              "v": cfg.voice_blocks}
+        lang = _language.resolve_language(cfg.account_lang, getattr(t.f, "language", None))
+        if mine := (await wcfi_caption.personal(t.f, **kw)
+                    or await wcfi_caption.from_chat(t.c.messages, model=cfg.model, lang=lang, **kw)):
+            return mine
+    return (o.caption if o else "") or cfg.closing_text
 
 
 async def _offer_ppv(t: _Turn, idx: int, price: int, why: str) -> _ClosingPPV | None:
@@ -1726,15 +1733,13 @@ async def _bundle_ppv(t: _Turn, lead: int, why: str) -> tuple[_ClosingPPV | None
                        counts, tiers=b.tiers, wide=list(b.wide), explicit=explicit and how == "writer"), why
 
 
-def _bundle_recheck(t: _Turn, ppv: _ClosingPPV, *, hold: bool,
+def _bundle_recheck(t: _Turn, ppv: _ClosingPPV, *,
                     exclude_message_ids: Collection[int] = ()) -> Callable[[], Awaitable[bool]] | None:
     if ppv.bundle is None and ppv.offer is None:
         return None
     aid, fid = t.cfg.account_id, t.c.fan_id
 
     async def revalidate() -> bool:
-        if hold and ppv.bundle is not None:
-            await _hold_turn(t, typing_delay_seconds(ppv.text, t.cfg.typing_wpm), 0.0)
         await dm_rate.turn(aid)
         await _check_turn(t, media=True)
         if ppv.explicit and not (any(o.label == ppv.offer and o.explicit for o in t.cfg.offers)
@@ -1756,7 +1761,9 @@ async def _close_with_ppv(t: _Turn, ppv: _ClosingPPV | None, reason: wcfi_decide
     aid, fid = t.cfg.account_id, t.c.fan_id
     outcome = await _send_closing_ppv(t.client, aid, fid, ppv, dry_run=t.cfg.dry_run,
                                       check_turn=lambda: _check_turn(t, media=True), stamps=stamps,
-                                      revalidate=_bundle_recheck(t, ppv, hold=True))
+                                      revalidate=_bundle_recheck(t, ppv),
+                                      hold=lambda: _hold_turn(t, typing_delay_seconds(_strip_html(ppv.text),
+                                                                                      t.cfg.typing_wpm), 0.0))
     if outcome == "stale_payload":
         lead = next((i for i, o in enumerate(t.cfg.offers) if o.label == ppv.offer), None)
         nxt = (await _below_bundle(t, lead, f"{ppv.why}, held bundle no longer eligible")

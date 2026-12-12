@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 
 import { FormBlock } from "@/components/automations/automationPage";
 import { IF_TABLE, IfInput, IfNativeSelect, IfSwitch } from "@/components/ui/infloww";
+import { NoneDescribedWarning } from "@/components/vault/DescribeVaultButton";
 import { useSellFolders, type SellFolder } from "@/hooks/useSellFolders";
 import { relay } from "@/lib/relay";
 import { cn } from "@/lib/utils";
@@ -66,6 +67,10 @@ export function OfferRows({ accountId, offers, allFolders, price, prices, photos
           A short bundle tops up from the whole vault (sfw / suggestive). No folders picked: the 6 folders with the most
           tease items are used.
         </p>
+        {(allFolders || offers.length > 0) && (
+          <NoneDescribedWarning accountId={accountId}
+            text="None of her vault items are described yet, so the close has nothing to sell." />
+        )}
       </div>
       <details className="space-y-3">
         <summary className="cursor-pointer text-[14px] text-fg">Advanced</summary>

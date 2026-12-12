@@ -219,6 +219,15 @@ describe("mirrorNotification + pingNotification: history always, pings gated", (
     expect(result.current.map((t) => t.id)).toEqual(toasts ? ["d1"] : []);
     expect(arrived).toHaveBeenCalledTimes(toasts ? 1 : 0);
   });
+
+  it("the bell box's popped set keeps a sale through 150 message pings; messages are never noted", async () => {
+    const { readNotifPopped } = await import("@/lib/notifSettings");
+    act(() => {
+      pingNotification(settings, arrival());
+      for (let i = 0; i < 150; i++) pingNotification(settings, { ...arrival(), id: `dm${i}`, typeKey: "message", rawType: "message" });
+    });
+    expect([...(readNotifPopped().deliver ?? [])]).toEqual(["d1"]);
+  });
 });
 
 describe("extract*FromHtml", () => {
@@ -629,5 +638,31 @@ describe("windows on one stream, only the focused one also fed the Web Push", ()
     expect(ids[0]).toEqual(ids[1]);
     expect([...sounds[0]]).toEqual([...sounds[1]]);
     expect(sounds[0].size).toBe(1);
+  });
+
+  it.each([["push first", true], ["stream first", false]])(
+    "a timed chat-tip push (%s) only reads: both windows ring under one key", async (_l, pushFirst) => {
+    const at = T - 2 * 60_000;
+    vi.spyOn(Date, "now").mockReturnValue(T + 4 * 60_000);
+    const raw = { ...pushRaw, tag: "w:m5700", at };
+    const stores = [await fresh(), await fresh()];
+    const sounds = [new Set<string>(), new Set<string>()];
+    stores.forEach((s, w) => {
+      const ring = (a: { id: string }) => { if (s.claimUnseen("w#sound", a.id)) sounds[w].add(`w:${a.id}`); };
+      const push = () => {
+        if (w !== 0) return;
+        s.deliverPushNotice(raw, () => ({ ...DEFAULT_NOTIF_SETTINGS, enabled: true }), () => true, (a) => {
+          const sale = s.pushedSale(a);
+          if (sale) ring(sale);
+          return true;
+        });
+      };
+      if (pushFirst) push();
+      ring(s.oneTip(chatFrame(s), T));
+      if (!pushFirst) push();
+      ring(s.oneTip(toastFrame(s), T + 4 * 60_000));
+    });
+    expect([...sounds[0]]).toEqual([...sounds[1]]);
+    expect([...sounds[0]]).toEqual(["w:m5700"]);
   });
 });

@@ -143,6 +143,15 @@ def case_strip_emoji_is_a_declared_argument():
 
 
 
+def case_strip_keeps_a_mid_emoji_bubble_split():
+    from automations import _reply_shape as rs
+    out, _ = _run("bet that keeps u busy 😌 where you from jack", strip_emoji=True)
+    ctx = rs.ShapeCtx(seed_id=1, max_bubbles=2, max_chars=600, lang="en", restrict_lang="en", echo_of=None,
+                      style_on=False, recent_out=[], allow_empty=False, banned_words=(), banned_mode="block",
+                      nonnative_on=False, spacing_on=False, name_protect=[])
+    assert rs.shape_parts(out, ctx).parts == ["bet that keeps u busy", "where you from jack"], out
+
+
 def _declared_guards(engine: str) -> tuple[bool, str]:
     import ast
 
@@ -244,6 +253,7 @@ CASES = [
     case_leak_reasons_are_returned_not_just_logged,
     case_consistency_is_opt_in_per_call,
     case_strip_emoji_is_a_declared_argument,
+    case_strip_keeps_a_mid_emoji_bubble_split,
     case_every_engine_declares_its_guard_set,
     case_chokepoint_owns_the_guards_not_the_engines,
 ]

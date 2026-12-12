@@ -475,7 +475,7 @@ export async function askCells<T>(
         watch.end();
       }
     };
-    const fail = ({ error, late, controlWait }: Failure): CellResult<T> => {
+    const fail = ({ error, late = false, controlWait = false }: Partial<Failure>): CellResult<T> => {
       dispatch(followUp ? { type: "followUpFailed", scope, cell, offset, asked: ids } : { type: late ? "timedOut" : "failed", scope, cell, offset }, source, query);
       const down = (!followUp && late) || (!late && cellIsDown(error));
       noteVerdict(cell, cellVerdict({ down, timedOut: late, controlWait }), scope);
@@ -503,7 +503,7 @@ export async function askCells<T>(
         if (!followUp) release();
         throw error;
       }
-      result = fail({ ok: false, error, late: false, controlWait: false });
+      result = fail({ error });
     }
     settled.set(cell, result);
     return result;

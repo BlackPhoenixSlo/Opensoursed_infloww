@@ -4,6 +4,8 @@ import random
 import re
 from typing import Literal
 
+from ._textutil import emoji_segments, unbreak
+
 # equals _inbound.MSG_CLIP, literal so this module stays DB-free; test_bubbles pins them equal
 _MSG_CLIP = 400
 
@@ -202,6 +204,10 @@ def split_for_bubbles(text: str, max_bubbles: int = 2, rng=None,
     """
     _rng = rng if rng is not None else random
     text = text.strip()
+    segs = emoji_segments(text) if split != "single" else []
+    if 1 < len(segs) <= max_bubbles and (split == "clause" or max_bubbles >= 3 or "\n" not in text):
+        return _split_at_emoji(segs, max_bubbles, _rng, split)
+    text = unbreak(text)
     # Not max_bubbles=1 (non-style path truncates, drops content); merge instead. Humans return single-bubble ~64% at every gap length.
     if split == "single" and text:
         units = _break_units(text)
@@ -229,13 +235,28 @@ def split_for_bubbles(text: str, max_bubbles: int = 2, rng=None,
             before = text[:m.end()].strip()
             if _rng.random() < 0.5:
                 before = text[:m.start()].strip()
-            if before:
+            if _HAS_WORD_RE.search(before):
                 return [_strip_dash(before), _strip_dash(after)]
     if _rng.random() < (1.0 / 3.0):
         stripped = _TRAIL_EMOJI_RE.sub("", text).strip()
         if stripped and stripped != text:
             return [_strip_dash(stripped)]
     return [_strip_dash(text)]
+
+
+def _split_at_emoji(segs: list[str], max_bubbles: int, rng, split: SplitMode) -> list[str]:
+    out: list[str] = []
+    for i, seg in enumerate(segs):
+        budget = max_bubbles - len(out) - (len(segs) - i - 1)
+        if split == "clause":
+            parts = _split_clauses(seg, budget)
+        elif max_bubbles >= 3:
+            units = _break_units(seg)
+            parts = _group_to_target(units, _strategy_target(units, budget, rng)) or [seg]
+        else:
+            parts = [seg]
+        out += [_strip_dash(p) for p in parts]
+    return _cap_one_question(out) if split == "clause" or max_bubbles >= 3 else out
 
 
 _CLAUSE_END_RE = re.compile(r"(?:\.{2,}|…|[?!]+|[,.])(?=\s|$)")

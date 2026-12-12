@@ -53,7 +53,7 @@ function settingsWith(over: {
 }
 
 async function loadComponent(
-  { realAccounts = false }: { realAccounts?: boolean } = {},
+  { realAccounts = false, realDeferred = false }: { realAccounts?: boolean; realDeferred?: boolean } = {},
 ): Promise<() => ReactElement> {
   vi.resetModules();
   handlers = new Map();
@@ -83,9 +83,8 @@ async function loadComponent(
 
   vi.doMock("@/hooks/useEmployeeKey", () => ({ useEmployeeKey: () => EMPLOYEE, usePrincipalId: () => EMPLOYEE }));
 
-  vi.doMock("@/hooks/useDeferredMount", () => ({
-    useDeferredMount: () => true,
-  }));
+  if (realDeferred) vi.doUnmock("@/hooks/useDeferredMount");
+  else vi.doMock("@/hooks/useDeferredMount", () => ({ useDeferredMount: () => true }));
 
   vi.doMock("@/hooks/useNotificationSettings", () => ({
     useNotificationSettings: () => ({ settings: mockSettings }),
@@ -1093,6 +1092,80 @@ describe("NotificationToaster — purchase_notified PPV unlock", () => {
   });
 });
 
+
+describe("NotificationToaster — a sale in the first seconds after the window opens", () => {
+  const SALE_ON = (): NotifSettings => ({ ...settingsWith({ toastMessage: true, bubbleMessage: false }),
+    sounds: { ...DEFAULT_NOTIF_SETTINGS.sounds, sale: { on: true, sound: "s3" as const } } });
+  const ppv = () => ({ __account_id: "100", __st: Date.now(), purchase_notified: { notif_id: "16001", fan_id: 791, amount_cents: 500, created_at: nowIso(), name: "Early" } });
+  const tip = () => ({ __account_id: "100", __st: Date.now(), toasts: [{ id: 16002, type: "tip", text: "tipped you $16", data: { relatedUser: { id: 792, name: "Early" } } }] });
+  const chatTip = () => ({ __account_id: "100", __st: Date.now(), api2_chat_message: { createdAt: nowIso(), id: 16003, text: "", isTip: true, price: 10, tipAmount: 10, fromUser: { id: 793, name: "ChatTipper" } } });
+  const pushed = { v: 1, tag: "100:16004", title: "Pushed", body: "Unlocked your PPV — $7", type: "purchases", account_id: "100", href: "/messages-pro/100/794?refresh=media&fanTab=Pushed" };
+  const LISTENED = ["toasts", "purchase_notified", "api2_chat_message", "chat_bumped", "chat_responded"];
+
+  async function openedWindow() {
+    mockSettings = SALE_ON();
+    const Comp = await loadComponent({ realDeferred: true });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    vi.stubGlobal("requestIdleCallback", undefined);
+    const view = renderToaster(Comp);
+    act(() => { vi.advanceTimersByTime(200); });
+    return view;
+  }
+  const offerPush = (raw: unknown) => {
+    if (!pushNotice) throw new Error("no push-notice listener");
+    let took = false;
+    act(() => { took = pushNotice!(raw); });
+    return took;
+  };
+  const cards = (c: HTMLElement) => c.querySelectorAll("div.bg-panel").length;
+
+  it("purchase_notified 200 ms after mount → toast + sale sound", async () => {
+    const { container } = await openedWindow();
+    fire("purchase_notified", ppv());
+    expect(cards(container)).toBe(1);
+    expect(mockPlayAlertOnce.mock.calls).toEqual([["100:16001", "s3", SALE_SOUND_FRESH_MS]]);
+  });
+
+  it("an OnlyFans toasts tip 200 ms after mount → toast + sale sound", async () => {
+    const { container } = await openedWindow();
+    fire("toasts", tip());
+    expect(findToastByText(container, "tipped you $16")).not.toBeNull();
+    expect(mockPlayAlertOnce.mock.calls).toEqual([["100:16002", "s3", SALE_SOUND_FRESH_MS]]);
+  });
+
+  it("a chat tip 200 ms after mount → toast + sale sound", async () => {
+    const { container } = await openedWindow();
+    fire("api2_chat_message", chatTip());
+    expect(cards(container)).toBe(1);
+    expect(mockPlayAlertOnce.mock.calls).toEqual([["100:m16003", "s3", SALE_SOUND_FRESH_MS]]);
+  });
+
+  it("a pushed sale 200 ms after mount → taken, one toast", async () => {
+    const { container } = await openedWindow();
+    expect(offerPush(pushed)).toBe(true);
+    expect(findToastByText(container, "Unlocked your PPV")).not.toBeNull();
+    expect(cards(container)).toBe(1);
+  });
+
+  it("the deferred mount completing neither re-handles nor double-listens", async () => {
+    const { container } = await openedWindow();
+    fire("purchase_notified", ppv());
+    fire("toasts", tip());
+    fire("api2_chat_message", chatTip());
+    offerPush(pushed);
+    const sizes = () => LISTENED.map((t) => handlers.get(t)?.size ?? 0);
+    const early = sizes();
+    expect(early.every((n) => n > 0)).toBe(true);
+    act(() => { vi.advanceTimersByTime(2_000); });
+    expect(sizes()).toEqual(early);
+    fire("purchase_notified", ppv());
+    fire("toasts", tip());
+    fire("api2_chat_message", chatTip());
+    offerPush(pushed);
+    expect(cards(container)).toBe(4);
+    expect(mockPlayAlertOnce).toHaveBeenCalledTimes(3);
+  });
+});
 
 describe("NotificationToaster — the clock-in reminder", () => {
   const REMINDER = {

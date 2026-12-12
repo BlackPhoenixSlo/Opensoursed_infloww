@@ -1,7 +1,7 @@
 import type { QueryKey } from "@tanstack/react-query";
 
 import type { CellMap } from "@/lib/cellInbox";
-import { RETRY_MAX_MS, RETRY_MIN_MS, type Scope } from "@/lib/eventBusReducer";
+import { RETRY_MAX_MS, RETRY_MIN_MS, type Link, type Scope } from "@/lib/eventBusReducer";
 
 export type Proto = "ok" | "h1" | "unknown";
 
@@ -27,22 +27,22 @@ export function planStreams(m: CellMap, scope: Scope, proto: Proto): Planned[] {
   return out;
 }
 
-export interface CellBusState { proto: Proto | null; planned: readonly Planned[]; live: Readonly<Record<string, boolean>> }
-export const INITIAL_CELL_BUS: CellBusState = { proto: null, planned: [], live: {} };
+export interface CellBusState { proto: Proto | null; planned: readonly Planned[]; link: Readonly<Record<string, Link>> }
+export const INITIAL_CELL_BUS: CellBusState = { proto: null, planned: [], link: {} };
 
 export type CellBusAction =
   | { type: "Plan"; map: CellMap; scope: Scope; proto: Proto }
-  | { type: "Live"; cell: string; live: boolean };
+  | { type: "Live"; cell: string; link: Link };
 
 export function cellBusReducer(s: CellBusState, a: CellBusAction): CellBusState {
   if (a.type === "Live") {
-    if (!s.planned.some((p) => p.cell === a.cell) || s.live[a.cell] === a.live) return s;
-    return { ...s, live: { ...s.live, [a.cell]: a.live } };
+    if (!s.planned.some((p) => p.cell === a.cell) || s.link[a.cell] === a.link) return s;
+    return { ...s, link: { ...s.link, [a.cell]: a.link } };
   }
   const planned = planStreams(a.map, a.scope, a.proto);
-  const live: Record<string, boolean> = {};
-  for (const p of planned) if (p.cell in s.live) live[p.cell] = s.live[p.cell];
-  return { proto: a.proto, planned, live };
+  const link: Record<string, Link> = {};
+  for (const p of planned) if (p.cell in s.link) link[p.cell] = s.link[p.cell];
+  return { proto: a.proto, planned, link };
 }
 
 export interface StreamDiff { open: Planned[]; close: string[]; rescope: Planned[] }
@@ -63,7 +63,7 @@ export function blocked(s: CellBusState): boolean {
 
 export function allLive(s: CellBusState): boolean {
   const streamedCells = s.planned.filter((p) => p.scope !== "badges");
-  return streamedCells.length > 0 && streamedCells.every((p) => s.live[p.cell] === true);
+  return streamedCells.length > 0 && streamedCells.every((p) => s.link[p.cell] === "up");
 }
 
 function streamed(p: Planned | undefined): readonly string[] {
@@ -76,12 +76,12 @@ export function streamedPlan(s: CellBusState, accountId: string): Planned | unde
 
 export function accountLive(s: CellBusState, accountId: string): boolean {
   const p = streamedPlan(s, accountId);
-  return !!p && s.live[p.cell] === true;
+  return !!p && s.link[p.cell] === "up";
 }
 
 export function downAccounts(s: CellBusState): ReadonlySet<string> {
   const out = new Set<string>();
-  for (const p of s.planned) if (s.live[p.cell] === false) for (const id of streamed(p)) out.add(id);
+  for (const p of s.planned) if (s.link[p.cell] === "down") for (const id of streamed(p)) out.add(id);
   return out;
 }
 
@@ -93,13 +93,14 @@ export function liveChanges(prev: CellBusState, next: CellBusState): LiveChange[
     const kept = next.planned.find((n) => n.cell === p.cell);
     const removed = streamed(p).filter((id) => !streamed(kept).includes(id));
     const gone = !kept && p.scope !== "badges";
-    if (prev.live[p.cell] && (removed.length || gone)) out.push({ cell: p.cell, live: false, accounts: removed });
+    if (prev.link[p.cell] === "up" && (removed.length || gone)) out.push({ cell: p.cell, live: false, accounts: removed });
   }
   for (const p of next.planned) {
-    const now = next.live[p.cell];
-    if (now === undefined || p.scope === "badges") continue;
+    if (next.link[p.cell] === undefined || p.scope === "badges") continue;
+    const now = next.link[p.cell] === "up";
+    const was = prev.link[p.cell] === undefined ? undefined : prev.link[p.cell] === "up";
     const prior = prev.planned.find((x) => x.cell === p.cell);
-    if (now !== prev.live[p.cell]) out.push({ cell: p.cell, live: now, accounts: p.accounts });
+    if (now !== was) out.push({ cell: p.cell, live: now, accounts: p.accounts });
     else if (now) {
       const added = p.accounts.filter((id) => !streamed(prior).includes(id));
       if (added.length) out.push({ cell: p.cell, live: true, accounts: added });

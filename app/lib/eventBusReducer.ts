@@ -32,6 +32,8 @@ function envNum(v: string | undefined, fallback: number): number {
 
 export type Queued = [string, EventEnvelope];
 
+export type Link = "up" | "reopening" | "down";
+
 export const HEARD_MAX = 500;
 const IDLE_TOAST_TYPES: ReadonlySet<string> = new Set(["tip", "tips", "purchase", "purchases", "paided_message", "subscribed", "subscriber", "subscription"]);
 const idleToast = (t: unknown) => !!t && typeof t === "object" && IDLE_TOAST_TYPES.has(String((t as { type?: unknown }).type ?? "").toLowerCase());
@@ -79,7 +81,8 @@ export interface BusState {
   renewArmed: boolean;
   jitter: number;
   refused: boolean;
-  reported: boolean;
+  reported: Link;
+  nativeRetry: boolean;
   retryMs: number;
   retry: number | null;
   restart: number | null;
@@ -89,7 +92,7 @@ export interface BusState {
 }
 
 export const initialBusState: BusState = {
-  scope: null, paused: false, idle: false, skip: null, gen: 1, lastEventId: "", lastIdAt: 0, lastEventAt: 0, quietSince: 0, lastTickAt: 0, graceUntil: 0, resyncOnOpen: false, opened: false, switchOpen: false, renew: "none", renewAskedAt: 0, renewDue: null, renewArmed: false, jitter: 0, refused: false, reported: false,
+  scope: null, paused: false, idle: false, skip: null, gen: 1, lastEventId: "", lastIdAt: 0, lastEventAt: 0, quietSince: 0, lastTickAt: 0, graceUntil: 0, resyncOnOpen: false, opened: false, switchOpen: false, renew: "none", renewAskedAt: 0, renewDue: null, renewArmed: false, jitter: 0, refused: false, reported: "down", nativeRetry: false,
   retryMs: RETRY_MIN_MS, retry: null, restart: null, flush: null, nextToken: 1, arrivals: [],
 };
 
@@ -97,7 +100,6 @@ export type BusInput =
   | { type: "SetScope"; scope: Scope; now: number }
   | { type: "RestartFired"; token: number }
   | { type: "Pause" }
-  | { type: "Resume" }
   | { type: "Idle" }
   | { type: "Active"; from: string | null; now: number; skip: ReadonlySet<string> }
   | { type: "Opened"; now: number; ready: number | null }
@@ -107,7 +109,7 @@ export type BusInput =
   | { type: "StaleTick"; now: number; ready: number | null }
   | { type: "Flush"; token: number }
   | { type: "PassRenewed" }
-  | { type: "RenewFailed"; denied?: true }
+  | { type: "RenewFailed"; outcome: "retry" | "denied" }
   | { type: "RenewDue"; token: number }
   | { type: "Woke"; now: number };
 
@@ -125,7 +127,7 @@ export type BusEffect =
   | { type: "Close"; cause?: LostCause }
   | { type: "After"; ms: number; fire: BusInput; frame?: true }
   | { type: "Apply"; events: Queued[] }
-  | { type: "NotifyConnected"; connected: boolean }
+  | { type: "NotifyConnected"; link: Link }
   | { type: "Renew" }
   | { type: "Then"; event: FollowUp };
 
@@ -153,7 +155,7 @@ export function decide(state: BusState, ev: BusInput): Decision {
       if (state.scope === ev.scope) return none(state);
       const token = state.nextToken;
       return {
-        state: { ...state, renew: "none", renewDue: null, renewArmed: false, scope: ev.scope, lastEventId: ev.now - state.lastIdAt <= STALE_MS ? state.lastEventId : "", restart: token, nextToken: token + 1 },
+        state: { ...state, ...episodeOver("none"), scope: ev.scope, lastEventId: ev.now - state.lastIdAt <= STALE_MS ? state.lastEventId : "", restart: token, nextToken: token + 1 },
         effects: [{ type: "After", ms: RESTART_MS, fire: { type: "RestartFired", token } }],
       };
     }
@@ -163,9 +165,6 @@ export function decide(state: BusState, ev: BusInput): Decision {
     case "Pause":
       if (state.paused) return none(state);
       return reconnect({ ...state, paused: true, renewDue: null });
-    case "Resume":
-      if (!state.paused) return none(state);
-      return reconnect({ ...state, ...episodeOver(state), paused: false });
     case "Idle":
       if (state.idle) return none(state);
       return reconnect({ ...state, idle: true, skip: null });
@@ -179,12 +178,16 @@ export function decide(state: BusState, ev: BusInput): Decision {
       return reconnect(state, "error");
         // deliberately no freshness bump: a reopened socket over a hung pump stays "disconnected"
     case "Opened": {
-      const d = notify({ ...alive(state, ev.now), retryMs: RETRY_MIN_MS, resyncOnOpen: false, opened: true, ...episodeOver(state), refused: false }, ev.ready, ev.now);
+      const d = notify({ ...state, quietSince: state.nativeRetry ? state.quietSince || ev.now : ev.now, graceUntil: 0, retryMs: RETRY_MIN_MS, resyncOnOpen: false, opened: true, ...episodeOver("none"), refused: false }, ev.ready, ev.now);
       if (!state.resyncOnOpen || state.idle) return d;
       return { state: d.state, effects: [...d.effects, { type: "Apply", events: [["resync", {}]] }] };
     }
+    // EventSource retries a dropped or empty-200 socket itself: only a frame restarts the silence clock, or the loop never goes stale
     case "Errored":
-      return then(notify({ ...alive(state, ev.now), lastEventAt: 0 }, ev.ready, ev.now), { type: "ReportError", gen: ev.gen, now: ev.now });
+      if (ev.gen !== state.gen) return none(state);
+      return then(
+        notify({ ...state, quietSince: state.quietSince || ev.now, graceUntil: 0, lastEventAt: 0, nativeRetry: true }, ev.ready, ev.now, true),
+        { type: "ReportError", gen: ev.gen, now: ev.now });
     case "Frame": {
       const events = sift(state, ev.events);
       return then(
@@ -196,12 +199,14 @@ export function decide(state: BusState, ev: BusInput): Decision {
     case "Flush":
       if (state.flush?.token !== ev.token) return none(state);
       return flushPending(state);
-    case "PassRenewed":
-      if (!state.refused || state.paused) return none(state);
-      return reconnect({ ...state, refused: false, renew: state.renew === "none" ? "none" : "worked", renewDue: null });
+    case "PassRenewed": {
+      const s = state.renew === "denied" ? { ...state, renew: "none" as const } : state;
+      if (!s.refused || s.paused) return none(s);
+      return reconnect({ ...s, refused: false, renew: s.renew === "none" ? "none" : "worked", renewDue: null });
+    }
     case "RenewFailed": {
       if (state.renew !== "waiting") return none(state);
-      if (ev.denied) return none({ ...state, renew: "denied", renewDue: null });
+      if (ev.outcome === "denied") return none({ ...state, renew: "denied", renewDue: null });
       if (state.renewArmed) return none({ ...state, renew: "failed" });
       const token = state.nextToken;
       return {
@@ -222,7 +227,9 @@ export function follow(state: BusState, ev: FollowUp, ready: number | null): Dec
   switch (ev.type) {
     case "Teardown": {
       const gen = state.gen + 1;
-      const d = report({ ...state, gen, lastEventAt: 0, quietSince: 0, graceUntil: 0 }, false);
+      // A planned reopen (rescope, idle, wake) of a live stream is not an outage, but never masks one; a pause ends one
+      const link: Link = ev.cause ? "down" : state.paused || state.reported === "up" ? "reopening" : state.reported;
+      const d = report({ ...state, gen, lastEventAt: 0, quietSince: 0, graceUntil: 0, nativeRetry: false }, link);
       return then({ state: d.state, effects: [ev.cause ? { type: "Close", cause: ev.cause } : { type: "Close" }, ...d.effects] }, { type: "Connect", gen });
     }
     case "Connect":
@@ -261,8 +268,8 @@ function sift(s: BusState, events: Queued[]): Queued[] {
   return events.filter((q) => { const ids = moneyIds(q); return !ids.length || ids.some((id) => !skip.has(id)); });
 }
 
-function episodeOver(s: BusState): Pick<BusState, "renew" | "renewDue" | "renewArmed"> {
-  return { renew: s.renew === "denied" ? "denied" : "none", renewDue: null, renewArmed: false };
+function episodeOver(renew: "none" | "denied"): Pick<BusState, "renew" | "renewDue" | "renewArmed"> {
+  return { renew, renewDue: null, renewArmed: false };
 }
 
 function canOpen(s: BusState): s is BusState & { scope: Scope } {
@@ -299,13 +306,14 @@ function alive(s: BusState, now: number): BusState {
   return { ...s, quietSince: now, graceUntil: 0 };
 }
 
-function notify(s: BusState, ready: number | null, now: number): Decision {
-  return report(s, isConnected(s, ready, now));
+function notify(s: BusState, ready: number | null, now: number, lost = false): Decision {
+  if (isConnected(s, ready, now)) return report(s, "up");
+  return report(s, lost || s.reported === "up" ? "down" : s.reported);
 }
 
-function report(s: BusState, connected: boolean): Decision {
-  if (connected === s.reported) return none(s);
-  return { state: { ...s, reported: connected }, effects: [{ type: "NotifyConnected", connected }] };
+function report(s: BusState, link: Link): Decision {
+  if (link === s.reported) return none(s);
+  return { state: { ...s, reported: link }, effects: [{ type: "NotifyConnected", link }] };
 }
 
 function admit(s: BusState, events: Queued[], now: number): Decision {

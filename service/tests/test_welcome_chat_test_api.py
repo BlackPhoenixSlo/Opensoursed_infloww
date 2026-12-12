@@ -34,6 +34,7 @@ from automations import pic_rating, wcfi_bot, wcfi_rate, wcfi_settings, wcfi_sig
 from automations._bubbles import _strip_html  # noqa: E402
 from _wcfi_price_jev import forbids_jev, has_key, price_jev  # noqa: E402
 from automations import welcome_chatter_for_info as wc  # noqa: E402
+from automations import wcfi_caption  # noqa: E402
 from db.engine import get_session  # noqa: E402
 from db.models import AccountAiConfig, AutomationRule, AutomationRun  # noqa: E402
 from llm_client import LLMCapExceeded  # noqa: E402
@@ -51,11 +52,15 @@ def _db(fn):
 
 
 class FakeLLM:
-    def __init__(self, reply: str = REPLY, extract: dict | None = None, cap: bool = False):
-        self.reply, self.extract, self.cap = reply, extract or {}, cap
+    def __init__(self, reply: str = REPLY, extract: dict | None = None, cap: bool = False, caption: str = ""):
+        self.reply, self.extract, self.cap, self.caption = reply, extract or {}, cap, caption
         self.calls: list[dict] = []
+        self.caption_calls: list[dict] = []
 
     async def __call__(self, **kw):
+        if kw.get("purpose") == wcfi_caption.CHAT_PURPOSE:
+            self.caption_calls.append(kw)
+            return SimpleNamespace(content=self.caption, call_id=1)
         self.calls.append(kw)
         if self.cap:
             raise LLMCapExceeded(kw.get("account_id"), 100, 200)
@@ -236,6 +241,20 @@ def case_cutoff_closes_with_the_ppv():
     assert llm.calls == [], llm.calls
 
 
+def case_cutoff_close_without_facts_shows_the_chat_caption_like_live():
+    _rule(PPV)
+    msgs = [("in", "hey there"), ("out", "where u from babe?"), ("in", "Polans"), ("out", "omg cute"),
+            ("in", "pretty good thanks")]
+    line = "a lil something all the way to poland just for u 😘"
+    r, llm = _post(_body(msgs), FakeLLM(caption=line))
+    assert r.status_code == 200, r.text
+    got = r.json()
+    assert got["done"] is True and got["closing_ppv"]["text"] == line, got
+    assert "FAN: Polans" in llm.caption_calls[0]["messages"][1]["content"], llm.caption_calls
+    r, _ = _post(_body(msgs), FakeLLM(caption="only $5 for u 😘"))
+    assert r.json()["closing_ppv"]["text"] == "a lil gift 😘", r.json()
+
+
 def case_cutoff_shows_the_offer_and_price_the_close_would_pick():
     from unittest.mock import patch
     from automations import wcfi_bundle as wb
@@ -391,6 +410,41 @@ def case_no_rule_closes_from_all_folders():
     got = r.json()
     assert r.status_code == 200 and got["done"] is True, got
     assert got["closing_ppv"] and got["closing_ppv"]["offer"] == "feet", got
+
+
+def _vault_rows(n: int, described: int = 0) -> None:
+    from db.models import VaultItem
+
+    async def go():
+        async with get_session() as s:
+            await s.execute(delete(VaultItem).where(VaultItem.account_id == A))
+            for i in range(n):
+                s.add(VaultItem(account_id=A, media_id=9000 + i, kind="photo", created_at=datetime.utcnow(),
+                                describe_status="described" if i < described else None))
+    _db(go)
+
+
+def case_all_folders_on_undescribed_vault_says_why():
+    from automations import wcfi_bundle as wb
+    msgs = [("in", "hey there"), ("out", "hii"), ("in", "how are you doing"), ("out", "good u?"),
+            ("in", "pretty good thanks")]
+    for steps, rows, want in (
+            ({"max_fan_messages": 3}, (3, 0), {"why": "not_set"}),
+            ({"max_fan_messages": 3, "closing_all_folders": True, "closing_ppv_price_cents": 1000}, (3, 0),
+             {"why": "not_described", "items": 3, "described": 0}),
+            ({"max_fan_messages": 3, "closing_all_folders": True, "closing_ppv_price_cents": 1000}, (3, 2),
+             {"why": "no_tease", "items": 3, "described": 2})):
+        _rule(steps)
+        _vault_rows(*rows)
+        wb._vault.clear()
+        try:
+            r, _ = _post(_body(msgs))
+        finally:
+            _vault_rows(0)
+            wb._vault.clear()
+        got = r.json()
+        assert r.status_code == 200 and got["done"] is True and got["closing_ppv"] is None, got
+        assert got["closing_missing"] == want, (steps, rows, got.get("closing_missing"))
 
 
 def case_no_jev_no_gif():

@@ -3,7 +3,7 @@ import { act, cleanup, renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
-import { useSendMessage } from "@/hooks/useSendMessage";
+import { learnSendOrder, useSendMessage } from "@/hooks/useSendMessage";
 import { fanSentKey } from "@/hooks/useSavedReplies";
 import { relay, type OFMessage } from "@/lib/relay";
 import type { FanId } from "@/lib/fanId";
@@ -12,7 +12,6 @@ const stalled = vi.hoisted(() => () => new Promise<never>(() => {}));
 vi.mock("@/lib/relay", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/lib/relay")>(),
   relay: { get: vi.fn(), uploadFile: vi.fn(), post: vi.fn(() => Promise.resolve({ id: 999, media: [] })) },
-  relayOrdersSends: vi.fn(() => true),
 }));
 vi.mock("@/lib/events", () => ({ eventBus: { isConnected: () => false, onStateChange: () => () => {} } }));
 vi.mock("@/contexts/EmployeeContext", () => ({ useEmployee: () => ({ current: { id: 3 } }) }));
@@ -38,6 +37,7 @@ beforeEach(() => {
   client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
   locks = vi.fn(stalled);
   idbOpen = vi.fn();
+  learnSendOrder(ACCT, true);
   vi.stubGlobal("navigator", { ...navigator, locks: { request: locks } });
   vi.stubGlobal("indexedDB", { open: idbOpen });
 });
