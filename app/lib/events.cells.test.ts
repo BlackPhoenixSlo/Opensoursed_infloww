@@ -372,7 +372,10 @@ describe("one stream per Cell", () => {
 
   describe("a Creator switch rescopes two Cells' streams", () => {
     async function onModel10() {
-      const relays = { s01: fakeRelay("a"), s02: fakeRelay("b") };
+      const relays = {
+        s01: fakeRelay("a", { accounts: ["10"], cell: { cell: "s01", data_gen: 1 } }),
+        s02: fakeRelay("b", { accounts: ["20"], cell: { cell: "s02", data_gen: 1 } }),
+      };
       const { eventBus } = await import("./events");
       bus = eventBus;
       const got: Record<string, string[]> = { toasts: [], api2_chat_message: [] };

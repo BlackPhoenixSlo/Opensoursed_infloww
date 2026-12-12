@@ -12,9 +12,15 @@ export interface NavLinkSlot {
   first?: boolean;
 }
 
+export interface IdleDashboardRouteSlot {
+  href: string;
+  onlyfansOnly?: boolean;
+}
+
 export interface ChatPlugin {
   navLinks?: readonly NavLinkSlot[];
   popoutModeRoutes?: readonly string[];
+  idleDashboardRoutes?: readonly IdleDashboardRouteSlot[];
   scriptSource?: ScriptSourceSlot;
   fanSpendCents?: (fan: FanRecord) => number | null | undefined;
   consentFixHref?: (accountId: string) => string;
@@ -23,6 +29,7 @@ export interface ChatPlugin {
 
 export const NAV_LINK_SLOTS: readonly NavLinkSlot[] = PLUGINS.flatMap((p) => p.navLinks ?? []);
 export const POPOUT_MODE_ROUTES: ReadonlySet<string> = new Set(PLUGINS.flatMap((p) => p.popoutModeRoutes ?? []));
+export const IDLE_DASHBOARD_ROUTES: readonly IdleDashboardRouteSlot[] = PLUGINS.flatMap((p) => p.idleDashboardRoutes ?? []);
 
 
 export interface SourceStep {

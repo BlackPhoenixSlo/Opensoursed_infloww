@@ -37,9 +37,12 @@ class Session:
 
     async def call(self, payload):
         async with self._lock:
-            self.proc.stdin.write(json.dumps(payload).encode() + b"\n")
-            await self.proc.stdin.drain()
-            line = await self.proc.stdout.readline()
+            try:
+                self.proc.stdin.write(json.dumps(payload).encode() + b"\n")
+                await self.proc.stdin.drain()
+                line = await self.proc.stdout.readline()
+            except ConnectionResetError:
+                line = b""
         if not line:
             err = (await self.proc.stderr.read()).decode()[-2000:]
             raise RuntimeError(f"app_ts session {Path(self.script).name}: node exited: {err}")

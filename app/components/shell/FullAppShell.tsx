@@ -38,6 +38,7 @@
 
 import { useReducer, useRef, useState } from "react";
 
+import { ErrorBoundary } from "@/components/ErrorBoundary";
 import DeniedPageGate from "@/components/shell/DeniedPage";
 import { DesktopUpdateBanner } from "@/components/shell/DesktopUpdateBanner";
 import { DRAWER_CLOSED, drawerOn, drawerReducer } from "@/components/shell/drawerState";
@@ -49,15 +50,14 @@ import { DeployNotice } from "@/components/DeployNotice";
 import { useIsDesktop } from "@/hooks/useIsDesktop";
 import { useExitGhost } from "@/hooks/useExitGhost";
 import { OPEN_DIALOG, OS_EDGE_PX, useSwipe } from "@/hooks/useSwipe";
-import { lazyModule, useLazyModule } from "@/lib/lazyModule";
+import { useLazyModule } from "@/lib/lazyModule";
 import * as navData from "@/lib/navData";
 import { navDataMod } from "@/lib/navDataLazy";
 import { hasCreatorColumn, isPopoutRoute } from "@/lib/popoutRoute";
+import { mobileDrawerMod } from "@/components/shell/shellChunks";
 
 navDataMod.prime(navData);
 import { AllPlatformsContext } from "@/lib/platform";
-
-const mobileDrawerMod = lazyModule(() => import("@/components/shell/MobileSidebarDrawer"));
 
 const SIDEBAR_ID = "app-sidebar";
 const DRAWER_ID = "app-sidebar-drawer";
@@ -105,11 +105,13 @@ export default function FullAppShell({
       />
       <div className="flex bg-chrome">
         {docked && (
-          <Sidebar
-            id={SIDEBAR_ID}
-            collapsed={ofRail || collapsed}
-            className="hidden lg:flex sticky top-[var(--chrome-top)] h-[calc(100dvh-var(--chrome-top))]"
-          />
+          <ErrorBoundary scope="sidebar" compact>
+            <Sidebar
+              id={SIDEBAR_ID}
+              collapsed={ofRail || collapsed}
+              className="hidden lg:flex sticky top-[var(--chrome-top)] h-[calc(100dvh-var(--chrome-top))]"
+            />
+          </ErrorBoundary>
         )}
         {drawerShown && MobileDrawer && (
           <MobileDrawer
@@ -123,7 +125,9 @@ export default function FullAppShell({
         {/* overflow-clip, not hidden: the window still scrolls, so sticky headers in the page hold. */}
         <main className="flex-1 min-w-0 bg-bg rounded-tl-xl overflow-clip">
           <AllPlatformsContext value={isPopoutRoute(pathname)}>
-            <DeniedPageGate>{children}</DeniedPageGate>
+            <ErrorBoundary scope="page" resetKey={pathname}>
+              <DeniedPageGate>{children}</DeniedPageGate>
+            </ErrorBoundary>
           </AllPlatformsContext>
         </main>
       </div>

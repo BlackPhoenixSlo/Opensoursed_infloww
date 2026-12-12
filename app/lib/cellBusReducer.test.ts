@@ -203,14 +203,25 @@ describe("resyncAction", () => {
 it.each<[
   Parameters<typeof mapLoadReducer>[0], Parameters<typeof mapLoadReducer>[1], ReturnType<typeof mapLoadReducer>,
 ]>([
-  [{ phase: "ready", delay: 5_000 }, "start", { phase: "loading", delay: 5_000 }],
-  [{ phase: "loading", delay: 5_000 }, "denied", { phase: "denied" }],
-  [{ phase: "loading", delay: 5_000 }, "failed", { phase: "waiting", delay: 5_000 }],
+  [{ phase: "ready", delay: 5_000 }, { type: "start", load: 1 }, { phase: "loading", delay: 5_000, load: 1 }],
+  [{ phase: "loading", delay: 5_000, load: 1 }, { type: "denied", load: 1 }, { phase: "denied" }],
+  [{ phase: "loading", delay: 5_000, load: 1 }, { type: "failed", load: 1 }, { phase: "waiting", delay: 5_000 }],
   [{ phase: "waiting", delay: 5_000 }, "retry", { phase: "ready", delay: 10_000 }],
   [{ phase: "waiting", delay: 40_000 }, "retry", { phase: "ready", delay: 60_000 }],
-  [{ phase: "denied" }, "start", { phase: "denied" }],
+  [{ phase: "denied" }, { type: "start", load: 2 }, { phase: "denied" }],
   [{ phase: "denied" }, "reset", { phase: "ready", delay: 5_000 }],
   [{ phase: "waiting", delay: 40_000 }, "reset", { phase: "ready", delay: 5_000 }],
+  [{ phase: "loading", delay: 5_000, load: 1 }, "woke", { phase: "loading", delay: 5_000, load: 1, woke: true }],
+  [{ phase: "loading", delay: 5_000, load: 1, woke: true }, { type: "failed", load: 1 }, { phase: "ready", delay: 10_000 }],
+  [{ phase: "loading", delay: 5_000, load: 1, woke: true }, { type: "denied", load: 1 }, { phase: "denied" }],
+  [{ phase: "loading", delay: 5_000, load: 1, woke: true }, "reset", { phase: "ready", delay: 5_000 }],
+  [{ phase: "waiting", delay: 5_000 }, "woke", { phase: "ready", delay: 10_000 }],
+  [{ phase: "ready", delay: 5_000 }, "woke", { phase: "ready", delay: 5_000 }],
+  [{ phase: "denied" }, "woke", { phase: "denied" }],
+  [{ phase: "loading", delay: 5_000, load: 2 }, { type: "denied", load: 1 }, { phase: "loading", delay: 5_000, load: 2 }],
+  [{ phase: "loading", delay: 5_000, load: 2 }, { type: "failed", load: 1 }, { phase: "loading", delay: 5_000, load: 2 }],
+  [{ phase: "loading", delay: 5_000, load: 2, woke: true }, { type: "failed", load: 1 }, { phase: "loading", delay: 5_000, load: 2, woke: true }],
+  [{ phase: "waiting", delay: 5_000 }, { type: "failed", load: 1 }, { phase: "waiting", delay: 5_000 }],
 ])("map load %j + %s becomes %j", (state, action, expected) => {
   expect(mapLoadReducer(state, action)).toEqual(expected);
 });

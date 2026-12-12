@@ -9,7 +9,7 @@ import { LazyMassMessageComposer } from "@/components/compose/LazyMassMessageCom
 import { useScope } from "@/contexts/ScopeContext";
 import { useCanOrFallback } from "@/hooks/useCan";
 import { useOnlineCapableIds } from "@/hooks/useOnlineSubscribers";
-import { lazyModule, useLazyModule } from "@/lib/lazyModule";
+import { lazyModule, preloadQuietly, useLazyModule } from "@/lib/lazyModule";
 import { MP } from "@/lib/messagesPro";
 import { cn } from "@/lib/utils";
 import type { FanTab } from "./useFanTabs";
@@ -58,6 +58,8 @@ export function FanListButtons({ rowAccountIds, onOpenFan, onOpenOnlineFan }: {
           type="button"
           aria-expanded={open}
           aria-haspopup="dialog"
+          onPointerEnter={() => preloadQuietly(onlineFansPanelMod)}
+          onFocus={() => preloadQuietly(onlineFansPanelMod)}
           onClick={() => setShown(open ? null : "online")}
           title="Fans online now"
           className={cn(

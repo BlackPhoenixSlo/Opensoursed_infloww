@@ -180,8 +180,9 @@ def sse_out(frames: list) -> bytes:
     return f"{_id_line(last)}event: batch\ndata: [{','.join(members)}]\n\n".encode("utf-8")
 
 
-def head(eid: str) -> bytes:
-    return f"{_id_line(eid)}\n".encode("utf-8")
+def head(eid: str, st: int) -> bytes:
+    data = json.dumps({"id": eid, "__st": st}, separators=_COMPACT)
+    return f"event: ping\ndata: {data}\n{_id_line(eid)}\n".encode("utf-8")
 
 
 def resync(cell: dict | None, accounts: list[str], st: int) -> bytes:
@@ -189,11 +190,14 @@ def resync(cell: dict | None, accounts: list[str], st: int) -> bytes:
     return f"event: resync\ndata: {json.dumps(data, separators=_COMPACT)}\n\n".encode("utf-8")
 
 
-def ping(ts: float, fresh: dict[str, int] | None = None, badge: dict[str, int] | None = None) -> bytes:
+def ping(ts: float, fresh: dict[str, int] | None = None, badge: dict[str, int] | None = None,
+         eid: str | None = None) -> bytes:
     data: dict = {"ts": ts}
     if fresh is not None:
         data["fresh"] = fresh
     if badge is not None:
         data["badge"] = badge
+    if eid:
+        data["id"] = eid
     data["__st"] = int(ts * 1000)
-    return b": ping\n\n" + f"event: ping\ndata: {json.dumps(data, separators=_COMPACT)}\n\n".encode("utf-8")
+    return b": ping\n\n" + f"event: ping\ndata: {json.dumps(data, separators=_COMPACT)}\n{_id_line(eid)}\n".encode("utf-8")

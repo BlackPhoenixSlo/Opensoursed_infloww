@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { CHUNK_ERROR_BOOT_SCRIPT } from "./chunkReloadScript";
-import { RELOAD_CAUSE_KEY, reloadFor, takeReloadCause, uaFamily } from "./reloadCause";
+import { hardNavFor, RELOAD_CAUSE_KEY, reloadFor, takeReloadCause, uaFamily } from "./reloadCause";
 
 afterEach(() => {
   sessionStorage.clear();
@@ -32,18 +32,31 @@ describe("reloadCause", () => {
     expect(seen).toEqual([expect.stringMatching(/^deploy_notice@\d+$/)]);
   });
 
+  it("hardNavFor writes the cause before navigating", () => {
+    const seen: [string, string | null][] = [];
+    hardNavFor("logout", "/", (u) => seen.push([u, sessionStorage.getItem(RELOAD_CAUSE_KEY)]));
+    expect(seen).toEqual([["/", expect.stringMatching(/^logout@\d+$/)]]);
+  });
+
   const NOW = 1_800_000_000_000;
   it.each([
-    ["chunk_error@" + (NOW - 1_000), "reload", "chunk_error"],
-    ["deploy_notice@" + NOW, undefined, "deploy_notice"],
-    ["deploy_notice@" + (NOW - 31_000), "reload", undefined],
-    ["deploy_notice@" + NOW, "navigate", undefined],
-    ["deploy_notice", "reload", undefined],
-    ["typed text@" + NOW, "reload", undefined],
-    ["", "reload", undefined],
-  ])("take %j on a %j navigation → %j and clears it", (stored, navType, want) => {
+    ["chunk_error@" + (NOW - 1_000), "reload", false, "chunk_error"],
+    ["deploy_notice@" + NOW, undefined, false, "deploy_notice"],
+    ["deploy_notice@" + (NOW - 31_000), "reload", false, "unrecorded"],
+    ["deploy_notice@" + NOW, "navigate", false, undefined],
+    ["deploy_notice", "reload", false, "unrecorded"],
+    ["typed text@" + NOW, "reload", false, "unrecorded"],
+    ["", "reload", false, "unrecorded"],
+    ["", "reload", true, "discarded"],
+    ["", "navigate", false, undefined],
+    ["", undefined, false, undefined],
+    ["logout@" + NOW, "navigate", false, "logout"],
+    ["username_link@" + NOW, "navigate", false, "username_link"],
+    ["signed_in@" + NOW, "reload", false, "unrecorded"],
+    ["desktop_main@" + NOW, "back_forward", false, undefined],
+  ])("take %j on a %j navigation (discarded %j) → %j and clears it", (stored, navType, discarded, want) => {
     sessionStorage.setItem(RELOAD_CAUSE_KEY, stored);
-    expect(takeReloadCause(navType, NOW)).toBe(want);
+    expect(takeReloadCause(navType, NOW, discarded)).toBe(want);
     expect(sessionStorage.getItem(RELOAD_CAUSE_KEY)).toBeNull();
   });
 
@@ -74,4 +87,20 @@ describe("reloadCause", () => {
       expect(tab.meta?.ua).toBe("other");
       expect(sessionStorage.getItem(RELOAD_CAUSE_KEY)).toBeNull();
     });
+});
+
+describe("a hard navigation Next did by itself", () => {
+  it("names build_changed when this tab last loaded another build and nothing else claimed the load", () => {
+    expect(takeReloadCause("navigate", Date.now(), false, "A")).toBeUndefined();
+    expect(takeReloadCause("navigate", Date.now(), false, "A")).toBeUndefined();
+    expect(takeReloadCause("navigate", Date.now(), false, "B")).toBe("build_changed");
+    expect(takeReloadCause("navigate", Date.now(), false, "B")).toBeUndefined();
+  });
+
+  it("a recorded cause still wins, and a reload stays a reload", () => {
+    takeReloadCause("navigate", Date.now(), false, "A");
+    hardNavFor("logout", "/", () => {});
+    expect(takeReloadCause("navigate", Date.now(), false, "B")).toBe("logout");
+    expect(takeReloadCause("reload", Date.now(), false, "C")).toBe("unrecorded");
+  });
 });

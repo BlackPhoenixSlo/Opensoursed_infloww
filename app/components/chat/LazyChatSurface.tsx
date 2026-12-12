@@ -4,14 +4,15 @@ import type { ComponentProps } from "react";
 import { ArrowLeft } from "lucide-react";
 
 import { Skeleton } from "@/components/ui/Skeleton";
-import { lazyModule, preloadQuietly, useLazyModuleState } from "@/lib/lazyModule";
+import { preloadQuietly, useLazyModuleState } from "@/lib/lazyModule";
 import { MP } from "@/lib/messagesPro";
 import { cn } from "@/lib/utils";
 import type { ChatSurface } from "./ChatSurface";
+import { chatSurfaceMod } from "./chatChunks";
 
 type ChatSurfaceModule = typeof import("./ChatSurface");
 
-export const chatSurfaceMod = lazyModule<ChatSurfaceModule>(() => import("./ChatSurface"));
+export { chatSurfaceMod };
 
 export function preloadChatSurface(): void {
   preloadQuietly(chatSurfaceMod);

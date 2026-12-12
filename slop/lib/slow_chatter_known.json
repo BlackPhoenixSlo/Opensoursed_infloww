@@ -1,0 +1,6 @@
+[
+ {"budget": "open.paint", "profile": "slow-cpu", "measured_ms": 266.9, "max_ms": 410, "reason": "worst of 3 at CPU x6, load 10.88 at throttle / 9.72 at end (511092cc8, 2026-12-12): row click to selected row + header + held messages of an already-visited chat (250.8-266.9 ms; 156.7 on bae4cdf4a at load 6.25)"},
+ {"budget": "open.insights", "profile": "slow-cpu", "measured_ms": 266.9, "max_ms": 410, "reason": "fan insights paints in the same frame as the thread, so it misses with open.paint (511092cc8, 2026-12-12)"},
+ {"budget": "send.bubble", "profile": "slow-cpu", "measured_ms": 108.9, "max_ms": 170, "reason": "first send of the run, load 7.77 at throttle / 8.66 at end (d180a9556, 2026-12-12): Send click to pending bubble + empty composer (108.9, then 99.3, 55.7; 53.6 on c0503deae at load 8.88)"},
+ {"budget": "send.post_start", "profile": "slow-cpu", "measured_ms": 103.8, "max_ms": 160, "reason": "orchestrator verify run on a225bafa4, load 6.55 at start / 10.17 at end (2026-12-12): Send click to the POST's requestStart rides the same frame as send.bubble (111.3 in that run)"}
+]

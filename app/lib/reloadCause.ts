@@ -1,8 +1,13 @@
 import REGISTRY from "@/lib/perfKinds.json";
 
-export type ReloadCause = "chunk_error" | "deploy_notice" | "other";
+type ProgrammaticReload = "chunk_error" | "deploy_notice";
+export type HardNavCause = "signed_in" | "logout" | "desktop_main" | "username_link";
+// unrecorded: a reload no app code asked for (browser reload button / F5); discarded: the browser dropped the tab.
+export type ReloadCause = ProgrammaticReload | HardNavCause | "build_changed" | "unrecorded" | "discarded" | "other";
 export const RELOAD_CAUSE_KEY = "chatterly:reload-cause";
+const BUILD_KEY = "chatterly:loaded-build";
 const CAUSES: readonly string[] = REGISTRY.kinds.tab.reloadCause;
+const NAV_CAUSES: readonly string[] = ["signed_in", "logout", "desktop_main", "username_link"] satisfies HardNavCause[];
 
 const UA: readonly [RegExp, string][] = [
   [/SamsungBrowser\//, "samsung"],
@@ -17,22 +22,40 @@ export function uaFamily(ua: string): string {
   return UA.find(([re]) => re.test(ua))?.[1] ?? "other";
 }
 
-export function reloadFor(cause: ReloadCause, reload: () => void = () => window.location.reload()): void {
+function note(cause: ReloadCause): void {
   try { sessionStorage.setItem(RELOAD_CAUSE_KEY, `${cause}@${Date.now()}`); } catch { }
+}
+
+export function reloadFor(cause: ProgrammaticReload, reload: () => void = () => window.location.reload()): void {
+  note(cause);
   reload();
+}
+
+export function hardNavFor(cause: HardNavCause, url: string, go: (url: string) => void = (u) => window.location.replace(u)): void {
+  note(cause);
+  go(url);
 }
 
 const MAX_AGE_MS = 30_000;
 
-export function takeReloadCause(navType?: string, now = Date.now()): ReloadCause | undefined {
+export function takeReloadCause(
+  navType?: string, now = Date.now(), discarded = false, build = process.env.NEXT_PUBLIC_BUILD_ID,
+): ReloadCause | undefined {
+  let stored: ReloadCause | undefined;
+  let prevBuild: string | null = null;
   try {
+    prevBuild = sessionStorage.getItem(BUILD_KEY);
+    if (build) sessionStorage.setItem(BUILD_KEY, build);
     const v = sessionStorage.getItem(RELOAD_CAUSE_KEY);
     sessionStorage.removeItem(RELOAD_CAUSE_KEY);
     const [cause, at] = (v ?? "").split("@");
     const age = now - Number(at);
-    if (navType != null && navType !== "reload") return undefined;
-    return CAUSES.includes(cause) && age >= 0 && age <= MAX_AGE_MS ? cause as ReloadCause : undefined;
-  } catch {
-    return undefined;
-  }
+    const wants = NAV_CAUSES.includes(cause) ? "navigate" : "reload";
+    if (CAUSES.includes(cause) && age >= 0 && age <= MAX_AGE_MS && (navType == null || navType === wants)) {
+      stored = cause as ReloadCause;
+    }
+  } catch { }
+  if (!stored && navType === "navigate" && build && prevBuild && prevBuild !== build) return "build_changed";
+  if (stored || navType !== "reload") return stored;
+  return discarded ? "discarded" : "unrecorded";
 }

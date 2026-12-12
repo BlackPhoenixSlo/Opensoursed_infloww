@@ -7,7 +7,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Loader2, Square } from "lucide-react";
 
 import { EmptyState, IfModal } from "@/components/ui/infloww";
-import { lazyModule, preloadQuietly, useLazyModule } from "@/lib/lazyModule";
+import { preloadQuietly, useLazyModule } from "@/lib/lazyModule";
 import { useVaultAccount, useVaultAccountId } from "@/components/vault/VaultAccount";
 import { useVaultDownloadContext } from "@/components/vault/vaultDownloadContext";
 import {
@@ -34,16 +34,18 @@ import VaultMediaToolbar, { type MediaSort, type TypeCounts } from "@/components
 import VaultTagChips from "@/components/vault/VaultTagChips";
 import VaultStandardFolders from "@/components/vault/VaultStandardFolders";
 
-const vaultExtrasMod = lazyModule(() => import("@/components/vault/VaultExtrasTools"));
-const vaultSettingsMod = lazyModule(() => import("@/components/vault/VaultSettingsSwitches"));
-const vaultSelectionBarMod = lazyModule(() => import("@/components/vault/VaultSelectionBar"));
-const vaultItemModalMod = lazyModule(() => import("@/components/vault/VaultItemModal"));
-const vaultVideoPreviewMod = lazyModule(() => import("@/components/chat/VaultVideoPreview"));
-const vaultDupesMod = lazyModule(() => import("@/components/vault/VaultDuplicatesModal"));
-const vaultPackPickerMod = lazyModule(() => import("@/components/vault/VaultPackPickerModal"));
-const vaultFlagsReviewMod = lazyModule(() => import("@/components/vault/VaultFlagsReviewModal"));
-const vaultAiFoldersMod = lazyModule(() => import("@/components/vault/VaultAiFoldersModal"));
-const vaultInternalFoldersMod = lazyModule(() => import("@/components/vault/VaultInternalFoldersModal"));
+import {
+  vaultAiFoldersMod,
+  vaultDupesMod,
+  vaultExtrasMod,
+  vaultFlagsReviewMod,
+  vaultInternalFoldersMod,
+  vaultItemModalMod,
+  vaultPackPickerMod,
+  vaultSelectionBarMod,
+  vaultSettingsMod,
+  vaultVideoPreviewMod,
+} from "@/components/vault/vaultChunks";
 
 export function preloadVaultExtras(): void {
   preloadQuietly(vaultExtrasMod);

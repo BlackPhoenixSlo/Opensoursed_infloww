@@ -78,15 +78,17 @@ export type BusInput =
   | { type: "Woke"; now: number };
 
 export type FollowUp =
-  | { type: "Teardown" }
+  | { type: "Teardown"; cause?: LostCause }
   | { type: "Connect"; gen: number }
   | { type: "Admit"; now: number; events: Queued[] }
   | { type: "ReportError"; gen: number; now: number }
   | { type: "MaybeRetry"; gen: number; now: number };
 
+export type LostCause = "stale" | "error";
+
 export type BusEffect =
   | { type: "Open"; scope: Scope; lastEventId: string; gen: number }
-  | { type: "Close" }
+  | { type: "Close"; cause?: LostCause }
   | { type: "After"; ms: number; fire: BusInput; frame?: true }
   | { type: "Apply"; events: Queued[] }
   | { type: "NotifyConnected"; connected: boolean }
@@ -132,7 +134,7 @@ export function decide(state: BusState, ev: BusInput): Decision {
       return reconnect({ ...state, paused: false, renew: "none", renewAskedAt: 0 });
     case "RetryFired":
       if (state.retry !== ev.token) return none(state);
-      return reconnect(state);
+      return reconnect(state, "error");
         // deliberately no freshness bump: a reopened socket over a hung pump stays "disconnected"
     case "Opened": {
       const d = notify({ ...alive(state, ev.now), retryMs: RETRY_MIN_MS, resyncOnOpen: false, opened: true, renew: "none", refused: false }, ev.ready, ev.now);
@@ -166,7 +168,7 @@ export function follow(state: BusState, ev: FollowUp, ready: number | null): Dec
     case "Teardown": {
       const gen = state.gen + 1;
       const d = report({ ...state, gen, lastEventAt: 0, quietSince: 0, graceUntil: 0 }, false);
-      return then({ state: d.state, effects: [{ type: "Close" }, ...d.effects] }, { type: "Connect", gen });
+      return then({ state: d.state, effects: [ev.cause ? { type: "Close", cause: ev.cause } : { type: "Close" }, ...d.effects] }, { type: "Connect", gen });
     }
     case "Connect":
       if (state.gen !== ev.gen || !canOpen(state)) return none(state);
@@ -208,8 +210,8 @@ function then(d: Decision, event: FollowUp): Decision {
   return { state: d.state, effects: [...d.effects, { type: "Then", event }] };
 }
 
-function reconnect(state: BusState): Decision {
-  return then(flushPending({ ...state, retry: null }), { type: "Teardown" });
+function reconnect(state: BusState, cause?: LostCause): Decision {
+  return then(flushPending({ ...state, retry: null }), cause ? { type: "Teardown", cause } : { type: "Teardown" });
 }
 
 // A half-open socket (Wi-Fi switch, sleep, NAT timeout) never errors, so silence is the only signal to reopen
@@ -223,7 +225,7 @@ function staleTick(state: BusState, ready: number | null, now: number): Decision
   if (s.graceUntil > now) return none(s);
   // A late tick may run ahead of a ping queued during the freeze: give that ping a grace to land
   if (s.graceUntil === 0 && late) return none({ ...s, graceUntil: now + GRACE_MS });
-  return reconnect(s);
+  return reconnect(s, "stale");
 }
 
 function alive(s: BusState, now: number): BusState {

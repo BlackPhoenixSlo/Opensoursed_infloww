@@ -16,6 +16,7 @@
 import { usePathname } from "next/navigation";
 import { useEffect } from "react";
 
+import { ErrorBoundary } from "@/components/ErrorBoundary";
 import BootSkeleton from "@/components/shell/BootSkeleton";
 import DeniedPageGate from "@/components/shell/DeniedPage";
 import { LiveH2Banner, useLiveBlocked } from "@/components/LiveH2Banner";
@@ -27,6 +28,7 @@ import { isPopoutRoute, openPopout, POPOUT_WINDOW, rendersAlone } from "@/lib/po
 import { useNativeShellConfirmed } from "@/lib/nativeShell";
 import { AllPlatformsContext } from "@/lib/platform";
 import { useUpdatingBanner } from "@/lib/deployNotice";
+import { hardNavFor } from "@/lib/reloadCause";
 
 export const fullAppShell = lazyModule(() => import("@/components/shell/FullAppShell"));
 if (typeof window !== "undefined" && !isPopoutRoute(window.location.pathname)) preloadQuietly(fullAppShell);
@@ -48,7 +50,9 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
         <LeaveDesktopMainWindow pathname={pathname} />
         <ClockHeartbeat />
         <AllPlatformsContext value>
-          <DeniedPageGate>{children}</DeniedPageGate>
+          <ErrorBoundary scope="page" resetKey={pathname}>
+            <DeniedPageGate>{children}</DeniedPageGate>
+          </ErrorBoundary>
         </AllPlatformsContext>
       </main>
     );
@@ -80,7 +84,7 @@ function LeaveDesktopMainWindow({ pathname }: { pathname: string }) {
   useEffect(() => {
     if (window.fasttShell?.isDesktop !== true || window.opener || window.name === POPOUT_WINDOW) return;
     if (pathname !== "/messages-pro") openPopout(`${pathname}${window.location.search}`);
-    window.location.replace("/");
+    hardNavFor("desktop_main", "/");
   }, [pathname]);
   return null;
 }

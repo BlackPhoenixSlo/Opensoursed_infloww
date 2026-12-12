@@ -23,6 +23,7 @@ account_registry.get_platform = lambda aid: "onlyfans"
 of_pacing.RETRY_MAX_S, of_pacing.JITTER_S, of_pacing.PAGE_GAP_S = 0.01, 0.0, 0.0
 of_pacing.COOLDOWNS_S = (0.01,)
 _BUDGET = of_pacing.READ_BUDGET_S
+_USER_BUDGET = of_pacing.USER_READ_BUDGET_S
 
 
 class _Resp:
@@ -90,7 +91,7 @@ def case_entry_point_decides_the_gate_class():
 
 
 def case_get_past_budget_answers_429():
-    of_pacing.READ_BUDGET_S = 0.025
+    of_pacing.USER_READ_BUDGET_S = 0.025
     of_pacing._gates.clear()
     try:
         call, n = _calls(99)
@@ -99,7 +100,7 @@ def case_get_past_budget_answers_429():
         assert e.detail["upstream_status"] == 429 and 2 <= len(n) <= 4, (e.detail, n)
         assert _lane_free()
     finally:
-        of_pacing.READ_BUDGET_S = _BUDGET
+        of_pacing.USER_READ_BUDGET_S = _USER_BUDGET
 
 
 def case_list_read_budget_exhausted_during_recovery_is_busy():
@@ -112,6 +113,7 @@ def case_list_read_budget_exhausted_during_recovery_is_busy():
     with of_pacing.read_budget(of_pacing.LIST_READ_BUDGET_S):
         out = _run("GET", call)
     assert isinstance(out, HTTPException) and out.status_code == 503, out
+    assert out.detail["upstream_status"] == 429 and out.headers == {"Retry-After": "5"}, (out.detail, out.headers)
     assert not n and list(gate.queue) == [waiter]
 
 

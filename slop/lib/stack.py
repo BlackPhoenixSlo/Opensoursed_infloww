@@ -97,6 +97,8 @@ class Stack:
         self.app_urls = {i: f"http://127.0.0.1:{self.app_ports[i]}" for i in self.apps}
         self.relay_env: dict[int, dict[str, str]] = {i: {} for i in range(self.shards)}
         self.app_env: dict[int, dict[str, str]] = {i: {} for i in self.apps}
+        self._prod_envs: dict[int, dict[str, str]] = {}
+        self.app_pids: dict[int, int] = {}
         self.shard_pids: list[int] = []
         self._relay_envs: list[dict[str, str]] = []
         self.relay, self.db, self.sessions = self.shard_urls[0], self.shard_dbs[0], self.shard_sessions[0]
@@ -241,9 +243,14 @@ class Stack:
 
     def _prod_app(self, nenv: dict[str, str], i: int) -> None:
         nenv = dict(nenv, NEXT_DIST_DIR=".next/slop-prod", NODE_ENV="production")
+        self._prod_envs[i] = nenv
+        self._next_build(nenv, "next-build.log")
+        self._next_start(nenv, i)
+
+    def _next_build(self, nenv: dict[str, str], log: str, cwd: Path = ROOT / "app") -> None:
         t0 = time.time()
         build = self._spawn(["node", "node_modules/next/dist/bin/next", "build", "--turbopack"], nenv,
-                            "next-build.log", cwd=ROOT / "app")
+                            log, cwd=cwd)
         deadline = time.monotonic() + 900
         try:
             while build.poll() is None:
@@ -252,19 +259,36 @@ class Stack:
                 if time.monotonic() > deadline:
                     self.kill_group(build.pid)
                     build.wait()
-                    raise SystemExit(f"slop: next build not done after 900s; see {self.logdir}/next-build.log")
+                    raise SystemExit(f"slop: next build not done after 900s; see {self.logdir}/{log}")
                 time.sleep(0.5)
         finally:
             if self._lock is not None:
                 self._app_files.note_written()
-        with open(self.logdir / "next-build.log", "a") as fh:
+        with open(self.logdir / log, "a") as fh:
             fh.write(f"\nslop: next build exit {build.returncode} in {time.time() - t0:.1f}s\n")
-        r = build
-        if r.returncode != 0:
-            raise SystemExit(f"slop: next build failed (exit {r.returncode}); see {self.logdir}/next-build.log")
+        if build.returncode != 0:
+            raise SystemExit(f"slop: next build failed (exit {build.returncode}); see {self.logdir}/{log}")
+
+    def _next_start(self, nenv: dict[str, str], i: int, cwd: Path = ROOT / "app") -> None:
         p = self._spawn(["node", "node_modules/next/dist/bin/next", "start", "-H", "127.0.0.1",
-                         "-p", str(self.app_ports[i])], nenv, self._log("next", i), cwd=ROOT / "app")
+                         "-p", str(self.app_ports[i])], nenv, self._log("next", i), cwd=cwd, mode="a")
+        self.app_pids[i] = p.pid
         self._wait("next start", f"{self.app_urls[i]}/login", 120, p, app=True)
+
+    def build_next_app(self, build_id: str, i: int = 0, cwd: Path = ROOT / "app") -> dict[str, str]:
+        nenv = dict(self._prod_envs[i], NEXT_DIST_DIR=f".next/slop-prod-{build_id}", NEXT_PUBLIC_BUILD_ID=build_id)
+        self._next_build(nenv, f"next-build-{build_id}.log", cwd)
+        return nenv
+
+    def app_env_of(self, i: int = 0) -> dict[str, str]:
+        return dict(self._prod_envs[i])
+
+    def stop_app(self, i: int = 0, grace_s: float = 10.0) -> tuple[float, float | None]:
+        return self._stop_proc(self.app_pids[i], grace_s)
+
+    def start_app(self, nenv: dict[str, str], i: int = 0, cwd: Path = ROOT / "app") -> None:
+        self._prod_envs[i] = nenv
+        self._next_start(nenv, i, cwd)
 
     def relay_env_of(self, i: int) -> dict[str, str]:
         return dict(self._relay_envs[i])

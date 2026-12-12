@@ -16,8 +16,9 @@ import { useAccountPlatform, useCan } from "@/hooks/useCan";
 import { errorCode } from "@/lib/refusalText";
 import { DEFAULT_PLATFORM, PLATFORM_NAME, platformRow } from "@/lib/platform";
 import { useFanInsights } from "@/hooks/useFanInsights";
-import { cachedFanSpend, useFanSpendEntry } from "@/hooks/useFanSpend";
+import { cachedSpendBatch, useFanSpendEntry } from "@/hooks/useFanSpend";
 import { findFanChatRow } from "@/hooks/useInboxRealtime";
+import { decodeChatsKey, keyHoldsAccount } from "@/lib/chatsCache";
 import { fmtCents } from "@/lib/messageFormat";
 import { currencySign, fmtPrice, minorDigits, money } from "@/lib/format";
 import { relay, SALARY_FREQUENCIES, type OFChatItem } from "@/lib/relay";
@@ -27,7 +28,7 @@ import { MP, PINNED_INSIGHTS } from "@/lib/messagesPro";
 import { extraTitle } from "@/lib/openinflowwwwExtras";
 import { useReorder } from "@/hooks/useReorder";
 import { useOutsideClose } from "@/components/ui/Menu";
-import { onIdle } from "@/lib/idle";
+import { enqueueIdleChunks } from "@/lib/idlePreload";
 import { lazyModule, preloadQuietly, useLazyModule } from "@/lib/lazyModule";
 import { cn, fmtRelTime, interpretSubStatus } from "@/lib/utils";
 import { fanName, fanSources } from "@/lib/fanName";
@@ -54,7 +55,8 @@ import {
 
 function touchesFanCaches(e: QueryCacheNotifyEvent, accountId: string): boolean {
   const k = e.query.queryKey;
-  if (k[0] !== "chats" && !(k[0] === "fan-spend" && k[1] === accountId)) return false;
+  const mine = k[0] === "chats" ? keyHoldsAccount(decodeChatsKey(k), accountId) : k[0] === "fan-spend" && k[1] === accountId;
+  if (!mine) return false;
   if (e.type === "added" || e.type === "removed") return true;
   return e.type === "updated" && (e.action.type === "success" || e.action.type === "setState");
 }
@@ -161,13 +163,10 @@ export function FanDrawer({
   const listHandle = useSyncExternalStore(
     subscribeFanCaches, () => findFanChatRow(qc, accountId, fanId)?.withUser.username || null, () => null,
   );
-  const heldCents = useSyncExternalStore(subscribeFanCaches, () => {
-    const e = cachedFanSpend(qc, accountId, fanId);
-    return e ? totalSpendOf(e, recentSpend) : null;
-  }, () => null);
-  const heldCurrency = useSyncExternalStore(
-    subscribeFanCaches, () => cachedFanSpend(qc, accountId, fanId)?.currency ?? null, () => null,
-  );
+  const heldBatch = useSyncExternalStore(subscribeFanCaches, () => cachedSpendBatch(qc, accountId, fanId), () => null);
+  const heldEntry = heldBatch?.spend[String(fanId)];
+  const heldCents = heldEntry ? totalSpendOf(heldEntry, recentSpend) : null;
+  const heldCurrency = heldBatch ? (heldBatch.currency === undefined ? "USD" : heldBatch.currency) : null;
   const held = heldCents != null && heldCurrency ? heldCurrency : null;
   const blocks = useInsightsBlocks(canMedia ? null : "unsoldPpvs");
   const drag = useReorder(blocks.shown, blocks.reorder, (id) => id);
@@ -223,11 +222,7 @@ export function FanDrawer({
 
   useEffect(() => {
     if (!open) return;
-    return onIdle(() => {
-      preloadQuietly(salesViewMod);
-      preloadQuietly(profileCardMod);
-      preloadQuietly(personaClaimsMod);
-    }, 1500);
+    return enqueueIdleChunks([salesViewMod, profileCardMod, personaClaimsMod], 2);
   }, [open]);
 
   const salesUi = useLazyModule(salesViewMod, tab === "sales" || lightbox != null);

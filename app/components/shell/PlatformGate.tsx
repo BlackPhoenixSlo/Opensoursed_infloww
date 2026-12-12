@@ -6,7 +6,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { useScope, useScopeHydrated } from "@/contexts/ScopeContext";
 import { useAccounts } from "@/hooks/useAccounts";
-import { lazyModule, useLazyModule } from "@/lib/lazyModule";
+import { lazyModule } from "@/lib/lazyModule";
+import { useNoClickModule } from "@/lib/noClickModule";
 import { AUTOMATION_PAGES, firstPage, isPlatformPage, platformOfPath } from "@/lib/nav";
 import {
   accountPlatform, foreignCreator, getPlatform, hasSession, onPlatformChange, platformRow, setPlatform, usePlatform,
@@ -86,7 +87,8 @@ export default function PlatformGate() {
   const row = platformRow(platform);
   const noSession =
     !!accounts && !accounts.some((a) => accountPlatform(a) === platform && a.has_session && !a.session_dead_at);
-  const prompt = hasSession(row) && isPlatformPage(platform, pathname) && noSession && dismissed !== pathname;
+  const onPage = hasSession(row) && isPlatformPage(platform, pathname);
+  const prompt = onPage && noSession && dismissed !== pathname;
   const load = useCallback(
     () => void loadAddCreatorModal().then(
       (m) => setAddCreatorModal(() => m),
@@ -98,7 +100,7 @@ export default function PlatformGate() {
   useEffect(() => {
     if (prompt) load();
   }, [prompt, load]);
-  const flow = useLazyModule(creatorFlow, prompt);
+  const flow = useNoClickModule(creatorFlow, "creator_flow", prompt, onPage);
   const dismiss = () => { setLogin("idle"); setDismissed(pathname); };
 
   if (login === "pending" && AddCreatorModal) {

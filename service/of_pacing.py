@@ -26,7 +26,7 @@ payouts 11), none to a click. The walks paged as fast as OF answered.
       OF's 429 closes the Creator's gate; after a cooldown one probe goes. Its success starts recovery: every request
       takes a slot, PAGE_GAP_S apart, halving per CLEAN_STEP_S clean down to a floor a 429 in recovery leaves, then free.
       Slot order: a person's reads, a person's sends (sooner the longer they wait; _next), then the rest, oldest first.
-      Reads have READ_BUDGET_S to wait (read_budget(s): s). Sends pass an absolute dispatch deadline.
+      Reads wait USER_READ_BUDGET_S (a person's) or READ_BUDGET_S (read_budget(s): s); sends an absolute deadline.
   upstream(exc) / allow_s(text) / asked_wait(header, allow)
       The one reader of OF's answer behind an exception: (status, body, Retry-After header);
       "Please allow N seconds" as N, uncapped; OF's asked wait (the header first, else the
@@ -105,6 +105,7 @@ RETRY_DEFAULT_S = 1.0  # a 429 whose text names no wait
 RETRY_MAX_S = 10.0
 COOLDOWNS_S = (3.0, 5.0, 8.0, 13.0, 21.0, 34.0)  # owner: the gate's cooldown per 429 in a row
 READ_BUDGET_S = 45.0
+USER_READ_BUDGET_S = 5.0
 LIST_READ_BUDGET_S = 3.0  # owner: a chat-list read waits <= 5 s total (gate + chats_page in-page retry)
 SEND_BUDGET_S = 55.0  # leaves room for the OF POST before Cloudflare's origin deadline
 MAX_READ_WAITERS = 16
@@ -479,7 +480,9 @@ def absorb_429(account_id: Any, call: Callable[[], Any], *,
     me = (prio, next(_tickets), not send)
     t0 = clock()
     budget = _READ_BUDGET.get()
-    deadline = send_deadline if send else t0 + (READ_BUDGET_S if budget is None else budget)
+    if budget is None:
+        budget = USER_READ_BUDGET_S if prio == USER_READ else READ_BUDGET_S
+    deadline = send_deadline if send else t0 + budget
     own: BaseException | None = None
     try:
         while True:

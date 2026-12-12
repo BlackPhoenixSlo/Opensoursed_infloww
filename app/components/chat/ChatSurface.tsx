@@ -61,6 +61,8 @@ import { useMarkChatRead } from "./useMarkChatRead";
 import type { PressHold } from "./pressHold";
 import { chatPreview } from "./chatPreview";
 import { chatSearchMod } from "./chatChunks";
+import { ErrorBoundary } from "@/components/ErrorBoundary";
+import { MP } from "@/lib/messagesPro";
 import { ifAlert, ifPrompt } from "@/components/ui/ifConfirm";
 
 const THREAD_SETTLE_CAP_MS = 8_000;
@@ -423,19 +425,21 @@ export function ChatSurface({
   const fanUsername = chat.withUser.username || profile?.username || liveChat?.withUser.username || fanQ.data?.of_username;
   const headerName = fanName(fanSources((liveChat ?? chat).withUser, profile, fanQ.data), chat.withUser.id);
   const fanDrawer = drawerOpen && (
-    <LazyFanDrawer
-      pinned={desktop}
-      open={drawerOpen}
-      defer={!threadSettled}
-      onClose={() => dispatchDrawer({ type: "close" })}
-      accountId={accountId}
-      fanId={fanId}
-      chat={chat}
-      name={headerName}
-      onComposeWith={(t) => composerApiRef.current?.applyTemplate(t)}
-      focusNotesRequest={drawer.notesRequest}
-      focusNicknameRequest={drawer.nicknameRequest}
-    />
+    <ErrorBoundary scope="fan-insights" resetKey={openChat} compact className={desktop ? MP.panes.insights : undefined}>
+      <LazyFanDrawer
+        pinned={desktop}
+        open={drawerOpen}
+        defer={!threadSettled}
+        onClose={() => dispatchDrawer({ type: "close" })}
+        accountId={accountId}
+        fanId={fanId}
+        chat={chat}
+        name={headerName}
+        onComposeWith={(t) => composerApiRef.current?.applyTemplate(t)}
+        focusNotesRequest={drawer.notesRequest}
+        focusNicknameRequest={drawer.nicknameRequest}
+      />
+    </ErrorBoundary>
   );
 
   return (
@@ -480,45 +484,47 @@ export function ChatSurface({
         </div>
       )}
 
-      <MessageList
-        messages={mergedMessages}
-        ownerUserId={ownerUserId}
-        accountId={accountId}
-        fanId={fanId}
-        isLoading={handle.isLoading && threadError == null}
-        isError={threadError != null}
-        error={threadError as Error | null}
-        fetchSettled={handle.status === "success" && handle.fetchStatus === "idle"}
-        hasRealHistory={realHistory}
-        hasOlder={handle.hasOlder}
-        loadingOlder={handle.isLoadingOlder}
-        olderFailed={handle.olderFailed}
-        headSettled={handle.headSettled}
-        onLoadOlder={() => { void loadOlderSeeded().catch(() => {}); }}
-        onRetry={sender.retry}
-        onDiscard={sender.cancelOptimistic}
-        onCancelScheduled={(jobId) => {
-          if (accountId && fanId != null) {
-            cancelScheduled.mutate({ jobId, accountId, fanId });
-          }
-        }}
-        onToggleLike={likeP.mode === "show" ? (msg) => liker.toggle(msg) : undefined}
-        likeOff={likeP.mode === "grey" ? likeP.reason : undefined}
-        onQuoteReply={onQuoteReply}
-        onTogglePin={canPin ? (msg) => pinner.toggle(msg) : undefined}
-        pinOff={pinP.mode === "grey" ? pinP.reason : undefined}
-        onUnsend={unsend.onUnsend}
-        onSaveAsScript={handleSaveAsScript}
-        highlightId={highlightId}
-        lastReadByPeerId={lastReadByPeerId}
-        attribution={attributionMap}
-        currentEmployeeName={currentEmployee?.display_name ?? null}
-        fanAvatar={proxyImage(chat.withUser.avatar || profile?.avatar || null, accountId, null, 120) || null}
-        fanOnline={fanOnline}
-        creatorAvatar={proxyImage(meQ.data?.avatar ?? null, accountId, null, 120) || null}
-        translations={translations}
-        preview={preview}
-      />
+      <ErrorBoundary scope="message-list" resetKey={openChat} compact className="flex-1 min-h-0">
+        <MessageList
+          messages={mergedMessages}
+          ownerUserId={ownerUserId}
+          accountId={accountId}
+          fanId={fanId}
+          isLoading={handle.isLoading && threadError == null}
+          isError={threadError != null}
+          error={threadError as Error | null}
+          fetchSettled={handle.status === "success" && handle.fetchStatus === "idle"}
+          hasRealHistory={realHistory}
+          hasOlder={handle.hasOlder}
+          loadingOlder={handle.isLoadingOlder}
+          olderFailed={handle.olderFailed}
+          headSettled={handle.headSettled}
+          onLoadOlder={() => { void loadOlderSeeded().catch(() => {}); }}
+          onRetry={sender.retry}
+          onDiscard={sender.cancelOptimistic}
+          onCancelScheduled={(jobId) => {
+            if (accountId && fanId != null) {
+              cancelScheduled.mutate({ jobId, accountId, fanId });
+            }
+          }}
+          onToggleLike={likeP.mode === "show" ? (msg) => liker.toggle(msg) : undefined}
+          likeOff={likeP.mode === "grey" ? likeP.reason : undefined}
+          onQuoteReply={onQuoteReply}
+          onTogglePin={canPin ? (msg) => pinner.toggle(msg) : undefined}
+          pinOff={pinP.mode === "grey" ? pinP.reason : undefined}
+          onUnsend={unsend.onUnsend}
+          onSaveAsScript={handleSaveAsScript}
+          highlightId={highlightId}
+          lastReadByPeerId={lastReadByPeerId}
+          attribution={attributionMap}
+          currentEmployeeName={currentEmployee?.display_name ?? null}
+          fanAvatar={proxyImage(chat.withUser.avatar || profile?.avatar || null, accountId, null, 120) || null}
+          fanOnline={fanOnline}
+          creatorAvatar={proxyImage(meQ.data?.avatar ?? null, accountId, null, 120) || null}
+          translations={translations}
+          preview={preview}
+        />
+      </ErrorBoundary>
 
       {unsend.dialog}
 
@@ -532,72 +538,74 @@ export function ChatSurface({
         />
       )}
 
-      <Composer
-        accountId={accountId}
-        fanId={fanId}
-        fanSpokeLastAt={fanSpokeLastAt}
-        fanName={headerName}
-        scriptName={fanQ.data?.script_name ?? nameConfig?.fan_address ?? null}
-        composerApiRef={composerApiRef}
-        quoted={quoted}
-        onClearQuoted={() => setQuoted(null)}
-        onAdvance={onAdvance}
-        onHoldChange={onHoldChange}
-        enterAdvances={enterAdvances}
-        afterSend={afterSend}
-        detectedLanguage={detectedLanguage}
-        detecting={detecting}
-        detectionFailed={detectionFailed}
-        onSend={async (args) => {
-          // Before the OF call so the panel closes even if the send errors.
-          setPinnedOpen(false);
-          const replyMsgId = quoted?.messageId;
-          const replySnapshot = quoted
-            ? (() => {
-                const orig = realMessages.find(
-                  (m) => sameUserId(m.id, quoted.messageId),
-                );
-                if (!orig) {
+      <ErrorBoundary scope="composer" resetKey={openChat} compact>
+        <Composer
+          accountId={accountId}
+          fanId={fanId}
+          fanSpokeLastAt={fanSpokeLastAt}
+          fanName={headerName}
+          scriptName={fanQ.data?.script_name ?? nameConfig?.fan_address ?? null}
+          composerApiRef={composerApiRef}
+          quoted={quoted}
+          onClearQuoted={() => setQuoted(null)}
+          onAdvance={onAdvance}
+          onHoldChange={onHoldChange}
+          enterAdvances={enterAdvances}
+          afterSend={afterSend}
+          detectedLanguage={detectedLanguage}
+          detecting={detecting}
+          detectionFailed={detectionFailed}
+          onSend={async (args) => {
+            // Before the OF call so the panel closes even if the send errors.
+            setPinnedOpen(false);
+            const replyMsgId = quoted?.messageId;
+            const replySnapshot = quoted
+              ? (() => {
+                  const orig = realMessages.find(
+                    (m) => sameUserId(m.id, quoted.messageId),
+                  );
+                  if (!orig) {
+                    return {
+                      id: quoted.messageId,
+                      text: quoted.preview,
+                      fromUser: { id: -1, name: quoted.authorName },
+                    };
+                  }
                   return {
-                    id: quoted.messageId,
-                    text: quoted.preview,
-                    fromUser: { id: -1, name: quoted.authorName },
+                    id: orig.id,
+                    text: orig.text,
+                    fromUser: orig.fromUser,
+                    createdAt: orig.createdAt,
+                    mediaCount: orig.mediaCount,
                   };
-                }
-                return {
-                  id: orig.id,
-                  text: orig.text,
-                  fromUser: orig.fromUser,
-                  createdAt: orig.createdAt,
-                  mediaCount: orig.mediaCount,
-                };
-              })()
-            : null;
-          setQuoted(null);
-          return sender.send({
-            text: args.text,
-            price: args.price,
-            lockedText: args.lockedText,
-            attached: args.attached,
-            previews: args.previews,
-            scheduledAt: args.scheduledAt,
-            replyToMessageId: replyMsgId,
-            replyToMessage: replySnapshot,
-            taggedUsers: args.taggedUsers,
-            giphyId: args.giphyId,
-            uploads: args.uploads,
-            savedReplyId: args.savedReplyId,
-            script: args.script,
-            clickedAt: args.clickedAt,
-          });
-        }}
-        inflight={sender.inflight}
-        canSend={
-          // canSend uses liveChat because the click-time prop can keep the composer locked after a scope switch.
-          liveChat ? liveChat.canSendMessage !== false : true
-        }
-        cannotSendReason={liveChat?.canNotSendReason ?? null}
-      />
+                })()
+              : null;
+            setQuoted(null);
+            return sender.send({
+              text: args.text,
+              price: args.price,
+              lockedText: args.lockedText,
+              attached: args.attached,
+              previews: args.previews,
+              scheduledAt: args.scheduledAt,
+              replyToMessageId: replyMsgId,
+              replyToMessage: replySnapshot,
+              taggedUsers: args.taggedUsers,
+              giphyId: args.giphyId,
+              uploads: args.uploads,
+              savedReplyId: args.savedReplyId,
+              script: args.script,
+              clickedAt: args.clickedAt,
+            });
+          }}
+          inflight={sender.inflight}
+          canSend={
+            // canSend uses liveChat because the click-time prop can keep the composer locked after a scope switch.
+            liveChat ? liveChat.canSendMessage !== false : true
+          }
+          cannotSendReason={liveChat?.canNotSendReason ?? null}
+        />
+      </ErrorBoundary>
 
       {!desktop && fanDrawer}
       </div>

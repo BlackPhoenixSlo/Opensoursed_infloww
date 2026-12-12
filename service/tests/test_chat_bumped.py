@@ -188,7 +188,6 @@ async def case_reply_body_is_omitted_from_live_and_replayed_badges():
             async with aclosing(events.sse_stream(req, scope, accounts=ids, readable=ids,
                                                   last_event_id=cursor)) as stream:
                 await anext(stream)
-                await anext(stream)
                 replayed = await anext(stream)
             for frame in (live, replayed):
                 assert json.loads(frame.split(b"data: ", 1)[1])["chat_responded"] == expected

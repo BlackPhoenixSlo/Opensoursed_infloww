@@ -67,7 +67,7 @@ describe("eventBus pause / resume", () => {
 
 describe("eventBus Creator switch", () => {
   async function onModel10() {
-    const relay = fakeRelay();
+    const relay = fakeRelay("e1", { accounts: ["10", "20"] });
     const { eventBus: bus } = await import("./events");
     const got: Record<string, string[]> = { toasts: [], api2_chat_message: [], chat_bumped: [], resync: [] };
     for (const t of Object.keys(got)) bus.on(t, (e) => got[t].push(String(e.n)));
@@ -112,7 +112,7 @@ describe("eventBus Creator switch", () => {
     relay.publish("toasts", "20", moneyToast(1));
     bus.setScope("model:20");
     vi.advanceTimersByTime(50);
-    const restarted = fakeRelay("e2");
+    const restarted = fakeRelay("e2", { accounts: ["10", "20"] });
     restarted.accept(live()[0]);
     restarted.publish("toasts", "20", moneyToast(2));
     vi.advanceTimersByTime(APPLY_WINDOW_MS);
@@ -522,6 +522,56 @@ describe("eventBus ping", () => {
     FakeEventSource.all[0].emit("ping", "", ping({ ts: 1, fresh: { a1: 9_000 } }));
     vi.advanceTimersByTime(1_000);
     expect(seen).toEqual([]);
+  });
+});
+
+describe("eventBus head id (the relay names its newest id at open and with every idle ping)", () => {
+  it("a window that opens and reconnects 1 s later sends the open's head id as its cursor", async () => {
+    const relay = fakeRelay("e1", { accounts: ["10", "20"] });
+    for (const n of [1, 2, 3]) relay.publish("api2_chat_message", "20", { n });
+    const { eventBus: bus } = await import("./events");
+    bus.on("api2_chat_message", () => {});
+    bus.setScope("all");
+    vi.advanceTimersByTime(50);
+    live()[0].onopen?.();
+    relay.accept(live()[0]);
+    vi.advanceTimersByTime(1_000);
+    bus.pause();
+    bus.resume();
+    expect(live().map((e) => e.url)).toEqual(["/events?scope=all&lease=1&last_event_id=e1.3"]);
+  });
+
+  it("a ping without its own id moves nothing: EventSource's repeated lastEventId is not a position", async () => {
+    const { eventBus: bus } = await import("./events");
+    bus.on("toasts", () => {});
+    bus.setScope("all");
+    vi.advanceTimersByTime(50);
+    const es = live()[0];
+    es.emit("ping", "e1.7", JSON.stringify({ id: "e1.7" }));
+    es.emit("ping", "e1.7", JSON.stringify({ ts: 1 }));
+    es.emit("ping", "e1.9", JSON.stringify({ ts: 1 }));
+    bus.pause();
+    bus.resume();
+    expect(live()[0].url).toBe("/events?scope=all&lease=1&last_event_id=e1.7");
+  });
+
+  it("the head frame and an id-carrying ping use the old `ping` type: every listener (old builds' too) sees nothing new", async () => {
+    const { eventBus: bus } = await import("./events");
+    const seen: [string, unknown][] = [];
+    for (const t of ["*", "resync", "__error", "toasts"]) bus.on(t, (e, raw) => seen.push([raw, e]));
+    bus.on("ping", (e, raw) => seen.push([raw, e]));
+    bus.setScope("all");
+    vi.advanceTimersByTime(50);
+    const es = live()[0];
+    es.onopen?.();
+    es.emit("ping", "e1.3", JSON.stringify({ id: "e1.3" }));
+    es.emit("ping", "e1.3", JSON.stringify({ ts: 1, id: "e1.3", __st: 1000 }));
+    es.emit("ping", "e1.4", JSON.stringify({ ts: 2, fresh: { a1: 9 }, id: "e1.4", __st: 2000 }));
+    vi.advanceTimersByTime(1_000);
+    const fresh = { ts: 2, fresh: { a1: 9 }, id: "e1.4", __st: 2000 };
+    expect(seen).toEqual([["ping", fresh], ["ping", fresh]]);
+    expect(FakeEventSource.all).toHaveLength(1);
+    expect(bus.isConnected()).toBe(true);
   });
 });
 

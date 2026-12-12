@@ -3,6 +3,8 @@ import { act, cleanup, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 import { ChatterProvider, useChatter } from "@/contexts/ChatterContext";
+import { chatDraftKey, flushChatDrafts, readChatDraft, writeChatDraft } from "@/lib/chatDrafts";
+import { setPerfIdentity } from "@/lib/perfIdentity";
 import { forgetPush } from "@/lib/webPush";
 
 vi.mock("@/lib/webPush", async (importOriginal) => ({
@@ -11,10 +13,11 @@ vi.mock("@/lib/webPush", async (importOriginal) => ({
 }));
 
 function Probe() {
-  const { chatter, loading, reprobe } = useChatter();
+  const { chatter, loading, unreachable, reprobe } = useChatter();
   return (
     <div>
       <span data-testid="state">{loading ? "loading" : chatter ? chatter.username : "none"}</span>
+      <span data-testid="unreachable">{unreachable ? "yes" : "no"}</span>
       <button onClick={reprobe}>Reprobe</button>
     </div>
   );
@@ -60,8 +63,8 @@ describe("ChatterContext reprobe", () => {
 });
 
 describe("ChatterContext over a relay restart", () => {
-  it("a 502 on the refetch keeps the persisted chatter instead of caching null", async () => {
-    fetchMock.mockImplementation((url: string) => Promise.resolve(url === "/chatter/me" ? res(null, 502) : res([])));
+  it.each([502, 429, 403, 408, 404])("a %i on the refetch keeps the persisted chatter instead of caching null", async (status) => {
+    fetchMock.mockImplementation((url: string) => Promise.resolve(url === "/chatter/me" ? res(null, status) : res([])));
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     qc.setQueryData(["chatter", "self"], CAROL, { updatedAt: 1 });
     render(
@@ -72,7 +75,33 @@ describe("ChatterContext over a relay restart", () => {
     await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/chatter/me", expect.anything()));
     await vi.waitFor(() => expect(qc.getQueryState(["chatter", "self"])?.status).toBe("error"));
     expect(screen.getByTestId("state")).toHaveTextContent("carol");
+    expect(screen.getByTestId("unreachable")).toHaveTextContent("no");
     expect(qc.getQueryData(["chatter", "self"])).toEqual(CAROL);
+  });
+
+  it("a 401 on the refetch clears the cached chatter (real auth loss)", async () => {
+    fetchMock.mockImplementation((url: string) => Promise.resolve(url === "/chatter/me" ? res(null, 401) : res([])));
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    qc.setQueryData(["chatter", "self"], CAROL, { updatedAt: 1 });
+    render(
+      <QueryClientProvider client={qc}>
+        <ChatterProvider><Probe /></ChatterProvider>
+      </QueryClientProvider>,
+    );
+    await vi.waitFor(() => expect(screen.getByTestId("state")).toHaveTextContent("none"));
+    expect(screen.getByTestId("unreachable")).toHaveTextContent("no");
+    expect(qc.getQueryData(["chatter", "self"])).toBeNull();
+  });
+
+  it.each([502, 429, 403])("cold boot %i marks chatter unreachable instead of signed out", async (status) => {
+    fetchMock.mockImplementation((url: string) => Promise.resolve(url === "/chatter/me" ? res(null, status) : res([])));
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <ChatterProvider><Probe /></ChatterProvider>
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText("none")).toBeInTheDocument();
+    expect(screen.getByTestId("unreachable")).toHaveTextContent("yes");
   });
 });
 
@@ -104,6 +133,34 @@ describe("ChatterContext logout", () => {
       await act(async () => { drained(); });
       await vi.waitFor(() => expect(loggedOut()).toBe(true));
     } finally {
+      Object.defineProperty(window, "location", { configurable: true, value: realLocation });
+    }
+  });
+
+  it("sign-out drops the chatter's drafts so the pagehide save cannot write them back", async () => {
+    const realLocation = window.location;
+    const replace = vi.fn();
+    Object.defineProperty(window, "location", { configurable: true, value: { ...realLocation, replace } });
+    try {
+      fetchMock.mockImplementation((url: string) => Promise.resolve(res(url === "/chatter/me" ? CAROL : [])));
+      function LogoutProbe() {
+        const { logout } = useChatter();
+        return <button onClick={() => void logout()}>Log out</button>;
+      }
+      render(
+        <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+          <ChatterProvider><LogoutProbe /></ChatterProvider>
+        </QueryClientProvider>,
+      );
+      setPerfIdentity("chatter", "c1");
+      writeChatDraft("100", 7, "carol's half reply");
+      act(() => { screen.getByRole("button", { name: "Log out" }).click(); });
+      await vi.waitFor(() => expect(replace).toHaveBeenCalledWith("/"));
+      flushChatDrafts();
+      expect(readChatDraft("100", 7)).toBe("");
+      expect(sessionStorage.getItem(chatDraftKey("100", 7))).toBeNull();
+    } finally {
+      setPerfIdentity("chatter", null);
       Object.defineProperty(window, "location", { configurable: true, value: realLocation });
     }
   });

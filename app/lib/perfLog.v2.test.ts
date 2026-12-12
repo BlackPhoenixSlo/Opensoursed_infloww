@@ -192,7 +192,7 @@ it("tab.vis on every visibility change; unload send on hide keeps events; captur
   const calls = p.sent().filter((s) => s.keepalive);
   expect(calls).toHaveLength(1);
   expect(new TextEncoder().encode(JSON.stringify(calls[0].body)).length).toBeLessThanOrEqual(48 * 1024);
-  expect(calls[0].body.events.map((e) => [e.kind, e.meta?.state])).toEqual([["tab.vis", "hidden"]]);
+  expect(calls[0].body.events.map((e) => [e.kind, e.meta?.state]).filter(([k]) => k !== "tab.machine")).toEqual([["tab.vis", "hidden"]]);
   visibility = "visible";
   document.dispatchEvent(new Event("visibilitychange"));
   await run(180_000);

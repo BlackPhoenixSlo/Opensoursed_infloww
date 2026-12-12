@@ -2,20 +2,28 @@
 
 import { useEffect } from "react";
 
-import { onIdle } from "@/lib/idle";
-import { preloadQuietly, type LazyModule } from "@/lib/lazyModule";
-import { chatSearchMod, emojiPopoverMod, fanDrawerMod, richTextEditorMod, vaultPickerMod } from "./chatChunks";
-import { chatSurfaceMod } from "./LazyChatSurface";
+import { enqueueIdleChunks, IDLE_TIMEOUT_MS } from "@/lib/idlePreload";
+import { type LazyModule } from "@/lib/lazyModule";
+import {
+  chatSearchMod, chatSurfaceMod, emojiPopoverMod, fanDrawerMod, richTextEditorMod, vaultPickerMod,
+} from "./chatChunks";
 
-export const IDLE_CHUNK_TIMEOUT_MS = 3000;
+export const IDLE_CHUNK_TIMEOUT_MS = IDLE_TIMEOUT_MS;
 
 type Chunk = Pick<LazyModule<unknown>, "preload">;
 
-const IDLE_CHUNKS: readonly Chunk[] = [chatSurfaceMod, vaultPickerMod, fanDrawerMod, chatSearchMod, emojiPopoverMod, richTextEditorMod];
+const IDLE_CHUNKS: readonly Chunk[] = [
+  chatSurfaceMod,
+  fanDrawerMod,
+  vaultPickerMod,
+  chatSearchMod,
+  emojiPopoverMod,
+  richTextEditorMod,
+];
 
 export function useIdleChunkPreload(ready: boolean, chunks: readonly Chunk[] = IDLE_CHUNKS): void {
   useEffect(
-    () => (ready ? onIdle(() => chunks.forEach(preloadQuietly), IDLE_CHUNK_TIMEOUT_MS) : undefined),
+    () => (ready ? enqueueIdleChunks(chunks, 1) : undefined),
     [ready, chunks],
   );
 }

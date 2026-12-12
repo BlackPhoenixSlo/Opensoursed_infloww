@@ -72,12 +72,12 @@ export type GateScreen = "loading" | "signed-in" | "retry" | "login";
 
 export function gateScreen(
   s: Pick<UserSessionState, "user" | "boot" | "formUp">,
-  chatter: { present: boolean; loading: boolean },
+  chatter: { present: boolean; loading: boolean; unreachable?: boolean },
 ): GateScreen {
   if (s.formUp) return s.user || chatter.present ? "signed-in" : "login";
   if (s.user || chatter.present) return "signed-in";
   if (s.boot === "probing" || chatter.loading) return "loading";
-  return s.boot === "unreachable" ? "retry" : "login";
+  return s.boot === "unreachable" || chatter.unreachable ? "retry" : "login";
 }
 
 function commit(state: UserSessionState, user: AuthedUserDTO | null): UserSessionStep {

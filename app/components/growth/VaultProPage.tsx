@@ -12,10 +12,9 @@ import { VaultBrowseMemory } from "@/components/vault/VaultBrowseMemory";
 import VaultManagePanel, { preloadVaultExtras, VAULT_GRID_CLASS, VAULT_PANES_CLASS } from "@/components/vault/VaultManagePanel";
 import VaultMediaToolbar from "@/components/vault/VaultMediaToolbar";
 import { VaultTour, useVaultTour, type VaultTourStep } from "@/components/vault/VaultTour";
-import { lazyModule, preloadQuietly, useLazyModule } from "@/lib/lazyModule";
+import { preloadQuietly, useLazyModule } from "@/lib/lazyModule";
 import { EXTRA_LABEL, EXTRAS_OVERFLOW_LABEL } from "@/lib/openinflowwwwExtras";
-
-const vaultImportMod = lazyModule(() => import("@/components/vault/VaultImportCard"));
+import { vaultImportMod } from "@/components/vault/vaultChunks";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { accountPlatform, copyPlatformName } from "@/lib/platform";
 

@@ -190,17 +190,17 @@ def _ping_maps(sub: _Sub, shared_refresher) -> tuple[dict[str, int], dict[str, i
 
 
 def _ping_delta(
-    sub: _Sub, shared_refresher, prev: tuple[dict[str, int], dict[str, int]] | None = None,
+    sub: _Sub, shared_refresher, prev: tuple[dict[str, int], dict[str, int]] | None = None, eid: str | None = None,
 ) -> tuple[bytes, tuple[dict[str, int], dict[str, int]]]:
     fresh, badge = _ping_maps(sub, shared_refresher)
     if prev is None:
-        return ew.ping(time.time(), fresh, badge or None), (fresh, badge)
+        return ew.ping(time.time(), fresh, badge or None, eid), (fresh, badge)
     prev_fresh, prev_badge = prev
     dfresh = {a: v for a, v in fresh.items() if prev_fresh.get(a) != v}
     dbadge = {a: v for a, v in badge.items() if prev_badge.get(a) != v}
     if not dfresh and not dbadge:
-        return ew.ping(time.time()), (fresh, badge)
-    return ew.ping(time.time(), dfresh, dbadge or None), (fresh, badge)
+        return ew.ping(time.time(), eid=eid), (fresh, badge)
+    return ew.ping(time.time(), dfresh, dbadge or None, eid), (fresh, badge)
 
 
 def _ping(sub: _Sub, shared_refresher) -> bytes:
@@ -642,6 +642,7 @@ async def sse_stream(
     import deploy_notice
     import shared_refresher
     fresh_on = shared_refresher.ENABLED
+    opened_ms = _now_ms()
     sub = _register(scope, accounts, agencies, tab, readable, chatter)
     sub.batching = True
     replay = ed.replay(_ring, last_event_id, lambda key: ed.sees(sub.scope, sub.accounts, key),
@@ -658,11 +659,13 @@ async def sse_stream(
 
     def beat() -> bytes:
         nonlocal last_ping_maps, beat_num
+        # A position past a frame still queued or batched for this window would skip that frame on resume.
+        eid = ed.head_id(_ring) if q.empty() and sub.open is None and not sub.lost else None
         if not fresh_on:
-            return ew.ping(time.time())
+            return ew.ping(time.time(), eid=eid)
         prev = None if beat_num % 3 == 0 else last_ping_maps
         beat_num += 1
-        raw, last_ping_maps = _ping_delta(sub, shared_refresher, prev)
+        raw, last_ping_maps = _ping_delta(sub, shared_refresher, prev, eid)
         return raw
 
     try:
@@ -672,7 +675,6 @@ async def sse_stream(
             return
         notice = deploy_notice.frame()
         yield ew.CONNECTED if notice is None else ew.CONNECTED + ew.sse_frame({**notice, "__st": _now_ms()})
-        yield beat()
         for e in replay:
             if expired():
                 return
@@ -681,7 +683,8 @@ async def sse_stream(
             elif isinstance(e, ed.Emit):
                 yield ew.sse_out(e.frames)
             elif isinstance(e, ed.Head):
-                yield ew.head(e.eid)
+                yield ew.head(e.eid, opened_ms)
+        yield beat()
         last_beat = time.monotonic()
         while True:
             if expired() or _closing or sub.cut or await request.is_disconnected() or (sub.ended and q.empty()):

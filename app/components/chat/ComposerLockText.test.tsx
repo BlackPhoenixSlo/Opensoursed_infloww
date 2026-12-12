@@ -8,6 +8,8 @@ vi.mock("./VaultPicker", async () =>
   (await import("./composerTestHarness")).vaultPickerStubModule);
 
 
+import { clearChatDrafts, flushChatDrafts, hydrateChatDrafts } from "@/lib/chatDrafts";
+import { setPerfIdentity } from "@/lib/perfIdentity";
 import { pickSendAt, renderComposer, resetComposerHarness } from "./composerTestHarness";
 
 beforeEach(() => resetComposerHarness());
@@ -157,5 +159,36 @@ describe("Composer: lock text", () => {
     expect(tiles()).toHaveLength(2);
     expect(price().value).toBe("25.00");
     expect(restoreButtons()).toHaveLength(0);
+  });
+
+  it("a chat switch (remount) keeps only the text, never price, lock or media; a reload restores the same, no more", async () => {
+    setPerfIdentity("chatter", "c1");
+    try {
+      const user = userEvent.setup();
+      const first = await renderComposer();
+      await user.click(ppvPill());
+      await user.type(await screen.findByRole("textbox", { name: "PPV price" }), "5");
+      await user.click(lock());
+      await user.type(textbox(), "paid words");
+      first.unmount();
+
+      const switched = await renderComposer();
+      expect(textbox().value).toBe("paid words");
+      expect(screen.queryByRole("textbox", { name: "PPV price" })).toBeNull();
+      expect(tiles()).toHaveLength(0);
+      switched.unmount();
+
+      flushChatDrafts();
+      const kept = Object.entries({ ...sessionStorage });
+      clearChatDrafts();
+      for (const [k, v] of kept) sessionStorage.setItem(k, v);
+      hydrateChatDrafts();
+      await renderComposer();
+      expect(textbox().value).toBe("paid words");
+      expect(screen.queryByRole("textbox", { name: "PPV price" })).toBeNull();
+      expect(tiles()).toHaveLength(0);
+    } finally {
+      setPerfIdentity("chatter", null);
+    }
   });
 });

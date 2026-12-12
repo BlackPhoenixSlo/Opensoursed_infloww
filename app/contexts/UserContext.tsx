@@ -32,6 +32,7 @@ import {
   decideUserSession, initialUserSession, probeAction,
   type AuthBanner, type BootStatus, type MeOutcome, type UserSessionAction,
 } from "./userSessionReducer";
+import { hardNavFor } from "@/lib/reloadCause";
 
 const IDENTITY_PRESERVE_KEYS = new Set<string>([
   "chatterly:theme",
@@ -236,7 +237,7 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
     await wiped;
     if (typeof window !== "undefined") {
       // replace, not assign: back must not return to the signed-in URL.
-      window.location.replace("/");
+      hardNavFor("logout", "/");
     }
   }, [queryClient, send]);
 

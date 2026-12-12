@@ -25,7 +25,7 @@ from slop.lib import net, netloss  # noqa: E402
 from slop.lib.net import PROFILES  # noqa: E402
 from slop.lib.procmon import ProcMon, pool_bent, render  # noqa: E402
 from slop.lib.report import EVIDENCE, FOLDER_LINE, Report, run_dir  # noqa: E402
-from slop.lib.runs import RUN_FACTS, knobs, run_knobs, same_knobs  # noqa: E402
+from slop.lib.runs import RUN_FACTS, knobs, run_knobs, same_knobs, scenario_timeout, scenario_users  # noqa: E402
 from slop.lib.stack import Stack  # noqa: E402
 from slop.seed import World  # noqa: E402
 
@@ -376,8 +376,12 @@ def run_one(name: str, path: Path, args, params, *, fault: str | None = None, ta
     except Exception:
         mod, ui, shards = None, False, 1
         load_error = traceback.format_exc()
+    if mod is not None and hasattr(mod, "preflight"):
+        mod.preflight(params)
+    timeout = scenario_timeout(mod, args.timeout)
+    args.users = scenario_users(mod, args.users)
     p = {**run_knobs(name, args, params, ui, shards, fault), **_git(), "source_id": source_id,
-         "env_id": args.env_id, "env_names": args.env_names, "timeout_s": args.timeout}
+         "env_id": args.env_id, "env_names": args.env_names, "timeout_s": timeout}
     report, rec = Report(name, out, p), Recorder()
     ph, live, terminated = phases.RunPhases(), {}, None
     print(FOLDER_LINE.format(path=out))
@@ -401,7 +405,7 @@ def run_one(name: str, path: Path, args, params, *, fault: str | None = None, ta
                     print(f"slop: {facts['net_wire_stale']}")
                 report.params.update(g)
                 ph.restart()
-                with _deadline(args.timeout):
+                with _deadline(timeout):
                     try:
                         asyncio.run(_run_stack(name, mod, out, report, rec, args, params, ui, shards, fault, ph, live))
                     except (ScenarioTimeout, RunTerminated) as e:
@@ -413,9 +417,9 @@ def run_one(name: str, path: Path, args, params, *, fault: str | None = None, ta
                             terminated = e
                             _infra_first(report, f"{e}; stack torn down")
                         else:
-                            _infra_first(report, f"timed out after {args.timeout}s (slop/run --timeout); stack torn down, "
+                            _infra_first(report, f"timed out after {timeout}s (slop/run --timeout); stack torn down, "
                                                  "run moves on")
-                            report.check("scenario finished within --timeout", False, timeout_s=args.timeout)
+                            report.check("scenario finished within --timeout", False, timeout_s=timeout)
         except gate.Busy as e:
             _infra_first(report, f"machine gate: {e}")
         except netloss.WireBusy as e:

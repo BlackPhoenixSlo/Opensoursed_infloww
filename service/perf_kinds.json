@@ -22,7 +22,7 @@
       "domContentLoadedMs": "num",
       "loadEventEndMs": "num",
       "responseEndMs": "num",
-      "reloadCause": ["chunk_error", "deploy_notice", "other"],
+      "reloadCause": ["chunk_error", "deploy_notice", "signed_in", "logout", "desktop_main", "username_link", "build_changed", "unrecorded", "discarded", "other"],
       "ua": ["chrome", "edge", "safari", "firefox", "samsung", "opera", "other"]
     },
     "chat.list": {
@@ -256,6 +256,9 @@
       "surface": ["fu_panel", "fm_strip", "suggest"],
       "action": ["copied", "inserted", "sent", "regenerated", "closed"]
     },
+    "chunk.miss": {
+      "module": ["idle_overlay", "trial_expired", "creator_flow", "os_notify", "alert_sounds"]
+    },
     "tab.alerts": {
       "enabled": "bool",
       "toastBuy": "bool",
@@ -280,7 +283,7 @@
     "dm.row": "normal", "dm.bubble": "normal", "input": "bulk", "frame": "bulk", "scroll": "bulk",
     "scripts.open": "normal", "scripts.step": "normal", "tab.machine": "normal", "net.probe": "normal",
     "net.sse": "normal", "cache.persist": "normal", "purchase.toast": "normal", "fu.generate": "normal",
-    "fu.use": "normal", "tab.alerts": "normal"
+    "fu.use": "normal", "tab.alerts": "normal", "chunk.miss": "normal"
   },
   "budgetMs": {
     "chat.list": 3000, "chat.messages": 1200, "chat.send": 950, "vault.open": 1900, "wait.inbox.grey": 3500,
@@ -292,7 +295,7 @@
     "tab": null, "vault.lists": null, "vault.media": null, "wall.media": null, "net": null, "tab.vis": null,
     "capture.stats": null, "capture.selfoff": null, "update.recovery": null, "chat.warm": null,
     "tab.machine": null, "net.probe": null, "net.sse": null, "cache.persist": null, "purchase.toast": null,
-    "fu.generate": null, "fu.use": null, "tab.alerts": null
+    "fu.generate": null, "fu.use": null, "tab.alerts": null, "chunk.miss": null
   },
   "chatterBudgets": {
     "ourP50Ms": 500, "ourP90Ms": 1500, "oursOver3sPct": 5, "bubbleP90Ms": 100, "slowPerSend": 1.0,

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AtSign } from "lucide-react";
 
-import { onIdle } from "@/lib/idle";
+import { enqueueIdleChunks } from "@/lib/idlePreload";
 import { lazyModule, preloadQuietly, useLazyModule } from "@/lib/lazyModule";
 import type { TaggedCreatorChoice } from "@/lib/relay";
 import { cn } from "@/lib/utils";
@@ -38,7 +38,7 @@ export function TagCreatorsPicker({
   useEffect(() => {
     if (offReason) setOpen(false);
   }, [offReason]);
-  useEffect(() => (offReason ? undefined : onIdle(() => preloadQuietly(popoverMod), 3000)), [offReason]);
+  useEffect(() => (offReason ? undefined : enqueueIdleChunks([popoverMod], 3)), [offReason]);
 
   return (
     <div ref={rootRef} className="relative">

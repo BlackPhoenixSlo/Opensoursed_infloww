@@ -2494,7 +2494,9 @@ def _proxy(call, *, client: OFClient | None = None, send: bool = False, started:
                 aid, _attempt, prio=priority)
         return _attempt()
     except of_pacing.ReadPacingExpired as e:
-        raise HTTPException(status_code=503, detail={"upstream_status": "timeout", "upstream_body": str(e)}) from e
+        # Only a 429-closed or recovering gate expires a read: the app names it "busy" and keeps its saved copy.
+        raise HTTPException(status_code=503, headers={"Retry-After": "5"},
+                            detail={"upstream_status": 429, "upstream_body": str(e)}) from e
     except of_pacing.SendDispatchExpired as e:
         raise HTTPException(status_code=504, detail={"upstream_status": "send_window_expired",
                                                      "upstream_body": "Send window expired before dispatch."}) from e

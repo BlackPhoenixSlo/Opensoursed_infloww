@@ -2,7 +2,6 @@
 
 
 import { Suspense, useCallback, useEffect, useRef, useState, type ComponentProps } from "react";
-import dynamic from "next/dynamic";
 import { useSearchParams } from "next/navigation";
 
 import MirrorFreshnessBanner from "@/components/setup/MirrorFreshnessBanner";
@@ -12,7 +11,7 @@ import {
   AddCreatorButton, DESKTOP_ONLY_LINE, relinkSection, type SectionKey,
 } from "@/components/setup/addCreatorMeta";
 
-const AddCreatorModal = dynamic(() => import("@/components/setup/AddCreatorModal"));
+import { addCreatorModalMod } from "@/components/setup/creatorChunks";
 import { addCreatorKey } from "@/components/setup/addCreatorWizard";
 import {
   takeConsentWindowMark, takeLinkContext, takePendingLinkContext, type LinkContext, type Resume,
@@ -22,7 +21,7 @@ import { InflowwPageHeader } from "@/components/ui/infloww";
 import { useUser } from "@/contexts/UserContext";
 import { PHONE } from "@/hooks/useIsDesktop";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
-import { lazyModule, useLazyModuleState } from "@/lib/lazyModule";
+import { lazyModule, useLazyModule, useLazyModuleState } from "@/lib/lazyModule";
 import { EXTRA_LABEL, EXTRAS_OVERFLOW_LABEL } from "@/lib/openinflowwwwExtras";
 
 const keysExtrasMod = lazyModule(() => import("@/components/setup/CreatorKeysExtras"));
@@ -35,6 +34,7 @@ export default function SetupPage() {
   const keysExtras = useLazyModuleState(keysExtrasMod, extrasOpen);
   const KeysExtras = keysExtras.mod?.default;
   const [adding, setAdding] = useState<Pick<ComponentProps<typeof AddCreatorModalType>, "at" | "draft" | "linkAnother" | "accountId" | "fanvueResume" | "linkContext"> | null>(null);
+  const AddCreatorModal = useLazyModule(addCreatorModalMod, !!adding)?.default;
   const openAt = useCallback((at: SectionKey) => setAdding({ at }), []);
   const resumeFanvue = useCallback(
     (fanvueResume: Resume, linkContext?: LinkContext) => setAdding({ fanvueResume, linkContext }), [],
@@ -46,7 +46,7 @@ export default function SetupPage() {
         <RelinkParam open={openAt} />
         <FanvueReturnParam open={resumeFanvue} />
       </Suspense>
-      {adding && (
+      {adding && AddCreatorModal && (
         <AddCreatorModal
           key={addCreatorKey(adding)}
           extInstalled={extInstalled}

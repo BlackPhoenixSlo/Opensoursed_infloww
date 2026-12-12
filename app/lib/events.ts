@@ -10,6 +10,7 @@ import {
 } from "./cellBusReducer";
 import { onActorRenewed, renewActor } from "./actorRenew";
 import { cellMode } from "./cellFlag";
+import { sseLost, watchSse } from "./chatterFacts";
 import { currentCellMap, loadCellMap, noteCellLive, onCellMap, onCellsUp, setStreamGrey } from "./cellMap";
 import type { CellMap } from "./cellInbox";
 import { RelayError } from "./relay";
@@ -84,6 +85,7 @@ class Stream {
         this.open(eventsUrl(fx.scope, resolveShareToken(), fx.lastEventId, this.cell), fx.gen);
         return;
       case "Close":
+        if (fx.cause) sseLost(this);
         this.es?.close();
         this.es = null;
         return;
@@ -115,6 +117,7 @@ class Stream {
 
   private open(url: string, gen: number) {
     const es = new EventSource(url);
+    watchSse(this, es);
     this.es = es;
     if (!this.staleCheckTimer) {
       this.staleCheckTimer = setInterval(
@@ -128,7 +131,11 @@ class Stream {
       this.send({ type: "Errored", now: Date.now(), ready: this.ready(), gen });
     };
 
-    es.addEventListener("ping", (msg) => this.frame(msg as MessageEvent, (raw, at) => this.pingEvents(raw, at)));
+    es.addEventListener("ping", (msg) => {
+      const p = parse((msg as MessageEvent).data);
+      // EventSource repeats the last id on a ping without one; only the relay's `id` in the data is a new position.
+      this.frame(msg as MessageEvent, (_raw, at) => this.pingEvents(p, at), typeof p.id === "string" ? p.id : "");
+    });
     es.addEventListener("batch", (msg) => this.frame(msg as MessageEvent, (raw) => this.batchMembers(raw)));
 
     for (const type of this.host.byType.keys()) {
@@ -141,11 +148,11 @@ class Stream {
     es.addEventListener(type, (msg) => this.frame(msg as MessageEvent, (raw) => [[type, parse(raw)]]));
   }
 
-  private frame(msg: MessageEvent, read: (raw: string, at: number) => Queued[]) {
+  private frame(msg: MessageEvent, read: (raw: string, at: number) => Queued[], id = msg.lastEventId) {
     const at = recvNow();
     const events = read(msg.data, at);
     this.stamp(events, at);
-    this.send({ type: "Frame", now: Date.now(), ready: this.ready(), id: msg.lastEventId, events });
+    this.send({ type: "Frame", now: Date.now(), ready: this.ready(), id, events });
   }
 
   private stamp(events: Queued[], at: number) {
@@ -158,8 +165,7 @@ class Stream {
 
   // Every ping's ts sets the Relay-clock offset: a ping is never replayed, an event's `now` is as old as its send.
   // Cells: control's clock only, so the offset doesn't flip between Relays.
-  private pingEvents(raw: string, at: number): Queued[] {
-    const p = parse(raw);
+  private pingEvents(p: EventEnvelope, at: number): Queued[] {
     this.lag = lagReduce(this.lag, { type: "ping", st: p.__st, at }).state;
     if (this.clock && typeof p.ts === "number" && Number.isFinite(p.ts)) {
       setRelayOffset(serverOffset(p.ts * 1000, Date.now()));
@@ -220,6 +226,8 @@ class EventBus implements Host {
   private watching: (() => void)[] | null = null;
   private mapRetry: ReturnType<typeof setTimeout> | null = null;
   private mapLoad = INITIAL_MAP_LOAD;
+  private mapShownAt = -Infinity;
+  private mapLoads = 0;
   private stateListeners = new Set<{ fn: StateFn; account?: string }>();
   private streamListeners = new Set<(c: StreamChange) => void>();
   private blockedListeners = new Set<() => void>();
@@ -258,8 +266,12 @@ class EventBus implements Host {
     }
     this.resetMapLoad();
     if (!this.watching) {
-      const woke = () => { for (const s of this.streams.values()) s.send({ type: "Woke", now: Date.now() }); };
-      const shown = () => { if (document.visibilityState === "visible") woke(); };
+      const wake = (shown: boolean) => {
+        this.wakeMap(shown);
+        for (const s of this.streams.values()) s.send({ type: "Woke", now: Date.now() });
+      };
+      const woke = () => wake(false);
+      const shown = () => { if (document.visibilityState === "visible") wake(true); };
       this.watching = [
         onCellMap(() => { if (currentCellMap() !== this.map) this.replan(); }),
         onCellsUp((cell) => this.streams.get(cell)?.kick()),
@@ -356,22 +368,38 @@ class EventBus implements Host {
     this.mapLoad = mapLoadReducer(this.mapLoad, "reset");
   }
 
+  private wakeMap(shown: boolean) {
+    if (shown) {
+      if (Date.now() - this.mapShownAt < MAP_SHOWN_GAP_MS) return;
+      this.mapShownAt = Date.now();
+    }
+    this.mapStep("woke");
+  }
+
+  private mapStep(action: "woke" | "retry") {
+    const was = this.mapLoad.phase;
+    this.mapLoad = mapLoadReducer(this.mapLoad, action);
+    if (was !== "waiting" || this.mapLoad.phase !== "ready") return;
+    if (this.mapRetry) clearTimeout(this.mapRetry);
+    this.mapRetry = null;
+    this.replan();
+  }
+
   private replan() {
     if (!this.scope) return;
     const m = currentCellMap();
     if (!m) {
       if (this.mapLoad.phase !== "ready") return;
-      const loading = this.mapLoad = mapLoadReducer(this.mapLoad, "start");
+      const load = ++this.mapLoads;
+      this.mapLoad = mapLoadReducer(this.mapLoad, { type: "start", load });
       void loadCellMap().catch((error: unknown) => {
-        if (this.mapLoad !== loading) return;
         const denied = error instanceof RelayError && (error.status === 401 || error.status === 403);
-        this.mapLoad = mapLoadReducer(loading, denied ? "denied" : "failed");
+        const prev = this.mapLoad;
+        this.mapLoad = mapLoadReducer(prev, { type: denied ? "denied" : "failed", load });
+        if (this.mapLoad === prev) return;
+        if (this.mapLoad.phase === "ready") return this.replan();
         if (this.mapLoad.phase !== "waiting") return;
-        this.mapRetry = setTimeout(() => {
-          this.mapRetry = null;
-          this.mapLoad = mapLoadReducer(this.mapLoad, "retry");
-          this.replan();
-        }, this.mapLoad.delay);
+        this.mapRetry = setTimeout(() => this.mapStep("retry"), this.mapLoad.delay);
       });
       return;
     }
@@ -418,6 +446,7 @@ class EventBus implements Host {
   }
 }
 
+const MAP_SHOWN_GAP_MS = 5_000;
 const NOT_NATIVE = new Set(["*", "__error", "ping"]);
 
 function parse(raw: string): EventEnvelope {

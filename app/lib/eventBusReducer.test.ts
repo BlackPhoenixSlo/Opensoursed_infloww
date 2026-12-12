@@ -237,14 +237,14 @@ describe("listeners that call back into the bus", () => {
   const isApplyOf = (type: string) => (fx: BusEffect) => fx.type === "Apply" && fx.events[0][0] === type;
   const isNotify = (fx: BusEffect) => fx.type === "NotifyConnected";
 
-  it.each<[string, Make[], Make]>([
-    ["Pause", [], { type: "Pause" }],
-    ["RetryFired", [giveUp], retryFired],
-  ])("a reconnect (%s) with a queue stops at its Apply; the teardown is a follow-up", (_n, setup, trigger) => {
+  it.each<[string, Make[], Make, object]>([
+    ["Pause", [], { type: "Pause" }, {}],
+    ["RetryFired", [giveUp], retryFired, { cause: "error" }],
+  ])("a reconnect (%s) with a queue stops at its Apply; the teardown is a follow-up naming why", (_n, setup, trigger, cause) => {
     const s = settle(queued(), setup).state;
     const d = decide(s, build(trigger, s));
     expect(kinds(d.effects)).toEqual(["Apply", "Then"]);
-    expect(thenOf(d)).toEqual({ type: "Teardown" });
+    expect(thenOf(d)).toEqual({ type: "Teardown", ...cause });
   });
 
   it("a frame that changes the connected state admits its events after the state listeners", () => {
@@ -542,6 +542,8 @@ describe("scope", () => {
       ["position changed 10 s ago: resume from it", live, T + 10_000, "e1.1"],
       ["position changed STALE_MS ago: resume from it", live, T + STALE_MS, "e1.1"],
       ["position changed 46 s ago, id-less pings since: fresh open", () => settle(live(), [frame(T + 20_000), frame(T + 40_000)]).state, T + 46_000, ""],
+      ["same id 46 s ago, a ping naming it again 6 s ago: resume from it", () => settle(live(), [frame(T + 20_000), frame(T + 40_000, [], "e1.1")]).state, T + 46_000, "e1.1"],
+      ["a ping naming the head 6 s ago, 10 min after the last event: resume from the head", () => settle(live(), [frame(T + 594_000, [], "e1.9")]).state, T + 600_000, "e1.9"],
       ["no position after an Opened: fresh open", () => settle(opened(), [{ type: "Opened", now: T, ready: OPEN }, frame(T)]).state, T + 10_000, ""],
       ["no position, never opened: fresh open", opened, T + 10_000, ""],
       ["a new stream seeded with a position that changed 46 s ago: fresh open", () => ({ ...initialBusState, lastEventId: "c.5", lastIdAt: T - 46_000 }), T, ""],

@@ -43,11 +43,13 @@ describe("the three rules", () => {
 });
 
 describe("gateScreen", () => {
-  it.each<[string, UserSessionState, { present: boolean; loading: boolean }, GateScreen]>([
+  it.each<[string, UserSessionState, { present: boolean; loading: boolean; unreachable?: boolean }, GateScreen]>([
     ["boot probing, nothing painted: wait", bootedWith(null), NO_CHATTER, "loading"],
     ["boot probing over a snapshot: signed in", bootedWith(ALICE), NO_CHATTER, "signed-in"],
     ["settled, nobody: the sign-in form", settled, NO_CHATTER, "login"],
     ["unreachable: the retry screen", unreachable, NO_CHATTER, "retry"],
+    ["settled owner-null but chatter probe unreachable: the retry screen", settled, { present: false, loading: false, unreachable: true }, "retry"],
+    ["owner signed in while chatter probe unreachable: stays signed in", signedIn, { present: false, loading: false, unreachable: true }, "signed-in"],
     ["the chatter probe still running: wait", settled, { present: false, loading: true }, "loading"],
     ["owner signed in while chatter probe still running: stays signed in", signedIn, { present: false, loading: true }, "signed-in"],
     ["boot snapshot over owner while chatter probe still running: stays signed in", bootedWith(ALICE), { present: false, loading: true }, "signed-in"],

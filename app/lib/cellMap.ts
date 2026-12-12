@@ -82,6 +82,7 @@ export function refreshCellMap(stale = false): Promise<CellMap> {
       probes.clear();
       outages.clear();
       probeGaps.clear();
+      doubts.clear();
       map = m;
       armFollowUps();
     }
@@ -128,6 +129,7 @@ export function forgetCellMap(): void {
   outages.clear();
   probeGaps.clear();
   probing.clear();
+  doubts.clear();
   downCells = [];
   grey = new Set();
   sharedGrey = new Set();
@@ -212,6 +214,8 @@ const upListeners = new Set<(cell: string) => void>();
 const probes = new Map<string, ReturnType<typeof setTimeout>>();
 const outages = new Map<string, number>();
 const probing = new Set<string>();
+const doubts = new Map<string, number>();
+let doubtSeq = 0;
 const probeGaps = new Map<string, number>();
 const PROBE_MAX_MS = 10_000;
 let outageSeq = 0;
@@ -223,6 +227,7 @@ export function onCellsUp(fn: (cell: string) => void): () => void {
 
 function noteOutcome(cell: string, down: boolean, scope = cellScopeToken()): void {
   if (!map || scope !== cellToken(map)) return;
+  if (!down) doubts.delete(cell);
   const next = cellUpdatingReducer(upd, down ? { type: "down", cell } : { type: "ready", cell });
   if (next === upd) return;
   upd = next;
@@ -242,7 +247,20 @@ function noteOutcome(cell: string, down: boolean, scope = cellScopeToken()): voi
 }
 
 export function noteCellLive(cell: string, live: boolean): void {
-  if (map?.accounts.some((a) => a.cell === cell)) noteOutcome(cell, !live);
+  if (!map?.accounts.some((a) => a.cell === cell)) return;
+  if (live) noteOutcome(cell, false);
+  else void downIfNotLive(cell);
+}
+
+async function downIfNotLive(cell: string): Promise<void> {
+  if (outages.has(cell) || doubts.has(cell)) return;
+  const scope = cellScopeToken();
+  const doubt = ++doubtSeq;
+  doubts.set(cell, doubt);
+  const { ready } = await cellReadiness(cell);
+  if (doubts.get(cell) !== doubt) return;
+  doubts.delete(cell);
+  if (!ready) noteOutcome(cell, true, scope);
 }
 
 export function noteAccountRead(accountId: string, error?: unknown): void {

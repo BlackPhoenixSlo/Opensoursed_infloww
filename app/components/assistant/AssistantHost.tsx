@@ -3,6 +3,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
 
+import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { lazyModule, useLazyModule } from "@/lib/lazyModule";
 import { AgentBridgeProvider, createAgentBridge } from "./agentBridge";
 import { AssistantSlotContext, createAssistantSlot } from "./assistantSlot";
@@ -27,7 +28,11 @@ export function AssistantHost({ children }: { children: ReactNode }) {
     <AssistantSlotContext.Provider value={slot}>
       <AgentBridgeProvider bridge={bridge}>
         {children}
-        {everActive && mod && <mod.AssistantRuntime bridge={bridge} slot={slot} />}
+        {everActive && mod && (
+          <ErrorBoundary scope="assistant" fallback={null}>
+            <mod.AssistantRuntime bridge={bridge} slot={slot} />
+          </ErrorBoundary>
+        )}
       </AgentBridgeProvider>
     </AssistantSlotContext.Provider>
   );

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import json
 import os
 import re
@@ -653,12 +654,21 @@ def load(path: Path) -> tuple[dict | None, list[str]]:
     return json.loads(path.read_text(), object_pairs_hook=pairs), dups
 
 
+# Parsed, not imported: actor_token pulls fastapi + cryptography and this check runs on a bare python3.
+def _actor_open() -> tuple[str, ...]:
+    env: dict = {}
+    for node in ast.parse((SERVICE / "actor_token.py").read_text()).body:
+        if isinstance(node, ast.Assign) and [getattr(t, "id", None) for t in node.targets] in (["_AGED_OPEN"], ["_OPEN"]):
+            env[node.targets[0].id] = eval(compile(ast.Expression(node.value), "actor_token", "eval"), {}, env)
+    return env["_OPEN"]
+
+
 def check(doc: dict, fresh: dict, dups: list[str] = ()) -> list[str]:
-    from actor_token import is_open
+    open_prefixes = _actor_open()
 
     out = [f"duplicated: {k}" for k in dups] + [f"invalid: {b}" for b in validate(doc)]
     out += [f"actor gate blocks public route: {key}" for key, row in doc.get("routes", {}).items()
-            if row.get("scope") == row.get("auth") == "public" and not is_open(key.partition(" ")[2])]
+            if row.get("scope") == row.get("auth") == "public" and not key.partition(" ")[2].startswith(open_prefixes)]
     for m in HUMAN:
         have, want = doc.get(m, {}), fresh[m]
         out += [f"missing: {m} {k}" for k in sorted(want.keys() - have.keys())]

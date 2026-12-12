@@ -18,6 +18,7 @@ import { type FanId } from "@/lib/fanId";
 import { copyPlatformName } from "@/lib/platform";
 import { cn, fmtRelTime } from "@/lib/utils";
 import { fanName } from "@/lib/fanName";
+import { useChatDraft } from "@/lib/chatDrafts";
 
 const MESSAGE_DISPLAY_CAP = 20;
 
@@ -79,26 +80,27 @@ export function GroupPane({
     hookHandle: handle,
   });
 
-  const markedRef = useRef(false);
+  const paneKey = `${accountId}:${fanId}`;
+  const markedRef = useRef<string | null>(null);
   useEffect(() => {
-    if (markedRef.current) return;
-    markedRef.current = true;
+    if (markedRef.current === paneKey) return;
+    markedRef.current = paneKey;
     relay
       .post(`/api/of/v2/chats/${fanId}/mark-as-read`, undefined, { accountId })
       .catch(() => { });
-  }, [accountId, fanId]);
+  }, [accountId, fanId, paneKey]);
 
-  const backfilledRef = useRef(false);
+  const backfilledRef = useRef<string | null>(null);
   useEffect(() => {
-    if (backfilledRef.current) return;
+    if (backfilledRef.current === paneKey) return;
     if (handle.isLoading) return;
     const len = handle.data?.length ?? 0;
     // SSE seeds the cache with one bubble, which useQuery counts as fresh: one refresh pulls the real backlog.
     if (len === 0) return;
     if (len >= 10) return;
-    backfilledRef.current = true;
+    backfilledRef.current = paneKey;
     void handle.refresh();
-  }, [handle.isLoading, handle.data, handle.refresh]);
+  }, [handle.isLoading, handle.data, handle.refresh, paneKey]);
 
   const messages = useMemo(() => {
     const all = handle.data ?? [];
@@ -112,7 +114,7 @@ export function GroupPane({
   const accountLabel = useAccountLabel(accountId);
   const platformName = copyPlatformName(useAccountPlatform(accountId));
 
-  const [text, setText] = useState("");
+  const [text, setText] = useChatDraft(accountId, fanId);
   const [sending, setSending] = useState(false);
   const taRef = useRef<HTMLTextAreaElement | null>(null);
 

@@ -2,15 +2,45 @@ import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, renderHook, screen } from "@testing-library/react";
 
-import { clearChatDrafts, readChatDraft, readChatRich, subscribeChatDraft, useChatDraft, useChatDraftText, writeChatDraft, writeChatRich } from "./chatDrafts";
+import { chatDraftKey, clearChatDrafts, hydrateChatDrafts, readChatDraft, readChatRich, subscribeChatDraft, useChatDraft, useChatDraftText, writeChatDraft, writeChatRich } from "./chatDrafts";
 import { runIdentityResets } from "./identityReset";
+import { setPerfIdentity } from "./perfIdentity";
 
 const A = "100000001";
 
 afterEach(() => {
   clearChatDrafts();
+  setPerfIdentity("user", null);
+  setPerfIdentity("chatter", null);
+  sessionStorage.clear();
   vi.restoreAllMocks();
 });
+
+function hide() {
+  Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+  document.dispatchEvent(new Event("visibilitychange"));
+  delete (document as { visibilityState?: string }).visibilityState;
+}
+
+const stored = (fan: number) => {
+  const raw = sessionStorage.getItem(chatDraftKey(A, fan));
+  return raw ? JSON.parse(raw) as { who: string; text: string } : null;
+};
+
+function typed(chatter: string, texts: Record<number, string>) {
+  setPerfIdentity("chatter", chatter);
+  for (const [fan, text] of Object.entries(texts)) writeChatDraft(A, Number(fan), text);
+  hide();
+}
+
+function reload(chatter: string | null) {
+  const kept = Object.entries({ ...sessionStorage });
+  clearChatDrafts();
+  setPerfIdentity("user", null);
+  setPerfIdentity("chatter", chatter);
+  for (const [k, v] of kept) sessionStorage.setItem(k, v);
+  hydrateChatDrafts();
+}
 
 describe("chatDrafts", () => {
   it("keeps a chat's text across a remount, per Fan, and drops it once blank", () => {
@@ -24,6 +54,77 @@ describe("chatDrafts", () => {
 
     act(() => again.result.current[1]("   "));
     expect(readChatDraft(A, 200000001)).toBe("");
+  });
+
+  it("a keystroke never touches storage; hiding the tab or pagehide stores it for the person who typed it", () => {
+    setPerfIdentity("chatter", "c1");
+    writeChatDraft(A, 200000001, "half typed before the deploy");
+    expect(sessionStorage.getItem(chatDraftKey(A, 200000001))).toBeNull();
+    hide();
+    expect(stored(200000001)).toMatchObject({ who: "c:c1", text: "half typed before the deploy" });
+    writeChatDraft(A, 200000002, "second");
+    window.dispatchEvent(new Event("pagehide"));
+    expect(stored(200000002)).toMatchObject({ who: "c:c1", text: "second" });
+  });
+
+  it("after a reload the same person gets the draft back, also when sign-in resolves after the composer mounted", () => {
+    typed("c1", { 200000001: "kept through reload" });
+    sessionStorage.setItem("chatterly:other", "not a draft");
+    reload(null);
+    const composer = renderHook(() => useChatDraft(A, 200000001));
+    expect(composer.result.current[0]).toBe("");
+    act(() => setPerfIdentity("chatter", "c1"));
+    expect(composer.result.current[0]).toBe("kept through reload");
+    expect(sessionStorage.getItem("chatterly:other")).toBe("not a draft");
+  });
+
+  it.each([
+    ["2FA sign-in (no cache wipe) as someone else", "user", "u2"],
+    ["password sign-in as someone else", "chatter", "c2"],
+    ["session expired, then someone else signs in", "user", "u9"],
+  ] as const)("%s: the draft is never shown and leaves storage", (_, kind, id) => {
+    typed("c1", { 200000001: "c1's secret" });
+    reload(null);
+    act(() => setPerfIdentity(kind, id));
+    expect(renderHook(() => useChatDraft(A, 200000001)).result.current[0]).toBe("");
+    expect(sessionStorage.getItem(chatDraftKey(A, 200000001))).toBeNull();
+    act(() => setPerfIdentity("chatter", "c1"));
+    expect(readChatDraft(A, 200000001)).toBe("");
+  });
+
+  it("sign-out or a password sign-in (identity reset) wipes drafts so the next pagehide stores nothing", () => {
+    typed("c1", { 200000001: "c1's draft" });
+    writeChatDraft(A, 200000002, "unsaved yet");
+    runIdentityResets();
+    window.dispatchEvent(new Event("pagehide"));
+    expect(sessionStorage.getItem(chatDraftKey(A, 200000001))).toBeNull();
+    expect(sessionStorage.getItem(chatDraftKey(A, 200000002))).toBeNull();
+  });
+
+  it("a sent message leaves storage at once, so a crash with no pagehide cannot bring it back", () => {
+    typed("c1", { 200000001: "sent reply" });
+    const composer = renderHook(() => useChatDraft(A, 200000001));
+    act(() => composer.result.current[1](""));
+    expect(sessionStorage.getItem(chatDraftKey(A, 200000001))).toBeNull();
+    reload("c1");
+    expect(readChatDraft(A, 200000001)).toBe("");
+  });
+
+  it("one failed write keeps the others, and only the 50 newest drafts are stored", () => {
+    setPerfIdentity("chatter", "c1");
+    const now = vi.spyOn(Date, "now");
+    for (let i = 1; i <= 52; i++) { now.mockReturnValue(1_000 + i); writeChatDraft(A, i, `d${i}`); }
+    const setItem = Storage.prototype.setItem;
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, k: string, v: string) {
+      if (k === chatDraftKey(A, 52)) throw new DOMException("full", "QuotaExceededError");
+      setItem.call(this, k, v);
+    });
+    hide();
+    expect(sessionStorage.getItem(chatDraftKey(A, 52))).toBeNull();
+    expect(stored(51)?.text).toBe("d51");
+    expect(stored(3)?.text).toBe("d3");
+    expect(sessionStorage.getItem(chatDraftKey(A, 2))).toBeNull();
+    expect(sessionStorage.getItem(chatDraftKey(A, 1))).toBeNull();
   });
 
   it("stores nothing without a chat (a mass composer)", () => {
@@ -79,5 +180,21 @@ describe("chatDrafts", () => {
     runIdentityResets();
     expect(readChatDraft(A, 200000001)).toBe("");
     expect(readChatRich(A, 200000001)).toBeNull();
+  });
+
+  it("switching (accountId, fanId) props on a mounted hook loads the new chat's draft without overwriting it", () => {
+    writeChatDraft(A, 200000001, "draft one");
+    writeChatDraft(A, 200000002, "draft two");
+    const h = renderHook(({ fan }: { fan: number }) => useChatDraft(A, fan), { initialProps: { fan: 200000001 } });
+    expect(h.result.current[0]).toBe("draft one");
+
+    h.rerender({ fan: 200000002 });
+    expect(h.result.current[0]).toBe("draft two");
+    expect(readChatDraft(A, 200000002)).toBe("draft two");
+    expect(readChatDraft(A, 200000001)).toBe("draft one");
+
+    h.rerender({ fan: 200000003 });
+    expect(h.result.current[0]).toBe("");
+    expect(readChatDraft(A, 200000003)).toBe("");
   });
 });

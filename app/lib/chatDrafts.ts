@@ -1,16 +1,90 @@
 "use client";
 
 
-import { useCallback, useEffect, useState, useSyncExternalStore, type Dispatch, type SetStateAction } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type Dispatch, type SetStateAction } from "react";
 
 import type { FanId } from "@/lib/fanId";
 import { registerIdentityReset } from "@/lib/identityReset";
+import { onPerfIdentity, perfPrincipal } from "@/lib/perfIdentity";
 
 const drafts = new Map<string, string>();
 const riches = new Map<string, ChatRich>();
 const listeners = new Map<string, Set<() => void>>();
+const owners = new Map<string, { who: string; at: number }>();
+const held = new Map<string, Stored>();
+const stored = new Set<string>();
 
-export const chatDraftKey = (accountId: string, fanId: FanId) => `mp:draft:${accountId}:${fanId}`;
+const DRAFT_PREFIX = "mp:draft:";
+const KEEP = 50;
+export const chatDraftKey = (accountId: string, fanId: FanId) => `${DRAFT_PREFIX}${accountId}:${fanId}`;
+
+interface Stored { who: string; at: number; text: string; rich?: ChatRich }
+
+// Stored only when the tab hides so a keystroke never touches storage, yet a reload restores the draft for the person who typed it.
+function tabStore(): Storage | null {
+  try { return typeof window === "undefined" ? null : window.sessionStorage; } catch { return null; }
+}
+
+function parse(raw: string | null): Stored | null {
+  try {
+    const v = raw ? JSON.parse(raw) as Partial<Stored> : null;
+    return v && typeof v.who === "string" && typeof v.text === "string" && v.text.trim() && typeof v.at === "number"
+      ? { who: v.who, at: v.at, text: v.text, ...(v.rich ? { rich: v.rich } : {}) } : null;
+  } catch { return null; }
+}
+
+function drop(store: Storage | null, key: string): void {
+  stored.delete(key);
+  try { store?.removeItem(key); } catch { }
+}
+
+export function hydrateChatDrafts(store: Storage | null = tabStore()): void {
+  if (!store) return;
+  try {
+    for (let i = 0; i < store.length; i++) {
+      const key = store.key(i);
+      if (!key?.startsWith(DRAFT_PREFIX)) continue;
+      stored.add(key);
+      const v = parse(store.getItem(key));
+      if (v) held.set(key, v);
+    }
+  } catch { }
+  adoptChatDrafts(perfPrincipal(), store);
+}
+
+export function adoptChatDrafts(who: string | null, store: Storage | null = tabStore()): void {
+  if (!who || !held.size) return;
+  for (const [key, v] of held) {
+    if (v.who === who && !drafts.has(key)) {
+      drafts.set(key, v.text);
+      owners.set(key, { who, at: v.at });
+      if (v.rich) riches.set(key, v.rich);
+      listeners.get(key)?.forEach((fn) => fn());
+    } else if (v.who !== who) drop(store, key);
+  }
+  held.clear();
+}
+
+export function flushChatDrafts(store: Storage | null = tabStore()): void {
+  if (!store) return;
+  const keep = [...owners].filter(([key]) => drafts.has(key)).sort((a, b) => b[1].at - a[1].at).slice(0, KEEP);
+  const kept = new Set(keep.map(([key]) => key));
+  for (const key of [...stored]) if (!kept.has(key) && !held.has(key)) drop(store, key);
+  for (const [key, { who, at }] of keep) {
+    const rich = riches.get(key);
+    try {
+      store.setItem(key, JSON.stringify({ who, at, text: drafts.get(key), ...(rich ? { rich } : {}) }));
+      stored.add(key);
+    } catch { }
+  }
+}
+
+if (typeof window !== "undefined") {
+  hydrateChatDrafts();
+  onPerfIdentity(() => adoptChatDrafts(perfPrincipal()));
+  window.addEventListener("pagehide", () => flushChatDrafts());
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") flushChatDrafts(); });
+}
 
 const keyFor = (accountId: string | null, fanId: FanId | null) =>
   accountId && fanId != null ? chatDraftKey(accountId, fanId) : null;
@@ -24,8 +98,16 @@ export function writeChatDraft(accountId: string, fanId: FanId, text: string): v
   const key = chatDraftKey(accountId, fanId);
   const next = text.trim() ? text : "";
   if ((drafts.get(key) ?? "") === next) return;
-  if (next) drafts.set(key, next);
-  else drafts.delete(key);
+  if (next) {
+    drafts.set(key, next);
+    const who = perfPrincipal();
+    if (who) owners.set(key, { who, at: Date.now() });
+    else owners.delete(key);
+  } else {
+    drafts.delete(key);
+    owners.delete(key);
+    if (stored.has(key)) drop(tabStore(), key);
+  }
   listeners.get(key)?.forEach((fn) => fn());
 }
 
@@ -43,6 +125,9 @@ export function subscribeChatDraft(accountId: string, fanId: FanId, fn: () => vo
 export function clearChatDrafts(): void {
   drafts.clear();
   riches.clear();
+  owners.clear();
+  held.clear();
+  flushChatDrafts();
   for (const set of listeners.values()) set.forEach((fn) => fn());
 }
 
@@ -64,14 +149,25 @@ export function writeChatRich(accountId: string | null, fanId: FanId | null, ric
 }
 
 export function useChatDraft(accountId: string | null, fanId: FanId | null): [string, Dispatch<SetStateAction<string>>] {
-  const [text, setText] = useState(() => readChatDraft(accountId, fanId));
+  const key = keyFor(accountId, fanId);
+  const [draft, setDraft] = useState(() => ({ key, text: readChatDraft(accountId, fanId) }));
+  const text = draft.key === key ? draft.text : readChatDraft(accountId, fanId);
+  if (draft.key !== key) setDraft({ key, text });
+  const textRef = useRef(text);
+  textRef.current = text;
   useEffect(() => {
-    if (accountId && fanId != null) writeChatDraft(accountId, fanId, text);
-  }, [accountId, fanId, text]);
+    if (!accountId || fanId == null) return;
+    return subscribeChatDraft(accountId, fanId, () => {
+      const adopted = readChatDraft(accountId, fanId);
+      if (adopted) setDraft((d) => (d.key === key && !d.text ? { key, text: adopted } : d));
+    });
+  }, [accountId, fanId, key]);
   const set = useCallback((next: SetStateAction<string>) => {
-    if (typeof next === "string" && accountId && fanId != null) writeChatDraft(accountId, fanId, next);
-    setText(next);
-  }, [accountId, fanId]);
+    const value = typeof next === "function" ? next(textRef.current) : next;
+    textRef.current = value;
+    if (accountId && fanId != null) writeChatDraft(accountId, fanId, value);
+    setDraft({ key, text: value });
+  }, [accountId, fanId, key]);
   return [text, set];
 }
 

@@ -6,6 +6,7 @@ import {
   type PersistedClient,
   type Persister,
 } from "@tanstack/react-query-persist-client";
+import { notePersisted, persistBody } from "@/lib/chatterFacts";
 
 const DB_NAME = "chatterly-rq";
 const STORE = "snapshot";
@@ -57,8 +58,8 @@ async function run<T>(mode: IDBTransactionMode, op: (s: IDBObjectStore) => IDBRe
 export function createIdbPersister(): Persister {
   return {
     async persistClient(client) {
-      await run("readwrite", (s) => s.put(JSON.stringify(client), KEY))
-        .then(() => setHasCache(true))
+      await run("readwrite", (s) => s.put(persistBody(client), KEY))
+        .then(() => { setHasCache(true); notePersisted(); })
         .catch(() => {});
     },
     async restoreClient() {

@@ -13,9 +13,9 @@ import {
 } from "@/hooks/useSavedReplies";
 import { useTemplates } from "@/hooks/useTemplates";
 import { SCRIPT_SOURCE } from "@/lib/chatSlots";
-import { onIdle } from "@/lib/idle";
+import { enqueueIdleChunks } from "@/lib/idlePreload";
 import { isImeComposing } from "@/lib/ime";
-import { preloadQuietly, useLazyModule } from "@/lib/lazyModule";
+import { useLazyModule } from "@/lib/lazyModule";
 import { anchorPanel, type PopoverCoords } from "@/lib/anchorPanel";
 import type { FanId } from "@/lib/fanId";
 import { cn } from "@/lib/utils";
@@ -117,7 +117,7 @@ export function TemplatePicker({
   const scriptsUi = useLazyModule(scriptsPopoverMod, live && (wide || surface === "manage"));
   useEffect(() => {
     if (!wide) return;
-    return onIdle(() => preloadQuietly(scriptsPopoverMod), 2000);
+    return enqueueIdleChunks([scriptsPopoverMod], 2);
   }, [wide]);
   const phone = useMediaQuery(PHONE);
   const sheet = phone && wide;

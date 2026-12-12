@@ -536,12 +536,12 @@ class _Clock:
         self.t += s
 
 
-def _phased(monkeypatch, tmp_path, run, *, enter=None, exit_=None, argv=("s",)):
+def _phased(monkeypatch, tmp_path, run, *, enter=None, exit_=None, argv=("s",), mod=None):
     ev, clock = tmp_path / "evidence", _Clock()
     ev.mkdir()
     monkeypatch.setattr(cli.phases, "now", clock)
     monkeypatch.setattr(cli, "scenarios", lambda: {"s": tmp_path / "s.py"})
-    monkeypatch.setattr(cli, "load", lambda _p: SimpleNamespace(UI=False, run=run))
+    monkeypatch.setattr(cli, "load", lambda _p: SimpleNamespace(UI=False, run=run, **(mod or {})))
 
     def run_dir(name, tag):
         d = ev / f"{name}-{tag or 'run'}"
@@ -781,6 +781,37 @@ def test_teardown_cut_short_by_timeout_is_finished_and_charged_to_teardown(monke
     _run, m, ph = _phases_of(ev)
     assert (ph["startup_s"], ph["seeding_s"], ph["execution_s"], ph["teardown_s"]) == (5.0, 0.0, 2.0, 8.0)
     assert m["seconds"] == 15.0 and "timed out after 1s" in m["infra"]
+
+
+def test_scenario_timeout_caps_the_cli_default(monkeypatch, tmp_path):
+    async def run(ctx):
+        await asyncio.sleep(5)
+    ev, _clock = _phased(monkeypatch, tmp_path, run, mod={"TIMEOUT_S": 1})
+    assert cli.main() == 3
+    _run, m, _ph = _phases_of(ev)
+    assert "timed out after 1s" in m["infra"] and m["params"]["timeout_s"] == 1
+
+
+def test_preflight_exit_stops_before_the_stack(monkeypatch, tmp_path):
+    entered, seen = [], []
+
+    def preflight(params):
+        seen.append(params)
+        raise SystemExit(75)
+    _phased(monkeypatch, tmp_path, None, enter=lambda *_a: entered.append(1), argv=("s", "--set", "docs=3"),
+            mod={"preflight": preflight})
+    with pytest.raises(SystemExit) as e:
+        cli.main()
+    assert e.value.code == 75 and not entered and seen == [{"docs": "3"}]
+
+
+def test_params_record_the_users_the_scenario_logs_in(monkeypatch, tmp_path):
+    async def run(ctx):
+        pass
+    ev, _clock = _phased(monkeypatch, tmp_path, run, mod={"USERS": 1})
+    cli.main()
+    _run, m, _ph = _phases_of(ev)
+    assert m["params"]["users"] == 1
 
 
 def test_relay_env_port_template():

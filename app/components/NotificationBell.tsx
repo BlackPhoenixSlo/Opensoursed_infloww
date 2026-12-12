@@ -10,8 +10,9 @@ import { cn } from "@/lib/utils";
 import { Bell01Line } from "@/components/shell/bellIcon";
 import { HEADER_TILE, HEADER_TILE_ICON } from "@/components/shell/headerTile";
 import type { FanTab } from "@/components/chat/useFanTabs";
-import { onIdle } from "@/lib/idle";
-import { lazyModule, preloadQuietly, useLazyModule } from "@/lib/lazyModule";
+import { enqueueIdleChunks } from "@/lib/idlePreload";
+import { useLazyModule } from "@/lib/lazyModule";
+import { bellPanelMod } from "@/components/shell/shellChunks";
 import {
   ALL_FILTER,
   NOTIF_ARRIVED_EVENT,
@@ -29,8 +30,6 @@ const TOPBAR_IDS: readonly FilterId[] = [
   ALL_FILTER, "subscribed", "purchases", "tip", "commented", "mentioned", "favorited", "message",
 ];
 const PRO_IDS: readonly FilterId[] = ["subscribed", "tip", "purchases", ALL_FILTER];
-
-const bellPanelMod = lazyModule(() => import("./NotificationBellPanel"));
 
 export type OpenNotificationFan = (tab: FanTab) => "opened" | "exists" | "full" | null;
 
@@ -76,7 +75,7 @@ export function NotificationBell(props: NotificationBellProps = {}) {
     if (open) setPanelMounted(true);
   }, [open]);
   const panelMod = useLazyModule(bellPanelMod, open || panelMounted);
-  useEffect(() => onIdle(() => preloadQuietly(bellPanelMod), 3000), []);
+  useEffect(() => enqueueIdleChunks([bellPanelMod], 3), []);
 
   const hasAgency = !!agency;
   useEffect(() => {

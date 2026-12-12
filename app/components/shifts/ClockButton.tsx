@@ -7,10 +7,9 @@ import LazyClockDialog from "@/components/shifts/LazyClockDialog";
 import { serverSkew, useClockSession } from "@/components/shifts/ClockHeartbeat";
 import { ClockCheckLine, ClockOutLine } from "@/components/shell/inflowwIcons";
 import { HEADER_TILE, HEADER_TILE_ICON } from "@/components/shell/headerTile";
-import { lazyModule, useLazyModule } from "@/lib/lazyModule";
+import { preloadQuietly, useLazyModule } from "@/lib/lazyModule";
+import { clockConfirmMod, clockDialogMod } from "@/components/shell/shellChunks";
 import { convertSeconds } from "@/lib/shifts";
-
-const clockConfirmMod = lazyModule(() => import("@/components/shifts/ClockConfirmDialog"));
 
 const TICK_MS = 30_000;
 
@@ -46,6 +45,8 @@ export default function ClockButton() {
         // ("Clock in") or `ClockOutLine` ("Clock out" and the time since).
         className={HEADER_TILE}
         disabled={clock.busy}
+        onPointerEnter={() => { preloadQuietly(clockConfirmMod); preloadQuietly(clockDialogMod); }}
+        onFocus={() => { preloadQuietly(clockConfirmMod); preloadQuietly(clockDialogMod); }}
         onClick={() => (clock.picks ? void clock.act() : setConfirming(true))}
       >
         {open ? <ClockOutLine aria-hidden className={HEADER_TILE_ICON} /> : <ClockCheckLine aria-hidden className={HEADER_TILE_ICON} />}

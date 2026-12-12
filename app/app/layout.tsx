@@ -2,10 +2,12 @@ import type { Metadata, Viewport } from "next";
 import { cookies, headers } from "next/headers";
 import localFont from "next/font/local";
 
+import { ErrorBoundary } from "@/components/ErrorBoundary";
 import Providers from "@/components/providers";
 import InlineBoot from "@/components/InlineBoot";
 import AuthGate from "@/components/auth/AuthGate";
 import AppShell from "@/components/shell/AppShell";
+import { IdlePreloader } from "@/components/shell/IdlePreloader";
 import { ImpersonationBanner } from "@/components/ImpersonationBanner";
 import { ShadowBanner } from "@/components/ShadowBanner";
 import { NotificationToaster } from "@/components/NotificationToaster";
@@ -131,14 +133,15 @@ export default async function RootLayout({
             <PageCreatorProvider>
               <AssistantHost>
                 <VaultDownloadHost>
-                  <ImpersonationBanner />
+                  <ErrorBoundary scope="impersonation-banner" fallback={null}><ImpersonationBanner /></ErrorBoundary>
                   <AppShell>{children}</AppShell>
-                  <NotificationToaster />
+                  <ErrorBoundary scope="idle-preloader" fallback={null}><IdlePreloader /></ErrorBoundary>
+                  <ErrorBoundary scope="notification-toaster" fallback={null}><NotificationToaster /></ErrorBoundary>
                   <IfConfirmHost />
-                  <IdleOverlay />
+                  <ErrorBoundary scope="idle-overlay" fallback={null}><IdleOverlay /></ErrorBoundary>
                   <ViewLeaseHeartbeat />
-                  <ApiKeyToaster />
-                  <MoneyRail />
+                  <ErrorBoundary scope="api-key-toaster" fallback={null}><ApiKeyToaster /></ErrorBoundary>
+                  <ErrorBoundary scope="money-rail" fallback={null}><MoneyRail /></ErrorBoundary>
                   <DeepLinkTarget />
                 </VaultDownloadHost>
               </AssistantHost>

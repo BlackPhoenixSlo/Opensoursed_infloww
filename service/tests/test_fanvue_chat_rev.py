@@ -702,8 +702,13 @@ async def case_every_write_that_moves_unread_or_the_head_bumps_the_rev_once_and_
         assert await read_flip.follow_platform_unread(A, [_api_row(fan, head, 4)], await _fence(), "poll") == [fan]
 
     async def open_chat() -> None:
+        before = await _rev(fan)
         r = await asyncio.to_thread(HTTP.post, f"/admin/messages/{A}/{fan}/mark-read", headers={"X-Account-Id": A})
-        assert r.status_code == 200 and r.json()["cleared"], r.text
+        assert r.status_code == 200 and r.json()["queued"], r.text
+        for _ in range(200):
+            if await _rev(fan) != before:
+                return
+            await asyncio.sleep(0.01)
 
     async def untracked() -> None:
         async with get_session() as s:

@@ -148,18 +148,21 @@ export function resyncAction(
   return key[0] === "chats" && hit.length < named.length ? "splice" : "invalidate";
 }
 
-export type MapLoad = { phase: "ready" | "loading" | "waiting"; delay: number } | { phase: "denied" };
+export type MapLoad =
+  | { phase: "ready" | "waiting"; delay: number } | { phase: "loading"; delay: number; load: number; woke?: true } | { phase: "denied" };
 export const INITIAL_MAP_LOAD: MapLoad = { phase: "ready", delay: RETRY_MIN_MS };
 
-type MapLoadAction = "reset" | "start" | "failed" | "denied" | "retry";
+type MapLoadAction = "reset" | "retry" | "woke" | { type: "start" | "failed" | "denied"; load: number };
 
 export function mapLoadReducer(state: MapLoad, action: MapLoadAction): MapLoad {
   if (action === "reset") return INITIAL_MAP_LOAD;
-  if (state.phase === "ready" && action === "start") return { ...state, phase: "loading" };
-  if (state.phase === "loading" && action === "denied") return { phase: "denied" };
-  if (state.phase === "loading" && action === "failed") return { ...state, phase: "waiting" };
-  if (state.phase === "waiting" && action === "retry") {
-    return { phase: "ready", delay: Math.min(state.delay * 2, RETRY_MAX_MS) };
+  if (typeof action === "object") {
+    if (action.type === "start") return state.phase === "ready" ? { phase: "loading", delay: state.delay, load: action.load } : state;
+    if (state.phase !== "loading" || state.load !== action.load) return state;
+    if (action.type === "denied") return { phase: "denied" };
+    return state.woke ? { phase: "ready", delay: Math.min(state.delay * 2, RETRY_MAX_MS) } : { phase: "waiting", delay: state.delay };
   }
+  if (state.phase === "loading" && action === "woke") return { ...state, woke: true };
+  if (state.phase === "waiting") return { phase: "ready", delay: Math.min(state.delay * 2, RETRY_MAX_MS) };
   return state;
 }

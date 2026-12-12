@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { OFChatItem } from "@/lib/relayTypes";
 import {
-  answeredAccounts, bundleChats, cellsReducer, cellToken, compareCellChats, FOLLOW_UP_MS, followUps, greyAccounts, groupByCell, INITIAL_CELLS, loadingAccounts,
+  accountsWithoutToken, actorOfToken, answeredAccounts, bundleChats, cellsReducer, cellToken, compareCellChats, FOLLOW_UP_MS, followUps, greyAccounts, groupByCell, INITIAL_CELLS, loadingAccounts,
   mergeCellRows, spliceHead, tokenOf, type Action, type CellMap, type CellsState,
 } from "./cellInbox";
 
@@ -247,6 +247,12 @@ describe("plan", () => {
     expect(tokenOf("10,11")).toBe("");
     expect(cellToken({ ...MAP, grant_gen: 8 })).not.toBe(cellToken(MAP));
     expect(cellToken({ ...MAP, placement_gen: 4 })).not.toBe(cellToken(MAP));
+    expect(actorOfToken("10,11,@chatter:c1:7:3")).toBe("@chatter:c1");
+    expect(actorOfToken("10,@owner:1:")).toBe("@owner");
+    expect(actorOfToken("10,11")).toBe("");
+    expect(accountsWithoutToken("10,@chatter:c1:7:3")).toBe("10");
+    expect(accountsWithoutToken("10,11,@chatter:c1:7:3")).toBe("10,11");
+    expect(accountsWithoutToken("10,11")).toBe("10,11");
   });
 });
 

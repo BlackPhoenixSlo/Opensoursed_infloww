@@ -1511,6 +1511,28 @@ A flow with a `README.<flow>.md` lists its scenarios there (every one: `ls slop/
   its test): no non-peek thread GET for a Fan before its click, zero 429s (OF `rate_window`: ≤5 thread reads per Creator in any rolling 1 s), send
   median overlapped vs quiet within 10 % with none queued, no cold-paint regression vs `--set baseline=a.json,b.json`
   (2 main runs; none = `capture_only`). Numbers in `bench.json`.
+- `2026-12-11-slow-chatter` (`OF_WIRE`, UI, prod build, desktop 1600x1000, `TIMEOUT_S` 900 with stack start): a
+  chatter on a slow machine. Slow typing is not reproduced at CPU x6 (keydown → next paint p95 ~56 ms/char at load
+  3.5), so its budgets are regression guards only; fix tickets are proven by unit tests + prod rows. Knobs, checked
+  by `preflight` before the stack boots (anything else exits 2): `profile` (slow-cpu), `docs` (1 or 3), `journey`
+  (default all). Preflight holds (exit 75, `held: <loadavg> MemAvailable`) at 1-min load > 16 or MemAvailable < 6 GB;
+  1-min load > 16 at the throttle start or at the end → `held: load <throttle> <end>`, exit 75, no verdict.
+  Long-shift seed first (`lib/long_shift.py`: 100 read chats x 30 messages + 10 unread inside the 4 loaded pages,
+  each read chat opened through the UI at 1x CPU, the RQ snapshot persisted; chats visited, chats held in the live
+  query cache, snapshot bytes and queries per uncapped family logged); fewer than 95 held → exit 75 `held: seed`.
+  Then CDP CPU rate 6 and journeys type / send / open / filter / inbox against budget ids (panes/freeze/emoji arrive
+  with 04a/04b). An unmeasured budget always fails; a measured miss passes as `(known)` only when
+  `lib/slow_chatter_known.json` lists it for a label the run can print (or `*`) with a reason, `measured_ms` (a run
+  of the current head under the load cap) and `max_ms` (default 1.5x measured, rounded up to 10 ms); a value above
+  `max_ms` fails even when listed. Summary: `(known) measured X, budget B, ceiling C`. `send.bubble` = Send `click`
+  event → first frame with the bubble and an empty composer; prod's `chat.send` `requested` → `painted` is a
+  different span, so the two are not compared. `send.post_start` = Send `click` event → the POST's Resource Timing
+  `requestStart`; keystroke = keydown → second animation frame; inbox grey/list errors come from perf rows read back
+  after the reload. `docs=3`: two more documents via `window.open()` from document 1, minimised over CDP, native
+  `visibilityState` read with no override; label `<profile>+multi-doc` only when both report hidden, else
+  `<profile>+3-docs-<n>-hidden`. Evidence `slow-chatter.json`, trigger + settled shots. Scenario hooks used by
+  `lib/cli.py`: module `TIMEOUT_S` caps `--timeout`, `USERS` is the user count the params record, `preflight(params)`
+  runs first.
 - `2026-11-20-all-models-shared-inbox` (`OF_WIRE`, UI, desktop 1440x900, a measurement): Messages Pro under All
   Models shared by three chatters (own logins, every Creator), `all_models_creators` Creators (10 small). OF's chat
   list at its wire (`lib/all_models_wire.py`: `filter=unread` honoured, OF's 10-row cap, mark-as-read modelled,

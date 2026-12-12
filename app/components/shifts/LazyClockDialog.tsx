@@ -1,8 +1,7 @@
 "use client";
 
-import { lazyModule, useLazyModule } from "@/lib/lazyModule";
-
-const clockDialogMod = lazyModule(() => import("./ClockDialog"));
+import { useLazyModule } from "@/lib/lazyModule";
+import { clockDialogMod } from "@/components/shell/shellChunks";
 
 export default function LazyClockDialog({ onClose }: { onClose: () => void }) {
   const mod = useLazyModule(clockDialogMod, true);

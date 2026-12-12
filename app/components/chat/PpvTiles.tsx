@@ -4,7 +4,7 @@
 import { Fragment, useEffect, useState } from "react";
 
 import { cn } from "@/lib/utils";
-import { onIdle } from "@/lib/idle";
+import { enqueueIdleChunks } from "@/lib/idlePreload";
 import { lazyModule, preloadQuietly, useLazyModule } from "@/lib/lazyModule";
 import { MP } from "@/lib/messagesPro";
 import { type VaultMedia } from "@/lib/relay";
@@ -44,7 +44,7 @@ export function PpvTiles({
   const hasAttached = attached.length > 0;
   useEffect(() => {
     if (!hasAttached) return;
-    return onIdle(() => preloadQuietly(ppvTilePreviewMod), 2000);
+    return enqueueIdleChunks([ppvTilePreviewMod], 3);
   }, [hasAttached]);
   const preloadPreview = () => preloadQuietly(ppvTilePreviewMod);
   return (

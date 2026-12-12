@@ -10,7 +10,7 @@ let mockPath = "/login";
 type MockUser = { user: unknown; boot: BootStatus; banner: AuthBanner | null; formUp: boolean };
 const me = (s: Pick<MockUser, "user" | "boot"> & Partial<MockUser>): MockUser => ({ banner: null, formUp: !!s.banner, ...s });
 let mockUser: MockUser = me({ user: null, boot: "settled" });
-let mockChatter: { chatter: unknown; loading: boolean } = { chatter: null, loading: false };
+let mockChatter: { chatter: unknown; loading: boolean; unreachable?: boolean } = { chatter: null, loading: false, unreachable: false };
 const mockRetry = vi.fn();
 const mockReprobe = vi.fn();
 vi.mock("next/navigation", () => ({
@@ -123,6 +123,18 @@ describe("AuthGate when the boot probe could not reach the relay", () => {
     mockChatter = { chatter: { chatter_id: "c1" }, loading: false };
     render(<AuthGate signedIn><div>SHELL</div></AuthGate>);
     expect(screen.getByText("SHELL")).toBeTruthy();
+  });
+
+  it("chatter probe unreachable while /auth/me settled null: retry screen, not login form", () => {
+    mockPath = "/";
+    mockUser = me({ user: null, boot: "settled" });
+    mockChatter = { chatter: null, loading: false, unreachable: true };
+    render(<AuthGate signedIn><div>SHELL</div></AuthGate>);
+    expect(screen.queryByText("SHELL")).toBeNull();
+    expect(document.querySelector('button[type="submit"]')).toBeNull();
+    expect(document.querySelector("[data-auth-unreachable]")).toBeTruthy();
+    screen.getByRole("button", { name: "Retry" }).click();
+    expect(mockReprobe).toHaveBeenCalledTimes(1);
   });
 });
 

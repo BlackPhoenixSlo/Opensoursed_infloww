@@ -6,7 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 
 import { usePlatformAccounts } from "@/hooks/useAccounts";
-import type { SpendBatchResp } from "@/hooks/useFanSpend";
+import { freshestFirst, type SpendBatchResp } from "@/hooks/useFanSpend";
 import { fanActivityFrom, type TransactionRow } from "@/hooks/useLastPurchases";
 import { ofUserNameKey } from "@/hooks/useOFUser";
 import type { FanId } from "@/lib/fanId";
@@ -26,11 +26,6 @@ const G = MP.fanTabs;
 const O = MP.ours.FanTabs;
 
 const FACT_HEADS = new Set(["chats", "of-user", "fan-spend", "last-purchases"]);
-
-function freshestFirst(qc: QueryClient, queryKey: readonly unknown[]) {
-  return qc.getQueryCache().findAll({ queryKey })
-    .sort((a, b) => b.state.dataUpdatedAt - a.state.dataUpdatedAt);
-}
 
 type TabFacts = { row: OFChatItem | undefined; profile: Seen | undefined; unread: number | null; signal: RowBadge | null };
 

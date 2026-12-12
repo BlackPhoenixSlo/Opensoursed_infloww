@@ -13,7 +13,7 @@ export function largerSpendCents(ledgerCents: number, ...others: (number | null 
 }
 
 // Null = unknown (no spend-batch entry, or the entry's spend is unknown), not 0.
-export function totalSpendOf(entry: FanSpend | undefined, ledgerCents: number | undefined): number | null {
+export function totalSpendOf(entry: Pick<FanSpend, "spend_cents"> | undefined, ledgerCents: number | undefined): number | null {
   if (!entry || (entry.spend_cents === null && !ledgerCents)) return null;
   return Math.max(entry.spend_cents ?? 0, ledgerCents ?? 0);
 }

@@ -1247,7 +1247,8 @@ async def _opening() -> dict:
     gen = events.sse_stream(_Req(), "all", accounts=frozenset({A}), tab=True)
     try:
         assert await gen.__anext__() == ew.CONNECTED
-        return json.loads((await gen.__anext__()).decode().split("data: ", 1)[1])
+        assert (await gen.__anext__()).startswith(b"event: ping\n"), "the head"
+        return json.loads((await gen.__anext__()).decode().split("data: ", 1)[1].split("\n", 1)[0])
     finally:
         await gen.aclose()
 

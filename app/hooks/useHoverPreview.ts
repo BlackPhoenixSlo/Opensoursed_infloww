@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useReducer, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 
 import { resolveShareToken } from "@/lib/shareToken";
 
@@ -130,51 +130,6 @@ function cancelScrubBuild(url: string, sid: string): void {
     .catch(() => { });
 }
 
-export function useHoverPreview(delayMs: number) {
-  const [state, dispatch] = useReducer(hoverPreviewReducer, IDLE_HOVER);
-  const timerRef = useRef<number | null>(null);
-  const clearTimer = useCallback(() => {
-    if (timerRef.current != null) {
-      window.clearTimeout(timerRef.current);
-      timerRef.current = null;
-    }
-  }, []);
-  const start = useCallback((id: number, durationSec: number, url: string | null) => {
-    clearTimer();
-    timerRef.current = window.setTimeout(() => {
-      timerRef.current = null;
-      dispatch({ type: "enter", id, durationSec, url, sid: newSessionId(), now: Date.now() });
-    }, delayMs);
-  }, [clearTimer, delayMs]);
-  const stop = useCallback(() => {
-    clearTimer();
-    dispatch({ type: "leave" });
-  }, [clearTimer]);
-  useEffect(() => clearTimer, [clearTimer]);
-
-  const { sid, url } = state;
-  useEffect(() => {
-    if (!sid) return;
-    const beatId = window.setInterval(() => dispatch({ type: "beat" }), SCRUB_INTERVAL_MS);
-    const tickId = window.setInterval(() => dispatch({ type: "tick", now: Date.now() }), TICK_MS);
-    const graceId = window.setTimeout(() => dispatch({ type: "graceElapsed", sid }), POSTER_GRACE_MS);
-    return () => {
-      window.clearInterval(beatId);
-      window.clearInterval(tickId);
-      window.clearTimeout(graceId);
-      if (url) cancelScrubBuild(url, sid);
-    };
-  }, [sid, url]);
-
-  const frameProps = (idx: number) => ({
-    onLoad: () => dispatch({ type: "frameLoaded", sid, idx }),
-    onError: () => dispatch({ type: "frameError", sid, idx }),
-  });
-  const onPosterLoad = () => dispatch({ type: "posterLoaded", sid });
-
-  return { state, start, stop, frameProps, onPosterLoad };
-}
-
 export interface HoverPreviewController {
   start: (id: number, durationSec: number, url: string | null) => void;
   stop: () => void;
@@ -182,8 +137,9 @@ export interface HoverPreviewController {
   onPosterLoad: (sid: string) => void;
   subscribe: (id: number, cb: () => void) => () => void;
   getSnapshot: (id: number) => HoverPreviewState;
+  subscribeAll: (cb: () => void) => () => void;
+  getState: () => HoverPreviewState;
   hoveredId: () => number | null;
-  dispose: () => void;
 }
 
 function createHoverPreviewController(delayMs: number): HoverPreviewController {
@@ -191,6 +147,7 @@ function createHoverPreviewController(delayMs: number): HoverPreviewController {
   let delayTimer: number | null = null;
   let session: number[] = [];
   const subs = new Map<number, Set<() => void>>();
+  const allSubs = new Set<() => void>();
 
   const notify = (id: number | null) => {
     if (id !== null) subs.get(id)?.forEach((cb) => cb());
@@ -220,6 +177,7 @@ function createHoverPreviewController(delayMs: number): HoverPreviewController {
     }
     notify(prev.id);
     if (next.id !== prev.id) notify(next.id);
+    allSubs.forEach((cb) => cb());
   };
   const clearDelay = () => {
     if (delayTimer != null) window.clearTimeout(delayTimer);
@@ -252,19 +210,29 @@ function createHoverPreviewController(delayMs: number): HoverPreviewController {
         if (set.size === 0 && subs.get(id) === set) subs.delete(id);
       };
     },
-    getSnapshot: (id) => (state.id === id ? state : IDLE_HOVER),
-    hoveredId: () => state.id,
-    dispose: () => {
-      clearDelay();
-      dispatch({ type: "leave" });
+    subscribeAll: (cb) => {
+      allSubs.add(cb);
+      return () => { allSubs.delete(cb); };
     },
+    getSnapshot: (id) => (state.id === id ? state : IDLE_HOVER),
+    getState: () => state,
+    hoveredId: () => state.id,
   };
 }
 
 export function useHoverPreviewController(delayMs: number): HoverPreviewController {
   const [controller] = useState(() => createHoverPreviewController(delayMs));
-  useEffect(() => controller.dispose, [controller]);
+  useEffect(() => controller.stop, [controller]);
   return controller;
+}
+
+export function useHoverPreview(delayMs: number) {
+  const controller = useHoverPreviewController(delayMs);
+  const state = useSyncExternalStore(controller.subscribeAll, controller.getState, controller.getState);
+  const { sid } = state;
+  const frameProps = (idx: number) => controller.frameProps(sid, idx);
+  const onPosterLoad = () => controller.onPosterLoad(sid);
+  return { state, start: controller.start, stop: controller.stop, frameProps, onPosterLoad };
 }
 
 export function useTileHoverState(controller: HoverPreviewController, id: number): HoverPreviewState {

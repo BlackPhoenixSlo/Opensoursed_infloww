@@ -18,7 +18,8 @@ export type DeployNoticeAction =
   | { type: "ok" }
   | { type: "deadline"; until: number }
   | { type: "expire" | "buildChanged"; until: number }
-  | { type: "close" };
+  | { type: "close" }
+  | { type: "stale"; now: number };
 
 export const NOTICE_IDLE: DeployNotice = { phase: "idle" };
 
@@ -42,6 +43,8 @@ export function deployNoticeReducer(s: DeployNotice, a: DeployNoticeAction): Dep
       return s.phase === "pre" && s.until === a.until ? { phase: "done", until: s.until } : s;
     case "close":
       return s.phase === "done" ? { phase: "idle", until: s.until } : s;
+    case "stale":
+      return s.phase === "done" ? s : { phase: "done", until: s.until ?? a.now };
   }
 }
 

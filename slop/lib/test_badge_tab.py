@@ -109,6 +109,7 @@ def test_tab_runs_the_apps_store_behind_and_circle(tmp_path):
         tab = BadgeTab(ctx, "t", [A], ts, http=Http(relay.url, Recorder(), limits=4), lease_s=0.2)
         try:
             await tab.start()
+            assert tab.held(A) is not None, tab.errors
             assert tab.held(A)["n"] == 3 and tab.held(B) is None
 
             relay.push("creator_refreshed", {"creator_refreshed": fresh(A, 2, 2, 5), "__account_id": A})

@@ -63,6 +63,8 @@ function renderBell(ui: Parameters<typeof renderWithProviders>[0], client = make
   client.setQueryData(chatterAccountsQuery.queryKey, scope.accounts.map((a) => ({ account_id: a.id, platform: a.platform ?? "onlyfans" })));
   return renderWithProviders(ui, client);
 }
+import { bellPanelMod } from "@/components/shell/shellChunks";
+import { IDLE_TIMEOUT_MS, idlePreloader, INITIAL_SETTLE_MS } from "@/lib/idlePreload";
 import { armRead, resetReadGate } from "@/lib/ofReadGate";
 import { NotificationBell } from "./NotificationBell";
 import { ProRow } from "./NotificationProRow";
@@ -877,24 +879,25 @@ describe("NotificationBell (OS notifications: Web Push)", () => {
     expect(screen.getByRole("button", { name: "Test" })).toBeInTheDocument();
   });
 
-  it("schedules an idle preload of the panel chunk on mount without fetching notifications", () => {
-    const callbacks: IdleRequestCallback[] = [];
-    const ric = vi.fn((cb: IdleRequestCallback) => {
-      callbacks.push(cb);
-      return 77;
-    });
-    const cic = vi.fn();
-    vi.stubGlobal("requestIdleCallback", ric);
-    vi.stubGlobal("cancelIdleCallback", cic);
+  it("schedules an idle preload of the panel chunk on mount without fetching notifications", async () => {
+    vi.useFakeTimers();
+    idlePreloader.reset();
+    const preloadSpy = vi.spyOn(bellPanelMod, "preload").mockResolvedValue({} as never);
     try {
       const { unmount } = renderBell(<NotificationBell />);
-      expect(ric).toHaveBeenCalledWith(expect.any(Function), { timeout: 3000 });
-      act(() => { callbacks[0]({ didTimeout: false, timeRemaining: () => 50 }); });
-      expect(relayGet).not.toHaveBeenCalled();
+      expect(preloadSpy).not.toHaveBeenCalled();
       unmount();
-      expect(cic).toHaveBeenCalledWith(77);
+      await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+      expect(preloadSpy).not.toHaveBeenCalled();
+
+      renderBell(<NotificationBell />);
+      await act(async () => { await vi.advanceTimersByTimeAsync(40 + INITIAL_SETTLE_MS + IDLE_TIMEOUT_MS); });
+      expect(preloadSpy).toHaveBeenCalledTimes(1);
+      expect(relayGet).not.toHaveBeenCalled();
     } finally {
-      vi.unstubAllGlobals();
+      preloadSpy.mockRestore();
+      idlePreloader.reset();
+      vi.useRealTimers();
     }
   });
 });

@@ -5,7 +5,7 @@ import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { spliceCellHeads, useChatList } from "./useChatList";
-import { askCells, forgetCellMap, loadCellMap, setStreamGrey, useGreyAccounts, useLoadingAccounts } from "@/lib/cellMap";
+import { askCells, forgetCellMap, loadCellMap, refreshCellMap, setStreamGrey, useGreyAccounts, useLoadingAccounts } from "@/lib/cellMap";
 import { useRecentChatsLocal } from "./useRecentChatsLocal";
 import { RelayError, relay } from "@/lib/relay";
 import { markUnknown, resetUnknownAccounts, seenNow, unknownIds } from "@/lib/unknownAccounts";
@@ -292,4 +292,92 @@ it("one Creator's view never greys on other Creators' trouble", async () => {
   expect([...hook.result.current.list.grey]).toEqual([]);
   act(() => setStreamGrey(new Set(["10", "30"])));
   expect([...hook.result.current.list.grey]).toEqual(["10"]);
+});
+
+it.each<[string, { kind: "all" } | { kind: "model"; accountId: string }]>([
+  ["All Models", { kind: "all" }],
+  ["single Creator", { kind: "model", accountId: "10" }],
+])("%s: keeps cached rows visible while refetching after a placement_gen change", async (_label, scope) => {
+  scopeRef.current = scope;
+  let currentMap = {
+    actor: "user:u1", grant_gen: 1, placement_gen: 1, cells: ["a"],
+    accounts: accounts.map(({ id, platform }) => ({ account_id: id, platform, cell: "a" })),
+  };
+  let holdSecond: (() => void) | null = null;
+  let reads = 0;
+  get.mockImplementation(async (path, ctx) => {
+    if (path === "/auth/cells") return currentMap as never;
+    reads += 1;
+    const bodyFor = (id: string, fan: number) => ({ list: [{ withUser: { id: fan, name: `Fan ${fan}` } }], hasMore: false });
+    if (reads > 1) {
+      await new Promise<void>((resolve) => { holdSecond = resolve; });
+    }
+    if (path.startsWith("/admin/screens/inbox")) {
+      const ids = new URLSearchParams(path.split("?")[1]).get("accounts")!.split(",");
+      return {
+        answers: ids.map((id) => ({ accountId: id, read: "chats", body: bodyFor(id, reads > 1 ? Number(id) + 100 : Number(id)) })),
+      } as never;
+    }
+    if (path.startsWith("/api/of/v2/chats")) {
+      const id = ctx?.accountId ?? "10";
+      return bodyFor(id, reads > 1 ? Number(id) + 100 : Number(id)) as never;
+    }
+    if (path.startsWith("/admin/fans/") || path.startsWith("/api/of/v2/users/list")) return {} as never;
+    throw new Error(path);
+  });
+
+  const hook = renderHook(() => useChatList(), { wrapper });
+  const initialCount = scope.kind === "all" ? 2 : 1;
+  await waitFor(() => expect(hook.result.current.data).toHaveLength(initialCount));
+  const beforeIds = hook.result.current.data.map((r) => r.withUser.id);
+
+  currentMap = { ...currentMap, placement_gen: 2 };
+  await act(async () => { await refreshCellMap(true); });
+  await waitFor(() => expect(holdSecond).not.toBeNull());
+
+  expect(hook.result.current.isPlaceholderData).toBe(true);
+  expect(hook.result.current.isLoading).toBe(false);
+  expect(hook.result.current.data.map((r) => r.withUser.id)).toEqual(beforeIds);
+
+  await act(async () => { holdSecond!(); });
+  await waitFor(() => expect(hook.result.current.isPlaceholderData).toBe(false));
+  expect(hook.result.current.data.map((r) => r.withUser.id)).toEqual(beforeIds.map((n) => Number(n) + 100));
+});
+
+it("grant_gen bump keeps still-placed Creators while immediately dropping revoked ones, and never keeps across actors", async () => {
+  let currentMap = {
+    actor: "chatter:c1", grant_gen: 1, placement_gen: 1, cells: ["a"],
+    accounts: accounts.map(({ id, platform }) => ({ account_id: id, platform, cell: "a" })),
+  };
+  let release: (() => void) | null = null;
+  let hold = false;
+  get.mockImplementation(async (path) => {
+    if (path === "/auth/cells") return currentMap as never;
+    if (hold) await new Promise<void>((r) => { release = r; });
+    if (path.startsWith("/admin/screens/inbox")) {
+      const ids = new URLSearchParams(path.split("?")[1]).get("accounts")!.split(",");
+      return {
+        answers: ids.map((id) => ({ accountId: id, read: "chats", body: { list: [{ withUser: { id: Number(id) } }], hasMore: false } })),
+      } as never;
+    }
+    if (path.startsWith("/admin/fans/") || path.startsWith("/api/of/v2/users/list")) return {} as never;
+    throw new Error(path);
+  });
+
+  const hook = renderHook(() => useChatList(), { wrapper });
+  await waitFor(() => expect(hook.result.current.data.map((r) => r.__accountId).sort()).toEqual(["10", "20"]));
+
+  hold = true;
+  currentMap = { ...currentMap, grant_gen: 2, accounts: [{ account_id: "10", platform: "onlyfans", cell: "a" }] };
+  await act(async () => { await refreshCellMap(true); });
+  await waitFor(() => expect(release).not.toBeNull());
+  expect(hook.result.current.data.map((r) => r.__accountId)).toEqual(["10"]);
+  await act(async () => { release!(); release = null; });
+  await waitFor(() => expect(hook.result.current.isPlaceholderData).toBe(false));
+
+  currentMap = { ...currentMap, actor: "chatter:c2", grant_gen: 3 };
+  await act(async () => { await refreshCellMap(true); });
+  await waitFor(() => expect(release).not.toBeNull());
+  expect(hook.result.current.data).toEqual([]);
+  await act(async () => { release!(); });
 });

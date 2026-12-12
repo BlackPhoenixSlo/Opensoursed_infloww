@@ -21,7 +21,7 @@ import { cellMode } from "@/lib/cellFlag";
 import { onResumeWarm } from "@/lib/viewLease";
 import { isDeepRefused, isExpiredSession, isRateLimited, isUnknownAccount, relay, relayFocus, RelayError, type OFChatItem, type OFChatsResp, type AccountMeta } from "@/lib/relay";
 import { askCells, cellBundle, cellIsDown, cellScopeToken, currentCellMap, forgetCellInbox, noteAccountRead, useCellMap, useInboxCellStatus } from "@/lib/cellMap";
-import { answeredAccounts, bundleChats, cellSort, cellToken, loadingAccounts, mergeCellRows, nextCellCursors, spliceHead, tokenOf, type CellMap } from "@/lib/cellInbox";
+import { accountsWithoutToken, actorOfToken, answeredAccounts, bundleChats, cellSort, cellToken, loadingAccounts, mergeCellRows, nextCellCursors, spliceHead, tokenOf, type CellMap } from "@/lib/cellInbox";
 import { resyncAction } from "@/lib/cellBusReducer";
 import { invalidateVaultQueries } from "@/lib/vaultInvalidation";
 import { CHATS_PAGE } from "@/lib/screenBundle";
@@ -769,9 +769,12 @@ export function useChatList(params: ChatListParams = {}) {
   const includesChat = useCallback((row: OFChatItem) =>
     isMember(chatAccountOf(row, scopedId) ?? ""), [isMember, scopedId]);
   const eligibleFallbackRows = useCallback((rows: OFChatItem[]) => {
-    const kept = rows.filter((row) => includesChat(row) && honours(row.__accountId));
+    const kept = rows.filter((row) => {
+      const aid = chatAccountOf(row, scopedId) ?? "";
+      return includesChat(row) && honours(row.__accountId) && (!placed || placed.has(aid));
+    });
     return kept.length === rows.length ? rows : kept;
-  }, [honours, includesChat]);
+  }, [honours, includesChat, placed, scopedId]);
 
   const accountKey = chatListAccountKey(scope, accounts);
 
@@ -830,17 +833,19 @@ export function useChatList(params: ChatListParams = {}) {
     placeholderData: (prev, prevQuery) => {
       if (gated) return undefined;
       const prevKey = prevQuery?.queryKey;
+      const prevAccountKey = String(prevKey?.[2] ?? "");
       const sameScope =
         prevKey?.[0] === scopeKey[0] &&
         prevKey[1] === scopeKey[1] &&
-        (scope.kind !== "model" || prevKey[2] === scopeKey[2]) &&
-        tokenOf(String(prevKey[2] ?? "")) === tokenOf(accountKey);
+        (scope.kind !== "model" || accountsWithoutToken(prevAccountKey) === scope.accountId) &&
+        actorOfToken(prevAccountKey) === actorOfToken(accountKey);
       const previous = sameScope && prevKey ? keepPreviousData(placeholderForView(prev, prevKey, queryKey)) : undefined;
       if (!previous) return previous;
       const pages = previous.pages.map((page) => {
         const rows = eligibleFallbackRows(page.rows);
         return rows === page.rows ? page : { ...page, rows };
       });
+      if (previous.pages.some((p) => p.rows.length > 0) && pages.every((p) => p.rows.length === 0)) return undefined;
       return pages.every((page, i) => page === previous.pages[i]) ? previous : { ...previous, pages };
     },
     structuralSharing: commitChatPages(qc, queryKey, shareChatPages),

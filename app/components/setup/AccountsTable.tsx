@@ -43,14 +43,12 @@ import { cellMode } from "@/lib/cellFlag";
 import { deleteCreator } from "@/components/setup/deleteCreator";
 import { Switch } from "@/components/settings/Switch";
 import { APPLIED_SETTINGS_KEY } from "@/lib/appliedSettings";
-import { onIdle } from "@/lib/idle";
-import { lazyModule, preloadQuietly, useLazyModule } from "@/lib/lazyModule";
+import { enqueueIdleChunks } from "@/lib/idlePreload";
+import { useLazyModule } from "@/lib/lazyModule";
+import { editModalMod, tableModalsMod } from "@/components/setup/creatorChunks";
 import { isChatterOnly } from "@/lib/session";
 import { useOptionalChatter } from "@/contexts/ChatterContext";
 import { useOptionalUser } from "@/contexts/UserContext";
-
-const tableModalsMod = lazyModule(() => import("@/components/setup/AccountsTableModals"));
-const editModalMod = lazyModule(() => import("@/components/setup/EditCreatorModal"));
 
 type Health = HealthAllResp["accounts"][number];
 
@@ -169,7 +167,7 @@ export default function AccountsTable({ onLink, onAdd, children }: {
   const [editing, setEditing] = useState<{ account: AccountMeta; conn: string } | { draft: DraftCreator } | null>(null);
   const tableModals = useLazyModule(tableModalsMod, !!deleting || !!toggling);
   const editModals = useLazyModule(editModalMod, !!editing);
-  useEffect(() => onIdle(() => { preloadQuietly(tableModalsMod); preloadQuietly(editModalMod); }, 3000), []);
+  useEffect(() => enqueueIdleChunks([tableModalsMod, editModalMod], 3), []);
   const { page, pageSize, set, setPage, clamp, ...filters } =
     usePagedFilters<CreatorFilters & { pageSize: number }>({ ...NO_FILTERS, pageSize: PAGE_SIZES[0] });
 

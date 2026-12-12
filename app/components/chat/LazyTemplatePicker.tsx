@@ -3,14 +3,12 @@
 import { useEffect, useRef, useState } from "react";
 import { MessageCircle } from "lucide-react";
 
-import { onIdle } from "@/lib/idle";
-import { lazyModule, preloadQuietly, useLazyModule } from "@/lib/lazyModule";
+import { preloadQuietly, useLazyModule } from "@/lib/lazyModule";
 import { cn } from "@/lib/utils";
 import { PILL, PILL_ICON, PILL_LABEL } from "./ComposerToolbar";
+import { templatePickerMod } from "./chatChunks";
 import { scriptsPopoverMod } from "./scriptsPopoverChunk";
 import type { TemplatePickerProps } from "./TemplatePicker";
-
-const templatePickerMod = lazyModule(() => import("./TemplatePicker"));
 
 export function LazyTemplatePicker(props: TemplatePickerProps) {
   const [pillClicks, setPillClicks] = useState(0);
@@ -21,10 +19,6 @@ export function LazyTemplatePicker(props: TemplatePickerProps) {
     preloadQuietly(templatePickerMod);
     if (props.messagesPro) preloadQuietly(scriptsPopoverMod);
   };
-  useEffect(() => onIdle(() => {
-    preloadQuietly(templatePickerMod);
-    if (props.messagesPro) preloadQuietly(scriptsPopoverMod);
-  }, 3000), [props.messagesPro]);
   useEffect(() => {
     if (props.slashQuery != null) {
       preloadQuietly(templatePickerMod);

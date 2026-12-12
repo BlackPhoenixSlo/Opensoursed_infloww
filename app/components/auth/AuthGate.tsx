@@ -85,7 +85,7 @@ function AuthBlockedBanner({ banner, probing, onRetry }: { banner: AuthBanner; p
 
 export default function AuthGate({ children, signedIn = false }: { children: React.ReactNode; signedIn?: boolean }) {
   const { user, boot, banner, formUp, retry } = useUser();
-  const { chatter, loading: chatterLoading, reprobe } = useChatter();
+  const { chatter, loading: chatterLoading, unreachable: chatterUnreachable, reprobe } = useChatter();
   const pathname = usePathname();
   useEffect(() => {
     if (!signedIn) return;
@@ -97,7 +97,7 @@ export default function AuthGate({ children, signedIn = false }: { children: Rea
   if (pathname === "/login") return <Landing />;
   if (pathname === "/chatter-login") return <ChatterLogin />;
   if (pathname?.startsWith("/share/")) return <ShareReport />;
-  switch (gateScreen({ user, boot, formUp }, { present: !!chatter, loading: chatterLoading })) {
+  switch (gateScreen({ user, boot, formUp }, { present: !!chatter, loading: chatterLoading, unreachable: chatterUnreachable })) {
     case "loading": return signedIn ? <BootSkeleton pathname={pathname ?? "/"} /> : null;
     case "signed-in": return <>{children}</>;
     // The boot probe never reached the relay: nobody is known signed out, so no sign-in form.

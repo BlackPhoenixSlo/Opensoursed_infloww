@@ -2,11 +2,10 @@
 
 import { useEffect, useState } from "react";
 
-import { onIdle } from "@/lib/idle";
-import { lazyModule, preloadQuietly, useLazyModuleState } from "@/lib/lazyModule";
+import { enqueueIdleChunks } from "@/lib/idlePreload";
+import { useLazyModuleState } from "@/lib/lazyModule";
+import { confirmModalMod } from "@/components/shell/shellChunks";
 import type { Ask } from "./IfConfirmModal";
-
-const confirmModalMod = lazyModule(() => import("./IfConfirmModal"));
 
 let enqueue: ((ask: Ask) => void) | null = null;
 let nextId = 0;
@@ -47,7 +46,7 @@ export function IfConfirmHost() {
   useEffect(() => {
     const mine = (ask: Ask) => setQueue((q) => [...q, ask]);
     enqueue = mine;
-    const cancel = onIdle(() => preloadQuietly(confirmModalMod), 2000);
+    const cancel = enqueueIdleChunks([confirmModalMod], 3);
     return () => {
       cancel();
       if (enqueue === mine) enqueue = null;

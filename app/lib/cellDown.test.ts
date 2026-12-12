@@ -2,7 +2,7 @@ import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { resetCellFlagForTests } from "@/lib/cellFlag";
-import { askCells, cellIsDown, eachCell, eachCellSettled, forgetCellMap, loadCellMap, noteAccountRead, noteCellLive, onCellsUp, retryDownCells, useCellsUpdating, useDownCells } from "./cellMap";
+import { askCells, cellIsDown, eachCell, eachCellSettled, forgetCellMap, loadCellMap, noteAccountRead, noteCellLive, onCellsUp, refreshCellMap, retryDownCells, useCellsUpdating, useDownCells } from "./cellMap";
 import type { CellMap } from "./cellInbox";
 import { acrossCells } from "./cellStats";
 import { dispatchDeployNotice, useUpdatingBanner } from "./deployNotice";
@@ -171,17 +171,71 @@ describe("down Cell rule in the fan-out helper", () => {
     off();
   });
 
-  it("a Cell's stream: a socket error marks it down, a reopen clears it; Control alone (no Creators) is never listed", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ ready: false })));
+  it("a Cell's stream: a socket error on a Cell failing /livez marks it down, a reopen clears it; Control alone (no Creators) is never listed", async () => {
+    let ready = true;
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => Response.json({ cell: new URL(url, "http://x").searchParams.get("cell"), ready })));
     cells(new Set());
     await loadCellMap();
     const hook = renderHook(() => useDownCells());
-    act(() => noteCellLive("s01", false));
+    const errored = (cell: string) => act(async () => { noteCellLive(cell, false); await new Promise((r) => setTimeout(r, 0)); });
+    await errored("s02");
     expect(hook.result.current).toEqual([]);
-    act(() => noteCellLive("s02", false));
+    ready = false;
+    await errored("s01");
+    expect(hook.result.current).toEqual([]);
+    await errored("s02");
     expect(hook.result.current.map((d) => d.cell)).toEqual(["s02"]);
     act(() => noteCellLive("s02", true));
     expect(hook.result.current).toEqual([]);
+  });
+
+  describe("a stream error's /livez check", () => {
+    let checks: PromiseWithResolvers<Response>[];
+    const answer = (i: number, ready: boolean) => act(async () => {
+      checks[i].resolve(Response.json({ cell: "s02", ready }));
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    beforeEach(() => {
+      checks = [];
+      vi.stubGlobal("fetch", vi.fn(() => {
+        const c = Promise.withResolvers<Response>();
+        checks.push(c);
+        return c.promise;
+      }));
+    });
+
+    it("an older check that finishes after a newer one changes nothing", async () => {
+      cells(new Set());
+      await loadCellMap();
+      const hook = renderHook(() => useDownCells());
+      noteCellLive("s02", false);
+      noteCellLive("s02", true);
+      noteCellLive("s02", false);
+      expect(checks).toHaveLength(2);
+      await answer(0, false);
+      expect(hook.result.current).toEqual([]);
+      await answer(1, true);
+      expect(hook.result.current).toEqual([]);
+    });
+
+    it("a scope change mid-check leaves no doubt behind", async () => {
+      const get = cells(new Set());
+      await loadCellMap();
+      noteCellLive("s02", false);
+      get.mockImplementation((async () => ({ ...MAP, placement_gen: 2 })) as typeof relay.get);
+      await refreshCellMap(true);
+      noteCellLive("s02", false);
+      expect(checks).toHaveLength(2);
+    });
+
+    it("a healthy read from the Cell clears it", async () => {
+      cells(new Set());
+      await loadCellMap();
+      noteCellLive("s02", false);
+      noteAccountRead("10");
+      noteCellLive("s02", false);
+      expect(checks).toHaveLength(2);
+    });
   });
 
   it("a Cell's 401 (actor) after the paint deadline is not a down Cell", async () => {

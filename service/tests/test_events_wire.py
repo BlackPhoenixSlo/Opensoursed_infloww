@@ -109,7 +109,11 @@ def test_a_plain_dict_is_not_cached():
 
 @table("got, wire", [
     (ew.CONNECTED, b": connected\n\n"),
-    (ew.head("e1.42"), b"id: e1.42\n\n"),
+    (ew.head("e1.42", 1700000000500), b'event: ping\ndata: {"id":"e1.42","__st":1700000000500}\nid: e1.42\n\n'),
+    (ew.ping(1700000000.5, eid="e1.42"),
+     b': ping\n\nevent: ping\ndata: {"ts":1700000000.5,"id":"e1.42","__st":1700000000500}\nid: e1.42\n\n'),
+    (ew.ping(1700000000.5, {"8131": 5}, eid="e1.42"),
+     b': ping\n\nevent: ping\ndata: {"ts":1700000000.5,"fresh":{"8131":5},"id":"e1.42","__st":1700000000500}\nid: e1.42\n\n'),
     (ew.ping(1700000000.5), b': ping\n\nevent: ping\ndata: {"ts":1700000000.5,"__st":1700000000500}\n\n'),
     (ew.ping(1700000000.5, {"8131": 5}), b': ping\n\nevent: ping\ndata: {"ts":1700000000.5,"fresh":{"8131":5},"__st":1700000000500}\n\n'),
     (ew.ping(1700000000.5, badge={"8131": 2}),

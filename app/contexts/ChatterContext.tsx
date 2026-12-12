@@ -22,6 +22,7 @@ import { CHATTER_ME_PATH } from "@/lib/bootPaths";
 import { forgetPush } from "@/lib/webPush";
 import { setPerfIdentity } from "@/lib/perfIdentity";
 import { isTwoFactorChallenge, postAuthJSON, TwoFactorRequired, type TwoFactorChallenge } from "@/lib/twoFactor";
+import { hardNavFor } from "@/lib/reloadCause";
 
 export interface ChatterOwnerAccountDTO {
   account_id: string;
@@ -65,6 +66,7 @@ interface ChatterContextValue {
   accounts: ChatterFlatAccountDTO[];
   groupedAccounts: ChatterOwnerDTO[];
   loading: boolean;
+  unreachable: boolean;
   reprobe: () => void;
   login: (username: string, password: string) => Promise<ChatterMeDTO>;
   register: (
@@ -112,8 +114,8 @@ export function ChatterProvider({ children }: { children: React.ReactNode }) {
         credentials: "same-origin",
         headers: { Accept: "application/json" },
       });
-      if (r.status >= 500) throw new Error(`HTTP ${r.status}`);
-      if (!r.ok) return null;
+      if (r.status === 401) return null;
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
       const body = (await r.json()) as ChatterMeDTO | null;
       return body && body.chatter_id ? body : null;
     },
@@ -169,24 +171,28 @@ export function ChatterProvider({ children }: { children: React.ReactNode }) {
     try { queryClient.clear(); } catch { }
     queryClient.setQueryData(["chatter", "self"], null);
     queryClient.setQueryData(chatterAccountsQuery.queryKey, []);
+    clearIdentityMemory();
     // The snapshot delete must commit before the navigation tears the page down.
     await wipeIdentityStorage();
     // Hard navigate via replace(): a setState-only path lost a race with meQ's refetch, which resurfaced the previous chatter.
     if (typeof window !== "undefined") {
-      window.location.replace("/");
+      hardNavFor("logout", "/");
     }
   }, [queryClient]);
+
+  const unreachable = meQ.isError && !chatter;
 
   const value = useMemo<ChatterContextValue>(() => ({
     chatter,
     accounts,
     groupedAccounts,
     loading: meQ.isLoading,
+    unreachable,
     reprobe,
     login,
     register,
     logout,
-  }), [chatter, accounts, groupedAccounts, meQ.isLoading, reprobe, login, register, logout]);
+  }), [chatter, accounts, groupedAccounts, meQ.isLoading, unreachable, reprobe, login, register, logout]);
 
   return <ChatterContext.Provider value={value}>{children}</ChatterContext.Provider>;
 }

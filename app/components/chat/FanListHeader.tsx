@@ -4,6 +4,7 @@
 import { useId, useRef, useState, type ComponentProps } from "react";
 import { Image as ImageIcon, Plus, Search } from "lucide-react";
 import { LazyMassMessageComposer } from "@/components/compose/LazyMassMessageComposer";
+import { massMessageComposerMod } from "@/components/compose/massMessageChunk";
 import type { FanId } from "@/lib/fanId";
 import { useCanOrFallback, useCapability } from "@/hooks/useCan";
 import { CAPABILITY_HIDDEN_UNRESOLVED, scopePresentation, type Presentation } from "@/lib/capabilityPresentation";
@@ -11,7 +12,7 @@ import { can, scopeCan, type AccountPlatform } from "@/lib/platform";
 import type { AccountMeta } from "@/lib/relay";
 import { MP } from "@/lib/messagesPro";
 import { cn } from "@/lib/utils";
-import { useLazyModule } from "@/lib/lazyModule";
+import { preloadQuietly, useLazyModule } from "@/lib/lazyModule";
 import { chatGalleryMod } from "./chatChunks";
 import { MENU, MENU_ITEM } from "./MenuParts";
 import { useFanListMenu } from "./useFanListMenu";
@@ -44,6 +45,8 @@ function NewMenu({ massP, online, onCompose }: { massP: Presentation; online: bo
       <button
         key={item.label}
         type="button"
+        onPointerEnter={() => { if (mass) preloadQuietly(massMessageComposerMod); }}
+        onFocus={() => { if (mass) preloadQuietly(massMessageComposerMod); }}
         onClick={() => { setOpen(false); onCompose(item.composer); }}
         disabled={!mass}
         title={mass ? undefined : massOff}

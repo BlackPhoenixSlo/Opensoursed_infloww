@@ -70,7 +70,7 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 describe.each([["plain", false], ["Cell", true]])("%s mode: a Creator switch replays into the chat list once", (_m, cellOn) => {
   it("a DM already in model 20's list is not counted again; one sent during the switch lands once", async () => {
     cells = cellOn;
-    const relay = fakeRelay();
+    const relay = fakeRelay("e1", { accounts: ["10", "20"] });
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
     client.setQueryData(KEY_20, { pages: [{ rows: [row(222, 501, 1)], hasMore: false }], pageParams: [undefined] });
     const { eventBus } = await import("@/lib/events");
@@ -93,9 +93,37 @@ describe.each([["plain", false], ["Cell", true]])("%s mode: a Creator switch rep
     expect(unread(client)).toEqual({ 222: 1, 333: 1 });
   });
 
+  it("model 10 quiet for 10 min with the relay's pings: the switch resumes and replays only what landed after the last ping", async () => {
+    cells = cellOn;
+    const relay = fakeRelay("e1", { accounts: ["10", "20"] });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
+    client.setQueryData(KEY_20, { pages: [{ rows: [row(222, 501, 1)], hasMore: true }], pageParams: [undefined] });
+    const { eventBus } = await import("@/lib/events");
+    const { useInboxRealtime } = await import("@/hooks/useInboxRealtime");
+    const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+    renderHook(() => useInboxRealtime(), { wrapper });
+    eventBus.on("toasts", () => {});
+    const stream20 = () => FakeEventSource.all.filter((e) => e.readyState === 1 && (cellOn ? e.url.includes("cell=s02") : true))[0];
+
+    act(() => { eventBus.setScope("model:10"); vi.advanceTimersByTime(50); });
+    stream20().onopen?.();
+    relay.accept(stream20());
+    for (let i = 0; i < 30; i++) {
+      if (i === 5) relay.publish("api2_chat_message", "20", dm(503, 444));
+      act(() => { vi.advanceTimersByTime(20_000); stream20().onopen?.(); relay.ping(); });
+    }
+    const lastPing = relay.head();
+    relay.publish("api2_chat_message", "20", dm(504, 555));
+    act(() => { eventBus.setScope("model:20"); vi.advanceTimersByTime(50); });
+    act(() => { stream20().onopen?.(); relay.accept(stream20()); vi.advanceTimersByTime(APPLY_WINDOW_MS); });
+
+    expect(stream20().url).toContain(`last_event_id=${lastPing}`);
+    expect(unread(client)).toEqual({ 222: 1, 555: 1 });
+  });
+
   it("model 10 quiet for an hour: B's 30-minute-old DM for a fan below the loaded rows is not replayed", async () => {
     cells = cellOn;
-    const relay = fakeRelay();
+    const relay = fakeRelay("e1", { accounts: ["10", "20"] });
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
     client.setQueryData(KEY_20, { pages: [{ rows: [row(222, 501, 1)], hasMore: true }], pageParams: [undefined] });
     const { eventBus } = await import("@/lib/events");

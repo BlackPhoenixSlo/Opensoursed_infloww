@@ -8,6 +8,10 @@ import { reportError } from "@/lib/errorReporter";
 interface Props {
   children: ReactNode;
   scope?: string;
+  compact?: boolean;
+  fallback?: ReactNode;
+  resetKey?: string | number | null;
+  className?: string;
 }
 
 interface State {
@@ -29,18 +33,35 @@ export class ErrorBoundary extends Component<Props, State> {
     });
   }
 
+  componentDidUpdate(prevProps: Props): void {
+    if (this.state.err && prevProps.resetKey !== this.props.resetKey) {
+      this.setState({ err: null });
+    }
+  }
+
   private reset = () => this.setState({ err: null });
 
   render(): ReactNode {
     if (!this.state.err) return this.props.children;
+    if (this.props.fallback !== undefined) return this.props.fallback;
+    const scope = this.props.scope ?? "root";
+    const outer = this.props.compact
+      ? `grid place-items-center p-3 min-h-24 ${this.props.className ?? ""}`
+      : `min-h-[50vh] grid place-items-center p-6 ${this.props.className ?? ""}`;
     return (
-      <div className="min-h-[50vh] grid place-items-center p-6">
-        <div className="max-w-md text-center space-y-3 bg-panel border border-border rounded-lg p-6 shadow-xl">
-          <div className="text-base font-semibold text-err">Something broke.</div>
-          <div className="text-xs text-fg-dim">
-            The error has been recorded to <span className="font-mono">/admin/errors</span>.
-            Try the button below; if it keeps happening, refresh the tab.
+      <div className={outer.trim()} data-error-boundary={scope}>
+        <div className={this.props.compact
+          ? "max-w-sm w-full text-center space-y-2 bg-panel border border-border rounded-lg p-3 shadow"
+          : "max-w-md text-center space-y-3 bg-panel border border-border rounded-lg p-6 shadow-xl"}>
+          <div className={this.props.compact ? "text-xs font-semibold text-err" : "text-base font-semibold text-err"}>
+            Something broke.
           </div>
+          {!this.props.compact && (
+            <div className="text-xs text-fg-dim">
+              The error has been recorded to <span className="font-mono">/admin/errors</span>.
+              Try the button below; if it keeps happening, refresh the tab.
+            </div>
+          )}
           <pre className="text-[10px] text-left bg-bg-elev-1 border border-border rounded-md p-2 overflow-auto max-h-40">
             {this.state.err.message}
           </pre>

@@ -62,8 +62,7 @@ import { compileWords, matchSensitiveWords, useSensitiveWords } from "@/lib/sens
 import { useDebouncedKey } from "@/hooks/useDebouncedKey";
 import { useStableHandler } from "@/hooks/useStableHandler";
 import { ifConfirm } from "@/components/ui/ifConfirm";
-import { onIdle } from "@/lib/idle";
-import { preloadQuietly, useLazyModule, useLazyModuleState } from "@/lib/lazyModule";
+import { useLazyModule, useLazyModuleState } from "@/lib/lazyModule";
 import { richTextEditorMod, vaultPickerMod } from "./chatChunks";
 import { gifPickerStripMod, ppvSectionMod } from "./chatSurfaceChunks";
 
@@ -160,7 +159,6 @@ export function Composer({
   const view = composerView(draft, { ...sendCtx, uploadChips: uploads.chips.length });
   const ppvLoad = useLazyModuleState(ppvSectionMod, view.ppvRowOpen, false);
   const ppvSection = ppvLoad.mod;
-  useEffect(() => onIdle(() => preloadQuietly(ppvSectionMod), 2000), []);
   const richEditorMod = useLazyModule(richTextEditorMod, richOn);
   useLayoutEffect(() => {
     if (richOn && richEditorMod && wantRichFocusRef.current) {

@@ -3,7 +3,7 @@
 import type { ComponentProps } from "react";
 
 import { LG } from "@/hooks/useIsDesktop";
-import { onIdle } from "@/lib/idle";
+import { enqueueIdleChunks } from "@/lib/idlePreload";
 import { lazyModule, preloadQuietly, useLazyModuleState } from "@/lib/lazyModule";
 import { MP } from "@/lib/messagesPro";
 import { cn } from "@/lib/utils";
@@ -15,7 +15,7 @@ type FanListPaneModule = typeof import("./FanListPane");
 export const fanListMod = lazyModule<FanListPaneModule>(() => import("./FanListPane"));
 export function warmFanList(): (() => void) | undefined {
   if (typeof window.matchMedia !== "function") return;
-  if (!window.matchMedia(LG).matches) return onIdle(() => preloadQuietly(fanListMod), 2000);
+  if (!window.matchMedia(LG).matches) return enqueueIdleChunks([fanListMod], 2);
   preloadQuietly(fanListMod);
 }
 

@@ -68,7 +68,7 @@ class _Req:
 
 
 def _data(raw: bytes) -> dict:
-    return json.loads(raw.decode().split("data: ", 1)[1])
+    return json.loads(raw.decode().split("data: ", 1)[1].split("\n", 1)[0])
 
 
 async def case_reconnect_notice_heartbeat_and_resync_carry_send_ms():
@@ -83,12 +83,13 @@ async def case_reconnect_notice_heartbeat_and_resync_carry_send_ms():
         notice = _data(connected[len(ew.CONNECTED):])
         assert "deploy_notice" in notice, notice
         _assert_now(notice)
-        beat = await gen.__anext__()
-        assert beat.startswith(b": ping\n\nevent: ping\n"), beat
-        _assert_now(_data(beat))
         resync = await gen.__anext__()
         assert resync.startswith(b"event: resync\n"), resync
         _assert_now(_data(resync))
+        assert (await gen.__anext__()).startswith(b"event: ping\n"), "the head"
+        beat = await gen.__anext__()
+        assert beat.startswith(b": ping\n\nevent: ping\n"), beat
+        _assert_now(_data(beat))
     finally:
         await gen.aclose()
         deploy_notice._notice = None

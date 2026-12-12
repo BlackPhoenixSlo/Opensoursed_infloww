@@ -5,6 +5,7 @@ import { currentCellMap, onCellMap } from "@/lib/cellMap";
 import { onIdle } from "@/lib/idle";
 import { onPerfIdentity, perfActor, perfPrincipal } from "@/lib/perfIdentity";
 import { perfKindOk, perfMeta, perfPhaseOk } from "@/lib/perfKinds";
+import { chatterStats, noteTick, startChatterFacts } from "@/lib/chatterFacts";
 import { CAPPED_KINDS, createObservers, type EventEntry, rollingCap } from "@/lib/perfObservers";
 import { takeReloadCause, uaFamily } from "@/lib/reloadCause";
 import { byteLen, eventId, packChunks } from "@/lib/perfPack";
@@ -242,6 +243,7 @@ export function perfTabContext(): PerfTabContext {
 }
 
 export function perfBoot(): void {
+  if (!observersOff && !ingestDisabled) startChatterFacts({ perfLog, perfOpId, perfBeforeUnload });
 }
 
 let fg: FgState = fgInit(false, 0);
@@ -503,7 +505,7 @@ function ensureV2(): Promise<PerfV2Handle | null> {
         onCaptureChange: setCapture,
         onGoV2: () => { pendingForIngest.length = 0; },
         emitStats: (meta) => emit({ opId: perfOpId("capture.stats"), kind: "capture.stats", phase: "done", ts: nowMs(), meta }),
-        observerStats: () => observers.stats(),
+        observerStats: () => ({ ...observers.stats(), ...chatterStats() }),
         getDocSeq: () => docSeq,
         getLost: () => counts.lost,
         isCapturing: () => capturing,
@@ -714,7 +716,8 @@ if (typeof window !== "undefined" && TAB_CTX.tabId !== "ssr") {
       isRootTab: TAB_CTX.isRootTab,
       route: window.location.pathname,
       ...navMeta,
-      reloadCause: takeReloadCause(typeof navMeta.navType === "string" ? navMeta.navType : undefined),
+      reloadCause: takeReloadCause(typeof navMeta.navType === "string" ? navMeta.navType : undefined, Date.now(),
+        (document as Document & { wasDiscarded?: boolean }).wasDiscarded === true),
       ua: uaFamily(navigator.userAgent),
     },
   });
@@ -726,6 +729,7 @@ if (typeof window !== "undefined" && TAB_CTX.tabId !== "ssr") {
 
   if (flushTimer == null) {
     flushTimer = setInterval(() => {
+      noteTick(performance.now(), tabVisible(), FLUSH_INTERVAL_MS);
       if (v2) {
         v2.captureStats(Date.now());
         flushNow();

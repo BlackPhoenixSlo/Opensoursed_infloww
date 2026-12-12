@@ -9,6 +9,7 @@ declare global {
       isDesktop: boolean;
       platform?: string;
       version?: string;
+      hwAccel?: boolean;
       notify?: (n: { id: string; title: string; body: string; href: string }) => Promise<boolean>;
       openGoLive?: (creatorId: string) => Promise<{ ok: boolean; signIn?: boolean; error?: string }>;
     };

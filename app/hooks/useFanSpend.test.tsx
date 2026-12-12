@@ -7,7 +7,7 @@ import type { OFChatItem } from "@/lib/relay";
 
 vi.mock("@/lib/relay", () => ({ relay: { get: vi.fn() } }));
 
-import { useFanSpend, useFanSpendBatch } from "@/hooks/useFanSpend";
+import { cachedSpendBatch, useFanSpend, useFanSpendBatch } from "@/hooks/useFanSpend";
 import { runIdentityResets } from "@/lib/identityReset";
 import { relay } from "@/lib/relay";
 
@@ -111,5 +111,22 @@ describe("useFanSpend", () => {
     const again = renderHook(() => useFanSpend([...base, row("a", 6)]), { wrapper });
     await waitFor(() => expect(again.result.current.spend.size).toBe(6));
     expect(idsFetched()).toEqual([["1", "2", "3", "4", "5", "6"]]);
+  });
+
+  it("past the cap, never evicts a batch another hook still observes", async () => {
+    const a = renderHook(({ rows }) => useFanSpend(rows), { wrapper, initialProps: { rows: fans("a", 2, 1500) } });
+    await waitFor(() => expect(a.result.current.loaded).toBe(true));
+    const b = renderHook(() => useFanSpend(fans("a", 1502, 1100)), { wrapper });
+    await waitFor(() => expect(b.result.current.loaded).toBe(true));
+    get.mockClear();
+    a.rerender({ rows: [row("a", 1), ...fans("a", 2, 1500)] });
+    await waitFor(() => expect(a.result.current.spend.size).toBe(1501));
+    expect(idsFetched()).toEqual([["1"]]);
+  });
+
+  it("cachedSpendBatch reads the freshest batch holding the fan", () => {
+    client.setQueryData(["fan-spend", "a", "5"], { spend: { 5: { spend_cents: 100 } } }, { updatedAt: 1000 });
+    client.setQueryData(["fan-spend", "a", "1,5"], { spend: { 5: { spend_cents: 200 } } }, { updatedAt: 2000 });
+    expect(cachedSpendBatch(client, "a", "5")?.spend["5"].spend_cents).toBe(200);
   });
 });

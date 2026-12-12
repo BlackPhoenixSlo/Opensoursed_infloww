@@ -15,6 +15,7 @@ import TwoFactorStep from "@/components/auth/TwoFactorStep";
 import { Bang, EyeIcon, EyeOffIcon, HINT, INPUT, Logo, Notice, PINK, WRAP } from "@/components/auth/SiteLook";
 import { BRAND_NAME, DESKTOP_PLATFORMS, DESKTOP_URL } from "@/lib/brand";
 import { errText } from "@/lib/errText";
+import { hardNavFor } from "@/lib/reloadCause";
 
 interface InvitePreview {
   username: string;
@@ -78,7 +79,7 @@ export default function ChatterLogin() {
         await login(u, password);
       }
       // Hard navigation: a client-side transition raced the observer notifications and could land on AuthGate with chatter=null.
-      window.location.replace("/");
+      hardNavFor("signed_in", "/");
     } catch (err) {
       if (err instanceof TwoFactorRequired) setChallenge(err.challenge);
       else setError(errText(err));
@@ -177,7 +178,7 @@ export default function ChatterLogin() {
                 challenge={challenge}
                 inputClass={INPUT}
                 buttonClass="flex h-14 w-full items-center justify-center rounded-xl bg-accent text-lg font-medium text-[#0c0c0c] hover:bg-[#ff8d65] disabled:opacity-60"
-                onSignedIn={() => window.location.replace("/")}
+                onSignedIn={() => hardNavFor("signed_in", "/")}
                 onCancel={() => setChallenge(null)}
               />
             </div>

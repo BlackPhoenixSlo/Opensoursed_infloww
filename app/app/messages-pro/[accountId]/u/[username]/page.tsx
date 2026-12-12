@@ -4,6 +4,7 @@
 import { use, useEffect, useState } from "react";
 
 import { relay } from "@/lib/relay";
+import { hardNavFor } from "@/lib/reloadCause";
 
 interface MinUser {
   id?: number | string;
@@ -34,7 +35,8 @@ export default function ChatByUsernamePage({
           return;
         }
         // Carry the query string: tip/purchase toasts append ?refresh=media, read on mount by the canonical page.
-        window.location.replace(
+        hardNavFor(
+          "username_link",
           `/messages-pro/${encodeURIComponent(accountId)}/${encodeURIComponent(String(id))}${window.location.search}`,
         );
       } catch (e) {

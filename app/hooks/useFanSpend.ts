@@ -51,7 +51,8 @@ function accountBatches(qc: QueryClient, accountId: string): AccountBatches {
   return a;
 }
 
-function batchKeysFor(a: AccountBatches, ids: string[]): string[] {
+function batchKeysFor(qc: QueryClient, accountId: string, ids: string[]): string[] {
+  const a = accountBatches(qc, accountId);
   const keys = new Set<string>();
   for (const id of ids) {
     const k = a.byFan.get(id);
@@ -72,6 +73,7 @@ function batchKeysFor(a: AccountBatches, ids: string[]): string[] {
   for (const [k, fans] of a.batches) {
     if (a.byFan.size <= MAX_FANS_PER_ACCOUNT) break;
     if (keys.has(k)) continue;
+    if (qc.getQueryCache().find({ queryKey: ["fan-spend", accountId, k], exact: true })?.getObserversCount()) continue;
     a.batches.delete(k);
     for (const id of fans) if (a.byFan.get(id) === k) a.byFan.delete(id);
   }
@@ -94,7 +96,7 @@ function useSpendGroups(rows: OFChatItem[]): SpendGroup[] {
   const sig = fanIdsSig(rows);
   return useMemo(() => (sig ? sig.split("\n") : []).flatMap((line) => {
     const [accountId, ids] = line.split("\t");
-    return batchKeysFor(accountBatches(qc, accountId), ids.split(",")).map((key) => ({ accountId, key }));
+    return batchKeysFor(qc, accountId, ids.split(",")).map((key) => ({ accountId, key }));
   }), [qc, sig]);
 }
 
@@ -191,11 +193,16 @@ export function useFanSpend(rows: OFChatItem[]): { spend: Map<string, FanSpend>;
   return useFanSpendBatch(rows, { staleTime: DAY_MS });
 }
 
-export function cachedFanSpend(qc: QueryClient, accountId: string, fanId: FanId): (FanSpend & { currency: string | null }) | null {
+export function freshestFirst(qc: QueryClient, queryKey: readonly unknown[]) {
+  return qc.getQueryCache().findAll({ queryKey })
+    .sort((a, b) => b.state.dataUpdatedAt - a.state.dataUpdatedAt);
+}
+
+export function cachedSpendBatch(qc: QueryClient, accountId: string, fanId: FanId): SpendBatchResp | null {
   const id = String(fanId);
-  for (const [, resp] of qc.getQueriesData<SpendBatchResp>({ queryKey: ["fan-spend", accountId] })) {
-    const e = resp?.spend?.[id];
-    if (e) return { ...e, currency: resp.currency === undefined ? "USD" : resp.currency };
+  for (const q of freshestFirst(qc, ["fan-spend", accountId])) {
+    const resp = q.state.data as SpendBatchResp | undefined;
+    if (resp?.spend?.[id]) return resp;
   }
   return null;
 }

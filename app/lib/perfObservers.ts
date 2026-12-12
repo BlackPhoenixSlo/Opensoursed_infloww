@@ -1,3 +1,4 @@
+import { topScripts } from "./chatterFacts";
 import { onIdle } from "./idle";
 import REGISTRY from "./perfKinds.json";
 import { SLOW_MS, slowName } from "./perfSignals";
@@ -145,7 +146,7 @@ export function createObservers(deps: ObserverDeps) {
     timed("frame", () => {
       for (const e of es) {
         const blocking = e.blockingDuration ?? 0;
-        if (blocking >= FRAME_MS) emit("frame", { blockingMs: blocking, durationMs: e.duration });
+        if (blocking >= FRAME_MS) emit("frame", { blockingMs: blocking, durationMs: e.duration, ...topScripts(e) });
       }
     });
   }

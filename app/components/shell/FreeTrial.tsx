@@ -23,7 +23,8 @@ import { useChatter } from "@/contexts/ChatterContext";
 import { InfoCircleSolid } from "@/components/shell/inflowwIcons";
 import { useRootAttr } from "@/hooks/useRootAttr";
 import { trialDaysLeft } from "@/lib/freeTrial";
-import { lazyModule, useLazyModule } from "@/lib/lazyModule";
+import { lazyModule } from "@/lib/lazyModule";
+import { useNoClickModule } from "@/lib/noClickModule";
 import { subscribeToStorage } from "@/lib/storageSync";
 
 const expiredDialogMod = lazyModule(() => import("./FreeTrialExpiredDialog"));
@@ -95,12 +96,13 @@ export function FreeTrialBanner() {
 }
 
 export function FreeTrialExpiredModal() {
-  const expired = useTrialDaysLeft() === 0;
+  const days = useTrialDaysLeft();
+  const expired = days === 0;
   // The snapshot restore lands after mount and copies the saved fetch count, which
   // "fetched since mount" can't tell from this load's read: start reading once it's in.
   const restoring = useIsRestoring();
   const want = expired && !restoring;
-  const mod = useLazyModule(expiredDialogMod, want);
+  const mod = useNoClickModule(expiredDialogMod, "trial_expired", want, days != null && days <= 1);
   if (!want || !mod) return null;
   const ExpiredNag = mod.default;
   return <ExpiredNag />;

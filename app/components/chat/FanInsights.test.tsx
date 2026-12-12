@@ -731,7 +731,7 @@ describe("Fan insights Spending behavior", () => {
     expect(commits).toBe(0);
 
     act(() => {
-      qc.setQueryData(["chats", "acct-a"], {
+      qc.setQueryData(["chats", "model", "acct-a"], {
         pages: [{ rows: [{ withUser: { id: 7, username: "fresh7" }, __accountId: "acct-a" }], hasMore: false }],
         pageParams: [null],
       });

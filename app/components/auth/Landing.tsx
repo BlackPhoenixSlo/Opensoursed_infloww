@@ -40,6 +40,7 @@ import {
 } from "@/components/auth/SiteLook";
 import { BRAND_NAME, DESKTOP_PLATFORMS, DESKTOP_URL } from "@/lib/brand";
 import { errText } from "@/lib/errText";
+import { hardNavFor } from "@/lib/reloadCause";
 
 const TwoFactorStep = dynamic(() => import("@/components/auth/TwoFactorStep"));
 
@@ -96,7 +97,7 @@ export default function Landing({ next }: { next?: string } = {}) {
   function signedIn() {
     // Hard navigation so providers remount as the new principal.
     clearUserLocally();
-    window.location.replace(nextHref);
+    hardNavFor("signed_in", nextHref);
   }
 
   function anotherAccount() {

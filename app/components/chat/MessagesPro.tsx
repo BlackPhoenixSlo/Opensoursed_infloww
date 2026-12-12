@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { useIsRestoring, useQuery, useQueryClient } from "@tanstack/react-query";
 
+import { ErrorBoundary } from "@/components/ErrorBoundary";
 import type { FanListSelection } from "@/components/chat/FanList";
 import { LazyFanList, warmFanList } from "@/components/chat/LazyFanList";
 import { LazyChatSurface, preloadChatSurface } from "@/components/chat/LazyChatSurface";
@@ -284,30 +285,38 @@ export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {
             MP.panes.fanList, "min-h-0 h-full lg:block border-[var(--inf-rule,var(--color-border))]",
             selected ? "hidden" : "block",
           )}>
-            <LazyFanList
-              selected={selected}
-              onSelect={handleSelect}
-              onPressEnd={desktop ? endPress : undefined}
-              hidden={!desktop && !!selected}
-              warmWindowMs={UNREAD_WARM_REUSE_MS}
-              sortedRowsRef={sortedRows}
-              onOpenFan={handleOpenNotificationFan}
-              onOpenOnlineFan={handleOpenOnlineFan}
-            />
+            <ErrorBoundary scope="fan-list" compact className="h-full">
+              <LazyFanList
+                selected={selected}
+                onSelect={handleSelect}
+                onPressEnd={desktop ? endPress : undefined}
+                hidden={!desktop && !!selected}
+                warmWindowMs={UNREAD_WARM_REUSE_MS}
+                sortedRowsRef={sortedRows}
+                onOpenFan={handleOpenNotificationFan}
+                onOpenOnlineFan={handleOpenOnlineFan}
+              />
+            </ErrorBoundary>
           </div>
         )}
         {selected ? (
-          <LazyChatSurface
+          <ErrorBoundary
             key={`${selected.accountId}:${selected.fanId}`}
-            accountId={selected.accountId}
-            fanId={selected.fanId}
-            chat={arrivalChat || selected.chat}
-            insightsOpenAtStart={!arrival}
-            pressHold={pressHold}
-            prefetchWindowMs={UNREAD_WARM_REUSE_MS}
-            onBack={backToList}
-            afterSend={afterSend}
-          />
+            scope="chat-surface"
+            compact
+            className="flex-1 min-w-0 h-full"
+          >
+            <LazyChatSurface
+              accountId={selected.accountId}
+              fanId={selected.fanId}
+              chat={arrivalChat || selected.chat}
+              insightsOpenAtStart={!arrival}
+              pressHold={pressHold}
+              prefetchWindowMs={UNREAD_WARM_REUSE_MS}
+              onBack={backToList}
+              afterSend={afterSend}
+            />
+          </ErrorBoundary>
         ) : (
           <ThreadEmptyState />
         )}

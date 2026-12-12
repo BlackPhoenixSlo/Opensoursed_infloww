@@ -6,16 +6,15 @@ import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { useCreatorProfiles } from "@/lib/creatorProfiles";
-import { onIdle } from "@/lib/idle";
-import { lazyModule, preloadQuietly, useLazyModule } from "@/lib/lazyModule";
-
-const tagManagerMod = lazyModule(() => import("@/components/setup/TagManager"));
+import { enqueueIdleChunks } from "@/lib/idlePreload";
+import { useLazyModule } from "@/lib/lazyModule";
+import { tagManagerMod } from "@/components/setup/creatorChunks";
 
 export default function TagSettings() {
   const profiles = useCreatorProfiles();
   const [open, setOpen] = useState(false);
   const TagManager = useLazyModule(tagManagerMod, open)?.default;
-  useEffect(() => onIdle(() => preloadQuietly(tagManagerMod), 3000), []);
+  useEffect(() => enqueueIdleChunks([tagManagerMod], 3), []);
   return (
     <>
       <button

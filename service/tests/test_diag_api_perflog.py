@@ -7,6 +7,7 @@ import asyncio  # noqa: E402
 import json  # noqa: E402
 import time  # noqa: E402
 import uuid  # noqa: E402
+from pathlib import Path  # noqa: E402
 
 from sqlalchemy import delete, func, select  # noqa: E402
 from sqlalchemy.ext.asyncio import AsyncSession  # noqa: E402
@@ -335,6 +336,18 @@ def case_chatter_facts_split_and_new_kinds_store_every_field():
     metas = _metas()
     assert metas[:-1] == list(CONTRACT.values()), metas
     assert metas[-1] == {"netMs": 5}, metas[-1]
+
+
+CLIENT_FACTS = Path(__file__).resolve().parents[2] / "app" / "lib" / "__fixtures__" / "perflog-chatter-facts.json"
+
+
+def case_client_packed_chatter_facts_land_in_perf_events():
+    _reset()
+    events = json.loads(CLIENT_FACTS.read_text())
+    r = _post_v2(*events)
+    assert r.status_code == 200 and (r.json()["accepted"], r.json()["rejected"]) == (2, 0), r.text
+    assert [row[3:] for row in _rows()] == [("tab.machine", "done"), ("net.probe", "done")], _rows()
+    assert _metas() == [e["meta"] for e in events], _metas()
 
 
 def case_free_gpu_text_unknown_shell_or_bad_script_rejects_the_row():

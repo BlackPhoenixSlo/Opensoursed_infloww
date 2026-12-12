@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useQueries, useQueryClient } from "@tanstack/react-query";
 
 import { FanList } from "@/components/chat/FanList";
+import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { GroupPane } from "@/components/group/GroupPane";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { useIsDesktop } from "@/hooks/useIsDesktop";
@@ -252,11 +253,13 @@ export default function GroupChatPage() {
           {full && <span className="text-warn">full — close one to add</span>}
         </div>
         <div className="flex-1 min-h-0 overflow-hidden border-r border-border">
-          <FanList
-            selected={null}
-            onSelect={(sel) => dispatch({ type: "add", slot: { accountId: sel.accountId, fanId: sel.fanId } })}
-            setTabTitle={false}
-          />
+          <ErrorBoundary scope="group-fan-list" compact className="h-full">
+            <FanList
+              selected={null}
+              onSelect={(sel) => dispatch({ type: "add", slot: { accountId: sel.accountId, fanId: sel.fanId } })}
+              setTabTitle={false}
+            />
+          </ErrorBoundary>
         </div>
       </div>}
 
@@ -300,22 +303,24 @@ export default function GroupChatPage() {
               {!desktop && <div className="lg:hidden h-full">
                 {/* Mobile mounts one pane: 8 useChatMessages + SSE subscriptions on a phone is too heavy. */}
                 {shown && (
-                  <GroupPane
-                    key={`m:${shown.accountId}:${shown.fanId}`}
-                    accountId={shown.accountId}
-                    fanId={shown.fanId}
-                    onClose={() => dispatch({ type: "remove", slot: shown })}
-                  />
+                  <ErrorBoundary key={`m:${shown.accountId}:${shown.fanId}`} scope="group-pane" compact className="h-full">
+                    <GroupPane
+                      accountId={shown.accountId}
+                      fanId={shown.fanId}
+                      onClose={() => dispatch({ type: "remove", slot: shown })}
+                    />
+                  </ErrorBoundary>
                 )}
               </div>}
               {desktop && <div className={`hidden lg:grid ${gridCols} gap-2 p-2 h-full overflow-auto`}>
                 {slots.map((s) => (
-                  <GroupPane
-                    key={`${s.accountId}:${s.fanId}`}
-                    accountId={s.accountId}
-                    fanId={s.fanId}
-                    onClose={() => dispatch({ type: "remove", slot: s })}
-                  />
+                  <ErrorBoundary key={`${s.accountId}:${s.fanId}`} scope="group-pane" compact className="h-full">
+                    <GroupPane
+                      accountId={s.accountId}
+                      fanId={s.fanId}
+                      onClose={() => dispatch({ type: "remove", slot: s })}
+                    />
+                  </ErrorBoundary>
                 ))}
               </div>}
             </>

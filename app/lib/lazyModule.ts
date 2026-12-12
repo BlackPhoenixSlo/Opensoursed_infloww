@@ -27,6 +27,10 @@ export function preloadQuietly<T>(m: Pick<LazyModule<T>, "preload">): void {
   m.preload().catch(() => {});
 }
 
+export function preloadQuietlyAsync<T>(m: Pick<LazyModule<T>, "preload">): Promise<void> {
+  return m.preload().then(() => undefined, () => undefined);
+}
+
 export interface LoadState {
   tick: number;
   failed: boolean;

@@ -12,7 +12,7 @@ from unittest.mock import patch  # noqa: E402
 import of_pacing  # noqa: E402
 
 _KNOBS = ("PAGE_GAP_S", "JITTER_S", "RETRY_DEFAULT_S", "RETRY_MAX_S", "USER_WINDOW_S", "COOLDOWNS_S",
-          "READ_BUDGET_S", "SEND_BUDGET_S", "POLL_S")
+          "READ_BUDGET_S", "USER_READ_BUDGET_S", "SEND_BUDGET_S", "POLL_S")
 _REAL = {k: getattr(of_pacing, k) for k in _KNOBS}
 
 
@@ -259,7 +259,7 @@ def _absorb(answers, clock, send=False, prio=None):
 
 
 def case_absorb_429_table():
-    _knobs(PAGE_GAP_S=5.0, JITTER_S=0.0)
+    _knobs(PAGE_GAP_S=5.0, JITTER_S=0.0, USER_READ_BUDGET_S=45.0)
     E = _E429
     fib = [3.0, 5.0, 8.0, 13.0, 21.0, 34.0]
     for answers, send, budget, calls, want, sleeps in [
@@ -478,7 +478,7 @@ def case_cancelled_probe_and_waiter_release():
 def case_retry_after_header_respects_remaining_budget():
     from email.utils import formatdate
 
-    _knobs()
+    _knobs(USER_READ_BUDGET_S=45.0)
     for header, expected in [("9", [9.0]), (formatdate(1009, usegmt=True), [9.0]), ("80", [])]:
         of_pacing._gates.clear()
         clock = _Clock()
@@ -524,20 +524,32 @@ def case_late_cloudflare_429_holds_recovery_gap_until_the_window_ends():
 
 
 def case_list_read_budget_bounds_a_closed_gate():
-    for budget, calls, want, slept in ((of_pacing.LIST_READ_BUDGET_S, 1, _E429, [2.0]),
-                                       (None, 2, "ok", [2.0, 5.0])):
+    for budget, prio, calls, want, slept in ((of_pacing.LIST_READ_BUDGET_S, None, 1, _E429, [2.0]),
+                                             (None, None, 1, _E429, [2.0]),
+                                             (None, of_pacing.BACKGROUND, 2, "ok", [2.0, 5.0])):
         _knobs()
         clock = _Clock()
         of_pacing._gates["a1"] = of_pacing._Gate(closed=True, cool_until=clock.t + 2, step=1, last_429=_E429())
         if budget is None:
-            got = _absorb([_E429(), "ok"], clock)
+            got = _absorb([_E429(), "ok"], clock, prio=prio)
         else:
             with of_pacing.read_budget(budget):
                 got = _absorb([_E429(), "ok"], clock)
-        assert (got, clock.slept) == ((calls, want), slept), (budget, got, clock.slept)
-        if budget is not None:
-            assert clock.t - 1000.0 <= budget, clock.t
+        assert (got, clock.slept) == ((calls, want), slept), (budget, prio, got, clock.slept)
+        if prio is None:
+            assert clock.t - 1000.0 <= (budget or of_pacing.USER_READ_BUDGET_S), clock.t
     assert of_pacing.READ_BUDGET_S == 45.0 and of_pacing._READ_BUDGET.get() is None
+
+
+def case_person_read_without_own_budget_gives_up_in_seconds_background_keeps_45():
+    _knobs()
+    for prio, calls, slept in ((of_pacing.USER_READ, 2, [3.0]),
+                               (of_pacing.BACKGROUND, 5, [3.0, 5.0, 8.0, 13.0])):
+        of_pacing._gates.clear()
+        clock = _Clock()
+        assert _absorb([_E429()] * 9, clock, prio=prio) == (calls, _E429), prio
+        assert clock.slept == slept, (prio, clock.slept)
+    assert of_pacing.USER_READ_BUDGET_S <= 5.0 < of_pacing.READ_BUDGET_S
 
 
 def case_read_waiter_cap():
@@ -578,7 +590,7 @@ def case_accountless_bypasses_gate():
 
 
 def case_gate_one_probe():
-    _knobs(READ_BUDGET_S=1.0)
+    _knobs(USER_READ_BUDGET_S=1.0)
     clock = _Clock()
     assert _absorb([_E429()], clock) == (1, _E429)
     assert of_pacing._gates["a1"].closed

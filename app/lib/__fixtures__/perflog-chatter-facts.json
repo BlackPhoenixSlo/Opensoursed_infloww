@@ -1,0 +1,47 @@
+[
+  {
+    "v": 2,
+    "kind": "tab.machine",
+    "opId": "tab.machine:1:a1",
+    "phase": "done",
+    "ts": 1765000000000,
+    "seq": 0,
+    "meta": {
+      "browserMajor": 131,
+      "shell": "desktop",
+      "shellVer": 10203,
+      "hwAccel": false,
+      "cores": 8,
+      "memGb": 8,
+      "screenW": 1920,
+      "screenH": 1080,
+      "dpr": 1.25,
+      "os": "windows",
+      "arch": "x86",
+      "bits": 64,
+      "charging": true,
+      "benchMs": 41.2,
+      "gpu": "nvidia",
+      "idbRttMs": 4.2,
+      "heapUsedMb": 120.5,
+      "heapLimitMb": 4096
+    }
+  },
+  {
+    "v": 2,
+    "kind": "net.probe",
+    "opId": "net.probe:2:a1",
+    "phase": "done",
+    "ts": 1765000000001,
+    "seq": 1,
+    "meta": {
+      "type": "wifi",
+      "effectiveType": "4g",
+      "downlinkMbps": 10,
+      "rttMs": 50,
+      "relayRttMs": 88.5,
+      "probeBytes": 250000,
+      "downKbps": 13333
+    }
+  }
+]

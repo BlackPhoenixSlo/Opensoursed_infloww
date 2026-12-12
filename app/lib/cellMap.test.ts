@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, renderHook } from "@testing-library/react";
 
 import { resetCellFlagForTests } from "@/lib/cellFlag";
@@ -228,4 +228,243 @@ it("aborts a stalled map read and permits a later refresh", async () => {
   await expect(loadCellMap()).rejects.toMatchObject({ name: "TimeoutError" });
   await expect(refreshCellMap()).resolves.toBe(MAP);
   expect(get).toHaveBeenCalledTimes(2);
+});
+
+describe("a refused Cell stream with the real Cell map", () => {
+  const CELLS: CellMap = { ...MAP, control: "c0" };
+  let refusing: Set<string>;
+  let livez: "ready" | "down" | "stall";
+  let renewStatus: number;
+  let sources: { url: string; at: number; readyState: number }[];
+  let posts: number[];
+  let meta: HTMLMetaElement;
+  let mods: {
+    eventBus: typeof import("./events").eventBus; cellMap: typeof import("./cellMap"); relay: typeof import("./relay").relay;
+    RelayError: typeof RelayError; RENEW_GAP_MS: number;
+  };
+
+  class FakeEventSource {
+    readyState = 0;
+    at = Date.now();
+    onopen: (() => void) | null = null;
+    onmessage: (() => void) | null = null;
+    onerror: (() => void) | null = null;
+    constructor(public url: string) {
+      sources.push(this);
+      setTimeout(() => {
+        if (this.readyState === 2) return;
+        if ([...refusing].some((c) => url.includes(`cell=${c}`))) { this.readyState = 2; this.onerror?.(); return; }
+        this.readyState = 1;
+        this.onopen?.();
+      }, 0);
+    }
+    addEventListener() {}
+    close() { this.readyState = 2; }
+  }
+
+  const aborted = (signal?: AbortSignal | null) => new Promise<never>((_, reject) => {
+    signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+  });
+  const fetched = (path: string) => vi.mocked(fetch).mock.calls.filter(([u]) => String(u).startsWith(path)).length;
+  const of = (cell: string) => sources.filter((s) => s.url.includes(`cell=${cell}`));
+  const opens = (cell: string) => of(cell).map((s) => sources.indexOf(s));
+  const step = async (ms: number) => { for (let t = 0; t < ms; t += 250) await act(() => vi.advanceTimersByTimeAsync(250)); };
+
+  beforeEach(async () => {
+    vi.useFakeTimers();
+    vi.resetModules();
+    refusing = new Set();
+    livez = "ready";
+    renewStatus = 200;
+    sources = [];
+    posts = [];
+    meta = document.createElement("meta");
+    meta.name = "oi-cells";
+    document.head.append(meta);
+    vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+      const c = new AbortController();
+      setTimeout(() => c.abort(new DOMException("timed out", "TimeoutError")), ms);
+      return c.signal;
+    });
+    vi.stubGlobal("EventSource", FakeEventSource);
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === "/auth/actor") { posts.push(Date.now()); return new Response(null, { status: renewStatus }); }
+      if (url.startsWith("/livez")) {
+        if (livez === "stall") return aborted(init?.signal);
+        const cell = new URL(url, "http://x").searchParams.get("cell");
+        return livez === "ready" ? Response.json({ cell, ready: true }) : new Response(null, { status: 502 });
+      }
+      return new Response(null, { status: 404 });
+    }));
+    const relayMod = await import("./relay");
+    mods = {
+      eventBus: (await import("./events")).eventBus, cellMap: await import("./cellMap"), relay: relayMod.relay,
+      RelayError: relayMod.RelayError, RENEW_GAP_MS: (await import("./eventBusReducer")).RENEW_GAP_MS,
+    };
+  });
+
+  afterEach(async () => {
+    mods.eventBus.pause();
+    mods.eventBus.unwatch();
+    mods.cellMap.forgetCellMap();
+    (await import("./actorRenew")).resetActorRenewal();
+    meta.remove();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  async function liveBus() {
+    vi.spyOn(mods.relay, "get").mockResolvedValue(CELLS);
+    await mods.cellMap.loadCellMap();
+    mods.eventBus.on("toasts", () => {});
+    mods.eventBus.setScope("all");
+    await vi.advanceTimersByTimeAsync(100);
+    expect(opens("s02")).toHaveLength(1);
+    vi.mocked(fetch).mockClear();
+  }
+
+  function watch() {
+    const ups = vi.fn();
+    const off = mods.cellMap.onCellsUp(ups);
+    let everDown = false;
+    const down = renderHook(() => {
+      const d = mods.cellMap.useDownCells();
+      if (d.length) everDown = true;
+      return d;
+    });
+    return { ups, down, everDown: () => everDown, stop: () => { off(); down.unmount(); } };
+  }
+
+  function refuse(): number {
+    refusing.add("s02");
+    const last = of("s02").at(-1)! as unknown as FakeEventSource;
+    last.readyState = 2;
+    last.onerror?.();
+    return Date.now();
+  }
+
+  const sinceRefusal = (t0: number) => of("s02").slice(1).map((s) => Math.round((s.at - t0) / 1_000) * 1_000);
+  const gaps = (xs: number[]) => xs.slice(1).map((x, i) => x - xs[i]);
+
+  it("healthy Cell refusing the stream: no Cell down, no up burst, the renew reopen then only the backoff", async () => {
+    await liveBus();
+    const w = watch();
+    const t0 = refuse();
+    await step(60_000);
+    expect(w.everDown()).toBe(false);
+    expect(w.ups).not.toHaveBeenCalled();
+    expect(opens("s02")).toHaveLength(4);
+    expect(sinceRefusal(t0)).toEqual([0, 10_000, 30_000]);
+    expect(posts).toHaveLength(1);
+    w.stop();
+  });
+
+  it("Control down too: one /auth/actor in 60 s, never two inside RENEW_GAP_MS, no up burst to invalidate queries", async () => {
+    renewStatus = 503;
+    await liveBus();
+    const w = watch();
+    const t0 = refuse();
+    await step(60_000);
+    expect(posts).toHaveLength(1);
+    expect(gaps(posts).every((g) => g >= mods.RENEW_GAP_MS)).toBe(true);
+    expect(w.ups).not.toHaveBeenCalled();
+    expect(w.everDown()).toBe(false);
+    expect(gaps([0, ...sinceRefusal(t0)])).toEqual([5_000, 10_000, 20_000]);
+    w.stop();
+  });
+
+  it("a Cell that stops answering /livez shows Cell down and recovers with one catch-up", async () => {
+    await liveBus();
+    livez = "down";
+    const w = watch();
+    refuse();
+    await step(3_000);
+    expect(w.down.result.current.map((d) => d.cell)).toEqual(["s02"]);
+    const before = opens("s02").length;
+    livez = "ready";
+    refusing.clear();
+    await step(12_000);
+    expect(w.down.result.current).toEqual([]);
+    expect(w.ups).toHaveBeenCalledTimes(1);
+    expect(opens("s02").length).toBeGreaterThan(before);
+    w.stop();
+  });
+
+  it("a /livez that stalls until its 4 s abort: one check, then Cell down", async () => {
+    await liveBus();
+    livez = "stall";
+    const w = watch();
+    refuse();
+    await step(3_750);
+    refuse();
+    await step(0);
+    expect(fetched("/livez")).toBe(1);
+    expect(w.down.result.current).toEqual([]);
+    await step(500);
+    expect(w.down.result.current.map((d) => d.cell)).toEqual(["s02"]);
+    w.stop();
+  });
+
+  it("online while the Cell map is still loading retries the map at once and opens the streams", async () => {
+    const get = vi.spyOn(mods.relay, "get").mockRejectedValue(new mods.RelayError(502, "", "HTTP 502"));
+    mods.eventBus.on("toasts", () => {});
+    mods.eventBus.setScope("all");
+    await vi.advanceTimersByTimeAsync(1_500);
+    expect(sources).toHaveLength(0);
+    get.mockResolvedValue(CELLS);
+    window.dispatchEvent(new Event("online"));
+    await vi.advanceTimersByTimeAsync(200);
+    expect(opens("s02")).toHaveLength(1);
+  });
+
+  it("online during a hanging map load: when that load fails the retry starts at once", async () => {
+    const get = vi.spyOn(mods.relay, "get").mockImplementation(((_p: string, _c: unknown, signal?: AbortSignal) => aborted(signal)) as typeof mods.relay.get);
+    mods.eventBus.on("toasts", () => {});
+    mods.eventBus.setScope("all");
+    await vi.advanceTimersByTimeAsync(1_000);
+    window.dispatchEvent(new Event("online"));
+    get.mockResolvedValue(CELLS);
+    await vi.advanceTimersByTimeAsync(2_600);
+    expect(get).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(opens("s02")).toHaveLength(1);
+  });
+
+  it("a stale map load refused after a scope switch leaves the newer load to decide the phase", async () => {
+    const loads: PromiseWithResolvers<CellMap>[] = [];
+    const get = vi.spyOn(mods.relay, "get").mockImplementation((() => {
+      const l = Promise.withResolvers<CellMap>();
+      loads.push(l);
+      return l.promise;
+    }) as typeof mods.relay.get);
+    mods.eventBus.on("toasts", () => {});
+    mods.eventBus.setScope("all");
+    await vi.advanceTimersByTimeAsync(100);
+    expect(loads).toHaveLength(1);
+    mods.cellMap.forgetCellMap();
+    mods.eventBus.setScope("badges");
+    await vi.advanceTimersByTimeAsync(100);
+    expect(loads).toHaveLength(2);
+    loads[0].reject(new mods.RelayError(401, "", "HTTP 401"));
+    await vi.advanceTimersByTimeAsync(0);
+    loads[1].reject(new mods.RelayError(502, "", "HTTP 502"));
+    get.mockResolvedValue(CELLS);
+    await vi.advanceTimersByTimeAsync(5_100);
+    expect(sources.length).toBeGreaterThan(0);
+  });
+
+  it("three tab-visible wakes in 2 s while the map load waits: one map load", async () => {
+    const get = vi.spyOn(mods.relay, "get").mockRejectedValue(new mods.RelayError(502, "", "HTTP 502"));
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "visible" });
+    mods.eventBus.on("toasts", () => {});
+    mods.eventBus.setScope("all");
+    await vi.advanceTimersByTimeAsync(1_500);
+    expect(get).toHaveBeenCalledTimes(1);
+    for (let i = 0; i < 3; i++) {
+      document.dispatchEvent(new Event("visibilitychange"));
+      await vi.advanceTimersByTimeAsync(900);
+    }
+    expect(get).toHaveBeenCalledTimes(2);
+  });
 });

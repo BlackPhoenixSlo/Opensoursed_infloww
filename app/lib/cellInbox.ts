@@ -26,6 +26,19 @@ export function tokenOf(accountKey: string): string {
   return accountKey.split(",").find((p) => p.startsWith("@")) ?? "";
 }
 
+export function actorOfToken(accountKey: string): string {
+  const token = tokenOf(accountKey);
+  if (!token) return "";
+  const last = token.lastIndexOf(":");
+  const prev = last > 0 ? token.lastIndexOf(":", last - 1) : -1;
+  return prev > 0 ? token.slice(0, prev) : token;
+}
+
+export function accountsWithoutToken(accountKey: string): string {
+  const parts = accountKey.split(",");
+  return parts[parts.length - 1]?.startsWith("@") ? parts.slice(0, -1).join(",") : accountKey;
+}
+
 export function groupByCell(accounts: readonly string[], m: CellMap): [string, string[]][] {
   const cellOf = new Map(m.accounts.map((a) => [a.account_id, a.cell]));
   const out = new Map<string, string[]>();

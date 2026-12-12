@@ -4,7 +4,7 @@ import _harness  # noqa: F401 — MUST be first (binds temp DB before engine imp
 _harness.bootstrap()
 
 import asyncio  # noqa: E402
-from _sse import next_non_ping  # noqa: E402
+from _sse import is_head, next_non_ping  # noqa: E402
 import json  # noqa: E402
 import time  # noqa: E402
 from contextlib import contextmanager  # noqa: E402
@@ -43,7 +43,8 @@ async def _next(gen, timeout: float = 3.0) -> dict:
 async def _open(last: str | None = None):
     gen = _stream(last)
     hello, head = await _next(gen), await _next(gen)
-    assert hello == {} and set(head) == {"id"}, (hello, head)
+    assert hello == {} and is_head(head), (hello, head)
+    assert (await anext(gen)).startswith(b": ping"), "the first heartbeat follows the head"
     return gen
 
 
@@ -145,7 +146,7 @@ async def case_reconnect_from_a_batch_id_replays_what_came_after():
         replay = await _next(gen)
         assert [_mid(e) for _, _, e in _members(replay)] == list(range(210, 215)), \
             "a reconnect from the batch id replays exactly what came after the batch"
-        assert set(await _next(gen)) == {"id"}
+        assert is_head(await _next(gen))
         await gen.aclose()
 
 

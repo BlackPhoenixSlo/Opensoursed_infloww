@@ -151,6 +151,7 @@ const PLATFORM_BRANCH_ALLOW: BranchAllow = {
   "hooks/useSendMessage.ts": { hits: 1, reason: "only Fanvue's platform_lacks 501 proves nothing was sent; OF/Fansly 501 stays uncertain as on main" },
   "growth/PromotionTab.tsx": { hits: 1, reason: "promo `source` field (made on OnlyFans vs here), not a Creator's Platform" },
   "setup/privacyLogin.ts": { hits: 1, reason: "the pasted extension blob's own `platform` field, not a Creator's Platform" },
+  "shell/idlePreloadPlan.ts": { hits: 2, reason: "single-platform gate: idle preloads skip OnlyFans-only pages elsewhere" },
 };
 
 function platformBranches(source: string, keys: readonly string[]): string[] {

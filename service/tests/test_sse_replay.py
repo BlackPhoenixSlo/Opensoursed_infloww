@@ -4,11 +4,12 @@ import _harness  # noqa: F401 — MUST be first (binds temp DB before engine imp
 _harness.bootstrap()
 
 import asyncio  # noqa: E402
-from _sse import next_non_ping  # noqa: E402
+from _sse import EventSourceParser, is_head, next_non_ping  # noqa: E402
 import json  # noqa: E402
 import sqlite3  # noqa: E402
 import tempfile  # noqa: E402
 import threading  # noqa: E402
+import time  # noqa: E402
 from pathlib import Path  # noqa: E402
 
 from fastapi import HTTPException  # noqa: E402
@@ -93,11 +94,172 @@ def _reset() -> None:
     events._ring = events.ed.Rings(events._EPOCH)
 
 
+def _opened(frames: list[dict]) -> bool:
+    return len(frames) == 2 and frames[0] == {} and is_head(frames[1])
+
+
+async def _until_ping(gen) -> tuple[list[bytes], bytes]:
+    before = []
+    async with asyncio.timeout(3):
+        while not (raw := await anext(gen)).startswith(b": ping"):
+            before.append(raw)
+    return before, raw
+
+
+def _ping_id(raw: bytes) -> str | None:
+    return json.loads(_parse(raw)["data"]).get("id")
+
+
+def _app_cursor(dispatched: list[tuple[str, str, str]], cursor: str = "") -> str:
+    for kind, data, last_id in dispatched:
+        if kind == "ping":
+            cursor = json.loads(data).get("id") or cursor
+        else:
+            cursor = last_id or cursor
+    return cursor
+
+
+async def case_a_new_stream_names_the_head_id_in_its_first_dispatched_event():
+    _reset()
+    await events.broadcast(_msg(A, 1))
+    await events.broadcast(_msg(B, 2))
+    head = events.ed.head_id(events._ring)
+    es = EventSourceParser()
+    gen = _stream()
+    before, beat = await _until_ping(gen)
+    dispatched = [ev for raw in before for ev in es.feed(raw)]
+    assert dispatched and dispatched[0][0] == "ping" and dispatched[0][2] == head, dispatched
+    assert json.loads(dispatched[0][1]).keys() == {"id", "__st"}, dispatched
+    assert json.loads(dispatched[0][1])["id"] == head, dispatched
+    assert _app_cursor(dispatched) == head, "the window knows the head before the first heartbeat"
+    es.feed(beat)
+    assert es.last_event_id == head
+    await gen.aclose()
+
+
+async def case_open_and_ping_leave_the_ring_alone():
+    _reset()
+    old_hb = events._HEARTBEAT_S
+    events._HEARTBEAT_S = 0.05
+    try:
+        await events.broadcast(_msg(A, 1))
+        ring = events._ring
+        gen = _stream()
+        await _until_ping(gen)
+        await _until_ping(gen)
+        assert events._ring is ring and events._ring.seq == 1
+        await gen.aclose()
+    finally:
+        events._HEARTBEAT_S = old_hb
+
+
+async def case_a_ping_names_the_head_only_with_nothing_queued_behind_it():
+    _reset()
+    old_hb = events._HEARTBEAT_S
+    events._HEARTBEAT_S = 0
+    try:
+        es = EventSourceParser()
+        gen = _stream()
+        before, beat = await _until_ping(gen)
+        for raw in (*before, beat):
+            es.feed(raw)
+        await events.broadcast(_msg(B, 7))
+        head = events.ed.head_id(events._ring)
+        _, beat = await _until_ping(gen)
+        assert _ping_id(beat) == head, "empty queue: the ping names the head past B's unseen frame"
+        es.feed(beat)
+        await events.broadcast(_msg(A, 8))
+        es.feed(raw := await next_non_ping(gen))
+        assert _mid(_parse(raw)) == 8
+        await events.broadcast(_msg(A, 9))
+        _, beat = await _until_ping(gen)
+        assert _ping_id(beat) is None and "id" not in _parse(beat), "A's 9 is still queued behind it"
+        es.feed(beat)
+        cursor = _app_cursor(es.dispatched)
+        assert cursor == _parse(raw)["id"] == es.last_event_id, (cursor, es.last_event_id)
+        await gen.aclose()
+
+        gen = _stream(cursor)
+        got = await _frames(gen, 3)
+        assert _replayed(got[1]) == [9], "the queued frame survives a reconnect from the ping's position"
+        assert is_head(got[2], got[1]["id"]), got
+        await gen.aclose()
+    finally:
+        events._HEARTBEAT_S = old_hb
+
+
+async def case_a_dm_sent_during_the_replay_keeps_its_lag_sample():
+    _reset()
+    await events.broadcast(_msg(A, 1))
+    cursor = events.ed.head_id(events._ring)
+    await events.broadcast(_msg(A, 2))
+    await asyncio.sleep(0.005)
+    es = EventSourceParser()
+    gen = _stream(cursor)
+    es.feed(await anext(gen))
+    await events.broadcast(_msg(A, 3))
+    before, beat = await _until_ping(gen)
+    for raw in (*before, beat):
+        es.feed(raw)
+    es.feed(await next_non_ping(gen))
+    first_ping = next(json.loads(d)["__st"] for kind, d, _ in es.dispatched if kind == "ping")
+    st = {json.loads(d)["api2_chat_message"]["id"]: json.loads(d)["__st"]
+          for kind, d, _ in es.dispatched if kind == "api2_chat_message"}
+    assert set(st) == {2, 3}, st
+    assert st[2] < first_ping, "the replayed frame stays out of the lag sample"
+    assert st[3] >= first_ping, "a DM sent while the replay streamed counts as live"
+    await gen.aclose()
+
+
+async def case_an_open_batch_keeps_the_ping_from_naming_the_head():
+    _reset()
+    old_hb = events._HEARTBEAT_S
+    events._HEARTBEAT_S = 0
+    try:
+        gen = _stream()
+        await _until_ping(gen)
+        (sub,) = events._subs.values()
+        sub.open = events._Batch()
+        _, beat = await _until_ping(gen)
+        assert _ping_id(beat) is None and "id" not in _parse(beat), "a batch still open may hold an unsent frame"
+        sub.open = None
+        _, beat = await _until_ping(gen)
+        assert _ping_id(beat) == events.ed.head_id(events._ring)
+        await gen.aclose()
+    finally:
+        events._HEARTBEAT_S = old_hb
+
+
+async def case_a_quiet_window_switches_creator_from_its_last_ping():
+    _reset()
+    old_hb = events._HEARTBEAT_S
+    events._HEARTBEAT_S = 0
+    clamp = frozenset({A, B})
+    try:
+        gen = _stream(accounts=clamp, scope=f"model:{A}")
+        await _until_ping(gen)
+        for mid in range(60, 63):
+            await events.broadcast(_msg(B, mid))
+        _, beat = await _until_ping(gen)
+        last = _ping_id(beat)
+        assert last == events.ed.head_id(events._ring), beat
+        await gen.aclose()
+        await events.broadcast(_msg(B, 63))
+
+        gen = _stream(last, accounts=clamp, scope=f"model:{B}")
+        got = await _frames(gen, 3)
+        assert _replayed(got[1]) == [63], "only what landed after the last ping"
+        assert is_head(got[2]), got
+        await gen.aclose()
+    finally:
+        events._HEARTBEAT_S = old_hb
+
+
 async def case_replay_after_reconnect():
     _reset()
     gen = _stream()
     hello, head = await _frames(gen, 2)
-    assert hello == {} and set(head) == {"id"}, (hello, head)
+    assert _opened([hello, head]), (hello, head)
     await events.broadcast(_msg(A, 1))
     (f1,) = await _frames(gen, 1)
     assert f1["event"] == "api2_chat_message" and f1["id"], f1
@@ -111,14 +273,14 @@ async def case_replay_after_reconnect():
     got = await _frames(gen, 3)
     assert got[0] == {}
     assert _replayed(got[1]) == [2, 4], got
-    assert got[2] == {"id": got[1]["id"]}, "the head marker names the last event replayed"
+    assert is_head(got[2], got[1]["id"]), "the head marker names the last event replayed"
     await events.broadcast(_msg(A, 5))
     (f5,) = await _frames(gen, 1)
     assert _mid(f5) == 5
     await gen.aclose()
 
     gen = _stream()
-    assert [set(f) for f in await _frames(gen, 2)] == [set(), {"id"}]
+    assert _opened(await _frames(gen, 2))
     await gen.aclose()
 
 
@@ -142,17 +304,17 @@ async def case_ring_overflow_resyncs():
         twelve = json.loads(got[2]["data"])[0]["id"]
         gen = _stream(twelve)
         inside = await _frames(gen, 3)
-        assert _replayed(inside[1]) == [13, 14] and set(inside[2]) == {"id"}, inside
+        assert _replayed(inside[1]) == [13, 14] and is_head(inside[2]), inside
         await gen.aclose()
 
         gen = _stream(head["id"], accounts=frozenset({B}))
-        assert [set(f) for f in await _frames(gen, 2)] == [set(), {"id"}]
+        assert _opened(await _frames(gen, 2))
         await gen.aclose()
 
         for stale in ("0.1", "not-an-id"):
             gen = _stream(stale)
             got = await _frames(gen, 3)
-            assert got[1]["event"] == "resync" and set(got[2]) == {"id"}, (stale, got)
+            assert got[1]["event"] == "resync" and is_head(got[2]), (stale, got)
             await gen.aclose()
     finally:
         events.ed.RING_MAX = old
@@ -175,7 +337,7 @@ async def case_typing_is_live_only_and_never_pushes_a_missed_sale_out():
     got = await _frames(gen, 3)
     assert got[1].get("event") == "batch", got[1]
     assert [m["type"] for m in json.loads(got[1]["data"])] == ["api2_chat_message", "purchase_notified"], got[1]
-    assert set(got[2]) == {"id"}, got[2]
+    assert is_head(got[2]), got[2]
     await gen.aclose()
 
 
@@ -195,7 +357,7 @@ async def case_any_scope_replay_reaches_a_model_scoped_tab():
         assert got[1].get("event") == "batch", got
         kinds = [(m["type"], m["data"]["__account_id"]) for m in json.loads(got[1]["data"])]
         assert kinds == [("purchase_notified", B), ("api2_chat_message", A)], kinds
-        assert set(got[2]) == {"id"}, got
+        assert is_head(got[2]), got
         await gen.aclose()
 
         _reset()
@@ -206,7 +368,7 @@ async def case_any_scope_replay_reaches_a_model_scoped_tab():
         for mid in range(40, 45):
             await events.broadcast(_msg(B, mid))
         gen = _stream(head["id"], accounts=clamp, scope=f"model:{A}")
-        assert [set(f) for f in await _frames(gen, 2)] == [set(), {"id"}]
+        assert _opened(await _frames(gen, 2))
         await gen.aclose()
 
         _reset()
@@ -219,7 +381,7 @@ async def case_any_scope_replay_reaches_a_model_scoped_tab():
         gen = _stream(head["id"], accounts=clamp, scope=f"model:{A}")
         got = await _frames(gen, 3)
         assert _bare_resync(got[1]), got
-        assert set(got[2]) == {"id"}, got
+        assert is_head(got[2]), got
         await gen.aclose()
     finally:
         events.ed.RING_MAX = old
@@ -275,7 +437,7 @@ async def case_state_events_reach_only_granted_creators():
     gen = _stream(head["id"])
     got = await _frames(gen, 3)
     assert got[1]["event"] == "rule_run_finished" and json.loads(got[1]["data"])["__account_id"] == A, got
-    assert set(got[2]) == {"id"}
+    assert is_head(got[2])
     await gen.aclose()
 
 
@@ -532,6 +694,7 @@ async def case_sigterm_ends_open_streams_then_stops_the_relay():
     _reset()
     gen = _stream()
     await _frames(gen, 2)
+    await _until_ping(gen)
     calls = []
     prev = signal.signal(signal.SIGTERM, lambda sig, frame: calls.append(sig))
     try:

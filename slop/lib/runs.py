@@ -22,3 +22,12 @@ def knobs(mod, args, params: dict | None = None) -> tuple[bool, int]:
     `shards_for(params)` (a layout knob that changes the shard count), else its SHARDS, else 1."""
     n = args.shards or (mod.shards_for(params or {}) if hasattr(mod, "shards_for") else getattr(mod, "SHARDS", 1))
     return bool(getattr(mod, "UI", False)) and not args.no_ui, int(n or 1)
+
+
+def scenario_timeout(mod, asked: int) -> int:
+    cap = int(getattr(mod, "TIMEOUT_S", 0) or 0)
+    return min(t for t in (asked, cap) if t) if asked or cap else 0
+
+
+def scenario_users(mod, asked: int) -> int:
+    return int(getattr(mod, "USERS", 0) or asked)
