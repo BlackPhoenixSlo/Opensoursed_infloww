@@ -33,21 +33,28 @@ import {
   type NotifTypeKey,
 } from "@/lib/notifSettings";
 import {
+  absorbed,
   chatBump,
-  chatMessageNotifId,
+  claimAllUnseen,
   claimUnseen,
   deliverPushNotice,
   dmArrival,
+  idsOf,
   mirrorNotification,
   namedArrival,
+  oneTip,
   pingNotification,
   purchaseArrival,
+  readTip,
   resolveUsernameId,
   seedName,
   toastArrival,
   type Arrival,
   type PurchaseNotified,
 } from "./toastStore";
+
+const stOf = (env: EventEnvelope): number | undefined =>
+  typeof env.__st === "number" && Number.isFinite(env.__st) ? env.__st : undefined;
 
 function playSaleSound(s: NotifSettings, n: Arrival): void {
   if (!isMoney(n.typeKey) || !saleSoundFresh(n.createdMs)) return;
@@ -61,7 +68,8 @@ function seedMoneyList(qc: QueryClient, n: Arrival): void {
   const key = moneyListKey(n.accountId, n.typeKey);
   if (!key) return;
   const prev = qc.getQueryData<NotificationItem[]>(key);
-  if (prev?.some((r) => String(r.id) === n.id)) return;
+  const ids = idsOf(n);
+  if (prev?.some((r) => ids.includes(String(r.id)))) return;
   noteMoneyArrival(n.accountId, n.id);
   if (!prev) return;
   const row: NotificationItem = {
@@ -127,7 +135,7 @@ export function useNotificationDelta(): void {
       const arr = (env as { toasts?: unknown }).toasts;
       if (!Array.isArray(arr)) return;
       const card = eventCards();
-      const seenAt = typeof env.__st === "number" && Number.isFinite(env.__st) ? env.__st : undefined;
+      const seenAt = stOf(env);
 
       for (const raw of arr) {
         const frame = toastArrival(aid, raw, seenAt);
@@ -135,36 +143,38 @@ export function useNotificationDelta(): void {
         const money = isMoney(frame.typeKey);
         if (!alertInScope(alertCtx(), aid, money)) continue;
         if (frame.user.id != null) seedName(qc, aid, frame.user.id, frame.user);
-        const arrival = namedArrival(qc, frame);
-        const { id, typeKey, user } = arrival;
-        const key = arrival.chatMessageId != null ? chatMessageNotifId(arrival.chatMessageId) : id;
-        const cardable = money || !!arrival.newSubscriber;
+        const deliver = (arrival: Arrival) => {
+          const { id, typeKey, user } = arrival;
+          const cardable = money || !!arrival.newSubscriber;
 
-        // No notif-list refetch: arrivals are mirrored locally; re-reading OF would cost 2 calls per model per event.
-        mirrorNotification(arrival);
-        seedMoneyList(qc, arrival);
+          // No notif-list refetch: arrivals are mirrored locally; re-reading OF would cost 2 calls per model per event.
+          if (!absorbed(arrival)) {
+            mirrorNotification(arrival);
+            seedMoneyList(qc, arrival);
+          }
 
-        const ping = (resolvedId: FanId | null | undefined) => {
-          const show = () => {
-            const resolved = resolvedId == null ? arrival : { ...arrival, user: { ...user, id: resolvedId },
-              href: notificationHref(aid, { ...user, id: resolvedId }, { refresh: money }) };
-            const unseen = [...new Set([key, id])].map((k) => claimUnseen(aid, k)).every(Boolean);
-            if (unseen) pingNotification(settingsFor(aid), resolved);
-            playSaleSound(settingsFor(aid), resolved);
-            if (cardable) card({ ...resolved, id: key }, resolved.createdMs);
+          const ping = (resolvedId: FanId | null | undefined) => {
+            const show = () => {
+              const resolved = resolvedId == null ? arrival : { ...arrival, user: { ...user, id: resolvedId },
+                href: notificationHref(aid, { ...user, id: resolvedId }, { refresh: money }) };
+              if (claimAllUnseen(resolved)) pingNotification(settingsFor(aid), resolved);
+              playSaleSound(settingsFor(aid), resolved);
+              if (cardable) card(resolved, resolved.createdMs);
+            };
+            whenAllowed(alertShows(alertCtx(), { aid, money, fanId: resolvedId, resolvedHere: user.id == null }), show);
           };
-          whenAllowed(alertShows(alertCtx(), { aid, money, fanId: resolvedId, resolvedHere: user.id == null }), show);
+          if (user.id == null && user.username) {
+            resolveUsernameId(aid, user.username, qc).then((resolvedId) => {
+              ping(resolvedId);
+              if (resolvedId == null) return;
+              patchNotifHistoryUser(aid, id, { id: resolvedId });
+              patchMoneyListUser(qc, aid, typeKey, id, { id: resolvedId });
+            });
+          } else {
+            ping(user.id);
+          }
         };
-        if (user.id == null && user.username) {
-          resolveUsernameId(aid, user.username, qc).then((resolvedId) => {
-            ping(resolvedId);
-            if (resolvedId == null) return;
-            patchNotifHistoryUser(aid, id, { id: resolvedId });
-            patchMoneyListUser(qc, aid, typeKey, id, { id: resolvedId });
-          });
-        } else {
-          ping(user.id);
-        }
+        deliver(oneTip(namedArrival(qc, frame), seenAt, deliver));
       }
     });
     return off;
@@ -186,19 +196,23 @@ export function useNotificationDelta(): void {
 
       const frame = dmArrival(target);
       if (frame.user.id != null) seedName(qc, aid, frame.user.id, frame.user);
-      const arrival = namedArrival(qc, frame);
-      const { id } = arrival;
-
       const s = settingsFor(aid);
-      mirrorNotification(arrival);
-      if (tip) {
-        whenAllowed(alertShows(alertCtx(), { aid, money: true, fanId: target.fanId }), () => {
-          if (alertFresh(target.msg.createdAt) && claimUnseen(aid, id)) pingNotification(s, arrival);
-          card(arrival, target.msg.createdAt);
-        });
-      } else if (alertFresh(target.msg.createdAt) && allowsDisplayedInbox(aid, target.fanId) && claimUnseen(aid, id)) {
-        arbitrateMsgNotif({ kind: "stream", settings: s, arrival });
-      }
+      const deliver = (arrival: Arrival) => {
+        if (!absorbed(arrival)) {
+          mirrorNotification(arrival);
+          if (tip) seedMoneyList(qc, arrival);
+        }
+        if (tip) {
+          whenAllowed(alertShows(alertCtx(), { aid, money: true, fanId: target.fanId }), () => {
+            if (alertFresh(target.msg.createdAt) && claimAllUnseen(arrival)) pingNotification(s, arrival);
+            playSaleSound(s, arrival);
+            card(arrival, target.msg.createdAt);
+          });
+        } else if (alertFresh(target.msg.createdAt) && allowsDisplayedInbox(aid, target.fanId) && claimUnseen(aid, arrival.id)) {
+          arbitrateMsgNotif({ kind: "stream", settings: s, arrival });
+        }
+      };
+      deliver(tip ? oneTip(namedArrival(qc, frame), stOf(env), deliver) : namedArrival(qc, frame));
     });
     return off;
   }, [qc, settingsFor, ready, targetIds, activeIds, alertCtx]);
@@ -210,7 +224,7 @@ export function useNotificationDelta(): void {
       if (!b?.isTip) return;
       const card = eventCards();
       const { accountId: aid, fanId, messageId, createdAt } = b;
-      const tip = namedArrival(qc, dmArrival({ accountId: aid, fanId, fromId: fanId, msg: { id: messageId, isTip: true, createdAt } }));
+      const tip = readTip(namedArrival(qc, dmArrival({ accountId: aid, fanId, fromId: fanId, msg: { id: messageId, isTip: true, createdAt } })));
       whenAllowed(alertShows(alertCtx(), { aid, money: true, fanId }), () => card(tip, createdAt, true));
     });
   }, [qc, ready, alertCtx]);

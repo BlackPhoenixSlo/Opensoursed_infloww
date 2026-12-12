@@ -1,6 +1,6 @@
 import REGISTRY from "@/lib/perfKinds.json";
 
-type ProgrammaticReload = "chunk_error" | "deploy_notice";
+type ProgrammaticReload = "chunk_error" | "deploy_notice" | "stale_build";
 const NAV_CAUSES = ["signed_in", "logout", "desktop_main", "username_link"] as const;
 export type HardNavCause = typeof NAV_CAUSES[number];
 // unrecorded: a reload no app code asked for (browser reload button / F5); discarded: the browser dropped the tab.

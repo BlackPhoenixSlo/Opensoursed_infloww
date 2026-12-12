@@ -270,6 +270,10 @@ class Stack:
             raise SystemExit(f"slop: next build failed (exit {build.returncode}); see {self.logdir}/{log}")
 
     def _next_start(self, nenv: dict[str, str], i: int, cwd: Path = ROOT / "app") -> None:
+        keep = self.logdir / f"static-keep-{i}"
+        keep.mkdir(exist_ok=True)
+        self._spawn(["node", "lib/staticKeep.js"], dict(nenv, STATIC_KEEP_DIR=str(keep)), self._log("next", i),
+                    cwd=cwd, mode="a").wait(timeout=120)
         p = self._spawn(["node", "node_modules/next/dist/bin/next", "start", "-H", "127.0.0.1",
                          "-p", str(self.app_ports[i])], nenv, self._log("next", i), cwd=cwd, mode="a")
         self.app_pids[i] = p.pid

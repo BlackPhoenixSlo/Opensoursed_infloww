@@ -189,20 +189,25 @@ async def _run_poll(account_id: str, tier: Tier, mark: Callable[[PollState | Non
         log.warning("ingest_tx_fast_cycle_account_failed account=%s", account_id, exc_info=True)
 
 
+async def _inflight_done(account_id: str) -> None:
+    while (inflight := _poll_inflight.get(account_id)) is not None and not inflight.done():
+        await asyncio.wait({inflight})
+
+
 async def _poll_after_reconnect(account_id: str, delay: float) -> None:
     try:
         await asyncio.sleep(delay)
-        tier = await _poll_tier(account_id)
-        while (inflight := _poll_inflight.get(account_id)) is not None and not inflight.done():
-            await asyncio.wait({inflight})
-        now = time.monotonic()
-        if not poll_decide.reconnect_poll(_poll_state.get(account_id), tier, now):
-            return
-
-        def _mark(st: PollState | None) -> PollState:
-            log.info("ingest_tx_reconnect_poll account=%s tier=%s", account_id, tier)
-            return poll_decide.reconnect_polled(st, now)
+        await _inflight_done(account_id)
         async with _limiter():
+            await _inflight_done(account_id)
+            tier = await _poll_tier(account_id)
+            now = time.monotonic()
+            if not poll_decide.reconnect_poll(_poll_state.get(account_id), tier, now):
+                return
+
+            def _mark(st: PollState | None) -> PollState:
+                log.info("ingest_tx_reconnect_poll account=%s tier=%s", account_id, tier)
+                return poll_decide.reconnect_polled(st, now)
             await _run_poll(account_id, tier, _mark)
     except Exception:
         log.warning("ingest_tx_reconnect_poll_failed account=%s", account_id, exc_info=True)

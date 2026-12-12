@@ -68,9 +68,13 @@ export function writeStored(key: string, raw: string | null, event: string): voi
   let before: string | null = null;
   try {
     before = readStorage(key);
+    const hadPending = pendingWrites.delete(key);
+    if (before === raw) {
+      if (hadPending) window.dispatchEvent(new Event(event));
+      return;
+    }
     if (raw === null) window.localStorage.removeItem(key);
     else window.localStorage.setItem(key, raw);
-    pendingWrites.delete(key);
   } catch {
     window.addEventListener("storage", clearPendingWrite, { capture: true });
     pendingWrites.set(key, { before, next: raw });
@@ -80,8 +84,90 @@ export function writeStored(key: string, raw: string | null, event: string): voi
 
 const storedCaches = new Set<() => void>();
 
+export function registerStoredCache(drop: () => void): () => void {
+  storedCaches.add(drop);
+  return () => { storedCaches.delete(drop); };
+}
+
 export function dropStoredCaches(): void {
   for (const drop of storedCaches) drop();
+}
+
+const KEYED_CACHE_MAX = 256;
+
+export function createKeyedStorage(event: string): {
+  read: (key: string | null) => string | null;
+  write: (key: string, raw: string | null) => void;
+  refresh: (key: string) => string | null;
+  useRaw: (key: string | null) => string | null;
+} {
+  const cache = new Map<string, string | null>();
+  let mounted = 0;
+  const invalidate = () => { cache.clear(); };
+  let dropInvalidator: (() => void) | null = null;
+  let dropQueued = false;
+  storedCaches.add(invalidate);
+
+  function dropAfterRenderPass(): void {
+    if (dropQueued) return;
+    dropQueued = true;
+    queueMicrotask(() => {
+      dropQueued = false;
+      if (mounted === 0) cache.clear();
+    });
+  }
+
+  function snapshot(key: string | null): string | null {
+    if (key === null || typeof window === "undefined") return null;
+    if (cache.has(key)) return cache.get(key) ?? null;
+    const raw = readStored(key);
+    if (cache.size >= KEYED_CACHE_MAX) cache.clear();
+    cache.set(key, raw);
+    if (mounted === 0) dropAfterRenderPass();
+    return raw;
+  }
+
+  function read(key: string | null): string | null {
+    if (key === null || typeof window === "undefined") return null;
+    return mounted > 0 ? snapshot(key) : readStored(key);
+  }
+
+  function write(key: string, raw: string | null): void {
+    cache.delete(key);
+    writeStored(key, raw, event);
+  }
+
+  function refresh(key: string): string | null {
+    const raw = readStored(key);
+    if (cache.has(key) && cache.get(key) !== raw) {
+      cache.delete(key);
+      if (typeof window !== "undefined") window.dispatchEvent(new Event(event));
+    }
+    return raw;
+  }
+
+  function subscribe(onChange: () => void): () => void {
+    if (mounted++ === 0) {
+      cache.clear();
+      dropInvalidator = addSubscriber(event, invalidate);
+    }
+    const off = addSubscriber(event, () => onChange());
+    return () => {
+      off();
+      if (--mounted > 0) return;
+      dropInvalidator?.();
+      dropInvalidator = null;
+      cache.clear();
+    };
+  }
+
+  const server = () => null;
+
+  function useRaw(key: string | null): string | null {
+    return useSyncExternalStore(subscribe, () => snapshot(key), server);
+  }
+
+  return { read, write, refresh, useRaw };
 }
 
 export function createStoredValue<T>(

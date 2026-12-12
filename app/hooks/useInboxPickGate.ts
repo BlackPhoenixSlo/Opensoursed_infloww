@@ -1,6 +1,6 @@
 "use client";
 
-import { useLayoutEffect, useMemo, useSyncExternalStore } from "react";
+import { useLayoutEffect, useMemo } from "react";
 
 import { useModelGroupMember } from "@/contexts/ModelGroupContext";
 import { useScope } from "@/contexts/ScopeContext";
@@ -13,9 +13,13 @@ import {
   INBOX_GROUP_EVENT, inboxGroupStorageKey, readInboxPicks, type InboxGroupPicks,
 } from "@/lib/inboxGroupPicks";
 import { effectiveInboxScope } from "@/lib/splitInbox";
-import { readStored, subscribeToStorage } from "@/lib/storageSync";
+import { createKeyedStorage } from "@/lib/storageSync";
 
-const subscribe = subscribeToStorage(INBOX_GROUP_EVENT);
+const inboxGroupStore = createKeyedStorage(INBOX_GROUP_EVENT);
+
+export function refreshInboxGroupStorage(key: string): string | null {
+  return inboxGroupStore.refresh(key);
+}
 type PickGate = NonNullable<ReturnType<typeof effectiveInboxScope>["of"]>;
 type ModelGroupPickGate = (aid: string, fanId: FanId | null | undefined) => boolean;
 const displayedInboxes = new Set<ModelGroupPickGate>();
@@ -44,7 +48,7 @@ export function useInboxCreators(): readonly string[] {
 export function useEffectiveInbox(accountIds: readonly string[], transient?: InboxGroupPicks) {
   const employeeKey = useEmployeeKey();
   const storageKey = employeeKey === null ? null : inboxGroupStorageKey(employeeKey);
-  const raw = useSyncExternalStore(subscribe, () => readStored(storageKey), () => null);
+  const raw = inboxGroupStore.useRaw(storageKey);
   const picks = useMemo(
     () => storageKey === null && transient ? transient : readInboxPicks(storageKey, raw),
     [storageKey, transient, raw],

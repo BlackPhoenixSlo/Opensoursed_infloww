@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 
 import { golden } from "@/app/creators/leaks/leakPageHarness";
+import { dropStoredCaches } from "@/lib/storageSync";
 
 import {
   bestFirst, createThumbQueue, MIXED_LABEL, PREVIEW_LABEL, SITE_LABEL, STRIP_MAX, tileLabel, tilesLabel, previewTiles, stepTile, stripTiles, visibleStripTiles, thumbSrc, thumbState, TILE_START, tileReducer, tileView,
@@ -245,10 +246,14 @@ describe("thumbSrc", () => {
     expect(thumbSrc({ accountId: "acc-a", leakId: "lk_0005" }, scope)).toBe(want);
   });
 
-  afterEach(() => window.localStorage.clear());
+  afterEach(() => {
+    window.localStorage.clear();
+    dropStoredCaches();
+  });
 
   it("a share token rides along", () => {
     window.localStorage.setItem("chatterly:share_token", "share-tok");
+    dropStoredCaches();
     expect(thumbSrc({ accountId: "acc-a", leakId: "lk_0005" }, "acc-b"))
       .toBe("/admin/leaks/watches/acc-a/leaks/lk_0005/thumb?account_id=acc-b&t=share-tok");
   });

@@ -18,7 +18,7 @@ import { echoSettled } from "@/lib/threadCache";
 import { sendStash, type RetryOpts, type ScriptSendStep, type SendInput, type StashEntry } from "@/lib/sendStash";
 import { newOpId, sendKey, withRetainedOp, type RetainedOps } from "@/lib/opId";
 import {
-  classifySendError, markSendAnswered, markSendPosting, markSendQueued, sendPerfDone, sendPerfFailed, startSendPerf, type SendPerf,
+  classifySendError, markMediaWait, markSendAnswered, markSendPosting, markSendQueued, markSendQueueOn, sendPerfDone, sendPerfFailed, startSendPerf, type SendPerf,
 } from "@/lib/sendPerf";
 
 import { markScriptSent, refreshFanSent } from "@/lib/savedRepliesKeys";
@@ -213,7 +213,9 @@ export function useSendMessage(opts: UseSendMessageOpts) {
       try {
         markSendQueued(perf);
         await previous?.dispatched;
-        if (!relayOrdersSends()) await previous?.done;
+        const ordered = relayOrdersSends();
+        if (previous) markSendQueueOn(perf, ordered ? "post" : "answer");
+        if (!ordered) await previous?.done;
         if (sendStash.get(tempId) !== entry) {
           sendPerfFailed(perf, "cancelled");
           return { reason: "Send cancelled" };
@@ -321,7 +323,9 @@ export function useSendMessage(opts: UseSendMessageOpts) {
     ): Promise<SendSettled> => {
       const { input } = entry;
       const waited = entry.files.some((f) => !f.media);
+      if (waited) markMediaWait(perf, false);
       const settled = await Promise.allSettled(done);
+      if (waited) markMediaWait(perf, true);
       if (sendStash.get(tempId) !== entry) {
         sendPerfFailed(perf, "cancelled");
         return { sent: false };

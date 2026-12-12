@@ -14,6 +14,7 @@ import send_ops
 import smart_message_extras as extras
 from attribution import synthetic_msg_id_clause, write_outbound_attribution
 from automation_registry import register
+from automations import _fu_outcome
 from automations._send_failure import revive_outcome
 from automations._common import (
     apply_word_restriction, load_hard_skip_ids, quarantine_if_undeliverable,
@@ -269,7 +270,7 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
 
     plans: list[tuple[int, list[int]]] = []
     folds: list[tuple[int, list[int]]] = []
-    skipped = 0
+    skips: list[tuple[int, str, int]] = []
     for fid, mids in bought.items():
         pending = [m for m in mids if (fid, m) not in done]
         if not pending:
@@ -280,16 +281,23 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
         fan = fans.get(fid)
         paused = fan is not None and fan.automation_paused_until is not None \
             and fan.automation_paused_until > now
-        if (fan is None or fid not in kept or fid in hard_skip or fid in blacklist
-                or paused or should_skip_muted_creator(fan)):
-            skipped += 1
+        why = next((r for r, hit in (
+            ("no_fan", fan is None), ("audience", fid not in kept), ("hard_skip", fid in hard_skip),
+            ("blacklist", fid in blacklist), ("paused", paused),
+            ("muted_creator", fan is not None and should_skip_muted_creator(fan))) if hit), None)
+        if why:
+            skips.append((fid, why, min(pending)))
             continue
         plans.append((fid, pending))
+    skipped = len(skips)
 
     if dry_run:
         return {"status": "ok", "dry_run": True, "would_send": min(len(plans), _LIMIT),
                 "would_fold": len(folds), "skipped": skipped,
                 "capped": max(0, len(plans) - _LIMIT), "sent": 0, **audience_stats}
+    for fid, why, first in skips:
+        if why != "audience":
+            _fu_outcome.said(KIND, "skipped", why, account_id, fid, first)
 
     owned = await extras.owners(account_id, media, price_cents, [f for f, _ in plans])
     held = await extras.withheld(account_id, media, price_cents, [f for f, _ in plans])
@@ -313,6 +321,7 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
             continue
         if await ax.fan_on_cooldown(account_id, fid):
             skipped += 1
+            _fu_outcome.said(KIND, "skipped", "cooldown", account_id, fid, min(pending))
             continue
         if not await ax.acquire_fan_lease(account_id, fid, KIND):
             busy += 1

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 
-import { useDisplayedInboxPickGate, useEffectiveInbox } from "@/hooks/useInboxPickGate";
+import { refreshInboxGroupStorage, useDisplayedInboxPickGate, useEffectiveInbox } from "@/hooks/useInboxPickGate";
 import { chatAccountOf } from "@/lib/chatsCache";
 import { INBOX_GROUP_EVENT, readInboxPicks, withInboxGroups, type InboxGroupPicks } from "@/lib/inboxGroupPicks";
 import { pickEveryModel } from "@/lib/splitInbox";
@@ -10,7 +10,7 @@ import { writeStored } from "@/lib/storageSync";
 import type { OFChatItem } from "@/lib/relay";
 
 function savePick(storageKey: string, update: (cur: InboxGroupPicks) => InboxGroupPicks) {
-  const cur = readInboxPicks(storageKey);
+  const cur = readInboxPicks(storageKey, refreshInboxGroupStorage(storageKey));
   const next = update(cur);
   if (next === cur) return;
   writeStored(storageKey, Object.keys(next).length ? JSON.stringify(next) : null, INBOX_GROUP_EVENT);

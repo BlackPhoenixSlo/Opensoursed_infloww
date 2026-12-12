@@ -316,7 +316,7 @@ export const LEGACY_DROPS: Record<string, readonly string[]> = {
   "chat.open": ["warm", "warmedBy", "inputDelayMs", "upMs", "upCalls", "laneMs", "signMs", "rid"],
   "chat.send": [
     "confirmed", "rid", "holdMs", "queueMs", "preIdbMs", "netMs", "postIdbMs", "reconcileMs", "path", "inputDelayMs",
-    "heapUsedMb", "heapLimitMb",
+    "heapUsedMb", "heapLimitMb", "translateMs", "checkMs", "mediaWaitMs", "handoffMs", "busyMs", "stallMs", "queueOn",
   ],
   "interaction.slow": [], "vault.open": ["rid"], "vault.lists": [], "vault.media": [],
   "wall.media": [], "wait.inbox.grey": [],

@@ -64,17 +64,25 @@ export function fmtCountdown(ms: number): string {
   return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`;
 }
 
+export interface LiveBuild { id: string; staleReload: boolean }
+
+export async function liveBuild(fetchFn: typeof fetch = fetch): Promise<LiveBuild | null> {
+  try {
+    const r = await fetchFn(BUILD_ID_PATH, { cache: "no-store", signal: AbortSignal.timeout(4_000) });
+    if (!r.ok) return null;
+    const body = await r.json() as { id?: unknown; staleReload?: unknown };
+    if (typeof body.id !== "string" || body.id.trim() === "") return null;
+    return { id: body.id, staleReload: body.staleReload !== false };
+  } catch {
+    return null;
+  }
+}
+
 export async function buildChanged(fetchFn: typeof fetch = fetch): Promise<boolean> {
   const mine = process.env.NEXT_PUBLIC_BUILD_ID;
   if (!mine) return false;
-  try {
-    const r = await fetchFn(BUILD_ID_PATH, { cache: "no-store", signal: AbortSignal.timeout(4_000) });
-    if (!r.ok) return false;
-    const id = (await r.json() as { id?: unknown }).id;
-    return typeof id === "string" && id.trim() !== "" && id !== mine;
-  } catch {
-    return false;
-  }
+  const live = await liveBuild(fetchFn);
+  return live !== null && live.id !== mine;
 }
 
 export function pollDeployBuild(until: number, expires: number, dispatch = dispatchDeployNotice): () => void {

@@ -398,6 +398,13 @@ export function relayOrdersSends(): boolean {
   return sendsOrdered;
 }
 
+let writesInFlight = 0;
+let lastWriteDone = -Infinity;
+
+export function relayWriteIdleMs(now = Date.now()): number {
+  return writesInFlight > 0 ? 0 : now - lastWriteDone;
+}
+
 export async function request<T = unknown>(
   path: string,
   init?: RequestInit,
@@ -435,6 +442,8 @@ export async function request<T = unknown>(
   if (method !== "GET" && (url.startsWith("/auth/") || url.startsWith("/chatter/"))) {
     clearScopedEtagCache();
   }
+  const write = method !== "GET" && method !== "HEAD";
+  if (write) writesInFlight += 1;
   try {
     const priority = FETCH_PRIORITY ? { priority: background ? "low" : "high" } as RequestInit : undefined;
     const fetchCache = cachedEtag ? "no-store" : cache;
@@ -463,6 +472,10 @@ export async function request<T = unknown>(
     throw e;
   } finally {
     release?.();
+    if (write) {
+      writesInFlight -= 1;
+      lastWriteDone = Date.now();
+    }
   }
 }
 

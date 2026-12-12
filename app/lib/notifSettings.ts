@@ -163,6 +163,7 @@ export function mapOfTypeToKey(rawType: string | undefined | null): NotifTypeKey
 
 export interface CachedNotification {
   id: string;
+  alsoIds?: readonly string[];
   accountId: string;
   type: string;
   typeKey: NotifTypeKey | null;
@@ -191,10 +192,12 @@ type RespondedMap = Record<string, Record<string, FanResponse>>;
 
 const history = new Map<string, CachedNotification[]>();
 const responded = new Map<string, Map<string, FanResponse>>();
+const popped = new Map<string, Set<string>>();
 
 export function clearNotifHistory(): void {
   history.clear();
   responded.clear();
+  popped.clear();
 }
 registerIdentityReset(clearNotifHistory);
 
@@ -217,12 +220,32 @@ export function readNotifHistory(): HistoryMap {
   return out;
 }
 
+let historyChangeQueued = false;
+
 function notifyNotifHistoryChanged(): void {
+  if (historyChangeQueued) return;
   try {
     queueMicrotask(() => {
+      historyChangeQueued = false;
       try { window.dispatchEvent(new CustomEvent("chatterly:notif-history")); } catch { }
     });
+    historyChangeQueued = true;
   } catch { }
+}
+
+export const historyIds = (c: CachedNotification): readonly string[] => [c.id, ...(c.alsoIds ?? [])];
+
+export function noteNotifPopped(accountId: string, id: string): void {
+  let ids = popped.get(accountId);
+  if (!ids) popped.set(accountId, (ids = new Set()));
+  if (ids.has(id)) return;
+  ids.add(id);
+  if (ids.size > HISTORY_MAX_PER_ACCOUNT) ids.delete(ids.values().next().value as string);
+  notifyNotifHistoryChanged();
+}
+
+export function readNotifPopped(): Record<string, ReadonlySet<string>> {
+  return Object.fromEntries(popped);
 }
 
 export function appendNotifHistory(n: CachedNotification): void {
@@ -231,7 +254,15 @@ export function appendNotifHistory(n: CachedNotification): void {
   const cutoff = Date.now() - HISTORY_TTL_MS;
   if (!(ts >= cutoff)) return;
   const list = trimExpired(history.get(n.accountId) ?? [], cutoff);
-  if (list.some((x) => x.id === n.id)) return;
+  const nIds = historyIds(n);
+  const j = list.findIndex((x) => historyIds(x).some((id) => nIds.includes(id)));
+  if (j >= 0) {
+    const alsoIds = [...new Set([...(list[j].alsoIds ?? []), ...nIds])].filter((id) => id !== list[j].id);
+    if (alsoIds.length === (list[j].alsoIds?.length ?? 0)) return;
+    history.set(n.accountId, list.map((x, k) => (k === j ? { ...x, alsoIds } : x)));
+    notifyNotifHistoryChanged();
+    return;
+  }
   let i = 0;
   while (i < list.length && tsOf(list[i]) >= ts) i++;
   const next = [...list.slice(0, i), n, ...list.slice(i)];

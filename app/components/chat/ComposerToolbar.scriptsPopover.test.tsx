@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, createEvent, fireEvent, screen, waitFor, within } from "@testing-library/react";
 vi.mock("@/contexts/UserContext", async (orig) => ({
   ...(await orig<typeof import("@/contexts/UserContext")>()),
   useOptionalUser: () => ({ user: { user_id: "owner-A" }, loading: false }),
@@ -24,6 +24,8 @@ import { mirrorThumbSrc } from "@/lib/mediaUrl";
 import { renderWithProviders } from "@/test-utils";
 import { writeChatDraft } from "@/lib/chatDrafts";
 import { IfModal } from "@/components/ui/ifModal";
+import { perfLogSubscribe, type PerfEvent } from "@/lib/perfLog";
+import { sendPerfDone, startSendPerf } from "@/lib/sendPerf";
 
 const ownerCache = () => {
   const c = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
@@ -475,6 +477,28 @@ describe("Scripts popover: click inserts, double-click sends", () => {
     expect(onSend).toHaveBeenCalledWith({ text: "Synthetic hello", savedReplyId: 1, clickedAt: expect.any(Number) });
     expect(textbox().value).toBe("");
     await act(async () => { await new Promise<void>((r) => queueMicrotask(r)); });
+  });
+
+  it("a double-click send notes its input delay from the double-click's event time", async () => {
+    const events: PerfEvent[] = [];
+    const stop = perfLogSubscribe((e) => { events.push(e); });
+    try {
+      const { onSend } = await openPill();
+      onSend.mockImplementationOnce(async (args) => { sendPerfDone(startSendPerf("acct-1", false, false, undefined, args.clickedAt)); });
+      const c = card("Synthetic hello");
+      fireEvent.click(c);
+      fireEvent.click(c);
+      const t0 = performance.now();
+      const clock = vi.spyOn(performance, "now").mockReturnValue(t0);
+      const ev = createEvent.dblClick(c);
+      Object.defineProperty(ev, "timeStamp", { value: t0 - 40 });
+      await act(async () => { fireEvent(c, ev); });
+      await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+      clock.mockRestore();
+      expect(events.filter((e) => e.kind === "chat.send").at(-1)?.meta).toMatchObject({ inputDelayMs: 40 });
+    } finally {
+      stop();
+    }
   });
 
   it("Escape after switching tabs, with focus on the page, closes and cancels a pending single click", async () => {

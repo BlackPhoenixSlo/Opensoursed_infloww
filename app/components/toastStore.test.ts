@@ -305,8 +305,8 @@ describe("toastArrival: live OF WS toasts as the relay slims them", () => {
   it.each([
     ["new subscriber", sub, { typeKey: "subscribed", newSubscriber: true, createdMs: NOW }],
     ["new subscriber from a trial", trial, { typeKey: "subscribed", newSubscriber: true, createdMs: NOW }],
-    ["tip naming its chat message", tipLinked, { typeKey: "tip", chatMessageId: 7700123, createdMs: NOW }],
-    ["tip with a bare chat link", tipUnlinked, { typeKey: "tip", chatMessageId: undefined, createdMs: NOW }],
+    ["tip naming its chat message", tipLinked, { typeKey: "tip", id: "m7700123", ids: ["m7700123", "516903"], createdMs: NOW }],
+    ["tip with a bare chat link", tipUnlinked, { typeKey: "tip", id: "516904", createdMs: NOW }],
   ] as const)("%s", (_l, row, want) => {
     expect(toastArrival("acc", row, NOW)).toMatchObject(want);
   });
@@ -592,5 +592,42 @@ describe("pushArrival / deliverPushNotice: a push the service worker left to thi
       expect(result.current.filter((t) => t.accountId === "out")).toEqual([]);
       expect(claimUnseen("out", "m3")).toBe(true);
     });
+  });
+});
+
+describe("windows on one stream, only the focused one also fed the Web Push", () => {
+  type Store = typeof import("./toastStore");
+  const T = Date.parse("2026-12-12T10:00:00Z");
+  const fresh = async (): Promise<Store> => { vi.resetModules(); return import("./toastStore"); };
+  const chatFrame = (s: Store) => s.dmArrival({ accountId: "w", fanId: 5, fromId: 5,
+    msg: { id: 5700, isTip: true, price: 0, tipAmount: 10, createdAt: new Date(T).toISOString(), fromUser: { id: 5, name: "Jim" } } });
+  const toastFrame = (s: Store) => s.toastArrival("w", { id: 8700, type: "tip", text: 'sent you a <a href="https://onlyfans.com/my/chats/chat/5/">$10.00 tip</a>', data: { relatedUser: { id: 5, name: "Jim" } } }, T)!;
+  const pushRaw = { v: 1, tag: "w:8700", title: "Jim", body: "Tipped you $10", type: "tip", account_id: "w", href: "/messages-pro/w/5?refresh=media&fanTab=Jim" };
+  type Step = "chat" | "toasts" | "push";
+  const orders: Step[][] = [
+    ["chat", "toasts", "push"], ["chat", "push", "toasts"], ["toasts", "chat", "push"],
+    ["toasts", "push", "chat"], ["push", "chat", "toasts"], ["push", "toasts", "chat"],
+  ];
+  afterEach(() => { vi.restoreAllMocks(); });
+  it.each(orders.map((o) => [o.join(", "), o] as const))(
+    "%s → same ids and one sound key in every window", async (_l, order) => {
+    vi.spyOn(Date, "now").mockReturnValue(T);
+    const stores = [await fresh(), await fresh()];
+    const ids: string[][] = [[], []];
+    const sounds = [new Set<string>(), new Set<string>()];
+    stores.forEach((s, w) => {
+      for (const step of order) {
+        if (step === "push") {
+          if (w === 0) s.deliverPushNotice(pushRaw, () => ({ ...DEFAULT_NOTIF_SETTINGS, enabled: true }), () => true);
+          continue;
+        }
+        const a = s.oneTip(step === "chat" ? chatFrame(s) : toastFrame(s), T);
+        ids[w].push(a.id);
+        if (s.claimUnseen("w#sound", a.id)) sounds[w].add(`w:${a.id}`);
+      }
+    });
+    expect(ids[0]).toEqual(ids[1]);
+    expect([...sounds[0]]).toEqual([...sounds[1]]);
+    expect(sounds[0].size).toBe(1);
   });
 });

@@ -5,6 +5,10 @@ const source = vi.hoisted(() => ({
   dismiss: vi.fn(),
   skip: vi.fn(),
   markSent: vi.fn(),
+  inserted: vi.fn(),
+  stepDraftSent: vi.fn(),
+  retry: vi.fn(),
+  error: null as string | null,
   calls: [] as Array<[string | null, unknown, string | null]>,
 }));
 vi.mock("@/lib/plugins.generated.register", () => ({
@@ -21,6 +25,10 @@ vi.mock("@/lib/plugins.generated.register", () => ({
           dismiss: source.dismiss,
           skip: source.skip,
           markSent: source.markSent,
+          inserted: source.inserted,
+          stepDraftSent: source.stepDraftSent,
+          error: source.error,
+          retry: source.retry,
         };
       },
       StepAction: ({ replyAt, onDraft }: { replyAt: string | null; onDraft: (t: string) => void }) => (
@@ -47,11 +55,12 @@ beforeEach(() => {
   window.sessionStorage.clear();
   window.localStorage.clear();
   source.calls.length = 0;
+  source.error = null;
   routeRelay("/admin/saved-replies", () => ({ list: [
     row(1, "promo one", "Promo", 1), row(2, "source line one", "SRC1", 1), row(3, "other source line", "SRC2", 1),
   ] }));
 });
-afterEach(() => { cleanup(); onSend.mockClear(); source.dismiss.mockClear(); source.skip.mockClear(); source.markSent.mockClear(); });
+afterEach(() => { cleanup(); onSend.mockClear(); source.dismiss.mockClear(); source.skip.mockClear(); source.markSent.mockClear(); source.inserted.mockClear(); source.stepDraftSent.mockClear(); source.retry.mockClear(); });
 
 async function mount() {
   const { Composer } = await import("./Composer");
@@ -82,6 +91,41 @@ describe("the Composer's script source slot", () => {
     await waitFor(() => expect(source.markSent).toHaveBeenCalledWith("SRC1", 1));
     expect(window.localStorage.getItem("chatterly:scriptCursor:acc:7")).toBeNull();
     expect(onSend).toHaveBeenCalledWith({ text: "source line one", script: { scriptId: "SRC1", scriptStep: 1 }, clickedAt: expect.any(Number) });
+  });
+
+  it("tapping the source's step tells it; a load error shows its reason and a Retry", async () => {
+    await mount();
+    await waitFor(() => expect(bubble()).not.toBeNull());
+    expect(screen.queryByTestId("script-source-error")).toBeNull();
+    fireEvent.click(bubble()!);
+    expect(source.inserted).toHaveBeenCalledTimes(1);
+    cleanup();
+    source.error = "HTTP 502";
+    await mount();
+    expect((await screen.findByTestId("script-source-error")).textContent).toContain("Couldn't load the source script: HTTP 502");
+    fireEvent.click(screen.getByTestId("script-source-retry"));
+    expect(source.retry).toHaveBeenCalledTimes(1);
+  });
+
+  it("a send of the step action's draft tells the source once, edits allowed; a cleared draft does not", async () => {
+    await mount();
+    await waitFor(() => expect(bubble()).not.toBeNull());
+    fireEvent.click(screen.getByTestId("step-action"));
+    await waitFor(() => expect(ta().value).toBe("drafted for 2026-10-20T10:05:00Z"));
+    fireEvent.change(ta(), { target: { value: "drafted, edited" } });
+    await act(async () => { fireEvent.keyDown(ta(), { key: "Enter" }); });
+    await waitFor(() => expect(source.stepDraftSent).toHaveBeenCalledTimes(1));
+    expect(source.markSent).not.toHaveBeenCalled();
+    expect(onSend).toHaveBeenCalledWith(expect.objectContaining({ text: "drafted, edited" }));
+
+    fireEvent.click(screen.getByTestId("step-action"));
+    await waitFor(() => expect(ta().value).toBe("drafted for 2026-10-20T10:05:00Z"));
+    fireEvent.change(ta(), { target: { value: "" } });
+    fireEvent.change(ta(), { target: { value: "my own words" } });
+    await act(async () => { fireEvent.keyDown(ta(), { key: "Enter" }); });
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(2));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(source.stepDraftSent).toHaveBeenCalledTimes(1);
   });
 
   it("Skip goes to the source with the shown step and is disabled after loading", async () => {

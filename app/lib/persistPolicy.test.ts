@@ -28,14 +28,14 @@ function heavyCache(): QueryClient {
     pages: Array.from({ length: 8 }, (_, p) => ({ rows: Array.from({ length: 25 }, (_, i) => row(p * 25 + i)) })),
     pageParams: Array.from({ length: 8 }, (_, p) => p * 25),
   });
-  qc.setQueryData(["of-me", "a"], { id: 1, name: "me" });
+  qc.setQueryData(["accounts"], [{ id: "a", name: "me" }]);
   return qc;
 }
 
 describe("snapshotOptions", () => {
   it("a 30-thread, 200-fan cache saves only the chat list's first page and the small chrome keys", () => {
     const snap = save(heavyCache(), Date.now());
-    expect(snap.queries.map((q) => q.queryKey[0]).sort()).toEqual(["chats", "of-me"]);
+    expect(snap.queries.map((q) => q.queryKey[0]).sort()).toEqual(["accounts", "chats"]);
     const chats = snap.queries.find((q) => q.queryKey[0] === "chats")!.state.data as { pages: unknown[]; pageParams: unknown[] };
     expect(chats.pages).toHaveLength(1);
     expect(chats.pageParams).toEqual([0]);
@@ -59,7 +59,7 @@ describe("snapshotOptions", () => {
   it("drops a key unused for PER_QUERY_MAX_IDLE_MS", () => {
     const qc = new QueryClient();
     const now = Date.now();
-    qc.setQueryData(["of-me", "a"], { id: 1 });
+    qc.setQueryData(["accounts"], [{ id: "a" }]);
     expect(save(qc, now, () => now - PER_QUERY_MAX_IDLE_MS + 1).queries).toHaveLength(1);
     expect(save(qc, now, () => now - PER_QUERY_MAX_IDLE_MS).queries).toHaveLength(0);
   });

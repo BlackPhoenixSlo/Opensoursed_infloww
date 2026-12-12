@@ -10,6 +10,7 @@ vi.mock("./VaultPicker", async () =>
 
 import { clearChatDrafts, flushChatDrafts, hydrateChatDrafts } from "@/lib/chatDrafts";
 import { setPerfIdentity } from "@/lib/perfIdentity";
+import { staleGuards } from "@/lib/staleTab";
 import { pickSendAt, renderComposer, resetComposerHarness } from "./composerTestHarness";
 
 beforeEach(() => resetComposerHarness());
@@ -48,6 +49,19 @@ describe("Composer: lock text", () => {
     await user.type(price(), "6");
     await user.type(textbox(), "two{Enter}");
     expect(onSend).toHaveBeenCalledTimes(1);
+  });
+
+  it("a draft with more than text (price, lock) blocks the stale-tab reload; clearing it lifts the block", async () => {
+    const user = userEvent.setup();
+    await renderComposer();
+    await user.type(textbox(), "only text");
+    expect(staleGuards().draftExtras).toBe(false);
+    await user.click(ppvPill());
+    await user.type(await screen.findByRole("textbox", { name: "PPV price" }), "5");
+    await user.click(lock());
+    expect(staleGuards().draftExtras).toBe(true);
+    cleanup();
+    expect(staleGuards().draftExtras).toBe(false);
   });
 
   it("a refused schedule restores the lock with the price and text", async () => {

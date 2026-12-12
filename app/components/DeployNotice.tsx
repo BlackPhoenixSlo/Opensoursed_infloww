@@ -16,6 +16,7 @@ import {
 } from "@/lib/deployNotice";
 import { eventBus } from "@/lib/events";
 import { reloadFor } from "@/lib/reloadCause";
+import { watchStaleBuild } from "@/lib/staleTab";
 import { cn } from "@/lib/utils";
 
 const FLOAT = "fixed left-1/2 -translate-x-1/2 top-[calc(var(--shell-top,0px)+12px)] z-[45]";
@@ -25,6 +26,7 @@ export function DeployNotice() {
     const action = fromFrame(event);
     if (action) dispatchDeployNotice(action);
   }), []);
+  useEffect(() => watchStaleBuild(), []);
   const n = useDeployNotice();
   const accountId = useScopeAccountId();
   const doneRef = useRef<HTMLDivElement>(null);

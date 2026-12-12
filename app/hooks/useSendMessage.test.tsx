@@ -10,7 +10,8 @@ import { rosterCountsKey, resetRosterCountsModuleState } from "@/hooks/useRoster
 import { relay, relayOrdersSends, RelayError, sendTransportOutcome, type OFChatItem, type OFMessage, type VaultMedia } from "@/lib/relay";
 import { failMsg } from "@/lib/threadCache";
 import { BubbleStatusRow } from "@/components/chat/BubbleMeta";
-import { sendStash } from "@/lib/sendStash";
+import { clearSendStash, sendStash } from "@/lib/sendStash";
+import { staleGuards } from "@/lib/staleTab";
 import { noteSendInput } from "@/lib/sendPerf";
 import { UNCERTAIN_REASON } from "@/lib/sendFailure";
 import { chatterAccountsQuery } from "@/lib/chatterAccounts";
@@ -593,6 +594,18 @@ describe("useSendMessage sends one X-Op-Id per action", () => {
     expect(a).not.toBe(b);
   });
 
+  it("a failed send's red Retry bubble blocks the stale-tab reload until the retry delivers", async () => {
+    clearSendStash();
+    const result = render();
+    expect(staleGuards().stash).toBe(false);
+    vi.mocked(relay.post).mockRejectedValueOnce(new RelayError(400, { detail: { message: "no" } }));
+    let tempId = 0;
+    await act(async () => { tempId = (await result.current.send({ text: "keep me" }))!.tempId; });
+    expect(staleGuards().stash).toBe(true);
+    await act(async () => { await result.current.retry(tempId); });
+    expect(staleGuards().stash).toBe(false);
+  });
+
   it("bubble Retry after a definite failure resubmits the same id", async () => {
     const result = render();
     vi.mocked(relay.post).mockRejectedValueOnce(new RelayError(400, { detail: { message: "no" } }));
@@ -919,7 +932,7 @@ describe("useSendMessage chat.send timing", () => {
       await act(async () => { land([{ id: 5, type: "photo", files: null }]); await done; });
       await act(async () => { await Promise.resolve(); });
       const del = sendEvents().find((e) => e.phase === "done")!;
-      expect(del.meta).toMatchObject({ hasMedia: true, uploadWaitMs: 4_000, postMs: 0, totalMs: 4_000 });
+      expect(del.meta).toMatchObject({ hasMedia: true, uploadWaitMs: 4_000, mediaWaitMs: 4_000, postMs: 0, totalMs: 4_000 });
     } finally {
       clock.mockRestore();
     }
@@ -1010,7 +1023,8 @@ describe("useSendMessage chat.send timing", () => {
       await act(async () => { answerFirst({ id: 1, media: [] } as unknown as OFMessage); await Promise.all(sends); });
       const [second, first] = sendEvents().filter((e) => e.phase === "done");
       expect(first.meta).toMatchObject({ queueMs: 0, netMs: 3_000, reconcileMs: 700, totalMs: 3_700 });
-      expect(second.meta).toMatchObject({ queueMs: 0, netMs: 4_200, reconcileMs: 700, totalMs: 4_900 });
+      expect(second.meta).toMatchObject({ queueMs: 0, queueOn: "post", netMs: 4_200, reconcileMs: 700, totalMs: 4_900 });
+      expect(first.meta).not.toHaveProperty("queueOn");
       for (const f of ["holdMs", "preIdbMs", "postIdbMs", "path"]) expect(second.meta).not.toHaveProperty(f);
     } finally {
       clock.mockRestore();
@@ -1078,6 +1092,31 @@ describe("useSendMessage chat.send timing", () => {
     expect(sendEvents().map((e) => e.phase)).toEqual(["requested", "done"]);
     expect(sendEvents()[1].meta).toMatchObject({ confirmed: true });
     expect(thrown).toBeGreaterThan(0);
+  });
+
+  it("a throw at markMediaWait leaves an upload send delivered and confirmed", async () => {
+    const real = Date.now.bind(Date);
+    let thrown = 0;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => {
+      if (new Error().stack?.includes("markMediaWait")) { thrown += 1; throw new Error("clock broke"); }
+      return real();
+    });
+    onTestFinished(() => clock.mockRestore());
+    const handle = stubHandle();
+    const result = render(handle);
+    const file = new File(["x"], "a.jpg", { type: "image/jpeg" });
+    await act(async () => {
+      const s = (await result.current.send({
+        text: "pic", uploads: [{ file, previewUrl: null, done: Promise.resolve([{ id: 5, type: "photo", files: null }]), cancel: () => {} }],
+      }))!;
+      await s.settled;
+    });
+    expect(relay.post).toHaveBeenCalledTimes(1);
+    expect(handle.reconcileLocal).toHaveBeenCalledTimes(1);
+    expect(sendEvents().map((e) => e.phase)).toEqual(["requested", "done"]);
+    expect(sendEvents()[1].meta).toMatchObject({ confirmed: true });
+    expect(sendEvents()[1].meta).not.toHaveProperty("mediaWaitMs");
+    expect(thrown).toBe(2);
   });
 
   it("a failed POST ends netMs at the wire failure, not after error handling", async () => {

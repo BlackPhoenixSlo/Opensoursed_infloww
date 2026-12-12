@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import {
-  buildChanged, deployNoticeReducer, fmtCountdown, fromFrame, NOTICE_IDLE, pollDeployBuild,
+  buildChanged, deployNoticeReducer, liveBuild, fmtCountdown, fromFrame, NOTICE_IDLE, pollDeployBuild,
   type DeployNotice, type DeployNoticeAction,
 } from "@/lib/deployNotice";
 
@@ -91,6 +91,17 @@ describe("buildChanged", () => {
     vi.stubEnv("NEXT_PUBLIC_BUILD_ID", mine ?? "");
     expect(await buildChanged(fetchFn)).toBe(want);
     vi.unstubAllEnvs();
+  });
+});
+
+describe("liveBuild", () => {
+  const answer = (body: unknown) => vi.fn(async () => ({ ok: true, json: async () => body }) as Response);
+  it.each<[string, unknown, unknown]>([
+    ["old server with no flag → reload allowed", { id: "b2" }, { id: "b2", staleReload: true }],
+    ["server kill switch", { id: "b2", staleReload: false }, { id: "b2", staleReload: false }],
+    ["no id", { staleReload: true }, null],
+  ])("%s", async (_name, body, want) => {
+    expect(await liveBuild(answer(body))).toEqual(want);
   });
 });
 

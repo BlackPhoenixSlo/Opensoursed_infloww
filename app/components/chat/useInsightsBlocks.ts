@@ -1,9 +1,9 @@
 "use client";
 
 
-import { useCallback, useSyncExternalStore } from "react";
+import { useCallback } from "react";
 
-import { readStorage, subscribeToStorage } from "@/lib/storageSync";
+import { createKeyedStorage } from "@/lib/storageSync";
 
 export const INSIGHTS_BLOCKS = [
   "fan", "spending", "unsoldPpvs", "notes", "massExclude",
@@ -18,7 +18,7 @@ type Layout = { order: InsightsBlockId[]; hidden: InsightsBlockId[] };
 
 const STORAGE_KEY = "chatterly:fan-insights-blocks:v2";
 const EVENT = "chatterly-fan-insights-blocks-change";
-const subscribe = subscribeToStorage(EVENT);
+const insightsBlocksStore = createKeyedStorage(EVENT);
 
 const isId = (v: unknown): v is InsightsBlockId =>
   (INSIGHTS_BLOCKS as readonly unknown[]).includes(v);
@@ -45,28 +45,25 @@ function parsed(raw: string | null): Layout {
 }
 
 function write(next: Layout) {
-  try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-    window.dispatchEvent(new Event(EVENT));
-  } catch { }
+  insightsBlocksStore.write(STORAGE_KEY, JSON.stringify(next));
 }
 
 export function useInsightsBlocks(withheld: InsightsBlockId | null) {
-  const layout = parsed(useSyncExternalStore(subscribe, () => readStorage(STORAGE_KEY), () => null));
+  const layout = parsed(insightsBlocksStore.useRaw(STORAGE_KEY));
   const shown = layout.order.filter((id) => id !== withheld && !layout.hidden.includes(id));
   const removed = layout.order.filter((id) => id !== withheld && layout.hidden.includes(id));
 
   const reorder = useCallback((next: InsightsBlockId[]) => {
-    const cur = parsed(readStorage(STORAGE_KEY));
+    const cur = parsed(insightsBlocksStore.read(STORAGE_KEY));
     const queue = [...next];
     write({ ...cur, order: cur.order.map((id) => (id === withheld || cur.hidden.includes(id) ? id : queue.shift() ?? id)) });
   }, [withheld]);
   const remove = useCallback((id: InsightsBlockId) => {
-    const cur = parsed(readStorage(STORAGE_KEY));
+    const cur = parsed(insightsBlocksStore.read(STORAGE_KEY));
     if (!cur.hidden.includes(id)) write({ ...cur, hidden: [...cur.hidden, id] });
   }, []);
   const add = useCallback((id: InsightsBlockId) => {
-    const cur = parsed(readStorage(STORAGE_KEY));
+    const cur = parsed(insightsBlocksStore.read(STORAGE_KEY));
     if (cur.hidden.includes(id)) write({ ...cur, hidden: cur.hidden.filter((h) => h !== id) });
   }, []);
 

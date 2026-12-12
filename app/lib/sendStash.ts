@@ -55,6 +55,9 @@ export const sendStash = {
     deliveredIds.add(tempId);
     if (deliveredIds.size > DELIVERED_CAP) deliveredIds.delete(deliveredIds.values().next().value as number);
   },
+  size(): number {
+    return entries.size;
+  },
   delivered(tempId: number): boolean {
     return deliveredIds.has(tempId);
   },

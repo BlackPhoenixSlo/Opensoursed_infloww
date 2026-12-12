@@ -428,6 +428,7 @@ async def resume_removals(ids: list[str], *, wait: bool = False) -> None:
 async def tear_down(account_id: str, *, wait: bool = False, tell_control: bool = True, keep_mark: bool = False) -> None:
     import leak_tracker
     import notifications_api
+    import of_ws
     import relay_cache
     import relay_host
     import vault_cache
@@ -438,6 +439,7 @@ async def tear_down(account_id: str, *, wait: bool = False, tell_control: bool =
         async with leak_tracker.removing_watches(account_id, tell_control=tell_control):
             watches_ready = True
             relay_host.stop_account_pump(account_id)
+            of_ws.forget_account(account_id)
             relay_host.invalidate_client(account_id)
             # Purge caches so a re-added account can't read the prior session's chats/vault; best-effort.
             try:

@@ -14,6 +14,7 @@ import { useOfReadGate } from "@/hooks/useOfReadGate";
 import { gateOptions } from "@/lib/ofReadGate";
 import {
   mapOfTypeToKey,
+  historyIds,
   readNotifHistory,
   type CachedNotification,
   type NotifTypeKey,
@@ -162,7 +163,7 @@ export function mergeMoneyRows(
     for (const c of history[aid] ?? []) {
       const key = c.typeKey ?? mapOfTypeToKey(c.type);
       if (!isMoney(key)) continue;
-      if (seenIds.has(`${aid}:${c.id}`)) continue;
+      if (historyIds(c).some((id) => seenIds.has(`${aid}:${id}`))) continue;
       const ts = c.createdAt ? Date.parse(c.createdAt) || 0 : 0;
       acc.push({
         n: {

@@ -433,8 +433,13 @@ services:
       # /ws/*, /img, /health to this URL.
       RELAY_URL: "http://openinflowwww-relay:8787"
       BIO_URL: "${BIO_URL:-http://openinflowwww-bio:8788}"
+      STALE_TAB_RELOAD: "${STALE_TAB_RELOAD:-}"
       # The one origin allowed to post the site's login/signup forms (/site-auth).
       SITE_URL: "${SITE_URL:-}"
+    volumes:
+      # Old builds' /_next/static files (app/lib/staticKeep.js): an open tab on the build before a deploy
+      # still loads its lazy chunks. Pruned at each start: 2 builds back always, up to 10 within 24 h.
+      - app-static:/app/static-keep
     depends_on:
       openinflowwww-relay:
         # service_healthy is the correct signal now that the relay's
@@ -550,3 +555,6 @@ networks:
   # `external: true` means compose won't try to create or delete it.
   n8n_default:
     external: true
+
+volumes:
+  app-static: {}

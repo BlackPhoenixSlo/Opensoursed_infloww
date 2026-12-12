@@ -17,16 +17,17 @@ import { useWatcherAccounts } from "@/hooks/useAccounts";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { installGlobalErrorHandlers } from "@/lib/errorReporter";
 import { perfBoot } from "@/lib/perfLog";
+import { watchSendPath } from "@/lib/sendPerf";
 import { registerImageSW } from "@/lib/registerImageSW";
 import { inNativeShell, install as installNativeShell, leaveTarget, navigateToServer } from "@/lib/nativeShell";
 import { leaveServer, listenNotificationClicks } from "@/lib/webPush";
 import { createIdbPersister, LEGACY_LOCALSTORAGE_KEY, persistQueryClientLazily } from "@/lib/rqPersister";
 import { onScreenRefreshed } from "@/lib/screenBundle";
-import { snapshotOptions } from "@/lib/persistPolicy";
+import { shouldPersistKey, snapshotOptions } from "@/lib/persistPolicy";
 import { STALE_CELL_GEN_EVENT, chatListRetry, queryRetry, threadRetryDelay } from "@/lib/relay";
 
 // Bump when the persisted cache shape changes, else old snapshots render as garbage.
-const CACHE_BUSTER = "v3.5";
+const CACHE_BUSTER = "v3.6";
 const PERSIST_MAX_AGE = 24 * 60 * 60 * 1000;
 
 function DropWatcherScope() {
@@ -71,6 +72,7 @@ export default function Providers({ children }: { children: React.ReactNode }) {
     if (leaveTo) void leaveServer(leaveTo, navigateToServer);
     const unlistenPush = listenNotificationClicks();
     perfBoot();
+    watchSendPath();
     return () => {
       unlistenPush();
       uninstallShell();
@@ -117,6 +119,7 @@ export default function Providers({ children }: { children: React.ReactNode }) {
       maxAge: PERSIST_MAX_AGE,
       buster: CACHE_BUSTER,
       dehydrateOptions: () => snapshotOptions(usedAt),
+      shouldPersistQueryKey: shouldPersistKey,
     });
     const restored = () => setIsRestoring(false);
     restorePromise.then(restored, restored);

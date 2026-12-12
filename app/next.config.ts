@@ -112,7 +112,7 @@ export function mirrorEnv(exists: (dir: string) => boolean, appRoot: string): Re
 }
 
 export default function config(phase: string): NextConfig {
-  // Dev/build only: `next start` (Docker runner has no lib/) loads this file too.
+  // Dev/build only: `next start` (Docker runner has no lib/pluginBarrel.js) loads this file too.
   if (phase === PHASE_DEVELOPMENT_SERVER || phase === PHASE_PRODUCTION_BUILD) {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const { writePluginBarrel } = require("./lib/pluginBarrel.js") as { writePluginBarrel: (appRoot: string) => string[] };

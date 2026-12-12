@@ -10,6 +10,7 @@ vi.mock("./VaultPicker", async () =>
 import { fanLanguageKey, REMEMBERED_FAN_LANGUAGES_KEY } from "@/lib/fanLanguage";
 import { readChatDraft } from "@/lib/chatDrafts";
 import { resetTranslationsForTests } from "@/hooks/useTranslations";
+import { staleGuards } from "@/lib/staleTab";
 import { SEND_TRANSLATE_TIMEOUT_MS } from "./outboundSend";
 import { renderWithProviders } from "@/test-utils";
 import { HeaderTranslate } from "./HeaderTranslate";
@@ -62,6 +63,36 @@ describe("Composer: send replies in the Fan's language", () => {
     await user.click(screen.getByRole("button", { name: "Translation" }));
     expect(screen.getByRole("region", { name: "Translate my message" })).toBeInTheDocument();
     expect(screen.queryByRole("switch", { name: "Send replies in the fan's language" })).toBeNull();
+  });
+
+  it("a send waiting on its translation holds the stale-tab reload until the plan ends", async () => {
+    mode = "hold";
+    const user = userEvent.setup();
+    const { onSend } = await renderComposer({ fanId: FAN, detectedLanguage: "de" });
+
+    await user.type(textbox(), "hello");
+    expect(await screen.findByRole("button", { name: "Send in German" })).toBeEnabled();
+    expect(staleGuards().held).toBe(false);
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(pending).toHaveLength(1));
+    expect(staleGuards().held).toBe(true);
+    await release();
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(staleGuards().held).toBe(false));
+  });
+
+  it("a failed translation still lets the stale-tab reload go", async () => {
+    mode = "hold";
+    const user = userEvent.setup();
+    await renderComposer({ fanId: FAN, detectedLanguage: "de" });
+
+    await user.type(textbox(), "hello");
+    expect(await screen.findByRole("button", { name: "Send in German" })).toBeEnabled();
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(pending).toHaveLength(1));
+    expect(staleGuards().held).toBe(true);
+    await act(async () => { pending.splice(0).forEach((r) => r({ results: [null] })); });
+    await waitFor(() => expect(staleGuards().held).toBe(false));
   });
 
   it("a detected German Fan: Enter asks for German with an English hint and sends the German text", async () => {

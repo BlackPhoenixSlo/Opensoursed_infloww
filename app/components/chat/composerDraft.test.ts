@@ -5,7 +5,7 @@ import { PRICE_NOTE } from "@/lib/sendGuards";
 
 import {
   EMPTY_DRAFT, FAILED_UPLOAD_NOTE, PAID_EMPTY_NOTE, afterRefusedSchedule, type LiveDraft, buildSendArgs, canSend, composerDraft, composerView,
-  effectivePreviewCount, isEmptyDraft, isScheduling, quickScriptInsertReason, richText, sendBlockedReason, sentReplyId,
+  draftRestorable, effectivePreviewCount, isEmptyDraft, isScheduling, quickScriptInsertReason, richText, sendBlockedReason, sentReplyId,
   type ComposerDraft, type DraftAction, type SendCtx, type ViewCtx,
 } from "./composerDraft";
 import type { PickedTemplate } from "./TemplatePicker";
@@ -63,7 +63,11 @@ describe("composerDraft", () => {
     ["clearPpv empties the row, keeps tags, the Script step and its markup", FULL, [{ type: "clearPpv", text: "hi" }],
       { ...EMPTY_DRAFT, taggedCreators: [tag(7)], script: STEP, rich: FULL.rich, mode: FULL.mode, replyId: 42 }],
     ["dropScript (the FM bubble's AI draft) forgets the Script step and its saved reply only", FULL,
-      [{ type: "dropScript" }], { script: null, replyId: null }],
+      [{ type: "dropScript" }], { script: null, replyId: null, stepDraft: true }],
+    ["the step draft tag survives edits", FULL, [{ type: "dropScript" }, { type: "editText", to: "hey edited" }],
+      { script: null, replyId: null, stepDraft: true }],
+    ["emptying the text drops the step draft tag", FULL, [{ type: "dropScript" }, { type: "editText", to: "  " }],
+      { script: null, replyId: null }],
     ["endScript detaches the matching step and keeps its saved reply", FULL,
       [{ type: "endScript", scriptId: "s1" }], { script: null, replyId: 42 }],
     ["endScript leaves a different script loaded", FULL, [{ type: "endScript", scriptId: "s2" }], {}],
@@ -71,10 +75,17 @@ describe("composerDraft", () => {
       { ...EMPTY_DRAFT, mode: { toolbar: true, rich: true } }],
     ["restore is the snapshot", draft({ price: "3" }), [{ type: "restore", snapshot: FULL }], FULL],
     ["restore clears pending Script sends", EMPTY_DRAFT,
-      [{ type: "restore", snapshot: { ...FULL, pendingScriptSend: { accountId: "creator", fanId: "fan" } } }],
+      [{ type: "restore", snapshot: { ...FULL, pendingScriptSend: { to: { accountId: "creator", fanId: "fan" } } } }],
       { ...FULL, pendingScriptSend: null }],
   ])("%s", (_name, start, actions, want) => {
     expect(run(start, ...actions)).toEqual({ ...start, ...want });
+  });
+
+  it("a template, sent or clear over a step draft drops its tag", () => {
+    const tagged = run(EMPTY_DRAFT, { type: "dropScript" });
+    expect(run(tagged, { type: "pickTemplate", t: tpl({}), allowRich: false }).stepDraft).toBe(false);
+    expect(run(tagged, { type: "sent" }).stepDraft).toBe(false);
+    expect(run(tagged, { type: "clear" }).stepDraft).toBe(false);
   });
 
   it("sent clears lockedText, so the next PPV is not text-locked (it used to leak)", () => {
@@ -93,13 +104,15 @@ describe("composerDraft", () => {
     const recipient = { accountId: "creator", fanId: "fan" };
 
     it.each([
-      ["insert", undefined, false, null],
-      ["double-click", recipient, false, recipient],
-      ["consumed double-click", recipient, true, null],
-    ] as const)("%s records only unconsumed send intent", (_name, sendTo, consume, expected) => {
-      const picked = run(FULL, { type: "pickTemplate", t: tpl({}), allowRich: false, sendTo });
+      ["insert", undefined, 40, false, null],
+      ["double-click", recipient, undefined, false, { to: recipient }],
+      ["double-click with its event time", recipient, 40, false, { to: recipient, inputTs: 40 }],
+      ["consumed double-click", recipient, 40, true, null],
+    ] as const)("%s records only unconsumed send intent", (_name, sendTo, inputTs, consume, expected) => {
+      const picked = run(FULL, { type: "pickTemplate", t: tpl({}), allowRich: false, sendTo, inputTs });
       const next = consume ? run(picked, { type: "consumeScriptSend" }) : picked;
-      expect(next.pendingScriptSend).toBe(expected);
+      expect(next.pendingScriptSend).toEqual(expected);
+      if (next.pendingScriptSend) expect(next.pendingScriptSend.to).toBe(recipient);
     });
 
     it("a paid template replaces media, price, lock, previews and GIF; its tags join", () => {
@@ -434,7 +447,7 @@ describe("afterRefusedSchedule", () => {
   it("only what `sent` leaves is empty: every draft field counts", () => {
     expect(isEmptyDraft(run(FULL, { type: "sent" }))).toBe(true);
     expect(isEmptyDraft(run(FULL, { type: "clear" }))).toBe(true);
-    for (const k of (Object.keys(EMPTY_DRAFT) as (keyof ComposerDraft)[]).filter((k) => k !== "mode" && k !== "pendingScriptSend")) {
+    for (const k of (Object.keys(EMPTY_DRAFT) as (keyof ComposerDraft)[]).filter((k) => k !== "mode" && k !== "pendingScriptSend" && k !== "stepDraft")) {
       expect(FULL[k], k).not.toEqual(EMPTY_DRAFT[k]);
       expect(isEmptyDraft({ ...EMPTY_DRAFT, [k]: FULL[k] }), k).toBe(false);
     }
@@ -451,5 +464,23 @@ describe("quickScriptInsertReason", () => {
     { vaultMedia: true, historyLoaded: false, placeholder: false, sensitive: true, expected: "Sensitive words" },
   ])("returns $expected with vault media $vaultMedia, history loaded $historyLoaded, sensitive $sensitive", ({ expected, ...input }) => {
     expect(quickScriptInsertReason(input)).toBe(expected);
+  });
+});
+
+describe("draftRestorable: only what a reload restores (text, rich markup)", () => {
+  it.each([
+    ["empty", {}, true],
+    ["rich markup + mode", { rich: { html: "<b>x</b>", plain: "x" }, mode: { ...EMPTY_DRAFT.mode, rich: true } }, true],
+    ["price", { price: "5" }, false],
+    ["PPV row open", { priceOpen: true }, false],
+    ["locked text", { lockedText: true }, false],
+    ["media", { attached: [{ id: 1 } as VaultMedia] }, false],
+    ["schedule", { scheduleAt: "2026-12-12T10:00" }, false],
+    ["GIF", { pickedGifs: [{ id: "g" } as never] }, false],
+    ["script step", { script: { scriptId: "s", scriptStep: 1 } }, false],
+    ["reply quote", { replyId: 9 }, false],
+    ["queued script send", { pendingScriptSend: { accountId: "a", fanId: 1 as never } }, false],
+  ] as const)("%s", (_, over, want) => {
+    expect(draftRestorable({ ...EMPTY_DRAFT, ...over } as ComposerDraft)).toBe(want);
   });
 });

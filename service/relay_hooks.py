@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import importlib
+import logging
 from datetime import datetime
 from pathlib import Path
 from types import ModuleType
@@ -22,10 +23,14 @@ thread_click_read: list[Callable[[str, int, int], None]] = []
 send_failed: list[Callable[[str, int, HTTPException], None]] = []
 mute: list[Callable[[str, int, bool], None]] = []
 socket_reconnected: list[Callable[[str], None]] = []
+socket_replaced: list[Callable[[str], None]] = []
 background_loops: list[Callable[[], None]] = []
 blast_scrape_gates: list[Callable[["AsyncSession", str], Awaitable[bool]]] = []
 fan_row_fields: list[Callable[["Fan"], dict[str, Any]]] = []
 other_feature_words: list[str] = []
+
+
+log = logging.getLogger("of-relay.hooks")
 
 
 def import_wirings() -> list[ModuleType]:
@@ -84,8 +89,20 @@ def fire_mute(chat_id: int, muted: bool, *, account_id: str) -> None:
 
 
 def fire_socket_reconnected(account_id: str) -> None:
-    for hook in socket_reconnected:
-        hook(account_id)
+    _fire_each(socket_reconnected, account_id)
+
+
+def fire_socket_replaced(account_id: str) -> None:
+    _fire_each(socket_replaced, account_id)
+
+
+def _fire_each(hooks: list[Callable[[str], None]], account_id: str) -> None:
+    for hook in hooks:
+        try:
+            hook(account_id)
+        except Exception:  # noqa: BLE001 — one listener never costs the others
+            log.warning("socket hook %s failed account=%s", getattr(hook, "__module__", hook), account_id,
+                        exc_info=True)
 
 
 def start_background_loops() -> None:

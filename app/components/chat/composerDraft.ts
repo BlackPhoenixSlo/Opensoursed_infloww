@@ -82,8 +82,10 @@ export interface SendArgs {
 
 export type ScriptRecipient = Readonly<{ accountId: string | null; fanId: FanId }>;
 
+export type PendingScriptSend = Readonly<{ to: ScriptRecipient; inputTs?: number }>;
+
 export interface ComposerDraft {
-  pendingScriptSend: ScriptRecipient | null;
+  pendingScriptSend: PendingScriptSend | null;
   price: string;
   priceOpen: boolean;
   lockedText: boolean;
@@ -97,13 +99,14 @@ export interface ComposerDraft {
   rich: { html: string; plain: string } | null;
   mode: RichMode;
   replyId: number | null;
+  stepDraft: boolean;
 }
 
 export const EMPTY_DRAFT: ComposerDraft = {
   pendingScriptSend: null,
   price: "", priceOpen: false, lockedText: false, attached: [], previewCount: 0,
   scheduleOpen: false, scheduleAt: "", taggedCreators: [], pickedGifs: [], script: null, rich: null, replyId: null,
-  mode: PLAIN_MODE,
+  mode: PLAIN_MODE, stepDraft: false,
 };
 
 const PPV_EMPTY: Pick<
@@ -122,7 +125,7 @@ function unlinked(left: Pick<ComposerDraft, "attached" | "pickedGifs">, text: st
 }
 
 export type DraftAction =
-  | { type: "pickTemplate"; t: PickedTemplate; allowRich: boolean; sendTo?: ScriptRecipient }
+  | { type: "pickTemplate"; t: PickedTemplate; allowRich: boolean; sendTo?: ScriptRecipient; inputTs?: number }
   | { type: "editText"; to: string }
   | { type: "consumeScriptSend" }
   | { type: "aa" }
@@ -155,13 +158,15 @@ export function composerDraft(s: ComposerDraft, a: DraftAction): ComposerDraft {
       const mode = richMode(s.mode, { type: "loaded", formatted: !!rich, allowed: a.allowRich });
       return {
         ...applyTemplate(s, a.t), priceOpen: a.t.price > 0, script, rich, mode, replyId: a.t.replyId ?? null,
-        pendingScriptSend: a.sendTo ?? null,
+        pendingScriptSend: a.sendTo ? { to: a.sendTo, inputTs: a.inputTs } : null, stepDraft: false,
       };
     }
     case "consumeScriptSend":
       return { ...s, pendingScriptSend: null };
-    case "editText":
-      return s.replyId != null && unlinked(s, a.to) ? { ...s, replyId: null } : s;
+    case "editText": {
+      const next = s.stepDraft && a.to.trim() === "" ? { ...s, stepDraft: false } : s;
+      return next.replyId != null && unlinked(next, a.to) ? { ...next, replyId: null } : next;
+    }
     case "aa":
       return { ...s, mode: richMode(s.mode, { type: "aa", formatted: s.rich != null }) };
     case "setRich": {
@@ -226,7 +231,7 @@ export function composerDraft(s: ComposerDraft, a: DraftAction): ComposerDraft {
     case "endScript":
       return s.script?.scriptId === a.scriptId ? { ...s, script: null } : s;
     case "dropScript":
-      return { ...s, script: null, replyId: null };
+      return { ...s, script: null, replyId: null, stepDraft: true };
     case "sent":
     case "clear":
       return { ...EMPTY_DRAFT, mode: richMode(s.mode, { type: "sent" }) };
@@ -241,6 +246,10 @@ export function isEmptyDraft(d: ComposerDraft): boolean {
     !d.scheduleOpen && d.scheduleAt === "" && d.taggedCreators.length === 0 && d.pickedGifs.length === 0 &&
     d.script == null && d.rich == null && d.replyId == null
   );
+}
+
+export function draftRestorable(d: ComposerDraft): boolean {
+  return d.pendingScriptSend == null && isEmptyDraft({ ...d, rich: null });
 }
 
 export function richFromEditor(value: string, plainOf: (html: string) => string): { text: string; rich: ComposerDraft["rich"] } {

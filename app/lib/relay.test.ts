@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   nextGen, API_KEY_ERROR_EVENT, ApiKeyError, RelayError, STALE_CELL_GEN_EVENT, chatListRetry, describeLoadError, isDeepRefused,
-  isRateLimited, isUnknownAccount, prefetchScreenBundle, queryRetry, relay, relayFile, relayOrdersSends, request, resetCellGens, shownThreadError, threadRetryDelay,
+  isRateLimited, isUnknownAccount, prefetchScreenBundle, queryRetry, relay, relayFile, relayOrdersSends, relayWriteIdleMs, request, resetCellGens, shownThreadError, threadRetryDelay,
   type ApiKeyErrorPayload,
 } from "@/lib/relay";
 import { isPlatformLacks } from "@/lib/refusalDetail";
@@ -227,6 +227,29 @@ describe("request › send order support", () => {
   });
 });
 
+
+describe("request › write activity", () => {
+  afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
+  it("a non-GET in flight reads as busy, then idle time counts from when it finished; GETs never count", async () => {
+    vi.useFakeTimers();
+    let answer: (r: Response) => void = () => {};
+    vi.stubGlobal("fetch", vi.fn((_u: string, init?: RequestInit) => init?.method === "POST"
+      ? new Promise<Response>((r) => { answer = r; }) : Promise.resolve(new Response("{}"))));
+    vi.advanceTimersByTime(120_000);
+    const before = relayWriteIdleMs();
+    await request("/admin/x", { method: "GET" }).catch(() => {});
+    expect(relayWriteIdleMs()).toBeGreaterThanOrEqual(before);
+    const post = request("/api/of/v2/chats/1/messages", { method: "POST", body: "{}" }).catch(() => {});
+    await vi.advanceTimersByTimeAsync(0);
+    expect(relayWriteIdleMs()).toBe(0);
+    vi.advanceTimersByTime(5_000);
+    expect(relayWriteIdleMs()).toBe(0);
+    answer(new Response("{}"));
+    await post;
+    vi.advanceTimersByTime(61_000);
+    expect(relayWriteIdleMs()).toBe(61_000);
+  });
+});
 
 describe("request › cache mode", () => {
   afterEach(() => vi.unstubAllGlobals());

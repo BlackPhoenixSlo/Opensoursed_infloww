@@ -560,6 +560,72 @@ async def case_fleet_reconnect_runs_five_at_a_time():
     assert peak[0] <= 5, peak
 
 
+async def case_reconnect_rereads_the_tier_after_the_poll_in_flight():
+    _all_polled_long_ago()
+    reads: list[str] = []
+    gate = asyncio.Event()
+
+    async def _tick(aid):
+        reads.append(aid)
+        if len(reads) == 1:
+            await gate.wait()
+            DEAD[aid] = "otp_required"
+            return {"outcome": decide.Outcome("dead", reason="otp_required")}
+        return {"outcome": decide.Outcome("ok")}
+    try:
+        async with _patched(_tick, live=[AUTO]):
+            pp._poll_inflight.clear()
+            in_flight = pp._single_flight(AUTO, "fast")
+            while not reads:
+                await asyncio.sleep(0)
+            _wired()
+            relay_hooks.fire_socket_reconnected(AUTO)
+            await asyncio.sleep(0.1)
+            gate.set()
+            await in_flight
+            await _reconnect()
+    finally:
+        DEAD.pop(AUTO, None)
+    assert reads == [AUTO], f"the poll in flight found the session dead: no second GET, got {reads}"
+
+
+async def case_reconnect_rereads_the_tier_inside_the_fleet_limit():
+    _all_polled_long_ago()
+    reads: list[str] = []
+    try:
+        async with _patched(_ok_tick(reads), live=[AUTO]):
+            pp._poll_limit = None
+            sem = pp._limiter()
+            for _ in range(pp._FAST_POLL_CONCURRENCY):
+                await sem.acquire()
+            _wired()
+            relay_hooks.fire_socket_reconnected(AUTO)
+            await asyncio.sleep(0.1)
+            DEAD[AUTO] = "otp_required"
+            for _ in range(pp._FAST_POLL_CONCURRENCY):
+                sem.release()
+            await _reconnect()
+    finally:
+        DEAD.pop(AUTO, None)
+    assert reads == [], f"dead while waiting for a slot: no GET, got {reads}"
+
+
+async def case_a_failing_listener_never_costs_the_purchase_poll():
+    _all_polled_long_ago()
+    reads: list[str] = []
+
+    def _boom(_aid):
+        raise RuntimeError("listener down")
+    _wired()
+    relay_hooks.socket_reconnected.insert(0, _boom)
+    try:
+        async with _patched(_ok_tick(reads), live=[AUTO]):
+            await _reconnect(AUTO)
+    finally:
+        relay_hooks.socket_reconnected.remove(_boom)
+    assert reads == [AUTO], reads
+
+
 @contextlib.asynccontextmanager
 async def _failing_feed(gate: asyncio.Event, failures: list[str]):
     async def _tick(aid):

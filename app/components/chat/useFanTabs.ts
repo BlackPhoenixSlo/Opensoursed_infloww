@@ -1,12 +1,12 @@
 "use client";
 
 
-import { useCallback, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef } from "react";
 
 import { useAccounts, usePlatformAccounts } from "@/hooks/useAccounts";
 import { useEmployeeKey } from "@/hooks/useEmployeeKey";
 import { fanIdFromParam, type FanId } from "@/lib/fanId";
-import { readStorage, subscribeToStorage } from "@/lib/storageSync";
+import { createKeyedStorage } from "@/lib/storageSync";
 
 export type FanTab = { accountId: string; fanId: FanId; name: string };
 
@@ -23,7 +23,7 @@ type StoredTab = { accountId: string; fanId: string; name: string };
 const KEY_PREFIX = "chatterly:fan-tabs:v1:";
 const EVENT = "chatterly-fan-tabs-change";
 const NO_TABS: FanTab[] = [];
-const subscribe = subscribeToStorage(EVENT);
+const fanTabsStore = createKeyedStorage(EVENT);
 
 function isStoredTab(v: unknown): v is StoredTab {
   if (typeof v !== "object" || v === null) return false;
@@ -62,7 +62,7 @@ export function useFanTabs(creatorId: string | null = null): {
 } {
   const employeeKey = useEmployeeKey();
   const storageKey = employeeKey === null ? null : `${KEY_PREFIX}${employeeKey}`;
-  const raw = useSyncExternalStore(subscribe, () => readStorage(storageKey), () => null);
+  const raw = fanTabsStore.useRaw(storageKey);
   const stored = useMemo(() => parseTabs(raw), [raw]);
 
   const accounts = useAccounts();
@@ -78,11 +78,10 @@ export function useFanTabs(creatorId: string | null = null): {
 
   const update = useCallback(<R extends string>(change: (prev: FanTab[]) => FanTab[] | R): R | null => {
     if (storageKey === null) throw new Error("useFanTabs: the Employee is unresolved; gate on employeeKey");
-    const next = change(parseTabs(readStorage(storageKey)));
+    const next = change(parseTabs(fanTabsStore.read(storageKey)));
     if (typeof next === "string") return next;
     const stored: StoredTab[] = next.map((t) => ({ accountId: t.accountId, fanId: String(t.fanId), name: t.name }));
-    window.localStorage.setItem(storageKey, JSON.stringify(stored));
-    window.dispatchEvent(new Event(EVENT));
+    fanTabsStore.write(storageKey, JSON.stringify(stored));
     return null;
   }, [storageKey]);
 

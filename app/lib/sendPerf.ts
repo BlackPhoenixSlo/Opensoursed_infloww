@@ -22,6 +22,11 @@ export interface SendPerf {
   queueAt?: number;
   answerAt?: number;
   inputDelayMs?: number;
+  handAt?: number;
+  translateMs?: number;
+  mediaFrom?: number;
+  mediaTo?: number;
+  queueOn?: "post" | "answer";
 }
 
 export function eventMs(timeStamp: number): number | undefined {
@@ -30,18 +35,99 @@ export function eventMs(timeStamp: number): number | undefined {
   return typeof origin === "number" ? origin + timeStamp : undefined;
 }
 
-const INPUT_KEEP = 16;
-const INPUT_DELAY_MAX_MS = 60_000;
-const inputDelays = new Map<number, number>();
+const NOTE_KEEP = 16;
+const NOTE_MAX_MS = 60_000;
+type Notes = { inputDelayMs?: number; translateMs?: number };
+const notes = new Map<number, Notes>();
+
+function note(clickedAt: number, field: keyof Notes, ms: number, keepBad = false): void {
+  bestEffort(() => {
+    const ok = ms >= 0 && ms <= NOTE_MAX_MS;
+    if (!ok && !keepBad) return;
+    notes.set(clickedAt, { ...notes.get(clickedAt), [field]: ok ? ms : NaN });
+    if (notes.size > NOTE_KEEP) notes.delete(notes.keys().next().value!);
+  });
+}
 
 export function noteSendInput(clickedAt: number, timeStamp: number | undefined): void {
   bestEffort(() => {
     const at = timeStamp == null ? undefined : eventMs(timeStamp);
-    const delay = at == null ? NaN : clickedAt - at;
-    if (!(delay >= 0 && delay <= INPUT_DELAY_MAX_MS)) return;
-    inputDelays.set(clickedAt, delay);
-    if (inputDelays.size > INPUT_KEEP) inputDelays.delete(inputDelays.keys().next().value!);
+    note(clickedAt, "inputDelayMs", at == null ? NaN : clickedAt - at);
   });
+}
+
+export function noteSendTranslated(clickedAt: number | undefined, ms: number): void {
+  if (clickedAt != null) note(clickedAt, "translateMs", ms, true);
+}
+
+const BUSY_KEEP = 64;
+const longTasks: Array<{ at: number; end: number }> = [];
+const sendEntries: Array<{ at: number; stallMs: number }> = [];
+const SEND_URL = /\/api\/of\/v2\/chats\/[^/?]+\/messages(?:\?|$)/;
+let watching = false;
+let watchedSince: number | undefined;
+let lostUntil = -Infinity;
+let watchers: PerformanceObserver[] = [];
+let drains: Array<() => void> = [];
+
+const perfToDate = () => Date.now() - performance.now();
+
+function observe(type: string, onEntry: (e: PerformanceEntry, off: number) => void): boolean {
+  if (!PerformanceObserver.supportedEntryTypes?.includes(type)) return false;
+  const take = (read: () => PerformanceEntryList) => bestEffort(() => {
+    const off = perfToDate();
+    for (const e of read()) onEntry(e, off);
+  });
+  const po = new PerformanceObserver((list) => take(() => list.getEntries()));
+  po.observe({ type });
+  watchers.push(po);
+  drains.push(() => take(() => po.takeRecords()));
+  return true;
+}
+
+export function watchSendPath(): void {
+  if (watching) return;
+  watching = true;
+  bestEffort(() => {
+    if (typeof PerformanceObserver !== "function") return;
+    const busy = observe("longtask", (e, off) => {
+      longTasks.push({ at: off + e.startTime, end: off + e.startTime + e.duration });
+      if (longTasks.length > BUSY_KEEP) lostUntil = Math.max(lostUntil, longTasks.shift()!.end);
+    });
+    observe("resource", (e, off) => {
+      const r = e as PerformanceResourceTiming;
+      if (!SEND_URL.test(r.name) || r.name.includes("limit=") || !(r.requestStart > 0)) return;
+      sendEntries.push({ at: off + r.startTime, stallMs: r.requestStart - r.startTime });
+      if (sendEntries.length > NOTE_KEEP) sendEntries.shift();
+    });
+    if (busy) watchedSince = Date.now();
+  });
+}
+
+export function resetSendPathWatch(): void {
+  for (const po of watchers) po.disconnect();
+  watchers = [];
+  drains = [];
+  watching = false;
+  longTasks.length = 0;
+  sendEntries.length = 0;
+  watchedSince = undefined;
+  lostUntil = -Infinity;
+}
+
+function busyMs(from: number, to: number): { busyMs?: number } {
+  if (watchedSince == null || watchedSince > from || lostUntil > from || !(to >= from)) return {};
+  let ms = 0;
+  for (const t of longTasks) ms += Math.max(0, Math.min(t.end, to) - Math.max(t.at, from));
+  return { busyMs: Math.round(ms) };
+}
+
+const STALL_MATCH_MS = 50;
+function stallMs(postAt: number | null, answerAt: number | undefined): { stallMs?: number } {
+  if (postAt == null || answerAt == null) return {};
+  const near = sendEntries.filter((e) => Math.abs(e.at - postAt) <= STALL_MATCH_MS);
+  const hit = near.sort((a, b) => Math.abs(a.at - postAt) - Math.abs(b.at - postAt))[0];
+  return hit && hit.stallMs >= 0 && hit.stallMs <= answerAt - postAt ? { stallMs: Math.round(hit.stallMs) } : {};
 }
 
 function bestEffort(emit: () => void): void {
@@ -90,14 +176,17 @@ export function startSendPerf(
   const p: SendPerf = { opId: "", accountId, hasMedia, startedAt: Date.now(), postAt: null };
   if (clickedAt != null) {
     bestEffort(() => {
-      p.inputDelayMs = inputDelays.get(clickedAt);
-      inputDelays.delete(clickedAt);
+      const n = notes.get(clickedAt);
+      notes.delete(clickedAt);
+      p.inputDelayMs = n?.inputDelayMs;
+      p.translateMs = n?.translateMs;
     });
   }
   bestEffort(() => {
     const age = clickedAt == null ? -1 : nowMs() - clickedAt;
     p.opId = perfOpId(SEND_KIND);
     if (age < 0) return perfLog(p.opId, SEND_KIND, "requested", { accountId, hasMedia, retry });
+    p.handAt = p.startedAt;
     p.startedAt -= age;
     perfLog(p.opId, SEND_KIND, "requested", { accountId, hasMedia, retry }, clickedAt);
   });
@@ -109,8 +198,23 @@ export function sendPerfPainted(tempId: number): void {
   bestEffort(() => perfPaintOnce(sendPaintKey(tempId), SEND_KIND));
 }
 
+export function markMediaWait(p: SendPerf, done: boolean): void {
+  bestEffort(() => {
+    if (done) p.mediaTo = Date.now();
+    else p.mediaFrom = Date.now();
+  });
+}
+
 export function markSendQueued(p: SendPerf): void {
-  bestEffort(() => { p.queueAt = Date.now(); });
+  bestEffort(() => {
+    p.queueAt = Date.now();
+  });
+}
+
+export function markSendQueueOn(p: SendPerf, behind: "post" | "answer" | undefined): void {
+  bestEffort(() => {
+    p.queueOn = behind;
+  });
 }
 
 export function markSendPosting(p: SendPerf): void {
@@ -134,18 +238,44 @@ function span(name: string, from: number | null | undefined, to: number, totalMs
   return ms >= 0 && ms <= totalMs ? { [name]: ms } : {};
 }
 
+function preSplit(p: SendPerf, now: number, totalMs: number, added: number): Record<string, number> {
+  const out: Record<string, number> = {};
+  if (p.handAt != null) {
+    const pre = p.handAt - p.startedAt;
+    const tr = p.translateMs;
+    if (tr != null && tr <= pre) out.translateMs = tr;
+    if (tr == null || tr <= pre) Object.assign(out, span("checkMs", p.startedAt + (tr ?? 0), p.handAt, totalMs));
+  }
+  if (p.mediaFrom != null && (p.handAt == null || p.mediaFrom >= p.handAt)) {
+    Object.assign(out, span("mediaWaitMs", p.mediaFrom, p.mediaTo ?? now, totalMs));
+  }
+  const handFrom = p.mediaFrom != null ? p.mediaTo : p.handAt;
+  if (p.handAt != null && p.queueAt != null && handFrom != null && handFrom >= p.handAt) {
+    Object.assign(out, span("handoffMs", handFrom, p.queueAt, totalMs));
+  }
+  const sum = Object.values(out).reduce((a, b) => a + b, added);
+  return sum <= totalMs ? out : {};
+}
+
 function timings(p: SendPerf, now = Date.now(), done = false) {
+  for (const drain of drains) drain();
   const totalMs = now - p.startedAt;
+  const queue = span("queueMs", p.queueAt, p.postAt ?? now, totalMs);
+  const net = p.postAt != null ? span("netMs", p.postAt, p.answerAt ?? now, totalMs) : {};
   return {
     accountId: p.accountId,
     hasMedia: p.hasMedia,
     uploadWaitMs: (p.postAt ?? now) - p.startedAt,
     postMs: p.postAt == null ? null : now - p.postAt,
     totalMs,
-    ...span("queueMs", p.queueAt, p.postAt ?? now, totalMs),
-    ...(p.postAt != null ? span("netMs", p.postAt, p.answerAt ?? now, totalMs) : {}),
+    ...queue,
+    ...net,
     ...(done ? span("reconcileMs", p.answerAt, now, totalMs) : {}),
     ...(p.inputDelayMs != null ? { inputDelayMs: p.inputDelayMs } : {}),
+    ...preSplit(p, now, totalMs, (queue.queueMs ?? 0) + (net.netMs ?? 0)),
+    ...(p.queueOn && queue.queueMs != null ? { queueOn: p.queueOn } : {}),
+    ...busyMs(p.startedAt, p.postAt ?? now),
+    ...stallMs(p.postAt, p.answerAt),
     ...slowHeap(totalMs),
   };
 }

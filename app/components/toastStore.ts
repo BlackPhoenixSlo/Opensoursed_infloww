@@ -15,10 +15,12 @@ import { isPushLive, type PushPayload } from "@/lib/webPush";
 import { fmtPrice } from "@/lib/format";
 import { isMoney, renderText } from "@/lib/notifText";
 import { BRAND_NAME } from "@/lib/brand";
+import { lookTip, seeTip, tipCents, type TipEntry } from "@/lib/tipIdentity";
 import {
   appendNotifHistory,
   dispatchNotifArrived,
   mapOfTypeToKey,
+  noteNotifPopped,
   type NotifSettings,
   type NotifTypeKey,
 } from "@/lib/notifSettings";
@@ -38,6 +40,52 @@ export function claimUnseen(aid: string, id: string): boolean {
   }
   seenIdsByAccount.set(aid, seen);
   return true;
+}
+
+export const claimAllUnseen = (a: Arrival): boolean =>
+  idsOf(a).map((k) => claimUnseen(a.accountId, k)).every(Boolean);
+
+export const idsOf = (a: Arrival): readonly string[] => a.ids ?? [a.id];
+
+let tipEntries: TipEntry[] = [];
+const heldTips = new Map<string, Arrival>();
+const HELD_TIPS_MAX = 200;
+
+const isTipOf = (a: Arrival) => a.typeKey === "tip" && a.user.id != null;
+
+const linksChat = (a: Arrival): boolean | undefined => {
+  const h = a.historyText ?? "";
+  return h.includes("href=") ? /\/my\/chats\/chat\/(\d+)/.exec(h)?.[1] === String(a.user.id) : undefined;
+};
+
+export const absorbed = (a: Arrival) => !!a.ownIds && a.id !== a.ownIds[0];
+
+const tipSeen = (a: Arrival, st?: number) =>
+  ({ aid: a.accountId, fan: String(a.user.id), cents: tipCents(a.text), at: st, ids: idsOf(a), chatLink: linksChat(a) });
+
+export function readTip(a: Arrival): Arrival {
+  if (!isTipOf(a)) return a;
+  const ids = lookTip(tipEntries, tipSeen(a), relayNow());
+  return { ...a, id: ids[0], ids };
+}
+
+export function oneTip(a: Arrival, st: number | undefined, onFreed?: (held: Arrival) => void): Arrival {
+  if (!isTipOf(a)) return a;
+  const aid = a.accountId;
+  const r = seeTip(tipEntries, tipSeen(a, st), relayNow());
+  tipEntries = r.entries;
+  const out = { ...a, id: r.ids[0], ids: r.ids, ownIds: idsOf(a) };
+  if (out.id !== a.id) {
+    heldTips.set(`${aid}:${a.id}`, a);
+    if (heldTips.size > HELD_TIPS_MAX) heldTips.delete(heldTips.keys().next().value as string);
+  }
+  if (r.freed) {
+    seenIdsByAccount.get(aid)?.delete(r.freed);
+    const held = r.ids.includes(r.freed) ? undefined : heldTips.get(`${aid}:${r.freed}`);
+    heldTips.delete(`${aid}:${r.freed}`);
+    if (held) onFreed?.({ ...held, ids: [r.freed] });
+  }
+  return out;
 }
 
 export interface Toast {
@@ -227,7 +275,8 @@ export interface Arrival {
   replacePairs?: Record<string, string>;
   createdMs: number;
   href: string | null;
-  chatMessageId?: number;
+  ids?: readonly string[];
+  ownIds?: readonly string[];
   newSubscriber?: boolean;
 }
 
@@ -249,8 +298,10 @@ export function deliverDecision(settings: NotifSettings, n: Arrival, now = Date.
 
 // History is mirrored ALWAYS, even for muted arrivals; muting popups must not blind the bell and money rail. A push-notice never mirrors (thin copy would dedupe away the full row).
 export function mirrorNotification(n: Arrival): void {
+  const [id, ...alsoIds] = n.ownIds ?? [n.id, ...idsOf(n).filter((k) => k !== n.id)];
   appendNotifHistory({
-    id: n.id,
+    id,
+    ...(alsoIds.length ? { alsoIds } : {}),
     accountId: n.accountId,
     type: n.rawType,
     typeKey: n.typeKey,
@@ -267,6 +318,7 @@ export function mirrorNotification(n: Arrival): void {
 }
 
 export function pingNotification(settings: NotifSettings, n: Arrival): void {
+  noteNotifPopped(n.accountId, n.id);
   const toast = deliverDecision(settings, n);
   if (!toast) return;
 
@@ -371,8 +423,10 @@ export function toastArrival(aid: string, raw: unknown, now = relayNow()): Arriv
   };
 
   const replacePairs = repl ?? (t.replacePairs as Record<string, string> | undefined);
+  const mid = typeKey === "tip" && typeof t.messageId === "number" ? chatMessageNotifId(t.messageId) : null;
   return {
-    id,
+    id: mid ?? id,
+    ...(mid ? { ids: [mid, id] } : {}),
     accountId: aid,
     typeKey,
     rawType: typeof t.type === "string" ? t.type : "",
@@ -382,7 +436,6 @@ export function toastArrival(aid: string, raw: unknown, now = relayNow()): Arriv
     replacePairs,
     createdMs: arrivedMs(t.createdAt, now),
     href: notificationHref(aid, user, { refresh: isMoney(typeKey) }),
-    chatMessageId: typeKey === "tip" && typeof t.messageId === "number" ? t.messageId : undefined,
     newSubscriber: typeKey === "subscribed" && NEW_SUBSCRIBER_CODES.includes(t.subType),
   };
 }
@@ -468,7 +521,7 @@ export function purchaseArrival(
   };
 }
 
-export function pushArrival(raw: unknown, now = Date.now()): Arrival | null {
+export function pushArrival(raw: unknown, now = relayNow()): Arrival | null {
   if (!raw || typeof raw !== "object") return null;
   const p = raw as PushPayload;
   const aid = p.account_id == null ? "" : String(p.account_id);
@@ -494,9 +547,10 @@ export function deliverPushNotice(
   takes: (arrival: Arrival) => boolean,
   allows: (arrival: Arrival) => Verdict = () => true,
 ): boolean {
-  const a = pushArrival(raw);
-  if (!a || !takes(a)) return false;
+  const pushed = pushArrival(raw);
+  if (!pushed || !takes(pushed)) return false;
+  const a = isTipOf(pushed) ? { ...readTip(pushed), id: pushed.id } : pushed;
   const settings = settingsFor(a.accountId);
-  whenAllowed(allows(a), () => { if (claimUnseen(a.accountId, a.id)) pingNotification(settings, a); });
+  whenAllowed(allows(a), () => { if (claimAllUnseen(a)) pingNotification(settings, a); });
   return true;
 }

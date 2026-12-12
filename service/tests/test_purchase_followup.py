@@ -983,6 +983,34 @@ def case_skip_listed_paused_blacklisted_and_muted_creator_fans_are_left_alone():
     _sandboxed(go)
 
 
+def case_each_skipped_fan_logs_one_reason_line_once_and_a_dry_run_logs_none():
+    from automations._fu_outcome import chat_hash
+
+    async def go():
+        fake = _use_fake()
+        aid = "pf_skip_log"
+        await _seed_account(aid)
+        await _enable(aid)
+        await _seed_purchase(aid, 181, 18111)
+        await _seed_purchase(aid, 182, 18211, automation_paused_until=datetime.utcnow() + timedelta(hours=1))
+        await _seed_purchase(aid, 183, 18311)
+        await _seed_purchase(aid, 184, 18411)
+        await _seed_purchase(aid, 186, 18611, is_muted=True, source="creator_we_follow")
+        async with get_session() as s:
+            s.add(SkipList(account_id=aid, fan_id=181, reason="manual_restrict"))
+            s.add(Blacklist(fan_id=183, reason="test"))
+        with _harness.log_lines("of-relay.automation.fu_outcome") as lines:
+            await _run(aid, 0, dry_run=True)
+            assert lines == [], lines
+            await _run(aid, 1)
+            await _run(aid, 2)
+        line = "fu_outcome surface=purchase_followup outcome=skipped reason={} account=%s chat={}" % aid
+        assert sorted(lines) == sorted(line.format(r, chat_hash(aid, f)) for f, r in (
+            (181, "hard_skip"), (182, "paused"), (183, "blacklist"), (186, "muted_creator"))), lines
+        assert [f for f, _, _ in fake.sent] == [184], fake.sent
+    _sandboxed(go)
+
+
 def case_the_include_only_audience_is_honoured():
     async def go():
         fake = _use_fake()
@@ -1468,4 +1496,5 @@ _harness.run(
     case_the_effective_and_expiry_dates_bound_what_is_sent,
     case_only_an_owner_can_switch_it_on_a_chatter_can_switch_it_off,
     case_every_rule_of_the_kind_is_switched_and_written,
+    case_each_skipped_fan_logs_one_reason_line_once_and_a_dry_run_logs_none,
 )

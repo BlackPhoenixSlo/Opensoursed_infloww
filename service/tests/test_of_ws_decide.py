@@ -5,9 +5,12 @@ import _harness  # MUST be first: binds temp DB
 _harness.bootstrap()
 
 import asyncio  # noqa: E402
+import contextlib  # noqa: E402
 import json  # noqa: E402
 import logging  # noqa: E402
+import threading  # noqa: E402
 import time  # noqa: E402
+from datetime import datetime, timezone  # noqa: E402
 
 import websockets  # noqa: E402
 from websockets.exceptions import ConnectionClosedOK  # noqa: E402
@@ -306,6 +309,268 @@ async def case_shell_logs_a_retry_only_when_decide_retries() -> None:
         d.decide = real
     assert not any("session dead" in ln for ln in logs.lines), logs.lines
     assert sum(ln.startswith("ws error") for ln in logs.lines) >= 2, logs.lines
+
+
+
+class _FakeOF:
+
+    def __init__(self, aids: list[str]):
+        self.aids = aids
+        self.hold_ack: set[str] = set()
+        self.released: dict[str, asyncio.Event] = {}
+        self.hellos: dict[str, int] = {a: 0 for a in aids}
+        self.acked: dict[str, list[float]] = {a: [] for a in aids}
+        self.feed: dict[str, list] = {a: [] for a in aids}
+        self.reads: list[tuple[str, float]] = []
+        self.running, self.peak = 0, 0
+        self._lock = threading.Lock()
+        self.port = 0
+
+    async def serve(self, conn) -> None:
+        aid = conn.request.path.rsplit("/", 1)[-1]
+        await conn.recv()
+        self.hellos[aid] += 1
+        if aid in self.hold_ack:
+            await self.released.setdefault(aid, asyncio.Event()).wait()
+        self.acked[aid].append(time.monotonic())
+        await conn.send('{"connected":true,"v":"5.4.0"}')
+        await conn.wait_closed()
+
+    def release(self, aid: str) -> None:
+        self.hold_ack.discard(aid)
+        self.released.setdefault(aid, asyncio.Event()).set()
+
+    def client(self, aid: str):
+        of = self
+
+        class _C:
+            proxy_url = None
+            user_agent = "ua"
+            user_id = 1
+            x_of_rev = "rev"
+            account_id = aid
+
+            def me(self) -> dict:
+                return {"wsUrl": f"ws://127.0.0.1:{of.port}/ws3/{aid}", "wsAuthToken": "t"}
+
+            def get_json(self, path: str):
+                assert "type=purchases" in path, path
+                with of._lock:
+                    of.reads.append((aid, time.monotonic()))
+                    of.running += 1
+                    of.peak = max(of.peak, of.running)
+                time.sleep(0.3)
+                with of._lock:
+                    of.running -= 1
+                return {"list": list(of.feed[aid])}
+
+            def close_signed_sessions(self) -> None:
+                pass
+        return _C()
+
+
+def _sale(notif_id: int, fan_id: int) -> dict:
+    link = f"<a href='https://onlyfans.com/my/chats/chat/{fan_id}?firstId={notif_id}'>message</a>"
+    return {"id": notif_id, "type": "paided_message", "subType": "subscriber_pay_for_chat_message",
+            "createdAt": datetime.now(timezone.utc).isoformat(),
+            "text": f"has purchased your {link} for $6.00!",
+            "replacePairs": {"{MESSAGE_LINK}": link, "{AMOUNT}": "$6.00"},
+            "user": {"id": fan_id}}
+
+
+@contextlib.asynccontextmanager
+async def _relay(aids: list[str]):
+    import accounts as account_registry
+    import client_pool
+    import events
+    import purchase_poll as pp
+    import relay_hooks
+    import transaction_ingest as ti
+    _harness.make_client()
+    import server
+
+    of = _FakeOF(aids)
+    srv = await websockets.serve(of.serve, "127.0.0.1", 0)
+    of.port = srv.sockets[0].getsockname()[1]
+    announced: list[str] = []
+
+    async def _broadcast(ev, **_k):
+        if "purchase_notified" in ev:
+            announced.append(ev["__account_id"])
+        return 1
+
+    async def _none(*_a, **_k):
+        return None
+
+    async def _empty():
+        return {}
+
+    async def _off():
+        return set()
+
+    async def _sellers():
+        return set(aids)
+
+    async def _false(_aid):
+        return False
+    saved = [(m, k, getattr(m, k)) for m, k in (
+        (client_pool.OFClient, "from_account"), (account_registry, "get_account"),
+        (account_registry, "get_platform"), (ti.account_registry, "list_accounts"),
+        (ti.account_health, "deactivated_ids"), (ti.account_health, "dead_session_map"),
+        (ti, "_is_paused"), (ti, "_seller_account_ids"), (events, "broadcast"),
+        (server, "_broadcast_event"), (server, "_socket_opened"))]
+    client_pool.OFClient.from_account = staticmethod(of.client)
+    account_registry.get_account = lambda aid: {"id": aid, "nickname": aid}
+    account_registry.get_platform = lambda aid: "onlyfans"
+    ti.account_registry.list_accounts = lambda: [{"id": a, "has_session": True} for a in aids]
+    ti.account_health.deactivated_ids, ti.account_health.dead_session_map = _off, _empty
+    ti._is_paused, ti._seller_account_ids, events.broadcast = _false, _sellers, _broadcast
+    server._broadcast_event = _none
+    server._socket_opened = lambda *_a: None
+    if not any(getattr(h, "__module__", "") == "purchase_poll_wiring" for h in relay_hooks.socket_reconnected):
+        relay_hooks.import_wirings()
+    for a in aids:
+        client_pool.evict(a)
+        of_ws.forget_account(a)
+        pp._poll_state.pop(a, None)
+    try:
+        yield server, of, announced
+    finally:
+        for a in aids:
+            server._do_stop_account_pump(a)
+        await asyncio.sleep(0.1)
+        for m, k, v in saved:
+            setattr(m, k, v)
+        for a in aids:
+            client_pool.evict(a)
+            of_ws.forget_account(a)
+        srv.close()
+        await srv.wait_closed()
+        while pp._reconnect_tasks:
+            await asyncio.gather(*list(pp._reconnect_tasks), return_exceptions=True)
+
+
+async def _boot(server, of, aids: list[str]) -> None:
+    for a in aids:
+        server._do_start_account_pump(a)
+    await _until(lambda: all(of.acked[a] for a in aids), 10)
+    await asyncio.sleep(0.5)
+    assert of.reads == [], f"relay boot: the first socket is not a replacement, no poll: {of.reads}"
+
+
+async def _replace_with_a_sale_in_the_gap(replace, aid: str, fan_id: int) -> None:
+    async with _relay([aid]) as (server, of, announced):
+        await _boot(server, of, [aid])
+        of.hold_ack.add(aid)
+        of.feed[aid].append(_sale(int(fan_id) * 10, fan_id))
+        replace(server, aid)
+        await _until(lambda: of.hellos[aid] == 2, 10)
+        await asyncio.sleep(0.5)
+        assert of.reads == [], f"no poll before OnlyFans acks the new socket: {of.reads}"
+        of.release(aid)
+        await _until(lambda: of.acked[aid][1:] and announced, 5)
+        await asyncio.sleep(0.5)
+        acked_at = of.acked[aid][-1]
+        assert [a for a, _ in of.reads] == [aid], of.reads
+        assert 0 <= of.reads[0][1] - acked_at < 2, (of.reads, acked_at)
+        assert announced == [aid], announced
+
+
+async def case_pump_restart_polls_once_after_the_ack() -> None:
+    await _replace_with_a_sale_in_the_gap(lambda server, a: server._restart_account_pump(a), "acc_16x_restart", 7101)
+
+
+async def case_proxy_reroute_polls_once_after_the_ack() -> None:
+    await _replace_with_a_sale_in_the_gap(lambda server, a: server._reroute_account_pump(a), "acc_16x_reroute", 7102)
+
+
+async def case_twelve_replaced_at_once_stay_under_the_fleet_limit() -> None:
+    import purchase_poll as pp
+    from automations import full_ai_catchup
+    fleet = [f"acc_16x_fleet_{i:02d}" for i in range(12)]
+    full_ai: list[str] = []
+    stagger, pp._FAST_POLL_STAGGER_S = pp._FAST_POLL_STAGGER_S, 0.0
+    reconnected, full_ai_catchup.reconnected = full_ai_catchup.reconnected, full_ai.append
+    try:
+        async with _relay(fleet) as (server, of, _announced):
+            await _boot(server, of, fleet)
+            for a in fleet:
+                server._restart_account_pump(a)
+            await _until(lambda: len(of.reads) == len(fleet), 10)
+            await asyncio.sleep(0.5)
+    finally:
+        pp._FAST_POLL_STAGGER_S, full_ai_catchup.reconnected = stagger, reconnected
+    assert sorted(a for a, _ in of.reads) == fleet, of.reads
+    assert 1 < of.peak <= pp._FAST_POLL_CONCURRENCY, of.peak
+    assert full_ai == [], f"a replaced socket wakes only the purchases poll, not Full AI catchup: {full_ai}"
+
+
+async def case_a_deleted_then_re_added_creator_boots_fresh() -> None:
+    import accounts
+    aid = "acc_16x_readded"
+    async with _relay([aid]) as (server, of, announced):
+        await _boot(server, of, [aid])
+        await accounts.tear_down(aid, tell_control=False)
+        await asyncio.sleep(0.2)
+        of.feed[aid].append(_sale(7301, 7301))
+        server._do_start_account_pump(aid)
+        await _until(lambda: len(of.acked[aid]) == 2, 10)
+        await asyncio.sleep(0.8)
+        assert of.reads == [] and announced == [], (of.reads, announced)
+
+
+async def case_an_account_without_id_is_never_a_replacement() -> None:
+    class _NoId:
+        proxy_url = None
+        account_id = None
+    replaced: list[int] = []
+    for _ in range(2):
+        of_ws.OFWebSocket(lambda: _NoId(), on_replaced=lambda: replaced.append(1))._acked(_NoId())
+    assert replaced == [] and "?" not in of_ws._ACKED_ACCOUNTS, (replaced, of_ws._ACKED_ACCOUNTS)
+
+
+async def case_relay_boot_polls_nothing() -> None:
+    import purchase_poll as pp
+    boot = [f"acc_16x_boot_{i}" for i in range(3)]
+    async with _relay(boot) as (server, of, announced):
+        for a in boot:
+            of.feed[a].append(_sale(7200 + int(a[-1]), 7200 + int(a[-1])))
+        await _boot(server, of, boot)
+        assert not pp._reconnect_tasks and announced == [], (pp._reconnect_tasks, announced)
+
+
+async def case_shell_reconnect_hook_waits_for_the_ack() -> None:
+    conns: list[int] = []
+    ack_second = asyncio.Event()
+
+    async def serve(conn):
+        await conn.recv()
+        conns.append(len(conns) + 1)
+        if conns[-1] == 1:
+            await conn.send('{"connected":true}')
+            await asyncio.sleep(0.05)
+            await conn.close()
+            return
+        await ack_second.wait()
+        await conn.send('{"connected":true}')
+        await conn.wait_closed()
+
+    async with websockets.serve(serve, "127.0.0.1", 0) as srv:
+        c = _Client(srv.sockets[0].getsockname()[1])
+        recon: list[int] = []
+        ws = of_ws.OFWebSocket(lambda: c, account_id="acc_16x_shell", on_reconnect=lambda: recon.append(len(conns)))
+        task = asyncio.create_task(_drain(ws))
+        try:
+            await _until(lambda: len(conns) == 2, 5)
+            await asyncio.sleep(0.3)
+            assert recon == [], "socket open, no ack yet: no reconnect hook"
+            ack_second.set()
+            await _until(lambda: recon, 2)
+            assert recon == [2], recon
+        finally:
+            ack_second.set()
+            ws.stop()
+            await asyncio.wait_for(task, 8)
 
 
 _harness.run()

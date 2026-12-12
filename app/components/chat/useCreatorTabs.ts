@@ -1,7 +1,7 @@
 "use client";
 
 
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { useAccounts, useUngroupedPlatformAccounts } from "@/hooks/useAccounts";
 import { useCreatorFreshnessState } from "@/hooks/useCreatorFreshness";
@@ -12,7 +12,7 @@ import { pendingCount } from "@/hooks/rosterBumps";
 import { cellMode } from "@/lib/cellFlag";
 import { eventBus } from "@/lib/events";
 import type { AccountMeta } from "@/lib/relay";
-import { readStored, subscribeToStorage, writeStored } from "@/lib/storageSync";
+import { createKeyedStorage } from "@/lib/storageSync";
 import { amberCircle, type AmberCircle } from "./amberCircle";
 import { redCircle, shownUnread, withBumps, type RedCircle } from "./redCircle";
 import { watchMark, type WatchMark } from "./watchMark";
@@ -83,7 +83,7 @@ type SavedTabs = { order: string[]; closed: string[]; sort?: CreatorSort; oneRow
 const KEY_PREFIX = "chatterly:creator-tabs:v1:";
 const EVENT = "chatterly-creator-tabs-change";
 const DEFAULT_TABS: SavedTabs = { order: [], closed: [] };
-const subscribe = subscribeToStorage(EVENT);
+const creatorTabsStore = createKeyedStorage(EVENT);
 
 
 function isIdList(v: unknown): v is string[] {
@@ -125,14 +125,14 @@ function useSavedTabs() {
   const employeeKey = useEmployeeKey();
   const storageKey = employeeKey === null ? null : `${KEY_PREFIX}${employeeKey}`;
 
-  const raw = useSyncExternalStore(subscribe, () => readStored(storageKey), () => null);
+  const raw = creatorTabsStore.useRaw(storageKey);
   const saved = useMemo(() => parseSavedTabs(raw), [raw]);
 
   const update = useCallback((change: (prev: SavedTabs) => SavedTabs) => {
     if (storageKey === null) return;
-    const prev = parseSavedTabs(readStored(storageKey));
+    const prev = parseSavedTabs(creatorTabsStore.read(storageKey));
     const next = change(prev);
-    if (next !== prev) writeStored(storageKey, JSON.stringify(next), EVENT);
+    if (next !== prev) creatorTabsStore.write(storageKey, JSON.stringify(next));
   }, [storageKey]);
 
   return { saved, update, storageKey };

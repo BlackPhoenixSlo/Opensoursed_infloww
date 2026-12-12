@@ -49,14 +49,16 @@ vi.mock("@/lib/webPush", () => ({
   showLocalNotification: wp.showLocalNotification,
   testPush: wp.testPush,
   usePushState: () => ({ ...wp.state }),
+  isPushLive: () => false,
   why: (e: unknown) => (e instanceof Error ? e.message : String(e)),
 }));
 
 import { makeTestQueryClient, renderWithProviders } from "@/test-utils";
 import { chatterAccountsQuery } from "@/lib/chatterAccounts";
 import type { TestPushResult } from "@/lib/webPush";
+import { mirrorNotification, pingNotification, purchaseArrival } from "./toastStore";
 import {
-  NOTIF_CLEARED_EVENT, appendNotifHistory, clearNotifHistory, dispatchNotifArrived, markNotifHistoryResponded, writeNotifFilterId,
+  DEFAULT_NOTIF_SETTINGS, NOTIF_CLEARED_EVENT, appendNotifHistory, clearNotifHistory, dispatchNotifArrived, markNotifHistoryResponded, writeNotifFilterId,
 } from "@/lib/notifSettings";
 
 function renderBell(ui: Parameters<typeof renderWithProviders>[0], client = makeTestQueryClient()) {
@@ -899,5 +901,82 @@ describe("NotificationBell (OS notifications: Web Push)", () => {
       idlePreloader.reset();
       vi.useRealTimers();
     }
+  });
+});
+
+describe("NotificationBell (every top-bar Creator's sales)", () => {
+  const TWO: Acc[] = [{ id: "acc-1", nickname: "Creator One" }, { id: "acc-2", nickname: "Creator Two" }];
+  const sale = (id = "p1") => purchaseArrival("acc-2", { notif_id: id, fan_id: 42, amount_cents: 1000, name: "Fan X" });
+  const notifReads = () => relayGet.mock.calls.filter(([p]) => String(p).startsWith("/api/of/v2/users/notifications"));
+
+  beforeEach(() => {
+    scope.accounts = TWO;
+    relayGet.mockResolvedValue({ list: [] });
+  });
+
+  it.each(["topbar", "messages-pro"])("%s scoped to A: a sale on B that popped is listed, named B, and reads nothing for B", async (variant) => {
+    const a = sale();
+    act(() => { mirrorNotification(a); pingNotification(DEFAULT_NOTIF_SETTINGS, a); });
+    renderBell(variant === "messages-pro"
+      ? <NotificationBell variant="messages-pro" classNames={{ button: "", icon: "", badge: "", panel: "" }} />
+      : <NotificationBell />);
+    act(() => { mirrorNotification(sale("p2")); pingNotification(DEFAULT_NOTIF_SETTINGS, sale("p2")); });
+    if (variant === "topbar") expect(screen.getByTestId("bell-count")).toHaveTextContent("1");
+
+    await userEvent.click(screen.getByRole("button", { name: "Notifications" }));
+    if (variant === "messages-pro") {
+      const pill = screen.getByRole("button", { name: /^Purchases/ });
+      expect(pill).toHaveTextContent("Purchases1");
+      await userEvent.click(pill);
+    }
+    expect(await screen.findAllByText(/Unlocked your PPV/)).toHaveLength(2);
+    expect(screen.getAllByText("Creator Two")).toHaveLength(2);
+    expect(notifReads().every(([, opts]) => (opts as { accountId: string }).accountId === "acc-1")).toBe(true);
+  });
+
+  it("a sale on B with sale pop-ups muted: no count, still listed", async () => {
+    const muted = { ...DEFAULT_NOTIF_SETTINGS, toast: { ...DEFAULT_NOTIF_SETTINGS.toast, purchases: false } };
+    act(() => { mirrorNotification(sale()); pingNotification(muted, sale()); });
+    renderBell(<NotificationBell />);
+    expect(screen.queryByTestId("bell-count")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Notifications" }));
+    expect(await screen.findByText(/Unlocked your PPV/)).toBeInTheDocument();
+  });
+
+  it("A's session is dead: B's popped sale still lists instead of the no-session note", async () => {
+    scope.accounts = [{ ...TWO[0], session_dead_at: "2026-12-01T00:00:00Z" }, TWO[1]];
+    act(() => { mirrorNotification(sale()); pingNotification(DEFAULT_NOTIF_SETTINGS, sale()); });
+    renderBell(<NotificationBell />);
+    await userEvent.click(screen.getByRole("button", { name: "Notifications" }));
+    expect(await screen.findByText(/Unlocked your PPV/)).toBeInTheDocument();
+  });
+
+  it("a popped DM on B (other row types) stays scoped: not listed in A's window", async () => {
+    const dm = { ...sale(), id: "dm1", typeKey: "message" as const, rawType: "message", text: "hey you" };
+    act(() => { mirrorNotification(dm); pingNotification(DEFAULT_NOTIF_SETTINGS, dm); });
+    renderBell(<NotificationBell />);
+    await userEvent.click(screen.getByRole("button", { name: "Notifications" }));
+    expect(await screen.findByText("No notifications.")).toBeInTheDocument();
+  });
+
+  it("one sale popped by its push notice, then mirrored and pinged by the stream (same OF notif id): listed once, after the stream lands", async () => {
+    renderBell(<NotificationBell />);
+    act(() => { pingNotification(DEFAULT_NOTIF_SETTINGS, { ...sale(), user: { name: "Fan X" }, text: "push body" }); });
+    await userEvent.click(screen.getByRole("button", { name: "Notifications" }));
+    expect(await screen.findByText("No notifications.")).toBeInTheDocument();
+
+    act(() => { mirrorNotification(sale()); pingNotification(DEFAULT_NOTIF_SETTINGS, sale()); });
+    expect(await screen.findAllByText(/Unlocked your PPV/)).toHaveLength(1);
+    expect(screen.queryByText("push body")).toBeNull();
+  });
+
+  it("an arrival opening the OnlyFans pane over unread Agency items is listed there; Agency keeps its badge", async () => {
+    renderBell(<NotificationBell agency={{ unread: 2, settings: null, panel: <p>Agency feed</p> }} />);
+    act(() => { mirrorNotification(sale()); pingNotification(DEFAULT_NOTIF_SETTINGS, sale()); });
+    expect(screen.getByTestId("bell-count")).toHaveTextContent("3");
+
+    await userEvent.click(screen.getByRole("button", { name: "Notifications" }));
+    expect(await screen.findByText(/Unlocked your PPV/)).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /Agency/ })).toHaveTextContent("2");
   });
 });

@@ -32,9 +32,11 @@ import { useSendMessage } from "@/hooks/useSendMessage";
 import { nowMs, perfLogSubscribe, type PerfEvent } from "@/lib/perfLog";
 import { RelayError, request, type OFMessage, type RelayContext } from "@/lib/relay";
 import { renderWithProviders } from "@/test-utils";
+import { fanLanguageKey } from "@/lib/fanLanguage";
 import {
-  classifySendError, eventMs, markSendAnswered, markSendPosting, markSendQueued, noteSendInput, readRid, readWithRid, sendPerfDone,
-  sendPerfFailed, sendPerfPainted, startSendPerf, worstRead,
+  classifySendError, eventMs, markMediaWait, markSendAnswered, markSendPosting, markSendQueued, markSendQueueOn, noteSendInput, noteSendTranslated,
+  readRid, readWithRid, resetSendPathWatch, sendPerfDone, sendPerfFailed, sendPerfPainted, startSendPerf, watchSendPath, worstRead,
+  type SendPerf,
 } from "./sendPerf";
 
 const RID = "a1b2c3d4e5";
@@ -47,6 +49,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   stop();
+  resetSendPathWatch();
   cleanup();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -388,6 +391,53 @@ describe("chat.send wiring", () => {
     expect(of("chat.send").at(-1)!.meta).toMatchObject({ inputDelayMs: 30 });
   });
 
+  it.each(["Retry", "Send in English"] as const)("the Composer's %s button notes its input delay", async (how) => {
+    let ok = false;
+    relayPost.mockImplementation(async (path) => (path === "/admin/translate" ? { results: [ok ? { text: "Hallo", lang: "en" } : null] } : {}));
+    onTestFinished(() => { relayPost.mockImplementation(() => Promise.resolve({})); });
+    const user = userEvent.setup();
+    const { onSend } = await renderComposer({ detectedLanguage: "de" });
+    onSend.mockImplementation(async (args) => { sendPerfDone(startSendPerf("acct-1", false, false, undefined, args.clickedAt)); });
+    await user.type(screen.getByPlaceholderText('Press "/" + keyword to quickly search scripts'), "hello");
+    await user.keyboard("{Enter}");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Translation failed — nothing sent.");
+    ok = true;
+    const t0 = performance.now();
+    vi.spyOn(performance, "now").mockReturnValue(t0);
+    const el = screen.getByRole("button", { name: how });
+    const ev = createEvent.click(el);
+    Object.defineProperty(ev, "timeStamp", { value: t0 - 30 });
+    await act(async () => { fireEvent(el, ev); });
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+    const meta = of("chat.send").at(-1)!.meta;
+    expect(meta).toMatchObject({ inputDelayMs: 30 });
+    if (how === "Retry") expect(meta).toHaveProperty("translateMs");
+    else expect(meta).not.toHaveProperty("translateMs");
+  });
+
+  it.each(["Send translation", "Ctrl+Enter"] as const)("a %s translation send notes its input delay", async (how) => {
+    localStorage.setItem(fanLanguageKey("acct-1", 9), "es");
+    onTestFinished(() => localStorage.clear());
+    relayPost.mockImplementation(async (path, body) => (path === "/admin/translate"
+      ? { results: (body as { texts: string[] }).texts.map((t) => ({ text: `[es] ${t}`, lang: "en" })) } : {}));
+    onTestFinished(() => { relayPost.mockImplementation(() => Promise.resolve({})); });
+    const user = userEvent.setup();
+    const { onSend } = await renderComposer({ fanId: 9 });
+    onSend.mockImplementation(async (args) => { sendPerfDone(startSendPerf("acct-1", false, false, undefined, args.clickedAt)); });
+    const box = screen.getByPlaceholderText('Press "/" + keyword to quickly search scripts');
+    await user.type(box, "hello");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send translation" })).toBeEnabled(), { timeout: 5_000 });
+    const t0 = performance.now();
+    vi.spyOn(performance, "now").mockReturnValue(t0);
+    const el = how === "Ctrl+Enter" ? box : screen.getByRole("button", { name: "Send translation" });
+    const ev = how === "Ctrl+Enter" ? createEvent.keyDown(el, { key: "Enter", ctrlKey: true }) : createEvent.click(el);
+    Object.defineProperty(ev, "timeStamp", { value: t0 - 25 });
+    await act(async () => { fireEvent(el, ev); });
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+    expect(onSend.mock.calls[0][0]).toMatchObject({ text: "[es] hello" });
+    expect(of("chat.send").at(-1)!.meta).toMatchObject({ inputDelayMs: 25 });
+  });
+
   it("the Composer hands the Vault click time to the picker", async () => {
     const t0 = performance.now();
     const clock = vi.spyOn(performance, "now").mockReturnValue(t0);
@@ -397,6 +447,175 @@ describe("chat.send wiring", () => {
     clock.mockReturnValue(t0 + 900);
     await waitFor(() => expect(vaultProps.last).not.toBeNull());
     expect(vaultProps.last!.openedAt).toBe(clickedAt);
+  });
+});
+
+class FakeObserver {
+  static supportedEntryTypes = ["longtask", "resource"];
+  static all: FakeObserver[] = [];
+  static failing = false;
+  type = "";
+  pending: object[] = [];
+  constructor(readonly cb: (list: { getEntries: () => object[] }) => void) { FakeObserver.all.push(this); }
+  observe(o: { type: string }) { this.type = o.type; }
+  disconnect() {}
+  takeRecords() {
+    if (FakeObserver.failing) throw new Error("observer broke");
+    return this.pending.splice(0);
+  }
+}
+
+describe("chat.send pre-POST split", () => {
+  const DATE0 = 2_000_000;
+  const PERF0 = 1_000;
+  let at = 0;
+  const step = (ms: number) => { at += ms; };
+  beforeEach(() => {
+    at = 0;
+    FakeObserver.all = [];
+    FakeObserver.failing = false;
+    vi.spyOn(Date, "now").mockImplementation(() => DATE0 + at);
+    vi.spyOn(performance, "now").mockImplementation(() => PERF0 + at);
+    vi.spyOn(performance, "timeOrigin", "get").mockReturnValue(0);
+    vi.stubGlobal("PerformanceObserver", FakeObserver);
+  });
+  const queue = (type: string, e: object) => FakeObserver.all.findLast((o) => o.type === type)!.pending.push(e);
+  const longTask = (fromClick: number, ms: number) => queue("longtask", { startTime: PERF0 + fromClick, duration: ms });
+  const sendEntry = (fromClick: number, stall: number) => queue("resource", {
+    name: "https://x.test/api/of/v2/chats/9/messages", startTime: PERF0 + fromClick, requestStart: PERF0 + fromClick + stall,
+  });
+
+  interface Plan {
+    translate?: number; hand?: number; media?: [number, number]; handoff?: number; queue?: number; behind?: "post" | "answer"; net?: number;
+    retry?: boolean; watch?: boolean; tasks?: Array<[number, number]>; stall?: number; reconcile?: number;
+  }
+  const run = (plan: Plan): Record<string, unknown> => {
+    if (plan.watch) watchSendPath();
+    const clickedAt = performance.now();
+    const click = at;
+    if (plan.translate != null) noteSendTranslated(clickedAt, plan.translate);
+    step(plan.hand ?? 100);
+    const p = startSendPerf("acct-1", false, false, undefined, plan.retry ? undefined : clickedAt);
+    if (plan.media) {
+      step(plan.media[0]);
+      markMediaWait(p, false);
+      step(plan.media[1]);
+      markMediaWait(p, true);
+    }
+    step(plan.handoff ?? 0);
+    markSendQueued(p);
+    markSendQueueOn(p, plan.behind);
+    step(plan.queue ?? 0);
+    const postFromClick = at;
+    markSendPosting(p);
+    for (const [from, ms] of plan.tasks ?? []) longTask(click + from, ms);
+    if (plan.stall != null) sendEntry(postFromClick, plan.stall);
+    step(plan.net ?? 300);
+    markSendAnswered(p);
+    step(plan.reconcile ?? 50);
+    sendPerfDone(p);
+    return of("chat.send").at(-1)!.meta!;
+  };
+
+  it.each<[string, Plan, Record<string, unknown>, string[]]>([
+    ["translate measured", { translate: 600, hand: 800 }, { translateMs: 600, checkMs: 200 }, []],
+    ["translate not measured", { hand: 800 }, { checkMs: 800 }, ["translateMs"]],
+    ["translate over the click-to-handoff time", { translate: 900, hand: 800 }, {}, ["translateMs", "checkMs"]],
+    ["translate negative", { translate: -5, hand: 800 }, {}, ["translateMs", "checkMs"]],
+    ["checks with no click (bubble Retry)", { retry: true }, {}, ["checkMs", "translateMs"]],
+    ["upload wait measured", { media: [5, 4_000] }, { mediaWaitMs: 4_000, checkMs: 100 }, []],
+    ["no upload", {}, {}, ["mediaWaitMs"]],
+    ["upload ending before it began", { media: [5, -50] }, {}, ["mediaWaitMs"]],
+    ["handoff measured", { hand: 50, handoff: 900 }, { checkMs: 50, handoffMs: 900 }, []],
+    ["handoff after an upload starts at its end", { media: [5, 2_000], handoff: 300 }, { mediaWaitMs: 2_000, handoffMs: 300 }, []],
+    ["handoff with no click (bubble Retry)", { retry: true, handoff: 300 }, {}, ["handoffMs"]],
+    ["handoff running backwards", { handoff: -60 }, {}, ["handoffMs"]],
+    ["queued behind an unanswered send", { queue: 900, behind: "answer" }, { queueMs: 900, queueOn: "answer" }, []],
+    ["no send ahead", { queue: 0 }, { queueMs: 0 }, ["queueOn"]],
+    ["queue running backwards", { queue: -500, behind: "post" }, {}, ["queueMs", "queueOn"]],
+    ["main thread busy", { watch: true, hand: 800, tasks: [[100, 400], [700, 300], [-200, 250]] }, { busyMs: 50 + 400 + 100 }, []],
+    ["busy not watched", { tasks: [] }, {}, ["busyMs"]],
+    ["stall measured", { watch: true, stall: 120, net: 400 }, { stallMs: 120, netMs: 400 }, []],
+    ["no resource entry", { watch: true }, {}, ["stallMs"]],
+    ["stall longer than the POST", { watch: true, stall: 500, net: 400 }, { netMs: 400 }, ["stallMs"]],
+  ])("%s", (_l, plan, want, gone) => {
+    const meta = run(plan);
+    expect(meta).toMatchObject(want);
+    for (const f of gone) expect(meta).not.toHaveProperty(f);
+  });
+
+  it("busy time lost off the ring is left out, not undercounted", () => {
+    const many = Array.from({ length: 70 }, (_, i): [number, number] => [10 + i, 1]);
+    expect(run({ watch: true, tasks: many })).not.toHaveProperty("busyMs");
+    resetSendPathWatch();
+    const old = Array.from({ length: 70 }, (_, i): [number, number] => [-100_000 + i, 1]);
+    expect(run({ watch: true, tasks: [...old, [20, 30]] })).toMatchObject({ busyMs: 30 });
+  });
+
+  it("watching without longtask support still starts one observer per tab", () => {
+    FakeObserver.supportedEntryTypes = ["resource"];
+    try {
+      for (let i = 0; i < 5; i++) watchSendPath();
+      expect(FakeObserver.all.map((o) => o.type)).toEqual(["resource"]);
+      expect(run({ tasks: [] })).not.toHaveProperty("busyMs");
+    } finally {
+      FakeObserver.supportedEntryTypes = ["longtask", "resource"];
+    }
+  });
+
+  it("a watcher started after the click leaves busyMs out", () => {
+    const clickedAt = performance.now();
+    step(100);
+    watchSendPath();
+    const p = startSendPerf("acct-1", false, false, undefined, clickedAt);
+    markSendPosting(p);
+    sendPerfDone(p);
+    expect(of("chat.send").at(-1)!.meta).not.toHaveProperty("busyMs");
+  });
+
+  it.each<[string, Plan]>([
+    ["text send", { translate: 300, hand: 400, handoff: 900, queue: 250, behind: "answer", net: 700 }],
+    ["upload send", { hand: 60, media: [10, 2_000], handoff: 40, queue: 30, net: 500, reconcile: 900 }],
+    ["everything", { watch: true, translate: 1_000, hand: 1_200, media: [0, 3_000], queue: 800, net: 1_500, stall: 200,
+      tasks: [[0, 5_000]] }],
+  ])("split fields plus queueMs and netMs stay within totalMs: %s", (_l, plan) => {
+    const m = run(plan) as Record<string, number>;
+    const sum = ["translateMs", "checkMs", "mediaWaitMs", "handoffMs", "queueMs", "netMs"].reduce((n, f) => n + (m[f] ?? 0), 0);
+    expect(sum).toBeLessThanOrEqual(m.totalMs);
+    expect(m.busyMs ?? 0).toBeLessThanOrEqual(m.uploadWaitMs);
+    expect(m.stallMs ?? 0).toBeLessThanOrEqual(m.netMs);
+  });
+
+  it("marks that overlap and would overfill totalMs drop the pre-POST split", () => {
+    const p = { ...startSendPerf("acct-1", false), startedAt: DATE0, handAt: DATE0 + 100, mediaFrom: DATE0 + 100,
+      mediaTo: DATE0 + 990, queueAt: DATE0 + 900, postAt: DATE0 + 950, answerAt: DATE0 + 1_000 } as SendPerf;
+    step(1_000);
+    sendPerfDone(p);
+    const meta = of("chat.send").at(-1)!.meta!;
+    expect(meta).toMatchObject({ totalMs: 1_000, queueMs: 50, netMs: 50 });
+    for (const f of ["checkMs", "mediaWaitMs", "handoffMs"]) expect(meta).not.toHaveProperty(f);
+  });
+
+  it("a throw in any new mark never throws and the send still ends confirmed", () => {
+    const p = startSendPerf("acct-1", false);
+    const poisoned = new Proxy(p, { set: () => { throw new Error("mark broke"); } });
+    expect(() => markMediaWait(poisoned, false)).not.toThrow();
+    expect(() => markMediaWait(poisoned, true)).not.toThrow();
+    expect(() => markSendQueued(poisoned)).not.toThrow();
+    expect(() => markSendQueueOn(poisoned, "answer")).not.toThrow();
+    const set = vi.spyOn(Map.prototype, "set").mockImplementation(() => { throw new Error("map broke"); });
+    expect(() => noteSendTranslated(performance.now(), 10)).not.toThrow();
+    set.mockRestore();
+    FakeObserver.all = [];
+    vi.stubGlobal("PerformanceObserver", class { constructor() { throw new Error("no observers"); } });
+    expect(() => watchSendPath()).not.toThrow();
+    resetSendPathWatch();
+    vi.stubGlobal("PerformanceObserver", FakeObserver);
+    watchSendPath();
+    FakeObserver.failing = true;
+    markSendPosting(p);
+    expect(() => sendPerfDone(p)).not.toThrow();
+    expect(of("chat.send").at(-1)).toMatchObject({ phase: "done", meta: { confirmed: true } });
   });
 });
 

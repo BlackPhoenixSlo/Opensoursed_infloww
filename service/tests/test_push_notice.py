@@ -87,6 +87,24 @@ def test_fmt_price():
     assert [pn.fmt_price(c) for c in (700, 750, 123456, None)] == ["$7", "$7.50", "$1,234.56", "—"]
 
 
+def test_one_push_per_tip_across_chat_and_toasts_frames():
+    import events_wire as ew
+    chat = {"__account_id": "1", "api2_chat_message": {
+        "id": 5300, "isTip": True, "tipAmount": 10, "fromUser": {"id": 777, "name": "Tipper"}}}
+    link = '<a href="https://onlyfans.com/my/chats/chat/777/?firstId=5300">$10.00 tip</a>'
+    toast = ew.slim_sse_event({"__account_id": "1", "toasts": [
+        {"id": 8300, "type": "tip", "text": link, "data": {"relatedUser": {"id": 777, "name": "Tipper"}}}]})
+    sub = NS(types=frozenset({"tip"}), platforms={})
+    for order in ((chat, toast), (toast, chat)):
+        seen, sent = pd.Seen(), []
+        for frame in order:
+            for n in pn.notices_for(frame):
+                if pd.should_push(sub, n, frozenset({"1"}), "onlyfans", seen, 0.0):
+                    seen.add(n.tag, 0.0)
+                    sent.append(n.tag)
+        assert sent == ["1:m5300"], sent
+
+
 if __name__ == "__main__":
     import sys
     fails = 0

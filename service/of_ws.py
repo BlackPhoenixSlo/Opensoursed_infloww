@@ -32,11 +32,14 @@ class OFWebSocket:
                  session_dead: Callable[[BaseException], str | None] | None = None,
                  *, account_id: str | None = None,
                  on_reconnect: Callable[[], None] | None = None,
+                 on_replaced: Callable[[], None] | None = None,
                  on_open: Callable[[OFClient], None] | None = None):
         self._client_source = client_source
         self.account_id = account_id
         self._session_dead = session_dead
         self._on_reconnect = on_reconnect
+        self._on_replaced = on_replaced
+        self._acked_before = False
         self._on_open = on_open
         self._ws_url: str | None = None
         self._token: str | None = None
@@ -68,7 +71,6 @@ class OFWebSocket:
     async def events(self) -> AsyncIterator[dict]:
         # Tunnel through the account's proxy like REST: else OF sees one user-id from two IPs at once (shared-session anomaly).
         state = of_ws_decide.Pump()
-        opened = False
         while not self._stop.is_set():
             connected_at: float | None = None
             client: OFClient | None = None
@@ -103,15 +105,9 @@ class OFWebSocket:
                     await ws.send(json.dumps({"act": "connect", "token": self._token}))
                     connected_at = time.monotonic()
                     log.info("connected account=%s proxy=%s", self._account_id(client), self._proxy_desc(client))
-                    if opened and self._on_reconnect is not None:
-                        try:
-                            self._on_reconnect()
-                        except Exception:  # noqa: BLE001 — a hook never costs the socket
-                            log.warning("on_reconnect failed account=%s", self._account_id(client), exc_info=True)
-                    opened = True
                     self._live_ws = ws
                     self.connected_at = time.monotonic()
-                    open_hook = self._on_open
+                    acked = False
                     pinger = asyncio.create_task(_pinger(ws, self._stop))
                     stop_waiter = asyncio.create_task(self._stop.wait())
                     recv_task = None
@@ -136,15 +132,9 @@ class OFWebSocket:
                             except json.JSONDecodeError:
                                 log.warning("non-JSON frame: %r", raw[:200])
                                 continue
-                            if open_hook is not None and isinstance(msg, dict) and msg.get("connected"):
-                                try:
-                                    asyncio.get_running_loop().run_in_executor(
-                                        None, copy_context().run, _run_open, open_hook, client,
-                                        self._account_id(client))
-                                except RuntimeError:
-                                    log.warning("on_open submit failed account=%s", self._account_id(client),
-                                                exc_info=True)
-                                open_hook = None
+                            if not acked and isinstance(msg, dict) and msg.get("connected"):
+                                acked = True
+                                self._acked(client)
                             yield msg
                     finally:
                         self._live_ws = None
@@ -179,6 +169,25 @@ class OFWebSocket:
                 except asyncio.TimeoutError:
                     pass
 
+    def _acked(self, client: OFClient) -> None:
+        aid = self._account_id(client)
+        hook = self._on_reconnect if self._acked_before else None
+        if not self._acked_before and aid != "?":
+            hook = self._on_replaced if aid in _ACKED_ACCOUNTS else None
+            _ACKED_ACCOUNTS.add(aid)
+        self._acked_before = True
+        if hook is not None:
+            try:
+                hook()
+            except Exception:  # noqa: BLE001 — a hook never costs the socket
+                log.warning("socket hook failed account=%s", aid, exc_info=True)
+        if self._on_open is not None:
+            try:
+                asyncio.get_running_loop().run_in_executor(
+                    None, copy_context().run, _run_open, self._on_open, client, aid)
+            except RuntimeError:
+                log.warning("on_open submit failed account=%s", aid, exc_info=True)
+
     def _account_id(self, client: OFClient | None) -> str:
         return str(self.account_id or getattr(client, "account_id", None) or "?")
 
@@ -196,6 +205,12 @@ class OFWebSocket:
     def stop(self) -> None:
         self._stop.set()
 
+
+_ACKED_ACCOUNTS: set[str] = set()
+
+
+def forget_account(account_id: str) -> None:
+    _ACKED_ACCOUNTS.discard(str(account_id))
 
 # Lets the automation layer reach the open socket (typing indicator) without a second WS.
 _LIVE_PUMPS: dict[str, "OFWebSocket"] = {}

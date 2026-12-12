@@ -51,6 +51,10 @@ export interface ScriptSourceSlot {
     dismiss: () => void;
     skip: (scriptId: string, step: number) => void;
     markSent: (scriptId: string, step: number) => void;
+    inserted: () => void;
+    stepDraftSent: () => void;
+    error: string | null;
+    retry: () => void;
   };
   StepAction?: ComponentType<{
     accountId: string; fanId: FanId; replyAt: string | null; onDraft: (text: string) => void; control?: string;

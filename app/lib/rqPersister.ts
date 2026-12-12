@@ -14,6 +14,12 @@ const KEY = "cache";
 export const LEGACY_LOCALSTORAGE_KEY = "chatterly-rq-cache";
 export const HAS_CACHE_KEY = "chatterly-rq-has-cache";
 
+let clearGen = 0;
+
+function stripTimestamp(body: string): string {
+  return body.replace(/"timestamp":\d+,?/, "");
+}
+
 function knownEmpty(): boolean {
   try {
     return window.localStorage.getItem(HAS_CACHE_KEY) === "0";
@@ -56,17 +62,53 @@ async function run<T>(mode: IDBTransactionMode, op: (s: IDBObjectStore) => IDBRe
 }
 
 export function createIdbPersister(): Persister {
+  let seenGen = clearGen;
+  let lastSavedKey: string | null = null;
+  let emptyMarked: boolean | null = null;
+
+  const syncGen = () => {
+    if (seenGen === clearGen) return;
+    seenGen = clearGen;
+    lastSavedKey = null;
+    emptyMarked = true;
+  };
+
   return {
     async persistClient(client) {
-      await run("readwrite", (s) => s.put(persistBody(client), KEY))
-        .then(() => { setHasCache(true); notePersisted(); })
+      syncGen();
+      let body: string;
+      try {
+        body = persistBody(client);
+      } catch {
+        return;
+      }
+      const key = stripTimestamp(body);
+      if (lastSavedKey === key) return;
+      await run("readwrite", (s) => s.put(body, KEY))
+        .then(() => {
+          lastSavedKey = key;
+          if (emptyMarked !== false) {
+            setHasCache(true);
+            emptyMarked = false;
+          }
+          notePersisted();
+        })
         .catch(() => {});
     },
     async restoreClient() {
-      if (knownEmpty()) return undefined;
+      syncGen();
+      const empty = knownEmpty();
+      emptyMarked = empty;
+      if (empty) return undefined;
       const raw = await run("readonly", (s) => s.get(KEY) as IDBRequest<string | undefined>);
-      if (!raw) setHasCache(false);
-      return raw ? (JSON.parse(raw) as PersistedClient) : undefined;
+      if (!raw) {
+        setHasCache(false);
+        emptyMarked = true;
+        lastSavedKey = null;
+        return undefined;
+      }
+      lastSavedKey = stripTimestamp(raw);
+      return JSON.parse(raw) as PersistedClient;
     },
     removeClient: clearPersistedCache,
   };
@@ -84,9 +126,11 @@ export function flushPersistedCache(): void {
 // Never while the page is in use: the chatter's pop-outs share one main thread, so a save on blur or on a timer freezes typing.
 export function persistQueryClientLazily({
   dehydrateOptions,
+  shouldPersistQueryKey,
   ...options
 }: Omit<PersistQueryClientOptions, "dehydrateOptions"> & {
   dehydrateOptions: () => DehydrateOptions;
+  shouldPersistQueryKey?: (queryKey: readonly unknown[]) => boolean;
 }): [unsubscribe: () => void, restored: Promise<void>] {
   let lastSaveAt = -Infinity;
   const save = () => {
@@ -95,8 +139,10 @@ export function persistQueryClientLazily({
     lastSaveAt = Date.now();
     persistQueryClientSave({ ...options, dehydrateOptions: dehydrateOptions() }).catch(() => {});
   };
-  const onCacheEvent = (event: { type: string }) => {
-    if (event.type === "added" || event.type === "removed" || event.type === "updated") dirty = true;
+  const onQueryEvent = (event: { type: string; query: { queryKey: readonly unknown[] } }) => {
+    if (event.type !== "added" && event.type !== "removed" && event.type !== "updated") return;
+    if (shouldPersistQueryKey && !shouldPersistQueryKey(event.query.queryKey)) return;
+    dirty = true;
   };
   const onVisibility = () => {
     if (document.visibilityState === "hidden" && Date.now() - lastSaveAt >= HIDDEN_SAVE_GAP_MS) save();
@@ -107,8 +153,7 @@ export function persistQueryClientLazily({
   const restored = persistQueryClientRestore(options).then(() => {
     if (stopped) return;
     const { queryClient } = options;
-    const unsubQueries = queryClient.getQueryCache().subscribe(onCacheEvent);
-    const unsubMutations = queryClient.getMutationCache().subscribe(onCacheEvent);
+    const unsubQueries = queryClient.getQueryCache().subscribe(onQueryEvent);
     document.addEventListener("visibilitychange", onVisibility);
     window.addEventListener("pagehide", save);
     flushNow = save;
@@ -116,7 +161,6 @@ export function persistQueryClientLazily({
       stopped = true;
       if (flushNow === save) flushNow = null;
       unsubQueries();
-      unsubMutations();
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("pagehide", save);
     };
@@ -126,6 +170,7 @@ export function persistQueryClientLazily({
 
 export async function clearPersistedCache(): Promise<void> {
   dirty = false;
+  clearGen += 1;
   setHasCache(false);
   if (typeof indexedDB === "undefined") return;
   try {

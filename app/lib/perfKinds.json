@@ -22,7 +22,7 @@
       "domContentLoadedMs": "num",
       "loadEventEndMs": "num",
       "responseEndMs": "num",
-      "reloadCause": ["chunk_error", "deploy_notice", "signed_in", "logout", "desktop_main", "username_link", "build_changed", "unrecorded", "discarded", "other"],
+      "reloadCause": ["chunk_error", "deploy_notice", "stale_build", "signed_in", "logout", "desktop_main", "username_link", "build_changed", "unrecorded", "discarded", "other"],
       "ua": ["chrome", "edge", "safari", "firefox", "samsung", "opera", "other"]
     },
     "chat.list": {
@@ -85,7 +85,14 @@
       "upCalls": "int",
       "laneMs": "num",
       "signMs": "num",
-      "dbMs": "num"
+      "dbMs": "num",
+      "translateMs": "num",
+      "checkMs": "num",
+      "mediaWaitMs": "num",
+      "handoffMs": "num",
+      "busyMs": "num",
+      "stallMs": "num",
+      "queueOn": ["post", "answer"]
     },
     "vault.open": {
       "accountId": "account",
@@ -317,7 +324,7 @@
     "ourP50Ms": 500, "ourP90Ms": 1500, "oursOver3sPct": 5, "bubbleP90Ms": 100, "slowPerSend": 1.0,
     "typingSlowPerFgHour": 20, "minSends": 10, "taskP90Ms": 60000, "fuFailPct": 20
   },
-  "purchaseBudgets": {"fastP90Ms": 60000, "slowP90Ms": 330000, "liveP90Ms": 15000},
+  "purchaseBudgets": {"fastP90Ms": 60000, "slowP90Ms": 330000, "liveP50Ms": 5000, "liveP90Ms": 10000},
   "chatterLabels": {
     "slowMachine": {"benchOverBaselineX": 2, "coresMax": 2, "gpu": ["software"]},
     "slowConnection": {"relayRttMsOver": 300, "downKbpsUnder": 1500, "effectiveType": ["slow-2g", "2g", "3g"]},

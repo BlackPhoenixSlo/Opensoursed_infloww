@@ -398,6 +398,42 @@
       ]
     },
     {
+      "name": "toast tip naming its chat message (relay-slimmed messageId)",
+      "frame": {
+        "__account_id": "100",
+        "__account_name": "Creator One",
+        "__account_color": "#e91e63",
+        "toasts": [
+          {
+            "id": 3013,
+            "messageId": 5313,
+            "type": "tip",
+            "text": "{RELATED_USER_NAME} tipped you $5",
+            "createdAt": "2026-11-03T10:00:00+00:00",
+            "data": {
+              "relatedUser": {
+                "id": 783,
+                "name": "Ann",
+                "username": "ann"
+              },
+              "replacements": {
+                "{RELATED_USER_NAME}": "Ann"
+              }
+            }
+          }
+        ]
+      },
+      "expect": [
+        {
+          "id": "100:m5313",
+          "typeKey": "tip",
+          "title": "Ann",
+          "body": "Ann tipped you $5",
+          "href": "/messages-pro/100/783?refresh=media&fanTab=Ann"
+        }
+      ]
+    },
+    {
       "name": "toast subscribed explicitly muted",
       "settings": { "toast": { "subscribed": false } },
       "frame": {

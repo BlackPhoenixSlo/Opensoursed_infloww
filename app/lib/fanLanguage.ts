@@ -1,11 +1,11 @@
 "use client";
 
 
-import { useCallback, useSyncExternalStore } from "react";
+import { useCallback } from "react";
 
 import { usePrincipalId } from "@/hooks/useEmployeeKey";
 import type { FanId } from "@/lib/fanId";
-import { createStoredValue, readStorage, subscribeToStorage } from "@/lib/storageSync";
+import { createKeyedStorage, createStoredValue } from "@/lib/storageSync";
 
 export const LANGUAGES: { code: string; name: string }[] = [
   { code: "ar", name: "Arabic" }, { code: "bg", name: "Bulgarian" }, { code: "zh", name: "Chinese" },
@@ -23,33 +23,19 @@ export const LANGUAGES: { code: string; name: string }[] = [
 ];
 
 const EVENT = "mp-fan-language-change";
-const subscribe = subscribeToStorage(EVENT);
+const fanLangStore = createKeyedStorage(EVENT);
 
 export const fanLanguageKey = (accountId: string, fanId: FanId) => `mp:fan-lang:${accountId}:${fanId}`;
-
-function read(accountId: string | null, fanId: FanId | null): string | null {
-  if (!accountId || fanId == null || typeof window === "undefined") return null;
-  try {
-    return window.localStorage.getItem(fanLanguageKey(accountId, fanId));
-  } catch {
-    return null;
-  }
-}
 
 export function useFanLanguage(
   accountId: string | null, fanId: FanId | null,
 ): [string | null, (code: string | null) => void] {
-  const code = useSyncExternalStore(subscribe, () => read(accountId, fanId), () => null);
+  const key = accountId && fanId != null ? fanLanguageKey(accountId, fanId) : null;
+  const code = fanLangStore.useRaw(key);
   const set = useCallback((next: string | null) => {
-    if (!accountId || fanId == null) return;
-    try {
-      if (next) window.localStorage.setItem(fanLanguageKey(accountId, fanId), next);
-      else window.localStorage.removeItem(fanLanguageKey(accountId, fanId));
-    } catch {
-      return;
-    }
-    window.dispatchEvent(new Event(EVENT));
-  }, [accountId, fanId]);
+    if (!key) return;
+    fanLangStore.write(key, next || null);
+  }, [key]);
   return [code, set];
 }
 
@@ -184,29 +170,17 @@ export function detectionFailed(
 }
 
 const SEND_EVENT = "mp-send-translated-change";
-const subscribeSend = subscribeToStorage(SEND_EVENT);
+const sendTranslatedStore = createKeyedStorage(SEND_EVENT);
 
 export const sendTranslatedKey = (principalId: string, accountId: string) => `mp:send-translated:${principalId}:${accountId}`;
 
 export function useSendTranslated(accountId: string | null): [boolean, (on: boolean) => void] {
   const principalId = usePrincipalId();
   const key = accountId ? sendTranslatedKey(principalId, accountId) : null;
-  const on = useSyncExternalStore(subscribeSend, () => {
-    try {
-      return readStorage(key) !== "0";
-    } catch {
-      return true;
-    }
-  }, () => true);
+  const on = sendTranslatedStore.useRaw(key) !== "0";
   const set = useCallback((next: boolean) => {
     if (!key) return;
-    try {
-      if (next) window.localStorage.removeItem(key);
-      else window.localStorage.setItem(key, "0");
-    } catch {
-      return;
-    }
-    window.dispatchEvent(new Event(SEND_EVENT));
+    sendTranslatedStore.write(key, next ? null : "0");
   }, [key]);
   return [on, set];
 }

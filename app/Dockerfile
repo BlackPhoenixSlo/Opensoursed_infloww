@@ -61,7 +61,10 @@ COPY --from=builder /app/.next ./.next
 COPY --from=builder /app/public ./public
 COPY --from=builder /app/package.json ./package.json
 COPY --from=builder /app/next.config.ts ./next.config.ts
+COPY --from=builder /app/lib/staticKeep.js ./lib/staticKeep.js
 
 EXPOSE 3001
 
-CMD ["pnpm", "start"]
+# staticKeep adds the last builds' /_next/static files (volume at /app/static-keep), so a tab still on the
+# build before a deploy loads its lazy chunks instead of reloading. No volume = this build's files only.
+CMD ["sh", "-c", "node lib/staticKeep.js; exec pnpm start"]

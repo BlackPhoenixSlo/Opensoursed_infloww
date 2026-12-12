@@ -10,7 +10,7 @@ const stay = () => {};
 
 export function IdleOverlayModal() {
   return createPortal(
-    <div className="relative z-[80]">
+    <div data-idle-overlay className="relative z-[80]">
       <IfModal title={`${BRAND_NAME} has gone idle due to inactivity`} width={416} closable={false} keyboard={false}
         onClose={stay} footer={<IfButton variant="primary">Return to {BRAND_NAME}</IfButton>}>
         <p className="text-fg-dim">Live updates are paused until you return.</p>

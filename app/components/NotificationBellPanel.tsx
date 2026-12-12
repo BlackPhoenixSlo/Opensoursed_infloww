@@ -17,10 +17,13 @@ import { FAN_TABS_FULL_LABEL } from "@/components/chat/useFanTabs";
 import { usePushState } from "@/lib/webPush";
 import { PUSH_HINT, pushHintShown } from "./OsPingSettings";
 import { NotifSettingsPane } from "./NotifSettingsPane";
+import { isMoney } from "@/lib/notifText";
 import {
   ALL_FILTER,
   mapOfTypeToKey,
+  historyIds,
   readNotifHistory,
+  readNotifPopped,
   readNotifResponded,
   respondedAfter,
   writeNotifFilterId,
@@ -114,13 +117,18 @@ export function NotificationBellPanel({
     const history = readNotifHistory();
     const wantKey = filter.id === ALL_FILTER ? null : filter.id;
     let hasHistory = false;
-    for (const aid of historyAccountIds) {
+    const popped = readNotifPopped();
+    const activeIds = new Set(activeAccounts.map((a) => a.id));
+    const otherIds = Object.keys(popped).filter((aid) => !historyAccountIds.includes(aid) && activeIds.has(aid));
+    for (const aid of [...historyAccountIds, ...otherIds]) {
+      const own = historyAccountIds.includes(aid);
       const items: CachedNotification[] = history[aid] ?? [];
-      hasHistory ||= items.length > 0;
       for (const c of items) {
-        if (seenIds.has(`${aid}:${c.id}`)) continue;
+        if (historyIds(c).some((id) => seenIds.has(`${aid}:${id}`))) continue;
         const key = c.typeKey ?? mapOfTypeToKey(c.type);
         if (wantKey && key !== wantKey) continue;
+        if (!own && !((isMoney(key) || key === "subscribed") && historyIds(c).some((id) => popped[aid].has(id)))) continue;
+        hasHistory = true;
         const ts = c.createdAt ? Date.parse(c.createdAt) || 0 : 0;
         const n: NotificationItem = {
           id: c.id,
@@ -133,6 +141,7 @@ export function NotificationBellPanel({
         };
         acc.push({ n, accountId: aid, ts });
       }
+      hasHistory ||= own && items.length > 0;
     }
     acc.sort((a, b) => b.ts - a.ts);
     const visible = acc.slice(0, NOTIF_ALL_CAP);
@@ -144,11 +153,11 @@ export function NotificationBellPanel({
     }));
     return { merged, hasHistory };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [feed.rows, historyAccountIds, filter.id, historyTick, open, pro]);
+  }, [feed.rows, historyAccountIds, activeAccounts, filter.id, historyTick, open, pro]);
 
   const anyLoading = feed.loading;
   const firstError = feed.error;
-  const showAccountTag = historyAccountIds.length > 1;
+  const showAccountTag = historyAccountIds.length > 1 || merged.some((m) => !historyAccountIds.includes(m.accountId));
   const accountLabel = useAccountLabelMap(activeAccounts);
   if (!open) return null;
   const refresh = () => {

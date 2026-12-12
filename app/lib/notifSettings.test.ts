@@ -148,6 +148,17 @@ describe("notif history memory store", () => {
     expect(readNotifHistory().a1.map((n) => n.id)).toEqual(["n9", "n5", "n1"]);
   });
 
+  it.each<[string, [string, string[]][], [string, string[]]]>([
+    ["a raw toast id, then the tip under its chat id naming it", [["900", []], ["m1", ["900"]]], ["900", ["m1"]]],
+    ["the chat id, then a row naming it among others", [["m1", []], ["900", ["m1"]]], ["m1", ["900"]]],
+    ["the same tip under two canonical ids", [["m1", ["900"]], ["900", ["m1"]]], ["m1", ["900"]]],
+  ])("one tip, %s → one history row holding every id", (_l, rows, want) => {
+    for (const [id, alsoIds] of rows) {
+      appendNotifHistory({ id, ...(alsoIds.length ? { alsoIds } : {}), accountId: "a1", type: "tip", typeKey: "tip", user: { id: 7 }, text: "x", createdAt: new Date().toISOString() });
+    }
+    expect(readNotifHistory().a1.map((n) => [n.id, n.alsoIds ?? []])).toEqual([want]);
+  });
+
   it("identity reset clears history and responded marks", () => {
     append("a1", 1);
     markNotifHistoryResponded("a1", 1, "Kim");

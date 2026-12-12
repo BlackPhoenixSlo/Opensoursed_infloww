@@ -66,7 +66,7 @@ export interface TemplatePickerAnchor {
 export interface TemplatePickerProps {
   accountId: string | null;
   onPick: (t: PickedTemplate, clickedAt?: number) => void;
-  onPickSend?: (t: PickedTemplate, clickedAt?: number) => void;
+  onPickSend?: (t: PickedTemplate, clickedAt?: number, inputTs?: number) => void;
   hideImageTemplates?: boolean;
   messagesPro?: boolean;
   slashQuery?: string | null;
@@ -151,9 +151,9 @@ export function TemplatePicker({
       if (popover && popover === popRef.current) pick(t, clickedAt);
     });
   };
-  const onItemDoubleClick = (t: PickedTemplate) => {
+  const onItemDoubleClick = (t: PickedTemplate, inputTs?: number) => {
     if (!onPickSend) return;
-    onPickSend(t, nowMs());
+    onPickSend(t, nowMs(), inputTs);
     close();
   };
   const ownRootRef = useRef<HTMLDivElement | null>(null);
@@ -438,7 +438,7 @@ export function TemplatePicker({
                   key={`${t.source}:${t.title ?? i}:${i}`}
                   type="button"
                   onClick={() => onItemClick(t)}
-                  onDoubleClick={() => onItemDoubleClick(t)}
+                  onDoubleClick={(e) => onItemDoubleClick(t, e.timeStamp)}
                   data-track="script-card"
                   className="w-full text-left px-3 py-2 border-b border-border/40 hover:bg-bg-elev-1 transition-colors"
                 >

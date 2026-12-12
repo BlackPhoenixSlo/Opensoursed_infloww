@@ -439,6 +439,23 @@ def slot_lost_at_hold(module, n: int):
         module.hold_with_typing = real
 
 
+@contextlib.contextmanager
+def log_lines(name: str):
+    import logging
+    got: list[str] = []
+    h = logging.Handler(logging.DEBUG)
+    h.emit = lambda r: got.append(r.getMessage())
+    log = logging.getLogger(name)
+    level = log.level
+    log.setLevel(logging.DEBUG)
+    log.addHandler(h)
+    try:
+        yield got
+    finally:
+        log.removeHandler(h)
+        log.setLevel(level)
+
+
 def parking_chat(fake, n=1):
     calls = [0]
 

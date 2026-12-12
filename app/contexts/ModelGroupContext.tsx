@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useMemo, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useMemo, type ReactNode } from "react";
 
 import { useScope } from "@/contexts/ScopeContext";
 import { useAccounts, useUngroupedPlatformAccounts } from "@/hooks/useAccounts";
@@ -10,17 +10,17 @@ import {
   activeModelGroup, groupIncludes, inModelGroup, MODEL_GROUP_EVENT, ModelGroupsContext, modelGroupStorageKey, parseModelGroups,
   withActiveModelGroup, withModelGroup, withoutModelGroup, type ModelGroup, type ModelGroups, type ModelGroupsHandle,
 } from "@/lib/modelGroups";
-import { readStored, subscribeToStorage, writeStored } from "@/lib/storageSync";
+import { createKeyedStorage } from "@/lib/storageSync";
 
 export { useModelGroups, useModelGroupMember, type ModelGroupsHandle } from "@/lib/modelGroups";
 
-const subscribe = subscribeToStorage(MODEL_GROUP_EVENT);
+const modelGroupStore = createKeyedStorage(MODEL_GROUP_EVENT);
 
 function useStoredModelGroups() {
   const desktop = useIsDesktop();
   const employeeKey = useEmployeeKey();
   const storageKey = employeeKey === null ? null : modelGroupStorageKey(employeeKey);
-  const raw = useSyncExternalStore(subscribe, () => readStored(storageKey), () => null);
+  const raw = modelGroupStore.useRaw(storageKey);
   const store = useMemo(() => parseModelGroups(raw), [raw]);
   const saved = activeModelGroup(store);
   return { storageKey, store, active: desktop ? saved : null };
@@ -39,9 +39,9 @@ export function ModelGroupProvider({ children }: { children: ReactNode }) {
 
   const update = useCallback((change: (prev: ModelGroups) => ModelGroups) => {
     if (storageKey === null) return;
-    const prev = parseModelGroups(readStored(storageKey));
+    const prev = parseModelGroups(modelGroupStore.read(storageKey));
     const next = change(prev);
-    if (next !== prev) writeStored(storageKey, JSON.stringify(next), MODEL_GROUP_EVENT);
+    if (next !== prev) modelGroupStore.write(storageKey, JSON.stringify(next));
   }, [storageKey]);
 
   const pick = useCallback((id: string | null) => update((s) => withActiveModelGroup(s, id)), [update]);

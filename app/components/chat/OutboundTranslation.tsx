@@ -132,7 +132,7 @@ export function OutboundTranslationStrip({
 }: {
   t: OutboundTranslation;
   onUse: (s: string) => void;
-  onSend: (s: string) => void;
+  onSend: (s: string, timeStamp?: number) => void;
   canSend: boolean;
   formatted?: boolean;
   detected?: string | null;
@@ -178,7 +178,7 @@ export function OutboundTranslationStrip({
       <button
         type="button"
         disabled={!t.translated || !canSend}
-        onClick={() => t.translated && onSend(t.translated)}
+        onClick={(e) => t.translated && onSend(t.translated, e.timeStamp)}
         title="Send the translation (Ctrl+Enter)"
         className="shrink-0 text-[var(--inf-accent-text,var(--color-accent))] disabled:text-fg-dim disabled:cursor-not-allowed"
       >

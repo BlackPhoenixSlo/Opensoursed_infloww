@@ -11,6 +11,7 @@ def _reconnected(account_id: str) -> None:
 
 
 relay_hooks.socket_reconnected.append(_reconnected)
+relay_hooks.socket_replaced.append(_reconnected)
 
 
 def wire(app: FastAPI) -> None:

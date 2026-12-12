@@ -270,7 +270,9 @@ def _toast(aid: str, t: Any) -> Notice | None:
     pairs = repl if repl is not None else t.get("replacePairs")
     text = render_text(raw_text, pairs)
     href = notification_href(aid, user, refresh=type_key in MONEY)
-    return _notice(aid, _js_str(t.get("id")), type_key, raw_type, user, text, href)
+    mid = t.get("messageId") if type_key == "tip" else None
+    nid = "m" + _js_str(mid) if isinstance(mid, int) and not isinstance(mid, bool) else _js_str(t.get("id"))
+    return _notice(aid, nid, type_key, raw_type, user, text, href)
 
 
 def notices_for(frame: Mapping[str, Any]) -> list[Notice]:

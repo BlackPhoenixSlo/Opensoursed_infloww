@@ -20,6 +20,7 @@ import { renderWithProviders } from "@/test-utils";
 import { useChatMessages } from "@/hooks/useChatMessages";
 import { useSendMessage } from "@/hooks/useSendMessage";
 import { clearSendStash } from "@/lib/sendStash";
+import { staleGuards } from "@/lib/staleTab";
 import { BubbleStatusRow } from "./BubbleMeta";
 import { Composer, type ComposerApi } from "./Composer";
 import type { PickedTemplate } from "./TemplatePicker";
@@ -486,6 +487,17 @@ describe("Send while a file uploads", () => {
     await flush();
     await flush();
     expect(sends()).toHaveLength(0);
+  });
+
+  it("a trailing GIF still sending after its media send settled holds the stale-tab reload", async () => {
+    const { pending } = await sendWithTwoGifs();
+    const gif = deferred<unknown>();
+    relayPost.mockImplementationOnce(() => Promise.resolve({ id: 900 })).mockImplementationOnce(() => gif.promise as Promise<any>);
+    pending[0].resolve(ok(3));
+    await waitFor(() => expect(sends()).toHaveLength(2));
+    expect(staleGuards().held).toBe(true);
+    await act(async () => { gif.resolve({ id: 901 }); await flush(); });
+    await waitFor(() => expect(staleGuards().held).toBe(false));
   });
 
   it("the extra GIFs of a send waiting on its files follow it, in pick order", async () => {

@@ -8,10 +8,12 @@ import wsToasts from "@/lib/__fixtures__/of/ws-toasts.json";
 import {
   DEFAULT_NOTIF_SETTINGS,
   readNotifHistory as readFirstHistory,
+  readNotifPopped as readFirstPopped,
   type NotifSettings,
 } from "@/lib/notifSettings";
 
 let readNotifHistory: typeof readFirstHistory = readFirstHistory;
+let readNotifPopped: typeof readFirstPopped = readFirstPopped;
 
 let mockSettings: NotifSettings;
 let mockAccountId: string | null;
@@ -130,7 +132,7 @@ async function loadComponent(
   vi.doMock("@/lib/osNotify", () => ({ osNotify: mockOsNotify, hasShellNotify: () => false }));
 
   const mod = await import("@/components/NotificationToaster");
-  ({ readNotifHistory } = await import("@/lib/notifSettings"));
+  ({ readNotifHistory, readNotifPopped } = await import("@/lib/notifSettings"));
   await mod.clockInReminderMod.preload();
   const Toaster = () => <mod.NotificationToaster />;
   return Toaster;
@@ -185,6 +187,7 @@ afterEach(() => {
   vi.clearAllMocks();
   vi.resetModules();
   vi.useRealTimers();
+  vi.restoreAllMocks();
 });
 
 describe("NotificationToaster — inbound api2_chat_message bubble", () => {
@@ -745,6 +748,27 @@ describe("NotificationToaster — money alert gate (real model group + split inb
     expect(panels(container)).toBe(0);
     expect(mockPlayAlertOnce).not.toHaveBeenCalled();
     expect(readNotifHistory()["721"]?.map((e) => e.id).sort()).toEqual(["7211", "7212"]);
+  });
+
+  it.each([["excludes", ["720"], []], ["includes", ["720", "721"], ["7251", "7252"]]] as const)(
+    "the bell box lists exactly what the gate popped: group %s B, window scoped to A", async (_l, group, listed) => {
+      setModelGroup(...group);
+      renderToaster(await loadComponent());
+      tip("721", 7251, { id: 790 });
+      buy("721", "7252", 790);
+      expect([...(readNotifPopped()["721"] ?? [])].sort()).toEqual(listed);
+    });
+
+  it("the bell box lists exactly what the gate popped: picked split on B keeps the fan outside it out", async () => {
+    setInboxPicks({ "721": 1 });
+    const { container, qc } = renderToaster(await loadComponent());
+    qc.setQueryData(["split-inbox", "721"], splitOf("721"));
+    mockRelayGet.mockImplementation(async (path: string) =>
+      path.endsWith("/out") ? { id: 791, username: "out" } : { id: 790, username: "in" });
+    tip("721", 7261, { username: "out" });
+    tip("721", 7262, { username: "in" });
+    await waitFor(() => expect(findToastByText(container, "tip 7262")).not.toBeNull());
+    expect([...readNotifPopped()["721"]]).toEqual(["7262"]);
   });
 
   it("(a) a model group on a phone does not apply, as in the top bar", async () => {
@@ -1592,16 +1616,16 @@ describe("PopNotif on Messages Pro / Focus", () => {
   const sale = (notif: string, fan = 777, created_at: string | null = nowIso(), aid = "100") => fire("purchase_notified", {
     __account_id: aid, purchase_notified: { notif_id: notif, fan_id: fan, amount_cents: 500, created_at, name: "Buyer" },
   });
-  const rows = (aid: string, ...toasts: unknown[]) => fire("toasts", { __account_id: aid, toasts });
+  const rows = (aid: string, ...toasts: unknown[]) => fire("toasts", { __account_id: aid, __st: Date.now(), toasts });
   const tipRow = (id: number, messageId?: number, createdAt = nowIso()) =>
     ({ id, type: "tip", text: `tipped you $${id}`, createdAt, messageId, data: { relatedUser: { id: 777, name: "Tipper" } } });
   const subRow = (id: number, subType: string | null = "new_subscriber", createdAt = nowIso()) =>
     ({ id, type: "subscribed", subType, text: "subscribed to you", createdAt, data: { relatedUser: { id: 790, name: "Newbie" } } });
   const chatTip = (mid: number, fan = 777, aid = "100") => fire("api2_chat_message", {
-    __account_id: aid, api2_chat_message: { createdAt: nowIso(), id: mid, text: "", isTip: true, price: 10, tipAmount: 10, fromUser: { id: fan, name: "Tipper" } },
+    __account_id: aid, __st: Date.now(), api2_chat_message: { createdAt: nowIso(), id: mid, text: "", isTip: true, price: 10, tipAmount: 10, fromUser: { id: fan, name: "Tipper" } },
   });
   const tipBump = (mid: string, fan = "777") =>
-    fire("chat_bumped", { __account_id: "100", chat_bumped: { fan_id: fan, message_id: mid, was_unread: false, created_at: nowIso(), is_tip: true } });
+    fire("chat_bumped", { __account_id: "100", __st: Date.now(), chat_bumped: { fan_id: fan, message_id: mid, was_unread: false, created_at: nowIso(), is_tip: true } });
   const push = (tag: string, type: string, body: string) => {
     let took: boolean | undefined;
     act(() => { took = pushNotice?.({ v: 1, tag, title: "Buyer", body, type, account_id: tag.split(":")[0] }); });
@@ -1649,14 +1673,191 @@ describe("PopNotif on Messages Pro / Focus", () => {
     send();
     expect(plain(container)).toHaveLength(1);
     expect(cards(container)).toHaveLength(1);
-    expect(mockPlayAlertOnce.mock.calls).toEqual([["100:8300", "s12", SALE_SOUND_FRESH_MS]]);
+    expect(mockPlayAlertOnce.mock.calls).toEqual([["100:m5300", "s12", SALE_SOUND_FRESH_MS]]);
+  });
+
+  describe("a tip: one identity across the chat frame, the toasts frame and Web Push", () => {
+    const TIP_LIST = ["notif-list", "100", "tip"];
+    const railRows = async (qc: QueryClient) => {
+      const { mergeMoneyRows } = await import("./useMoneyRailFeed");
+      return mergeMoneyRows([{ aid: "100", type: "tip", rows: qc.getQueryData(TIP_LIST) }], readNotifHistory(), ["100"]);
+    };
+    const unlinked = (id: number, fan = 777) => ({
+      id, type: "tip", text: `sent you a <a href="https://onlyfans.com/my/chats/chat/${fan}/">$10.00 tip</a>`, data: { relatedUser: { id: fan, name: "Tipper" } },
+    });
+    const postTip = (id: number, fan = 777) =>
+      ({ id, type: "tip", text: `sent you a <a href="https://onlyfans.com/${id}/tipper">$10.00 tip</a>`, data: { relatedUser: { id: fan, name: "Tipper" } } });
+    const ofFeedRow = (id: number, mid?: number) => ({
+      id, type: "tip", createdAt: nowIso(), user: { id: 777, name: "Tipper" },
+      text: `sent you a <a href="https://onlyfans.com/my/chats/chat/777/${mid == null ? "" : `?firstId=${mid}`}">$10.00 tip</a>`,
+    });
+    async function once(send: () => void, chatOpen = false, setup?: () => Promise<void>, listLoaded = true) {
+      if (chatOpen) openChat = 777;
+      withSaleSound();
+      const Screen = await loadScreen();
+      await setup?.();
+      const { NOTIF_ARRIVED_EVENT } = await import("@/lib/notifSettings");
+      const arrived = vi.fn();
+      window.addEventListener(NOTIF_ARRIVED_EVENT, arrived);
+      const r = renderToaster(Screen);
+      if (listLoaded) r.qc.setQueryData(TIP_LIST, []);
+      try { send(); } finally { window.removeEventListener(NOTIF_ARRIVED_EVENT, arrived); }
+      return { ...r, bell: arrived.mock.calls.length };
+    }
+
+    const chat = () => chatTip(5300);
+    const frame = () => rows("100", tipRow(8300, 5300));
+    const tipPush = (tag: string) => {
+      let took: boolean | undefined;
+      act(() => { took = pushNotice?.({ v: 1, tag, title: "Tipper", body: "Tipped you $10", type: "tip", account_id: "100", href: "/messages-pro/100/777?refresh=media&fanTab=Tipper" }); });
+      expect(took).toBe(true);
+    };
+    const pushM = () => tipPush("100:m5300");
+    const orders: [string, (() => void)[]][] = [
+      ["chat, toasts, push", [chat, frame, pushM]], ["chat, push, toasts", [chat, pushM, frame]],
+      ["toasts, chat, push", [frame, chat, pushM]], ["toasts, push, chat", [frame, pushM, chat]],
+      ["push, chat, toasts", [pushM, chat, frame]], ["push, toasts, chat", [pushM, frame, chat]],
+    ];
+    it.each(orders)("a tip naming its message (%s) → one plain toast, one card, one sound, one BoxNotif row, one bell bump", async (_label, steps) => {
+      const { container, qc, bell } = await once(() => { for (const s of steps) s(); });
+      expect(plain(container)).toHaveLength(1);
+      expect(cards(container)).toHaveLength(1);
+      expect(mockPlayAlertOnce).toHaveBeenCalledTimes(1);
+      expect(await railRows(qc)).toHaveLength(1);
+      expect(bell).toBe(1);
+      qc.setQueryData(TIP_LIST, [ofFeedRow(8300, 5300)]);
+      expect(await railRows(qc)).toHaveLength(1);
+    });
+
+    const uChat = () => chatTip(5700);
+    const uFrame = () => rows("100", unlinked(8700));
+    const uPush = () => tipPush("100:8700");
+    const uChatPush = () => tipPush("100:m5700");
+    const lateBy = (ms: number) => { const t = Date.now() + ms; vi.spyOn(Date, "now").mockReturnValue(t); };
+    const oldChat = () => fire("api2_chat_message", {
+      __account_id: "100", api2_chat_message: { createdAt: nowIso(), id: 5700, text: "", isTip: true, tipAmount: 10, fromUser: { id: 777, name: "Tipper" } },
+    });
+    const oldFrame = () => fire("toasts", { __account_id: "100", toasts: [unlinked(8700)] });
+    const ONE = [1, 1, 1, 1, 1];
+    it.each([
+      ["chat, toasts, both pushes", [uChat, uFrame, uPush, uChatPush], ONE],
+      ["chat, push, toasts", [uChat, uPush, uFrame, uChatPush], ONE],
+      ["chat, toasts frame the relay stamped 3 min later", [uChat, () => lateBy(180_000), uFrame], ONE],
+      ["toasts, chat, both pushes", [uFrame, uChat, uChatPush, uPush], ONE],
+      ["toasts, push, chat", [uFrame, uPush, uChat, uChatPush], ONE],
+      ["toasts, chat push, chat", [uFrame, uChatPush, uChat, uPush], ONE],
+      ["push, toasts, chat", [uPush, uFrame, uChat, uChatPush], ONE],
+      ["toasts, chat frame the relay stamped 3 min later", [uFrame, () => lateBy(180_000), uChat], ONE],
+      ["badge, toasts, chat", [() => tipBump("5700"), uFrame, uChat], ONE],
+      ["toasts, badge, chat", [uFrame, () => tipBump("5700"), uChat], ONE],
+      ["push, chat, toasts", [uPush, uChat, uFrame, uChatPush], [2, 1, 1, 1, 2]],
+    ] as [string, (() => void)[], number[]][])(
+      "a tip whose chat link names no message (%s) → exact [toasts, cards, sounds, rail rows, bell]",
+      async (_label, steps, want) => {
+        const { container, qc, bell } = await once(() => { for (const s of steps) s(); });
+        expect([plain(container).length, cards(container).length, mockPlayAlertOnce.mock.calls.length, (await railRows(qc)).length, bell]).toEqual(want);
+      });
+
+    it.each([
+      ["post tip, then a same-amount chat tip", () => { rows("100", postTip(8700)); uChat(); }],
+      ["post tip, the chat tip's badge, then the chat tip", () => { rows("100", postTip(8700)); tipBump("5700"); uChat(); }],
+      ["chat tip, then a same-amount post tip", () => { uChat(); rows("100", postTip(8700)); }],
+    ])("money list not loaded yet: %s → both alert at once, two rail rows, two bell counts", async (_label, send) => {
+      const { container, qc, bell } = await once(send, false, undefined, false);
+      expect(qc.getQueryData(TIP_LIST)).toBeUndefined();
+      expect(plain(container)).toHaveLength(2);
+      expect(cards(container)).toHaveLength(2);
+      expect(mockPlayAlertOnce).toHaveBeenCalledTimes(2);
+      expect(await railRows(qc)).toHaveLength(2);
+      expect(bell).toBe(2);
+    });
+
+    it.each([["chat, toasts", [uChat, uFrame]], ["toasts, chat", [uFrame, uChat]]] as [string, (() => void)[]][])(
+      "money list not loaded yet: one tip, its toasts frame linking the chat (%s) → one of each", async (_label, steps) => {
+        const { container, qc, bell } = await once(() => { for (const s of steps) s(); }, false, undefined, false);
+        expect([plain(container).length, cards(container).length, mockPlayAlertOnce.mock.calls.length, (await railRows(qc)).length, bell]).toEqual(ONE);
+      });
+
+    it.each([
+      ["chat, toasts", [oldChat, oldFrame]], ["toasts, chat", [oldFrame, oldChat]],
+    ] as [string, (() => void)[]][])("an old relay stamps no `__st` (%s) → never paired by a guess, each alerts", async (_label, steps) => {
+      const { container, bell } = await once(() => { for (const s of steps) s(); });
+      expect(plain(container)).toHaveLength(2);
+      expect(cards(container)).toHaveLength(2);
+      expect(mockPlayAlertOnce).toHaveBeenCalledTimes(2);
+      expect(bell).toBe(2);
+    });
+
+    it("the browser clock 15 min ahead of the relay: chat tip, its push, its toasts frame → one of each", async () => {
+      const SKEW = 15 * 60_000;
+      const relayT = Date.now();
+      const { container, qc, bell } = await once(() => {
+        lateBy(SKEW);
+        fire("api2_chat_message", {
+          __account_id: "100", __st: relayT,
+          api2_chat_message: { createdAt: new Date(relayT).toISOString(), id: 5700, text: "", isTip: true, tipAmount: 10, fromUser: { id: 777, name: "Tipper" } },
+        });
+        uPush();
+        fire("toasts", { __account_id: "100", __st: relayT, toasts: [unlinked(8700)] });
+      }, false, async () => (await import("@/lib/ageClock")).setRelayOffset(SKEW));
+      expect([plain(container).length, cards(container).length, mockPlayAlertOnce.mock.calls.length, (await railRows(qc)).length, bell]).toEqual(ONE);
+    });
+
+    it("a replayed old tip toast, then a new chat tip from that fan for the same amount → the new tip alerts in full", async () => {
+      const { qc, bell } = await once(() => {
+        fire("toasts", { __account_id: "100", __st: Date.now() - 60 * 60_000, toasts: [unlinked(8800)] });
+        chatTip(5800);
+      });
+      expect(mockPlayAlertOnce.mock.calls.map((c) => c[0])).toContain("100:m5800");
+      expect((qc.getQueryData<{ id: unknown }[]>(TIP_LIST) ?? []).map((r) => String(r.id))).toContain("m5800");
+      expect(bell).toBe(2);
+    });
+
+    it.each([
+      ["chat tip, a toasts frame naming none, the chat tip's own toasts frame", () => { chatTip(5900); rows("100", unlinked(8900)); rows("100", tipRow(8901, 5900)); }],
+      ["a toasts frame naming none, chat tip, the chat tip's own toasts frame", () => { rows("100", unlinked(8900)); chatTip(5900); rows("100", tipRow(8901, 5900)); }],
+      ["post tip, chat tip, the chat tip's own toasts frame", () => { rows("100", postTip(8900)); chatTip(5900); rows("100", tipRow(8901, 5900)); }],
+    ])("a same-amount tip naming no message is another tip once the chat tip's own frame names it (%s) → two of each", async (_label, send) => {
+      const { container, qc, bell } = await once(send);
+      expect(plain(container)).toHaveLength(2);
+      expect(cards(container)).toHaveLength(2);
+      expect(mockPlayAlertOnce).toHaveBeenCalledTimes(2);
+      expect(await railRows(qc)).toHaveLength(2);
+      expect(bell).toBe(2);
+      qc.setQueryData(TIP_LIST, [ofFeedRow(8900), ofFeedRow(8901, 5900)]);
+      expect(await railRows(qc)).toHaveLength(2);
+    });
+
+    it("a chat tip on an open chat page, no toasts frame → plays the sale sound once and lands in the rail", async () => {
+      const { container, qc } = await once(() => chatTip(5400), true);
+      expect(plain(container)).toHaveLength(1);
+      expect(mockPlayAlertOnce).toHaveBeenCalledTimes(1);
+      expect((qc.getQueryData<{ id: unknown }[]>(TIP_LIST) ?? []).map((r) => String(r.id))).toEqual(["m5400"]);
+      expect(await railRows(qc)).toHaveLength(1);
+    });
+
+    it("a normal chat message still follows Msg notif: one red card, no sale sound, no rail row", async () => {
+      const { container, qc } = await once(() => msg(5500, "just saying hi"));
+      expect(cards(container)).toHaveLength(1);
+      expect(mockPlayAlertOnce).not.toHaveBeenCalled();
+      expect(await railRows(qc)).toHaveLength(0);
+    });
+
+    it.each([
+      ["naming their messages", () => { chatTip(5600); chatTip(5601); rows("100", tipRow(8600, 5600)); rows("100", tipRow(8601, 5601)); }],
+      ["naming none", () => { chatTip(5600); chatTip(5601); rows("100", unlinked(8600)); rows("100", unlinked(8601)); }],
+      ["toasts frames first, naming none", () => { rows("100", unlinked(8600)); rows("100", unlinked(8601)); chatTip(5600); chatTip(5601); }],
+    ])("two different tips from one fan within a second, %s → two of each", async (_label, send) => {
+      const { container, qc, bell } = await once(send);
+      expect([plain(container).length, cards(container).length, mockPlayAlertOnce.mock.calls.length, (await railRows(qc)).length, bell]).toEqual([2, 2, 2, 2, 2]);
+    });
   });
 
   describe("live OF WS toasts as the relay slims them (no createdAt, subtype from data.code)", () => {
     const [, sub, trial, tipLinked, tipUnlinked] = wsToasts.slim;
     const MOSS = 470702192;
     const mossChatTip = (mid: number) => fire("api2_chat_message", {
-      __account_id: "100", api2_chat_message: { createdAt: nowIso(), id: mid, text: "", isTip: true, price: 15, tipAmount: 15, fromUser: { id: MOSS, name: "Moss" } },
+      __account_id: "100", __st: Date.now(), api2_chat_message: { createdAt: nowIso(), id: mid, text: "", isTip: true, price: 15, tipAmount: 15, fromUser: { id: MOSS, name: "Moss" } },
     });
     const bellBumps = async (send: () => void) => {
       const { NOTIF_ARRIVED_EVENT } = await import("@/lib/notifSettings");
@@ -1698,13 +1899,15 @@ describe("PopNotif on Messages Pro / Focus", () => {
       ["chat frame, then the toasts frame", () => { mossChatTip(7700200); rows("100", tipUnlinked); }],
       ["toasts frame, then badge and chat frame", () => {
         rows("100", tipUnlinked);
-        fire("chat_bumped", { __account_id: "100", chat_bumped: { fan_id: String(MOSS), message_id: "7700200", was_unread: false, created_at: nowIso(), is_tip: true } });
+        fire("chat_bumped", { __account_id: "100", __st: Date.now(), chat_bumped: { fan_id: String(MOSS), message_id: "7700200", was_unread: false, created_at: nowIso(), is_tip: true } });
         mossChatTip(7700200);
       }],
-    ])("a tip whose chat link names no message: %s → one card", async (_label, send) => {
+    ])("a tip whose chat link names no message: %s → one card, one sound", async (_label, send) => {
+      withSaleSound();
       const { container } = renderToaster(await loadScreen());
       send();
       expect(cards(container)).toHaveLength(1);
+      expect(mockPlayAlertOnce).toHaveBeenCalledTimes(1);
     });
   });
 

@@ -16,6 +16,7 @@ import { fromLocal as savedReplyToPicked, type PickedTemplate } from "./pickedTe
 
 const NO_SOURCE: ReturnType<ScriptSourceSlot["useSource"]> = {
   scriptId: null, next: null, dismiss: () => {}, skip: () => {}, markSent: () => {},
+  inserted: () => {}, stepDraftSent: () => {}, error: null, retry: () => {},
 };
 const useNoSource: ScriptSourceSlot["useSource"] = () => NO_SOURCE;
 const useSource = SCRIPT_SOURCE?.useSource ?? useNoSource;
@@ -51,14 +52,18 @@ export function useScriptSuggestions(accountId: string | null, fanId: FanId | nu
     progress.current = scriptProgress(progress.current, action);
   }
 
-  async function afterSend(picked: ComposerDraft["script"], sending: Promise<SendOutcome | void>) {
-    if (!picked) return;
-    const { scriptId, scriptStep } = picked;
-    const token = epochOf(progress.current, scriptId);
+  async function afterSend(picked: ComposerDraft["script"], sending: Promise<SendOutcome | void>, stepDraft = false) {
+    if (!picked && !stepDraft) return;
+    const token = picked ? epochOf(progress.current, picked.scriptId) : null;
     try {
       const result = await sending;
       const ended = result ? await result.settled : null;
       if (ended && !ended.sent && !ended.failure?.uncertain) return;
+      if (!picked) {
+        source.stepDraftSent();
+        return;
+      }
+      const { scriptId, scriptStep } = picked;
       if (epochOf(progress.current, scriptId) !== token) return;
       if (SCRIPT_SOURCE?.owns(scriptId)) {
         source.markSent(scriptId, scriptStep);
@@ -76,6 +81,10 @@ export function useScriptSuggestions(accountId: string | null, fanId: FanId | nu
     else setScriptCursor(null);
   }
 
+  function inserted(scriptId: string) {
+    if (SCRIPT_SOURCE?.owns(scriptId)) source.inserted();
+  }
+
   function skip(scriptId: string, step: number) {
     const now = Date.now();
     if (!canSkip(progress.current, now)) return;
@@ -86,7 +95,7 @@ export function useScriptSuggestions(accountId: string | null, fanId: FanId | nu
   return { activeScriptId: scriptCursor?.scriptId ?? null, pinnedScriptId: source.scriptId,
     nextSteps: nextSteps.filter(({ scriptId, step }) =>
       !scriptSendBlock(accountId, fanId, { scriptId, scriptStep: step })),
-    afterSend, dismiss, skip };
+    afterSend, dismiss, skip, inserted, sourceError: source.error, sourceRetry: source.retry };
 }
 
 function sourceStepPicked(n: SourceStep): PickedTemplate {

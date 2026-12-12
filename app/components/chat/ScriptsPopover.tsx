@@ -99,7 +99,7 @@ function Cards({ rows, accountId, expanded, sent = NO_FAN_SENT, now = 0, onItemC
   sent?: FanSentView;
   now?: number;
   onItemClick?: (t: PickedTemplate) => void;
-  onItemDoubleClick?: (t: PickedTemplate) => void;
+  onItemDoubleClick?: (t: PickedTemplate, timeStamp?: number) => void;
 }) {
   return (
     <ul aria-label="Script cards">
@@ -139,7 +139,7 @@ function Cards({ rows, accountId, expanded, sent = NO_FAN_SENT, now = 0, onItemC
                   title={name}
                   aria-label={name}
                   onClick={() => onItemClick(t)}
-                  onDoubleClick={() => onItemDoubleClick?.(t)}
+                  onDoubleClick={(e) => onItemDoubleClick?.(t, e.timeStamp)}
                   data-track="script-card"
                   className={cn("w-full flex text-left hover:bg-bg-elev-1 transition-colors", label != null && "rounded-lg")}
                 >
@@ -230,7 +230,7 @@ export function ScriptsPopover({
   error: Error | null;
   sent: FanSentView;
   onItemClick: (t: PickedTemplate) => void;
-  onItemDoubleClick: (t: PickedTemplate) => void;
+  onItemDoubleClick: (t: PickedTemplate, timeStamp?: number) => void;
   onPick: (t: PickedTemplate) => void;
   onPaneChange: () => void;
   onManage: () => void;

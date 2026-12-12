@@ -1112,6 +1112,7 @@ async def _ws_pump_for_account(account_id: str) -> bool:
                                  session_dead=account_health.is_session_dead_error,
                                  account_id=account_id,
                                  on_reconnect=lambda: relay_hooks.fire_socket_reconnected(account_id),
+                                 on_replaced=lambda: relay_hooks.fire_socket_replaced(account_id),
                                  on_open=functools.partial(_socket_opened, asyncio.get_running_loop(), account_id))
             register_pump(account_id, ws)
             log.info("ws-pump[%s]: connecting to %s", nickname, platform.label)
@@ -2439,7 +2440,7 @@ def _of_error_code(body: str) -> str:
 
 
 def _proxy(call, *, client: OFClient | None = None, send: bool = False, started: float | None = None,
-           write: bool = False):
+           write: bool = False, local: bool = False):
     send_deadline = (started or _time_mod.monotonic()) + of_pacing.SEND_BUDGET_S if send else None
     aid: str | None = None
     token = None
@@ -2463,6 +2464,8 @@ def _proxy(call, *, client: OFClient | None = None, send: bool = False, started:
         if dispatch_aid:
             reset_admission = platforms.set_admission_priority(dispatch_aid, "background" if low else "user")
         def _attempt():
+            if local:
+                return call()
             with _priority_lane(aid, "background") if revalidate else _priority_lane(aid):
                 t_call = _time_mod.monotonic()
                 try:
@@ -3758,11 +3761,16 @@ async def send_message(
                 # A human composing has the tag picker, so their choice stands; media_cotag auto-tags the automated senders.
                 auto_tag=False,
             )
-            # Fansly shim, demo FakeOF and slop's offline client answer send_message only.
-            if not isinstance(_proxy(_get_client), SendsMixin):
+            def prepare():
+                c = _get_client()
+                # Fansly shim, demo FakeOF and slop's offline client answer send_message only.
+                return (c.prepare_message(chat_id, **fields, accept_consent=body.accept_consent)
+                        if isinstance(c, SendsMixin) else None)
+
+            prepared = _proxy(prepare, local=True)
+            if prepared is None:
                 return _proxy(lambda: _get_client().send_message(chat_id, **fields), write=True)
-            prepared_chat_id, path, payload, retry_plan = _proxy(
-                lambda: _get_client().prepare_message(chat_id, **fields, accept_consent=body.accept_consent))
+            prepared_chat_id, path, payload, retry_plan = prepared
             try:
                 return _proxy(lambda: _get_client().post_message(prepared_chat_id, path, payload, retry_plan),
                               send=retry_plan is None, started=started)
