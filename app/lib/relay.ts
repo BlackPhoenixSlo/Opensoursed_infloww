@@ -10,6 +10,7 @@ import {
 import { withQuery, type Screen } from "@/lib/screenKey";
 import { accountOf, routeOf } from "@/lib/cellRoute";
 import { fetchRenewing } from "@/lib/actorRenew";
+import { accountWaitKey, cellWaitKey, controlWaitStart } from "@/lib/controlWait";
 import { relayAnswered, relayUnreachable } from "@/lib/relayUpdating";
 import type { GiphyResponse } from "./relayTypes";
 import { detailText, isPlatformLacks, namesPlatform } from "@/lib/refusalDetail";
@@ -436,9 +437,9 @@ export async function request<T = unknown>(
   }
   try {
     const priority = FETCH_PRIORITY ? { priority: background ? "low" : "high" } as RequestInit : undefined;
-    const send = cells ? fetchRenewing : fetch;
     const fetchCache = cachedEtag ? "no-store" : cache;
-    const res = await send(url, { cache: fetchCache, ...priority, ...init, headers, credentials: "same-origin" });
+    const reqInit: RequestInit = { cache: fetchCache, ...priority, ...init, headers, credentials: "same-origin" };
+    const res = cells ? await fetchRenewing(url, reqInit, waitKeys(ctx?.cellId, account)) : await fetch(url, reqInit);
     const rid = res.headers?.get("x-request-id") ?? undefined;
     if (ctx && "rid" in ctx) ctx.rid = rid;
     if (ctx && "afterOp" in ctx) sendsOrdered = res.headers?.get("x-after-op") != null;
@@ -463,6 +464,11 @@ export async function request<T = unknown>(
   } finally {
     release?.();
   }
+}
+
+function waitKeys(cell: string | null | undefined, account: string | null) {
+  const keys = [...(cell ? [cellWaitKey(cell)] : []), ...(account ? [accountWaitKey(account)] : [])];
+  return (renewal: Promise<boolean>) => controlWaitStart(keys, renewal);
 }
 
 function cellJoinable(read: Read | null, cells: boolean): Read | null {

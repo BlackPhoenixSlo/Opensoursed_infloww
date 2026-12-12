@@ -2,7 +2,8 @@ import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { resetCellFlagForTests } from "@/lib/cellFlag";
-import { askCells, cellIsDown, eachCell, eachCellSettled, forgetCellMap, loadCellMap, noteAccountRead, noteCellLive, onCellsUp, refreshCellMap, retryDownCells, useCellsUpdating, useDownCells } from "./cellMap";
+import { accountWaitKey, controlWaitsHeld, controlWatch } from "./controlWait";
+import { askCells, cellBundle, cellIsDown, currentCellMap, eachCell, eachCellSettled, forgetCellMap, loadCellMap, noteAccountRead, noteCellLive, onCellsUp, refreshCellMap, retryDownCells, useCellsUpdating, useDownCells, useGreyAccounts } from "./cellMap";
 import type { CellMap } from "./cellInbox";
 import { acrossCells } from "./cellStats";
 import { dispatchDeployNotice, useUpdatingBanner } from "./deployNotice";
@@ -396,4 +397,171 @@ describe("updating banner (useUpdatingBanner)", () => {
       await cause();
       expect(hook.result.current).toBe(true);
     });
+});
+
+describe("slow Control is not a down Cell", () => {
+  let renewed = false;
+  let fetched: string[] = [];
+  let notLive = new Set<string>();
+  beforeEach(async () => {
+    vi.useFakeTimers();
+    renewed = false;
+    fetched = [];
+    notLive = new Set();
+    vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+      const c = new AbortController();
+      setTimeout(() => c.abort(new DOMException("timed out", "TimeoutError")), ms);
+      return c.signal;
+    });
+    (await import("./actorRenew")).resetActorRenewal();
+  });
+  afterEach(async () => { (await import("./actorRenew")).resetActorRenewal(); });
+
+  type Control = { actorMs?: number; cellsMs?: number; refused?: boolean; staleOn?: string[]; hangOn?: string[] };
+  function control({ actorMs = 6_000, cellsMs = 0, refused = false, staleOn = ["s02", "s03"], hangOn = [] }: Control = {}) {
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      fetched.push(url.split("?")[0]);
+      const after = (ms: number, answer: () => Response) => new Promise<Response>((resolve, reject) => {
+        const t = setTimeout(() => resolve(answer()), ms);
+        init?.signal?.addEventListener("abort", () => { clearTimeout(t); reject(init.signal!.reason); }, { once: true });
+      });
+      if (url === "/auth/actor") return after(actorMs, () => { renewed = true; return new Response(null, { status: 204 }); });
+      if (url === "/auth/cells") return after(cellsMs, () => Response.json(MAP));
+      if (url.startsWith("/livez")) {
+        const cell = new URL(url, "http://x").searchParams.get("cell")!;
+        return Promise.resolve(Response.json({ cell, ready: !notLive.has(cell) }));
+      }
+      const cell = new Headers(init?.headers).get("X-Cell-Id") ?? "";
+      if (refused) return Promise.reject(new TypeError("Failed to fetch"));
+      if (!renewed && staleOn.includes(cell)) return Promise.resolve(Response.json({ detail: { error: "actor_stale" } }, { status: 401 }));
+      if (hangOn.includes(cell)) return after(60_000, () => Response.json({ chats: [] }));
+      return Promise.resolve(Response.json({ chats: [cell] }));
+    }));
+  }
+
+  async function mapNow() {
+    const m = loadCellMap();
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    return m;
+  }
+
+  const inbox = (m: CellMap) => askCells(m, ["30"], undefined, async ({ cell, accounts, signal }) =>
+    ({ value: await cellBundle(m, cell, accounts, 0, signal), partial: [] }));
+
+  function watch() {
+    const ups = vi.fn();
+    const off = onCellsUp(ups);
+    let everDown = false;
+    let everGrey = false;
+    const hook = renderHook(() => {
+      const d = useDownCells();
+      const g = useGreyAccounts();
+      if (d.length) everDown = true;
+      if (g.size) everGrey = true;
+      return d;
+    });
+    return { ups, everDown: () => everDown, everGrey: () => everGrey, hook, stop: () => { off(); hook.unmount(); } };
+  }
+
+  it("a 6 s pass renewal while the Cell's reads are healthy: no Cell down, no up burst, never grey, the inbox fills after the renewal", async () => {
+    control();
+    const m = await mapNow();
+    const w = watch();
+    const read = inbox(m);
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    expect(await read).toMatchObject([{ cell: "s03", ok: true, value: { chats: ["s03"] } }]);
+    expect(fetched).toContain("/auth/actor");
+    expect(w.ups).not.toHaveBeenCalled();
+    expect(w.everDown()).toBe(false);
+    expect(w.everGrey()).toBe(false);
+    expect(controlWaitsHeld()).toBe(0);
+    w.stop();
+  });
+
+  it("Cell s02 renewing does not hide Cell s03 hanging with a valid pass", async () => {
+    control({ staleOn: ["s02"], hangOn: ["s03"] });
+    notLive.add("s03");
+    const m = await mapNow();
+    const w = watch();
+    const read = inbox(m);
+    await act(() => vi.advanceTimersByTimeAsync(100));
+    const renewing = cellBundle(m, "s02", ["10"], 0, AbortSignal.timeout(10_000)).catch(() => {});
+    await act(() => vi.advanceTimersByTimeAsync(3_900));
+    expect(renewed).toBe(false);
+    expect(w.hook.result.current.map((d) => d.cell)).toEqual(["s03"]);
+    await act(() => vi.advanceTimersByTimeAsync(6_000));
+    await read;
+    await renewing;
+    w.stop();
+  });
+
+  it("a renewal that ended before the read timed out still excuses the Cell (watch taken at read start)", async () => {
+    control({ actorMs: 3_000, hangOn: ["s03"] });
+    notLive.add("s03");
+    const m = await mapNow();
+    const w = watch();
+    const renewing = controlWatch([accountWaitKey("30")]);
+    const read = relay.get("/api/of/v2/chats", { cellId: "s03", accountId: "30" }, AbortSignal.timeout(5_000)).catch((e: unknown) => e);
+    await act(() => vi.advanceTimersByTimeAsync(5_000));
+    const err = await read;
+    act(() => noteAccountRead("30", err, renewing.waited()));
+    renewing.end();
+    expect(controlWaitsHeld()).toBe(0);
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+    expect(w.everDown()).toBe(false);
+    expect(m.accounts).toHaveLength(3);
+    w.stop();
+  });
+
+  it.each([
+    ["/livez ready: no Cell down, no up burst", false, []],
+    ["/livez not ready: Cell down", true, ["s03"]],
+  ])("a read timing out with a valid pass in hand is checked against /livez: %s", async (_n, dead, want) => {
+    control({ hangOn: ["s03"] });
+    renewed = true;
+    if (dead) notLive.add("s03");
+    const m = await mapNow();
+    const w = watch();
+    const read = askCells(m, ["30"], undefined, ({ signal }) => new Promise<never>((_, reject) => {
+      signal.addEventListener("abort", () => reject(signal.reason));
+    }));
+    await act(() => vi.advanceTimersByTimeAsync(3_500));
+    await read;
+    await act(() => vi.advanceTimersByTimeAsync(100));
+    expect(w.hook.result.current.map((d) => d.cell)).toEqual(want);
+    expect(w.ups).not.toHaveBeenCalled();
+    w.stop();
+  });
+
+  it("/auth/cells slower than 3.5 s: the old map stays, one retry, no grey", async () => {
+    control();
+    const m = await mapNow();
+    const grey = renderHook(() => useGreyAccounts());
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+    control({ cellsMs: 6_000 });
+    fetched = [];
+    await act(async () => {
+      const refresh = refreshCellMap().catch((e: unknown) => e);
+      await vi.advanceTimersByTimeAsync(3_500);
+      expect((await refresh as Error).name).toBe("TimeoutError");
+    });
+    expect(currentCellMap()).toBe(m);
+    expect(grey.result.current.size).toBe(0);
+    await act(() => vi.advanceTimersByTimeAsync(9_999));
+    expect(fetched.filter((u) => u === "/auth/cells")).toHaveLength(1);
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(fetched.filter((u) => u === "/auth/cells")).toHaveLength(2);
+    expect(currentCellMap()).toBe(m);
+    expect(grey.result.current.size).toBe(0);
+    grey.unmount();
+  });
+
+  it("a Cell refusing connections is still marked down", async () => {
+    control({ refused: true });
+    const m = await mapNow();
+    const w = watch();
+    await act(() => inbox(m));
+    expect(w.hook.result.current.map((d) => d.cell)).toEqual(["s03"]);
+    w.stop();
+  });
 });

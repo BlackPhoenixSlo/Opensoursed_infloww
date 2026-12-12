@@ -100,6 +100,8 @@ def case_bump_frame_table():
         (dm(A, 5), ed.InboxRowUnpatched.VALUE, frozenset(), bumped(5, was=None)),
         (dm(A, 5), None, frozenset({5}), None),
         (dm(A, 5), row(0, canSendMessage=False), frozenset(), None),
+        (dm(A, 5, isTip=True), None, frozenset(),
+         {"chat_bumped": {**bumped(5)["chat_bumped"], "is_tip": True}, "__account_id": A}),
         (out(A), None, frozenset(), None),
         ({"chat_typing": {"fan_id": 5}, "__account_id": A}, None, frozenset(), None),
     ]

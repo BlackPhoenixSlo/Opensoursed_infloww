@@ -51,8 +51,8 @@ function ToastCard({ t }: { t: Toast }) {
         "pointer-events-auto w-auto sm:w-[320px] bg-panel rounded-lg overflow-hidden flex items-start gap-2.5 p-2.5 " +
         ring
       }
-      data-testid={t.msgNotif ? "msg-notif-toast" : undefined}
-      title={t.msgNotif ? "Turn off with Msg notif (top right)" : undefined}
+      data-testid={t.msgNotif ? "msg-notif-toast" : "notif-toast"}
+      title={t.msgNotif ? "Turn off with PopNotif (top right)" : undefined}
     >
       <div className="relative shrink-0">
         <div className="w-9 h-9 rounded-full bg-bg-elev-1 overflow-hidden grid place-items-center relative">
@@ -110,7 +110,7 @@ function ToastCard({ t }: { t: Toast }) {
         className="block animate-toast-in"
         onClick={(e) => {
           onNotificationClick(e, href);
-          dispatchNotifCleared();
+          if (!t.pop) dispatchNotifCleared();
           dismissToast(t.accountId, t.id);
         }}
       >
@@ -126,12 +126,20 @@ function ToastStack() {
   const qc = useQueryClient();
   useEffect(() => nameLateToasts(qc), [qc]);
   if (toasts.length === 0) return null;
+  const lanes = [
+    { key: "bell", list: toasts.filter((t) => !t.pop) },
+    { key: "pop", list: toasts.filter((t) => t.pop) },
+  ].filter((l) => l.list.length > 0);
   return (
-    <div className="fixed top-[var(--chrome-top)] left-2 right-2 sm:left-auto sm:right-3 z-[60] flex flex-col gap-2 pointer-events-none [&>*:nth-child(n+3)]:hidden sm:[&>*:nth-child(n+3)]:block">
-      {toasts.slice().reverse().map((t) => (
-        <ErrorBoundary key={`${t.accountId ?? "app"}:${t.id}`} scope="toast-card" fallback={null}>
-          <ToastCard t={t} />
-        </ErrorBoundary>
+    <div className="fixed top-[var(--chrome-top)] left-2 right-2 sm:left-auto sm:right-3 z-[60] flex flex-col gap-2 pointer-events-none">
+      {lanes.map((l) => (
+        <div key={l.key} className="flex flex-col gap-2 [&>*:nth-child(n+3)]:hidden sm:[&>*:nth-child(n+3)]:block">
+          {l.list.slice().reverse().map((t) => (
+            <ErrorBoundary key={`${t.accountId ?? "app"}:${t.id}`} scope="toast-card" fallback={null}>
+              <ToastCard t={t} />
+            </ErrorBoundary>
+          ))}
+        </div>
       ))}
     </div>
   );

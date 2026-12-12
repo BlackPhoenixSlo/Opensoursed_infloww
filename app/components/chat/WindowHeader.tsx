@@ -28,20 +28,20 @@ export function RailSwitch({ inline = false }: { inline?: boolean }) {
       type="button"
       role="switch"
       aria-checked={railOn}
-      aria-label="Buys & tips"
+      aria-label="Box notifications"
       data-testid="mp-notif-switch"
       disabled={settings === null}
       onClick={() => { if (settings) commit(withRailOn(settings, surface, !railOn)); }}
       title={railOn
-        ? "Buys & tips notifications panel shown: click to hide it on this page"
-        : "Buys & tips notifications panel hidden: click to show it on this page"}
+        ? "BoxNotif on: Buys & tips notifications panel shown, click to hide it on this page"
+        : "BoxNotif off: Buys & tips notifications panel hidden, click to show it on this page"}
       className={cn(
         G.sfw,
         "flex items-center text-fg-dim hover:text-fg disabled:opacity-50 disabled:cursor-not-allowed",
         inline ? cn(O.switchInline, "justify-between") : "flex-col",
       )}
     >
-      <span className={G.sfwLabel}>Notif</span>
+      <span className={G.sfwLabel}>{inline ? "Box" : "BoxNotif"}</span>
       <SwitchTrack on={railOn} />
     </button>
   );

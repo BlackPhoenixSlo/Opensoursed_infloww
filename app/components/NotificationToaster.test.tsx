@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactElement } from "react";
 import { SALE_SOUND_FRESH_MS } from "@/lib/alertFresh";
+import wsToasts from "@/lib/__fixtures__/of/ws-toasts.json";
 
 import {
   DEFAULT_NOTIF_SETTINGS,
@@ -14,7 +15,7 @@ let readNotifHistory: typeof readFirstHistory = readFirstHistory;
 
 let mockSettings: NotifSettings;
 let mockAccountId: string | null;
-let mockActive: { id: string; platform?: "onlyfans" | "fansly" | null; has_session: boolean }[];
+let mockActive: { id: string; platform?: "onlyfans" | "fansly" | null; has_session: boolean; nickname?: string }[];
 type Handler = (env: unknown, rawType?: string) => void;
 let handlers: Map<string, Set<Handler>>;
 let mockSession: { user: object | null; chatter: object | null };
@@ -1336,11 +1337,13 @@ describe("NotificationToaster — Web Push", () => {
   });
 });
 
-describe("Msg notif on Messages Pro / Focus", () => {
+describe("PopNotif on Messages Pro / Focus", () => {
   let openChat: number | undefined;
+  let screenOn = true;
   async function loadScreen(): Promise<() => ReactElement> {
     const Toaster = await loadComponent();
     const { useMsgNotif } = await import("@/hooks/useMsgNotif");
+    const { MsgNotifSwitch } = await import("@/components/chat/MsgNotifSwitch");
     const { useInboxNotificationPick } = await import("@/hooks/useInboxPickGate");
     const { useQuery } = await import("@tanstack/react-query");
     function Screen({ openFan }: { openFan?: number }) {
@@ -1349,7 +1352,7 @@ describe("Msg notif on Messages Pro / Focus", () => {
       return null;
     }
     return function ScreenWithToaster() {
-      return <><Toaster /><Screen openFan={openChat} /></>;
+      return <><Toaster />{screenOn && <><Screen openFan={openChat} /><MsgNotifSwitch /></>}</>;
     };
   }
   const bump = (mid: string, fan = "777") =>
@@ -1358,13 +1361,95 @@ describe("Msg notif on Messages Pro / Focus", () => {
     __account_id: "100", api2_chat_message: { createdAt: nowIso(), id: mid, text, fromUser: { id: fan, name: "Flinty" } },
   });
   const cards = (c: HTMLElement) => Array.from(c.querySelectorAll<HTMLElement>('[data-testid="msg-notif-toast"]'));
+  const plain = (c: HTMLElement) => Array.from(c.querySelectorAll<HTMLElement>('[data-testid="notif-toast"]'));
 
   beforeEach(() => {
     openChat = undefined;
+    screenOn = true;
     mockGroup = null;
     mockActive = [{ id: "100", has_session: true }];
     mockSettings = settingsWith({ toastMessage: false, bubbleMessage: false });
     vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  });
+
+  describe("on/off invariant: PopNotif never changes the bell channel", () => {
+    const fireAny = (type: string, env: unknown) => act(() => { for (const fn of handlers.get(type) ?? []) fn(env); });
+    const offerPush = (raw: unknown) => {
+      let took: boolean | undefined;
+      act(() => { took = pushNotice?.(raw); });
+      return took;
+    };
+    const steps = (at: string): [string, () => unknown][] => [
+      ["sale", () => fire("purchase_notified", { __account_id: "100", purchase_notified: { notif_id: "8901", fan_id: 777, amount_cents: 500, created_at: at, name: "Buyer" } })],
+      ["PPV toasts frame", () => fire("toasts", { __account_id: "100", toasts: [{ id: 8902, type: "paided_message", text: "bought your PPV", createdAt: at, data: { relatedUser: { id: 778, name: "Payer" } } }] })],
+      ["tip chat_bumped", () => fireAny("chat_bumped", { __account_id: "100", chat_bumped: { fan_id: "779", message_id: "8903", was_unread: false, created_at: at, is_tip: true } })],
+      ["chat tip", () => fire("api2_chat_message", { __account_id: "100", api2_chat_message: { createdAt: at, id: 8903, text: "", isTip: true, price: 10, tipAmount: 10, fromUser: { id: 779, name: "Tipper" } } })],
+      ["tip toasts frame", () => fire("toasts", { __account_id: "100", toasts: [{ id: 8904, type: "tip", text: "tipped you $10", createdAt: at, messageId: 8903, data: { relatedUser: { id: 779, name: "Tipper" } } }] })],
+      ["new subscriber", () => fire("toasts", { __account_id: "100", toasts: [{ id: 8905, type: "subscribed", subType: "new_subscriber", text: "subscribed to you", createdAt: at, data: { relatedUser: { id: 780, name: "Newbie" } } }] })],
+      ["returning subscriber", () => fire("toasts", { __account_id: "100", toasts: [{ id: 8906, type: "subscribed", subType: "returning_subscriber", text: "came back", createdAt: at, data: { relatedUser: { id: 781, name: "Again" } } }] })],
+      ["subscriber with no subtype", () => fire("toasts", { __account_id: "100", toasts: [{ id: 8912, type: "subscribed", text: "joined", createdAt: at, data: { relatedUser: { id: 784, name: "Plain" } } }] })],
+      ["Luna new subscriber", () => fire("toasts", { __account_id: "200", toasts: [{ id: 8907, type: "subscribed", subType: "new_subscriber", text: "joined Luna", createdAt: at, data: { relatedUser: { id: 782, name: "LunaFan" } } }] })],
+      ["sale push", () => offerPush({ v: 1, tag: "100:8908", title: "Buyer", body: "Unlocked your PPV — $9", type: "purchases", account_id: "100" })],
+      ["Luna subscriber push", () => offerPush({ v: 1, tag: "200:8909", title: "Subby", body: "subscribed", type: "subscribed", account_id: "200" })],
+      ["tip push", () => offerPush({ v: 1, tag: "100:m8910", title: "Tipper", body: "Tipped you $3", type: "tip", account_id: "100" })],
+      ["Luna sale", () => fire("purchase_notified", { __account_id: "200", purchase_notified: { notif_id: "8911", fan_id: 783, amount_cents: 700, created_at: at, name: "LunaBuyer" } })],
+    ];
+
+    async function run(on: boolean) {
+      window.localStorage.setItem("chatterly:msg-notif:v1", on ? "1" : "0");
+      const plain = new Map<string, string>();
+      const red = new Map<string, string>();
+      const bell: (string | null)[] = [];
+      const acks: [string, unknown][] = [];
+      const Screen = await loadScreen();
+      const { useToastStack } = await import("./toastStore");
+      const { NOTIF_ARRIVED_EVENT } = await import("@/lib/notifSettings");
+      function Probe() {
+        const ts = useToastStack();
+        for (const t of ts) (t.msgNotif ? red : plain).set(`${t.accountId}:${t.id}`, t.msgNotif?.creator ?? t.text);
+        return null;
+      }
+      const onArrived = (e: Event) => { bell.push((e as CustomEvent).detail); };
+      window.addEventListener(NOTIF_ARRIVED_EVENT, onArrived);
+      try {
+        renderToaster(() => <><Screen /><Probe /></>);
+        for (const [label, step] of steps(nowIso())) {
+          const took = step();
+          if (typeof took === "boolean") acks.push([label, took]);
+        }
+      } finally {
+        window.removeEventListener(NOTIF_ARRIVED_EVENT, onArrived);
+      }
+      const out = {
+        plain: [...plain].sort(), red: [...red].sort(), bell,
+        os: mockOsNotify.mock.calls.map((c) => (c as unknown as [{ id: string }])[0].id),
+        sounds: mockPlayAlertOnce.mock.calls.map((c) => c[0]), acks,
+      };
+      cleanup();
+      vi.clearAllMocks();
+      return out;
+    }
+
+    it("one event table, PopNotif on vs off → same plain toasts, bell bumps, OS pings, sounds and push acks; on adds only red cards", async () => {
+      mockActive = [{ id: "100", nickname: "Ava", has_session: true }, { id: "200", nickname: "Luna", has_session: true }];
+      mockSettings = { ...settingsWith({ toastMessage: false, bubbleMessage: false }), osPing: true, sounds: { ...DEFAULT_NOTIF_SETTINGS.sounds, sale: { on: true, sound: "s12" } } };
+      vi.spyOn(document, "hasFocus").mockReturnValue(false);
+      const off = await run(false);
+      const on = await run(true);
+      expect(off.red).toEqual([]);
+      expect(off.plain.map(([k]) => k)).toEqual(
+        ["100:8901", "100:8902", "100:8905", "100:8906", "100:8908", "100:8912", "100:m8903", "100:m8910", "200:8911"]);
+      expect(off.acks).toEqual([["sale push", true], ["Luna subscriber push", false], ["tip push", true]]);
+      expect(off.sounds.length).toBeGreaterThan(0);
+      expect(off.os.length).toBeGreaterThan(0);
+      expect(on.plain).toEqual(off.plain);
+      expect(on.bell).toEqual(off.bell);
+      expect(on.os).toEqual(off.os);
+      expect(on.sounds).toEqual(off.sounds);
+      expect(on.acks).toEqual(off.acks);
+      expect(on.red).toEqual([
+        ["100:pop:8901", "Ava"], ["100:pop:8902", "Ava"], ["100:pop:8905", "Ava"], ["100:pop:m8903", "Ava"], ["200:pop:8911", "Luna"]]);
+    });
   });
 
   it("badge frame then message frame → one red toast, text filled, no OS ping or sound", async () => {
@@ -1404,7 +1489,7 @@ describe("Msg notif on Messages Pro / Focus", () => {
     expect(cards(container)).toHaveLength(1);
   });
 
-  it("preserves the OS ping when Msg notif owns an unfocused window", async () => {
+  it("preserves the OS ping when PopNotif owns an unfocused window", async () => {
     mockSettings = { ...settingsWith({ toastMessage: true, bubbleMessage: false }), osPing: true };
     vi.spyOn(document, "hasFocus").mockReturnValue(false);
     const { container } = renderToaster(await loadScreen());
@@ -1423,7 +1508,7 @@ describe("Msg notif on Messages Pro / Focus", () => {
     expect(cards(container)[0]?.textContent).toContain("full message");
   });
 
-  it.each([true, false])("applies the Msg notif rate cap with Push first: %s", async (pushFirst) => {
+  it.each([true, false])("applies the PopNotif rate cap with Push first: %s", async (pushFirst) => {
     mockSettings = settingsWith({ toastMessage: true, bubbleMessage: true });
     const { container } = renderToaster(await loadScreen());
     const { dismissToast } = await import("./toastStore");
@@ -1503,11 +1588,456 @@ describe("Msg notif on Messages Pro / Focus", () => {
     expect(cards(container)[0].textContent).toContain("+2 more");
   });
 
+  const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
+  const sale = (notif: string, fan = 777, created_at: string | null = nowIso(), aid = "100") => fire("purchase_notified", {
+    __account_id: aid, purchase_notified: { notif_id: notif, fan_id: fan, amount_cents: 500, created_at, name: "Buyer" },
+  });
+  const rows = (aid: string, ...toasts: unknown[]) => fire("toasts", { __account_id: aid, toasts });
+  const tipRow = (id: number, messageId?: number, createdAt = nowIso()) =>
+    ({ id, type: "tip", text: `tipped you $${id}`, createdAt, messageId, data: { relatedUser: { id: 777, name: "Tipper" } } });
+  const subRow = (id: number, subType: string | null = "new_subscriber", createdAt = nowIso()) =>
+    ({ id, type: "subscribed", subType, text: "subscribed to you", createdAt, data: { relatedUser: { id: 790, name: "Newbie" } } });
+  const chatTip = (mid: number, fan = 777, aid = "100") => fire("api2_chat_message", {
+    __account_id: aid, api2_chat_message: { createdAt: nowIso(), id: mid, text: "", isTip: true, price: 10, tipAmount: 10, fromUser: { id: fan, name: "Tipper" } },
+  });
+  const tipBump = (mid: string, fan = "777") =>
+    fire("chat_bumped", { __account_id: "100", chat_bumped: { fan_id: fan, message_id: mid, was_unread: false, created_at: nowIso(), is_tip: true } });
+  const push = (tag: string, type: string, body: string) => {
+    let took: boolean | undefined;
+    act(() => { took = pushNotice?.({ v: 1, tag, title: "Buyer", body, type, account_id: tag.split(":")[0] }); });
+    return took;
+  };
+  const withSaleSound = () => { mockSettings = { ...mockSettings, sounds: { ...mockSettings.sounds, sale: { on: true, sound: "s12" } } }; };
+  const mute = (...keys: ("purchases" | "tip" | "subscribed")[]) => {
+    mockSettings = { ...mockSettings, toast: { ...mockSettings.toast, ...Object.fromEntries(keys.map((k) => [k, false])) } };
+  };
+
+  it("a burst of sales past the message rate cap: every plain toast stays on screen, every sale gets its own card", async () => {
+    const { container } = renderToaster(await loadScreen());
+    for (const [i, id] of ["8011", "8012", "8013", "8014", "8015", "8016"].entries()) sale(id, 780 + i);
+    expect(plain(container)).toHaveLength(6);
+    expect(cards(container)).toHaveLength(6);
+    expect(container.textContent).not.toContain("more");
+  });
+
+  it("a sale still pops while a DM's red card is live, without counting as +1 more", async () => {
+    const { container } = renderToaster(await loadScreen());
+    bump("5060");
+    sale("8003");
+    expect(cards(container)).toHaveLength(2);
+    expect(container.textContent).not.toContain("+1 more");
+  });
+
+  it.each([["names its chat message", 5201], ["names none (a post tip)", undefined]])(
+    "a tip's toasts frame that %s → one red card named by its Creator", async (_label, mid) => {
+      mockActive = [{ id: "100", nickname: "Marisol", has_session: true }];
+      mute("tip");
+      const { container } = renderToaster(await loadScreen());
+      rows("100", tipRow(8201, mid));
+      expect(cards(container)).toHaveLength(1);
+      expect(cards(container)[0].textContent).toContain("Marisol");
+    });
+
+  it.each([
+    ["chat frame, then toasts frame", () => { chatTip(5300); rows("100", tipRow(8300, 5300)); }],
+    ["toasts frame, then chat frame", () => { rows("100", tipRow(8300, 5300)); chatTip(5300); }],
+    ["badge, chat frame, toasts frame", () => { tipBump("5300"); chatTip(5300); rows("100", tipRow(8300, 5300)); }],
+    ["toasts frame, badge, chat frame", () => { rows("100", tipRow(8300, 5300)); tipBump("5300"); chatTip(5300); }],
+  ])("one tip on every lane (%s) → one plain toast, one red card, one sound", async (_label, send) => {
+    withSaleSound();
+    const { container } = renderToaster(await loadScreen());
+    send();
+    expect(plain(container)).toHaveLength(1);
+    expect(cards(container)).toHaveLength(1);
+    expect(mockPlayAlertOnce.mock.calls).toEqual([["100:8300", "s12", SALE_SOUND_FRESH_MS]]);
+  });
+
+  describe("live OF WS toasts as the relay slims them (no createdAt, subtype from data.code)", () => {
+    const [, sub, trial, tipLinked, tipUnlinked] = wsToasts.slim;
+    const MOSS = 470702192;
+    const mossChatTip = (mid: number) => fire("api2_chat_message", {
+      __account_id: "100", api2_chat_message: { createdAt: nowIso(), id: mid, text: "", isTip: true, price: 15, tipAmount: 15, fromUser: { id: MOSS, name: "Moss" } },
+    });
+    const bellBumps = async (send: () => void) => {
+      const { NOTIF_ARRIVED_EVENT } = await import("@/lib/notifSettings");
+      const arrived = vi.fn();
+      window.addEventListener(NOTIF_ARRIVED_EVENT, arrived);
+      try { send(); } finally { window.removeEventListener(NOTIF_ARRIVED_EVENT, arrived); }
+      return arrived.mock.calls.length;
+    };
+
+    it("a new subscriber, a trial subscriber and a tip → one card each, arrival time as their age", async () => {
+      const { container } = renderToaster(await loadScreen());
+      rows("100", sub, trial, tipUnlinked);
+      expect(cards(container)).toHaveLength(3);
+      expect(plain(container)).toHaveLength(3);
+    });
+
+    it.each([["replayed 2 h after the relay first sent it → no card, no sound", 2 * 3_600_000, 0], ["live → a card each, one sound", 0, 2]])(
+      "a new subscriber and a tip with no createdAt, %s", async (_label, age, n) => {
+        const { container } = renderToaster(await loadScreen());
+        fire("toasts", { __account_id: "100", __st: Date.now() - age, toasts: [sub, tipUnlinked] });
+        expect(cards(container)).toHaveLength(n);
+        expect(mockPlayAlertOnce).toHaveBeenCalledTimes(n / 2);
+      });
+
+    it.each([["toasts frame first", false], ["push first", true]])(
+      "%s: a tip naming its message and its own push (raw toast id) → one plain toast, one bell bump", async (_label, pushFirst) => {
+        const { container } = renderToaster(await loadScreen());
+        const bumps = await bellBumps(() => {
+          if (pushFirst) expect(push("100:516903", "tip", "Tipped you $15")).toBe(true);
+          rows("100", tipLinked);
+          if (!pushFirst) expect(push("100:516903", "tip", "Tipped you $15")).toBe(true);
+        });
+        expect(plain(container)).toHaveLength(1);
+        expect(cards(container)).toHaveLength(1);
+        expect(bumps).toBe(1);
+      });
+
+    it.each([
+      ["chat frame, then the toasts frame", () => { mossChatTip(7700200); rows("100", tipUnlinked); }],
+      ["toasts frame, then badge and chat frame", () => {
+        rows("100", tipUnlinked);
+        fire("chat_bumped", { __account_id: "100", chat_bumped: { fan_id: String(MOSS), message_id: "7700200", was_unread: false, created_at: nowIso(), is_tip: true } });
+        mossChatTip(7700200);
+      }],
+    ])("a tip whose chat link names no message: %s → one card", async (_label, send) => {
+      const { container } = renderToaster(await loadScreen());
+      send();
+      expect(cards(container)).toHaveLength(1);
+    });
+  });
+
+  it("cards for a sale, a tip and a new subscriber the bell mutes → cards only, the bell count stays 0", async () => {
+    const { NOTIF_ARRIVED_EVENT } = await import("@/lib/notifSettings");
+    const arrived = vi.fn();
+    window.addEventListener(NOTIF_ARRIVED_EVENT, arrived);
+    mute("purchases", "tip", "subscribed");
+    try {
+      const { container } = renderToaster(await loadScreen());
+      sale("8401");
+      chatTip(8402);
+      rows("100", subRow(8403));
+      expect(cards(container)).toHaveLength(3);
+      expect(plain(container)).toHaveLength(0);
+      expect(arrived).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener(NOTIF_ARRIVED_EVENT, arrived);
+    }
+  });
+
+  describe("a window scoped to Ava, events on Luna", () => {
+    beforeEach(() => {
+      mockActive = [{ id: "100", nickname: "Ava", has_session: true }, { id: "200", nickname: "Luna", has_session: true }];
+      withSaleSound();
+    });
+
+    it.each([["push first", true], ["live first", false]])(
+      "%s: a Luna sale → one plain toast, one card named Luna, one sound, push claimed, no OS notification", async (_label, pushFirst) => {
+        const { container } = renderToaster(await loadScreen());
+        if (pushFirst) expect(push("200:8501", "purchases", "Unlocked your PPV — $5")).toBe(true);
+        sale("8501", 777, nowIso(), "200");
+        if (!pushFirst) expect(push("200:8501", "purchases", "Unlocked your PPV — $5")).toBe(true);
+        expect(cards(container)).toHaveLength(1);
+        expect(cards(container)[0].textContent).toContain("Luna");
+        expect(plain(container)).toHaveLength(1);
+        expect(mockPlayAlertOnce.mock.calls).toEqual([["200:8501", "s12", SALE_SOUND_FRESH_MS]]);
+        expect(mockOsNotify).not.toHaveBeenCalled();
+      });
+
+    it("a Luna chat tip, Luna in the group and the fan in her picked split → one plain toast, one bell bump, one card", async () => {
+      const { NOTIF_ARRIVED_EVENT } = await import("@/lib/notifSettings");
+      const arrived = vi.fn();
+      window.addEventListener(NOTIF_ARRIVED_EVENT, arrived);
+      setModelGroup("100", "200");
+      setInboxPicks({ "200": 1 });
+      try {
+        const { container, qc } = renderToaster(await loadScreen());
+        qc.setQueryData(["split-inbox", "200"], { account_id: "200", config: { group_count: 2, assignments: { "777": 1 } }, my_group: null });
+        chatTip(5401, 777, "200");
+        expect(plain(container)).toHaveLength(1);
+        expect(cards(container)).toHaveLength(1);
+        expect(cards(container)[0].textContent).toContain("Luna");
+        expect(arrived).toHaveBeenCalledTimes(1);
+      } finally {
+        window.removeEventListener(NOTIF_ARRIVED_EVENT, arrived);
+      }
+    });
+  });
+
+  it("fan outside the picked split, no fan list → no card, no plain toast, recorded", async () => {
+    setInboxPicks({ "100": 1 });
+    const { container, qc } = renderToaster(await loadScreen());
+    qc.setQueryData(["split-inbox", "100"], { account_id: "100", config: { group_count: 2, assignments: { "777": 2 } }, my_group: null });
+    sale("8601");
+    expect(cards(container)).toHaveLength(0);
+    expect(plain(container)).toHaveLength(0);
+    expect(readNotifHistory()["100"]?.some((e) => e.id === "8601")).toBe(true);
+  });
+
+  it("a chat tip from a fan outside the picked split → no plain toast, no bell bump, no card, recorded", async () => {
+    const { NOTIF_ARRIVED_EVENT } = await import("@/lib/notifSettings");
+    const arrived = vi.fn();
+    window.addEventListener(NOTIF_ARRIVED_EVENT, arrived);
+    setInboxPicks({ "100": 1 });
+    try {
+      const { container, qc } = renderToaster(await loadScreen());
+      qc.setQueryData(["split-inbox", "100"], { account_id: "100", config: { group_count: 2, assignments: { "777": 2 } }, my_group: null });
+      chatTip(5402);
+      expect(plain(container)).toHaveLength(0);
+      expect(cards(container)).toHaveLength(0);
+      expect(arrived).not.toHaveBeenCalled();
+      expect(readNotifHistory()["100"]?.some((e) => e.id === "m5402")).toBe(true);
+    } finally {
+      window.removeEventListener(NOTIF_ARRIVED_EVENT, arrived);
+    }
+  });
+
+  it("the screen's own pick does not gate money: plain toast and red card", async () => {
+    mockPicked = () => false;
+    const { container } = renderToaster(await loadScreen());
+    sale("8602");
+    expect(cards(container)).toHaveLength(1);
+    expect(plain(container)).toHaveLength(1);
+  });
+
+  describe("a sale waiting on its split read", () => {
+    let settle: () => Promise<void>;
+    beforeEach(() => {
+      setInboxPicks({ "100": 1 });
+      let release: (v: unknown) => void = () => {};
+      mockRelayGet.mockImplementation((path: string) => (String(path).startsWith("/admin/split-inbox")
+        ? new Promise((r) => { release = r; }) : Promise.reject(new Error(String(path)))));
+      settle = () => act(async () => {
+        release({ account_id: "100", config: { group_count: 2, assignments: { "777": 1 } }, my_group: null });
+        await new Promise((r) => setTimeout(r, 0));
+      });
+    });
+
+    it.each([["the screen closes", "close"], ["PopNotif is switched off", "off"], ["the screen's group changes", "group"]])(
+      "%s before it resolves → its plain toast, no card", async (_label, how) => {
+        const Comp = await loadScreen();
+        const { container, rerender, qc } = renderToaster(Comp);
+        sale("8901");
+        expect(plain(container)).toHaveLength(0);
+        if (how === "off") fireEvent.click(screen.getByRole("switch", { name: "Pop notifications" }));
+        if (how === "close") screenOn = false;
+        if (how === "group") mockGroup = 1;
+        rerender(<QueryClientProvider client={qc}><Comp /></QueryClientProvider>);
+        await settle();
+        expect(plain(container)).toHaveLength(1);
+        expect(cards(container)).toHaveLength(0);
+      });
+
+    it("left alone, it resolves into its card", async () => {
+      const { container } = renderToaster(await loadScreen());
+      sale("8902");
+      await settle();
+      expect(cards(container)).toHaveLength(1);
+    });
+  });
+
+  describe("a window scoped to Ava, Luna's gate changes", () => {
+    const LUNA_SPLIT = { account_id: "200", config: { group_count: 2, assignments: { "777": 1 } }, my_group: null };
+    const changeGate = async (how: string, qc: QueryClient) => {
+      const { writeStored } = await import("@/lib/storageSync");
+      const { MODEL_GROUP_EVENT } = await import("@/lib/modelGroups");
+      const { INBOX_GROUP_EVENT } = await import("@/lib/inboxGroupPicks");
+      act(() => {
+        if (how === "group") writeStored(`chatterly:modelGroups:${EMPLOYEE}`, JSON.stringify({ groups: [{ id: "g", name: "G", accountIds: ["100"] }], active: "g" }), MODEL_GROUP_EVENT);
+        if (how === "pick") writeStored(`chatterly:inboxGroup:${EMPLOYEE}`, JSON.stringify({ "200": 2 }), INBOX_GROUP_EVENT);
+        if (how === "split") qc.setQueryData(["split-inbox", "200"], { ...LUNA_SPLIT, config: { group_count: 2, assignments: { "777": 2 } } });
+      });
+    };
+    beforeEach(() => {
+      mockActive = [{ id: "100", nickname: "Ava", has_session: true }, { id: "200", nickname: "Luna", has_session: true }];
+      setModelGroup("100", "200");
+      setInboxPicks({ "200": 1 });
+    });
+
+    it.each([["Luna leaves the Model Group", "group"], ["Luna's picked split changes", "pick"], ["Luna's split is reassigned", "split"]])(
+      "%s → her live card is dismissed, the plain toast stays", async (_label, how) => {
+        const { container, qc } = renderToaster(await loadScreen());
+        qc.setQueryData(["split-inbox", "200"], LUNA_SPLIT);
+        sale("8920", 777, nowIso(), "200");
+        expect(cards(container)).toHaveLength(1);
+        await changeGate(how, qc);
+        expect(cards(container)).toHaveLength(0);
+        expect(plain(container)).toHaveLength(1);
+      });
+
+    it.each([["Luna leaves the Model Group", "group"], ["Luna's picked split changes", "pick"]])(
+      "%s while her sale waits on its split read → no card when it resolves", async (_label, how) => {
+        let release: (v: unknown) => void = () => {};
+        mockRelayGet.mockImplementation((path: string) => (String(path).startsWith("/admin/split-inbox")
+          ? new Promise((r) => { release = r; }) : Promise.reject(new Error(String(path)))));
+        const { container, qc } = renderToaster(await loadScreen());
+        sale("8921", 777, nowIso(), "200");
+        await changeGate(how, qc);
+        await act(async () => {
+          release(LUNA_SPLIT);
+          await new Promise((r) => setTimeout(r, 0));
+        });
+        expect(cards(container)).toHaveLength(0);
+      });
+  });
+
+  it.each([["leaving the screen", "close"], ["a group change", "group"], ["switching PopNotif off", "off"]])("%s dismisses its live cards, not the plain toasts", async (_label, how) => {
+    const Comp = await loadScreen();
+    const { container, rerender, qc } = renderToaster(Comp);
+    sale("8910");
+    expect(cards(container)).toHaveLength(1);
+    if (how === "close") screenOn = false;
+    if (how === "group") mockGroup = 1;
+    if (how === "off") fireEvent.click(screen.getByRole("switch", { name: "Pop notifications" }));
+    rerender(<QueryClientProvider client={qc}><Comp /></QueryClientProvider>);
+    expect(cards(container)).toHaveLength(0);
+    expect(plain(container)).toHaveLength(1);
+  });
+
+  it("an odd row in a toasts batch does not stop the rows after it", async () => {
+    const { container } = renderToaster(await loadScreen());
+    rows("100", null, tipRow(8950));
+    expect(cards(container)).toHaveLength(1);
+  });
+
+  it("clicking a red card opens its chat and leaves the bell's arrivals alone", async () => {
+    const { NOTIF_CLEARED_EVENT } = await import("@/lib/notifSettings");
+    const link = await import("@/lib/notificationLink");
+    const cleared = vi.fn();
+    window.addEventListener(NOTIF_CLEARED_EVENT, cleared);
+    const unregister = link.setFanTabOpener(vi.fn());
+    try {
+      const { container } = renderToaster(await loadScreen());
+      sale("8960");
+      fireEvent.click(cards(container)[0]);
+      expect(cleared).not.toHaveBeenCalled();
+      expect(cards(container)).toHaveLength(0);
+      fireEvent.click(plain(container)[0]);
+      expect(cleared).toHaveBeenCalledTimes(1);
+    } finally {
+      unregister();
+      window.removeEventListener(NOTIF_CLEARED_EVENT, cleared);
+    }
+  });
+
+  it("a chat tip pops its own card beside a live DM card: never +1 more, not dismissed", async () => {
+    const { container } = renderToaster(await loadScreen());
+    bump("5070");
+    msg(5070, "hello");
+    tipBump("5071");
+    chatTip(5071);
+    expect(cards(container)).toHaveLength(2);
+    expect(container.textContent).not.toContain("more");
+    expect(cards(container).some((c) => c.textContent?.includes("Tipped you"))).toBe(true);
+  });
+
+  it("chat tips past the DM rate cap each pop; a tip push makes no card and is still acked", async () => {
+    mute("tip");
+    const { container } = renderToaster(await loadScreen());
+    expect(push("100:m5080", "tip", "Tipped you $10")).toBe(true);
+    expect(cards(container)).toHaveLength(0);
+    for (const [i, mid] of [5080, 5081, 5082, 5083, 5084].entries()) {
+      tipBump(String(mid), String(780 + i));
+      chatTip(mid, 780 + i);
+    }
+    expect(cards(container)).toHaveLength(5);
+    expect(container.textContent).not.toContain("more");
+  });
+
+  it("a chat tip pops while that fan's chat is open", async () => {
+    openChat = 777;
+    const { container } = renderToaster(await loadScreen());
+    tipBump("5090");
+    chatTip(5090);
+    expect(cards(container)).toHaveLength(1);
+  });
+
+  it("tip catch-up: a tip badge frame alone pops a card; its later chat frame fills the amount in, no second card", async () => {
+    mute("tip");
+    const { container } = renderToaster(await loadScreen());
+    tipBump("5310");
+    expect(cards(container)).toHaveLength(1);
+    expect(cards(container)[0].textContent).toContain("Sent you a tip");
+    chatTip(5310);
+    expect(cards(container)).toHaveLength(1);
+    expect(cards(container)[0].textContent).toContain("Tipped you $10");
+  });
+
+  describe("tip catch-up gate: a tip badge frame alone", () => {
+    const outOfSplit = { account_id: "100", config: { group_count: 2, assignments: { "777": 2 } }, my_group: null };
+
+    it.each([
+      ["its Creator is outside the model group", "200", () => {
+        mockActive = [{ id: "100", nickname: "Ava", has_session: true }, { id: "200", nickname: "Luna", has_session: true }];
+        setModelGroup("100");
+      }],
+      ["its fan is outside the picked split", "100", () => setInboxPicks({ "100": 1 })],
+    ])("%s → no card", async (_label, aid, arrange) => {
+      arrange();
+      const { container, qc } = renderToaster(await loadScreen());
+      qc.setQueryData(["split-inbox", "100"], outOfSplit);
+      fire("chat_bumped", { __account_id: aid, chat_bumped: { fan_id: "777", message_id: "5340", was_unread: false, created_at: nowIso(), is_tip: true } });
+      expect(cards(container)).toHaveLength(0);
+    });
+
+    it("in the group and split → one card; no plain toast, sound, OS ping or bell bump", async () => {
+      const { NOTIF_ARRIVED_EVENT } = await import("@/lib/notifSettings");
+      const arrived = vi.fn();
+      window.addEventListener(NOTIF_ARRIVED_EVENT, arrived);
+      withSaleSound();
+      mockSettings = { ...mockSettings, osPing: true };
+      vi.spyOn(document, "hasFocus").mockReturnValue(false);
+      try {
+        const { container } = renderToaster(await loadScreen());
+        tipBump("5341");
+        expect(cards(container)).toHaveLength(1);
+        expect(plain(container)).toHaveLength(0);
+        expect(arrived).not.toHaveBeenCalled();
+        expect(mockPlayAlertOnce).not.toHaveBeenCalled();
+        expect(mockOsNotify).not.toHaveBeenCalled();
+      } finally {
+        window.removeEventListener(NOTIF_ARRIVED_EVENT, arrived);
+      }
+    });
+  });
+
+  it("a tip's red card never claims its push: the push is still acked and its plain toast shows", async () => {
+    const { container } = renderToaster(await loadScreen());
+    tipBump("5320");
+    expect(push("100:m5320", "tip", "Tipped you $4")).toBe(true);
+    expect(cards(container)).toHaveLength(1);
+    expect(plain(container)).toHaveLength(1);
+  });
+
+  it.each([
+    ["no created_at", 0, null],
+    ["a malformed created_at", 0, "not a date"],
+    ["20 min old", 0, ago(20)],
+    ["6 min old, as the slow purchase poll can catch it", 1, ago(6)],
+  ])("a sale with %s → plain toast as base, %i red cards", async (_label, want, createdAt) => {
+    const { container } = renderToaster(await loadScreen());
+    sale("8330", 777, createdAt);
+    expect(cards(container)).toHaveLength(want);
+    expect(plain(container)).toHaveLength(1);
+  });
+
+  it("a replayed old tip or new-subscriber frame → recorded, bell as base, no card, no sound", async () => {
+    withSaleSound();
+    const { container } = renderToaster(await loadScreen());
+    rows("100", tipRow(8701, undefined, ago(20)), subRow(8702, "new_subscriber", ago(20)));
+    expect(cards(container)).toHaveLength(0);
+    expect(plain(container)).toHaveLength(2);
+    expect(mockPlayAlertOnce).not.toHaveBeenCalled();
+    expect(readNotifHistory()["100"]?.map((e) => e.id).sort()).toEqual(["8701", "8702"]);
+  });
+
   it("switch off → no red toast; the global setting decides", async () => {
     window.localStorage.setItem("chatterly:msg-notif:v1", "0");
     mockSettings = settingsWith({ toastMessage: true, bubbleMessage: false });
     const { container } = renderToaster(await loadScreen());
-    expect(handlers.get("chat_bumped")?.size ?? 0).toBe(0);
+    bump("5006");
+    tipBump("5011");
     msg(5007, "plain one");
     expect(cards(container)).toHaveLength(0);
     expect(findToastByText(container, "plain one")).not.toBeNull();
@@ -1528,9 +2058,10 @@ describe("Msg notif on Messages Pro / Focus", () => {
     expect(cards(container)).toHaveLength(0);
   });
 
-  it("other page (screen not mounted) → nothing listens for badge frames", async () => {
+  it("other page (screen not mounted) → badge frames pop no card", async () => {
     const { container } = renderToaster(await loadComponent());
-    expect(handlers.get("chat_bumped")?.size ?? 0).toBe(0);
+    bump("5018");
+    tipBump("5019");
     expect(cards(container)).toHaveLength(0);
   });
 });

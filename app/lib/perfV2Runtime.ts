@@ -1,8 +1,8 @@
 "use client";
 
 import { currentCellMap } from "@/lib/cellMap";
-import { EARLY_ADOPTED_KEY, EARLY_STASH_KEY, type PerfEvent, type PerfTabContext } from "@/lib/perfLog";
-import { byteLen, packChunks } from "@/lib/perfPack";
+import { EARLY_ADOPTED_KEY, EARLY_STASH_KEY, earlyStashVersion, type PerfEvent, type PerfTabContext } from "@/lib/perfLog";
+import { byteLen, eventId, packChunks } from "@/lib/perfPack";
 import {
   ADOPT_AFTER_MS, CHUNK_BYTES, CHUNK_EVENTS, type ChunkEnv, createPerfOutbox, eventBytes, idbStore, jitterMs,
   MAX_AGE_MS, type OutboxStore, type Row, type SendResult,
@@ -42,7 +42,7 @@ export interface PerfV2Handle {
   online: () => void;
   flush: () => void;
   hidden: () => void;
-  unloadSend: (lead: [number, number] | null) => void;
+  unloadSend: (lead: [number, number] | null, persistOnFail?: boolean) => boolean;
   retry: (herd: boolean) => void;
   captureStats: (now: number) => void;
   pendingCount: () => number;
@@ -94,6 +94,17 @@ interface StashedDoc {
 }
 
 const EARLY_CHUNK_BASE = 1_000_000;
+let earlyStashMaybePresent = true;
+let seenEarlyStashVer = -1;
+let stashListenerBound = false;
+
+function watchEarlyStash(): void {
+  if (stashListenerBound || typeof window === "undefined") return;
+  stashListenerBound = true;
+  window.addEventListener("storage", (e) => {
+    if (e.key === null || e.key === EARLY_STASH_KEY) earlyStashMaybePresent = true;
+  });
+}
 
 function recordAdopted(entries: { docId: string; maxSeq: number; at: number }[], now: number): void {
   if (!entries.length || typeof localStorage === "undefined") return;
@@ -119,9 +130,16 @@ function adoptEarlyStash(
   store: OutboxStore | null, selfDocId: string, selfTabId: string, principal: string,
 ): Promise<boolean> {
   if (!store || typeof localStorage === "undefined") return Promise.resolve(false);
+  watchEarlyStash();
+  const ver = earlyStashVersion();
+  if (!earlyStashMaybePresent && ver === seenEarlyStashVer) return Promise.resolve(false);
+  seenEarlyStashVer = ver;
   let raw: string | null = null;
   try { raw = localStorage.getItem(EARLY_STASH_KEY); } catch { return Promise.resolve(false); }
-  if (!raw) return Promise.resolve(false);
+  if (!raw) {
+    earlyStashMaybePresent = false;
+    return Promise.resolve(false);
+  }
   let parsed: unknown;
   try { parsed = JSON.parse(raw); } catch { return Promise.resolve(false); }
   if (!Array.isArray(parsed)) return Promise.resolve(false);
@@ -158,7 +176,10 @@ function adoptEarlyStash(
   }
   try {
     if (keep.length) localStorage.setItem(EARLY_STASH_KEY, JSON.stringify(keep));
-    else localStorage.removeItem(EARLY_STASH_KEY);
+    else {
+      localStorage.removeItem(EARLY_STASH_KEY);
+      earlyStashMaybePresent = false;
+    }
   } catch { }
   if (!rows.length) return Promise.resolve(false);
   recordAdopted(adoptedDocs, now);
@@ -250,40 +271,67 @@ export function createPerfV2(deps: PerfV2Deps): PerfV2Handle {
     const evt = emitStats(statsMeta());
     if (!probe || !evt || !principal || !url) return;
     postV2(url, v2Body(principal, [evt])).then((r) => {
-      if (r.status === 200 && noteReply(r.body)) goV2();
-    }, () => undefined);
+      if (r.status === 200 && noteReply(r.body)) {
+        outbox.setDegraded(false);
+        goV2();
+      } else if (r.status !== 200) {
+        outbox.setDegraded(true);
+      }
+    }, () => {
+      outbox.setDegraded(true);
+    });
   }
 
   const seqOf = (e: PerfEvent) => e.meta?.seq as number;
   let unloadSentSeq = -1;
 
-  function sendOnUnload(url: string, principal: string, events: PerfEvent[]): void {
-    if (events.length === 0) return;
+  function sendOnUnload(url: string, principal: string, events: PerfEvent[], persistOnFail: boolean): boolean {
+    if (events.length === 0) return true;
     const body = v2Body(principal, events);
     const bytes = byteLen(body);
     const release = deps.reserveKeepalive(bytes);
-    if (!release) return;
+    if (!release) return false;
     try {
-      postV2(url, body, true).then(release, release);
+      const ids = events.map(eventId);
+      postV2(url, body, true).then((r) => {
+        release();
+        if (r.status === 200 && noteReply(r.body)) outbox.ack(ids);
+        else if (persistOnFail) void outbox.hidden();
+      }, () => {
+        release();
+        if (persistOnFail) void outbox.hidden();
+      });
       unloadSentSeq = Math.max(unloadSentSeq, ...events.map(seqOf));
+      return true;
     } catch {
       release();
+      return false;
     }
   }
 
-  function unloadSend(lead: [number, number] | null): void {
+  function unloadSend(lead: [number, number] | null, persistOnFail = false): boolean {
     const s = outbox.state();
     const url = ingestUrl();
-    if (!url || s.principal === null || s.provisional || s.off || Date.now() < s.heldUntil) return;
-    if (typeof fetch !== "function") return;
+    if (!url || s.principal === null || s.provisional || s.off || Date.now() < s.heldUntil) return false;
+    if (typeof fetch !== "function") return false;
     const fresh = [...Object.values(s.chunks).flatMap((c) => c.events), ...s.pending]
       .filter((e) => e.meta?.docId === docId && seqOf(e) > unloadSentSeq)
       .sort((a, b) => seqOf(a) - seqOf(b));
+    if (fresh.length === 0) return true;
     const first = (e: PerfEvent) => lead !== null && seqOf(e) >= lead[0] && seqOf(e) < lead[1];
-    sendOnUnload(url, s.principal, fresh.filter(first));
+    const leadEvts = fresh.filter(first);
+    const rest = fresh.filter((e) => !first(e));
+    let allSent = sendOnUnload(url, s.principal, leadEvts, persistOnFail);
     const room = Math.min(CHUNK_BYTES, deps.keepaliveFree()) - 1024;
-    const [newest] = packChunks(fresh.filter((e) => !first(e)).reverse(), eventBytes, CHUNK_EVENTS, room);
-    if (newest) sendOnUnload(url, s.principal, newest.reverse());
+    const packs = packChunks(rest.reverse(), eventBytes, CHUNK_EVENTS, room);
+    const [newest] = packs;
+    if (newest) {
+      if (!sendOnUnload(url, s.principal, newest.reverse(), persistOnFail)) allSent = false;
+      if (packs.length > 1) allSent = false;
+    } else if (rest.length > 0) {
+      allSent = false;
+    }
+    return allSent;
   }
 
   function retry(herd: boolean): void {
@@ -304,7 +352,7 @@ export function createPerfV2(deps: PerfV2Deps): PerfV2Handle {
     flush: () => {
       const p = deps.getPrincipal();
       void adopted.then(async () => {
-        if (p && await adoptEarlyStash(store, docId, tabCtx.tabId, p)) await outbox.persist();
+        if (p && await adoptEarlyStash(store, docId, tabCtx.tabId, p)) await outbox.scan();
         await outbox.flush();
       });
     },

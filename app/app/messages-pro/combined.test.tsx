@@ -265,7 +265,7 @@ describe("Combined Messages Pro", () => {
     expect(tabOf("Paula Fixture")).toHaveTextContent("privacy.com.br");
     expect(within(tabOf("Olive Fixture")).queryByTestId(/^platform-logo-/)).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: /Add a Creator/ }));
-    const rows = within(screen.getByRole("region", { name: "Creator picker" })).getAllByRole("button");
+    const rows = within(await screen.findByRole("region", { name: "Creator picker" })).getAllByRole("button");
     expect(within(rows.find((r) => r.textContent?.includes("Paula Fixture"))!).getByTestId("platform-logo-privacy")).toBeInTheDocument();
     cleanup();
 
@@ -283,7 +283,7 @@ describe("Combined Messages Pro", () => {
     await vi.waitFor(() => expect(tabs().getAllByRole("tab").map((t) => t.getAttribute("title")?.split(" — ")[0])).toEqual(["Paula Fixture"]));
     expect(within(tabOf("Paula Fixture")).getByTestId("platform-logo-privacy")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: /Add a Creator/ }));
-    const rows = within(screen.getByRole("region", { name: "Creator picker" })).getAllByRole("button");
+    const rows = within(await screen.findByRole("region", { name: "Creator picker" })).getAllByRole("button");
     expect(rows.map((r) => r.textContent?.includes("Paula Fixture"))).toEqual([true]);
     cleanup();
 
@@ -313,7 +313,7 @@ describe("Combined Messages Pro", () => {
     renderRoute("/messages-pro");
     await vi.waitFor(() => expect(tabs().getAllByRole("tab")).toHaveLength(2));
     await userEvent.click(screen.getByRole("button", { name: /Add a Creator/ }));
-    const picker = within(screen.getByRole("region", { name: "Creator picker" }));
+    const picker = within(await screen.findByRole("region", { name: "Creator picker" }));
     const rows = picker.getAllByRole("button");
     expect(rows).toHaveLength(2);
     const row = (name: string) => rows.find((r) => r.textContent?.includes(name))!;

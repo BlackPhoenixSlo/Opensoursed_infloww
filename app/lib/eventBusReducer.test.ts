@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 
 import {
   APPLY_WINDOW_MS, CLOSED, CONNECTING, GRACE_MS, HOT_EVENTS_PER_S, OPEN, RATE_SPAN_MS, RENEW_GAP_MS, RESTART_MS, RETRY_MIN_MS, STALE_MS, TICK_MS,
-  WAKE_GAP_MS,
   decide, eventsUrl, follow, initialBusState,
   type BusEffect, type BusInput, type BusState, type Decision, type EventEnvelope, type FollowUp, type Queued, type Scope,
 } from "./eventBusReducer";
@@ -134,6 +133,7 @@ describe("renew on a refused open", () => {
   const connecting: Make = (s) => ({ type: "Errored", now: T, ready: CONNECTING, gen: s.gen });
   const worked: Make = { type: "PassRenewed" };
   const failed: Make = { type: "RenewFailed" };
+  const denied: Make = { type: "RenewFailed", denied: true };
   const flaps = (n: number) => Array.from({ length: n }, (_, i) => [refusedAt(T + i * 5_000), worked, openedAt(T + i * 5_000 + 1)]).flat();
   const wakes = (from: number, n: number, gap: number) => Array.from({ length: n }, (_, i) => wokeAt(from + i * gap));
 
@@ -145,13 +145,20 @@ describe("renew on a refused open", () => {
     ["Cell outage with Control up: renew works, still refused, five wakes",
       [refusedAt(T), worked, refusedAt(T + 1), refusedAt(T + 2), ...wakes(T + 5_000, 5, 5_000), refusedAt(T + 40_000)], 1],
     ["Control down: renew fails, more refusals", [refusedAt(T), failed, refusedAt(T + 1), retryFired, refusedAt(T + 2)], 1],
-    ["Control down, then a wake 5 s later", [refusedAt(T), failed, refusedAt(T + 1), wokeAt(T + 5_000)], 2],
-    ["Control down, then five wakes within 3 s", [refusedAt(T), failed, ...wakes(T + 5_000, 5, 599)], 2],
-    ["Control down, a wake within 3 s of the ask", [refusedAt(T), failed, wokeAt(T + WAKE_GAP_MS - 1)], 1],
+    ["Control down, then three wakes inside 30 s of the ask", [refusedAt(T), failed, refusedAt(T + 1), ...wakes(T + 5_000, 3, 10_000)], 1],
+    ["Control down, a wake 30 s after the ask", [refusedAt(T), failed, wokeAt(T + RENEW_GAP_MS - 1), wokeAt(T + RENEW_GAP_MS)], 2],
+    ["Control down, the backoff retry refused 30 s after the ask", [refusedAt(T), failed, refusedAt(T + RENEW_GAP_MS - 1), refusedAt(T + RENEW_GAP_MS)], 2],
+    ["Control down, wakes at 30 s and 40 s: the second waits its 30 s", [refusedAt(T), failed, wokeAt(T + RENEW_GAP_MS), failed, wokeAt(T + 40_000), refusedAt(T + 59_999)], 2],
     ["a wake while the renew waits", [refusedAt(T), wokeAt(T + 5_000)], 1],
     ["a wake after the renew worked", [refusedAt(T), worked, wokeAt(T + 5_000)], 1],
-    ["idle pause: renew fails, Pause, wake dropped, Resume, refused",
-      [refusedAt(T), failed, { type: "Pause" }, wokeAt(T + 5_000), { type: "Resume" }, refusedAt(T + 6_000)], 2],
+    ["signed out (401/403): wakes, refusals and a minute later ask nothing",
+      [refusedAt(T), denied, ...wakes(T + RENEW_GAP_MS, 3, RENEW_GAP_MS), refusedAt(T + 2 * RENEW_GAP_MS)], 1],
+    ["signed out, then a new scope: refused asks again",
+      [refusedAt(T), denied, { type: "SetScope", scope: "badges", now: T + 1 }, (s) => ({ type: "RestartFired", token: s.restart! }), refusedAt(T + RENEW_GAP_MS)], 2],
+    ["signed out, idle Pause and Resume: still asks nothing",
+      [refusedAt(T), denied, { type: "Pause" }, { type: "Resume" }, refusedAt(T + RENEW_GAP_MS), wokeAt(T + 2 * RENEW_GAP_MS)], 1],
+    ["idle pause: renew fails, Pause, wake dropped, Resume, refused at 6 s and 30 s",
+      [refusedAt(T), failed, { type: "Pause" }, wokeAt(T + 5_000), { type: "Resume" }, refusedAt(T + 6_000), refusedAt(T + RENEW_GAP_MS)], 2],
     ["guard: browser reconnecting itself (CONNECTING)", [connecting, connecting], 0],
     ["guard: CLOSED on an earlier socket", [(s) => ({ type: "Errored", now: T, ready: CLOSED, gen: s.gen - 1 })], 0],
   ])("%s: %i renew(s)", (_n, inputs, want) => {
@@ -165,6 +172,49 @@ describe("renew on a refused open", () => {
     expect(d.state.retry).toBeNull();
     expect(step(d.state, { type: "RetryFired", token: refused.retry! }).effects).toEqual([]);
     expect(opens(step(d.state, worked).effects)).toEqual([]);
+  });
+
+  const dues = (fx: BusEffect[]) => fx.filter((e) => e.type === "After" && e.fire.type === "RenewDue");
+  const due = (d: Decision): Make => ({ type: "RenewDue", token: d.state.renewDue! });
+
+  it("the first failure of a refusal arms one RenewDue 30 s out; firing it reopens the stream", () => {
+    const d = settle(live(), [refusedAt(T), failed]);
+    expect(dues(d.effects)).toEqual([{ type: "After", ms: RENEW_GAP_MS, fire: { type: "RenewDue", token: d.state.renewDue } }]);
+    expect(step(d.state, failed).effects).toEqual([]);
+    expect(opens(step(d.state, due(d)).effects)).toHaveLength(1);
+  });
+
+  it("later failures in the same refusal arm nothing: asks ride the backoff", () => {
+    const d = settle(live(), [refusedAt(T), failed, wokeAt(T + RENEW_GAP_MS), failed, refusedAt(T + 2 * RENEW_GAP_MS), failed]);
+    expect(renews(d.effects)).toBe(3);
+    expect(dues(d.effects)).toHaveLength(1);
+  });
+
+  it("a new refusal after the stream opened arms again", () => {
+    const d = settle(live(), [refusedAt(T), failed, worked, openedAt(T + 1), refusedAt(T + RENEW_GAP_MS), failed]);
+    expect(dues(d.effects)).toHaveLength(2);
+  });
+
+  it("signed out: no RenewDue", () => {
+    expect(dues(settle(live(), [refusedAt(T), denied]).effects)).toEqual([]);
+  });
+
+  it.each<[string, Make[]]>([
+    ["Pause", [{ type: "Pause" }]],
+    ["Pause, Resume", [{ type: "Pause" }, { type: "Resume" }]],
+    ["a fresh pass", [worked]],
+    ["the stream opened", [retryFired, openedAt(T + 1)]],
+  ])("%s cancels the armed RenewDue", (_n, inputs) => {
+    const armed = settle(live(), [refusedAt(T), failed]);
+    const after = settle(armed.state, inputs);
+    expect(step(after.state, due(armed)).effects).toEqual([]);
+  });
+
+  it("while Control is down the backoff is stretched by the stream's own jitter, Control up keeps it exact", () => {
+    const jittered = { ...live(), jitter: 1 };
+    const retryMs = (d: Decision) => d.effects.filter((e) => e.type === "After" && e.fire.type === "RetryFired").map((e) => (e as { ms: number }).ms);
+    expect(retryMs(settle(jittered, [refusedAt(T), worked, refusedAt(T + 1)]))).toEqual([RETRY_MIN_MS, 2 * RETRY_MIN_MS]);
+    expect(retryMs(settle(jittered, [refusedAt(T), failed, retryFired, refusedAt(T + 1)]))).toEqual([RETRY_MIN_MS, 3 * RETRY_MIN_MS]);
   });
 
   it("a wake while the renew waits: no reopen; when it lands: exactly one", () => {

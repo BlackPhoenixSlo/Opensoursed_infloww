@@ -9,14 +9,19 @@ type Deps = {
 };
 type Hints = { platform?: string; architecture?: string; bitness?: string };
 type UaData = { platform?: string; getHighEntropyValues?: (keys: string[]) => Promise<Hints> };
-type Connection = { type?: string; effectiveType?: string; downlink?: number; rtt?: number };
+type Connection = { type?: string; effectiveType?: string; downlink?: number; rtt?: number; saveData?: boolean };
 type Nav = Navigator & {
   userAgentData?: UaData;
   connection?: Connection;
   deviceMemory?: number;
   getBattery?: () => Promise<{ charging: boolean }>;
 };
-type Script = { duration: number; sourceURL?: string; sourceFunctionName?: string; invokerType?: string };
+type Script = { duration: number; sourceURL?: string; sourceFunctionName?: string; invokerType?: string; forcedStyleAndLayoutDuration?: number };
+type NavTiming = Partial<Pick<PerformanceNavigationTiming,
+  "connectStart" | "connectEnd" | "secureConnectionStart" | "domainLookupStart" | "domainLookupEnd" | "nextHopProtocol">>;
+type PressureRecord = { state?: string };
+type PressureObs = { observe(source: string): Promise<void>; disconnect(): void };
+type PressureCtor = new (cb: (records: PressureRecord[]) => void) => PressureObs;
 type Machine = { at: number; benchMs?: number; gpu?: string; idbRttMs?: number };
 type Idle = { timeRemaining(): number };
 
@@ -46,6 +51,7 @@ const MACHINE_TTL_MS = 600_000;
 const OTHER_SCRIPT = "external.js";
 const DOC_LOCK = "oi-doc:";
 const MB = 1_048_576;
+const PRESSURE = ["nominal", "fair", "serious", "critical"];
 
 const round1 = (n: number) => Math.round(n * 10) / 10;
 const num = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
@@ -241,6 +247,61 @@ export function connectionFacts(): Meta {
     effectiveType: c.effectiveType,
     downlinkMbps: pos(c.downlink) ? c.downlink : undefined,
     rttMs: pos(c.rtt) ? c.rtt : undefined,
+    saveData: typeof c.saveData === "boolean" ? c.saveData : undefined,
+  };
+}
+
+export function protoClass(p: string): string {
+  return p === "h2" || p === "http/1.1" ? p : /^h3\b/.test(p) ? "h3" : "other";
+}
+
+const span = (from: unknown, to: unknown) => (pos(from) && num(to) && to > from ? round1(to - from) : undefined);
+
+export function navTimingFacts(e: NavTiming | undefined): Meta {
+  if (!e) return {};
+  return {
+    connectMs: span(e.connectStart, e.connectEnd),
+    tlsMs: span(e.secureConnectionStart, e.connectEnd),
+    dnsMs: span(e.domainLookupStart, e.domainLookupEnd),
+    proto: typeof e.nextHopProtocol === "string" && e.nextHopProtocol ? protoClass(e.nextHopProtocol) : undefined,
+  };
+}
+
+function navEntry(): NavTiming | undefined {
+  try { return performance.getEntriesByType("navigation")[0] as NavTiming | undefined; } catch { return undefined; }
+}
+
+export async function storageFacts(): Promise<Meta> {
+  try {
+    const { quota, usage } = (await nav()?.storage?.estimate?.()) ?? {};
+    return pos(quota) && num(usage) ? { storageQuotaLeftMb: Math.max(0, Math.round((quota - usage) / MB)) } : {};
+  } catch {
+    return {};
+  }
+}
+
+export function watchPressure() {
+  const Ctor = (globalThis as { PressureObserver?: PressureCtor }).PressureObserver;
+  let worst = -1;
+  let now = -1;
+  try {
+    if (!Ctor) return () => ({});
+    const po = new Ctor((records) => {
+      for (const r of records) {
+        const i = PRESSURE.indexOf(r.state ?? "");
+        if (i < 0) continue;
+        now = i;
+        worst = Math.max(worst, i);
+      }
+    });
+    po.observe("cpu").catch(() => undefined);
+  } catch {
+    return () => ({});
+  }
+  return (): Meta => {
+    const out = { cpuPressure: PRESSURE[worst], cpuPressureNow: PRESSURE[now] };
+    worst = now;
+    return out;
   };
 }
 
@@ -345,7 +406,7 @@ export async function netFacts(): Promise<Meta> {
   const relayRttMs = await relayRtt();
   let loaded: PerformanceEntry[] = [];
   try { loaded = performance.getEntriesByType("resource"); } catch { }
-  return { ...connectionFacts(), relayRttMs, ...throughput(loaded) };
+  return { ...connectionFacts(), ...navTimingFacts(navEntry()), relayRttMs, ...throughput(loaded) };
 }
 
 const INVOKERS = new Set(["user-callback", "event-listener", "resolve-promise", "reject-promise", "classic-script", "module-script"]);
@@ -358,6 +419,8 @@ export function scriptFile(url: unknown): string | undefined {
 
 export function topScripts(entry: PerformanceEntry & { scripts?: readonly Script[] }): Meta {
   const out: Meta = {};
+  const layout = (entry.scripts ?? []).reduce((t, s) => t + (pos(s.forcedStyleAndLayoutDuration) ? s.forcedStyleAndLayoutDuration : 0), 0);
+  if (layout > 0) out.layoutMs = round1(layout);
   const top = [...(entry.scripts ?? [])].filter((s) => num(s.duration)).sort((a, b) => b.duration - a.duration).slice(0, 3);
   top.forEach((s, i) => {
     const n = `s${i + 1}`;
@@ -392,6 +455,7 @@ let persistPending: { bytes: number; queries: number; t0: number } | null = null
 let lastInput = -Infinity;
 let machineSent = false;
 let machineLock: AbortController | undefined;
+let pressure: () => Meta = () => ({});
 
 function afterPaint(cb: () => void): void {
   const next = () => setTimeout(cb, 0);
@@ -459,6 +523,7 @@ function startMachine(): void {
   void Promise.all([
     hintFacts().then((h) => { Object.assign(known, h); }),
     charging().then((c) => { known.charging = c; }),
+    storageFacts().then((st) => { Object.assign(known, st); }),
     new Promise<void>((r) => afterPaint(r)).then(machineFacts).then((m) => { if (m) Object.assign(known, { benchMs: m.benchMs, gpu: m.gpu, idbRttMs: m.idbRttMs }); }),
   ]).then(send, send);
 }
@@ -493,6 +558,7 @@ export function startChatterFacts(d: Deps): void {
   ({ perfLog, perfOpId } = d);
   sseSince = Date.now();
   holdDocLock();
+  pressure = watchPressure();
   startMachine();
   afterPaint(() => onIdle(() => {
     void netFacts().then((net) => perfLog(perfOpId("net.probe"), "net.probe", "done", defined(net)), () => undefined);
@@ -535,7 +601,7 @@ export function chatterStats(): Meta {
   const late = maxLate;
   maxLate = null;
   if (started && Date.now() - docsAt >= DOCS_EVERY_MS) queryDocs();
-  return defined({ timerLateMs: late === null ? undefined : Math.round(Math.max(0, late)), docsOpen });
+  return defined({ timerLateMs: late === null ? undefined : Math.round(Math.max(0, late)), docsOpen, ...pressure() });
 }
 
 export function persistBody(client: { clientState: { queries: readonly unknown[] } }): string {

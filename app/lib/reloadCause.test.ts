@@ -103,4 +103,15 @@ describe("a hard navigation Next did by itself", () => {
     expect(takeReloadCause("navigate", Date.now(), false, "B")).toBe("logout");
     expect(takeReloadCause("reload", Date.now(), false, "C")).toBe("unrecorded");
   });
+
+  it("NLW count guard: unchanged build with no recorded cause performs 0 sessionStorage writes/deletes", () => {
+    takeReloadCause("navigate", Date.now(), false, "A");
+    const setSpy = vi.spyOn(Storage.prototype, "setItem");
+    const remSpy = vi.spyOn(Storage.prototype, "removeItem");
+    expect(takeReloadCause("navigate", Date.now(), false, "A")).toBeUndefined();
+    expect(setSpy).toHaveBeenCalledTimes(0);
+    expect(remSpy).toHaveBeenCalledTimes(0);
+    setSpy.mockRestore();
+    remSpy.mockRestore();
+  });
 });

@@ -22,7 +22,21 @@ function setNav(key: string, value: unknown): void {
   Object.defineProperty(navigator, key, { configurable: true, value });
 }
 
-const NAV_KEYS = ["userAgent", "userAgentData", "connection", "deviceMemory", "getBattery", "hardwareConcurrency", "locks"];
+const NAV_KEYS = ["userAgent", "userAgentData", "connection", "deviceMemory", "getBattery", "hardwareConcurrency", "locks", "storage"];
+const NAV_TIMING = { domainLookupStart: 2, domainLookupEnd: 14.5, connectStart: 14.5, secureConnectionStart: 40, connectEnd: 66, nextHopProtocol: "h2" };
+const GB = 1_073_741_824;
+
+function pressureFeed() {
+  const live: ((r: { state: string }[]) => void)[] = [];
+  const made = vi.fn();
+  const disconnect = vi.fn();
+  class Ctor {
+    constructor(private cb: (r: { state: string }[]) => void) { made(); }
+    async observe() { live.push(this.cb); }
+    disconnect() { disconnect(); }
+  }
+  return { Ctor, made, disconnect, push: (...states: string[]) => { for (const cb of live) cb(states.map((state) => ({ state }))); } };
+}
 
 function fakeIdb() {
   return {
@@ -61,7 +75,8 @@ function stubMachine(): void {
     getHighEntropyValues: async () => ({ platform: "Windows", architecture: "x86", bitness: "64" }),
   });
   setNav("getBattery", async () => ({ charging: true }));
-  setNav("connection", { type: "wifi", effectiveType: "4g", downlink: 10, rtt: 50 });
+  setNav("connection", { type: "wifi", effectiveType: "4g", downlink: 10, rtt: 50, saveData: false });
+  setNav("storage", { estimate: async () => ({ quota: 20 * GB, usage: 0.5 * GB }) });
   Object.defineProperty(window, "fasttShell", { configurable: true, value: { isDesktop: true, version: "1.2.3", hwAccel: false } });
   Object.defineProperty(window, "devicePixelRatio", { configurable: true, value: 1.25 });
   vi.stubGlobal("screen", { width: 1920, height: 1080 });
@@ -78,7 +93,7 @@ function stubMachine(): void {
       { name: `${ORIGIN}/api/inbox`, transferSize: 900_000, responseStart: 0, responseEnd: 50 },
       { name: `${STATIC}/c.js`, transferSize: 0, responseStart: 0, responseEnd: 80 },
     ] as unknown as PerformanceEntryList
-    : realByType(type));
+    : type === "navigation" ? [NAV_TIMING] as unknown as PerformanceEntryList : realByType(type));
 }
 
 function okFetch() {
@@ -133,7 +148,7 @@ beforeEach(() => {
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
   visibility = "visible";
   Object.defineProperty(document, "visibilityState", { configurable: true, get: () => visibility });
-  vi.stubGlobal("requestIdleCallback", (cb: IdleRequestCallback) => setTimeout(() => cb({ didTimeout: false, timeRemaining: () => 50 }), 0));
+  vi.stubGlobal("requestIdleCallback", (cb: IdleRequestCallback) => setTimeout(() => cb({ didTimeout: false, timeRemaining: () => 50 }), 0));  vi.stubGlobal("cancelIdleCallback", (id: number) => clearTimeout(id));
 });
 
 afterEach(() => {
@@ -223,7 +238,7 @@ describe("pure mappings", () => {
   it("connection type outside the enum → other", async () => {
     const f = await load();
     setNav("connection", { type: "bluetooth", effectiveType: "3g", downlink: 1.5, rtt: 300 });
-    expect(f.connectionFacts()).toEqual({ type: "other", effectiveType: "3g", downlinkMbps: 1.5, rttMs: 300 });
+    expect(f.connectionFacts()).toEqual({ type: "other", effectiveType: "3g", downlinkMbps: 1.5, rttMs: 300, saveData: undefined });
   });
 
   it("zero is unknown: downlink / rtt / deviceMemory of 0 → left out", async () => {
@@ -261,6 +276,113 @@ describe("pure mappings", () => {
     const ms = f.bench() as number;
     expect(t).toBeLessThanOrEqual(40);
     expect(ms).toBeGreaterThan(30 * 3_000_000 / (16_384 * 9));
+  });
+});
+
+describe("connection, storage and CPU facts", () => {
+  const fresh = { ...NAV_TIMING };
+  const reused = { domainLookupStart: 3, domainLookupEnd: 3, connectStart: 3, secureConnectionStart: 0, connectEnd: 3, nextHopProtocol: "h3" };
+  it.each([
+    ["fresh https connection", fresh, { connectMs: 51.5, tlsMs: 26, dnsMs: 12.5, proto: "h2" }],
+    ["plain http, h3 draft", { ...fresh, secureConnectionStart: 0, nextHopProtocol: "h3-29" }, { connectMs: 51.5, dnsMs: 12.5, proto: "h3" }],
+    ["reused connection, cached DNS → only proto", reused, { proto: "h3" }],
+    ["all zero (cross-origin redirect / prerender) → nothing", { domainLookupStart: 0, domainLookupEnd: 0, connectStart: 0, secureConnectionStart: 0, connectEnd: 0, nextHopProtocol: "" }, {}],
+    ["unknown protocol → other", { ...reused, nextHopProtocol: "spdy/3" }, { proto: "other" }],
+    ["API missing → nothing", undefined, {}],
+  ])("navigation timing: %s", async (_, entry, want) => {
+    expect((await load()).navTimingFacts(entry)).toEqual(want);
+  });
+
+  it.each([
+    ["on", true, true],
+    ["off", false, false],
+    ["API missing", undefined, undefined],
+  ])("saveData %s", async (_, saveData, want) => {
+    const f = await load();
+    setNav("connection", { type: "wifi", saveData });
+    expect(f.connectionFacts().saveData).toBe(want);
+  });
+
+  it.each([
+    ["present", { estimate: async () => ({ quota: 2 * GB, usage: 0.25 * GB }) }, { storageQuotaLeftMb: 1792 }],
+    ["usage over quota → 0", { estimate: async () => ({ quota: GB, usage: 2 * GB }) }, { storageQuotaLeftMb: 0 }],
+    ["quota 0 (unknown) → left out", { estimate: async () => ({ quota: 0, usage: 0 }) }, {}],
+    ["estimate throws → left out", { estimate: async () => { throw new Error("x"); } }, {}],
+    ["no estimate → left out", {}, {}],
+    ["no navigator.storage → left out", undefined, {}],
+  ])("storage: %s", async (_, storage, want) => {
+    const f = await load();
+    setNav("storage", storage);
+    expect(await f.storageFacts()).toEqual(want);
+  });
+
+  it("CPU pressure: observed for the page's life; capture.stats carries worst + latest since the last row; tab.machine has none", async () => {
+    stubMachine();
+    const feed = pressureFeed();
+    vi.stubGlobal("PressureObserver", feed.Ctor);
+    const f = await load();
+    stubProbes(f);
+    const s = spyDeps();
+    f.startChatterFacts(s.deps);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(s.of("tab.machine")).toHaveLength(1);
+    expect(s.of("tab.machine")[0]).not.toHaveProperty("cpuPressure");
+    expect(f.chatterStats()).not.toHaveProperty("cpuPressure");
+    await vi.advanceTimersByTimeAsync(120_000);
+    feed.push("fair", "critical");
+    feed.push("bogus", "nominal");
+    expect(f.chatterStats()).toMatchObject({ cpuPressure: "critical", cpuPressureNow: "nominal" });
+    expect(f.chatterStats()).toMatchObject({ cpuPressure: "nominal", cpuPressureNow: "nominal" });
+    feed.push("serious");
+    expect(f.chatterStats()).toMatchObject({ cpuPressure: "serious", cpuPressureNow: "serious" });
+    expect(feed.made).toHaveBeenCalledTimes(1);
+    expect(feed.disconnect).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["API missing", undefined],
+    ["observe rejected", class { observe() { return Promise.reject(new DOMException("no", "NotSupportedError")); } disconnect() {} }],
+    ["constructor throws", class { constructor() { throw new TypeError("x"); } }],
+  ])("CPU pressure %s → left out, no error, tab.machine not held", async (_, ctor) => {
+    stubMachine();
+    vi.stubGlobal("PressureObserver", ctor);
+    const f = await load();
+    stubProbes(f);
+    const s = spyDeps();
+    f.startChatterFacts(s.deps);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(s.of("tab.machine")).toHaveLength(1);
+    const stats = f.chatterStats();
+    for (const k of ["cpuPressure", "cpuPressureNow"]) expect(stats).not.toHaveProperty(k);
+  });
+
+  it.each([
+    ["summed over every script in the frame", [10.04, 5, undefined], { layoutMs: 15 }],
+    ["zero → left out", [0, 0], {}],
+    ["API missing → left out", [undefined], {}],
+  ])("forced layout in a long frame: %s", async (_, layouts, want) => {
+    const entry = { scripts: layouts.map((l) => ({ duration: 60, sourceURL: "", invokerType: "classic-script", forcedStyleAndLayoutDuration: l })) } as unknown as PerformanceEntry;
+    const out = (await load()).topScripts(entry);
+    expect(out.layoutMs).toEqual((want as { layoutMs?: number }).layoutMs);
+    if (!("layoutMs" in want)) expect(out).not.toHaveProperty("layoutMs");
+  });
+
+  it("browser without any of these APIs: tab.machine and net.probe go without the new fields, no error", async () => {
+    stubMachine();
+    setNav("storage", undefined);
+    setNav("connection", undefined);
+    vi.stubGlobal("fetch", okFetch());
+    const f = await load();
+    stubProbes(f);
+    const s = spyDeps();
+    const realByType = performance.getEntriesByType.bind(performance);
+    vi.mocked(performance.getEntriesByType).mockImplementation((t) => (t === "navigation" ? [] : realByType(t)));
+    f.startChatterFacts(s.deps);
+    await vi.advanceTimersByTimeAsync(12_000);
+    const [machine] = s.of("tab.machine");
+    const [net] = s.of("net.probe");
+    expect(machine).not.toHaveProperty("storageQuotaLeftMb");
+    for (const k of ["connectMs", "tlsMs", "dnsMs", "proto", "saveData"]) expect(net).not.toHaveProperty(k);
   });
 });
 
@@ -305,11 +427,12 @@ describe("tab load rows", () => {
     expect(machine).toEqual({
       browserMajor: 131, shell: "desktop", shellVer: 10203, hwAccel: false, cores: 8, memGb: 8, gpu: "nvidia", os: "windows",
       arch: "x86", bits: 64, screenW: 1920, screenH: 1080, dpr: 1.25, heapUsedMb: 120.5, heapLimitMb: 4096, charging: true,
-      benchMs: 41.2, idbRttMs: 4.2,
+      benchMs: 41.2, idbRttMs: 4.2, storageQuotaLeftMb: 19_968,
     });
-    expect(s.of("net.probe")).toEqual([
-      { type: "wifi", effectiveType: "4g", downlinkMbps: 10, rttMs: 50, relayRttMs: 88.5, downKbps: 13_333, probeBytes: 250_000 },
-    ]);
+    expect(s.of("net.probe")).toEqual([{
+      type: "wifi", effectiveType: "4g", downlinkMbps: 10, rttMs: 50, saveData: false, relayRttMs: 88.5, downKbps: 13_333, probeBytes: 250_000,
+      connectMs: 51.5, tlsMs: 26, dnsMs: 12.5, proto: "h2",
+    }]);
     const calls = vi.mocked(fetch).mock.calls;
     expect(calls.map(([u]) => String(u))).toEqual([0, 1, 2].map((i) => `${ORIGIN}/livez?rtt=${i}`));
     expect(calls.every(([, init]) => init?.credentials === undefined && init?.cache === "no-store")).toBe(true);
@@ -558,7 +681,7 @@ describe("every probe has a deadline; machine and net rows do not wait for each 
     await vi.advanceTimersByTimeAsync(7_900);
     expect(s.of("net.probe")).toEqual([]);
     await vi.advanceTimersByTimeAsync(200);
-    expect(s.of("net.probe")).toEqual([{ type: "wifi", effectiveType: "4g", downlinkMbps: 10, rttMs: 50, downKbps: 13_333, probeBytes: 250_000 }]);
+    expect(s.of("net.probe")).toEqual([{ type: "wifi", effectiveType: "4g", downlinkMbps: 10, rttMs: 50, saveData: false, downKbps: 13_333, probeBytes: 250_000, connectMs: 51.5, tlsMs: 26, dnsMs: 12.5, proto: "h2" }]);
   });
 
   it("machine probes stuck (hidden window) → net.probe still goes", async () => {
@@ -941,8 +1064,21 @@ describe("real client → relay ingest path", () => {
     expect(livez()).toBe(probed);
   });
 
-  it("tab.machine and net.probe leave through the v2 outbox (not LEGACY_DROPS), dated by this document's load", async () => {
+  it("tab.machine, net.probe, a LoAF frame and CPU pressure leave through the v2 outbox (not LEGACY_DROPS), dated by this document's load", async () => {
     stubMachine();
+    const feed = pressureFeed();
+    vi.stubGlobal("PressureObserver", feed.Ctor);
+    const loaf: { cb?: (l: { getEntries: () => object[] }) => void } = {};
+    const RealPO = PerformanceObserver;
+    vi.stubGlobal("PerformanceObserver", class extends RealPO {
+      static supportedEntryTypes = [...(RealPO.supportedEntryTypes ?? []), "long-animation-frame"];
+      constructor(cb: PerformanceObserverCallback) { super(cb); this.cb = cb; }
+      cb: PerformanceObserverCallback;
+      observe(o: PerformanceObserverInit) {
+        if (o.type === "long-animation-frame") loaf.cb = this.cb as unknown as typeof loaf.cb;
+        else super.observe(o);
+      }
+    });
     sessionStorage.setItem("chatterly:perf-tab-opened-at", String(T0 - 4 * 3_600_000));
     const posts: { url: string; body: Body }[] = [];
     vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
@@ -959,6 +1095,11 @@ describe("real client → relay ingest path", () => {
     const { setPerfIdentity } = await import("./perfIdentity");
     setPerfIdentity("chatter", "7");
     await vi.advanceTimersByTimeAsync(30_000);
+    loaf.cb?.({ getEntries: () => [{ duration: 180, blockingDuration: 120, scripts: [
+      { duration: 90, sourceURL: `${STATIC}/main-app.js`, sourceFunctionName: "flushSync", invokerType: "event-listener", forcedStyleAndLayoutDuration: 31.5 },
+      { duration: 40, sourceURL: "chrome-extension://x/inject.js", invokerType: "classic-script", forcedStyleAndLayoutDuration: 2 },
+    ] }] });
+    feed.push("fair", "critical", "serious");
     vi.setSystemTime(Date.now() + 3_600_000);
     await vi.advanceTimersByTimeAsync(50_000);
     vi.doUnmock("./perfOutbox");
@@ -972,14 +1113,18 @@ describe("real client → relay ingest path", () => {
     expect(facts[0].meta).toMatchObject({ benchMs: 41.2, gpu: "nvidia", idbRttMs: 4.2 });
     expect(perf.perfTabContext().tabOpenedAt).toBe(T0 - 4 * 3_600_000);
     const stats = v2.filter((e) => e.kind === "capture.stats").at(-1);
-    expect(stats?.meta).toMatchObject({ timerLateMs: 0 });
+    expect(stats?.meta).toMatchObject({ timerLateMs: 0, cpuPressure: "critical", cpuPressureNow: "serious" });
+    const frame = v2.find((e) => e.kind === "frame");
+    expect(frame?.meta).toMatchObject({ layoutMs: 33.5, s1File: "main-app.js", s2File: "external.js" });
 
-    const golden = facts.map((e, i) => ({ ...e, opId: `${e.kind}:${i + 1}:a1`, ts: 1_765_000_000_000 + i, seq: i, meta: e.meta }));
+    const golden = [...facts, frame!, stats!].map((e, i) => ({ ...e, opId: `${e.kind}:${i + 1}:a1`, ts: 1_765_000_000_000 + i, seq: i, meta: e.meta }));
     await expect(`${JSON.stringify(golden, null, 2)}\n`).toMatchFileSnapshot("./__fixtures__/perflog-chatter-facts.json");
   });
 
   it.each(["__perfObserversOff", "__perfLogNoIngest"])("%s: no probe, benchmark, lock or timer", async (flag) => {
     stubMachine();
+    const feed = pressureFeed();
+    vi.stubGlobal("PressureObserver", feed.Ctor);
     const locks = fakeLocks();
     setNav("locks", locks);
     vi.stubGlobal("fetch", okFetch());
@@ -1001,6 +1146,7 @@ describe("real client → relay ingest path", () => {
       expect(p.bench).not.toHaveBeenCalled();
       expect(p.gpu).not.toHaveBeenCalled();
       expect(p.idb).not.toHaveBeenCalled();
+      expect(feed.made).not.toHaveBeenCalled();
       expect(locks.request.mock.calls.filter(([n]) => n.startsWith("oi-"))).toEqual([]);
       expect(vi.mocked(fetch).mock.calls.filter(([u]) => String(u).includes("/livez"))).toEqual([]);
       expect(delays.filter((ms) => [60_000, 2_000, 3_600_000].includes(ms))).toEqual([]);

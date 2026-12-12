@@ -491,6 +491,7 @@ describe("createPerfOutbox", () => {
     const box = createPerfOutbox({ docId: "d1", store: memoryStore(), send, locks, now: () => T0, rand: () => 0.5 });
     await box.setPrincipal("user:1", true);
     box.add(many(250));
+    await box.persist();
     await box.flush();
     expect(sent.map((s) => s.events.length)).toEqual([50]);
     expect(Object.keys(box.state().chunks)).toEqual(["user:1:d1:0"]);
@@ -526,6 +527,7 @@ describe("createPerfOutbox", () => {
     const box = createPerfOutbox({ docId: "d1", store: memoryStore(), send, locks, now: () => T0, rand: () => 0.5 });
     await box.setPrincipal("user:1", true);
     box.add(many(2));
+    await box.persist();
     const flushed = box.flush();
     await box.setPrincipal("user:2", true);
     release();
@@ -622,15 +624,36 @@ describe("createPerfOutbox", () => {
     box.dispose();
   });
 
-  it("writes every 5 s while unsent events exist", async () => {
-    vi.useFakeTimers();
-    const store = memoryStore();
-    const box = createPerfOutbox({ docId: "d1", store, send: async () => OK2, now: () => T0, rand: () => 0.5 });
+  it("healthy outbox writes 0 IDB rows and takes 0 locks; outage writes every 5 s", async () => {
+    vi.useFakeTimers({ now: T0 });
+    const base = memoryStore();
+    const applySpy = vi.fn(base.apply);
+    const getSpy = vi.fn(base.get);
+    const listSpy = vi.fn(base.list);
+    const store: OutboxStore = { list: listSpy, get: getSpy, apply: applySpy };
+    const lockSpy = vi.fn(async (_n: string, a: unknown, b?: unknown) => {
+      const cb = (typeof a === "function" ? a : b) as (lock: Lock | null) => unknown;
+      return cb({ name: _n, mode: "exclusive" } as Lock);
+    });
+    const locks = { request: lockSpy } as unknown as OutboxLocks;
+    const { send } = sender([OK2, { status: 503 }]);
+    const box = createPerfOutbox({ docId: "d1", store, locks, send, rand: () => 0.5 });
     await box.setPrincipal("user:1", true);
     box.add(many(2));
-    expect(await store.list()).toEqual([]);
+    await vi.advanceTimersByTimeAsync(SAVE_EVERY_MS * 2);
+    expect(await base.list()).toEqual([]);
+    expect(applySpy).toHaveBeenCalledTimes(0);
+    await box.flush();
+    expect(applySpy).toHaveBeenCalledTimes(0);
+    expect(getSpy).toHaveBeenCalledTimes(0);
+    expect(lockSpy).toHaveBeenCalledTimes(0);
+
+    box.add(many(2));
+    await box.flush();
+    expect(await keysIn(base)).toEqual(["user:1:d1:1"]);
+    box.add(many(2));
     await vi.advanceTimersByTimeAsync(SAVE_EVERY_MS);
-    expect(await keysIn(store)).toEqual(["user:1:d1:0"]);
+    expect(await keysIn(base)).toEqual(["user:1:d1:1", "user:1:d1:2"]);
     box.dispose();
   });
 });

@@ -8,7 +8,7 @@ import {
   accountLive, allLive, blocked, cellBusReducer, downAccounts, INITIAL_CELL_BUS, liveChanges, protoOf, streamDiff, streamedPlan,
   INITIAL_MAP_LOAD, mapLoadReducer, type CellBusState, type Proto,
 } from "./cellBusReducer";
-import { onActorRenewed, renewActor } from "./actorRenew";
+import { onActorRenewed, renewActorOutcome } from "./actorRenew";
 import { cellMode } from "./cellFlag";
 import { sseLost, watchSse } from "./chatterFacts";
 import { currentCellMap, loadCellMap, noteCellLive, onCellMap, onCellsUp, setStreamGrey } from "./cellMap";
@@ -34,10 +34,11 @@ interface Host {
   accountsOf(cell: string): readonly string[];
   streamState(s: Stream, connected: boolean): void;
   socketErrored(s: Stream): void;
+  readonly jitter: number;
 }
 
 class Stream {
-  state: BusState = initialBusState;
+  state: BusState;
   es: EventSource | null = null;
   private staleCheckTimer: ReturnType<typeof setInterval> | null = null;
   private disposed = false;
@@ -45,7 +46,7 @@ class Stream {
   private sseId = "";
 
   constructor(private host: Host, readonly cell: string | undefined, private clock: boolean, cursor?: { id: string; at: number }) {
-    if (cursor) this.state = { ...initialBusState, lastEventId: cursor.id, lastIdAt: cursor.at };
+    this.state = { ...initialBusState, jitter: host.jitter, ...(cursor && { lastEventId: cursor.id, lastIdAt: cursor.at }) };
   }
 
   connected(): boolean {
@@ -111,7 +112,7 @@ class Stream {
         this.host.streamState(this, fx.connected);
         return;
       case "Renew":
-        if (this.cell !== undefined) void renewActor().then((ok) => { if (!ok) this.send({ type: "RenewFailed" }); });
+        if (this.cell !== undefined) void renewActorOutcome().then((o) => { if (o !== "ok") this.send(o === "denied" ? { type: "RenewFailed", denied: true } : { type: "RenewFailed" }); });
         return;
     }
   }
@@ -222,6 +223,7 @@ function pageProto(): Proto {
 class EventBus implements Host {
   byType = new Map<string, Set<Listener>>();
   private streams = new Map<string, Stream>();
+  readonly jitter = Math.random();
   private cursors = new Map<string, { id: string; at: number }>();
   private scope: Scope | null = null;
   private paused = false;

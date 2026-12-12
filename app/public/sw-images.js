@@ -50,6 +50,23 @@ const HARD_TTL_MS = 30 * 24 * 3600 * 1000;
 const CACHED_AT_HEADER = "x-cached-at";
 // Cache.keys() is insertion-ordered, so trimming from the front drops the oldest writes.
 const MAX_ENTRIES = 1000;
+const TRIM_SLACK = 32;
+
+let cacheGen = 0;
+let cachePromise = null;
+let knownSize = null;
+let pendingPuts = 0;
+let trimPromise = null;
+
+function openCache() {
+  if (!cachePromise) {
+    cachePromise = caches.open(CACHE).catch((err) => {
+      cachePromise = null;
+      throw err;
+    });
+  }
+  return cachePromise;
+}
 
 self.addEventListener("install", () => {
   // Activate immediately on first install; we don't have a previous
@@ -79,6 +96,10 @@ self.addEventListener("message", (event) => {
   // account_id (see buildKeyRequest) so accidental collision is
   // impossible — this only closes the manual-snoop hole.
   if (event.data && event.data.type === "clear-cache") {
+    cacheGen += 1;
+    cachePromise = null;
+    knownSize = null;
+    trimPromise = null;
     event.waitUntil(caches.delete(CACHE));
   }
 });
@@ -105,7 +126,7 @@ self.addEventListener("fetch", (event) => {
 
 async function handleImage(req, url) {
   const keyReq = buildKeyRequest(url);
-  const cache = await caches.open(CACHE);
+  const cache = await openCache();
 
   const cached = await cache.match(keyReq);
   if (cached) {
@@ -162,14 +183,32 @@ async function putWithStamp(cache, keyReq, resp) {
     headers,
   });
   await cache.put(keyReq, stamped);
-  await trimCache(cache);
+  await maybeTrim(cache);
 }
 
-async function trimCache(cache) {
+function maybeTrim(cache) {
+  pendingPuts += 1;
+  if (knownSize !== null) {
+    knownSize += 1;
+    if (knownSize < MAX_ENTRIES + TRIM_SLACK) return;
+  }
+  if (trimPromise) return;
+  const gen = cacheGen;
+  trimPromise = trimCache(cache, gen).finally(() => {
+    if (gen === cacheGen) trimPromise = null;
+  });
+  return trimPromise;
+}
+
+async function trimCache(cache, gen) {
+  const before = pendingPuts;
   const keys = await cache.keys();
   const excess = keys.length - MAX_ENTRIES;
-  if (excess <= 0) return;
-  await Promise.all(keys.slice(0, excess).map((k) => cache.delete(k)));
+  if (excess > 0) {
+    await Promise.all(keys.slice(0, excess).map((k) => cache.delete(k)));
+  }
+  if (gen !== cacheGen) return;
+  knownSize = Math.min(keys.length, MAX_ENTRIES) + (pendingPuts - before);
 }
 
 /**

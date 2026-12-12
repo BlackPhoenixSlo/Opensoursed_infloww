@@ -295,12 +295,13 @@ CONTRACT = {
     "tab.machine": {"browserMajor": 131, "shell": "desktop", "shellVer": 10203, "hwAccel": False, "cores": 8,
                     "memGb": 8.0, "benchMs": 41.5, "gpu": "software", "os": "windows", "arch": "x86", "bits": 64,
                     "screenW": 1920, "screenH": 1080, "dpr": 1.25, "idbRttMs": 3.5, "heapUsedMb": 120.5,
-                    "heapLimitMb": 4096, "charging": True},
+                    "heapLimitMb": 4096, "charging": True, "storageQuotaLeftMb": 19968},
     "net.probe": {"type": "wifi", "effectiveType": "4g", "downlinkMbps": 10.0, "rttMs": 50, "relayRttMs": 88.5,
-                  "downKbps": 9200, "probeBytes": 65536},
+                  "downKbps": 9200, "probeBytes": 65536, "saveData": True, "connectMs": 51.5, "tlsMs": 26, "dnsMs": 12.5,
+                  "proto": "h3"},
     "net.sse": {"reconnects": 3, "windowS": 3600},
-    "frame": {"blockingMs": 120, "durationMs": 170, **FRAME_SCRIPTS},
-    "capture.stats": {"timerLateMs": 2400.5, "docsOpen": 3},
+    "frame": {"blockingMs": 120, "durationMs": 170, "layoutMs": 33.5, **FRAME_SCRIPTS},
+    "capture.stats": {"timerLateMs": 2400.5, "docsOpen": 3, "cpuPressure": "critical", "cpuPressureNow": "fair"},
     "cache.persist": {"bytes": 524288, "queries": 42, "writeMs": 18.5},
     "chat.list": {"status": 502},
     "chat.send": {"holdMs": 1.5, "queueMs": 2, "preIdbMs": 3.5, "netMs": 210, "postIdbMs": 4, "reconcileMs": 6.5,
@@ -346,8 +347,8 @@ def case_client_packed_chatter_facts_land_in_perf_events():
     _reset()
     events = json.loads(CLIENT_FACTS.read_text())
     r = _post_v2(*events)
-    assert r.status_code == 200 and (r.json()["accepted"], r.json()["rejected"]) == (2, 0), r.text
-    assert [row[3:] for row in _rows()] == [("tab.machine", "done"), ("net.probe", "done")], _rows()
+    assert r.status_code == 200 and (r.json()["accepted"], r.json()["rejected"]) == (4, 0), r.text
+    assert [row[3] for row in _rows()] == ["tab.machine", "net.probe", "frame", "capture.stats"], _rows()
     assert _metas() == [e["meta"] for e in events], _metas()
 
 

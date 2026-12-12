@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  INITIAL_MSG_NOTIF, RATE_MAX, RATE_WINDOW_MS, SEEN_MAX, canPop, creatorLabels, moreLabel, msgNotifReducer, type Action, type MsgNotifState,
+  INITIAL_MSG_NOTIF, RATE_MAX, RATE_WINDOW_MS, SEEN_MAX, TIP_PAIR_MS, canPop, creatorLabels, moreLabel, msgNotifReducer, type Action, type MsgNotifState,
   type Outcome,
 } from "./msgNotif";
 
@@ -56,6 +56,51 @@ describe("msgNotifReducer", () => {
   it("gone on an unknown creator keeps the same state object", () => {
     const s = run([dm("a", "1", 0)]);
     expect(msgNotifReducer(s, { type: "gone", accountId: "b" })).toBe(s);
+  });
+});
+
+describe("msgNotifReducer: event cards", () => {
+  const ev = (aid: string, id: string, generic = false): Action => ({ type: "event", accountId: aid, id, generic });
+  it.each<[string, Action[], Outcome["kind"][]]>([
+    ["first event shows", [ev("a", "1")], ["show"]],
+    ["same event on a second lane is one card", [ev("a", "1"), ev("a", "1")], ["show", "none"]],
+    ["badge-only tip then its full frame: text fills the card", [ev("a", "m1", true), ev("a", "m1")], ["show", "text"]],
+    ["full frame then badge: nothing more", [ev("a", "m1"), ev("a", "m1", true)], ["show", "none"]],
+    ["no rate cap, no collapse", [ev("a", "1"), ev("a", "2"), ev("a", "3"), ev("a", "4")], ["show", "show", "show", "show"]],
+    ["beside a live DM card: its own card, never +1 more", [dm("a", "1", 0), ev("a", "2"), dm("a", "3", 1)], ["show", "show", "more"]],
+    ["an event never marks its DM key seen", [ev("a", "m1"), dm("a", "1", 0)], ["show", "show"]],
+  ])("%s", (_name, actions, want) => {
+    expect(outs(actions)).toEqual(want);
+  });
+
+  const tip = (id: string, at: number, cents: number | null, fan = "7", generic = false, aid = "a"): Action =>
+    ({ type: "event", accountId: aid, id, generic, tip: { fan, cents, at } });
+  it.each<[string, Action[], Outcome["kind"][]]>([
+    ["chat tip card, then its toasts card naming no message: one card", [tip("m1", 0, 1500), tip("900", 2_000, 1500)], ["show", "none"]],
+    ["toasts card first, then the chat card: one card", [tip("900", 0, 1500), tip("m1", 2_000, 1500)], ["show", "none"]],
+    ["badge card (no amount), then the toasts card: text fills it", [tip("m1", 0, null, "7", true), tip("900", 1_000, 1500)], ["show", "text"]],
+    ["toasts card, badge, chat frame: one card", [tip("900", 0, 1500), tip("m1", 500, null, "7", true), tip("m1", 900, 1500)], ["show", "none", "none"]],
+    ["another fan: two cards", [tip("m1", 0, 1500), tip("900", 1_000, 1500, "8")], ["show", "show"]],
+    ["another amount: two cards", [tip("m1", 0, 1500), tip("900", 1_000, 500)], ["show", "show"]],
+    ["another Creator: two cards", [tip("m1", 0, 1500), tip("900", 1_000, 1500, "7", false, "b")], ["show", "show"]],
+    ["past the pairing window: two cards", [tip("m1", 0, 1500), tip("900", TIP_PAIR_MS + 1, 1500)], ["show", "show"]],
+    ["two chat tips never pair", [tip("m1", 0, 1500), tip("m2", 1_000, 1500)], ["show", "show"]],
+    ["two toasts tips never pair", [tip("900", 0, 1500), tip("901", 1_000, 1500)], ["show", "show"]],
+    ["a paired card takes no third tip", [tip("m1", 0, 1500), tip("900", 1_000, 1500), tip("901", 2_000, 1500)], ["show", "none", "show"]],
+  ])("tip pairing: %s", (_name, actions, want) => {
+    expect(outs(actions)).toEqual(want);
+  });
+
+  it("a paired tip patches the first card's id", () => {
+    expect(run([tip("m1", 0, null, "7", true), tip("900", 1_000, 1500)]).out).toEqual({ kind: "text", toastId: "pop:m1" });
+  });
+
+  it("card ids live apart from DM toast ids", () => {
+    expect(run([ev("a", "m5")]).out).toEqual({ kind: "show", toastId: "pop:m5" });
+  });
+
+  it("event list is bounded", () => {
+    expect(run(Array.from({ length: SEEN_MAX + 5 }, (_, i) => ev("a", String(i)))).events).toHaveLength(SEEN_MAX);
   });
 });
 

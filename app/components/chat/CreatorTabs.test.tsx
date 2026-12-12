@@ -909,7 +909,7 @@ describe("CreatorTabs: the live mark", () => {
     renderStrip();
     await screen.findByRole("tab", { name: "Zed Creator 3 unread no live connection" });
     await userEvent.click(screen.getByRole("button", { name: "Add a Creator" }));
-    const picker = within(screen.getByRole("region", { name: "Creator picker" }));
+    const picker = within(await screen.findByRole("region", { name: "Creator picker" }));
     const z = picker.getByRole("button", { name: /^Zed Creator.* Opened no live connection$/ });
     expect(mark(z)).toBe("down");
     expect(z).toHaveAttribute("title", DOWN_3);
@@ -1105,20 +1105,20 @@ describe("CreatorTabs: density and rows", () => {
     }
   });
 
-  it("two rows lay the header controls out in columns with a 2x2 toggle grid; one row folds Notif + Msg notif into one slot", async () => {
+  it("two rows lay the header controls out in columns with a 2x2 toggle grid; one row folds BoxNotif + PopNotif into one slot", async () => {
     const rows = renderHeader();
     const controls = screen.getByTestId("mp-header-controls");
     expect(controls).toHaveAttribute("data-stacked", "true");
     const grid = screen.getByTestId("mp-header-toggles");
-    expect(within(grid).getAllByRole("switch").map((s) => s.textContent)).toEqual(["Rows", "Notif", "SFW", "Msg notif"]);
+    expect(within(grid).getAllByRole("switch").map((s) => s.textContent)).toEqual(["Rows", "BoxNotif", "SFW", "PopNotif"]);
     expect(screen.queryByRole("group", { name: "Notifications switches" })).toBeNull();
 
     await userEvent.click(rows);
     expect(screen.getByTestId("mp-header-controls")).toHaveAttribute("data-stacked", "false");
     const pair = within(screen.getByRole("group", { name: "Notifications switches" }));
-    expect(pair.getAllByRole("switch").map((s) => s.textContent)).toEqual(["Notif", "Msg"]);
-    expect(pair.getByRole("switch", { name: "Buys & tips" })).toBeInTheDocument();
-    expect(pair.getByRole("switch", { name: "Message notifications" })).toBeInTheDocument();
+    expect(pair.getAllByRole("switch").map((s) => s.textContent)).toEqual(["Box", "Pop"]);
+    expect(pair.getByRole("switch", { name: "Box notifications" })).toBeInTheDocument();
+    expect(pair.getByRole("switch", { name: "Pop notifications" })).toBeInTheDocument();
   });
 
   it("names fit in one row: full, one row", async () => {

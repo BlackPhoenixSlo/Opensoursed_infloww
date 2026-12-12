@@ -4,7 +4,7 @@ import type { QueryClient } from "@tanstack/react-query";
 
 import { relay } from "@/lib/relay";
 import { relayNow } from "@/lib/ageClock";
-import { isValidFanId, sameUserId, type FanId } from "@/lib/fanId";
+import { fanIdFromParam, isValidFanId, sameUserId, type FanId } from "@/lib/fanId";
 import type { NotificationUser } from "@/lib/moneyRailStorage";
 import { mergeOFUserName, ofUserNameKey, parseOfUserNameKey, type OFUserName } from "@/hooks/useOFUser";
 import { findFanChatRow, toUtcIso, type ChatTarget } from "@/hooks/useInboxRealtime";
@@ -53,6 +53,7 @@ export interface Toast {
   expiresAt: number;
   action?: { label: string; run: () => void };
   msgNotif?: { creator: string; more: number };
+  pop?: boolean;
 }
 
 export const TOAST_TTL_MS = 8_000;
@@ -68,7 +69,9 @@ function publish() {
 export function pushToast(t: Toast) {
   const dedupKey = `${t.accountId}:${t.id}`;
   if (currentToasts.some((x) => `${x.accountId}:${x.id}` === dedupKey)) return;
-  currentToasts = [...currentToasts, t].slice(-MAX_TOASTS_VISIBLE);
+  const lane = currentToasts.filter((x) => !!x.pop === !!t.pop);
+  const evicted = new Set(lane.slice(0, Math.max(0, lane.length + 1 - MAX_TOASTS_VISIBLE)));
+  currentToasts = [...currentToasts.filter((x) => !evicted.has(x)), t];
   publish();
   const ttl = Math.max(0, t.expiresAt - Date.now());
   window.setTimeout(() => dismissToast(t.accountId, t.id), ttl);
@@ -224,6 +227,8 @@ export interface Arrival {
   replacePairs?: Record<string, string>;
   createdMs: number;
   href: string | null;
+  chatMessageId?: number;
+  newSubscriber?: boolean;
 }
 
 export function deliverDecision(settings: NotifSettings, n: Arrival, now = Date.now()): Toast | null {
@@ -298,6 +303,12 @@ export function extractUsernameFromHtml(raw: string | undefined | null): string 
   return m ? m[1] : null;
 }
 
+export function arrivedMs(createdAt: unknown, now: number): number {
+  return typeof createdAt === "string" && createdAt ? Date.parse(toUtcIso(createdAt)) || now : now;
+}
+
+const NEW_SUBSCRIBER_CODES: readonly unknown[] = ["new_subscriber", "new_subscriber_trial"];
+
 export function toastArrival(aid: string, raw: unknown, now = relayNow()): Arrival | null {
   if (!raw || typeof raw !== "object") return null;
   const t = raw as Record<string, unknown>;
@@ -369,12 +380,18 @@ export function toastArrival(aid: string, raw: unknown, now = relayNow()): Arriv
     text: renderText(rawText, replacePairs),
     historyText: rawText,
     replacePairs,
-    createdMs: typeof t.createdAt === "string" ? Date.parse(toUtcIso(t.createdAt)) || now : now,
+    createdMs: arrivedMs(t.createdAt, now),
     href: notificationHref(aid, user, { refresh: isMoney(typeKey) }),
+    chatMessageId: typeKey === "tip" && typeof t.messageId === "number" ? t.messageId : undefined,
+    newSubscriber: typeKey === "subscribed" && NEW_SUBSCRIBER_CODES.includes(t.subType),
   };
 }
 
-export function dmArrival(target: ChatTarget, now = Date.now()): Arrival {
+export const chatMessageNotifId = (messageId: string | number) => `m${messageId}`;
+
+type DmSource = Pick<ChatTarget, "accountId" | "fanId" | "fromId"> & { msg: Omit<ChatTarget["msg"], "id"> & { id: number | string } };
+
+export function dmArrival(target: DmSource, now = Date.now()): Arrival {
   const { accountId: aid, fanId, msg, fromId } = target;
   const fromUser = msg.fromUser;
   const user = {
@@ -391,15 +408,34 @@ export function dmArrival(target: ChatTarget, now = Date.now()): Arrival {
     ? (cents > 0 ? `Tipped you ${fmtPrice(cents)}` : "Sent you a tip")
     : renderText(rawText) || ((msg.mediaCount ?? 0) > 0 ? "Sent you media" : "Sent you a message");
   return {
-    id: "m" + String(msg.id),
+    id: chatMessageNotifId(msg.id),
     accountId: aid,
     typeKey: tip ? "tip" : "message",
     rawType: tip ? "tip" : "message",
     user,
     text,
     historyText: tip ? text : rawText || text,
-    createdMs: msg.createdAt ? Date.parse(toUtcIso(msg.createdAt)) || now : now,
+    createdMs: arrivedMs(msg.createdAt, now),
     href: notificationHref(aid, { ...user, id: fanId }, { refresh: tip }),
+  };
+}
+
+export interface ChatBump {
+  accountId: string;
+  fanId: FanId;
+  messageId: string;
+  createdAt?: string;
+  isTip: boolean;
+}
+
+export function chatBump(env: { __account_id?: unknown; chat_bumped?: unknown }): ChatBump | null {
+  const b = env.chat_bumped as { fan_id?: unknown; message_id?: unknown; created_at?: unknown; is_tip?: unknown } | undefined;
+  const aid = env.__account_id;
+  const fanId = typeof b?.fan_id === "string" ? fanIdFromParam(b.fan_id) : null;
+  if (typeof aid !== "string" || !aid || fanId == null || typeof b?.message_id !== "string" || !b.message_id) return null;
+  return {
+    accountId: aid, fanId, messageId: b.message_id,
+    createdAt: typeof b.created_at === "string" ? b.created_at : undefined, isTip: b.is_tip === true,
   };
 }
 
@@ -427,7 +463,7 @@ export function purchaseArrival(
     text: Number.isFinite(cents) && cents > 0
       ? `Unlocked your PPV — ${fmtPrice(cents)}`
       : "Unlocked your PPV",
-    createdMs: p.created_at ? Date.parse(toUtcIso(p.created_at)) || now : now,
+    createdMs: arrivedMs(p.created_at, now),
     href: notificationHref(aid, user, { refresh: true }),
   };
 }

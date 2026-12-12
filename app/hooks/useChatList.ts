@@ -20,6 +20,7 @@ import { eventBus } from "@/lib/events";
 import { cellMode } from "@/lib/cellFlag";
 import { onResumeWarm } from "@/lib/viewLease";
 import { isDeepRefused, isExpiredSession, isRateLimited, isUnknownAccount, relay, relayFocus, RelayError, type OFChatItem, type OFChatsResp, type AccountMeta } from "@/lib/relay";
+import { accountWaitKey, controlWatch } from "@/lib/controlWait";
 import { askCells, cellBundle, cellIsDown, cellScopeToken, currentCellMap, forgetCellInbox, noteAccountRead, useCellMap, useInboxCellStatus } from "@/lib/cellMap";
 import { accountsWithoutToken, actorOfToken, answeredAccounts, bundleChats, cellSort, cellToken, loadingAccounts, mergeCellRows, nextCellCursors, spliceHead, tokenOf, type CellMap } from "@/lib/cellInbox";
 import { resyncAction } from "@/lib/cellBusReducer";
@@ -208,6 +209,7 @@ async function fetchPage(
 
   if (scope.kind === "model") {
     const [accountId] = readFrom;
+    const watch = controlWatch([accountWaitKey(accountId)]);
     try {
       const resp = await relay.get<ScannedChatsResponse>(
         path, { accountId, priority, ...tag }, signal, { refresh },
@@ -223,8 +225,10 @@ async function fetchPage(
     } catch (err) {
       perfError(opId, "chat.list", { message: (err as Error)?.message });
       markIfUnknown(accountId, err, seen);
-      noteAccountRead(accountId, err);
+      noteAccountRead(accountId, err, watch.waited());
       throw err;
+    } finally {
+      watch.end();
     }
   }
 

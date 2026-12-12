@@ -1,0 +1,181 @@
+{
+  "raw": [
+    {
+      "id": 516856,
+      "type": "release_forms_mentions",
+      "title": "release_forms_mentions",
+      "text": "<a class=\"b-toast__user__avatar\" href=\"https://onlyfans.com/wrenvale\"><img src=\"https://thumbs.onlyfans.com/public/files/thumbs/w50/a/a0/800000778/avatar.jpg\" alt=\"Wren\" onerror=\"errorAvatar(this, 'w50')\"></a><div class=\"text-wrap\"><a href=\"https://onlyfans.com/wrenvale\"><span class=\"g-user-name\">Wren</span> <span class=\"g-user-username\">@wrenvale</span></a><br /></div>",
+      "data": {
+        "code": "release_forms_mentions",
+        "template": "mentioned you in a message",
+        "replacements": [],
+        "relatedUser": {
+          "view": "s",
+          "avatar": "https://public.onlyfans.com/files/a/a0/800000778/avatar.jpg",
+          "avatarThumbs": {
+            "c50": "https://thumbs.onlyfans.com/public/files/thumbs/c50/a/a0/800000778/avatar.jpg",
+            "c144": "https://thumbs.onlyfans.com/public/files/thumbs/c144/a/a0/800000778/avatar.jpg"
+          },
+          "headerSize": {
+            "width": 1843,
+            "height": 1382
+          },
+          "id": 800000778,
+          "name": "Wren",
+          "username": "wrenvale",
+          "isVerified": true
+        }
+      }
+    },
+    {
+      "id": 516901,
+      "type": "subscribed",
+      "title": "subscribed",
+      "text": "<a class=\"b-toast__user__avatar\" href=\"https://onlyfans.com/u470702190\"><img src=\"https://thumbs.onlyfans.com/public/files/thumbs/w50/b/b0/470702190/avatar.jpg\" alt=\"Rook\" onerror=\"errorAvatar(this, 'w50')\"></a><div class=\"text-wrap\"><a href=\"https://onlyfans.com/u470702190\"><span class=\"g-user-name\">Rook</span> <span class=\"g-user-username\">@u470702190</span></a><br /></div>",
+      "data": {
+        "code": "new_subscriber",
+        "template": "subscribed to your profile",
+        "replacements": [],
+        "relatedUser": {
+          "view": "s",
+          "id": 470702190,
+          "name": "Rook",
+          "username": "u470702190",
+          "isVerified": false
+        }
+      }
+    },
+    {
+      "id": 516902,
+      "type": "subscribed",
+      "title": "subscribed",
+      "text": "<a class=\"b-toast__user__avatar\" href=\"https://onlyfans.com/u470702191\"><img src=\"https://thumbs.onlyfans.com/public/files/thumbs/w50/c/c0/470702191/avatar.jpg\" alt=\"Pike\" onerror=\"errorAvatar(this, 'w50')\"></a><div class=\"text-wrap\"><a href=\"https://onlyfans.com/u470702191\"><span class=\"g-user-name\">Pike</span> <span class=\"g-user-username\">@u470702191</span></a><br /></div>",
+      "data": {
+        "code": "new_subscriber_trial",
+        "template": "subscribed to your profile from a trial",
+        "replacements": [],
+        "relatedUser": {
+          "view": "s",
+          "id": 470702191,
+          "name": "Pike",
+          "username": "u470702191",
+          "isVerified": false
+        }
+      }
+    },
+    {
+      "id": 516903,
+      "type": "tip",
+      "title": "tip",
+      "text": "<a class=\"b-toast__user__avatar\" href=\"https://onlyfans.com/u470702192\"><img src=\"https://thumbs.onlyfans.com/public/files/thumbs/w50/d/d0/470702192/avatar.jpg\" alt=\"Moss\" onerror=\"errorAvatar(this, 'w50')\"></a><div class=\"text-wrap\"><a href=\"https://onlyfans.com/u470702192\"><span class=\"g-user-name\">Moss</span> <span class=\"g-user-username\">@u470702192</span></a> sent you a <a href=\"https://onlyfans.com/my/chats/chat/470702192/?firstId=7700123\">$15.00 tip</a><br /></div>",
+      "data": {
+        "code": "new_tips",
+        "template": "sent you a tip",
+        "replacements": [],
+        "relatedUser": {
+          "view": "s",
+          "id": 470702192,
+          "name": "Moss",
+          "username": "u470702192",
+          "isVerified": false
+        }
+      }
+    },
+    {
+      "id": 516904,
+      "type": "tip",
+      "title": "tip",
+      "text": "<a class=\"b-toast__user__avatar\" href=\"https://onlyfans.com/u470702192\"><img src=\"https://thumbs.onlyfans.com/public/files/thumbs/w50/d/d0/470702192/avatar.jpg\" alt=\"Moss\" onerror=\"errorAvatar(this, 'w50')\"></a><div class=\"text-wrap\"><a href=\"https://onlyfans.com/u470702192\"><span class=\"g-user-name\">Moss</span> <span class=\"g-user-username\">@u470702192</span></a> sent you a <a href=\"https://onlyfans.com/my/chats/chat/470702192/\">$15.00 tip</a><br /></div>",
+      "data": {
+        "code": "new_tips",
+        "template": "sent you a tip",
+        "replacements": [],
+        "relatedUser": {
+          "view": "s",
+          "id": 470702192,
+          "name": "Moss",
+          "username": "u470702192",
+          "isVerified": false
+        }
+      }
+    }
+  ],
+  "slim": [
+    {
+      "id": 516856,
+      "type": "release_forms_mentions",
+      "text": "<a class=\"b-toast__user__avatar\" href=\"https://onlyfans.com/wrenvale\"><img src=\"https://thumbs.onlyfans.com/public/files/thumbs/w50/a/a0/800000778/avatar.jpg\" alt=\"Wren\" onerror=\"errorAvatar(this, 'w50')\"></a><div class=\"text-wrap\"><a href=\"https://onlyfans.com/wrenvale\"><span class=\"g-user-name\">Wren</span> <span class=\"g-user-username\">@wrenvale</span></a><br /></div>",
+      "title": "release_forms_mentions",
+      "data": {
+        "relatedUser": {
+          "id": 800000778,
+          "name": "Wren",
+          "username": "wrenvale",
+          "avatar": "https://public.onlyfans.com/files/a/a0/800000778/avatar.jpg",
+          "avatarThumbs": {
+            "c50": "https://thumbs.onlyfans.com/public/files/thumbs/c50/a/a0/800000778/avatar.jpg",
+            "c144": "https://thumbs.onlyfans.com/public/files/thumbs/c144/a/a0/800000778/avatar.jpg"
+          }
+        }
+      },
+      "subType": "release_forms_mentions"
+    },
+    {
+      "id": 516901,
+      "type": "subscribed",
+      "text": "<a class=\"b-toast__user__avatar\" href=\"https://onlyfans.com/u470702190\"><img src=\"https://thumbs.onlyfans.com/public/files/thumbs/w50/b/b0/470702190/avatar.jpg\" alt=\"Rook\" onerror=\"errorAvatar(this, 'w50')\"></a><div class=\"text-wrap\"><a href=\"https://onlyfans.com/u470702190\"><span class=\"g-user-name\">Rook</span> <span class=\"g-user-username\">@u470702190</span></a><br /></div>",
+      "title": "subscribed",
+      "data": {
+        "relatedUser": {
+          "id": 470702190,
+          "name": "Rook",
+          "username": "u470702190"
+        }
+      },
+      "subType": "new_subscriber"
+    },
+    {
+      "id": 516902,
+      "type": "subscribed",
+      "text": "<a class=\"b-toast__user__avatar\" href=\"https://onlyfans.com/u470702191\"><img src=\"https://thumbs.onlyfans.com/public/files/thumbs/w50/c/c0/470702191/avatar.jpg\" alt=\"Pike\" onerror=\"errorAvatar(this, 'w50')\"></a><div class=\"text-wrap\"><a href=\"https://onlyfans.com/u470702191\"><span class=\"g-user-name\">Pike</span> <span class=\"g-user-username\">@u470702191</span></a><br /></div>",
+      "title": "subscribed",
+      "data": {
+        "relatedUser": {
+          "id": 470702191,
+          "name": "Pike",
+          "username": "u470702191"
+        }
+      },
+      "subType": "new_subscriber_trial"
+    },
+    {
+      "id": 516903,
+      "type": "tip",
+      "text": "<a class=\"b-toast__user__avatar\" href=\"https://onlyfans.com/u470702192\"><img src=\"https://thumbs.onlyfans.com/public/files/thumbs/w50/d/d0/470702192/avatar.jpg\" alt=\"Moss\" onerror=\"errorAvatar(this, 'w50')\"></a><div class=\"text-wrap\"><a href=\"https://onlyfans.com/u470702192\"><span class=\"g-user-name\">Moss</span> <span class=\"g-user-username\">@u470702192</span></a> sent you a <a href=\"https://onlyfans.com/my/chats/chat/470702192/?firstId=7700123\">$15.00 tip</a><br /></div>",
+      "title": "tip",
+      "data": {
+        "relatedUser": {
+          "id": 470702192,
+          "name": "Moss",
+          "username": "u470702192"
+        }
+      },
+      "subType": "new_tips",
+      "messageId": 7700123
+    },
+    {
+      "id": 516904,
+      "type": "tip",
+      "text": "<a class=\"b-toast__user__avatar\" href=\"https://onlyfans.com/u470702192\"><img src=\"https://thumbs.onlyfans.com/public/files/thumbs/w50/d/d0/470702192/avatar.jpg\" alt=\"Moss\" onerror=\"errorAvatar(this, 'w50')\"></a><div class=\"text-wrap\"><a href=\"https://onlyfans.com/u470702192\"><span class=\"g-user-name\">Moss</span> <span class=\"g-user-username\">@u470702192</span></a> sent you a <a href=\"https://onlyfans.com/my/chats/chat/470702192/\">$15.00 tip</a><br /></div>",
+      "title": "tip",
+      "data": {
+        "relatedUser": {
+          "id": 470702192,
+          "name": "Moss",
+          "username": "u470702192"
+        }
+      },
+      "subType": "new_tips"
+    }
+  ]
+}

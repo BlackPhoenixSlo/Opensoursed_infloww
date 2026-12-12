@@ -278,6 +278,7 @@ describe("perfLog ingest body", () => {
     perfLog("chat.list:1:ab", "chat.list", "requested");
     expect(info).not.toHaveBeenCalled();
     localStorage.setItem("chatterly:perf-console", "1");
+    window.dispatchEvent(new StorageEvent("storage", { key: "chatterly:perf-console", newValue: "1" }));
     perfLog("chat.list:2:ab", "chat.list", "delivered");
     expect(info).toHaveBeenCalledTimes(1);
   });

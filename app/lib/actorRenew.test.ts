@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { fetchRenewing, onActorRenewed, renewActor, resetActorRenewal } from "./actorRenew";
+import { fetchRenewing, onActorRenewed, renewActor, renewActorOutcome, resetActorRenewal } from "./actorRenew";
 
 afterEach(() => {
   resetActorRenewal();
@@ -114,4 +114,16 @@ it("a listener that throws leaves the renew successful and the other listeners s
     stops.forEach((stop) => stop());
     error.mockRestore();
   }
+});
+
+it.each<[string, () => Promise<Response>, string]>([
+  ["200", async () => new Response(), "ok"],
+  ["503 (Control restarting)", async () => new Response(null, { status: 503 }), "retry"],
+  ["network error / timeout", async () => { throw new TypeError("offline"); }, "retry"],
+  ["401 (signed out)", async () => new Response(null, { status: 401 }), "denied"],
+  ["403", async () => new Response(null, { status: 403 }), "denied"],
+])("POST /auth/actor %s → %s", async (_n, answer, want) => {
+  vi.stubGlobal("fetch", vi.fn(answer));
+  await expect(renewActorOutcome()).resolves.toBe(want);
+  await expect(renewActor()).resolves.toBe(want === "ok");
 });

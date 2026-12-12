@@ -3,6 +3,7 @@
 import type { Query } from "@tanstack/react-query";
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 
+import { accountWaitKey, cellWaitKey, controlWatch, forgetControlWaits } from "@/lib/controlWait";
 import { cellMode } from "@/lib/cellFlag";
 import { accountPlatform } from "@/lib/platform";
 import type { ListCaller } from "@/hooks/chatListLoadMore";
@@ -13,7 +14,7 @@ import {
   loadingAccounts, type Action, type CellMap, type CellsState, type PlacedAccount,
 } from "@/lib/cellInbox";
 import {
-  bannerOn, CELL_PROBE_MS, cellReadiness, CELLS_OK, cellUpdatingReducer, chipAccounts, type CellUpdating,
+  bannerOn, CELL_PROBE_MS, cellReadiness, CELLS_OK, cellUpdatingReducer, chipAccounts, cellVerdict, type CellUpdating, type CellVerdict,
 } from "@/lib/cellUpdating";
 import type { WaitCause } from "@/lib/perfSpans";
 
@@ -140,6 +141,7 @@ export function forgetCellMap(): void {
   mapGrey = [];
   bundleFlights.clear();
   firstPages.clear();
+  forgetControlWaits();
   armFollowUps();
   emit();
 }
@@ -263,9 +265,18 @@ async function downIfNotLive(cell: string): Promise<void> {
   if (!ready) noteOutcome(cell, true, scope);
 }
 
-export function noteAccountRead(accountId: string, error?: unknown): void {
+const timedOut = (e: unknown) => (e as Error | null)?.name === "TimeoutError";
+
+function noteVerdict(cell: string, verdict: CellVerdict, scope = cellScopeToken()): void {
+  if (verdict === "down") noteOutcome(cell, true, scope);
+  else if (verdict === "check" && scope === cellScopeToken()) void downIfNotLive(cell);
+}
+
+export function noteAccountRead(accountId: string, error?: unknown, controlWait = false): void {
   const cell = map?.accounts.find((a) => a.account_id === accountId)?.cell;
-  if (cell && (error === undefined || cellIsDown(error))) noteOutcome(cell, error !== undefined);
+  if (!cell) return;
+  if (error === undefined) return noteOutcome(cell, false);
+  noteVerdict(cell, cellVerdict({ down: cellIsDown(error), timedOut: timedOut(error), controlWait }));
 }
 
 function probeLater(cell: string, ms = CELL_PROBE_MS): void {
@@ -446,31 +457,53 @@ export async function askCells<T>(
         dispatch({ type: "followUpFailed", scope, cell, offset, asked: ids }, source, query);
       }
     };
-    const timer = AbortSignal.timeout(CELL_PAINT_MS);
-    const signal = outer ? AbortSignal.any([outer, timer]) : timer;
+    const keys = [cellWaitKey(cell), ...ids.map(accountWaitKey)];
+    type Failure = { ok: false; error: unknown; late: boolean; controlWait: boolean };
+    const attempt = async (retried: boolean): Promise<{ ok: true; got: Awaited<ReturnType<typeof run>> } | Failure> => {
+      const timer = AbortSignal.timeout(CELL_PAINT_MS);
+      const watch = controlWatch(keys);
+      try {
+        return { ok: true, got: await run({ cell, accounts: ids, signal: outer ? AbortSignal.any([outer, timer]) : timer }) };
+      } catch (error) {
+        if (outer?.aborted) throw error;
+        const late = !(error instanceof RelayError) && (timer.aborted || timedOut(error));
+        const controlWait = watch.waited();
+        if (!late || !controlWait || retried) return { ok: false, error, late, controlWait };
+        await abortable(watch.renewed(), outer);
+        return attempt(true);
+      } finally {
+        watch.end();
+      }
+    };
+    const fail = ({ error, late, controlWait }: Failure): CellResult<T> => {
+      dispatch(followUp ? { type: "followUpFailed", scope, cell, offset, asked: ids } : { type: late ? "timedOut" : "failed", scope, cell, offset }, source, query);
+      const down = (!followUp && late) || (!late && cellIsDown(error));
+      noteVerdict(cell, cellVerdict({ down, timedOut: late, controlWait }), scope);
+      return { cell, accounts: ids, ok: false };
+    };
     let result: CellResult<T>;
     try {
-      const { value, partial, refreshing, retryable = [], failed = partial.filter((id) => !retryable.includes(id)) } =
-        await run({ cell, accounts: ids, signal });
-      outer?.throwIfAborted();
-      const commit = () => dispatch(followUp ? { type: "followedUp", scope, cell, offset, asked: ids, failed, refreshing, retryable }
-        : { type: "answered", scope, cell, offset, asked: ids, failed, refreshing, retryable }, source, query);
-      if (deferAnswer) deferAnswer((merged) => {
-        if (merged) commit();
-        else if (!followUp) release();
-      });
-      else commit();
-      noteOutcome(cell, false, scope);
-      result = { cell, accounts: ids, ok: true, value, partial: [...new Set([...partial, ...(refreshing ?? [])])] };
-    } catch (e) {
+      const answer = await attempt(false);
+      if (!answer.ok) result = fail(answer);
+      else {
+        const { value, partial, refreshing, retryable = [], failed = partial.filter((id) => !retryable.includes(id)) } = answer.got;
+        outer?.throwIfAborted();
+        const commit = () => dispatch(followUp ? { type: "followedUp", scope, cell, offset, asked: ids, failed, refreshing, retryable }
+          : { type: "answered", scope, cell, offset, asked: ids, failed, refreshing, retryable }, source, query);
+        if (deferAnswer) deferAnswer((merged) => {
+          if (merged) commit();
+          else if (!followUp) release();
+        });
+        else commit();
+        noteOutcome(cell, false, scope);
+        result = { cell, accounts: ids, ok: true, value, partial: [...new Set([...partial, ...(refreshing ?? [])])] };
+      }
+    } catch (error) {
       if (outer?.aborted) {
         if (!followUp) release();
-        throw e;
+        throw error;
       }
-      const late = !(e instanceof RelayError) && (timer.aborted || (e as Error)?.name === "TimeoutError");
-      dispatch(followUp ? { type: "followUpFailed", scope, cell, offset, asked: ids } : { type: late ? "timedOut" : "failed", scope, cell, offset }, source, query);
-      if ((!followUp && late) || (!late && cellIsDown(e))) noteOutcome(cell, true, scope);
-      result = { cell, accounts: ids, ok: false };
+      result = fail({ ok: false, error, late: false, controlWait: false });
     }
     settled.set(cell, result);
     return result;
@@ -534,6 +567,7 @@ type CellRead<T> = (cell: string, signal?: AbortSignal) => Promise<T>;
 export function eachCellSettled<T>(read: CellRead<T>, { exclude = false }: { exclude?: boolean } = {}) {
   return withCellRead((cells, token) => Promise.all(cells.map(async (cell) => {
     const paint = exclude ? AbortSignal.timeout(CELL_PAINT_MS) : undefined;
+    const watch = controlWatch([cellWaitKey(cell)]);
     try {
       const value = await read(cell, paint);
       noteOutcome(cell, false, token);
@@ -541,8 +575,10 @@ export function eachCellSettled<T>(read: CellRead<T>, { exclude = false }: { exc
     } catch (error) {
       const late = paint?.aborted === true;
       const down = !late && cellIsDown(error);
-      if (down) noteOutcome(cell, true, token);
+      if (!late) noteVerdict(cell, cellVerdict({ down, timedOut: timedOut(error), controlWait: watch.waited() }), token);
       return { cell, ok: false as const, down, late, error };
+    } finally {
+      watch.end();
     }
   })));
 }

@@ -158,7 +158,9 @@
       "loaf": "bool",
       "handlerMs": "num",
       "timerLateMs": "num",
-      "docsOpen": "int"
+      "docsOpen": "int",
+      "cpuPressure": ["nominal", "fair", "serious", "critical"],
+      "cpuPressureNow": ["nominal", "fair", "serious", "critical"]
     },
     "capture.selfoff": {"observer": ["input", "frame", "scroll"], "handlerMs": "num", "fgPct": "num"},
     "wait.update.modal": {"accountId": "account", "fgMs": "num"},
@@ -200,7 +202,7 @@
       "durationMs": "num"
     },
     "frame": {
-      "blockingMs": "num", "durationMs": "num",
+      "blockingMs": "num", "durationMs": "num", "layoutMs": "num",
       "s1File": "jsfile", "s1Fn": "fnname", "s1Inv": ["user-callback", "event-listener", "resolve-promise", "reject-promise", "classic-script", "module-script", "other"], "s1Ms": "num",
       "s2File": "jsfile", "s2Fn": "fnname", "s2Inv": ["user-callback", "event-listener", "resolve-promise", "reject-promise", "classic-script", "module-script", "other"], "s2Ms": "num",
       "s3File": "jsfile", "s3Fn": "fnname", "s3Inv": ["user-callback", "event-listener", "resolve-promise", "reject-promise", "classic-script", "module-script", "other"], "s3Ms": "num"
@@ -226,7 +228,8 @@
       "idbRttMs": "num",
       "heapUsedMb": "num",
       "heapLimitMb": "num",
-      "charging": "bool"
+      "charging": "bool",
+      "storageQuotaLeftMb": "int"
     },
     "net.probe": {
       "type": ["wifi", "ethernet", "cellular", "none", "other", "unknown"],
@@ -235,7 +238,12 @@
       "rttMs": "num",
       "relayRttMs": "num",
       "downKbps": "num",
-      "probeBytes": "int"
+      "probeBytes": "int",
+      "saveData": "bool",
+      "connectMs": "num",
+      "tlsMs": "num",
+      "dnsMs": "num",
+      "proto": ["h3", "h2", "http/1.1", "other"]
     },
     "net.sse": {"reconnects": "int", "windowS": "int"},
     "cache.persist": {"bytes": "int", "queries": "int", "writeMs": "num"},

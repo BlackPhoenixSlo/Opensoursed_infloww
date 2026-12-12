@@ -94,6 +94,33 @@ def case_slim_toasts_and_queue_events():
     assert slim_q["chat_queue_update"] == {"id": 99, "isCanceled": False, "total": 100, "pending": 50}
 
 
+def case_slim_toast_keeps_the_subtype_and_names_a_chat_tips_message():
+    link = "<a href='https://onlyfans.com/my/chats/chat/4242?firstId=987654'>message</a>"
+    rows = [
+        {"id": 1, "type": "tip", "text": "{NAME} tipped you on {MESSAGE_LINK}", "replacePairs": {"{MESSAGE_LINK}": link}},
+        {"id": 2, "type": "tip", "text": f"Fan tipped you on {link}"},
+        {"id": 3, "type": "tip", "text": "Fan tipped your post"},
+        {"id": 4, "type": "paided_message", "replacePairs": {"{MESSAGE_LINK}": link}},
+        {"id": 5, "type": "subscribed", "subType": "new_subscriber", "text": "subscribed"},
+        {"id": 6, "type": "tip", "text": "odd row", "data": [1]},
+    ]
+    slim = ew.slim_sse_event({"__account_id": "1001", "toasts": rows})["toasts"]
+    assert [t.get("messageId") for t in slim] == [987654, 987654, None, None, None, None]
+    assert slim[4]["subType"] == "new_subscriber"
+
+
+def case_slim_live_ws_toasts_keep_data_code_as_subtype_and_both_chat_link_shapes():
+    fx = json.loads((FIX / "ws-toasts.json").read_text())
+    slim = ew.slim_sse_event({"__account_id": "1001", "toasts": fx["raw"]})["toasts"]
+    assert slim == fx["slim"], json.dumps(slim, indent=1)
+    assert [t.get("subType") for t in slim[1:3]] == ["new_subscriber", "new_subscriber_trial"]
+    assert [t.get("messageId") for t in slim[3:]] == [7700123, None]
+    assert all("createdAt" not in t for t in slim)
+    shapes = ["/my/chats/chat/42?firstId=9001", "/my/chats/chat/42/?firstId=9001", "/my/chats/chat/42/?ref=x&firstId=9001",
+              "/my/chats/chat/42/?ref=x&amp;firstId=9001"]
+    assert [ew._chat_tip_message_id({"text": f"<a href='https://onlyfans.com{u}'>tip</a>"}) for u in shapes] == [9001] * 4
+
+
 async def case_badge_only_change_still_emits_fresh_dict_for_client_dispatch():
     import shared_refresher
     import unread_total

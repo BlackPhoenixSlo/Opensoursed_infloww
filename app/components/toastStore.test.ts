@@ -12,10 +12,12 @@ import { DEFAULT_NOTIF_SETTINGS, clearNotifHistory, readNotifHistory, type Notif
 import { ofUserNameKey } from "@/hooks/useOFUser";
 import { notificationHref } from "@/lib/notificationLink";
 import type { ChatTarget } from "@/hooks/useInboxRealtime";
+import wsToasts from "@/lib/__fixtures__/of/ws-toasts.json";
 import {
   MAX_SEEN_IDS,
   MAX_TOASTS_VISIBLE,
   TOAST_TTL_MS,
+  chatBump,
   claimUnseen,
   deliverDecision,
   deliverPushNotice,
@@ -294,6 +296,38 @@ describe("toastArrival: who the toast is from", () => {
     const a = toastArrival("acc", { id: 1, type, fromUser: from }, NOW)!;
     expect(a.href).toBe(notificationHref("acc", a.user, { refresh }));
     expect(a.href!.includes("refresh=media")).toBe(refresh);
+  });
+});
+
+describe("toastArrival: live OF WS toasts as the relay slims them", () => {
+  const NOW = 9_000;
+  const [, sub, trial, tipLinked, tipUnlinked] = wsToasts.slim;
+  it.each([
+    ["new subscriber", sub, { typeKey: "subscribed", newSubscriber: true, createdMs: NOW }],
+    ["new subscriber from a trial", trial, { typeKey: "subscribed", newSubscriber: true, createdMs: NOW }],
+    ["tip naming its chat message", tipLinked, { typeKey: "tip", chatMessageId: 7700123, createdMs: NOW }],
+    ["tip with a bare chat link", tipUnlinked, { typeKey: "tip", chatMessageId: undefined, createdMs: NOW }],
+  ] as const)("%s", (_l, row, want) => {
+    expect(toastArrival("acc", row, NOW)).toMatchObject(want);
+  });
+});
+
+describe("chatBump", () => {
+  const env = (b: unknown, aid: unknown = "100") => ({ __account_id: aid, chat_bumped: b });
+  const base = { fan_id: "777", message_id: "5001", was_unread: false, created_at: "2026-12-12T10:00:00Z" };
+  it.each([
+    ["a DM badge", env(base), { accountId: "100", fanId: 777, messageId: "5001", createdAt: "2026-12-12T10:00:00Z", isTip: false }],
+    ["a tip badge", env({ ...base, is_tip: true }), { accountId: "100", fanId: 777, messageId: "5001", createdAt: "2026-12-12T10:00:00Z", isTip: true }],
+    ["no created_at", env({ ...base, created_at: null }), { accountId: "100", fanId: 777, messageId: "5001", createdAt: undefined, isTip: false }],
+    ["is_tip not literally true", env({ ...base, is_tip: "yes" }), { accountId: "100", fanId: 777, messageId: "5001", createdAt: "2026-12-12T10:00:00Z", isTip: false }],
+    ["no account", env(base, ""), null],
+    ["no body", env(undefined), null],
+    ["numeric fan id", env({ ...base, fan_id: 777 }), null],
+    ["bad fan id", env({ ...base, fan_id: "abc" }), null],
+    ["empty message id", env({ ...base, message_id: "" }), null],
+    ["numeric message id", env({ ...base, message_id: 5001 }), null],
+  ] as const)("%s", (_l, e, want) => {
+    expect(chatBump(e)).toEqual(want);
   });
 });
 

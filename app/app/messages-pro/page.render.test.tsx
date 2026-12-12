@@ -898,7 +898,7 @@ describe("the Messages Pro page", () => {
   });
 
 
-  const railSwitch = () => screen.getByRole("switch", { name: "Buys & tips" });
+  const railSwitch = () => screen.getByRole("switch", { name: "Box notifications" });
   const railShown = () => screen.queryByRole("button", { name: /Buys & tips/ }) !== null;
   const storedSurfaces = () => JSON.parse(window.localStorage.getItem(RAIL_SETTINGS_KEY) ?? "null")?.surfaces;
   const renderWithRail = () => {
@@ -906,24 +906,24 @@ describe("the Messages Pro page", () => {
     return renderWithProviders(<>{pageTree("/messages-pro")}<MoneyRail /></>);
   };
 
-  it("a \"Notif\" (Buys & tips) switch sits in the Window header just before SFW, then Msg notif at the far right, on with the rail shown; off hides the rail on this page, on brings it back, and Notifications still opens its panel", async () => {
+  it("a \"BoxNotif\" (Buys & tips) switch sits in the Window header just before SFW, then PopNotif at the far right, on with the rail shown; off hides the rail on this page, on brings it back, and Notifications still opens its panel", async () => {
     window.localStorage.setItem("chatterly:scope", `model:${ACCOUNT_ID}`);
     renderWithRail();
     await vi.waitFor(() => expect(railSwitch()).toBeEnabled());
 
     const header = within(screen.getByRole("region", { name: "Window header" }));
-    expect(header.getByRole("switch", { name: "Buys & tips" })).toHaveTextContent("Notif");
+    expect(header.getByRole("switch", { name: "Box notifications" })).toHaveTextContent("BoxNotif");
     const switches = header.getAllByRole("switch");
     expect(switches.slice(-3)).toEqual([railSwitch(), header.getByRole("switch", { name: "SFW" }),
-      header.getByRole("switch", { name: "Message notifications" })]);
+      header.getByRole("switch", { name: "Pop notifications" })]);
     expect(within(screen.getByRole("group", { name: "Fan List header" })).queryByRole("switch")).toBeNull();
     expect(railSwitch()).toHaveAttribute("aria-checked", "true");
-    expect(tooltipOf(railSwitch())).toBe("Buys & tips notifications panel shown: click to hide it on this page");
+    expect(tooltipOf(railSwitch())).toBe("BoxNotif on: Buys & tips notifications panel shown, click to hide it on this page");
     await vi.waitFor(() => expect(railShown()).toBe(true));
 
     await userEvent.click(railSwitch());
     expect(railSwitch()).toHaveAttribute("aria-checked", "false");
-    expect(tooltipOf(railSwitch())).toBe("Buys & tips notifications panel hidden: click to show it on this page");
+    expect(tooltipOf(railSwitch())).toBe("BoxNotif off: Buys & tips notifications panel hidden, click to show it on this page");
     await vi.waitFor(() => expect(railShown()).toBe(false));
     expect(storedSurfaces()).toEqual(["popup", "group"]);
 
@@ -961,7 +961,7 @@ describe("the Messages Pro page", () => {
     stubViewport(390);
     renderWithRail();
     expect(await screen.findByText("Fixture Fan Three")).toBeInTheDocument();
-    expect(screen.queryByRole("switch", { name: "Buys & tips" })).toBeNull();
+    expect(screen.queryByRole("switch", { name: "Box notifications" })).toBeNull();
     expect(railShown()).toBe(false);
 
     await userEvent.click(notifications());

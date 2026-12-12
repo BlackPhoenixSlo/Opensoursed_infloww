@@ -113,8 +113,14 @@ function shortTab(id: string): string {
   return id === "ssr" ? "ssr" : id.slice(0, 6);
 }
 
+let consoleFlag: boolean | null = null;
+
 function consoleOn(): boolean {
-  try { return window.localStorage.getItem(CONSOLE_KEY) != null; } catch { return false; }
+  if ((window as Window & { __perfConsole?: boolean }).__perfConsole) return true;
+  if (consoleFlag === null) {
+    try { consoleFlag = window.localStorage.getItem(CONSOLE_KEY) != null; } catch { consoleFlag = false; }
+  }
+  return consoleFlag;
 }
 
 
@@ -424,6 +430,11 @@ export const EARLY_STASH_KEY = "chatterly:perf-early-v2";
 export const EARLY_ADOPTED_KEY = "chatterly:perf-early-adopted-v2";
 const EARLY_STASH_MAX_BYTES = 48 * 1024;
 let v2IdleScheduled = false;
+let earlyStashVer = 0;
+
+export function earlyStashVersion(): number {
+  return earlyStashVer;
+}
 
 function consumeAdoptedMaxSeq(docId: string): number {
   if (typeof localStorage === "undefined") return -1;
@@ -483,7 +494,10 @@ function stashEarlyOutbox(): void {
     const next = [...list, entry];
     let json = JSON.stringify(next);
     if (json.length > EARLY_STASH_MAX_BYTES) json = JSON.stringify([entry]);
-    if (json.length <= EARLY_STASH_MAX_BYTES) localStorage.setItem(EARLY_STASH_KEY, json);
+    if (json.length <= EARLY_STASH_MAX_BYTES) {
+      localStorage.setItem(EARLY_STASH_KEY, json);
+      earlyStashVer += 1;
+    }
   } catch { }
 }
 
@@ -530,14 +544,23 @@ function ensureV2(): Promise<PerfV2Handle | null> {
   return v2Promise;
 }
 
-function onHide(lead: [number, number] | null = null): void {
+function onHide(lead: [number, number] | null = null, isPageHide = false): void {
   flushNow(true);
   if (!v2) {
     stashEarlyOutbox();
     return;
   }
+  if (isPageHide) {
+    v2.hidden();
+    if (v2.v2Active() && capturing) v2.unloadSend(lead, false);
+    return;
+  }
+  if (v2.v2Active() && capturing) {
+    if (!v2.unloadSend(lead, true)) v2.hidden();
+    return;
+  }
+  if (!capturing) return;
   v2.hidden();
-  if (v2.v2Active() && capturing) v2.unloadSend(lead);
 }
 
 function syncPrincipal(): void {
@@ -759,18 +782,29 @@ if (typeof window !== "undefined" && TAB_CTX.tabId !== "ssr") {
     if (v2?.v2Active()) v2.online();
   });
 
+  let unloading = false;
+  window.addEventListener("storage", (e) => {
+    if (e.key === null || e.key === CONSOLE_KEY) consoleFlag = null;
+  });
+  window.addEventListener("pageshow", () => {
+    unloading = false;
+  }, { capture: true });
   window.addEventListener("pagehide", () => {
+    unloading = true;
     const from = docSeq;
     for (const fn of unloadHooks) {
       try { fn(); } catch { }
     }
-    onHide([from, docSeq]);
+    onHide([from, docSeq], true);
   }, { capture: true });
-  window.addEventListener("online", () => v2?.retry(true));
+  window.addEventListener("online", () => {
+    if (!unloading) v2?.retry(true);
+  });
   document.addEventListener("visibilitychange", () => {
+    if (unloading) return;
     fg = fgReduce(fg, { type: tabVisible() ? "visible" : "hidden", at: nowMs() });
     vis();
-    if (document.visibilityState === "hidden") onHide();
+    if (document.visibilityState === "hidden") onHide(null, false);
     else v2?.retry(false);
   }, { capture: true });
 }

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 import events_decide as ed
@@ -15,7 +16,8 @@ _MSG_SCALAR_KEYS = (
 )
 _USER_SLIM_KEYS = ("id", "name", "displayName", "username", "avatar")
 _MEDIA_SCALAR_KEYS = ("id", "type", "canView", "isReady", "hasError", "duration", "url")
-_TOAST_SCALAR_KEYS = ("id", "type", "text", "description", "title", "createdAt", "replacePairs")
+_TOAST_SCALAR_KEYS = ("id", "type", "text", "description", "title", "createdAt", "replacePairs", "subType")
+_CHAT_MSG_LINK_RE = re.compile(r"/chats/chat/\d+/?\?(?:[^\s\"'<>#]*&(?:amp;)?)?firstId=(\d+)")
 
 
 def _pick(src: dict, keys: tuple[str, ...]) -> dict[str, Any]:
@@ -126,7 +128,27 @@ def _slim_toast(t: Any) -> Any:
             d_out["replacements"] = data["replacements"]
         if d_out:
             out["data"] = d_out
+        # Live WS toasts carry the subtype only as data.code.
+        if "subType" not in out and isinstance(data.get("code"), str):
+            out["subType"] = data["code"]
+    if t.get("type") in ("tip", "tips"):
+        mid = _chat_tip_message_id(t)
+        if mid is not None:
+            out["messageId"] = mid
     return out
+
+
+def _chat_tip_message_id(t: dict) -> int | None:
+    data = t.get("data")
+    texts = [t.get("text")]
+    for pairs in (t.get("replacePairs"), data.get("replacements") if isinstance(data, dict) else None):
+        if isinstance(pairs, dict):
+            texts.extend(pairs.values())
+    for s in texts:
+        m = _CHAT_MSG_LINK_RE.search(s) if isinstance(s, str) else None
+        if m:
+            return int(m.group(1))
+    return None
 
 
 def slim_sse_event(event: dict) -> dict:

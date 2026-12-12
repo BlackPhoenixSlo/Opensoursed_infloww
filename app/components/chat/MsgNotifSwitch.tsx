@@ -16,15 +16,15 @@ export function MsgNotifSwitch({ className, inline = false }: { className?: stri
       type="button"
       role="switch"
       aria-checked={on}
-      aria-label="Message notifications"
+      aria-label="Pop notifications"
       data-testid="mp-msg-notif-switch"
       onClick={() => setOn(!on)}
       title={on
-        ? "Msg notif on: each new fan message pops a red-bordered notice top right while this screen is open. Click to turn off."
-        : "Msg notif off: click to pop a notice top right for each new fan message while this screen is open."}
+        ? "PopNotif on: each new fan message, sale, tip and new subscriber pops a red-bordered notice top right while this screen is open. Click to turn off."
+        : "PopNotif off: click to pop a notice top right for each new fan message, sale, tip and new subscriber while this screen is open."}
       className={cn(G.sfw, "flex items-center text-fg-dim hover:text-fg", inline ? cn(O.switchInline, "justify-between") : "flex-col", className)}
     >
-      <span className={cn(G.sfwLabel, "whitespace-nowrap", on && "text-red-500")}>{inline ? "Msg" : "Msg notif"}</span>
+      <span className={cn(G.sfwLabel, "whitespace-nowrap", on && "text-red-500")}>{inline ? "Pop" : "PopNotif"}</span>
       <SwitchTrack on={on} />
     </button>
   );

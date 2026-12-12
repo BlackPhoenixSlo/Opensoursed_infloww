@@ -22,7 +22,7 @@ import { alertInScope, alertShows, fanInPickedSplit, whenAllowed, type AlertCtx 
 import { notificationHref } from "@/lib/notificationLink";
 import { listenPushNotices, primePush, pushSupported, syncPush } from "@/lib/webPush";
 import { playAlertOnce } from "@/lib/alertSounds";
-import { arbitrateMsgNotif } from "@/components/chat/msgNotif";
+import { arbitrateMsgNotif, eventCards } from "@/components/chat/msgNotif";
 import type { NotificationItem, NotificationUser } from "@/lib/moneyRailStorage";
 import { MONEY_ROWS_CAP, isMoney, moneyListKey, noteMoneyArrival } from "@/lib/notifText";
 import {
@@ -33,6 +33,8 @@ import {
   type NotifTypeKey,
 } from "@/lib/notifSettings";
 import {
+  chatBump,
+  chatMessageNotifId,
   claimUnseen,
   deliverPushNotice,
   dmArrival,
@@ -124,15 +126,19 @@ export function useNotificationDelta(): void {
       if (!aid || (!inScope && !activeIds.has(aid))) return;
       const arr = (env as { toasts?: unknown }).toasts;
       if (!Array.isArray(arr)) return;
+      const card = eventCards();
+      const seenAt = typeof env.__st === "number" && Number.isFinite(env.__st) ? env.__st : undefined;
 
       for (const raw of arr) {
-        const frame = toastArrival(aid, raw);
+        const frame = toastArrival(aid, raw, seenAt);
         if (!frame) continue;
         const money = isMoney(frame.typeKey);
         if (!alertInScope(alertCtx(), aid, money)) continue;
         if (frame.user.id != null) seedName(qc, aid, frame.user.id, frame.user);
         const arrival = namedArrival(qc, frame);
         const { id, typeKey, user } = arrival;
+        const key = arrival.chatMessageId != null ? chatMessageNotifId(arrival.chatMessageId) : id;
+        const cardable = money || !!arrival.newSubscriber;
 
         // No notif-list refetch: arrivals are mirrored locally; re-reading OF would cost 2 calls per model per event.
         mirrorNotification(arrival);
@@ -142,8 +148,10 @@ export function useNotificationDelta(): void {
           const show = () => {
             const resolved = resolvedId == null ? arrival : { ...arrival, user: { ...user, id: resolvedId },
               href: notificationHref(aid, { ...user, id: resolvedId }, { refresh: money }) };
-            if (claimUnseen(aid, id)) pingNotification(settingsFor(aid), resolved);
+            const unseen = [...new Set([key, id])].map((k) => claimUnseen(aid, k)).every(Boolean);
+            if (unseen) pingNotification(settingsFor(aid), resolved);
             playSaleSound(settingsFor(aid), resolved);
+            if (cardable) card({ ...resolved, id: key }, resolved.createdMs);
           };
           whenAllowed(alertShows(alertCtx(), { aid, money, fanId: resolvedId, resolvedHere: user.id == null }), show);
         };
@@ -166,13 +174,15 @@ export function useNotificationDelta(): void {
     if (!ready) return;
     // OF `toasts` does not carry DMs; mirror them here. Only a fan's inbound DM pings.
     const off = eventBus.on("api2_chat_message", (env: EventEnvelope) => {
+      const card = eventCards();
       const target = resolveChatTarget(
         env as unknown as Parameters<typeof resolveChatTarget>[0],
       );
       if (!target) return;
       const { accountId: aid, isOutbound } = target;
+      const tip = !!target.msg.isTip;
       if (isOutbound) return;
-      if (!targetIds.includes(aid)) return;
+      if (tip ? !activeIds.has(aid) : !targetIds.includes(aid)) return;
 
       const frame = dmArrival(target);
       if (frame.user.id != null) seedName(qc, aid, frame.user.id, frame.user);
@@ -181,12 +191,29 @@ export function useNotificationDelta(): void {
 
       const s = settingsFor(aid);
       mirrorNotification(arrival);
-      if (alertFresh(target.msg.createdAt) && allowsDisplayedInbox(aid, target.fanId) && claimUnseen(aid, id)) {
+      if (tip) {
+        whenAllowed(alertShows(alertCtx(), { aid, money: true, fanId: target.fanId }), () => {
+          if (alertFresh(target.msg.createdAt) && claimUnseen(aid, id)) pingNotification(s, arrival);
+          card(arrival, target.msg.createdAt);
+        });
+      } else if (alertFresh(target.msg.createdAt) && allowsDisplayedInbox(aid, target.fanId) && claimUnseen(aid, id)) {
         arbitrateMsgNotif({ kind: "stream", settings: s, arrival });
       }
     });
     return off;
-  }, [qc, settingsFor, ready, targetIds]);
+  }, [qc, settingsFor, ready, targetIds, activeIds, alertCtx]);
+
+  useEffect(() => {
+    if (!ready) return;
+    return eventBus.on("chat_bumped", (env: EventEnvelope) => {
+      const b = chatBump(env);
+      if (!b?.isTip) return;
+      const card = eventCards();
+      const { accountId: aid, fanId, messageId, createdAt } = b;
+      const tip = namedArrival(qc, dmArrival({ accountId: aid, fanId, fromId: fanId, msg: { id: messageId, isTip: true, createdAt } }));
+      whenAllowed(alertShows(alertCtx(), { aid, money: true, fanId }), () => card(tip, createdAt, true));
+    });
+  }, [qc, ready, alertCtx]);
 
   useEffect(() => eventBus.on("chat_responded", (env: EventEnvelope) => {
     const r = env.chat_responded as { fan_id?: FanId; by?: string; at?: number } | undefined;
@@ -208,9 +235,11 @@ export function useNotificationDelta(): void {
       // notif_id is OF's real id: the rail and bell dedupe on it, so this ping and the feed row collapse into one.
       const arrival = namedArrival(qc, purchaseArrival(aid, { ...p, notif_id: p.notif_id, fan_id: fanId }));
       mirrorNotification(arrival);
+      const card = eventCards();
       whenAllowed(alertShows(alertCtx(), { aid, money: true, fanId }), () => {
         if (claimUnseen(aid, arrival.id)) pingNotification(settingsFor(aid), arrival);
         playSaleSound(settingsFor(aid), arrival);
+        card(arrival, p.created_at);
       });
       seedMoneyList(qc, arrival);
     });

@@ -45,9 +45,9 @@ export function takeReloadCause(
   let prevBuild: string | null = null;
   try {
     prevBuild = sessionStorage.getItem(BUILD_KEY);
-    if (build) sessionStorage.setItem(BUILD_KEY, build);
+    if (build && build !== prevBuild) sessionStorage.setItem(BUILD_KEY, build);
     const v = sessionStorage.getItem(RELOAD_CAUSE_KEY);
-    sessionStorage.removeItem(RELOAD_CAUSE_KEY);
+    if (v !== null) sessionStorage.removeItem(RELOAD_CAUSE_KEY);
     const [cause, at] = (v ?? "").split("@");
     const age = now - Number(at);
     const wants = (NAV_CAUSES as readonly string[]).includes(cause) ? "navigate" : "reload";

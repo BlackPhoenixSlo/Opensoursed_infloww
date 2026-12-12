@@ -1,21 +1,25 @@
 "use client";
 
 
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 
 import {
   arbitrateMsgNotif, canPop, clearMsgNotif, creatorLabels, msgNotifVisible, ownMsgNotifScreen, type MsgNotifArrival,
 } from "@/components/chat/msgNotif";
-import { dmArrival, knownFanUser, namedArrival } from "@/components/toastStore";
+import { chatBump, dmArrival, knownFanUser, namedArrival } from "@/components/toastStore";
+import { useActiveModelGroupIds } from "@/contexts/ModelGroupContext";
 import { useActiveAccounts } from "@/hooks/useAccounts";
+import { useEmployeeKey } from "@/hooks/useEmployeeKey";
 import { useNotificationSettings } from "@/hooks/useNotificationSettings";
 import { resolveChatTarget, type ChatMessageEvent } from "@/hooks/useInboxRealtime";
 import { alertFresh } from "@/lib/alertFresh";
 import { eventBus, type EventEnvelope } from "@/lib/events";
-import { fanIdFromParam, sameUserId, type FanId } from "@/lib/fanId";
+import { sameUserId, type FanId } from "@/lib/fanId";
+import { INBOX_GROUP_EVENT, inboxGroupStorageKey } from "@/lib/inboxGroupPicks";
 import { platformOn } from "@/lib/notifSettings";
-import { createStoredValue } from "@/lib/storageSync";
+import { splitInboxKey } from "@/lib/splitInbox";
+import { createStoredValue, readStored, subscribeToStorage } from "@/lib/storageSync";
 
 export const { read: readMsgNotifOn, use: useMsgNotifOn } = createStoredValue<boolean>(
   "chatterly:msg-notif:v1",
@@ -31,6 +35,27 @@ function chatOpen(qc: QueryClient, aid: string, fanId: FanId): boolean {
 }
 
 const allowAll = () => true;
+const onPicks = subscribeToStorage(INBOX_GROUP_EVENT);
+const SPLIT_KEY = splitInboxKey(null)[0];
+
+function useMoneyGateKey(): string {
+  const employeeKey = useEmployeeKey();
+  const picksKey = employeeKey === null ? null : inboxGroupStorageKey(employeeKey);
+  const picks = useSyncExternalStore(onPicks, () => readStored(picksKey), () => null);
+  const group = useActiveModelGroupIds();
+  return JSON.stringify([group && [...group].sort(), picks]);
+}
+
+function clearOnSplitChange(qc: QueryClient): () => void {
+  const cache = qc.getQueryCache();
+  const seen = new Map(cache.findAll({ queryKey: [SPLIT_KEY] }).map((q) => [q.queryHash, q.state.data]));
+  return cache.subscribe((e) => {
+    if (e.type !== "updated" || e.query.queryKey[0] !== SPLIT_KEY) return;
+    const prev = seen.get(e.query.queryHash);
+    seen.set(e.query.queryHash, e.query.state.data);
+    if (prev !== undefined && prev !== e.query.state.data) clearMsgNotif();
+  });
+}
 
 export function useMsgNotif({
   allows: picked = allowAll, scopeKey, pickKey,
@@ -43,11 +68,14 @@ export function useMsgNotif({
   const allowedKey = active.filter((a) => platformOn(settings, a)).map((a) => a.id).join("\n");
   const platformAllowed = useMemo(() => new Set(allowedKey.split("\n")), [allowedKey]);
 
-  useEffect(() => clearMsgNotif, [scopeKey, pickKey]);
+  const moneyGateKey = useMoneyGateKey();
+
+  useEffect(() => clearMsgNotif, [scopeKey, pickKey, on, moneyGateKey]);
+  useEffect(() => (on ? clearOnSplitChange(qc) : undefined), [on, qc]);
 
   useEffect(() => {
     if (!on) return;
-    const release = ownMsgNotifScreen();
+    const release = ownMsgNotifScreen({ creatorOf, platformAllowed });
 
     const pop = (n: MsgNotifArrival) => {
       const creator = creatorOf.get(n.aid);
@@ -59,7 +87,7 @@ export function useMsgNotif({
     const offs = [
       eventBus.on("api2_chat_message", (env: EventEnvelope) => {
         const target = resolveChatTarget(env as unknown as ChatMessageEvent);
-        if (!target || target.isOutbound || target.msg.id == null) return;
+        if (!target || target.isOutbound || target.msg.id == null || target.msg.isTip) return;
         if (!alertFresh(target.msg.createdAt)) return;
         const a = namedArrival(qc, dmArrival(target));
         pop({
@@ -68,13 +96,11 @@ export function useMsgNotif({
         });
       }),
       eventBus.on("chat_bumped", (env: EventEnvelope) => {
-        const b = env.chat_bumped as { fan_id?: unknown; message_id?: unknown; created_at?: unknown } | undefined;
-        const aid = env.__account_id;
-        const fanId = typeof b?.fan_id === "string" ? fanIdFromParam(b.fan_id) : null;
-        if (!aid || fanId == null || typeof b?.message_id !== "string" || !b.message_id) return;
-        if (!alertFresh(b.created_at)) return;
+        const b = chatBump(env);
+        if (!b || b.isTip || !alertFresh(b.createdAt)) return;
+        const { accountId: aid, fanId } = b;
         pop({
-          aid, messageId: b.message_id, fanId,
+          aid, messageId: b.messageId, fanId,
           user: knownFanUser(qc, aid, fanId, { id: fanId }),
           text: "New message", typeKey: "message", hasText: false,
         });

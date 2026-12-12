@@ -26,6 +26,14 @@ export function cellUpdatingReducer(s: CellUpdating, a: CellUpdatingAction): Cel
   }
 }
 
+export type CellVerdict = "down" | "check" | null;
+
+export function cellVerdict(f: { down: boolean; timedOut: boolean; controlWait: boolean }): CellVerdict {
+  if (!f.down) return null;
+  if (!f.timedOut) return "down";
+  return f.controlWait ? null : "check";
+}
+
 export const bannerOn = (s: CellUpdating): boolean => s.cells.length > 0 && s.cells.every((c) => s.down.includes(c));
 
 export const chipAccounts = <A extends { cell: string }>(s: CellUpdating, accounts: readonly A[]): { cell: string; accounts: A[] }[] =>

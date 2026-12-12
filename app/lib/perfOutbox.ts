@@ -418,13 +418,27 @@ function defaultShared(): Shared | null {
 }
 
 const offKey = (principal: string) => `perf-outbox-off:${principal}`;
+const OFF_PREFIX = "perf-outbox-off:";
+const sharedOffListeners = new WeakMap<Shared, Set<(principal: string, at: number | null) => void>>();
+const storeOffListeners = new WeakMap<OutboxStore, Set<(principal: string, off: boolean) => void>>();
+
+function notifySharedOff(shared: Shared | null, principal: string, at: number | null): void {
+  if (!shared) return;
+  sharedOffListeners.get(shared)?.forEach((fn) => fn(principal, at));
+}
+
+function notifyStoreOff(store: OutboxStore | null, principal: string, off: boolean): void {
+  if (!store) return;
+  storeOffListeners.get(store)?.forEach((fn) => fn(principal, off));
+}
 
 const FAILED = Symbol("failed");
 
 export function createPerfOutbox(deps: PerfOutboxDeps) {
   const now = deps.now ?? Date.now;
   const rand = deps.rand ?? Math.random;
-  let store = deps.store === undefined ? idbStore() : deps.store;
+  const initialStore = deps.store === undefined ? idbStore() : deps.store;
+  let store = initialStore;
   const locks = deps.locks === undefined ? defaultLocks() : deps.locks;
   const session = deps.session === undefined ? defaultSession() : deps.session;
   const shared = deps.shared === undefined ? defaultShared() : deps.shared;
@@ -434,15 +448,69 @@ export function createPerfOutbox(deps: PerfOutboxDeps) {
   let scanTimer: ReturnType<typeof setTimeout> | null = null;
   let flushing: Promise<void> | null = null;
   let chain: Promise<unknown> = Promise.resolve();
+  let degraded = false;
+  let persistedKnown = false;
+  let persistedKeys = new Set<string>();
+  let lastSessionPrincipal: string | null = null;
+  const offCache = new Map<string, number | null>();
+  const storeOff = new Set<string>();
+
+  const onOffUpdate = (principal: string, at: number | null) => {
+    offCache.set(principal, at);
+  };
+  const onStoreOff = (principal: string, off: boolean) => {
+    if (off) storeOff.add(principal);
+    else storeOff.delete(principal);
+  };
+  if (shared) {
+    let set = sharedOffListeners.get(shared);
+    if (!set) {
+      set = new Set();
+      sharedOffListeners.set(shared, set);
+    }
+    set.add(onOffUpdate);
+  }
+  if (initialStore) {
+    let set = storeOffListeners.get(initialStore);
+    if (!set) {
+      set = new Set();
+      storeOffListeners.set(initialStore, set);
+    }
+    set.add(onStoreOff);
+  }
+  const winStorage = typeof window !== "undefined" ? (() => {
+    try { return window.localStorage; } catch { return null; }
+  })() : null;
+  const onStorage = (e: StorageEvent) => {
+    if (e.key === null) {
+      offCache.clear();
+      storeOff.clear();
+      return;
+    }
+    if (!e.key.startsWith(OFF_PREFIX)) return;
+    const p = e.key.slice(OFF_PREFIX.length);
+    const n = e.newValue === null ? null : Number(e.newValue);
+    const parsed = n !== null && Number.isFinite(n) ? n : null;
+    offCache.set(p, parsed);
+    if (parsed !== null) storeOff.add(p);
+    else storeOff.delete(p);
+  };
+  const listenStorage = Boolean(typeof window !== "undefined" && shared && shared === winStorage);
+  if (listenStorage) window.addEventListener("storage", onStorage);
 
   const unsent = () => state.pending.length > 0 || Object.keys(state.chunks).length > 0;
-  const dispatch = (a: OutboxAction) => {
-    state = outboxReduce(state, a);
-    if (unsent() && !saveTimer) saveTimer = setInterval(() => void persist(), SAVE_EVERY_MS);
-    else if (!unsent() && saveTimer) {
+  const needsSaveTimer = () => unsent() && (degraded || state.backoffMs > 0);
+  const syncSaveTimer = () => {
+    if (needsSaveTimer() && !saveTimer) saveTimer = setInterval(() => void persist(), SAVE_EVERY_MS);
+    else if (!needsSaveTimer() && saveTimer) {
       clearInterval(saveTimer);
       saveTimer = null;
     }
+  };
+  const dispatch = (a: OutboxAction) => {
+    state = outboxReduce(state, a);
+    if (a.type === "reply" && acked(a.status, a.body)) degraded = false;
+    syncSaveTimer();
   };
 
   function serial<T>(fn: () => Promise<T>): Promise<T> {
@@ -463,13 +531,16 @@ export function createPerfOutbox(deps: PerfOutboxDeps) {
 
   async function write(puts: readonly Chunk[], t: number, provisional = state.provisional) {
     const dels = state.toDelete;
-    if (store && (puts.length || dels.length)) {
+    const realDels = persistedKnown ? dels.filter((k) => persistedKeys.has(k)) : dels;
+    if (store && (puts.length || realDels.length)) {
       const value = (c: Chunk): StoredChunk => {
         const env = c.env ?? deps.env;
         return { events: c.events, savedAt: t, firstAt: c.firstAt, ...(provisional ? { provisional: true as const } : {}), ...(env ? { env } : {}) };
       };
-      const ok = await io((s) => s.apply(puts.map((c) => ({ key: c.key, value: value(c) })), dels).then(() => true), false);
+      const ok = await io((s) => s.apply(puts.map((c) => ({ key: c.key, value: value(c) })), realDels).then(() => true), false);
       if (!ok) return;
+      for (const k of realDels) persistedKeys.delete(k);
+      for (const c of puts) persistedKeys.add(c.key);
       dispatch({ type: "saved", saved: puts.map(({ key, events }) => ({ key, events })), now: t });
     }
     dispatch({ type: "deleted", keys: dels });
@@ -503,6 +574,47 @@ export function createPerfOutbox(deps: PerfOutboxDeps) {
     }
   }
 
+  function syncPersisted(rows: readonly Row[]) {
+    persistedKnown = true;
+    persistedKeys = new Set(rows.map((r) => r.key));
+  }
+
+  function scheduleAdoptScan(rows: readonly Row[], principal: string) {
+    const hasWaiting = rows.some((r) => {
+      if (!persistedKeys.has(r.key)) return false;
+      const id = parseKey(r.key);
+      if (!id || id.docId === state.docId) return false;
+      return id.principal === principal || Boolean(r.value?.provisional);
+    });
+    if (hasWaiting && !scanTimer) {
+      scanTimer = setTimeout(() => { scanTimer = null; void scan(); }, ADOPT_AFTER_MS + 1_000);
+    }
+  }
+
+  function scan(): Promise<void> {
+    return serial(async () => {
+      const principal = state.principal;
+      if (!store || principal === null) return;
+      const initial = await io((s) => s.list(), null);
+      if (!initial) return;
+      syncPersisted(initial);
+      const needsRewrite = Object.values(state.chunks).some((c) => c.savedAt === 0);
+      if (initial.length === 0 && state.toDelete.length === 0 && !needsRewrite) return;
+      const adopted = await locked(WRITE_LOCK_PREFIX + principal, async () => {
+        const t = now();
+        const rows = await io((s) => s.list(), null);
+        if (!rows) return false;
+        syncPersisted(rows);
+        const before = new Set(Object.keys(state.chunks));
+        dispatch({ type: "rows", rows, now: t });
+        await write(Object.values(state.chunks).filter((c) => c.savedAt === 0), t);
+        scheduleAdoptScan(rows, principal);
+        return Object.keys(state.chunks).some((k) => !before.has(k));
+      });
+      if (adopted) void flush();
+    });
+  }
+
   function persist(): Promise<void> {
     return serial(async () => {
       const principal = state.principal;
@@ -512,8 +624,12 @@ export function createPerfOutbox(deps: PerfOutboxDeps) {
         dispatch({ type: "seal", now: t });
         const before = new Set(Object.keys(state.chunks));
         const rows = await io((s) => s.list(), null);
-        if (rows) dispatch({ type: "rows", rows, now: t });
+        if (rows) {
+          syncPersisted(rows);
+          dispatch({ type: "rows", rows, now: t });
+        }
         await write(Object.values(state.chunks).filter((c) => c.savedAt === null || t - c.savedAt >= HEARTBEAT_MS), t);
+        if (rows && principal !== null) scheduleAdoptScan(rows, principal);
         return Object.keys(state.chunks).some((k) => !before.has(k));
       });
       if (adopted) void flush();
@@ -521,22 +637,32 @@ export function createPerfOutbox(deps: PerfOutboxDeps) {
   }
 
   function markOff(principal: string, at: number | null) {
+    offCache.set(principal, at);
+    notifySharedOff(shared, principal, at);
     try {
       if (at === null) shared?.removeItem(offKey(principal));
       else shared?.setItem(offKey(principal), String(at));
     } catch { }
   }
 
-  function knownOn(principal: string, t: number): boolean {
-    if (state.off || !shared) return false;
+  function readOff(principal: string): number | null {
+    if (!shared) return null;
+    if (offCache.has(principal)) return offCache.get(principal) ?? null;
     try {
       const v = shared.getItem(offKey(principal));
-      if (v === null) return true;
-      const at = Number(v);
-      return Number.isFinite(at) && t - at >= MAX_AGE_MS;
+      const at = v === null ? null : Number(v);
+      const parsed = at !== null && Number.isFinite(at) ? at : null;
+      offCache.set(principal, parsed);
+      return parsed;
     } catch {
-      return false;
+      return null;
     }
+  }
+
+  function knownOn(principal: string, t: number): boolean {
+    if (state.off || !shared) return false;
+    const at = readOff(principal);
+    return at === null || t - at >= MAX_AGE_MS;
   }
 
   function unload(): Promise<void> {
@@ -545,8 +671,9 @@ export function createPerfOutbox(deps: PerfOutboxDeps) {
       dispatch({ type: "expire", now: t });
       dispatch({ type: "seal", now: t });
       const unsaved = Object.values(state.chunks).filter((c) => c.savedAt === null);
-      if (unsaved.length) void write(unsaved, t);
+      if (unsaved.length) return write(unsaved, t);
     }
+    if (!unsent() && state.toDelete.length === 0) return Promise.resolve();
     return persist();
   }
 
@@ -561,8 +688,9 @@ export function createPerfOutbox(deps: PerfOutboxDeps) {
     const current = () => (state.principal === principal && !state.provisional && !state.off ? state.chunks[key] : undefined);
     let c = current();
     if (!c) return true;
-    if (store) {
-      const saved = c.savedAt !== null;
+    const saved = c.savedAt !== null;
+    const needIdbCheck = store !== null && (saved || !persistedKnown || storeOff.has(principal) || persistedKeys.has(markerKey(principal)));
+    if (needIdbCheck) {
       const [mark, row] = await Promise.all([
         io((s) => s.get(markerKey(principal)), FAILED),
         saved ? io((s) => s.get(key), FAILED) : FAILED,
@@ -585,8 +713,12 @@ export function createPerfOutbox(deps: PerfOutboxDeps) {
     }
     const before = new Set(Object.keys(state.chunks));
     dispatch({ type: "reply", key, status: r.status, body: r.body, now: now(), rand: rand(), retryAfterMs: r.retryAfterMs });
-    const fresh = Object.values(state.chunks).filter((x) => !before.has(x.key));
-    await serial(() => write(fresh, now()));
+    const fresh = saved || degraded || state.backoffMs > 0
+      ? Object.values(state.chunks).filter((x) => !before.has(x.key))
+      : [];
+    const hasRealDel = !persistedKnown || state.toDelete.some((k) => persistedKeys.has(k));
+    if (fresh.length || hasRealDel) await serial(() => write(fresh, now()));
+    else if (state.toDelete.length) dispatch({ type: "deleted", keys: state.toDelete });
     return state.retryAt <= now();
   }
 
@@ -598,7 +730,9 @@ export function createPerfOutbox(deps: PerfOutboxDeps) {
       if (!c || state.principal === null) break;
       const principal = state.principal;
       skip.add(c.key);
-      const due = await tryLocked(LOCK_PREFIX + c.key, () => sendOne(principal, c.key));
+      const due = c.savedAt === null
+        ? await sendOne(principal, c.key)
+        : await tryLocked(LOCK_PREFIX + c.key, () => sendOne(principal, c.key));
       if (due === false) {
         await persist();
         break;
@@ -619,24 +753,36 @@ export function createPerfOutbox(deps: PerfOutboxDeps) {
     dispatch({ type: "principal", principal, confirmed });
     await serial(() => write(unsaved, now(), false));
     if (!confirmed || principal === null) return;
-    try { session?.setItem(PRINCIPAL_KEY, principal); } catch { }
-    if (scanTimer) clearTimeout(scanTimer);
-    scanTimer = setTimeout(() => { scanTimer = null; void persist(); }, ADOPT_AFTER_MS + 1_000);
-    await persist();
+    readOff(principal);
+    if (principal !== lastSessionPrincipal) {
+      try { session?.setItem(PRINCIPAL_KEY, principal); lastSessionPrincipal = principal; } catch { }
+    }
+    if (scanTimer) {
+      clearTimeout(scanTimer);
+      scanTimer = null;
+    }
+    await scan();
   }
 
   async function captureOff() {
     const principal = state.principal;
-    if (principal !== null) markOff(principal, now());
+    if (principal !== null) {
+      markOff(principal, now());
+      storeOff.add(principal);
+      notifyStoreOff(initialStore, principal, true);
+    }
     dispatch({ type: "captureOff" });
     await serial(async () => {
       if (principal !== null && store) {
         const t = now();
         const rows = await io((s) => s.list(), null);
+        if (rows) syncPersisted(rows);
         const mine = (rows ?? []).filter((r) => parseKey(r.key)?.principal === principal).map((r) => r.key);
         const dels = [...new Set([...state.toDelete, ...mine])];
         const marker = { key: markerKey(principal), value: { events: [], savedAt: t, firstAt: t } };
         if (!(await io((s) => s.apply([marker], dels).then(() => true), false))) return;
+        for (const k of dels) persistedKeys.delete(k);
+        persistedKeys.add(marker.key);
       }
       dispatch({ type: "deleted", keys: state.toDelete });
     });
@@ -647,7 +793,14 @@ export function createPerfOutbox(deps: PerfOutboxDeps) {
     const principal = state.principal;
     if (principal === null) return;
     markOff(principal, null);
-    await serial(() => io((s) => s.apply([], [markerKey(principal)]), undefined));
+    storeOff.delete(principal);
+    notifyStoreOff(initialStore, principal, false);
+    await serial(async () => {
+      const key = markerKey(principal);
+      if (persistedKnown && !persistedKeys.has(key)) return;
+      await io((s) => s.apply([], [key]), undefined);
+      persistedKeys.delete(key);
+    });
   }
 
   function retryNow(): Promise<void> {
@@ -655,17 +808,26 @@ export function createPerfOutbox(deps: PerfOutboxDeps) {
     return flush();
   }
 
+  function setDegraded(on: boolean): void {
+    degraded = on;
+    syncSaveTimer();
+    if (on && unsent()) void persist();
+  }
+
   let saved: string | null = null;
   try { saved = session?.getItem(PRINCIPAL_KEY) ?? null; } catch { }
+  lastSessionPrincipal = saved;
   if (saved) dispatch({ type: "principal", principal: saved, confirmed: false });
 
   return {
     state: () => state,
     setPrincipal,
+    setDegraded,
     add: (events: readonly PerfEvent[]) => dispatch({ type: "add", events }),
     flush,
     ack: (ids: readonly string[]) => dispatch({ type: "ack", ids }),
     persist,
+    scan,
     hidden: unload,
     pagehide: unload,
     online: retryNow,
@@ -676,6 +838,9 @@ export function createPerfOutbox(deps: PerfOutboxDeps) {
       for (const t of [retryTimer, scanTimer]) if (t) clearTimeout(t);
       if (saveTimer) clearInterval(saveTimer);
       retryTimer = scanTimer = saveTimer = null;
+      if (shared) sharedOffListeners.get(shared)?.delete(onOffUpdate);
+      if (initialStore) storeOffListeners.get(initialStore)?.delete(onStoreOff);
+      if (listenStorage) window.removeEventListener("storage", onStorage);
     },
   };
 }

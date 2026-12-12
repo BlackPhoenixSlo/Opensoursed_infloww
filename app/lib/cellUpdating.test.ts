@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
-  bannerOn, CELLS_OK, cellReadiness, cellUpdatingReducer, chipAccounts,
-  type CellUpdating, type CellUpdatingAction,
+  bannerOn, CELLS_OK, cellReadiness, cellUpdatingReducer, cellVerdict, chipAccounts,
+  type CellUpdating, type CellUpdatingAction, type CellVerdict,
 } from "./cellUpdating";
 
 const ACCOUNTS = [
@@ -38,6 +38,18 @@ describe("cellUpdatingReducer", () => {
   ])("%s is a no-op (same object)", (_name, a) => {
     const s = run([placed, { type: "down", cell: "s03" }]);
     expect(cellUpdatingReducer(s, a)).toBe(s);
+  });
+});
+
+describe("cellVerdict: time spent waiting for Control is not the Cell's; a timeout alone asks /livez", () => {
+  it.each<[string, { down: boolean; timedOut: boolean; controlWait: boolean }, CellVerdict]>([
+    ["timeout with a valid pass", { down: true, timedOut: true, controlWait: false }, "check"],
+    ["timeout while the pass renews", { down: true, timedOut: true, controlWait: true }, null],
+    ["refused connection while the pass renews", { down: true, timedOut: false, controlWait: true }, "down"],
+    ["edge 502", { down: true, timedOut: false, controlWait: false }, "down"],
+    ["not a down answer", { down: false, timedOut: false, controlWait: false }, null],
+  ])("%s -> %s", (_name, f, want) => {
+    expect(cellVerdict(f)).toBe(want);
   });
 });
 

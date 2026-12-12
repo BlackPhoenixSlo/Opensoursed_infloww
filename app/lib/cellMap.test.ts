@@ -360,17 +360,19 @@ describe("a refused Cell stream with the real Cell map", () => {
     w.stop();
   });
 
-  it("Control down too: one /auth/actor in 60 s, never two inside RENEW_GAP_MS, no up burst to invalidate queries", async () => {
+  it("Control down too: asked again RENEW_GAP_MS after the failure, never two inside it, no up burst to invalidate queries", async () => {
     renewStatus = 503;
     await liveBus();
     const w = watch();
     const t0 = refuse();
     await step(60_000);
-    expect(posts).toHaveLength(1);
-    expect(gaps(posts).every((g) => g >= mods.RENEW_GAP_MS)).toBe(true);
+    expect(gaps(posts).map((g) => Math.round(g / 1_000) * 1_000)).toEqual([mods.RENEW_GAP_MS]);
     expect(w.ups).not.toHaveBeenCalled();
     expect(w.everDown()).toBe(false);
-    expect(gaps([0, ...sinceRefusal(t0)])).toEqual([5_000, 10_000, 20_000]);
+    const [first, jittered, due] = sinceRefusal(t0);
+    expect([first, due]).toEqual([5_000, 30_000]);
+    expect(jittered).toBeGreaterThanOrEqual(15_000);
+    expect(jittered).toBeLessThanOrEqual(20_000);
     w.stop();
   });
 
