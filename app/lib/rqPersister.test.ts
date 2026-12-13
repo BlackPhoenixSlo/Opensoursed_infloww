@@ -8,16 +8,18 @@ import {
 
 const data = new Map<string, unknown>();
 const puts: unknown[] = [];
+const commits: IDBTransactionMode[] = [];
+let holdComplete = false;
 
 function stubIndexedDB() {
   type Handler = (() => void) | null;
   const db = {
     onclose: null as Handler,
     createObjectStore: () => {},
-    transaction() {
+    transaction(_store: string, mode: IDBTransactionMode) {
       const request = (run: () => unknown) => {
         const req = { result: undefined as unknown, error: null };
-        queueMicrotask(() => { req.result = run(); tx.oncomplete?.(); });
+        queueMicrotask(() => { req.result = run(); if (!holdComplete) tx.oncomplete?.(); });
         return req;
       };
       const tx = {
@@ -25,6 +27,7 @@ function stubIndexedDB() {
         onerror: null as Handler,
         onabort: null as Handler,
         error: null,
+        commit: () => { commits.push(mode); },
         objectStore: () => ({
           put: (v: unknown, k: string) => request(() => { puts.push(v); data.set(k, v); }),
           get: (k: string) => request(() => data.get(k)),
@@ -51,7 +54,7 @@ const snapshot = (n: number): PersistedClient => ({
 
 beforeAll(() => { stubIndexedDB(); vi.useFakeTimers(); });
 afterAll(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
-beforeEach(() => { data.clear(); puts.length = 0; window.localStorage.removeItem(HAS_CACHE_KEY); });
+beforeEach(() => { data.clear(); puts.length = 0; commits.length = 0; holdComplete = false; window.localStorage.removeItem(HAS_CACHE_KEY); });
 
 const savedKeys = () =>
   (JSON.parse(puts.at(-1) as string) as PersistedClient).clientState.queries.map((q) => q.queryKey[0]);
@@ -173,5 +176,23 @@ describe("rqPersister", () => {
     expect(await p.restoreClient()).toBeUndefined();
     window.localStorage.removeItem(HAS_CACHE_KEY);
     expect(await p.restoreClient()).toEqual(snapshot(4));
+  });
+
+  it("pagehide on a cold profile clears known-empty synchronously and commits the readwrite tx before oncomplete fires", async () => {
+    const { queryClient, unsubscribe } = await lazilyPersisted();
+    expect(window.localStorage.getItem(HAS_CACHE_KEY)).toBe("0");
+    expect(commits).toEqual([]);
+
+    queryClient.setQueryData(["chatter", "self"], { chatter_id: "c1" });
+    holdComplete = true;
+    window.dispatchEvent(new Event("pagehide"));
+    expect(window.localStorage.getItem(HAS_CACHE_KEY)).toBeNull();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(commits).toEqual(["readwrite"]);
+
+    holdComplete = false;
+    const restored = await createIdbPersister().restoreClient();
+    expect(restored?.clientState.queries.map((q) => q.queryKey)).toEqual([["chatter", "self"]]);
+    unsubscribe();
   });
 });

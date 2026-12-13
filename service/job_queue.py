@@ -274,15 +274,19 @@ async def enabled_rule_id(account_id: str, kind: str, *, session=None) -> int | 
 FOLLOWUP_MARK = run_decide.FOLLOWUP_MARK
 
 
+async def rules_last_fired_at(s, rule_ids) -> dict[int, datetime]:
+    return {
+        int(rid): at for rid, at in (await s.execute(
+            select(ScheduledJob.rule_id, func.max(ScheduledJob.created_at))
+            .where(ScheduledJob.rule_id.in_(rule_ids),
+                   ~ScheduledJob.payload_json.contains(f'"{FOLLOWUP_MARK}"', autoescape=True))
+            .group_by(ScheduledJob.rule_id)
+        )).all()
+    }
+
+
 async def rule_last_fired_at(s, rule_id: int) -> datetime | None:
-    return (
-        await s.execute(
-            select(func.max(ScheduledJob.created_at))
-            .where(ScheduledJob.rule_id == rule_id,
-                   ~ScheduledJob.payload_json.contains(
-                       f'"{FOLLOWUP_MARK}"', autoescape=True))
-        )
-    ).scalar_one_or_none()
+    return (await rules_last_fired_at(s, [rule_id])).get(int(rule_id))
 
 
 async def enqueue_followup(

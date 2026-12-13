@@ -158,7 +158,7 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
     for (const fx of effects) {
       switch (fx.type) {
         case "wipeCaches": void wipeIdentityCaches(queryClient); break;
-        case "dropInline": clearInline(); break;
+        case "dropInline": clearInline(); forgetScreenBundles(); break;
         case "snapshot": writeAuthSnapshot(fx.user); break;
         case "dropProbes": probeGen.current += 1; break;
         case "retryBoot": {

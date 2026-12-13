@@ -3,10 +3,9 @@ from __future__ import annotations
 import json
 
 from automation_registry import LEGACY_KINDS
-from db.engine import get_session
-from db.models import AccountAiConfig
 
 from . import _voice
+from ._ai_config import load_ai_config_row
 from .names import fan_address
 
 
@@ -50,8 +49,7 @@ def _parse_style_config(raw) -> dict:
 
 
 async def _load_json_col(account_id: str, col: str) -> dict:
-    async with get_session() as s:
-        cfg = await s.get(AccountAiConfig, str(account_id))
+    cfg = await load_ai_config_row(account_id)
     return _parse_style_config(getattr(cfg, col, None) if cfg else None)
 
 
@@ -80,14 +78,12 @@ async def load_painful_texting_flag(account_id: str) -> bool:
 
 
 async def load_voice_blocks(account_id: str) -> "_voice.VoiceBlocks":
-    async with get_session() as s:
-        cfg = await s.get(AccountAiConfig, str(account_id))
+    cfg = await load_ai_config_row(account_id)
     return _voice.blocks(getattr(cfg, "voice", None) if cfg else None)
 
 
 async def load_fan_address(account_id: str) -> str:
-    async with get_session() as s:
-        cfg = await s.get(AccountAiConfig, str(account_id))
+    cfg = await load_ai_config_row(account_id)
     return fan_address(cfg)
 
 
@@ -130,9 +126,7 @@ def spacing_flag_key(automation: str) -> str:
 async def load_spacing_flags(account_id: str) -> dict[str, bool]:
     if _style_force_off():
         return {k: False for k in STYLE_AUTOMATIONS}
-    async with get_session() as s:
-        cfg = await s.get(AccountAiConfig, str(account_id))
-    stored = _parse_style_config(getattr(cfg, "style_config_json", None) if cfg else None)
+    stored = await _load_style_json(account_id)
     return {k: _resolve_style_flag(stored, k, spacing_flag_key(k)) for k in STYLE_AUTOMATIONS}
 
 
@@ -146,9 +140,7 @@ STYLE_CONSISTENCY_KEYS = tuple(consistency_flag_key(k) for k in CONSISTENCY_AUTO
 async def load_consistency_flags(account_id: str) -> dict[str, bool]:
     if _style_force_off():
         return {k: False for k in CONSISTENCY_AUTOMATIONS}
-    async with get_session() as s:
-        cfg = await s.get(AccountAiConfig, str(account_id))
-    stored = _parse_style_config(getattr(cfg, "style_config_json", None) if cfg else None)
+    stored = await _load_style_json(account_id)
     # Off unless explicit: this one costs a second LLM call, so never take it from the default map.
     return {k: bool(stored.get(consistency_flag_key(k), False))
             for k in CONSISTENCY_AUTOMATIONS}

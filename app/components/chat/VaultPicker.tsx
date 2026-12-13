@@ -155,24 +155,6 @@ export function VaultPicker(props: VaultPickerProps) {
     [restricted, allowedFolders, listsQ.data],
   );
 
-  const deliveredRef = useRef<string | null>(null);
-  const [openOpId, setOpenOpId] = useState<string | null>(null);
-  useEffect(() => {
-    if (!open) {
-      openOpIdRef.current = null;
-      return;
-    }
-    const id = openOpId;
-    if (!id || id !== openOpIdRef.current || deliveredRef.current === id) return;
-    if (vault.isLoading) return;
-    deliveredRef.current = id;
-    perfLog(id, "vault.open", "delivered", {
-      accountId,
-      itemCount: vault.items.length,
-      hadError: !!vault.error,
-      ...readRid("vault.open", readRef.current),
-    });
-  }, [open, openOpId, vault.isLoading, vault.items.length, vault.error, accountId]);
   const [cosmeticReady, setCosmeticReady] = useState(false);
   useEffect(() => {
     if (!open) {
@@ -233,7 +215,6 @@ export function VaultPicker(props: VaultPickerProps) {
     if (open && !wasOpenRef.current) {
       const id = perfOpId("vault.open");
       openOpIdRef.current = id;
-      setOpenOpId(id);
       paintedRef.current = false;
       readRef.current = null;
       perfLog(id, "vault.open", "requested", { accountId, fanId }, openedAt ?? nowMs());
@@ -246,6 +227,23 @@ export function VaultPicker(props: VaultPickerProps) {
     wasOpenRef.current = open;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
+
+  const deliveredRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!open) {
+      openOpIdRef.current = null;
+      return;
+    }
+    const id = openOpIdRef.current;
+    if (!id || deliveredRef.current === id || vault.isLoading) return;
+    deliveredRef.current = id;
+    perfLog(id, "vault.open", "delivered", {
+      accountId,
+      itemCount: vault.items.length,
+      hadError: !!vault.error,
+      ...readRid("vault.open", readRef.current),
+    });
+  }, [open, vault.isLoading, vault.items.length, vault.error, accountId]);
 
   const firstUsable = useMemo<FanId | null>(
     () => firstUsableFolderId(allowedFolders, listsQ.data?.list ?? []),
@@ -399,6 +397,7 @@ export function VaultPicker(props: VaultPickerProps) {
     >
       <button
         type="button"
+        data-track="vault-close"
         onClick={onClose}
         aria-label="Close vault picker"
         className="absolute inset-0 bg-black/70 cursor-default"
@@ -440,6 +439,7 @@ export function VaultPicker(props: VaultPickerProps) {
           )}
           <button
             type="button"
+            data-track="vault-close"
             onClick={onClose}
             className="text-muted hover:text-fg w-11 h-11 md:w-6 md:h-6 inline-grid place-items-center rounded"
             title="Close (Esc)"
@@ -684,8 +684,8 @@ export function VaultPicker(props: VaultPickerProps) {
             </span>
           )}
           <div className="ml-auto flex items-center gap-2">
-            <IfButton onClick={onClose}>Cancel</IfButton>
-            <IfButton variant="primary" disabled={filterPending || historySyncing || attachableCount === 0} onClick={confirm}>
+            <IfButton data-track="vault-close" onClick={onClose}>Cancel</IfButton>
+            <IfButton data-track="vault-attach" variant="primary" disabled={filterPending || historySyncing || attachableCount === 0} onClick={confirm}>
               Attach
             </IfButton>
           </div>

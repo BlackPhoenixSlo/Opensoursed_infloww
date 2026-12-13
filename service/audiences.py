@@ -632,11 +632,17 @@ def _reconcile_exclude_list_blocking(client, list_id, members: set[int], ids: se
         members.discard(uid)
 
 
+def batch_add_users(client, list_id, uids: list[int]) -> tuple[list[int], list[int]]:
+    return of_paging.batch_add_users(client, int(list_id), uids)
+
+
 def _add_missing_blocking(client, list_id, members: set[int], ids: set[int]) -> None:
     to_add = sorted(ids - members)
+    added_batch, remaining = batch_add_users(client, list_id, to_add)
+    members.update(added_batch)
     add_fail = 0
     last_err: Exception | None = None
-    for uid in to_add:
+    for uid in remaining:
         try:
             client.add_user_to_list(list_id, uid)
         except Exception as e:  # noqa: BLE001 — per-user tolerance, see above

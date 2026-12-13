@@ -4,15 +4,19 @@
 import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
-import { armedVersion, armRead, gainedOf, isArmed, onArmed, readGate, wantsRefresh, type ReadGate } from "@/lib/ofReadGate";
+import { armRead, gainedOf, isArmed, onArmed, readGate, wantsRefresh, type ReadGate } from "@/lib/ofReadGate";
 import { NO_TAB_LEASE, onTabLease, tabLease, type TabLease } from "@/lib/viewLease";
 
 const serverLease = () => NO_TAB_LEASE;
-const serverVersion = () => 0;
+const serverArmed = () => "";
 
 export function useOfReadGate(accountIds: readonly string[], roots: readonly string[]): (accountId: string) => ReadGate {
   const lease = useSyncExternalStore(onTabLease, tabLease, serverLease);
-  const version = useSyncExternalStore(onArmed, armedVersion, serverVersion);
+  const armedMask = useSyncExternalStore(
+    onArmed,
+    () => (accountIds.length ? accountIds.map((id) => (isArmed(id) ? "1" : "0")).join("") : ""),
+    serverArmed,
+  );
   const qc = useQueryClient();
   const prev = useRef<TabLease>(NO_TAB_LEASE);
   const targetKey = accountIds.join("\n");
@@ -38,6 +42,6 @@ export function useOfReadGate(accountIds: readonly string[], roots: readonly str
   return useCallback(
     (accountId: string) => readGate({ leased: lease.leased.has(accountId), armed: isArmed(accountId) }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [lease, version],
+    [lease, armedMask],
   );
 }

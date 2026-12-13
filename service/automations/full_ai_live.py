@@ -79,7 +79,7 @@ from automations._typing_hold import (
 )
 from automations.rhythm import INLINE_MAX_S
 from db.engine import get_session
-from db.models import AiDecision, AutomationRule, Fan, FanLease, Message, ScheduledJob
+from db.models import AiDecision, Fan, FanLease, Message, ScheduledJob
 
 log = logging.getLogger("of-relay.automation.full_ai_live")
 
@@ -120,11 +120,12 @@ def _is_live(raw: str | None) -> bool:
 
 
 async def live_rule(account_id: str) -> int | None:
-    async with get_session() as s:
-        rules = (await s.execute(select(AutomationRule.id, AutomationRule.trigger_json).where(
-            AutomationRule.account_id == str(account_id), AutomationRule.kind == KIND,
-            AutomationRule.is_enabled.is_(True)).order_by(AutomationRule.id))).all()
-    return next((int(rid) for rid, raw in rules if _is_live(raw)), None)
+    from job_queue import enabled_rules_snapshot
+    aid = str(account_id)
+    for r in await enabled_rules_snapshot():
+        if r.account_id == aid and r.kind == KIND and _is_live(r.trigger_json):
+            return int(r.id)
+    return None
 
 
 async def live_accounts() -> set[str]:
@@ -147,12 +148,18 @@ def _restore_parked(aid, fan, mid):
     ).exists()
 
 
+def _burst_refused(aid: str, fan: int, mid: int) -> bool:
+    if refused := burst_refusal(aid, fan):
+        log.info("full_ai_live_enqueue_refused account=%s fan=%s msg=%s reason=%s", aid, fan, mid, refused)
+        return True
+    return False
+
+
 async def enqueue(account_id: str, fan_id: int, message_id: int, rule_id: int, *,
                   not_before: datetime | None = None) -> bool:
     from webhook_dispatch import _FULL_AI_PENDING_S, _imminent_pending_job
     aid, fan, mid = str(account_id), int(fan_id), int(message_id)
-    if refused := burst_refusal(aid, fan):
-        log.info("full_ai_live_enqueue_refused account=%s fan=%s msg=%s reason=%s", aid, fan, mid, refused)
+    if _burst_refused(aid, fan, mid):
         return False
     if await _imminent_pending_job(aid, KIND, fan, _FULL_AI_PENDING_S) is not None:
         return False
@@ -164,10 +171,14 @@ async def enqueue(account_id: str, fan_id: int, message_id: int, rule_id: int, *
     if dm is None:
         log.warning("full_ai_live_enqueue_no_dm account=%s fan=%s msg=%s", aid, fan, mid)
         return False
-    run_at = due(cfg, dm)
+    await _queue_turn(aid, fan, mid, rule_id, due(cfg, dm), not_before)
+    return True
+
+
+async def _queue_turn(aid: str, fan: int, mid: int, rule_id: int, run_at: datetime,
+                      not_before: datetime | None) -> None:
     await _queue(aid, {"only_fan_ids": [fan], "anchor": mid, "_rule_id": int(rule_id), "tries": 0},
                  max(run_at, not_before) if not_before is not None else run_at)
-    return True
 
 
 async def _queue(account_id: str, payload: dict, run_at: datetime) -> None:
@@ -252,18 +263,22 @@ async def load(account_id: str, fan_id: int, client) -> full_ai_turn.TurnFacts |
             AiDecision.account_id == aid, AiDecision.fan_id == fan, AiDecision.mode == MODE)
             .order_by(AiDecision.id))).scalars())
         f = await s.get(Fan, (aid, fan))
+        dared, due = full_ai_test.dared_of(rows), full_ai_test.dare_due_of(rows, anchor.created_at)
+        photos = bool(side[full_ai_photo.KEY]) or dared or due
+        thread_rows = None
+        if not photos and not pic_rating.flagged(f) and not pic_rating.minor_before_rating(turn, f=f):
+            thread_rows = await full_ai_chat._thread_rows(s, aid, fan, run_cut)
     if pic_rating.flagged(f):
         return None
     if pic_rating.minor_before_rating(turn, f=f):
         return _Flagged(anchor)
-    dared, due = full_ai_test.dared_of(rows), full_ai_test.dare_due_of(rows, anchor.created_at)
-    photos = bool(side[full_ai_photo.KEY]) or dared or due
     photo = await full_ai_photo.describe_turn(aid, turn, client) if photos else None
-    async with get_session() as s:
-        thread_rows, _other_lane, _tx = await full_ai_chat._reads(s, aid, fan, run_cut, turn)
-        thread_rows = [*thread_rows, *tail]     # a mid-burst Turn: her bubbles already out after his DM
-        info = {k: v for k in FAN_INFO_FIELDS
-                if f is not None and isinstance(v := getattr(f, k), str) and v.strip()}
+    if thread_rows is None:
+        async with get_session() as s:
+            thread_rows = await full_ai_chat._thread_rows(s, aid, fan, run_cut)
+    thread_rows = [*thread_rows, *tail]     # a mid-burst Turn: her bubbles already out after his DM
+    info = {k: v for k in FAN_INFO_FIELDS
+            if f is not None and isinstance(v := getattr(f, k), str) and v.strip()}
     rows, sold = await full_ai_owned.load_live(aid, fan, rows)
     k = _folds(rows, sold, anchor.created_at, tuple(cut) if cut is not None else None)
     st, _ = full_ai_chat.build_state(turn, thread_rows, k["bought"], k["offer"], pending=k["pending"],
@@ -396,11 +411,10 @@ async def _unreserve(row: dict) -> None:
         await s.execute(delete(AiDecision).where(AiDecision.id == row["id"]))
 
 
-async def _row_id(row: dict) -> int:
-    async with get_session() as s:
-        return int((await s.execute(select(AiDecision.id).where(
-            AiDecision.account_id == row["account_id"], AiDecision.fan_id == row["fan_id"],
-            AiDecision.mode == MODE, AiDecision.trigger_key == row["trigger_key"]))).scalar_one())
+async def _row_id(row: dict, *, s) -> int:
+    return int((await s.execute(select(AiDecision.id).where(
+        AiDecision.account_id == row["account_id"], AiDecision.fan_id == row["fan_id"],
+        AiDecision.mode == MODE, AiDecision.trigger_key == row["trigger_key"]))).scalar_one())
 
 
 async def _attribute(account_id: str, fan_id: int, mid: int, body: str, created_at: datetime) -> bool:
@@ -428,9 +442,10 @@ async def _dm(client, look: Look, text: str, *, ledger_anchor: str | None = None
     if send_ops.is_reconciled(res):
         return send_ops.RECONCILED
     mid = res.get("id") if isinstance(res, dict) else None
-    ok = bool(mid) and await _attribute(look.account_id, look.fan_id, int(mid), str(res.get("text") or text),
-                                        ax._parse_iso(res.get("createdAt")) or datetime.utcnow())
-    return {"id": int(mid) if mid else None, "attributed": ok, "offer_dropped": None, "unknown": False}
+    sent_at = (ax._parse_iso(res.get("createdAt")) or datetime.utcnow()) if mid else None
+    ok = bool(mid) and await _attribute(look.account_id, look.fan_id, int(mid), str(res.get("text") or text), sent_at)
+    return {"id": int(mid) if mid else None, "attributed": ok, "offer_dropped": None, "unknown": False,
+            "created_at": sent_at}
 
 
 async def _send_text(client, look: Look) -> dict:
@@ -497,7 +512,8 @@ async def _drop_unsendable(aid: str, fan: int, row: dict) -> str | None:
     return why
 
 
-async def _after_burst(aid: str, fan: int, at: tuple[datetime, int], client, landed: int) -> None:
+async def _after_burst(aid: str, fan: int, at: tuple[datetime, int], client, landed: int,
+                       last_sent_at: datetime | None = None) -> None:
     try:
         newest = await full_ai_look.newest_inbound(aid, fan)
         if newest is not None and tuple(newest) > tuple(at):
@@ -509,7 +525,9 @@ async def _after_burst(aid: str, fan: int, at: tuple[datetime, int], client, lan
         if not landed:
             return
         if platforms.for_account(aid).send_reads_chat:
-            if (sent_at := await _sent_ms(aid, fan)) is not None:
+            sent_at = (int(last_sent_at.replace(tzinfo=timezone.utc).timestamp() * 1000)
+                       if last_sent_at is not None else await _sent_ms(aid, fan))
+            if sent_at is not None:
                 read_flip.after_reply(aid, fan, sent_at)
             return
         read, read_at = await read_flip.write(aid, fan, lambda: client.mark_chat_read(fan), only_if_unread=True)
@@ -542,6 +560,8 @@ def _io(account_id: str, fan_id: int, anchor: Message, client, state: _Run,
         if gif:
             row["reply_json"]["parts"].append(gif)
         reply, landed, unknown, stop, saved = row["reply_json"], 0, False, None, True
+        last_sent_at: datetime | None = None
+        need_sent_ms = False
         skipped: list[tuple[int, str]] = []
         rating = reply.get("rerate")
         ledger_anchor = full_ai_rerate.send_anchor(int(rating["pic_id"])) if rating else None
@@ -645,6 +665,7 @@ def _io(account_id: str, fan_id: int, anchor: Message, client, state: _Run,
             if send_ops.is_reconciled(res):
                 if part is ppv:
                     ppv_reconciled = True
+                need_sent_ms = True
                 landed += 1
                 state.landed = landed
                 continue
@@ -663,8 +684,14 @@ def _io(account_id: str, fan_id: int, anchor: Message, client, state: _Run,
                 reply["cut"] = {"check": "send_error", "reason": "no_id", "index": i}
                 break
             part["message_id"] = int(mid)
+            dt = res.get("created_at") if isinstance(res.get("created_at"), datetime) else None
             if not res.get("attributed"):
-                await _attribute(aid, fan, int(mid), str(part.get("text") or ""), datetime.utcnow())
+                dt = dt or datetime.utcnow()
+                await _attribute(aid, fan, int(mid), str(part.get("text") or ""), dt)
+            if dt is not None:
+                last_sent_at = dt if last_sent_at is None or dt > last_sent_at else last_sent_at
+            else:
+                need_sent_ms = True
             landed += 1
             state.landed = landed
         if stop is not None and stop[:2] == full_ai_look.UNSENT and not landed:
@@ -691,7 +718,7 @@ def _io(account_id: str, fan_id: int, anchor: Message, client, state: _Run,
         row["status"] = ("sent" if landed else "unconfirmed" if unknown
                          else "no_send" if stop is not None or skipped else "failed")
         if landed or (stop is not None and stop[0] == "overtaken"):
-            await _after_burst(aid, fan, at, client, landed)
+            await _after_burst(aid, fan, at, client, landed, None if need_sent_ms else last_sent_at)
 
     async def record(row: dict) -> int:
         async with get_session() as s:
@@ -708,7 +735,7 @@ def _io(account_id: str, fan_id: int, anchor: Message, client, state: _Run,
                     if not state.taken:
                         log.warning("full_ai_live duplicate row account=%s fan=%s key=%s",
                                     aid, fan, row["trigger_key"])
-                    return await _row_id(row)
+                    return await _row_id(row, s=s)
             if state.refused is None:
                 await _write_facts(s, aid, fan, fan_updates(loaded or {}, row["reply_json"].get("fan_info") or {}))
             if (rating := row["reply_json"].get("rerate")) and full_ai_turn.burst_landed(row):
@@ -720,20 +747,30 @@ def _io(account_id: str, fan_id: int, anchor: Message, client, state: _Run,
 
 # `sending` rows of a dead run become `unconfirmed`: a bubble may be on OF, so never re-sent.
 async def reap(account_id: str, mine: int | None = None) -> int:
+    from db.of_writer import immediate_session
     aid = str(account_id)
     # A Turn joins _running before its own reap and writes its lease/row after it, so it must wait out a reap whose _running read missed it.
     async with _reap_locks.setdefault(aid, asyncio.Lock()):
         live = [f for a, f in _running if a == aid and f != mine]
         dead = (AiDecision.account_id == aid, AiDecision.mode == MODE, AiDecision.status == "sending",
                 AiDecision.fan_id.not_in(live))
+        lease_where = (FanLease.account_id == aid, FanLease.automation_kind == KIND,
+                       FanLease.fan_id.not_in(live))
         async with get_session() as s:
-            await s.execute(update(AiDecision).where(
-                *dead, AiDecision.offer_attempt_at.is_(None), AiDecision.offer_message_id.is_(None),
-                AiDecision.offer_price_cents.is_not(None)).values(**full_ai_ppv.OFFER_NULL))
-            n = (await s.execute(update(AiDecision).where(*dead)
-                .values(status="unconfirmed", updated_at=datetime.utcnow()))).rowcount or 0
-            await s.execute(delete(FanLease).where(FanLease.account_id == aid, FanLease.automation_kind == KIND,
-                                                   FanLease.fan_id.not_in(live)))
+            has_dead = (await s.execute(select(AiDecision.id).where(*dead).limit(1))).first() is not None
+            has_lease = (await s.execute(select(FanLease.fan_id).where(*lease_where).limit(1))).first() is not None
+        if not has_dead and not has_lease:
+            return 0
+        n = 0
+        async with immediate_session() as s:
+            if has_dead:
+                await s.execute(update(AiDecision).where(
+                    *dead, AiDecision.offer_attempt_at.is_(None), AiDecision.offer_message_id.is_(None),
+                    AiDecision.offer_price_cents.is_not(None)).values(**full_ai_ppv.OFFER_NULL))
+                n = (await s.execute(update(AiDecision).where(*dead)
+                    .values(status="unconfirmed", updated_at=datetime.utcnow()))).rowcount or 0
+            if has_lease:
+                await s.execute(delete(FanLease).where(*lease_where))
     if n:
         log.warning("full_ai_live_reaped account=%s rows=%d", aid, n)
     return n
@@ -779,9 +816,9 @@ async def _cooldown(account_id: str, fan_id: int) -> None:
     async with get_session() as s:
         until = (await s.execute(select(Fan.automation_paused_until).where(
             Fan.account_id == str(account_id), Fan.fan_id == int(fan_id)))).scalar_one_or_none()
-    if until is not None and until >= datetime.utcnow() + timedelta(seconds=COOLDOWN_S):
-        return
-    await ax.start_fan_cooldown(account_id, fan_id, cooldown_s=COOLDOWN_S)
+        if until is not None and until >= datetime.utcnow() + timedelta(seconds=COOLDOWN_S):
+            return
+        await ax.start_fan_cooldown(account_id, fan_id, cooldown_s=COOLDOWN_S, conn=s)
 
 
 async def sweep(account_id: str) -> dict:
@@ -794,10 +831,7 @@ async def sweep(account_id: str) -> dict:
     except Exception:  # noqa: BLE001 — a failed settle never costs the missed-DM recovery
         log.warning("full_ai_live sweep settle_pull failed account=%s", aid, exc_info=True)
     since = now - timedelta(seconds=SWEEP_WINDOW_S)
-    # From `messages`, not `fans.last_message_received_at`: a DM saved by a chat read or reconcile never bumps that column.
-    fans = select(Message.fan_id).where(Message.account_id == aid, Message.direction == "in",
-                                        Message.created_at >= since)
-    swept, queued, last = await _queue_ends(aid, rule_id, now, fans, since, SWEEP_MAX, after=_sweep_after.get(aid))
+    swept, queued, last = await _queue_ends(aid, rule_id, now, None, since, SWEEP_MAX, after=_sweep_after.get(aid))
     if last is None:
         _sweep_after.pop(aid, None)
     else:
@@ -832,15 +866,17 @@ async def _queue_ends(aid: str, rule_id: int, now: datetime, fans, since: dateti
         log.warning("full_ai_live_sweep_config_failed account=%s: no Turn queued", aid, exc_info=True)
         return 0, 0, None
     chat = (Message.account_id == aid, Message.direction.in_(("in", "out")),
-            or_(Message.direction == "in", _substantive_out()))
+            Message.created_at >= since, or_(Message.direction == "in", _substantive_out()))
     rn = func.row_number().over(partition_by=Message.fan_id,
                                 order_by=(Message.created_at.desc(), Message.message_id.desc())).label("rn")
-    ends = select(Message.fan_id, Message.message_id, Message.created_at, Message.direction, rn).where(
-        *chat, Message.fan_id.in_(fans)).subquery()
+    ends_q = select(Message.fan_id, Message.message_id, Message.created_at, Message.direction, rn).where(*chat)
+    if fans is not None:
+        ends_q = ends_q.where(Message.fan_id.in_(fans))
+    ends = ends_q.subquery()
     unparked = (~_restore_parked(aid, ends.c.fan_id, ends.c.message_id),) if send_ops.cells() else ()
     async with get_session() as s:
         rows = (await s.execute(select(ends.c.fan_id, ends.c.message_id, ends.c.created_at).where(
-            ends.c.rn == 1, ends.c.direction == "in", ends.c.created_at >= since, *unparked)
+            ends.c.rn == 1, ends.c.direction == "in", *unparked)
             .order_by(ends.c.created_at, ends.c.message_id))).all()
         done = {(int(f), k) for f, k in (await s.execute(select(AiDecision.fan_id, AiDecision.trigger_key).where(
             AiDecision.account_id == aid, AiDecision.mode == MODE,
@@ -858,8 +894,9 @@ async def _queue_ends(aid: str, rule_id: int, now: datetime, fans, since: dateti
     if after is not None:
         rows = ([r for r in rows if (r.created_at, int(r.message_id)) > after]
                 + [r for r in rows if (r.created_at, int(r.message_id)) <= after])
-    queued = looked = 0
+    looked = 0
     last = None
+    to_queue = []
     for r in rows:
         if int(r.fan_id) not in claimed:
             continue
@@ -872,11 +909,17 @@ async def _queue_ends(aid: str, rule_id: int, now: datetime, fans, since: dateti
         if stood is not None:
             log.debug("full_ai_live_sweep_stood_down account=%s fan=%s check=%s reason=%s", aid, r.fan_id, *stood)
             continue
-        queued += await enqueue(aid, int(r.fan_id), int(r.message_id), rule_id,
-                                not_before=not_before if int(r.fan_id) in late else None)
+        if not _burst_refused(aid, int(r.fan_id), int(r.message_id)):
+            to_queue.append(r)
     else:
         last = None
-    return swept, queued, last
+    if to_queue:
+        busy = set(await _imminent_pending_jobs(aid, KIND, {int(r.fan_id) for r in to_queue}, _FULL_AI_PENDING_S))
+        to_queue = [r for r in to_queue if int(r.fan_id) not in busy]
+    for r in to_queue:
+        await _queue_turn(aid, int(r.fan_id), int(r.message_id), rule_id, due(cfg, r),
+                          not_before if int(r.fan_id) in late else None)
+    return swept, len(to_queue), last
 
 
 async def run(account_id: str, payload: dict, *, run_id: int) -> dict:

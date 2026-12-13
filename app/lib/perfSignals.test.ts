@@ -31,6 +31,19 @@ describe("slowReduce", () => {
   ])("%s", (_n, actions, want) => {
     expect(actions.reduce(slowReduce, slowInit()).counts).toEqual(want);
   });
+
+  it("tracks maxMs, maxInputMs, maxProcMs and route per slow bucket and clears on drain", () => {
+    const actions: SlowAction[] = [
+      { type: "entry", id: 1, name: "button", duration: 240.4, inputMs: 12.6, procMs: 80.2, route: "/messages-pro/1/2" },
+      { type: "entry", id: 2, name: "button", duration: 512.8, inputMs: 9.1, procMs: 210.7, route: "/messages-pro/1/2" },
+      { type: "entry", id: 2, name: "button", duration: 999, inputMs: 999, procMs: 999 },
+    ];
+    const s = actions.reduce(slowReduce, slowInit());
+    expect(s.buckets.button).toEqual({
+      count: 2, maxMs: 512.8, maxInputMs: 12.6, maxProcMs: 210.7, route: "/messages-pro/1/2",
+    });
+    expect(slowReduce(s, { type: "drain" }).buckets).toEqual({});
+  });
 });
 
 describe("slowName", () => {

@@ -84,6 +84,8 @@ def heal(f: Fan, gone: set[int]) -> bool:
 
 async def heal_fans(account_id: str, fans: dict[int, Fan]) -> None:
     want = sorted({(fid, i) for fid, f in fans.items() for i in _ids(f)})
+    if not want:
+        return
     gone: dict[int, set[int]] = {}
     async with get_session() as s:
         for i in range(0, len(want), _CHUNK):

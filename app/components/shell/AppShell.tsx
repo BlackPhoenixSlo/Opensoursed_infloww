@@ -14,7 +14,7 @@
  */
 
 import { usePathname } from "next/navigation";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import BootSkeleton from "@/components/shell/BootSkeleton";
@@ -29,12 +29,22 @@ import { useNativeShellConfirmed } from "@/lib/nativeShell";
 import { AllPlatformsContext } from "@/lib/platform";
 import { useUpdatingBanner } from "@/lib/deployNotice";
 import { hardNavFor } from "@/lib/reloadCause";
+import { perfRouteChange } from "@/lib/perfLog";
+import { afterPaint } from "@/hooks/useVisibleWait";
 
 export const fullAppShell = lazyModule(() => import("@/components/shell/FullAppShell"));
 if (typeof window !== "undefined" && !isPopoutRoute(window.location.pathname)) preloadQuietly(fullAppShell);
 
 export default function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname() ?? "/";
+  const prevPathRef = useRef<string>(pathname);
+  useEffect(() => {
+    const prev = prevPathRef.current;
+    if (prev === pathname) return;
+    prevPathRef.current = pathname;
+    const t0 = performance.now();
+    return afterPaint(() => perfRouteChange(prev, pathname, performance.now() - t0));
+  }, [pathname]);
   const popout = rendersAlone(pathname, useNativeShellConfirmed());
   const liveBlocked = useLiveBlocked();
   const updating = useUpdatingBanner();

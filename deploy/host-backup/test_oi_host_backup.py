@@ -125,6 +125,20 @@ def test_daily_uploads_verified_bundle_and_prunes_only_old_own_files(env):
     assert not list((tmp / "out" / "pub").glob(".drive-*"))
 
 
+def test_daily_skips_while_drive_copy_fresh_and_retries_when_stale(env):
+    tmp, _, e = env
+    drive = tmp / "drive" / "Inflowwww-backups" / "pub"
+    assert run(e, "daily", "pub").returncode == 0
+    assert len(list(drive.glob("pub-*.tar.zst"))) == 1
+    r = run(e, "daily", "pub")
+    assert r.returncode == 0 and "skipped" in r.stdout
+    assert len(list(drive.glob("pub-*.tar.zst"))) == 1
+    (tmp / "state" / "pub-drive-ok").write_text("20261101T031000Z\n")
+    time.sleep(1)
+    assert run(e, "daily", "pub").returncode == 0
+    assert len(list(drive.glob("pub-*.tar.zst"))) == 2
+
+
 def test_bad_name_refused(env):
     _, _, e = env
     assert run(e, "hourly", "../x").returncode == 1

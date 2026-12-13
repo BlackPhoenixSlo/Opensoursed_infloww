@@ -5,9 +5,8 @@ import json
 import logging
 
 import run_slot
-from db.engine import get_session
-from db.models import AccountAiConfig
 
+from ._ai_config import load_ai_config_row
 from .rhythm import INLINE_MAX_S
 from ._knobs import test_mode
 
@@ -28,8 +27,7 @@ def typing_delay_seconds(text: str, wpm: float) -> float:
 async def load_typing_wpm(account_id: str) -> float:
     if test_mode():
         return 0.0
-    async with get_session() as s:
-        cfg = await s.get(AccountAiConfig, str(account_id))
+    cfg = await load_ai_config_row(account_id)
     if cfg is not None and cfg.webhook_config_json:
         try:
             d = json.loads(cfg.webhook_config_json) or {}
@@ -47,8 +45,7 @@ _DEFAULT_TYPING_INDICATOR = True
 async def load_typing_indicator(account_id: str) -> bool:
     if test_mode():
         return False
-    async with get_session() as s:
-        cfg = await s.get(AccountAiConfig, str(account_id))
+    cfg = await load_ai_config_row(account_id)
     if cfg is not None and cfg.webhook_config_json:
         try:
             d = json.loads(cfg.webhook_config_json) or {}

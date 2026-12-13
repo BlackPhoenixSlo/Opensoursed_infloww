@@ -376,7 +376,7 @@ describe("MoneyRail lease gate", () => {
     expect(listReads()).toHaveLength(FANOUT);
 
     vi.spyOn(Date, "now").mockReturnValue(t0 + 31_000);
-    const off2 = holdLease("strip", ["1002"]);
+    const off2 = await act(async () => holdLease("strip", ["1002"]));
     await flush();
     expect(listsOf("1002")).toHaveLength(4);
     expect(listsOf("1001")).toHaveLength(2);
@@ -389,7 +389,7 @@ describe("MoneyRail lease gate", () => {
     await flush();
     expect(listReads()).toHaveLength(FANOUT);
     vi.spyOn(Date, "now").mockReturnValue(Date.now() + 31_000);
-    const off = holdLease(SELECTED_SOURCE, ["1002"]);
+    const off = await act(async () => holdLease(SELECTED_SOURCE, ["1002"]));
     await flush();
     expect(listsOf("1002")).toHaveLength(4);
     expect(listsOf("1001")).toHaveLength(2);

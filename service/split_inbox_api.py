@@ -42,6 +42,32 @@ async def _upsert(s, account_id: str, cfg: dict) -> None:
     )
 
 
+def _split_view(account_id: str, config: dict[str, Any], chatter_id: str | None) -> dict[str, Any]:
+    if chatter_id is None:
+        return {"account_id": account_id, "config": config, "my_group": None}
+    return {"account_id": account_id,
+            "config": {k: v for k, v in config.items() if k != "chatter_groups"},
+            "my_group": split_inbox.bound_group(config, chatter_id)}
+
+
+async def get_split_inboxes(account_ids: list[str]) -> dict[str, dict[str, Any]]:
+    ids = list(dict.fromkeys(str(a) for a in account_ids))
+    if not ids:
+        return {}
+    since = {aid: split_inbox.generation(aid) for aid in ids}
+    async with get_session() as s:
+        resolved = await split_inbox.resolve(s, ids)
+    chatter_id = split_inbox.acting_chatter_id()
+    return {
+        aid: _split_view(
+            aid,
+            split_inbox.heal(aid, cfg, since=since[aid], inherited=inherited),
+            chatter_id,
+        )
+        for aid, (cfg, inherited) in resolved.items()
+    }
+
+
 @router.get("/admin/split-inbox")
 async def get_split_inbox(account_id: str = Query(...)) -> dict[str, Any]:
     assert_account_owned(account_id)
@@ -49,12 +75,7 @@ async def get_split_inbox(account_id: str = Query(...)) -> dict[str, Any]:
     async with get_session() as s:
         (cfg, inherited), = (await split_inbox.resolve(s, [account_id])).values()
     config = split_inbox.heal(account_id, cfg, since=generation, inherited=inherited)
-    chatter_id = split_inbox.acting_chatter_id()
-    if chatter_id is None:
-        return {"account_id": account_id, "config": config, "my_group": None}
-    return {"account_id": account_id,
-            "config": {k: v for k, v in config.items() if k != "chatter_groups"},
-            "my_group": split_inbox.bound_group(config, chatter_id)}
+    return _split_view(account_id, config, split_inbox.acting_chatter_id())
 
 
 class _ConfigBody(BaseModel):

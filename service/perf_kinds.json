@@ -23,7 +23,8 @@
       "loadEventEndMs": "num",
       "responseEndMs": "num",
       "reloadCause": ["chunk_error", "deploy_notice", "stale_build", "signed_in", "logout", "desktop_main", "username_link", "build_changed", "desktop_crash", "desktop_unresponsive", "desktop_reload", "desktop_capture", "desktop_reconnect", "desktop_relaunch", "desktop_open_chat", "unrecorded", "discarded", "other"],
-      "ua": ["chrome", "edge", "safari", "firefox", "samsung", "opera", "other"]
+      "ua": ["chrome", "edge", "safari", "firefox", "samsung", "opera", "other"],
+      "tabAgeS": "int"
     },
     "chat.list": {
       "scope": ["all", "model"],
@@ -151,9 +152,15 @@
         "button", "link", "checkbox", "radio", "switch", "tab", "menuitem", "option", "combobox", "listbox",
         "textbox", "searchbox", "slider", "spinbutton", "gridcell", "row", "treeitem", "dialog", "menu", "img",
         "send", "send-next", "clear", "ppv", "vault", "upload", "schedule", "scripts",
-        "script-card", "script-tab", "script-step", "script-skip", "drawer-tab-insights", "drawer-tab-sales", "drawer-tab-notes", "fan-row"
+        "script-card", "script-tab", "script-step", "script-skip", "drawer-tab-insights", "drawer-tab-sales", "drawer-tab-notes", "fan-row",
+        "creator-tab", "fan-tab", "fan-tab-close", "filter-chip", "vault-tile", "vault-attach", "vault-close", "chat-refresh", "drawer-toggle"
       ],
-      "count": "int"
+      "count": "int",
+      "maxMs": "num",
+      "maxInputMs": "num",
+      "maxProcMs": "num",
+      "route": "route",
+      "tabAgeS": "int"
     },
     "net": {"state": ["online", "offline"]},
     "net.queue": {"fgMs": "num"},
@@ -170,6 +177,7 @@
       "handlerMs": "num",
       "timerLateMs": "num",
       "docsOpen": "int",
+      "tabAgeS": "int",
       "cpuPressure": ["nominal", "fair", "serious", "critical"],
       "cpuPressureNow": ["nominal", "fair", "serious", "critical"]
     },
@@ -205,20 +213,27 @@
       "name": [
         "send", "emoji", "send-next", "clear", "ppv", "vault", "upload", "schedule", "scripts",
         "script-card", "script-tab", "script-step", "script-skip", "drawer-tab-insights", "drawer-tab-sales", "drawer-tab-notes", "fan-row",
+        "creator-tab", "fan-tab", "fan-tab-close", "filter-chip", "vault-tile", "vault-attach", "vault-close", "chat-refresh", "drawer-toggle",
         "role:button", "role:link", "role:checkbox", "role:radio", "role:switch", "role:tab", "role:menuitem",
         "role:option", "role:combobox", "role:listbox", "role:textbox", "role:searchbox", "role:slider",
         "role:spinbutton", "role:gridcell", "role:row", "role:treeitem", "role:dialog", "role:menu", "role:img",
         "role:div", "role:span", "role:li", "role:label", "role:p", "role:svg", "role:video"
       ],
-      "durationMs": "num"
+      "durationMs": "num",
+      "inputMs": "num",
+      "procMs": "num",
+      "route": "route",
+      "tabAgeS": "int"
     },
     "frame": {
       "blockingMs": "num", "durationMs": "num", "layoutMs": "num",
+      "renderMs": "num", "styleMs": "num", "hadInput": "bool", "route": "route", "tabAgeS": "int",
       "s1File": "jsfile", "s1Fn": "fnname", "s1Inv": ["user-callback", "event-listener", "resolve-promise", "reject-promise", "classic-script", "module-script", "other"], "s1Ms": "num",
       "s2File": "jsfile", "s2Fn": "fnname", "s2Inv": ["user-callback", "event-listener", "resolve-promise", "reject-promise", "classic-script", "module-script", "other"], "s2Ms": "num",
       "s3File": "jsfile", "s3Fn": "fnname", "s3Inv": ["user-callback", "event-listener", "resolve-promise", "reject-promise", "classic-script", "module-script", "other"], "s3Ms": "num"
     },
-    "scroll": {"gapMs": "num"},
+    "scroll": {"gapMs": "num", "route": "route", "tabAgeS": "int"},
+    "route.change": {"from": "route", "to": "route", "ms": "num", "tabAgeS": "int"},
     "scripts.open": {"accountId": "account", "count": "int", "hadError": "bool", "rid": "rid"},
     "scripts.step": {"accountId": "account", "rid": "rid"},
     "tab.machine": {
@@ -240,7 +255,8 @@
       "heapUsedMb": "num",
       "heapLimitMb": "num",
       "charging": "bool",
-      "storageQuotaLeftMb": "int"
+      "storageQuotaLeftMb": "int",
+      "deviceClass": ["mobile", "tablet", "desktop"]
     },
     "net.probe": {
       "type": ["wifi", "ethernet", "cellular", "none", "other", "unknown"],
@@ -310,7 +326,7 @@
     "dm.row": "normal", "dm.bubble": "normal", "input": "bulk", "frame": "bulk", "scroll": "bulk",
     "scripts.open": "normal", "scripts.step": "normal", "tab.machine": "normal", "net.probe": "normal",
     "net.sse": "normal", "cache.persist": "normal", "purchase.toast": "normal", "fu.generate": "normal",
-    "fu.use": "normal", "tab.alerts": "normal", "chunk.miss": "normal"
+    "fu.use": "normal", "tab.alerts": "normal", "chunk.miss": "normal", "route.change": "normal"
   },
   "budgetMs": {
     "chat.list": 3000, "chat.messages": 1200, "chat.send": 950, "vault.open": 1900, "wait.inbox.grey": 3500,
@@ -321,7 +337,7 @@
     "input": 200, "frame": 50, "scroll": 50, "scripts.open": 500, "scripts.step": 500,
     "tab": null, "vault.lists": null, "vault.media": null, "wall.media": null, "net": null, "tab.vis": null,
     "capture.stats": null, "capture.selfoff": null, "update.recovery": null, "chat.warm": null,
-    "tab.machine": null, "net.probe": null, "net.sse": null, "cache.persist": null, "purchase.toast": null,
+    "tab.machine": null, "net.probe": null, "net.sse": null, "cache.persist": null, "purchase.toast": null, "route.change": null,
     "fu.generate": null, "fu.use": null, "tab.alerts": null, "chunk.miss": null
   },
   "chatterBudgets": {

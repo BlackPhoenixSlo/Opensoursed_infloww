@@ -2,15 +2,12 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
-from db.engine import get_session
-from db.models import AccountAiConfig
-
 from . import rhythm
+from ._ai_config import load_ai_config_row
 
 
 async def load_clock_tz(account_id: str) -> int | None:
-    async with get_session() as s:
-        cfg = await s.get(AccountAiConfig, account_id)
+    cfg = await load_ai_config_row(account_id)
     if cfg is None:
         return None
     return rhythm.tz_offset_for(getattr(cfg, "timezone", None),

@@ -172,6 +172,7 @@ type Flight = {
 };
 const flights = new Map<string, Flight>();
 const bypass = new Set<string>();
+let bundleGen = 0;
 const readId = (r: Read) => `${r.field}|${r.accountId ?? ""}`;
 
 export function useScreen(s: Screen | null): void {
@@ -194,8 +195,20 @@ function live(key: string, now: number): Flight | null {
   return f;
 }
 
+function findLive(screen: Screen, now: number): Flight | null {
+  const exact = live(screenKey(screen), now);
+  if (exact || screen.kind !== "chat") return exact;
+  for (const [k, f] of [...flights]) {
+    const fs = f.screen;
+    if (!live(k, now) || fs.kind !== "chat") continue;
+    if (fs.accountId !== screen.accountId || fs.fanId !== screen.fanId) continue;
+    if (screen.lacks.every((l) => fs.lacks.includes(l))) return f;
+  }
+  return null;
+}
+
 function find(read: Read, now: number): Flight | null {
-  if (read.bundle) return live(screenKey(read.bundle), now);
+  if (read.bundle) return findLive(read.bundle, now);
   for (const [k, f] of [...flights]) if (f.screen.kind === "inbox" && live(k, now)) return f;
   return null;
 }
@@ -220,7 +233,7 @@ function start(screen: Screen, get: BundleGet): Flight {
 }
 
 export function prefetchScreen(s: Screen, get: BundleGet): Promise<unknown> {
-  return (live(screenKey(s), Date.now()) ?? start(s, get)).p;
+  return (findLive(s, Date.now()) ?? start(s, get)).p;
 }
 
 export function screenRead(url: string, accountId: string | null): Read | null {
@@ -246,15 +259,18 @@ export async function screenJoin(read: Read, get: BundleGet, signal?: AbortSigna
     if (f.served.has(readId(read))) return MISS;
     f.served.add(readId(read));
   }
+  const gen = bundleGen;
   const body = await abortable(f.p, signal);
+  if (bundleGen !== gen) return MISS;
   const fresh = f.freshAt != null ? outcome(f.fresh, read) : MISS;
   if (fresh.kind === "body" || fresh.kind === "error") return fresh;
   const o = outcome(body, read);
-  if (o.kind === "body" && o.refreshing) void refreshed(f, get, read, o.body);
+  if (o.kind === "body" && o.refreshing) void refreshed(f, get, read, o.body, gen);
   if (o.kind !== "late") return o;
   // No follow-up for chat: the relay kept the read running, its route answers.
   if (f.screen.kind === "chat") return MISS;
   const again = outcome(await abortable(followUp(f, get), signal), read);
+  if (bundleGen !== gen) return MISS;
   return again.kind === "late" ? MISS : again;
 }
 
@@ -273,8 +289,9 @@ export const REFRESH_KEYS = {
   profile: "of-profile", subscriberCounts: "of-sub-counts", newFans: "of-new-fans",
 } as const satisfies Partial<Record<Field, string>>;
 
-async function refreshed(f: Flight, get: BundleGet, read: Read, was: unknown): Promise<void> {
+async function refreshed(f: Flight, get: BundleGet, read: Read, was: unknown, gen: number): Promise<void> {
   const now = outcome(await followUp(f, get), read);
+  if (bundleGen !== gen) return;
   const key = refreshKey(read);
   if (!key) return;
   if (now.kind === "body" || now.kind === "error") {
@@ -309,6 +326,7 @@ export async function screenSettled(signal?: AbortSignal | null): Promise<void> 
 }
 
 export function forgetScreenBundles(): void {
+  bundleGen += 1;
   flights.clear();
   bypass.clear();
 }

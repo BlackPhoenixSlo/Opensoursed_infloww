@@ -9,7 +9,7 @@ vi.mock("@/lib/relay", async (orig) => ({
   relay: { get: vi.fn(), post: relayPost },
 }));
 
-import { FAN_HISTORY_SYNC_WAIT_MS, syncFanVaultHistory, useFanHistorySyncBlocking } from "./useFanVaultHistory";
+import { FAN_HISTORY_SYNC_WAIT_MS, syncFanVaultHistory, useFanHistorySync, useFanHistorySyncBlocking } from "./useFanVaultHistory";
 import { makeTestQueryClient } from "@/test-utils";
 
 let client: QueryClient;
@@ -41,4 +41,37 @@ it("a hung purchase walk keeps Attach disabled only until the cap", async () => 
   expect(result.current).toEqual({ blocking: true, checking: true });
   await act(async () => { await vi.advanceTimersByTimeAsync(FAN_HISTORY_SYNC_WAIT_MS); });
   expect(result.current).toEqual({ blocking: false, checking: true });
+});
+
+it("explicit syncFanVaultHistory and blocking vault sync use the user priority lane while passive sync stays background", async () => {
+  relayPost.mockResolvedValue({ history: { by_media: {} } });
+  const cancelSpy = vi.spyOn(client, "cancelQueries");
+  await syncFanVaultHistory(client, "acct", 11);
+  expect(relayPost).toHaveBeenLastCalledWith(
+    "/admin/vault/fan-history/sync",
+    { account_id: "acct", fan_id: 11 },
+    { accountId: "acct", priority: "user" },
+    expect.any(AbortSignal),
+  );
+  expect(cancelSpy).not.toHaveBeenCalled();
+
+  relayPost.mockClear();
+  renderHook(() => useFanHistorySyncBlocking("acct", 12, true), { wrapper });
+  await act(async () => { await Promise.resolve(); });
+  expect(relayPost).toHaveBeenLastCalledWith(
+    "/admin/vault/fan-history/sync",
+    { account_id: "acct", fan_id: 12 },
+    { accountId: "acct", priority: "user" },
+    expect.any(AbortSignal),
+  );
+
+  relayPost.mockClear();
+  renderHook(() => useFanHistorySync("acct", 13, true), { wrapper });
+  await act(async () => { await Promise.resolve(); });
+  expect(relayPost).toHaveBeenLastCalledWith(
+    "/admin/vault/fan-history/sync",
+    { account_id: "acct", fan_id: 13 },
+    { accountId: "acct", priority: "background" },
+    expect.any(AbortSignal),
+  );
 });

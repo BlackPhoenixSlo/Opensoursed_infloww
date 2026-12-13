@@ -35,7 +35,6 @@ import { creatorCached, creatorOutcome, modelSwitchState, type OpenStart } from 
 import { fromThisPage, useAccountLabel, useAccounts, usePlatformAccounts, useUngroupedPlatformAccounts } from "@/hooks/useAccounts";
 import { useUnreadBadgeFreshness } from "@/hooks/useCreatorFreshness";
 import type { CreatorFreshnessState } from "@/lib/creatorFreshness";
-import { useUnreadBadgeAge } from "@/hooks/useDataAge";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { useFanSpend } from "@/hooks/useFanSpend";
 import { useFanDrawerDefault } from "@/hooks/useFanDrawerDefault";
@@ -515,7 +514,6 @@ export function FanList({
     () => new Set((accountsQ.data?.accounts ?? []).filter((a) => sessionConnectivity(a)?.dead).map((a) => a.id)),
     [accountsQ.data],
   );
-  const unreadAge = useUnreadBadgeAge(unreadBadge.fromTotal, deadCreators);
 
   const inboxTabTitle = allCount > 0
     ? `(${allCount}) Inbox · ${BRAND_NAME}`
@@ -861,7 +859,8 @@ export function FanList({
           active={active}
           onActiveChange={pickChip}
           unreadCount={unreadCount ?? 0}
-          unreadAge={unreadAge}
+          unreadAgeSources={unreadBadge.fromTotal}
+          deadCreators={deadCreators}
           activeCount={activeCount}
           oweReplyCount={oweReplyCount}
           pinnedFolders={pinnedFolders}

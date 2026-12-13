@@ -7,6 +7,37 @@ import { cn } from "@/lib/utils";
 import { GIF_LOOP_INIT, MAX_GIF_LOOPS, gifLoopReducer, gifMounted, gifSlots, gifVisible } from "./vaultGifLoopState";
 
 const slots = gifSlots(MAX_GIF_LOOPS);
+const visSyncs = new Set<() => void>();
+const onVisChange = () => { for (const fn of [...visSyncs]) fn(); };
+function subscribeVis(fn: () => void): () => void {
+  if (visSyncs.size === 0) document.addEventListener("visibilitychange", onVisChange);
+  visSyncs.add(fn);
+  return () => {
+    visSyncs.delete(fn);
+    if (visSyncs.size === 0) document.removeEventListener("visibilitychange", onVisChange);
+  };
+}
+
+let sharedIo: IntersectionObserver | null = null;
+const ioCallbacks = new Map<Element, (visible: boolean) => void>();
+function observeGif(el: Element, cb: (visible: boolean) => void): () => void {
+  if (typeof IntersectionObserver === "undefined") return () => {};
+  if (!sharedIo) {
+    sharedIo = new IntersectionObserver((entries) => {
+      for (const e of entries) ioCallbacks.get(e.target)?.(e.isIntersecting);
+    });
+  }
+  ioCallbacks.set(el, cb);
+  sharedIo.observe(el);
+  return () => {
+    ioCallbacks.delete(el);
+    sharedIo?.unobserve(el);
+    if (ioCallbacks.size === 0 && sharedIo) {
+      sharedIo.disconnect();
+      sharedIo = null;
+    }
+  };
+}
 
 function reducedMotion(): boolean {
   return typeof window !== "undefined" && !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
@@ -53,7 +84,7 @@ export function VaultGifLoop({ src, className }: { src: string; className?: stri
       if (!on) leave();
       else if (slots.acquire(me, grant)) grant();
     };
-    document.addEventListener("visibilitychange", sync);
+    const offVis = subscribeVis(sync);
     let stop = () => {};
     if (reducedMotion()) {
       const tile = el.parentElement;
@@ -67,14 +98,12 @@ export function VaultGifLoop({ src, className }: { src: string; className?: stri
           tile.removeEventListener("pointerleave", out);
         };
       }
-    } else if (typeof IntersectionObserver !== "undefined") {
-      const io = new IntersectionObserver(([e]) => set(e.isIntersecting));
-      io.observe(el);
-      stop = () => io.disconnect();
+    } else {
+      stop = observeGif(el, set);
     }
     return () => {
       stop();
-      document.removeEventListener("visibilitychange", sync);
+      offVis();
       leave();
     };
   }, [sync, mounted]);

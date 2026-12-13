@@ -6,8 +6,17 @@ import { SLOW_MS, slowName } from "./perfSignals";
 type Meta = Record<string, unknown>;
 type Observer = "input" | "frame" | "scroll";
 export type ObserverKind = Observer | "capture.selfoff";
-type Item = { kind: ObserverKind; ts: number; meta: Meta; target?: Node | null; actor: string | null };
-export type EventEntry = PerformanceEntry & { interactionId?: number; target?: Node | null; blockingDuration?: number };
+type Item = { kind: ObserverKind; ts: number; meta: Meta; target?: Node | null; frame?: EventEntry; actor: string | null };
+export type EventEntry = PerformanceEntry & {
+  interactionId?: number;
+  target?: Node | null;
+  blockingDuration?: number;
+  processingStart?: number;
+  processingEnd?: number;
+  renderStart?: number;
+  styleAndLayoutStart?: number;
+  firstUIEventTimestamp?: number;
+};
 
 export interface ObserverDeps {
   sink: (kind: ObserverKind, meta: Meta, ts: number) => void;
@@ -17,6 +26,8 @@ export interface ObserverDeps {
   actor?: () => string | null;
   clock?: () => number;
   kindOk?: (kind: string) => boolean;
+  route?: () => string | undefined;
+  tabAgeS?: () => number | undefined;
 }
 
 export interface ObserverStats { eventTiming: boolean; loaf: boolean; handlerMs: number }
@@ -76,8 +87,8 @@ export function createObservers(deps: ObserverDeps) {
   let lastFrame: number | null = null;
   let raf: number | null = null;
 
-  function emit(kind: ObserverKind, meta: Meta, target?: Node | null): void {
-    queue.push({ kind, ts: deps.now(), meta, target, actor: deps.actor?.() ?? null });
+  function emit(kind: ObserverKind, meta: Meta, target?: Node | null, frame?: EventEntry): void {
+    queue.push({ kind, ts: deps.now(), meta, target, frame, actor: deps.actor?.() ?? null });
     cancelFlush ??= onIdle(flush, FLUSH_TIMEOUT_MS);
   }
 
@@ -89,7 +100,9 @@ export function createObservers(deps: ObserverDeps) {
       if (it.actor !== actor) continue;
       const t0 = clock();
       const name = it.kind === "input" ? inputName(it.target ?? null) : "";
-      deps.sink(it.kind, name ? { name, ...it.meta } : it.meta, it.ts);
+      const frameMeta = it.kind === "frame" && it.frame ? topScripts(it.frame) : null;
+      const meta = frameMeta ? { ...it.meta, ...frameMeta } : name ? { name, ...it.meta } : it.meta;
+      deps.sink(it.kind, meta, it.ts);
       if (it.kind !== "capture.selfoff") guard(it.kind, clock() - t0);
     }
   }
@@ -133,12 +146,32 @@ export function createObservers(deps: ObserverDeps) {
     }
   }
 
+  function contextMeta(): Meta {
+    const out: Meta = {};
+    const r = deps.route?.();
+    if (r) out.route = r;
+    const age = deps.tabAgeS?.();
+    if (typeof age === "number" && Number.isFinite(age) && age >= 0) out.tabAgeS = age;
+    return out;
+  }
+
   function onInput(es: EventEntry[]): void {
+    const origin = typeof performance !== "undefined" ? (performance as Performance & { timeOrigin?: number }).timeOrigin : undefined;
     for (const e of es) {
       const id = e.interactionId ?? 0;
       if (e.duration < SLOW_MS || id <= 0 || id === lastId) continue;
       lastId = id;
-      emit("input", { durationMs: e.duration }, e.target ?? null);
+      const meta: Meta = { durationMs: e.duration, ...contextMeta() };
+      if (typeof e.startTime === "number" && Number.isFinite(e.startTime) && e.startTime >= 0) {
+        if (typeof e.processingStart === "number" && e.processingStart >= e.startTime) {
+          meta.inputMs = round(e.processingStart - e.startTime);
+          if (typeof e.processingEnd === "number" && e.processingEnd >= e.processingStart) {
+            meta.procMs = round(e.processingEnd - e.processingStart);
+          }
+        }
+        if (typeof origin === "number" && e.startTime > 0) meta.startMs = Math.round(origin + e.startTime);
+      }
+      emit("input", meta, e.target ?? null);
     }
   }
 
@@ -146,7 +179,7 @@ export function createObservers(deps: ObserverDeps) {
     timed("frame", () => {
       for (const e of es) {
         const blocking = e.blockingDuration ?? 0;
-        if (blocking >= FRAME_MS) emit("frame", { blockingMs: blocking, durationMs: e.duration, ...topScripts(e) });
+        if (blocking >= FRAME_MS) emit("frame", { blockingMs: blocking, durationMs: e.duration, ...contextMeta() }, undefined, e);
       }
     });
   }
@@ -173,7 +206,7 @@ export function createObservers(deps: ObserverDeps) {
       lastFrame = null;
       return;
     }
-    if (lastFrame !== null && t - lastFrame > GAP_MS) emit("scroll", { gapMs: round(t - lastFrame) });
+    if (lastFrame !== null && t - lastFrame > GAP_MS) emit("scroll", { gapMs: round(t - lastFrame), ...contextMeta() });
     lastFrame = t;
     raf = requestAnimationFrame(onFrame);
   });

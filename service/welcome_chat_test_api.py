@@ -310,9 +310,9 @@ def _deduped_ppv(view: dict[str, Any] | None, prev: str) -> dict[str, Any] | Non
 
 
 def _discount_view(cfg, rs: RateState, caption: str | None = None) -> dict[str, Any] | None:
-    close = _close_of(rs)
-    offer = (wcfi_rate.first_discount_of(close, {"quoted_cents": rs.quoted_cents}, cfg.settings, caption)
-             if not rs.discounts else wcfi_rate.close_discount(close, cfg.settings, caption))
+    close, st = _close_of(rs), {"quoted_cents": rs.quoted_cents}
+    offer = (wcfi_rate.first_discount_of(close, st, cfg.settings, caption) if not rs.discounts else
+             wcfi_rate.second_discount_of(close, {**st, f"{wcfi_rate._slot(1)}_at": True}, cfg.settings, caption))
     if offer is None:
         return None
     media, cents, text, pct = offer

@@ -142,6 +142,7 @@ export function FanTabs({ activeKey, creatorId = null, onActivate, onClosed }: {
                 }}
                 type="button"
                 role="tab"
+                data-track="fan-tab"
                 aria-selected={active}
                 onPointerEnter={preloadChatSurface}
                 onFocus={preloadChatSurface}
@@ -166,6 +167,7 @@ export function FanTabs({ activeKey, creatorId = null, onActivate, onClosed }: {
               </button>
               <button
                 type="button"
+                data-track="fan-tab-close"
                 onClick={() => closeTab(key)}
                 // Sibling of the tab, not nested: a button cannot nest in a button.
                 aria-label={`Close ${t.name}`}

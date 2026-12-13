@@ -16,9 +16,7 @@ export const HAS_CACHE_KEY = "chatterly-rq-has-cache";
 
 let clearGen = 0;
 
-function stripTimestamp(body: string): string {
-  return body.replace(/"timestamp":\d+,?/, "");
-}
+const stripTimestamp = (body: string) => body.replace(/"timestamp":\d+,?/, "");
 
 function knownEmpty(): boolean {
   try {
@@ -56,6 +54,7 @@ async function run<T>(mode: IDBTransactionMode, op: (s: IDBObjectStore) => IDBRe
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE, mode);
     const req = op(tx.objectStore(STORE));
+    if (mode === "readwrite") tx.commit?.();
     tx.oncomplete = () => resolve(req.result);
     tx.onerror = tx.onabort = () => reject(tx.error ?? req.error);
   });
@@ -75,20 +74,15 @@ export function createIdbPersister(): Persister {
     async persistClient(client) {
       syncGen();
       let body: string;
-      try {
-        body = persistBody(client);
-      } catch {
-        return;
-      }
+      try { body = persistBody(client); } catch { return; }
       const key = stripTimestamp(body);
       if (lastSavedKey === key) return;
-      await run("readwrite", (s) => s.put(body, KEY))
-        .then(() => {
-          lastSavedKey = key;
-          if (knownEmpty()) setHasCache(true);
-          notePersisted();
-        })
-        .catch(() => {});
+      if (knownEmpty()) setHasCache(true);
+      try {
+        await run("readwrite", (s) => s.put(body, KEY));
+        lastSavedKey = key;
+        notePersisted();
+      } catch { }
     },
     async restoreClient() {
       syncGen();

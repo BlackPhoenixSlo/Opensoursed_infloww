@@ -499,7 +499,7 @@ export function ScriptCard({
   onToggleClamp?: () => void;
 }) {
   const textRef = useRef<HTMLDivElement>(null);
-  const overflows = useOverflowsLines(textRef, 2, raw);
+  const overflows = useOverflowsLines(textRef, 2, raw, Boolean(onToggleClamp));
   return (
     <div className="flex-1 min-w-0 flex flex-wrap sm:flex-nowrap items-start">
       <div className="shrink-0 w-[120px] self-stretch px-4 py-2 sm:border-r border-border">
@@ -651,9 +651,10 @@ export function ScriptRow({
   );
 }
 
-function useOverflowsLines(wrap: RefObject<HTMLElement | null>, lines: number, text: string): boolean {
+function useOverflowsLines(wrap: RefObject<HTMLElement | null>, lines: number, text: string, enabled = true): boolean {
   const [over, setOver] = useState(false);
   useLayoutEffect(() => {
+    if (!enabled) return;
     const el = wrap.current?.firstElementChild as HTMLElement | null;
     if (!el) return;
     const measure = () => {
@@ -665,6 +666,6 @@ function useOverflowsLines(wrap: RefObject<HTMLElement | null>, lines: number, t
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [wrap, lines, text]);
-  return over;
+  }, [wrap, lines, text, enabled]);
+  return enabled ? over : false;
 }

@@ -1,8 +1,9 @@
 "use client";
 
 
-import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useReducer, useRef, useState, type RefObject } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useReducer, useRef, useState, type MutableRefObject, type RefObject } from "react";
 import { useDeferredClick } from "@/hooks/useDeferredClick";
+import { useStableHandler } from "@/hooks/useStableHandler";
 import { createPortal } from "react-dom";
 import { MessageCircle } from "lucide-react";
 
@@ -22,7 +23,7 @@ import { cn } from "@/lib/utils";
 import { nowMs } from "@/lib/perfLog";
 import { scriptsOpenPainted, startScriptsOpen, worstRead, type RidRead } from "@/lib/sendPerf";
 import { afterPaint } from "@/hooks/useVisibleWait";
-import type { OFMessageTemplate, VaultMedia } from "@/lib/relay";
+import type { OFMessageTemplate, SavedReply, VaultMedia } from "@/lib/relay";
 import { useInflowwPalette } from "./InflowwPalette";
 import { PILL, PILL_ICON, PILL_LABEL } from "./ComposerToolbar";
 import { fmtPrice } from "@/lib/format";
@@ -33,10 +34,20 @@ import { scriptsPopoverMod } from "./scriptsPopoverChunk";
 import { entriesWithStats } from "@/components/growth/scriptStats";
 import {
   fanSentView, INITIAL, markSentSequences, paneView, rankByQuery, runningSequence, scriptsPopoverReducer, slashSheet,
-  sourceVisible, type PopoverItem,
+  sourceVisible, warmScopeReducer, type PopoverItem,
 } from "./scriptsPopoverState";
 
 export type { PickedTemplate };
+
+const localItemCache = new WeakMap<SavedReply, PopoverItem>();
+function localItem(r: SavedReply): PopoverItem {
+  let item = localItemCache.get(r);
+  if (!item) {
+    item = { pick: fromLocal(r), reply: r };
+    localItemCache.set(r, item);
+  }
+  return item;
+}
 
 function fromOF(t: OFMessageTemplate): PickedTemplate {
   return {
@@ -57,10 +68,14 @@ function fromOF(t: OFMessageTemplate): PickedTemplate {
   };
 }
 
+const SHEET_COORDS: PopoverCoords = { maxHeight: 0 };
+
 export interface TemplatePickerAnchor {
   rootRef: RefObject<HTMLDivElement | null>;
   buttonRef: RefObject<HTMLButtonElement | null>;
   pillClicks: number;
+  rectRef?: RefObject<DOMRect | null>;
+  toggleRef?: MutableRefObject<((rect?: DOMRect | null) => void) | null>;
 }
 
 export interface TemplatePickerProps {
@@ -134,42 +149,74 @@ export function TemplatePicker({
   };
   const closeManage = () => {
     dispatch({ type: "close" });
-    buttonRef.current?.focus();
+    buttonRef.current?.focus({ preventScroll: true });
   };
   const [initialOpenOp] = useState(() => (initialOpen && accountId ? startScriptsOpen(accountId) : null));
   const openOpRef = useRef<string | null>(initialOpenOp);
   const readRef = useRef<RidRead | null>(null);
-  const pick = (t: PickedTemplate, clickedAt = nowMs()) => {
+  const pick = useStableHandler((t: PickedTemplate, clickedAt: number = nowMs()) => {
     onPick(t, clickedAt);
     close();
-  };
-  const onItemClick = (t: PickedTemplate) => {
+  });
+  const onItemClick = useStableHandler((t: PickedTemplate) => {
     const clickedAt = nowMs();
     if (!onPickSend) return pick(t, clickedAt);
     const popover = popRef.current;
     deferClick(() => {
       if (popover && popover === popRef.current) pick(t, clickedAt);
     });
-  };
-  const onItemDoubleClick = (t: PickedTemplate, inputTs?: number) => {
+  });
+  const onItemDoubleClick = useStableHandler((t: PickedTemplate, inputTs?: number) => {
     if (!onPickSend) return;
     onPickSend(t, nowMs(), inputTs);
     close();
-  };
+  });
+  const stableOpenManage = useStableHandler(openManage);
   const ownRootRef = useRef<HTMLDivElement | null>(null);
   const ownButtonRef = useRef<HTMLButtonElement | null>(null);
   const rootRef = externalAnchor?.rootRef ?? ownRootRef;
   const buttonRef = externalAnchor?.buttonRef ?? ownButtonRef;
   const popRef = useRef<HTMLDivElement | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
-  const [coords, setCoords] = useState<PopoverCoords | null>(null);
+  const coordsFor = (preRead?: DOMRect | null, slashNow = slash): PopoverCoords | null => {
+    if (typeof window === "undefined") return null;
+    if (sheet && !slashNow) return SHEET_COORDS;
+    if (sheet && slashNow) {
+      const vv = window.visualViewport;
+      const view = vv ? { top: vv.offsetTop, height: vv.height } : { top: 0, height: window.innerHeight };
+      return slashSheet((rootRef.current ?? buttonRef.current)?.closest(COMPOSER)?.getBoundingClientRect().top ?? view.top + view.height, view);
+    }
+    const r = preRead ?? buttonRef.current?.getBoundingClientRect();
+    if (!r) return null;
+    const viewport = { width: window.innerWidth, height: window.innerHeight };
+    return wide
+      ? anchorPanel(r, { width: Math.min(1100, viewport.width - 16), height: 640 }, viewport, "right")
+      : anchorPanel(r, { width: 320, height: 384 }, viewport);
+  };
+  const coordsFreshRef = useRef(false);
+  const [coords, setCoords] = useState<PopoverCoords | null>(() => {
+    if (!initialOpen) return null;
+    const c = coordsFor(externalAnchor?.rectRef?.current ?? null, false);
+    if (c) coordsFreshRef.current = true;
+    return c;
+  });
   const onRead = (r: RidRead) => { readRef.current = worstRead(readRef.current, r); };
-  const tplQ = useTemplates(live ? accountId : null, onRead);
-  const replyQ = useSavedReplies(live ? accountId : null, onRead);
-  const metas = useSavedReplySequences(live && wide ? accountId : null).data ?? NO_SEQUENCE_METAS;
+  const curFanKey = accountId && fanId != null ? `${accountId}:${fanId}` : null;
+  const [warm, dispatchWarm] = useReducer(warmScopeReducer, {
+    accountId: live ? accountId : null,
+    fanKey: live ? curFanKey : null,
+  });
+  if (live && ((accountId && warm.accountId !== accountId) || (curFanKey && warm.fanKey !== curFanKey))) {
+    dispatchWarm({ type: "touch", accountId, fanKey: curFanKey });
+  }
+  const queryAccount = live || (accountId != null && warm.accountId === accountId) ? accountId : null;
+  const fanSentAccount = live || (curFanKey != null && warm.fanKey === curFanKey) ? accountId : null;
+  const tplQ = useTemplates(queryAccount, onRead);
+  const replyQ = useSavedReplies(queryAccount, onRead);
+  const metas = useSavedReplySequences(wide ? queryAccount : null).data ?? NO_SEQUENCE_METAS;
   const panel = wide && open;
   const statMap = useScriptStats(accountId, panel && !sheet);
-  const fanSentRows = useFanSentScripts(live && wide ? accountId : null, fanId);
+  const fanSentRows = useFanSentScripts(wide ? fanSentAccount : null, fanId);
   const sent = useMemo(() => fanSentView(fanSentRows), [fanSentRows]);
   const refetchReplies = replyQ.refetch;
   // Re-read on every open: a cached list can be a restored snapshot predating a script just saved.
@@ -183,7 +230,7 @@ export function TemplatePicker({
   useEffect(() => {
     if (!open) return;
     if (slash || wide) return;
-    const t = setTimeout(() => searchRef.current?.focus(), 30);
+    const t = setTimeout(() => searchRef.current?.focus({ preventScroll: true }), 30);
     return () => clearTimeout(t);
   }, [open, slash, wide]);
 
@@ -204,42 +251,52 @@ export function TemplatePicker({
 
   useLayoutEffect(() => {
     if (!open) return;
+    if (sheet && !slash) {
+      coordsFreshRef.current = false;
+      setCoords((prev) => (prev === SHEET_COORDS ? prev : SHEET_COORDS));
+      return;
+    }
+    let raf = 0;
     const update = () => {
-      if (sheet && slash) {
-        const vv = window.visualViewport;
-        const view = vv ? { top: vv.offsetTop, height: vv.height } : { top: 0, height: window.innerHeight };
-        setCoords(slashSheet((rootRef.current ?? buttonRef.current)?.closest(COMPOSER)?.getBoundingClientRect().top ?? view.top + view.height, view));
-        return;
-      }
-      const r = buttonRef.current?.getBoundingClientRect();
-      if (!r) return;
-      const viewport = { width: window.innerWidth, height: window.innerHeight };
-      setCoords(wide
-        ? anchorPanel(r, { width: Math.min(1100, viewport.width - 16), height: 640 }, viewport, "right")
-        : anchorPanel(r, { width: 320, height: 384 }, viewport));
+      raf = 0;
+      const next = coordsFor(null, slash);
+      if (next) setCoords(next);
     };
-    update();
-    window.addEventListener("resize", update);
-    window.addEventListener("scroll", update, true);
-    window.visualViewport?.addEventListener("resize", update);
-    window.visualViewport?.addEventListener("scroll", update);
+    const schedule = () => {
+      if (!raf) raf = requestAnimationFrame(update);
+    };
+    const onScroll = (e: Event) => {
+      if (popRef.current && e.target instanceof Node && popRef.current.contains(e.target)) return;
+      schedule();
+    };
+    if (coordsFreshRef.current) {
+      coordsFreshRef.current = false;
+    } else {
+      update();
+    }
+    window.addEventListener("resize", schedule);
+    window.addEventListener("scroll", onScroll, true);
+    window.visualViewport?.addEventListener("resize", schedule);
+    window.visualViewport?.addEventListener("scroll", schedule);
     const block = sheet && slash ? (rootRef.current ?? buttonRef.current)?.closest(COMPOSER) : null;
-    const ro = block && typeof ResizeObserver !== "undefined" ? new ResizeObserver(update) : null;
+    const ro = block && typeof ResizeObserver !== "undefined" ? new ResizeObserver(schedule) : null;
     if (block) ro?.observe(block);
     return () => {
+      if (raf) cancelAnimationFrame(raf);
       ro?.disconnect();
-      window.removeEventListener("resize", update);
-      window.removeEventListener("scroll", update, true);
-      window.visualViewport?.removeEventListener("resize", update);
-      window.visualViewport?.removeEventListener("scroll", update);
+      window.removeEventListener("resize", schedule);
+      window.removeEventListener("scroll", onScroll, true);
+      window.visualViewport?.removeEventListener("resize", schedule);
+      window.visualViewport?.removeEventListener("scroll", schedule);
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- coordsFor reads live refs and layout flags already listed
   }, [open, wide, sheet, slash]);
 
   const { allItems, visibleByImageFilter } = useMemo(() => {
     const welcome = (tplQ.data ?? []).find((t) => t.template === "reply_on_subscribe");
     const all: PopoverItem[] = [
       ...(welcome ? [{ pick: fromOF(welcome), reply: null }] : []),
-      ...(replyQ.data ?? []).map((r) => ({ pick: fromLocal(r), reply: r })),
+      ...(replyQ.data ?? []).map(localItem),
     ];
     return { allItems: all, visibleByImageFilter: hideImageTemplates ? all.filter((i) => templateHasNoImageMedia(i.pick)) : all };
   }, [tplQ.data, replyQ.data, hideImageTemplates]);
@@ -249,7 +306,7 @@ export function TemplatePicker({
     () => sourceVisible(visibleByImageFilter, q, pinnedScriptId, SCRIPT_SOURCE),
     [visibleByImageFilter, q, pinnedScriptId],
   );
-  const items = useMemo(() => rankByQuery(pool, q), [q, pool]);
+  const items = useMemo(() => (wide ? [] : rankByQuery(pool, q)), [wide, q, pool]);
   const { cap, hasMore, more, sentinel } = useRenderCap(items.length, `${open}|${q}`);
   const lastSent = fanSentRows?.find((row) => row.script_id)?.script_id ?? null;
   const running = useMemo(
@@ -260,9 +317,10 @@ export function TemplatePicker({
     dispatch({ type: "slash", active: slash });
     dispatch({ type: "running", ...running });
   }, [slash, running]);
+  const warmWide = wide && (open || queryAccount !== null);
   const { entries, entry, rows } = useMemo(
-    () => paneView(panel ? pool : [], metas, state, slashQuery),
-    [panel, pool, metas, state, slashQuery],
+    () => paneView(warmWide ? pool : [], metas, state, slashQuery),
+    [warmWide, pool, metas, state, slashQuery],
   );
   const shownEntries = useMemo(() => {
     const replies = panel && !sheet ? pool.flatMap((i) => (i.reply ? [i.reply] : [])) : [];
@@ -317,20 +375,32 @@ export function TemplatePicker({
     afterPaint(() => scriptsOpenPainted(id, accountId, listCount, failed, readRef.current));
   }, [listShown, accountId, listCount, err]);
 
-  const togglePill = () => {
+  const togglePill = (preReadRect?: DOMRect | null) => {
     if (open) return close();
+    const nextCoords = coordsFor(preReadRect ?? null, false);
+    if (nextCoords) {
+      coordsFreshRef.current = true;
+      setCoords(nextCoords);
+    }
     readRef.current = null;
     if (accountId) openOpRef.current = startScriptsOpen(accountId);
     dispatch({ type: "open", runningSequence: running.name, fromHistory: running.fromHistory });
   };
   const onExternalToggle = useEffectEvent(togglePill);
+  const stableToggle = useStableHandler(togglePill);
+  const extToggleRef = externalAnchor?.toggleRef;
+  useLayoutEffect(() => {
+    if (!extToggleRef) return;
+    extToggleRef.current = stableToggle;
+    return () => { extToggleRef.current = null; };
+  }, [extToggleRef, stableToggle]);
   const extClicks = externalAnchor?.pillClicks;
   const lastExtClicksRef = useRef(extClicks ?? 0);
   useLayoutEffect(() => {
     if (extClicks == null || extClicks === lastExtClicksRef.current) return;
     lastExtClicksRef.current = extClicks;
-    onExternalToggle();
-  }, [extClicks]);
+    onExternalToggle(externalAnchor?.rectRef?.current ?? null);
+  }, [extClicks, externalAnchor?.rectRef]);
 
   const portals = (<>
       {open && coords && typeof document !== "undefined" && createPortal(
@@ -378,7 +448,7 @@ export function TemplatePicker({
               onItemDoubleClick={onItemDoubleClick}
               onPick={pick}
               onPaneChange={cancelClick}
-              onManage={openManage}
+              onManage={stableOpenManage}
             />
           )) : (<>
             <div className="px-3 py-2 border-b border-border space-y-1.5">
@@ -520,7 +590,7 @@ export function TemplatePicker({
       <button
         ref={buttonRef}
         type="button"
-        onClick={togglePill}
+        onClick={() => togglePill()}
         data-track="scripts"
         disabled={!accountId}
         title="Insert saved template"

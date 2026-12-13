@@ -331,6 +331,14 @@ class Fan(Base):
             sqlite_where=text("automation_paused_until IS NOT NULL"),
             postgresql_where=text("automation_paused_until IS NOT NULL"),
         ),
+        Index(
+            "ix_fans_customs_owed",
+            "account_id",
+            "fan_id",
+            "customs_owed_at",
+            sqlite_where=text("customs_owed_at IS NOT NULL"),
+            postgresql_where=text("customs_owed_at IS NOT NULL"),
+        ),
     )
 
 
@@ -541,6 +549,16 @@ class Transaction(Base):
             postgresql_where=text("fan_id IS NOT NULL"),
         ),
         Index("ix_tx_kind", "account_id", "kind", "occurred_at"),
+        Index(
+            "ix_tx_kind_occ_cov",
+            "kind",
+            "occurred_at",
+            "account_id",
+            "status",
+            "fan_id",
+            "amount_cents",
+            "message_id",
+        ),
         Index(
             # Partial unique on the OF hash id: re-polls hit ON CONFLICT DO UPDATE (loading -> cleared); WS-pump rows (NULL) skip it.
             "uq_tx_provider_id",
@@ -966,6 +984,26 @@ class FollowupState(Base):
     sending_ctx: Mapped[str | None] = mapped_column(Text)
     unconfirmed_at: Mapped[datetime | None] = mapped_column(DateTime)
     updated_at: Mapped[datetime] = _ts_now()
+
+    __table_args__ = (
+        Index(
+            "ix_followup_state_marked",
+            "account_id",
+            "sending_at",
+            "fan_id",
+            sqlite_where=text("sending_at IS NOT NULL OR unconfirmed_at IS NOT NULL"),
+            postgresql_where=text("sending_at IS NOT NULL OR unconfirmed_at IS NOT NULL"),
+        ),
+        Index(
+            "ix_followup_state_cooldown",
+            "account_id",
+            "phase",
+            "cooldown_until",
+            "fan_id",
+            sqlite_where=text("cooldown_until IS NOT NULL"),
+            postgresql_where=text("cooldown_until IS NOT NULL"),
+        ),
+    )
 
 
 class WelcomeSent(Base):

@@ -16,6 +16,23 @@ export function LazyTemplatePicker(props: TemplatePickerProps) {
   const [engaged, setEngaged] = useState(() => props.slashQuery != null);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const buttonRef = useRef<HTMLButtonElement | null>(null);
+  const rectRef = useRef<DOMRect | null>(null);
+  const rectAtRef = useRef(0);
+  const toggleRef = useRef<((rect?: DOMRect | null) => void) | null>(null);
+  const isPhoneSheet = () =>
+    !!props.messagesPro && typeof window !== "undefined" && typeof window.matchMedia === "function"
+    && window.matchMedia("(max-width: 767.98px)").matches;
+  const captureRect = () => {
+    if (isPhoneSheet()) {
+      rectRef.current = null;
+      rectAtRef.current = 0;
+      return null;
+    }
+    const rect = buttonRef.current?.getBoundingClientRect() ?? null;
+    rectRef.current = rect;
+    rectAtRef.current = Date.now();
+    return rect;
+  };
   const preload = () => {
     preloadQuietly(templatePickerMod);
     if (props.messagesPro) preloadQuietly(scriptsPopoverMod);
@@ -53,12 +70,20 @@ export function LazyTemplatePicker(props: TemplatePickerProps) {
       <button
         ref={buttonRef}
         type="button"
-        onPointerEnter={preload}
+        onPointerEnter={() => {
+          preload();
+          captureRect();
+        }}
         onFocus={preload}
-        onPointerDown={preload}
+        onPointerDown={() => {
+          preload();
+          if (!rectRef.current || Date.now() - rectAtRef.current > 500) captureRect();
+        }}
         onClick={() => {
           preload();
-          setPillClicks((n) => n + 1);
+          const rect = isPhoneSheet() ? null : (rectRef.current ?? captureRect());
+          if (toggleRef.current) toggleRef.current(rect);
+          else setPillClicks((n) => n + 1);
         }}
         disabled={!props.accountId}
         title="Insert saved template"
@@ -70,7 +95,7 @@ export function LazyTemplatePicker(props: TemplatePickerProps) {
       {active && mod && (
         <mod.TemplatePicker
           {...props}
-          externalAnchor={{ rootRef, buttonRef, pillClicks }}
+          externalAnchor={{ rootRef, buttonRef, pillClicks, rectRef, toggleRef }}
         />
       )}
     </div>

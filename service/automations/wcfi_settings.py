@@ -47,6 +47,9 @@ RATE_DISCOUNT_CAPTION = "ok u get it cause i like ur dick"
 RATE_UNCLEAR_LINE = "mm its kinda hard to see babe 🙈 send me a clearer one and ill rate it properly"
 RATE_NOPIC_CAPTION = "ok fine u get it anyway.. still want that pic tho"
 RATE_REASK_LINE = "u still owe me that pic 👀 send it"
+RATE_FACE_NOPIC_CAPTION = "ok fine u get it anyway.. still want the whole package tho"
+FACE_AND_DICK_ASK = "send me one with ur face AND ur dick in it"
+FACE_ONLY_ASK = "ok now the same pic but with ur dick in it too"
 BOT_OPENER_LINES = ("hahahah im a bot", "send me a dic pic and im gonna rate it", "bet bots cant do that lololo")
 BOT_RATED_LINES = ("hahah ok im a bot 🤖", "u already got rated tho",
                    "send me one with ur face AND ur dick in it and ill rate the whole package 😈")
@@ -73,7 +76,7 @@ LIMITS: dict[str, tuple[float, float]] = {
     "rate_after_exchanges": (1, 10), "rate_discount_pct": (10, 90), "bot_opener_pct": (0, 100),
     "gif_only_pct": (0, 100), "early_close_lead": (1, 9), "early_tease_turns": (0, 3),
     "haggle_tease_pct": (0, 100), "haggle_max_nudges": (1, 5), "rate_nopic_asks": (0, 5),
-    "rate_nopic_wait_min": (15, 1440),
+    "rate_nopic_wait_min": (15, 1440), "bot_max_fan_messages": (0, 100),
     "sell_min": (1, SELL_CAP), "sell_max": (1, SELL_CAP), "sell_pct": (0, 100),
 }
 VARIANTS_MAX = 8
@@ -82,7 +85,7 @@ THINK_MAX_S = 60.0
 _INTS = ("max_turns", "reply_max_chars", "history_tail", "read_wpm", "rate_after_exchanges",
          "rate_discount_pct", "bot_opener_pct", "gif_only_pct", "early_close_lead",
          "early_tease_turns", "haggle_tease_pct", "haggle_max_nudges", "sell_min", "sell_max", "sell_pct",
-         "rate_nopic_asks", "rate_nopic_wait_min")
+         "rate_nopic_asks", "rate_nopic_wait_min", "bot_max_fan_messages")
 _LISTS = ("style_variants", "breather_variants", "bot_opener_lines", "bot_rated_lines")
 _EMPTY_OK = ("bot_rated_lines",)
 _LINES = ("rate_ask_line", "rate_discount_caption", "rate_unclear_line", "welcome_line", "rate_nopic_caption",
@@ -95,7 +98,7 @@ KEYS = ("max_turns", "questions", *_LISTS, "reply_temperature", "reply_max_chars
         "read_wpm", "think_s", *_SWITCHES, *_PCTS, "rate_after_exchanges", "rate_discount_pct", *_LINES,
         "bot_opener_pct", "gif_ladder", "gif_only_pct", "early_close_lead", "early_tease_turns", "haggle_tease_pct",
         "haggle_max_nudges", "sell_min", "sell_max", "sell_pct", "rate_nopic_asks", "rate_nopic_wait_min",
-        "rate_nopic_caption", "rate_reask_line", *_CHOICES)
+        "bot_max_fan_messages", "rate_nopic_caption", "rate_reask_line", *_CHOICES)
 _LEGACY = ("gif_first_by",)
 DEFAULT_THINK = tuple(wp.THINK_S[k] for k in wp.KINDS)
 
@@ -136,6 +139,7 @@ class Settings:
     rate_unclear_line: str = RATE_UNCLEAR_LINE
     rate_nopic_asks: int = 2
     rate_nopic_wait_min: int = 120
+    bot_max_fan_messages: int = 30
     rate_nopic_caption: str = RATE_NOPIC_CAPTION
     rate_reask_line: str = RATE_REASK_LINE
     rate_discount_headline: str = RATE_DISCOUNT_HEADLINE
@@ -236,7 +240,8 @@ class Settings:
                 "rate_after_exchanges": self.rate_after_exchanges, "rate_discount_pct": self.rate_discount_pct,
                 "rate_ask_line": self.rate_ask_line, "rate_discount_caption": self.rate_discount_caption,
                 "rate_unclear_line": self.rate_unclear_line, "rate_nopic_asks": self.rate_nopic_asks,
-                "rate_nopic_wait_min": self.rate_nopic_wait_min, "rate_nopic_caption": self.rate_nopic_caption,
+                "rate_nopic_wait_min": self.rate_nopic_wait_min,
+                "bot_max_fan_messages": self.bot_max_fan_messages, "rate_nopic_caption": self.rate_nopic_caption,
                 "rate_reask_line": self.rate_reask_line, "rate_discount_headline": self.rate_discount_headline,
                 "bot_opener_pct": self.bot_opener_pct, "bot_opener_lines": list(self.bot_opener_lines),
                 "bot_rated_lines": list(self.bot_rated_lines), "welcome_line": self.welcome_line,

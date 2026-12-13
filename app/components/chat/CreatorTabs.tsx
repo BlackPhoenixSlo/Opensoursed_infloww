@@ -72,8 +72,9 @@ export function CreatorTabs({ pref, onRows }: { pref: RowsPref; onRows?: (rows: 
   const { warm, hoverThen, clearHover } = useCreatorWarmUp();
   const activeId = scope.kind === "model" ? scope.accountId : null;
   const strip = useMoreToRight(open.length);
-  const { density, rows, columns } = stripLayout(useStripWidth(strip.ref), open.length, pref);
-  useLayoutEffect(() => { onRows?.(rows); }, [rows, onRows]);
+  const [wasTwo, setWasTwo] = useState(false);
+  const { density, rows, columns } = stripLayout(useStripWidth(strip.ref), open.length, pref, wasTwo);
+  useLayoutEffect(() => { setWasTwo(rows === 2); onRows?.(rows); }, [rows, onRows]);
 
   const tabRefs = useRef(new Map<string, HTMLButtonElement>());
   const addRef = useRef<HTMLButtonElement | null>(null);
@@ -131,7 +132,7 @@ export function CreatorTabs({ pref, onRows }: { pref: RowsPref; onRows?: (rows: 
   return (
     <>
       {missing?.length > 0 && <MissingCells cells={missing} />}
-      <div data-testid="mp-tab-tools" className={cn("self-center flex items-center", pref !== "one" && O.tabToolsStacked)}>
+      <div data-testid="mp-tab-tools" className={cn("self-center flex items-center", rows === 2 && O.tabToolsStacked)}>
         <SortTabs sort={sort} onSort={setSort} />
       </div>
       <div ref={strip.ref} role="tablist" aria-label="Creator tabs" data-density={density} data-rows={rows}
@@ -275,6 +276,7 @@ const CreatorTab = memo(function CreatorTab({
           ref={tabRef}
           type="button"
           role="tab"
+          data-track="creator-tab"
           aria-selected={active}
           onClick={() => onPick(id)}
           onKeyDown={(e) => {

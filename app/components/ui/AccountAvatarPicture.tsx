@@ -17,10 +17,10 @@ export type AvatarHealth = { profile?: AccountAvatar | null; settled: boolean };
 
 export function AccountAvatarPicture({ health, deferMs = 0, ...props }: PictureProps & { health?: AvatarHealth; deferMs?: number }) {
   const verified = ownAvatar(health?.profile, props.account.id);
-  const ready = useDeferredMount(deferMs);
+  const ready = useDeferredMount(deferMs > 0 ? 500 : 0, deferMs);
   const q = useAccountAvatar(props.account.id, ready && (!health || (health.settled && !verified)));
   const rawUrl = pickAvatarUrl(verified ?? q.data);
-  return <Picture key={JSON.stringify([props.account.id, rawUrl])} {...props} rawUrl={rawUrl} recoveryEnabled={!health || health.settled} />;
+  return <Picture key={JSON.stringify([props.account.id, rawUrl])} {...props} rawUrl={rawUrl} recoveryEnabled={ready && (!health || health.settled)} />;
 }
 
 function Picture({ account, letters, initialClassName, rawUrl, recoveryEnabled }: PictureProps & {

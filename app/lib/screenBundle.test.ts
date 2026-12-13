@@ -295,7 +295,7 @@ describe("screenJoin", () => {
     expect(get).toHaveBeenCalledTimes(2);
     lands[0]({ answers: [ok("1", "subscriberCounts", "B's"), ok("1", "profile", "B's")] });
     lands[1]({ answers: [ok("1", "subscriberCounts", "A's"), ok("1", "profile", "A's")] });
-    expect(await before).toEqual({ kind: "body", body: "B's" });
+    expect(await before).toEqual({ kind: "miss" });
     expect(await after).toEqual({ kind: "body", body: "A's" });
     expect(await profile).toEqual({ kind: "body", body: "A's" });
     forgetScreenBundles();

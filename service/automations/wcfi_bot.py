@@ -273,7 +273,8 @@ def _rated_open(f, c, lines, now: datetime | None = None) -> bool:
 def rated_lane(f: Fan | None, c, settings, *, allowed: bool, keys: bool, now: datetime | None = None) -> bool:
     if f is None:
         return False
-    live = _rated_alive(f, now) or second_discount_due(f) or nopic_due(f)
+    chat = _rated_alive(f, now) and getattr(c, "fan_msg_n", 0) < settings.bot_max_fan_messages
+    live = chat or second_discount_due(f) or nopic_due(f)
     if keys and (discount_ask_due(f, c, settings, now) or _discount_lane(f) and live):
         return True
     return allowed and (rated_ask_due(f, c, settings.bot_rated_lines, now) or live)

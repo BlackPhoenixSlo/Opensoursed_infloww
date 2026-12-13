@@ -67,6 +67,8 @@ from typing import Any, Iterable, Literal, NamedTuple
 
 from sqlalchemy import select
 
+import permission_cache
+import read_cache
 import vault_ai_brief
 import vault_dupes
 import vault_folder_prices
@@ -181,19 +183,35 @@ def _of_refs(raw: str | None) -> set[str]:
     return {f"of:{x}" for x in ids if x is not None}
 
 
-async def load_rows(account_id: str) -> tuple[list[dict[str, Any]], list[list[int]],
-                                              dict[int, dict[str, Any]]] | Refusal:
-    try:
-        rows = await vault_scripts._load_rows(account_id)
-        async with get_session() as s:
-            of_raw = dict((await s.execute(
-                select(VaultItem.media_id, VaultItem.of_folder_ids)
-                .where(VaultItem.account_id == account_id, VaultItem.removed_at.is_(None)))).all())
-            members = (await s.execute(
+async def _load_folder_refs(account_id: str) -> tuple[dict[int, str | None], tuple[tuple[int, int, str, str | None], ...]]:
+    tables = ("vault_items", "vault_folders", "vault_folder_items")
+    key = ("full_ai_sell_refs", str(account_id))
+    hit, cached = read_cache.get(tables, key, ttl_s=permission_cache.TTL_S)
+    if hit:
+        return cached
+    st = read_cache.stamp(tables)
+    async with get_session() as s:
+        of_raw = dict((await s.execute(
+            select(VaultItem.media_id, VaultItem.of_folder_ids)
+            .where(VaultItem.account_id == account_id, VaultItem.removed_at.is_(None)))).all())
+        members = tuple(
+            (int(mid), int(fid), name, creator)
+            for mid, fid, name, creator in (await s.execute(
                 select(VaultFolderItem.media_id, VaultFolder.id, VaultFolder.name, VaultFolder.created_by)
                 .join(VaultFolder, VaultFolder.id == VaultFolderItem.folder_id)
                 .where(VaultFolderItem.account_id == account_id, VaultFolder.account_id == account_id,
                        VaultFolder.deleted_at.is_(None)))).all()
+        )
+    res = (of_raw, members)
+    read_cache.store(tables, key, res, st)
+    return res
+
+
+async def load_rows(account_id: str) -> tuple[list[dict[str, Any]], list[list[int]],
+                                              dict[int, dict[str, Any]]] | Refusal:
+    try:
+        rows = await vault_scripts._load_rows(account_id)
+        of_raw, members = await _load_folder_refs(account_id)
         opts = await vault_settings.load(account_id)
         refs: dict[int, set[str]] = {}
         packs: dict[int, set[str]] = {}

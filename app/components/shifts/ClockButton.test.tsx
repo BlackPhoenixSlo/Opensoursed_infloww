@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { QueryClient, focusManager } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 
 import { jsonRes, renderWithProviders } from "@/test-utils";
@@ -352,5 +353,37 @@ describe("useClockHeartbeat", () => {
     fireEvent.pointerDown(window);
     await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
     expect(beats()).toBe(1);
+  });
+
+  it("NIZ count guard: ClockHeartbeat stops polling /admin/shifts/clock-status when open is null", async () => {
+    vi.useFakeTimers();
+    status = { ...idle(), open: null };
+    const statusReads = () => fetchMock.mock.calls.filter(([u]) => u === "/admin/shifts/clock-status").length;
+    renderWithProviders(<ClockHeartbeat />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+    expect(statusReads()).toBe(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(180_000); });
+    expect(statusReads()).toBe(1);
+  });
+
+  it("idle, still picks up a clock opened on another device before Auto clock out could fire, then beats", async () => {
+    vi.useFakeTimers();
+    const { queryClient } = renderWithProviders(<ClockHeartbeat />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+    status = { ...status, open: open(44) };
+    await act(async () => { await vi.advanceTimersByTimeAsync(5 * 60_000); });
+    expect(queryClient.getQueryData<Status>(CLOCK_STATUS_KEY)?.open?.clock_event_id).toBe(44);
+    fireEvent.keyDown(window, { key: "a" });
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(beats()).toBe(1);
+  });
+  it("idle, re-reads clock-status on window focus despite the app's long staleTime", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 3 * 24 * 60 * 60 * 1000 } } });
+    const { queryClient } = renderWithProviders(<ClockHeartbeat />, client);
+    await waitFor(() => expect(queryClient.getQueryData<Status>(CLOCK_STATUS_KEY)).toBeDefined());
+    status = { ...status, open: open(45) };
+    act(() => { focusManager.setFocused(false); focusManager.setFocused(true); });
+    await waitFor(() => expect(queryClient.getQueryData<Status>(CLOCK_STATUS_KEY)?.open?.clock_event_id).toBe(45));
+    focusManager.setFocused(undefined);
   });
 });

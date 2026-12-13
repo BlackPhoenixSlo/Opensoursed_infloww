@@ -427,7 +427,7 @@ describe("tab load rows", () => {
     expect(machine).toEqual({
       browserMajor: 131, shell: "desktop", shellVer: 10203, hwAccel: false, cores: 8, memGb: 8, gpu: "nvidia", os: "windows",
       arch: "x86", bits: 64, screenW: 1920, screenH: 1080, dpr: 1.25, heapUsedMb: 120.5, heapLimitMb: 4096, charging: true,
-      benchMs: 41.2, idbRttMs: 4.2, storageQuotaLeftMb: 19_968,
+      benchMs: 41.2, idbRttMs: 4.2, storageQuotaLeftMb: 19_968, deviceClass: "desktop",
     });
     expect(s.of("net.probe")).toEqual([{
       type: "wifi", effectiveType: "4g", downlinkMbps: 10, rttMs: 50, saveData: false, relayRttMs: 88.5, downKbps: 13_333, probeBytes: 250_000,
@@ -613,6 +613,38 @@ describe("measuring a slow machine does not make it slower", () => {
     visibility = "visible";
     await vi.advanceTimersByTimeAsync(1_100);
     expect(p.bench).toHaveBeenCalledTimes(1);
+  });
+
+  it("pagehide before the 60 s machine deadline still flushes sync+hint tab.machine facts once", async () => {
+    stubMachine();
+    visibility = "hidden";
+    const f = await load();
+    stubProbes(f);
+    const s = spyDeps();
+    f.startChatterFacts(s.deps);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(s.of("tab.machine")).toEqual([]);
+    for (const fn of s.unload) fn();
+    expect(s.of("tab.machine")).toHaveLength(1);
+    expect(s.of("tab.machine")[0]).toMatchObject({ cores: 8, memGb: 8, os: "windows", deviceClass: "desktop" });
+    await vi.advanceTimersByTimeAsync(65_000);
+    expect(s.of("tab.machine")).toHaveLength(1);
+  });
+
+  it("deviceClass classifies mobile, tablet and desktop", async () => {
+    const f = await load();
+    expect(f.deviceClass("ios", 390)).toBe("mobile");
+    expect(f.deviceClass("ios", 820)).toBe("tablet");
+    expect(f.deviceClass("windows", 1920)).toBe("desktop");
+    expect(f.deviceClass("macos", 640)).toBe("mobile");
+  });
+
+  it("topScripts extracts renderMs, styleMs and hadInput even when scripts array is empty", async () => {
+    const f = await load();
+    const out = f.topScripts({
+      startTime: 100, duration: 180, renderStart: 200, styleAndLayoutStart: 230, firstUIEventTimestamp: 95, scripts: [],
+    } as unknown as PerformanceEntry);
+    expect(out).toEqual({ renderMs: 80, styleMs: 50, hadInput: true });
   });
 
   it("WebGL context is released even when the renderer read throws", async () => {

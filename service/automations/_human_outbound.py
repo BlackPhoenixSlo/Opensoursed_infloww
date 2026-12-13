@@ -9,6 +9,8 @@ from attribution import _BLAST_COPY_SLACK, _norm_body
 from db.engine import get_session
 from db.models import MassRun, Message
 from messages import _queue_id_of
+import permission_cache
+import read_cache
 
 # Copied from Fastt's ai_chatter._BROADCAST_MIN_FANS.
 _BROADCAST_MIN_FANS = 5
@@ -58,6 +60,13 @@ class CopyRules:
 
     async def broadcast_bodies(self) -> frozenset[str]:
         if self._bodies is None:
+            key = ("copyrules_broadcast_bodies", self.account_id, self.automation_emp_id)
+            hit, cached = read_cache.get(("messages",), key, account_id=self.account_id,
+                                         ttl_s=permission_cache.TTL_S)
+            if hit:
+                self._bodies = cached
+                return self._bodies
+            st = read_cache.stamp(("messages",), account_id=self.account_id)
             async with get_session() as s:
                 rows = (await s.execute(
                     select(Message.fan_id, Message.body, Message.automation_kind,
@@ -70,11 +79,13 @@ class CopyRules:
             for fan_id, body, kind, mass_run_id, emp in rows:
                 if _named_human(kind, mass_run_id, emp, self.automation_emp_id):
                     continue
-                key = _norm_body(body)
-                if key:
-                    fans.setdefault(key, set()).add(int(fan_id))
+                bkey = _norm_body(body)
+                if bkey:
+                    fans.setdefault(bkey, set()).add(int(fan_id))
             self._bodies = frozenset(k for k, f in fans.items()
                                      if len(f) >= _BROADCAST_MIN_FANS)
+            read_cache.store(("messages",), key, self._bodies, st, account_id=self.account_id,
+                             ttl_s=permission_cache.TTL_S)
         return self._bodies
 
     # OF stamps a queueId on 1:1 sends too (AE: most chatter rows carry one): only a queue a mass or another fan's row carries marks a broadcast copy.
@@ -90,7 +101,13 @@ class CopyRules:
             self._queue_asked[qid] = await self._ask_queue(qid, at)
         return self._queue_asked[qid]
 
-    async def _read_queues(self) -> tuple[datetime, datetime, set[int]]:
+    async def _read_queues(self) -> tuple[datetime, datetime, frozenset[int]]:
+        tables = ("mass_runs", "mass_broadcast_cache", "messages")
+        key = ("copyrules_queues", self.account_id)
+        hit, cached = read_cache.get(tables, key, account_id=self.account_id, ttl_s=permission_cache.TTL_S)
+        if hit:
+            return cached
+        st = read_cache.stamp(tables, account_id=self.account_id)
         from db.models import MassBroadcastCache
         read_at = datetime.utcnow()
         scan_from = read_at - 2 * _QUEUE_SLACK
@@ -114,7 +131,9 @@ class CopyRules:
                 shared.add(int(x))
             except (TypeError, ValueError):
                 continue
-        return read_at, scan_from, shared
+        res = (read_at, scan_from, frozenset(shared))
+        read_cache.store(tables, key, res, st, account_id=self.account_id, ttl_s=permission_cache.TTL_S)
+        return res
 
     async def _ask_queue(self, qid: int, at: datetime) -> bool:
         q = func.json_extract(Message.raw_json, "$.queueId")
@@ -130,19 +149,27 @@ class CopyRules:
 
     async def matches_a_mass(self, key: str, at: datetime) -> bool:
         if self._masses is None or at > self._masses[0]:
-            read_at = max(datetime.utcnow(), at)
-            sent = mass_at()
-            async with get_session() as s:
-                rows = (await s.execute(
-                    select(MassRun.body, sent).where(
-                        MassRun.account_id == self.account_id,
-                        MassRun.body.is_not(None), sent.is_not(None)))).all()
-            masses: dict[str, list[datetime]] = {}
-            for body, sent_at in rows:
-                k = _norm_body(body)
-                if k:
-                    masses.setdefault(k, []).append(sent_at)
-            self._masses = read_at, masses
+            ckey = ("copyrules_masses", self.account_id)
+            hit, cached = read_cache.get(("mass_runs",), ckey, ttl_s=permission_cache.TTL_S)
+            if hit and at <= cached[0]:
+                self._masses = cached
+            else:
+                st = read_cache.stamp(("mass_runs",))
+                read_at = max(datetime.utcnow(), at)
+                sent = mass_at()
+                async with get_session() as s:
+                    rows = (await s.execute(
+                        select(MassRun.body, sent).where(
+                            MassRun.account_id == self.account_id,
+                            MassRun.body.is_not(None), sent.is_not(None)))).all()
+                masses: dict[str, list[datetime]] = {}
+                for body, sent_at in rows:
+                    k = _norm_body(body)
+                    if k:
+                        masses.setdefault(k, []).append(sent_at)
+                frozen = {k: tuple(v) for k, v in masses.items()}
+                self._masses = (read_at, frozen)
+                read_cache.store(("mass_runs",), ckey, self._masses, st, ttl_s=permission_cache.TTL_S)
         return any(abs(t - at) <= _BLAST_COPY_SLACK for t in self._masses[1].get(key, ()))
 
 

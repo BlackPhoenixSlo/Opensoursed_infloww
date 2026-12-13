@@ -6,6 +6,7 @@ import { ChevronDown, ListFilter, Lock, Mail, Pencil, RotateCw, Settings } from 
 import type { BlurMode } from "@/hooks/useBlurMode";
 import type { ChatFolder } from "@/hooks/useChatFolders";
 import type { ChatSortMode } from "@/hooks/useChatSortMode";
+import { useUnreadBadgeAge } from "@/hooks/useDataAge";
 import { MP } from "@/lib/messagesPro";
 import { extraTitle } from "@/lib/openinflowwwwExtras";
 import { cn } from "@/lib/utils";
@@ -78,7 +79,7 @@ type GearSettings = {
 };
 
 export function FanListFilters({
-  active, onActiveChange, unreadCount, unreadAge, activeCount, oweReplyCount,
+  active, onActiveChange, unreadCount, unreadAge, unreadAgeSources, deadCreators, activeCount, oweReplyCount,
   pinnedFolders, hasLists, onOpenFolderPicker,
   showInboxSelector, groupCount, group, groupCustom = false, groupLocked = false, onGroupChange,
   inboxModels, onModelGroupChange, onOpenSplitInbox,
@@ -88,6 +89,8 @@ export function FanListFilters({
   onActiveChange: (next: ActiveChip) => void;
   unreadCount: number;
   unreadAge?: ChipAge | null;
+  unreadAgeSources?: readonly string[];
+  deadCreators?: ReadonlySet<string>;
   activeCount: number;
   oweReplyCount: number;
   pinnedFolders: ChatFolder[];
@@ -138,6 +141,7 @@ export function FanListFilters({
         <div className={cn(G.sort, "flex items-center text-fg-dim")}>
           <button
             type="button"
+            data-track="chat-refresh"
             onClick={onRefresh}
             disabled={fetching}
             className={cn(O.sortButton, "grid place-items-center hover:text-fg disabled:opacity-50")}
@@ -158,7 +162,17 @@ export function FanListFilters({
           {chips.pinned && (
             <BuiltinChip filter="pinned" active={active} onActiveChange={onActiveChange} activeCount={activeCount}>Pinned</BuiltinChip>
           )}
-          <BuiltinChip filter="unread" active={active} onActiveChange={onActiveChange} count={unreadCount} age={unreadAge}>Unread</BuiltinChip>
+          {unreadAgeSources && deadCreators ? (
+            <UnreadChipWithAge
+              active={active}
+              onActiveChange={onActiveChange}
+              count={unreadCount}
+              sources={unreadAgeSources}
+              deadCreators={deadCreators}
+            />
+          ) : (
+            <BuiltinChip filter="unread" active={active} onActiveChange={onActiveChange} count={unreadCount} age={unreadAge}>Unread</BuiltinChip>
+          )}
           {chips.who_tipped && (
             <BuiltinChip filter="who_tipped" active={active} onActiveChange={onActiveChange} activeCount={activeCount}>With Tips</BuiltinChip>
           )}
@@ -448,6 +462,19 @@ function SortControl({ sortMode, onSortModeChange }: SortChoice) {
   );
 }
 
+function UnreadChipWithAge({
+  active, onActiveChange, count, sources, deadCreators,
+}: {
+  active: ActiveChip;
+  onActiveChange: (next: ActiveChip) => void;
+  count: number;
+  sources: readonly string[];
+  deadCreators: ReadonlySet<string>;
+}) {
+  const age = useUnreadBadgeAge(sources, deadCreators);
+  return <BuiltinChip filter="unread" active={active} onActiveChange={onActiveChange} count={count} age={age}>Unread</BuiltinChip>;
+}
+
 function BuiltinChip({
   filter, active, onActiveChange, count, activeCount, title, amber, age, children,
 }: {
@@ -491,6 +518,7 @@ function FilterChip({
   return (
     <button
       type="button"
+      data-track="filter-chip"
       onClick={onClick}
       title={age?.title ?? title}
       aria-pressed={active}

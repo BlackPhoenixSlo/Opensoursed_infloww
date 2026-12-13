@@ -10,7 +10,6 @@ from typing import TYPE_CHECKING
 from sqlalchemy import select
 
 from attribution import (
-    reconcile_mass_placeholder,
     write_mass_optimistic_rows,
     write_outbound_attribution,
 )
@@ -519,9 +518,6 @@ async def _run(account_id: str, payload: dict, *, run_id: int) -> dict:
             mass_run_id=mass_run_id,
             automation_kind=attr_kind,
             emit_live=True,
-        )
-        await reconcile_mass_placeholder(
-            account_id=account_id, fan_id=fan_id, mass_run_id=mass_run_id,
         )
 
     pending = [fid for fid in p.recipients if fid not in echoed_fans]

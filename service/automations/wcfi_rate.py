@@ -9,11 +9,12 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from sqlalchemy import select
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 import run_slot
 import send_ops
 from db.engine import get_session
-from db.models import Fan, Message
+from db.models import Fan, Message, SkipList
 from llm_client import LLMCapExceeded, LLMKeyError
 from of_shapes import still_url
 from side_effect_gate import burst_refusal
@@ -24,7 +25,7 @@ from . import wcfi_react
 from ._bubbles import _strip_html
 from ._inbound import TURN_NEUTRAL_KINDS
 from ._model_wait import freed_chat
-from .fan_state import fan_state, put_fan_state
+from .fan_state import fan_state, locked_fan, put_fan_state
 from .rhythm import INLINE_MAX_S
 
 if TYPE_CHECKING:
@@ -64,6 +65,7 @@ def _slot(n: int) -> str:
 
 
 _SLOT_KEYS = tuple(f"{_slot(n)}_{k}" for n in SLOTS for k in _SLOT_FIELDS)
+_PAID_KEYS = ("close_msg_id", *(f"{_slot(n)}_msg_id" for n in SLOTS))
 
 
 def discounts(st: dict) -> int:
@@ -84,7 +86,7 @@ def second_discount_pct(f, settings) -> int | None:
     st, close, p = state_of(f), fan_state(f, wcfi_offers.STATE_KEY), _slot(2)
     if any(st.get(f"{p}_{k}") for k in ("at", "sending_at", "payload")):
         return None
-    offer = close_discount(close, settings)
+    offer = second_discount_of(close, st, settings)
     return None if offer is None else offer[3]
 
 
@@ -198,6 +200,12 @@ def close_discount(close: dict, settings, caption: str | None = None) -> tuple[l
     return media, offer[0], _caption(settings, caption, offer[1]), offer[1]
 
 
+def second_discount_of(close: dict, st: dict, settings,
+                       caption: str | None = None) -> tuple[list[int], int, str, int] | None:
+    first = first_discount_of(close, st, settings) if st.get(f"{_slot(1)}_at") else None
+    return close_discount(close if first is None else {**close, "price_cents": first[1]}, settings, caption)
+
+
 def _caption(settings, body: str | None, pct: int) -> str:
     return wcfi_style.caption(settings.rate_discount_headline, body or settings.rate_discount_caption, pct,
                               settings.rich_rate_on)
@@ -222,6 +230,7 @@ class Read:
     flagged: bool = False
     shown: bool = False
     quiet_at: datetime | None = None
+    paid_any: bool = False
 
 
 def _anchor_at(st: dict) -> datetime | None:
@@ -262,9 +271,10 @@ def _minor(f, st: dict, rows: list, now: datetime, *, due: bool = False) -> bool
 
 
 async def his_words(account_id: str, fan_id: int) -> str:
+    aid, fid = str(account_id), int(fan_id)
     async with get_session() as s:
         bodies = (await s.execute(select(Message.body).where(
-            Message.account_id == str(account_id), Message.fan_id == int(fan_id), Message.direction == "in",
+            Message.account_id == aid, Message.fan_id == fid, Message.direction == "in",
             Message.is_unsent.is_(False)))).scalars().all()
     return "\n".join(_strip_html(b or "") for b in bodies)
 
@@ -284,6 +294,27 @@ async def minor_before_rating(t: _Turn, key: str, anchor: datetime | None, *, du
     return _minor(t.f, fan_state(t.f, key), rows, t.now, due=due)
 
 
+_ID_CHUNK = 500
+
+
+async def paid_message_ids(account_id: str, msg_ids: Collection[int]) -> set[int]:
+    ids = sorted({int(m) for m in msg_ids})
+    if not ids:
+        return set()
+    aid = str(account_id)
+    out: set[int] = set()
+    async with get_session() as s:
+        for i in range(0, len(ids), _ID_CHUNK):
+            out.update(int(r[0]) for r in (await s.execute(
+                select(Message.message_id).where(
+                    Message.account_id == aid,
+                    Message.message_id.in_(ids[i:i + _ID_CHUNK]),
+                    Message.is_paid.is_(True),
+                )
+            )).all())
+    return out
+
+
 async def reads(account_id: str, fans: dict[int, Fan], now: datetime | None = None) -> dict[int, Read]:
     now = now or datetime.utcnow()
     by_fan = {fid: st for fid, f in fans.items()
@@ -291,19 +322,26 @@ async def reads(account_id: str, fans: dict[int, Fan], now: datetime | None = No
     if not by_fan:
         return {}
     since = min(pic_rating.parse_iso(st["close_at"]) for st in by_fan.values())
-    close_ids = [int(st["close_msg_id"]) for st in by_fan.values() if str(st.get("close_msg_id") or "").isdigit()]
+    check_ids = sorted({m for st in by_fan.values() for k in _PAID_KEYS if (m := _msg_id(st.get(k))) is not None})
+    fan_ids = list(by_fan)
+    aid = str(account_id)
+    rows: list = []
+    paid: set[int] = set()
     async with get_session() as s:
-        rows = (await s.execute(
-            select(Message.fan_id, Message.message_id, Message.direction, Message.media_count,
-                   Message.raw_json, Message.created_at, Message.automation_kind, Message.body, Message.mass_run_id)
-            .where(Message.account_id == str(account_id), Message.fan_id.in_(list(by_fan)),
-                   Message.is_unsent.is_(False), Message.created_at > since)
-            .order_by(Message.fan_id, Message.created_at, Message.message_id)
-        )).all()
-        paid = {int(r[0]) for r in (await s.execute(
-            select(Message.message_id).where(Message.account_id == str(account_id),
-                                             Message.message_id.in_(close_ids), Message.is_paid.is_(True))
-        )).all()} if close_ids else set()
+        for i in range(0, len(fan_ids), _ID_CHUNK):
+            rows.extend((await s.execute(
+                select(Message.fan_id, Message.message_id, Message.direction, Message.media_count,
+                       Message.raw_json, Message.created_at, Message.automation_kind, Message.body, Message.mass_run_id)
+                .where(Message.account_id == aid, Message.fan_id.in_(fan_ids[i:i + _ID_CHUNK]),
+                       Message.is_unsent.is_(False), Message.created_at > since)
+                .order_by(Message.fan_id, Message.created_at, Message.message_id)
+            )).all())
+        for i in range(0, len(check_ids), _ID_CHUNK):
+            paid.update(int(r[0]) for r in (await s.execute(
+                select(Message.message_id).where(Message.account_id == aid,
+                                                 Message.message_id.in_(check_ids[i:i + _ID_CHUNK]),
+                                                 Message.is_paid.is_(True))
+            )).all())
     grouped: dict[int, list] = {}
     for r in rows:
         grouped.setdefault(int(r.fan_id), []).append(r)
@@ -319,6 +357,7 @@ async def reads(account_id: str, fans: dict[int, Fan], now: datetime | None = No
                     and str(r.message_id) not in seen and pic_rating.has_photo(r.raw_json)), None)
         ins = [r.created_at for r in after if r.direction == "in"]
         asked = pic_rating.parse_iso(st.get("rate_asked_at"))
+        fan_paid_any = any((m := _msg_id(st.get(k))) is not None and m in paid for k in _PAID_KEYS)
         out[fid] = Read(
             paid=str(st.get("close_msg_id") or "").isdigit() and int(st["close_msg_id"]) in paid,
             turns=wcfi_decide.fan_turns(r.direction for r in after),
@@ -327,7 +366,8 @@ async def reads(account_id: str, fans: dict[int, Fan], now: datetime | None = No
             flagged=_minor(fans[fid], st, mine, now),
             shown=asked is not None and any(r.direction == "in" and r.media_count and r.created_at > asked
                                             and pic_rating.has_photo(r.raw_json) for r in mine),
-            quiet_at=_quiet_at(mine, close_at))
+            quiet_at=_quiet_at(mine, close_at),
+            paid_any=fan_paid_any)
     return out
 
 
@@ -421,11 +461,16 @@ async def enter(t: _Turn) -> bool:
 
 
 async def _active_fans(account_id: str, fan_ids=None) -> dict[int, Fan]:
-    q = select(Fan).where(Fan.account_id == str(account_id), Fan.custom_fields.like(f'%"{pic_rating.STATE_KEY}"%'))
-    if fan_ids is not None:
-        q = q.where(Fan.fan_id.in_([int(x) for x in fan_ids]))
+    aid = str(account_id)
+    base = select(Fan).where(Fan.account_id == aid, Fan.custom_fields.like(f'%"{pic_rating.STATE_KEY}"%'))
+    rows: list[Fan] = []
     async with get_session() as s:
-        rows = (await s.execute(q)).scalars().all()
+        if fan_ids is None:
+            rows = list((await s.execute(base)).scalars().all())
+        else:
+            ids = sorted({int(x) for x in fan_ids})
+            for i in range(0, len(ids), _ID_CHUNK):
+                rows.extend((await s.execute(base.where(Fan.fan_id.in_(ids[i:i + _ID_CHUNK])))).scalars().all())
         s.expunge_all()
     return {int(f.fan_id): f for f in rows if active(state_of(f))}
 
@@ -436,11 +481,30 @@ def graduation_listed(fan: Fan | None, entry: tuple[str | None, datetime]) -> bo
     return st.get("graduation_skip_at") == at.isoformat() and reason == (st.get("close_reason") or "info")
 
 
-async def _close(account_id: str, fan_id: int, st: dict, kind: str) -> None:
+async def _close(account_id: str, fan_id: int, st: dict, kind: str) -> bool:
     now = datetime.utcnow()
-    inserted = await wc._skip_and_collect(account_id, fan_id, st.get("close_reason") or "info", at=now)
-    await _merge(account_id, fan_id, {"done_at": now.isoformat(), "done_reason": kind, "photo_verdicts": None,
-                                    "graduation_skip_at": now.isoformat() if inserted else None})
+    aid, fid = str(account_id), int(fan_id)
+    expected_close_at = st.get("close_at")
+    async with get_session() as s:
+        fan = await locked_fan(s, aid, fid)
+        if fan is None or not active(cur := state_of(fan)) or (
+                expected_close_at is not None and cur.get("close_at") != expected_close_at):
+            return False
+        reason = cur.get("close_reason") or st.get("close_reason") or "info"
+        inserted = await s.scalar(
+            sqlite_insert(SkipList)
+            .values(account_id=aid, fan_id=fid, reason=reason, added_at=now)
+            .on_conflict_do_nothing(index_elements=["account_id", "fan_id"])
+            .returning(SkipList.fan_id)
+        ) is not None
+        pic_rating.apply_patches(fan, {pic_rating.STATE_KEY: {
+            "done_at": now.isoformat(), "done_reason": kind, "photo_verdicts": None,
+            "graduation_skip_at": now.isoformat() if inserted else None,
+        }})
+        await wc.ax.enqueue_job(account_id, "gen_info",
+                                payload={"force_ids": [fid], "lazy_gates_force": True},
+                                session=s)
+    return True
 
 
 async def release(account_id: str, fan_ids) -> int:
@@ -448,9 +512,11 @@ async def release(account_id: str, fan_ids) -> int:
     if not ids:
         return 0
     fans = await _active_fans(account_id, ids)
+    n = 0
     for fid, f in fans.items():
-        await _close(account_id, fid, state_of(f), "full_ai")
-    return len(fans)
+        if await _close(account_id, fid, state_of(f), "full_ai"):
+            n += 1
+    return n
 
 
 async def sweep(account_id: str, now: datetime, fan_ids=None) -> int:
@@ -459,8 +525,13 @@ async def sweep(account_id: str, now: datetime, fan_ids=None) -> int:
         return 0
     from . import full_ai_owner_io
     claimed, _ = await full_ai_owner_io.stand_down(account_id, list(fans), lane=wc._PURPOSE)
-    n = await release(account_id, claimed)
+    n = 0
+    for fid in claimed:
+        if (f := fans.get(int(fid))) is not None and await _close(account_id, int(fid), state_of(f), "full_ai"):
+            n += 1
     rest = {fid: f for fid, f in fans.items() if fid not in claimed}
+    if not rest:
+        return n
     rd = await reads(account_id, rest)
     payers = await wc.content_payer_fans(account_id, set(rest))
     for fid, f in rest.items():
@@ -468,8 +539,8 @@ async def sweep(account_id: str, now: datetime, fan_ids=None) -> int:
             continue
         snap = snap_for_fan(f, rd.get(fid), now=now, content_payer=fid in payers, on=True, after=1)
         if snap is not None and (snap.bought or snap.expired):
-            await _close(account_id, fid, state_of(f), "graduated")
-            n += 1
+            if await _close(account_id, fid, state_of(f), "graduated"):
+                n += 1
     return n
 
 
@@ -508,11 +579,14 @@ async def step(t: _Turn, action: str) -> bool:
 
 
 async def _end(t, kind: str) -> None:
-    t.out.kind = kind
     if t.cfg.dry_run:
+        t.out.kind = kind
         return
-    await _close(t.cfg.account_id, t.c.fan_id, state_of(t.f), kind)
-    t.out.newly_skiplisted += 1
+    if await _close(t.cfg.account_id, t.c.fan_id, state_of(t.f), kind):
+        t.out.kind = kind
+        t.out.newly_skiplisted += 1
+    else:
+        t.out.kind = "no_anchor"
 
 
 async def _not_bought(t) -> bool:
@@ -862,6 +936,10 @@ def package_extra(extra: dict[str, Any] | None, kind: str | None, face: dict[str
     return {**(extra or {}), "kind": kind, **({"face": face} if face else {})}
 
 
+def face_only_ask(line: str) -> str:
+    return line.replace(wcfi_settings.FACE_AND_DICK_ASK, wcfi_settings.FACE_ONLY_ASK, 1)
+
+
 async def face_only(t: _Turn, pic_id: int, words: str, face: dict[str, Any], step: str, *, key: str,
                     reask_line: str | None) -> bool:
     if step == "face_only":
@@ -878,7 +956,7 @@ async def face_only(t: _Turn, pic_id: int, words: str, face: dict[str, Any], ste
     if plan.get("pic_id") == str(pic_id) and plan.get("parts"):
         parts, tries = list(plan["parts"]), int(plan.get("tries") or 0)
     else:
-        parts, tries = [*await write_face(t, face, words), *([reask_line] if reask_line else [])], 0
+        parts, tries = [*await write_face(t, face, words), *([face_only_ask(reask_line)] if reask_line else [])], 0
         if not parts:
             return False
     await save(t, {"face_plan": {"pic_id": str(pic_id), "parts": parts, "tries": tries + 1}}, key)
@@ -959,7 +1037,7 @@ async def write_face(t: _Turn, face: dict[str, Any] | None, words: str, *, purpo
 
 
 async def _paid(account_id: str, st: dict, extra: Collection[int] = ()) -> bool:
-    ids = {m for k in ("close_msg_id", *(f"{_slot(n)}_msg_id" for n in SLOTS)) if (m := _msg_id(st.get(k))) is not None}
+    ids = {m for k in _PAID_KEYS if (m := _msg_id(st.get(k))) is not None}
     ids |= set(extra)
     if not ids:
         return False
@@ -1047,11 +1125,12 @@ async def _discount(t, slot: int, *, since: datetime | None, anchor: datetime | 
         return "already"
     close = fan_state(t.f, wcfi_offers.STATE_KEY)
     nopic = still is not None
-    caption = t.cfg.settings.rate_nopic_caption if nopic else None
+    caption = None if not nopic else (wcfi_settings.RATE_FACE_NOPIC_CAPTION if fan_state(t.f, key).get("face_reask_at")
+                                      else t.cfg.settings.rate_nopic_caption)
     if held := st.get(f"{p}_payload"):
         media, cents, text = held["media_ids"], held["price_cents"], held["text"]
     elif offer := (first_discount_of(close, st, t.cfg.settings, caption) if slot == 1
-                   else close_discount(close, t.cfg.settings, caption)):
+                   else second_discount_of(close, st, t.cfg.settings, caption)):
         media, cents, text, _ = offer
         text = wcfi_style.drop_repeat_emoji([text], _strip_html(t.last_sent) or wc.last_out(t.c))[0]
     else:

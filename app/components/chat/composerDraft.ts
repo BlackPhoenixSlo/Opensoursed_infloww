@@ -48,6 +48,7 @@ import { gifPlan } from "./composerSubmit";
 import type { PickedGif } from "./GifPicker";
 import type { PickedTemplate } from "./TemplatePicker";
 import type { TaggedCreatorChoice } from "./TagCreatorsPicker";
+import { richMatches } from "./composerSignal";
 
 export const PLACEHOLDER_REASON = "Fill in the script placeholders";
 
@@ -259,7 +260,7 @@ export function richFromEditor(value: string, plainOf: (html: string) => string)
 }
 
 export function richText(d: ComposerDraft, text: string): string | null {
-  return d.rich && d.rich.plain.trim() === text.trim() ? d.rich.html : null;
+  return d.rich && richMatches(d.rich.plain, text) ? d.rich.html : null;
 }
 
 export interface FullDraft {

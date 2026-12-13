@@ -88,6 +88,12 @@ export function archClass(arch: string): string {
   return arch === "x86" || arch === "arm" ? arch : "other";
 }
 
+export function deviceClass(os: string | undefined, screenW: number | undefined): "mobile" | "tablet" | "desktop" {
+  if (os === "ios" || os === "android") return screenW != null && screenW >= 768 ? "tablet" : "mobile";
+  if (screenW != null && screenW < 768) return "mobile";
+  return "desktop";
+}
+
 const MAJOR: Record<string, RegExp> = {
   samsung: /SamsungBrowser\/(\d+)/,
   edge: /Edg(?:e|A|iOS)?\/(\d+)/,
@@ -417,8 +423,23 @@ export function scriptFile(url: unknown): string | undefined {
   return /^[A-Za-z0-9_.$-]{1,64}$/.test(base) && /\.(?:js|mjs|cjs)$/.test(base) ? base : undefined;
 }
 
-export function topScripts(entry: PerformanceEntry & { scripts?: readonly Script[] }): Meta {
+export function topScripts(
+  entry: PerformanceEntry & {
+    scripts?: readonly Script[];
+    renderStart?: number;
+    styleAndLayoutStart?: number;
+    firstUIEventTimestamp?: number;
+  },
+): Meta {
   const out: Meta = {};
+  const end = num(entry.startTime) && num(entry.duration) ? entry.startTime + entry.duration : undefined;
+  if (end !== undefined && pos(entry.renderStart) && end > entry.renderStart) {
+    out.renderMs = round1(end - entry.renderStart);
+  }
+  if (end !== undefined && pos(entry.styleAndLayoutStart) && end > entry.styleAndLayoutStart) {
+    out.styleMs = round1(end - entry.styleAndLayoutStart);
+  }
+  if (pos(entry.firstUIEventTimestamp)) out.hadInput = true;
   const layout = (entry.scripts ?? []).reduce((t, s) => t + (pos(s.forcedStyleAndLayoutDuration) ? s.forcedStyleAndLayoutDuration : 0), 0);
   if (layout > 0) out.layoutMs = round1(layout);
   const top = [...(entry.scripts ?? [])].filter((s) => num(s.duration)).sort((a, b) => b.duration - a.duration).slice(0, 3);
@@ -508,17 +529,22 @@ function machineFacts(): Promise<Machine | undefined> {
   return (held as Promise<Machine | undefined>).catch(() => undefined);
 }
 
-function startMachine(): void {
+function startMachine(beforeUnload: Deps["perfBeforeUnload"]): void {
   const known: Meta = syncFacts();
   const stopInput = onUserInput(() => { lastInput = performance.now(); });
+  let stopUnload: (() => void) | undefined;
   const send = () => {
     if (machineSent) return;
     machineSent = true;
     clearTimeout(deadline);
     stopInput();
+    stopUnload?.();
     machineLock?.abort();
-    perfLog(perfOpId("tab.machine"), "tab.machine", "done", defined({ ...known, ...heap() }));
+    const cls = deviceClass(typeof known.os === "string" ? known.os : undefined, typeof known.screenW === "number" ? known.screenW : undefined);
+    perfLog(perfOpId("tab.machine"), "tab.machine", "done", defined({ ...known, deviceClass: cls, ...heap() }));
   };
+  const maybeOff = beforeUnload(send);
+  if (typeof maybeOff === "function") stopUnload = maybeOff as () => void;
   const deadline = setTimeout(send, ROW_BY_MS);
   void Promise.all([
     hintFacts().then((h) => { Object.assign(known, h); }),
@@ -559,7 +585,7 @@ export function startChatterFacts(d: Deps): void {
   sseSince = Date.now();
   holdDocLock();
   pressure = watchPressure();
-  startMachine();
+  startMachine(d.perfBeforeUnload);
   afterPaint(() => onIdle(() => {
     void netFacts().then((net) => perfLog(perfOpId("net.probe"), "net.probe", "done", defined(net)), () => undefined);
   }, NET_IDLE_TIMEOUT_MS));

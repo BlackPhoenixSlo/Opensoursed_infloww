@@ -7,6 +7,7 @@ import { cookieValue, rememberScope } from "@/lib/screenEntry";
 import { clearPersistedCache } from "@/lib/rqPersister";
 import { forgetPush } from "@/lib/webPush";
 import { resetInline, seedInline, takeInline } from "@/lib/inlineBoot";
+import { prefetchScreen, resetScreenBundles, screenBundleKeys } from "@/lib/screenBundle";
 import { writeAuthSnapshot } from "@/lib/authSnapshot";
 
 vi.mock("@/lib/rqPersister", () => ({ clearPersistedCache: vi.fn(async () => {}) }));
@@ -300,15 +301,22 @@ describe("UserContext boot against an unreachable relay", () => {
     expect(screen.getByTestId("boot")).toHaveTextContent("settled");
   });
 
-  it("a focus revalidation adopting another user drops the unused inline answers (next agency read goes to network)", async () => {
+  it("a focus revalidation adopting another user drops the unused inline answers and screen bundles (next agency read goes to network)", async () => {
     localStorage.clear();
+    resetScreenBundles();
     seedInline({ "/admin/settings/applied": Promise.resolve({ status: 200, body: "{}" }) });
+    await prefetchScreen(
+      { kind: "chat", accountId: "150", fanId: "600", lacks: ["savedReplies", "sensitiveWords", "settings"] },
+      async () => ({ answers: [] }),
+    );
+    expect(screenBundleKeys()).toHaveLength(1);
     fetchMock.mockResolvedValueOnce(jsonRes(ALICE)).mockResolvedValue(jsonRes(BOB));
     renderProvider();
     expect(await screen.findByText("alice")).toBeInTheDocument();
     act(() => { window.dispatchEvent(new Event("focus")); });
     expect(await screen.findByText("bob")).toBeInTheDocument();
     expect(takeInline("/admin/settings/applied")).toBeNull();
+    expect(screenBundleKeys()).toEqual([]);
   });
 
   it("a boot answered by the inline /auth/me keeps the agency seed; a boot that falls back to the network drops it", async () => {

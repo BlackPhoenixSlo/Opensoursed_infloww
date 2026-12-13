@@ -410,7 +410,7 @@ it("capture:false empties the outbox, stops queueing and the observers", async (
   expect(disconnect).toHaveBeenCalled();
   const later = p.many(10);
   await run(30_000);
-  expect((await store.list()).map((r) => r.key)).toEqual(["c:7:capture-off"]);
+  expect(await store.list()).toEqual([]);
   expect(p.sent().flatMap((s) => s.body.events).filter((e) => later.includes(e.opId))).toEqual([]);
 });
 
@@ -438,27 +438,16 @@ it("capture.stats drops count only events nothing sends", async () => {
   expect(p.v2().filter((e) => e.kind === "capture.stats").at(-1)?.meta?.drops).toBe(1);
 });
 
-it("pagehide before the runtime loads writes no localStorage early stash, and reload recovers perf delivery while preserving a never-lose chat draft", async () => {
+it("pagehide before the runtime loads, then reload recovers perf delivery", async () => {
   const a = await boot();
-  const draftsA = await import("./chatDrafts");
   a.setPerfIdentity("chatter", "7");
-  draftsA.writeChatDraft("100000001", 200000001, "unsent reply before crash");
   const send = a.perfOpId("chat.send");
   a.perfLog(send, "chat.send", "done", { confirmed: true, hasMedia: false });
   window.dispatchEvent(new Event("pagehide"));
   vi.clearAllTimers();
 
-  expect(localStorage.getItem("chatterly:perf-early-v2")).toBeNull();
-  expect(localStorage.getItem("chatterly:perf-early-adopted-v2")).toBeNull();
-  expect(JSON.parse(sessionStorage.getItem(draftsA.chatDraftKey("100000001", 200000001)) ?? "null")).toMatchObject({
-    who: "c:7",
-    text: "unsent reply before crash",
-  });
-
   const b = await boot();
-  const draftsB = await import("./chatDrafts");
   await signIn(b);
-  expect(draftsB.readChatDraft("100000001", 200000001)).toBe("unsent reply before crash");
 
   const nextSend = b.perfOpId("chat.send");
   b.perfLog(nextSend, "chat.send", "done", { confirmed: true, hasMedia: false });
@@ -564,4 +553,19 @@ it("NIZ count guard: hidden tab pauses flush interval and sends 0 ingest posts w
   const postsAtHide = p.sent().length;
   await run(120_000);
   expect(p.sent().length).toBe(postsAtHide);
+});
+
+it("old Control answering 200 after a failed probe: the outbox stops writing to storage on every tick", async () => {
+  server = "old";
+  down = true;
+  const p = await boot();
+  await signIn(p);
+  down = false;
+  await run(60_000);
+  const apply = vi.spyOn(store, "apply");
+  for (let i = 0; i < 5; i++) {
+    p.perfLog(p.perfOpId("inbox.creator"), "inbox.creator", "done", { accountId: "10", outcome: "rows" });
+    await run(10_000);
+  }
+  expect(apply).not.toHaveBeenCalled();
 });

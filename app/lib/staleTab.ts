@@ -78,14 +78,14 @@ const drafts = guardCounter();
 export const holdStaleReload = sends.hold;
 export const holdDraftExtras = drafts.hold;
 
-export function staleGuards(now = Date.now()) {
+export function staleGuards(now = Date.now(), checkDialog = true) {
   return {
     route: AUTO_RELOAD_ROUTE.test(location.pathname),
     writeIdleMs: relayWriteIdleMs(now),
     stash: sendStash.size() > 0,
     draftExtras: drafts.active(),
     held: sends.active(),
-    dialog: openDialog(),
+    dialog: checkDialog ? openDialog() : false,
   };
 }
 
@@ -167,10 +167,14 @@ export function watchStaleBuild(deps: StaleWatchDeps = {}): () => void {
     return { build: await ask(now), fresh: true };
   };
 
-  const judge = (build: LiveBuild, reloaded: StaleReloads, now: number) => staleVerdict({
-    mine, live: build.id, enabled: build.staleReload, hidden: document.visibilityState === "hidden",
-    reloaded, now, inputIdleMs: now - lastInput, ...staleGuards(now),
-  });
+  const judge = (build: LiveBuild, reloaded: StaleReloads, now: number) => {
+    if (!mine || build.id === mine) return "none";
+    const hidden = document.visibilityState === "hidden";
+    return staleVerdict({
+      mine, live: build.id, enabled: build.staleReload, hidden,
+      reloaded, now, inputIdleMs: now - lastInput, ...staleGuards(now, hidden),
+    });
+  };
 
   const check = async () => {
     if (busy) return;

@@ -7,6 +7,7 @@ import type { AccountMeta, OFChatItem } from "@/lib/relay";
 import { resetCellFlagForTests } from "@/lib/cellFlag";
 import { forgetCellMap } from "@/lib/cellMap";
 import { chatsQueryKey } from "@/hooks/useChatList";
+import { dispatchCreatorFreshness } from "@/hooks/useCreatorFreshness";
 import { perfFgNow, perfIngestOff, perfLog, perfOpId } from "@/lib/perfLog";
 import { chatOpenStart, modelSwitchStart, resetVisibleWaitForTests, useVisibleWait } from "@/hooks/useVisibleWait";
 import { renderWithProviders } from "@/test-utils";
@@ -723,4 +724,47 @@ it("model.switch: a failed Creator list with no rows ends it in error with a bou
   modelSwitchStart(UP.id);
   renderWithProviders(<FanList selected={null} onSelect={vi.fn()} />, new QueryClient({ defaultOptions: { queries: { retry: false } } }));
   await waitFor(() => expect(rows("model.switch").map((r) => [r.phase, r.meta?.errName])).toEqual([["start", undefined], ["error", "network"]]), { timeout: 4_000 });
+});
+
+it("NIZ count guard: unread badge age updates re-render only the Unread chip, not FanList", async () => {
+  scope = { kind: "model", accountId: UP.id };
+  routeRelay("/api/of/v2/chats?", () => ({ list: [chat(UP.id, 200000001, "Fan On Up")], hasMore: false }));
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  let fanListRenders = 0;
+  renderWithProviders(
+    <FanList selected={null} onSelect={vi.fn()} actions={() => { fanListRenders += 1; return null; }} />,
+    qc,
+  );
+  await screen.findByText("Fan On Up", undefined, { timeout: 4_000 });
+  const now = Date.now();
+  const staleAt = now - 4 * 60_000 - 30_000;
+  act(() => {
+    dispatchCreatorFreshness(qc, "u1", {
+      type: "seeded",
+      rows: [{
+        id: UP.id,
+        freshness: {
+          account_id: UP.id, boot: 1, seq: 1, now, at: staleAt, cycle_s: 60, live: "up", live_since: 0,
+          values: { unread_total: { n: 2, at: staleAt } },
+        },
+      }],
+      receivedAt: now,
+    });
+  });
+  await screen.findByText("as of 4 min");
+  const settled = fanListRenders;
+
+  const freshNow = Date.now();
+  act(() => {
+    dispatchCreatorFreshness(qc, "u1", {
+      type: "refreshed",
+      body: {
+        account_id: UP.id, boot: 1, seq: 2, now: freshNow, at: freshNow, cycle_s: 60, live: "up", live_since: 0,
+        values: { unread_total: { n: 2, at: freshNow } },
+      },
+      receivedAt: freshNow,
+    });
+  });
+  await waitFor(() => expect(screen.queryByText("as of 4 min")).toBeNull());
+  expect(fanListRenders).toBe(settled);
 });

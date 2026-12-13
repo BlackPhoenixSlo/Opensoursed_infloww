@@ -112,6 +112,7 @@ Returns a stats dict → automation_runs.stats_json.
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 import logging
 import random
@@ -120,13 +121,15 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import Awaitable, Callable, NamedTuple
 
-from sqlalchemy import or_, select, update
+from sqlalchemy import or_, select, tuple_, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 import audience_include as _audiences  # the include-only fence (read per call)
 import automation_executor as ax  # _make_client / _parse_iso / _to_cents / lease seams
 import dm_rate
 import of_write                    # _may_have_sent, read at call time
+import permission_cache
+import read_cache
 import run_slot
 import send_ops
 import llm_client                  # call .chat at runtime so tests can patch it
@@ -158,7 +161,7 @@ from . import send_marker_decide as smd  # the send-once marker's rules (pure)
 from . import send_marker_store as smst  # ...and its SQL (looked up per call)
 from ._funnel_signals import (
     has_fan_paid_ppv, last_funnel_out_at, last_inbound_at, latest_reply,
-    replied_recipient_fans,
+    read_funnel_in_and_out, replied_recipient_fans,
 )
 from db.engine import get_session
 from db.models import (
@@ -220,8 +223,8 @@ _MAX_HOPS = 20
 # ── Model resolution (per-account / per-purpose override, 19 §4) ──────
 
 async def _load_persona(account_id: str) -> str:
-    async with get_session() as s:
-        cfg = await s.get(AccountAiConfig, account_id)
+    from ._ai_config import load_ai_config_row
+    cfg = await load_ai_config_row(account_id)
     return (cfg.persona if cfg and cfg.persona else "").strip() or (
         f"You are a warm, flirty {platforms.prompt_label(account_id)} creator chatting with one of your fans."
     )
@@ -314,16 +317,24 @@ async def _active_mass_runs(
 
 async def _load_funnel_steps(funnel_id: int) -> list[dict]:
     """Parse `mass_message_funnels.steps_json` → list of step dicts (or [])."""
+    key = ("rmf_funnel_steps", int(funnel_id))
+    hit, cached = read_cache.get(("mass_message_funnels",), key, ttl_s=permission_cache.TTL_S)
+    if hit:
+        return copy.deepcopy(cached)
+    stamp = read_cache.stamp(("mass_message_funnels",))
     async with get_session() as s:
         fn = await s.get(MassMessageFunnel, funnel_id)
     if fn is None or not fn.steps_json:
-        return []
-    try:
-        steps = json.loads(fn.steps_json)
-    except Exception:
-        log.warning("reply_mass_funnel_bad_steps_json funnel=%s", funnel_id)
-        return []
-    return [s for s in steps if isinstance(s, dict)] if isinstance(steps, list) else []
+        out: list[dict] = []
+    else:
+        try:
+            steps = json.loads(fn.steps_json)
+            out = [s for s in steps if isinstance(s, dict)] if isinstance(steps, list) else []
+        except Exception:
+            log.warning("reply_mass_funnel_bad_steps_json funnel=%s", funnel_id)
+            out = []
+    read_cache.store(("mass_message_funnels",), key, out, stamp)
+    return copy.deepcopy(out)
 
 
 def _digit_ids(raw) -> list[int]:
@@ -342,28 +353,36 @@ async def _load_account_media(funnel_id: int, account_id: str) -> dict | None:
 
     Funnel TEXT is shared across models; the MEDIA is per-account because vault
     ids don't carry between accounts."""
+    key = ("rmf_acct_media", int(funnel_id), str(account_id))
+    hit, cached = read_cache.get(("funnel_account_media",), key, ttl_s=permission_cache.TTL_S)
+    if hit:
+        return copy.deepcopy(cached)
+    stamp = read_cache.stamp(("funnel_account_media",))
     async with get_session() as s:
         row = await s.get(FunnelAccountMedia, (int(funnel_id), str(account_id)))
     if row is None:
-        return None
-    try:
-        opening = _digit_ids(json.loads(row.opening_media_ids or "[]"))
-    except Exception:
-        opening = []
-    try:
-        steps_raw = json.loads(row.steps_media_json or "{}")
-    except Exception:
-        steps_raw = {}
-    steps: dict[str, dict] = {}
-    if isinstance(steps_raw, dict):
-        for k, v in steps_raw.items():
-            if not isinstance(v, dict):
-                continue
-            steps[str(k)] = {
-                "media_files": _digit_ids(v.get("media_files")),
-                "previews": _digit_ids(v.get("previews")),
-            }
-    return {"opening": opening, "steps": steps}
+        out: dict | None = None
+    else:
+        try:
+            opening = _digit_ids(json.loads(row.opening_media_ids or "[]"))
+        except Exception:
+            opening = []
+        try:
+            steps_raw = json.loads(row.steps_media_json or "{}")
+        except Exception:
+            steps_raw = {}
+        steps: dict[str, dict] = {}
+        if isinstance(steps_raw, dict):
+            for k, v in steps_raw.items():
+                if not isinstance(v, dict):
+                    continue
+                steps[str(k)] = {
+                    "media_files": _digit_ids(v.get("media_files")),
+                    "previews": _digit_ids(v.get("previews")),
+                }
+        out = {"opening": opening, "steps": steps}
+    read_cache.store(("funnel_account_media",), key, out, stamp)
+    return copy.deepcopy(out)
 
 
 def _resolve_step_media(step: dict, acct_media: dict | None) -> tuple[list[int], list[int]]:
@@ -475,7 +494,6 @@ async def _adopt_list_recipients(
         return 0
     lo = started_at - timedelta(minutes=_ADOPT_SLACK_MIN)
     hi = started_at + timedelta(hours=_ADOPT_WINDOW_H)
-    adopted = 0
     async with get_session() as s:
         rows = (await s.execute(
             select(Message.fan_id, Message.message_id, Message.body).where(
@@ -486,13 +504,26 @@ async def _adopt_list_recipients(
                 Message.created_at <= hi,
             )
         )).all()
-        for fan_id, msg_id, body in rows:
-            if int(fan_id) in excluded or _norm_body(body) not in openers:
-                continue
-            m = await s.get(Message, (str(account_id), int(fan_id), int(msg_id)))
-            if m is not None:
-                m.mass_run_id = int(mass_run_id)
-                adopted += 1
+        hits = [
+            (int(fan_id), int(msg_id))
+            for fan_id, msg_id, body in rows
+            if int(fan_id) not in excluded and _norm_body(body) in openers
+        ]
+        if not hits:
+            return 0
+        adopted = 0
+        for i in range(0, len(hits), 400):
+            chunk = hits[i:i + 400]
+            res = await s.execute(
+                update(Message)
+                .where(
+                    Message.account_id == str(account_id),
+                    Message.mass_run_id.is_(None),
+                    tuple_(Message.fan_id, Message.message_id).in_(chunk),
+                )
+                .values(mass_run_id=int(mass_run_id))
+            )
+            adopted += int(res.rowcount or 0)
     if adopted:
         log.info("reply_mass_funnel adopted %d list-audience opener rows run=%s",
                  adopted, mass_run_id)
@@ -1012,24 +1043,43 @@ async def _discover(t: _Tick, f: _Funnel) -> list[FunnelState]:
         return dry_enrolled
     # ONE query for the whole question, not two per recipient.
     tracked = await _tracked_fans(a.mass_run_id)
+    candidates: list[int] = []
     for fan_id in sorted(await replied_recipient_fans(t.account_id, a.mass_run_id) - tracked):
         if t.k.only_fan is not None and fan_id != t.k.only_fan:
             continue
         if refused := _paid_step_refusal(t, f, fan_id, 0):
             t.tally.refused = refused
             continue
-        # They ANSWERED this funnel's opener → durable dedup ledger (R1/R2),
-        # regardless of the cutoff below. Not on a dry run: the ledger drops the fan
-        # from every later send of this funnel, and nothing ever deletes it.
-        if not t.k.dry_run:
-            await _record_responder(t.account_id, a.funnel_id, fan_id, a.mass_run_id, t.now)
+        candidates.append(int(fan_id))
+    # They ANSWERED this funnel's opener → durable dedup ledger (R1/R2),
+    # regardless of the cutoff below. Not on a dry run: the ledger drops the fan
+    # from every later send of this funnel, and nothing ever deletes it.
+    if candidates and not t.k.dry_run:
+        async with get_session() as s:
+            for i in range(0, len(candidates), 150):
+                chunk = candidates[i:i + 150]
+                await s.execute(
+                    sqlite_insert(FunnelResponder)
+                    .values([
+                        dict(
+                            account_id=str(t.account_id), funnel_id=int(a.funnel_id),
+                            fan_id=fid, mass_run_id=int(a.mass_run_id),
+                            first_replied_at=t.now,
+                        )
+                        for fid in chunk
+                    ])
+                    .on_conflict_do_nothing(index_elements=["account_id", "funnel_id", "fan_id"])
+                )
+    before_cutoff = (
+        await replied_recipient_fans(t.account_id, a.mass_run_id, before=a.discovery_closed_at)
+        if candidates and a.discovery_closed_at is not None else None
+    )
+    new_states: list[int] = []
+    for fan_id in candidates:
         # #R4: once the first mass is unsent, only a replier whose inbound landed
         # at/before the cutoff enrolls; a later one is deduped but not walked.
-        if a.discovery_closed_at is not None:
-            broadcast_at = await last_funnel_out_at(t.account_id, fan_id, a.mass_run_id)
-            last_in = await last_inbound_at(t.account_id, fan_id, since=broadcast_at)
-            if last_in is None or last_in > a.discovery_closed_at:
-                continue
+        if before_cutoff is not None and fan_id not in before_cutoff:
+            continue
         # Audience fence: the dedup row above is ALWAYS recorded (a later admit can
         # never re-send the opener), but an outside fan is not ENROLLED.
         if not await _audience_allows(t, fan_id):
@@ -1042,19 +1092,47 @@ async def _discover(t: _Tick, f: _Funnel) -> list[FunnelState]:
                 current_step=0, next_check_at=t.now, check_count=0,
                 status="pending", hops=0))
             continue
-        if await _ensure_state(a.mass_run_id, fan_id, t.now):
-            t.tally.discovered += 1
+        new_states.append(int(fan_id))
+    if new_states:
+        async with get_session() as s:
+            for i in range(0, len(new_states), 100):
+                chunk = new_states[i:i + 100]
+                res = await s.execute(
+                    sqlite_insert(FunnelState)
+                    .values([
+                        dict(
+                            mass_run_id=int(a.mass_run_id),
+                            fan_id=fid,
+                            current_step=0,
+                            next_check_at=t.now,
+                            check_count=0,
+                            status="pending",
+                            updated_at=t.now,
+                        )
+                        for fid in chunk
+                    ])
+                    .on_conflict_do_nothing(index_elements=["mass_run_id", "fan_id"])
+                )
+                t.tally.discovered += int(res.rowcount or 0)
     return dry_enrolled
 
 
-async def _facts(t: _Tick, entry: fd.Entry, fan_id: int, a: _Anchor) -> fd.Facts:
+async def _facts(
+    t: _Tick, entry: fd.Entry, fan_id: int, a: _Anchor, *, session=None, pre=None,
+) -> fd.Facts:
     """Branching FACTS, gathered once: #30 "offer taken" (a PPV unlocked since this
     funnel's baseline — our own last PPV, else the broadcast time), whether the fan
     replied since our last funnel message, and that reply's text."""
     paid_since = fd.offer_since(entry, a.started_at)
+    if session is None:
+        async with get_session() as s:
+            return await _facts(t, entry, fan_id, a, session=s, pre=pre)
     bought = bool(paid_since is not None and await has_fan_paid_ppv(
-        t.account_id, fan_id, paid_since))
-    last_out = await last_funnel_out_at(t.account_id, fan_id, a.mass_run_id)
+        t.account_id, fan_id, paid_since, session=session))
+    last_out, in_row = (
+        pre if pre is not None
+        else await read_funnel_in_and_out(t.account_id, fan_id, a.mass_run_id, session=session)
+    )
     # A step confirmed with no tagged out row ("It went through", no hint) floors
     # the cutoff at its Sent time: an older reply is no reply to it. A tagged row
     # inside the attempt's window is that send (OF's clock may read before our
@@ -1062,8 +1140,10 @@ async def _facts(t: _Tick, entry: fd.Entry, fan_id: int, a: _Anchor) -> fd.Facts
     cutoff, sent_at = last_out, entry.confirmed_sent_at
     if sent_at is not None and (last_out is None or last_out < smd.lookup_since(sent_at)):
         cutoff = sent_at
-    # One query answers both "replied since?" and "with what text?".
-    replied, reply_text = await latest_reply(t.account_id, fan_id, cutoff)
+    if in_row is not None and (cutoff is None or (in_row[0] is not None and in_row[0] > cutoff)):
+        replied, reply_text = True, in_row[2]
+    else:
+        replied, reply_text = False, ""
     substantive = is_substantive_msg(reply_text) if reply_text else False
     return fd.Facts(replied=replied, bought=bought, substantive=substantive,
                     reply_text=reply_text)
@@ -1198,9 +1278,12 @@ async def _leased_step(t: _Tick, f: _Funnel, cs: FunnelState, entry: fd.Entry) -
     """The fan's lease is held: facts → Checked; on Generate compose and send once."""
     fan_id, c = int(cs.fan_id), entry.current_step
     step = f.script.steps[c]
-    in_key = await _turn_watch.newest_in(t.account_id, fan_id)
     began = datetime.utcnow()
-    facts = await _facts(t, entry, fan_id, f.a)
+    async with get_session() as s:
+        pre = await read_funnel_in_and_out(t.account_id, fan_id, f.a.mass_run_id, session=s)
+        in_row = pre[1]
+        in_key = None if in_row is None else (_turn_watch._dt(in_row[0]), int(in_row[1]))
+        facts = await _facts(t, entry, fan_id, f.a, session=s, pre=pre)
     nxt = step.get("next")
     if not facts.bought or (isinstance(nxt, dict) and nxt.get("bought") is not None):
         facts = await _keyword_jev(t, step, facts)

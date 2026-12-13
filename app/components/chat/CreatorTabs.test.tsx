@@ -1121,14 +1121,15 @@ describe("CreatorTabs: density and rows", () => {
   });
 
   it("two rows lay the header controls out in columns with a 2x2 toggle grid; one row folds BoxNotif + PopNotif into one slot", async () => {
+    stripWidth(300);
     const rows = renderHeader();
+    await userEvent.click(rows);
     const controls = screen.getByTestId("mp-header-controls");
     expect(controls).toHaveAttribute("data-stacked", "true");
     const grid = screen.getByTestId("mp-header-toggles");
     expect(within(grid).getAllByRole("switch").map((s) => s.textContent)).toEqual(["Rows", "BoxNotif", "SFW", "PopNotif"]);
     expect(screen.queryByRole("group", { name: "Notifications switches" })).toBeNull();
 
-    await userEvent.click(rows);
     await userEvent.click(rows);
     expect(screen.getByTestId("mp-header-controls")).toHaveAttribute("data-stacked", "false");
     const pair = within(screen.getByRole("group", { name: "Notifications switches" }));
@@ -1144,12 +1145,13 @@ describe("CreatorTabs: density and rows", () => {
     expect(tablist().dataset).toMatchObject({ density: "full", rows: "1" });
   });
 
-  it("auto, few Creators: one row with short names, Rows reads off", async () => {
+  it("auto, few Creators: one row with short names, Rows reads off, controls stay one row", async () => {
     stripWidth(300);
     const rows = renderHeader();
     await screen.findByRole("tab", { name: "Zed Creator 3 unread" });
     expect(tablist().dataset).toMatchObject({ density: "short", rows: "1" });
     expect(rows).toHaveAttribute("aria-checked", "false");
+    expect(screen.getByTestId("mp-header-controls")).toHaveAttribute("data-stacked", "false");
   });
 
   it("auto, too many Creators for letters: two rows, Rows reads on", async () => {
@@ -1158,6 +1160,7 @@ describe("CreatorTabs: density and rows", () => {
     await screen.findByRole("tab", { name: "Zed Creator 3 unread" });
     expect(tablist().dataset).toMatchObject({ rows: "2" });
     expect(rows).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByTestId("mp-header-controls")).toHaveAttribute("data-stacked", "true");
   });
 
   it("Rows turned on, names do not fit in one row: two rows keep the names", async () => {

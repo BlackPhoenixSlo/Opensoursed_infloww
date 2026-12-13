@@ -5,11 +5,16 @@ import { use, useMemo } from "react";
 
 import * as chatSurfaceModule from "@/components/chat/ChatSurface";
 import { primeChatSurface } from "@/components/chat/LazyChatSurface";
+import { preloadFanList } from "@/components/chat/LazyFanList";
 import { MessagesPro } from "@/components/chat/MessagesPro";
 import { ModelGroupProvider } from "@/contexts/ModelGroupContext";
+import { LG } from "@/hooks/useIsDesktop";
 import { fanIdFromParam } from "@/lib/fanId";
 
 primeChatSurface(chatSurfaceModule);
+if (typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia(LG).matches) {
+  preloadFanList();
+}
 
 export default function DeepLinkPage({
   params,

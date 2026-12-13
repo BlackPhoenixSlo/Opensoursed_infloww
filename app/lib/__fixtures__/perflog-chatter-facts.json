@@ -24,6 +24,7 @@
       "benchMs": 41.2,
       "gpu": "nvidia",
       "idbRttMs": 4.2,
+      "deviceClass": "desktop",
       "heapUsedMb": 120.5,
       "heapLimitMb": 4096
     }
@@ -60,6 +61,8 @@
     "meta": {
       "blockingMs": 120,
       "durationMs": 180,
+      "route": "/",
+      "tabAgeS": 14430,
       "layoutMs": 33.5,
       "s1File": "main-app.js",
       "s1Fn": "flushSync",
@@ -89,7 +92,8 @@
       "handlerMs": 0,
       "timerLateMs": 0,
       "cpuPressure": "critical",
-      "cpuPressureNow": "serious"
+      "cpuPressureNow": "serious",
+      "tabAgeS": 18040
     }
   }
 ]

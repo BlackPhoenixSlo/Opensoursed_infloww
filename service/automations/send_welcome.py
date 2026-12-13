@@ -153,7 +153,22 @@ def _extract_new_subscribers(resp: object, kind: str = "subscribed") -> list[dic
 
 
 # Persisted dedup: survives restarts, so a sub yields exactly one welcome.
-async def _load_welcomed(account_id: str) -> set[int]:
+async def _load_welcomed(account_id: str, fan_ids: list[int] | None = None) -> set[int]:
+    if fan_ids is not None:
+        ids = list(dict.fromkeys(int(x) for x in fan_ids))
+        if not ids:
+            return set()
+        out: set[int] = set()
+        async with get_session() as s:
+            for i in range(0, len(ids), 500):
+                rows = (await s.execute(
+                    select(WelcomeSent.fan_id).where(
+                        WelcomeSent.account_id == str(account_id),
+                        WelcomeSent.fan_id.in_(ids[i:i + 500]),
+                    )
+                )).all()
+                out.update(int(r[0]) for r in rows)
+        return out
     async with get_session() as s:
         rows = (await s.execute(
             select(WelcomeSent.fan_id).where(WelcomeSent.account_id == str(account_id))
@@ -465,6 +480,9 @@ async def _send_burst(ctx: _RunCtx, sub: dict, plan: list[_Bubble],
         sent = await _send_bubble(ctx, sub, idx, part, gid, bubble_media, bubble_sell)
         if sent is None:
             break
+        if idx == 0 and bubble_media and not ctx.message and ctx.bot_media_id is not None and not sent.media_landed:
+            import relay_cache
+            relay_cache.invalidate("bot_folder_photos", str(ctx.account_id))
         landed += 1
         price_cents = bubble_sell if sent.media_landed else 0
         last_landed = await _record_landed(ctx, fan_id, part, gid, sent, price_cents)
@@ -526,8 +544,8 @@ async def _of_welcome_on(client, account_id: str) -> bool | None:
         settings = await asyncio.to_thread(client.my_settings)
         if not (isinstance(settings, dict) and settings.get("replyOnSubscribe") is True):
             return False
-        rows = await asyncio.to_thread(client.message_templates)
-        rows = rows.get("list") if isinstance(rows, dict) else rows
+        raw = await asyncio.to_thread(client.message_templates)
+        rows = raw.get("list") if isinstance(raw, dict) else raw
         return any(
             isinstance(t, dict) and t.get("template") == "reply_on_subscribe"
             and bool(re.sub(r"<[^>]*>", "", str(t.get("text") or "")).strip()
@@ -655,8 +673,9 @@ async def _read_typed(client, kind: str, *, limit: int, delay: list[int] | None)
             if (not isinstance(resp, dict) or resp.get("hasMore") is False
                     or not stamps or min(stamps) < horizon):
                 break
+            off = n * limit
             resp = await asyncio.to_thread(
-                client.notifications, limit=limit, offset=n * limit, type=kind,
+                client.notifications, limit=limit, offset=off, type=kind,
             )
             page = [s for s in _extract_new_subscribers(resp, kind) if s["id"] not in seen_ids]
             seen_ids.update(s["id"] for s in page)
@@ -672,7 +691,7 @@ async def _candidates(account_id: str, client, payload: dict, *,
                               follows=follow_is_free(account_id))
     starts_at = extras.window_start(payload)
     now = datetime.utcnow()
-    reads = send_welcome_decide.Reads(welcomed=await _load_welcomed(account_id),
+    reads = send_welcome_decide.Reads(welcomed=await _load_welcomed(account_id, [s["id"] for s in subs]),
                                       of_welcome_on=of_welcome_on)
 
     def decide(reads: send_welcome_decide.Reads) -> list[send_welcome_decide.Decision]:
@@ -850,17 +869,9 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
     follow_ups = tuple(follow_ups_of(payload.get("follow_ups")))
     run_started = time.monotonic()
 
-    of_welcome = await _of_welcome_on(client, account_id) if after_of_welcome else None
-
     hour = _model_hour(_clock_hours(cfg))
-    bot_media_id: int | None = None
-    if with_image and not dry_run and not message and of_welcome is not True:
-        bot_media_id = _slot_image_id(cfg, hour)
-        if bot_media_id is None:
-            bot_media_id = await asyncio.to_thread(_bot_folder_media_id, client, hour)
-
     cands = await _candidates(account_id, client, payload, limit=limit,
-                              of_welcome_on=of_welcome)
+                              of_welcome_on=None)
     admitted = cands.admitted
     new_total = len(admitted)
 
@@ -871,6 +882,16 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
             account_id, new_total, max_welcomes,
         )
         admitted = admitted[:max_welcomes]
+
+    of_welcome = await _of_welcome_on(client, account_id) if (after_of_welcome and admitted) else None
+    if of_welcome is True:
+        admitted = [replace(w, by_of=True) for w in admitted]
+
+    bot_media_id: int | None = None
+    if with_image and not dry_run and not message and any(not w.by_of for w in admitted):
+        bot_media_id = _slot_image_id(cfg, hour)
+        if bot_media_id is None:
+            bot_media_id = await asyncio.to_thread(_bot_folder_media_id, client, hour, account_id=account_id)
 
     t = _Tally()
 

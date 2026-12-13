@@ -47,10 +47,15 @@ def case_get_json_emits_weak_etag_and_returns_304_on_match():
     r_reg = client.post("/auth/register", json={"username": "etag_owner", "password": "test-password-123"})
     assert r_reg.status_code < 300, r_reg.text
 
-    import queue
-    captured: queue.Queue[str] = queue.Queue()
-    prev_q = server._api_log_queue
-    server._api_log_queue = captured
+    lines: list[str] = []
+    log_q = server._api_log_queue
+    real_put = log_q.put_nowait
+
+    def tee(line: str) -> None:
+        lines.append(line)
+        real_put(line)
+
+    log_q.put_nowait = tee
     try:
         r1 = client.get("/admin/employees", headers={"Accept-Encoding": "gzip"})
         assert r1.status_code == 200, r1.status_code
@@ -66,11 +71,8 @@ def case_get_json_emits_weak_etag_and_returns_304_on_match():
         assert r2.headers.get("etag") == etag
         assert r2.headers.get("cache-control") == "no-store"
     finally:
-        server._api_log_queue = prev_q
+        del log_q.put_nowait
 
-    lines = []
-    while not captured.empty():
-        lines.append(captured.get_nowait())
     emp_lines = [ln for ln in lines if "/admin/employees" in ln]
     assert len(emp_lines) == 2 and " 200 " in emp_lines[0] and " 304 " in emp_lines[1], emp_lines
 

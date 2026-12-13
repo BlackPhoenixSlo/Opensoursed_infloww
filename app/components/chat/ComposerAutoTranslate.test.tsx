@@ -159,6 +159,19 @@ describe("Composer: send replies in the Fan's language", () => {
     expect(onSend.mock.calls[0][0]).toEqual({ text: "[de] hello", clickedAt: expect.any(Number) });
   });
 
+  it("editing the draft after a translation failure clears the stale Retry / Send-in-English notice", async () => {
+    mode = "fail";
+    const user = userEvent.setup();
+    await renderComposer({ fanId: FAN, detectedLanguage: "de" });
+
+    await user.type(textbox(), "hello");
+    await user.keyboard("{Enter}");
+    await screen.findByText("Translation failed — nothing sent.");
+
+    await user.type(textbox(), "!");
+    expect(screen.queryByText("Translation failed — nothing sent.")).toBeNull();
+  });
+
   it("Retry refuses when the failed intent loses its detected language", async () => {
     mode = "fail";
     const user = userEvent.setup();

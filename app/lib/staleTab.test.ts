@@ -66,6 +66,7 @@ describe("watchStaleBuild", () => {
     vis = "visible";
   });
   afterEach(() => {
+    vi.restoreAllMocks();
     vi.useRealTimers();
     document.body.innerHTML = "";
     history.replaceState(null, "", "/");
@@ -299,6 +300,20 @@ describe("watchStaleBuild", () => {
     stop();
     expect(live).toHaveBeenCalledTimes(1);
     expect(dispatch).toHaveBeenCalledTimes(1);
+  });
+
+  it("NIZ count guard: skips dialog DOM scans when build matches or tab is visible", async () => {
+    const qsa = vi.spyOn(document, "querySelectorAll");
+    const stopSame = watchStaleBuild({ live: async () => on(A), mine: A, reload: vi.fn(), random: () => IDLE_AT });
+    await firstCheck();
+    stopSame();
+    expect(qsa).not.toHaveBeenCalled();
+
+    localStorage.clear();
+    const stopVisible = watchStaleBuild({ live: async () => on(B), mine: A, reload: vi.fn(), random: () => IDLE_AT });
+    await firstCheck();
+    stopVisible();
+    expect(qsa).not.toHaveBeenCalled();
   });
 });
 

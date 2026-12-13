@@ -56,6 +56,7 @@ vi.mock("@/contexts/ChatterContext", async (orig) => ({
   useOptionalChatter: () => null,
 }));
 
+import { resetInline, seedInline, takeInline } from "@/lib/inlineBoot";
 import { makeTestQueryClient } from "@/test-utils";
 import { useAccounts } from "@/hooks/useAccounts";
 import { relay } from "@/lib/relay";
@@ -714,5 +715,32 @@ describe("chat_bumped: the tab's +1 the moment a fan writes", () => {
     act(() => { vi.advanceTimersByTime(3 * RESYNC_MIN_MS); });
     expect(money()).toBe(2);
     badgesCells.clear();
+  });
+
+  it("assignment_changed and permissions_changed drop unconsumed SSR inline roster, settings, and screen bundles", () => {
+    resetInline();
+    seedInline({
+      "/chatter/me/accounts": Promise.resolve({ status: 200, body: "[]" }),
+      "/admin/accounts": Promise.resolve({ status: 200, body: "{}" }),
+      "/admin/settings/applied": Promise.resolve({ status: 200, body: "{}" }),
+      "/admin/screens/chat?account=1&fan=2&lacks=settings": Promise.resolve({ status: 200, body: "{}" }),
+    });
+    const qc = makeTestQueryClient();
+    mount(qc);
+    emit("assignment_changed", {});
+    expect(takeInline("/chatter/me/accounts")).toBeNull();
+    expect(takeInline("/admin/accounts")).toBeNull();
+    expect(takeInline("/admin/settings/applied")).toBeNull();
+    expect(takeInline("/admin/screens/chat?account=1&fan=2&lacks=settings")).toBeNull();
+
+    resetInline();
+    seedInline({
+      "/admin/settings/applied": Promise.resolve({ status: 200, body: "{}" }),
+      "/admin/screens/chat?account=1&fan=2&lacks=settings": Promise.resolve({ status: 200, body: "{}" }),
+    });
+    emit("permissions_changed", {});
+    expect(takeInline("/admin/settings/applied")).toBeNull();
+    expect(takeInline("/admin/screens/chat?account=1&fan=2&lacks=settings")).toBeNull();
+    resetInline();
   });
 });

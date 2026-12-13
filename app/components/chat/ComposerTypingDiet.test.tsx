@@ -7,7 +7,7 @@ vi.mock("@/lib/relay", async (orig) =>
 vi.mock("./VaultPicker", async () =>
   (await import("./composerTestHarness")).vaultPickerStubModule);
 
-const counts = vi.hoisted(() => ({ scans: 0, toolbar: 0, buttonRow: 0, quickRow: 0 }));
+const counts = vi.hoisted(() => ({ scans: 0, toolbar: 0, buttonRow: 0, quickRow: 0, reminder: 0, outbound: 0 }));
 vi.mock("@/lib/sensitiveWords", async (orig) => {
   const actual = await orig<typeof import("@/lib/sensitiveWords")>();
   return {
@@ -37,6 +37,27 @@ vi.mock("./EmojiFavourites", async (orig) => {
     },
   };
 });
+vi.mock("./TimedMessagePopover", async (orig) => {
+  const actual = await orig<typeof import("./TimedMessagePopover")>();
+  return {
+    ...actual,
+    TimedReminderNotice: (props: Parameters<typeof actual.TimedReminderNotice>[0]) => {
+      counts.reminder++;
+      return actual.TimedReminderNotice(props);
+    },
+  };
+});
+vi.mock("./OutboundTranslation", async (orig) => {
+  const actual = await orig<typeof import("./OutboundTranslation")>();
+  const OrigStrip = actual.OutboundTranslationStrip;
+  return {
+    ...actual,
+    OutboundTranslationStrip: (props: React.ComponentProps<typeof OrigStrip>) => {
+      counts.outbound++;
+      return <OrigStrip {...props} />;
+    },
+  };
+});
 
 import { renderComposer, resetComposerHarness, routeRelay } from "./composerTestHarness";
 
@@ -63,6 +84,8 @@ async function settledComposer(props: Parameters<typeof renderComposer>[0] = {})
   counts.toolbar = 0;
   counts.buttonRow = 0;
   counts.quickRow = 0;
+  counts.reminder = 0;
+  counts.outbound = 0;
   return { ...r, user };
 }
 
@@ -120,5 +143,33 @@ describe("Composer: per-keystroke work", () => {
     await act(async () => { vi.advanceTimersByTime(200); });
     expect(onSend).toHaveBeenCalledTimes(1);
     expect(onSend.mock.calls[0][0].text).toBe("venmo");
+  });
+
+  it("NKP guard: steady-state keystrokes re-render only the input with zero storage or layout reads", async () => {
+    vi.stubGlobal("CSS", { supports: (prop: string, value: string) => prop === "field-sizing" && value === "content" });
+    const { user } = await settledComposer();
+    await user.type(textbox(), "a");
+    counts.reminder = 0;
+    counts.outbound = 0;
+    counts.toolbar = 0;
+    counts.buttonRow = 0;
+    counts.scans = 0;
+    const lsGet = vi.spyOn(Storage.prototype, "getItem");
+    const lsSet = vi.spyOn(Storage.prototype, "setItem");
+    const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect");
+    const scrollHeightSpy = vi.spyOn(HTMLTextAreaElement.prototype, "scrollHeight", "get");
+
+    await user.type(textbox(), "bcdefghijklmnopqrstu");
+
+    expect(textbox().value).toBe("abcdefghijklmnopqrstu");
+    expect(counts.reminder).toBe(0);
+    expect(counts.outbound).toBe(0);
+    expect(counts.toolbar).toBe(0);
+    expect(counts.buttonRow).toBe(0);
+    expect(counts.scans).toBe(0);
+    expect(lsGet).not.toHaveBeenCalled();
+    expect(lsSet).not.toHaveBeenCalled();
+    expect(rectSpy).not.toHaveBeenCalled();
+    expect(scrollHeightSpy).not.toHaveBeenCalled();
   });
 });

@@ -656,7 +656,7 @@ async def case_welcome_toggle_refuses_before_client_lease_or_read_and_onlyfans_r
     assert got == ("skipped", "platform_lacks:my_settings", (), None), got
     assert (fake.calls, touched) == ([], []), (fake.calls, touched)
     got, fake, _aid = await _drive("onlyfans", "send_welcome", "toggle")
-    assert fake.calls[:2] == ["my_settings", "message_templates"] and "send_message" not in fake.calls, fake.calls
+    assert fake.calls[:3] == ["notifications", "my_settings", "message_templates"] and "send_message" not in fake.calls, fake.calls
 
 
 _FOLLOW_BACK = ("POST", f"/account/{FAN}/followers")

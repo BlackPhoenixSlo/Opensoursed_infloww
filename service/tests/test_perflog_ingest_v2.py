@@ -446,5 +446,41 @@ def case_legacy_off_shape_doc_seq_or_missing_index_stores_null():
     assert {(row.doc_id, row.seq) for row in _rows()} == {(None, None)}
 
 
+def case_nru_ranking_fields_ingest_and_redact_routes():
+    _reset()
+    doc = str(uuid.uuid4())
+    r = _post(_batch(
+        _ev(1, kind="tab", phase="open", startMs=1_765_000_000_000,
+            meta={"route": "/messages-pro/acct1/fan999?q=secret", "tabAgeS": 0}),
+        _ev(2, kind="interaction.slow", phase="done",
+            meta={"name": "creator-tab", "count": 2, "maxMs": 640.5, "maxInputMs": 32.1, "maxProcMs": 480.2,
+                  "route": "/messages-pro/acct1/fan999", "tabAgeS": 1800}),
+        _ev(3, kind="frame", phase="done",
+            meta={"blockingMs": 220, "durationMs": 270, "renderMs": 90.4, "styleMs": 45.2, "hadInput": True,
+                  "route": "/messages-pro/acct1/fan999", "tabAgeS": 1805}),
+        _ev(4, kind="route.change", phase="done",
+            meta={"from": "/messages-pro/acct1/fan999", "to": "/analytics/acct1", "ms": 72, "tabAgeS": 1810}),
+        _ev(5, kind="tab.machine", phase="done",
+            meta={"cores": 4, "memGb": 4, "os": "windows", "deviceClass": "desktop"}),
+        doc=doc,
+    ))
+    assert r.status_code == 200 and r.json() == _ok(accepted=5), r.text
+    rows = {row.kind: row for row in _rows()}
+    assert rows["tab"].start_ms == 1_765_000_000_000
+    assert json.loads(rows["interaction.slow"].meta_json) == {
+        "name": "creator-tab", "count": 2, "maxMs": 640.5, "maxInputMs": 32.1, "maxProcMs": 480.2,
+        "route": "/messages-pro/{id}/{id}", "tabAgeS": 1800,
+    }
+    assert json.loads(rows["frame"].meta_json) == {
+        "blockingMs": 220, "durationMs": 270, "renderMs": 90.4, "styleMs": 45.2, "hadInput": True,
+        "route": "/messages-pro/{id}/{id}", "tabAgeS": 1805,
+    }
+    assert json.loads(rows["route.change"].meta_json) == {
+        "from": "/messages-pro/{id}/{id}", "to": "/analytics/{id}", "ms": 72, "tabAgeS": 1810,
+    }
+    assert json.loads(rows["tab.machine"].meta_json)["deviceClass"] == "desktop"
+    assert "fan999" not in "".join(row.meta_json or "" for row in rows.values())
+
+
 if __name__ == "__main__":
     _harness.run()

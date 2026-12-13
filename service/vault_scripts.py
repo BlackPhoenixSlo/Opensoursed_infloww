@@ -7,6 +7,8 @@ from typing import Any, Callable, Iterable
 
 from sqlalchemy import select
 
+import permission_cache
+import read_cache
 import vault_ai_brief
 import vault_dupes
 import vault_topic_folders
@@ -109,6 +111,11 @@ def escalation_score(fields: dict[str, Any]) -> int | None:
 
 
 async def _load_rows(account_id: str) -> list[dict[str, Any]]:
+    key = ("vault_scripts_rows", str(account_id))
+    hit, cached = read_cache.get(("vault_items",), key, ttl_s=permission_cache.TTL_S)
+    if hit:
+        return [dict(r) for r in cached]
+    st = read_cache.stamp(("vault_items",))
     async with get_session() as s:
         recs = (await s.execute(
             select(VaultItem.media_id, VaultItem.kind, VaultItem.created_at,
@@ -130,7 +137,8 @@ async def _load_rows(account_id: str) -> list[dict[str, Any]]:
             "duration_seconds": dur, "fields": fields, "describe_status": status,
             "score": escalation_score(fields),
         })
-    return out
+    read_cache.store(("vault_items",), key, tuple(out), st)
+    return [dict(r) for r in out]
 
 
 

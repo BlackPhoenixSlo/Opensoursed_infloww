@@ -41,7 +41,7 @@ def global_off() -> str | None:
     return "off_global" if runtime_switches.on(OFF_SWITCH) else None
 
 
-async def _off(account_id: str, s) -> str | None:
+async def _off(account_id: str, s=None) -> str | None:
     if (off := global_off()) is not None:
         return off
     if await job_queue.enabled_rule_id(account_id, KIND, session=s) is None:
@@ -52,12 +52,12 @@ async def _off(account_id: str, s) -> str | None:
 
 
 async def off_reason(account_id: str) -> str | None:
-    async with get_session() as s:
-        return await _off(account_id, s)
+    return await _off(account_id, None)
 
 
 async def _checkpoint(account_id: str, s) -> dict | None:
-    row = await s.get(AccountAiConfig, str(account_id))
+    from automations._ai_config import load_ai_config_row
+    row = await load_ai_config_row(account_id, s=s)
     got = full_ai_config.loaded(row.full_ai_config_json if row is not None else None)
     if got is None:
         log.warning("full_ai_owner bad config json account=%s: nobody listed", account_id)

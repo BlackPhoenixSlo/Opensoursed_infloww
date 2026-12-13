@@ -30,6 +30,7 @@ import { STALE_CELL_GEN_EVENT, chatListRetry, queryRetry, threadRetryDelay } fro
 // Bump when the persisted cache shape changes, else old snapshots render as garbage.
 const CACHE_BUSTER = "v3.6";
 const PERSIST_MAX_AGE = 24 * 60 * 60 * 1000;
+const LAST_GOOD_GC_MS = 12 * 60 * 60 * 1000;
 
 function DropWatcherScope() {
   const watchers = useWatcherAccounts();
@@ -55,6 +56,9 @@ export function createAppQueryClient(): QueryClient {
   });
   qc.setQueryDefaults(["chats"], { retry: chatListRetry });
   qc.setQueryDefaults(["messages"], { retryDelay: threadRetryDelay });
+  qc.setQueryDefaults(["of-mirror-data"], { gcTime: LAST_GOOD_GC_MS });
+  qc.setQueryDefaults(["shifts", "timesheet"], { gcTime: LAST_GOOD_GC_MS });
+  qc.setQueryDefaults(["shifts", "records"], { gcTime: LAST_GOOD_GC_MS });
   return qc;
 }
 

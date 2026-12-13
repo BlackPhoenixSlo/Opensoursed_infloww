@@ -377,7 +377,7 @@ async def case_sticker_state_write_keeps_a_flag_saved_meanwhile():
     from automations import fan_state as fs
     aid, fid = "acc_minor_l2", 21_702
     await _db_new(aid, fid)
-    real, flag = fs.get_session, []
+    real, flag = fs.immediate_session, []
     saved = {"turn": ["11"], "model": wcfi_signals.MODEL, "versions": V18,
              "probs": {UNDER18: {"true": .99, "false": .01}}}
 
@@ -409,7 +409,7 @@ async def case_sticker_state_write_keeps_a_flag_saved_meanwhile():
         async with real() as s:
             yield Racing(s)
 
-    with patch.object(fs, "get_session", session):
+    with patch.object(fs, "immediate_session", session):
         await fs.set_fan_state(aid, fid, wc.GIF_KEY, {"n": 1})
     await asyncio.wait_for(flag[0], 10)
     db = await _stored(aid, fid)
@@ -417,20 +417,13 @@ async def case_sticker_state_write_keeps_a_flag_saved_meanwhile():
     assert fan_state(db, wc.GIF_KEY) == {"n": 1}, db.custom_fields
 
 
-async def case_set_fan_state_locks_through_the_one_helper():
+async def case_set_fan_state_writes_through_the_shared_helper():
     from automations import fan_state as fs
     assert pic_rating.locked_fan is fs.locked_fan
     aid, fid = "acc_minor_l3", 21_703
     await _db_new(aid, fid)
-    real, seen = fs.locked_fan, []
-
-    async def spy(s, a, f):
-        seen.append((a, f))
-        return await real(s, a, f)
-
-    with patch.object(fs, "locked_fan", spy):
-        await fs.set_fan_state(aid, fid, wc.GIF_KEY, {"n": 1})
-    assert seen == [(aid, fid)] and fan_state(await _stored(aid, fid), wc.GIF_KEY) == {"n": 1}
+    await fs.set_fan_state(aid, fid, wc.GIF_KEY, {"n": 1})
+    assert fan_state(await _stored(aid, fid), wc.GIF_KEY) == {"n": 1}
 
 
 def _yes(turn: str = "11") -> dict:

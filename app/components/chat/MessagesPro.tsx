@@ -25,7 +25,7 @@ import { useMsgNotif } from "@/hooks/useMsgNotif";
 import { ofUserFullKey, ofUserNameKey, ofUserNameQuery, ofUserQuery, type OFUserName } from "@/hooks/useOFUser";
 import { useFan } from "@/hooks/useFan";
 import { useAccountVaultWarm } from "@/hooks/useAccountVaultWarm";
-import { usePlatformAccounts } from "@/hooks/useAccounts";
+import { fromThisPage, useAccounts, usePlatformAccounts } from "@/hooks/useAccounts";
 import { rowCan, useAccountRows } from "@/hooks/useAccountRow";
 import { usePickAllModels } from "@/hooks/usePickAllModels";
 import { useSfw } from "@/hooks/useBlurMode";
@@ -36,7 +36,7 @@ import { chatOpenAbandon, chatOpenStart } from "@/hooks/useVisibleWait";
 import { type OpenStart, threadCached } from "@/lib/perfSpans";
 import { useModelGroups } from "@/contexts/ModelGroupContext";
 import { usePageCreator } from "@/contexts/PageCreatorContext";
-import { useScope } from "@/contexts/ScopeContext";
+import { ScopeOverride, useScope } from "@/contexts/ScopeContext";
 import { WINDOW_HEADER_ACTIONS } from "@/lib/chatUiSlots";
 import { MP } from "@/lib/messagesPro";
 import { FAN_TAB_PARAM, setFanTabOpener } from "@/lib/notificationLink";
@@ -72,6 +72,12 @@ export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {
   const arrival = linkState ? deepLink : undefined;
   const desktop = useIsDesktop();
   const qc = useQueryClient();
+  const accountsQuery = useAccounts();
+  const accessibleAccounts = accountsQuery.data?.accounts;
+  const accountsLoaded = !accountsQuery.isPending && !accountsQuery.isPlaceholderData && accessibleAccounts !== undefined;
+  const freshRoster = accountsLoaded && fromThisPage(accountsQuery.dataUpdatedAt);
+  const deepLinkConfirmed = !!deepLink && accountsLoaded && accessibleAccounts.some((a) => a.id === deepLink.accountId);
+  const settlingAccountId = linkState === "settling" ? deepLink?.accountId ?? null : null;
   const accounts = usePlatformAccounts();
   const accountRows = useAccountRows();
   const { pickAll } = usePickAllModels();
@@ -82,7 +88,7 @@ export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {
     (isMember(selection.accountId) && (scopeCreatorId === null || scopeCreatorId === selection.accountId)))
     ? selection : null;
   usePageCreator(scope.kind === "model" ? scope.accountId : null);
-  useMsgNotif(useInboxNotificationPick());
+  useMsgNotif(useInboxNotificationPick(settlingAccountId));
   const focusAccountId = selected?.accountId ?? (scope.kind === "model" ? scope.accountId : null);
   useEffect(() => {
     setRelayFocus(focusAccountId);
@@ -228,8 +234,18 @@ export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {
   }, [isRestoring, refreshMoney, deepLink]);
 
   useEffect(() => {
-    if (deepLink) setScope({ kind: "model", accountId: deepLink.accountId }, { persist: false });
-  }, [deepLink, setScope]);
+    if (!deepLink || linkState !== "settling") return;
+    if (deepLinkConfirmed) {
+      setScope({ kind: "model", accountId: deepLink.accountId }, { persist: false });
+    } else if (freshRoster || (accountsQuery.isError && !accountsLoaded)) {
+      clearSelection();
+    }
+  }, [deepLink, linkState, deepLinkConfirmed, freshRoster, accountsQuery.isError, accountsLoaded, setScope, clearSelection]);
+  useEffect(() => {
+    if (!freshRoster || !selection || accessibleAccounts.some((a) => a.id === selection.accountId)) return;
+    clearSelection();
+    if (scopeCreatorId === selection.accountId) setScope({ kind: "all" }, { persist: false });
+  }, [freshRoster, selection, accessibleAccounts, clearSelection, scopeCreatorId, setScope]);
   const creatorTabs = useCreatorTabs();
   const accountParamReadRef = useRef(false);
   useEffect(() => {
@@ -243,11 +259,11 @@ export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {
   }, [creatorTabs, deepLink, setScope, roster, rosterPending]);
 
   useEffect(() => {
-    if (linkState === "settling" && scopeCreatorId === deepLink?.accountId) {
+    if (linkState === "settling" && deepLinkConfirmed && scopeCreatorId === deepLink?.accountId) {
       dispatchSelection({ type: "scopeSettled" });
     }
     if (selection && !selected) clearSelection();
-  }, [clearSelection, deepLink, linkState, scopeCreatorId, selected, selection]);
+  }, [clearSelection, deepLink, deepLinkConfirmed, linkState, scopeCreatorId, selected, selection]);
 
   const warmId = scope.kind === "model" && accounts.some((a) => a.id === scope.accountId) ? scope.accountId : null;
   const warmVault = useAccountVaultWarm();
@@ -290,16 +306,18 @@ export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {
             selected ? "hidden" : "block",
           )}>
             <ErrorBoundary scope="fan-list" compact className="h-full">
-              <LazyFanList
-                selected={selected}
-                onSelect={handleSelect}
-                onPressEnd={desktop ? endPress : undefined}
-                hidden={!desktop && !!selected}
-                warmWindowMs={UNREAD_WARM_REUSE_MS}
-                sortedRowsRef={sortedRows}
-                onOpenFan={handleOpenNotificationFan}
-                onOpenOnlineFan={handleOpenOnlineFan}
-              />
+              <ScopeOverride accountId={settlingAccountId}>
+                <LazyFanList
+                  selected={selected}
+                  onSelect={handleSelect}
+                  onPressEnd={desktop ? endPress : undefined}
+                  hidden={!desktop && !!selected}
+                  warmWindowMs={UNREAD_WARM_REUSE_MS}
+                  sortedRowsRef={sortedRows}
+                  onOpenFan={handleOpenNotificationFan}
+                  onOpenOnlineFan={handleOpenOnlineFan}
+                />
+              </ScopeOverride>
             </ErrorBoundary>
           </div>
         )}

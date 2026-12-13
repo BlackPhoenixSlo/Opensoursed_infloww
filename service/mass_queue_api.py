@@ -113,7 +113,6 @@ async def _close_mass_run(
     if mass_run_id is None:
         return
     from attribution import (
-        reconcile_mass_placeholder,
         write_mass_optimistic_rows,
         write_outbound_attribution,
     )
@@ -140,9 +139,6 @@ async def _close_mass_run(
                 price_cents=price_cents,
                 created_at=created_at,
                 mass_run_id=mass_run_id,
-            )
-            await reconcile_mass_placeholder(
-                account_id=account_id, fan_id=fan_id, mass_run_id=mass_run_id,
             )
         except Exception:
             log.exception(

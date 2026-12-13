@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createElement, type ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 
 const readMoneyList = vi.fn();
 vi.mock("@/lib/moneyLists", () => ({ readMoneyList: (...a: unknown[]) => readMoneyList(...a) }));
@@ -10,6 +10,7 @@ vi.mock("@/hooks/useDeferredMount", () => ({ useDeferredMount: () => true }));
 const relayGet = vi.hoisted(() => vi.fn(async (..._a: unknown[]) => ({})));
 vi.mock("@/lib/relay", () => ({ relay: { get: relayGet } }));
 
+import { eventBus } from "@/lib/events";
 import { MONEY_ROWS_CAP } from "@/lib/notifText";
 import { useMoneyRailFeed } from "./useMoneyRailFeed";
 
@@ -17,6 +18,7 @@ const SETTINGS = { smallRows: 1, bigRows: 6, accounts: null, surfaces: null };
 const ACCOUNTS = Array.from({ length: 20 }, (_, i) => ({ id: `a${i}`, platform: "onlyfans" as const }));
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   window.localStorage.clear();
 });
@@ -71,5 +73,44 @@ describe("useMoneyRailFeed chat detail", () => {
 
   it("a chat row restored from an old session still gets the live detail read", async () => {
     expect(await detailRead(3 * 60 * 60_000)).toBe(true);
+  });
+
+  it("with SSE connected, a visible rail still re-reads OF's feed after 10 minutes for rows SSE missed", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(eventBus, "isConnected").mockReturnValue(true);
+    readMoneyList.mockImplementation(async (aid: string, type: string) => [
+      { id: `${aid}-${type}`, type, text: "tipped $5", createdAt: "2026-11-20T12:00:00Z", user: { id: 1 } },
+    ]);
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const wrapper = ({ children }: { children: ReactNode }) => createElement(QueryClientProvider, { client: qc }, children);
+    const { result, unmount } = renderHook(
+      () => useMoneyRailFeed({ settings: SETTINGS, activeAccounts: ACCOUNTS.slice(0, 1), open: false }),
+      { wrapper },
+    );
+    await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+    expect(result.current.merged).toHaveLength(2);
+    const reads = readMoneyList.mock.calls.length;
+    await act(async () => { await vi.advanceTimersByTimeAsync(10 * 60_000); });
+    expect(readMoneyList.mock.calls.length).toBeGreaterThan(reads);
+    unmount();
+  });
+
+  it("unchanged refetches keep merged ref-stable", async () => {
+    readMoneyList.mockImplementation(async (aid: string, type: string) => [
+      { id: `${aid}-${type}`, type, text: "tipped $5", createdAt: "2026-11-20T12:00:00Z", user: { id: 1 } },
+    ]);
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const wrapper = ({ children }: { children: ReactNode }) => createElement(QueryClientProvider, { client: qc }, children);
+
+    const { result, unmount } = renderHook(
+      () => useMoneyRailFeed({ settings: SETTINGS, activeAccounts: ACCOUNTS.slice(0, 4), open: false }),
+      { wrapper },
+    );
+    await waitFor(() => expect(result.current.merged).toHaveLength(8));
+
+    const beforeMerged = result.current.merged;
+    await act(async () => { await qc.refetchQueries({ queryKey: ["notif-list"] }); });
+    expect(result.current.merged).toBe(beforeMerged);
+    unmount();
   });
 });

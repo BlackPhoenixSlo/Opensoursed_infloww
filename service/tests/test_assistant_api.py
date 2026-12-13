@@ -1070,18 +1070,18 @@ async def case_resolve_model_is_total_so_the_answer_survives_a_dead_config_read(
     async with get_session() as s:
         s.add(Account(id=aid))
 
-    def _boom():
+    async def _boom(*_a, **_k):
         raise RuntimeError("config read exploded")
 
     spy = _Spy("Still here.")
     _patch(spy)
-    real = _model_pick.get_session
-    _model_pick.get_session = _boom
+    real = _model_pick.load_ai_config_row
+    _model_pick.load_ai_config_row = _boom
     try:
         assert await _common.resolve_model(aid, assistant_api.PURPOSE) == DEFAULT_MODEL
         out = await _ask(account_id=aid)
     finally:
-        _model_pick.get_session = real
+        _model_pick.load_ai_config_row = real
     assert out["answer"] == "Still here.", out
     assert out["error"] is None, out
     assert spy.calls[-1]["model"] == DEFAULT_MODEL, spy.calls[-1]["model"]

@@ -99,4 +99,56 @@ describe("avatar identity and health reuse", () => {
     view.rerender(picture({ settled: true, profile: me(nextId, null) }, nextId));
     expect(get).toHaveBeenCalledTimes(1);
   });
+
+  it("NCS guard: deferMs holds /api/of/v2/users/me behind a real floor delay even when requestIdleCallback fires immediately", async () => {
+    vi.useFakeTimers();
+    const ric = vi.fn((cb: () => void) => {
+      const id = window.setTimeout(cb, 0);
+      return id;
+    });
+    const cancelRic = vi.fn((id: number) => window.clearTimeout(id));
+    vi.stubGlobal("requestIdleCallback", ric);
+    vi.stubGlobal("cancelIdleCallback", cancelRic);
+    try {
+      get.mockResolvedValue(me());
+      render(
+        <AccountAvatarPicture account={{ id: "11", nickname: "Ava", color: "#abc" }} letters={2} initialClassName="" deferMs={2500} />,
+        { wrapper },
+      );
+      await act(async () => { await vi.advanceTimersByTimeAsync(2400); });
+      expect(get).not.toHaveBeenCalled();
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+      expect(get).toHaveBeenCalledTimes(1);
+      expect(get).toHaveBeenCalledWith("/api/of/v2/users/me", expect.objectContaining({ accountId: "11" }), expect.any(AbortSignal));
+    } finally {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
+
+  it("holds broken-image recovery /api/of/v2/users/me behind the deferMs floor", async () => {
+    vi.useFakeTimers();
+    const ric = vi.fn((cb: () => void) => window.setTimeout(cb, 0));
+    const cancelRic = vi.fn((id: number) => window.clearTimeout(id));
+    vi.stubGlobal("requestIdleCallback", ric);
+    vi.stubGlobal("cancelIdleCallback", cancelRic);
+    try {
+      client.setQueryData(["of-profile", "11"], me("11", "https://cdn/expired.jpg"));
+      get.mockResolvedValue(me("11", "https://cdn/fresh.jpg"));
+      const view = render(
+        <AccountAvatarPicture account={{ id: "11", nickname: "Ava", color: "#abc" }} letters={2} initialClassName="" deferMs={2500} />,
+        { wrapper },
+      );
+      fireEvent.error(view.container.querySelector("img")!);
+      await act(async () => { await vi.advanceTimersByTimeAsync(2400); });
+      expect(get).not.toHaveBeenCalled();
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+      expect(get).toHaveBeenCalledWith("/api/of/v2/users/me", expect.objectContaining({ accountId: "11" }), expect.any(AbortSignal));
+    } finally {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
 });

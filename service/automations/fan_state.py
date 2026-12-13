@@ -4,8 +4,8 @@ import json
 
 from sqlalchemy import update
 
-from db.engine import get_session
 from db.models import Fan
+from db.of_writer import immediate_session
 from jsonsafe import load_dict
 
 
@@ -38,9 +38,8 @@ async def locked_fan(session, account_id: str, fan_id: int) -> Fan | None:
 # Locks the row, then re-reads the blob, so a sibling automation's key written before or during this call survives.
 async def set_fan_state(account_id: str, fan_id: int, key: str,
                         value: dict | None) -> None:
-    async with get_session() as s:
-        fan = await locked_fan(s, account_id, fan_id)
+    async with immediate_session() as s:
+        fan = await s.get(Fan, (str(account_id), int(fan_id)))
         if fan is None:
             return
         put_fan_state(fan, key, value)
-        await s.commit()

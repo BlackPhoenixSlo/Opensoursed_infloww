@@ -95,6 +95,7 @@ from job_queue import (  # noqa: F401 — re-exports
     enqueue_job,
     rule_is_live,
     rule_last_fired_at,
+    rules_last_fired_at,
 )
 
 if TYPE_CHECKING:
@@ -341,11 +342,26 @@ async def _record_hold_notes(notes: _HoldNotes) -> None:
     if not notes:
         return
     run = AutomationRun.__table__
-    now = datetime.utcnow()
+    hold_id_col = _json_field(run.c.stats_json, "hold_id")
+    aids = list(notes)
+    hids = list({hold.id for _k, hold in notes.values()})
     async with get_session() as s:
-        for account_id, (kind, hold) in notes.items():
+        existing = set((await s.execute(
+            select(run.c.account_id, hold_id_col).where(
+                run.c.account_id.in_(aids),
+                _is_hold_note(run.c),
+                hold_id_col.in_(hids),
+            )
+        )).all())
+    missing = {aid: val for aid, val in notes.items() if (aid, val[1].id) not in existing}
+    if not missing:
+        return
+    now = datetime.utcnow()
+    from db.of_writer import immediate_session
+    async with immediate_session() as s:
+        for account_id, (kind, hold) in missing.items():
             noted = select(run.c.id).where(run.c.account_id == account_id, _is_hold_note(run.c),
-                                          _json_field(run.c.stats_json, "hold_id") == hold.id)
+                                          hold_id_col == hold.id)
             stats = json.dumps({"reason": _CELL_HELD, "why": hold.why, "hold_id": hold.id})
             values = dict(account_id=account_id, kind=canonical_kind(kind), status="skipped",
                           started_at=now, completed_at=now, stats_json=stats)
@@ -423,31 +439,36 @@ def _epoch(dt: datetime | str) -> float:
 _QUIET_HOURS_NO_CLOCK_WARNED: set[str] = set()
 
 
-async def _account_clock(s, account_id, offsets: dict, now: datetime) -> int | None:
+async def _account_clock(account_id, offsets: dict, now: datetime) -> int | None:
     if account_id not in offsets:
-        row = (await s.execute(
-            select(AccountAiConfig.utc_offset, AccountAiConfig.timezone)
-            .where(AccountAiConfig.account_id == account_id)
-        )).first()
-        acct_off, acct_tz = (row[0], row[1]) if row else (None, None)
+        from automations._ai_config import load_ai_config_row
+        row = await load_ai_config_row(account_id)
+        acct_off, acct_tz = (row.utc_offset, row.timezone) if row else (None, None)
         offsets[account_id] = rhythm.tz_offset_for(acct_tz, acct_off, now)
     return offsets[account_id]
 
 
-async def _pair_busy(s, rule: AutomationRule, now: datetime) -> dispatch_plan.Busy | None:
-    return (
-        await s.execute(
-            select(ScheduledJob.status)
-            .where(
-                ScheduledJob.account_id == rule.account_id,
-                ScheduledJob.kind.in_(kind_family(rule.kind)),
-                ScheduledJob.status.in_(("pending", "running")),
-                ScheduledJob.run_at <= now,
-                ~_FOLLOW_UP_JOB,
-            )
-            .limit(1)
+async def _busy_pairs(s, aids, kinds, now: datetime) -> dict[tuple[str, str], dispatch_plan.Busy]:
+    busy: dict[tuple[str, str], dispatch_plan.Busy] = {}
+    for aid, k, st in (await s.execute(
+        select(ScheduledJob.account_id, ScheduledJob.kind, ScheduledJob.status)
+        .where(
+            ScheduledJob.account_id.in_(aids),
+            ScheduledJob.kind.in_(kinds),
+            ScheduledJob.status.in_(("pending", "running")),
+            ScheduledJob.run_at <= now,
+            ~_FOLLOW_UP_JOB,
         )
-    ).scalar_one_or_none()
+    )).all():
+        pk = (str(aid), canonical_kind(k))
+        if st == "running" or pk not in busy:
+            busy[pk] = st
+    return busy
+
+
+async def _pair_busy(s, rule: AutomationRule, now: datetime) -> dispatch_plan.Busy | None:
+    busy = await _busy_pairs(s, [rule.account_id], kind_family(rule.kind), now)
+    return busy.get((str(rule.account_id), canonical_kind(rule.kind)))
 
 
 def _rule_trigger(rule: AutomationRule) -> dispatch_plan.Trigger | None:
@@ -462,7 +483,6 @@ def _rule_trigger(rule: AutomationRule) -> dispatch_plan.Trigger | None:
 async def _materialize_due_rules(notes: _HoldNotes | None = None) -> int:
     load_automation_plugins()
     now = datetime.utcnow()
-    enqueued = 0
     poked = set(_poked)
     _poked.clear()
     offsets: dict[str, int | None] = {}
@@ -471,107 +491,137 @@ async def _materialize_due_rules(notes: _HoldNotes | None = None) -> int:
     rules = [r for r in all_rules if owned is None or r.account_id in owned]
     if not rules:
         return 0
+    held = _held_accounts(((r.account_id, r.kind) for r in rules), notes) if _CELLS else frozenset()
+    eligible: list[tuple[Any, dispatch_plan.Trigger]] = []
+    for rule in rules:
+        if str(rule.account_id) in held or platforms.sweep_refusal(str(rule.account_id), rule.kind):
+            continue
+        if get_automation(rule.kind) is None:
+            failed = rule.kind in failed_plugins()
+            if (rule.id, rule.kind) not in _UNKNOWN_RULE_WARNED:
+                _UNKNOWN_RULE_WARNED.add((rule.id, rule.kind))
+                if failed:
+                    log.error(
+                        "automation_rule_kind_import_failed rule_id=%s account=%s"
+                        " kind=%s — plugin crashed on import; materializing so"
+                        " the error runs stay visible",
+                        rule.id, rule.account_id, rule.kind,
+                    )
+                else:
+                    log.warning(
+                        "automation_rule_unknown_kind rule_id=%s account=%s kind=%s"
+                        " — rule skipped (no registered runner)",
+                        rule.id, rule.account_id, rule.kind,
+                    )
+            if not failed:
+                continue
+        trig = _rule_trigger(rule)
+        if trig is None:
+            continue
+        if (method := run_decide.write_method(rule.kind)) and write_refusal(str(rule.account_id), method):
+            continue
+        eligible.append((rule, trig))
+    if not eligible:
+        return 0
+
+    all_aids = sorted({r.account_id for r, _ in eligible})
+    all_kinds = sorted({k for r, _ in eligible for k in kind_family(r.kind)})
+    rule_ids = [r.id for r, _ in eligible]
+    max_run_rules = [(r, t) for r, t in eligible if t.max_runs is not None]
+    counts: dict[tuple[str, str], int] = {}
+
     async with get_session() as s:
-        held = _held_accounts(((r.account_id, r.kind) for r in rules), notes) if _CELLS else frozenset()
-        for rule in rules:
-            if str(rule.account_id) in held or platforms.sweep_refusal(str(rule.account_id), rule.kind):
-                continue
-            if get_automation(rule.kind) is None:
-                failed = rule.kind in failed_plugins()
-                if (rule.id, rule.kind) not in _UNKNOWN_RULE_WARNED:
-                    _UNKNOWN_RULE_WARNED.add((rule.id, rule.kind))
-                    if failed:
-                        log.error(
-                            "automation_rule_kind_import_failed rule_id=%s account=%s"
-                            " kind=%s — plugin crashed on import; materializing so"
-                            " the error runs stay visible",
-                            rule.id, rule.account_id, rule.kind,
-                        )
-                    else:
-                        log.warning(
-                            "automation_rule_unknown_kind rule_id=%s account=%s kind=%s"
-                            " — rule skipped (no registered runner)",
-                            rule.id, rule.account_id, rule.kind,
-                        )
-                if not failed:
-                    continue
-            trig = _rule_trigger(rule)
-            if trig is None:
-                continue
-            if (method := run_decide.write_method(rule.kind)) and write_refusal(str(rule.account_id), method):
-                continue
+        busy_by_pair = await _busy_pairs(s, all_aids, all_kinds, now)
+        last_by_rule = await rules_last_fired_at(s, rule_ids)
 
-            pair = (str(rule.account_id), canonical_kind(rule.kind))
-            pending = await _pair_busy(s, rule, now)
-
-            last_rule_job_at = await rule_last_fired_at(s, rule.id)
-
-            run_count = None
-            if trig.max_runs is not None:
-                cadence_runs = (func.coalesce(_is_hold_note(AutomationRun), False).is_(False),) if _CELLS else ()
-                run_count = (
-                    await s.execute(
-                        select(func.count())
-                        .select_from(AutomationRun)
-                        .where(
-                            AutomationRun.account_id == rule.account_id,
-                            AutomationRun.kind == canonical_kind(rule.kind),
-                            *cadence_runs,
-                        )
+        if max_run_rules:
+            mr_aids = sorted({r.account_id for r, _ in max_run_rules})
+            mr_kinds = sorted({canonical_kind(r.kind) for r, _ in max_run_rules})
+            cadence_runs = (func.coalesce(_is_hold_note(AutomationRun), False).is_(False),) if _CELLS else ()
+            counts = {
+                (str(a), str(k)): int(c) for a, k, c in (await s.execute(
+                    select(AutomationRun.account_id, AutomationRun.kind, func.count())
+                    .where(
+                        AutomationRun.account_id.in_(mr_aids),
+                        AutomationRun.kind.in_(mr_kinds),
+                        *cadence_runs,
                     )
-                ).scalar_one()
+                    .group_by(AutomationRun.account_id, AutomationRun.kind)
+                )).all()
+            }
 
-            acct = rule.account_id
-            plan = dispatch_plan.plan_rule(
-                trig, busy=pending, poked=pair in poked, last_fired=last_rule_job_at,
-                run_count=run_count, quiet_hours_json=rule.quiet_hours_json, now=now, kind=pair[1])
-            if isinstance(plan, dispatch_plan.CheckQuiet):
-                plan = dispatch_plan.quiet_plan(
-                    plan.band, await _account_clock(s, acct, offsets, now), now)
-            match plan:
-                case dispatch_plan.Repoke():
+    to_disable: list[int] = []
+    to_enqueue: list[Any] = []
+    for rule, trig in eligible:
+        pair = (str(rule.account_id), canonical_kind(rule.kind))
+        pending = busy_by_pair.get(pair)
+        last_rule_job_at = last_by_rule.get(rule.id)
+        run_count = counts.get(pair, 0) if trig.max_runs is not None else None
+        acct = rule.account_id
+        plan = dispatch_plan.plan_rule(
+            trig, busy=pending, poked=pair in poked, last_fired=last_rule_job_at,
+            run_count=run_count, quiet_hours_json=rule.quiet_hours_json, now=now, kind=pair[1])
+        if isinstance(plan, dispatch_plan.CheckQuiet):
+            plan = dispatch_plan.quiet_plan(
+                plan.band, await _account_clock(acct, offsets, now), now)
+        match plan:
+            case dispatch_plan.Repoke():
+                _poked.add(pair)
+                continue
+            case dispatch_plan.Skip(reason="quiet_hours"):
+                if pair in poked and pair[1] in dispatch_plan.REPOKE_KINDS:
                     _poked.add(pair)
-                    continue
-                case dispatch_plan.Skip(reason="quiet_hours"):
-                    if pair in poked and pair[1] in dispatch_plan.REPOKE_KINDS:
-                        _poked.add(pair)
-                    log.info("automation_rule_quiet_hours rule_id=%s account=%s kind=%s",
-                             rule.id, acct, rule.kind)
-                    continue
-                case dispatch_plan.Skip():
-                    continue
-                case dispatch_plan.Disable(runs=runs, limit=limit):
-                    await s.execute(
-                        update(AutomationRule)
-                        .where(AutomationRule.id == rule.id)
-                        .values(is_enabled=False)
-                    )
-                    log.info("automation_rule_run_limit_reached rule_id=%s runs=%s/%s",
-                             rule.id, runs, limit)
-                    continue
-                case dispatch_plan.Enqueue(no_clock=True):
-                    if acct not in _QUIET_HOURS_NO_CLOCK_WARNED:
-                        _QUIET_HOURS_NO_CLOCK_WARNED.add(acct)
-                        log.warning("automation_rule_quiet_hours_no_clock rule_id=%s "
-                                    "account=%s kind=%s — no clock on the account, so the "
-                                    "band cannot apply and this rule fires 24/7. Set it in "
-                                    "the Brain (Creator clock).", rule.id, acct, rule.kind)
-                case dispatch_plan.Enqueue():
-                    pass
-                case _:
-                    assert_never(plan)
+                log.info("automation_rule_quiet_hours rule_id=%s account=%s kind=%s",
+                         rule.id, acct, rule.kind)
+                continue
+            case dispatch_plan.Skip():
+                continue
+            case dispatch_plan.Disable(runs=runs, limit=limit):
+                to_disable.append(rule.id)
+                log.info("automation_rule_run_limit_reached rule_id=%s runs=%s/%s",
+                         rule.id, runs, limit)
+                continue
+            case dispatch_plan.Enqueue(no_clock=True):
+                if acct not in _QUIET_HOURS_NO_CLOCK_WARNED:
+                    _QUIET_HOURS_NO_CLOCK_WARNED.add(acct)
+                    log.warning("automation_rule_quiet_hours_no_clock rule_id=%s "
+                                "account=%s kind=%s — no clock on the account, so the "
+                                "band cannot apply and this rule fires 24/7. Set it in "
+                                "the Brain (Creator clock).", rule.id, acct, rule.kind)
+            case dispatch_plan.Enqueue():
+                pass
+            case _:
+                assert_never(plan)
+        to_enqueue.append(rule)
+        busy_by_pair[pair] = "pending"
 
-            s.add(
-                ScheduledJob(
-                    account_id=rule.account_id,
-                    kind=canonical_kind(rule.kind),
-                    payload_json=rule.steps_json or "{}",
-                    run_at=now,
-                    status="pending",
-                    rule_id=rule.id,
+    if to_disable or to_enqueue:
+        from db.of_writer import immediate_session
+        async with immediate_session() as s:
+            if to_enqueue:
+                taken = await _busy_pairs(
+                    s, sorted({r.account_id for r in to_enqueue}),
+                    sorted({k for r in to_enqueue for k in kind_family(r.kind)}), datetime.utcnow())
+                to_enqueue = [r for r in to_enqueue
+                              if (str(r.account_id), canonical_kind(r.kind)) not in taken]
+            if to_disable:
+                await s.execute(
+                    update(AutomationRule)
+                    .where(AutomationRule.id.in_(to_disable))
+                    .values(is_enabled=False)
                 )
-            )
-            enqueued += 1
+            for rule in to_enqueue:
+                s.add(
+                    ScheduledJob(
+                        account_id=rule.account_id,
+                        kind=canonical_kind(rule.kind),
+                        payload_json=rule.steps_json or "{}",
+                        run_at=now,
+                        status="pending",
+                        rule_id=rule.id,
+                    )
+                )
+    enqueued = len(to_enqueue)
     if enqueued:
         log.info("automation_rules_materialized count=%d", enqueued)
     return enqueued

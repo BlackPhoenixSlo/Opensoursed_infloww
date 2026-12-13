@@ -248,3 +248,20 @@ export function slashSheet(composerTop: number, view: { top: number; height: num
     ? { top: edge, maxHeight: Math.min(view.height * 0.8, edge - view.top) }
     : { top: bottom, maxHeight: view.height * 0.8 };
 }
+
+export interface WarmScope {
+  accountId: string | null;
+  fanKey: string | null;
+}
+
+export type WarmScopeAction = {
+  type: "touch";
+  accountId: string | null;
+  fanKey: string | null;
+};
+
+export function warmScopeReducer(state: WarmScope, action: WarmScopeAction): WarmScope {
+  const accountId = action.accountId ?? state.accountId;
+  const fanKey = action.fanKey ?? state.fanKey;
+  return accountId === state.accountId && fanKey === state.fanKey ? state : { accountId, fanKey };
+}

@@ -423,10 +423,20 @@ async def inbox_screen(
                 reads.append(Read("notificationCounts", aid, "/api/of/v2/users/notifications/count", {},
                                   lambda: srv.of_notifications_count(refresh=False)))
             reads.append(Read("chats", aid, path, params, chats))
-    if cursor == 0:
+    if cursor == 0 and ids:
+        split_task: asyncio.Task[dict[str, dict[str, Any]]] | None = None
+
+        async def _split_for(aid: str) -> dict[str, Any]:
+            nonlocal split_task
+            if split_task is None:
+                split_task = asyncio.create_task(split_inbox_api.get_split_inboxes(ids))
+                _keep(split_task)
+            views = await asyncio.shield(split_task)
+            return views[aid]
+
         for aid in ids:
             reads.append(Read("splitInbox", aid, "/admin/split-inbox", {"account_id": aid},
-                              lambda aid=aid: split_inbox_api.get_split_inbox(aid)))
+                              lambda aid=aid: _split_for(aid)))
     result = await run_screen(request, response, reads, until, focus, [*(head if cursor == 0 else ()), *refused])
     if cursor == 0:
         await _thread_heads(request, result["answers"], until, focus)

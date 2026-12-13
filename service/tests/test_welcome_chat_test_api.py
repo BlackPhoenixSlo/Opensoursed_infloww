@@ -1090,7 +1090,8 @@ def case_rules_route_renders_effective_settings():
     assert [r for r in scene["rows"] if r[0] in wpa.SCENE_LINES] == [[k, v] for k, v in wpa.SCENE_LINES.items()]
     assert {("done", "bot_opener"), ("bot_opener", "rate")} <= edges, edges
     assert {f["key"] for f in nodes["bot_opener"]["flags"]} == {"bot_opener_pct", "bot_opener_lines",
-                                                                 "bot_rated_lines", "second_discount_when"}
+                                                                 "bot_rated_lines", "second_discount_when",
+                                                                 "bot_max_fan_messages"}
     assert "hahahah im a bot" in str(nodes["bot_opener"]["blocks"]), nodes["bot_opener"]
     assert wcfi_settings.DISCOUNT_ASK_LINES[-1] in str(nodes["bot_opener"]["blocks"]), nodes["bot_opener"]
     assert got["settings"]["reply_temperature"] == 0.5, got["settings"]
@@ -1823,7 +1824,8 @@ def case_photo_without_a_fan_turn_cannot_call_a_model():
 
 
 DISC = {"text": CAPTION_HTML, "price_cents": 600, "media_ids": [11, 12], "pct": 60}
-DISCOUNT_LINES = [x.replace("{pct}", "60") for x in wcfi_settings.DISCOUNT_ASK_LINES]
+DISC2 = {**DISC, "text": CAPTION_HTML.replace("60%", "50%"), "price_cents": 300, "pct": 50}
+DISCOUNT_LINES = [x.replace("{pct}", "50") for x in wcfi_settings.DISCOUNT_ASK_LINES]
 DISCOUNT_SENT = [DISCOUNT_LINES[0].removesuffix(" 😈"), wcfi_style.bold_pct(DISCOUNT_LINES[1])]
 
 
@@ -1929,10 +1931,10 @@ def case_discounted_fan_asking_cheaper_gets_the_package_ask_then_one_second_disc
         got = _post({**_body(msgs, fan_state=st), "photo": _jpeg()}, FakeLLM(reply=RATING))[0].json()
     assert got["done"] is False and got["parts"] == [RICH_RATING], got
     assert got["bot"]["step"] == "rerated" and got["bot"]["kind"] == "package", got["bot"]
-    assert got["bot"]["discount_ppv"] == DISC and got["bot"]["json"]["discount_due"] is True, got["bot"]
+    assert got["bot"]["discount_ppv"] == DISC2 and got["bot"]["json"]["discount_due"] is True, got["bot"]
     assert got["fan_state"]["rate"]["discounts"] == 2, got["fan_state"]
     st = got["fan_state"]
-    msgs = [*msgs, ("out", RATING), ("out", DISC["text"]), ("in", "can i get it for 2$")]
+    msgs = [*msgs, ("out", RATING), ("out", DISC2["text"]), ("in", "can i get it for 2$")]
     with _Rate("big", face=FACE):
         got = _post(_body(msgs, fan_state=st))[0].json()
     assert got["parts"] == [REPLY] and not (got["bot"] or {}).get("discount_ppv"), got
@@ -1952,7 +1954,7 @@ def case_discounted_fan_asking_if_bot_gets_the_rated_lines_and_the_second_discou
     msgs = [*msgs, *(("out", x) for x in RATED_LINES), ("in", "both")]
     with _Rate("big", face=FACE):
         got = _post({**_body(msgs, fan_state=got["fan_state"]), "photo": _jpeg()}, FakeLLM(reply=RATING))[0].json()
-    assert got["bot"]["discount_ppv"] == DISC and got["fan_state"]["rate"]["discounts"] == 2, got
+    assert got["bot"]["discount_ppv"] == DISC2 and got["fan_state"]["rate"]["discounts"] == 2, got
 
 
 def case_second_discount_gate_is_the_live_predicate_not_the_debug_dump():
@@ -1968,7 +1970,7 @@ def case_second_discount_gate_is_the_live_predicate_not_the_debug_dump():
         (got[2]["json"] or {}).pop("discount_due", None)
         return got
 
-    for live, want in ((wcfi_bot.second_discount_due, DISC), (lambda f: False, None)):
+    for live, want in ((wcfi_bot.second_discount_due, DISC2), (lambda f: False, None)):
         with _Rate("big", face=FACE), patch.object(api, "_pic_turn", no_dump_due), \
                 patch.object(wcfi_bot, "second_discount_due", live):
             got = _post({**_body(msgs, fan_state=st), "photo": _jpeg()}, FakeLLM(reply=RATING))[0].json()
@@ -1989,8 +1991,8 @@ def case_package_ask_without_a_pic_reasks_then_sends_the_second_discount():
         st, seen = got["fan_state"], [*seen, (got["bot"] or {}).get("step")]
         msgs = [*msgs, *(("out", x) for x in got["parts"])]
     assert seen[1] == "rate_pic_reasked" and (wcfi_settings.RATE_REASK_LINE in [t for d, t in msgs if d == "out"]), seen
-    nopic = wcfi_style.caption(wcfi_settings.RATE_DISCOUNT_HEADLINE, wcfi_settings.RATE_NOPIC_CAPTION, 60, True)
-    assert seen[3] == "rated_nopic" and got["bot"]["discount_ppv"] == {**DISC, "text": nopic}, got
+    nopic = wcfi_style.caption(wcfi_settings.RATE_DISCOUNT_HEADLINE, wcfi_settings.RATE_NOPIC_CAPTION, 50, True)
+    assert seen[3] == "rated_nopic" and got["bot"]["discount_ppv"] == {**DISC2, "text": nopic}, got
     assert got["fan_state"]["rate"]["discounts"] == 2 and got["fan_state"]["bot"]["nopic"] is True, got["fan_state"]
 
 
@@ -2039,7 +2041,7 @@ def case_discount_ask_and_its_face_reask_carry_the_jev_scene():
     _text_jev._cache.clear()
     with _Rate(), patch.object(jev_lib, "ask_one", ask_one):
         got = _post(_body(msgs, fan_state=st))[0].json()
-    sent = wcfi_style.bold_pct(wpa.PACKAGE_ASK.replace("{scene}", mac).replace("{pct}", "60"))
+    sent = wcfi_style.bold_pct(wpa.PACKAGE_ASK.replace("{scene}", mac).replace("{pct}", "50"))
     assert got["parts"] == [DISCOUNT_SENT[0], sent] and asked == [{wpa.SCENE_FIELD: job}], (got["parts"], asked)
     msgs = [*msgs, *(("out", x) for x in got["parts"]), ("in", "my face")]
     _text_jev._cache.clear()

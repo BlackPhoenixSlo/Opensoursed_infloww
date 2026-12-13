@@ -11,7 +11,7 @@ import { takeReloadCause, uaFamily } from "@/lib/reloadCause";
 import { byteLen, eventId, packChunks } from "@/lib/perfPack";
 import type { PerfV2Handle } from "@/lib/perfV2Runtime";
 import { takeUpstream } from "@/lib/perfUpstream";
-import { type FgState, fgInit, fgMsAt, fgReduce, slowInit, slowName, slowReduce } from "@/lib/perfSignals";
+import { type FgState, fgInit, fgMsAt, fgReduce, SLOW_MS, slowInit, slowName, slowReduce } from "@/lib/perfSignals";
 
 export type PerfPhase =
   | "requested" | "delivered" | "painted" | "later" | "error" | "open" | "waiting" | "start" | "done";
@@ -247,6 +247,25 @@ export function perfTabContext(): PerfTabContext {
   return { ...TAB_CTX };
 }
 
+export function perfTabAgeS(at = Date.now()): number {
+  return TAB_CTX.tabOpenedAt > 0 ? Math.max(0, Math.round((at - TAB_CTX.tabOpenedAt) / 1000)) : 0;
+}
+
+function currentRoute(): string | undefined {
+  return typeof window !== "undefined" ? window.location.pathname : undefined;
+}
+
+export function perfRouteChange(from: string, to: string, ms: number): void {
+  if (!from || !to || from === to) return;
+  emit({
+    opId: perfOpId("route.change"),
+    kind: "route.change",
+    phase: "done",
+    ts: nowMs(),
+    meta: { from, to, ms: Math.round(Math.max(0, ms)), tabAgeS: perfTabAgeS() },
+  });
+}
+
 export function perfBoot(): void {
   if (!observersOff && !ingestDisabled) startChatterFacts({ perfLog, perfOpId, perfBeforeUnload });
 }
@@ -266,12 +285,21 @@ let slowActor: string | null = null;
 
 function recordSlow(entries: EventEntry[]): void {
   for (const e of entries) {
+    const id = e.interactionId ?? 0;
+    if (e.duration < SLOW_MS || id <= 0) continue;
     const actor = perfActor();
     if (actor !== slowActor) {
       drainSlowInteractions();
       slowActor = actor;
     }
-    slow = slowReduce(slow, { type: "entry", id: e.interactionId ?? 0, name: slowName(e.target ?? null), duration: e.duration });
+    if (slow.seen.includes(id)) continue;
+    const inputMs = typeof e.startTime === "number" && typeof e.processingStart === "number" && e.processingStart >= e.startTime
+      ? e.processingStart - e.startTime : undefined;
+    const procMs = typeof e.processingStart === "number" && typeof e.processingEnd === "number" && e.processingEnd >= e.processingStart
+      ? e.processingEnd - e.processingStart : undefined;
+    slow = slowReduce(slow, {
+      type: "entry", id, name: slowName(e.target ?? null), duration: e.duration, inputMs, procMs, route: currentRoute(),
+    });
   }
 }
 
@@ -287,18 +315,30 @@ const observers = createObservers({
   now: nowMs,
   actor: perfActor,
   kindOk: (kind) => perfKindOk(kind) && !observerKindsOff.has(kind),
+  route: currentRoute,
+  tabAgeS: perfTabAgeS,
 });
 
 function drainSlowInteractions(): void {
-  const counts = slow.counts;
+  const buckets = slow.buckets;
   slow = slowReduce(slow, { type: "drain" });
-  for (const [name, count] of Object.entries(counts)) {
+  const age = perfTabAgeS();
+  for (const [name, b] of Object.entries(buckets)) {
+    const meta: Record<string, unknown> = {
+      ...(name ? { name } : {}),
+      count: b.count,
+      maxMs: b.maxMs,
+      ...(b.maxInputMs != null ? { maxInputMs: b.maxInputMs } : {}),
+      ...(b.maxProcMs != null ? { maxProcMs: b.maxProcMs } : {}),
+      ...(b.route ? { route: b.route } : {}),
+      tabAgeS: age,
+    };
     emit({
       opId: perfOpId("interaction.slow"),
       kind: "interaction.slow",
       phase: "done",
       ts: nowMs(),
-      meta: name ? { name, count } : { count },
+      meta,
     }, slowActor);
   }
 }
@@ -449,7 +489,7 @@ function ensureV2(): Promise<PerfV2Handle | null> {
         onHeldForUrl: () => { heldForUrl = true; },
         onCaptureChange: setCapture,
         onGoV2: () => { pendingForIngest.length = 0; },
-        emitStats: (meta) => emit({ opId: perfOpId("capture.stats"), kind: "capture.stats", phase: "done", ts: nowMs(), meta }),
+        emitStats: (meta) => emit({ opId: perfOpId("capture.stats"), kind: "capture.stats", phase: "done", ts: nowMs(), meta: { ...meta, tabAgeS: perfTabAgeS() } }),
         observerStats: () => ({ ...observers.stats(), ...chatterStats() }),
         getDocSeq: () => docSeq,
         getLost: () => counts.lost,
@@ -666,6 +706,8 @@ if (typeof window !== "undefined" && TAB_CTX.tabId !== "ssr") {
     meta: {
       isRootTab: TAB_CTX.isRootTab,
       route: window.location.pathname,
+      startMs: TAB_CTX.tabOpenedAt,
+      tabAgeS: perfTabAgeS(),
       ...navMeta,
       reloadCause: takeReloadCause(typeof navMeta.navType === "string" ? navMeta.navType : undefined, Date.now(),
         (document as Document & { wasDiscarded?: boolean }).wasDiscarded === true),

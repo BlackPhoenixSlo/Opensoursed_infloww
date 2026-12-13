@@ -113,6 +113,15 @@ export function parseOfUserNameKey(key: readonly unknown[]): { aid: string; fanI
   return typeof fanId === "number" || typeof fanId === "string" ? { aid, fanId } : null;
 }
 
+export function findOFUserByUsername(qc: QueryClient, accountId: string, username: string): OFUserName | undefined {
+  const lower = username.toLowerCase();
+  return qc.getQueryCache().find<OFUserName | null>({
+    queryKey: ["of-user", accountId],
+    exact: false,
+    predicate: (q) => !!parseOfUserNameKey(q.queryKey) && (q.state.data as OFUserName | null)?.username?.toLowerCase() === lower,
+  })?.state.data ?? undefined;
+}
+
 export function mergeOFUserName(
   qc: QueryClient,
   accountId: string,

@@ -35,7 +35,9 @@ async def stored(account_id: str, rows: list[dict]) -> set[tuple[int, int]]:
         return set()
     async with get_session() as s:
         return {(int(f), int(m)) for f, m in (await s.execute(select(Message.fan_id, Message.message_id).where(
-            Message.account_id == str(account_id), Message.message_id.in_(list(mids))))).all()}
+            Message.account_id == str(account_id),
+            Message.fan_id.in_(set(mids.values())),
+            Message.message_id.in_(list(mids))))).all()}
 
 
 async def _gaps(account_id: str, heads: dict[int, int], anchor: datetime, opened_at: datetime) -> set[int]:
@@ -48,7 +50,9 @@ async def _gaps(account_id: str, heads: dict[int, int], anchor: datetime, opened
     async with get_session() as s:
         late = {int(f) for f, m, at in (await s.execute(select(
             Message.fan_id, Message.message_id, Message.ingested_at).where(
-            Message.account_id == account_id, Message.message_id.in_(list(heads.values()))))).all()
+            Message.account_id == account_id,
+            Message.fan_id.in_(list(heads)),
+            Message.message_id.in_(list(heads.values()))))).all()
             if heads.get(int(f)) == int(m) and at is not None and at >= opened_at}
         if not late:
             return set()

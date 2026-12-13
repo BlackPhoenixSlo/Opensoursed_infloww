@@ -1,17 +1,31 @@
-import { useSyncExternalStore } from "react";
+import { useCallback, useSyncExternalStore } from "react";
 
-const subscribers = new Map<string, Set<() => void>>();
+type KeyFilter = (key: string) => boolean;
+type Subscriber = { fn: (storageKey?: string | null) => void; match?: KeyFilter };
+
+const subscribers = new Map<string, Set<Subscriber>>();
 const eventListeners = new Map<string, () => void>();
 
-function notify(set: Set<() => void> | undefined): void {
-  if (set) for (const fn of [...set]) fn();
+function notify(set: Set<Subscriber> | undefined): void {
+  if (set) for (const sub of [...set]) sub.fn();
 }
 
-function onStorage(): void {
-  for (const set of [...subscribers.values()]) notify(set);
+function onStorage(e: StorageEvent): void {
+  if (e.storageArea != null && e.storageArea !== window.localStorage) return;
+  const k = e.key ?? null;
+  for (const set of [...subscribers.values()]) {
+    for (const sub of [...set]) {
+      if (k === null || !sub.match || sub.match(k)) sub.fn(k);
+    }
+  }
 }
 
-function addSubscriber(event: string, fn: () => void): () => void {
+function toFilter(filter?: string | KeyFilter): KeyFilter | undefined {
+  if (typeof filter === "string") return (k) => k === filter;
+  return filter;
+}
+
+function addSubscriber(event: string, fn: (storageKey?: string | null) => void, filter?: string | KeyFilter): () => void {
   let set = subscribers.get(event);
   if (!set) {
     set = new Set();
@@ -21,10 +35,11 @@ function addSubscriber(event: string, fn: () => void): () => void {
     eventListeners.set(event, listener);
     window.addEventListener(event, listener);
   }
-  set.add(fn);
+  const sub: Subscriber = { fn, match: toFilter(filter) };
+  set.add(sub);
   return () => {
     const current = subscribers.get(event);
-    if (!current?.delete(fn) || current.size > 0) return;
+    if (!current?.delete(sub) || current.size > 0) return;
     subscribers.delete(event);
     const listener = eventListeners.get(event);
     eventListeners.delete(event);
@@ -33,8 +48,8 @@ function addSubscriber(event: string, fn: () => void): () => void {
   };
 }
 
-export function subscribeToStorage(event: string): (onChange: () => void) => () => void {
-  return (onChange) => addSubscriber(event, () => onChange());
+export function subscribeToStorage(event: string, filter?: string | KeyFilter): (onChange: () => void) => () => void {
+  return (onChange) => addSubscriber(event, () => onChange(), filter);
 }
 
 export function readStorage(key: string | null): string | null {
@@ -103,7 +118,10 @@ export function createKeyedStorage(event: string): {
 } {
   const cache = new Map<string, string | null>();
   let mounted = 0;
-  const invalidate = () => { cache.clear(); };
+  const invalidate = (storageKey?: string | null) => {
+    if (typeof storageKey === "string") cache.delete(storageKey);
+    else cache.clear();
+  };
   let dropInvalidator: (() => void) | null = null;
   let dropQueued = false;
   storedCaches.add(invalidate);
@@ -146,12 +164,13 @@ export function createKeyedStorage(event: string): {
     return raw;
   }
 
-  function subscribe(onChange: () => void): () => void {
+  function subscribeKey(key: string | null, onChange: () => void): () => void {
     if (mounted++ === 0) {
       cache.clear();
-      dropInvalidator = addSubscriber(event, invalidate);
+      dropInvalidator = addSubscriber(event, invalidate, (k) => cache.has(k));
     }
-    const off = addSubscriber(event, () => onChange());
+    const filter: KeyFilter = key === null ? () => false : (k) => k === key;
+    const off = addSubscriber(event, () => onChange(), filter);
     return () => {
       off();
       if (--mounted > 0) return;
@@ -164,7 +183,8 @@ export function createKeyedStorage(event: string): {
   const server = () => null;
 
   function useRaw(key: string | null): string | null {
-    return useSyncExternalStore(subscribe, () => snapshot(key), server);
+    const sub = useCallback((onChange: () => void) => subscribeKey(key, onChange), [key]);
+    return useSyncExternalStore(sub, () => snapshot(key), server);
   }
 
   return { read, write, refresh, useRaw };
@@ -223,9 +243,9 @@ export function createStoredValue<T>(
   function subscribe(onChange: () => void): () => void {
     if (mounted++ === 0) {
       cache = null;
-      dropInvalidator = addSubscriber(event, invalidate);
+      dropInvalidator = addSubscriber(event, invalidate, key);
     }
-    const off = addSubscriber(event, () => onChange());
+    const off = addSubscriber(event, () => onChange(), key);
     return () => {
       off();
       if (--mounted > 0) return;

@@ -7,7 +7,7 @@ from typing import Any
 
 from fastapi import APIRouter, Body, HTTPException, Query
 from pydantic import BaseModel
-from sqlalchemy import func, select
+from sqlalchemy import func, select, tuple_
 
 import cell_mode
 import llm_client
@@ -22,6 +22,7 @@ from db.engine import get_session
 from db.models import Account, AutomationRule, Fan, Message, Transaction
 
 _REVIEW_DAYS = 60
+_KEY_CHUNK = 400
 
 # Symmetric 100 each side (operator spec); `before` must never be the small side: the ask sits in the run-up behind the tip that paid for it.
 _BRIEF_BEFORE = 100
@@ -35,6 +36,11 @@ log = logging.getLogger("of-relay.customs_api")
 router = APIRouter()
 
 
+
+
+def _chunks(items: list, size: int = _KEY_CHUNK):
+    for i in range(0, len(items), size):
+        yield items[i:i + size]
 
 
 def _order_tips_q(*conditions):
@@ -79,11 +85,15 @@ async def list_customs(account_id: str | None = Query(None)) -> dict[str, Any]:
             floor_at = datetime.utcnow() - timedelta(days=_REVIEW_DAYS)
             since = max(oldest - timedelta(minutes=_customs.BURST_MINUTES),
                         floor_at) if oldest is not None else floor_at
-            tips = (await s.execute(_order_tips_q(
-                Transaction.account_id.in_({k[0] for k in keys}),
-                Transaction.fan_id.in_({k[1] for k in keys}),
-                Transaction.occurred_at >= since,
-            ))).all()
+            tips = []
+            for chunk in _chunks(sorted(keys)):
+                tips.extend((await s.execute(_order_tips_q(
+                    Transaction.fan_id.is_not(None),
+                    tuple_(Transaction.account_id, Transaction.fan_id).in_(chunk),
+                    Transaction.occurred_at >= since,
+                ))).all())
+            if len(keys) > _KEY_CHUNK:
+                tips.sort(key=lambda r: r[3], reverse=True)
             all_bursts = {k: v for k, v in _customs.bursts_per_fan(tips).items()
                           if k in keys}
 
@@ -126,45 +136,82 @@ async def _unmarked(allowed: list[str] | None,
     # A REVIEW list, not a debt list: a $100 DM tip is an order on male accounts and generosity on female ones, nothing here can tell which.
     since = datetime.utcnow() - timedelta(days=_REVIEW_DAYS)
     async with get_session() as s:
-        q = _order_tips_q(Transaction.occurred_at >= since,
-                          Transaction.fan_id.is_not(None))
+        qual_q = (
+            select(Transaction.fan_id)
+            .where(
+                Transaction.kind.in_(_customs.ORDER_KINDS),
+                Transaction.status.in_(_customs.SETTLED_STATUSES),
+                Transaction.occurred_at >= since,
+                Transaction.fan_id.is_not(None),
+            )
+            .group_by(Transaction.fan_id)
+            .having(func.sum(Transaction.amount_cents) >= _customs.MIN_CENTS)
+        )
         if allowed is not None:
-            q = q.where(Transaction.account_id.in_(allowed))
-        tips = (await s.execute(q)).all()
+            qual_q = qual_q.where(Transaction.account_id.in_(allowed))
+        qual_fids = sorted({int(f) for (f,) in (await s.execute(qual_q)).all() if f is not None})
+        if not qual_fids:
+            return []
+
+        tips = []
+        for chunk in _chunks(qual_fids):
+            q = _order_tips_q(
+                Transaction.occurred_at >= since,
+                Transaction.fan_id.is_not(None),
+                Transaction.fan_id.in_(chunk),
+            )
+            if allowed is not None:
+                q = q.where(Transaction.account_id.in_(allowed))
+            tips.extend((await s.execute(q)).all())
+        if len(qual_fids) > _KEY_CHUNK:
+            tips.sort(key=lambda r: r[3], reverse=True)
         if not tips:
             return []
 
-        keys = {(a, int(f)) for a, f, _, _, _ in tips} - already
+        by_fan = _customs.bursts_per_fan(tips)
+        keys = {k for k in by_fan if k not in already}
         if not keys:
             return []
-        fans = {(f.account_id, int(f.fan_id)): f for f in (await s.execute(
-            select(Fan).where(Fan.account_id.in_({k[0] for k in keys})))
-        ).scalars().all()}
+
+        fans: dict[tuple[str, int], tuple] = {}
+        for chunk in _chunks(sorted(keys)):
+            rows = (await s.execute(
+                select(
+                    Fan.account_id,
+                    Fan.fan_id,
+                    Fan.customs_cleared_at,
+                    Fan.of_display_name,
+                    Fan.of_username,
+                    Fan.lifetime_spend_cents,
+                ).where(tuple_(Fan.account_id, Fan.fan_id).in_(chunk))
+            )).all()
+            for acct, fid, cleared_at, disp, uname, spend in rows:
+                fans[(acct, int(fid))] = (cleared_at, disp, uname, spend)
+
         names = {a: (n or a) for a, n in (await s.execute(
             select(Account.id, Account.nickname)
             .where(Account.id.in_({k[0] for k in keys}))
         )).all()}
 
     out = []
-    for key, bursts in _customs.bursts_per_fan(tips).items():
+    for key, bursts in by_fan.items():
         if key not in keys:
             continue
         acct, fid = key
-        fan = fans.get(key)
+        cleared_at, disp, uname, spend = fans.get(key, (None, None, None, 0))
         for cents, at, msg_id in bursts:
-            if fan is not None and fan.customs_cleared_at and at <= fan.customs_cleared_at:
+            if cleared_at and at <= cleared_at:
                 continue
             out.append({
                 "account_id": acct,
                 "account_name": names.get(acct, acct),
                 "fan_id": int(fid),
                 "marked": False,
-                "display_name": ((fan.of_display_name or fan.of_username) if fan else None)
-                                or f"fan #{fid}",
-                "of_username": (fan.of_username if fan else None) or None,
+                "display_name": (disp or uname) or f"fan #{fid}",
+                "of_username": uname or None,
                 "tip_cents": int(cents or 0),
                 "tipped_at": at.isoformat() if at else None,
-                "lifetime_spend_cents": int((fan.lifetime_spend_cents if fan else 0) or 0),
+                "lifetime_spend_cents": int(spend or 0),
                 "chat_href": _chat_href(acct, fid, msg_id),
             })
     return out

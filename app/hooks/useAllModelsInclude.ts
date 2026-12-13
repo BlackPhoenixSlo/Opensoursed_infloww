@@ -48,11 +48,14 @@ export function useAllModelsInclude(): AllModelsInclude {
 
   useEffect(() => {
     const onChange = () => setList(read());
+    const onStorage = (e: StorageEvent) => {
+      if (e.key == null || e.key === STORAGE_KEY) onChange();
+    };
     window.addEventListener(EVENT, onChange);
-    window.addEventListener("storage", onChange);
+    window.addEventListener("storage", onStorage);
     return () => {
       window.removeEventListener(EVENT, onChange);
-      window.removeEventListener("storage", onChange);
+      window.removeEventListener("storage", onStorage);
     };
   }, []);
 

@@ -121,6 +121,10 @@ def _flags(cfg) -> dict[str, dict[str, Any]]:
             f"Discount anyway after {s.rate_nopic_asks} asks or {s.rate_nopic_wait_min} min quiet"
             if s.rate_nopic_asks else "No pic, no discount"),
             "default": f"{d.rate_nopic_asks} asks, {d.rate_nopic_wait_min} min"},
+        "bot_max_fan_messages": {"key": "bot_max_fan_messages",
+                                 "label": f"Bot stops chatting after his {s.bot_max_fan_messages}th message"
+                                 if s.bot_max_fan_messages else "No reply after the PPV",
+                                 "default": d.bot_max_fan_messages},
         "second_discount_when": {"key": "second_discount_when", "label": "2nd discount opens on " + _WHEN[
             s.second_discount_when], "default": _WHEN[d.second_discount_when]},
         "bot_opener_pct": {"key": "bot_opener_pct", "label": "Bot opener " + (
@@ -418,7 +422,7 @@ def nodes(cfg) -> list[dict[str, Any]]:
                      doc="NEW-183"),
                _table("Discount PPV", [["setting", "value"],
                                        ["media", "the sent closing PPV (offer or tease bundle) as recorded"],
-                                       ["price", f"its price {s.rate_discount_pct}% off, never under "
+                                       ["price", f"its price {s.rate_discount_pct}% off (2nd: {s.rate_discount_pct}% off the 1st), never under "
                                                  f"${wr.PRICE_FLOOR_CENTS / 100:g}"],
                                        ["caption headline", s.rate_discount_headline + ("" if "{pct}" not in s.rate_discount_caption else " (left out: the caption has {pct})")],
                                        ["caption", s.rate_discount_caption]],
@@ -474,7 +478,8 @@ def nodes(cfg) -> list[dict[str, Any]]:
                               ["a photo after the rated-fan lines", "face + dick in one photo, clearly adult: re-rated "
                                "against the last rating plus one line about his face (expression, beard, hair only), "
                                "no discount; dick only: re-rated; face only: one face line then the last rated-fan "
-                               "line as written, once (a second face-only closes the lane)"],
+                               "line asking for the same pic with his dick in it too, once (a second face-only closes "
+                               "the lane); the no-pic PPV after it says it still wants the whole package"],
                               ["any photo read as maybe under 18 (looks_adult no; unsure with a face; \"a child\" "
                                "in the read), any lane", "paused + flagged before anything is saved"],
                               ["the lines did not all land", "next turn sends them again under the same send-op keys"],
@@ -502,7 +507,8 @@ def nodes(cfg) -> list[dict[str, Any]]:
                _list("Saved", ["arm + time in fan_state `_welcome_opener` before the send, delivery time + message "
                                "ids once it lands (both arms), the rating there too; results card compares delivered "
                                "arms (fans who asked counted apart), pics = a photo from him after the opener landed"], f"{_WT}:assign")],
-              [fl["bot_opener_pct"], fl["bot_opener_lines"], fl["bot_rated_lines"], fl["second_discount_when"]]),
+              [fl["bot_opener_pct"], fl["bot_opener_lines"], fl["bot_rated_lines"], fl["second_discount_when"],
+               fl["bot_max_fan_messages"]]),
         _node("goal", "Goal slot", "decide",
               "Picks this message's goal: ask one question, take a breather, answer him, or just chat.",
               [_table("Pick", [["when", "goal"],

@@ -18,6 +18,8 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 import automation_executor as ax
 import dm_rate
 import job_queue
+import permission_cache
+import read_cache
 import read_flip
 import run_decide
 import run_slot
@@ -141,8 +143,8 @@ def _is_info_complete(f: Fan) -> bool:
 
 
 async def _load_persona(account_id: str) -> str:
-    async with get_session() as s:
-        cfg = await s.get(AccountAiConfig, account_id)
+    from ._ai_config import load_ai_config_row
+    cfg = await load_ai_config_row(account_id)
     return compose_persona(cfg, fallback=(
         f"You are a warm, flirty {platforms.prompt_label(account_id)} creator chatting with one of your fans."))
 
@@ -158,14 +160,35 @@ async def _load_stop_lists(account_id: str) -> tuple[set[int], dict[int, tuple[s
 
 
 async def _load_mid_funnel_fans(account_id: str) -> set[int]:
+    aid = str(account_id)
+    tables = ("funnel_state", "mass_runs")
+    key = ("wcfi_mid_funnel_fans", aid)
+    hit, cached = read_cache.get(tables, key, ttl_s=permission_cache.TTL_S)
+    if hit:
+        return set(cached)
+    st = read_cache.stamp(tables)
     async with get_session() as s:
         rows = (await s.execute(
             select(FunnelState.fan_id)
             .join(MassRun, MassRun.id == FunnelState.mass_run_id)
-            .where(MassRun.account_id == str(account_id),
+            .where(MassRun.account_id == aid,
                    FunnelState.status == "pending")
         )).all()
-    return {int(r[0]) for r in rows}
+    found = frozenset(int(r[0]) for r in rows)
+    read_cache.store(tables, key, found, st)
+    return set(found)
+
+
+async def _is_mid_funnel_fan(account_id: str, fan_id: int) -> bool:
+    async with get_session() as s:
+        return (await s.execute(
+            select(FunnelState.fan_id)
+            .join(MassRun, MassRun.id == FunnelState.mass_run_id)
+            .where(MassRun.account_id == str(account_id),
+                   FunnelState.fan_id == int(fan_id),
+                   FunnelState.status == "pending")
+            .limit(1)
+        )).scalar() is not None
 
 
 CAPPED_RATE_STEPS = ("graduate", "finish", "offer", "tease", "ask", "reask", "nopic")
@@ -1444,7 +1467,7 @@ async def _load_run_config(account_id: str, payload: dict, knobs: _PayloadKnobs,
     if platforms.for_account(account_id) is not platforms.ONLYFANS:
         settings = replace(settings, rich_rate_on=False)
     mid_funnel_fans = await _load_mid_funnel_fans(account_id)
-    promo_spam = await load_promo_spam_ids(account_id)
+    promo_spam = await load_promo_spam_ids(account_id, fan_ids=knobs.only_fan_ids or None)
     all_folders = rule_settings.get("closing_all_folders") is True
     close_configured = (closing is not None or bool(rule_settings.get("closing_offers"))
                         or "closing_ppv_price_cents" in rule_settings)
@@ -1480,7 +1503,7 @@ async def _load_run_config(account_id: str, payload: dict, knobs: _PayloadKnobs,
 _TurnLoss = Literal["double_text", "operator_replied", "rule_disabled", "paid", "media_withheld"]
 
 
-TurnKind = Literal["sent", "dry_run", "cooldown", "locked", "closing_cut", "closing_preview",
+TurnKind = Literal["sent", "dry_run", "cooldown", "locked", "mid_funnel", "closing_cut", "closing_preview",
                    "graduated", "generate_failed", "empty", "echo", "banned", "send_failed",
                    "no_id", "sticker_failed", "no_anchor", "refused", "rate_wait", "rate_asked", "rated",
                    "rate_flagged", "rate_reasked", "rate_pic_reasked", "rated_nopic", "rerated", "bot_opener",
@@ -1494,6 +1517,7 @@ class TurnOutcome:
     stickers_sent: int = 0
     closing_ppvs_sent: int = 0
     newly_skiplisted: int = 0
+    skipped_listed: int = 0
     skipped_locked: int = 0
     skipped_cooldown: int = 0
     skipped_banned: int = 0
@@ -1510,6 +1534,7 @@ def _fold(tally: Counter, skips: Counter, out: TurnOutcome) -> None:
     tally["skipped_banned"] += out.skipped_banned
     tally["errors"] += out.errors
     skips["newly_skiplisted"] += out.newly_skiplisted
+    skips["skipped_listed"] += out.skipped_listed
 
 
 async def _record_send(account_id: str, fan_id: int, msg_id: int | str, result: dict,
@@ -2464,6 +2489,9 @@ async def _turn(cfg: _RunConfig, c: _Candidate, fan_row: Fan | None,
             return t.out
         if str(fan_id) in held:
             raise send_ops.SendRefused(409, "fan_held", target=str(fan_id))
+        if fan_id not in cfg.force_ids and await _is_mid_funnel_fan(account_id, fan_id):
+            t.out.kind, t.out.skipped_listed = "mid_funnel", 1
+            return t.out
         t.began_at = cfg.carry.settle_from or datetime.utcnow()
         t.t0 = time.monotonic() - max(0.0, (datetime.utcnow() - t.began_at).total_seconds())
         if pic_rating.flagged(t.f):
@@ -2718,15 +2746,16 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
     candidates: list[_Candidate] = []
     skips: Counter[str] = Counter(dict.fromkeys(wcfi_decide.COUNTERS, 0))
     skips["newly_skiplisted"] += swept
+    bot_snaps = await wcfi_bot.nopic_snaps(account_id, fans, now, cfg.settings) if cfg.rule_id is not None else {}
     rate_reads = await wcfi_rate.reads(account_id, fans, now) if cfg.rule_id is not None else {}
     rate_set = cfg.rule_id is not None and cfg.settings.rate_pic and _closing_set(cfg)
-    bot_snaps = await wcfi_bot.nopic_snaps(account_id, fans, now, cfg.settings) if cfg.rule_id is not None else {}
     askable = {fid for fid in by_fan if fid not in cfg.blacklist
                and not (fid in cfg.mid_funnel_fans and fid not in cfg.force_ids)}
     if cfg.rule_id is not None and not cfg.dry_run:
         await wcfi_signals.prepass(
             account_id, by_fan, fans, cfg.settings, keys=bool(cfg.rate_keys), now=now, payers=content_payers,
-            blocked=set(by_fan) - askable, handoff_ids=cfg.turn_handoff_ids, requeue="replans" in payload)
+            blocked=set(by_fan) - askable, handoff_ids=cfg.turn_handoff_ids, requeue="replans" in payload,
+            rate_reads=rate_reads)
     elif cfg.rule_id is not None:
         for c in by_fan.values():
             c.signal = wcfi_signals.DRY_RUN
@@ -2762,6 +2791,9 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
             skips["turn_handoffs"] += 1
         if isinstance(v, wcfi_decide.Skip):
             if v.durable:
+                if fan_id not in cfg.force_ids and await _is_mid_funnel_fan(account_id, fan_id):
+                    skips[wcfi_decide.STAT["mid_funnel"]] += 1
+                    continue
                 await _skip_and_collect(account_id, fan_id, v.reason)
             skips[wcfi_decide.STAT[v.reason]] += 1
             continue

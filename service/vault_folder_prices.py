@@ -8,6 +8,8 @@ from typing import Iterable
 from sqlalchemy import delete, select
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
+import permission_cache
+import read_cache
 from db.engine import get_session
 from db.models import VaultFolderPrice
 
@@ -36,10 +38,17 @@ def highest(refs: Iterable[str], prices: dict[str, int]) -> int | None:
 
 
 async def load(account_id: str) -> dict[str, int]:
+    key = ("vault_folder_prices", str(account_id))
+    hit, cached = read_cache.get(("vault_folder_prices",), key, ttl_s=permission_cache.TTL_S)
+    if hit:
+        return dict(cached)
+    st = read_cache.stamp(("vault_folder_prices",))
     async with get_session() as s:
         rows = (await s.execute(select(VaultFolderPrice.folder_ref, VaultFolderPrice.price_cents)
                                 .where(VaultFolderPrice.account_id == account_id))).all()
-    return {ref: int(c) for ref, c in rows}
+    res = {ref: int(c) for ref, c in rows}
+    read_cache.store(("vault_folder_prices",), key, res, st)
+    return dict(res)
 
 
 async def put(account_id: str, ref: str, cents: int | None) -> None:

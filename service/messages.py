@@ -745,22 +745,27 @@ async def _filter_unchanged_reconcile(
             if any(need_chat):
                 return dirty_chats, dirty_fps, []
             msg_ids: set[int] = set()
+            msg_fids: set[int] = set()
             outbound_fids: set[int] = set()
             for fid, _, fp in dirty_fps:
                 if fp.lm_id is not None and fp.from_id is not None:
                     msg_ids.add(int(fp.lm_id))
+                    msg_fids.add(fid)
                     if str(fp.from_id) == own:
                         outbound_fids.add(fid)
             existing_msgs: set[tuple[int, int]] = set()
             stub_fans: set[int] = set()
             if msg_ids or outbound_fids:
+                all_fids = msg_fids | outbound_fids
                 conds = []
                 if msg_ids:
                     conds.append(Message.message_id.in_(msg_ids))
                 if outbound_fids:
                     conds.append(and_(Message.fan_id.in_(outbound_fids), mass_placeholder_msg_id_clause(Message.message_id)))
                 for mf, mm in (await s.execute(
-                    select(Message.fan_id, Message.message_id).where(Message.account_id == own, or_(*conds))
+                    select(Message.fan_id, Message.message_id).where(
+                        Message.account_id == own, Message.fan_id.in_(all_fids), or_(*conds)
+                    )
                 )).all():
                     existing_msgs.add((mf, mm))
                     if is_mass_placeholder_msg_id(mm):

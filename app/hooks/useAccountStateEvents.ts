@@ -12,6 +12,9 @@ import { fanIdFromParam, type FanId } from "@/lib/fanId";
 import { ofUserFullKey, type OFUser } from "@/hooks/useOFUser";
 import { eventBus, type EventEnvelope } from "@/lib/events";
 import { APPLIED_SETTINGS_KEY } from "@/lib/appliedSettings";
+import { ACCOUNTS_PATH, APPLIED_SETTINGS_PATH, CHATTER_ACCOUNTS_PATH } from "@/lib/bootPaths";
+import { dropInline, dropInlinePrefix } from "@/lib/inlineBoot";
+import { forgetScreenBundles } from "@/lib/screenBundle";
 import { resyncInvalidate } from "@/lib/resyncMark";
 import { resyncAction } from "@/lib/cellBusReducer";
 import { cellMode } from "@/lib/cellFlag";
@@ -205,7 +208,20 @@ export function useAccountStateEvents(): void {
     return () => offs.forEach((off) => off());
   }, [qc, principalId]);
   useEffect(() => {
+    const dropBootFor = (keys: QueryKey[]) => {
+      let dropScreens = false;
+      for (const k of keys) {
+        if (k[0] === "accounts") { dropInline(ACCOUNTS_PATH); dropScreens = true; }
+        else if (k[0] === "chatter") { dropInline(CHATTER_ACCOUNTS_PATH); dropScreens = true; }
+        else if (k[0] === APPLIED_SETTINGS_KEY[0]) { dropInline(APPLIED_SETTINGS_PATH); dropScreens = true; }
+      }
+      if (dropScreens) {
+        dropInlinePrefix("/admin/screens/");
+        forgetScreenBundles();
+      }
+    };
     const invalidate = (keys: QueryKey[]) => {
+      dropBootFor(keys);
       for (const queryKey of keys) void qc.invalidateQueries({ queryKey });
     };
 
@@ -230,6 +246,11 @@ export function useAccountStateEvents(): void {
     );
 
     offs.push(eventBus.on("assignment_changed", () => {
+      dropInline(ACCOUNTS_PATH);
+      dropInline(CHATTER_ACCOUNTS_PATH);
+      dropInline(APPLIED_SETTINGS_PATH);
+      dropInlinePrefix("/admin/screens/");
+      forgetScreenBundles();
       const assigned = () => invalidate([["accounts"], ["chatter"], ["employees"]]);
       if (cellMode()) void refreshCellMap().then(assigned, assigned);
       else assigned();

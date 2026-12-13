@@ -1,7 +1,7 @@
 "use client";
 
 
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useReducer, useRef, useState } from "react";
 import { QueryObserver, useQuery, type QueryClient } from "@tanstack/react-query";
 import { Languages, X } from "lucide-react";
 
@@ -12,7 +12,9 @@ import { MP } from "@/lib/messagesPro";
 import { relay } from "@/lib/relay";
 import { cn } from "@/lib/utils";
 
+import type { DraftChannel } from "./ComposerInput";
 import { SendRepliesSwitch } from "./HeaderTranslate";
+import { initialOutboundDraft, outboundDraftReducer, outboundDraftStale } from "./outboundDraft";
 import { SEND_TRANSLATE_TIMEOUT_MS } from "./outboundSend";
 
 const DEBOUNCE_MS = 1200;
@@ -72,32 +74,68 @@ export interface OutboundTranslation {
   retry: () => void;
 }
 
-export function useOutboundTranslation(accountId: string | null, fanId: FanId | null, text: string, detected: string | null): OutboundTranslation {
+export function useOutboundTranslation(
+  accountId: string | null,
+  fanId: FanId | null,
+  textSource: DraftChannel,
+  detected: string | null,
+): OutboundTranslation {
   const allowed = useTranslationAllowed(accountId) === true;
   const available = fanId != null && allowed;
   const [target, setTarget] = useFanLanguage(accountId, fanId);
   const [open, setOpen] = useState(() => target != null);
   const toggle = () => setOpen((v) => !v);
 
-  const draft = text.trim();
-  const [settled, setSettled] = useState(draft);
-  useEffect(() => {
-    const t = setTimeout(() => setSettled(draft), DEBOUNCE_MS);
-    return () => clearTimeout(t);
-  }, [draft]);
-
   const previewTarget = target ?? detected;
   const on = available && open && !!previewTarget;
+  const [draftState, dispatchDraft] = useReducer(outboundDraftReducer, null, () => initialOutboundDraft(textSource.get().trim()));
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    const clear = () => {
+      if (timerRef.current) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+    };
+    if (!on) {
+      clear();
+      return;
+    }
+    const schedule = (raw: string) => {
+      const draft = raw.trim();
+      clear();
+      dispatchDraft({ type: "input", draft });
+      if (!draft) return;
+      timerRef.current = setTimeout(() => {
+        timerRef.current = null;
+        dispatchDraft({ type: "settle", draft });
+      }, DEBOUNCE_MS);
+    };
+    const initial = textSource.get().trim();
+    if (outboundDraftStale(draftState, initial)) {
+      if (initial) schedule(initial);
+      else dispatchDraft({ type: "settle", draft: "" });
+    }
+    const unsub = textSource.subscribe(schedule);
+    return () => {
+      unsub();
+      clear();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- draftState is read only to reconcile when `on` flips true
+  }, [on, textSource]);
+
+  const { settled, dirty, hasDraft } = draftState;
   const q = useQuery({
     ...translationQuery(accountId, previewTarget, [settled]),
-    enabled: on && !!settled,
+    enabled: on && !!settled && !dirty,
     select: (out) => out[0],
   });
-  const current = on && !!draft && settled === draft;
+  const current = on && hasDraft && !dirty && !!settled;
   return {
     available, open: available && open, toggle, target, setTarget,
     translated: current ? q.data ?? null : null,
-    translating: on && !!draft && (settled !== draft || q.isFetching),
+    translating: on && hasDraft && (dirty || q.isFetching),
     failed: current && q.isError && !q.isFetching,
     retry: () => void q.refetch(),
   };

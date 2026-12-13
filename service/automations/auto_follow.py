@@ -104,16 +104,33 @@ async def _all_stored_eligible_count(account_id: str,
         return int((await s.execute(q)).scalar() or 0)
 
 
-async def _recent_expired_fan_ids(client) -> list[int]:
+def _has_money_gate_fields(u: object) -> bool:
+    if not isinstance(u, dict):
+        return False
+    price = u.get("subscribePrice")
+    if isinstance(price, bool) or not isinstance(price, (int, float)):
+        return False
+    return "subscribedBy" in u and "subscribedByExpireDate" in u
+
+
+async def _recent_expired_fan_rows(client) -> tuple[list[int], dict[int, dict]]:
     res = await asyncio.to_thread(client.recent_expired_subscribers)
     rows = res.get("list") if isinstance(res, dict) else res
     out: list[int] = []
+    prefetched: dict[int, dict] = {}
     for u in rows if isinstance(rows, list) else []:
         try:
-            out.append(int(u["id"] if isinstance(u, dict) else u))
+            fid = int(u["id"] if isinstance(u, dict) else u)
         except (KeyError, TypeError, ValueError):
             continue
-    return out
+        out.append(fid)
+        if _has_money_gate_fields(u):
+            prefetched[fid] = u
+    return out, prefetched
+
+
+async def _recent_expired_fan_ids(client) -> list[int]:
+    return (await _recent_expired_fan_rows(client))[0]
 
 
 async def _owned_rules(smart_list_id, account_id: str) -> dict | None:
@@ -178,7 +195,8 @@ def _source_list(targets: dict) -> list[str]:
 async def _merge_pools(account_id: str, client, sources: list[str],
                        targets: dict, headroom: int,
                        exclude: set[int] | None = None,
-                       examined_before: datetime | None = None) -> list[int]:
+                       examined_before: datetime | None = None,
+                       prefetched: dict[int, dict] | None = None) -> list[int]:
     exclude = exclude or set()
     seen: set[int] = set()
     pool: list[int] = []
@@ -187,7 +205,9 @@ async def _merge_pools(account_id: str, client, sources: list[str],
         skip = set() if name == "fan_ids" else exclude
         try:
             if name == "expired":
-                ids = await _recent_expired_fan_ids(client)
+                ids, rows = await _recent_expired_fan_rows(client)
+                if prefetched is not None:
+                    prefetched.update(rows)
             elif name == "all_stored":
                 ids = await _all_stored_fan_ids(account_id, headroom,
                                                 exclude=exclude,
@@ -238,12 +258,22 @@ def follow_is_free(account_id: str) -> bool:
     return platforms.for_account(str(account_id)).free_follow
 
 
+def _reusable_user(prefetched_user: dict | None) -> dict | None:
+    return prefetched_user if _has_money_gate_fields(prefetched_user) else None
+
+
 async def gated_follow(client, fan_id: int, *, account_id: str,
                        unfollow_first: bool = False,
-                       money_gate: bool = True) -> str:
+                       money_gate: bool = True,
+                       prefetched_user: dict | None = None) -> str:
     if not money_gate or follow_is_free(account_id):
         await asyncio.to_thread(client.follow_user, fan_id)
         return "followed"
+    u = _reusable_user(prefetched_user)
+    if u is not None:
+        outcome = _classify(u, unfollow_first=unfollow_first)
+        if outcome in ("no_price", "paid_profile", "already_following"):
+            return outcome
     u = await asyncio.to_thread(client.get_user, fan_id)
     u = u if isinstance(u, dict) else {}
     outcome = _classify(u, unfollow_first=unfollow_first)
@@ -275,7 +305,7 @@ def _notified(counts: Counter) -> int:
 
 async def _follow_batch(
     account_id: str, client, pool: list[int], cap: int, *, unfollow_first: bool,
-    money_gate: bool = True,
+    money_gate: bool = True, prefetched: dict[int, dict] | None = None,
 ) -> tuple[Counter, int, int]:
     counts: Counter = Counter()
     stranded = errors = 0
@@ -284,9 +314,10 @@ async def _follow_batch(
         if _notified(counts) >= cap:
             break
         try:
-            outcome = await gated_follow(client, fid, account_id=account_id,
-                                          unfollow_first=unfollow_first,
-                                          money_gate=money_gate)
+            outcome = await gated_follow(
+                client, fid, account_id=account_id,
+                unfollow_first=unfollow_first, money_gate=money_gate,
+                prefetched_user=(prefetched or {}).get(fid))
             counts[outcome] += 1
             if outcome in _NOTIFY_OUTCOMES:
                 await stamp_ping(account_id, fid)
@@ -314,6 +345,7 @@ async def _client_or_none(account_id: str):
 
 async def _preview_batch(
     client, pool: list[int], cap: int, *, account_id: str, unfollow_first: bool,
+    prefetched: dict[int, dict] | None = None,
 ) -> tuple[Counter, list[int], int]:
     counts: Counter = Counter()
     would: list[int] = []
@@ -323,12 +355,14 @@ async def _preview_batch(
         counts["followed"] = len(would)
         return counts, would, errors
     for fid in pool[:max(cap, 0)]:
-        try:
-            u = await asyncio.to_thread(client.get_user, fid)
-        except Exception:
-            errors += 1
-            log.warning("auto_follow preview get_user failed fan=%s", fid, exc_info=True)
-            continue
+        u = _reusable_user((prefetched or {}).get(fid))
+        if u is None:
+            try:
+                u = await asyncio.to_thread(client.get_user, fid)
+            except Exception:
+                errors += 1
+                log.warning("auto_follow preview get_user failed fan=%s", fid, exc_info=True)
+                continue
         outcome = _classify(u if isinstance(u, dict) else {},
                             unfollow_first=unfollow_first)
         counts[outcome] += 1
@@ -438,9 +472,11 @@ async def _run_follow(account_id: str, payload: dict, *, cap: int, dry_run: bool
                          lo=1, hi=365, zero_default=True)
     recently = await _recently_pinged_ids(account_id, gap_days)
     examined_before = datetime.utcnow() - timedelta(days=gap_days)
+    prefetched: dict[int, dict] = {}
     try:
         pool = await _merge_pools(account_id, client, sources, targets, headroom,
-                                  exclude=recently, examined_before=examined_before)
+                                  exclude=recently, examined_before=examined_before,
+                                  prefetched=prefetched)
     except _RulesRefused as exc:
         return _refused(dry_run, sources, str(exc))
     source = ",".join(sources)
@@ -461,7 +497,8 @@ async def _run_follow(account_id: str, payload: dict, *, cap: int, dry_run: bool
                     "warning": "money_gate off — paid profiles WILL be charged"}
         counts, would, errors = await _preview_batch(client, pool, cap,
                                                      account_id=account_id,
-                                                     unfollow_first=False)
+                                                     unfollow_first=False,
+                                                     prefetched=prefetched)
         return {"action": "follow", "dry_run": True, "source": source,
                 "would_follow": would,
                 **({"eligible": eligible} if eligible is not None else {}),
@@ -469,7 +506,8 @@ async def _run_follow(account_id: str, payload: dict, *, cap: int, dry_run: bool
 
     counts, _, errors = await _follow_batch(account_id, client, pool, cap,
                                             unfollow_first=False,
-                                            money_gate=money_gate)
+                                            money_gate=money_gate,
+                                            prefetched=prefetched)
     pool_exhausted = _pool_exhausted(pool, counts, errors)
     return {"action": "follow", "dry_run": False, "source": source,
             "money_gate": money_gate,

@@ -138,7 +138,7 @@ async def owners(account_id: str, media: list[int], price_cents: int,
     if not price_cents or not media or not fans:
         return set()
     import ownership
-    return set(await ownership.owners_of_media(str(account_id), list(media))) & fans
+    return set(await ownership.owners_of_media(str(account_id), list(media), fan_ids=fans)) & fans
 
 
 async def withheld(account_id: str, media: list[int], price_cents: int, fan_ids) -> dict[int, frozenset[int]]:

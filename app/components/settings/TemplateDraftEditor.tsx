@@ -394,7 +394,7 @@ export function TemplateDraftEditor({
               m.files?.squarePreview?.url ||
               m.files?.preview?.url ||
               null;
-            const thumb = proxyImage(rawThumb, accountId);
+            const thumb = proxyImage(rawThumb, accountId, m.id);
             const isPpv = Number(draft.price) > 0;
             const isFree = isPpv && draft.previews.includes(m.id);
             return (

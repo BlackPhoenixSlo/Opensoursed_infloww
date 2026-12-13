@@ -155,8 +155,8 @@ class TurnResult:
 
 
 async def stored_config(account_id: str) -> dict:
-    async with get_session() as s:
-        row = await s.get(AccountAiConfig, str(account_id))
+    from ._ai_config import load_ai_config_row
+    row = await load_ai_config_row(account_id)
     got = loaded(row.full_ai_config_json if row is not None else None)
     if got is None:
         raise ValueError(f"unreadable Full AI config account={account_id}")

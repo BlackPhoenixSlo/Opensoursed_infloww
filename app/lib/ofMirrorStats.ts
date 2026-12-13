@@ -29,7 +29,7 @@ import { applyOverview, overviewRekey } from "@/lib/ofMirrorStatsOverview";
 import { applyEngagement, applyEngagementPosts, applyMassMessages, messagesRekey, postsRekey } from "@/lib/ofMirrorStatsEngagement";
 import { applyCampaignSummary, applyReach, applyVisitors, type ProfileStats } from "@/lib/ofMirrorStatsReach";
 import { applyFans, subsRekey } from "@/lib/ofMirrorStatsFans";
-import { selectionOf, shownFor } from "@/lib/ofMirrorStatsLastGood";
+import { selectionOf, shownFor, statsKey } from "@/lib/ofMirrorStatsLastGood";
 
 export { wallOf } from "@/lib/ofMirrorStatsDom";
 export * from "@/lib/ofMirrorStatsPeriod";
@@ -232,7 +232,7 @@ const RETRY = { retry: (n: number, err: unknown) => n < 2 && retryable(err), ret
 
 export function usePaged(accountId: string | null, route: ((param: PageParam) => string) | null, next: (last: unknown, pages: unknown[]) => PageParam | undefined, p: Period, skip: boolean) {
   const q = useInfiniteQuery({
-    queryKey: ["of-mirror-data", accountId, route ? route({ offset: 0 }) : null, "pages"],
+    queryKey: statsKey(accountId, route ? route({ offset: 0 }) : null, true),
     meta: { selection: selectionOf(p) },
     queryFn: ({ pageParam }) => relay.get<unknown>(route!(pageParam), { accountId }),
     initialPageParam: { offset: 0 } as PageParam,
@@ -272,8 +272,8 @@ export function useOfStats(frameRef: RefObject<HTMLIFrameElement | null>, src: s
   const now = useMemo(() => new Date(), [key, src]); // eslint-disable-line react-hooks/exhaustive-deps
   let phase2 = false;
   const query = (source: StatSource | "probe", route: string | null, selection?: string) => ({
-    queryKey: ["of-mirror-data", accountId, route],
-    ...(selection ? { meta: { selection } } : {}),
+    queryKey: statsKey(accountId, route, false),
+    meta: { selection },
     queryFn: () => relay.get<unknown>(route!, { accountId }),
     enabled: !!accountId && !!route && (source === "probe" ? sources.length > 0 : sources.includes(source) && (phase2 || !V2_ONLY.includes(source))),
     staleTime: source === "probe" ? Infinity : 60_000,
@@ -318,8 +318,8 @@ export function useOfStats(frameRef: RefObject<HTMLIFrameElement | null>, src: s
     if (!frame || !sources.length) return;
     const data: StatsData = {};
     let asOf: number | null = null;
-    const shown = (s: StatSource, route: string | null, r: { data: unknown; failed: boolean; at: number; error: unknown }, project?: (raw: unknown) => unknown) => {
-      const got = shownFor(qc, accountId, selection, route, { ...r, permanent: r.failed && !retryable(r.error) }, project);
+    const shown = (s: StatSource, route: string | null, r: { data: unknown; failed: boolean; at: number; error: unknown }, paged?: { project: (raw: unknown) => unknown }) => {
+      const got = shownFor(qc, accountId, selection, route, { ...r, permanent: r.failed && !retryable(r.error) }, paged);
       if (got.asOf && sources.includes(s)) asOf = Math.min(asOf ?? Infinity, got.asOf);
       return got.data;
     };
@@ -330,7 +330,7 @@ export function useOfStats(frameRef: RefObject<HTMLIFrameElement | null>, src: s
     };
     if (accountId) {
       ALL_SOURCES.forEach((s, i) => (data[s] = shown(s, routes[i], { data: results[i].data, failed: results[i].isError, at: results[i].dataUpdatedAt, error: results[i].error })));
-      PAGED.forEach((s, i) => (data[s] = shown(s, lists[i].route, { data: lists[i].body, failed: lists[i].error, at: lists[i].at, error: lists[i].failure }, pagedFallback)));
+      PAGED.forEach((s, i) => (data[s] = shown(s, lists[i].route, { data: lists[i].body, failed: lists[i].error, at: lists[i].at, error: lists[i].failure }, { project: pagedFallback })));
     }
     const apply = () => {
       const doc = frame.contentDocument;

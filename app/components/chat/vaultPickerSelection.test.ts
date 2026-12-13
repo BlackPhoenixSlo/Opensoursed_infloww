@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { gridColumnCount, moveIndex, rangeBetween } from "./vaultPickerSelection";
+import type { VaultMedia } from "@/lib/relay";
+
+import { gridColumnCount, moveIndex, photoPreviewSrc, rangeBetween } from "./vaultPickerSelection";
 
 const items = [{ id: 1 }, { id: 2 }, { id: 3 }, { id: 4 }, { id: 5 }];
 const ids = (xs: Array<{ id: number }>) => xs.map((x) => x.id);
@@ -58,5 +60,14 @@ describe("gridColumnCount", () => {
     }
     expect(gridColumnCount(grid)).toBe(3);
     expect(gridColumnCount(null)).toBe(1);
+  });
+});
+
+describe("photoPreviewSrc", () => {
+  it("passes the media id so /img can re-sign an expired preview url", () => {
+    const m = { id: 4339735126, type: "photo", files: { preview: { url: "https://cdn2.onlyfans.com/files/a/b/960x1280_x.jpg?Policy=p" } } } as unknown as VaultMedia;
+    const src = new URL(photoPreviewSrc(m, "acct"), "http://x");
+    expect(src.pathname).toBe("/img");
+    expect(src.searchParams.get("media_id")).toBe("4339735126");
   });
 });

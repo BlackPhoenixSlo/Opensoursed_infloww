@@ -5,9 +5,9 @@ import json
 import logging
 import time
 from collections.abc import Iterable
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import func, select, update
+from sqlalchemy import and_, func, or_, select, update
 
 import automation_executor as ax
 import media_cotag
@@ -22,8 +22,11 @@ from automations._common import (
 )
 from automations._wordfilter import banned_hit_summary, filter_banned, load_banned_words, sensitive_hits
 from automations.names import resolve_fan_name
-from db.engine import get_session
-from db.models import Blacklist, Fan, PriorityMassRecipient, PriorityMassRun, ScheduledJob
+from db.engine import get_session, update_if_any
+from db.models import (
+    Blacklist, Fan, List as ListModel, ListMember, Message, NudgeState,
+    PriorityMassRecipient, PriorityMassRun, ScheduledJob,
+)
 from of_client import OFSessionRetired
 from side_effect_gate import (
     burst_refusal, is_live_check_name, live_check, live_check_ungranted, numeric_list_id, send_refusal,
@@ -121,6 +124,78 @@ async def _set_recipient(run_id: int, fan_id: int, status: str, *,
 
 
 
+async def _single_fan_exclusion(
+    account_id: str, fid: int, *, priced: bool, media: list[int],
+) -> str | None:
+    import audience_include as _audiences
+    from audiences import (
+        BROADCAST_DEFAULT_INBOUND_H, BROADCAST_DEFAULT_OUTBOUND_H, MASSDMEXCLUDE_LIST,
+        _PENDING_SEND_KINDS, _payload_recipient_ids,
+    )
+    from ownership import owners_of_media
+
+    if fid not in set(await _audiences.filter_candidates(account_id, [fid], kind=KIND)):
+        return "outside_audience"
+    if fid in await load_hard_skip_ids(account_id):
+        return "skip_list"
+    aid = str(account_id)
+    now_utc = datetime.now(timezone.utc)
+    out_since_tz = now_utc - timedelta(hours=float(BROADCAST_DEFAULT_OUTBOUND_H))
+    in_since_tz = now_utc - timedelta(hours=float(BROADCAST_DEFAULT_INBOUND_H))
+    nudge_since = datetime.utcnow() - timedelta(hours=float(BROADCAST_DEFAULT_OUTBOUND_H))
+    async with get_session() as s:
+        if await s.get(Blacklist, fid) is not None:
+            return "blacklisted"
+        if (await s.execute(
+            select(ListMember.fan_id)
+            .join(ListModel, ListModel.id == ListMember.list_id)
+            .where(
+                ListModel.account_id == aid,
+                ListModel.kind == "exclude",
+                ListModel.name == MASSDMEXCLUDE_LIST,
+                ListMember.fan_id == fid,
+            )
+            .limit(1)
+        )).first() is not None:
+            return "do_not_mass"
+        if (await s.execute(
+            select(Message.message_id).where(
+                Message.account_id == aid,
+                Message.fan_id == fid,
+                or_(
+                    and_(Message.direction == "out", Message.created_at >= out_since_tz),
+                    and_(Message.direction == "in", Message.created_at >= in_since_tz),
+                ),
+            ).limit(1)
+        )).first() is not None:
+            return "recently_contacted"
+        if (await s.execute(
+            select(NudgeState.fan_id).where(
+                NudgeState.account_id == aid,
+                NudgeState.fan_id == fid,
+                NudgeState.last_nudged_at.is_not(None),
+                NudgeState.last_nudged_at >= nudge_since,
+            ).limit(1)
+        )).first() is not None:
+            return "recently_contacted"
+        for payload_json in (await s.execute(
+            select(ScheduledJob.payload_json).where(
+                ScheduledJob.account_id == aid,
+                ScheduledJob.status == "pending",
+                ScheduledJob.kind.in_(_PENDING_SEND_KINDS),
+            )
+        )).scalars().all():
+            try:
+                payload = json.loads(payload_json or "{}")
+            except (ValueError, TypeError):
+                continue
+            if isinstance(payload, dict) and fid in _payload_recipient_ids(payload):
+                return "queued_send"
+    if priced and media and fid in await owners_of_media(aid, media, fan_ids=[fid]):
+        return "owns_media"
+    return None
+
+
 async def exclusions(account_id: str, fan_ids: list[int], *, priced: bool,
                      media: list[int]) -> dict[int, str]:
     import audience_include as _audiences
@@ -131,6 +206,10 @@ async def exclusions(account_id: str, fan_ids: list[int], *, priced: bool,
     from ownership import owners_of_media
     if not fan_ids:
         return {}
+    if len(fan_ids) == 1:
+        fid = int(fan_ids[0])
+        reason = await _single_fan_exclusion(account_id, fid, priced=priced, media=media)
+        return {fid: reason} if reason else {}
     kept = set(await _audiences.filter_candidates(account_id, fan_ids, kind=KIND))
     hard = await load_hard_skip_ids(account_id)
     async with get_session() as s:
@@ -141,7 +220,7 @@ async def exclusions(account_id: str, fan_ids: list[int], *, priced: bool,
         account_id, outbound_hours=BROADCAST_DEFAULT_OUTBOUND_H,
         inbound_hours=BROADCAST_DEFAULT_INBOUND_H)
     queued = await pending_send_fan_ids(account_id)
-    owners = await owners_of_media(account_id, media) if priced and media else set()
+    owners = await owners_of_media(account_id, media, fan_ids=fan_ids) if priced and media else set()
     out: dict[int, str] = {}
     for fid in fan_ids:
         reason = ("outside_audience" if fid not in kept
@@ -262,9 +341,10 @@ async def _leg(run: PriorityMassRun, gated: bool) -> dict:
         return {"status": "skipped", "reason": reason}
     async with get_session() as s:
         # A claim this leg did not make was left by a crash mid-send: unknown, never resent (OF may have created it).
-        stale = await s.execute(update(PriorityMassRecipient).where(
+        interrupted = await update_if_any(
+            s, PriorityMassRecipient,
             PriorityMassRecipient.run_id == rid, PriorityMassRecipient.status == CLAIMED,
-        ).values(status=UNKNOWN, reason="interrupted"))
+            values=dict(status=UNKNOWN, reason="interrupted"))
         moved = (await s.execute(select(func.max(PriorityMassRecipient.updated_at)).where(
             PriorityMassRecipient.run_id == rid,
             PriorityMassRecipient.status.not_in((PENDING, CLAIMED))))).scalar()
@@ -283,7 +363,7 @@ async def _leg(run: PriorityMassRun, gated: bool) -> dict:
             fans = {int(f.fan_id): f for f in (await s.execute(select(Fan).where(
                 Fan.account_id == aid, Fan.fan_id.in_(batch or [-1])))).scalars()}
         s.expunge_all()
-    stats = {"interrupted": int(stale.rowcount or 0), "sent": 0, "skipped": 0,
+    stats = {"interrupted": interrupted, "sent": 0, "skipped": 0,
              "failed": 0, "unknown": 0, "deferred": 0}
     if late is not None:
         log.warning("priority_mass run=%s account=%s no progress for %s: %s fan(s) skipped",

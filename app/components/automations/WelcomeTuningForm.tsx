@@ -125,6 +125,8 @@ export function ImportantSettings({ fromAutomation, ...p }: Props & { fromAutoma
         <NumField {...p} k="rate_nopic_asks" label="Asks before discount anyway"
           hint="pic asks with no pic before the discount goes out anyway; 0 = no pic, no discount" />
         <WhenField {...p} />
+        <NumField {...p} k="bot_max_fan_messages" label="Bot chat cap"
+          hint="his messages in the whole chat before the bot stops chatting after the discounts; 0 = no reply after the PPV" />
       </KnobSwitch>
       <NumField {...p} row k="max_turns" label="Max replies" hint="our replies before it ends even if info is missing" />
       <NumField {...p} row k="bot_opener_pct" label="Bot opener %"

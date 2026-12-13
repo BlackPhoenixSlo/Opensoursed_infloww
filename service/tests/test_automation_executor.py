@@ -2554,9 +2554,9 @@ async def case_quiet_band_clock_read_only_for_due_free_rules():
     reads: list[str] = []
     real = ax._account_clock
 
-    async def counting(s, account_id, offsets, now):
+    async def counting(account_id, offsets, now):
         reads.append(account_id)
-        return await real(s, account_id, offsets, now)
+        return await real(account_id, offsets, now)
 
     warned: list[str] = []
 

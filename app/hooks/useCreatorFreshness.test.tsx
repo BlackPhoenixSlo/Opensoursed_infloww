@@ -53,4 +53,31 @@ describe("useCreatorFreshness", () => {
     const wasted = IDS.filter((id) => id !== "1").reduce((n, id) => n + renders.get(id)! - before.get(id)!, 0);
     expect(wasted).toBe(0);
   });
+
+  it("NIZ count guard: defers freshness notifications while hidden and flushes once on return to visible", () => {
+    let vis: DocumentVisibilityState = "hidden";
+    vi.spyOn(document, "visibilityState", "get").mockImplementation(() => vis);
+    const qc = makeTestQueryClient();
+    act(() => dispatchCreatorFreshness(qc, "owner-A", { type: "seeded", rows: IDS.map((id) => ({ id, freshness: snap(id, 1) })), receivedAt: 1 }));
+    const { renders, seen, view } = mountReaders(qc);
+    const before = new Map(renders);
+
+    act(() => {
+      dispatchCreatorFreshness(qc, "owner-A", { type: "refreshed", body: snap("1", 2), receivedAt: 2 });
+      dispatchCreatorFreshness(qc, "owner-A", { type: "refreshed", body: snap("1", 3), receivedAt: 3 });
+      dispatchCreatorFreshness(qc, "owner-A", { type: "refreshed", body: snap("2", 2), receivedAt: 4 });
+    });
+    const hiddenRenders = IDS.reduce((n, id) => n + renders.get(id)! - before.get(id)!, 0);
+    expect(hiddenRenders).toBe(0);
+
+    vis = "visible";
+    act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+    expect(seen.get("1")).toMatchObject({ seq: 3 });
+    expect(seen.get("2")).toMatchObject({ seq: 2 });
+    expect(renders.get("1")! - before.get("1")!).toBe(1);
+    expect(renders.get("2")! - before.get("2")!).toBe(1);
+    const otherRenders = IDS.filter((id) => id !== "1" && id !== "2").reduce((n, id) => n + renders.get(id)! - before.get(id)!, 0);
+    expect(otherRenders).toBe(0);
+    view.unmount();
+  });
 });

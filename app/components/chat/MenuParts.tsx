@@ -1,7 +1,7 @@
 "use client";
 
 
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { cn } from "@/lib/utils";
 import { MP } from "@/lib/messagesPro";
@@ -64,6 +64,7 @@ export type MenuStatus = { ok: boolean; msg: string } | null;
 export function useMenuStatus() {
   const [status, setStatus] = useState<MenuStatus>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
   function flash(ok: boolean, msg: string) {
     if (timer.current) clearTimeout(timer.current);
     setStatus({ ok, msg });

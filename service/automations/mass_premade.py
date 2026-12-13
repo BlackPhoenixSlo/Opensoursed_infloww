@@ -95,7 +95,7 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
         await asyncio.to_thread(ax._make_client, account_id)
         if spec.get("media_folder_id") is not None else None
     )
-    media = await asyncio.to_thread(pick_media, spec, client)
+    media = await asyncio.to_thread(pick_media, spec, client, account_id=account_id)
     # Fail closed: a priced mass with unreadable media would go out with nothing to lock.
     if not media and has_media_source(spec) and _paid(spec.get("price")):
         log.warning("mass_premade: paid mass with no media (folder=%r) — not sent, draining rest",

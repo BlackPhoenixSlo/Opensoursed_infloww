@@ -135,40 +135,40 @@ def _slot_image_id(cfg: dict, hour: int) -> int | None:
 
 
 async def _load_ai_config(account_id: str) -> dict:
-    async with get_session() as s:
-        cfg = await s.get(AccountAiConfig, account_id)
-        if cfg is None:
-            return {}
-        acts: dict = {}
-        if cfg.time_activities_json:
-            try:
-                acts = json.loads(cfg.time_activities_json) or {}
-            except Exception:
-                acts = {}
-        imgs: dict = {}
-        if cfg.time_images_json:
-            try:
-                imgs = json.loads(cfg.time_images_json) or {}
-            except Exception:
-                imgs = {}
-        pins: dict = {}
-        if getattr(cfg, "welcome_pinned_json", None):
-            try:
-                pins = json.loads(cfg.welcome_pinned_json) or {}
-            except Exception:
-                pins = {}
-        return {
-            "persona": cfg.persona,
-            "utc_offset": cfg.utc_offset,
-            "timezone": getattr(cfg, "timezone", None),
-            "location": cfg.location,
-            "time_activities": acts,
-            "time_images": imgs,
-            "welcome_pins": pins,
-            "model": cfg.model,
-            "voice": getattr(cfg, "voice", None),
-            "default_fan_name": getattr(cfg, "default_fan_name", None),
-        }
+    from ._ai_config import load_ai_config_row
+    cfg = await load_ai_config_row(account_id)
+    if cfg is None:
+        return {}
+    acts: dict = {}
+    if cfg.time_activities_json:
+        try:
+            acts = json.loads(cfg.time_activities_json) or {}
+        except Exception:
+            acts = {}
+    imgs: dict = {}
+    if cfg.time_images_json:
+        try:
+            imgs = json.loads(cfg.time_images_json) or {}
+        except Exception:
+            imgs = {}
+    pins: dict = {}
+    if getattr(cfg, "welcome_pinned_json", None):
+        try:
+            pins = json.loads(cfg.welcome_pinned_json) or {}
+        except Exception:
+            pins = {}
+    return {
+        "persona": cfg.persona,
+        "utc_offset": cfg.utc_offset,
+        "timezone": getattr(cfg, "timezone", None),
+        "location": cfg.location,
+        "time_activities": acts,
+        "time_images": imgs,
+        "welcome_pins": pins,
+        "model": cfg.model,
+        "voice": getattr(cfg, "voice", None),
+        "default_fan_name": getattr(cfg, "default_fan_name", None),
+    }
 
 
 def _model_weekday(utc_offset) -> str:
@@ -222,36 +222,70 @@ def _activity_bubble(cfg: dict, hour: int | None = None, *,
 _IMAGE_FOLDER_NAMES = ("bot", "welcome script", "welcome")
 
 
-def _bot_folder_media_id(client, hour: int) -> int | None:
-    try:
-        lists = client.vault_lists(view="main", limit=100)
-    except Exception:
-        log.debug("send_welcome vault_lists failed", exc_info=True)
-        return None
-    folders = lists.get("list") if isinstance(lists, dict) else lists
-    by_name: dict[str, int] = {}
-    for f in (folders or []):
-        if isinstance(f, dict) and f.get("id") is not None:
-            by_name.setdefault(str(f.get("name", "")).strip().lower(), f.get("id"))
+_BOT_FOLDER_TTL_S = 300.0
 
-    for nm in _IMAGE_FOLDER_NAMES:
-        folder_id = by_name.get(nm)
-        if folder_id is None:
-            continue
-        try:
-            media = client.vault_media(list_id=int(folder_id), type="photo", limit=50)
-        except Exception:
-            log.debug("send_welcome vault_media failed folder=%s", folder_id, exc_info=True)
-            continue
-        items = media.get("list") if isinstance(media, dict) else media
-        items = [it for it in (items or []) if isinstance(it, dict) and it.get("id")]
-        if not items:
-            continue
-        idx = min(_photo_index(hour), len(items) - 1)
-        try:
-            return int(items[idx]["id"])
-        except (TypeError, ValueError, KeyError):
-            continue
+
+def _bot_folder_media_id(client, hour: int, *, account_id: str | None = None,
+                         raise_on_error: bool = False) -> int | None:
+    from contextlib import nullcontext
+    import relay_cache
+
+    aid = str(account_id) if account_id is not None else None
+    if aid is not None:
+        cached = relay_cache.peek_fresh("bot_folder_photos", aid, ())
+        if isinstance(cached, list) and cached:
+            return int(cached[min(_photo_index(hour), len(cached) - 1)])
+
+    for _ in range(2):
+        with (relay_cache.write_fence("bot_folder_photos", aid, ())
+              if aid is not None else nullcontext()) as fence:
+            try:
+                lists = client.vault_lists(view="main", limit=100)
+            except Exception:
+                log.debug("send_welcome vault_lists failed", exc_info=True)
+                if raise_on_error:
+                    raise
+                return None
+            folders = lists.get("list") if isinstance(lists, dict) else lists
+            by_name: dict[str, int] = {}
+            for f in (folders or []):
+                if isinstance(f, dict) and f.get("id") is not None:
+                    by_name.setdefault(str(f.get("name", "")).strip().lower(), f.get("id"))
+
+            media_err: Exception | None = None
+            chosen: list[int] | None = None
+            for nm in _IMAGE_FOLDER_NAMES:
+                folder_id = by_name.get(nm)
+                if folder_id is None:
+                    continue
+                try:
+                    media = client.vault_media(list_id=int(folder_id), type="photo", limit=50)
+                except Exception as e:
+                    log.debug("send_welcome vault_media failed folder=%s", folder_id, exc_info=True)
+                    media_err = e
+                    continue
+                items = media.get("list") if isinstance(media, dict) else media
+                ids: list[int] = []
+                for it in (items or []):
+                    if isinstance(it, dict) and it.get("id"):
+                        try:
+                            ids.append(int(it["id"]))
+                        except (TypeError, ValueError):
+                            continue
+                if ids:
+                    chosen = ids
+                    break
+            if not chosen:
+                if raise_on_error and media_err is not None:
+                    raise media_err
+                return None
+            if aid is not None:
+                if not relay_cache.fence_holds(fence):
+                    continue
+                if media_err is None:
+                    relay_cache.put("bot_folder_photos", aid, (), chosen,
+                                    ttl_seconds=_BOT_FOLDER_TTL_S, fence=fence)
+            return chosen[min(_photo_index(hour), len(chosen) - 1)]
     return None
 
 

@@ -22,6 +22,8 @@ _CARRIER_MIN_GAP_S = 11
 _CARRIER_MISSING_GRACE_S = 30
 # Flat, not size-scaled: convert is metadata-only (answered a 2.3 GiB file in ~9 s) and its own nginx 504s at ~60 s, so waiting longer buys nothing.
 _CONVERT_TIMEOUT_S = int(os.environ.get("VAULT_CONVERT_TIMEOUT_S") or 120)
+_UPLOAD_ARGS_TTL_S = 1800.0
+_force_fresh_upload_args: set[str] = set()
 # The one handle a cleanup has on an unrecorded carrier: mint, sweep and probe must use this, never a copy.
 VAULT_MARKER = "FASTT VAULT UPLOAD — DO NOT PUBLISH — SAFE TO DELETE"
 CARRIER_DAYS = 30
@@ -33,6 +35,13 @@ def convert_rejected(exc: BaseException) -> bool:
     if code in (502, 503, 504):
         return True
     return bool(re.search(r"convert register failed: (?:50[234])\b", str(exc)))
+
+
+def _is_4xx(exc: BaseException) -> bool:
+    code = getattr(getattr(exc, "response", None), "status_code", None)
+    if isinstance(code, int) and 400 <= code < 500:
+        return True
+    return bool(re.search(r"convert register failed: 4\d\d\b", str(exc)))
 
 
 # A 404/410 on delete_post means the post is already gone: the delete succeeded.
@@ -174,9 +183,42 @@ class UploadMixin:
         return r.json()
 
 
+    @staticmethod
+    def _copy_upload_args(args: dict) -> dict:
+        out = dict(args)
+        if isinstance(out.get("additional"), dict):
+            out["additional"] = dict(out["additional"])
+        return out
+
     def _upload_args(self) -> dict:
-        me = self.me()
-        return (me.get("upload") or {}).get("geoUploadArgs") or {
+        from contextlib import nullcontext
+        aid = getattr(self, "account_id", None)
+        aid_s = str(aid) if aid else None
+        if aid_s:
+            import relay_cache
+            force = aid_s in _force_fresh_upload_args
+            _force_fresh_upload_args.discard(aid_s)
+            if not force:
+                cached = relay_cache.peek_fresh("upload_args", aid_s, ("geo",))
+                if isinstance(cached, dict):
+                    return self._copy_upload_args(cached)
+                me = relay_cache.peek_fresh("users_me", aid_s, ("users_me",))
+                geo = (me.get("upload") or {}).get("geoUploadArgs") if isinstance(me, dict) else None
+                if isinstance(geo, dict) and geo:
+                    args = self._copy_upload_args(geo)
+                    relay_cache.put("upload_args", aid_s, ("geo",), args, _UPLOAD_ARGS_TTL_S)
+                    return self._copy_upload_args(args)
+        with (relay_cache.write_fence("upload_args", aid_s, ("geo",))
+              if aid_s else nullcontext()) as fence:
+            me = self.me()
+            raw = (me.get("upload") or {}).get("geoUploadArgs") if isinstance(me, dict) else None
+            if isinstance(raw, dict) and raw:
+                args = self._copy_upload_args(raw)
+                if aid_s:
+                    relay_cache.put("upload_args", aid_s, ("geo",),
+                                    self._copy_upload_args(args), _UPLOAD_ARGS_TTL_S, fence=fence)
+                return args
+        return {
             "preset": "of_beta",
             "needThumbs": True,
             "additional": {"user": self.user_id},
@@ -562,6 +604,13 @@ class UploadMixin:
                 timeout_s=timeout_s or _CONVERT_TIMEOUT_S,
             )
         except Exception as e:  # noqa: BLE001
+            aid = getattr(self, "account_id", None)
+            if aid and _is_4xx(e):
+                import relay_cache
+                aid_s = str(aid)
+                _force_fresh_upload_args.add(aid_s)
+                relay_cache.invalidate("upload_args", aid_s)
+                relay_cache.invalidate("users_me", aid_s)
             return {"ready": False, "rejected": convert_rejected(e), "error": e,
                     "send_with": None, "upload_key": upload_key,
                     "upload_token": upload_token,

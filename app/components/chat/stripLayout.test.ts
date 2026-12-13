@@ -21,4 +21,14 @@ describe("stripLayout", () => {
   ] as const)("%s", (_, width, count, pref, density, rows, columns) => {
     expect(stripLayout(width, count, pref)).toEqual({ density, rows, columns });
   });
+
+  it.each([
+    ["auto, just past the split: stays two rows", 1200, 12, "auto", 2],
+    ["auto, past the margin: back to one row", 1600, 12, "auto", 1],
+    ["two, just past the split: stays two rows", 1700, 12, "two", 2],
+    ["two, past the margin: back to one row", 2100, 12, "two", 1],
+    ["one never splits", 100, 12, "one", 1],
+  ] as const)("already two rows, %s", (_, width, count, pref, rows) => {
+    expect(stripLayout(width, count, pref, true).rows).toBe(rows);
+  });
 });

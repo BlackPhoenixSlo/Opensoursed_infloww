@@ -8,7 +8,7 @@ from collections.abc import Iterable
 from datetime import datetime, timezone
 from functools import lru_cache
 
-from sqlalchemy import create_engine, func, select
+from sqlalchemy import create_engine, func, select, union_all
 from sqlalchemy.pool import NullPool
 
 from audit_log import BACKGROUND_WRITES, audit_action
@@ -40,9 +40,19 @@ def placement_data_cells() -> list[str]:
 
 
 def latest_activity(people: Iterable[int] | None = None, since: datetime | None = None):
-    query = select(Action.employee_id, func.max(Action.at)).where(
-        *(Action.action.not_like(f"{audit_action(m, p)}%") for m, p in BACKGROUND_WRITES)
-    ).group_by(Action.employee_id)
+    bg = tuple(Action.action.not_like(f"{audit_action(m, p)}%") for m, p in BACKGROUND_WRITES)
+    if people is not None:
+        ids = list(dict.fromkeys(int(p) for p in people))
+        if 1 <= len(ids) <= 50:
+            branches = []
+            for eid in ids:
+                q = select(Action.employee_id, Action.at).where(Action.employee_id == eid, *bg)
+                if since is not None:
+                    q = q.where(Action.at >= since)
+                sub = q.order_by(Action.at.desc()).limit(1).subquery()
+                branches.append(select(sub.c.employee_id, sub.c.at))
+            return branches[0] if len(branches) == 1 else union_all(*branches)
+    query = select(Action.employee_id, func.max(Action.at)).where(*bg).group_by(Action.employee_id)
     if people is None:
         query = query.where(Action.employee_id.is_not(None))
     else:

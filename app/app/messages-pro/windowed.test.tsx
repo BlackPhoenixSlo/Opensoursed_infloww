@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { cleanup, fireEvent, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 const { relayGet, nav } = vi.hoisted(() => {
@@ -62,6 +62,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import { makeTestQueryClient, renderWithProviders } from "@/test-utils";
 import { streamUp } from "@/components/chat/composerTestHarness";
 import { ScopeProvider } from "@/contexts/ScopeContext";
+import { ownerAccountsQuery } from "@/hooks/useAccounts";
 import { EXTRAS_OVERFLOW_LABEL } from "@/lib/openinflowwwwExtras";
 import { eventBus } from "@/lib/events";
 import AppShell, { fullAppShell } from "@/components/shell/AppShell";
@@ -700,5 +701,64 @@ describe("the Messages Pro route", () => {
 
     expect(container.querySelector("#app-sidebar")).not.toBeNull();
     expect(screen.getByRole("button", { name: "Toggle sidebar" })).toBeInTheDocument();
+  });
+
+  it("an unauthorized deep-link creator clears selection and keeps saved scope instead of staying stuck selected", async () => {
+    window.localStorage.setItem("chatterly:scope", `model:${ACCOUNT_ID}`);
+    renderRoute(`/messages-pro/unassigned-999/${FANS[0].id}`);
+    expect(await screen.findByText("Select any conversation to start")).toBeInTheDocument();
+    expect(window.localStorage.getItem("chatterly:scope")).toBe(`model:${ACCOUNT_ID}`);
+  });
+
+  it("a valid deep-link narrows split-inbox to that creator on arrival without clobbering saved all scope", async () => {
+    const second = { ...ACCOUNT, id: "acct-2", nickname: "Second Creator" };
+    relayGet.mockImplementation((path: string) =>
+      String(path).split("?")[0] === "/admin/accounts"
+        ? Promise.resolve({ accounts: [ACCOUNT, second], active_account_id: ACCOUNT_ID })
+        : fixture(path));
+    window.localStorage.setItem("chatterly:scope", "all");
+    renderRoute(`/messages-pro/${ACCOUNT_ID}/${FANS[0].id}`);
+    expect(await screen.findByText(THREAD_TEXT)).toBeInTheDocument();
+    const splitCalls = relayGet.mock.calls.map(([p]) => String(p)).filter((p) => p.startsWith("/admin/split-inbox"));
+    expect(splitCalls.every((p) => p.includes(`account_id=${ACCOUNT_ID}`))).toBe(true);
+    expect(window.localStorage.getItem("chatterly:scope")).toBe("all");
+  });
+
+  it("a stale persisted roster missing a newly assigned deep-link creator waits for the fresh fetch instead of clearing", async () => {
+    const second = { ...ACCOUNT, id: "acct-new", nickname: "New Creator" };
+    let resolveAccounts!: (v: unknown) => void;
+    relayGet.mockImplementation((path: string) => {
+      if (String(path).split("?")[0] === "/admin/accounts") {
+        return new Promise((res) => { resolveAccounts = res; });
+      }
+      return fixture(path);
+    });
+    const client = makeTestQueryClient();
+    client.setQueryData(ownerAccountsQuery(undefined).queryKey, { accounts: [ACCOUNT], active_account_id: ACCOUNT_ID }, { updatedAt: 1 });
+    renderRoute(`/messages-pro/acct-new/${FANS[0].id}`, client);
+    expect(await screen.findByText(THREAD_TEXT)).toBeInTheDocument();
+    await act(async () => {
+      resolveAccounts({ accounts: [ACCOUNT, second], active_account_id: ACCOUNT_ID });
+    });
+    expect(screen.getByText(THREAD_TEXT)).toBeInTheDocument();
+  });
+
+  it("a stale persisted roster containing a revoked creator clears the thread once the fresh roster omits it", async () => {
+    const revoked = { ...ACCOUNT, id: "acct-revoked", nickname: "Revoked Creator" };
+    let resolveAccounts!: (v: unknown) => void;
+    relayGet.mockImplementation((path: string) => {
+      if (String(path).split("?")[0] === "/admin/accounts") {
+        return new Promise((res) => { resolveAccounts = res; });
+      }
+      return fixture(path);
+    });
+    const client = makeTestQueryClient();
+    client.setQueryData(ownerAccountsQuery(undefined).queryKey, { accounts: [ACCOUNT, revoked], active_account_id: ACCOUNT_ID }, { updatedAt: 1 });
+    renderRoute(`/messages-pro/acct-revoked/${FANS[0].id}`, client);
+    expect(await screen.findByText(THREAD_TEXT)).toBeInTheDocument();
+    await act(async () => {
+      resolveAccounts({ accounts: [ACCOUNT], active_account_id: ACCOUNT_ID });
+    });
+    expect(await screen.findByText("Select any conversation to start")).toBeInTheDocument();
   });
 });

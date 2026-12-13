@@ -66,14 +66,11 @@ async def acquire_fan_lease(
 # `holder` narrows the DELETE: an expired holder must not tear down a lease a different automation has since acquired.
 async def release_fan_lease(account_id: str, fan_id: int, *,
                             holder: str | None = None) -> None:
+    conds = [FanLease.account_id == str(account_id), FanLease.fan_id == int(fan_id)]
+    if holder is not None:
+        conds.append(FanLease.automation_kind == str(holder))
     async with get_session() as s:
-        stmt = delete(FanLease).where(
-            FanLease.account_id == str(account_id),
-            FanLease.fan_id == int(fan_id),
-        )
-        if holder is not None:
-            stmt = stmt.where(FanLease.automation_kind == str(holder))
-        await s.execute(stmt)
+        await delete_if_any(s, FanLease, *conds)
 
 
 async def _sweep_expired_leases() -> int:
@@ -117,13 +114,16 @@ async def fan_on_cooldown(account_id: str, fan_id: int) -> bool:
 
 
 async def fans_on_cooldown(account_id: str, fan_ids) -> set[int]:
+    ids = [int(f) for f in fan_ids]
+    if not ids:
+        return set()
     now = datetime.utcnow()
     async with get_session() as s:
         rows = (
             await s.execute(
                 select(Fan.fan_id, Fan.automation_paused_until).where(
                     Fan.account_id == str(account_id),
-                    Fan.fan_id.in_([int(f) for f in fan_ids]),
+                    Fan.fan_id.in_(ids),
                 )
             )
         ).all()

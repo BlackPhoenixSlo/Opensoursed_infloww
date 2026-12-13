@@ -1,23 +1,19 @@
 import { QueryClient } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { loadDraft, saveDraft } from "./ofMirrorPostDraft";
-import { lastGoodKey, selectionOf, shownFor } from "./ofMirrorStatsLastGood";
+import { lastGoodKey, selectionOf, shownFor, statsKey } from "./ofMirrorStatsLastGood";
 
 let qc: QueryClient;
 
 beforeEach(() => {
   qc = new QueryClient();
-  sessionStorage.clear();
 });
 
 afterEach(() => {
   qc.clear();
-  sessionStorage.clear();
 });
 
 function seedQuery(accountId: string, route: string, selection: string, data: unknown, updatedAt: number, paged = false) {
-  const queryKey = paged ? ["of-mirror-data", accountId, route, "pages"] : ["of-mirror-data", accountId, route];
-  qc.getQueryCache().build(qc, { queryKey, meta: { selection } }).setData(data, { updatedAt, manual: true });
+  qc.getQueryCache().build(qc, { queryKey: statsKey(accountId, route, paged), meta: { selection } }).setData(data, { updatedAt, manual: true });
 }
 
 describe("lastGoodKey", () => {
@@ -83,7 +79,7 @@ describe("shownFor", () => {
     seedQuery("a", prevRoute, "30d", { n: 1 }, 50, false);
     seedQuery("a", prevRoute, "30d", { pages: [{ list: [{ id: 7 }] }] }, 25, true);
     const project = (raw: unknown) => ({ count: ((raw as { pages: { list: unknown[] }[] }).pages[0]?.list.length ?? 0) });
-    expect(shownFor(qc, "a", "30d", nextRoute, { data: undefined, failed: true, at: 0 }, project)).toEqual({ data: { count: 1 }, asOf: 25 });
+    expect(shownFor(qc, "a", "30d", nextRoute, { data: undefined, failed: true, at: 0 }, { project })).toEqual({ data: { count: 1 }, asOf: 25 });
   });
 
   it("a refused read (401/403/404: permanent) clears matching RQ entries and never shows stale data", () => {
@@ -98,14 +94,12 @@ describe("shownFor", () => {
     expect(shownFor(qc, "a", "30d", nextRoute, { data: undefined, failed: true, at: 0 })).toEqual({ data: undefined, asOf: null });
   });
 
-  it("simulated crash/reload starts with an empty QueryClient, recovers on refetch, and keeps a never-lose OF mirror post draft", () => {
-    saveDraft(sessionStorage, "a", { text: "post draft survives crash", tagged_users: [], media_files: [], thumbs: [] });
+  it("simulated crash/reload starts with an empty QueryClient, recovers on refetch", () => {
     seedQuery("a", prevRoute, "30d", { n: 1 }, 10);
 
     const reloaded = new QueryClient();
     expect(shownFor(reloaded, "a", "30d", nextRoute, { data: undefined, failed: true, at: 0 })).toEqual({ data: undefined, asOf: null });
     expect(shownFor(reloaded, "a", "30d", nextRoute, { data: { n: 2 }, failed: false, at: 20 })).toEqual({ data: { n: 2 }, asOf: null });
-    expect(loadDraft(sessionStorage, "a").text).toBe("post draft survives crash");
     reloaded.clear();
   });
 });

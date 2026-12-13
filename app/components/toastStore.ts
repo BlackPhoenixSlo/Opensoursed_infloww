@@ -6,7 +6,7 @@ import { relay } from "@/lib/relay";
 import { relayNow } from "@/lib/ageClock";
 import { fanIdFromParam, isValidFanId, sameUserId, type FanId } from "@/lib/fanId";
 import type { NotificationUser } from "@/lib/moneyRailStorage";
-import { mergeOFUserName, ofUserNameKey, parseOfUserNameKey, type OFUserName } from "@/hooks/useOFUser";
+import { findOFUserByUsername, mergeOFUserName, ofUserNameKey, parseOfUserNameKey, type OFUserName } from "@/hooks/useOFUser";
 import { findFanChatRow, toUtcIso, type ChatTarget } from "@/hooks/useInboxRealtime";
 import { fanSources, pickFanName } from "@/lib/fanName";
 import { FAN_TAB_PARAM, fanTabOf, notificationHref } from "@/lib/notificationLink";
@@ -224,8 +224,7 @@ export async function resolveUsernameId(
   username: string,
   qc: QueryClient,
 ): Promise<FanId | null> {
-  const lower = username.toLowerCase();
-  const hit = qc.getQueryCache().find({ queryKey: ["of-user", accountId], exact: false, predicate: (q) => !!parseOfUserNameKey(q.queryKey) && (q.state.data as OFUserName | null)?.username?.toLowerCase() === lower })?.state.data as OFUserName | undefined;
+  const hit = findOFUserByUsername(qc, accountId, username);
   if (isValidFanId(hit?.id)) return hit.id;
   const key = `${accountId}:${username}`;
   if (Date.now() - (missedAt.get(key) ?? -Infinity) < MISS_TTL_MS) return null;

@@ -1,4 +1,4 @@
-const LS_FAVOURITES_KEY = "chatterly:emoji_favourites";
+export const LS_FAVOURITES_KEY = "chatterly:emoji_favourites";
 export const MAX_FAVOURITES = 40;
 export const FAVOURITES_EVENT = "chatterly:emoji_favourites:changed";
 

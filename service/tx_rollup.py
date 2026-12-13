@@ -402,7 +402,12 @@ async def window_sums(s, dims: Sequence[str], *, account_ids: list[str] | None, 
     def _select(table: str, extra: list[str]) -> str:
         side = int(table == "transactions")
         cols = [f"{dim_sql[d][side]} AS {d}" for d in dims]
-        if bucket == "hour":
+        if bucket == "day":
+            cols.append(
+                "day AS bucket" if table == "tx_daily"
+                else ("substr(hour, 1, 10) AS bucket" if side == 0 else "COALESCE(date(occurred_at), '') AS bucket")
+            )
+        elif bucket == "hour":
             cols.append("hour AS bucket" if side == 0 else "strftime('%Y-%m-%d %H:00:00', occurred_at) AS bucket")
         elif bucket == "minute":
             cols.append("strftime('%Y-%m-%d %H:%M:00', occurred_at) AS bucket")
@@ -427,13 +432,13 @@ async def window_sums(s, dims: Sequence[str], *, account_ids: list[str] | None, 
     if bucket == "minute" or (h0 is not None and h1 is not None and h0 >= h1):
         parts.append(_select("transactions", [c for c in (s_, e_) if c]))
     else:
-        if h0 is not None:
+        if h0 is not None and start < h0:
             parts.append(_select("transactions", [s_, f"occurred_at < {params.bind(h0.strftime(TS_FORMAT))}"]))
-        if h1 is not None:
+        if h1 is not None and h1 <= end:
             parts.append(_select("transactions", [f"occurred_at >= {params.bind(h1.strftime(TS_FORMAT))}", e_]))
         d0 = None if h0 is None else (h0 + timedelta(hours=23)).replace(hour=0)
         d1 = None if h1 is None else h1.replace(hour=0)
-        if bucket is None and (d0 is None or d1 is None or d0 < d1):
+        if bucket in (None, "day") and (d0 is None or d1 is None or d0 < d1):
             if h0 is not None and h0 < d0:
                 _span("tx_hourly", h0, d0)
             if h1 is not None and d1 < h1:
@@ -441,10 +446,13 @@ async def window_sums(s, dims: Sequence[str], *, account_ids: list[str] | None, 
             _span("tx_daily", d0, d1)
         else:
             _span("tx_hourly", h0, h1)
-    out_dims = list(dims) + (["bucket"] if bucket else [])
-    outer = ", ".join(out_dims + [f"SUM({m}) AS {m}" for m in MEASURES])
-    sql = (f"SELECT {outer} FROM ({' UNION ALL '.join(parts)})"
-           + (f" GROUP BY {', '.join(out_dims)}" if out_dims else ""))
+    if len(parts) == 1:
+        sql = parts[0]
+    else:
+        out_dims = list(dims) + (["bucket"] if bucket else [])
+        outer = ", ".join(out_dims + [f"SUM({m}) AS {m}" for m in MEASURES])
+        sql = (f"SELECT {outer} FROM ({' UNION ALL '.join(parts)})"
+               + (f" GROUP BY {', '.join(out_dims)}" if out_dims else ""))
     return (await s.execute(text(sql), params)).all()
 
 

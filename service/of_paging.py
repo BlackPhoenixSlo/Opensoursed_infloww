@@ -100,13 +100,65 @@ def list_size(client, list_id) -> int | None:
         return None
 
 
-def _valid_id(row) -> int | None:
-    uid = row.get("id") if isinstance(row, dict) else None
-    if isinstance(uid, int) and not isinstance(uid, bool):
-        return uid
-    if isinstance(uid, str) and uid.isascii() and uid.isdigit():
-        return int(uid)
+def _valid_raw_id(v) -> int | None:
+    if isinstance(v, int) and not isinstance(v, bool):
+        return v
+    if isinstance(v, str) and v.isascii() and v.isdigit():
+        return int(v)
     return None
+
+
+def _valid_id(row) -> int | None:
+    return _valid_raw_id(row.get("id")) if isinstance(row, dict) else None
+
+
+def confirmed_batch_ids(resp, list_id: int, chunk: list[int]) -> set[int]:
+    if not isinstance(resp, dict):
+        return set()
+    key_s = str(list_id)
+    echoed = resp[key_s] if key_s in resp else resp.get(list_id)
+    if not isinstance(echoed, list):
+        return set()
+    out: set[int] = set()
+    for x in echoed:
+        uid = _valid_raw_id(x.get("id") if isinstance(x, dict) else x)
+        if uid is not None:
+            out.add(uid)
+    return out & set(chunk)
+
+
+def _is_batch_fallback_error(e: Exception) -> bool:
+    import account_health
+    from of_client import OFDeniedError
+    from send_tripwire import CellHeld
+    if isinstance(e, (CellHeld, OFDeniedError)):
+        return False
+    if account_health.is_session_dead_error(e):
+        return False
+    code = getattr(getattr(e, "response", None), "status_code", None)
+    return code in (400, 403, 404, 422)
+
+
+def batch_add_users(client, list_id: int, uids: list[int], *,
+                    chunk_size: int = LIST_PAGE) -> tuple[list[int], list[int]]:
+    batch_fn = getattr(client, "add_users_to_lists", None)
+    if len(uids) <= 1 or not callable(batch_fn):
+        return [], list(uids)
+    confirmed: list[int] = []
+    fallback: list[int] = []
+    for i in range(0, len(uids), chunk_size):
+        chunk = uids[i:i + chunk_size]
+        try:
+            resp = batch_fn({str(list_id): chunk})
+        except Exception as e:
+            if not _is_batch_fallback_error(e):
+                raise
+            fallback.extend(chunk)
+            continue
+        ok = confirmed_batch_ids(resp, list_id, chunk)
+        confirmed.extend(uid for uid in chunk if uid in ok)
+        fallback.extend(uid for uid in chunk if uid not in ok)
+    return confirmed, fallback
 
 
 def _one_page_member_ids(client, list_id, page: int) -> tuple[set[int], bool]:
@@ -132,14 +184,28 @@ def list_audience(client, list_id, *, list_page: int | None,
     return ListAudience(str(list_id), frozenset(str(i) for i in ids), not cut)
 
 
-def list_member_ids(client, list_id, *, list_page: int | None, **paging) -> tuple[set[int], bool]:
+def list_member_ids(client, list_id, *, list_page: int | None,
+                    stats: dict | None = None, **paging) -> tuple[set[int], bool]:
     if list_page is not None:
+        if stats is not None:
+            stats["single_page"] = True
         return _one_page_member_ids(client, list_id, list_page)
     pages: list = []
+    calls = 0
+    non_empty = 0
+    first_len = 0
+    first_is_dict = False
 
     def fetch(off):
+        nonlocal calls, non_empty, first_len, first_is_dict
+        calls += 1
         r = client.list_users_in(list_id, limit=LIST_PAGE, offset=off)
         items = page_items(r)
+        if calls == 1:
+            first_len = len(items)
+            first_is_dict = isinstance(r, dict)
+        if items:
+            non_empty += 1
         pages[:] = [*pages[-1:], [it.get("id") for it in items if isinstance(it, dict)]]
         return r
     ids, incomplete = ids_from_pages(fetch, **paging)
@@ -149,6 +215,13 @@ def list_member_ids(client, list_id, *, list_page: int | None, **paging) -> tupl
     if incomplete and tail_repeat and list_size(client, list_id) == len(ids):
         log.info("list_member_ids list=%s: all %d members read (usersCount) — complete", list_id, len(ids))
         incomplete = False
+    if stats is not None:
+        bare_short = (
+            not first_is_dict
+            and first_len < LIST_PAGE
+            and (non_empty <= 1 or (calls == 2 and tail_repeat))
+        )
+        stats["single_page"] = not incomplete and (calls <= 1 or bare_short)
     return ids, incomplete
 
 

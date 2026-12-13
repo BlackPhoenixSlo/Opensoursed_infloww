@@ -14,7 +14,7 @@ import account_health
 import automation_executor as ax
 from automation_registry import register
 from ._common import bool_knob
-from db.engine import get_session
+from db.engine import get_session, update_if_any
 from db.models import AutomationRule, PromoCampaign, PromoKeepState, ScheduledJob
 import job_queue
 import of_pacing
@@ -182,26 +182,27 @@ async def _observe(account_id: str, live: list[dict] | None, kept_ids: set[int],
                    now: datetime, *, persist: bool = True) -> tuple[Memo, Memo, int | None]:
     aid = str(account_id)
     async with get_session() as s:
-        if persist:
-            await s.execute(sqlite_insert(PromoKeepState).values(account_id=aid)
-                            .on_conflict_do_nothing(index_elements=["account_id"]))
         st = await s.get(PromoKeepState, aid)
         memo = Memo() if st is None else Memo(st.kept_of_promo_id, st.first_claims,
                                               st.last_claims, st.read_at, st.finished_at)
         skew = None if st is None else st.skew_s
         new = observe(memo, live, kept_ids, now)
-        if persist and new != memo:
-            await s.execute(update(PromoKeepState).where(PromoKeepState.account_id == aid).values(
+        if persist and (st is None or new != memo):
+            vals = dict(
                 kept_of_promo_id=new.kept_of_promo_id, first_claims=new.first_claims,
-                last_claims=new.last_claims, read_at=new.read_at, finished_at=new.finished_at))
+                last_claims=new.last_claims, read_at=new.read_at, finished_at=new.finished_at,
+            )
+            await s.execute(sqlite_insert(PromoKeepState).values(account_id=aid, **vals)
+                            .on_conflict_do_update(index_elements=["account_id"], set_=vals))
     return memo, new, skew
 
 
 async def _note_wait(account_id: str, why: str | None) -> None:
+    aid = str(account_id)
     async with get_session() as s:
-        await s.execute(update(PromoKeepState).where(
-            PromoKeepState.account_id == str(account_id),
-            PromoKeepState.wait_reason.is_distinct_from(why)).values(wait_reason=why))
+        await update_if_any(
+            s, PromoKeepState, PromoKeepState.account_id == aid,
+            PromoKeepState.wait_reason.is_distinct_from(why), values=dict(wait_reason=why))
 
 
 async def _managed(account_id: str) -> list[PromoCampaign]:
@@ -307,12 +308,12 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
         cooldown_min = _DEFAULT_COOLDOWN_MIN
 
     if payload.get(RECHECK):
+        jid = job_queue.current_job_id()
         async with get_session() as s:
             # The slot's own job running frees it; another job's slot (claimed after its owner died) is not ours to clear.
-            await s.execute(update(PromoKeepState)
-                            .where(PromoKeepState.account_id == str(account_id),
-                                   PromoKeepState.recheck_job_id == job_queue.current_job_id())
-                            .values(recheck_at=None, recheck_job_id=None))
+            await update_if_any(
+                s, PromoKeepState, PromoKeepState.account_id == str(account_id),
+                PromoKeepState.recheck_job_id == jid, values=dict(recheck_at=None, recheck_job_id=None))
     async def stood_down(out: dict) -> dict:
         if not dry_run:
             await _note_wait(account_id, None)

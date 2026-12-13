@@ -146,7 +146,7 @@ export const FanRow = memo(function FanRow({
         onMouseDown={(e) => { if (pressRef.current.kind === "pressed") e.preventDefault(); }}
         className={cn(
           G.row,
-          "group relative flex w-full text-left items-start hover:bg-bg-elev-1 transition-colors",
+          "group relative flex w-full text-left items-start hover:bg-bg-elev-1",
           stale && "opacity-50 grayscale",
           // 96px is G.row's fixed height, so the scrollbar never jumps as off-screen rows skip layout.
           "[content-visibility:auto] [contain-intrinsic-size:auto_96px]",

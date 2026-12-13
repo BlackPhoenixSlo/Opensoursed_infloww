@@ -100,6 +100,13 @@ def _ttl_seconds() -> int:
     return min(v, TTL_CAP_S)
 
 
+def _drop_folder_photo_caches(account_id: str) -> None:
+    import relay_cache
+    aid = str(account_id)
+    relay_cache.invalidate("bot_folder_photos", aid)
+    relay_cache.invalidate("vault_folder_photos", aid)
+
+
 def mark_stale(account_id: str) -> None:
     """Make every row cached so far for `account_id` read as a miss, and drop any
     `put` whose fetch started before now. Sync and DB-free, for the sync
@@ -107,6 +114,7 @@ def mark_stale(account_id: str) -> None:
     egress IP, and OF's signed urls are IP-bound. RAM-only; the hook then deletes
     the rows (`invalidate`) so a restart cannot serve them either."""
     _invalidated_at[account_id] = datetime.utcnow()
+    _drop_folder_photo_caches(account_id)
 
 
 async def get(account_id: str, query_key: str, *, max_age_s: float | None = None) -> dict[str, Any] | None:
@@ -266,6 +274,7 @@ async def invalidate(account_id: str) -> int:
     being served; the return value is the number of rows actually deleted,
     which is 0 in that case."""
     _invalidated_at[account_id] = datetime.utcnow()
+    _drop_folder_photo_caches(account_id)
     try:
         async with get_session() as s:
             result = await s.execute(

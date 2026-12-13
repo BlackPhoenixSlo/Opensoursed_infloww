@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from collections.abc import Iterable
 from datetime import datetime, timedelta
 from typing import Any, NamedTuple
 
@@ -167,51 +168,91 @@ def resale_verdict_of(
     return ResaleVerdict(reason, owned_videos, owned_photos, len(photos))
 
 
-async def owners_of_media(account_id: str, media_ids: list[int]) -> set[int]:
+async def owners_of_media(
+    account_id: str, media_ids: list[int], *, fan_ids: Iterable[int] | None = None,
+) -> set[int]:
     target = {int(x) for x in media_ids}
     if not target:
         return set()
-    owners: set[int] = set()
+    aid = str(account_id)
+    if fan_ids is not None:
+        fids = sorted({int(x) for x in fan_ids if x is not None})
+        if not fids:
+            return set()
+        owners: set[int] = set()
+        async with get_session() as s:
+            for i in range(0, len(fids), 500):
+                chunk = fids[i:i + 500]
+                rows = (await s.execute(
+                    select(Message.fan_id, Message.media_ids).where(
+                        Message.account_id == aid,
+                        Message.fan_id.in_(chunk),
+                        Message.is_paid.is_(True),
+                    )
+                )).all()
+                vs = (await s.execute(
+                    select(VaultSend.fan_id).where(
+                        VaultSend.account_id == aid,
+                        VaultSend.fan_id.in_(chunk),
+                        VaultSend.was_purchased.is_(True),
+                        VaultSend.media_id.in_(list(target)),
+                    )
+                )).scalars().all()
+                owners |= {int(x) for x in vs if x is not None}
+                co = (await s.execute(
+                    select(ContentOffer.fan_id, CatalogItem.media_ids)
+                    .join(CatalogItem, CatalogItem.id == ContentOffer.item_id)
+                    .where(
+                        ContentOffer.account_id == aid,
+                        ContentOffer.fan_id.in_(chunk),
+                        ContentOffer.status == "delivered",
+                        ContentOffer.resolved_by.in_(OWNED_RESOLVED_BY),
+                    )
+                )).all()
+                for fid, mids_json in (*rows, *co):
+                    if fid is None or not mids_json:
+                        continue
+                    try:
+                        mids = {int(x) for x in json.loads(mids_json)}
+                    except Exception:
+                        continue
+                    if mids & target:
+                        owners.add(int(fid))
+        return owners
+
+    owners = set()
     async with get_session() as s:
         rows = (await s.execute(
             select(Message.fan_id, Message.media_ids).where(
-                Message.account_id == str(account_id),
+                Message.account_id == aid,
                 Message.is_paid.is_(True),
             )
         )).all()
         vs = (await s.execute(
             select(VaultSend.fan_id).where(
-                VaultSend.account_id == str(account_id),
+                VaultSend.account_id == aid,
                 VaultSend.was_purchased.is_(True),
                 VaultSend.media_id.in_(list(target)),
             )
         )).scalars().all()
         owners |= {int(x) for x in vs if x is not None}
         co = (await s.execute(
-            select(ContentOffer.fan_id, ContentOffer.item_id).where(
-                ContentOffer.account_id == str(account_id),
+            select(ContentOffer.fan_id, CatalogItem.media_ids)
+            .join(CatalogItem, CatalogItem.id == ContentOffer.item_id)
+            .where(
+                ContentOffer.account_id == aid,
                 ContentOffer.status == "delivered",
                 ContentOffer.resolved_by.in_(OWNED_RESOLVED_BY),
             )
         )).all()
-        co_media: dict[int, set[int]] = {}
-        if co:
-            for ci in (await s.execute(
-                select(CatalogItem).where(CatalogItem.id.in_(
-                    [int(i) for _, i in co if i is not None])))
-            ).scalars().all():
-                co_media[int(ci.id)] = set(item_media(ci))
-    for fid, mids_json in rows:
-        if fid is None:
+    for fid, mids_json in (*rows, *co):
+        if fid is None or not mids_json:
             continue
         try:
-            mids = {int(x) for x in json.loads(mids_json or "[]")}
+            mids = {int(x) for x in json.loads(mids_json)}
         except Exception:
             continue
         if mids & target:
-            owners.add(int(fid))
-    for fid, iid in co:
-        if fid is not None and iid is not None and co_media.get(int(iid), set()) & target:
             owners.add(int(fid))
     return owners
 

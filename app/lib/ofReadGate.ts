@@ -43,13 +43,18 @@ export function wantsRefresh(dataUpdatedAt: number, now: number): boolean {
 const armed = new Set<string>();
 let fallbackDue = false;
 let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
+let pendingVisListener: (() => void) | null = null;
 let lastArmAt = 0;
-let loadedAt = typeof performance !== "undefined" && performance.timeOrigin ? performance.timeOrigin : Date.now();
-let version = 0;
+let loadedAt = typeof performance !== "undefined" && performance.timeOrigin ? Math.floor(performance.timeOrigin) : Date.now();
 const listeners = new Set<() => void>();
 
+function clearPendingVis(): void {
+  if (!pendingVisListener) return;
+  if (typeof document !== "undefined") document.removeEventListener("visibilitychange", pendingVisListener);
+  pendingVisListener = null;
+}
+
 function bump(): void {
-  version += 1;
   for (const fn of listeners) fn();
 }
 
@@ -64,22 +69,34 @@ export function isArmed(accountId: string): boolean {
   return fallbackDue || armed.has(accountId);
 }
 
-export function armedVersion(): number {
-  return version;
-}
-
 export function onArmed(fn: () => void): () => void {
   listeners.add(fn);
-  if (!fallbackDue && fallbackTimer === null) startFallbackTimer();
+  if (!fallbackDue && fallbackTimer === null && pendingVisListener === null) startFallbackTimer();
   return () => { listeners.delete(fn); };
 }
 
+function fireFallback(): void {
+  fallbackDue = true;
+  bump();
+}
+
 function startFallbackTimer(): void {
-  const wait = Math.min(FALLBACK_MAX_MS, Math.max(0, fallbackDeadline(loadedAt, lastArmAt) - Date.now()));
+  const deadline = Math.ceil(fallbackDeadline(loadedAt, lastArmAt));
+  const wait = Math.min(FALLBACK_MAX_MS, Math.max(0, deadline - Date.now()));
   fallbackTimer = setTimeout(() => {
-    if (Date.now() < fallbackDeadline(loadedAt, lastArmAt)) return startFallbackTimer();
-    fallbackDue = true;
-    bump();
+    fallbackTimer = null;
+    if (Date.now() < Math.ceil(fallbackDeadline(loadedAt, lastArmAt))) return startFallbackTimer();
+    if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+      clearPendingVis();
+      pendingVisListener = () => {
+        if (document.visibilityState === "hidden") return;
+        clearPendingVis();
+        fireFallback();
+      };
+      document.addEventListener("visibilitychange", pendingVisListener);
+      return;
+    }
+    fireFallback();
   }, wait);
 }
 
@@ -88,7 +105,7 @@ export function resetReadGate(at: number = Date.now()): void {
   fallbackDue = false;
   if (fallbackTimer !== null) clearTimeout(fallbackTimer);
   fallbackTimer = null;
+  clearPendingVis();
   lastArmAt = 0;
   loadedAt = at;
-  version += 1;
 }

@@ -24,22 +24,51 @@ export function fgMsAt(state: FgState, at: number): number {
 export const SLOW_MS = 200;
 const SEEN_MAX = 64;
 
-export interface SlowState { counts: Record<string, number>; seen: number[] }
+export interface SlowBucket {
+  count: number;
+  maxMs: number;
+  maxInputMs?: number;
+  maxProcMs?: number;
+  route?: string;
+}
 
-export type SlowAction = { type: "entry"; id: number; name: string; duration: number } | { type: "drain" };
+export interface SlowState {
+  counts: Record<string, number>;
+  buckets: Record<string, SlowBucket>;
+  seen: number[];
+}
+
+export type SlowAction =
+  | { type: "entry"; id: number; name: string; duration: number; inputMs?: number; procMs?: number; route?: string }
+  | { type: "drain" };
+
+const round1 = (ms: number) => Math.round(ms * 10) / 10;
+const maxOpt = (a: number | undefined, b: number | undefined): number | undefined =>
+  b == null ? a : a == null ? round1(b) : Math.max(a, round1(b));
 
 export function slowInit(): SlowState {
-  return { counts: {}, seen: [] };
+  return { counts: {}, buckets: {}, seen: [] };
 }
 
 export function slowReduce(state: SlowState, action: SlowAction): SlowState {
   switch (action.type) {
     case "drain":
-      return { counts: {}, seen: state.seen };
+      return { counts: {}, buckets: {}, seen: state.seen };
     case "entry": {
       if (action.duration < SLOW_MS || !(action.id > 0) || state.seen.includes(action.id)) return state;
+      const prev = state.buckets[action.name];
+      const dur = round1(action.duration);
+      const count = (state.counts[action.name] ?? 0) + 1;
+      const bucket: SlowBucket = {
+        count,
+        maxMs: prev ? Math.max(prev.maxMs, dur) : dur,
+        ...(maxOpt(prev?.maxInputMs, action.inputMs) != null ? { maxInputMs: maxOpt(prev?.maxInputMs, action.inputMs) } : {}),
+        ...(maxOpt(prev?.maxProcMs, action.procMs) != null ? { maxProcMs: maxOpt(prev?.maxProcMs, action.procMs) } : {}),
+        ...(action.route || prev?.route ? { route: action.route ?? prev?.route } : {}),
+      };
       return {
-        counts: { ...state.counts, [action.name]: (state.counts[action.name] ?? 0) + 1 },
+        counts: { ...state.counts, [action.name]: count },
+        buckets: { ...state.buckets, [action.name]: bucket },
         seen: [...state.seen, action.id].slice(-SEEN_MAX),
       };
     }

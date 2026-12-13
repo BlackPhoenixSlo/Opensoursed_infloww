@@ -621,15 +621,15 @@ describe("Scripts popover: click inserts, double-click sends", () => {
 });
 
 describe("Scripts popover: render cap", () => {
-  it('draws 200 cards with "Show more" for the rest', async () => {
+  it('draws 24 cards with "Show more" for the rest', async () => {
     resetComposerHarness();
     routeRelay("/admin/saved-replies", () => ({ list: Array.from({ length: 250 }, (_, i) => row(i + 1, `Line ${i + 1}`)) }));
     await renderComposer({}, ownerCache());
     fireEvent.click(screen.getByRole("button", { name: "Scripts" }));
-    await waitFor(() => expect(cardTexts()).toHaveLength(200));
+    await waitFor(() => expect(cardTexts()).toHaveLength(24));
     const user = userEvent.setup();
-    await user.click(within(panel()).getByRole("button", { name: "Show more (50)" }));
-    expect(cardTexts()).toHaveLength(250);
+    await user.click(within(panel()).getByRole("button", { name: "Show more (226)" }));
+    expect(cardTexts()).toHaveLength(48);
   });
 });
 

@@ -1,5 +1,6 @@
 export const ME_PATH = "/auth/me";
 export const CHATTER_ME_PATH = "/chatter/me";
+export const CHATTER_ACCOUNTS_PATH = "/chatter/me/accounts";
 export const ACCOUNTS_PATH = "/admin/accounts";
 export const APPLIED_SETTINGS_PATH = "/admin/settings/applied";
 export const ROSTER_COUNTS_PATH = "/admin/accounts/roster-counts";

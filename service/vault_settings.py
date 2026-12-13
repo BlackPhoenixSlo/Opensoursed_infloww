@@ -22,6 +22,8 @@ from datetime import datetime
 from sqlalchemy import select
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
+import permission_cache
+import read_cache
 from db.engine import get_session
 from db.models import VaultAccountSetting
 
@@ -30,13 +32,20 @@ DEFAULTS = {"folder_price_final": False, "standard_folders": False, "solo_sequen
 
 
 async def load(account_id: str) -> dict[str, bool]:
+    key = ("vault_settings", str(account_id))
+    hit, cached = read_cache.get(("vault_account_settings",), key, ttl_s=permission_cache.TTL_S)
+    if hit:
+        return dict(cached)
+    st = read_cache.stamp(("vault_account_settings",))
     async with get_session() as s:
         row = (await s.execute(
             select(*(getattr(VaultAccountSetting, k) for k in KEYS))
             .where(VaultAccountSetting.account_id == account_id))).first()
-    if row is None:
-        return dict(DEFAULTS)
-    return {k: DEFAULTS[k] if v is None else bool(v) for k, v in zip(KEYS, row)}
+    res = dict(DEFAULTS) if row is None else {
+        k: DEFAULTS[k] if v is None else bool(v) for k, v in zip(KEYS, row)
+    }
+    read_cache.store(("vault_account_settings",), key, res, st)
+    return dict(res)
 
 
 async def on(account_id: str, key: str) -> bool:

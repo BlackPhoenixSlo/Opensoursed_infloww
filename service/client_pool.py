@@ -70,6 +70,9 @@ def evict(account_id: str | None = None, *, only: object | None = None) -> bool:
         if not owner.drop(account_id, only=only):
             return False
         relay_coalesce.forget(account_id)
+        if account_id is not None:
+            import relay_cache
+            relay_cache.invalidate("users_me", str(account_id))
         return True
     global _ALL_GEN
     with _LOCK:
@@ -87,6 +90,12 @@ def evict(account_id: str | None = None, *, only: object | None = None) -> bool:
         for client in retired:
             client.close_signed_sessions()
     relay_coalesce.forget(account_id)
+    import relay_cache
+    if account_id is None:
+        for aid in {k[1] for k in list(relay_cache._cache) if k[0] == "users_me"}:
+            relay_cache.invalidate("users_me", aid)
+    else:
+        relay_cache.invalidate("users_me", str(account_id))
     for backend in platforms.backends():
         backend.drop(account_id)
     return True

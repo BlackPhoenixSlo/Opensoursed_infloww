@@ -4,7 +4,7 @@ import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { LocalTime } from "@/components/chat/FanDrawerParts";
-import { setRelayOffset, TICK_MS } from "@/lib/ageClock";
+import { setRelayOffset, subscribe, TICK_MS } from "@/lib/ageClock";
 import { noteMoneyArrival } from "@/lib/notifText";
 
 import { Row } from "./MoneyRailRow";
@@ -99,6 +99,30 @@ describe("money rail row age", () => {
     expect(rowCommits).toBe(r0);
     expect(timeCommits).toBe(t0Commits);
 
+    setRelayOffset(0);
+  });
+
+  it("NIZ count guard: ageClock.setRelayOffset skips sub-second jitter and hidden notifications", () => {
+    let vis: DocumentVisibilityState = "visible";
+    vi.spyOn(document, "visibilityState", "get").mockImplementation(() => vis);
+    const sub = vi.fn();
+    const off = subscribe(sub);
+    setRelayOffset(10_000);
+    sub.mockClear();
+
+    for (const jitter of [10_150, 9_800, 10_400, 10_050]) setRelayOffset(jitter);
+    expect(sub).not.toHaveBeenCalled();
+
+    vis = "hidden";
+    document.dispatchEvent(new Event("visibilitychange"));
+    setRelayOffset(40_000);
+    expect(sub).not.toHaveBeenCalled();
+
+    vis = "visible";
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(sub).toHaveBeenCalledTimes(1);
+
+    off();
     setRelayOffset(0);
   });
 });

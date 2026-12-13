@@ -85,6 +85,18 @@ async def _state(s, account_id: str, fan_id: int, cut, turn: list[Message],
     return build_state(turn, thread_rows, bought, offer, photos=photos)
 
 
+async def _thread_rows(s, account_id: str, fan_id: int, cut) -> list:
+    if cut is None:
+        return []
+    chat = (Message.account_id == account_id, Message.fan_id == fan_id)
+    return list(reversed((await s.execute(
+        select(Message)
+        .where(*chat, Message.direction.in_(("in", "out")), _before_or_at(*cut),
+               or_(Message.direction == "out", Message.is_unsent.is_(False)))
+        .order_by(Message.created_at.desc(), Message.message_id.desc())
+        .limit(router.THREAD_LINES))).scalars().all()))
+
+
 async def _reads(s, account_id: str, fan_id: int, cut, turn: list[Message]) -> tuple[list, Message | None, Transaction | None]:
     """(thread rows, Pending offer, his last purchase) of one Turn, read in session `s`: the `THREAD_LINES` lines at or before
     `cut` (her outbound that opened the run, None for none), the Pending offer
@@ -92,14 +104,9 @@ async def _reads(s, account_id: str, fan_id: int, cut, turn: list[Message]) -> t
     only rows created at or before that Anchor, their paid flags (`is_paid`,
     `purchased_at`) as they stand at decide time."""
     chat = (Message.account_id == account_id, Message.fan_id == fan_id)
-    thread_rows, offer = [], None
+    thread_rows = await _thread_rows(s, account_id, fan_id, cut)
+    offer = None
     if cut is not None:
-        thread_rows = list(reversed((await s.execute(
-            select(Message)
-            .where(*chat, Message.direction.in_(("in", "out")), _before_or_at(*cut),
-                   or_(Message.direction == "out", Message.is_unsent.is_(False)))
-            .order_by(Message.created_at.desc(), Message.message_id.desc())
-            .limit(router.THREAD_LINES))).scalars().all()))
         # The Pending offer stand-in: her newest priced, unbought, not-unsent
         # outbound before his Turn, from any Lane or a human, of any age.
         offer = (await s.execute(
@@ -119,8 +126,8 @@ async def _reads(s, account_id: str, fan_id: int, cut, turn: list[Message]) -> t
 
 
 async def _photos_on(account_id: str) -> bool:
-    async with get_session() as s:
-        row = await s.get(AccountAiConfig, str(account_id))
+    from ._ai_config import load_ai_config_row
+    row = await load_ai_config_row(account_id)
     got = loaded(row.full_ai_config_json if row is not None else None)
     if got is None:
         log.warning("full_ai bad stored config account=%s: describe_fan_photos off", account_id)
@@ -145,9 +152,14 @@ async def _read(account_id: str, fan_id: int, anchor_id: int, photos: bool = Fal
                 AiDecision.account_id == str(account_id), AiDecision.fan_id == int(fan_id),
                 AiDecision.mode == MODE,
                 AiDecision.trigger_key.in_([str(t[-1].message_id) for _, t in runs])))).scalars())
-        return [(t[-1], *await _state(s, str(account_id), int(fan_id), c, t, photos),
-                 await full_ai_photo.describe_turn(str(account_id), t, None) if photos else None)
-                for c, t in runs if str(t[-1].message_id) not in decided]
+        pending = [
+            (t, *await _state(s, str(account_id), int(fan_id), c, t, photos))
+            for c, t in runs if str(t[-1].message_id) not in decided
+        ]
+    return [
+        (t[-1], st, has_offer, await full_ai_photo.describe_turn(str(account_id), t, None) if photos else None)
+        for t, st, has_offer in pending
+    ]
 
 
 async def _record(account_id: str, fan_id: int, anchor: Message, st: dict, has_offer: bool,

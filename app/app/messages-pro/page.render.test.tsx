@@ -906,15 +906,15 @@ describe("the Messages Pro page", () => {
     return renderWithProviders(<>{pageTree("/messages-pro")}<MoneyRail /></>);
   };
 
-  it("a \"BoxNotif\" (Buys & tips) switch sits in the Window header just before SFW, then PopNotif at the far right, on with the rail shown; off hides the rail on this page, on brings it back, and Notifications still opens its panel", async () => {
+  it("a \"BoxNotif\" (Buys & tips) switch sits in the one-row Window header after SFW, then PopNotif at the far right, on with the rail shown; off hides the rail on this page, on brings it back, and Notifications still opens its panel", async () => {
     window.localStorage.setItem("chatterly:scope", `model:${ACCOUNT_ID}`);
     renderWithRail();
     await vi.waitFor(() => expect(railSwitch()).toBeEnabled());
 
     const header = within(screen.getByRole("region", { name: "Window header" }));
-    expect(header.getByRole("switch", { name: "Box notifications" })).toHaveTextContent("BoxNotif");
+    expect(header.getByRole("switch", { name: "Box notifications" })).toHaveTextContent("Box");
     const switches = header.getAllByRole("switch");
-    expect(switches.slice(-3)).toEqual([railSwitch(), header.getByRole("switch", { name: "SFW" }),
+    expect(switches.slice(-3)).toEqual([header.getByRole("switch", { name: "SFW" }), railSwitch(),
       header.getByRole("switch", { name: "Pop notifications" })]);
     expect(within(screen.getByRole("group", { name: "Fan List header" })).queryByRole("switch")).toBeNull();
     expect(railSwitch()).toHaveAttribute("aria-checked", "true");

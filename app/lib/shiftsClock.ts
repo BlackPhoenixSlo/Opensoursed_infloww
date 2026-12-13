@@ -47,15 +47,22 @@ export interface MyShifts {
 
 export const MY_SHIFTS_KEY = ["shifts", "me"] as const;
 export const SHIFTS_POLL_MS = 60_000;
+export const SHIFTS_IDLE_POLL_MS = 5 * 60_000;
 
 export function useMyShifts(enabled = true) {
   return useQuery<MyShifts>({
     queryKey: MY_SHIFTS_KEY,
     queryFn: () => relay.get<MyShifts>("/admin/shifts/me"),
     enabled,
-    // eslint-disable-next-line local/no-fixed-polling -- reminder is time-driven, not change-driven
-    refetchInterval: SHIFTS_POLL_MS,
-    refetchOnWindowFocus: false,
+    // eslint-disable-next-line local/no-fixed-polling -- reminder is time-driven; idle still sees shifts assigned or clocks opened elsewhere
+    refetchInterval: (q) => {
+      const d = q.state.data;
+      if (!d) return false;
+      return d.accounts.some((a) => a.clock_in_reminder) || d.open_clocks.length > 0 || d.occurrences.length > 0
+        ? SHIFTS_POLL_MS
+        : SHIFTS_IDLE_POLL_MS;
+    },
+    refetchOnWindowFocus: (q) => (q.state.data?.open_clocks.length ? false : "always"),
   });
 }
 
@@ -80,9 +87,13 @@ export function useClockStatus(enabled: boolean) {
     queryKey: CLOCK_STATUS_KEY,
     queryFn: () => relay.get<ClockStatus>("/admin/shifts/clock-status"),
     enabled,
-    // eslint-disable-next-line local/no-fixed-polling -- the read sweeps overdue events; auto clock out is time-driven
-    refetchInterval: SHIFTS_POLL_MS,
-    refetchOnWindowFocus: false,
+    // eslint-disable-next-line local/no-fixed-polling -- the read sweeps overdue events; idle still sees a clock opened elsewhere before auto clock out
+    refetchInterval: (q) => {
+      const d = q.state.data;
+      if (!d) return false;
+      return d.open ? SHIFTS_POLL_MS : Math.min(SHIFTS_IDLE_POLL_MS, (d.auto_clock_out_minutes * 60_000) / 2);
+    },
+    refetchOnWindowFocus: (q) => (q.state.data?.open ? false : "always"),
   });
 }
 

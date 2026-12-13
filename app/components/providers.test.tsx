@@ -39,7 +39,8 @@ vi.mock("@/contexts/EmployeeContext", () => ({ EmployeeProvider: pass }));
 vi.mock("@/contexts/ScopeContext", () => ({ ScopeProvider: pass, useDropWatcherScope: vi.fn() }));
 vi.mock("@/hooks/useAccounts", () => ({ useWatcherAccounts: () => [] }));
 
-import Providers from "./providers";
+import Providers, { createAppQueryClient } from "./providers";
+import { shownFor } from "@/lib/ofMirrorStatsLastGood";
 
 describe("Providers mount", () => {
   afterEach(() => {
@@ -65,5 +66,29 @@ describe("Providers mount", () => {
     window.SHELL_LEAVE_TO = to;
     render(<Providers>x</Providers>);
     expect(log).toEqual(want);
+  });
+});
+
+describe("createAppQueryClient last-good retention", () => {
+  afterEach(() => { vi.useRealTimers(); });
+
+  it("an OF Mirror stats answer unwatched for over 15 min still backs a failed rolling-window read", async () => {
+    vi.useFakeTimers();
+    const qc = createAppQueryClient();
+    await qc.fetchQuery({ queryKey: ["of-mirror-data", "a", "/r?start=2026-10-19&end=2026-11-18"], meta: { selection: "30d" }, queryFn: () => ({ n: 1 }) });
+    const at = Date.now();
+    vi.advanceTimersByTime(16 * 60_000);
+    expect(shownFor(qc, "a", "30d", "/r?start=2026-10-20&end=2026-11-19", { data: undefined, failed: true, at: 0 })).toEqual({ data: { n: 1 }, asOf: at });
+    qc.clear();
+  });
+
+  it.each([["timesheet"], ["records"]])("shift %s Cell sales unwatched for over 15 min stay for the next read's failed Cells", async (kind) => {
+    vi.useFakeTimers();
+    const qc = createAppQueryClient();
+    const key = ["shifts", kind, "/admin/shifts/x"];
+    await qc.fetchQuery({ queryKey: key, queryFn: () => ({ cellSales: { shares: [], failedCells: [], key: "k", byCell: { c1: [] } } }) });
+    vi.advanceTimersByTime(16 * 60_000);
+    expect(qc.getQueryData(key)).toMatchObject({ cellSales: { key: "k" } });
+    qc.clear();
   });
 });

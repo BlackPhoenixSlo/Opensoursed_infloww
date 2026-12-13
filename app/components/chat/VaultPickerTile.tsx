@@ -129,6 +129,7 @@ export const VaultPickerTile = memo(function VaultPickerTile({
     <button
       ref={firstTileRef}
       type="button"
+      data-track="vault-tile"
       data-tile-id={m.id}
       onClick={(e) => onTileClick(m, e)}
       onDoubleClick={() => onAttach(m)}

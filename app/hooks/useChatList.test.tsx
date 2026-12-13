@@ -550,6 +550,7 @@ describe("headPollDelay", () => {
     [{ paused: true, hidden: false, connected: false, idlePoll: true }, 30_000],
     [{ paused: true, hidden: true, connected: false, idlePoll: true }, 30_000],
     [{ paused: true, hidden: false, connected: false, idlePoll: false }, null],
+    [{ paused: false, hidden: true, connected: true, idlePoll: true }, null],
   ])("%o → %s", (s, ms) => { expect(headPollDelay(s)).toBe(ms); });
 });
 

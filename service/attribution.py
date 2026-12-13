@@ -7,7 +7,7 @@ from typing import Iterable
 
 import re
 
-from sqlalchemy import ColumnElement, and_, delete, func, not_, or_, select, text, update
+from sqlalchemy import ColumnElement, and_, func, not_, or_, select, text, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 import relay_cache
@@ -402,35 +402,97 @@ async def write_mass_optimistic_rows(
     if not rows:
         return 0
 
+    from db import of_writer
+    inserted_rows: list[dict] = []
     try:
-        async with get_session() as s:
-            stmt = sqlite_insert(Message).values(rows).on_conflict_do_nothing(
-                index_elements=["account_id", "fan_id", "message_id"],
-            )
-            await s.execute(stmt)
-        for r in rows:
-            await _advance_chat_preview(
-                account_id=str(account_id), fan_id=int(r["fan_id"]),
-                message_id=int(r["message_id"]), body=body, created_at=created_at,
-            )
-        log.info(
-            "mass optimistic: account=%s run=%s rows=%d emp=%s",
-            account_id, mass_run_id, len(rows), sent_by_employee_id,
-        )
-        if emit_live:
-            from events import publish_db_message  # local import avoids a cycle
-            for r in rows:
-                await publish_db_message(
-                    account_id=str(account_id), fan_id=int(r["fan_id"]),
-                    message_id=int(r["message_id"]), body=body,
-                    created_at=created_at, price_cents=int(price_cents),
+        inserted_fids: set[int] = set()
+        async with of_writer.immediate() as conn:
+            for i in range(0, len(rows), 50):
+                res = await conn.execute(
+                    sqlite_insert(Message)
+                    .values(rows[i:i + 50])
+                    .on_conflict_do_nothing(
+                        index_elements=["account_id", "fan_id", "message_id"],
+                    )
+                    .returning(Message.fan_id)
                 )
+                inserted_fids.update(int(fid) for fid in res.scalars().all())
+            inserted_rows = [r for r in rows if int(r["fan_id"]) in inserted_fids]
+            if inserted_rows:
+                try:
+                    preview = _preview_text(body)
+                    chat_rows = [
+                        {
+                            "account_id": str(account_id),
+                            "fan_id": int(r["fan_id"]),
+                            "last_message_id": placeholder_id,
+                            "last_message_at": created_at,
+                            "last_message_preview": preview,
+                            "unread_count": 0,
+                            "is_pinned": False,
+                            "is_priority": False,
+                            "hidden_locally": False,
+                            "list_ids": "[]",
+                            "rev": 0,
+                        }
+                        for r in inserted_rows
+                    ]
+                    async with conn.begin_nested():
+                        for i in range(0, len(chat_rows), 80):
+                            await conn.execute(
+                                sqlite_insert(Chat)
+                                .values(chat_rows[i:i + 80])
+                                .on_conflict_do_update(
+                                    index_elements=["account_id", "fan_id"],
+                                    set_={
+                                        "last_message_id": placeholder_id,
+                                        "last_message_at": created_at,
+                                        "last_message_preview": preview,
+                                        "unread_count": 0,
+                                        "rev": CHAT_REV_BUMP,
+                                    },
+                                    where=(
+                                        (Chat.last_message_at.is_(None))
+                                        | (Chat.last_message_at <= created_at)
+                                    ),
+                                )
+                            )
+                except Exception:
+                    log.exception(
+                        "mass optimistic chat preview update failed (account=%s run=%s)",
+                        account_id, mass_run_id,
+                    )
     except Exception:
         log.exception(
             "mass optimistic write failed (account=%s run=%s)",
             account_id, mass_run_id,
         )
-    return len(rows)
+        return 0
+
+    import messages as _messages_mod
+    for r in inserted_rows:
+        _messages_mod.forget_reconciled_chat(str(account_id), int(r["fan_id"]))
+
+    if inserted_rows:
+        log.info(
+            "mass optimistic: account=%s run=%s rows=%d emp=%s",
+            account_id, mass_run_id, len(inserted_rows), sent_by_employee_id,
+        )
+    if emit_live and inserted_rows:
+        try:
+            from events import publish_db_message  # local import avoids a cycle
+            for r in inserted_rows:
+                await publish_db_message(
+                    account_id=str(account_id), fan_id=int(r["fan_id"]),
+                    message_id=int(r["message_id"]), body=body,
+                    created_at=created_at, price_cents=int(price_cents),
+                )
+        except Exception:
+            log.exception(
+                "mass optimistic live publish failed (account=%s run=%s)",
+                account_id, mass_run_id,
+            )
+    return len(inserted_rows)
 
 
 async def adopt_thread_placeholders(s, *, account_id: str, fan_id: int) -> int:
@@ -561,25 +623,3 @@ async def _repoint_transaction(
         return False
     rows[0].message_id = int(new_id)
     return True
-
-
-async def reconcile_mass_placeholder(
-    *,
-    account_id: str,
-    fan_id: int,
-    mass_run_id: int,
-) -> None:
-    try:
-        async with get_session() as s:
-            await s.execute(
-                delete(Message).where(
-                    Message.account_id == str(account_id),
-                    Message.fan_id == int(fan_id),
-                    Message.message_id == mass_placeholder_message_id(mass_run_id),
-                )
-            )
-    except Exception:
-        log.exception(
-            "mass placeholder reconcile failed (account=%s fan=%s run=%s)",
-            account_id, fan_id, mass_run_id,
-        )

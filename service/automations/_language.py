@@ -2,11 +2,8 @@ from __future__ import annotations
 
 import re
 
-from sqlalchemy import select
-
 from . import _outbound_guard
-from db.engine import get_session
-from db.models import AccountAiConfig
+from ._ai_config import load_ai_config_row
 
 KNOWN_LANGS = ("en", "es", "sl", "pt", "fr", "de", "it")
 LANG_DISPLAY = {
@@ -27,11 +24,8 @@ def norm_lang(raw) -> str:
 
 
 async def load_account_language(account_id: str) -> str:
-    async with get_session() as s:
-        raw = (await s.execute(
-            select(AccountAiConfig.language).where(AccountAiConfig.account_id == str(account_id))
-        )).scalar_one_or_none()
-    return norm_lang(raw) or platform_lang(account_id)
+    cfg = await load_ai_config_row(account_id)
+    return norm_lang(getattr(cfg, "language", None) if cfg is not None else None) or platform_lang(account_id)
 
 
 def platform_lang(account_id: str) -> str:

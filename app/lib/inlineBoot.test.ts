@@ -17,8 +17,8 @@ describe("inlinePaths: what the browser would fetch first, per document", () => 
     ["another page: none", "/creators", undefined, []],
     ["Messages Pro: the probes, local seed/roster and the inbox bundle", "/messages-pro", undefined,
       [...INBOX_LOCAL, "/admin/chats/recent?limit=25", "/admin/screens/inbox?cursor=0"]],
-    ["Chat deep link: probes, accounts, settings and the chat bundle, never an OF read", "/messages-pro/193/604", undefined,
-      ["/auth/me", "/chatter/me", "/admin/accounts", "/admin/settings/applied",
+    ["Chat deep link: probes, accounts, settings, local recent seed and the chat bundle, never an OF read", "/messages-pro/193/604", undefined,
+      ["/auth/me", "/chatter/me", "/admin/accounts", "/admin/settings/applied", "/admin/chats/recent?limit=25&account_id=193",
         "/admin/screens/chat?account=193&fan=604&lacks=savedReplies%2CsensitiveWords%2Csettings"]],
     ["Chat deep link with share token: probes only", "/messages-pro/193/604?t=tok", undefined,
       ["/auth/me", "/chatter/me"]],
@@ -168,12 +168,18 @@ describe("takeInline: the browser's first GET of each", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
-  it("a chat bundle asked with other lacks than the inlined one goes to the network", async () => {
+  it("a chat bundle asked with a subset of inlined lacks reuses the inline superset; missing lacks or other fan go to the network", async () => {
     const fetchMock = vi.fn(() => Promise.resolve(new Response('{"net":true}', { status: 200 })));
     vi.stubGlobal("fetch", fetchMock);
     seedInline({ "/admin/screens/chat?account=193&fan=604&lacks=savedReplies%2CsensitiveWords%2Csettings": ok({ inline: true }) });
-    expect(await relay.get("/admin/screens/chat?account=193&fan=604&lacks=savedReplies", { intent: "explicit" })).toEqual({ net: true });
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(await relay.get("/admin/screens/chat?account=193&fan=604&lacks=savedReplies%2CsensitiveWords", { intent: "explicit" })).toEqual({ inline: true });
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    resetInline();
+    seedInline({ "/admin/screens/chat?account=193&fan=604&lacks=savedReplies": ok({ inline: true }) });
+    expect(await relay.get("/admin/screens/chat?account=193&fan=604&lacks=savedReplies%2Csettings", { intent: "explicit" })).toEqual({ net: true });
+    expect(await relay.get("/admin/screens/chat?account=193&fan=999&lacks=savedReplies", { intent: "explicit" })).toEqual({ net: true });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 });
 

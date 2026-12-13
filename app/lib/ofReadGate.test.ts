@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
-  armedVersion, armRead, FALLBACK_MAX_MS, FALLBACK_QUIET_MS, fallbackDeadline, gainedOf, gateOptions, isArmed, onArmed,
+  armRead, FALLBACK_MAX_MS, FALLBACK_QUIET_MS, fallbackDeadline, gainedOf, gateOptions, isArmed, onArmed,
   onScreenGate, readGate, REFRESH_OLDER_MS, resetReadGate, wantsRefresh,
 } from "./ofReadGate";
 import { APP_OPEN_WARM_FALLBACK_MS, type TabLease } from "./viewLease";
@@ -65,16 +65,18 @@ describe("wantsRefresh", () => {
 });
 
 describe("armed store", () => {
-  afterEach(() => { vi.useRealTimers(); resetReadGate(); });
+  afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); resetReadGate(); });
 
   it("arms one Creator for the load, once", () => {
     resetReadGate();
-    const v = armedVersion();
+    const fn = vi.fn();
+    const off = onArmed(fn);
     armRead("7");
     armRead("7");
     armRead(undefined);
     expect([isArmed("7"), isArmed("8")]).toEqual([true, false]);
-    expect(armedVersion()).toBe(v + 1);
+    expect(fn).toHaveBeenCalledTimes(1);
+    off();
   });
 
   it("arms every Creator at the fallback deadline, counted from the load, and tells subscribers", () => {
@@ -106,6 +108,37 @@ describe("armed store", () => {
     expect(isArmed("8")).toBe(false);
     at(dueS);
     expect(isArmed("8")).toBe(true);
+    off();
+  });
+
+  it("NIZ count guard: defers fallback bump while tab is hidden and fires on visibility return", () => {
+    vi.useFakeTimers();
+    let vis: DocumentVisibilityState = "hidden";
+    vi.spyOn(document, "visibilityState", "get").mockImplementation(() => vis);
+    resetReadGate(Date.now());
+    const fn = vi.fn();
+    const off = onArmed(fn);
+    vi.advanceTimersByTime(APP_OPEN_WARM_FALLBACK_MS + 10_000);
+    expect(isArmed("8")).toBe(false);
+    expect(fn).not.toHaveBeenCalled();
+
+    vis = "visible";
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(isArmed("8")).toBe(true);
+    expect(fn).toHaveBeenCalledTimes(1);
+    off();
+  });
+
+  it("NIZ count guard: fractional loadedAt fires in one timer without sub-ms re-arm spin", () => {
+    vi.useFakeTimers();
+    const setSpy = vi.spyOn(globalThis, "setTimeout");
+    resetReadGate(Date.now() + 0.5);
+    const fn = vi.fn();
+    const off = onArmed(fn);
+    vi.advanceTimersByTime(APP_OPEN_WARM_FALLBACK_MS + 5);
+    expect(isArmed("8")).toBe(true);
+    expect(fn).toHaveBeenCalledTimes(1);
+    expect(setSpy).toHaveBeenCalledTimes(1);
     off();
   });
 });

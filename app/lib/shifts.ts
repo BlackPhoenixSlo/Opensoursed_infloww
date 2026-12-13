@@ -1,7 +1,7 @@
 "use client";
 
 
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 
 import { relay, RelayError } from "@/lib/relay";
 import type { Subtotal } from "@/lib/format";
@@ -75,13 +75,12 @@ export function timesheetRefetchMs(from: Date, to: Date, now: number): number | 
 }
 
 export function useTimesheet(from: Date, to: Date, group: TimesheetGroup, enabled: boolean) {
-  const qc = useQueryClient();
   const path = timesheetPath(from, to, group);
   return useQuery<{ rows: TimesheetRow[]; cellSales: CellShiftSales }>({
     queryKey: ["shifts", "timesheet", path],
-    queryFn: async () => {
+    queryFn: async ({ client, queryKey }) => {
       const res = await relay.get<{ rows: TimesheetRow[]; events?: ShiftEventWire[] }>(path);
-      const cellSales = await cellShiftSales(res.events ?? [], { from, to }, qc.getQueryData<{ cellSales: CellShiftSales }>(["shifts", "timesheet", path])?.cellSales);
+      const cellSales = await cellShiftSales(res.events ?? [], { from, to }, client.getQueryData<{ cellSales: CellShiftSales }>(queryKey)?.cellSales);
       return { rows: addTimesheetSales(res.rows, cellSales.shares, group), cellSales };
     },
     enabled,
@@ -227,13 +226,12 @@ export interface ShiftRecord extends ClockRecord {
 }
 
 export function useShiftRecords(from: Date, to: Date, enabled: boolean) {
-  const qc = useQueryClient();
   const path = `/admin/shifts/records?${new URLSearchParams({ from: from.toISOString(), to: to.toISOString() })}`;
   return useQuery<{ records: ShiftRecord[]; cellSales: CellShiftSales }>({
     queryKey: ["shifts", "records", path],
-    queryFn: async () => {
+    queryFn: async ({ client, queryKey }) => {
       const res = await relay.get<{ records: ShiftRecord[] }>(path);
-      const cellSales = await cellShiftSales(res.records, undefined, qc.getQueryData<{ cellSales: CellShiftSales }>(["shifts", "records", path])?.cellSales);
+      const cellSales = await cellShiftSales(res.records, undefined, client.getQueryData<{ cellSales: CellShiftSales }>(queryKey)?.cellSales);
       return { records: addRecordSales(res.records, cellSales.shares), cellSales };
     },
     enabled,

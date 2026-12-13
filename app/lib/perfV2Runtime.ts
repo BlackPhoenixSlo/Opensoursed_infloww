@@ -87,6 +87,7 @@ function postV2(url: string, body: string, keepalive = false): Promise<SendResul
 export function createPerfV2(deps: PerfV2Deps): PerfV2Handle {
   const { docId, tabCtx, ingestUrl, onHeldForUrl, onCaptureChange, onGoV2, emitStats, observerStats } = deps;
   let v2FromSeq: number | null = null;
+  let probeFailed = false;
   let lastStatsAt = -Infinity;
   const counts = { rejected: 0, droppedPrincipal: 0 };
 
@@ -133,7 +134,7 @@ export function createPerfV2(deps: PerfV2Deps): PerfV2Handle {
 
   if (deps.earlyEvents.length > 0) outbox.add(deps.earlyEvents);
   if (deps.earlyAcked.length > 0) outbox.ack(deps.earlyAcked);
-  if (deps.initialPrincipal) void outbox.setPrincipal(deps.initialPrincipal, true);
+  if (deps.initialPrincipal) void outbox.setPrincipal(deps.initialPrincipal);
 
   function goV2(): void {
     if (v2FromSeq !== null) return;
@@ -156,6 +157,7 @@ export function createPerfV2(deps: PerfV2Deps): PerfV2Handle {
   }
 
   function captureStats(now: number): void {
+    if (probeFailed && v2FromSeq === null) void outbox.hidden();
     if (now - lastStatsAt < STATS_EVERY_MS) return;
     const probe = v2FromSeq === null || !deps.isCapturing();
     const principal = deps.getPrincipal();
@@ -164,16 +166,12 @@ export function createPerfV2(deps: PerfV2Deps): PerfV2Handle {
     lastStatsAt = now;
     const evt = emitStats(statsMeta());
     if (!probe || !evt || !principal || !url) return;
+    const failProbe = () => { probeFailed = true; void outbox.hidden(); };
     postV2(url, v2Body(principal, [evt])).then((r) => {
-      if (r.status === 200 && noteReply(r.body)) {
-        outbox.setDegraded(false);
-        goV2();
-      } else if (r.status !== 200) {
-        outbox.setDegraded(true);
-      }
-    }, () => {
-      outbox.setDegraded(true);
-    });
+      if (r.status !== 200) return failProbe();
+      probeFailed = false;
+      if (noteReply(r.body)) goV2();
+    }, failProbe);
   }
 
   const seqOf = (e: PerfEvent) => e.meta?.seq as number;
@@ -206,7 +204,7 @@ export function createPerfV2(deps: PerfV2Deps): PerfV2Handle {
   function unloadSend(lead: [number, number] | null, persistOnFail = false): boolean {
     const s = outbox.state();
     const url = ingestUrl();
-    if (!url || s.principal === null || s.provisional || s.off || Date.now() < s.heldUntil) return false;
+    if (!url || s.principal === null || s.off || Date.now() < s.heldUntil) return false;
     if (typeof fetch !== "function") return false;
     const fresh = [...Object.values(s.chunks).flatMap((c) => c.events), ...s.pending]
       .filter((e) => e.meta?.docId === docId && seqOf(e) > unloadSentSeq)
@@ -239,8 +237,8 @@ export function createPerfV2(deps: PerfV2Deps): PerfV2Handle {
     v2Active: () => v2FromSeq !== null,
     add: (evt) => outbox.add([evt]),
     ack: (ids) => outbox.ack(ids),
-    setPrincipal: (p) => { void outbox.setPrincipal(p, true); },
-    captureOn: () => { void outbox.captureOn(); },
+    setPrincipal: (p) => { void outbox.setPrincipal(p); },
+    captureOn: () => outbox.captureOn(),
     captureOff: () => { void outbox.captureOff(); },
     online: () => { void outbox.online(); },
     flush: () => { void outbox.flush(); },

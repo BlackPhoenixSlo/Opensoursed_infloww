@@ -41,7 +41,12 @@ export function fanHistorySyncKey(accountId: string | null, fanId: FanId | null)
 const FAN_HISTORY_SYNC_STALE_MS = 10 * 60_000;
 export const FAN_HISTORY_SYNC_WAIT_MS = 3_000;
 
-export function fanHistorySyncQuery(qc: QueryClient, accountId: string, fanId: FanId) {
+export function fanHistorySyncQuery(
+  qc: QueryClient,
+  accountId: string,
+  fanId: FanId,
+  priority: "user" | "background" = "background",
+) {
   return {
     queryKey: fanHistorySyncKey(accountId, fanId),
     staleTime: FAN_HISTORY_SYNC_STALE_MS,
@@ -52,7 +57,7 @@ export function fanHistorySyncQuery(qc: QueryClient, accountId: string, fanId: F
       const resp = await relay.post<{ history?: Partial<FanVaultHistoryResp> | null } | undefined>(
         "/admin/vault/fan-history/sync",
         { account_id: accountId, fan_id: fanId },
-        { accountId, priority: "background" },
+        { accountId, priority },
         signal,
       );
       if (!signal.aborted) await setVaultHistory(qc, accountId, fanId, resp?.history);
@@ -71,7 +76,7 @@ export async function syncFanVaultHistory(
   let timer: ReturnType<typeof setTimeout> | undefined;
   const capped = new Promise<"timeout">((resolve) => { timer = setTimeout(() => resolve("timeout"), FAN_HISTORY_SYNC_WAIT_MS); });
   try {
-    if ((await Promise.race([qc.fetchQuery(fanHistorySyncQuery(qc, accountId, fanId)), capped])) === "timeout") ok = false;
+    if ((await Promise.race([qc.fetchQuery(fanHistorySyncQuery(qc, accountId, fanId, "user")), capped])) === "timeout") ok = false;
   } catch {
     ok = false;
   } finally {
@@ -84,10 +89,11 @@ export function useFanHistorySync(
   accountId: string | null,
   fanId: FanId | null,
   enabled = true,
+  priority: "user" | "background" = "background",
 ) {
   const qc = useQueryClient();
   return useQuery({
-    ...fanHistorySyncQuery(qc, accountId ?? "", fanId ?? ""),
+    ...fanHistorySyncQuery(qc, accountId ?? "", fanId ?? "", priority),
     enabled: enabled && !!accountId && fanId != null,
   });
 }
@@ -97,7 +103,7 @@ export function useFanHistorySyncBlocking(
   fanId: FanId | null,
   enabled = true,
 ): { blocking: boolean; checking: boolean } {
-  const q = useFanHistorySync(accountId, fanId, enabled);
+  const q = useFanHistorySync(accountId, fanId, enabled, "user");
   const [waitOver, setWaitOver] = useState(false);
   useEffect(() => {
     setWaitOver(false);
@@ -117,7 +123,7 @@ export async function setVaultHistory(
 ): Promise<boolean> {
   if (!history || typeof history.by_media !== "object" || history.by_media === null) return false;
   const queryKey = vaultHistoryKey(accountId, fanId);
-  await qc.cancelQueries({ queryKey, exact: true });
+  if (qc.isFetching({ queryKey, exact: true }) > 0) await qc.cancelQueries({ queryKey, exact: true });
   qc.setQueryData<FanVaultHistoryResp>(queryKey, normalizeVaultHistory(history));
   return true;
 }

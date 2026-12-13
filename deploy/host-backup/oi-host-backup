@@ -24,6 +24,7 @@ DRIVE = os.environ.get("OI_HB_DRIVE", "gdrive:Inflowwww-backups")
 KEEP = os.environ.get("OI_HB_DRIVE_KEEP", "7d")
 BWLIMIT = os.environ.get("OI_HB_BWLIMIT", "20M")
 SPARE_GB = int(os.environ.get("OI_HB_SPARE_GB", "10"))
+DRIVE_FRESH = dt.timedelta(hours=20)
 RCLONE = os.environ.get("RCLONE", "rclone")
 CONFIG_FILES = (".env", "docker-compose.override.yml", "service/proxies.json")
 CONFIG_DIRS = ("service/secrets", "service/sessions")
@@ -143,7 +144,18 @@ def drive_ready() -> bool:
     return bool(conf.get(DRIVE.split(":", 1)[0], {}).get("token"))
 
 
+def drive_fresh(name: str) -> bool:
+    try:
+        t = dt.datetime.strptime((STATE / f"{name}-drive-ok").read_text().strip(), "%Y%m%dT%H%M%SZ")
+    except (OSError, ValueError):
+        return False
+    return dt.timedelta(0) <= dt.datetime.now(dt.timezone.utc).replace(tzinfo=None) - t < DRIVE_FRESH
+
+
 def daily(name: str) -> bool:
+    if drive_fresh(name):
+        log(f"ok {name} drive copy under {DRIVE_FRESH} old, skipped")
+        return True
     if not drive_ready():
         log(f"FAIL {name}: no Drive token in rclone config")
         return False

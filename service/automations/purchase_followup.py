@@ -175,19 +175,26 @@ async def _claimed(account_id: str, msg_ids: list[int]) -> set[tuple[int, int]]:
 # Claimed before the wire, ON CONFLICT DO NOTHING: two racing sweeps cannot both win one purchase.
 async def _claim(account_id: str, fan_id: int, msg_ids: list[int], *,
                  silent: bool = False) -> list[int]:
-    won: list[int] = []
+    if not msg_ids:
+        return []
+    now = datetime.utcnow()
+    aid, fid = str(account_id), int(fan_id)
+    rows = [
+        dict(account_id=aid, fan_id=fid, purchased_message_id=int(mid),
+             silent=bool(silent), created_at=now)
+        for mid in msg_ids
+    ]
     async with get_session() as s:
-        for mid in msg_ids:
-            res = await s.execute(
+        won = [
+            int(m)
+            for m in (await s.execute(
                 sqlite_insert(PurchaseFollowupClaim)
-                .values(account_id=str(account_id), fan_id=int(fan_id),
-                        purchased_message_id=int(mid), silent=bool(silent),
-                        created_at=datetime.utcnow())
+                .values(rows)
                 .on_conflict_do_nothing(
-                    index_elements=["account_id", "fan_id", "purchased_message_id"]))
-            if res.rowcount:
-                won.append(int(mid))
-        await s.commit()
+                    index_elements=["account_id", "fan_id", "purchased_message_id"])
+                .returning(PurchaseFollowupClaim.purchased_message_id)
+            )).scalars().all()
+        ]
     return won
 
 
@@ -197,7 +204,6 @@ async def _release(account_id: str, fan_id: int, msg_ids: list[int]) -> None:
             PurchaseFollowupClaim.account_id == str(account_id),
             PurchaseFollowupClaim.fan_id == int(fan_id),
             PurchaseFollowupClaim.purchased_message_id.in_(msg_ids)))
-        await s.commit()
 
 
 # Only ever lengthens a pause: a longer one (a decline's 72h) stays.
@@ -211,7 +217,6 @@ async def _rest(account_id: str, fan_id: int) -> None:
             or_(Fan.automation_paused_until.is_(None),
                 Fan.automation_paused_until < until),
         ).values(automation_paused_until=until, updated_at=now))
-        await s.commit()
 
 
 def _skip(reason: str) -> dict:
@@ -255,15 +260,18 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
     kept = set(await _audiences.filter_candidates(
         account_id, list(bought), kind=KIND, stats=audience_stats))
 
-    hard_skip = await load_hard_skip_ids(account_id)
-    fan_ids = list(bought) or [-1]
-    async with get_session() as s:
-        blacklist = {int(x) for x in (await s.execute(
-            select(Blacklist.fan_id).where(Blacklist.fan_id.in_(fan_ids)))).scalars().all()}
-        fans = {int(f.fan_id): f for f in (await s.execute(
-            select(Fan).where(Fan.account_id == str(account_id),
-                              Fan.fan_id.in_(fan_ids)))).scalars().all()}
-        s.expunge_all()
+    if bought:
+        hard_skip = await load_hard_skip_ids(account_id)
+        fan_ids = list(bought)
+        async with get_session() as s:
+            blacklist = {int(x) for x in (await s.execute(
+                select(Blacklist.fan_id).where(Blacklist.fan_id.in_(fan_ids)))).scalars().all()}
+            fans = {int(f.fan_id): f for f in (await s.execute(
+                select(Fan).where(Fan.account_id == str(account_id),
+                                  Fan.fan_id.in_(fan_ids)))).scalars().all()}
+            s.expunge_all()
+    else:
+        hard_skip, blacklist, fans = set(), set(), {}
     done = await _claimed(account_id, [m for mids in bought.values() for m in mids])
     thanked = await _thanked_recently(
         account_id, list(bought), None if once else now - timedelta(hours=floor_hours(cfg)))

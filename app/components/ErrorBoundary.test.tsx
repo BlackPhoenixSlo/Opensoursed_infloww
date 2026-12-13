@@ -37,7 +37,17 @@ vi.mock("@/components/chat/useFanTabs", () => ({
   useFanTabs: () => ({ open: vi.fn(), close: vi.fn(), employeeKey: null }),
   useFanTabsCloseRule: () => {},
 }));
-vi.mock("@/hooks/useAccounts", () => ({ usePlatformAccounts: () => [] }));
+vi.mock("@/hooks/useAccounts", () => ({
+  fromThisPage: () => true,
+  useAccounts: () => ({
+    data: { accounts: [{ id: "100000001" }] },
+    dataUpdatedAt: Date.now(),
+    isPending: false,
+    isPlaceholderData: false,
+    isError: false,
+  }),
+  usePlatformAccounts: () => [],
+}));
 vi.mock("@/hooks/useAccountRow", async (orig) => ({
   ...(await orig<typeof import("@/hooks/useAccountRow")>()),
   rowCan: () => false,

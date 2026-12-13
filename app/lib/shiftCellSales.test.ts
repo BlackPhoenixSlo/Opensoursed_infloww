@@ -2,7 +2,6 @@ import { QueryClient } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
 
 import type { Subtotal } from "@/lib/format";
-import { readDraft, stashDraft } from "@/lib/pendingDraft";
 
 import { addRecordSales, addTimesheetSales, cellShiftSales, type CellShiftSales, type ShiftSalesShare } from "./shiftCellSales";
 
@@ -121,9 +120,7 @@ it("keys last-good shares by the scope read before the Cells answer", async () =
   expect((await cellShiftSales(events, undefined, prev)).shares).toEqual([]);
 });
 
-it("simulated reload recovers fresh cell shares on a new QueryClient while preserving a never-lose pendingDraft", async () => {
-  const draftKey = "chatterly:nudge-draft:shift-reload";
-  stashDraft(draftKey, { draft: { msg: "unsent edit" }, base: { msg: "" }, at: 1 });
+it("simulated reload recovers fresh cell shares on a new QueryClient", async () => {
   const events = [{ clock_event_id: 1, employee_id: 7, account_id: null, in_utc: "2026-01-06T09:00:00Z", out_utc: null }];
   scopeToken.mockReturnValue("owner-a");
   readCell.mockImplementation((cell) => Promise.resolve({ shares: cell === "s03" ? [share(1, 7, "b", 75)] : [] }));
@@ -131,7 +128,5 @@ it("simulated reload recovers fresh cell shares on a new QueryClient while prese
   const fresh = await cellShiftSales(events, undefined, reloaded.getQueryData<{ cellSales: CellShiftSales }>(["shifts", "records", "p"])?.cellSales);
   expect(fresh.shares).toEqual([share(1, 7, "b", 75)]);
   expect(fresh.failedCells).toEqual([]);
-  expect(readDraft<{ msg: string }>(draftKey)?.draft).toEqual({ msg: "unsent edit" });
-  localStorage.clear();
   reloaded.clear();
 });

@@ -9,19 +9,13 @@ export const CHUNK_BYTES = 48 * 1024;
 const ENVELOPE_BYTES = 1024;
 export const MAX_BYTES = 2 * 1024 * 1024;
 export const MAX_AGE_MS = 24 * 3600_000;
-export const ADOPT_AFTER_MS = 60_000;
-export const HEARTBEAT_MS = ADOPT_AFTER_MS / 2;
 export const BACKOFF_MIN_MS = 10_000;
 export const BACKOFF_MAX_MS = 300_000;
-export const SAVE_EVERY_MS = 5_000;
 export const RETRY_JITTER_MS = 30_000;
 const STORE = "perf-outbox";
-const PRINCIPAL_KEY = "perf-outbox-principal";
-const LOCK_PREFIX = "perf-outbox:";
-const WRITE_LOCK_PREFIX = "perf-outbox-write:";
 
 export interface ChunkEnv { appVersion?: string; parentTabId?: string | null }
-export interface StoredChunk { events: PerfEvent[]; savedAt: number; firstAt?: number; provisional?: true; env?: ChunkEnv }
+export interface StoredChunk { events: PerfEvent[]; savedAt: number; firstAt?: number; env?: ChunkEnv }
 export interface Row { key: string; value: StoredChunk }
 export interface Chunk { key: string; events: PerfEvent[]; bytes: number; savedAt: number | null; firstAt: number; env?: ChunkEnv }
 export interface SendResult { status: number; body?: unknown; retryAfterMs?: number }
@@ -29,13 +23,11 @@ export interface SendResult { status: number; body?: unknown; retryAfterMs?: num
 export interface OutboxState {
   docId: string;
   principal: string | null;
-  provisional: boolean;
   off: boolean;
   nextNo: number;
   pending: readonly PerfEvent[];
   chunks: Readonly<Record<string, Chunk>>;
   bytes: number;
-  cap: number;
   limit: number;
   backoffMs: number;
   retryAt: number;
@@ -45,14 +37,13 @@ export interface OutboxState {
 }
 
 export type OutboxAction =
-  | { type: "principal"; principal: string | null; confirmed: boolean }
+  | { type: "principal"; principal: string | null }
   | { type: "add"; events: readonly PerfEvent[] }
   | { type: "seal"; now: number }
   | { type: "saved"; saved: readonly { key: string; events: readonly PerfEvent[] }[]; now: number }
   | { type: "rows"; rows: readonly Row[]; now: number }
   | { type: "reply"; key: string; status: number; body?: unknown; now: number; rand: number; retryAfterMs?: number }
   | { type: "retryNow"; now: number }
-  | { type: "forget"; keys: readonly string[] }
   | { type: "expire"; now: number }
   | { type: "captureOff" }
   | { type: "captureOn" }
@@ -81,8 +72,6 @@ export function parseKey(key: string): { principal: string; docId: string; chunk
   const docId = parts.pop() as string;
   return Number.isInteger(chunkNo) ? { principal: parts.join(":"), docId, chunkNo } : null;
 }
-
-export const markerKey = (principal: string) => `${principal}:capture-off`;
 
 const storedOk = (v: unknown): v is StoredChunk =>
   typeof v === "object" && v !== null && Array.isArray((v as StoredChunk).events) && typeof (v as StoredChunk).savedAt === "number";
@@ -117,7 +106,7 @@ export function trimToBytes(events: readonly PerfEvent[], maxBytes: number): Per
 
 export function outboxInit(docId: string): OutboxState {
   return {
-    docId, principal: null, provisional: true, off: false, nextNo: 0, pending: [], chunks: {}, bytes: 0, cap: MAX_BYTES,
+    docId, principal: null, off: false, nextNo: 0, pending: [], chunks: {}, bytes: 0,
     limit: CHUNK_EVENTS, backoffMs: 0, retryAt: 0, heldUntil: 0, toDelete: [], drops: { full: 0, expired: 0, principal: 0 },
   };
 }
@@ -143,9 +132,9 @@ function filterEvents(state: OutboxState, keep: (e: PerfEvent, c: Chunk | null) 
 }
 
 function bound(state: OutboxState): OutboxState {
-  if (state.bytes <= state.cap) return state;
+  if (state.bytes <= MAX_BYTES) return state;
   const all = [...state.pending, ...Object.values(state.chunks).flatMap((c) => c.events)];
-  const kept = new Set(trimToBytes(all, state.cap));
+  const kept = new Set(trimToBytes(all, MAX_BYTES));
   const { state: next, removed } = filterEvents(state, (e) => kept.has(e));
   return { ...next, drops: { ...next.drops, full: next.drops.full + removed } };
 }
@@ -161,20 +150,11 @@ function seal(
   return no;
 }
 
-function wipe(state: OutboxState, extra: readonly string[] = []): OutboxState {
-  return {
-    ...state, off: true, pending: [], chunks: {}, bytes: 0,
-    toDelete: [...new Set([...state.toDelete, ...Object.keys(state.chunks), ...extra])],
-  };
-}
-
 function absorbRows(state: OutboxState, rows: readonly Row[], now: number): OutboxState {
   const mine = state.principal;
   const toDelete = new Set(state.toDelete);
   const drops = { ...state.drops };
-  const present = new Set<string>();
-  const live: { key: string; value: StoredChunk; principal: string; docId: string }[] = [];
-  let off = false;
+  const chunks: Record<string, Chunk> = { ...state.chunks };
   for (const { key, value } of rows) {
     if (!storedOk(value)) {
       toDelete.add(key);
@@ -183,38 +163,18 @@ function absorbRows(state: OutboxState, rows: readonly Row[], now: number): Outb
     const id = parseKey(key);
     if (now - bornAt(value) >= MAX_AGE_MS) {
       toDelete.add(key);
-      if (id && id.principal === mine && !state.chunks[key]) drops.expired += value.events.length;
+      if (id && id.principal === mine && !chunks[key]) drops.expired += value.events.length;
       continue;
     }
-    present.add(key);
-    if (mine !== null && key === markerKey(mine)) off = true;
-    else if (id && !toDelete.has(key)) live.push({ key, value, ...id });
-  }
-  const next = { ...state, toDelete: [...toDelete], drops };
-  if (mine === null) return next;
-  if (off) return wipe(next, live.filter((r) => r.principal === mine).map((r) => r.key));
-  const chunks: Record<string, Chunk> = {};
-  for (const c of Object.values(state.chunks)) if (c.savedAt === null || present.has(c.key)) chunks[c.key] = c;
-  let others = 0;
-  for (const r of live) {
-    if (chunks[r.key]) continue;
-    const stale = now - r.value.savedAt >= ADOPT_AFTER_MS;
-    const canAdopt = stale && !state.provisional && r.docId !== state.docId;
-    if (r.principal !== mine) {
-      if (canAdopt && r.value.provisional) {
-        next.toDelete.push(r.key);
-        drops.principal += r.value.events.length;
-      }
-      continue;
-    }
-    if (canAdopt) {
-      const events = r.value.events.map(outboxEvent);
-      chunks[r.key] = {
-        key: r.key, events, bytes: sumBytes(events), savedAt: r.value.savedAt, firstAt: bornAt(r.value), ...(r.value.env ? { env: r.value.env } : {}),
+    if (mine === null || !id || toDelete.has(key) || chunks[key]) continue;
+    if (id.principal === mine && id.docId !== state.docId) {
+      const events = value.events.map(outboxEvent);
+      chunks[key] = {
+        key, events, bytes: sumBytes(events), savedAt: value.savedAt, firstAt: bornAt(value), ...(value.env ? { env: value.env } : {}),
       };
-    } else others += sumBytes(r.value.events);
+    }
   }
-  return bound({ ...next, chunks, bytes: sizeOf(state.pending, chunks), cap: Math.max(0, MAX_BYTES - others) });
+  return bound({ ...state, chunks, bytes: sizeOf(state.pending, chunks), toDelete: [...toDelete], drops });
 }
 
 const acked = (status: number, body: unknown) =>
@@ -224,21 +184,13 @@ const acked = (status: number, body: unknown) =>
 export function outboxReduce(state: OutboxState, action: OutboxAction): OutboxState {
   switch (action.type) {
     case "principal": {
-      const { principal, confirmed } = action;
-      if (principal === state.principal) {
-        if (!state.provisional || !confirmed) return state;
-        const chunks: Record<string, Chunk> = {};
-        for (const c of Object.values(state.chunks)) chunks[c.key] = c.savedAt === null ? c : { ...c, savedAt: 0 };
-        return { ...state, provisional: false, chunks };
-      }
-      if (state.principal === null) return { ...state, principal, provisional: !confirmed };
-      const chunks = Object.values(state.chunks);
-      const wiped = state.provisional;
-      const lost = state.pending.length + (wiped ? chunks.reduce((n, c) => n + c.events.length, 0) : 0);
+      const { principal } = action;
+      if (principal === state.principal) return state;
+      if (state.principal === null) return { ...state, principal };
+      const lost = state.pending.length + Object.values(state.chunks).reduce((n, c) => n + c.events.length, 0);
       return {
-        ...state, principal, provisional: !confirmed, off: false, pending: [], chunks: {}, bytes: 0, cap: MAX_BYTES,
+        ...state, principal, off: false, pending: [], chunks: {}, bytes: 0,
         backoffMs: 0, retryAt: 0, heldUntil: 0,
-        toDelete: wiped ? [...state.toDelete, ...chunks.map((c) => c.key)] : state.toDelete,
         drops: { ...state.drops, principal: state.drops.principal + lost },
       };
     }
@@ -291,18 +243,16 @@ export function outboxReduce(state: OutboxState, action: OutboxAction): OutboxSt
     }
     case "retryNow":
       return { ...state, retryAt: Math.min(state.retryAt, action.now) };
-    case "forget": {
-      const chunks = { ...state.chunks };
-      for (const k of action.keys) delete chunks[k];
-      return { ...state, chunks, bytes: sizeOf(state.pending, chunks) };
-    }
     case "expire": {
       const { now } = action;
       const { state: next, removed } = filterEvents(state, (e, c) => now - e.ts < MAX_AGE_MS && (!c || now - c.firstAt < MAX_AGE_MS));
       return removed ? { ...next, drops: { ...next.drops, expired: next.drops.expired + removed } } : state;
     }
     case "captureOff":
-      return wipe(state);
+      return {
+        ...state, off: true, pending: [], chunks: {}, bytes: 0,
+        toDelete: [...new Set([...state.toDelete, ...Object.keys(state.chunks)])],
+      };
     case "captureOn":
       return state.off ? { ...state, off: false } : state;
     case "deleted": {
@@ -318,7 +268,7 @@ export function outboxReduce(state: OutboxState, action: OutboxAction): OutboxSt
 }
 
 export function nextDue(state: OutboxState, now: number, skip: ReadonlySet<string>): Chunk | null {
-  if (state.principal === null || state.provisional || state.off || now < state.retryAt) return null;
+  if (state.principal === null || state.off || now < state.retryAt) return null;
   for (const c of Object.values(state.chunks)) if (!skip.has(c.key)) return c;
   return null;
 }
@@ -381,102 +331,28 @@ export function idbStore(): OutboxStore | null {
   };
 }
 
-export type OutboxLocks = Pick<LockManager, "request">;
-type Session = Pick<Storage, "getItem" | "setItem">;
-type Shared = Pick<Storage, "getItem" | "setItem" | "removeItem">;
-
 export interface PerfOutboxDeps {
   docId: string;
   send: (principal: string, events: PerfEvent[], env?: ChunkEnv) => Promise<SendResult>;
   env?: ChunkEnv;
   store?: OutboxStore | null;
-  locks?: OutboxLocks | null;
-  session?: Session | null;
-  shared?: Shared | null;
   now?: () => number;
   rand?: () => number;
 }
 
-function defaultLocks(): OutboxLocks | null {
-  return typeof navigator !== "undefined" && navigator.locks ? navigator.locks : null;
-}
-
-function defaultSession(): Session | null {
-  try {
-    return typeof window !== "undefined" ? window.sessionStorage : null;
-  } catch {
-    return null;
-  }
-}
-
-function defaultShared(): Shared | null {
-  try {
-    return typeof window !== "undefined" ? window.localStorage : null;
-  } catch {
-    return null;
-  }
-}
-
-const offKey = (principal: string) => `perf-outbox-off:${principal}`;
-const OFF_PREFIX = "perf-outbox-off:";
-
-const FAILED = Symbol("failed");
-
 export function createPerfOutbox(deps: PerfOutboxDeps) {
   const now = deps.now ?? Date.now;
   const rand = deps.rand ?? Math.random;
-  const initialStore = deps.store === undefined ? idbStore() : deps.store;
-  let store = initialStore;
-  const locks = deps.locks === undefined ? defaultLocks() : deps.locks;
-  const session = deps.session === undefined ? defaultSession() : deps.session;
-  const shared = deps.shared === undefined ? defaultShared() : deps.shared;
+  let store = deps.store === undefined ? idbStore() : deps.store;
   let state = outboxInit(deps.docId);
-  let saveTimer: ReturnType<typeof setInterval> | null = null;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
-  let scanTimer: ReturnType<typeof setTimeout> | null = null;
   let flushing: Promise<void> | null = null;
   let chain: Promise<unknown> = Promise.resolve();
-  let degraded = false;
   let persistedKnown = false;
   let persistedKeys = new Set<string>();
-  let lastSessionPrincipal: string | null = null;
-  const offCache = new Map<string, number | null>();
-  const storeOff = new Set<string>();
-
-  const winStorage = typeof window !== "undefined" ? (() => {
-    try { return window.localStorage; } catch { return null; }
-  })() : null;
-  const onStorage = (e: StorageEvent) => {
-    if (e.key === null) {
-      offCache.clear();
-      storeOff.clear();
-      return;
-    }
-    if (!e.key.startsWith(OFF_PREFIX)) return;
-    const p = e.key.slice(OFF_PREFIX.length);
-    const n = e.newValue === null ? null : Number(e.newValue);
-    const parsed = n !== null && Number.isFinite(n) ? n : null;
-    offCache.set(p, parsed);
-    if (parsed !== null) storeOff.add(p);
-    else storeOff.delete(p);
-  };
-  const listenStorage = Boolean(typeof window !== "undefined" && shared && shared === winStorage);
-  if (listenStorage) window.addEventListener("storage", onStorage);
 
   const unsent = () => state.pending.length > 0 || Object.keys(state.chunks).length > 0;
-  const needsSaveTimer = () => unsent() && (degraded || state.backoffMs > 0);
-  const syncSaveTimer = () => {
-    if (needsSaveTimer() && !saveTimer) saveTimer = setInterval(() => void persist(), SAVE_EVERY_MS);
-    else if (!needsSaveTimer() && saveTimer) {
-      clearInterval(saveTimer);
-      saveTimer = null;
-    }
-  };
-  const dispatch = (a: OutboxAction) => {
-    state = outboxReduce(state, a);
-    if (a.type === "reply" && acked(a.status, a.body)) degraded = false;
-    syncSaveTimer();
-  };
+  const dispatch = (a: OutboxAction) => { state = outboxReduce(state, a); };
 
   function serial<T>(fn: () => Promise<T>): Promise<T> {
     const p = chain.then(fn, fn);
@@ -494,13 +370,18 @@ export function createPerfOutbox(deps: PerfOutboxDeps) {
     }
   }
 
-  async function write(puts: readonly Chunk[], t: number, provisional = state.provisional) {
+  function syncPersisted(rows: readonly Row[]) {
+    persistedKnown = true;
+    persistedKeys = new Set(rows.map((r) => r.key));
+  }
+
+  async function write(puts: readonly Chunk[], t: number) {
     const dels = state.toDelete;
     const realDels = persistedKnown ? dels.filter((k) => persistedKeys.has(k)) : dels;
     if (store && (puts.length || realDels.length)) {
       const value = (c: Chunk): StoredChunk => {
         const env = c.env ?? deps.env;
-        return { events: c.events, savedAt: t, firstAt: c.firstAt, ...(provisional ? { provisional: true as const } : {}), ...(env ? { env } : {}) };
+        return { events: c.events, savedAt: t, firstAt: c.firstAt, ...(env ? { env } : {}) };
       };
       const ok = await io((s) => s.apply(puts.map((c) => ({ key: c.key, value: value(c) })), realDels).then(() => true), false);
       if (!ok) return;
@@ -511,134 +392,29 @@ export function createPerfOutbox(deps: PerfOutboxDeps) {
     dispatch({ type: "deleted", keys: dels });
   }
 
-  async function locked<T>(name: string | null, fn: () => Promise<T>): Promise<T> {
-    if (!locks || name === null) return fn();
-    let ran = false;
-    try {
-      return await locks.request(name, () => {
-        ran = true;
-        return fn();
-      });
-    } catch (e) {
-      if (ran) throw e;
-      return fn();
-    }
-  }
-
-  async function tryLocked<T>(name: string, fn: () => Promise<T>): Promise<T | null> {
-    if (!locks) return fn();
-    let ran = false;
-    try {
-      return await locks.request(name, { ifAvailable: true }, (lock) => {
-        if (!lock) return null;
-        ran = true;
-        return fn();
-      });
-    } catch {
-      return ran ? null : fn();
-    }
-  }
-
-  function syncPersisted(rows: readonly Row[]) {
-    persistedKnown = true;
-    persistedKeys = new Set(rows.map((r) => r.key));
-  }
-
-  function scheduleAdoptScan(rows: readonly Row[], principal: string) {
-    const hasWaiting = rows.some((r) => {
-      if (!persistedKeys.has(r.key)) return false;
-      const id = parseKey(r.key);
-      if (!id || id.docId === state.docId) return false;
-      return id.principal === principal || Boolean(r.value?.provisional);
-    });
-    if (hasWaiting && !scanTimer) {
-      scanTimer = setTimeout(() => { scanTimer = null; void scan(); }, ADOPT_AFTER_MS + 1_000);
-    }
-  }
-
   function scan(): Promise<void> {
     return serial(async () => {
-      const principal = state.principal;
-      if (!store || principal === null) return;
-      const initial = await io((s) => s.list(), null);
-      if (!initial) return;
-      syncPersisted(initial);
-      const needsRewrite = Object.values(state.chunks).some((c) => c.savedAt === 0);
-      if (initial.length === 0 && state.toDelete.length === 0 && !needsRewrite) return;
-      const adopted = await locked(WRITE_LOCK_PREFIX + principal, async () => {
-        const t = now();
-        const rows = await io((s) => s.list(), null);
-        if (!rows) return false;
-        syncPersisted(rows);
-        const before = new Set(Object.keys(state.chunks));
-        dispatch({ type: "rows", rows, now: t });
-        await write(Object.values(state.chunks).filter((c) => c.savedAt === 0), t);
-        scheduleAdoptScan(rows, principal);
-        return Object.keys(state.chunks).some((k) => !before.has(k));
-      });
-      if (adopted) void flush();
+      if (!store || state.principal === null || state.off) return;
+      const rows = await io((s) => s.list(), null);
+      if (!rows) return;
+      syncPersisted(rows);
+      if (rows.length === 0 && state.toDelete.length === 0) return;
+      const before = new Set(Object.keys(state.chunks));
+      const t = now();
+      dispatch({ type: "rows", rows, now: t });
+      if (state.toDelete.length) await write([], t);
+      if (Object.keys(state.chunks).some((k) => !before.has(k))) void flush();
     });
-  }
-
-  function persist(): Promise<void> {
-    return serial(async () => {
-      const principal = state.principal;
-      const adopted = await locked(principal === null ? null : WRITE_LOCK_PREFIX + principal, async () => {
-        const t = now();
-        dispatch({ type: "expire", now: t });
-        dispatch({ type: "seal", now: t });
-        const before = new Set(Object.keys(state.chunks));
-        const rows = await io((s) => s.list(), null);
-        if (rows) {
-          syncPersisted(rows);
-          dispatch({ type: "rows", rows, now: t });
-        }
-        await write(Object.values(state.chunks).filter((c) => c.savedAt === null || t - c.savedAt >= HEARTBEAT_MS), t);
-        if (rows && principal !== null) scheduleAdoptScan(rows, principal);
-        return Object.keys(state.chunks).some((k) => !before.has(k));
-      });
-      if (adopted) void flush();
-    });
-  }
-
-  function markOff(principal: string, at: number | null) {
-    offCache.set(principal, at);
-    try {
-      if (at === null) shared?.removeItem(offKey(principal));
-      else shared?.setItem(offKey(principal), String(at));
-    } catch { }
-  }
-
-  function readOff(principal: string): number | null {
-    if (!shared) return null;
-    if (offCache.has(principal)) return offCache.get(principal) ?? null;
-    try {
-      const v = shared.getItem(offKey(principal));
-      const at = v === null ? null : Number(v);
-      const parsed = at !== null && Number.isFinite(at) ? at : null;
-      offCache.set(principal, parsed);
-      return parsed;
-    } catch {
-      return null;
-    }
-  }
-
-  function knownOn(principal: string, t: number): boolean {
-    if (state.off || !shared) return false;
-    const at = readOff(principal);
-    return at === null || t - at >= MAX_AGE_MS;
   }
 
   function unload(): Promise<void> {
+    if (!store || state.principal === null || state.off) return Promise.resolve();
     const t = now();
-    if (store && state.principal !== null && knownOn(state.principal, t)) {
-      dispatch({ type: "expire", now: t });
-      dispatch({ type: "seal", now: t });
-      const unsaved = Object.values(state.chunks).filter((c) => c.savedAt === null);
-      if (unsaved.length) return write(unsaved, t);
-    }
-    if (!unsent() && state.toDelete.length === 0) return Promise.resolve();
-    return persist();
+    dispatch({ type: "expire", now: t });
+    dispatch({ type: "seal", now: t });
+    const unsaved = Object.values(state.chunks).filter((c) => c.savedAt === null);
+    if (!unsaved.length && !state.toDelete.length) return Promise.resolve();
+    return write(unsaved, t);
   }
 
   function scheduleRetry() {
@@ -649,26 +425,9 @@ export function createPerfOutbox(deps: PerfOutboxDeps) {
   }
 
   async function sendOne(principal: string, key: string): Promise<boolean> {
-    const current = () => (state.principal === principal && !state.provisional && !state.off ? state.chunks[key] : undefined);
-    let c = current();
+    const c = state.principal === principal && !state.off ? state.chunks[key] : undefined;
     if (!c) return true;
     const saved = c.savedAt !== null;
-    const needIdbCheck = store !== null && (saved || !persistedKnown || storeOff.has(principal) || persistedKeys.has(markerKey(principal)));
-    if (needIdbCheck) {
-      const [mark, row] = await Promise.all([
-        io((s) => s.get(markerKey(principal)), FAILED),
-        saved ? io((s) => s.get(key), FAILED) : FAILED,
-      ]);
-      if (storedOk(mark) && now() - bornAt(mark) < MAX_AGE_MS) {
-        markOff(principal, bornAt(mark));
-        dispatch({ type: "captureOff" });
-        await serial(() => write([], now()));
-        return true;
-      }
-      if (saved && row === undefined) dispatch({ type: "forget", keys: [key] });
-      c = current();
-      if (!c) return true;
-    }
     let r: SendResult;
     try {
       r = await deps.send(principal, c.events, c.env ?? deps.env);
@@ -677,31 +436,25 @@ export function createPerfOutbox(deps: PerfOutboxDeps) {
     }
     const before = new Set(Object.keys(state.chunks));
     dispatch({ type: "reply", key, status: r.status, body: r.body, now: now(), rand: rand(), retryAfterMs: r.retryAfterMs });
-    const fresh = saved || degraded || state.backoffMs > 0
-      ? Object.values(state.chunks).filter((x) => !before.has(x.key))
-      : [];
+    const split = saved ? Object.values(state.chunks).filter((x) => !before.has(x.key)) : [];
     const hasRealDel = !persistedKnown || state.toDelete.some((k) => persistedKeys.has(k));
-    if (fresh.length || hasRealDel) await serial(() => write(fresh, now()));
+    if (split.length || hasRealDel) await serial(() => write(split, now()));
     else if (state.toDelete.length) dispatch({ type: "deleted", keys: state.toDelete });
     return state.retryAt <= now();
   }
 
   async function sendDue() {
-    dispatch({ type: "seal", now: now() });
+    const t = now();
+    dispatch({ type: "expire", now: t });
+    dispatch({ type: "seal", now: t });
     const skip = new Set<string>();
     for (;;) {
       const c = nextDue(state, now(), skip);
       if (!c || state.principal === null) break;
-      const principal = state.principal;
       skip.add(c.key);
-      const due = c.savedAt === null
-        ? await sendOne(principal, c.key)
-        : await tryLocked(LOCK_PREFIX + c.key, () => sendOne(principal, c.key));
-      if (due === false) {
-        await persist();
-        break;
-      }
+      if (!(await sendOne(state.principal, c.key))) break;
     }
+    if (state.backoffMs > 0) await unload();
     scheduleRetry();
   }
 
@@ -710,58 +463,26 @@ export function createPerfOutbox(deps: PerfOutboxDeps) {
     return flushing;
   }
 
-  async function setPrincipal(principal: string | null, confirmed: boolean) {
-    const leaving = !state.provisional && state.principal !== null && principal !== state.principal;
-    if (leaving) dispatch({ type: "seal", now: now() });
-    const unsaved = leaving ? Object.values(state.chunks).filter((c) => c.savedAt === null) : [];
-    dispatch({ type: "principal", principal, confirmed });
-    await serial(() => write(unsaved, now(), false));
-    if (!confirmed || principal === null) return;
-    readOff(principal);
-    if (principal !== lastSessionPrincipal) {
-      try { session?.setItem(PRINCIPAL_KEY, principal); lastSessionPrincipal = principal; } catch { }
-    }
-    if (scanTimer) {
-      clearTimeout(scanTimer);
-      scanTimer = null;
-    }
-    await scan();
+  async function setPrincipal(principal: string | null) {
+    const leaving = state.principal !== null && principal !== state.principal ? unload() : null;
+    dispatch({ type: "principal", principal });
+    await leaving;
+    if (principal !== null) await scan();
   }
 
   async function captureOff() {
     const principal = state.principal;
-    if (principal !== null) {
-      markOff(principal, now());
-      storeOff.add(principal);
-    }
     dispatch({ type: "captureOff" });
     await serial(async () => {
       if (principal !== null && store) {
-        const t = now();
         const rows = await io((s) => s.list(), null);
         if (rows) syncPersisted(rows);
         const mine = (rows ?? []).filter((r) => parseKey(r.key)?.principal === principal).map((r) => r.key);
         const dels = [...new Set([...state.toDelete, ...mine])];
-        const marker = { key: markerKey(principal), value: { events: [], savedAt: t, firstAt: t } };
-        if (!(await io((s) => s.apply([marker], dels).then(() => true), false))) return;
+        if (dels.length && !(await io((s) => s.apply([], dels).then(() => true), false))) return;
         for (const k of dels) persistedKeys.delete(k);
-        persistedKeys.add(marker.key);
       }
       dispatch({ type: "deleted", keys: state.toDelete });
-    });
-  }
-
-  async function captureOn() {
-    dispatch({ type: "captureOn" });
-    const principal = state.principal;
-    if (principal === null) return;
-    markOff(principal, null);
-    storeOff.delete(principal);
-    await serial(async () => {
-      const key = markerKey(principal);
-      if (persistedKnown && !persistedKeys.has(key)) return;
-      await io((s) => s.apply([], [key]), undefined);
-      persistedKeys.delete(key);
     });
   }
 
@@ -770,47 +491,22 @@ export function createPerfOutbox(deps: PerfOutboxDeps) {
     return flush();
   }
 
-  let lastWakeScan = -Infinity;
-  function wake(): Promise<void> {
-    const t = now();
-    if (t - lastWakeScan >= ADOPT_AFTER_MS) {
-      lastWakeScan = t;
-      void scan();
-    }
-    return retryNow();
-  }
-
-  function setDegraded(on: boolean): void {
-    degraded = on;
-    syncSaveTimer();
-    if (on && unsent()) void persist();
-  }
-
-  let saved: string | null = null;
-  try { saved = session?.getItem(PRINCIPAL_KEY) ?? null; } catch { }
-  lastSessionPrincipal = saved;
-  if (saved) dispatch({ type: "principal", principal: saved, confirmed: false });
-
   return {
     state: () => state,
     setPrincipal,
-    setDegraded,
     add: (events: readonly PerfEvent[]) => dispatch({ type: "add", events }),
     flush,
     ack: (ids: readonly string[]) => dispatch({ type: "ack", ids }),
-    persist,
     scan,
     hidden: unload,
     pagehide: unload,
-    online: wake,
-    visible: wake,
+    online: retryNow,
+    visible: retryNow,
     captureOff,
-    captureOn,
+    captureOn: () => dispatch({ type: "captureOn" }),
     dispose() {
-      for (const t of [retryTimer, scanTimer]) if (t) clearTimeout(t);
-      if (saveTimer) clearInterval(saveTimer);
-      retryTimer = scanTimer = saveTimer = null;
-      if (listenStorage) window.removeEventListener("storage", onStorage);
+      if (retryTimer) clearTimeout(retryTimer);
+      retryTimer = null;
     },
   };
 }

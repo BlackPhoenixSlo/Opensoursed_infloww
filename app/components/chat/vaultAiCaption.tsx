@@ -77,12 +77,16 @@ export function useCaptionOverlay(
 ): [boolean, (next: boolean) => void] {
   const [on, setOn] = useState<boolean>(() => readCaptionOn(surface));
   useEffect(() => {
+    const key = captionKey(surface);
     const sync = () => setOn(readCaptionOn(surface));
+    const onStorage = (e: StorageEvent) => {
+      if (e.key == null || e.key === key) sync();
+    };
     window.addEventListener(CAPTION_EVENT, sync);
-    window.addEventListener("storage", sync);
+    window.addEventListener("storage", onStorage);
     return () => {
       window.removeEventListener(CAPTION_EVENT, sync);
-      window.removeEventListener("storage", sync);
+      window.removeEventListener("storage", onStorage);
     };
   }, [surface]);
   function update(next: boolean) {

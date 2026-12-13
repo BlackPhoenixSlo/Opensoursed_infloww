@@ -1,7 +1,7 @@
 "use client";
 
 import {
-  Fragment, useEffect, useEffectEvent, useMemo, useReducer, useRef, useState, type Dispatch, type MouseEvent, type ReactNode,
+  Fragment, memo, useEffect, useEffectEvent, useMemo, useReducer, useRef, useState, type Dispatch, type MouseEvent, type ReactNode,
 } from "react";
 import { Image as ImageIcon, Info, LayoutGrid, List, Search, Video, Workflow, type LucideIcon } from "lucide-react";
 
@@ -22,6 +22,7 @@ import {
 } from "./scriptsPopoverState";
 import type { PickedTemplate } from "./TemplatePicker";
 
+export const SCRIPT_CARD_STEP = 24;
 const TABS = [["tag", "Tag", List], ["sequence", "Sequence", Workflow]] as const;
 const SLASH_TABS: ReadonlyArray<readonly [SlashTab, string]> = [["all", "All"], ["script", "Script"], ["sequence", "Sequence"]];
 const SEARCH = "Search script names and text";
@@ -92,7 +93,69 @@ function CardChips({ t, sent }: { t: PickedTemplate; sent: SentBadge | null }) {
   );
 }
 
-function Cards({ rows, accountId, expanded, sent = NO_FAN_SENT, now = 0, onItemClick, onItemDoubleClick }: {
+const ScriptCardRow = memo(function ScriptCardRow({
+  row, prevSequence, nextSequence, accountId, expanded, fanSent, now, onItemClick, onItemDoubleClick,
+}: {
+  row: PaneRow;
+  prevSequence: string | null | undefined;
+  nextSequence: string | null | undefined;
+  accountId: string | null;
+  expanded: boolean;
+  fanSent: FanSentView["byId"] extends ReadonlyMap<number, infer V> ? V | undefined : never;
+  now: number;
+  onItemClick?: (t: PickedTemplate) => void;
+  onItemDoubleClick?: (t: PickedTemplate, timeStamp?: number) => void;
+}) {
+  const { pick: t, reply: r, label, sequence } = row;
+  const name = label == null ? undefined : cardName(t);
+  const body = (
+    <ScriptCard
+      lead={label == null
+        ? <span className="text-sm font-medium break-words line-clamp-3">{t.title}</span>
+        : <StepBadge label={label} />}
+      connector={label != null && nextSequence === sequence && <StepConnector />}
+      raw={t.displayText}
+      media={t.media.length > 0 && (
+        <MediaStrip media={t.media} accountId={accountId} mirror="stored" />
+      )}
+      price={t.price}
+      notes={r?.notes}
+      clampText
+      showMedia={expanded}
+      mediaSummary={<MediaSummary media={t.media} />}
+      chips={<CardChips t={t} sent={fanSent ? sentBadge(fanSent, now) : null} />}
+    />
+  );
+  return (
+    <Fragment>
+      {sequence != null && sequence !== prevSequence && (
+        <li className="px-4 pt-3 flex items-center gap-2 text-sm font-bold">
+          <Workflow size={16} aria-hidden className="shrink-0" />
+          <h3 className="min-w-0 truncate">{sequence}</h3>
+        </li>
+      )}
+      <li className={label == null ? "border-b border-border/40" : "relative mx-4 my-3 rounded-lg border border-border"}>
+        {onItemClick ? (
+          <button
+            type="button"
+            title={name}
+            aria-label={name}
+            onClick={() => onItemClick(t)}
+            onDoubleClick={(e) => onItemDoubleClick?.(t, e.timeStamp)}
+            data-track="script-card"
+            className={cn("w-full flex text-left hover:bg-bg-elev-1 transition-colors", label != null && "rounded-lg")}
+          >
+            {body}
+          </button>
+        ) : (
+          <div title={name} className="flex">{body}</div>
+        )}
+      </li>
+    </Fragment>
+  );
+});
+
+const Cards = memo(function Cards({ rows, accountId, expanded, sent = NO_FAN_SENT, now = 0, onItemClick, onItemDoubleClick }: {
   rows: readonly PaneRow[];
   accountId: string | null;
   expanded: boolean;
@@ -103,58 +166,23 @@ function Cards({ rows, accountId, expanded, sent = NO_FAN_SENT, now = 0, onItemC
 }) {
   return (
     <ul aria-label="Script cards">
-      {rows.map(({ pick: t, reply: r, label, sequence }, i) => {
-        const name = label == null ? undefined : cardName(t);
-        const fanSent = r ? sent.byId.get(r.id) : undefined;
-        const body = (
-          <ScriptCard
-            lead={label == null
-              ? <span className="text-sm font-medium break-words line-clamp-3">{t.title}</span>
-              : <StepBadge label={label} />}
-            connector={label != null && i < rows.length - 1 && rows[i + 1].sequence === sequence && <StepConnector />}
-            raw={t.displayText}
-            media={t.media.length > 0 && (
-              <MediaStrip media={t.media} accountId={accountId} mirror="stored" />
-            )}
-            price={t.price}
-            notes={r?.notes}
-            clampText
-            showMedia={expanded}
-            mediaSummary={<MediaSummary media={t.media} />}
-            chips={<CardChips t={t} sent={fanSent ? sentBadge(fanSent, now) : null} />}
-          />
-        );
-        return (
-          <Fragment key={r ? `${sequence ?? ""}:${r.id}` : `${t.source}:${i}`}>
-            {sequence != null && sequence !== rows[i - 1]?.sequence && (
-              <li className="px-4 pt-3 flex items-center gap-2 text-sm font-bold">
-                <Workflow size={16} aria-hidden className="shrink-0" />
-                <h3 className="min-w-0 truncate">{sequence}</h3>
-              </li>
-            )}
-            <li className={label == null ? "border-b border-border/40" : "relative mx-4 my-3 rounded-lg border border-border"}>
-              {onItemClick ? (
-                <button
-                  type="button"
-                  title={name}
-                  aria-label={name}
-                  onClick={() => onItemClick(t)}
-                  onDoubleClick={(e) => onItemDoubleClick?.(t, e.timeStamp)}
-                  data-track="script-card"
-                  className={cn("w-full flex text-left hover:bg-bg-elev-1 transition-colors", label != null && "rounded-lg")}
-                >
-                  {body}
-                </button>
-              ) : (
-                <div title={name} className="flex">{body}</div>
-              )}
-            </li>
-          </Fragment>
-        );
-      })}
+      {rows.map((row, i) => (
+        <ScriptCardRow
+          key={row.reply ? `${row.sequence ?? ""}:${row.reply.id}` : `${row.pick.source}:${i}`}
+          row={row}
+          prevSequence={rows[i - 1]?.sequence}
+          nextSequence={i < rows.length - 1 ? rows[i + 1].sequence : undefined}
+          accountId={accountId}
+          expanded={expanded}
+          fanSent={row.reply ? sent.byId.get(row.reply.id) : undefined}
+          now={now}
+          onItemClick={onItemClick}
+          onItemDoubleClick={onItemDoubleClick}
+        />
+      ))}
     </ul>
   );
-}
+});
 
 function Pane({ rows, cap, hasMore, more, sentinel, loading, error, children }: {
   rows: readonly PaneRow[];
@@ -166,13 +194,14 @@ function Pane({ rows, cap, hasMore, more, sentinel, loading, error, children }: 
   error: Error | null;
   children: (shown: readonly PaneRow[]) => ReactNode;
 }) {
+  const shown = useMemo(() => (rows.length > cap ? rows.slice(0, cap) : rows), [rows, cap]);
   return (
-    <div className="flex-1 min-h-0 overflow-y-auto">
+    <div className="flex-1 min-h-0 overflow-y-auto [contain:layout_paint_style]">
       {error && <div className="px-4 py-2 text-xs text-err">{error.message || "failed"}</div>}
       {rows.length === 0 && (loading
         ? <div className="px-4 py-4 text-xs text-fg-dim text-center">Loading…</div>
         : <EmptyState size="sm" text="No data" />)}
-      {rows.length > 0 && children(rows.slice(0, cap))}
+      {rows.length > 0 && children(shown)}
       {hasMore && <div ref={sentinel}><ShowMore left={rows.length - cap} onClick={more} /></div>}
     </div>
   );
@@ -238,6 +267,7 @@ export function ScriptsPopover({
   const slashMode = slash !== null;
   const { cap, hasMore, more, sentinel } = useRenderCap(
     rows.length, slashMode ? `/${state.slashTab}|${slash}` : `${state.tab}|${entry}|${state.q}`,
+    SCRIPT_CARD_STEP,
   );
   const paneChanged = useEffectEvent(onPaneChange);
   useEffect(() => paneChanged(), [rows]);
@@ -248,7 +278,7 @@ export function ScriptsPopover({
   const searchRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
     if (slashMode) return;
-    const t = setTimeout(() => ((phone ? null : searchRef.current) ?? rootRef.current)?.focus(), 30);
+    const t = setTimeout(() => ((phone ? null : searchRef.current) ?? rootRef.current)?.focus({ preventScroll: true }), 30);
     return () => clearTimeout(t);
   }, [phone, slashMode]);
   const header = !slashMode && state.tab === "sequence" && SCRIPT_SOURCE && pinnedScriptId && entry === pinnedScriptId
@@ -367,7 +397,7 @@ export function ManageScripts({ items, metas, phone, accountId, loading, error, 
     () => paneView(sourceVisible(items, state.q, null, SCRIPT_SOURCE), metas, state),
     [items, metas, state],
   );
-  const { cap, hasMore, more, sentinel } = useRenderCap(rows.length, `${state.tab}|${entry}|${state.q}`);
+  const { cap, hasMore, more, sentinel } = useRenderCap(rows.length, `${state.tab}|${entry}|${state.q}`, SCRIPT_CARD_STEP);
   const applied = useAppliedSettings().data;
   const resolved = applied != null;
   const pages = applied?.permissions?.pages;

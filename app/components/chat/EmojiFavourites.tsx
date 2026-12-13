@@ -3,7 +3,7 @@
 import { useEffect, useId, useState } from "react";
 import { Settings } from "lucide-react";
 
-import { FAVOURITES_EVENT, hasSavedFavourites, loadFavourites } from "@/lib/emojiFavourites";
+import { FAVOURITES_EVENT, LS_FAVOURITES_KEY, hasSavedFavourites, loadFavourites } from "@/lib/emojiFavourites";
 import { lazyModule, preloadQuietly, useLazyModule } from "@/lib/lazyModule";
 import { MP } from "@/lib/messagesPro";
 import { cn } from "@/lib/utils";
@@ -20,12 +20,15 @@ export function QuickEmojiRow({ onInsert, disabled }: { onInsert: (emoji: string
   const [emojis, setEmojis] = useState<string[]>([...QUICK_EMOJIS]);
   useEffect(() => {
     const refresh = () => setEmojis(loadQuickEmojis());
+    const onStorage = (e: StorageEvent) => {
+      if (e.key == null || e.key === LS_FAVOURITES_KEY) refresh();
+    };
     refresh();
     window.addEventListener(FAVOURITES_EVENT, refresh);
-    window.addEventListener("storage", refresh);
+    window.addEventListener("storage", onStorage);
     return () => {
       window.removeEventListener(FAVOURITES_EVENT, refresh);
-      window.removeEventListener("storage", refresh);
+      window.removeEventListener("storage", onStorage);
     };
   }, []);
   return (

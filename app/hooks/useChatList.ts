@@ -92,6 +92,7 @@ const RETURN_GAP_MS = 5_000;
 
 export function headPollDelay(s: { paused: boolean; hidden: boolean; connected: boolean; idlePoll: boolean }): number | null {
   if (s.paused) return s.idlePoll ? IDLE_POLL_MS : null;
+  if (s.hidden && s.connected) return null;
   return s.hidden || s.connected ? HIDDEN_POLL_MS : POLL_MS;
 }
 
@@ -626,6 +627,7 @@ function useHeadPagePoll(args: {
     let inFlight = false;
     let lastRun = 0;
     let dueAt = Infinity;
+    let armedMs = Infinity;
 
     const tick = async (): Promise<void> => {
       const { queryKey: key, fetchHead } = latest.current;
@@ -660,23 +662,27 @@ function useHeadPagePoll(args: {
       if (ms === null) {
         if (timer) clearTimeout(timer);
         timer = undefined;
+        armedMs = Infinity;
         return;
       }
       if (immediate) {
-        run();
+        run(true);
         return;
       }
       const at = Date.now() + ms;
-      if (timer && at >= dueAt) return;
+      if (timer && ms <= armedMs && at >= dueAt) return;
       if (timer) clearTimeout(timer);
       dueAt = at;
+      armedMs = ms;
       timer = setTimeout(run, ms);
     };
-    const run = () => {
+    const run = (forced = false) => {
       if (inFlight) return;
       if (timer) clearTimeout(timer);
       timer = undefined;
+      armedMs = Infinity;
       if (returning) return;
+      if (!forced && delay() === null) return;
       inFlight = true;
       lastRun = Date.now();
       void tick().catch(() => {}).then(() => {
@@ -685,7 +691,12 @@ function useHeadPagePoll(args: {
       });
     };
     const onReturn = () => {
-      if (returning || document.visibilityState !== "visible") return;
+      if (returning) return;
+      if (document.visibilityState !== "visible") {
+        clearTimeout(returnTimer);
+        schedule();
+        return;
+      }
       clearTimeout(returnTimer);
       returnTimer = setTimeout(() => schedule(Date.now() - lastRun >= RETURN_GAP_MS), 0);
     };
@@ -694,6 +705,7 @@ function useHeadPagePoll(args: {
       clearTimeout(returnTimer);
       clearTimeout(timer);
       timer = undefined;
+      armedMs = Infinity;
       returning = true;
       void warm.then((covered) => {
         returning = false;
@@ -703,9 +715,10 @@ function useHeadPagePoll(args: {
       });
     }) : () => {};
 
-    nudge.current = () => { if (!cancelled) run(); };
+    nudge.current = () => { if (!cancelled) run(true); };
     schedule();
     const offFocus = focusManager.subscribe(() => queueMicrotask(() => schedule()));
+    const offSse = eventBus.onStateChange(() => schedule());
     document.addEventListener("visibilitychange", onReturn);
     window.addEventListener("focus", onReturn);
     window.addEventListener("pageshow", onPageShow);
@@ -716,6 +729,7 @@ function useHeadPagePoll(args: {
       clearTimeout(returnTimer);
       offResume();
       offFocus();
+      offSse();
       document.removeEventListener("visibilitychange", onReturn);
       window.removeEventListener("focus", onReturn);
       window.removeEventListener("pageshow", onPageShow);

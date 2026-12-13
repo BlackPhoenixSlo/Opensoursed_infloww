@@ -133,7 +133,8 @@ export function WindowHeader({ actions, tabs = true, accountId }: {
 }) {
   const { pref, setTwoRows } = useTwoRows();
   const [stripRows, setStripRows] = useState(1);
-  const rows = { pref, twoRows: pref === "auto" ? stripRows === 2 : pref === "two", stacked: pref !== "one", setTwoRows };
+  const twoRows = pref === "auto" ? stripRows === 2 : pref === "two";
+  const rows = { pref, twoRows, stacked: twoRows, setTwoRows };
   const translate = <HeaderTranslate accountId={accountId} />;
   return (
     <div role="region" aria-label="Window header" data-strip-rows={tabs ? stripRows : 1} className={cn(G.bar, tabs && "h-auto", "group/hdr flex items-end bg-[var(--inf-window,var(--color-bg))] border-[var(--inf-rule,var(--color-border))]")}>

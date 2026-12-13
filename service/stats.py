@@ -61,6 +61,13 @@ async def _report_prefs(account_id: str | None) -> tuple[ZoneInfo | None, str]:
 
 async def _day_sums(s, dims: tuple[str, ...], zone: ZoneInfo | None, *, fmt: str = "%Y-%m-%d",
                     **scope: Any) -> list[Any]:
+    if fmt == "%Y-%m-%d" and (zone is None or getattr(zone, "key", None) in ("UTC", "Etc/UTC")):
+        rows = await tx_rollup.window_sums(s, dims, bucket="day", **scope)
+        return [
+            {"day": r.bucket, **{d: getattr(r, d) for d in dims},
+             **{m: int(getattr(r, m) or 0) for m in tx_rollup.MEASURES}}
+            for r in rows if r.bucket
+        ]
     days = None
     if tx_rollup.whole_hours(zone, scope.get("start"), scope.get("end")):
         rows = await tx_rollup.window_sums(s, dims, bucket="hour", **scope)

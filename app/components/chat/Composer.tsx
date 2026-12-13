@@ -1,7 +1,7 @@
 "use client";
 
 
-import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
 import { cn } from "@/lib/utils";
@@ -14,7 +14,7 @@ import { type VaultMedia } from "@/lib/relay";
 import { plainReason } from "@/lib/sendFailure";
 import { type FanId } from "@/lib/fanId";
 import { isImeComposing } from "@/lib/ime";
-import { readChatDraft, readChatRich, useChatDraft, writeChatDraft, writeChatRich } from "@/lib/chatDrafts";
+import { readChatDraft, readChatRich, writeChatDraft, writeChatRich } from "@/lib/chatDrafts";
 import { syncFanVaultHistory, useFanVaultHistory } from "@/hooks/useFanVaultHistory";
 import { scriptPickWarning } from "@/lib/messageScripts";
 import { isUploadable, useComposerUploads } from "@/hooks/useComposerUploads";
@@ -25,21 +25,20 @@ import { EXECUTOR_MAX_MINUTES, scriptSendBlock, type SendOutcome } from "@/hooks
 import { useQueueKeys } from "@/hooks/useQueueKeys";
 import { episodeComposerRefused, useUpdateEpisode } from "@/hooks/useUpdateEpisode";
 
-import { EmojiPickerButton, insertAtCursor } from "./EmojiPickerButton";
+import { EmojiPickerButton } from "./EmojiPickerButton";
 import { EmojiFavouritesButton, QuickEmojiRow } from "./EmojiFavourites";
 import { CopilotPicker } from "./CopilotPicker";
 import { GifPickerButton } from "./GifPickerButton";
 import { LazyTemplatePicker } from "./LazyTemplatePicker";
 import type { PickedTemplate } from "./pickedTemplate";
 import { fillName, fillNameText, hasScriptPlaceholder } from "./fillName";
-import { editorPlain, isOfHtml, OF_TEXT_MAX, ofPreviewText } from "@/lib/ofRichText";
+import { isOfHtml, ofPreviewText } from "@/lib/ofRichText";
 import { PLAIN_MODE, richMode } from "@/lib/ofRichMode";
-import type { OfRichTextEditorHandle } from "@/components/ui/OfRichTextEditor";
 import { useCanOrFallback, useCapability } from "@/hooks/useCan";
 import { refusalOf, type Presentation } from "@/lib/capabilityPresentation";
 import { TagCreatorsPicker, TaggedCreatorChips, type TaggedCreatorChoice } from "./TagCreatorsPicker";
 import {
-  EMPTY_DRAFT, PLACEHOLDER_REASON, afterRefusedSchedule, buildSendArgs, richFromEditor, richText, canBeFreePreview, canSend, composerDraft, draftRestorable, isEmptyLiveDraft,
+  EMPTY_DRAFT, PLACEHOLDER_REASON, afterRefusedSchedule, buildSendArgs, canBeFreePreview, canSend, composerDraft, draftRestorable, isEmptyDraft,
   composerView, isExpired, quickScriptInsertReason, sameIntent, sendBlocked, sendIntent, type FullDraft, type PendingScriptSend, type ScriptRecipient, type SendArgs,
 } from "./composerDraft";
 import { gifPlan, scheduledToast } from "./composerSubmit";
@@ -57,12 +56,16 @@ import { dispatchAwaySends, isAwaySendHere, startAwaySend, useAwaySends, type Aw
 import { useBlobPreviews } from "./useBlobPreviews";
 import { useScriptSuggestions } from "./useScriptSuggestions";
 import { ScriptSourceError } from "./ScriptSourceError";
+import {
+  ComposerInput, ComposerSensitiveWarning, createDraftChannel, type ComposerInputHandle,
+} from "./ComposerInput";
+import {
+  activeSlashQuery, composerSignalReducer, initialComposerSignal, type ComposerTextSignal,
+} from "./composerSignal";
 import { TimedMessagePopover, TimedReminderNotice } from "./TimedMessagePopover";
 import { ReplyStrip, type QuotedReply } from "./ReplyStrip";
-import { SensitiveWordWarning } from "./SensitiveWordWarning";
 import { compileWords, matchSensitiveWords, useSensitiveWords } from "@/lib/sensitiveWords";
 import { holdDraftExtras, holdStaleReload } from "@/lib/staleTab";
-import { useDebouncedKey } from "@/hooks/useDebouncedKey";
 import { useStableHandler } from "@/hooks/useStableHandler";
 import { ifConfirm } from "@/components/ui/ifConfirm";
 import { useLazyModule, useLazyModuleState } from "@/lib/lazyModule";
@@ -104,18 +107,15 @@ export interface ComposerProps {
 
 
 const IDLE: OutboundSendStatus = { kind: "idle" };
-const SENSITIVE_SCAN_MS = 150;
-const NO_HITS: string[] = [];
+const isOutSendError = (s: OutboundSendStatus): s is Extract<OutboundSendStatus, { draft: string }> =>
+  s.kind === "failed" || s.kind === "too-long" || s.kind === "detect-failed";
 
-export function Composer({
+export const Composer = memo(function Composer({
   accountId, fanId, fanSpokeLastAt = null, fanName = null, onSend, disabled, inflight = 0, placeholder,
   canSend: chatCanSend = true, cannotSendReason,
   quoted, onClearQuoted,
   composerApiRef, onAdvance, onHoldChange, enterAdvances, afterSend, detectedLanguage: detected = null, detecting = false, detectionFailed = false, scriptName = null,
 }: ComposerProps) {
-  const [text, setText] = useChatDraft(accountId, fanId);
-  const [slashClosedFor, setSlashClosedFor] = useState<string | null>(null);
-  const slashQuery = /^\/\S*$/.test(text) && text !== slashClosedFor ? text.slice(1) : null;
   const allowRich = useCanOrFallback(accountId, "rich_text");
   const lockCap = useCapability(accountId, "locked_text", { fallback: true });
   const tagCap = useCapability(accountId, "tagged_users", { fallback: true });
@@ -125,6 +125,14 @@ export function Composer({
     const rich = allowRich ? readChatRich(accountId, fanId) : null;
     return { ...EMPTY_DRAFT, rich, mode: richMode(PLAIN_MODE, { type: "loaded", formatted: !!rich, allowed: allowRich }) };
   });
+  const [draftChannel] = useState(() => createDraftChannel(readChatDraft(accountId, fanId)));
+  const [textState, dispatchText] = useReducer(
+    composerSignalReducer,
+    null,
+    () => initialComposerSignal(readChatDraft(accountId, fanId), draft.rich?.plain ?? null),
+  );
+  const { signal } = textState;
+  const slashQuery = activeSlashQuery(textState);
   const savedRich = useRef(draft.rich);
   // Never save while rich text is off (cold accounts cache): this mount never read the stored markup, so null would wipe it.
   useEffect(() => {
@@ -132,7 +140,7 @@ export function Composer({
     savedRich.current = draft.rich;
     writeChatRich(accountId, fanId, draft.rich);
   }, [allowRich, accountId, fanId, draft.rich]);
-  const richHtml = richText(draft, text);
+  const richHtml = signal.richMatches ? draft.rich?.html ?? null : null;
   const { price, priceOpen, lockedText, attached, scheduleOpen, scheduleAt, taggedCreators, pickedGifs } = draft;
   const [gifPickerWanted, setGifPickerOpen] = useState(false);
   const gifPickerOpen = gifPickerWanted && gifCap.mode === "show";
@@ -144,24 +152,23 @@ export function Composer({
   const [sendToast, setSendToast] = useState<string | null>(null);
   const { offers: refusedOffers } = useRefusedOffers();
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
-  const editorRef = useRef<OfRichTextEditorHandle | null>(null);
+  const inputRef = useRef<ComposerInputHandle | null>(null);
   const wantRichFocusRef = useRef(false);
   const richOn = allowRich && draft.mode.rich;
-  const focusInput = () => (editorRef.current ? editorRef.current.focus() : textareaRef.current?.focus());
+  const focusInput = () => inputRef.current?.focus();
   const fanVaultQ = useFanVaultHistory(accountId, fanId);
 
   const scripts = useScriptSuggestions(accountId, fanId, fanSpokeLastAt);
 
   const uploads = useComposerUploads(accountId, (media) => act({ type: "uploaded", media }));
-  const fullDraft = { text, draft, uploadChips: uploads.chips.length };
   const draftExtras = !draftRestorable(draft) || uploads.chips.length > 0;
   useEffect(() => (draftExtras ? holdDraftExtras() : undefined), [draftExtras]);
   const uploadDisabled = !!disabled || !accountId;
-  const sendCtx = {
-    text, disabled, chatCanSend, uploading: uploads.uploading, uploadFailed: !!uploads.failed, now: Date.now(),
-  };
-  const view = composerView(draft, { ...sendCtx, uploadChips: uploads.chips.length });
+  const view = composerView(draft, {
+    text: signal.hasTrimmed ? "x" : "",
+    disabled, chatCanSend, uploading: uploads.uploading, uploadFailed: !!uploads.failed, now: Date.now(),
+    uploadChips: uploads.chips.length,
+  });
   const ppvLoad = useLazyModuleState(ppvSectionMod, view.ppvRowOpen, false);
   useEffect(() => enqueueIdleChunks([ppvSectionMod], 2), []);
   const ppvSection = ppvLoad.mod;
@@ -169,13 +176,13 @@ export function Composer({
   useLayoutEffect(() => {
     if (richOn && richEditorMod && wantRichFocusRef.current) {
       wantRichFocusRef.current = false;
-      editorRef.current?.focus();
+      inputRef.current?.focus();
     } else if (!richOn) {
       wantRichFocusRef.current = false;
     }
   }, [richOn, richEditorMod]);
   const gifStripMod = useLazyModule(gifPickerStripMod, gifPickerOpen);
-  const outbound = useOutboundTranslation(accountId, fanId, text, detected);
+  const outbound = useOutboundTranslation(accountId, fanId, draftChannel, detected);
   const qc = useQueryClient();
   const [sendTranslated] = useSendTranslated(accountId);
   const onSendAllowed = useTranslateOnSend(accountId);
@@ -186,22 +193,34 @@ export function Composer({
   const { target } = automatic;
   const [outSend, setOutSend] = useState<OutboundSendStatus>(IDLE);
   if (outSend.kind === "detect-failed" && !automatic.failed) setOutSend(IDLE);
+  const outSendErrorDraft = isOutSendError(outSend) ? outSend.draft : null;
   const { sends: awaySends } = useAwaySends();
   const awayTranslating = awaySends.some((s) => s.phase === "translating" && isAwaySendHere(s, accountId, fanId));
   const translating = outSend.kind === "translating" || awayTranslating;
-  const intent = sendIntent(draft, {
-    text, allowRich, accountId, fanId, quoteId: quoted?.messageId, target, sendTranslated,
-    language: outbound.target ?? detected,
-    uploadIds: uploads.chips.filter((chip) => chip.status === "uploading").map((chip) => chip.key),
-    caps: { lockedText: lockCap.mode === "show", taggedUsers: tagCap.mode === "show" },
-  });
-  const liveRef = useRef<{ intent: typeof intent; fullDraft: typeof fullDraft; sendCtx: typeof sendCtx } | null>(null);
+  const readLive = () => {
+    const curText = draftChannel.get();
+    const curSendCtx = {
+      text: curText, disabled, chatCanSend, uploading: uploads.uploading, uploadFailed: !!uploads.failed, now: Date.now(),
+    };
+    const curIntent = sendIntent(draft, {
+      text: curText, allowRich, accountId, fanId, quoteId: quoted?.messageId, target, sendTranslated,
+      language: outbound.target ?? detected,
+      uploadIds: uploads.chips.filter((chip) => chip.status === "uploading").map((chip) => chip.key),
+      caps: { lockedText: lockCap.mode === "show", taggedUsers: tagCap.mode === "show" },
+    });
+    return {
+      intent: curIntent,
+      fullDraft: { text: curText, draft, uploadChips: uploads.chips.length },
+      sendCtx: curSendCtx,
+    };
+  };
+  const liveRef = useRef<(() => ReturnType<typeof readLive>) | null>(null);
   useLayoutEffect(() => {
-    liveRef.current = { intent, fullDraft, sendCtx };
+    liveRef.current = readLive;
   });
   useLayoutEffect(() => () => { liveRef.current = null; }, []);
   useUpdateEpisode(accountId, fanId, () => {
-    const live = liveRef.current;
+    const live = liveRef.current?.();
     return live ? {
       text: live.fullDraft.text, price: live.intent.price, lockedText: live.intent.lockedText, ids: live.intent.mediaIds,
       previews: live.intent.previews, uploads: live.fullDraft.uploadChips, script: live.fullDraft.draft.script,
@@ -214,12 +233,6 @@ export function Composer({
   }, [accountId, fanId]);
   const sensitiveWords = useSensitiveWords(accountId).data?.words;
   const compiledWords = useMemo(() => compileWords(sensitiveWords ?? []), [sensitiveWords]);
-  const scanText = useDebouncedKey(text ? `${text}\n${outbound.translated ?? ""}` : "", SENSITIVE_SCAN_MS);
-  const scannedHits = useMemo(
-    () => (scanText ? matchSensitiveWords(scanText, compiledWords) : NO_HITS),
-    [scanText, compiledWords],
-  );
-  const sensitiveHits = text ? scannedHits : NO_HITS;
 
   const reorder = useReorder(attached, (next) => act({ type: "reorder", attached: next }), (m) => m.id);
   const blocked = !chatCanSend;
@@ -232,7 +245,7 @@ export function Composer({
   }
 
   function putBack(fd: FullDraft) {
-    setText(fd.text);
+    inputRef.current?.setText(fd.text);
     act({ type: "restore", snapshot: fd.draft });
   }
 
@@ -250,8 +263,8 @@ export function Composer({
   }, []);
 
   const wasAwayTranslating = useRef(false);
-  const awaySendEnded = useEffectEvent(() => {
-    if (text && !readChatDraft(accountId, fanId)) emptyComposer("sent");
+  const awaySendEnded = useStableHandler(() => {
+    if (draftChannel.get() && !readChatDraft(accountId, fanId)) emptyComposer("sent");
   });
   useEffect(() => {
     if (awayTranslating) wasAwayTranslating.current = true;
@@ -259,10 +272,10 @@ export function Composer({
       wasAwayTranslating.current = false;
       awaySendEnded();
     }
-  }, [awayTranslating]);
+  }, [awayTranslating, awaySendEnded]);
 
-  const stillDrafted = () =>
-    readChatDraft(accountId, fanId).trim() === text.trim() &&
+  const stillDrafted = (sentText: string) =>
+    readChatDraft(accountId, fanId).trim() === sentText.trim() &&
     (!allowRich || (readChatRich(accountId, fanId)?.html ?? null) === (draft.rich?.html ?? null));
 
   async function submit(...args: Parameters<typeof planSend>) {
@@ -277,7 +290,8 @@ export function Composer({
   async function planSend(opts?: SubmitOpts, preview?: { kind: "preview"; text: string }, inputTs?: number) {
     if (translating) return false;
     const clickedAt = nowMs();
-    const body = (preview?.text ?? text).trim();
+    const { intent, fullDraft: { text: curText }, sendCtx } = readLive();
+    const body = (preview?.text ?? curText).trim();
     if (!preview && !opts?.english && outSend.kind === "failed" && outSend.draft === body &&
         outSend.intent.target !== null && target === null) {
       showToast("Draft changed — nothing sent");
@@ -324,7 +338,7 @@ export function Composer({
         translated = null;
       }
       if (translated) noteSendTranslated(args.clickedAt, nowMs() - translateAt);
-      const live = liveRef.current;
+      const live = liveRef.current?.() ?? null;
       if (!live || live.intent.accountId !== intent.accountId || live.intent.fanId !== intent.fanId) {
         if (live) setOutSend(IDLE);
         const why = intent.uploadIds.length > 0 ? "an upload was still running"
@@ -332,9 +346,9 @@ export function Composer({
         if (!translated || why) {
           return void dispatchAwaySends({ type: "failed", id: awayId, why: why ?? "the translation failed" });
         }
-        if (!stillDrafted()) return void dispatchAwaySends({ type: "ended", id: awayId });
+        if (!stillDrafted(curText)) return void dispatchAwaySends({ type: "ended", id: awayId });
         args.text = translated;
-        return deliver(args, opts, awayId);
+        return deliver(args, opts, awayId, curText);
       }
       dispatchAwaySends({ type: "ended", id: awayId });
       if (!sameIntent(live.intent, intent)) {
@@ -350,16 +364,16 @@ export function Composer({
       showToast("Scheduled time passed — nothing sent");
       return;
     }
-    const live = liveRef.current;
+    const live = liveRef.current?.() ?? null;
     if (plan.kind === "translate" && live &&
         !canSend(live.fullDraft.draft, { ...live.sendCtx, now: Date.now() })) {
       showToast("Sending is unavailable — nothing sent");
       return;
     }
-    await deliver(args, opts);
+    await deliver(args, opts, undefined, curText);
   }
 
-  async function deliver(args: SendArgs, opts?: SubmitOpts, awayId?: number) {
+  async function deliver(args: SendArgs, opts?: SubmitOpts, awayId?: number, sentText = draftChannel.get()) {
     const away = awayId !== undefined;
     const script = draft.script ?? undefined;
     const block = scriptSendBlock(accountId, fanId, script);
@@ -369,7 +383,7 @@ export function Composer({
       return;
     }
     const { trailing: trailingGifs } = gifPlan(pickedGifs);
-    const refused: FullDraft = { text, draft };
+    const refused: FullDraft = { text: sentText, draft };
     const epoch = readRefusedOffers().epoch;
     previews.markSent(draft.attached);
     if (!args.scheduledAt) {
@@ -380,7 +394,7 @@ export function Composer({
     const release = holdStaleReload();
     void sending.then((s) => s?.settled).catch(() => {}).finally(release);
     if (away) {
-      if (accountId && stillDrafted()) {
+      if (accountId && stillDrafted(sentText)) {
         writeChatDraft(accountId, fanId, "");
         writeChatRich(accountId, fanId, null);
       }
@@ -405,11 +419,12 @@ export function Composer({
       // An immediate send carries its failure on the red bubble (with retry); only scheduled paths reject here.
       if (!args.scheduledAt) throw err;
       const why = plainReason(err instanceof Error && err.message ? err.message : undefined) ?? "unknown error";
-      if (!away && afterRefusedSchedule(liveRef.current?.fullDraft ?? null) === "restore") {
+      const curLive = liveRef.current?.() ?? null;
+      if (!away && afterRefusedSchedule(curLive?.fullDraft ?? null) === "restore") {
         putBack(refused);
         showToast(`⚠ Not scheduled — ${why}`);
       } else {
-        const shown = (away ? null : liveRef.current)?.fullDraft.draft.attached.map((m) => m._localPreview) ?? [];
+        const shown = (away ? null : curLive)?.fullDraft.draft.attached.map((m) => m._localPreview) ?? [];
         previews.forget(offerRefusedSchedule({ ...refused, accountId, fanId, fanName, why }, epoch, shown));
       }
       return;
@@ -431,21 +446,10 @@ export function Composer({
     }
   }
 
-  useLayoutEffect(() => {
-    const ta = textareaRef.current;
-    if (!ta || globalThis.CSS?.supports?.("field-sizing", "content")) return;
-    const frame = requestAnimationFrame(() => {
-      ta.style.height = "auto";
-      if (ta.scrollHeight) ta.style.height = `${ta.scrollHeight}px`;
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [text]);
-
   useEffect(() => {
     focusInput();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per mount
   }, []);
-
 
   function onKeyDown(e: React.KeyboardEvent<HTMLElement>) {
     // An IME's Enter picks its candidate: no key here sends or moves on.
@@ -460,7 +464,7 @@ export function Composer({
       e.preventDefault();
       submit({ next: advance ? "advance" : e.altKey && !e.ctrlKey && !e.metaKey ? "jump" : undefined }, undefined, e.timeStamp);
     }
-    queue.arrowKey(e, text === "" && !quoted);
+    queue.arrowKey(e, draftChannel.get() === "" && !quoted);
   }
 
   function sendTranslation(translated: string, advance = false, inputTs?: number) {
@@ -469,15 +473,16 @@ export function Composer({
 
   function editText(next: string) {
     act({ type: "editText", to: next });
-    setText(next);
+    inputRef.current?.setText(next);
   }
 
-  function onRichChange(value: string) {
-    const next = richFromEditor(value, editorPlain);
-    editText(next.text);
-    act({ type: "setRich", rich: next.rich });
-    if (next.text !== slashClosedFor) setSlashClosedFor(null);
-  }
+  const handleSignal = useCallback((next: ComposerTextSignal) => {
+    dispatchText({ type: "signal", next });
+  }, []);
+  const handleTextEmpty = useCallback(() => act({ type: "editText", to: "" }), []);
+  const handleRichChange = useCallback((rich: typeof draft.rich) => act({ type: "setRich", rich }), []);
+  const handleKeyDown = useStableHandler(onKeyDown);
+  const handlePaste = useStableHandler(onPaste);
 
   function onAa() {
     if (allowRich && !draft.mode.rich && !richEditorMod) wantRichFocusRef.current = true;
@@ -486,13 +491,7 @@ export function Composer({
   }
 
   function onEmoji(em: string) {
-    if (editorRef.current) return editorRef.current.insert(em);
-    const ta = textareaRef.current;
-    if (!ta) {
-      editText(text + em);
-      return;
-    }
-    insertAtCursor(ta, text, em, editText);
+    inputRef.current?.insert(em);
   }
 
   const warmVaultHistory = () => {
@@ -507,21 +506,21 @@ export function Composer({
    *  wholesale; media with a suggested price (set in /vault) price the bundle
    *  at the highest of them. */
   function onPicked(picked: VaultMedia[]) {
-    act({ type: "pickVault", picked, text });
+    act({ type: "pickVault", picked, text: draftChannel.get() });
   }
 
   function removeAttachment(id: number) {
-    act({ type: "removeAttachment", id, text });
+    act({ type: "removeAttachment", id, text: draftChannel.get() });
   }
 
   function clearPpvRow() {
-    act({ type: "clearPpv", text });
+    act({ type: "clearPpv", text: draftChannel.get() });
     uploads.clear();
   }
 
   function emptyComposer(type: "sent" | "clear") {
-    setText("");
-    setSlashClosedFor(null);
+    inputRef.current?.setText("");
+    dispatchText({ type: "resetSlash" });
     savedRich.current = null;
     writeChatRich(accountId, fanId, null);
     act({ type });
@@ -550,10 +549,7 @@ export function Composer({
   }
 
   function onPickSuggestion(suggestion: string) {
-    if (editorRef.current) return editorRef.current.insert(suggestion);
-    const ta = textareaRef.current;
-    if (ta) insertAtCursor(ta, text, suggestion, editText);
-    else editText(text ? `${text} ${suggestion}` : suggestion);
+    inputRef.current?.insert(suggestion, true);
   }
 
   function onStepDraft(draft: string) {
@@ -601,18 +597,18 @@ export function Composer({
     onPickTemplate(t, send ? recipient : undefined, clickedAt, waited ? undefined : inputTs);
   }
 
-  const sendPickedScript = useEffectEvent(async ({ to, inputTs }: PendingScriptSend) => {
+  const sendPickedScript = useStableHandler(async ({ to, inputTs }: PendingScriptSend) => {
     act({ type: "consumeScriptSend" });
     if (to !== scriptRecipient.current) return;
     if ((await submit(undefined, undefined, inputTs)) === false) showToast("Sending is unavailable — nothing sent");
   });
   useEffect(() => {
     if (draft.pendingScriptSend) void sendPickedScript(draft.pendingScriptSend);
-  }, [draft.pendingScriptSend]);
+  }, [draft.pendingScriptSend, sendPickedScript]);
 
   const stepAtRef = useRef<number | null>(null);
   function onPickTemplate(t: PickedTemplate, sendTo?: ScriptRecipient, clickedAt?: number, inputTs?: number) {
-    setText(t.text);
+    inputRef.current?.setText(t.text);
     act({ type: "pickTemplate", t, allowRich, sendTo, inputTs });
     if (clickedAt != null) stepAtRef.current = clickedAt;
     setTimeout(focusInput, 0);
@@ -626,7 +622,7 @@ export function Composer({
 
   const canSendNow = view.canSend && !translating;
   const verb = view.scheduling ? "Schedule" : "Send";
-  const sendingIn = text.trim() ? target : null;
+  const sendingIn = signal.hasTrimmed ? target : null;
   const sendLabel = translating ? "Translating…" : sendingIn ? `${verb} in ${languageName(sendingIn)}` : verb;
   const sendShort = !translating && sendingIn ? `${verb} · ${sendingIn.toUpperCase()}` : undefined;
 
@@ -634,7 +630,9 @@ export function Composer({
   const pickSuggestion = useStableHandler(onPickSuggestion);
   const pickScript = useStableHandler((t: PickedTemplate, at?: number) => void onPickScript(t, false, at));
   const pickScriptSend = useStableHandler((t: PickedTemplate, at?: number, ts?: number) => void onPickScript(t, true, at, ts));
-  const closeSlash = useStableHandler(() => setSlashClosedFor(text));
+  const closeSlash = useStableHandler(() => {
+    dispatchText({ type: "dismissSlash", text: draftChannel.get() });
+  });
   const startTimed = useStableHandler((m: number) => submit({ delayMinutes: m }));
   const presetTimed = useStableHandler((m: number) => act({ type: "schedule", open: true, at: localFutureForInput(m) }));
   const toggleGif = useStableHandler(() => setGifPickerOpen(!gifPickerOpen));
@@ -770,7 +768,7 @@ export function Composer({
               ⚠ {view.priceError}
             </div>
           )}
-          {(outSend.kind === "failed" || outSend.kind === "too-long" || outSend.kind === "detect-failed") && outSend.draft === text.trim() && (
+          {isOutSendError(outSend) && signal.outSendMatches && (
             <div role="alert" className={cn(MP.ours.Composer.notice, "flex flex-wrap items-center bg-err/10 border-err/30 text-err")}>
               <span className="flex-1">
                 {outSend.kind === "failed"
@@ -789,7 +787,7 @@ export function Composer({
               </button>
             </div>
           )}
-          <SensitiveWordWarning hits={sensitiveHits} />
+          <ComposerSensitiveWarning channel={draftChannel} compiledWords={compiledWords} translated={outbound.translated} />
           <TimedReminderNotice accountId={accountId} fanId={fanId} />
           <OutboundTranslationStrip t={outbound} onUse={editText} onSend={(s, ts) => sendTranslation(s, false, ts)} canSend={canSendNow}
             formatted={richOn && richHtml != null} detected={detected}
@@ -878,50 +876,26 @@ export function Composer({
           onTogglePpv={togglePpv}
         />
 
-        <div className="flex min-w-0">
-          {richOn && richEditorMod ? (
-            <richEditorMod.OfRichTextEditor
-              ref={editorRef}
-              value={richHtml ?? text}
-              onChange={onRichChange}
-              toolbar={draft.mode.toolbar}
-              disabled={disabled}
-              readOnly={translating}
-              onKeyDown={onKeyDown}
-              onPaste={onPaste}
-              maxLength={OF_TEXT_MAX}
-              placeholder={placeholder ?? 'Press "/" + keyword to quickly search scripts'}
-              aria-label="Message"
-              className="w-full min-w-0 rounded-none border-0 bg-transparent"
-              inputClassName={cn(MP.composer.input, MP.ours.Composer.input, MP.ours.Composer.richInput)}
-            />
-          ) : richOn && richHtml ? (
-            <div
-              role="textbox"
-              aria-label="Message"
-              aria-busy="true"
-              className={cn(MP.composer.input, MP.ours.Composer.input, MP.ours.Composer.richInput, "w-full min-w-0 opacity-70")}
-            >
-              {text}
-            </div>
-          ) : (
-            <textarea
-              ref={textareaRef}
-              value={text}
-              onChange={(e) => {
-                editText(e.target.value);
-                if (e.target.value !== slashClosedFor) setSlashClosedFor(null);
-              }}
-              onKeyDown={onKeyDown}
-              onPaste={onPaste}
-              rows={1}
-              disabled={disabled}
-              readOnly={translating}
-              placeholder={placeholder ?? 'Press "/" + keyword to quickly search scripts'}
-              className={cn(MP.composer.input, MP.ours.Composer.input, "w-full bg-transparent placeholder:text-muted placeholder:truncate focus:outline-none resize-none overflow-y-auto [field-sizing:content]")}
-            />
-          )}
-        </div>
+        <ComposerInput
+          accountId={accountId}
+          fanId={fanId}
+          channel={draftChannel}
+          handleRef={inputRef}
+          outSendDraft={outSendErrorDraft}
+          richPlain={draft.rich?.plain ?? null}
+          richHtml={richHtml}
+          richOn={richOn}
+          richToolbar={draft.mode.toolbar}
+          richEditorMod={richEditorMod}
+          disabled={disabled}
+          readOnly={translating}
+          placeholder={placeholder}
+          onSignal={handleSignal}
+          onTextEmpty={handleTextEmpty}
+          onRichChange={handleRichChange}
+          onKeyDown={handleKeyDown}
+          onPaste={handlePaste}
+        />
 
         {quoted && (
           <div className={MP.ours.Composer.reply}>
@@ -957,7 +931,7 @@ export function Composer({
             byMedia={fanVaultQ.data?.by_media}
             onRemove={removeAttachment}
             gifs={pickedGifs}
-            onRemoveGif={(id) => act({ type: "removeGif", id, text })}
+            onRemoveGif={(id) => act({ type: "removeGif", id, text: draftChannel.get() })}
           />
         )}
 
@@ -978,7 +952,7 @@ export function Composer({
           onVaultPointerDown={vaultPointerDown}
           onCalendar={calendar}
           onSend={send}
-          onClear={quoted || !isEmptyLiveDraft(fullDraft) ? clear : undefined}
+          onClear={quoted || signal.hasRaw || uploads.chips.length > 0 || !isEmptyDraft(draft) ? clear : undefined}
           onSendNext={onAdvance ? sendNext : undefined}
           jumpKey={!!afterSend}
           accountId={accountId}
@@ -1003,7 +977,7 @@ export function Composer({
       )}
     </>
   );
-}
+});
 
 function RefusedOfferNotice({ offer, here, onRestore, onDismiss }: {
   offer: RefusedOffer; here: boolean; onRestore: () => void; onDismiss: () => void;

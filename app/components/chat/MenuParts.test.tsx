@@ -17,4 +17,12 @@ describe("useMenuStatus", () => {
     act(() => vi.advanceTimersByTime(1500));
     expect(result.current.status).toBeNull();
   });
+
+  it("unmount clears the pending timer", () => {
+    vi.useFakeTimers();
+    const { result, unmount } = renderHook(() => useMenuStatus());
+    act(() => result.current.flash(true, "saved"));
+    unmount();
+    expect(vi.getTimerCount()).toBe(0);
+  });
 });

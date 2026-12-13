@@ -222,43 +222,81 @@ async def _refresh_roster(account_id: str, client, *, now: datetime,
         log.warning("lifecycle roster crawl unusable account=%s rows=%s truncated=%s",
                     account_id, len(listed), truncated)
         return {"roster": "truncated" if truncated else "empty"}
+    aid = str(account_id)
     async with get_session() as s:
-        existing = {int(r.fan_id): r for r in (await s.execute(
-            select(SubscriberSnapshot).where(
-                SubscriberSnapshot.account_id == str(account_id)))).scalars()}
-        new_ids = [f for f in listed if f not in existing] or [-1]
-        known_at = {int(f): c for f, c in (await s.execute(
-            select(Fan.fan_id, Fan.created_at).where(
-                Fan.account_id == str(account_id), Fan.fan_id.in_(new_ids)))).all()}
+        existing = {
+            int(fid): (sub_at, exp_at, seen_at, resub_at)
+            for fid, sub_at, exp_at, seen_at, resub_at in (await s.execute(
+                select(
+                    SubscriberSnapshot.fan_id, SubscriberSnapshot.subscribe_at,
+                    SubscriberSnapshot.expired_at, SubscriberSnapshot.seen_at,
+                    SubscriberSnapshot.resubscribed_at,
+                ).where(SubscriberSnapshot.account_id == aid)
+            )).all()
+        }
+        new_ids = [f for f in listed if f not in existing]
+        known_at: dict[int, datetime | None] = {}
+        for i in range(0, len(new_ids), 500):
+            for f, c in (await s.execute(
+                select(Fan.fan_id, Fan.created_at).where(
+                    Fan.account_id == aid, Fan.fan_id.in_(new_ids[i:i + 500]))
+            )).all():
+                known_at[int(f)] = c
         returned = 0
+        upsert_rows: list[dict] = []
         for fid, u in listed.items():
             sub, exp, renew_on, renewed = _sub_data(u)
-            row = existing.get(fid)
-            if row is None:
+            prev = existing.get(fid)
+            if prev is None:
                 known = known_at.get(fid)
                 back = (sub is not None and known is not None and not renewed
                         and known < sub - _KNOWN_BEFORE and sub >= now - timedelta(hours=_STALE_H))
-                s.add(SubscriberSnapshot(
-                    account_id=str(account_id), fan_id=fid, subscribe_at=sub,
-                    expired_at=exp, renew_on=renew_on, seen_at=now,
-                    resubscribed_at=sub if back else None))
+                resub_at = sub if back else None
                 returned += int(back)
-                continue
-            if (last is not None and row.seen_at < last and sub is not None
-                    and (row.subscribe_at is None or sub > row.subscribe_at)):
-                row.resubscribed_at = sub
-                returned += 1
-            row.subscribe_at, row.expired_at, row.renew_on, row.seen_at = sub, exp, renew_on, now
+            else:
+                prev_sub, _prev_exp, prev_seen, prev_resub = prev
+                if (last is not None and prev_seen < last and sub is not None
+                        and (prev_sub is None or sub > prev_sub)):
+                    resub_at = sub
+                    returned += 1
+                else:
+                    resub_at = prev_resub
+            upsert_rows.append(dict(
+                account_id=aid, fan_id=fid, subscribe_at=sub,
+                expired_at=exp, renew_on=renew_on, seen_at=now,
+                resubscribed_at=resub_at,
+            ))
+        for i in range(0, len(upsert_rows), 100):
+            stmt = sqlite_insert(SubscriberSnapshot).values(upsert_rows[i:i + 100])
+            await s.execute(
+                stmt.on_conflict_do_update(
+                    index_elements=["account_id", "fan_id"],
+                    set_={
+                        "subscribe_at": stmt.excluded.subscribe_at,
+                        "expired_at": stmt.excluded.expired_at,
+                        "renew_on": stmt.excluded.renew_on,
+                        "seen_at": stmt.excluded.seen_at,
+                        "resubscribed_at": stmt.excluded.resubscribed_at,
+                    },
+                )
+            )
         if platform.absence_ends_subscription and last is not None:
-            for fid, row in existing.items():
-                if fid not in listed and row.seen_at == last and (row.expired_at is None or row.expired_at > now):
-                    row.expired_at = now
+            absent = [
+                fid for fid, (_ps, pexp, pseen, _pr) in existing.items()
+                if fid not in listed and pseen == last and (pexp is None or pexp > now)
+            ]
+            for i in range(0, len(absent), 500):
+                await s.execute(
+                    update(SubscriberSnapshot)
+                    .where(SubscriberSnapshot.account_id == aid,
+                           SubscriberSnapshot.fan_id.in_(absent[i:i + 500]))
+                    .values(expired_at=now)
+                )
         await s.execute(
-            sqlite_insert(SubscriberCrawl).values(account_id=str(account_id), crawled_at=now)
+            sqlite_insert(SubscriberCrawl).values(account_id=aid, crawled_at=now)
             .on_conflict_do_update(index_elements=[SubscriberCrawl.account_id],
                                    set_={"crawled_at": now})
         )
-        await s.commit()
     return {"roster": "crawled", "listed": len(listed), "returned": returned}
 
 
@@ -341,7 +379,6 @@ async def _claim(account_id: str, kind: str, fan_id: int, key: str) -> bool:
             .values(account_id=str(account_id), kind=kind, fan_id=int(fan_id),
                     event_key=key, created_at=datetime.utcnow())
             .on_conflict_do_nothing(index_elements=["account_id", "kind", "fan_id", "event_key"]))
-        await s.commit()
     return bool(res.rowcount)
 
 
@@ -352,7 +389,6 @@ async def _mark_sent(account_id: str, kind: str, fan_id: int, key: str, message_
             LifecycleMessageClaim.kind == kind,
             LifecycleMessageClaim.fan_id == int(fan_id),
             LifecycleMessageClaim.event_key == key).values(message_idx=int(message_idx)))
-        await s.commit()
 
 
 async def _release(account_id: str, kind: str, fan_id: int, key: str) -> None:
@@ -362,7 +398,6 @@ async def _release(account_id: str, kind: str, fan_id: int, key: str) -> None:
             LifecycleMessageClaim.kind == kind,
             LifecycleMessageClaim.fan_id == int(fan_id),
             LifecycleMessageClaim.event_key == key))
-        await s.commit()
 
 
 async def _rest(account_id: str, fan_id: int) -> None:
@@ -373,7 +408,6 @@ async def _rest(account_id: str, fan_id: int) -> None:
             Fan.account_id == str(account_id), Fan.fan_id == int(fan_id),
             or_(Fan.automation_paused_until.is_(None), Fan.automation_paused_until < until),
         ).values(automation_paused_until=until, updated_at=now))
-        await s.commit()
 
 
 async def _native_skip(account_id: str, kind: str, fans: set[int]) -> str | None:
@@ -651,15 +685,18 @@ async def sweep(kind: str, account_id: str, payload: dict) -> dict:
     audience_stats: dict = {}
     kept = set(await _audiences.filter_candidates(
         account_id, list(events), kind=kind, stats=audience_stats))
-    hard_skip = await load_hard_skip_ids(account_id)
-    fan_ids = list(events) or [-1]
-    async with get_session() as s:
-        blacklist = {int(x) for x in (await s.execute(
-            select(Blacklist.fan_id).where(Blacklist.fan_id.in_(fan_ids)))).scalars().all()}
-        fans = {int(f.fan_id): f for f in (await s.execute(
-            select(Fan).where(Fan.account_id == str(account_id),
-                              Fan.fan_id.in_(fan_ids)))).scalars().all()}
-        s.expunge_all()
+    if events:
+        hard_skip = await load_hard_skip_ids(account_id)
+        fan_ids = list(events)
+        async with get_session() as s:
+            blacklist = {int(x) for x in (await s.execute(
+                select(Blacklist.fan_id).where(Blacklist.fan_id.in_(fan_ids)))).scalars().all()}
+            fans = {int(f.fan_id): f for f in (await s.execute(
+                select(Fan).where(Fan.account_id == str(account_id),
+                                  Fan.fan_id.in_(fan_ids)))).scalars().all()}
+            s.expunge_all()
+    else:
+        hard_skip, blacklist, fans = set(), set(), {}
     done = await _claimed(account_id, kind, events, once=once)
     plans, skipped = pick_targets(kind, account_id, events, messages, done=done, fans=fans,
                                   kept=kept, hard_skip=hard_skip, blacklist=blacklist, now=now)

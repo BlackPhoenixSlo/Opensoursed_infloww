@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef } from "react";
 
 import { useChatter } from "@/contexts/ChatterContext";
 import { useUser } from "@/contexts/UserContext";
+import { onUserInput } from "@/lib/idle";
 import { pushNotice } from "@/lib/notices";
 import { RelayError } from "@/lib/relay";
 import {
@@ -26,7 +27,7 @@ export function useClockHeartbeat(open: ClockEvent | null, minutes: number, onLo
     let active = -1;
     let beat = Date.now();
     const mark = () => { active = Date.now(); };
-    for (const type of ACTIVITY) window.addEventListener(type, mark, { passive: true });
+    const offInput = onUserInput(mark, ACTIVITY);
     const id = window.setInterval(() => {
       if (active < beat) return;
       beat = Date.now();
@@ -37,7 +38,7 @@ export function useClockHeartbeat(open: ClockEvent | null, minutes: number, onLo
     }, minutes <= 3 ? 30_000 : 60_000);
     return () => {
       window.clearInterval(id);
-      for (const type of ACTIVITY) window.removeEventListener(type, mark);
+      offInput();
     };
   }, [minutes, openId, queryClient]);
 }

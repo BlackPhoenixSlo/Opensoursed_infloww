@@ -6,8 +6,7 @@ import logging
 import llm_client
 import llm_providers
 from automation_registry import LEGACY_KINDS
-from db.engine import get_session
-from db.models import AccountAiConfig
+from ._ai_config import load_ai_config_row
 
 log = logging.getLogger("of-relay.automation.common")
 
@@ -90,8 +89,7 @@ async def resolve_model_and_fallback(
     if override and _fits_or_warn(override, purpose, account_id, "override"):
         return override, None
     try:
-        async with get_session() as s:
-            cfg = await s.get(AccountAiConfig, account_id)
+        cfg = await load_ai_config_row(account_id)
     except Exception:
         log.warning("resolve_model: config read failed account=%s purpose=%s — "
                     "using %s", account_id, purpose, DEFAULT_MODEL, exc_info=True)

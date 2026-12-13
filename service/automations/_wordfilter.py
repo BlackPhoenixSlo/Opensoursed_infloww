@@ -105,12 +105,23 @@ async def load_banned_words(account_id: str) -> tuple[list[str], str]:
 async def load_sensitive_words(account_id: str) -> list[str]:
     # Fails open: the list is a safety net, not a runtime dependency.
     try:
+        import permission_cache
+        import read_cache
+        aid = str(account_id)
+        tables = ("sensitive_words", "user_accounts")
+        key = ("sensitive_words_by_account", aid)
+        hit, cached = read_cache.get(tables, key, ttl_s=permission_cache.SEND_GATE_TTL_S)
+        if hit:
+            return list(cached)
+        st = read_cache.stamp(tables)
         async with get_session() as s:
-            return list((await s.execute(
+            words = tuple((await s.execute(
                 select(SensitiveWord.word)
                 .join(UserAccount, UserAccount.user_id == SensitiveWord.agency_user_id)
-                .where(UserAccount.account_id == str(account_id))
+                .where(UserAccount.account_id == aid)
             )).scalars().all())
+        read_cache.store(tables, key, words, st, ttl_s=permission_cache.SEND_GATE_TTL_S)
+        return list(words)
     except Exception:
         log.warning("sensitive_words_load_failed account=%s", account_id, exc_info=True)
         return []

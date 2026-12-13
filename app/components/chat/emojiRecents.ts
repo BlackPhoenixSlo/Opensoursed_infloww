@@ -26,11 +26,14 @@ function pushRecent(emoji: string) {
 }
 
 function subscribeRecents(cb: () => void): () => void {
+  const onStorage = (e: StorageEvent) => {
+    if (e.key == null || e.key === LS_RECENTS_KEY) cb();
+  };
   window.addEventListener(RECENTS_EVENT, cb);
-  window.addEventListener("storage", cb);
+  window.addEventListener("storage", onStorage);
   return () => {
     window.removeEventListener(RECENTS_EVENT, cb);
-    window.removeEventListener("storage", cb);
+    window.removeEventListener("storage", onStorage);
   };
 }
 

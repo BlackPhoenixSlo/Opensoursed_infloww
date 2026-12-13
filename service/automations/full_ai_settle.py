@@ -151,8 +151,13 @@ async def record_vault_sends(s, account_id: str, fan_id: int, message_id: int, r
         return
     mine = (VaultSend.account_id == str(account_id), VaultSend.fan_id == int(fan_id),
             VaultSend.message_id == int(message_id))
-    have = set((await s.execute(select(VaultSend.media_id).where(*mine))).scalars())
-    if bought and have:
+    have = {
+        int(mid): bool(paid)
+        for mid, paid in (await s.execute(
+            select(VaultSend.media_id, VaultSend.was_purchased).where(*mine)
+        )).all()
+    }
+    if bought and any(not paid for paid in have.values()):
         await s.execute(update(VaultSend).where(*mine, VaultSend.was_purchased.is_not(True)).values(was_purchased=True))
     s.add_all(VaultSend(account_id=str(account_id), fan_id=int(fan_id), media_id=m, message_id=int(message_id),
                         price_cents=int(row.offer_price_cents or 0), was_purchased=True if bought else None)

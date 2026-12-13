@@ -8,10 +8,10 @@ import time
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from pathlib import Path
-from typing import AsyncIterator
+from typing import AsyncIterator, Literal
 
 from dotenv import load_dotenv
-from sqlalchemy import Engine, MetaData, create_engine, delete, event, literal, select
+from sqlalchemy import Engine, MetaData, create_engine, delete, event, literal, select, update
 from sqlalchemy import exc as sqla_exc
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
@@ -276,11 +276,23 @@ async def get_session() -> AsyncIterator[AsyncSession]:
             raise
 
 
-# SQLite takes the write lock for a DELETE even when it matches no row; probe first so idle pruners never block writers.
+# SQLite takes the write lock for a DELETE/UPDATE even when it matches no row; probe first so idle pruners never block writers.
+async def _any_row(s: AsyncSession, model, where) -> bool:
+    return (await s.execute(select(literal(1)).select_from(model).where(*where).limit(1))).first() is not None
+
+
 async def delete_if_any(s: AsyncSession, model, *where) -> int:
-    if (await s.execute(select(literal(1)).select_from(model).where(*where).limit(1))).first() is None:
+    if not await _any_row(s, model, where):
         return 0
     return (await s.execute(delete(model).where(*where))).rowcount or 0
+
+
+async def update_if_any(s: AsyncSession, model, *where, values: dict,
+                        synchronize_session: Literal["auto", False] = "auto") -> int:
+    if not await _any_row(s, model, where):
+        return 0
+    return (await s.execute(update(model).where(*where).values(**values)
+                            .execution_options(synchronize_session=synchronize_session))).rowcount or 0
 
 
 # Drop each only once its replacement exists, so a failed CREATE never leaves the table without both.

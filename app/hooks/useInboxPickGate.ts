@@ -39,10 +39,13 @@ export const allowsDisplayedInbox: ModelGroupPickGate = (aid, fanId) => {
   return displayedInboxes.size === 0;
 };
 
-export function useInboxCreators(): readonly string[] {
+export function useInboxCreators(forcedAccountId?: string | null): readonly string[] {
   const { scope } = useScope();
   const accounts = usePlatformAccounts(undefined, cellMode());
-  return useMemo(() => scope.kind === "model" ? [scope.accountId] : accounts.map((a) => a.id), [scope, accounts]);
+  return useMemo(
+    () => (forcedAccountId ? [forcedAccountId] : scope.kind === "model" ? [scope.accountId] : accounts.map((a) => a.id)),
+    [forcedAccountId, scope, accounts],
+  );
 }
 
 export function useEffectiveInbox(accountIds: readonly string[], transient?: InboxGroupPicks) {
@@ -58,12 +61,16 @@ export function useEffectiveInbox(accountIds: readonly string[], transient?: Inb
   return { scope, scopeKey: accountIds.join(","), storageKey };
 }
 
-function useModelGroupPickGate(ids: readonly string[], of: PickGate | null): ModelGroupPickGate {
+function useModelGroupPickGate(
+  ids: readonly string[],
+  of: PickGate | null,
+  forcedAccountId?: string | null,
+): ModelGroupPickGate {
   const isMember = useModelGroupMember();
   return useMemo(() => {
     const gate = scopedGate(ids, of);
-    return (aid, fanId) => isMember(aid) && (fanId == null || gate(aid, fanId));
-  }, [ids, of, isMember]);
+    return (aid, fanId) => (aid === forcedAccountId || isMember(aid)) && (fanId == null || gate(aid, fanId));
+  }, [ids, of, isMember, forcedAccountId]);
 }
 
 export function useDisplayedInboxPickGate(ids: readonly string[], of: PickGate | null) {
@@ -71,8 +78,8 @@ export function useDisplayedInboxPickGate(ids: readonly string[], of: PickGate |
   useLayoutEffect(() => registerInboxPickGate(allows), [allows]);
 }
 
-export function useInboxNotificationPick() {
-  const ids = useInboxCreators();
+export function useInboxNotificationPick(forcedAccountId?: string | null) {
+  const ids = useInboxCreators(forcedAccountId);
   const { scopeKey, scope: { of, pickKey } } = useEffectiveInbox(ids);
-  return { allows: useModelGroupPickGate(ids, of), scopeKey, pickKey };
+  return { allows: useModelGroupPickGate(ids, of, forcedAccountId), scopeKey, pickKey };
 }

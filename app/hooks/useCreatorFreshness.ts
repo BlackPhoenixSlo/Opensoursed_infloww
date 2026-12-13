@@ -25,19 +25,41 @@ export function dispatchCreatorFreshness(qc: QueryClient, principalId: string, a
 }
 
 type HashListeners = Map<string, Set<() => void>>;
-const dispatchers = new WeakMap<QueryClient, { byHash: HashListeners; off: (() => void) | null }>();
+type Dispatcher = {
+  byHash: HashListeners;
+  dirty: Set<string>;
+  off: (() => void) | null;
+  offVis: (() => void) | null;
+};
+const dispatchers = new WeakMap<QueryClient, Dispatcher>();
 
 function subscribeHash(qc: QueryClient, hash: string, onChange: () => void): () => void {
   let d = dispatchers.get(qc);
   if (!d) {
-    d = { byHash: new Map(), off: null };
+    d = { byHash: new Map(), dirty: new Set(), off: null, offVis: null };
     dispatchers.set(qc, d);
   }
-  const { byHash } = d;
+  const { byHash, dirty } = d;
   if (!d.off) {
     d.off = qc.getQueryCache().subscribe((ev) => {
-      byHash.get(ev.query.queryHash)?.forEach((l) => l());
+      const qh = ev.query.queryHash;
+      if (!byHash.has(qh)) return;
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+        dirty.add(qh);
+        return;
+      }
+      byHash.get(qh)?.forEach((l) => l());
     });
+  }
+  if (!d.offVis && typeof document !== "undefined") {
+    const onVis = () => {
+      if (document.visibilityState === "hidden" || dirty.size === 0) return;
+      const hashes = [...dirty];
+      dirty.clear();
+      for (const h of hashes) byHash.get(h)?.forEach((l) => l());
+    };
+    document.addEventListener("visibilitychange", onVis);
+    d.offVis = () => document.removeEventListener("visibilitychange", onVis);
   }
   let set = byHash.get(hash);
   if (!set) byHash.set(hash, (set = new Set()));
@@ -45,10 +67,16 @@ function subscribeHash(qc: QueryClient, hash: string, onChange: () => void): () 
   set.add(own);
   return () => {
     set.delete(own);
-    if (set.size === 0 && byHash.get(hash) === set) byHash.delete(hash);
-    if (byHash.size === 0 && d.off) {
-      d.off();
+    if (set.size === 0 && byHash.get(hash) === set) {
+      byHash.delete(hash);
+      dirty.delete(hash);
+    }
+    if (byHash.size === 0) {
+      d.off?.();
       d.off = null;
+      d.offVis?.();
+      d.offVis = null;
+      dirty.clear();
     }
   };
 }

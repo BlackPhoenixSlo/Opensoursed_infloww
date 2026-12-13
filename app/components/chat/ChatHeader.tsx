@@ -164,6 +164,7 @@ export function ChatHeader({
             </div>
             <button
               type="button"
+              data-track="chat-refresh"
               onClick={() => onRefresh()}
               className={cn(ICON_BUTTON, "hidden md:grid", RIGHT_ICON_COLOUR)}
               title="Refresh chat, fan info & re-cache"
@@ -173,6 +174,7 @@ export function ChatHeader({
             </button>
             <button
               type="button"
+              data-track="drawer-toggle"
               onPointerEnter={() => preloadQuietly(fanDrawerMod)}
               onFocus={() => preloadQuietly(fanDrawerMod)}
               onClick={onToggleInsights}

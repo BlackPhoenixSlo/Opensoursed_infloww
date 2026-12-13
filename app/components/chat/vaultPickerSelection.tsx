@@ -98,7 +98,7 @@ export function useGridSelection<T extends WithId>(opts: {
 }
 
 export function photoPreviewSrc(m: VaultMedia, accountId: string | null): string {
-  return proxyImage(m.files?.preview?.url || m.files?.full?.url, accountId) || vaultTileThumb(m, accountId);
+  return proxyImage(m.files?.preview?.url || m.files?.full?.url, accountId, m.id) || vaultTileThumb(m, accountId);
 }
 
 const PANEL = 420;

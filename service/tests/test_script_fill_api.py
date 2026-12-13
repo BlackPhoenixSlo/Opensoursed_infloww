@@ -17,6 +17,7 @@ import _agency_fixtures as fx  # noqa: E402
 import _script_fill_fixtures as sf  # noqa: E402
 import chatter_identity_cache  # noqa: E402
 import employees  # noqa: E402
+import read_cache  # noqa: E402
 import script_fill_api  # noqa: E402
 import vault_ai_vision  # noqa: E402
 import vault_jev_pass  # noqa: E402
@@ -80,6 +81,7 @@ def _sql(query: str, *args) -> list[tuple]:
     try:
         rows = con.execute(query, args).fetchall()
         con.commit()
+        read_cache.invalidate_all()
         return rows
     finally:
         con.close()

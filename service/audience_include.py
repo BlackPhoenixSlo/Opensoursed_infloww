@@ -9,7 +9,7 @@ from typing import Iterable, NamedTuple
 from sqlalchemy import func, select
 
 import of_paging
-from audiences import resolve_window_hours
+from audiences import batch_add_users, resolve_window_hours
 from db.engine import get_session
 import platforms
 from db.models import (
@@ -229,14 +229,20 @@ _crawl_list_ids_blocking = of_paging.list_member_ids
 
 
 def _build_autofence_blocking(client, of_list_id, target: set[int], *, list_page: int | None) -> dict:
-    current, truncated = of_paging.list_member_ids(client, of_list_id, list_page=list_page)
+    read_stats: dict = {}
+    current, truncated = of_paging.list_member_ids(
+        client, of_list_id, list_page=list_page, stats=read_stats)
     if truncated:
         raise AudienceHalt("fence_crawl_truncated",
                            f"list {of_list_id} member crawl incomplete (backstop or repeated page)")
     unaddable: set[int] = set()
     to_add = sorted(target - current)
+    to_remove = sorted(current - target)
+    if not to_add and not to_remove and read_stats.get("single_page", False):
+        return {"size": len(current), "unaddable": 0}
     # adds BEFORE removals
-    for uid in to_add:
+    _, rem_add = batch_add_users(client, of_list_id, to_add)
+    for uid in rem_add:
         try:
             client.add_user_to_list(of_list_id, uid)
         except Exception as e:  # noqa: BLE001 — per-user tolerance, see docstring
@@ -248,7 +254,7 @@ def _build_autofence_blocking(client, of_list_id, target: set[int], *, list_page
             unaddable.add(uid)
             log.warning("autofence add failed list=%s uid=%s (%s)",
                         of_list_id, uid, str(e).splitlines()[0][:80])
-    for uid in sorted(current - target):
+    for uid in to_remove:
         try:
             client.remove_user_from_list(of_list_id, uid)
         except Exception as e:  # noqa: BLE001 — verify below decides if it matters

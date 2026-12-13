@@ -4,19 +4,21 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { VaultGifLoop } from "./VaultGifLoop";
 import { MAX_GIF_LOOPS } from "./vaultGifLoopState";
 
-const watchers = new Map<Element, (e: { isIntersecting: boolean }[]) => void>();
+const watchers = new Map<Element, (e: { isIntersecting: boolean; target: Element }[]) => void>();
+let ioCount = 0;
 class IOMock {
-  constructor(private cb: (e: { isIntersecting: boolean }[]) => void) {}
+  constructor(private cb: (e: { isIntersecting: boolean; target: Element }[]) => void) { ioCount += 1; }
   observe(el: Element) { watchers.set(el, this.cb); }
   disconnect() { for (const [el, cb] of watchers) if (cb === this.cb) watchers.delete(el); }
-  unobserve() {}
+  unobserve(el: Element) { watchers.delete(el); }
   takeRecords() { return []; }
 }
-const see = (el: Element, on: boolean) => act(() => watchers.get(el)!([{ isIntersecting: on }]));
+const see = (el: Element, on: boolean) => act(() => watchers.get(el)!([{ isIntersecting: on, target: el }]));
 
 let load: ReturnType<typeof vi.fn<() => void>>;
 beforeEach(() => {
   watchers.clear();
+  ioCount = 0;
   vi.stubGlobal("IntersectionObserver", IOMock);
   load = vi.fn<() => void>();
   vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
@@ -79,5 +81,12 @@ describe("VaultGifLoop", () => {
     hidden.mockReturnValue(false);
     act(() => { document.dispatchEvent(new Event("visibilitychange")); });
     expect(play).toHaveBeenCalled();
+  });
+
+  it("NIZ count guard: N tiles share 1 IntersectionObserver and 1 visibilitychange listener", () => {
+    const docAdd = vi.spyOn(document, "addEventListener");
+    loops(12);
+    expect(ioCount).toBe(1);
+    expect(docAdd.mock.calls.filter(([t]) => t === "visibilitychange")).toHaveLength(1);
   });
 });

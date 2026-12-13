@@ -200,6 +200,19 @@ type RailCandidate = Pick<AccountMeta, "id" | "platform" | "live_check"> & { ses
 export const railCandidates = <T extends RailCandidate>(accounts: readonly T[]): T[] =>
   accounts.filter((a) => !a.session_dead_at && canAccount(a, "notifications"));
 
+function useStableRefs<T>(values: readonly T[]): readonly T[] {
+  const ref = useRef<readonly T[]>(values);
+  if (ref.current.length !== values.length || values.some((v, i) => v !== ref.current[i])) {
+    ref.current = values;
+  }
+  return ref.current;
+}
+
+function sameReplyState(a: ReplyState, b: ReplyState): boolean {
+  return a.text === b.text && a.outbound === b.outbound && a.seen === b.seen && a.unread === b.unread
+    && a.byBot === b.byBot && a.stale === b.stale && a.sendState === b.sendState;
+}
+
 export function useMoneyRailFeed({
   settings,
   activeAccounts,
@@ -262,25 +275,34 @@ export function useMoneyRailFeed({
       enabled: hydrated && feedReady,
       staleTime: LIST_STALE_MS,
       refetchOnWindowFocus: false,
-      // eslint-disable-next-line local/no-fixed-polling -- safety re-read of OF's feed for rows SSE missed (TODO verify: could be ssePoll)
+      // eslint-disable-next-line local/no-fixed-polling -- safety re-read of OF's feed for rows SSE missed
       refetchInterval: LIST_SAFETY_POLL_MS,
       ...gateOptions(gateOf(aid)),
     })),
   });
 
-  const dataSig = listQueries.map((q) => q.dataUpdatedAt).join(",");
+  const listDatas = useStableRefs(listQueries.map((q) => q.data));
 
   const anyRefreshing = listQueries.some((q) => q.isFetching);
 
-  const merged = useMemo<MergedItem[]>(
-    () => mergeMoneyRows(
-      queryDefs.map(({ aid, type }, i) => ({ aid, type, rows: listQueries[i]?.data })),
+  const prevMergedRef = useRef<MergedItem[]>([]);
+  const merged = useMemo<MergedItem[]>(() => {
+    const raw = mergeMoneyRows(
+      queryDefs.map(({ aid, type }, i) => ({ aid, type, rows: listDatas[i] })),
       readNotifHistory(),
       targetAccountIds,
-    ),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [dataSig, queryDefs, targetAccountIds, historyTick],
-  );
+    );
+    const prev = prevMergedRef.current;
+    const byKey = new Map<string, MergedItem>();
+    for (const item of prev) if (item.n.id != null) byKey.set(`${item.accountId}:${item.n.id}`, item);
+    const next = raw.map((item) => {
+      const hit = item.n.id != null ? byKey.get(`${item.accountId}:${item.n.id}`) : undefined;
+      return hit && hit.n === item.n && hit.typeKey === item.typeKey && hit.ts === item.ts ? hit : item;
+    });
+    if (next.length === prev.length && next.every((item, i) => item === prev[i])) return prev;
+    prevMergedRef.current = next;
+    return next;
+  }, [listDatas, queryDefs, targetAccountIds, historyTick]);
 
   const unseen = unseenCountOf(merged, seenTs);
   useEffect(() => {
@@ -366,20 +388,31 @@ export function useMoneyRailFeed({
     })),
   });
 
-  const chatSig = chatQueries.map((q) => q.dataUpdatedAt).join(",");
-  const attribSig = attribQueries.map((q) => q.dataUpdatedAt).join(",");
+  const chatDatas = useStableRefs(chatQueries.map((q) => q.data));
+  const attribDatas = useStableRefs(attribQueries.map((q) => q.data));
+  const prevRepliesRef = useRef<Map<string, ReplyState>>(new Map());
   const replyStates = useMemo(() => {
+    const prev = prevRepliesRef.current;
     const map = new Map<string, ReplyState>();
+    let same = true;
     detailTargets.forEach((t, i) => {
       const key = `${t.aid}:${t.fanId}`;
       const cached = cachedChats.rows.get(key) ?? null;
-      const detail = cachedChats.freshKeys.has(key) ? null : (chatQueries[i]?.data ?? null);
-      const st = replyStateOf(detail, cached, t.aid, lastOutboundOf(attribQueries[i]?.data));
-      if (st) map.set(key, st);
+      const detail = cachedChats.freshKeys.has(key) ? null : (chatDatas[i] ?? null);
+      const st = replyStateOf(detail, cached, t.aid, lastOutboundOf(attribDatas[i]));
+      if (st) {
+        const old = prev.get(key);
+        const kept = old && sameReplyState(old, st) ? old : st;
+        if (kept !== old) same = false;
+        map.set(key, kept);
+      } else if (prev.has(key)) {
+        same = false;
+      }
     });
+    if (same && map.size === prev.size) return prev;
+    prevRepliesRef.current = map;
     return map;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chatSig, attribSig, detailTargets, cachedChats]);
+  }, [chatDatas, attribDatas, detailTargets, cachedChats]);
 
   // Rate-limited per fan: OF can echo the old lastMessage briefly after a send, so an unguarded invalidate would spin.
   const refreshedAtRef = useRef<Map<string, number>>(new Map());

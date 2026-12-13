@@ -11,7 +11,7 @@ import media_cotag
 import platforms
 from automation_registry import register
 from ._common import bool_knob
-from automations._pools import has_media_source, pick_media
+from automations._pools import has_media_source, pick_media_with_urls
 
 log = logging.getLogger("of-relay.automation.auto_stories")
 
@@ -83,12 +83,14 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
 
     client = await asyncio.to_thread(ax._make_client, account_id)
 
-    picked_ids = await asyncio.to_thread(pick_media, pool_spec, client)
-    resolved: list[tuple[int, str]] = []
+    picked_ids, folder_urls = await asyncio.to_thread(
+        pick_media_with_urls, pool_spec, client, account_id=account_id)
+    resolved: list[tuple[int, str, bool]] = []
     for mid in picked_ids:
-        url = await asyncio.to_thread(_photo_url, client, mid)
+        cached_url = folder_urls.get(mid)
+        url = cached_url or await asyncio.to_thread(_photo_url, client, mid)
         if url:
-            resolved.append((mid, url))
+            resolved.append((mid, url, bool(cached_url)))
     if not resolved:
         return {"status": "skipped", "reason": "no_usable_photos",
                 "folder_id": folder_id}
@@ -96,7 +98,7 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
     if payload.get("dry_run"):
         return {
             "dry_run": True, "folder_id": folder_id,
-            "would_post": [mid for mid, _ in resolved],
+            "would_post": [mid for mid, _, _ in resolved],
             "remove_vault_dupe": remove_dupe,
             "posted": 0,
         }
@@ -114,7 +116,7 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
     stopped = None
     holding = False
     try:
-        for mid, url in resolved:
+        for mid, url, from_cache in resolved:
             if not ax.begin_send():
                 if not posted and not failed:
                     raise send_ops.SendRefused(503, "draining")
@@ -130,11 +132,29 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
                         return_upload=remove_dupe)
                 )
             except Exception as e:  # noqa: BLE001 — one bad pick shouldn't strand the rest
-                failed += 1
-                log.warning("auto_stories: post failed vault=%s: %s", mid, e)
-                ax.end_send()
-                holding = False
-                continue
+                from of_client import OFAPIError
+                retry_ok = False
+                if (from_cache and isinstance(e, OFAPIError)
+                        and str(e).startswith(("download failed:", "download empty"))):
+                    import relay_cache
+                    relay_cache.invalidate("vault_folder_photos", str(account_id))
+                    fresh_url = await asyncio.to_thread(_photo_url, client, mid)
+                    if fresh_url:
+                        try:
+                            result = await asyncio.to_thread(
+                                lambda u=fresh_url, mn=mention: client.post_story_from_url(
+                                    u, watermark_text=watermark_text, mention=mn,
+                                    return_upload=remove_dupe)
+                            )
+                            retry_ok = True
+                        except Exception as e2:  # noqa: BLE001
+                            e = e2
+                if not retry_ok:
+                    failed += 1
+                    log.warning("auto_stories: post failed vault=%s: %s", mid, e)
+                    ax.end_send()
+                    holding = False
+                    continue
             if remove_dupe and isinstance(result, dict) and "story" in result:
                 story = result.get("story")
                 upload = result.get("upload") or {}

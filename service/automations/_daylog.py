@@ -398,10 +398,8 @@ async def ensure_day_log(account_id: str, cfg_row, model: str, purpose: str,
 
 
 async def _load_cfg_row(account_id: str):
-    from db.engine import get_session
-    from db.models import AccountAiConfig
-    async with get_session() as s:
-        return await s.get(AccountAiConfig, str(account_id))
+    from ._ai_config import load_ai_config_row
+    return await load_ai_config_row(account_id)
 
 
 async def _load_day_log_row(account_id: str) -> dict:

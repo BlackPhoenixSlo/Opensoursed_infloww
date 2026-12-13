@@ -5,6 +5,7 @@ import json
 import logging
 import random
 import time
+import weakref
 from datetime import datetime, timedelta
 from typing import NamedTuple
 
@@ -106,6 +107,17 @@ _FOLDER_TTL_S = 300
 _folder_cache: dict[tuple[str, tuple[int, ...]], tuple[float, frozenset]] = {}
 _folder_failed: dict[tuple[str, tuple[int, ...]], float] = {}
 _folder_partial: set[tuple[str, tuple[int, ...]]] = set()
+_folder_inflight: weakref.WeakKeyDictionary[
+    asyncio.AbstractEventLoop, dict[tuple[str, int], asyncio.Task]
+] = weakref.WeakKeyDictionary()
+
+
+def _done_cleanup(inflight: dict[tuple[str, int], asyncio.Task], tkey: tuple[str, int],
+                  task: asyncio.Task) -> None:
+    if inflight.get(tkey) is task:
+        inflight.pop(tkey, None)
+    if not task.cancelled():
+        task.exception()
 
 
 def _folder_key(account_id: str, list_ids) -> tuple[str, tuple[int, ...]]:
@@ -140,7 +152,8 @@ def _folder_ids(cfg: dict) -> tuple[int, ...]:
 
 # A failed folder read returns None so the caller replies to nobody; it never widens to every fan.
 async def _folder_members(account_id: str, client, list_ids: tuple[int, ...]) -> frozenset | None:
-    key = _folder_key(account_id, list_ids)
+    aid, lids = _folder_key(account_id, list_ids)
+    key = (aid, lids)
     hit = _folder_cache.get(key)
     if hit is not None and time.monotonic() - hit[0] < _FOLDER_TTL_S:
         return hit[1]
@@ -149,36 +162,69 @@ async def _folder_members(account_id: str, client, list_ids: tuple[int, ...]) ->
     page = platforms.for_account(account_id).list_page
     members: set[int] = set()
     partial = False
-    for lid in list_ids:
+    oldest_ts: float | None = None
+    for lid in lids:
+        lkey = (aid, (lid,))
+        lhit = _folder_cache.get(lkey)
+        if lhit is not None and time.monotonic() - lhit[0] < _FOLDER_TTL_S:
+            members |= lhit[1]
+            partial = partial or (lkey in _folder_partial)
+            oldest_ts = lhit[0] if oldest_ts is None else min(oldest_ts, lhit[0])
+            continue
+        loop = asyncio.get_running_loop()
+        inflight = _folder_inflight.setdefault(loop, {})
+        tkey = (aid, lid)
+        task = inflight.get(tkey)
+        leader = task is None
+        if leader:
+            task = asyncio.create_task(
+                asyncio.to_thread(_crawl_list_ids_blocking, client, lid, list_page=page)
+            )
+            inflight[tkey] = task
+            task.add_done_callback(lambda t, d=inflight, k=tkey: _done_cleanup(d, k, t))
         try:
-            ids, truncated = await asyncio.to_thread(_crawl_list_ids_blocking, client, lid, list_page=page)
+            ids, truncated = await asyncio.shield(task)
         except Exception as e:
-            log.warning("autoreply folder read failed account=%s list=%s: %s",
-                        account_id, lid, (str(e).splitlines() or [type(e).__name__])[0][:120])
-            _folder_failed[key] = time.monotonic()
+            if leader:
+                log.warning("autoreply folder read failed account=%s list=%s: %s",
+                            account_id, lid, (str(e).splitlines() or [type(e).__name__])[0][:120])
+            now = time.monotonic()
+            _folder_failed[key] = _folder_failed[lkey] = now
             lack = lacks_reason(e)
             if lack or page is not None:
                 raise AudienceRefusal(lack or LIST_INCOMPLETE) from e
             return None
         if truncated and page is not None:
-            log.warning("autoreply folder %s on account=%s read incomplete — replying to nobody", lid, account_id)
-            _folder_failed[key] = time.monotonic()
+            if leader:
+                log.warning("autoreply folder %s on account=%s read incomplete — replying to nobody", lid, account_id)
+            now = time.monotonic()
+            _folder_failed[key] = _folder_failed[lkey] = now
             raise AudienceRefusal(LIST_INCOMPLETE)
         if truncated:
-            log.warning("autoreply folder %s on account=%s hit the paging backstop "
-                        "— replying to the members read so far", lid, account_id)
+            if leader:
+                log.warning("autoreply folder %s on account=%s hit the paging backstop "
+                            "— replying to the members read so far", lid, account_id)
             partial = True
-        members |= ids
+        lmembers = frozenset(ids)
+        stamped = time.monotonic()
+        if leader or lkey not in _folder_cache or stamped - _folder_cache[lkey][0] >= _FOLDER_TTL_S:
+            _folder_cache[lkey] = (stamped, lmembers)
+            (_folder_partial.add if truncated else _folder_partial.discard)(lkey)
+            _folder_failed.pop(lkey, None)
+        else:
+            stamped = _folder_cache[lkey][0]
+        members |= lmembers
+        oldest_ts = stamped if oldest_ts is None else min(oldest_ts, stamped)
     out = frozenset(members)
-    _folder_cache[key] = (time.monotonic(), out)
+    _folder_cache[key] = (time.monotonic() if oldest_ts is None else oldest_ts, out)
     (_folder_partial.add if partial else _folder_partial.discard)(key)
     _folder_failed.pop(key, None)
     return out
 
 
 async def _load_config(account_id: str) -> dict | None:
-    async with get_session() as s:
-        row = await s.get(AccountAiConfig, str(account_id))
+    from ._ai_config import load_ai_config_row
+    row = await load_ai_config_row(account_id)
     stored: dict = {}
     if row is not None and row.autoreply_config_json:
         try:
@@ -302,6 +348,7 @@ async def _candidates(account_id: str, cfg: dict, now: datetime) -> list[tuple[F
         rows = (await s.execute(
             select(Message.fan_id, Message.direction, Message.created_at)
             .where(Message.account_id == str(account_id),
+                   Message.direction.in_(("in", "out")),
                    Message.is_unsent.is_(False),
                    Message.created_at >= horizon)
             .order_by(Message.fan_id, Message.created_at.desc(), Message.message_id.desc())
@@ -505,6 +552,57 @@ async def _load_unreachable_ids(account_id: str) -> set[int]:
     return {int(r[0]) for r in rows}
 
 
+async def _load_cand_batch(
+    account_id: str, cands: list[tuple[Fan, datetime]], *, need_triggers: bool,
+) -> tuple[dict[int, AutoreplyState], dict[tuple[int, datetime], int], dict[int, datetime]]:
+    if not cands:
+        return {}, {}, {}
+    aid = str(account_id)
+    fids = [int(f.fan_id) for f, _ in cands]
+    min_in = min(t for _, t in cands)
+    async with get_session() as s:
+        states = {
+            int(st.fan_id): st
+            for st in (await s.execute(
+                select(AutoreplyState).where(
+                    AutoreplyState.account_id == aid,
+                    AutoreplyState.fan_id.in_(fids),
+                )
+            )).scalars().all()
+        }
+        triggers: dict[tuple[int, datetime], int] = {}
+        if need_triggers:
+            in_times = list({t for _, t in cands})
+            for fid, ts, mid in (await s.execute(
+                select(Message.fan_id, Message.created_at, func.max(Message.message_id))
+                .where(
+                    Message.account_id == aid,
+                    Message.fan_id.in_(fids),
+                    Message.direction == "in",
+                    Message.is_unsent.is_(False),
+                    Message.created_at.in_(in_times),
+                )
+                .group_by(Message.fan_id, Message.created_at)
+            )).all():
+                if ts is not None and mid is not None:
+                    triggers[(int(fid), ts)] = int(mid)
+        max_out: dict[int, datetime] = {}
+        for fid, ts in (await s.execute(
+            select(Message.fan_id, func.max(Message.created_at))
+            .where(
+                Message.account_id == aid,
+                Message.fan_id.in_(fids),
+                Message.direction == "out",
+                Message.is_unsent.is_(False),
+                Message.created_at > min_in,
+            )
+            .group_by(Message.fan_id)
+        )).all():
+            if ts is not None:
+                max_out[int(fid)] = ts
+    return states, triggers, max_out
+
+
 @register("autoreply")
 async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
     payload = payload or {}
@@ -578,6 +676,17 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
 
     cells = send_ops.cells()
     held = await send_ops.held_fans(account_id)
+    eligible_cands = [
+        (f, inbound_at) for (f, inbound_at) in cands
+        if str(int(f.fan_id)) not in held
+        and int(f.fan_id) not in hard_skip
+        and not should_skip_muted_creator(f)
+        and int(f.fan_id) not in unreachable
+        and int(f.fan_id) not in promo_spam
+    ]
+    states_by_fan, triggers_by_key, max_out_by_fan = await _load_cand_batch(
+        account_id, eligible_cands, need_triggers=cells)
+    waited_for_llm = False
     fan_refusals: dict[str, int] = {}
     sent = skipped_cap = skipped_raced = errors = 0
     skipped_restricted = 0
@@ -609,13 +718,13 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
             continue
 
         # reply_gap holds across messages; the spell anchor dedupes the same waiting message.
-        st = await _load_state(account_id, fid)
+        st = states_by_fan.get(fid)
         if st is not None and st.last_nudge_at and (now - st.last_nudge_at) < reply_gap:
             skipped_cap += 1
             continue
         # Per-message dedup: don't cover the SAME waiting message twice (a new fan
         # message → new anchor → fresh spell, so it can be covered after the gap).
-        trigger = await _inbound_id(account_id, fid, inbound_at) if cells else None
+        trigger = triggers_by_key.get((fid, inbound_at)) if cells else None
         if cells and trigger is None:
             fan_refusals["no_anchor"] = fan_refusals.get("no_anchor", 0) + 1
             continue
@@ -625,7 +734,12 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
             skipped_cap += 1
             continue
 
-        if not await _fan_still_waiting(account_id, fid, inbound_at):
+        if waited_for_llm:
+            still_waiting = await _fan_still_waiting(account_id, fid, inbound_at)
+        else:
+            out_ts = max_out_by_fan.get(fid)
+            still_waiting = out_ts is None or out_ts <= inbound_at
+        if not still_waiting:
             skipped_raced += 1
             continue
 
@@ -690,6 +804,7 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
                                    nonnative_on=nonnative_on, lang=fan_lang,
                                    painful_on=painful_on, clock=clock_line(clock_tz),
                                    v=voice_blocks, photo=photo, guardrail=guardrail)
+            waited_for_llm = True
             try:
                 res = await freed_chat(
                     budget_s=INLINE_MAX_S, model=model, messages=msgs, purpose=_PURPOSE,
@@ -809,8 +924,8 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
 
 
 async def _load_persona(account_id: str) -> str:
-    async with get_session() as s:
-        cfg = await s.get(AccountAiConfig, str(account_id))
+    from ._ai_config import load_ai_config_row
+    cfg = await load_ai_config_row(account_id)
     return compose_persona(cfg, fallback=(
         f"You are a warm, flirty {platforms.prompt_label(account_id)} creator texting a fan you've been "
         "chatting with."))

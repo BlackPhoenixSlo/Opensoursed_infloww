@@ -7,7 +7,7 @@ from collections import Counter
 from dataclasses import replace
 from datetime import datetime, timedelta
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, union
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 import automation_executor as ax
@@ -16,6 +16,7 @@ from isotime import parse_iso
 import llm_client
 import of_write
 import platforms
+import relay_cache
 import run_slot
 import send_ops
 from ._markers import strip_asides
@@ -26,8 +27,9 @@ from . import _language
 from . import _voice
 from . import send_marker_decide as smd
 from . import send_marker_store as smst
+from .welcome_compose import _bot_folder_media_id
 from .send_followup_decide import (
-    _STEP_THRESHOLDS_H, Complete, Cooldown, Effect, Entry, Resume, Save, Seen, Send, Sent, Tick,
+    _COOLING, _STEP_THRESHOLDS_H, Complete, Cooldown, Effect, Entry, Resume, Save, Seen, Send, Sent, Tick,
     Wait, _resolve_step_thresholds, decide,
 )
 from attribution import write_outbound_attribution
@@ -189,36 +191,45 @@ def _compose_user(step: int, fan_name: str, silence_hours: float,
 
 
 async def _load_ai_config(account_id: str) -> dict:
+    from ._ai_config import load_ai_config_row
+    cfg = await load_ai_config_row(account_id)
+    if cfg is None:
+        return {}
+    acts: dict = {}
+    if cfg.time_activities_json:
+        try:
+            acts = json.loads(cfg.time_activities_json) or {}
+        except Exception:
+            acts = {}
+    imgs: dict = {}
+    if cfg.time_images_json:
+        try:
+            imgs = json.loads(cfg.time_images_json) or {}
+        except Exception:
+            imgs = {}
+    return {
+        "persona": cfg.persona,
+        "tz_hours": rhythm.tz_hours_for(getattr(cfg, "timezone", None),
+                                        cfg.utc_offset),
+        "location": cfg.location,
+        "time_activities": acts,
+        "time_images": imgs,
+        "model": cfg.model,
+        "voice": getattr(cfg, "voice", None),
+        "default_fan_name": getattr(cfg, "default_fan_name", None),
+        "_voice": _voice.blocks(getattr(cfg, "voice", None)),
+    }
+
+
+
+
+async def _load_excluded_fan_ids(account_id: str) -> set[int]:
     async with get_session() as s:
-        cfg = await s.get(AccountAiConfig, account_id)
-        if cfg is None:
-            return {}
-        acts: dict = {}
-        if cfg.time_activities_json:
-            try:
-                acts = json.loads(cfg.time_activities_json) or {}
-            except Exception:
-                acts = {}
-        imgs: dict = {}
-        if cfg.time_images_json:
-            try:
-                imgs = json.loads(cfg.time_images_json) or {}
-            except Exception:
-                imgs = {}
-        return {
-            "persona": cfg.persona,
-            "tz_hours": rhythm.tz_hours_for(getattr(cfg, "timezone", None),
-                                            cfg.utc_offset),
-            "location": cfg.location,
-            "time_activities": acts,
-            "time_images": imgs,
-            "model": cfg.model,
-            "voice": getattr(cfg, "voice", None),
-            "default_fan_name": getattr(cfg, "default_fan_name", None),
-            "_voice": _voice.blocks(getattr(cfg, "voice", None)),
-        }
-
-
+        rows = (await s.execute(union(
+            select(Blacklist.fan_id),
+            select(SkipList.fan_id).where(SkipList.account_id == str(account_id)),
+        ))).all()
+    return {int(r[0]) for r in rows}
 
 
 async def _load_blacklist() -> set[int]:
@@ -300,12 +311,37 @@ async def _load_fan_message_times(
     return {"in": last_in, "out": last_out}
 
 
-async def _load_state(account_id: str) -> dict[int, Entry]:
+async def _load_due_cooldowns(account_id: str, now: datetime) -> dict[int, Entry]:
     async with get_session() as s:
         rows = (await s.execute(
-            select(FollowupState).where(FollowupState.account_id == account_id)
+            select(FollowupState).where(
+                FollowupState.account_id == account_id,
+                FollowupState.phase.in_(_COOLING),
+                FollowupState.cooldown_until.is_not(None),
+                FollowupState.cooldown_until < now,
+                FollowupState.sending_at.is_(None),
+                FollowupState.unconfirmed_at.is_(None),
+            )
         )).scalars().all()
     return {int(r.fan_id): Entry.from_row(r) for r in rows}
+
+
+async def _load_state_for_fans(account_id: str, fan_ids: list[int]) -> dict[int, Entry]:
+    if not fan_ids:
+        return {}
+    out: dict[int, Entry] = {}
+    async with get_session() as s:
+        for i in range(0, len(fan_ids), 400):
+            chunk = fan_ids[i:i + 400]
+            rows = (await s.execute(
+                select(FollowupState).where(
+                    FollowupState.account_id == account_id,
+                    FollowupState.fan_id.in_(chunk),
+                )
+            )).scalars().all()
+            for r in rows:
+                out[int(r.fan_id)] = Entry.from_row(r)
+    return out
 
 
 async def _load_bios(account_id: str, fan_ids: list[int]) -> dict[int, str]:
@@ -340,6 +376,34 @@ def _entry_values(e: Entry, now: datetime) -> dict:
         unconfirmed_at=e.unconfirmed_at,
         updated_at=now,
     )
+
+
+_ENTRY_UPDATE_COLS = (
+    "phase", "cycle", "silence_started_at", "fan_last_reply_at", "cooldown_until",
+    "messages_sent", "completed", "updated_at",
+)
+
+
+async def _save_entries_batch(account_id: str, entries: dict[int, Entry], now: datetime) -> None:
+    if not entries:
+        return
+    items = list(entries.items())
+    async with get_session() as s:
+        for i in range(0, len(items), 50):
+            chunk = items[i:i + 50]
+            rows = [
+                {"account_id": str(account_id), "fan_id": int(fid), **_entry_values(e, now)}
+                for fid, e in chunk
+            ]
+            stmt = sqlite_insert(FollowupState).values(rows)
+            await s.execute(
+                stmt.on_conflict_do_update(
+                    index_elements=["account_id", "fan_id"],
+                    set_={c: stmt.excluded[c] for c in _ENTRY_UPDATE_COLS},
+                    where=(FollowupState.sending_at.is_(None)
+                           & FollowupState.unconfirmed_at.is_(None)),
+                )
+            )
 
 
 async def _save_entry(account_id: str, fan_id: int, e: Entry, now: datetime) -> None:
@@ -425,45 +489,6 @@ async def attempt_saved(account_id: str, fan_id: int, mass_run_id: int | None,
     return any(parse_iso(str(v)) == since for v in (sent.values() if isinstance(sent, dict) else ()))
 
 
-
-# Never fall through to arbitrary folders (Streams/Posts would DM the wrong media).
-_IMAGE_FOLDER_NAMES = ("bot", "welcome script", "welcome")
-
-
-def _bot_folder_media_id(client, hour: int) -> int | None:
-    try:
-        lists = client.vault_lists(view="main", limit=100)
-    except Exception:
-        log.debug("send_followup vault_lists failed", exc_info=True)
-        return None
-    folders = lists.get("list") if isinstance(lists, dict) else lists
-    by_name: dict[str, int] = {}
-    for f in (folders or []):
-        if isinstance(f, dict) and f.get("id") is not None:
-            by_name.setdefault(str(f.get("name", "")).strip().lower(), f.get("id"))
-
-    for nm in _IMAGE_FOLDER_NAMES:
-        folder_id = by_name.get(nm)
-        if folder_id is None:
-            continue
-        try:
-            media = client.vault_media(list_id=int(folder_id), type="photo", limit=50)
-        except Exception:
-            log.debug("send_followup vault_media failed folder=%s", folder_id, exc_info=True)
-            continue
-        items = media.get("list") if isinstance(media, dict) else media
-        items = [it for it in (items or []) if isinstance(it, dict) and it.get("id")]
-        if not items:
-            continue
-        idx = min(_photo_index(hour), len(items) - 1)
-        try:
-            return int(items[idx]["id"])
-        except (TypeError, ValueError, KeyError):
-            continue
-    return None
-
-
-
 async def preview_compose(
     account_id: str, *, fan_id: int | None = None, test_name: str | None = None,
     step: int | None = None, model: str | None = None,
@@ -545,7 +570,8 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
     if not dry_run:
         # Send once: a nudge a dead attempt landed is saved as sent, never re-sent.
         await settle_landed(account_id, smd.BOOT_TS, now)
-    state = await _load_state(account_id)
+    due_cooling = await _load_due_cooldowns(account_id, now)
+    state: dict[int, Entry] = {}
 
     fx: Counter = Counter()
 
@@ -561,17 +587,24 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
                 due = eff
         return due
 
-    for fid, e in list(state.items()):
-        await _perform(fid, *decide(e, Tick(now), thresholds))
+    tick_dirty: dict[int, Entry] = {}
+    for fid, prev in due_cooling.items():
+        e, effects = decide(prev, Tick(now), thresholds)
+        fx.update(effects)
+        for eff in effects:
+            if isinstance(eff, Save):
+                tick_dirty[fid] = e
+            elif isinstance(eff, Resume):
+                state[fid] = e
+    await _save_entries_batch(account_id, tick_dirty, now)
 
     provider = llm_client.MODELS[model].provider
     if not await llm_client.llm_key_available(account_id, provider, _PURPOSE):
         return {"no_llm_key": provider, "transitioned": fx[Resume()], "followups_sent": 0}
 
-    blacklist = await _load_blacklist()
-    skip_ids = await _load_skip_list(account_id)
+    excluded = await _load_excluded_fan_ids(account_id)
     eligible = [f for f in await _load_eligible_fans(account_id, limit)
-                if f["fan_id"] not in blacklist and f["fan_id"] not in skip_ids]
+                if f["fan_id"] not in excluded]
 
     import audience_include as _audiences
     audience_stats: dict = {}
@@ -580,6 +613,10 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
         stats=audience_stats))
     eligible = [f for f in eligible if f["fan_id"] in _kept]
     eligible_ids = [f["fan_id"] for f in eligible]
+
+    missing_state_ids = [fid for fid in eligible_ids if fid not in state]
+    if missing_state_ids:
+        state.update(await _load_state_for_fans(account_id, missing_state_ids))
 
     msg_times = await _load_last_message_times(account_id, eligible_ids)
     bios = await _load_bios(account_id, eligible_ids)
@@ -601,6 +638,9 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
     key_error = None
     image_attached = 0
     first_error: str | None = None
+    slot_mid = _slot_image_id(cfg, hour) if with_image else None
+    bot_folder_empty = False
+    slot_lost = False
 
     def _note_error(what: str) -> None:
         nonlocal errors, first_error
@@ -608,164 +648,193 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
         if first_error is None:
             first_error = " ".join(str(what).split())[:240]
 
-    for fan in eligible:
-        fid = fan["fan_id"]
-        if reason := burst_refusal(account_id, fid):
-            burst_refused = reason
-            continue
-        times = msg_times.get(fid, {"in": None, "out": None})
-        e, effects = decide(state.get(fid) or Entry(),
-                            Seen(now, times["in"], times["out"], fid in guard_ids), thresholds)
-        due = await _perform(fid, e, effects)
-        if due is None or str(fid) in held:
-            continue
-        if await ax.fan_on_cooldown(account_id, fid):
-            skipped_cooldown += 1
-            continue
-        # One bot message per fan per cycle: don't race the other senders.
-        if not await ax.acquire_fan_lease(account_id, fid, "send_followup"):
-            skipped_locked += 1
-            continue
-        sent_ok = False
-        try:
+    pending_saves: dict[int, Entry] = {}
+    try:
+        for fan in eligible:
+            fid = fan["fan_id"]
+            if reason := burst_refusal(account_id, fid):
+                burst_refused = reason
+                continue
+            times = msg_times.get(fid, {"in": None, "out": None})
+            prev = state.get(fid)
+            e, effects = decide(prev or Entry(),
+                                Seen(now, times["in"], times["out"], fid in guard_ids), thresholds)
+            fx.update(effects)
+            due = None
+            for eff in effects:
+                if isinstance(eff, Save):
+                    if prev is None or e != prev:
+                        pending_saves[fid] = e
+                    state[fid] = e
+                elif isinstance(eff, Resume):
+                    state[fid] = e
+                elif isinstance(eff, Send):
+                    due = eff
+            if due is None or str(fid) in held:
+                continue
+            if await ax.fan_on_cooldown(account_id, fid):
+                skipped_cooldown += 1
+                continue
+            # One bot message per fan per cycle: don't race the other senders.
+            if not await ax.acquire_fan_lease(account_id, fid, "send_followup"):
+                skipped_locked += 1
+                continue
+            sent_ok = False
             try:
-                res = await freed_chat(
-                    budget_s=rhythm.INLINE_MAX_S,
-                    model=model,
-                    messages=[
-                        {"role": "system", "content": _compose_system(
-                            cfg, tod, activity, clock,
-                            fan["name"], bios.get(fid, ""),
-                            _language.resolve_language(account_lang, fan.get("lang")), label)},
-                        {"role": "user", "content": _compose_user(
-                            due.step, fan["name"], due.silence_hours,
-                            fan_address(cfg))},
-                    ],
-                    purpose=_PURPOSE,
-                    account_id=account_id,
-                    fan_id=fid,
-                    temperature=_TEMPERATURE,
-                )
-            except run_slot.SlotLost:
-                raise
-            except LLMCapExceeded:
-                cap_hit = True
-                log.warning("send_followup daily LLM cap reached account=%s — stopping",
-                            account_id)
-                break
-            except llm_client.LLMKeyError as exc:
-                key_error = llm_client.key_error_payload(exc)
-                break
-            except Exception as gen_exc:
-                _note_error(f"generate: {gen_exc}")
-                log.warning("send_followup generate failed account=%s fan=%s",
-                            account_id, fid, exc_info=True)
-                continue
-
-            text = apply_word_restriction(strip_asides(getattr(res, "content", "") or ""),
-                                          restrict=restrict)
-            if strip_emoji_on:
-                text = strip_emojis(text)
-            if not text:
-                _note_error("empty draft after filters")
-                log.warning("send_followup empty draft account=%s fan=%s "
-                            "(model returned nothing, or filters stripped it all)",
-                            account_id, fid)
-                continue
-
-            # msg_times predates the loop and the generate takes minutes: re-read so a fan who just wrote goes to reply_cooldown.
-            fresh = await _load_fan_message_times(account_id, fid)
-            e, effects = decide(e, Seen(now, fresh["in"], fresh["out"], fid in guard_ids),
-                                thresholds)
-            due = await _perform(fid, e, effects)
-            if due is None:
-                continue
-
-            if dry_run:
-                sent += 1
-                continue
-
-            media_files: list[int] = []
-            if with_image:
-                mid = _slot_image_id(cfg, hour)
-                if mid is None:
-                    client_for_vault = await asyncio.to_thread(ax._make_client, account_id)
-                    mid = await asyncio.to_thread(_bot_folder_media_id, client_for_vault, hour)
-                if mid is not None and not burst_refusal(account_id, fid, [{"media_files": [mid]}]):
-                    media_files = [mid]
-
-            client = await asyncio.to_thread(ax._make_client, account_id)
-            try:
-                # The send-once marker is committed before OF can take anything; the DM-rate wait stays outside it.
-                await dm_rate.turn(account_id)
-                ctx = {"step": due.step, "cycle": e.cycle} if send_ops.cells() else {"step": due.step}
-                e = replace(e, sending_at=datetime.utcnow(), sending_ctx=ctx)
-                await _save_entry(account_id, fid, e, now)
-            except Exception as exc:
-                _note_error(f"mark: {exc}")
-                log.warning("send_followup mark failed account=%s fan=%s",
-                            account_id, fid, exc_info=True)
-                continue
-            try:
-                outcome = await send_ops.automated(
-                    account_id, "followup", fid, f"{e.sending_ctx.get('cycle')}:{due.step}",
-                    lambda: send_dropping_bad_media(client, fid, text, media_files, log=log,
-                                                    send_purpose="gated"),
-                    revive=revive_outcome)
-                result = outcome.result
-            except Exception as exc:
-                if reason := send_ops.refusal_reason(exc):
-                    await smst.clear(FollowupState, _keys(account_id, fid), if_sending_at=e.sending_at)
-                    send_ops.skip_fan(exc, reason=reason)
-                    continue
-                _note_error(f"send: {exc}")
-                unreachable = await skip_unreachable_fan(account_id, fid, exc, log=log)
-                if not unreachable:
-                    # A lapsed-sub fan raises on every send and state advances only on a returned send, so without this probe the same nudge re-fires every tick.
-                    await quarantine_if_undeliverable(client, account_id, fid)
-                # Send once: may have sent -> unconfirmed, never re-sent by a tick; surely not -> the marker goes. Write only while this attempt's mark stands.
-                keys = _keys(account_id, fid)
-                match smd.failure_outcome(0, 0, True, of_write._may_have_sent(exc),
-                                          unreachable=unreachable):
-                    case smd.UNCONFIRMED:
-                        await smst.unconfirm(FollowupState, keys, e.sending_at)
-                    case smd.CLEAR:
-                        await smst.clear(FollowupState, keys, if_sending_at=e.sending_at)
-                log.warning("send_followup send failed account=%s fan=%s",
-                            account_id, fid, exc_info=True)
-                continue
-
-            if outcome.media_landed:
-                image_attached += 1
-
-            msg_id = result.get("id") if isinstance(result, dict) else None
-            if msg_id:
-                await write_outbound_attribution(
-                    account_id=account_id,
-                    fan_id=int(fid),
-                    message_id=int(msg_id),
-                    sent_by_employee_id=None,
-                    automation_kind=_PURPOSE,
-                    body=str(result.get("text") or text),
-                    price_cents=0,
-                    created_at=ax._parse_iso(result.get("createdAt")) or datetime.utcnow(),
-                    emit_live=True,
-                )
-
-            e, effects = decide(e, Sent(due.step, now), thresholds)
-            await _perform(fid, e, effects)
-            sent += 1
-            sent_ok = True
-        finally:
-            # Keep the lease (let it expire) and rest the fan on a confirmed send; release only when nothing went out.
-            if sent_ok:
+                if pending_saves:
+                    await _save_entries_batch(account_id, pending_saves, now)
+                    pending_saves.clear()
                 try:
-                    await ax.start_fan_cooldown(account_id, fid)
-                except Exception:
-                    log.warning("send_followup cooldown set failed account=%s fan=%s",
+                    res = await freed_chat(
+                        budget_s=rhythm.INLINE_MAX_S,
+                        model=model,
+                        messages=[
+                            {"role": "system", "content": _compose_system(
+                                cfg, tod, activity, clock,
+                                fan["name"], bios.get(fid, ""),
+                                _language.resolve_language(account_lang, fan.get("lang")), label)},
+                            {"role": "user", "content": _compose_user(
+                                due.step, fan["name"], due.silence_hours,
+                                fan_address(cfg))},
+                        ],
+                        purpose=_PURPOSE,
+                        account_id=account_id,
+                        fan_id=fid,
+                        temperature=_TEMPERATURE,
+                    )
+                except run_slot.SlotLost:
+                    slot_lost = True
+                    raise
+                except LLMCapExceeded:
+                    cap_hit = True
+                    log.warning("send_followup daily LLM cap reached account=%s — stopping",
+                                account_id)
+                    break
+                except llm_client.LLMKeyError as exc:
+                    key_error = llm_client.key_error_payload(exc)
+                    break
+                except Exception as gen_exc:
+                    _note_error(f"generate: {gen_exc}")
+                    log.warning("send_followup generate failed account=%s fan=%s",
                                 account_id, fid, exc_info=True)
-            else:
-                await ax.release_fan_lease(account_id, fid)
+                    continue
+
+                text = apply_word_restriction(strip_asides(getattr(res, "content", "") or ""),
+                                              restrict=restrict)
+                if strip_emoji_on:
+                    text = strip_emojis(text)
+                if not text:
+                    _note_error("empty draft after filters")
+                    log.warning("send_followup empty draft account=%s fan=%s "
+                                "(model returned nothing, or filters stripped it all)",
+                                account_id, fid)
+                    continue
+
+                # msg_times predates the loop and the generate takes minutes: re-read so a fan who just wrote goes to reply_cooldown.
+                fresh = await _load_fan_message_times(account_id, fid)
+                e, effects = decide(e, Seen(now, fresh["in"], fresh["out"], fid in guard_ids),
+                                    thresholds)
+                due = await _perform(fid, e, effects)
+                if due is None:
+                    continue
+
+                if dry_run:
+                    sent += 1
+                    continue
+
+                client = await asyncio.to_thread(ax._make_client, account_id)
+
+                media_files: list[int] = []
+                if with_image:
+                    mid = slot_mid
+                    if mid is None and not bot_folder_empty:
+                        try:
+                            mid = await asyncio.to_thread(
+                                _bot_folder_media_id, client, hour,
+                                account_id=account_id, raise_on_error=True)
+                        except Exception:
+                            mid = None
+                        else:
+                            if mid is None:
+                                bot_folder_empty = True
+                    if mid is not None and not burst_refusal(account_id, fid, [{"media_files": [mid]}]):
+                        media_files = [mid]
+                try:
+                    # The send-once marker is committed before OF can take anything; the DM-rate wait stays outside it.
+                    await dm_rate.turn(account_id)
+                    ctx = {"step": due.step, "cycle": e.cycle} if send_ops.cells() else {"step": due.step}
+                    e = replace(e, sending_at=datetime.utcnow(), sending_ctx=ctx)
+                    await _save_entry(account_id, fid, e, now)
+                except Exception as exc:
+                    _note_error(f"mark: {exc}")
+                    log.warning("send_followup mark failed account=%s fan=%s",
+                                account_id, fid, exc_info=True)
+                    continue
+                try:
+                    outcome = await send_ops.automated(
+                        account_id, "followup", fid, f"{e.sending_ctx.get('cycle')}:{due.step}",
+                        lambda: send_dropping_bad_media(client, fid, text, media_files, log=log,
+                                                        send_purpose="gated"),
+                        revive=revive_outcome)
+                    result = outcome.result
+                except Exception as exc:
+                    if reason := send_ops.refusal_reason(exc):
+                        await smst.clear(FollowupState, _keys(account_id, fid), if_sending_at=e.sending_at)
+                        send_ops.skip_fan(exc, reason=reason)
+                        continue
+                    _note_error(f"send: {exc}")
+                    unreachable = await skip_unreachable_fan(account_id, fid, exc, log=log)
+                    if not unreachable:
+                        # A lapsed-sub fan raises on every send and state advances only on a returned send, so without this probe the same nudge re-fires every tick.
+                        await quarantine_if_undeliverable(client, account_id, fid)
+                    # Send once: may have sent -> unconfirmed, never re-sent by a tick; surely not -> the marker goes. Write only while this attempt's mark stands.
+                    keys = _keys(account_id, fid)
+                    match smd.failure_outcome(0, 0, True, of_write._may_have_sent(exc),
+                                              unreachable=unreachable):
+                        case smd.UNCONFIRMED:
+                            await smst.unconfirm(FollowupState, keys, e.sending_at)
+                        case smd.CLEAR:
+                            await smst.clear(FollowupState, keys, if_sending_at=e.sending_at)
+                    log.warning("send_followup send failed account=%s fan=%s",
+                                account_id, fid, exc_info=True)
+                    continue
+
+                if outcome.media_landed:
+                    image_attached += 1
+                elif media_files and slot_mid is None:
+                    relay_cache.invalidate("bot_folder_photos", str(account_id))
+
+                msg_id = result.get("id") if isinstance(result, dict) else None
+                if msg_id:
+                    await write_outbound_attribution(
+                        account_id=account_id,
+                        fan_id=int(fid),
+                        message_id=int(msg_id),
+                        sent_by_employee_id=None,
+                        automation_kind=_PURPOSE,
+                        body=str(result.get("text") or text),
+                        price_cents=0,
+                        created_at=ax._parse_iso(result.get("createdAt")) or datetime.utcnow(),
+                        emit_live=True,
+                    )
+
+                e, effects = decide(e, Sent(due.step, now), thresholds)
+                await _perform(fid, e, effects)
+                sent += 1
+                sent_ok = True
+            finally:
+                # Keep the lease (let it expire) and rest the fan on a confirmed send; release only when nothing went out.
+                if sent_ok:
+                    try:
+                        await ax.start_fan_cooldown(account_id, fid)
+                    except Exception:
+                        log.warning("send_followup cooldown set failed account=%s fan=%s",
+                                    account_id, fid, exc_info=True)
+                else:
+                    await ax.release_fan_lease(account_id, fid)
+    finally:
+        if pending_saves and not slot_lost:
+            await _save_entries_batch(account_id, pending_saves, now)
 
     return {
         "eligible": len(eligible),

@@ -13,6 +13,8 @@ from typing import Any
 
 from sqlalchemy import select, update
 
+import permission_cache
+import read_cache
 import vault_mirror
 from db.engine import get_session
 from db.models import VaultItem
@@ -212,6 +214,12 @@ def cluster(items: list[dict], threshold: int) -> list[dict]:
 
 
 async def load_fingerprints(account_id: str, allowed: frozenset[int] | None = None) -> tuple[list[dict], int]:
+    key = ("vault_fingerprints", str(account_id)) if allowed is None else None
+    if key is not None:
+        hit, cached = read_cache.get(("vault_items",), key, ttl_s=permission_cache.TTL_S)
+        if hit:
+            return [dict(it) for it in cached[0]], cached[1]
+        st = read_cache.stamp(("vault_items",))
     async with get_session() as s:
         q = (
             select(VaultItem.media_id, VaultItem.kind, VaultItem.created_at,
@@ -233,17 +241,37 @@ async def load_fingerprints(account_id: str, allowed: frozenset[int] | None = No
         items.append({"media_id": int(mid), "kind": kind, "created_at": created,
                       "duration": dur, "md5": md5, "dhash": dh, "ahash": ah,
                       "send_count": int(sends or 0)})
+    if key is not None:
+        read_cache.store(("vault_items",), key, (tuple(items), unhashed), st)
+        return [dict(it) for it in items], unhashed
     return items, unhashed
+
+
+def _copy_clusters(res: dict[str, Any]) -> dict[str, Any]:
+    return {
+        **res,
+        "hashed": {},
+        "clusters": [
+            {**c, "original": dict(c["original"]), "dupes": [dict(d) for d in c["dupes"]]}
+            for c in res["clusters"]
+        ],
+    }
 
 
 async def find_duplicates(account_id: str, threshold: int = DEFAULT_THRESHOLD,
                           *, rehash: bool = True,
                           allowed: frozenset[int] | None = None) -> dict[str, Any]:
     threshold = max(0, min(MAX_THRESHOLD, int(threshold)))
+    ckey = ("vault_dupes_clusters", str(account_id), threshold) if (not rehash and allowed is None) else None
+    if ckey is not None:
+        hit, cached = read_cache.get(("vault_items",), ckey, ttl_s=permission_cache.TTL_S)
+        if hit:
+            return _copy_clusters(cached)
+        st = read_cache.stamp(("vault_items",))
     hashed = await ensure_hashes(account_id, allowed=allowed) if rehash else {}
     items, unhashed = await load_fingerprints(account_id, allowed=allowed)
     clusters = await asyncio.to_thread(cluster, items, threshold)
-    return {
+    res = {
         "threshold": threshold,
         "scanned": len(items),
         "unhashed": unhashed,
@@ -252,6 +280,10 @@ async def find_duplicates(account_id: str, threshold: int = DEFAULT_THRESHOLD,
         "hashed": hashed,
         "clusters": clusters,
     }
+    if ckey is not None:
+        read_cache.store(("vault_items",), ckey, res, st)
+        return _copy_clusters(res)
+    return res
 
 
 # Hashes come from cached thumbs, cached only when something renders or describes them, so a scan saw only what the operator had scrolled past; Duplicates now backfills every missing thumb in the background.

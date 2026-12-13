@@ -52,24 +52,49 @@ _PROMO_MARKERS = ("m-editor-", "onlyfans.com", "<strong>", "<em>")
 
 
 # Conservative on purpose: missing a chatty creator-bot costs cents; ignoring a real fan costs the fan.
-async def load_promo_spam_ids(account_id) -> set[int]:
-    if not platforms.usd_ledger(str(account_id)):
+async def load_promo_spam_ids(account_id, *, fan_ids=None) -> set[int]:
+    aid = str(account_id)
+    if not platforms.usd_ledger(aid):
         return set()
+    scoped: list[int] | None = None
+    if fan_ids is not None:
+        scoped = sorted({int(f) for f in fan_ids})
+        if not scoped:
+            return set()
+    else:
+        import permission_cache
+        import read_cache
+        tables = ("fans", "messages")
+        key = ("promo_spam_ids", aid)
+        hit, cached = read_cache.get(tables, key, account_id=aid, ttl_s=permission_cache.TTL_S)
+        if hit:
+            return set(cached)
+        st = read_cache.stamp(tables, account_id=aid)
+    base = (
+        Fan.account_id == aid,
+        Fan.source == "creator_we_follow",
+        func.coalesce(Fan.lifetime_spend_cents, 0) == 0,
+        func.coalesce(Fan.turn_counter, 0) == 0,
+        select(Message.message_id).where(
+            Message.account_id == Fan.account_id,
+            Message.fan_id == Fan.fan_id,
+            Message.direction == "in",
+            or_(*[Message.body.contains(m) for m in _PROMO_MARKERS]),
+        ).exists(),
+    )
     async with get_session() as s:
-        rows = (await s.execute(
-            select(Fan.fan_id)
-            .where(Fan.account_id == str(account_id),
-                   Fan.source == "creator_we_follow",
-                   func.coalesce(Fan.lifetime_spend_cents, 0) == 0,
-                   func.coalesce(Fan.turn_counter, 0) == 0,
-                   select(Message.message_id).where(
-                       Message.account_id == Fan.account_id,
-                       Message.fan_id == Fan.fan_id,
-                       Message.direction == "in",
-                       or_(*[Message.body.contains(m) for m in _PROMO_MARKERS]),
-                   ).exists())
-        )).all()
-    return {int(r[0]) for r in rows}
+        if scoped is not None:
+            found_set: set[int] = set()
+            for i in range(0, len(scoped), 500):
+                rows = (await s.execute(
+                    select(Fan.fan_id).where(*base, Fan.fan_id.in_(scoped[i:i + 500]))
+                )).all()
+                found_set.update(int(r[0]) for r in rows)
+            return found_set
+        rows = (await s.execute(select(Fan.fan_id).where(*base))).all()
+    found = frozenset(int(r[0]) for r in rows)
+    read_cache.store(tables, key, found, st, account_id=aid)
+    return set(found)
 
 
 def should_skip_muted_creator(fan) -> bool:

@@ -11,6 +11,8 @@ from typing import Any, NamedTuple
 
 from sqlalchemy import or_, select
 
+import permission_cache
+import read_cache
 from db.engine import get_session
 from db.models import Fan, Message, VaultFolder, VaultFolderItem, VaultItem, VaultSend
 from jsonsafe import load_dict
@@ -149,17 +151,25 @@ def choose_media(ids: list[int], groups: list[list[int]], gone: set[int], seed: 
 async def folder_media(account_id: str, ref: str) -> list[int]:
     kind, _, raw_id = ref.partition(":")
     fid = int(raw_id)
+    tables = ("vault_items", "vault_folders", "vault_folder_items") if kind == "vf" else ("vault_items",)
+    key = ("wcfi_folder_media", str(account_id), ref)
+    hit, cached = read_cache.get(tables, key, ttl_s=permission_cache.TTL_S)
+    if hit:
+        return list(cached)
+    st = read_cache.stamp(tables)
     live = (VaultItem.account_id == str(account_id), VaultItem.removed_at.is_(None),
             VaultItem.kind.in_(("photo", "video")))
     async with get_session() as s:
         if kind == "vf":
-            return [int(m) for m in (await s.execute(
+            out = [int(m) for m in (await s.execute(
                 select(VaultItem.media_id)
                 .join(VaultFolderItem, (VaultFolderItem.account_id == VaultItem.account_id)
                       & (VaultFolderItem.media_id == VaultItem.media_id))
                 .join(VaultFolder, VaultFolder.id == VaultFolderItem.folder_id)
                 .where(*live, VaultFolderItem.folder_id == fid, VaultFolder.account_id == str(account_id),
                        VaultFolder.deleted_at.is_(None)))).scalars()]
+            read_cache.store(tables, key, tuple(out), st)
+            return out
         rows = (await s.execute(select(VaultItem.media_id, VaultItem.of_folder_ids).where(
             *live, VaultItem.of_folder_ids.like(f"%{fid}%")))).all()
     out = []
@@ -170,6 +180,7 @@ async def folder_media(account_id: str, ref: str) -> list[int]:
             continue
         if isinstance(ids, list) and any(str(x) == str(fid) for x in ids):
             out.append(int(mid))
+    read_cache.store(tables, key, tuple(out), st)
     return out
 
 

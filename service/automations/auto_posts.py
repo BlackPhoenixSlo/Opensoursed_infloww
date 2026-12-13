@@ -144,7 +144,7 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
     employee_id = await _employee_id()
 
     client = await asyncio.to_thread(ax._make_client, account_id)
-    media_files = await asyncio.to_thread(pick_media, spec, client)
+    media_files = await asyncio.to_thread(pick_media, spec, client, account_id=account_id)
     if not text and not media_files:
         log.warning("auto_posts: media pool resolved empty + no text — skipping item")
         remaining = await _drip_rest(account_id, rest, employee_id, cycle, anchor)
@@ -159,7 +159,7 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
             "media_count": spec.get("preview_media_count"),
         }
         if has_media_source(preview_spec):
-            preview_files = await asyncio.to_thread(pick_media, preview_spec, client)
+            preview_files = await asyncio.to_thread(pick_media, preview_spec, client, account_id=account_id)
             for pid in preview_files:
                 if pid not in media_files:
                     media_files.append(pid)

@@ -208,6 +208,14 @@ def case_nopic_knobs():
     assert lim["rate_nopic_asks"] == [0, 5] and lim["rate_nopic_wait_min"] == [15, 1440], lim
 
 
+def case_bot_chat_cap_knob():
+    assert DEFAULTS.bot_max_fan_messages == 30 and DEFAULTS.to_json()["bot_max_fan_messages"] == 30
+    assert Settings.from_steps({"tuning": {"bot_max_fan_messages": 500}}).bot_max_fan_messages == 100
+    assert ws.validate({"bot_max_fan_messages": -1}) == {"bot_max_fan_messages": "must be 0 to 100"}
+    assert ws.validate({"bot_max_fan_messages": 0}) == {}
+    assert ws.limits_json()["bot_max_fan_messages"] == [0, 100]
+
+
 def case_second_discount_trigger_choice():
     assert DEFAULTS.second_discount_when == "any" and DEFAULTS.to_json()["second_discount_when"] == "any"
     for when in ws.SECOND_DISCOUNT_WHEN:

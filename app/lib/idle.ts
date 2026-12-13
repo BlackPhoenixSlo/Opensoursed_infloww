@@ -1,13 +1,50 @@
 export const USER_INPUT_EVENTS = ["pointerdown", "pointermove", "keydown", "wheel", "touchstart"] as const;
+const MOVE_THROTTLE_MS = 250;
+const OPTS = { capture: true, passive: true } as const;
+
+const byEvent = new Map<string, Set<() => void>>();
+const handlers = new Map<string, EventListener>();
+let lastMoveAt = -Infinity;
+
+function fire(type: string) {
+  if (type === "pointermove") {
+    const now = Date.now();
+    if (now >= lastMoveAt && now - lastMoveAt < MOVE_THROTTLE_MS) return;
+    lastMoveAt = now;
+  }
+  const set = byEvent.get(type);
+  if (set) for (const fn of [...set]) fn();
+}
 
 export function onUserInput(
   onInput: () => void,
   events: readonly string[] = USER_INPUT_EVENTS,
 ): () => void {
-  const opts = { capture: true, passive: true } as const;
-  for (const e of events) window.addEventListener(e, onInput, opts);
+  for (const e of events) {
+    let set = byEvent.get(e);
+    if (!set) {
+      byEvent.set(e, (set = new Set()));
+      const h: EventListener = () => fire(e);
+      handlers.set(e, h);
+      window.addEventListener(e, h, OPTS);
+    }
+    set.add(onInput);
+  }
   return () => {
-    for (const e of events) window.removeEventListener(e, onInput, opts);
+    for (const e of events) {
+      const set = byEvent.get(e);
+      if (!set) continue;
+      set.delete(onInput);
+      if (set.size === 0) {
+        byEvent.delete(e);
+        const h = handlers.get(e);
+        if (h) {
+          handlers.delete(e);
+          window.removeEventListener(e, h, OPTS);
+        }
+        if (e === "pointermove") lastMoveAt = -Infinity;
+      }
+    }
   };
 }
 

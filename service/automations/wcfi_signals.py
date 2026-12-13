@@ -323,20 +323,23 @@ def _keep(k: tuple[str, int], saved: dict) -> None:
         log.info("wcfi_sig unsaved_dropped account=%s fan=%s", old[0], old[1])
 
 
-async def _save_unsaved(account_id: str, fans: dict, end: float) -> None:
+async def _save_unsaved(account_id: str, fans: dict, end: float) -> bool:
     mine = [(k, v) for k, v in _unsaved.items() if k[0] == str(account_id)]
     for k, saved in mine:
         _mark(fans.get(k[1]), saved)
+    awaited = False
     for k, saved in mine:
         if time.monotonic() >= end:
             break
         if k not in _unsaved:
             continue
+        awaited = True
         try:
             if await _commit(account_id, k[1], saved) is not None:
                 _unsaved.pop(k, None)
         except Exception as e:
             log.info("wcfi_sig save_failed account=%s fan=%s reason=save:%s", account_id, k[1], type(e).__name__)
+    return awaited
 
 
 def _merge(have: dict, saved: dict) -> dict:
@@ -439,7 +442,7 @@ def _p95(xs: list[int]) -> int | None:
 
 async def prepass(account_id: str, by_fan: dict, fans: dict, settings, *, keys: bool, now: datetime,
                   payers=frozenset(), blocked=frozenset(), handoff_ids=frozenset(),
-                  requeue: bool = False) -> dict[str, Any]:
+                  requeue: bool = False, rate_reads: dict | None = None) -> dict[str, Any]:
     stats = dict.fromkeys(("due", "asked", "attempts", "ok", "failed", "timeouts", "capped", "stopped",
                            "deadline"), 0)
     on = enabled()
@@ -451,15 +454,34 @@ async def prepass(account_id: str, by_fan: dict, fans: dict, settings, *, keys: 
         w.c.signal = _signal(w.ppv, w.minor, w.have if probs is None else probs, why, pw)
 
     t0 = time.monotonic()
-    await _save_unsaved(account_id, fans, t0 + DEADLINE_S)
+    saved_any = await _save_unsaved(account_id, fans, t0 + DEADLINE_S)
     retried = time.monotonic() - t0
+    refreshed_paid: set[int] = set()
+    if saved_any and rate_reads:
+        recheck_ids = [
+            m for fid, rd in rate_reads.items()
+            if fid in by_fan and not rd.paid_any
+            for k in wcfi_rate._PAID_KEYS
+            if (m := wcfi_rate._msg_id(wcfi_rate.state_of(fans.get(fid)).get(k))) is not None
+        ]
+        if recheck_ids:
+            refreshed_paid = await wcfi_rate.paid_message_ids(account_id, recheck_ids)
     for fid, c in by_fan.items():
         f, v = fans.get(fid), c
         try:
             v = _as_asked(c, f, handoff_ids)
             ppv = due(f, v, settings, now=now, payer=fid in payers, blocked=fid in blocked)
-            if ppv is not None and await wcfi_rate._paid(account_id, wcfi_rate.state_of(f)):
-                ppv = None
+            if ppv is not None:
+                rd = rate_reads.get(fid) if rate_reads is not None else None
+                if rd is not None:
+                    paid = rd.paid_any or (bool(refreshed_paid) and any(
+                        (m := wcfi_rate._msg_id(wcfi_rate.state_of(f).get(k))) is not None and m in refreshed_paid
+                        for k in wcfi_rate._PAID_KEYS
+                    ))
+                else:
+                    paid = await wcfi_rate._paid(account_id, wcfi_rate.state_of(f))
+                if paid:
+                    ppv = None
             minor = minor_due(f, v, now=now, blocked=fid in blocked)
         except Exception as e:
             why = f"error:{type(e).__name__}"

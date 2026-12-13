@@ -401,6 +401,61 @@ describe("perfLog wiring", () => {
     const b = await bootPerf(["event", "long-animation-frame"]);
     expect(b.types()).toEqual(["event"]);
   });
+  it("onFrames defers topScripts to idle flush and includes renderMs, styleMs, hadInput, route and tabAgeS", () => {
+    const po = fakePO(["event", "long-animation-frame"]);
+    const { obs, out } = setup(() => 0, { route: () => "/messages-pro/10/20", tabAgeS: () => 420 });
+    obs.start();
+    const urlCtor = vi.spyOn(globalThis, "URL");
+    po.deliver("long-animation-frame", [{
+      startTime: 100, duration: 150, blockingDuration: 100, renderStart: 200, styleAndLayoutStart: 220,
+      firstUIEventTimestamp: 95,
+      scripts: [{ duration: 60, sourceURL: `${window.location.origin}/_next/static/chunks/app.js`, sourceFunctionName: "onClick", invokerType: "event-listener" }],
+    }]);
+    expect(urlCtor).not.toHaveBeenCalled();
+    urlCtor.mockRestore();
+    po.deliver("event", [{
+      startTime: 500, processingStart: 525.4, processingEnd: 610.9, duration: 280, interactionId: 7, target: null,
+    }]);
+    obs.flush();
+    expect(out[0]).toEqual(["frame", {
+      blockingMs: 100, durationMs: 150, renderMs: 50, styleMs: 30, hadInput: true,
+      s1File: "app.js", s1Fn: "onClick", s1Inv: "event-listener", s1Ms: 60,
+      route: "/messages-pro/10/20", tabAgeS: 420,
+    }]);
+    expect(out[1][0]).toBe("input");
+    expect(out[1][1]).toMatchObject({
+      durationMs: 280, inputMs: 25.4, procMs: 85.5, route: "/messages-pro/10/20", tabAgeS: 420,
+    });
+  });
+
+  it("recordSlow skips DOM walk for non-interaction and sub-threshold event entries", async () => {
+    const b = await bootPerf(["event"]);
+    b.setPerfIdentity("chatter", "7");
+    document.body.innerHTML = '<button id="b">x</button>';
+    const btn = document.getElementById("b")!;
+    const getAttr = vi.spyOn(Element.prototype, "getAttribute");
+    b.deliver("event", [
+      { duration: 300, interactionId: 0, target: btn },
+      { duration: 150, interactionId: 1, target: btn },
+    ]);
+    expect(getAttr).not.toHaveBeenCalled();
+    b.deliver("event", [{ startTime: 100, processingStart: 120, processingEnd: 260, duration: 310, interactionId: 2, target: btn }]);
+    window.dispatchEvent(new Event("pagehide"));
+    const slow = b.perf.perfSnapshot().find((e) => e.kind === "interaction.slow");
+    expect(slow?.meta).toMatchObject({ name: "button", count: 1, maxMs: 310, maxInputMs: 20, maxProcMs: 140 });
+    expect(typeof slow?.meta?.tabAgeS).toBe("number");
+  });
+
+  it("tab.open populates startMs and tabAgeS, and perfRouteChange redacts dynamic segments", async () => {
+    window.history.replaceState({}, "", "/messages-pro/999/888");
+    const b = await bootPerf([]);
+    const tab = b.perf.perfSnapshot().find((e) => e.kind === "tab");
+    expect(tab?.startMs).toBeGreaterThan(0);
+    expect(tab?.meta?.tabAgeS).toBe(0);
+    b.perf.perfRouteChange("/messages-pro/999/888", "/analytics/secret-acct", 48.7);
+    const rc = b.perf.perfSnapshot().find((e) => e.kind === "route.change");
+    expect(rc?.meta).toMatchObject({ from: "/messages-pro/{id}/{id}", to: "/analytics/{id}", ms: 49 });
+  });
 });
 
 describe("capture.stats", () => {

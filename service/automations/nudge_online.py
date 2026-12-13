@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import random
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from sqlalchemy import func, select
@@ -11,6 +12,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from audiences import lacks_reason
 import automation_executor as ax
+import job_queue
 import online_ids as online_cache
 import platforms
 from automation_registry import kind_family, register
@@ -125,8 +127,8 @@ _DEFAULT_NUDGE_CONFIG: dict = {
 
 
 async def _load_nudge_config(account_id: str) -> dict:
-    async with get_session() as s:
-        cfg_row = await s.get(AccountAiConfig, str(account_id))
+    from ._ai_config import load_ai_config_row
+    cfg_row = await load_ai_config_row(account_id)
     merged = json.loads(json.dumps(_DEFAULT_NUDGE_CONFIG))
     utc_offset = 0
     time_images: dict = {}
@@ -175,8 +177,52 @@ def _spend_bound(v) -> int | None:
         return None
 
 
+async def _recent_spend_by_fan(
+    s, account_id: str, fan_ids: list[int], cfg: dict, now: datetime,
+) -> dict[int, int]:
+    days = _spend_bound(cfg.get("recent_spend_days")) or 30
+    since = now - timedelta(days=int(days))
+    rows = (await s.execute(
+        select(Transaction.fan_id, func.coalesce(func.sum(Transaction.amount_cents), 0))
+        .where(
+            Transaction.account_id == str(account_id),
+            Transaction.fan_id.in_([int(x) for x in fan_ids]),
+            Transaction.occurred_at >= since,
+        )
+        .group_by(Transaction.fan_id)
+    )).all()
+    return {int(fid): int(total or 0) for fid, total in rows}
+
+
 async def _spend_gate_reason(
     s, account_id: str, fan_id: int, fan, cfg: dict, now: datetime,
+) -> str | None:
+    rlo, rhi = _spend_bound(cfg.get("min_recent_spend_cents")), _spend_bound(cfg.get("max_recent_spend_cents"))
+    need_recent = (rlo is not None or rhi is not None) and platforms.usd_ledger(account_id)
+    pre = _eval_spend_gate(account_id, fan, cfg, None) if not need_recent else None
+    if pre is not None:
+        return pre
+    life = int(getattr(fan, "lifetime_spend_cents", 0) or 0) if fan is not None else 0
+    lo, hi = _spend_bound(cfg.get("min_lifetime_spend_cents")), _spend_bound(cfg.get("max_lifetime_spend_cents"))
+    if lo is not None and life < lo:
+        return "spend_below_min"
+    if hi is not None and life > hi:
+        return "spend_above_max"
+    if need_recent:
+        recent = (await _recent_spend_by_fan(s, account_id, [int(fan_id)], cfg, now)).get(int(fan_id), 0)
+        return _eval_spend_gate(account_id, fan, cfg, recent)
+    return None
+
+
+async def _welcome_on(s, account_id: str) -> bool:
+    kinds = set(kind_family("send_welcome"))
+    rules = await job_queue.enabled_rules_snapshot(session=s)
+    aid = str(account_id)
+    return any(r.account_id == aid and r.kind in kinds for r in rules)
+
+
+def _eval_spend_gate(
+    account_id: str, fan, cfg: dict, recent_spend: int | None,
 ) -> str | None:
     life = int(getattr(fan, "lifetime_spend_cents", 0) or 0) if fan is not None else 0
     lo, hi = _spend_bound(cfg.get("min_lifetime_spend_cents")), _spend_bound(cfg.get("max_lifetime_spend_cents"))
@@ -187,15 +233,8 @@ async def _spend_gate_reason(
         return "spend_below_min"
     if hi is not None and life > hi:
         return "spend_above_max"
-
     if rlo is not None or rhi is not None:
-        days = _spend_bound(cfg.get("recent_spend_days")) or 30
-        since = now - timedelta(days=int(days))
-        recent = int((await s.execute(
-            select(func.coalesce(func.sum(Transaction.amount_cents), 0)).where(
-                Transaction.account_id == str(account_id),
-                Transaction.fan_id == int(fan_id),
-                Transaction.occurred_at >= since))).scalar_one() or 0)
+        recent = int(recent_spend or 0)
         if rlo is not None and recent < rlo:
             return "recent_spend_below_min"
         if rhi is not None and recent > rhi:
@@ -203,71 +242,196 @@ async def _spend_gate_reason(
     return None
 
 
-async def _welcome_on(s, account_id: str) -> bool:
-    return (await s.execute(select(AutomationRule.id).where(
-        AutomationRule.account_id == str(account_id),
-        AutomationRule.kind.in_(kind_family("send_welcome")),
-        AutomationRule.is_enabled.is_(True)).limit(1))).first() is not None
-
-
-async def _gate_skip_reason(
-    account_id: str, fan_id: int, cfg: dict, now: datetime,
-    *, fan_obj: dict | None = None, at_fire: bool = False,
+def _eval_convo_and_tail_skip(
+    cfg: dict, now: datetime, *,
+    last_out: datetime | None, last_in: datetime | None,
+    st, fan_obj: dict | None, at_fire: bool,
 ) -> str | None:
-    async with get_session() as s:
-        fan = await s.get(Fan, (str(account_id), int(fan_id)))
-        if fan is not None and fan.is_bot:
-            return "is_bot"
-        if await s.get(Blacklist, int(fan_id)) is not None:
-            return "blacklist"
-        if await s.get(SkipList, (str(account_id), int(fan_id))) is not None:
-            return "skiplist"
+    acv = timedelta(hours=cfg.get("active_convo_hours", 6))
+    if last_out is not None and (now - last_out) < acv:
+        return "recent_outbound"
+    if (last_in is not None and (now - last_in) < acv
+            and (last_out is None or last_in > last_out)):
+        return "unanswered_inbound"
 
-        spend_reason = await _spend_gate_reason(s, account_id, fan_id, fan, cfg, now)
-        if spend_reason:
-            return spend_reason
-
-        if cfg.get("require_welcomed", True) and await _welcome_on(s, account_id):
-            ws = await s.get(WelcomeSent, (str(account_id), int(fan_id)))
-            if ws is None:
-                return "not_welcomed"
-            if ws.sent_at and (now - ws.sent_at) < timedelta(
-                    hours=cfg.get("welcome_grace_hours", 1)):
-                return "welcome_recent"
-
-        lease = await s.get(FanLease, (str(account_id), int(fan_id)))
-        if lease is not None and lease.leased_until > now:
-            return "active_lease"
-
-        acv = timedelta(hours=cfg.get("active_convo_hours", 6))
-        last_out = (await s.execute(select(func.max(Message.created_at)).where(
-            Message.account_id == str(account_id), Message.fan_id == int(fan_id),
-            Message.direction == "out"))).scalar_one_or_none()
-        last_in = (await s.execute(select(func.max(Message.created_at)).where(
-            Message.account_id == str(account_id), Message.fan_id == int(fan_id),
-            Message.direction == "in"))).scalar_one_or_none()
-        if last_out is not None and (now - last_out) < acv:
-            return "recent_outbound"
-        if (last_in is not None and (now - last_in) < acv
-                and (last_out is None or last_in > last_out)):
-            return "unanswered_inbound"
-
-        st = await s.get(NudgeState, (str(account_id), int(fan_id)))
-        if st is not None:
-            if st.last_nudged_at and (now - st.last_nudged_at) < timedelta(
-                    hours=cfg.get("min_hours_between_nudges", 12)):
-                return "reengagement_cap"
-            if (st.no_reply_streak or 0) >= cfg.get("max_no_reply", 3):
-                replied = (last_in is not None and st.last_nudged_at is not None
-                           and last_in > st.last_nudged_at)
-                if not replied:
-                    return "no_reply_backoff"
+    if st is not None:
+        if st.last_nudged_at and (now - st.last_nudged_at) < timedelta(
+                hours=cfg.get("min_hours_between_nudges", 12)):
+            return "reengagement_cap"
+        if (st.no_reply_streak or 0) >= cfg.get("max_no_reply", 3):
+            replied = (last_in is not None and st.last_nudged_at is not None
+                       and last_in > st.last_nudged_at)
+            if not replied:
+                return "no_reply_backoff"
 
     if not at_fire and isinstance(fan_obj, dict) and fan_obj.get("isMutedNotifications"):
         return "muted"
     if _in_quiet_hours(cfg):
         return "quiet_hours"
     return None
+
+
+def _eval_gate_skip_reason(
+    account_id: str, cfg: dict, now: datetime, *,
+    fan, blacklisted: bool, skiplisted: bool, recent_spend: int | None,
+    welcome_on: bool, ws, leased: bool, last_out: datetime | None,
+    last_in: datetime | None, st, fan_obj: dict | None, at_fire: bool,
+) -> str | None:
+    if fan is not None and fan.is_bot:
+        return "is_bot"
+    if blacklisted:
+        return "blacklist"
+    if skiplisted:
+        return "skiplist"
+
+    spend_reason = _eval_spend_gate(account_id, fan, cfg, recent_spend)
+    if spend_reason:
+        return spend_reason
+
+    if cfg.get("require_welcomed", True) and welcome_on:
+        if ws is None:
+            return "not_welcomed"
+        if ws.sent_at and (now - ws.sent_at) < timedelta(
+                hours=cfg.get("welcome_grace_hours", 1)):
+            return "welcome_recent"
+
+    if leased:
+        return "active_lease"
+
+    return _eval_convo_and_tail_skip(
+        cfg, now, last_out=last_out, last_in=last_in, st=st,
+        fan_obj=fan_obj, at_fire=at_fire,
+    )
+
+
+@dataclass(slots=True)
+class _GateSnapshot:
+    fans: dict[int, Fan]
+    blacklisted: set[int]
+    skiplisted: set[int]
+    recent_spend: dict[int, int]
+    welcome_on: bool
+    welcomed: dict[int, WelcomeSent]
+    leased: set[int]
+    last_out: dict[int, datetime]
+    last_in: dict[int, datetime]
+
+
+async def _load_gate_snapshot(
+    account_id: str, fan_ids: list[int], cfg: dict, now: datetime,
+) -> _GateSnapshot:
+    aid = str(account_id)
+    fids = [int(x) for x in fan_ids]
+    rlo, rhi = _spend_bound(cfg.get("min_recent_spend_cents")), _spend_bound(cfg.get("max_recent_spend_cents"))
+    need_recent = (rlo is not None or rhi is not None) and platforms.usd_ledger(account_id)
+    fans: dict[int, Fan] = {}
+    blacklisted: set[int] = set()
+    skiplisted: set[int] = set()
+    recent_spend: dict[int, int] = {}
+    welcomed: dict[int, WelcomeSent] = {}
+    leased: set[int] = set()
+    last_out: dict[int, datetime] = {}
+    last_in: dict[int, datetime] = {}
+    async with get_session() as s:
+        welcome_on = bool(cfg.get("require_welcomed", True)) and await _welcome_on(s, aid)
+        for i in range(0, len(fids), 400):
+            chunk = fids[i:i + 400]
+            for f in (await s.execute(
+                select(Fan).where(Fan.account_id == aid, Fan.fan_id.in_(chunk))
+            )).scalars().all():
+                fans[int(f.fan_id)] = f
+            for r in (await s.execute(
+                select(Blacklist.fan_id).where(Blacklist.fan_id.in_(chunk))
+            )).all():
+                blacklisted.add(int(r[0]))
+            for r in (await s.execute(
+                select(SkipList.fan_id).where(SkipList.account_id == aid, SkipList.fan_id.in_(chunk))
+            )).all():
+                skiplisted.add(int(r[0]))
+            if need_recent:
+                recent_spend.update(await _recent_spend_by_fan(s, aid, chunk, cfg, now))
+            if welcome_on:
+                for w in (await s.execute(
+                    select(WelcomeSent).where(
+                        WelcomeSent.account_id == aid, WelcomeSent.fan_id.in_(chunk))
+                )).scalars().all():
+                    welcomed[int(w.fan_id)] = w
+            for r in (await s.execute(
+                select(FanLease.fan_id).where(
+                    FanLease.account_id == aid,
+                    FanLease.fan_id.in_(chunk),
+                    FanLease.leased_until > now,
+                )
+            )).all():
+                leased.add(int(r[0]))
+            for fid, direction, ts in (await s.execute(
+                select(Message.fan_id, Message.direction, func.max(Message.created_at))
+                .where(
+                    Message.account_id == aid,
+                    Message.fan_id.in_(chunk),
+                    Message.direction.in_(("in", "out")),
+                )
+                .group_by(Message.fan_id, Message.direction)
+            )).all():
+                if ts is not None:
+                    (last_out if direction == "out" else last_in)[int(fid)] = ts
+    return _GateSnapshot(
+        fans=fans, blacklisted=blacklisted, skiplisted=skiplisted,
+        recent_spend=recent_spend, welcome_on=welcome_on, welcomed=welcomed,
+        leased=leased, last_out=last_out, last_in=last_in,
+    )
+
+
+async def _gate_skip_reason(
+    account_id: str, fan_id: int, cfg: dict, now: datetime,
+    *, fan_obj: dict | None = None, at_fire: bool = False,
+) -> str | None:
+    aid, fid = str(account_id), int(fan_id)
+    async with get_session() as s:
+        fan = await s.get(Fan, (aid, fid))
+        if fan is not None and fan.is_bot:
+            return "is_bot"
+        if await s.get(Blacklist, fid) is not None:
+            return "blacklist"
+        if await s.get(SkipList, (aid, fid)) is not None:
+            return "skiplist"
+
+        spend_reason = await _spend_gate_reason(s, account_id, fan_id, fan, cfg, now)
+        if spend_reason:
+            return spend_reason
+
+        welcome_on = bool(cfg.get("require_welcomed", True)) and await _welcome_on(s, aid)
+        ws = await s.get(WelcomeSent, (aid, fid)) if welcome_on else None
+        if welcome_on:
+            if ws is None:
+                return "not_welcomed"
+            if ws.sent_at and (now - ws.sent_at) < timedelta(
+                    hours=cfg.get("welcome_grace_hours", 1)):
+                return "welcome_recent"
+
+        lease = await s.get(FanLease, (aid, fid))
+        leased = lease is not None and lease.leased_until > now
+        if leased:
+            return "active_lease"
+
+        last_out: datetime | None = None
+        last_in: datetime | None = None
+        for direction, ts in (await s.execute(
+            select(Message.direction, func.max(Message.created_at)).where(
+                Message.account_id == aid, Message.fan_id == fid,
+                Message.direction.in_(("in", "out")),
+            ).group_by(Message.direction)
+        )).all():
+            if direction == "out":
+                last_out = ts
+            elif direction == "in":
+                last_in = ts
+        st = await s.get(NudgeState, (aid, fid))
+
+    return _eval_convo_and_tail_skip(
+        cfg, now, last_out=last_out, last_in=last_in, st=st,
+        fan_obj=fan_obj, at_fire=at_fire,
+    )
 
 
 
@@ -399,28 +563,37 @@ async def _account_warmed(account_id: str) -> bool:
 async def _upsert_last_seen(account_id: str, fan_ids: list[int], now: datetime) -> None:
     if not fan_ids:
         return
+    aid = str(account_id)
     async with get_session() as s:
-        for fid in fan_ids:
+        for i in range(0, len(fan_ids), 100):
+            rows = [
+                dict(account_id=aid, fan_id=int(fid), last_seen_online_at=now, updated_at=now)
+                for fid in fan_ids[i:i + 100]
+            ]
             await s.execute(
                 sqlite_insert(NudgeState)
-                .values(account_id=str(account_id), fan_id=int(fid),
-                        last_seen_online_at=now, updated_at=now)
+                .values(rows)
                 .on_conflict_do_update(
                     index_elements=["account_id", "fan_id"],
-                    set_={"last_seen_online_at": now, "updated_at": now})
+                    set_={"last_seen_online_at": now, "updated_at": now},
+                )
             )
 
 
 async def _load_states(account_id: str, fan_ids: list[int]) -> dict[int, NudgeState]:
     if not fan_ids:
         return {}
+    fids = [int(x) for x in fan_ids]
+    out: dict[int, NudgeState] = {}
     async with get_session() as s:
-        rows = (await s.execute(
-            select(NudgeState).where(
-                NudgeState.account_id == str(account_id),
-                NudgeState.fan_id.in_([int(x) for x in fan_ids]))
-        )).scalars().all()
-    return {int(r.fan_id): r for r in rows}
+        for i in range(0, len(fids), 400):
+            for r in (await s.execute(
+                select(NudgeState).where(
+                    NudgeState.account_id == str(account_id),
+                    NudgeState.fan_id.in_(fids[i:i + 400]))
+            )).scalars().all():
+                out[int(r.fan_id)] = r
+    return out
 
 
 async def _set_pending(account_id: str, fan_id: int, job_id: int, now: datetime) -> None:
@@ -525,26 +698,65 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
     skipped = 0
     skip_reasons: dict[str, int] = {}
 
+    candidate_ids = [
+        fid for fid in handled
+        if not ((st := states.get(fid)) is not None and st.pending_job_id is not None)
+    ]
+    snap = await _load_gate_snapshot(account_id, candidate_ids, cfg, now) if candidate_ids else None
+    to_enqueue: list[tuple[int, datetime]] = []
+
     for fid in handled:
         st = states.get(fid)
         if st is not None and st.pending_job_id is not None:
             skipped += 1
             skip_reasons["pending"] = skip_reasons.get("pending", 0) + 1
             continue
-        reason = await _gate_skip_reason(
-            account_id, fid, cfg, now, fan_obj=online_objs.get(fid), at_fire=False)
+        assert snap is not None
+        reason = _eval_gate_skip_reason(
+            account_id, cfg, now,
+            fan=snap.fans.get(fid),
+            blacklisted=fid in snap.blacklisted,
+            skiplisted=fid in snap.skiplisted,
+            recent_spend=snap.recent_spend.get(fid, 0),
+            welcome_on=snap.welcome_on,
+            ws=snap.welcomed.get(fid),
+            leased=fid in snap.leased,
+            last_out=snap.last_out.get(fid),
+            last_in=snap.last_in.get(fid),
+            st=st,
+            fan_obj=online_objs.get(fid),
+            at_fire=False,
+        )
         if reason:
             skipped += 1
             skip_reasons[reason] = skip_reasons.get(reason, 0) + 1
             continue
         jit = random.randint(0, jitter * 60) if jitter > 0 else 0
         run_at = now + timedelta(minutes=delay, seconds=jit)
-        job_id = await ax.enqueue_job(
-            account_id, "nudge_online_fire",
-            payload={"fan_id": int(fid), "with_image": bool(with_image)},
-            run_at=run_at)
-        await _set_pending(account_id, fid, job_id, now)
-        enqueued += 1
+        to_enqueue.append((int(fid), run_at))
+
+    if to_enqueue:
+        aid = str(account_id)
+        async with get_session() as s:
+            pending_rows: list[dict] = []
+            for fid, run_at in to_enqueue:
+                job_id = await ax.enqueue_job(
+                    account_id, "nudge_online_fire",
+                    payload={"fan_id": fid, "with_image": bool(with_image)},
+                    run_at=run_at, session=s)
+                pending_rows.append(dict(
+                    account_id=aid, fan_id=fid, pending_job_id=int(job_id),
+                    last_seen_online_at=now, updated_at=now,
+                ))
+            for i in range(0, len(pending_rows), 100):
+                stmt = sqlite_insert(NudgeState).values(pending_rows[i:i + 100])
+                await s.execute(
+                    stmt.on_conflict_do_update(
+                        index_elements=["account_id", "fan_id"],
+                        set_={"pending_job_id": stmt.excluded.pending_job_id, "updated_at": now},
+                    )
+                )
+        enqueued = len(to_enqueue)
 
     return {
         "online": len(online_ids),
