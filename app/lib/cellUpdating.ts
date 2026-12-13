@@ -1,4 +1,5 @@
 export const CELL_PROBE_MS = 2_000;
+export const CELL_QUIET_MS = 37_000;
 export const CHIP_TEXT = "updating, sends wait";
 
 export interface CellUpdating { cells: readonly string[]; down: readonly string[] }
@@ -33,6 +34,11 @@ export function cellVerdict(f: { down: boolean; timedOut: boolean; controlWait: 
   if (!f.timedOut) return "down";
   return f.controlWait ? null : "check";
 }
+
+export const shownDown = (s: CellUpdating, loud: ReadonlySet<string>): CellUpdating => {
+  const down = s.down.filter((c) => loud.has(c));
+  return down.length === s.down.length ? s : { ...s, down };
+};
 
 export const bannerOn = (s: CellUpdating): boolean => s.cells.length > 0 && s.cells.every((c) => s.down.includes(c));
 

@@ -243,3 +243,60 @@ def test_bad_name_and_removed_stack_refused_even_with_fresh_stamp(env):
     assert run(e, "weekly", "pub").returncode == 2
     (tmp / "conf" / "pub.env").unlink()
     assert run(e, "daily", "pub").returncode == 1
+
+
+def test_copy_db_uses_chunked_read_snapshot_and_honors_tuning(tmp_path, monkeypatch):
+    import runpy
+    import threading
+
+    src = tmp_path / "live.db"
+    make_db(src, 300)
+    mod = runpy.run_path(str(TOOL), run_name="oi_host_backup_mod")
+    seen = []
+    real_connect = sqlite3.connect
+
+    class SpyConn(sqlite3.Connection):
+        def backup(self, target, **kwargs):
+            seen.append((kwargs.get("pages"), kwargs.get("sleep"), kwargs.get("progress") is not None, self.in_transaction))
+            return super().backup(target, **kwargs)
+
+    monkeypatch.setattr(mod["sqlite3"], "connect", lambda *a, **kw: real_connect(*a, factory=SpyConn, **kw))
+    dst = tmp_path / "copy1.db"
+    assert mod["copy_db"](src, dst) == "ok"
+    assert seen == [(4096, 0.01, False, True)]
+    assert count(dst) == 300
+    with sqlite3.connect(dst) as c:
+        assert c.execute("PRAGMA journal_mode").fetchone()[0] == "delete"
+
+    seen.clear()
+    monkeypatch.setenv("OI_BACKUP_PAGES", "8")
+    monkeypatch.setenv("OI_BACKUP_SLEEP", "0.02")
+    monkeypatch.setenv("OI_BACKUP_YIELD_S", "0.001")
+    stop = threading.Event()
+    writes = [0]
+
+    def writer():
+        w = real_connect(src, timeout=30)
+        w.execute("PRAGMA journal_mode=wal")
+        while not stop.is_set():
+            w.execute("INSERT INTO messages VALUES (?)", (writes[0],))
+            w.commit()
+            writes[0] += 1
+            time.sleep(0.002)
+        w.close()
+
+    t = threading.Thread(target=writer)
+    t.start()
+    try:
+        dst2 = tmp_path / "copy2.db"
+        assert mod["copy_db"](src, dst2) == "ok"
+    finally:
+        stop.set()
+        t.join(timeout=5)
+    assert writes[0] > 0
+    assert seen == [(8, 0.02, True, True)]
+    assert count(dst2) >= 300
+
+    monkeypatch.setenv("OI_BACKUP_PAGES", "0")
+    with pytest.raises(ValueError, match="invalid backup tuning"):
+        mod["copy_db"](src, tmp_path / "copy3.db")

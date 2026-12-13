@@ -5,7 +5,7 @@ import { QueryClient } from "@tanstack/react-query";
 import type { Scope } from "@/contexts/ScopeContext";
 import type { AccountMeta, OFChatItem } from "@/lib/relay";
 import { resetCellFlagForTests } from "@/lib/cellFlag";
-import { forgetCellMap } from "@/lib/cellMap";
+import { forgetCellMap, setCellQuietMsForTests } from "@/lib/cellMap";
 import { chatsQueryKey } from "@/hooks/useChatList";
 import { dispatchCreatorFreshness } from "@/hooks/useCreatorFreshness";
 import { perfFgNow, perfIngestOff, perfLog, perfOpId } from "@/lib/perfLog";
@@ -16,6 +16,8 @@ import { FanList, splitWaits } from "./FanList";
 import { FanListEmpty } from "./FanListStates";
 import { MessageList } from "./MessageList";
 import { baseProps, msg } from "./messageListTestHarness";
+
+beforeEach(() => setCellQuietMsForTests(0));
 
 vi.mock("@/lib/relay", async (orig) =>
   (await import("./composerTestHarness")).mockRelayModule(await orig()));

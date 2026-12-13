@@ -3,6 +3,7 @@ import { cleanup, render, waitFor } from "@testing-library/react";
 
 import { MEDIA_HASH_CAP, MediaTile, mediaHashCount, rememberMediaHash } from "@/components/chat/MediaTile";
 import { runIdentityResets } from "@/lib/identityReset";
+import { resetImgBlobs } from "@/lib/imgBlobs";
 
 class IOStub {
   observe() {}
@@ -18,6 +19,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  resetImgBlobs();
   vi.unstubAllGlobals();
   delete (URL as unknown as { createObjectURL?: unknown }).createObjectURL;
   delete (URL as unknown as { revokeObjectURL?: unknown }).revokeObjectURL;
@@ -74,6 +76,35 @@ describe("MediaTile skeleton", () => {
     expect(img.getAttribute("src")).toBe("blob:obj-1");
     expect(img.className).toContain("object-cover");
     expect(img.className).not.toContain("aspect-[4/5]");
+  });
+
+  it("revokes its blob: URL on unmount and reuses the cached Blob on remount without refetching", async () => {
+    const blob = new Blob(["x"], { type: "image/jpeg" });
+    const fetchSpy = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      headers: { get: () => null },
+      blob: async () => blob,
+    }));
+    vi.stubGlobal("fetch", fetchSpy);
+    let seq = 0;
+    const revoke = vi.fn();
+    (URL as unknown as { createObjectURL: () => string }).createObjectURL = () => `blob:tile-${++seq}`;
+    (URL as unknown as { revokeObjectURL: (u: string) => void }).revokeObjectURL = revoke;
+
+    const first = render(<MediaTile mediaId={3} proxiedUrl="https://cdn.test/c.jpg" eager />);
+    await waitFor(() => expect(first.container.querySelector("img")?.getAttribute("src")).toBe("blob:tile-1"));
+    expect(revoke).not.toHaveBeenCalled();
+
+    first.unmount();
+    expect(revoke).toHaveBeenCalledWith("blob:tile-1");
+
+    const second = render(<MediaTile mediaId={3} proxiedUrl="https://cdn.test/c.jpg" eager />);
+    await waitFor(() => expect(second.container.querySelector("img")?.getAttribute("src")).toBe("blob:tile-2"));
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+    second.unmount();
+    expect(revoke).toHaveBeenCalledWith("blob:tile-2");
   });
 });
 

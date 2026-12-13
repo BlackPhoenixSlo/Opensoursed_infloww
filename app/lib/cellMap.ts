@@ -14,7 +14,7 @@ import {
   loadingAccounts, rereadingAccounts, type Action, type CellMap, type CellsState, type PlacedAccount,
 } from "@/lib/cellInbox";
 import {
-  bannerOn, CELL_PROBE_MS, cellReadiness, CELLS_OK, cellUpdatingReducer, chipAccounts, cellVerdict, type CellUpdating, type CellVerdict,
+  bannerOn, CELL_PROBE_MS, CELL_QUIET_MS, cellReadiness, CELLS_OK, cellUpdatingReducer, chipAccounts, cellVerdict, shownDown, type CellUpdating, type CellVerdict,
 } from "@/lib/cellUpdating";
 import type { WaitCause } from "@/lib/perfSpans";
 import { heldAccounts, holdExpiry, holdReducer, inboxReads, INITIAL_HOLD, type HoldAction, type HoldState } from "@/lib/streamHold";
@@ -45,6 +45,8 @@ let sharedLoading: ReadonlySet<string> = new Set();
 let sharedRereading: ReadonlySet<string> = new Set();
 let sharedGrey: ReadonlySet<string> = new Set();
 let upd: CellUpdating = CELLS_OK;
+let shownUpd: CellUpdating = CELLS_OK;
+let quiet: ReadonlySet<string> = new Set();
 let downCells: readonly DownCell[] = [];
 let mapGrey: readonly string[] = [];
 let streamGrey: ReadonlySet<string> = new Set();
@@ -88,6 +90,7 @@ export function refreshCellMap(stale = false): Promise<CellMap> {
       for (const t of probes.values()) clearTimeout(t);
       probes.clear();
       outages.clear();
+      clearQuiet();
       probeGaps.clear();
       doubts.clear();
       map = m;
@@ -136,10 +139,13 @@ export function forgetCellMap(): void {
   for (const t of probes.values()) clearTimeout(t);
   probes.clear();
   outages.clear();
+  clearQuiet();
   probeGaps.clear();
   probing.clear();
   doubts.clear();
   downCells = [];
+  shownUpd = CELLS_OK;
+  quiet = new Set();
   grey = new Set();
   sharedGrey = new Set();
   loading = new Set();
@@ -200,17 +206,23 @@ function regrey(): boolean {
   const answered = new Set(inbox.flatMap((s) => Object.values(s.cells)).flatMap(Object.values).flatMap((cell) => cell.outcome === "ok" ? cell.accounts : []));
   const fallback = (select: (s: CellsState) => ReadonlySet<string>) =>
     [...select(sources.roster), ...select(sources.seed)].filter((id) => !answered.has(id));
-  const down = chipAccounts(upd, map?.accounts ?? []);
-  const onDownCell = new Set(down.flatMap((d) => d.accounts.map((a) => a.account_id)));
-  const held = new Set([...heldAccounts(hold, Date.now())].filter((id) => streamGrey.has(id) && !onDownCell.has(id)));
-  const shared = new Set([...greyAccounts(sources.inbox), ...fallback(greyAccounts), ...[...streamGrey].filter((id) => !held.has(id)), ...mapGrey]);
+  const now = Date.now();
+  shownUpd = shownDown(upd, loudCells);
+  const down = chipAccounts(shownUpd, map?.accounts ?? []);
+  const onDownCell = new Set(chipAccounts(upd, map?.accounts ?? []).flatMap((d) => d.accounts.map((a) => a.account_id)));
+  const q = new Set([...onDownCell].filter((id) => !down.some((d) => d.accounts.some((a) => a.account_id === id))));
+  const quietChanged = !sameAccounts(q, quiet);
+  if (quietChanged) quiet = q;
+  const loud = (ids: Iterable<string>) => [...ids].filter((id) => !q.has(id));
+  const held = new Set([...heldAccounts(hold, now)].filter((id) => streamGrey.has(id) && !onDownCell.has(id)));
+  const shared = new Set(loud([...greyAccounts(sources.inbox), ...fallback(greyAccounts), ...[...streamGrey].filter((id) => !held.has(id)), ...mapGrey]));
   const sharedChanged = !sameAccounts(shared, sharedGrey);
   if (sharedChanged) sharedGrey = shared;
-  const g = new Set([...shared, ...[...inboxQueries.values()].flatMap((s) => [...greyAccounts(s)])]);
+  const g = new Set([...shared, ...loud([...inboxQueries.values()].flatMap((s) => [...greyAccounts(s)]))]);
   const downSame = down.length === downCells.length && down.every((d, i) => d.cell === downCells[i].cell);
   if (!downSame) downCells = down;
-  const sharedPending = new Set([...loadingAccounts(sources.inbox), ...fallback(loadingAccounts)].filter((id) => !shared.has(id)));
-  const pending = new Set([...sharedPending, ...[...inboxQueries.values()].flatMap((s) => [...loadingAccounts(s)])]
+  const sharedPending = new Set(loud([...loadingAccounts(sources.inbox), ...fallback(loadingAccounts)]).filter((id) => !shared.has(id)));
+  const pending = new Set(loud([...sharedPending, ...[...inboxQueries.values()].flatMap((s) => [...loadingAccounts(s)])])
     .filter((id) => !g.has(id)));
   const sharedLoadingChanged = !sameAccounts(sharedPending, sharedLoading);
   const loadingChanged = !sameAccounts(pending, loading);
@@ -227,7 +239,7 @@ function regrey(): boolean {
   const shown = new Set([...held].filter((id) => !g.has(id) && !pending.has(id)));
   const heldChanged = !sameAccounts(shown, reconnecting);
   if (heldChanged) reconnecting = shown;
-  return heldChanged || !downSame || sharedChanged || greyChanged || sharedLoadingChanged || loadingChanged || causesChanged || rereadingChanged;
+  return quietChanged || heldChanged || !downSame || sharedChanged || greyChanged || sharedLoadingChanged || loadingChanged || causesChanged || rereadingChanged;
 }
 
 const upListeners = new Set<(cell: string) => void>();
@@ -238,6 +250,33 @@ const doubts = new Map<string, number>();
 let doubtSeq = 0;
 const probeGaps = new Map<string, number>();
 const PROBE_MAX_MS = 10_000;
+const downAt = new Map<string, number>();
+const quietTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const loudCells = new Set<string>();
+let quietMs = CELL_QUIET_MS;
+
+export function setCellQuietMsForTests(ms: number): void {
+  quietMs = ms;
+}
+
+function clearQuiet(): void {
+  for (const t of quietTimers.values()) clearTimeout(t);
+  quietTimers.clear();
+  downAt.clear();
+  loudCells.clear();
+}
+
+export function cellQuietWait(accountId: string): Promise<void> {
+  const cell = map?.accounts.find((a) => a.account_id === accountId)?.cell;
+  const since = cell === undefined ? undefined : downAt.get(cell);
+  const left = since === undefined ? 0 : since + quietMs - Date.now();
+  if (left <= 0) return Promise.resolve();
+  return new Promise((resolve) => {
+    const done = () => { clearTimeout(t); off(); resolve(); };
+    const t = setTimeout(done, left);
+    const off = onCellsUp((up) => { if (up === cell) done(); });
+  });
+}
 let outageSeq = 0;
 
 export function onCellsUp(fn: (cell: string) => void): () => void {
@@ -253,9 +292,16 @@ function noteOutcome(cell: string, down: boolean, scope = cellScopeToken()): boo
   upd = next;
   if (down) {
     outages.set(cell, ++outageSeq);
+    downAt.set(cell, Date.now());
+    if (quietMs <= 0) loudCells.add(cell);
+    else quietTimers.set(cell, setTimeout(() => { loudCells.add(cell); if (regrey()) emit(); }, quietMs));
     probeLater(cell);
   } else {
     outages.delete(cell);
+    downAt.delete(cell);
+    loudCells.delete(cell);
+    clearTimeout(quietTimers.get(cell));
+    quietTimers.delete(cell);
     probeGaps.delete(cell);
     clearTimeout(probes.get(cell));
     probes.delete(cell);
@@ -432,20 +478,21 @@ export function useInboxCellStatus(query: Query | undefined): {
   const inbox = useSyncExternalStore(subscribe, () => query && inboxQueries.get(query), () => undefined);
   const why = useSyncExternalStore(subscribe, () => sharedCauses, () => sharedCauses);
   const sharedReread = useSyncExternalStore(subscribe, () => sharedRereading, () => sharedRereading);
+  const hush = useSyncExternalStore(subscribe, () => quiet, () => quiet);
   return useMemo(() => ({
-    grey: inbox ? new Set([...shared, ...greyAccounts(inbox)]) : shared,
-    loading: inbox ? new Set([...pending, ...loadingAccounts(inbox)]) : pending,
+    grey: inbox ? new Set([...shared, ...[...greyAccounts(inbox)].filter((id) => !hush.has(id))]) : shared,
+    loading: inbox ? new Set([...pending, ...[...loadingAccounts(inbox)].filter((id) => !hush.has(id))]) : pending,
     rereading: inbox ? new Set([...sharedReread, ...rereadingAccounts(inbox)]) : sharedReread,
     inbox,
     causes: inbox ? queryCauses(why, inboxCauses(inbox)) : why,
-  }), [shared, pending, inbox, why, sharedReread]);
+  }), [shared, pending, inbox, why, sharedReread, hush]);
 }
 
 export function useDownCells(): readonly DownCell[] {
   return useSyncExternalStore(subscribe, () => downCells, () => downCells);
 }
 
-const cellsUpdating = () => (cellMode() && map ? bannerOn(upd) : null);
+const cellsUpdating = () => (cellMode() && map ? bannerOn(shownUpd) : null);
 
 export function useCellsUpdating(): boolean | null {
   return useSyncExternalStore(subscribe, cellsUpdating, () => null);

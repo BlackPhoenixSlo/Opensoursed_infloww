@@ -5,10 +5,12 @@ import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { spliceCellHeads, useChatList } from "./useChatList";
-import { askCells, forgetCellMap, loadCellMap, refreshCellMap, setStreamGrey, useGreyAccounts, useLoadingAccounts } from "@/lib/cellMap";
+import { askCells, forgetCellMap, loadCellMap, refreshCellMap, setStreamGrey, useGreyAccounts, useLoadingAccounts, setCellQuietMsForTests } from "@/lib/cellMap";
 import { useRecentChatsLocal } from "./useRecentChatsLocal";
 import { RelayError, relay } from "@/lib/relay";
 import { markUnknown, resetUnknownAccounts, seenNow, unknownIds } from "@/lib/unknownAccounts";
+
+beforeEach(() => setCellQuietMsForTests(0));
 
 const accounts = [{ id: "10", platform: "onlyfans" }, { id: "20", platform: "onlyfans" }];
 const scopeRef = vi.hoisted(() => ({ current: { kind: "all" } as { kind: "all" } | { kind: "model"; accountId: string } }));

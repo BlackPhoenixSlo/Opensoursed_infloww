@@ -17,11 +17,17 @@ import { UNCERTAIN_REASON } from "@/lib/sendFailure";
 import { chatterAccountsQuery } from "@/lib/chatterAccounts";
 import { snapshotOptions } from "@/lib/persistPolicy";
 import { previewText } from "@/components/chat/fanRowPreview";
+import { cellQuietWait } from "@/lib/cellMap";
 
 vi.mock("@/lib/relay", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/lib/relay")>(),
   relay: { get: vi.fn(), uploadFile: vi.fn(), post: vi.fn(() => Promise.resolve({ id: 999, media: [] })) },
 }));
+vi.mock("@/lib/cellMap", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/cellMap")>()),
+  cellQuietWait: vi.fn(() => Promise.resolve()),
+}));
+
 vi.mock("@/lib/events", () => ({
   eventBus: { isConnected: () => false, onStateChange: () => () => {} },
 }));
@@ -153,6 +159,32 @@ it.each([false, true])("fires a same-fan POST before the first answers, ordered 
   await act(async () => finish());
   await act(async () => { await result.current.first.send({ text: "third" }); });
   expect(chatPosts()[2][2]?.afterOp).toBeUndefined();
+});
+
+it("same-fan sends held by a quiet Cell outage keep their order after it", async () => {
+  vi.useFakeTimers();
+  let up!: () => void;
+  const outage = new Promise<void>((resolve) => { up = resolve; });
+  vi.mocked(cellQuietWait).mockReturnValue(outage);
+  let finish!: (receipt: unknown) => void;
+  vi.mocked(relay.post).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  const { result } = renderHook(() => useSendMessage({ accountId: ACCT, fanId: FAN, hookHandle: stubHandle() }), { wrapper });
+  try {
+    await act(async () => {
+      void result.current.send({ text: "first" });
+      void result.current.send({ text: "second" });
+      await vi.advanceTimersByTimeAsync(10_000);
+    });
+    expect(chatPosts()).toHaveLength(0);
+    await act(async () => { up(); await vi.advanceTimersByTimeAsync(0); });
+    const [[, one, first], [, two, second]] = chatPosts();
+    expect([one, two]).toEqual([expect.objectContaining({ text: "first" }), expect.objectContaining({ text: "second" })]);
+    expect(second?.afterOp).toBe(first?.opId);
+  } finally {
+    await act(async () => { finish({ id: 998, media: [] }); });
+    vi.mocked(cellQuietWait).mockImplementation(() => Promise.resolve());
+    vi.useRealTimers();
+  }
 });
 
 it("back-to-back GIFs both post at once, the second naming the first", async () => {

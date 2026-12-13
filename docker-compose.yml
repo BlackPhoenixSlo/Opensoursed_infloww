@@ -379,6 +379,10 @@ services:
     # (deploy/bio/README.md).
     cpus: ${BIO_CPUS:-0.5}
     mem_limit: 512m
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
     restart: unless-stopped
     stop_grace_period: 45s
     logging:
@@ -417,6 +421,10 @@ services:
     # proxy to the relay, so it needs far less.
     cpus: 0.4
     mem_limit: 1g
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
     ports:
       - "127.0.0.1:3001:3001"
     networks:
@@ -536,6 +544,10 @@ services:
     # counted in the 1.7 budget above; prod fronts with Traefik instead.
     cpus: 0.25
     mem_limit: 256m
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
     profiles: ["tunnel"]
     command: tunnel --no-autoupdate --url http://openinflowwww-app:3001
     depends_on:

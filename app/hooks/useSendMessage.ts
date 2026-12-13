@@ -7,6 +7,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { isGatewayDown, relay, RelayError, sendTransportOutcome, type OFMedia, type OFMessage, type RelayContext, type SendMessageBody, type VaultMedia } from "@/lib/relay";
 import { type FanId } from "@/lib/fanId";
 import { relayNow } from "@/lib/ageClock";
+import { cellQuietWait } from "@/lib/cellMap";
 import { bumpAfterSend, patchChatCaches, settleSentRow, type SentMessage } from "@/lib/chatsCache";
 import { parseSendFailure, plainReason, UNCERTAIN, type SendFailure } from "@/lib/sendFailure";
 import { detailText, isPlatformLacks, namesLack, namesPlatform } from "@/lib/refusalDetail";
@@ -218,6 +219,7 @@ export function useSendMessage(opts: UseSendMessageOpts) {
       };
       try {
         markSendQueued(perf);
+        await cellQuietWait(capturedAccountId);
         if (previous) {
           const capped = new Promise<void>((resolve) => {
             capTimer = setTimeout(() => { late = true; resolve(); }, PREV_WAIT_MS);

@@ -8,6 +8,9 @@ import { relay, RelayError, STALE_CELL_GEN_EVENT } from "./relay";
 import { askCells, currentCellMap, eachCell, forgetCellMap, loadCellMap, refreshCellMap, setStreamGrey, useInboxCellStatus } from "./cellMap";
 import { fetchAccounts, ownerAccountsQuery, type AccountsResp } from "./ownerAccounts";
 import type { CellMap } from "./cellInbox";
+import { setCellQuietMsForTests } from "@/lib/cellMap";
+
+beforeEach(() => setCellQuietMsForTests(0));
 
 const MAP: CellMap = {
   actor: "user:u1", grant_gen: 4, placement_gen: 2, cells: ["s02", "s03"],
@@ -320,6 +323,7 @@ describe("a refused Cell stream with the real Cell map", () => {
       eventBus: (await import("./events")).eventBus, cellMap: await import("./cellMap"), relay: relayMod.relay,
       RelayError: relayMod.RelayError, RENEW_GAP_MS: (await import("./eventBusReducer")).RENEW_GAP_MS,
     };
+    mods.cellMap.setCellQuietMsForTests(0);
   });
 
   afterEach(async () => {

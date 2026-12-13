@@ -3,12 +3,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { resetCellFlagForTests } from "@/lib/cellFlag";
 import { accountWaitKey, controlWaitsHeld, controlWatch } from "./controlWait";
-import { askCells, cellBundle, cellIsDown, currentCellMap, eachCell, eachCellSettled, forgetCellMap, loadCellMap, noteAccountRead, noteCellLive, onCellsUp, refreshCellMap, retryDownCells, useCellsUpdating, useDownCells, useGreyAccounts } from "./cellMap";
+import { askCells, cellBundle, cellQuietWait, setCellQuietMsForTests, useStreamReconnecting, cellIsDown, currentCellMap, eachCell, eachCellSettled, forgetCellMap, loadCellMap, noteAccountRead, noteCellLive, onCellsUp, refreshCellMap, retryDownCells, useCellsUpdating, useDownCells, useGreyAccounts } from "./cellMap";
 import type { CellMap } from "./cellInbox";
 import { acrossCells } from "./cellStats";
 import { dispatchDeployNotice, useUpdatingBanner } from "./deployNotice";
 import { relay, RelayError } from "./relay";
 import { relayUnreachable, resetRelayUpdating } from "./relayUpdating";
+import { CELL_QUIET_MS } from "./cellUpdating";
+
+beforeEach(() => setCellQuietMsForTests(0));
 
 const MAP: CellMap = {
   actor: "user:u1", grant_gen: 1, placement_gen: 1, cells: ["s02", "s03"], control: "s01",
@@ -54,6 +57,65 @@ describe("cellIsDown", () => {
     ["caller abort", Object.assign(new Error("a"), { name: "AbortError" }), false],
   ])("%s -> %s", (_n, e, want) => {
     expect(cellIsDown(e)).toBe(want);
+  });
+});
+
+describe("a Cell back within 37 s shows nothing", () => {
+  beforeEach(() => setCellQuietMsForTests(CELL_QUIET_MS));
+
+  async function downS03() {
+    vi.useFakeTimers();
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ cell: "s03", ready: false })));
+    cells(new Set());
+    await loadCellMap();
+    const hook = renderHook(() => ({ down: useDownCells(), grey: useGreyAccounts(), banner: useCellsUpdating(), held: useStreamReconnecting() }));
+    act(() => noteAccountRead("30", gone()));
+    return hook;
+  }
+
+  it("down 36 s then back: no chip, no grey, no banner at any point", async () => {
+    const hook = await downS03();
+    const quiet = () => expect(hook.result.current).toMatchObject({ down: [], grey: new Set() });
+    quiet();
+    await act(() => vi.advanceTimersByTimeAsync(CELL_QUIET_MS - 1_000));
+    quiet();
+    act(() => noteAccountRead("30"));
+    await act(() => vi.advanceTimersByTimeAsync(CELL_QUIET_MS));
+    quiet();
+  });
+
+  it("still down at 37 s: the chip and the Cell's Creators show from then on", async () => {
+    const hook = await downS03();
+    await act(() => vi.advanceTimersByTimeAsync(CELL_QUIET_MS - 1));
+    expect(hook.result.current.down).toEqual([]);
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(hook.result.current.down.map((d) => d.cell)).toEqual(["s03"]);
+    act(() => noteAccountRead("30"));
+    expect(hook.result.current.down).toEqual([]);
+  });
+
+  it("a send waits for its Cell: released when the Cell answers, or at 37 s; a live Cell never waits", async () => {
+    await downS03();
+    let sent = false;
+    void cellQuietWait("30").then(() => { sent = true; });
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    expect(sent).toBe(false);
+    act(() => noteAccountRead("30"));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(sent).toBe(true);
+
+    act(() => noteAccountRead("30", gone()));
+    let late = false;
+    void cellQuietWait("30").then(() => { late = true; });
+    await act(() => vi.advanceTimersByTimeAsync(CELL_QUIET_MS - 1));
+    expect(late).toBe(false);
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(late).toBe(true);
+
+    let now = false;
+    void cellQuietWait("unknown").then(() => { now = true; });
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(now).toBe(true);
   });
 });
 

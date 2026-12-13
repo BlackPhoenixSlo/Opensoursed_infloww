@@ -1,5 +1,31 @@
-const MAX = 300;
-const blobs = new Map<string, Promise<string | null>>();
+import { registerIdentityReset } from "./identityReset";
+
+export const IMG_BLOBS_MAX = 100;
+export const IMG_BLOBS_MAX_BYTES = 24 * 1024 * 1024;
+const blobs = new Map<string, Promise<Blob | null>>();
+const bytesByKey = new Map<string, number>();
+let totalBytes = 0;
+
+function dropKey(key: string): void {
+  blobs.delete(key);
+  const sz = bytesByKey.get(key);
+  if (sz !== undefined) {
+    bytesByKey.delete(key);
+    totalBytes = Math.max(0, totalBytes - sz);
+  }
+}
+
+function evictOverflow(): void {
+  while (blobs.size > IMG_BLOBS_MAX || (totalBytes > IMG_BLOBS_MAX_BYTES && blobs.size > 1)) {
+    const old = blobs.keys().next().value;
+    if (old === undefined) break;
+    dropKey(old);
+  }
+}
+
+export function imgBlobCount(): number {
+  return blobs.size;
+}
 
 export function imgIdentity(proxied: string): string | null {
   const q = proxied.indexOf("?");
@@ -15,23 +41,28 @@ export function imgIdentity(proxied: string): string | null {
   }
 }
 
-export function cachedImg(key: string): Promise<string | null> | undefined {
+export function cachedImg(key: string): Promise<Blob | null> | undefined {
   const p = blobs.get(key);
   if (p) { blobs.delete(key); blobs.set(key, p); }
   return p;
 }
 
-export function rememberImg(key: string, load: Promise<string | null>): Promise<string | null> {
+export function rememberImg(key: string, load: Promise<Blob | null>): Promise<Blob | null> {
   const p = load.catch(() => null);
-  blobs.delete(key);
+  dropKey(key);
   blobs.set(key, p);
-  void p.then((u) => { if (!u && blobs.get(key) === p) blobs.delete(key); });
-  while (blobs.size > MAX) {
-    const [old, op] = blobs.entries().next().value as [string, Promise<string | null>];
-    blobs.delete(old);
-    // Revoked only on eviction; an <img> that already decoded it keeps painting.
-    void op.then((u) => { if (u) URL.revokeObjectURL(u); });
-  }
+  void p.then((b) => {
+    if (blobs.get(key) !== p) return;
+    if (!b) {
+      dropKey(key);
+      return;
+    }
+    const sz = typeof b.size === "number" ? b.size : 0;
+    bytesByKey.set(key, sz);
+    totalBytes += sz;
+    evictOverflow();
+  });
+  evictOverflow();
   return p;
 }
 
@@ -39,10 +70,13 @@ export function preloadImg(proxied: string): void {
   const key = imgIdentity(proxied);
   if (!key || blobs.has(key) || typeof fetch === "undefined") return;
   rememberImg(key, fetch(proxied, { priority: "low" } as RequestInit)
-    .then((r) => (r.ok ? r.blob() : null))
-    .then((b) => (b ? URL.createObjectURL(b) : null)));
+    .then((r) => (r.ok ? r.blob() : null)));
 }
 
 export function resetImgBlobs(): void {
   blobs.clear();
+  bytesByKey.clear();
+  totalBytes = 0;
 }
+
+registerIdentityReset(resetImgBlobs);

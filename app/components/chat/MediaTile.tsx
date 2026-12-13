@@ -82,6 +82,15 @@ export function MediaTile({
 }: MediaTileProps) {
   const [state, dispatch] = useReducer(mediaTileReducer, MEDIA_TILE_INIT);
   const placeholderRef = useRef<HTMLDivElement | null>(null);
+  const liveUrlRef = useRef<string | null>(null);
+  const loadedIdRef = useRef<string | null>(null);
+
+  useEffect(() => () => {
+    const url = liveUrlRef.current;
+    liveUrlRef.current = null;
+    loadedIdRef.current = null;
+    if (url && typeof URL.revokeObjectURL === "function") URL.revokeObjectURL(url);
+  }, []);
 
   const identity = proxiedUrl ? imgIdentity(proxiedUrl) ?? proxiedUrl : "";
   const urlRef = useRef(proxiedUrl);
@@ -90,12 +99,13 @@ export function MediaTile({
 
   useEffect(() => {
     if (!loadKey) return;
+    if (loadedIdRef.current === identity && liveUrlRef.current) return;
     // loading="lazy" does not cancel in-flight fetches on unmount; abort frees the 6 HTTP slots for the next chat.
     const ctrl = new AbortController();
     let cancelled = false;
     let stopObserving: (() => void) | null = null;
 
-    const fetchOnce = async (urlToFetch: string, allowFallback: boolean): Promise<string | null> => {
+    const fetchOnce = async (urlToFetch: string, allowFallback: boolean): Promise<Blob | null> => {
       const resp = await fetch(urlToFetch, {
         signal: ctrl.signal,
         priority: eager ? "high" : "low",
@@ -111,10 +121,10 @@ export function MediaTile({
       }
       const hash = resp.headers.get("x-img-hash");
       if (hash && mediaId != null) rememberMediaHash(String(mediaId), hash);
-      return URL.createObjectURL(await resp.blob());
+      return await resp.blob();
     };
 
-    const load = async (): Promise<string | null> => {
+    const load = async (): Promise<Blob | null> => {
       const knownHash = mediaId != null ? mediaIdToHash.get(String(mediaId)) : undefined;
       const initial = knownHash
         ? rewriteToByHash(urlRef.current, knownHash)
@@ -124,13 +134,21 @@ export function MediaTile({
 
     const start = async () => {
       const shared = cachedImg(identity);
-      let url = shared ? await shared : null;
+      let blob = shared ? await shared : null;
       if (cancelled) return;
-      if (!url) url = await rememberImg(identity, load());
+      if (!blob) blob = await rememberImg(identity, load());
       // Aborted (chat switch, scroll-away) is not a failure: don't paint the failed state.
       if (cancelled) return;
-      if (url) dispatch({ type: "loaded", url });
-      else dispatch({ type: "failed", at: urlRef.current });
+      if (blob) {
+        const url = URL.createObjectURL(blob);
+        const prev = liveUrlRef.current;
+        liveUrlRef.current = url;
+        loadedIdRef.current = identity;
+        if (prev && prev !== url && typeof URL.revokeObjectURL === "function") URL.revokeObjectURL(prev);
+        dispatch({ type: "loaded", url });
+      } else {
+        dispatch({ type: "failed", at: urlRef.current });
+      }
     };
 
     if (eager || cachedImg(identity)) {

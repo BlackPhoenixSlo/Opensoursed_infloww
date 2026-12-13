@@ -13,6 +13,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import time
 from contextlib import closing, contextmanager
 from pathlib import Path
 
@@ -85,13 +86,35 @@ def check(db: Path) -> str:
         return c.execute("PRAGMA integrity_check").fetchone()[0]
 
 
+def _backup_tuning() -> tuple[int, float, float]:
+    pages = int(os.environ.get("OI_BACKUP_PAGES", "4096"))
+    sleep_s = float(os.environ.get("OI_BACKUP_SLEEP", "0.01"))
+    yield_s = float(os.environ.get("OI_BACKUP_YIELD_S", "0"))
+    if pages < 1 or sleep_s < 0 or yield_s < 0:
+        raise ValueError(f"invalid backup tuning: pages={pages} sleep={sleep_s} yield={yield_s}")
+    return pages, sleep_s, yield_s
+
+
 def copy_db(src: Path, dst: Path) -> str:
+    pages, sleep_s, yield_s = _backup_tuning()
+    progress = (lambda _st, rem, _tot: time.sleep(yield_s) if rem > 0 else None) if yield_s > 0 else None
     tmp = dst.with_name(f".{dst.name}.tmp")
     tmp.unlink(missing_ok=True)
     try:
-        with closing(sqlite3.connect(f"{src.resolve().as_uri()}?mode=ro", uri=True, timeout=60)) as s, \
-                closing(sqlite3.connect(tmp)) as d:
-            s.backup(d)
+        with closing(sqlite3.connect(f"{src.resolve().as_uri()}?mode=ro", uri=True, timeout=60,
+                                     isolation_level=None)) as s, \
+                closing(sqlite3.connect(tmp, isolation_level=None)) as d:
+            s.execute("PRAGMA cache_size=-4000")
+            d.execute("PRAGMA journal_mode=OFF")
+            d.execute("PRAGMA synchronous=OFF")
+            d.execute("PRAGMA cache_size=-4000")
+            s.execute("BEGIN")
+            try:
+                s.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchall()
+                s.backup(d, pages=pages, progress=progress, sleep=sleep_s)
+            finally:
+                if s.in_transaction:
+                    s.execute("COMMIT")
             d.execute("PRAGMA journal_mode=delete")
         ok = check(tmp)
         if ok != "ok":

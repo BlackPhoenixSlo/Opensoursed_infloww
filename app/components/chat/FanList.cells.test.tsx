@@ -6,10 +6,12 @@ import type { Scope } from "@/contexts/ScopeContext";
 import { RelayError, type AccountMeta, type OFChatItem } from "@/lib/relay";
 import { resetCellFlagForTests } from "@/lib/cellFlag";
 import { FOLLOW_UP_MS } from "@/lib/cellInbox";
-import { forgetCellMap, setStreamGrey, useGreyAccounts } from "@/lib/cellMap";
+import { forgetCellMap, setStreamGrey, useGreyAccounts, setCellQuietMsForTests } from "@/lib/cellMap";
 import { renderWithProviders } from "@/test-utils";
 import { observerStub, relayGet, resetComposerHarness, routeRelay } from "./composerTestHarness";
 import { FanList } from "./FanList";
+
+beforeEach(() => setCellQuietMsForTests(0));
 
 vi.mock("@/lib/relay", async (orig) =>
   (await import("./composerTestHarness")).mockRelayModule(await orig()));

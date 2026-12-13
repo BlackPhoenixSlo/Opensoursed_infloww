@@ -3,6 +3,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import type { ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
+beforeEach(() => setCellQuietMsForTests(0));
+
 vi.mock("@/lib/relay", async (original) => ({
   ...await original<typeof import("@/lib/relay")>(),
   relay: { get: vi.fn(), delete: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn() },
@@ -14,7 +16,7 @@ vi.mock("@/hooks/useAccounts", async (original) => ({
 
 import AccountsTable from "@/components/setup/AccountsTable";
 import { resetCellFlagForTests } from "@/lib/cellFlag";
-import { forgetCellMap } from "@/lib/cellMap";
+import { forgetCellMap, setCellQuietMsForTests } from "@/lib/cellMap";
 import { relay, RelayError } from "@/lib/relay";
 
 const get = vi.mocked(relay.get);
