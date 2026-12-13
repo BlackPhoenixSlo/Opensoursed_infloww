@@ -20,7 +20,16 @@ export function ViewLeaseHeartbeat() {
   useEffect(() => {
     let state = startLease(nextOpen());
     let closed = false;
+    let renew: ReturnType<typeof setInterval> | null = null;
 
+    const syncRenew = () => {
+      const want = !closed && nextSend(state) !== null;
+      if (want && renew === null) renew = setInterval(post, VIEW_LEASE_RENEW_MS);
+      else if (!want && renew !== null) {
+        clearInterval(renew);
+        renew = null;
+      }
+    };
     const post = () => {
       const send = nextSend(state);
       if (!send) return;
@@ -37,6 +46,7 @@ export function ViewLeaseHeartbeat() {
       const prev = state;
       state = viewLeaseReducer(state, action);
       if (shouldPostNow(prev, state)) post();
+      syncRenew();
     };
     const read = () => {
       const hidden = document.visibilityState === "hidden";
@@ -55,7 +65,7 @@ export function ViewLeaseHeartbeat() {
     window.addEventListener("pageshow", restore);
     const ready = setTimeout(() => dispatch({ type: "Opened" }), OPENED_WAIT_MS);
     const offBus = eventBus.onStateChange((connected) => { if (connected) dispatch({ type: "Opened" }); });
-    const renew = setInterval(post, VIEW_LEASE_RENEW_MS);
+    syncRenew();
     return () => {
       closed = true;
       offHolds();
@@ -65,7 +75,7 @@ export function ViewLeaseHeartbeat() {
       window.removeEventListener("pagehide", cache);
       window.removeEventListener("pageshow", restore);
       clearTimeout(ready);
-      clearInterval(renew);
+      if (renew !== null) clearInterval(renew);
     };
   }, []);
 

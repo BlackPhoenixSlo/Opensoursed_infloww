@@ -186,6 +186,18 @@ def case_bearer_resolves() -> None:
     assert r.status_code == 403, r.text
 
 
+def case_bearer_does_not_load_pending_lazy_routers() -> None:
+    from unittest.mock import patch
+    import lazy_routers
+    tok = _mint(ALICE)["token"]
+    unused = lazy_routers._LazySlot(slot_id=-1, anchor=None, prefixes=("/_ncs_never",), module="_ncs_never", attr="router")
+    loads: list[int] = []
+    with patch.object(server.app, "_lazy_pending", [unused]), \
+            patch.object(server.app, "ensure_all_loaded", lambda: loads.append(1) or 0):
+        assert _ids(_bearer(tok)) == (200, [A])
+    assert loads == [], "bearer request loaded every pending lazy router"
+
+
 def case_bearer_beats_cookie() -> None:
     tok = _mint(ALICE)["token"]
     assert _ids(None, _cookie(BOB)) == (200, [B])

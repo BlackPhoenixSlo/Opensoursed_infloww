@@ -16,7 +16,6 @@ import { readAuthSnapshotRecord, writeAuthSnapshot } from "@/lib/authSnapshot";
 import { runIdentityResets } from "@/lib/identityReset";
 import { dropStoredCaches } from "@/lib/storageSync";
 import { clearInline, takeInline } from "@/lib/inlineBoot";
-import { clearScopedEtagCache } from "@/lib/etagCache";
 import { ME_PATH } from "@/lib/bootPaths";
 import { forgetScreenBundles } from "@/lib/screenBundle";
 import { isResolvedInboxGroupKey } from "@/lib/inboxGroupPicks";
@@ -81,7 +80,6 @@ const UserContext = createContext<UserContextValue | null>(null);
 
 export function clearIdentityMemory(): void {
   clearInline();
-  clearScopedEtagCache();
   forgetScreenBundles();
   runIdentityResets();
 }

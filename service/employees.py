@@ -819,9 +819,6 @@ def _audit_bound(value: str, name: str) -> datetime:
 
 
 
-# Skipped under pytest: fixtures swap DBs and a cached id from the wrong DB would misattribute action rows.
-_automation_emp_id_cache: int | None = None
-
 _automation_missing_warned: bool = False
 
 _chatter_header_ignored_warned: bool = False
@@ -954,6 +951,10 @@ async def _sorted_holder_owner_ids(
 OWNER_KEY_PREFIX = "owner:"
 
 
+def owner_employee_key(owner_id: str) -> str:
+    return f"{OWNER_KEY_PREFIX}{owner_id}"
+
+
 def is_login(e: Employee) -> bool:
     return bool(e.chatter_id) and not e.chatter_id.startswith(OWNER_KEY_PREFIX)
 
@@ -964,7 +965,7 @@ async def get_owner_employee_id(user) -> int | None:
 
 async def _ensure_owner_employee(owner_id: str, username: str | None) -> int | None:
     return await get_or_create_mirror_employee(
-        f"{OWNER_KEY_PREFIX}{owner_id}", owner_id, display_name=username or "Owner", color=None,
+        owner_employee_key(owner_id), owner_id, display_name=username or "Owner", color=None,
     )
 
 
@@ -1101,6 +1102,7 @@ def _warn_automation_missing_once() -> None:
 
 async def get_automation_employee_id() -> int:
     import permission_cache
+    # Skipped under pytest: fixtures swap DBs and a cached id from the wrong DB would misattribute action rows.
     in_test = "PYTEST_CURRENT_TEST" in os.environ
     key = ("automation_emp_id",)
     if not in_test and (hit := permission_cache.get(key)) is not None:

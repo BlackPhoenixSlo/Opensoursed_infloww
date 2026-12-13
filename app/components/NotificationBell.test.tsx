@@ -140,13 +140,13 @@ describe("NotificationBell (top bar)", () => {
     try {
       const user = userEvent.setup();
       const { rerender } = renderBell(<NotificationBell />);
-      act(() => { dispatchNotifArrived(); dispatchNotifArrived(); });
+      act(() => { dispatchNotifArrived(null, "acc-1"); dispatchNotifArrived(null, "acc-1"); });
       expect(screen.getByTestId("bell-count")).toHaveTextContent("2");
 
       const bell = screen.getByRole("button", { name: "Notifications" });
       await user.click(bell);
       expect(screen.queryByTestId("bell-count")).toBeNull();
-      act(() => { dispatchNotifArrived(); });
+      act(() => { dispatchNotifArrived(null, "acc-1"); });
       rerender(<NotificationBell />);
       expect(screen.queryByTestId("bell-count")).toBeNull();
       expect(cleared).toHaveBeenCalledTimes(1);
@@ -242,7 +242,7 @@ describe("NotificationBell (Messages Pro)", () => {
     const panel = <NotificationBell variant="messages-pro" classNames={PRO} />;
     const { rerender } = renderBell(panel);
     await userEvent.click(screen.getByRole("button", { name: "Notifications" }));
-    act(() => dispatchNotifArrived("tip"));
+    act(() => dispatchNotifArrived("tip", "acc-1"));
     expect(pill("Tips")).toHaveTextContent("Tips1");
 
     scope.accountId = "acc-2";
@@ -259,7 +259,7 @@ describe("NotificationBell (Messages Pro)", () => {
     await userEvent.click(screen.getByRole("button", { name: "Notifications" }));
     await screen.findByText("No notifications.");
 
-    act(() => { dispatchNotifArrived("tip"); dispatchNotifArrived("tip"); dispatchNotifArrived("subscribed"); });
+    act(() => { dispatchNotifArrived("tip", "acc-1"); dispatchNotifArrived("tip", "acc-1"); dispatchNotifArrived("subscribed", "acc-1"); });
     expect(pill("Tips")).toHaveTextContent("Tips2");
     expect(pill("OnlyFans")).toHaveTextContent("OnlyFans3");
     expect(pill("Subscriptions")).toHaveTextContent(/^Subscriptions$/);
@@ -715,14 +715,14 @@ describe("NotificationBell (Agency pane)", () => {
 
     await user.click(screen.getByRole("button", { name: "Notifications" }));
     expect(await screen.findByText("Agency feed")).toBeInTheDocument();
-    act(() => { dispatchNotifArrived(); });
+    act(() => { dispatchNotifArrived(null, "acc-1"); });
     await user.keyboard("{Escape}");
     expect(screen.queryByText("Agency feed")).toBeNull();
     expect(screen.getByTestId("bell-count")).toHaveTextContent("3");
 
     await user.click(screen.getByRole("button", { name: "Notifications" }));
     expect(await screen.findByText("No notifications.")).toBeInTheDocument();
-    act(() => { dispatchNotifArrived(); });
+    act(() => { dispatchNotifArrived(null, "acc-1"); });
     await user.keyboard("{Escape}");
     expect(screen.getByTestId("bell-count")).toHaveTextContent("2");
   });

@@ -155,24 +155,24 @@ export function VaultPicker(props: VaultPickerProps) {
     [restricted, allowedFolders, listsQ.data],
   );
 
-  const deliveredRef = useRef(false);
+  const deliveredRef = useRef<string | null>(null);
+  const [openOpId, setOpenOpId] = useState<string | null>(null);
   useEffect(() => {
     if (!open) {
-      deliveredRef.current = false;
+      openOpIdRef.current = null;
       return;
     }
-    if (deliveredRef.current) return;
+    const id = openOpId;
+    if (!id || id !== openOpIdRef.current || deliveredRef.current === id) return;
     if (vault.isLoading) return;
-    const id = openOpIdRef.current;
-    if (!id) return;
-    deliveredRef.current = true;
+    deliveredRef.current = id;
     perfLog(id, "vault.open", "delivered", {
       accountId,
       itemCount: vault.items.length,
       hadError: !!vault.error,
       ...readRid("vault.open", readRef.current),
     });
-  }, [open, vault.isLoading, vault.items.length, vault.error, accountId]);
+  }, [open, openOpId, vault.isLoading, vault.items.length, vault.error, accountId]);
   const [cosmeticReady, setCosmeticReady] = useState(false);
   useEffect(() => {
     if (!open) {
@@ -233,6 +233,7 @@ export function VaultPicker(props: VaultPickerProps) {
     if (open && !wasOpenRef.current) {
       const id = perfOpId("vault.open");
       openOpIdRef.current = id;
+      setOpenOpId(id);
       paintedRef.current = false;
       readRef.current = null;
       perfLog(id, "vault.open", "requested", { accountId, fanId }, openedAt ?? nowMs());

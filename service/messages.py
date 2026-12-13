@@ -19,10 +19,9 @@ from db.models import CHAT_REV_BUMP, Account, Chat, Employee, Fan, MassRun, Mess
 from events import js_safe_id
 from isotime import parse_iso
 from attribution_backfill import TRACKED_STATUSES
-from stats import _parse_date
 from auth import assert_account_owned, assert_employee_filter_owned, clamp_account_filter
 from agency_context import read_agency_user_id
-from stats_window import report_scope_ids
+from stats_window import parse_date as _parse_date, report_scope_ids
 from of_coerce import json_list
 from of_shapes import DIM_KEYS, media_urls, slim_frame
 from side_effect_gate import raise_if_refused
@@ -651,8 +650,9 @@ async def _mass_runs_for(s: AsyncSession, account_id: str, rows: list,
 
 _RECONCILE_TTL_S = min(120.0, float(os.environ.get("CHATTERLY_MIRROR_SKIP_TTL_S", "90")))
 _RECONCILE_MAX = 4096
+_RECONCILE_TABLES = ("chats", "messages")
 _RECONCILE_GUARD = None
-_RECONCILED_CHATS: dict[tuple[Any, str, int], tuple[float, int, int, tuple]] = {}
+_RECONCILED_CHATS: dict[tuple[Any, str, int], tuple[float, int, int, tuple, tuple]] = {}
 _CHAT_EPOCHS: dict[tuple[str, int], int] = {}
 _RECONCILE_SEQ = 0
 _RECONCILE_GLOBAL_GEN = 0
@@ -677,7 +677,19 @@ def forget_reconciled_chat(account_id: str, fan_id: int | None = None) -> None:
     _RECONCILED_CHATS.pop((db_engine.engine.url, aid, fid), None)
 
 
-def _chat_fp(own: str, c: dict, *, queue_flag: bool, fenced: bool, keep_newer: bool) -> tuple[int, tuple] | None:
+class _ChatFp(NamedTuple):
+    lm_id: Any
+    from_id: Any
+    text: str
+    created_at: Any
+    raw: Any
+    unread: int
+    head: Any
+    fenced: bool
+    keep_newer: bool
+
+
+def _chat_fp(own: str, c: dict, *, queue_flag: bool, fenced: bool, keep_newer: bool) -> tuple[int, _ChatFp] | None:
     from read_flip import Head
     fan_id = (c.get("withUser") or {}).get("id")
     if fan_id is None:
@@ -690,7 +702,7 @@ def _chat_fp(own: str, c: dict, *, queue_flag: bool, fenced: bool, keep_newer: b
     if lm_id is not None and from_id is not None:
         raw = slim_frame(lm, inbound=str(from_id) != own, queue_flag=queue_flag)
     head = Head.from_row(c)
-    return fid, (
+    return fid, _ChatFp(
         lm_id, from_id, lm.get("text") or "", lm.get("createdAt"), raw,
         int(c.get("unreadMessagesCount") or 0), head, fenced, keep_newer,
     )
@@ -699,11 +711,11 @@ def _chat_fp(own: str, c: dict, *, queue_flag: bool, fenced: bool, keep_newer: b
 async def _filter_unchanged_reconcile(
     own: str,
     dirty_chats: list[dict],
-    dirty_fps: list[tuple[int, int, tuple]],
+    dirty_fps: list[tuple[int, int, _ChatFp]],
     fence: Fence | None,
     keep_newer: bool,
-) -> tuple[list[dict], list[tuple[int, int, tuple]], list[tuple[int, int, tuple]]]:
-    from attribution import _MASS_PLACEHOLDER_BASE, _MASS_PLACEHOLDER_CEIL, _SYNTHETIC_ID_CEIL
+) -> tuple[list[dict], list[tuple[int, int, _ChatFp]], list[tuple[int, int, _ChatFp]]]:
+    from attribution import is_mass_placeholder_msg_id, is_synthetic_msg_id, mass_placeholder_msg_id_clause
     fan_ids = [fid for fid, _, _ in dirty_fps]
     try:
         async with get_session() as s:
@@ -722,10 +734,9 @@ async def _filter_unchanged_reconcile(
                     need_chat.append(False)
                     continue
                 cur_unread, cur_mid = cur
-                unread, head = fp[5], fp[6]
-                head_mid = head.last_message_id if head else None
-                is_synth = cur_mid is not None and _MASS_PLACEHOLDER_BASE <= cur_mid < _SYNTHETIC_ID_CEIL
-                unread_diff = cur_unread != unread and (
+                head_mid = fp.head.last_message_id if fp.head else None
+                is_synth = cur_mid is not None and is_synthetic_msg_id(cur_mid)
+                unread_diff = cur_unread != fp.unread and (
                     not (keep_newer and head_mid is not None)
                     or cur_mid is None or is_synth or cur_mid <= head_mid
                 )
@@ -736,10 +747,9 @@ async def _filter_unchanged_reconcile(
             msg_ids: set[int] = set()
             outbound_fids: set[int] = set()
             for fid, _, fp in dirty_fps:
-                lm_id, from_id = fp[0], fp[1]
-                if lm_id is not None and from_id is not None:
-                    msg_ids.add(int(lm_id))
-                    if str(from_id) == own:
+                if fp.lm_id is not None and fp.from_id is not None:
+                    msg_ids.add(int(fp.lm_id))
+                    if str(fp.from_id) == own:
                         outbound_fids.add(fid)
             existing_msgs: set[tuple[int, int]] = set()
             stub_fans: set[int] = set()
@@ -748,25 +758,21 @@ async def _filter_unchanged_reconcile(
                 if msg_ids:
                     conds.append(Message.message_id.in_(msg_ids))
                 if outbound_fids:
-                    conds.append(and_(
-                        Message.fan_id.in_(outbound_fids),
-                        Message.message_id >= _MASS_PLACEHOLDER_BASE,
-                        Message.message_id < _MASS_PLACEHOLDER_CEIL,
-                    ))
+                    conds.append(and_(Message.fan_id.in_(outbound_fids), mass_placeholder_msg_id_clause(Message.message_id)))
                 for mf, mm in (await s.execute(
                     select(Message.fan_id, Message.message_id).where(Message.account_id == own, or_(*conds))
                 )).all():
                     existing_msgs.add((mf, mm))
-                    if _MASS_PLACEHOLDER_BASE <= mm < _MASS_PLACEHOLDER_CEIL:
+                    if is_mass_placeholder_msg_id(mm):
                         stub_fans.add(mf)
     except Exception:  # noqa: BLE001
         return dirty_chats, dirty_fps, []
     write_chats: list[dict] = []
-    write_fps: list[tuple[int, int, tuple]] = []
-    unchanged_fps: list[tuple[int, int, tuple]] = []
+    write_fps: list[tuple[int, int, _ChatFp]] = []
+    unchanged_fps: list[tuple[int, int, _ChatFp]] = []
     for c, item in zip(dirty_chats, dirty_fps):
         fid, _, fp = item
-        lm_id, from_id = fp[0], fp[1]
+        lm_id, from_id = fp.lm_id, fp.from_id
         needs_msg = lm_id is not None and from_id is not None and (fid, int(lm_id)) not in existing_msgs
         needs_stub = lm_id is not None and from_id is not None and str(from_id) == own and fid in stub_fans
         if needs_msg or needs_stub:
@@ -791,8 +797,8 @@ async def reconcile_chats_from_of(account_id: str, of_chats: list[dict], fence: 
     global _RECONCILE_GUARD, _RECONCILE_DELETE_HOOKED
     if _RECONCILE_GUARD is None:
         _RECONCILE_GUARD = permission_cache.TableCache(frozenset())
+    import read_cache
     if not _RECONCILE_DELETE_HOOKED:
-        import read_cache
         read_cache.register_delete_listener("chats", lambda: forget_reconciled_chat("", None))
         read_cache.register_delete_listener("messages", lambda: forget_reconciled_chat("", None))
         _RECONCILE_DELETE_HOOKED = True
@@ -801,7 +807,7 @@ async def reconcile_chats_from_of(account_id: str, of_chats: list[dict], fence: 
     db_url = db_engine.engine.url
     valid_count = 0
     dirty_chats: list[dict] = []
-    dirty_fps: list[tuple[int, int, tuple]] = []
+    dirty_fps: list[tuple[int, int, _ChatFp]] = []
     for c in of_chats:
         parsed = _chat_fp(own, c, queue_flag=queue_flag, fenced=fence is not None, keep_newer=keep_newer_unread)
         if parsed is None:
@@ -811,13 +817,18 @@ async def reconcile_chats_from_of(account_id: str, of_chats: list[dict], fence: 
         ep = _CHAT_EPOCHS.get((own, fid), 0)
         if ttl > 0:
             hit = _RECONCILED_CHATS.get((db_url, own, fid))
-            if hit is not None and now_mono - hit[0] < ttl and hit[1] == pgen and hit[2] == ep and hit[3] == fp:
+            if (
+                hit is not None and now_mono - hit[0] < ttl and hit[1] == pgen and hit[2] == ep and hit[3] == fp
+                and hit[4] == read_cache.stamp(_RECONCILE_TABLES, mutation_only=True, account_id=own, fan_id=fid)
+            ):
                 continue
         dirty_chats.append(c)
         dirty_fps.append((fid, ep, fp))
     adopted: dict[int, int] = {}
     stubbed: set[int] = set()
     if dirty_chats:
+        st0 = {fid: read_cache.stamp(_RECONCILE_TABLES, mutation_only=True, account_id=own, fan_id=fid)
+               for fid, _, _ in dirty_fps}
         write_chats, write_fps, unchanged_fps = await _filter_unchanged_reconcile(
             own, dirty_chats, dirty_fps, fence, keep_newer_unread,
         )
@@ -829,6 +840,7 @@ async def reconcile_chats_from_of(account_id: str, of_chats: list[dict], fence: 
                             exc_info=True)
                 return 0
         cacheable = [*unchanged_fps, *write_fps]
+        written = {fid for fid, _, _ in write_fps}
         if ttl > 0 and _RECONCILE_GUARD.generation() == pgen and _RECONCILE_GLOBAL_GEN == ggen:
             ts = time.monotonic()
             if len(_RECONCILED_CHATS) + len(cacheable) > _RECONCILE_MAX:
@@ -836,7 +848,9 @@ async def reconcile_chats_from_of(account_id: str, of_chats: list[dict], fence: 
             for fid, ep, fp in cacheable:
                 if fid in adopted or fid in stubbed or _CHAT_EPOCHS.get((own, fid), 0) != ep:
                     continue
-                _RECONCILED_CHATS[(db_url, own, fid)] = (ts, pgen, ep, fp)
+                st = read_cache.stamp(_RECONCILE_TABLES, mutation_only=True, account_id=own, fan_id=fid)
+                if fid in written or st == st0[fid]:
+                    _RECONCILED_CHATS[(db_url, own, fid)] = (ts, pgen, ep, fp, st)
     if fence is not None:
         await read_flip.follow_platform_unread(own, of_chats,
                                                dataclasses.replace(fence, revs={**fence.revs, **adopted}), "inbox")
@@ -854,9 +868,8 @@ def _chunks(rows: list[dict], size: int):
 
 async def _reconcile_chats(conn, items: list) -> list:
     from attribution import (
-        _MASS_PLACEHOLDER_BASE,
-        _MASS_PLACEHOLDER_CEIL,
         adopt_thread_placeholders,
+        mass_placeholder_msg_id_clause,
         synthetic_msg_id_clause,
     )
     from read_flip import Head
@@ -902,8 +915,7 @@ async def _reconcile_chats(conn, items: list) -> list:
             stub_fans = set((await conn.execute(select(Message.fan_id).distinct().where(
                 Message.account_id == own,
                 Message.fan_id.in_(outbound),
-                Message.message_id >= _MASS_PLACEHOLDER_BASE,
-                Message.message_id < _MASS_PLACEHOLDER_CEIL,
+                mass_placeholder_msg_id_clause(Message.message_id),
             ))).scalars())
             if stub_fans:
                 s = AsyncSession(bind=conn, expire_on_commit=False)

@@ -6,8 +6,10 @@ import { hashKey, useQueryClient, type QueryClient } from "@tanstack/react-query
 
 import { usePrincipalId } from "@/hooks/useEmployeeKey";
 import * as ageClock from "@/lib/ageClock";
+import { heldTotal } from "@/components/chat/unreadBadge";
 import {
-  creatorFreshnessReducer, EMPTY_FRESHNESS, of, type Action, type CreatorFreshnessState, type HeldFreshness,
+  creatorFreshnessReducer, EMPTY_FRESHNESS, of, type Action, type CreatorFreshnessState, type FreshnessValues,
+  type HeldFreshness,
 } from "@/lib/creatorFreshness";
 
 export const creatorFreshnessKey = (principalId: string) => ["creator-freshness", principalId] as const;
@@ -78,4 +80,51 @@ export function useCreatorFreshnessState(): CreatorFreshnessState {
 
 export function useCreatorFreshness(accountId: string | null | undefined): HeldFreshness | null {
   return useFreshnessSelect((s) => (accountId && s ? of(s, accountId) : null), { server: null });
+}
+
+type UnreadSlot = FreshnessValues["unread_total"];
+const EMPTY_SLOTS: Readonly<Record<string, UnreadSlot>> = {};
+
+function sameUnreadSlot(a: UnreadSlot, b: UnreadSlot): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.n === b.n && a.grey === b.grey && ("amber" in a) === ("amber" in b) && a.amber === b.amber;
+}
+
+function sameUnreadSlots(a: Readonly<Record<string, UnreadSlot>>, b: Readonly<Record<string, UnreadSlot>>): boolean {
+  if (a === b) return true;
+  const ka = Object.keys(a);
+  if (ka.length !== Object.keys(b).length) return false;
+  return ka.every((k) => k in b && sameUnreadSlot(a[k], b[k]));
+}
+
+export function useUnreadTotalSlots(): Readonly<Record<string, UnreadSlot>> {
+  return useFreshnessSelect((s) => {
+    if (!s) return EMPTY_SLOTS;
+    let out: Record<string, UnreadSlot> | null = null;
+    for (const [id, snap] of Object.entries(s)) {
+      const slot = snap.values.unread_total;
+      if (slot === undefined) continue;
+      (out ??= {})[id] = slot;
+    }
+    return out ?? EMPTY_SLOTS;
+  }, { same: sameUnreadSlots, server: EMPTY_SLOTS });
+}
+
+function heldTotalN(s: CreatorFreshnessState, id: string): number | null {
+  return heldTotal(s, id)?.n ?? null;
+}
+
+function sameHeldTotals(a: CreatorFreshnessState, b: CreatorFreshnessState): boolean {
+  if (a === b) return true;
+  const ka = Object.keys(a);
+  const kb = Object.keys(b);
+  if ((ka.length > 0) !== (kb.length > 0)) return false;
+  for (const k of ka) if (heldTotalN(a, k) !== heldTotalN(b, k)) return false;
+  for (const k of kb) if (!(k in a) && heldTotalN(b, k) !== null) return false;
+  return true;
+}
+
+export function useUnreadBadgeFreshness(): CreatorFreshnessState {
+  return useFreshnessSelect((s) => s ?? EMPTY_FRESHNESS, { same: sameHeldTotals, server: EMPTY_FRESHNESS });
 }

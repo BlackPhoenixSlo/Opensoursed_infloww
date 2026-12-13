@@ -360,15 +360,22 @@ async def _term_then_shutdown(server, during_drain=lambda: None) -> None:
     await server._save_chat_list_windows()
 
 
+def _cell_boot(on: bool = True):
+    import server
+    from unittest.mock import patch
+    return patch.object(server, "_CELL_BOOT", on)
+
+
 async def case_shutdown_saves_and_boot_restores():
     import server
 
     _warm(MINE)
-    await _term_then_shutdown(server)
-    snap = chat_window.snapshot_path()
-    assert snap.exists(), "shutdown did not save the held windows"
-    _restart()
-    await server._restore_chat_list_windows()
+    with _cell_boot():
+        await _term_then_shutdown(server)
+        snap = chat_window.snapshot_path()
+        assert snap.exists(), "shutdown did not save the held windows"
+        _restart()
+        await server._restore_chat_list_windows()
     assert _restored(MINE) == _window(MINE)
     assert not snap.exists()
 
@@ -377,11 +384,110 @@ async def case_window_dropped_during_drain_not_restored():
     import server
 
     _warm(MINE, THEIRS)
-    await _term_then_shutdown(server, lambda: relay_cache.invalidate_account(THEIRS))
-    _restart()
-    await server._restore_chat_list_windows()
+    with _cell_boot():
+        await _term_then_shutdown(server, lambda: relay_cache.invalidate_account(THEIRS))
+        _restart()
+        await server._restore_chat_list_windows()
     assert _restored(THEIRS) is None
     assert _restored(MINE) is not None
+
+
+async def case_single_box_never_touches_the_snapshot():
+    import server
+    from db import account_purge
+    from unittest.mock import patch
+    startup = next(h for h in server.app.router.on_startup if h.__name__ == "_start_event_pumps")
+    snap = chat_window.snapshot_path()
+    touched = []
+
+    async def unreadable():
+        raise RuntimeError("purge table unreadable")
+    _warm(MINE)
+    with _cell_boot(False), patch.object(chat_window, "snapshot_path", lambda: touched.append(1)):
+        await server._save_chat_list_windows()
+        assert not snap.exists(), "single box wrote the snapshot"
+        snap.write_text(json.dumps({"v": 1, "windows": []}))
+        _restart()
+        await server._restore_chat_list_windows()
+        before = set(server._bg_tasks)
+        try:
+            with patch.object(account_purge, "load_pending", unreadable):
+                await startup()
+        finally:
+            tasks = server._bg_tasks - before
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+    try:
+        assert snap.exists(), "single box read or dropped the snapshot"
+        assert touched == [] and _restored(MINE) is None, touched
+    finally:
+        snap.unlink(missing_ok=True)
+
+
+class _Drained(BaseException):
+    pass
+
+
+async def case_stop_saves_before_the_automation_drain():
+    import automation_executor
+    import server
+    from unittest.mock import patch
+    seen = []
+
+    async def drain(*_a, **_k):
+        seen.append(chat_window.snapshot_path().exists())
+        raise _Drained
+    _warm(MINE)
+    try:
+        with _cell_boot(), patch.object(automation_executor, "drain", drain):
+            await server._stop_event_pumps()
+    except _Drained:
+        pass
+    finally:
+        chat_window.snapshot_path().unlink(missing_ok=True)
+    assert seen == [True], seen
+
+
+async def case_swr_revalidate_runs_at_background_priority():
+    assert await _swr_priority(unconfirmed=True) == [("background", "background")]
+    assert await _swr_priority(unconfirmed=False) == [("user", "user")]
+
+
+async def _swr_priority(*, unconfirmed: bool) -> list:
+    import relay_coalesce
+    import server
+    from starlette.requests import Request
+    seen = []
+
+    async def fetch():
+        seen.append((relay_coalesce.priority_class(), server._current_priority()))
+        return _window(MINE)
+    _warm()
+    relay_cache.put("list_chats", MINE, WINDOW_KEY, _window(MINE), -1, unconfirmed=unconfirmed)
+    request = Request({"type": "http", "method": "GET", "path": "/api/of/v2/chats", "raw_path": b"/api/of/v2/chats",
+                       "query_string": b"", "headers": [(b"x-account-id", MINE.encode())], "scheme": "http",
+                       "server": ("test", 80), "client": ("test", 1)})
+    token = server._request_ctx.set(request)
+    try:
+        assert server._current_priority() == "user"
+        await relay_cache.get_or_fetch("list_chats", MINE, WINDOW_KEY, TTL, fetch, stale_while_revalidate=SWR)
+    finally:
+        server._request_ctx.reset(token)
+    for _ in range(50):
+        if seen and not relay_cache._revalidating:
+            break
+        await asyncio.sleep(0.01)
+    return seen
+
+
+async def case_killed_write_temps_swept():
+    for drop in (lambda: chat_window.drop_snapshot(SNAP), lambda: chat_window._consume(SNAP)):
+        SNAP.write_text("{}")
+        tmp = SNAP.with_name(f".{SNAP.name}.abc123")
+        tmp.write_text("{")
+        drop()
+        assert not tmp.exists() and not SNAP.exists()
 
 
 async def case_dead_disconnected_or_purging_creator_not_restored():
@@ -582,7 +688,7 @@ async def case_boot_restores_only_once_the_purge_list_loaded():
         restores.clear()
         snap.write_text("{}")
         try:
-            with patch.object(server, "_restore_chat_list_windows", restore), \
+            with patch.object(server, "_restore_chat_list_windows", restore), _cell_boot(), \
                     patch.object(account_purge, "load_pending", load):
                 await startup()
             assert restores == want, (load.__name__, restores)

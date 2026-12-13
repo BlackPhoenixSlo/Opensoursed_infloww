@@ -4,7 +4,7 @@ import asyncio
 import contextlib
 import copy
 import threading
-from typing import Any, AsyncContextManager, Awaitable, Callable, TypeVar
+from typing import Any, AsyncContextManager, Awaitable, Callable, ContextManager, TypeVar
 
 T = TypeVar("T")
 
@@ -15,6 +15,7 @@ _first_calls: dict[str, int] = {}
 
 priority_class: Callable[[], str] = lambda: "user"
 admission: Callable[..., AsyncContextManager] = lambda own=False: contextlib.nullcontext()
+background: Callable[[], ContextManager] = contextlib.nullcontext
 
 _stats_lock = threading.Lock()
 

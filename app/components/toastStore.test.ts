@@ -157,6 +157,28 @@ describe("resolveUsernameId", () => {
     expect(await resolveUsernameId("s1", "sam", qc)).toBe(1);
     expect(await resolveUsernameId("s2", "sam", qc)).toBe(2);
   });
+
+  it("reads from RQ of-user cache, clears on identity switch (qc.clear()), and recovers on reload while money-rail settings survive", async () => {
+    const { DEFAULT_SETTINGS, readSettings, writeSettings } = await import("@/lib/moneyRailStorage");
+    writeSettings({ ...DEFAULT_SETTINGS, bigRows: 7 });
+    const qc = new QueryClient();
+    relayGet.mockResolvedValueOnce({ id: 42, username: "kate" });
+    expect(await resolveUsernameId("c1", "kate", qc)).toBe(42);
+    expect(await resolveUsernameId("c1", "kate", qc)).toBe(42);
+    expect(relayGet).toHaveBeenCalledTimes(1);
+
+    qc.clear();
+    relayGet.mockResolvedValueOnce({ id: 43, username: "kate" });
+    expect(await resolveUsernameId("c1", "kate", qc)).toBe(43);
+    expect(relayGet).toHaveBeenCalledTimes(2);
+
+    const reloaded = new QueryClient();
+    relayGet.mockResolvedValueOnce({ id: 44, username: "kate" });
+    expect(await resolveUsernameId("c1", "kate", reloaded)).toBe(44);
+    expect(readSettings().bigRows).toBe(7);
+    localStorage.clear();
+    reloaded.clear();
+  });
 });
 
 describe("deliverDecision", () => {

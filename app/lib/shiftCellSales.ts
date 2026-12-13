@@ -2,7 +2,6 @@ import type { CellPartial } from "@/lib/cellStats";
 import { cellMode } from "@/lib/cellFlag";
 import { cellScopeToken, controlCell, eachCellSettled } from "@/lib/cellMap";
 import { codeOf, mergeSubtotals, type Subtotal } from "@/lib/format";
-import { registerIdentityReset } from "@/lib/identityReset";
 import { relay } from "@/lib/relay";
 import type { TimesheetGroup } from "@/lib/shiftsTime";
 
@@ -71,17 +70,13 @@ const wire = ({ clock_event_id, employee_id, account_id, in_utc, out_utc }: Shif
 export interface CellShiftSales extends CellPartial {
   shares: ShiftSalesShare[];
   failedCells: string[];
+  key?: string;
+  byCell?: Record<string, ShiftSalesShare[]>;
 }
 
 interface SalesRange { from: Date; to: Date }
 
-const lastGood = new Map<string, Map<string, ShiftSalesShare[]>>();
-const MAX_CACHED_REQUESTS = 32;
-
-export const forgetShiftCellSales = (): void => lastGood.clear();
-registerIdentityReset(forgetShiftCellSales);
-
-export async function cellShiftSales(events: ShiftEventWire[], range?: SalesRange): Promise<CellShiftSales> {
+export async function cellShiftSales(events: ShiftEventWire[], range?: SalesRange, prev?: CellShiftSales): Promise<CellShiftSales> {
   if (!cellMode() || !events.length) return { shares: [], failedCells: [] };
   const control = await controlCell();
   const scope = cellScopeToken();
@@ -90,19 +85,11 @@ export async function cellShiftSales(events: ShiftEventWire[], range?: SalesRang
     ? Promise.resolve({ shares: [] as ShiftSalesShare[] })
     : relay.post<{ shares: ShiftSalesShare[] }>("/admin/stats/shift-sales", body, { cellId: cell }, signal), { exclude: true });
   const key = scope !== null && scope === cellScopeToken() ? JSON.stringify([scope, body]) : null;
-  const cached = (key === null ? undefined : lastGood.get(key)) ?? new Map<string, ShiftSalesShare[]>();
+  const byCell: Record<string, ShiftSalesShare[]> = key !== null && prev?.key === key && prev.byCell ? { ...prev.byCell } : {};
   const failedCells: string[] = [];
   for (const cell of settled) {
-    if (cell.ok) {
-      cached.set(cell.cell, cell.value.shares);
-    } else {
-      failedCells.push(cell.cell);
-    }
+    if (cell.ok) byCell[cell.cell] = cell.value.shares;
+    else failedCells.push(cell.cell);
   }
-  if (key !== null) {
-    lastGood.delete(key);
-    lastGood.set(key, cached);
-    if (lastGood.size > MAX_CACHED_REQUESTS) lastGood.delete(lastGood.keys().next().value!);
-  }
-  return { shares: settled.flatMap((cell) => cached.get(cell.cell) ?? []), failedCells };
+  return { shares: settled.flatMap((cell) => byCell[cell.cell] ?? []), failedCells, ...(key !== null ? { key, byCell } : {}) };
 }

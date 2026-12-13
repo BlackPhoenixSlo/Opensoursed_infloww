@@ -2,7 +2,7 @@
 
 
 import { useEffect, useMemo, type RefObject } from "react";
-import { useInfiniteQuery, useQueries, useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useScope } from "@/contexts/ScopeContext";
 import { useAppliedSettings } from "@/lib/appliedSettings";
 import { relay, RelayError } from "@/lib/relay";
@@ -29,7 +29,7 @@ import { applyOverview, overviewRekey } from "@/lib/ofMirrorStatsOverview";
 import { applyEngagement, applyEngagementPosts, applyMassMessages, messagesRekey, postsRekey } from "@/lib/ofMirrorStatsEngagement";
 import { applyCampaignSummary, applyReach, applyVisitors, type ProfileStats } from "@/lib/ofMirrorStatsReach";
 import { applyFans, subsRekey } from "@/lib/ofMirrorStatsFans";
-import { lastGoodKey, selectionOf, shownFor } from "@/lib/ofMirrorStatsLastGood";
+import { selectionOf, shownFor } from "@/lib/ofMirrorStatsLastGood";
 
 export { wallOf } from "@/lib/ofMirrorStatsDom";
 export * from "@/lib/ofMirrorStatsPeriod";
@@ -233,6 +233,7 @@ const RETRY = { retry: (n: number, err: unknown) => n < 2 && retryable(err), ret
 export function usePaged(accountId: string | null, route: ((param: PageParam) => string) | null, next: (last: unknown, pages: unknown[]) => PageParam | undefined, p: Period, skip: boolean) {
   const q = useInfiniteQuery({
     queryKey: ["of-mirror-data", accountId, route ? route({ offset: 0 }) : null, "pages"],
+    meta: { selection: selectionOf(p) },
     queryFn: ({ pageParam }) => relay.get<unknown>(route!(pageParam), { accountId }),
     initialPageParam: { offset: 0 } as PageParam,
     getNextPageParam: (last: unknown, pages: unknown[]) => next(last, pages),
@@ -260,6 +261,7 @@ export const isV2 = (body: unknown) => isObj(body);
 const V2_PROBE = "/api/of/v2/streaks/top";
 
 export function useOfStats(frameRef: RefObject<HTMLIFrameElement | null>, src: string): void {
+  const qc = useQueryClient();
   const { accountId } = useScope();
   const tz = useAppliedSettings().data?.preferences?.tz ?? null;
   const key = usePeriodKey();
@@ -269,8 +271,9 @@ export function useOfStats(frameRef: RefObject<HTMLIFrameElement | null>, src: s
   const sub = basePage(page).slice("statistics/".length);
   const now = useMemo(() => new Date(), [key, src]); // eslint-disable-line react-hooks/exhaustive-deps
   let phase2 = false;
-  const query = (source: StatSource | "probe", route: string | null) => ({
+  const query = (source: StatSource | "probe", route: string | null, selection?: string) => ({
     queryKey: ["of-mirror-data", accountId, route],
+    ...(selection ? { meta: { selection } } : {}),
     queryFn: () => relay.get<unknown>(route!, { accountId }),
     enabled: !!accountId && !!route && (source === "probe" ? sources.length > 0 : sources.includes(source) && (phase2 || !V2_ONLY.includes(source))),
     staleTime: source === "probe" ? Infinity : 60_000,
@@ -291,10 +294,11 @@ export function useOfStats(frameRef: RefObject<HTMLIFrameElement | null>, src: s
   const known = (!probeQ.isPending && !(v2 && probe3Q.isPending)) || !accountId;
   const userStart = startOf(startQ.data, tz);
   const p = periodOf(key, now, tz, userStart);
+  const selection = selectionOf(p);
   const ready = (key !== "all" || !!userStart) && known;
   const x: RouteCtx = { picks: pk, v2, v3, sub, tz, top: probeQ.data };
   const routes = ALL_SOURCES.map((s) => (FIXED.includes(s) ? fixedRoute(s) : ready ? statsRoute(s, p, x) : null));
-  const results = useQueries({ queries: ALL_SOURCES.map((s, i) => query(s, routes[i])) });
+  const results = useQueries({ queries: ALL_SOURCES.map((s, i) => query(s, routes[i], selection)) });
   const skipAhead: Partial<Record<StatSource, boolean>> = v3
     ? {}
     : v2
@@ -314,20 +318,19 @@ export function useOfStats(frameRef: RefObject<HTMLIFrameElement | null>, src: s
     if (!frame || !sources.length) return;
     const data: StatsData = {};
     let asOf: number | null = null;
-    const selection = selectionOf(p);
-    const shown = (s: StatSource, route: string | null, r: { data: unknown; failed: boolean; at: number; error: unknown }) => {
-      const got = shownFor(lastGoodKey(accountId, selection, route), { ...r, permanent: r.failed && !retryable(r.error) });
+    const shown = (s: StatSource, route: string | null, r: { data: unknown; failed: boolean; at: number; error: unknown }, project?: (raw: unknown) => unknown) => {
+      const got = shownFor(qc, accountId, selection, route, { ...r, permanent: r.failed && !retryable(r.error) }, project);
       if (got.asOf && sources.includes(s)) asOf = Math.min(asOf ?? Infinity, got.asOf);
       return got.data;
     };
+    const pagedFallback = (raw: unknown): PagedBody | undefined => {
+      const pages = (raw as { pages?: unknown[] } | undefined)?.pages;
+      const list = pages && listOf(pages[0]) ? uniqueRows(pages) : undefined;
+      return list && { list, hasMore: false, loading: false, more: null, stalled: false };
+    };
     if (accountId) {
       ALL_SOURCES.forEach((s, i) => (data[s] = shown(s, routes[i], { data: results[i].data, failed: results[i].isError, at: results[i].dataUpdatedAt, error: results[i].error })));
-      PAGED.forEach((s, i) => {
-        const l = lists[i];
-        const body = l.body && !l.error ? { ...l.body, loading: false, more: null } : l.body;
-        const got = shown(s, l.route, { data: body, failed: l.error, at: l.at, error: l.failure });
-        data[s] = l.body && !l.error ? l.body : got;
-      });
+      PAGED.forEach((s, i) => (data[s] = shown(s, lists[i].route, { data: lists[i].body, failed: lists[i].error, at: lists[i].at, error: lists[i].failure }, pagedFallback)));
     }
     const apply = () => {
       const doc = frame.contentDocument;

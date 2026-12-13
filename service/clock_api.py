@@ -17,7 +17,7 @@ from auth import get_request_user
 from db.engine import get_session, sync_database_url
 from db.models import Account, Action, ClockEvent, Employee, Shift, ShiftAssignment
 from employees import (
-    OWNER_KEY_PREFIX, agency_context, get_owner_employee_id,
+    agency_context, get_owner_employee_id, owner_employee_key,
 )
 from route_wire import parse_utc, wire
 from sales_attribution import event_sales
@@ -112,7 +112,7 @@ def _chatter_only():
 async def _my_employees(s, user, chatter) -> dict[str, Employee]:
     if user is not None:
         emp = (await s.execute(select(Employee).where(
-            Employee.chatter_id == f"{OWNER_KEY_PREFIX}{user.id}", Employee.user_id == user.id,
+            Employee.chatter_id == owner_employee_key(user.id), Employee.user_id == user.id,
         ).order_by(Employee.id).limit(1))).scalar_one_or_none()
         return {user.id: emp} if emp is not None else {}
     return {e.user_id: e for e in (await s.execute(select(Employee).where(

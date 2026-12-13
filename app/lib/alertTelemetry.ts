@@ -1,5 +1,4 @@
 import { relayNow, relayOffsetKnown } from "@/lib/ageClock";
-import { alertInScope, isCardAlert, type AlertArrival, type AlertCtx, type Verdict } from "@/lib/moneyAlertGate";
 import { SETTINGS_EVENT as RAIL_SETTINGS_EVENT } from "@/lib/moneyRailStorage";
 import { readNotifSettings } from "@/lib/notifSettings";
 import { perfLog, perfOpId } from "@/lib/perfLog";
@@ -25,7 +24,7 @@ export interface PurchaseWire {
   tier?: unknown;
 }
 
-const told = new Set<string>();
+const told = new Map<string, true>();
 const noted = new Map<string, RailWhy | null>();
 const waiting = new Map<string, PurchaseSeen>();
 
@@ -46,19 +45,10 @@ export function purchaseSeen(aid: string, p: PurchaseWire, st: number | undefine
   };
 }
 
-export function gateWhy(ctx: AlertCtx, a: AlertArrival): Exclude<RailWhy, "off"> {
-  return alertInScope(ctx, a.aid, isCardAlert(a.money, a.newSubscriber, a.fanId)) ? "inbox" : "scope";
-}
-
-export function whenDenied(v: Verdict, then: () => void): void {
-  if (v === false) then();
-  else if (v !== true) void v.then((ok) => { if (!ok) then(); }, () => undefined);
-}
-
 export function purchaseShown(id: string, seen: PurchaseSeen, why?: RailWhy): void {
   const key = `${seen.accountId}:${id}`;
   if (told.has(key)) return;
-  told.add(key);
+  hold(told, key, true, TOLD_MAX);
   noted.delete(key);
   waiting.delete(key);
   try {
@@ -68,11 +58,12 @@ export function purchaseShown(id: string, seen: PurchaseSeen, why?: RailWhy): vo
 }
 
 const PENDING_MAX = 500;
+const TOLD_MAX = 5_000;
 
-function hold<V>(m: Map<string, V>, key: string, v: V): void {
+function hold<V>(m: Map<string, V>, key: string, v: V, max = PENDING_MAX): void {
   m.delete(key);
   m.set(key, v);
-  if (m.size > PENDING_MAX) m.delete(m.keys().next().value as string);
+  if (m.size > max) m.delete(m.keys().next().value as string);
 }
 
 export function noteAlert(aid: string, id: string, why?: RailWhy): void {

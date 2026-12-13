@@ -611,7 +611,7 @@ async def _token_request(request: Request, call_next, token: str):
             headers={"Cache-Control": "no-store",
                      "WWW-Authenticate": token_auth.challenge(request.headers, request.url.scheme)},
         )
-    template, params = token_auth.matched(request.scope, request.app.routes)
+    template, params = token_auth.matched(request.scope, request.app.router.routes)
     if not token_auth.allowed(request.method, template):
         return JSONResponse({"detail": token_auth.REFUSED}, status_code=403,
                             headers={"Cache-Control": "no-store"})

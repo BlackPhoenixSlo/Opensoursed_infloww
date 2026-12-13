@@ -40,8 +40,6 @@ _table_gen: dict[str, int] = {}
 _table_mut_gen: dict[str, int] = {}
 _any_gen: dict[str, int] = {}
 _any_mut_gen: dict[str, int] = {}
-_acct_gen: dict[tuple[str, str], int] = {}
-_acct_mut_gen: dict[tuple[str, str], int] = {}
 _acct_any_gen: dict[tuple[str, str], int] = {}
 _acct_any_mut_gen: dict[tuple[str, str], int] = {}
 _pair_gen: dict[tuple[str, str, int], int] = {}
@@ -95,13 +93,12 @@ def invalidate_all() -> None:
     global _global_gen
     _global_gen += 1
     _entries.clear()
-    _acct_gen.clear()
-    _acct_mut_gen.clear()
     _acct_any_gen.clear()
     _acct_any_mut_gen.clear()
     _pair_gen.clear()
     _pair_mut_gen.clear()
     _fire_delete_listeners(None)
+    permission_cache.invalidate_local()
 
 
 def _bump_scoped(d: dict, key: Any) -> bool:
@@ -136,16 +133,10 @@ def invalidate_tables(
                     return
                 if mutation and not _bump_scoped(_acct_any_mut_gen, (t, aid)):
                     return
-                if fid is None:
-                    if not _bump_scoped(_acct_gen, (t, aid)):
-                        return
-                    if mutation and not _bump_scoped(_acct_mut_gen, (t, aid)):
-                        return
-                else:
-                    if not _bump_scoped(_pair_gen, (t, aid, fid)):
-                        return
-                    if mutation and not _bump_scoped(_pair_mut_gen, (t, aid, fid)):
-                        return
+                if not _bump_scoped(_pair_gen, (t, aid, fid)):
+                    return
+                if mutation and not _bump_scoped(_pair_mut_gen, (t, aid, fid)):
+                    return
         else:
             _table_gen[t] = _table_gen.get(t, 0) + 1
             _any_gen[t] = _any_gen.get(t, 0) + 1
@@ -173,7 +164,6 @@ def stamp(
 ) -> tuple:
     t_gens = _table_mut_gen if mutation_only else _table_gen
     a_gens = _any_mut_gen if mutation_only else _any_gen
-    acct_gens = _acct_mut_gen if mutation_only else _acct_gen
     acct_any_gens = _acct_any_mut_gen if mutation_only else _acct_any_gen
     pair_gens = _pair_mut_gen if mutation_only else _pair_gen
     aid = str(account_id) if account_id is not None else None
@@ -184,9 +174,9 @@ def stamp(
             if aid is None:
                 parts.append((t_gens.get(t, 0), a_gens.get(t, 0)))
             elif fid is None:
-                parts.append((t_gens.get(t, 0), acct_gens.get((t, aid), 0), acct_any_gens.get((t, aid), 0)))
+                parts.append((t_gens.get(t, 0), acct_any_gens.get((t, aid), 0)))
             else:
-                parts.append((t_gens.get(t, 0), acct_gens.get((t, aid), 0), pair_gens.get((t, aid, fid), 0)))
+                parts.append((t_gens.get(t, 0), pair_gens.get((t, aid, fid), 0)))
         else:
             parts.append(t_gens.get(t, 0))
     return tuple(parts)
@@ -247,7 +237,10 @@ def get(
     ):
         _entries.pop(full, None)
         return False, None
-    _entries.move_to_end(full)
+    try:
+        _entries.move_to_end(full)
+    except KeyError:
+        pass
     return True, value
 
 
@@ -269,7 +262,10 @@ def store(
         return
     full = (db_engine.engine.url, tables, mutation_only, account_id, fan_id, key)
     _entries[full] = (time.monotonic(), before_stamp, value)
-    _entries.move_to_end(full)
+    try:
+        _entries.move_to_end(full)
+    except KeyError:
+        pass
     while len(_entries) > MAX_ENTRIES:
         _entries.popitem(last=False)
     if before_stamp != stamp(tables, mutation_only=mutation_only, account_id=account_id, fan_id=fan_id):
@@ -587,7 +583,7 @@ def _on_after_commit(session: Session) -> None:
 
 
 def _on_after_rollback(session: Session) -> None:
-    _flush_dirty(session.info, rollback=True)
+    _flush_dirty(dict(session.info) if session.in_nested_transaction() else session.info, rollback=True)
 
 
 def _on_sql(
@@ -657,7 +653,9 @@ class _Observer:
     def has_pending(self, cid: int) -> bool:
         return cid in _conn_info
 
-    def on_after_cursor_execute(self, conn, cursor, *, is_commit: bool, is_rollback: bool) -> None:
+    def on_after_cursor_execute(
+        self, conn, cursor, *, is_commit: bool, is_rollback: bool, to_savepoint: bool = False,
+    ) -> None:
         info = _conn_info.get(id(conn))
         if info is not None:
             pending = info.pop("read_cache_pending_ignore", None)
@@ -665,7 +663,10 @@ class _Observer:
                 p_targets, p_scopes = pending
                 _record_dirty(info, p_targets, mutation=False, delete=False, scopes=p_scopes)
                 invalidate_tables(p_targets, mutation=False, delete=False, scopes=p_scopes)
-        if is_commit or is_rollback:
+        if to_savepoint:
+            if info is not None:
+                _flush_dirty(dict(info), rollback=True)
+        elif is_commit or is_rollback:
             popped = _pop_cinfo(conn)
             if popped is not None:
                 _flush_dirty(popped, rollback=is_rollback)

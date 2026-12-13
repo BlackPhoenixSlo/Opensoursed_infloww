@@ -302,7 +302,7 @@ from pathlib import Path  # noqa: E402
 os.environ["FLEET_SECRET"] = ""
 
 import server  # noqa: E402 — registers routers + middleware
-from fastapi import FastAPI  # noqa: E402
+from lazy_routers import LazyFastAPI  # noqa: E402
 
 import relay_hooks  # noqa: E402
 
@@ -314,8 +314,9 @@ WANT = None if WRITE else json.loads(GOLDEN.read_text())
 def _wired() -> dict[str, list]:
     out = {}
     for mod in relay_hooks.import_wirings():
-        probe = FastAPI()
+        probe = LazyFastAPI()
         mod.wire(probe)
+        probe.ensure_all_loaded()
         ends = {getattr(r, "endpoint", None) for r in probe.router.routes} - {None}
         added = [r for r in server.app.routes if getattr(r, "endpoint", None) in ends]
         if added:

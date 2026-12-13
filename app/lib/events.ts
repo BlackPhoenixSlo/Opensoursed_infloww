@@ -1,8 +1,8 @@
 import { notifyManager } from "@tanstack/react-query";
 
 import {
-  type BusEffect, type BusInput, type BusState, type Decision, type EventEnvelope, type Link, type Queued, type Scope,
-  decide, eventsUrl, follow, HEARD_MAX, initialBusState, isConnected, moneyIds, TICK_MS,
+  type BusEffect, type BusInput, type BusState, CONNECTING, type Decision, type EventEnvelope, type Link, OPEN, type Queued, type Scope,
+  decide, eventsUrl, follow, HEARD_MAX, initialBusState, isConnected, moneyIds, STALE_MS, TICK_MS,
 } from "./eventBusReducer";
 import {
   accountLive, allLive, blocked, cellBusReducer, downAccounts, INITIAL_CELL_BUS, liveChanges, protoOf, streamDiff, streamedPlan,
@@ -40,7 +40,9 @@ interface Host {
 class Stream {
   state: BusState;
   es: EventSource | null = null;
-  private staleCheckTimer: ReturnType<typeof setInterval> | null = null;
+  private staleCheckTimer: ReturnType<typeof setTimeout> | null = null;
+  private staleExpectedAt = 0;
+  private runDepth = 0;
   private disposed = false;
   private lag = lagInit();
   private sseId = "";
@@ -60,7 +62,7 @@ class Stream {
   dispose() {
     this.send({ type: "Pause" });
     this.disposed = true;
-    if (this.staleCheckTimer) clearInterval(this.staleCheckTimer);
+    this.clearStaleTimer();
   }
 
   kick() {
@@ -75,9 +77,49 @@ class Stream {
     return this.es ? this.es.readyState : null;
   }
 
+  private clearStaleTimer() {
+    if (this.staleCheckTimer) {
+      clearTimeout(this.staleCheckTimer);
+      this.staleCheckTimer = null;
+    }
+    this.staleExpectedAt = 0;
+  }
+
+  private armStaleTimer() {
+    if (this.disposed) return this.clearStaleTimer();
+    const ready = this.ready();
+    const s = this.state;
+    const watched = (ready === OPEN || ready === CONNECTING) && s.retry === null && !!s.scope && !s.paused && s.restart === null;
+    if (!watched) return this.clearStaleTimer();
+    const now = Date.now();
+    const base = s.quietSince || now;
+    const downAt = s.reported === "up" && s.lastEventAt > 0 ? s.lastEventAt + STALE_MS : Infinity;
+    const target = s.graceUntil > now ? s.graceUntil : Math.min(base + STALE_MS, downAt);
+    const prevExpected = this.staleExpectedAt;
+    if (this.staleCheckTimer && prevExpected > now && target >= prevExpected && target - prevExpected < TICK_MS) return;
+    this.clearStaleTimer();
+    const wait = Math.min(Math.max(0, target - now), 3 * TICK_MS);
+    this.staleExpectedAt = prevExpected > 0 && prevExpected <= now ? prevExpected : now + wait;
+    this.staleCheckTimer = setTimeout(() => {
+      this.staleCheckTimer = null;
+      const firedAt = Date.now();
+      const expected = this.staleExpectedAt;
+      this.staleExpectedAt = 0;
+      const late = expected > 0 && firedAt - expected > 3 * TICK_MS;
+      this.state = { ...this.state, lastTickAt: late ? firedAt - 3 * TICK_MS - 1 : firedAt };
+      this.send({ type: "StaleTick", now: firedAt, ready: this.ready() });
+    }, wait);
+  }
+
   private run({ state, effects }: Decision) {
     this.state = state;
-    for (const fx of effects) this.perform(fx);
+    this.runDepth += 1;
+    try {
+      for (const fx of effects) this.perform(fx);
+    } finally {
+      this.runDepth -= 1;
+      if (this.runDepth === 0) this.armStaleTimer();
+    }
   }
 
   private perform(fx: BusEffect) {
@@ -99,7 +141,9 @@ class Stream {
           this.send(fx.fire);
         };
         const timer = setTimeout(fire, fx.ms);
-        if (fx.frame && typeof requestAnimationFrame === "function") frame = requestAnimationFrame(fire);
+        if (fx.frame && typeof requestAnimationFrame === "function" && (typeof document === "undefined" || document.visibilityState !== "hidden")) {
+          frame = requestAnimationFrame(fire);
+        }
         return;
       }
       case "Then":
@@ -126,10 +170,7 @@ class Stream {
     watchSse(this, es);
     this.es = es;
     this.sseId = "";
-    if (!this.staleCheckTimer) {
-      this.staleCheckTimer = setInterval(
-        () => this.send({ type: "StaleTick", now: Date.now(), ready: this.ready() }), TICK_MS);
-    }
+    if (this.state.quietSince === 0) this.state = { ...this.state, quietSince: Date.now() };
 
     es.onopen = () => { if (this.es === es) this.send({ type: "Opened", now: Date.now(), ready: this.ready() }); };
     es.onmessage = (msg) => this.frame(es, msg, (raw) => [["message", parse(raw)]]);
@@ -239,6 +280,7 @@ class EventBus implements Host {
   private legacyUp = false;
   private map: CellMap | null = null;
   private watching: (() => void)[] | null = null;
+  private wakeOff: (() => void) | null = null;
   private mapRetry: ReturnType<typeof setTimeout> | null = null;
   private mapLoad = INITIAL_MAP_LOAD;
   private mapShownAt = -Infinity;
@@ -273,30 +315,36 @@ class EventBus implements Host {
     return () => { this.blockedListeners.delete(fn); };
   };
 
+  private ensureWake() {
+    if (this.wakeOff || typeof window === "undefined") return;
+    const wake = (shown: boolean) => {
+      if (cellMode()) this.wakeMap(shown);
+      for (const s of this.streams.values()) s.send({ type: "Woke", now: Date.now() });
+    };
+    const woke = () => wake(false);
+    const shown = () => { if (document.visibilityState === "visible") wake(true); };
+    window.addEventListener("online", woke);
+    document.addEventListener("visibilitychange", shown);
+    this.wakeOff = () => {
+      window.removeEventListener("online", woke);
+      document.removeEventListener("visibilitychange", shown);
+    };
+  }
+
   setScope(scope: Scope) {
     this.scope = scope;
+    this.ensureWake();
     if (!cellMode()) {
       this.legacy().send({ type: "SetScope", scope, now: Date.now() });
       return;
     }
     this.resetMapLoad();
     if (!this.watching) {
-      const wake = (shown: boolean) => {
-        this.wakeMap(shown);
-        for (const s of this.streams.values()) s.send({ type: "Woke", now: Date.now() });
-      };
-      const woke = () => wake(false);
-      const shown = () => { if (document.visibilityState === "visible") wake(true); };
       this.watching = [
         onCellMap(() => { if (currentCellMap() !== this.map) this.replan(); }),
         onCellsUp((cell) => this.streams.get(cell)?.kick()),
         onActorRenewed(() => { for (const s of this.streams.values()) s.send({ type: "PassRenewed" }); }),
       ];
-      if (typeof window !== "undefined") {
-        window.addEventListener("online", woke);
-        document.addEventListener("visibilitychange", shown);
-        this.watching.push(() => { window.removeEventListener("online", woke); document.removeEventListener("visibilitychange", shown); });
-      }
     }
     this.replan();
   }
@@ -304,6 +352,8 @@ class EventBus implements Host {
   unwatch() {
     for (const stop of this.watching ?? []) stop();
     this.watching = null;
+    this.wakeOff?.();
+    this.wakeOff = null;
   }
 
   idle(on: boolean) {

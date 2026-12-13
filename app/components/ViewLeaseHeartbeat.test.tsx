@@ -111,4 +111,19 @@ describe("ViewLeaseHeartbeat: a resume re-sends opened", () => {
     await flip("visible", 6 * MIN);
     expect(opens()).toHaveLength(4);
   });
+
+  it("NIZ count guard: pauses renew setInterval while tab is hidden and resumes when shown", async () => {
+    const clearSpy = vi.spyOn(globalThis, "clearInterval");
+    const setSpy = vi.spyOn(globalThis, "setInterval");
+    await mounted();
+    const setsBeforeHide = setSpy.mock.calls.length;
+    const clearsBeforeHide = clearSpy.mock.calls.length;
+    await flip("hidden");
+    expect(clearSpy.mock.calls.length).toBeGreaterThan(clearsBeforeHide);
+    const postsAtHide = posts.length;
+    await act(async () => { vi.advanceTimersByTime(60_000); });
+    expect(posts.length).toBe(postsAtHide);
+    await flip("visible");
+    expect(setSpy.mock.calls.length).toBeGreaterThan(setsBeforeHide);
+  });
 });

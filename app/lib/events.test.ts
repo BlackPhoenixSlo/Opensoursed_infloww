@@ -27,7 +27,11 @@ beforeEach(() => {
   FakeEventSource.all = [];
   vi.stubGlobal("EventSource", FakeEventSource);
 });
-afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
+afterEach(async () => {
+  (await import("./events")).eventBus.unwatch();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
 
 async function connected() {
   const { eventBus } = await import("./events");
@@ -653,5 +657,82 @@ describe("eventBus arrival stamp per stream (dm.row / dm.bubble)", () => {
     es.emit("api2_chat_message", "e1.4", at());
     vi.advanceTimersByTime(1_000);
     expect(seen.map((e) => arrivalOf(e)?.excessMs)).toEqual([undefined, 0, 200, null]);
+  });
+});
+
+describe("NIZ count guard: deadline stale timer and no hidden rAF", () => {
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  it("healthy 20 s pings use no 5 s polling setInterval, and hidden hot bursts schedule 0 rAFs", async () => {
+    const intervalSpy = vi.spyOn(globalThis, "setInterval");
+    const rafSpy = vi.fn(() => 1);
+    vi.stubGlobal("requestAnimationFrame", rafSpy);
+    vi.stubGlobal("cancelAnimationFrame", vi.fn());
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+
+    const { eventBus } = await import("./events");
+    const seen: unknown[] = [];
+    eventBus.on("api2_chat_message", (e) => seen.push(e));
+    eventBus.setScope("all");
+    vi.advanceTimersByTime(50);
+    const es = FakeEventSource.all[0];
+    es.onopen?.();
+    for (let i = 0; i < 4; i++) {
+      vi.advanceTimersByTime(20_000);
+      es.emit("ping", "", "{}");
+    }
+    expect(intervalSpy).not.toHaveBeenCalled();
+
+    for (let i = 1; i <= 5; i++) {
+      es.emit("api2_chat_message", `e1.${i}`, JSON.stringify({ id: i }));
+    }
+    expect(rafSpy).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(APPLY_WINDOW_MS + 10);
+    expect(seen).toHaveLength(5);
+    eventBus.unwatch();
+  });
+
+  it("reopens a dead legacy SSE socket within 20 s after device sleep (wall clock jump with frozen timers) while keeping grace", async () => {
+    let vis: DocumentVisibilityState = "visible";
+    vi.spyOn(document, "visibilityState", "get").mockImplementation(() => vis);
+
+    const { eventBus } = await import("./events");
+    eventBus.on("api2_chat_message", () => {});
+    eventBus.setScope("all");
+    vi.advanceTimersByTime(50);
+    const es = FakeEventSource.all[0];
+    es.onopen?.();
+    es.emit("ping", "e1.1", JSON.stringify({ id: "e1.1" }));
+    expect(FakeEventSource.all).toHaveLength(1);
+
+    vis = "hidden";
+    document.dispatchEvent(new Event("visibilitychange"));
+    vi.setSystemTime(Date.now() + 2 * 3_600_000);
+    vis = "visible";
+    document.dispatchEvent(new Event("visibilitychange"));
+
+    vi.advanceTimersByTime(1_000);
+    expect(FakeEventSource.all).toHaveLength(1);
+    vi.advanceTimersByTime(19_000);
+    expect(FakeEventSource.all).toHaveLength(2);
+    expect(FakeEventSource.all[1].url).toContain("last_event_id=e1.1");
+    eventBus.unwatch();
+  });
+
+  it("reopens a dead SSE socket within 26 s after device sleep even with no visibilitychange or online event", async () => {
+    const { eventBus } = await import("./events");
+    eventBus.on("api2_chat_message", () => {});
+    eventBus.setScope("all");
+    vi.advanceTimersByTime(50);
+    const es = FakeEventSource.all[0];
+    es.onopen?.();
+    es.emit("ping", "e1.1", JSON.stringify({ id: "e1.1" }));
+    expect(FakeEventSource.all).toHaveLength(1);
+
+    vi.setSystemTime(Date.now() + 2 * 3_600_000);
+    vi.advanceTimersByTime(26_000);
+    expect(FakeEventSource.all).toHaveLength(2);
+    expect(FakeEventSource.all[1].url).toContain("last_event_id=e1.1");
+    eventBus.unwatch();
   });
 });

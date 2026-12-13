@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react
 
 import { RelayError, type RelayContext, type VaultMedia } from "@/lib/relay";
 import { perfLogSubscribe, type PerfEvent } from "@/lib/perfLog";
-import { renderWithProviders } from "@/test-utils";
+import { makeTestQueryClient, renderWithProviders } from "@/test-utils";
 import { observerStub, relayGet, resetComposerHarness, routeRelay } from "./composerTestHarness";
 import { VaultPicker } from "./VaultPicker";
 import { TILE_HINT } from "./VaultPickerTile";
@@ -125,6 +125,19 @@ describe("VaultPicker vault.open rid", () => {
     const ev = seen.filter((e) => e.kind === "vault.open");
     expect(new Set(ev.map((e) => e.phase))).toEqual(new Set(["requested", "delivered", "painted"]));
     for (const e of ev) expect(e.accountId).toBe("acct-1");
+  });
+
+  it("a warm reopen logs delivered for its own open without waiting for a filter change", async () => {
+    const client = makeTestQueryClient();
+    const picker = <VaultPicker open onClose={() => {}} accountId="acct-1" fanId={42} initialSelectedIds={[]} onConfirm={() => {}} />;
+    renderWithProviders(picker, client);
+    await waitFor(() => expect(delivered(seen)).toBeDefined());
+    cleanup();
+    seen.length = 0;
+    renderWithProviders(picker, client);
+    await waitFor(() => expect(seen.find((e) => e.kind === "vault.open" && e.phase === "painted")).toBeDefined());
+    const requested = seen.find((e) => e.kind === "vault.open" && e.phase === "requested");
+    await waitFor(() => expect(delivered(seen)?.opId).toBe(requested?.opId));
   });
 
   it("the open is timed from the opener's click", async () => {

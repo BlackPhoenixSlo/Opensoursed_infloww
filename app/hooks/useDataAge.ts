@@ -2,10 +2,10 @@
 
 
 import { badgeAge, liveMark, type BadgeAge, type LiveMark } from "@/components/chat/dataAge";
-import type { BadgeSource } from "@/components/chat/unreadBadge";
+import { unreadBadgeSources } from "@/components/chat/unreadBadge";
 import { useFreshnessSelect } from "@/hooks/useCreatorFreshness";
 import * as ageClock from "@/lib/ageClock";
-import { of } from "@/lib/creatorFreshness";
+import { EMPTY_FRESHNESS, of } from "@/lib/creatorFreshness";
 import type { AccountMeta } from "@/lib/relay";
 import { sessionConnectivity } from "@/lib/sessionConnectivity";
 
@@ -24,9 +24,13 @@ export function useLiveMark(
 
 const ageKey = (a: BadgeAge | null) => (a ? `${a.text}\n${a.title}` : null);
 
-export function useUnreadBadgeAge(sources: readonly BadgeSource[], dead: ReadonlySet<string>): BadgeAge | null {
+export function useUnreadBadgeAge(
+  accountIds: readonly string[],
+  dead: ReadonlySet<string>,
+): BadgeAge | null {
   return useFreshnessSelect(
-    (state) => badgeAge(sources, state, dead, ageClock.now(), ageClock.relayOffset()),
+    (state) => badgeAge(unreadBadgeSources(state ?? EMPTY_FRESHNESS, accountIds), state, dead,
+      ageClock.now(), ageClock.relayOffset()),
     { same: (a, b) => ageKey(a) === ageKey(b), clock: true, server: null },
   );
 }

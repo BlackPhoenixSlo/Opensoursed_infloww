@@ -208,6 +208,7 @@ def null_pool_sync_engine() -> Engine:
     return made
 
 
+# SQLAlchemy runs PRAGMA read_uncommitted on every pool checkout reset; only connections switched to READ UNCOMMITTED need it.
 def _install_fast_sqlite_isolation(sync_engine) -> None:
     dialect = sync_engine.dialect
     orig = dialect.set_isolation_level

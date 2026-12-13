@@ -26,7 +26,6 @@ import relay_host
 import settings_api
 import side_effect_gate
 import split_inbox_api
-import stats_per_model
 import thread_heads
 
 log = logging.getLogger("of-relay.screens")
@@ -344,6 +343,7 @@ async def dashboard_screen(
     card = PER_MODEL_CARD not in ((settings.get("permissions") or {}).get("denied_cards") or ())
     reads: list[Read] = []
     if card and accounts is None:
+        import stats_per_model
         reads.append(Read("perModel", None, "/admin/stats/per-model", {"from": from_, "to": to},
                           lambda: stats_per_model.per_model(from_=from_, to=to, account_id=None, engagement=False)))
     reuse = accounts is None

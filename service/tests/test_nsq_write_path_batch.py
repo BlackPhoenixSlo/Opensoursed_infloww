@@ -261,6 +261,113 @@ def case_audit_log_cancelling_first_caller_does_not_hang_second():
     asyncio.run(_run())
 
 
+def _audit_kw(action: str) -> dict:
+    return dict(employee_id=None, account_id=AID, action=action, payload_json="{}",
+                target_type=None, target_id="1", via="web")
+
+
+async def _actions_like(pattern: str) -> list[str]:
+    async with get_session() as s:
+        return list((await s.execute(select(Action.action).where(Action.action.like(pattern)))).scalars().all())
+
+
+def case_audit_log_drainer_returns_once_own_row_committed():
+    async def _run():
+        orig = audit_log._commit_actions
+        gate = asyncio.Event()
+        late: list[asyncio.Task] = []
+        calls = 0
+
+        async def _hook(rows: list[dict]) -> None:
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                late.extend(asyncio.create_task(audit_log._write_action(**_audit_kw(f"POST /own-test/late{i}")))
+                            for i in range(3))
+                for _ in range(3):
+                    await asyncio.sleep(0)
+            else:
+                await gate.wait()
+            await orig(rows)
+
+        audit_log._commit_actions = _hook
+        try:
+            first = asyncio.create_task(audit_log._write_action(**_audit_kw("POST /own-test/first")))
+            await asyncio.wait_for(first, timeout=2.0)
+        finally:
+            gate.set()
+            audit_log._commit_actions = orig
+        await asyncio.wait_for(asyncio.gather(*late), timeout=2.0)
+        got = sorted(await _actions_like("POST /own-test/%"))
+        assert got == ["POST /own-test/first"] + [f"POST /own-test/late{i}" for i in range(3)], got
+    asyncio.run(_run())
+
+
+def case_audit_log_cancel_after_commit_does_not_duplicate():
+    async def _run():
+        orig = audit_log._commit_actions
+        committed = asyncio.Event()
+        calls = 0
+
+        async def _hook(rows: list[dict]) -> None:
+            nonlocal calls
+            calls += 1
+            await orig(rows)
+            if calls == 1:
+                committed.set()
+                await asyncio.Event().wait()
+
+        audit_log._commit_actions = _hook
+        try:
+            t1 = asyncio.create_task(audit_log._write_action(**_audit_kw("POST /dup-test/first")))
+            t2 = asyncio.create_task(audit_log._write_action(**_audit_kw("POST /dup-test/second")))
+            await asyncio.wait_for(committed.wait(), timeout=2.0)
+            t1.cancel()
+            try:
+                await t1
+            except asyncio.CancelledError:
+                pass
+            await asyncio.wait_for(t2, timeout=2.0)
+        finally:
+            audit_log._commit_actions = orig
+        got = sorted(await _actions_like("POST /dup-test/%"))
+        assert got == ["POST /dup-test/first", "POST /dup-test/second"], got
+    asyncio.run(_run())
+
+
+def case_audit_log_requeue_keeps_cancelled_waiters_row():
+    async def _run():
+        orig = audit_log._commit_actions
+        entered = asyncio.Event()
+
+        async def _hook(rows: list[dict]) -> None:
+            entered.set()
+            await asyncio.Event().wait()
+
+        audit_log._commit_actions = _hook
+        try:
+            t1 = asyncio.create_task(audit_log._write_action(**_audit_kw("POST /requeue-test/first")))
+            t2 = asyncio.create_task(audit_log._write_action(**_audit_kw("POST /requeue-test/second")))
+            await asyncio.wait_for(entered.wait(), timeout=2.0)
+            t2.cancel()
+            await asyncio.sleep(0)
+            t1.cancel()
+            for t in (t1, t2):
+                try:
+                    await t
+                except asyncio.CancelledError:
+                    pass
+        finally:
+            audit_log._commit_actions = orig
+        for _ in range(100):
+            if audit_log._action_drainer is None and not audit_log._action_pending:
+                break
+            await asyncio.sleep(0.02)
+        got = sorted(await _actions_like("POST /requeue-test/%"))
+        assert got == ["POST /requeue-test/first", "POST /requeue-test/second"], got
+    asyncio.run(_run())
+
+
 def case_employee_lookups_cached_and_invalidated():
     permission_cache.invalidate()
 

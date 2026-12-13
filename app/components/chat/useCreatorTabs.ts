@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { useAccounts, useUngroupedPlatformAccounts } from "@/hooks/useAccounts";
-import { useCreatorFreshnessState } from "@/hooks/useCreatorFreshness";
+import { useUnreadTotalSlots } from "@/hooks/useCreatorFreshness";
 import { useEmployeeKey } from "@/hooks/useEmployeeKey";
 import { useRosterCountsRead } from "@/hooks/useRosterCounts";
 import { useRosterBumps } from "@/hooks/useRosterBumps";
@@ -63,17 +63,17 @@ export function useShownCreatorTabs(store: CreatorTabsStore): {
   marks: Record<string, WatchMark>; known: boolean; missing: string[];
 } {
   const { counts, watch, now, settled, missing, known, bumpSince } = useRosterCountsRead();
-  const freshness = useCreatorFreshnessState();
+  const slots = useUnreadTotalSlots();
   const bumps = useRosterBumps();
   const reachable = useRelayReachable();
   const { open, closed, sort, ready } = store;
   const circles = useMemo(() => Object.fromEntries([...open, ...closed].map((a) => [
-    a.id, withBumps(redCircle(freshness[a.id]?.values.unread_total, reachable, counts[a.id]?.unread, known(a.id)),
+    a.id, withBumps(redCircle(slots[a.id], reachable, counts[a.id]?.unread, known(a.id)),
       pendingCount(bumps, a.id, bumpSince(a.id))),
-  ])), [open, closed, freshness, reachable, counts, known, bumps, bumpSince]);
+  ])), [open, closed, slots, reachable, counts, known, bumps, bumpSince]);
   const ambers = useMemo(() => Object.fromEntries([...open, ...closed].map((a) => [
-    a.id, amberCircle(freshness[a.id]?.values.unread_total, circles[a.id].kind, counts[a.id]?.owe_reply),
-  ])), [open, closed, freshness, circles, counts]);
+    a.id, amberCircle(slots[a.id], circles[a.id].kind, counts[a.id]?.owe_reply),
+  ])), [open, closed, slots, circles, counts]);
   const marks = useMemo(() => Object.fromEntries(open.map((a) => [a.id, watchMark(watch[a.id], now)])), [open, watch, now]);
   const shown = useMemo(() => sortTabs(open, sort, (id) => shownUnread(circles[id])), [open, sort, circles]);
   return { open: shown, circles, ambers, marks, missing, known: ready && (sort !== "unread" || settled) };

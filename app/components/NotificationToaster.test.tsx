@@ -2731,36 +2731,6 @@ describe("purchase.toast + tab.alerts telemetry", () => {
       expect(container.querySelectorAll("div.bg-panel")).toHaveLength(1);
       expect(of("purchase.toast").map((m) => [m.outcome, m.source])).toEqual([["toast", "live"]]);
     });
-
-    it("noteAlert after the frame waited → emits then; a toast beats a later off", async () => {
-      const t = await import("@/lib/alertTelemetry");
-      unsub = (await import("@/lib/perfLog")).perfLogSubscribe((e) => { rows.push(e as Row); });
-      const seen = t.purchaseSeen("100", { source: "live" }, undefined, false);
-      t.purchaseShownAsNoted("31013", seen);
-      expect(of("purchase.toast")).toEqual([]);
-      t.noteAlert("100", "31013");
-      t.noteAlert("100", "31014");
-      t.noteAlert("100", "31014", "off");
-      t.purchaseShownAsNoted("31014", seen);
-      expect(of("purchase.toast").map((m) => m.outcome)).toEqual(["toast", "toast"]);
-    });
-
-    it("unmatched notes are capped at 500, oldest dropped", async () => {
-      const t = await import("@/lib/alertTelemetry");
-      unsub = (await import("@/lib/perfLog")).perfLogSubscribe((e) => { rows.push(e as Row); });
-      for (let i = 0; i <= 500; i++) t.noteAlert("100", `n${i}`);
-      const seen = t.purchaseSeen("100", {}, undefined, false);
-      t.purchaseShownAsNoted("n0", seen);
-      t.purchaseShownAsNoted("n1", seen);
-      expect(of("purchase.toast").map((m) => m.outcome)).toEqual(["toast"]);
-    });
-
-    it("gateWhy: out of scope → scope, in scope → inbox", async () => {
-      const { gateWhy } = await import("@/lib/alertTelemetry");
-      const ctx = { activeIds: new Set(["1"]), targets: ["1"], inGroup: () => false, displayed: () => true, inSplit: () => false };
-      expect(gateWhy(ctx, { aid: "2", money: true, fanId: 5 })).toBe("scope");
-      expect(gateWhy(ctx, { aid: "1", money: true, fanId: 5 })).toBe("inbox");
-    });
   });
 
   describe("tab.alerts", () => {

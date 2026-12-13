@@ -141,7 +141,7 @@ describe("useMarkAllOfNotifsRead: a cached 0 by its ask time (W30-mu #49)", () =
     });
     await waitFor(() => expect(get).toHaveBeenCalledTimes(1));
     await sleep(5);
-    act(() => dispatchNotifArrived());
+    act(() => dispatchNotifArrived(null, "7"));
     await sleep(5);
     await act(async () => { answer({ all: 0 }); });
     await waitFor(() => expect(qc.getQueryData(["of-notif-count", "7"])).toBe(0));

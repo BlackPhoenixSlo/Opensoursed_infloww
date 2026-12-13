@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { alertInScope, alertShows, isCardAlert, type AlertArrival, type AlertCtx } from "./moneyAlertGate";
+import { alertInScope, alertShows, gateWhy, isCardAlert, type AlertArrival, type AlertCtx } from "./moneyAlertGate";
 
 const ctx = (over: Partial<AlertCtx> = {}): AlertCtx => ({
   activeIds: new Set(["a", "b", "off-group"]),
@@ -63,5 +63,13 @@ describe("alertShows: one gate for every alert lane", () => {
     [false, false, 1, false], [false, undefined, 1, false],
   ] as const)("isCardAlert(money=%s, newSub=%s, fan=%s) = %s", (money, sub, fan, want) => {
     expect(isCardAlert(money, sub, fan)).toBe(want);
+  });
+});
+
+describe("gateWhy", () => {
+  it("out of scope → scope, in scope → inbox", () => {
+    const c = ctx({ activeIds: new Set(["1"]), targets: ["1"], inGroup: () => false });
+    expect(gateWhy(c, { aid: "2", money: true, fanId: 5 })).toBe("scope");
+    expect(gateWhy(c, { aid: "1", money: true, fanId: 5 })).toBe("inbox");
   });
 });

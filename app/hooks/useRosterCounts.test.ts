@@ -387,3 +387,69 @@ describe("useRosterCountsRead polls every 30 s whatever the stream or the accoun
     expect(reads()).toBe(21);
   });
 });
+
+describe("NIZ count guard: unchanged polls and routine freshness ticks cause zero renders", () => {
+  const wrap = (qc: QueryClient) => function Wrap({ children }: { children: ReactNode }) {
+    return createElement(QueryClientProvider, { client: qc }, children);
+  };
+  beforeEach(() => { resetRosterCountsModuleState(); principal.chatter = false; });
+  afterEach(() => vi.restoreAllMocks());
+
+  it("routine creator_refreshed and unchanged roster-counts refetches trigger 0 re-renders", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity, retry: false } } });
+    vi.spyOn(eventBus, "isConnected").mockReturnValue(true);
+    let serverNow = 1_000_000;
+    let unread = 3;
+    vi.spyOn(relay, "get").mockImplementation(async () => ({
+      counts: { a: { unread, owe_reply: 1 } },
+      now: (serverNow += 30_000),
+      watch: { a: { state: "open" as const } },
+    }));
+
+    let renders = 0;
+    const h = renderHook(() => {
+      renders += 1;
+      return useRosterCounts();
+    }, { wrapper: wrap(qc) });
+
+    await waitFor(() => expect(h.result.current.a?.unread).toBe(3));
+    act(() => {
+      dispatchCreatorFreshness(qc, "u1", {
+        type: "refreshed",
+        body: { account_id: "a", boot: 1, seq: 1, now: 10_000, at: 9_000, values: { unread_total: { n: 3, at: 9_000, amber: 1 } } },
+        receivedAt: 10_000,
+      });
+    });
+    await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+    const settled = renders;
+
+    for (let i = 2; i <= 6; i++) {
+      act(() => {
+        dispatchCreatorFreshness(qc, "u1", {
+          type: "refreshed",
+          body: { account_id: "a", boot: 1, seq: i, now: i * 10_000, at: i * 10_000, values: { unread_total: { n: 3, at: i * 10_000, amber: 1 } } },
+          receivedAt: i * 10_000,
+        });
+      });
+    }
+    expect(renders).toBe(settled);
+
+    await act(async () => { await qc.refetchQueries({ queryKey: ["roster-counts", "u1"] }); await new Promise((r) => setTimeout(r, 20)); });
+    await act(async () => { await qc.refetchQueries({ queryKey: ["roster-counts", "u1"] }); await new Promise((r) => setTimeout(r, 20)); });
+    expect(renders).toBe(settled);
+
+    act(() => {
+      dispatchCreatorFreshness(qc, "u1", {
+        type: "refreshed",
+        body: { account_id: "a", boot: 1, seq: 7, now: 70_000, at: 70_000, values: { unread_total: { n: 4, at: 70_000, amber: 1 } } },
+        receivedAt: 70_000,
+      });
+    });
+    expect(h.result.current.a?.unread).toBe(4);
+    expect(renders).toBe(settled + 1);
+
+    unread = 5;
+    await act(async () => { await qc.refetchQueries({ queryKey: ["roster-counts", "u1"] }); await new Promise((r) => setTimeout(r, 20)); });
+    expect(renders).toBeGreaterThan(settled + 1);
+  });
+});

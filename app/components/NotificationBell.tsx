@@ -87,9 +87,9 @@ export function NotificationBell(props: NotificationBellProps = {}) {
 
   useEffect(() => {
     const onArrived = (e: Event) => {
-      const d = (e as CustomEvent<NotifArrivedDetail | undefined>).detail;
-      if (accountId && d?.accountId && d.accountId !== accountId) return;
-      dispatch({ type: "arrived", tabs: pro ? arrivalTabs(d?.typeKey, PRO_IDS) : undefined });
+      const d = (e as CustomEvent<NotifArrivedDetail>).detail;
+      if (accountId && d.accountId !== accountId) return;
+      dispatch({ type: "arrived", tabs: pro ? arrivalTabs(d.typeKey, PRO_IDS) : undefined });
     };
     const onCleared = () => dispatch({ type: "cleared" });
     window.addEventListener(NOTIF_ARRIVED_EVENT, onArrived);

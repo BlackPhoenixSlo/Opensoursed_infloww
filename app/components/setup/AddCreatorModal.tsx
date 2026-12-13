@@ -144,7 +144,7 @@ export default function AddCreatorModal({ extInstalled, onClose, at, draft, link
     });
     const w = took ? linkTimeWrite(state, !!profiles.profiles[id]) : null;
     if (w) {
-      const write = w === "dropDraft" ? profiles.removeDraft(state.draftId!) : profiles.linkAccount(id, w.profile, state.draftId);
+      const write = "dropDraft" in w ? profiles.removeDraft(w.dropDraft) : profiles.linkAccount(id, w.profile, state.draftId);
       linkWrite.current = write.catch((e: Error) => toast(e.message, "err"));
     }
   };

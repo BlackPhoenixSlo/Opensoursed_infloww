@@ -425,37 +425,7 @@ function setCapture(on: boolean): void {
   observers.stop();
 }
 
-export const EARLY_STASH_KEY = "chatterly:perf-early-v2";
-export const EARLY_ADOPTED_KEY = "chatterly:perf-early-adopted-v2";
-const EARLY_STASH_MAX_BYTES = 48 * 1024;
 let v2IdleScheduled = false;
-
-function consumeAdoptedMaxSeq(docId: string): number {
-  if (typeof localStorage === "undefined") return -1;
-  try {
-    const raw = localStorage.getItem(EARLY_ADOPTED_KEY);
-    if (!raw) return -1;
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return -1;
-    let maxSeq = -1;
-    const keep: unknown[] = [];
-    for (const item of parsed) {
-      const r = item as { docId?: unknown; maxSeq?: unknown } | null;
-      if (r && r.docId === docId) {
-        if (typeof r.maxSeq === "number" && Number.isFinite(r.maxSeq)) maxSeq = Math.max(maxSeq, r.maxSeq);
-      } else {
-        keep.push(item);
-      }
-    }
-    if (maxSeq >= 0) {
-      if (keep.length) localStorage.setItem(EARLY_ADOPTED_KEY, JSON.stringify(keep));
-      else localStorage.removeItem(EARLY_ADOPTED_KEY);
-    }
-    return maxSeq;
-  } catch {
-    return -1;
-  }
-}
 
 function scheduleV2(): void {
   if (v2 || v2Promise || v2IdleScheduled || ingestDisabled || !perfPrincipal()) return;
@@ -466,42 +436,12 @@ function scheduleV2(): void {
   }, 2_000);
 }
 
-function stashEarlyOutbox(): void {
-  if (!capturing || earlyOutbox.length === 0 || typeof localStorage === "undefined") return;
-  const principal = lastPrincipal ?? perfPrincipal();
-  if (!principal) return;
-  try {
-    const raw = localStorage.getItem(EARLY_STASH_KEY);
-    const prev = raw ? (JSON.parse(raw) as unknown[]) : [];
-    const list = (Array.isArray(prev) ? prev : [])
-      .filter((x) => typeof x === "object" && x !== null && (x as { docId?: unknown }).docId !== DOC_ID)
-      .slice(-3);
-    const app = process.env.NEXT_PUBLIC_BUILD_ID;
-    const entry = {
-      docId: DOC_ID,
-      tabId: TAB_CTX.tabId,
-      principal,
-      savedAt: Date.now(),
-      env: { parentTabId: TAB_CTX.parentTabId, ...(app ? { appVersion: app } : {}) },
-      events: earlyOutbox,
-    };
-    const next = [...list, entry];
-    let json = JSON.stringify(next);
-    if (json.length > EARLY_STASH_MAX_BYTES) json = JSON.stringify([entry]);
-    if (json.length <= EARLY_STASH_MAX_BYTES) localStorage.setItem(EARLY_STASH_KEY, json);
-  } catch { }
-}
-
 function ensureV2(): Promise<PerfV2Handle | null> {
   if (ingestDisabled) return Promise.resolve(null);
   if (v2) return Promise.resolve(v2);
   if (!v2Promise) {
     v2Promise = import("./perfV2Runtime").then((m) => {
-      const adoptedMaxSeq = consumeAdoptedMaxSeq(DOC_ID);
-      const earlyEvents = earlyOutbox.splice(0).filter((e) => {
-        const s = e.meta?.seq;
-        return adoptedMaxSeq < 0 || typeof s !== "number" || s > adoptedMaxSeq;
-      });
+      const earlyEvents = earlyOutbox.splice(0);
       const handle = m.createPerfV2({
         docId: DOC_ID,
         tabCtx: TAB_CTX,
@@ -537,10 +477,7 @@ function ensureV2(): Promise<PerfV2Handle | null> {
 
 function onHide(lead: [number, number] | null = null, isPageHide = false): void {
   flushNow(true);
-  if (!v2) {
-    stashEarlyOutbox();
-    return;
-  }
+  if (!v2) return;
   if (isPageHide) {
     v2.hidden();
     if (v2.v2Active() && capturing) v2.unloadSend(lead, false);
@@ -741,26 +678,33 @@ if (typeof window !== "undefined" && TAB_CTX.tabId !== "ssr") {
   });
   vis();
 
-  if (flushTimer == null) {
-    flushTimer = setInterval(() => {
-      noteTick(performance.now(), tabVisible(), FLUSH_INTERVAL_MS);
-      if (v2) {
-        v2.captureStats(Date.now());
-        flushNow();
-        if (v2.v2Active()) v2.flush();
-        return;
-      }
-      if (!ingestDisabled && perfPrincipal()) {
-        void ensureV2().then(() => {
-          v2?.captureStats(Date.now());
-          flushNow();
-          if (v2?.v2Active()) v2.flush();
-        });
-        return;
-      }
+  const flushTick = () => {
+    noteTick(performance.now(), tabVisible(), FLUSH_INTERVAL_MS);
+    if (v2) {
+      v2.captureStats(Date.now());
       flushNow();
-    }, FLUSH_INTERVAL_MS);
-  }
+      if (v2.v2Active()) v2.flush();
+      return;
+    }
+    if (!ingestDisabled && perfPrincipal()) {
+      void ensureV2().then(() => {
+        v2?.captureStats(Date.now());
+        flushNow();
+        if (v2?.v2Active()) v2.flush();
+      });
+      return;
+    }
+    flushNow();
+  };
+  const startFlushTimer = () => {
+    if (flushTimer == null) flushTimer = setInterval(flushTick, FLUSH_INTERVAL_MS);
+  };
+  const stopFlushTimer = () => {
+    if (flushTimer == null) return;
+    clearInterval(flushTimer);
+    flushTimer = null;
+  };
+  startFlushTimer();
 
   fg = fgInit(tabVisible(), nowMs());
   if (!observersOff) observers.start();
@@ -779,6 +723,7 @@ if (typeof window !== "undefined" && TAB_CTX.tabId !== "ssr") {
   });
   window.addEventListener("pageshow", () => {
     unloading = false;
+    if (tabVisible()) startFlushTimer();
   }, { capture: true });
   window.addEventListener("pagehide", () => {
     unloading = true;
@@ -793,9 +738,15 @@ if (typeof window !== "undefined" && TAB_CTX.tabId !== "ssr") {
   });
   document.addEventListener("visibilitychange", () => {
     if (unloading) return;
-    fg = fgReduce(fg, { type: tabVisible() ? "visible" : "hidden", at: nowMs() });
+    const visNow = tabVisible();
+    fg = fgReduce(fg, { type: visNow ? "visible" : "hidden", at: nowMs() });
     vis();
-    if (document.visibilityState === "hidden") onHide(null, false);
-    else v2?.retry(false);
+    if (!visNow) {
+      stopFlushTimer();
+      onHide(null, false);
+    } else {
+      startFlushTimer();
+      v2?.retry(false);
+    }
   }, { capture: true });
 }

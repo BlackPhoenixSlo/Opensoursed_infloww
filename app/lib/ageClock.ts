@@ -1,8 +1,10 @@
 export const TICK_MS = 15_000;
+const OFFSET_NOTIFY_DELTA_MS = 1_000;
 
 const subscribers = new Set<() => void>();
 let timer: ReturnType<typeof setInterval> | null = null;
 let offsetMs = 0;
+let notifiedOffsetMs = 0;
 let offsetKnown = false;
 
 const notify = () => { for (const fn of [...subscribers]) fn(); };
@@ -16,6 +18,7 @@ const stop = () => {
 };
 const onVisibility = () => {
   if (!visible()) return stop();
+  notifiedOffsetMs = offsetMs;
   notify();
   start();
 };
@@ -54,8 +57,17 @@ export const serverOffset = (serverMs: number, receivedAt: number): number => re
 // An event envelope's `now` never sets this: a replayed event's `now` is as old as its send.
 export function setRelayOffset(ms: number): void {
   if (!Number.isFinite(ms)) return;
+  const first = !offsetKnown;
   offsetKnown = true;
   if (ms === offsetMs) return;
   offsetMs = ms;
-  notify();
+  if (subscribers.size === 0) {
+    notifiedOffsetMs = ms;
+    return;
+  }
+  if (!visible()) return;
+  if (first || Math.abs(ms - notifiedOffsetMs) >= OFFSET_NOTIFY_DELTA_MS) {
+    notifiedOffsetMs = ms;
+    notify();
+  }
 }

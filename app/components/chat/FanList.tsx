@@ -33,7 +33,7 @@ import { perfPaintOnce } from "@/lib/perfLog";
 import { chatWarm, useInboxCreatorOutcomes, useModelSwitchSettle, useVisibleWait } from "@/hooks/useVisibleWait";
 import { creatorCached, creatorOutcome, modelSwitchState, type OpenStart } from "@/lib/perfSpans";
 import { fromThisPage, useAccountLabel, useAccounts, usePlatformAccounts, useUngroupedPlatformAccounts } from "@/hooks/useAccounts";
-import { useCreatorFreshnessState } from "@/hooks/useCreatorFreshness";
+import { useUnreadBadgeFreshness } from "@/hooks/useCreatorFreshness";
 import type { CreatorFreshnessState } from "@/lib/creatorFreshness";
 import { useUnreadBadgeAge } from "@/hooks/useDataAge";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
@@ -82,7 +82,7 @@ import { totalSpendOf } from "./totalSpend";
 import { useFanListMarkRead } from "./useFanListMarkRead";
 import { useInboxCreators } from "@/hooks/useInboxPickGate";
 import { useInboxGroup } from "./useInboxGroup";
-import { badgeReady, badgeUnread, todaysUnread, totalsOn, unreadBadgeSources, type AccountsAnswer } from "./unreadBadge";
+import { badgeReady, badgeUnread, todaysUnread, totalsOn, type AccountsAnswer } from "./unreadBadge";
 import { BRAND_NAME } from "@/lib/brand";
 
 const NO_TOTALS: CreatorFreshnessState = {};
@@ -489,7 +489,7 @@ export function FanList({
   // search today's rule; no number until the network accounts answer when the accounts copy says totals are on or
   // nothing is known yet (a fresh session).
   const accountsQ = useAccounts();
-  const freshness = useCreatorFreshnessState();
+  const freshness = useUnreadBadgeFreshness();
   const accountsAnswer: AccountsAnswer = accountsQ.isError ? "error"
     : fromThisPage(accountsQ.dataUpdatedAt) ? "network" : "none";
   const badgeIsReady = badgeReady(totalsOn(accountsQ.data?.accounts), accountsAnswer, Object.keys(freshness).length > 0);
@@ -511,12 +511,11 @@ export function FanList({
   const unreadCount = unreadBadge.n;
   // Its "as of" (dataAge `badgeAge`): only the Creators counted from a held total, none under a search or before a
   // number; a Dead-session Creator is left out.
-  const badgeSources = useMemo(() => unreadBadgeSources(freshness, unreadBadge.fromTotal), [freshness, unreadBadge]);
   const deadCreators = useMemo(
     () => new Set((accountsQ.data?.accounts ?? []).filter((a) => sessionConnectivity(a)?.dead).map((a) => a.id)),
     [accountsQ.data],
   );
-  const unreadAge = useUnreadBadgeAge(badgeSources, deadCreators);
+  const unreadAge = useUnreadBadgeAge(unreadBadge.fromTotal, deadCreators);
 
   const inboxTabTitle = allCount > 0
     ? `(${allCount}) Inbox · ${BRAND_NAME}`

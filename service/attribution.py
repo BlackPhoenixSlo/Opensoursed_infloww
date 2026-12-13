@@ -158,6 +158,14 @@ def synthetic_msg_id_clause(col) -> ColumnElement[bool]:
     return and_(col >= _MASS_PLACEHOLDER_BASE, col < _SYNTHETIC_ID_CEIL)
 
 
+def is_mass_placeholder_msg_id(message_id: int) -> bool:
+    return _MASS_PLACEHOLDER_BASE <= message_id < _MASS_PLACEHOLDER_CEIL
+
+
+def mass_placeholder_msg_id_clause(col) -> ColumnElement[bool]:
+    return and_(col >= _MASS_PLACEHOLDER_BASE, col < _MASS_PLACEHOLDER_CEIL)
+
+
 def mass_placeholder_message_id(mass_run_id: int) -> int:
     return _MASS_PLACEHOLDER_BASE + int(mass_run_id)
 

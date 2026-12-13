@@ -11,6 +11,11 @@ export function whenAllowed(v: Verdict, then: () => void): void {
   else if (v !== false) void v.then((ok) => { if (ok) then(); });
 }
 
+export function whenDenied(v: Verdict, then: () => void): void {
+  if (v === false) then();
+  else if (v !== true) void v.then((ok) => { if (!ok) then(); }, () => undefined);
+}
+
 function inSplit(picks: InboxGroupPicks, aid: string, fanId: FanId, r: SplitInboxResponse | undefined): boolean {
   const split: SplitRead = r ? { status: "success", config: r.config, myGroup: r.my_group ?? null } : { status: "error", myGroup: null };
   const of = effectiveInboxScope(new Map([[aid, split]]), picks).of;
@@ -59,4 +64,8 @@ export function alertShows(ctx: AlertCtx, a: AlertArrival): Verdict {
   return a.fanId == null
     ? ctx.targets.includes(a.aid) && ctx.displayed(a.aid, null)
     : ctx.inSplit(a.aid, a.fanId, a.resolvedHere === true);
+}
+
+export function gateWhy(ctx: AlertCtx, a: AlertArrival): "scope" | "inbox" {
+  return alertInScope(ctx, a.aid, isCardAlert(a.money, a.newSubscriber, a.fanId)) ? "inbox" : "scope";
 }

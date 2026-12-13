@@ -144,18 +144,8 @@ async def _upsert_sends(account_id: str, fan_id: int, items: list[_VaultBackfill
         pending, flip, updated, skipped = _plan_sends(items, await _existing_sends(s, account_id, fan_id, msg_ids))
         if pending:
             now = datetime.utcnow()
-            rows = [
-                {
-                    "account_id": account_id,
-                    "fan_id": fan_id,
-                    "media_id": f["media_id"],
-                    "message_id": f["message_id"],
-                    "price_cents": f["price_cents"],
-                    "was_purchased": f["was_purchased"],
-                    "sent_at": f.get("sent_at", now),
-                }
-                for f in pending.values()
-            ]
+            rows = [{"account_id": account_id, "fan_id": fan_id, **f, "sent_at": f.get("sent_at", now)}
+                    for f in pending.values()]
             for i in range(0, len(rows), _VAULT_SEND_CHUNK):
                 await s.execute(insert(VaultSend).values(rows[i : i + _VAULT_SEND_CHUNK]))
         if flip:

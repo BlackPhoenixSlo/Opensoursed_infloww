@@ -1,11 +1,11 @@
 "use client";
 
 import { currentCellMap } from "@/lib/cellMap";
-import { EARLY_ADOPTED_KEY, EARLY_STASH_KEY, type PerfEvent, type PerfTabContext } from "@/lib/perfLog";
+import { type PerfEvent, type PerfTabContext } from "@/lib/perfLog";
 import { byteLen, eventId, packChunks } from "@/lib/perfPack";
 import {
-  ADOPT_AFTER_MS, CHUNK_BYTES, CHUNK_EVENTS, type ChunkEnv, createPerfOutbox, eventBytes, idbStore, jitterMs,
-  MAX_AGE_MS, type OutboxStore, type Row, type SendResult,
+  CHUNK_BYTES, CHUNK_EVENTS, type ChunkEnv, createPerfOutbox, eventBytes, idbStore, jitterMs,
+  type SendResult,
 } from "@/lib/perfOutbox";
 
 const STATS_EVERY_MS = 60_000;
@@ -84,105 +84,6 @@ function postV2(url: string, body: string, keepalive = false): Promise<SendResul
   });
 }
 
-interface StashedDoc {
-  docId: string;
-  tabId?: string;
-  principal: string;
-  savedAt: number;
-  env?: ChunkEnv;
-  events: PerfEvent[];
-}
-
-const EARLY_CHUNK_BASE = 1_000_000;
-let earlyStashMaybePresent = true;
-let stashListenerBound = false;
-
-function watchEarlyStash(): void {
-  if (stashListenerBound || typeof window === "undefined") return;
-  stashListenerBound = true;
-  window.addEventListener("storage", (e) => {
-    if (e.key === null || e.key === EARLY_STASH_KEY) earlyStashMaybePresent = true;
-  });
-}
-
-function recordAdopted(entries: { docId: string; maxSeq: number; at: number }[], now: number): void {
-  if (!entries.length || typeof localStorage === "undefined") return;
-  try {
-    const raw = localStorage.getItem(EARLY_ADOPTED_KEY);
-    const prev = raw ? (JSON.parse(raw) as unknown[]) : [];
-    const byDoc = new Map<string, { docId: string; maxSeq: number; at: number }>();
-    for (const item of Array.isArray(prev) ? prev : []) {
-      const r = item as { docId?: unknown; maxSeq?: unknown; at?: unknown } | null;
-      if (!r || typeof r.docId !== "string" || typeof r.maxSeq !== "number" || typeof r.at !== "number") continue;
-      if (now - r.at > MAX_AGE_MS) continue;
-      byDoc.set(r.docId, { docId: r.docId, maxSeq: r.maxSeq, at: r.at });
-    }
-    for (const e of entries) {
-      const cur = byDoc.get(e.docId);
-      byDoc.set(e.docId, cur ? { docId: e.docId, maxSeq: Math.max(cur.maxSeq, e.maxSeq), at: e.at } : e);
-    }
-    localStorage.setItem(EARLY_ADOPTED_KEY, JSON.stringify([...byDoc.values()].slice(-16)));
-  } catch { }
-}
-
-function adoptEarlyStash(
-  store: OutboxStore | null, selfDocId: string, selfTabId: string, principal: string,
-): Promise<boolean> {
-  if (!store || typeof localStorage === "undefined") return Promise.resolve(false);
-  watchEarlyStash();
-  if (!earlyStashMaybePresent) return Promise.resolve(false);
-  let raw: string | null = null;
-  try { raw = localStorage.getItem(EARLY_STASH_KEY); } catch { return Promise.resolve(false); }
-  if (!raw) {
-    earlyStashMaybePresent = false;
-    return Promise.resolve(false);
-  }
-  let parsed: unknown;
-  try { parsed = JSON.parse(raw); } catch { return Promise.resolve(false); }
-  if (!Array.isArray(parsed)) return Promise.resolve(false);
-  const now = Date.now();
-  const rows: Row[] = [];
-  const adoptedDocs: { docId: string; maxSeq: number; at: number }[] = [];
-  const keep: unknown[] = [];
-  for (const item of parsed) {
-    const d = item as Partial<StashedDoc> | null;
-    if (!d || typeof d.docId !== "string" || typeof d.principal !== "string" || !Array.isArray(d.events) || !d.events.length) {
-      continue;
-    }
-    if (d.docId === selfDocId) continue;
-    const savedAt = typeof d.savedAt === "number" && Number.isFinite(d.savedAt) ? d.savedAt : now;
-    if (now - savedAt > MAX_AGE_MS) continue;
-    if (d.principal !== principal) {
-      keep.push(item);
-      continue;
-    }
-    const sameTab = typeof d.tabId === "string" && d.tabId === selfTabId;
-    if (!sameTab && now - savedAt < ADOPT_AFTER_MS) {
-      keep.push(item);
-      continue;
-    }
-    const maxSeq = d.events.reduce((m, e) => (typeof e.meta?.seq === "number" ? Math.max(m, e.meta.seq) : m), -1);
-    if (maxSeq >= 0) adoptedDocs.push({ docId: d.docId, maxSeq, at: now });
-    const groups = packChunks(d.events, eventBytes, CHUNK_EVENTS, CHUNK_BYTES - 1024);
-    groups.forEach((events, idx) => {
-      rows.push({
-        key: `${d.principal}:${d.docId}:${EARLY_CHUNK_BASE + idx}`,
-        value: { events, savedAt: sameTab ? 0 : savedAt, firstAt: savedAt, ...(d.env ? { env: d.env } : {}) },
-      });
-    });
-  }
-  try {
-    if (keep.length) localStorage.setItem(EARLY_STASH_KEY, JSON.stringify(keep));
-    else {
-      localStorage.removeItem(EARLY_STASH_KEY);
-      earlyStashMaybePresent = false;
-    }
-  } catch { }
-  if (!rows.length) return Promise.resolve(false);
-  recordAdopted(adoptedDocs, now);
-  return store.apply(rows, []).then(() => true, () => false);
-}
-
 export function createPerfV2(deps: PerfV2Deps): PerfV2Handle {
   const { docId, tabCtx, ingestUrl, onHeldForUrl, onCaptureChange, onGoV2, emitStats, observerStats } = deps;
   let v2FromSeq: number | null = null;
@@ -229,14 +130,10 @@ export function createPerfV2(deps: PerfV2Deps): PerfV2Handle {
   const store = idbStore();
   const storage: "idb" | "memory" = store ? "idb" : "memory";
   const outbox = createPerfOutbox({ docId, send: sendV2, store, env: pageEnv() });
-  let adopted = Promise.resolve();
-  const applyPrincipal = (p: string) => {
-    adopted = adopted.then(() => adoptEarlyStash(store, docId, tabCtx.tabId, p)).then(() => outbox.setPrincipal(p, true));
-  };
 
   if (deps.earlyEvents.length > 0) outbox.add(deps.earlyEvents);
   if (deps.earlyAcked.length > 0) outbox.ack(deps.earlyAcked);
-  if (deps.initialPrincipal) applyPrincipal(deps.initialPrincipal);
+  if (deps.initialPrincipal) void outbox.setPrincipal(deps.initialPrincipal, true);
 
   function goV2(): void {
     if (v2FromSeq !== null) return;
@@ -342,17 +239,11 @@ export function createPerfV2(deps: PerfV2Deps): PerfV2Handle {
     v2Active: () => v2FromSeq !== null,
     add: (evt) => outbox.add([evt]),
     ack: (ids) => outbox.ack(ids),
-    setPrincipal: (p) => applyPrincipal(p),
+    setPrincipal: (p) => { void outbox.setPrincipal(p, true); },
     captureOn: () => { void outbox.captureOn(); },
     captureOff: () => { void outbox.captureOff(); },
-    online: () => { void adopted.then(() => outbox.online()); },
-    flush: () => {
-      const p = deps.getPrincipal();
-      void adopted.then(async () => {
-        if (p && await adoptEarlyStash(store, docId, tabCtx.tabId, p)) await outbox.scan();
-        await outbox.flush();
-      });
-    },
+    online: () => { void outbox.online(); },
+    flush: () => { void outbox.flush(); },
     hidden: () => { void outbox.hidden(); },
     unloadSend,
     retry,

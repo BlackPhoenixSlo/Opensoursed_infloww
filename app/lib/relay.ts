@@ -4,7 +4,6 @@ import { inResyncRefetch } from "@/lib/resyncMark";
 import { resolveShareToken } from "@/lib/shareToken";
 import { admissible, initialSchedule, scheduleReducer, type Action as ScheduleAction } from "@/lib/relaySchedule";
 import { takeInline } from "@/lib/inlineBoot";
-import { clearScopedEtagCache, scopedEtagGet, scopedEtagKey, scopedEtagSet } from "@/lib/etagCache";
 import {
   abortable, prefetchScreen, screenJoin, screenRead, screenSettled, type Read,
 } from "@/lib/screenBundle";
@@ -130,7 +129,7 @@ function buildHeaders(cells: boolean, init?: RequestInit, ctx?: RelayContext, ba
   return headers;
 }
 
-async function parseResponse<T>(r: Response, onOkText?: (text: string) => void): Promise<T> {
+async function parseResponse<T>(r: Response): Promise<T> {
   const text = await r.text();
   let body: unknown = text;
   if (text) {
@@ -168,7 +167,6 @@ async function parseResponse<T>(r: Response, onOkText?: (text: string) => void):
     }
     throw new RelayError(r.status, body, detail);
   }
-  onOkText?.(text);
   return body as T;
 }
 
@@ -280,7 +278,6 @@ const fenced = new Map<string, RelayError>();
 export function resetCellGens(): void {
   cellGens.clear();
   fenced.clear();
-  clearScopedEtagCache();
 }
 
 function routed(url: string, headers: Headers, method: string, cells: boolean): string | null {
@@ -315,11 +312,10 @@ async function cellAware<T>(
   r: Response,
   cells: boolean,
   readFence?: RelayError,
-  onOkText?: (text: string) => void,
 ): Promise<T> {
   if (!cells) learnCellGen(account, r, cells);
   try {
-    const value = await parseResponse<T>(r, onOkText);
+    const value = await parseResponse<T>(r);
     if (cells) learnCellGen(account, r, cells);
     if (account && readFence && fenced.get(account) === readFence) fenced.delete(account);
     return value;
@@ -436,35 +432,17 @@ export async function request<T = unknown>(
   const bgRead = background && !ctx?.unqueued && url.startsWith("/api/of/") && method === "GET";
   if (bgRead) await screenSettled(init?.signal);
   const release = bgRead ? await admitBackground(ctx?.accountId ?? null, init?.signal, read != null) : null;
-  const etagKey = method === "GET" && !headers.has("If-None-Match") ? scopedEtagKey(headers, url) : null;
-  const cachedEtag = etagKey ? scopedEtagGet(etagKey) : undefined;
-  if (cachedEtag) headers.set("If-None-Match", cachedEtag.etag);
-  if (method !== "GET" && (url.startsWith("/auth/") || url.startsWith("/chatter/"))) {
-    clearScopedEtagCache();
-  }
   const write = method !== "GET" && method !== "HEAD";
   if (write) writesInFlight += 1;
   try {
     const priority = FETCH_PRIORITY ? { priority: background ? "low" : "high" } as RequestInit : undefined;
-    const fetchCache = cachedEtag ? "no-store" : cache;
-    const reqInit: RequestInit = { cache: fetchCache, ...priority, ...init, headers, credentials: "same-origin" };
+    const reqInit: RequestInit = { cache, ...priority, ...init, headers, credentials: "same-origin" };
     const res = cells ? await fetchRenewing(url, reqInit, waitKeys(ctx?.cellId, account)) : await fetch(url, reqInit);
     const rid = res.headers?.get("x-request-id") ?? undefined;
     if (ctx && "rid" in ctx) ctx.rid = rid;
     if (ctx && "ordered" in ctx) ctx.ordered = res.headers?.get("x-after-op") != null;
     noteUpstream(ctx?.up, res.headers?.get("server-timing"), rid);
-    if (res.status === 401) clearScopedEtagCache();
-    if (res.status === 304 && cachedEtag) {
-      learnCellGen(account, res, cells);
-      if (account && readFence && fenced.get(account) === readFence) fenced.delete(account);
-      relayAnswered();
-      return JSON.parse(cachedEtag.text) as T;
-    }
-    const respEtag = etagKey && res.status === 200 ? res.headers.get("etag") : null;
-    const saveText = respEtag && /json/i.test(res.headers.get("content-type") ?? "")
-      ? (text: string) => scopedEtagSet(etagKey!, respEtag, text)
-      : undefined;
-    const value = await cellAware<T>(url, account, res, cells, readFence, saveText);
+    const value = await cellAware<T>(url, account, res, cells, readFence);
     relayAnswered();
     return value;
   } catch (e) {

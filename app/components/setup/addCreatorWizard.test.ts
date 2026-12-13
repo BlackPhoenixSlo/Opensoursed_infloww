@@ -385,7 +385,7 @@ describe("linkTimeWrite: what a link saves before Done", () => {
   it.each([
     ["new Creator, no profile yet", { recovery: false, details: NOVA }, false, UNFINISHED],
     ["draft, no profile yet", { recovery: false, draftId: "d1", details: NOVA }, false, UNFINISHED],
-    ["draft, account already has a profile", { recovery: false, draftId: "d1", details: NOVA }, true, "dropDraft"],
+    ["draft, account already has a profile", { recovery: false, draftId: "d1", details: NOVA }, true, { dropDraft: "d1" }],
     ["new Creator, account already has a profile", { recovery: false, details: NOVA }, true, null],
     ["Relink", { recovery: true, details: NOVA }, false, null],
   ] as const)("%s", (_n, s, has, want) => {

@@ -25,6 +25,10 @@ describe("holdReducer + heldAccounts", () => {
     expect([...heldAccounts(s, now)]).toEqual(held);
   });
 
+  it("the hold spans the whole follow-up schedule", () => {
+    expect(STREAM_HOLD_MS).toBe(180_000);
+  });
+
   it("same result twice keeps the state object", () => {
     const s = run(ok("a"), down(0, "a"));
     expect(holdReducer(s, ok("a"))).toBe(s);

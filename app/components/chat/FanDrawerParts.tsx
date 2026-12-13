@@ -1,9 +1,10 @@
 "use client";
 
 
-import { type ChangeEvent, useEffect, useId, useRef, useState } from "react";
+import { type ChangeEvent, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 
 import { useMassExclude } from "@/hooks/useMassExclude";
+import { now as ageClockNow, subscribe as ageClockSubscribe } from "@/lib/ageClock";
 import { type FanId } from "@/lib/fanId";
 import { MP } from "@/lib/messagesPro";
 import { extraTitle } from "@/lib/openinflowwwwExtras";
@@ -209,18 +210,15 @@ export function BlurEdit({ id, saved, type = "text", pattern, inputMode, maxLeng
   );
 }
 
+const noopSubscribe = () => () => {};
+
 export function LocalTime({ zone }: { zone: string | null }) {
-  const [now, setNow] = useState(() => new Date());
-  useEffect(() => {
-    setNow(new Date());
-    if (!zone) return;
-    const t = setInterval(() => setNow(new Date()), 60_000);
-    return () => clearInterval(t);
-  }, [zone]);
+  const read = () => (zone ? new Date(ageClockNow()).toLocaleTimeString([], { timeZone: zone, hour: "numeric", minute: "2-digit" }) : "");
+  const label = useSyncExternalStore(zone ? ageClockSubscribe : noopSubscribe, read, read);
   if (!zone) return <>—</>;
   return (
     <span title={zone}>
-      {now.toLocaleTimeString([], { timeZone: zone, hour: "numeric", minute: "2-digit" })}
+      {label}
     </span>
   );
 }

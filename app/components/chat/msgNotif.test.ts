@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   INITIAL_MSG_NOTIF, RATE_MAX, RATE_WINDOW_MS, SEEN_MAX, canPop, creatorLabels, moreLabel, msgNotifReducer, type Action, type MsgNotifState,
@@ -95,6 +95,27 @@ describe("msgNotifReducer: event cards", () => {
 
   it("event list is bounded", () => {
     expect(run(Array.from({ length: SEEN_MAX + 5 }, (_, i) => ev("a", String(i)))).events).toHaveLength(SEEN_MAX);
+  });
+});
+
+describe("eventCards: true when this event's content lands on screen", () => {
+  beforeEach(() => { vi.resetModules(); });
+  const buy = (id: string, ids: string[], generic = false) => ({ id, ids, generic });
+  it.each<[string, ReturnType<typeof buy>[], boolean[]]>([
+    ["new card", [buy("1", ["1"])], [true]],
+    ["a badge card, then its full frame fills the text", [buy("m1", ["m1"], true), buy("m1", ["m1"])], [true, true]],
+    ["two badge cards tied by one full frame: merged with its text", [buy("m1", ["m1"], true), buy("m2", ["m2"], true), buy("900", ["900", "m1", "m2"])], [true, true, true]],
+    ["a merge that brings no new text", [buy("m1", ["m1"], true), buy("900", ["900"]), buy("900", ["900", "m1"])], [true, true, false]],
+    ["the same frame twice", [buy("1", ["1"]), buy("1", ["1"])], [true, false]],
+  ])("%s", async (_name, frames, want) => {
+    const m = await import("./msgNotif");
+    const off = m.ownMsgNotifScreen({ creatorOf: new Map([["a", "Ava"]]), platformAllowed: new Set(["a"]) });
+    const card = m.eventCards();
+    const got = frames.map(({ id, ids, generic }) => card({
+      id, ids, accountId: "a", typeKey: "purchases", rawType: "purchases", user: { id: 7 }, text: "Unlocked", createdMs: Date.now(), href: null,
+    }, Date.now(), generic));
+    off();
+    expect(got).toEqual(want);
   });
 });
 

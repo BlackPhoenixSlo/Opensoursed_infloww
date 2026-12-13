@@ -5,9 +5,10 @@ import json
 import logging
 import functools
 from datetime import datetime
+from typing import NamedTuple
 
 from fastapi import Request
-from sqlalchemy import insert
+from sqlalchemy import insert, select
 from starlette.background import BackgroundTask
 
 import notifications_api
@@ -284,7 +285,7 @@ async def _note_failure(request: Request, response, status: int, detail: str | N
         chatter = get_request_chatter() if user is None else None
         who: request_failures.FailureActor | None = None
         if user is not None:
-            who = request_failures.FailureActor(None, f"{employees.OWNER_KEY_PREFIX}{user.id}", (user.id,), None)
+            who = request_failures.FailureActor(None, employees.owner_employee_key(user.id), (user.id,), None)
         elif chatter is not None:
             noted = employees.remembered_chatter_employee(request, chatter, account_id)
             who = request_failures.FailureActor(noted, chatter.id, tuple(sorted(chatter.owner_user_ids)), chatter.id)
@@ -308,9 +309,16 @@ async def _note_failure(request: Request, response, status: int, detail: str | N
 
 
 _ACTION_BATCH_MAX = 100
-_action_pending: list[tuple[dict, asyncio.Future]] = []
-_action_draining = False
-_action_loop: asyncio.AbstractEventLoop | None = None
+
+
+class _Pending(NamedTuple):
+    row: dict
+    fut: asyncio.Future
+    unsure: bool
+
+
+_action_pending: list[_Pending] = []
+_action_drainer: asyncio.Task | None = None
 
 
 async def _commit_actions(rows: list[dict]) -> None:
@@ -318,48 +326,77 @@ async def _commit_actions(rows: list[dict]) -> None:
         await s.execute(insert(Action).values(rows))
 
 
-async def _drain_actions(*, yield_once: bool = False) -> None:
-    global _action_draining
+# A cancel can land after aiosqlite already committed; such rows are re-queued as unsure and checked before re-insert.
+async def _drop_written(chunk: list[_Pending]) -> list[_Pending]:
+    if not any(p.unsure for p in chunk):
+        return chunk
+    keep = []
+    async with get_session() as s:
+        for p in chunk:
+            row = p.row
+            if p.unsure and (await s.execute(select(Action.id).where(
+                    Action.at == row["at"], Action.action == row["action"],
+                    Action.employee_id.is_not_distinct_from(row["employee_id"]),
+                    Action.account_id.is_not_distinct_from(row["account_id"]),
+                    Action.target_id.is_not_distinct_from(row["target_id"])).limit(1))).first() is not None:
+                if not p.fut.done():
+                    p.fut.set_result(None)
+                continue
+            keep.append(p)
+    return keep
+
+
+def _requeue(entries: list[_Pending]) -> None:
+    _action_pending[:0] = [p._replace(unsure=True) for p in entries]
+
+
+def _resolve(entries: list[_Pending], exc: BaseException | None = None) -> None:
+    for p in entries:
+        if not p.fut.done():
+            if exc is None:
+                p.fut.set_result(None)
+            else:
+                p.fut.set_exception(exc)
+
+
+async def _drain_actions(own: asyncio.Future | None = None, *, yield_once: bool = False) -> None:
+    global _action_drainer
     try:
         if yield_once:
             await asyncio.sleep(0)
-        while _action_pending:
+        while _action_pending and not (own is not None and own.done()):
             chunk = _action_pending[:_ACTION_BATCH_MAX]
             del _action_pending[:_ACTION_BATCH_MAX]
             try:
-                await _commit_actions([row for row, _ in chunk])
+                chunk = await _drop_written(chunk)
+                if chunk:
+                    await _commit_actions([p.row for p in chunk])
             except asyncio.CancelledError:
-                _action_pending[:0] = [c for c in chunk if not c[1].done()]
+                _requeue(chunk)
                 raise
             except Exception as exc:  # noqa: BLE001
                 if len(chunk) == 1:
-                    for _, fut in chunk:
-                        if not fut.done():
-                            fut.set_exception(exc)
+                    _resolve(chunk, exc)
                     continue
-                for idx, (row, fut) in enumerate(chunk):
+                for idx, p in enumerate(chunk):
                     try:
-                        await _commit_actions([row])
+                        await _commit_actions([p.row])
                     except asyncio.CancelledError:
-                        _action_pending[:0] = [c for c in chunk[idx:] if not c[1].done()]
+                        _requeue(chunk[idx:])
                         raise
                     except Exception as row_exc:  # noqa: BLE001
-                        if not fut.done():
-                            fut.set_exception(row_exc)
+                        _resolve([p], row_exc)
                     else:
-                        if not fut.done():
-                            fut.set_result(None)
+                        _resolve([p])
                 continue
-            for _, fut in chunk:
-                if not fut.done():
-                    fut.set_result(None)
+            _resolve(chunk)
     finally:
-        _action_draining = False
-        if _action_pending:
-            loop = asyncio.get_running_loop()
-            if not loop.is_closed():
-                _action_draining = True
-                loop.create_task(_drain_actions(), name="audit-log-writer")
+        if _action_drainer is asyncio.current_task():
+            _action_drainer = None
+            if _action_pending:
+                loop = asyncio.get_running_loop()
+                if not loop.is_closed():
+                    _action_drainer = loop.create_task(_drain_actions(), name="audit-log-writer")
 
 
 async def _write_action(
@@ -367,7 +404,7 @@ async def _write_action(
     action: str, payload_json: str | None,
     target_type: str | None, target_id: str | None, via: str | None,
 ) -> None:
-    global _action_draining, _action_loop
+    global _action_drainer
     row = {
         "employee_id": employee_id,
         "account_id": account_id,
@@ -379,16 +416,13 @@ async def _write_action(
         "via": via,
     }
     loop = asyncio.get_running_loop()
-    if _action_loop is not loop:
-        _action_pending.clear()
-        _action_draining = False
-        _action_loop = loop
     fut = loop.create_future()
-    _action_pending.append((row, fut))
+    _action_pending.append(_Pending(row, fut, False))
     try:
-        if not _action_draining:
-            _action_draining = True
-            await _drain_actions(yield_once=True)
+        d = _action_drainer
+        if d is None or d.done() or d.get_loop() is not loop:
+            _action_drainer = asyncio.current_task()
+            await _drain_actions(fut, yield_once=True)
         await fut
     except asyncio.CancelledError:
         fut.cancel()

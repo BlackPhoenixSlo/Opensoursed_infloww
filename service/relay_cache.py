@@ -6,7 +6,7 @@ import itertools
 import logging
 import os
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from typing import Any, Awaitable, Callable, NamedTuple, Sequence
 
 import cell_mode
@@ -234,8 +234,9 @@ _revalidating: set[tuple[str, str, tuple]] = set()
 async def _revalidate(key: tuple[str, str, tuple], ttl_seconds: float, fetcher) -> None:
     try:
         # Own slot BEFORE the key lock: waiting for a slot while holding it deadlocks the slot holders queued on it.
-        async with relay_coalesce.admission(own=True):
-            await _fetch_locked(key, ttl_seconds, fetcher, bypass=False)
+        with relay_coalesce.background() if key in _unconfirmed else nullcontext():
+            async with relay_coalesce.admission(own=True):
+                await _fetch_locked(key, ttl_seconds, fetcher, bypass=False)
     except Exception:
         log.warning("relay_cache swr refresh failed ns=%s account=%s", key[0], key[1], exc_info=True)
     finally:

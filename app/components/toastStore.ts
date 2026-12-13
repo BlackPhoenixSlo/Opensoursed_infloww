@@ -215,7 +215,6 @@ export function nameLateToasts(qc: QueryClient): () => void {
   });
 }
 
-const resolvedIdByUsername = new Map<string, FanId>();
 export const MISS_TTL_MS = 60_000;
 const missedAt = new Map<string, number>();
 const inflightLookups = new Map<string, Promise<FanId | null>>();
@@ -225,9 +224,10 @@ export async function resolveUsernameId(
   username: string,
   qc: QueryClient,
 ): Promise<FanId | null> {
+  const lower = username.toLowerCase();
+  const hit = qc.getQueryCache().find({ queryKey: ["of-user", accountId], exact: false, predicate: (q) => !!parseOfUserNameKey(q.queryKey) && (q.state.data as OFUserName | null)?.username?.toLowerCase() === lower })?.state.data as OFUserName | undefined;
+  if (isValidFanId(hit?.id)) return hit.id;
   const key = `${accountId}:${username}`;
-  const cached = resolvedIdByUsername.get(key);
-  if (cached) return cached;
   if (Date.now() - (missedAt.get(key) ?? -Infinity) < MISS_TTL_MS) return null;
   const inflight = inflightLookups.get(key);
   if (inflight) return inflight;
@@ -249,8 +249,7 @@ export async function resolveUsernameId(
         missedAt.set(key, Date.now());
         return null;
       }
-      resolvedIdByUsername.set(key, id);
-      seedName(qc, accountId, id, u);
+      seedName(qc, accountId, id, { ...u, username: u.username || username });
       return id;
     } catch {
       missedAt.set(key, Date.now());

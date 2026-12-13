@@ -13,10 +13,11 @@ import { missingCells, type Merged } from "@/lib/cellRelays";
 import { useOptionalUser } from "@/contexts/UserContext";
 import { useOptionalChatter } from "@/contexts/ChatterContext";
 import { usePrincipalId } from "@/hooks/useEmployeeKey";
-import { useCreatorFreshnessState } from "@/hooks/useCreatorFreshness";
+import { useUnreadTotalSlots } from "@/hooks/useCreatorFreshness";
 import { redCircle, shownUnread } from "@/components/chat/redCircle";
-import { dispatchRosterBumps, useRosterBumps } from "@/hooks/useRosterBumps";
-import { pendingCount } from "@/hooks/rosterBumps";
+import { watchMark } from "@/components/chat/watchMark";
+import { dispatchRosterBumps, ROSTER_BUMPS_KEY, useRosterBumps } from "@/hooks/useRosterBumps";
+import { pendingCount, type RosterBumps } from "@/hooks/rosterBumps";
 
 export interface RosterCount {
   unread: number;
@@ -45,6 +46,47 @@ const startedAt = (counts: Record<string, RosterCount> | undefined, since: numbe
 
 const EMPTY: Record<string, RosterCount> = {};
 const NO_WATCH: Record<string, CreatorWatch> = {};
+const EMPTY_MISSING: string[] = [];
+
+function sameCounts(a: Record<string, RosterCount>, b: Record<string, RosterCount>): boolean {
+  const ka = Object.keys(a);
+  if (ka.length !== Object.keys(b).length) return false;
+  return ka.every((k) => {
+    const x = a[k];
+    const y = b[k];
+    return !!y && x.unread === y.unread && x.owe_reply === y.owe_reply;
+  });
+}
+
+function sameWatch(
+  a: Record<string, CreatorWatch> | undefined,
+  nowA: number | undefined,
+  b: Record<string, CreatorWatch> | undefined,
+  nowB: number | undefined,
+): boolean {
+  const wa = a ?? NO_WATCH;
+  const wb = b ?? NO_WATCH;
+  const ka = Object.keys(wa);
+  if (ka.length !== Object.keys(wb).length) return false;
+  return ka.every((k) => {
+    const x = wa[k];
+    const y = wb[k];
+    if (!y || x.state !== y.state || x.waiting_since !== y.waiting_since || !!x.no_chatter !== !!y.no_chatter) return false;
+    const ma = watchMark(x, nowA);
+    const mb = watchMark(y, nowB);
+    return ma.nobody === mb.nobody && ma.noChatter === mb.noChatter;
+  });
+}
+
+function sameMissing(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((v, i) => v === b[i]);
+}
+
+function sameKeys(a: Record<string, unknown> | undefined, b: Record<string, unknown>): boolean {
+  if (!a) return false;
+  const ka = Object.keys(a);
+  return ka.length === Object.keys(b).length && ka.every((k) => k in b);
+}
 
 export function rosterCountsKey(principalId: string): readonly [string, string] {
   return ["roster-counts", principalId] as const;
@@ -54,15 +96,14 @@ export const ROSTER_POLL_MS = 30_000;
 
 export function useRosterCounts(): Record<string, RosterCount> {
   const { counts, bumpSince } = useRosterCountsRead();
-  const freshness = useCreatorFreshnessState();
+  const slots = useUnreadTotalSlots();
   const bumps = useRosterBumps();
   const [reachable, setReachable] = useState(() => eventBus.isConnected());
   useEffect(() => eventBus.onStateChange(setReachable), []);
   return useMemo(() => {
     if (!reachable) return counts;
     const display = { ...counts };
-    for (const [id, snapshot] of Object.entries(freshness)) {
-      const slot = snapshot.values.unread_total;
+    for (const [id, slot] of Object.entries(slots)) {
       if (!slot) continue;
       const fallback = counts[id];
       const unread = shownUnread(redCircle(slot, true, fallback?.unread, true));
@@ -73,7 +114,7 @@ export function useRosterCounts(): Record<string, RosterCount> {
       if (n) display[id] = { unread: (display[id]?.unread ?? 0) + n, owe_reply: display[id]?.owe_reply ?? 0 };
     }
     return display;
-  }, [counts, freshness, bumps, bumpSince, reachable]);
+  }, [counts, slots, bumps, bumpSince, reachable]);
 }
 
 export function useRosterCountsRead() {
@@ -82,19 +123,39 @@ export function useRosterCountsRead() {
   const principalId = usePrincipalId();
   const qc = useQueryClient();
 
+  const queryKey = rosterCountsKey(principalId);
   const q = useQuery<RosterCountsCache>({
-    queryKey: rosterCountsKey(principalId),
+    queryKey,
     queryFn: async () => {
       const path = "/admin/accounts/roster-counts";
       const started = ++fetchSeq;
       const since = Date.now();
+      let value: RosterCountsResp;
+      let missing: string[];
       if (!cellMode()) {
-        const value = await relay.get<RosterCountsResp>(path);
-        return { value, missing: [], started, sinceOf: startedAt(value?.counts, since) };
+        value = await relay.get<RosterCountsResp>(path);
+        missing = EMPTY_MISSING;
+      } else {
+        const parts = await perCreatorCell((cellId) => relay.get<RosterCountsResp>(path, { cellId }));
+        value = mergeRosterCounts(parts.flatMap((part) => part.ok ? [part.value] : []));
+        missing = missingCells(parts);
       }
-      const parts = await perCreatorCell((cellId) => relay.get<RosterCountsResp>(path, { cellId }));
-      const value = mergeRosterCounts(parts.flatMap((part) => part.ok ? [part.value] : []));
-      return { value, missing: missingCells(parts), started, sinceOf: startedAt(value.counts, since) };
+      const prev = qc.getQueryData<RosterCountsCache>(queryKey);
+      const bumps = qc.getQueryData<RosterBumps>(ROSTER_BUMPS_KEY);
+      const hasPendingBumps = !!bumps && Object.keys(bumps.pending).length > 0;
+      if (
+        prev
+        && !hasPendingBumps
+        && inFlightRefresh.size === 0
+        && queuedRefresh.size === 0
+        && sameKeys(prev.sinceOf, value?.counts ?? EMPTY)
+        && sameCounts(prev.value.counts, value?.counts ?? EMPTY)
+        && sameWatch(prev.value.watch, prev.value.now, value?.watch, value?.now)
+        && sameMissing(prev.missing, missing)
+      ) {
+        return prev;
+      }
+      return { value, missing, started, sinceOf: startedAt(value?.counts, since) };
     },
     enabled: !!user || !!chatter,
     // eslint-disable-next-line local/no-fixed-polling -- owner 2026-12-06: fixed 30 s baseline; the Relay serves it from held data, no OF call
@@ -103,7 +164,7 @@ export function useRosterCountsRead() {
     refetchOnWindowFocus: false,
   });
 
-  const missing = q.data?.missing ?? [];
+  const missing = q.data?.missing ?? EMPTY_MISSING;
   const counts = q.data?.value.counts ?? EMPTY;
   const watch = q.data?.value.watch ?? NO_WATCH;
   const now = q.data?.value.now;
@@ -115,7 +176,7 @@ export function useRosterCountsRead() {
   const cells = cellMode();
   const settled = cells
     ? !!q.data && !q.isError && missing.length === 0
-    : !q.isPending || q.fetchStatus === "idle";
+    : !q.isPending || !(user || chatter);
   const known = useCallback((id: string) => settled || (cells && !q.isError && counts[id] != null),
     [settled, cells, q.isError, counts]);
   return { counts, watch, now, settled, missing, known, bumpSince };

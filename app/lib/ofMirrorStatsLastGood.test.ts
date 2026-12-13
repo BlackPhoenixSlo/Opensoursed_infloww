@@ -1,8 +1,24 @@
-import { beforeEach, describe, expect, it } from "vitest";
-import { clearIdentityMemory } from "@/contexts/UserContext";
-import { forgetAll, lastGoodKey, recall, remember, selectionOf, shownFor } from "./ofMirrorStatsLastGood";
+import { QueryClient } from "@tanstack/react-query";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { loadDraft, saveDraft } from "./ofMirrorPostDraft";
+import { lastGoodKey, selectionOf, shownFor } from "./ofMirrorStatsLastGood";
 
-beforeEach(() => forgetAll());
+let qc: QueryClient;
+
+beforeEach(() => {
+  qc = new QueryClient();
+  sessionStorage.clear();
+});
+
+afterEach(() => {
+  qc.clear();
+  sessionStorage.clear();
+});
+
+function seedQuery(accountId: string, route: string, selection: string, data: unknown, updatedAt: number, paged = false) {
+  const queryKey = paged ? ["of-mirror-data", accountId, route, "pages"] : ["of-mirror-data", accountId, route];
+  qc.getQueryCache().build(qc, { queryKey, meta: { selection } }).setData(data, { updatedAt, manual: true });
+}
 
 describe("lastGoodKey", () => {
   it.each([
@@ -42,44 +58,54 @@ describe("selectionOf", () => {
 });
 
 describe("shownFor", () => {
-  const key = "a|30d|/r?";
+  const prevRoute = "/r?start=2026-10-19&end=2026-11-18";
+  const nextRoute = "/r?start=2026-10-20&end=2026-11-19";
+
   it.each([
-    ["a good read: its data, no mark, remembered", { data: { n: 1 }, failed: false, at: 10 }, undefined, { data: { n: 1 }, asOf: null }, { data: { n: 1 }, at: 10 }],
-    ["still loading: nothing, nothing remembered", { data: undefined, failed: false, at: 0 }, undefined, { data: undefined, asOf: null }, undefined],
-    ["a failed re-read keeps its own data", { data: { n: 2 }, failed: true, at: 20 }, { data: { n: 1 }, at: 10 }, { data: { n: 2 }, asOf: 20 }, { data: { n: 1 }, at: 10 }],
-    ["a failed first read: the last good answer", { data: undefined, failed: true, at: 0 }, { data: { n: 1 }, at: 10 }, { data: { n: 1 }, asOf: 10 }, { data: { n: 1 }, at: 10 }],
-    ["never a good read: blank", { data: undefined, failed: true, at: 0 }, undefined, { data: undefined, asOf: null }, undefined],
-  ])("%s", (_name, r, before, want, after) => {
-    if (before) remember(key, before.data, before.at);
-    expect(shownFor(key, r)).toEqual(want);
-    expect(recall(key)).toEqual(after);
+    ["a good read: its data, no mark", { data: { n: 1 }, failed: false, at: 10 }, false, { data: { n: 1 }, asOf: null }],
+    ["still loading: nothing", { data: undefined, failed: false, at: 0 }, false, { data: undefined, asOf: null }],
+    ["a failed re-read keeps its own data", { data: { n: 2 }, failed: true, at: 20 }, true, { data: { n: 2 }, asOf: 20 }],
+    ["a failed rolling-window read recalls the freshest cached RQ answer", { data: undefined, failed: true, at: 0 }, true, { data: { n: 1 }, asOf: 10 }],
+    ["never a good read: blank", { data: undefined, failed: true, at: 0 }, false, { data: undefined, asOf: null }],
+  ])("%s", (_name, r, hasPrev, want) => {
+    if (hasPrev) seedQuery("a", prevRoute, "30d", { n: 1 }, 10);
+    expect(shownFor(qc, "a", "30d", nextRoute, r)).toEqual(want);
   });
 
-  it("a refused read (401/403/404: permanent) never shows a remembered answer", () => {
-    remember(key, { n: 1 }, 10);
-    expect(shownFor(key, { data: undefined, failed: true, at: 0, permanent: true })).toEqual({ data: undefined, asOf: null });
+  it("keeps periods apart and picks the freshest matching RQ query", () => {
+    seedQuery("a", "/r?start=2026-11-11&end=2026-11-18", "7d", { n: 99 }, 50);
+    seedQuery("a", "/r?start=2026-10-18&end=2026-11-17", "30d", { n: 1 }, 10);
+    seedQuery("a", prevRoute, "30d", { n: 2 }, 30);
+    expect(shownFor(qc, "a", "30d", nextRoute, { data: undefined, failed: true, at: 0 })).toEqual({ data: { n: 2 }, asOf: 30 });
   });
 
-  it("a refused re-read (403 after a good read) shows no figures, neither its own data nor the remembered ones", () => {
-    shownFor(key, { data: { n: 1 }, failed: false, at: 10 });
-    expect(shownFor(key, { data: { n: 1 }, failed: true, at: 10, permanent: true })).toEqual({ data: undefined, asOf: null });
+  it("projects paged queries only from the pages cache slot", () => {
+    seedQuery("a", prevRoute, "30d", { n: 1 }, 50, false);
+    seedQuery("a", prevRoute, "30d", { pages: [{ list: [{ id: 7 }] }] }, 25, true);
+    const project = (raw: unknown) => ({ count: ((raw as { pages: { list: unknown[] }[] }).pages[0]?.list.length ?? 0) });
+    expect(shownFor(qc, "a", "30d", nextRoute, { data: undefined, failed: true, at: 0 }, project)).toEqual({ data: { count: 1 }, asOf: 25 });
   });
 
-  it("an identity switch (clearIdentityMemory) forgets every remembered answer", () => {
-    remember(key, { n: 1 }, 10);
-    clearIdentityMemory();
-    expect(recall(key)).toBeUndefined();
+  it("a refused read (401/403/404: permanent) clears matching RQ entries and never shows stale data", () => {
+    seedQuery("a", prevRoute, "30d", { n: 1 }, 10);
+    expect(shownFor(qc, "a", "30d", nextRoute, { data: { n: 1 }, failed: true, at: 10, permanent: true })).toEqual({ data: undefined, asOf: null });
+    expect(shownFor(qc, "a", "30d", nextRoute, { data: undefined, failed: true, at: 0 })).toEqual({ data: undefined, asOf: null });
   });
 
-  it("a failed read never overwrites the last good answer", () => {
-    shownFor(key, { data: 1, failed: false, at: 5 });
-    shownFor(key, { data: undefined, failed: true, at: 0 });
-    expect(recall(key)).toEqual({ data: 1, at: 5 });
+  it("an identity switch (qc.clear()) forgets every cached answer without an extra store", () => {
+    seedQuery("a", prevRoute, "30d", { n: 1 }, 10);
+    qc.clear();
+    expect(shownFor(qc, "a", "30d", nextRoute, { data: undefined, failed: true, at: 0 })).toEqual({ data: undefined, asOf: null });
   });
 
-  it("drops the oldest past its cap", () => {
-    for (let i = 0; i < 401; i++) remember(`k${i}`, i, i);
-    expect(recall("k0")).toBeUndefined();
-    expect(recall("k400")).toEqual({ data: 400, at: 400 });
+  it("simulated crash/reload starts with an empty QueryClient, recovers on refetch, and keeps a never-lose OF mirror post draft", () => {
+    saveDraft(sessionStorage, "a", { text: "post draft survives crash", tagged_users: [], media_files: [], thumbs: [] });
+    seedQuery("a", prevRoute, "30d", { n: 1 }, 10);
+
+    const reloaded = new QueryClient();
+    expect(shownFor(reloaded, "a", "30d", nextRoute, { data: undefined, failed: true, at: 0 })).toEqual({ data: undefined, asOf: null });
+    expect(shownFor(reloaded, "a", "30d", nextRoute, { data: { n: 2 }, failed: false, at: 20 })).toEqual({ data: { n: 2 }, asOf: null });
+    expect(loadDraft(sessionStorage, "a").text).toBe("post draft survives crash");
+    reloaded.clear();
   });
 });

@@ -40,8 +40,7 @@ async def _asgi_get(path: str, on_start=None, hold: asyncio.Event | None = None)
         await send({"type": "http.response.start", "status": 200, "headers": []})
         await send({"type": "http.response.body", "body": b"{}"})
 
-    import boot_defer
-    mw = boot_defer.BootDeferMiddleware(inner)
+    mw = server._CutShortStreams(inner)
 
     async def recv():
         return {"type": "http.request", "body": b"", "more_body": False}
@@ -108,8 +107,9 @@ def case_no_pump_or_warmer_starts_before_first_screen():
                                              lambda include_watchers=False: [{"id": "acc1", "has_session": True}]))
             stack.enter_context(patch.object(server, "_start_account_pump", fake_start_pump))
             stack.enter_context(patch.object(push_send, "start", fake_push_start))
-            stack.enter_context(patch.object(server.promo_create_guard, "fence_notices", fake_fence))
-            stack.enter_context(patch.object(server.promo_create_guard, "duplicate_notices", fake_dup))
+            import promo_create_guard
+            stack.enter_context(patch.object(promo_create_guard, "fence_notices", fake_fence))
+            stack.enter_context(patch.object(promo_create_guard, "duplicate_notices", fake_dup))
             stack.enter_context(patch.object(shared_refresher, "tick", fake_refresher_tick))
             stack.enter_context(patch.object(shared_refresher, "_task", None))
             stack.enter_context(patch.object(badge_reads, "tick", fake_badge_tick))
@@ -175,16 +175,50 @@ def case_fallback_timer_starts_background_when_idle():
         import boot_defer
         fired = asyncio.Event()
         hook_ran = asyncio.Event()
-        boot_defer.arm(max_wait_s=0.06)
-        try:
-            task = asyncio.create_task(boot_defer.after_ready(fired.set))
-            boot_defer.on_ready("idle-hook", hook_ran.set)
-            await asyncio.sleep(0.01)
-            assert not fired.is_set() and not hook_ran.is_set()
-            await asyncio.wait_for(asyncio.gather(fired.wait(), hook_ran.wait()), timeout=1.0)
-            await task
-        finally:
-            await boot_defer.stop()
+        with patch.object(boot_defer, "MAX_WAIT_S", 0.06):
+            boot_defer.arm()
+            try:
+                task = asyncio.create_task(boot_defer.after_ready(fired.set))
+                boot_defer.on_ready("idle-hook", hook_ran.set)
+                await asyncio.sleep(0.1)
+                assert not fired.is_set() and not hook_ran.is_set(), "fallback clock ran before startup finished"
+                boot_defer.start_clock()
+                await asyncio.sleep(0.01)
+                assert not fired.is_set() and not hook_ran.is_set()
+                await asyncio.wait_for(asyncio.gather(fired.wait(), hook_ran.wait()), timeout=1.0)
+                await task
+            finally:
+                await boot_defer.stop()
+
+    asyncio.run(run())
+
+
+def case_lazy_preload_starts_after_release_and_stop_cancels_it():
+    async def run():
+        import boot_defer
+        started, cancelled = asyncio.Event(), asyncio.Event()
+
+        async def fake_preload():
+            started.set()
+            try:
+                await asyncio.sleep(30)
+            except asyncio.CancelledError:
+                cancelled.set()
+                raise
+
+        with patch.object(_common, "test_mode", lambda: False), \
+                patch.object(server.app, "preload_remaining", fake_preload), \
+                patch.object(boot_defer, "MAX_WAIT_S", 0.05):
+            boot_defer.arm()
+            try:
+                await _hook("_start_lazy_router_preload")()
+                await _hook("_start_boot_clock")()
+                await asyncio.sleep(0.01)
+                assert not started.is_set()
+                await asyncio.wait_for(started.wait(), timeout=1.0)
+            finally:
+                await boot_defer.stop()
+        assert cancelled.is_set()
 
     asyncio.run(run())
 
@@ -193,7 +227,7 @@ def case_stop_before_release_does_not_wake_waiters():
     async def run():
         import boot_defer
         fired = asyncio.Event()
-        boot_defer.arm(max_wait_s=5.0)
+        boot_defer.arm()
         waiter = asyncio.create_task(boot_defer.after_ready(fired.set))
         try:
             await asyncio.sleep(0.01)

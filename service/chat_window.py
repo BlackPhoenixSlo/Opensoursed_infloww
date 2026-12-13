@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import json
 import logging
 import math
@@ -109,11 +110,18 @@ def save_windows(grace: float, path: Path | None = None) -> int:
         return 0
 
 
+def _drop_temps(path: Path) -> None:
+    for tmp in path.parent.glob(f".{path.name}.*"):
+        with contextlib.suppress(OSError):
+            tmp.unlink(missing_ok=True)
+
+
 def drop_snapshot(path: Path | None = None) -> None:
     path = path or snapshot_path()
     try:
         if path is not None:
             path.unlink(missing_ok=True)
+            _drop_temps(path)
     except OSError:
         log.warning("chat list window snapshot not removable: %s", path, exc_info=True)
 
@@ -132,6 +140,7 @@ def _consume(path: Path) -> Any:
         raw = None
     try:
         path.unlink(missing_ok=True)
+        _drop_temps(path)
     except OSError:
         log.warning("chat list window snapshot not removable, nothing restored: %s", path, exc_info=True)
         return None

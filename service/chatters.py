@@ -579,13 +579,12 @@ def _account_allowed_clause(chatter_id: str, user_id_col, account_id_col):
 
 
 async def _owners_and_created_for(c: "ChatterIdentity") -> tuple[list[OwnerDTO], datetime | None]:
+    created_q = select(Chatter.created_at).where(Chatter.id == c.id)
     if not c.owner_user_ids:
         async with get_session() as s:
-            created = (await s.execute(
-                select(Chatter.created_at).where(Chatter.id == c.id)
-            )).scalar_one_or_none()
+            created = (await s.execute(created_q)).scalar_one_or_none()
         return [], created
-    created_sq = select(Chatter.created_at).where(Chatter.id == c.id).scalar_subquery().label("chatter_created_at")
+    created_sq = created_q.scalar_subquery().label("chatter_created_at")
     async with get_session() as s:
         rows = (await s.execute(
             select(
@@ -607,9 +606,7 @@ async def _owners_and_created_for(c: "ChatterIdentity") -> tuple[list[OwnerDTO],
             .outerjoin(Account, Account.id == UserAccount.account_id)
             .where(User.id.in_(list(c.owner_user_ids)))
         )).all()
-        created = rows[0].chatter_created_at if rows else (await s.execute(
-            select(Chatter.created_at).where(Chatter.id == c.id)
-        )).scalar_one_or_none()
+        created = rows[0].chatter_created_at if rows else (await s.execute(created_q)).scalar_one_or_none()
 
     usernames: dict[str, str] = {}
     grouped: dict[str, list[OwnerAccountDTO]] = {uid: [] for uid in c.owner_user_ids}
@@ -629,11 +626,6 @@ async def _owners_and_created_for(c: "ChatterIdentity") -> tuple[list[OwnerDTO],
             user_id=uid, username=usernames.get(uid, uid), accounts=accs,
         ))
     return out, created
-
-
-async def _owners_for(c: "ChatterIdentity") -> list[OwnerDTO]:
-    owners, _ = await _owners_and_created_for(c)
-    return owners
 
 
 async def _flat_accounts_for(c: "ChatterIdentity") -> list[FlatAccountDTO]:

@@ -1,7 +1,10 @@
+import { Profiler } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { LocalTime } from "@/components/chat/FanDrawerParts";
+import { setRelayOffset, TICK_MS } from "@/lib/ageClock";
 import { noteMoneyArrival } from "@/lib/notifText";
 
 import { Row } from "./MoneyRailRow";
@@ -31,7 +34,7 @@ describe("money rail reply line", () => {
 });
 
 describe("money rail row age", () => {
-  afterEach(() => { cleanup(); vi.useRealTimers(); });
+  afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); });
   const t0 = Date.parse("2026-11-20T12:00:00Z");
   const row = (id: number, createdAt = "2026-11-20T12:00:00Z") => ({ ...tip, n: { ...tip.n, id, createdAt } }) as never;
   const show = (m: never) => render(
@@ -53,5 +56,49 @@ describe("money rail row age", () => {
     expect(screen.getByText("now")).toBeTruthy();
     act(() => { vi.advanceTimersByTime(30_000); });
     expect(screen.getByText("1m ago")).toBeTruthy();
+  });
+
+  it("NIZ count guard: unchanged age ticks, sub-second offset jitter, and hidden offsets cause 0 renders; LocalTime adds no 60s interval", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(t0 + 2 * 3_600_000 + 5_000);
+    setRelayOffset(0);
+    let vis: DocumentVisibilityState = "visible";
+    vi.spyOn(document, "visibilityState", "get").mockImplementation(() => vis);
+    const intervalSpy = vi.spyOn(globalThis, "setInterval");
+
+    let rowCommits = 0;
+    let timeCommits = 0;
+    const qc = new QueryClient();
+    render(
+      <QueryClientProvider client={qc}>
+        <Profiler id="row" onRender={() => { rowCommits += 1; }}>
+          <Row m={row(201)} accountLabel={null} reply={null} />
+        </Profiler>
+        <Profiler id="time" onRender={() => { timeCommits += 1; }}>
+          <LocalTime zone="UTC" />
+        </Profiler>
+      </QueryClientProvider>,
+    );
+    expect(screen.getByText("2h ago")).toBeTruthy();
+    expect(intervalSpy.mock.calls.filter((c) => c[1] === 60_000)).toHaveLength(0);
+
+    const r0 = rowCommits;
+    act(() => { vi.advanceTimersByTime(4 * TICK_MS); });
+    expect(rowCommits).toBe(r0);
+
+    for (const jitter of [3, -2, 8, -5, 4]) {
+      act(() => { setRelayOffset(jitter); });
+    }
+    expect(rowCommits).toBe(r0);
+
+    vis = "hidden";
+    act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+    const t0Commits = timeCommits;
+    act(() => { setRelayOffset(5_000); });
+    act(() => { vi.advanceTimersByTime(5 * 60_000); });
+    expect(rowCommits).toBe(r0);
+    expect(timeCommits).toBe(t0Commits);
+
+    setRelayOffset(0);
   });
 });

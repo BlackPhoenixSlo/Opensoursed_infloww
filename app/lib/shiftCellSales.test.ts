@@ -1,9 +1,10 @@
+import { QueryClient } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
 
-import { clearIdentityMemory } from "@/contexts/UserContext";
 import type { Subtotal } from "@/lib/format";
+import { readDraft, stashDraft } from "@/lib/pendingDraft";
 
-import { addRecordSales, addTimesheetSales, cellShiftSales, type ShiftSalesShare } from "./shiftCellSales";
+import { addRecordSales, addTimesheetSales, cellShiftSales, type CellShiftSales, type ShiftSalesShare } from "./shiftCellSales";
 
 const share = (clock_event_id: number, employee_id: number, account_id: string, cents: number, sales = 1): ShiftSalesShare =>
   ({ clock_event_id, employee_id, account_id, cents, sales });
@@ -79,29 +80,32 @@ it.each([
   ["cold body", "cold", 600],
   ["same scope", "owner-a", 650],
   ["different scope", "owner-b", 600],
-])("uses last-good shares only for the same body and viewer (%s)", async (_case, scope, cents) => {
+])("uses last-good shares from previous RQ data only for the same body and viewer (%s)", async (_case, scope, cents) => {
   const events = [{ clock_event_id: 1, employee_id: 7, account_id: null, in_utc: "2026-01-02T09:00:00Z", out_utc: null }];
   readCell.mockImplementation((cell) => Promise.resolve({ shares: cell === "s03" ? [share(1, 7, "b", 50)] : [] }));
   scopeToken.mockReturnValue("owner-a");
-  await cellShiftSales(events);
+  const prev = await cellShiftSales(events);
   scopeToken.mockReturnValue(scope === "cold" ? "owner-a" : scope);
   readCell.mockImplementation((cell) => cell === "s03"
     ? Promise.reject(new Error("down"))
     : Promise.resolve({ shares: [share(1, 7, "a", 100)] }));
-  const result = await cellShiftSales(scope === "cold" ? [{ ...events[0], in_utc: "2026-01-03T09:00:00Z" }] : events);
+  const result = await cellShiftSales(scope === "cold" ? [{ ...events[0], in_utc: "2026-01-03T09:00:00Z" }] : events, undefined, prev);
   expect(result.failedCells).toEqual(["s03"]);
   const rows = addRecordSales([{ clock_event_id: 1, sales: 2, sales_cents: 500 }], result.shares);
   expect(rows[0].sales_cents).toBe(cents);
 });
 
-it("an identity switch drops last-good shares", async () => {
+it("an identity switch (qc.clear()) drops last-good shares with no module Map", async () => {
+  const qc = new QueryClient();
+  const key = ["shifts", "records", "p"] as const;
   const events = [{ clock_event_id: 1, employee_id: 7, account_id: null, in_utc: "2026-01-04T09:00:00Z", out_utc: null }];
   scopeToken.mockReturnValue("owner-a");
   readCell.mockImplementation((cell) => Promise.resolve({ shares: cell === "s03" ? [share(1, 7, "b", 50)] : [] }));
-  await cellShiftSales(events);
-  clearIdentityMemory();
+  qc.setQueryData(key, { cellSales: await cellShiftSales(events) });
+  qc.clear();
   readCell.mockImplementation((cell) => cell === "s03" ? Promise.reject(new Error("down")) : Promise.resolve({ shares: [] }));
-  expect(await cellShiftSales(events)).toEqual({ shares: [], failedCells: ["s03"] });
+  const next = await cellShiftSales(events, undefined, qc.getQueryData<{ cellSales: CellShiftSales }>(key)?.cellSales);
+  expect({ shares: next.shares, failedCells: next.failedCells }).toEqual({ shares: [], failedCells: ["s03"] });
 });
 
 it("keys last-good shares by the scope read before the Cells answer", async () => {
@@ -111,8 +115,23 @@ it("keys last-good shares by the scope read before the Cells answer", async () =
     scopeToken.mockReturnValue("owner-b");
     return Promise.resolve({ shares: cell === "s03" ? [share(1, 7, "b", 50)] : [] });
   });
-  await cellShiftSales(events);
+  const prev = await cellShiftSales(events);
   scopeToken.mockReturnValue("owner-b");
   readCell.mockImplementation((cell) => cell === "s03" ? Promise.reject(new Error("down")) : Promise.resolve({ shares: [] }));
-  expect((await cellShiftSales(events)).shares).toEqual([]);
+  expect((await cellShiftSales(events, undefined, prev)).shares).toEqual([]);
+});
+
+it("simulated reload recovers fresh cell shares on a new QueryClient while preserving a never-lose pendingDraft", async () => {
+  const draftKey = "chatterly:nudge-draft:shift-reload";
+  stashDraft(draftKey, { draft: { msg: "unsent edit" }, base: { msg: "" }, at: 1 });
+  const events = [{ clock_event_id: 1, employee_id: 7, account_id: null, in_utc: "2026-01-06T09:00:00Z", out_utc: null }];
+  scopeToken.mockReturnValue("owner-a");
+  readCell.mockImplementation((cell) => Promise.resolve({ shares: cell === "s03" ? [share(1, 7, "b", 75)] : [] }));
+  const reloaded = new QueryClient();
+  const fresh = await cellShiftSales(events, undefined, reloaded.getQueryData<{ cellSales: CellShiftSales }>(["shifts", "records", "p"])?.cellSales);
+  expect(fresh.shares).toEqual([share(1, 7, "b", 75)]);
+  expect(fresh.failedCells).toEqual([]);
+  expect(readDraft<{ msg: string }>(draftKey)?.draft).toEqual({ msg: "unsent edit" });
+  localStorage.clear();
+  reloaded.clear();
 });

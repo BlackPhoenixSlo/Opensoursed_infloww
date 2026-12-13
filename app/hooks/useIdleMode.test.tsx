@@ -7,7 +7,9 @@ const bus = vi.hoisted(() => ({ idle: vi.fn() }));
 vi.mock("@/lib/events", () => ({ eventBus: bus }));
 
 import { makeTestQueryClient } from "@/test-utils";
-import { IDLE_AFTER_MS, IDLE_CHECK_MS, useIdleMode } from "./useIdleMode";
+import { IDLE_AFTER_MS, useIdleMode } from "./useIdleMode";
+
+const IDLE_CHECK_MS = 15_000;
 
 function mount(poll = false) {
   const qc = makeTestQueryClient();
@@ -76,5 +78,13 @@ describe("useIdleMode", () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(30 * 60_000); });
     expect(fetchLog.length).toBe(before);
     expect(refetch).not.toHaveBeenCalled();
+  });
+
+  it("NIZ count guard: uses deadline setTimeout instead of 15 s polling setInterval", () => {
+    const intervalSpy = vi.spyOn(globalThis, "setInterval");
+    const { unmount } = mount();
+    act(() => { vi.advanceTimersByTime(60_000); });
+    expect(intervalSpy).not.toHaveBeenCalled();
+    unmount();
   });
 });

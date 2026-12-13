@@ -30,6 +30,7 @@ _WRITE_TABLE_RE = re.compile(
     re.IGNORECASE,
 )
 _WRITE_START = frozenset({"I", "i", "U", "u", "D", "d", "R", "r"})
+_ROLLBACK_TO_RE = re.compile(r"ROLLBACK\s+(?:TRANSACTION\s+)?TO\b", re.IGNORECASE)
 
 _entries: dict[Hashable, tuple[float, Any]] = {}
 _gen = 0
@@ -92,13 +93,18 @@ class TableCache:
             self._entries.pop(full, None)
 
 
-def invalidate() -> None:
-    global _gen, _full_reset_gen
+def invalidate_local() -> None:
+    global _gen
     _gen += 1
-    _full_reset_gen += 1
     _entries.clear()
     for cache in _caches:
         cache.invalidate()
+
+
+def invalidate() -> None:
+    global _full_reset_gen
+    _full_reset_gen += 1
+    invalidate_local()
     for obs in _observers:
         if hasattr(obs, "on_invalidate_all"):
             obs.on_invalidate_all()
@@ -217,7 +223,9 @@ def _after_commit(session: Session) -> None:
 
 @event.listens_for(Session, "after_rollback")
 def _after_rollback(session: Session) -> None:
-    if (stale := session.info.pop("permission_cache_stale_tables", None)):
+    info = session.info
+    nested = session.in_nested_transaction()
+    if (stale := info.get("permission_cache_stale_tables") if nested else info.pop("permission_cache_stale_tables", None)):
         invalidate_tables(stale, notify_observers=False)
     for obs in _observers:
         obs.on_after_rollback(session)
@@ -263,12 +271,17 @@ def _after_cursor_execute(conn, cursor, statement: str, _params, _ctx, _many) ->
     head = s[:10].upper()
     is_commit = head.startswith("COMMIT")
     is_rollback = head.startswith("ROLLBACK")
-    if has_pc and (is_commit or is_rollback):
-        if (stale := _conn_stale.pop(cid, None)):
+    to_savepoint = is_rollback and _ROLLBACK_TO_RE.match(s) is not None
+    if to_savepoint:
+        is_rollback = False
+    if has_pc and (is_commit or is_rollback or to_savepoint):
+        if (stale := _conn_stale.get(cid) if to_savepoint else _conn_stale.pop(cid, None)):
             invalidate_tables(stale, notify_observers=False)
     if has_obs:
         for obs in _observers:
-            obs.on_after_cursor_execute(conn, cursor, is_commit=is_commit, is_rollback=is_rollback)
+            obs.on_after_cursor_execute(
+                conn, cursor, is_commit=is_commit, is_rollback=is_rollback, to_savepoint=to_savepoint,
+            )
 
 
 @event.listens_for(Engine, "commit")

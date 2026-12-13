@@ -77,12 +77,18 @@ def _credit(where: str) -> list[str]:
     return [_SET_TOUCH + where, _SET_CREDIT + where]
 
 
+def _same_chat(r: str, t: str) -> str:
+    return f"{t}account_id = {r}.account_id AND {t}fan_id = {r}.fan_id"
+
+
+def _in_window(r: str, t: str) -> str:
+    return (f"{t}kind IN {_REVENUE} AND {t}occurred_at >= {r}.created_at "
+            f"AND {t}occurred_at <= {_shift(f'{r}.created_at', CONVERTERS_WINDOW_MAX_S)}")
+
+
 def _recredit_for_message(r: str) -> list[str]:
-    return (_credit(f"WHERE account_id = {r}.account_id AND fan_id = {r}.fan_id "
-                    f"AND message_id = {r}.message_id")
-            + _credit(f"WHERE {human_send(r)} AND account_id = {r}.account_id AND fan_id = {r}.fan_id "
-                      f"AND kind IN {_REVENUE} AND occurred_at >= {r}.created_at "
-                      f"AND occurred_at <= {_shift(f'{r}.created_at', CONVERTERS_WINDOW_MAX_S)}"))
+    return (_credit(f"WHERE {_same_chat(r, '')} AND message_id = {r}.message_id")
+            + _credit(f"WHERE {human_send(r)} AND {_same_chat(r, '')} AND {_in_window(r, '')}"))
 
 
 # An occurred_at SQLite cannot parse buckets as '' rather than failing the write (the bucket is part of the NOT NULL primary key).
@@ -140,12 +146,10 @@ _MSG_COLS = ("account_id", "fan_id", "message_id", "direction", "created_at", "s
 def _msg_affects_tx(r: str) -> str:
     return (
         f"(({r}.sent_by_employee_id IS NOT NULL OR {r}.automation_kind IS NOT NULL) AND ("
-        f"EXISTS (SELECT 1 FROM transactions t WHERE t.account_id = {r}.account_id "
-        f"AND t.fan_id = {r}.fan_id AND t.message_id = {r}.message_id AND t.message_id IS NOT NULL) "
+        f"EXISTS (SELECT 1 FROM transactions t WHERE {_same_chat(r, 't.')} "
+        f"AND t.message_id = {r}.message_id AND t.message_id IS NOT NULL) "
         f"OR ({human_send(r)} AND EXISTS (SELECT 1 FROM transactions t "
-        f"WHERE t.account_id = {r}.account_id AND t.fan_id = {r}.fan_id AND t.fan_id IS NOT NULL "
-        f"AND t.kind IN {_REVENUE} AND t.occurred_at >= {r}.created_at "
-        f"AND t.occurred_at <= {_shift(f'{r}.created_at', CONVERTERS_WINDOW_MAX_S)}))))"
+        f"WHERE {_same_chat(r, 't.')} AND t.fan_id IS NOT NULL AND {_in_window(r, 't.')}))))"
     )
 
 

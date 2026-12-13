@@ -51,8 +51,8 @@ def is_pending() -> bool:
         return False
 
 
-def arm(*, max_wait_s: float | None = None) -> None:
-    global _armed, _released, _first_screen_seen, _in_flight, _loop, _ready, _settle_handle, _fallback_handle
+def arm() -> None:
+    global _armed, _released, _first_screen_seen, _in_flight, _loop, _ready
     _cancel_handles()
     _hooks.clear()
     _first_screen_seen = False
@@ -66,8 +66,12 @@ def arm(*, max_wait_s: float | None = None) -> None:
         return
     _armed = True
     _released = False
-    delay = MAX_WAIT_S if max_wait_s is None else max(0.0, max_wait_s)
-    _fallback_handle = _loop.call_later(delay, release)
+
+
+def start_clock() -> None:
+    global _fallback_handle
+    if _armed and not _released and _loop is not None and _fallback_handle is None:
+        _fallback_handle = _loop.call_later(MAX_WAIT_S, release)
 
 
 def release() -> None:
@@ -196,15 +200,3 @@ def track_request(path: str):
                 release()
             else:
                 _settle_handle = _loop.call_later(SETTLE_S, release)
-
-
-class BootDeferMiddleware:
-    def __init__(self, app: Any) -> None:
-        self.app = app
-
-    async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
-        if _released or not _armed or scope.get("type") != "http":
-            await self.app(scope, receive, send)
-            return
-        with track_request(scope.get("path") or ""):
-            await self.app(scope, receive, send)

@@ -230,13 +230,14 @@ export function eventCards(): (a: Arrival, at: unknown, generic?: boolean) => bo
     state = msgNotifReducer(state, { type: "event", accountId: a.accountId, id: a.id, ids: idsOf(a), generic });
     const { out } = state;
     const card = { typeKey: a.typeKey, rawType: a.rawType, user: a.user, text: a.text, href: a.href, msgNotif: { creator, more: 0 } };
+    const filled = out.kind === "text" || (out.kind === "merge" && out.text);
     if (out.kind === "show") {
       const now = Date.now();
       pushToast({ ...card, id: out.toastId, accountId: a.accountId, createdAt: now, bubble: false, expiresAt: now + TOAST_TTL_MS, pop: true });
-    } else if (out.kind === "text" || (out.kind === "merge" && out.text)) {
+    } else if (filled) {
       patchToast(a.accountId, out.toastId, card);
     }
     if (out.kind === "merge") for (const id of out.drop) dismissToast(a.accountId, id);
-    return out.kind === "show";
+    return out.kind === "show" || filled;
   };
 }

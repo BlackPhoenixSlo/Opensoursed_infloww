@@ -166,9 +166,9 @@ export function wizardReducer(state: WizardState, action: WizardAction): WizardS
 
 export function linkTimeWrite(
   s: Pick<WizardState, "recovery" | "draftId" | "details">, hasProfile: boolean,
-): { profile: CreatorProfile } | "dropDraft" | null {
+): { profile: CreatorProfile } | { dropDraft: string } | null {
   if (s.recovery) return null;
-  if (hasProfile) return s.draftId ? "dropDraft" : null;
+  if (hasProfile) return s.draftId ? { dropDraft: s.draftId } : null;
   const { name, gender, avatar } = s.details;
   return { profile: { name, gender, avatar, unfinished: true } };
 }

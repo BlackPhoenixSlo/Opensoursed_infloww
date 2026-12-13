@@ -3,8 +3,9 @@ import { act, cleanup, render } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 import type { BadgeAge, LiveMark } from "@/components/chat/dataAge";
-import { unreadBadgeSources } from "@/components/chat/unreadBadge";
-import { dispatchCreatorFreshness, useCreatorFreshnessState } from "@/hooks/useCreatorFreshness";
+import {
+  dispatchCreatorFreshness, useUnreadBadgeFreshness, useUnreadTotalSlots,
+} from "@/hooks/useCreatorFreshness";
 import { useLiveMark, useUnreadBadgeAge } from "@/hooks/useDataAge";
 import { setRelayOffset, TICK_MS } from "@/lib/ageClock";
 import type { Freshness } from "@/lib/creatorFreshness";
@@ -29,7 +30,7 @@ const seed = (rows: { id: string; freshness?: Freshness | null }[]) =>
 const tick = (n = 1) => act(() => { vi.advanceTimersByTime(n * TICK_MS); });
 
 function Chip({ aids, log }: { aids: string[]; log: (BadgeAge | null)[] }) {
-  const age = useUnreadBadgeAge(unreadBadgeSources(useCreatorFreshnessState(), aids), NO_DEAD);
+  const age = useUnreadBadgeAge(aids, NO_DEAD);
   log.push(age);
   return <span>{age ? `${age.text}|${age.title}` : "fresh"}</span>;
 }
@@ -161,5 +162,64 @@ describe("useDataAge", () => {
     setVisibility("visible");
     expect(fetchMock).not.toHaveBeenCalled();
     expect(qc.getQueryCache().getAll().length).toBe(queries);
+  });
+
+  it("NIZ count guard: routine creator_refreshed causes 0 renders for badge and tab selectors while tracking late age", () => {
+    seed([{ id: "a", freshness: fresh("a", 10 * S) }]);
+    let badgeRenders = 0;
+    let slotRenders = 0;
+
+    function BadgePane() {
+      badgeRenders += 1;
+      const f = useUnreadBadgeFreshness();
+      const age = useUnreadBadgeAge(["a"], NO_DEAD);
+      return <span data-badge>{`${f.a?.values.unread_total?.n ?? -1}|${age?.text ?? "fresh"}`}</span>;
+    }
+    function TabPane() {
+      slotRenders += 1;
+      const slots = useUnreadTotalSlots();
+      return <span data-slot>{String(slots.a?.n ?? -1)}</span>;
+    }
+
+    const { container } = mount(<><BadgePane /><TabPane /></>);
+    expect(container.querySelector("[data-badge]")?.textContent).toBe("2|fresh");
+    expect(container.querySelector("[data-slot]")?.textContent).toBe("2");
+    const [b0, s0] = [badgeRenders, slotRenders];
+
+    for (let seq = 2; seq <= 10; seq++) {
+      act(() => {
+        vi.advanceTimersByTime(5 * S);
+        dispatchCreatorFreshness(qc, PRINCIPAL, {
+          type: "refreshed",
+          body: fresh("a", 0, { seq, now: Date.now(), at: Date.now(), values: { unread_total: { n: 2, at: Date.now() } } }),
+          receivedAt: Date.now(),
+        });
+      });
+    }
+    expect([badgeRenders, slotRenders]).toEqual([b0, s0]);
+
+    act(() => { vi.advanceTimersByTime(4 * MIN); });
+    expect(container.querySelector("[data-badge]")?.textContent).toBe("2|as of 4 min");
+    expect(slotRenders).toBe(s0);
+
+    act(() => {
+      dispatchCreatorFreshness(qc, PRINCIPAL, {
+        type: "refreshed",
+        body: fresh("a", 0, { seq: 11, now: Date.now(), at: Date.now(), values: { unread_total: { n: 2, at: Date.now() } } }),
+        receivedAt: Date.now(),
+      });
+    });
+    expect(container.querySelector("[data-badge]")?.textContent).toBe("2|fresh");
+    expect(slotRenders).toBe(s0);
+
+    act(() => {
+      dispatchCreatorFreshness(qc, PRINCIPAL, {
+        type: "refreshed",
+        body: fresh("a", 0, { seq: 12, now: Date.now(), at: Date.now(), values: { unread_total: { n: 3, at: Date.now() } } }),
+        receivedAt: Date.now(),
+      });
+    });
+    expect(container.querySelector("[data-badge]")?.textContent).toBe("3|fresh");
+    expect(container.querySelector("[data-slot]")?.textContent).toBe("3");
   });
 });

@@ -148,7 +148,8 @@ function noticesFor(type, env, brand = DEFAULT_BRAND) {
           usernameFromHtml(rawText) || recipient.username,
       };
       const body = renderText(rawText, repl || t.replacePairs) || t.type;
-      out.push(notice(accountId, String(t.id), typeKey, user, body, notificationHref(accountId, user, isMoney(typeKey)), brand));
+      const mid = typeKey === "tip" && Number.isInteger(t.messageId) ? t.messageId : null;
+      out.push(notice(accountId, mid != null ? `m${mid}` : String(t.id), typeKey, user, body, notificationHref(accountId, user, isMoney(typeKey)), brand));
     }
     return out;
   }

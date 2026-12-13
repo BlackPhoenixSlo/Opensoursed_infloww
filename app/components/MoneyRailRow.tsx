@@ -1,9 +1,9 @@
 "use client";
 
 
-import { useSyncExternalStore } from "react";
+import { memo, useSyncExternalStore } from "react";
 
-import { now, subscribe } from "@/lib/ageClock";
+import { subscribe } from "@/lib/ageClock";
 import { notificationHref, onNotificationClick } from "@/lib/notificationLink";
 import { FanOnlineDot, ONLINE_DOT_TOP_RIGHT } from "@/components/chat/OnlineDot";
 import { fmtPrice } from "@/lib/format";
@@ -28,11 +28,12 @@ function kindFrom(typeKey: NotifTypeKey, text: string): string {
 }
 
 function MoneyAge({ accountId, id, createdAt }: { accountId: string; id?: number | string; createdAt?: string }) {
-  useSyncExternalStore(subscribe, now, now);
-  return <span>{fmtMoneyAge(createdAt, moneyArrivalOf(accountId, id))}</span>;
+  const read = () => fmtMoneyAge(createdAt, moneyArrivalOf(accountId, id));
+  const text = useSyncExternalStore(subscribe, read, read);
+  return <span>{text}</span>;
 }
 
-export function Row({
+export const Row = memo(function Row({
   m,
   accountLabel,
   reply,
@@ -103,7 +104,7 @@ export function Row({
     );
   }
   return <div ref={leaseRef} className={cls} title={text}>{body}</div>;
-}
+});
 
 // Orange dot = thread still wants a HUMAN: stays lit when only an automation answered.
 function ReplyLine({ reply }: { reply: ReplyState }) {

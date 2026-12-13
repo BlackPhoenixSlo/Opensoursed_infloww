@@ -10,7 +10,7 @@ import sqlite3  # noqa: E402
 from datetime import datetime, timedelta  # noqa: E402
 from unittest.mock import patch  # noqa: E402
 
-from sqlalchemy import delete, event as sa_event  # noqa: E402
+from sqlalchemy import delete, event as sa_event, text, update  # noqa: E402
 
 import _agency_fixtures as fx  # noqa: E402
 import account_health  # noqa: E402
@@ -26,6 +26,7 @@ import read_cache  # noqa: E402
 import thread_heads  # noqa: E402
 import webhook_dispatch  # noqa: E402
 from automations import scrape_chats  # noqa: E402
+from db import of_writer  # noqa: E402
 from db.engine import engine, get_session  # noqa: E402
 from db.models import (  # noqa: E402
     Chat,
@@ -320,6 +321,56 @@ def case_fk_delete_cascades_and_mirror_delete_listeners():
             assert await s.get(Chat, (AID, fan_id)) is not None, "replay did not restore deleted Chat"
 
     asyncio.run(_verify_restored())
+
+
+def case_savepoint_rollback_keeps_txn_write_tracking_until_commit():
+    rc_key, pc_key = ("sp_rc",), ("sp_pc",)
+
+    async def _engine_path():
+        async with of_writer.immediate() as conn:
+            await conn.execute(text("UPDATE employees SET color = color WHERE id = -1"))
+            await conn.execute(text("SAVEPOINT sp_t"))
+            await conn.execute(text("ROLLBACK TO sp_t"))
+            await conn.execute(text("RELEASE sp_t"))
+            read_cache.store(("employees",), rc_key, "stale", read_cache.stamp(("employees",)))
+            permission_cache.store(pc_key, "stale", permission_cache.generation())
+
+    asyncio.run(_engine_path())
+    assert read_cache.get(("employees",), rc_key)[0] is False, "COMMIT after ROLLBACK TO must invalidate read_cache"
+    assert permission_cache.get(pc_key) is None, "COMMIT after ROLLBACK TO must invalidate permission_cache"
+
+    async def _session_path():
+        async with get_session() as s:
+            await s.execute(update(Employee).where(Employee.id == -1).values(color="#000000"))
+            try:
+                async with s.begin_nested():
+                    raise ValueError
+            except ValueError:
+                pass
+            assert read_cache.session_dirty(s, ("employees",)), "nested rollback dropped read_cache txn tracking"
+            assert permission_cache.session_dirty(s, frozenset({"employees"})), (
+                "nested rollback dropped permission_cache txn tracking"
+            )
+
+    asyncio.run(_session_path())
+
+
+def case_cascade_and_unparsed_writes_reach_table_caches():
+    for stmt in ("DELETE FROM accounts WHERE 1 = 0", "INSERT INTO \"$x\" VALUES (1)"):
+        job_queue._rules_cache.store(("n2",), "stale_rules", job_queue._rules_cache.generation())
+        webhook_dispatch._ai_cfg_cache.store(("n2",), "stale_cfg", webhook_dispatch._ai_cfg_cache.generation())
+        assert job_queue._rules_cache.get(("n2",)) == "stale_rules"
+
+        async def _write(sql=stmt):
+            async with engine.connect() as conn:
+                try:
+                    await conn.execute(text(sql))
+                except Exception:
+                    pass
+
+        asyncio.run(_write())
+        assert job_queue._rules_cache.get(("n2",)) is None, f"{stmt} left automation_rules cache stale"
+        assert webhook_dispatch._ai_cfg_cache.get(("n2",)) is None, f"{stmt} left ai_config cache stale"
 
 
 def case_post_15s_monotonic_count_guard_nonsecurity_stays_cached_while_security_expires():

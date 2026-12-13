@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import importlib
 import logging
 import os
 import re
@@ -69,8 +70,12 @@ import secrets_store  # noqa: E402  # UI-writable key store (Setup → Keys)
 import owner_tokens as _owner_tokens  # noqa: E402  # `Bearer ifw_…` parse, for the share-token gate
 import token_auth as _token_auth  # noqa: E402  # owner-token cookie strip (ASGI) + route allowlist
 from of_client import DEFAULT_TIMEOUT_S, IMPERSONATE, INTERACTIVE_READ, OF_CDN_SUFFIXES, READ_TIMING, OFClient, OFAPIError, OFDeactivatedError, OFDeniedError, OFDispatchRefused, OFSessionRetired, OFSignedPoolBusy, PRE_DISPATCH, err_class, timing_add  # noqa: E402
+from lazy_routers import LazyFastAPI  # noqa: E402
 from of_sends import SendsMixin  # noqa: E402
-from script_links import positive_reply_id  # noqa: E402
+
+
+def positive_reply_id(value: Any) -> int | None:
+    return value if type(value) is int and value > 0 else None
 from of_rich_text import MARKUP_MAX, is_of_html, sanitize_of_html  # noqa: E402
 import client_pool  # noqa: E402 — the relay's one OFClient pool
 import platforms  # noqa: E402
@@ -100,33 +105,24 @@ from events import (  # noqa: E402
     start_persist_worker as _start_persist_worker,
 )
 from events_persist import stop_persist_worker as _stop_persist_worker  # noqa: E402
-from employees import router as _employees_router, audit_middleware as _audit_middleware  # noqa: E402
 import audit_log as _audit_log  # noqa: E402
-from audit_log import AUDIT_KEYS_ONLY as _AUDIT_KEYS_ONLY  # noqa: E402
+from audit_log import AUDIT_KEYS_ONLY as _AUDIT_KEYS_ONLY, audit_middleware as _audit_middleware  # noqa: E402
 from audit_log import credential_write as _credential_write  # noqa: E402
 from permissions import role_enforcement_middleware  # noqa: E402
 from http_hooks import HookChain  # noqa: E402
 import send_order  # noqa: E402
+import lane_config_api  # noqa: E402
 from fans import router as _fans_router  # noqa: E402
-from fan_insights_api import router as _fan_insights_router  # noqa: E402
 from messages import (  # noqa: E402
     router as _messages_router,
     persist_rest_media_dims,
     stamp_rest_media_dims,
 )
-from stats import router as _stats_router, scope_ids as _stats_scope_ids, stats_guard as _stats_guard  # noqa: E402
-from transactions import router as _transactions_router  # noqa: E402
-from vault import router as _vault_router  # noqa: E402
 import vault_cache  # noqa: E402  # shared TTL cache for /api/of/v2/vault/* responses
-import vault_ingest  # noqa: E402  # a finished import -> mirror rows (the grid reads the mirror)
-import vault_upload  # noqa: E402  # batch vault import (spool -> OF -> clear spool)
-import vault_ai_api  # noqa: E402  # an import's per-file details -> mirror rows
-import gdrive  # noqa: E402  # the Drive key's reader, for the import card's on/off flag
 from events_decide import BADGE_SCOPES, is_plain_chat_view  # noqa: E402
 import chat_window  # noqa: E402
 import relay_cache  # noqa: E402  # in-process TTL cache for hot-path OF endpoints (Stage C will wire call-sites)
 import of_consent  # noqa: E402
-import of_promos  # noqa: E402  # `to_cents`, OF's dollars to our cents
 import of_pacing  # noqa: E402  # background walks: the per-Creator pacer, 429 retry, busy signal
 import online_ids  # noqa: E402
 import of_call_counter  # noqa: E402  # every OF call counted (Caller kind, path, Creator, status), to a file
@@ -138,86 +134,12 @@ import send_tripwire  # noqa: E402
 import side_effect_gate  # noqa: E402
 import read_flip  # noqa: E402  # what follows a landed read flip (routes + automations)
 import chats_page  # noqa: E402  # one logical page of OF /chats
-import db_retention  # noqa: E402  # DB retention loops (audit, optimize, payload cap)
-from lists import router as _lists_router  # noqa: E402
-from automation_rules_api import router as _automation_rules_router  # noqa: E402
-from translate_api import router as _translate_router  # noqa: E402
-from funnels_api import router as _funnels_router  # noqa: E402
-from unconfirmed_sends_api import router as _unconfirmed_sends_router  # noqa: E402
-from nudge_config_api import router as _nudge_config_router  # noqa: E402
-from purchase_followup_config_api import router as _purchase_followup_config_router  # noqa: E402
-from auto_follow_api import router as _auto_follow_router  # noqa: E402
-from lifecycle_message_config_api import router as _lifecycle_message_config_router  # noqa: E402
-from priority_mass_api import router as _priority_mass_router  # noqa: E402
 from split_inbox_api import router as _split_inbox_router  # noqa: E402
-import lane_config_api  # noqa: E402  # Concurrency panel — UNAUTHENTICATED, see below
-from autoreply_config_api import router as _autoreply_config_router  # noqa: E402
-from customs_api import router as _customs_router  # noqa: E402
-from vault_ai_api import router as _vault_ai_router  # noqa: E402
-from vault_download_api import CUT_SHORT as _vault_cut_short, router as _vault_download_router  # noqa: E402
-from style_config_api import router as _style_config_router  # noqa: E402
-from account_config_api import router as _account_config_router  # noqa: E402
-from of_consent_api import router as _of_consent_router  # noqa: E402
-from ofm_writes_api import OFM_NEW_WRITES, router as _ofm_writes_router  # noqa: E402
-from of_live_window import router as _of_live_window_router  # noqa: E402
-from assistant_api import router as _assistant_router  # noqa: E402
-import support_api as _support_api  # noqa: E402
-import support_hub as _support_hub  # noqa: E402
-import db_overview as _db_overview  # noqa: E402
-from assistant_draft import router as _assistant_draft_router  # noqa: E402
-from report_recipe_api import router as _report_recipe_router  # noqa: E402
-import report_recipe as _report_recipe  # noqa: E402
-import report_recipe_api as _report_recipe_api  # noqa: E402
-from copilot_api import router as _copilot_router  # noqa: E402
-from smart_lists_api import router as _smart_lists_router  # noqa: E402
-from trial_links_api import router as _trial_links_router  # noqa: E402
-from tracking_links_api import router as _tracking_links_router  # noqa: E402
-import tracking_stats  # noqa: E402
 from db.engine import sync_database_url  # noqa: E402
-from of_tracking_api import router as _of_tracking_router  # noqa: E402
-from link_metrics import router as _link_metrics_router  # noqa: E402
-from promotions_api import router as _promotions_router  # noqa: E402
-from promotions_api import (IN_FLIGHT as _PROMO_IN_FLIGHT,  # noqa: E402
-                            refuse_unknown_terms as _promo_refuse_unknown_terms,
-                            reserve_manual as _promo_reserve_manual,
-                            untick_kept_promo as _untick_kept_promo)
-import promo_create_guard  # noqa: E402
-from link_share_api import router as _link_share_router  # noqa: E402
-from bio_pages.admin import router as _bio_admin_router  # noqa: E402
-from owner_tokens_api import router as _owner_tokens_router  # noqa: E402
-import mcp_api  # noqa: E402  # hosted MCP server, POST /admin/mcp (bearer or no-credential surface)
-import mcp_oauth  # noqa: E402  # the MCP client's browser sign-in: /.well-known/oauth-*, /auth/oauth/*
-import ultra_api  # noqa: E402  # Ultra plans: POST /admin/ultra/plans, GET …/{id}, POST …/ok, …/cancel
-from full_ai_api import router as _full_ai_router  # noqa: E402
-from welcome_chat_test_api import router as _welcome_chat_test_router  # noqa: E402
-from tenant_keys_api import (  # noqa: E402
-    router as _tenant_keys_router,
-    admin_router as _tenant_keys_admin_router,
-    status_router as _ai_key_status_router,
-)
-from system_admin_api import router as _system_admin_router  # noqa: E402
 from settings_api import router as _settings_router  # noqa: E402
-import notifications_api  # noqa: E402
-import push_api  # noqa: E402
-from shifts_api import router as _shifts_router  # noqa: E402
-from employee_groups_api import router as _employee_groups_router  # noqa: E402
 from sensitive_words_api import router as _sensitive_words_router  # noqa: E402
-from scripts_import_api import router as _scripts_import_router  # noqa: E402
-from script_fill_api import router as _script_fill_router  # noqa: E402
-from clock_api import router as _clock_router, _sweep_callers_agencies  # noqa: E402
-from sales_amend import router as _sales_amend_router  # noqa: E402
-from s4s_api import router as _s4s_router  # noqa: E402
-from s4s_requests_api import router as _s4s_requests_router, expire_callers_requests as _expire_s4s_requests  # noqa: E402
-from s4s_schedule_api import router as _s4s_schedule_router  # noqa: E402
-from s4s_media import router as _s4s_media_router  # noqa: E402
-import leak_tracker_api as _leak_tracker_api  # noqa: E402
-from leak_tracker_api import router as _leak_tracker_router  # noqa: E402
-from account_security_api import router as _account_security_router  # noqa: E402
-import fleet_api  # noqa: E402  # cross-shard login lookup, fleet installs only
-from remote_login_api import router as _remote_login_router  # noqa: E402 — served Browserbase login
-from fanvue_link_api import CALLBACK_PATH as _FANVUE_CALLBACK, anonymous_surface as _fanvue_link_anonymous  # noqa: E402
-from fanvue_link_api import router as _fanvue_link_router  # noqa: E402
-import fanvue_webhook_api as _fanvue_webhook_api  # noqa: E402
+OFM_NEW_WRITES = "OFM_NEW_WRITES_ENABLED"
+_FANVUE_CALLBACK = "/admin/fanvue/oauth/callback"
 from auth import (  # noqa: E402
     router as _auth_router,
     admin_router as _auth_admin_router,
@@ -288,9 +210,9 @@ def _sync_proxy_pool() -> None:
     log.info("Inflowwww proxy pool: %d proxies, %d account(s) re-picked, %d left without one",
              r["size"], r["rebound"], r["dropped"])
 
-app = FastAPI(title="OF Relay", version="0.1.0",
-              dependencies=[Depends(cell_mode.route_guard)] if _CELL_BOOT else None,
-              **({"docs_url": None, "redoc_url": None, "openapi_url": None} if _CELLS and not cell_mode.is_control() else {}))
+app = LazyFastAPI(title="OF Relay", version="0.1.0",
+                  dependencies=[Depends(cell_mode.route_guard)] if _CELL_BOOT else None,
+                  **({"docs_url": None, "redoc_url": None, "openapi_url": None} if _CELLS and not cell_mode.is_control() else {}))
 if _CELL_BOOT:
     app.add_middleware(cell_mode.FaninTags)
 
@@ -342,8 +264,28 @@ from db import write_telemetry as _write_telemetry  # noqa: E402
 _http_hooks.add(_write_telemetry.label_request_writes)
 _http_hooks.add(of_call_counter.label_request_calls)
 
-import llm_client as _llm_client  # noqa: E402  (the key-error handler below)
-import vault_sweep as _vault_sweep  # noqa: E402  (the sweep-stop handler below)
+
+import llm_client as _llm_client  # noqa: E402
+import report_recipe as _report_recipe  # noqa: E402
+import report_recipe_api as _report_recipe_api  # noqa: E402
+import vault_sweep as _vault_sweep  # noqa: E402
+
+
+@app.exception_handler(_llm_client.LLMKeyError)
+async def _llm_key_error_handler(request, exc):  # noqa: ANN001
+    log.warning("llm key error path=%s kind=%s provider=%s purpose=%s",
+                request.url.path, exc.kind, exc.provider, exc.purpose)
+    return JSONResponse(status_code=424,
+                        content={"detail": _llm_client.key_error_payload(exc)})
+
+
+@app.exception_handler(_vault_sweep.SweepStop)
+async def _sweep_stop_handler(request, exc):  # noqa: ANN001
+    log.warning("sweep stop path=%s: %s", request.url.path, exc.message)
+    return JSONResponse(status_code=424, content={"detail": {"error": "stopped", **exc.payload()}})
+
+
+app.add_exception_handler(_report_recipe.RecipeError, _report_recipe_api.refused)
 
 
 # _proxy() maps only OFAPIError: a Backend's API error would otherwise be a generic 500 with its message lost.
@@ -389,21 +331,6 @@ async def _live_check_refused_handler(request: Request, exc: LiveCheckRefused):
     return JSONResponse(status_code=501, content={"detail": exc.reason})
 
 
-@app.exception_handler(_llm_client.LLMKeyError)
-async def _llm_key_error_handler(request, exc):  # noqa: ANN001
-    log.warning("llm key error path=%s kind=%s provider=%s purpose=%s",
-                request.url.path, exc.kind, exc.provider, exc.purpose)
-    return JSONResponse(status_code=424,
-                        content={"detail": _llm_client.key_error_payload(exc)})
-
-@app.exception_handler(_vault_sweep.SweepStop)
-async def _sweep_stop_handler(request, exc):  # noqa: ANN001
-    log.warning("sweep stop path=%s: %s", request.url.path, exc.message)
-    return JSONResponse(status_code=424, content={"detail": {"error": "stopped", **exc.payload()}})
-
-app.add_exception_handler(_report_recipe.RecipeError, _report_recipe_api.refused)
-
-
 @app.exception_handler(platforms.UnknownPlatformKey)
 async def _unknown_platform_key_handler(request, exc):  # noqa: ANN001
     return JSONResponse(status_code=501, content={"detail": exc.reason})
@@ -422,81 +349,107 @@ async def _account_write_conflict_handler(request: Request, exc: account_purge.A
     return JSONResponse(status_code=409, content={"detail": str(exc)})
 
 
+def _leak_hidden_if_owned(path: str):
+    if path.startswith("/admin/leaks/"):
+        import leak_tracker_api
+        if leak_tracker_api.owns(path):
+            return leak_tracker_api.hidden()
+    return None
+
+
 @app.exception_handler(405)
 async def _leak_paths_never_answer_405(request, exc):  # noqa: ANN001
-    if _leak_tracker_api.owns(request.url.path):
-        return _leak_tracker_api.hidden()
+    if (hidden := _leak_hidden_if_owned(request.url.path)) is not None:
+        return hidden
     return await http_exception_handler(request, exc)
 
-app.include_router(_employees_router)
+
+def _clock_deps():
+    import clock_api
+    return [Depends(clock_api._sweep_callers_agencies)]
+
+
+def _s4s_deps():
+    import s4s_requests_api
+    return [Depends(s4s_requests_api.expire_callers_requests)]
+
+
+def _fleet_enabled() -> bool:
+    secret = os.environ.get("FLEET_SECRET", "")
+    if secret and len(secret) < 32:
+        logging.getLogger("fleet_api").warning("fleet whois disabled: FLEET_SECRET < 32 chars")
+    return len(secret) >= 32
+
+
+app.add_lazy_router(("/admin/audit", "/admin/employees"), "employees")
 app.include_router(_fans_router)
-app.include_router(_fan_insights_router)
+app.add_lazy_router(("/admin/fans",), "fan_insights_api")
 app.include_router(_messages_router)
-app.include_router(_stats_router)
-app.include_router(_transactions_router)
-app.include_router(_vault_router)
-app.include_router(_lists_router)
-app.include_router(_automation_rules_router)
-app.include_router(_translate_router)
-app.include_router(_funnels_router)
-app.include_router(_unconfirmed_sends_router)
-app.include_router(_nudge_config_router)
-app.include_router(_purchase_followup_config_router)
-app.include_router(_auto_follow_router)
-app.include_router(_lifecycle_message_config_router)
-app.include_router(_priority_mass_router)
+app.add_lazy_router(("/admin/stats",), "stats")
+app.add_lazy_router(("/admin/tips-list", "/admin/top-tippers"), "transactions")
+app.add_lazy_router(("/admin/vault",), "vault")
+app.add_lazy_router(("/admin/do-not-mass", "/admin/mass-exclude"), "lists")
+app.add_lazy_router(("/admin/automation", "/admin/automation-kinds", "/admin/automation-rules"), "automation_rules_api")
+app.add_lazy_router(("/admin/translate",), "translate_api")
+app.add_lazy_router(("/admin/funnels",), "funnels_api")
+app.add_lazy_router(("/admin/unconfirmed-sends",), "unconfirmed_sends_api")
+app.add_lazy_router(("/admin/nudge-config",), "nudge_config_api")
+app.add_lazy_router(("/admin/purchase-followup-config",), "purchase_followup_config_api")
+app.add_lazy_router(("/admin/auto-follow",), "auto_follow_api")
+app.add_lazy_router(("/admin/lifecycle-message-config",), "lifecycle_message_config_api")
+app.add_lazy_router(("/admin/priority-mass",), "priority_mass_api")
 app.include_router(_split_inbox_router)
 app.include_router(lane_config_api.router)
-app.include_router(_autoreply_config_router)
-app.include_router(_customs_router)
-app.include_router(_vault_ai_router)
-app.include_router(_vault_download_router)
-app.include_router(_style_config_router)
-app.include_router(_account_config_router)
-app.include_router(_of_consent_router)
-app.include_router(_ofm_writes_router)
-app.include_router(_of_live_window_router)
-app.include_router(_assistant_router)
-app.include_router(_support_api.router)
-app.include_router(_support_hub.router)
-app.include_router(_db_overview.router)
-app.include_router(_assistant_draft_router)
-app.include_router(_report_recipe_router)
-app.include_router(_copilot_router)
-app.include_router(_tenant_keys_router)
-app.include_router(_tenant_keys_admin_router)
-app.include_router(_owner_tokens_router)
-app.include_router(mcp_api.router)
-app.include_router(mcp_oauth.router)
-app.include_router(ultra_api.router)
-app.include_router(_ai_key_status_router)
-app.include_router(_system_admin_router)
+app.add_lazy_router(("/admin/autoreply-config",), "autoreply_config_api")
+app.add_lazy_router(("/admin/customs",), "customs_api")
+app.add_lazy_router(("/admin/vault-ai",), "vault_ai_api")
+app.add_lazy_router(("/admin/vault-ai/download",), "vault_download_api")
+app.add_lazy_router(("/admin/style-config",), "style_config_api")
+app.add_lazy_router(("/admin/account-config",), "account_config_api")
+app.add_lazy_router(("/admin/of-consent",), "of_consent_api")
+app.add_lazy_router(("/admin/ofm-writes",), "ofm_writes_api")
+app.add_lazy_router(("/api/of/live-window",), "of_live_window")
+app.add_lazy_router(("/admin/assistant",), "assistant_api")
+app.add_lazy_router(("/admin/support",), "support_api")
+app.add_lazy_router(("/support",), "support_hub")
+app.add_lazy_router(("/database",), "db_overview")
+app.add_lazy_router(("/admin/assistant",), "assistant_draft")
+app.add_lazy_router(("/admin/reports",), "report_recipe_api")
+app.add_lazy_router(("/admin/copilot",), "copilot_api")
+app.add_lazy_router(("/admin/my-llm-keys",), "tenant_keys_api", "router")
+app.add_lazy_router(("/admin/users",), "tenant_keys_api", "admin_router")
+app.add_lazy_router(("/admin/owner-tokens",), "owner_tokens_api")
+app.add_lazy_router(("/admin/mcp",), "mcp_api")
+app.add_lazy_router(("/.well-known/oauth-", "/auth/oauth"), "mcp_oauth")
+app.add_lazy_router(("/admin/ultra",), "ultra_api")
+app.add_lazy_router(("/admin/ai-key-status", "/admin/users/llm-key-status"), "tenant_keys_api", "status_router")
+app.add_lazy_router(("/admin/system",), "system_admin_api")
 app.include_router(_settings_router)
-app.include_router(notifications_api.router)
-app.include_router(push_api.router)
-app.include_router(_employee_groups_router)
+app.add_lazy_router(("/admin/agency-notifications",), "notifications_api")
+app.add_lazy_router(("/push",), "push_api")
+app.add_lazy_router(("/admin/employee-groups",), "employee_groups_api")
 app.include_router(_sensitive_words_router)
-app.include_router(_scripts_import_router)
-app.include_router(_script_fill_router)
-app.include_router(_shifts_router, dependencies=[Depends(_sweep_callers_agencies)])
-app.include_router(_clock_router, dependencies=[Depends(_sweep_callers_agencies)])
-app.include_router(_sales_amend_router)
+app.add_lazy_router(("/admin/saved-replies",), "scripts_import_api")
+app.add_lazy_router(("/admin/saved-replies",), "script_fill_api")
+app.add_lazy_router(("/admin/shifts",), "shifts_api", dependencies=_clock_deps)
+app.add_lazy_router(("/admin/shifts",), "clock_api", dependencies=_clock_deps)
+app.add_lazy_router(("/admin/ingest", "/admin/shifts"), "sales_amend")
 if not _CELLS or cell_mode.is_control():
-    app.include_router(_leak_tracker_router)
-app.include_router(_s4s_router, dependencies=[Depends(_expire_s4s_requests)])
-app.include_router(_s4s_requests_router, dependencies=[Depends(_expire_s4s_requests)])
-app.include_router(_s4s_schedule_router, dependencies=[Depends(_expire_s4s_requests)])
-app.include_router(_s4s_media_router, dependencies=[Depends(_expire_s4s_requests)])
+    app.add_lazy_router(("/admin/leaks",), "leak_tracker_api")
+app.add_lazy_router(("/admin/s4s",), "s4s_api", dependencies=_s4s_deps)
+app.add_lazy_router(("/admin/s4s",), "s4s_requests_api", dependencies=_s4s_deps)
+app.add_lazy_router(("/admin/s4s",), "s4s_schedule_api", dependencies=_s4s_deps)
+app.add_lazy_router(("/admin/s4s",), "s4s_media", dependencies=_s4s_deps)
 app.include_router(_auth_router)
 # The sign-in form, personal 2FA, the sign-in 2FA step and Log out other sessions (/auth/sign-in, /auth/2fa/*, /auth/sessions/*).
-app.include_router(_account_security_router)
-app.include_router(_remote_login_router)
-app.include_router(_fanvue_link_router)
-app.include_router(_fanvue_webhook_api.router)
+app.add_lazy_router(("/auth/2fa", "/auth/sessions", "/auth/sign-in"), "account_security_api")
+app.add_lazy_router(("/admin/login",), "remote_login_api")
+app.add_lazy_router(("/admin/fanvue",), "fanvue_link_api")
+app.add_lazy_router(("/webhooks/fanvue",), "fanvue_webhook_api")
 app.include_router(_auth_admin_router)
 app.include_router(_auth_impersonate_router)
-if fleet_api.enabled():
-    app.include_router(fleet_api.router)
+if _fleet_enabled():
+    app.add_lazy_router(("/auth/fleet/whois",), "fleet_api")
 if _CELL_BOOT:
     import actor_token  # noqa: E402
 if _CELLS:
@@ -529,17 +482,17 @@ if _CELLS and cell_mode.is_control():
     app.include_router(actor_token.router())
 app.include_router(_chatters_router)
 app.include_router(_chatters_admin_router)
-app.include_router(_smart_lists_router)
-app.include_router(_trial_links_router)
-app.include_router(_tracking_links_router)
-app.include_router(tracking_stats.router)
-app.include_router(_of_tracking_router)
-app.include_router(_link_metrics_router)
-app.include_router(_promotions_router)
-app.include_router(_link_share_router)
-app.include_router(_bio_admin_router)
-app.include_router(_full_ai_router)
-app.include_router(_welcome_chat_test_router)
+app.add_lazy_router(("/admin/smart-lists",), "smart_lists_api")
+app.add_lazy_router(("/admin/trial-links",), "trial_links_api")
+app.add_lazy_router(("/admin/tracking-links", "/t/"), "tracking_links_api")
+app.add_lazy_router(("/admin/tracking-links",), "tracking_stats")
+app.add_lazy_router(("/admin/of-tracking-links",), "of_tracking_api")
+app.add_lazy_router(("/admin/link-meta", "/admin/link-metrics", "/admin/promo-list"), "link_metrics")
+app.add_lazy_router(("/admin/promotions",), "promotions_api")
+app.add_lazy_router(("/admin/link-shares", "/share/"), "link_share_api")
+app.add_lazy_router(("/admin/bio-pages",), "bio_pages.admin")
+app.add_lazy_router(("/admin/full-ai",), "full_ai_api")
+app.add_lazy_router(("/admin/welcome-chatter",), "welcome_chat_test_api")
 
 # ── The one no-auth allowlist ───────────────────────────────────────
 #
@@ -580,8 +533,31 @@ _UNAUTHENTICATED_PATHS = frozenset({
     lane_config_api.PAGE_PATH,
     lane_config_api.RESTART_PATH,
     # Fanvue signs each delivery with an HMAC; the handler verifies it on the raw body.
-    _fanvue_webhook_api.PATH,
+    "/webhooks/fanvue",
 })
+_MCP_OAUTH_PUBLIC_PATHS = frozenset({
+    "/.well-known/oauth-protected-resource",
+    _token_auth.PRM_MCP_PATH,
+    "/.well-known/oauth-authorization-server",
+})
+
+
+def _mcp_anonymous_surface(method: str, path: str) -> bool:
+    return path == _token_auth.MCP_PATH and method in ("POST", *_token_auth.MCP_OTHER_METHODS)
+
+
+def _fanvue_link_anonymous(method: str, path: str) -> bool:
+    return method == "GET" and path == _FANVUE_CALLBACK
+
+
+def _support_or_db_owns(path: str) -> bool:
+    if path == "/support" or path.startswith("/support/"):
+        import support_hub
+        return support_hub.owns(path)
+    if path == "/database" or path.startswith("/database/"):
+        import db_overview
+        return db_overview.owns(path)
+    return False
 
 
 def _account_candidate(value: str) -> str:
@@ -607,7 +583,7 @@ async def _account_isolation_middleware(request: Request, call_next):
         # Nobody signed in: 401, never abstain (abstaining left /admin/accounts open without a cookie).
         if _allow_anonymous_account_access():
             return await call_next(request)
-        if mcp_api.anonymous_surface(request.method, path):
+        if _mcp_anonymous_surface(request.method, path):
             return await call_next(request)
         if _fanvue_link_anonymous(request.method, path):
             return await call_next(request)
@@ -633,8 +609,8 @@ async def _account_isolation_middleware(request: Request, call_next):
         stray = {_account_candidate(v) for v in (*named, cell_mode.account_path_param(request)) if v} \
             - cell_mode.owned_ids()
     if any(account_registry.is_account(c) for c in candidates - allowed_ids - stray):
-        if _leak_tracker_api.owns(path):
-            return _leak_tracker_api.hidden()
+        if (hidden := _leak_hidden_if_owned(path)) is not None:
+            return hidden
         return Response("not your account", status_code=403)
     return await call_next(request)
 
@@ -658,7 +634,12 @@ async def _deactivated_write_guard(request: Request, call_next):
     return await call_next(request)
 
 
+_swr_background: ContextVar[bool] = ContextVar("swr_background", default=False)
+
+
 def _request_priority(request: Request) -> str:
+    if _swr_background.get():
+        return "background"
     return request_priority(getattr(getattr(request, "url", None), "path", None), request.headers.get("x-priority"))
 
 
@@ -743,15 +724,15 @@ async def _share_token_gate(request: Request, call_next):
     if request.url.path == "/health" or request.url.path == "/livez":
         return await call_next(request)
     # The hub and /database check their own cookie / token on every route.
-    if _support_hub.owns(request.url.path) or _db_overview.owns(request.url.path):
+    if _support_or_db_owns(request.url.path):
         return await call_next(request)
     if request.url.path.startswith(_PUBLIC_PREFIXES):
         return await call_next(request)
     if request.url.path in _UNAUTHENTICATED_PATHS:
         return await call_next(request)
-    if mcp_api.anonymous_surface(request.method, request.url.path):
+    if _mcp_anonymous_surface(request.method, request.url.path):
         return await call_next(request)
-    if request.url.path in mcp_oauth.PUBLIC_PATHS:
+    if request.url.path in _MCP_OAUTH_PUBLIC_PATHS:
         return await call_next(request)
     if request.cookies.get(_SHARE_COOKIE) == share_token:
         return await call_next(request)
@@ -897,7 +878,9 @@ class _CutShortStreams:
                 return await self.app(scope, receive, send)
             want, sent = None, 0
             mark: dict = {}
-            _vault_cut_short.set(mark)
+            vd = sys.modules.get("vault_download_api")
+            if vd is not None:
+                vd.CUT_SHORT.set(mark)
 
             async def guard(msg):
                 nonlocal want, sent
@@ -991,6 +974,7 @@ async def record_unhandled_error(request: Request, exc: Exception) -> None:
         from db.models import AppError as _AE
         _scrub = proxy_registry.scrub_pool_secrets
         stack = _scrub("".join(_tb.format_exception(type(exc), exc, exc.__traceback__)))[:16384]
+        import diag_api
         account_id, employee_id = await diag_api.owned_attribution(
             *diag_api.header_attribution(request))
         async with get_session() as s:
@@ -1376,6 +1360,7 @@ async def _start_event_pumps() -> None:
     # Boot alone is not a schedule (carriers are 30 days out, the container runs for weeks): also hourly. Best-effort: a sweep failure must never stop boot.
     async def _vault_sweep_once() -> None:
         try:
+            import vault_upload
             res = await asyncio.to_thread(vault_upload.sweep, _load_client)
             if res.get("carriers_failed"):
                 log.error("vault sweep: %d orphaned carrier(s) could NOT be "
@@ -1423,8 +1408,10 @@ async def _start_event_pumps() -> None:
             send_ops.mark_db_failed()
             raise
         log.info("db ready (DATABASE_URL=%s)", _redact(os.environ.get("DATABASE_URL", "(default)")))
+        import tracking_stats
         _spawn_bg(boot_defer.after_ready(tracking_stats.classify_old_rows_background, sync_database_url()), "tracking-click-classify")
         if not _CELL_BOOT:
+            import fanvue_webhook_api as _fanvue_webhook_api
             _spawn_bg(boot_defer.after_ready(_fanvue_webhook_api.replay_unapplied, datetime.utcnow()), "fanvue-webhook-replay")
     except Exception:
         log.exception("db_init failed — relay will run but SSE/inbox writes will error")
@@ -1487,7 +1474,8 @@ async def _start_event_pumps() -> None:
         purges = await account_purge.load_pending()
     except Exception:
         log.exception("pending Creator purges not loaded: removed Creators keep their rows until the next start")
-        await asyncio.to_thread(chat_window.drop_snapshot)
+        if _CELL_BOOT:
+            await asyncio.to_thread(chat_window.drop_snapshot)
     else:
         _spawn_bg(boot_defer.after_ready(account_registry.resume_removals, purges), "account-purge-resume")
         await _restore_chat_list_windows()
@@ -1567,12 +1555,14 @@ async def _start_event_pumps() -> None:
     from img_api import _img_cache_evictor_loop
     asyncio.create_task(boot_defer.after_ready(_img_cache_evictor_loop), name="img-cache-evictor")
 
+    from diag_api import _perflog_evictor_loop
     asyncio.create_task(boot_defer.after_ready(_perflog_evictor_loop), name="perflog-evictor")
 
     import of_learned_words
     if of_learned_words.enabled():
         asyncio.create_task(boot_defer.after_ready(of_learned_words.reload_loop), name="of-learned-words")
 
+    import db_retention
     asyncio.create_task(boot_defer.after_ready(db_retention._payload_size_cap_loop), name="payload-size-cap")
     asyncio.create_task(boot_defer.after_ready(db_retention._audit_retention_evictor_loop), name="audit-retention-evictor")
     asyncio.create_task(boot_defer.after_ready(db_retention._db_optimize_loop), name="sqlite-optimize")
@@ -1585,6 +1575,7 @@ async def _start_event_pumps() -> None:
     boot_defer.on_ready("sign-rules-bg", sign_rules.enable_background)
 
     if not _CELLS or cell_mode.runs_job("clock-in-missed"):
+        import notifications_api
         _spawn_bg(boot_defer.after_ready(_periodic, "clock-in missed", notifications_api.TICK_S,
                                          notifications_api.tick, first_after_s=60), "clock-in-missed")
 
@@ -1658,6 +1649,7 @@ async def _start_push() -> None:
 async def _promo_fence_notices() -> None:
     async def _run() -> None:
         try:
+            import promo_create_guard
             await promo_create_guard.fence_notices()
             await promo_create_guard.duplicate_notices()
         except Exception:
@@ -1667,9 +1659,22 @@ async def _promo_fence_notices() -> None:
 
 
 @app.on_event("startup")
+async def _start_lazy_router_preload() -> None:
+    from automations._common import test_mode
+    if test_mode():
+        return
+    boot_defer.on_ready("lazy-router-preload", app.preload_remaining)
+
+
+@app.on_event("startup")
 async def _record_relay_boot() -> None:
     import relay_events
     relay_events.start("boot")
+
+
+@app.on_event("startup")
+async def _start_boot_clock() -> None:
+    boot_defer.start_clock()
 
 
 @app.on_event("shutdown")
@@ -1716,6 +1721,7 @@ async def _stop_event_pumps() -> None:
     of_call_counter.flush()
     import shared_refresher
     await shared_refresher.stop()
+    await _save_chat_list_windows()
     # Finish every run that claimed a send (a mass on its way to OF) first and start none: a restart never leaves a send half done.
     from automation_executor import drain as _drain_automations
     with contextlib.suppress(Exception):
@@ -1771,6 +1777,8 @@ async def _stop_event_pumps() -> None:
 
 
 async def _restore_chat_list_windows() -> None:
+    if not _CELL_BOOT:
+        return
     try:
         await chat_window.restore_windows(_LIST_CHATS_SWR)
     except Exception:
@@ -1779,7 +1787,8 @@ async def _restore_chat_list_windows() -> None:
 
 @app.on_event("shutdown")
 async def _save_chat_list_windows() -> None:
-    await asyncio.to_thread(chat_window.save_windows, _LIST_CHATS_SWR)
+    if _CELL_BOOT:
+        await asyncio.to_thread(chat_window.save_windows, _LIST_CHATS_SWR)
 
 
 _proxy_clients: ContextVar[list[OFClient] | None] = ContextVar("proxy_clients", default=None)
@@ -2295,6 +2304,18 @@ async def _bg_admission(request: Request | None = None, *, own: bool = False):
 
 
 relay_coalesce.admission = lambda own=False: _bg_admission(own=own)
+
+
+@contextlib.contextmanager
+def _swr_as_background():
+    token = _swr_background.set(True)
+    try:
+        yield
+    finally:
+        _swr_background.reset(token)
+
+
+relay_coalesce.background = _swr_as_background
 
 
 def _lanes_for(account_id: str) -> tuple[UserFirstLane, BgLane]:
@@ -2889,9 +2910,7 @@ def _priority_lane_background(account_id: str, *, urgent: bool = False):
 app.include_router(img_api.streams_router)
 
 
-import diag_api  # noqa: E402
-from diag_api import _perflog_evictor_loop  # noqa: E402
-app.include_router(diag_api.router)
+app.add_lazy_router(("/admin/errors", "/admin/perflog"), "diag_api")
 
 
 
@@ -3036,8 +3055,7 @@ def admin_relay_cache_stats() -> dict[str, Any]:
     return relay_cache.stats()
 
 
-import storyboard  # noqa: E402
-app.include_router(storyboard.router)
+app.add_lazy_router(("/img/scrub",), "storyboard", "router")
 
 
 @app.get("/admin/coalesce/stats")
@@ -3052,7 +3070,7 @@ def admin_coalesce_stats() -> dict:
     return relay_coalesce.stats()
 
 
-app.include_router(storyboard.stats_router)
+app.add_lazy_router(("/admin/storyboard",), "storyboard", "stats_router")
 
 
 _LIST_CHATS_TTL = 600.0
@@ -4534,6 +4552,7 @@ async def of_vault_media_by_id(media_id: int) -> dict[str, Any]:
     """
     aid = _current_aid()
     assert_account_owned(aid)
+    import vault_ai_api
     await vault_ai_api.assert_media_visible(aid, media_id)
     key = f"media-by-id:{media_id}"
     cache = platforms.for_account(aid).caches_vault_reads
@@ -5585,14 +5604,21 @@ class _PromoBody(BaseModel):
     finish_days: int | None = Field(None, ge=0, le=30)
     resolve_open: int | None = None
 
+async def _promo_reserve_manual(*args: Any, **kwargs: Any):
+    import promotions_api
+    return await promotions_api.reserve_manual(*args, **kwargs)
+
+
 @app.post("/api/of/v2/promotions")
 async def of_create_promo(body: _PromoBody = Body(...)):
     """Create a promo campaign, under the Creator's create reservation like every create
     (promotions_api.reserve_manual: 409 while another is open)."""
+    import promo_create_guard
+    import promotions_api
     aid = _current_aid()
     side_effect_gate.refuse_if_platform_lacks(aid, "create_promo", "promotions")
     side_effect_gate.raise_if_refused(promo_create_guard.promotion_type_refusal(aid), "promotions", account_id=aid)
-    _promo_refuse_unknown_terms(aid, body)
+    promotions_api.refuse_unknown_terms(aid, body)
     if isinstance(body.type, list) and (not body.type or not set(body.type) <= {"all", "expired"}):
         raise HTTPException(status_code=422, detail='type: a list of "all" and/or "expired"')
     terms = {"discount": body.discount, "subscribe_counts": body.subscribe_counts,
@@ -5603,7 +5629,7 @@ async def of_create_promo(body: _PromoBody = Body(...)):
     res = await _promo_reserve_manual(_current_aid(), "manual_raw", terms, body.resolve_open)
     sent = await promo_create_guard.send(res, {}, _get_client, terms, wrap=_proxy)
     if sent.outcome is None:
-        raise HTTPException(409, {"reason": "create_in_flight", "message": _PROMO_IN_FLIGHT})
+        raise HTTPException(409, {"reason": "create_in_flight", "message": promotions_api.IN_FLIGHT})
     if sent.error is not None:
         raise sent.error
     return sent.result
@@ -5612,12 +5638,14 @@ async def of_create_promo(body: _PromoBody = Body(...)):
 async def of_finish_promo(promo_id: int):
     """Stop promotion: OF's POST /promotions/{id}/finish (the campaign ends, the row stays).
     A Kept promo is unticked first, so Keep running never re-creates it."""
-    await _untick_kept_promo(_current_aid(), promo_id)
+    import promotions_api
+    await promotions_api.untick_kept_promo(_current_aid(), promo_id)
     return await asyncio.to_thread(_proxy, lambda: _get_client().finish_promo(promo_id))
 
 @app.delete("/api/of/v2/promotions/{promo_id}")
 async def of_delete_promo(promo_id: int):
-    await _untick_kept_promo(_current_aid(), promo_id)
+    import promotions_api
+    await promotions_api.untick_kept_promo(_current_aid(), promo_id)
     return await asyncio.to_thread(_proxy, lambda: _get_client().delete_promo(promo_id))
 
 
@@ -5927,8 +5955,48 @@ def of_unblock_stream_viewer(user_id: int):
     """A Blocked users row's remove: OF's DELETE /streams/users/{user_id}/block (the row's id; `block-fan`)."""
     return _proxy(lambda: _get_client().unblock_stream_viewer(user_id))
 
-import of_stats_api  # noqa: E402
-app.include_router(of_stats_api.router)
+_OF_STATS_PREFIXES = (
+    "/admin/stats/referrals",
+    "/api/of/v2/campaigns/",
+    "/api/of/v2/earnings/",
+    "/api/of/v2/fans-activity/",
+    "/api/of/v2/init",
+    "/api/of/v2/insights/",
+    "/api/of/v2/messages/queue/buyers",
+    "/api/of/v2/messages/queue/chart",
+    "/api/of/v2/payments/referrals/",
+    "/api/of/v2/payouts/chargebacks",
+    "/api/of/v2/payouts/chart",
+    "/api/of/v2/payouts/download-approved-invoice",
+    "/api/of/v2/payouts/referrals/",
+    "/api/of/v2/payouts/requests/referral",
+    "/api/of/v2/posts/bookmarks/all",
+    "/api/of/v2/promotions/chart",
+    "/api/of/v2/promotions/claims",
+    "/api/of/v2/promotions/stats",
+    "/api/of/v2/sessions",
+    "/api/of/v2/stories/chart",
+    "/api/of/v2/stories/top",
+    "/api/of/v2/stories/viewers",
+    "/api/of/v2/streaks",
+    "/api/of/v2/streams/chart",
+    "/api/of/v2/streams/top",
+    "/api/of/v2/streams/users/blocked",
+    "/api/of/v2/streams/viewers",
+    "/api/of/v2/subscriptions/subscribers/latest",
+    "/api/of/v2/subscriptions/subscribers/top",
+    "/api/of/v2/trials/chart",
+    "/api/of/v2/trials/claims",
+    "/api/of/v2/trials/stats",
+    "/api/of/v2/users/me/profile/stats",
+    "/api/of/v2/users/me/profile/views/qr",
+    "/api/of/v2/users/me/referrals",
+    "/api/of/v2/users/me/start-date-model",
+    "/api/of/v2/users/me/stats/",
+    "/api/of/v2/users/settings/notifications/",
+    "/api/of/v2/users/social/buttons",
+)
+app.add_lazy_router(_OF_STATS_PREFIXES, "of_stats_api")
 
 
 
@@ -6130,8 +6198,7 @@ async def cancel_scheduled_send(request: Request, job_id: int):
     return {"cancelled": True, "job_id": job_id}
 
 
-import mass_queue_api  # noqa: E402
-app.include_router(mass_queue_api.router)
+app.add_lazy_router(("/api/of/v2/messages/queue",), "mass_queue_api")
 
 
 async def _refuse_paid_post_on_paid_page(request: Request, price: float | int | None) -> None:
@@ -6403,6 +6470,7 @@ async def of_upload_media(file: UploadFile = File(...)):
     # Off the loop: blocking curl for seconds stalled every other request and caused 'database is locked'. to_thread copies the contextvars `_proxy` and `_get_client` read.
     result = await asyncio.to_thread(_upload)
     try:
+        import vault_ingest
         await vault_ingest.seed_upload(_current_aid(), result)
     except Exception as e:  # noqa: BLE001 — the mirror seed must never block the upload response
         log.warning("vault: seed-on-upload failed: %s", e)
@@ -6462,9 +6530,18 @@ async def of_upload_profile_image(request: Request):
     return items[0]
 
 
-import vault_import_api  # noqa: E402
-_http_hooks.add(vault_import_api._cap_vault_batch_body)
-app.include_router(vault_import_api.router)
+async def _cap_vault_batch_body(request: Request, call_next):
+    if request.method == "POST" and request.url.path in (
+        "/api/of/v2/vault/upload/batch",
+        "/api/of/v2/vault/upload/batch/append",
+    ):
+        import vault_import_api
+        return await vault_import_api._cap_vault_batch_body(request, call_next)
+    return await call_next(request)
+
+
+_http_hooks.add(_cap_vault_batch_body)
+app.add_lazy_router(("/api/of/v2/vault/upload",), "vault_import_api")
 
 
 
@@ -6523,9 +6600,8 @@ async def of_create_story_upload(file: UploadFile = File(...)):
 
 
 import accounts_admin_api  # noqa: E402
-import proxies_admin_api  # noqa: E402
 app.include_router(accounts_admin_api.router)
-app.include_router(proxies_admin_api.router)
+app.add_lazy_router(("/admin/proxies", "/admin/proxy-pool"), "proxies_admin_api")
 import screens_api  # noqa: E402  # /admin/screens/*: one call per screen (dashboard, inbox)
 app.include_router(screens_api.router)
 import chat_screen_api  # noqa: E402  # /admin/screens/chat: a thread open's local reads in one call
@@ -6645,8 +6721,48 @@ app.include_router(saved_replies_api.router)
 app.include_router(vault_sends_api.router)
 
 
-import tx_ingest_admin_api  # noqa: E402
-app.include_router(tx_ingest_admin_api.router)
+app.add_lazy_router(("/admin/ingest", "/admin/roster"), "tx_ingest_admin_api")
+
+
+_LAZY_MODULE_ALIASES = {
+    "gdrive": "gdrive",
+    "promo_create_guard": "promo_create_guard",
+    "vault_upload": "vault_upload",
+    "vault_ingest": "vault_ingest",
+    "vault_ai_api": "vault_ai_api",
+    "notifications_api": "notifications_api",
+    "push_api": "push_api",
+    "tracking_stats": "tracking_stats",
+    "mcp_api": "mcp_api",
+    "mcp_oauth": "mcp_oauth",
+    "ultra_api": "ultra_api",
+    "fleet_api": "fleet_api",
+    "diag_api": "diag_api",
+    "storyboard": "storyboard",
+    "of_stats_api": "of_stats_api",
+    "mass_queue_api": "mass_queue_api",
+    "vault_import_api": "vault_import_api",
+    "proxies_admin_api": "proxies_admin_api",
+    "tx_ingest_admin_api": "tx_ingest_admin_api",
+    "db_retention": "db_retention",
+    "_support_api": "support_api",
+    "_support_hub": "support_hub",
+    "_db_overview": "db_overview",
+    "_leak_tracker_api": "leak_tracker_api",
+    "_fanvue_webhook_api": "fanvue_webhook_api",
+    "_report_recipe": "report_recipe",
+    "_report_recipe_api": "report_recipe_api",
+    "_llm_client": "llm_client",
+    "_vault_sweep": "vault_sweep",
+}
+
+
+def __getattr__(name: str) -> Any:
+    if (mod_name := _LAZY_MODULE_ALIASES.get(name)) is not None:
+        mod = importlib.import_module(mod_name)
+        globals()[name] = mod
+        return mod
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 

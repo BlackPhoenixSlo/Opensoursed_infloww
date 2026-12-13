@@ -69,7 +69,7 @@ export interface CellsState { scope: string; cells: Readonly<Record<string, Read
 export const INITIAL_CELLS: CellsState = { scope: "", cells: {} };
 
 type CellPage = { scope: string; cell: string; offset: number };
-type CellAnswer = {
+export type CellAnswer = {
   asked: readonly string[];
   failed: readonly string[];
   refreshing?: readonly string[];
@@ -87,6 +87,7 @@ export type Action = (CellPage & (
 const union = (...lists: (readonly string[])[]) => [...new Set(lists.flat())];
 const spent = (misses: number) => misses > FOLLOW_UP_MS.length;
 const unavailable = (page: CellFetch) => page.outcome === "slow" || page.outcome === "down";
+export const missedIds = (a: CellAnswer): string[] => union(a.failed, a.retryable, a.refreshing ?? []);
 
 function withPage(s: CellsState, cell: string, page: CellFetch): CellsState {
   return { ...s, cells: { ...s.cells, [cell]: { ...s.cells[cell], [page.offset]: page } } };
@@ -120,7 +121,7 @@ export function cellsReducer(s: CellsState, a: Action): CellsState {
     for (const id of asked) delete misses[id];
     const rereading = new Set(a.refreshing ?? []);
     const retryable = new Set(union(a.retryable, [...rereading]));
-    for (const id of union(a.failed, [...retryable])) {
+    for (const id of missedIds(a)) {
       if (asked.has(id)) misses[id] = {
         count: Math.min((was.misses[id]?.count ?? 0) + 1, FOLLOW_UP_MS.length + 1),
         retryable: retryable.has(id),

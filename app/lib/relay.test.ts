@@ -808,3 +808,45 @@ describe("a resync's refetch reads as background", () => {
     });
   });
 });
+
+describe("NDC: no etagCache mirror on scoped GETs", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    sessionStorage.clear();
+  });
+
+  it("refetches fresh JSON across calls and reload with cache: no-store and no If-None-Match mirror while a never-lose chat draft survives", async () => {
+    const { clearChatDrafts, hydrateChatDrafts, readChatDraft, writeChatDraft } = await import("./chatDrafts");
+    const { setPerfIdentity } = await import("./perfIdentity");
+    setPerfIdentity("chatter", "7");
+    writeChatDraft("a1", 42, "keep across reload");
+    window.dispatchEvent(new Event("pagehide"));
+
+    const seen: { cache: RequestCache | undefined; ifNoneMatch: string | null }[] = [];
+    let n = 0;
+    vi.stubGlobal("fetch", vi.fn(async (_u: string, init: RequestInit) => {
+      n += 1;
+      seen.push({ cache: init.cache, ifNoneMatch: new Headers(init.headers).get("If-None-Match") });
+      return new Response(JSON.stringify({ rev: n }), {
+        status: 200,
+        headers: { "content-type": "application/json", etag: `"v${n}"` },
+      });
+    }));
+
+    expect(await relay.get<{ rev: number }>("/api/of/v2/chats", { accountId: "a1" })).toEqual({ rev: 1 });
+    expect(await relay.get<{ rev: number }>("/api/of/v2/chats", { accountId: "a1" })).toEqual({ rev: 2 });
+    const kept = Object.entries({ ...sessionStorage });
+    clearChatDrafts();
+    for (const [k, v] of kept) sessionStorage.setItem(k, v);
+    hydrateChatDrafts();
+    expect(readChatDraft("a1", 42)).toBe("keep across reload");
+    expect(await relay.get<{ rev: number }>("/api/of/v2/chats", { accountId: "a1" })).toEqual({ rev: 3 });
+    expect(seen).toEqual([
+      { cache: "no-store", ifNoneMatch: null },
+      { cache: "no-store", ifNoneMatch: null },
+      { cache: "no-store", ifNoneMatch: null },
+    ]);
+    clearChatDrafts();
+    setPerfIdentity("chatter", null);
+  });
+});

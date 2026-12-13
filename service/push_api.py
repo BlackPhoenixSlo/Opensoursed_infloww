@@ -90,7 +90,7 @@ def _key_ok(s: str, n: int) -> bool:
 
 async def _ensure_started() -> None:
     import boot_defer
-    if push_send._inbox is None and boot_defer.is_pending():
+    if boot_defer.is_pending():
         await push_send.start()
 
 

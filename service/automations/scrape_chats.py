@@ -131,6 +131,33 @@ def _message_row(account_id: str, fan_id: int, own_user_id: str, m: dict, *, que
     }
 
 
+def _merged_values(new: Callable[[str], Any]) -> dict[str, Any]:
+    return {
+        "body": new("body"),
+        # True never reverts: writing is_paid straight through erased real sales once a purchase aged off the feed.
+        "is_paid": is_paid_ratchet(new("is_paid")),
+        "is_tip": new("is_tip"),
+        "is_unsent": Message.is_unsent | new("is_unsent"),
+        "media_count": new("media_count"),
+        "price_cents": case((func.coalesce(Message.price_cents, 0) == 0, new("price_cents")),
+                            else_=Message.price_cents),
+        "media_ids": case((Message.media_ids == "[]", new("media_ids")), else_=Message.media_ids),
+        "raw_json": raw_json_merge(new("raw_json")),
+    }
+
+
+_MERGED_MATCHES: dict[str, Callable[[Any, Any], bool]] = {
+    "body": lambda db, new: db == new,
+    "is_paid": lambda db, new: bool(db) or not new,
+    "is_tip": lambda db, new: bool(db) == bool(new),
+    "is_unsent": lambda db, new: bool(db) or not new,
+    "media_count": lambda db, new: db == new,
+    "price_cents": lambda db, new: (db or 0) != 0 or db == new,
+    "media_ids": lambda db, new: db != "[]" or db == new,
+    "raw_json": lambda db, new: new is None or db == new,
+}
+
+
 async def _upsert_message_rows(s, rows: list[dict[str, Any]]) -> None:
     for i in range(0, len(rows), _UPSERT_MSG_CHUNK):
         chunk = rows[i : i + _UPSERT_MSG_CHUNK]
@@ -138,18 +165,7 @@ async def _upsert_message_rows(s, rows: list[dict[str, Any]]) -> None:
         ex = ins.excluded
         stmt = ins.on_conflict_do_update(
             index_elements=["account_id", "fan_id", "message_id"],
-            set_={
-                "body": ex.body,
-                # True never reverts: writing is_paid straight through erased real sales once a purchase aged off the feed.
-                "is_paid": is_paid_ratchet(ex.is_paid),
-                "is_tip": ex.is_tip,
-                "is_unsent": Message.is_unsent | ex.is_unsent,
-                "media_count": ex.media_count,
-                "price_cents": case((func.coalesce(Message.price_cents, 0) == 0, ex.price_cents),
-                                    else_=Message.price_cents),
-                "media_ids": case((Message.media_ids == "[]", ex.media_ids), else_=Message.media_ids),
-                "raw_json": raw_json_merge(ex.raw_json),
-            },
+            set_=_merged_values(lambda c: getattr(ex, c)),
         )
         await s.execute(stmt)
 
@@ -158,24 +174,14 @@ async def _update_peek_message(s, row: dict[str, Any]) -> bool:
     res = await s.execute(update(Message).where(
         Message.account_id == row["account_id"], Message.fan_id == row["fan_id"],
         Message.message_id == row["message_id"],
-    ).values(
-        body=row["body"],
-        is_paid=is_paid_ratchet(row["is_paid"]),
-        is_tip=row["is_tip"],
-        is_unsent=Message.is_unsent | row["is_unsent"],
-        media_count=row["media_count"],
-        price_cents=case((func.coalesce(Message.price_cents, 0) == 0, row["price_cents"]),
-                         else_=Message.price_cents),
-        media_ids=case((Message.media_ids == "[]", row["media_ids"]), else_=Message.media_ids),
-        raw_json=raw_json_merge(row["raw_json"]),
-    ))
+    ).values(**_merged_values(row.__getitem__)))
     return bool(res.rowcount)
 
 
 _PAGE_SEEN_TTL_S = min(120.0, float(os.environ.get("CHATTERLY_MIRROR_SKIP_TTL_S", "90")))
 _PAGE_SEEN_MAX = 4096
 _PAGE_GUARD = permission_cache.TableCache(frozenset())
-_SEEN_PAGE_ROWS: OrderedDict[tuple[Any, str, int, int, bool], tuple[float, int, tuple]] = OrderedDict()
+_SEEN_PAGE_ROWS: OrderedDict[tuple[Any, str, int, int, bool], tuple[float, int, dict[str, Any], tuple]] = OrderedDict()
 _PAGE_DELETE_GEN = 0
 _PAGE_DELETE_HOOKED = False
 
@@ -184,14 +190,6 @@ def _on_page_delete() -> None:
     global _PAGE_DELETE_GEN
     _PAGE_DELETE_GEN += 1
     _SEEN_PAGE_ROWS.clear()
-
-
-def _row_fp(row: dict[str, Any]) -> tuple:
-    return (
-        row["direction"], row["sender_name"], row["body"], row["media_ids"],
-        row["media_count"], row["price_cents"], row["is_paid"], row["is_tip"],
-        row["purchased_at"], row["is_unsent"], row["raw_json"], row["created_at"],
-    )
 
 
 async def _upsert_message(
@@ -229,38 +227,26 @@ async def _upsert_page(conn, items: list) -> list:
 
 
 def _page_row_matches_db(row: dict[str, Any], ex: Any) -> bool:
-    return (
-        ex.body == row["body"]
-        and ex.media_count == row["media_count"]
-        and bool(ex.is_tip) == bool(row["is_tip"])
-        and (ex.media_ids != "[]" or ex.media_ids == row["media_ids"])
-        and ((ex.price_cents or 0) != 0 or ex.price_cents == row["price_cents"])
-        and (bool(ex.is_paid) or not row["is_paid"])
-        and (bool(ex.is_unsent) or not row["is_unsent"])
-        and (row["raw_json"] is None or ex.raw_json == row["raw_json"])
-    )
+    return all(match(getattr(ex, c), row[c]) for c, match in _MERGED_MATCHES.items())
 
 
 async def _filter_unchanged_page_rows(
-    aid: str, fid: int, pending: list[tuple[dict[str, Any], bool, tuple]],
-) -> tuple[list[tuple[dict[str, Any], bool, tuple]], list[tuple[dict[str, Any], bool, tuple]]]:
-    mids = [row["message_id"] for row, _, _ in pending]
+    aid: str, fid: int, pending: list[tuple[dict[str, Any], bool]],
+) -> tuple[list[tuple[dict[str, Any], bool]], list[tuple[dict[str, Any], bool]]]:
+    mids = [row["message_id"] for row, _ in pending]
     try:
         async with get_session() as s:
             existing = (await s.execute(
-                select(
-                    Message.message_id, Message.body, Message.media_ids, Message.media_count,
-                    Message.price_cents, Message.is_paid, Message.is_tip, Message.is_unsent,
-                    Message.raw_json,
-                ).where(Message.account_id == aid, Message.fan_id == fid, Message.message_id.in_(mids))
+                select(Message.message_id, *(getattr(Message, c) for c in _MERGED_MATCHES))
+                .where(Message.account_id == aid, Message.fan_id == fid, Message.message_id.in_(mids))
             )).all()
     except Exception:  # noqa: BLE001
         return pending, []
     by_id = {r.message_id: r for r in existing}
-    to_write: list[tuple[dict[str, Any], bool, tuple]] = []
-    already_saved: list[tuple[dict[str, Any], bool, tuple]] = []
+    to_write: list[tuple[dict[str, Any], bool]] = []
+    already_saved: list[tuple[dict[str, Any], bool]] = []
     for item in pending:
-        row, is_peek, _ = item
+        row, is_peek = item
         ex = by_id.get(row["message_id"])
         if ex is None:
             if not is_peek:
@@ -278,29 +264,31 @@ async def save_thread_page(
     aid, fid, own_str = str(account_id), int(fan_id), str(own_user_id)
     qflag = platforms.for_account(aid).unsends_mass_by_record
     global _PAGE_DELETE_HOOKED
+    import read_cache
     if not _PAGE_DELETE_HOOKED:
-        import read_cache
         read_cache.register_delete_listener("messages", _on_page_delete)
         _PAGE_DELETE_HOOKED = True
+    st = read_cache.stamp(("messages",), mutation_only=True, account_id=aid, fan_id=fid)
     ttl = 0.0 if permission_cache.TTL_S <= 0 else _PAGE_SEEN_TTL_S
     now_mono = time.monotonic()
     gen = _PAGE_GUARD.generation()
     dgen = _PAGE_DELETE_GEN
     db_url = db_engine.engine.url
-    pending: list[tuple[dict[str, Any], bool, tuple]] = []
+    pending: list[tuple[dict[str, Any], bool]] = []
+    hits: list[tuple] = []
     for m in rows:
         row = _message_row(aid, fid, own_str, m, queue_flag=qflag)
         if row is None:
             continue
         is_peek = bool(peek_head and row["direction"] == "in")
-        fp = _row_fp(row)
         if ttl > 0:
             ckey = (db_url, aid, fid, row["message_id"], is_peek)
             hit = _SEEN_PAGE_ROWS.get(ckey)
-            if hit is not None and now_mono - hit[0] < ttl and hit[1] == gen and hit[2] == fp:
+            if hit is not None and now_mono - hit[0] < ttl and hit[1] == gen and hit[2] == row and hit[3] == st:
                 _SEEN_PAGE_ROWS.move_to_end(ckey)
+                hits.append(ckey)
                 continue
-        pending.append((row, is_peek, fp))
+        pending.append((row, is_peek))
     if not pending:
         return
     to_write, already_saved = await _filter_unchanged_page_rows(aid, fid, pending)
@@ -308,22 +296,27 @@ async def save_thread_page(
     if to_write:
         try:
             saved = await of_writer.write(
-                _upsert_page, [(row, is_peek) for row, is_peek, _ in to_write], key=(aid, fid),
+                _upsert_page, to_write, key=(aid, fid),
             )
         except Exception:  # noqa: BLE001
             log.warning("chat_history_save_failed account=%s chat=%s", account_id, fan_id, exc_info=True)
             return
-    if ttl > 0 and _PAGE_GUARD.generation() == gen and _PAGE_DELETE_GEN == dgen:
+    st_now = read_cache.stamp(("messages",), mutation_only=True, account_id=aid, fan_id=fid)
+    if ttl > 0 and _PAGE_GUARD.generation() == gen and _PAGE_DELETE_GEN == dgen and (to_write or st_now == st):
         ts = time.monotonic()
-        for row, is_peek, fp in already_saved:
+        unchanged = st_now == st
+        for ckey in hits if unchanged else ():
+            if (hit := _SEEN_PAGE_ROWS.get(ckey)) is not None:
+                _SEEN_PAGE_ROWS[ckey] = (*hit[:3], st_now)
+        for row, is_peek in already_saved if unchanged else ():
             ckey = (db_url, aid, fid, row["message_id"], is_peek)
-            _SEEN_PAGE_ROWS[ckey] = (ts, gen, fp)
+            _SEEN_PAGE_ROWS[ckey] = (ts, gen, row, st_now)
             _SEEN_PAGE_ROWS.move_to_end(ckey)
-        for row, is_peek, fp in to_write:
+        for row, is_peek in to_write:
             if row["message_id"] not in saved:
                 continue
             ckey = (db_url, aid, fid, row["message_id"], is_peek)
-            _SEEN_PAGE_ROWS[ckey] = (ts, gen, fp)
+            _SEEN_PAGE_ROWS[ckey] = (ts, gen, row, st_now)
             _SEEN_PAGE_ROWS.move_to_end(ckey)
         while len(_SEEN_PAGE_ROWS) > _PAGE_SEEN_MAX:
             _SEEN_PAGE_ROWS.popitem(last=False)

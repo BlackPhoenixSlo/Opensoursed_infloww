@@ -308,9 +308,9 @@ export function markNotifHistoryResponded(accountId: string, fanId: FanId, by: s
 export const NOTIF_ARRIVED_EVENT = "chatterly:notif-arrived";
 export const NOTIF_CLEARED_EVENT = "chatterly:notif-cleared";
 
-export interface NotifArrivedDetail { typeKey: NotifTypeKey | null; accountId: string | null }
+export interface NotifArrivedDetail { typeKey: NotifTypeKey | null; accountId: string }
 
-export function dispatchNotifArrived(typeKey: NotifTypeKey | null = null, accountId: string | null = null): void {
+export function dispatchNotifArrived(typeKey: NotifTypeKey | null, accountId: string): void {
   if (typeof window === "undefined") return;
   try { window.dispatchEvent(new CustomEvent<NotifArrivedDetail>(NOTIF_ARRIVED_EVENT, { detail: { typeKey, accountId } })); } catch { }
 }

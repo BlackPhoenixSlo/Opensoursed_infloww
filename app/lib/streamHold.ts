@@ -1,6 +1,6 @@
-import type { Action, CellsState } from "@/lib/cellInbox";
+import { FOLLOW_UP_MS, missedIds, type Action, type CellsState } from "@/lib/cellInbox";
 
-export const STREAM_HOLD_MS = 180_000;
+export const STREAM_HOLD_MS = FOLLOW_UP_MS.reduce((sum, ms) => sum + ms, 0);
 
 export interface HoldState {
   readonly last: Readonly<Record<string, boolean>>;
@@ -36,7 +36,7 @@ export function holdExpiry(s: HoldState, now: number): number | null {
 
 export function inboxReads(prev: CellsState, a: Action): HoldAction | null {
   if (a.type === "answered" || a.type === "followedUp") {
-    const miss = new Set([...a.failed, ...a.retryable, ...(a.refreshing ?? [])]);
+    const miss = new Set(missedIds(a));
     return { type: "read", ok: a.asked.filter((id) => !miss.has(id)), failed: a.failed.filter((id) => a.asked.includes(id)) };
   }
   if (a.type === "failed" || a.type === "timedOut") {
