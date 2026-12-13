@@ -360,7 +360,7 @@ async def optimize() -> None:
         await conn.execute(text("PRAGMA optimize"))
 
 
-# journal_size_limit only shrinks the WAL when a pooled connection restarts it; raw sqlite3 writers (send_ops, cell_hold, …) restart it too and never shrink it.
+# journal_size_limit only shrinks the WAL when a pooled connection restarts it; raw sqlite3 writers restart it too and never shrink it. Under Litestream (Cells) this stays busy: fleet.py's truncate-page-n trims there.
 def trim_wal_sync(db_path: str, limit: int = WAL_LIMIT_BYTES, tries: int = 5) -> tuple[int, int, int] | None:
     wal = db_path + "-wal"
     if not os.path.exists(wal) or os.path.getsize(wal) <= limit:

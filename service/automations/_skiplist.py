@@ -89,10 +89,11 @@ async def is_hard_skipped(account_id, fan_id: int) -> bool:
 
 
 async def _load_skip_ids(account_id, reasons: frozenset) -> set[int]:
+    import permission_cache
     import read_cache
     tables = ("skip_list",)
     key = ("skip_ids", str(account_id), frozenset(reasons))
-    hit, cached = read_cache.get(tables, key)
+    hit, cached = read_cache.get(tables, key, ttl_s=permission_cache.SEND_GATE_TTL_S)
     if hit:
         return set(cached)
     st = read_cache.stamp(tables)
@@ -105,7 +106,7 @@ async def _load_skip_ids(account_id, reasons: frozenset) -> set[int]:
             )
         )).all()
     found = frozenset(int(r[0]) for r in rows)
-    read_cache.store(tables, key, found, st)
+    read_cache.store(tables, key, found, st, ttl_s=permission_cache.SEND_GATE_TTL_S)
     return set(found)
 
 

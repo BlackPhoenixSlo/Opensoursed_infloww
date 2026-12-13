@@ -20,7 +20,7 @@ import {
   dispatchNotifCleared,
   readNotifFilterId,
   type FilterId,
-  type NotifTypeKey,
+  type NotifArrivedDetail,
 } from "@/lib/notifSettings";
 import {
   arrivalTabs, initBell, notificationBellReducer, OPEN_AGENCY_EVENT,
@@ -86,8 +86,11 @@ export function NotificationBell(props: NotificationBellProps = {}) {
   }, [hasAgency]);
 
   useEffect(() => {
-    const onArrived = (e: Event) =>
-      dispatch({ type: "arrived", tabs: pro ? arrivalTabs((e as CustomEvent<NotifTypeKey | null>).detail, PRO_IDS) : undefined });
+    const onArrived = (e: Event) => {
+      const d = (e as CustomEvent<NotifArrivedDetail | undefined>).detail;
+      if (accountId && d?.accountId && d.accountId !== accountId) return;
+      dispatch({ type: "arrived", tabs: pro ? arrivalTabs(d?.typeKey, PRO_IDS) : undefined });
+    };
     const onCleared = () => dispatch({ type: "cleared" });
     window.addEventListener(NOTIF_ARRIVED_EVENT, onArrived);
     window.addEventListener(NOTIF_CLEARED_EVENT, onCleared);
@@ -95,7 +98,7 @@ export function NotificationBell(props: NotificationBellProps = {}) {
       window.removeEventListener(NOTIF_ARRIVED_EVENT, onArrived);
       window.removeEventListener(NOTIF_CLEARED_EVENT, onCleared);
     };
-  }, [pro]);
+  }, [pro, accountId]);
 
   const countAccountId = pro && !activeAccounts.some((a) => a.id === accountId && a.session_dead_at) ? accountId : null;
   const { count: scopedCount, refetch: refetchCount } = useOfNotifCount(countAccountId);

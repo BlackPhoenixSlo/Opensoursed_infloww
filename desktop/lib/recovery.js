@@ -17,6 +17,33 @@ function createReloadLimiter({ max = MAX_RELOADS, windowMs = WINDOW_MS, now = Da
   };
 }
 
+const UNRESPONSIVE_GRACE_MS = 15_000;
+
+function unresponsiveGraceMs(env = process.env) {
+  const raw = env.OPENINFLOWW_UNRESPONSIVE_GRACE_MS;
+  const n = raw ? Number(raw) : NaN;
+  return Number.isFinite(n) && n >= 0 ? n : UNRESPONSIVE_GRACE_MS;
+}
+
+function createGraceTimer({ ms, onExpire, setTimer = setTimeout, clearTimer = clearTimeout }) {
+  let timer = null;
+  return {
+    arm() {
+      if (timer) return;
+      timer = setTimer(() => {
+        timer = null;
+        onExpire();
+      }, ms);
+    },
+    cancel() {
+      if (!timer) return;
+      clearTimer(timer);
+      timer = null;
+    },
+    armed: () => timer !== null,
+  };
+}
+
 function routeToRemember(url, appOrigin) {
   if (!appOrigin) return null;
   let u;
@@ -31,4 +58,4 @@ function routeToRemember(url, appOrigin) {
   return `${u.pathname}${u.search}`;
 }
 
-module.exports = { MAX_RELOADS, WINDOW_MS, createReloadLimiter, routeToRemember };
+module.exports = { MAX_RELOADS, WINDOW_MS, UNRESPONSIVE_GRACE_MS, createReloadLimiter, unresponsiveGraceMs, createGraceTimer, routeToRemember };

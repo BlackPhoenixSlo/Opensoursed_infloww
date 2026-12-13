@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from "vitest";
-import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import { act, cleanup, render, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
@@ -325,5 +325,86 @@ describe("useCapability follows the roster while mounted", () => {
     expect(w.result.current).toEqual(CAPABILITY_HIDDEN_UNRESOLVED);
     act(() => { client.setQueryData(["accounts", "owner-A"], roster([{ ...fanvue, live_check: ["send_mass_message"] }])); });
     await waitFor(() => expect(w.result.current).toEqual({ mode: "show" }));
+  });
+});
+
+describe("NIZ count guard: useAccountRow shares one observer with zero stale timers", () => {
+  beforeEach(() => { mockUser = { user_id: "owner-A" }; });
+
+  it("30 row readers share 1 QueryObserver, 0 stale setTimeouts, and skip no-op roster refreshes", async () => {
+    const queryKey = ["accounts", "owner-A"] as const;
+    client.setQueryData(queryKey, {
+      accounts: [{ id: "of1", platform: "onlyfans" }, { id: "fs1", platform: "fansly" }],
+      active_account_id: null,
+      watchers: [],
+    });
+    const timeoutSpy = vi.spyOn(globalThis, "setTimeout");
+    let renders = 0;
+
+    function Cell({ id }: { id: string }) {
+      renders += 1;
+      const ok = useCanOrFallback(id, "online_subscribers");
+      return <span data-cell={id}>{String(ok)}</span>;
+    }
+
+    const ids = Array.from({ length: 30 }, (_, i) => (i % 2 === 0 ? "of1" : "fs1"));
+    const { container, unmount } = render(
+      <QueryClientProvider client={client}>
+        {ids.map((id, i) => <Cell key={i} id={id} />)}
+      </QueryClientProvider>,
+    );
+    expect(container.querySelectorAll('[data-cell="of1"]')[0].textContent).toBe("true");
+    expect(container.querySelectorAll('[data-cell="fs1"]')[0].textContent).toBe("false");
+    expect(client.getQueryCache().find({ queryKey, exact: true })?.getObserversCount()).toBe(1);
+    expect(timeoutSpy).not.toHaveBeenCalled();
+
+    const beforeNoop = renders;
+    await act(async () => {
+      client.setQueryData(queryKey, {
+        accounts: [
+          { id: "of1", platform: "onlyfans", nickname: "Renamed" },
+          { id: "fs1", platform: "fansly", nickname: "StillFansly" },
+        ],
+        active_account_id: null,
+        watchers: [],
+      });
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    expect(renders).toBe(beforeNoop);
+
+    act(() => {
+      client.setQueryData(queryKey, {
+        accounts: [
+          { id: "of1", platform: "onlyfans" },
+          { id: "fs1", platform: "onlyfans" },
+        ],
+        active_account_id: null,
+        watchers: [],
+      });
+    });
+    await waitFor(() => expect(container.querySelectorAll('[data-cell="fs1"]')[0].textContent).toBe("true"));
+
+    act(() => {
+      client.setQueryData(queryKey, {
+        accounts: [{ id: "of1", platform: "onlyfans" }, { id: "fs1", platform: "fansly" }],
+        active_account_id: null,
+        watchers: [],
+      });
+    });
+    await waitFor(() => expect(container.querySelectorAll('[data-cell="fs1"]')[0].textContent).toBe("false"));
+    act(() => { client.clear(); });
+    await waitFor(() => expect(container.querySelectorAll('[data-cell="fs1"]')[0].textContent).toBe("true"));
+    act(() => {
+      client.setQueryData(queryKey, {
+        accounts: [{ id: "of1", platform: "onlyfans" }, { id: "fs1", platform: "fansly" }],
+        active_account_id: null,
+        watchers: [],
+      });
+    });
+    await waitFor(() => expect(container.querySelectorAll('[data-cell="fs1"]')[0].textContent).toBe("false"));
+    expect(client.getQueryCache().find({ queryKey, exact: true })?.getObserversCount()).toBe(1);
+
+    unmount();
+    expect(client.getQueryCache().find({ queryKey, exact: true })?.getObserversCount()).toBe(0);
   });
 });

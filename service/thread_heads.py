@@ -9,7 +9,7 @@ from sqlalchemy import select, union_all
 from db.engine import get_session
 from db.models import Message
 from events import js_safe_id
-from messages import row_to_dict, seed_where
+from messages import has_expiring_placeholder, row_to_dict, seed_where
 
 log = logging.getLogger(__name__)
 
@@ -82,7 +82,8 @@ async def load(pairs: list[tuple[str, int]], per_chat: int = HEAD_MESSAGES) -> d
     out: dict[tuple[str, int], list[dict]] = {}
     for r in rows:
         out.setdefault((r.account_id, r.fan_id), []).append(_row(r))
-    read_cache.store(tables, ckey, copy.deepcopy(out), st, account_id=scope_aid)
+    if not has_expiring_placeholder(rows):
+        read_cache.store(tables, ckey, copy.deepcopy(out), st, account_id=scope_aid)
     return out
 
 

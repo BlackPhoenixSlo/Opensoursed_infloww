@@ -15,6 +15,7 @@ from sqlalchemy.sql.elements import TextClause
 from db import engine as db_engine
 
 TTL_S = min(15.0, float(os.environ.get("CHATTERLY_PERMISSION_CACHE_TTL_S", "15")))
+SEND_GATE_TTL_S = min(120.0, float(os.environ.get("CHATTERLY_SEND_GATE_CACHE_TTL_S", "60")))
 MAX_ENTRIES = 4096
 TABLES = frozenset({
     "user_settings",
@@ -32,6 +33,7 @@ _WRITE_START = frozenset({"I", "i", "U", "u", "D", "d", "R", "r"})
 
 _entries: dict[Hashable, tuple[float, Any]] = {}
 _gen = 0
+_full_reset_gen = 0
 _caches: list["TableCache"] = []
 _watched_tables: set[str] = set(TABLES)
 _conn_stale: dict[int, set[str]] = {}
@@ -44,15 +46,24 @@ def register_write_observer(observer: Any) -> None:
 
 
 class TableCache:
-    __slots__ = ("tables", "max_entries", "_entries", "_gen")
+    __slots__ = ("tables", "max_entries", "ttl_s", "_entries", "_gen")
 
-    def __init__(self, tables: frozenset[str], max_entries: int = MAX_ENTRIES):
+    def __init__(self, tables: frozenset[str], max_entries: int = MAX_ENTRIES, ttl_s: Any = None):
         self.tables = tables
         self.max_entries = max_entries
+        self.ttl_s = ttl_s
         self._entries: dict[Hashable, tuple[float, Any]] = {}
         self._gen = 0
         _caches.append(self)
         _watched_tables.update(tables)
+
+    def _effective_ttl(self) -> float:
+        if TTL_S <= 0:
+            return 0.0
+        if self.ttl_s is None:
+            return TTL_S
+        val = self.ttl_s() if callable(self.ttl_s) else self.ttl_s
+        return float(val) if val and val > 0 else 0.0
 
     def invalidate(self) -> None:
         self._gen += 1
@@ -62,15 +73,16 @@ class TableCache:
         return self._gen
 
     def get(self, key: tuple) -> Any | None:
-        if TTL_S <= 0:
+        ttl = self._effective_ttl()
+        if ttl <= 0:
             return None
         hit = self._entries.get((db_engine.engine.url, *key))
-        if hit is None or time.monotonic() - hit[0] >= TTL_S:
+        if hit is None or time.monotonic() - hit[0] >= ttl:
             return None
         return hit[1]
 
     def store(self, key: tuple, value: Any, gen: int) -> None:
-        if TTL_S <= 0:
+        if self._effective_ttl() <= 0:
             return
         full = (db_engine.engine.url, *key)
         if len(self._entries) >= self.max_entries:
@@ -81,14 +93,18 @@ class TableCache:
 
 
 def invalidate() -> None:
-    global _gen
+    global _gen, _full_reset_gen
     _gen += 1
+    _full_reset_gen += 1
     _entries.clear()
     for cache in _caches:
         cache.invalidate()
+    for obs in _observers:
+        if hasattr(obs, "on_invalidate_all"):
+            obs.on_invalidate_all()
 
 
-def invalidate_tables(tables: set[str] | frozenset[str]) -> None:
+def invalidate_tables(tables: set[str] | frozenset[str], *, notify_observers: bool = True) -> None:
     global _gen
     if tables & TABLES:
         _gen += 1
@@ -96,6 +112,14 @@ def invalidate_tables(tables: set[str] | frozenset[str]) -> None:
     for cache in _caches:
         if tables & cache.tables:
             cache.invalidate()
+    if notify_observers:
+        for obs in _observers:
+            if hasattr(obs, "on_tables_invalidated"):
+                obs.on_tables_invalidated(tables)
+
+
+def full_reset_generation() -> int:
+    return _full_reset_gen
 
 
 def get(key: tuple) -> Any | None:
@@ -147,12 +171,12 @@ def session_dirty(session: Session | None, tables: frozenset[str]) -> bool:
 def _mark(session: Session, tables: set[str]) -> None:
     stale = session.info.setdefault("permission_cache_stale_tables", set())
     stale.update(tables)
-    invalidate_tables(tables)
+    invalidate_tables(tables, notify_observers=False)
 
 
 def _mark_conn(conn, tables: set[str]) -> None:
     _conn_stale.setdefault(id(conn), set()).update(tables)
-    invalidate_tables(tables)
+    invalidate_tables(tables, notify_observers=False)
 
 
 @event.listens_for(Session, "after_flush")
@@ -186,7 +210,7 @@ def _do_orm_execute(state) -> None:
 @event.listens_for(Session, "after_commit")
 def _after_commit(session: Session) -> None:
     if (stale := session.info.pop("permission_cache_stale_tables", None)):
-        invalidate_tables(stale)
+        invalidate_tables(stale, notify_observers=False)
     for obs in _observers:
         obs.on_after_commit(session)
 
@@ -194,7 +218,7 @@ def _after_commit(session: Session) -> None:
 @event.listens_for(Session, "after_rollback")
 def _after_rollback(session: Session) -> None:
     if (stale := session.info.pop("permission_cache_stale_tables", None)):
-        invalidate_tables(stale)
+        invalidate_tables(stale, notify_observers=False)
     for obs in _observers:
         obs.on_after_rollback(session)
 
@@ -241,7 +265,7 @@ def _after_cursor_execute(conn, cursor, statement: str, _params, _ctx, _many) ->
     is_rollback = head.startswith("ROLLBACK")
     if has_pc and (is_commit or is_rollback):
         if (stale := _conn_stale.pop(cid, None)):
-            invalidate_tables(stale)
+            invalidate_tables(stale, notify_observers=False)
     if has_obs:
         for obs in _observers:
             obs.on_after_cursor_execute(conn, cursor, is_commit=is_commit, is_rollback=is_rollback)
@@ -250,7 +274,7 @@ def _after_cursor_execute(conn, cursor, statement: str, _params, _ctx, _many) ->
 @event.listens_for(Engine, "commit")
 def _on_engine_commit(conn) -> None:
     if (stale := _conn_stale.pop(id(conn), None)):
-        invalidate_tables(stale)
+        invalidate_tables(stale, notify_observers=False)
     for obs in _observers:
         obs.on_engine_commit(conn)
 
@@ -258,6 +282,6 @@ def _on_engine_commit(conn) -> None:
 @event.listens_for(Engine, "rollback")
 def _on_engine_rollback(conn) -> None:
     if (stale := _conn_stale.pop(id(conn), None)):
-        invalidate_tables(stale)
+        invalidate_tables(stale, notify_observers=False)
     for obs in _observers:
         obs.on_engine_rollback(conn)

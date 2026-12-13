@@ -172,10 +172,18 @@ async def _update_peek_message(s, row: dict[str, Any]) -> bool:
     return bool(res.rowcount)
 
 
-_PAGE_SEEN_TTL_S = 15.0
+_PAGE_SEEN_TTL_S = min(120.0, float(os.environ.get("CHATTERLY_MIRROR_SKIP_TTL_S", "90")))
 _PAGE_SEEN_MAX = 4096
 _PAGE_GUARD = permission_cache.TableCache(frozenset())
 _SEEN_PAGE_ROWS: OrderedDict[tuple[Any, str, int, int, bool], tuple[float, int, tuple]] = OrderedDict()
+_PAGE_DELETE_GEN = 0
+_PAGE_DELETE_HOOKED = False
+
+
+def _on_page_delete() -> None:
+    global _PAGE_DELETE_GEN
+    _PAGE_DELETE_GEN += 1
+    _SEEN_PAGE_ROWS.clear()
 
 
 def _row_fp(row: dict[str, Any]) -> tuple:
@@ -269,9 +277,15 @@ async def save_thread_page(
 ) -> None:
     aid, fid, own_str = str(account_id), int(fan_id), str(own_user_id)
     qflag = platforms.for_account(aid).unsends_mass_by_record
-    ttl = min(_PAGE_SEEN_TTL_S, permission_cache.TTL_S)
+    global _PAGE_DELETE_HOOKED
+    if not _PAGE_DELETE_HOOKED:
+        import read_cache
+        read_cache.register_delete_listener("messages", _on_page_delete)
+        _PAGE_DELETE_HOOKED = True
+    ttl = 0.0 if permission_cache.TTL_S <= 0 else _PAGE_SEEN_TTL_S
     now_mono = time.monotonic()
     gen = _PAGE_GUARD.generation()
+    dgen = _PAGE_DELETE_GEN
     db_url = db_engine.engine.url
     pending: list[tuple[dict[str, Any], bool, tuple]] = []
     for m in rows:
@@ -299,7 +313,7 @@ async def save_thread_page(
         except Exception:  # noqa: BLE001
             log.warning("chat_history_save_failed account=%s chat=%s", account_id, fan_id, exc_info=True)
             return
-    if ttl > 0 and _PAGE_GUARD.generation() == gen:
+    if ttl > 0 and _PAGE_GUARD.generation() == gen and _PAGE_DELETE_GEN == dgen:
         ts = time.monotonic()
         for row, is_peek, fp in already_saved:
             ckey = (db_url, aid, fid, row["message_id"], is_peek)

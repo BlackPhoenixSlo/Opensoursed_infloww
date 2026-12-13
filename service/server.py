@@ -55,6 +55,7 @@ import accounts as account_registry  # noqa: E402
 import admission  # noqa: E402  # bounded-concurrency lanes (see service/admission.py)
 import lane_config  # noqa: E402  # durable store behind the Concurrency panel
 import account_health  # noqa: E402  # dead-session pause (see service/account_health.py)
+import boot_defer  # noqa: E402
 import pump_reconcile  # noqa: E402  # the pump supervisor's pass, pure (see service/pump_reconcile.py)
 import account_page  # noqa: E402  # free-vs-paid page (see service/account_page.py)
 import runtime_switches  # noqa: E402  # Settings → System switches (OFM_NEW_WRITES_ENABLED gates ofm-not-yet writes)
@@ -889,25 +890,28 @@ class _CutShortStreams:
         self.app = app
 
     async def __call__(self, scope, receive, send):
-        if scope["type"] != "http" or scope.get("method") == "HEAD":
+        if scope["type"] != "http":
             return await self.app(scope, receive, send)
-        want, sent = None, 0
-        mark: dict = {}
-        _vault_cut_short.set(mark)
+        with boot_defer.track_request(scope.get("path") or ""):
+            if scope.get("method") == "HEAD":
+                return await self.app(scope, receive, send)
+            want, sent = None, 0
+            mark: dict = {}
+            _vault_cut_short.set(mark)
 
-        async def guard(msg):
-            nonlocal want, sent
-            if msg["type"] == "http.response.start":
-                if msg.get("status") not in (204, 304):
-                    want = next((int(v) for k, v in msg.get("headers", ()) if k.lower() == b"content-length"), None)
-            elif msg["type"] == "http.response.body":
-                sent += len(msg.get("body", b""))
-                if not msg.get("more_body", False) and (
-                        sent < want if want is not None else mark.get("cut")):
-                    return
-            await send(msg)
+            async def guard(msg):
+                nonlocal want, sent
+                if msg["type"] == "http.response.start":
+                    if msg.get("status") not in (204, 304):
+                        want = next((int(v) for k, v in msg.get("headers", ()) if k.lower() == b"content-length"), None)
+                elif msg["type"] == "http.response.body":
+                    sent += len(msg.get("body", b""))
+                    if not msg.get("more_body", False) and (
+                            sent < want if want is not None else mark.get("cut")):
+                        return
+                await send(msg)
 
-        await self.app(scope, receive, guard)
+            await self.app(scope, receive, guard)
 
 
 app.add_middleware(_CutShortStreams)
@@ -1260,9 +1264,14 @@ async def _proxy_external_loop() -> None:
 
 
 async def _pump_supervisor() -> None:
+    await boot_defer.wait_ready()
+    first = True
     while True:
         try:
             await _reconcile_pumps()
+            if first:
+                first = False
+                log.info("event pumps started for %d account(s)", len(_account_pumps))
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -1400,6 +1409,11 @@ async def _start_event_pumps() -> None:
     except Exception:
         log.exception("could not resize asyncio default executor — default is min(32, cpus+4)")
 
+    from automations._common import test_mode
+    is_test = test_mode()
+    if not is_test:
+        boot_defer.arm()
+
     # Must precede pump spawn: the SSE writer inserts event_inbox rows from the first event.
     import send_ops
     try:
@@ -1409,9 +1423,9 @@ async def _start_event_pumps() -> None:
             send_ops.mark_db_failed()
             raise
         log.info("db ready (DATABASE_URL=%s)", _redact(os.environ.get("DATABASE_URL", "(default)")))
-        _spawn_bg(tracking_stats.classify_old_rows_background(sync_database_url()), "tracking-click-classify")
+        _spawn_bg(boot_defer.after_ready(tracking_stats.classify_old_rows_background, sync_database_url()), "tracking-click-classify")
         if not _CELL_BOOT:
-            _spawn_bg(_fanvue_webhook_api.replay_unapplied(datetime.utcnow()), "fanvue-webhook-replay")
+            _spawn_bg(boot_defer.after_ready(_fanvue_webhook_api.replay_unapplied, datetime.utcnow()), "fanvue-webhook-replay")
     except Exception:
         log.exception("db_init failed — relay will run but SSE/inbox writes will error")
     if not sync_database_url().startswith("sqlite:///"):
@@ -1475,7 +1489,7 @@ async def _start_event_pumps() -> None:
         log.exception("pending Creator purges not loaded: removed Creators keep their rows until the next start")
         await asyncio.to_thread(chat_window.drop_snapshot)
     else:
-        _spawn_bg(account_registry.resume_removals(purges), "account-purge-resume")
+        _spawn_bg(boot_defer.after_ready(account_registry.resume_removals, purges), "account-purge-resume")
         await _restore_chat_list_windows()
 
     import runtime_switches
@@ -1483,7 +1497,7 @@ async def _start_event_pumps() -> None:
         await runtime_switches.load()
     except Exception:
         log.exception("runtime switch overrides not loaded: env / defaults apply; retrying in the background")
-        _spawn_bg(runtime_switches.load_until_loaded(), "runtime-switches-load")
+        _spawn_bg(boot_defer.after_ready(runtime_switches.load_until_loaded), "runtime-switches-load")
 
     try:
         await account_health.load_write_gate()
@@ -1492,7 +1506,7 @@ async def _start_event_pumps() -> None:
         gate_loaded = False
     else:
         gate_loaded = True
-    _spawn_bg(_vault_sweep_loop(gate_loaded), "vault-sweep")
+    _spawn_bg(boot_defer.after_ready(_vault_sweep_loop, gate_loaded), "vault-sweep")
 
     try:
         from seeds.funnels import seed_defaults_once
@@ -1532,91 +1546,87 @@ async def _start_event_pumps() -> None:
         log.exception("ultra plan recovery failed: running plans stay running until the next start")
 
     # MUST stay AFTER db_init: everything below is spawn/network work tests skip, and moving this above leaves the schema uninitialized.
-    from automations._common import test_mode
-    if test_mode():
+    if is_test:
         log.info("CHATTERLY_TEST_MODE=1 — skipping pump/supervisor/network spawns")
         return
 
     # Before pumps spawn, else the first event burst takes the unbounded create_task fallback in events.handle_event.
     _start_persist_worker()
 
-    off = await account_health.deactivated_ids()
-    for meta in account_registry.list_accounts():
-        if meta.get("has_session") and meta["id"] not in off:
-            _start_account_pump(meta["id"])
     _supervisor_task = asyncio.create_task(_pump_supervisor(), name="pump-supervisor")
-    log.info("event pumps started for %d account(s)", len(_account_pumps))
 
     import shared_refresher
     shared_refresher.start()
 
-    asyncio.get_running_loop().run_in_executor(None, live_rev.refresh)
+    loop_now = asyncio.get_running_loop()
+    boot_defer.on_ready("live-rev-refresh", lambda: loop_now.run_in_executor(None, live_rev.refresh))
 
     from storyboard import _storyboard_evictor_loop
-    asyncio.create_task(_storyboard_evictor_loop(), name="storyboard-evictor")
+    asyncio.create_task(boot_defer.after_ready(_storyboard_evictor_loop), name="storyboard-evictor")
 
     from img_api import _img_cache_evictor_loop
-    asyncio.create_task(_img_cache_evictor_loop(), name="img-cache-evictor")
+    asyncio.create_task(boot_defer.after_ready(_img_cache_evictor_loop), name="img-cache-evictor")
 
-    asyncio.create_task(_perflog_evictor_loop(), name="perflog-evictor")
+    asyncio.create_task(boot_defer.after_ready(_perflog_evictor_loop), name="perflog-evictor")
 
     import of_learned_words
     if of_learned_words.enabled():
-        asyncio.create_task(of_learned_words.reload_loop(), name="of-learned-words")
+        asyncio.create_task(boot_defer.after_ready(of_learned_words.reload_loop), name="of-learned-words")
 
-    asyncio.create_task(db_retention._payload_size_cap_loop(), name="payload-size-cap")
-    asyncio.create_task(db_retention._audit_retention_evictor_loop(), name="audit-retention-evictor")
-    asyncio.create_task(db_retention._db_optimize_loop(), name="sqlite-optimize")
-    asyncio.create_task(db_retention._wal_trim_loop(), name="wal-trim")
+    asyncio.create_task(boot_defer.after_ready(db_retention._payload_size_cap_loop), name="payload-size-cap")
+    asyncio.create_task(boot_defer.after_ready(db_retention._audit_retention_evictor_loop), name="audit-retention-evictor")
+    asyncio.create_task(boot_defer.after_ready(db_retention._db_optimize_loop), name="sqlite-optimize")
+    asyncio.create_task(boot_defer.after_ready(db_retention._wal_trim_loop), name="wal-trim")
 
-    asyncio.create_task(proxy_health.probe_loop(), name="proxy-health-probe")
-    asyncio.create_task(proxy_health.rebalance_loop(), name="proxy-rebalance")
-    asyncio.create_task(_proxy_external_loop(), name="proxy-external-poll")
+    asyncio.create_task(boot_defer.after_ready(proxy_health.probe_loop), name="proxy-health-probe")
+    asyncio.create_task(boot_defer.after_ready(proxy_health.rebalance_loop), name="proxy-rebalance")
+    asyncio.create_task(boot_defer.after_ready(_proxy_external_loop), name="proxy-external-poll")
 
-    sign_rules.enable_background()
+    boot_defer.on_ready("sign-rules-bg", sign_rules.enable_background)
 
     if not _CELLS or cell_mode.runs_job("clock-in-missed"):
-        _spawn_bg(_periodic("clock-in missed", notifications_api.TICK_S, notifications_api.tick,
-                            first_after_s=60), "clock-in-missed")
+        _spawn_bg(boot_defer.after_ready(_periodic, "clock-in missed", notifications_api.TICK_S,
+                                         notifications_api.tick, first_after_s=60), "clock-in-missed")
 
     import link_prewarm
-    _spawn_bg(_periodic(
-        "link figures prewarm", link_prewarm.PREWARM_PAUSE_S, link_prewarm.prewarm_all,
+    _spawn_bg(boot_defer.after_ready(
+        _periodic, "link figures prewarm", link_prewarm.PREWARM_PAUSE_S, link_prewarm.prewarm_all,
         first_after_s=600), "link-figures-prewarm")
 
     import vault_collect
     if vault_collect.ENABLED:
-        _spawn_bg(_periodic("vault collect", vault_collect.TICK_S, vault_collect.tick,
-                            first_after_s=vault_collect.FIRST_AFTER_S), "vault-collect")
+        _spawn_bg(boot_defer.after_ready(_periodic, "vault collect", vault_collect.TICK_S, vault_collect.tick,
+                                         first_after_s=vault_collect.FIRST_AFTER_S), "vault-collect")
 
     import leak_tracker
     if leak_tracker.jobs_on():
-        _spawn_bg(_periodic("leak watch sync", leak_tracker.SYNC_EVERY_S, leak_tracker.sync_all,
-                            first_after_s=leak_tracker.SYNC_FIRST_AFTER_S), "leak-watch-sync")
-        _spawn_bg(leak_tracker.tombstone_loop(), "leak-watch-tombstones")
+        _spawn_bg(boot_defer.after_ready(_periodic, "leak watch sync", leak_tracker.SYNC_EVERY_S,
+                                         leak_tracker.sync_all, first_after_s=leak_tracker.SYNC_FIRST_AFTER_S),
+                  "leak-watch-sync")
+        _spawn_bg(boot_defer.after_ready(leak_tracker.tombstone_loop), "leak-watch-tombstones")
 
     relay_hooks.start_background_loops()
 
     from transaction_ingest import start_supervisor as _start_tx_ingest
     from purchase_poll import start_fast_poll as _start_tx_fast
-    _tx_ingest_task = asyncio.create_task(_start_tx_ingest(), name="tx-ingest-supervisor")
+    _tx_ingest_task = asyncio.create_task(boot_defer.after_ready(_start_tx_ingest), name="tx-ingest-supervisor")
     # 30 s purchases-feed poll flips messages.is_paid; shares the per-account lock with the supervisor.
-    _tx_fast_task = _spawn_bg(_start_tx_fast(), "tx-ingest-fast-poll")
+    _tx_fast_task = _spawn_bg(boot_defer.after_ready(_start_tx_fast), "tx-ingest-fast-poll")
 
     import of_stats_daily
-    _spawn_bg(of_stats_daily.run_loop(), "of-stats-daily")
+    _spawn_bg(boot_defer.after_ready(of_stats_daily.run_loop), "of-stats-daily")
 
     from automation_executor import automation_supervisor as _automation_supervisor
     _automation_exec_task = asyncio.create_task(
-        _automation_supervisor(), name="automation-exec",
+        boot_defer.after_ready(_automation_supervisor), name="automation-exec",
     )
 
     import sweep_cadence
-    _spawn_bg(_periodic("chat sweep cadence", sweep_cadence.TICK_S, sweep_cadence.tick,
-                        first_after_s=sweep_cadence.FIRST_AFTER_S), "chat-sweep-cadence")
+    _spawn_bg(boot_defer.after_ready(_periodic, "chat sweep cadence", sweep_cadence.TICK_S, sweep_cadence.tick,
+                                     first_after_s=sweep_cadence.FIRST_AFTER_S), "chat-sweep-cadence")
 
-    _spawn_bg(_periodic("online ids warm", online_ids.WARM_TICK_S, online_ids.warm_tick,
-                        first_after_s=online_ids.WARM_TICK_S), "online-ids-warm")
+    _spawn_bg(boot_defer.after_ready(_periodic, "online ids warm", online_ids.WARM_TICK_S, online_ids.warm_tick,
+                                     first_after_s=online_ids.WARM_TICK_S), "online-ids-warm")
 
 
 if _CELLS:
@@ -1634,20 +1644,26 @@ if _CELLS:
 
 @app.on_event("startup")
 async def _start_push() -> None:
-    import push_send
-    try:
-        await push_send.start()
-    except Exception:
-        log.exception("push_send start failed; push off")
+    async def _run() -> None:
+        import push_send
+        try:
+            await push_send.start()
+        except Exception:
+            log.exception("push_send start failed; push off")
+
+    await boot_defer.run_or_defer("push-start", _run)
 
 
 @app.on_event("startup")
 async def _promo_fence_notices() -> None:
-    try:
-        await promo_create_guard.fence_notices()
-        await promo_create_guard.duplicate_notices()
-    except Exception:
-        log.exception("promo fence notices failed")
+    async def _run() -> None:
+        try:
+            await promo_create_guard.fence_notices()
+            await promo_create_guard.duplicate_notices()
+        except Exception:
+            log.exception("promo fence notices failed")
+
+    await boot_defer.run_or_defer("promo-fence-notices", _run)
 
 
 @app.on_event("startup")
@@ -1672,6 +1688,7 @@ async def _stop_mark_all_walks() -> None:
 
 @app.on_event("shutdown")
 async def _stop_push() -> None:
+    await boot_defer.stop()
     import push_send
     with contextlib.suppress(Exception):
         await push_send.stop()

@@ -963,11 +963,12 @@ async def _reconcile_orphans() -> None:
 
 
 async def _active_models() -> int:
+    import permission_cache
     import read_cache
     owned = frozenset(cell_mode.owned_set() or ()) if _CELLS else None
     tables = ("accounts", "account_health")
     ckey = ("active_models", _CELLS, owned)
-    hit, cached = read_cache.get(tables, ckey)
+    hit, cached = read_cache.get(tables, ckey, ttl_s=permission_cache.SEND_GATE_TTL_S)
     if hit:
         return cached
     st = read_cache.stamp(tables)
@@ -976,7 +977,7 @@ async def _active_models() -> int:
         count = int((await s.execute(
             select(func.count()).select_from(Account).where(Account.id.not_in(off), *_owned_only(Account.id))
         )).scalar_one())
-    read_cache.store(tables, ckey, count, st)
+    read_cache.store(tables, ckey, count, st, ttl_s=permission_cache.SEND_GATE_TTL_S)
     return count
 
 

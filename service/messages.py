@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import logging
+import os
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any, NamedTuple
 
@@ -480,6 +481,12 @@ def seed_where() -> tuple[Any, ...]:
     )
 
 
+def has_expiring_placeholder(rows: Any) -> bool:
+    from attribution import _MASS_PLACEHOLDER_BASE
+    from transaction_ingest import _TIP_MSG_ID_BASE
+    return any(_MASS_PLACEHOLDER_BASE <= int(r.message_id) < _TIP_MSG_ID_BASE for r in rows)
+
+
 @router.get("/admin/messages/{account_id}/{fan_id}")
 async def list_messages(
     account_id: str,
@@ -530,7 +537,8 @@ async def list_messages(
             "limit": limit,
             "next_before_id": next_before,
         }
-        read_cache.store(tables, ckey, copy.deepcopy(out), st, account_id=account_id, fan_id=fan_id)
+        if not has_expiring_placeholder(rows):
+            read_cache.store(tables, ckey, copy.deepcopy(out), st, account_id=account_id, fan_id=fan_id)
         return out
 
 
@@ -641,13 +649,14 @@ async def _mass_runs_for(s: AsyncSession, account_id: str, rows: list,
             {r.queue_id: r for r in found if r.queue_id in queue_ids})
 
 
-_RECONCILE_TTL_S = 15.0
+_RECONCILE_TTL_S = min(120.0, float(os.environ.get("CHATTERLY_MIRROR_SKIP_TTL_S", "90")))
 _RECONCILE_MAX = 4096
 _RECONCILE_GUARD = None
 _RECONCILED_CHATS: dict[tuple[Any, str, int], tuple[float, int, int, tuple]] = {}
 _CHAT_EPOCHS: dict[tuple[str, int], int] = {}
 _RECONCILE_SEQ = 0
 _RECONCILE_GLOBAL_GEN = 0
+_RECONCILE_DELETE_HOOKED = False
 
 
 def forget_reconciled_chat(account_id: str, fan_id: int | None = None) -> None:
@@ -777,11 +786,16 @@ async def reconcile_chats_from_of(account_id: str, of_chats: list[dict], fence: 
     import read_flip  # noqa: PLC0415
     own = str(account_id)
     queue_flag = platforms.for_account(own).unsends_mass_by_record
-    ttl = min(_RECONCILE_TTL_S, permission_cache.TTL_S)
+    ttl = 0.0 if permission_cache.TTL_S <= 0 else _RECONCILE_TTL_S
     now_mono = time.monotonic()
-    global _RECONCILE_GUARD
+    global _RECONCILE_GUARD, _RECONCILE_DELETE_HOOKED
     if _RECONCILE_GUARD is None:
         _RECONCILE_GUARD = permission_cache.TableCache(frozenset())
+    if not _RECONCILE_DELETE_HOOKED:
+        import read_cache
+        read_cache.register_delete_listener("chats", lambda: forget_reconciled_chat("", None))
+        read_cache.register_delete_listener("messages", lambda: forget_reconciled_chat("", None))
+        _RECONCILE_DELETE_HOOKED = True
     pgen = _RECONCILE_GUARD.generation()
     ggen = _RECONCILE_GLOBAL_GEN
     db_url = db_engine.engine.url

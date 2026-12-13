@@ -103,3 +103,30 @@ describe("BubbleStatusRow send failed while the app updates", () => {
     expect(screen.getByText(/May have sent/)).toBeVisible();
   });
 });
+
+describe("BubbleStatusRow sending", () => {
+  afterEach(() => { vi.useRealTimers(); });
+  const pending = (createdAt: string) => render(
+    <BubbleStatusRow msg={{ id: -1, _tempId: -1, _pending: true, text: "hi", createdAt } as OFMessage}
+                     side="right" scheduled={false} pending failed={false} onRetry={vi.fn()} />,
+  );
+
+  it("a fresh send shows a quiet mark, then still sending… once it passes 3 s", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-13T10:00:00Z"));
+    pending(new Date().toISOString());
+    expect(screen.getByRole("img", { name: "sending" })).toBeVisible();
+    expect(screen.queryByText(/sending…/)).toBeNull();
+    expect(document.querySelector(".text-warn")).toBeNull();
+    act(() => { vi.advanceTimersByTime(2_999); });
+    expect(screen.queryByText("still sending…")).toBeNull();
+    act(() => { vi.advanceTimersByTime(1); });
+    expect(screen.getByText("still sending…")).toHaveClass("text-warn");
+    expect(screen.queryByRole("img", { name: "sending" })).toBeNull();
+  });
+
+  it("a send already 3 s old says still sending… on first paint", () => {
+    pending(new Date(Date.now() - 5_000).toISOString());
+    expect(screen.getByText("still sending…")).toBeVisible();
+  });
+});

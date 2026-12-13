@@ -201,7 +201,7 @@ export const Bubble = memo(function Bubble({
               : "bg-[var(--inf-bubble-in,var(--color-bg-elev-1))] text-fg",
             msg.isTip && cn("!bg-info/15 !text-info !border-info/40", MP.ours.MessageList.tipBorder),
             failed && "ring-1 ring-err/60",
-            pending && !scheduled && "opacity-70",
+            pending && !scheduled && "opacity-90",
             scheduled && side === "right" &&
               cn("!bg-accent/10 !text-accent border-dashed border-accent/50", MP.ours.MessageList.scheduledBorder),
             canLike && "cursor-default select-text",

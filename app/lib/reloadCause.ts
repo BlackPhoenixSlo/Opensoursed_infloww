@@ -1,3 +1,5 @@
+import type { QueryClient } from "@tanstack/react-query";
+
 import REGISTRY from "@/lib/perfKinds.json";
 
 type ProgrammaticReload = "chunk_error" | "deploy_notice" | "stale_build";
@@ -43,9 +45,20 @@ export function hardNavFor(cause: HardNavCause, url: string, go: (url: string) =
 
 const MAX_AGE_MS = 30_000;
 
+let bootCause: ReloadCause | undefined;
+
 export function takeReloadCause(
   navType?: string, now = Date.now(), discarded = false, build = process.env.NEXT_PUBLIC_BUILD_ID,
 ): ReloadCause | undefined {
+  bootCause = readReloadCause(navType, now, discarded, build);
+  return bootCause;
+}
+
+export function invalidateForBootCause(qc: Pick<QueryClient, "invalidateQueries">, cause = bootCause): void {
+  if (cause === "desktop_capture") void qc.invalidateQueries({ queryKey: ["accounts"], refetchType: "none" });
+}
+
+function readReloadCause(navType: string | undefined, now: number, discarded: boolean, build: string | undefined): ReloadCause | undefined {
   let stored: ReloadCause | undefined;
   let prevBuild: string | null = null;
   try {

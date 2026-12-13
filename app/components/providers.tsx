@@ -19,6 +19,7 @@ import { installGlobalErrorHandlers } from "@/lib/errorReporter";
 import { perfBoot } from "@/lib/perfLog";
 import { watchSendPath } from "@/lib/sendPerf";
 import { registerImageSW } from "@/lib/registerImageSW";
+import { invalidateForBootCause } from "@/lib/reloadCause";
 import { inNativeShell, install as installNativeShell, leaveTarget, navigateToServer } from "@/lib/nativeShell";
 import { leaveServer, listenNotificationClicks } from "@/lib/webPush";
 import { createIdbPersister, LEGACY_LOCALSTORAGE_KEY, persistQueryClientLazily } from "@/lib/rqPersister";
@@ -121,7 +122,10 @@ export default function Providers({ children }: { children: React.ReactNode }) {
       dehydrateOptions: () => snapshotOptions(usedAt),
       shouldPersistQueryKey: shouldPersistKey,
     });
-    const restored = () => setIsRestoring(false);
+    const restored = () => {
+      invalidateForBootCause(queryClient);
+      setIsRestoring(false);
+    };
     restorePromise.then(restored, restored);
     return () => {
       unsubLastUsed();

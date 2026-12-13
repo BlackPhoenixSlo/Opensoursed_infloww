@@ -53,6 +53,7 @@ _HOLD_END_PAD_S = 0.01
 async def _poll_once(account_id: str, tier: Tier) -> dict:
     started = time.monotonic()
     _poll_state[account_id] = poll_decide.started(_poll_state.get(account_id), started)
+    purchase_notifications.note_poll_tier(account_id, tier)
     try:
         r = await run_fast_tick(account_id)
     # Record, don't just log: the Fansly lane raises on a feed failure by design, so an unrecorded catch let a dead session fail 120 times an hour, never pause, never show on the dashboard.

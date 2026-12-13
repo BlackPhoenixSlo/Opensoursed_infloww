@@ -106,9 +106,14 @@ export function pushFailed(): string | null {
   return state.failed;
 }
 
+export function onPushState(fn: () => void): () => void {
+  listeners.add(fn);
+  return () => { listeners.delete(fn); };
+}
+
 export function usePushState(): PushState {
   return useSyncExternalStore(
-    (fn) => { listeners.add(fn); return () => { listeners.delete(fn); }; },
+    onPushState,
     () => state,
     () => state,
   );

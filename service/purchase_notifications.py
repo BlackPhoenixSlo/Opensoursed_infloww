@@ -175,6 +175,13 @@ _NOTIF_MEMO_MAX = 4096
 
 _CATCHUP_UNFINISHED: set[str] = set()
 
+_LAST_POLL_TIER: dict[str, str] = {}
+
+
+def note_poll_tier(account_id: str, tier: str) -> None:
+    _LAST_POLL_TIER[str(account_id)] = tier
+
+
 # Owner decision: an older sale is still in the notification box, a pop-up past 10 min is noise. Also bounds re-alerts after a restart.
 _ANNOUNCE_MAX_AGE_S = 10 * 60
 _FOLLOWUP_MAX_AGE_S = 2 * 60 * 60
@@ -214,8 +221,9 @@ def _msg_key(account_id: str, notif_id: Any) -> _NotifKey:
     return _NotifKey("msg", str(account_id), None if notif_id is None else str(notif_id))
 
 
-async def _broadcast_purchase(account_id: str, p: dict[str, Any]) -> bool:
+async def _broadcast_purchase(account_id: str, p: dict[str, Any], *, source: str = "poll") -> bool:
     key = _msg_key(account_id, p["notif_id"])
+    tier = _LAST_POLL_TIER.get(str(account_id))
     # Unconditional, even with nobody watching: the WS sends no ledger row, so this is the only money bust before the ledger.
     relay_cache.invalidate_money_feeds(str(account_id))
     try:
@@ -228,6 +236,8 @@ async def _broadcast_purchase(account_id: str, p: dict[str, Any]) -> bool:
                 "amount_cents": int(p["amount_cents"] or 0),
                 "created_at": p.get("created_at"),
                 "name": (str(p["name"]) if p.get("name") else None),
+                "source": source,
+                **({"tier": tier} if tier else {}),
             },
             "__account_id": str(account_id),
         }, ring=key not in _RINGED_NOTIFS)
@@ -243,7 +253,7 @@ async def _announce(account_id: str, p: dict[str, Any], *, source: str) -> None:
     key = _msg_key(account_id, p["notif_id"])
     if not _should_announce(key, p["created_at"]):
         return
-    if await _broadcast_purchase(account_id, p):
+    if await _broadcast_purchase(account_id, p, source=source):
         _remember(_ANNOUNCED_NOTIFS, key)
         at = _notified_time(p["created_at"])
         # OF stamps createdAt to the whole minute, so lag_s reads up to 60 s high.

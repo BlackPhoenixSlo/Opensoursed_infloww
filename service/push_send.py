@@ -63,6 +63,7 @@ _workers: list[asyncio.Queue] = []
 _tasks: set[asyncio.Task] = set()
 _retries: set[asyncio.Task] = set()
 _client: Any = None
+_start_lock: tuple[asyncio.AbstractEventLoop, asyncio.Lock] | None = None
 _db_warned = False
 _fan_name_warn_at = float("-inf")
 _disabled: str | None = None
@@ -609,56 +610,65 @@ def vapid_headers(endpoint: str) -> dict:
 
 
 
+def _get_start_lock() -> asyncio.Lock:
+    global _start_lock
+    loop = asyncio.get_running_loop()
+    if _start_lock is None or _start_lock[0] is not loop:
+        _start_lock = (loop, asyncio.Lock())
+    return _start_lock[1]
+
+
 async def start() -> None:
     # A row whose endpoint host is rejected stays in the DB: the env replaces the default list, so one added host must not wipe every FCM/Apple sub.
     global _inbox, _workers, _client, _disabled
-    if _inbox is not None:
-        return
-    sub, why = subject()
-    if sub is None:
-        _disabled = why
-        log.error("WEB PUSH DISABLED: %s", why)
-    else:
-        try:
-            vapid()
-            public_key()
-            _disabled = None
-        except Exception as e:
-            _disabled = f"push is off: VAPID key unusable ({e.__class__.__name__})"
-            log.exception("WEB PUSH DISABLED: VAPID key unusable")
-    import httpx
-    from sqlalchemy import select
-    from db.engine import get_session
-    from db.models import PushSent, PushSubscription
-    _client = httpx.AsyncClient(timeout=10.0, limits=httpx.Limits(max_connections=32),
-                                follow_redirects=False)
-    with contextlib.suppress(Exception):
-        await _prune_sent()
-    async with get_session() as s:
-        rows = (await s.execute(select(PushSubscription))).scalars().all()
-        sent = (await s.execute(select(PushSent).order_by(PushSent.sent_at))).scalars().all()
-    _subs.clear()
-    off = 0
-    for r in rows:
-        if usable(r.endpoint):
-            upsert(sub_from_row(r))
-        elif _disabled is None:
-            off += 1
-    _n["off_hosts"] = off
-    if off:
-        log.warning("push: %d subscriptions skipped (kept in the DB): endpoint host not in "
-                    "PUSH_ENDPOINT_HOSTS", off)
-    now, wall = time.monotonic(), datetime.utcnow()
-    for r in sent:
-        if (sub_ := _subs.get(r.sub_id)) is not None:
-            sub_.seen.add(r.tag, now - (wall - r.sent_at).total_seconds())
-    _workers = [asyncio.Queue(maxsize=WORKER_MAX) for _ in range(N_WORKERS)]
-    _inbox = asyncio.Queue(maxsize=INBOX_MAX)
-    _spawn(_dispatch(), _tasks)
-    _spawn(_prune_sent_loop(), _tasks)
-    for q in _workers:
-        _spawn(_work(q), _tasks)
-    log.info("push started subs=%d sent_tags=%d", len(_subs), len(sent))
+    async with _get_start_lock():
+        if _inbox is not None:
+            return
+        sub, why = subject()
+        if sub is None:
+            _disabled = why
+            log.error("WEB PUSH DISABLED: %s", why)
+        else:
+            try:
+                vapid()
+                public_key()
+                _disabled = None
+            except Exception as e:
+                _disabled = f"push is off: VAPID key unusable ({e.__class__.__name__})"
+                log.exception("WEB PUSH DISABLED: VAPID key unusable")
+        import httpx
+        from sqlalchemy import select
+        from db.engine import get_session
+        from db.models import PushSent, PushSubscription
+        _client = httpx.AsyncClient(timeout=10.0, limits=httpx.Limits(max_connections=32),
+                                    follow_redirects=False)
+        with contextlib.suppress(Exception):
+            await _prune_sent()
+        async with get_session() as s:
+            rows = (await s.execute(select(PushSubscription))).scalars().all()
+            sent = (await s.execute(select(PushSent).order_by(PushSent.sent_at))).scalars().all()
+        _subs.clear()
+        off = 0
+        for r in rows:
+            if usable(r.endpoint):
+                upsert(sub_from_row(r))
+            elif _disabled is None:
+                off += 1
+        _n["off_hosts"] = off
+        if off:
+            log.warning("push: %d subscriptions skipped (kept in the DB): endpoint host not in "
+                        "PUSH_ENDPOINT_HOSTS", off)
+        now, wall = time.monotonic(), datetime.utcnow()
+        for r in sent:
+            if (sub_ := _subs.get(r.sub_id)) is not None:
+                sub_.seen.add(r.tag, now - (wall - r.sent_at).total_seconds())
+        _workers = [asyncio.Queue(maxsize=WORKER_MAX) for _ in range(N_WORKERS)]
+        _inbox = asyncio.Queue(maxsize=INBOX_MAX)
+        _spawn(_dispatch(), _tasks)
+        _spawn(_prune_sent_loop(), _tasks)
+        for q in _workers:
+            _spawn(_work(q), _tasks)
+        log.info("push started subs=%d sent_tags=%d", len(_subs), len(sent))
 
 
 async def stop() -> None:

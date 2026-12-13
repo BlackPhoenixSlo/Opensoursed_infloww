@@ -88,9 +88,16 @@ def _key_ok(s: str, n: int) -> bool:
         return False
 
 
+async def _ensure_started() -> None:
+    import boot_defer
+    if push_send._inbox is None and boot_defer.is_pending():
+        await push_send.start()
+
+
 @router.get("/key")
-def get_key(request: Request) -> dict:
+async def get_key(request: Request) -> dict:
     _principal(request)
+    await _ensure_started()
     native = push_native.status()
     why = push_send.disabled()
     if why is None:
@@ -115,6 +122,7 @@ class _SubBody(BaseModel):
 @router.put("/subscription")
 async def put_subscription(request: Request, body: _SubBody = Body(...)) -> dict:
     kind, pid, issued = _principal(request)
+    await _ensure_started()
     _live()
     if not pd.endpoint_allowed(body.endpoint, push_send.HOSTS):
         raise HTTPException(status_code=400, detail="push endpoint not allowed")

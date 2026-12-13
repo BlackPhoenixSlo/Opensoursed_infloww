@@ -17,7 +17,7 @@ const { readAdvanced, advancedPatch, applyBeforeReady, applyAfterReady } = requi
 const { createLogFile, mirrorConsole } = require("./lib/logfile");
 const { createToasts } = require("./lib/toast-window");
 const { SseClient } = require("./lib/sse");
-const { DEFAULT_SETTINGS, SETTINGS_KEY, parseSettings, shouldPing, noticesFor, freshDm, relayClock, SeenKeys } = require("./lib/relay-notices");
+const { SETTINGS_KEY, shouldPing, noticesFor, freshDm, relayClock, SeenKeys, createNotifSettingsCache } = require("./lib/relay-notices");
 const { ClockPause } = require("./lib/clock-pause");
 const { registerCaptureIpc, openOfCaptureFlow } = require("./capture/of-capture");
 const { createGoLive, goLiveRefusal } = require("./lib/of-live-window");
@@ -48,10 +48,11 @@ crashReporter.start({ uploadToServer: false });
 const store = new Store(app.getPath("userData"));
 const ADVANCED = readAdvanced(store);
 applyBeforeReady(app, ADVANCED);
+const SHELL_ARGS = [`--infloww-rea-shell-version=${SHELL_VERSION}`, `--infloww-rea-hw-accel=${ADVANCED.hwAccel ? 1 : 0}`];
 app.whenReady().then(() => applyAfterReady(app, ADVANCED));
 
 const { SCHEME, parseDeepLink, deepLinkFromArgv, chatLinkForUrl } = require("./lib/deeplink");
-const { createReloadLimiter, routeToRemember } = require("./lib/recovery");
+const { createReloadLimiter, createGraceTimer, unresponsiveGraceMs, routeToRemember } = require("./lib/recovery");
 const { createReloadCauses, causeFromArgv, relaunchArgs } = require("./lib/reload-cause");
 const reloadCauses = createReloadCauses();
 let startCause = causeFromArgv(process.argv);
@@ -285,6 +286,7 @@ function hardenContents(contents) {
             backgroundThrottling: false,
             devTools: IS_DEV,
             partition: PARTITION,
+            additionalArguments: SHELL_ARGS,
           },
         },
       };
@@ -420,7 +422,7 @@ function createMainWindow() {
       backgroundThrottling: false,
       devTools: IS_DEV,
       partition: PARTITION,
-      additionalArguments: [`--infloww-rea-shell-version=${SHELL_VERSION}`],
+      additionalArguments: SHELL_ARGS,
     },
   });
 
@@ -464,6 +466,8 @@ function createMainWindow() {
     refreshBadge();
   });
 
+  wc.on("did-finish-load", () => notifCache.stale());
+
   wc.on("did-navigate", (_e, navUrl, httpResponseCode) => {
     syncChatLinkItem();
     const { base } = currentConfig();
@@ -487,11 +491,18 @@ function createMainWindow() {
     if (reloads.tryReload()) loadApp(cause);
     else showLoadProblem("The app stopped responding.", "");
   };
+  const hang = createGraceTimer({ ms: unresponsiveGraceMs(), onExpire: () => recover("desktop_unresponsive") });
   wc.on("render-process-gone", (_e, details) => {
+    hang.cancel();
     // A tick later: an event fired mid-destroy (logout) must see isDestroyed and never revive the window.
     if (details && details.reason !== "clean-exit") setImmediate(recover, "desktop_crash");
   });
-  wc.on("unresponsive", () => recover("desktop_unresponsive"));
+  wc.on("unresponsive", () => hang.arm());
+  wc.on("responsive", () => hang.cancel());
+  wc.on("did-start-navigation", (details) => {
+    if (details && details.isMainFrame) hang.cancel();
+  });
+  wc.on("destroyed", () => hang.cancel());
 
   return mainWindow;
 }
@@ -622,15 +633,8 @@ function openSettingsWindow(problem) {
   win.loadFile(file, { search });
 }
 
-// the UI hydrates a PERSISTED React-Query cache (localStorage chatterly-rq-cache); a plain reload shows the stale account list
 function reloadMainAfterCapture() {
-  reloadMain("desktop_capture", (wc) =>
-    wc.executeJavaScript("try{localStorage.removeItem('chatterly-rq-cache');}catch(e){}; location.reload();").catch(() => {
-      try {
-        wc.reload();
-      } catch {
-      }
-    }));
+  reloadMain("desktop_capture");
 }
 
 function reloadMain(cause, how = (wc) => wc.reload()) {
@@ -804,7 +808,13 @@ async function relayJson(pathname, init = {}) {
 
 
 const seenNotices = new SeenKeys();
-let notifSettings = DEFAULT_SETTINGS;
+const notifCache = createNotifSettingsCache({
+  ttlMs: 30_000,
+  read: readPageNotifSettings,
+  onFresh: ({ brand }) => {
+    if (typeof brand === "string" && brand) notifBrand = brand;
+  },
+});
 let notifBrand = BRAND.name;
 let titleUnread = 0;
 let streamUnseen = 0;
@@ -819,20 +829,28 @@ function pageIsLive() {
   return !wc.isCrashed() && !wc.isLoading() && isAppOrigin(wc.getURL(), originOf(currentConfig().base));
 }
 
-async function readNotifSettings() {
+async function readPageNotifSettings() {
+  let timer;
   try {
-    const raw = await Promise.race([
+    const [settings, brand] = await Promise.race([
       mainWindow.webContents.executeJavaScript(
-        `(() => { const brand = document.querySelector('meta[name="application-name"]')?.content || null;
-          try { return [localStorage.getItem(${JSON.stringify(SETTINGS_KEY)}), brand]; } catch (e) { return [null, brand]; } })()`,
+        `[localStorage.getItem(${JSON.stringify(SETTINGS_KEY)}), document.querySelector('meta[name="application-name"]')?.content || null]`,
       ),
-      new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), 1000)),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error("timeout")), 1000);
+      }),
     ]);
-    notifSettings = parseSettings(raw[0]);
-    if (typeof raw[1] === "string" && raw[1]) notifBrand = raw[1];
-  } catch {
+    return { settings, brand };
+  } finally {
+    clearTimeout(timer);
   }
 }
+
+ipcMain.on("shell:notif-settings", (event, raw) => {
+  if (!isAppOrigin(event.senderFrame ? event.senderFrame.url : "", originOf(currentConfig().base))) return;
+  if (raw !== null && typeof raw !== "string") return;
+  notifCache.push(raw);
+});
 
 const relayTime = relayClock();
 
@@ -841,14 +859,14 @@ async function onRelayEvent(type, payload) {
   if (!freshDm(type, payload, relayTime.now())) return;
   const notices = noticesFor(type, payload, notifBrand).filter((n) => seenNotices.claim(n.id));
   if (!notices.length) return;
-  if (pageIsLive()) return readNotifSettings();
+  if (pageIsLive()) return notifCache.refresh();
   const dms = notices.filter((n) => n.typeKey === "message").length;
   if (dms) {
     streamUnseen += dms;
     refreshBadge();
   }
   const appOrigin = originOf(currentConfig().base);
-  for (const n of notices) if (shouldPing(notifSettings, n.typeKey)) notifier.show(n, appOrigin);
+  for (const n of notices) if (shouldPing(notifCache.current(), n.typeKey)) notifier.show(n, appOrigin);
 }
 
 const relayStream = new SseClient({
@@ -1106,4 +1124,4 @@ app.on("window-all-closed", () => {
   if (process.platform !== "darwin") app.quit();
 });
 
-module.exports = { reloadCauses, reloadMainAfterCapture, openInMessagesPro };
+module.exports = { reloadCauses, reloadMainAfterCapture, openInMessagesPro, notifCache };

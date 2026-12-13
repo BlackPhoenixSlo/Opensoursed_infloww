@@ -12,18 +12,20 @@ import { alertFresh, SALE_SOUND_FRESH_MS, saleSoundFresh } from "@/lib/alertFres
 import { useDeferredMount } from "@/hooks/useDeferredMount";
 import { useEmployeeKey } from "@/hooks/useEmployeeKey";
 import { allowsDisplayedInbox } from "@/hooks/useInboxPickGate";
+import { readMsgNotifOn } from "@/hooks/useMsgNotif";
 import { useNotificationSettings } from "@/hooks/useNotificationSettings";
 import { eventBus, type EventEnvelope } from "@/lib/events";
 import { resolveChatTarget } from "@/hooks/useInboxRealtime";
 import { isValidFanId, type FanId } from "@/lib/fanId";
 import { inboxGroupStorageKey, readInboxPicks } from "@/lib/inboxGroupPicks";
 import { groupIncludes } from "@/lib/modelGroups";
+import { gateWhy, noteAlert, purchaseSeen, purchaseShown, purchaseShownAsNoted, watchTabAlerts, whenDenied } from "@/lib/alertTelemetry";
 import { alertInScope, alertShows, fanInPickedSplit, isCardAlert, whenAllowed, type AlertCtx } from "@/lib/moneyAlertGate";
 import { notificationHref } from "@/lib/notificationLink";
 import { listenPushNotices, primePush, pushSupported, syncPush } from "@/lib/webPush";
 import { playAlertOnce } from "@/lib/alertSounds";
 import { arbitrateMsgNotif, eventCards } from "@/components/chat/msgNotif";
-import type { NotificationItem, NotificationUser } from "@/lib/moneyRailStorage";
+import { readSettings as readRailSettings, railVisibleOn, surfaceOf, type NotificationItem, type NotificationUser } from "@/lib/moneyRailStorage";
 import { MONEY_ROWS_CAP, isMoney, moneyListKey, noteMoneyArrival } from "@/lib/notifText";
 import {
   markNotifHistoryResponded,
@@ -53,6 +55,8 @@ import {
   type Arrival,
   type PurchaseNotified,
 } from "./toastStore";
+
+const isBuy = (a: Arrival) => a.typeKey === "purchases";
 
 const stOf = (env: EventEnvelope): number | undefined =>
   typeof env.__st === "number" && Number.isFinite(env.__st) ? env.__st : undefined;
@@ -156,9 +160,11 @@ export function useNotificationDelta(): void {
             const show = () => {
               const resolved = resolvedId == null ? arrival : { ...arrival, user: { ...user, id: resolvedId },
                 href: notificationHref(aid, { ...user, id: resolvedId }, { refresh: money }) };
-              if (claimAllUnseen(resolved)) pingNotification(settingsFor(aid), resolved);
+              const fresh = claimAllUnseen(resolved);
+              const toasted = fresh && pingNotification(settingsFor(aid), resolved);
               playSaleSound(settingsFor(aid), resolved);
-              if (isCardAlert(money, arrival.newSubscriber, resolved.user.id)) card(resolved, resolved.createdMs);
+              const carded = isCardAlert(money, arrival.newSubscriber, resolved.user.id) && card(resolved, resolved.createdMs);
+              if (isBuy(resolved) && (toasted || carded || fresh)) noteAlert(aid, resolved.id, toasted || carded ? undefined : "off");
             };
             whenAllowed(alertShows(alertCtx(), { aid, money, newSubscriber: arrival.newSubscriber, fanId: resolvedId, resolvedHere: user.id == null }), show);
           };
@@ -242,15 +248,25 @@ export function useNotificationDelta(): void {
       const fanId = p?.fan_id;
       if (!p?.notif_id || !isValidFanId(fanId)) return;
 
+      const seen = purchaseSeen(aid, p, stOf(env), eventBus.isPaused());
+
       // notif_id is OF's real id: the rail and bell dedupe on it, so this ping and the feed row collapse into one.
       const arrival = namedArrival(qc, purchaseArrival(aid, { ...p, notif_id: p.notif_id, fan_id: fanId }));
       mirrorNotification(arrival);
       const card = eventCards();
-      whenAllowed(alertShows(alertCtx(), { aid, money: true, fanId }), () => {
-        if (claimUnseen(aid, arrival.id)) pingNotification(settingsFor(aid), arrival);
+      const ctx = alertCtx();
+      const gate = { aid, money: true, fanId };
+      const v = alertShows(ctx, gate);
+      whenAllowed(v, () => {
+        const fresh = claimUnseen(aid, arrival.id);
+        const toasted = fresh && pingNotification(settingsFor(aid), arrival);
         playSaleSound(settingsFor(aid), arrival);
-        card(arrival, p.created_at);
+        const carded = card(arrival, p.created_at);
+        if (toasted || carded) purchaseShown(arrival.id, seen);
+        else if (fresh) purchaseShown(arrival.id, seen, "off");
+        else purchaseShownAsNoted(arrival.id, seen);
       });
+      whenDenied(v, () => purchaseShownAsNoted(arrival.id, seen, gateWhy(ctx, gate)));
       seedMoneyList(qc, arrival);
     });
     return off;
@@ -268,12 +284,18 @@ export function useNotificationDelta(): void {
             const card = eventCards();
             whenAllowed(v, () => {
               playSaleSound(settingsFor(pushed.accountId), pushed);
-              card(pushed, pushed.createdMs, true);
+              if (card(pushed, pushed.createdMs, true) && isBuy(pushed)) noteAlert(pushed.accountId, pushed.id);
             });
           }
           return v === true && !money ? arbitrateMsgNotif({ kind: "push", arrival: a }) : v;
-        }));
+        },
+        (a, toasted) => { if (isBuy(a)) noteAlert(a.accountId, a.id, toasted ? undefined : "off"); }));
   }, [settingsFor, alertCtx]);
+
+  useEffect(() => watchTabAlerts({
+    rail: () => railVisibleOn(readRailSettings(), surfaceOf(window.location.pathname)),
+    msgNotif: readMsgNotifOn,
+  }), []);
 
   useEffect(() => {
     if (!ready) return;

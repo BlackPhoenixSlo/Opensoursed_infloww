@@ -15,6 +15,9 @@ const out = app.commandLine.getSwitchValue("proof-out");
 const CHAT = "/messages-pro/acc/42";
 const DRAFT_KEY = "mp:draft:acc:42";
 const KEY = "chatterly:reload-cause";
+const GRACE_MS = 400;
+const CONNECT = "infloww-rea-connect-of";
+const EXT_LINK = `<a href="#">Install Chrome Extension</a>`;
 const PAGE = `<title>Inflowwww</title><script>
   window.__boot = {
     cause: sessionStorage.getItem("${KEY}"),
@@ -25,6 +28,7 @@ const PAGE = `<title>Inflowwww</title><script>
   sessionStorage.removeItem("${KEY}");
 </script><textarea aria-label="Draft"></textarea><p>chat</p>`;
 
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let stage = "starting the app";
 const timeout = setTimeout(() => {
   console.error(`Timed out while ${stage}`);
@@ -102,24 +106,80 @@ async function relaunched(args, mode, base) {
 }
 
 async function verify() {
-  const server = http.createServer((_req, res) => {
+  const server = http.createServer((req, res) => {
     res.setHeader("Content-Type", "text/html");
-    res.end(PAGE);
+    res.end(req.url.startsWith("/creators") ? PAGE + EXT_LINK : PAGE);
   });
   await once(server.listen(0, "127.0.0.1"), "listening");
   const base = `http://127.0.0.1:${server.address().port}`;
   process.env.OPENINFLOWW_URL = base;
+  process.env.OPENINFLOWW_UNRESPONSIVE_GRACE_MS = String(GRACE_MS);
   const { shell, wc } = await startMain();
+  assert.equal(await wc.executeJavaScript("window.fasttShell.hwAccel"), true, "fasttShell.hwAccel carries the startup pref");
   const rows = [];
   rows.push(await step("open the chat", wc, () => wc.executeJavaScript(`location.assign(${JSON.stringify(CHAT)})`)));
   const draft = JSON.stringify({ who: "chatter:1", at: Date.now(), text: "saved before the crash" });
   await wc.executeJavaScript(`sessionStorage.setItem(${JSON.stringify(DRAFT_KEY)}, ${JSON.stringify(draft)})`);
   rows.push(await step("renderer crash", wc, () => wc.forcefullyCrashRenderer()));
-  rows.push(await step("window not responding", wc, () => wc.emit("unresponsive")));
+
+  stage = "a pause that ends inside the grace period";
+  let loads = 0;
+  const countLoad = () => loads++;
+  wc.on("did-finish-load", countLoad);
+  wc.emit("unresponsive");
+  await sleep(GRACE_MS / 4);
+  wc.emit("responsive");
+  await sleep(GRACE_MS * 3);
+  assert.equal(loads, 0, "unresponsive then responsive inside the grace period reloads nothing");
+
+  stage = "an in-app navigation during a pause";
+  wc.emit("unresponsive");
+  await wc.executeJavaScript(`history.pushState(null, "", "/creators"); history.pushState(null, "", ${JSON.stringify(CHAT)})`);
+  await sleep(GRACE_MS * 3);
+  assert.equal(loads, 0, "a same-document navigation proves the page answers: no reload");
+
+  const hungAt = Date.now();
+  rows.push(await step("window not responding past the grace period", wc, () => {
+    wc.emit("unresponsive");
+    wc.emit("unresponsive");
+  }));
+  assert.ok(Date.now() - hungAt >= GRACE_MS, "the reload waited out the grace period");
+  await sleep(GRACE_MS * 3);
+  assert.equal(loads, 1, "a hang past the grace period reloads exactly once");
+  wc.removeListener("did-finish-load", countLoad);
+
   rows.push(await step("View → Reload", wc, () => menuItem("Reload").click()));
   rows.push(await step("View → Reconnect", wc, () => menuItem("Reconnect").click()));
   rows.push(await step("reload after OF capture", wc, () => shell.reloadMainAfterCapture()));
   rows.push(await step("reload no shell path asked for", wc, () => wc.reload()));
+
+  stage = "muting OS alerts in the page reaches the shell before any reload";
+  const relayNoticeSettings = () => shell.notifCache.current();
+  assert.equal(relayNoticeSettings().osPing, true);
+  await wc.executeJavaScript(`localStorage.setItem("chatterly:notif-settings:v1", JSON.stringify({ osPing: false }));
+    window.dispatchEvent(new CustomEvent("chatterly:notif-settings"))`);
+  await sleep(200);
+  assert.equal(relayNoticeSettings().osPing, false, "the page's settings event reached main");
+  await step("reload after muting", wc, () => wc.reload());
+  assert.equal(relayNoticeSettings().osPing, false, "still muted across the reload: no native alert");
+  await wc.executeJavaScript(`localStorage.removeItem("chatterly:notif-settings:v1"); window.dispatchEvent(new CustomEvent("chatterly:notif-settings"))`);
+  await sleep(200);
+  assert.equal(relayNoticeSettings().osPing, true);
+
+  stage = "the Connect OnlyFans button follows the Creators page only";
+  const hasConnect = () => wc.executeJavaScript(`!!document.getElementById("${CONNECT}")`);
+  await wc.executeJavaScript(`document.body.insertAdjacentHTML("beforeend", ${JSON.stringify(EXT_LINK)})`);
+  await sleep(2500);
+  assert.equal(await hasConnect(), false, "no DOM scan off the Creators page");
+  await wc.executeJavaScript(`history.pushState(null, "", "/creators")`);
+  await sleep(300);
+  assert.equal(await hasConnect(), true, "an in-app move to Creators adds the button");
+  await wc.executeJavaScript(`history.pushState(null, "", ${JSON.stringify(CHAT)})`);
+  await sleep(300);
+  assert.equal(await hasConnect(), false, "leaving Creators drops the button");
+  await step("load the Creators page", wc, () => wc.loadURL(`${base}/creators`));
+  assert.equal(await hasConnect(), true, "a fresh Creators load shows the button");
+  await wc.loadURL(`${base}${CHAT}`);
 
   stage = "a failed load drops its cause";
   shell.reloadCauses.note(wc.id, "desktop_reconnect");

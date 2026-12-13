@@ -365,7 +365,8 @@ def case_read_cache_bounded_and_ttl_capped():
         import read_cache
     except ImportError as exc:
         raise AssertionError("expected bounded read_cache module") from exc
-    assert 0 < read_cache.TTL_S <= 15.0, read_cache.TTL_S
+    assert 0 < read_cache.TTL_S <= 900.0, read_cache.TTL_S
+    assert 0 < read_cache.MUTATION_ONLY_TTL_S <= 900.0, read_cache.MUTATION_ONLY_TTL_S
     assert read_cache.MAX_ENTRIES == 4096
     st = read_cache.stamp(("skip_list",))
     for i in range(read_cache.MAX_ENTRIES + 50):

@@ -57,8 +57,8 @@ class TimeTracking(NamedTuple):
     role_ids: frozenset[str] | None
 
 
-async def _time_tracking(s, agency_user_id: str) -> TimeTracking:
-    return time_tracking_of(await applied_blob(s, agency_user_id, "time-tracking"))
+async def _time_tracking(s, agency_user_id: str, *, at: datetime | None = None) -> TimeTracking:
+    return time_tracking_of(await applied_blob(s, agency_user_id, "time-tracking", at=at))
 
 
 def time_tracking_of(blob: dict[str, Any]) -> TimeTracking:
@@ -185,9 +185,9 @@ async def _sweep_callers_agencies() -> None:
         return
     import read_cache
     now = datetime.utcnow()
-    tables = ("clock_events.lifecycle", "user_settings", "settings_versions")
-    ckey = ("clock_open_deadlines", tuple(sorted(agencies)))
-    hit, deadlines = read_cache.get(tables, ckey)
+    tables = ("clock_events.lifecycle",)
+    ckey = ("clock_open_activities", tuple(sorted(agencies)))
+    hit, activities = read_cache.get(tables, ckey)
     if not hit:
         st = read_cache.stamp(tables)
         async with get_session() as s:
@@ -195,15 +195,13 @@ async def _sweep_callers_agencies() -> None:
                 select(ClockEvent.agency_user_id, ClockEvent.in_utc, ClockEvent.last_seen_utc)
                 .where(ClockEvent.agency_user_id.in_(agencies), ClockEvent.out_utc.is_(None))
             )).all()
-            if not events:
-                deadlines = ()
-            else:
-                mins = {a: timedelta(minutes=(await _time_tracking(s, a)).auto_clock_out_minutes)
-                        for a in {r[0] for r in events}}
-                deadlines = tuple(max(in_u, seen_u or in_u) + mins[a] for a, in_u, seen_u in events)
-        read_cache.store(tables, ckey, deadlines, st)
-    if any(now >= d for d in deadlines):
-        await _auto_clock_out(agencies, now)
+            activities = tuple((a, max(in_u, seen_u or in_u)) for a, in_u, seen_u in events)
+        read_cache.store(tables, ckey, activities, st)
+    if activities:
+        mins = {a: timedelta(minutes=(await _time_tracking(None, a, at=now)).auto_clock_out_minutes)
+                for a in {a for a, _ in activities}}
+        if any(now >= act + mins[a] for a, act in activities):
+            await _auto_clock_out(agencies, now)
 
 
 def due_clock_outs(
@@ -242,7 +240,7 @@ async def _auto_clock_out(agency_user_ids: set[str], now: datetime) -> None:
         )).scalars().all()
         if not events:
             return
-        minutes = {a: timedelta(minutes=(await _time_tracking(s, a)).auto_clock_out_minutes)
+        minutes = {a: timedelta(minutes=(await _time_tracking(s, a, at=now)).auto_clock_out_minutes)
                    for a in {ev.agency_user_id for ev in events}}
         events = [
             ev for ev in events

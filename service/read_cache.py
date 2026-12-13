@@ -14,11 +14,16 @@ from sqlalchemy.sql.elements import TextClause
 import permission_cache
 from db import engine as db_engine
 
-_MAX_TTL_S = 15.0
-TTL_S = min(_MAX_TTL_S, float(os.environ.get("CHATTERLY_READ_CACHE_TTL_S", "15")))
+_MAX_TTL_S = 900.0
+TTL_S = min(_MAX_TTL_S, float(os.environ.get("CHATTERLY_READ_CACHE_TTL_S", "300")))
+MUTATION_ONLY_TTL_S = min(_MAX_TTL_S, float(os.environ.get("CHATTERLY_MUTATION_CACHE_TTL_S", "900")))
 MAX_ENTRIES = 4096
 
 _CASCADE_DELETE_TABLES = frozenset({"accounts", "users", "chatters"})
+_DELETE_TARGETS: dict[str, tuple[str, ...]] = {
+    "mass_runs": ("messages",),
+    "shifts": ("clock_events", "clock_events.lifecycle"),
+}
 _SCOPED_TABLES = frozenset({"messages", "fans", "vault_sends"})
 _TRIGGER_DEPS: dict[str, tuple[str, ...]] = {
     "messages": ("transactions",),
@@ -43,6 +48,23 @@ _pair_gen: dict[tuple[str, str, int], int] = {}
 _pair_mut_gen: dict[tuple[str, str, int], int] = {}
 _conn_info: dict[int, dict[str, Any]] = {}
 _global_gen = 0
+_delete_listeners: dict[str, list[Any]] = {}
+
+
+def register_delete_listener(table: str, fn: Any) -> None:
+    bucket = _delete_listeners.setdefault(table.lower(), [])
+    if fn not in bucket:
+        bucket.append(fn)
+
+
+def _fire_delete_listeners(table: str | None = None) -> None:
+    if table is None:
+        for bucket in _delete_listeners.values():
+            for fn in bucket:
+                fn()
+        return
+    for fn in _delete_listeners.get(table.lower(), ()):
+        fn()
 
 
 def _cinfo(conn) -> dict[str, Any]:
@@ -79,6 +101,7 @@ def invalidate_all() -> None:
     _acct_any_mut_gen.clear()
     _pair_gen.clear()
     _pair_mut_gen.clear()
+    _fire_delete_listeners(None)
 
 
 def _bump_scoped(d: dict, key: Any) -> bool:
@@ -102,6 +125,8 @@ def invalidate_tables(
         if delete and t in _CASCADE_DELETE_TABLES:
             invalidate_all()
             return
+        if delete:
+            _fire_delete_listeners(t)
         if t in _SCOPED_TABLES and scopes:
             _any_gen[t] = _any_gen.get(t, 0) + 1
             if mutation:
@@ -128,7 +153,10 @@ def invalidate_tables(
                 _table_mut_gen[t] = _table_mut_gen.get(t, 0) + 1
                 _any_mut_gen[t] = _any_mut_gen.get(t, 0) + 1
         if follow_deps:
-            for dep in _TRIGGER_DEPS.get(t, ()):
+            extra = list(_TRIGGER_DEPS.get(t, ()))
+            if delete:
+                extra.extend(_DELETE_TARGETS.get(t, ()))
+            for dep in extra:
                 _table_gen[dep] = _table_gen.get(dep, 0) + 1
                 _any_gen[dep] = _any_gen.get(dep, 0) + 1
                 if mutation:
@@ -150,7 +178,7 @@ def stamp(
     pair_gens = _pair_mut_gen if mutation_only else _pair_gen
     aid = str(account_id) if account_id is not None else None
     fid = int(fan_id) if fan_id is not None else None
-    parts: list[Any] = [_global_gen, permission_cache.generation()]
+    parts: list[Any] = [_global_gen, permission_cache.full_reset_generation()]
     for t in tables:
         if t in _SCOPED_TABLES:
             if aid is None:
@@ -185,6 +213,16 @@ def session_dirty(s: Any, tables: tuple[str, ...]) -> bool:
     return False
 
 
+def _effective_ttl(mutation_only: bool, ttl_s: float | None) -> float:
+    if TTL_S <= 0 or permission_cache.TTL_S <= 0:
+        return 0.0
+    if ttl_s is not None:
+        return min(float(ttl_s), TTL_S, _MAX_TTL_S) if ttl_s > 0 else 0.0
+    if mutation_only:
+        return min(MUTATION_ONLY_TTL_S, _MAX_TTL_S) if MUTATION_ONLY_TTL_S > 0 else 0.0
+    return min(TTL_S, _MAX_TTL_S)
+
+
 def get(
     tables: tuple[str, ...],
     key: Hashable,
@@ -193,8 +231,10 @@ def get(
     mutation_only: bool = False,
     account_id: str | None = None,
     fan_id: int | None = None,
+    ttl_s: float | None = None,
 ) -> tuple[bool, Any]:
-    if TTL_S <= 0 or session_dirty(s, tables):
+    eff_ttl = _effective_ttl(mutation_only, ttl_s)
+    if eff_ttl <= 0 or session_dirty(s, tables):
         return False, None
     full = (db_engine.engine.url, tables, mutation_only, account_id, fan_id, key)
     hit = _entries.get(full)
@@ -202,7 +242,7 @@ def get(
         return False, None
     ts, saved, value = hit
     if (
-        time.monotonic() - ts >= TTL_S
+        time.monotonic() - ts >= eff_ttl
         or saved != stamp(tables, mutation_only=mutation_only, account_id=account_id, fan_id=fan_id)
     ):
         _entries.pop(full, None)
@@ -221,8 +261,9 @@ def store(
     mutation_only: bool = False,
     account_id: str | None = None,
     fan_id: int | None = None,
+    ttl_s: float | None = None,
 ) -> None:
-    if TTL_S <= 0 or session_dirty(s, tables):
+    if _effective_ttl(mutation_only, ttl_s) <= 0 or session_dirty(s, tables):
         return
     if before_stamp != stamp(tables, mutation_only=mutation_only, account_id=account_id, fan_id=fan_id):
         return
@@ -249,11 +290,14 @@ def _record_dirty(
     scoped_map: dict[str, set[tuple[str, int | None]] | None] = info.setdefault("read_cache_scoped", {})
     for raw in tables:
         t = raw.lower()
-        for idx, tag in enumerate((t, *_TRIGGER_DEPS.get(t, ()))):
+        deps = list(_TRIGGER_DEPS.get(t, ()))
+        if delete:
+            deps.extend(_DELETE_TARGETS.get(t, ()))
+        for idx, tag in enumerate((t, *deps)):
             dirty.add(tag)
             if mutation:
                 mut_dirty.add(tag)
-            if delete:
+            if delete and idx == 0:
                 del_dirty.add(tag)
             if idx == 0 and tag in _SCOPED_TABLES and scopes:
                 if tag in scoped_map:
@@ -635,6 +679,17 @@ class _Observer:
         popped = _pop_cinfo(conn)
         if popped is not None:
             _flush_dirty(popped, rollback=True)
+
+    def on_invalidate_all(self) -> None:
+        invalidate_all()
+
+    def on_tables_invalidated(self, tables: Iterable[str]) -> None:
+        expanded: list[str] = []
+        for raw in tables:
+            t = raw.lower()
+            expanded.append(t)
+            expanded.extend(_VIRTUAL_ALL.get(t, ()))
+        invalidate_tables(expanded, mutation=True, delete=True)
 
 
 permission_cache.register_write_observer(_Observer())

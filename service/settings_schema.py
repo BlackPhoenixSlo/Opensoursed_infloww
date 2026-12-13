@@ -321,9 +321,9 @@ def all_tabs_cached(user_id: str) -> bool:
     return permission_cache.get(("user_settings_all", user_id)) is not None
 
 
-async def read_blob(s, user_id: str, tab: str) -> dict[str, Any]:
+async def read_blob(s, user_id: str, tab: str, *, at: datetime | None = None) -> dict[str, Any]:
     if tab in VERSIONED_SETTINGS_TABS:
-        return blob_at(await versions(s, user_id, tab), datetime.utcnow())
+        return blob_at(await versions(s, user_id, tab), at or datetime.utcnow())
     if not permission_cache.session_dirty(s, _SETTINGS_TABLES):
         key = ("user_settings_all", user_id)
         if (hit := permission_cache.get(key)) is not None:
@@ -382,6 +382,6 @@ def blob_at(versions: list[tuple[datetime, dict[str, Any]]], ts: datetime) -> di
     return found
 
 
-async def applied_blob(s, agency_user_id: str, tab: str) -> dict[str, Any]:
-    blob, _ = parse_blob(tab, await read_blob(s, agency_user_id, tab))
+async def applied_blob(s, agency_user_id: str, tab: str, *, at: datetime | None = None) -> dict[str, Any]:
+    blob, _ = parse_blob(tab, await read_blob(s, agency_user_id, tab, at=at))
     return blob

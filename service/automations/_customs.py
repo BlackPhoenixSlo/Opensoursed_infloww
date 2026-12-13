@@ -73,10 +73,11 @@ def is_owed(fan: "Fan | None") -> bool:
 
 # Seller engines build an exclude set without loading a Fan, so is_owed alone never brakes them.
 async def owed_fan_ids(account_id) -> set[int]:
+    import permission_cache
     import read_cache
     tables = ("fans.customs_owed_at",)
     key = ("customs_owed", str(account_id))
-    hit, cached = read_cache.get(tables, key)
+    hit, cached = read_cache.get(tables, key, ttl_s=permission_cache.SEND_GATE_TTL_S)
     if hit:
         return set(cached)
     st = read_cache.stamp(tables)
@@ -93,7 +94,7 @@ async def owed_fan_ids(account_id) -> set[int]:
             )
         )).all()
     found = frozenset(int(r[0]) for r in rows)
-    read_cache.store(tables, key, found, st)
+    read_cache.store(tables, key, found, st, ttl_s=permission_cache.SEND_GATE_TTL_S)
     return set(found)
 
 

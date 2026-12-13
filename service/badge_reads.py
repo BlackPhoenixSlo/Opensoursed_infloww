@@ -773,6 +773,8 @@ async def _queue_read(account_id: str) -> None:
 
 
 async def _loop() -> None:
+    import boot_defer
+    await boot_defer.wait_ready()
     while True:
         try:
             await tick()

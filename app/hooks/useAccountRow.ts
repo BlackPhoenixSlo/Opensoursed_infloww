@@ -1,7 +1,7 @@
 "use client";
 
-import { hashKey, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { hashKey, notifyManager, QueryObserver, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 
 import type { ChatterFlatAccountDTO } from "@/contexts/ChatterContext";
 import { useOptionalUser } from "@/contexts/UserContext";
@@ -64,9 +64,87 @@ export function rowIn(src: RosterSource, data: RosterData | undefined, accountId
   return r ? { platform: r.platform ?? null } : null;
 }
 
+interface HashEntry {
+  listeners: Set<() => void>;
+  unsub: () => void;
+}
+const dispatchers = new WeakMap<QueryClient, Map<string, HashEntry>>();
+
+function subscribeHash(qc: QueryClient, src: RosterSource, hash: string, onChange: () => void): () => void {
+  let byHash = dispatchers.get(qc);
+  if (!byHash) dispatchers.set(qc, (byHash = new Map()));
+  let entry = byHash.get(hash);
+  if (!entry) {
+    const listeners = new Set<() => void>();
+    const opts = {
+      ...rosterQuery(src),
+      enabled: false as const,
+      staleTime: Infinity,
+    };
+    const obs = new QueryObserver<RosterData>(qc, opts);
+    const fire = notifyManager.batchCalls(() => {
+      for (const l of listeners) l();
+    });
+    const unsubObs = obs.subscribe(fire);
+    const unsubCache = qc.getQueryCache().subscribe((ev) => {
+      if (ev.query.queryHash !== hash) return;
+      if (ev.type === "added" && obs.getCurrentQuery() !== ev.query) {
+        obs.setOptions(opts);
+        fire();
+      } else if (ev.type === "removed") {
+        fire();
+      }
+    });
+    entry = {
+      listeners,
+      unsub: () => {
+        unsubCache();
+        unsubObs();
+        obs.destroy();
+      },
+    };
+    byHash.set(hash, entry);
+  }
+  const own = () => onChange();
+  entry.listeners.add(own);
+  return () => {
+    entry.listeners.delete(own);
+    if (entry.listeners.size === 0 && byHash.get(hash) === entry) {
+      byHash.delete(hash);
+      entry.unsub();
+    }
+  };
+}
+
+const noop = () => {};
+
+function sameLiveCheck(a: readonly string[] | undefined, b: readonly string[] | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  return a.every((v, i) => v === b[i]);
+}
+
+function sameRow(a: Row, b: Row): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.platform === b.platform && sameLiveCheck(a.live_check, b.live_check);
+}
+
+function readRosterData(qc: QueryClient, src: RosterSource, hash: string): RosterData | undefined {
+  return src.kind === "pending" ? undefined : qc.getQueryCache().get<RosterData>(hash)?.state.data;
+}
+
 export function useAccountRows(): (accountId: string | null | undefined) => Row {
+  const qc = useQueryClient();
   const src = useRosterSource();
-  const { data } = useQuery<RosterData>({ ...rosterQuery(src), enabled: false });
+  const hash = hashKey(rosterKey(src));
+  const srcRef = useRef(src);
+  srcRef.current = src;
+  const subscribe = useCallback(
+    (onChange: () => void) => (src.kind === "pending" ? noop : subscribeHash(qc, srcRef.current, hash, onChange)),
+    [qc, hash, src.kind],
+  );
+  const data = useSyncExternalStore(subscribe, () => readRosterData(qc, src, hash), () => undefined);
   return useCallback((accountId) => (accountId ? rowIn(src, data, accountId) : null), [src, data]);
 }
 
@@ -75,7 +153,23 @@ export function cachedAccountRow(qc: QueryClient, src: RosterSource, accountId: 
 }
 
 export function useAccountRow(accountId: string | null | undefined): Row {
-  return useAccountRows()(accountId);
+  const qc = useQueryClient();
+  const src = useRosterSource();
+  const hash = hashKey(rosterKey(src));
+  const srcRef = useRef(src);
+  srcRef.current = src;
+  const subscribe = useCallback(
+    (onChange: () => void) => (src.kind === "pending" ? noop : subscribeHash(qc, srcRef.current, hash, onChange)),
+    [qc, hash, src.kind],
+  );
+  const last = useRef<{ v: Row } | null>(null);
+  const snapshot = () => {
+    if (!accountId) return null;
+    const next = rowIn(src, readRosterData(qc, src, hash), accountId);
+    if (!last.current || !sameRow(last.current.v, next)) last.current = { v: next };
+    return last.current.v;
+  };
+  return useSyncExternalStore(subscribe, snapshot, () => (accountId ? undefined : null));
 }
 
 export function rowCan(row: Row, cap: Capability): boolean | undefined {

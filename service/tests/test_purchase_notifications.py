@@ -755,6 +755,56 @@ async def case_announce_log_line_names_its_source() -> None:
     assert len(seen.lines) == 2, seen.lines
 
 
+async def case_payload_names_source_and_tier() -> None:
+    pn._LAST_POLL_TIER.pop(_ACC, None)
+    items = []
+    for n in range(4):
+        await _seed(msg_id=991040 + n, fan_id=5590 + n)
+        items.append(_fresh_notif(900040 + n, fan_id=5590 + n, msg_id=991040 + n))
+    live_untiered, poll_fast, live_slow, poll_slow = items
+
+    def tiered(tier, fn):
+        async def run():
+            pn.note_poll_tier(_ACC, tier)
+            await fn()
+        return run
+    try:
+        got = await _watch(
+            lambda: events.handle_event(_ws_frame(live_untiered)),
+            tiered("fast", lambda: pn.poll_purchases(_ACC, _FakeClient([poll_fast]))),
+            tiered("slow", lambda: events.handle_event(_ws_frame(live_slow))),
+            tiered("slow", lambda: pn.poll_purchases(_ACC, _FakeClient([poll_slow]))),
+        )
+    finally:
+        pn._LAST_POLL_TIER.pop(_ACC, None)
+    payloads = [[f["purchase_notified"] for f in step] for step in got]
+    assert all(len(p) == 1 for p in payloads), payloads
+    (a,), (b,), (c,), (d,) = payloads
+    assert a["source"] == "live" and "tier" not in a, a
+    assert b["source"] == "poll" and b["tier"] == "fast", b
+    assert c["source"] == "live" and c["tier"] == "slow", c
+    assert d["source"] == "poll" and d["tier"] == "slow", d
+
+
+async def case_a_poll_notes_its_tier_before_the_feed_read() -> None:
+    import purchase_poll as pp
+    seen: list = []
+    real = pp.run_fast_tick
+
+    async def tick(account_id):
+        seen.append(pn._LAST_POLL_TIER.get(account_id))
+        return {}
+    pp.run_fast_tick = tick
+    try:
+        await pp._poll_once(_ACC, "slow")
+        await pp._poll_once(_ACC, "fast")
+    finally:
+        pp.run_fast_tick = real
+        pp._poll_state.pop(_ACC, None)
+        pn._LAST_POLL_TIER.pop(_ACC, None)
+    assert seen == ["slow", "fast"], seen
+
+
 async def _blocked_worker(gate: asyncio.Event, entered: asyncio.Event):
     real_insert, real_queue = events_persist.insert_events, events_persist._persist_queue
 
@@ -938,6 +988,8 @@ _harness.run(
     case_two_live_frames_announce_once,
     case_stale_live_frame_stays_silent,
     case_announce_log_line_names_its_source,
+    case_payload_names_source_and_tier,
+    case_a_poll_notes_its_tier_before_the_feed_read,
     case_live_announce_beats_a_blocked_persist_batch,
     case_full_persist_queue_still_announces,
     case_a_failing_live_announce_still_persists_and_broadcasts,

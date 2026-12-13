@@ -1,8 +1,9 @@
+import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { CHUNK_ERROR_BOOT_SCRIPT } from "./chunkReloadScript";
 import REGISTRY from "./perfKinds.json";
-import { DESKTOP_CAUSES, hardNavFor, RELOAD_CAUSE_KEY, reloadFor, takeReloadCause, uaFamily } from "./reloadCause";
+import { DESKTOP_CAUSES, hardNavFor, invalidateForBootCause, RELOAD_CAUSE_KEY, reloadFor, takeReloadCause, uaFamily } from "./reloadCause";
 
 afterEach(() => {
   sessionStorage.clear();
@@ -128,5 +129,41 @@ describe("a hard navigation Next did by itself", () => {
     expect(remSpy).toHaveBeenCalledTimes(0);
     setSpy.mockRestore();
     remSpy.mockRestore();
+  });
+});
+
+describe("invalidateForBootCause", () => {
+  const ACCOUNTS = { accounts: [{ account_id: "old" }] };
+
+  async function fetchesOnMount(cause: Parameters<typeof invalidateForBootCause>[1]) {
+    const qc = new QueryClient();
+    qc.setQueryData(["accounts"], ACCOUNTS, { updatedAt: Date.now() - 1000 });
+    qc.setQueryData(["accounts", "u1"], ACCOUNTS, { updatedAt: Date.now() - 1000 });
+    invalidateForBootCause(qc, cause);
+    const queryFn = vi.fn(async () => ({ accounts: [{ account_id: "old" }, { account_id: "captured" }] }));
+    const stops = [["accounts"], ["accounts", "u1"]].map((queryKey) =>
+      new QueryObserver(qc, { queryKey, queryFn, staleTime: 30_000 }).subscribe(() => {}));
+    await vi.waitFor(() => expect(queryFn.mock.calls.length).toBeGreaterThanOrEqual(cause === "desktop_capture" ? 2 : 0));
+    await new Promise((r) => setTimeout(r, 10));
+    stops.forEach((stop) => stop());
+    return { calls: queryFn.mock.calls.length, data: qc.getQueryData(["accounts"]) };
+  }
+
+  it("a 1 s old persisted accounts list refetches on mount after the shell's post-capture reload", async () => {
+    const { calls, data } = await fetchesOnMount("desktop_capture");
+    expect(calls).toBe(2);
+    expect(data).toEqual({ accounts: [{ account_id: "old" }, { account_id: "captured" }] });
+  });
+
+  it.each(["desktop_reload", "unrecorded", undefined] as const)("%s keeps a fresh persisted accounts list", async (cause) => {
+    expect((await fetchesOnMount(cause)).calls).toBe(0);
+  });
+
+  it("remembers the cause takeReloadCause handed out at boot", async () => {
+    sessionStorage.setItem(RELOAD_CAUSE_KEY, `desktop_capture@${Date.now()}`);
+    expect(takeReloadCause("reload")).toBe("desktop_capture");
+    const qc = { invalidateQueries: vi.fn(async () => {}) };
+    invalidateForBootCause(qc);
+    expect(qc.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["accounts"], refetchType: "none" });
   });
 });

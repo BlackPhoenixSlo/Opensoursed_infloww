@@ -2,7 +2,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { DEFAULT_SETTINGS, parseSettings, shouldPing, noticesFor, freshDm, relayClock, SeenKeys } = require("../lib/relay-notices");
+const { DEFAULT_SETTINGS, parseSettings, shouldPing, noticesFor, freshDm, relayClock, SeenKeys, createNotifSettingsCache } = require("../lib/relay-notices");
 
 const path = require("node:path");
 const fs = require("node:fs");
@@ -102,4 +102,133 @@ test("relayClock: a skewed PC clock still alerts a fresh DM once a ping set the 
     local += 60_000;
     assert.equal(clock.now(), relay + 60_000);
   }
+});
+
+const ON = { settings: JSON.stringify({ enabled: true, osPing: true }), brand: "Acme" };
+const MUTED = { settings: JSON.stringify({ enabled: true, osPing: false }), brand: "Acme" };
+
+function deferred() {
+  let resolve, reject;
+  const promise = new Promise((res, rej) => ((resolve = res), (reject = rej)));
+  return { promise, resolve, reject };
+}
+
+function pageReads(...outcomes) {
+  const calls = [];
+  const read = () => {
+    const d = deferred();
+    calls.push(d);
+    const next = outcomes.shift();
+    if (next instanceof Error) d.reject(next);
+    else if (next !== undefined) d.resolve(next);
+    return d.promise;
+  };
+  return { read, calls };
+}
+
+test("a burst of live notices reads the page's notification settings once per TTL, again after a page load", async () => {
+  let t = 1_000;
+  const page = pageReads(ON, ON, ON);
+  const cache = createNotifSettingsCache({ ttlMs: 30_000, read: page.read, now: () => t });
+  await Promise.all(Array.from({ length: 50 }, () => cache.refresh()));
+  assert.equal(page.calls.length, 1);
+  t += 29_999;
+  await cache.refresh();
+  assert.equal(page.calls.length, 1);
+  t += 1;
+  await cache.refresh();
+  assert.equal(page.calls.length, 2);
+  cache.stale();
+  await cache.refresh();
+  await cache.refresh();
+  assert.equal(page.calls.length, 3);
+});
+
+test("muting OS alerts, a live notice inside the TTL, then a reload: the next notice pings nothing", async () => {
+  let t = 1_000;
+  const run = async (pageSignalsChange) => {
+    const cache = createNotifSettingsCache({ ttlMs: 30_000, read: pageReads(ON, MUTED).read, now: () => t });
+    await cache.refresh();
+    t += 1_000;
+    if (pageSignalsChange) cache.push(MUTED.settings);
+    t += 1_000;
+    await cache.refresh();
+    return shouldPing(cache.current(), "tip") ? 1 : 0;
+  };
+  assert.equal(shouldPing(parseSettings(ON.settings), "tip"), true);
+  assert.equal(await run(false), 1, "without the page's change signal the TTL keeps the stale unmuted settings");
+  assert.equal(await run(true), 0);
+});
+
+test("a read already in flight when the page mutes never brings the old unmuted settings back", async () => {
+  const page = pageReads();
+  const cache = createNotifSettingsCache({ ttlMs: 30_000, read: page.read });
+  const reading = cache.refresh();
+  await Promise.resolve();
+  cache.push(MUTED.settings);
+  page.calls[0].resolve(ON);
+  await reading;
+  assert.equal(shouldPing(cache.current(), "tip"), false);
+  await cache.refresh();
+  assert.equal(page.calls.length, 1, "the pushed value counts as fresh");
+});
+
+test("a page load during a read discards that read and starts a fresh one", async () => {
+  const page = pageReads();
+  const cache = createNotifSettingsCache({ ttlMs: 30_000, read: page.read });
+  const old = cache.refresh();
+  await Promise.resolve();
+  cache.stale();
+  const fresh = cache.refresh();
+  await Promise.resolve();
+  assert.equal(page.calls.length, 2);
+  page.calls[1].resolve(MUTED);
+  page.calls[0].resolve(ON);
+  await Promise.all([old, fresh]);
+  assert.equal(cache.current().osPing, false);
+});
+
+test("a failed first read keeps the TTL open so the next notice retries; overlapping notices share one read", async () => {
+  let t = 1_000;
+  const page = pageReads(new Error("timeout"));
+  const cache = createNotifSettingsCache({ ttlMs: 30_000, read: page.read, now: () => t });
+  await cache.refresh();
+  assert.deepEqual(cache.current(), DEFAULT_SETTINGS);
+  t += 2_000;
+  const a = cache.refresh();
+  const b = cache.refresh();
+  await Promise.resolve();
+  assert.equal(page.calls.length, 2, "retried, and the two overlapping notices coalesced");
+  page.calls[1].resolve(MUTED);
+  await Promise.all([a, b]);
+  assert.equal(cache.current().osPing, false);
+  t += 1_000;
+  await cache.refresh();
+  assert.equal(page.calls.length, 2, "a successful read starts the TTL");
+});
+
+test("a page whose storage read fails keeps the last settings and retries; only an accepted read updates the brand", async () => {
+  let t = 1_000;
+  const brands = [];
+  const page = pageReads(MUTED, new Error("SecurityError: localStorage"), { settings: 42 }, { settings: null, brand: "Other" });
+  const cache = createNotifSettingsCache({ ttlMs: 30_000, read: page.read, onFresh: (v) => brands.push(v.brand), now: () => t });
+  await cache.refresh();
+  t += 31_000;
+  await cache.refresh();
+  await cache.refresh();
+  assert.equal(cache.current().osPing, false, "a failed or malformed read never unmutes");
+  assert.equal(page.calls.length, 3, "each failure leaves the next notice due");
+  await cache.refresh();
+  assert.deepEqual(cache.current(), DEFAULT_SETTINGS, "a page with no saved settings is read as the defaults");
+  assert.deepEqual(brands, ["Acme", "Other"]);
+
+  const raced = pageReads();
+  const superseded = [];
+  const c2 = createNotifSettingsCache({ ttlMs: 30_000, read: raced.read, onFresh: (v) => superseded.push(v.brand) });
+  const reading = c2.refresh();
+  await Promise.resolve();
+  c2.stale();
+  raced.calls[0].resolve(ON);
+  await reading;
+  assert.deepEqual(superseded, [], "a superseded read never touches the brand");
 });

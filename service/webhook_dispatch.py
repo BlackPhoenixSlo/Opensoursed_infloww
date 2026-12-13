@@ -10,7 +10,7 @@ import time
 import weakref
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from db import write_telemetry
 from db.engine import get_session
@@ -61,8 +61,12 @@ async def _reader(s):
 
 _AI_CFG_TABLES = frozenset({"account_ai_config"})
 _MASS_RUN_TABLES = frozenset({"mass_runs"})
-_ai_cfg_cache = permission_cache.TableCache(_AI_CFG_TABLES)
-_mass_run_cache = permission_cache.TableCache(_MASS_RUN_TABLES)
+_ai_cfg_cache = permission_cache.TableCache(
+    _AI_CFG_TABLES, ttl_s=lambda: permission_cache.SEND_GATE_TTL_S,
+)
+_mass_run_cache = permission_cache.TableCache(
+    _MASS_RUN_TABLES, ttl_s=lambda: permission_cache.SEND_GATE_TTL_S,
+)
 _MISSING = object()
 
 
@@ -226,28 +230,36 @@ async def _has_imminent_pending_job(
     return await _imminent_pending_job(account_id, kind, fan_id, within_s, s=s) is not None
 
 
+def _blast_recent_from_cached(hit: Any, now: datetime | None = None) -> bool | None:
+    if hit is None:
+        return None
+    if hit is _MISSING:
+        return False
+    return hit >= (now or datetime.utcnow()) - _BLAST_SCRAPE_WINDOW
+
+
 async def _blasted_recently(account_id: str, *, s=None) -> bool:
     from event_transcoder import blasted_within
     if blasted_within(account_id, seconds=_BLAST_SCRAPE_WINDOW.total_seconds()):
         return True
     aid = str(account_id)
     dirty = permission_cache.session_dirty(s, _MASS_RUN_TABLES)
-    key = ("blasted", aid)
-    if not dirty and (hit := _mass_run_cache.get(key)) is not None:
-        return hit
+    key = ("last_blast_at", aid)
+    if not dirty:
+        recent = _blast_recent_from_cached(_mass_run_cache.get(key))
+        if recent is not None:
+            return recent
     gen = _mass_run_cache.generation()
     async with _reader(s) as r:
-        hit = (await r.execute(
-            select(MassRun.id).where(
+        latest = (await r.execute(
+            select(func.max(MassRun.sent_at)).where(
                 MassRun.account_id == aid,
                 MassRun.sent_at.is_not(None),
-                MassRun.sent_at >= datetime.utcnow() - _BLAST_SCRAPE_WINDOW,
-            ).limit(1)
-        )).first()
-    val = hit is not None
+            )
+        )).scalar_one_or_none()
     if not dirty:
-        _mass_run_cache.store(key, val, gen)
-    return val
+        _mass_run_cache.store(key, _MISSING if latest is None else latest, gen)
+    return latest is not None and latest >= datetime.utcnow() - _BLAST_SCRAPE_WINDOW
 
 
 async def _scrape_allowed(account_id: str, *, s=None) -> bool:
@@ -320,7 +332,7 @@ async def history_deferred(account_id: str, fan_id: int, *, s=None) -> bool:
                     ScrapeHistory.fan_id == fid)
             )).scalar_one_or_none()
         return at is not None
-    hit, cached = read_cache.get(tables, key, s=s)
+    hit, cached = read_cache.get(tables, key, s=s, ttl_s=permission_cache.SEND_GATE_TTL_S)
     if hit:
         return fid in cached
     st = read_cache.stamp(tables)
@@ -331,7 +343,7 @@ async def history_deferred(account_id: str, fan_id: int, *, s=None) -> bool:
                 ScrapeHistory.history_deferred_at.is_not(None))
         )).scalars().all()
     deferred = frozenset(int(x) for x in rows)
-    read_cache.store(tables, key, deferred, st, s=s)
+    read_cache.store(tables, key, deferred, st, s=s, ttl_s=permission_cache.SEND_GATE_TTL_S)
     return fid in deferred
 
 
@@ -353,7 +365,7 @@ async def _dispatch_inbound(account_id: str, fan_id: int, message_id: int) -> No
     from event_transcoder import blasted_within
     if (
         not blasted_within(account_id, seconds=_BLAST_SCRAPE_WINDOW.total_seconds())
-        and _mass_run_cache.get(("blasted", aid)) is False
+        and _blast_recent_from_cached(_mass_run_cache.get(("last_blast_at", aid))) is False
         and (cached_cfg := _ai_cfg_cache.get(("wh_cfg", aid))) is not None
         and (cached_cfg is _MISSING or _parse_webhook_config(account_id, cached_cfg) is None)
     ):

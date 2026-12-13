@@ -134,9 +134,9 @@ def case_reconcile_chats_skips_unchanged_and_reconciles_after_chat_writes():
 
 
 def case_noop_skip_caches_bounded_and_ttl_capped():
-    assert hasattr(scrape_chats, "_PAGE_SEEN_TTL_S") and 0 < scrape_chats._PAGE_SEEN_TTL_S <= 15.0
+    assert hasattr(scrape_chats, "_PAGE_SEEN_TTL_S") and 0 < scrape_chats._PAGE_SEEN_TTL_S <= 120.0
     assert hasattr(scrape_chats, "_PAGE_SEEN_MAX") and scrape_chats._PAGE_SEEN_MAX <= 4096
-    assert hasattr(messages, "_RECONCILE_TTL_S") and 0 < messages._RECONCILE_TTL_S <= 15.0
+    assert hasattr(messages, "_RECONCILE_TTL_S") and 0 < messages._RECONCILE_TTL_S <= 120.0
     assert hasattr(messages, "_RECONCILE_MAX") and messages._RECONCILE_MAX <= 4096
 
 

@@ -193,4 +193,43 @@ class SeenKeys {
   }
 }
 
-module.exports = { DEFAULT_BRAND, DEFAULT_SETTINGS, SETTINGS_KEY, parseSettings, shouldPing, noticesFor, freshDm, relayClock, SeenKeys };
+function createNotifSettingsCache({ ttlMs, read, onFresh = () => {}, now = Date.now }) {
+  let settings = DEFAULT_SETTINGS;
+  let readAt = -Infinity;
+  let epoch = 0;
+  let inflight = null;
+  return {
+    current: () => settings,
+    refresh() {
+      if (inflight && inflight.epoch === epoch) return inflight.done;
+      if (now() - readAt < ttlMs) return Promise.resolve();
+      const mine = { epoch };
+      mine.done = Promise.resolve()
+        .then(read)
+        .then((value) => {
+          if (mine.epoch !== epoch) return;
+          if (!value || (value.settings !== null && typeof value.settings !== "string")) return;
+          settings = parseSettings(value.settings);
+          readAt = now();
+          onFresh(value);
+        })
+        .catch(() => {})
+        .finally(() => {
+          if (inflight === mine) inflight = null;
+        });
+      inflight = mine;
+      return mine.done;
+    },
+    stale() {
+      epoch++;
+      readAt = -Infinity;
+    },
+    push(raw) {
+      epoch++;
+      settings = parseSettings(raw);
+      readAt = now();
+    },
+  };
+}
+
+module.exports = { DEFAULT_BRAND, DEFAULT_SETTINGS, SETTINGS_KEY, parseSettings, shouldPing, noticesFor, freshDm, relayClock, SeenKeys, createNotifSettingsCache };

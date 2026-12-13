@@ -219,15 +219,6 @@ describe("mirrorNotification + pingNotification: history always, pings gated", (
     expect(result.current.map((t) => t.id)).toEqual(toasts ? ["d1"] : []);
     expect(arrived).toHaveBeenCalledTimes(toasts ? 1 : 0);
   });
-
-  it("the bell box's popped set keeps a sale through 150 message pings; messages are never noted", async () => {
-    const { readNotifPopped } = await import("@/lib/notifSettings");
-    act(() => {
-      pingNotification(settings, arrival());
-      for (let i = 0; i < 150; i++) pingNotification(settings, { ...arrival(), id: `dm${i}`, typeKey: "message", rawType: "message" });
-    });
-    expect([...(readNotifPopped().deliver ?? [])]).toEqual(["d1"]);
-  });
 });
 
 describe("extract*FromHtml", () => {

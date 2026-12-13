@@ -613,7 +613,7 @@ describe("relay body by the Creator's Platform", () => {
 describe("BubbleStatusRow", () => {
   const noop = () => {};
 
-  it("says uploading… (with discard) while the message waits on its files, sending… (without) otherwise", () => {
+  it("says uploading… (with discard) while the message waits on its files, a sending mark (without) otherwise", () => {
     const { rerender } = renderWithProviders(
       <BubbleStatusRow msg={msg({ id: -1, _tempId: -1, _pending: true, _uploading: true })}
                        side="right" scheduled={false} pending failed={false} onRetry={noop} onDiscard={noop} />,
@@ -624,7 +624,7 @@ describe("BubbleStatusRow", () => {
       <BubbleStatusRow msg={msg({ id: -1, _tempId: -1, _pending: true })}
                        side="right" scheduled={false} pending failed={false} onRetry={noop} onDiscard={noop} />,
     );
-    expect(screen.getByText("sending…")).toBeInTheDocument();
+    expect(document.querySelector("[data-pending]")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Discard message" })).not.toBeInTheDocument();
   });
 

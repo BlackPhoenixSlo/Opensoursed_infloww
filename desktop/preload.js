@@ -3,10 +3,12 @@
 
 const { contextBridge, ipcRenderer } = require("electron");
 
-function readShellVersion() {
-  const arg = process.argv.find((a) => a.startsWith("--infloww-rea-shell-version="));
-  return arg ? arg.split("=")[1] : "unknown";
+function shellArg(name) {
+  const arg = process.argv.find((a) => a.startsWith(`--infloww-rea-${name}=`));
+  return arg ? arg.split("=")[1] : undefined;
 }
+
+const hwAccelArg = shellArg("hw-accel");
 
 const str = (v) => (typeof v === "string" ? v : "");
 
@@ -15,7 +17,8 @@ try {
   contextBridge.exposeInMainWorld("fasttShell", Object.freeze({
     isDesktop: true,
     platform: process.platform,
-    version: readShellVersion(),
+    version: shellArg("shell-version") || "unknown",
+    hwAccel: hwAccelArg === undefined ? undefined : hwAccelArg === "1",
     notify: (n) =>
       ipcRenderer.invoke("shell:notify", {
         id: str(n && n.id),
@@ -36,6 +39,20 @@ try {
   }
 } catch {
 }
+
+const NOTIF_SETTINGS_KEY = "chatterly:notif-settings:v1";
+
+function sendNotifSettings() {
+  try {
+    ipcRenderer.send("shell:notif-settings", window.localStorage.getItem(NOTIF_SETTINGS_KEY));
+  } catch {
+  }
+}
+
+window.addEventListener("chatterly:notif-settings", sendNotifSettings);
+window.addEventListener("storage", (e) => {
+  if (e.key === NOTIF_SETTINGS_KEY || e.key === null) sendNotifSettings();
+});
 
 const CONNECT_ID = "infloww-rea-connect-of";
 
@@ -93,9 +110,20 @@ function syncConnectButton() {
   }
 }
 
-if (document.readyState === "loading") {
-  window.addEventListener("DOMContentLoaded", syncConnectButton);
-} else {
-  syncConnectButton();
+const CONNECT_ROUTE = /^\/creators(\/|$)/;
+let connectTimer = null;
+
+function gateConnectButton() {
+  const want = CONNECT_ROUTE.test(location.pathname) && document.visibilityState === "visible";
+  if (want === (connectTimer !== null)) return;
+  clearInterval(connectTimer);
+  connectTimer = want ? setInterval(syncConnectButton, 2000) : null;
+  if (want) syncConnectButton();
+  else document.getElementById(CONNECT_ID)?.remove();
 }
-setInterval(syncConnectButton, 2000);
+
+if (window.navigation) window.navigation.addEventListener("currententrychange", gateConnectButton);
+window.addEventListener("popstate", gateConnectButton);
+document.addEventListener("visibilitychange", gateConnectButton);
+if (document.readyState === "loading") window.addEventListener("DOMContentLoaded", gateConnectButton);
+else gateConnectButton();

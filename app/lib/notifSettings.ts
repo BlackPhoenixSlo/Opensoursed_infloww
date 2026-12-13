@@ -8,7 +8,6 @@ import type { FanId } from "@/lib/fanId";
 import type { Platform } from "@/lib/platform";
 import { accountPlatform, isPlatform } from "@/lib/platformTable";
 import type { AccountMeta } from "@/lib/relay";
-import { isMoney } from "@/lib/notifText";
 
 export type NotifTypeKey =
   | "message"
@@ -193,12 +192,10 @@ type RespondedMap = Record<string, Record<string, FanResponse>>;
 
 const history = new Map<string, CachedNotification[]>();
 const responded = new Map<string, Map<string, FanResponse>>();
-const popped = new Map<string, Set<string>>();
 
 export function clearNotifHistory(): void {
   history.clear();
   responded.clear();
-  popped.clear();
 }
 registerIdentityReset(clearNotifHistory);
 
@@ -235,21 +232,6 @@ function notifyNotifHistoryChanged(): void {
 }
 
 export const historyIds = (c: CachedNotification): readonly string[] => [c.id, ...(c.alsoIds ?? [])];
-
-export const tracksPopped = (key: NotifTypeKey | null | undefined): boolean => isMoney(key) || key === "subscribed";
-
-export function noteNotifPopped(accountId: string, id: string): void {
-  let ids = popped.get(accountId);
-  if (!ids) popped.set(accountId, (ids = new Set()));
-  if (ids.has(id)) return;
-  ids.add(id);
-  if (ids.size > HISTORY_MAX_PER_ACCOUNT) ids.delete(ids.values().next().value as string);
-  notifyNotifHistoryChanged();
-}
-
-export function readNotifPopped(): Record<string, ReadonlySet<string>> {
-  return Object.fromEntries(popped);
-}
 
 export function appendNotifHistory(n: CachedNotification): void {
   if (typeof window === "undefined") return;
@@ -326,9 +308,11 @@ export function markNotifHistoryResponded(accountId: string, fanId: FanId, by: s
 export const NOTIF_ARRIVED_EVENT = "chatterly:notif-arrived";
 export const NOTIF_CLEARED_EVENT = "chatterly:notif-cleared";
 
-export function dispatchNotifArrived(typeKey: NotifTypeKey | null = null): void {
+export interface NotifArrivedDetail { typeKey: NotifTypeKey | null; accountId: string | null }
+
+export function dispatchNotifArrived(typeKey: NotifTypeKey | null = null, accountId: string | null = null): void {
   if (typeof window === "undefined") return;
-  try { window.dispatchEvent(new CustomEvent<NotifTypeKey | null>(NOTIF_ARRIVED_EVENT, { detail: typeKey })); } catch { }
+  try { window.dispatchEvent(new CustomEvent<NotifArrivedDetail>(NOTIF_ARRIVED_EVENT, { detail: { typeKey, accountId } })); } catch { }
 }
 
 export function dispatchNotifCleared(): void {

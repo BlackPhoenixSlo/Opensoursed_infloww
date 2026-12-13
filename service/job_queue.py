@@ -227,7 +227,9 @@ class EnabledRule(NamedTuple):
 
 
 _RULES_TABLES = frozenset({"automation_rules"})
-_rules_cache = permission_cache.TableCache(_RULES_TABLES)
+_rules_cache = permission_cache.TableCache(
+    _RULES_TABLES, ttl_s=lambda: permission_cache.SEND_GATE_TTL_S,
+)
 
 
 async def enabled_rules_snapshot(*, session=None) -> tuple[EnabledRule, ...]:

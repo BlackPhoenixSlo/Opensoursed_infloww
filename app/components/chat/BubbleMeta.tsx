@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { Clock } from "lucide-react";
 
 import type { OFMessage } from "@/lib/relay";
 import { clockTime } from "@/lib/format";
@@ -61,6 +62,25 @@ export function BubbleTimeRow(props: TimeRowProps) {
   );
 }
 
+const SLOW_SEND_MS = 3_000;
+
+function SendingMark({ createdAt }: { createdAt?: string }) {
+  const since = createdAt ? Date.parse(createdAt) : NaN;
+  const [slow, setSlow] = useState(() => since + SLOW_SEND_MS <= Date.now());
+  useEffect(() => {
+    const wait = since + SLOW_SEND_MS - Date.now();
+    if (!(wait > 0)) return;
+    const t = setTimeout(() => setSlow(true), wait);
+    return () => clearTimeout(t);
+  }, [since]);
+  if (slow) return <span className="text-warn" data-pending="">still sending…</span>;
+  return (
+    <span role="img" aria-label="sending" title="Sending" data-pending="" className="text-fg-dim inline-flex">
+      <Clock className="size-3" aria-hidden />
+    </span>
+  );
+}
+
 function DiscardButton({ msg, onDiscard }: { msg: OFMessage; onDiscard: (tempId: number) => void }) {
   return (
     <button
@@ -96,7 +116,7 @@ export function BubbleStatusRow({ msg, side, scheduled, pending, failed, onRetry
       {scheduled && (
         <ScheduledStatus fireAt={msg._fireAt ?? msg.createdAt} mediaCount={msg.mediaCount ?? 0} />
       )}
-      {pending && !scheduled && <span className="text-warn">{msg._uploading ? "uploading…" : "sending…"}</span>}
+      {pending && !scheduled && (msg._uploading ? <span className="text-warn">uploading…</span> : <SendingMark createdAt={msg.createdAt} />)}
       {pending && !scheduled && msg._uploading && onDiscard && <DiscardButton msg={msg} onDiscard={onDiscard} />}
       {scheduled && onCancelScheduled && msg._scheduleJobId != null && (
         <button

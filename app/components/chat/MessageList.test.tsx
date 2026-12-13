@@ -673,7 +673,7 @@ describe("MessageList Bubble action row", () => {
       ]} />,
     );
     for (const id of [-1, -2, -3]) expect(actionsOf(container, id)).toBeNull();
-    expect(getByText("sending…")).toBeTruthy();
+    expect(container.querySelector("[data-pending]")).toBeTruthy();
     expect(getByText("failed — retry")).toBeTruthy();
     expect(getByText("cancel")).toBeTruthy();
   });

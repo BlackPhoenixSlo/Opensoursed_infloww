@@ -105,7 +105,7 @@ SEND_JS = r"""(() => {
   const state = (b) => {
     const col = (b.parentElement && b.parentElement.textContent) || '';
     if (col.includes('not confirmed')) return 'unconfirmed';
-    if (Number(b.getAttribute('data-msg-id')) > 0 && !/sending…|uploading…|failed|retry/.test(col)) return 'confirmed';
+    if (Number(b.getAttribute('data-msg-id')) > 0 && !/sending…|uploading…|failed|retry/.test(col) && !b.parentElement.querySelector('[data-pending]')) return 'confirmed';
     return 'pending';
   };
   const test = (w) => {

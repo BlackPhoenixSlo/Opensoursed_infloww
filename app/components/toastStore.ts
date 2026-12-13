@@ -20,8 +20,6 @@ import {
   appendNotifHistory,
   dispatchNotifArrived,
   mapOfTypeToKey,
-  noteNotifPopped,
-  tracksPopped,
   type NotifSettings,
   type NotifTypeKey,
 } from "@/lib/notifSettings";
@@ -319,14 +317,14 @@ export function mirrorNotification(n: Arrival): void {
   });
 }
 
-export function pingNotification(settings: NotifSettings, n: Arrival): void {
-  if (tracksPopped(n.typeKey)) noteNotifPopped(n.accountId, n.id);
+export function pingNotification(settings: NotifSettings, n: Arrival): boolean {
   const toast = deliverDecision(settings, n);
-  if (!toast) return;
+  if (!toast) return false;
 
-  dispatchNotifArrived(n.typeKey);
+  dispatchNotifArrived(n.typeKey, n.accountId);
   pushToast(toast);
   pingOsNotification(settings, n);
+  return true;
 }
 
 export function pingOsNotification(settings: NotifSettings, n: Arrival): void {
@@ -501,6 +499,8 @@ export interface PurchaseNotified {
   created_at?: string | null;
   name?: string | null;
   displayName?: string | null;
+  source?: "live" | "poll";
+  tier?: "fast" | "slow";
 }
 
 // The id is OF's own, unprefixed: it MUST equal the feed's id for this purchase or rail/bell dedupe fails.
@@ -558,11 +558,12 @@ export function deliverPushNotice(
   raw: unknown, settingsFor: (aid: string) => NotifSettings,
   takes: (arrival: Arrival) => boolean,
   allows: (arrival: Arrival) => Verdict = () => true,
+  claimed: (arrival: Arrival, toasted: boolean) => void = () => {},
 ): boolean {
   const pushed = pushArrival(raw);
   if (!pushed || !takes(pushed)) return false;
   const a = isTipOf(pushed) ? { ...readTip(pushed, pushed.pushedAt), id: pushed.id } : pushed;
   const settings = settingsFor(a.accountId);
-  whenAllowed(allows(a), () => { if (claimAllUnseen(a)) pingNotification(settings, a); });
+  whenAllowed(allows(a), () => { if (claimAllUnseen(a)) claimed(a, pingNotification(settings, a)); });
   return true;
 }

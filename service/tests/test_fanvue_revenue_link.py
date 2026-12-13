@@ -205,7 +205,7 @@ async def case_a_chat_ppv_links_to_its_exact_message_and_announces_once():
     sold_at = datetime.fromisoformat(notified.pop("created_at").replace("Z", "+00:00"))
     assert sold_at == datetime.fromisoformat(row["date"].replace("Z", "+00:00")), (sold_at, row["date"])
     assert notified == {"notif_id": row["transactionOrderId"], "fan_id": fan, "message_id": alias,
-                        "amount_cents": 999, "name": None}, notified
+                        "amount_cents": 999, "name": None, "source": "poll"}, notified
     assert CHAT in busts, "the money caches were not busted on a link"
     assert fanvue_revenue.seen(CHAT) == {}, fanvue_revenue.seen(CHAT)
     picked = await purchase_followup._purchases(CHAT, now=_utc() + timedelta(seconds=1),

@@ -164,10 +164,11 @@ async def renew_off_fan_ids(account_id, fan_ids, now: datetime) -> set[int]:
     ids = {int(i) for i in fan_ids}
     if not ids or platforms.renewal_withheld(account_id):
         return set()
+    import permission_cache
     import read_cache
     tables = ("subscriber_crawl", "subscriber_snapshot")
     key = ("renew_off_snapshot", str(account_id))
-    hit, cached = read_cache.get(tables, key)
+    hit, cached = read_cache.get(tables, key, ttl_s=permission_cache.SEND_GATE_TTL_S)
     if hit:
         crawl, pairs = cached
     else:
@@ -184,7 +185,7 @@ async def renew_off_fan_ids(account_id, fan_ids, now: datetime) -> set[int]:
                         SubscriberSnapshot.renew_on.is_(False),
                     ))).all()
             pairs = tuple((int(r[0]), r[1]) for r in rows)
-        read_cache.store(tables, key, (crawl, pairs), st)
+        read_cache.store(tables, key, (crawl, pairs), st, ttl_s=permission_cache.SEND_GATE_TTL_S)
     if crawl is None or now - crawl > RENEW_SNAPSHOT_MAX_AGE:
         return set()
     return {fid for fid, exp in pairs if fid in ids and (exp is None or exp > now)}

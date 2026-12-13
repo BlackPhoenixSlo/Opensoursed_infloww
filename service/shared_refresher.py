@@ -231,6 +231,8 @@ async def tick() -> None:
 
 
 async def _loop() -> None:
+    import boot_defer
+    await boot_defer.wait_ready()
     while True:
         try:
             await tick()

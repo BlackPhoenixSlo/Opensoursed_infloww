@@ -220,13 +220,13 @@ export function arbitrateMsgNotif(delivery: Delivery): boolean {
   return true;
 }
 
-export function eventCards(): (a: Arrival, at: unknown, generic?: boolean) => void {
+export function eventCards(): (a: Arrival, at: unknown, generic?: boolean) => boolean {
   const since = epoch;
   return (a, at, generic = false) => {
     const screen = screens[screens.length - 1];
     const creator = screen?.creatorOf.get(a.accountId);
-    if (since !== epoch || creator == null || !screen.platformAllowed.has(a.accountId) || !msgNotifVisible()) return;
-    if (!(isMoney(a.typeKey) ? saleSoundFresh(at) : alertFresh(at))) return;
+    if (since !== epoch || creator == null || !screen.platformAllowed.has(a.accountId) || !msgNotifVisible()) return false;
+    if (!(isMoney(a.typeKey) ? saleSoundFresh(at) : alertFresh(at))) return false;
     state = msgNotifReducer(state, { type: "event", accountId: a.accountId, id: a.id, ids: idsOf(a), generic });
     const { out } = state;
     const card = { typeKey: a.typeKey, rawType: a.rawType, user: a.user, text: a.text, href: a.href, msgNotif: { creator, more: 0 } };
@@ -237,5 +237,6 @@ export function eventCards(): (a: Arrival, at: unknown, generic?: boolean) => vo
       patchToast(a.accountId, out.toastId, card);
     }
     if (out.kind === "merge") for (const id of out.drop) dismissToast(a.accountId, id);
+    return out.kind === "show";
   };
 }
