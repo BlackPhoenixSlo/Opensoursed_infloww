@@ -5,6 +5,7 @@ import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-quer
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { relay, type OFMessage, type OFMessagesResp } from "@/lib/relay";
+import { registerIdentityReset } from "@/lib/identityReset";
 import { compareFanIds, isValidFanId, sameUserId, type FanId } from "@/lib/fanId";
 import type { SendFailure } from "@/lib/sendFailure";
 import { eventBus } from "@/lib/events";
@@ -50,7 +51,24 @@ function oldestFetchedId(page: OFMessage[]): FanId | null {
 }
 
 type ThreadHead = { oldest: FanId | null; hasMore?: boolean; continuation?: string; at: number };
+export const THREAD_HEADS_MAX = 200;
 const heads = new Map<string, ThreadHead>();
+
+export function threadHeadCount(): number {
+  return heads.size;
+}
+
+function rememberHead(key: string, entry: ThreadHead): void {
+  heads.delete(key);
+  heads.set(key, entry);
+  while (heads.size > THREAD_HEADS_MAX) {
+    const old = heads.keys().next().value;
+    if (old === undefined) break;
+    heads.delete(old);
+  }
+}
+
+registerIdentityReset(() => heads.clear());
 
 export function liveHeadFetched(accountId: string, fanId: FanId): boolean {
   return heads.has(`${accountId}:${fanId}`);
@@ -74,7 +92,7 @@ async function fetchHeadPage(
   const list = (resp.list || []).slice().reverse();
   const oldest = oldestFetchedId(list);
   const key = `${accountId}:${fanId}`;
-  heads.set(key, { oldest: oldest ?? heads.get(key)?.oldest ?? null, hasMore: !!resp.hasMore, continuation: resp.nextBeforeId, at: Date.now() });
+  rememberHead(key, { oldest: oldest ?? heads.get(key)?.oldest ?? null, hasMore: !!resp.hasMore, continuation: resp.nextBeforeId, at: Date.now() });
   return { list, hasMore: !!resp.hasMore, cursor: resp.nextBeforeId ?? oldest };
 }
 

@@ -16,7 +16,20 @@ const stored = new Set<string>();
 
 const DRAFT_PREFIX = "mp:draft:";
 const KEEP = 50;
+export const DRAFT_RAM_MAX = 100;
 export const chatDraftKey = (accountId: string, fanId: FanId) => `${DRAFT_PREFIX}${accountId}:${fanId}`;
+
+export function chatRichCount(): number {
+  return riches.size;
+}
+
+function evictOrphanRiches(): void {
+  if (riches.size <= DRAFT_RAM_MAX) return;
+  for (const key of riches.keys()) {
+    if (riches.size <= DRAFT_RAM_MAX) break;
+    if (!drafts.has(key)) riches.delete(key);
+  }
+}
 
 interface Stored { who: string; at: number; text: string; rich?: ChatRich }
 
@@ -105,6 +118,7 @@ export function writeChatDraft(accountId: string, fanId: FanId, text: string): v
     owners.set(key, { who: perfPrincipal(), at: Date.now() });
   } else {
     drafts.delete(key);
+    riches.delete(key);
     owners.delete(key);
     if (stored.has(key)) drop(tabStore(), key);
   }
@@ -144,8 +158,13 @@ export function readChatRich(accountId: string | null, fanId: FanId | null): Cha
 export function writeChatRich(accountId: string | null, fanId: FanId | null, rich: ChatRich | null): void {
   const key = keyFor(accountId, fanId);
   if (!key) return;
-  if (rich) riches.set(key, rich);
-  else riches.delete(key);
+  if (rich) {
+    riches.delete(key);
+    riches.set(key, rich);
+    evictOrphanRiches();
+  } else {
+    riches.delete(key);
+  }
   const o = owners.get(key);
   if (o) o.at = Date.now();
 }

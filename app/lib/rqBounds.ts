@@ -1,0 +1,111 @@
+import type { Query, QueryClient } from "@tanstack/react-query";
+
+import { shouldPersistKey } from "@/lib/persistPolicy";
+
+export const DEFAULT_INACTIVE_CAP = 24;
+
+export const INACTIVE_FAMILY_CAPS: Readonly<Record<string, number>> = {
+  messages: 100,
+  "messages-local-seed": 100,
+  "of-user": 100,
+  "fan-chat-media": 50,
+  "chat-pinned": 50,
+  "fan-insights": 50,
+  "fan-ppv-history": 50,
+  "mass-exclude": 50,
+  "scheduled-sends": 50,
+  "vault-history": 50,
+  "fan-spend": 24,
+  fan: 24,
+  "money-rail-attrib": 12,
+  "chat-detail": 12,
+  "msg-attribution": 4,
+  "translate-out": 4,
+};
+
+const PROTECTED_HEADS = new Set(["of-mirror-data", "shifts"]);
+
+export type QueryUsedAt = (q: Query) => number;
+
+function familyOf(queryKey: readonly unknown[]): string {
+  const head = queryKey[0];
+  return typeof head === "string" && head ? head : "_other";
+}
+
+function isProtected(q: Query): boolean {
+  if (q.getObserversCount() > 0 || q.state.fetchStatus === "fetching") return true;
+  if (shouldPersistKey(q.queryKey)) return true;
+  const head = q.queryKey[0];
+  return typeof head === "string" && PROTECTED_HEADS.has(head);
+}
+
+export function pickInactiveEvictions(
+  queries: readonly Query[],
+  usedAt: QueryUsedAt,
+  caps: Readonly<Record<string, number>> = INACTIVE_FAMILY_CAPS,
+  defaultCap: number = DEFAULT_INACTIVE_CAP,
+): Query[] {
+  const byFamily = new Map<string, Query[]>();
+  for (const q of queries) {
+    if (isProtected(q)) continue;
+    const fam = familyOf(q.queryKey);
+    let list = byFamily.get(fam);
+    if (!list) {
+      list = [];
+      byFamily.set(fam, list);
+    }
+    list.push(q);
+  }
+  const evict: Query[] = [];
+  for (const [fam, list] of byFamily) {
+    const cap = caps[fam] ?? defaultCap;
+    if (list.length <= cap) continue;
+    list.sort((a, b) => usedAt(a) - usedAt(b));
+    const drop = list.length - cap;
+    for (let i = 0; i < drop; i++) evict.push(list[i]);
+  }
+  return evict;
+}
+
+export function trimInactiveQueries(
+  qc: QueryClient,
+  usedAt: QueryUsedAt = (q) => q.state.dataUpdatedAt,
+): number {
+  const cache = qc.getQueryCache();
+  const victims = pickInactiveEvictions(cache.getAll(), usedAt);
+  for (const q of victims) cache.remove(q);
+  return victims.length;
+}
+
+export function attachRqBounds(
+  qc: QueryClient,
+  usedAt: QueryUsedAt = (q) => q.state.dataUpdatedAt,
+): () => void {
+  const cache = qc.getQueryCache();
+  let queued = false;
+  let trimming = false;
+  let disposed = false;
+
+  const sweep = () => {
+    queued = false;
+    if (disposed || trimming) return;
+    trimming = true;
+    try {
+      trimInactiveQueries(qc, usedAt);
+    } finally {
+      trimming = false;
+    }
+  };
+
+  const unsub = cache.subscribe((event) => {
+    if (trimming || queued) return;
+    if (event.type !== "observerRemoved" && event.type !== "added" && event.type !== "updated") return;
+    queued = true;
+    queueMicrotask(sweep);
+  });
+
+  return () => {
+    disposed = true;
+    unsub();
+  };
+}

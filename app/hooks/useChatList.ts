@@ -625,7 +625,7 @@ function useHeadPagePoll(args: {
     let cancelled = false;
 
     let inFlight = false;
-    let lastRun = 0;
+    let lastRun = qc.getQueryState(queryKey)?.dataUpdatedAt || Date.now();
     let dueAt = Infinity;
     let armedMs = Infinity;
 
@@ -690,6 +690,7 @@ function useHeadPagePoll(args: {
         if (!cancelled) schedule();
       });
     };
+    const returnGap = () => (latest.current.live() && !eventBus.isPaused() ? HIDDEN_POLL_MS : RETURN_GAP_MS);
     const onReturn = () => {
       if (returning) return;
       if (document.visibilityState !== "visible") {
@@ -698,7 +699,7 @@ function useHeadPagePoll(args: {
         return;
       }
       clearTimeout(returnTimer);
-      returnTimer = setTimeout(() => schedule(Date.now() - lastRun >= RETURN_GAP_MS), 0);
+      returnTimer = setTimeout(() => schedule(Date.now() - lastRun >= returnGap()), 0);
     };
     const onPageShow = (event: PageTransitionEvent) => { if (event.persisted) onReturn(); };
     const offResume = warmOnReturn ? onResumeWarm((warm) => {
@@ -711,7 +712,7 @@ function useHeadPagePoll(args: {
         returning = false;
         if (cancelled) return;
         if (covered) lastRun = Date.now();
-        schedule(!covered && document.visibilityState === "visible" && Date.now() - lastRun >= RETURN_GAP_MS);
+        schedule(!covered && document.visibilityState === "visible" && Date.now() - lastRun >= returnGap());
       });
     }) : () => {};
 

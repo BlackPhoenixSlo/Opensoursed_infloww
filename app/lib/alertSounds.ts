@@ -1,5 +1,7 @@
 "use client";
 
+import { registerIdentityReset } from "./identityReset";
+
 
 export const ALERT_SOUND_IDS = [
   "s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8", "s9", "s10", "s11", "s12",
@@ -143,9 +145,93 @@ function canPlay(): Promise<boolean> {
 }
 
 const HOLD_MS = 10_000;
+export const ALERT_LOCK_MAX_HOLD_MS = 2_000;
+const PLAYED_CAP = 200;
+const ALERT_CHANNEL = "chatterly-alert-sound";
 const GAP_MS = 1_000;
 const MAX_QUEUED = 3;
 let nextAt = 0;
+
+const playedUntil = new Map<string, number>();
+let alertChannel: BroadcastChannel | null = null;
+let pageHideOff: (() => void) | null = null;
+
+function prunePlayed(now: number): void {
+  for (const [k, until] of playedUntil) {
+    if (until <= now) playedUntil.delete(k);
+  }
+  while (playedUntil.size > PLAYED_CAP) {
+    const old = playedUntil.keys().next().value;
+    if (old === undefined) break;
+    playedUntil.delete(old);
+  }
+}
+
+function notePlayed(key: string, until: number, now: number): void {
+  const prev = playedUntil.get(key) ?? 0;
+  if (until <= prev || until <= now) return;
+  playedUntil.delete(key);
+  playedUntil.set(key, until);
+  if (playedUntil.size > PLAYED_CAP) prunePlayed(now);
+}
+
+function alreadyPlayed(key: string, now: number): boolean {
+  const until = playedUntil.get(key);
+  if (until === undefined) return false;
+  if (until > now) return true;
+  playedUntil.delete(key);
+  return false;
+}
+
+function ensureAlertChannel(): BroadcastChannel | null {
+  if (alertChannel) return alertChannel;
+  if (typeof BroadcastChannel !== "function") return null;
+  try {
+    const ch = new BroadcastChannel(ALERT_CHANNEL);
+    ch.onmessage = (ev: MessageEvent) => {
+      const msg = ev.data as { type?: string; key?: string; until?: number; entries?: [string, number][] } | null;
+      if (!msg || typeof msg !== "object") return;
+      const now = Date.now();
+      if (msg.type === "played" && typeof msg.key === "string" && typeof msg.until === "number") {
+        notePlayed(msg.key, msg.until, now);
+      } else if (msg.type === "hello" && playedUntil.size > 0) {
+        prunePlayed(now);
+        if (playedUntil.size > 0) {
+          try { ch.postMessage({ type: "sync", entries: [...playedUntil.entries()] }); } catch { }
+        }
+      } else if (msg.type === "sync" && Array.isArray(msg.entries)) {
+        for (const item of msg.entries) {
+          if (Array.isArray(item) && typeof item[0] === "string" && typeof item[1] === "number") {
+            notePlayed(item[0], item[1], now);
+          }
+        }
+      }
+    };
+    alertChannel = ch;
+    try { ch.postMessage({ type: "hello" }); } catch { }
+    if (typeof window !== "undefined" && !pageHideOff) {
+      const onHide = () => closeAlertChannel();
+      window.addEventListener("pagehide", onHide);
+      pageHideOff = () => {
+        window.removeEventListener("pagehide", onHide);
+        pageHideOff = null;
+      };
+    }
+  } catch {
+    alertChannel = null;
+  }
+  return alertChannel;
+}
+
+export function closeAlertChannel(): void {
+  try { alertChannel?.close(); } catch { }
+  alertChannel = null;
+  pageHideOff?.();
+  playedUntil.clear();
+}
+
+registerIdentityReset(closeAlertChannel);
+if (typeof window !== "undefined") ensureAlertChannel();
 
 function playGapped(id: AlertSoundId): void {
   const now = Date.now();
@@ -158,18 +244,35 @@ function playGapped(id: AlertSoundId): void {
 
 // The lock hold must outlast delivery skew between windows (a sale passes holdMs = its freshness window), or a late window rings it again.
 export function playAlertOnce(key: string, id: AlertSoundId, holdMs = HOLD_MS): void {
+  const now = Date.now();
+  const ch = ensureAlertChannel();
+  if (ch && alreadyPlayed(key, now)) return;
   const locks = typeof navigator !== "undefined" ? navigator.locks : undefined;
   if (!locks?.request) {
+    if (ch) {
+      const until = now + holdMs;
+      notePlayed(key, until, now);
+      try { ch.postMessage({ type: "played", key, until }); } catch { }
+    }
     playGapped(id);
     return;
   }
+  const lockHoldMs = ch ? Math.min(holdMs, ALERT_LOCK_MAX_HOLD_MS) : holdMs;
   void canPlay().then((ok) => {
     if (!ok) return;
+    if (ch && alreadyPlayed(key, Date.now())) return;
     return locks.request(`chatterly-alert-sound:${key}`, { ifAvailable: true }, async (lock) => {
       const ac = audioContext();
+      const grantedAt = Date.now();
       if (!lock || !ac || !running(ac)) return;
+      if (ch && alreadyPlayed(key, grantedAt)) return;
+      if (ch) {
+        const until = grantedAt + holdMs;
+        notePlayed(key, until, grantedAt);
+        try { ch.postMessage({ type: "played", key, until }); } catch { }
+      }
       playGapped(id);
-      await new Promise((r) => setTimeout(r, holdMs));
+      await new Promise((r) => setTimeout(r, lockHoldMs));
     });
   }).catch(() => {});
 }

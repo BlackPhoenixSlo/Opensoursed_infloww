@@ -6,6 +6,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 
 import { relay, RelayError } from "@/lib/relay";
+import { cellMode } from "@/lib/cellFlag";
+import { refreshCellMap } from "@/lib/cellMap";
 import { EditorFooter } from "@/components/ui/ifModal";
 import { IfButton, IfHelp, IfInput, IfLabel } from "@/components/ui/infloww";
 import {
@@ -77,19 +79,29 @@ function LoginCard({
   const mountedRef = useRef(false);
   const runningJobRef = useRef<string | null>(null);
   const failingSinceRef = useRef<number | null>(null);
+  const [route, setRoute] = useState(cellAccountId);
   const cellRef = useRef(cellAccountId);
+  const passRef = useRef("");
+  const movedRef = useRef<string | null>(null);
+  const [movingTo, setMovingTo] = useState<string | null>(null);
 
-  const startM = useMutation<RemoteLoginStatus, RelayError, void>({
-    mutationFn: async () => {
+  const startM = useMutation<RemoteLoginStatus, RelayError, string | void>({
+    mutationFn: async (moved) => {
+      const expected = moved || expectedAccountId;
+      const cell = moved || cellAccountId;
+      if (!moved) passRef.current = password;
       const job = await relay.post<RemoteLoginStatus>("/admin/login/remote/start", {
-        email: email.trim(), password, backend: "browserbase",
+        email: email.trim(), password: passRef.current, backend: "browserbase",
         platform: isDefault ? undefined : platform,
-        ...(expectedAccountId === undefined ? {} : { expected_account_id: expectedAccountId }),
+        ...(expected === undefined ? {} : { expected_account_id: expected }),
         proxy: keepProxy ? "none" : undefined,
         nickname: initialNickname.trim() || undefined,
-      }, { cellAccountId });
-      if (!mountedRef.current) relay.post(`${jobPath(job.id)}/cancel`, undefined, { cellAccountId }).catch(() => {});
+      }, { cellAccountId: cell });
+      if (moved) passRef.current = "";
+      if (!mountedRef.current) relay.post(`${jobPath(job.id)}/cancel`, undefined, { cellAccountId: cell }).catch(() => {});
       else runningJobRef.current = job.id;
+      cellRef.current = cell;
+      setRoute(cell);
       return job;
     },
     onSuccess: (job) => {
@@ -99,6 +111,7 @@ function LoginCard({
       setJobId(job.id);
     },
     onError: (e) => {
+      setMovingTo(null);
       setErr(`Couldn't start the login: ${e.message}`);
       onBusy?.(false);
     },
@@ -108,7 +121,7 @@ function LoginCard({
     queryKey: ["remote-login", jobId],
     queryFn: async () => {
       try {
-        const s = await relay.get<RemoteLoginStatus>(jobPath(jobId!), { cellAccountId });
+        const s = await relay.get<RemoteLoginStatus>(jobPath(jobId!), { cellAccountId: route });
         failingSinceRef.current = null;
         return s;
       } catch (e) {
@@ -142,13 +155,36 @@ function LoginCard({
     };
   }, []);
 
+  const movedTo = status?.state === "error" ? status.moved_account_id ?? null : null;
+  const moving = !!movedTo && movingTo === movedTo;
+  const restartM = startM.mutate;
+  useEffect(() => {
+    if (!movedTo || !passRef.current || movedRef.current === movedTo) return;
+    movedRef.current = movedTo;
+    setMovingTo(movedTo);
+    const restart = () => { if (mountedRef.current) restartM(movedTo); };
+    if (cellMode()) void refreshCellMap().then(restart, restart);
+    else restart();
+  }, [movedTo, restartM]);
+
+  useEffect(() => {
+    if (status && TERMINAL.has(status.state) && !movedTo) passRef.current = "";
+  }, [status, movedTo]);
+
   const done = status?.state === "done" && !!status.account_id;
   useEffect(() => {
     if (!done || linkedRef.current === status!.id) return;
     linkedRef.current = status!.id;
-    accountSessionCaptured(status!.account_id!);
-    for (const key of ["accounts", "proxies", "health-all"]) qc.invalidateQueries({ queryKey: [key] });
-    onLinked?.(status!.account_id!);
+    const aid = status!.account_id!;
+    accountSessionCaptured(aid);
+    const finish = () => {
+      for (const key of ["accounts", "proxies", "health-all"]) qc.invalidateQueries({ queryKey: [key] });
+      onLinked?.(aid);
+    };
+    if (movedRef.current === aid) {
+      void relay.post(`/admin/accounts/${encodeURIComponent(aid)}/active`, { active: true }, { cellAccountId: aid })
+        .catch(() => {}).then(finish);
+    } else finish();
   }, [done, status, qc, onLinked]);
 
   const liveUrl = running ? status?.live_view_url ?? null : null;
@@ -160,7 +196,7 @@ function LoginCard({
   const slowKey = retryLabel ? `${status?.state}|${status?.message}` : null;
   const [slowSince, setSlowSince] = useState<string | null>(null);
   const retryM = useMutation<RemoteLoginStatus, RelayError, void>({
-    mutationFn: () => relay.post<RemoteLoginStatus>(`${jobPath(jobId!)}/retry`, undefined, { cellAccountId }),
+    mutationFn: () => relay.post<RemoteLoginStatus>(`${jobPath(jobId!)}/retry`, undefined, { cellAccountId: route }),
     onSuccess: (job) => qc.setQueryData(["remote-login", job.id], job),
   });
   const resetRetry = retryM.reset;
@@ -174,7 +210,7 @@ function LoginCard({
   const resume = () => { failingSinceRef.current = null; void statusQ.refetch(); };
   const cancel = () => {
     if (!jobId) return;
-    const stop = relay.post(`${jobPath(jobId)}/cancel`, undefined, { cellAccountId }).catch(() => {});
+    const stop = relay.post(`${jobPath(jobId)}/cancel`, undefined, { cellAccountId: route }).catch(() => {});
     if (stalled) void stop.then(resume);
   };
 
@@ -188,7 +224,9 @@ function LoginCard({
         {!row.bindsProxy ? `${site} traffic after login uses the server IP.` : keepProxy ? "Keeps its current proxy." : "Proxy assigned automatically (an account already on one keeps it). You can add yours after linking."}
       </IfHelp>
 
-      {!running && !done && (
+      {moving && <p role="status" className="text-fg text-sm">This creator is now in your agency. Signing in again on its own server…</p>}
+
+      {!running && !done && !moving && (
         <form
           id={formId} className="space-y-4"
           onSubmit={(e) => { e.preventDefault(); if (active && canStart) { onBusy?.(true); startM.mutate(); } }}
@@ -252,7 +290,7 @@ function LoginCard({
               {retryM.isError && <p role="alert" className="text-err text-xs">{retryM.error.message}</p>}
             </div>
           )}
-          {status?.state === "otp" && <OtpCodeForm jobId={status.id} message={status.message} inputId={`${ids}-otp`} site={site} cellAccountId={cellAccountId} />}
+          {status?.state === "otp" && <OtpCodeForm jobId={status.id} message={status.message} inputId={`${ids}-otp`} site={site} cellAccountId={route} />}
           {liveUrl ? (
             <div ref={liveRef} className="space-y-2">
               <a

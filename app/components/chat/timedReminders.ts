@@ -2,7 +2,9 @@
 
 import { useEffect, useSyncExternalStore } from "react";
 
+import { trimStoragePrefix } from "@/lib/boundedStoragePrefix";
 import type { FanId } from "@/lib/fanId";
+import { registerIdentityReset } from "@/lib/identityReset";
 import { enqueueIdlePreload } from "@/lib/idlePreload";
 import { lazyModule } from "@/lib/lazyModule";
 import { loadNoClick, noClickWarmTask } from "@/lib/noClickModule";
@@ -16,9 +18,41 @@ export interface Reminder {
   due: boolean;
 }
 
+const REMINDER_PREFIX = "chatterly:timed-reminder:";
+export const TIMED_REMINDER_CAP = 100;
 const reminders = new Map<string, Reminder>();
 const timers = new Map<string, number>();
 const listeners = new Set<() => void>();
+
+export function reminderCount(): number {
+  return reminders.size;
+}
+
+function resetReminders(): void {
+  if (typeof window !== "undefined") {
+    for (const id of timers.values()) window.clearTimeout(id);
+  }
+  timers.clear();
+  reminders.clear();
+  publish();
+}
+
+registerIdentityReset(resetReminders);
+
+function evictReminderOverflow(keepKey: string): void {
+  while (reminders.size > TIMED_REMINDER_CAP) {
+    let victim: string | undefined;
+    for (const [k, r] of reminders) {
+      if (k === keepKey || !r.due) continue;
+      victim = k;
+      break;
+    }
+    if (!victim) break;
+    if (typeof window !== "undefined") window.clearTimeout(timers.get(victim));
+    timers.delete(victim);
+    reminders.delete(victim);
+  }
+}
 
 function publish() {
   for (const fn of listeners) fn();
@@ -30,7 +64,7 @@ function subscribe(fn: () => void) {
 }
 
 export function reminderKey(accountId: string | null, fanId: FanId | null): string | null {
-  return accountId && fanId != null ? `chatterly:timed-reminder:${accountId}:${fanId}` : null;
+  return accountId && fanId != null ? `${REMINDER_PREFIX}${accountId}:${fanId}` : null;
 }
 
 function fire(key: string, fireAt: number) {
@@ -55,16 +89,27 @@ function arm(key: string, fireAt: number) {
   const left = fireAt - Date.now();
   if (left <= 0) {
     fire(key, fireAt);
+    evictReminderOverflow(key);
     return;
   }
   reminders.set(key, { fireAt, due: false });
   timers.set(key, window.setTimeout(() => fire(key, fireAt), left));
+  evictReminderOverflow(key);
   publish();
 }
 
 export function startReminder(key: string, minutes: number) {
-  const fireAt = Date.now() + minutes * 60_000;
-  try { window.localStorage.setItem(key, String(fireAt)); } catch { }
+  const now = Date.now();
+  const fireAt = now + minutes * 60_000;
+  try {
+    window.localStorage.setItem(key, String(fireAt));
+    trimStoragePrefix(REMINDER_PREFIX, key, TIMED_REMINDER_CAP, window.localStorage, {
+      canEvict: (k, storage) => {
+        const saved = Number(storage.getItem(k));
+        return !(Number.isFinite(saved) && saved > now);
+      },
+    });
+  } catch { }
   arm(key, fireAt);
 }
 

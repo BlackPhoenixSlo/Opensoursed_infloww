@@ -10,6 +10,7 @@ import { relay, type RelayContext, type VaultMedia } from "@/lib/relay";
 import { readWithRid, type RidSink } from "@/lib/sendPerf";
 import { invalidateVaultQueries } from "@/lib/vaultInvalidation";
 import { withinMs } from "@/lib/withinMs";
+import { asBackground, useYieldOnOpen } from "@/lib/yieldOnOpen";
 
 const PAGE = 40;
 const NO_TAGS: readonly string[] = [];
@@ -144,11 +145,12 @@ export function mirrorItemsQuery(
     internalFolderId = null, ofFolderId = null, tags = NO_TAGS,
   } = opts;
   const q = query.trim();
+  const queryKey = [...mirrorItemsKey(accountId), type, sort, q, internalFolderId, ofFolderId, tags.join("\n")];
   return infiniteQueryOptions({
-    queryKey: [...mirrorItemsKey(accountId), type, sort, q, internalFolderId, ofFolderId, tags.join("\n")],
+    queryKey,
     initialPageParam: 0,
     getNextPageParam: (last: MirrorResp, all: MirrorResp[]) => (last.hasMore ? all.length * PAGE : undefined),
-    queryFn: async ({ pageParam }) => {
+    queryFn: async ({ pageParam, signal }) => {
       const p = new URLSearchParams();
       p.set("account_id", accountId!);
       p.set("type", type);
@@ -160,7 +162,9 @@ export function mirrorItemsQuery(
       if (ofFolderId != null) p.set("of_folder_id", String(ofFolderId));
       for (const t of tags) p.append("tags", t);
       const ctx: RelayContext = { priority, rid: undefined };
-      return readWithRid(opts.onRead, ctx, () => relay.get<MirrorResp>(`/admin/vault-ai/items?${p.toString()}`, ctx));
+      const get = () => relay.get<MirrorResp>(`/admin/vault-ai/items?${p.toString()}`, ctx, signal);
+      if (priority === "background") return asBackground(queryKey, get);
+      return readWithRid(opts.onRead, ctx, get);
     },
     staleTime: 30_000,
   });
@@ -168,10 +172,14 @@ export function mirrorItemsQuery(
 
 export function useMirrorItems(opts: MirrorItemsOpts) {
   const { accountId, enabled = true } = opts;
+  const qc = useQueryClient();
+  const options = mirrorItemsQuery(opts);
+  const queryEnabled = enabled && !!accountId;
   const inf = useInfiniteQuery({
-    ...mirrorItemsQuery(opts),
-    enabled: enabled && !!accountId,
+    ...options,
+    enabled: queryEnabled,
   });
+  useYieldOnOpen(qc, options.queryKey, queryEnabled, inf.refetch);
   const items: VaultMedia[] = (inf.data?.pages ?? []).flatMap((p) => p.list ?? []);
   return {
     items,

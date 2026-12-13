@@ -11,8 +11,9 @@ const relayGet = vi.hoisted(() => vi.fn(async (..._a: unknown[]) => ({})));
 vi.mock("@/lib/relay", () => ({ relay: { get: relayGet } }));
 
 import { eventBus } from "@/lib/events";
+import { SEEN_KEY } from "@/lib/moneyRailStorage";
 import { MONEY_ROWS_CAP } from "@/lib/notifText";
-import { useMoneyRailFeed } from "./useMoneyRailFeed";
+import { SEEN_WRITE_THROTTLE_MS, useMoneyRailFeed } from "./useMoneyRailFeed";
 
 const SETTINGS = { smallRows: 1, bigRows: 6, accounts: null, surfaces: null };
 const ACCOUNTS = Array.from({ length: 20 }, (_, i) => ({ id: `a${i}`, platform: "onlyfans" as const }));
@@ -45,6 +46,52 @@ describe("useMoneyRailFeed storage", () => {
     const touched = [...sets.mock.calls, ...gets.mock.calls].map(([k]) => k).filter((k) => String(k).includes("snapshot"));
     expect(touched).toEqual([]);
     expect(qc.getQueryCache().findAll({ queryKey: ["notif-list"] }).every((q) => (q.options as { refetchOnWindowFocus?: unknown }).refetchOnWindowFocus === false)).toBe(true);
+  });
+
+  it("throttles money-rail seenTs localStorage writes across bursts and flushes on pagehide", async () => {
+    vi.useFakeTimers();
+    const base = Date.UTC(2026, 11, 13, 12, 0, 0);
+    vi.setSystemTime(base);
+    window.localStorage.setItem(SEEN_KEY, JSON.stringify(base - 10_000));
+    let step = 0;
+    readMoneyList.mockImplementation(async (aid: string, type: string) => [
+      { id: `${aid}-${type}-${step}`, type, text: "tipped $5", createdAt: new Date(base + step * 1_000).toISOString(), user: { id: 1 } },
+    ]);
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const wrapper = ({ children }: { children: ReactNode }) => createElement(QueryClientProvider, { client: qc }, children);
+    const sets = vi.spyOn(Storage.prototype, "setItem");
+
+    const { unmount } = renderHook(
+      () => useMoneyRailFeed({ settings: SETTINGS, activeAccounts: ACCOUNTS.slice(0, 1), open: false }),
+      { wrapper },
+    );
+    await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+    const seenWrites = () => sets.mock.calls.filter(([k]) => k === SEEN_KEY).length;
+    expect(seenWrites()).toBe(1);
+
+    for (let i = 1; i <= 5; i++) {
+      step = i;
+      vi.advanceTimersByTime(1_000);
+      await act(async () => { await qc.refetchQueries({ queryKey: ["notif-list"] }); });
+    }
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(seenWrites()).toBe(1);
+
+    Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
+    act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+    Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
+    expect(seenWrites()).toBe(1);
+
+    act(() => { window.dispatchEvent(new Event("pagehide")); });
+    expect(seenWrites()).toBe(2);
+    expect(JSON.parse(window.localStorage.getItem(SEEN_KEY)!)).toBe(base + 5_000);
+
+    step = 6;
+    vi.advanceTimersByTime(SEEN_WRITE_THROTTLE_MS + 100);
+    await act(async () => { await qc.refetchQueries({ queryKey: ["notif-list"] }); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(seenWrites()).toBe(3);
+    unmount();
   });
 });
 

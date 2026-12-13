@@ -12,7 +12,7 @@ import {
 } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
-import { readAuthSnapshotRecord, writeAuthSnapshot } from "@/lib/authSnapshot";
+import { AUTH_SNAPSHOT_KEY, readAuthSnapshotRecord, writeAuthSnapshot } from "@/lib/authSnapshot";
 import { runIdentityResets } from "@/lib/identityReset";
 import { dropStoredCaches } from "@/lib/storageSync";
 import { clearInline, takeInline } from "@/lib/inlineBoot";
@@ -153,7 +153,8 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
   const queryClient = useQueryClient();
 
   const send = useCallback(function send(action: UserSessionAction) {
-    const { state, effects } = decideUserSession(sessionRef.current, action);
+    const prev = sessionRef.current;
+    const { state, effects } = decideUserSession(prev, action);
     sessionRef.current = state;
     for (const fx of effects) {
       switch (fx.type) {
@@ -172,13 +173,13 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
           const slow = setTimeout(() => { if (gen === probeGen.current) send({ type: "probeSlow" }); }, ME_SLOW_MS);
           void readMe(phase === "boot").then((o) => {
             clearTimeout(slow);
-            if (gen === probeGen.current) send(probeAction(phase, o));
+            if (gen === probeGen.current) send(probeAction(phase, o, Date.now()));
           });
           break;
         }
       }
     }
-    setSession(state);
+    if (state !== prev) setSession(state);
   }, [queryClient]);
 
   useEffect(() => {
@@ -188,22 +189,28 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     const hidden = () => typeof document !== "undefined" && document.visibilityState === "hidden";
-    const revalidate = () => send({ type: "revalidateStart", hidden: hidden() });
+    const revalidate = (force = false) => send({ type: "revalidateStart", hidden: hidden(), now: Date.now(), force });
+    const onFocus = () => revalidate(false);
     const onVisibility = () => {
-      if (typeof document !== "undefined" && document.visibilityState === "visible") revalidate();
+      if (typeof document !== "undefined" && document.visibilityState === "visible") revalidate(false);
     };
-    window.addEventListener("focus", revalidate);
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === AUTH_SNAPSHOT_KEY || e.key === null) revalidate(true);
+    };
+    window.addEventListener("focus", onFocus);
     document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("storage", onStorage);
     return () => {
-      window.removeEventListener("focus", revalidate);
+      window.removeEventListener("focus", onFocus);
       document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("storage", onStorage);
     };
   }, [send]);
 
   const retry = useCallback(() => send({ type: "bootStart", snapshot: null }), [send]);
 
   const adoptAnswer = useCallback(
-    (u: AuthedUserDTO | null) => send(u ? { type: "confirmed", user: u } : { type: "logout" }),
+    (u: AuthedUserDTO | null) => send(u ? { type: "confirmed", user: u, at: Date.now() } : { type: "logout", at: Date.now() }),
     [send],
   );
 
@@ -211,19 +218,19 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
     const dto = await postAuthJSON<AuthedUserDTO | TwoFactorChallenge>("/auth/login", { username, password });
     if (isTwoFactorChallenge(dto)) throw new TwoFactorRequired(dto);
     void wipeIdentityCaches(queryClient);
-    send({ type: "confirmed", user: dto });
+    send({ type: "confirmed", user: dto, at: Date.now() });
     return dto;
   }, [queryClient, send]);
 
   const clearUserLocally = useCallback(() => {
     void wipeIdentityCaches(queryClient);
-    send({ type: "logout" });
+    send({ type: "logout", at: Date.now() });
   }, [queryClient, send]);
 
   const register = useCallback(async (username: string, password: string) => {
     const dto = await postAuthJSON<AuthedUserDTO>("/auth/register", { username, password });
     void wipeIdentityCaches(queryClient);
-    send({ type: "confirmed", user: dto });
+    send({ type: "confirmed", user: dto, at: Date.now() });
     return dto;
   }, [queryClient, send]);
 
@@ -231,7 +238,7 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
     await forgetPush();
     try { await postAuthJSON<unknown>("/auth/logout", {}); } catch { }
     const wiped = wipeIdentityCaches(queryClient);
-    send({ type: "logout" });
+    send({ type: "logout", at: Date.now() });
     await wiped;
     if (typeof window !== "undefined") {
       // replace, not assign: back must not return to the signed-in URL.
@@ -255,6 +262,7 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
           // Not confirmed: this identity was never confirmed by the server, so no snapshot may paint it.
           type: "unconfirmed",
           user: { user_id: dto.impersonating.user_id, username: dto.impersonating.username },
+          at: Date.now(),
         });
       }
     },
@@ -276,7 +284,8 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
 
   const { user, boot, banner, formUp } = session;
   const userId = user?.user_id ?? null;
-  useEffect(() => { setPerfIdentity("user", userId); }, [userId]);
+  const realUserId = user?.impersonating?.real_user_id ?? null;
+  useEffect(() => { setPerfIdentity("user", userId, realUserId); }, [userId, realUserId]);
   const value = useMemo<UserContextValue>(
     () => ({
       user, boot, banner, formUp, loading: boot === "probing" && !user, retry,

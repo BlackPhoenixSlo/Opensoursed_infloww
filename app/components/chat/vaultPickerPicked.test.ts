@@ -23,6 +23,15 @@ describe("pickedReducer", () => {
     const s = pickedInit([1]);
     expect(pickedReducer(s, { type: "addMany", media: [] })).toBe(s);
   });
+
+  it("reset preserves no-op bailout for identical order, but updates when attachment order changes", () => {
+    const s = pickedInit([10, 20]);
+    expect(pickedReducer(s, { type: "reset", ids: [10, 20] })).toBe(s);
+    const reordered = pickedReducer(s, { type: "reset", ids: [20, 10] });
+    expect(reordered).not.toBe(s);
+    expect([...reordered.ids]).toEqual([20, 10]);
+    expect(buildPicked(reordered, [m(10), m(20)]).map((x) => x.id)).toEqual([20, 10]);
+  });
 });
 
 describe("buildPicked", () => {

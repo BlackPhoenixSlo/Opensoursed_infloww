@@ -49,18 +49,35 @@ def is_intake() -> bool:
     return bool(cell) and _cached_placement().get("intake") == cell
 
 
+def _placed_accounts() -> dict[str, str]:
+    raw = _cached_placement().get("accounts")
+    return raw if isinstance(raw, dict) else {}
+
+
 def _intake_extra() -> dict[str, str]:
     if not is_intake():
         return {}
     import accounts
-    placed = {k.partition(":")[2] for k in (_cached_placement().get("accounts") or {})}
+    import creator_reservations
+    cell = os.environ.get("OI_CELL_ID", "")
+    placed_map = _placed_accounts()
+    placed_elsewhere = {k.partition(":")[2] for k, c in placed_map.items() if c != cell}
+    placed_here: dict[str, set[str]] = {}
+    for k, c in placed_map.items():
+        if c == cell and ":" in k:
+            p, _, aid = k.partition(":")
+            placed_here.setdefault(aid, set()).add(p)
     mine = {a.strip().partition(":")[2] for a in os.environ.get("OI_ACCOUNTS", "").split(",") if ":" in a}
+    refused = creator_reservations.refused_intake_ids()
     out = {}
-    for aid in accounts.account_ids() - placed - mine:
+    for aid in accounts.account_ids() - placed_elsewhere - mine - refused:
         try:
-            out[aid] = accounts.get_platform(aid)
+            plat = accounts.get_platform(aid)
         except Exception:
             continue
+        if aid in placed_here and plat not in placed_here[aid]:
+            continue
+        out[aid] = plat
     return out
 
 
@@ -173,7 +190,12 @@ def owned(platform: str, account_id: str) -> bool:
     key = f"{platform}:{account_id}"
     if key in {a.strip() for a in os.environ.get("OI_ACCOUNTS", "").split(",")}:
         return True
-    return is_intake() and key not in (_cached_placement().get("accounts") or {})
+    if not is_intake():
+        return False
+    placed = _placed_accounts()
+    if key in placed:
+        return placed[key] == os.environ.get("OI_CELL_ID", "")
+    return all(k.partition(":")[2] != account_id for k in placed)
 
 
 def owned_platform(account_id: str) -> str | None:

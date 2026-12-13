@@ -94,6 +94,31 @@ describe("BrowserbaseLoginCard", () => {
     expect(relayPost).toHaveBeenLastCalledWith("/admin/login/remote/job1/cancel", undefined, cell);
   });
 
+  it("a Creator taken from another Agency signs in again on its own Cell, is switched on, then links", async () => {
+    const jobs: Record<string, RemoteLoginStatus> = {
+      "/admin/login/remote/job1": job({ state: "error", error: "CreatorMoved: now yours", moved_account_id: "777" }),
+      "/admin/login/remote/job2": job({ id: "job2", state: "done", account_id: "777" }),
+    };
+    relayGet.mockImplementation((path: string) => Promise.resolve(jobs[path]));
+    relayPost.mockResolvedValueOnce(job({})).mockResolvedValueOnce(job({ id: "job2" }));
+    const onLinked = start();
+    await waitFor(() => expect(onLinked).toHaveBeenCalledWith("777"), { timeout: 4000 });
+    const starts = relayPost.mock.calls.filter(([p]) => p === "/admin/login/remote/start");
+    expect(starts).toHaveLength(2);
+    expect(starts[1]).toEqual(["/admin/login/remote/start",
+      expect.objectContaining({ password: "pw", expected_account_id: "777" }), { cellAccountId: "777" }]);
+    expect(relayGet).toHaveBeenCalledWith("/admin/login/remote/job2", { cellAccountId: "777" });
+    expect(relayPost).toHaveBeenCalledWith("/admin/accounts/777/active", { active: true }, { cellAccountId: "777" });
+    expect(screen.queryByText(/Login failed/)).toBeNull();
+  });
+
+  it("an ordinary failed login does not sign in again", async () => {
+    current = job({ state: "error", error: "wrong password" });
+    start();
+    expect(await screen.findByText(/Login failed: wrong password/)).toBeInTheDocument();
+    expect(relayPost.mock.calls.filter(([p]) => p === "/admin/login/remote/start")).toHaveLength(1);
+  });
+
   it("a slow or stuck login offers one button that fills again, then checks sign-in, on the Creator's Cell", async () => {
     current = job({ state: "typing", message: "waiting for OnlyFans" });
     render(<BrowserbaseLoginCard cellAccountId="of-7" />, { wrapper });

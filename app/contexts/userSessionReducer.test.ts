@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { AuthedUserDTO } from "./UserContext";
 import {
-  decideUserSession, gateScreen, initialUserSession, probeAction,
+  REVALIDATE_COOLDOWN_MS, decideUserSession, gateScreen, initialUserSession, probeAction,
   type GateScreen, type MeOutcome, type ProbePhase, type UserSessionAction, type UserSessionEffect,
   type UserSessionState,
 } from "./userSessionReducer";
@@ -199,6 +199,30 @@ describe("revalidateStart (focus / visible)", () => {
     const { state, effects } = run([{ type: "revalidateStart", hidden: false }], unreachable);
     expect(effects).toEqual([]);
     expect(gateScreen(state, CHATTER)).toBe("signed-in");
+  });
+
+  it("skips focus revalidation inside REVALIDATE_COOLDOWN_MS unless forced or after a net error", () => {
+    const t0 = 1_000_000;
+    const booted = run([{ type: "bootStart", snapshot: null }, { type: "bootOk", user: ALICE, at: t0 }]).state;
+
+    const tooSoon = decideUserSession(booted, { type: "revalidateStart", hidden: false, now: t0 + REVALIDATE_COOLDOWN_MS - 1 });
+    expect(tooSoon.effects).toEqual([]);
+    expect(tooSoon.state).toBe(booted);
+
+    const forced = decideUserSession(booted, { type: "revalidateStart", hidden: false, now: t0 + 100, force: true });
+    expect(forced.effects).toEqual([{ type: "fetchMe", phase: "revalidate" }]);
+
+    const due = decideUserSession(booted, { type: "revalidateStart", hidden: false, now: t0 + REVALIDATE_COOLDOWN_MS });
+    expect(due.effects).toEqual([{ type: "fetchMe", phase: "revalidate" }]);
+
+    const afterErr = decideUserSession(due.state, { type: "revalidateNetErr" }).state;
+    const retry = decideUserSession(afterErr, { type: "revalidateStart", hidden: false, now: t0 + REVALIDATE_COOLDOWN_MS + 1 });
+    expect(retry.effects).toEqual([{ type: "fetchMe", phase: "revalidate" }]);
+  });
+
+  it("keeps the same user object reference when revalidation answers identical user data", () => {
+    const step = decideUserSession(revalidating, { type: "revalidateOk", user: { ...ALICE }, at: 5000 });
+    expect(step.state.user).toBe(ALICE);
   });
 });
 
@@ -413,5 +437,23 @@ describe("the banner: the sign-in form at once over an unsettled boot", () => {
     expect(step.state).toEqual({ ...signedIn, revalidating: false });
     expect(step.effects).toEqual([]);
     expect(gateScreen(step.state, NO_CHATTER)).toBe("signed-in");
+  });
+
+  it("a forced revalidate while hidden or already revalidating clears checkedAt so the next focus probes inside the 30s cooldown", () => {
+    const stamped = { ...signedIn, checkedAt: 100_000 };
+    const hiddenForce = decideUserSession(stamped, { type: "revalidateStart", hidden: true, now: 101_000, force: true });
+    expect(hiddenForce.effects).toEqual([]);
+    expect(hiddenForce.state.checkedAt).toBeNull();
+
+    const nextFocus = decideUserSession(hiddenForce.state, { type: "revalidateStart", hidden: false, now: 102_000 });
+    expect(nextFocus.state.revalidating).toBe(true);
+    expect(nextFocus.effects).toEqual([{ type: "fetchMe", phase: "revalidate" }]);
+
+    const inFlightForce = decideUserSession(
+      { ...stamped, revalidating: true },
+      { type: "revalidateStart", hidden: false, now: 101_000, force: true },
+    );
+    expect(inFlightForce.effects).toEqual([]);
+    expect(inFlightForce.state.checkedAt).toBeNull();
   });
 });

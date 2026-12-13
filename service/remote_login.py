@@ -130,6 +130,7 @@ class RemoteLoginJob:
     make_active: bool = True
     expected_account_id: str | None = None
     proven_id: str | None = None
+    moved_account_id: str | None = None
     state: str = STATE_STARTING
     message: str = ""
     error: str | None = None
@@ -234,6 +235,7 @@ class RemoteLoginJob:
                 "message": self.message,
                 "error": self.error,
                 "account_id": self.account_id,
+                "moved_account_id": self.moved_account_id,
                 "session_file": self.session_file,
                 "proxy": self.proxy,
                 "proxy_label": self.proxy_label,
@@ -398,6 +400,8 @@ def _serve(job: RemoteLoginJob, *, secrets: tuple[str | None, ...],
         if isinstance(e, LoginFailure):
             kind = e.kind
         log.warning("remote login %s failed platform=%s kind=%s: %s", job.id, job.platform, kind, msg)
+        from creator_reservations import CreatorMoved
+        job.moved_account_id = e.account_id if isinstance(e, CreatorMoved) else None
         job.fail(msg)
     finally:
         if not job.is_terminal():

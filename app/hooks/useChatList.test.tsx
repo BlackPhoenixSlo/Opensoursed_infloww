@@ -38,6 +38,7 @@ vi.mock("@/hooks/useAccounts", () => ({
 type SseHandler = (env: unknown, rawType?: string) => void;
 const sseHandlers = new Map<string, Set<SseHandler>>();
 let ssePaused = false;
+let sseConnected = false;
 vi.mock("@/lib/events", () => ({
   eventBus: {
     on(type: string, fn: SseHandler) {
@@ -47,7 +48,7 @@ vi.mock("@/lib/events", () => ({
       return () => set.delete(fn);
     },
     onStateChange: (fn: (connected: boolean) => void) => { fn(true); return () => {}; },
-    isConnected: () => false,
+    isConnected: () => sseConnected,
     isPaused: () => ssePaused,
   },
 }));
@@ -142,6 +143,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   sseHandlers.clear();
   ssePaused = false;
+  sseConnected = false;
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   client.setQueryData(["chatter", "self", "accounts"], [{ account_id: "acct-a", platform: "onlyfans" }]);
   mockScope = { kind: "model", accountId: "acct-a" };
@@ -290,6 +292,20 @@ describe("useChatList periodic refresh", () => {
     });
     await settle();
     expect(chatCalls().map((c) => c.offset)).toEqual([0]);
+  });
+
+  it("skips focus head polls while SSE is live and unpaused", async () => {
+    sseConnected = true;
+    await renderThreePages();
+    for (let i = 0; i < 6; i++) {
+      await settle(10_000);
+      act(() => {
+        document.dispatchEvent(new Event("visibilitychange"));
+        window.dispatchEvent(new Event("focus"));
+      });
+      await settle();
+    }
+    expect(chatCalls()).toEqual([]);
   });
 
   it.each([

@@ -23,6 +23,7 @@ import { invalidateForBootCause } from "@/lib/reloadCause";
 import { inNativeShell, install as installNativeShell, leaveTarget, navigateToServer } from "@/lib/nativeShell";
 import { leaveServer, listenNotificationClicks } from "@/lib/webPush";
 import { createIdbPersister, LEGACY_LOCALSTORAGE_KEY, persistQueryClientLazily } from "@/lib/rqPersister";
+import { attachRqBounds } from "@/lib/rqBounds";
 import { onScreenRefreshed } from "@/lib/screenBundle";
 import { shouldPersistKey, snapshotOptions } from "@/lib/persistPolicy";
 import { STALE_CELL_GEN_EVENT, chatListRetry, queryRetry, threadRetryDelay } from "@/lib/relay";
@@ -118,6 +119,7 @@ export default function Providers({ children }: { children: React.ReactNode }) {
     try { window.localStorage.removeItem(LEGACY_LOCALSTORAGE_KEY); } catch { }
     const usedAt = (q: { queryHash: string; state: { dataUpdatedAt: number } }) =>
       lastUsed.get(q.queryHash) ?? q.state.dataUpdatedAt;
+    const unsubBounds = attachRqBounds(queryClient, usedAt);
     const [unsubscribe, restorePromise] = persistQueryClientLazily({
       queryClient,
       persister: createIdbPersister(),
@@ -132,6 +134,7 @@ export default function Providers({ children }: { children: React.ReactNode }) {
     };
     restorePromise.then(restored, restored);
     return () => {
+      unsubBounds();
       unsubLastUsed();
       unsubscribe();
     };

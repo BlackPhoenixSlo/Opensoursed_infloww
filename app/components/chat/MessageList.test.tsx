@@ -1176,4 +1176,28 @@ describe("NKP: live Today day divider", () => {
       vi.useRealTimers();
     }
   });
+
+  it("flips tomorrow's scheduled message divider to Today after crossing midnight without prop updates", () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date(2026, 11, 13, 23, 59, 0));
+      const tomorrow = new Date(2026, 11, 14, 10, 0, 0).toISOString();
+      const beforeLabel = dateDividerLabel(tomorrow, new Date(2026, 11, 13, 23, 59, 0));
+      const { getByRole, queryByRole } = renderWithProviders(
+        <MessageList
+          {...baseProps}
+          headSettled
+          messages={[msg({ id: -3, _tempId: -3, text: "sched", createdAt: tomorrow, _isFutureScheduled: true })]}
+          ownerUserId={555}
+        />,
+      );
+      expect(getByRole("separator", { name: beforeLabel })).toBeInTheDocument();
+      expect(queryByRole("separator", { name: "Today" })).toBeNull();
+
+      act(() => { vi.advanceTimersByTime(75_000); });
+      expect(getByRole("separator", { name: "Today" })).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

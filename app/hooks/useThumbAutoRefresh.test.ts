@@ -263,4 +263,25 @@ describe("useThumbAutoRefresh", () => {
     await advance(COOLDOWN_MS);
     expect(reloads).toHaveLength(0);
   });
+
+  it("closing (active=false) during debounce cancels reload, preserves cooldown, and retries on reopen", async () => {
+    const a = creator();
+    const g = renderHook(
+      ({ active }: { active: boolean }) => useThumbAutoRefresh(a, "mirror", active),
+      { wrapper, initialProps: { active: true } },
+    );
+    act(() => g.result.current.tile(M("m1")).onError());
+    g.rerender({ active: false });
+    await advance(COOLDOWN_MS);
+    expect(reloads).toHaveLength(0);
+    expect(thumbCooldown.lastAt(a)).toBeNull();
+
+    g.rerender({ active: true });
+    expect(g.result.current.tile(M("m1")).src).toBe(SRC);
+    act(() => g.result.current.tile(M("m1")).onError());
+    await advance(DEBOUNCE_MS);
+    expect(reloads).toHaveLength(1);
+    await settle(0);
+    expect(g.result.current.tile(M("m1")).src).toBe(`${SRC}&_r=1`);
+  });
 });

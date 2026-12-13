@@ -3,12 +3,13 @@ import { act, cleanup, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 import { UserProvider, useUser, wipeIdentityStorage } from "@/contexts/UserContext";
+import { REVALIDATE_COOLDOWN_MS } from "@/contexts/userSessionReducer";
 import { cookieValue, rememberScope } from "@/lib/screenEntry";
 import { clearPersistedCache } from "@/lib/rqPersister";
 import { forgetPush } from "@/lib/webPush";
 import { resetInline, seedInline, takeInline } from "@/lib/inlineBoot";
 import { prefetchScreen, resetScreenBundles, screenBundleKeys } from "@/lib/screenBundle";
-import { writeAuthSnapshot } from "@/lib/authSnapshot";
+import { AUTH_SNAPSHOT_KEY, writeAuthSnapshot } from "@/lib/authSnapshot";
 
 vi.mock("@/lib/rqPersister", () => ({ clearPersistedCache: vi.fn(async () => {}) }));
 vi.mock("@/lib/webPush", async (importOriginal) => ({
@@ -54,8 +55,15 @@ const ALICE = { user_id: "u1", username: "alice" };
 const BOB = { user_id: "u2", username: "bob" };
 
 let fetchMock: ReturnType<typeof vi.fn>;
+let nowOffset = 0;
+const realDateNow = Date.now.bind(Date);
+function advanceNow(ms = REVALIDATE_COOLDOWN_MS + 1) {
+  nowOffset += ms;
+}
 
 beforeEach(() => {
+  nowOffset = 0;
+  vi.spyOn(Date, "now").mockImplementation(() => realDateNow() + nowOffset);
   fetchMock = vi.fn();
   writeAuthSnapshot(null);
   setVisibility("visible");
@@ -63,12 +71,13 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   resetInline();
 });
 
 describe("UserContext focus/visibility revalidation", () => {
-  it("re-fetches /auth/me on window focus and adopts the fresh user", async () => {
+  it("re-fetches /auth/me on window focus after cooldown and adopts the fresh user", async () => {
     fetchMock.mockResolvedValueOnce(jsonRes(ALICE)).mockResolvedValue(jsonRes(BOB));
     renderProvider();
 
@@ -76,10 +85,36 @@ describe("UserContext focus/visibility revalidation", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
 
     act(() => { window.dispatchEvent(new Event("focus")); });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    advanceNow();
+    act(() => { window.dispatchEvent(new Event("focus")); });
 
     expect(await screen.findByText("bob")).toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(screen.getByTestId("loading")).toHaveTextContent("ready");
+  });
+
+  it("skips rapid focus and visibility switches inside cooldown, but revalidates at once on cross-tab auth snapshot change", async () => {
+    fetchMock.mockResolvedValueOnce(jsonRes(ALICE)).mockResolvedValue(jsonRes(BOB));
+    renderProvider();
+    expect(await screen.findByText("alice")).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    for (let i = 0; i < 5; i++) {
+      advanceNow(1_000);
+      act(() => {
+        window.dispatchEvent(new Event("focus"));
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      window.dispatchEvent(new StorageEvent("storage", { key: AUTH_SNAPSHOT_KEY }));
+    });
+    expect(await screen.findByText("bob")).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it("revalidates on visibilitychange while VISIBLE, but never while HIDDEN", async () => {
@@ -88,6 +123,7 @@ describe("UserContext focus/visibility revalidation", () => {
     expect(await screen.findByText("alice")).toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledTimes(1);
 
+    advanceNow();
     setVisibility("hidden");
     act(() => {
       document.dispatchEvent(new Event("visibilitychange"));
@@ -112,6 +148,7 @@ describe("UserContext focus/visibility revalidation", () => {
     expect(await screen.findByText("alice")).toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledTimes(1);
 
+    advanceNow();
     act(() => {
       window.dispatchEvent(new Event("focus"));
       window.dispatchEvent(new Event("focus"));
@@ -244,6 +281,7 @@ describe("UserContext boot against an unreachable relay", () => {
     expect(await screen.findByText("alice")).toBeInTheDocument();
     await vi.waitFor(() => expect(window.localStorage.getItem(key)).not.toBeNull());
     window.localStorage.removeItem(key);
+    advanceNow();
     act(() => { window.dispatchEvent(new Event("focus")); });
     await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
     await vi.waitFor(() => expect(window.localStorage.getItem(key)).not.toBeNull());
@@ -291,6 +329,7 @@ describe("UserContext boot against an unreachable relay", () => {
     fetchMock.mockResolvedValueOnce(jsonRes(ALICE)).mockRejectedValue(new TypeError("Failed to fetch"));
     renderProvider();
     expect(await screen.findByText("alice")).toBeInTheDocument();
+    advanceNow();
     act(() => { window.dispatchEvent(new Event("focus")); });
     expect(fetchMock).toHaveBeenCalledTimes(2);
     await vi.waitFor(() => {
@@ -313,6 +352,7 @@ describe("UserContext boot against an unreachable relay", () => {
     fetchMock.mockResolvedValueOnce(jsonRes(ALICE)).mockResolvedValue(jsonRes(BOB));
     renderProvider();
     expect(await screen.findByText("alice")).toBeInTheDocument();
+    advanceNow();
     act(() => { window.dispatchEvent(new Event("focus")); });
     expect(await screen.findByText("bob")).toBeInTheDocument();
     expect(takeInline("/admin/settings/applied")).toBeNull();
@@ -340,7 +380,7 @@ describe("UserContext boot against an unreachable relay", () => {
     fetchMock.mockResolvedValue(jsonRes(ALICE));
     renderProvider();
     expect(await screen.findByText("alice")).toBeInTheDocument();
-    act(() => { window.dispatchEvent(new Event("focus")); });
+    act(() => { window.dispatchEvent(new StorageEvent("storage", { key: AUTH_SNAPSHOT_KEY })); });
     await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
     await act(async () => { await Promise.resolve(); });
     expect(takeInline("/admin/settings/applied")).not.toBeNull();
@@ -361,6 +401,7 @@ describe("UserContext boot against an unreachable relay", () => {
     fetchMock.mockResolvedValueOnce(jsonRes(ALICE)).mockReturnValueOnce(pending).mockResolvedValue(jsonRes(null));
     renderProvider();
     expect(await screen.findByText("alice")).toBeInTheDocument();
+    advanceNow();
     act(() => { window.dispatchEvent(new Event("focus")); });
     expect(fetchMock).toHaveBeenCalledTimes(2);
 
@@ -368,6 +409,7 @@ describe("UserContext boot against an unreachable relay", () => {
     expect(screen.getByTestId("user")).toHaveTextContent("none");
     await act(async () => { release(); await new Promise((r) => setTimeout(r, 0)); });
     expect(screen.getByTestId("user")).toHaveTextContent("none");
+    advanceNow();
     act(() => { window.dispatchEvent(new Event("focus")); });
     expect(fetchMock).toHaveBeenCalledTimes(3);
   });
@@ -381,12 +423,14 @@ describe("UserContext boot against an unreachable relay", () => {
     );
     const { rerender } = render(tree(new QueryClient()));
     expect(await screen.findByText("alice")).toBeInTheDocument();
+    advanceNow();
     act(() => { window.dispatchEvent(new Event("focus")); });
     expect(fetchMock).toHaveBeenCalledTimes(2);
 
     rerender(tree(new QueryClient()));
     await act(async () => { release(); await pending; });
     expect(await screen.findByText("bob")).toBeInTheDocument();
+    advanceNow();
     act(() => { window.dispatchEvent(new Event("focus")); });
     expect(fetchMock).toHaveBeenCalledTimes(3);
   });

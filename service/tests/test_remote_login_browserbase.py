@@ -296,6 +296,21 @@ def case_nav_error_fails_fast():
         assert len(creates) == 1 and released == [f"{_BB}/sessions/s1"], (err, calls)
 
 
+def case_creator_moved_names_its_account():
+    import creator_reservations
+    calls, urlopen = _fake_browserbase()
+    job = _job()
+
+    def _body(page, ctx):
+        raise creator_reservations.CreatorMoved("now yours", "777")
+
+    _with_fakes(urlopen, lambda: rl._serve(job, secrets=(OF_PW,), body=_body))
+    assert job.state == rl.STATE_ERROR and job.public()["moved_account_id"] == "777", job.public()
+    other = _job()
+    _with_fakes(urlopen, lambda: rl._serve(other, secrets=(OF_PW,), body=lambda p, c: 1 / 0))
+    assert other.public()["moved_account_id"] is None
+
+
 def case_backend_error_scrubbed():
     orig = rl._bb_create_session
 

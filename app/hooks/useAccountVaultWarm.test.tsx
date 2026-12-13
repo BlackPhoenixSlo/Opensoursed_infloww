@@ -20,9 +20,10 @@ vi.mock("@/lib/perfLog", async (orig) => ({
 }));
 
 import { fetchSort, initialFilters } from "@/components/chat/vaultPickerFilters";
-import { prefetchAccountVault } from "@/hooks/accountVaultPrefetch";
+import { saveFanState } from "@/components/chat/vaultPickerPersist";
+import { prefetchAccountVault, resetVaultWarmForTests } from "@/hooks/accountVaultPrefetch";
 import { useAccountVaultWarm } from "@/hooks/useAccountVaultWarm";
-import { mirrorItemsQuery } from "@/hooks/useVaultCache";
+import { mirrorItemsQuery, useMirrorItems } from "@/hooks/useVaultCache";
 import { useVaultMedia, vaultMediaQuery } from "@/hooks/useVaultMedia";
 import { makeTestQueryClient } from "@/test-utils";
 
@@ -65,7 +66,11 @@ beforeEach(() => {
   perfLog.mockReset();
   role.chatterOnly = false;
 });
-afterEach(() => { cleanup(); });
+afterEach(() => {
+  resetVaultWarmForTests();
+  localStorage.clear();
+  cleanup();
+});
 
 describe.each([
   { role: "owner", chatterOnly: false },
@@ -247,5 +252,119 @@ describe("useAccountVaultWarm", () => {
       await flush();
       expect(made).toEqual(["/t/1"]);
     } finally { vi.unstubAllGlobals(); }
+  });
+
+  it("mirrorFoldersOnly on fan switch warms only local mirror folders with zero OF calls even past the 5-min TTL", async () => {
+    vi.useFakeTimers({ now: 0 });
+    try {
+      summary = { count: 5, complete: true };
+      saveFanState("a", 77, { listId: 501, sort: "newest", type: "all" });
+      const { result } = renderHook(() => useAccountVaultWarm(), { wrapper });
+      act(() => { result.current("a", { thumbs: true, fanId: 1 }); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+      relayGet.mockClear();
+
+      vi.setSystemTime(10 * 60_000);
+      act(() => { result.current("a", { fanId: 77, mirrorFoldersOnly: true }); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(2_500); });
+
+      expect(paths().filter((p) => p.startsWith("/api/of/"))).toEqual([]);
+      expect(paths().some((p) => p.includes("/admin/vault-ai/items") && p.includes("of_folder_id=501"))).toBe(true);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("out-of-order model switch (A finishes after B) never warms A or cancels B", async () => {
+    const made: string[] = [];
+    vi.stubGlobal("Image", class { set src(v: string) { made.push(v); } });
+    let resolveA!: (v: unknown) => void;
+    relayGet.mockImplementation((p: string, ctx?: { accountId?: string }) => {
+      if (p.startsWith("/api/of/v2/vault/media") && ctx?.accountId === "a") {
+        return new Promise((res) => { resolveA = res; });
+      }
+      if (p.startsWith("/api/of/v2/vault/media") && ctx?.accountId === "b") {
+        return Promise.resolve({ list: [{ id: 2, _thumb: "/t/b" }], hasMore: false });
+      }
+      return serve(p);
+    });
+    try {
+      const { result } = renderHook(() => useAccountVaultWarm(), { wrapper });
+      act(() => { result.current("a", { thumbs: true }); });
+      await flush();
+      act(() => { result.current("b", { thumbs: true }); });
+      await flush();
+      expect(made).toEqual(["/t/b"]);
+
+      resolveA({ list: [{ id: 1, _thumb: "/t/a" }], hasMore: false });
+      await flush();
+      expect(made).toEqual(["/t/b"]);
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it("useMirrorItems promotes an in-flight background mirror prefetch to user priority on open", async () => {
+    let release: () => void = () => {};
+    relayGet.mockImplementation((p: string, ctx?: { priority?: string }, signal?: AbortSignal) =>
+      p.startsWith("/admin/vault-ai/items") && ctx?.priority === "background"
+        ? new Promise((res, rej) => {
+          release = () => res({ list: [], hasMore: false, source: "mirror" });
+          signal?.addEventListener("abort", () => rej(new DOMException("aborted", "AbortError")));
+        })
+        : serve(p));
+    const mq = mirrorItemsQuery({ accountId: "a", ofFolderId: 9 }, { priority: "background" });
+    void client.prefetchInfiniteQuery(mq);
+    await flush();
+
+    const { result } = renderHook(
+      () => useMirrorItems({ accountId: "a", ofFolderId: 9, enabled: true }), { wrapper },
+    );
+    await flush();
+    await flush();
+    release();
+    await flush();
+
+    const mirrorCalls = relayGet.mock.calls.filter(([p]) => (p as string).startsWith("/admin/vault-ai/items"));
+    expect(mirrorCalls.map(([, ctx]) => ctx?.priority)).toEqual(["background", undefined]);
+    expect(result.current.items.map((m) => m.id)).toEqual([2]);
+  });
+
+  it("a newer cached restricted=true grant blocks mirrorFoldersOnly folder warm for chatter-only users", async () => {
+    vi.useFakeTimers({ now: 0 });
+    try {
+      role.chatterOnly = true;
+      summary = { count: 5, complete: true };
+      saveFanState("a", 77, { listId: 501, sort: "newest", type: "all" });
+      const { result } = renderHook(() => useAccountVaultWarm(), { wrapper });
+      act(() => { result.current("a", { thumbs: true, fanId: 1 }); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+      relayGet.mockClear();
+
+      client.setQueryData(["chatter", "folder-access", "a"], { restricted: true, folders: [] });
+      act(() => { result.current("a", { fanId: 77, mirrorFoldersOnly: true }); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(2_500); });
+      expect(paths().filter((p) => p.includes("of_folder_id=501"))).toEqual([]);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("fan switch during pending cold mirror warm updates in-flight fanId so the latest fan folder warms", async () => {
+    vi.useFakeTimers({ now: 0 });
+    try {
+      summary = { count: 5, complete: true };
+      saveFanState("a", 1, { listId: 101, sort: "newest", type: "all" });
+      saveFanState("a", 2, { listId: 202, sort: "newest", type: "all" });
+      let resolveSummary!: (v: unknown) => void;
+      relayGet.mockImplementation((p: string) => {
+        if (p.startsWith("/admin/vault-ai/cache/summary")) {
+          return new Promise((res) => { resolveSummary = res; });
+        }
+        return serve(p);
+      });
+      const { result } = renderHook(() => useAccountVaultWarm(), { wrapper });
+      act(() => { result.current("a", { thumbs: false, fanId: 1 }); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+
+      act(() => { result.current("a", { fanId: 2, mirrorFoldersOnly: true }); });
+      resolveSummary(summary);
+      await act(async () => { await vi.advanceTimersByTimeAsync(2_500); });
+      expect(paths().some((p) => p.includes("of_folder_id=202"))).toBe(true);
+    } finally { vi.useRealTimers(); }
   });
 });

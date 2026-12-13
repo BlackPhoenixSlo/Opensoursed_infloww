@@ -161,8 +161,11 @@ def case_retention_sweeps_stagger_deterministically_per_cell() -> None:
                     slept2 = asyncio.run(_drive(fn, ticks=2))
                 assert slept1 == slept2, f"{name} stagger not deterministic for {cid}: {slept1} vs {slept2}"
                 assert slept1[1] == interval, f"{name} second tick must equal interval: {slept1}"
-                hi = interval if has_grace else 2 * interval
-                assert base <= slept1[0] < hi, f"{name} first tick {slept1[0]} outside [{base}, {hi})"
+                if has_grace:
+                    assert base <= slept1[0] < interval, f"{name} first tick {slept1[0]} outside [{base}, {interval})"
+                else:
+                    floor = min(300.0, interval * 0.25)
+                    assert floor < slept1[0] <= interval, f"{name} first tick {slept1[0]} outside ({floor}, {interval}]"
                 firsts.append(slept1[0])
             assert len(set(firsts)) == len(cells), f"{name} collided across cells: {firsts}"
 
@@ -174,8 +177,8 @@ def case_retention_sweeps_stagger_deterministically_per_cell() -> None:
             os.environ.pop("OI_CELL_ID", None)
             os.environ.pop("OI_SHARD", None)
             by_origin = asyncio.run(_drive(db_retention._wal_trim_loop, ticks=1))[0]
-        assert by_shard > db_retention._WAL_TRIM_INTERVAL_S, by_shard
-        assert by_origin > db_retention._WAL_TRIM_INTERVAL_S, by_origin
+        assert 150.0 < by_shard < db_retention._WAL_TRIM_INTERVAL_S, by_shard
+        assert by_origin == db_retention._WAL_TRIM_INTERVAL_S, by_origin
 
 
 _harness.run(

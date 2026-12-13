@@ -5,6 +5,7 @@ import { useCallback, useEffect, useReducer } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
 import { reloadBrokenThumbs, type VaultSource } from "@/hooks/vaultRefresh";
+import { registerIdentityReset } from "@/lib/identityReset";
 import { vaultTileThumb } from "@/lib/mediaUrl";
 import { type VaultMedia } from "@/lib/relay";
 
@@ -73,12 +74,23 @@ export function thumbSrc(s: ThumbRefreshState, id: string, src: string): string 
   return out === s.failed[id] ? "" : out;
 }
 
+export const GAVE_UP_ACCOUNTS_MAX = 50;
+export const GAVE_UP_IDS_MAX = 500;
+
 const lastReloadAt = new Map<string, number>();
 export const thumbCooldown = {
   lastAt: (accountId: string): number | null => lastReloadAt.get(accountId) ?? null,
+  size: (): number => lastReloadAt.size,
   claim: (accountId: string, now: number): boolean => {
     if (!cooledDown(lastReloadAt.get(accountId) ?? null, now)) return false;
+    lastReloadAt.delete(accountId);
     lastReloadAt.set(accountId, now);
+    if (lastReloadAt.size > GAVE_UP_ACCOUNTS_MAX) {
+      for (const [acct, at] of lastReloadAt) {
+        if (now - at >= COOLDOWN_MS) lastReloadAt.delete(acct);
+        if (lastReloadAt.size <= GAVE_UP_ACCOUNTS_MAX) break;
+      }
+    }
     return true;
   },
 };
@@ -88,26 +100,47 @@ export const thumbGiveUp = {
   has: (accountId: string, id: string): boolean => gaveUp.get(accountId)?.has(id) ?? false,
   add: (accountId: string, id: string): void => {
     const ids = gaveUp.get(accountId) ?? new Set<string>();
+    ids.delete(id);
     ids.add(id);
+    while (ids.size > GAVE_UP_IDS_MAX) {
+      const old = ids.values().next().value;
+      if (old === undefined) break;
+      ids.delete(old);
+    }
+    gaveUp.delete(accountId);
     gaveUp.set(accountId, ids);
+    while (gaveUp.size > GAVE_UP_ACCOUNTS_MAX) {
+      const old = gaveUp.keys().next().value;
+      if (old === undefined) break;
+      gaveUp.delete(old);
+    }
   },
   clear: (accountId: string): void => { gaveUp.delete(accountId); },
+  size: (accountId?: string): number => (accountId ? gaveUp.get(accountId)?.size ?? 0 : gaveUp.size),
 };
+
+registerIdentityReset(() => {
+  gaveUp.clear();
+  lastReloadAt.clear();
+});
 
 export interface ThumbRetry {
   tile: (m: VaultMedia) => { src: string; onError: () => void };
   refreshed: (accountId: string) => void;
 }
 
-export function useThumbAutoRefresh(accountId: string | null, source: VaultSource): ThumbRetry {
+export function useThumbAutoRefresh(accountId: string | null, source: VaultSource, active = true): ThumbRetry {
   const qc = useQueryClient();
   const [s, dispatch] = useReducer(thumbRefreshReducer, accountId, (scope) => ({ ...INITIAL_THUMB_REFRESH, scope }));
   useEffect(() => {
     dispatch({ type: "reset", scope: accountId });
   }, [accountId]);
+  useEffect(() => {
+    if (!active) dispatch({ type: "reset", scope: accountId });
+  }, [active, accountId]);
   const { pending } = s;
   useEffect(() => {
-    if (!accountId || pending.length === 0) return;
+    if (!active || !accountId || pending.length === 0) return;
     let t: ReturnType<typeof setTimeout>;
     const arm = () => {
       t = setTimeout(() => {
@@ -117,7 +150,7 @@ export function useThumbAutoRefresh(accountId: string | null, source: VaultSourc
     };
     arm();
     return () => clearTimeout(t);
-  }, [pending, accountId, source, qc]);
+  }, [active, pending, accountId, source, qc]);
   const { scope, failed } = s;
   useEffect(() => {
     if (scope) for (const id of Object.keys(failed)) thumbGiveUp.add(scope, id);

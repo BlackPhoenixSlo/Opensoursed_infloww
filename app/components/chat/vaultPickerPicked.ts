@@ -15,9 +15,20 @@ export const pickedInit = (ids: number[]): Picked => ({ ids: new Set(ids), meta:
 
 export function pickedReducer(s: Picked, a: PickedAction): Picked {
   switch (a.type) {
-    case "reset":
-      if (s.meta.size === 0 && s.ids.size === a.ids.length && a.ids.every((id) => s.ids.has(id))) return s;
+    case "reset": {
+      if (s.meta.size === 0 && s.ids.size === a.ids.length) {
+        let i = 0;
+        let same = true;
+        for (const id of s.ids) {
+          if (id !== a.ids[i++]) {
+            same = false;
+            break;
+          }
+        }
+        if (same) return s;
+      }
       return pickedInit(a.ids);
+    }
     case "toggle": {
       const ids = new Set(s.ids);
       if (ids.has(a.media.id)) ids.delete(a.media.id);

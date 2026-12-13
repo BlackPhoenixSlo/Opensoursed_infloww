@@ -29,6 +29,7 @@ import {
   warmAccountMirrorFolders,
   warmVaultThumbs,
 } from "@/hooks/accountVaultPrefetch";
+import { mirrorItemsQuery } from "@/hooks/useVaultCacheRead";
 import type { VaultMedia } from "@/lib/relay";
 import { makeTestQueryClient } from "@/test-utils";
 
@@ -58,12 +59,23 @@ afterEach(() => {
 });
 
 describe("adaptive idle vault thumbnail warming and multi-model cap (NRU)", () => {
-  it("scales thumbnail and folder warm budgets by device memory and network class", () => {
+  it("scales thumbnail and folder warm budgets by device memory and network class, with conservative unknown default", () => {
     expect(vaultWarmBudget({ saveData: true, deviceMemory: 16 })).toEqual({ thumbs: 12, folders: 2 });
     expect(vaultWarmBudget({ effectiveType: "3g", deviceMemory: 16 })).toEqual({ thumbs: 12, folders: 2 });
+    expect(vaultWarmBudget({})).toEqual({ thumbs: 20, folders: 3 });
     expect(vaultWarmBudget({ effectiveType: "4g", deviceMemory: 4 })).toEqual({ thumbs: 20, folders: 3 });
     expect(vaultWarmBudget({ effectiveType: "4g", deviceMemory: 6 })).toEqual({ thumbs: 28, folders: 5 });
     expect(vaultWarmBudget({ effectiveType: "4g", deviceMemory: 8 })).toEqual({ thumbs: 40, folders: 7 });
+  });
+
+  it("mirror thumb warming skips items without a local mirror thumb URL (never falls back to /img OF proxy)", () => {
+    const mixed: VaultMedia[] = [
+      { id: 1, type: "photo", isReady: true, canView: true, _thumb: "/admin/vault-ai/thumb?account_id=m&media_id=1" },
+      { id: 2, type: "photo", isReady: true, canView: true, files: { thumb: { url: "https://cdn.onlyfans.com/2.jpg" } } },
+    ];
+    warmVaultThumbs(mixed, "m", { mirror: true, budget: 20 });
+    vi.runAllTimers();
+    expect(preloaded.flat()).toEqual(["/admin/vault-ai/thumb?account_id=m&media_id=1"]);
   });
 
   it("trickles up to 40 mirror thumbs in batches of 8, caps non-mirror at 12, and still warms model 4 and model 20", () => {
@@ -105,7 +117,7 @@ describe("adaptive idle vault thumbnail warming and multi-model cap (NRU)", () =
     expect(preloaded.flat()).toHaveLength(0);
   });
 
-  it("warms the fan's saved folder (preserving saved type/sort) plus top used folders from local mirror only (zero OF calls)", async () => {
+  it("warms the fan's saved folder plus top used folders using saved type/sort from local mirror only (zero OF calls) and skips already-cached multi-page folders", async () => {
     saveFanState("acc-1", 42, { listId: 901, sort: "oldest", type: "video" });
     for (let i = 0; i < 5; i++) bumpAccountCount("acc-1", 200);
     for (let i = 0; i < 3; i++) bumpAccountCount("acc-1", 300);
@@ -114,19 +126,32 @@ describe("adaptive idle vault thumbnail warming and multi-model cap (NRU)", () =
     expect(pickWarmFolders("acc-1", 42, 3)).toEqual([901, 200, 300]);
 
     const qc = makeTestQueryClient();
+    qc.setDefaultOptions({
+      ...qc.getDefaultOptions(),
+      queries: { ...qc.getDefaultOptions().queries, gcTime: Infinity },
+    });
+    const cachedMq = mirrorItemsQuery({ accountId: "acc-1", ofFolderId: 300, type: "video", sort: "oldest" });
+    qc.setQueryData(cachedMq.queryKey, {
+      pages: [
+        { list: [{ id: 1, type: "photo" }], hasMore: true, source: "mirror" },
+        { list: [{ id: 2, type: "photo" }], hasMore: false, source: "mirror" },
+      ],
+      pageParams: [0, 40],
+    });
+    vi.advanceTimersByTime(60_000);
+
     warmAccountMirrorFolders(qc, "acc-1", 42, 3);
     await vi.runAllTimersAsync();
 
     const called = relayGet.mock.calls.map(([p, ctx]) => [p as string, ctx?.priority]);
-    expect(called).toHaveLength(3);
+    expect(called).toHaveLength(2);
     expect(called[0][0]).toContain("/admin/vault-ai/items?");
     expect(called[0][0]).toContain("of_folder_id=901");
     expect(called[0][0]).toContain("type=video");
     expect(called[0][0]).toContain("sort=oldest");
     expect(called[1][0]).toContain("of_folder_id=200");
-    expect(called[1][0]).toContain("type=all");
-    expect(called[1][0]).toContain("sort=newest");
-    expect(called[2][0]).toContain("of_folder_id=300");
+    expect(called[1][0]).toContain("type=video");
+    expect(called[1][0]).toContain("sort=oldest");
     for (const [path, prio] of called) {
       expect(path).not.toContain("/api/of/");
       expect(prio).toBe("background");

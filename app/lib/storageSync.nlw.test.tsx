@@ -3,6 +3,7 @@ import { act, cleanup, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 import { UserProvider, useUser } from "@/contexts/UserContext";
+import { REVALIDATE_COOLDOWN_MS } from "@/contexts/userSessionReducer";
 import { useInsightsBlocks } from "@/components/chat/useInsightsBlocks";
 import { readScriptCursorFor, useScriptCursor } from "@/hooks/useScriptCursor";
 import { useFanLanguage, useSendTranslated } from "@/lib/fanLanguage";
@@ -78,6 +79,8 @@ describe("NLW sync storage read/write count guards", () => {
   });
 
   it("UserProvider focus/visibility revalidation with unchanged user does 0 auth-snapshot writes", async () => {
+    let now = 1_000_000;
+    vi.spyOn(Date, "now").mockImplementation(() => now);
     const user = { user_id: "u1", username: "alice" };
     const fetchMock = vi.fn(async () => ({ ok: true, status: 200, json: async () => user }) as unknown as Response);
     vi.stubGlobal("fetch", fetchMock);
@@ -97,8 +100,10 @@ describe("NLW sync storage read/write count guards", () => {
     expect(await screen.findByText("alice")).toBeInTheDocument();
 
     const setSpy = vi.spyOn(Storage.prototype, "setItem");
+    now += REVALIDATE_COOLDOWN_MS + 1;
     act(() => { window.dispatchEvent(new Event("focus")); });
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    now += REVALIDATE_COOLDOWN_MS + 1;
     act(() => { document.dispatchEvent(new Event("visibilitychange")); });
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
 

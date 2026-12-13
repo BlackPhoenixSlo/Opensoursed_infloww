@@ -1,7 +1,7 @@
 "use client";
 
 
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 
 import type { VaultMedia } from "@/lib/relay";
 import { proxyImage, proxyMediaThumb } from "@/lib/mediaUrl";
@@ -38,16 +38,38 @@ export function gridColumnCount(grid: HTMLElement | null): number {
 
 export function useGridSelection<T extends WithId>(opts: {
   items: T[];
+  renderedCount?: number;
+  onEnsureIndex?: (index: number) => void;
   toggle: (m: T) => void;
   addMany: (ms: T[]) => void;
   attach: (focused: T | undefined) => void;
 }) {
-  const { items, toggle, addMany, attach } = opts;
+  const { items, renderedCount = items.length, onEnsureIndex, toggle, addMany, attach } = opts;
   const gridRef = useRef<HTMLDivElement | null>(null);
   const [anchorId, setAnchorId] = useState<number | null>(null);
+  const pendingFocusIdRef = useRef<number | null>(null);
 
-  const focusTile = (m: T) =>
-    gridRef.current?.querySelector<HTMLElement>(`[data-tile-id="${m.id}"]`)?.focus();
+  const focusTile = (m: T, index: number) => {
+    const el = gridRef.current?.querySelector<HTMLElement>(`[data-tile-id="${m.id}"]`);
+    if (el) {
+      pendingFocusIdRef.current = null;
+      el.focus();
+      return;
+    }
+    if (onEnsureIndex) {
+      pendingFocusIdRef.current = m.id;
+      onEnsureIndex(index);
+    }
+  };
+
+  useLayoutEffect(() => {
+    const id = pendingFocusIdRef.current;
+    if (id == null) return;
+    const el = gridRef.current?.querySelector<HTMLElement>(`[data-tile-id="${id}"]`);
+    if (!el) return;
+    pendingFocusIdRef.current = null;
+    el.focus();
+  }, [renderedCount, items]);
 
   const onTileClick = (m: T, e: MouseEvent) => {
     const range = e.shiftKey ? rangeBetween(items, anchorId, m.id) : [];
@@ -76,7 +98,7 @@ export function useGridSelection<T extends WithId>(opts: {
         addMany(rangeBetween(items, from, items[next].id));
         setAnchorId(from);
       }
-      focusTile(items[next]);
+      focusTile(items[next], next);
     } else if (e.key === " " && focused) {
       e.preventDefault();
       if (e.shiftKey && from != null) addMany(rangeBetween(items, from, focused.id));

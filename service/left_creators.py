@@ -301,11 +301,23 @@ async def take_left(body: _Left, authorization: Annotated[str | None, Header()] 
     if cell is None:
         return JSONResponse({"detail": "forbidden"}, status_code=403)
     try:
-        assigned = cell_mode.read_placement()["accounts"].get(f"{body.platform}:{body.account_id}")
+        doc = cell_mode.read_placement()
+        assigned = doc["accounts"].get(f"{body.platform}:{body.account_id}")
     except (KeyError, OSError, ValueError, AttributeError, TypeError):
         return JSONResponse({"detail": {"error": "placement_unavailable"}}, status_code=503)
     if assigned != cell:
-        return JSONResponse({"detail": {"error": "not_owner"}}, status_code=403)
+        from creator_reservations import cell_owns_on_control
+        from db.engine import get_session
+        from sqlalchemy import text as sa_text
+        async with get_session() as s:
+            ok = await cell_owns_on_control(s, doc, cell, body.platform, body.account_id)
+            if not ok and assigned is None and doc.get("intake") == cell:
+                ok = account_purge.pending(body.account_id) or (await s.execute(
+                    sa_text("SELECT 1 FROM left_creators WHERE account_id = :a AND platform = :p"),
+                    {"a": body.account_id, "p": body.platform},
+                )).first() is not None
+        if not ok:
+            return JSONResponse({"detail": {"error": "not_owner"}}, status_code=403)
     import accounts
     import leak_tracker
     import platforms

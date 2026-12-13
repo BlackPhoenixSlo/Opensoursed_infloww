@@ -37,11 +37,16 @@ export interface PerfTabContext {
   isRootTab: boolean;
 }
 
+export const OP_SEEN_MAX = 500;
 const BUFFER_MAX = 500;
 const buffer: PerfEvent[] = [];
 const subs = new Set<(e: PerfEvent) => void>();
 const firstSeenByOp = new Map<string, number>();
 const lastSeenByOp = new Map<string, number>();
+
+export function perfOpSeenCount(): number {
+  return firstSeenByOp.size;
+}
 
 
 const TAB_ID_KEY = "chatterly:perf-tab-id";
@@ -153,8 +158,23 @@ function emit(evt: PerfEvent, actor?: string | null): PerfEvent | null {
 
   const first = firstSeenByOp.get(evt.opId);
   const last = lastSeenByOp.get(evt.opId);
-  if (first == null) firstSeenByOp.set(evt.opId, evt.ts);
+  if (first == null) {
+    if (firstSeenByOp.size >= OP_SEEN_MAX) {
+      const old = firstSeenByOp.keys().next().value;
+      if (old !== undefined) {
+        firstSeenByOp.delete(old);
+        lastSeenByOp.delete(old);
+      }
+    }
+    firstSeenByOp.set(evt.opId, evt.ts);
+  }
+  lastSeenByOp.delete(evt.opId);
   lastSeenByOp.set(evt.opId, evt.ts);
+  while (lastSeenByOp.size > OP_SEEN_MAX) {
+    const old = lastSeenByOp.keys().next().value;
+    if (old === undefined) break;
+    lastSeenByOp.delete(old);
+  }
 
   const totalMs = first != null ? evt.ts - first : 0;
   const stepMs = last != null ? evt.ts - last : 0;

@@ -86,7 +86,7 @@ def case_real_schema_is_fully_classified_and_matches_cell_scope_tables():
     con.close()
     runtime = {"cell_meta", "agency_copy_gate", "agency_copy_sections", "agency_copy_missing_owners",
                "agency_copy_repair", "agency_copy_policy",
-               "agency_copy_version", "creator_reservations", "creator_links", "creator_handoff_ops", "send_ops", "cell_holds",
+               "agency_copy_version", "creator_reservations", "creator_links", "creator_handoff_ops", "creator_intake_claims", "send_ops", "cell_holds",
                "employee_floor", "employee_floor_reports", "reconcile_peeks", "mass_send_proofs",
                "employee_activity_reports", "activity_snapshot_cells",
                "public_keys", "public_key_conflicts"}

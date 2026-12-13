@@ -129,6 +129,7 @@ TABLES = {
         "",
         "id scope platform account why blocks op set_by set_at released_by released_at"),
     "creator_handoff_ops": ("", "", "op batch"),
+    "creator_intake_claims": ("", "", "account_id cell user_id proven expires_at"),
     "creator_links": ("", "", "account_id gen"),
     "creator_reservations": ("",
         "",

@@ -126,6 +126,8 @@ def remote_login_start(request: Request, body: _StartBody = Body(...)) -> dict[s
             creator_reservations.admit(expected, platform)
         elif not cell_mode.is_intake():
             raise cell_mode.refusal(400, "account_required", why="a new Creator signs in on the intake Cell")
+        elif platform not in creator_reservations.ADMITTED_PLATFORMS:
+            raise cell_mode.refusal(409, "platform_not_admitted", platform=platform)
     else:
         _require_account_grant(expected, in_cells=False)
     if body.backend == remote_login.BACKEND_BROWSERBASE:

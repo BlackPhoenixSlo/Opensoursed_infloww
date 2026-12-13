@@ -6,6 +6,8 @@ export type BootStatus = "probing" | "settled" | "unreachable";
 
 export type AuthBanner = "blocked" | "slow";
 
+export const REVALIDATE_COOLDOWN_MS = 30_000;
+
 export interface UserSessionState {
   user: AuthedUserDTO | null;
   boot: BootStatus;
@@ -14,22 +16,23 @@ export interface UserSessionState {
   banner: AuthBanner | null;
   formUp: boolean;
   retries: number;
+  checkedAt?: number | null;
 }
 
 export type UserSessionAction =
   | { type: "bootStart"; snapshot: AuthedUserDTO | null }
-  | { type: "bootOk"; user: AuthedUserDTO | null }
+  | { type: "bootOk"; user: AuthedUserDTO | null; at?: number }
   | { type: "bootNetErr" }
-  | { type: "bootAuthErr" }
+  | { type: "bootAuthErr"; at?: number }
   | { type: "bootBlocked" }
   | { type: "probeSlow" }
-  | { type: "revalidateStart"; hidden: boolean }
-  | { type: "revalidateOk"; user: AuthedUserDTO | null }
+  | { type: "revalidateStart"; hidden: boolean; now?: number; force?: boolean }
+  | { type: "revalidateOk"; user: AuthedUserDTO | null; at?: number }
   | { type: "revalidateNetErr" }
-  | { type: "revalidateAuthErr" }
-  | { type: "confirmed"; user: AuthedUserDTO }
-  | { type: "unconfirmed"; user: AuthedUserDTO }
-  | { type: "logout" };
+  | { type: "revalidateAuthErr"; at?: number }
+  | { type: "confirmed"; user: AuthedUserDTO; at?: number }
+  | { type: "unconfirmed"; user: AuthedUserDTO; at?: number }
+  | { type: "logout"; at?: number };
 
 export type UserSessionEffect =
   | { type: "fetchMe"; phase: ProbePhase }
@@ -61,11 +64,12 @@ const PROBE_ACTIONS = {
   revalidate: { ok: "revalidateOk", auth: "revalidateAuthErr", net: "revalidateNetErr", blocked: "revalidateNetErr" },
 } as const;
 
-export function probeAction(phase: ProbePhase, o: MeOutcome): UserSessionAction {
+export function probeAction(phase: ProbePhase, o: MeOutcome, at?: number): UserSessionAction {
   const t = PROBE_ACTIONS[phase];
-  if (o.type === "answered") return { type: t.ok, user: o.user };
+  const stamp = at !== undefined ? { at } : {};
+  if (o.type === "answered") return { type: t.ok, user: o.user, ...stamp };
   if (o.type === "refused" && o.status === 403) return { type: t.blocked };
-  return { type: o.type === "refused" && o.status === 401 ? t.auth : t.net };
+  return o.type === "refused" && o.status === 401 ? { type: t.auth, ...stamp } : { type: t.net };
 }
 
 export type GateScreen = "loading" | "signed-in" | "retry" | "login";
@@ -80,20 +84,39 @@ export function gateScreen(
   return s.boot === "unreachable" || chatter.unreachable ? "retry" : "login";
 }
 
-function commit(state: UserSessionState, user: AuthedUserDTO | null): UserSessionStep {
-  return { state: { ...state, user }, effects: [{ type: "snapshot", user }] };
+function sameUser(a: AuthedUserDTO | null, b: AuthedUserDTO | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.user_id === b.user_id
+    && a.username === b.username
+    && a.is_admin === b.is_admin
+    && a.created_at === b.created_at
+    && (a.impersonating?.real_user_id ?? null) === (b.impersonating?.real_user_id ?? null)
+    && (a.impersonating?.real_username ?? null) === (b.impersonating?.real_username ?? null);
 }
 
-function settleBoot(state: UserSessionState, user: AuthedUserDTO | null): UserSessionStep {
+function withStamp(state: UserSessionState, at?: number): UserSessionState {
+  return at !== undefined ? { ...state, checkedAt: at } : state;
+}
+
+function commit(state: UserSessionState, user: AuthedUserDTO | null, at?: number): UserSessionStep {
+  const nextUser = sameUser(state.user, user) ? state.user : user;
+  return { state: withStamp({ ...state, user: nextUser }, at), effects: [{ type: "snapshot", user: nextUser }] };
+}
+
+function settleBoot(state: UserSessionState, user: AuthedUserDTO | null, at?: number): UserSessionStep {
   // Only boot wipes caches on an identity change; revalidation never does.
   const switched = !!state.painted && !!user && user.user_id !== state.painted.user_id;
-  const step = commit({ ...state, boot: "settled", painted: null, banner: null, retries: 0 }, user);
+  const step = commit({ ...state, boot: "settled", painted: null, banner: null, retries: 0 }, user, at);
   return switched ? { ...step, effects: [{ type: "wipeCaches" }, ...step.effects] } : step;
 }
 
-function adopt(state: UserSessionState, user: AuthedUserDTO | null, snapshot: AuthedUserDTO | null): UserSessionStep {
+function adopt(state: UserSessionState, user: AuthedUserDTO | null, snapshot: AuthedUserDTO | null, at?: number): UserSessionStep {
   return {
-    state: { user, boot: "settled", painted: null, revalidating: false, banner: null, formUp: !!user && state.formUp, retries: 0 },
+    state: withStamp(
+      { user, boot: "settled", painted: null, revalidating: false, banner: null, formUp: !!user && state.formUp, retries: 0 },
+      at,
+    ),
     effects: [{ type: "dropProbes" }, { type: "snapshot", user: snapshot }],
   };
 }
@@ -116,9 +139,9 @@ function decide(state: UserSessionState, action: UserSessionAction): UserSession
       return { state: s, effects: [{ type: "dropProbes" }, { type: "fetchMe", phase: "boot" }] };
     }
     case "bootOk":
-      return settleBoot(state, action.user);
+      return settleBoot(state, action.user, action.at);
     case "bootAuthErr":
-      return settleBoot(state, null);
+      return settleBoot(state, null, action.at);
     // Unreachable relay neither signs in nor out: a painted session rides out a restart and re-probes; else the retry screen.
     case "bootNetErr": {
       if (state.painted) {
@@ -138,20 +161,26 @@ function decide(state: UserSessionState, action: UserSessionAction): UserSession
       return { state: { ...state, banner: "slow", formUp: true }, effects: [] };
     // No-op while unreachable: only Retry re-runs the boot, so a focus can't shut the gate on a signed-in shell.
     case "revalidateStart":
+      if (action.force && state.checkedAt != null && (action.hidden || state.revalidating)) {
+        return { state: { ...state, checkedAt: null }, effects: [] };
+      }
       if (action.hidden || state.revalidating || state.boot !== "settled") return { state, effects: [] };
+      if (!action.force && action.now !== undefined && state.checkedAt != null && action.now - state.checkedAt < REVALIDATE_COOLDOWN_MS) {
+        return { state, effects: [] };
+      }
       return { state: { ...state, revalidating: true }, effects: [{ type: "fetchMe", phase: "revalidate" }] };
     case "revalidateOk":
-      return commit({ ...state, revalidating: false }, action.user);
+      return commit({ ...state, revalidating: false }, action.user, action.at);
     case "revalidateAuthErr":
-      return commit({ ...state, revalidating: false }, null);
+      return commit({ ...state, revalidating: false }, null, action.at);
     // Transient hiccup: keep the user, retry on next focus.
     case "revalidateNetErr":
       return { state: { ...state, revalidating: false }, effects: [] };
     case "confirmed":
-      return adopt(state, action.user, action.user);
+      return adopt(state, action.user, action.user, action.at);
     case "unconfirmed":
-      return adopt(state, action.user, null);
+      return adopt(state, action.user, null, action.at);
     case "logout":
-      return adopt(state, null, null);
+      return adopt(state, null, null, action.at);
   }
 }

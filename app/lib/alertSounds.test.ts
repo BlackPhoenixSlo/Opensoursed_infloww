@@ -1,7 +1,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { SALE_SOUND_FRESH_MS } from "./alertFresh";
-import { ALERT_SOUNDS, ALERT_SOUND_IDS, isAlertSoundId, playAlertOnce, playAlertSound } from "./alertSounds";
+import { ALERT_LOCK_MAX_HOLD_MS, ALERT_SOUNDS, ALERT_SOUND_IDS, closeAlertChannel, isAlertSoundId, playAlertOnce, playAlertSound } from "./alertSounds";
 
 const started: { type: string; freq: number; at: number }[] = [];
 
@@ -107,6 +107,7 @@ describe("alert sounds", () => {
       await Promise.resolve();
       expect(started).toHaveLength(1);
     } finally {
+      closeAlertChannel();
       delete (navigator as { locks?: unknown }).locks;
     }
   });
@@ -136,9 +137,11 @@ describe("playAlertOnce across windows", () => {
     },
   };
 
+  const openedTabs: Tab[] = [];
   async function openTab(blocked: boolean): Promise<Tab> {
     vi.resetModules();
     const tab = await import("./alertSounds");
+    openedTabs.push(tab);
     FakeAudioContext.blocked = blocked;
     tab.playAlertSound("s2");
     FakeAudioContext.blocked = false;
@@ -154,6 +157,7 @@ describe("playAlertOnce across windows", () => {
     started.length = 0;
   });
   afterEach(() => {
+    while (openedTabs.length) openedTabs.pop()!.closeAlertChannel();
     vi.useRealTimers();
     delete (navigator as { locks?: unknown }).locks;
   });
@@ -260,6 +264,23 @@ describe("playAlertOnce across windows", () => {
     a.playAlertOnce("m1", "s2");
     b.playAlertOnce("m1", "s2");
     await vi.advanceTimersByTimeAsync(20_000);
+    expect(started).toHaveLength(1);
+  });
+
+  it("releases the Web Lock within ALERT_LOCK_MAX_HOLD_MS while keeping BroadcastChannel dedupe for full SALE_SOUND_FRESH_MS", async () => {
+    const a = await openTab(false);
+    const b = await openTab(false);
+    started.length = 0;
+    a.playAlertOnce("sale-lock-bound", "s2", SALE_SOUND_FRESH_MS);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(started).toHaveLength(1);
+    expect(held.size).toBe(1);
+
+    await vi.advanceTimersByTimeAsync(ALERT_LOCK_MAX_HOLD_MS + 50);
+    expect(held.size).toBe(0);
+
+    b.playAlertOnce("sale-lock-bound", "s2", SALE_SOUND_FRESH_MS);
+    await vi.advanceTimersByTimeAsync(0);
     expect(started).toHaveLength(1);
   });
 });

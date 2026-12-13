@@ -370,17 +370,11 @@ def router() -> APIRouter:
         if user is None and chatter is None:
             raise HTTPException(status_code=401, detail={"error": "session_required"})
         doc = _placement()
-        placed = dict(doc["accounts"])
-        intake = doc.get("intake")
         data = sorted(c for c, row in doc["cells"].items() if row.get("role") == "data")
         async with get_session() as s:
+            import creator_reservations
             gen = int(await grant_gen(s) or 0)
-            if isinstance(intake, str) and intake in doc["cells"]:
-                from sqlalchemy import text
-                for platform, aid in (await s.execute(text(
-                        "SELECT platform, account_id FROM creator_reservations WHERE cell = :c AND state = 'active'"),
-                        {"c": intake})).all():
-                    placed.setdefault(f"{platform}:{aid}", intake)
+            placed = await creator_reservations.placed_with_intake(s, doc)
             if user is not None:
                 from accounts import get_platform
                 placed_platforms: dict[str, list[str]] = {}

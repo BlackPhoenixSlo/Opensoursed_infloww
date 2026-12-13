@@ -1057,7 +1057,7 @@ _main_loop: asyncio.AbstractEventLoop | None = None
 
 
 def _cell_stagger_key() -> str:
-    for var in ("OI_CELL_ID", "OI_SHARD", "OI_ORIGIN"):
+    for var in ("OI_CELL_ID", "OI_SHARD"):
         val = (os.environ.get(var) or "").strip()
         if val:
             return val
@@ -1085,8 +1085,13 @@ async def _periodic(
 ) -> None:
     delay = interval_s if first_after_s is None else first_after_s
     if stagger_s > 0:
-        cap = interval_s if first_after_s is None else max(0.0, interval_s - first_after_s)
-        delay += _periodic_stagger_s(label, min(stagger_s, cap))
+        if first_after_s is None:
+            floor = min(300.0, interval_s * 0.25)
+            cap = max(0.0, interval_s - floor)
+            delay = interval_s - _periodic_stagger_s(label, min(stagger_s, cap))
+        else:
+            cap = max(0.0, interval_s - first_after_s)
+            delay = first_after_s + _periodic_stagger_s(label, min(stagger_s, cap))
     while True:
         try:
             await asyncio.sleep(delay)

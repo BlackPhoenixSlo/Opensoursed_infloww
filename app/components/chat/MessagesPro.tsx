@@ -270,10 +270,30 @@ export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {
   const vaultWarmId = warmId ?? (scope.kind === "all" && linkState !== "settling" ? selected?.accountId ?? null : null);
   const warmThumbs = warmId !== null;
   const warmFanId = selected?.accountId === vaultWarmId ? selected.fanId : null;
+  const warmFanIdRef = useRef(warmFanId);
+  warmFanIdRef.current = warmFanId;
   useEffect(() => {
     if (vaultWarmId === null) return;
-    return afterDelayThenIdle(1500, () => warmVault(vaultWarmId, { thumbs: warmThumbs, fanId: warmFanId }));
-  }, [vaultWarmId, warmThumbs, warmFanId, warmVault]);
+    let cancelWarm: (() => void) | void;
+    const stopDelay = afterDelayThenIdle(1500, () => {
+      cancelWarm = warmVault(vaultWarmId, { thumbs: warmThumbs, fanId: warmFanIdRef.current });
+    });
+    return () => {
+      stopDelay();
+      cancelWarm?.();
+    };
+  }, [vaultWarmId, warmThumbs, warmVault]);
+  useEffect(() => {
+    if (vaultWarmId === null || warmFanId == null) return;
+    let cancelWarm: (() => void) | void;
+    const stopDelay = afterDelayThenIdle(1500, () => {
+      cancelWarm = warmVault(vaultWarmId, { fanId: warmFanId, mirrorFoldersOnly: true });
+    });
+    return () => {
+      stopDelay();
+      cancelWarm?.();
+    };
+  }, [vaultWarmId, warmFanId, warmVault]);
   useEffect(() => {
     if (warmId === null) return;
     return afterDelayThenIdle(15_000, () => {

@@ -90,18 +90,26 @@ export const GROUP_REPLACE_EVENT = "chatterly:group-replace";
 export function readAllLiveGroupTabs(): GroupTabRegistry[] {
   if (typeof window === "undefined") return [];
   const out: GroupTabRegistry[] = [];
+  const stale: string[] = [];
   try {
     const now = Date.now();
     for (let i = 0; i < window.localStorage.length; i++) {
       const key = window.localStorage.key(i);
       if (!key || !key.startsWith(GROUP_TAB_KEY_PREFIX)) continue;
       const raw = window.localStorage.getItem(key);
-      if (!raw) continue;
+      if (!raw) {
+        stale.push(key);
+        continue;
+      }
       try {
         const tab = cleanGroupTab(JSON.parse(raw) as unknown, now);
         if (tab) out.push(tab);
-      } catch { }
+        else stale.push(key);
+      } catch {
+        stale.push(key);
+      }
     }
+    for (const key of stale) window.localStorage.removeItem(key);
   } catch { }
   return out;
 }

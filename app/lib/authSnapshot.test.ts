@@ -78,4 +78,18 @@ describe("authSnapshot", () => {
     expect(() => clearAuthSnapshot()).not.toThrow();
     expect(readAuthSnapshot()).toBeNull();
   });
+
+  it("clearAuthSnapshot skips localStorage.removeItem when no snapshot is stored", () => {
+    const remove = vi.spyOn(Storage.prototype, "removeItem");
+    try {
+      clearAuthSnapshot();
+      writeAuthSnapshot(null);
+      expect(remove).not.toHaveBeenCalled();
+      writeAuthSnapshot(USER);
+      clearAuthSnapshot();
+      expect(remove).toHaveBeenCalledTimes(1);
+    } finally {
+      remove.mockRestore();
+    }
+  });
 });

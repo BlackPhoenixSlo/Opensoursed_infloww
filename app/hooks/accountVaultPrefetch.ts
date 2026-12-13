@@ -19,7 +19,12 @@ const THUMB_DEDUPE_CAP = 120;
 
 const warmedThumbUrls = new Set<string>();
 let cancelThumbTrickle: (() => void) | null = null;
-let cancelFolderTrickle: (() => void) | null = null;
+let activeFolderJob: { accountId: string; remaining: Set<string>; cancel: () => void } | null = null;
+
+function hasCachedPages(data: unknown): boolean {
+  const pages = (data as { pages?: unknown[] } | undefined)?.pages;
+  return Array.isArray(pages) && pages.length > 0;
+}
 
 function recordWarmedThumb(url: string): void {
   if (warmedThumbUrls.has(url)) return;
@@ -57,16 +62,20 @@ export function vaultWarmBudget(env?: WarmDeviceEnv): { thumbs: number; folders:
   if (saveData || effectiveType === "slow-2g" || effectiveType === "2g" || effectiveType === "3g") {
     return { thumbs: 12, folders: 2 };
   }
-  if (mem != null && mem <= 4) return { thumbs: 20, folders: 3 };
-  if (mem != null && mem < 8) return { thumbs: 28, folders: 5 };
+  if (mem == null || mem <= 4) return { thumbs: 20, folders: 3 };
+  if (mem < 8) return { thumbs: 28, folders: 5 };
   return { thumbs: 40, folders: 7 };
 }
 
-export function resetVaultWarmForTests(): void {
+export function cancelVaultWarm(): void {
   cancelThumbTrickle?.();
   cancelThumbTrickle = null;
-  cancelFolderTrickle?.();
-  cancelFolderTrickle = null;
+  activeFolderJob?.cancel();
+  activeFolderJob = null;
+}
+
+export function resetVaultWarmForTests(): void {
+  cancelVaultWarm();
   warmedThumbUrls.clear();
 }
 
@@ -97,9 +106,10 @@ export function pickWarmFolders(accountId: string, fanId: FanId | null, maxFolde
 }
 
 export async function prefetchAccountVault(
-  qc: QueryClient, accountId: string, opts: { chatterOnly: boolean },
+  qc: QueryClient, accountId: string, opts: { chatterOnly: boolean; isCancelled?: () => boolean },
 ): Promise<{ list: VaultMedia[]; fetched: boolean; key?: QueryKey; mirror?: boolean } | null> {
   try {
+    if (opts.isCancelled?.()) return null;
     const lists = qc.prefetchQuery({
       queryKey: vaultListsKey(accountId),
       queryFn: () => fetchAllVaultLists({ accountId, priority: BG }),
@@ -113,6 +123,7 @@ export async function prefetchAccountVault(
         ),
         staleTime: 30_000,
       });
+      if (opts.isCancelled?.()) return null;
       if (access.restricted) {
         await lists;
         return { list: [], fetched: false };
@@ -125,6 +136,7 @@ export async function prefetchAccountVault(
       ),
       staleTime: 10_000,
     }).catch(() => null);
+    if (opts.isCancelled?.()) return null;
     const mirror = vaultWholeSource(summary) === "mirror";
     const mq = mirrorItemsQuery({ accountId }, { priority: BG });
     const lq = vaultMediaQuery({ accountId }, { priority: BG });
@@ -156,7 +168,10 @@ export function warmVaultThumbs(
   const pending: string[] = [];
   const cap = Math.min(list.length, maxForModel);
   for (let i = 0; i < cap; i++) {
-    const url = vaultTileThumb(list[i], accountId);
+    const m = list[i];
+    const url = opts?.mirror
+      ? (m._thumb?.startsWith("/admin/vault-ai/thumb") ? m._thumb : "")
+      : vaultTileThumb(m, accountId);
     if (!url || warmedThumbUrls.has(url)) continue;
     pending.push(url);
   }
@@ -186,9 +201,10 @@ export function warmVaultThumbs(
     if (chunk.length > 0) preloadImages(chunk);
     if (idx < pending.length) {
       stopIdle = onIdle(pump, 1_500);
+    } else if (cancelThumbTrickle === cancel) {
+      cancelThumbTrickle = null;
     }
   };
-  pump();
 
   const cancel = () => {
     stopped = true;
@@ -196,8 +212,10 @@ export function warmVaultThumbs(
     stopIdle = null;
     stopVis?.();
     stopVis = null;
+    if (cancelThumbTrickle === cancel) cancelThumbTrickle = null;
   };
   cancelThumbTrickle = cancel;
+  pump();
   return cancel;
 }
 
@@ -207,56 +225,74 @@ export function warmAccountMirrorFolders(
   fanId: FanId | null,
   maxFolders?: number,
 ): () => void {
-  cancelFolderTrickle?.();
-  cancelFolderTrickle = null;
   const folders = pickWarmFolders(accountId, fanId, maxFolders ?? vaultWarmBudget().folders);
   if (folders.length === 0) return () => {};
   const saved = fanId != null ? loadFanState(accountId, fanId) : null;
+  const filterOpts = saved != null
+    ? { type: saved.type, sort: saved.sort === "oldest" ? "oldest" as const : "newest" as const }
+    : {};
+  const entries = folders
+    .map((folderId) => {
+      const mq = mirrorItemsQuery({ accountId, ofFolderId: folderId, ...filterOpts }, { priority: BG });
+      return { mq, key: JSON.stringify(mq.queryKey) };
+    })
+    .filter(({ mq }) => !hasCachedPages(qc.getQueryState(mq.queryKey)?.data));
+  if (entries.length === 0) return () => {};
 
+  if (
+    activeFolderJob
+    && activeFolderJob.accountId === accountId
+    && entries.every(({ key }) => activeFolderJob!.remaining.has(key))
+  ) {
+    return () => {};
+  }
+
+  activeFolderJob?.cancel();
+  activeFolderJob = null;
+
+  const remaining = new Set(entries.map((e) => e.key));
   let idx = 0;
   let stopped = false;
   let stopIdle: (() => void) | null = null;
   let stopVis: (() => void) | null = null;
-  const step = () => {
-    stopIdle = null;
-    if (stopped || idx >= folders.length) return;
-    if (typeof document !== "undefined" && document.hidden) {
-      stopVis = waitForVisible(() => {
-        stopVis = null;
-        if (!stopped && idx < folders.length) stopIdle = onIdle(step, 2_000);
-      });
-      return;
-    }
-    const folderId = folders[idx++];
-    const useSaved = saved != null && saved.listId != null && String(saved.listId) === String(folderId);
-    const mq = mirrorItemsQuery(
-      {
-        accountId,
-        ofFolderId: folderId,
-        ...(useSaved ? { type: saved.type, sort: saved.sort === "oldest" ? "oldest" : "newest" } : {}),
-      },
-      { priority: BG },
-    );
-    const state = qc.getQueryState(mq.queryKey);
-    const fresh = state?.data !== undefined && Date.now() - state.dataUpdatedAt < 30_000;
-    const next = () => {
-      if (!stopped && idx < folders.length) stopIdle = onIdle(step, 2_000);
-    };
-    if (fresh) {
-      next();
-      return;
-    }
-    void qc.prefetchInfiniteQuery(mq).catch(() => {}).finally(next);
-  };
-  stopIdle = onIdle(step, 2_000);
-
   const cancel = () => {
     stopped = true;
     stopIdle?.();
     stopIdle = null;
     stopVis?.();
     stopVis = null;
+    remaining.clear();
+    if (activeFolderJob?.cancel === cancel) activeFolderJob = null;
   };
-  cancelFolderTrickle = cancel;
+  const step = () => {
+    stopIdle = null;
+    if (stopped || idx >= entries.length) {
+      if (activeFolderJob?.cancel === cancel) activeFolderJob = null;
+      return;
+    }
+    if (typeof document !== "undefined" && document.hidden) {
+      stopVis = waitForVisible(() => {
+        stopVis = null;
+        if (!stopped && idx < entries.length) stopIdle = onIdle(step, 2_000);
+      });
+      return;
+    }
+    const { mq, key } = entries[idx++];
+    remaining.delete(key);
+    const next = () => {
+      if (!stopped && idx < entries.length) {
+        stopIdle = onIdle(step, 2_000);
+      } else if (activeFolderJob?.cancel === cancel) {
+        activeFolderJob = null;
+      }
+    };
+    if (hasCachedPages(qc.getQueryState(mq.queryKey)?.data)) {
+      next();
+      return;
+    }
+    void qc.prefetchInfiniteQuery(mq).catch(() => {}).finally(next);
+  };
+  activeFolderJob = { accountId, remaining, cancel };
+  stopIdle = onIdle(step, 2_000);
   return cancel;
 }

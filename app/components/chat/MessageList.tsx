@@ -105,15 +105,24 @@ export interface MessageListProps {
 
 const noopSubscribe = () => () => {};
 
+function isFutureDay(iso: string, now: Date): boolean {
+  const t = Date.parse(iso);
+  return Number.isFinite(t) && t > now.getTime();
+}
+
 function LiveDateSeparator({ iso }: { iso: string }) {
   const snap = () => dateDividerLabel(iso, new Date());
-  const label = useSyncExternalStore(snap() === "Today" ? ageClock.subscribe : noopSubscribe, snap, snap);
+  const now = new Date();
+  const live = dateDividerLabel(iso, now) === "Today" || isFutureDay(iso, now);
+  const label = useSyncExternalStore(live ? ageClock.subscribe : noopSubscribe, snap, snap);
   return <DateSeparator label={label} />;
 }
 
 function renderDateSep(key: string, iso: string, now: Date) {
   const label = dateDividerLabel(iso, now);
-  return label === "Today" ? <LiveDateSeparator key={key} iso={iso} /> : <DateSeparator key={key} label={label} />;
+  return label === "Today" || isFutureDay(iso, now)
+    ? <LiveDateSeparator key={key} iso={iso} />
+    : <DateSeparator key={key} label={label} />;
 }
 
 export const MessageList = memo(function MessageList(props: MessageListProps) {

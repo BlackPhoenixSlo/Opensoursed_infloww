@@ -1,7 +1,8 @@
 "use client";
 
-import { useCallback, useMemo } from "react";
+import { useCallback, useEffect, useMemo } from "react";
 
+import { registerOpenFan, trimStoragePrefix } from "@/lib/boundedStoragePrefix";
 import { type FanId } from "@/lib/fanId";
 import { createKeyedStorage } from "@/lib/storageSync";
 
@@ -11,10 +12,12 @@ export interface ScriptCursor {
 }
 
 const SCRIPT_CURSOR_EVENT = "chatterly-script-cursor-change";
+const SCRIPT_CURSOR_PREFIX = "chatterly:scriptCursor:";
+export const SCRIPT_CURSOR_CAP = 200;
 const scriptCursorStore = createKeyedStorage(SCRIPT_CURSOR_EVENT);
 
 const scriptCursorKey = (accountId: string | null, fanId: FanId | null) =>
-  accountId && fanId != null ? `chatterly:scriptCursor:${accountId}:${fanId}` : null;
+  accountId && fanId != null ? `${SCRIPT_CURSOR_PREFIX}${accountId}:${fanId}` : null;
 
 function parseScriptCursor(raw: string | null): ScriptCursor | null {
   if (!raw) return null;
@@ -33,6 +36,7 @@ export function useScriptCursor(
   accountId: string | null,
   fanId: FanId | null,
 ): [ScriptCursor | null, (next: ScriptCursor | null) => void] {
+  useEffect(() => registerOpenFan(accountId, fanId), [accountId, fanId]);
   const storageKey = useMemo(() => scriptCursorKey(accountId, fanId), [accountId, fanId]);
   const raw = scriptCursorStore.useRaw(storageKey);
   const cursor = useMemo(() => parseScriptCursor(raw), [raw]);
@@ -40,6 +44,7 @@ export function useScriptCursor(
     (next: ScriptCursor | null) => {
       if (!storageKey) return;
       scriptCursorStore.write(storageKey, next ? JSON.stringify(next) : null);
+      if (next) trimStoragePrefix(SCRIPT_CURSOR_PREFIX, storageKey, SCRIPT_CURSOR_CAP);
     },
     [storageKey],
   );

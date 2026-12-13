@@ -15,7 +15,16 @@ interface ReportPayload {
 }
 
 const DEDUPE_WINDOW_MS = 30_000;
+export const ERROR_RECENT_MAX = 200;
 const _recent = new Map<string, number>();
+
+export function recentErrorCount(): number {
+  return _recent.size;
+}
+
+export function resetRecentErrors(): void {
+  _recent.clear();
+}
 
 function dedupeKey(p: ReportPayload): string {
   const head = (p.stack || "").split("\n").slice(0, 2).join("\n");
@@ -55,7 +64,18 @@ export function reportError(
   const now = Date.now();
   const prev = _recent.get(key);
   if (prev && now - prev < DEDUPE_WINDOW_MS) return;
+  _recent.delete(key);
   _recent.set(key, now);
+  if (_recent.size > ERROR_RECENT_MAX) {
+    for (const [k, at] of _recent) {
+      if (now - at >= DEDUPE_WINDOW_MS) _recent.delete(k);
+    }
+    while (_recent.size > ERROR_RECENT_MAX) {
+      const old = _recent.keys().next().value;
+      if (old === undefined) break;
+      _recent.delete(old);
+    }
+  }
 
   controlCell().then((cellId) => relay.post("/admin/errors", payload, { cellId })).catch((postErr: unknown) => {
     console.warn("[errorReporter] failed to POST", postErr);

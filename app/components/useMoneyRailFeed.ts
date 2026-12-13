@@ -1,7 +1,7 @@
 "use client";
 
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { focusManager, useQueries, useQueryClient } from "@tanstack/react-query";
 
 import { canAccount } from "@/lib/platform";
@@ -35,6 +35,7 @@ const DETAIL_ROWS_LOOKAHEAD = 3;
 const DETAIL_ROWS_MAX = 12;
 const DETAIL_REFRESH_MIN_GAP_MS = 10_000;
 const CACHED_ROW_FRESH_MS = 60_000;
+export const SEEN_WRITE_THROTTLE_MS = 15_000;
 const LIST_STALE_MS = 5 * 60_000;
 const LIST_SAFETY_POLL_MS = 10 * 60_000;
 const LIST_ROOTS = ["notif-list"] as const;
@@ -225,14 +226,38 @@ export function useMoneyRailFeed({
   const [stored, setStored] = useState<StoredFeed>({ seenTs: 0, hydrated: false });
   // No useScope() on purpose: the rail watches every active model so money on another model is never missed.
   const { seenTs, hydrated } = stored;
+  const pendingSeenRef = useRef(0);
+  const lastSeenWriteAtRef = useRef(0);
+  const seenTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const flushSeen = useCallback(() => {
+    if (seenTimerRef.current) {
+      clearTimeout(seenTimerRef.current);
+      seenTimerRef.current = null;
+    }
+    const ts = pendingSeenRef.current;
+    if (ts <= 0) return;
+    pendingSeenRef.current = 0;
+    if (ts > readSeenTs()) {
+      writeSeenTs(ts);
+      lastSeenWriteAtRef.current = Date.now();
+    }
+  }, []);
   useEffect(() => {
     let seen = readSeenTs();
     if (!seen) {
       seen = Date.now();
       writeSeenTs(seen);
+      lastSeenWriteAtRef.current = seen;
     }
     setStored({ seenTs: seen, hydrated: true });
   }, []);
+  useEffect(() => {
+    window.addEventListener("pagehide", flushSeen);
+    return () => {
+      window.removeEventListener("pagehide", flushSeen);
+      flushSeen();
+    };
+  }, [flushSeen]);
   
   const targetAccountIds = useMemo<string[]>(
     () => resolveRailAccounts(settings, railCandidates(activeAccounts)),
@@ -308,14 +333,20 @@ export function useMoneyRailFeed({
 
   const unseen = unseenCountOf(merged, seenTs);
   useEffect(() => {
-    if (!hydrated || merged.length === 0) return;
+    if (!hydrated || !visible || merged.length === 0) return;
     if ((open ? settings.bigRows : settings.smallRows) === 0) return;
     const newest = merged[0]?.ts ?? 0;
     if (newest > seenTs) {
-      writeSeenTs(newest);
-      setStored((s) => ({ ...s, seenTs: newest }));
+      setStored((s) => (s.seenTs >= newest ? s : { ...s, seenTs: newest }));
+      pendingSeenRef.current = Math.max(pendingSeenRef.current, newest);
+      const wait = SEEN_WRITE_THROTTLE_MS - (Date.now() - lastSeenWriteAtRef.current);
+      if (wait <= 0) {
+        flushSeen();
+      } else if (!seenTimerRef.current) {
+        seenTimerRef.current = setTimeout(flushSeen, wait);
+      }
     }
-  }, [hydrated, merged, open, settings, seenTs]);
+  }, [hydrated, visible, merged, open, settings, seenTs, flushSeen]);
 
   const detailTargets = useMemo(() => {
     const want = (open ? settings.bigRows : settings.smallRows) + DETAIL_ROWS_LOOKAHEAD;

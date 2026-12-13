@@ -33,6 +33,7 @@ KEEP: dict[str, tuple[str, ...]] = {
 RAW_PURGE: dict[str, tuple[str, ...]] = {
     "send_ops": ("account",),
     "reconcile_peeks": ("account",),
+    "creator_intake_claims": ("account_id",),
 }
 RAW_KEEP: dict[str, tuple[str, ...]] = {
     "cell_holds": ("account",),

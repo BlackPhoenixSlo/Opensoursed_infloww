@@ -17,6 +17,9 @@ import { RelayError } from "./relay";
 import { resolveShareToken } from "./shareToken";
 import { serverOffset, setRelayOffset } from "./ageClock";
 import { lagInit, lagReduce, recvNow, setArrival } from "./streamExcess";
+import { registerIdentityReset } from "./identityReset";
+import { onPerfIdentity, ssePrincipal } from "./perfIdentity";
+import { canShareSse, filterSseEvents, SseSharePeer } from "./sseShare";
 
 export type { EventEnvelope, Scope } from "./eventBusReducer";
 
@@ -41,29 +44,187 @@ interface Host {
 class Stream {
   state: BusState;
   es: EventSource | null = null;
+  private esTypes = new Set<string>();
   private staleCheckTimer: ReturnType<typeof setTimeout> | null = null;
   private staleExpectedAt = 0;
+  private afterCancels = new Set<() => void>();
   private runDepth = 0;
   private disposed = false;
   private lag = lagInit();
   private sseId = "";
+  private share: SseSharePeer | null = null;
+  private localScope: Scope | null = null;
+  private localIdle = false;
+  private idleDropped = false;
+  private followerUp = false;
+  private deliveredEventId = "";
+  private resyncOnNextOpen = false;
+  readonly shareKey: string | null;
 
-  constructor(private host: Host, readonly cell: string | undefined, private clock: boolean, cursor?: { id: string; at: number }) {
+  constructor(
+    private host: Host,
+    readonly cell: string | undefined,
+    private clock: boolean,
+    shareKey: string | null = null,
+    cursor?: { id: string; at: number },
+  ) {
+    this.shareKey = shareKey;
+    this.deliveredEventId = cursor?.id ?? "";
     this.state = { ...initialBusState, jitter: host.jitter, ...(cursor && { lastEventId: cursor.id, lastIdAt: cursor.at }) };
+    this.attachShare(shareKey);
+  }
+
+  private attachShare(channelKey: string | null): SseSharePeer | null {
+    if (!canShareSse(channelKey)) return null;
+    this.share = new SseSharePeer(channelKey!, {
+      onLead: (scope, allIdle, remoteCursor, takeover) => {
+        if (this.disposed) return;
+        const nextCursor = remoteCursor || this.deliveredEventId;
+        const now = Date.now();
+        this.state = {
+          ...this.state,
+          paused: false,
+          scope: null,
+          restart: null,
+          retry: null,
+          ...(nextCursor && { lastEventId: nextCursor, lastIdAt: now }),
+        };
+        if (nextCursor) this.deliveredEventId = nextCursor;
+        if (takeover) this.resyncOnNextOpen = true;
+        if (scope) {
+          this.run(decide(this.state, { type: "SetScope", scope, now }));
+          if (allIdle && !this.state.idle) this.run(decide(this.state, { type: "Idle" }));
+        }
+      },
+      onDemote: () => {
+        if (this.disposed) return;
+        this.resyncOnNextOpen = false;
+        this.followerUp = this.state.reported === "up";
+        for (const cancel of this.afterCancels) cancel();
+        this.afterCancels.clear();
+        this.run(decide(this.state, { type: "Pause" }));
+        this.clearStaleTimer();
+      },
+      onDemandChange: (scope, allIdle) => {
+        if (this.disposed || !this.share?.isLeader()) return;
+        if (scope && this.state.scope !== scope) {
+          this.run(decide(this.state, { type: "SetScope", scope, now: Date.now() }));
+        }
+        if (allIdle && !this.state.idle) {
+          this.run(decide(this.state, { type: "Idle" }));
+        } else if (!allIdle && this.state.idle) {
+          this.run(decide(this.state, { type: "Active", from: this.deliveredEventId || null, now: Date.now(), skip: new Set() }));
+        }
+      },
+      onPeerType: (eventType) => {
+        if (!this.disposed && this.es && !NOT_NATIVE.has(eventType)) this.attachNativeListener(this.es, eventType);
+      },
+      onRemoteEvents: (events, lastEventId) => {
+        if (this.disposed) return;
+        if (lastEventId) {
+          const now = Date.now();
+          this.deliveredEventId = lastEventId;
+          this.state = { ...this.state, lastEventId, lastIdAt: now, lastEventAt: now };
+        }
+        this.deliverLocal(events);
+      },
+      onRemoteState: (connected, lastEventId) => {
+        if (this.disposed) return;
+        if (lastEventId) {
+          this.deliveredEventId = lastEventId;
+          this.state = { ...this.state, lastEventId, lastIdAt: Date.now() };
+        }
+        if (connected !== this.followerUp) {
+          this.followerUp = connected;
+          this.host.streamState(this, connected ? "up" : "down");
+        }
+      },
+      onRemoteCursor: (lastEventId) => {
+        if (this.disposed || !lastEventId) return;
+        const now = Date.now();
+        this.deliveredEventId = lastEventId;
+        this.state = { ...this.state, lastEventId, lastIdAt: now, lastEventAt: now };
+      },
+      onRemoteClock: (offsetMs) => {
+        if (!this.disposed && this.clock) setRelayOffset(offsetMs);
+      },
+      readConnected: () => isConnected(this.state, this.ready(), Date.now()),
+      readLastEventId: () => this.deliveredEventId,
+    });
+    return this.share;
+  }
+
+  recreateShare(shareKey: string | null) {
+    if (this.disposed) return;
+    this.share?.dispose();
+    this.share = null;
+    this.resyncOnNextOpen = false;
+    for (const cancel of this.afterCancels) cancel();
+    this.afterCancels.clear();
+    if (this.es || this.state.scope) {
+      this.run(decide(this.state, { type: "Pause" }));
+      this.clearStaleTimer();
+    }
+    const share = this.attachShare(shareKey);
+    if (share) {
+      if (this.localScope) share.updateLocal(this.localScope, this.localIdle, [...this.host.byType.keys()]);
+    } else if (this.localScope) {
+      const now = Date.now();
+      this.state = { ...this.state, paused: false, scope: null, restart: null, retry: null };
+      this.run(decide(this.state, { type: "SetScope", scope: this.localScope, now }));
+      if (this.localIdle && !this.state.idle) this.run(decide(this.state, { type: "Idle" }));
+    }
   }
 
   connected(): boolean {
+    if (this.share && !this.share.isLeader()) return this.followerUp;
     return isConnected(this.state, this.ready(), Date.now());
   }
 
   send(ev: BusInput) {
-    if (!this.disposed) this.run(decide(this.state, ev));
+    if (this.disposed) return;
+    if (this.share) {
+      if (ev.type === "SetScope") {
+        this.localScope = ev.scope;
+        this.share.updateLocal(this.localScope, this.localIdle, [...this.host.byType.keys()]);
+        if (!this.share.isLeader()) return;
+        const effective = this.share.effectiveScope() ?? ev.scope;
+        this.run(decide(this.state, { ...ev, scope: effective }));
+        return;
+      }
+      if (ev.type === "Idle") {
+        this.localIdle = true;
+        this.share.updateLocal(this.localScope, this.localIdle, [...this.host.byType.keys()]);
+        if (!this.share.isLeader() || !this.share.effectiveIdle()) return;
+      } else if (ev.type === "Active") {
+        const missed = this.idleDropped;
+        this.localIdle = false;
+        this.idleDropped = false;
+        this.share.updateLocal(this.localScope, this.localIdle, [...this.host.byType.keys()]);
+        if (!this.share.isLeader()) {
+          if (missed) this.host.runBatch(() => this.host.emit("resync", {}));
+          return;
+        }
+        if (!this.state.idle) {
+          if (missed) this.host.runBatch(() => this.host.emit("resync", {}));
+          return;
+        }
+      } else if (ev.type === "Woke" && !this.share.isLeader()) {
+        this.share.poke();
+        return;
+      }
+    }
+    this.run(decide(this.state, ev));
   }
 
   dispose() {
     this.send({ type: "Pause" });
     this.disposed = true;
     this.clearStaleTimer();
+    for (const cancel of this.afterCancels) cancel();
+    this.afterCancels.clear();
+    this.share?.dispose();
+    this.share = null;
   }
 
   kick() {
@@ -71,6 +232,10 @@ class Stream {
   }
 
   attach(type: string) {
+    if (this.share && !this.share.isLeader()) {
+      if (!NOT_NATIVE.has(type)) this.share.broadcastSub(type);
+      return;
+    }
     if (this.es && !NOT_NATIVE.has(type)) this.attachNativeListener(this.es, type);
   }
 
@@ -133,15 +298,21 @@ class Stream {
         if (fx.cause) sseLost(this);
         this.es?.close();
         this.es = null;
+        this.esTypes.clear();
         return;
       case "After": {
         let frame: number | null = null;
-        const fire = () => {
+        const cancel = () => {
           clearTimeout(timer);
           if (frame !== null) cancelAnimationFrame(frame);
+          this.afterCancels.delete(cancel);
+        };
+        const fire = () => {
+          cancel();
           this.send(fx.fire);
         };
         const timer = setTimeout(fire, fx.ms);
+        this.afterCancels.add(cancel);
         if (fx.frame && typeof requestAnimationFrame === "function" && (typeof document === "undefined" || document.visibilityState !== "hidden")) {
           frame = requestAnimationFrame(fire);
         }
@@ -154,6 +325,7 @@ class Stream {
         this.applyAll(this.cell === undefined ? fx.events : fx.events.map((q) => this.namedResync(q, this.cell!)));
         return;
       case "NotifyConnected":
+        this.share?.broadcastState(fx.link === "up", this.deliveredEventId);
         this.host.streamState(this, fx.link);
         return;
       case "Renew": {
@@ -170,10 +342,23 @@ class Stream {
     const es = new EventSource(url);
     watchSse(this, es);
     this.es = es;
+    this.esTypes.clear();
     this.sseId = "";
     if (this.state.quietSince === 0) this.state = { ...this.state, quietSince: Date.now() };
 
-    es.onopen = () => { if (this.es === es) this.send({ type: "Opened", now: Date.now(), ready: this.ready() }); };
+    es.onopen = () => {
+      if (this.es !== es) return;
+      const hadReducerResync = this.state.resyncOnOpen && !this.state.idle;
+      this.send({ type: "Opened", now: Date.now(), ready: this.ready() });
+      if (this.resyncOnNextOpen) {
+        this.resyncOnNextOpen = false;
+        if (!hadReducerResync) {
+          const ev: Queued = this.cell === undefined ? ["resync", {}] : this.namedResync(["resync", {}], this.cell);
+          this.deliverLocal([ev]);
+        }
+      }
+      if (this.connected()) this.share?.broadcastState(true, this.deliveredEventId);
+    };
     es.onmessage = (msg) => this.frame(es, msg, (raw) => [["message", parse(raw)]]);
     es.onerror = () => {
       if (this.es !== es) return;
@@ -192,9 +377,17 @@ class Stream {
       if (NOT_NATIVE.has(type)) continue;
       this.attachNativeListener(es, type);
     }
+    if (this.share) {
+      for (const type of this.share.peerTypes()) {
+        if (NOT_NATIVE.has(type)) continue;
+        this.attachNativeListener(es, type);
+      }
+    }
   }
 
   private attachNativeListener(es: EventSource, type: string) {
+    if (this.esTypes.has(type)) return;
+    this.esTypes.add(type);
     es.addEventListener(type, (msg) => this.frame(es, msg as MessageEvent, (raw) => [[type, parse(raw)]]));
   }
 
@@ -206,6 +399,10 @@ class Stream {
     const events = read(msg.data, at);
     this.stamp(events, at);
     this.send({ type: "Frame", now: Date.now(), ready: this.ready(), id: id ?? idLine, events, ...(ping && { ping }) });
+    if (ping && this.share?.isLeader() && this.state.flush === null) {
+      if (this.state.lastEventId) this.deliveredEventId = this.state.lastEventId;
+      this.share.broadcastCursor(this.deliveredEventId);
+    }
   }
 
   private stamp(events: Queued[], at: number) {
@@ -221,9 +418,11 @@ class Stream {
   private pingEvents(p: EventEnvelope, at: number): Queued[] {
     this.lag = lagReduce(this.lag, { type: "ping", st: p.__st, at }).state;
     if (this.clock && typeof p.ts === "number" && Number.isFinite(p.ts)) {
-      setRelayOffset(serverOffset(p.ts * 1000, Date.now()));
+      const off = serverOffset(p.ts * 1000, Date.now());
+      setRelayOffset(off);
+      this.share?.broadcastClock(off);
     }
-    if (!this.host.byType.has("ping")) return [];
+    if (!this.host.byType.has("ping") && !this.share?.hasPeerType("ping")) return [];
     const fresh = p.fresh;
     return fresh && typeof fresh === "object" && !Array.isArray(fresh) ? [["ping", p]] : [];
   }
@@ -234,8 +433,28 @@ class Stream {
 
   private applyAll(events: Queued[]) {
     if (!events.length) return;
+    const safeCursor = this.state.flush === null ? this.state.lastEventId : this.deliveredEventId;
+    if (this.state.flush === null && this.state.lastEventId) {
+      this.deliveredEventId = this.state.lastEventId;
+    }
+    this.share?.broadcastEvents(events, safeCursor);
+    if (this.share) {
+      this.deliverLocal(events);
+      return;
+    }
     this.host.runBatch(() => {
       for (const [t, e] of events) this.host.emit(t, e);
+    });
+  }
+
+  private deliverLocal(events: Queued[]) {
+    const filtered = filterSseEvents(events, this.localScope, this.localIdle);
+    if (this.localIdle && filtered.length < filterSseEvents(events, this.localScope, false).length) {
+      this.idleDropped = true;
+    }
+    if (!filtered.length) return;
+    this.host.runBatch(() => {
+      for (const [t, e] of filtered) this.host.emit(t, e);
     });
   }
 
@@ -249,7 +468,7 @@ class Stream {
     if (!Array.isArray(members)) return [];
     const events: Queued[] = [];
     for (const m of members) {
-      if (typeof m?.type !== "string" || !this.host.byType.has(m.type)) continue;
+      if (typeof m?.type !== "string" || (!this.host.byType.has(m.type) && !this.share?.hasPeerType(m.type))) continue;
       events.push([m.type, (m.data ?? {}) as EventEnvelope]);
     }
     return events;
@@ -339,6 +558,61 @@ class EventBus implements Host {
     return () => { this.blockedListeners.delete(fn); };
   };
 
+  private shareKeyFor(cell: string | undefined, m?: CellMap | null): string | null {
+    if (cell !== undefined) {
+      const map = m ?? this.map ?? currentCellMap();
+      return map ? `${map.actor}:${map.grant_gen}:${cell}` : null;
+    }
+    const p = ssePrincipal();
+    return p ? `${p}:legacy` : null;
+  }
+
+  private onBfcRestore() {
+    for (const s of this.streams.values()) {
+      s.recreateShare(this.shareKeyFor(s.cell));
+    }
+  }
+
+  private syncLegacyShare() {
+    if (cellMode()) return;
+    const nextKey = this.shareKeyFor(undefined);
+    const cur = this.streams.get("");
+    if (cur) {
+      if (cur.shareKey === nextKey) return;
+      cur.dispose();
+      this.streams.delete("");
+      this.cursors.delete("");
+      this.idleFrom.delete("");
+      if (this.legacyUp) {
+        this.legacyUp = false;
+        for (const { fn } of this.stateListeners) notify(fn, false);
+        for (const fn of this.streamListeners) safe2(fn, { connected: false, accounts: null });
+      }
+    }
+    if (this.scope && nextKey) {
+      this.legacy().send({ type: "SetScope", scope: this.scope, now: Date.now() });
+    }
+  }
+
+  resetIdentity() {
+    this.cursors.clear();
+    this.idleFrom.clear();
+    this.heard.clear();
+    this.map = null;
+    for (const s of this.streams.values()) s.dispose();
+    this.streams.clear();
+    if (this.legacyUp) {
+      this.legacyUp = false;
+      for (const { fn } of this.stateListeners) notify(fn, false);
+      for (const fn of this.streamListeners) safe2(fn, { connected: false, accounts: null });
+    }
+    if (this.cells !== INITIAL_CELL_BUS) {
+      const prev = this.cells;
+      this.cells = INITIAL_CELL_BUS;
+      this.publish(prev);
+    }
+  }
+
   private ensureWake() {
     if (this.wakeOff || typeof window === "undefined") return;
     const wake = (shown: boolean) => {
@@ -347,11 +621,16 @@ class EventBus implements Host {
     };
     const woke = () => wake(false);
     const shown = () => { if (document.visibilityState === "visible") wake(true); };
+    const onPageShow = (e: PageTransitionEvent) => { if (e.persisted) this.onBfcRestore(); };
+    const offIdentity = onPerfIdentity(() => this.syncLegacyShare());
     window.addEventListener("online", woke);
+    window.addEventListener("pageshow", onPageShow);
     document.addEventListener("visibilitychange", shown);
     this.wakeOff = () => {
       window.removeEventListener("online", woke);
+      window.removeEventListener("pageshow", onPageShow);
       document.removeEventListener("visibilitychange", shown);
+      offIdentity();
     };
   }
 
@@ -378,6 +657,8 @@ class EventBus implements Host {
     this.watching = null;
     this.wakeOff?.();
     this.wakeOff = null;
+    for (const s of this.streams.values()) s.dispose();
+    this.streams.clear();
   }
 
   idle(on: boolean) {
@@ -464,7 +745,7 @@ class EventBus implements Host {
   private legacy(): Stream {
     let s = this.streams.get("");
     if (!s) {
-      s = new Stream(this, undefined, true);
+      s = new Stream(this, undefined, true, this.shareKeyFor(undefined));
       this.streams.set("", s);
       if (this.idling) { this.noteIdleFrom("", s); s.send({ type: "Idle" }); }
     }
@@ -519,11 +800,16 @@ class EventBus implements Host {
     }
     this.resetMapLoad();
     const sameGrant = this.map?.actor === m.actor && this.map.grant_gen === m.grant_gen;
-    if (!sameGrant) { this.cursors.clear(); this.idleFrom.clear(); }
+    if (!sameGrant) {
+      this.cursors.clear();
+      this.idleFrom.clear();
+      for (const s of this.streams.values()) s.dispose();
+      this.streams.clear();
+    }
     this.map = m;
     const prev = this.cells;
-    this.cells = cellBusReducer(prev, { type: "Plan", map: m, scope: this.scope, proto: pageProto() });
-    const diff = streamDiff(prev.planned, this.cells.planned);
+    this.cells = cellBusReducer(sameGrant ? prev : INITIAL_CELL_BUS, { type: "Plan", map: m, scope: this.scope, proto: pageProto() });
+    const diff = streamDiff(sameGrant ? prev.planned : [], this.cells.planned);
     for (const cell of diff.close) {
       const stream = this.streams.get(cell);
       if (sameGrant && stream?.state.lastEventId) this.cursors.set(cell, { id: stream.state.lastEventId, at: stream.state.lastIdAt });
@@ -532,7 +818,7 @@ class EventBus implements Host {
     }
     for (const p of diff.rescope) this.streams.get(p.cell)?.send({ type: "SetScope", scope: p.scope, now: Date.now() });
     for (const p of diff.open) {
-      const s = new Stream(this, p.cell, p.cell === m.control, this.cursors.get(p.cell));
+      const s = new Stream(this, p.cell, p.cell === m.control, this.shareKeyFor(p.cell, m), this.cursors.get(p.cell));
       this.cursors.delete(p.cell);
       this.streams.set(p.cell, s);
       if (this.idling) { this.noteIdleFrom(p.cell, s); s.send({ type: "Idle" }); }
@@ -588,3 +874,4 @@ function notify(fn: StateFn, connected: boolean) {
 }
 
 export const eventBus = new EventBus();
+registerIdentityReset(() => eventBus.resetIdentity());

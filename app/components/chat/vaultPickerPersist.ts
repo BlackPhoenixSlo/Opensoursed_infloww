@@ -1,22 +1,28 @@
+import { trimStoragePrefix } from "@/lib/boundedStoragePrefix";
 import type { FanId } from "@/lib/fanId";
 import { isStatsSort } from "./vaultPickerStats";
 import type { PickerFanState } from "./vaultPickerFilters";
 
 export const MRU_CAP = 3;
+export const VAULT_FAN_STORAGE_CAP = 200;
+const VAULT_STATE_PREFIX = "chatterly:vault-state:";
+const VAULT_MRU_PREFIX = "chatterly:vault-mru:";
+const VAULT_COUNTS_PREFIX = "chatterly:vault-folder-counts:";
+const VAULT_COUNTS_CAP = 50;
 
 export function fanStateKey(accountId: string | null, fanId: FanId | null): string | null {
   if (!accountId || fanId == null) return null;
-  return `chatterly:vault-state:${accountId}:${fanId}`;
+  return `${VAULT_STATE_PREFIX}${accountId}:${fanId}`;
 }
 
 export function fanMruKey(accountId: string | null, fanId: FanId | null): string | null {
   if (!accountId || fanId == null) return null;
-  return `chatterly:vault-mru:${accountId}:${fanId}`;
+  return `${VAULT_MRU_PREFIX}${accountId}:${fanId}`;
 }
 
 export function accountCountsKey(accountId: string | null): string | null {
   if (!accountId) return null;
-  return `chatterly:vault-folder-counts:${accountId}`;
+  return `${VAULT_COUNTS_PREFIX}${accountId}`;
 }
 
 export function initialCapForScroll(scrollTop: number, step: number, maxCap = 240): number {
@@ -51,12 +57,16 @@ export function loadFanState(accountId: string | null, fanId: FanId | null): Pic
   }
 }
 
-export function saveFanState(accountId: string | null, fanId: FanId | null, state: PickerFanState): void {
+export function saveFanState(accountId: string | null, fanId: FanId | null, state: PickerFanState): boolean {
   const k = fanStateKey(accountId, fanId);
-  if (!k || typeof window === "undefined") return;
+  if (!k || typeof window === "undefined") return false;
   try {
     window.localStorage.setItem(k, JSON.stringify(state));
-  } catch { }
+    trimStoragePrefix(VAULT_STATE_PREFIX, k, VAULT_FAN_STORAGE_CAP);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function loadFanMru(accountId: string | null, fanId: FanId | null): FanId[] {
@@ -76,6 +86,7 @@ export function saveFanMru(accountId: string | null, fanId: FanId | null, mru: F
   if (!k || typeof window === "undefined") return;
   try {
     window.localStorage.setItem(k, JSON.stringify(mru.slice(0, MRU_CAP)));
+    trimStoragePrefix(VAULT_MRU_PREFIX, k, VAULT_FAN_STORAGE_CAP);
   } catch { }
 }
 
@@ -101,5 +112,6 @@ export function bumpAccountCount(accountId: string | null, folderId: FanId): voi
     const cur = loadAccountCounts(accountId);
     cur[String(folderId)] = (cur[String(folderId)] || 0) + 1;
     window.localStorage.setItem(k, JSON.stringify(cur));
+    trimStoragePrefix(VAULT_COUNTS_PREFIX, k, VAULT_COUNTS_CAP);
   } catch { }
 }

@@ -139,20 +139,24 @@ async def take(body: Annotated[dict, Body()], authorization: Annotated[str | Non
     if cell is None:
         return JSONResponse({"detail": "forbidden"}, status_code=403)
     try:
-        placed = {k: c for k, c in cell_mode.read_placement()["accounts"].items() if c == cell}
+        doc = cell_mode.read_placement()
+        _ = doc["accounts"]
     except (KeyError, OSError, ValueError, AttributeError, TypeError):
         return JSONResponse({"detail": {"error": "placement_unavailable"}}, status_code=503)
 
-    def mine(platform: object, aid: object) -> bool:
-        return isinstance(platform, str) and isinstance(aid, str) and f"{platform}:{aid}" in placed
-
     raw = body.get("rows") if isinstance(body.get("rows"), list) else []
     rows = [(r["platform"], row) for r in raw if (row := _row(r)) is not None]
-    pinned = {(p[0], p[2]) for p in body.get("pinned") or []
-              if isinstance(p, list) and len(p) == 3 and isinstance(p[0], str) and mine(p[1], p[2])}
     filed: set[str] = set()
     n = 0
     async with get_session() as s:
+        import creator_reservations
+        placed = {k: c for k, c in (await creator_reservations.placed_with_intake(s, doc)).items() if c == cell}
+
+        def mine(platform: object, aid: object) -> bool:
+            return isinstance(platform, str) and isinstance(aid, str) and f"{platform}:{aid}" in placed
+
+        pinned = {(p[0], p[2]) for p in body.get("pinned") or []
+                  if isinstance(p, list) and len(p) == 3 and isinstance(p[0], str) and mine(p[1], p[2])}
         grants = set((await s.execute(select(UserAccount.user_id, UserAccount.account_id).where(
             tuple_(UserAccount.user_id, UserAccount.account_id).in_(
                 {(v["agency_user_id"], v["account_id"]) for _, v in rows})))).all())

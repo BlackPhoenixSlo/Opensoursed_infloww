@@ -3,7 +3,7 @@ import { persistJSON, readJSON } from "./persist";
 import type { AuthedUserDTO } from "@/contexts/UserContext";
 
 // `chatterly:` prefix is load-bearing: wipeIdentityStorage() sweeps it on every identity flip, so no snapshot outlives its principal.
-const AUTH_SNAPSHOT_KEY = "chatterly:auth-snapshot:v1";
+export const AUTH_SNAPSHOT_KEY = "chatterly:auth-snapshot:v1";
 const SNAPSHOT_TTL_MS = 3 * 24 * 60 * 60 * 1000;
 const AUTH_SNAPSHOT_REFRESH_MS = 6 * 60 * 60 * 1000;
 
@@ -36,5 +36,9 @@ export function writeAuthSnapshot(user: AuthedUserDTO | null): void {
 
 export function clearAuthSnapshot(): void {
   if (typeof window === "undefined") return;
-  try { window.localStorage.removeItem(AUTH_SNAPSHOT_KEY); } catch { }
+  try {
+    if (window.localStorage.getItem(AUTH_SNAPSHOT_KEY) !== null) {
+      window.localStorage.removeItem(AUTH_SNAPSHOT_KEY);
+    }
+  } catch { }
 }

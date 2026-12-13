@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { notifyManager, type QueryClient } from "@tanstack/react-query";
 
 import { relay } from "@/lib/relay";
+import { registerIdentityReset } from "@/lib/identityReset";
 import { eventBus } from "@/lib/events";
 import { relayNow } from "@/lib/ageClock";
 import { fanIdFromParam, isValidFanId, sameUserId, type FanId } from "@/lib/fanId";
@@ -235,8 +236,29 @@ export function nameLateToasts(qc: QueryClient): () => void {
 }
 
 export const MISS_TTL_MS = 60_000;
+export const MISSED_USERNAME_MAX = 200;
 const missedAt = new Map<string, number>();
 const inflightLookups = new Map<string, Promise<FanId | null>>();
+
+export function missedUsernameCount(): number {
+  return missedAt.size;
+}
+
+function recordMiss(key: string, now: number): void {
+  missedAt.delete(key);
+  missedAt.set(key, now);
+  if (missedAt.size <= MISSED_USERNAME_MAX) return;
+  for (const [k, at] of missedAt) {
+    if (now - at >= MISS_TTL_MS) missedAt.delete(k);
+  }
+  while (missedAt.size > MISSED_USERNAME_MAX) {
+    const old = missedAt.keys().next().value;
+    if (old === undefined) break;
+    missedAt.delete(old);
+  }
+}
+
+registerIdentityReset(() => missedAt.clear());
 
 export async function resolveUsernameId(
   accountId: string,
@@ -264,13 +286,13 @@ export async function resolveUsernameId(
       // Keep the id as sent: Number() truncated a Fansly snowflake and keyed the cache off an id nothing else looks up.
       const id = u?.id;
       if (!isValidFanId(id)) {
-        missedAt.set(key, Date.now());
+        recordMiss(key, Date.now());
         return null;
       }
       seedName(qc, accountId, id, { ...u, username: u.username || username });
       return id;
     } catch {
-      missedAt.set(key, Date.now());
+      recordMiss(key, Date.now());
       return null;
     } finally {
       inflightLookups.delete(key);

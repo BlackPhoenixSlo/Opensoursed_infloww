@@ -39,8 +39,10 @@ vi.mock("@/contexts/EmployeeContext", () => ({ EmployeeProvider: pass }));
 vi.mock("@/contexts/ScopeContext", () => ({ ScopeProvider: pass, useDropWatcherScope: vi.fn() }));
 vi.mock("@/hooks/useAccounts", () => ({ useWatcherAccounts: () => [] }));
 
+import { useQueryClient } from "@tanstack/react-query";
 import Providers, { createAppQueryClient } from "./providers";
 import { shownFor } from "@/lib/ofMirrorStatsLastGood";
+import { INACTIVE_FAMILY_CAPS } from "@/lib/rqBounds";
 
 describe("Providers mount", () => {
   afterEach(() => {
@@ -55,6 +57,24 @@ describe("Providers mount", () => {
     expect(log).toEqual(["install", "listen"]);
     unmount();
     expect(log.slice(2).sort()).toEqual(["uninstall", "unlisten"]);
+  });
+
+  it("bounds inactive per-fan queries inside Providers", async () => {
+    let qc!: ReturnType<typeof useQueryClient>;
+    function Capture() {
+      qc = useQueryClient();
+      return null;
+    }
+    const { unmount } = render(<Providers><Capture /></Providers>);
+    try {
+      for (let i = 0; i < 25; i++) qc.setQueryData(["msg-attribution", "a1", i], { i });
+      await Promise.resolve();
+      expect(qc.getQueryCache().findAll({ queryKey: ["msg-attribution"] })).toHaveLength(
+        INACTIVE_FAMILY_CAPS["msg-attribution"],
+      );
+    } finally {
+      unmount();
+    }
   });
 
   it.each<[string, boolean, unknown, string[]]>([
