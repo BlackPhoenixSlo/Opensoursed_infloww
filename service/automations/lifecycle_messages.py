@@ -166,29 +166,36 @@ async def renew_off_fan_ids(account_id, fan_ids, now: datetime) -> set[int]:
         return set()
     import permission_cache
     import read_cache
+    aid = str(account_id)
     tables = ("subscriber_crawl", "subscriber_snapshot")
-    key = ("renew_off_snapshot", str(account_id))
-    hit, cached = read_cache.get(tables, key, ttl_s=permission_cache.SEND_GATE_TTL_S)
-    if hit:
-        crawl, pairs = cached
-    else:
+    crawl_key = ("last_crawl", aid)
+    c_hit, crawl = read_cache.get(tables, crawl_key, ttl_s=permission_cache.SEND_GATE_TTL_S)
+    if not c_hit:
+        st_c = read_cache.stamp(tables)
+        crawl = await _last_crawl(aid)
+        read_cache.store(tables, crawl_key, crawl, st_c, ttl_s=permission_cache.SEND_GATE_TTL_S)
+    if crawl is None or now - crawl > RENEW_SNAPSHOT_MAX_AGE:
+        return set()
+    sorted_ids = tuple(sorted(ids))
+    key = ("renew_off_fans", aid, sorted_ids)
+    hit, pairs = read_cache.get(tables, key, ttl_s=permission_cache.SEND_GATE_TTL_S)
+    if not hit:
         st = read_cache.stamp(tables)
-        crawl = await _last_crawl(account_id)
-        if crawl is None:
-            pairs = ()
-        else:
-            async with get_session() as s:
+        found: list[tuple[int, datetime | None]] = []
+        async with get_session() as s:
+            for i in range(0, len(sorted_ids), 400):
+                chunk = sorted_ids[i:i + 400]
                 rows = (await s.execute(
                     select(SubscriberSnapshot.fan_id, SubscriberSnapshot.expired_at).where(
-                        SubscriberSnapshot.account_id == str(account_id),
+                        SubscriberSnapshot.account_id == aid,
+                        SubscriberSnapshot.fan_id.in_(chunk),
                         SubscriberSnapshot.seen_at == crawl,
                         SubscriberSnapshot.renew_on.is_(False),
                     ))).all()
-            pairs = tuple((int(r[0]), r[1]) for r in rows)
-        read_cache.store(tables, key, (crawl, pairs), st, ttl_s=permission_cache.SEND_GATE_TTL_S)
-    if crawl is None or now - crawl > RENEW_SNAPSHOT_MAX_AGE:
-        return set()
-    return {fid for fid, exp in pairs if fid in ids and (exp is None or exp > now)}
+                found.extend((int(r[0]), r[1]) for r in rows)
+        pairs = tuple(found)
+        read_cache.store(tables, key, pairs, st, ttl_s=permission_cache.SEND_GATE_TTL_S)
+    return {fid for fid, exp in pairs if exp is None or exp > now}
 
 
 _roster_locks: dict[str, asyncio.Lock] = {}

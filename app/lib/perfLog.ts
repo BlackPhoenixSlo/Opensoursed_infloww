@@ -4,7 +4,7 @@ import { cellMode } from "@/lib/cellFlag";
 import { currentCellMap, onCellMap } from "@/lib/cellMap";
 import { onIdle } from "@/lib/idle";
 import { onPerfIdentity, perfActor, perfPrincipal } from "@/lib/perfIdentity";
-import { perfKindOk, perfMeta, perfPhaseOk } from "@/lib/perfKinds";
+import { perfKindOk, perfMeta, perfPhaseOk, perfRoute } from "@/lib/perfKinds";
 import { chatterStats, noteTick, startChatterFacts } from "@/lib/chatterFacts";
 import { CAPPED_KINDS, createObservers, type EventEntry, rollingCap } from "@/lib/perfObservers";
 import { takeReloadCause, uaFamily } from "@/lib/reloadCause";
@@ -256,13 +256,15 @@ function currentRoute(): string | undefined {
 }
 
 export function perfRouteChange(from: string, to: string, ms: number): void {
-  if (!from || !to || from === to) return;
+  const nf = perfRoute(from);
+  const nt = perfRoute(to);
+  if (!nf || !nt || nf === nt) return;
   emit({
     opId: perfOpId("route.change"),
     kind: "route.change",
     phase: "done",
     ts: nowMs(),
-    meta: { from, to, ms: Math.round(Math.max(0, ms)), tabAgeS: perfTabAgeS() },
+    meta: { from: nf, to: nt, ms: Math.round(Math.max(0, ms)), tabAgeS: perfTabAgeS() },
   });
 }
 
@@ -292,13 +294,14 @@ function recordSlow(entries: EventEntry[]): void {
       drainSlowInteractions();
       slowActor = actor;
     }
-    if (slow.seen.includes(id)) continue;
+    const isRepeat = slow.seen.includes(id);
+    if (isRepeat && !slow.seenBucket[id]) continue;
     const inputMs = typeof e.startTime === "number" && typeof e.processingStart === "number" && e.processingStart >= e.startTime
       ? e.processingStart - e.startTime : undefined;
     const procMs = typeof e.processingStart === "number" && typeof e.processingEnd === "number" && e.processingEnd >= e.processingStart
       ? e.processingEnd - e.processingStart : undefined;
     slow = slowReduce(slow, {
-      type: "entry", id, name: slowName(e.target ?? null), duration: e.duration, inputMs, procMs, route: currentRoute(),
+      type: "entry", id, name: isRepeat ? "" : slowName(e.target ?? null), duration: e.duration, inputMs, procMs, route: isRepeat ? undefined : currentRoute(),
     });
   }
 }
@@ -323,9 +326,9 @@ function drainSlowInteractions(): void {
   const buckets = slow.buckets;
   slow = slowReduce(slow, { type: "drain" });
   const age = perfTabAgeS();
-  for (const [name, b] of Object.entries(buckets)) {
+  for (const b of Object.values(buckets)) {
     const meta: Record<string, unknown> = {
-      ...(name ? { name } : {}),
+      ...(b.name ? { name: b.name } : {}),
       count: b.count,
       maxMs: b.maxMs,
       ...(b.maxInputMs != null ? { maxInputMs: b.maxInputMs } : {}),

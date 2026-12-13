@@ -73,6 +73,7 @@ export interface VaultPickerTileProps {
   fanId: FanId | null;
   sheetTile: string | undefined;
   useLocalVault: boolean;
+  eager?: boolean;
   blurCls: string;
   captionOn: boolean;
   fanEntry: FanVaultEntry | undefined;
@@ -92,7 +93,7 @@ export interface VaultPickerTileProps {
 }
 
 export const VaultPickerTile = memo(function VaultPickerTile({
-  m, selected, accountId, fanId, sheetTile, useLocalVault, blurCls, captionOn,
+  m, selected, accountId, fanId, sheetTile, useLocalVault, eager = useLocalVault, blurCls, captionOn,
   fanEntry, stat, onWall, wallCents, hover, photoHover, firstTileRef,
   onTileClick, onAttach, onPreview, onDetails, onPreloadDetails, onPreloadPreview, thumbs,
 }: VaultPickerTileProps) {
@@ -143,7 +144,7 @@ export const VaultPickerTile = memo(function VaultPickerTile({
               src={thumb.src}
               alt=""
               aria-hidden
-              loading={useLocalVault ? "eager" : "lazy"}
+              loading={eager ? "eager" : "lazy"}
               decoding="async"
               onError={thumb.onError}
               className={cn(
@@ -225,7 +226,7 @@ export const VaultPickerTile = memo(function VaultPickerTile({
         <img
           src={thumb.src}
           alt=""
-          loading={useLocalVault ? "eager" : "lazy"}
+          loading={eager ? "eager" : "lazy"}
           decoding="async"
           onError={thumb.onError}
           className={cn("w-full h-full object-cover", blurCls)}

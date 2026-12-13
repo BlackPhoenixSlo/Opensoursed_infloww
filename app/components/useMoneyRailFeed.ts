@@ -244,7 +244,9 @@ export function useMoneyRailFeed({
   const missedWhileHiddenRef = useRef(false);
   const [historyTick, bumpHistory] = useState(0);
   useEffect(() => {
-    const bump = () => {
+    const bump = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ money?: boolean }>).detail;
+      if (detail && detail.money === false) return;
       if (focusManager.isFocused()) bumpHistory((n) => n + 1);
       else missedWhileHiddenRef.current = true;
     };
@@ -321,13 +323,56 @@ export function useMoneyRailFeed({
       .map(({ accountId, fanId }) => ({ aid: accountId, fanId }));
   }, [merged, open, settings.bigRows, settings.smallRows]);
 
+  const detailTargetKeys = useMemo(
+    () => new Set(detailTargets.map(({ aid, fanId }) => `${aid}:${fanId}`)),
+    [detailTargets],
+  );
+  const detailTargetKeysRef = useRef(detailTargetKeys);
+  detailTargetKeysRef.current = detailTargetKeys;
+
   const qc = useQueryClient();
   const [chatsCacheTick, setChatsCacheTick] = useState(0);
+  const cachedChatsRef = useRef<{ rows: Map<string, OFChatItem>; freshKeys: Set<string> }>({
+    rows: new Map(),
+    freshKeys: new Set(),
+  });
+  const chatsTickQueuedRef = useRef(false);
+  const chatsDirtyWhileEmptyRef = useRef(false);
   useEffect(() => qc.getQueryCache().subscribe((e) => {
-    if (e.query.queryKey?.[0] === "chats" && e.type === "updated") {
-      if (!focusManager.isFocused()) { missedWhileHiddenRef.current = true; return; }
-      queueMicrotask(() => setChatsCacheTick((t) => t + 1));
+    if (e.query.queryKey?.[0] !== "chats" || e.type !== "updated") return;
+    const targets = detailTargetKeysRef.current;
+    if (targets.size === 0) {
+      chatsDirtyWhileEmptyRef.current = true;
+      return;
     }
+    const data = e.query.state.data as { pages?: { rows?: OFChatItem[] }[] } | undefined;
+    const prev = cachedChatsRef.current;
+    const fresh = Date.now() - e.query.state.dataUpdatedAt < CACHED_ROW_FRESH_MS;
+    let changed = false;
+    for (const p of data?.pages ?? []) {
+      for (const c of p.rows ?? []) {
+        const aid = c.__accountId ?? "";
+        if (!aid || c.withUser?.id == null) continue;
+        const key = `${aid}:${c.withUser.id}`;
+        if (!targets.has(key)) continue;
+        const live = fresh && !!c.lastMessage;
+        const prevFresh = prev.freshKeys.has(key);
+        if (!live && prevFresh) continue;
+        if (prev.rows.get(key) !== c || prevFresh !== live) {
+          changed = true;
+          break;
+        }
+      }
+      if (changed) break;
+    }
+    if (!changed) return;
+    if (!focusManager.isFocused()) { missedWhileHiddenRef.current = true; return; }
+    if (chatsTickQueuedRef.current) return;
+    chatsTickQueuedRef.current = true;
+    queueMicrotask(() => {
+      chatsTickQueuedRef.current = false;
+      setChatsCacheTick((t) => t + 1);
+    });
   }), [qc]);
 
   useEffect(() => {
@@ -338,20 +383,27 @@ export function useMoneyRailFeed({
   }, [visible]);
 
   const cachedChats = useMemo(() => {
+    const chatsQueries = qc.getQueryCache().findAll({ queryKey: ["chats"] });
+    if (chatsQueries.length === 0 && !chatsDirtyWhileEmptyRef.current && chatsCacheTick === 0 && cachedChatsRef.current.rows.size > 0) {
+      return cachedChatsRef.current;
+    }
+    chatsDirtyWhileEmptyRef.current = false;
     type Page = { rows: OFChatItem[] };
     type Infinite = { pages?: Page[] };
     const map = new Map<string, OFChatItem>();
     const freshKeys = new Set<string>();
     const now = Date.now();
-    for (const q of qc.getQueryCache().findAll({ queryKey: ["chats"] })) {
+    const filterByTargets = detailTargetKeys.size > 0;
+    for (const q of chatsQueries) {
       const data = q.state.data as Infinite | undefined;
       // ["chats"] is restored from IDB: a row from an old session must not stand in for the live detail read.
       const fresh = now - q.state.dataUpdatedAt < CACHED_ROW_FRESH_MS;
       for (const p of data?.pages ?? []) {
         for (const c of p.rows ?? []) {
           const aid = c.__accountId ?? "";
-          if (!aid || !c.withUser?.id) continue;
+          if (!aid || c.withUser?.id == null) continue;
           const key = `${aid}:${c.withUser.id}`;
+          if (filterByTargets && !detailTargetKeys.has(key)) continue;
           const live = fresh && !!c.lastMessage;
           if (!live && freshKeys.has(key)) continue;
           map.set(key, c);
@@ -359,9 +411,20 @@ export function useMoneyRailFeed({
         }
       }
     }
-    return { rows: map, freshKeys };
+    const prev = cachedChatsRef.current;
+    if (
+      map.size === prev.rows.size
+      && freshKeys.size === prev.freshKeys.size
+      && [...map].every(([k, v]) => prev.rows.get(k) === v)
+      && [...freshKeys].every((k) => prev.freshKeys.has(k))
+    ) {
+      return prev;
+    }
+    const next = { rows: map, freshKeys };
+    cachedChatsRef.current = next;
+    return next;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [qc, chatsCacheTick]);
+  }, [qc, chatsCacheTick, detailTargetKeys]);
 
   const chatQueries = useQueries({
     queries: detailTargets.map(({ aid, fanId }) => ({

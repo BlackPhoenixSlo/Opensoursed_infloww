@@ -1,7 +1,7 @@
 "use client";
 
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, type ReactNode } from "react";
 
 import { describeLoadError, isRateLimited, type OFMessage } from "@/lib/relay";
 import { type FanId } from "@/lib/fanId";
@@ -101,7 +101,7 @@ export interface MessageListProps {
   preview?: OFMessage | null;
 }
 
-export function MessageList(props: MessageListProps) {
+export const MessageList = memo(function MessageList(props: MessageListProps) {
   const {
     messages, ownerUserId, accountId, fanId, isLoading, isError, error, fetchSettled = false, hasRealHistory = false,
     hasOlder, loadingOlder, olderFailed = false, headSettled = false, onLoadOlder, onDiscard, onCancelScheduled,
@@ -296,7 +296,7 @@ export function MessageList(props: MessageListProps) {
       ref={containerRef}
       // Chrome scroll anchoring fights useThreadPin when media loads above the fold.
       style={{ overflowAnchor: "none" }}
-      className={cn("h-full overflow-y-auto overflow-x-hidden overscroll-y-contain flex flex-col", MP.messageList.body)}
+      className={cn("h-full overflow-y-auto overflow-x-hidden overscroll-y-contain flex flex-col [contain:layout_paint_style]", MP.messageList.body)}
     >
       {isError && (
         <div
@@ -404,4 +404,4 @@ export function MessageList(props: MessageListProps) {
     </div>
     </div>
   );
-}
+});

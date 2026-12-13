@@ -30,24 +30,27 @@ export function scrubFraction(clientX: number, left: number, width: number): num
 }
 
 let owner: string | null = null;
-const listeners = new Set<() => void>();
+const listeners = new Map<string, () => void>();
 
 function setOwner(next: string | null): void {
   if (next === owner) return;
+  const prev = owner;
   owner = next;
-  for (const listener of listeners) listener();
-}
-
-function subscribe(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => { listeners.delete(listener); };
+  if (prev !== null) listeners.get(prev)?.();
+  if (next !== null) listeners.get(next)?.();
 }
 
 export function useScrubOwner() {
   const id = useId();
+  const subscribe = useCallback((listener: () => void) => {
+    listeners.set(id, listener);
+    return () => {
+      if (listeners.get(id) === listener) listeners.delete(id);
+    };
+  }, [id]);
   return {
     live: useSyncExternalStore(subscribe, () => owner === id, () => false),
-    open: () => setOwner(id),
+    open: useCallback(() => setOwner(id), [id]),
     close: useCallback(() => { if (owner === id) setOwner(null); }, [id]),
   };
 }

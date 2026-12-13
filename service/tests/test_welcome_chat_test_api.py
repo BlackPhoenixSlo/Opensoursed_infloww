@@ -1785,7 +1785,8 @@ def case_rated_ask_face_only_reasks_once_then_chats_on():
     face = {**FACE, "face_and_dick_same_photo": "no"}
     with _Rate("not_dick_pic", face=face):
         got = _post({**_body(msgs, fan_state={"bot": bot, "ratings": [OLD]}), "photo": _jpeg()})[0].json()
-    assert got["parts"] == [REPLY, RATED_SENT[-1]] and got["bot"]["step"] == "face_reask", got
+    face_ask = wcfi_rate.face_only_ask(RATED_SENT[-1])
+    assert got["parts"] == [REPLY, face_ask] and got["bot"]["step"] == "face_reask", got
     bot = got["fan_state"]["bot"]
     assert bot["face_reasked"] is True and bot["done"] is False, bot
     msgs = [*msgs, ("out", REPLY), ("out", RATED_LINES[-1]), ("in", "face again")]
@@ -2021,8 +2022,70 @@ def case_discount_ask_face_only_reasks_with_the_discount_line():
     msgs = [*msgs, *(("out", x) for x in DISCOUNT_LINES), ("in", "my face")]
     with _Rate("not_dick_pic", face={**FACE, "face_and_dick_same_photo": "no"}):
         got = _post({**_body(msgs, fan_state=got["fan_state"]), "photo": _jpeg()})[0].json()
-    assert got["parts"] == [REPLY, DISCOUNT_SENT[-1]] and got["bot"]["step"] == "face_reask", got
+    face_sent = wcfi_style.bold_pct(wcfi_rate.face_only_ask(DISCOUNT_LINES[-1]))
+    assert got["parts"] == [REPLY, face_sent] and got["bot"]["step"] == "face_reask", got
     assert not got["bot"].get("discount_ppv"), got
+    st2 = got["fan_state"]
+    msgs = [*msgs, *(("out", x) for x in got["parts"])]
+    for text in ("I just did", "??", "lol", "still no"):
+        msgs = [*msgs, ("in", text)]
+        with _Rate():
+            got = _post(_body(msgs, fan_state=st2))[0].json()
+        st2 = got["fan_state"]
+        msgs = [*msgs, *(("out", x) for x in got["parts"])]
+        if (got.get("bot") or {}).get("step") == "rated_nopic":
+            break
+    face_nopic = wcfi_style.caption(wcfi_settings.RATE_DISCOUNT_HEADLINE, wcfi_settings.RATE_FACE_NOPIC_CAPTION, 50, True)
+    assert got["bot"]["step"] == "rated_nopic" and got["bot"]["discount_ppv"] == {**DISC2, "text": face_nopic}, got
+
+
+def case_test_chat_cap_zero_and_quoted_floor_and_recorded_first_cents():
+    msgs, st = _discounted()
+    _rule({**PPV, "max_fan_messages": 10, "tuning": {"bot_max_fan_messages": 0}})
+    msgs = [*msgs, ("in", "any cheaper?")]
+    with _Rate():
+        got = _post(_body(msgs, fan_state=st))[0].json()
+    assert got["parts"] == DISCOUNT_SENT, got
+    st_asked = got["fan_state"]
+    msgs_asked = [*msgs, *(("out", x) for x in got["parts"])]
+    with _Rate():
+        chat = _post(_body([*msgs_asked, ("in", "just chatting")], fan_state=st_asked))[0].json()
+    assert chat["graduated"] is True and chat["parts"] == [], chat
+    with _Rate("big", face=FACE):
+        pic = _post({**_body([*msgs_asked, ("in", "both")], fan_state=st_asked), "photo": _jpeg()},
+                    FakeLLM(reply=RATING))[0].json()
+    assert pic["bot"]["discount_ppv"] == DISC2 and pic["fan_state"]["rate"]["discounts"] == 2, pic
+    quoted_st = {**st, "rate": {**st["rate"], "quoted_cents": 300, "first_discount_cents": 0}}
+    _rule({**PPV, "max_fan_messages": 10, "tuning": {"rate_discount_pct": 20}})
+    with _Rate():
+        floored = _post(_body([*msgs[:-1], ("in", "any cheaper?")], fan_state=quoted_st))[0].json()
+    assert floored["graduated"] is True and floored["parts"] == [], floored
+    rec_st = {**st, "rate": {**st["rate"], "price_cents": 14500, "first_discount_cents": 5800}}
+    _rule({**PPV, "max_fan_messages": 10, "tuning": {"rate_discount_pct": 60}})
+    with _Rate():
+        ask60 = _post(_body([*msgs[:-1], ("in", "any cheaper?")], fan_state=rec_st))[0].json()
+    assert "60% off" in ask60["parts"][-1] and ask60["fan_state"]["bot"]["quoted_cents"] == 2320, ask60
+    _rule({**PPV, "max_fan_messages": 10, "tuning": {"rate_discount_pct": 20}})
+    msgs60 = [*msgs[:-1], ("in", "any cheaper?"), *(("out", x) for x in ask60["parts"]), ("in", "both")]
+    with _Rate("big", face=FACE):
+        ppv_honored = _post({**_body(msgs60, fan_state=ask60["fan_state"]), "photo": _jpeg()},
+                            FakeLLM(reply=RATING))[0].json()
+    assert ppv_honored["bot"]["discount_ppv"]["price_cents"] == 2320 and ppv_honored["bot"]["discount_ppv"]["pct"] == 60
+    with _Rate():
+        ask20 = _post(_body([*msgs[:-1], ("in", "any cheaper?")], fan_state=rec_st))[0].json()
+    assert "20% off" in ask20["parts"][-1], ask20
+    msgs20 = [*msgs[:-1], ("in", "any cheaper?"), *(("out", x) for x in ask20["parts"]), ("in", "both")]
+    with _Rate("big", face=FACE):
+        ppv20 = _post({**_body(msgs20, fan_state=ask20["fan_state"]), "photo": _jpeg()},
+                      FakeLLM(reply=RATING))[0].json()
+    assert ppv20["bot"]["discount_ppv"]["price_cents"] == 4640 and ppv20["bot"]["discount_ppv"]["pct"] == 20, ppv20
+    _rule({**PPV, "max_fan_messages": 10, "tuning": {"bot_max_fan_messages": 0}})
+    msgs_cap = [*msgs_asked, ("in", "nah"), ("in", "nope")]
+    async def capped(*_a, **_k):
+        return {"capped": True}
+    with _Rate(), patch.object(llm_client, "cap_state", capped):
+        r_cap, _ = _post(_body(msgs_cap, fan_state=st_asked))
+    assert r_cap.status_code == 200 and r_cap.json()["bot"]["step"] == "rate_pic_reasked", r_cap.text
 
 
 def case_discount_ask_and_its_face_reask_carry_the_jev_scene():
@@ -2048,7 +2111,8 @@ def case_discount_ask_and_its_face_reask_carry_the_jev_scene():
     with _Rate("not_dick_pic", face={**FACE, "face_and_dick_same_photo": "no"}), \
             patch.object(jev_lib, "ask_one", ask_one):
         got = _post({**_body(msgs, fan_state=got["fan_state"]), "photo": _jpeg()})[0].json()
-    assert got["bot"]["step"] == "face_reask" and got["parts"] == [REPLY, sent], got
+    face_sent = wcfi_style.bold_pct(wcfi_rate.face_only_ask(wpa.PACKAGE_ASK.replace("{scene}", mac).replace("{pct}", "50")))
+    assert got["bot"]["step"] == "face_reask" and got["parts"] == [REPLY, face_sent], got
     assert len(asked) == 2, asked
     _text_jev._cache.clear()
 

@@ -9,6 +9,8 @@ import type { FanId } from "@/lib/fanId";
 // Infloww's 4 s typing timeout + 1 s slack, so ~3 s relay pushes keep it on without flicker; the OF frame behind the push is not seen live yet
 export const TYPING_MS = 5_000;
 
+const MAX_UNTIL_ENTRIES = 128;
+
 const until = new Map<string, number>();
 const timers = new Map<string, ReturnType<typeof setTimeout>>();
 const listeners = new Map<string, Set<() => void>>();
@@ -18,6 +20,27 @@ const keyOf = (accountId: string, fanId: FanId | string | number) => `${accountI
 const notify = (key: string) => { listeners.get(key)?.forEach((fn) => fn()); };
 const isOn = (key: string) => (until.get(key) ?? 0) > Date.now();
 
+function armTimer(key: string, ms: number): void {
+  clearTimeout(timers.get(key));
+  timers.set(key, setTimeout(() => {
+    timers.delete(key);
+    until.delete(key);
+    notify(key);
+  }, ms));
+}
+
+function pruneUntil(now: number): void {
+  if (until.size <= MAX_UNTIL_ENTRIES) return;
+  for (const [k, exp] of until) {
+    if (exp <= now) until.delete(k);
+  }
+  while (until.size > MAX_UNTIL_ENTRIES) {
+    const oldest = until.keys().next().value;
+    if (oldest === undefined) break;
+    until.delete(oldest);
+  }
+}
+
 function setTyping(key: string, on: boolean): void {
   clearTimeout(timers.get(key));
   timers.delete(key);
@@ -25,14 +48,16 @@ function setTyping(key: string, on: boolean): void {
     if (until.delete(key)) notify(key);
     return;
   }
-  const was = isOn(key);
-  until.set(key, Date.now() + TYPING_MS);
-  timers.set(key, setTimeout(() => {
-    timers.delete(key);
-    until.delete(key);
-    notify(key);
-  }, TYPING_MS));
-  if (!was) notify(key);
+  const now = Date.now();
+  const was = (until.get(key) ?? 0) > now;
+  until.delete(key);
+  until.set(key, now + TYPING_MS);
+  if (listeners.get(key)?.size) {
+    armTimer(key, TYPING_MS);
+    if (!was) notify(key);
+  } else {
+    pruneUntil(now);
+  }
 }
 
 export function applyTypingEvent(e: EventEnvelope, type: string): void {
@@ -57,9 +82,15 @@ export function subscribeFanTyping(accountId: string, fanId: FanId, fn: () => vo
   const set = listeners.get(key) ?? new Set();
   listeners.set(key, set);
   set.add(fn);
+  const rem = (until.get(key) ?? 0) - Date.now();
+  if (rem > 0 && !timers.has(key)) armTimer(key, rem);
   return () => {
     set.delete(fn);
-    if (!set.size && listeners.get(key) === set) listeners.delete(key);
+    if (!set.size && listeners.get(key) === set) {
+      listeners.delete(key);
+      clearTimeout(timers.get(key));
+      timers.delete(key);
+    }
   };
 }
 

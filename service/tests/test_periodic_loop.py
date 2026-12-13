@@ -2,11 +2,16 @@
 import _harness
 
 import asyncio  # noqa: E402
+import importlib  # noqa: E402
+import os  # noqa: E402
+from unittest.mock import patch  # noqa: E402
 
 import server  # noqa: E402
 import db_retention  # noqa: E402
 import diag_api  # noqa: E402
 import img_api  # noqa: E402
+
+db_engine = importlib.import_module("db.engine")
 
 
 # BaseException: _periodic swallows Exception and handles CancelledError, so only this ends the fake loop
@@ -122,10 +127,62 @@ def case_the_real_sweepers_ask_for_the_right_first_delay() -> None:
     )
 
 
+def case_retention_sweeps_stagger_deterministically_per_cell() -> None:
+    async def _noop(*_a, **_kw) -> None:
+        return None
+
+    cells = [f"s0{i}" for i in range(1, 9)]
+    loops = [
+        ("_audit_retention_evictor_loop", db_retention._EVICT_BOOT_GRACE_S, db_retention._AUDIT_EVICT_INTERVAL_S, True),
+        ("_db_optimize_loop", db_retention._DB_OPTIMIZE_INTERVAL_S, db_retention._DB_OPTIMIZE_INTERVAL_S, False),
+        ("_wal_trim_loop", db_retention._WAL_TRIM_INTERVAL_S, db_retention._WAL_TRIM_INTERVAL_S, False),
+        ("_payload_size_cap_loop", db_retention._PAYLOAD_CAP_INTERVAL_S, db_retention._PAYLOAD_CAP_INTERVAL_S, False),
+    ]
+
+    with (
+        patch.object(db_retention, "_audit_retention_sweep", _noop),
+        patch.object(db_engine, "optimize", _noop),
+        patch.object(db_engine, "trim_wal", _noop),
+        patch.object(db_retention, "_maybe_convert_to_incremental_autovacuum", _noop),
+        patch.object(db_retention, "_payload_size_cap_sweep", _noop),
+    ):
+        for name, base, interval, has_grace in loops:
+            fn = getattr(db_retention, name)
+            with patch.dict(os.environ, {}, clear=False):
+                for k in ("OI_CELL_ID", "OI_SHARD", "OI_ORIGIN"):
+                    os.environ.pop(k, None)
+                plain = asyncio.run(_drive(fn, ticks=2))
+            assert plain[:2] == [base, interval], (name, plain)
+
+            firsts: list[float] = []
+            for cid in cells:
+                with patch.dict(os.environ, {"OI_CELL_ID": cid}, clear=False):
+                    slept1 = asyncio.run(_drive(fn, ticks=2))
+                    slept2 = asyncio.run(_drive(fn, ticks=2))
+                assert slept1 == slept2, f"{name} stagger not deterministic for {cid}: {slept1} vs {slept2}"
+                assert slept1[1] == interval, f"{name} second tick must equal interval: {slept1}"
+                hi = interval if has_grace else 2 * interval
+                assert base <= slept1[0] < hi, f"{name} first tick {slept1[0]} outside [{base}, {hi})"
+                firsts.append(slept1[0])
+            assert len(set(firsts)) == len(cells), f"{name} collided across cells: {firsts}"
+
+        with patch.dict(os.environ, {"OI_SHARD": "s04"}, clear=False):
+            os.environ.pop("OI_CELL_ID", None)
+            os.environ.pop("OI_ORIGIN", None)
+            by_shard = asyncio.run(_drive(db_retention._wal_trim_loop, ticks=1))[0]
+        with patch.dict(os.environ, {"OI_ORIGIN": "https://s04.example.com"}, clear=False):
+            os.environ.pop("OI_CELL_ID", None)
+            os.environ.pop("OI_SHARD", None)
+            by_origin = asyncio.run(_drive(db_retention._wal_trim_loop, ticks=1))[0]
+        assert by_shard > db_retention._WAL_TRIM_INTERVAL_S, by_shard
+        assert by_origin > db_retention._WAL_TRIM_INTERVAL_S, by_origin
+
+
 _harness.run(
     case_first_pass_waits_a_full_interval_by_default,
     case_first_after_s_moves_only_the_first_pass,
     case_a_failing_cycle_does_not_kill_the_sweeper,
     case_cancellation_returns_cleanly,
     case_the_real_sweepers_ask_for_the_right_first_delay,
+    case_retention_sweeps_stagger_deterministically_per_cell,
 )

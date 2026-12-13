@@ -30,7 +30,8 @@ import { cellMode } from "@/lib/cellFlag";
 import { downKey, useCellMap, useDownAccounts, useDownCells, useStreamReconnecting } from "@/lib/cellMap";
 import CellDownNote from "@/components/cells/CellDownNote";
 import { perfPaintOnce } from "@/lib/perfLog";
-import { chatWarm, useInboxCreatorOutcomes, useModelSwitchSettle, useVisibleWait } from "@/hooks/useVisibleWait";
+import { afterPaint, chatWarm, useInboxCreatorOutcomes, useModelSwitchSettle, useVisibleWait } from "@/hooks/useVisibleWait";
+import { onIdle } from "@/lib/idle";
 import { creatorCached, creatorOutcome, modelSwitchState, type OpenStart } from "@/lib/perfSpans";
 import { fromThisPage, useAccountLabel, useAccounts, usePlatformAccounts, useUngroupedPlatformAccounts } from "@/hooks/useAccounts";
 import { useUnreadBadgeFreshness } from "@/hooks/useCreatorFreshness";
@@ -414,7 +415,7 @@ export function FanList({
       count: displayRows.length,
       fromSeed: isFromSeed,
     });
-  }, [displayRows, isFromSeed, listKey]);
+  }, [displayRows, isFromSeed, listKey, q.dataUpdatedAt]);
 
   // Chip counts — derived from already-cached data, zero new fetches. The
   // All and Unread lists' entries are subscribed to (useCachedChatPages): a
@@ -563,9 +564,13 @@ export function FanList({
   // the same object, so only the rows whose name key changed re-render.
   const profileMap = useOFUserNameMap();
   // Every loaded Fan, for the Split Inbox dialog's reassign list, named as their rows are.
-  const splitFans = useMemo(() => (q.data ?? []).map((c) => ({
-    id: c.withUser.id, name: fanNameOf(c, profileMap.get(chatRowKey(c))), accountId: chatAccountOf(c, singleAcctId),
-  })), [q.data, profileMap, singleAcctId]);
+  const splitFans = useMemo(() => (
+    splitInboxOpen
+      ? (q.data ?? []).map((c) => ({
+          id: c.withUser.id, name: fanNameOf(c, profileMap.get(chatRowKey(c))), accountId: chatAccountOf(c, singleAcctId),
+        }))
+      : []
+  ), [splitInboxOpen, q.data, profileMap, singleAcctId]);
 
   const rowAccountSig = useMemo(() => {
     const set = new Set<string>();
@@ -637,19 +642,28 @@ export function FanList({
   // Ref-deduped so a re-sort never re-fires the same URL.
   const preWarmedRef = useRef<Set<string>>(new Set());
   useEffect(() => {
-    if (typeof window === "undefined" || hidden) return;
-    for (const c of sortedDisplayRows.slice(0, 30)) {
-      const aid = c.__accountId ?? null;
-      if (!aid) continue;
-      const cached = qc.getQueryData<OFUserName | null>(ofUserNameKey(aid, c.withUser.id));
-      const raw = c.withUser.avatar || cached?.avatar || null;
-      if (!raw) continue;
-      const url = proxyImage(raw, aid, null, 120);
-      if (!url || preWarmedRef.current.has(url)) continue;
-      preWarmedRef.current.add(url);
-      const img = new Image();
-      img.src = url;
-    }
+    if (typeof window === "undefined" || hidden || sortedDisplayRows.length === 0) return;
+    let cancelIdle: (() => void) | null = null;
+    const cancelPaint = afterPaint(() => {
+      cancelIdle = onIdle(() => {
+        for (const c of sortedDisplayRows.slice(0, 30)) {
+          const aid = c.__accountId ?? null;
+          if (!aid) continue;
+          const cached = qc.getQueryData<OFUserName | null>(ofUserNameKey(aid, c.withUser.id));
+          const raw = c.withUser.avatar || cached?.avatar || null;
+          if (!raw) continue;
+          const url = proxyImage(raw, aid, null, 120);
+          if (!url || preWarmedRef.current.has(url)) continue;
+          preWarmedRef.current.add(url);
+          const img = new Image();
+          img.src = url;
+        }
+      }, 1_500);
+    });
+    return () => {
+      cancelPaint();
+      cancelIdle?.();
+    };
   }, [sortedDisplayRows, qc, hidden]);
 
   // Owe-reply and a Split Inbox group: keep loading more pages until we
@@ -711,24 +725,22 @@ export function FanList({
   // real query could land with hasMore=true and 0 real rows and we'd
   // loop loadMore against an empty result. Re-runs once seed dissolves.
   const pagesLoaded = q.pages?.length ?? 0;
+  const loadMoreRef = useRef(loadMore);
+  loadMoreRef.current = loadMore;
+  const needAutofillCheck = q.isSuccess && !isFromSeed && !q.isFetching;
+  const needSettleCheck = !firstWalkSettled && q.fetchedLive && !q.isFetching && rows.length > 0 && q.loading.size === 0 && fillDone;
   useEffect(() => {
-    if (!q.isSuccess || isFromSeed || q.isFetching) return;
+    if (!needAutofillCheck && !needSettleCheck) return;
     const scroller = sentinelRef.current?.parentElement;
     const id = requestAnimationFrame(() => {
-      if (autofillDue(scroller, { hasMore: q.hasMore, fillExhausted, failed: q.isError, pagesLoaded, visibleRows: visibleRowsRef.current })) loadMore("autofill");
+      const due = autofillDue(scroller, {
+        hasMore: q.hasMore, fillExhausted, failed: q.isError, pagesLoaded, visibleRows: visibleRowsRef.current,
+      });
+      if (needAutofillCheck && due) loadMoreRef.current("autofill");
+      else if (needSettleCheck && !due) setFirstWalkSettled(true);
     });
     return () => cancelAnimationFrame(id);
-  }, [rows.length, q.hasMore, q.isFetching, q.isSuccess, q.isError, isFromSeed, fillExhausted, pagesLoaded, loadMore]);
-
-  // Same frame and same predicate as the autofill above: settled = no automatic page is coming.
-  useEffect(() => {
-    if (firstWalkSettled || !q.fetchedLive || q.isFetching || rows.length === 0 || q.loading.size > 0 || !fillDone) return;
-    const scroller = sentinelRef.current?.parentElement;
-    const id = requestAnimationFrame(() => {
-      if (!autofillDue(scroller, { hasMore: q.hasMore, fillExhausted, failed: q.isError, pagesLoaded, visibleRows: visibleRowsRef.current })) setFirstWalkSettled(true);
-    });
-    return () => cancelAnimationFrame(id);
-  }, [firstWalkSettled, q.fetchedLive, q.isFetching, rows.length, q.loading, fillDone, q.hasMore, q.isError, fillExhausted, pagesLoaded]);
+  }, [needAutofillCheck, needSettleCheck, rows.length, q.hasMore, q.isError, fillExhausted, pagesLoaded]);
 
   // The rows' time column is measured from this render, to the minute: the
   // column and the badges read no finer, and a clock that moved every render

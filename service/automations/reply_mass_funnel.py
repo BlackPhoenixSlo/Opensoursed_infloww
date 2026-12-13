@@ -538,6 +538,23 @@ async def _tracked_fans(mass_run_id: int) -> set[int]:
     return {int(r[0]) for r in rows}
 
 
+async def _tracked_fans_batch(run_ids: list[int]) -> dict[int, set[int]]:
+    out: dict[int, set[int]] = {int(rid): set() for rid in run_ids}
+    if not out:
+        return out
+    ids = list(out)
+    async with get_session() as s:
+        for i in range(0, len(ids), 400):
+            rows = (await s.execute(
+                select(FunnelState.mass_run_id, FunnelState.fan_id).where(
+                    FunnelState.mass_run_id.in_(ids[i:i + 400])
+                )
+            )).all()
+            for mr_id, fan_id in rows:
+                out[int(mr_id)].add(int(fan_id))
+    return out
+
+
 async def _due_states(mass_run_id: int, now: datetime, only_fan: int | None) -> list[FunnelState]:
     """Detached `funnel_state` rows ready to process: pending + due, unmarked (a
     send-once marker is never auto-sent: only a settle or the user's Retry clears it)."""
@@ -556,6 +573,33 @@ async def _due_states(mass_run_id: int, now: datetime, only_fan: int | None) -> 
         for r in rows:
             s.expunge(r)
     return rows
+
+
+async def _due_states_batch(
+    run_ids: list[int], now: datetime, only_fan: int | None,
+) -> dict[int, list[FunnelState]]:
+    out: dict[int, list[FunnelState]] = {int(rid): [] for rid in run_ids}
+    if not out:
+        return out
+    ids = list(out)
+    async with get_session() as s:
+        for i in range(0, len(ids), 400):
+            q = select(FunnelState).where(
+                FunnelState.mass_run_id.in_(ids[i:i + 400]),
+                FunnelState.status == "pending",
+                (FunnelState.next_check_at.is_(None)) | (FunnelState.next_check_at <= now),
+                FunnelState.sending_at.is_(None),
+                FunnelState.unconfirmed_at.is_(None),
+            )
+            if only_fan is not None:
+                q = q.where(FunnelState.fan_id == int(only_fan))
+            rows = (
+                await s.execute(q.order_by(FunnelState.mass_run_id, FunnelState.fan_id))
+            ).scalars().all()
+            for r in rows:
+                s.expunge(r)
+                out[int(r.mass_run_id)].append(r)
+    return out
 
 
 # ── State writes (own session each) ──────────────────────────────────
@@ -970,6 +1014,8 @@ class _Tick:
     client: OFClient
     audience_pol: _audiences.AudiencePolicy
     tally: frd.Tally = field(default_factory=frd.Tally)
+    tracked_by_run: dict[int, set[int]] | None = None
+    due_by_run: dict[int, list[FunnelState]] | None = None
 
 
 class _Funnel(NamedTuple):
@@ -1042,7 +1088,11 @@ async def _discover(t: _Tick, f: _Funnel) -> list[FunnelState]:
         t.tally.discovery_skipped += 1
         return dry_enrolled
     # ONE query for the whole question, not two per recipient.
-    tracked = await _tracked_fans(a.mass_run_id)
+    tracked = (
+        t.tracked_by_run.get(a.mass_run_id, set())
+        if t.tracked_by_run is not None
+        else await _tracked_fans(a.mass_run_id)
+    )
     candidates: list[int] = []
     for fan_id in sorted(await replied_recipient_fans(t.account_id, a.mass_run_id) - tracked):
         if t.k.only_fan is not None and fan_id != t.k.only_fan:
@@ -1114,6 +1164,8 @@ async def _discover(t: _Tick, f: _Funnel) -> list[FunnelState]:
                     .on_conflict_do_nothing(index_elements=["mass_run_id", "fan_id"])
                 )
                 t.tally.discovered += int(res.rowcount or 0)
+        if t.due_by_run is not None:
+            t.due_by_run.pop(a.mass_run_id, None)
     return dry_enrolled
 
 
@@ -1375,7 +1427,12 @@ async def _walk_anchor(t: _Tick, a: _Anchor) -> bool:
                 await _load_account_media(a.funnel_id, t.account_id))
     await _adopt_list_openers(t, a)
     dry_enrolled = await _discover(t, f)
-    for cs in [*dry_enrolled, *await _due_states(a.mass_run_id, t.now, t.k.only_fan)]:
+    due = (
+        t.due_by_run[a.mass_run_id]
+        if t.due_by_run is not None and a.mass_run_id in t.due_by_run
+        else await _due_states(a.mass_run_id, t.now, t.k.only_fan)
+    )
+    for cs in [*dry_enrolled, *due]:
         if t.tally.advanced >= t.k.max_chats:
             log.info("reply_mass_funnel batch capped run=%s cap=%d (rest next tick)",
                      a.mass_run_id, t.k.max_chats)
@@ -1408,10 +1465,13 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
     client = await asyncio.to_thread(ax._make_client, account_id)
     # Include-only audience: one policy read for the whole tick (_audience_allows).
     audience_pol = await _audiences.automation_audience(account_id)
+    tracked_by_run = await _tracked_fans_batch([a.mass_run_id for a in runs if a.discovery_open])
+    due_by_run = await _due_states_batch([a.mass_run_id for a in runs], now, k.only_fan)
     t = _Tick(account_id=account_id, k=k, now=now, model=model, typing_wpm=typing_wpm,
               typing_indicator=typing_indicator, strip_emoji_on=strip_emoji_on,
               banned_words=banned_words, banned_mode=banned_mode, persona=persona,
-              client=client, audience_pol=audience_pol)
+              client=client, audience_pol=audience_pol,
+              tracked_by_run=tracked_by_run, due_by_run=due_by_run)
     for a in runs:
         if await _walk_anchor(t, a):
             break  # LLM cap or the per-run send cap → stop sweeping further runs

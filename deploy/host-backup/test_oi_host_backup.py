@@ -1,3 +1,4 @@
+import datetime as dt
 import json
 import os
 import sqlite3
@@ -15,19 +16,37 @@ import hashlib, json, os, shutil, sys, time
 from pathlib import Path
 root = Path(os.environ["FAKE_DRIVE"])
 def local(r): return root / r.split(":", 1)[1]
+def hit(cmd):
+    flag = os.environ.get(f"FAKE_RCLONE_FAIL_{cmd.upper()}")
+    if flag and (flag == "1" or not Path(flag).exists()):
+        if flag != "1":
+            Path(flag).write_text("1")
+        sys.exit(1)
 cmd, *args = sys.argv[1:]
 if cmd == "config":
     print('{"gdrive":{"token":"x"}}')
 elif cmd == "copy":
+    hold = os.environ.get("FAKE_RCLONE_HOLD")
+    if hold:
+        Path(hold + ".started").write_text("1")
+        for _ in range(200):
+            if Path(hold + ".release").exists():
+                break
+            time.sleep(0.05)
+    hit("copy")
     src, dst = args[-2:]
     local(dst).mkdir(parents=True, exist_ok=True); shutil.copy(src, local(dst))
 elif cmd == "lsjson":
+    hit("lsjson")
     p = local(args[-1]); b = p.read_bytes()
-    print(json.dumps({"Size": len(b), "Hashes": {"md5": hashlib.md5(b).hexdigest()}}))
+    h = "0" * 32 if os.environ.get("FAKE_RCLONE_BAD_MD5") else hashlib.md5(b).hexdigest()
+    print(json.dumps({"Size": len(b), "Hashes": {"md5": h}}))
 elif cmd == "lsf":
+    hit("lsf")
     for p in sorted(local(args[-1]).iterdir()):
         if time.time() - p.stat().st_mtime > 7 * 86400: print(p.name)
 elif cmd == "deletefile":
+    hit("deletefile")
     local(args[-1]).unlink()
 """
 
@@ -128,18 +147,99 @@ def test_daily_uploads_verified_bundle_and_prunes_only_old_own_files(env):
 def test_daily_skips_while_drive_copy_fresh_and_retries_when_stale(env):
     tmp, _, e = env
     drive = tmp / "drive" / "Inflowwww-backups" / "pub"
+    stamp_file = tmp / "state" / "pub-drive-ok"
     assert run(e, "daily", "pub").returncode == 0
     assert len(list(drive.glob("pub-*.tar.zst"))) == 1
     r = run(e, "daily", "pub")
     assert r.returncode == 0 and "skipped" in r.stdout
     assert len(list(drive.glob("pub-*.tar.zst"))) == 1
-    (tmp / "state" / "pub-drive-ok").write_text("20261101T031000Z\n")
+    now = dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
+    stamp_file.write_text((now - dt.timedelta(hours=16, minutes=20)).strftime("%Y%m%dT%H%M%SZ") + "\n")
+    assert "skipped" in run(e, "daily", "pub").stdout
+    stamp_file.write_text((now - dt.timedelta(hours=16, minutes=35)).strftime("%Y%m%dT%H%M%SZ") + "\n")
     time.sleep(1)
     assert run(e, "daily", "pub").returncode == 0
     assert len(list(drive.glob("pub-*.tar.zst"))) == 2
+    for bad in ("not-a-stamp\n", (now + dt.timedelta(hours=1)).strftime("%Y%m%dT%H%M%SZ") + "\n"):
+        stamp_file.write_text(bad)
+        time.sleep(1)
+        assert run(e, "daily", "pub").returncode == 0
+    assert len(list(drive.glob("pub-*.tar.zst"))) == 4
 
 
-def test_bad_name_refused(env):
-    _, _, e = env
+def test_failed_drive_copy_or_bad_md5_leaves_stamp_unwritten_and_retries(env):
+    tmp, _, e = env
+    drive = tmp / "drive" / "Inflowwww-backups" / "pub"
+    stamp_file = tmp / "state" / "pub-drive-ok"
+    assert run({**e, "FAKE_RCLONE_FAIL_COPY": "1"}, "daily", "pub").returncode == 1
+    assert not stamp_file.exists()
+    assert run({**e, "FAKE_RCLONE_BAD_MD5": "1"}, "daily", "pub").returncode == 1
+    assert not stamp_file.exists()
+    assert run(e, "daily", "pub").returncode == 0
+    s = stamp_file.read_text().strip()
+    assert s and (drive / f"pub-{s}.tar.zst").exists()
+
+
+def test_failed_prune_retries_on_next_fire_without_reuploading(env):
+    tmp, _, e = env
+    drive = tmp / "drive" / "Inflowwww-backups" / "pub"
+    drive.mkdir(parents=True)
+    old = drive / "pub-20261101T031000Z.tar.zst"
+    old.write_text("x")
+    week_ago = time.time() - 8 * 86400
+    os.utime(old, (week_ago, week_ago))
+    r1 = run({**e, "FAKE_RCLONE_FAIL_LSF": "1"}, "daily", "pub")
+    assert r1.returncode == 1
+    assert old.exists() and (tmp / "state" / "pub-drive-ok").exists()
+    assert len(list(drive.glob("pub-*.tar.zst"))) == 2
+    r2 = run(e, "daily", "pub")
+    assert r2.returncode == 0 and "prune" in r2.stdout
+    assert not old.exists() and len(list(drive.glob("pub-*.tar.zst"))) == 1
+
+
+def test_pending_prune_does_not_prune_new_destination_if_drive_changed(env):
+    tmp, _, e = env
+    r1 = run({**e, "FAKE_RCLONE_FAIL_LSF": "1"}, "daily", "pub")
+    assert r1.returncode == 1 and (tmp / "state" / "pub-drive-prune").exists()
+    other = tmp / "drive" / "Other-backups" / "pub"
+    other.mkdir(parents=True)
+    other_old = other / "pub-20261101T031000Z.tar.zst"
+    other_old.write_text("x")
+    week_ago = time.time() - 8 * 86400
+    os.utime(other_old, (week_ago, week_ago))
+    r_fail = run({**e, "OI_HB_DRIVE": "gdrive:Other-backups", "FAKE_RCLONE_FAIL_COPY": "1"}, "daily", "pub")
+    assert r_fail.returncode == 1 and other_old.exists()
+    r2 = run({**e, "OI_HB_DRIVE": "gdrive:Other-backups"}, "daily", "pub")
+    assert r2.returncode == 0 and "prune" not in r2.stdout
+    s = (tmp / "state" / "pub-drive-ok").read_text().strip()
+    assert (other / f"pub-{s}.tar.zst").exists() and not other_old.exists()
+
+
+def test_hourly_runs_while_daily_drive_upload_is_in_flight(env):
+    tmp, _, e = env
+    hold = tmp / "hold"
+    p = subprocess.Popen([sys.executable, str(TOOL), "daily", "pub"],
+                         env={**e, "FAKE_RCLONE_HOLD": str(hold)}, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        deadline = time.monotonic() + 10
+        while not (tmp / "hold.started").exists():
+            assert time.monotonic() < deadline and p.poll() is None
+            time.sleep(0.05)
+        r = subprocess.run([sys.executable, str(TOOL), "hourly", "pub"], env=e, capture_output=True, text=True, timeout=5)
+        assert r.returncode == 0, r.stdout + r.stderr
+    finally:
+        (tmp / "hold.release").write_text("1")
+        out, err = p.communicate(timeout=10)
+    assert p.returncode == 0, out + err
+
+
+def test_bad_name_and_removed_stack_refused_even_with_fresh_stamp(env):
+    tmp, _, e = env
+    assert run(e, "daily", "pub").returncode == 0
+    fresh = (tmp / "state" / "pub-drive-ok").read_text()
+    (tmp / "x-drive-ok").write_text(fresh)
     assert run(e, "hourly", "../x").returncode == 1
+    assert run(e, "daily", "../x").returncode == 1
     assert run(e, "weekly", "pub").returncode == 2
+    (tmp / "conf" / "pub.env").unlink()
+    assert run(e, "daily", "pub").returncode == 1

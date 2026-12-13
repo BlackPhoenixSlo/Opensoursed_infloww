@@ -16,6 +16,7 @@ import type { GiphyResponse } from "./relayTypes";
 import { detailText, isPlatformLacks, namesPlatform } from "@/lib/refusalDetail";
 import { platformRow, type AccountPlatform } from "@/lib/platformTable";
 import { noteUpstream } from "@/lib/perfUpstream";
+import { registerIdentityReset } from "@/lib/identityReset";
 export type * from "./relayTypes";
 export { SALARY_FREQUENCIES, toChoice } from "./relayTypes";
 
@@ -275,9 +276,43 @@ export const STALE_CELL_GEN_EVENT = "infloww:stale-cell-gen";
 const cellGens = new Map<string, string>();
 const fenced = new Map<string, RelayError>();
 
+const MAX_ETAG_ENTRIES = 256;
+const MAX_ETAG_BODY_BYTES = 512 * 1024;
+const etagCache = new Map<string, { etag: string; value: unknown }>();
+let etagGen = 0;
+
+export function resetEtagCache(): void {
+  etagCache.clear();
+  etagGen += 1;
+}
+registerIdentityReset(resetEtagCache);
+
+function etagCacheKey(url: string, headers: Headers): string | null {
+  if (url.startsWith("/auth/") || url.startsWith("/chatter/") || headers.has("If-None-Match")) return null;
+  return `${url}\0${headers.get("X-Account-Id") ?? ""}\0${headers.get("X-Employee-Id") ?? ""}\0${headers.get("X-Cell-Id") ?? ""}`;
+}
+
+function etagGet(key: string): { etag: string; value: unknown } | undefined {
+  const hit = etagCache.get(key);
+  if (!hit) return undefined;
+  etagCache.delete(key);
+  etagCache.set(key, hit);
+  return hit;
+}
+
+function etagSet(key: string, etag: string, value: unknown): void {
+  etagCache.delete(key);
+  etagCache.set(key, { etag, value });
+  if (etagCache.size > MAX_ETAG_ENTRIES) {
+    const oldest = etagCache.keys().next().value;
+    if (oldest !== undefined) etagCache.delete(oldest);
+  }
+}
+
 export function resetCellGens(): void {
   cellGens.clear();
   fenced.clear();
+  resetEtagCache();
 }
 
 function routed(url: string, headers: Headers, method: string, cells: boolean): string | null {
@@ -331,6 +366,7 @@ async function cellAware<T>(
       learnCellGen(account, r, cells, "stale");
     }
     if (typeof window !== "undefined" && ((cells && reason) || (stale && account))) {
+      resetEtagCache();
       window.dispatchEvent(new CustomEvent(STALE_CELL_GEN_EVENT, {
         detail: cells ? { accountId: account, reason } : { accountId: account },
       }));
@@ -436,13 +472,40 @@ export async function request<T = unknown>(
   if (write) writesInFlight += 1;
   try {
     const priority = FETCH_PRIORITY ? { priority: background ? "low" : "high" } as RequestInit : undefined;
+    const eKey = method === "GET" ? etagCacheKey(url, headers) : null;
+    const genAtSend = etagGen;
+    const cached = eKey ? etagGet(eKey) : undefined;
+    if (cached) headers.set("If-None-Match", cached.etag);
     const reqInit: RequestInit = { cache, ...priority, ...init, headers, credentials: "same-origin" };
-    const res = cells ? await fetchRenewing(url, reqInit, waitKeys(ctx?.cellId, account)) : await fetch(url, reqInit);
+    const send = () => (cells ? fetchRenewing(url, reqInit, waitKeys(ctx?.cellId, account)) : fetch(url, reqInit));
+    let res = await send();
+    if (res.status === 304 && cached) {
+      if (genAtSend === etagGen) {
+        const rid = res.headers?.get("x-request-id") ?? undefined;
+        if (ctx && "rid" in ctx) ctx.rid = rid;
+        noteUpstream(ctx?.up, res.headers?.get("server-timing"), rid);
+        learnCellGen(account, res, cells);
+        if (account && readFence && fenced.get(account) === readFence) fenced.delete(account);
+        const tag = res.headers?.get("etag");
+        if (eKey && tag) etagSet(eKey, tag, cached.value);
+        relayAnswered();
+        return cached.value as T;
+      }
+      headers.delete("If-None-Match");
+      res = await send();
+    }
     const rid = res.headers?.get("x-request-id") ?? undefined;
     if (ctx && "rid" in ctx) ctx.rid = rid;
     if (ctx && "ordered" in ctx) ctx.ordered = res.headers?.get("x-after-op") != null;
     noteUpstream(ctx?.up, res.headers?.get("server-timing"), rid);
     const value = await cellAware<T>(url, account, res, cells, readFence);
+    if (eKey && genAtSend === etagGen && res.status === 200) {
+      const tag = res.headers?.get("etag");
+      const clRaw = res.headers?.get("content-length");
+      const cl = clRaw == null ? NaN : Number(clRaw);
+      if (tag && (!Number.isFinite(cl) || cl <= MAX_ETAG_BODY_BYTES)) etagSet(eKey, tag, value);
+      else if (!tag) etagCache.delete(eKey);
+    }
     relayAnswered();
     return value;
   } catch (e) {

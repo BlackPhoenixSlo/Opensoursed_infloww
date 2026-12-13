@@ -84,6 +84,7 @@ export function useCaptionOverlay(
     };
     window.addEventListener(CAPTION_EVENT, sync);
     window.addEventListener("storage", onStorage);
+    sync();
     return () => {
       window.removeEventListener(CAPTION_EVENT, sync);
       window.removeEventListener("storage", onStorage);

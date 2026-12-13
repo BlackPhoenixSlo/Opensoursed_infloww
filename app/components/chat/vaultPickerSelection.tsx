@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 
 import type { VaultMedia } from "@/lib/relay";
-import { proxyImage, vaultTileThumb } from "@/lib/mediaUrl";
+import { proxyImage, proxyMediaThumb } from "@/lib/mediaUrl";
 import { HOVER_DELAY_MS } from "@/hooks/useHoverPreview";
 
 export const KEYBOARD_HINT = "Shift-click for a range · arrows to move";
@@ -97,8 +97,12 @@ export function useGridSelection<T extends WithId>(opts: {
   return { gridRef, onTileClick, onGridKeyDown, onGridKeyUp };
 }
 
+function photoHoverThumb(m: VaultMedia, accountId: string | null): string {
+  return m._thumb || proxyMediaThumb(m, accountId, m.id);
+}
+
 export function photoPreviewSrc(m: VaultMedia, accountId: string | null): string {
-  return proxyImage(m.files?.preview?.url || m.files?.full?.url, accountId, m.id) || vaultTileThumb(m, accountId);
+  return proxyImage(m.files?.preview?.url || m.files?.full?.url, accountId, m.id) || photoHoverThumb(m, accountId);
 }
 
 const PANEL = 420;
@@ -134,7 +138,7 @@ export function usePhotoHover() {
 export function PhotoHoverPanel({
   media, left, top, accountId, blurCls,
 }: { media: VaultMedia; left: number; top: number; accountId: string | null; blurCls: string }) {
-  const thumb = vaultTileThumb(media, accountId);
+  const thumb = photoHoverThumb(media, accountId);
   return (
     <div
       aria-hidden

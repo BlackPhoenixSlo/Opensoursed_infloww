@@ -1120,6 +1120,12 @@ def case_rated_chat_stops_at_fan_message_cap():
     c.fan_msg_n = 0
     zero = wcfi_settings.Settings.from_steps({"tuning": {"bot_max_fan_messages": 0}})
     assert zero.bot_max_fan_messages == 0 and not wcfi_bot.rated_lane(f, c, zero, allowed=True, keys=True)
+    c.turn_photo = True
+    assert wcfi_bot.rated_lane(f, c, zero, allowed=True, keys=True)
+    assert not wcfi_bot.rated_lane(f, c, zero, allowed=True, keys=True, work=False)
+    c.turn_photo, c.bot_nopic = False, "nopic"
+    assert wcfi_bot.rated_lane(f, c, zero, allowed=True, keys=True)
+    c.bot_nopic = None
     c.fan_msg_n = 99
     assert wcfi_bot.rated_lane(_fan({**wcfi_bot.state_of(f), "rated_at": "x", "discount_due": True}), c, s,
                                allowed=True, keys=True)
@@ -1975,6 +1981,11 @@ async def _set_close_price(aid: str, fid: int, cents: int) -> None:
         f = await s.get(Fan, (aid, fid))
         cf = json.loads(f.custom_fields)
         cf[wcfi_offers.STATE_KEY] = {**cf[wcfi_offers.STATE_KEY], "price_cents": cents}
+        if pic_rating.STATE_KEY in cf:
+            mid = cf[pic_rating.STATE_KEY].get("discount_msg_id")
+            if mid and (m := await s.get(Message, (aid, fid, int(mid)))) is not None:
+                m.price_cents = max(wcfi_rate.PRICE_FLOOR_CENTS, int(round(cents * 40 / 100)))
+            cf[pic_rating.STATE_KEY] = {k: v for k, v in cf[pic_rating.STATE_KEY].items() if k != "discount_cents"}
         f.custom_fields = json.dumps(cf)
 
 
@@ -2268,6 +2279,113 @@ async def case_a_capped_run_still_sends_the_canned_package_reask():
     finally:
         llm_client.cap_state = real
     assert _texts(fake)[-1] == REASK, fake.sent
+
+
+@_jev_stubbed
+async def case_cap_zero_still_honors_package_photo_and_nopic_without_free_chat():
+    aid, fid = "acc_cap0_pic", 17_610
+    fake, fakes = await _closed_and_discounted(aid, fid)
+    cap0 = {"bot_max_fan_messages": 0}
+    await _say(aid, fid, "any cheaper?")
+    await _tick(aid, tuning=cap0)
+    n = len(fake.sent)
+    assert _texts(fake)[-1] == DISC_LINES[-1], fake.sent
+    await _say(aid, fid, "just chatting")
+    await _tick(aid, tuning=cap0)
+    assert fake.sent[n:] == [], fake.sent[n:]
+    fakes.face = dict(FACE)
+    await _say(aid, fid, "here u go", pic=True)
+    await _tick(aid, tuning=cap0)
+    assert len(_ppvs(fake)) == 3 and _ppvs(fake)[-1][2].get("price") == 3.0, fake.sent[n:]
+    aid2, fid2 = "acc_cap0_nopic", 17_611
+    fake2, _ = await _closed_and_discounted(aid2, fid2)
+    await _say(aid2, fid2, "any cheaper?")
+    await _tick(aid2, tuning=cap0)
+    for text in ("nah", "nope", "still no", "fine"):
+        if len(_ppvs(fake2)) == 3:
+            break
+        await _say(aid2, fid2, text)
+        await _tick(aid2, tuning=cap0)
+        await _age_op(aid2, fid2)
+    assert len(_ppvs(fake2)) == 3 and _ppvs(fake2)[-1][2].get("price") == 3.0, fake2.sent
+    aid3, fid3 = "acc_cap0_unrated", 17_612
+    await _new_fan(aid3, fid3, "hey there")
+    fake3, _ = _use_fake(), Fakes().install()
+    async with get_session() as s:
+        f3 = await s.get(Fan, (aid3, fid3))
+        f3.gather_close_at = datetime.utcnow()
+    await _tick(aid3, force_ids=[fid3], tuning={"rate_pic": False, "bot_max_fan_messages": 0})
+    assert _texts(fake3) == [CHAT], fake3.sent
+
+
+def case_second_discount_compounds_on_recorded_first_cents_after_pct_change():
+    f = _disc_fan(close={**CLOSE, "price_cents": 14500}, rate={"discount_at": "a", "discount_cents": 5800})
+    lower = wcfi_settings.Settings.from_steps({"tuning": {"rate_discount_pct": 20}})
+    assert wcfi_rate.second_discount_of(CLOSE | {"price_cents": 14500}, wcfi_rate.state_of(f), lower)[1:4:2] == (4640, 20)
+    assert wcfi_rate.second_discount_of(CLOSE | {"price_cents": 14500}, wcfi_rate.state_of(f), lower,
+                                        quoted_cents=2320)[1:4:2] == (2320, 60)
+    stale = _disc_fan(close={**CLOSE, "price_cents": 2000}, rate={"discount_at": "a", "discount_cents": 5800})
+    assert wcfi_rate.second_discount_of(CLOSE | {"price_cents": 2000}, wcfi_rate.state_of(stale),
+                                        wcfi_settings.DEFAULTS)[1:4:2] == (320, 60)
+
+
+@_jev_stubbed
+async def case_legacy_first_discount_recovers_sent_price_and_face_plan_and_audio_at_cap_zero():
+    aid, fid = "acc_legacy_disc", 17_620
+    fake, fakes = await _closed_and_discounted(aid, fid)
+    async with get_session() as s:
+        f = await s.get(Fan, (aid, fid))
+        cf = json.loads(f.custom_fields)
+        cf[wcfi_offers.STATE_KEY]["price_cents"] = 14500
+        mid = int(cf[pic_rating.STATE_KEY]["discount_msg_id"])
+        cf[pic_rating.STATE_KEY].pop("discount_cents", None)
+        f.custom_fields = json.dumps(cf)
+        msg = await s.get(Message, (aid, fid, mid))
+        msg.price_cents = 5800
+    await _say(aid, fid, "any cheaper?")
+    await _tick(aid, tuning={"rate_discount_pct": 20})
+    fakes.face = dict(FACE)
+    await _say(aid, fid, "both", pic=True)
+    await _tick(aid, tuning={"rate_discount_pct": 20})
+    assert _ppvs(fake)[-1][2].get("price") == 46.4, fake.sent[-3:]
+    f_fp = _fan({"arm": wcfi_bot.BOT, "trigger": wcfi_bot.ASKED_RATED, "sent_at": "x",
+                 "asked_rated_at": datetime.utcnow().isoformat(),
+                 "face_plan": {"pic_id": "9", "parts": ["a", "b"], "tries": 1}})
+    c_fp = _rated_turn(f_fp, "hey").c
+    c_fp.fan_msg_n = 0
+    zero = wcfi_settings.Settings.from_steps({"tuning": {"bot_max_fan_messages": 0}})
+    assert wcfi_bot.rated_lane(f_fp, c_fp, zero, allowed=True, keys=True) and wcfi_bot.replay_due(f_fp)
+    f_fp_rated = _fan({**wcfi_bot.state_of(f_fp), "rated_at": datetime.utcnow().isoformat()})
+    assert not wcfi_rate.face_replay_due(wcfi_bot.state_of(f_fp_rated)) and not wcfi_bot.replay_due(f_fp_rated)
+    aid2, fid2 = "acc_cap0_audio", 17_621
+    fake2, _ = await _closed_and_discounted(aid2, fid2)
+    await _say(aid2, fid2, "any cheaper?")
+    await _tick(aid2, tuning={"bot_max_fan_messages": 0})
+    async with get_session() as s:
+        s.add(Message(account_id=aid2, fan_id=fid2, message_id=fid2 * 10_000 + 777, direction="in", body="",
+                      media_count=1, raw_json=json.dumps({"media": [{"type": "audio"}]}),
+                      created_at=datetime.utcnow() + timedelta(seconds=1)))
+    res = await _tick(aid2, tuning={"bot_max_fan_messages": 0})
+    assert res["newly_skiplisted"] == 0 and res["replies_sent"] == 0, res
+
+
+def case_face_only_ask_handles_personalized_scene_and_preserves_custom_nopic():
+    from automations import wcfi_personal_ask as wpa
+    trades = wpa.SCENE_LINES["trades"]
+    for tpl, tail in ((wpa.PACKAGE_ASK, " and if i like the whole package ill give u another 50% off"),
+                      (wpa.PACKAGE_RATE, " and ill rate the whole package 😈")):
+        rendered = tpl.replace("{scene}", trades).replace("{pct}", "50")
+        assert wcfi_rate.face_only_ask(rendered) == f"{wcfi_settings.FACE_ONLY_ASK}{tail}", rendered
+    assert wcfi_rate.face_only_ask("custom creator ask") == "custom creator ask"
+    custom = wcfi_settings.Settings.from_steps({"tuning": {"rate_nopic_caption": "custom {pct}% off"}})
+    assert wcfi_rate.nopic_caption(wcfi_settings.DEFAULTS, {"face_reask_at": "x"}) == wcfi_settings.RATE_FACE_NOPIC_CAPTION
+    assert wcfi_rate.nopic_caption(custom, {"face_reask_at": "x"}) == "custom {pct}% off"
+
+
+def case_rules_bot_cap_ordinal_and_zero_label():
+    from automations import wcfi_rules
+    assert [wcfi_rules._ordinal(n) for n in (1, 2, 3, 4, 11, 12, 13, 21, 22, 23, 30)] == [
+        "1st", "2nd", "3rd", "4th", "11th", "12th", "13th", "21st", "22nd", "23rd", "30th"]
 
 
 if __name__ == "__main__":

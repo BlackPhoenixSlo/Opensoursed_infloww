@@ -6,7 +6,7 @@ import re
 from datetime import datetime, timedelta
 from typing import Literal, NamedTuple
 
-from sqlalchemy import and_, exists, func, literal, or_, select, true
+from sqlalchemy import and_, exists, func, or_, select, true, tuple_
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 import automation_executor as ax
@@ -26,6 +26,7 @@ _NOTES_MAX = 200
 _COOLDOWN = timedelta(hours=24)
 _DEFAULT_LIMIT = 500
 _CHUNK = 500
+_WRITE_BATCH = 100
 _STOP_AFTER_FAILED = 3
 
 _OF_PUSH_SUPPORTED = True
@@ -109,18 +110,13 @@ def _filled(col):
     return func.trim(func.coalesce(col, "")) != ""
 
 
-def _maybe_due_where(account_id: str, force_ids: set[int], now: datetime):
-    at = FanProfile.last_applied_at
+def _base_where(account_id: str):
     has_text = or_(_filled(FanProfile.nickname), _filled(FanProfile.short_bio),
                    *(_filled(c) for c in _FACT_COLS[:-1]),
                    func.trim(func.coalesce(Fan.recent_events, "")).not_in(("", "[]")))
-    due = or_(at.is_(None), at <= now - _COOLDOWN,
-              FanProfile.last_applied_nickname.is_(None), FanProfile.last_applied_notes.is_(None),
-              FanProfile.last_generated_at > at, FanProfile.fan_id.in_(sorted(force_ids)))
-    # at < now: rows this run stamped (a failed part stays NULL) must not come back in a later page.
     return and_(FanProfile.account_id == account_id,
                 ~exists().where(Blacklist.fan_id == FanProfile.fan_id),
-                has_text, or_(at.is_(None), at < now), due)
+                has_text)
 
 
 def _after(cursor: tuple[datetime | None, int] | None):
@@ -130,7 +126,41 @@ def _after(cursor: tuple[datetime | None, int] | None):
     col = FanProfile.last_applied_at
     if at is None:
         return or_(col.is_not(None), FanProfile.fan_id > fan_id)
-    return or_(col > at, and_(col == at, FanProfile.fan_id > fan_id))
+    return tuple_(col, FanProfile.fan_id) > (at, fan_id)
+
+
+def _due_branches(
+    force_ids: set[int], now: datetime, cursor: tuple[datetime | None, int] | None,
+) -> list:
+    at = FanProfile.last_applied_at
+    cutoff = now - _COOLDOWN
+    after_all = _after(cursor)
+    # at < now: rows this run stamped (a failed part stays NULL) must not come back in a later page.
+    branches = [
+        and_(
+            or_(
+                at.is_(None),
+                FanProfile.last_applied_nickname.is_(None),
+                FanProfile.last_applied_notes.is_(None),
+                FanProfile.last_generated_at > at,
+            ),
+            or_(at.is_(None), at < now),
+            after_all,
+        ),
+    ]
+    if cursor is None or cursor[0] is None:
+        branches.append(at <= cutoff)
+    elif cursor[0] <= cutoff:
+        branches.append(and_(at <= cutoff, after_all))
+    if force_ids:
+        sorted_ids = sorted(force_ids)
+        for i in range(0, len(sorted_ids), 400):
+            branches.append(and_(
+                FanProfile.fan_id.in_(sorted_ids[i:i + 400]),
+                or_(at.is_(None), at < now),
+                after_all,
+            ))
+    return branches
 
 
 def _from_profiles(stmt):
@@ -140,28 +170,48 @@ def _from_profiles(stmt):
 
 async def _candidates(account_id: str, force_ids: set[int], now: datetime,
                       cursor: tuple[datetime | None, int] | None, n: int) -> list[_Prof]:
+    base = _base_where(account_id)
+    by_fan: dict[int, _Prof] = {}
     async with get_session() as s:
-        rows = (await s.execute(
-            _from_profiles(select(FanProfile, *_FACT_COLS))
-            .where(_maybe_due_where(account_id, force_ids, now), _after(cursor))
-            .order_by(FanProfile.last_applied_at.asc().nulls_first(), FanProfile.fan_id)
-            .limit(n)
-        )).all()
-    return [_Prof(r[0], r) for r in rows]
+        for branch in _due_branches(force_ids, now, cursor):
+            rows = (await s.execute(
+                _from_profiles(select(FanProfile, *_FACT_COLS))
+                .where(base, branch)
+                .order_by(FanProfile.last_applied_at.asc().nulls_first(), FanProfile.fan_id)
+                .limit(n)
+            )).all()
+            for r in rows:
+                fid = int(r[0].fan_id)
+                if fid not in by_fan:
+                    by_fan[fid] = _Prof(r[0], r)
+    ordered = sorted(
+        by_fan.values(),
+        key=lambda p: (p.last_applied_at is not None, p.last_applied_at or datetime.min, p.fan_id),
+    )
+    return ordered[:n]
 
 
 async def _count_after(account_id: str, force_ids: set[int], now: datetime,
                        cursor: tuple[datetime | None, int] | None, cap: int) -> int:
-    rows = (_from_profiles(select(literal(1)))
-            .where(_maybe_due_where(account_id, force_ids, now), _after(cursor))
-            .limit(cap).subquery())
+    base = _base_where(account_id)
+    found: set[int] = set()
     async with get_session() as s:
-        return int((await s.execute(select(func.count()).select_from(rows))).scalar_one())
+        for branch in _due_branches(force_ids, now, cursor):
+            ids = (await s.execute(
+                _from_profiles(select(FanProfile.fan_id))
+                .where(base, branch)
+                .limit(cap)
+            )).scalars().all()
+            found.update(int(x) for x in ids)
+            if len(found) >= cap:
+                return cap
+    return min(cap, len(found))
 
 
-async def _apply(account_id: str, fan_id: int, target_nick: str,
-                 target_notes: str, now: datetime, *, nick: Outcome | None,
-                 note: Outcome | None) -> None:
+def _build_apply_sets(
+    target_nick: str, target_notes: str, now: datetime,
+    *, nick: Outcome | None, note: Outcome | None,
+) -> tuple[dict, dict]:
     prof_set: dict = {"last_applied_at": now}
     if nick is not None:
         prof_set["last_applied_nickname"] = None if nick == _FAILED else target_nick
@@ -178,6 +228,13 @@ async def _apply(account_id: str, fan_id: int, target_nick: str,
         "applied_notes_at": now,
         "updated_at": now,
     }
+    return prof_set, fan_set
+
+
+async def _apply(account_id: str, fan_id: int, target_nick: str,
+                 target_notes: str, now: datetime, *, nick: Outcome | None,
+                 note: Outcome | None) -> None:
+    prof_set, fan_set = _build_apply_sets(target_nick, target_notes, now, nick=nick, note=note)
 
     async with get_session() as s:
         await s.execute(
@@ -194,6 +251,46 @@ async def _apply(account_id: str, fan_id: int, target_nick: str,
                 index_elements=["account_id", "fan_id"], set_=fan_set
             )
         )
+
+
+async def _apply_batch(
+    account_id: str,
+    items: list[tuple[int, str, str, Outcome | None, Outcome | None]],
+    now: datetime,
+) -> None:
+    aid = str(account_id)
+    for start in range(0, len(items), _WRITE_BATCH):
+        chunk = items[start:start + _WRITE_BATCH]
+        prof_groups: dict[tuple[str, ...], list[dict]] = {}
+        fan_rows: list[dict] = []
+        for fan_id, target_nick, target_notes, nick, note in chunk:
+            prof_set, fan_set = _build_apply_sets(
+                target_nick, target_notes, now, nick=nick, note=note,
+            )
+            key = tuple(sorted(prof_set))
+            prof_groups.setdefault(key, []).append(
+                {"account_id": aid, "fan_id": int(fan_id), **prof_set}
+            )
+            fan_rows.append({"account_id": aid, "fan_id": int(fan_id), **fan_set})
+        async with get_session() as s:
+            for keys, rows in prof_groups.items():
+                ins = sqlite_insert(FanProfile).values(rows)
+                await s.execute(
+                    ins.on_conflict_do_update(
+                        index_elements=["account_id", "fan_id"],
+                        set_={k: getattr(ins.excluded, k) for k in keys},
+                    )
+                )
+            fan_ins = sqlite_insert(Fan).values(fan_rows)
+            await s.execute(
+                fan_ins.on_conflict_do_update(
+                    index_elements=["account_id", "fan_id"],
+                    set_={
+                        k: getattr(fan_ins.excluded, k)
+                        for k in ("applied_notes", "applied_notes_at", "updated_at")
+                    },
+                )
+            )
 
 
 async def _push_one(fn, fan_id: int, value: str | None, what: str) -> Outcome | None:
@@ -284,6 +381,8 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
     while taken < limit and not stopped:
         want = min(_CHUNK, limit - taken)
         page = await _candidates(account_id, force_ids, now, cursor, want)
+        batch_local = not push_requested
+        pending_writes: list[tuple[int, str, str, Outcome | None, Outcome | None]] = []
         for prof in page:
             cursor = (prof.last_applied_at, prof.fan_id)
             seen += 1
@@ -294,6 +393,9 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
             taken += 1
             nk: Outcome | None = _OK if plan.nick_due else None
             nt: Outcome | None = _OK if plan.note_due else None
+            if batch_local:
+                pending_writes.append((prof.fan_id, plan.nick, plan.notes, nk, nt))
+                continue
             try:
                 if push_requested:
                     nk, nt = await _push_to_of(of_client_obj, prof.fan_id,
@@ -322,6 +424,19 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
                 if failed_in_a_row >= _STOP_AFTER_FAILED:
                     stopped = True
                     break
+        if pending_writes:
+            try:
+                await _apply_batch(account_id, pending_writes, now)
+                applied += len(pending_writes)
+            except Exception:
+                for fan_id, t_nick, t_notes, nk, nt in pending_writes:
+                    try:
+                        await _apply(account_id, fan_id, t_nick, t_notes, now, nick=nk, note=nt)
+                        applied += 1
+                    except Exception:
+                        errors += 1
+                        log.warning("apply_profiles_apply_failed account=%s fan=%s",
+                                    account_id, fan_id, exc_info=True)
         if len(page) < want:
             break
     if stopped and taken < limit:

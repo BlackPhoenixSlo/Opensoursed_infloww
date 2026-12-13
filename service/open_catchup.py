@@ -30,14 +30,16 @@ async def stored(account_id: str, rows: list[dict]) -> set[tuple[int, int]]:
 
     from db.engine import get_session
     from db.models import Message
-    mids = decide.last_ids(rows)
-    if not mids:
+    pairs = {(fan, mid) for fan, mid, _ in filter(None, map(decide._last, rows))}
+    if not pairs:
         return set()
+    fan_ids = sorted({f for f, _ in pairs})
+    msg_ids = sorted({m for _, m in pairs})
     async with get_session() as s:
         return {(int(f), int(m)) for f, m in (await s.execute(select(Message.fan_id, Message.message_id).where(
             Message.account_id == str(account_id),
-            Message.fan_id.in_(set(mids.values())),
-            Message.message_id.in_(list(mids))))).all()}
+            Message.fan_id.in_(fan_ids),
+            Message.message_id.in_(msg_ids)))).all() if (int(f), int(m)) in pairs}
 
 
 async def _gaps(account_id: str, heads: dict[int, int], anchor: datetime, opened_at: datetime) -> set[int]:

@@ -21,13 +21,18 @@ os.environ["CHATTERLY_TEST_MODE"] = "1"
 os.environ["OF_AUTOMATION_ENABLE"] = "1"
 
 import _harness  # noqa: E402
+import automation_executor as ax  # noqa: E402
 import llm_client  # noqa: E402
 import read_cache  # noqa: E402
+import send_ops  # noqa: E402
+from audiences import MASSDMEXCLUDE_LIST  # noqa: E402
 from automations import autoreply, lifecycle_messages, priority_mass, purchase_followup  # noqa: E402
+from automations._common import MANUAL_RESTRICT_REASON, load_hard_skip_ids  # noqa: E402
 from db.engine import engine as async_engine, get_session, init_db  # noqa: E402
 from db.models import (  # noqa: E402
     Account, AccountAiConfig, AutomationRule, AutoreplyState, Blacklist, Fan,
-    Message, SubscriberSnapshot, VaultSend,
+    List as ListModel, ListMember, Message, NudgeState, ScheduledJob,
+    SubscriberSnapshot, VaultSend,
 )
 
 _DB_INIT = False
@@ -243,10 +248,206 @@ async def case_purchase_followup_empty_tick_and_batched_claim():
     claim_ins = [q for q in claim_stmts if q.upper().startswith("INSERT") and "purchase_followup_claims" in q.lower()]
     assert len(claim_ins) <= 1, f"expected <=1 batched purchase_followup_claims INSERT, got {len(claim_ins)}"
 
+    many = list(range(10001, 10211))
+    won_many = await purchase_followup._claim(aid, 8002, many)
+    assert sorted(won_many) == many, len(won_many)
+
+
+async def case_autoreply_skips_fan_who_unsends_during_earlier_llm_wait():
+    aid = "acc_apl_ar_unsend"
+    await _seed_account(aid)
+    now = datetime.utcnow().replace(microsecond=0)
+    in_ts1 = now - timedelta(minutes=45)
+    in_ts2 = now - timedelta(minutes=40)
+    ar_cfg = {
+        "enabled": True, "folders_enabled": False, "new_fans_enabled": True,
+        "new_fan_hours": 72, "new_fan_max_spend_cents": 5000,
+        "silence_min_minutes": 10, "silence_max_minutes": 120,
+        "max_nudges": 1, "min_gap_minutes": 5, "info_not_required": True,
+    }
+    fid1, fid2 = 7101, 7102
+    async with get_session() as s:
+        cfg_row = await s.get(AccountAiConfig, aid)
+        cfg_row.autoreply_config_json = json.dumps(ar_cfg)
+        for fid, mid, ts in ((fid1, 7201, in_ts1), (fid2, 7202, in_ts2)):
+            s.add(Fan(
+                account_id=aid, fan_id=fid, of_username=f"u{fid}", of_display_name=f"U{fid}",
+                subscribed_at=now - timedelta(hours=10), lifetime_spend_cents=0,
+            ))
+            s.add(Message(
+                account_id=aid, fan_id=fid, message_id=mid, direction="in",
+                body="hey babe", created_at=ts,
+            ))
+
+    sent_to: list[int] = []
+
+    class _FakeOF:
+        def send_message(self, fan_id, text):
+            sent_to.append(int(fan_id))
+            return {"id": 9000 + len(sent_to), "text": text}
+
+    class _Res:
+        content = "hey sweetie"
+
+    async def _has_key(*_a, **_k):
+        return True
+
+    async def _fake_chat(**kw):
+        if kw.get("fan_id") == fid1:
+            async with get_session() as s:
+                m = await s.get(Message, (aid, fid2, 7202))
+                m.is_unsent = True
+        return _Res()
+
+    async def _no_hold(*_a, **_k):
+        return None
+
+    async def _no_turn(*_a, **_k):
+        return None
+
+    async def _no_held(*_a, **_k):
+        return set()
+
+    def _auto_sync(_aid, _purpose, fan_id, _anchor, fn, **_k):
+        return fn()
+
+    with (
+        patch.object(llm_client, "llm_key_available", _has_key),
+        patch.object(send_ops, "cells", lambda: True),
+        patch.object(send_ops, "held_fans", _no_held),
+        patch.object(send_ops, "automated_sync", _auto_sync),
+        patch.object(autoreply, "freed_chat", _fake_chat),
+        patch.object(autoreply, "hold_with_typing", _no_hold),
+        patch.object(autoreply.dm_rate, "turn", _no_turn),
+        patch.object(ax, "_make_client", lambda _aid: _FakeOF()),
+    ):
+        res = await autoreply.run(aid, {}, run_id=2)
+    assert sent_to == [fid1], f"expected only fid1 sent after fid2 unsent, got {sent_to} ({res})"
+    assert res["sent"] == 1 and res.get("no_anchor", 0) >= 1, res
+
+    aid2 = "acc_apl_ar_unsend_hold"
+    await _seed_account(aid2)
+    fid3 = 7103
+    async with get_session() as s:
+        cfg_row = await s.get(AccountAiConfig, aid2)
+        cfg_row.autoreply_config_json = json.dumps(ar_cfg)
+        s.add(Fan(
+            account_id=aid2, fan_id=fid3, of_username="u7103", of_display_name="U7103",
+            subscribed_at=now - timedelta(hours=10), lifetime_spend_cents=0,
+        ))
+        s.add(Message(
+            account_id=aid2, fan_id=fid3, message_id=7203, direction="in",
+            body="hey babe", created_at=in_ts1,
+        ))
+    sent_hold: list[int] = []
+
+    class _FakeOF2:
+        def send_message(self, fan_id, text):
+            sent_hold.append(int(fan_id))
+            return {"id": 9100, "text": text}
+
+    async def _unsend_during_hold(*_a, **_k):
+        async with get_session() as s:
+            m = await s.get(Message, (aid2, fid3, 7203))
+            m.is_unsent = True
+
+    async def _chat_ok(**_kw):
+        return _Res()
+
+    with (
+        patch.object(llm_client, "llm_key_available", _has_key),
+        patch.object(send_ops, "cells", lambda: False),
+        patch.object(send_ops, "automated_sync", _auto_sync),
+        patch.object(autoreply, "freed_chat", _chat_ok),
+        patch.object(autoreply, "hold_with_typing", _unsend_during_hold),
+        patch.object(autoreply.dm_rate, "turn", _no_turn),
+        patch.object(ax, "_make_client", lambda _aid: _FakeOF2()),
+    ):
+        res2 = await autoreply.run(aid2, {}, run_id=3)
+    assert sent_hold == [], f"expected 0 sends after unsend during typing hold, got {sent_hold} ({res2})"
+    assert res2["sent"] == 0 and res2["skipped_raced"] >= 1, res2
+
+
+async def case_priority_mass_single_fan_skip_list_is_zero_s_fresh_and_matches_bulk():
+    import sqlite3
+    aid = "acc_apl_pm_fresh"
+    await _seed_account(aid)
+    now = datetime.utcnow().replace(microsecond=0)
+    fid, other = 5001, 5099
+    async with get_session() as s:
+        s.add(Fan(account_id=aid, fan_id=fid, of_username="f1", of_display_name="F1"))
+        s.add(Fan(account_id=aid, fan_id=other, of_username="f2", of_display_name="F2"))
+
+    read_cache.invalidate_all()
+    assert await load_hard_skip_ids(aid) == set()
+    db_path = async_engine.url.database
+    assert db_path
+    with sqlite3.connect(db_path) as ext:
+        ext.execute(
+            "INSERT INTO skip_list (account_id, fan_id, reason, added_at) VALUES (?, ?, ?, ?)",
+            (aid, fid, MANUAL_RESTRICT_REASON, now.strftime("%Y-%m-%d %H:%M:%S")),
+        )
+        ext.commit()
+    assert await priority_mass.exclusions(aid, [fid], priced=False, media=[]) == {fid: "skip_list"}
+
+    for idx, setup in enumerate((
+        "owns_media",
+        "queued_send",
+        "recently_contacted_nudge",
+        "recently_contacted_in",
+        "recently_contacted_out",
+        "do_not_mass",
+        "blacklisted",
+        "skip_list",
+    )):
+        acc = f"acc_apl_pm_par_{idx}"
+        await _seed_account(acc)
+        tf, of = 6100 + idx, 6200 + idx
+        async with get_session() as s:
+            s.add(Fan(account_id=acc, fan_id=tf, of_username="a", of_display_name="A"))
+            s.add(Fan(account_id=acc, fan_id=of, of_username="b", of_display_name="B"))
+            if setup == "owns_media":
+                s.add(VaultSend(account_id=acc, fan_id=tf, media_id=555, was_purchased=True))
+            elif setup == "queued_send":
+                s.add(ScheduledJob(
+                    account_id=acc, kind="scheduled_send", status="pending",
+                    run_at=now + timedelta(minutes=5),
+                    payload_json=json.dumps({"fan_id": tf}),
+                ))
+            elif setup == "recently_contacted_nudge":
+                s.add(NudgeState(account_id=acc, fan_id=tf, last_nudged_at=now - timedelta(minutes=5)))
+            elif setup == "recently_contacted_in":
+                s.add(Message(
+                    account_id=acc, fan_id=tf, message_id=8100 + idx, direction="in",
+                    body="hi", created_at=now - timedelta(minutes=5),
+                ))
+            elif setup == "recently_contacted_out":
+                s.add(Message(
+                    account_id=acc, fan_id=tf, message_id=8200 + idx, direction="out",
+                    body="hey", created_at=now - timedelta(minutes=5),
+                ))
+            elif setup == "do_not_mass":
+                lst = ListModel(account_id=acc, kind="exclude", name=MASSDMEXCLUDE_LIST)
+                s.add(lst)
+                await s.flush()
+                s.add(ListMember(list_id=lst.id, fan_id=tf))
+            elif setup == "blacklisted":
+                s.add(Blacklist(fan_id=tf, reason="blk"))
+            elif setup == "skip_list":
+                from db.models import SkipList
+                s.add(SkipList(account_id=acc, fan_id=tf, reason=MANUAL_RESTRICT_REASON))
+        read_cache.invalidate_all()
+        single = await priority_mass.exclusions(acc, [tf], priced=True, media=[555])
+        bulk = await priority_mass.exclusions(acc, [tf, of], priced=True, media=[555])
+        assert single.get(tf) == bulk.get(tf), (setup, single, bulk)
+        assert single.get(tf) is not None, (setup, single)
+
 
 _harness.run(
     case_autoreply_batches_state_and_reads_unreachable_live,
     case_priority_mass_single_fan_exclusions_avoid_account_wide_scans,
     case_lifecycle_roster_batches_upserts_and_empty_sweep_skips_lookups,
     case_purchase_followup_empty_tick_and_batched_claim,
+    case_autoreply_skips_fan_who_unsends_during_earlier_llm_wait,
+    case_priority_mass_single_fan_skip_list_is_zero_s_fresh_and_matches_bulk,
 )

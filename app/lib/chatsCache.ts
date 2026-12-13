@@ -8,6 +8,7 @@ import type { OFChatItem } from "@/lib/relay";
 import { compareFanIds, sameUserId, type FanId } from "@/lib/fanId";
 import { toUtcIso } from "@/lib/threadCache";
 import { compareCellChats, tokenOf } from "@/lib/cellInbox";
+import { eventBus } from "@/lib/events";
 
 export interface ChatPage {
   rows: OFChatItem[];
@@ -440,7 +441,28 @@ export const JOURNAL_MS = 10 * 60_000;
 const JOURNAL_MAX = 1_000;
 const journals = new WeakMap<QueryClient, ChatsFact[]>();
 const seen = new WeakMap<object, number>();
+const pendingChatBatches = new WeakMap<QueryClient, Map<string, { key: readonly unknown[]; data: ChatPages }>>();
+const activeBatchClients = new Set<QueryClient>();
+let batchFlusherBound = false;
 let lastSeq = 0;
+
+function flushPendingChatBatches(): void {
+  if (!activeBatchClients.size) return;
+  const clients = [...activeBatchClients];
+  activeBatchClients.clear();
+  for (const qc of clients) {
+    const pending = pendingChatBatches.get(qc);
+    if (!pending) continue;
+    pendingChatBatches.delete(qc);
+    for (const { key, data } of pending.values()) {
+      patchQueryData<ChatPages>(qc, key, () => data);
+    }
+  }
+}
+
+export function pendingChatPages(qc: QueryClient, queryHash: string): ChatPages | undefined {
+  return pendingChatBatches.get(qc)?.get(queryHash)?.data;
+}
 
 export function localSeq(): number {
   lastSeq = Math.max(lastSeq + 1, Date.now());
@@ -453,14 +475,29 @@ export function patchChatCaches(qc: QueryClient, accountId: string, patch: Chats
   const journal = (journals.get(qc) ?? []).filter((f) => f.seq > floor).slice(-(JOURNAL_MAX - 1));
   journal.push({ accountId, seq: localSeq(), patch });
   journals.set(qc, journal);
+  const batching = !!eventBus?.inBatch?.();
+  let pending = pendingChatBatches.get(qc);
+  if (batching && !pending) {
+    pending = new Map();
+    pendingChatBatches.set(qc, pending);
+  }
+  if (batching && !batchFlusherBound && eventBus?.onBatchEnd) {
+    batchFlusherBound = true;
+    eventBus.onBatchEnd(flushPendingChatBatches);
+  }
   for (const q of qc.getQueryCache().findAll({ queryKey: ["chats"] })) {
     if (!keyHoldsAccount(decodeChatsKey(q.queryKey), accountId)) continue;
-    const data = q.state.data as ChatPages | undefined;
+    const data = (pending?.get(q.queryHash)?.data ?? q.state.data) as ChatPages | undefined;
     if (!data?.pages?.length) continue;
     const next = patch(data, { key: q.queryKey, observed: q.getObserversCount() > 0, replay: false });
     if (next === data) continue;
     for (const p of next.pages) seen.set(p, lastSeq);
-    patchQueryData<ChatPages>(qc, q.queryKey, () => next);
+    if (batching && pending) {
+      pending.set(q.queryHash, { key: q.queryKey, data: next });
+      activeBatchClients.add(qc);
+    } else {
+      patchQueryData<ChatPages>(qc, q.queryKey, () => next);
+    }
   }
 }
 

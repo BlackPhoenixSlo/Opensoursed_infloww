@@ -32,17 +32,22 @@ describe("slowReduce", () => {
     expect(actions.reduce(slowReduce, slowInit()).counts).toEqual(want);
   });
 
-  it("tracks maxMs, maxInputMs, maxProcMs and route per slow bucket and clears on drain", () => {
+  it("tracks maxMs, maxInputMs, maxProcMs per (name, normalized route) bucket and updates maxima for repeat interactionId before drain", () => {
     const actions: SlowAction[] = [
       { type: "entry", id: 1, name: "button", duration: 240.4, inputMs: 12.6, procMs: 80.2, route: "/messages-pro/1/2" },
-      { type: "entry", id: 2, name: "button", duration: 512.8, inputMs: 9.1, procMs: 210.7, route: "/messages-pro/1/2" },
-      { type: "entry", id: 2, name: "button", duration: 999, inputMs: 999, procMs: 999 },
+      { type: "entry", id: 2, name: "button", duration: 512.8, inputMs: 9.1, procMs: 210.7, route: "/messages-pro/9/8" },
+      { type: "entry", id: 2, name: "button", duration: 750.2, inputMs: 18.4, procMs: 320.5, route: "/messages-pro/9/8" },
+      { type: "entry", id: 3, name: "button", duration: 220, inputMs: 5, procMs: 40, route: "/analytics/acct-1" },
     ];
     const s = actions.reduce(slowReduce, slowInit());
-    expect(s.buckets.button).toEqual({
-      count: 2, maxMs: 512.8, maxInputMs: 12.6, maxProcMs: 210.7, route: "/messages-pro/1/2",
-    });
-    expect(slowReduce(s, { type: "drain" }).buckets).toEqual({});
+    expect(s.counts).toEqual({ button: 3 });
+    expect(Object.values(s.buckets)).toEqual([
+      { name: "button", count: 2, maxMs: 750.2, maxInputMs: 18.4, maxProcMs: 320.5, route: "/messages-pro/{id}/{id}" },
+      { name: "button", count: 1, maxMs: 220, maxInputMs: 5, maxProcMs: 40, route: "/analytics/{id}" },
+    ]);
+    const drained = slowReduce(s, { type: "drain" });
+    expect(drained.buckets).toEqual({});
+    expect(slowReduce(drained, { type: "entry", id: 2, name: "button", duration: 999 }).buckets).toEqual({});
   });
 });
 
@@ -53,6 +58,8 @@ describe("slowName", () => {
   }
   it.each([
     ["nearest named element wins", '<div data-track="tab"><button><span data-hit>x</span></button></div>', "button"],
+    ["decorative img inside tracked button resolves tracked button", '<button data-track="vault-tile"><img alt="" aria-hidden="true" data-hit></button>', "vault-tile"],
+    ["meaningful img still resolves img", '<img alt="preview" data-hit>', "img"],
     ["data-track on target", '<button data-track="menuitem" data-hit>x</button>', "menuitem"],
     ["unregistered data-track falls through to role", '<button data-track="Sentinel_Q7" data-hit>x</button>', "button"],
     ["explicit role", '<div role="checkbox"><span data-hit>x</span></div>', "checkbox"],

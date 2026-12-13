@@ -1,7 +1,7 @@
 "use client";
 
 
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { blurImageClass, useBlurMode } from "@/hooks/useBlurMode";
 import { fmtMoney, money } from "@/lib/format";
@@ -51,20 +51,24 @@ export function PpvTimelineChart({
   const moved = useRef(false);
   const [perPage, setPerPage] = useState(PPV_PER_PAGE);
   const empty = points.length === 0;
-  useLayoutEffect(() => {
+  useEffect(() => {
     const el = scroller.current;
     if (!el || typeof ResizeObserver === "undefined") return;
-    const fit = () => {
-      if (el.clientWidth) setPerPage(Math.max(MIN_PER_PAGE, Math.min(PPV_PER_PAGE, Math.floor(el.clientWidth / MIN_SLOT_PX))));
+    const fit = (w: number) => {
+      if (w > 0) setPerPage(Math.max(MIN_PER_PAGE, Math.min(PPV_PER_PAGE, Math.floor(w / MIN_SLOT_PX))));
     };
-    fit();
-    const ro = new ResizeObserver(fit);
+    const ro = new ResizeObserver((entries) => {
+      const w = entries[0]?.contentRect?.width ?? 0;
+      fit(w > 0 ? w : el.clientWidth);
+    });
     ro.observe(el);
     return () => ro.disconnect();
   }, [empty]);
   useLayoutEffect(() => {
     const el = scroller.current;
-    if (el) el.scrollLeft = el.scrollWidth - el.clientWidth - fromRight.current;
+    if (!el || points.length <= perPage) return;
+    const maxLeft = el.scrollWidth - el.clientWidth;
+    if (maxLeft > 0) el.scrollLeft = Math.max(0, maxLeft - fromRight.current);
   }, [points.length, perPage]);
 
   const status = chartStatus({ empty, loading, failed, hasOlder });

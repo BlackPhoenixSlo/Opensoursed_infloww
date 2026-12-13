@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 import time as _time_mod
@@ -14,6 +15,7 @@ import account_health
 import accounts as account_registry
 import cell_mode
 import client_pool
+import etag_wire
 import leak_cells
 import left_creators
 import live_rev
@@ -475,13 +477,36 @@ def _principal() -> tuple[str, Any, list[str]] | None:
     return None
 
 
+_NOBODY_AFTER_MS = 5 * 60_000
+
+
+def _roster_etag(out: dict[str, Any]) -> str:
+    now = out.get("now")
+    watch = out.get("watch")
+    basis: dict[str, Any] = {"counts": out.get("counts")}
+    if watch is not None:
+        basis["watch"] = watch
+        if isinstance(now, int):
+            nobody = [
+                aid for aid, w in sorted(watch.items())
+                if w.get("state") == "none" and w.get("waiting_since") is not None
+                and now - w["waiting_since"] >= _NOBODY_AFTER_MS
+            ]
+            if nobody:
+                basis["nobody"] = nobody
+    return etag_wire.weak_etag(json.dumps(basis, sort_keys=True, separators=(",", ":")).encode("utf-8"))
+
+
 def _roster_answer(counts: dict[str, Any], grouped: dict[str, dict[str, Any]] | None = None,
-                   watch: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
+                   watch: dict[str, dict[str, Any]] | None = None,
+                   response: Response | None = None) -> dict[str, Any]:
     grouped = grouped or {}
     out = {"counts": {aid: grouped[aid] if aid in grouped else _red(aid, c) for aid, c in counts.items()},
            "now": int(_time_mod.time() * 1000)}
     if watch is not None:
         out["watch"] = watch
+    if response is not None:
+        response.headers["ETag"] = _roster_etag(out)
     return out
 
 
@@ -619,13 +644,12 @@ async def admin_accounts_roster_counts(
     principal's own accounts: an id outside `ids` is ignored (no cross-tenant cache
     poisoning), and the path is unchanged so the chatter admin allow-list still
     matches (chatters.py permits GET /admin/accounts/roster-counts)."""
-    response.headers["Cache-Control"] = "no-store"
     principal = _principal()
     ids = principal[2] if principal is not None else []
     # Watcher is never read here: a dead-session mark would pause it.
     ids = [a for a in ids if not account_registry.is_watcher(a)]
     if not ids:
-        return _roster_answer({})
+        return _roster_answer({}, response=response)
 
     async def _one(aid: str, *, bypass: bool = False) -> tuple[str, dict[str, int]]:
         client = client_pool.peek(aid)
@@ -654,7 +678,7 @@ async def admin_accounts_roster_counts(
         if bust in dead:
             held = await _held_roster_count(bust)
             counts = {bust: held} if held is not None else {}
-            return _roster_answer(counts, await _group_counts(counts))
+            return _roster_answer(counts, await _group_counts(counts), response=response)
         async def _rewarm() -> dict[str, int]:
             relay_cache.invalidate("roster_count", bust)
             return (await _one(bust, bypass=True))[1]
@@ -662,12 +686,12 @@ async def admin_accounts_roster_counts(
         import badge_reads
         value = await badge_reads.hover(bust, _rewarm, lambda: _held_roster_count(bust))
         counts = {bust: value} if value is not None else {}
-        return _roster_answer(counts, await _group_counts(counts))
+        return _roster_answer(counts, await _group_counts(counts), response=response)
 
     pairs = await asyncio.gather(*[_served(a) for a in ids])
     counts = {aid: c for aid, c in pairs if c is not None}
     return _roster_answer(counts, await _group_counts(counts),
-                          await _watch(ids, principal, dead))
+                          await _watch(ids, principal, dead), response=response)
 
 
 async def rewarm_roster_count(account_id: str) -> dict[str, int]:

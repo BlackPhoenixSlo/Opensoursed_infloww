@@ -36,6 +36,7 @@ import {
   useCancelServerScheduled,
 } from "@/hooks/useServerScheduledSends";
 import { useEmployee } from "@/contexts/EmployeeContext";
+import { useStableHandler } from "@/hooks/useStableHandler";
 import { relay, shownThreadError, type OFChatItem, type OFMessage } from "@/lib/relay";
 import { sameUserId, type FanId } from "@/lib/fanId";
 import { perfPaintOnce } from "@/lib/perfLog";
@@ -47,13 +48,15 @@ import { MessageList, newestReadPointer } from "./MessageList";
 import { useFanOnline } from "./OnlineDot";
 import type { Seen } from "./isFanOnline";
 import { useLazyModule } from "@/lib/lazyModule";
-import { Composer, type ComposerApi } from "./Composer";
+import { Composer, type ComposerApi, type ComposerProps } from "./Composer";
 import { LazyFanDrawer } from "./LazyFanDrawer";
 import { ChatHeader } from "./ChatHeader";
 import { PinnedBar, PinnedPopover } from "./PinnedPanel";
 import { quoteFromMessage, type QuotedReply } from "./ReplyStrip";
 import { useUnsendChoice } from "./UnsendChoice";
 import { chatDrawerReducer, initialChatDrawer } from "./chatDrawer";
+import { findLiveChat, sameChatSurfaceRow } from "./chatSurfaceLive";
+import type { PickedTemplate } from "./pickedTemplate";
 import { newBackfillKeys } from "./jumpAnchor";
 import { backfillMemo, chatKey, recordBackfilled } from "./chatOpenDedupe";
 import { attributionAsks, noteAsks, type Asked } from "./attributionRefresh";
@@ -323,35 +326,28 @@ export function ChatSurface({
     void backfill();
   }, [accountId, fanId, handle.data, ownerUserId, qc]);
 
-  const [chatsCacheTick, setChatsCacheTick] = useState(0);
+  const needPreviewRef = useRef(handle.isLoading && realMessages.length === 0);
+  needPreviewRef.current = handle.isLoading && realMessages.length === 0;
+  const [liveChat, setLiveChat] = useState<OFChatItem | null>(() => findLiveChat(qc, accountId, fanId));
+  const liveChatRef = useRef(liveChat);
+  liveChatRef.current = liveChat;
   useEffect(() => {
+    const sync = () => {
+      const next = findLiveChat(qc, accountId, fanId);
+      if (sameChatSurfaceRow(liveChatRef.current, next, needPreviewRef.current)) return;
+      liveChatRef.current = next;
+      // Deferred: observerAdded fires mid-render of ChatList; setState here trips React's warning.
+      queueMicrotask(() => setLiveChat((prev) => (sameChatSurfaceRow(prev, next, needPreviewRef.current) ? prev : next)));
+    };
+    sync();
     const unsubscribe = qc.getQueryCache().subscribe((event) => {
       if (event.type !== "added" && event.type !== "updated") return;
+      if (event.type === "updated" && event.action.type !== "success" && event.action.type !== "setState") return;
       const key = event.query.queryKey;
-      if (Array.isArray(key) && key[0] === "chats") {
-        // Deferred: observerAdded fires mid-render of ChatList; setState here trips React's warning.
-        queueMicrotask(() => setChatsCacheTick((t) => t + 1));
-      }
+      if (Array.isArray(key) && key[0] === "chats") sync();
     });
     return unsubscribe;
-  }, [qc]);
-  const liveChat = useMemo<OFChatItem | null>(() => {
-    type Page = { rows: OFChatItem[]; hasMore: boolean };
-    type Infinite = { pages: Page[]; pageParams: unknown[] };
-    for (const q of qc.getQueryCache().findAll({ queryKey: ["chats"] })) {
-      const data = q.state.data as Infinite | undefined;
-      if (!data?.pages) continue;
-      for (const p of data.pages) {
-        for (const c of p.rows) {
-          if ((c.__accountId ?? "") === accountId && sameUserId(c.withUser.id, fanId)) {
-            return c;
-          }
-        }
-      }
-    }
-    return null;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [accountId, fanId, qc, chatsCacheTick]);
+  }, [qc, accountId, fanId]);
 
   const preview = useMemo(() => chatPreview(liveChat?.lastMessage ? liveChat : chat), [liveChat, chat]);
 
@@ -360,9 +356,9 @@ export function ChatSurface({
     [chat.lastReadMessageId, liveChat],
   );
 
-  function onQuoteReply(msg: OFMessage) {
+  const onQuoteReply = useCallback((msg: OFMessage) => {
     setQuoted(quoteFromMessage(msg));
-  }
+  }, []);
 
   const scheduledQ = useServerScheduledSends(accountId, fanId);
   const cancelScheduled = useCancelServerScheduled();
@@ -407,10 +403,11 @@ export function ChatSurface({
 
   const attributionAsked = useRef<Asked>(new Map());
   const attributionAt = attributionQ.dataUpdatedAt;
+  const attributionFetching = attributionQ.isFetching;
   const [attributionRecheck, setAttributionRecheck] = useState(0);
   useEffect(() => {
     if (!accountId || fanId == null) return;
-    if (!attributionMap) return;
+    if (!attributionMap || attributionFetching) return;
     const now = Date.now();
     const { ask, recheckAt } = attributionAsks(
       mergedMessages, ownerUserId, attributionMap, attributionAt, attributionAsked.current, now,
@@ -422,7 +419,67 @@ export function ChatSurface({
     if (recheckAt == null) return;
     const t = setTimeout(() => setAttributionRecheck((n) => n + 1), recheckAt - now);
     return () => clearTimeout(t);
-  }, [accountId, fanId, ownerUserId, mergedMessages, attributionMap, attributionAt, qc, attributionRecheck]);
+  }, [accountId, fanId, ownerUserId, mergedMessages, attributionMap, attributionAt, attributionFetching, qc, attributionRecheck]);
+
+  const onCloseDrawer = useCallback(() => dispatchDrawer({ type: "close" }), []);
+  const onOpenNotes = useCallback(() => dispatchDrawer({ type: "openNotes" }), []);
+  const onEditName = useCallback(() => dispatchDrawer({ type: "editName" }), []);
+  const onToggleInsights = useCallback(() => dispatchDrawer({ type: "toggle" }), []);
+  const onToggleFind = useCallback(() => setSearchOpen((v) => !v), []);
+  const onComposeWith = useCallback((t: PickedTemplate) => composerApiRef.current?.applyTemplate(t), []);
+  const onClearQuoted = useCallback(() => setQuoted(null), []);
+  const onLoadOlderMsg = useStableHandler(() => { void loadOlderSeeded().catch(() => {}); });
+  const onRetryMsg = useStableHandler(sender.retry);
+  const onDiscardMsg = useStableHandler(sender.cancelOptimistic);
+  const onCancelScheduledMsg = useStableHandler((jobId: number) => {
+    if (accountId && fanId != null) cancelScheduled.mutate({ jobId, accountId, fanId });
+  });
+  const onToggleLikeMsg = useStableHandler((msg: OFMessage) => liker.toggle(msg));
+  const onTogglePinMsg = useStableHandler((msg: OFMessage) => pinner.toggle(msg));
+  const onUnsendMsg = useStableHandler((msg: OFMessage) => unsend.onUnsend?.(msg));
+  const onComposerSend = useStableHandler(async (args: Parameters<ComposerProps["onSend"]>[0]) => {
+    // Before the OF call so the panel closes even if the send errors.
+    setPinnedOpen(false);
+    const replyMsgId = quoted?.messageId;
+    const replySnapshot = quoted
+      ? (() => {
+          const orig = realMessages.find(
+            (m) => sameUserId(m.id, quoted.messageId),
+          );
+          if (!orig) {
+            return {
+              id: quoted.messageId,
+              text: quoted.preview,
+              fromUser: { id: -1, name: quoted.authorName },
+            };
+          }
+          return {
+            id: orig.id,
+            text: orig.text,
+            fromUser: orig.fromUser,
+            createdAt: orig.createdAt,
+            mediaCount: orig.mediaCount,
+          };
+        })()
+      : null;
+    setQuoted(null);
+    return sender.send({
+      text: args.text,
+      price: args.price,
+      lockedText: args.lockedText,
+      attached: args.attached,
+      previews: args.previews,
+      scheduledAt: args.scheduledAt,
+      replyToMessageId: replyMsgId,
+      replyToMessage: replySnapshot,
+      taggedUsers: args.taggedUsers,
+      giphyId: args.giphyId,
+      uploads: args.uploads,
+      savedReplyId: args.savedReplyId,
+      script: args.script,
+      clickedAt: args.clickedAt,
+    });
+  });
 
   const fanUsername = chat.withUser.username || profile?.username || liveChat?.withUser.username || fanQ.data?.of_username;
   const headerName = fanName(fanSources((liveChat ?? chat).withUser, profile, fanQ.data), chat.withUser.id);
@@ -432,12 +489,12 @@ export function ChatSurface({
         pinned={desktop}
         open={drawerOpen}
         defer={!threadSettled}
-        onClose={() => dispatchDrawer({ type: "close" })}
+        onClose={onCloseDrawer}
         accountId={accountId}
         fanId={fanId}
         chat={chat}
         name={headerName}
-        onComposeWith={(t) => composerApiRef.current?.applyTemplate(t)}
+        onComposeWith={onComposeWith}
         focusNotesRequest={drawer.notesRequest}
         focusNicknameRequest={drawer.nicknameRequest}
       />
@@ -450,11 +507,11 @@ export function ChatSurface({
       <ChatHeader
         accountId={accountId} fanId={fanId} chat={chat} onBack={onBack}
         name={headerName} username={fanUsername}
-        findOpen={searchOpen} onToggleFind={() => setSearchOpen((v) => !v)}
+        findOpen={searchOpen} onToggleFind={onToggleFind}
         refreshing={isRefreshing || (handle.isFetching && threadError == null)} onRefresh={handleRefresh}
-        onOpenNotes={() => dispatchDrawer({ type: "openNotes" })}
-        onEditName={() => dispatchDrawer({ type: "editName" })}
-        insightsOpen={drawerOpen} onToggleInsights={() => dispatchDrawer({ type: "toggle" })}
+        onOpenNotes={onOpenNotes}
+        onEditName={onEditName}
+        insightsOpen={drawerOpen} onToggleInsights={onToggleInsights}
       />
 
       {searchOpen && chatSearch && (
@@ -501,20 +558,16 @@ export function ChatSurface({
           loadingOlder={handle.isLoadingOlder}
           olderFailed={handle.olderFailed}
           headSettled={handle.headSettled}
-          onLoadOlder={() => { void loadOlderSeeded().catch(() => {}); }}
-          onRetry={sender.retry}
-          onDiscard={sender.cancelOptimistic}
-          onCancelScheduled={(jobId) => {
-            if (accountId && fanId != null) {
-              cancelScheduled.mutate({ jobId, accountId, fanId });
-            }
-          }}
-          onToggleLike={likeP.mode === "show" ? (msg) => liker.toggle(msg) : undefined}
+          onLoadOlder={onLoadOlderMsg}
+          onRetry={onRetryMsg}
+          onDiscard={onDiscardMsg}
+          onCancelScheduled={onCancelScheduledMsg}
+          onToggleLike={likeP.mode === "show" ? onToggleLikeMsg : undefined}
           likeOff={likeP.mode === "grey" ? likeP.reason : undefined}
           onQuoteReply={onQuoteReply}
-          onTogglePin={canPin ? (msg) => pinner.toggle(msg) : undefined}
+          onTogglePin={canPin ? onTogglePinMsg : undefined}
           pinOff={pinP.mode === "grey" ? pinP.reason : undefined}
-          onUnsend={unsend.onUnsend}
+          onUnsend={unsend.onUnsend ? onUnsendMsg : undefined}
           onSaveAsScript={handleSaveAsScript}
           highlightId={highlightId}
           lastReadByPeerId={lastReadByPeerId}
@@ -549,7 +602,7 @@ export function ChatSurface({
           scriptName={fanQ.data?.script_name ?? nameConfig?.fan_address ?? null}
           composerApiRef={composerApiRef}
           quoted={quoted}
-          onClearQuoted={() => setQuoted(null)}
+          onClearQuoted={onClearQuoted}
           onAdvance={onAdvance}
           onHoldChange={onHoldChange}
           enterAdvances={enterAdvances}
@@ -557,49 +610,7 @@ export function ChatSurface({
           detectedLanguage={detectedLanguage}
           detecting={detecting}
           detectionFailed={detectionFailed}
-          onSend={async (args) => {
-            // Before the OF call so the panel closes even if the send errors.
-            setPinnedOpen(false);
-            const replyMsgId = quoted?.messageId;
-            const replySnapshot = quoted
-              ? (() => {
-                  const orig = realMessages.find(
-                    (m) => sameUserId(m.id, quoted.messageId),
-                  );
-                  if (!orig) {
-                    return {
-                      id: quoted.messageId,
-                      text: quoted.preview,
-                      fromUser: { id: -1, name: quoted.authorName },
-                    };
-                  }
-                  return {
-                    id: orig.id,
-                    text: orig.text,
-                    fromUser: orig.fromUser,
-                    createdAt: orig.createdAt,
-                    mediaCount: orig.mediaCount,
-                  };
-                })()
-              : null;
-            setQuoted(null);
-            return sender.send({
-              text: args.text,
-              price: args.price,
-              lockedText: args.lockedText,
-              attached: args.attached,
-              previews: args.previews,
-              scheduledAt: args.scheduledAt,
-              replyToMessageId: replyMsgId,
-              replyToMessage: replySnapshot,
-              taggedUsers: args.taggedUsers,
-              giphyId: args.giphyId,
-              uploads: args.uploads,
-              savedReplyId: args.savedReplyId,
-              script: args.script,
-              clickedAt: args.clickedAt,
-            });
-          }}
+          onSend={onComposerSend}
           inflight={sender.inflight}
           canSend={
             // canSend uses liveChat because the click-time prop can keep the composer locked after a scope switch.

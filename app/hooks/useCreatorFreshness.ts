@@ -6,6 +6,7 @@ import { hashKey, useQueryClient, type QueryClient } from "@tanstack/react-query
 
 import { usePrincipalId } from "@/hooks/useEmployeeKey";
 import * as ageClock from "@/lib/ageClock";
+import { eventBus } from "@/lib/events";
 import { heldTotal } from "@/components/chat/unreadBadge";
 import {
   creatorFreshnessReducer, EMPTY_FRESHNESS, of, type Action, type CreatorFreshnessState, type FreshnessValues,
@@ -28,7 +29,9 @@ type HashListeners = Map<string, Set<() => void>>;
 type Dispatcher = {
   byHash: HashListeners;
   dirty: Set<string>;
+  batchDirty: Set<string>;
   off: (() => void) | null;
+  offBatch: (() => void) | null;
   offVis: (() => void) | null;
 };
 const dispatchers = new WeakMap<QueryClient, Dispatcher>();
@@ -36,16 +39,28 @@ const dispatchers = new WeakMap<QueryClient, Dispatcher>();
 function subscribeHash(qc: QueryClient, hash: string, onChange: () => void): () => void {
   let d = dispatchers.get(qc);
   if (!d) {
-    d = { byHash: new Map(), dirty: new Set(), off: null, offVis: null };
+    d = { byHash: new Map(), dirty: new Set(), batchDirty: new Set(), off: null, offBatch: null, offVis: null };
     dispatchers.set(qc, d);
   }
-  const { byHash, dirty } = d;
+  const { byHash, dirty, batchDirty } = d;
+  if (!d.offBatch && eventBus?.onBatchEnd) {
+    d.offBatch = eventBus.onBatchEnd(() => {
+      if (batchDirty.size === 0) return;
+      const hashes = [...batchDirty];
+      batchDirty.clear();
+      for (const h of hashes) byHash.get(h)?.forEach((l) => l());
+    });
+  }
   if (!d.off) {
     d.off = qc.getQueryCache().subscribe((ev) => {
       const qh = ev.query.queryHash;
       if (!byHash.has(qh)) return;
       if (typeof document !== "undefined" && document.visibilityState === "hidden") {
         dirty.add(qh);
+        return;
+      }
+      if (eventBus?.inBatch?.() && d.offBatch) {
+        batchDirty.add(qh);
         return;
       }
       byHash.get(qh)?.forEach((l) => l());
@@ -70,13 +85,17 @@ function subscribeHash(qc: QueryClient, hash: string, onChange: () => void): () 
     if (set.size === 0 && byHash.get(hash) === set) {
       byHash.delete(hash);
       dirty.delete(hash);
+      batchDirty.delete(hash);
     }
     if (byHash.size === 0) {
       d.off?.();
       d.off = null;
+      d.offBatch?.();
+      d.offBatch = null;
       d.offVis?.();
       d.offVis = null;
       dirty.clear();
+      batchDirty.clear();
     }
   };
 }

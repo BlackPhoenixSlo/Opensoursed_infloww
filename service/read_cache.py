@@ -79,6 +79,7 @@ _DML_TARGET = re.compile(
     r"\s+(?:main\.)?[\"`\[]?([A-Za-z_][A-Za-z0-9_]*)[\"`\]]?",
     re.IGNORECASE,
 )
+_WITH_DML = re.compile(r"\b(?:INSERT|UPDATE|DELETE|REPLACE)\s", re.IGNORECASE)
 _INSERT_COLS_RE = re.compile(
     r"^INSERT(?:\s+OR\s+\w+)?\s+INTO\s+(?:main\.)?[\"`\[]?[A-Za-z_][A-Za-z0-9_]*[\"`\]]?\s*\(([^)]+)\)\s*VALUES\s*",
     re.IGNORECASE,
@@ -601,6 +602,8 @@ def _on_sql(
     if head.startswith(("SELECT", "PRAGMA", "BEGIN", "SAVEPOINT", "RELEASE", "EXPLAIN", "COMMIT", "ROLLBACK")):
         return
     if not head.startswith(("INSERT", "UPDATE", "DELETE", "REPLACE", "WITH")):
+        return
+    if head.startswith("WITH") and _WITH_DML.search(s) is None:
         return
     if info is None:
         info = _cinfo(conn)

@@ -299,6 +299,8 @@ async def update_if_any(s: AsyncSession, model, *where, values: dict,
 _RETIRED_INDEXES = {
     "ix_messages_account_fan_time": ("messages", "ix_messages_chat_seq"),
     "ix_tracking_clicks_link_time": ("tracking_clicks", "ix_tracking_clicks_stats"),
+    "ix_chats_last_msg": ("chats", "ix_chats_account_last_msg"),
+    "ix_vault_sends_media": ("vault_sends", "ix_vault_sends_stats"),
 }
 
 

@@ -25,10 +25,10 @@ export function savedRepliesQuery(accountId: string | null, onRead?: RidSink) {
   };
 }
 
-export function useSavedReplies(accountId: string | null, onRead?: RidSink) {
+export function useSavedReplies(accountId: string | null, onRead?: RidSink, enabled = true) {
   return useQuery<SavedReply[]>({
     ...savedRepliesQuery(accountId, onRead),
-    enabled: !!accountId,
+    enabled: !!accountId && enabled,
     refetchOnWindowFocus: false,
   });
 }

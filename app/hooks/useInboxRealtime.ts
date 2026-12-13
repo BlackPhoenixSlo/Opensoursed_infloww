@@ -4,7 +4,7 @@
 import { accountPlatform, platformRow } from "@/lib/platformTable";
 
 import { useEffect, useMemo, useRef } from "react";
-import { hashKey, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { hashKey, notifyManager, useQueryClient, type QueryClient } from "@tanstack/react-query";
 
 import { invalidateFanvueChat } from "@/components/fanvue-manager/chatRead";
 import { vaultHistoryKey } from "@/hooks/useFanVaultHistory";
@@ -22,7 +22,7 @@ import { scheduledSendsKey } from "@/hooks/useServerScheduledSends";
 import type { OFChatItem, OFMessage } from "@/lib/relay";
 import { isValidFanId, sameUserId, type FanId } from "@/lib/fanId";
 import {
-  applyReply, bumpChatPages, fanRowMatcher, keyHoldsAccount, freshestFanRow, decodeChatsKey, viewAdmits, parseReadFlip, parseReply, patchChatCaches, rowNewerThan,
+  applyReply, bumpChatPages, fanRowMatcher, keyHoldsAccount, freshestFanRow, decodeChatsKey, viewAdmits, parseReadFlip, parseReply, patchChatCaches, pendingChatPages, rowNewerThan,
   type ChatPages,
   type Reply,
 } from "@/lib/chatsCache";
@@ -32,6 +32,7 @@ import { arrivalOf, dmMeta, dmSettle, dmWatch, recvNow, type Arrival, type DmOut
 import { afterPaint } from "@/hooks/useVisibleWait";
 
 export const RELIST_MS = 2_000;
+export const TX_COALESCE_MS = 500;
 
 interface ChatMessagePayload {
   id: number;
@@ -95,23 +96,26 @@ export function findFanChatRow(
   fanId: FanId,
 ): OFChatItem | null {
   const caches = qc.getQueryCache().findAll({ queryKey: ["chats"] })
-    .map((q) => q.state.data as ChatPages | undefined);
+    .map((q) => pendingChatPages(qc, q.queryHash) ?? (q.state.data as ChatPages | undefined));
   return freshestFanRow(caches, accountId, fanId);
 }
 
 // Prefix-matched so trailing key parts are covered; pinned/popout drawers never remount, so only an active refetch updates them.
-function invalidateFanRevenue(qc: QueryClient, accountId: string, fanId: FanId) {
+function invalidateFanSpecificRevenue(qc: QueryClient, accountId: string, fanId: FanId) {
   void qc.invalidateQueries({ queryKey: ["fan-ppv-history", accountId, fanId] });
   void qc.invalidateQueries({ queryKey: ["fan-insights", accountId, fanId] });
   void qc.invalidateQueries({ queryKey: ["fan-chat-media", accountId, fanId] });
   void qc.invalidateQueries({ queryKey: ofUserFullKey(accountId, fanId), exact: true });
   void qc.invalidateQueries({ queryKey: ["fan", accountId, fanId] });
-  void qc.invalidateQueries({ queryKey: ["last-purchases", accountId] });
   void qc.invalidateQueries({ queryKey: vaultHistoryKey(accountId, fanId) });
   void refreshFanSent(qc, accountId, fanId);
+}
+
+function invalidateAccountSpendRevenue(qc: QueryClient, accountId: string, fanIds: ReadonlySet<string>) {
+  void qc.invalidateQueries({ queryKey: ["last-purchases", accountId] });
   void qc.invalidateQueries({
     queryKey: ["fan-spend", accountId],
-    predicate: (q) => String(q.queryKey[2] ?? "").split(",").includes(String(fanId)),
+    predicate: (q) => String(q.queryKey[2] ?? "").split(",").some((id) => fanIds.has(id)),
   });
 }
 
@@ -203,6 +207,60 @@ export function useInboxRealtime() {
     const names = fanNameBatcher(qc, roster, (aid) => allowedRef.current.has(aid));
     const dm = dmTracker();
     const warmNotified = notifyWarmer(qc);
+    const pendingThreads = new Map<string, { key: readonly unknown[]; data: OFMessage[] }>();
+    const pendingSeeds = new Map<string, { key: readonly unknown[]; data: { list: OFChatItem[]; [k: string]: unknown } }>();
+    const lastSharedTxAt = new Map<string, number>();
+    const pendingSharedTx = new Map<string, Set<string>>();
+    let sharedTxTimer: ReturnType<typeof setTimeout> | undefined;
+
+    const flushPendingWrites = () => {
+      if (pendingThreads.size) {
+        const entries = [...pendingThreads.values()];
+        pendingThreads.clear();
+        for (const { key, data } of entries) patchQueryData<OFMessage[]>(qc, key, () => data);
+      }
+      if (pendingSeeds.size) {
+        const entries = [...pendingSeeds.values()];
+        pendingSeeds.clear();
+        for (const { key, data } of entries) qc.setQueryData(key, data);
+      }
+    };
+    const offBatch = eventBus.onBatchEnd?.(flushPendingWrites);
+
+    const flushSharedTx = () => {
+      sharedTxTimer = undefined;
+      if (!pendingSharedTx.size) return;
+      const now = Date.now();
+      const batch = [...pendingSharedTx.entries()];
+      pendingSharedTx.clear();
+      notifyManager.batch(() => {
+        for (const [aid, fans] of batch) {
+          lastSharedTxAt.set(aid, now);
+          invalidateAccountSpendRevenue(qc, aid, fans);
+        }
+      });
+    };
+
+    const invalidateFanRevenue = (accountId: string, fanId: FanId, extra?: () => void) => {
+      notifyManager.batch(() => {
+        invalidateFanSpecificRevenue(qc, accountId, fanId);
+        extra?.();
+        const now = Date.now();
+        const elapsed = now - (lastSharedTxAt.get(accountId) ?? -Infinity);
+        if (elapsed >= TX_COALESCE_MS) {
+          lastSharedTxAt.set(accountId, now);
+          invalidateAccountSpendRevenue(qc, accountId, new Set([String(fanId)]));
+        } else {
+          let fans = pendingSharedTx.get(accountId);
+          if (!fans) {
+            fans = new Set();
+            pendingSharedTx.set(accountId, fans);
+          }
+          fans.add(String(fanId));
+          sharedTxTimer ??= setTimeout(flushSharedTx, Math.max(16, TX_COALESCE_MS - elapsed));
+        }
+      });
+    };
 
     const offMsg = eventBus.on("api2_chat_message", (env: EventEnvelope) => {
       const row = allowedRef.current.get(String(env.__account_id));
@@ -242,22 +300,26 @@ export function useInboxRealtime() {
 
       // A tip arrives as a normal inbound DM (isTip, price>0); the ledger ingest reconciles the amount later.
       if (!isOutbound && msg.isTip && (msg.price ?? 0) > 0) {
-        invalidateFanRevenue(qc, accountId, fanId);
+        invalidateFanRevenue(accountId, fanId);
       }
 
       if (!isStale && !isOutbound && owned) warmNotified({ accountId, fanId, msg: candidate, patchedIn: true });
+      const batching = !!eventBus.inBatch?.();
       const threadKey = ["messages", accountId, fanId];
-      const thread = qc.getQueryCache().get<OFMessage[]>(hashKey(threadKey));
+      const threadHash = hashKey(threadKey);
+      const thread = qc.getQueryCache().get<OFMessage[]>(threadHash);
       const visible = !(typeof document !== "undefined" && document.hidden);
       const onScreen = !!thread?.isActive() && visible;
       let bubbleAdded = false;
       if (thread && (thread.state.data !== undefined || thread.state.fetchStatus === "fetching"
           || thread.isActive())) {
-        patchQueryData<OFMessage[]>(qc, threadKey, (prev = []) => {
-          const next = isOutbound ? insertOutboundEcho(prev, candidate) : insertMsg(prev, candidate);
-          bubbleAdded = onScreen && next !== prev;
-          return next;
-        });
+        const cur = pendingThreads.get(threadHash)?.data ?? thread.state.data ?? [];
+        const next = isOutbound ? insertOutboundEcho(cur, candidate) : insertMsg(cur, candidate);
+        bubbleAdded = onScreen && next !== cur;
+        if (next !== cur) {
+          if (batching) pendingThreads.set(threadHash, { key: threadKey, data: next });
+          else patchQueryData<OFMessage[]>(qc, threadKey, () => next);
+        }
       }
       const arrival = !isOutbound && owned ? arrivalOf(env) : undefined;
       const probes: DmProbe[] = [
@@ -297,7 +359,7 @@ export function useInboxRealtime() {
       };
 
       qc.getQueryCache().findAll({ queryKey: ["chats-local-seed"] }).forEach((q) => {
-        const data = q.state.data as { list?: OFChatItem[] } | undefined;
+        const data = (pendingSeeds.get(q.queryHash)?.data ?? q.state.data) as { list?: OFChatItem[]; [k: string]: unknown } | undefined;
         if (!data?.list) return;
         const seedAccount = q.queryKey[2];
         if (seedAccount != null && String(seedAccount) !== accountId) return;
@@ -305,7 +367,9 @@ export function useInboxRealtime() {
         if (rowNewerThan(existing, evtMs)) return;
         const row = bumpRow(existing);
         if (!row) return;
-        qc.setQueryData(q.queryKey, { ...data, list: [row, ...data.list.filter((c) => !isFanRow(c))] });
+        const nextSeed = { ...data, list: [row, ...data.list.filter((c) => !isFanRow(c))] };
+        if (batching) pendingSeeds.set(q.queryHash, { key: q.queryKey, data: nextSeed });
+        else qc.setQueryData(q.queryKey, nextSeed);
       });
 
       let accepted = false;
@@ -344,8 +408,9 @@ export function useInboxRealtime() {
       if (!accountId || !isValidFanId(fanId)) return;
       const allowed = allowedRef.current;
       if (allowed.size > 0 && !allowed.has(accountId)) return;
-      invalidateFanRevenue(qc, accountId, fanId);
-      void qc.invalidateQueries({ queryKey: ["messages", accountId, fanId] });
+      invalidateFanRevenue(accountId, fanId, () => {
+        void qc.invalidateQueries({ queryKey: ["messages", accountId, fanId] });
+      });
     });
 
     const offVault = eventBus.on("vault_history_changed", (env: EventEnvelope) => {
@@ -365,6 +430,7 @@ export function useInboxRealtime() {
       if (!accountId || !isValidFanId(id) || !isValidFanId(fanId)) return;
       const allowed = allowedRef.current;
       if (allowed.size > 0 && !allowed.has(accountId)) return;
+      flushPendingWrites();
       if (allowed.get(accountId)?.managerPath) invalidateFanvueChat(qc, accountId, fanId, "inactive");
       tombstoneMessage(accountId, id);
       const threads = qc.getQueryCache().findAll({
@@ -393,6 +459,8 @@ export function useInboxRealtime() {
       dm.stop();
       badgeTimers.forEach((timer) => clearTimeout(timer));
       clearTimeout(relistTimer);
+      clearTimeout(sharedTxTimer);
+      offBatch?.();
       offRead(); offMsg(); offReply(); offTx(); offVault(); offDeleted();
     };
   }, [qc, roster, refreshOne]);

@@ -399,7 +399,7 @@ NOT_MONEY = {
     "auto_follow_api.py": "ping counts",
     "bio_pages/admin.py": "views and clicks",
     "convo_check_fetch.py": "message direction counts",
-    "customs_api.py": "sums per fan across allowed Creators as a pre-filter that bursts_per_fan re-checks per Creator+fan",
+    "customs_api.py": "sums positive tips per Creator+fan as a pre-filter that bursts_per_fan re-checks per burst",
     "db_overview.py": "operator overview; revenue sums USD rows only",
     "db_retention.py": "byte sizes",
     "tracking_stats.py": "click counts",

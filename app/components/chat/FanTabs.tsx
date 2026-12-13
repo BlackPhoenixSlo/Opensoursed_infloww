@@ -29,27 +29,43 @@ const FACT_HEADS = new Set(["chats", "of-user", "fan-spend", "last-purchases"]);
 
 type TabFacts = { row: OFChatItem | undefined; profile: Seen | undefined; unread: number | null; signal: RowBadge | null };
 
+const EMPTY_FACTS = new Map<string, TabFacts>();
+
 function tabFactsFrom(qc: QueryClient, tabs: FanTab[]): Map<string, TabFacts> {
+  if (tabs.length === 0) return EMPTY_FACTS;
   const now = Date.now();
   const keys = new Set(tabs.map((t) => fanTabKey(t.accountId, t.fanId)));
+  const tabAccounts = new Set(tabs.map((t) => t.accountId));
   const rows = new Map<string, OFChatItem>();
   for (const q of freshestFirst(qc, ["chats"])) {
+    const qk = q.queryKey;
+    if (qk[1] === "model" && typeof qk[2] === "string" && !tabAccounts.has(qk[2])) continue;
     for (const p of (q.state.data as { pages?: { rows?: OFChatItem[] }[] } | undefined)?.pages ?? []) {
       for (const c of p.rows ?? []) {
         const key = fanTabKey(c.__accountId ?? "", c.withUser.id);
-        if (keys.has(key) && !rows.has(key)) rows.set(key, c);
+        if (keys.has(key) && !rows.has(key)) {
+          rows.set(key, c);
+          if (rows.size === keys.size) break;
+        }
       }
+      if (rows.size === keys.size) break;
     }
+    if (rows.size === keys.size) break;
   }
   const spend = new Map<string, SpendBatchResp["spend"][string]>();
   for (const q of freshestFirst(qc, ["fan-spend"])) {
     const aid = String(q.queryKey[1]);
+    if (!tabAccounts.has(aid)) continue;
     for (const [fid, entry] of Object.entries((q.state.data as SpendBatchResp | undefined)?.spend ?? {})) {
       const key = fanTabKey(aid, fid);
-      if (keys.has(key) && !spend.has(key)) spend.set(key, entry);
+      if (keys.has(key) && !spend.has(key)) {
+        spend.set(key, entry);
+        if (spend.size === keys.size) break;
+      }
     }
+    if (spend.size === keys.size) break;
   }
-  const aids = Array.from(new Set(tabs.map((t) => t.accountId)));
+  const aids = Array.from(tabAccounts);
   const activity = fanActivityFrom(aids.map((aid) => [aid, qc.getQueryData<TransactionRow[]>(["last-purchases", aid])] as const));
 
   const out = new Map<string, TabFacts>();
@@ -76,14 +92,129 @@ function tabFactsFrom(qc: QueryClient, tabs: FanTab[]): Map<string, TabFacts> {
   return out;
 }
 
+function sameTabFacts(a: Map<string, TabFacts>, b: Map<string, TabFacts>): boolean {
+  if (a === b) return true;
+  if (a.size !== b.size) return false;
+  for (const [k, fa] of a) {
+    const fb = b.get(k);
+    if (!fb) return false;
+    if (fa.unread !== fb.unread || fa.signal !== fb.signal) return false;
+    if (fa.profile?.lastSeen !== fb.profile?.lastSeen) return false;
+    if (Boolean(fa.row?.isOnline) !== Boolean(fb.row?.isOnline)) return false;
+    if ((fa.row?.withUser as Seen | undefined)?.lastSeen !== (fb.row?.withUser as Seen | undefined)?.lastSeen) return false;
+  }
+  return true;
+}
+
+function factQueryRelevant(key: readonly unknown[], tabAccounts: Set<string>, tabKeys: Set<string>): boolean {
+  const head = key[0];
+  if (typeof head !== "string" || !FACT_HEADS.has(head)) return false;
+  if (head === "of-user") {
+    return key.length >= 3 && tabKeys.has(fanTabKey(String(key[1] ?? ""), key[2] as FanId));
+  }
+  if (head === "fan-spend" || head === "last-purchases") {
+    return tabAccounts.has(String(key[1] ?? ""));
+  }
+  if (head === "chats" && key[1] === "model" && typeof key[2] === "string") {
+    return tabAccounts.has(key[2]);
+  }
+  return true;
+}
+
+function queryTabKeys(data: unknown, tabKeys: Set<string>): Set<string> {
+  const found = new Set<string>();
+  const pages = (data as { pages?: { rows?: OFChatItem[] }[] } | undefined)?.pages;
+  if (!pages) return found;
+  for (const p of pages) {
+    for (const c of p.rows ?? []) {
+      const key = fanTabKey(c.__accountId ?? "", c.withUser.id);
+      if (tabKeys.has(key)) found.add(key);
+    }
+  }
+  return found;
+}
+
+function chatsEventTouchesTab(
+  query: object,
+  data: unknown,
+  tabKeys: Set<string>,
+  prev: Map<string, TabFacts>,
+  seenByQuery: WeakMap<object, Set<string>>,
+): boolean {
+  const pages = (data as { pages?: { rows?: OFChatItem[] }[] } | undefined)?.pages;
+  const nextKeys = new Set<string>();
+  let rowChanged = false;
+  if (pages) {
+    for (const p of pages) {
+      for (const c of p.rows ?? []) {
+        const key = fanTabKey(c.__accountId ?? "", c.withUser.id);
+        if (!tabKeys.has(key)) continue;
+        nextKeys.add(key);
+        if (c !== prev.get(key)?.row) rowChanged = true;
+      }
+    }
+  }
+  const prevKeys = seenByQuery.get(query);
+  seenByQuery.set(query, nextKeys);
+  if (rowChanged) return true;
+  if (!prevKeys) return nextKeys.size > 0;
+  if (prevKeys.size !== nextKeys.size) return true;
+  for (const k of prevKeys) if (!nextKeys.has(k)) return true;
+  return false;
+}
+
 function useTabFacts(tabs: FanTab[]): Map<string, TabFacts> {
   const qc = useQueryClient();
-  const [tick, setTick] = useState(0);
-  useEffect(() => qc.getQueryCache().subscribe((e) => {
-    if (e.type === "updated" && FACT_HEADS.has(e.query.queryKey[0] as string)) setTick((n) => n + 1);
-  }), [qc]);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  return useMemo(() => tabFactsFrom(qc, tabs), [qc, tabs, tick]);
+  const [state, setState] = useState<{ tabs: FanTab[]; facts: Map<string, TabFacts> }>(
+    () => ({ tabs, facts: tabFactsFrom(qc, tabs) }),
+  );
+  const current = tabs.length === 0
+    ? EMPTY_FACTS
+    : state.tabs === tabs
+      ? state.facts
+      : tabFactsFrom(qc, tabs);
+  const latestRef = useRef(current);
+  latestRef.current = current;
+  useEffect(() => {
+    if (tabs.length === 0) {
+      latestRef.current = EMPTY_FACTS;
+      setState((prev) => (prev.tabs === tabs && prev.facts.size === 0 ? prev : { tabs, facts: EMPTY_FACTS }));
+      return;
+    }
+    const tabAccounts = new Set(tabs.map((t) => t.accountId));
+    const tabKeys = new Set(tabs.map((t) => fanTabKey(t.accountId, t.fanId)));
+    const seenByQuery = new WeakMap<object, Set<string>>();
+    for (const q of qc.getQueryCache().findAll({ queryKey: ["chats"] })) {
+      seenByQuery.set(q, queryTabKeys(q.state.data, tabKeys));
+    }
+    let alive = true;
+    let queued = false;
+    const sync = () => {
+      const next = tabFactsFrom(qc, tabs);
+      latestRef.current = next;
+      setState((prev) => (prev.tabs === tabs && sameTabFacts(prev.facts, next) ? prev : { tabs, facts: next }));
+    };
+    setState((prev) => (prev.tabs === tabs && sameTabFacts(prev.facts, latestRef.current)
+      ? prev
+      : { tabs, facts: latestRef.current }));
+    const unsub = qc.getQueryCache().subscribe((e) => {
+      if (e.type !== "added" && e.type !== "updated") return;
+      if (e.type === "updated" && e.action.type !== "success") return;
+      if (!factQueryRelevant(e.query.queryKey, tabAccounts, tabKeys)) return;
+      if (e.query.queryKey[0] === "chats" && !chatsEventTouchesTab(e.query, e.query.state.data, tabKeys, latestRef.current, seenByQuery)) return;
+      if (queued) return;
+      queued = true;
+      queueMicrotask(() => {
+        queued = false;
+        if (alive) sync();
+      });
+    });
+    return () => {
+      alive = false;
+      unsub();
+    };
+  }, [qc, tabs]);
+  return current;
 }
 
 const SIGNAL_TONE: Partial<Record<RowBadge, string>> = { New: "text-info", Off: "text-[var(--inf-accent-text,var(--color-accent))]" };
@@ -97,8 +228,11 @@ export function FanTabs({ activeKey, creatorId = null, onActivate, onClosed }: {
   const { tabs } = useFanTabs(creatorId);
   const creators = usePlatformAccounts();
   const facts = useTabFacts(tabs);
-  const creatorName = (accountId: string) =>
-    creators.find((a) => a.id === accountId)?.nickname || accountId;
+  const creatorNames = useMemo(
+    () => new Map(creators.map((a) => [a.id, a.nickname || a.id])),
+    [creators],
+  );
+  const creatorName = (accountId: string) => creatorNames.get(accountId) || accountId;
 
   const stripRef = useRef<HTMLDivElement | null>(null);
   const tabRefs = useRef(new Map<string, HTMLButtonElement>());

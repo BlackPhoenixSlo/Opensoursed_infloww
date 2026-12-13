@@ -48,7 +48,9 @@ function Reset({ field, label, ...p }: Props & { field: TuningField; label: stri
 function NumField({ k, label, hint, step, row, ...p }: Props & {
   k: NumKey; label: string; hint: ReactNode; step?: number; row?: boolean;
 }) {
-  const [lo, hi] = p.meta.limits[k];
+  const lim = p.meta.limits[k];
+  if (!lim) return null;
+  const [lo, hi] = lim;
   const input = (
     <IfInput id={knobFieldId(k)} type="number" aria-label={label} className={NUMBER} min={lo} max={hi} step={step ?? 1}
       value={p.d[k]} onChange={(e) => p.edit({ type: "num", k, v: e.target.value })} />
@@ -121,12 +123,13 @@ export function ImportantSettings({ fromAutomation, ...p }: Props & { fromAutoma
       </div>
       <KnobSwitch {...p} field="rate_pic" label="Rate his pic" hint="offer to rate his dick pic after the closing PPV"
         checked={d.rate_pic} onChange={(on) => edit({ type: "rate_pic", on })}>
-        <NumField {...p} k="rate_discount_pct" label="Discount %" hint="off the closing PPV price, never under $3" />
+        <NumField {...p} k="rate_discount_pct" label="Discount %"
+          hint="off the closing PPV price (2nd compounds on the 1st), never under $3" />
         <NumField {...p} k="rate_nopic_asks" label="Asks before discount anyway"
           hint="pic asks with no pic before the discount goes out anyway; 0 = no pic, no discount" />
         <WhenField {...p} />
         <NumField {...p} k="bot_max_fan_messages" label="Bot chat cap"
-          hint="his messages in the whole chat before the bot stops chatting after the discounts; 0 = no reply after the PPV" />
+          hint="his messages in the whole chat before the bot stops chatting after the discounts; 0 = no chat replies after the discounts (asks and PPVs still go out)" />
       </KnobSwitch>
       <NumField {...p} row k="max_turns" label="Max replies" hint="our replies before it ends even if info is missing" />
       <NumField {...p} row k="bot_opener_pct" label="Bot opener %"

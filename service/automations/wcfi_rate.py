@@ -57,7 +57,7 @@ def discount_settled(outcome: str) -> bool:
 
 
 SLOTS = (1, 2)
-_SLOT_FIELDS = ("at", "msg_id", "sending_at", "payload", "tries", "ledger")
+_SLOT_FIELDS = ("at", "msg_id", "cents", "sending_at", "payload", "tries", "ledger")
 
 
 def _slot(n: int) -> str:
@@ -86,7 +86,8 @@ def second_discount_pct(f, settings) -> int | None:
     st, close, p = state_of(f), fan_state(f, wcfi_offers.STATE_KEY), _slot(2)
     if any(st.get(f"{p}_{k}") for k in ("at", "sending_at", "payload")):
         return None
-    offer = second_discount_of(close, st, settings)
+    quoted = int(fan_state(f, wcfi_decide.OPENER_KEY).get("quoted_cents") or 0)
+    offer = second_discount_of(close, st, settings, quoted_cents=quoted)
     return None if offer is None else offer[3]
 
 
@@ -201,9 +202,39 @@ def close_discount(close: dict, settings, caption: str | None = None) -> tuple[l
 
 
 def second_discount_of(close: dict, st: dict, settings,
-                       caption: str | None = None) -> tuple[list[int], int, str, int] | None:
-    first = first_discount_of(close, st, settings) if st.get(f"{_slot(1)}_at") else None
-    return close_discount(close if first is None else {**close, "price_cents": first[1]}, settings, caption)
+                       caption: str | None = None, *, quoted_cents: int = 0) -> tuple[list[int], int, str, int] | None:
+    close_cents = int(close.get("price_cents") or 0)
+    first_cents = int(st.get(f"{_slot(1)}_cents") or 0)
+    if 0 < first_cents < close_cents:
+        base = {**close, "price_cents": first_cents}
+    elif st.get(f"{_slot(1)}_at"):
+        first = first_discount_of(close, st, settings)
+        base = close if first is None else {**close, "price_cents": first[1]}
+    else:
+        base = close
+    offer = close_discount(base, settings, caption)
+    base_price = int(base.get("price_cents") or 0)
+    media = [int(x) for x in base.get("media_ids") or []]
+    quoted = int(quoted_cents or 0)
+    if (not quoted or not media or quoted < PRICE_FLOOR_CENTS or quoted >= base_price
+            or offer is not None and offer[1] <= quoted):
+        return offer
+    pct = round((base_price - quoted) * 100 / base_price)
+    if pct <= 0:
+        return offer
+    return media, quoted, _caption(settings, caption, pct), pct
+
+
+def discount_offer_for(slot: int, close: dict, st: dict, settings,
+                       caption: str | None = None, *, quoted_cents: int = 0) -> tuple[list[int], int, str, int] | None:
+    return (first_discount_of(close, st, settings, caption) if slot == 1
+            else second_discount_of(close, st, settings, caption, quoted_cents=quoted_cents))
+
+
+def nopic_caption(settings, op_state: dict[str, Any] | None = None) -> str:
+    if (op_state or {}).get("face_reask_at") and settings.rate_nopic_caption == wcfi_settings.RATE_NOPIC_CAPTION:
+        return wcfi_settings.RATE_FACE_NOPIC_CAPTION
+    return settings.rate_nopic_caption
 
 
 def _caption(settings, body: str | None, pct: int) -> str:
@@ -757,6 +788,12 @@ def replay_of(st: dict) -> dict | None:
     return p if p.get("parts") and p.get("rec") else None
 
 
+def face_replay_due(st: dict) -> bool:
+    p = st.get("face_plan") or {}
+    return bool(not st.get("rated_at") and not st.get("face_reask_at")
+                and p.get("pic_id") and p.get("parts") and int(p.get("tries") or 0) < _PIC_TRIES)
+
+
 def _verdict(v: list) -> tuple[str | None, str, dict[str, Any] | None, dict[str, Any] | None]:
     bucket, desc, fields, extra = [*v, "", None, None][:4]
     return (bucket, desc or "", fields if isinstance(fields, dict) else None,
@@ -936,8 +973,18 @@ def package_extra(extra: dict[str, Any] | None, kind: str | None, face: dict[str
     return {**(extra or {}), "kind": kind, **({"face": face} if face else {})}
 
 
+_FACE_PREFIX = "send me one with ur face AND ur dick "
+_FACE_TAILS = (" and if i like ", " and ill rate ")
+
+
 def face_only_ask(line: str) -> str:
-    return line.replace(wcfi_settings.FACE_AND_DICK_ASK, wcfi_settings.FACE_ONLY_ASK, 1)
+    if wcfi_settings.FACE_AND_DICK_ASK in line:
+        return line.replace(wcfi_settings.FACE_AND_DICK_ASK, wcfi_settings.FACE_ONLY_ASK, 1)
+    if line.startswith(_FACE_PREFIX):
+        for tail in _FACE_TAILS:
+            if (idx := line.find(tail, len(_FACE_PREFIX))) != -1:
+                return f"{wcfi_settings.FACE_ONLY_ASK}{line[idx:]}"
+    return line
 
 
 async def face_only(t: _Turn, pic_id: int, words: str, face: dict[str, Any], step: str, *, key: str,
@@ -985,7 +1032,8 @@ async def _reask(t: _Turn, pic_id: int, key: str) -> str:
         t.out.kind, t.out.replies_sent = "dry_run", 1
         return "dry_run"
     await _send_and_stamp(t, [t.cfg.settings.rate_unclear_line], f"wcfi_rate_reask:{t.c.fan_id}:{pic_id}",
-                          lambda fan, now: {key: {**pic_rating.seen_patch(fan, pic_id, key), "reask_at": now}})
+                          lambda fan, now: {key: {**pic_rating.seen_patch(fan, pic_id, key), "reask_at": now,
+                                                  "face_plan": None}})
     if not t.sent_ok:
         return "unsent"
     t.out.kind = "rate_reasked"
@@ -1071,10 +1119,11 @@ class _DiscountStamps:
     async def still_due(self) -> bool:
         return not await _paid(self.t.cfg.account_id, state_of(self.t.f), self.extra)
 
-    async def done(self, now: datetime, msg_id, _ppv: Any) -> None:
+    async def done(self, now: datetime, msg_id, ppv: Any) -> None:
         self.msg_id, p, at = None if msg_id is None else str(msg_id), self.p, now.isoformat(timespec="seconds")
-        await save(self.t, {f"{p}_at": at, f"{p}_msg_id": self.msg_id, f"{p}_sending_at": None,
-                            f"{p}_payload": None, f"{p}_ledger": None})
+        cents = int(getattr(ppv, "price_cents", 0) or 0) or None
+        await save(self.t, {f"{p}_at": at, f"{p}_msg_id": self.msg_id, f"{p}_cents": cents,
+                            f"{p}_sending_at": None, f"{p}_payload": None, f"{p}_ledger": None})
 
     def anchor(self, at: datetime) -> str:
         return f"rate_{self.p}:{at.isoformat()}"
@@ -1118,19 +1167,35 @@ async def _other_slot_ids(t, st: dict, slot: int, media: list[int]) -> set[int]:
     return ids | {int(mid) for mid, raw in rows if wcfi_offers._ids(raw) == sorted(media)}
 
 
+async def _first_sent_cents(account_id: str, fan_id: int, st: dict) -> int:
+    if c := int(st.get(f"{_slot(1)}_cents") or 0):
+        return c
+    if (mid := _msg_id(st.get(f"{_slot(1)}_msg_id"))) is None:
+        return 0
+    async with get_session() as s:
+        val = (await s.execute(select(Message.price_cents).where(
+            Message.account_id == str(account_id), Message.fan_id == int(fan_id),
+            Message.message_id == mid, Message.is_unsent.is_(False)).limit(1))).scalar()
+    return int(val or 0)
+
+
 async def _discount(t, slot: int, *, since: datetime | None, anchor: datetime | None, key: str, face: bool,
                     still=None) -> str:
     aid, fid, st, p = t.cfg.account_id, t.c.fan_id, state_of(t.f), _slot(slot)
     if st.get(f"{p}_at") or discounts(st) >= len(SLOTS) or await _operator_since(t, since):
         return "already"
     close = fan_state(t.f, wcfi_offers.STATE_KEY)
+    op = fan_state(t.f, key)
     nopic = still is not None
-    caption = None if not nopic else (wcfi_settings.RATE_FACE_NOPIC_CAPTION if fan_state(t.f, key).get("face_reask_at")
-                                      else t.cfg.settings.rate_nopic_caption)
+    caption = None if not nopic else nopic_caption(t.cfg.settings, op)
+    calc_st = st
+    if slot == 2 and not st.get(f"{_slot(1)}_cents"):
+        if prev := await _first_sent_cents(aid, fid, st):
+            calc_st = {**st, f"{_slot(1)}_cents": prev}
+    quoted = int(op.get("quoted_cents") or 0) if slot == 2 else 0
     if held := st.get(f"{p}_payload"):
         media, cents, text = held["media_ids"], held["price_cents"], held["text"]
-    elif offer := (first_discount_of(close, st, t.cfg.settings, caption) if slot == 1
-                   else second_discount_of(close, st, t.cfg.settings, caption)):
+    elif offer := discount_offer_for(slot, close, calc_st, t.cfg.settings, caption, quoted_cents=quoted):
         media, cents, text, _ = offer
         text = wcfi_style.drop_repeat_emoji([text], _strip_html(t.last_sent) or wc.last_out(t.c))[0]
     else:

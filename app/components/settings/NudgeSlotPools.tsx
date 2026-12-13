@@ -99,6 +99,7 @@ export function NudgeSlotPools({
 }
 
 function thumbSrc(media: VaultMedia | undefined, accountId: string | null): string {
+  if (media?._thumb) return media._thumb;
   const raw = media?.files?.thumb?.url || media?.files?.squarePreview?.url
     || media?.files?.preview?.url || "";
   return raw ? proxyImage(raw, accountId, media?.id) : "";

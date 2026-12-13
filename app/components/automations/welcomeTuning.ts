@@ -253,7 +253,7 @@ export function draftOf(stored: unknown, meta: TuningMeta, legacyHistoryTail?: u
     rate_unclear_line: text(t.rate_unclear_line, d.rate_unclear_line),
     rate_nopic_asks: String(num(t.rate_nopic_asks, d.rate_nopic_asks)),
     rate_nopic_wait_min: String(num(t.rate_nopic_wait_min, d.rate_nopic_wait_min)),
-    bot_max_fan_messages: String(num(t.bot_max_fan_messages, d.bot_max_fan_messages)),
+    bot_max_fan_messages: String(num(t.bot_max_fan_messages, d.bot_max_fan_messages ?? 30)),
     rate_nopic_caption: text(t.rate_nopic_caption, d.rate_nopic_caption),
     rate_reask_line: text(t.rate_reask_line, d.rate_reask_line),
     bot_opener_pct: String(num(t.bot_opener_pct, d.bot_opener_pct)),
@@ -385,8 +385,10 @@ export function tuningErrors(d: TuningDraft, meta: TuningMeta): Partial<Record<T
   const out: Partial<Record<TuningField, string>> = {};
   const { limits } = meta;
   for (const k of NUM_KEYS) {
-    const [lo, hi] = limits[k];
-    if (!ranged(d[k], limits[k], k !== "reply_temperature")) out[k] = `${LABELS[k]}: ${lo} to ${hi}.`;
+    const lim = limits[k];
+    if (!lim) continue;
+    const [lo, hi] = lim;
+    if (!ranged(d[k], lim, k !== "reply_temperature")) out[k] = `${LABELS[k]}: ${lo} to ${hi}.`;
   }
   const lineOk = (s: string) => s.trim() !== "" && s.length <= limits.text_max;
   for (const k of TEXT_KEYS) if (!lineOk(d[k])) out[k] = `${LABELS[k]}: 1 to ${limits.text_max} characters.`;
@@ -423,7 +425,7 @@ export const firstTuningError = (d: TuningDraft, meta: TuningMeta): string | nul
 export function buildTuning(d: TuningDraft, meta: TuningMeta): Partial<TuningJson> {
   const def = draftOf(meta.defaults, meta);
   const out: Partial<TuningJson> = {};
-  for (const k of NUM_KEYS) if (!isDefault(d, def, k)) out[k] = Number(d[k]);
+  for (const k of NUM_KEYS) if (meta.limits[k] && !isDefault(d, def, k)) out[k] = Number(d[k]);
   for (const k of LIST_KEYS) if (!isDefault(d, def, k)) out[k] = [...d[k]];
   if (d.pace_on !== def.pace_on) out.pace_on = d.pace_on;
   for (const k of SWITCH_KEYS) if (d[k] !== def[k]) out[k] = d[k];

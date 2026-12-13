@@ -4,7 +4,7 @@ import json
 from datetime import datetime, timedelta
 from typing import Iterable, NamedTuple, Sequence
 
-from sqlalchemy import Select, and_, or_, select, text, tuple_, update
+from sqlalchemy import Select, and_, or_, select, text, tuple_, union_all, update
 
 # Must not import messages (messages imports it).
 from db.engine import get_session
@@ -82,7 +82,7 @@ async def mark_queue_copies_unsent(
     require_unique = for_account(account_id).unsends_mass_by_record
     slack = _BLAST_COPY_SLACK
     now = datetime.utcnow()
-    where = [
+    base = [
         Message.account_id == str(account_id),
         Message.direction == "out",
         Message.mass_run_id.is_(None),
@@ -90,24 +90,39 @@ async def mark_queue_copies_unsent(
         Message.purchased_at.is_(None),
         Message.is_unsent.is_(False),
     ]
-    if sent_at is not None:
-        where.append(Message.created_at >= sent_at - slack)
-        # The id branch reaches past the window (copy delivered late); LIKE only narrows the read, unsent_targets decides on the top-level queueId.
-        where.append(or_(
-            Message.created_at <= sent_at + slack,
-            Message.raw_json.like("%queueId%"),
-        ))
-    else:
-        where.append(Message.created_at >= now - timedelta(days=7))
-        where.append(Message.raw_json.like("%queueId%"))
+    cols = (
+        Message.fan_id, Message.message_id, Message.body, Message.created_at,
+        Message.raw_json, Message.sent_by_employee_id, Message.automation_kind,
+        Message.media_ids,
+    )
 
     flipped = 0
     async with get_session() as s:
-        rows = (await s.execute(
-            select(Message.fan_id, Message.message_id, Message.body, Message.created_at,
-                   Message.raw_json, Message.sent_by_employee_id, Message.automation_kind,
-                   Message.media_ids).where(*where)
-        )).all()
+        queue_pred = (
+            text("messages.raw_json GLOB '*queueId*'")
+            if s.get_bind().dialect.name == "sqlite"
+            else Message.raw_json.like("%queueId%")
+        )
+        if sent_at is not None:
+            stmt = union_all(
+                select(*cols).where(
+                    *base,
+                    Message.created_at >= sent_at - slack,
+                    Message.created_at <= sent_at + slack,
+                ),
+                select(*cols).where(
+                    *base,
+                    Message.created_at > sent_at + slack,
+                    queue_pred,
+                ),
+            )
+        else:
+            stmt = select(*cols).where(
+                *base,
+                Message.created_at >= now - timedelta(days=7),
+                queue_pred,
+            )
+        rows = (await s.execute(stmt)).all()
         proof = await queue_proof(s, account_id, int(queue_id), sent_at, body) if require_unique else None
         hits = unsent_targets(int(queue_id), rows, body=body, sent_at=sent_at, proof=proof)
         if hits:

@@ -55,6 +55,8 @@ const PREVIEW_DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "s
 
 export const asksWhoIsOnline = (platform: string) => `Every ~60 seconds it asks ${platform} who is online. `;
 
+const EMPTY_MEDIA_CACHE: Record<number, VaultMedia> = {};
+
 export default function NudgeOnlineTab({
   initialAccountId = null,
 }: {
@@ -93,12 +95,16 @@ export default function NudgeOnlineTab({
   const saveErr = saved?.ok === false ? saved.err : null;
   const busy = useNudgeSavePending(accountId);
 
-  const [mediaCache, setMediaCache] = useState<Record<number, VaultMedia>>({});
-  const addMedia = (list: VaultMedia[]) => setMediaCache((prev) => {
-    const next = { ...prev };
-    list.forEach((m) => { next[m.id] = m; });
-    return next;
-  });
+  const [mediaCacheByAccount, setMediaCacheByAccount] = useState<Record<string, Record<number, VaultMedia>>>({});
+  const mediaCache = accountId ? (mediaCacheByAccount[accountId] ?? EMPTY_MEDIA_CACHE) : EMPTY_MEDIA_CACHE;
+  const addMedia = (list: VaultMedia[]) => {
+    if (!accountId) return;
+    setMediaCacheByAccount((prev) => {
+      const next = { ...(prev[accountId] ?? {}) };
+      list.forEach((m) => { next[m.id] = m; });
+      return { ...prev, [accountId]: next };
+    });
+  };
   const saveDisabled = busy || !saveAllowed;
   const saveLabel = rule ? "Save changes" : "Create automation";
   const note = gateNote(gate);
@@ -358,7 +364,7 @@ export default function NudgeOnlineTab({
                 {previewM.isPending ? "…" : "Preview"}
               </IfButton>
             </div>
-            {previewM.data && (
+            {previewM.data && previewM.variables?.account_id === accountId && (
               <div className="space-y-2">
                 {previewM.data.messages.length === 0 ? (
                   <div className="text-fg-dim">

@@ -5,7 +5,7 @@ import {
   ArrowLeft, BadgeCheck, Bell, BellOff, EllipsisVertical, FileText, Image as ImageIcon, Info, Pencil, Pin, RotateCw, Search, Star,
   type LucideIcon,
 } from "lucide-react";
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useId, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 
 import { cn } from "@/lib/utils";
@@ -59,7 +59,7 @@ export interface ChatHeaderProps {
   onToggleInsights: () => void;
 }
 
-export function ChatHeader({
+export const ChatHeader = memo(function ChatHeader({
   accountId, fanId, chat, name, username, onBack,
   findOpen, onToggleFind, refreshing, onRefresh, onOpenNotes, onEditName,
   insightsOpen, onToggleInsights,
@@ -296,7 +296,7 @@ export function ChatHeader({
       </div>
     </header>
   );
-}
+});
 
 function presenceOf(online: boolean, chat: OFChatItem, profile: Seen | undefined) {
   if (online) return { online: true, text: "Available now" };

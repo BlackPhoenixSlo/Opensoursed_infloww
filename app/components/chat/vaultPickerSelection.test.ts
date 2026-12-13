@@ -1,8 +1,11 @@
+import { createElement } from "react";
+import { cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { vaultTileThumb } from "@/lib/mediaUrl";
 import type { VaultMedia } from "@/lib/relay";
 
-import { gridColumnCount, moveIndex, photoPreviewSrc, rangeBetween } from "./vaultPickerSelection";
+import { gridColumnCount, moveIndex, PhotoHoverPanel, photoPreviewSrc, rangeBetween } from "./vaultPickerSelection";
 
 const items = [{ id: 1 }, { id: 2 }, { id: 3 }, { id: 4 }, { id: 5 }];
 const ids = (xs: Array<{ id: number }>) => xs.map((x) => x.id);
@@ -64,10 +67,34 @@ describe("gridColumnCount", () => {
 });
 
 describe("photoPreviewSrc", () => {
+  afterEach(() => cleanup());
+
   it("passes the media id so /img can re-sign an expired preview url", () => {
     const m = { id: 4339735126, type: "photo", files: { preview: { url: "https://cdn2.onlyfans.com/files/a/b/960x1280_x.jpg?Policy=p" } } } as unknown as VaultMedia;
     const src = new URL(photoPreviewSrc(m, "acct"), "http://x");
     expect(src.pathname).toBe("/img");
     expect(src.searchParams.get("media_id")).toBe("4339735126");
+  });
+
+  it("passes the media id on thumb-only hover previews and hover error fallback while keeping vaultTileThumb id-free", () => {
+    const thumbOnly = { id: 987654, type: "photo", files: { thumb: { url: "https://cdn2.onlyfans.com/files/a/b/thumb.jpg?Policy=p" } } } as unknown as VaultMedia;
+    const src = new URL(photoPreviewSrc(thumbOnly, "acct"), "http://x");
+    expect(src.pathname).toBe("/img");
+    expect(src.searchParams.get("media_id")).toBe("987654");
+    expect(new URL(vaultTileThumb(thumbOnly, "acct"), "http://x").searchParams.get("media_id")).toBeNull();
+
+    const both = {
+      id: 987655,
+      type: "photo",
+      files: {
+        preview: { url: "https://cdn2.onlyfans.com/files/a/b/preview.jpg?Policy=p" },
+        thumb: { url: "https://cdn2.onlyfans.com/files/a/b/thumb.jpg?Policy=p" },
+      },
+    } as unknown as VaultMedia;
+    const { container } = render(createElement(PhotoHoverPanel, { media: both, left: 0, top: 0, accountId: "acct", blurCls: "" }));
+    const img = container.querySelector("img")!;
+    fireEvent.error(img);
+    const fallback = new URL(img.getAttribute("src")!, "http://x");
+    expect(fallback.searchParams.get("media_id")).toBe("987655");
   });
 });

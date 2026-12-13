@@ -1,20 +1,21 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import logging
 from datetime import datetime, timedelta
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy import func, or_, select, text
+from sqlalchemy import func, literal, or_, select, text, union_all
 
 import msg_stats
 import of_stats_daily
+import read_cache
 import tx_rollup
 from attribution_backfill import PPV_KINDS, REVENUE_KINDS, REVERSED_STATUSES, TRACKED_STATUSES
 from db.engine import get_session
 from db.models import Account, Fan, Message, Transaction
-from stats_fans import new_subs_q
 from stats_window import parse_date as _parse_date, report_scope_ids, stats_guard
 
 log = logging.getLogger("of-relay.stats")
@@ -226,6 +227,64 @@ def pivot_models(*, acct_rows: list[Any], r_sums: list[Any], top: list[dict[str,
     )
 
 
+def _new_subs_by_acct_q(account_ids: list[str] | None, start: datetime, end: datetime) -> Any:
+    b = tx_rollup.Binds()
+    acct_in = "" if account_ids is None else " AND " + b.in_("account_id", account_ids)
+    s_, e_ = b.bind(start.strftime(tx_rollup.TS_FORMAT)), b.bind(end.strftime(tx_rollup.TS_FORMAT))
+    return text(
+        "SELECT account_id, COUNT(*) AS new_subs FROM ("
+        "SELECT account_id, fan_id FROM transactions WHERE kind = 'subscription' "
+        f"AND fan_id IS NOT NULL AND {b.in_('status', TRACKED_STATUSES)} "
+        f"AND occurred_at >= {s_} AND occurred_at <= {e_}{acct_in} "
+        "UNION SELECT account_id, fan_id FROM subscriber_snapshot "
+        f"WHERE subscribe_at >= {s_} AND subscribe_at <= {e_}{acct_in}"
+        ") GROUP BY account_id"
+    ).bindparams(**b)
+
+
+def _spenders_select(aid: str | None, account_ids: list[str] | None, start: datetime, end: datetime) -> Any:
+    stmt = select(
+        (literal(aid) if aid is not None else Transaction.account_id).label("account_id"),
+        func.count(func.distinct(Transaction.fan_id)).label("spenders"),
+        func.sum(Transaction.amount_cents).label("cents"),
+        func.count().label("sales"),
+    ).where(
+        Transaction.kind.in_(REVENUE_KINDS),
+        Transaction.status.in_(TRACKED_STATUSES),
+        Transaction.fan_id.is_not(None),
+        Transaction.occurred_at >= start,
+        Transaction.occurred_at <= end,
+    )
+    if aid is not None:
+        return stmt.where(Transaction.account_id == aid).having(func.count() > 0)
+    if account_ids is not None:
+        stmt = stmt.where(Transaction.account_id.in_(account_ids))
+    return stmt.group_by(Transaction.account_id)
+
+
+def _build_spenders_q(account_ids: list[str] | None, start: datetime, end: datetime) -> Any:
+    if account_ids is not None and 1 <= len(account_ids) <= 50:
+        if len(account_ids) == 1:
+            return _spenders_select(account_ids[0], None, start, end)
+        return union_all(*(_spenders_select(aid, None, start, end) for aid in account_ids))
+    return _spenders_select(None, account_ids, start, end)
+
+
+_PER_MODEL_TABLES = (
+    "transactions",
+    "tx_daily",
+    "tx_hourly",
+    "subscriber_snapshot",
+    "fans",
+    "messages",
+    "employees",
+    "of_stats_daily",
+    "of_earnings_daily",
+    "accounts",
+)
+_DEFAULT_WINDOW_BUCKET_S = 60.0
+
+
 @router.get("/admin/stats/per-model")
 async def per_model(
     from_: str | None = Query(None, alias="from"),
@@ -284,14 +343,36 @@ async def per_model(
     import stats
     account_ids, _ = await report_scope_ids(account_id)
     zone = await stats._report_zone(account_id)
+    now = datetime.utcnow()
     if from_:
         start = _parse_date(from_, field="from", zone=zone)
     else:
-        start = datetime.utcnow() - timedelta(days=30)
+        start = now - timedelta(days=30)
     if to:
         end = _parse_date(to, field="to", zone=zone)
     else:
-        end = datetime.utcnow()
+        end = now
+
+    scoped_ids = None if account_ids is None else tuple(sorted(set(account_ids)))
+    scope_aid = scoped_ids[0] if scoped_ids is not None and len(scoped_ids) == 1 else None
+    bucket = now.replace(second=0, microsecond=0)
+    ttl_s = _DEFAULT_WINDOW_BUCKET_S if (not from_ or not to) else None
+    cache_key = (
+        "stats_per_model",
+        scoped_ids,
+        zone.key if zone is not None else None,
+        ("exact", start) if from_ else ("default", bucket),
+        ("exact", end) if to else ("default", bucket),
+        bool(engagement),
+        now.date(),
+        id(stats._of_top_ups),
+        id(of_stats_daily.window_figures),
+        id(of_stats_daily.earnings_window),
+    )
+    hit, cached = read_cache.get(_PER_MODEL_TABLES, cache_key, account_id=scope_aid, ttl_s=ttl_s)
+    if hit:
+        return copy.deepcopy(cached)
+    st = read_cache.stamp(_PER_MODEL_TABLES, account_id=scope_aid)
 
     async with get_session() as ss:
         book = await tx_rollup.ledger(ss, account_ids)
@@ -301,9 +382,7 @@ async def per_model(
             return await tx_rollup.window_sums(ss, ("account_id", "kind", "status"), account_ids=account_ids,
                                                start=start, end=end, ledger=book, currency=tx_rollup.SPLIT)
 
-    new_fans = new_subs_q(account_ids, start, end).subquery()
-    new_subs_by_acct = (select(new_fans.c.account_id, func.count().label("new_subs"))
-                  .group_by(new_fans.c.account_id))
+    new_subs_by_acct = _new_subs_by_acct_q(account_ids, start, end)
     window = tx_rollup.Binds()
     acct_in = "" if account_ids is None else " AND " + window.in_("account_id", account_ids)
     s_, e_ = window.bind(start.strftime(tx_rollup.TS_FORMAT)), window.bind(end.strftime(tx_rollup.TS_FORMAT))
@@ -364,45 +443,44 @@ async def per_model(
         async with get_session() as ss:
             return await msg_stats.reply_stats(ss, account_ids=account_ids, start=start, end=end)
 
-    spenders_q = select(
-        Transaction.account_id.label("account_id"),
-        func.count(func.distinct(Transaction.fan_id)).label("spenders"),
-        func.sum(Transaction.amount_cents).label("cents"),
-        func.count().label("sales"),
-    ).where(
-        Transaction.kind.in_(REVENUE_KINDS),
-        Transaction.status.in_(TRACKED_STATUSES),
-        Transaction.fan_id.is_not(None),
-        Transaction.occurred_at >= start,
-        Transaction.occurred_at <= end,
-    )
-    if account_ids is not None:
-        spenders_q = spenders_q.where(Transaction.account_id.in_(account_ids))
-    spenders_q = spenders_q.group_by(Transaction.account_id)
+    spenders_q = _build_spenders_q(account_ids, start, end)
 
     async def _run(stmt: Any) -> list[Any]:
         async with get_session() as ss:
             return (await ss.execute(stmt)).all()
 
+    async def _run_spenders() -> list[Any]:
+        if account_ids is not None and not account_ids:
+            return []
+        return await _run(spenders_q)
+
+    pending_failed = False
+
     async def _run_pending(stmt: Any) -> list[Any]:
+        nonlocal pending_failed
         try:
             return await _run(stmt)
         except Exception:
             # A failing pending query must not 500 the dashboard.
+            pending_failed = True
             log.warning("per-model pending_q failed; reporting 0 pending", exc_info=True)
             return []
 
-    r_sums, r_new, r_act, r_act_tx, r_msg, r_reply, r_pending, r_spend, r_of, (of_cells, _) = await asyncio.gather(
+    r_sums, r_new, r_act, r_msg, r_reply, r_pending, r_spend, r_of, (of_cells, _) = await asyncio.gather(
         _sums(),
         _run(new_subs_by_acct),
         _run(active_subs_q),
-        _run(tx_active_subs_q),
         _messages(),
         _replies(),
         _run_pending(pending_q),
-        _run(spenders_q),
+        _run_spenders(),
         of_stats_daily.window_figures(account_ids, start, end),
         of_stats_daily.earnings_window(account_ids, start, end),
+    )
+
+    r_act_tx: list[Any] = (
+        [] if any(int(r.active_subs or 0) > 0 for r in r_act)
+        else await _run(tx_active_subs_q)
     )
 
     async with get_session() as s:
@@ -426,9 +504,12 @@ async def per_model(
         row["currency"] = book.of(row["account_id"])
     per_model_rows.sort(key=lambda r: (r["currency"] != tx_rollup.USD, r["currency"] is None, r["currency"] or ""))
 
-    return {
+    out = {
         "from": start.strftime("%Y-%m-%d"),
         "to": end.strftime("%Y-%m-%d"),
         "active_subs_source": active_subs_source,
         "per_model": per_model_rows,
     }
+    if not pending_failed:
+        read_cache.store(_PER_MODEL_TABLES, cache_key, copy.deepcopy(out), st, account_id=scope_aid, ttl_s=ttl_s)
+    return out

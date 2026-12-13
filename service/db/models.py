@@ -180,7 +180,18 @@ class Action(Base):
     __table_args__ = (
         Index("ix_actions_employee_at", "employee_id", "at"),
         Index("ix_actions_account_at", "account_id", "at"),
+        Index(
+            "ix_actions_sales_reassign",
+            "account_id",
+            "target_id",
+            "id",
+            sqlite_where=text("action = 'sales.reassign' AND target_type = 'transaction'"),
+            postgresql_where=text("action = 'sales.reassign' AND target_type = 'transaction'"),
+        ),
     )
+
+
+_AGENCY_NOTIF_UNREAD_WHERE = text("read_at IS NULL")
 
 
 class AgencyNotification(Base):
@@ -206,6 +217,19 @@ class AgencyNotification(Base):
         UniqueConstraint("agency_user_id", "dedupe_key", name="uq_agency_notifications_dedupe"),
         Index("ix_agency_notifications_agency_created", "agency_user_id", "created_at"),
         Index("ix_agency_notifications_created", "created_at"),
+        Index(
+            "ix_agency_notifications_unread",
+            "agency_user_id",
+            "kind",
+            sqlite_where=_AGENCY_NOTIF_UNREAD_WHERE,
+            postgresql_where=_AGENCY_NOTIF_UNREAD_WHERE,
+        ),
+        Index(
+            "ix_agency_notifications_agency_kind",
+            "agency_user_id",
+            "kind",
+            "account_id",
+        ),
     )
 
 
@@ -339,6 +363,21 @@ class Fan(Base):
             sqlite_where=text("customs_owed_at IS NOT NULL"),
             postgresql_where=text("customs_owed_at IS NOT NULL"),
         ),
+        Index(
+            "ix_fans_sub_expires",
+            "account_id",
+            "subscription_expires_at",
+            "subscribed_at",
+            sqlite_where=text("subscription_expires_at IS NOT NULL"),
+            postgresql_where=text("subscription_expires_at IS NOT NULL"),
+        ),
+        Index(
+            "ix_fans_is_bot",
+            "account_id",
+            "fan_id",
+            sqlite_where=text("is_bot IS 1"),
+            postgresql_where=text("is_bot IS TRUE"),
+        ),
     )
 
 
@@ -406,6 +445,82 @@ class Message(Base):
             "mass_run_id",
             sqlite_where=text("mass_run_id IS NOT NULL"),
             postgresql_where=text("mass_run_id IS NOT NULL"),
+        ),
+        Index(
+            "ix_messages_mass_msg",
+            "account_id",
+            "fan_id",
+            "message_id",
+            unique=True,
+            sqlite_where=text("mass_run_id IS NOT NULL"),
+            postgresql_where=text("mass_run_id IS NOT NULL"),
+        ),
+        Index(
+            "ix_messages_mass_created",
+            "account_id",
+            "direction",
+            "created_at",
+            "mass_run_id",
+            "price_cents",
+            sqlite_where=text("mass_run_id IS NOT NULL"),
+            postgresql_where=text("mass_run_id IS NOT NULL"),
+        ),
+        Index(
+            "ix_messages_mass_paid",
+            "mass_run_id",
+            "account_id",
+            "direction",
+            "created_at",
+            "fan_id",
+            "message_id",
+            "price_cents",
+            sqlite_where=text(
+                "mass_run_id IS NOT NULL AND (is_paid IS 1 OR purchased_at IS NOT NULL) "
+                "AND funnel_step IS NULL"
+            ),
+            postgresql_where=text(
+                "mass_run_id IS NOT NULL AND (is_paid IS TRUE OR purchased_at IS NOT NULL) "
+                "AND funnel_step IS NULL"
+            ),
+        ),
+        Index(
+            "ix_messages_queue_paid",
+            "account_id",
+            "direction",
+            "created_at",
+            "fan_id",
+            "message_id",
+            "price_cents",
+            sqlite_where=text(
+                "mass_run_id IS NULL AND (is_paid IS 1 OR purchased_at IS NOT NULL) "
+                "AND funnel_step IS NULL AND raw_json GLOB '*queueId*'"
+            ),
+            postgresql_where=text(
+                "mass_run_id IS NULL AND (is_paid IS TRUE OR purchased_at IS NOT NULL) "
+                "AND funnel_step IS NULL AND raw_json LIKE '%queueId%'"
+            ),
+        ),
+        Index(
+            "ix_messages_queue_unsent",
+            "account_id",
+            "direction",
+            "created_at",
+            sqlite_where=text(
+                "mass_run_id IS NULL AND funnel_step IS NULL AND purchased_at IS NULL "
+                "AND is_unsent IS 0 AND raw_json GLOB '*queueId*'"
+            ),
+            postgresql_where=text(
+                "mass_run_id IS NULL AND funnel_step IS NULL AND purchased_at IS NULL "
+                "AND is_unsent IS FALSE AND raw_json LIKE '%queueId%'"
+            ),
+        ),
+        Index(
+            "ix_messages_paid_out_created",
+            "account_id",
+            "created_at",
+            "message_id",
+            sqlite_where=text("direction = 'out' AND price_cents > 0"),
+            postgresql_where=text("direction = 'out' AND price_cents > 0"),
         ),
         Index(
             "ix_messages_automation_kind",
@@ -496,6 +611,16 @@ class ScrapeHistory(Base):
     gap_after_id: Mapped[int | None] = mapped_column(BigInteger)
     gap_before_id: Mapped[int | None] = mapped_column(BigInteger)
 
+    __table_args__ = (
+        Index(
+            "ix_scrape_history_deferred",
+            "account_id",
+            "fan_id",
+            sqlite_where=text("history_deferred_at IS NOT NULL"),
+            postgresql_where=text("history_deferred_at IS NOT NULL"),
+        ),
+    )
+
 
 # ── §4.4 Transactions (split for fast spend queries) ─────────────────
 
@@ -540,6 +665,28 @@ class Transaction(Base):
 
     __table_args__ = (
         Index("ix_tx_account_time", "account_id", "occurred_at"),
+        Index(
+            "ix_tx_acct_occ_spend",
+            "account_id",
+            "occurred_at",
+            "fan_id",
+            "amount_cents",
+            "currency",
+            "status",
+            sqlite_where=text("fan_id IS NOT NULL AND amount_cents > 0"),
+            postgresql_where=text("fan_id IS NOT NULL AND amount_cents > 0"),
+        ),
+        Index(
+            "ix_tx_acct_occ_stats",
+            "account_id",
+            "occurred_at",
+            "status",
+            "kind",
+            "fan_id",
+            "amount_cents",
+            sqlite_where=text("fan_id IS NOT NULL"),
+            postgresql_where=text("fan_id IS NOT NULL"),
+        ),
         Index(
             "ix_tx_fan_time",
             "account_id",
@@ -603,7 +750,14 @@ class Chat(Base):
     rev: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="0", default=0)
 
     __table_args__ = (
-        Index("ix_chats_last_msg", "last_message_at"),
+        Index(
+            "ix_chats_account_last_msg",
+            "account_id",
+            "last_message_at",
+            "fan_id",
+            sqlite_where=text("hidden_locally = 0"),
+            postgresql_where=text("hidden_locally = FALSE"),
+        ),
     )
 
 
@@ -674,6 +828,14 @@ class VaultItem(Base):
 
     __table_args__ = (
         Index("ix_vault_account_created", "account_id", "created_at"),
+        Index(
+            "ix_vault_acct_active_created",
+            "account_id",
+            "created_at",
+            "media_id",
+            sqlite_where=text("removed_at IS NULL"),
+            postgresql_where=text("removed_at IS NULL"),
+        ),
         Index("ix_vault_account_send", "account_id", "send_count"),
         Index("ix_vault_account_seen", "account_id", "last_seen_run_id"),
         Index("ix_vault_account_describe", "account_id", "describe_status"),
@@ -840,7 +1002,16 @@ class VaultSend(Base):
 
     __table_args__ = (
         Index("ix_vault_sends_fan", "account_id", "fan_id", "sent_at"),
-        Index("ix_vault_sends_media", "account_id", "media_id", "sent_at"),
+        Index(
+            "ix_vault_sends_stats",
+            "account_id",
+            "media_id",
+            "sent_at",
+            "fan_id",
+            "price_cents",
+            "was_purchased",
+            "message_id",
+        ),
     )
 
 
@@ -966,6 +1137,24 @@ class FanProfile(Base):
     last_generated_at: Mapped[datetime] = _ts_now()
     generated_by_grok_call_id: Mapped[int | None] = mapped_column(Integer)
 
+    __table_args__ = (
+        Index("ix_fan_profiles_account_applied", "account_id", "last_applied_at", "fan_id"),
+        Index(
+            "ix_fan_profiles_pending_reapply",
+            "account_id",
+            "last_applied_at",
+            "fan_id",
+            sqlite_where=text(
+                "last_applied_at IS NULL OR last_applied_nickname IS NULL "
+                "OR last_applied_notes IS NULL OR last_generated_at > last_applied_at"
+            ),
+            postgresql_where=text(
+                "last_applied_at IS NULL OR last_applied_nickname IS NULL "
+                "OR last_applied_notes IS NULL OR last_generated_at > last_applied_at"
+            ),
+        ),
+    )
+
 
 class FollowupState(Base):
     __tablename__ = "followup_state"
@@ -1022,6 +1211,10 @@ class SkipList(Base):
     fan_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     reason: Mapped[str | None] = mapped_column(String)
     added_at: Mapped[datetime] = _ts_now()
+
+    __table_args__ = (
+        Index("ix_skip_list_account_reason", "account_id", "reason", "fan_id"),
+    )
 
 
 class Blacklist(Base):
@@ -1192,6 +1385,14 @@ class MassRun(Base):
             postgresql_where=text("queue_id IS NOT NULL"),
         ),
         Index("ix_mass_runs_account_sent", "account_id", "sent_at"),
+        Index(
+            "ix_mass_runs_account_funnel",
+            "account_id",
+            "status",
+            "id",
+            sqlite_where=text("funnel_id IS NOT NULL"),
+            postgresql_where=text("funnel_id IS NOT NULL"),
+        ),
     )
 
 
@@ -1215,6 +1416,19 @@ class FunnelState(Base):
     sending_ctx: Mapped[str | None] = mapped_column(Text)
     unconfirmed_at: Mapped[datetime | None] = mapped_column(DateTime)
     updated_at: Mapped[datetime] = _ts_now()
+
+    __table_args__ = (
+        Index("ix_funnel_state_run_status", "mass_run_id", "status", "fan_id"),
+        Index("ix_funnel_state_fan", "fan_id"),
+        Index(
+            "ix_funnel_state_marked",
+            "sending_at",
+            "fan_id",
+            "mass_run_id",
+            sqlite_where=text("sending_at IS NOT NULL OR unconfirmed_at IS NOT NULL"),
+            postgresql_where=text("sending_at IS NOT NULL OR unconfirmed_at IS NOT NULL"),
+        ),
+    )
 
 
 class FunnelResponder(Base):
@@ -1339,6 +1553,7 @@ class ScheduledJob(Base):
         Index("ix_jobs_account_kind_status_run",
               "account_id", "kind", "status", "run_at"),
         Index("ix_jobs_status_run", "status", "run_at"),
+        Index("ix_jobs_status_created", "status", "created_at"),
         Index("ix_jobs_rule_created", "rule_id", "created_at"),
     )
 
@@ -1423,6 +1638,17 @@ class SubscriberSnapshot(Base):
     renew_on: Mapped[bool | None] = mapped_column(Boolean)
     seen_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
     resubscribed_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+    __table_args__ = (
+        Index(
+            "ix_sub_snap_account_sub_at",
+            "account_id",
+            "subscribe_at",
+            "fan_id",
+            sqlite_where=text("subscribe_at IS NOT NULL"),
+            postgresql_where=text("subscribe_at IS NOT NULL"),
+        ),
+    )
 
 
 class OfStatsDaily(Base):
@@ -1675,6 +1901,12 @@ class EventInbox(Base):
             "processed_at",
             sqlite_where=text("processed_at IS NULL"),
             postgresql_where=text("processed_at IS NULL"),
+        ),
+        Index(
+            "ix_event_inbox_received",
+            "received_at",
+            "event_type",
+            "provider_event_id",
         ),
     )
 
@@ -2983,6 +3215,12 @@ class AiDecision(Base):
         Index("uq_ai_decisions_offer_message", "account_id", "offer_message_id", unique=True,
               sqlite_where=text("offer_message_id IS NOT NULL"),
               postgresql_where=text("offer_message_id IS NOT NULL")),
+        Index("ix_ai_decisions_parent", "parent_id",
+              sqlite_where=text("parent_id IS NOT NULL"),
+              postgresql_where=text("parent_id IS NOT NULL")),
+        Index("ix_ai_decisions_test_created", "created_at",
+              sqlite_where=text("mode = 'test'"),
+              postgresql_where=text("mode = 'test'")),
     )
 
 
@@ -3017,6 +3255,8 @@ class FanvueWebhookEvent(Base):
     __table_args__ = (
         Index("ix_fanvue_webhook_unapplied", "account_id", "received_at",
               sqlite_where=text("applied_at IS NULL"), postgresql_where=text("applied_at IS NULL")),
+        Index("ix_fanvue_webhook_applied", "applied_at",
+              sqlite_where=text("applied_at IS NOT NULL"), postgresql_where=text("applied_at IS NOT NULL")),
     )
 
 

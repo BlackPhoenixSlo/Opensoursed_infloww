@@ -413,7 +413,7 @@ async def window_sums(s, dims: Sequence[str], *, account_ids: list[str] | None, 
             cols.append("strftime('%Y-%m-%d %H:%M:00', occurred_at) AS bucket")
         cols += [f"{MEASURES[m][side]} AS {m}" for m in MEASURES]
         conds = list(extra) + scope[side]
-        groups = list(dims) + (["bucket"] if bucket else [])
+        groups = [str(i) for i in range(1, len(dims) + int(bool(bucket)) + 1)]
         return (f"SELECT {', '.join(cols)} FROM {table}"
                 + (f" WHERE {' AND '.join(conds)}" if conds else "")
                 + (f" GROUP BY {', '.join(groups)}" if groups else ""))

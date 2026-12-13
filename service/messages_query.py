@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import and_, case, func, or_, select
+from sqlalchemy import and_, case, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -110,12 +110,15 @@ def _build_messages_query(
             .outerjoin(Employee, Employee.id == Message.sent_by_employee_id)
         )
 
-    if direction in ("in", "out"):
-        q = q.where(Message.direction == direction)
-    if type_ == "paid":
-        q = q.where(Message.price_cents > 0)
-    elif type_ == "free":
-        q = q.where(Message.price_cents == 0)
+    if direction == "out" and type_ == "paid":
+        q = q.where(text("messages.direction = 'out' AND messages.price_cents > 0"))
+    else:
+        if direction in ("in", "out"):
+            q = q.where(Message.direction == direction)
+        if type_ == "paid":
+            q = q.where(Message.price_cents > 0)
+        elif type_ == "free":
+            q = q.where(Message.price_cents == 0)
     if start is not None:
         q = q.where(Message.created_at >= start)
     if end is not None:
@@ -331,7 +334,7 @@ async def _collapsed_mass_rows(
         sender_type=sender_type,
     )
 
-    q = (
+    agg = (
         select(
             Message.account_id.label("account_id"),
             Message.mass_run_id.label("mass_run_id"),
@@ -348,17 +351,39 @@ async def _collapsed_mass_rows(
             func.max(Message.automation_kind).label("automation_kind"),
             func.max(Message.sender_name).label("sender_name"),
             func.max(Employee.display_name).label("employee_name"),
-            func.max(MassMessageFunnel.name).label("funnel_name"),
-            func.max(MassRun.recipient_count).label("run_recipient_count"),
-            func.max(MassRun.queue_id).label("queue_id"),
-            func.max(MassBroadcastCache.sent_count).label("cache_sent"),
-            func.max(MassBroadcastCache.viewed_count).label("cache_viewed"),
-            func.max(MassRun.unsent_at).label("run_unsent_at"),
-            func.max(MassBroadcastCache.is_canceled).label("cache_canceled"),
         )
         .select_from(Message)
         .outerjoin(Employee, Employee.id == Message.sent_by_employee_id)
-        .outerjoin(MassRun, MassRun.id == Message.mass_run_id)
+        .where(Message.mass_run_id.in_(picked))
+        .where(Message.direction == "out")
+        .group_by(Message.account_id, Message.mass_run_id)
+        .subquery()
+    )
+
+    q = (
+        select(
+            agg.c.account_id,
+            agg.c.mass_run_id,
+            agg.c.recipient_count,
+            agg.c.body,
+            agg.c.price_cents,
+            agg.c.media_count,
+            agg.c.created_at,
+            agg.c.first_at,
+            agg.c.sent_by_employee_id,
+            agg.c.automation_kind,
+            agg.c.sender_name,
+            agg.c.employee_name,
+            MassMessageFunnel.name.label("funnel_name"),
+            MassRun.recipient_count.label("run_recipient_count"),
+            MassRun.queue_id.label("queue_id"),
+            MassBroadcastCache.sent_count.label("cache_sent"),
+            MassBroadcastCache.viewed_count.label("cache_viewed"),
+            MassRun.unsent_at.label("run_unsent_at"),
+            MassBroadcastCache.is_canceled.label("cache_canceled"),
+        )
+        .select_from(agg)
+        .outerjoin(MassRun, MassRun.id == agg.c.mass_run_id)
         .outerjoin(MassMessageFunnel, MassMessageFunnel.id == MassRun.funnel_id)
         .outerjoin(
             MassBroadcastCache,
@@ -367,9 +392,6 @@ async def _collapsed_mass_rows(
                 MassBroadcastCache.queue_id == MassRun.queue_id,
             ),
         )
-        .where(Message.mass_run_id.in_(picked))
-        .where(Message.direction == "out")
-        .group_by(Message.account_id, Message.mass_run_id)
     )
 
     grouped = (await s.execute(q)).all()

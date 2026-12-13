@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { act, cleanup, renderHook } from "@testing-library/react";
-import { QueryClientProvider, type QueryClient } from "@tanstack/react-query";
+import { onlineManager, QueryClientProvider, type QueryClient } from "@tanstack/react-query";
 
 const { relayPost } = vi.hoisted(() => ({ relayPost: vi.fn() }));
 vi.mock("@/lib/relay", async (orig) => ({
@@ -9,7 +9,15 @@ vi.mock("@/lib/relay", async (orig) => ({
   relay: { get: vi.fn(), post: relayPost },
 }));
 
-import { FAN_HISTORY_SYNC_WAIT_MS, syncFanVaultHistory, useFanHistorySync, useFanHistorySyncBlocking } from "./useFanVaultHistory";
+import {
+  FAN_HISTORY_SYNC_WAIT_MS,
+  setVaultHistory,
+  syncFanVaultHistory,
+  useFanHistorySync,
+  useFanHistorySyncBlocking,
+  useFanVaultHistory,
+  vaultHistoryKey,
+} from "./useFanVaultHistory";
 import { makeTestQueryClient } from "@/test-utils";
 
 let client: QueryClient;
@@ -74,4 +82,19 @@ it("explicit syncFanVaultHistory and blocking vault sync use the user priority l
     { accountId: "acct", priority: "background" },
     expect.any(AbortSignal),
   );
+});
+
+it("setVaultHistory cancels a paused vault-history query so reconnect cannot overwrite authoritative history", async () => {
+  onlineManager.setOnline(false);
+  try {
+    renderHook(() => useFanVaultHistory("acct", 14, true), { wrapper });
+    await act(async () => { await Promise.resolve(); });
+    expect(client.getQueryState(vaultHistoryKey("acct", 14))?.fetchStatus).toBe("paused");
+    const cancelSpy = vi.spyOn(client, "cancelQueries");
+    await setVaultHistory(client, "acct", 14, { by_media: { "m1": { send_count: 1, last_sent_at: null, last_price_cents: 500, was_purchased: true, last_purchase_at: null, total_paid_cents: 500 } } });
+    expect(cancelSpy).toHaveBeenCalledWith({ queryKey: vaultHistoryKey("acct", 14), exact: true });
+    expect(client.getQueryState(vaultHistoryKey("acct", 14))?.fetchStatus).toBe("idle");
+  } finally {
+    onlineManager.setOnline(true);
+  }
 });

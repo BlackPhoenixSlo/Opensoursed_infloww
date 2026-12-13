@@ -13,7 +13,7 @@ import { Input, Textarea } from "@/components/ui/primitives";
 import { IfButton } from "@/components/ui/infloww";
 import { EXTRA_LABEL } from "@/lib/openinflowwwwExtras";
 import type { VaultMedia } from "@/lib/relay";
-import { proxyImage } from "@/lib/mediaUrl";
+import { mirrorThumbSrc, proxyImage } from "@/lib/mediaUrl";
 import { useSensitiveHits } from "@/lib/sensitiveWords";
 import { priceNote } from "@/lib/sendGuards";
 import { SensitiveWordWarning } from "@/components/chat/SensitiveWordWarning";
@@ -394,7 +394,9 @@ export function TemplateDraftEditor({
               m.files?.squarePreview?.url ||
               m.files?.preview?.url ||
               null;
-            const thumb = proxyImage(rawThumb, accountId, m.id);
+            const thumb = m._thumb
+              || proxyImage(rawThumb, accountId, m.id)
+              || (accountId && m.id > 0 && m.type !== "audio" ? mirrorThumbSrc(accountId, m.id) : "");
             const isPpv = Number(draft.price) > 0;
             const isFree = isPpv && draft.previews.includes(m.id);
             return (

@@ -184,17 +184,19 @@ async def _claim(account_id: str, fan_id: int, msg_ids: list[int], *,
              silent=bool(silent), created_at=now)
         for mid in msg_ids
     ]
+    won: list[int] = []
     async with get_session() as s:
-        won = [
-            int(m)
-            for m in (await s.execute(
-                sqlite_insert(PurchaseFollowupClaim)
-                .values(rows)
-                .on_conflict_do_nothing(
-                    index_elements=["account_id", "fan_id", "purchased_message_id"])
-                .returning(PurchaseFollowupClaim.purchased_message_id)
-            )).scalars().all()
-        ]
+        for i in range(0, len(rows), 150):
+            won.extend(
+                int(m)
+                for m in (await s.execute(
+                    sqlite_insert(PurchaseFollowupClaim)
+                    .values(rows[i:i + 150])
+                    .on_conflict_do_nothing(
+                        index_elements=["account_id", "fan_id", "purchased_message_id"])
+                    .returning(PurchaseFollowupClaim.purchased_message_id)
+                )).scalars().all()
+            )
     return won
 
 

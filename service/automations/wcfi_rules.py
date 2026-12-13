@@ -65,6 +65,10 @@ def _node(nid: str, title: str, group: str, summary: str, blocks: list[dict],
     return {"id": nid, "title": title, "group": group, "summary": summary, "flags": flags or [], "blocks": blocks}
 
 
+def _ordinal(n: int) -> str:
+    return f"{n}{'th' if 11 <= n % 100 <= 13 else {1: 'st', 2: 'nd', 3: 'rd'}.get(n % 10, 'th')}"
+
+
 def _flags(cfg) -> dict[str, dict[str, Any]]:
     s, d = cfg.settings, DEFAULTS
     on = [q.key for q in s.questions if q.on]
@@ -122,8 +126,8 @@ def _flags(cfg) -> dict[str, dict[str, Any]]:
             if s.rate_nopic_asks else "No pic, no discount"),
             "default": f"{d.rate_nopic_asks} asks, {d.rate_nopic_wait_min} min"},
         "bot_max_fan_messages": {"key": "bot_max_fan_messages",
-                                 "label": f"Bot stops chatting after his {s.bot_max_fan_messages}th message"
-                                 if s.bot_max_fan_messages else "No reply after the PPV",
+                                 "label": f"Bot stops chatting after his {_ordinal(s.bot_max_fan_messages)} message"
+                                 if s.bot_max_fan_messages else "No bot chat after the discounts (asks and PPVs still go out)",
                                  "default": d.bot_max_fan_messages},
         "second_discount_when": {"key": "second_discount_when", "label": "2nd discount opens on " + _WHEN[
             s.second_discount_when], "default": _WHEN[d.second_discount_when]},
@@ -478,8 +482,9 @@ def nodes(cfg) -> list[dict[str, Any]]:
                               ["a photo after the rated-fan lines", "face + dick in one photo, clearly adult: re-rated "
                                "against the last rating plus one line about his face (expression, beard, hair only), "
                                "no discount; dick only: re-rated; face only: one face line then the last rated-fan "
-                               "line asking for the same pic with his dick in it too, once (a second face-only closes "
-                               "the lane); the no-pic PPV after it says it still wants the whole package"],
+                               "line asking for the same pic with his dick in it too (default or personalized line), "
+                               "once (a second face-only closes the lane); the default no-pic PPV after it says it "
+                               "still wants the whole package"],
                               ["any photo read as maybe under 18 (looks_adult no; unsure with a face; \"a child\" "
                                "in the read), any lane", "paused + flagged before anything is saved"],
                               ["the lines did not all land", "next turn sends them again under the same send-op keys"],

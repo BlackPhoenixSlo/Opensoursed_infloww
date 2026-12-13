@@ -316,3 +316,35 @@ describe("non-subject :has() guard", () => {
     expect(problems).toEqual([]);
   });
 });
+
+const DESC_LAST_VARIANT = /\b(?:group|peer|in)-(?:not-)?(?:last|only|nth-last)(?:-[^\s"'`:]+)?(?:\/[^\s"'`:]+)?:/gi;
+
+function descendantLastVariants(file: string, src: string): string[] {
+  const out: string[] = [];
+  const sc: Scan = { hits: [], seen: [] };
+  const chunks = file.endsWith(".css") ? [{ text: src, at: 0 }] : lexJs(src, sc);
+  for (const s of chunks) {
+    for (const m of s.text.matchAll(DESC_LAST_VARIANT)) {
+      out.push(`${file}:${lineOf(src, s.at + m.index)}: ${m[0]}`);
+    }
+  }
+  return out;
+}
+
+const L = "last", O = "only", NL = "nth-last";
+
+describe("non-subject :last-child guard", () => {
+  it.each([
+    ["a.tsx", `"${G}${L}/row:hidden"`, [`a.tsx:1: ${G}${L}/row:`]],
+    ["a.tsx", `"${G}${O}:hidden ${P}${NL}-[2]:block ${I}${L}:opacity-0"`, [`a.tsx:1: ${G}${O}:`, `a.tsx:1: ${P}${NL}-[2]:`, `a.tsx:1: ${I}${L}:`]],
+    ["a.tsx", `"${L}:border-b-0 ${L}:mr-0"`, []],
+    ["a.tsx", `// ${G}${L}/row:hidden\n<div />`, []],
+  ])("%s %s", (file, text, want) => {
+    expect(descendantLastVariants(file, text)).toEqual(want);
+  });
+
+  it("app sources use no descendant :last-child/:only-child/:nth-last-* variants", () => {
+    const problems = sources().flatMap((f) => descendantLastVariants(f, readFileSync(join(APP, f), "utf8")));
+    expect(problems).toEqual([]);
+  });
+});

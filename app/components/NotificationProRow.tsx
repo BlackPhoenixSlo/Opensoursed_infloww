@@ -27,11 +27,12 @@ function listNames(user: object): string[] {
     l && l.hasUser === true && typeof l.name === "string" && l.name ? [l.name] : []);
 }
 
-export function ProRow({ n, accountId, accountLabel, onOpenFan }: {
+export function ProRow({ n, accountId, accountLabel, onOpenFan, isLast }: {
   n: NotificationItem;
   accountId: string;
   accountLabel: string | null;
   onOpenFan?: (tab: FanTab) => void;
+  isLast?: boolean;
 }) {
   const canSend = useAccountCan(accountId, "send");
   const names = useOFUserNameMap();
@@ -58,7 +59,7 @@ export function ProRow({ n, accountId, accountLabel, onOpenFan }: {
     </button>
   );
   return (
-    <div className="group/row relative flex gap-2 px-4 py-4">
+    <div className="relative flex gap-2 px-4 py-4">
       <div className="relative size-10 shrink-0">
         <div className="size-10 rounded-full overflow-hidden grid place-items-center bg-bg-elev-2">
           {avatar ? (
@@ -104,7 +105,7 @@ export function ProRow({ n, accountId, accountLabel, onOpenFan }: {
           ) : openChat}
         </div>
       </div>
-      <div aria-hidden className="absolute bottom-0 left-16 right-6 border-b border-[var(--inf-rule,var(--color-border))] group-last/row:hidden" />
+      {!isLast && <div aria-hidden className="absolute bottom-0 left-16 right-6 border-b border-[var(--inf-rule,var(--color-border))]" />}
     </div>
   );
 }

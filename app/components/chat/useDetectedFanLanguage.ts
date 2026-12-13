@@ -29,7 +29,7 @@ export function useThreadTranslations(
   }, [enabled, hint, messages, ownerUserId]);
   const left = useTranslations(texts.left, enabled, accountId, translationHintForSide("left", hint), fanId, target);
   const right = useTranslations(texts.right, enabled && !!hint, accountId, translationHintForSide("right", hint), fanId, target);
-  return { left, right: hint ? right : left };
+  return useMemo(() => ({ left, right: hint ? right : left }), [left, right, hint]);
 }
 
 export function useDetectedFanLanguage(

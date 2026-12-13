@@ -26,10 +26,23 @@ def context(f, settings, *, paid: bool) -> str | None:
         return None
     line = f"you sent him a {wcfi_price._what(close)} for {wcfi_price._dollars(price)}"
     n = wcfi_rate.discounts(st)
-    if n and (disc := wcfi_rate.first_discount_of(close, st, settings)) is not None:
-        line += f", then the same at {disc[3]}% off for {wcfi_price._dollars(disc[1])}"
-        if n > 1:
-            line += ", then a 2nd discount at that price"
+    if n:
+        c1 = int(st.get(f"{wcfi_rate._slot(1)}_cents") or 0)
+        if 0 < c1 < price:
+            disc1 = (c1, round((price - c1) * 100 / price))
+        elif (d1 := wcfi_rate.first_discount_of(close, st, settings)) is not None:
+            disc1 = (d1[1], d1[3])
+        else:
+            disc1 = None
+        if disc1 is not None:
+            line += f", then the same at {disc1[1]}% off for {wcfi_price._dollars(disc1[0])}"
+            if n > 1:
+                c2 = int(st.get(f"{wcfi_rate._slot(2)}_cents") or 0)
+                if 0 < c2 < disc1[0]:
+                    line += (f", then a 2nd discount at {round((disc1[0] - c2) * 100 / disc1[0])}% off "
+                             f"for {wcfi_price._dollars(c2)}")
+                elif (d2 := wcfi_rate.second_discount_of(close, st, settings)) is not None:
+                    line += f", then a 2nd discount at {d2[3]}% off for {wcfi_price._dollars(d2[1])}"
     line += ". he bought it" if paid else ". he has not bought it"
     return CONTEXT.format(line=line)
 

@@ -5,6 +5,7 @@ import { useSyncExternalStore } from "react";
 import { useQuery, useQueryClient, type Query, type QueryClient } from "@tanstack/react-query";
 
 import { useAccountCan } from "@/hooks/useAccountRow";
+import { eventBus } from "@/lib/events";
 import { relay, type OFUserMini } from "@/lib/relay";
 import { fanIdFromParam, type FanId } from "@/lib/fanId";
 import type { DiscountFan } from "@/lib/fanDiscount";
@@ -128,11 +129,21 @@ export function mergeOFUserName(
   fanId: FanId,
   fields: Partial<OFUserName> | ((prev: OFUserName | null | undefined) => Partial<OFUserName>),
 ) {
-  qc.setQueryData<OFUserName | null>(ofUserNameKey(accountId, fanId), (prev) => ({
+  const key = ofUserNameKey(accountId, fanId);
+  const prev = qc.getQueryData<OFUserName | null>(key);
+  const patch = typeof fields === "function" ? fields(prev) : fields;
+  if (prev && prev.id === fanId) {
+    let same = true;
+    for (const k of Object.keys(patch) as (keyof OFUserName)[]) {
+      if (!Object.is(prev[k], patch[k])) { same = false; break; }
+    }
+    if (same) return;
+  }
+  qc.setQueryData<OFUserName | null>(key, {
     id: fanId,
     ...prev,
-    ...(typeof fields === "function" ? fields(prev) : fields),
-  }));
+    ...patch,
+  });
 }
 
 export function ofUserNameQuery<T = OFUserName | null>(accountId: string, fanId: FanId) {
@@ -186,6 +197,12 @@ function nameMapStore(qc: QueryClient): NameMapStore {
   let snapshot: Map<string, OFUserName> | null = null;
   const changed = new Map<string, Query>();
   let notifyQueued = false;
+  let batchDirty = false;
+  const offBatch = eventBus?.onBatchEnd?.(() => {
+    if (!batchDirty) return;
+    batchDirty = false;
+    listeners.forEach((l) => l());
+  });
   cache.subscribe((e) => {
     if (!isNameKey(e.query.queryKey)) return;
     const relevant =
@@ -198,6 +215,10 @@ function nameMapStore(qc: QueryClient): NameMapStore {
       return;
     }
     if (snapshot) changed.set(nameMapKey(e.query.queryKey), e.query);
+    if (eventBus?.inBatch?.() && typeof offBatch === "function") {
+      batchDirty = true;
+      return;
+    }
     if (notifyQueued) return;
     notifyQueued = true;
     // Once per microtask: a cache event can fire mid-render of another component, where a listener's setState is a React error.

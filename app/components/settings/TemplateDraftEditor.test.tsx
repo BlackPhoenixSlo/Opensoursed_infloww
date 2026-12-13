@@ -10,7 +10,9 @@ vi.mock("@/lib/relay", async (importOriginal) => {
 });
 vi.mock("@/components/chat/VaultPicker", () => ({ VaultPicker: () => null }));
 
-import { TemplateDraftEditor } from "@/components/settings/TemplateDraftEditor";
+import type { VaultMedia } from "@/lib/relay";
+import { MediaThumb } from "@/components/settings/NudgeSlotPools";
+import { EMPTY_REPLY, TemplateDraftEditor } from "@/components/settings/TemplateDraftEditor";
 import { useSavedReplyEditor } from "@/components/settings/TemplatesTab";
 import { RelayError, relay, type SavedReply } from "@/lib/relay";
 import { renderWithProviders } from "@/test-utils";
@@ -114,5 +116,39 @@ describe("TemplateDraftEditor", () => {
     typeText("hello");
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findByText(/Save failed: Text is too long/)).toBeTruthy();
+  });
+
+  it("prefers mirror _thumb when files.thumb/squarePreview were stripped in both TemplateDraftEditor and NudgeSlotPools MediaThumb", () => {
+    const mirrored = {
+      id: 42,
+      type: "photo",
+      _thumb: "/admin/vault-ai/thumb?account_id=acc-a&media_id=42",
+      files: {},
+    } as unknown as VaultMedia;
+    renderWithProviders(
+      <>
+        <TemplateDraftEditor
+          draft={{ ...EMPTY_REPLY, attached: [mirrored] }}
+          setDraft={vi.fn()}
+          accountId="acc-a"
+          saving={false}
+          saveErr={null}
+          onSave={vi.fn()}
+        />
+        <MediaThumb id={42} media={mirrored} accountId="acc-a" />
+      </>,
+    );
+    const imgs = Array.from(document.querySelectorAll("img")).map((el) => el.getAttribute("src"));
+    expect(imgs.filter((s) => s === "/admin/vault-ai/thumb?account_id=acc-a&media_id=42")).toHaveLength(2);
+  });
+
+  it("falls back to mirrorThumbSrc for reopened saved photos with null files, but not for audio", () => {
+    renderWithProviders(
+      <Host edit={{ ...REPLY, media: [{ id: 42, type: "photo", files: null }, { id: 43, type: "audio", files: null }] }} />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "open" }));
+    const imgs = Array.from(document.querySelectorAll("img")).map((el) => el.getAttribute("src"));
+    expect(imgs).toContain("/admin/vault-ai/thumb?account_id=acc-a&media_id=42");
+    expect(imgs.some((s) => s?.includes("media_id=43"))).toBe(false);
   });
 });

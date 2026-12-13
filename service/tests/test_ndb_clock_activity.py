@@ -59,8 +59,25 @@ async def case_latest_activity_uses_per_employee_limit1_and_matches():
     assert got_one == {10: now - timedelta(minutes=1)}, got_one
 
 
+async def case_latest_activity_fallback_accepts_generator_over_50_ids():
+    now = datetime(2026, 12, 13, 14, 0, 0)
+    eids = list(range(100, 151))
+    async with get_session() as s:
+        for eid in eids:
+            s.add(Employee(id=eid, user_id="u_clk", display_name=f"E{eid}"))
+        await s.flush()
+        for eid in eids:
+            s.add(Action(employee_id=eid, action="POST /api/of/v2/messages", at=now - timedelta(seconds=eid)))
+
+    stmt = latest_activity(eid for eid in eids)
+    async with get_session() as s:
+        got = dict((await s.execute(stmt)).all())
+    assert got == {eid: now - timedelta(seconds=eid) for eid in eids}, len(got)
+
+
 async def main():
     await case_latest_activity_uses_per_employee_limit1_and_matches()
+    await case_latest_activity_fallback_accepts_generator_over_50_ids()
     print("OK test_ndb_clock_activity")
 
 

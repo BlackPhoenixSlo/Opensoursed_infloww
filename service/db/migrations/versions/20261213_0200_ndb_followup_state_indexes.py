@@ -21,6 +21,10 @@ def upgrade() -> None:
     insp = sa.inspect(op.get_bind())
     if not insp.has_table(_TABLE):
         return
+    cols = {c["name"] for c in insp.get_columns(_TABLE)}
+    for col in ("sending_at", "unconfirmed_at"):
+        if col not in cols:
+            op.add_column(_TABLE, sa.Column(col, sa.DateTime(), nullable=True))
     op.create_index(
         _MARKED_IX,
         _TABLE,

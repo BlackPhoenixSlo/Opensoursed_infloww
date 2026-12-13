@@ -25,4 +25,13 @@ describe("useMenuStatus", () => {
     unmount();
     expect(vi.getTimerCount()).toBe(0);
   });
+
+  it("calling flash after unmount does not schedule a timer", () => {
+    vi.useFakeTimers();
+    const { result, unmount } = renderHook(() => useMenuStatus());
+    const { flash } = result.current;
+    unmount();
+    act(() => flash(true, "late"));
+    expect(vi.getTimerCount()).toBe(0);
+  });
 });

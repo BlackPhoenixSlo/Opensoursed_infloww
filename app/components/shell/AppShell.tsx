@@ -29,7 +29,7 @@ import { useNativeShellConfirmed } from "@/lib/nativeShell";
 import { AllPlatformsContext } from "@/lib/platform";
 import { useUpdatingBanner } from "@/lib/deployNotice";
 import { hardNavFor } from "@/lib/reloadCause";
-import { perfRouteChange } from "@/lib/perfLog";
+import { perfFgNow, perfRouteChange } from "@/lib/perfLog";
 import { afterPaint } from "@/hooks/useVisibleWait";
 
 export const fullAppShell = lazyModule(() => import("@/components/shell/FullAppShell"));
@@ -42,8 +42,8 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     const prev = prevPathRef.current;
     if (prev === pathname) return;
     prevPathRef.current = pathname;
-    const t0 = performance.now();
-    return afterPaint(() => perfRouteChange(prev, pathname, performance.now() - t0));
+    const fg0 = perfFgNow();
+    return afterPaint(() => perfRouteChange(prev, pathname, perfFgNow() - fg0));
   }, [pathname]);
   const popout = rendersAlone(pathname, useNativeShellConfirmed());
   const liveBlocked = useLiveBlocked();

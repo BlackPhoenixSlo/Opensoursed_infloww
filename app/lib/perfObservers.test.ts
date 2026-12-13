@@ -453,8 +453,27 @@ describe("perfLog wiring", () => {
     expect(tab?.startMs).toBeGreaterThan(0);
     expect(tab?.meta?.tabAgeS).toBe(0);
     b.perf.perfRouteChange("/messages-pro/999/888", "/analytics/secret-acct", 48.7);
-    const rc = b.perf.perfSnapshot().find((e) => e.kind === "route.change");
-    expect(rc?.meta).toMatchObject({ from: "/messages-pro/{id}/{id}", to: "/analytics/{id}", ms: 49 });
+    b.perf.perfRouteChange("/of-manager/acct-1/chats", "/of-manager/acct-1/vault", 12);
+    const rcs = b.perf.perfSnapshot().filter((e) => e.kind === "route.change");
+    expect(rcs).toHaveLength(1);
+    expect(rcs[0]?.meta).toMatchObject({ from: "/messages-pro/{id}/{id}", to: "/analytics/{id}", ms: 49 });
+  });
+
+  it("flush stops parsing queued LoAF frames once guard trips self-off mid-batch", () => {
+    const po = fakePO(["long-animation-frame"]);
+    let t = 0;
+    const out: string[] = [];
+    const { obs } = setup(() => t, { sink: (kind) => { t += 5; out.push(kind); } });
+    obs.start();
+    const urlCtor = vi.spyOn(globalThis, "URL");
+    const frame = {
+      duration: 90, blockingDuration: 60,
+      scripts: [{ duration: 50, sourceURL: `${window.location.origin}/_next/static/chunks/app.js`, invokerType: "event-listener" }],
+    };
+    po.deliver("long-animation-frame", [frame, frame, frame]);
+    obs.flush();
+    expect(out).toEqual(["frame"]);
+    expect(urlCtor).toHaveBeenCalledTimes(1);
   });
 });
 

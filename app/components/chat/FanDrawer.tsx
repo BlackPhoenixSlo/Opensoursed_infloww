@@ -1,7 +1,7 @@
 "use client";
 
 
-import { Fragment, useCallback, useEffect, useId, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
+import { Fragment, memo, useCallback, useEffect, useId, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
 import { useQueryClient, type QueryCacheNotifyEvent } from "@tanstack/react-query";
 
 import { useFan } from "@/hooks/useFan";
@@ -65,7 +65,7 @@ const salesViewMod = lazyModule(() => import("./FanDrawerSalesView"));
 const profileCardMod = lazyModule(() => import("./FanDrawerProfileCard"));
 const personaClaimsMod = lazyModule(() => import("./PersonaClaims"));
 
-export function FanDrawer({
+export const FanDrawer = memo(function FanDrawer({
   open, onClose, accountId, fanId, chat, name,
   pinned = false,
   defer = false,
@@ -881,7 +881,7 @@ export function FanDrawer({
       {panel}
     </div>
   );
-}
+});
 
 // PUT /subscriptions/{id}: empty string clears the field on OF; X-Account-Id routes it to the right OFClient
 function writeOFCustomName(accountId: string, fanId: FanId, name: string) {

@@ -19,6 +19,13 @@ export function accountCountsKey(accountId: string | null): string | null {
   return `chatterly:vault-folder-counts:${accountId}`;
 }
 
+export function initialCapForScroll(scrollTop: number, step: number, maxCap = 240): number {
+  if (!(scrollTop > 0) || step <= 0) return step;
+  const rows = Math.ceil((scrollTop + 520) / 135);
+  const needed = Math.ceil((rows * 6) / 12) * 12;
+  return Math.min(maxCap, Math.max(step, needed));
+}
+
 export function loadFanState(accountId: string | null, fanId: FanId | null): PickerFanState | null {
   const k = fanStateKey(accountId, fanId);
   if (!k || typeof window === "undefined") return null;
@@ -26,6 +33,9 @@ export function loadFanState(accountId: string | null, fanId: FanId | null): Pic
     const raw = window.localStorage.getItem(k);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<PickerFanState>;
+    const scrollTop = typeof parsed.scrollTop === "number" && Number.isFinite(parsed.scrollTop) && parsed.scrollTop > 0
+      ? Math.round(parsed.scrollTop)
+      : undefined;
     return {
       listId: (typeof parsed.listId === "number" || typeof parsed.listId === "string")
         ? parsed.listId : null,
@@ -34,6 +44,7 @@ export function loadFanState(accountId: string | null, fanId: FanId | null): Pic
         parsed.type === "photo" || parsed.type === "video" || parsed.type === "gif" || parsed.type === "audio"
           ? parsed.type
           : "all",
+      ...(scrollTop != null ? { scrollTop } : {}),
     };
   } catch {
     return null;

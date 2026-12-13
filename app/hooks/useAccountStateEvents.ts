@@ -53,6 +53,7 @@ export const COALESCE_MS = 2_000;
 const COALESCED = new Set(["rule_run_finished", "scheduled_send_changed"]);
 export const RESYNC_MIN_MS = 30_000;
 export const SALES_MIN_MS = 30_000;
+export const DROP_GRACE_MS = 6_000;
 const SALES_ROOTS = new Set<unknown>(["stats", "dashboard", "competitor"]);
 const refetchedOnSale = (key: QueryKey) =>
   SALES_ROOTS.has(key[0]) && !(key[0] === "stats" && key[1] === "sales-records");
@@ -378,31 +379,63 @@ export function useAccountStateEvents(): void {
     offs.push(eventBus.on("transaction_recorded", sale.call), sale.cancel);
 
     const was = new Map<string, boolean>();
+    const streamDropTimers = new Map<string, ReturnType<typeof setTimeout>>();
+    const resetTimers = new Map<string, ReturnType<typeof setTimeout>>();
     offs.push(eventBus.onStreamState(({ connected, accounts }) => {
-      if (!connected) dispatchRosterBumps(qc, { type: "reset", accountIds: accounts });
+      const rid = accounts?.join(",") ?? "";
+      if (connected) {
+        clearTimeout(resetTimers.get(rid));
+        resetTimers.delete(rid);
+      } else if (!resetTimers.has(rid)) {
+        resetTimers.set(rid, setTimeout(() => {
+          resetTimers.delete(rid);
+          dispatchRosterBumps(qc, { type: "reset", accountIds: accounts });
+        }, DROP_GRACE_MS));
+      }
       if (accounts === null) return;
       const id = accounts.join(",");
-      const placed = placedAccounts();
-      const named = new Set(accounts);
-      const mine = (roots: QueryKey[]) => (q: Query) => roots.some((r) => r.every((p, i) => q.queryKey[i] === p))
-        && resyncAction(q.queryKey, named, placed) === "invalidate";
-      if (was.get(id) && !connected && !eventBus.isPaused()) {
-        resyncInvalidate(qc, { predicate: mine(SSE_POLLED) });
+      if (connected) {
+        const pendingDrop = streamDropTimers.get(id);
+        if (pendingDrop) {
+          clearTimeout(pendingDrop);
+          streamDropTimers.delete(id);
+        }
+      } else if (was.get(id) && !eventBus.isPaused() && !streamDropTimers.has(id)) {
+        const placed = placedAccounts();
+        const named = new Set(accounts);
+        const mine = (roots: QueryKey[]) => (q: Query) => roots.some((r) => r.every((p, i) => q.queryKey[i] === p))
+          && resyncAction(q.queryKey, named, placed) === "invalidate";
+        streamDropTimers.set(id, setTimeout(() => {
+          streamDropTimers.delete(id);
+          resyncInvalidate(qc, { predicate: mine(SSE_POLLED) });
+        }, DROP_GRACE_MS));
       }
       was.set(id, connected);
     }));
 
     let wasConnected = false;
     let dropped = false;
+    let dropTimer: ReturnType<typeof setTimeout> | null = null;
     offs.push(eventBus.onStateChange((connected) => {
       if (cellMode()) return;
       if (wasConnected && !connected && !eventBus.isPaused()) {
-        invalidate(SSE_POLLED);
-        dropped = true;
+        if (!dropTimer) {
+          dropTimer = setTimeout(() => {
+            dropTimer = null;
+            invalidate(SSE_POLLED);
+            dropped = true;
+          }, DROP_GRACE_MS);
+        }
       }
-      if (connected && dropped) {
-        invalidate([["roster-counts"]]);
-        dropped = false;
+      if (connected) {
+        if (dropTimer) {
+          clearTimeout(dropTimer);
+          dropTimer = null;
+        }
+        if (dropped) {
+          invalidate([["roster-counts"]]);
+          dropped = false;
+        }
       }
       wasConnected = connected;
     }));
@@ -411,6 +444,9 @@ export function useAccountStateEvents(): void {
       offs.forEach((off) => off());
       if (flushTimer) clearTimeout(flushTimer);
       if (warmTimer) clearTimeout(warmTimer);
+      if (dropTimer) clearTimeout(dropTimer);
+      for (const t of streamDropTimers.values()) clearTimeout(t);
+      for (const t of resetTimers.values()) clearTimeout(t);
     };
   }, [qc, roster]);
 }

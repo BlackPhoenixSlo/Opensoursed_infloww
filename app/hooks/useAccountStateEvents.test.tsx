@@ -66,7 +66,7 @@ import { resetRosterCountsModuleState } from "./useRosterCounts";
 import { ROSTER_BUMPS_KEY } from "./useRosterBumps";
 import { pendingCount, type RosterBumps } from "./rosterBumps";
 import {
-  COALESCE_MS, MAX_FAN_FLIPS, RESYNC_MIN_MS, SALES_MIN_MS, fanFlipCountForTests, flipCachedReadState,
+  COALESCE_MS, DROP_GRACE_MS, MAX_FAN_FLIPS, RESYNC_MIN_MS, SALES_MIN_MS, fanFlipCountForTests, flipCachedReadState,
   useAccountStateEvents, warmMark,
 } from "./useAccountStateEvents";
 
@@ -379,6 +379,7 @@ describe("useAccountStateEvents", () => {
     act(() => { for (const fn of stateListeners) fn(true); });
     expect(keys()).toEqual([]);
     act(() => { for (const fn of stateListeners) fn(false); });
+    act(() => { vi.advanceTimersByTime(DROP_GRACE_MS); });
     expect(keys()).toContainEqual(["scheduled-sends"]);
     expect(keys()).toContainEqual(["automation-rules"]);
   });
@@ -388,21 +389,24 @@ describe("useAccountStateEvents", () => {
     act(() => { for (const fn of stateListeners) fn(true); });
     paused = true;
     act(() => { for (const fn of stateListeners) fn(false); });
+    act(() => { vi.advanceTimersByTime(DROP_GRACE_MS); });
     paused = false;
     act(() => { for (const fn of stateListeners) fn(true); });
     expect(keys()).toEqual([]);
   });
 
-  it("refetches roster-counts once on the drop and once more on the reconnect, nothing else on the reconnect", () => {
+  it("refetches roster-counts once on a sustained drop and once more on the reconnect, nothing else on the reconnect", () => {
     const { keys } = mount();
     const roster = () => keys().filter((k) => JSON.stringify(k) === '["roster-counts"]').length;
     act(() => { for (const fn of stateListeners) fn(true); });
     act(() => { for (const fn of stateListeners) fn(false); });
+    act(() => { vi.advanceTimersByTime(DROP_GRACE_MS); });
     expect(roster()).toBe(1);
     const atDrop = keys().length;
     act(() => { for (const fn of stateListeners) fn(true); });
     expect(keys().slice(atDrop)).toEqual([["roster-counts"]]);
     act(() => { for (const fn of stateListeners) fn(false); });
+    act(() => { vi.advanceTimersByTime(DROP_GRACE_MS); });
     act(() => { for (const fn of stateListeners) fn(true); });
     expect(roster()).toBe(4);
   });
@@ -506,6 +510,7 @@ describe("useAccountStateEvents", () => {
       act(() => { for (const fn of streamListeners) fn({ connected: true, accounts: ["20"] }); });
       act(() => { for (const fn of streamListeners) fn({ connected: false, accounts: ["20"] }); });
       act(() => { for (const fn of stateListeners) fn(false); });
+      act(() => { vi.advanceTimersByTime(DROP_GRACE_MS); });
       expect(hit(qc, spy)).toEqual([["scheduled-sends", "20"]]);
     });
   });
@@ -667,7 +672,10 @@ describe("chat_bumped: the tab's +1 the moment a fan writes", () => {
     refreshed(4, { n: 3, at: 3, amber: 1 });
     expect(held(qc)).toBe(0);
     bumped("5", "m6");
-    act(() => { for (const fn of streamListeners) fn({ connected: false, accounts: ["10"] }); });
+    act(() => {
+      for (const fn of streamListeners) fn({ connected: false, accounts: ["10"] });
+      vi.advanceTimersByTime(DROP_GRACE_MS);
+    });
     expect(held(qc)).toBe(0);
   });
 
@@ -680,7 +688,10 @@ describe("chat_bumped: the tab's +1 the moment a fan writes", () => {
     mount(qc);
     bumped("1", "m1");
     emit("chat_bumped", { chat_bumped: { fan_id: "2", message_id: "m2" }, __account_id: "20" });
-    act(() => { for (const fn of streamListeners) fn({ connected: false, accounts }); });
+    act(() => {
+      for (const fn of streamListeners) fn({ connected: false, accounts });
+      vi.advanceTimersByTime(DROP_GRACE_MS);
+    });
     const bumps = qc.getQueryData<RosterBumps>(ROSTER_BUMPS_KEY);
     expect([pendingCount(bumps, "10"), pendingCount(bumps, "20")]).toEqual(expected);
   });

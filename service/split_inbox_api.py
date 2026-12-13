@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from contextlib import AsyncExitStack
@@ -8,6 +9,7 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Body, HTTPException, Query
 from pydantic import BaseModel, Field, StrictInt, StrictStr, StringConstraints
+from sqlalchemy import select
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 import cell_mode
@@ -50,22 +52,77 @@ def _split_view(account_id: str, config: dict[str, Any], chatter_id: str | None)
             "my_group": split_inbox.bound_group(config, chatter_id)}
 
 
-async def get_split_inboxes(account_ids: list[str]) -> dict[str, dict[str, Any]]:
-    ids = list(dict.fromkeys(str(a) for a in account_ids))
-    if not ids:
-        return {}
-    since = {aid: split_inbox.generation(aid) for aid in ids}
-    async with get_session() as s:
-        resolved = await split_inbox.resolve(s, ids)
-    chatter_id = split_inbox.acting_chatter_id()
-    return {
-        aid: _split_view(
-            aid,
-            split_inbox.heal(aid, cfg, since=since[aid], inherited=inherited),
-            chatter_id,
-        )
-        for aid, (cfg, inherited) in resolved.items()
-    }
+_INFLIGHT: set[asyncio.Task] = set()
+
+
+def _keep(task: asyncio.Task) -> None:
+    _INFLIGHT.add(task)
+
+    def _drop(t: asyncio.Task) -> None:
+        _INFLIGHT.discard(t)
+        if not t.cancelled():
+            t.exception()
+    task.add_done_callback(_drop)
+
+
+class SplitInboxBatch:
+    def __init__(self, account_ids: list[str], admit=None) -> None:
+        self._ids = list(dict.fromkeys(str(a) for a in account_ids))
+        self._admit = admit
+        self._explicit_task: asyncio.Task | None = None
+        self._defaults_task: asyncio.Task | None = None
+
+    async def _load_explicit(self) -> tuple[dict[str, dict[str, Any]], list[str], dict[str, int], str | None]:
+        ids = await self._admit(self._ids) if self._admit is not None else self._ids
+        if not ids:
+            return {}, [], {}, split_inbox.acting_chatter_id()
+        since = {aid: split_inbox.generation(aid) for aid in ids}
+        async with get_session() as s:
+            rows = dict((await s.execute(
+                select(AccountAiConfig.account_id, AccountAiConfig.split_inbox_json)
+                .where(AccountAiConfig.account_id.in_(ids))
+            )).all())
+        chatter_id = split_inbox.acting_chatter_id()
+        explicit = {
+            aid: _split_view(
+                aid,
+                split_inbox.heal(aid, split_inbox.parse(rows[aid]), since=since[aid], inherited=False),
+                chatter_id,
+            )
+            for aid in ids if rows.get(aid)
+        }
+        bare = [aid for aid in ids if aid not in explicit]
+        return explicit, bare, since, chatter_id
+
+    async def _load_defaults(self, bare: list[str], since: dict[str, int],
+                             chatter_id: str | None) -> dict[str, dict[str, Any]]:
+        async with get_session() as s:
+            defaults = await split_inbox._defaults(s, bare)
+        return {
+            aid: _split_view(
+                aid,
+                split_inbox.heal(aid, defaults.get(aid, split_inbox.unset()),
+                                 since=since[aid], inherited=True),
+                chatter_id,
+            )
+            for aid in bare
+        }
+
+    async def get(self, account_id: str) -> dict[str, Any]:
+        aid = str(account_id)
+        if self._explicit_task is None:
+            self._explicit_task = asyncio.create_task(self._load_explicit())
+            _keep(self._explicit_task)
+        explicit, bare, since, chatter_id = await asyncio.shield(self._explicit_task)
+        if aid in explicit:
+            return explicit[aid]
+        if aid in bare:
+            if self._defaults_task is None:
+                self._defaults_task = asyncio.create_task(self._load_defaults(bare, since, chatter_id))
+                _keep(self._defaults_task)
+            views = await asyncio.shield(self._defaults_task)
+            return views[aid]
+        return await get_split_inbox(aid)
 
 
 @router.get("/admin/split-inbox")

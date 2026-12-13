@@ -106,6 +106,8 @@ export async function warmThread(qc: QueryClient, accountId: string, fanId: FanI
   if (thread && thread.getObserversCount() === 0) preloadImages(newestThumbs(thread.state.data ?? [], accountId, 6));
 }
 
+export const SSE_DROP_GRACE_MS = 6_000;
+
 export function useChatMessages({
   accountId, fanId, enabled = true, prefetchWindowMs, peek = false,
 }: UseChatMessagesOpts) {
@@ -113,7 +115,15 @@ export function useChatMessages({
   const ridesPrefetch = prefetchWindowMs !== undefined;
 
   const [sseConnected, setSseConnected] = useState(() => eventBus.isConnected(accountId ?? undefined));
-  useEffect(() => eventBus.onStateChange(setSseConnected, accountId ?? undefined), [accountId]);
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const off = eventBus.onStateChange((up) => {
+      clearTimeout(timer);
+      if (up) setSseConnected(true);
+      else timer = setTimeout(() => setSseConnected(false), SSE_DROP_GRACE_MS);
+    }, accountId ?? undefined);
+    return () => { clearTimeout(timer); off(); };
+  }, [accountId]);
 
   // Load-older cursor prefers the lowest id FETCHED this mount over the cache minimum: a cached block below a gap would skip the unfetched middle for good
   const oldestCursorRef = useRef<FanId | null>(null);

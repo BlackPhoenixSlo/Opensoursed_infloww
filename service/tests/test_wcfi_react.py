@@ -225,6 +225,14 @@ def case_context_rows():
     assert "he bought it" in wcfi_react.context(_fan(), s, paid=True)
     disc = wcfi_react.context(_fan(rate={"discount_at": "a"}), s, paid=False)
     assert "60% off for $6" in disc, disc
+    disc2 = wcfi_react.context(_fan(price=14500, rate={"discount_at": "a", "discount_cents": 5800,
+                                                       "discount2_at": "b", "discount2_cents": 2320}), s, paid=False)
+    assert "60% off for $58, then a 2nd discount at 60% off for $23.20" in disc2, disc2
+    lower = wcfi_settings.Settings.from_steps({"tuning": {"rate_discount_pct": 20}})
+    disc2_changed = wcfi_react.context(_fan(price=14500, rate={"discount_at": "a", "discount_cents": 5800,
+                                                               "discount2_at": "b", "discount2_cents": 4640}),
+                                       lower, paid=False)
+    assert "60% off for $58, then a 2nd discount at 20% off for $46.40" in disc2_changed, disc2_changed
 
 
 async def case_post_close_chat_turn_carries_the_context_line():

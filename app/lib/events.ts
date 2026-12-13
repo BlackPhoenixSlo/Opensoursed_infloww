@@ -31,6 +31,7 @@ export function ssePoll(liveMs: number, offlineMs: number): () => number {
 interface Host {
   byType: Map<string, Set<Listener>>;
   emit(type: string, e: EventEnvelope): void;
+  runBatch(fn: () => void): void;
   accountsOf(cell: string): readonly string[];
   streamState(s: Stream, link: Link): void;
   socketErrored(s: Stream): void;
@@ -233,11 +234,7 @@ class Stream {
 
   private applyAll(events: Queued[]) {
     if (!events.length) return;
-    if (events.length === 1) {
-      this.host.emit(events[0][0], events[0][1]);
-      return;
-    }
-    notifyManager.batch(() => {
+    this.host.runBatch(() => {
       for (const [t, e] of events) this.host.emit(t, e);
     });
   }
@@ -288,6 +285,33 @@ class EventBus implements Host {
   private stateListeners = new Set<{ fn: StateFn; account?: string }>();
   private streamListeners = new Set<(c: StreamChange) => void>();
   private blockedListeners = new Set<() => void>();
+  private batchDepth = 0;
+  private batchFlushers = new Set<() => void>();
+
+  inBatch(): boolean {
+    return this.batchDepth > 0;
+  }
+
+  onBatchEnd(fn: () => void): () => void {
+    this.batchFlushers.add(fn);
+    return () => { this.batchFlushers.delete(fn); };
+  }
+
+  runBatch(fn: () => void): void {
+    notifyManager.batch(() => {
+      this.batchDepth += 1;
+      try {
+        fn();
+      } finally {
+        this.batchDepth -= 1;
+        if (this.batchDepth === 0) {
+          for (const flush of [...this.batchFlushers]) {
+            try { flush(); } catch (err) { console.error("[events] batch flusher error", err); }
+          }
+        }
+      }
+    });
+  }
 
   isConnected(accountId?: string): boolean {
     const legacy = this.streams.get("");

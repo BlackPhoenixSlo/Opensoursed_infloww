@@ -56,7 +56,7 @@ def latest_activity(people: Iterable[int] | None = None, since: datetime | None 
     if people is None:
         query = query.where(Action.employee_id.is_not(None))
     else:
-        query = query.where(Action.employee_id.in_(people))
+        query = query.where(Action.employee_id.in_(ids))
     if since is not None:
         query = query.where(Action.at >= since)
     return query

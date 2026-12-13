@@ -4,8 +4,8 @@ import { ALL, UNCATEGORIZED } from "@/components/growth/scriptsPageState";
 import type { FanSentScript, SavedReply, SavedReplySequenceMeta } from "@/lib/relay";
 import {
   cardName, fanSentView, INITIAL, markSentSequences, NO_FAN_SENT, paneEntry, paneRows, paneView, runningSequence,
-  scriptsPopoverReducer, sentBadge, slashRows, slashSheet, sourceVisible, warmScopeReducer,
-  type Action, type PopoverEntries, type PopoverItem, type PopoverState, type SlashTab, type WarmScope,
+  scriptsPopoverReducer, sentBadge, slashRows, slashSheet, sourceVisible,
+  type Action, type PopoverEntries, type PopoverItem, type PopoverState, type SlashTab,
 } from "./scriptsPopoverState";
 import { fromLocal, type PickedTemplate } from "./pickedTemplate";
 
@@ -388,19 +388,5 @@ describe("sourceVisible", () => {
 
   it("with no source plugin every Script is listed", () => {
     expect(sourceVisible(ITEMS, "", null, null)).toBe(ITEMS);
-  });
-});
-
-describe("warmScopeReducer", () => {
-  it.each<[string, WarmScope, { accountId: string | null; fanKey: string | null }, WarmScope, boolean]>([
-    ["initial touch records account and fan", { accountId: null, fanKey: null }, { accountId: "a1", fanKey: "a1:1" }, { accountId: "a1", fanKey: "a1:1" }, false],
-    ["repeating the same scope keeps reference", { accountId: "a1", fanKey: "a1:1" }, { accountId: "a1", fanKey: "a1:1" }, { accountId: "a1", fanKey: "a1:1" }, true],
-    ["switching fan updates fanKey while keeping account", { accountId: "a1", fanKey: "a1:1" }, { accountId: "a1", fanKey: "a1:2" }, { accountId: "a1", fanKey: "a1:2" }, false],
-    ["null fan keeps previous fanKey", { accountId: "a1", fanKey: "a1:1" }, { accountId: "a1", fanKey: null }, { accountId: "a1", fanKey: "a1:1" }, true],
-    ["switching account updates both", { accountId: "a1", fanKey: "a1:1" }, { accountId: "a2", fanKey: "a2:9" }, { accountId: "a2", fanKey: "a2:9" }, false],
-  ])("%s", (_name, prev, input, want, sameRef) => {
-    const next = warmScopeReducer(prev, { type: "touch", ...input });
-    expect(next === prev).toBe(sameRef);
-    expect(next).toEqual(want);
   });
 });

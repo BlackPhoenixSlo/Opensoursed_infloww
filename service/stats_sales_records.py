@@ -5,7 +5,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
-from sqlalchemy import String, and_, case, cast, or_, select
+from sqlalchemy import String, and_, case, cast, or_, select, text
 from sqlalchemy.orm import aliased
 
 import csv_export
@@ -158,8 +158,11 @@ async def sales_records(
     t = Transaction
     reassign = (
         select(Action.payload_json)
-        .where(Action.account_id == t.account_id, Action.action == "sales.reassign",
-               Action.target_type == "transaction", Action.target_id == cast(t.id, String))
+        .where(
+            Action.account_id == t.account_id,
+            text("actions.action = 'sales.reassign' AND actions.target_type = 'transaction'"),
+            Action.target_id == cast(t.id, String),
+        )
         .order_by(Action.id.desc())
         .limit(1)
         .scalar_subquery()

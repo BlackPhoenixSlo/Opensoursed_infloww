@@ -47,6 +47,25 @@ describe("NIZ count guard: shared global listeners", () => {
     offs.forEach((off) => off());
   });
 
+  it("onAccountSessionCaptured keeps duplicate callback registrations independent and skips callbacks removed mid-dispatch", () => {
+    let calls = 0;
+    const same = () => { calls += 1; };
+    const off1 = onAccountSessionCaptured("dup", same);
+    const off2 = onAccountSessionCaptured("dup", same);
+    off1();
+    accountSessionCaptured("dup");
+    expect(calls).toBe(1);
+    off2();
+
+    let secondRan = false;
+    let offB: () => void = () => {};
+    const offA = onAccountSessionCaptured("mid", () => { offB(); });
+    offB = onAccountSessionCaptured("mid", () => { secondRan = true; });
+    accountSessionCaptured("mid");
+    expect(secondRan).toBe(false);
+    offA();
+  });
+
   it("useIsDesktop shares 1 matchMedia listener across N consumers", () => {
     let adds = 0;
     let removes = 0;

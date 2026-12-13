@@ -23,7 +23,8 @@ _ACTIONS_RETAIN_S = int(os.environ.get("ACTIONS_RETAIN_S", str(90 * 24 * 60 * 60
 _FULL_AI_TEST_RETAIN_S = int(os.environ.get("FULL_AI_TEST_RETAIN_S", str(7 * 24 * 60 * 60)))
 # Non-test ledger rows are never deleted (ADR-0034), only their bulky JSON NULLed; never a `sending` row nor the newest row of its (account, fan, mode), which the live loader folds. A tease-priced row keeps `{"chat_tease": {"cents": N}}` (full_ai_test.is_tease, teases_sent_of).
 _FULL_AI_JSON_RETAIN_S = int(os.environ.get("FULL_AI_JSON_RETAIN_S", str(90 * 24 * 60 * 60)))
-_FULL_AI_JSON_BATCH = int(os.environ.get("FULL_AI_JSON_BATCH", "2000"))
+_FULL_AI_JSON_BATCH = int(os.environ.get("FULL_AI_JSON_BATCH", "250"))
+_AUDIT_EVICT_BATCH = int(os.environ.get("AUDIT_EVICT_BATCH", "250"))
 # Applied rows only (applied_at NULL never matches). Must stay above Fanvue's retry window so a redelivered id still dedupes.
 _FANVUE_WEBHOOK_RETAIN_S = int(os.environ.get("FANVUE_WEBHOOK_EVENTS_RETAIN_S", str(7 * 24 * 60 * 60)))
 _TEASE_KEEP = ("CASE WHEN json_valid({c}) AND json_extract({c}, '$.chat_tease.cents') IS NOT NULL"
@@ -31,7 +32,8 @@ _TEASE_KEEP = ("CASE WHEN json_valid({c}) AND json_extract({c}, '$.chat_tease.ce
 _FULL_AI_JSON_NULL = (
     f"UPDATE ai_decisions SET jev_json = NULL, reply_json = {_TEASE_KEEP.format(c='reply_json')} WHERE id IN ("
     " SELECT d.id FROM ai_decisions d WHERE d.mode != 'test' AND d.created_at < :cutoff"
-    f" AND d.status != 'sending' AND (d.jev_json IS NOT NULL OR d.reply_json IS NOT {_TEASE_KEEP.format(c='d.reply_json')})"
+    " AND d.status != 'sending'"
+    f" AND (d.jev_json IS NOT NULL OR d.reply_json IS NOT {_TEASE_KEEP.format(c='d.reply_json')})"
     " AND EXISTS (SELECT 1 FROM ai_decisions n WHERE n.account_id = d.account_id AND n.fan_id = d.fan_id"
     " AND n.mode = d.mode AND (n.created_at, n.id) > (d.created_at, d.id))"
     " LIMIT :batch)")
@@ -41,30 +43,43 @@ _AUDIT_EVICT_INTERVAL_S = int(os.environ.get("AUDIT_EVICT_INTERVAL_S", str(24 * 
 async def evict_audit_logs_once() -> dict[str, int]:
     from db.engine import get_session
     from db.models import Action, AiDecision, AutomationRun, FanvueWebhookEvent, GrokCall, ScheduledJob
-    from sqlalchemy import delete as sa_delete
+    from sqlalchemy import delete as sa_delete, select, text
 
     now = datetime.utcnow()
+    batch = max(1, _AUDIT_EVICT_BATCH)
     plan = [
-        (AutomationRun, AutomationRun.started_at, _AUTOMATION_RUNS_RETAIN_S, None),
-        (GrokCall, GrokCall.called_at, _GROK_CALLS_RETAIN_S, None),
-        (ScheduledJob, ScheduledJob.created_at, _SCHEDULED_JOBS_RETAIN_S,
-         ScheduledJob.status.in_(("done", "error"))),
-        (Action, Action.at, _ACTIONS_RETAIN_S, None),
-        (AiDecision, AiDecision.created_at, _FULL_AI_TEST_RETAIN_S, AiDecision.mode == "test"),
-        (FanvueWebhookEvent, FanvueWebhookEvent.applied_at, _FANVUE_WEBHOOK_RETAIN_S, None),
+        (AutomationRun, AutomationRun.id, AutomationRun.started_at, _AUTOMATION_RUNS_RETAIN_S, None, ()),
+        (GrokCall, GrokCall.id, GrokCall.called_at, _GROK_CALLS_RETAIN_S, None, ()),
+        (ScheduledJob, ScheduledJob.id, ScheduledJob.created_at, _SCHEDULED_JOBS_RETAIN_S,
+         ScheduledJob.status.in_(("done", "error")), ()),
+        (Action, Action.id, Action.at, _ACTIONS_RETAIN_S, None, ()),
+        (AiDecision, AiDecision.id, AiDecision.created_at, _FULL_AI_TEST_RETAIN_S,
+         text("ai_decisions.mode = 'test'"), (AiDecision.created_at.desc(), AiDecision.id.desc())),
+        (FanvueWebhookEvent, FanvueWebhookEvent.event_id, FanvueWebhookEvent.applied_at,
+         _FANVUE_WEBHOOK_RETAIN_S, text("fanvue_webhook_events.applied_at IS NOT NULL"), ()),
     ]
     out: dict[str, int] = {}
-    for model, col, retain_s, extra in plan:
+    for model, pk, col, retain_s, extra, order_by in plan:
         if retain_s <= 0:
             continue
         cutoff = now - timedelta(seconds=retain_s)
-        stmt = sa_delete(model).where(col < cutoff)
+        subq = select(pk).where(col < cutoff)
         if extra is not None:
-            stmt = stmt.where(extra)
-        async with get_session() as s:
-            res = await s.execute(stmt)
-            await s.commit()
-            out[model.__tablename__] = int(res.rowcount or 0)
+            subq = subq.where(extra)
+        if order_by:
+            subq = subq.order_by(*order_by)
+        stmt = sa_delete(model).where(pk.in_(subq.limit(batch)))
+        total = 0
+        while True:
+            async with get_session() as s:
+                res = await s.execute(stmt)
+                await s.commit()
+                n = int(res.rowcount or 0)
+            total += n
+            if n < batch:
+                break
+            await asyncio.sleep(0)
+        out[model.__tablename__] = total
     if _FULL_AI_JSON_RETAIN_S > 0:
         out["ai_decisions_json"] = await _null_full_ai_json(now - timedelta(seconds=_FULL_AI_JSON_RETAIN_S))
     return out
@@ -83,6 +98,7 @@ async def _null_full_ai_json(cutoff: datetime) -> int:
         total += n
         if n < batch:
             return total
+        await asyncio.sleep(0)
 
 
 async def _audit_retention_sweep() -> None:
@@ -91,10 +107,13 @@ async def _audit_retention_sweep() -> None:
         log.info("audit-retention evictor pruned %s", pruned)
 
 
+_AUDIT_EVICT_STAGGER_S = 30 * 60
+
+
 async def _audit_retention_evictor_loop() -> None:
     await relay_host.periodic(
         "audit-retention evictor", _AUDIT_EVICT_INTERVAL_S, _audit_retention_sweep,
-        first_after_s=_EVICT_BOOT_GRACE_S,
+        first_after_s=_EVICT_BOOT_GRACE_S, stagger_s=_AUDIT_EVICT_STAGGER_S,
     )
 
 
@@ -103,7 +122,10 @@ _DB_OPTIMIZE_INTERVAL_S = 6 * 60 * 60
 
 async def _db_optimize_loop() -> None:
     from db.engine import optimize as _db_optimize
-    await relay_host.periodic("sqlite optimize", _DB_OPTIMIZE_INTERVAL_S, _db_optimize)
+    await relay_host.periodic(
+        "sqlite optimize", _DB_OPTIMIZE_INTERVAL_S, _db_optimize,
+        stagger_s=_DB_OPTIMIZE_INTERVAL_S,
+    )
 
 
 _WAL_TRIM_INTERVAL_S = 10 * 60
@@ -117,14 +139,14 @@ async def _wal_trim() -> None:
 
 
 async def _wal_trim_loop() -> None:
-    await relay_host.periodic("wal trim", _WAL_TRIM_INTERVAL_S, _wal_trim)
+    await relay_host.periodic("wal trim", _WAL_TRIM_INTERVAL_S, _wal_trim, stagger_s=_WAL_TRIM_INTERVAL_S)
 
 
 # Cap is driven off logical bytes (SUM(LENGTH)), not file size: auto_vacuum is off so the file plateaus. event_inbox only; never touches messages/fans/transactions, nor anything newer than the retention floor.
 _PAYLOAD_BUDGET_BYTES = int(os.environ.get("PAYLOAD_BUDGET_BYTES", str(300_000_000)))
 _PAYLOAD_RETAIN_FLOOR_S = int(os.environ.get("EVENT_INBOX_RETAIN_FLOOR_S", str(2 * 24 * 60 * 60)))
 _PAYLOAD_CAP_INTERVAL_S = int(os.environ.get("PAYLOAD_CAP_INTERVAL_S", str(60 * 60)))
-_PAYLOAD_EVICT_BATCH = int(os.environ.get("PAYLOAD_EVICT_BATCH", "2000"))
+_PAYLOAD_EVICT_BATCH = int(os.environ.get("PAYLOAD_EVICT_BATCH", "500"))
 # Unconditional age cap, every tick: the byte budget never fired while event_inbox accreted 360k rows / 421 MB. 0 = budget-only.
 _EVENT_INBOX_MAX_AGE_S = int(os.environ.get("EVENT_INBOX_MAX_AGE_S", str(2 * 24 * 60 * 60)))
 # OF re-sends old toasts on connect: a pruned claim key would alert that tip again.
@@ -176,7 +198,7 @@ async def evict_payloads_once(
                 row = (await conn.exec_driver_sql(
                     "SELECT COALESCE(SUM(LENGTH(payload_json)), 0), COUNT(*) FROM "
                     "(SELECT payload_json FROM event_inbox "
-                    f" WHERE {_PRUNABLE} ORDER BY rowid ASC LIMIT ?)",
+                    f" WHERE {_PRUNABLE} ORDER BY received_at ASC LIMIT ?)",
                     (cutoff, claim_keys_until, bsize),
                 )).first()
                 nbytes, cnt = int(row[0] or 0), int(row[1] or 0)
@@ -185,7 +207,7 @@ async def evict_payloads_once(
                 await conn.exec_driver_sql(
                     "DELETE FROM event_inbox WHERE rowid IN "
                     f"(SELECT rowid FROM event_inbox WHERE {_PRUNABLE} "
-                    " ORDER BY rowid ASC LIMIT ?)",
+                    " ORDER BY received_at ASC LIMIT ?)",
                     (cutoff, claim_keys_until, bsize),
                 )
                 deleted_events += cnt
@@ -224,7 +246,7 @@ async def prune_event_inbox_once(
             res = await conn.exec_driver_sql(
                 "DELETE FROM event_inbox WHERE rowid IN "
                 f"(SELECT rowid FROM event_inbox WHERE {_PRUNABLE} "
-                " ORDER BY rowid ASC LIMIT ?)",
+                " ORDER BY received_at ASC LIMIT ?)",
                 (cutoff, keep, bsize),
             )
             n = int(res.rowcount or 0)
@@ -300,4 +322,7 @@ async def _payload_size_cap_sweep() -> None:
 
 async def _payload_size_cap_loop() -> None:
     await _maybe_convert_to_incremental_autovacuum()
-    await relay_host.periodic("payload-cap", _PAYLOAD_CAP_INTERVAL_S, _payload_size_cap_sweep)
+    await relay_host.periodic(
+        "payload-cap", _PAYLOAD_CAP_INTERVAL_S, _payload_size_cap_sweep,
+        stagger_s=_PAYLOAD_CAP_INTERVAL_S,
+    )

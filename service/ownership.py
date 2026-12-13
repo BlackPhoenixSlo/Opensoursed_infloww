@@ -174,6 +174,7 @@ async def owners_of_media(
     target = {int(x) for x in media_ids}
     if not target:
         return set()
+    target_list = sorted(target)
     aid = str(account_id)
     if fan_ids is not None:
         fids = sorted({int(x) for x in fan_ids if x is not None})
@@ -181,8 +182,8 @@ async def owners_of_media(
             return set()
         owners: set[int] = set()
         async with get_session() as s:
-            for i in range(0, len(fids), 500):
-                chunk = fids[i:i + 500]
+            for i in range(0, len(fids), 400):
+                chunk = fids[i:i + 400]
                 rows = (await s.execute(
                     select(Message.fan_id, Message.media_ids).where(
                         Message.account_id == aid,
@@ -190,15 +191,16 @@ async def owners_of_media(
                         Message.is_paid.is_(True),
                     )
                 )).all()
-                vs = (await s.execute(
-                    select(VaultSend.fan_id).where(
-                        VaultSend.account_id == aid,
-                        VaultSend.fan_id.in_(chunk),
-                        VaultSend.was_purchased.is_(True),
-                        VaultSend.media_id.in_(list(target)),
-                    )
-                )).scalars().all()
-                owners |= {int(x) for x in vs if x is not None}
+                for j in range(0, len(target_list), 400):
+                    vs = (await s.execute(
+                        select(VaultSend.fan_id).where(
+                            VaultSend.account_id == aid,
+                            VaultSend.fan_id.in_(chunk),
+                            VaultSend.was_purchased.is_(True),
+                            VaultSend.media_id.in_(target_list[j:j + 400]),
+                        )
+                    )).scalars().all()
+                    owners |= {int(x) for x in vs if x is not None}
                 co = (await s.execute(
                     select(ContentOffer.fan_id, CatalogItem.media_ids)
                     .join(CatalogItem, CatalogItem.id == ContentOffer.item_id)
@@ -228,14 +230,15 @@ async def owners_of_media(
                 Message.is_paid.is_(True),
             )
         )).all()
-        vs = (await s.execute(
-            select(VaultSend.fan_id).where(
-                VaultSend.account_id == aid,
-                VaultSend.was_purchased.is_(True),
-                VaultSend.media_id.in_(list(target)),
-            )
-        )).scalars().all()
-        owners |= {int(x) for x in vs if x is not None}
+        for j in range(0, len(target_list), 500):
+            vs = (await s.execute(
+                select(VaultSend.fan_id).where(
+                    VaultSend.account_id == aid,
+                    VaultSend.was_purchased.is_(True),
+                    VaultSend.media_id.in_(target_list[j:j + 500]),
+                )
+            )).scalars().all()
+            owners |= {int(x) for x in vs if x is not None}
         co = (await s.execute(
             select(ContentOffer.fan_id, CatalogItem.media_ids)
             .join(CatalogItem, CatalogItem.id == ContentOffer.item_id)

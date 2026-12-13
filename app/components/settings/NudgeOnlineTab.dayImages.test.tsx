@@ -108,4 +108,28 @@ describe("Nudge online per day", () => {
     await waitFor(() => expect(relayPost).toHaveBeenCalled());
     expect(relayPost.mock.calls.at(-1)![1]).toMatchObject({ weekday: "friday" });
   });
+
+  it("hides Creator A's preview after switching to Creator B", async () => {
+    wire([ACCT, OTHER]);
+    relayGet.mockImplementation(async (path: string) => {
+      if (path.startsWith("/admin/nudge-config")) {
+        const isOther = path.includes(OTHER);
+        return { account_id: isOther ? OTHER : ACCT, config: { enabled: true, slots: SLOTS }, defaults: {} };
+      }
+      if (path.startsWith("/admin/automation-rules")) return { rules: [] };
+      return {};
+    });
+    relayPost.mockResolvedValue({
+      slot: "evening",
+      name: "Jack",
+      messages: [{ text: "Creator A secret preview", media: [] }],
+    });
+    const user = userEvent.setup();
+    render(<NudgeOnlineTab />, { wrapper });
+    await user.click(await screen.findByRole("button", { name: "Preview" }));
+    expect(await screen.findByText("Creator A secret preview")).toBeTruthy();
+
+    await user.selectOptions(screen.getByRole("combobox", { name: "Account" }), OTHER);
+    await waitFor(() => expect(screen.queryByText("Creator A secret preview")).toBeNull());
+  });
 });

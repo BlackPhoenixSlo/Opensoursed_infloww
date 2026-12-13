@@ -34,7 +34,7 @@ import { scriptsPopoverMod } from "./scriptsPopoverChunk";
 import { entriesWithStats } from "@/components/growth/scriptStats";
 import {
   fanSentView, INITIAL, markSentSequences, paneView, rankByQuery, runningSequence, scriptsPopoverReducer, slashSheet,
-  sourceVisible, warmScopeReducer, type PopoverItem,
+  sourceVisible, type PopoverItem,
 } from "./scriptsPopoverState";
 
 export type { PickedTemplate };
@@ -69,6 +69,10 @@ function fromOF(t: OFMessageTemplate): PickedTemplate {
 }
 
 const SHEET_COORDS: PopoverCoords = { maxHeight: 0 };
+
+function sameCoords(a: PopoverCoords | null, b: PopoverCoords): boolean {
+  return !!a && a.top === b.top && a.bottom === b.bottom && a.left === b.left && a.right === b.right && a.maxHeight === b.maxHeight;
+}
 
 export interface TemplatePickerAnchor {
   rootRef: RefObject<HTMLDivElement | null>;
@@ -194,29 +198,20 @@ export function TemplatePicker({
       : anchorPanel(r, { width: 320, height: 384 }, viewport);
   };
   const coordsFreshRef = useRef(false);
-  const [coords, setCoords] = useState<PopoverCoords | null>(() => {
-    if (!initialOpen) return null;
-    const c = coordsFor(externalAnchor?.rectRef?.current ?? null, false);
-    if (c) coordsFreshRef.current = true;
-    return c;
-  });
+  const [coords, setCoords] = useState<PopoverCoords | null>(() => (
+    initialOpen ? coordsFor(externalAnchor?.rectRef?.current ?? null, false) : null
+  ));
   const onRead = (r: RidRead) => { readRef.current = worstRead(readRef.current, r); };
-  const curFanKey = accountId && fanId != null ? `${accountId}:${fanId}` : null;
-  const [warm, dispatchWarm] = useReducer(warmScopeReducer, {
-    accountId: live ? accountId : null,
-    fanKey: live ? curFanKey : null,
-  });
-  if (live && ((accountId && warm.accountId !== accountId) || (curFanKey && warm.fanKey !== curFanKey))) {
-    dispatchWarm({ type: "touch", accountId, fanKey: curFanKey });
-  }
-  const queryAccount = live || (accountId != null && warm.accountId === accountId) ? accountId : null;
-  const fanSentAccount = live || (curFanKey != null && warm.fanKey === curFanKey) ? accountId : null;
-  const tplQ = useTemplates(queryAccount, onRead);
-  const replyQ = useSavedReplies(queryAccount, onRead);
-  const metas = useSavedReplySequences(wide ? queryAccount : null).data ?? NO_SEQUENCE_METAS;
+  const [warmed, setWarmed] = useState(live);
+  useEffect(() => {
+    if (live) setWarmed(true);
+  }, [live]);
+  const tplQ = useTemplates(accountId, onRead, live);
+  const replyQ = useSavedReplies(accountId, onRead, live);
+  const metas = useSavedReplySequences(wide ? accountId : null, live).data ?? NO_SEQUENCE_METAS;
   const panel = wide && open;
   const statMap = useScriptStats(accountId, panel && !sheet);
-  const fanSentRows = useFanSentScripts(wide ? fanSentAccount : null, fanId);
+  const fanSentRows = useFanSentScripts(wide ? accountId : null, fanId, live);
   const sent = useMemo(() => fanSentView(fanSentRows), [fanSentRows]);
   const refetchReplies = replyQ.refetch;
   // Re-read on every open: a cached list can be a restored snapshot predating a script just saved.
@@ -260,7 +255,7 @@ export function TemplatePicker({
     const update = () => {
       raf = 0;
       const next = coordsFor(null, slash);
-      if (next) setCoords(next);
+      if (next) setCoords((prev) => (sameCoords(prev, next) ? prev : next));
     };
     const schedule = () => {
       if (!raf) raf = requestAnimationFrame(update);
@@ -317,7 +312,7 @@ export function TemplatePicker({
     dispatch({ type: "slash", active: slash });
     dispatch({ type: "running", ...running });
   }, [slash, running]);
-  const warmWide = wide && (open || queryAccount !== null);
+  const warmWide = wide && (open || warmed);
   const { entries, entry, rows } = useMemo(
     () => paneView(warmWide ? pool : [], metas, state, slashQuery),
     [warmWide, pool, metas, state, slashQuery],
@@ -380,7 +375,7 @@ export function TemplatePicker({
     const nextCoords = coordsFor(preReadRect ?? null, false);
     if (nextCoords) {
       coordsFreshRef.current = true;
-      setCoords(nextCoords);
+      setCoords((prev) => (sameCoords(prev, nextCoords) ? prev : nextCoords));
     }
     readRef.current = null;
     if (accountId) openOpRef.current = startScriptsOpen(accountId);

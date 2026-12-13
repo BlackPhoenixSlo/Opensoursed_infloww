@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { stripLayout } from "./stripLayout";
+import { ONE_ROW_MIN_PX, REJOIN_MARGIN_PX, SHORT_NAME_MIN_PX, TAB_MAX_PX, stripLayout } from "./stripLayout";
 
 describe("stripLayout", () => {
   it.each([
@@ -30,5 +30,20 @@ describe("stripLayout", () => {
     ["one never splits", 100, 12, "one", 1],
   ] as const)("already two rows, %s", (_, width, count, pref, rows) => {
     expect(stripLayout(width, count, pref, true).rows).toBe(rows);
+  });
+
+  it("fixed control-width delta never flaps for small or large tab counts and 2 tabs can still rejoin", () => {
+    const DELTA = 110;
+    for (const count of [2, 3, 4, 6, 12]) {
+      for (const pref of ["auto", "two"] as const) {
+        const base = pref === "two" ? ONE_ROW_MIN_PX : SHORT_NAME_MIN_PX;
+        const w1 = count * base - 4;
+        expect(stripLayout(w1, count, pref, false).rows).toBe(2);
+        expect(stripLayout(w1 + DELTA, count, pref, true).rows).toBe(2);
+      }
+    }
+    expect(stripLayout(2 * TAB_MAX_PX, 2, "two", true).rows).toBe(1);
+    expect(stripLayout(1450, 12, "auto", true).rows).toBe(1);
+    expect(REJOIN_MARGIN_PX).toBeGreaterThanOrEqual(DELTA);
   });
 });

@@ -102,4 +102,26 @@ describe("cross-window storage event key filtering (NRU)", () => {
     act(() => { window.dispatchEvent(new Event("storage")); });
     expect(hook.result.current[0]).toBe(true);
   });
+
+  it("re-reads storage on mount in useAllModelsInclude and useCaptionOverlay when another window writes between render and effect", () => {
+    let latestExcluded = new Set<string>();
+    let latestCaption = false;
+    let injected = false;
+    function Reader() {
+      latestExcluded = useAllModelsInclude().excluded;
+      latestCaption = useCaptionOverlay("picker")[0];
+      return null;
+    }
+    function MidRenderWriter() {
+      if (!injected) {
+        injected = true;
+        localStorage.setItem("chatterly:allModelsExclude", JSON.stringify(["m9"]));
+        localStorage.setItem("chatterly:vault-ai-caption:picker", "1");
+      }
+      return null;
+    }
+    render(<><Reader /><MidRenderWriter /></>);
+    expect(latestExcluded.has("m9")).toBe(true);
+    expect(latestCaption).toBe(true);
+  });
 });

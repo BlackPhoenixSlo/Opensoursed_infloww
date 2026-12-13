@@ -1507,7 +1507,7 @@ TurnKind = Literal["sent", "dry_run", "cooldown", "locked", "mid_funnel", "closi
                    "graduated", "generate_failed", "empty", "echo", "banned", "send_failed",
                    "no_id", "sticker_failed", "no_anchor", "refused", "rate_wait", "rate_asked", "rated",
                    "rate_flagged", "rate_reasked", "rate_pic_reasked", "rated_nopic", "rerated", "bot_opener",
-                   "settle", _TurnLoss]
+                   "rated_capped", "settle", _TurnLoss]
 
 
 @dataclass
@@ -2524,6 +2524,11 @@ async def _turn(cfg: _RunConfig, c: _Candidate, fan_row: Fan | None,
             return t.out
         if await wcfi_bot.rate_step(t):
             return t.out
+        if (t.f.gather_close_at is not None and c.rate is None and t.arm != wcfi_bot.BOT
+                and (wcfi_bot._rated_alive(t.f, t.now) or t.out.kind == "face_only")
+                and c.fan_msg_n >= cfg.settings.bot_max_fan_messages):
+            t.out.kind = t.out.kind or "rated_capped"
+            return t.out
         if (c.close_reason or c.tease_n) and await _flag_minor_at_close(t):
             return t.out
         if c.close_reason and (c.close_reason != "early_ask" or cfg.llm_capped):
@@ -2535,8 +2540,10 @@ async def _turn(cfg: _RunConfig, c: _Candidate, fan_row: Fan | None,
             return t.out
         asked = wcfi_decide.asked_topics(t.f)
         finished, opener = _gather_lane(t, asked)
-        rated_lane = t.f.gather_close_at is not None and wcfi_bot.rated_lane(
-            t.f, c, cfg.settings, allowed=wcfi_bot.bot_allowed(cfg), keys=bool(cfg.rate_keys), now=t.now)
+        rated_lane = t.f.gather_close_at is not None and (
+            t.arm == wcfi_bot.BOT or wcfi_bot.rated_lane(
+                t.f, c, cfg.settings, allowed=wcfi_bot.bot_allowed(cfg), keys=bool(cfg.rate_keys), now=t.now,
+                work=False))
         if finished and c.rate is None and not rated_lane:
             if _closing_parts(t) and await _flag_minor_at_close(t):
                 return t.out
@@ -2746,7 +2753,9 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
     candidates: list[_Candidate] = []
     skips: Counter[str] = Counter(dict.fromkeys(wcfi_decide.COUNTERS, 0))
     skips["newly_skiplisted"] += swept
-    bot_snaps = await wcfi_bot.nopic_snaps(account_id, fans, now, cfg.settings) if cfg.rule_id is not None else {}
+    bot_snaps = (await wcfi_bot.nopic_snaps(account_id, fans, now, cfg.settings,
+                                            fan_msgs={fid: c.fan_msg_n for fid, c in by_fan.items()})
+                 if cfg.rule_id is not None else {})
     rate_reads = await wcfi_rate.reads(account_id, fans, now) if cfg.rule_id is not None else {}
     rate_set = cfg.rule_id is not None and cfg.settings.rate_pic and _closing_set(cfg)
     askable = {fid for fid in by_fan if fid not in cfg.blacklist

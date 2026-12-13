@@ -1,3 +1,4 @@
+import { perfRoute } from "./perfKinds";
 import REGISTRY from "./perfKinds.json";
 
 export interface FgState { fgMs: number; since: number | null }
@@ -25,6 +26,7 @@ export const SLOW_MS = 200;
 const SEEN_MAX = 64;
 
 export interface SlowBucket {
+  name: string;
   count: number;
   maxMs: number;
   maxInputMs?: number;
@@ -36,6 +38,7 @@ export interface SlowState {
   counts: Record<string, number>;
   buckets: Record<string, SlowBucket>;
   seen: number[];
+  seenBucket: Record<number, string>;
 }
 
 export type SlowAction =
@@ -47,29 +50,53 @@ const maxOpt = (a: number | undefined, b: number | undefined): number | undefine
   b == null ? a : a == null ? round1(b) : Math.max(a, round1(b));
 
 export function slowInit(): SlowState {
-  return { counts: {}, buckets: {}, seen: [] };
+  return { counts: {}, buckets: {}, seen: [], seenBucket: {} };
 }
 
 export function slowReduce(state: SlowState, action: SlowAction): SlowState {
   switch (action.type) {
     case "drain":
-      return { counts: {}, buckets: {}, seen: state.seen };
+      return { counts: {}, buckets: {}, seen: state.seen, seenBucket: {} };
     case "entry": {
-      if (action.duration < SLOW_MS || !(action.id > 0) || state.seen.includes(action.id)) return state;
-      const prev = state.buckets[action.name];
+      if (action.duration < SLOW_MS || !(action.id > 0)) return state;
       const dur = round1(action.duration);
-      const count = (state.counts[action.name] ?? 0) + 1;
+      if (state.seen.includes(action.id)) {
+        const key = state.seenBucket[action.id];
+        const prev = key ? state.buckets[key] : undefined;
+        if (!prev) return state;
+        const nextMax = Math.max(prev.maxMs, dur);
+        const nextInput = maxOpt(prev.maxInputMs, action.inputMs);
+        const nextProc = maxOpt(prev.maxProcMs, action.procMs);
+        if (nextMax === prev.maxMs && nextInput === prev.maxInputMs && nextProc === prev.maxProcMs) return state;
+        const updated: SlowBucket = {
+          ...prev,
+          maxMs: nextMax,
+          ...(nextInput != null ? { maxInputMs: nextInput } : {}),
+          ...(nextProc != null ? { maxProcMs: nextProc } : {}),
+        };
+        return { ...state, buckets: { ...state.buckets, [key]: updated } };
+      }
+      const route = action.route ? perfRoute(action.route) ?? undefined : undefined;
+      const key = route ? `${action.name}\0${route}` : action.name;
+      const prev = state.buckets[key];
+      const maxInputMs = maxOpt(prev?.maxInputMs, action.inputMs);
+      const maxProcMs = maxOpt(prev?.maxProcMs, action.procMs);
       const bucket: SlowBucket = {
-        count,
+        name: action.name,
+        count: (prev?.count ?? 0) + 1,
         maxMs: prev ? Math.max(prev.maxMs, dur) : dur,
-        ...(maxOpt(prev?.maxInputMs, action.inputMs) != null ? { maxInputMs: maxOpt(prev?.maxInputMs, action.inputMs) } : {}),
-        ...(maxOpt(prev?.maxProcMs, action.procMs) != null ? { maxProcMs: maxOpt(prev?.maxProcMs, action.procMs) } : {}),
-        ...(action.route || prev?.route ? { route: action.route ?? prev?.route } : {}),
+        ...(maxInputMs != null ? { maxInputMs } : {}),
+        ...(maxProcMs != null ? { maxProcMs } : {}),
+        ...(route ? { route } : {}),
       };
+      const seen = [...state.seen, action.id].slice(-SEEN_MAX);
+      const seenBucket = { ...state.seenBucket, [action.id]: key };
+      if (state.seen.length >= SEEN_MAX) delete seenBucket[state.seen[0]];
       return {
-        counts: { ...state.counts, [action.name]: count },
-        buckets: { ...state.buckets, [action.name]: bucket },
-        seen: [...state.seen, action.id].slice(-SEEN_MAX),
+        counts: { ...state.counts, [action.name]: (state.counts[action.name] ?? 0) + 1 },
+        buckets: { ...state.buckets, [key]: bucket },
+        seen,
+        seenBucket,
       };
     }
   }
@@ -88,7 +115,7 @@ function implicitRole(el: Element): string | undefined {
     case "BUTTON": case "SUMMARY": return "button";
     case "A": return el.hasAttribute("href") ? "link" : undefined;
     case "TEXTAREA": return "textbox";
-    case "IMG": return "img";
+    case "IMG": return el.getAttribute("aria-hidden") === "true" || el.getAttribute("alt") === "" ? undefined : "img";
     case "DIALOG": return "dialog";
     case "OPTION": return "option";
     case "TR": return "row";

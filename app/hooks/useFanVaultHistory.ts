@@ -123,7 +123,8 @@ export async function setVaultHistory(
 ): Promise<boolean> {
   if (!history || typeof history.by_media !== "object" || history.by_media === null) return false;
   const queryKey = vaultHistoryKey(accountId, fanId);
-  if (qc.isFetching({ queryKey, exact: true }) > 0) await qc.cancelQueries({ queryKey, exact: true });
+  const state = qc.getQueryState(queryKey);
+  if (state && state.fetchStatus !== "idle") await qc.cancelQueries({ queryKey, exact: true });
   qc.setQueryData<FanVaultHistoryResp>(queryKey, normalizeVaultHistory(history));
   return true;
 }

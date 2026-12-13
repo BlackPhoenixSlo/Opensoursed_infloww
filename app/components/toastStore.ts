@@ -1,8 +1,9 @@
 import { whenAllowed, type Verdict } from "@/lib/moneyAlertGate";
 import { useEffect, useState } from "react";
-import type { QueryClient } from "@tanstack/react-query";
+import { notifyManager, type QueryClient } from "@tanstack/react-query";
 
 import { relay } from "@/lib/relay";
+import { eventBus } from "@/lib/events";
 import { relayNow } from "@/lib/ageClock";
 import { fanIdFromParam, isValidFanId, sameUserId, type FanId } from "@/lib/fanId";
 import type { NotificationUser } from "@/lib/moneyRailStorage";
@@ -108,9 +109,27 @@ export const MAX_TOASTS_VISIBLE = 6;
 
 const toastListeners = new Set<(toasts: Toast[]) => void>();
 let currentToasts: Toast[] = [];
+let toastBatchDirty = false;
+let toastBatchBound = false;
+
+function publishNow() {
+  for (const fn of toastListeners) fn(currentToasts);
+}
 
 function publish() {
-  for (const fn of toastListeners) fn(currentToasts);
+  if (eventBus?.inBatch?.() && eventBus?.onBatchEnd) {
+    if (!toastBatchBound) {
+      toastBatchBound = true;
+      eventBus.onBatchEnd(() => {
+        if (!toastBatchDirty) return;
+        toastBatchDirty = false;
+        notifyManager.schedule(publishNow);
+      });
+    }
+    toastBatchDirty = true;
+    return;
+  }
+  publishNow();
 }
 
 export function pushToast(t: Toast) {

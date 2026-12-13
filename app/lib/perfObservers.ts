@@ -96,8 +96,10 @@ export function createObservers(deps: ObserverDeps) {
     cancelFlush?.();
     cancelFlush = null;
     const actor = deps.actor?.() ?? null;
+    const wasOff = off;
     for (const it of queue.splice(0)) {
       if (it.actor !== actor) continue;
+      if (!wasOff && off && it.kind !== "capture.selfoff") continue;
       const t0 = clock();
       const name = it.kind === "input" ? inputName(it.target ?? null) : "";
       const frameMeta = it.kind === "frame" && it.frame ? topScripts(it.frame) : null;

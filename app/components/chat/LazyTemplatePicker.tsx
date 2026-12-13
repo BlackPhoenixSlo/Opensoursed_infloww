@@ -17,20 +17,30 @@ export function LazyTemplatePicker(props: TemplatePickerProps) {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const buttonRef = useRef<HTMLButtonElement | null>(null);
   const rectRef = useRef<DOMRect | null>(null);
-  const rectAtRef = useRef(0);
+  const rectMetaRef = useRef({ at: 0, vw: 0, vh: 0 });
   const toggleRef = useRef<((rect?: DOMRect | null) => void) | null>(null);
   const isPhoneSheet = () =>
     !!props.messagesPro && typeof window !== "undefined" && typeof window.matchMedia === "function"
     && window.matchMedia("(max-width: 767.98px)").matches;
+  const hasFreshRect = () =>
+    !!rectRef.current
+    && Date.now() - rectMetaRef.current.at <= 500
+    && typeof window !== "undefined"
+    && rectMetaRef.current.vw === window.innerWidth
+    && rectMetaRef.current.vh === window.innerHeight;
   const captureRect = () => {
     if (isPhoneSheet()) {
       rectRef.current = null;
-      rectAtRef.current = 0;
+      rectMetaRef.current = { at: 0, vw: 0, vh: 0 };
       return null;
     }
     const rect = buttonRef.current?.getBoundingClientRect() ?? null;
     rectRef.current = rect;
-    rectAtRef.current = Date.now();
+    rectMetaRef.current = {
+      at: Date.now(),
+      vw: typeof window !== "undefined" ? window.innerWidth : 0,
+      vh: typeof window !== "undefined" ? window.innerHeight : 0,
+    };
     return rect;
   };
   const preload = () => {
@@ -77,11 +87,13 @@ export function LazyTemplatePicker(props: TemplatePickerProps) {
         onFocus={preload}
         onPointerDown={() => {
           preload();
-          if (!rectRef.current || Date.now() - rectAtRef.current > 500) captureRect();
+          if (!hasFreshRect()) captureRect();
         }}
-        onClick={() => {
+        onClick={(e) => {
           preload();
-          const rect = isPhoneSheet() ? null : (rectRef.current ?? captureRect());
+          const rect = isPhoneSheet()
+            ? null
+            : (e.detail > 0 && hasFreshRect() ? rectRef.current : captureRect());
           if (toggleRef.current) toggleRef.current(rect);
           else setPillClicks((n) => n + 1);
         }}

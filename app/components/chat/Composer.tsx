@@ -9,6 +9,7 @@ import { enqueueIdleChunks } from "@/lib/idlePreload";
 import { nowMs } from "@/lib/perfLog";
 import { noteSendInput, noteSendTranslated, scriptsStepPainted } from "@/lib/sendPerf";
 import { afterPaint } from "@/hooks/useVisibleWait";
+import { PHONE } from "@/hooks/useIsDesktop";
 import { MP } from "@/lib/messagesPro";
 import { type VaultMedia } from "@/lib/relay";
 import { plainReason } from "@/lib/sendFailure";
@@ -447,7 +448,9 @@ export const Composer = memo(function Composer({
   }
 
   useEffect(() => {
-    focusInput();
+    const skipAutoFocus = typeof window !== "undefined"
+      && (!!window.matchMedia?.(PHONE)?.matches || !!window.matchMedia?.("(pointer: coarse)")?.matches);
+    if (!skipAutoFocus) focusInput();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per mount
   }, []);
 

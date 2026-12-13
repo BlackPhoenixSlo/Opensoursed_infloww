@@ -1056,6 +1056,24 @@ _automation_exec_task: asyncio.Task | None = None
 _main_loop: asyncio.AbstractEventLoop | None = None
 
 
+def _cell_stagger_key() -> str:
+    for var in ("OI_CELL_ID", "OI_SHARD", "OI_ORIGIN"):
+        val = (os.environ.get(var) or "").strip()
+        if val:
+            return val
+    return ""
+
+
+def _periodic_stagger_s(label: str, max_stagger_s: float, *, cell_key: str | None = None) -> float:
+    if max_stagger_s <= 0:
+        return 0.0
+    key = _cell_stagger_key() if cell_key is None else cell_key.strip()
+    if not key:
+        return 0.0
+    digest = hashlib.sha256(f"{key}\0{label}".encode()).digest()
+    return round((int.from_bytes(digest[:8], "big") / (1 << 64)) * max_stagger_s, 3)
+
+
 # Every sweeper used to sleep BEFORE its first pass, so the daily ones never ran on a relay restarted more often than daily (tables grew unbounded); `first_after_s` makes each caller state it.
 async def _periodic(
     label: str,
@@ -1063,8 +1081,12 @@ async def _periodic(
     work: Callable[[], Awaitable[None]],
     *,
     first_after_s: float | None = None,
+    stagger_s: float = 0.0,
 ) -> None:
     delay = interval_s if first_after_s is None else first_after_s
+    if stagger_s > 0:
+        cap = interval_s if first_after_s is None else max(0.0, interval_s - first_after_s)
+        delay += _periodic_stagger_s(label, min(stagger_s, cap))
     while True:
         try:
             await asyncio.sleep(delay)
@@ -2920,34 +2942,74 @@ async def admin_chats_recent(
     account_id: str | None = Query(None, description="Filter to one account; omit for all"),
 ) -> dict[str, Any]:
     from db.engine import get_session
-    from db.models import Chat as _Chat, Fan as _Fan
-    from sqlalchemy import select
+    from db.models import Account as _Account, Chat as _Chat, Fan as _Fan
+    from sqlalchemy import select, union_all
     account_ids = clamp_account_filter(account_id)
     if account_ids is not None and not account_ids:
         return {"list": [], "source": "local-db"}
     chatter_id = split_inbox.acting_chatter_id()
-    stmt = (
-        select(_Chat.account_id, _Chat.fan_id, _Chat.last_message_id, _Chat.last_message_at,
-               _Chat.last_message_preview, _Chat.unread_count, _Fan.of_display_name, _Fan.of_username,
-               _Fan.avatar_url, _Fan.is_muted)
-        .join(_Fan, (_Fan.account_id == _Chat.account_id) & (_Fan.fan_id == _Chat.fan_id), isouter=True)
-        .where(_Chat.hidden_locally == False)  # noqa: E712
-        .order_by(_Chat.last_message_at.desc().nullslast())
-        .limit(limit)
-    )
     sig = None
-    if account_ids is not None:
-        stmt = stmt.where(_Chat.account_id.in_(account_ids))
-        if chatter_id is not None:
-            await split_inbox.warm(account_ids)
-            scope = split_inbox.sql_scope(chatter_id, account_ids, _Chat.account_id, _Chat.fan_id)
-            if scope is not None:
-                expr, sig = scope
-                stmt = stmt.where(expr)
+    scope_expr = None
+    if account_ids is not None and chatter_id is not None:
+        await split_inbox.warm(account_ids)
+        scope = split_inbox.sql_scope(chatter_id, account_ids, _Chat.account_id, _Chat.fan_id)
+        if scope is not None:
+            scope_expr, sig = scope
+
+    def _build_stmt(aids: list[str] | set[str] | frozenset[str] | None):
+        if aids is not None and 1 < len(aids) <= 64:
+            chat_cols = (
+                _Chat.account_id, _Chat.fan_id, _Chat.last_message_id, _Chat.last_message_at,
+                _Chat.last_message_preview, _Chat.unread_count,
+            )
+            branches = []
+            for aid in sorted(aids):
+                branch = select(*chat_cols).where(_Chat.hidden_locally == False, _Chat.account_id == aid)  # noqa: E712
+                if scope_expr is not None:
+                    branch = branch.where(scope_expr)
+                branches.append(
+                    select(branch.order_by(_Chat.last_message_at.desc().nullslast()).limit(limit).subquery())
+                )
+            merged = union_all(*branches).subquery()
+            top = (
+                select(merged)
+                .order_by(merged.c.last_message_at.desc().nullslast())
+                .limit(limit)
+                .subquery()
+            )
+            return (
+                select(top.c.account_id, top.c.fan_id, top.c.last_message_id, top.c.last_message_at,
+                       top.c.last_message_preview, top.c.unread_count, _Fan.of_display_name, _Fan.of_username,
+                       _Fan.avatar_url, _Fan.is_muted)
+                .join(_Fan, (_Fan.account_id == top.c.account_id) & (_Fan.fan_id == top.c.fan_id), isouter=True)
+                .order_by(top.c.last_message_at.desc().nullslast())
+            )
+        stmt = (
+            select(_Chat.account_id, _Chat.fan_id, _Chat.last_message_id, _Chat.last_message_at,
+                   _Chat.last_message_preview, _Chat.unread_count, _Fan.of_display_name, _Fan.of_username,
+                   _Fan.avatar_url, _Fan.is_muted)
+            .join(_Fan, (_Fan.account_id == _Chat.account_id) & (_Fan.fan_id == _Chat.fan_id), isouter=True)
+            .where(_Chat.hidden_locally == False)  # noqa: E712
+            .order_by(_Chat.last_message_at.desc().nullslast())
+            .limit(limit)
+        )
+        if aids is not None:
+            if len(aids) == 1:
+                stmt = stmt.where(_Chat.account_id == next(iter(aids)))
+            else:
+                stmt = stmt.where(_Chat.account_id.in_(aids))
+            if scope_expr is not None:
+                stmt = stmt.where(scope_expr)
+        return stmt
 
     async def _read() -> list[dict[str, Any]]:
         async with get_session() as s:
-            rows = (await s.execute(stmt)).all()
+            aids = account_ids
+            if aids is None:
+                aids = list((await s.execute(select(_Account.id))).scalars().all())
+                if not aids:
+                    return []
+            rows = (await s.execute(_build_stmt(aids))).all()
         return [{
             "__accountId": r.account_id,
             "withUser": {"id": js_safe_id(r.fan_id), "name": r.of_display_name,

@@ -47,12 +47,16 @@ export function useAllModelsInclude(): AllModelsInclude {
   const [list, setList] = useState<string[]>(() => read());
 
   useEffect(() => {
-    const onChange = () => setList(read());
+    const onChange = () => {
+      const next = read();
+      setList((prev) => (prev.length === next.length && prev.every((v, i) => v === next[i]) ? prev : next));
+    };
     const onStorage = (e: StorageEvent) => {
       if (e.key == null || e.key === STORAGE_KEY) onChange();
     };
     window.addEventListener(EVENT, onChange);
     window.addEventListener("storage", onStorage);
+    onChange();
     return () => {
       window.removeEventListener(EVENT, onChange);
       window.removeEventListener("storage", onStorage);

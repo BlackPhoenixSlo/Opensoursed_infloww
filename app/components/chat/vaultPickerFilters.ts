@@ -15,7 +15,9 @@ export interface VaultFilterState {
   query: string;
 }
 
-export type PickerFanState = Pick<VaultFilterState, "listId" | "sort" | "type">;
+export type PickerFanState = Pick<VaultFilterState, "listId" | "sort" | "type"> & {
+  scrollTop?: number;
+};
 
 export type VaultFilterAction =
   | { type: "setType"; value: MediaType }

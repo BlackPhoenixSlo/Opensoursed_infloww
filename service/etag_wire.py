@@ -105,10 +105,24 @@ async def apply_json_etag(request: Request, response: Any) -> Any:
         return response
     if (
         "cache-control" in hdrs
-        or "etag" in hdrs
         or "set-cookie" in hdrs
         or "content-disposition" in hdrs
     ):
+        return response
+    preset = hdrs.get("etag")
+    if preset:
+        vary = merge_vary(hdrs.get("vary"))
+        if if_none_match_hits(request.headers.get("if-none-match"), preset):
+            out_304 = Response(status_code=304)
+            for k, v in _response_headers_list(response):
+                kl = k.lower()
+                if kl in _STRIP_ON_304 or kl in ("vary", "etag"):
+                    continue
+                out_304.headers.append(k, v)
+            out_304.headers["etag"] = preset
+            out_304.headers["vary"] = vary
+            return out_304
+        response.headers["vary"] = vary
         return response
     cl_raw = hdrs.get("content-length")
     if cl_raw is None:

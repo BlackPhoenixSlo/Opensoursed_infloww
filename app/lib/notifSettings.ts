@@ -219,13 +219,20 @@ export function readNotifHistory(): HistoryMap {
 }
 
 let historyChangeQueued = false;
+let historyChangeMoney = false;
 
-function notifyNotifHistoryChanged(): void {
+const isMoneyHistoryType = (typeKey: NotifTypeKey | null | undefined): boolean =>
+  typeKey === "tip" || typeKey === "purchases";
+
+function notifyNotifHistoryChanged(money: boolean): void {
+  if (money) historyChangeMoney = true;
   if (historyChangeQueued) return;
   try {
     queueMicrotask(() => {
+      const hadMoney = historyChangeMoney;
       historyChangeQueued = false;
-      try { window.dispatchEvent(new CustomEvent("chatterly:notif-history")); } catch { }
+      historyChangeMoney = false;
+      try { window.dispatchEvent(new CustomEvent("chatterly:notif-history", { detail: { money: hadMoney } })); } catch { }
     });
     historyChangeQueued = true;
   } catch { }
@@ -241,18 +248,19 @@ export function appendNotifHistory(n: CachedNotification): void {
   const list = trimExpired(history.get(n.accountId) ?? [], cutoff);
   const nIds = historyIds(n);
   const j = list.findIndex((x) => historyIds(x).some((id) => nIds.includes(id)));
+  const money = isMoneyHistoryType(n.typeKey);
   if (j >= 0) {
     const alsoIds = [...new Set([...(list[j].alsoIds ?? []), ...nIds])].filter((id) => id !== list[j].id);
     if (alsoIds.length === (list[j].alsoIds?.length ?? 0)) return;
     history.set(n.accountId, list.map((x, k) => (k === j ? { ...x, alsoIds } : x)));
-    notifyNotifHistoryChanged();
+    notifyNotifHistoryChanged(money || isMoneyHistoryType(list[j].typeKey));
     return;
   }
   let i = 0;
   while (i < list.length && tsOf(list[i]) >= ts) i++;
   const next = [...list.slice(0, i), n, ...list.slice(i)];
   history.set(n.accountId, next.length > HISTORY_MAX_PER_ACCOUNT ? next.slice(0, HISTORY_MAX_PER_ACCOUNT) : next);
-  notifyNotifHistoryChanged();
+  notifyNotifHistoryChanged(money);
 }
 
 export function patchNotifHistoryUser(
@@ -265,7 +273,7 @@ export function patchNotifHistoryUser(
   const i = list?.findIndex((n) => n.id === notifId) ?? -1;
   if (!list || i < 0) return;
   list[i] = { ...list[i], user: { ...list[i].user, ...patch } };
-  notifyNotifHistoryChanged();
+  notifyNotifHistoryChanged(isMoneyHistoryType(list[i].typeKey));
 }
 
 export function readNotifResponded(): RespondedMap {
@@ -301,7 +309,7 @@ export function markNotifHistoryResponded(accountId: string, fanId: FanId, by: s
       list[i] = { ...n, respondedBy: by };
     }
   }
-  notifyNotifHistoryChanged();
+  notifyNotifHistoryChanged(true);
 }
 
 

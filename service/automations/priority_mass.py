@@ -16,7 +16,7 @@ import send_ops
 from attribution import write_outbound_attribution
 from automation_registry import register
 from automations._common import (
-    apply_word_restriction, is_media_rejected_error, load_hard_skip_ids,
+    HARD_SKIP_REASONS, apply_word_restriction, is_media_rejected_error, load_hard_skip_ids,
     quarantine_if_undeliverable, schedule_recheck_rejected_media, should_skip_muted_creator,
     skip_unreachable_fan, substitute_placeholders, load_fan_address,
 )
@@ -25,7 +25,7 @@ from automations.names import resolve_fan_name
 from db.engine import get_session, update_if_any
 from db.models import (
     Blacklist, Fan, List as ListModel, ListMember, Message, NudgeState,
-    PriorityMassRecipient, PriorityMassRun, ScheduledJob,
+    PriorityMassRecipient, PriorityMassRun, ScheduledJob, SkipList,
 )
 from of_client import OFSessionRetired
 from side_effect_gate import (
@@ -136,14 +136,20 @@ async def _single_fan_exclusion(
 
     if fid not in set(await _audiences.filter_candidates(account_id, [fid], kind=KIND)):
         return "outside_audience"
-    if fid in await load_hard_skip_ids(account_id):
-        return "skip_list"
     aid = str(account_id)
     now_utc = datetime.now(timezone.utc)
     out_since_tz = now_utc - timedelta(hours=float(BROADCAST_DEFAULT_OUTBOUND_H))
     in_since_tz = now_utc - timedelta(hours=float(BROADCAST_DEFAULT_INBOUND_H))
     nudge_since = datetime.utcnow() - timedelta(hours=float(BROADCAST_DEFAULT_OUTBOUND_H))
     async with get_session() as s:
+        if (await s.execute(
+            select(SkipList.fan_id).where(
+                SkipList.account_id == aid,
+                SkipList.fan_id == fid,
+                SkipList.reason.in_(tuple(HARD_SKIP_REASONS)),
+            ).limit(1)
+        )).first() is not None:
+            return "skip_list"
         if await s.get(Blacklist, fid) is not None:
             return "blacklisted"
         if (await s.execute(

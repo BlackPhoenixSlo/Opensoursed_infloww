@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from bisect import bisect_right
 from collections import OrderedDict
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 import time
 from typing import Any
@@ -28,27 +28,34 @@ _MIN_POPULATION = 20
 _TIERS = ((0.01, "Top 1%"), (0.05, "Top 5%"), (0.10, "Top 10%"),
           (0.25, "Top 25%"), (0.50, "Top 50%"))
 _PPV_WINDOW = 30
-_SPEND_CACHE_TTL_S = 30.0
+_SPEND_CACHE_TTL_S = 300.0
 _SPEND_CACHE_MAX = 64
+_DELTA_MAX_ROWS = 500
 
 
-_SpendDist = tuple[list[int], dict[int, int]]
+@dataclass
+class _SpendEntry:
+    built_at: float
+    since: datetime
+    max_id: int
+    non_rev: int
+    hist: dict[int, int]
 
 
-class _VersionedTtlLru:
+class _SpendHistLru:
     def __init__(self, ttl_s: float, max_keys: int):
         self._ttl, self._max = ttl_s, max_keys
-        self._d: OrderedDict[tuple, tuple[float, int | None, _SpendDist]] = OrderedDict()
+        self._d: OrderedDict[tuple, _SpendEntry] = OrderedDict()
 
-    def get(self, key: tuple, version: int | None) -> _SpendDist | None:
+    def get(self, key: tuple) -> _SpendEntry | None:
         hit = self._d.get(key)
-        if hit is None or hit[1] != version or time.monotonic() - hit[0] >= self._ttl:
+        if hit is None or time.monotonic() - hit.built_at >= self._ttl:
             return None
         self._d.move_to_end(key)
-        return hit[2]
+        return hit
 
-    def put(self, key: tuple, version: int | None, value: _SpendDist) -> None:
-        self._d[key] = (time.monotonic(), version, value)
+    def put(self, key: tuple, entry: _SpendEntry) -> None:
+        self._d[key] = entry
         self._d.move_to_end(key)
         while len(self._d) > self._max:
             self._d.popitem(last=False)
@@ -57,7 +64,7 @@ class _VersionedTtlLru:
         self._d.clear()
 
 
-_SPEND_CACHE = _VersionedTtlLru(_SPEND_CACHE_TTL_S, _SPEND_CACHE_MAX)
+_SPEND_CACHE = _SpendHistLru(_SPEND_CACHE_TTL_S, _SPEND_CACHE_MAX)
 
 
 def reset_spend_cache() -> None:
@@ -98,6 +105,80 @@ def _ledger_ids(account_ids: frozenset[str] | None) -> frozenset[str]:
                      if platforms.for_account(a).spend_from_ledger)
 
 
+async def _tx_version(s) -> tuple[int, int]:
+    max_id, non_rev = (await s.execute(select(
+        select(func.max(Transaction.id)).scalar_subquery(),
+        select(func.count()).select_from(Transaction).where(
+            Transaction.status.in_(_NON_REVENUE)
+        ).scalar_subquery(),
+    ))).one()
+    return int(max_id or 0), int(non_rev or 0)
+
+
+async def _apply_spend_delta(
+    s, entry: _SpendEntry, cur_max_id: int, actor: frozenset[str] | None, org: tuple, cents
+) -> None:
+    base = entry.max_id
+    new_rows = (await s.execute(
+        select(
+            Transaction.account_id,
+            Transaction.fan_id,
+            Transaction.amount_cents,
+            Transaction.occurred_at,
+            Transaction.currency,
+            Transaction.status,
+        ).where(Transaction.id > base, Transaction.id <= cur_max_id)
+    )).all()
+    deltas: dict[int, int] = {}
+    for aid, fid, amt, occ, cur, st in new_rows:
+        if (
+            fid is None
+            or not amt
+            or amt <= 0
+            or cur != tx_rollup.USD
+            or st in _NON_REVENUE
+            or occ is None
+            or occ < entry.since
+            or (actor is not None and aid not in actor)
+        ):
+            continue
+        fid_i = int(fid)
+        deltas[fid_i] = deltas.get(fid_i, 0) + int(amt)
+
+    prior_rows = []
+    if deltas:
+        prior_rows = (await s.execute(
+            select(Transaction.fan_id, cents)
+            .where(
+                *org,
+                Transaction.fan_id.is_not(None),
+                Transaction.fan_id.in_(list(deltas.keys())),
+                Transaction.amount_cents > 0,
+                Transaction.currency == tx_rollup.USD,
+                Transaction.status.notin_(_NON_REVENUE),
+                Transaction.occurred_at >= entry.since,
+                Transaction.id <= base,
+            )
+            .group_by(Transaction.fan_id)
+        )).all()
+    if entry.max_id != base:
+        return
+    if deltas:
+        prior = {int(fid): int(c or 0) for fid, c in prior_rows}
+        hist = entry.hist
+        for fid_i, add in deltas.items():
+            old = prior.get(fid_i, 0)
+            if old > 0:
+                rem = hist.get(old, 0) - 1
+                if rem <= 0:
+                    hist.pop(old, None)
+                else:
+                    hist[old] = rem
+            new_tot = old + add
+            hist[new_tot] = hist.get(new_tot, 0) + 1
+    entry.max_id = cur_max_id
+
+
 async def _spending_power(s, fan_id: int, actor: frozenset[str] | None, currency: str | None) -> dict[str, Any]:
     mine = population = above = 0
     has_history = True
@@ -106,24 +187,49 @@ async def _spending_power(s, fan_id: int, actor: frozenset[str] | None, currency
         ledger_ids = _ledger_ids(actor)
         cents = func.sum(case((Transaction.account_id.in_(ledger_ids), refund_adjusted_cents()),
                               else_=Transaction.amount_cents) if ledger_ids else Transaction.amount_cents)
+        since = datetime.utcnow() - _SPEND_WINDOW
         # refund_pending is still spend here: pending sales always count.
         spend_where = (*org, Transaction.fan_id.is_not(None), Transaction.amount_cents > 0,
                        Transaction.currency == tx_rollup.USD, Transaction.status.notin_(_NON_REVENUE),
-                       Transaction.occurred_at >= datetime.utcnow() - _SPEND_WINDOW)
+                       Transaction.occurred_at >= since)
         mine = int((await s.execute(select(cents).where(*spend_where, Transaction.fan_id == fan_id))).scalar() or 0)
         key = (None if actor is None else tuple(sorted(actor)), tuple(sorted(ledger_ids)))
-        version = (await s.execute(select(func.max(Transaction.id)).where(*org))).scalar()
-        dist = _SPEND_CACHE.get(key, version)
-        if dist is None:
+        cur_max_id, cur_non_rev = await _tx_version(s)
+        entry = _SPEND_CACHE.get(key)
+        if (
+            entry is not None
+            and entry.non_rev == cur_non_rev
+            and cur_max_id == entry.max_id
+        ):
+            pass
+        elif (
+            entry is not None
+            and not ledger_ids
+            and entry.non_rev == cur_non_rev
+            and entry.max_id < cur_max_id <= entry.max_id + _DELTA_MAX_ROWS
+        ):
+            await _apply_spend_delta(s, entry, cur_max_id, actor, org, cents)
+        else:
+            per_fan = (
+                select(cents.label("s"))
+                .where(*spend_where)
+                .group_by(Transaction.fan_id)
+                .subquery()
+            )
             rows = (await s.execute(
-                select(Transaction.fan_id, cents).where(*spend_where).group_by(Transaction.fan_id))).all()
-            by_fan = {int(fid): int(c or 0) for fid, c in rows}
-            dist = (sorted(by_fan.values()), by_fan)
-            _SPEND_CACHE.put(key, version, dist)
-        sorted_cents, by_fan = dist
-        population = len(sorted_cents)
-        own_stale_total_above = by_fan.get(fan_id, 0) > mine
-        above = population - bisect_right(sorted_cents, mine) - own_stale_total_above
+                select(per_fan.c.s, func.count()).group_by(per_fan.c.s)
+            )).all()
+            hist = {int(total or 0): int(cnt) for total, cnt in rows}
+            entry = _SpendEntry(
+                built_at=time.monotonic(),
+                since=since,
+                max_id=cur_max_id,
+                non_rev=cur_non_rev,
+                hist=hist,
+            )
+            _SPEND_CACHE.put(key, entry)
+        population = sum(entry.hist.values())
+        above = sum(cnt for total, cnt in entry.hist.items() if total > mine)
         has_history = mine > 0 or (await s.execute(
             select(Transaction.id)
             .where(*org, Transaction.fan_id == fan_id, Transaction.amount_cents > 0,

@@ -68,6 +68,25 @@ function playSaleSound(s: NotifSettings, n: Arrival): void {
   }
 }
 
+type PendingMoneyEntry = { key: readonly unknown[]; rows: NotificationItem[]; seen: Set<string> };
+const pendingMoneySeeds = new Map<QueryClient, Map<string, PendingMoneyEntry>>();
+let moneyFlushBound = false;
+
+function flushMoneySeeds(): void {
+  if (!pendingMoneySeeds.size) return;
+  const batches = [...pendingMoneySeeds.entries()];
+  pendingMoneySeeds.clear();
+  for (const [qc, byKey] of batches) {
+    for (const { key, rows } of byKey.values()) {
+      const prev = qc.getQueryData<NotificationItem[]>(key);
+      if (!prev) continue;
+      const merged: NotificationItem[] = [];
+      for (let i = rows.length - 1; i >= 0; i--) merged.push(rows[i]);
+      qc.setQueryData(key, [...merged, ...prev].slice(0, MONEY_ROWS_CAP));
+    }
+  }
+}
+
 // Seed the SSE row into the rail's cached list (same id as OF's feed row); the history mirror alone loses a sale to DM churn.
 function seedMoneyList(qc: QueryClient, n: Arrival): void {
   const key = moneyListKey(n.accountId, n.typeKey);
@@ -75,6 +94,11 @@ function seedMoneyList(qc: QueryClient, n: Arrival): void {
   const prev = qc.getQueryData<NotificationItem[]>(key);
   const ids = idsOf(n);
   if (prev?.some((r) => ids.includes(String(r.id)))) return;
+  const batching = !!eventBus.inBatch?.() && typeof eventBus.onBatchEnd === "function";
+  const k = batching ? key.join("\0") : "";
+  const byKey = batching ? pendingMoneySeeds.get(qc) : undefined;
+  const entry = byKey?.get(k);
+  if (entry && ids.some((id) => entry.seen.has(id))) return;
   noteMoneyArrival(n.accountId, n.id);
   if (!prev) return;
   const row: NotificationItem = {
@@ -85,6 +109,24 @@ function seedMoneyList(qc: QueryClient, n: Arrival): void {
     user: n.user,
     replacePairs: n.replacePairs,
   };
+  if (batching) {
+    if (!moneyFlushBound) {
+      moneyFlushBound = true;
+      eventBus.onBatchEnd(flushMoneySeeds);
+    }
+    let map = byKey;
+    if (!map) {
+      map = new Map();
+      pendingMoneySeeds.set(qc, map);
+    }
+    if (entry) {
+      entry.rows.push(row);
+      for (const id of ids) entry.seen.add(id);
+    } else {
+      map.set(k, { key, rows: [row], seen: new Set(ids) });
+    }
+    return;
+  }
   qc.setQueryData(key, [row, ...prev].slice(0, MONEY_ROWS_CAP));
 }
 

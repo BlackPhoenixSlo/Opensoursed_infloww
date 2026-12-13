@@ -24,6 +24,7 @@ NEW_COLUMNS = (("ai_decisions", "reply_json"), ("account_ai_config", "full_ai_co
 OFFERS = "0120_full_ai_offers"
 OFFER_INDEX = "uq_ai_decisions_offer_message"
 ATTEMPT, BEFORE_ATTEMPT = "0130_ai_decisions_offer_attempt", "0129_keep_running_rules_heal"
+RETENTION, BEFORE_RETENTION = "0184_ndb_audit_retention_indexes", "0182_ndb_vault_items_active_order_index"
 OFFER_COLUMNS = {"offer_price_cents": "INTEGER", "offer_list_cents": "INTEGER",
                  "offer_media_json": "TEXT", "offer_item_ref": "TEXT", "offer_message_id": "BIGINT",
                  "outcome": "VARCHAR", "outcome_at": "DATETIME", "join_src": "VARCHAR"}
@@ -91,6 +92,8 @@ def _to_attempt(url: str) -> None:
     _alembic(url, command.upgrade, OFFERS)
     _alembic(url, command.stamp, BEFORE_ATTEMPT)
     _alembic(url, command.upgrade, ATTEMPT)
+    _alembic(url, command.stamp, BEFORE_RETENTION)
+    _alembic(url, command.upgrade, RETENTION)
 
 
 def case_upgrade_matches_create_all():
@@ -118,6 +121,8 @@ def case_upgrade_matches_create_all():
         _to_attempt(url)
         assert _shape(old) == want
 
+        _alembic(url, command.downgrade, BEFORE_RETENTION)
+        _alembic(url, command.stamp, ATTEMPT)
         _alembic(url, command.downgrade, BEFORE_ATTEMPT)
         _alembic(url, command.stamp, OFFERS)
         _alembic(url, command.downgrade, PRIOR)

@@ -114,4 +114,32 @@ def case_reconcile_noop_filter_constrains_fan_id_on_messages_pk():
         assert any("fan_id=?" in line for line in plan), (stmt, plan)
 
 
+def case_open_catchup_stored_handles_shared_head_message_id():
+    import open_catchup_decide as decide
+
+    now = datetime.utcnow()
+    shared_mid = 990001
+
+    async def _add_shared():
+        async with get_session() as s:
+            s.add(Message(
+                account_id=AID, fan_id=1, message_id=shared_mid,
+                direction="out", body="mass", created_at=now,
+            ))
+            s.add(Message(
+                account_id=AID, fan_id=2, message_id=shared_mid,
+                direction="out", body="mass", created_at=now,
+            ))
+            await s.commit()
+
+    asyncio.run(_add_shared())
+    rows = [
+        {"withUser": {"id": 1}, "lastMessage": {"id": shared_mid}},
+        {"withUser": {"id": 2}, "lastMessage": {"id": shared_mid}},
+    ]
+    have = asyncio.run(open_catchup.stored(AID, rows))
+    assert have == {(1, shared_mid), (2, shared_mid)}, have
+    assert decide.missing(rows, have) == []
+
+
 _harness.run()

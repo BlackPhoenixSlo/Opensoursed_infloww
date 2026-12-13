@@ -1,6 +1,6 @@
 "use client";
 
-import { useLayoutEffect, type RefObject } from "react";
+import { useLayoutEffect, useRef, type RefObject } from "react";
 
 import { EXIT_GHOST, SWIPED_ATTR } from "@/hooks/layerMarks";
 import { prefersReducedMotion } from "@/hooks/prefersReducedMotion";
@@ -11,9 +11,13 @@ const MAX_NODES = 1500;
 const LIVE_MEDIA = "video, audio, iframe, canvas, object, embed";
 
 export function useExitGhost(active: boolean, ...refs: RefObject<HTMLElement | null>[]) {
+  const refsRef = useRef(refs);
+  refsRef.current = refs;
+  const lookRef = useRef<(() => void) | null>(null);
+
   useLayoutEffect(() => {
     if (!active) return;
-    const seen: ({ node: HTMLElement; parent: ParentNode | null } | null)[] = refs.map(() => null);
+    const seen: ({ node: HTMLElement; parent: ParentNode | null } | null)[] = refsRef.current.map(() => null);
     const scrolled = new Map<Element, [number, number]>();
     const onScroll = (e: Event) => {
       const t = e.target;
@@ -24,7 +28,7 @@ export function useExitGhost(active: boolean, ...refs: RefObject<HTMLElement | n
       else scrolled.delete(t);
     };
     const bound = new Set<HTMLElement>();
-    const look = () => refs.forEach((r, i) => {
+    const look = () => refsRef.current.forEach((r, i) => {
       const node = r.current;
       if (!node?.parentNode) return;
       seen[i] = { node, parent: node.parentNode };
@@ -33,9 +37,11 @@ export function useExitGhost(active: boolean, ...refs: RefObject<HTMLElement | n
         node.addEventListener("scroll", onScroll, { capture: true, passive: true });
       }
     });
+    lookRef.current = look;
     look();
     const frame = requestAnimationFrame(look);
     return () => {
+      lookRef.current = null;
       cancelAnimationFrame(frame);
       look();
       for (const node of bound) node.removeEventListener("scroll", onScroll, { capture: true });
@@ -45,8 +51,11 @@ export function useExitGhost(active: boolean, ...refs: RefObject<HTMLElement | n
       }
       scrolled.clear();
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active]);
+
+  useLayoutEffect(() => {
+    if (active) lookRef.current?.();
+  });
 }
 
 function leaveGhost(node: HTMLElement, parent: ParentNode | null, scrolled: Map<Element, [number, number]>) {

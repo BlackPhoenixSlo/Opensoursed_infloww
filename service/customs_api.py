@@ -137,33 +137,35 @@ async def _unmarked(allowed: list[str] | None,
     since = datetime.utcnow() - timedelta(days=_REVIEW_DAYS)
     async with get_session() as s:
         qual_q = (
-            select(Transaction.fan_id)
+            select(Transaction.account_id, Transaction.fan_id)
             .where(
                 Transaction.kind.in_(_customs.ORDER_KINDS),
                 Transaction.status.in_(_customs.SETTLED_STATUSES),
                 Transaction.occurred_at >= since,
                 Transaction.fan_id.is_not(None),
+                Transaction.amount_cents > 0,
             )
-            .group_by(Transaction.fan_id)
+            .group_by(Transaction.account_id, Transaction.fan_id)
             .having(func.sum(Transaction.amount_cents) >= _customs.MIN_CENTS)
         )
         if allowed is not None:
             qual_q = qual_q.where(Transaction.account_id.in_(allowed))
-        qual_fids = sorted({int(f) for (f,) in (await s.execute(qual_q)).all() if f is not None})
-        if not qual_fids:
+        qual_pairs = sorted({
+            (a, int(f))
+            for a, f in (await s.execute(qual_q)).all()
+            if f is not None and (a, int(f)) not in already
+        })
+        if not qual_pairs:
             return []
 
         tips = []
-        for chunk in _chunks(qual_fids):
-            q = _order_tips_q(
+        for chunk in _chunks(qual_pairs):
+            tips.extend((await s.execute(_order_tips_q(
                 Transaction.occurred_at >= since,
                 Transaction.fan_id.is_not(None),
-                Transaction.fan_id.in_(chunk),
-            )
-            if allowed is not None:
-                q = q.where(Transaction.account_id.in_(allowed))
-            tips.extend((await s.execute(q)).all())
-        if len(qual_fids) > _KEY_CHUNK:
+                tuple_(Transaction.account_id, Transaction.fan_id).in_(chunk),
+            ))).all())
+        if len(qual_pairs) > _KEY_CHUNK:
             tips.sort(key=lambda r: r[3], reverse=True)
         if not tips:
             return []

@@ -273,6 +273,7 @@ export function NotificationBellPanel({
                   accountId={m.accountId}
                   accountLabel={showAccountTag ? (accountLabel.get(m.accountId) ?? null) : null}
                   onOpenFan={openFan && ((tab) => dispatch({ type: "tabsFull", full: openFan(tab) === "full" }))}
+                  isLast={i === merged.length - 1}
                 />
               ))}
             </div>

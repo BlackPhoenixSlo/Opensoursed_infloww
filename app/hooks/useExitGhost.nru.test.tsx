@@ -64,4 +64,35 @@ describe("useExitGhost scoped scroll + read-before-insert (NRU)", () => {
     expect(ghost).not.toBeNull();
     expect(origDesc.get!.call(ghost.querySelector('[data-testid="inner-scroller"]')!)).toBe(95);
   });
+
+  it("captures scroll offsets for an overlay whose ref mounts lazily after the first frame", () => {
+    vi.useFakeTimers();
+    try {
+      function LazyLayer({ open, ready, keepMounted = false }: { open: boolean; ready: boolean; keepMounted?: boolean }) {
+        const ref = useRef<HTMLDivElement>(null);
+        useExitGhost(open, ref);
+        return (
+          <div data-testid="host">
+            {((open && ready) || keepMounted) && (
+              <div ref={ref} data-testid="lazy-layer">
+                <div data-testid="lazy-scroller"><span>item</span></div>
+              </div>
+            )}
+          </div>
+        );
+      }
+      const { rerender, getByTestId } = render(<LazyLayer open ready={false} />);
+      vi.advanceTimersByTime(100);
+      rerender(<LazyLayer open ready />);
+      const inner = getByTestId("lazy-scroller");
+      inner.scrollTop = 77;
+      inner.dispatchEvent(new Event("scroll"));
+      rerender(<LazyLayer open={false} ready keepMounted />);
+      const ghost = document.querySelector(`.${EXIT_GHOST}`) as HTMLElement;
+      expect(ghost).not.toBeNull();
+      expect(ghost.querySelector('[data-testid="lazy-scroller"]')!.scrollTop).toBe(77);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

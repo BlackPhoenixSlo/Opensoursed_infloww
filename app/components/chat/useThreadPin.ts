@@ -5,7 +5,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 
 import type { OFMessage } from "@/lib/relay";
 import {
-  afterRender, AUTO_PIN_BACKSTOP_MS, distanceFromBottom, mayLoadOlder, nothingToPin, onScrollDecision,
+  afterRender, atBottom, AUTO_PIN_BACKSTOP_MS, distanceFromBottom, mayLoadOlder, nothingToPin, onScrollDecision,
   rowsPrepended, SENTINEL_MARGIN_PX, touchReleases, type Point, type Scroll,
 } from "./threadPin";
 
@@ -37,7 +37,13 @@ export function useThreadPin({
   const committedRef = useRef<OFMessage[] | null>(null);
   const snapshotRef = useRef<{ for: OFMessage[]; pre: Scroll | null } | null>(null);
   if (messages !== committedRef.current && snapshotRef.current?.for !== messages) {
-    const c = containerRef.current;
+    const prev = committedRef.current;
+    const needSnapshot =
+      !firstLoadPendingRef.current &&
+      lastLenRef.current > 0 &&
+      messages.length > 0 &&
+      (messages.length !== lastLenRef.current || (prev != null && rowsPrepended(prev, messages)));
+    const c = needSnapshot ? containerRef.current : null;
     snapshotRef.current = {
       for: messages,
       pre: c ? { scrollHeight: c.scrollHeight, scrollTop: c.scrollTop, clientHeight: c.clientHeight } : null,
@@ -45,6 +51,7 @@ export function useThreadPin({
   }
   // Our own scrollTop writes emit `scroll` like a user scroll; this flag lets onScroll ignore them.
   const programmaticScrollRef = useRef(false);
+  const atBottomRef = useRef(true);
 
   const releasePin = useCallback(() => {
     firstLoadPendingRef.current = false;
@@ -58,14 +65,23 @@ export function useThreadPin({
     snapshotRef.current = null;
     const c = containerRef.current;
     if (!c) return;
+    const prepended = rowsPrepended(prev, messages);
+    if (!firstLoadPendingRef.current && lastLenRef.current > 0 && messages.length === lastLenRef.current && !prepended) {
+      if (atBottomRef.current) {
+        programmaticScrollRef.current = true;
+        c.scrollTop = c.scrollHeight;
+      }
+      return;
+    }
     const d = afterRender({
       prevLen: lastLenRef.current, len: messages.length,
-      pre, scrollHeight: c.scrollHeight, prepended: rowsPrepended(prev, messages),
+      pre, scrollHeight: prepended ? c.scrollHeight : 0, prepended,
     });
     lastLenRef.current = messages.length;
     if (d.kind === "initial") {
       const pinBottom = () => {
         programmaticScrollRef.current = true;
+        atBottomRef.current = true;
         c.scrollTop = c.scrollHeight;
       };
       pinBottom();
@@ -74,11 +90,17 @@ export function useThreadPin({
     }
     if (firstLoadPendingRef.current) {
       programmaticScrollRef.current = true;
+      atBottomRef.current = true;
       c.scrollTop = c.scrollHeight;
       return;
     }
-    if (d.kind === "pin") c.scrollTop = c.scrollHeight;
-    else if (d.kind === "anchor") c.scrollTop = d.top;
+    if (d.kind === "pin") {
+      programmaticScrollRef.current = true;
+      atBottomRef.current = true;
+      c.scrollTop = c.scrollHeight;
+    } else if (d.kind === "anchor") {
+      c.scrollTop = d.top;
+    }
   }, [messages, releasePin]);
 
   const hasMessages = messages.length > 0;
@@ -98,6 +120,7 @@ export function useThreadPin({
       const c = containerRef.current;
       if (c && firstLoadPendingRef.current) {
         programmaticScrollRef.current = true;
+        atBottomRef.current = true;
         c.scrollTop = c.scrollHeight;
       }
     });
@@ -157,10 +180,12 @@ export function useThreadPin({
     c.addEventListener("touchmove", onTouchMove, { passive: true });
     c.addEventListener("keydown", release);
     const onScroll = () => {
+      const distance = distanceFromBottom(c);
+      atBottomRef.current = atBottom(distance);
       const d = onScrollDecision({
         programmatic: programmaticScrollRef.current,
         pending: firstLoadPendingRef.current,
-        distance: distanceFromBottom(c),
+        distance,
       });
       setShowJumpLatest(d.showJump);
       programmaticScrollRef.current = false;

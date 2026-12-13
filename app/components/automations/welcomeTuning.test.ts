@@ -362,4 +362,12 @@ describe("tuningMetaOf", () => {
   ])("%s → null, so the page hides the settings", (_n, knob) => {
     expect(tuningMetaOf(knob as never)).toBeNull();
   });
+  it("skips a numeric key absent from older backend metadata without throwing", () => {
+    const { bot_max_fan_messages: _d, ...oldDefaults } = DEFAULTS;
+    const { bot_max_fan_messages: _l, ...oldLimits } = META.limits;
+    const oldMeta = tuningMetaOf({ default: oldDefaults, limits: oldLimits })!;
+    const d = draftOf(undefined, oldMeta);
+    expect(tuningErrors(d, oldMeta)).toEqual({});
+    expect(buildTuning(d, oldMeta)).toEqual({});
+  });
 });

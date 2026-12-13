@@ -9,14 +9,13 @@ export const TAB_MAX_PX = 260;
 export const ONE_ROW_MIN_PX = 132;
 export const SHORT_NAME_MIN_PX = 96;
 
-export const REJOIN_MARGIN_PX = 36;
+export const REJOIN_MARGIN_PX = 120;
 
-/** One row un-stacks the header controls, which narrows the strip; `wasTwo` adds a margin before rejoining so the strip cannot flap. */
 export function stripLayout(width: number, count: number, pref: RowsPref, wasTwo = false): StripLayout {
   if (width <= 0 || count === 0) return { density: "full", rows: 1, columns: Math.max(count, 1) };
   const base = pref === "two" ? ONE_ROW_MIN_PX : pref === "auto" ? SHORT_NAME_MIN_PX : 0;
-  const splitBelow = base && wasTwo ? base + REJOIN_MARGIN_PX : base;
-  const rows = count > 1 && width / count < splitBelow ? 2 : 1;
+  const minWidth = base ? count * base + (wasTwo ? REJOIN_MARGIN_PX : 0) : 0;
+  const rows = count > 1 && width < minWidth ? 2 : 1;
   const columns = Math.ceil(count / rows);
   const perTab = width / columns;
   return { density: perTab >= ONE_ROW_MIN_PX ? "full" : perTab >= SHORT_NAME_MIN_PX ? "short" : "tight", rows, columns };

@@ -171,7 +171,14 @@ export function useRosterCountsRead() {
   const sinceOf = q.data?.sinceOf;
   const bumpSince = useCallback((id: string) => sinceOf?.[id] ?? -Infinity, [sinceOf]);
   useEffect(() => {
-    for (const [id, at] of Object.entries(sinceOf ?? {})) dispatchRosterBumps(qc, { type: "settled", accountIds: [id], since: at });
+    if (!sinceOf) return;
+    const byAt = new Map<number, string[]>();
+    for (const [id, at] of Object.entries(sinceOf)) {
+      let list = byAt.get(at);
+      if (!list) byAt.set(at, (list = []));
+      list.push(id);
+    }
+    for (const [at, accountIds] of byAt) dispatchRosterBumps(qc, { type: "settled", accountIds, since: at });
   }, [qc, sinceOf]);
   const cells = cellMode();
   const settled = cells

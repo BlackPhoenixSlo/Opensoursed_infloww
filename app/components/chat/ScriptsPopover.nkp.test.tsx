@@ -15,9 +15,13 @@ vi.mock("@/lib/relay", async (orig) =>
 vi.mock("./VaultPicker", async () =>
   (await import("./composerTestHarness")).vaultPickerStubModule);
 
+import { createElement, createRef } from "react";
 import { QueryClient } from "@tanstack/react-query";
 import type { SavedReply } from "@/lib/relay";
-import { renderComposer, resetComposerHarness, routeRelay } from "./composerTestHarness";
+import { refreshFanSent } from "@/lib/savedRepliesKeys";
+import { renderWithProviders } from "@/test-utils";
+import { TemplatePicker, type TemplatePickerAnchor } from "./TemplatePicker";
+import { HARNESS_FAN, HARNESS_FAN_SENT, renderComposer, resetComposerHarness, routeRelay, routeRelayExact } from "./composerTestHarness";
 
 const BIG_LIST: SavedReply[] = Array.from({ length: 120 }, (_, i) => ({
   id: i + 1,
@@ -90,5 +94,93 @@ describe("NKP guard: ScriptsPopover open budget", () => {
     expect(cardStyleReads).toHaveLength(0);
     expect(dlg.querySelectorAll('[data-track="script-card"]').length).toBeLessThanOrEqual(24);
     expect(rectSpy.mock.calls.length).toBeLessThanOrEqual(1);
+  });
+
+  it("revalidates stale native welcome template on reopen and does not fetch fan-sent while closed", async () => {
+    resetComposerHarness();
+    let welcomeText = "Welcome v1";
+    let templateGets = 0;
+    let fanSentGets = 0;
+    routeRelay("/admin/saved-replies/sequences", () => ({ list: [] }));
+    routeRelay("/admin/saved-replies/stats", () => ({ stats: [] }));
+    routeRelay("/admin/saved-replies", () => ({ list: BIG_LIST.slice(0, 2) }));
+    routeRelay("/messages/templates", () => {
+      templateGets += 1;
+      return [{ id: 1, template: "reply_on_subscribe", text: welcomeText, displayText: welcomeText, mediaCount: 0, media: [], price: 0 }];
+    });
+    routeRelayExact(HARNESS_FAN_SENT, () => {
+      fanSentGets += 1;
+      return { list: [] };
+    });
+    const qc = ownerCache();
+    await renderComposer({}, qc);
+    const pill = screen.getByRole("button", { name: "Scripts" });
+
+    fireEvent.click(pill);
+    const dlg1 = await screen.findByRole("dialog", { name: "Scripts" });
+    await waitFor(() => expect(within(dlg1).getByText("Welcome v1")).toBeInTheDocument());
+    expect(templateGets).toBe(1);
+    const fanSentAfterOpen = fanSentGets;
+    expect(fanSentAfterOpen).toBeGreaterThanOrEqual(1);
+
+    fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Scripts" })).toBeNull());
+
+    await refreshFanSent(qc, "acct-1", HARNESS_FAN);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(fanSentGets).toBe(fanSentAfterOpen);
+
+    welcomeText = "Welcome v2";
+    qc.invalidateQueries({ queryKey: ["templates", "acct-1"], refetchType: "none" });
+
+    fireEvent.click(pill);
+    const dlg2 = await screen.findByRole("dialog", { name: "Scripts" });
+    await waitFor(() => expect(within(dlg2).getByText("Welcome v2")).toBeInTheDocument());
+    expect(templateGets).toBe(2);
+    expect(fanSentGets).toBeGreaterThan(fanSentAfterOpen);
+  });
+
+  it("re-measures button rect on cold first mount if button moved while lazy chunk loaded", async () => {
+    const rootRef = createRef<HTMLDivElement>();
+    const buttonRef = createRef<HTMLButtonElement>();
+    const staleRect = { top: 100, bottom: 132, left: 100, right: 180, width: 80, height: 32, x: 100, y: 100, toJSON: () => ({}) } as DOMRect;
+    const movedRect = { top: 500, bottom: 532, left: 400, right: 480, width: 80, height: 32, x: 400, y: 500, toJSON: () => ({}) } as DOMRect;
+    const anchor: TemplatePickerAnchor = { rootRef, buttonRef, pillClicks: 1, rectRef: { current: staleRect } };
+    const qc = ownerCache();
+    renderWithProviders(
+      createElement(
+        "div",
+        { ref: rootRef },
+        createElement("button", {
+          ref: (el: HTMLButtonElement | null) => {
+            (buttonRef as { current: HTMLButtonElement | null }).current = el;
+            if (el) el.getBoundingClientRect = () => movedRect;
+          },
+          type: "button",
+        }, "Scripts"),
+        createElement(TemplatePicker, { accountId: "acct-1", onPick: vi.fn(), messagesPro: true, externalAnchor: anchor }),
+      ),
+      qc,
+    );
+    const dlg = await screen.findByRole("dialog", { name: "Scripts" });
+    expect(Number.parseFloat(dlg.style.bottom)).toBe(window.innerHeight - movedRect.top + 8);
+  });
+
+  it("re-measures button rect on warm reopen when viewport resized or activated by keyboard", async () => {
+    await renderComposer({}, ownerCache());
+    const pill = screen.getByRole("button", { name: "Scripts" });
+    let curRect = { top: 100, bottom: 132, left: 100, right: 180, width: 80, height: 32, x: 100, y: 100, toJSON: () => ({}) } as DOMRect;
+    pill.getBoundingClientRect = () => curRect;
+
+    fireEvent.click(pill);
+    await screen.findByRole("dialog", { name: "Scripts" });
+    fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Scripts" })).toBeNull());
+
+    fireEvent.pointerEnter(pill);
+    curRect = { top: 500, bottom: 532, left: 400, right: 480, width: 80, height: 32, x: 400, y: 500, toJSON: () => ({}) } as DOMRect;
+    fireEvent.click(pill, { detail: 0 });
+    const dlg = await screen.findByRole("dialog", { name: "Scripts" });
+    expect(Number.parseFloat(dlg.style.bottom)).toBe(window.innerHeight - curRect.top + 8);
   });
 });

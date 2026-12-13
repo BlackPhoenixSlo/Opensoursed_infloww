@@ -1,7 +1,7 @@
 "use client";
 
 
-import { memo, useCallback, useLayoutEffect, useRef, useState, type DragEvent, type RefObject } from "react";
+import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type RefObject } from "react";
 import { ArrowUpDown, EyeOff, UserX } from "lucide-react";
 
 import { CreatorPlatformBadge } from "@/components/shell/PlatformBadge";
@@ -129,6 +129,11 @@ export function CreatorTabs({ pref, onRows }: { pref: RowsPref; onRows?: (rows: 
     focusNext.current = { tab: accountId };
   };
 
+  const listRows = useMemo(() => [
+    ...open.map((account) => ({ account, opened: true, circle: circles[account.id], amber: ambers[account.id] })),
+    ...store.closed.map((account) => ({ account, opened: false, circle: circles[account.id], amber: ambers[account.id] })),
+  ], [open, store.closed, circles, ambers]);
+
   return (
     <>
       {missing?.length > 0 && <MissingCells cells={missing} />}
@@ -180,10 +185,7 @@ export function CreatorTabs({ pref, onRows }: { pref: RowsPref; onRows?: (rows: 
         })}
       </div>
       <CreatorList
-        rows={[
-          ...open.map((account) => ({ account, opened: true, circle: circles[account.id], amber: ambers[account.id] })),
-          ...store.closed.map((account) => ({ account, opened: false, circle: circles[account.id], amber: ambers[account.id] })),
-        ]}
+        rows={listRows}
         addRef={addRef}
         onPick={reopenTab}
       />

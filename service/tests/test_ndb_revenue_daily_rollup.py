@@ -110,6 +110,62 @@ async def _run() -> None:
             mid_tz = await stats._day_sums(s, ("kind",), ZoneInfo("America/New_York"), **mid_scope)
             assert sum(r["gross_cents"] for r in mid_daily) == 5500
             assert sum(r["gross_cents"] for r in mid_tz) == 5500
+
+        mixed_case_aid = "acct_ndb_case"
+        multi_cur_aid = "acct_ndb_multi"
+        async with get_session() as s:
+            s.add_all([
+                Account(id=mixed_case_aid, nickname="Case USD"),
+                Account(id=multi_cur_aid, nickname="Multi Cur"),
+                Transaction(
+                    account_id=mixed_case_aid, fan_id=10, kind="tip", amount_cents=1000, net_cents=800,
+                    currency="USD", occurred_at=datetime(2026, 11, 16, 10, 10, 0),
+                    status="cleared", source="ledger",
+                ),
+                Transaction(
+                    account_id=mixed_case_aid, fan_id=11, kind="tip", amount_cents=700, net_cents=560,
+                    currency="usd", occurred_at=datetime(2026, 11, 16, 10, 20, 0),
+                    status="cleared", source="ledger",
+                ),
+                Transaction(
+                    account_id=multi_cur_aid, fan_id=12, kind="tip", amount_cents=900, net_cents=720,
+                    currency="USD", occurred_at=datetime(2026, 11, 16, 10, 15, 0),
+                    status="cleared", source="ledger",
+                ),
+                Transaction(
+                    account_id=multi_cur_aid, fan_id=13, kind="tip", amount_cents=400, net_cents=320,
+                    currency="EUR", occurred_at=datetime(2026, 11, 16, 10, 25, 0),
+                    status="cleared", source="ledger",
+                ),
+            ])
+        async with get_session() as s:
+            led_case = tx_rollup.Ledger({}, frozenset({mixed_case_aid}))
+            rows_case = await tx_rollup.window_sums(
+                s, ("kind",),
+                account_ids=[mixed_case_aid],
+                start=datetime(2026, 11, 16, 10, 5, 0),
+                end=datetime(2026, 11, 16, 10, 30, 0),
+                ledger=led_case,
+                currency=tx_rollup.SPLIT,
+                where={"status": ("cleared", "pending")},
+            )
+            assert len(rows_case) == 1, rows_case
+            assert rows_case[0].currency == "USD" and rows_case[0].gross_cents == 1700, rows_case
+
+            led_mix = await tx_rollup.ledger(s, [mixed_case_aid, multi_cur_aid])
+            led_mix = tx_rollup.Ledger({**led_mix.codes, mixed_case_aid: "USD"}, frozenset({mixed_case_aid}))
+            rows_mix = await tx_rollup.window_sums(
+                s, ("kind",),
+                account_ids=[mixed_case_aid, multi_cur_aid],
+                start=datetime(2026, 11, 16, 10, 5, 0),
+                end=datetime(2026, 11, 16, 10, 30, 0),
+                ledger=led_mix,
+                currency=tx_rollup.SPLIT,
+                where={"status": ("cleared", "pending")},
+            )
+            by_cur = {r.currency: r.gross_cents for r in rows_mix}
+            assert len(rows_mix) == len(by_cur), rows_mix
+            assert by_cur == {"USD": 1700, None: 1300}, by_cur
     finally:
         event.remove(engine.sync_engine, "before_cursor_execute", _on_exec)
 

@@ -269,10 +269,11 @@ export function MessagesPro({ deepLink }: { deepLink?: MessagesProDeepLink } = {
   const warmVault = useAccountVaultWarm();
   const vaultWarmId = warmId ?? (scope.kind === "all" && linkState !== "settling" ? selected?.accountId ?? null : null);
   const warmThumbs = warmId !== null;
+  const warmFanId = selected?.accountId === vaultWarmId ? selected.fanId : null;
   useEffect(() => {
     if (vaultWarmId === null) return;
-    return afterDelayThenIdle(1500, () => warmVault(vaultWarmId, { thumbs: warmThumbs }));
-  }, [vaultWarmId, warmThumbs, warmVault]);
+    return afterDelayThenIdle(1500, () => warmVault(vaultWarmId, { thumbs: warmThumbs, fanId: warmFanId }));
+  }, [vaultWarmId, warmThumbs, warmFanId, warmVault]);
   useEffect(() => {
     if (warmId === null) return;
     return afterDelayThenIdle(15_000, () => {

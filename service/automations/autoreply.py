@@ -542,6 +542,15 @@ async def _inbound_id(account_id: str, fan_id: int, inbound_at) -> int | None:
             .order_by(Message.message_id.desc()).limit(1))).scalar()
 
 
+async def _inbound_live(account_id: str, fan_id: int, message_id: int) -> bool:
+    async with get_session() as s:
+        return (await s.execute(
+            select(Message.message_id).where(
+                Message.account_id == str(account_id), Message.fan_id == int(fan_id),
+                Message.message_id == int(message_id), Message.direction == "in",
+                Message.is_unsent.is_(False)).limit(1))).first() is not None
+
+
 # autoreply ignores skip_list except this reason: the 7d undeliverable pause expires and a dead fan would be re-generated and re-failed.
 async def _load_unreachable_ids(account_id: str) -> set[int]:
     async with get_session() as s:
@@ -558,48 +567,51 @@ async def _load_cand_batch(
     if not cands:
         return {}, {}, {}
     aid = str(account_id)
-    fids = [int(f.fan_id) for f, _ in cands]
-    min_in = min(t for _, t in cands)
+    states: dict[int, AutoreplyState] = {}
+    triggers: dict[tuple[int, datetime], int] = {}
+    max_out: dict[int, datetime] = {}
     async with get_session() as s:
-        states = {
-            int(st.fan_id): st
+        for i in range(0, len(cands), 400):
+            chunk = cands[i:i + 400]
+            fids = [int(f.fan_id) for f, _ in chunk]
+            min_in = min(t for _, t in chunk)
             for st in (await s.execute(
                 select(AutoreplyState).where(
                     AutoreplyState.account_id == aid,
                     AutoreplyState.fan_id.in_(fids),
                 )
-            )).scalars().all()
-        }
-        triggers: dict[tuple[int, datetime], int] = {}
-        if need_triggers:
-            in_times = list({t for _, t in cands})
-            for fid, ts, mid in (await s.execute(
-                select(Message.fan_id, Message.created_at, func.max(Message.message_id))
+            )).scalars().all():
+                states[int(st.fan_id)] = st
+            if need_triggers:
+                in_times = list({t for _, t in chunk})
+                for fid, ts, mid in (await s.execute(
+                    select(Message.fan_id, Message.created_at, func.max(Message.message_id))
+                    .where(
+                        Message.account_id == aid,
+                        Message.fan_id.in_(fids),
+                        Message.direction == "in",
+                        Message.is_unsent.is_(False),
+                        Message.created_at.in_(in_times),
+                    )
+                    .group_by(Message.fan_id, Message.created_at)
+                )).all():
+                    if ts is not None and mid is not None:
+                        triggers[(int(fid), ts)] = int(mid)
+            for fid, ts in (await s.execute(
+                select(Message.fan_id, func.max(Message.created_at))
                 .where(
                     Message.account_id == aid,
                     Message.fan_id.in_(fids),
-                    Message.direction == "in",
+                    Message.direction == "out",
                     Message.is_unsent.is_(False),
-                    Message.created_at.in_(in_times),
+                    Message.created_at > min_in,
                 )
-                .group_by(Message.fan_id, Message.created_at)
+                .group_by(Message.fan_id)
             )).all():
-                if ts is not None and mid is not None:
-                    triggers[(int(fid), ts)] = int(mid)
-        max_out: dict[int, datetime] = {}
-        for fid, ts in (await s.execute(
-            select(Message.fan_id, func.max(Message.created_at))
-            .where(
-                Message.account_id == aid,
-                Message.fan_id.in_(fids),
-                Message.direction == "out",
-                Message.is_unsent.is_(False),
-                Message.created_at > min_in,
-            )
-            .group_by(Message.fan_id)
-        )).all():
-            if ts is not None:
-                max_out[int(fid)] = ts
+                if ts is not None:
+                    prev = max_out.get(int(fid))
+                    if prev is None or ts > prev:
+                        max_out[int(fid)] = ts
     return states, triggers, max_out
 
 
@@ -718,13 +730,16 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
             continue
 
         # reply_gap holds across messages; the spell anchor dedupes the same waiting message.
-        st = states_by_fan.get(fid)
+        st = await _load_state(account_id, fid) if waited_for_llm else states_by_fan.get(fid)
         if st is not None and st.last_nudge_at and (now - st.last_nudge_at) < reply_gap:
             skipped_cap += 1
             continue
         # Per-message dedup: don't cover the SAME waiting message twice (a new fan
         # message → new anchor → fresh spell, so it can be covered after the gap).
-        trigger = triggers_by_key.get((fid, inbound_at)) if cells else None
+        trigger = (
+            await _inbound_id(account_id, fid, inbound_at) if waited_for_llm
+            else triggers_by_key.get((fid, inbound_at))
+        ) if cells else None
         if cells and trigger is None:
             fan_refusals["no_anchor"] = fan_refusals.get("no_anchor", 0) + 1
             continue
@@ -756,9 +771,17 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
 
         # Never sets a cooldown (must not freeze siblings): a confirmed send keeps the lease to expire by TTL, anything else releases it.
         sent_ok = False
+        waited_for_llm = True
         try:
             rows = await _history(account_id, fid, tail)
             waiting = _waiting_turn(rows)
+            if not waiting:
+                skipped_raced += 1
+                continue
+            anchor_id = trigger if cells else int(waiting[-1][4])
+            if cells and anchor_id not in {int(r[4]) for r in waiting}:
+                fan_refusals["no_anchor"] = fan_refusals.get("no_anchor", 0) + 1
+                continue
             photo_rows = [r for r in waiting if r[2] > 0]
             photo_only = bool(photo_rows) and not any(r[1] for r in waiting)
             if photo_only and skip_photo_only:
@@ -860,6 +883,12 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
             if not await _fan_still_waiting(account_id, fid, inbound_at):
                 skipped_raced += 1
                 continue
+            if not await _inbound_live(account_id, fid, anchor_id):
+                if cells:
+                    fan_refusals["no_anchor"] = fan_refusals.get("no_anchor", 0) + 1
+                else:
+                    skipped_raced += 1
+                continue
 
             anchor = None if trigger is None else f"in:{trigger}:n{nudges}"
             lost = None
@@ -873,6 +902,14 @@ async def run(account_id: str, payload: dict, *, run_id: int) -> dict:
                     if not sent_ok:
                         raise
                     lost = e
+                    break
+                if not await _inbound_live(account_id, fid, anchor_id):
+                    dm_rate.release(account_id)
+                    if not sent_ok:
+                        if cells:
+                            fan_refusals["no_anchor"] = fan_refusals.get("no_anchor", 0) + 1
+                        else:
+                            skipped_raced += 1
                     break
                 try:
                     result = await asyncio.to_thread(lambda i=idx, p=part: send_ops.automated_sync(

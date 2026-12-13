@@ -41,10 +41,10 @@ const byName = (list: SavedReplySequenceMeta[]): ReadonlyMap<string, SavedReplyS
 export const statsMap = (rows: readonly ScriptStatRow[]): ScriptStats =>
   new Map(rows.map((r) => [r.id, { sends: r.sends, paidSends: r.paid_sends, buys: r.buys, revenueCents: r.revenue_cents }]));
 
-export function useSavedReplySequences(accountId: string | null) {
+export function useSavedReplySequences(accountId: string | null, enabled = true) {
   return useQuery<SavedReplySequenceMeta[], Error, ReadonlyMap<string, SavedReplySequenceMeta>>({
     queryKey: [KEY, accountId, "sequences"],
-    enabled: !!accountId,
+    enabled: !!accountId && enabled,
     queryFn: async () =>
       (await relay.get<{ list: SavedReplySequenceMeta[] }>(
         `/admin/saved-replies/sequences?account_id=${encodeURIComponent(accountId!)}`,
@@ -73,11 +73,11 @@ export function useScriptStats(accountId: string | null, enabled = true): Script
 export { fanSentKey, markScriptSent, refreshFanSent };
 
 export function useFanSentScripts(
-  accountId: string | null, fanId: FanId | null,
+  accountId: string | null, fanId: FanId | null, enabled = true,
 ): FanSentScript[] | undefined {
   const q = useQuery<FanSentScript[]>({
     queryKey: fanSentKey(accountId, fanId),
-    enabled: !!accountId && fanId != null,
+    enabled: !!accountId && fanId != null && enabled,
     queryFn: async ({ signal }) =>
       (await relay.get<{ list: FanSentScript[] }>(
         `/admin/saved-replies/fan-sent?account_id=${encodeURIComponent(accountId!)}&fan_id=${encodeURIComponent(String(fanId))}`,

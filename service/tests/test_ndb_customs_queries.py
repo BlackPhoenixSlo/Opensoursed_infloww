@@ -93,78 +93,124 @@ def _seed_sample() -> str:
 ACCT = _seed_sample()
 
 
-def _plan(sql: str, params: tuple = ()) -> list[str]:
+def _plan(sql: str, params=()) -> list[str]:
     c = sqlite3.connect(str(_harness.DB_PATH))
     try:
-        return [r[3] for r in c.execute(f"EXPLAIN QUERY PLAN {sql}", params).fetchall()]
+        p = tuple(params) if isinstance(params, (list, tuple)) else ()
+        return [r[3] for r in c.execute(f"EXPLAIN QUERY PLAN {sql}", p).fetchall()]
     finally:
         c.close()
 
 
-def case_owed_fans_uses_partial_index():
-    p_inbox = _plan(
-        "SELECT fan_id FROM fans WHERE account_id = ? AND customs_owed_at IS NOT NULL",
-        (ACCT,),
-    )
-    assert any(FANS_IX in line and "COVERING" in line for line in p_inbox), p_inbox
+def _capture_selects(fn):
+    seen: list[tuple[str, object]] = []
 
-    p_list = _plan(
-        "SELECT account_id, fan_id, customs_owed_at, of_display_name, of_username, lifetime_spend_cents "
-        "FROM fans WHERE customs_owed_at IS NOT NULL AND account_id IN (?)",
-        (ACCT,),
-    )
-    assert any(FANS_IX in line for line in p_list), p_list
+    def _on_exec(_conn, _cur, stmt, params, _ctx, _em):
+        s = " ".join(stmt.split())
+        if s.upper().startswith("SELECT"):
+            seen.append((s, params))
+
+    event.listen(engine.sync_engine, "before_cursor_execute", _on_exec)
+    try:
+        res = fn()
+    finally:
+        event.remove(engine.sync_engine, "before_cursor_execute", _on_exec)
+    return res, seen
+
+
+def case_owed_fans_uses_partial_index():
+    import read_cache
+    read_cache.invalidate_all()
+    owed_ids, inbox_sql = _capture_selects(lambda: asyncio.run(_customs.owed_fan_ids(ACCT)))
+    assert owed_ids == {1}, owed_ids
+    fan_inbox = [(s, p) for s, p in inbox_sql if "FROM fans" in s]
+    assert len(fan_inbox) == 1, fan_inbox
+    p_inbox = _plan(*fan_inbox[0])
+    assert any(FANS_IX in line and "COVERING" in line for line in p_inbox), (fan_inbox[0][0], p_inbox)
+
+    with sa.create_engine(f"sqlite:///{_harness.DB_PATH}").connect() as con:
+        con.execute(sa.text("PRAGMA analysis_limit=400"))
+
+    async def _call_list():
+        orig = customs_api.report_scope_ids
+
+        async def _scope(_aid):
+            return [ACCT], False
+
+        customs_api.report_scope_ids = _scope
+        try:
+            return await customs_api.list_customs(ACCT)
+        finally:
+            customs_api.report_scope_ids = orig
+
+    _res, list_sql = _capture_selects(lambda: asyncio.run(_call_list()))
+    owed_q = [(s, p) for s, p in list_sql if "FROM fans" in s and "customs_owed_at IS NOT NULL" in s]
+    assert len(owed_q) == 1, list_sql
+    p_list = _plan(*owed_q[0])
+    assert any(FANS_IX in line for line in p_list), (owed_q[0][0], p_list)
 
 
 def case_tips_queries_use_covering_index():
-    since = (datetime.utcnow() - timedelta(days=60)).isoformat(sep=" ")
     accts = [ACCT] + [f"ndb_other_{i}" for i in range(1, 10)]
-    ph = ",".join("?" * len(accts))
-    p_qual = _plan(
-        f"SELECT fan_id FROM transactions "
-        f"WHERE kind IN (?) AND status IN (?, ?) AND occurred_at >= ? "
-        f"AND fan_id IS NOT NULL AND account_id IN ({ph}) "
-        f"GROUP BY fan_id HAVING sum(amount_cents) >= 5000",
-        ("tip", "cleared", "pending", since, *accts),
-    )
-    assert any(TX_IX in line and "COVERING" in line for line in p_qual), p_qual
+    _unm, unm_sql = _capture_selects(lambda: asyncio.run(customs_api._unmarked(accts, {(ACCT, 1)})))
+    qual_q = [(s, p) for s, p in unm_sql if "FROM transactions" in s and "GROUP BY" in s]
+    assert len(qual_q) == 1, unm_sql
+    p_qual = _plan(*qual_q[0])
+    assert any(TX_IX in line and "COVERING" in line for line in p_qual), (qual_q[0][0], p_qual)
 
-    p_untracked = _plan(
-        f"SELECT account_id, count(*), max(amount_cents) FROM transactions "
-        f"WHERE kind IN (?) AND amount_cents >= ? AND status IN (?, ?) "
-        f"AND occurred_at >= ? AND account_id IN ({ph}) GROUP BY account_id",
-        ("tip", 5000, "cleared", "pending", since, *accts),
-    )
-    assert any(TX_IX in line and "COVERING" in line for line in p_untracked), p_untracked
+    _unt, unt_sql = _capture_selects(lambda: asyncio.run(customs_api._untracked(accts)))
+    unt_q = [(s, p) for s, p in unt_sql if "FROM transactions" in s and "GROUP BY" in s]
+    assert len(unt_q) == 1, unt_sql
+    p_untracked = _plan(*unt_q[0])
+    assert any(TX_IX in line and "COVERING" in line for line in p_untracked), (unt_q[0][0], p_untracked)
 
 
 def case_unmarked_filters_fans_and_preserves_burst_semantics():
-    seen_fan_sql: list[tuple[str, object]] = []
+    now = datetime.utcnow()
+    other = "ndb_other_1"
 
-    def _capture(conn, cursor, statement, parameters, context, executemany):
-        if "FROM fans" in statement:
-            seen_fan_sql.append((statement, parameters))
+    async def _seed_neg():
+        async with get_session() as s:
+            s.add(Fan(account_id=ACCT, fan_id=301, of_display_name="Fan 301", of_username="fan_301", lifetime_spend_cents=6000))
+            s.add(Fan(account_id=ACCT, fan_id=302, of_display_name="Fan 302", of_username="fan_302", lifetime_spend_cents=6000))
+            s.add(Fan(account_id=other, fan_id=302, of_display_name="Fan 302 Other", of_username="fan_302", lifetime_spend_cents=0))
+            s.add(Transaction(
+                account_id=ACCT, fan_id=301, kind="tip", status="cleared",
+                amount_cents=6_000, occurred_at=now - timedelta(hours=4), message_id=201,
+            ))
+            s.add(Transaction(
+                account_id=ACCT, fan_id=301, kind="tip", status="cleared",
+                amount_cents=-2_000, occurred_at=now - timedelta(hours=1), message_id=202,
+            ))
+            s.add(Transaction(
+                account_id=ACCT, fan_id=302, kind="tip", status="cleared",
+                amount_cents=6_000, occurred_at=now - timedelta(hours=3), message_id=203,
+            ))
+            s.add(Transaction(
+                account_id=other, fan_id=302, kind="tip", status="cleared",
+                amount_cents=-2_000, occurred_at=now - timedelta(hours=1), message_id=204,
+            ))
+            await s.commit()
 
-    event.listen(engine.sync_engine, "before_cursor_execute", _capture)
-    try:
-        unmarked = asyncio.run(customs_api._unmarked([ACCT], {(ACCT, 1)}))
-    finally:
-        event.remove(engine.sync_engine, "before_cursor_execute", _capture)
+    asyncio.run(_seed_neg())
 
-    assert [r["fan_id"] for r in unmarked] == [2], unmarked
-    assert unmarked[0]["tip_cents"] == 6_000, unmarked[0]
-    assert unmarked[0]["display_name"] == "Fan 2", unmarked[0]
-    assert unmarked[0]["of_username"] == "fan_2", unmarked[0]
+    unmarked, seen = _capture_selects(lambda: asyncio.run(customs_api._unmarked([ACCT, other], {(ACCT, 1)})))
+    by_fid = {r["fan_id"]: r for r in unmarked}
+    assert set(by_fid) == {2, 301, 302}, unmarked
+    assert by_fid[2]["tip_cents"] == 6_000, by_fid[2]
+    assert by_fid[2]["display_name"] == "Fan 2", by_fid[2]
+    assert by_fid[2]["of_username"] == "fan_2", by_fid[2]
+    assert by_fid[301]["tip_cents"] == 6_000, by_fid[301]
+    assert by_fid[302]["tip_cents"] == 6_000, by_fid[302]
+
+    seen_fan_sql = [(s, p) for s, p in seen if "FROM fans" in s]
     assert len(seen_fan_sql) == 1, seen_fan_sql
-    stmt, _params = seen_fan_sql[0]
+    stmt, params = seen_fan_sql[0]
     assert "raw_json" not in stmt, stmt
-    assert "fans.fan_id" in stmt and "IN" in stmt, stmt
-    p = _plan(
-        "SELECT account_id, fan_id, customs_cleared_at, of_display_name, of_username, lifetime_spend_cents "
-        "FROM fans WHERE (account_id, fan_id) IN (VALUES (?, ?))",
-        (ACCT, 2),
-    )
-    assert any("sqlite_autoindex_fans_1" in line for line in p), p
+    where = stmt.split(" WHERE ", 1)[1]
+    assert "fans.account_id" in where and "fans.fan_id" in where and "IN" in where, stmt
+    p = _plan(stmt, params)
+    assert any("sqlite_autoindex_fans_1" in line for line in p), (stmt, p)
 
 
 def case_boot_adds_indexes():

@@ -1173,6 +1173,16 @@ describe("CreatorTabs: density and rows", () => {
     expect(within(zed).getByText("Zed Creator")).not.toHaveClass("sr-only");
   });
 
+  it("Rows turned on, tabs fit in one row: switch stays checked while header controls stay one row", async () => {
+    twoRowsOn();
+    stripWidth(600);
+    const rows = renderHeader();
+    await screen.findByRole("tab", { name: "Zed Creator 3 unread" });
+    expect(tablist().dataset).toMatchObject({ density: "full", rows: "1" });
+    expect(rows).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByTestId("mp-header-controls")).toHaveAttribute("data-stacked", "false");
+  });
+
   it("two rows off: one row, short names stay with the circles under them", async () => {
     oneRow();
     stripWidth(300);

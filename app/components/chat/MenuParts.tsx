@@ -64,8 +64,16 @@ export type MenuStatus = { ok: boolean; msg: string } | null;
 export function useMenuStatus() {
   const [status, setStatus] = useState<MenuStatus>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      if (timer.current) clearTimeout(timer.current);
+    };
+  }, []);
   function flash(ok: boolean, msg: string) {
+    if (!mounted.current) return;
     if (timer.current) clearTimeout(timer.current);
     setStatus({ ok, msg });
     timer.current = setTimeout(() => setStatus(null), 2500);
